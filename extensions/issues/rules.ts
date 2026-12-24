@@ -46,6 +46,8 @@ export type IssueErrorCode =
   | 'secret-file' | 'bad-name' | 'no-source' | 'no-attachment' | 'other-file' | 'bad-content' | 'empty-content' | 'too-large'
   /** Workflows: no shared one with that name or id, a name already taken, a text that does not read as a workflow, workflows off the record, a deviation by who is not the owner. */
   | 'no-workflow' | 'name-taken' | 'bad-workflow' | 'not-owner'
+  /** What the issue uses on the machine: a path that is not an absolute one of this machine; an address already linked, by itself or by a folder. */
+  | 'bad-path' | 'already-used'
 
 /** A refusal. The message is for whoever asked: the cause, the data it hit and what to do next. */
 export class IssueError extends Error {
@@ -150,7 +152,7 @@ export function parseIssueRef(raw: string | number): IssueRef {
 export type Act =
   | 'create' | 'owner' | 'set' | 'describe' | 'close' | 'reopen' | 'channel' | 'desk' | 'suspend' | 'hibernate' | 'resume' | 'seen'
   | 'add' | 'edit' | 'state' | 'move' | 'remove'
-  | 'resolve' | 'reopen-question' | 'deliver' | 'approve' | 'return' | 'block' | 'attach' | 'detach' | 'workflow' | 'deviate'
+  | 'resolve' | 'reopen-question' | 'deliver' | 'approve' | 'return' | 'block' | 'attach' | 'detach' | 'workflow' | 'deviate' | 'use' | 'edit-used' | 'unuse'
 
 export const entryOf = (stamp: Stamp, act: Act, text: string, item?: string): ActivityEntry =>
   ({ at: stamp.at, by: stamp.by, byName: stamp.byName, act, ...(item ? { item } : {}), text })
@@ -408,6 +410,7 @@ export function summaryOf(issue: Issue, doc: ItemsDoc, view: PlanView): Summary 
   const from = asList(doc.wf?.from)
   const delivery = oldestDelivery(issue, doc)
   const milestones = milestoneCounts(view)
+  const used = doc.used.filter((u) => u.state === 'in-use').length
   const count = (s: DeliverableState): number => doc.deliverables.filter((d) => d.state === s).length
   return {
     id: issue.id, number: issue.number, title: issue.title, stage: stageOf(issue, doc, view),
@@ -429,6 +432,7 @@ export function summaryOf(issue: Issue, doc: ItemsDoc, view: PlanView): Summary 
     ...(since ? { askSince: since } : {}),
     ...(issue.closedAt && issue.closedNote ? { outcome: issue.closedNote } : {}),
     ...(from.length > 0 ? { wfFrom: from } : {}),
+    ...(used > 0 ? { used } : {}),
   }
 }
 

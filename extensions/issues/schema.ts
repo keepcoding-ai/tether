@@ -11,6 +11,8 @@ export const SECTIONS = ['questions', 'plan', 'yours', 'deliverables'] as const
 /** The issue's workflow: its rules (ids r1, r2…) and the deviations from them (dev1…). Lists of items like the sections, but written only by the verb `workflow`. */
 export const WORKFLOW_LISTS = ['workflow', 'dev'] as const
 export const LISTS = [...SECTIONS, ...WORKFLOW_LISTS] as const
+/** The lists `read` gives by name: LISTS and what the issue uses on the machine. */
+export const READ_SECTIONS = [...LISTS, 'used'] as const
 export const PLAN_STATES = ['planned', 'doing', 'blocked', 'done', 'parked'] as const
 export const DELIVERABLE_STATES = ['planned', 'delivered', 'approved', 'returned', 'parked'] as const
 export const STAGES = ['planning', 'doing', 'presenting', 'closed'] as const
@@ -30,6 +32,7 @@ const ItemId = z.string().regex(ITEM_ID_RE, 'id de item, como p3')
 /** What can have a block: an item, or an attachment by the key the links use (`file:<name>`); whether the name serves is the store's to say. */
 const BlockKey = z.string().regex(new RegExp(`${ITEM_ID_RE.source}|^${ATTACHMENT_PREFIX}`), 'id de item, como p3, ou um anexo, como file:relatorio.pdf')
 const RuleId = idOf('r', 'r3')
+const UsedId = idOf('u', 'u3')
 const Count = z.number().int().nonnegative()
 
 // ---- items.json ------------------------------------------------------------------------------
@@ -71,6 +74,25 @@ export const WfRule = z.object({ id: RuleId, ...common }).strict()
 /** A deviation: the owner did it differently (`text`, what) and says why; `rule` is the one it departs from. */
 export const Deviation = z.object({ id: z.string().regex(/^dev[1-9]\d*$/, 'id de desvio, como dev3'), ...common, why: Text, rule: RuleId.optional() }).strict()
 
+/** `in-use`; then how it ended: `clean` (undone), `kept` (it became an attachment, `file`) or `left` (it stayed, and `left` says why). */
+export const USED_STATES = ['in-use', 'clean', 'kept', 'left'] as const
+
+/**
+ * Something the issue uses on the machine, raised by its owner, who gives it back (used-rules.ts): `text` is what it is. Not one of
+ * LISTS: only the verb `resource` writes it, and the tab has no row for it.
+ */
+export const Used = z.object({
+  id: UsedId, ...common,
+  /** A free word; `folder` and `file` are the ones the tether knows how to undo. */
+  kind: Text, where: Text,
+  /** How it is undone; absent only for a folder or a file. */
+  undo: Text.optional(),
+  /** Until when it serves: an item of the plan, or words. */
+  until: z.object({ milestone: PlanId.optional(), words: Text.optional() }).strict().refine((u) => (u.milestone === undefined) !== (u.words === undefined), 'milestone ou words, um dos dois'),
+  state: z.enum(USED_STATES),
+  endedAt: At.optional(), endedBy: Text.optional(), endedByName: z.string().optional(), left: Text.optional(), file: Text.optional(),
+}).strict()
+
 /** Where the rules came from: a shared workflow (its id and the name it had) and the model's rules as applied, to say what changed here. */
 const OneOrMany = z.union([Text, z.array(Text)])
 export const Wf = z.object({ from: OneOrMany.optional(), fromName: OneOrMany.optional(), base: z.array(Text).optional(), by: Text.optional(), at: At.optional() }).strict()
@@ -88,9 +110,11 @@ export const ItemsDoc = z.object({
   questions: z.array(Question), plan: z.array(PlanItem), yours: z.array(Yours), deliverables: z.array(Deliverable),
   /** Absent in the files older than workflows: read as empty. */
   workflow: z.array(WfRule).default([]), dev: z.array(Deviation).default([]), wf: Wf.optional(),
+  /** What the issue uses on the machine. Absent in the files older than it: read as empty. */
+  used: z.array(Used).default([]),
 }).strict().superRefine((doc, ctx) => {
   const seen = new Set<string>()
-  for (const section of LISTS) {
+  for (const section of [...LISTS, 'used'] as const) {
     doc[section].forEach((item, i) => {
       const path = [section, i, 'id']
       if (seen.has(item.id)) ctx.addIssue({ code: 'custom', path, message: 'um id que nenhum outro item tenha' })
@@ -262,6 +286,8 @@ export const Summary = z.object({
   outcome: z.string().optional(),
   /** The ids of the shared workflows the issue's rules were copied from (`wf.from`); absent when it follows none. */
   wfFrom: z.array(Text).optional(),
+  /** How many things of the machine the issue has in use; absent when none. */
+  used: z.number().int().min(1).optional(),
 })
 
 /**
@@ -284,11 +310,11 @@ export const ClosedFile = z.object({ version: z.literal(1), issues: z.array(Inde
  * A changed item, whole. A plan item also says the sibling it comes after (`prev`; absent: the first under its parent). They
  * come in the order of the plan: taking each with its branch and putting it after `prev`, one by one, gives the new plan.
  */
-export const ChangedItem = z.union([Question, PlanItem.extend({ prev: PlanId.optional() }), Yours, Deliverable, WfRule, Deviation])
+export const ChangedItem = z.union([Question, PlanItem.extend({ prev: PlanId.optional() }), Yours, Deliverable, WfRule, Deviation, Used])
 
 /** The event `issue`. No `summary`: the issue is gone. `description`: the body changed, read it again if it is in view. */
 export const IssueEvent = z.object({
-  id: IssueId, rev: Count, summary: Summary.optional(), items: z.array(ChangedItem).optional(), removed: z.array(ItemId).optional(), description: z.literal(true).optional(),
+  id: IssueId, rev: Count, summary: Summary.optional(), items: z.array(ChangedItem).optional(), removed: z.array(z.union([ItemId, UsedId])).optional(), description: z.literal(true).optional(),
   /** The attachments folder changed (a file came or went, or the block or the mark of one changed): the list is not in the event, read it again if it is in view. */
   attachments: z.literal(true).optional(),
 })
@@ -314,6 +340,8 @@ export const IssueDocument = z.object({
   questions: z.array(Question), plan: z.array(PlanItem), yours: z.array(Yours), deliverables: z.array(Deliverable),
   /** The workflow, its deviations and where it came from; absent when a document has none. */
   workflow: z.array(WfRule).optional(), dev: z.array(Deviation).optional(), wf: Wf.optional(),
+  /** What the issue uses on the machine; absent when a document has none. */
+  used: z.array(Used).optional(),
   /** True when a model the rules were copied from (`wf.from`) is no shared workflow any more: the screen says "já apagado". Looked at (one stat per model) only when a read is made of an issue that follows one. */
   modelGone: z.literal(true).optional(),
   /** The attachments folder at read time; absent when a read did not look. */
@@ -361,6 +389,9 @@ const pauseArgs = { issue: Ref.optional(), filter: ListFilter.optional(), reason
 /** The acts of the verb `workflow`: rules of an issue (set, apply, deviate) and the shared workflows (save, list, read, remove). */
 export const WORKFLOW_OPS = ['set', 'apply', 'deviate', 'save', 'list', 'read', 'remove', 'uses', 'bring', 'rename', 'duplicate'] as const
 
+/** `until`: an id of the plan (`p3`) or words. */
+const AddUsed = z.object({ what: z.string(), kind: z.string(), where: z.string(), undo: z.string().optional(), until: z.string(), why: z.string().optional() }).strict()
+
 /** The arguments of each verb, by its name. */
 export const ARGS = {
   create: z.object({
@@ -370,7 +401,7 @@ export const ARGS = {
     workflow: z.string().optional(),
   }).strict(),
   list: z.object({ ...filter, closed: z.boolean().optional(), limit: z.number().int().min(1).max(200).optional(), cursor: z.string().optional() }).strict(),
-  read: z.object({ issue: Ref, item: BlockKey.optional(), section: z.enum(LISTS).optional(), activity: z.boolean().optional(), all: z.boolean().optional() }).strict(),
+  read: z.object({ issue: Ref, item: BlockKey.optional(), section: z.enum(READ_SECTIONS).optional(), activity: z.boolean().optional(), all: z.boolean().optional() }).strict(),
   /** `vision`: the whole vision ("" takes it away); `why`: why it changed, required of an agent that changes the vision of another. */
   set: z.object({ issue: Ref, title: z.string().optional(), vision: z.string().optional(), description: z.string().optional(), why: z.string().optional(), owner: z.string().optional(), to: z.string().optional(), tags: z.array(z.string()).optional() }).strict(),
   /** The channel the issue is tied to: a room name or a channel id; "" unties it. */
@@ -410,6 +441,11 @@ export const ARGS = {
     op: z.enum(WORKFLOW_OPS), issue: Ref.optional(), shared: z.string().optional(), text: z.string().optional(), name: z.string().optional(), line: z.string().optional(),
     rule: RuleId.optional(), why: z.string().optional(), merge: z.boolean().optional(),
   }).strict(),
+  /** What the issue uses on the machine: `add` links (one, or a list in one write), `ids` with fields changes, `ids` with `remove` unlinks. */
+  resource: z.object({
+    issue: Ref, add: z.union([AddUsed, z.array(AddUsed).min(1)]).optional(), ids: z.array(UsedId).min(1).optional(),
+    what: z.string().optional(), where: z.string().optional(), undo: z.string().optional(), until: z.string().optional(), remove: z.literal(true).optional(),
+  }).strict(),
   /** A file onto the issue: `path` (a file of this machine, copied in) or `content` (base64) with its `name`. `mark`: its short mark; with `name` alone, the mark of an attachment that is there ("" takes it out). */
   attach: z.object({ issue: Ref, path: z.string().optional(), content: z.string().optional(), name: z.string().optional(), mark: z.string().optional() }).strict(),
   detach: z.object({ issue: Ref, name: z.string() }).strict(),
@@ -448,7 +484,7 @@ function expected(issue: z.ZodIssue): string {
     case 'too_small': return issue.type === 'string' ? 'um texto que não seja vazio' : issue.type === 'array' ? 'uma lista com ao menos um' : `um número a partir de ${issue.minimum}`
     case 'too_big': return `no máximo ${issue.maximum}`
     case 'invalid_string': return issue.validation === 'datetime' ? 'uma data com hora, como 2026-12-12T10:00:00.000Z' : issue.message
-    // The only union a person writes is the issue's reference.
+    // The union left whole by `narrowed` is the issue's reference.
     case 'invalid_union': return 'o número, o id ou o link da issue'
     default: return issue.message
   }
@@ -463,9 +499,17 @@ function problem(issue: z.ZodIssue, raw: unknown, nameOf: (path: Path) => string
   return `${nameOf(issue.path) || 'o conteúdo'}: veio ${seenAt(raw, issue.path)}, esperado ${expected(issue)}`
 }
 
+/** A union whose value has the type of only one of its options says that option's problems, which name the field; the others stay whole. */
+function narrowed(issue: z.ZodIssue): z.ZodIssue[] {
+  if (issue.code !== 'invalid_union') return [issue]
+  const near = issue.unionErrors.filter((e) => !e.issues.some((i) => i.code === 'invalid_type' && i.path.length === issue.path.length))
+  return near.length === 1 ? near[0]!.issues.flatMap(narrowed) : [issue]
+}
+
 function problems(error: z.ZodError, raw: unknown, nameOf: (path: Path) => string): string {
-  const shown = error.issues.slice(0, PROBLEMS_SHOWN).map((i) => problem(i, raw, nameOf)).join('; ')
-  const more = error.issues.length - PROBLEMS_SHOWN
+  const issues = error.issues.flatMap(narrowed)
+  const shown = issues.slice(0, PROBLEMS_SHOWN).map((i) => problem(i, raw, nameOf)).join('; ')
+  const more = issues.length - PROBLEMS_SHOWN
   return more > 0 ? `${shown}; e mais ${more}` : shown
 }
 
@@ -497,6 +541,9 @@ export type Section = (typeof SECTIONS)[number]
 export type List = (typeof LISTS)[number]
 export type WfRule = z.infer<typeof WfRule>
 export type Deviation = z.infer<typeof Deviation>
+export type Used = z.infer<typeof Used>
+export type UsedState = (typeof USED_STATES)[number]
+export type ReadSection = (typeof READ_SECTIONS)[number]
 export type Wf = z.infer<typeof Wf>
 export type PlanState = (typeof PLAN_STATES)[number]
 export type DeliverableState = (typeof DELIVERABLE_STATES)[number]
@@ -530,4 +577,4 @@ export type ItemArgs = Omit<ArgsOf<'item'>, 'issue'>
 
 /** The items of an issue that has none yet. */
 export const emptyItems = (stamp: { by: string; byName: string; at: string }): ItemsDoc =>
-  ({ version: 1, rev: 0, next: 1, updated: stamp.at, updatedBy: stamp.by, updatedByName: stamp.byName, questions: [], plan: [], yours: [], deliverables: [], workflow: [], dev: [] })
+  ({ version: 1, rev: 0, next: 1, updated: stamp.at, updatedBy: stamp.by, updatedByName: stamp.byName, questions: [], plan: [], yours: [], deliverables: [], workflow: [], dev: [], used: [] })
