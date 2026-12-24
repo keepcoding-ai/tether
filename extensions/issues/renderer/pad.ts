@@ -38,7 +38,7 @@ import {
 } from './pad-batch-rules.ts'
 import {
   askWords, BYS, byStep, plainKey, searchKeyOf, chipName, contextOf, closedAt, cutOldest, daemonWords, FILTER_WORD, fold, groupsOf, hit, isFiltering, isOpen, momentOf, monthOpen, monthsOf, namedNext, numberAsked, numberFirst, ORDERS, outcomeOf, parseTerms, withoutChips,
-  filterEntryOf, filterMenuOf, foldAllTo, passes, placeNamed, rowAt, SHUT, sortGroup, stripShows, stripWords, suggest, TOP, topsOf, touchedAt, waitAt, waitsForYou, type By, type Filter, type FilterRow, type Names, type Order, type Suggestion, type Term,
+  filterEntryOf, filterMenuOf, foldAllTo, heldRow, passes, placeNamed, rowAt, SHUT, sortGroup, stripShows, stripWords, suggest, TOP, topsOf, touchedAt, waitAt, waitsForYou, type By, type Filter, type FilterRow, type Names, type Order, type Suggestion, type Term,
   flipCount,
 } from './pad-rules.ts'
 
@@ -102,6 +102,8 @@ interface Saved { by: By; order: Order; folds: Record<string, boolean>; side: Si
 /** The box under a row of "Esperam você": reading, ready, writing, or done (the note stays until the list is left). */
 interface Resolve {
   kind: 'q' | 'd'
+  /** Since when the issue waited as the box opened (ms): where its row stays while the box is there. */
+  since: number
   phase: 'loading' | 'ready' | 'busy' | 'done'
   item: string | undefined
   /** The suggestion of a question, or the text of the delivery. */
@@ -366,7 +368,10 @@ export class IssuesPad implements PadView {
     this.side = saved.side
     this.menuWf = saved.side === 'workflows'
     this.env = {
-      summary: (id) => this.open.get(id) ?? this.hits.get(id) ?? (this.named?.id === id ? this.named : undefined) ?? this.found.get(id) ?? this.closed.get(id),
+      summary: (id) => {
+        const s = this.open.get(id) ?? this.hits.get(id) ?? (this.named?.id === id ? this.named : undefined) ?? this.found.get(id) ?? this.closed.get(id)
+        return s && this.held(s)
+      },
       now: () => deps.now(),
       terms: () => this.terms,
       loose: () => this.by !== 'moment' || this.number !== undefined,
@@ -693,7 +698,7 @@ export class IssuesPad implements PadView {
     const listed = [...(hitsMode ? this.hits : this.open).values()].filter((s) => !filt || passes(s, this.terms, this.filters, this.names))
     const placed = placeNamed(this.named, listed, this.terms, this.filters, this.names)
     const open = placed.open
-      .map((s) => (s.withYou === 0 && this.pinned(s.id) ? { ...s, withYou: 1 } : s))
+      .map((s) => this.held(s))
     const items: PadItem[] = []
     const groups = groupsOf(this.by, open, now, this.names).filter((g) => g.items.length > 0)
     for (const g of groups) sortGroup(this.by, g.key, g.items, this.order)
@@ -1496,6 +1501,11 @@ export class IssuesPad implements PadView {
   private boxKey(id: string): string { return `${BOX_GROUP}|${id}|box` }
   private pinned(id: string): boolean { return this.resolving.has(id) || this.kept.has(id) }
 
+  private held(s: Summary): Summary {
+    const r = this.resolving.get(s.id)
+    return r ? heldRow(s, r.since) : s
+  }
+
   private boxView(id: string): BoxView | undefined {
     const r = this.resolving.get(id)
     if (!r) return undefined
@@ -1526,7 +1536,7 @@ export class IssuesPad implements PadView {
     if (s.questions === 0 && s.delivered === 0) return
     if (this.resolving.has(id)) { this.focusBox = id; this.schedule(); return }
     const kind = s.questions > 0 ? 'q' : 'd'
-    this.resolving.set(id, { kind, phase: 'loading', item: undefined, suggestion: undefined, text: '', draft: '', ver: ++this.resolveVer, note: '', undoItem: undefined })
+    this.resolving.set(id, { kind, since: waitAt(s), phase: 'loading', item: undefined, suggestion: undefined, text: '', draft: '', ver: ++this.resolveVer, note: '', undoItem: undefined })
     this.focusBox = id
     this.list.hold = youKey(id)
     this.listDirty = true

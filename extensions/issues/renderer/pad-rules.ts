@@ -44,6 +44,12 @@ export const touchedAt = (s: Pick<Summary, 'updated'>): number => Date.parse(s.u
 /** Since when the person is waited for (ms): `askSince`, else the last change. */
 export const waitAt = (s: Pick<Summary, 'askSince' | 'updated'>): number => Date.parse(s.askSince ?? s.updated)
 
+/**
+ * An issue the person is answering in the list, or just answered: it still waits for her, and since when it did as the box opened
+ * (`since`, ms), whatever her answer changed. So its row keeps its place in "Esperam você" and what it says of the wait.
+ */
+export const heldRow = (s: Summary, since: number): Summary => ({ ...s, withYou: s.withYou || 1, askSince: new Date(since).toISOString() })
+
 // ---- the moment ----------------------------------------------------------------------------
 
 const cap = (w: string): string => w.charAt(0).toUpperCase() + w.slice(1)
