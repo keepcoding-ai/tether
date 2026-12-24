@@ -2019,7 +2019,7 @@ dialog.ask.move .primary:disabled { opacity: .45; cursor: not-allowed; backgroun
 .ch-acct { flex: 1; min-width: 0; min-height: 0; overflow-y: auto; box-sizing: border-box; padding: 16px; display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
 .ch-acct p { margin: 0; max-width: 100%; overflow-wrap: anywhere; }
 .ch-acct-l { font-size: 13px; font-weight: 600; color: var(--fg); }
-.ch-acct input.ch-acct-in[type="text"] { width: 100%; max-width: 420px; box-sizing: border-box; font: 13.5px var(--ui); }
+.ch-acct input.ch-acct-in[type="text"] { flex: none; width: 100%; max-width: 420px; box-sizing: border-box; font: 13.5px var(--ui); }
 .ch-acct-say { font-size: 12.5px; line-height: 1.45; color: var(--fg-dim); }
 .ch-acct-err { font-size: 12.5px; line-height: 1.45; color: var(--err); }
 .ch-acct-code { font: 700 28px var(--mono); letter-spacing: .12em; color: var(--fg); overflow-wrap: anywhere; user-select: text; }

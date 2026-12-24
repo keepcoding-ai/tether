@@ -103,7 +103,8 @@ test('"Seus agentes": turned on by one click, signed in, talked to, and out, by 
         const w = BrowserWindow.getAllWindows()[0]
         if (taking || !w || w.isDestroyed()) return
         taking = true
-        void w.webContents.capturePage().catch(() => {}).finally(() => { taking = false })
+        // One that never ends does not stop the next ones.
+        void Promise.race([w.webContents.capturePage().catch(() => {}), new Promise(r => setTimeout(r, 1000))]).then(() => { taking = false })
       }, 50)
     })
     /** Two frames went by: what the page left for the next one is done. */
@@ -207,6 +208,8 @@ test('"Seus agentes": turned on by one click, signed in, talked to, and out, by 
     await click(row(SIGN_IN).locator('.ch-act'))
     const address = box.locator('.ch-acct-in')
     await address.waitFor()
+    const tall = (await address.boundingBox())!.height
+    assert.ok(tall < 48, `the address is a field of one line (${tall}px)`)
     await sameProcesses('after turning on')
     await until('tetherd has its default profile', async () => (await page.evaluate(() => window.__tether.profiles())).some(p => p.agent === 'hands'))
     await shot('2-ligou-sem-reiniciar', address)
