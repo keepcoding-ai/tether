@@ -8,3 +8,12 @@ export const handsUi: AgentUi = {
   keywords: ['agente', 'cliente'],
   argsPlaceholder: '-H https://servidor -a agente',
 }
+
+/** Claude Code conducted by one of the person's agents (daemon.ts); drawn as Claude, whose CLI it is. */
+export const ledClaudeUi: AgentUi = {
+  name: 'led-claude',
+  label: 'Claude Code',
+  icon: 'sparkle',
+  keywords: ['claude', 'agente', 'code'],
+  argsPlaceholder: '--model opus',
+}

@@ -16,7 +16,7 @@ import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
 import type { Page } from 'playwright-core'
 import { removeHome, tempHome, uniquePipe } from '../unit/daemon.helpers.ts'
-import { ask, build, follow, freeRamGB, launch, Owner, pastBoot, seedIssue, sleep, snap, stageNow, untilTrue, writeSettings, type Seed, type StageName } from './boards-kit.ts'
+import { ask, build, follow, freeRamGB, launch, Owner,seedIssue, sleep, snap, stageNow, untilTrue, writeSettings, type Seed, type StageName } from './boards-kit.ts'
 
 declare const window: any
 declare const document: any
@@ -49,7 +49,6 @@ test('boards order: Alt+arrows and the grip move rows, the order is the board\'s
   try {
     let page: Page, errs: string[]
     ;({ app: own.app, page, errors: errs } = await launch(home, pipe))
-    const booted = errs.length
     const app = own.app!
     await own.claimDaemon(page)
     await page.waitForFunction(() => typeof window.__tether.ext?.boards?.board === 'function' && typeof window.__tether.ext?.boards?.boardPlaces === 'function')
@@ -198,6 +197,8 @@ test('boards order: Alt+arrows and the grip move rows, the order is the board\'s
     await page.locator('#ctx-menu li[data-row-id="boards.group.agent"]').click()
     await page.waitForFunction(b => Object.keys(window.__tether.ext.boards.board(b).listRows).length === 3, bid)
     const g0 = (await snap(page, bid)).listRows as Record<string, string[]>
+    // The pane draws the grouping before its save lands, and that save moves `rev`: the baseline is read once the record holds it.
+    await untilTrue('the record to hold the grouping', async () => (await record()).grp === 'agent')
     const recG = await record()
     const from = g0.a1![0]!
     await pane.locator(`.bd-lr[data-key="${from}"]`).hover()
@@ -251,7 +252,7 @@ test('boards order: Alt+arrows and the grip move rows, the order is the board\'s
       assert.equal(await stageNow(page, s.id), b.stage, `${s.title}: the stage is as it was`)
       assert.equal((await ask<any>(page, 'issues', 'read', { issue: s.id })).summary.updated, b.updated, `${s.title}: not touched`)
     }
-    assert.deepEqual(pastBoot(errs, booted), [], 'no error in the console')
+    assert.deepEqual(errs, [], 'no error in the console')
   } finally {
     await own.stop()
     if (existsSync(home)) await removeHome(home).catch(() => {})

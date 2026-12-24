@@ -19,6 +19,7 @@ import { memoryChanged, sampleProcessTable, systemMemory, treeBytes } from './me
 import { checkKill, describeAge, describeCapReason, describeUnconfirmed, ScreenProgress, type Missing } from './stop-guard.ts'
 import '../agents/load.ts'
 import { agentChoices, agentRegistry, isAgentName, withAgentLaunch } from '../agents/registry.ts'
+import { sameLeadArgs } from '../agents/led-claude.ts'
 import { shellAdapter } from '../agents/shell.ts'
 import type { AgentAdapter, LaunchPlan } from '../agents/types.ts'
 import type { AgentName, Binding, RunInfo, SlotCreator, SlotMeta, SlotWant, TetherEvent } from '../core/event.ts'
@@ -3210,7 +3211,7 @@ class DaemonImpl implements Daemon {
   // ---- slot operations: one body for the pipe's requests and the agent door's SlotPort ------------
 
   /** `door`: the agent door's meta fields, passed by its SlotPort only (never read from a pipe request). `who`: the asker's identity, when the connection has one. */
-  private async createSlot(req: Omit<SlotCreateInput, 'kind' | 'meta'> & { kind: unknown; slotId?: unknown; cols?: unknown; rows?: unknown }, door?: SlotCreateInput['meta'], who?: AskerIdentity): Promise<Slot> {
+  private async createSlot(req: Omit<SlotCreateInput, 'kind' | 'meta'> & { kind: unknown; slotId?: unknown; cols?: unknown; rows?: unknown; sameLeadAs?: unknown }, door?: SlotCreateInput['meta'], who?: AskerIdentity): Promise<Slot> {
     if (!isKind(req.kind)) throw new RequestError('bad-request', `tipo inválido: ${String(req.kind)}`)
     if (req.kind !== 'shell' && !this.adapterOf(req.kind)) throw new RequestError('bad-request', `tipo inválido: ${req.kind} (use ${agentChoices()})`)
     if (typeof req.cwd !== 'string' || !req.cwd) throw new RequestError('bad-request', 'cwd obrigatório')
@@ -3219,12 +3220,13 @@ class DaemonImpl implements Daemon {
     // Before the id is drawn: nothing awaits between the new slot's id and its entry in the map.
     const profile = req.profileId !== undefined ? await this.requireProfile(req.profileId) : undefined
     const cwd = await canonicalDir(req.cwd)
+    const model = typeof req.sameLeadAs === 'string' ? this.slotMap.get(req.sameLeadAs)?.meta : undefined
     const meta: SlotMeta = {
       v: 1,
       slotId: this.newSlotId(),
       agent: req.kind,
       cwd,
-      args: Array.isArray(req.args) ? req.args.filter((a): a is string => typeof a === 'string') : [],
+      args: Array.isArray(req.args) ? req.args.filter((a): a is string => typeof a === 'string') : model && model.agent === req.kind ? sameLeadArgs(model) : [],
       createdAt: new Date().toISOString(),
       creator: this.creatorOf(req.slotId, door, who),
       hadConversation: false,

@@ -50,6 +50,14 @@ export const ROW_GROUPS: Readonly<Record<string, string>> = {
   'issues.desk-out': 'desk',
   'issues.wf-write': 'workflow',
   'issues.wf-apply': 'workflow',
+  // "Voltar a planejar": it changes the issue's moment, so it stands alone
+  'issues.replan': 'replan',
+  // "Mudar o prazo", in "O que impede"
+  'issues.due-hour': 'due',
+  'issues.due-evening': 'due',
+  'issues.due-tomorrow': 'due',
+  'issues.due-monday': 'due',
+  'issues.due-pick': 'due',
   'issues.mine': 'new',
   'issues.attach': 'new',
   'issues.suspend': 'sleep',

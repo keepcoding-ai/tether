@@ -13,6 +13,7 @@ import { manifests } from '../../extensions/index.manifests.ts'
 import type { ExtensionEntry, ExtensionManifest } from '../../extensions/types.ts'
 import { DerivedAgentStore } from '../../src/agents/derived-store.ts'
 import { handsAdapter } from '../../src/agents/hands.ts'
+import { ledClaude } from '../../extensions/hands/daemon.ts'
 import { AgentRegistry, agentRegistry } from '../../src/agents/registry.ts'
 import { ProfileStore } from '../../src/core/profile.ts'
 import { slotMetaPath } from '../../src/core/paths.ts'
@@ -150,6 +151,19 @@ test('agents-reload: tetherd learns the hands from settings.json and creates its
     })
     assert.deepEqual(plan.args.slice(-9), ['-H', args[1], '-a', 'sara', '-r', 's1', ...args].slice(-9))
     await c.client.request({ t: 'stop', slotId: slot!.slotId })
+
+    // Claude Code conducted by the same agent (led-claude) came with the hands: no profile, who conducts in the pane's own args.
+    const led = (await c.client.request({ t: 'create', kind: 'led-claude', cwd: home, args, name: 'Sara', start: true })).slot!
+    assert.equal(led.kind, 'led-claude')
+    assert.ok(!(await c.client.request({ t: 'profiles-list' })).profiles!.some((p) => p.agent === 'led-claude'))
+    const ledMeta = JSON.parse(readFileSync(slotMetaPath(home, led.slotId), 'utf8'))
+    assert.deepEqual(ledMeta.args, args)
+    // What a restarted tetherd has is this file and the binding: the line still names the agent.
+    const back = await ledClaude.adapter.plan({ slot: ledMeta, home, extraArgs: [], resume: { slotId: led.slotId, agent: 'led-claude', sessionId: 's2', cwd: home } as never })
+    const at = back.args.indexOf('-H')
+    assert.deepEqual(back.args.slice(at, at + 7), [...args, 'launch', 'claude', '--'])
+    assert.deepEqual(back.args.slice(-2), ['--resume', 's2'])
+    await c.client.request({ t: 'stop', slotId: led.slotId })
   } finally {
     c.close()
     await daemon.close()

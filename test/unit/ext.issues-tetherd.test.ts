@@ -119,7 +119,8 @@ describe('issues extension in a real tetherd', { timeout: 420_000 }, () => {
   // ---- helpers ----------------------------------------------------------------------------------
 
   async function connect(): Promise<void> {
-    app = await DaemonClient.connect({ home, pipe, client: 'app', env })
+    // A loaded machine takes longer than the client's default 15 s to boot a tetherd; same wait as the other real-daemon tests.
+    app = await DaemonClient.connect({ home, pipe, client: 'app', env, startTimeoutMs: 45_000 })
     daemonPid = app.hello.pid
   }
 

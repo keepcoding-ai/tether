@@ -6,6 +6,8 @@ import {
   addToPlan, appendItem, commit, guardPlan, itemAt, movePlanItems, openDraft, patchItem, record, removePlanItems, setList, setPlanState, takeId, whereWords,
   type ActResult, type Draft,
 } from './plan-rules.ts'
+import { holdForQuestion, holdStep, refuseBornBlocked } from './hold-rules.ts'
+import { stepsByQuestion, stepsWords } from './hold-view.ts'
 import { PLAN_STATE_NAME } from './plan-walk.ts'
 import { CHECK_ID_RE, cut, IssueError, LIMITS, listOf, longText, quoted, SECTION_NAME, sectionOf, touched, USER, wantLine, type Stamp } from './rules.ts'
 import { linkWhy, whyEdits } from './vision-acts.ts'
@@ -23,7 +25,7 @@ const born = (text: string, why: string | undefined, stamp: Stamp) => {
 
 interface NewQuestion { question: string; why?: string; detail?: string; suggestion?: string; options?: readonly string[] }
 
-function addQuestion(d: Draft, q: NewQuestion): void {
+function addQuestion(d: Draft, q: NewQuestion): string {
   const base = born(q.question, q.why, d.stamp)
   const detail = longText(q.detail, 'detail')
   const suggestion = longText(q.suggestion, 'suggestion')
@@ -34,11 +36,19 @@ function addQuestion(d: Draft, q: NewQuestion): void {
     id, ...base, ...(detail ? { detail } : {}), ...(suggestion ? { suggestion } : {}), ...(options.length > 0 ? { options } : {}), state: 'open',
   })
   record(d, 'add', `perguntou ${quoted(base.text)}`, id)
+  return id
 }
 
-export function askQuestion(doc: ItemsDoc, args: NewQuestion, stamp: Stamp): ActResult {
+/** Asks a question; with `holds`, the step that waits for its answer is blocked in the same act (`reason` and `review`: of its impediment). `self`: the id of the issue. */
+export function askQuestion(doc: ItemsDoc, args: NewQuestion & { holds?: string; reason?: string; review?: string }, stamp: Stamp, self?: string): ActResult {
+  const { holds, reason, review, ...question } = args
+  const stray = Object.entries({ reason, review }).filter(([, v]) => v !== undefined).map(([k]) => k)
+  if (holds === undefined && stray.length > 0) {
+    throw new IssueError('bad-arg', `ask: ${stray.join(' e ')} só ${stray.length === 1 ? 'vale' : 'valem'} com holds, o passo do plano que a pergunta segura (como p3); diga o passo ou tire ${stray.length === 1 ? 'esse campo' : 'os dois'}. Nada foi gravado.`)
+  }
   const d = openDraft(doc, stamp)
-  addQuestion(d, args)
+  const id = addQuestion(d, question)
+  if (holds !== undefined) holdForQuestion(d, holds, itemAt(d, 'questions', id), { reason, review }, self)
   return commit(d)
 }
 
@@ -137,7 +147,10 @@ function finishRework(d: Draft, deliverable: string): void {
     const isRework = node.item.redo === deliverable
     if (isRework) end = Math.max(end, node.end)
     if (i >= end || node.kids > 0 || node.item.state === 'done') continue
-    if (isRework || node.state !== 'parked') patchItem(d, 'plan', node.item.id, { state: 'done' })
+    if (!isRework && node.state === 'parked') continue
+    // The delivery speaks for the finished steps; one that was held says so, or its impediment would be gone without a word.
+    if (node.item.state === 'blocked') setPlanState(d, node.item.id, 'done')
+    else patchItem(d, 'plan', node.item.id, { state: 'done' })
   }
 }
 
@@ -285,8 +298,9 @@ export function returnDeliverable(doc: ItemsDoc, args: { item: string; note?: st
   const at = was.milestone === undefined ? undefined : d.view.at.get(was.milestone)
   // A milestone at the last level holds nothing under it: the rework goes to the first level, as with no milestone.
   const under = at !== undefined && d.view.nodes[at]!.depth < LIMITS.depth ? was.milestone : undefined
-  addToPlan(d, [{ level: 0, text: cut(`${REDO}${was.text}`, LIMITS.text), ...(note ? { why: note } : {}), state: 'doing', redo: was.id }], { under }, true)
+  // First of the act's entries: the line in the channel is made from it.
   record(d, 'return', `devolveu ${quoted(was.text)}${note ? `: ${note}` : ''}${said}`, was.id)
+  addToPlan(d, [{ level: 0, text: cut(`${REDO}${was.text}`, LIMITS.text), ...(note ? { why: note } : {}), state: 'doing', redo: was.id }], { under }, true)
   return commit(d)
 }
 
@@ -306,7 +320,7 @@ function setDeliverableState(d: Draft, id: string, state: PlanState): void {
 type ItemFields = Omit<ItemArgs, 'ids' | 'add' | 'remove'>
 
 /** The fields each section's items take from `item`; `text` and `why` are everybody's. */
-const FIELDS: Record<Section, readonly string[]> = { questions: [], plan: ['state', 'move'], yours: ['done'], deliverables: ['state', 'description', 'milestone', 'topics'] }
+const FIELDS: Record<Section, readonly string[]> = { questions: [], plan: ['state', 'hold', 'move'], yours: ['done'], deliverables: ['state', 'description', 'milestone', 'topics'] }
 /** The same when adding. */
 const ADD_FIELDS: Record<Section, readonly string[]> = {
   questions: ['detail', 'suggestion', 'options'], plan: ['state', 'under', 'before', 'after'], yours: [], deliverables: ['description', 'passlist', 'milestone', 'topics'],
@@ -323,8 +337,18 @@ function guardFields(args: object, section: Section, allowed: readonly string[],
   }
 }
 
-/** One call of the verb `item`: add one, remove some, or edit some. Whole or nothing. */
-export function applyItem(doc: ItemsDoc, args: ItemArgs, stamp: Stamp): ActResult {
+/**
+ * The one thing of the plan the person changes herself: the deadline of an impediment on the record, of one step, and nothing else in
+ * the call. It moves and never goes away (hold-rules.ts refuses an empty one); an old blocked step has no deadline to move.
+ */
+function movesDeadline(d: Draft, named: ReadonlySet<string>, f: ItemFields, given: readonly string[], remove: true | undefined): boolean {
+  if (remove || named.size !== 1 || given.length !== 1 || !f.hold) return false
+  const said = Object.entries(f.hold).filter(([, v]) => v !== undefined)
+  return said.length === 1 && said[0]![0] === 'review' && itemAt(d, 'plan', [...named][0]!).hold !== undefined
+}
+
+/** One call of the verb `item`: add one, remove some, or edit some. Whole or nothing. `self`: the id of the issue, which an impediment cannot wait for. */
+export function applyItem(doc: ItemsDoc, args: ItemArgs, stamp: Stamp, self?: string): ActResult {
   const { add, remove, ids, ...fields } = args
   const given = Object.entries(fields).filter(([, v]) => v !== undefined).map(([k]) => k)
   const d = openDraft(doc, stamp)
@@ -345,20 +369,22 @@ export function applyItem(doc: ItemsDoc, args: ItemArgs, stamp: Stamp): ActResul
     changeChecks(d, checks, fields.text, remove === true)
     return commit(d)
   }
-  if ([...named].some((id) => sectionOf(id) === 'plan')) guardPlan(stamp)
+  if ([...named].some((id) => sectionOf(id) === 'plan') && !movesDeadline(d, named, fields, given, remove)) guardPlan(stamp)
   if (remove) {
     if (given.length > 0) throw new IssueError('bad-arg', `item: remove vem só com ids; tire ${given.join(', ')}`)
     removeItems(d, named)
     return commit(d)
   }
-  if (given.length === 0) throw new IssueError('bad-arg', 'item: ids vieram sem nada a mudar; diga state, text, why, description, milestone, done, move ou remove')
+  if (given.length === 0) throw new IssueError('bad-arg', 'item: ids vieram sem nada a mudar; diga state, hold, text, why, description, milestone, done, move ou remove')
   if (named.size > 1 && fields.text !== undefined) throw new IssueError('bad-arg', `item: o mesmo text para ${named.size} itens os deixaria iguais; mande um item por vez`)
-  for (const id of named) editItem(d, id, fields)
+  if (named.size > 1 && (fields.hold !== undefined || fields.state === 'blocked')) throw new IssueError('bad-hold', `item: vieram ${named.size} itens e cada passo é impedido com o seu próprio motivo, saída e prazo; mande um por vez. Nada foi gravado.`)
+  if (fields.hold !== undefined && fields.state !== undefined && fields.state !== 'blocked') throw new IssueError('bad-arg', `item: hold é o impedimento de um passo blocked e não vai com state ${fields.state}; tire um dos dois`)
+  for (const id of named) editItem(d, id, fields, self)
   if (fields.move) movePlanItems(d, [...named], fields.move)
   return commit(d)
 }
 
-function editItem(d: Draft, id: string, f: ItemFields): void {
+function editItem(d: Draft, id: string, f: ItemFields, self: string | undefined): void {
   const section = sectionOf(id)
   const was = itemAt(d, section, id)
   guardFields(f, section, ['text', 'why', ...FIELDS[section]], id)
@@ -378,7 +404,8 @@ function editItem(d: Draft, id: string, f: ItemFields): void {
   if (section === 'deliverables') edits.push(...editDeliverable(d, id, f))
   if (edits.length > 0) record(d, 'edit', edits.join('; '), id)
 
-  if (f.state !== undefined) {
+  if (section === 'plan' && (f.state === 'blocked' || f.hold !== undefined)) holdStep(d, id, f.hold, f.state === 'blocked', self)
+  else if (f.state !== undefined) {
     if (section === 'plan') setPlanState(d, id, f.state)
     else setDeliverableState(d, id, f.state)
   }
@@ -412,8 +439,9 @@ function addItem(d: Draft, a: NewItem): void {
   if (section === 'plan') guardPlan(d.stamp)
   guardFields(rest, section, ADD_FIELDS[section], 'add')
   switch (section) {
-    case 'questions': return addQuestion(d, { question: text, why, detail: a.detail, suggestion: a.suggestion, options: a.options })
+    case 'questions': addQuestion(d, { question: text, why, detail: a.detail, suggestion: a.suggestion, options: a.options }); return
     case 'plan': {
+      refuseBornBlocked(a.state)
       const id = addToPlan(d, [{ level: 0, text, why, state: a.state }], { under: a.under, before: a.before, after: a.after })[0]!
       const item = itemAt(d, 'plan', id)
       return record(d, 'add', `acrescentou ${quoted(item.text)} ${whereWords(d, item.parent)}`, id)
@@ -428,8 +456,9 @@ function addItem(d: Draft, a: NewItem): void {
   }
 }
 
-/** Removes items of any section. What was settled stays: a resolved question and an approved deliverable are the issue's memory. */
+/** Removes items of any section. What was settled stays: a resolved question and an approved deliverable are the issue's memory. So does an open question that holds a step, unless the step goes too. */
 function removeItems(d: Draft, ids: ReadonlySet<string>): void {
+  const held = stepsByQuestion(d.doc.plan)
   const inPlan = new Set<string>()
   const others = new Map<Exclude<Section, 'plan'>, Set<string>>()
   for (const id of ids) {
@@ -438,6 +467,11 @@ function removeItems(d: Draft, ids: ReadonlySet<string>): void {
     if (section === 'plan') { inPlan.add(id); continue }
     if ('state' in item && (item.state === 'resolved' || item.state === 'approved')) {
       throw new IssueError('settled', `${id} ${quoted(item.text)} já foi ${item.state === 'resolved' ? 'resolvida e fica; para mudá-la use `resolve` com reopen' : 'aprovada e fica; para pedir outra rodada use `return`'}`)
+    }
+    const steps = (held.get(id) ?? []).filter((s) => !ids.has(s.id))
+    if (steps.length > 0) {
+      const [its, those] = steps.length === 1 ? ['o impedimento desse passo', 'esse passo'] : ['o impedimento desses passos', 'esses passos']
+      throw new IssueError('bad-hold', `${id} ${quoted(item.text)} não sai, porque segura ${stepsWords(steps)}; mude antes ${its} com \`item\` e hold (outra espera), ou ponha ${those} em planned ou doing. Nada foi gravado.`)
     }
     const gone = others.get(section) ?? new Set()
     others.set(section, gone.add(id))

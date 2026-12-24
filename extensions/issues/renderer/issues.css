@@ -85,6 +85,7 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-state { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; white-space: nowrap; color: var(--fg); }
 .is-state::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--fg-dim); }
 .is-state[data-stage="doing"]::before { background: var(--ok); }
+.is-state[data-stage="impeded"]::before { background: var(--warn); }
 .is-state[data-stage="presenting"]::before { background: var(--accent); }
 .is-state[data-stage="planning"]::before { background: none; border: 1.5px solid var(--fg-dim); box-sizing: border-box; }
 .is-state[data-stage="closed"] { color: var(--fg-dim); }
@@ -260,13 +261,74 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-fl-s { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .is-fl-a { color: var(--fg); }
 
+/* Impeded: the state and whose turn it is, on the line under the title in both forms (`turned`). Orange only when it is the person's. */
+.is-pane { --is-warn-text: color-mix(in srgb, var(--warn) 82%, var(--fg)); }
+.is-head.light.turned { gap: 6px; }
+.is-head.turned .is-line { align-items: center; }
+.is-imp { flex: none; gap: 6px; height: 20px; padding: 0 9px 0 8px; border: 1px solid color-mix(in srgb, var(--warn) 60%, transparent); border-radius: 999px; box-sizing: border-box; background: color-mix(in srgb, var(--warn) 14%, transparent); font-weight: 600; }
+.is-turn { flex: none; color: var(--is-warn-text); font-weight: 600; }
+.is-turn svg.ph { color: var(--warn); }
+.is-turn[data-turn="flag"] { font-weight: 400; }
+.is-turn:is([data-turn="memory"], [data-turn="pause"]) { color: var(--fg-dim); font-weight: 400; }
+/* A way to something else on the tab or to another issue: words, underlined. */
+.is-pane .is-go { display: inline; min-width: 0; margin: 0; padding: 0; border: 0; border-radius: 4px; background: none; color: inherit; font: inherit; text-align: left; text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 45%, transparent); text-underline-offset: 3px; overflow-wrap: anywhere; cursor: pointer; }
+.is-pane .is-go:hover { text-decoration-color: currentColor; }
+.is-go:focus-visible, .is-hb:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* "O que impede" (hold-blocks.ts): one block per impeded step, the same in both forms. The bar at the left is amber; orange when it waits for the person. */
+.is-secs.light > .is-sec.hold { margin: -6px -8px 6px -10px; border-bottom: 1px solid var(--border); }
+.is-secs > .is-sec.hold > .is-sb { gap: 12px; padding: 0 12px 12px 14px; }
+.is-hb { min-width: 0; margin-left: 4px; border-radius: 5px; overflow-wrap: anywhere; }
+.is-hb:focus { outline: none; }
+/* A question in a block has no padding at its sides: its ring goes outside the text, short of the block's bar. */
+.is-hb .is-it:focus-visible { outline-offset: 3px; }
+.is-hq { position: relative; min-width: 0; padding: 4px 0 4px 12px; border-left: 2px solid var(--warn); }
+.is-hq.you { border-left-color: var(--x-alert); }
+.is-hq > .is-ti { display: block; padding-right: calc(var(--is-sw, 58px) + 6px); font-size: 14px; font-weight: 650; line-height: 1.4; }
+.is-secs.light .is-hq > .is-p, .is-secs.light .is-hq .is-it > .is-p { display: block; margin: 0; }
+.is-hq > .is-p { margin: 4px 0 0; }
+.is-hq > .is-ia { right: 0; }
+.is-pane .is-hq:is(:hover, :focus-within) > .is-ia > button { color: var(--accent); }
+.is-pane .is-hq:is(:hover, :focus-within) > .is-ia > .is-ot { opacity: 1; }
+/* The question's own row: the bar is the block's. */
+.is-pane .is-hq > .is-it[data-form="full"][data-k="question"] { margin: 0; padding: 0 0 4px; border-left: 0; border-radius: 0; }
+.is-hq > .is-it > .is-ti { font-size: 14px; font-weight: 650; line-height: 1.4; color: var(--fg); }
+.is-hq > .is-it > .is-ia { top: 0; right: 0; }
+.is-hq > .is-it[data-st="answered"] { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.is-hq > .is-it[data-st="answered"] > .is-ti { flex: 1 0 100%; box-sizing: border-box; padding-right: calc(var(--is-sw, 58px) + 6px); }
+.is-pane .is-hq > .is-it[data-st="answered"] > .is-ac { height: 22px; margin: 0; padding: 0 8px; }
+.is-yr { min-width: 0; color: var(--fg); }
+.is-yr > .is-an { font-weight: 400; }
+/* What it holds, who resolves it, what frees it and until when: the names at the left, or over the words in a narrow section. */
+.is-hd { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 7px 16px; margin: 5px 0 0; padding-top: 9px; border-top: 1px dashed var(--border); line-height: 1.5; }
+.is-hd > dt { color: var(--fg-dim); }
+.is-hd > dd { min-width: 0; margin: 0; }
+.is-hd small { display: block; font-size: 12px; line-height: 1.45; color: var(--fg-dim); }
+.is-hln { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-width: 0; }
+.is-hln > svg.ph { flex: none; width: 14px; height: 14px; margin-right: -4px; color: var(--warn); }
+.is-hln > .is-go { flex: 0 1 auto; }
+.is-hln > b { font-weight: 600; }
+.is-hln > b.late { color: var(--is-warn-text); }
+.is-hln .aid-view { gap: 8px; font-weight: 500; white-space: nowrap; }
+.is-pane .is-hln > .is-ac { height: 22px; margin: 0; padding: 0 8px; }
+.is-pane .is-hln > .is-in { width: auto; max-width: 100%; padding: 2px 8px; }
+.is-hd .is-ne[hidden] { display: none; }
+.is-late { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 2px 0 8px; padding: 7px 8px 7px 10px; border-radius: 6px; background: color-mix(in srgb, var(--warn) 12%, var(--frame-bg)); }
+.is-late > svg.ph { flex: none; width: 16px; height: 16px; color: var(--warn); }
+.is-late > p { flex: 1 1 220px; min-width: 0; margin: 0; line-height: 1.45; }
+.is-pane .is-late > .is-ac { margin: 0; }
+@container sec (max-width: 460px) {
+  .is-hd { grid-template-columns: minmax(0, 1fr); gap: 1px; }
+  .is-hd > dd { margin-bottom: 7px; }
+}
+
 /* Where a link arrived: the animation is the clock; at its end the list takes the mark away. */
-:is(.is-it, .is-at).hit { animation: is-hit 2.4s ease-out; }
+:is(.is-it, .is-at, .is-hb).hit { animation: is-hit 2.4s ease-out; }
 @keyframes is-hit {
   0%, 60% { background: color-mix(in srgb, var(--accent) 16%, var(--frame-bg)); box-shadow: inset 0 0 0 1.5px var(--accent); }
   100% { box-shadow: inset 0 0 0 1.5px transparent; }
 }
-@media (prefers-reduced-motion: reduce) { :is(.is-it, .is-at).hit { animation-timing-function: step-end; } }
+@media (prefers-reduced-motion: reduce) { :is(.is-it, .is-at, .is-hb).hit { animation-timing-function: step-end; } }
 
 /* The light form: the weight of a todo. No heads, one column, one line per item, the acts as words in the line. */
 .is-secs.light { padding: 8px 8px 20px 10px; }
@@ -462,6 +524,12 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
   /* The vision takes one more row, the first. */
   .is-secs.two.has-vision { grid-template-rows: repeat(4, max-content) 1fr; }
   .is-secs.two.has-vision > .is-side { grid-row: 2 / span 4; }
+  /* What impedes the issue takes another, before all; the vision keeps both columns under it, and the side column starts after it. */
+  .is-secs.two.has-hold:not(.has-vision) { grid-template-rows: repeat(4, max-content) 1fr; }
+  .is-secs.two.has-hold:not(.has-vision) > .is-side { grid-row: 1 / span 5; }
+  .is-secs.two.has-hold.has-vision { grid-template-rows: repeat(5, max-content) 1fr; }
+  .is-secs.two.has-hold.has-vision > .is-sec.hold { grid-column: 1 / -1; }
+  .is-secs.two.has-hold.has-vision > .is-side { grid-row: 3 / span 4; }
   .is-secs.two.has-vision > .is-sec.vision { border-bottom: 1px solid var(--border); }
   .is-secs > .is-sec.vision > .is-sb:not(.solo) { grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); grid-template-rows: auto 1fr; column-gap: 26px; padding-bottom: 14px; }
   .is-sb:not(.solo) > .is-vts { grid-column: 2; grid-row: 1 / span 2; }
@@ -574,6 +642,13 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-fxp.is-sg { color: var(--fg); }
 .is-it[data-form="full"] .is-fx, .is-fx[hidden] { display: none; }
 .is-secs.light .is-it[data-fx="open"] > .is-p { display: none; }
+/* A question in "O que impede" is a full row in both forms: its words stay in the row and its acts are buttons. */
+.is-secs.light .is-hq > .is-it[data-fx="open"] > .is-p { display: block; }
+.is-pane .is-secs.light .is-hq > .is-it > .is-ac { display: inline-flex; height: 24px; margin: 2px 6px 0 0; padding: 0 9px; border: 1px solid var(--border); background: var(--frame-bg, var(--bg)); color: var(--fg); font-weight: 400; }
+.is-pane .is-secs.light .is-hq > .is-it > .is-ac:hover:not(:disabled) { background: var(--bg-hover); text-decoration: none; }
+.is-pane .is-secs.light .is-hq > .is-it > .is-ac.pri { border-color: var(--accent); background: var(--accent); color: var(--on-accent); font-weight: 600; }
+.is-pane .is-secs.light .is-hq > .is-it > .is-ac.quiet { height: 22px; margin: 0; padding: 0 8px; border-color: transparent; background: none; color: var(--fg-dim); }
+.is-pane .is-secs.light .is-hq > .is-it > .is-ac[hidden] { display: none; }
 
 /* A citation in a channel's speech before it is read (speech-quote.ts, workflow-chips.ts): the link as written, a quiet button. */
 .is-quote { display: inline; }

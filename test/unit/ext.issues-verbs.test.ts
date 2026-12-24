@@ -22,6 +22,7 @@ import { openIssuesStore } from '../../extensions/issues/daemon/store.ts'
 import { INSTRUCTIONS, inputOf, ISSUE_VERBS, registerIssueVerbs, SUMMARY } from '../../extensions/issues/daemon/verbs.ts'
 import { OUTLINE_HELP } from '../../extensions/issues/outline-rules.ts'
 import { ARGS, type IssueEvent } from '../../extensions/issues/schema.ts'
+import { blocking } from './issues-hold-fixture.ts'
 
 const homes: string[] = []
 after(async () => { for (const h of homes) await fsIo.rm(h) })
@@ -74,12 +75,27 @@ describe('the input schemas come from ARGS', () => {
 
   test('the shapes ARGS uses come out as JSON Schema; a description for an argument that does not exist is refused', () => {
     assert.deepEqual(jsonSchemaOf(ARGS.list.shape.limit), { type: 'integer', minimum: 1, maximum: 200 })
-    assert.deepEqual(jsonSchemaOf(ARGS.list.shape.stage), { type: 'array', items: { type: 'string', enum: ['planning', 'doing', 'presenting', 'closed'] } })
+    assert.deepEqual(jsonSchemaOf(ARGS.list.shape.stage), { type: 'array', items: { type: 'string', enum: ['planning', 'impeded', 'doing', 'presenting', 'closed'] } })
     assert.deepEqual(jsonSchemaOf(ARGS.read.shape.issue), { type: ['string', 'number'] })
     assert.deepEqual(jsonSchemaOf(ARGS.approve.shape.items), { type: 'array', items: { type: 'string' }, minItems: 1 })
     assert.deepEqual(jsonSchemaOf(ARGS.resolve.shape.reopen), { type: 'boolean', enum: [true] })
     assert.throws(() => inputSchemaOf(ARGS.close, { issue: 'x', nota: 'y' }), /"nota"/)
     assert.throws(() => jsonSchemaOf(z.date()), /ZodDate/)
+  })
+
+  test('set takes a started issue back to planning with started: false, refused while a step is doing; true is not accepted', async () => {
+    assert.deepEqual(jsonSchemaOf(ARGS.set.shape.started), { type: 'boolean', enum: [false] })
+    const { call } = await bench()
+    await call('create', { title: 'A', plan: '> um' })
+    assert.equal(data(await call('set', { issue: 1, started: true })).error, 'bad-arg')
+    const refused = await call('set', { issue: 1, started: false })
+    assert.equal(data(refused).error, 'bad-state')
+    assert.match(refused.text, /há passo fazendo: p1 "um"/)
+    await call('item', { issue: 1, ids: ['p1'], state: 'done' })
+    assert.equal(data(await call('read', { issue: 1 })).summary.started, true)
+    await call('set', { issue: 1, started: false })
+    assert.equal(data(await call('read', { issue: 1 })).summary.started, false)
+    assert.match((await call('read', { issue: 1, activity: true })).text, /voltou a issue a planejar/)
   })
 
   test('the plan verb carries the outline format, and the door instructions are a few short lines that do not push', () => {
@@ -198,6 +214,59 @@ describe('the acts answer briefly and refuse with a code', () => {
     assert.match(logs.at(-1)!, /issues list chamado por a1 sem prova de identidade/)
   })
 
+  test('an impediment through the verb: refused with everything that is missing, checked against the other issues, read, changed and taken away', async () => {
+    const { call, ctx } = await bench(() => new Date('2026-12-20T10:00:00.000Z'))
+    await call('create', { title: 'A', plan: 'Marco\n  um' })
+    await call('create', { title: 'B' })
+    await call('create', { title: 'C' })
+    await call('close', { issue: 3 })
+    const bare = await call('item', { issue: 1, ids: ['p2'], state: 'blocked', why: 'falta algo' })
+    assert.equal(data(bare).error, 'bad-hold')
+    assert.match(bare.text, /p2 "um" não foi impedido.*Falta: reason .*; plan .*; wait .*Exemplo: issues_item \{"issue":"#1","ids":\["p2"\],"state":"blocked","hold":\{/)
+    assert.equal((await ctx.store.get('i_0000000')).doc.plan[1]!.why, undefined, 'nothing was written')
+    const hold = { reason: 'depende da B', plan: 'sigo quando ela fechar' }
+    const tryWait = async (issue: string | number): Promise<string> => (await call('item', { issue: 1, ids: ['p2'], state: 'blocked', hold: { ...hold, wait: { issue } } })).text
+    assert.match(await tryWait('#9'), /não existe a issue #9/)
+    assert.match(await tryWait(1), /#1 é esta mesma issue/)
+    assert.match(await tryWait('#3'), /#3 já está encerrada/)
+    assert.match(await tryWait('B'), /não é uma referência de issue/)
+
+    const ok = await call('item', { issue: 1, ids: ['p2'], state: 'blocked', hold: { ...hold, wait: { issue: '#2' } } })
+    assert.match(ok.text, /marcou "um" como \S+: depende da B; espera a #2 fechar; rever até/)
+    assert.match(ok.text, /Prazo para rever: .* \(sugerido: 1 dia\)/)
+    assert.deepEqual([data(ok).hold.wait, data(ok).hold.review], [{ issue: 'i_0000001', number: 2 }, '2026-12-21T10:00:00.000Z'], 'by id, even when given as #N')
+    for (const args of [{}, { item: 'p2' }, { section: 'plan' }, { all: true }]) assert.match((await call('read', { issue: 1, ...args })).text, /motivo: depende da B; espera a #2 fechar; rever até .*\n +saída: o agente resolve: sigo quando ela fechar\n +revisão: o tether chama o dono quando a #2 fechar, ou no prazo/, JSON.stringify(args))
+    assert.equal(data(await call('read', { issue: 1 })).summary.hold.turn, 'issue')
+
+    const later = await call('item', { issue: 1, ids: ['p2'], hold: { review: '3h' } })
+    assert.match(later.text, /mudou o impedimento de "um" \(prazo\)/)
+    assert.doesNotMatch(later.text, /sugerido/)
+    for (const review of ['', null]) assert.match((await call('item', { issue: 1, ids: ['p2'], hold: { review } })).text, /o prazo se muda, não se tira/)
+    const free = await call('item', { issue: 1, ids: ['p2'], state: 'doing' })
+    assert.match(free.text, /marcou "um" como fazendo; estava \S+: depende da B; espera a #2 fechar; rever até/)
+    assert.equal(data(await call('read', { issue: 1 })).summary.hold, undefined)
+  })
+
+  test('ask with holds: one call asks and blocks, says the deadline, and the tie reads on the question and on the step', async () => {
+    const { call, ctx } = await bench(() => new Date('2026-12-20T10:00:00.000Z'))
+    await call('create', { title: 'A', plan: 'Marco\n  um\n  dois' })
+    for (const [args, error] of [[{ holds: 'p1' }, 'group-state'], [{ holds: 'p2', review: 'logo' }, 'bad-hold'], [{ review: '2h' }, 'bad-arg']] as const) assert.equal(data(await call('ask', { issue: 1, question: 'qual?', ...args })).error, error)
+    const { doc } = await ctx.store.get('i_0000000')
+    assert.deepEqual([doc.questions.length, doc.rev], [0, 1], 'nothing was written')
+
+    const asked = await call('ask', { issue: 1, question: 'qual?', holds: 'p2' })
+    assert.match(asked.text, /perguntou "qual\?"; marcou "um" como \S+: qual\?; espera a resposta de q4 "qual\?"/)
+    assert.match(asked.text, /Prazo para rever: .* \(sugerido: 1 dia\); para mudar/)
+    assert.deepEqual([data(asked).hold.wait, data(asked).rev], [{ question: 'q4' }, 2])
+    assert.doesNotMatch((await call('ask', { issue: 1, question: 'e agora?', holds: 'p2' })).text, /sugerido/, 'the deadline it had')
+    for (const args of [{}, { item: 'q5' }, { section: 'questions' }, { all: true }]) assert.match((await call('read', { issue: 1, ...args })).text, /q5 \[em aberto\] e agora\?\n +segura o passo p2 "um"/, JSON.stringify(args))
+    assert.doesNotMatch((await call('read', { issue: 1, item: 'q4' })).text, /segura/)
+    await call('resolve', { issue: 1, item: 'q5', answer: 'já' })
+    assert.match((await call('read', { issue: 1, item: 'q5' })).text, /respondida.*\n.*já\n +segura o passo p2 "um"/)
+    await call('item', { issue: 1, ids: ['p2'], state: 'doing' })
+    assert.doesNotMatch((await call('read', { issue: 1, item: 'q5' })).text, /segura/)
+  })
+
   test('the owner and whom the issue is for are told by the notifier, and the verb answers at once', async () => {
     const { call, delivered, notifier } = await bench()
     await call('create', { title: 'A', owner: 'bia', to: 'ana', deliverables: [{ text: 'x', passlist: ['y'] }] }, ANA)
@@ -238,7 +307,7 @@ describe('read', () => {
     await call('create', { title: 'Grande', description: 'x'.repeat(5000), plan: outline, deliverables: [{ text: 'a', passlist: ['b'] }] })
     await call('item', { issue: 1, ids: ['p2'], state: 'done' })
     await call('item', { issue: 1, ids: ['p3', 'p4'], state: 'doing' })
-    await call('item', { issue: 1, ids: ['p502'], state: 'blocked' })
+    await call('item', { issue: 1, ...blocking('p502') })
     for (let i = 0; i < 30; i++) await call('ask', { issue: 1, question: `pergunta ${i} com algum texto` })
     const r = await call('read', { issue: 1 })
     const dataBytes = JSON.stringify(r.data).length
@@ -246,7 +315,7 @@ describe('read', () => {
     assert.ok(r.text.length < 12_000, `text is ${r.text.length}`)
     assert.ok(dataBytes < 2_000, `data is ${dataBytes}`)
     assert.ok(lines(r).length < 100)
-    assert.match(r.text, /p502 ! passo B0/, 'what is blocked comes before what only waits')
+    assert.match(r.text, /p502 ! passo B0\n +motivo: falta a chave; espera a internet voltar; rever até [\d/]+ [\d:]+\n +saída: o agente resolve: peço a chave e sigo\n +revisão: o tether chama o dono quando a internet voltar, que ele mesmo checa a cada 2 minutos, ou no prazo\n/, 'what is blocked comes before what only waits, with its impediment')
     assert.match(r.text, /^#1 "Grande" \(i_0000000\) · andando · rev \d+\n/)
     assert.match(r.text, new RegExp(`Descrição: x{${DEFAULT_DESCRIPTION}}… \\(5000 caracteres`))
     assert.match(r.text, /Espera pela pessoa \(perguntas\):[\s\S]*… e mais 20/)
@@ -332,7 +401,7 @@ describe('list', () => {
     assert.deepEqual(a.ids, c.ids)
     const page = await b.call('list', { closed: true })
     assert.equal(lines(page).length, 1 + 50 + 1, 'the default page is 50 lines, the total and the way on')
-    assert.match(page.text, /^300 issues \(mostrando 50\)\. Por fase \(com os mesmos filtros\): planejando \d+, andando \d+, apresentando \d+, encerradas 250\./)
+    assert.match(page.text, /^300 issues \(mostrando 50\)\. Por fase \(com os mesmos filtros\): planejando \d+, impedidas \d+, andando \d+, apresentando \d+, encerradas 250\./)
     assert.match(lines(page).at(-1)!, /^Há mais: repita com cursor "/)
   })
 
@@ -417,7 +486,7 @@ describe('the requests of the screen', () => {
 })
 
 describe('the text is all the agent sees (textComplete)', () => {
-  const LEGEND = 'marcas: x feito, > fazendo, ! travado, . a fazer, - deixado de lado'
+  const LEGEND = 'marcas: x feito, > fazendo, ! impedido, . a fazer, - deixado de lado'
 
   test('only list and read leave the data out of the MCP door; an act keeps text and JSON', async () => {
     const b = await bench()
@@ -441,8 +510,8 @@ describe('the text is all the agent sees (textComplete)', () => {
     await b.call('ask', { issue: 3, question: 'qual?' })
     await b.call('set', { issue: 2, owner: '' })
     const r = await b.call('list', { limit: 2 })
-    assert.match(r.text, /^3 issues \(mostrando 2\)\. Por fase \(com os mesmos filtros\): planejando 2, andando 1/)
-    assert.match(r.text, /#3 \(i_0000002\) "T2" · andando · dono ana \(a1\) · para bia \(b1\) · espera a pessoa: \d+ · x/)
+    assert.match(r.text, /^3 issues \(mostrando 2\)\. Por fase \(com os mesmos filtros\): planejando 3, impedidas 0, andando 0/)
+    assert.match(r.text, /#3 \(i_0000002\) "T2" · planejando · dono ana \(a1\) · para bia \(b1\) · espera a pessoa: \d+ · x/)
     assert.match(r.text, /#2 \(i_0000001\) "T1" · planejando · dono ninguém · para bia \(b1\)/)
     assert.match(r.text, new RegExp(`Há mais: repita com cursor "${data(r).next}"`))
     const noName = await b.call('list', {})

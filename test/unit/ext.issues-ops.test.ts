@@ -206,6 +206,57 @@ describe('the notices', () => {
     assert.equal(delivery.waiting().find((w) => w.slot === 'b1')!.body.split('\n').length, 2)
   })
 
+  test('whom the issue is for hears once of a step that waits for its answer, by either verb; not of a change that keeps the question, a refusal, a plain question or its own act', async () => {
+    const { ctx, delivery, notifier } = await bench()
+    const told = async (): Promise<[string, string][]> => { await notifier.settled(); const out = delivery.waiting().map((w): [string, string] => [w.slot, w.body]); delivery.arrive(); return out }
+    await ops.createIssue(ctx, ANA, { title: 'Deploy', to: 'bia', plan: 'um\ndois' })
+    await ops.ask(ctx, ANA, { issue: 1, question: 'solta?' })
+    await assert.rejects(ops.ask(ctx, ANA, { issue: 1, question: 'x?', holds: 'p1', review: '40d' }), code('bad-hold'))
+    assert.deepEqual(await told(), [])
+
+    await ops.ask(ctx, ANA, { issue: 1, question: 'qual?', holds: 'p1' })
+    const [first, ...others] = await told()
+    assert.deepEqual([first![0], others.length, first![1].split('\n').length], ['b1', 0, 1])
+    assert.match(first![1], /q4: ana precisa da sua resposta: "qual\?"\. A pergunta segura o passo p1 "um".*issues_resolve \{"issue":"#1","item":"q4"/)
+    await ops.changeItems(ctx, ANA, { issue: 1, ids: ['p1'], hold: { review: '3h' } })
+    assert.deepEqual(await told(), [])
+    await ops.changeItems(ctx, ANA, { issue: 1, ids: ['p2'], state: 'blocked', hold: { reason: 'r', wait: { question: 'q3' } } })
+    assert.deepEqual((await told()).map(([s, b]) => [s, b.split('\n').length, /q3: .*o passo p2 "dois", por este motivo: r\./.test(b)]), [['b1', 1, true]])
+
+    await ops.resolve(ctx, BIA, { issue: 1, item: 'q4', answer: 'azul' })
+    assert.deepEqual((await told()).map(([s, b]) => [s, /o passo p1 "um", que continua impedido: agora é a sua vez/.test(b)]), [['a1', true]])
+    assert.equal((await ops.readDocument(ctx, 1)).plan[0]!.state, 'blocked')
+    await ops.ask(ctx, BIA, { issue: 1, question: 'eu mesma?', holds: 'p1' })
+    assert.deepEqual(await told(), [], 'the one who acted')
+    await ops.setProperties(ctx, ANA, { issue: 1, to: '' })
+    await ops.ask(ctx, ANA, { issue: 1, question: 'e você?', holds: 'p1' })
+    assert.deepEqual(await told(), [], 'the person')
+  })
+
+  test('voltar a planejar ends the impediments in the same act; the open questions stay; a step doing refuses it all', async () => {
+    const { ctx, delivery, notifier } = await bench()
+    await ops.createIssue(ctx, ANA, { title: 'Deploy', plan: 'um\n> dois' })
+    await ops.ask(ctx, ANA, { issue: 1, question: 'qual?', holds: 'p1' })
+    await assert.rejects(ops.setProperties(ctx, GUGA, { issue: 1, started: false }), code('bad-state', /p2 "dois"/))
+    assert.equal((await ops.readDocument(ctx, 1)).plan[0]!.state, 'blocked')
+    await ops.changeItems(ctx, ANA, { issue: 1, ids: ['p2'], state: 'planned' })
+    const r = await ops.setProperties(ctx, GUGA, { issue: 1, started: false, title: 'Outro' })
+    assert.deepEqual([r.summary.started, r.summary.hold, r.summary.title, r.items.map((i) => i.id)], [false, undefined, 'Outro', ['p1']])
+    assert.deepEqual(r.entries.map((e) => [e.act, e.by]), [['set', 'user'], ['set', 'user'], ['state', 'user']])
+    assert.match(r.entries[2]!.text, /^marcou "um" como a fazer; estava \S+: qual\?; espera a resposta de q3/)
+    const doc = await ops.readDocument(ctx, 1)
+    assert.deepEqual([doc.plan[0]!.state, doc.plan[0]!.hold, doc.questions[0]!.state], ['planned', undefined, 'open'])
+    // The owner is told, once; of its own gesture, not.
+    await notifier.settled()
+    assert.deepEqual(delivery.waiting(), [{ slot: 'a1', body: '#1 "Outro": Guga voltou a issue a planejar: os impedimentos acabaram, e os passos que estavam impedidos voltaram para "a fazer" → issues_read {"issue":"#1"}' }])
+    delivery.arrive()
+    await ops.changeItems(ctx, ANA, { issue: 1, ids: ['p1'], state: 'doing' })
+    await ops.changeItems(ctx, ANA, { issue: 1, ids: ['p1'], state: 'planned' })
+    await ops.setProperties(ctx, ANA, { issue: 1, started: false })
+    await notifier.settled()
+    assert.deepEqual(delivery.waiting(), [])
+  })
+
   test('a delivery that fails does not fail the act: it is logged, and its line goes with the next', async () => {
     const { ctx, delivery, notifier, logs } = await bench()
     await ops.createIssue(ctx, ANA, { title: 'Deploy' })

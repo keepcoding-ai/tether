@@ -6,7 +6,7 @@ import { EXTERNAL_HINT, openHint, type LinkHow } from '../../../app/renderer/lin
 import type { Summary } from '../schema.ts'
 import { newerSummary } from './doc-rules.ts'
 import { waitingPause } from './view-rules.ts'
-import { BLOCKED_ISSUES, PAUSE_MANY, PROP_LABEL, STAGE_MANY, TAG_WORD, STAGE_NAME, PAUSE_NAME } from '../words.ts'
+import { BLOCKED_ISSUES, PAUSE_MANY, PROP_LABEL, STAGE_MANY, TAG_WORD, STAGE_NAME, PAUSE_NAME, WITH_BLOCKED_STEP } from '../words.ts'
 
 export const DAY = 864e5
 /** An open issue with no change for this many days is "parada". */
@@ -55,10 +55,10 @@ export const waitsAgain = (s: Summary, since: number): boolean => s.withYou > 0 
 // ---- the moment ----------------------------------------------------------------------------
 
 const cap = (w: string): string => w.charAt(0).toUpperCase() + w.slice(1)
-export type Moment = 'you' | 'doing' | 'presenting' | 'stale' | 'planning' | 'suspended' | 'hibernated'
+export type Moment = 'you' | 'doing' | 'impeded' | 'presenting' | 'stale' | 'planning' | 'suspended' | 'hibernated'
 /** The groups of "momento", in the page's order. */
 export const MOMENTS: readonly (readonly [Moment, string])[] = [
-  ['you', 'Esperam você'], ['doing', cap(STAGE_MANY.doing)], ['presenting', cap(STAGE_MANY.presenting)], ['stale', 'Paradas'], ['planning', cap(STAGE_MANY.planning)], ['suspended', cap(PAUSE_MANY.suspended)], ['hibernated', cap(PAUSE_MANY.hibernated)],
+  ['you', 'Esperam você'], ['doing', cap(STAGE_MANY.doing)], ['impeded', cap(STAGE_MANY.impeded)], ['presenting', cap(STAGE_MANY.presenting)], ['stale', 'Paradas'], ['planning', cap(STAGE_MANY.planning)], ['suspended', cap(PAUSE_MANY.suspended)], ['hibernated', cap(PAUSE_MANY.hibernated)],
 ]
 /** Groups that start folded while nothing is searched. */
 export const SHUT: ReadonlySet<string> = new Set(['suspended', 'hibernated'])
@@ -71,20 +71,21 @@ export function momentOf(s: Summary, now: number): Moment {
   return s.stage === 'closed' ? 'planning' : s.stage
 }
 
-/** The word of a `stateOf` key, as the pad shows it ("travada" when everything left is blocked). */
+/** The word of a `stateOf` key, as the pad shows it. */
 export function stateWord(state: string): string {
-  if (state === 'blocked') return 'travada'
+  if (state === 'blocked') return WITH_BLOCKED_STEP
   if (state === 'suspended' || state === 'hibernated') return PAUSE_NAME[state]
   return STAGE_NAME[state as keyof typeof STAGE_NAME] ?? state
 }
 
-/** The state word beside the title: "blocked" when everything left is blocked, a pause, else the stage. */
+/** The state word beside the title: a pause, "blocked" when a step is blocked and none is doing in an issue that is not `impeded` (a delivery came back), else the stage. */
 export function stateOf(s: Summary): string {
   if (s.stage === 'closed') return 'closed'
   if (s.pause) return s.pause.kind
-  return s.counts.blocked > 0 && s.counts.doing === 0 ? 'blocked' : s.stage
+  return s.stage !== 'impeded' && s.counts.blocked > 0 && s.counts.doing === 0 ? 'blocked' : s.stage
 }
-export const isBlocked = (s: Summary): boolean => stateOf(s) === 'blocked'
+/** Impeded, or with a blocked step and none doing; an issue at rest is not. */
+export const isBlocked = (s: Summary): boolean => { const state = stateOf(s); return state === 'impeded' || state === 'blocked' }
 
 // ---- search terms and filters --------------------------------------------------------------
 
@@ -174,7 +175,7 @@ export function chipName(f: Filter, names: Names & { owner(id: string): string }
   if (f.k === 'owner') return names.owner(f.v)
   if (f.k === 'desk') return names.desk(f.v) || 'fora de mesa'
   if (f.k === 'ask') return 'espera você'
-  if (f.k === 'blocked') return 'travadas'
+  if (f.k === 'blocked') return BLOCKED_ISSUES[1]
   return f.v
 }
 
@@ -183,7 +184,7 @@ export interface FilterRow { k: FilterKind; v: string; label: string; count: num
 export interface FilterMenu { quick: FilterRow[]; tags: FilterRow[]; owners: FilterRow[]; desks: FilterRow[] }
 
 /**
- * The rows of "Filtrar": the two quick ones ("espera você", "travadas"), then the tags, owners and desks of the open issues, each with its
+ * The rows of "Filtrar": the two quick ones ("espera você", "impedidas"), then the tags, owners and desks of the open issues, each with its
  * count. A tag, owner or desk no open issue holds is left out unless it is already a filter (so it can be taken off).
  */
 export function filterMenuOf(items: readonly Summary[], filters: readonly Filter[], pool: { owners: ReadonlyMap<string, string>; desks: ReadonlyMap<string, string>; tags: readonly string[] }, deskNone = 'fora de mesa'): FilterMenu {

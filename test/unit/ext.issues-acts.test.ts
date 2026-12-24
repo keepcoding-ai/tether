@@ -319,7 +319,7 @@ describe('the issue: rename, owner, to, tags, close, reopen, activity', () => {
     assert.deepEqual(r.menuIds(), [
       'issues.rename', '-', 'issues.discuss', 'issues.discuss-other', '-',
       'issues.tags', 'issues.people', 'issues.owner', 'issues.to', 'issues.channel', 'issues.channel-link', 'issues.channel-create', 'issues.desk-move', 'issues.desk-to-d_obra', 'issues.desk-to-d_casa', '-', 'issues.desk-to-drawer', 'issues.desk-to-drawer-2', 'issues.desk-to-drawer-3', 'issues.desk-to-drawer-4',
-      'issues.workflow', 'issues.wf-write', 'issues.wf-apply', '-',
+      'issues.workflow', 'issues.wf-write', 'issues.wf-apply', '-', 'issues.replan', '-',
       'issues.mine', 'group:Dormir', 'issues.suspend', 'issues.hibernate', 'group:Pasta e link', 'issues.copy-link', 'issues.activity', '-', 'issues.close',
     ])
 

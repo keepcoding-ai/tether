@@ -14,6 +14,7 @@
 // Nothing here measures, nothing is on a timer, and a hidden tab only marks the rows it must redo when it shows again.
 import type { PickSpec } from '../../../app/renderer/ext-api.ts'
 import { icon } from '../../../app/renderer/icons.ts'
+import { stepsByQuestion } from '../hold-view.ts'
 import { isTopicId, USER } from '../rules.ts'
 import { channelNameFor, channelRowIds, discussIn, membersWord, otherChannels, quoteOf, type ChannelInfo, type DiscussFeed } from './channel-rules.ts'
 import { DISCUSS_ROW, LINK_ROW, OTHER_ROW, TALK_TEXT } from './item-strip.ts'
@@ -37,7 +38,7 @@ export interface ActMenuHead { heading: string }
 export type ActMenuEntry = ActMenuRow | ActMenuHead
 
 /** The requests of the person's gestures (the client's own methods). */
-export type ActsClient = Pick<IssuesClient, 'resolve' | 'answerAgain' | 'discuss' | 'approve' | 'returnDeliverable' | 'markYours' | 'addYours' | 'editYours' | 'removeYours' | 'rename' | 'setOwner' | 'setDescription' | 'setTo' | 'setTags' | 'setChannel' | 'setDesk' | 'close' | 'reopen' | 'list' | 'suspend' | 'hibernate' | 'resume'>
+export type ActsClient = Pick<IssuesClient, 'resolve' | 'reopenQuestion' | 'backToPlanning' | 'answerAgain' | 'discuss' | 'approve' | 'returnDeliverable' | 'markYours' | 'addYours' | 'editYours' | 'removeYours' | 'rename' | 'setOwner' | 'setDescription' | 'setTo' | 'setTags' | 'setChannel' | 'setDesk' | 'close' | 'reopen' | 'list' | 'suspend' | 'hibernate' | 'resume'>
 
 /** The channels, as the issue's acts use them: the directory, the creation of one and the way to take a quote to one. */
 export interface ActsChannels extends DiscussFeed {
@@ -302,9 +303,9 @@ export class Acts implements RowActs {
     if (own.linksSig !== sig) {
       own.linksSig = sig
       own.links = acts.map((a) => {
-        const b = button(`is-ac${a.primary ? ' pri' : ''}`, a.label)
+        const b = button(`is-ac${a.primary ? ' pri' : ''}${a.id === 'undo' ? ' quiet' : ''}`, a.label)
         // The full form's buttons carry the glyph of what they do; the light form's are words in the line.
-        if (full) b.insertBefore(icon(a.id === 'return' ? 'arrow-u-up-left' : a.id === 'talk' ? 'chat-circle-dots' : 'check'), b.childNodes[0] ?? null)
+        if (full && a.id !== 'undo') b.insertBefore(icon(a.id === 'return' ? 'arrow-u-up-left' : a.id === 'talk' ? 'chat-circle-dots' : 'check'), b.childNodes[0] ?? null)
         b.dataset.act = a.id
         tagged(b, 'acts')
         b.disabled = busy
@@ -544,6 +545,7 @@ export class Acts implements RowActs {
       case 'approve': void this.approve(id); break
       case 'talk': void this.talk(id); break
       case 'mark': e.preventDefault(); void this.mark(id); break
+      case 'undo': void this.undo(id); break
       case 'dismiss': this.notes.delete(id); this.touch(id); this.sections?.relayout(); break
       default: return false
     }
@@ -692,6 +694,8 @@ export class Acts implements RowActs {
     if (f.kind === 'a') {
       const over = f.over?.taken !== undefined
       if (over && text === '') return
+      // It holds a step: its row stays in "O que impede", with the way to take the answer back, and the turn is the owner's.
+      const holds = stepsByQuestion(this.host.doc()?.plan ?? []).has(f.id)
       const r = await this.run(f.id, () => (over ? client.answerAgain(issue, f.id, text) : client.resolve(issue, f.id, text || undefined)))
       if (r === undefined) {
         // An event that came while it ran was left for now.
@@ -700,7 +704,10 @@ export class Acts implements RowActs {
         return
       }
       this.close(f.key, false)
-      this.after(f.id, near)
+      if (!holds) { this.after(f.id, near); return }
+      const owner = this.host.doc()?.summary.owner === USER ? '' : this.ownerWord()
+      if (owner && !this.disposed) this.host.say(`O tether acorda ${owner} com a sua resposta`)
+      this.stay(f.id)
     } else if (f.kind === 'r') {
       if (text === '') { stay('Escreva o que falta ou está errado: sem isso quem entregou não sabe o que refazer.'); return }
       const r = await this.run(f.id, () => client.returnDeliverable(issue, f.id, text))
@@ -731,6 +738,12 @@ export class Acts implements RowActs {
     // While the request ran the row was kept in the page: if its event came first, it goes to the folded group only now.
     if (!this.disposed && this.host.visible()) this.sections?.relayout()
     this.after(id, near)
+  }
+
+  /** Takes back her answer to a question that still holds a step: it waits for her again, where it is. */
+  private async undo(id: string): Promise<void> {
+    await this.run(id, () => this.host.client.reopenQuestion(this.host.issue, id))
+    this.stay(id)
   }
 
   private async mark(id: string): Promise<void> {
@@ -910,7 +923,7 @@ export class Acts implements RowActs {
    * What the person says to one agent about the issue or the item: a box at the foot of the agent's tab (agent-ask.ts); where there
    * is none, the app's box that asks a typed text, saying to whom and about what. It goes signed by her, with the address; the agent's tab comes to the front once it went, never under what she is typing.
    */
-  private async tellAgent(agent: { id: string; name: string }, item: string | undefined): Promise<void> {
+  async tellAgent(agent: { id: string; name: string }, item: string | undefined): Promise<void> {
     const quote = this.quoted(item)
     if (!quote) return
     const card = cardView(this.host.doc()!, item)
@@ -987,6 +1000,7 @@ export class Acts implements RowActs {
       ...submenu('issues.channel', 'chats-circle', 'Canal', this.channelRows(doc.summary.channel !== undefined)),
       ...this.deskRows(doc.summary.desk),
       ...submenu('issues.workflow', 'checks', 'Workflow', flow),
+      ...this.replanRows(doc.summary),
       ...(closed ? [] : [grouped<ActMenuRow>({ id: 'issues.mine', icon: 'plus', label: 'Nova tarefa minha', run: () => { this.open('n', '') } })]),
       ...(this.host.pickAttachment ? [grouped<ActMenuRow>({ id: 'issues.attach', icon: 'paperclip', label: 'Anexar um arquivo…', run: () => { this.host.pickAttachment!() } })] : []),
       ...(this.host.openFolderWindow ? [grouped<ActMenuRow>({ id: 'issues.folder', icon: 'folder-open', label: 'Abrir a pasta da issue', run: () => { this.host.openFolderWindow!() } })] : []),
@@ -1106,6 +1120,17 @@ export class Acts implements RowActs {
       kids.push({ id: 'issues.desk-out', icon: 'sign-out', label: 'Fora de mesa', run: () => { void this.takeOutOfDesk() }, disabled: busy })
     }
     return [{ id: 'issues.desk-move', icon: 'squares-four', label: 'Levar para', children: kids, run: () => {}, disabled: kids.length === 0 }]
+  }
+
+  /** "Voltar a planejar": only of an issue that started, with no step being done (the daemon refuses it then). */
+  private replanRows(s: Summary): ActMenuRow[] {
+    if (!s.started || s.closedAt !== undefined || s.stage === 'planning' || s.counts.doing > 0) return []
+    return [{ id: 'issues.replan', icon: 'arrow-u-up-left', label: 'Voltar a planejar', hint: 'sai do andamento, o plano fica', run: () => { void this.replan() }, disabled: this.running('replan') }]
+  }
+
+  private async replan(): Promise<void> {
+    const r = await this.issueAct('replan', () => this.host.client.backToPlanning(this.host.issue))
+    if (r && !this.disposed) this.host.say('A issue voltou a planejar.')
   }
 
   /** The rows about the pause: to suspend or hibernate (not the one it already is), and to resume only while paused. A closed issue has none. */

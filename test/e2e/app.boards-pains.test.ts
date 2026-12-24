@@ -10,14 +10,14 @@
 // (stage, owner, tags, desk, pause, what it holds: questions and deliveries) are read from the daemon at the start and after EVERY gesture; a
 // gesture may change only what the person asked for (the diff is asserted exactly), and after each undo the snapshot equals the one before
 // the gesture. At the end everything equals the start except what cannot be undone by design: the approval and the return sent after their 5 s.
-// Plus the count: the whole walk makes no timer of the board but the 5 s hold, a rest with the pass open makes none, a hidden board redraws nothing.
+// Plus the count: the whole walk makes no timer of the board but the 5 s hold and one deadline one-shot (an impeded issue's), a rest with the pass open makes none, a hidden board redraws nothing.
 // Run alone: node --test test/e2e/app.boards-pains.test.ts   (one E2E at a time: the build is remade)
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
 import type { Page } from 'playwright-core'
 import { removeHome, tempHome, uniquePipe } from '../unit/daemon.helpers.ts'
-import { ask, build, follow, freeRamGB, launch, Owner, pastBoot, seedIssue, sleep, snap, untilTrue, writeSettings, type StageName } from './boards-kit.ts'
+import { ask, build, follow, freeRamGB, launch, Owner,seedIssue, sleep, snap, untilTrue, writeSettings, type StageName } from './boards-kit.ts'
 import { COUNTER_SCRIPT, counted, mark } from './boards-perf-kit.ts'
 
 declare const window: any
@@ -68,7 +68,6 @@ test('boards pains: order, one by one, many at once, columns and tidy up, walked
     await page.waitForFunction(() => typeof window.__tether.ext?.boards?.board === 'function' && typeof window.__tether.ext?.boards?.boardStats === 'function')
     await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0]; w?.unmaximize(); w?.setContentSize(1366, 900) })
     await sleep(500)
-    const booted = errs.length // the boot here is the first one and the reload
 
     // ---- the set-up the person already has: two agents, a second desk, an issue on a desk ----
     const mk = (name: string): Promise<string> => page.evaluate(async ([n, cwd]) => (await window.tether.request({ t: 'create', kind: 'claude', cwd, name: n, start: false })).slot.slotId as string, [name, home] as const)
@@ -247,9 +246,9 @@ test('boards pains: order, one by one, many at once, columns and tidy up, walked
     assert.equal(await inField(1), true, 'the keyboard is in the field')
     await page.keyboard.press('Enter')
     await until((s) => s.one.open === id(2))
-    // Its open question is all that made it "doing" (rules.ts `stageOf`): answered, it reads "planning" again.
-    const b1 = await changed('follow the suggestion of 1', ['1.items', '1.stage'])
-    assert.deepEqual([b1[1].stage, cur[1].stage], ['doing', 'planning'])
+    // It never started: an open question leaves it in "planning", before and after the answer (rules.ts `stageOf`).
+    const b1 = await changed('follow the suggestion of 1', ['1.items'])
+    assert.deepEqual([b1[1].stage, cur[1].stage], ['planning', 'planning'])
     assert.match(await foot(), /Respondida: “verde”/)
     await lundo()
     await until((s) => s.one.open === id(1) && s.one.asks > 0)
@@ -348,15 +347,16 @@ test('boards pains: order, one by one, many at once, columns and tidy up, walked
     await lundo()
     await until((s) => s.many.note === undefined && !s.many.busy && s.many.chosen.length === 3)
     await restored('undo of the mesa', bD)
-    // suspend on three, with a reason: they stay in sight, and the "doing" ones read "planning" while paused; one undo resumes exactly those
+    // suspend on three, with a reason: they stay in sight; the "doing" one (7) reads "impeded" while paused, the ones that never started
+    // (1 and 3) stay in "planning"; one undo resumes exactly those
     await choose([1, 3, 7])
     await pane.locator('.bd-lbat [data-k="suspend"]').click()
     await until((s) => /^Suspender 3/.test(s.many.ask || ''))
     await page.keyboard.type('espera o cliente')
     await page.keyboard.press('Enter')
     await until((s) => /suspensas/.test(s.many.note || '') && !s.many.busy)
-    const bS = await changed('suspend 1, 3, 7', ['1.pause', '1.stage', '3.pause', '3.stage', '7.pause', '7.stage'])
-    assert.deepEqual([1, 3, 7].map(n => [bS[n].stage, cur[n].stage]), [['doing', 'planning'], ['doing', 'planning'], ['doing', 'planning']])
+    const bS = await changed('suspend 1, 3, 7', ['1.pause', '3.pause', '7.pause', '7.stage'])
+    assert.deepEqual([1, 3, 7].map(n => [bS[n].stage, cur[n].stage]), [['planning', 'planning'], ['planning', 'planning'], ['doing', 'impeded']])
     for (const n of [1, 3, 7]) assert.equal(await row(n).count(), 1, `issue ${n} stays in sight`)
     await lundo()
     await until((s) => s.many.note === undefined && !s.many.busy && s.many.chosen.length === 3)
@@ -460,8 +460,14 @@ test('boards pains: order, one by one, many at once, columns and tidy up, walked
     const whole = await counted(page, app)
     const walkTimers = await page.evaluate(() => (window.__cnt.made as [string, string][]).map(([k, s]) => [k, s] as const))
     const boardMade = walkTimers.filter(([, s]) => /\bat (?:new )?(?:Board\w*|OneFlow|ManyFlow|ViewWatcher|ListView|PanelView|Hold)[. ]/.test(s) && !/Hold\.start/.test(s) && !/onBlur/.test(s))
-    console.log(`walk: timers made ${whole.made} (board's own besides the hold: ${boardMade.length}), requests ${whole.requests} (boards ${whole.boardRequests})`)
-    assert.deepEqual(boardMade.map(([k]) => k), [], 'the whole walk makes no timer of the board but the hold of an approval or return')
+    // A board in sight holds one one-shot aimed at the nearest deadline of its impeded issues (issues/renderer/deadline.ts). Exactly one
+    // is made here: once the approval of 2 is sent, that issue has started, nothing of it is being done and nothing waits, so its summary
+    // says when its owner is asked. Repaints with the same moment keep the timer, so a second one would be churn.
+    const deadlines = boardMade.filter(([, s]) => /\bat DeadlineTimer\.aim\b/.test(s))
+    const others = boardMade.filter((m) => !deadlines.includes(m))
+    console.log(`walk: timers made ${whole.made} (board's own besides the hold: ${others.length}, deadline: ${deadlines.length}), requests ${whole.requests} (boards ${whole.boardRequests})`)
+    assert.deepEqual(others.map(([k]) => k), [], 'the whole walk makes no timer of the board but the hold of an approval or return and the deadline one')
+    assert.equal(deadlines.length, 1, 'one deadline timer for the whole walk')
     await mark(page, app, false)
     // a rest with the pass open on a row: no timer, no frame, no request of the board
     await title(7).focus()
@@ -524,7 +530,7 @@ test('boards pains: order, one by one, many at once, columns and tidy up, walked
     console.log(`what stays changed: ${JSON.stringify(left)} (approved: ${approvedLater}, returned: ${returnedLater})`)
     assert.deepEqual(left, ['2.items', '4.items', '4.stage'], 'only the approval of 2 and the return of 4 (sent after their 5 s, which the issue cannot undo) remain')
     assert.deepEqual(Object.keys(end).filter(n => end[n].stage !== start[n].stage), ['4'], 'the one stage that moved is the issue the person gave back')
-    assert.deepEqual(pastBoot(errs, booted), [], 'no error in the console')
+    assert.deepEqual(errs, [], 'no error in the console')
     console.log(`boards pains: ${Math.round((Date.now() - t0) / 1000)} s, ${gb} GB free at the start`)
   } catch (e) {
     console.error(`FAILED: ${(e as Error).stack}`)

@@ -1,13 +1,15 @@
 // The plan as an indented outline: how an agent writes many lines in one act, and how a plan is written back as text.
 //   two spaces per level; an optional mark and a space; the text; ` | ` and the why
-//   x done   > doing   ! blocked   . planned   - parked   (no mark: planned)
+//   x done   > doing   . planned   - parked   (no mark: planned)
+//   ! blocked: only written back; as input it is refused, a step is blocked with its impediment (hold-rules.ts)
 // So `- text` is a PARKED item, never a markdown bullet. A text that starts like a mark is written with its mark (`. x marks`),
 // and a bar that stands alone inside a text is written `\|`. One bad line refuses the whole outline, naming the line.
 import { addToPlan, commit, guardPlan, openDraft, record, whereWords, type ActResult, type PlanDraftItem } from './plan-rules.ts'
+import { holdExample } from './hold-rules.ts'
 import { cut, IssueError, longText, quoted, wantLine, type Stamp } from './rules.ts'
 import type { ItemsDoc, PlanItem, PlanState } from './schema.ts'
 
-const STATE_OF: Record<string, PlanState> = { 'x': 'done', '>': 'doing', '!': 'blocked', '.': 'planned', '-': 'parked' }
+const STATE_OF: Record<string, PlanState> = { 'x': 'done', '>': 'doing', '.': 'planned', '-': 'parked' }
 const MARK_OF: Record<PlanState, string> = { done: 'x', doing: '>', blocked: '!', planned: '.', parked: '-' }
 /** The bar that starts the why, and how one that belongs to the text is written. */
 const WHY_RE = /(?:^| )\| /
@@ -16,7 +18,7 @@ const unescapeBars = (text: string): string => text.replace(/(^| )\\\|(?= |$)/g,
 const MARKED_RE = /^([x>!.-])(?:\s+(.*))?$/
 
 /** The grammar, for the description of the verbs that take an outline. */
-export const OUTLINE_HELP = 'one item per line, 2 spaces per level; optional mark before the text: `x` done, `>` doing, `!` blocked, `.` planned, `-` parked (so `- text` is a parked item, not a bullet); no mark is planned; ` | why` after the text'
+export const OUTLINE_HELP = 'one item per line, 2 spaces per level; optional mark before the text: `x` done, `>` doing, `.` planned, `-` parked (so `- text` is a parked item, not a bullet); no mark is planned (a step is blocked later, with `issues_item`); ` | why` after the text'
 
 /** The items of an outline, in order, each with its level (0 = the first). Blank lines are skipped. */
 export function parseOutline(outline: string): PlanDraftItem[] {
@@ -32,6 +34,7 @@ export function parseOutline(outline: string): PlanDraftItem[] {
     if (level > deepest) throw bad(`está no nível ${level + 1} e o máximo aqui é o ${deepest + 1}`, items.length === 0 ? 'comece a primeira linha sem recuo' : 'desça um nível por vez')
     const line = raw.trim()
     const marked = MARKED_RE.exec(line)
+    if (marked?.[1] === '!') throw bad('um passo não nasce impedido, porque impedir pede motivo, saída e prazo para rever', `escreva a linha sem a marca "!" e depois impeça o passo com o id que ele ganhar: ${holdExample('p3')}; se o texto começa mesmo com "!", escreva ". ! …"`)
     const body = marked ? marked[2] ?? '' : line
     const bar = WHY_RE.exec(body)
     const text = unescapeBars(bar ? body.slice(0, bar.index) : body)
@@ -51,7 +54,7 @@ export function parseOutline(outline: string): PlanDraftItem[] {
   return items
 }
 
-/** The plan as an outline that `parseOutline` reads back: marks, whys (in one line) and levels. A group carries a mark only when it is parked. */
+/** The plan as an outline that `parseOutline` reads back (but for the `!` of a blocked step): marks, whys (in one line) and levels. A group carries a mark only when it is parked. */
 export function formatOutline(plan: readonly PlanItem[]): string {
   const depth = new Map<string, number>()
   const groups = new Set(plan.map((i) => i.parent))

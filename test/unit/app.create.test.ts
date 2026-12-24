@@ -68,6 +68,11 @@ describe('duplicateRequest', () => {
     assert.deepEqual(duplicateRequest(slot({ profileId: 'gone' }), profiles), { t: 'create', kind: 'claude', cwd: 'D:\\atrium', start: true })
   })
 
+  test('a Claude Code conducted by an agent: tetherd copies who conducts it, and the tab keeps the agent\'s name; no args go in it', () => {
+    assert.deepEqual(duplicateRequest(slot({ kind: 'led-claude', name: 'Sara' }), profiles),
+      { t: 'create', kind: 'led-claude', cwd: 'D:\\atrium', start: true, sameLeadAs: 's1', name: 'Sara' })
+  })
+
   test('a panel without a profile duplicates without one; a shell keeps its kind', () => {
     assert.deepEqual(duplicateRequest(slot(), profiles), { t: 'create', kind: 'claude', cwd: 'D:\\atrium', start: true })
     assert.deepEqual(duplicateRequest(slot({ kind: 'shell', cwd: 'C:\\src', profileId: 'git-bash' }), profiles), { t: 'create', kind: 'shell', cwd: 'C:\\src', start: true })

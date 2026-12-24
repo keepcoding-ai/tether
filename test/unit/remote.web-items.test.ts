@@ -12,8 +12,9 @@ import { createItemLists } from '../../remote/web/src/items-lists.ts'
 import {
   activityOf, boardIssuesOf, boardMoreOf, boardsOf, cardActsOf, decisionOf, effortDocOf, effortPageOf, effortSub, issueActsOf, issueDocOf,
   issueEditOf, issueListBody, issuePageOf, issueSub, itemChangedOf, joinPage, listsOfChange, refusalOf, tagsOf, touches,
-  type IssueRow,
+  ISSUE_STAGES, STAGE_NAMES, STEP_NAMES, type IssueRow,
 } from '../../remote/web/src/items-rules.ts'
+import { ISSUE_STAGES as HOUSE_STAGES } from '../../src/remote/items.ts'
 import type { Reply } from '../../remote/web/src/live.ts'
 
 /** What the device receives for a line: the portal's projection of an extension's answer, as JSON. */
@@ -82,6 +83,32 @@ describe('items: the bodies, as the portal projects them', () => {
     assert.equal(stages[0]!.next, 'c1')
     const more = boardMoreOf(projected('boards.more', { id: 'b_0000001', stage: 'planning', issues: [summary({ id: 'i_abc1234' }), summary({ id: 'i_zzz9999', number: 8 })] }))!
     assert.deepEqual(joinPage(stages[0]!.rows, more.rows).map(r => r.id), ['i_abc1234', 'i_zzz9999'])
+  })
+
+  test('the stage impeded: the row says it, and a board of five stages is whole, the doing page split in two', () => {
+    const issue = (id: string, stage: string): Record<string, unknown> => summary({ id, stage })
+    const list = issuePageOf(projected('issues.list', { issues: [issue('i_imp0001', 'impeded'), issue('i_doi0001', 'doing')], total: 2, counts: {} }))!
+    assert.deepEqual(list.rows.map(r => r.stage), ['impeded', 'doing'])
+    assert.equal(issueDocOf(projected('issues.read', { summary: issue('i_imp0001', 'impeded') }))!.summary.stage, 'impeded')
+
+    const stage = (name: string, ids: string[], total: number, next?: string): Record<string, unknown> => ({ stage: name, issues: ids.map(i => issue(i, name)), total, ...(next ? { next } : {}) })
+    const board = (...stages: Record<string, unknown>[]) => boardIssuesOf(projected('boards.issues', { id: 'b_0000001', rev: 1, stages }))!
+      .map(p => [p.stage, p.rows.map(r => r.id), p.total, p.next])
+    assert.deepEqual(board(
+      stage('planning', ['i_pla0001'], 1), stage('impeded', ['i_imp0001'], 4, 'ci'), stage('doing', ['i_doi0001'], 2, 'cd'), stage('presenting', ['i_pre0001'], 1), stage('closed', ['i_clo0001'], 1),
+    ), [
+      ['planning', ['i_pla0001'], 1, undefined], ['impeded', ['i_imp0001'], 4, 'ci'], ['doing', ['i_doi0001'], 2, 'cd'],
+      ['presenting', ['i_pre0001'], 1, undefined], ['closed', ['i_clo0001'], 1, undefined],
+    ])
+    // A board of the impeded only: the answer cannot say there is no doing column, so an empty one is drawn.
+    assert.deepEqual(board(stage('impeded', ['i_imp0001'], 1)), [['impeded', ['i_imp0001'], 1, undefined], ['doing', [], 0, undefined]])
+    assert.deepEqual(board(stage('doing', ['i_doi0001'], 1)), [['doing', ['i_doi0001'], 1, undefined]])
+
+    const more = boardMoreOf(projected('boards.more', { id: 'b_0000001', stage: 'impeded', issues: [issue('i_imp0002', 'impeded')] }))!
+    assert.deepEqual(more.rows.map(r => r.stage), ['impeded'])
+    assert.deepEqual(ISSUE_STAGES.map(s => STAGE_NAMES[s]), ['Planejando', 'Impedida', 'Fazendo', 'Apresentando', 'Fechada'])
+    assert.equal(STEP_NAMES.blocked, 'impedido')
+    assert.deepEqual(ISSUE_STAGES, HOUSE_STAGES, 'one order on both ends')
   })
 
   test('efforts: the list, the document, an answered decision says its answer', () => {

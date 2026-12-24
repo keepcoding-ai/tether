@@ -330,7 +330,7 @@ test('talking about an issue: the title and the items, a question closed by talk
     let a0 = await doc(A)
     const p1 = planned('Contar o que você mais abre')
     await verbAs(god, 'item', { issue: A, ids: [planned('Clicar no tipo escreve o prefixo'), planned('Sete tipos com ícone e nome')], state: 'done' })
-    await verbAs(god, 'item', { issue: A, ids: [planned('Trilho de ícones na guia estreita')], state: 'blocked', why: 'espera a sua resposta sobre a guia estreita' })
+    await verbAs(god, 'item', { issue: A, ids: [planned('Trilho de ícones na guia estreita')], state: 'blocked', why: 'espera a sua resposta sobre a guia estreita', hold: { reason: 'espera a sua resposta sobre a guia estreita', plan: 'sigo com o que você disser', wait: { date: true }, review: '1d' } })
     await verbAs(god, 'item', { issue: A, ids: [p1], state: 'doing' })
     for (const [text, milestone, check] of [
       ['Estudo com as três propostas', 'Barra lateral com os tipos', 'Abra o estudo e compare as três.'],

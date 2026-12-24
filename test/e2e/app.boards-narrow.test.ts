@@ -1,7 +1,7 @@
 // E2E of the narrow kanban (extensions/boards, slice Q7) in the REAL app: private home and pipe, hidden window, the app's own tetherd, no LLM.
 // Where the columns do not all fit, the board's own choice (kept in its record, `kn`) says how they give way, the same three as the pane
 // groups' (menu "Mostrar colunas como", entries as "Mostrar painéis como"):
-//   1. wide: all four columns open, no mode applied, and the menu does not offer the choice;
+//   1. wide: all five columns open, no mode applied, and the menu does not offer the choice;
 //   2. narrow, sanfona horizontal (the default): the closed columns are 24 px rails, and the orange "espera você" shows on a closed one;
 //   3. sanfona vertical (chosen by the ⋯ menu): one 24 px bar per column, ONE open, bars above and below it, the board inside its place
 //      (nothing runs past), a click on a bar opens it and closes the other; the orange still shows on a closed bar;
@@ -27,7 +27,7 @@ const ISSUES: [string, StageName, boolean][] = [
   ['Pintar a janela', 'presenting', true],
   ['Pintar o muro', 'closed', false],
 ]
-const STAGES = ['planning', 'doing', 'presenting', 'closed']
+const STAGES = ['planning', 'impeded', 'doing', 'presenting', 'closed']
 
 /** What the screen shows of the kanban now, read in one pass. */
 interface Look {
@@ -103,7 +103,7 @@ test('boards narrow: three ways for a narrow kanban, kept in the board; rails of
 
     // ---- 1. wide: all open, no mode, no choice in the menu ----
     const wide = await look(page)
-    assert.deepEqual(wide.cols.map(c => c.stage), STAGES, 'four columns, in order')
+    assert.deepEqual(wide.cols.map(c => c.stage), STAGES, 'five columns, in order')
     assert.ok(wide.cols.every(c => !c.slim && !c.on && c.barDisplay === 'none'), 'every column open, no rail')
     assert.ok(!wide.kb.vert && !wide.kb.tabs && wide.tabs.hidden, 'no mode applied when nothing is narrow')
     assert.equal(await menuHas(), false, 'wide: "Mostrar colunas como" is not offered')
@@ -113,7 +113,7 @@ test('boards narrow: three ways for a narrow kanban, kept in the board; rails of
     await until(l => l.cols.some(c => c.slim), 'rails appear in a narrow place')
     const h = await look(page)
     const rails = h.cols.filter(c => c.slim)
-    assert.ok(rails.length >= 2 && rails.length < 4, 'one or two columns open, the others rails')
+    assert.ok(rails.length >= 3 && rails.length < 5, 'one or two columns open, the others rails')
     for (const r of rails) assert.ok(Math.abs(r.w - 24) < 0.6, `${r.stage}: the rail is 24 px wide (${r.w})`)
     assert.ok(!h.kb.vert && !h.kb.tabs && h.tabs.hidden, 'horizontal: no vertical, no tabs')
     const orangeRail = rails.filter(r => r.waitShown)
@@ -132,7 +132,7 @@ test('boards narrow: three ways for a narrow kanban, kept in the board; rails of
     await choose('vertical')
     await until(l => l.kb.vert, 'the vertical accordion is on')
     const v = await look(page)
-    assert.equal(v.cols.length, 4)
+    assert.equal(v.cols.length, 5)
     assert.ok(v.cols.every(c => !c.slim && c.barDisplay !== 'none' && Math.abs(c.barH - 24) < 0.6), `one 24 px bar per column (${v.cols.map(c => c.barH)})`)
     assert.equal(v.cols.filter(c => c.on).length, 1, 'only one column is open')
     const openAt = v.cols.findIndex(c => c.on)

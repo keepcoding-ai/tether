@@ -108,6 +108,10 @@ describe('card', () => {
     assert.equal((ownerRow({ slot: '', name: 'sem dono', by: {} }, links) as unknown as FNode).querySelector('.bd-who')!.getAttribute('tabindex'), null)
     assert.equal((ownerRow({ slot: 's_a', name: 'Ana', by: {} }) as unknown as FNode).querySelector('.bd-who')!.getAttribute('tabindex'), null)
   })
+  test('"Quem dirige": each moment\'s word agrees with its number', () => {
+    const said = (n: number): string => (ownerRow({ slot: '', name: 'sem dono', by: { impeded: n } }) as unknown as FNode).querySelector('.bd-dim')!.textContent
+    assert.deepEqual([said(1), said(2)], ['1 impedida', '2 impedidas'])
+  })
   test('without a task: blocked, or the agent checks a delivery for someone else; closed says no task', () => {
     assert.equal(cardView({ ...base, counts: { ...base.counts, blocked: 2 } }, NOW).now?.kind, 'blocked')
     const c = cardView({ ...base, to: 's_a', toName: 'Ana', delivered: 3 }, NOW)

@@ -17,6 +17,8 @@ const FROM_TETHER: DeliveryMessage['from'] = { name: 'tether', id: 'tether', rol
 export interface Notifier {
   /** Sends what `entries` mean to others; `issue` is as the act left it. Returns at once. */
   tell(issue: Issue, entries: readonly ActivityEntry[], facts?: NoticeFacts): void
+  /** Sends these lines, about `issue`, to one agent, under the same rule of one waiting notice; resolves once they were handed to the delivery, or failed. */
+  say(slot: string, lines: readonly string[], issue: Pick<Issue, 'id' | 'number'>): Promise<void>
   /** Resolves when everything told so far was handed to the delivery, or failed. */
   settled(): Promise<void>
 }
@@ -55,7 +57,14 @@ export function createNotifier(delivery: DeliveryPort, log: (msg: string) => voi
     return still ? w : undefined
   }
 
-  async function send(slot: string, fresh: string[], issue: Issue): Promise<void> {
+  function say(slot: string, lines: readonly string[], issue: Pick<Issue, 'id' | 'number'>): Promise<void> {
+    const run = queue(slot, () => send(slot, lines, issue))
+    running.add(run)
+    void run.finally(() => running.delete(run))
+    return run
+  }
+
+  async function send(slot: string, fresh: readonly string[], issue: Pick<Issue, 'id' | 'number'>): Promise<void> {
     let all = joined(undefined, fresh)
     try {
       all = joined(takeBack(slot), fresh)
@@ -73,12 +82,9 @@ export function createNotifier(delivery: DeliveryPort, log: (msg: string) => voi
     tell(issue, entries, facts) {
       const perSlot = new Map<string, string[]>()
       for (const { slot, line } of noticesOf(issue, entries, facts)) perSlot.set(slot, [...perSlot.get(slot) ?? [], line])
-      for (const [slot, lines] of perSlot) {
-        const run = queue(slot, () => send(slot, lines, issue))
-        running.add(run)
-        void run.finally(() => running.delete(run))
-      }
+      for (const [slot, lines] of perSlot) void say(slot, lines, issue)
     },
+    say,
     async settled() { while (running.size > 0) await Promise.all(running) },
   }
 }
