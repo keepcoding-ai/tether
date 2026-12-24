@@ -99,6 +99,39 @@ test('inside a repository: what git ignores goes, what it sees as somebody\'s wo
   for (const at of ['.git', '.git/refs']) { const out = await remove(join(r, at)); assert.equal(out.result === 'refused' && out.code, 'git-internals') }
 })
 
+test('inside a repository: what git tracks stays, even clean, a folder or a file, in any letter case', async () => {
+  const r = await repo()
+  await fs.mkdir(join(r, 'Kept', 'deep'), { recursive: true })
+  await fs.writeFile(join(r, 'Kept', 'deep', 'f'), 'f')
+  await fs.writeFile(join(r, 'Kept', '[x]'), 'x')
+  git(r, 'add', '.')
+  git(r, 'commit', '-q', '-m', 'kept')
+  const [p] = await refused(join(r, 'Kept'), 'git-tracked-inside')
+  assert.deepEqual([p!.path, p!.count, p!.sample], [r, 2, ['Kept/[x]', 'Kept/deep/f']])
+  for (const f of ['a.txt', 'Kept/[x]']) {
+    const file = await remove(join(r, f), {}, 'file')
+    assert.equal(file.result === 'refused' && file.code, 'git-tracked-inside', f)
+    assert.ok(await exists(join(r, f)))
+  }
+  if (process.platform === 'win32') {
+    await fs.rename(join(r, 'Kept'), join(r, 'kept')) // the index still says Kept
+    const [q] = await refused(join(r, 'kept'), 'git-tracked-inside')
+    assert.equal(q!.count, 2)
+  }
+  await fs.mkdir(join(r, 'ignored'))
+  await fs.writeFile(join(r, 'ignored', 'log'), 'l')
+  assert.equal((await remove(join(r, 'ignored', 'log'), {}, 'file')).result, 'removed')
+  assert.equal((await remove(join(r, 'ignored'))).result, 'removed')
+  assert.ok(await exists(join(r, 'a.txt')))
+})
+
+test('inside a repository without a commit nothing goes', async () => {
+  const r = join(box, 'unborn')
+  await fs.mkdir(join(r, 'x'), { recursive: true })
+  git(r, 'init', '-q')
+  await refused(join(r, 'x'), 'git-unreadable')
+})
+
 test('asking changes nothing in the repository', async () => {
   const r = await repo()
   await fs.writeFile(join(r, 'a.txt'), 'a') // same bytes, another date: a plain `status` would rewrite the index

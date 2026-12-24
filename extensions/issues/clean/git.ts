@@ -6,7 +6,7 @@ import { keyOf, within, type Json, type Refusal } from './guards.ts'
 import { childOf, errnoOf, long, type CleanFs, type Scan } from './walk.ts'
 
 export type GitRunner = (cwd: string, args: string[]) => Promise<{ code: number | null; out: string }>
-export type GitCode = 'git-changes' | 'git-changes-inside' | 'git-unpushed' | 'git-stash' | 'git-detached' | 'git-locked' | 'git-worktrees' | 'git-unreadable'
+export type GitCode = 'git-changes' | 'git-changes-inside' | 'git-tracked-inside' | 'git-unpushed' | 'git-stash' | 'git-detached' | 'git-locked' | 'git-worktrees' | 'git-unreadable'
 type Problem = { path: string; problem: GitCode; [fact: string]: Json }
 
 /** A linked worktree that goes with the target, and where its repository keeps the record of it. */
@@ -22,8 +22,10 @@ export const runGit: GitRunner = (cwd, args) => new Promise((done) => {
 })
 
 // No fsmonitor: git would start a daemon that stays with its feet in the folder.
-const COMMON = ['--no-optional-locks', '--literal-pathspecs', '-c', 'core.fsmonitor=false', '-c', 'core.longpaths=true', '-c', 'log.showSignature=false']
+const COMMON = ['--no-optional-locks', '-c', 'core.fsmonitor=false', '-c', 'core.longpaths=true', '-c', 'log.showSignature=false']
 const SAMPLE = 10
+/** What is under `path` (from the top, `/` between the parts), as it is written; on Windows in any letter case, since the index keeps the case it was added with. */
+const under = (path: string): string[] => ['--', `:(literal${process.platform === 'win32' ? ',icase' : ''})${path}`]
 
 class Unreadable extends Error {}
 type Ask = (args: string[], alsoOk?: number) => Promise<{ code: number; out: string }>
@@ -43,8 +45,8 @@ export interface JudgeOptions {
 }
 
 /** The changes under `dir`, without those of the repositories judged by themselves. */
-async function changes(ask: Ask, dir: string, o: JudgeOptions, repos: Scan['repos'], under?: string): Promise<string[]> {
-  const { out } = await ask(['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=none', '--no-renames', ...(under === undefined ? [] : ['--', under])])
+async function changes(ask: Ask, dir: string, o: JudgeOptions, repos: Scan['repos'], only: string[] = []): Promise<string[]> {
+  const { out } = await ask(['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=none', '--no-renames', ...only])
   const own = new Set(repos.map((r) => keyOf(r.path)))
   const marker = keyOf(childOf(o.root, o.marker))
   return out.split('\0').filter((l) => l !== '').filter((l) => {
@@ -115,17 +117,21 @@ export async function judgeGit(run: GitRunner, fs: CleanFs, repos: Scan['repos']
       if (r.record) records.push(r.record)
     })
   }
-  if (!repos.some((r) => keyOf(r.path) === keyOf(o.root))) {
-    await guarded(o.root, async () => {
-      const top = await repoAbove(fs, o.root)
-      if (top === undefined) return
-      const ask = asker(run, top)
-      const said = lines((await ask(['rev-parse', '--path-format=absolute', '--show-toplevel'])).out)[0]
-      if (!said || keyOf(await fs.realpath(long(resolve(said)))) !== keyOf(await fs.realpath(long(top)))) throw new Unreadable('show-toplevel')
-      const changed = await changes(ask, top, o, repos, relative(top, o.root).replace(/\\/g, '/'))
-      if (changed.length > 0) problems.push({ path: top, problem: 'git-changes-inside', count: changed.length, sample: changed.slice(0, SAMPLE) })
-    })
-  }
+  // Inside somebody's repository only what git ignores may go: a versioned file, even clean, is part of the project.
+  await guarded(o.root, async () => {
+    const top = await repoAbove(fs, o.root)
+    if (top === undefined) return
+    const ask = asker(run, top)
+    const said = lines((await ask(['rev-parse', '--path-format=absolute', '--show-toplevel'])).out)[0]
+    if (!said || keyOf(await fs.realpath(long(resolve(said)))) !== keyOf(await fs.realpath(long(top)))) throw new Unreadable('show-toplevel')
+    if (lines((await ask(['rev-parse', '--verify', 'HEAD'])).out).length === 0) throw new Unreadable('HEAD') // no commit yet: nothing to judge by
+    const only = under(relative(top, o.root).replace(/\\/g, '/'))
+    const tracked = (await ask(['ls-files', '-z', ...only])).out.split('\0').filter((l) => l !== '')
+    if (tracked.length > 0) problems.push({ path: top, problem: 'git-tracked-inside', count: tracked.length, sample: tracked.slice(0, SAMPLE) })
+    if (repos.some((r) => keyOf(r.path) === keyOf(o.root))) return // a repository itself: its changes were judged by its own git
+    const changed = await changes(ask, top, o, repos, only)
+    if (changed.length > 0) problems.push({ path: top, problem: 'git-changes-inside', count: changed.length, sample: changed.slice(0, SAMPLE) })
+  })
   if (problems.length === 0) return { records }
   return { refusal: { code: problems[0]!.problem, facts: { path: o.root, repos: problems.slice(0, 20), count: problems.length } }, records: [] }
 }
