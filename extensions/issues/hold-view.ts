@@ -47,6 +47,15 @@ export function dueWords(review: string, now: number): { text: string; late: boo
 }
 const isPast = (review: string, now: number): boolean => Date.parse(review) <= now
 
+/**
+ * The deadline a stopped issue shows: the one of the impediment its summary carries or, with none, when the tether will ask the owner.
+ * That one is said only while it is to come: once it passes the tether is about to ask, and nothing is overdue.
+ */
+export function reviewOf({ hold, ask }: Pick<Summary, 'hold' | 'ask'>, now: number): string | undefined {
+  if (hold?.review !== undefined) return hold.review
+  return ask && !ask.calls && !isPast(ask.at, now) ? ask.at : undefined
+}
+
 /** "O prazo de revisão venceu às 12:00", "… venceu ontem às 12:00". */
 function lateReason(review: string, now: number): string {
   const { day, hour } = dayAndHour(review, now)

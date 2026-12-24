@@ -81,6 +81,20 @@ describe('an impeded issue in the list and in the panel', () => {
     assert.deepEqual([other, doing].map((s) => row(s).className), ['bd-lr bd-im', 'bd-lr'])
   })
 
+  test('with nothing on the record, the hour the owner will be asked, in the row and in the panel; once it passes or the owner was asked, none', () => {
+    const asks = (ask: Summary['ask'], o: Partial<Summary> = {}): Summary => sum(66, { stage: 'impeded', owner: 's_c', ownerName: 'Compasso', ask, ...o })
+    const cell = (s: Summary): string => row(s).querySelector('.bd-l-v')!.textContent
+    const coming = asks({ at: at(22, 18) })
+    assert.equal(cell(coming), 'rever até hoje, 18:00')
+    assert.equal(cell(asks({ at: at(22, 12) })), '', 'never "venceu"')
+    assert.equal(cell(asks({ at: at(22, 12), calls: 1 }, { stopped: { calls: 1 } })), '')
+    assert.equal(cell({ ...other, ask: { at: at(22, 18) } }), 'rever até amanhã, 10:00', 'the impediment\'s own deadline first')
+    assert.equal(cell({ ...coming, hold: { item: 'p1', text: 'a', reason: 'sem motivo registrado', turn: 'owner' } }), 'rever até hoje, 18:00', 'an old step with no impediment written')
+    const view = new PanelView()
+    view.paint(panelOf([coming], ['impeded'], NOW), ['impeded'], {}, NOW)
+    assert.equal((view.element as unknown as FakeElement).querySelector('[data-open="i_66"]')!.querySelector('.bd-l-v')!.textContent, 'rever até hoje, 18:00')
+  })
+
   test('the panel: "Impedidas" without the one that waits for the person, which is under "Espera por você" alone', () => {
     const view = new PanelView()
     view.paint(panelOf([you, other, late, none, doing], ['impeded', 'doing'], NOW), ['impeded', 'doing'], {}, NOW)

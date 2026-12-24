@@ -21,6 +21,7 @@ import { pathToFileURL } from 'node:url'
 import type { Locator, Page } from 'playwright-core'
 import { stringifyFrontmatter } from '../../app/shared/records/frontmatter.ts'
 import { OPEN_STAGES } from '../../extensions/boards/filter-rules.ts'
+import { dueWords } from '../../extensions/issues/hold-view.ts'
 import { applyItem } from '../../extensions/issues/item-rules.ts'
 import type { IssueFinder } from '../../extensions/issues/rules.ts'
 import { issueFrontMatter, type HoldArgs, type Issue } from '../../extensions/issues/schema.ts'
@@ -787,6 +788,8 @@ test('boards card (#132): plan, acts, agent identity, compact view; list and pan
     // ================= 7. the impeded issues, in a board of their own =================
     // Last, and slept until here, so that the other scenes keep their six issues.
     for (const s of IMPEDED) await ask(page, 'issues', 'resume', { issue: id(s.number) })
+    // The tether only asks an owner that has a pane: the one with no reason gets the stand-in.
+    await ask(page, 'issues', 'set', { issue: id(166), owner: compasso })
     const cut = (await ask<{ board: { id: string } }>(page, 'boards', 'create', { name: 'Impedidas', filter: { mom: [...OPEN_STAGES], tags: { how: 'any', v: [TAG] } } })).board.id
     await follow(app, `tether://board/${cut}`)
     const board2 = page.locator(`${TAB}:visible`).first()
@@ -813,6 +816,12 @@ test('boards card (#132): plan, acts, agent identity, compact view; list and pan
       }
       same(await at('.bd-card', 162).locator('.bd-tu .tu').innerText(), 'espera Faísca', 'the deadline passed: the owner\'s turn')
       same((await at('.bd-card', 142).locator('.bd-mk').innerText()).trim(), '1 impedido', 'the step impeded while another goes on')
+      await look('list')
+      const { ask: asks } = await ask<{ ask?: { at: string; calls: number } }>(page, 'issues', 'read', { issue: id(166) })
+      check(asks?.calls === 0, 'the issue says when its owner will be asked')
+      // The words before the hour are drawn only where no header says them.
+      const hour = (await at('.bd-lr', 166).locator('.bd-l-v').innerText()).replace('rever até', '').trim()
+      same(hour, asks ? dueWords(asks.at, Date.now()).text : 'an hour', '#166: the list says the hour the issue says')
       await look('panel')
       same(await board2.locator(`.bd-pr[data-open="${id(157)}"]`).evaluateAll((l: any[]) => l.map(x => x.closest('.bd-ps').dataset.sec).filter(x => x === 's-me' || x === 's-imp').join()), 's-me', 'what waits for the person is in one section')
       await look('kanban')

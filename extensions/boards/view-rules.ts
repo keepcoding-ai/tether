@@ -3,7 +3,7 @@
 // in), so the screen and the tests run the very same code. Nothing here changes an issue or the board: these are readings.
 // Only what the issues' `Summary` carries is used: the stage, `rest` (suspended, hibernated), `counts.blocked`, `withYou`, `now`,
 // `owner`, `tags`, `updated`. Desk and folder are not in it yet (slice Q3), so no rule here speaks of them.
-import { impededBy } from '../issues/hold-view.ts'
+import { impededBy, reviewOf } from '../issues/hold-view.ts'
 import type { Summary } from '../issues/schema.ts'
 import { daysAgo, fold, type Stage } from './filter-rules.ts'
 import { PAUSE_NAME, STAGE_NAME } from '../issues/words.ts'
@@ -32,11 +32,12 @@ export const isImpeded = (s: Pick<Summary, 'stage' | 'rest'>): boolean => isLive
 /** Open and suspended. Hibernated is not counted. */
 export const isSuspended = (s: Summary): boolean => s.stage !== 'closed' && s.rest === 'suspended'
 
-/** The nearest deadline still to come among the impeded issues: when one of them starts to say another turn with no event of the daemon's. */
+/** The nearest deadline still to come among the impeded issues (`reviewOf`): when one of them starts to say something else with no event of the daemon's. */
 export function nextReview(items: readonly Summary[], now: number): number | undefined {
   let next: number | undefined
   for (const s of items) {
-    const at = s.stage === 'impeded' && s.hold?.review !== undefined ? Date.parse(s.hold.review) : NaN
+    const review = s.stage === 'impeded' ? reviewOf(s, now) : undefined
+    const at = review === undefined ? NaN : Date.parse(review)
     if (at > now && (next === undefined || at < next)) next = at
   }
   return next

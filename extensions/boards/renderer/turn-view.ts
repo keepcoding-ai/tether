@@ -1,6 +1,6 @@
 // Whose turn it is in an impeded issue and why, as data and then as DOM: the same line on a card, a row and a line of the panel. The
 // rule is the issues' (`impededBy`); here is only how it is drawn. Pure of requests: the link to the awaited issue is the pane's click.
-import { dueWords, impededBy, NO_REASON, type Impeded, type ImpededTurn } from '../../issues/hold-view.ts'
+import { dueWords, impededBy, NO_REASON, reviewOf, type Impeded, type ImpededTurn } from '../../issues/hold-view.ts'
 import type { Summary } from '../../issues/schema.ts'
 import { issueNo, planStateCount } from '../../issues/words.ts'
 import { el } from './dom.ts'
@@ -12,7 +12,7 @@ export interface TurnView extends Pick<Impeded, 'turn' | 'from' | 'words' | 'iss
   short: string
   /** The reason in full, what the agent wrote when the reason is not it, and the deadline: a cut line still says it all. */
   tip: string
-  /** The deadline to review ("hoje, 18:00"), or that it passed ("venceu às 12:00"). */
+  /** The deadline to review ("hoje, 18:00"), or that it passed ("venceu às 12:00"); with nothing on the record, when the tether will ask the owner, while that is to come. */
   due?: { text: string; late: boolean }
 }
 
@@ -28,7 +28,8 @@ export function turnView(s: Summary, now: number): TurnView | undefined {
   const by = impededBy(s, now)
   if (!by) return undefined
   const { turn, from, words, issue, reason, short = reason, late } = by
-  const due = s.hold?.review === undefined ? undefined : dueWords(s.hold.review, now)
+  const review = reviewOf(s, now)
+  const due = review === undefined ? undefined : dueWords(review, now)
   const wrote = s.hold && s.hold.reason !== NO_REASON && s.hold.reason !== reason ? s.hold.reason : ''
   return {
     turn, from, words, reason, short, icon: late ? 'alarm' : ICON[turn], ...(issue ? { issue } : {}), ...(due ? { due } : {}),

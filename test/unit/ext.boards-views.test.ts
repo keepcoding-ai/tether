@@ -99,6 +99,9 @@ describe('the panel against the approved page', () => {
     const due = (ms: number, stage: Stage = 'impeded'): Summary => ({ ...base, stage, hold: { item: 'p1', text: 'a', reason: 'r', turn: 'owner', review: new Date(NOW + ms).toISOString() } })
     assert.equal(nextReview([due(9000), due(5000), due(0), due(-1), due(1000, 'doing'), base], NOW), NOW + 5000)
     assert.equal(nextReview([due(0), base], NOW), undefined)
+    const asks = (ms: number, calls?: number): Summary => ({ ...base, ask: { at: new Date(NOW + ms).toISOString(), ...(calls ? { calls } : {}) } })
+    assert.equal(nextReview([due(9000), asks(5000), asks(3000, 1), asks(0), { ...asks(1000), stage: 'doing' }], NOW), NOW + 5000, 'the hour the owner will be asked counts')
+    assert.equal(nextReview([{ ...due(9000), ask: asks(5000).ask! }], NOW), NOW + 9000, 'the impediment\'s own deadline is the one shown')
   })
 
   test('who drives: the awake issues per owner, with the count per open stage', () => {
