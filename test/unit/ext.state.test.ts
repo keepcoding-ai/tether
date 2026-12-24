@@ -175,6 +175,36 @@ describe('wokenWith', () => {
   })
 })
 
+describe('a retired extension', () => {
+  const catalog: ExtensionNode[] = [{ id: 'old', retired: true }, node('puller', 'old'), node('x')]
+  const at = (c: ExtensionChoices) => resolveExtensions(catalog, c, product()).get('old')
+
+  test('without a choice, or refused, it is off; with the choice already written it stays on', () => {
+    assert.deepEqual(at(choices()), { level: 'none', wanted: false, state: 'off' })
+    assert.equal(at(choices([], ['old']))?.state, 'off')
+    assert.equal(at(choices(['old'], ['old']))?.state, 'off', 'in both lists: off')
+    assert.deepEqual(at(choices(['old'])), { level: 'none', choice: true, wanted: true, state: 'on' })
+  })
+
+  test('it cannot be turned on, by itself or pulled by another; turning it off is written and is for good', () => {
+    for (const c of [choices(), choices([], ['old'])]) assert.equal(chooseExtension(catalog, c, product(), 'old', true), c)
+    const pulled = chooseExtension(catalog, choices(), product(), 'puller', true)
+    assert.deepEqual(pulled, choices(['puller']))
+    assert.deepEqual(resolveExtensions(catalog, pulled, product()).get('puller')?.blockedBy, ['old'])
+    assert.deepEqual(turnedOnWith(catalog, choices(), product(), 'puller'), [])
+    const off = chooseExtension(catalog, choices(['old', 'x']), product(), 'old', false)
+    assert.deepEqual(off, choices(['x'], ['old']))
+    assert.equal(chooseExtension(catalog, off, product(), 'old', true), off)
+  })
+
+  test('claude-soul is the retired one of the product', () => {
+    assert.deepEqual(manifests.filter(m => m.retired).map(m => m.id), ['claude-soul'])
+    const none = choices()
+    assert.equal(chooseExtension(manifests, none, PRODUCT_EXTENSIONS, 'claude-soul', true), none)
+    assert.equal(resolveExtensions(manifests, choices(['claude-soul']), PRODUCT_EXTENSIONS).get('claude-soul')?.state, 'on')
+  })
+})
+
 describe('the real catalog', () => {
   test('no choice: everything listed is on; the off-by-default and experimental ones are off, claude-soul among them', () => {
     const r = resolveExtensions(manifests, choices(), PRODUCT_EXTENSIONS)

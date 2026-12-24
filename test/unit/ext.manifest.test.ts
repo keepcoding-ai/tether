@@ -51,6 +51,7 @@ describe('a wrong manifest', () => {
     ['a blank line in access', { ...base(), access: ['rede', ' '] }, 'access', /por quê/],
     ['a long text in access', { ...base(), access: ['x'.repeat(201)] }, 'access', /até 200/],
     ['devOnly', { ...base(), devOnly: true }, 'devOnly', /próprio Tether/],
+    ['retired', { ...base(), retired: true }, 'retired', /próprio Tether/],
     ['daemonWhen', { ...base(), daemonWhen: 'x' }, 'daemonWhen', /próprio Tether/],
     ['migrations', contributes({ migrations: [] }), 'contributes.migrations', /próprio Tether/],
     ['a contribution that does not exist', contributes({ temas: [] }), 'contributes.temas', /não existe/],

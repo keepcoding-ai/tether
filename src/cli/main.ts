@@ -26,7 +26,7 @@ import { attach } from './attach.ts'
 import { localTime, relativeTime, shortId, statusLabel, table, truncate, truncateStart } from './format.ts'
 import { agentShutdownMessage, ownSlotOf, restartDaemon, selfShutdownMessage } from '../daemon/restart.ts'
 import { agentChoices, agentRegistry, registryMotors } from '../agents/registry.ts'
-import { shownProfiles } from '../core/motor-shown.ts'
+import { isRetiredMotor, shownProfiles } from '../core/motor-shown.ts'
 import { cmdPause } from './pause.ts'
 import { cmdRonda } from './ronda.ts'
 import { cmdProc } from './proc.ts'
@@ -649,7 +649,8 @@ async function cmdProfiles(args: string[]): Promise<number> {
   if (problem) err(`atenção: ${problem}\n`)
   // The table is the person's view: profiles of an agent whose extension is off stay in the file (and in --json), not here.
   const profiles = shownProfiles(all, registryMotors())
-  const hidden = all.length - profiles.length
+  // Of a retired agent nothing is said: its extension cannot be turned on.
+  const hidden = all.filter((x) => !isRetiredMotor(x.agent) && !profiles.includes(x)).length
   if (profiles.length === 0) {
     out('nenhum perfil. Crie um com: tether profile add claude "Claude" --default\n')
     return 0

@@ -6,6 +6,7 @@
 // env vars that carry the slot's identity. Reads are tolerant: a corrupt file is copied aside, never lost.
 import { join } from 'node:path'
 import { FileSnapshot, type SnapshotIo } from './file-snapshot.ts'
+import { isRetiredProfile, RETIRED_PROFILE, RETIRED_PROFILE_LABEL } from './motor-shown.ts'
 import type { AgentName, SlotMeta } from './event.ts'
 import { agentChoices, agentRegistry, isAgentName } from '../agents/registry.ts'
 import '../agents/load.ts'
@@ -410,8 +411,12 @@ export interface SlotProfile {
 export function slotProfile(meta: SlotMeta, profiles: Profile[]): SlotProfile {
   if (!meta.profileId) return { missing: false }
   const p = profiles.find((x) => x.id === meta.profileId)
-  if (p) return { id: p.id, name: p.name, launch: withLaunchArgs(launchOf(p), meta), missing: false }
+  if (p) return { id: p.id, name: isRetiredProfile(p) ? RETIRED_PROFILE_LABEL : p.name, launch: withLaunchArgs(launchOf(p), meta), missing: false }
   const launch: ProfileLaunch = { args: meta.profileArgs ?? [] }
+  // The retired profile was often only merged in memory (mergeMissingMotors), never in the file: its panes did not lose a profile.
+  if (meta.profileId === RETIRED_PROFILE.id && meta.agent === RETIRED_PROFILE.agent && !launch.args.length && !Object.keys(meta.profileEnv ?? {}).length) {
+    return { id: meta.profileId, name: RETIRED_PROFILE_LABEL, launch: withLaunchArgs(launch, meta), missing: false }
+  }
   if (meta.profileEnv && Object.keys(meta.profileEnv).length) launch.env = { ...meta.profileEnv }
   return { id: meta.profileId, launch: withLaunchArgs(launch, meta), missing: true }
 }
