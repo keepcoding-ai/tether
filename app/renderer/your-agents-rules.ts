@@ -5,7 +5,8 @@
 // Names and addresses come from outside: they are data here and reach the screen as text only.
 import type { HandsAccountState, HandsAgent } from '../../src/agents/hands-account.ts'
 import type { ExtensionTurnedOn } from '../shared/api.ts'
-import type { Choice, ChooserItem, ChooserRow } from './chooser-rules.ts'
+import { LED_CLAUDE, TETHER_LICENSE } from '../../src/agents/led-by.ts'
+import { matchItem, type Choice, type ChooserItem, type ChooserRow, type ItemWay } from './chooser-rules.ts'
 
 /** The extension, and the agent it brings, that these conversations run on. */
 export const ACCOUNT_ENGINE = 'hands'
@@ -13,8 +14,15 @@ export const ACCOUNT_ENGINE = 'hands'
 export const ACCOUNT_KIND = 'account'
 export const ACCOUNT_SECTION = { label: 'Seus agentes', icon: 'users' } as const
 
-/** What can be done with an agent, the first one being Enter's. A second way to work with it is one more entry here and its launch in `agentLaunch`. */
-export const AGENT_ACTS = [{ id: 'talk', verb: 'Conversar', name: (agent: string) => `com ${agent}` }] as const
+/** What can be done with an agent, the first one being Enter's; `label`: its button on the agent's row, `verb` and `name`: the main button. */
+export const AGENT_ACTS = [
+  { id: 'talk', label: 'Conversar', verb: 'Conversar', name: (agent: string) => `com ${agent}` },
+  { id: 'code', label: 'Trabalhar com o Claude Code', verb: 'Trabalhar', name: (_agent: string) => 'com o Claude Code' },
+] as const
+/** The words that ask for the second one in the search, beside the agent's name. */
+const CODE_WORDS = ['trabalhar', 'com', 'o', 'claude', 'code']
+/** Where the person reads how to install Claude Code. */
+export const CLAUDE_INSTALL_URL = 'https://code.claude.com/docs/en/setup'
 export type AgentAct = (typeof AGENT_ACTS)[number]['id']
 
 /** What a row of the group does: something of the account, or an agent. */
@@ -67,13 +75,35 @@ function row(id: string, name: string, hint: string, act: ChooserItem['act'], ex
 const ENTER = { verb: 'Entrar', button: true }
 const RETRY = { verb: 'Tentar de novo', button: true }
 
-/** One row per agent and per act; two agents with the same name tell each other apart by the id. */
+/** One row per agent, with every act on it; two agents with the same name tell each other apart by the id. */
 function agentRows(agents: readonly HandsAgent[]): ChooserItem[] {
   const twice = (name: string): boolean => agents.filter(a => a.name === name).length > 1
   const act = AGENT_ACTS[0]
   return agents.map(a => row(`${act.id}:${a.id}`, a.name, twice(a.name) ? a.id : '', { verb: act.verb, name: act.name(a.name) }, {
     icon: 'user', initial: ([...a.name][0] ?? '').toLocaleUpperCase('pt-BR'), keywords: [...folded(a.name), ...folded(a.id)],
+    ways: AGENT_ACTS.map(w => ({ id: `${ID}${w.id}:${a.id}`, label: w.label, full: w.id === 'talk' ? `Conversar com ${a.name}` : `${w.label}, com ${a.name}`, act: { verb: w.verb, name: w.name(a.name) } })),
   }))
+}
+
+/** The way of `item` in use: the one chosen on its row, else the row's own. */
+export function wayOf(item: ChooserItem | undefined, chosen: string | undefined): ItemWay | undefined {
+  return item?.ways?.find(w => w.id === chosen) ?? item?.ways?.find(w => w.id === item.id)
+}
+
+/** `item` as it opens by the way in use. */
+export function inWay(item: ChooserItem, chosen: string | undefined): ChooserItem {
+  const way = wayOf(item, chosen)
+  return way ? { ...item, id: way.id, act: way.act } : item
+}
+
+/** The group's rows for a search: an agent named together with "claude code" comes as the row of that way. */
+export function searchedItems(items: readonly ChooserItem[], query: string): ChooserItem[] {
+  const terms = folded(query)
+  return items.map(item => {
+    const code = item.ways?.find(w => accountPick(w.id)?.do === 'code')
+    if (!code || matchItem(item, query) || !terms.some(t => item.keywords.some(k => k.startsWith(t)))) return item
+    return { ...item, id: code.id, act: code.act, hint: [code.label, item.hint].filter(Boolean).join(' · '), keywords: [...item.keywords, ...CODE_WORDS] }
+  })
 }
 
 /** The group for the account as it stands; `undefined` is an account not known yet (the first instant of the window). */
@@ -126,16 +156,17 @@ export function withAccount(rows: readonly ChooserRow[], view: AccountView): Cho
 
 // ---------- opening ----------
 
-export interface AgentLaunch { kind: typeof ACCOUNT_ENGINE; name: string; args: string[] }
+export interface AgentLaunch { kind: typeof ACCOUNT_ENGINE | typeof LED_CLAUDE; name: string; args: string[] }
 
-/** The pane of a conversation with the agent picked: a list of arguments, never a line for a shell. Undefined when it is no longer in the account. */
+/** The pane of the agent picked, to talk to or to work with Claude Code (with the license the person just gave): a list of arguments, never a line for a shell. Undefined when it is no longer in the account. */
 export function agentLaunch(state: HandsAccountState | undefined, ref: string | undefined): AgentLaunch | undefined {
   const pick = accountPick(ref ?? '')
   if (!pick || !('agent' in pick) || state?.state !== 'in') return undefined
   const agent = state.agents?.find(a => a.id === pick.agent)
   // The id is the organization's: one that reads as an option would not be taken as the agent's.
   if (!agent || agent.id.startsWith('-')) return undefined
-  return { kind: ACCOUNT_ENGINE, name: agent.name, args: ['-H', state.address, '-a', agent.id] }
+  const who = ['-H', state.address, '-a', agent.id]
+  return pick.do === 'code' ? { kind: LED_CLAUDE, name: agent.name, args: [...who, TETHER_LICENSE] } : { kind: ACCOUNT_ENGINE, name: agent.name, args: who }
 }
 
 // ---------- turning it on ----------

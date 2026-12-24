@@ -12,7 +12,7 @@ import { handsAgent } from '../../extensions/hands/daemon.ts'
 import { registerAgentUi } from '../../app/renderer/agent-ui.ts'
 import { claudeUi } from '../../extensions/claude/ui.ts'
 import { YourAgents, type AccountApi } from '../../app/renderer/your-agents.ts'
-import { accountChoice, accountPick, accountView, agentLaunch, turnOnText, withAccount } from '../../app/renderer/your-agents-rules.ts'
+import { accountChoice, accountPick, accountView, agentLaunch, inWay, searchedItems, turnOnText, wayOf, withAccount } from '../../app/renderer/your-agents-rules.ts'
 
 const ADDRESS = 'https://agentes.suaempresa.com'
 const SARA = { id: 'ag-1', name: 'Sara' }
@@ -104,6 +104,43 @@ describe('the conversation', () => {
   })
 })
 
+describe('working with Claude Code', () => {
+  const CODE = 'account:code:ag-1'
+  test('the two ways of an agent: talking is the row\'s own; the one chosen changes the main button', () => {
+    const [sara, jose] = accountView(inside()).items
+    assert.deepEqual(sara!.ways!.map(w => [w.id, w.label]), [['account:talk:ag-1', 'Conversar'], [CODE, 'Trabalhar com o Claude Code']])
+    assert.equal(wayOf(sara, undefined)!.id, 'account:talk:ag-1')
+    assert.deepEqual(openLabel(inWay(sara!, CODE), false), { verb: 'Trabalhar', name: 'com o Claude Code' })
+    assert.equal(inWay(jose!, CODE).id, 'account:talk:ag-2', 'a way of another row says nothing here')
+    assert.equal(accountView({ state: 'out' }).items[0]!.ways, undefined)
+  })
+  test('the search: "claude code" with the name of an agent finds that way; alone it brings no agent', () => {
+    const items = accountView(inside()).items
+    const found = (q: string) => chooserRows(searchedItems(items, q), q, []).flatMap(r => (r.kind === 'item' ? [r.item.id] : []))
+    for (const q of ['claude code sara', 'sara claude', 'Sara trabalhar', 'trabalhar com sara']) assert.deepEqual(found(q), [CODE], q)
+    assert.deepEqual(found('sara'), ['account:talk:ag-1'])
+    assert.deepEqual(found('claude code'), [])
+    const row = searchedItems(items, 'sara code')[0]!
+    assert.equal(wayOf(row, undefined)!.id, CODE, 'Enter works with Claude Code')
+    assert.equal(wayOf(row, 'account:talk:ag-1')!.id, 'account:talk:ag-1')
+  })
+  test('the pane: who conducts and the one license; without the person\'s yes there is none', async () => {
+    assert.deepEqual(agentLaunch(inside(), CODE), { kind: 'led-claude', name: 'Sara', args: ['-H', ADDRESS, '-a', 'ag-1', '--allowedTools=mcp__tether'] })
+    const a = new YourAgents(fake(inside()).api, async () => undefined)
+    await a.opened()
+    assert.ok('error' in await a.launch(CODE))
+    assert.equal((await a.launch(CODE, true) as { kind: string }).kind, 'led-claude')
+  })
+  test('Claude Code on this machine: what main answers, and no answer is not "missing"; the page to install it', async () => {
+    const f = fake(inside(), { claudeForHands: async () => false })
+    const a = new YourAgents(f.api, async () => undefined)
+    assert.equal(await a.claudeHere(), false)
+    a.openClaudeInstall()
+    assert.deepEqual(f.calls, ['open https://code.claude.com/docs/en/setup'])
+    assert.equal(await new YourAgents(fake(inside(), { claudeForHands: async () => { throw new Error('gone') } }).api, async () => undefined).claudeHere(), true)
+  })
+})
+
 function fake(first: HandsAccountState, over: Partial<AccountApi> = {}) {
   let tell: (s: HandsAccountState) => void = () => {}
   const calls: string[] = []
@@ -114,6 +151,7 @@ function fake(first: HandsAccountState, over: Partial<AccountApi> = {}) {
     cancelHandsSignIn: async () => { calls.push('cancel') },
     signOutHands: async () => { calls.push('out'); tell({ state: 'out' }); return { ok: true } },
     handsBySignIn: async () => false,
+    claudeForHands: async () => true,
     onHandsAccount: l => { tell = l; return () => {} },
     openExternal: u => { calls.push(`open ${u}`) },
     ...over,

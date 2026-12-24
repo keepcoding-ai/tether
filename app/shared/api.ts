@@ -325,6 +325,8 @@ export interface TetherApi {
   turnOnExtension(id: string, bySignIn?: boolean): Promise<ExtensionTurnedOn>
   /** Whether it was "Entrar" ("Seus agentes") that turned the hands extension on, on this home. */
   handsBySignIn(): Promise<boolean>
+  /** Whether the hands would find Claude Code on this machine (app/main/claude-for-hands.ts); it is looked for, never run. */
+  claudeForHands(): Promise<boolean>
   /** The configuration registry's settings (app/main/main.ts settings:*): list, write one key, remove one key, the file, and its ensure-then-path for "Abrir settings.json". */
   settingsList(): Promise<SettingsList>
   settingsSet(key: string, value: SettingValue): Promise<SettingWriteResult>
