@@ -245,7 +245,9 @@ export class HtmlPreviewPanel implements IContentRenderer, PreviewPane {
     wv.setAttribute('allowpopups', 'true')
     const on = (type: string, fn: () => void): void => wv.addEventListener(type, fn)
     on('dom-ready', () => { this.ready = true })
-    on('did-start-loading', () => { this.ready = false })
+    // A new page took the place of the one showing. Not `did-start-loading`: it also fires for a frame that loads after the page
+    // finished (the PDF viewer's own) and for a link that was refused, and no `did-finish-load` follows those.
+    on('did-navigate', () => { this.ready = false })
     on('did-finish-load', () => { this.ready = true; this.loads++; this.restoreScroll() })
     on('render-process-gone', () => { this.ready = false; this.showState('warning', 'A página parou de funcionar', 'Use "Recarregar a página" para abri-la de novo.') })
     // A click or a key inside the page never reaches dockview: the pane becomes the active one when the page takes the focus.
