@@ -2,7 +2,7 @@
 // derived agents): this process's copy, set by whoever reads that file (tetherd's DerivedAgentStore, the CLI's and Electron
 // main's syncDerivedAgents) and read where each CLI is found. A leaf: every resolver imports it, so it imports nothing at run time.
 //
-// The order of a lookup, for every agent but claude-soul (it runs the tether's hands): the edited command, as is (an absolute path or a name on PATH),
+// The order of a lookup, for every agent but claude-soul and led-claude (they run the tether's hands): the edited command, as is (an absolute path or a name on PATH),
 // then the agent's own discovery (its TETHER_<NAME>_CMD, PATH, the known install folders). No edit, or a blank one: the
 // discovery alone, as before.
 import type { OriginalAgentEdit } from './derived-data.ts'

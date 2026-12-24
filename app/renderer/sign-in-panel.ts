@@ -130,7 +130,7 @@ export class SignInPanel {
   }
 }
 
-function part<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text: string): HTMLElementTagNameMap[K] {
+export function part<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text: string): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag)
   e.className = className
   e.textContent = text
@@ -143,7 +143,7 @@ function wait(text: string): HTMLElement {
   return e
 }
 
-function acts(...buttons: HTMLElement[]): HTMLElement {
+export function acts(...buttons: HTMLElement[]): HTMLElement {
   const row = document.createElement('div')
   row.className = 'ch-acct-acts'
   row.append(...buttons)

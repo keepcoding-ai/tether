@@ -359,8 +359,10 @@ export type Request =
    * `cols` + `rows`: the grid the pane will show, measured by the client; the pty is born at it, so a program that writes from
    * the first instant never writes at a size nobody sees. Absent (or not both positive numbers): the default 120×30, and the
    * pane's first fit resizes it.
+   * `sameLeadAs` (Duplicar): the slot whose conductor the new one takes, for `led-claude`, which carries it in its own args
+   * (src/agents/led-claude.ts sameLeadArgs). `args`, when given, win.
    */
-  | { t: 'create'; id: number; kind: SlotKind; cwd: string; name?: string; args?: string[]; start?: boolean; profileId?: string; launchArgs?: string[]; desk?: string; slotId?: string; key?: string; cols?: number; rows?: number; ext?: Record<string, Record<string, boolean | number | string>> }
+  | { t: 'create'; id: number; kind: SlotKind; cwd: string; name?: string; args?: string[]; sameLeadAs?: string; start?: boolean; profileId?: string; launchArgs?: string[]; desk?: string; slotId?: string; key?: string; cols?: number; rows?: number; ext?: Record<string, Record<string, boolean | number | string>> }
   /** Start the slot's process: resumes the binding; `choice: 'new'` starts a new session instead. */
   | { t: 'start'; id: number; slotId: string; choice?: 'resume' | 'new' }
   /**

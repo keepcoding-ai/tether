@@ -3,9 +3,9 @@
 // stays while a new one is awaited. No DOM here.
 import { isHandsFactoryProfile } from '../../src/agents/hands-profile.ts'
 import type { ExtensionTurnedOn, HandsAccountState, HandsProblem, Profile, TetherApi } from '../shared/api.ts'
-import { accountView, agentLaunch, type AccountView, type AgentLaunch } from './your-agents-rules.ts'
+import { accountPick, accountView, agentLaunch, CLAUDE_INSTALL_URL, type AccountView, type AgentLaunch } from './your-agents-rules.ts'
 
-export type AccountApi = Pick<TetherApi, 'getHandsAccount' | 'listHandsAgents' | 'signInHands' | 'cancelHandsSignIn' | 'signOutHands' | 'onHandsAccount' | 'openExternal' | 'handsBySignIn'>
+export type AccountApi = Pick<TetherApi, 'getHandsAccount' | 'listHandsAgents' | 'signInHands' | 'cancelHandsSignIn' | 'signOutHands' | 'onHandsAccount' | 'openExternal' | 'handsBySignIn' | 'claudeForHands'>
 
 const NO_ANSWER = 'O tether não respondeu. Tente de novo.'
 const LOOKING = 'Buscando os seus agentes…'
@@ -121,8 +121,16 @@ export class YourAgents {
     return out
   }
 
-  /** The pane of the agent picked, with what it runs on turned on. */
-  async launch(ref: string | undefined): Promise<AgentLaunch | { error: string }> {
+  /** Whether the hands would find Claude Code on this machine. With no answer it is not said to be missing: the hands says so itself. */
+  async claudeHere(): Promise<boolean> {
+    try { return await this.api.claudeForHands() } catch { return true }
+  }
+
+  openClaudeInstall(): void { this.api.openExternal(CLAUDE_INSTALL_URL) }
+
+  /** The pane of the agent picked, with what it runs on turned on. Claude Code opens only `allowed`: the person was asked now. */
+  async launch(ref: string | undefined, allowed = false): Promise<AgentLaunch | { error: string }> {
+    if (accountPick(ref ?? '')?.do === 'code' && !allowed) return { error: 'Falta a sua permissão para usar o Claude Code nesta sessão.' }
     const error = await this.on(false)
     if (error) return { error }
     return agentLaunch(this.state, ref) ?? { error: 'Esse agente não está mais na sua conta.' }

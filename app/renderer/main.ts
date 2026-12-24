@@ -5921,7 +5921,7 @@ async function resolveChoice(choice: Choice, cwd: string, destination?: ChooserD
     return { options: emptyPanelOptions(cwd || undefined) }
   }
   if (choice.kind === ACCOUNT_KIND) {
-    const agent = await yourAgents.launch(choice.ref)
+    const agent = await yourAgents.launch(choice.ref, choice.allowed)
     if ('error' in agent) return agent
     const reply = await window.tether.request({ t: 'create', kind: agent.kind, cwd, start: true, name: agent.name, args: agent.args, ...(ext ? { ext } : {}), ...gridFields(grid) })
     if (reply.t === 'error' || !reply.slot) return { error: reply.t === 'error' ? reply.message : 'o daemon não devolveu o slot' }
@@ -8763,6 +8763,7 @@ manager = new ProfileManager({
   deleteAgent: id => window.tether.deleteDerivedAgent(id),
   saveOriginal: edit => window.tether.saveOriginalAgent(edit),
   reloadAgents: loadDerivedAgents,
+  account: yourAgents,
 })
 setSelectMenu((x, y, rows, opener, onClose) => showContextMenu(x, y, fromExtMenu(rows), opener, onClose))
 // The pin's menu is drawn as given: no strip, no marks on its rows (the fixed level).

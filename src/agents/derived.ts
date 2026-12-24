@@ -8,6 +8,9 @@
 // The config folder is never put in the launched process: the command sets the CLI's own (CLAUDE_CONFIG_DIR, say). It only
 // tells the tether where to look to resume the session and read the context.
 //
+// With a `conductor` the agent is a Claude Code conducted by a Soul agent, opened by the hands (led-claude.ts): the hands sets the
+// command and the config folder, so the entry's own are ignored.
+//
 // Pure: no disk here. tetherd reads the file through its executor (derived-store.ts), the CLI and Electron main synchronously
 // (derived-sync.ts). Nothing at load reads an import: core/profile.ts reaches this module while it loads (through load.ts).
 import type { IDisposable } from '../../app/shared/vscode-lifecycle.ts'
@@ -15,6 +18,7 @@ import { claudeLikeAdapter, type ClaudeLikeSpec } from './claude-like.ts'
 import { claudeLikeAgent } from './claude-like-agent.ts'
 import type { AgentContribution, AgentRegistry } from './registry.ts'
 import type { DerivedAgent } from './derived-data.ts'
+import { ledClaudeAgent } from './led-claude.ts'
 import { claudeSkills } from './skills.ts'
 
 export * from './derived-data.ts'
@@ -37,12 +41,17 @@ export function derivedSpec(d: DerivedAgent): ClaudeLikeSpec {
 
 /** The contribution of a derived agent: the base's (claude: claude-like-agent.ts) under the derived agent's name. */
 export function derivedAgentContribution(d: DerivedAgent): AgentContribution {
+  const { conductor } = d
+  const own = conductor
+    ? ledClaudeAgent(d.id, d.name, (slot) => ({ by: conductor, args: slot.args }))
+    : claudeLikeAgent({ adapter: claudeLikeAdapter(derivedSpec(d)), label: d.name, skills: claudeSkills, channels: 'leading' })
+  const configDir = conductor ? own.derived?.configDir : d.configDir
   return {
-    ...claudeLikeAgent({ adapter: claudeLikeAdapter(derivedSpec(d)), label: d.name, skills: claudeSkills, channels: 'leading' }),
+    ...own,
     // One profile: the agent as it is, no args. Its id is the agent's; a clash with a profile of another agent is resolved
     // by the merge (core/profile.ts mergeMissingMotors).
     defaultProfiles: () => [{ id: d.id, name: d.name, agent: d.id, args: [], default: true }],
-    derived: { base: d.base, ...(d.configDir ? { configDir: d.configDir } : {}), ...(d.args ? { args: d.args } : {}), ...(d.env ? { env: d.env } : {}) },
+    derived: { base: d.base, ...(configDir ? { configDir } : {}), ...(d.args ? { args: d.args } : {}), ...(d.env ? { env: d.env } : {}) },
   }
 }
 
