@@ -104,8 +104,8 @@ export interface BrokenFolder { id: string; reason: string }
 
 /** `file`: the attachment the act names, as the folder spells it ("" and undefined come as they were given). */
 export type ItemsRule = (doc: ItemsDoc, stamp: Stamp, issue: Issue, description: string, file?: string) => ActResult
-/** `description`: the new body, when the act changes it. */
-export type IssueRule = (cur: { issue: Issue; description: string; doc: ItemsDoc }, stamp: Stamp) => IssueResult & { description?: string }
+/** `description`: the new body, when the act changes it. `items`: what the act does to the items, when it changes them too. */
+export type IssueRule = (cur: { issue: Issue; description: string; doc: ItemsDoc }, stamp: Stamp) => IssueResult & { description?: string; items?: ActResult }
 
 export interface IssuesStore {
   ready: Promise<void>
@@ -116,7 +116,11 @@ export interface IssuesStore {
   create(input: CreateInput, who: Who): Promise<Acted>
   /** An act on the items: one write of items.json. `file`: an attachment the act names, looked for in the issue's queue before the rule; one that is not there refuses the act. */
   actOnItems(id: string, who: Who, rule: ItemsRule, file?: string): Promise<Acted>
-  /** An act on the issue itself: one write of ISSUE.md; `rev`, which counts items.json, stays. */
+  /**
+   * An act on the issue itself: one write of ISSUE.md; `rev`, which counts items.json, stays. One that changes the items too writes
+   * items.json first and then ISSUE.md, and tells both as one act; if ISSUE.md fails, what the items say is true, recorded and told,
+   * and the act is refused saying what was not done.
+   */
   actOnIssue(id: string, who: Who, rule: IssueRule): Promise<Acted>
   /** Writes (or, with "", takes out) the markdown block of an item, in the same act that flags the item, or of an attachment (`file:<name>`). With `fileId`, only if the attachment is still that one (looked at in the issue's queue, with the write). Fresh files; nothing in memory. */
   setBlock(id: string, who: Who, item: string, text: string, fileId?: string): Promise<Acted>
@@ -165,7 +169,7 @@ interface Entry { summary: Summary; marks: Marks; /** What `text` searches, fold
 interface ClosedMark { number: number; channel?: string; hashes: Hashes }
 interface Loaded extends IssueRecord { marks: Marks }
 /** What an act leaves to write: `write` gives the text it put in `file`. */
-interface Step { issue: Issue; description: string; doc: ItemsDoc; changed: ChangedItem[]; removed: string[]; entries: ActivityEntry[]; newBody?: true; /** The attachments folder changed (the event says so). */ files?: true; file: File; write(): Promise<string> }
+interface Step { issue: Issue; description: string; doc: ItemsDoc; changed: ChangedItem[]; removed: string[]; entries: ActivityEntry[]; newBody?: true; /** The attachments folder changed (the event says so). */ files?: true; file: File; write(): Promise<string>; /** The issue as the act leaves it, written to ISSUE.md after `write` put the items in items.json. */ then?: Pick<Step, 'issue' | 'description' | 'entries' | 'newBody'> }
 
 const isMissing = (e: unknown): boolean => (e as { code?: string } | undefined)?.code === 'ENOENT'
 const reasonOf = (e: unknown): string => (e as Error | null)?.message ?? String(e)
@@ -451,17 +455,32 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
     }
     const text = await step.write()
     // From here on the act is done: what fails below is logged, never answered as a refusal of it.
-    const { issue, description, doc, changed, removed, entries } = step
+    const { doc, changed, removed } = step
+    let { issue, description, entries, newBody } = step
+    const wrote: Partial<Record<File, string>> = { [step.file]: text }
+    // The second half of an act on both files. Failed, the first half stands: it is recorded and told below, and then the act is refused.
+    let failed: Error | undefined
+    if (step.then) {
+      try {
+        wrote.issue = await writeIssue(step.then.issue, step.then.description);
+        ({ issue, description, newBody } = step.then)
+        entries = [...step.then.entries, ...entries]
+      } catch (e) {
+        log(`issues: ${issuePath(id)} não foi gravado depois dos itens: ${reasonOf(e)}`)
+        failed = new Error(`só parte foi feita: os itens mudaram, como a atividade conta, mas ${issuePath(id)} não foi gravado e a issue em si ficou como estava: ${reasonOf(e)}. Repita o pedido`, { cause: e })
+      }
+    }
     const summary = summaryOf(issue, doc, derivePlan(doc.plan))
-    remember(summary, await marksWritten(id, cur.marks, { [step.file]: text }))
+    remember(summary, await marksWritten(id, cur.marks, wrote))
     indexChanged()
     await appendActivity(id, entries).catch((e: unknown) => log(`issues: a mudança de ${entries[0]?.byName ?? 'alguém'} (${entries.map((x) => x.act).join(', ')}) ficou gravada na issue, mas não em ${activityPath(id)}: ${reasonOf(e)}`))
     emit({
       id, rev: doc.rev, summary,
       ...(changed.length > 0 ? { items: changed } : {}), ...(removed.length > 0 ? { removed } : {}),
-      ...(step.newBody || edited ? { description: true as const } : {}),
+      ...(newBody || edited ? { description: true as const } : {}),
       ...(step.files ? { attachments: true as const } : {}),
     })
+    if (failed) throw failed
     return { issue, description, doc, summary: shown(summary), changed, removed, entries }
   })
 
@@ -693,11 +712,11 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
       const r = rule({ issue, description, doc }, stampOf(who))
       if (r.entries.length === 0) return undefined
       const body = r.description ?? description
-      return {
-        issue: r.issue, description: body, doc, changed: [], removed: [], entries: r.entries,
-        // The mark of a changed vision goes in the document, not in the summary: an open screen reads it again.
-        ...(body === description && r.issue.visionChange === issue.visionChange ? {} : { newBody: true as const }), file: 'issue', write: () => writeIssue(r.issue, body),
-      }
+      // The mark of a changed vision goes in the document, not in the summary: an open screen reads it again.
+      const next = { issue: r.issue, description: body, entries: r.entries, ...(body === description && r.issue.visionChange === issue.visionChange ? {} : { newBody: true as const }) }
+      const { items } = r
+      if (items && items.doc !== doc) return { issue, description, ...items, file: 'items', write: () => writeItems(id, items.doc), then: next }
+      return { ...next, doc, changed: [], removed: [], file: 'issue', write: () => writeIssue(r.issue, body) }
     }),
 
     setBlock: (id, who, item, text, fileId) => attachmentName(item) !== undefined ? setFileBlock(id, who, attachmentName(item)!, text, fileId) : act(id, (cur) => {
