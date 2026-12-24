@@ -17,20 +17,22 @@ That message is legitimate: it is the patrol YOU turned on. When you receive it,
 
 While you work, it waits. There is one patrol per pane, and it survives the agent's restart. The user sees it in the pane and can turn it off with a click.
 
-The patrol depends on the channel. If the CLI answers "Ronda indisponível neste painel", this agent does not receive channel messages (a shell, an agent without that feature, or a remote Soul): tell the user so and do not insist. If `--status` shows "sem canal", the patrol is saved but only nudges once the channel reconnects (when the agent is restarted through tether).
+The patrol depends on the channel. If the tool or the CLI answers "Ronda indisponível neste painel", this agent does not receive channel messages (a shell, an agent without that feature, or a remote Soul): tell the user so and do not insist. If the status shows "sem canal", the patrol is saved but only nudges once the channel reconnects (when the agent is restarted through tether).
 
 ## How to call tether
 
-Everything goes through tether's CLI, in any shell: `node "$TETHER_CLI" patrol …` (in PowerShell, `node "$env:TETHER_CLI" patrol …`). The pane comes from `TETHER_SLOT_ID`; you do not need to pass it.
+Use the tools of the `tether-ronda` MCP server, the same one that brings the nudges: `patrol_on`, `patrol_status` and `patrol_off`. They always act on this pane. If your agent loads tools on demand, search for `patrol`.
 
-| Call | What you run |
-|---|---|
-| no argument | `patrol` (turns on with 20m; if already on, the CLI just says so) |
-| `10m`, `1h` | `patrol 10m` (turns on or changes the interval, keeping what was set up) |
-| `--status` | `patrol --status` (show the user what comes back) |
-| `--off` | `patrol --off` |
-| `--off --force` | `patrol --off --force` |
-| interval + instruction | see below |
+Without those tools, use tether's CLI, in a shell that has `TETHER_CLI`: `node "$TETHER_CLI" patrol …` (in PowerShell, `node "$env:TETHER_CLI" patrol …`). The rules are the same. Some agents, Soul among them, do not pass the `TETHER_*` variables to the shell: there the CLI does not work and the tools are the way.
+
+| Call | Tool | CLI |
+|---|---|---|
+| no argument | `patrol_on` (turns on with 20m; if already on, it just says so) | `patrol` |
+| `10m`, `1h` | `patrol_on` with `interval: "10m"` (turns on or changes the interval, keeping what was set up) | `patrol 10m` |
+| `--status` | `patrol_status` (show the user what comes back) | `patrol --status` |
+| `--off` | `patrol_off` | `patrol --off` |
+| `--off --force` | `patrol_off` with `force: true` | `patrol --off --force` |
+| interval + instruction | see below | see below |
 
 The interval accepts `m` and `h` (`15m`, `1h`, `1h30m`).
 
@@ -38,14 +40,14 @@ The interval accepts `m` and `h` (`15m`, `1h`, `1h30m`).
 
 Text beyond the interval is an instruction to SET UP the patrol, not to repeat. Interpret it and decide what it changes:
 
-- the nudge: text that adds to the default, `--nudge "<text>"`;
-- the stop criterion: when the patrol may be turned off, `--criterion "<criterion>"`;
+- the nudge: text that adds to the default, `nudge` (CLI: `--nudge "<text>"`);
+- the stop criterion: when the patrol may be turned off, `criterion` (CLI: `--criterion "<criterion>"`);
 - other patrol behavior (the interval, for example).
 
-Example: `patrol 30m accept as done only if the merge was made to develop` becomes `patrol 30m --criterion "merge made to develop"`, without changing the nudge. And `patrol if there is a decision to make, make it and record it` becomes `patrol --nudge "If there is a decision to make, make it and record it."`. To clear the set-up text or criterion, pass `""`.
+Example: `patrol 30m accept as done only if the merge was made to develop` becomes `patrol_on` with `interval: "30m"` and `criterion: "merge made to develop"` (CLI: `patrol 30m --criterion "merge made to develop"`), without changing the nudge. And `patrol if there is a decision to make, make it and record it` becomes `patrol_on` with `nudge: "If there is a decision to make, make it and record it."`. To clear the set-up text or criterion, pass `""`.
 
-After running, tell the user in a few lines what was set up (the CLI returns the interval, next nudge, extra nudge and criterion).
+After running, tell the user in a few lines what was set up (the answer brings the interval, next nudge, extra nudge and criterion).
 
 ## Turning off
 
-`patrol --off` turns it off. If the patrol has a stop criterion, tether does not turn it off and returns a question about the criterion. Take the question seriously: if the criterion was not met, go back to work. Use `--off --force` only when there is a reason to stop anyway, and say what it is.
+`patrol_off` (CLI: `patrol --off`) turns it off. If the patrol has a stop criterion, tether does not turn it off and returns a question about the criterion. Take the question seriously: if the criterion was not met, go back to work. Use `force: true` (CLI: `--off --force`) only when there is a reason to stop anyway, and say what it is.
