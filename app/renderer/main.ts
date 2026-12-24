@@ -7,7 +7,7 @@ import { PANE_STATE_TEXT } from '../shared/pane-state.ts'
 import { type AddPanelOptions, type DockviewTheme, type GroupPanelPartInitParameters, type IDockviewPanel, type SerializedDockview } from 'dockview-core'
 import type { Event as DaemonEvent, Notice, Profile, SlotKind, SlotState } from '../../src/daemon/protocol.ts'
 import type { SlotExt as SlotCreateExt } from '../../src/core/slot-ext.ts'
-import type { ConnectionState, ExtensionTurnedOn, RequestBody, SettingEntry } from '../shared/api.ts'
+import type { ConnectionState, ExtensionTurnedOn, RequestBody, SettingEntry, WaitingSlot } from '../shared/api.ts'
 import type { AskRequest, Confirmations } from '../shared/dialog.ts'
 import { stepFontSize, type FontSizeCommand } from '../shared/font.ts'
 import { DEFAULT_APPEARANCE, terminalFontOptions, type TerminalAppearance } from '../shared/terminal-theme.ts'
@@ -215,6 +215,7 @@ import { cardHoldsKeys, commandAim, lentNotice, paneKindLabel, paneLentNotice, p
 import { installPerfCollector, perfData } from './perf-collector.ts'
 import { extendProbe } from '../../src/core/perf-probe.ts'
 import { effectiveStatus, KIND_LABEL, STATUS_LABEL, TerminalPanel, panelTitle, type PanelAction, type PanelHost, type SlotError } from './panel.ts'
+import { closeWaitingSituation, waitingOverlay, waitingTip, type WaitingState } from './waiting-pane.ts'
 import type { Grid } from './term-grid.ts'
 import { defaultOf, ProfileManager } from './profiles.ts'
 import { applyDerivedAgents } from './derived-agents.ts'
@@ -615,6 +616,7 @@ const host: PanelHost = {
   takeInput: (id, data) => { if (isTypingInput(data)) paneUsed(id, 'key'); return suspendInput(id, data) },
   onUse: (id, kind) => { suspendUse(id); paneUsed(id, kind) },
   faceOf: faceId => paneFaces.get(faceId)?.face,
+  waitingOf: id => { const w = waitingOf(id); return w && waitingOverlay(w, givingFolder.get(id)) },
   footOf: id => paneFeet.of(id),
   isCurrentPane: id => currentDesk().activePanel?.id === id,
   // Deferred: a pane that moves to another desk is disposed and born again in one go, and keeps its foot.
@@ -1410,7 +1412,8 @@ const guideExits = createGuideExits({
   find: id => findPanel(id),
   repeated: id => allPanels().filter(p => p.id === id).length > 1,
   content: id => paneContentOf(id),
-  work: id => liveTypeOf(paneTypes, id)?.work,
+  work: id => waitingOf(id) ? { none: 'its slot does not exist here yet' } : liveTypeOf(paneTypes, id)?.work,
+  waitingSituation: id => { const w = waitingOf(id); return w && closeWaitingSituation(w, findPanel(id)?.api.title ?? '') },
   ownerOf: id => framePadOf(id)?.panelId,
   slot: id => slots.get(id),
   closing: id => closingRecord(id),
@@ -2051,6 +2054,8 @@ function deskMenuEntries(id: string, at: () => { x: number; y: number }, opts?: 
   if (index > 1) items.push({ id: 'desk.move-first', icon: 'arrow-line-left', label: 'Mover para o início', run: () => desks.move(id, 0) })
   if (index >= 0 && index < count - 2) items.push({ id: 'desk.move-last', icon: 'arrow-line-right', label: 'Mover para o fim', run: () => desks.move(id, count - 1) })
   if (!info?.asleep && (agent || row.filter(d => !d.asleep).length > 1)) items.push({ id: 'desk.hibernate', icon: 'moon', label: 'Hibernar mesa', run: () => { void hibernateDesk(id) } })
+  // The desk in front may be asleep (the first sync of a new machine lands on the desk that came): the moon menu does not list it.
+  if (!opts && info?.asleep) items.push({ id: 'desk.wake', icon: 'sun', label: WAKE_DESK_LABEL, run: () => { wakeDesk(id) } })
   if (agent || row.length > 1) items.push({ id: 'desk.close', icon: 'x', label: 'Fechar mesa…', danger: true, run: () => { void closeDesk(id) } })
   if (!opts) return withDeskMenuGroup<MenuEntry>(items, fromExtMenu(door.deskMenuItems(id)), SEP, idOfEntry, DESK_MENU_ANCHORS)
   const rename = opts.rename
@@ -3743,7 +3748,36 @@ async function onPanelAction(slotId: string, action: PanelAction): Promise<void>
     case 'new': await startSlot(slotId, 'new'); return
     case 'close': return closePanel(slotId, { ask: false })
     case 'pick-folder': return moveToFolder(slotId)
+    case 'give-folder': return giveFolder(slotId)
+    case 'sync-passphrase': void commands.run('sync.passphrase', 'menu'); return
   }
+}
+
+/** The pane whose folder the person just chose: started once the window is back with its slot (this storage outlives the reload). */
+const BORN_KEY = 'tether.waiting-born'
+
+/** A waiting pane gets its folder of this machine: main creates the slot there and reloads the window (sync-runner.ts giveFolder). */
+async function giveFolder(slotId: string): Promise<void> {
+  if (!waitingOf(slotId) || givingFolder.get(slotId)?.busy) return
+  const folder = await window.tether.pickFolder()
+  if (!folder || !waitingOf(slotId)) return
+  givingFolder.set(slotId, { busy: true })
+  renderSlot(slotId)
+  sessionStorage.setItem(BORN_KEY, slotId)
+  const r = await window.tether.giveWaitingFolder(slotId, folder).catch((e: unknown) => ({ ok: false, message: e instanceof Error ? e.message : String(e) }))
+  if (r.ok) return // the window is reloading
+  sessionStorage.removeItem(BORN_KEY)
+  givingFolder.set(slotId, { error: r.message ?? 'a pasta não pôde ser usada' })
+  renderSlot(slotId)
+}
+
+/** After the reload: the pane that got its folder comes to the front and starts, whatever the desk that arrived left asleep. */
+function startBorn(): void {
+  const slotId = sessionStorage.getItem(BORN_KEY)
+  sessionStorage.removeItem(BORN_KEY)
+  if (!slotId || !slots.has(slotId) || !findPanel(slotId)) return
+  revealPane(slotId, false)
+  void startSlot(slotId)
 }
 
 /** The slot's folder is gone: open a fresh slot of the same kind in a folder the user picks, in the same place of the grid. */
@@ -4013,11 +4047,26 @@ function migrateEmblemParams(): void {
   }
 }
 
+/** What the slots the sync could not create here yet wait for, as main last said. */
+let waitingNow = new Map<string, WaitingSlot>()
+/** The folder being given to a waiting pane, or why the last one was refused. */
+const givingFolder = new Map<string, WaitingState>()
+const waitingTipOf = (id: string): string | undefined => { const w = waitingOf(id); return w && waitingTip(w) }
+const waitingOf = (id: string): WaitingSlot | undefined => slots.has(id) ? undefined : waitingNow.get(id)
+
 /** The slots the sync could not create here yet; null (nothing is pruned) when main could not tell. */
 async function waitingSlots(): Promise<ReadonlySet<string> | null> {
-  const ids = await window.tether.waitingSlots().catch(() => null)
-  return ids && new Set(ids)
+  const list = await window.tether.waitingSlots().catch(() => null)
+  if (list) waitingNow = new Map(list.map(w => [w.slotId, w]))
+  return list && new Set(waitingNow.keys())
 }
+
+// A cycle may change the reason without reloading the window (the passphrase opened the slot, and its folder is missing).
+window.tether.onWaitingSlots(() => {
+  if (!daemonIsReady) return
+  const before = [...waitingNow.keys()]
+  void waitingSlots().then(() => { for (const id of new Set([...before, ...waitingNow.keys()])) if (!slots.has(id)) renderSlot(id) })
+})
 
 async function restoreLayout(): Promise<void> {
   const result = await (geometry ?? paintGeometry())
@@ -4139,6 +4188,7 @@ async function onConnection(state: ConnectionState): Promise<void> {
     refreshSessions()
   }
   autoStartPanels()
+  startBorn()
 }
 
 // ---------- sessions menu (one icon, one menu: sessions without a tab, the polite pause, the ended ones) ----------
@@ -8032,7 +8082,7 @@ function registerCorePaneTypes(): void {
     create: () => { const p: TerminalPanel = peekYieldsTo(tracked(new TerminalPanel(host), panels, () => p.slotId)); return p },
     work: { none: 'what runs in it lives in the daemon, and the terminal asks its own question before it stops' },
     tab: terminalTab({
-      stateOf: id => ({ slot: slots.get(id), daemonReady: daemonIsReady, asleep: asleepPanes.has(id), suspended: isSuspendedPane(id), noSuspend: suspended.isNoSuspend(id), pause: pauseTabMark(pauseBatch, id) }),
+      stateOf: id => ({ slot: slots.get(id), daemonReady: daemonIsReady, waiting: waitingTipOf(id), asleep: asleepPanes.has(id), suspended: isSuspendedPane(id), noSuspend: suspended.isNoSuspend(id), pause: pauseTabMark(pauseBatch, id) }),
       close: id => { void closePanel(id) },
       rename: (id, name) => { void renameSlot(id, name) },
     }),

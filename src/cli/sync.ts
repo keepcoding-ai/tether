@@ -3,6 +3,8 @@
 //   sync status [--json]    what is linked, what is pending, how the last sync went (no network)
 //   sync now [--json]       one sync: send what changed here, bring what changed there
 //   sync disconnect         unlinks (the files stay)
+//   sync folder <slot> <dir> the folder of this machine a waiting pane lives in: its place gets it and the pane's slot is created
+//                           (no network; the next sync sends what changed). Only the app or a terminal with the app closed.
 //   sync passphrase <op>    the sync passphrase (src/core/sync/keyring.ts): set, unlock (a new machine), change, forgot.
 //                           Typed hidden on a terminal, or as JSON on stdin with --stdin ({"passphrase", "next"}): never
 //                           in argv or env. With --json it prints the outcome and stops (the app runs the cycle after);
@@ -20,7 +22,7 @@ import { samePath, tetherHome, userDir } from '../core/paths.ts'
 import { readProfiles } from '../core/profile-sync.ts'
 import { storageRoots } from '../core/storage/areas.ts'
 import { createDiskPorts } from '../core/sync/disk-ports.ts'
-import { createSyncEngine, requestImport, type SyncReport } from '../core/sync/engine.ts'
+import { createSyncEngine, FolderRefused, requestImport, TRASH_DIR, type SyncEngine, type SyncReport } from '../core/sync/engine.ts'
 import { systemKeyStore, type KeyStore } from '../core/sync/keystore.ts'
 import { changePassphrase, forgotPassphrase, KeyringError, MIN_PASSPHRASE, setPassphrase, unlockPassphrase, type KeyringOpResult } from '../core/sync/keyring.ts'
 import type { KdfParams } from '../core/sync/seal.ts'
@@ -32,7 +34,7 @@ import { parseArgs, UsageError } from './args.ts'
 import { openTetherUrl } from './focus.ts'
 import { actsAsPerson } from './own-slot.ts'
 
-export const SYNC_USAGE = 'uso: tether sync connect <url> [--machine <rótulo>] | status [--json] | now [--json] | disconnect | passphrase <set|unlock|change|forgot> [--stdin] [--json]'
+export const SYNC_USAGE = 'uso: tether sync connect <url> [--machine <rótulo>] | status [--json] | now [--json] | disconnect | folder <guia> <pasta> [--json] | passphrase <set|unlock|change|forgot> [--stdin] [--json]'
 export const PASSPHRASE_USAGE = 'uso: tether sync passphrase <set|unlock|change|forgot> [--stdin] [--json]'
 export const PASSPHRASE_OPS = ['set', 'unlock', 'change', 'forgot'] as const
 export type PassphraseOp = typeof PASSPHRASE_OPS[number]
@@ -93,7 +95,7 @@ export interface SyncIo {
 const configPath = (home: string): string => join(home, 'sync.json')
 const lastPath = (home: string): string => join(home, 'sync-last.json')
 const lockPath = (home: string): string => join(home, 'sync.lock')
-const trashDir = (home: string): string => join(home, 'sync-trash')
+const trashDir = (home: string): string => join(home, TRASH_DIR)
 
 const isObject = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x)
 
@@ -257,9 +259,9 @@ export async function cmdSync(argv: string[], io: SyncIo): Promise<number> {
   const json = a.flags.has('json')
   const fromApp = a.flags.has('from-app')
   if (a.options.machine !== undefined && sub !== 'connect') throw new UsageError('--machine só vale com connect')
-  if (fromApp && sub !== 'now' && sub !== 'connect' && sub !== 'passphrase') throw new UsageError('--from-app só vale com now')
+  if (fromApp && sub !== 'now' && sub !== 'connect' && sub !== 'passphrase' && sub !== 'folder') throw new UsageError('--from-app só vale com now')
   if (a.flags.has('stdin') && sub !== 'passphrase') throw new UsageError('--stdin só vale com passphrase')
-  if ((sub === 'now' || sub === 'connect' || sub === 'passphrase') && !(await personAsks(io, home))) {
+  if ((sub === 'now' || sub === 'connect' || sub === 'passphrase' || sub === 'folder') && !(await personAsks(io, home))) {
     io.err('tether: a sincronização mexe nas mesas, nos perfis e nas guias da pessoa, e só ela a faz: nada foi feito. Peça a ela que sincronize pelo app ou por um terminal dela\n')
     return 1
   }
@@ -283,6 +285,11 @@ export async function cmdSync(argv: string[], io: SyncIo): Promise<number> {
       return await cmdStatus(io, home, json)
     case 'disconnect':
       return await cmdDisconnect(io, home)
+    case 'folder': {
+      const [, slotId, folder] = a.positional
+      if (a.positional.length !== 3 || !slotId || !folder) throw new UsageError(SYNC_USAGE)
+      return await cmdFolder(io, home, slotId, folder, json, fromApp)
+    }
     case 'passphrase':
       return await cmdPassphrase(a.positional, a.flags.has('stdin'), io, home, json, fromApp)
     default:
@@ -322,6 +329,45 @@ function show(io: SyncIo, home: string, last: SyncLast, json: boolean): number {
   return last.ok ? 0 : 1
 }
 
+function engineFor(io: SyncIo, home: string, provider: SyncProvider, daemon: DaemonClient | undefined): SyncEngine {
+  return createSyncEngine({
+    dir: storageRoots(io.env).sync,
+    home,
+    provider,
+    ports: createDiskPorts({ home, userDir: userDir(io.env), daemon }),
+    ...(io.homedir ? { opts: { homedir: io.homedir } } : {}),
+    ...(io.keys ? { keys: io.keys } : {}),
+  })
+}
+
+/** Not a sync: <home>/sync-last.json stays as it was, and a refusal is told only to who asked. */
+async function cmdFolder(io: SyncIo, home: string, slotId: string, folder: string, json: boolean, fromApp: boolean): Promise<number> {
+  const cfg = readSyncConfig(home)
+  if (!cfg) { io.err('tether: a sincronização não está configurada; rode "tether sync connect <url>"\n'); return 1 }
+  if (wrongDir(io, cfg)) return 1
+  if (!fromApp && (io.appRunning ?? appIsOpen)(home)) { io.err('tether: o app está aberto: escolha a pasta no cartão da própria guia\n'); return 1 }
+  let release: () => void
+  try { release = acquireSyncLock(home) } catch (e) {
+    if (e instanceof SyncBusy) { io.err(`tether: ${e.message}\n`); return 1 }
+    throw e
+  }
+  const daemon = await io.connect()
+  const at = new Date((io.now ?? Date.now)()).toISOString()
+  try {
+    const report = await engineFor(io, home, providerFor(io, home, cfg), daemon).giveFolder(slotId, folder)
+    io.out(json ? maskUrl(JSON.stringify({ at, ok: true, report }, null, 2)) + '\n' : `Pasta escolhida: ${report.born.length === 1 ? 'a guia nasceu' : `${report.born.length} guias nasceram`} nesta máquina.\n`)
+    return 0
+  } catch (e) {
+    const error = e instanceof FolderRefused ? { code: e.code, message: e.message } : describeSyncError(e)
+    if (json) io.out(JSON.stringify({ at, ok: false, error, report: null }, null, 2) + '\n')
+    else io.err(`tether: ${error.message}\n`)
+    return 1
+  } finally {
+    daemon?.close()
+    release()
+  }
+}
+
 async function runNow(io: SyncIo, home: string, json: boolean, fromApp: boolean): Promise<number> {
   const cfg = readSyncConfig(home)
   if (!cfg) { io.err('tether: a sincronização não está configurada; rode "tether sync connect <url>"\n'); return 1 }
@@ -336,14 +382,7 @@ async function runNow(io: SyncIo, home: string, json: boolean, fromApp: boolean)
   const now = io.now ?? Date.now
   try {
     const provider = providerFor(io, home, cfg)
-    const engine = createSyncEngine({
-      dir: storageRoots(io.env).sync,
-      home,
-      provider,
-      ports: createDiskPorts({ home, userDir: userDir(io.env), daemon }),
-      ...(io.homedir ? { opts: { homedir: io.homedir } } : {}),
-      ...(io.keys ? { keys: io.keys } : {}),
-    })
+    const engine = engineFor(io, home, provider, daemon)
     let last: SyncLast
     try {
       // Connected = a repo with an origin; the first run, a vanished folder or a released origin go through connect.

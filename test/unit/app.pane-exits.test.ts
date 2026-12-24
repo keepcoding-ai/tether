@@ -7,6 +7,7 @@ import { afterEach, before, beforeEach, describe, mock, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
+import type { WaitingSlot } from '../../app/shared/api.ts'
 import type { DialogAnswer, DialogSpec } from '../../app/shared/dialog.ts'
 import type { MoveOp } from '../../app/renderer/move-rules.ts'
 import type { LeaveResult, MoveUnit } from '../../app/renderer/pane-leave.ts'
@@ -27,6 +28,8 @@ interface Bundle {
   Desk: { prototype: object }
   PaneShell: new (content: unknown) => Shell
   closePanelSituation(s: SlotState): DialogSpec
+  closeWaitingSituation(w: WaitingSlot, title: string): DialogSpec
+  WAITING_CLOSE: string
   leaveSituation(q: unknown): DialogSpec
   leaveNoticeSituation(n: unknown): DialogSpec
   LEAVE_CHOICE: string
@@ -45,6 +48,7 @@ before(async () => {
       contents: `export * from './guide-exits.ts'
         export { Desk } from './desk.ts'
         export { PaneShell } from './pane-shell.ts'
+        export { closeWaitingSituation, WAITING_CLOSE } from './waiting-pane.ts'
         export { closePanelSituation, leaveSituation, leaveNoticeSituation } from './situations.ts'`,
       resolveDir: fileURLToPath(new URL('../../app/renderer', import.meta.url)), loader: 'ts',
     },
@@ -127,8 +131,9 @@ function rig(places: Record<string, Desk>, opts: { slots?: SlotState[] } = {}) {
   const specs: DialogSpec[] = []
   const marked = new Set<string>()
   const registered: string[] = []
+  const waiting = new Set<string>()
   const r = {
-    slots, confirmations, specs, marked, registered,
+    waiting, slots, confirmations, specs, marked, registered,
     /** The answer to each question, by situation (cancel when none). */
     answers: {} as Record<string, DialogAnswer>,
     reply: async (_: { t: string; slotId: string }): Promise<Reply> => ({ t: 'ok', id: 1 }) as Reply,
@@ -147,6 +152,7 @@ function rig(places: Record<string, Desk>, opts: { slots?: SlotState[] } = {}) {
     remove: (p: Panel) => { all.find(d => d.getPanel(p.id) === p)?.removePanel(p) },
     mark: (id: string, on: boolean) => { if (on) marked.add(id); else marked.delete(id) },
     closeSituation: (s: SlotState) => lib.closePanelSituation(s),
+    waitingSituation: (id: string) => waiting.has(id) ? lib.closeWaitingSituation({ slotId: id, place: 'terreno', rel: '' }, 'Guia') : undefined,
     leaveSituation: (q: unknown) => lib.leaveSituation(q),
     noticeSituation: (n: unknown) => lib.leaveNoticeSituation(n),
     confirmation: (s: string) => confirmations[s],
@@ -176,6 +182,21 @@ describe('closing', () => {
     assert.deepEqual(log, [])
     assert.equal(result.stop?.reason, 'no-pane')
     assert.deepEqual(r.specs, [])
+  })
+
+  test('a pane whose slot waits here: asked by every way out (the card, the ×, its desk); cancelled it stays, confirmed it goes', async () => {
+    const d = deskOf('d', { f: ['a', 'b'] })
+    const r = rig({ d })
+    r.waiting.add('a')
+    for (const go of [() => r.exits.close('a'), () => r.exits.close('a', { ask: false }), () => r.exits.closeDesk(['a', 'b'])]) {
+      await go()
+      assert.ok(d.getPanel('a'), 'cancelled: it stays')
+    }
+    assert.deepEqual(r.specs.map(s => s.situation), Array(3).fill('close-waiting-pane'))
+    r.answers['close-waiting-pane'] = { choice: lib.WAITING_CLOSE, remember: false } as DialogAnswer
+    assert.equal((await r.exits.close('a', { ask: false })).ok, true)
+    assert.equal(d.getPanel('a'), undefined)
+    assert.ok(d.getPanel('b'))
   })
 
   test('no slot and nothing typed: removed and marked, and only then registered; nothing asked', async () => {

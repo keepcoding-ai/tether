@@ -27,6 +27,11 @@ describe('slotTabView: without a slot', () => {
     assert.deepEqual(kinds(view({ slot: undefined, daemonReady: false }, hinted({ kind: 'tab-agent' }))), [])
   })
 
+  test('a slot that waits here: its own icon and what it waits for, never "desconhecido"', () => {
+    const v = view({ slot: undefined, waiting: 'Espera uma pasta' }, hinted({ kind: 'tab-agent' }))
+    assert.deepEqual(v, { icon: 'sparkle', tooltip: 'Minha sessão\nEspera uma pasta', status: { kind: 'unconfirmed', tip: 'Espera uma pasta' } })
+  })
+
   test('an agent nobody describes is a terminal window; no hint (or a broken one) is a question mark', () => {
     const icon = (hint: unknown): string | undefined => view({ slot: undefined, daemonReady: false }, hinted(hint)).icon
     assert.equal(icon({ kind: 'nobody' }), 'terminal-window')

@@ -117,6 +117,29 @@ describe('sync runner: the cycle', () => {
     assert.deepEqual(h.written, [{ n: 1 }], 'the save held meanwhile is kept')
   })
 
+  test('the folder of a waiting pane: guarded like a cycle, a cycle follows, and a refusal is told without becoming the last sync', async () => {
+    const h = harness()
+    const first = h.runner.run('link')
+    ;(await h.childNow()).finish()
+    await first
+    const last = h.runner.state().last
+    const refused = h.runner.giveFolder('s1', 'C:\\x')
+    const c = await h.childNow()
+    assert.deepEqual(c.args, ['sync', 'folder', 's1', 'C:\\x', '--from-app', '--json'])
+    c.finish({}, false)
+    assert.equal((await refused).ok, false)
+    assert.equal(h.runner.state().last, last, 'the last sync stands')
+    assert.deepEqual([h.lasts, h.reloads, h.children.length], [[], 0, 2], 'and no cycle follows')
+
+    const given = h.runner.giveFolder('s1', 'C:\\y')
+    ;(await h.childNow()).finish({ slots: true, layout: true }, true, ['s1'])
+    assert.deepEqual(await given, { ok: true })
+    assert.equal(h.reloads, 1)
+    const next = await h.childNow()
+    assert.deepEqual(next.args, ['sync', 'now', '--from-app', '--json'])
+    next.finish()
+  })
+
   test('a birth whose held save fails to reach the disk does not reload: the page still has the arrangement', async () => {
     const h = harness({}, () => ({ writeLayout: async () => { throw new Error('disk full') } }))
     const p = h.runner.run('senha')

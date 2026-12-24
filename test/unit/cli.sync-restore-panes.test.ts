@@ -5,7 +5,7 @@
 // and tetherd's list, taken as the slot files on disk. No daemon, no network, temporary homes only.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
@@ -82,7 +82,7 @@ function seed(m: Machine, panes: Pane[]): void {
  */
 async function appFlush(m: Machine): Promise<void> {
   const waiting = await loadWaitingSlots(ex, m.home)
-  const plan = planRestore(readLayoutFile(m.home), new Set(listSlots(m.home).map((s) => s.slotId)), undefined, waiting && new Set(waiting))
+  const plan = planRestore(readLayoutFile(m.home), new Set(listSlots(m.home).map((s) => s.slotId)), undefined, waiting && new Set(waiting.map((w) => w.slotId)))
   assert.ok(plan.layout)
   writeLayoutFile(m.home, plan.layout)
 }
@@ -127,6 +127,25 @@ describe('sync: a pane whose slot is waiting on the restored machine', () => {
     const got = await roundTrip(a, b, remote, true)
     assert.deepEqual(listSlots(b.home).map((s) => s.slotId), ['s1'], 's2 waits for a folder')
     assert.deepEqual(got, everywhere(['s1', 's2']))
+    assert.deepEqual(await loadWaitingSlots(ex, b.home), [{ slotId: 's2', place: 'work', rel: '' }])
+
+    // The person says which folder it is: the slot is born there, with no sync, and the other machine loses nothing.
+    const there = join(b.user, 'meu-trabalho')
+    mkdirSync(there)
+    const last = readFileSync(join(b.home, 'sync-last.json'), 'utf8')
+    b.out = ''
+    assert.equal(await cmdSync(['folder', 's2', join(b.user, 'nao-existe'), '--from-app', '--json'], b.io), 1)
+    assert.equal((JSON.parse(b.out) as { error: { code: string } }).error.code, 'no-folder')
+    await sync(b, 'folder', 's2', there, '--from-app', '--json')
+    assert.deepEqual((JSON.parse(b.out) as { report: { born: string[] } }).report.born, ['s2'])
+    assert.equal(readFileSync(join(b.home, 'sync-last.json'), 'utf8'), last, 'it is not a sync')
+    assert.deepEqual(listSlots(b.home).map((s) => [s.slotId, s.cwd]), [['s1', join(b.user, 'proj')], ['s2', there]])
+    assert.deepEqual(await loadWaitingSlots(ex, b.home), [])
+    await appFlush(b)
+    await sync(b, 'now', '--from-app')
+    await sync(a, 'now')
+    assert.deepEqual([panesOf(b), remotePanes(remote), panesOf(a)], [['s1', 's2'], ['s1', 's2'], ['s1', 's2']])
+    assert.deepEqual(listSlots(a.home).map((s) => s.cwd), [join(a.user, 'proj'), join(root, 'outside', 'work')], "A's folders are A's")
   })
 
   test('args still locked (passphrase not typed yet), app open: the pane stays, and unlocking brings its slot', async () => {
@@ -139,6 +158,10 @@ describe('sync: a pane whose slot is waiting on the restored machine', () => {
     const got = await roundTrip(a, b, remote, true)
     assert.ok(readSyncLast(b.home)?.ok)
     assert.deepEqual(listSlots(b.home).map((s) => s.slotId), ['s1'], 's2 waits for the key')
+    assert.deepEqual(await loadWaitingSlots(ex, b.home), [{ slotId: 's2', locked: true }])
+    b.out = ''
+    assert.equal(await cmdSync(['folder', 's2', b.user, '--from-app', '--json'], b.io), 1, 'it waits for the passphrase, not for a folder')
+    assert.equal((JSON.parse(b.out) as { error: { code: string } }).error.code, 'locked')
     b.stdin = JSON.stringify({ passphrase: PASS })
     await sync(b, 'passphrase', 'unlock', '--stdin')
     assert.deepEqual(listSlots(b.home).map((s) => s.slotId).sort(), ['s1', 's2'], 'the key brought the slot')

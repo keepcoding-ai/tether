@@ -9,7 +9,7 @@ import { parse, type ParseError } from 'jsonc-parser'
 import { parseSettings, setSettingText, treeValueAt, diffSettings } from '../../../app/shared/settings-file.ts'
 import type { OkReply, RequestBody } from '../../daemon/client.ts'
 import type { Profile } from '../profile.ts'
-import { readProfiles, writeProfiles } from '../profile-sync.ts'
+import { defaultProfiles, readProfiles, writeProfiles } from '../profile-sync.ts'
 import { createSlot, listSlots, writeSlotMeta } from '../store-sync.ts'
 import { habitsWorkOf, type HabitsWork } from './codecs/habits.ts'
 import type { ApplyPlan, SyncPorts, Working } from './engine.ts'
@@ -165,6 +165,8 @@ export function createDiskPorts(opts: DiskPortsOpts): SyncPorts {
   }
 
   return {
+    factoryProfiles: () => defaultProfiles(),
+
     async read(): Promise<Working> {
       const settings = parseSettings(readText(settingsPath(userDir)) ?? '').value
       return {

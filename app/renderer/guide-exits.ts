@@ -16,6 +16,7 @@ import { deskContent, type DeskLayout, type DrawerLayout } from './layout.ts'
 import type { MoveOp } from './move-rules.ts'
 import { PaneLeave, type CloseHook, type LeaveNotice, type LeaveQuestion, type LeaveResult, type MoveUnit } from './pane-leave.ts'
 import { holdsWork, type PaneWorkDeclaration } from './pane-work.ts'
+import { WAITING_CLOSE } from './waiting-pane.ts'
 
 /** The choice of the question about a loss that goes ahead (situations.ts `leaveSituation`). */
 export const LEAVE_CHOICE = 'leave'
@@ -43,6 +44,8 @@ export interface GuideExitsHost {
   /** The person's own close mark (closedByPerson): set before the daemon may take the pane, taken away when it stays. */
   mark(id: string, closing: boolean): void
   closeSituation(slot: SlotState): DialogSpec
+  /** The question before closing a pane whose slot waits on this machine (waiting-pane.ts); undefined: it does not wait. */
+  waitingSituation?(id: string): DialogSpec | undefined
   leaveSituation(question: LeaveQuestion): DialogSpec
   noticeSituation(notice: LeaveNotice): DialogSpec
   /** The answer remembered for a situation. */
@@ -110,6 +113,16 @@ export function createGuideExits(host: GuideExitsHost): GuideExits {
     },
   }
 
+  /** A pane whose slot waits here: closing it takes it from the other machine too, so it is asked however it is closed. */
+  const waitingHook: CloseHook = {
+    id: 'waiting',
+    applies: view => host.waitingSituation?.(view.id) !== undefined,
+    run: async view => {
+      const spec = host.waitingSituation?.(view.id)
+      return !spec || (await host.ask(spec)).choice === WAITING_CLOSE
+    },
+  }
+
   const timer = host.timer ?? ((ms: number, fn: () => void): (() => void) => { const t = setTimeout(fn, ms); return () => clearTimeout(t) })
 
   const leave: PaneLeave = new PaneLeave({
@@ -133,7 +146,7 @@ export function createGuideExits(host: GuideExitsHost): GuideExits {
       host.remove(panel)
     },
     closing: view => host.closing(view.id),
-    hooks: [slotHook],
+    hooks: [slotHook, waitingHook],
     timer,
   })
 
@@ -209,7 +222,7 @@ export function createGuideExits(host: GuideExitsHost): GuideExits {
 
   async function closeDesk(ids: readonly string[]): Promise<boolean> {
     // Fixed at the start: a tab saved at the choice holds nothing after, and still closes with the desk.
-    const losing = ids.filter(id => host.find(id) !== undefined && holdsWork(host.work(id), host.content(id)))
+    const losing = ids.filter(id => host.find(id) !== undefined && (host.waitingSituation?.(id) !== undefined || holdsWork(host.work(id), host.content(id))))
     if (losing.length === 0) return true
     const result = await leave.close({ actor: 'person', how: 'detach', panes: () => losing.filter(id => host.find(id) !== undefined) })
     return result.ok || (result.stop?.reason === 'no-pane' && result.kept.length === 0)
