@@ -436,7 +436,9 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
   const writeText = async (path: string, text: string): Promise<string> => { await io.writeTextAtomic(path, text); return text }
   const writeIssue = (issue: Issue, description: string): Promise<string> =>
     writeText(issuePath(issue.id), stringifyFrontmatter(issueFrontMatter(issue), description, Object.keys(issue.extra ?? {})))
-  const writeItems = (id: string, doc: ItemsDoc): Promise<string> => writeText(itemsPath(id), `${JSON.stringify(doc, null, 1)}\n`)
+  // An empty `used` stays out of the file: an older tether refuses a key it does not know, and would not open an issue that never had a resource.
+  const writeItems = (id: string, doc: ItemsDoc): Promise<string> =>
+    writeText(itemsPath(id), `${JSON.stringify({ ...doc, used: doc.used.length > 0 ? doc.used : undefined }, null, 1)}\n`)
   const appendActivity = (id: string, entries: readonly ActivityEntry[]): Promise<void> =>
     io.appendText(activityPath(id), entries.map((e) => `${JSON.stringify(e)}\n`).join(''))
 

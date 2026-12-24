@@ -29,7 +29,7 @@ export interface Draft {
 }
 
 export function openDraft(before: ItemsDoc, stamp: Stamp): Draft {
-  const doc: ItemsDoc = { ...before, questions: [...before.questions], plan: [...before.plan], yours: [...before.yours], deliverables: [...before.deliverables], workflow: [...before.workflow], dev: [...before.dev] }
+  const doc: ItemsDoc = { ...before, questions: [...before.questions], plan: [...before.plan], yours: [...before.yours], deliverables: [...before.deliverables], workflow: [...before.workflow], dev: [...before.dev], used: [...before.used] }
   const at = new Map<string, number>()
   for (const s of LISTS) doc[s].forEach((item, i) => at.set(item.id, i))
   return { before, doc, view: derivePlan(before.plan), stamp, at, touched: new Set(), removed: [], entries: [] }
@@ -89,6 +89,7 @@ export function commit(d: Draft, call = false): ActResult {
       for (const { item, prev } of derivePlan(d.doc.plan).nodes) if (d.touched.has(item.id)) changed.push({ ...item, ...(prev ? { prev } : {}) })
     } else for (const item of d.doc[s]) if (d.touched.has(item.id)) changed.push(item)
   }
+  for (const u of d.doc.used) if (d.touched.has(u.id)) changed.push(u)
   return { doc: d.doc, changed, removed: d.removed, entries: d.entries }
 }
 

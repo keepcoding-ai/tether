@@ -5,15 +5,16 @@
 import { oneLine } from '../../../app/shared/records/ids.ts'
 import { attachmentName } from '../../../app/shared/tether-url.ts'
 import { sizeLabel } from '../../channels/attachments.ts'
-import { DELIVERABLE_STATE_NAME, STAGE_NAME, checkState, deliveryState, issueNo, planStateCount } from '../words.ts'
+import { DELIVERABLE_STATE_NAME, STAGE_NAME, checkState, deliveryState, issueNo, planStateCount, usedKind, usedState } from '../words.ts'
 import { holdOf, holdWords, reviewedBy, stepsByQuestion, stepsWords, type HoldNames } from '../hold-view.ts'
 import { PLAN_STATE_NAME, derivePlan, type PlanNode, type PlanView } from '../plan-walk.ts'
 import { backWords, cut, isTopicId, PAUSE_NAME, quoted } from '../rules.ts'
+import { outlived } from '../used-rules.ts'
 import { bodyOf } from '../vision-acts.ts'
 import { visionChangeLines } from '../vision-change.ts'
 import { servesLines, topicText, visionLines } from './vision-view.ts'
 import type { ActivityRead } from './store.ts'
-import type { Deliverable, Deviation, IssueAttachment, IssueDocument, List, PlanState, Question, Stage, Summary, WfRule, Yours } from '../schema.ts'
+import type { Deliverable, Deviation, IssueAttachment, IssueDocument, List, PlanState, Question, ReadSection, Stage, Summary, Used, WfRule, Yours } from '../schema.ts'
 
 /** Items of one kind the default read lists before "and N more". */
 export const DEFAULT_LISTED = 10
@@ -39,7 +40,7 @@ export const toText = (s: Pick<Summary, 'to' | 'toName'>): string => s.to === 'u
 export const PLAN_LEGEND = `marcas: ${(['done', 'doing', 'blocked', 'planned', 'parked'] as const).map((k) => `${MARK[k]} ${PLAN_STATE_NAME[k]}`).join(', ')}`
 
 /** Whether the text of `read` with these arguments has plan lines (and so wants the legend, once). */
-export function hasPlanLines(doc: IssueDocument, item: string | undefined, section: List | undefined): boolean {
+export function hasPlanLines(doc: IssueDocument, item: string | undefined, section: ReadSection | undefined): boolean {
   if (doc.plan.length === 0) return false
   if (section === 'plan') return true
   return item !== undefined && doc.plan.some((p) => p.id === item)
@@ -99,6 +100,40 @@ export function workflowLines(doc: IssueDocument, extras: ReadExtras = {}, full 
   ]
 }
 
+/** Until when it serves: the plan item by its id and text, or the words. */
+function untilText(doc: IssueDocument, { milestone, words }: Used['until']): string {
+  if (milestone === undefined) return words ?? ''
+  const item = doc.plan.find((p) => p.id === milestone)
+  return item ? `${milestone} ${quoted(item.text)}` : `${milestone} (não está mais no plano)`
+}
+
+const usedLine = (doc: IssueDocument, u: Used, full: boolean, over: boolean): string[] => {
+  const head = `${u.id} [${usedKind(u.kind)}${full ? `, ${usedState(u.state)}` : ''}] ${full ? u.text : cut(u.text, TEXT_MAX)} · ${u.where}${over ? ' · o marco terminou' : ''}`
+  if (!full) return [head]
+  const undo = u.undo ?? 'o tether sabe desfazer'
+  return [
+    `${head}${u.why ? ` | ${u.why}` : ''}`, `    serve até: ${untilText(doc, u.until)}`, `    como se desfaz: ${undo}`,
+    ...u.endedAt ? [`    encerrado por ${u.endedByName ?? u.endedBy ?? '?'} em ${day(u.endedAt)}${u.left ? `: ${u.left}` : ''}${u.file ? ` · anexo ${u.file}` : ''}`] : [],
+  ]
+}
+
+/** Who gives the machine back clean. */
+const cleanerLine = (doc: IssueDocument): string => `Quem limpa: ${doc.summary.owner ? `${agentText(doc.summary.owner, doc.summary.ownerName)}, dono da issue` : 'o dono da issue, que está sem dono agora'}`
+
+/** What is in use, short; nothing when the issue never linked anything. */
+function usedLines(doc: IssueDocument): string[] {
+  const all = doc.used ?? []
+  if (all.length === 0) return []
+  const now = all.filter((u) => u.state === 'in-use')
+  if (now.length === 0) return ['Em uso na máquina: nada agora (`read` com `section` used mostra o que já foi)']
+  const shown = now.slice(0, DEFAULT_LISTED)
+  const view = derivePlan(doc.plan)
+  return [
+    `Em uso na máquina (${now.length}). ${cleanerLine(doc)}`, ...shown.flatMap((u) => usedLine(doc, u, false, outlived(u, view))).map((l) => `  ${l}`),
+    ...now.length > shown.length ? [`  … e mais ${now.length - shown.length} (\`read\` com \`section\` used)`] : [],
+  ]
+}
+
 /** `    p3 > text | why`, indented by depth from `base` (the depth of the first line shown). */
 const planLine = (n: PlanNode, base: number, full: boolean): string => {
   const { item } = n
@@ -139,7 +174,7 @@ function capped<T>(items: readonly T[], cap: number, line: (i: T) => string[], w
 }
 
 /** One section whole (up to SECTION_LINES lines, none with `all`). */
-export function sectionText(doc: IssueDocument, section: List, all = false, extras: ReadExtras = {}): string {
+export function sectionText(doc: IssueDocument, section: ReadSection, all = false, extras: ReadExtras = {}): string {
   const cap = all ? Infinity : SECTION_LINES
   const none = (what: string): string => `(sem ${what})`
   switch (section) {
@@ -151,6 +186,12 @@ export function sectionText(doc: IssueDocument, section: List, all = false, extr
     case 'deliverables': return doc.deliverables.length === 0 ? none('entregáveis') : capped(doc.deliverables, cap, (d) => deliverableLine(d, true), 'entregáveis')
     case 'workflow': return (doc.workflow ?? []).length === 0 ? none('regras de workflow') : capped(doc.workflow ?? [], cap, (r) => [ruleLine(r)], 'regras')
     case 'dev': return (doc.dev ?? []).length === 0 ? none('desvios do workflow') : capped(doc.dev ?? [], cap, (v) => [devLine(v)], 'desvios')
+    case 'used': {
+      const list = doc.used ?? []
+      if (list.length === 0) return '(nada vinculado na máquina)'
+      const view = derivePlan(doc.plan)
+      return [cleanerLine(doc), ...list.slice(0, cap).flatMap((u) => usedLine(doc, u, true, outlived(u, view))), ...list.length > cap ? [`… e mais ${list.length - cap}; \`all\` traz a lista inteira`] : []].join('\n')
+    }
     case 'plan': {
       if (doc.plan.length === 0) return none('plano')
       const view = derivePlan(doc.plan)
@@ -291,6 +332,7 @@ export function defaultRead(doc: IssueDocument, channel?: string, extras: ReadEx
     ...workflowLines(doc, extras),
     ...planNow(doc, extras),
     `Resto: ${say(done, 'pergunta respondida', 'perguntas respondidas')}; ${say(doc.yours.length, 'item da pessoa', 'itens da pessoa')} (${yoursOpen.length} por fazer); ${say(doc.deliverables.length, 'entregável', 'entregáveis')} (${approved} ${deliveryState('approved', approved)}, ${delivered.length} ${deliveryState('delivered', delivered.length)}, ${returned.length} ${deliveryState('returned', returned.length)}, ${waiting} por entregar ou deixadas de lado)`,
+    ...usedLines(doc),
     ...attachmentLines(doc.attachments),
     'Ver mais com `read`: item (um id), section (questions, plan, yours, deliverables), activity, all (a issue inteira).',
   ]
@@ -308,6 +350,7 @@ export function fullRead(doc: IssueDocument, channel?: string, extras: ReadExtra
     part(`Itens da pessoa (${doc.yours.length})`, 'yours'), part(`Entregáveis (${doc.deliverables.length})`, 'deliverables'),
     ...workflowLines(doc, extras, true),
     ...doc.plan.length > 0 ? [PLAN_LEGEND] : [],
+    ...(doc.used ?? []).length > 0 ? [`Usado na máquina (${doc.used!.length}):\n${sectionText(doc, 'used', true)}`] : [],
     ...attachmentLines(doc.attachments),
     `(${issueNo(s.number)}, rev ${doc.rev})`,
   ].join('\n')

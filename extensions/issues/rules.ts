@@ -9,7 +9,7 @@ import { firstHold, stepsByQuestion, stepsWords, whenWords } from './hold-view.t
 import { derivePlan, milestoneCounts, type PlanView } from './plan-walk.ts'
 import { asList } from './wf-origin.ts'
 import { PAUSE_NAME, issueNo } from './words.ts'
-import type { ActivityEntry, Deliverable, DeliverableState, Issue, ItemsDoc, Pause, PauseKind, PlanItem, PlanState, Question, List, Section, Stage, Summary } from './schema.ts'
+import type { ActivityEntry, Deliverable, DeliverableState, Issue, ItemsDoc, Pause, PauseKind, PlanItem, PlanState, Question, List, Section, Stage, Summary, Used } from './schema.ts'
 
 /** The author id of the person; any other author is an agent's slot id. */
 export const USER = 'user'
@@ -49,6 +49,10 @@ export type IssueErrorCode =
   | 'secret-file' | 'bad-name' | 'no-source' | 'no-attachment' | 'other-file' | 'bad-content' | 'empty-content' | 'too-large'
   /** Workflows: no shared one with that name or id, a name already taken, a text that does not read as a workflow, workflows off the record, a deviation by who is not the owner. */
   | 'no-workflow' | 'name-taken' | 'bad-workflow' | 'not-owner'
+  /** What the issue uses on the machine: a path that is not an absolute one of this machine; an address already linked, by itself or by a folder. */
+  | 'bad-path' | 'already-used'
+  /** Closing with something still in use on the machine. */
+  | 'in-use'
   /** Blocking a step without a reason, a way out or a deadline, or with one that does not fit. */
   | 'bad-hold'
 
@@ -160,7 +164,7 @@ export function parseIssueRef(raw: string | number): IssueRef {
 export type Act =
   | 'create' | 'owner' | 'set' | 'describe' | 'close' | 'reopen' | 'channel' | 'desk' | 'suspend' | 'hibernate' | 'resume' | 'seen'
   | 'add' | 'edit' | 'state' | 'move' | 'remove'
-  | 'resolve' | 'reopen-question' | 'pass' | 'deliver' | 'approve' | 'return' | 'block' | 'attach' | 'detach' | 'workflow' | 'deviate'
+  | 'resolve' | 'reopen-question' | 'pass' | 'deliver' | 'approve' | 'return' | 'block' | 'attach' | 'detach' | 'workflow' | 'deviate' | 'use' | 'edit-used' | 'unuse' | 'end-used' | 'reuse'
   /** The tether called the owner to review an impediment (hold-watch.ts). */
   | 'call'
 
@@ -251,7 +255,7 @@ export function setDesk(issue: Issue, desk: string | undefined, names: (id: stri
   return { issue: next, entries: [entryOf(stamp, 'desk', text)] }
 }
 
-/** Closes the issue, whatever is still open in it (`openWork` tells what). */
+/** Closes the issue, whatever is still open in it (`openWork` tells what). What it still uses on the machine is `closeUsed`'s to say (used-rules.ts). */
 export function closeIssue(issue: Issue, note: string | undefined, stamp: Stamp): IssueResult {
   if (issue.closedAt !== undefined) throw new IssueError('bad-state', `${issueNo(issue.number)} já está fechada, por ${issue.closedByName ?? issue.closedBy ?? 'alguém'} em ${issue.closedAt}; para voltar a ela use \`reopen\``)
   const words = longText(note, 'note')
@@ -471,6 +475,7 @@ export function summaryOf(issue: Issue, doc: ItemsDoc, view: PlanView): Summary 
   const from = asList(doc.wf?.from)
   const delivery = oldestDelivery(issue, doc)
   const milestones = milestoneCounts(view)
+  const used = doc.used.filter((u) => u.state === 'in-use').length
   const asked = doc.stopped?.nobody ? 0 : doc.stopped?.n
   const hold = issue.closedAt === undefined ? firstHold(view, doc.questions, issue.to === USER, asked) : undefined
   const count = (s: DeliverableState): number => doc.deliverables.filter((d) => d.state === s).length
@@ -494,20 +499,22 @@ export function summaryOf(issue: Issue, doc: ItemsDoc, view: PlanView): Summary 
     ...(since ? { askSince: since } : {}),
     ...(issue.closedAt && issue.closedNote ? { outcome: issue.closedNote } : {}),
     ...(from.length > 0 ? { wfFrom: from } : {}),
+    ...(used > 0 ? { used } : {}),
     started: startedOf(issue, doc, view) !== false,
     ...(hold ? { hold } : {}),
     ...(asked !== undefined && issue.closedAt === undefined ? { stopped: { calls: asked } } : {}),
   }
 }
 
-/** What is not finished: open questions, live plan leaves not done, deliverables neither approved nor parked. */
-export interface OpenWork { questions: Question[]; plan: PlanItem[]; deliverables: Deliverable[] }
+/** What is not finished: open questions, live plan leaves not done, deliverables neither approved nor parked; and what was `left` on the machine. */
+export interface OpenWork { questions: Question[]; plan: PlanItem[]; deliverables: Deliverable[]; left: Used[] }
 
 export function openWork(doc: ItemsDoc, view: PlanView): OpenWork {
   return {
     questions: doc.questions.filter((q) => q.state === 'open'),
     plan: view.nodes.filter((n) => n.kids === 0 && n.state !== 'done' && n.state !== 'parked').map((n) => n.item),
     deliverables: doc.deliverables.filter((d) => d.state !== 'approved' && d.state !== 'parked'),
+    left: doc.used.filter((u) => u.state === 'left'),
   }
 }
 
@@ -525,6 +532,7 @@ export function openWorkLines(work: OpenWork): string[] {
     ...line(work.questions, 'pergunta em aberto', 'perguntas em aberto'),
     ...line(work.plan, 'item do plano por terminar', 'itens do plano por terminar'),
     ...line(work.deliverables, 'entregável sem aprovação', 'entregáveis sem aprovação'),
+    ...line(work.left, 'coisa deixada na máquina', 'coisas deixadas na máquina'),
   ]
 }
 
@@ -545,7 +553,7 @@ const backToPlanning = (e: ActivityEntry): boolean => e.act === 'set' && e.text 
 export interface Notice { slot: string; line: string }
 
 /** What the document says after an act that a line must carry. `doc`: the questions and the plan, for what ties one to the other. */
-export interface NoticeFacts { allApproved: boolean; planLeft: number; doc?: Pick<ItemsDoc, 'questions' | 'plan'> }
+export interface NoticeFacts { allApproved: boolean; planLeft: number; /** What the milestones this act ended ask back of the owner (`endedWords`). */ ended?: string; doc?: Pick<ItemsDoc, 'questions' | 'plan'> }
 
 /** `allApproved`: the open issue has nothing alive to check (a deliverable not parked, all approved, no open question); `planLeft`: the plan's leaves still to do, doing or blocked. */
 export function approvalFacts(issue: Pick<Issue, 'closedAt'>, doc: ItemsDoc, view: PlanView): NoticeFacts {
@@ -597,6 +605,10 @@ export function noticesOf(issue: Pick<Issue, 'number' | 'title' | 'owner' | 'to'
   if (facts?.allApproved && lastApprove >= 0) {
     const n = out[lastApprove]!
     out[lastApprove] = { ...n, line: `${n.line}${facts.planLeft === 0 ? `; tudo aprovado: feche com issues_close ${JSON.stringify({ issue: `${issueNo(issue.number)}` })}` : `; entregas aprovadas; o plano ainda ${facts.planLeft === 1 ? 'tem 1 item' : `tem ${facts.planLeft} itens`}: siga, ou marque o que já fez`}` }
+  }
+  const first = entries[0]
+  if (facts?.ended && first && issue.owner !== undefined && issue.owner !== USER && issue.owner !== first.by) {
+    out.push({ slot: issue.owner, line: `${issueNo(issue.number)} ${quoted(issue.title)}: ${first.byName} mexeu no plano; ${facts.ended} → issues_read ${JSON.stringify({ issue: issueNo(issue.number), section: 'used' })}` })
   }
   return out
 }

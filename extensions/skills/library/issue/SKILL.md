@@ -205,6 +205,25 @@ O workflow é o "jeito de fazer" da issue: regras curtas (`r1`, `r2`…) que o d
 - **Remover.** `{"op": "remove", "shared": "deploy"}` tira o modelo (o arquivo é guardado à parte); as issues que o copiaram ficam como estão.
 - **Quem usa, trazer, renomear, duplicar.** `{"op": "uses", "shared": "deploy"}` diz quais issues abertas copiaram o modelo (e o que cada cópia pôs ou tirou) e quantas fechadas o usaram; `list` já traz quantas abertas usam cada um. `{"op": "bring", "issue": 12}` leva ao modelo o que a cópia da issue mudou (as regras que ela pôs e as que tirou; vale só se ela segue um único modelo que ainda existe e a cópia difere dele) e passa a cópia a valer como igual. `{"op": "rename", "shared": "deploy", "name": "Deploy do site"}` muda o nome e mantém o id (nome em uso é recusado); `{"op": "duplicate", "shared": "deploy"}` faz "Deploy (cópia)", ou o `name` dado.
 
+## 10. O que a issue usa na máquina
+
+A lista `used` (`u1`, `u2`…) guarda o que o dono levantou (pastas, processos, contêineres, o que for): o que está em uso e como terminou o que já não está. Só o dono escreve nela. O porquê e o momento de limpar estão na skill `conduct-issue` (§7); aqui, as ferramentas.
+
+```
+issues_resource {"issue": 12, "add": {"what": "Cópia de trabalho", "kind": "pasta", "where": "C:/trabalho/cartao-12", "until": "p3"}}
+issues_resource {"issue": 12, "add": {"what": "Banco de teste", "kind": "contêiner", "where": "cartao-banco", "undo": "docker rm -f cartao-banco", "until": "p3"}}
+issues_resource {"issue": 12, "ids": ["u4"], "state": "clean"}                                  # processo, contêiner…: você mesmo desfez, e conferiu
+issues_resource {"issue": 12, "ids": ["u5"], "state": "left", "left": "aberto no editor da pessoa"}   # não sai, e não é seu
+issues_clean {"issue": 12, "ids": ["u1"]}                                                       # ou "milestone": "p3", ou "all": true
+issues_clean {"issue": 12, "milestone": "p3", "keep": ["C:/trabalho/cartao-12/relatorio.md"]}   # vira anexo antes de a pasta sair
+issues_read {"issue": 12, "section": "used"}
+```
+
+- `until` é o passo do plano que ainda falta (`p3`) ou, em palavras, até quando serve. `undo` diz como se desfaz, e só pasta e arquivo o dispensam.
+- `issues_clean` remove pastas e arquivos, e pede um só entre `ids`, `milestone` e `all`. O resto (processo, contêiner, agendamento) você desfaz com o que escreveu em `undo`, e marca `clean`.
+- A resposta diz, um por um, o que saiu e o que ficou, com o motivo e o processo que segura. Limpeza demorada responde antes de acabar; o fim chega num aviso.
+- Concluir um marco cobra o que servia só a ele, e `issues_close` é recusado enquanto houver algo em uso.
+
 ## Erros comuns
 
 - **Aplicar um modelo por cima de regras que a pessoa escreveu** sem avisar: a troca é total.

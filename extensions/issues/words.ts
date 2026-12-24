@@ -4,7 +4,7 @@
 // The model's keys (`planning`, `needs`, `owner`...), the tool names, the ids and the CLI stay English; only what is SHOWN comes from here.
 //
 // This replaces the old decision to show the model's English names (it is gone from view-rules.ts too).
-import type { DeliverableState, PauseKind, PlanState, Stage } from './schema.ts'
+import type { DeliverableState, PauseKind, PlanState, Stage, UsedState } from './schema.ts'
 
 // ---- the word "issue" itself (the person may still rename it: change it here and nowhere else) --------------------------
 
@@ -101,6 +101,11 @@ export const checkState = (passed: boolean): string => (passed ? 'passou' : 'por
 export const QUESTION_STATE = { open: 'em aberto', answered: 'respondida', resolved: 'resolvida' } as const
 /** A task of the person ("tarefa": feminine). */
 export const YOURS_STATE = { done: 'feita', todo: 'por fazer' } as const
+
+/** What the issue uses on the machine: its state, and its kind (the two the tether knows have a word; the others are as written). */
+const USED_STATE: Readonly<Record<UsedState, string>> = { 'in-use': 'em uso', clean: 'limpo', kept: 'guardado na issue', left: 'ficou na máquina' }
+export const usedState = (state: UsedState): string => USED_STATE[state]
+export const usedKind = (kind: string): string => (kind === 'folder' ? 'pasta' : kind === 'file' ? 'arquivo' : kind)
 
 /** An attachment's kind, as a citation says it in place of a state: by its extension, else "arquivo". */
 const FILE_KIND: Readonly<Record<string, string>> = {

@@ -40,6 +40,9 @@ export interface StartTimeInfo { method: StartTimeMethod; stats: { helper: numbe
 export interface ProcPlanRecipe { command: string; args: string[]; cwd: string; env: Record<string, string> }
 export interface RenamedNodeReply { result: ExeResult; logs: string[] }
 
+/** What a node task said. `quietMs`: since it last wrote anything, an empty line included (which is not in `lines`). `end`: it is gone and `lines` has the last ones; `why` is the tail of its stderr, or why it did not start. */
+export interface NodeTaskRead { lines: string[]; quietMs: number; end?: { code: number | null; why: string } }
+
 export interface FileStat { size: number; mtimeMs: number; isFile: boolean; isDirectory: boolean }
 export interface DirEntry { name: string; isFile: boolean; isDirectory: boolean }
 
@@ -73,6 +76,12 @@ export interface OpTypes {
   loadSkills: { args: [library: string]; value: SkillsLoad }
   materializeSkills: { args: [spec: MaterializeSpec]; value: string }
   writeTextAtomicDir: { args: [path: string, text: string]; value: null }
+  /** Starts a node child on a script of ours, with `input` as its whole stdin; the value names the task. */
+  nodeTaskStart: { args: [script: string, input: string]; value: number }
+  /** The task's stdout lines from the `from`th on; waits up to `waitMs` for something new. `null`: no such task (its worker died, or it ended over a minute ago). */
+  nodeTaskRead: { args: [task: number, from: number, waitMs: number]; value: NodeTaskRead | null }
+  /** Forgets the task, ending its child when it is still there. */
+  nodeTaskEnd: { args: [task: number]; value: null }
   killTree: { args: [pid: number]; value: null }
   sampleProcessTable: { args: []; value: ProcRow[] }
   listListeners: { args: []; value: Listener[] }
@@ -128,6 +137,9 @@ export const OP_META = {
   loadSkills: { lane: 'work', idempotent: true },
   materializeSkills: { lane: 'work', idempotent: true },
   writeTextAtomicDir: { lane: 'io', idempotent: true },
+  nodeTaskStart: { lane: 'work', idempotent: false },
+  nodeTaskRead: { lane: 'work', idempotent: true },
+  nodeTaskEnd: { lane: 'work', idempotent: true },
   killTree: { lane: 'work', idempotent: true },
   sampleProcessTable: { lane: 'work', idempotent: true },
   listListeners: { lane: 'work', idempotent: true },

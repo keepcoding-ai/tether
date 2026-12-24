@@ -28,6 +28,8 @@ import type { HoldClock } from './hold-clock.ts'
 import type { Notifier } from './notify.ts'
 import { asList, deviate, joinWf, modelWords, parseRules, parseWf, setRules, wfText } from '../workflow-rules.ts'
 import { ruleChanges } from '../wf-origin.ts'
+import { applyUsed, closeUsed, endedMilestones, endedWords, type EndedMilestone, type UsedResult } from '../used-rules.ts'
+import type { Cleaner } from './clean-run.ts'
 import { pauseLine, type ReadExtras } from './read-view.ts'
 import type { SharedWorkflow, Workflows } from './workflows.ts'
 import type { Acted, ActivityRead, IssuesStore, ItemsRule, ListPage } from './store.ts'
@@ -47,6 +49,8 @@ export interface IssuesCtx {
   desks?: { map(): DeskMap | undefined }
   /** The clock of a read's words ("há 3 dias"); the store keeps its own. Default: the system's. */
   now?: () => number
+  /** What removes folders and files (`clean`); absent in a ctx that cleans nothing. */
+  cleaner?: Cleaner
   /** The shared workflows' folder; absent where workflows are not wired (a ctx of a test that does not use them). */
   workflows?: Workflows
   /** The clock of the impediments; absent in a ctx that has none. */
@@ -132,14 +136,14 @@ export async function readDocument(ctx: IssuesCtx, ref: Ref): Promise<IssueDocum
   const { id, item } = await resolveIssue(ctx, ref)
   const { issue, summary, description, doc } = await ctx.store.get(id)
   const { visionChange } = issue
-  const { rev, questions, plan, yours, deliverables, workflow, dev, wf } = doc
+  const { rev, questions, plan, yours, deliverables, workflow, dev, wf, used } = doc
   const attachments = await ctx.store.attachments(id)
   const origins = asList(wf?.from)
   const gone = ctx.workflows !== undefined && origins.length > 0 && (await Promise.all(origins.map((o) => ctx.workflows!.exists(o)))).some((x) => !x)
   const waited = new Set(plan.flatMap((i) => i.hold?.wait.resource ?? []))
   const checks = [...waited].flatMap((r) => ctx.clock?.lastCheck(summary, r) ?? [])
   const { ask } = summary
-  return { summary, description, ...(visionChange ? { visionChange } : {}), rev, questions, plan, yours, deliverables, workflow, dev, ...(wf === undefined ? {} : { wf }), ...(gone ? { modelGone: true as const } : {}), attachments, ...(checks.length > 0 ? { checks } : {}), ...(ask ? { ask: { rev, at: ask.at, calls: ask.calls ?? 0 } } : {}), ...(item === undefined ? {} : { item }) }
+  return { summary, description, ...(visionChange ? { visionChange } : {}), rev, questions, plan, yours, deliverables, workflow, dev, used, ...(wf === undefined ? {} : { wf }), ...(gone ? { modelGone: true as const } : {}), attachments, ...(checks.length > 0 ? { checks } : {}), ...(ask ? { ask: { rev, at: ask.at, calls: ask.calls ?? 0 } } : {}), ...(item === undefined ? {} : { item }) }
 }
 
 export async function readActivity(ctx: IssuesCtx, a: ArgsOf<'activity'>): Promise<ActivityRead[]> {
@@ -159,22 +163,29 @@ export async function linkTo(ctx: IssuesCtx, a: ArgsOf<'link'>): Promise<{ id: s
 
 // ---- acts --------------------------------------------------------------------------------------
 
-/** What an act did: the issue's summary after it, the items it touched and the lines it wrote in the activity. `acted` false: everything already was so. */
-export interface ActOutcome { acted: boolean; summary: Summary; rev: number; items: ChangedItem[]; removed: string[]; entries: readonly ActivityEntry[] }
+/** What an act did: the issue's summary after it, the items it touched and the lines it wrote in the activity. `acted` false: everything already was so. `ended`: the milestones it ended with something still in use for them. */
+export interface ActOutcome { acted: boolean; summary: Summary; rev: number; items: ChangedItem[]; removed: string[]; entries: readonly ActivityEntry[]; ended?: EndedMilestone[] }
 
 /** Tells whoever must know of an act, and gives its outcome. */
-function finish(ctx: IssuesCtx, r: Acted): ActOutcome {
-  ctx.notifier.tell(r.issue, r.entries, approvalFacts(r.issue, r.doc, derivePlan(r.doc.plan)))
+function finish(ctx: IssuesCtx, r: Acted, ended: EndedMilestone[] = []): ActOutcome {
+  const words = endedWords(ended)
+  ctx.notifier.tell(r.issue, r.entries, { ...approvalFacts(r.issue, r.doc, derivePlan(r.doc.plan)), ...(words ? { ended: words } : {}) })
   // The answer a step was waiting for: a hibernated owner comes back to it, as for any review of an impediment.
   const { owner, pause } = r.issue
   if (owner !== undefined && owner !== USER && !pause && r.entries.some((e) => e.act === 'resolve' && e.by !== owner && e.item !== undefined && stepsByQuestion(r.doc.plan).has(e.item))) ctx.clock?.wake(owner)
-  return { acted: r.entries.length > 0, summary: r.summary, rev: r.doc.rev, items: r.changed, removed: r.removed, entries: r.entries }
+  return { acted: r.entries.length > 0, summary: r.summary, rev: r.doc.rev, items: r.changed, removed: r.removed, entries: r.entries, ...(ended.length > 0 ? { ended } : {}) }
 }
 
-async function actOnItems(ctx: IssuesCtx, by: Who, ref: Ref, rule: ItemsRule, detail?: Detail, file?: string): Promise<ActOutcome> {
-  const r = await ctx.store.actOnItems((await resolveIssue(ctx, ref)).id, by, rule, file)
+/** The one door of every act on the items: whatever ends a milestone here asks back what served only it. */
+export async function actOnItems(ctx: IssuesCtx, by: Who, ref: Ref, rule: ItemsRule, detail?: Detail, file?: string): Promise<ActOutcome> {
+  let ended: EndedMilestone[] = []
+  const r = await ctx.store.actOnItems((await resolveIssue(ctx, ref)).id, by, (doc, ...rest) => {
+    const done = rule(doc, ...rest)
+    ended = endedMilestones(doc, done.doc)
+    return done
+  }, file)
   await personSays(ctx, by, r, detail)
-  return finish(ctx, r)
+  return finish(ctx, r, ended)
 }
 
 // ---- the desk ----------------------------------------------------------------------------------
@@ -462,10 +473,22 @@ export const approveItems = (ctx: IssuesCtx, by: Who, { issue, ...a }: ArgsOf<'a
 export const returnItem = (ctx: IssuesCtx, by: Who, { issue, ...a }: ArgsOf<'return'>): Promise<ActOutcome> =>
   actOnItems(ctx, by, issue, (doc, stamp, { to }) => returnDeliverable(doc, a, stamp, to))
 
-/** Closes the issue and says what stays open in it. */
+/** Links, changes, ends or unlinks what the issue uses on the machine (its owner only); `tookIn`: the entries a linked folder covers, which left the list. */
+export async function useOnMachine(ctx: IssuesCtx, by: Who, { issue: ref, ...a }: ArgsOf<'resource'>): Promise<ActOutcome & Pick<UsedResult, 'tookIn'>> {
+  let tookIn: UsedResult['tookIn'] = []
+  const o = await actOnItems(ctx, by, ref, (doc, stamp, issue) => { const r = applyUsed(doc, a, stamp, issue); tookIn = r.tookIn; return r })
+  return { ...o, tookIn }
+}
+
+/** Closes the issue and says what stays open in it. Refused with something in use on the machine, looked at in the same act that closes (`closeUsed`). */
 export async function close(ctx: IssuesCtx, by: Who, a: ArgsOf<'close'>): Promise<ActOutcome & { open: OpenWork }> {
   const { id } = await resolveIssue(ctx, a.issue)
-  const r = await ctx.store.actOnIssue(id, by, ({ issue }, stamp) => closeIssue(issue, a.note, stamp))
+  const r = await ctx.store.actOnIssue(id, by, ({ issue, doc }, stamp) => {
+    const closed = closeIssue(issue, a.note, stamp)
+    // A pane asleep or suspended still has its slot: its agent can be woken to clean.
+    const items = closeUsed(doc, issue, stamp, issue.owner !== undefined && ctx.slots.get(issue.owner) !== undefined)
+    return { ...closed, ...(items ? { items } : {}) }
+  })
   await personSays(ctx, by, r, { ...(a.note === undefined ? {} : { note: a.note }) })
   return { ...finish(ctx, r), open: openWork(r.doc, derivePlan(r.doc.plan)) }
 }

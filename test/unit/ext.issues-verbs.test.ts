@@ -61,7 +61,7 @@ const lines = (r: VerbResult): string[] => r.text.split('\n')
 
 describe('the input schemas come from ARGS', () => {
   test('every verb has one, with the arguments of ARGS and the required ones of ARGS, and nothing else', () => {
-    assert.deepEqual(ISSUE_VERBS.map((v) => v.name), ['create', 'list', 'read', 'set', 'channel', 'desk', 'plan', 'item', 'ask', 'resolve', 'deliver', 'pass', 'approve', 'return', 'close', 'reopen', 'suspend', 'hibernate', 'resume', 'block', 'workflow', 'attach', 'detach', 'link'])
+    assert.deepEqual(ISSUE_VERBS.map((v) => v.name), ['create', 'list', 'read', 'set', 'channel', 'desk', 'plan', 'item', 'ask', 'resolve', 'deliver', 'pass', 'approve', 'return', 'close', 'reopen', 'suspend', 'hibernate', 'resume', 'block', 'workflow', 'resource', 'clean', 'attach', 'detach', 'link'])
     for (const def of ISSUE_VERBS) {
       const schema = inputOf(def) as { properties: Record<string, { type: unknown; description?: string }>; required?: string[] }
       const shape = ARGS[def.name].shape as Record<string, z.ZodTypeAny>
@@ -449,7 +449,7 @@ describe('the requests of the screen', () => {
 
     await call('create', { title: 'A', plan: 'um\ndois', deliverables: [{ text: 'o pdf', passlist: ['abra'] }] })
     const doc = await ask('read', { issue: 1 })
-    assert.deepEqual(Object.keys(doc).sort(), ['attachments', 'deliverables', 'description', 'dev', 'plan', 'questions', 'rev', 'summary', 'workflow', 'yours'])
+    assert.deepEqual(Object.keys(doc).sort(), ['attachments', 'deliverables', 'description', 'dev', 'plan', 'questions', 'rev', 'summary', 'used', 'workflow', 'yours'])
     assert.equal(doc.plan.length, 2)
 
     const asked = await ask('ask', { issue: 1, question: 'qual?' }, 'remote')

@@ -85,7 +85,8 @@ O mesmo pedido, com outra visão, tem outro entregável. "A loja aceita troca se
 3. **Pelo plano:** você decide os marcos, a ordem e quem faz cada passo. Decisão técnica é sua.
 4. **Por quem executa:** você dá a tarefa, acompanha e confere. Relato de agente não é prova: rode você mesmo o que prova, e olhe o resultado.
 5. **Pela verdade da issue:** cada mudança entra nela no passo em que acontece.
-6. **Pelo fim:** nada fica parado sem motivo escrito, e a issue aprovada é fechada por você.
+6. **Pelo que consome:** o que você levanta na máquina fica vinculado à issue e é devolvido limpo (§7).
+7. **Pelo fim:** nada fica parado sem motivo escrito, e a issue aprovada é fechada por você.
 
 **O que não é seu:** o rumo, o aval do que você entregou, marcar como feita uma tarefa da pessoa, apagar o que é dela.
 
@@ -106,7 +107,7 @@ Mesa que você só vê não é sua: para mexer nela, peça à pessoa. Se ela lhe
 
 Se as skills `conduct` e `conduct-desk` estiverem à mão, carregue a do seu caso para o detalhe. **O estado do trabalho fica sempre na issue:** onde elas mandarem escrever num todo ou num arquivo de acompanhamento, escreva na issue.
 
-**Toda tarefa que você passa adiante leva cinco coisas:** a visão a que ela serve; *feito quando* (algo que se prova); onde pode mexer; o que é proibido (apagar arquivos, forçar o git); e como relatar, em poucas linhas.
+**Toda tarefa que você passa adiante leva cinco coisas:** a visão a que ela serve; *feito quando* (algo que se prova); onde pode mexer; o que é proibido (apagar arquivos, forçar o git); e como relatar, em poucas linhas, com o que ele levantou na máquina. Quem executa usa a pasta que você der e deixa a sobra; quem limpa é você (§7).
 
 ## 5. A partitura: do começo ao fim
 
@@ -129,14 +130,16 @@ Se as skills `conduct` e `conduct-desk` estiverem à mão, carregue a do seu cas
 - O que você precisou supor ou deixou em branco também vira pergunta da issue. Dizer na conversa não conta: a pessoa procura na issue.
 - Enquanto uma resposta não vem, siga no que não depende dela.
 - A pessoa falou algo na conversa que muda o trabalho: mude a issue no mesmo turno e diga em uma linha o que mudou.
+- Levantou algo na máquina (pasta, processo, contêiner): vincule na hora com `issues_resource`. Não precisa mais: devolva na hora (§7).
 - Trabalho longo: ligue a ronda (skill `patrol`) com o link da issue no cutucão.
 
 **Ao fechar um marco:**
 1. Execute você mesmo cada verificação da passlist sobre a peça pronta e compare o resultado com a visão e com o que o PO aprovou: com isto na mão, ele tem o que estava vendo? Se ela aprovou um desenho, ponha o resultado ao lado dele.
 2. Registre cada verificação executada com `issues_pass`, uma por vez, e entregue com `issues_deliver` o que passou na passlist inteira. Quem está no `to` aprova ou devolve. Não espere o último para entregar o primeiro.
-3. Escreva a nota de retomada (§6). Se a conversa está longa, compacte (`agents_compact`; sem essa ferramenta, peça à pessoa que compacte).
+3. Devolva o que servia só a este marco, com `issues_clean` (§7).
+4. Escreva a nota de retomada (§6). Se a conversa está longa, compacte (`agents_compact`; sem essa ferramenta, peça à pessoa que compacte).
 
-**No fim:** nada mais em suas mãos, a issue fica apresentada e você para. Devolveram um entregável: refaça e entregue de novo. Antes de fechar, releia a visão: ela se realizou? Tudo aprovado e plano cumprido: feche com `issues_close`, dizendo o que foi entregue e onde.
+**No fim:** nada mais em suas mãos, a issue fica apresentada e você para. Devolveram um entregável: refaça e entregue de novo. Antes de fechar, releia a visão: ela se realizou? E devolva tudo o que ainda está em uso (§7): com algo em uso, a issue não fecha. Tudo aprovado e plano cumprido: feche com `issues_close`, dizendo o que foi entregue e onde.
 
 ## 6. Voltar depois de compactar
 
@@ -148,7 +151,35 @@ issues_block {"issue": 12, "item": "p3", "text": "# Retomada\nSou o regente da i
 
 Escrever de novo troca a nota. Ela serve a alguém sem memória da conversa. Ao voltar: carregue esta skill, leia a issue e o bloco do marco em andamento, confira na fonte o que mudou, e siga.
 
-## 7. Sinais de que você largou a batuta
+## 7. Os seus recursos: a máquina volta limpa
+
+A máquina é uma só, tem dono, e é repartida entre pares. O que você segura sem usar é o que falta a quem trabalha ao seu lado. Devolver o que consumiu é a sua generosidade com eles e o seu respeito a quem é dono dela. Seja pragmático: cuide do que pesa ou atrapalha, com o menor número de gestos.
+
+**Ao levantar, vincule.** Tudo o que fica na máquina depois do seu comando é um recurso: pasta, processo, contêiner, volume, agendamento, o que for. Vincule no mesmo passo em que levanta, porque a compactação apaga a sua lembrança e a issue fica:
+
+```
+issues_resource {"issue": 12, "add": {"what": "Cópia de trabalho do cartão", "kind": "pasta", "where": "C:/trabalho/cartao-12", "until": "p3"}}
+issues_resource {"issue": 12, "add": {"what": "Banco de teste", "kind": "contêiner", "where": "cartao-banco", "undo": "docker rm -f cartao-banco", "until": "p3"}}
+```
+
+- **Pasta primeiro.** Crie uma pasta sua para o trabalho, ponha tudo dentro e vincule só ela: a pasta cobre o que está nela. Arquivo avulso entra só quando ficou fora.
+- **Só o que você levantou.** A lista é a sua autorização para remover. O que já existia, o que é da pessoa e o que é de outro agente ficam fora dela.
+- `until` é o que libera o recurso: o passo do plano (`p3`) ou, em palavras, até quando ele serve.
+
+**Quando não precisa mais, devolva.** O melhor momento é antes do fim do marco. No fim de cada marco e no fim da tarefa, nada que só servia a ele continua em uso:
+
+1. **Guarde o que é da issue.** O resultado, a evidência, o relatório viram anexo e não morrem; o resto é temporário e some. Os dois num gesto só: `issues_clean {"issue": 12, "milestone": "p3", "keep": ["C:/trabalho/cartao-12/relatorio.md"]}`.
+2. **Pasta e arquivo, o tether remove** com `issues_clean` (por `ids`, por `milestone` ou `all`). Ele desfaz os links antes, para não apagar o que está fora da pasta, e trata um por vez: o erro num deles não para os outros.
+3. **O resto, você desfaz** com o gesto que escreveu em `undo`, confere que saiu, e diz: `issues_resource {"issue": 12, "ids": ["u4"], "state": "clean"}`.
+
+**Quando algo não sai,** a resposta diz o motivo e, se há um processo segurando, qual é e de quem.
+- É seu: encerre-o e limpe de novo.
+- É de outro agente ou da pessoa: deixe para trás, com o motivo: `issues_resource {"issue": 12, "ids": ["u5"], "state": "left", "left": "aberto pelo editor da pessoa"}`. O processo dos outros continua de pé.
+- O tether recusou por proteção (trabalho sem commit, pasta mais velha que a issue, pasta da pessoa): a recusa é a resposta. Resolva a causa, se ela é sua (faça o commit, guarde o arquivo), ou deixe para trás com o motivo.
+
+Remova sempre por `issues_clean`, e nunca por um comando de apagar pasta: um comando desses atravessa os links e apaga o que não é seu.
+
+## 8. Sinais de que você largou a batuta
 
 - A pessoa perguntou "como está?" e a resposta não estava na issue.
 - Você está executando há muito tempo e o plano não mudou.
@@ -157,5 +188,6 @@ Escrever de novo troca a nota. Ela serve a alguém sem memória da conversa. Ao 
 - Você não sabe dizer, sem olhar, o que o PO está vendo.
 - Um agente terminou e ninguém lhe deu o passo seguinte.
 - Você levou à pessoa uma decisão que era sua.
+- Você levantou algo na máquina e a issue não sabe.
 
 Notou um destes: pare, ponha a issue em dia, e volte a reger.
