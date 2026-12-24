@@ -119,7 +119,7 @@ test('issues open: the + creates and finds, the pads place, the seal appears and
   mkdirSync(SHOTS, { recursive: true })
   const home = tempHome()
   const work = mkdtempSync(join(tmpdir(), 'tether-issues-open-work-'))
-  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { enabled: ['issues'] } }))
+  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { enabled: ['issues', 'soul'] } })) // soul on: the profile p1 is offered only while its motor is
   const stub = join(work, 'agent-stub.mjs')
   writeFileSync(stub, 'setInterval(() => {}, 1000)\n')
   soulCmd = `"${process.execPath}" "${stub}"`
