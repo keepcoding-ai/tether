@@ -25,8 +25,8 @@ export const isLive = (s: Pick<Summary, 'stage' | 'rest'>): boolean => s.stage !
 export const daysStill = (s: Pick<Summary, 'updated'>, now: number): number => daysAgo(s.updated, now)
 /** Open, awake, and no change for STALE_DAYS or more. */
 export const isStale = (s: Summary, now: number): boolean => isLive(s) && daysStill(s, now) >= STALE_DAYS
-/** Awake with a blocked leaf in its plan, whatever its moment. */
-export const hasBlockedStep = (s: Summary): boolean => isLive(s) && s.counts.blocked > 0
+/** Awake, of a moment other than `impeded`, with a blocked leaf in its plan. */
+export const hasBlockedStep = (s: Summary): boolean => isLive(s) && s.stage !== 'impeded' && s.counts.blocked > 0
 /** Awake, started and with nobody working on it. */
 export const isImpeded = (s: Pick<Summary, 'stage' | 'rest'>): boolean => isLive(s) && s.stage === 'impeded'
 /** Open and suspended. Hibernated is not counted. */
@@ -60,7 +60,7 @@ export interface Panel {
   me: Summary[]
   /** The ones with no change for STALE_DAYS (the number "paradas"). */
   stop: Summary[]
-  /** The ones with a blocked step (the number "com passo impedido"); the moment `impeded` has its own number, in `by`. */
+  /** The ones of another moment with a blocked step (the number "com passo impedido"); `impeded` ones are counted in `by` alone. */
   blk: Summary[]
   sus: Summary[]
   /** The section "Impedidas": impeded and not waiting for the person (those are in `me` alone). */

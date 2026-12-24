@@ -89,7 +89,8 @@ describe('the panel against the approved page', () => {
     assert.deepEqual(at(called(2)), [1, 1, 0, 0, 0], 'the owner did not answer: the turn is hers, with nothing in `withYou`')
     assert.deepEqual(at(called(2, { to: 'b1', toName: 'bia' })), [1, 0, 1, 0, 0], 'for an agent')
     assert.deepEqual(at({ ...base, rest: 'suspended' }), [1, 0, 0, 1, 0])
-    assert.equal(panelOf([base], STAGES, NOW).blk.length, 1, 'the number of issues with a blocked step counts it')
+    assert.equal(panelOf([base], STAGES, NOW).blk.length, 0, 'it has the number of its moment, not "com passo impedido"')
+    assert.equal(panelOf([{ ...base, stage: 'doing' }], STAGES, NOW).blk.length, 1, 'another moment with a blocked step is counted there')
     assert.deepEqual(sortItems([{ ...base, id: 'i_c', stage: 'doing' }, { ...base, id: 'i_b' }, { ...base, id: 'i_a', stage: 'planning' }], { sort: 'moment', desc: false }).map((s) => s.stage), ['planning', 'impeded', 'doing'])
   })
 
