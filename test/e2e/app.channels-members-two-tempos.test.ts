@@ -6,7 +6,8 @@
 //   2. a click on an engine icon turns the selection mode on: every row shows its checkbox and the clicked one comes marked; the head
 //      says "1 marcado" with the batch icons; Esc leaves the mode; "Selecionar" turns it on with nothing marked; "Desmarcar" leaves it;
 //   3. narrowed pane: the box that was open stays open, on top of the conversation, under its height limit; the mode there too;
-//   4. a short row (a long name): the pinned actions fold into the "⋯" before the name is cut.
+//   4. a short row (a long name): the pinned actions fold into the "⋯" before the name is cut;
+//   5. a batch gives one notice with "Desfazer": the box's own while it is seen, the corner one once the box is closed or the pane hidden.
 // Run alone: node --test test/e2e/app.channels-members-two-tempos.test.ts   (one E2E at a time: the build is remade)
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -55,6 +56,8 @@ const electronPath = require('electron') as string
 const mainPath = join(root, 'app', 'dist', 'main.cjs')
 const AGENT = fileURLToPath(new URL('../fixtures/channels/agent.cjs', import.meta.url))
 const SHOTS = process.env.SHOTS_DIR ?? 'C:/atrium/.tmp/tether-agents/membros-dois-tempos'
+
+const PHOTOS = process.env.PHOTOS_DIR ?? 'C:/atrium/.tmp/i47-fotos'
 
 async function launch(home: string, pipe: string): Promise<{ app: ElectronApplication; page: Page }> {
   const env: Record<string, string> = {}
@@ -226,6 +229,46 @@ test('channel pane: the members box at the right with room, on top without; the 
     assert.equal(long.bar.at(-1), '⋯', 'the "⋯" stays')
     assert.ok(long.cut <= 0, `the name is whole: ${long.cut}px cut`)
     assert.ok(long.over <= 0, 'nothing runs past the row')
+
+    // ---- 5. one "Desfazer" after a batch ----
+    console.log('step 5')
+    const undo = page.getByText('Desfazer', { exact: true })
+    const inBox = box.locator('.ch-batch-note-act')
+    const muteTwo = async (): Promise<void> => {
+      await row(a).locator('.ch-cli').click()
+      await row(b).locator('.ch-cli').click()
+      await head.locator('[data-batch="mute"]').click()
+    }
+    const voices = (): boolean => [a, b].every(x => ch.store.get(id)!.members[x]!.muted === undefined)
+    await muteTwo()
+    await inBox.waitFor()
+    await page.waitForTimeout(300)
+    assert.equal(await undo.count(), 1, 'one "Desfazer": the box\'s own')
+    mkdirSync(PHOTOS, { recursive: true })
+    await page.screenshot({ path: join(PHOTOS, '13-um-desfazer-so.png') })
+    // The pane hidden (another tab) while the notice is up: it moves to the corner.
+    await page.evaluate(x => window.__tether.activate(x), a)
+    await pane.waitFor({ state: 'hidden' })
+    await undo.waitFor()
+    await page.waitForTimeout(300)
+    assert.equal(await undo.count(), 1, 'pane hidden: one "Desfazer", in the corner')
+    assert.equal(await inBox.count(), 0)
+    await undo.click()
+    await waitUntil(voices, 10_000, 'the voices are back')
+    await page.evaluate(([i, n]) => window.__tether.ext.channels.open(i!, n), [id, 'obra'] as const)
+    await box.waitFor()
+    await waitUntil(async () => await box.locator('.ch-muted-chip').count() === 0, 10_000, 'the box says so')
+    assert.equal(await undo.count(), 0, 'no notice is left')
+    // The box closed while the notice is up.
+    await muteTwo()
+    await inBox.waitFor()
+    await head.locator('.ch-mclose').click()
+    await box.waitFor({ state: 'hidden' })
+    await undo.waitFor()
+    assert.equal(await undo.count(), 1, 'box closed: one "Desfazer", in the corner')
+    assert.equal(await inBox.count(), 0)
+    await undo.click()
+    await waitUntil(voices, 10_000, 'the voices are back')
   } finally {
     contribution.channels = savedChannels
     if (app) await killElectron(app, root).catch(() => {})

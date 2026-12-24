@@ -551,7 +551,7 @@ export function createChannelViews(host: ChannelHost) {
     /** The selection mode of the members' list: who is ticked (ids), kept across redraws; a member that leaves drops out. */
     private batchMode = false
     /** The notice of the last batch, drawn in the members' column (see showBatchNote). */
-    private batchNote: { el: HTMLElement; timer: ReturnType<typeof setTimeout> } | undefined
+    private batchNote: { el: HTMLElement; timer: ReturnType<typeof setTimeout>; seen: ResizeObserver; toToast: () => void } | undefined
     private readonly batchSel = new Set<string>()
     private batchBusy = false
     /** The words in the box's own search (a long list, the broadcast's): kept across the redraws of the list. */
@@ -1020,6 +1020,7 @@ export function createChannelViews(host: ChannelHost) {
 
     dispose(): void {
       this.disposed = true
+      this.handBatchNote(true)
       this.clearBatchNote()
       this.retry?.dispose()
       this.closeReserveBox(false)
@@ -3075,6 +3076,7 @@ export function createChannelViews(host: ChannelHost) {
         this.membersBtn.setAttribute('aria-pressed', String(shown))
       }
       this.paintFold()
+      this.handBatchNote()
     }
 
     /** The strip is drawn only in the narrow composition, with somebody in an open channel. */
@@ -5258,22 +5260,27 @@ export function createChannelViews(host: ChannelHost) {
       this.batchBusy = true
       let res: { ok: string[]; failed: BatchFailure[] }
       try { res = await this.runEach(act, action.ids, nameOf) } finally { this.batchBusy = false }
-      if (this.disposed) return
-      this.batchSel.clear()
-      this.batchMode = false
-      this.paintMembers()
+      if (!this.disposed) {
+        this.batchSel.clear()
+        this.batchMode = false
+        this.paintMembers()
+      }
       const undo = res.ok.length > 0 ? undoPlan(act, res.ok) : undefined
       const text = res.failed.length > 0 ? failureText(act, res.failed, res.ok.length) : doneText(act, res.ok.map(nameOf))
       const ms = res.failed.length > 0 ? BATCH_FAIL_MS : BATCH_UNDO_MS
       const run = undo ? (): void => { void this.undoBatch(act, undo, nameOf) } : undefined
-      // The core's notice sits at the foot of the window, far from this column: the same notice, with "Desfazer", is drawn here too.
-      host.toast?.({ text, ms, ...(run ? { action: { label: 'Desfazer', run } } : {}) })
       this.showBatchNote(text, ms, run)
     }
 
-    /** The notice of a batch, drawn at the foot of the members' column (it survives the list's redraws until it goes or is dismissed). */
+    /**
+     * The one notice of a batch: drawn at the foot of the members' column (it survives the list's redraws until it goes or is
+     * dismissed). Where the column cannot be seen, the core's corner notice takes its place (handBatchNote).
+     */
     private showBatchNote(text: string, ms: number, undo?: () => void): void {
       this.clearBatchNote()
+      const toast = (left: number): void => { host.toast?.({ text, ms: left, ...(undo ? { action: { label: 'Desfazer', run: undo } } : {}) }) }
+      if (this.disposed) { toast(ms); return }
+      const until = Date.now() + ms
       const note = el('div', 'ch-batch-note')
       note.setAttribute('role', 'status')
       note.append(el('span', 'ch-batch-note-t', text))
@@ -5289,21 +5296,33 @@ export function createChannelViews(host: ChannelHost) {
       x.setAttribute('aria-label', 'Dispensar')
       x.addEventListener('click', () => this.clearBatchNote())
       note.append(x)
-      this.batchNote = { el: note, timer: setTimeout(() => this.clearBatchNote(), ms) }
+      // The observer hears the column hidden by whoever holds it (another host's sheet), which no paint of this pane tells.
+      const seen = new ResizeObserver(() => this.handBatchNote())
+      this.batchNote = { el: note, timer: setTimeout(() => this.clearBatchNote(), ms), seen, toToast: () => toast(Math.max(0, until - Date.now())) }
       this.side.append(note)
+      seen.observe(note)
+      this.handBatchNote()
+    }
+
+    /** Moves the notice to the corner once the person cannot see it here (box closed, pane hidden or gone): one of the two, never both. */
+    private handBatchNote(gone = false): void {
+      const note = this.batchNote
+      if (!note || !host.toast || (!gone && note.el.getClientRects().length > 0)) return
+      this.clearBatchNote()
+      note.toToast()
     }
 
     private clearBatchNote(): void {
       if (!this.batchNote) return
       clearTimeout(this.batchNote.timer)
+      this.batchNote.seen.disconnect()
       this.batchNote.el.remove()
       this.batchNote = undefined
     }
 
     private async undoBatch(act: BatchAct, plan: ReturnType<typeof undoPlan>, nameOf: (id: string) => string): Promise<void> {
-      if (this.disposed) return
+      // Also after the pane closed: the corner notice still offers it.
       const back = await this.runEach(plan.kind === 'join' ? 'join' : plan.act, plan.ids, nameOf)
-      if (this.disposed) return
       if (back.failed.length > 0) host.toast?.({ text: failureText(act, back.failed, back.ok.length, 'desfazer'), ms: BATCH_FAIL_MS })
     }
 
