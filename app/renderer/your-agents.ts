@@ -2,6 +2,7 @@
 // account main keeps, asks for the list when a chooser opens and turns on what the conversations run on. The last list known
 // stays while a new one is awaited. No DOM here.
 import { isHandsFactoryProfile } from '../../src/agents/hands-profile.ts'
+import { isRetiredProfile } from '../../src/core/motor-shown.ts'
 import type { ExtensionTurnedOn, HandsAccountState, HandsProblem, Profile, TetherApi } from '../shared/api.ts'
 import { accountPick, accountView, agentLaunch, CLAUDE_INSTALL_URL, type AccountView, type AgentLaunch } from './your-agents-rules.ts'
 
@@ -45,9 +46,12 @@ export class YourAgents {
     try { this.bySignIn = await this.api.handsBySignIn() } catch (err) { console.error('your agents', err) }
   }
 
-  /** The profiles a chooser offers. The hands' own is left out when "Entrar" turned the hands on, for as long as the person does not edit it. */
+  /**
+   * The profiles a chooser offers. For as long as the person does not edit it, the retired one is left out, and the hands' own is
+   * when "Entrar" turned the hands on.
+   */
   offered(profiles: Profile[]): Profile[] {
-    return this.bySignIn ? profiles.filter(p => !isHandsFactoryProfile(p)) : profiles
+    return profiles.filter(p => !isRetiredProfile(p) && !(this.bySignIn && isHandsFactoryProfile(p)))
   }
 
   /**

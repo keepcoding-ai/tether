@@ -143,7 +143,7 @@ import { activateExtensions, type ActivationResult, type ExtensionStates } from 
 import { PRODUCT_EXTENSIONS } from '../shared/ext-product.ts'
 import { resolveExtensions, type ExtensionChoices } from '../shared/ext-state.ts'
 import { appMotors, registerAgentUi } from './agent-ui.ts'
-import { shownProfiles } from '../../src/core/motor-shown.ts'
+import { isRetiredProfile, shownProfiles } from '../../src/core/motor-shown.ts'
 import { registerProfileOption } from './profile-options.ts'
 import { ProcsStore } from './procs-store.ts'
 import type { ChoiceResolution, ChooserDestination, ChooserDestinations, ChooserPlace, ChooserSource, ChooserSourceScope, ContextMenuEntry, ContextMenuItem, CoreRowId, ContextMenuRow, ContextMenuSurface, FileOpener, FilePane, LooseCause, ManagerMenuOptions, MenuPin, PadHost, PadType, SearchSource, TabMenuOptions, TetherUi, WakeAnswer } from './ext-api.ts'
@@ -4949,7 +4949,7 @@ async function switchProfile(slotId: string): Promise<void> {
   const slot = slots.get(slotId)
   if (!slot || pendingSwitches.has(slotId) || dialogOpen()) return
   if (profiles.length === 0) await loadProfiles()
-  const answer = await askDialog(switchProfileSituation(slot, profiles))
+  const answer = await askDialog(switchProfileSituation(slot, profiles.filter(p => p.id === slot.profileId || !isRetiredProfile(p))))
   if (answer.choice === 'cancel' || !answer.option) return
   const profileId = answer.option === NO_PROFILE ? null : answer.option
   const name = profileId ? (profiles.find(p => p.id === profileId)?.name ?? profileId) : 'Sem perfil'
@@ -6679,12 +6679,12 @@ async function openNewDialog(opts: NewPanelOptions = {}): Promise<void> {
   // The reference is fixed when the popup opens: the active pane may change underneath (a slot exits) but the
   // person chose "where" looking at this one.
   const reference = ctx ? undefined : opts.reference && findPanel(opts.reference) ? opts.reference : currentDesk().activePanel?.id
-  const wanted = opts.profileId ? profiles.find(p => p.id === opts.profileId) : undefined
+  const wanted = opts.profileId ? profiles.find(p => p.id === opts.profileId && !isRetiredProfile(p)) : undefined
   // The folder pointed at (the one of the tab it came from, the asked one); the habits of the desk the pane will be born in come after it.
   const folder = ctx ? ctx.state.folder : opts.cwd ?? paneCwdOf(reference) ?? ''
   const bornIn = ctx ? desks.deskOf(ctx.panel.id) : drawer.isOpen || (reference && framePadOf(reference)) ? undefined : personBirthOf(reference ? desks.deskOf(reference) : undefined)?.deskId
   // A profile asked for by name is there, offered to the others or not.
-  const chooser = new Chooser(wanted ? { ...chooserHost, profiles: () => { const offered = chooserHost.profiles(); return offered.some(p => p.id === wanted.id) ? offered : profiles } } : chooserHost, {
+  const chooser = new Chooser(wanted ? { ...chooserHost, profiles: () => { const offered = chooserHost.profiles(); return profiles.filter(p => p.id === wanted.id || offered.includes(p)) } } : chooserHost, {
     mode: 'popup',
     origin: 'add',
     folder,
