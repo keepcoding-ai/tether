@@ -53,6 +53,8 @@ export const LEGACY_REVISIONS = ['2024-11-05', '2025-03-26', '2025-06-18', '2025
 /** How the daemon offers the channel to one agent: the CLI's args for it, how its CLI loads an MCP file, its start dialog. */
 export interface RondaChannelAgent {
   args: string[]
+  /** Args that pre-allow this server's tools (AgentContribution.toolLicense); they go right after `args`, only when offered. */
+  license?: readonly string[]
   inject(plan: LaunchPlan, configFile: string, servers?: readonly string[]): LaunchPlan | Promise<LaunchPlan>
   confirm?: ChannelConfirm
   /** Turns the channel on in place of `args` (AgentContribution.channelPlan, of an agent with `rondaPlan`); undefined = this plan takes none. */
@@ -62,9 +64,13 @@ export interface RondaChannelAgent {
 }
 
 /** How an agent's contribution takes the ronda's channel (`channel`, or `channelPlan` with `rondaPlan`, and `mcp.http`); undefined = it has none. */
-export function rondaChannelOf(c: Pick<AgentContribution, 'mcp' | 'channel' | 'channelPlan' | 'rondaPlan' | 'channelConfirm'> | undefined): RondaChannelAgent | undefined {
+export function rondaChannelOf(c: Pick<AgentContribution, 'mcp' | 'channel' | 'channelPlan' | 'rondaPlan' | 'channelConfirm' | 'toolLicense'> | undefined): RondaChannelAgent | undefined {
   if (!c?.mcp?.http) return undefined
-  const base = { inject: c.mcp.inject, ...(c.channelConfirm ? { confirm: c.channelConfirm } : {}) }
+  const base = {
+    inject: c.mcp.inject,
+    ...(c.channelConfirm ? { confirm: c.channelConfirm } : {}),
+    ...(c.toolLicense ? { license: c.toolLicense(RONDA_MCP_SERVER) } : {}),
+  }
   if (c.channel) return { ...base, args: c.channel(RONDA_MCP_SERVER) }
   if (c.channelPlan && c.rondaPlan) return { ...base, args: [], plan: c.channelPlan, refusal: c.rondaPlan.refusal }
   return undefined
@@ -218,7 +224,7 @@ export class RondaChannel {
       const key = randomBytes(24).toString('base64url')
       let next = await agent.inject(plan, file, [RONDA_MCP_SERVER])
       next = { ...next, env: { ...next.env, [ENV_RONDA_MCP_KEY]: key } }
-      const channeled = agent.plan ? agent.plan(next, [RONDA_MCP_SERVER]) : withLeadingArgs(next, agent.args)
+      const channeled = agent.plan ? agent.plan(next, [RONDA_MCP_SERVER]) : withLeadingArgs(next, [...agent.args, ...(agent.license ?? [])])
       if (!channeled) throw new Error('o agente não recebe o canal nesta linha de comando')
       next = channeled
       this.host.grant(slotId, key, this.specOf(slotId))
