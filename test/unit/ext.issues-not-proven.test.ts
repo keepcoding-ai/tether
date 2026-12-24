@@ -17,14 +17,14 @@ const A = 'a1', B = 'b1'
 const NAMES: Record<string, string> = { a1: 'ana', b1: 'bia' }
 const FREE = ['list', 'read', 'link']
 // `workflow` is free only for the ops that look (below); with no `op` it needs proof.
-const PROOF = ['create', 'set', 'channel', 'desk', 'plan', 'item', 'ask', 'resolve', 'deliver', 'approve', 'return', 'close', 'reopen', 'suspend', 'hibernate', 'resume', 'block', 'workflow', 'attach', 'detach']
+const PROOF = ['create', 'set', 'channel', 'desk', 'plan', 'item', 'ask', 'resolve', 'deliver', 'approve', 'return', 'close', 'reopen', 'suspend', 'hibernate', 'resume', 'block', 'workflow', 'resource', 'attach', 'detach']
 
 // What each verb needs to get past the reading of its arguments, which comes before its `run`.
 const ISSUE = { issue: 1 }
 const ARGS: Record<string, Record<string, unknown>> = {
   create: { title: 't' }, read: ISSUE, set: ISSUE, channel: { ...ISSUE, channel: 'c' }, desk: { ...ISSUE, desk: 'd' }, plan: { ...ISSUE, outline: 'o' }, item: ISSUE,
   ask: { ...ISSUE, question: 'q' }, resolve: { ...ISSUE, item: 'q1' }, deliver: ISSUE, approve: { ...ISSUE, items: ['d1'] }, return: { ...ISSUE, item: 'd1' }, close: ISSUE, reopen: ISSUE,
-  suspend: ISSUE, hibernate: ISSUE, resume: ISSUE, block: { ...ISSUE, item: 'd1', text: 'x' }, workflow: { op: 'set' }, attach: ISSUE, detach: { ...ISSUE, name: 'n' }, link: ISSUE,
+  suspend: ISSUE, hibernate: ISSUE, resume: ISSUE, block: { ...ISSUE, item: 'd1', text: 'x' }, workflow: { op: 'set' }, resource: ISSUE, attach: ISSUE, detach: { ...ISSUE, name: 'n' }, link: ISSUE,
 }
 
 const homes: string[] = []

@@ -25,6 +25,7 @@ import { restoreVision, seeVisionChange, visionChangeAfter, withVisionChange } f
 import type { Notifier } from './notify.ts'
 import { asList, deviate, joinWf, modelWords, parseRules, parseWf, setRules, wfText } from '../workflow-rules.ts'
 import { ruleChanges } from '../wf-origin.ts'
+import { applyUsed, type UsedResult } from '../used-rules.ts'
 import { pauseLine, type ReadExtras } from './read-view.ts'
 import type { SharedWorkflow, Workflows } from './workflows.ts'
 import type { Acted, ActivityRead, IssuesStore, ItemsRule, ListPage } from './store.ts'
@@ -125,11 +126,11 @@ type SectionKey = (typeof LISTS)[number]
 
 export async function readDocument(ctx: IssuesCtx, ref: Ref): Promise<IssueDocument & { item?: string }> {
   const { id, item } = await resolveIssue(ctx, ref)
-  const { issue: { visionChange }, summary, description, doc: { rev, questions, plan, yours, deliverables, workflow, dev, wf } } = await ctx.store.get(id)
+  const { issue: { visionChange }, summary, description, doc: { rev, questions, plan, yours, deliverables, workflow, dev, wf, used } } = await ctx.store.get(id)
   const attachments = await ctx.store.attachments(id)
   const origins = asList(wf?.from)
   const gone = ctx.workflows !== undefined && origins.length > 0 && (await Promise.all(origins.map((o) => ctx.workflows!.exists(o)))).some((x) => !x)
-  return { summary, description, ...(visionChange ? { visionChange } : {}), rev, questions, plan, yours, deliverables, workflow, dev, ...(wf === undefined ? {} : { wf }), ...(gone ? { modelGone: true as const } : {}), attachments, ...(item === undefined ? {} : { item }) }
+  return { summary, description, ...(visionChange ? { visionChange } : {}), rev, questions, plan, yours, deliverables, workflow, dev, used, ...(wf === undefined ? {} : { wf }), ...(gone ? { modelGone: true as const } : {}), attachments, ...(item === undefined ? {} : { item }) }
 }
 
 export async function readActivity(ctx: IssuesCtx, a: ArgsOf<'activity'>): Promise<ActivityRead[]> {
@@ -439,6 +440,13 @@ export const approveItems = (ctx: IssuesCtx, by: Who, { issue, ...a }: ArgsOf<'a
 
 export const returnItem = (ctx: IssuesCtx, by: Who, { issue, ...a }: ArgsOf<'return'>): Promise<ActOutcome> =>
   actOnItems(ctx, by, issue, (doc, stamp, { to }) => returnDeliverable(doc, a, stamp, to))
+
+/** Links, changes or unlinks what the issue uses on the machine (its owner only); `tookIn`: the entries a linked folder covers, which left the list. */
+export async function useOnMachine(ctx: IssuesCtx, by: Who, { issue: ref, ...a }: ArgsOf<'resource'>): Promise<ActOutcome & Pick<UsedResult, 'tookIn'>> {
+  let tookIn: UsedResult['tookIn'] = []
+  const o = await actOnItems(ctx, by, ref, (doc, stamp, issue) => { const r = applyUsed(doc, a, stamp, issue); tookIn = r.tookIn; return r })
+  return { ...o, tookIn }
+}
 
 /** Closes the issue and says what stays open in it. */
 export async function close(ctx: IssuesCtx, by: Who, a: ArgsOf<'close'>): Promise<ActOutcome & { open: OpenWork }> {

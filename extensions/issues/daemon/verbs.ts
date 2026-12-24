@@ -132,7 +132,7 @@ async function readVerb(ctx: ops.IssuesCtx, by: Who, a: ArgsOf<'read'>): Promise
   const extras = await ops.readExtras(ctx, doc.summary, doc)
   const channel = await ops.channelLine(ctx, doc.summary.channel)
   if (a.all) {
-    return ok(`${fullRead(doc, channel, extras)}${conductorTail(doc.summary, by)}`, { issue: doc.summary.id, number: doc.summary.number, rev: doc.rev, summary: doc.summary, questions: doc.questions, plan: doc.plan, yours: doc.yours, deliverables: doc.deliverables, workflow: doc.workflow, dev: doc.dev, ...doc.wf ? { wf: doc.wf } : {}, ...doc.attachments?.length ? { attachments: doc.attachments } : {} })
+    return ok(`${fullRead(doc, channel, extras)}${conductorTail(doc.summary, by)}`, { issue: doc.summary.id, number: doc.summary.number, rev: doc.rev, summary: doc.summary, questions: doc.questions, plan: doc.plan, yours: doc.yours, deliverables: doc.deliverables, workflow: doc.workflow, dev: doc.dev, used: doc.used ?? [], ...doc.wf ? { wf: doc.wf } : {}, ...doc.attachments?.length ? { attachments: doc.attachments } : {} })
   }
   const parts: string[] = []
   const data: Record<string, unknown> = { issue: doc.summary.id, number: doc.summary.number, rev: doc.rev, summary: doc.summary, ...doc.attachments?.length ? { attachments: doc.attachments } : {} }
@@ -203,7 +203,7 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
     description: 'Read an issue. The default is short and does not grow with the plan: properties, what waits for the person, what was returned, the milestones in progress with the lines still to do, and the rest counted. For more: `item` (one item; a plan item brings its branch), `section` (one whole list), `activity` (the last entries) or `all` (everything).',
     help: 'Lê uma issue: <issue> [item] (--section, --activity, --all).',
     docs: {
-      issue: REF, item: `One item with all its fields. ${IDS} A topic of the vision (v1) brings the deliverables that serve it, and \`file:<name>\` an attachment with its block.`, section: 'One whole list: questions, plan, yours or deliverables.', activity: `The last ${ACTIVITY_LINES} entries of the activity, who did what.`,
+      issue: REF, item: `One item with all its fields. ${IDS} A topic of the vision (v1) brings the deliverables that serve it, and \`file:<name>\` an attachment with its block.`, section: 'One whole list: questions, plan, yours, deliverables, workflow, dev, or used (what the issue has raised on the machine).', activity: `The last ${ACTIVITY_LINES} entries of the activity, who did what.`,
       all: 'The whole issue, no cuts (can be long).',
     },
     positional: ['issue', 'item'],
@@ -404,6 +404,27 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
       const added = typeof o.data.added === 'number' ? `\nJuntou ${o.data.added} ${o.data.added === 1 ? 'regra' : 'regras'} às que a issue já tinha.` : ''
       const replaced = typeof o.data.replaced === 'number' && o.data.replaced > 0 ? `\nSubstituiu as ${o.data.replaced} regras que a issue tinha.` : ''
       return { ...r, text: `${r.text}${replaced}${added}` }
+    },
+  }),
+  verb({
+    name: 'resource',
+    needsProof: true,
+    description: 'Link to the issue what you raised on this machine for it, of any kind: a folder, a file, a process, a container, a port, a database, a browser tab. Only the issue\'s owner does it, and what is linked is what you will have to give back: the machine goes back clean to your peers. Link it when you raise it, not at the end. Prefer one folder of your own with everything inside, and link only the folder: it covers all that is in it, so a file enters by itself only when it is outside the linked folders. `add` {what, kind, where, until, undo?, why?} links one, or a list of them in one write (one bad one refuses all, naming it); linking a folder takes in the entries already linked inside it, and the answer says which. `ids` plus `what`, `where`, `undo` or `until` changes; `ids` with `remove: true` unlinks what was linked by mistake, and removes nothing from the machine. `issues_read` with `section: "used"` shows the list.',
+    help: 'O que a issue usa na máquina: <issue> --add JSON {what,kind,where,until,undo,why} (pode repetir), ou <issue> <ids...> (--what, --where, --undo, --until, --remove).',
+    docs: {
+      issue: REF, add: 'What to link, alone, without ids: `{what, kind, where, until, undo?, why?}` or a list of them. `what`: what it is, one line. `kind`: a word; `folder` and `file` are the ones tether knows how to undo. `where`: its address; for a folder or a file, the absolute path on this machine (`C:/work/test`). `undo`: how it is undone, required for any other kind. `until`: until when you need it, an id of the plan not done yet (`p3`) or words. Never put a secret in it.',
+      ids: 'The entries to change or unlink, as `read` shows them: u1, u2…', what: 'What it is, one line (one entry at a time).', where: 'Its new address (one entry at a time).',
+      undo: 'How it is undone; "" takes it out of a folder or a file.', until: 'Until when it serves: an id of the plan or words.', remove: 'true: take the ids off the list; nothing is removed from the machine.',
+    },
+    positional: ['issue', 'ids'],
+    async run(ctx, by, a) {
+      const o = await ops.useOnMachine(ctx, by, a)
+      const took = o.tookIn.map((t) => `${t.id} ${JSON.stringify(cut(t.text, 60))} em ${t.into}`)
+      const tail = [
+        ...took.length > 0 ? [`A pasta já cobre, e saíram da lista: ${took.join('; ')}.`] : [],
+        ...a.remove ? ['Nada foi removido da máquina: só saiu da lista. Se ainda existe, quem levantou é quem desfaz.'] : [],
+      ].join('\n')
+      return answer(o, { tookIn: o.tookIn }, tail)
     },
   }),
   verb({

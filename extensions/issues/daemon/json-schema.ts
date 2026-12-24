@@ -32,8 +32,12 @@ export function jsonSchemaOf(schema: z.ZodTypeAny): Json {
       return { type: 'array', items: jsonSchemaOf(def.type as z.ZodTypeAny), ...min ? { minItems: min } : {} }
     }
     case 'ZodUnion': {
+      const options = def.options as z.ZodTypeAny[]
+      // One or a list of the same: the list is what is shown, so the CLI reads its JSON and the agent sees the fields.
+      const list = options.find((o) => defOf(o).typeName === 'ZodArray')
+      if (list) return jsonSchemaOf(list)
       // A reference to an issue: a text, or a number (`12`).
-      const kinds = (def.options as z.ZodTypeAny[]).map((o) => jsonSchemaOf(o).type)
+      const kinds = options.map((o) => jsonSchemaOf(o).type)
       return { type: kinds }
     }
     case 'ZodObject': return objectSchema(schema as z.AnyZodObject)

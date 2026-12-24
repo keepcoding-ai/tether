@@ -56,6 +56,8 @@ export const ISSUE_REQUESTS: ReadonlyArray<readonly [ArgsName | 'desk-rehome', H
   ['link', (c, _by, a) => ops.linkTo(c, readArgs('link', a))],
   ['block', (c, by, a) => ops.setBlock(c, by, readArgs('block', a))],
   ['workflow', (c, by, a) => ops.workflowOp(c, by, readArgs('workflow', a))],
+  // Always refused to the person, in words: what the issue uses is its owner's to say.
+  ['resource', (c, by, a) => ops.useOnMachine(c, by, readArgs('resource', a))],
   ['attach', (c, by, a) => ops.attachAny(c, by, readArgs('attach', a))],
   ['detach', (c, by, a) => ops.detachFile(c, by, readArgs('detach', a))],
   ['path', (c, _by, a) => ops.attachmentPath(c, readArgs('path', a))],
