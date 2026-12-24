@@ -441,10 +441,11 @@ export const ARGS = {
     op: z.enum(WORKFLOW_OPS), issue: Ref.optional(), shared: z.string().optional(), text: z.string().optional(), name: z.string().optional(), line: z.string().optional(),
     rule: RuleId.optional(), why: z.string().optional(), merge: z.boolean().optional(),
   }).strict(),
-  /** What the issue uses on the machine: `add` links (one, or a list in one write), `ids` with fields changes, `ids` with `remove` unlinks. */
+  /** What the issue uses on the machine: `add` links (one, or a list in one write), `ids` with fields changes, `ids` with `remove` unlinks, `ids` with `state` ends (`left` needs its why) or brings back. */
   resource: z.object({
     issue: Ref, add: z.union([AddUsed, z.array(AddUsed).min(1)]).optional(), ids: z.array(UsedId).min(1).optional(),
     what: z.string().optional(), where: z.string().optional(), undo: z.string().optional(), until: z.string().optional(), remove: z.literal(true).optional(),
+    state: z.enum(['clean', 'left', 'in-use']).optional(), left: z.string().optional(),
   }).strict(),
   /** A file onto the issue: `path` (a file of this machine, copied in) or `content` (base64) with its `name`. `mark`: its short mark; with `name` alone, the mark of an attachment that is there ("" takes it out). */
   attach: z.object({ issue: Ref, path: z.string().optional(), content: z.string().optional(), name: z.string().optional(), mark: z.string().optional() }).strict(),

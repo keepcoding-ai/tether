@@ -1,9 +1,12 @@
 // The rules of what the issue uses on the machine (ids u1, u2… of items.json): whatever its owner raised for it, linked here so that
 // it is given back at the end. Folders come first: a linked folder covers everything inside it, so a loose file (or a folder) enters
 // only when no linked folder has it, and linking a folder takes in the entries it covers. Only the issue's owner writes the list,
-// with the verb `resource`. Nothing here touches the machine: linking raises nothing and unlinking removes nothing.
+// with the verb `resource`; the one exception is the person closing with no agent left to clean (closeUsed). Nothing here touches the
+// machine: linking raises nothing, and unlinking or ending an entry removes nothing.
+import { oneLine } from '../../app/shared/records/ids.ts'
 import { isSecretName } from '../channels/attachments.ts'
 import { commit, openDraft, record, type ActResult, type Draft } from './plan-rules.ts'
+import { derivePlan, type PlanView } from './plan-walk.ts'
 import { cut, IssueError, LIMITS, longText, quoted, touched, USER, wantLine, type Stamp } from './rules.ts'
 import type { ArgsOf, Issue, ItemsDoc, Used } from './schema.ts'
 import { issueNo, usedKind, usedState } from './words.ts'
@@ -86,6 +89,7 @@ function wantUntil(d: Draft, raw: string): Used['until'] {
 
 // ---- the list --------------------------------------------------------------------------------
 
+const inUse = (doc: ItemsDoc): Used[] => doc.used.filter((u) => u.state === 'in-use')
 const named = (u: Used): string => `${u.id} ${quoted(u.text)}`
 const placed = (u: Used): string => `${named(u)} (${usedKind(u.kind)}, ${u.where})`
 
@@ -136,17 +140,24 @@ function addUsed(d: Draft, a: NewUsed, taken: UsedResult['tookIn']): string {
   d.doc.used.push(entry)
   d.touched.add(entry.id)
   takeIn(d, entry, taken)
-  if (d.doc.used.filter((u) => u.state === 'in-use').length > USED_LIMITS.inUse) {
-    throw new IssueError('too-many', `a issue já tem ${USED_LIMITS.inUse} coisas em uso, o máximo; junte arquivos numa pasta sua e vincule só a pasta`)
-  }
+  guardCount(d)
   return entry.id
+}
+
+function guardCount(d: Draft): void {
+  if (inUse(d.doc).length > USED_LIMITS.inUse) throw new IssueError('too-many', `a issue já tem ${USED_LIMITS.inUse} coisas em uso, o máximo; junte arquivos numa pasta sua e vincule só a pasta`)
+}
+
+function usedAt(d: Draft, id: string): Used {
+  const u = d.doc.used.find((x) => x.id === id)
+  if (!u) throw new IssueError('no-item', `${id} não está entre o que esta issue usa; veja os ids com \`read\` e \`section\` used`)
+  return u
 }
 
 /** The entry of an id, still in use: what ended is the issue's memory. */
 function inUseAt(d: Draft, id: string): Used {
-  const u = d.doc.used.find((x) => x.id === id)
-  if (!u) throw new IssueError('no-item', `${id} não está entre o que esta issue usa; veja os ids com \`read\` e \`section\` used`)
-  if (u.state !== 'in-use') throw new IssueError('settled', `${named(u)} não está mais em uso (${usedState(u.state)}) e fica como está`)
+  const u = usedAt(d, id)
+  if (u.state !== 'in-use') throw new IssueError('settled', `${named(u)} não está mais em uso (${usedState(u.state)}) e fica como está${u.state === 'left' ? '; para voltar a ele use state in-use' : ''}`)
   return u
 }
 
@@ -184,6 +195,134 @@ function editUsed(d: Draft, id: string, f: Pick<UsedArgs, 'what' | 'undo' | 'unt
   return edits
 }
 
+// ---- how an entry ends -----------------------------------------------------------------------
+
+/** How one entry in use ends: undone, kept as an attachment (`file`), or left on the machine with the reason. */
+export interface UsedEnd { id: string; state: 'clean' | 'kept' | 'left'; left?: string; file?: string }
+
+const ENDED: Readonly<Record<UsedEnd['state'], string>> = { clean: 'limpou', kept: 'guardou na issue', left: 'deixou na máquina' }
+
+/** Puts an entry of the draft in place of the one of the same id. */
+function putUsed(d: Draft, next: Used): void {
+  d.doc.used = d.doc.used.map((u) => (u.id === next.id ? next : u))
+  d.touched.add(next.id)
+}
+
+/** Ends what is still in use and says all of it in one entry, each one named; what already ended is skipped. */
+function endAll(d: Draft, ends: readonly UsedEnd[]): void {
+  const { stamp } = d
+  const said = ends.flatMap((e) => {
+    const u = d.doc.used.find((x) => x.id === e.id && x.state === 'in-use')
+    if (!u) return []
+    const left = e.state === 'left' ? longText(e.left, 'left') : undefined
+    if (e.state === 'left' && left === undefined) throw new IssueError('empty-text', `left: diga por que ${named(u)} fica na máquina`)
+    putUsed(d, { ...u, ...touched(stamp), state: e.state, endedAt: stamp.at, endedBy: stamp.by, endedByName: stamp.byName, ...(left ? { left } : {}), ...(e.state === 'kept' && e.file ? { file: e.file } : {}) })
+    return [`${ENDED[e.state]} ${named(u)}${left ? `: ${cut(oneLine(left), 200)}` : ''}${e.state === 'kept' && e.file ? ` (anexo ${e.file})` : ''}`]
+  })
+  if (said.length > 0) record(d, 'end-used', said.join('; '))
+}
+
+/** Records how entries ended, in one write and one line of the activity. Who may do it is the caller's to check. */
+export function endUsed(doc: ItemsDoc, stamp: Stamp, ends: readonly UsedEnd[]): ActResult {
+  const d = openDraft(doc, stamp)
+  endAll(d, ends)
+  return commit(d)
+}
+
+/** The owner says how entries ended, or brings back what was left. */
+function setUsedState(d: Draft, ids: readonly string[], state: NonNullable<UsedArgs['state']>, left: string | undefined, taken: UsedResult['tookIn']): void {
+  if (state !== 'left' && left !== undefined) throw new IssueError('bad-arg', `resource: left é o porquê de algo ficar na máquina e só vai com state left, não com ${state}`)
+  if (state !== 'in-use') {
+    const targets = ids.map((id) => inUseAt(d, id))
+    const paths = state === 'clean' ? targets.filter((u) => isPathKind(u.kind)) : []
+    if (paths.length > 0) throw new IssueError('bad-state', `state clean não vale para pasta nem arquivo: ${some(paths.map(placed))}; quem os remove é o tether, com \`issues_clean\`. Se não der para remover, use state left e diga em left o porquê`)
+    return endAll(d, ids.map((id) => ({ id, state, ...(left === undefined ? {} : { left }) })))
+  }
+  const back: Used[] = []
+  for (const id of ids) {
+    const was = usedAt(d, id)
+    if (was.state === 'in-use') continue
+    if (was.state !== 'left') throw new IssueError('settled', `${named(was)} já foi encerrado (${usedState(was.state)}) e não volta; se levantou outro, vincule-o com add`)
+    // Its place may have been linked again meanwhile, by itself or by a folder.
+    guardPlace(d, was.kind, was.where, id)
+    const { endedAt: _at, endedBy: _by, endedByName: _name, left: _left, ...rest } = was
+    const next: Used = { ...rest, ...touched(d.stamp), state: 'in-use' }
+    putUsed(d, next)
+    takeIn(d, next, taken)
+    back.push(next)
+  }
+  guardCount(d)
+  if (back.length > 0) record(d, 'reuse', `voltou a contar como em uso ${some(back.map(placed))}${tookWords(taken)}`)
+}
+
+// ---- the milestone asks back -----------------------------------------------------------------
+
+/** A plan item that ended (done, or taken out of the plan) with entries in use that served until it. */
+export interface EndedMilestone { id: string; text: string; how: 'done' | 'gone'; used: Used[] }
+
+/** The milestone an entry in use serves until is done, or left the plan. */
+export function outlived(u: Used, view: PlanView): boolean {
+  if (u.state !== 'in-use' || u.until.milestone === undefined) return false
+  const at = view.at.get(u.until.milestone)
+  return at === undefined || view.nodes[at]!.state === 'done'
+}
+
+/** The milestones an act ended, by its own state, by its children's or by leaving the plan, that still have something in use for them. */
+export function endedMilestones(before: ItemsDoc, after: ItemsDoc): EndedMilestone[] {
+  if (before === after || !after.used.some((u) => u.state === 'in-use' && u.until.milestone !== undefined)) return []
+  const was = derivePlan(before.plan)
+  const now = derivePlan(after.plan)
+  const out = new Map<string, EndedMilestone>()
+  for (const u of after.used) {
+    if (!outlived(u, now)) continue
+    const id = u.until.milestone!
+    const node = was.nodes[was.at.get(id) ?? -1]
+    const gone = !now.at.has(id)
+    if (!node || (!gone && node.state === 'done')) continue
+    const m = out.get(id) ?? { id, text: node.item.text, how: gone ? 'gone' as const : 'done' as const, used: [] }
+    m.used.push(u)
+    out.set(id, m)
+  }
+  return [...out.values()]
+}
+
+/** What to do with entries still in use, for the agent that cleans. */
+function cleanWords(used: readonly Used[]): string {
+  const ways = [
+    ...(used.some((u) => isPathKind(u.kind)) ? ['pasta e arquivo saem com `issues_clean`'] : []),
+    ...(used.some((u) => !isPathKind(u.kind)) ? [`${used.some((u) => isPathKind(u.kind)) ? 'o resto' : 'isso'} você desfaz e diz com \`issues_resource\`, ids e state clean`] : []),
+    'o que não der para remover fica com state left e o porquê em left',
+  ]
+  return ways.join('; ')
+}
+
+/** What the ended milestones ask back, in one line; undefined when nothing does. */
+export function endedWords(ended: readonly EndedMilestone[]): string | undefined {
+  if (ended.length === 0) return undefined
+  const each = ended.slice(0, LISTED).map((m) => `o marco ${m.id} ${quoted(m.text)} ${m.how === 'done' ? 'terminou' : 'saiu do plano'} e só a ele ${m.used.length === 1 ? 'servia' : 'serviam'} ${some(m.used.map(placed))}`)
+  const more = ended.length > LISTED ? `; e mais ${ended.length - LISTED} marcos` : ''
+  return `${each.join('; ')}${more}. Devolva agora: ${cleanWords(ended.flatMap((m) => m.used))}; se ainda precisa de algo, dê outro until a ele.`
+}
+
+// ---- closing ---------------------------------------------------------------------------------
+
+export const NO_AGENT_LEFT = 'sem agente para limpar'
+
+/**
+ * Closing gives the machine back first: refused while something is in use. Only the person closes over it, and only when no agent is
+ * left to clean (`ownerThere` false): what was in use then ends as `left`, and that is what comes back. Undefined: nothing was in use.
+ */
+export function closeUsed(doc: ItemsDoc, issue: Pick<Issue, 'number' | 'owner' | 'ownerName'>, stamp: Stamp, ownerThere: boolean): ActResult | undefined {
+  const used = inUse(doc)
+  if (used.length === 0) return undefined
+  if (stamp.by === USER && !ownerThere) return endUsed(doc, stamp, used.map((u) => ({ id: u.id, state: 'left', left: NO_AGENT_LEFT })))
+  const owner = issue.ownerName || issue.owner
+  const next = stamp.by === issue.owner ? `Antes de fechar, devolva: ${cleanWords(used)}`
+    : ownerThere ? `Quem limpa é o dono, ${owner}; fale com ele e feche depois`
+      : `${owner === undefined ? 'A issue está sem dono' : `O dono, ${owner}, não existe mais`}: fique com ela antes, com \`set\` e owner, limpe e então feche`
+  throw new IssueError('in-use', `${issueNo(issue.number)} não fecha com ${used.length} ${used.length === 1 ? 'coisa' : 'coisas'} em uso na máquina: ${some(used.map(placed))}. ${next}`)
+}
+
 // ---- the verb --------------------------------------------------------------------------------
 
 /** Only the owner writes what the issue uses, and only while it is open. */
@@ -198,7 +337,7 @@ const LISTED = 5
 const some = (words: readonly string[]): string => `${words.slice(0, LISTED).join('; ')}${words.length > LISTED ? `; e mais ${words.length - LISTED}` : ''}`
 const tookWords = (taken: UsedResult['tookIn']): string => (taken.length === 0 ? '' : `; já estão na pasta e saíram da lista: ${some(taken.map((t) => `${t.id} ${quoted(t.text)}`))}`)
 
-/** One call of the verb `resource`: link one or several, change some, or unlink some. Whole or nothing. */
+/** One call of the verb `resource`: link one or several, change some, say how some ended, or unlink some. Whole or nothing. */
 export function applyUsed(doc: ItemsDoc, args: UsedArgs, stamp: Stamp, issue: Pick<Issue, 'number' | 'owner' | 'ownerName' | 'closedAt'>): UsedResult {
   guardOwner(issue, stamp)
   const { add, ids, remove, ...fields } = args
@@ -228,7 +367,14 @@ export function applyUsed(doc: ItemsDoc, args: UsedArgs, stamp: Stamp, issue: Pi
     record(d, 'unuse', `tirou da lista do que a issue usa ${some(gone.map(placed))}`)
     return { ...commit(d), tookIn: taken }
   }
-  if (given.length === 0) throw new IssueError('bad-arg', 'resource: ids vieram sem nada a mudar; diga what, where, undo, until ou remove')
+  if (given.length === 0) throw new IssueError('bad-arg', 'resource: ids vieram sem nada a mudar; diga what, where, undo, until, state ou remove')
+  if (fields.state !== undefined) {
+    const others = given.filter((k) => k !== 'state' && k !== 'left')
+    if (others.length > 0) throw new IssueError('bad-arg', `resource: state vem só com ids (e left, o porquê); tire ${others.join(', ')}`)
+    setUsedState(d, targets, fields.state, fields.left, taken)
+    return { ...commit(d), tookIn: taken }
+  }
+  if (fields.left !== undefined) throw new IssueError('bad-arg', 'resource: left é o porquê de algo ficar na máquina e vem com state left')
   if (targets.length > 1 && (fields.what !== undefined || fields.where !== undefined)) throw new IssueError('bad-arg', 'resource: what e where são de um só; mande um id por vez')
   const edits = targets.flatMap((id) => editUsed(d, id, fields, taken))
   if (edits.length > 0) record(d, 'edit-used', `${some(edits)}${tookWords(taken)}`)

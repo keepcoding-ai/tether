@@ -8,6 +8,7 @@ import { sizeLabel } from '../../channels/attachments.ts'
 import { DELIVERABLE_STATE_NAME, STAGE_NAME, deliveryState, issueNo, planStateCount, usedKind, usedState } from '../words.ts'
 import { PLAN_STATE_NAME, derivePlan, type PlanNode, type PlanView } from '../plan-walk.ts'
 import { backWords, cut, isTopicId, PAUSE_NAME, quoted } from '../rules.ts'
+import { outlived } from '../used-rules.ts'
 import { bodyOf } from '../vision-acts.ts'
 import { visionChangeLines } from '../vision-change.ts'
 import { servesLines, topicText, visionLines } from './vision-view.ts'
@@ -100,8 +101,8 @@ function untilText(doc: IssueDocument, { milestone, words }: Used['until']): str
   return item ? `${milestone} ${quoted(item.text)}` : `${milestone} (não está mais no plano)`
 }
 
-const usedLine = (doc: IssueDocument, u: Used, full: boolean): string[] => {
-  const head = `${u.id} [${usedKind(u.kind)}${full ? `, ${usedState(u.state)}` : ''}] ${full ? u.text : cut(u.text, TEXT_MAX)} · ${u.where}`
+const usedLine = (doc: IssueDocument, u: Used, full: boolean, over: boolean): string[] => {
+  const head = `${u.id} [${usedKind(u.kind)}${full ? `, ${usedState(u.state)}` : ''}] ${full ? u.text : cut(u.text, TEXT_MAX)} · ${u.where}${over ? ' · o marco terminou' : ''}`
   if (!full) return [head]
   const undo = u.undo ?? 'o tether sabe desfazer'
   return [
@@ -120,8 +121,9 @@ function usedLines(doc: IssueDocument): string[] {
   const now = all.filter((u) => u.state === 'in-use')
   if (now.length === 0) return ['Em uso na máquina: nada agora (`read` com `section` used mostra o que já foi)']
   const shown = now.slice(0, DEFAULT_LISTED)
+  const view = derivePlan(doc.plan)
   return [
-    `Em uso na máquina (${now.length}). ${cleanerLine(doc)}`, ...shown.flatMap((u) => usedLine(doc, u, false)).map((l) => `  ${l}`),
+    `Em uso na máquina (${now.length}). ${cleanerLine(doc)}`, ...shown.flatMap((u) => usedLine(doc, u, false, outlived(u, view))).map((l) => `  ${l}`),
     ...now.length > shown.length ? [`  … e mais ${now.length - shown.length} (\`read\` com \`section\` used)`] : [],
   ]
 }
@@ -165,7 +167,8 @@ export function sectionText(doc: IssueDocument, section: ReadSection, all = fals
     case 'used': {
       const list = doc.used ?? []
       if (list.length === 0) return '(nada vinculado na máquina)'
-      return [cleanerLine(doc), ...list.slice(0, cap).flatMap((u) => usedLine(doc, u, true)), ...list.length > cap ? [`… e mais ${list.length - cap}; \`all\` traz a lista inteira`] : []].join('\n')
+      const view = derivePlan(doc.plan)
+      return [cleanerLine(doc), ...list.slice(0, cap).flatMap((u) => usedLine(doc, u, true, outlived(u, view))), ...list.length > cap ? [`… e mais ${list.length - cap}; \`all\` traz a lista inteira`] : []].join('\n')
     }
     case 'plan': {
       if (doc.plan.length === 0) return none('plano')

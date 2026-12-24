@@ -15,6 +15,7 @@ import { OUTLINE_HELP } from '../outline-rules.ts'
 import { STAGE_MANY, STAGE_NAME, issueNo } from '../words.ts'
 import { cut, issueUrl, openWorkLines, PAUSE_NAME, type Who } from '../rules.ts'
 import { ARGS, readArgs, type ArgsName, type ArgsOf, type Summary } from '../schema.ts'
+import { endedWords } from '../used-rules.ts'
 import { inputSchemaOf } from './json-schema.ts'
 import * as ops from './ops.ts'
 import { ACTIVITY_LINES, activityText, agentText, defaultRead, fullRead, hasPlanLines, itemText, PLAN_LEGEND, sectionText, toText } from './read-view.ts'
@@ -68,6 +69,7 @@ const named = (s: Pick<Summary, 'number' | 'id'>): string => `${issueNo(s.number
 function answer(o: ops.ActOutcome, extra: Record<string, unknown> = {}, tail?: string): VerbResult {
   const { summary: s } = o
   const items = o.items.map((i) => i.id)
+  const ended = endedWords(o.ended ?? [])
   const entries = o.entries.slice(0, ENTRIES_IN_TEXT).map((e) => cut(oneLine(e.text), 200))
   const changed = o.acted ? `${entries.join('; ')}${o.entries.length > ENTRIES_IN_TEXT ? `; e mais ${o.entries.length - ENTRIES_IN_TEXT}` : ''}` : 'nada mudou; já estava assim'
   const lines = [
@@ -75,10 +77,11 @@ function answer(o: ops.ActOutcome, extra: Record<string, unknown> = {}, tail?: s
     ...items.length > 0 ? [`Itens: ${items.slice(0, IDS_IN_TEXT).join(', ')}${items.length > IDS_IN_TEXT ? ` e mais ${items.length - IDS_IN_TEXT}` : ''}.`] : [],
     ...o.removed.length > 0 ? [`Tirados: ${o.removed.join(', ')}.`] : [],
     ...tail ? [tail] : [],
+    ...ended ? [`Atenção: ${ended}`] : [],
   ]
   return ok(lines.join('\n'), {
     issue: s.id, number: s.number, stage: s.stage, rev: o.rev, acted: o.acted, items: items.slice(0, IDS_IN_DATA), ...items.length > IDS_IN_DATA ? { itemsMore: items.length - IDS_IN_DATA } : {},
-    removed: o.removed, ...extra,
+    removed: o.removed, ...o.ended ? { ended: o.ended.map((m) => ({ milestone: m.id, how: m.how, used: m.used.map((u) => u.id) })) } : {}, ...extra,
   })
 }
 
@@ -327,7 +330,7 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
   verb({
     name: 'close',
     needsProof: true,
-    description: 'Close the issue. It is never refused for what is still open: the answer says what stays open (questions, plan items, deliverables not approved). `issues_reopen` brings it back.',
+    description: 'Close the issue. It is never refused for what is still open: the answer says what stays open (questions, plan items, deliverables not approved) and what was left on the machine. It is refused (`in-use`) while the issue uses something on the machine: its owner cleans first, or says with `issues_resource` how each one ended. `issues_reopen` brings it back.',
     help: 'Fecha a issue: <issue> [nota].',
     docs: { issue: REF, note: 'Why it closes, what was left.' },
     positional: ['issue', 'note'],
@@ -335,7 +338,7 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
       const o = await ops.close(ctx, by, a)
       const lines = openWorkLines(o.open)
       const r = answer(o)
-      return { ...r, text: lines.length > 0 ? `${r.text}\nFica em aberto: ${lines.join('; ')}.` : r.text, data: { ...r.data as object, open: { questions: o.open.questions.length, plan: o.open.plan.length, deliverables: o.open.deliverables.length } } }
+      return { ...r, text: lines.length > 0 ? `${r.text}\nFica em aberto: ${lines.join('; ')}.` : r.text, data: { ...r.data as object, open: { questions: o.open.questions.length, plan: o.open.plan.length, deliverables: o.open.deliverables.length, left: o.open.left.length } } }
     },
   }),
   verb({
@@ -409,12 +412,14 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
   verb({
     name: 'resource',
     needsProof: true,
-    description: 'Link to the issue what you raised on this machine for it, of any kind: a folder, a file, a process, a container, a port, a database, a browser tab. Only the issue\'s owner does it, and what is linked is what you will have to give back: the machine goes back clean to your peers. Link it when you raise it, not at the end. Prefer one folder of your own with everything inside, and link only the folder: it covers all that is in it, so a file enters by itself only when it is outside the linked folders. `add` {what, kind, where, until, undo?, why?} links one, or a list of them in one write (one bad one refuses all, naming it); linking a folder takes in the entries already linked inside it, and the answer says which. `ids` plus `what`, `where`, `undo` or `until` changes; `ids` with `remove: true` unlinks what was linked by mistake, and removes nothing from the machine. `issues_read` with `section: "used"` shows the list.',
-    help: 'O que a issue usa na máquina: <issue> --add JSON {what,kind,where,until,undo,why} (pode repetir), ou <issue> <ids...> (--what, --where, --undo, --until, --remove).',
+    description: 'Link to the issue what you raised on this machine for it, of any kind: a folder, a file, a process, a container, a port, a database, a browser tab. Only the issue\'s owner does it, and what is linked is what you will have to give back: the machine goes back clean to your peers. Link it when you raise it, not at the end. Prefer one folder of your own with everything inside, and link only the folder: it covers all that is in it, so a file enters by itself only when it is outside the linked folders. `add` {what, kind, where, until, undo?, why?} links one, or a list of them in one write (one bad one refuses all, naming it); linking a folder takes in the entries already linked inside it, and the answer says which. `ids` plus `what`, `where`, `undo` or `until` changes; `ids` with `remove: true` unlinks what was linked by mistake, and removes nothing from the machine. At the end of each milestone, and before closing, say how each one ended: `issues_clean` removes folders and files; anything else you undo yourself and then say `ids` with `state: "clean"`; what cannot be removed gets `state: "left"` with the reason in `left`, and never blocks the rest. `issues_read` with `section: "used"` shows the list.',
+    help: 'O que a issue usa na máquina: <issue> --add JSON {what,kind,where,until,undo,why} (pode repetir), ou <issue> <ids...> (--what, --where, --undo, --until, --remove, --state clean|left|in-use, --left "por quê").',
     docs: {
       issue: REF, add: 'What to link, alone, without ids: `{what, kind, where, until, undo?, why?}` or a list of them. `what`: what it is, one line. `kind`: a word; `folder` and `file` are the ones tether knows how to undo. `where`: its address; for a folder or a file, the absolute path on this machine (`C:/work/test`). `undo`: how it is undone, required for any other kind. `until`: until when you need it, an id of the plan not done yet (`p3`) or words. Never put a secret in it.',
       ids: 'The entries to change or unlink, as `read` shows them: u1, u2…', what: 'What it is, one line (one entry at a time).', where: 'Its new address (one entry at a time).',
       undo: 'How it is undone; "" takes it out of a folder or a file.', until: 'Until when it serves: an id of the plan or words.', remove: 'true: take the ids off the list; nothing is removed from the machine.',
+      state: 'How they ended, alone with `ids`: `clean` (you undid it; not for a folder or a file, which `issues_clean` removes), `left` (it stays on the machine; needs `left`), or `in-use` (brings back one that was left).',
+      left: 'With `state: "left"`: why it stays.',
     },
     positional: ['issue', 'ids'],
     async run(ctx, by, a) {
