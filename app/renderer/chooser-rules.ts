@@ -23,7 +23,8 @@ export type ChoiceKind = string
 export type Choice =
   | { kind: 'profile'; profile: Profile; ref?: undefined; query?: undefined; adjusted?: AdjustedChoice }
   /** `query`: for a source's row, the text typed when it was picked (the source finds the row again with it). */
-  | { kind: ChoiceKind; profile?: undefined; ref?: string; query?: string }
+  /** `allowed`: the person said yes to what opening it asks for (work-panel.ts). */
+  | { kind: ChoiceKind; profile?: undefined; ref?: string; query?: string; allowed?: boolean }
 
 /** A profile opened with its line adjusted (chooser-adjust.ts): the args for this tab only, or the new profile to save and open. */
 export interface AdjustedChoice {
@@ -140,9 +141,14 @@ export interface ChooserItem {
   action?: boolean
   /** What Enter and the main button do with this row, in place of "Abrir <name>" ("Entrar", "Conversar com Sara"); `button`: a button on the row does it in one click. */
   act?: { verb: string; name?: string; button?: boolean }
+  /** The ways to open this one row (a person's agent), shown on it while it is highlighted; the row's own `act` is the one whose id is the row's. */
+  ways?: readonly ItemWay[]
   /** A letter in the icon's place (a person's agent). */
   initial?: string
 }
+
+/** One way to open a row: the id it is picked by, what its button says and what it is called read alone. */
+export interface ItemWay { id: string; label: string; full: string; act: NonNullable<ChooserItem['act']> }
 
 const fold = (s: string): string => foldChars(s).join('')
 const words = (s: string): string[] => fold(s).split(/[^\p{L}\p{N}]+/u).filter(Boolean)

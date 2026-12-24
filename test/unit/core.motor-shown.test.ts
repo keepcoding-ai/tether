@@ -10,6 +10,7 @@ import { DaemonExtensionHost } from '../../src/daemon/ext-host.ts'
 import { AgentRegistry, registryMotors } from '../../src/agents/registry.ts'
 import { isMotorShown, shownProfiles } from '../../src/core/motor-shown.ts'
 import type { Profile } from '../../src/core/profile.ts'
+import { ledClaudeUi } from '../../extensions/hands/ui.ts'
 import { appMotors, motorShown, registerAgentUi, setAgentBase, shownAgentNames } from '../../app/renderer/agent-ui.ts'
 
 const MOTORS = ['claude', 'codex', 'codewhale', 'hermes', 'omp', 'opencode', 'openclaude', 'openclaw', 'qwen', 'grok', 'crush', 'aider', 'soul', 'hands', 'claude-soul']
@@ -48,6 +49,14 @@ describe('motor shown: the product list decides which profiles the person sees',
   it('the file is never rewritten by the filter', () => {
     shownWith([])
     assert.equal(file.length, MOTORS.length + 2)
+  })
+})
+
+describe('motor shown: an agent that needs who conducts it', () => {
+  it('led-claude is on with hands and never offered alone', () => {
+    assert.equal(isMotorShown('led-claude', { isOn: () => true, baseOf: () => undefined }), false)
+    const off = [registerAgentUi(ledClaudeUi), registerAgentUi({ ...ledClaudeUi, name: 'hands', label: 'hands' })]
+    try { assert.deepEqual(shownAgentNames().filter(n => ['hands', 'led-claude'].includes(n)), ['hands']) } finally { for (const o of off) o.dispose() }
   })
 })
 

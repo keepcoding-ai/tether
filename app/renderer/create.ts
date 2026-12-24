@@ -6,6 +6,7 @@
 // "Where" has three levels (app/renderer/shortcuts.ts holds the chords): beside the pane, at the edge of the
 // pane's frame (the new pane takes the frame's whole height or width), or in a new frame at the desk's edge.
 import type { Profile, Request, SlotState } from '../../src/daemon/protocol.ts'
+import { LED_CLAUDE } from '../../src/agents/led-by.ts'
 import { type Level, LEVELS } from './shortcuts.ts'
 
 export { shortcutOf, type KeyLike, type Level } from './shortcuts.ts'
@@ -70,11 +71,12 @@ export function targetOf(key: string | undefined): Target | undefined {
  * The `create` body that duplicates a panel: same agent, same folder, same profile when it still exists
  * (a profile that was deleted leaves the new slot with no profile: the source keeps only a snapshot of the
  * old args, which the daemon does not take on `create`). No binding, no name: a fresh session with the
- * daemon's own naming.
+ * daemon's own naming. A Claude Code conducted by one of the person's agents keeps who conducts it, and so the agent's
+ * name on the tab; tetherd copies that alone (`sameLeadAs`), so the license given to the original stays with it.
  */
 export function duplicateRequest(slot: SlotState, profiles: readonly Profile[]): Omit<Extract<Request, { t: 'create' }>, 'id'> {
   const profileId = slot.profileId && profiles.some(p => p.id === slot.profileId) ? slot.profileId : undefined
-  return { t: 'create', kind: slot.kind, cwd: slot.cwd, start: true, ...(profileId ? { profileId } : {}) }
+  return { t: 'create', kind: slot.kind, cwd: slot.cwd, start: true, ...(profileId ? { profileId } : {}), ...(slot.kind === LED_CLAUDE ? { sameLeadAs: slot.slotId, ...(slot.name ? { name: slot.name } : {}) } : {}) }
 }
 
 /** dockview's `position` for a placement relative to a panel. */
