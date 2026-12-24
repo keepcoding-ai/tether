@@ -136,11 +136,11 @@ export function typeKey(state: TypeState, ev: TypeKey, fieldEmpty: boolean, type
 // ---------- what each type lists ----------
 
 /**
- * The type an item belongs to: a profile is Perfis; a source's row (kind `src:<scope>`) and a recognized paste
+ * The type an item belongs to: a profile is Perfis, and so are the person's agents; a source's row (kind `src:<scope>`) and a recognized paste
  * (`paste:<scope>`) the type they name; a contributed item the type its group names ('note' → Notas); the rest only in Tudo.
  */
 export function scopeOfItem(item: ChooserItem): ChooserScope {
-  if (item.kind === 'profile') return 'profile'
+  if (item.kind === 'profile' || item.kind === 'account') return 'profile'
   const m = /^(?:src|paste):(\w+)$/.exec(item.kind)
   if (m) return typeOf(m[1] as ChooserScope)?.scope ?? 'all'
   return typeOf(item.group as ChooserScope)?.scope ?? 'all'

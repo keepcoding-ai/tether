@@ -408,7 +408,10 @@ export type Request =
   | { t: 'handoff'; id: number; to: string }
   /** The launch profiles (<home>/profiles.json). Reply: `profiles`, plus `problem` when the file had to be repaired. */
   | { t: 'profiles-list'; id: number }
-  /** <home>/agents.json changed (the app derived, edited or removed an agent): read it now and register what it holds. */
+  /**
+   * The agents changed on disk: <home>/agents.json (the app derived, edited or removed one), or the person's choices in
+   * settings.json (an extension marked `live` was turned on). Read both now and register what they hold. Reply: `extActive`.
+   */
   | { t: 'agents-reload'; id: number }
   /** Create (no id) or edit (id) a profile. Reply: the saved `profile` and `warnings`; `invalid-profile` lists the errors. */
   | { t: 'profile-save'; id: number; profile: ProfileInput }
@@ -628,6 +631,8 @@ export type Reply =
       /** ronda-set / ronda-get / ronda-off: the slot's ronda (null = off). */
       ronda?: (Ronda & { due?: boolean; channel?: 'listening' | 'none' }) | null
       rondaOutcome?: 'created' | 'updated' | 'unchanged' | 'off' | 'was-off'
+      /** agents-reload: the extensions active in tetherd now. Absent on older daemons: they turn none on while running. */
+      extActive?: string[]
       /** agent-names: slot id to the last name seen. */
       agentNames?: Record<string, string>
       /** proc-list. */

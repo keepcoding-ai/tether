@@ -478,6 +478,13 @@ export class ProfileStore {
     return (await this.snap.fresh()).profiles
   }
 
+  /** The agent registry changed: the file is read again although it did not, for an agent with no profile in it to bring its defaults. */
+  async agentsChanged(): Promise<Profile[]> {
+    await this.snap.fresh() // a reload under way ends first: its value is the one kept until the next
+    this.snap.set(this.snap.get())
+    return this.fresh()
+  }
+
   /** The file watcher and the periodic check. */
   start(): void { this.snap.start() }
   stop(): void { this.snap.stop() }

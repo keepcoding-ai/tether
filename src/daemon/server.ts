@@ -208,8 +208,8 @@ export interface DaemonOptions {
   extBuilds?: Record<string, string>
   /** The registry of last names seen per slot (src/core/agent-names.ts): the daemon teaches it every tab title and answers `agent-names` from it. */
   agentNames?: AgentNames
-  /** Re-reads <home>/agents.json and brings the agent registry in step (src/agents/derived-store.ts); `agents-reload`. */
-  reloadAgents?: () => Promise<void>
+  /** Brings the agent registry in step with what is on disk now (src/daemon/reload-agents.ts); `agents-reload`. Answers the active extensions. */
+  reloadAgents?: () => Promise<readonly string[] | void>
   /** Overrides READY_FALLBACK_MS (tests). */
   readyFallbackMs?: number
   /** Overrides HELLO_TIMEOUT_MS (tests). */
@@ -563,7 +563,7 @@ class DaemonImpl implements Daemon {
   private readonly transformPlan: ((plan: LaunchPlan, meta: SlotMeta, state?: SlotState) => LaunchPlan | Promise<LaunchPlan>) | undefined
   private readonly onSlot: ((kind: SlotEventKind, slot: SlotState) => void) | undefined
   private readonly agentNames: AgentNames | undefined
-  private readonly reloadAgents: (() => Promise<void>) | undefined
+  private readonly reloadAgents: (() => Promise<readonly string[] | void>) | undefined
   private readonly readyFallbackMs: number
   private readonly helloTimeoutMs: number
   private readonly afarBurstGapMs: number
@@ -2990,8 +2990,8 @@ class DaemonImpl implements Daemon {
         await this.handOff(req.to)
         return { t: 'ok', id }
       case 'agents-reload': {
-        await this.reloadAgents?.()
-        return { t: 'ok', id }
+        const active = await this.reloadAgents?.()
+        return { t: 'ok', id, ...(active ? { extActive: [...active] } : {}) }
       }
       case 'profiles-list': {
         await this.profileStore.fresh() // an answer to the person: whatever the CLI wrote a moment ago is in it

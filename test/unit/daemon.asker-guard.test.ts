@@ -215,6 +215,7 @@ const paneRequests = (slotId: string): RequestBody[] => [
   { t: 'resize', slotId, cols: 62, rows: 18 },
   { t: 'rename-slot', slotId, name: 'tomado' },
   { t: 'set-slot-identity', slotId, hue: 7 },
+  { t: 'set-slot-labels', slotId, labels: ['l-x'] },
   { t: 'seen', slotId },
   { t: 'unseen', slotId },
   { t: 'ronda-set', slotId, interval: '10m' },
@@ -271,6 +272,9 @@ describe('the pipe, guarded', () => {
     const since = new Date().toISOString()
     await rig.appSet('desk', 'mine', 'owner', { owner: A, since, givenBy: 'user' })
     await rig.appSet('pane', V, 'owner', { owner: B, since, givenBy: 'user' }) // in A's desk, given to B: A only sees it
+    // Giving notifies A (the desk, then V) and B (V); the first line submitted to each is written to its meta: wait for it,
+    // or it lands between the two reads of refusedOn.
+    await waitUntil(() => [A, B].every((id) => rig.meta(id).conversationStart !== undefined), 60_000, 'the given-pane notices in the meta')
     me = rig.identity(A)
     a = await rig.as(me)
   })

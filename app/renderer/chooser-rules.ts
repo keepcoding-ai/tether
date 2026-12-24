@@ -138,6 +138,10 @@ export interface ChooserItem {
   detected?: boolean
   /** A source's row that does something (a picker) instead of naming a thing that exists: listed above the existing ones. */
   action?: boolean
+  /** What Enter and the main button do with this row, in place of "Abrir <name>" ("Entrar", "Conversar com Sara"); `button`: a button on the row does it in one click. */
+  act?: { verb: string; name?: string; button?: boolean }
+  /** A letter in the icon's place (a person's agent). */
+  initial?: string
 }
 
 const fold = (s: string): string => foldChars(s).join('')
@@ -216,7 +220,7 @@ export function matchItem(item: ChooserItem, query: string): ItemMatch | undefin
 export const MAX_RECENT = 3
 
 export type ChooserRow =
-  | { kind: 'sep'; label: string; icon: IconName; recent: boolean }
+  | { kind: 'sep'; /** Which group, for the ones told apart. */ id?: string; label: string; icon: IconName; recent: boolean }
   | { kind: 'item'; item: ChooserItem; positions: number[]; recent: boolean; n: number | undefined }
 
 /**
@@ -381,6 +385,7 @@ export function effectiveFolder(item: ChooserItem | undefined, folder: string, t
 /** What the primary button says for the highlighted item ("Abrir Claude", "Criar nota", "Abrir nota…"; the busy form while opening). */
 export function openLabel(item: ChooserItem | undefined, busy = false): { verb: string; name: string } {
   if (!item) return { verb: busy ? 'Abrindo' : 'Abrir', name: '' }
+  if (item.act) return { verb: busy ? `${item.act.verb}…` : item.act.verb, name: busy ? '' : item.act.name ?? '' }
   const create = item.button?.verb === 'create'
   const verb = busy ? (create ? 'Criando' : 'Abrindo') : create ? 'Criar' : 'Abrir'
   const name = item.kind === 'profile' ? item.name : item.button?.name ?? item.name
@@ -389,10 +394,11 @@ export function openLabel(item: ChooserItem | undefined, busy = false): { verb: 
 }
 
 /**
- * The Esc ladder: an adjusted command line goes back to the search; the cheat sheet closes; text in the search clears it; an open folder list closes; a chosen type goes
+ * The Esc ladder: the sign-in goes back to the list (it goes on by itself); an adjusted command line goes back to the search; the cheat sheet closes; text in the search clears it; an open folder list closes; a chosen type goes
  * back to Tudo; else the chooser cancels (what that means is the host's: the origin).
  */
-export function escLayer(state: { query: string; recentsOpen: boolean; cheat?: boolean; typed?: boolean; adjust?: boolean }): 'close-adjust' | 'close-cheat' | 'clear' | 'close-recents' | 'clear-type' | 'cancel' {
+export function escLayer(state: { query: string; recentsOpen: boolean; cheat?: boolean; typed?: boolean; adjust?: boolean; signIn?: boolean }): 'close-sign-in' | 'close-adjust' | 'close-cheat' | 'clear' | 'close-recents' | 'clear-type' | 'cancel' {
+  if (state.signIn) return 'close-sign-in'
   if (state.adjust) return 'close-adjust'
   if (state.cheat) return 'close-cheat'
   if (state.query) return 'clear'

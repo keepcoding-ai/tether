@@ -37,7 +37,7 @@ export const ASKER_RULES: Readonly<Record<ClientMessage['t'], Rule>> = {
   'profiles-list': 'free', 'profile-save': 'free', 'profile-delete': 'free', 'agents-reload': 'free',
 
   'attach': 'pane', 'resize': 'pane', 'input': 'pane', 'typed': 'pane',
-  'rename-slot': 'pane', 'set-slot-identity': 'pane', 'seen': 'pane', 'unseen': 'pane', 'ronda-set': 'pane', 'ronda-off': 'pane',
+  'rename-slot': 'pane', 'set-slot-identity': 'pane', 'set-slot-labels': 'pane', 'seen': 'pane', 'unseen': 'pane', 'ronda-set': 'pane', 'ronda-off': 'pane',
   'start': 'pane-open-close', 'stop': 'pane-open-close', 'forget': 'pane-open-close', 'restart': 'pane-open-close', 'set-want': 'pane-open-close',
   'set-profile': (msg) => (msg.restart ? 'pane-open-close' : 'pane'),
 

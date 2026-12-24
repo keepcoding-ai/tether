@@ -9,4 +9,6 @@ export const manifest: ExtensionManifest = {
   description: 'Ensina o Tether for agents a comandar uma guia do Hands: enviar, interromper, responder permissão e perguntas e rodar comandos.',
   hosts: ['daemon'],
   requires: ['for-agents'],
+  // It follows the hands, which can be turned on while the tether runs.
+  live: true,
 }
