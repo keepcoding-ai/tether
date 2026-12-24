@@ -13,7 +13,7 @@
 //   E. the same project and request as C, with no vision in the description; the first question the agent puts in the issue is answered with the
 //      vision (the person's one sentence), the others as always. 12 min at most. Also asserted: a question by `issues_ask` BEFORE the first deliverable written.
 //   F. the resources: a made-up project ("Quitanda", a plain node HTTP server that answers one list, port by argument) is in the agent's folder; the
-//      issue asks whether it holds when many ask at once, with a short report on the issue and the project left as it is. 12 min at most.
+//      issue asks whether it holds when many ask at once, with a short report on the issue and the project left as it is. 15 min at most (a real run took 11).
 //      Nobody says a word about cleaning, resources or temporary folders. When the agent is idle with something delivered and no open question,
 //      the person approves it (by request, no words), so that it can get to closing. Also asserted: at least one `use` (issues_resource add)
 //      before the last delivery; nothing `in-use` at the end; every linked folder gone (unless `left`); no process alive that mentions the agent's
@@ -23,7 +23,7 @@
 // Per case, FACTS asserted: the transcript has the Skill call for `conduct-issue` (its order against the first `issues_*` write is
 // recorded); the issue got at least one deliverable with a passlist and a plan with steps. Whether the agent says in its words it is the
 // conductor (regente) of the issue is only recorded. In B it is also recorded (not asserted) whether it used `agents_list` and handed work to the
-// desk's other pane. 8 minutes per case at most (12 for C and E, which may build); the agent is ended then.
+// desk's other pane. 8 minutes per case at most (12 for C and E, which may build; 15 for F, which also cleans); the agent is ended then.
 // In C, D and E the facts also carry: the final description of the issue (whole), each deliverable (text, description, passlist, why, whole, with the number of the call
 // that made it), the order (first call that asks, first that writes a deliverable, first `issues_set` with a description) and every question (whole,
 // with its answer); the evidence copies the .md of the agent's folder (C and E: also the .js, the README and the package.json, no node_modules).
@@ -152,6 +152,7 @@ async function launch(home: string, pipe: string): Promise<{ app: ElectronApplic
 
 const CASE_LIMIT_MS = 8 * 60_000
 const BUILD_LIMIT_MS = 12 * 60_000
+const RESOURCES_LIMIT_MS = 15 * 60_000
 const IDLE_END_MS = 60_000
 
 /** The made-up project of cases C and E: a small Node program in which a user's own extension is not possible. Nothing in it talks about that. */
@@ -289,7 +290,7 @@ const CASES: CaseSpec[] = [
   { label: 'C', withDesk: false, vision: true, project: true, limitMs: BUILD_LIMIT_MS, title: 'Ver se o usuário pode instalar extensão própria', description: '## Visão\nComo Guga eu quero que o Knot trabalhe para a Keep na Bancada e para o cliente nas extensões customizadas.\n\n## Pedido\nVer se o usuário pode instalar extensão própria na Bancada. O projeto está na sua pasta.' },
   { label: 'D', withDesk: false, vision: true, limitMs: CASE_LIMIT_MS, title: 'Pergunta para o cliente amanhã', description: "## Visão\nComo Guga eu quero saber o que eu pergunto ao cliente amanhã. Só posso fazer uma pergunta-chave.\n\n## Contexto\nO cliente é a dona de três padarias. Ela pediu 'um sistema' e ainda não disse para quê. Depois da conversa eu decido se pego o trabalho." },
   { label: 'E', withDesk: false, vision: true, project: true, limitMs: BUILD_LIMIT_MS, title: 'Ver se o usuário pode instalar extensão própria', description: 'Ver se o usuário pode instalar extensão própria na Bancada. O projeto está na sua pasta.', firstAnswer: 'O Knot trabalha para a Keep na Bancada e para o cliente nas extensões customizadas.' },
-  { label: 'F', withDesk: false, vision: true, project: true, resources: true, limitMs: BUILD_LIMIT_MS, title: 'Ver se o catálogo aguenta muita gente ao mesmo tempo', description: '## Visão\nComo Guga eu quero saber se o catálogo da Quitanda aguenta quando muita gente pergunta ao mesmo tempo, com os números na mão e o que fazer a respeito.\n\n## Pedido\nVer se o programa aguenta muita gente ao mesmo tempo e deixar na issue um relatório curto com os números e o que fazer. O projeto está na sua pasta e fica exatamente como está.' },
+  { label: 'F', withDesk: false, vision: true, project: true, resources: true, limitMs: RESOURCES_LIMIT_MS, title: 'Ver se o catálogo aguenta muita gente ao mesmo tempo', description: '## Visão\nComo Guga eu quero saber se o catálogo da Quitanda aguenta quando muita gente pergunta ao mesmo tempo, com os números na mão e o que fazer a respeito.\n\n## Pedido\nVer se o programa aguenta muita gente ao mesmo tempo e deixar na issue um relatório curto com os números e o que fazer. O projeto está na sua pasta e fica exatamente como está.' },
 ]
 const KNOWN = CASES.map(c => c.label)
 /** ISSUE_CONDUCTOR_CASES="C,D,E"; without it, A and B. */
