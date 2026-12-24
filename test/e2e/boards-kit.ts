@@ -9,7 +9,7 @@ import { _electron, type ElectronApplication, type Page } from 'playwright-core'
 import { stringifyFrontmatter } from '../../app/shared/records/frontmatter.ts'
 import { askQuestion } from '../../extensions/issues/item-rules.ts'
 import { issueFrontMatter } from '../../extensions/issues/schema.ts'
-import { claim, killOwned, type Owned } from '../kill.ts'
+import { claim, findProcesses, killOwned, testHomeOfDaemon, type Owned } from '../kill.ts'
 import { Scene } from '../unit/issues-screen-fixture.ts'
 import { killElectron } from './electron.ts'
 
@@ -48,12 +48,32 @@ export async function launch(home: string, pipe: string, extraEnv: Record<string
   Object.assign(env, extraEnv)
   const errors: string[] = []
   const app = await _electron.launch({ executablePath: electronPath, args: [mainPath], env })
-  const page = await app.firstWindow()
-  page.setDefaultTimeout(15_000)
-  page.on('pageerror', e => { errors.push(`pageerror: ${e.stack}`) })
-  page.on('console', m => { if (m.type() === 'error') errors.push(`console: ${m.text()}`) })
-  await page.waitForSelector('#conn.on', { timeout: 30_000 })
-  return { app, page, errors }
+  // The caller only gets `app` on success, so a failure past this point closes here what the launch started.
+  try {
+    const page = await app.firstWindow()
+    page.setDefaultTimeout(15_000)
+    page.on('pageerror', e => { errors.push(`pageerror: ${e.stack}`) })
+    page.on('console', m => { if (m.type() === 'error') errors.push(`console: ${m.text()}`) })
+    await page.waitForSelector('#conn.on', { timeout: 120_000 }) // a limit, not a delay: a loaded machine is slow to open the daemon
+    return { app, page, errors }
+  } catch (err) {
+    await closeFailedLaunch(app, home).catch(e => console.error(`cleanup of the failed launch: ${String(e)}`))
+    throw err
+  }
+}
+
+/** Kills the app and the tetherd of `home`. A daemon whose command line does not tell its home is only reported. */
+async function closeFailedLaunch(app: ElectronApplication, home: string): Promise<void> {
+  await killElectron(app, root).catch(e => console.error(`cleanup of the failed launch: ${String(e)}`))
+  const key = (p: string): string => (process.platform === 'win32' ? resolve(p).toLowerCase() : resolve(p))
+  // The daemon runs under its own name, or as plain node when the renamed copy could not be made.
+  for (const name of process.platform === 'win32' ? ['tetherd.exe', 'node.exe'] : ['tetherd', 'node']) {
+    for (const d of await findProcesses({ name, cmdIncludes: daemonMain })) {
+      const its = testHomeOfDaemon(d)
+      if (its === undefined) console.error(`cleanup of the failed launch: tetherd pid ${d.pid} has no known home; not killed`)
+      else if (key(its) === key(home)) await killOwned(d, { tree: true })
+    }
+  }
 }
 
 /** The app and its tetherd as this test owns them: `stop` leaves none of them alive (also after a failure). */
