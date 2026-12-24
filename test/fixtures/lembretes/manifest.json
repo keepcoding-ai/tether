@@ -1,0 +1,19 @@
+{
+  "id": "lembretes",
+  "version": "1.0.0",
+  "displayName": "Lembretes",
+  "description": "Uma prancheta para anotar lembretes curtos e apagar os feitos.",
+  "hosts": ["renderer", "main"],
+  "engines": { "tether": "^1.0" },
+  "access": [
+    "Guarda o texto dos seus lembretes no settings.json do tether; não usa outros arquivos, internet, programas nem terminais"
+  ],
+  "contributes": {
+    "commands": [
+      { "command": "lembretes.new", "title": "Novo lembrete", "category": "Lembrete", "icon": "plus" }
+    ],
+    "pads": [
+      { "id": "lembretes.pad", "title": "Lembrete", "icon": "note-pencil", "defaultSide": "right", "scope": "global", "order": 90 }
+    ]
+  }
+}

@@ -1,0 +1,10 @@
+.lembretes { display: flex; flex-direction: column; gap: var(--gap); height: 100%; box-sizing: border-box; padding: 12px; color: var(--fg); font: 13px var(--ui); }
+.lembretes-form { display: flex; gap: var(--gap); }
+.lembretes-input { flex: 1; min-width: 0; padding: 6px 8px; color: var(--fg); background: var(--bg); border: 1px solid var(--border); border-radius: 6px; font: inherit; }
+.lembretes-input:focus { outline: 1px solid var(--accent); }
+.lembretes-add { display: inline-flex; align-items: center; justify-content: center; padding: 0 8px; color: var(--fg); background: transparent; border: 1px solid var(--border); border-radius: 6px; cursor: pointer; }
+.lembretes-list { flex: 1; min-height: 0; overflow-y: auto; margin: 0; padding: 0; list-style: none; }
+.lembretes-item { display: flex; align-items: center; gap: var(--gap); padding: 4px 0; border-bottom: 1px solid var(--border); }
+.lembretes-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.lembretes-empty { margin: 0; color: var(--fg-dim); }
+.lembretes-empty[hidden] { display: none; }
