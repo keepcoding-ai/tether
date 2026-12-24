@@ -164,6 +164,7 @@ export class HoldBlocks {
       let at = b.lines.get(line.key)
       if (!at) { at = { dt: make('dt', ''), dd: make('dd', ''), sig: '' }; b.lines.set(line.key, at) }
       const who = line.key === 'who' && line.agent ? this.o.who?.(line.agent.id, line.agent.name) : undefined
+      if (line.key === 'due' && line.review === undefined) delete b.edit
       // The field she writes the new deadline in is not touched by a new view.
       const editing = line.key === 'due' && b.edit !== undefined
       const sig = editing ? 'edit' : JSON.stringify([line, who?.key, line.key === 'due' ? [b.busy, b.refusal] : 0])
@@ -210,6 +211,7 @@ export class HoldBlocks {
         return [ln(words), ...note(line.note)]
       }
       case 'due': {
+        if (line.review === undefined) return [ln(make('b', '', line.text)), ...note(line.note)]
         const change = button('is-ac', 'due', IMPEDE.change)
         change.setAttribute('aria-haspopup', 'menu')
         change.disabled = b.busy
@@ -264,7 +266,7 @@ export class HoldBlocks {
 
   private dueMenu(b: Block, opener: HTMLElement): void {
     const due = this.due(b)
-    if (!due || b.busy) return
+    if (due?.review === undefined || b.busy) return
     const now = this.o.port.now()
     const r = opener.getBoundingClientRect()
     this.o.port.menu(r.left, r.bottom + 3, [
@@ -281,7 +283,7 @@ export class HoldBlocks {
 
   private open(b: Block): void {
     const due = this.due(b)
-    if (!due || this.disposed || this.blocks.get(b.view.key) !== b) return
+    if (due?.review === undefined || this.disposed || this.blocks.get(b.view.key) !== b) return
     if (!b.edit) {
       const now = this.o.port.now()
       const input = make('input', 'is-in')

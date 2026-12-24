@@ -113,7 +113,10 @@ test('nothing on the record: when the tether asks the owner, that it did, and ho
     const v = viewOf({ ...doc, ask: { rev, at: iso(at(day, 13, 2)), calls } })!
     return [line(v, 'until')!.note, v.next, v.unasked]
   }
-  assert.deepEqual(says(24, 0), ['O tether pergunta a ana amanhã às 13:02.', at(24, 13, 2), undefined])
+  assert.deepEqual(says(24, 0), [undefined, at(24, 13, 2), undefined])
+  const due = (day: number) => line(viewOf({ ...doc, ask: { rev: doc.rev, at: iso(at(day, 13, 2)), calls: 0 } })!, 'due')
+  assert.deepEqual(due(24), { key: 'due', label: 'Rever até', text: 'amanhã, 13:02', late: false, note: 'Nessa hora o tether pergunta a ana o que houve.' })
+  assert.equal(due(23), undefined, 'the hour passed: the line gives way to the note')
   assert.deepEqual(says(23, 0), ['O tether vai perguntar a ana.', undefined, undefined])
   assert.deepEqual(says(23, 1), ['O tether perguntou a ana hoje às 13:02, e ainda não houve resposta.', undefined, undefined])
   assert.deepEqual(says(23, 2)[0], 'O tether já perguntou a ana 2 vezes, a última hoje às 13:02, e ainda não houve resposta.')

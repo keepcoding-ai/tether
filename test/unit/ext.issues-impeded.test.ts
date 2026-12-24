@@ -303,15 +303,28 @@ describe('what no event tells is read again', () => {
     s.block('p2')
     s.items = { ...s.items, plan: s.items.plan.map((p) => { if (p.id !== 'p2') return p; const { hold: _hold, ...old } = p; return old }) }
     const { r, pass, reads } = await timed(t, s, () => ({ ask: { rev: s.items.rev, at: iso(NOW + 24 * HOUR), calls: 0 } }))
-    const solved = (): string => lines(block(r))['Resolve-se quando']!
-    assert.match(solved(), /O tether pergunta a ana amanhã às \d\d:\d\d\.$/)
+    const solved = (): string => lines(block(r))['Rever até']!
+    const hour = /^amanhã, \d\d:\d\dNessa hora o tether pergunta a ana o que houve\.$/
+    assert.match(solved(), hour)
+    assert.equal(block(r).querySelector('[data-hb="due"]'), null, 'there is no deadline on the record to change')
     await pass(0)
     assert.equal(reads(), 0)
     r.daemon.emit(s.item({ ids: ['p3'], text: 'Conferir tudo' } as never))
     await pass(0)
     await pass(0)
     assert.equal(reads(), 1)
-    assert.match(solved(), /O tether pergunta a ana amanhã às \d\d:\d\d\.$/)
+    assert.match(solved(), hour)
+  })
+
+  test('the hour to ask passes with the tab open: its line gives way to the note', async (t) => {
+    const s = new Scene('x Um\nMontar\nConferir')
+    s.block('p2')
+    s.items = { ...s.items, plan: s.items.plan.map((p) => { if (p.id !== 'p2') return p; const { hold: _hold, ...old } = p; return old }) }
+    const { r, pass } = await timed(t, s, () => ({ ask: { rev: s.items.rev, at: iso(NOW + HOUR), calls: 0 } }))
+    assert.equal('Rever até' in lines(block(r)), true)
+    await pass(HOUR + 1000)
+    assert.equal('Rever até' in lines(block(r)), false)
+    assert.match(lines(block(r))['Resolve-se quando']!, /O tether vai perguntar a ana\.$/)
   })
 })
 

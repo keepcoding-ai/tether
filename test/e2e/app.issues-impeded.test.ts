@@ -236,7 +236,8 @@ test('the inside of an impeded issue (#138): four kinds, the passed deadline, it
         same(await pane.locator('.is-sec').first().getAttribute('data-sec') ?? '', 'hold', `#${n}: the section is the first`)
         const l = await lines(pane)
         check((l['Destrava quando'] ?? l['Resolve-se quando'] ?? '').startsWith(until), `#${n}: until: ${JSON.stringify(l)}`)
-        same('Rever até' in l, n !== 66, `#${n}: the deadline's line`)
+        same('Rever até' in l, true, `#${n}: the deadline's line`)
+        if (n === 66) check(l['Rever até']!.endsWith('Nessa hora o tether pergunta a Compasso o que houve.'), `#${n}: the hour to ask: ${JSON.stringify(l)}`)
         same((await pane.locator('.pa-see').innerText()).trim(), mark, `#${n}: the step's words`)
       }
       const pane = await open(57)

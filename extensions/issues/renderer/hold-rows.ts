@@ -20,7 +20,7 @@ export type HoldLine =
   | { key: 'who'; label: string; you?: string; agent?: Named; note?: string }
   /** `before` and `after` stand around the link to the awaited issue; with none, `before` is all of it. */
   | { key: 'until'; label: string; before: string; issue?: { id: string; number: number }; after?: string; note?: string }
-  | { key: 'due'; label: string; text: string; late: boolean; /** The deadline on the record. */ review: string; note?: string }
+  | { key: 'due'; label: string; text: string; late: boolean; /** The deadline on the record; absent: there is none to change. */ review?: string; note?: string }
 
 export interface HoldBlock {
   /** The step's id, or `STOPPED`. */
@@ -109,9 +109,9 @@ function checkWords(check: ResourceCheck | undefined, now: number): string {
   return `${every} A última vez foi ${on(check.at, now, ' às ').replace(/^hoje /, '')}, ${found}.`
 }
 
-/** What the tether asks the owner about a stop nobody explained: when it will, or that it did and how many times. */
+/** What the tether says of a stop nobody explained once the hour to ask the owner came: that it will, or that it did and how many times. */
 function askWords({ at, calls }: { at: string; calls: number }, who: string, now: number): string {
-  if (calls === 0) return Date.parse(at) > now ? `O tether pergunta a ${who} ${ahead(at, now)}.` : `O tether vai perguntar a ${who}.`
+  if (calls === 0) return `O tether vai perguntar a ${who}.`
   if (calls === 1) return `O tether perguntou a ${who} ${on(at, now, ' às ')}, e ainda não houve resposta.`
   return `O tether já perguntou a ${who} ${calls} vezes, a última ${on(at, now, ' às ')}, e ainda não houve resposta.`
 }
@@ -142,10 +142,13 @@ export function holdViewOf(doc: IssueDocument, walk: PlanView, now: number, awai
   /** The agent the tether calls: a paused issue calls nobody. */
   const called = owner !== undefined && owner.id !== USER && !s.pause
   const ask = called && doc.ask?.rev === doc.rev ? doc.ask : undefined
-  /** How a block with no reason is solved, and what the tether does for it. */
-  const solved: HoldLine = { key: 'until', label: IMPEDE.solved, before: `${who} responder ao tether`, ...(ask ? { note: askWords(ask, who, now) } : {}) }
   const asking: Pick<HoldView, 'unasked'> = called && !ask ? { unasked: true } : {}
   const askAt = ask?.calls === 0 ? Date.parse(ask.at) : 0
+  /** How a block with no reason is solved, and what the tether does for it: until the hour to ask comes, that hour has a line of its own. */
+  const solved: HoldLine[] = [
+    { key: 'until', label: IMPEDE.solved, before: `${who} responder ao tether`, ...(ask && askAt <= now ? { note: askWords(ask, who, now) } : {}) },
+    ...(askAt > now ? [{ key: 'due' as const, label: IMPEDE.due, text: dueWords(ask!.at, now).text, late: false, note: `Nessa hora o tether pergunta a ${who} o que houve.` }] : []),
+  ]
 
   const holds = holdsOf(walk, doc.questions, s.to === USER, s.stopped?.calls)
   if (holds.length === 0) {
@@ -160,7 +163,7 @@ export function holdViewOf(doc: IssueDocument, walk: PlanView, now: number, awai
         lines: [
           ...(next ? [{ key: 'step' as const, label: IMPEDE.stopped, id: next.id, text: next.text }] : []),
           ownerLine('Escreve o que impede e como sair disso, ou volta a trabalhar.'),
-          solved,
+          ...solved,
         ],
       }],
       ...asking, ...(askAt > now ? { next: askAt } : {}),
@@ -186,7 +189,7 @@ export function holdViewOf(doc: IssueDocument, walk: PlanView, now: number, awai
       if (askAt > now) nearest = Math.min(nearest, askAt)
       return {
         key: item.id, step: item.id, mine: owner?.id === USER, title: none ? NO_REASON_SHORT : h.reason, ...(none ? { text: stopWords(began, now) } : {}),
-        lines: [step, ownerLine(none ? 'Escreve o que impede e como sair disso, ou volta a trabalhar.' : 'Escreve como sair disso, ou volta a trabalhar.'), solved],
+        lines: [step, ownerLine(none ? 'Escreve o que impede e como sair disso, ou volta a trabalhar.' : 'Escreve como sair disso, ou volta a trabalhar.'), ...solved],
       }
     }
     const open = q?.state === 'open', late = isLate(h, now)
