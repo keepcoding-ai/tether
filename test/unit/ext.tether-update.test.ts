@@ -263,7 +263,7 @@ function snapshot(home: string): Record<string, string> {
 // ---------- the app's version ----------
 
 describe('a new version of the app', () => {
-  test('no code of tetherd or of main asks the version of the app, so none can act on it over the home', () => {
+  test('only the notice of a new version asks the version of the app, so nothing else can act on it over the home', () => {
     /** The files whose code names a package.json, and why it is not the app's. */
     const OTHERS: Readonly<Record<string, string>> = {
       'src/agents/omp.ts': 'writes the one beside the bridge of omp, in the folder of a slot',
@@ -275,7 +275,13 @@ describe('a new version of the app', () => {
     const isComment = (line: string): boolean => ['//', '/*', '*'].some(c => line.trimStart().startsWith(c))
     const code = files.map(f => ({ file: relative(ROOT, f).replaceAll('\\', '/'), text: readFileSync(f, 'utf8').split('\n').filter(l => !isComment(l)).join('\n') }))
     const naming = (word: string): string[] => code.filter(c => c.text.includes(word)).map(c => c.file).sort()
-    assert.deepEqual(naming('getVersion'), [], 'Electron\'s app.getVersion')
+    // The notice compares it with the signed channel's, and writes only its own two files: what the channel said
+    // (src/update/state.ts) and the notices already seen (app/main/update-notice.ts).
+    assert.deepEqual(naming('getVersion'), ['app/main/main.ts'], 'Electron\'s app.getVersion')
+    const asks = code.find(c => c.file === 'app/main/main.ts')!.text
+    const given = [...asks.matchAll(/new (\w+)\(\{(?:(?!\n\}\)).)*?\n  current: app\.getVersion\(\),/gs)].map(m => m[1])
+    assert.deepEqual(given, ['UpdateChecker', 'UpdateNotifier'], 'who it is given to')
+    assert.equal(asks.split('getVersion').length - 1, given.length, 'and nobody else: see what a new use does to the home')
     assert.deepEqual(naming('npm_package_'), [], 'what npm puts in the environment')
     assert.deepEqual(naming('package.json'), Object.keys(OTHERS).sort(), 'the files that name a package.json changed: if one reads the app\'s, see what it does to the home')
   })
