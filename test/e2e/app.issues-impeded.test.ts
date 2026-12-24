@@ -62,7 +62,7 @@ function seed(home: string, s: Seed): void {
   writeFileSync(join(dir, 'ISSUE.md'), stringifyFrontmatter(issueFrontMatter(issue), sc.description, Object.keys(issue.extra ?? {})))
 }
 
-test('the inside of an impeded issue (#138): four kinds, the passed deadline, its menu, the answer; photos', { timeout: 480_000 }, async () => {
+test('the inside of an impeded issue (#138): four kinds, the passed deadline, its menu, the answer; photos', { timeout: 540_000 }, async () => {
   console.log(`free RAM before the run: ${freeRamGB()} GB`)
   build()
   mkdirSync(SHOTS, { recursive: true })
@@ -187,8 +187,9 @@ test('the inside of an impeded issue (#138): four kinds, the passed deadline, it
     const crop = async (pg: Page, path: string, part: Locator): Promise<void> => {
       await page.mouse.move(2, 2)
       await sleep(250)
-      const b = (await part.boundingBox())!
-      const take = (): Promise<unknown> => pg.screenshot({ path, clip: { x: Math.floor(b.x), y: Math.floor(b.y), width: Math.ceil(b.width), height: Math.ceil(b.height) }, timeout: 6_000 })
+      // The capture's limits are its own: a hidden window may owe its frame for 25 s; the opening of the issue has its own limit.
+      const b = (await part.boundingBox({ timeout: 40_000 }))!
+      const take = (): Promise<unknown> => pg.screenshot({ path, clip: { x: Math.floor(b.x), y: Math.floor(b.y), width: Math.ceil(b.width), height: Math.ceil(b.height) }, timeout: 40_000 })
       // A hidden offscreen window may owe no frame to the capture: ask it to paint again and take it once more.
       await take().catch(async () => {
         await app.evaluate(({ BrowserWindow }) => { for (const w of BrowserWindow.getAllWindows()) w.webContents.invalidate() })
@@ -220,7 +221,7 @@ test('the inside of an impeded issue (#138): four kinds, the passed deadline, it
         await menu.waitFor()
         await sleep(250)
         await page.screenshot({ path: `${SHOTS}/1366-${theme}-deadline-menu.png` })
-      }, STEP_MS * 2)
+      }, 240_000)
       await size(1366)
     }
 
