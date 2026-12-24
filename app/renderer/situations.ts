@@ -203,7 +203,7 @@ export function deleteProfileSituation(p: Profile, users: SlotState[]): DialogSp
 }
 
 /** Deleting a derived agent that has profiles: they go with it; its panes stay, unable to start until it exists again. */
-export function deleteDerivedAgentSituation(a: Pick<DerivedAgent, 'id' | 'name' | 'command'>, profiles: Profile[], users: SlotState[]): DialogSpec {
+export function deleteDerivedAgentSituation(a: Pick<DerivedAgent, 'id' | 'name' | 'command' | 'conductor'>, profiles: Profile[], users: SlotState[]): DialogSpec {
   const n = profiles.length
   const status = users.length === 0
     ? { label: n === 1 ? '1 perfil' : `${n} perfis`, tone: 'dim' as const }
