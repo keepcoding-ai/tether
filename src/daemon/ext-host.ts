@@ -10,7 +10,7 @@ import { DisposableStore, toDisposable, type IDisposable } from '../../app/share
 import { captureThrown } from '../../app/shared/fault-sink.ts'
 import { activationOrder, failedRequirement } from '../../app/shared/ext-activation.ts'
 import { PRODUCT_EXTENSIONS, type ProductExtensions } from '../../app/shared/ext-product.ts'
-import { resolveExtensions, type ExtensionNode, type ExtensionStatus } from '../../app/shared/ext-state.ts'
+import { resolveExtensions, type ExtensionChoices, type ExtensionNode, type ExtensionStatus } from '../../app/shared/ext-state.ts'
 import { extensions as daemonExtensions } from '../../extensions/index.daemon.ts'
 import { extensionCatalog } from '../../app/shared/ext-catalog.ts'
 import type { DaemonCheck, SlotEventKind, TetherDaemon, TraceSource } from './ext-api.ts'
@@ -108,9 +108,11 @@ export class DaemonExtensionHost implements IDisposable {
   private readonly owned = new Map<string, DisposableStore>()
   /**
    * What reaches the remote app (app/shared/remote-catalog.ts) from the manifests of the extensions the person has on (her
-   * choice, not the daemon-only `daemonWhen` lift): fixed at `activate`, as the activated extensions are. Empty before it.
+   * choice, not the daemon-only `daemonWhen` lift): fixed at `activate`, plus what `activateLive` puts on. Empty before it.
    */
   remoteCatalog: readonly RemoteCatalogEntry[] = []
+  /** The extensions `remoteCatalog` is made of. */
+  private readonly remoteOn = new Set<string>()
   private readonly opts: DaemonHostOptions
   /** The agent door behind each extension's door services; inert unless tetherd's daemon attached its port. */
   readonly door: DoorHost
@@ -127,21 +129,68 @@ export class DaemonExtensionHost implements IDisposable {
     // tetherd's own host fills the process registry: the lazy loader of the other processes (src/agents/load.ts) stays off.
     if (!this.opts.extensions && !this.opts.agents) agentRegistry.markLoaded()
     const list = this.opts.extensions ?? daemonExtensions
-    const { catalog = extensionCatalog(), product = PRODUCT_EXTENSIONS, enabled = [], disabled = [], fromSource = true } = this.opts
-    const chosen = resolveExtensions(catalog, { enabled: [...enabled], disabled: [...disabled] }, product, { fromSource })
-    // The catalog is the manifests by default; a test's bare nodes carry no `contributes` and add nothing.
-    this.remoteCatalog = Object.freeze(remoteCatalog(catalog.filter((n) => chosen.get(n.id)?.state === 'on') as unknown as readonly ExtensionManifest[]))
+    const { enabled = [], disabled = [] } = this.opts
+    const chosen = this.statesOf({ enabled: [...enabled], disabled: [...disabled] })
+    this.toRemote([...chosen].filter(([, s]) => s.state === 'on').map(([id]) => id))
     const states = daemonStates(list, chosen)
     const { ordered, failed } = activationOrder(list, states)
-    const fail = (id: string, error: string): void => {
-      this.failed.push({ id, error })
-      this.opts.log(`extension ${id}: ${error}`)
+    for (const f of failed) this.fail(f.id, f.error)
+    this.activateAll(ordered)
+  }
+
+  /**
+   * The person's choices changed while tetherd runs: activates the extensions of the house marked `live` that are on by
+   * `choices` and not active yet. Everything else, and turning off, waits for the next start; so does one that requires an
+   * extension of this host that is not active. One that failed before is tried again. Answers what it activated.
+   */
+  activateLive(choices: ExtensionChoices): string[] {
+    const list = this.opts.extensions ?? daemonExtensions
+    const chosen = this.statesOf(choices)
+    const here = new Set(list.map((e) => e.manifest.id))
+    const waiting = list.filter(({ manifest: m }) => m.live === true && this.opts.external?.has(m.id) !== true && !this.activated.includes(m.id) && chosen.get(m.id)?.state === 'on')
+    const ready = new Set(this.activated)
+    const ordered = activationOrder(waiting, chosen).ordered.filter(({ manifest: m }) => {
+      const met = (m.requires ?? []).every((r) => ready.has(r) || !here.has(r))
+      if (met) ready.add(m.id)
+      return met
+    })
+    for (const e of ordered) {
+      const i = this.failed.findIndex((f) => f.id === e.manifest.id)
+      if (i >= 0) this.failed.splice(i, 1)
     }
-    for (const f of failed) fail(f.id, f.error)
+    const before = this.activated.length
+    this.activateAll(ordered)
+    const added = this.activated.slice(before)
+    if (added.length) {
+      this.toRemote(added)
+      this.opts.log(`extensions turned on while running: ${added.join(', ')}`)
+    }
+    return added
+  }
+
+  private get catalog(): readonly ExtensionNode[] { return this.opts.catalog ?? extensionCatalog() }
+
+  private statesOf(choices: ExtensionChoices): Map<string, ExtensionStatus> {
+    const { product = PRODUCT_EXTENSIONS, fromSource = true } = this.opts
+    return resolveExtensions(this.catalog, choices, product, { fromSource })
+  }
+
+  private toRemote(ids: readonly string[]): void {
+    for (const id of ids) this.remoteOn.add(id)
+    // The catalog is the manifests by default; a test's bare nodes carry no `contributes` and add nothing.
+    this.remoteCatalog = Object.freeze(remoteCatalog(this.catalog.filter((n) => this.remoteOn.has(n.id)) as unknown as readonly ExtensionManifest[]))
+  }
+
+  private fail(id: string, error: string): void {
+    this.failed.push({ id, error })
+    this.opts.log(`extension ${id}: ${error}`)
+  }
+
+  private activateAll(ordered: readonly ExtensionEntry<TetherDaemon>[]): void {
     for (const e of ordered) {
       const id = e.manifest.id
       const blocked = failedRequirement(e.manifest.requires, this.failed)
-      if (blocked) { fail(id, blocked); continue }
+      if (blocked) { this.fail(id, blocked); continue }
       const own = new DisposableStore()
       try {
         for (const d of e.activate(this.apiFor(id, own)) ?? []) own.add(d)
@@ -149,7 +198,7 @@ export class DaemonExtensionHost implements IDisposable {
       } catch (err) {
         own.dispose()
         captureThrown('load', `ext:${id}`, err)
-        fail(id, `falhou ao ativar: ${(err as Error).message}`)
+        this.fail(id, `falhou ao ativar: ${(err as Error).message}`)
         continue
       }
       this.store.add(own)

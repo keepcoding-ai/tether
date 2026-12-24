@@ -19,6 +19,8 @@ import { startCrashReports } from './crash-report.ts'
 import { installMainFaults } from './faults-main.ts'
 import { useBundledNode } from './bundled-node.ts'
 import { useBundledHands } from './bundled-hands.ts'
+import { registerHandsAccount } from './hands-account-main.ts'
+import { markBySignIn } from './hands-by-sign-in.ts'
 import { handOffToCookieRuntime } from './cookie-runtime-main.ts'
 import { scheduleShortcutHeal } from './shortcut-heal-main.ts'
 import { ackFromLiveInstance, relaunchArgs, relaunchedFrom } from './relaunch.ts'
@@ -32,7 +34,7 @@ import { canonicalDir } from '../../src/core/paths-sync.ts'
 import { ProfileError, removeProfile, upsertProfile } from '../../src/core/profile.ts'
 import { readProfiles, writeProfiles } from '../../src/core/profile-sync.ts'
 import '../../src/agents/load-sync.ts'
-import { syncDerivedAgents } from '../../src/agents/load.ts'
+import { agentExtensionHost, syncDerivedAgents } from '../../src/agents/load.ts'
 import { loadDerivedAgents, storeDerivedAgents } from '../../src/agents/derived-file.ts'
 import { DerivedAgentError, removeDerivedAgent, upsertDerivedAgent, upsertOriginalEdit, type DerivedAgentInput, type OriginalAgentEdit } from '../../src/agents/derived.ts'
 import { agentRegistry } from '../../src/agents/registry.ts'
@@ -342,7 +344,7 @@ async function drainDisk(ms = 2000): Promise<void> {
   await Promise.race([settled, sleep(ms)])
 }
 /** app.exit skips before-quit and will-quit: the disk work still in flight is drained first (bounded). */
-function exitApp(): void { syncRunner.stop(); externalBoot.stop(); updateChecker.stop(); void drainDisk().finally(() => { syncRunner.pushOnExit(); app.exit(0) }) }
+function exitApp(): void { handsAccount.stop(); syncRunner.stop(); externalBoot.stop(); updateChecker.stop(); void drainDisk().finally(() => { syncRunner.pushOnExit(); app.exit(0) }) }
 
 // ---------- daemon ----------
 
@@ -853,6 +855,15 @@ const extensionHost = new MainExtensionHost(mainExtensions, {
   writeFile: file => { const r = settingsStore.assign([], file); if (!r.ok) appLog('configurações: o settings.json tem erros, nada foi gravado') },
   log: msg => appLog(msg),
   daemonFailed: () => daemon?.hello.extFailed,
+  settingsSaved: async () => { await settingsStore.flush() },
+  markBySignIn: async id => id === 'hands' && await markBySignIn(home, appLog),
+  daemonTurnOn: async choices => {
+    if (!daemon) return undefined
+    const r = await request({ t: 'agents-reload' })
+    if (r.t !== 'ok') return undefined
+    if (r.extActive) agentExtensionHost().activateLive(choices) // main's own registry of agents, which stands in while tetherd is away
+    return r.extActive ?? 'old'
+  },
   external: externalBoot,
   trash: path => shell.trashItem(path),
   surfaces: owner => surfaces.forOwner(owner),
@@ -1558,6 +1569,9 @@ ipcMain.handle('derived-agents:save-original', async (_e, input: OriginalAgentEd
     return { ok: false, message: e instanceof Error ? e.message : String(e) }
   }
 })
+
+// The person's account at an organization and its agents, through the tether's own hands.
+const handsAccount = registerHandsAccount(ipcMain, home, (channel, state) => win?.webContents.send(channel, state), appLog)
 
 ipcMain.on('shell:open-external', (_e, url: string) => {
   if (/^https?:\/\//i.test(url)) void shell.openExternal(url)

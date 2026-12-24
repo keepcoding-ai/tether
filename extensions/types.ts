@@ -293,6 +293,12 @@ export interface ExtensionManifest {
    */
   daemonWhen?: string
   /**
+   * May be turned on while the tether runs, with no restart (tetherd: src/daemon/ext-host.ts activateLive; the app:
+   * app/main/ext-host.ts turnOnLive). Only for an extension whose `activate` does nothing but register, with no main half and
+   * nothing declared that the window reads at its start. Turning off still waits for the next start.
+   */
+  live?: true
+  /**
    * The version of the extension API it was made for (app/shared/ext-manifest.ts EXTENSION_API): '^1.0' loads with the same major
    * and a minor that is not newer. Required of an extension from outside; the product's are built with the API.
    */

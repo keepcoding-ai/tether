@@ -5,6 +5,7 @@ import type { UpdateView } from './update-notice.ts'
 import type { ToastRequest, ToastTarget } from './toast-target.ts'
 import type { Event as DaemonEvent, Notice, ObjectKind, Profile, ProfileInput, Reply, Request } from '../../src/daemon/protocol.ts'
 import type { DerivedAgent, DerivedAgentInput, OriginalAgentEdit } from '../../src/agents/derived-data.ts'
+import type { HandsAccountState, HandsAgent, HandsAgentsResult, HandsProblem, HandsSignInResult, HandsSignOutResult } from '../../src/agents/hands-account.ts'
 import type { ActiveDesk } from './active-desk.ts'
 import type { IDisposable } from './vscode-lifecycle.ts'
 import type { AskRequest, Confirmations, DialogAnswer } from './dialog.ts'
@@ -63,6 +64,14 @@ export interface MainExtensionsList { manifests: ExtensionSummary[]; choices: Ex
 
 /** The choices in force after the "Extensões" toggle. `asks`: nothing was written, for one from outside would run again: it goes by the question of `outsideExtensions.ask`. */
 export interface ExtensionSwitched extends ExtensionChoices { asks?: true }
+
+/**
+ * Turning an extension on with no restart (ExtensionManifest.live). `ids`: what the window has to activate too (empty: all of it
+ * was on already). Refused with why: 'next-start' it can only wait for the next start (nothing was written); 'not-saved'
+ * settings.json did not take the choice; 'old-tetherd' the one running turns nothing on while it runs; 'failed' tetherd did not
+ * answer or could not activate it. In the last two the choice is written, and the next start has it.
+ */
+export type ExtensionTurnedOn = { ok: true; ids: string[]; /** Marked for good as turned on by the sign-in (app/main/hands-by-sign-in.ts). */ bySignIn?: true } | { ok: false; why: 'next-start' | 'not-saved' | 'old-tetherd' | 'failed' }
 
 export type { Profile, ProfileInput }
 
@@ -141,6 +150,7 @@ export type DerivedAgentsList = { agents: DerivedAgent[]; originals?: OriginalAg
 export type OriginalAgentSaved = { ok: true; edit?: OriginalAgentEdit } | { ok: false; message: string }
 export type DerivedAgentSaved = { ok: true; agent: DerivedAgent } | { ok: false; message: string }
 export type DerivedAgentDeleted = { ok: true } | { ok: false; message: string }
+export type { HandsAccountState, HandsAgent, HandsAgentsResult, HandsProblem, HandsSignInResult, HandsSignOutResult }
 
 /** A new note file, created empty; `askGitignore` names the repository whose `.gitignore` lacks `.tether/`. */
 export type NotePrepared = { path: string; askGitignore?: string }
@@ -202,6 +212,18 @@ export interface TetherApi {
   deleteDerivedAgent(id: string): Promise<DerivedAgentDeleted>
   /** An original agent's edit (same file): every field blank removes it, and the agent is back as it comes. */
   saveOriginalAgent(edit: OriginalAgentEdit): Promise<OriginalAgentSaved>
+  /** The person's account at an organization (account of the hands): where it stands now. Its key never reaches tether. */
+  getHandsAccount(): Promise<HandsAccountState>
+  /** Asks the organization for the person's agents; an empty list is a success. */
+  listHandsAgents(): Promise<HandsAgentsResult>
+  /** Starts signing in at `address`; the answer only says it started. The code, and the end, come through onHandsAccount. */
+  signInHands(address: string): Promise<HandsSignInResult>
+  /** Gives up the sign-in going on; nothing happens when there is none. */
+  cancelHandsSignIn(): Promise<void>
+  /** Ends the access at the organization and forgets the address. */
+  signOutHands(): Promise<HandsSignOutResult>
+  /** Every change of the account: the code came out, signed in, the list arrived, a problem, signed out. */
+  onHandsAccount(listener: (state: HandsAccountState) => void): () => void
   /** In-app menu commands that live in main: "Sair e encerrar tudo…" (asks through onAsk) and "Voltar a perguntar". */
   command(cmd: MainCommand): void
   openExternal(url: string): void
@@ -299,6 +321,10 @@ export interface TetherApi {
   outsideExtensions: ExtensionInstallApi
   /** The "Extensões" toggle: on or off at the next start ("Reiniciar o app"); answers the choices in force. One from outside is only turned off here, and one that would make one from outside run again is not turned on (`asks`). */
   setExtensionEnabled(id: string, on: boolean): Promise<ExtensionSwitched>
+  /** Turns on, in tetherd and in main, an extension that may be turned on while the tether runs; the window activates its own half after it. */
+  turnOnExtension(id: string, bySignIn?: boolean): Promise<ExtensionTurnedOn>
+  /** Whether it was "Entrar" ("Seus agentes") that turned the hands extension on, on this home. */
+  handsBySignIn(): Promise<boolean>
   /** The configuration registry's settings (app/main/main.ts settings:*): list, write one key, remove one key, the file, and its ensure-then-path for "Abrir settings.json". */
   settingsList(): Promise<SettingsList>
   settingsSet(key: string, value: SettingValue): Promise<SettingWriteResult>

@@ -11,6 +11,8 @@ export interface ExtensionNode {
   requires?: readonly string[]
   /** Offered only when the tether runs from its source (ExtensionManifest.devOnly): off, with no choice, otherwise. */
   devOnly?: true
+  /** May be turned on while the tether runs (ExtensionManifest.live). */
+  live?: true
 }
 
 /** Where the tether runs: `fromSource` false is a packaged build (app/shared/unpacked-path.ts runsFromSource). Default: from source. */
@@ -147,4 +149,17 @@ export function wokenWith(catalog: readonly ExtensionNode[], choices: ExtensionC
   const before = resolveExtensions(catalog, choices, product, ctx)
   const after = resolveExtensions(catalog, chooseExtension(catalog, choices, product, id, true, ctx), product, ctx)
   return [...after].filter(([x, s]) => x !== id && s.state === 'on' && before.get(x)!.wanted && before.get(x)!.state !== 'on').map(([x]) => x)
+}
+
+/**
+ * What turning `id` on now, over what is `active` (the choices the process runs with), puts on besides what already is; empty
+ * when it is on already. Undefined when it has to wait for the next start: `id` or something it brings along is not `live`.
+ */
+export function liveTurnOn(catalog: readonly ExtensionNode[], active: ExtensionChoices, product: ProductExtensions, id: string, ctx: ExtensionContext = {}): string[] | undefined {
+  const live = new Set(catalog.filter(n => n.live).map(n => n.id))
+  const before = resolveExtensions(catalog, active, product, ctx)
+  const after = resolveExtensions(catalog, chooseExtension(catalog, active, product, id, true, ctx), product, ctx)
+  if (!live.has(id) || after.get(id)?.state !== 'on') return undefined
+  const ids = [...after].filter(([x, s]) => s.state === 'on' && before.get(x)?.state !== 'on').map(([x]) => x)
+  return ids.every(x => live.has(x)) ? ids : undefined
 }
