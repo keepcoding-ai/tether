@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { Summary } from '../../extensions/issues/schema.ts'
 import {
-  byStep, plainKey, searchKeyOf, daemonWords, namedNext, numberAsked, numberFirst, placeNamed, stateWord,
+  byStep, heldRow, waitsAgain, waitAt, plainKey, searchKeyOf, daemonWords, namedNext, numberAsked, numberFirst, placeNamed, stateWord,
   ago, askWords, asksOf, BYS, chipName, contextOf, cutOldest, DAY, groupsOf, highlight, isBlocked, isFiltering, isOpen, momentOf, monthOpen, monthsOf, nowOf, outcomeOf,
   filterEntryOf, filterMenuOf, foldAllTo, parseTerms, passes, rowAt, sayOf, since, sortGroup, topsOf, stateOf, stripOf, stripShows, flipCount, suggest, valueOf, waitedFor, TOP, withoutChips, type Filter, type FilterRow, type Names,
 } from '../../extensions/issues/renderer/pad-rules.ts'
@@ -370,4 +370,46 @@ test('flipCount: the issues button counts the waiting ones only on the workflows
   assert.equal(flipCount('workflows', 3), 3)
   assert.equal(flipCount('workflows', 0), 0)
   assert.equal(flipCount('issues', 3), 0)
+})
+
+test('an issue answered in the list keeps its row in "Esperam você" and its "há X", whatever the answer changed (#25)', () => {
+  const h = 3600_000
+  const waiting = [5, 4, 3, 2, 1].map((n) => issue({ withYou: 1, questions: 1, askSince: iso(n * h) }))
+  const mid = waiting[2]!, since = waitAt(mid)
+  const list = (now: typeof mid): typeof waiting => sortGroup('moment', 'you', waiting.map((s) => (s.id === mid.id ? heldRow(now, since) : s)), 'ask')
+  const ids = waiting.map((s) => s.id)
+  // The last question answered: `askSince` leaves the summary and `updated` is now.
+  const answered = { ...mid, withYou: 0, questions: 0, askSince: undefined, updated: iso(0) }
+  // One of two answered: the date that is left is the other question's.
+  const oneLeft = { ...mid, askSince: iso(0.5 * h), updated: iso(0) }
+  // Undone: the daemon gives the question's own date back, so it lands where it was with the pin dropped.
+  const undone = { ...mid, updated: iso(0) }
+  for (const now of [mid, answered, oneLeft, undone]) {
+    assert.deepEqual(list(now).map((s) => s.id), ids)
+    assert.equal(waitedFor(heldRow(now, since), NOW), waitedFor(mid, NOW))
+    // The cut ("mais N") goes by the same time.
+    assert.deepEqual(cutOldest(list(now), 3, false, undefined, waitAt).shown.map((s) => s.id), ids.slice(0, 3))
+  }
+  // "Desfazer" replied before its event: the pin stays until the summary says the question is open again.
+  assert.deepEqual([answered, oneLeft].map((s) => waitsAgain(s, since)), [false, false])
+  assert.equal(waitsAgain(undone, since), true)
+  assert.equal(groupsOf('moment', [heldRow(answered, since)], NOW, names)[0]!.key, 'you')
+  assert.deepEqual(sortGroup('moment', 'you', waiting.map((s) => (s.id === mid.id ? undone : s)), 'ask').map((s) => s.id), ids)
+})
+
+test('an issue whose answer leaves it impeded keeps its place in "Esperam você" while held, and goes to "Impedidas" once let go (#138)', () => {
+  const h = 3600_000
+  const waiting = [3, 2, 1].map((n) => issue({ stage: 'impeded', withYou: 1, questions: 1, askSince: iso(n * h), counts: { ...counts, blocked: 1 } }))
+  const mid = waiting[1]!, since = waitAt(mid)
+  const answered = { ...mid, withYou: 0, questions: 0, askSince: undefined, updated: iso(0) }
+  const idsIn = (key: string, now: typeof mid): string[] => {
+    const g = groupsOf('moment', waiting.map((s) => (s.id === mid.id ? now : s)), NOW, names).find((x) => x.key === key)!
+    return sortGroup('moment', key, g.items, 'ask').map((s) => s.id)
+  }
+  const held = heldRow(answered, since)
+  assert.deepEqual(idsIn('you', held), waiting.map((s) => s.id))
+  assert.deepEqual(idsIn('impeded', held), [])
+  assert.equal(stateWord(stateOf(held)), 'impedida', 'the word beside the title is the real state')
+  assert.deepEqual(idsIn('you', answered), [waiting[0]!.id, waiting[2]!.id])
+  assert.deepEqual(idsIn('impeded', answered), [mid.id])
 })

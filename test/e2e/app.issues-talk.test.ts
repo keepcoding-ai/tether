@@ -498,7 +498,7 @@ test('talking about an issue: the title and the items, a question closed by talk
     const piled = (await got(kai)).filter(m => m.room === 'seletor-de-guia')
     assert.equal(piled.filter(m => /falas? novas?/.test(m.body)).length, 1, `what she said meanwhile is one notice: ${JSON.stringify(piled)}`)
     assert.ok(piled.at(-1)!.body.startsWith('#seletor-de-guia: '), 'and it names the channel')
-    const named = `Nelas há pergunta aberta da sua issue: issue#${(await doc(C)).summary.number} ${qc}.`
+    const named = `Nelas há pergunta aberta da sua issue: #${(await doc(C)).summary.number} ${qc}.`
     assert.ok(piled.at(-1)!.body.includes(named), `and the question she cited, once: ${piled.at(-1)!.body}`)
     assert.equal(typed(kai), '', 'nothing is typed over its turn')
     await until(() => { report(kai, 'done'); return typed(kai).includes('#seletor-de-guia: ') && typed(kai).includes(named) }, 30_000, 'the notice, with the question, to reach the owner when its turn ends')
