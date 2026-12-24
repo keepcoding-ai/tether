@@ -90,7 +90,11 @@ describe('an items.json from before the passlist', () => {
   const at = '2026-12-01T10:00:00.000Z'
   const item = { at, by: 'a1', byName: 'ana', updated: at }
   const long = `conferir ${'x'.repeat(900)}`
-  const old = {
+  const old: {
+    version: number; rev: number; next: number; updated: string; updatedBy: string; updatedByName: string
+    questions: unknown[]; plan: unknown[]; yours: unknown[]
+    deliverables: { id: string; text: string; description?: string; why?: string; how?: string; state: string; round: number; note?: string; decidedBy?: string; deliveredAt?: string; decidedAt?: string; at: string; by: string; byName: string; updated: string }[]
+  } = {
     version: 1, rev: 7, next: 5, updated: at, updatedBy: 'a1', updatedByName: 'ana', questions: [], plan: [], yours: [],
     deliverables: [
       { id: 'd1', text: 'Relatório: o PDF do mês: final', why: 'v1', how: `- abre\r\n\r\n* tem capa\n1. tem índice\n2) ${long}\n- `, state: 'approved', round: 2, deliveredAt: at, decidedAt: at, decidedBy: 'user', ...item },
