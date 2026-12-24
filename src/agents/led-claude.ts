@@ -20,7 +20,7 @@ import { agentExecutor } from './agent-exec.ts'
 import { claudeLikeAdapter, type ClaudeLikeSpec } from './claude-like.ts'
 import { pluginDirSkills } from './cli-kit/index.ts'
 import { ENV_HANDS_REPORT, ENV_HANDS_SLOT, handsDataDir, resolveHandsLaunch, setHandsDefaults, type HandsCommand } from './hands.ts'
-import { checkedLedBy, type LedBy } from './led-by.ts'
+import { checkedLedBy, LED_CLAUDE, type LedBy } from './led-by.ts'
 import type { AgentContribution } from './registry.ts'
 import type { AgentAdapter, PlanInput } from './types.ts'
 import { claudeLikeAgent, skillsAfterPrefix } from './claude-like-agent.ts'
@@ -37,7 +37,7 @@ export type LeadOf = (slot: SlotMeta) => { by: Partial<LedBy>; args: string[] }
  * `-H <address> -a <id>` among a slot's own args; the others stay claude's (which has neither option). The slot keeps its args for
  * its whole life, so a resume and a restart of tetherd find the same agent.
  */
-export function leadInSlotArgs(slot: SlotMeta): { by: Partial<LedBy>; args: string[] } {
+export function leadInSlotArgs(slot: Pick<SlotMeta, 'args'>): { by: Partial<LedBy>; args: string[] } {
   const by: Partial<LedBy> = {}
   const args: string[] = []
   for (let i = 0; i < slot.args.length; i++) {
@@ -48,6 +48,13 @@ export function leadInSlotArgs(slot: SlotMeta): { by: Partial<LedBy>; args: stri
     else args.push(a)
   }
   return { by, args }
+}
+
+/** The args of a new pane with the same conductor as `slot`: who conducts and nothing more (the license is of one session, led-by.ts). */
+export function sameLeadArgs(slot: Pick<SlotMeta, 'agent' | 'args'>): string[] {
+  if (slot.agent !== LED_CLAUDE) return []
+  const { by } = leadInSlotArgs(slot)
+  return by.address !== undefined && by.agentId !== undefined ? ['-H', by.address, '-a', by.agentId] : []
 }
 
 const APPEND_PROMPT = '--append-system-prompt'

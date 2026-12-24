@@ -15,12 +15,14 @@ import { ledClaudeUi } from '../../extensions/hands/ui.ts'
 import { configDirOf } from '../../src/agents/claude-like.ts'
 import { DerivedAgentSet, derivedAgentContribution, derivedAgentsText, parseDerivedAgents, upsertDerivedAgent, validateDerivedAgent, type DerivedAgent } from '../../src/agents/derived.ts'
 import { ENV_HANDS_REPORT, ENV_HANDS_SLOT, HANDS_CONFIG_DIR_ENV, handsDataDir } from '../../src/agents/hands.ts'
-import { handsClaudeHome, leadInSlotArgs, ledClaudeAdapter, ledClaudeSpec } from '../../src/agents/led-claude.ts'
+import { TETHER_LICENSE } from '../../src/agents/led-by.ts'
+import { handsClaudeHome, leadInSlotArgs, ledClaudeAdapter, ledClaudeSpec, sameLeadArgs } from '../../src/agents/led-claude.ts'
 import { withMcpConfigFlag } from '../../src/agents/mcp.ts'
 import { AgentRegistry, agentRegistry, withAgentLaunch } from '../../src/agents/registry.ts'
 import { ENV_AGENT, ENV_HOME, ENV_SLOT } from '../../src/agents/types.ts'
 import type { Binding, SlotMeta } from '../../src/core/event.ts'
 import { contextEngineOf } from '../../src/daemon/context-service.ts'
+import { DOOR_MCP_SERVER } from '../../src/daemon/door/types.ts'
 import { DaemonExtensionHost } from '../../src/daemon/ext-host.ts'
 import { createExecutor } from '../../src/exec/executor.ts'
 
@@ -92,6 +94,21 @@ describe('the command line', () => {
     for (const bad of ['http://agentes.exemplo.com', 'ftp://x', 'https://u:segredo@x.com', 'a b', '']) await refused(['-H', bad, '-a', 'sara'], /endereço da organização/)
     await assert.rejects(lineOf(['-H', 'https://u:segredo@x.com', '-a', 'sara']), (e: Error) => !e.message.includes('segredo'))
     await assert.rejects(lineOf([], { args: WHO }), /falta dizer qual agente/, 'a profile\'s args never say who conducts')
+  })
+})
+
+describe('the license of one session', () => {
+  test('it lets the tether\'s own tools through and nothing else, and reaches claude after `--`', async () => {
+    assert.equal(TETHER_LICENSE, `--allowedTools=mcp__${DOOR_MCP_SERVER}`)
+    const line = await lineOf([...WHO, TETHER_LICENSE])
+    assert.deepEqual(line, [...HANDS.args, ...WHO, 'launch', 'claude', '--', '--settings', settings(), '--resume', 'abc-1', TETHER_LICENSE])
+  })
+
+  test('a copy takes who conducts and leaves the license; an agent that is not led has nothing to copy', () => {
+    assert.deepEqual(sameLeadArgs(slot([...WHO, TETHER_LICENSE])), WHO)
+    assert.deepEqual(sameLeadArgs(slot([TETHER_LICENSE, ...WHO, '--model', 'x'])), WHO)
+    assert.deepEqual(sameLeadArgs(slot(['-a', 'sara'])), [])
+    assert.deepEqual(sameLeadArgs(slot([...WHO], 'claude')), [])
   })
 })
 

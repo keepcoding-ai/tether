@@ -14,7 +14,11 @@ export interface MotorsOn {
   baseOf?(agent: string): string | undefined
 }
 
+/** Agents that say nothing by themselves: `led-claude` needs who conducts it, so it is opened from "Seus agentes" and never offered as an agent to start. */
+const NEEDS_WHO: readonly string[] = ['led-claude']
+
 export function isMotorShown(agent: string, on: MotorsOn): boolean {
+  if (NEEDS_WHO.includes(agent)) return false
   const seen = new Set<string>()
   for (let a: string | undefined = agent; a !== undefined; a = on.baseOf?.(a)) {
     if (a === 'shell') return true

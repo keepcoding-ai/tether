@@ -10,6 +10,7 @@ import type { IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import { withMcpConfigFlag } from '../../src/agents/mcp.ts'
 import { handsAdapter, handsSkills } from '../../src/agents/hands.ts'
 import { handsFactoryProfile } from '../../src/agents/hands-profile.ts'
+import { LED_CLAUDE } from '../../src/agents/led-by.ts'
 import { leadInSlotArgs, ledClaudeAgent } from '../../src/agents/led-claude.ts'
 import type { LaunchPlan } from '../../src/agents/types.ts'
 import type { AgentContribution, TetherDaemon } from '../../src/daemon/ext-api.ts'
@@ -59,7 +60,7 @@ export const handsAgent: AgentContribution = {
  * Claude Code conducted by one of the person's agents (src/agents/led-claude.ts). It has no profile: a pane is created with
  * `-H <address> -a <id>` as its own args, as the hands' panes of "Seus agentes" are, and keeps them for every resume.
  */
-export const LED_CLAUDE = 'led-claude'
+export { LED_CLAUDE }
 export const ledClaude: AgentContribution = ledClaudeAgent(LED_CLAUDE, 'Claude Code', leadInSlotArgs)
 
 export function activate(api: TetherDaemon): IDisposable[] {

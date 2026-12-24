@@ -3,6 +3,16 @@
 // renderer imports, uses them too.
 import { handsOrigin } from './hands-account.ts'
 
+/** The agent of the hands extension that opens Claude Code conducted by one of the person's agents. */
+export const LED_CLAUDE = 'led-claude'
+
+/**
+ * The person's "Permitir nesta sessão", as claude's own arg of one pane: the conductor uses the tether's tools (the MCP server
+ * `tether`, src/daemon/door/types.ts DOOR_MCP_SERVER) without asking each time. Nothing else is allowed by it, and it is never
+ * copied to another pane.
+ */
+export const TETHER_LICENSE = '--allowedTools=mcp__tether'
+
 export interface LedBy {
   /** The organization's address, as the hands takes it after `-H`. */
   address: string
