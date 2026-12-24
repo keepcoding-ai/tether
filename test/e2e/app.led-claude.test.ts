@@ -199,9 +199,10 @@ test('Claude Code conducted by an agent: asked, refused, allowed, reopened, dupl
       const at = last.args.indexOf('--')
       assert.deepEqual(last.args.slice(0, at + 1), ['-H', ORG, '-a', agent.id, 'launch', 'claude', '--'])
       const own = last.args.slice(at + 1)
-      assert.deepEqual([own[0], own[1]], ['--settings', join(home, 'led-claude-settings.json')])
+      // What the tether always gives, after `--`: its skills, then the settings with its hooks.
+      assert.deepEqual(own.slice(0, 4), ['--plugin-dir', join(home, 'skills', 'claude', 'tether'), '--settings', join(home, 'led-claude-settings.json')])
       await until('it is on screen', async () => (await page.evaluate(x => window.__tether.text(x), id)).includes('HANDS-FAKE CLAUDE'))
-      return { ran: last, own: own.slice(2) }
+      return { ran: last, own: own.slice(4) }
     }
     const licensed = (args: string[]): string[] => args.filter(a => /allowed-?tools/i.test(a))
 
