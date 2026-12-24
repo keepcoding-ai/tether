@@ -8,7 +8,7 @@ export const manifest: ExtensionManifest = {
   id: 'claude-soul',
   version: '1.0.0',
   displayName: 'Claude Code pelo hands',
-  description: 'O jeito antigo de abrir o Claude Code com um dos seus agentes. Suas guias e seus perfis continuam funcionando. Para começar algo novo, escolha o agente em Nova guia. Se você desligar, não dá para ligar de novo.',
+  description: 'O jeito antigo de abrir o Claude Code com um dos seus agentes. Para começar algo novo, escolha o agente em Nova guia. As guias e os perfis que você já tem continuam funcionando. Se você desligar, eles param de abrir e não dá para ligar de novo.',
   hosts: ['renderer', 'daemon'],
   retired: true,
   // Its agents reach the remote app as conversations ("Direto").
