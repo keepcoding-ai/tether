@@ -108,7 +108,7 @@ export function manifestProblems(data: unknown): ManifestProblem[] {
   add('engines.tether', engineProblem(isPlainObject(data.engines) ? data.engines.tether : undefined))
   add('access', access(data.access))
   if (data.requires !== undefined && !(Array.isArray(data.requires) && data.requires.every(isText))) add('requires', 'precisa ser uma lista de ids')
-  for (const k of ['devOnly', 'daemonWhen', 'live'] as const) if (data[k] !== undefined) add(k, 'só as extensões do próprio Tether usam')
+  for (const k of ['devOnly', 'retired', 'daemonWhen', 'live'] as const) if (data[k] !== undefined) add(k, 'só as extensões do próprio Tether usam')
 
   const c = data.contributes
   if (c === undefined) return out

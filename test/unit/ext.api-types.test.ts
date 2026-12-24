@@ -66,7 +66,7 @@ describe('the file stands alone', () => {
   })
 
   test('what only the product\'s extensions may use is told, not offered', () => {
-    for (const [type, members] of [['ExtensionManifest', ['devOnly', 'daemonWhen', 'migrations']], ['TetherDaemon', ['doctor', 'traces', 'register']]] as const) {
+    for (const [type, members] of [['ExtensionManifest', ['devOnly', 'retired', 'daemonWhen', 'migrations']], ['TetherDaemon', ['doctor', 'traces', 'register']]] as const) {
       const body = bodyOf(type)
       for (const member of members) {
         assert.match(body, new RegExp(`// \`${member}\`: only the tether's own extensions\\.`), `${type}.${member}`)

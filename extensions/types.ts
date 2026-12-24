@@ -287,6 +287,12 @@ export interface ExtensionManifest {
    */
   devOnly?: true
   /**
+   * No longer offered, and kept for who already uses it: on only while the person's choice says so (settings.json
+   * `extensions.enabled`), in the "Extensões" screen only to be turned off, never turned on again nor pulled on by another
+   * (app/shared/ext-state.ts).
+   */
+  retired?: true
+  /**
    * The one exception to "off is off", for the daemon host only: this extension's daemon entry also activates while it is
    * off, when the extension named here is on and its own requirements are (src/daemon/ext-host.ts daemonStates). Its other
    * hosts follow its state as usual. The Regency's daemon half serves the remote screen's tree for `remote`.
@@ -332,10 +338,10 @@ export interface ExtensionManifest {
 }
 
 /** What another process needs to list an extension (plain data: it crosses IPC; a manifest may hold functions). */
-export type ExtensionSummary = Pick<ExtensionManifest, 'id' | 'version' | 'displayName' | 'description' | 'hosts' | 'devOnly'>
+export type ExtensionSummary = Pick<ExtensionManifest, 'id' | 'version' | 'displayName' | 'description' | 'hosts' | 'devOnly' | 'retired'>
 
 export function summaryOf(m: ExtensionManifest): ExtensionSummary {
-  return { id: m.id, version: m.version, displayName: m.displayName, ...(m.description ? { description: m.description } : {}), hosts: [...m.hosts], ...(m.devOnly ? { devOnly: true } : {}) }
+  return { id: m.id, version: m.version, displayName: m.displayName, ...(m.description ? { description: m.description } : {}), hosts: [...m.hosts], ...(m.devOnly ? { devOnly: true } : {}), ...(m.retired ? { retired: true } : {}) }
 }
 
 /** One entry of a host's index: the manifest and that host's `activate`. */
