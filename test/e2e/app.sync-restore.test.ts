@@ -4,7 +4,7 @@
 //   1. machine A: a desk with a shell, an agent with a given name, a profile and a conversation, an agent in a folder B does not
 //      have and one outside the person's home; she connects the sync and creates its passphrase by the palette and the dialogs;
 //   2. machine B, empty: she connects to the same repository and types the passphrase; the desk, the panes and the profile come,
-//      hibernated; the agent says its conversation stayed on the other machine, asleep and awake;
+//      with no conflict and in place of B's untouched desk, which never reaches A; they come hibernated; the agent says its conversation stayed on the other machine, asleep and awake;
 //   3. both sync again: A lost nothing, no word of the conversation is in any object of the repository (history included), and
 //      neither B's window nor its logs carry an error;
 //   4. the pane whose folder B does not have says so and offers to choose it: chosen (the native dialog is answered in Electron's
@@ -302,7 +302,11 @@ test('a computer restored from the sync repository, by the screen: desk, panes a
     const asked = await b.page.waitForSelector('dialog.sync-pass', { timeout: 10_000 }).then(() => true, () => false)
     known.push({ name: 'B asks for the passphrase right after connecting', check: () => assert.ok(asked, 'the window reloaded with the desks that arrived and the step never opened: she has to find "Digitar a senha…"') })
     const onArrival = await b.popover()
-    known.push({ name: 'a new, empty machine reports no conflict', check: () => assert.doesNotMatch(onArrival, /Conflito em/) })
+    // A new machine with only what the app makes by itself takes the repository: no conflict, no desk of its own, nothing sent.
+    assert.doesNotMatch(onArrival, /Conflito em|Subi/)
+    assert.deepEqual([got.conflicts, got.written, got.removed, got.pushed], [[], [], [], false])
+    const deskNames = (m: Machine): Promise<string[]> => m.page.evaluate(() => (window as any).__tether.layout().desks.map((d: any) => d.name))
+    assert.deepEqual(await deskNames(b), ['Mesa 1'], "A's desk only")
     await b.shot('07-B-sync-ao-chegar')
     if (!asked) await b.page.click('.sync-pop [data-action="passphrase"]')
     await b.page.waitForSelector('dialog.sync-pass[data-dialog="sync.passphrase.unlock"]')
@@ -335,10 +339,11 @@ test('a computer restored from the sync repository, by the screen: desk, panes a
     await b.page.locator('.peek-close:visible').click() // Esc in the content is the terminal's, by rule
     await card.waitFor({ state: 'hidden' })
 
-    // The desk is in the moon menu; waking it starts its panes.
-    await b.page.click('#desk-switch [title="1 mesa hibernada"]')
-    await b.shot('11-B-a-mesa-que-chegou-no-menu-da-lua')
-    await b.page.getByText('Despertar Mesa 1').click()
+    // The desk that came is the one in front, hibernated; its own menu wakes it, and that starts its panes.
+    await b.page.click('#desk-switch .seg[data-desk]', { button: 'right' })
+    await b.page.getByText('Despertar mesa', { exact: true }).waitFor()
+    await b.shot('11-B-despertar-a-mesa')
+    await b.page.getByText('Despertar mesa', { exact: true }).click()
     await untilTrue('the shell and the agent run on B', async () => (await b.slot(shell))?.status === 'running' && (await b.slot(agent))?.status === 'running' && b.starts(agent).length === 1, 60_000)
     await untilTrue('the pane without folder says so', async () => (await b.slot(gone))?.error?.code === 'cwd-missing')
     await b.activate(shell)
@@ -376,8 +381,7 @@ test('a computer restored from the sync repository, by the screen: desk, panes a
     assert.ok((await a.page.evaluate(i => (window as any).__tether.text(i), agent) as string).includes(ANSWERED), 'the conversation goes on in A')
     await a.activate(agent)
     await a.shot('18-A-nao-perdeu-guia')
-    const desksOfA = await a.page.evaluate(() => (window as any).__tether.layout().desks.map((d: any) => d.name)) as string[]
-    known.push({ name: 'the empty desk of the new machine does not land on A', check: () => assert.deepEqual(desksOfA, ['Mesa 1']) })
+    for (const m of [a, b]) assert.deepEqual(await deskNames(m), ['Mesa 1'], `no empty desk of the new machine on ${m.label}`)
 
     // The conversation is on A's disk and in no object of the repository, nor of either machine's sync folder.
     assert.ok(readdirSync(join(a.person, '.claude')).some(f => f.endsWith('.jsonl') && readFileSync(join(a.person, '.claude', f), 'utf8').includes(ASKED)), 'control: A has the conversation on disk')

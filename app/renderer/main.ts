@@ -2054,6 +2054,8 @@ function deskMenuEntries(id: string, at: () => { x: number; y: number }, opts?: 
   if (index > 1) items.push({ id: 'desk.move-first', icon: 'arrow-line-left', label: 'Mover para o início', run: () => desks.move(id, 0) })
   if (index >= 0 && index < count - 2) items.push({ id: 'desk.move-last', icon: 'arrow-line-right', label: 'Mover para o fim', run: () => desks.move(id, count - 1) })
   if (!info?.asleep && (agent || row.filter(d => !d.asleep).length > 1)) items.push({ id: 'desk.hibernate', icon: 'moon', label: 'Hibernar mesa', run: () => { void hibernateDesk(id) } })
+  // The desk in front may be asleep (the first sync of a new machine lands on the desk that came): the moon menu does not list it.
+  if (!opts && info?.asleep) items.push({ id: 'desk.wake', icon: 'sun', label: WAKE_DESK_LABEL, run: () => { wakeDesk(id) } })
   if (agent || row.length > 1) items.push({ id: 'desk.close', icon: 'x', label: 'Fechar mesa…', danger: true, run: () => { void closeDesk(id) } })
   if (!opts) return withDeskMenuGroup<MenuEntry>(items, fromExtMenu(door.deskMenuItems(id)), SEP, idOfEntry, DESK_MENU_ANCHORS)
   const rename = opts.rename
