@@ -94,7 +94,7 @@ issues_item {"issue": 12, "ids": ["p2", "p3"], "state": "done"}
 issues_item {"issue": 12, "ids": ["p6"], "state": "parked"}                     # deixado de lado, ainda à vista
 ```
 
-**Impedimento.** Impedir não é parar: é dizer o que segura o passo e o que vai soltá-lo. O tether só aceita `blocked` com o motivo (`reason`), a saída e o que se espera (`wait`), e todo impedimento guarda um prazo para rever (`review`). `free` é em GB; `review` em duração conta a partir de agora, e um momento se escreve `2026-12-28T09:00:00Z`; ao esperar uma data, `review` é esse momento. Na mudança, mande só os campos que mudam: os outros ficam. Primeiro decida de quem é a saída.
+**Impedimento.** Impedir é dizer o que segura o passo e o que vai soltá-lo. O tether só aceita `blocked` com o motivo (`reason`), a saída e o que se espera (`wait`), e todo impedimento guarda um prazo para rever (`review`). `free` é em GB; `review` em duração conta a partir de agora, e um momento se escreve `2026-12-28T09:00:00Z`; ao esperar uma data, `review` é esse momento. Na mudança, mande só os campos que mudam: os outros ficam. Primeiro decida de quem é a saída.
 
 - **É sua:** escreva em `plan` como vai resolver.
 ```
