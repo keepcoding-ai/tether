@@ -174,6 +174,14 @@ describe('the profile the hands comes with', () => {
     await a.turningOn(false, async () => ({ ok: true, ids: [] }))
     assert.equal(offered(a, factory), false, '"Entrar" again: the mark stays')
   })
+
+  test('the profile claude-soul came with is never offered, with a mark or not; one the person made is', async () => {
+    const a = await make()
+    const old: Profile = { id: 'claude-pela-soul', name: 'Claude pela Soul', agent: 'claude-soul', args: [], default: true }
+    const hers: Profile = { ...old, id: 'sara', name: 'Sara', args: ['-a', 'sara'] }
+    assert.deepEqual(a.offered([claude, old, hers, factory]), [claude, hers, factory])
+  })
+
   test('with no mark it stays: turned on elsewhere, already on, not written, not turned on', async () => {
     const a = await make()
     assert.equal(offered(a, factory), true)
