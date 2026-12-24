@@ -93,12 +93,6 @@ function on(at: string, now: number, glue = ', '): string {
   const words = whenText(at, now).replace(', ', glue)
   return /^\d/.test(words) ? `em ${words}` : words
 }
-/** "amanhã às 13:02", "em 30 dez às 09:00": a moment still to come, after a verb. */
-function ahead(at: string, now: number): string {
-  const words = dueWords(at, now).text.replace(', ', ' às ')
-  return /^\d/.test(words) ? `em ${words}` : words
-}
-
 /** A check ends a little after it is due: the network is given some seconds to answer. */
 const CHECK_LAG_MS = 6000
 /** "O tether confere a cada 2 minutos. A última vez foi às 14:28, com 3 GB livres."; before the first check, the first sentence alone. */
