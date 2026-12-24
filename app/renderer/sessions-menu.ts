@@ -12,6 +12,7 @@ import { groupId } from '../shared/actions/types.ts'
 import { icon, KIND_ICON, type IconName } from './icons.ts'
 import { identityOf, markOf, rowSeals, type ProfileExtensionsOf } from './agent-identity.ts'
 import { stateSeals } from './agent-row-rules.ts'
+import { labelChips } from './label-menu.ts'
 import { emblemOfPanel } from './tab-emblems.ts'
 import { canResume, entryText, entryTone, hasBatch, orderedEntries, summaryText } from './pause-rules.ts'
 import { bulkCloseAction, OPEN_ELSEWHERE_LABEL, pauseAction, rowGroupOf, rowMenuPlan, sessionRows, sessionsCounter, sessionsSummary, type RowGroup, type SessionRow } from './sessions-rules.ts'
@@ -197,6 +198,8 @@ export function createSessionsMenu(host: SessionsMenuHost): SessionsMenu {
     }
     const cw = el('span', 'cw', r.memory ? `${r.text} · ${r.memory}` : r.text); cw.title = r.slot.cwd
     tx.append(tt, cw)
+    const chips = labelChips(r.slotId)
+    if (chips) tx.append(chips)
     const acts = el('div', 'acts')
     if (group === 'free') {
       // "Espiar" is the main act; "Abrir" (a tab on this desk, with the ▾ list of the other desks) is the named secondary one.

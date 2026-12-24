@@ -7,6 +7,7 @@ import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import ts from 'typescript'
 import { EXTENSION_API } from '../../app/shared/ext-manifest.ts'
+import { sourceCites } from '../source-cites.ts'
 
 interface Generated { text: string; surface: string; version: string }
 interface Generator {
@@ -50,15 +51,22 @@ describe('the file stands alone', () => {
     for (const root of ['ExtensionManifest', 'TetherUi', 'TetherMain', 'TetherDaemon', 'UiKit', 'PaneWork']) assert.ok(names.includes(root), root)
   })
 
-  test('the first five lines say what it is, how it is made, its version, and that the code paths need the clone', () => {
-    const head = saved!.split(/\r?\n/).slice(0, 5).join('\n')
-    assert.match(head, /npm run ext-api:types/)
+  test('the first lines say what it is, its version, and what each half gets, and no source path', () => {
+    const head = saved!.split(/\r?\n/).slice(0, 4).join('\n')
+    for (const half of ['manifest.json', 'renderer.js', 'main.js', 'daemon.js']) assert.ok(head.includes(half), half)
     assert.ok(head.includes(`Extension API ${EXTENSION_API.major}.${EXTENSION_API.minor} `))
-    assert.match(head, /só com o clone/)
+    assert.deepEqual(sourceCites(saved!), [])
+  })
+
+  test('a comment that names a source file: a place in parentheses goes, a sentence that leans on one stops it', () => {
+    const KIT = 'app/renderer/ext-kit.ts'
+    const FROM = "/** The app's select, the one"
+    assert.match(edited(KIT, FROM, "/** The app's select (app/renderer/select-button.ts createSelect), the one").text, /\/\*\* The app's select, the one/)
+    assert.throws(() => edited(KIT, FROM, "/** As select-button.ts makes it, the one"), /cita o código do tether/)
   })
 
   test('what only the product\'s extensions may use is told, not offered', () => {
-    for (const [type, members] of [['ExtensionManifest', ['devOnly', 'daemonWhen', 'migrations']], ['TetherDaemon', ['doctor', 'traces', 'register']]] as const) {
+    for (const [type, members] of [['ExtensionManifest', ['devOnly', 'retired', 'daemonWhen', 'migrations']], ['TetherDaemon', ['doctor', 'traces', 'register']]] as const) {
       const body = bodyOf(type)
       for (const member of members) {
         assert.match(body, new RegExp(`// \`${member}\`: only the tether's own extensions\\.`), `${type}.${member}`)

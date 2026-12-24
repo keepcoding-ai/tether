@@ -9,10 +9,18 @@ export const DIRECT_REQUEST = {
   read: 'direct.read', card: 'direct.card', send: 'direct.send', answer: 'direct.answer', open: 'direct.open', close: 'direct.close',
   /** The app only (no line from afar yet): the person interrupts the agent's turn. */
   interrupt: 'direct.interrupt',
+  /** The app only (no line from afar yet): a key or a short text for a question that is answered with keys. */
+  keys: 'direct.keys',
+  /** The app only (no line from afar yet): the answers to all the agent's questions at once (`card.ask`). */
+  reply: 'direct.reply',
   /** The app only (no line from afar yet): the agent's controls (model, effort, mode...) and changing one. */
   controls: 'direct.controls', control: 'direct.control',
 } as const
-export const DIRECT_EVENT = { events: 'direct.events', card: 'direct.card', reset: 'direct.reset' } as const
+export const DIRECT_EVENT = {
+  events: 'direct.events', card: 'direct.card', reset: 'direct.reset',
+  /** The app only: what became of a change that waited on a question of the agent's. */
+  control: 'direct.control',
+} as const
 
 /** The slot ids tetherd makes (the same rule as the extension's SLOT_ID_RE). */
 const SLOT_ID_RE = /^[\w.:-]{1,64}$/
@@ -24,18 +32,20 @@ export const DIRECT_PAGE_MAX = 30
 export const DIRECT_TEXT_MAX = 4000
 /** An answer: a named choice, or the number of the option (the extension's own rule). */
 const CHOICE_RE = /^(yes|session|always|no|[1-9][0-9]?)$/
+/** The name of the question being answered, as `direct.card` gave it (extensions/for-agents/daemon/direct-screen.ts). */
+export const DIRECT_ASK_RE = /^[0-9a-f]{8}-[0-9]{1,9}$/
 /** The most Diretos one device holds open at once (each one is a watcher at tetherd while open). */
 export const DIRECT_OPEN_PER_DEVICE = 8
 
 export type DirectOp = 'direct.open' | 'direct.close' | 'direct.read' | 'direct.card' | 'direct.send' | 'direct.answer'
 
-/** What the extension's request takes (`slot`, the page's `cursor`/`limit`, the `text`, the `choice`). */
-export interface DirectArgs { slot: string; cursor?: string; limit?: number; text?: string; choice?: string }
+/** What the extension's request takes (`slot`, the page's `cursor`/`limit`, the `text`, the `choice` and the `id` of the question). */
+export interface DirectArgs { slot: string; cursor?: string; limit?: number; text?: string; choice?: string; id?: string }
 
 /**
  * The request's arguments from the line's strict body, or `bad-request`. The gate already refused any other key; here each
  * value is checked: the slot by the ids' rule, the cursor by its shape, the limit within the page, the text not blank and
- * within its ceiling, the choice by the extension's list.
+ * within its ceiling, the choice by the extension's list, the question's id by its shape.
  */
 export function directArgs(op: DirectOp, body: Readonly<Record<string, unknown>>): DirectArgs | 'bad-request' {
   const slot = body.slotId
@@ -58,8 +68,9 @@ export function directArgs(op: DirectOp, body: Readonly<Record<string, unknown>>
     }
     case 'direct.answer': {
       const choice = body.choice
-      if (typeof choice !== 'string' || !CHOICE_RE.test(choice)) return 'bad-request'
-      return { slot, choice }
+      const id = body.id
+      if (typeof choice !== 'string' || !CHOICE_RE.test(choice) || typeof id !== 'string' || !DIRECT_ASK_RE.test(id)) return 'bad-request'
+      return { slot, choice, id }
     }
   }
 }

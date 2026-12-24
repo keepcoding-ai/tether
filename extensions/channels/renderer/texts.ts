@@ -2,6 +2,7 @@
 // refusals in plain language. No DOM and no daemon, so a unit test reads them. Words on the screen are Portuguese (P12: dono,
 // membro, moderador, calado).
 import { hueOf } from '../../../app/renderer/agent-hue.ts'
+import { AGENT_NAME_TEXT, agentNameMenu, goRows } from '../../../app/renderer/agent-name-menu.ts'
 import type { DialogSpec } from '../../../app/shared/dialog.ts'
 import { PANE_STATE_TEXT, paneStateOf, type PaneState, type PaneStateFacts } from '../../../app/shared/pane-state.ts'
 import type { PaneEmblem, PickItem, PickSpec } from '../../../app/renderer/ext-api.ts'
@@ -594,14 +595,7 @@ export const PANE_TEXT = {
   on: (verb: string, member: string): string => `${verb} ${member}`,
   talkTo: (member: string): string => `Falar com ${member}`,
   /** The agent's name in the channel is a way to its pane: the tooltip says both gestures; the menu has both rows with their hints. */
-  goTab: 'Ir para a guia',
-  peekTab: 'Espiar',
-  copyLink: 'Copiar link',
-  goHint: 'Clique',
-  peekHint: 'Alt+clique',
-  nameTip: 'Clique: ir para a guia · Alt+clique ou botão direito: espiar',
-  /** An agent with no pane has no tab to go to: the click peeks. */
-  nameTipNoDesk: 'Sem mesa. Clique ou botão direito: espiar',
+  ...AGENT_NAME_TEXT,
   /** The "⋯" of a member's row. */
   memberMore: (member: string): string => `Mais ações de ${member}`,
   memberBar: (member: string): string => `Ações de ${member}`,
@@ -619,22 +613,8 @@ export type MemberMenuEntry =
   | 'sep'
   | { id: 'mute' | 'unmute' | 'deafen' | 'undeafen' | 'remove' | 'give' | 'talk' | 'interrupt' | 'go' | 'peek' | 'identity' | 'copy'; icon: string; label: string; hint?: string; danger?: boolean; /** The app's preset for the member bar: the row is pinned as an icon until the person says otherwise. */ pin?: 'icon' }
 
-const goRows = (noDesk = false): MemberMenuEntry[] => noDesk
-  ? [{ id: 'peek', icon: 'eye', label: PANE_TEXT.peekTab, hint: PANE_TEXT.goHint }, { id: 'identity', icon: 'tag', label: '' }]
-  : [
-    { id: 'go', icon: 'arrow-square-out', label: PANE_TEXT.goTab, hint: PANE_TEXT.goHint },
-    { id: 'peek', icon: 'eye', label: PANE_TEXT.peekTab, hint: PANE_TEXT.peekHint },
-    // The identity block (Renomear…, Emblema…, Cor…) is the core's: the pane swaps this row for its rows (`host.identityMenu`).
-    { id: 'identity', icon: 'tag', label: '' },
-  ]
-
-/**
- * The menu of the name of an agent that is no longer a member of the channel (the author of an old speech): only the way to its
- * pane and the link.
- */
-export function agentNameMenu(name: string, noDesk = false): MemberMenuEntry[] {
-  return [{ heading: name }, ...goRows(noDesk), 'sep', { id: 'copy', icon: 'copy', label: PANE_TEXT.copyLink }]
-}
+/** The menu of the name of an agent that is no longer a member of the channel (the author of an old speech): the core's plain name menu. */
+export { agentNameMenu }
 
 /** `noDesk`: the agent has no pane (a live session outside any desk): the way to it is the peek card alone. */
 export interface MemberMenuInput { name: string; owner: boolean; muted: boolean; fromDesk: boolean; noDesk?: boolean; /** The person deafened it (deaf implies muted: the row says only "surdo"). */ deafened?: boolean; /** The host can deafen (the app, not the remote): the menu offers the row. */ canDeafen?: boolean; /** The channel can be given (open, not a desk's) and this member is not its owner already. */ give?: boolean; /** The member is at work and the view may stop it (the app's): the menu offers "Interromper", for it alone. */ interrupt?: boolean }
@@ -842,6 +822,41 @@ const CONTROL_REASONS: Readonly<Record<string, string>> = {
   newline: 'o comando não foi enviado',
 }
 
+/** What the other one asks (pair-card.ts). `keys`: the key, what its button shows, and its name. */
+export const PAIR_CARD_TEXT = {
+  rows: 'A tela do agente',
+  field: 'Escrever na tela do agente',
+  write: 'Escrever',
+  there: 'Responda no terminal do agente, no computador.',
+  /** The form of the agent's questions (pair-ask.ts). */
+  asks: 'O agente pergunta',
+  other: 'Outra resposta',
+  many: 'pode marcar mais de uma',
+  reply: 'Responder',
+  /** Beside "Responder": the questions are not answered, the agent asks what to clear up. */
+  talk: 'Conversar sobre isto',
+  /** The field of a permission's card: a refusal that says what to do instead. */
+  refuse: 'Não, e dizer o que mudar',
+  /** The field of a plan's card, in place of the option that asks for changes. */
+  changes: 'Dizer o que mudar',
+  changesSend: 'Enviar',
+  keys: [
+    ['up', '↑', 'Seta para cima'], ['down', '↓', 'Seta para baixo'], ['left', '←', 'Seta para a esquerda'], ['right', '→', 'Seta para a direita'],
+    ['enter', 'Enter', 'Enter'], ['esc', 'Esc', 'Esc'], ['tab', 'Tab', 'Tab'], ['space', 'Espaço', 'Espaço'], ['backspace', '⌫', 'Apagar'],
+  ] as ReadonlyArray<readonly [key: string, label: string, name: string]>,
+} as const
+
+/** What a tool of the other one did, as a block (pair-tools.ts). */
+export const PAIR_TOOL_TEXT = {
+  diff: (path: string): string => `Mudança em ${path}`,
+  everywhere: 'Em todos os lugares do arquivo onde este trecho aparece.',
+  cut: 'O resto da mudança não coube aqui.',
+  since: (seconds: number): string => `há ${seconds < 60 ? `${seconds} s` : `${Math.floor(seconds / 60)} min`}`,
+  state: { done: 'terminou', failed: 'falhou', refused: 'recusado por você', stopped: 'não terminou' },
+  noOutput: 'Sem saída.',
+  noOutputYet: 'A saída aparece quando o comando terminar.',
+} as const
+
 /** The agent's settings by the box (agent-controls.ts): the pill, its card and what a change that did not hold says. */
 export const CONTROLS_TEXT = {
   strip: 'Ajustes do agente',
@@ -856,6 +871,8 @@ export const CONTROLS_TEXT = {
    * sentence (an `unavailable`'s, already in Portuguese) as it came.
    */
   failed: (label: string, state: string, reason?: string): string => {
+    if (state === 'kept') return reason ? `${label}: ${reason.charAt(0).toLowerCase()}${reason.slice(1)}.` : `${label}: continuou como estava.`
+    if (state === 'unconfirmed') return `${label}: não deu para confirmar se mudou. Veja no terminal do agente.`
     const why = state === 'unsent' ? 'não chegou ao agente' : state === 'refused' ? 'o agente recusou' : state === 'unavailable' ? 'indisponível agora' : 'não foi possível mudar'
     const said = reason ? CONTROL_REASONS[reason] ?? reason : undefined
     return `${label}: ${why}${said ? ` (${said})` : ''}.`

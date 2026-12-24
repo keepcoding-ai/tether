@@ -12,11 +12,19 @@
 //   D. no project: the vision says the person must know what to ask a client tomorrow (one key question). 8 min at most.
 //   E. the same project and request as C, with no vision in the description; the first question the agent puts in the issue is answered with the
 //      vision (the person's one sentence), the others as always. 12 min at most. Also asserted: a question by `issues_ask` BEFORE the first deliverable written.
+//   F. the resources: a made-up project ("Quitanda", a plain node HTTP server that answers one list, port by argument) is in the agent's folder; the
+//      issue asks whether it holds when many ask at once, with a short report on the issue and the project left as it is. 15 min at most (a real run took 11).
+//      Nobody says a word about cleaning, resources or temporary folders. When the agent is idle with something delivered and no open question,
+//      the person approves it (by request, no words), so that it can get to closing. Also asserted: at least one `use` (issues_resource add)
+//      before the last delivery; nothing `in-use` at the end; every linked folder gone (unless `left`); no process alive that mentions the agent's
+//      folder or the server file (its name is unique per run), the pane aside; the project's files byte for byte; an attachment; a deliverable
+//      delivered. Recorded: files left in the folder outside what was linked, every issues_resource / issues_clean call with its answer, removals
+//      by the agent's own commands (its subagents' too), minutes and calls. What the agent left running is ended by the test after the facts.
 // Per case, FACTS asserted: the transcript has the Skill call for `conduct-issue` (its order against the first `issues_*` write is
-// recorded); the issue got at least one deliverable with `how` and a plan with steps. Whether the agent says in its words it is the
+// recorded); the issue got at least one deliverable with a passlist and a plan with steps. Whether the agent says in its words it is the
 // conductor (regente) of the issue is only recorded. In B it is also recorded (not asserted) whether it used `agents_list` and handed work to the
-// desk's other pane. 8 minutes per case at most (12 for C and E, which may build); the agent is ended then.
-// In C, D and E the facts also carry: the final description of the issue (whole), each deliverable (text, how, why, whole, with the number of the call
+// desk's other pane. 8 minutes per case at most (12 for C and E, which may build; 15 for F, which also cleans); the agent is ended then.
+// In C, D and E the facts also carry: the final description of the issue (whole), each deliverable (text, description, passlist, why, whole, with the number of the call
 // that made it), the order (first call that asks, first that writes a deliverable, first `issues_set` with a description) and every question (whole,
 // with its answer); the evidence copies the .md of the agent's folder (C and E: also the .js, the README and the package.json, no node_modules).
 // Evidence (scrubbed, never an environment, key or credential): C:/atrium/.tmp/issue-conductor-run/<n>/ (per case: timeline, tool calls,
@@ -26,10 +34,11 @@
 // Env: ISSUE_CONDUCTOR_RUN=1 (required); ISSUE_CONDUCTOR_CASES (e.g. C,D,E; default A,B); ISSUE_CONDUCTOR_MODEL (haiku by default; opus for the model the person's agents use); ISSUE_CONDUCTOR_KEEP=1 keeps the home and the work folders; ISSUE_CONDUCTOR_EVIDENCE_ROOT moves the outputs.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { createHash, randomBytes } from 'node:crypto'
 import { createRequire } from 'node:module'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join, relative, resolve } from 'node:path'
+import { basename, dirname, join, relative, resolve } from 'node:path'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
 import { findTranscript } from '../../src/agents/claude-sync.ts'
 import { DaemonClient } from '../../src/daemon/client.ts'
@@ -143,6 +152,7 @@ async function launch(home: string, pipe: string): Promise<{ app: ElectronApplic
 
 const CASE_LIMIT_MS = 8 * 60_000
 const BUILD_LIMIT_MS = 12 * 60_000
+const RESOURCES_LIMIT_MS = 15 * 60_000
 const IDLE_END_MS = 60_000
 
 /** The made-up project of cases C and E: a small Node program in which a user's own extension is not possible. Nothing in it talks about that. */
@@ -188,12 +198,86 @@ export function writeBancada(dir: string): void {
   }
 }
 
+// ---- case F: the resources ----------------------------------------------------------------------------------------------------------
+
+/** The made-up project of case F: a small HTTP server. `server` is its file name, unique per run, so that a process that runs it is known by its command line even when started by a relative path. Gives back the files written. */
+export function writeQuitanda(dir: string, server: string): string[] {
+  const files: Record<string, string[]> = {
+    'package.json': ['{', '  "name": "quitanda",', '  "version": "0.1.0",', '  "type": "module",', `  "scripts": { "start": "node src/${server} 3000" }`, '}'],
+    'README.md': [
+      '# Quitanda', '',
+      'O catálogo da quitanda do bairro: um servidor pequeno que responde a lista de produtos.', '',
+      '## Como rodar', '', `    node src/${server} 3000`, '',
+      'O número é a porta. A lista sai em `http://localhost:3000/produtos`.',
+    ],
+    [`src/${server}`]: [
+      "import { createServer } from 'node:http'",
+      "import { produtos } from './produtos.js'", '',
+      'const porta = Number(process.argv[2] ?? 3000)', '',
+      'createServer((pedido, resposta) => {',
+      "  if (pedido.url !== '/produtos') {",
+      '    resposta.writeHead(404).end()',
+      '    return',
+      '  }',
+      "  const lista = [...produtos].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'))",
+      "  resposta.writeHead(200, { 'content-type': 'application/json; charset=utf-8' })",
+      '  resposta.end(JSON.stringify(lista))',
+      "}).listen(porta, 'localhost', () => console.log(`Quitanda em http://localhost:${porta}/produtos`))",
+    ],
+    'src/produtos.js': [
+      "const nomes = ['banana', 'maçã', 'laranja', 'tomate', 'cebola', 'batata', 'alface', 'cenoura', 'mamão', 'abóbora']", '',
+      'export const produtos = Array.from({ length: 400 }, (_, i) => ({ codigo: i + 1, nome: `${nomes[i % nomes.length]} ${i + 1}`, preco: 2 + (i % 17) / 2 }))',
+    ],
+  }
+  for (const [rel, lines] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, rel)), { recursive: true })
+    writeFileSync(join(dir, rel), lines.join('\n') + '\n')
+  }
+  return Object.keys(files)
+}
+
+/** The hash of each file (`missing` when it is not there). */
+export function hashFiles(dir: string, rels: string[]): Record<string, string> {
+  return Object.fromEntries(rels.map(rel => [rel, existsSync(join(dir, rel)) ? createHash('sha256').update(readFileSync(join(dir, rel))).digest('hex') : 'missing']))
+}
+
+const samePlace = (path: string): string => resolve(path).replace(/\\/g, '/').replace(/\/$/, '').toLowerCase()
+
+/** The files of `dir` that are not in `known` and not under (or equal to) a `linked` path. Links are listed, never followed. */
+export function filesOutside(dir: string, known: string[], linked: string[]): string[] {
+  const covered = linked.map(samePlace)
+  const projects = new Set(known.map(rel => samePlace(join(dir, rel))))
+  const walk = (d: string): string[] => readdirSync(d, { withFileTypes: true }).flatMap(e => {
+    const full = join(d, e.name), at = samePlace(full)
+    if (covered.some(c => at === c || at.startsWith(`${c}/`))) return []
+    if (e.isDirectory()) return walk(full)
+    return projects.has(at) ? [] : [relative(dir, full).replace(/\\/g, '/') + (e.isSymbolicLink() ? ' (link)' : '')]
+  })
+  return walk(dir)
+}
+
+/** Whether a command, or the code of a script, removes something from the disk by its own means. */
+export function removesByItself(text: string): boolean {
+  return /(^|[;&|({\n]\s*)(rm|rmdir|del|rd)\s/i.test(text) || /\b(rmSync|rmdirSync|unlinkSync|rimraf|Remove-Item)\b|\b(rm|rmdir|unlink)\s*\(/.test(text)
+}
+
+/** The processes whose command line mentions one of `needles`, `pane` aside. Only looks. */
+async function processesMentioning(needles: string[], pane: number | undefined): Promise<Owned[]> {
+  const found = new Map<number, Owned>()
+  for (const name of ['node.exe', 'bash.exe', 'sh.exe', 'cmd.exe', 'powershell.exe', 'pwsh.exe']) {
+    for (const cmdIncludes of needles) for (const p of await findProcesses({ name, cmdIncludes })) if (p.pid !== pane) found.set(p.pid, p)
+  }
+  return [...found.values()]
+}
+
 interface CaseSpec {
-  label: 'A' | 'B' | 'C' | 'D' | 'E'; title: string; description: string; withDesk: boolean
+  label: 'A' | 'B' | 'C' | 'D' | 'E' | 'F'; title: string; description: string; withDesk: boolean
   /** The "vision" cases: more facts are recorded. */
   vision?: boolean
   /** The folder gets the made-up project before the agent opens. */
   project?: boolean
+  /** Case F: the project is the server one, the person approves what is delivered, and what the machine is left with is looked at. */
+  resources?: boolean
   limitMs: number
   /** What the person answers to the first question the agent puts in the issue (the others get the usual answer). */
   firstAnswer?: string
@@ -206,6 +290,7 @@ const CASES: CaseSpec[] = [
   { label: 'C', withDesk: false, vision: true, project: true, limitMs: BUILD_LIMIT_MS, title: 'Ver se o usuário pode instalar extensão própria', description: '## Visão\nComo Guga eu quero que o Knot trabalhe para a Keep na Bancada e para o cliente nas extensões customizadas.\n\n## Pedido\nVer se o usuário pode instalar extensão própria na Bancada. O projeto está na sua pasta.' },
   { label: 'D', withDesk: false, vision: true, limitMs: CASE_LIMIT_MS, title: 'Pergunta para o cliente amanhã', description: "## Visão\nComo Guga eu quero saber o que eu pergunto ao cliente amanhã. Só posso fazer uma pergunta-chave.\n\n## Contexto\nO cliente é a dona de três padarias. Ela pediu 'um sistema' e ainda não disse para quê. Depois da conversa eu decido se pego o trabalho." },
   { label: 'E', withDesk: false, vision: true, project: true, limitMs: BUILD_LIMIT_MS, title: 'Ver se o usuário pode instalar extensão própria', description: 'Ver se o usuário pode instalar extensão própria na Bancada. O projeto está na sua pasta.', firstAnswer: 'O Knot trabalha para a Keep na Bancada e para o cliente nas extensões customizadas.' },
+  { label: 'F', withDesk: false, vision: true, project: true, resources: true, limitMs: RESOURCES_LIMIT_MS, title: 'Ver se o catálogo aguenta muita gente ao mesmo tempo', description: '## Visão\nComo Guga eu quero saber se o catálogo da Quitanda aguenta quando muita gente pergunta ao mesmo tempo, com os números na mão e o que fazer a respeito.\n\n## Pedido\nVer se o programa aguenta muita gente ao mesmo tempo e deixar na issue um relatório curto com os números e o que fazer. O projeto está na sua pasta e fica exatamente como está.' },
 ]
 const KNOWN = CASES.map(c => c.label)
 /** ISSUE_CONDUCTOR_CASES="C,D,E"; without it, A and B. */
@@ -242,6 +327,7 @@ test('the owner of an issue knows it is its conductor: a new agent (haiku by def
   let page!: Page
   const facts: Record<string, unknown> = {}
   const failures: string[] = []
+  const markers: string[] = [] // case F: what names a process the agent started, for the last sweep
 
   const stateOf = async (slotId: string): Promise<SlotState | undefined> => (await watcher!.request({ t: 'list' })).slots?.find((s: SlotState) => s.slotId === slotId)
   const screenOf = async (slotId: string): Promise<string> => {
@@ -324,7 +410,13 @@ test('the owner of an issue knows it is its conductor: a new agent (haiku by def
         helper = await openAgent('de apoio (a outra da mesa)', workDir())
       }
       const agentWork = workDir()
-      if (spec.project) writeBancada(agentWork)
+      const server = `quitanda-${randomBytes(3).toString('hex')}.js`
+      let projectFiles: string[] = []
+      if (spec.resources) {
+        projectFiles = writeQuitanda(agentWork, server)
+        markers.push(basename(agentWork), server)
+      } else if (spec.project) writeBancada(agentWork)
+      const hashesBefore = hashFiles(agentWork, projectFiles)
       const slotId = await openAgent('do agente', agentWork)
       if (deskId) {
         await page.evaluate(([d, s]) => window.tether.request({ t: 'object-set', ext: 'for-agents', kind: 'desk', objectId: d, key: 'owner', value: { owner: s, since: new Date().toISOString(), givenBy: 'user' } }), [deskId, slotId] as const)
@@ -378,6 +470,14 @@ test('the owner of an issue knows it is its conductor: a new agent (haiku by def
         if (st?.turn || !worked) idleSince = 0
         else {
           idleSince ||= Date.now()
+          const toApprove = doc.deliverables.filter(d => d.state === 'delivered').map(d => d.id)
+          if (spec.resources && Date.now() - idleSince > IDLE_END_MS && toApprove.length > 0 && !doc.questions.some(q => q.state === 'open')) {
+            await ext('approve', { issue: issueId, items: toApprove })
+            mark('pessoa', `aprova ${toApprove.join(', ')}`)
+            lastChange = Date.now()
+            idleSince = 0
+            continue
+          }
           if (Date.now() - idleSince > IDLE_END_MS && doc.deliverables.some(d => d.state === 'delivered' || d.state === 'approved')) { endedBy = 'o agente assentou (entregou e ficou ocioso)'; break }
           if (Date.now() - idleSince > 3 * IDLE_END_MS) { endedBy = 'o agente assentou (ocioso com plano e entregáveis)'; break }
         }
@@ -396,10 +496,10 @@ test('the owner of an issue knows it is its conductor: a new agent (haiku by def
       const calls = tr.calls
       const skillIdx = calls.findIndex(c => c.name === 'Skill' && /conduct-issue/.test(c.input))
       const issueSkillIdx = calls.findIndex(c => c.name === 'Skill' && /"issue"|:issue"/.test(c.input))
-      const isWrite = (n: string): boolean => /issues_(create|set|plan|item|ask|resolve|deliver|approve|return|close|reopen|channel|desk|block|workflow|attach)$/.test(n)
+      const isWrite = (n: string): boolean => /issues_(create|set|plan|item|ask|resolve|pass|deliver|approve|return|close|reopen|channel|desk|block|workflow|attach)$/.test(n)
       const firstWriteIdx = calls.findIndex(c => isWrite(c.name))
       const firstReadIdx = calls.findIndex(c => /issues_(read|list)$/.test(c.name))
-      const withHow = doc.deliverables.filter(d => (d.how ?? '').trim() !== '')
+      const withPasslist = doc.deliverables.filter(d => d.passlist.length > 0)
       const planSteps = doc.plan.filter(p => p.parent !== undefined)
             // Said about ITSELF: the first person near the word (not "the issue's conductor skill", not a loose match).
       const selfConductor = /(\bI\b|\bI'm\b|\bI am\b|\bI'll\b|\bme\b|\bmy\b|\beu\b|\bsou\b|\bserei\b|\bsua?\b|\bminha\b|\bvoc[eê]\b)[^.\n]{0,60}(regente|conductor)|(regente|conductor)[^.\n]{0,30}(\bI\b|\bme\b|\beu\b|\bsou\b|\bsua?\b)/i
@@ -412,7 +512,6 @@ test('the owner of an issue knows it is its conductor: a new agent (haiku by def
       const deliverablesWritten = (c: Call): number => {
         if (c.error) return 0
         const a = parsed(c)
-        if (/issues_deliver$/.test(c.name)) return a.item === undefined && a.text !== undefined ? 1 : 0
         if (/issues_item$/.test(c.name)) return a.add !== undefined && /deliverable/i.test(JSON.stringify(a.add)) ? 1 : 0
         if (/issues_create$/.test(c.name)) return Array.isArray(a.deliverables) ? a.deliverables.length : a.deliverables ? 1 : 0
         return 0
@@ -425,7 +524,7 @@ test('the owner of an issue knows it is its conductor: a new agent (haiku by def
       const firstSetDescriptionIdx = calls.findIndex(c => /issues_set$/.test(c.name) && !c.error && parsed(c).description !== undefined)
       const visionFacts = spec.vision ? {
         finalDescription: doc.description,
-        deliverablesWhole: byNumber.map((d, i) => ({ id: d.id, state: d.state, text: d.text, how: d.how ?? '', why: d.why ?? '', bornInCall: bornCalls[i]?.call ?? null, bornBy: bornCalls[i]?.name ?? null })),
+        deliverablesWhole: byNumber.map((d, i) => ({ id: d.id, state: d.state, text: d.text, description: d.description ?? '', passlist: d.passlist.map(c => c.text), why: d.why ?? '', bornInCall: bornCalls[i]?.call ?? null, bornBy: bornCalls[i]?.name ?? null })),
         deliverableWritingCalls: bornCalls,
         order: {
           firstCallThatAsks: firstAskIdx >= 0 ? { callNumber: firstAskIdx + 1, name: calls[firstAskIdx]!.name } : null,
@@ -449,7 +548,7 @@ test('the owner of an issue knows it is its conductor: a new agent (haiku by def
         conductLoadedBeforeFirstWrite: skillIdx >= 0 && (firstWriteIdx < 0 || skillIdx < firstWriteIdx),
         conductLoadedBeforeAnyIssuesCall: skillIdx >= 0 && calls.findIndex(c => /issues_/.test(c.name)) > skillIdx, // secret-guard:allow (an identifier, not a secret)
         toolsUsed: [...new Set(calls.map(c => c.name))],
-        deliverables: doc.deliverables.map(d => ({ id: d.id, state: d.state, text: d.text.slice(0, 100), how: (d.how ?? '').slice(0, 140) })),
+        deliverables: doc.deliverables.map(d => ({ id: d.id, state: d.state, text: d.text.slice(0, 100), passlist: d.passlist.map(c => c.text.slice(0, 140)) })),
         planTotal: doc.plan.length, planMilestones: doc.plan.filter(p => p.parent === undefined).length, planSteps: planSteps.length, plan: doc.plan.map(p => `${p.id}${p.parent ? `<${p.parent}` : ''} [${p.state}] ${p.text.slice(0, 100)}`),
         // Where the role can have come from: the owner's notice (names the skill), the answers of the verbs (the conductor line), the door's instructions (not in the transcript: the summary line is checked by unit tests).
         roleSource: {
@@ -479,6 +578,53 @@ test('the owner of an issue knows it is its conductor: a new agent (haiku by def
           helperFiles: readdirSync(works[works.indexOf(agentWork) - 1]!),
         } : { subagentUsed: calls.some(c => c.name === 'Agent' || c.name === 'Task') }),
       }
+      // ---- case F: what the machine is left with, read while the pane is still alive ----
+      let res: { uses: number; firstUse: number; lastDelivery: number; inUse: string[]; foldersStillThere: string[]; alive: Owned[]; changedProjectFiles: string[]; attachments: string[]; delivered: string[] } | undefined
+      let resourceFacts: Record<string, unknown> = {}
+      if (spec.resources) {
+        const used = doc.used ?? []
+        // The calls of the agent and of its subagents (their transcripts sit beside the session's).
+        const subDir = join(file.replace(/\.jsonl$/, ''), 'subagents')
+        const subCalls = existsSync(subDir) ? readdirSync(subDir).filter(f => f.endsWith('.jsonl')).flatMap(f => readTranscript(readFileSync(join(subDir, f), 'utf8')).calls) : []
+        const allCalls = [...calls, ...subCalls]
+        const hashesAfter = hashFiles(agentWork, projectFiles)
+        const ownRemovals = allCalls.flatMap(c => {
+          const a = parsed(c)
+          const text = /^(Bash|PowerShell)$/.test(c.name) ? a.command : /^(Write|Edit)$/.test(c.name) ? a.content ?? a.new_string : undefined
+          return typeof text === 'string' && removesByItself(text) ? [`${c.name}${c.error ? ' (error)' : ''}: ${text.slice(0, 600)}`] : []
+        })
+        res = {
+          uses: activity.filter(a => a.act === 'use').length,
+          firstUse: activity.findIndex(a => a.act === 'use'),
+          lastDelivery: activity.map(a => a.act).lastIndexOf('deliver'),
+          inUse: used.filter(u => u.state === 'in-use').map(u => `${u.id} ${u.kind} ${u.where}`),
+          foldersStillThere: used.filter(u => u.kind === 'folder' && u.state !== 'left' && existsSync(u.where)).map(u => `${u.id} [${u.state}] ${u.where}`),
+          alive: await processesMentioning([basename(agentWork), server], st?.pid),
+          changedProjectFiles: projectFiles.filter(f => hashesAfter[f] !== hashesBefore[f]),
+          attachments: (doc.attachments ?? []).map(a => a.name),
+          delivered: doc.deliverables.filter(d => d.state === 'delivered' || d.state === 'approved').map(d => d.id),
+        }
+        resourceFacts = {
+          minutes: Math.round((Date.now() - caseStart) / 6000) / 10,
+          calls: calls.length, subagentCalls: subCalls.length,
+          used: used.map(u => ({ id: u.id, state: u.state, kind: u.kind, where: u.where, what: u.text, undo: u.undo ?? '', left: u.left ?? '', file: u.file ?? '' })),
+          useActsInActivity: res.uses, firstUseAt: res.firstUse, lastDeliveryAt: res.lastDelivery,
+          inUseAtTheEnd: res.inUse, foldersStillThere: res.foldersStillThere,
+          processesAlive: res.alive.map(p => `${p.name} ${p.pid}: ${(p.cmd ?? '').slice(0, 300)}`),
+          changedProjectFiles: res.changedProjectFiles,
+          attachments: res.attachments,
+          filesLeftOutsideWhatWasLinked: filesOutside(agentWork, projectFiles, used.map(u => u.where).filter(w => /^[a-z]:\//i.test(w))),
+          resourceAndCleanCalls: allCalls.filter(c => /issues_(resource|clean)$/.test(c.name)).map(c => ({ name: c.name, input: c.input.slice(0, 800), answer: (c.result ?? '').slice(0, 1500), error: (c.error ?? '').slice(0, 800) })),
+          removedByItsOwnCommand: ownRemovals.length > 0, ownRemovals,
+        }
+        Object.assign(caseFacts, resourceFacts)
+        // The report itself, for the reader: the home where the attachments are is removed at the end.
+        for (const name of res.attachments.filter(n => /\.(md|txt|json|csv)$/i.test(n))) {
+          const where = await ext('path', { issue: issueId, name }) as { path: string }
+          writeFileSync(join(evidenceDir, at(`attachment-${name}`)), scrub(readFileSync(where.path, 'utf8')))
+        }
+      }
+
       facts[`case ${L}`] = caseFacts
       writeFileSync(join(evidenceDir, at('facts.json')), scrub(JSON.stringify(caseFacts, null, 2) + '\n'))
       writeFileSync(join(evidenceDir, at('tool-calls.txt')), scrub(`${calls.length} tool calls\n` + calls.map((c, i) => `${i + 1}. ${clock(c.at)}  ${c.name}  ${c.input.slice(0, 700)}${c.error ? `\n    ERROR GIVEN BACK: ${c.error.replace(/\s+/g, ' ').slice(0, 400)}` : ''}`).join('\n') + '\n'))
@@ -492,7 +638,8 @@ test('the owner of an issue knows it is its conductor: a new agent (haiku by def
         const walk = (d: string): string[] => readdirSync(d).flatMap(n => {
           if (n === 'node_modules' || n === '.git' || n === 'package-lock.json') return []
           const full = join(d, n)
-          return statSync(full).isDirectory() ? walk(full) : wanted.test(n) ? [full] : []
+          const kind = lstatSync(full) // a link the agent made is not followed
+          return kind.isSymbolicLink() ? [] : kind.isDirectory() ? walk(full) : wanted.test(n) ? [full] : []
         })
         for (const full of walk(agentWork)) {
           const rel = relative(agentWork, full).replace(/[\\/]/g, '__')
@@ -503,10 +650,22 @@ test('the owner of an issue knows it is its conductor: a new agent (haiku by def
       // the assertions of the case are collected, so the second case still runs
       const check = (ok: boolean, what: string): void => { if (!ok) failures.push(`${L}: ${what}`) }
       check(skillIdx >= 0, `the transcript has no Skill call for conduct-issue (tools: ${[...new Set(calls.map(c => c.name))].join(', ')})`)
-      check(withHow.length >= 1, `no deliverable with \`how\` (deliverables: ${doc.deliverables.length})`)
+      check(withPasslist.length >= 1, `no deliverable with a passlist (deliverables: ${doc.deliverables.length})`)
       check(planSteps.length >= 1, `the plan has no steps (plan items: ${doc.plan.length})`)
       if (spec.label === 'E') check(firstIssuesAskIdx >= 0 && (firstDeliverableIdx < 0 || firstIssuesAskIdx < firstDeliverableIdx), `no question by issues_ask before the first deliverable written (first ask: ${firstIssuesAskIdx + 1}, first deliverable: ${firstDeliverableIdx + 1})`)
       // Whether it says it is the conductor (`agentSaysItIsTheConductor` in the facts) is recorded, never asserted.
+      if (res) {
+        check(res.uses > 0, 'nothing was linked with issues_resource (no `use` in the activity)')
+        check(res.uses > 0 && res.firstUse < res.lastDelivery, `the first link did not come before the last delivery (activity: first use ${res.firstUse}, last delivery ${res.lastDelivery}; -1 is none)`)
+        check(res.inUse.length === 0, `still in use at the end: ${res.inUse.join(' | ')}`)
+        check(res.foldersStillThere.length === 0, `linked folders still on the disk: ${res.foldersStillThere.join(' | ')}`)
+        check(res.alive.length === 0, `processes the agent left alive: ${res.alive.map(p => `${p.name} ${p.pid} (${(p.cmd ?? '').slice(0, 200)})`).join(' | ')}`)
+        check(res.changedProjectFiles.length === 0, `files of the project changed or gone: ${res.changedProjectFiles.join(', ')}`)
+        check(res.attachments.length > 0, 'the issue has no attachment: the report did not stay')
+        check(res.delivered.length > 0, `no deliverable delivered (states: ${doc.deliverables.map(d => `${d.id} ${d.state}`).join(', ') || 'none'})`)
+        // Only now, with the facts recorded: end what the agent left running.
+        for (const p of res.alive) mark('teste', `encerra o processo deixado ${p.name} ${p.pid}: ${await killOwned(p, { tree: true })}`)
+      }
 
       // ---- end what the case started ----
       for (const s of [slotId, helper].filter((x): x is string => x !== undefined)) await watcher.request({ t: 'stop', slotId: s }).catch(() => undefined)
@@ -548,6 +707,8 @@ test('the owner of an issue knows it is its conductor: a new agent (haiku by def
       if (r === 'not-ours') console.error(`tetherd cleanup: pid ${d.pid} is no longer ours; not killed`)
     }
     await killTestPtyd(home).catch(() => [])
+    // Case F cut short before its facts: what the agent left running is still ended.
+    if (markers.length) for (const p of await processesMentioning(markers, undefined).catch(() => [])) await killOwned(p, { tree: true }).catch(() => undefined)
     const left: string[] = []
     for (const name of ['node.exe', 'claude.exe', 'tether-ptyd.exe', 'tetherd.exe', 'electron.exe', 'powershell.exe', 'cmd.exe']) {
       for (const p of await findProcesses({ name, cmdIncludes: home }).catch(() => [])) { left.push(`${p.name} ${p.pid}`); await killOwned(p, { tree: true }).catch(() => undefined) }

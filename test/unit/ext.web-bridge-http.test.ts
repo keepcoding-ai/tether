@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { extensions as daemonIndex } from '../../extensions/index.daemon.ts'
-import { type BridgeBackendInput, BridgeIdentities, createLaunchMiddleware, ENV_BRIDGE_MCP_KEY, ENV_CLIENT_ID, ENV_CLIENT_NAME, releaseHttp } from '../../extensions/web-bridge/agents.ts'
+import { BRIDGE_ENV, type BridgeBackendInput, BridgeIdentities, createLaunchMiddleware, ENV_BRIDGE_API_KEY, ENV_BRIDGE_MCP_KEY, ENV_CLIENT_ID, ENV_CLIENT_NAME, releaseHttp, restoreBridge } from '../../extensions/web-bridge/agents.ts'
 import { createBridgeBackends } from '../../extensions/web-bridge/daemon.ts'
 import { dropGrants, grantsFileOf, grantStoreOf } from '../../extensions/web-bridge/grant-store.ts'
 import { httpMcpConfigPathOf, mcpConfigPathOf } from '../../extensions/web-bridge/paths.ts'
@@ -102,6 +102,34 @@ describe('web-bridge over HTTP', () => {
       identities.follow(state({ slotId: 's2', kind: 'soul', name: 'other' }))
       assert.equal(identities.nameOf('s2'), 'soul-env')
     } finally { t.done() }
+  })
+
+  test('a swap of tetherd: only the upload folders and the key file\'s path are kept; the rest of the shell\'s env is made again', async () => {
+    const t = setup()
+    try {
+      const env = { PATH: 'p', API_TOKEN: 'segredo', ATRIUM_BRIDGE_UPLOAD_DIRS: 'D:/envios', ATRIUM_BRIDGE_KEY_FILE: 'D:/k' }
+      await t.mw({ ...base(), env }, slotOf('claude'))
+      const data = t.grants.get('s1')!.spec.data!
+      assert.deepEqual(data, { env: { ATRIUM_BRIDGE_UPLOAD_DIRS: 'D:/envios', ATRIUM_BRIDGE_KEY_FILE: 'D:/k' } })
+      const made: BridgeBackendInput[] = []
+      const identities = new BridgeIdentities()
+      const deps = { configFile: mcpConfigPathOf(t.home), node: () => NODE, identities, backend: (input: BridgeBackendInput) => { made.push(input); return { connect: async () => undefined, close: async () => undefined } } }
+      const slot: SlotState = { slotId: 's1', kind: 'claude', cwd: 'D:/w/atrium', status: 'running', name: 'pesquisa' }
+      await restoreBridge(deps, slot, data)!.create()
+      assert.deepEqual(made, [{ slotId: 's1', node: NODE, env: { ...STDIO.mcpServers['tether-bridge'].env, ...(data.env as object), [ENV_CLIENT_ID]: 'tether:s1', [ENV_CLIENT_NAME]: 'pesquisa' } }])
+      identities.follow({ ...slot, name: 'outro' })
+      assert.equal(made[0]!.env[ENV_CLIENT_NAME], 'outro', 'a rename still reaches the shell')
+      // An API key given by value is a secret: nothing of it is kept, so that agent is not served again.
+      await t.mw({ ...base(), env: { [ENV_BRIDGE_API_KEY]: 'segredo' } }, slotOf('claude'))
+      const own = t.grants.get('s1')!.spec.data!
+      assert.deepEqual(own, { ownKey: true })
+      assert.equal(restoreBridge(deps, slot, own), undefined)
+    } finally { t.done() }
+  })
+
+  test('BRIDGE_ENV, the API key and what the tether sets are every variable the vendored shell reads', () => {
+    const bundle = readFileSync(join(import.meta.dirname, '..', '..', 'extensions', 'web-bridge', 'vendor', 'atrium-bridge.mjs'), 'utf8')
+    assert.deepEqual([...new Set(bundle.match(/ATRIUM_BRIDGE_[A-Z_]+/g))].sort(), [...BRIDGE_ENV, ENV_BRIDGE_API_KEY, ...Object.keys(STDIO.mcpServers['tether-bridge'].env), ENV_CLIENT_ID, ENV_CLIENT_NAME].sort())
   })
 
   test('fallback: a REMOTE soul (-H / --host= / --target), and claude while the host is not listening, get the shared stdio file; nothing granted', async () => {

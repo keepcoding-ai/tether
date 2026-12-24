@@ -7,15 +7,17 @@
 //   1. the credential: 64 hex and a newline on stdin, then stdin closes (fio-spec 1.5; never env, argument or file);
 //   2. <home>/remote/ must be private to the user (M-7): an open folder may hold a planted device or a stolen key;
 //   3. the extension's `init` (relay URL, house name, registry), the URL checked by relayUrlAllowed (B-8);
-//   4. the keys of <home>/remote/, imported non-extractable;
+//   4. the keys of <home>/remote/, imported non-extractable, each from a file that is itself the user's and closed to others
+//      (what the folder says now tells nothing of who opened it before);
 //   5. the pipe, whose hello must come back as `remote` (a portal whose credential is not tetherd's is nobody).
 // It leaves when the pipe closes, when the IPC channel goes (tetherd died) or on `stop`: a portal never outlives the
 // tetherd that spawned it, so the credential and the pairing tickets die with both. Async fs only (sync-fs ratchet root).
-import { appendFile, readFile } from 'node:fs/promises'
+import { appendFile } from 'node:fs/promises'
 import { homedir, userInfo } from 'node:os'
 import { join } from 'node:path'
 import { agentExecutor } from '../agents/agent-exec.ts'
 import { remoteBenchOn, tetherHome } from '../core/paths.ts'
+import { requirePrivate } from '../core/private-file.ts'
 import { DaemonClient } from '../daemon/client.ts'
 import { pipePath } from '../daemon/protocol.ts'
 import { buildHouseAuth, relayUrlAllowed, selfTest, type RelyingParty } from '../remote/index.ts'
@@ -96,6 +98,13 @@ function askInit(timeoutMs: number): Promise<ToPortal | undefined> {
   })
 }
 
+/** The text of one of the house's keys, only from a file nobody else can reach. Throws with a reason in Portuguese. */
+async function keyText(file: string): Promise<string> {
+  const text = await requirePrivate(join(remoteDir, file))
+  if (text === undefined) throw new Error(`falta ${join(remoteDir, file)}`)
+  return text
+}
+
 async function main(): Promise<void> {
   if (!process.send) { process.stderr.write('tether-remoted: só sobe pelo tetherd (extensão remote)\n'); process.exit(PORTAL_EXIT.config) }
   const cred = await readCredential()
@@ -115,12 +124,12 @@ async function main(): Promise<void> {
   let vapid
   try {
     keys = await loadKeys({
-      house: await readFile(join(remoteDir, KEY_FILES.house), 'utf8'),
-      relay: await readFile(join(remoteDir, KEY_FILES.relay), 'utf8'),
-      ticket: await readFile(join(remoteDir, KEY_FILES.ticket), 'utf8'),
+      house: await keyText(KEY_FILES.house),
+      relay: await keyText(KEY_FILES.relay),
+      ticket: await keyText(KEY_FILES.ticket),
     })
-    vapid = await loadVapidKey(await readFile(join(remoteDir, KEY_FILES.vapid), 'utf8'))
-  } catch (e) { return leave(PORTAL_EXIT.keys, `house keys unreadable (${(e as Error).message})`) }
+    vapid = await loadVapidKey(await keyText(KEY_FILES.vapid))
+  } catch (e) { return leave(PORTAL_EXIT.keys, `não usei as chaves da casa: ${(e as Error).message}`) }
 
   const pipe = process.env.TETHER_PIPE ?? pipePath(home, userInfo().username)
   let client: DaemonClient

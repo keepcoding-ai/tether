@@ -54,6 +54,7 @@ export class FakeElement extends FakeNode {
   readonly classList
   readonly content = { firstElementChild: undefined as FakeElement | undefined }
   id = ''
+  title = ''
   hidden = false
   disabled = false
   selectionStart = 0
@@ -178,7 +179,7 @@ export class FakeElement extends FakeNode {
   private is(compound: string): boolean {
     for (const m of compound.matchAll(/^[a-zA-Z]+|\.[\w-]+|#[\w-]+|\[[^\]]+\]/g)) {
       const part = m[0]
-      const [, name = '', value] = /^\[([\w-]+)(?:="(.*)")?\]$/.exec(part) ?? []
+      const [, name = '', value] = /^\[([\w-]+)(?:="?(.*?)"?)?\]$/.exec(part) ?? []
       const ok = part[0] === '.' ? this.classes.has(part.slice(1))
         : part[0] === '#' ? this.id === part.slice(1)
           : part[0] === '[' ? this.attributes.has(name) && (value === undefined || this.attributes.get(name) === value)

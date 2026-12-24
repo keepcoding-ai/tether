@@ -276,42 +276,11 @@ export class SpeechQuotes implements LinkBitProvider {
     })
   }
 
-  private span(cls: string, ...kids: Array<Node | string>): HTMLElement {
-    const s = this.env.make('span')
-    s.className = cls
-    s.append(...kids)
-    return s
-  }
+  private span(cls: string, ...kids: Array<Node | string>): HTMLElement { return span(this.env, cls, ...kids) }
 
-  /** The state of now: its icon (when it has one) and its word, coloured by its tone. */
-  private stateOf(view: CardView): HTMLElement {
-    const s = this.span('is-cit-st', ...(view.icon ? [this.env.icon(view.icon)] : []), view.state)
-    if (view.tone) s.dataset.tone = view.tone
-    return s
-  }
-
-  /**
-   * The drawing's card, one button that opens the issue at the point: the issue's title and the part on top, the words in bold, the state
-   * at the right. The issue itself is the short form: flag, title and its moment.
-   */
   private paintCard(bit: Bit, view: CardView, doc: IssueDocument, item: string | undefined): void {
     const issue = doc.summary.id
-    const b = this.env.make('button')
-    b.title = `${view.tip}\n${QUOTE_TEXT.open(view.head)}`
-    b.dataset.issue = issue
-    if (item) b.dataset.item = item
-    if (view.kind === 'issue') {
-      b.className = 'is-cite'
-      b.append(this.env.icon('flag'), this.span('is-cit-no', view.no), this.span('is-cite-ti', view.text), this.stateOf(view))
-    } else {
-      b.className = view.gone ? 'is-cit is-cit-old' : 'is-cit'
-      b.append(
-        this.span('is-cit-src', this.env.icon('flag'), this.span('is-cit-no', view.no), this.span('is-cit-ti', view.title), this.span('is-cit-pt', view.part)),
-        this.span('is-cit-q', view.text),
-        this.stateOf(view),
-      )
-    }
-    b.addEventListener('click', (ev) => { ev.stopPropagation(); ev.preventDefault(); this.host.open(issue, item) })
+    const b = citeButton(this.env, view, issue, item, () => { this.host.open(issue, item) })
     bit.slot.dataset.state = view.gone ? 'gone' : 'found'
     const acts = item !== undefined && !view.gone && bit.ref.fromLink && this.env.alone(bit.slot) ? this.questionActs(doc, item) : undefined
     bit.slot.replaceChildren(...(acts ? [b, acts] : [b]))
@@ -374,6 +343,47 @@ export class SpeechQuotes implements LinkBitProvider {
     b.addEventListener('click', (ev) => { ev.stopPropagation(); ev.preventDefault(); this.host.open(issue, bit.ref.item) })
     return b
   }
+}
+
+type CardEnv = Pick<QuoteEnv, 'make' | 'icon'>
+
+function span(env: CardEnv, cls: string, ...kids: Array<Node | string>): HTMLElement {
+  const s = env.make('span')
+  s.className = cls
+  s.append(...kids)
+  return s
+}
+
+/** The state of now: its icon (when it has one) and its word, coloured by its tone. */
+function stateOf(env: CardEnv, view: CardView): HTMLElement {
+  const s = span(env, 'is-cit-st', ...(view.icon ? [env.icon(view.icon)] : []), view.state)
+  if (view.tone) s.dataset.tone = view.tone
+  return s
+}
+
+/**
+ * The drawing's card, one button that opens the issue at the point: the issue's title and the part on top, the words in bold, the state
+ * at the right. The issue itself is the short form: flag, title and its moment.
+ */
+export function citeButton(env: CardEnv, view: CardView, issue: string, item: string | undefined, open: () => void): HTMLElement {
+  const b = env.make('button') as HTMLButtonElement
+  b.type = 'button'
+  b.title = `${view.tip}\n${QUOTE_TEXT.open(view.head)}`
+  b.dataset.issue = issue
+  if (item) b.dataset.item = item
+  if (view.kind === 'issue') {
+    b.className = 'is-cite'
+    b.append(env.icon('flag'), span(env, 'is-cit-no', view.no), span(env, 'is-cite-ti', view.text), stateOf(env, view))
+  } else {
+    b.className = view.gone ? 'is-cit is-cit-old' : 'is-cit'
+    b.append(
+      span(env, 'is-cit-src', env.icon('flag'), span(env, 'is-cit-no', view.no), span(env, 'is-cit-ti', view.title), span(env, 'is-cit-pt', view.part)),
+      span(env, 'is-cit-q', view.text),
+      stateOf(env, view),
+    )
+  }
+  b.addEventListener('click', (ev) => { ev.stopPropagation(); ev.preventDefault(); open() })
+  return b
 }
 
 /** The line of an element ends at this neighbour: there is none, it is a break, or its text has nothing more in the line. */

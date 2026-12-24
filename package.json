@@ -1,6 +1,6 @@
 {
   "name": "tether",
-  "version": "0.1.9",
+  "version": "0.1.10",
   "handsVersion": "0.2.9",
   "description": "Each terminal slot remembers which Claude Code / soul-cli session it runs, and resumes it after any restart.",
   "type": "module",
@@ -31,8 +31,8 @@
     "computer:mac:build": "node extensions/computer/executor-mac/build.ts",
     "app:install": "node app/install.mjs install",
     "app:uninstall": "node app/install.mjs uninstall",
-    "dist": "node app/build.mjs && node scripts/fetch-hands.mjs && electron-builder --win --x64 --config electron-builder.yml",
-    "dist:node": "node app/build.mjs && node scripts/fetch-node.mjs && node scripts/fetch-hands.mjs && electron-builder --win --x64 --config electron-builder.node.yml",
+    "dist": "node app/build.mjs && node scripts/fetch-hands.mjs && electron-builder --win --x64 --config electron-builder.yml && node scripts/app-layer.mjs ../../.tmp/tether-dist",
+    "dist:node": "node app/build.mjs && node scripts/fetch-node.mjs && node scripts/fetch-hands.mjs && electron-builder --win --x64 --config electron-builder.node.yml && node scripts/app-layer.mjs ../../.tmp/tether-dist",
     "app": "node app/build.mjs && electron app/dist/main.cjs",
     "app:typecheck": "tsc -p app/renderer",
     "test:app": "node --test --test-concurrency=1 \"test/e2e/app.*.test.ts\"",

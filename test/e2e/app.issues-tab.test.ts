@@ -17,7 +17,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
 import { stringifyFrontmatter } from '../../app/shared/records/frontmatter.ts'
-import { addDeliverables, approve, askQuestion, deliver, resolveQuestion, returnDeliverable } from '../../extensions/issues/item-rules.ts'
+import { addDeliverables, approve, askQuestion, deliver, passCheck, resolveQuestion, returnDeliverable } from '../../extensions/issues/item-rules.ts'
 import { issueFrontMatter, type ItemsDoc } from '../../extensions/issues/schema.ts'
 import { claim, killOwned, type Owned } from '../kill.ts'
 import { Scene, PERSON } from '../unit/issues-screen-fixture.ts'
@@ -82,15 +82,16 @@ function fullIssue(): Seeded {
   }
   const paleta = idOf(sc.items, 'Paleta com prefixos'), sugestoes = idOf(sc.items, 'Sugestões pelo uso')
   act((d, s) => addDeliverables(d, [
-    { text: 'Barra lateral com os sete tipos', how: 'Ctrl+T numa guia larga. Clique em cada tipo: a lista muda e o prefixo aparece no campo.' },
-    { text: 'Prefixo no campo, ao clicar no tipo', how: 'Ctrl+T, clique em “nota” e olhe o campo.' },
-    { text: 'Estudo com as três propostas' },
-    { text: 'Atalhos no tipo marcado', how: 'Ctrl+T e marque um tipo: o atalho aparece só nele.' },
-    { text: 'Paleta que abre qualquer coisa pelo prefixo', how: 'Ctrl+T, digite > e o começo de um nome. Enter abre.', milestone: paleta },
-    { text: 'Três sugestões no alto, pelo que você mais abre', how: 'Ctrl+T sem digitar nada: as três primeiras são suas.', milestone: sugestoes },
+    { text: 'Barra lateral com os sete tipos', passlist: ['Ctrl+T numa guia larga. Clique em cada tipo: a lista muda e o prefixo aparece no campo.'] },
+    { text: 'Prefixo no campo, ao clicar no tipo', passlist: ['Ctrl+T, clique em “nota” e olhe o campo.'] },
+    { text: 'Estudo com as três propostas', passlist: ['O estudo mostra as três lado a lado'] },
+    { text: 'Atalhos no tipo marcado', passlist: ['Ctrl+T e marque um tipo: o atalho aparece só nele.'] },
+    { text: 'Paleta que abre qualquer coisa pelo prefixo', passlist: ['Ctrl+T, digite > e o começo de um nome. Enter abre.'], milestone: paleta },
+    { text: 'Três sugestões no alto, pelo que você mais abre', passlist: ['Ctrl+T sem digitar nada: as três primeiras são suas.'], milestone: sugestoes },
   ], s))
   for (const t of ['Barra lateral com os sete tipos', 'Prefixo no campo, ao clicar no tipo', 'Estudo com as três propostas', 'Atalhos no tipo marcado']) {
-    act((d, s) => deliver(d, { item: idOf(d, t), how: 'confira' }, s))
+    for (const c of sc.items.deliverables.find(d => d.text === t)!.passlist) act((d, s) => passCheck(d, { check: c.id }, s))
+    act((d, s) => deliver(d, { item: idOf(d, t) }, s))
   }
   act((d, s) => approve(d, { items: [idOf(d, 'Estudo com as três propostas')] }, s, 'user'), PERSON)
   act((d, s) => returnDeliverable(d, { item: idOf(d, 'Atalhos no tipo marcado'), note: 'O atalho some quando a guia fica estreita.' }, s, 'user'), PERSON)
@@ -112,7 +113,7 @@ function fullIssue(): Seeded {
 function smallIssue(): Seeded {
   const sc = new Scene(['Desenhar os dois', 'Trocar na barra lateral', 'Trocar no menu'].map((t, n) => `${['x', '>', '.'][n]} ${t}`).join('\n'), { owner: { id: 'a2', name: 'knot' } })
   sc.act((d, s) => askQuestion(d, { question: 'Prancheta com linhas ou lisa?', suggestion: 'Com linhas: a lisa parece “colar”.', options: ['Com linhas', 'Lisa'] }, s))
-  sc.act((d, s) => addDeliverables(d, [{ text: 'Ícone novo na barra e no menu', how: 'Olhe a barra lateral e o menu ⋯.' }], s))
+  sc.act((d, s) => addDeliverables(d, [{ text: 'Ícone novo na barra e no menu' }], s))
   return { id: SMALL, scene: sc, ids: { q1: idOf(sc.items, 'Prancheta com linhas ou lisa?') } }
 }
 

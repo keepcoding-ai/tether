@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { Summary } from '../../extensions/issues/schema.ts'
 import {
-  byStep, plainKey, searchKeyOf, daemonWords, namedNext, numberAsked, numberFirst, placeNamed, stateWord,
+  byStep, heldRow, waitsAgain, waitAt, plainKey, searchKeyOf, daemonWords, namedNext, numberAsked, numberFirst, placeNamed, stateWord,
   ago, askWords, asksOf, BYS, chipName, contextOf, cutOldest, DAY, groupsOf, highlight, isBlocked, isFiltering, isOpen, momentOf, monthOpen, monthsOf, nowOf, outcomeOf,
   filterEntryOf, filterMenuOf, foldAllTo, parseTerms, passes, rowAt, sayOf, since, sortGroup, topsOf, stateOf, stripOf, stripShows, flipCount, suggest, valueOf, waitedFor, TOP, withoutChips, type Filter, type FilterRow, type Names,
 } from '../../extensions/issues/renderer/pad-rules.ts'
@@ -32,6 +32,7 @@ test('the moment: what waits for the person first, then a pause, then days witho
   assert.equal(momentOf(issue({ updated: iso(5 * DAY) }), NOW), 'stale')
   assert.equal(momentOf(issue({ updated: iso(5 * DAY - 1000) }), NOW), 'doing')
   assert.equal(momentOf(issue({ stage: 'planning' }), NOW), 'planning')
+  assert.equal(momentOf(issue({ stage: 'impeded' }), NOW), 'impeded')
   assert.equal(momentOf(issue({ stage: 'presenting' }), NOW), 'presenting')
 })
 
@@ -41,6 +42,11 @@ test('blocked: only when something is blocked and nothing is being done; a pause
   assert.equal(isBlocked(issue({ stage: 'planning', counts: { ...counts, blocked: 2 } })), true)
   assert.equal(stateOf(issue({ counts: { ...counts, blocked: 1 }, pause: { kind: 'suspended', by: 'a1', byName: 'Ana', at: iso(DAY) } })), 'suspended')
   assert.equal(stateOf(issue({ stage: 'closed' })), 'closed')
+  const impeded = issue({ stage: 'impeded', counts: { ...counts, blocked: 1 } })
+  assert.deepEqual([stateOf(impeded), stateWord(stateOf(impeded)), isBlocked(impeded)], ['impeded', 'impedida', true])
+  assert.equal(isBlocked(issue({ stage: 'impeded' })), true, 'impeded with no blocked step')
+  assert.equal(isBlocked(issue({ stage: 'impeded', pause: { kind: 'suspended', by: 'a1', byName: 'Ana', at: iso(DAY) } })), false)
+  assert.equal(stateWord('blocked'), 'com passo impedido', 'an issue under way with a blocked step does not take the word of the moment')
 })
 
 test('a number in the search: "#16" is the issue 16 and nothing else; "16" finds it too, and puts it first; a tag of digits is etiqueta:16', () => {
@@ -109,10 +115,10 @@ test('highlight: the plain words of the search mark the title; a field term does
 })
 
 test('groups by moment: the page order, empty groups kept for the pad to drop', () => {
-  const items = [issue({ withYou: 1, questions: 1 }), issue(), issue({ stage: 'planning' }), issue({ updated: iso(6 * DAY) })]
+  const items = [issue({ withYou: 1, questions: 1 }), issue(), issue({ stage: 'impeded' }), issue({ stage: 'planning' }), issue({ updated: iso(6 * DAY) })]
   const g = groupsOf('moment', items, NOW, names)
-  assert.deepEqual(g.map((x) => x.key), ['you', 'doing', 'presenting', 'stale', 'planning', 'suspended', 'hibernated'])
-  assert.deepEqual(g.map((x) => x.items.length), [1, 1, 0, 1, 1, 0, 0])
+  assert.deepEqual(g.map((x) => x.key), ['you', 'doing', 'impeded', 'presenting', 'stale', 'planning', 'suspended', 'hibernated'])
+  assert.deepEqual(g.map((x) => x.items.length), [1, 1, 1, 0, 1, 1, 0, 0])
   assert.equal(g[0]!.title, 'Esperam você')
 })
 
@@ -281,21 +287,21 @@ test('"#16" live: hibernated, resumed and closed, the issue stays in sight once;
   assert.equal(namedNext(undefined, undefined, at(1)), undefined, 'no number in the search: nothing is held')
 })
 
-test('the two quick filters: "espera você" holds what waits for her, "travadas" what is all blocked; both are removable chips', () => {
+test('the two quick filters: "espera você" holds what waits for her, "impedidas" what is all blocked; both are removable chips', () => {
   const waits = issue({ withYou: 2, questions: 2 }), stuck = issue({ counts: { ...counts, blocked: 1 } }), busy = issue({ counts: { ...counts, blocked: 1, doing: 1 } })
   const f = (...fs: Filter[]): string[] => [waits, stuck, busy].filter((s) => passes(s, [], fs, names)).map((s) => s.id)
   assert.deepEqual(f({ k: 'blocked', v: '' }), [stuck.id])
   assert.deepEqual(f({ k: 'ask', v: '' }), [waits.id])
   assert.deepEqual(f({ k: 'ask', v: '' }, { k: 'blocked', v: '' }), [], 'two kinds are both')
   assert.equal(isFiltering('', [{ k: 'blocked', v: '' }]), true)
-  assert.equal(chipName({ k: 'blocked', v: '' }, names), 'travadas')
+  assert.equal(chipName({ k: 'blocked', v: '' }, names), 'impedidas')
 })
 
 test('the ⋯ "Filtrar" rows: counts, what is on, nothing empty unless it is already a filter; the group toggle says the other way', () => {
   const a = issue({ owner: 'a1', ownerName: 'Ana', tags: ['x'], withYou: 1, questions: 1, desk: 'd1' }), b = issue({ owner: 'a2', ownerName: 'Beto', tags: ['x', 'y'], counts: { ...counts, blocked: 1 } })
   const pool = { owners: new Map([['a1', 'Ana'], ['a2', 'Beto'], ['a3', 'Caio']]), desks: new Map([['d1', 'Atrium'], ['d2', 'Tether']]), tags: ['x', 'y', 'z'] }
   const m = filterMenuOf([a, b], [{ k: 'tag', v: 'z' }], pool)
-  assert.deepEqual(m.quick.map((r) => `${r.label}:${r.count}:${r.on}`), ['Só o que espera você:1:false', 'Só as travadas:1:false'])
+  assert.deepEqual(m.quick.map((r) => `${r.label}:${r.count}:${r.on}`), ['Só o que espera você:1:false', 'Só as impedidas:1:false'])
   assert.deepEqual(m.tags.map((r) => `${r.v}:${r.count}:${r.on}`), ['x:2:false', 'y:1:false', 'z:0:true'])
   assert.deepEqual(m.owners.map((r) => `${r.v}:${r.count}`), ['a1:1', 'a2:1'])
   assert.deepEqual(m.desks.map((r) => `${r.v}:${r.label}:${r.count}`), ['d1:Atrium:1', ':fora de mesa:1'])
@@ -364,4 +370,46 @@ test('flipCount: the issues button counts the waiting ones only on the workflows
   assert.equal(flipCount('workflows', 3), 3)
   assert.equal(flipCount('workflows', 0), 0)
   assert.equal(flipCount('issues', 3), 0)
+})
+
+test('an issue answered in the list keeps its row in "Esperam você" and its "há X", whatever the answer changed (#25)', () => {
+  const h = 3600_000
+  const waiting = [5, 4, 3, 2, 1].map((n) => issue({ withYou: 1, questions: 1, askSince: iso(n * h) }))
+  const mid = waiting[2]!, since = waitAt(mid)
+  const list = (now: typeof mid): typeof waiting => sortGroup('moment', 'you', waiting.map((s) => (s.id === mid.id ? heldRow(now, since) : s)), 'ask')
+  const ids = waiting.map((s) => s.id)
+  // The last question answered: `askSince` leaves the summary and `updated` is now.
+  const answered = { ...mid, withYou: 0, questions: 0, askSince: undefined, updated: iso(0) }
+  // One of two answered: the date that is left is the other question's.
+  const oneLeft = { ...mid, askSince: iso(0.5 * h), updated: iso(0) }
+  // Undone: the daemon gives the question's own date back, so it lands where it was with the pin dropped.
+  const undone = { ...mid, updated: iso(0) }
+  for (const now of [mid, answered, oneLeft, undone]) {
+    assert.deepEqual(list(now).map((s) => s.id), ids)
+    assert.equal(waitedFor(heldRow(now, since), NOW), waitedFor(mid, NOW))
+    // The cut ("mais N") goes by the same time.
+    assert.deepEqual(cutOldest(list(now), 3, false, undefined, waitAt).shown.map((s) => s.id), ids.slice(0, 3))
+  }
+  // "Desfazer" replied before its event: the pin stays until the summary says the question is open again.
+  assert.deepEqual([answered, oneLeft].map((s) => waitsAgain(s, since)), [false, false])
+  assert.equal(waitsAgain(undone, since), true)
+  assert.equal(groupsOf('moment', [heldRow(answered, since)], NOW, names)[0]!.key, 'you')
+  assert.deepEqual(sortGroup('moment', 'you', waiting.map((s) => (s.id === mid.id ? undone : s)), 'ask').map((s) => s.id), ids)
+})
+
+test('an issue whose answer leaves it impeded keeps its place in "Esperam você" while held, and goes to "Impedidas" once let go (#138)', () => {
+  const h = 3600_000
+  const waiting = [3, 2, 1].map((n) => issue({ stage: 'impeded', withYou: 1, questions: 1, askSince: iso(n * h), counts: { ...counts, blocked: 1 } }))
+  const mid = waiting[1]!, since = waitAt(mid)
+  const answered = { ...mid, withYou: 0, questions: 0, askSince: undefined, updated: iso(0) }
+  const idsIn = (key: string, now: typeof mid): string[] => {
+    const g = groupsOf('moment', waiting.map((s) => (s.id === mid.id ? now : s)), NOW, names).find((x) => x.key === key)!
+    return sortGroup('moment', key, g.items, 'ask').map((s) => s.id)
+  }
+  const held = heldRow(answered, since)
+  assert.deepEqual(idsIn('you', held), waiting.map((s) => s.id))
+  assert.deepEqual(idsIn('impeded', held), [])
+  assert.equal(stateWord(stateOf(held)), 'impedida', 'the word beside the title is the real state')
+  assert.deepEqual(idsIn('you', answered), [waiting[0]!.id, waiting[2]!.id])
+  assert.deepEqual(idsIn('impeded', answered), [mid.id])
 })

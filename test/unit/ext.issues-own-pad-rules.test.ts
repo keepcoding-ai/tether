@@ -1,7 +1,7 @@
 // The rule of the own pads (extensions/issues/renderer/own-pad-rules.ts): which issue a panel's or a desk's view shows, and the saved pick.
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { isOpenForPad, padLabel, parseOwnPick, ruleForDesk, ruleForPanel, shownIssue, type PadIssue } from '../../extensions/issues/renderer/own-pad-rules.ts'
+import { isOpenForPad, parseOwnPick, ruleForDesk, ruleForPanel, shownIssue, type PadIssue } from '../../extensions/issues/renderer/own-pad-rules.ts'
 
 let n = 0
 const mk = (o: Partial<PadIssue> & { id: string }): PadIssue => ({ number: ++n, stage: 'planning', updated: '2026-12-10T10:00:00.000Z', ...o }) as PadIssue
@@ -20,6 +20,12 @@ describe('Issue da guia', () => {
     assert.equal(id(ruleForPanel(doing, 's1')), 'b')
     const idle = [mk({ id: 'c', owner: 's1', stage: 'presenting', updated: '2026-12-03T00:00:00.000Z' }), mk({ id: 'd', owner: 's1', updated: '2026-12-05T00:00:00.000Z' })]
     assert.equal(id(ruleForPanel(idle, 's1')), 'd')
+  })
+  test('none doing: the impeded one wins over a more recent one, unless it is at rest', () => {
+    const stuck = mk({ id: 'a', owner: 's1', stage: 'impeded', updated: '2026-12-01T00:00:00.000Z' }), next = mk({ id: 'b', owner: 's1', updated: '2026-12-09T00:00:00.000Z' })
+    assert.equal(id(ruleForPanel([stuck, next], 's1')), 'a')
+    assert.equal(id(ruleForPanel([{ ...stuck, pause: { kind: 'suspended', by: 's1', byName: 'S', at: '2026-12-01T00:00:00.000Z' } }, next], 's1')), 'b')
+    assert.equal(id(ruleForPanel([stuck, mk({ id: 'c', owner: 's1', stage: 'doing', updated: '2026-11-01T00:00:00.000Z' })], 's1')), 'c')
   })
   test('a tie in time goes to the higher number', () => {
     const t = '2026-12-05T00:00:00.000Z'
@@ -80,8 +86,6 @@ describe('the saved pick', () => {
   })
 })
 
-test('open and label', () => {
+test('open for the pads', () => {
   assert.equal(isOpenForPad(mk({ id: 'a', stage: 'presenting' })), true)
-  assert.equal(padLabel('  Rita '), 'Rita')
-  assert.equal(padLabel(undefined), '')
 })

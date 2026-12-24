@@ -1,42 +1,59 @@
 # Como fazer uma guia (um tipo de painel)
 
-> Os caminhos de código citados aqui (`app/`, `src/`, `extensions/`, `test/`, `docs/`) são do repositório do tether: só com o clone. Sem ele, use a API e as regras, e não procure os arquivos.
-
-Leia antes de criar ou mudar um tipo de guia. O contrato vive em `app/renderer/pane-tab-rules.ts`.
+Leia antes de criar ou mudar um tipo de guia. O contrato são os tipos `PaneTypeContribution` (no manifesto), `PaneType` e `PaneTabSpec` (na janela), em [api/tether-ext.d.ts](./api/tether-ext.d.ts).
 
 ## 1. A regra
 
-O núcleo desenha TODA aba (`app/renderer/pane-tab.ts`, o visual em `app/renderer/tab.css`). O tipo só declara dados e ações em `PaneType.tab` e nunca devolve elemento, classe nem cor. A regra existe por causa do que acontecia antes: cada guia nova inventava a própria aparência, porque nada obrigava a usar o componente comum. Agora toda aba tem a mesma altura, forma, menu, emblema e atenção, e a guia nova já nasce certa.
+O núcleo desenha TODA aba. O tipo só declara dados e ações em `PaneType.tab` e nunca devolve elemento, classe nem cor. Assim toda aba tem a mesma altura, forma, menu, emblema e atenção, e a guia nova já nasce certa.
 
 ## 2. Passo a passo para um tipo novo
 
-1. **Manifesto** (`contributes.paneTypes`, um `PaneTypeContribution`): `id`, `idPrefix`, `component`, `tabComponent`, `optionsOf` (e `placement: 'main-area'` se couber) e `remote`, obrigatório: como a guia chega ao app remoto (`'item'` para conteúdo sem geometria, `'pc-only'` para o que precisa da tela do PC, `'chat'` para sala; ver `RemoteUse` em `extensions/types.ts` e a seção 26 de [core.md](./core.md)). Esses nomes ficam salvos no `layout.json` da pessoa e NUNCA mudam.
-2. **`ui.panes.register`** com o layout do manifesto, `hasSlot`, `icon` (um `IconName` de `icons.ts`), `create` (o conteúdo, um `IContentRenderer`) e `has`.
+1. **Manifesto** (`contributes.paneTypes`): `id`, `idPrefix`, `component`, `tabComponent` (e `placement: 'main-area'` se ela só couber numa mesa) e `remote`, obrigatório: como a guia chega ao app remoto (`'item'` para conteúdo sem geometria, `'pc-only'` para o que precisa da tela do PC, `'chat'` para sala; ver a seção 26 de [core.md](./core.md)). `id`, `component` e `tabComponent` são o id da extensão ou começam por ele e um hífen; `idPrefix` é igual, com dois-pontos no fim. Esses nomes ficam salvos no layout da pessoa e NUNCA mudam.
+2. **`ui.panes.register`** com os mesmos nomes do manifesto, `optionsOf`, `hasSlot: false`, `icon` (um `IconName`), `create` (o conteúdo, um `IContentRenderer`), `has` e `work` (o que se perde ao fechar: `{ none: 'por quê' }` quando nada, `'content'` quando há texto digitado; sem `work`, o tether sempre pergunta).
 3. **`tab`** só se precisar de algo além do padrão (o ícone do tipo, o título do painel e o × "Fechar").
+4. **Um comando que abre a guia,** com `ui.panes.open(optionsOf({ id }))`.
 
-Mínimo (a aba sai pronta):
+Mínimo, para uma extensão de id `memo` (a aba sai pronta):
 
-```ts
-// manifest.ts
-export const MEMO_LAYOUT: PaneTypeContribution = {
-  id: 'memo', placement: 'main-area', idPrefix: 'memo:', component: 'memo', tabComponent: 'memo-tab', remote: 'item',
-  optionsOf: p => ({ id: p.id, component: 'memo', tabComponent: 'memo-tab', title: p.title ?? 'Memo', params: p.params ?? {} }),
+```json
+"contributes": {
+  "commands": [{ "command": "memo.open", "title": "Abrir o memo", "category": "Memo", "icon": "note-pencil" }],
+  "paneTypes": [{ "id": "memo", "idPrefix": "memo:", "component": "memo", "tabComponent": "memo-tab", "placement": "main-area", "remote": "pc-only" }]
 }
-// renderer.ts
-ui.panes.register({ ...MEMO_LAYOUT, hasSlot: false, icon: 'note-pencil', create: () => new MemoView(), has: id => open.has(id) })
 ```
 
-Completo (título, dica, marcas, repintura, ×, renomear):
+```js
+// renderer.js
+const MEMO = { id: 'memo', idPrefix: 'memo:', component: 'memo', tabComponent: 'memo-tab', placement: 'main-area', remote: 'pc-only' }
+const optionsOf = p => ({ id: p.id, component: 'memo', tabComponent: 'memo-tab', title: p.title ?? 'Memo', params: p.params ?? {} })
+const live = new Set()
 
-```ts
-function memoTab(memos: Memos): PaneTabSpec {   // tipos de app/renderer/ext-api.ts
+export function activate(ui) {
+  const create = () => {
+    const element = document.createElement('div')
+    element.textContent = 'Olá'
+    let id = ''
+    return { element, init: p => { id = p.api.id; live.add(id) }, dispose: () => { live.delete(id) } }
+  }
+  return [
+    ui.panes.register({ ...MEMO, optionsOf, hasSlot: false, icon: 'note-pencil', work: { none: 'só um texto fixo' }, create, has: id => live.has(id) }),
+    ui.commands.registerCommand('memo.open', () => { ui.panes.open(optionsOf({ id: 'memo:1' })) }),
+  ]
+}
+```
+
+Uma aba completa (título, dica, marcas, repintura, ×, renomear), em que `memos` é o seu estado:
+
+```js
+/** @returns {PaneTabSpec} */
+function memoTab(memos) {
   return {
     describe: pane => ({                         // leitura pura e barata: roda a cada repintura
       title: memos.titleOf(pane.id),
       tooltip: 'Memo: ' + memos.titleOf(pane.id),
       marks: [
-        ...(memos.dirty(pane.id) ? [{ kind: 'saving' } as const] : []),
-        ...(memos.pending(pane.id) > 0 ? [{ kind: 'count', count: memos.pending(pane.id), tip: 'Pedidos esperam por você' } as const] : []),
+        ...(memos.dirty(pane.id) ? [{ kind: 'saving' }] : []),
+        ...(memos.pending(pane.id) > 0 ? [{ kind: 'count', count: memos.pending(pane.id), tip: 'Pedidos esperam por você' }] : []),
       ],
     }),
     onDidChange: (_id, changed) => memos.onDidChange(changed),   // devolve um Disposable; o núcleo o solta com a aba
@@ -47,10 +64,8 @@ function memoTab(memos: Memos): PaneTabSpec {   // tipos de app/renderer/ext-api
     },
   }
 }
-// ui.panes.register({ ...MEMO_LAYOUT, hasSlot: false, icon: 'note-pencil', create: ..., has: ..., tab: memoTab(memos) })
+// no registro: ui.panes.register({ ...MEMO, …, tab: memoTab(memos) })
 ```
-
-Exemplos reais: `extensions/efforts/renderer/tabs.ts` (simples e fixada), `extensions/channels/renderer/channel-tab-rules.ts` com `local-panes.ts` (marcas), `extensions/browser/renderer/web-tab.ts` (imagem, dono, estado).
 
 ## 3. O que o tipo declara
 
@@ -88,33 +103,24 @@ O olho do cartão de prévia (`lent`) é só do núcleo.
 
 ## 4. O que o núcleo já faz em toda aba
 
-Não refaça nada disto: menu de clique direito (`showTabMenu`), ×, Alt+clique (prévia), emblema da pessoa e das extensões, selo de atenção (inclusive `routed` e `busy`), o "+N" da faixa, arrastar, nomes acessíveis (`aria-label` nas marcas e no ×), campo de renomear (Enter, Esc, sair salva) e não redesenhar sem mudança: cada escrita no DOM é pulada se o plano é igual, porque a faixa mede todas as abas de novo a cada registro do observador.
+Não refaça nada disto: menu de clique direito, ×, Alt+clique (prévia), emblema da pessoa e das extensões, selo de atenção (inclusive `routed` e `busy`), o "+N" da faixa, arrastar, nomes acessíveis (`aria-label` nas marcas e no ×), campo de renomear (Enter, Esc, sair salva) e não redesenhar sem mudança: cada escrita no DOM é pulada se o plano é igual, porque a faixa mede todas as abas de novo a cada registro do observador.
 
 ## 5. Repintar e dar foco
 
 - Repinte pelo `onDidChange` do tipo (o núcleo assina e solta) ou, de fora, por `ui.panes.refreshTab(paneId)`. Título e params do painel repintam sozinhos.
-- Foco ao ativar: no `init` do conteúdo, `followActive(params.api, () => this.focus())` (`app/renderer/focus-follow.ts`). Para um foco avulso, `focusIfStillActive(api, focus)`. Os dois esperam o próximo quadro, confirmam que o painel ainda é o ativo e não tiram o teclado do campo de renomear da aba (`mayAutoFocus`); sem isso a pessoa digita o nome e o foco foge para o conteúdo. Não chame `.focus()` direto numa ativação.
+- O teclado vai ao conteúdo por `PaneType.focus(id)`. Se você der foco por conta própria quando a guia fica ativa ou quando algo termina de carregar, espere o próximo quadro (`requestAnimationFrame`), confirme que ela ainda é a ativa (`api.isActive`) e não tire o teclado de um campo em que a pessoa digita: sem isso ela escreve o nome da aba e o foco foge para o conteúdo.
 - Outras ações de `ui.panes`: `startRename(id)`, `showTabMenu(id, x, y)`, `close(id)`, `setEmblem(id, emblem)`, `attention(id)` (pulso que chama o olho para a aba).
 
-## 6. Precisa de algo que não existe?
+## 6. A barra de ações da guia
 
-Acrescente uma opção ao contrato em `pane-tab-rules.ts`: dado e ação, desenhada no núcleo (`pane-tab.ts`, `tab.css`), útil a todos os tipos, com teste unitário. Nunca faça DOM, classe ou CSS de aba na extensão, nem regra por tipo (`[data-pane-type]`).
+`ui.kit.actionBar` com `tabRows: () => ui.panes.tabMenuEntries(paneId)`, para o ⋯ trazer também o menu da guia: [menu-e-barra-conceito.md](./menu-e-barra-conceito.md), seção 10.
 
-Barra de ações, menu ⋯, alfinete e estrela de uma guia: [barras-e-menus.md](./barras-e-menus.md) (toda barra de guia passa o menu da guia em `tabRows`).
+## 7. Antes de entregar
 
-## 7. O que o teste barra
-
-`node --test test/unit/arch.pane-tab.test.ts` (roda também em `npm test`). Barra: (A) desenhar aba fora de `pane-tab.ts`; (B) extensão que nomeia ou muda a aba (`tether-tab`, `dv-tab`, `.tab-*`, `data-pane-type`); (C) elemento, estilo, HTML ou cor livre no contrato (ações são funções e continuam valendo); (D) CSS de extensão que alcança a aba; (E) CSS do núcleo que estiliza a aba por tipo; (F) `PaneType` com outro jeito de dar aba que não seja `tab`. A mensagem de falha diz o conserto.
-
-Prova por imagem: `test/e2e/app.tab-gallery.test.ts` abre os tipos lado a lado e mede cada aba contra a do terminal. Um tipo novo precisa entrar ali. Rode só ele: `node --test test/e2e/app.tab-gallery.test.ts`.
-
-## 8. Antes de entregar
-
-- [ ] `component`, `tabComponent`, prefixo e `optionsOf` são fixos (novos e estáveis, ou intactos se o tipo já existia).
-- [ ] O tipo não cria elemento, classe nem CSS de aba; só `icon` e, se preciso, `tab`.
+- [ ] `id`, `component`, `tabComponent`, prefixo e `optionsOf` são fixos (novos e estáveis, ou intactos se o tipo já existia).
+- [ ] O tipo não cria elemento, classe nem CSS de aba, e não estiliza a aba do tether; só `icon` e, se preciso, `tab`.
 - [ ] `describe` é puro e barato; o que muda por fora avisa por `onDidChange` ou `refreshTab`.
 - [ ] As marcas que pedem `tip` o trazem em português (as outras ganham o nome do núcleo); textos da tela em português, código em inglês.
 - [ ] O × tem `label` que diz o que fecha; guia fixa tem `fixed.tip`.
-- [ ] Foco automático passa por `followActive` ou `focusIfStillActive`.
-- [ ] Passam `npm run typecheck`, os unitários do que você tocou e `node --test test/unit/arch.pane-tab.test.ts`; `npm run app:typecheck` não ganha erro novo.
-- [ ] O tipo entrou em `test/e2e/app.tab-gallery.test.ts`.
+- [ ] O foco automático segue a seção 5.
+- [ ] `work` diz a verdade sobre o que se perde ao fechar.

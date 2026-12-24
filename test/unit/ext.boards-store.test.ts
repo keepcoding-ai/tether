@@ -8,7 +8,7 @@ import { fsIo } from '../../src/daemon/ext-io.ts'
 import { BOARD_ID_RE } from '../../app/shared/tether-url.ts'
 import { openBoardsStore } from '../../extensions/boards/daemon/store.ts'
 import { defaultFilter } from '../../extensions/boards/filter-rules.ts'
-import { ARGS, BoardError, readBoard } from '../../extensions/boards/schema.ts'
+import { ARGS, BoardError, readBoard, VERB_ARGS }from '../../extensions/boards/schema.ts'
 
 const homes: string[] = []
 after(async () => { for (const h of homes) await fsIo.rm(h) })
@@ -29,6 +29,22 @@ describe('boards store', () => {
     assert.equal('kn' in back, false, 'horizontal is the absence of the field')
     assert.equal(readBoard(await readFile(join(h, 'boards', `${b.id}.json`), 'utf8'), 'x').kn, undefined)
     assert.throws(() => ARGS.set.parse({ id: b.id, kn: 'stack' }))
+  })
+  test('look: compact cards are kept; expanded is the default and takes the field away', async () => {
+    const h = await home()
+    const s = open(h)
+    const b = await s.create({ name: 'Cartões' })
+    assert.equal(b.look, undefined, 'a new board writes nothing: expanded')
+    assert.equal((await s.set(b.id, { look: 'expanded' })).rev, b.rev, 'the default asked of a default board writes nothing')
+    const c = await s.set(b.id, { look: 'compact' })
+    assert.equal(c.look, 'compact')
+    assert.equal(readBoard(await readFile(join(h, 'boards', `${b.id}.json`), 'utf8'), 'x').look, 'compact')
+    assert.equal((await s.set(b.id, { look: 'compact' })).rev, c.rev, 'the same look writes nothing')
+    const back = await s.set(b.id, { look: 'expanded' })
+    assert.equal('look' in back, false, 'expanded is the absence of the field')
+    assert.equal(ARGS.set.safeParse({ id: b.id, look: 'compact' }).success, true)
+    assert.equal(ARGS.set.safeParse({ id: b.id, look: 'tiny' }).success, false)
+    assert.equal(VERB_ARGS.set.safeParse({ board: b.id, look: 'compact' }).success, false, 'the person\'s choice, not a verb\'s')
   })
   test('create: an id in the shape, the default filter, kanban, rev 1, a file', async () => {
     const h = await home()
@@ -114,6 +130,39 @@ describe('boards store', () => {
     reads = 0
     b.list(); b.get(one.id)
     assert.equal(reads, 0)
+  })
+
+  test('a board saved before "impedida" shows it when it showed both "planejando" and "andando"; any other choice, and who unticks it later, is respected', async () => {
+    const h = await home()
+    const dir = join(h, 'boards')
+    await mkdir(dir, { recursive: true })
+    const put = (id: string, filter: object): Promise<void> => writeFile(join(dir, `${id}.json`), JSON.stringify({ version: 1, id, name: id, view: 'kanban', filter, created: '2026-12-12T10:00:00.000Z', updated: '2026-12-12T10:00:00.000Z', rev: 1 }))
+    const onDisk = async (id: string) => JSON.parse(await readFile(join(dir, `${id}.json`), 'utf8'))
+    await put('b_aaaaaaa', { mom: ['presenting', 'planning', 'doing'], text: 'x' })
+    await put('b_bbbbbbb', { mom: ['planning', 'doing', 'presenting', 'suspended'] })
+    await put('b_ccccccc', { mom: ['planning', 'doing'] })
+    await put('b_ddddddd', { text: 'y' })
+    await put('b_eeeeeee', { mom: ['planning', 'doing', 'presenting', 'closed'] })
+    await put('b_fffffff', { mom: ['doing', 'presenting'] })
+    await put('b_ggggggg', { mom: ['planning', 'presenting', 'closed', 'hibernated'] })
+    const s = open(h)
+    await s.ready
+    const mom = (id: string) => s.get(id)!.filter.mom
+    assert.deepEqual(s.get('b_aaaaaaa')!.filter, { mom: ['planning', 'impeded', 'doing', 'presenting'], text: 'x' })
+    assert.deepEqual(mom('b_bbbbbbb'), ['planning', 'impeded', 'doing', 'presenting', 'suspended'])
+    assert.deepEqual([mom('b_ccccccc'), mom('b_eeeeeee')], [['planning', 'impeded', 'doing'], ['planning', 'impeded', 'doing', 'presenting', 'closed']])
+    assert.deepEqual([mom('b_ddddddd'), mom('b_fffffff'), mom('b_ggggggg')], [undefined, ['doing', 'presenting'], ['planning', 'presenting', 'closed', 'hibernated']])
+    assert.equal((await onDisk('b_aaaaaaa')).moments, undefined, 'reading writes nothing')
+    await s.set('b_aaaaaaa', { name: 'Novo nome' })
+    const saved = await onDisk('b_aaaaaaa')
+    assert.deepEqual([saved.moments, saved.filter.mom], [2, ['planning', 'impeded', 'doing', 'presenting']], 'the next change writes the mark')
+    // Someone unticks "impedida": the same three names, now with the mark, stay as they are after a restart.
+    await s.set('b_aaaaaaa', { filter: { mom: ['planning', 'doing', 'presenting'] } })
+    const born = await s.create({ name: 'Nasce marcado', filter: { mom: ['planning', 'doing', 'presenting'] } })
+    const again = open(h)
+    await again.ready
+    assert.deepEqual(again.get('b_aaaaaaa')!.filter.mom, ['planning', 'doing', 'presenting'])
+    assert.deepEqual(again.get(born.id)!.filter.mom, ['planning', 'doing', 'presenting'])
   })
 
   test('a file that does not validate is kept: not listed, never written over, named with file and field', async () => {

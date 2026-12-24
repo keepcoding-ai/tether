@@ -93,6 +93,9 @@ export function broadcastCreateRow(query: string): PickItem<string> | undefined 
 /** The name a channel shows: `!nome` for a broadcast, `#nome` for the rest. */
 export const channelLabel = (c: { name: string; kind?: 'broadcast' }): string => `${c.kind === 'broadcast' ? '!' : '#'}${c.name}`
 
+/** The texts that name a channel and no other in the chooser: its `#name` or `!name` typed whole puts it first. */
+export const channelExact = (c: { name: string; kind?: 'broadcast' }): string[] => [channelLabel(c)]
+
 /** Each desk of the agents once, in the agents' order. */
 export function desksOf(agents: readonly BroadcastAgent[]): Array<{ id: string; name: string }> {
   const out = new Map<string, string>()

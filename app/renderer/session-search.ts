@@ -6,8 +6,10 @@
 import type { SearchSource } from './ext-api.ts'
 import { highlightRuns } from './fuzzy.ts'
 import { iconByName } from './icons.ts'
+import { labelChip } from './label-menu.ts'
+import type { Label } from '../shared/label-rules.ts'
 import {
-  activationOf, emptyText, keptSelection, moveSelection, SearchAnswers, searchList, searchPlaceholder, searchTabs, tabPlaceText,
+  activationOf, emptyText, keptSelection, moveSelection, rowChips, SearchAnswers, SEARCH_LIMIT, searchList, searchPlaceholder, searchTabs, tabPlaceText,
   type ItemRow, type SearchHit, type SearchRow, type SearchTab, type TabRow,
 } from './session-search-rules.ts'
 
@@ -49,6 +51,35 @@ export function setupSessionSearch(wrap: HTMLElement, host: SessionSearchHost): 
   /** The listed-only row that shows its id: a late answer redraws the list, and it keeps showing. */
   let shownId: string | undefined
   const answers = new SearchAnswers({ settle: () => render() })
+  /** The label the list is filtered by (a click on a row's chip), shown as a chip in the field. */
+  let filter: Label | undefined
+  const filterSlot = span('ss-filter')
+  input.before(filterSlot)
+
+  /** A chip that acts on mousedown, before the input's blur closes the list (and without picking the row). */
+  const chipButton = (label: Label, title: string, act: () => void): HTMLElement => {
+    const chip = labelChip(label)
+    chip.title = title
+    chip.addEventListener('mousedown', e => { e.preventDefault(); e.stopPropagation(); act() })
+    return chip
+  }
+  const setFilter = (label: Label | undefined): void => {
+    filter = label
+    filterSlot.replaceChildren(...(label ? [chipButton(label, 'Tirar o filtro (Backspace)', () => setFilter(undefined))] : []))
+    input.value = ''
+    placehold()
+    update()
+  }
+
+  /** The list is wider than its box: centred on it, kept inside the toolbar. */
+  const placeList = (): void => {
+    if (!bar) return
+    const b = bar.getBoundingClientRect(), r = box.getBoundingClientRect()
+    const width = Math.min(440, b.width - 16)
+    const left = Math.max(8, Math.min(r.left - b.left + (r.width - width) / 2, b.width - width - 8))
+    list.style.width = `${width}px`
+    list.style.left = `${left - (r.left - b.left)}px`
+  }
 
   const bar = wrap.closest<HTMLElement>('#toolbar')
   const expand = (): void => {
@@ -61,6 +92,7 @@ export function setupSessionSearch(wrap: HTMLElement, host: SessionSearchHost): 
       box.style.left = `${r.left - b.left + (r.width - width) / 2}px`
     }
     wrap.classList.add('expanded')
+    placeList()
   }
   const collapse = (): void => wrap.classList.remove('expanded')
   // The chord on a box that already has the caret: focus does not fire again, so the snapshot is taken here.
@@ -83,7 +115,13 @@ export function setupSessionSearch(wrap: HTMLElement, host: SessionSearchHost): 
       else title.append(document.createTextNode(run.text))
     }
     if (h.ended) row.classList.add('ended')
-    row.append(title, span('ss-place', tabPlaceText(host.placeOf(h.id), h.ended, detail)))
+    row.append(title)
+    if (h.labels) {
+      const { shown, more, rest } = rowChips(h.labels, input.value, filter?.id)
+      row.append(...shown.map(l => chipButton(l, `Filtrar por ${l.name}`, () => setFilter(l))))
+      if (more > 0) { const plus = span('lbl-more', `+${more}`); plus.title = rest; row.append(plus) }
+    }
+    row.append(span('ss-place', tabPlaceText(host.placeOf(h.id), h.ended, detail)))
     if (h.id === shownId) showId(row, h.id)
     return row
   }
@@ -97,7 +135,8 @@ export function setupSessionSearch(wrap: HTMLElement, host: SessionSearchHost): 
   }
 
   const render = (): void => {
-    const sources = host.sources()
+    // Under a label filter only tabs are listed: a source's item wears no label.
+    const sources = filter ? [] : host.sources()
     const said = answers.read(sources, input.value)
     const next = searchList(input.value, hits, said)
     selected = keptSelection(next.rows, listed[selected])
@@ -123,7 +162,7 @@ export function setupSessionSearch(wrap: HTMLElement, host: SessionSearchHost): 
       list.append(head)
       for (const r of group.rows) add(itemRow(r))
     }
-    const show = input.value.trim() !== ''
+    const show = input.value.trim() !== '' || filter !== undefined
     const text = emptyText(listed.length, said.some(a => a.waiting), sources.length)
     if (show && text) {
       const empty = document.createElement('div')
@@ -150,14 +189,14 @@ export function setupSessionSearch(wrap: HTMLElement, host: SessionSearchHost): 
 
   /** A new text: the selection starts again at the first row. */
   const update = (): void => {
-    hits = searchTabs(input.value, snapshot)
+    hits = searchTabs(input.value, snapshot, filter ? snapshot.length : SEARCH_LIMIT, filter?.id)
     listed = []
     selected = -1
     shownId = undefined
     render()
   }
 
-  const clear = (): void => { input.value = ''; hits = []; listed = []; selected = -1; close() }
+  const clear = (): void => { filter = undefined; filterSlot.replaceChildren(); input.value = ''; placehold(); hits = []; listed = []; selected = -1; close() }
 
   const go = (i: number): void => {
     const r = listed[i]
@@ -174,15 +213,18 @@ export function setupSessionSearch(wrap: HTMLElement, host: SessionSearchHost): 
     else r.source.open(r.item.id)
   }
 
-  const placehold = (): void => { input.placeholder = searchPlaceholder(host.sources().map(s => s.noun)) }
+  function placehold(): void { input.placeholder = filter ? '' : searchPlaceholder(host.sources().map(s => s.noun)) }
 
   input.addEventListener('input', update)
-  input.addEventListener('focus', () => { snapshot = host.sessions(); if (input.value.trim() !== '') update() })
+  input.addEventListener('focus', () => { snapshot = host.sessions(); if (input.value.trim() !== '' || filter) update() })
   input.addEventListener('blur', () => { close(); collapse() })
   input.addEventListener('keydown', e => {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault()
       select(moveSelection(selected, e.key === 'ArrowDown' ? 1 : -1, listed.length))
+    } else if (e.key === 'Backspace' && input.value === '' && filter) {
+      e.preventDefault()
+      setFilter(undefined)
     } else if (e.key === 'Enter') {
       e.preventDefault()
       go(selected)

@@ -12,6 +12,7 @@ import arrowsInLineVertical from '@phosphor-icons/core/assets/regular/arrows-in-
 import arrowsOutSimple from '@phosphor-icons/core/assets/regular/arrows-out-simple.svg'
 import arrowsInSimple from '@phosphor-icons/core/assets/regular/arrows-in-simple.svg'
 import bug from '@phosphor-icons/core/assets/regular/bug.svg'
+import paperPlaneTilt from '@phosphor-icons/core/assets/regular/paper-plane-tilt.svg'
 import appWindow from '@phosphor-icons/core/assets/regular/app-window.svg'
 import listNumbers from '@phosphor-icons/core/assets/regular/list-numbers.svg'
 import sortAscending from '@phosphor-icons/core/assets/regular/sort-ascending.svg'
@@ -40,6 +41,7 @@ import eye from '@phosphor-icons/core/assets/regular/eye.svg'
 import sidebarSimple from '@phosphor-icons/core/assets/regular/sidebar-simple.svg'
 import arrowsLeftRight from '@phosphor-icons/core/assets/regular/arrows-left-right.svg'
 import clipboardText from '@phosphor-icons/core/assets/regular/clipboard-text.svg'
+import clipboard from '@phosphor-icons/core/assets/regular/clipboard.svg'
 import chatsCircle from '@phosphor-icons/core/assets/regular/chats-circle.svg'
 import userPlus from '@phosphor-icons/core/assets/regular/user-plus.svg'
 import user from '@phosphor-icons/core/assets/regular/user.svg'
@@ -97,6 +99,7 @@ import swap from '@phosphor-icons/core/assets/regular/swap.svg'
 import copy from '@phosphor-icons/core/assets/regular/copy.svg'
 import pencilSimple from '@phosphor-icons/core/assets/regular/pencil-simple.svg'
 import shieldWarning from '@phosphor-icons/core/assets/regular/shield-warning.svg'
+import bookmarksSimple from '@phosphor-icons/core/assets/regular/bookmarks-simple.svg'
 import slidersHorizontal from '@phosphor-icons/core/assets/regular/sliders-horizontal.svg'
 import star from '@phosphor-icons/core/assets/regular/star.svg'
 import starFill from '@phosphor-icons/core/assets/fill/star-fill.svg'
@@ -213,6 +216,7 @@ const SVG = {
   'arrows-out-simple': arrowsOutSimple,
   'arrows-in-simple': arrowsInSimple,
   bug,
+  'paper-plane-tilt': paperPlaneTilt,
   'arrow-clockwise': arrowClockwise,
   'arrow-u-up-left': arrowUUpLeft,
   'hand-grabbing': handGrabbing,
@@ -288,6 +292,7 @@ const SVG = {
   'pencil-simple': pencilSimple,
   'shield-warning': shieldWarning,
   'sliders-horizontal': slidersHorizontal,
+  'bookmarks-simple': bookmarksSimple,
   star,
   'star-fill': starFill,
   tabs,
@@ -336,6 +341,7 @@ const SVG = {
   'sidebar-simple': sidebarSimple,
   'arrows-left-right': arrowsLeftRight,
   'clipboard-text': clipboardText,
+  clipboard,
   'chats-circle': chatsCircle,
   'user-plus': userPlus,
   user,

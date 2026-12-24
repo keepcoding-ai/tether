@@ -73,6 +73,14 @@ async function bench(channels?: ops.ChannelsPort) {
   return { ctx, delivery, notifier, logs }
 }
 
+/** A new deliverable with one check, passed and delivered; answers the delivery. */
+async function deliverNew(ctx: ops.IssuesCtx, text: string, milestone?: string) {
+  const made = await ops.changeItems(ctx, ANA, { issue: 1, add: { section: 'deliverables', text, passlist: ['abra'], ...(milestone ? { milestone } : {}) } })
+  const { id, passlist } = made.items[0] as { id: string; passlist: { id: string }[] }
+  await ops.passItem(ctx, ANA, { issue: 1, check: passlist[0]!.id })
+  return ops.deliverItem(ctx, ANA, { issue: 1, item: id })
+}
+
 describe('who and which', () => {
   test('the author is the person by her name or the agent by its tab\'s', async () => {
     const { ctx } = await bench()
@@ -109,9 +117,11 @@ describe('the acts', () => {
     await ops.changeItems(ctx, ANA, { issue: 1, ids: ['p2'], state: 'doing' })
     await ops.ask(ctx, ANA, { issue: 1, question: 'qual?' })
     assert.equal((await ops.resolve(ctx, GUGA, { issue: 1, item: 'q4', answer: 'a verde' })).summary.questions, 0)
-    assert.equal((await ops.deliverItem(ctx, ANA, { issue: 1, text: 'a tela', how: 'abra a loja', milestone: 'p1' })).summary.withYou, 1)
+    assert.equal((await deliverNew(ctx, 'a tela', 'p1')).summary.withYou, 1)
     const back = await ops.returnItem(ctx, GUGA, { issue: 1, item: 'd5', note: 'falta o rodapé' })
-    assert.deepEqual([back.summary.stage, back.items.map((i) => i.id)], ['doing', ['p6', 'd5']])
+    assert.deepEqual([back.summary.stage, back.items.map((i) => i.id)], ['doing', ['p7', 'd5']])
+    await assert.rejects(ops.deliverItem(ctx, ANA, { issue: 1, item: 'd5' }), code('bad-state', /c6 "abra"/))
+    await ops.passItem(ctx, ANA, { issue: 1, check: 'c6' })
     await ops.deliverItem(ctx, ANA, { issue: 1, item: 'd5' })
     assert.equal((await ops.approveItems(ctx, GUGA, { issue: 1, items: ['d5'] })).summary.approved, 1)
     const set = await ops.setProperties(ctx, GUGA, { issue: 1, description: 'corpo', to: 'bia', owner: '' })
@@ -140,7 +150,7 @@ describe('the notices', () => {
     delivery.arrive()
 
     await ops.ask(ctx, ANA, { issue: 1, question: 'qual?' })
-    await ops.deliverItem(ctx, ANA, { issue: 1, text: 'a tela', how: 'abra' })
+    await deliverNew(ctx, 'a tela')
     await ops.setProperties(ctx, GUGA, { issue: 1, title: 'Deploy novo' })
     assert.deepEqual(await told(), [])
 
@@ -181,19 +191,70 @@ describe('the notices', () => {
     await assert.rejects(ops.resolve(ctx, ANA, { issue: 1, item: 'q1', answer: 'x', reopen: true }), /se contradizem/)
   })
 
-  test('the agent the issue is for hears of a delivery, with how to check it; the owner hears of her approval', async () => {
+  test('the agent the issue is for hears of a delivery, with how many checks passed; the owner hears of her approval', async () => {
     const { ctx, delivery, notifier } = await bench()
     await ops.createIssue(ctx, ANA, { title: 'Deploy', to: 'bia' })
-    await ops.deliverItem(ctx, ANA, { issue: 1, text: 'a tela', how: 'abra a loja' })
+    await deliverNew(ctx, 'a tela')
     await notifier.settled()
     assert.deepEqual(delivery.sent.map((s) => s.slot), ['b1'])
-    assert.match(delivery.sent[0]!.msg.body, /d1: ana .*Como conferir: abra a loja/)
+    assert.match(delivery.sent[0]!.msg.body, /d1: ana .*entregou "a tela"\. Passou em 1 verificação/)
     await ops.approveItems(ctx, BIA, { issue: 1, items: ['d1'] })
     await notifier.settled()
     assert.match(delivery.waiting().find((w) => w.slot === 'a1')!.body, /d1: bia aprovou/)
     await ops.setProperties(ctx, ANA, { issue: 1, owner: 'bia' })
     await notifier.settled()
     assert.equal(delivery.waiting().find((w) => w.slot === 'b1')!.body.split('\n').length, 2)
+  })
+
+  test('whom the issue is for hears once of a step that waits for its answer, by either verb; not of a change that keeps the question, a refusal, a plain question or its own act', async () => {
+    const { ctx, delivery, notifier } = await bench()
+    const told = async (): Promise<[string, string][]> => { await notifier.settled(); const out = delivery.waiting().map((w): [string, string] => [w.slot, w.body]); delivery.arrive(); return out }
+    await ops.createIssue(ctx, ANA, { title: 'Deploy', to: 'bia', plan: 'um\ndois' })
+    await ops.ask(ctx, ANA, { issue: 1, question: 'solta?' })
+    await assert.rejects(ops.ask(ctx, ANA, { issue: 1, question: 'x?', holds: 'p1', review: '40d' }), code('bad-hold'))
+    assert.deepEqual(await told(), [])
+
+    await ops.ask(ctx, ANA, { issue: 1, question: 'qual?', holds: 'p1' })
+    const [first, ...others] = await told()
+    assert.deepEqual([first![0], others.length, first![1].split('\n').length], ['b1', 0, 1])
+    assert.match(first![1], /q4: ana precisa da sua resposta: "qual\?"\. A pergunta segura o passo p1 "um".*issues_resolve \{"issue":"#1","item":"q4"/)
+    await ops.changeItems(ctx, ANA, { issue: 1, ids: ['p1'], hold: { review: '3h' } })
+    assert.deepEqual(await told(), [])
+    await ops.changeItems(ctx, ANA, { issue: 1, ids: ['p2'], state: 'blocked', hold: { reason: 'r', wait: { question: 'q3' } } })
+    assert.deepEqual((await told()).map(([s, b]) => [s, b.split('\n').length, /q3: .*o passo p2 "dois", por este motivo: r\./.test(b)]), [['b1', 1, true]])
+
+    await ops.resolve(ctx, BIA, { issue: 1, item: 'q4', answer: 'azul' })
+    assert.deepEqual((await told()).map(([s, b]) => [s, /o passo p1 "um", que continua impedido: agora é a sua vez/.test(b)]), [['a1', true]])
+    assert.equal((await ops.readDocument(ctx, 1)).plan[0]!.state, 'blocked')
+    await ops.ask(ctx, BIA, { issue: 1, question: 'eu mesma?', holds: 'p1' })
+    assert.deepEqual(await told(), [], 'the one who acted')
+    await ops.setProperties(ctx, ANA, { issue: 1, to: '' })
+    await ops.ask(ctx, ANA, { issue: 1, question: 'e você?', holds: 'p1' })
+    assert.deepEqual(await told(), [], 'the person')
+  })
+
+  test('voltar a planejar ends the impediments in the same act; the open questions stay; a step doing refuses it all', async () => {
+    const { ctx, delivery, notifier } = await bench()
+    await ops.createIssue(ctx, ANA, { title: 'Deploy', plan: 'um\n> dois' })
+    await ops.ask(ctx, ANA, { issue: 1, question: 'qual?', holds: 'p1' })
+    await assert.rejects(ops.setProperties(ctx, GUGA, { issue: 1, started: false }), code('bad-state', /p2 "dois"/))
+    assert.equal((await ops.readDocument(ctx, 1)).plan[0]!.state, 'blocked')
+    await ops.changeItems(ctx, ANA, { issue: 1, ids: ['p2'], state: 'planned' })
+    const r = await ops.setProperties(ctx, GUGA, { issue: 1, started: false, title: 'Outro' })
+    assert.deepEqual([r.summary.started, r.summary.hold, r.summary.title, r.items.map((i) => i.id)], [false, undefined, 'Outro', ['p1']])
+    assert.deepEqual(r.entries.map((e) => [e.act, e.by]), [['set', 'user'], ['set', 'user'], ['state', 'user']])
+    assert.match(r.entries[2]!.text, /^marcou "um" como a fazer; estava \S+: qual\?; espera a resposta de q3/)
+    const doc = await ops.readDocument(ctx, 1)
+    assert.deepEqual([doc.plan[0]!.state, doc.plan[0]!.hold, doc.questions[0]!.state], ['planned', undefined, 'open'])
+    // The owner is told, once; of its own gesture, not.
+    await notifier.settled()
+    assert.deepEqual(delivery.waiting(), [{ slot: 'a1', body: '#1 "Outro": Guga voltou a issue a planejar: os impedimentos acabaram, e os passos que estavam impedidos voltaram para "a fazer" → issues_read {"issue":"#1"}' }])
+    delivery.arrive()
+    await ops.changeItems(ctx, ANA, { issue: 1, ids: ['p1'], state: 'doing' })
+    await ops.changeItems(ctx, ANA, { issue: 1, ids: ['p1'], state: 'planned' })
+    await ops.setProperties(ctx, ANA, { issue: 1, started: false })
+    await notifier.settled()
+    assert.deepEqual(delivery.waiting(), [])
   })
 
   test('a delivery that fails does not fail the act: it is logged, and its line goes with the next', async () => {
@@ -292,6 +353,22 @@ describe('the issue and the channel', () => {
     const untied = await ops.linkChannel(ctx, GUGA, { issue: 1, channel: '' })
     assert.deepEqual([untied.summary.channel, untied.entries[0]!.text], [undefined, 'desligou a issue do canal #mesa-x'])
     assert.equal(fc.said.at(-1)!.id, 'c_mesa')
+  })
+
+  test('the tie time: written at birth in a channel, on a tie and on a move, gone on untie; the list carries it, closed ones too', async () => {
+    const fc = fakeChannels(ROOMS)
+    const { ctx } = await bench(fc.port)
+    const born = await ops.createIssue(ctx, ANA, { title: 'Deploy', channel: 'obra' })
+    const file = async (): Promise<string | undefined> => (await ctx.store.get(born.summary.id)).issue.channelAt
+    assert.equal(born.summary.channelAt, born.summary.created)
+    assert.equal(await file(), born.summary.created)
+    const moved = await ops.linkChannel(ctx, GUGA, { issue: 1, channel: 'mesa-x' })
+    assert.ok(moved.summary.channelAt! >= born.summary.created)
+    assert.equal(await file(), moved.summary.channelAt, 'read back from the file')
+    await ops.close(ctx, GUGA, { issue: 1 })
+    assert.equal((await ops.listIssues(ctx, { channel: 'mesa-x', stage: ['closed'] })).issues[0]!.channelAt, moved.summary.channelAt)
+    const untied = await ops.linkChannel(ctx, GUGA, { issue: 1, channel: '' })
+    assert.deepEqual([untied.summary.channelAt, await file()], [undefined, undefined])
   })
 
   test('a join the rules refuse leaves the link standing, with a note of the tether in the activity and no delivery', async () => {

@@ -13,8 +13,13 @@
 .pa-st { flex: none; margin-left: auto; padding-left: 8px; font-size: 11.5px; line-height: 18px; font-weight: 400; white-space: nowrap; color: var(--fg-dim); }
 .pa-n { font-size: 11.5px; font-weight: 400; color: var(--fg-dim); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .pa-why { display: block; font-size: 12px; line-height: 1.45; color: var(--fg-dim); font-style: normal; overflow-wrap: anywhere; white-space: pre-line; }
+/* What holds the step, in short: it leads to "O que impede". */
+.pa button.pa-see { width: fit-content; max-width: 100%; margin: 0; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--pa-warn); font-size: 12px; text-align: left; text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 45%, transparent); text-underline-offset: 3px; cursor: pointer; }
+.pa button.pa-see:hover { text-decoration-color: currentColor; }
+.pa button.pa-see:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
 /* Colour only where something asks for attention. */
+.pa .pa-main.marked > .pa-st { color: var(--pa-warn); }
 .pa .pa-doing > .pa-main :is(.pa-g, .pa-st), .pa .pa-ln.doing b { color: var(--pa-ok); }
 .pa .pa-blocked > .pa-main :is(.pa-g, .pa-st), .pa .pa-ln.blocked b { color: var(--pa-warn); }
 
@@ -86,9 +91,9 @@
   0%, 60% { background: color-mix(in srgb, var(--accent) 16%, var(--frame-bg)); box-shadow: inset 0 0 0 1.5px var(--accent); }
   100% { box-shadow: inset 0 0 0 1.5px transparent; }
 }
-/* News: a dot at the row's start (the item changed since she saw it; a folded group or run, something inside it). It flashes once when it arrives while the plan is on show. */
-.pa .pa-r.news > .pa-main, .pa .pa-f.news > .pa-main { position: relative; }
-.pa .pa-r.news > .pa-main::before, .pa .pa-f.news > .pa-main::before { content: ''; position: absolute; left: 2px; top: 50%; width: 6px; height: 6px; margin-top: -3px; border-radius: 50%; background: var(--x-alert, var(--accent)); }
+/* News: the ring (issues.css) before the words of the row (the item changed since she saw it; a folded group or run, something inside it). The row flashes once when it arrives while the plan is on show. */
+.pa .is-ring { margin-right: 6px; }
+.pa .pa-ti > .is-ring { border-color: var(--fg); }
 .pa .pa-r.flash, .pa .pa-f.flash { animation: pa-flash 1.6s ease-out; }
 @keyframes pa-flash {
   0% { background: color-mix(in srgb, var(--accent) 14%, var(--frame-bg)); }
@@ -100,11 +105,14 @@
   .pa .pa-r.hit { animation-timing-function: step-end; }
 }
 
-/* A narrow pane gives the room to the name: the count stays, the drawing of it leaves. */
+/* A narrow pane gives the room to the name: the count stays, the drawing of it leaves (the section's header loses its bar whole). */
+@container pane (max-width: 600px) { .is-sum > .pa-bar { display: none; } }
 @container pane (max-width: 600px) { .pa-hd .pa-bar { width: 40px; } .pa-hd .pa-st { min-width: 50px; padding-left: 6px; } .pa-pr { gap: 6px; } }
 @container pane (max-width: 440px) { .pa-hd .pa-bar { display: none; } .pa-hd .pa-st { min-width: 0; } .pa-pr .pa-n { min-width: 0; } }
+/* A narrow pane: a long state word ("deixado de lado") breaks before the title loses its 8ch (issues.css). */
+@container pane (max-width: 440px) { .pa-hd .pa-st { white-space: normal; } }
 /* A very narrow pane: the title keeps the whole width and breaks by word; the count and the state go to their own lines under it (never letter by letter). */
-@container pane (max-width: 320px) {
+@container pane (max-width: 259px) {
   .pa-hd { grid-template-columns: auto auto minmax(0, 1fr); }
   .pa-hd > .pa-pr, .pa-hd > .pa-st { grid-column: 3; justify-content: flex-start; padding-left: 0; text-align: left; }
   .pa-hd > .pa-st:empty { display: none; }

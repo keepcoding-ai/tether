@@ -384,6 +384,25 @@ const make = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, 
   return e
 }
 
+/**
+ * The node a row's open block goes before (`null`: the end); undefined for a row with no fixed place, where it goes under the line.
+ * A question or a delivery that waits: after the texts, before what acts.ts puts there. A returned delivery: right after the title.
+ */
+function slotOf(row: HTMLElement, block: HTMLElement): ChildNode | null | undefined {
+  const { k, st } = row.dataset
+  const kids = ([...row.childNodes] as HTMLElement[]).filter((c) => c !== block)
+  if (k === 'deliverable' && st === 'returned') return kids[kids.findIndex((c) => c.classList?.contains('is-ti')) + 1] ?? null
+  if ((k === 'question' && (st === 'open' || st === 'taken')) || (k === 'deliverable' && st === 'delivered')) return kids.find((c) => c.dataset?.own !== undefined && c.dataset.own !== 'box') ?? null
+  return undefined
+}
+
+/** Puts a row's block in its place (`slotOf`); one already there is not touched, so it keeps the focus. */
+export function placeBlock(row: HTMLElement, block: HTMLElement): void {
+  const slot = slotOf(row, block)
+  if (block.parentElement === row && (slot === undefined || block.nextSibling === slot)) return
+  row.insertBefore(block, slot ?? null)
+}
+
 export class Blocks {
   private readonly p: BlocksPorts
   private readonly entries = new Map<string, Entry>()
@@ -419,7 +438,7 @@ export class Blocks {
 
   // ---- the rows ----------------------------------------------------------------------------
 
-  /** A row was made or repainted: its sign is there exactly when the item has a block, and an open block goes back under it. */
+  /** A row was made or repainted: its sign is there exactly when the item has a block, and an open block goes back to its place in it. */
   decorate(h: PlanRowHook): void {
     const sign = h.actions.querySelector<HTMLButtonElement>(':scope > .is-bs')
     if (!h.block) {
@@ -433,6 +452,8 @@ export class Blocks {
     const entry = this.entries.get(h.id)
     // Out of the page alone or inside a row that left it: this row is the item's now.
     if (entry && !this.p.root.contains(entry.el)) h.mount(entry.el)
+    // The row changed its form around the block (a delivery that now waits): it goes to the place of the new one.
+    else if (entry && entry.el.parentElement === h.element) this.hold(() => { placeBlock(h.element, entry.el) })
   }
 
   private makeSign(into: HTMLElement): HTMLButtonElement {
@@ -457,12 +478,12 @@ export class Blocks {
     return this.p.root.querySelector<HTMLElement>(`[data-id="${id}"], [data-key="${id}"]`) ?? undefined
   }
 
-  /** Puts the block under its row: after the strip of a milestone's card and after an attachment's row, inside any other row. */
+  /** Puts the block with its row: after a milestone's card row and after an attachment's row, inside any other (`placeBlock`). */
   private mount(id: string, el: HTMLElement): boolean {
     const row = this.rowOf(id)
     if (!row) return false
     if (attachmentName(id) !== undefined || row.parentElement?.classList.contains('pa-m')) row.after(el)
-    else row.append(el)
+    else placeBlock(row, el)
     return true
   }
 

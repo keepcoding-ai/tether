@@ -15,11 +15,11 @@ const kindOf = (e: E): IdentityKind | undefined =>
 const text = (es: readonly E[]): string[] => es.map(e => (e === SEP ? '—' : e.label))
 
 describe('identityKinds', () => {
-  test('an agent: name, emblem, colour, in that order', () => {
-    assert.deepEqual(identityKinds({ canRename: true, hasEmblem: true, isSlot: true }), ['rename', 'emblem', 'hue'])
+  test('an agent: name, emblem, labels, colour, in that order', () => {
+    assert.deepEqual(identityKinds({ canRename: true, hasEmblem: true, isSlot: true }), ['rename', 'emblem', 'labels', 'hue'])
   })
   test('a pane with no slot has no colour (it lives in the slot)', () => {
-    assert.deepEqual(identityKinds({ canRename: true, hasEmblem: true, isSlot: false }), ['rename', 'emblem'])
+    assert.deepEqual(identityKinds({ canRename: true, hasEmblem: true, isSlot: false }), ['rename', 'emblem', 'labels'])
   })
   test('nothing to edit: an empty block', () => {
     assert.deepEqual(identityKinds({ canRename: false, hasEmblem: false, isSlot: false }), [])

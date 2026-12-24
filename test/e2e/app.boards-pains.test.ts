@@ -10,14 +10,14 @@
 // (stage, owner, tags, desk, pause, what it holds: questions and deliveries) are read from the daemon at the start and after EVERY gesture; a
 // gesture may change only what the person asked for (the diff is asserted exactly), and after each undo the snapshot equals the one before
 // the gesture. At the end everything equals the start except what cannot be undone by design: the approval and the return sent after their 5 s.
-// Plus the count: the whole walk makes no timer of the board but the 5 s hold, a rest with the pass open makes none, a hidden board redraws nothing.
+// Plus the count: the whole walk makes no timer of the board but the 5 s hold and one deadline one-shot (an impeded issue's), a rest with the pass open makes none, a hidden board redraws nothing.
 // Run alone: node --test test/e2e/app.boards-pains.test.ts   (one E2E at a time: the build is remade)
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
 import type { Page } from 'playwright-core'
 import { removeHome, tempHome, uniquePipe } from '../unit/daemon.helpers.ts'
-import { ask, build, follow, freeRamGB, launch, Owner, seedIssue, sleep, snap, writeSettings, type StageName } from './boards-kit.ts'
+import { ask, build, follow, freeRamGB, launch, Owner,seedIssue, sleep, snap, untilTrue, writeSettings, type StageName } from './boards-kit.ts'
 import { COUNTER_SCRIPT, counted, mark } from './boards-perf-kit.ts'
 
 declare const window: any
@@ -32,19 +32,19 @@ const id = (n: number): string => `i_${String(n).padStart(7, '0')}`
 const N = 12
 type Owned = { id: string; name: string } | null
 // number, title, stage, tags, owner, days since the last change, what waits for the person
-const ISSUES: [string, StageName, string[], Owned, number, { asks?: { question: string; suggestion?: string }[]; deliveries?: { text: string; how: string }[] }][] = [
+const ISSUES: [string, StageName, string[], Owned, number, { asks?: { question: string; suggestion?: string }[]; deliveries?: { text: string; passlist: string[] }[] }][] = [
   ['Escolher a cor da sala', 'planning', ['casa'], GOD, 1, { asks: [{ question: 'Qual cor para a sala?', suggestion: 'verde' }] }],
-  ['Tela de entrada', 'planning', ['loja'], GOD, 2, { deliveries: [{ text: 'a tela de entrada', how: 'abra a loja' }] }],
+  ['Tela de entrada', 'planning', ['loja'], GOD, 2, { deliveries: [{ text: 'a tela de entrada', passlist: ['abra a loja'] }] }],
   ['Revisar o contrato', 'planning', ['casa'], KNOT, 3, { asks: [{ question: 'Qual o prazo?' }] }],
-  ['Trocar a lâmpada', 'planning', [], KNOT, 4, { deliveries: [{ text: 'a lâmpada nova', how: 'ligue o interruptor' }] }],
+  ['Trocar a lâmpada', 'planning', [], KNOT, 4, { deliveries: [{ text: 'a lâmpada nova', passlist: ['ligue o interruptor'] }] }],
   ['Pintar a cerca', 'planning', ['obra'], GOD, 20, {}],
   ['Lixar a mesa', 'doing', ['obra'], GOD, 2, { asks: [{ question: 'Qual lixa?' }] }],
-  ['Fechar a conta', 'doing', ['loja'], KNOT, 3, { deliveries: [{ text: 'a conta fechada', how: 'confira o extrato' }] }],
+  ['Fechar a conta', 'doing', ['loja'], KNOT, 3, { deliveries: [{ text: 'a conta fechada', passlist: ['confira o extrato'] }] }],
   ['Som do terminal', 'doing', [], null, 1, {}],
   ['Menu lento', 'doing', ['obra'], null, 2, {}],
   ['Conta antiga', 'planning', ['casa'], GOD, 25, {}],
   ['Janela emperrada', 'presenting', ['casa'], GOD, 3, {}],
-  ['Muro velho', 'closed', ['obra'], KNOT, 9, {}],
+  ['Muro velho', 'closed', ['obra'], KNOT, 6, {}],
 ]
 
 test('boards pains: order, one by one, many at once, columns and tidy up, walked as the person does; no gesture moves a stage; every undo gives back everything', { timeout: 1_200_000 }, async () => {
@@ -168,15 +168,15 @@ test('boards pains: order, one by one, many at once, columns and tidy up, walked
     await waitOrder(move(own0, 0, 2))
     await page.keyboard.press('Control+z')
     await waitOrder(own0)
-    await page.waitForFunction(async b => { const o = (await window.tether.request({ t: 'ext-request', ext: 'boards', name: 'read', args: { id: b } })).result.board.order; return !o || o.length === 0 }, bid)
+    await untilTrue('the record to hold no order', async () => { const o = (await ask<any>(page, 'boards', 'read', { id: bid })).board.order; return !o || o.length === 0 })
     await changed('Alt+arrows and their undo', [])
     // the row menu: put first, put last
     await pane.locator(`.bd-lr[data-key="${own0[6]}"]`).hover()
-    await pane.locator(`.bd-lr[data-key="${own0[6]}"] .bd-rm`).click()
+    await pane.locator(`.bd-lr[data-key="${own0[6]}"] .bd-qa [data-qa="more"]`).click()
     await page.locator('#ctx-menu li[data-row-id="boards.put-last"]').click()
     await waitOrder(move(own0, 6, 11))
     await pane.locator(`.bd-lr[data-key="${own0[8]}"]`).hover()
-    await pane.locator(`.bd-lr[data-key="${own0[8]}"] .bd-rm`).click()
+    await pane.locator(`.bd-lr[data-key="${own0[8]}"] .bd-qa [data-qa="more"]`).click()
     await page.locator('#ctx-menu li[data-row-id="boards.put-first"]').click()
     const afterLast = move(own0, 6, 11)
     await waitOrder(move(afterLast, afterLast.indexOf(own0[8]!), 0))
@@ -193,7 +193,7 @@ test('boards pains: order, one by one, many at once, columns and tidy up, walked
     await page.mouse.up()
     await waitOrder(move(o1, 5, 1))
     await pane.locator('.bd-dl').first().waitFor({ state: 'detached' })
-    await page.waitForFunction(async ([b, w]) => (await window.tether.request({ t: 'ext-request', ext: 'boards', name: 'read', args: { id: b } })).result.board.order?.join() === (w as string[]).join(), [bid, move(o1, 5, 1)] as const)
+    await untilTrue('the record to hold the dragged order', async () => (await ask<any>(page, 'boards', 'read', { id: bid })).board.order?.join() === move(o1, 5, 1).join())
     await lundo() // the drag is undone; the row menu moves were written before it (their own undo was replaced by the next note)
     await waitOrder(o1)
     await changed('the row menu, the grip and the undo of the drag', [])
@@ -246,7 +246,9 @@ test('boards pains: order, one by one, many at once, columns and tidy up, walked
     assert.equal(await inField(1), true, 'the keyboard is in the field')
     await page.keyboard.press('Enter')
     await until((s) => s.one.open === id(2))
+    // It never started: an open question leaves it in "planning", before and after the answer (rules.ts `stageOf`).
     const b1 = await changed('follow the suggestion of 1', ['1.items'])
+    assert.deepEqual([b1[1].stage, cur[1].stage], ['planning', 'planning'])
     assert.match(await foot(), /Respondida: “verde”/)
     await lundo()
     await until((s) => s.one.open === id(1) && s.one.asks > 0)
@@ -345,14 +347,16 @@ test('boards pains: order, one by one, many at once, columns and tidy up, walked
     await lundo()
     await until((s) => s.many.note === undefined && !s.many.busy && s.many.chosen.length === 3)
     await restored('undo of the mesa', bD)
-    // suspend on three, with a reason: they stay in their moment and in sight; one undo resumes exactly those
+    // suspend on three, with a reason: they stay in sight; the "doing" one (7) reads "impeded" while paused, the ones that never started
+    // (1 and 3) stay in "planning"; one undo resumes exactly those
     await choose([1, 3, 7])
     await pane.locator('.bd-lbat [data-k="suspend"]').click()
     await until((s) => /^Suspender 3/.test(s.many.ask || ''))
     await page.keyboard.type('espera o cliente')
     await page.keyboard.press('Enter')
     await until((s) => /suspensas/.test(s.many.note || '') && !s.many.busy)
-    const bS = await changed('suspend 1, 3, 7', ['1.pause', '3.pause', '7.pause'])
+    const bS = await changed('suspend 1, 3, 7', ['1.pause', '3.pause', '7.pause', '7.stage'])
+    assert.deepEqual([1, 3, 7].map(n => [bS[n].stage, cur[n].stage]), [['planning', 'planning'], ['planning', 'planning'], ['doing', 'impeded']])
     for (const n of [1, 3, 7]) assert.equal(await row(n).count(), 1, `issue ${n} stays in sight`)
     await lundo()
     await until((s) => s.many.note === undefined && !s.many.busy && s.many.chosen.length === 3)
@@ -456,8 +460,14 @@ test('boards pains: order, one by one, many at once, columns and tidy up, walked
     const whole = await counted(page, app)
     const walkTimers = await page.evaluate(() => (window.__cnt.made as [string, string][]).map(([k, s]) => [k, s] as const))
     const boardMade = walkTimers.filter(([, s]) => /\bat (?:new )?(?:Board\w*|OneFlow|ManyFlow|ViewWatcher|ListView|PanelView|Hold)[. ]/.test(s) && !/Hold\.start/.test(s) && !/onBlur/.test(s))
-    console.log(`walk: timers made ${whole.made} (board's own besides the hold: ${boardMade.length}), requests ${whole.requests} (boards ${whole.boardRequests})`)
-    assert.deepEqual(boardMade.map(([k]) => k), [], 'the whole walk makes no timer of the board but the hold of an approval or return')
+    // A board in sight holds one one-shot aimed at the nearest deadline of its impeded issues (issues/renderer/deadline.ts). Exactly one
+    // is made here: once the approval of 2 is sent, that issue has started, nothing of it is being done and nothing waits, so its summary
+    // says when its owner is asked. Repaints with the same moment keep the timer, so a second one would be churn.
+    const deadlines = boardMade.filter(([, s]) => /\bat DeadlineTimer\.aim\b/.test(s))
+    const others = boardMade.filter((m) => !deadlines.includes(m))
+    console.log(`walk: timers made ${whole.made} (board's own besides the hold: ${others.length}, deadline: ${deadlines.length}), requests ${whole.requests} (boards ${whole.boardRequests})`)
+    assert.deepEqual(others.map(([k]) => k), [], 'the whole walk makes no timer of the board but the hold of an approval or return and the deadline one')
+    assert.equal(deadlines.length, 1, 'one deadline timer for the whole walk')
     await mark(page, app, false)
     // a rest with the pass open on a row: no timer, no frame, no request of the board
     await title(7).focus()

@@ -5,6 +5,7 @@ import { applyItem } from '../../extensions/issues/item-rules.ts'
 import { applyOutline, formatOutline, parseOutline } from '../../extensions/issues/outline-rules.ts'
 import { IssueError } from '../../extensions/issues/rules.ts'
 import { emptyItems, ItemsDoc } from '../../extensions/issues/schema.ts'
+import { planOf } from './issues-hold-fixture.ts'
 
 const ANA = { by: 'a1', byName: 'ana', at: '2026-12-12T10:00:00.000Z' }
 const code = (c: string, words: RegExp) => (e: unknown): boolean => e instanceof IssueError && e.code === c && words.test(e.message)
@@ -23,7 +24,8 @@ const WHOLE = [
 
 describe('outline', () => {
   test('marks, whys and levels go in and come back the same', () => {
-    const { doc } = applyOutline(emptyItems(ANA), { outline: WHOLE }, ANA)
+    // The `!` is only written back: the step goes in with no mark and is blocked with its impediment.
+    const doc = planOf(emptyItems(ANA), WHOLE, ANA)
     ItemsDoc.parse(doc)
     assert.deepEqual(doc.plan.map((i) => [i.id, i.parent, i.state, i.text, i.why]), [
       ['p1', undefined, 'planned', 'Base', 'sem ela nada anda'],
@@ -72,6 +74,8 @@ describe('outline', () => {
     bad(`a\n${'x'.repeat(501)}`, /linha 2 .*501.*500/)
     bad(`a | ${'x'.repeat(4001)}`, /linha 1 .*4001/)
     bad('> M\n  x a', /linha 2 .*"M".*marca ">"/)
+    bad('a\n  ! b | espera', /linha 2 .*não nasce impedido.*motivo, saída e prazo.*issues_item \{.*"hold".*\. ! /)
+    assert.equal(parseOutline('. ! b')[0]!.text, '! b')
     bad('\n \n', /sem nenhuma linha/)
   })
 })

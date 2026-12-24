@@ -5,11 +5,11 @@
 //   menu of the issue's row in the pad), issue-item (a deliverable's menu), issue-closed, issue-channel, workflow-more (the pad's detail).
 // What it asserts, by row id (never by a word), and prints to the log:
 //   1. the ⋯, the header's right click and the tab's right click start with the heading "Dono: … · para …" and then read the same rows:
-//      Renomear…, Emblema…, Espiar, Mover… | Discutir, Discutir com outro… › | Etiquetas…, Pessoas ›, Canal ›, Mesa ›, Workflow (a group of one row is drawn as that row) |
+//      Renomear…, Emblema…, Etiquetas › (the tab's), Espiar, Mover… | Discutir, Discutir com outro… › | Etiquetas da issue…, Pôr na prancheta ›, Pessoas ›, Canal ›, Levar para ›, Workflow (a group of one row is drawn as that row) |
 //      Novo ›, Dormir ›, Pasta e link › | Ações rápidas… | Fechar a issue, Fechar; the close is last, no separator leads, trails or doubles;
 //   2. a shared workflow's ⋯ in the pad's detail (a link opens it there, never as a tab): Editar, Aplicar numa issue, Discutir | Pasta e link › | Apagar;
 //   3. the pad's row: its own rows on top, then the same groups, and no Mover…; "Ações rápidas…" before "Fechar a issue", the last row; the closed issue has Reabrir and no Fechar a issue.
-// The collapsed groups are drawn with the id `group:<label>` (Pessoas, Canal, Mesa, Workflow, Novo, Dormir, Pasta e link, Guia); one with a single row is that row.
+// The collapsed groups are drawn with the id `group:<label>` (Etiquetas, Discutir com outro…, Pôr na prancheta, Pessoas, Canal, Levar para, Workflow, Novo, Dormir, Pasta e link, Guia); one with a single row is that row.
 // Run alone: node --test test/e2e/app.issues-menu-groups.test.ts   (TETHER_* unset; one E2E at a time; BOARDS_NO_BUILD=1 skips the build)
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -57,7 +57,7 @@ test('issue menus in groups: the ⋯, the right clicks, the pad row and the work
   writeSettings(home, { extensions: { enabled: ['issues', 'channels'] } })
   const pipe = uniquePipe(home)
   // The open one: owner, a plan item, an open question and a delivered deliverable. The closed one: closed.
-  const open = seedIssue(home, 1, OPEN_TITLE, 'doing', [], { owner: GOD, asks: [{ question: 'Posso seguir?' }], deliveries: [{ text: 'A parede pintada', how: 'Veja a sala' }] })
+  const open = seedIssue(home, 1, OPEN_TITLE, 'doing', [], { owner: GOD, asks: [{ question: 'Posso seguir?' }], deliveries: [{ text: 'A parede pintada', passlist: ['Veja a sala'] }] })
   const closed = seedIssue(home, 2, CLOSED_TITLE, 'closed', [], { owner: GOD })
   const own = new Owner()
   try {
@@ -98,9 +98,9 @@ test('issue menus in groups: the ⋯, the right clicks, the pad row and the work
 
     // The block the design says an issue's menu has; the description and the flip are optional rows of the "set" block.
     const ISSUE_BLOCKS = [
-      ['issues.rename', 'tab.emblem', 'tab.peek', 'issues.move'],
-      ['issues.discuss', 'issues.discuss-other'],
-      ['issues.tags', 'group:Pessoas', 'group:Canal', 'group:Mesa', 'issues.wf-apply'],
+      ['issues.rename', 'tab.emblem', 'group:Etiquetas', 'tab.peek', 'issues.move'],
+      ['issues.discuss', 'group:Discutir com outro canal ou agente'],
+      ['issues.tags', 'group:Pôr na prancheta', 'group:Pessoas', 'group:Canal', 'group:Levar para', 'issues.wf-apply'],
       ['group:Novo', 'group:Dormir', 'group:Pasta e link'],
       ['menu.quick-actions'],
       ['issues.close', 'tab.close'],
@@ -135,7 +135,7 @@ test('issue menus in groups: the ⋯, the right clicks, the pad row and the work
 
     for (const t of ['dark', 'light'] as const) {
       theme = t
-      await page.evaluate((x) => window.__tether.runCommand(`theme.${x}`), theme)
+      await page.evaluate((x) => (globalThis as unknown as { tether: { setTheme(s: string): void } }).tether.setTheme(x), theme)
       await page.waitForFunction((x) => document.documentElement.dataset.theme === x, theme)
 
       // ---- 1. the open issue: the ⋯, then its submenus ----

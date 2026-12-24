@@ -17,6 +17,7 @@ import {
   activityOf, boardIssuesOf, boardMoreOf, boardOf, cardActsOf, DELIVERABLE_NAMES, effortDocOf, issueActsOf, issueDocOf, issueEditOf,
   ITEMS_TEXT as T, joinPage, refusalOf, shortWhen, STAGE_NAMES, STATUS_NAMES, STEP_NAMES, tagsOf, touches,
   type ActivityLine, type BoardRow, type CardAct, type EffortDoc, type IssueDoc, type IssueRow, type ItemChanged, type StagePage, type ThingKind,
+  type Deliverable,
 } from './items-rules.ts'
 import type { Reply } from './live.ts'
 import { el } from './ui-lite.ts'
@@ -224,6 +225,21 @@ function activityPart(lines: readonly ActivityLine[], more: boolean, onMore: () 
 
 // ---------------------------------------------------------------- an issue
 
+/** The checks of a deliverable, one per line, only to read: passed, still to pass, or (delivered without a mark: of before them) a dot. */
+function passlist(d: Deliverable): HTMLElement {
+  const delivered = d.state === 'delivered' || d.state === 'approved'
+  const ul = el('ul', 'it-pass')
+  for (const c of d.passlist) {
+    const li = el('li', c.passed ? 'ok' : delivered ? 'dot' : 'todo')
+    const mark = el('span', 'it-mk')
+    mark.setAttribute('role', 'img')
+    mark.setAttribute('aria-label', c.passed ? 'passada' : delivered ? 'sem marca' : 'por passar')
+    li.append(mark, el('span', '', c.text))
+    ul.append(li)
+  }
+  return ul
+}
+
 export function mountIssue(place: HTMLElement, issueId: string, d: ThingDeps): ThingScreen {
   let doc: IssueDoc | undefined
   let lines: ActivityLine[] = []
@@ -354,7 +370,8 @@ export function mountIssue(place: HTMLElement, issueId: string, d: ThingDeps): T
         const card = el('div', `it-d st-${x.state}`)
         card.dataset.item = x.id
         card.append(el('p', 'it-qt', x.text), el('p', 'it-dim', DELIVERABLE_NAMES[x.state]))
-        if (x.how) card.append(el('p', 'it-dim', x.how))
+        if (x.description) card.append(el('p', 'it-dim it-desc', x.description))
+        if (x.passlist.length > 0) card.append(passlist(x))
         if (x.note) card.append(el('p', 'it-dim', x.note))
         if (can.decide.includes(x.id)) {
           const t = box(drafts, `d:${x.id}`, T.returnNote, 1)

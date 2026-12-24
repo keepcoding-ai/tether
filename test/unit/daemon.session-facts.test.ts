@@ -183,3 +183,44 @@ describe('a session saved before these fields', () => {
     } finally { r.close(); await d2.close(); await removeHome(home) }
   })
 })
+
+describe('a guide whose conversation stayed on the other machine', () => {
+  let home: string
+  let daemon: Daemon
+  let rec: Recorder
+  const meta = (): Record<string, unknown> => JSON.parse(readFileSync(slotMetaPath(home, 'imported'), 'utf8'))
+
+  before(async () => {
+    home = tempHome()
+    mkdirSync(join(home, 'slots'), { recursive: true })
+    writeFileSync(slotMetaPath(home, 'imported'), JSON.stringify({ v: 1, slotId: 'imported', agent: 'claude', cwd: home, args: [], createdAt: '2026-01-01T00:00:00.000Z', conversationElsewhere: true }))
+    const fake: AgentAdapter = {
+      name: 'claude',
+      plan: (): LaunchPlan => {
+        const env: Record<string, string> = {}
+        for (const [k, v] of Object.entries(process.env)) if (v !== undefined) env[k] = v
+        delete env.NODE_TEST_CONTEXT
+        return { command: process.execPath, args: ['-e', IDLE], cwd: home, env }
+      },
+      sessionExists: async () => 'unknown',
+      title: async (b) => b.title,
+    }
+    daemon = await startDaemon({ home, pipe: uniquePipe(home), memoryIntervalMs: 0, readyFallbackMs: 60_000, minAgentAgeMs: 0, adapters: { claude: fake } })
+    rec = await Recorder.connect(daemon.pipe)
+  })
+  after(async () => {
+    rec?.close()
+    await daemon?.close()
+    await removeHome(home)
+  })
+
+  test('the state carries the mark through the start, and the first conversation here clears it', async () => {
+    const started = (await rec.client.request({ t: 'start', slotId: 'imported' })).slot!
+    assert.equal(started.conversationElsewhere, true)
+    rec.client.input('imported', 'oi\r')
+    const s = await rec.state('imported', (x) => x.hadConversation === true)
+    assert.equal(s.conversationElsewhere, undefined)
+    await waitUntil(() => meta().hadConversation === true, 10_000, 'on disk')
+    assert.equal(meta().conversationElsewhere, undefined)
+  })
+})

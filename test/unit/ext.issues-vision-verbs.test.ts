@@ -15,6 +15,7 @@ import type * as ops from '../../extensions/issues/daemon/ops.ts'
 import { openIssuesStore } from '../../extensions/issues/daemon/store.ts'
 import { citedQuestions } from '../../extensions/issues/daemon/talk.ts'
 import { registerIssueVerbs } from '../../extensions/issues/daemon/verbs.ts'
+import { ready } from './issues-pass-rig.ts'
 import { sectionOfId } from '../../extensions/issues/renderer/doc-rules.ts'
 import { itemFacts, kindOf, quoteView } from '../../extensions/issues/renderer/quote-rules.ts'
 import type { IssueDocument } from '../../extensions/issues/schema.ts'
@@ -30,6 +31,7 @@ const caller = (s: SlotState): VerbCaller => ({ slotId: s.slotId, state: s, via:
 const ANA = caller(SLOTS[0]!)
 const BIA = caller(SLOTS[1]!)
 const ID = 'i_0000000'
+const ME = { id: 'a1', name: 'ana' }
 
 async function bench() {
   const home = await mkdtemp(join(tmpdir(), 'tether-issues-vision-'))
@@ -209,8 +211,8 @@ describe('the topics of a deliverable', () => {
   })
 
   test('create, item, add and deliver tie them; nothing new is written in items.json', async () => {
-    const { ok, why, acts, file } = await bench()
-    await ok('create', { title: 'A', vision: VISION, plan: 'um', deliverables: [{ text: 'tela', how: 'abra', why: 'para ler', topics: ['v1'] }, { text: 'b', how: 'c', why: 'v2' }] })
+    const { ok, why, acts, file, ctx } = await bench()
+    await ok('create', { title: 'A', vision: VISION, plan: 'um', deliverables: [{ text: 'tela', description: 'abra', why: 'para ler', topics: ['v1'] }, { text: 'b', description: 'c', why: 'v2' }] })
     assert.deepEqual([await why('d2'), await why('d3')], ['v1 | para ler', 'v2'])
     await ok('item', { issue: 1, ids: ['d2', 'd3'], topics: ['v1', 'v2'] })
     assert.deepEqual([await why('d2'), await why('d3')], ['v1, v2 | para ler', 'v1, v2'])
@@ -218,16 +220,19 @@ describe('the topics of a deliverable', () => {
     await ok('item', { issue: 1, ids: ['d2'], why: 'outro motivo' })
     assert.equal(await why('d2'), 'v1, v2 | outro motivo')
     assert.match(await ok('item', { issue: 1, ids: ['d2'], why: 'v1, v2: outro motivo' }), /nada mudou/)
-    await ok('item', { issue: 1, ids: ['d2'], how: 'abra já' })
+    await ok('item', { issue: 1, ids: ['d2'], description: 'abra já' })
     assert.equal(await why('d2'), 'v1, v2 | outro motivo')
     await ok('item', { issue: 1, ids: ['d3'], topics: [] })
     assert.equal(await why('d3'), undefined)
     await ok('item', { issue: 1, add: { section: 'deliverables', text: 'c', topics: ['v2'] } })
-    await ok('deliver', { issue: 1, text: 'd', how: 'e', topics: ['v1'] })
-    await ok('deliver', { issue: 1, item: 'd2', topics: ['v1'] })
+    await ok('item', { issue: 1, add: { section: 'deliverables', text: 'd', passlist: ['e'] } })
+    for (const item of ['d5', 'd2']) {
+      await ready(ctx, ME, 1, item)
+      await ok('deliver', { issue: 1, item, topics: ['v1'] })
+    }
     assert.deepEqual([await why('d4'), await why('d5'), await why('d2')], ['v2', 'v1', 'v1 | outro motivo'])
     const items = JSON.parse(await readFile(file('items.json'), 'utf8')) as { deliverables: object[] }
-    const known = new Set(['id', 'text', 'why', 'how', 'milestone', 'state', 'round', 'at', 'by', 'byName', 'updated', 'updatedBy', 'updatedByName', 'deliveredAt', 'deliveredBy', 'deliveredByName'])
+    const known = new Set(['id', 'text', 'why', 'description', 'passlist', 'milestone', 'state', 'round', 'at', 'by', 'byName', 'updated', 'updatedBy', 'updatedByName', 'deliveredAt', 'deliveredBy', 'deliveredByName'])
     assert.deepEqual(items.deliverables.flatMap((d) => Object.keys(d)).filter((k) => !known.has(k)), [])
     assert.deepEqual(Object.keys(items).sort(), ['deliverables', 'dev', 'next', 'plan', 'questions', 'rev', 'updated', 'updatedBy', 'updatedByName', 'version', 'workflow', 'yours'])
   })
@@ -238,7 +243,8 @@ describe('the topics of a deliverable', () => {
     assert.equal((await ctx.store.list()).total, 0)
     await ok('create', { title: 'A', vision: VISION, plan: 'um', deliverables: [{ text: 'a', why: 'v9 | livre' }] })
     assert.match(await refused('item', { issue: 1, ids: ['d2'], topics: ['v1', 'v7'], text: 'x' }), /não tem v7; ela tem v1, v2/)
-    assert.match(await refused('deliver', { issue: 1, text: 'x', how: 'y', topics: ['v7'] }), /ela tem v1, v2/)
+    await ready(ctx, ME, 1, 'd2')
+    assert.match(await refused('deliver', { issue: 1, item: 'd2', topics: ['v7'] }), /ela tem v1, v2/)
     assert.match(await refused('item', { issue: 1, ids: ['p1'], topics: ['v1'] }), /p1 \(plano\) não aceita topics/)
     assert.match(await refused('item', { issue: 1, add: { section: 'yours', text: 'x', topics: ['v1'] } }), /não aceita topics/)
     assert.match(await refused('item', { issue: 1, ids: ['d2'], topics: ['tela'] }), /esperado id de tópico da visão, como v1/)
@@ -250,9 +256,10 @@ describe('the topics of a deliverable', () => {
 
 describe('reading', () => {
   test('the short read and the whole one bring the vision whole, before the description, which is cut without it', async () => {
-    const { ok } = await bench()
+    const { ok, ctx } = await bench()
     const long = `${'muito texto '.repeat(60)}fim`
-    await ok('create', { title: 'A', vision: `Como Guga eu quero\n- ${long}\n- saber`, description: 'y'.repeat(500), deliverables: [{ text: 'tela', how: 'abra', why: 'para ler', topics: ['v1'] }, { text: 'solta', how: 'z' }] })
+    await ok('create', { title: 'A', vision: `Como Guga eu quero\n- ${long}\n- saber`, description: 'y'.repeat(500), deliverables: [{ text: 'tela', why: 'para ler', topics: ['v1'] }, { text: 'solta' }] })
+    await ready(ctx, ME, 1, 'd1')
     await ok('deliver', { issue: 1, item: 'd1' })
     const r = await ok('read', { issue: 1 })
     assert.ok(r.includes(`\nVisão: Como Guga eu quero\n  v1: ${long}\n  v2: saber\nTópicos sem entrega: v2\nEntregas fora da visão: d2\nDescrição: ${'y'.repeat(400)}… (500 caracteres`), r)
@@ -274,7 +281,7 @@ describe('reading', () => {
 
   test('a topic by its id brings its deliverables; one taken away leaves a fact, and the why as it was', async () => {
     const { ok, why } = await bench()
-    await ok('create', { title: 'A', vision: VISION, deliverables: [{ text: 'tela', how: 'abra', topics: ['v2'], why: 'r' }] })
+    await ok('create', { title: 'A', vision: VISION, deliverables: [{ text: 'tela', description: 'abra', topics: ['v2'], why: 'r' }] })
     assert.match(await ok('read', { issue: 1, item: 'v2' }), /\nv2: saber o que falta\nEntregas que servem a ele:\n {2}d1 \[por entregar\] tela\n/)
     assert.match(await ok('read', { issue: 1, item: 'v1' }), /\nv1: ler inteira\nAinda sem entregável\./)
     assert.match(await ok('read', { issue: 1, item: 'v9' }), /v9: não existe na visão da issue #1; ela tem v1, v2/)
@@ -286,7 +293,7 @@ describe('reading', () => {
 
   test('an issue written before: the block in the description and the "v1" in the why are read, and a write keeps the rest', async () => {
     const { ctx, ok, body, file } = await bench()
-    await ok('create', { title: 'A', description: 'x', deliverables: [{ text: 'tela', how: 'abra', why: 'v1: porque' }] })
+    await ok('create', { title: 'A', description: 'x', deliverables: [{ text: 'tela', description: 'abra', why: 'v1: porque' }] })
     const old = '## Visão\r\n\r\nComo Guga eu quero:\r\n\r\n- ler\r\n- ver\r\n\r\n## O pedido\r\n\r\ntexto da pessoa  \r\n'
     const md = await readFile(file('ISSUE.md'), 'utf8')
     await writeFile(file('ISSUE.md'), md.slice(0, md.lastIndexOf('x')) + old)
@@ -302,7 +309,7 @@ describe('reading', () => {
 describe('the address of a topic', () => {
   test('link checks that it exists; the verbs that change an item refuse it and say the way', async () => {
     const { ok, refused, ctx } = await bench()
-    await ok('create', { title: 'A', vision: VISION, plan: 'um', deliverables: [{ text: 'a', how: 'b' }] })
+    await ok('create', { title: 'A', vision: VISION, plan: 'um', deliverables: [{ text: 'a', description: 'b' }] })
     const url = `tether://issue/${ID}?item=v1`
     assert.ok((await ok('link', { issue: 1, item: 'v1' })).startsWith(url))
     assert.match(await ok('read', { issue: url }), /\nv1: ler inteira/)

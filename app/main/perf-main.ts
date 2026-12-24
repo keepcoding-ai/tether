@@ -7,6 +7,7 @@ import { perf, type PerfSnapshot } from '../../src/core/perf.ts'
 import type { PerfGet, RequestBody } from '../shared/api.ts'
 import { isRendererReport, RendererPerfStore, type PaneKind, type RendererPerf } from '../shared/perf-renderer.ts'
 import { priorityStats } from './priority.ts'
+import { StallLog } from './stall-log.ts'
 import { probeResult, ProbeRing, type ProbeResultNotice } from '../shared/probe-app.ts'
 
 /** Totals of the key->echo probe (only fed when the probe is on). */
@@ -66,7 +67,13 @@ export async function buildPerfGet(
 }
 
 /** Starts the main process's ruler and answers `perf:get`; `request` is the main's daemon client. */
-export function registerPerf(ipc: IpcMain, request: (body: RequestBody) => Promise<Reply>, probe = false, window?: () => WebContents | undefined): void {
+export function registerPerf(ipc: IpcMain, request: (body: RequestBody) => Promise<Reply>, probe = false, window?: () => WebContents | undefined, home?: string): void {
+  if (home) {
+    // Stalls of the main and of the window go to disk as they happen (the history screen reads them back).
+    const stalls = new StallLog(home)
+    perf.onIncident = (i) => stalls.add('main', i)
+    rendererPerf.onIncident = (i) => stalls.add('window', i)
+  }
   perf.start()
   ipc.on('perf:renderer', (_e, r: unknown) => { if (isRendererReport(r)) rendererPerf.report(r) })
   ipc.on('perf:pong', (_e, seq: unknown) => { if (typeof seq === 'number') rendererPerf.heartbeat.pong(seq, performance.now()) })

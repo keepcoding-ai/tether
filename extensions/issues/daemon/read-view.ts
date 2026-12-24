@@ -5,14 +5,16 @@
 import { oneLine } from '../../../app/shared/records/ids.ts'
 import { attachmentName } from '../../../app/shared/tether-url.ts'
 import { sizeLabel } from '../../channels/attachments.ts'
-import { DELIVERABLE_STATE_NAME, STAGE_NAME, deliveryState, issueNo, planStateCount } from '../words.ts'
+import { DELIVERABLE_STATE_NAME, STAGE_NAME, checkState, deliveryState, issueNo, planStateCount, usedKind, usedState } from '../words.ts'
+import { holdOf, holdWords, reviewedBy, stepsByQuestion, stepsWords, type HoldNames } from '../hold-view.ts'
 import { PLAN_STATE_NAME, derivePlan, type PlanNode, type PlanView } from '../plan-walk.ts'
 import { backWords, cut, isTopicId, PAUSE_NAME, quoted } from '../rules.ts'
+import { outlived } from '../used-rules.ts'
 import { bodyOf } from '../vision-acts.ts'
 import { visionChangeLines } from '../vision-change.ts'
 import { servesLines, topicText, visionLines } from './vision-view.ts'
 import type { ActivityRead } from './store.ts'
-import type { Deliverable, Deviation, IssueAttachment, IssueDocument, List, PlanState, Question, Stage, Summary, WfRule, Yours } from '../schema.ts'
+import type { Deliverable, Deviation, IssueAttachment, IssueDocument, List, PlanState, Question, ReadSection, Stage, Summary, Used, WfRule, Yours } from '../schema.ts'
 
 /** Items of one kind the default read lists before "and N more". */
 export const DEFAULT_LISTED = 10
@@ -38,7 +40,7 @@ export const toText = (s: Pick<Summary, 'to' | 'toName'>): string => s.to === 'u
 export const PLAN_LEGEND = `marcas: ${(['done', 'doing', 'blocked', 'planned', 'parked'] as const).map((k) => `${MARK[k]} ${PLAN_STATE_NAME[k]}`).join(', ')}`
 
 /** Whether the text of `read` with these arguments has plan lines (and so wants the legend, once). */
-export function hasPlanLines(doc: IssueDocument, item: string | undefined, section: List | undefined): boolean {
+export function hasPlanLines(doc: IssueDocument, item: string | undefined, section: ReadSection | undefined): boolean {
   if (doc.plan.length === 0) return false
   if (section === 'plan') return true
   return item !== undefined && doc.plan.some((p) => p.id === item)
@@ -51,14 +53,18 @@ const blk = (i: { block?: true }): string => (i.block ? ' [bloco]' : '')
 
 // ---- one item as one line --------------------------------------------------------------------
 
-const questionLine = (q: Question, full: boolean): string[] => {
+type HeldSteps = ReturnType<typeof stepsByQuestion>
+
+/** A question, and under it the steps it holds: the other end of what the step's own line says. */
+const questionLine = (q: Question, full: boolean, held: HeldSteps): string[] => {
+  const steps = held.get(q.id)
   const head = `${q.id}${blk(q)} [${q.state === 'open' ? 'em aberto' : 'respondida'}] ${full ? q.text : cut(q.text, TEXT_MAX)}${q.why ? ` | ${full ? q.why : cut(oneLine(q.why), TEXT_MAX)}` : ''}`
   const extra = !full ? [] : [
     ...q.detail ? [`    detalhe: ${q.detail}`] : [], ...q.suggestion ? [`    sugestão: ${q.suggestion}`] : [],
     ...q.options ? [`    opções: ${q.options.join(' | ')}`] : [],
     ...q.answer ? [`    resposta de ${q.resolvedByName ?? q.resolvedBy ?? '?'}: ${q.answer}`] : [],
   ]
-  return [head, ...extra, ...!full && q.answer ? [`    resposta: ${cut(oneLine(q.answer), TEXT_MAX)}`] : []]
+  return [head, ...extra, ...!full && q.answer ? [`    resposta: ${cut(oneLine(q.answer), TEXT_MAX)}`] : [], ...steps ? [`    segura ${stepsWords(steps)}`] : []]
 }
 
 /** The person's item always whole: it is hers to do, and a cut text would hide what she asked for. */
@@ -67,10 +73,11 @@ const yoursLine = (y: Yours): string => `${y.id}${blk(y)} [${y.done ? 'feita' : 
 const deliverableLine = (d: Deliverable, full: boolean): string[] => {
   const bits = [d.state === 'planned' ? DELIVERABLE_STATE_NAME.planned : `${DELIVERABLE_STATE_NAME[d.state]}, rodada ${d.round}`, ...d.milestone ? [`marco ${d.milestone}`] : []]
   const text = full ? d.text : cut(d.text, TEXT_MAX)
-  const how = d.how ? [`    como conferir: ${full ? d.how : cut(oneLine(d.how), TEXT_MAX)}`] : []
+  const description = d.description ? [`    descrição: ${full ? d.description : cut(oneLine(d.description), TEXT_MAX)}`] : []
+  const checks = d.passlist.map((c) => `    ${c.id} [${checkState(c.passed !== undefined)}] ${full ? c.text : cut(c.text, TEXT_MAX)}`)
   const note = d.note ? [`    devolvida: ${full ? d.note : cut(oneLine(d.note), TEXT_MAX)}`] : []
   const decided = full && d.decidedAt ? [`    decidido por ${d.decidedByName ?? d.decidedBy ?? '?'} em ${day(d.decidedAt)}`] : []
-  return [`${d.id}${blk(d)} [${bits.join(', ')}] ${text}${d.file ? ` · ver ${d.file}` : ''}`, ...servesLines(d, full), ...how, ...note, ...decided]
+  return [`${d.id}${blk(d)} [${bits.join(', ')}] ${text}${d.file ? ` · ver ${d.file}` : ''}`, ...servesLines(d, full), ...description, ...checks, ...note, ...decided]
 }
 
 const ruleLine = (r: WfRule): string => `${r.id}${blk(r)} ${r.text}`
@@ -93,6 +100,40 @@ export function workflowLines(doc: IssueDocument, extras: ReadExtras = {}, full 
   ]
 }
 
+/** Until when it serves: the plan item by its id and text, or the words. */
+function untilText(doc: IssueDocument, { milestone, words }: Used['until']): string {
+  if (milestone === undefined) return words ?? ''
+  const item = doc.plan.find((p) => p.id === milestone)
+  return item ? `${milestone} ${quoted(item.text)}` : `${milestone} (não está mais no plano)`
+}
+
+const usedLine = (doc: IssueDocument, u: Used, full: boolean, over: boolean): string[] => {
+  const head = `${u.id} [${usedKind(u.kind)}${full ? `, ${usedState(u.state)}` : ''}] ${full ? u.text : cut(u.text, TEXT_MAX)} · ${u.where}${over ? ' · o marco terminou' : ''}`
+  if (!full) return [head]
+  const undo = u.undo ?? 'o tether sabe desfazer'
+  return [
+    `${head}${u.why ? ` | ${u.why}` : ''}`, `    serve até: ${untilText(doc, u.until)}`, `    como se desfaz: ${undo}`,
+    ...u.endedAt ? [`    encerrado por ${u.endedByName ?? u.endedBy ?? '?'} em ${day(u.endedAt)}${u.left ? `: ${u.left}` : ''}${u.file ? ` · anexo ${u.file}` : ''}`] : [],
+  ]
+}
+
+/** Who gives the machine back clean. */
+const cleanerLine = (doc: IssueDocument): string => `Quem limpa: ${doc.summary.owner ? `${agentText(doc.summary.owner, doc.summary.ownerName)}, dono da issue` : 'o dono da issue, que está sem dono agora'}`
+
+/** What is in use, short; nothing when the issue never linked anything. */
+function usedLines(doc: IssueDocument): string[] {
+  const all = doc.used ?? []
+  if (all.length === 0) return []
+  const now = all.filter((u) => u.state === 'in-use')
+  if (now.length === 0) return ['Em uso na máquina: nada agora (`read` com `section` used mostra o que já foi)']
+  const shown = now.slice(0, DEFAULT_LISTED)
+  const view = derivePlan(doc.plan)
+  return [
+    `Em uso na máquina (${now.length}). ${cleanerLine(doc)}`, ...shown.flatMap((u) => usedLine(doc, u, false, outlived(u, view))).map((l) => `  ${l}`),
+    ...now.length > shown.length ? [`  … e mais ${now.length - shown.length} (\`read\` com \`section\` used)`] : [],
+  ]
+}
+
 /** `    p3 > text | why`, indented by depth from `base` (the depth of the first line shown). */
 const planLine = (n: PlanNode, base: number, full: boolean): string => {
   const { item } = n
@@ -101,15 +142,28 @@ const planLine = (n: PlanNode, base: number, full: boolean): string => {
   return `${'  '.repeat(n.depth - base)}${item.id}${blk(item)} ${MARK[n.state]} ${text}${why}${item.redo ? ` (refaz ${item.redo})` : ''}`
 }
 
+/** A plan item, and under a blocked step its impediment: the reason, what it waits for and the deadline; the way out; what makes it be reviewed. An old one shows its `why` on the item's own line. */
+function planLines(doc: IssueDocument, n: PlanNode, base: number, full: boolean, { numberOf }: ReadExtras): string[] {
+  const line = planLine(n, base, full)
+  const held = n.kids === 0 && n.state === 'blocked' ? holdOf(n.item) : undefined
+  if (held === undefined) return [line]
+  const pad = '  '.repeat(n.depth - base + 2)
+  if (held.hold === undefined) return [line, ...n.item.why ? [] : [`${pad}${held.reason}`]]
+  const { hold } = held
+  const names: HoldNames = { issue: (id) => numberOf?.(id), question: (id) => doc.questions.find((q) => q.id === id)?.text }
+  const plan = hold.plan === undefined ? `quem resolve é ${toText(doc.summary)}, com a resposta de ${hold.wait.question}` : `o agente resolve: ${full ? hold.plan : cut(oneLine(hold.plan), TEXT_MAX)}`
+  return [line, `${pad}motivo: ${holdWords(full ? hold : { ...hold, reason: cut(hold.reason, TEXT_MAX) }, names)}`, `${pad}saída: ${plan}`, `${pad}revisão: ${reviewedBy(hold, names, doc.checks?.find((c) => c.resource === hold.wait.resource))}`]
+}
+
 const asLines = (lines: string[][]): string[] => lines.flat()
 
 // ---- sections --------------------------------------------------------------------------------
 
-/** The lines of a plan branch, or all of it; `cap` lines and a pointer to the rest. */
-function planBranch(view: PlanView, from: number, to: number, base: number, cap: number, full: boolean): string[] {
+/** The lines of a plan branch, or all of it; `cap` items and a pointer to the rest. */
+function planBranch(doc: IssueDocument, view: PlanView, from: number, to: number, base: number, cap: number, extras: ReadExtras): string[] {
   const shown = view.nodes.slice(from, Math.min(to, from + cap))
   const left = to - from - shown.length
-  return [...shown.map((n) => planLine(n, base, full)), ...left > 0 ? [`… e mais ${say(left, 'linha', 'linhas')}; peça um item pelo id (\`item\`) para ver o ramo dele, ou \`all\``] : []]
+  return [...shown.flatMap((n) => planLines(doc, n, base, true, extras)), ...left > 0 ? [`… e mais ${say(left, 'linha', 'linhas')}; peça um item pelo id (\`item\`) para ver o ramo dele, ou \`all\``] : []]
 }
 
 /** The items of a section up to `cap`, and a line saying how many were left out and how to read them. */
@@ -120,25 +174,34 @@ function capped<T>(items: readonly T[], cap: number, line: (i: T) => string[], w
 }
 
 /** One section whole (up to SECTION_LINES lines, none with `all`). */
-export function sectionText(doc: IssueDocument, section: List, all = false): string {
+export function sectionText(doc: IssueDocument, section: ReadSection, all = false, extras: ReadExtras = {}): string {
   const cap = all ? Infinity : SECTION_LINES
   const none = (what: string): string => `(sem ${what})`
   switch (section) {
-    case 'questions': return doc.questions.length === 0 ? none('perguntas') : capped(doc.questions, cap, (q) => questionLine(q, true), 'perguntas')
+    case 'questions': {
+      const held = stepsByQuestion(doc.plan)
+      return doc.questions.length === 0 ? none('perguntas') : capped(doc.questions, cap, (q) => questionLine(q, true, held), 'perguntas')
+    }
     case 'yours': return doc.yours.length === 0 ? none('itens da pessoa') : capped(doc.yours, cap, (y) => [yoursLine(y)], 'itens da pessoa')
     case 'deliverables': return doc.deliverables.length === 0 ? none('entregáveis') : capped(doc.deliverables, cap, (d) => deliverableLine(d, true), 'entregáveis')
     case 'workflow': return (doc.workflow ?? []).length === 0 ? none('regras de workflow') : capped(doc.workflow ?? [], cap, (r) => [ruleLine(r)], 'regras')
     case 'dev': return (doc.dev ?? []).length === 0 ? none('desvios do workflow') : capped(doc.dev ?? [], cap, (v) => [devLine(v)], 'desvios')
+    case 'used': {
+      const list = doc.used ?? []
+      if (list.length === 0) return '(nada vinculado na máquina)'
+      const view = derivePlan(doc.plan)
+      return [cleanerLine(doc), ...list.slice(0, cap).flatMap((u) => usedLine(doc, u, true, outlived(u, view))), ...list.length > cap ? [`… e mais ${list.length - cap}; \`all\` traz a lista inteira`] : []].join('\n')
+    }
     case 'plan': {
       if (doc.plan.length === 0) return none('plano')
       const view = derivePlan(doc.plan)
-      return planBranch(view, 0, view.nodes.length, 1, cap, true).join('\n')
+      return planBranch(doc, view, 0, view.nodes.length, 1, cap, extras).join('\n')
     }
   }
 }
 
 /** One item, whole; a plan item that has a branch brings it. */
-export function itemText(doc: IssueDocument, id: string): string {
+export function itemText(doc: IssueDocument, id: string, extras: ReadExtras = {}): string {
   const file = attachmentName(id)
   if (file !== undefined) {
     const a = doc.attachments?.find((x) => x.name === file)
@@ -146,7 +209,7 @@ export function itemText(doc: IssueDocument, id: string): string {
   }
   if (isTopicId(id)) return topicText(doc, id, (d) => deliverableLine(d, true))
   const q = doc.questions.find((i) => i.id === id)
-  if (q) return questionLine(q, true).join('\n')
+  if (q) return questionLine(q, true, stepsByQuestion(doc.plan)).join('\n')
   const y = doc.yours.find((i) => i.id === id)
   if (y) return `${yoursLine(y)}\npor ${y.byName} em ${day(y.at)}`
   const d = doc.deliverables.find((i) => i.id === id)
@@ -160,7 +223,7 @@ export function itemText(doc: IssueDocument, id: string): string {
   if (at === undefined) return `${id}: não existe na issue ${issueNo(doc.summary.number)}; veja os ids com \`read\``
   const n = view.nodes[at]!
   const where = n.item.parent ? ` · dentro de ${n.item.parent}` : ''
-  return `${planBranch(view, at, n.end, n.depth, SECTION_LINES, true).join('\n')}\n(${PLAN_STATE_NAME[n.state]}${where}; por ${n.item.byName} em ${day(n.item.at)})`
+  return `${planBranch(doc, view, at, n.end, n.depth, SECTION_LINES, extras).join('\n')}\n(${PLAN_STATE_NAME[n.state]}${where}; por ${n.item.byName} em ${day(n.item.at)})`
 }
 
 export function activityText(entries: readonly ActivityRead[]): string {
@@ -172,7 +235,7 @@ export function activityText(entries: readonly ActivityRead[]): string {
 // ---- pause and desk ----------------------------------------------------------------------------
 
 /** What the read says besides the document: the desk by its name (the id is the machine's), and the pause in words. Both come from the daemon's side. */
-export interface ReadExtras { desk?: string; pause?: string; /** "modelo X. Mudou aqui: …", when the rules came from a shared workflow. */ model?: string }
+export interface ReadExtras { /** The number of the issue an impediment waits for. */ numberOf?: (id: string) => number | undefined; desk?: string; pause?: string; /** "modelo X. Mudou aqui: …", when the rules came from a shared workflow. */ model?: string }
 
 const DAY_MS = 86_400_000
 
@@ -209,7 +272,7 @@ function listed<T>(title: string, items: readonly T[], line: (i: T) => string[])
 }
 
 /** The first-level items being worked or blocked, each with what is still to do inside it: every one has its header, and the lines share the budget. */
-function planNow(doc: IssueDocument): string[] {
+function planNow(doc: IssueDocument, extras: ReadExtras): string[] {
   const view = derivePlan(doc.plan)
   if (view.nodes.length === 0) return ['Plano: (vazio)']
   const tops = view.nodes.map((n, i) => ({ n, i })).filter(({ n }) => n.depth === 1)
@@ -234,7 +297,8 @@ function planNow(doc: IssueDocument): string[] {
     const quota = Math.floor(budget / (shownTops.length - k))
     const take = [...todo.filter(moving), ...todo.filter((at) => !moving(at))].slice(0, quota).sort((x, y) => x - y)
     budget -= take.length
-    out.push(`  ${planLine(n, 1, false)}${total > 0 ? ` (${done} de ${total} feitos)` : ''}`, ...take.map((at) => `  ${planLine(view.nodes[at]!, 1, false)}`))
+    const [top, ...held] = planLines(doc, n, 1, false, extras)
+    out.push(`  ${top}${total > 0 ? ` (${done} de ${total} feitos)` : ''}`, ...[...held, ...take.flatMap((at) => planLines(doc, view.nodes[at]!, 1, false, extras))].map((l) => `  ${l}`))
     const left = todo.length - take.length
     if (left > 0) out.push(`    … e mais ${say(left, 'linha', 'linhas')} aqui; \`read\` com \`item\` ${n.item.id} mostra o ramo`)
   }
@@ -253,6 +317,7 @@ function planNow(doc: IssueDocument): string[] {
 /** The cheap read. Its size does not grow with the plan: see the constants above. */
 export function defaultRead(doc: IssueDocument, channel?: string, extras: ReadExtras = {}): string {
   const open = doc.questions.filter((q) => q.state === 'open')
+  const held = stepsByQuestion(doc.plan)
   const delivered = doc.deliverables.filter((d) => d.state === 'delivered')
   const returned = doc.deliverables.filter((d) => d.state === 'returned')
   const done = doc.questions.length - open.length
@@ -261,12 +326,13 @@ export function defaultRead(doc: IssueDocument, channel?: string, extras: ReadEx
   const waiting = doc.deliverables.filter((d) => d.state === 'planned' || d.state === 'parked').length
   const out = [
     ...withChannel(header(doc, extras), channel),
-    ...listed('Espera pela pessoa (perguntas)', open, (q) => questionLine(q, false)),
+    ...listed('Espera pela pessoa (perguntas)', open, (q) => questionLine(q, false, held)),
     ...listed(`Entregues, ${doc.summary.to === 'user' ? 'esperando a conferência dela' : 'esperando quem recebe'}`, delivered, (d) => deliverableLine(d, false)),
     ...listed('Devolvidos (refazer)', returned, (d) => deliverableLine(d, false)),
     ...workflowLines(doc, extras),
-    ...planNow(doc),
+    ...planNow(doc, extras),
     `Resto: ${say(done, 'pergunta respondida', 'perguntas respondidas')}; ${say(doc.yours.length, 'item da pessoa', 'itens da pessoa')} (${yoursOpen.length} por fazer); ${say(doc.deliverables.length, 'entregável', 'entregáveis')} (${approved} ${deliveryState('approved', approved)}, ${delivered.length} ${deliveryState('delivered', delivered.length)}, ${returned.length} ${deliveryState('returned', returned.length)}, ${waiting} por entregar ou deixadas de lado)`,
+    ...usedLines(doc),
     ...attachmentLines(doc.attachments),
     'Ver mais com `read`: item (um id), section (questions, plan, yours, deliverables), activity, all (a issue inteira).',
   ]
@@ -277,13 +343,14 @@ export function defaultRead(doc: IssueDocument, channel?: string, extras: ReadEx
 export function fullRead(doc: IssueDocument, channel?: string, extras: ReadExtras = {}): string {
   const s = doc.summary
   const text = bodyOf(doc.description).trim()
-  const part = (title: string, section: List): string => `${title}:\n${sectionText(doc, section, true)}`
+  const part = (title: string, section: List): string => `${title}:\n${sectionText(doc, section, true, extras)}`
   return [
     ...withChannel(header(doc, extras).slice(0, extras.pause ? 3 : 2), channel), ...visionLines(doc, true), ...visionChangeLines(doc.visionChange, s.toName, true), ...text !== '' ? [`Descrição:\n${text}`] : [],
     part(`Perguntas (${doc.questions.length})`, 'questions'), part(`Plano (${doc.plan.length})`, 'plan'),
     part(`Itens da pessoa (${doc.yours.length})`, 'yours'), part(`Entregáveis (${doc.deliverables.length})`, 'deliverables'),
     ...workflowLines(doc, extras, true),
     ...doc.plan.length > 0 ? [PLAN_LEGEND] : [],
+    ...(doc.used ?? []).length > 0 ? [`Usado na máquina (${doc.used!.length}):\n${sectionText(doc, 'used', true)}`] : [],
     ...attachmentLines(doc.attachments),
     `(${issueNo(s.number)}, rev ${doc.rev})`,
   ].join('\n')

@@ -17,14 +17,14 @@ const A = 'a1', B = 'b1'
 const NAMES: Record<string, string> = { a1: 'ana', b1: 'bia' }
 const FREE = ['list', 'read', 'link']
 // `workflow` is free only for the ops that look (below); with no `op` it needs proof.
-const PROOF = ['create', 'set', 'channel', 'desk', 'plan', 'item', 'ask', 'resolve', 'deliver', 'approve', 'return', 'close', 'reopen', 'suspend', 'hibernate', 'resume', 'block', 'workflow', 'attach', 'detach']
+const PROOF = ['create', 'set', 'channel', 'desk', 'plan', 'item', 'ask', 'resolve', 'deliver', 'pass', 'approve', 'return', 'close', 'reopen', 'suspend', 'hibernate', 'resume', 'block', 'workflow', 'resource', 'clean', 'attach', 'detach']
 
 // What each verb needs to get past the reading of its arguments, which comes before its `run`.
 const ISSUE = { issue: 1 }
 const ARGS: Record<string, Record<string, unknown>> = {
   create: { title: 't' }, read: ISSUE, set: ISSUE, channel: { ...ISSUE, channel: 'c' }, desk: { ...ISSUE, desk: 'd' }, plan: { ...ISSUE, outline: 'o' }, item: ISSUE,
-  ask: { ...ISSUE, question: 'q' }, resolve: { ...ISSUE, item: 'q1' }, deliver: ISSUE, approve: { ...ISSUE, items: ['d1'] }, return: { ...ISSUE, item: 'd1' }, close: ISSUE, reopen: ISSUE,
-  suspend: ISSUE, hibernate: ISSUE, resume: ISSUE, block: { ...ISSUE, item: 'd1', text: 'x' }, workflow: { op: 'set' }, attach: ISSUE, detach: { ...ISSUE, name: 'n' }, link: ISSUE,
+  ask: { ...ISSUE, question: 'q' }, resolve: { ...ISSUE, item: 'q1' }, deliver: { ...ISSUE, item: 'd1' }, pass: { ...ISSUE, check: 'c2' }, approve: { ...ISSUE, items: ['d1'] }, return: { ...ISSUE, item: 'd1' }, close: ISSUE, reopen: ISSUE,
+  suspend: ISSUE, hibernate: ISSUE, resume: ISSUE, block: { ...ISSUE, item: 'd1', text: 'x' }, workflow: { op: 'set' }, resource: ISSUE, clean: ISSUE, attach: ISSUE, detach: { ...ISSUE, name: 'n' }, link: ISSUE,
 }
 
 const homes: string[] = []
@@ -45,7 +45,7 @@ describe('issues: without the proof of identity only reading runs', () => {
     const ctx = { store, slots: { get: slot, list: () => [slot(A), slot(B)] }, channels: () => Promise.resolve(undefined), notifier, workflows: openWorkflows({ io: fsIo, home }) } as unknown as ops.IssuesCtx
     door = doorFor('issues', slot)
     registerIssueVerbs({ verbs: door.verbs, log: (m: string) => logs.push(m) } as never, Promise.resolve(ctx))
-    const made = await door.run(A, 'create', { title: 'de A', deliverables: [{ text: 'x', how: 'y' }] }, `key-${A}`)
+    const made = await door.run(A, 'create', { title: 'de A', deliverables: [{ text: 'x', passlist: ['y'] }] }, `key-${A}`)
     assert.equal(codeOf(made), 'ok', made.text)
   })
 

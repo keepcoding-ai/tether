@@ -25,14 +25,14 @@ export type PipeReach = 'op' | 'ext-read' | 'observe' | 'portal' | 'never'
 export const PIPE_REACH = {
   // The portal's own client: its handshake and the list that feeds the attention view.
   'auth': 'portal', 'hello': 'portal', 'list': 'portal',
-  'perf': 'never', 'sessions-summary': 'never', 'sessions-query': 'never', 'context': 'never', 'debug-block': 'never', 'agent-names': 'never',
+  'probe': 'never', 'perf': 'never', 'sessions-summary': 'never', 'sessions-query': 'never', 'context': 'never', 'debug-block': 'never', 'agent-names': 'never',
   // The management acts (RR5 5.2, class `op`): sent only as REMOTE_ACT_ARGS (below) lets each one be built.
   'start': 'op', 'stop': 'op', 'forget': 'op', 'rename-slot': 'op', 'restart': 'op',
   'create': 'never', 'read-screen': 'never', 'resize': 'never',
   // Peeking at a terminal (RR6 6.1, class `observe`): attach only with `observe` (REMOTE_OBSERVE_ARGS below), so a device
   // reads the pane and never sets its size; `resize` stays `never`. Typing from afar (RR6 6.2) is `input` below.
   'attach': 'observe', 'detach': 'observe',
-  'set-want': 'never', 'set-slot-identity': 'never', 'shutdown': 'never',
+  'set-want': 'never', 'set-slot-identity': 'never', 'set-slot-labels': 'never', 'shutdown': 'never', 'handoff': 'never',
   'agents-reload': 'never', 'profiles-list': 'never', 'profile-save': 'never', 'profile-delete': 'never', 'set-profile': 'never',
   'seen': 'never', 'unseen': 'never', 'desk-map': 'never', 'place-for-agent': 'never', 'habits': 'never', 'habit': 'never', 'habits-apply': 'never', 'agent-opened': 'never',
   'decision-hold': 'never', 'decision-release': 'never', // the app's own screen
@@ -175,7 +175,7 @@ export const EXT_WRITES = {
   // from `remote` in extensions/regency/daemon.ts). The op decides the act, never the device.
   'desks.hibernate': REGENCY_ACT, 'desks.wake': REGENCY_ACT, 'desks.create': REGENCY_ACT, 'desks.rename': REGENCY_ACT,
   'desks.color': REGENCY_ACT, 'desks.close': REGENCY_ACT,
-  'panes.hibernate': REGENCY_ACT, 'panes.wake': REGENCY_ACT, 'panes.suspend': REGENCY_ACT, 'panes.move': REGENCY_ACT, 'panes.close': REGENCY_ACT,
+  'panes.hibernate': REGENCY_ACT, 'panes.wake': REGENCY_ACT, 'panes.suspend': REGENCY_ACT, 'panes.move': REGENCY_ACT, 'panes.close': REGENCY_ACT, 'panes.label': REGENCY_ACT,
   'closed.reopen': REGENCY_ACT, 'closed.forget': REGENCY_ACT,
   'owners.give': REGENCY_ACT, 'owners.revoke': REGENCY_ACT, 'owners.take': REGENCY_ACT, 'owners.return': REGENCY_ACT,
   // "+ Novo" from afar (RR5 5.3): an agent or a terminal tetherd creates alone (src/remote/create.ts CREATE_REQUEST, the act

@@ -60,12 +60,12 @@ const R57 = '─'.repeat(57)
 const LONG = 'Use the Bash tool to run exactly this command and then report the full output back to me word by word please thanks a lot'
 
 describe('conductor-claude: the screens of the sonda', () => {
-  test('permission card: the options are yes, always (the text varies) and no; the auto-mode option is not offered', () => {
+  test('permission card: all its options: yes, always (the text varies) and no by name, the auto-mode one by its number', () => {
     const s = readClaudeScreen(PERMISSION)
     assert.equal(s.kind, 'permission')
     if (s.kind !== 'permission') return
     assert.equal(s.card.title, 'Bash command')
-    assert.deepEqual(s.card.options.map((o) => o.id), ['yes', 'always', 'no'])
+    assert.deepEqual(s.card.options.map((o) => o.id), ['yes', 'always', '3', 'no'])
     assert.match(s.card.options[1]!.label, /^Yes, and always allow access to .*from this project$/)
     assert.match(s.card.text, /mkdir probe-dir-A/)
     assert.match(s.card.text, /Do you want to proceed\?/)
@@ -76,7 +76,7 @@ describe('conductor-claude: the screens of the sonda', () => {
   test("the \"don't ask again\" wording of the sonda's first screen is also `always`", () => {
     const s = readClaudeScreen(PERMISSION_NPM)
     assert.equal(s.kind, 'permission')
-    if (s.kind === 'permission') assert.deepEqual(s.card.options.map((o) => o.id), ['yes', 'always', 'no'])
+    if (s.kind === 'permission') assert.deepEqual(s.card.options.map((o) => o.id), ['yes', 'always', '3', 'no'])
   })
 
   test('question of the agent: numbered options with the descriptions, told from a permission by the footer', () => {
@@ -85,7 +85,7 @@ describe('conductor-claude: the screens of the sonda', () => {
     if (s.kind !== 'question') return
     assert.equal(s.card.title, 'Color')
     assert.deepEqual(s.card.options.map((o) => o.id), ['1', '2', '3', '4'])
-    assert.equal(s.card.options[0]!.label, 'Red Choose red')
+    assert.equal(s.card.options[0]!.label, 'Red · Choose red')
     assert.equal(s.card.options[3]!.label, 'Chat about this')
   })
 

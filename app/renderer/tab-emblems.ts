@@ -61,7 +61,7 @@ const esc = (s: string): string => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<
 let sprite: SVGSVGElement | undefined
 const injected = new Set<string>()
 
-function addSymbols(names: readonly string[]): void {
+export function addSymbols(names: readonly string[]): void {
   const todo = names.filter(n => !injected.has(n) && iconData.has(n))
   if (!todo.length) return
   if (!sprite) {

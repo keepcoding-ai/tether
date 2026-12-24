@@ -6,6 +6,7 @@
 // env vars that carry the slot's identity. Reads are tolerant: a corrupt file is copied aside, never lost.
 import { join } from 'node:path'
 import { FileSnapshot, type SnapshotIo } from './file-snapshot.ts'
+import { isRetiredProfile, RETIRED_PROFILE, RETIRED_PROFILE_LABEL } from './motor-shown.ts'
 import type { AgentName, SlotMeta } from './event.ts'
 import { agentChoices, agentRegistry, isAgentName } from '../agents/registry.ts'
 import '../agents/load.ts'
@@ -42,7 +43,19 @@ export interface Profile {
 }
 
 /** What a client sends to create or edit a profile: the id is optional (absent = new profile, derived from the name). */
-export type ProfileInput = Omit<Profile, 'id'> & { id?: string }
+export type ProfileInput = Omit<Profile, 'id'> & {
+  id?: string
+  /**
+   * Set by the sync: the profile comes from another machine and is kept even when its agent is not registered here (its
+   * extension is off, or it is derived in an agents.json that did not travel), as a read of the file keeps it. Never stored.
+   */
+  keepUnknownAgent?: boolean
+  /**
+   * Set by the sync, whose list already has unique names: another profile still holds this name only until the rest of the
+   * list is saved (names that swapped, a holder about to be removed). Never stored.
+   */
+  allowSameName?: boolean
+}
 
 export interface ProfilesFile {
   v: 1
@@ -267,7 +280,8 @@ export function validateProfile(p: ProfileInput): Validation {
   const warnings: string[] = []
   if (typeof p.name !== 'string' || !p.name.trim()) errors.push('o perfil precisa de um nome')
   // Saving consults the registry (reading profiles.json does not: a profile of an agent whose extension is off is kept).
-  if (!isProfileAgent(p.agent) || (p.agent !== 'shell' && !agentRegistry.has(p.agent))) errors.push(`agente inválido: ${String(p.agent)} (use ${agentChoices()})`)
+  // The sync keeps such a profile too (keepUnknownAgent).
+  if (!isProfileAgent(p.agent) || (p.agent !== 'shell' && !p.keepUnknownAgent && !agentRegistry.has(p.agent))) errors.push(`agente inválido: ${String(p.agent)} (use ${agentChoices()})`)
   if (p.id !== undefined && !/^[a-z0-9][a-z0-9-]{0,63}$/.test(p.id)) errors.push(`id inválido: ${JSON.stringify(p.id)}`)
   if (!isStringArray(p.args)) errors.push('args precisa ser uma lista de textos')
   else if (p.agent !== 'shell' && isProfileAgent(p.agent)) {
@@ -343,7 +357,7 @@ export function upsertProfile(profiles: Profile[], input: ProfileInput): { profi
   const id = input.id ?? uniqueId(input.name, profiles.map((p) => p.id))
   const name = input.name.trim().toLowerCase()
   const clash = profiles.find((p) => p.id !== id && p.name.trim().toLowerCase() === name)
-  if (clash) throw new ProfileError(`já existe um perfil chamado "${clash.name}" (${clash.id})`)
+  if (clash && !input.allowSameName) throw new ProfileError(`já existe um perfil chamado "${clash.name}" (${clash.id})`)
   const profile = normalize(input, id)
   const idx = profiles.findIndex((p) => p.id === id)
   const next = profiles.map((p) => {
@@ -397,8 +411,12 @@ export interface SlotProfile {
 export function slotProfile(meta: SlotMeta, profiles: Profile[]): SlotProfile {
   if (!meta.profileId) return { missing: false }
   const p = profiles.find((x) => x.id === meta.profileId)
-  if (p) return { id: p.id, name: p.name, launch: withLaunchArgs(launchOf(p), meta), missing: false }
+  if (p) return { id: p.id, name: isRetiredProfile(p) ? RETIRED_PROFILE_LABEL : p.name, launch: withLaunchArgs(launchOf(p), meta), missing: false }
   const launch: ProfileLaunch = { args: meta.profileArgs ?? [] }
+  // The retired profile was often only merged in memory (mergeMissingMotors), never in the file: its panes did not lose a profile.
+  if (meta.profileId === RETIRED_PROFILE.id && meta.agent === RETIRED_PROFILE.agent && !launch.args.length && !Object.keys(meta.profileEnv ?? {}).length) {
+    return { id: meta.profileId, name: RETIRED_PROFILE_LABEL, launch: withLaunchArgs(launch, meta), missing: false }
+  }
   if (meta.profileEnv && Object.keys(meta.profileEnv).length) launch.env = { ...meta.profileEnv }
   return { id: meta.profileId, launch: withLaunchArgs(launch, meta), missing: true }
 }
@@ -463,6 +481,13 @@ export class ProfileStore {
   /** The newest profiles (reloads through the executor when the file changed). */
   async fresh(): Promise<Profile[]> {
     return (await this.snap.fresh()).profiles
+  }
+
+  /** The agent registry changed: the file is read again although it did not, for an agent with no profile in it to bring its defaults. */
+  async agentsChanged(): Promise<Profile[]> {
+    await this.snap.fresh() // a reload under way ends first: its value is the one kept until the next
+    this.snap.set(this.snap.get())
+    return this.fresh()
   }
 
   /** The file watcher and the periodic check. */

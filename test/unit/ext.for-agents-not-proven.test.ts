@@ -11,8 +11,8 @@ import { assertRefused, codeOf, data, doorFor, failsClosed, sweep, type Gated } 
 // A owns desk "obra", where B's own pane sits.
 const A = 'a', B = 'b'
 const NAMES: Record<string, string> = { a: 'Atrium', b: 'Bia' }
-const FREE = ['list', 'context']
-const PROOF = ['open', 'send', 'interrupt', 'read-screen', 'last-answer', 'answer', 'command', 'type', 'keys', 'close', 'restart', 'computer', 'hibernate', 'suspend', 'wake', 'move', 'give', 'give-desk', 'revoke', 'compact', 'request']
+const FREE = ['list', 'context', 'labels']
+const PROOF = ['open', 'send', 'interrupt', 'read-screen', 'last-answer', 'answer', 'command', 'type', 'keys', 'close', 'restart', 'computer', 'hibernate', 'suspend', 'wake', 'move', 'give', 'give-desk', 'revoke', 'compact', 'request', 'label']
 
 describe('agents: without the proof of identity only reading runs', () => {
   let door: ReturnType<typeof doorFor>

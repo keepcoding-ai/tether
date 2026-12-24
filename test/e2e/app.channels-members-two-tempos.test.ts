@@ -5,7 +5,9 @@
 //      and "Adicionar" (the accent); the pointer over an engine icon does not turn it into a checkbox;
 //   2. a click on an engine icon turns the selection mode on: every row shows its checkbox and the clicked one comes marked; the head
 //      says "1 marcado" with the batch icons; Esc leaves the mode; "Selecionar" turns it on with nothing marked; "Desmarcar" leaves it;
-//   3. narrow pane: the same box on top of the conversation, under its height limit, opened by the bar's "Membros"; the mode there too.
+//   3. narrowed pane: the box that was open stays open, on top of the conversation, under its height limit; the mode there too;
+//   4. a short row (a long name): the pinned actions fold into the "⋯" before the name is cut;
+//   5. a batch gives one notice with "Desfazer": the box's own while it is seen, the corner one once the box is closed or the pane hidden.
 // Run alone: node --test test/e2e/app.channels-members-two-tempos.test.ts   (one E2E at a time: the build is remade)
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -54,6 +56,8 @@ const electronPath = require('electron') as string
 const mainPath = join(root, 'app', 'dist', 'main.cjs')
 const AGENT = fileURLToPath(new URL('../fixtures/channels/agent.cjs', import.meta.url))
 const SHOTS = process.env.SHOTS_DIR ?? 'C:/atrium/.tmp/tether-agents/membros-dois-tempos'
+
+const PHOTOS = process.env.PHOTOS_DIR ?? 'C:/atrium/.tmp/i47-fotos'
 
 async function launch(home: string, pipe: string): Promise<{ app: ElectronApplication; page: Page }> {
   const env: Record<string, string> = {}
@@ -119,7 +123,7 @@ test('channel pane: the members box at the right with room, on top without; the 
     }
     const a = await running('conferente')
     const b = await running('bancada')
-    const c = await running('vigia')
+    const c = await running('vigia-da-bancada-de-testes-do-turno')
 
     const made = await ch.create(USER, { name: 'obra', title: 'Obra' })
     assert.ok(made.ok)
@@ -191,8 +195,9 @@ test('channel pane: the members box at the right with room, on top without; the 
     console.log('step 3')
     await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0]!.setSize(560, 820) })
     await page.waitForFunction(i => document.querySelector(`.ch-pane[data-channel="${i}"]`)?.classList.contains('ch-mtop') === true, id)
-    if (!(await box.isVisible())) await pane.locator('.ch-bar [data-id="channels.members"]').click()
-    await box.waitFor()
+    // The box that was open stays open: narrowing only moves it on top (no click on "Membros").
+    await page.waitForTimeout(300)
+    assert.ok(await box.isVisible(), 'narrowing keeps the open box open')
     const top = (await box.boundingBox())!
     const below = (await pane.locator('.ch-conv').boundingBox())!
     const body = (await pane.locator('.ch-body').boundingBox())!
@@ -204,6 +209,66 @@ test('channel pane: the members box at the right with room, on top without; the 
     await row(c).locator('.ch-cli').click()
     assert.equal(await box.locator('.ch-mrow.sel').count(), 2)
     await shot('app-estreito-selecao')
+    await page.keyboard.press('Escape')
+
+    // ---- 4. a short row: the pins fold into the "⋯" before the name is cut ----
+    console.log('step 4')
+    await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0]!.setSize(1240, 820) })
+    await page.waitForFunction(i => document.querySelector(`.ch-pane[data-channel="${i}"]`)?.classList.contains('ch-mtop') === false, id)
+    await page.waitForTimeout(500)
+    const measure = (s: string) => row(s).evaluate(li => {
+      const n = li.querySelector<HTMLElement>('.ch-ident .ch-oname')!
+      const bs = [...li.querySelectorAll<HTMLElement>('.ch-mbar button')].filter(x => x.getClientRects().length > 0)
+      return { row: li.clientWidth, over: li.scrollWidth - li.clientWidth, cut: n.scrollWidth - n.clientWidth, name: n.textContent, bar: bs.map(x => x.dataset.id ?? '⋯') }
+    })
+    const short = await measure(a)
+    const long = await measure(c)
+    console.log(JSON.stringify({ short, long }))
+    await shot('app-linha-curta')
+    assert.ok(long.bar.length < short.bar.length, 'the long name\'s row folded pins')
+    assert.equal(long.bar.at(-1), '⋯', 'the "⋯" stays')
+    assert.ok(long.cut <= 0, `the name is whole: ${long.cut}px cut`)
+    assert.ok(long.over <= 0, 'nothing runs past the row')
+
+    // ---- 5. one "Desfazer" after a batch ----
+    console.log('step 5')
+    const undo = page.getByText('Desfazer', { exact: true })
+    const inBox = box.locator('.ch-batch-note-act')
+    const muteTwo = async (): Promise<void> => {
+      await row(a).locator('.ch-cli').click()
+      await row(b).locator('.ch-cli').click()
+      await head.locator('[data-batch="mute"]').click()
+    }
+    const voices = (): boolean => [a, b].every(x => ch.store.get(id)!.members[x]!.muted === undefined)
+    await muteTwo()
+    await inBox.waitFor()
+    await page.waitForTimeout(300)
+    assert.equal(await undo.count(), 1, 'one "Desfazer": the box\'s own')
+    mkdirSync(PHOTOS, { recursive: true })
+    await page.screenshot({ path: join(PHOTOS, '13-um-desfazer-so.png') })
+    // The pane hidden (another tab) while the notice is up: it moves to the corner.
+    await page.evaluate(x => window.__tether.activate(x), a)
+    await pane.waitFor({ state: 'hidden' })
+    await undo.waitFor()
+    await page.waitForTimeout(300)
+    assert.equal(await undo.count(), 1, 'pane hidden: one "Desfazer", in the corner')
+    assert.equal(await inBox.count(), 0)
+    await undo.click()
+    await waitUntil(voices, 10_000, 'the voices are back')
+    await page.evaluate(([i, n]) => window.__tether.ext.channels.open(i!, n), [id, 'obra'] as const)
+    await box.waitFor()
+    await waitUntil(async () => await box.locator('.ch-muted-chip').count() === 0, 10_000, 'the box says so')
+    assert.equal(await undo.count(), 0, 'no notice is left')
+    // The box closed while the notice is up.
+    await muteTwo()
+    await inBox.waitFor()
+    await head.locator('.ch-mclose').click()
+    await box.waitFor({ state: 'hidden' })
+    await undo.waitFor()
+    assert.equal(await undo.count(), 1, 'box closed: one "Desfazer", in the corner')
+    assert.equal(await inBox.count(), 0)
+    await undo.click()
+    await waitUntil(voices, 10_000, 'the voices are back')
   } finally {
     contribution.channels = savedChannels
     if (app) await killElectron(app, root).catch(() => {})

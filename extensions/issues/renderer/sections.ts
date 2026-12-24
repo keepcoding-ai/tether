@@ -8,14 +8,16 @@
 import { icon, type IconName } from '../../../app/renderer/icons.ts'
 import type { LinkHow } from '../../../app/renderer/link-gesture-rules.ts'
 import { fileIcon } from '../../../app/shared/quick-open.ts'
-import { attachGesture, attachTip } from './block-rules.ts'
+import { placeBlock } from './blocks.ts'
+import { attachGesture, attachTip, isField } from './block-rules.ts'
 import type { ItemStrips } from './item-strip.ts'
-import { markVars } from './marks.ts'
+import { markVars, newsBadge, newsRing } from './marks.ts'
 import type { PlanView } from '../plan-walk.ts'
 import type { IssueDocument } from '../schema.ts'
 import type { PlanAccordion, PlanRowHook } from './plan-view.ts'
 import { LongAnswers } from './long-answer.ts'
-import { heldRow, isLongAnswer, rowOf, SECTION_TITLE, withHeld, type GroupView, type EmptyView, type HeldView, type LayoutView, type RowView, type SectionKey, type SectionView } from './view-rules.ts'
+import { HoldBlocks, type HoldPort } from './hold-blocks.ts'
+import { answeredRow, heldRow, isLongAnswer, rowOf, SECTION_TITLE, withHeld, type GroupView, type EmptyView, type HeldView, type LayoutView, type PasslistView, type CheckMark, type RowView, type SectionKey, type SectionView } from './view-rules.ts'
 import type { VisionSection } from './vision-section.ts'
 import { isTopicId } from '../rules.ts'
 import { visionOf, type ServesView } from './vision-view-rules.ts'
@@ -27,7 +29,7 @@ const NO_NEWS: ReadonlySet<string> = new Set()
 const ownRow = (id: string): boolean => id[0] !== 'p' && !id.startsWith('file:')
 
 /** What the sections ask of the plan's accordion. */
-export type PlanLike = Pick<PlanAccordion, 'update' | 'reveal' | 'setVisible' | 'dispose'> & { shown?(): readonly string[] }
+export type PlanLike = Pick<PlanAccordion, 'update' | 'reveal' | 'setVisible' | 'dispose'> & { shown?(): readonly string[]; focus?(id: string): void }
 
 /** `s:<section>` and `g:<section>.<group>`: true = folded, false = open; what is absent is as the layout says. */
 export type SectionFolds = Record<string, boolean>
@@ -45,6 +47,8 @@ export interface RowActs {
   input(e: Event): void
   /** An open field or a note keeps its row in the page, even in a folded group. */
   pinned(id: string): boolean
+  /** The row leaves by an act of hers: one that runs, or one whose event was still to come (said once). */
+  takenByHer?(id: string): boolean
   /** The resolved questions that stay among the open ones because the person is still writing on them, by id. */
   held?(): ReadonlyMap<string, HeldView>
   /** The new-item field is open: the section `yours` exists for it. */
@@ -87,8 +91,12 @@ export interface SectionsOptions {
   strips: ItemStrips
   /** The vision, on top of the sections: drawn with them, so the page is held through its changes too. */
   vision?: VisionSection
+  /** What the blocks of "O que impede" ask of the tab; absent, the section is not drawn. */
+  holds?: HoldPort
   /** Right click on a row, at page coordinates. */
   onMenu(id: string, at: { x: number; y: number }): void
+  /** An agent's whole identity, leading to its tab; `key` changes when the badge must be redrawn. Absent: the name alone. */
+  who?(id: string, name: string): { key: string; build(): HTMLElement }
   /** Draws the plan in the body it is given. */
   mountPlan(root: HTMLElement): PlanLike
   folds?: SectionFolds
@@ -107,8 +115,8 @@ export interface SectionsOptions {
   side?(): readonly (HTMLElement | undefined)[]
 }
 
-interface Row { el: HTMLElement; strip: HTMLElement; sig: string; view?: RowView; held?: HeldView }
-interface Sec { key: SectionKey; el: HTMLElement; body: HTMLElement; bar?: HTMLElement; head?: HTMLButtonElement; plus?: HTMLButtonElement; headSig: string; plan?: PlanLike }
+interface Row { el: HTMLElement; strip: HTMLElement; sig: string; view?: RowView; held?: HeldView; /** It is drawn in "O que impede". */ inHold?: boolean }
+interface Sec { key: SectionKey; el: HTMLElement; body: HTMLElement; bar?: HTMLElement; head?: HTMLButtonElement; plus?: HTMLButtonElement; aside?: HTMLElement; headSig: string; plan?: PlanLike }
 
 const make = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, ...children: (Node | string)[]): HTMLElementTagNameMap[K] => {
   const e = document.createElement(tag)
@@ -134,12 +142,12 @@ function fileButton(name: string, mac: boolean): HTMLButtonElement {
   return b
 }
 
-/** The summary's words; "N blocked" is said in its own colour. */
+/** The summary's words; "N impedido(s)" is said in its own colour. */
 function summaryText(text: string): HTMLElement {
   const out = make('span', 'is-sum-t')
-  const at = text.search(/\d+ blocked/)
-  if (at < 0) { out.textContent = text; return out }
-  out.append(text.slice(0, at), make('span', 'is-bl', text.slice(at).replace(/^(\d+ blocked).*$/, '$1')), text.slice(at).replace(/^\d+ blocked/, ''))
+  const found = /\d+ impedidos?/.exec(text)
+  if (!found) { out.textContent = text; return out }
+  out.append(text.slice(0, found.index), make('span', 'is-bl', found[0]), text.slice(found.index + found[0].length))
   return out
 }
 
@@ -155,7 +163,26 @@ function progress(c: { done: number; doing: number; blocked: number; all: number
   return bar
 }
 
-/** What a deliverable serves, under its name: each topic leads to its row in the vision; then the rest of its reason. */
+/** What a screen reader hears before a check: its mark is only drawn. */
+const MARK_SAYS: Record<CheckMark, string> = { pass: 'Passada: ', wait: 'Falta passar: ', none: '' }
+
+/**
+ * The passlist: how many passed, then one line per check. The marks are drawn by the CSS and are no control: it is the agent who passes
+ * a check. The light form has the count without the bar.
+ */
+function passlistPart(v: PasslistView, light: boolean, linkify: (text: string) => Node): HTMLElement {
+  const full = v.of !== undefined && v.of.passed === v.of.all
+  const head = make('p', 'is-dh', 'Passlist ', make('span', full ? 'is-dc full' : 'is-dc', v.count))
+  if (v.of && !light) {
+    const bar = make('span', 'is-dbar', ...v.checks.map((_, i) => make('i', i < v.of!.passed ? 'on' : '')))
+    bar.setAttribute('aria-hidden', 'true')
+    head.append(bar)
+  }
+  const list = make('ul', 'is-cks', ...v.checks.map((c) => make('li', `is-ck ${c.mark}`, make('span', 'is-ck-t', ...(MARK_SAYS[c.mark] ? [make('span', 'is-vh', MARK_SAYS[c.mark])] : []), linkify(c.text)))))
+  return make('div', 'is-dp', head, ...(v.hint ? [make('p', 'is-dhint', v.hint)] : []), list)
+}
+
+/** What a deliverable serves, beside its passlist (under it, narrow): each topic leads to its row in the vision; then the rest of its reason. */
 function servesLines(v: ServesView, linkify: (text: string) => Node): HTMLElement[] {
   const topics = v.topics.map((t) => {
     const b = btn('is-svb', `Serve ao tópico ${t.n}: ${t.text}`, make('span', 'is-vn sm', t.n), make('span', 'is-sv-t', t.text))
@@ -192,6 +219,9 @@ export function place(parent: HTMLElement, nodes: readonly HTMLElement[]): void 
 /** A target inside a side section (`.is-fs`): the workflow's and the attachments' own. */
 const inSide = (t: EventTarget | Element | null): boolean => (t as HTMLElement | null)?.closest?.('.is-fs') != null
 
+/** The keyboard is nowhere: what held it was taken out of the page. */
+const fallen = (): boolean => !document.activeElement || document.activeElement === document.body || document.activeElement.isConnected === false
+
 /** The vision as the way to an item finds it: its topics are rows of the list, in no group. */
 const VISION: SectionView = { key: 'vision', title: SECTION_TITLE.vision, groups: [] }
 const NONE: ReadonlyMap<string, HeldView> = new Map()
@@ -209,6 +239,7 @@ function firstBelow(els: readonly HTMLElement[], edge: number): number {
 export class Sections implements SectionsPort {
   private readonly o: SectionsOptions
   private readonly long: LongAnswers
+  private readonly holds: HoldBlocks | undefined
   private readonly rows = new Map<string, Row>()
   private readonly secs = new Map<SectionKey, Sec>()
   private readonly lines = new Map<string, HTMLElement>()
@@ -217,6 +248,8 @@ export class Sections implements SectionsPort {
   private news: ReadonlySet<string> = NO_NEWS
   /** The ids that just came into the news while the rows were on show: they flash once (the rule is news-rules `flashArrivals`, the plan's too). */
   private readonly flash = new Set<string>()
+  /** The ringed ids that changed again, during one `update`: the plan is told too. */
+  private again: ReadonlySet<string> | undefined
   private last: { doc: IssueDocument; layout: LayoutView; walk: PlanView } | undefined
   /** The ids of the rows in the page, in order, and the one the Tab key stops at. */
   private order: string[] = []
@@ -233,11 +266,14 @@ export class Sections implements SectionsPort {
   private yoursEl: HTMLElement | undefined
   private disposed = false
   private steadying = false
+  /** The part of a pixel the last held drawing could not give back, and the scroll it was left at: the next one pays it, unless the page scrolled. */
+  private left = { at: -1, by: 0 }
   private readonly handlers: [string, (e: Event) => void][]
 
   constructor(options: SectionsOptions) {
     this.o = options
     this.long = new LongAnswers((t) => options.linkify(t))
+    this.holds = options.holds && new HoldBlocks({ port: options.holds, strips: options.strips, linkify: (t) => options.linkify(t), ...(options.who ? { who: options.who } : {}) })
     this.folds = options.folds ?? {}
     this.visible = options.visible ?? true
     this.handlers = [
@@ -273,22 +309,24 @@ export class Sections implements SectionsPort {
    * The document as it is now. `dirty`: the ids an event changed (or `all`, the first time or after a gap). Only their rows are
    * looked at; a deliverable still to be made also follows the plan, whose rows may have moved.
    */
-  update(doc: IssueDocument, layout: LayoutView, walk: PlanView, dirty: ReadonlySet<string> | 'all', news: ReadonlySet<string> = this.news): void {
+  update(doc: IssueDocument, layout: LayoutView, walk: PlanView, dirty: ReadonlySet<string> | 'all', news: ReadonlySet<string> = this.news, again?: ReadonlySet<string>): void {
     if (this.disposed) return
-    if (!sameNews(news, this.news)) {
+    if (!sameNews(news, this.news) || (again?.size ?? 0) > 0) {
       // The rows of the sections other than the plan (the plan has its own) and not the files; an id that left the news is drawn again to lose its ring.
-      if (this.last) flashArrivals(this.flash, this.news, news, ownRow)
+      if (this.last) flashArrivals(this.flash, this.news, news, ownRow, again)
       if (dirty !== 'all') dirty = new Set([...dirty, ...newsMoves(this.news, news)])
       this.news = news
     }
     this.last = { doc, layout, walk }
+    this.again = again
     this.render(dirty)
+    this.again = undefined
   }
 
   /**
    * Draws with what is in sight held where it is: one reading of the page before, one after, and the scroll takes the difference. Out of
    * sight, or at the top of the page (what comes in there is to be seen), it only draws. A drawing inside another is part of it.
-   * `hold`: what she pressed, which is what must not move.
+   * `hold`: what she pressed, which is what must not move. Without it, what has the keyboard; without that, the first row in sight that did not change.
    */
   steady(dirty: ReadonlySet<string> | 'all', draw: () => void, hold?: HTMLElement): void {
     const { scroller } = this.o
@@ -298,16 +336,44 @@ export class Sections implements SectionsPort {
     // for what grows later by itself (a block that loads).
     scroller.style.overflowAnchor = 'none'
     const anchors = hold ? [{ el: hold, top: hold.getBoundingClientRect().top, st: hold.dataset.st }] : this.inSight(dirty)
+    const typed = hold ? [] : this.withKeyboard()
+    const owed = scroller.scrollTop === this.left.at ? this.left.by : 0
     this.steadying = true
     try {
       draw()
-      const kept = anchors.find((a) => scroller.contains(a.el) && !a.el.hidden && a.el.dataset.st === a.st)
-      const moved = kept ? kept.el.getBoundingClientRect().top - kept.top : 0
+      const there = (a: Anchor): boolean => scroller.contains(a.el) && !a.el.hidden && a.el.dataset.st === a.st
+      const keys = typed.find(there)
+      // The row she settled leaves from above the keyboard: the next one takes its place, so what is above holds the page, not the keyboard.
+      const gave = keys !== undefined && anchors.some((a) => a.top < keys.top && a.el.dataset.id !== undefined && !there(a) && this.o.acts?.takenByHer?.(a.el.dataset.id))
+      const kept = keys && !gave ? keys : anchors.find(there)
+      // The scroll lands on whole pixels and the rows are not whole: what is left over is owed, or many drawings in a row would add it up.
+      const moved = kept ? kept.el.getBoundingClientRect().top - kept.top + owed : 0
+      const from = scroller.scrollTop
       if (Math.abs(moved) >= 0.5) scroller.scrollTop += moved
+      const at = scroller.scrollTop, by = moved - (at - from)
+      // A pixel or more is the end of the page, not a rounding.
+      this.left = { at, by: Math.abs(by) < 1 ? by : 0 }
     } finally {
       this.steadying = false
       scroller.style.overflowAnchor = ''
     }
+  }
+
+  /**
+   * What has the keyboard, when it is in sight: the field she types in (the row around it may grow above it), then its row, or the line of a
+   * section or of a group. A field that waits for its answer is not written in any more: the row alone. Never the plan's milestones (they stick).
+   */
+  private withKeyboard(): Anchor[] {
+    const at = document.activeElement as HTMLElement | null
+    if (!at || !this.o.root.contains(at)) return []
+    const row = at.closest<HTMLElement>('[data-id], .pa-t, .is-hb, .is-fl, .is-shd')
+    // A task's box is an input and nothing is typed in it.
+    const typing = isField(at) && !(at as HTMLInputElement).readOnly && (at as HTMLInputElement).type !== 'checkbox'
+    const page = this.o.scroller.getBoundingClientRect()
+    return [...(typing ? [at] : []), ...(row ? [row] : [])].flatMap((el) => {
+      const { top, bottom } = el.getBoundingClientRect()
+      return bottom > page.top && top < page.bottom ? [{ el, top, st: el.dataset.st }] : []
+    })
   }
 
   /** What is in sight, from the top: first what did not change, then what did, then the heads. */
@@ -329,7 +395,7 @@ export class Sections implements SectionsPort {
         const el = els[i]!
         const { top } = el.getBoundingClientRect()
         if (top >= page.bottom) break
-        const id = el.dataset.id ?? el.dataset.key
+        const id = el.dataset.id ?? el.dataset.key ?? el.dataset.hold
         ;(dirty === 'all' || (id !== undefined && dirty.has(id)) ? changed : still).push({ el, top, st: el.dataset.st })
       }
       if (s.bar) heads.push({ el: s.bar, top: s.bar.getBoundingClientRect().top, st: undefined })
@@ -347,7 +413,7 @@ export class Sections implements SectionsPort {
   reveal(id: string): boolean {
     const last = this.last
     if (this.disposed || !last) return false
-    const found = this.where(id, withHeld(last.layout, last.doc.questions, this.o.acts?.held?.() ?? NONE))
+    const found = this.where(id, withHeld(last.layout, last.doc.questions, this.o.acts?.held?.() ?? NONE, last.layout.hold?.questions))
     if (!found) return false
     let changed = false
     const open = (key: string, folded: boolean): void => { if ((this.folds[key] ?? folded) !== false) { this.folds[key] = false; changed = true } }
@@ -364,6 +430,14 @@ export class Sections implements SectionsPort {
     this.hit = id
     this.stopAt(id)
     return true
+  }
+
+  /** From a step of the plan to what impedes it: opens the section and goes to its block. */
+  private revealHold(step: string): void {
+    if (!this.holds || !this.secs.has('hold')) return
+    if (this.shut('hold')) { this.folds['s:hold'] = false; this.o.onFolds?.({ ...this.folds }); this.render(new Set()) }
+    const key = this.holds.keyOf(step)
+    if (key !== undefined) this.holds.show(key)
   }
 
   /** Opens the writing of the vision, at a topic or at the phrase, with the section where it is. */
@@ -406,6 +480,7 @@ export class Sections implements SectionsPort {
     for (const s of this.secs.values()) s.plan?.dispose()
     this.o.vision?.dispose()
     this.long.dispose()
+    this.holds?.dispose()
     this.o.root.replaceChildren()
     this.rows.clear()
     this.secs.clear()
@@ -414,7 +489,7 @@ export class Sections implements SectionsPort {
 
   // ---- drawing -----------------------------------------------------------------------------
 
-  private shut(key: SectionKey): boolean { return (key === 'vision' || !this.last?.layout.light) && (this.folds[`s:${key}`] ?? false) }
+  private shut(key: SectionKey): boolean { return (key === 'vision' || key === 'hold' || !this.last?.layout.light) && (this.folds[`s:${key}`] ?? false) }
   private groupKey(section: SectionKey, group: GroupView): string { return `g:${section}.${group.kind}` }
 
   private where(id: string, layout: LayoutView): { section: SectionView; group?: GroupView } | undefined {
@@ -441,12 +516,16 @@ export class Sections implements SectionsPort {
     let dirty = want
     const { doc, walk } = this.last!
     const held = this.o.acts?.held?.() ?? NONE
-    const layout = withHeld(this.withAdd(this.last!.layout), doc.questions, held)
+    const { hold } = this.last!.layout
+    const layout = withHeld(this.withAdd(this.last!.layout), doc.questions, held, hold?.questions)
     // A row made for one form is not good for the other: all of them are looked at again.
     if (this.form !== layout.light) { this.form = layout.light; dirty = 'all' }
     const { root } = this.o
     // The row that holds the focus, and where it stood: if it leaves the page, the focus goes to a neighbour, never to nowhere.
     const focused = root.contains(document.activeElement) && !inSide(document.activeElement) ? dataOf(document.activeElement as HTMLElement, '[data-id]')?.id : undefined
+    // A question that starts or stops holding a step changes section, and moving its row takes the keyboard from it.
+    const typed = focused === undefined ? undefined : document.activeElement as HTMLElement
+    const inHold = focused === undefined && root.contains(document.activeElement) && (document.activeElement as HTMLElement).closest('.is-hb') !== null
     const waited = focused !== undefined && this.waits(focused)
     const near = focused === undefined ? [] : this.neighbours(focused)
     const stop = this.active === undefined ? [] : this.neighbours(this.active)
@@ -474,15 +553,24 @@ export class Sections implements SectionsPort {
       for (const r of vision.rows) { this.rows.set(r.id, r); seen.add(r.id); order.push(r.id) }
     }
     for (const section of layout.sections) {
+      if (section.key === 'hold' && !this.holds) continue
       keep.add(section.key)
       const sec = this.sec(section.key)
       const shut = this.shut(section.key)
-      this.head(sec, section, layout.light, shut, shut ? countNews(section.key === 'plan' ? walk.nodes.map((n) => n.item.id) : section.groups.flatMap((g) => g.ids), this.news) : 0)
+      this.head(sec, section, layout.light && section.key !== 'hold', shut, shut ? countNews(section.key === 'plan' ? walk.nodes.map((n) => n.item.id) : section.groups.flatMap((g) => g.ids), this.news) : 0)
       sec.body.hidden = shut
       if (section.key === 'plan') {
         sec.plan ??= this.o.mountPlan(sec.body)
-        sec.plan.update(walk, dirty === 'all' ? [] : [...dirty], layout.light, this.news)
+        sec.plan.update(walk, dirty === 'all' ? [] : [...dirty], layout.light, this.news, this.again, this.holds ? hold?.marks : undefined)
         sec.plan.setVisible(this.visible && !shut)
+      } else if (section.key === 'hold') {
+        const first: string[] = []
+        place(sec.body, shut ? [] : this.holds!.update(hold!, (id) => {
+          const row = this.row(id, doc, walk, dirty, aroundTouched, held.get(id), true)
+          if (row) { seen.add(id); first.push(id) }
+          return row?.el
+        }))
+        order.unshift(...first)
       } else {
         const nodes: HTMLElement[] = []
         if (!shut) {
@@ -506,8 +594,12 @@ export class Sections implements SectionsPort {
         place(sec.body, nodes)
       }
       if (section.key === 'yours') yours = sec.el
+      // What impedes the issue comes before everything, the vision too.
+      else if (section.key === 'hold') els.unshift(sec.el)
       else els.push(sec.el)
     }
+    if (!keep.has('hold')) this.holds?.clear()
+    root.classList.toggle('has-hold', keep.has('hold'))
     for (const [key, sec] of [...this.secs]) {
       if (keep.has(key)) continue
       sec.plan?.dispose()
@@ -526,7 +618,8 @@ export class Sections implements SectionsPort {
       const id = this.nearest(near, waited)
       if (id !== undefined) this.rows.get(id)!.el.focus({ preventScroll: true })
       else this.o.focusFallback?.()
-    }
+    } else if (typed && document.activeElement !== typed && root.contains(typed) && fallen()) typed.focus({ preventScroll: true })
+    else if (inHold && fallen()) this.o.focusFallback?.()
     if (this.active === undefined || !this.rows.has(this.active)) this.active = this.nearest(stop, false)
     this.stopAt(this.active ?? order[0])
     this.flash.clear()
@@ -568,9 +661,10 @@ export class Sections implements SectionsPort {
 
   /** The head: only outside the light form, and redone only when what it says changed. */
   private head(sec: Sec, view: SectionView, light: boolean, shut: boolean, news = 0): void {
-    if (light) { sec.bar?.remove(); sec.bar = sec.head = sec.plus = undefined; sec.headSig = ''; sec.el.setAttribute('aria-label', view.title); return }
+    if (light) { sec.bar?.remove(); sec.bar = sec.head = sec.plus = sec.aside = undefined; sec.headSig = ''; sec.el.setAttribute('aria-label', view.title); return }
     sec.el.removeAttribute('aria-label')
-    const sig = JSON.stringify([view.title, view.count, view.summary, view.bar, view.aside, shut, news])
+    const who = view.aside ? this.o.who?.(view.aside.id, view.aside.name) : undefined
+    const sig = JSON.stringify([view.title, view.count, view.summary, view.bar, view.aside, who?.key, shut, news])
     if (sec.head && sec.headSig === sig) return
     const head = sec.head ?? btn('is-sh', view.title)
     head.title = ''
@@ -581,9 +675,8 @@ export class Sections implements SectionsPort {
     head.replaceChildren(
       icon(shut ? 'caret-right' : 'caret-down', 'is-car'), make('h3', 'is-sh-t', view.title),
       ...(view.count ? [make('span', 'is-cnt', String(view.count))] : []),
+      ...(news > 0 ? [newsBadge(newsWord(news))] : []),
       ...(view.summary || bar.length > 0 ? [make('span', 'is-sum', ...bar, ...(view.summary ? [summaryText(view.summary)] : []))] : []),
-      ...(view.aside ? [make('span', 'is-as', view.aside)] : []),
-      ...(news > 0 ? [make('span', 'is-nw', newsWord(news))] : []),
     )
     if (!sec.head) {
       sec.head = head
@@ -595,6 +688,10 @@ export class Sections implements SectionsPort {
       sec.plus = btn('is-pl', 'Nova tarefa sua', icon('plus'))
       sec.bar!.append(sec.plus)
     }
+    // Who checks sits outside the head's button: the badge is a link of its own.
+    sec.aside?.remove()
+    sec.aside = view.aside ? make('span', 'is-swho', `${view.aside.text} `, who ? who.build() : view.aside.name) : undefined
+    if (sec.aside) sec.bar!.append(sec.aside)
     sec.headSig = sig
   }
 
@@ -608,23 +705,27 @@ export class Sections implements SectionsPort {
       b.dataset.fold = key
       this.lines.set(key, b)
     }
-    const sig = `${open}|${group.label}|${group.peek}`
+    const sig = `${open}|${group.label}|${group.peek}|${group.answer}`
     if (b.dataset.sig !== sig) {
       b.dataset.sig = sig
       b.setAttribute('aria-expanded', String(open))
-      b.replaceChildren(icon(open ? 'caret-down' : 'caret-right', 'is-car'), make('span', 'is-fl-l', group.label ?? ''), ...(!open && group.peek ? [make('span', 'is-fl-pk', this.o.linkify(group.peek))] : []))
+      // One sentence, cut as one: "2 respondidas, a última: …", "1 aprovada: …"; open, the count alone.
+      const more = !open && group.peek ? [group.kind === 'answered' ? ', ' : ': ', make('span', 'is-fl-pk', this.o.linkify(group.peek), ...(group.answer ? [' ', make('span', 'is-fl-a', this.o.linkify(group.answer))] : []))] : []
+      b.replaceChildren(icon(open ? 'caret-down' : 'caret-right', 'is-car'), make('span', 'is-fl-s', make('span', 'is-fl-l', group.label ?? ''), ...more))
     }
     return b
   }
 
-  private row(id: string, doc: IssueDocument, walk: PlanView, dirty: ReadonlySet<string> | 'all', aroundTouched: boolean, held: HeldView | undefined): Row | undefined {
+  private row(id: string, doc: IssueDocument, walk: PlanView, dirty: ReadonlySet<string> | 'all', aroundTouched: boolean, held: HeldView | undefined, inHold = false): Row | undefined {
     let row = this.rows.get(id)
-    if (row && row.held === held && dirty !== 'all' && !dirty.has(id) && !(aroundTouched && id[0] === 'd')) return row
+    if (row && row.held === held && (row.inHold ?? false) === inHold && dirty !== 'all' && !dirty.has(id) && !(aroundTouched && id[0] === 'd')) return row
     const own = rowOf(doc, id, walk)
     if (!own) return undefined
-    const view = held ? heldRow(own, held) : own
-    if (row) row.held = held
-    const light = this.last?.layout.light ?? false
+    const asked = inHold ? doc.questions.find((q) => q.id === id) : undefined
+    const view = held ? heldRow(own, held) : asked ? answeredRow(own, asked) : own
+    if (row) { row.held = held; row.inHold = inHold }
+    // In "O que impede" a question is whole in both forms.
+    const light = !inHold && (this.last?.layout.light ?? false)
     const news = this.news.has(id)
     const flashing = this.flash.delete(id)
     const sig = JSON.stringify([view, light])
@@ -634,7 +735,7 @@ export class Sections implements SectionsPort {
       const el = make('div', 'is-it', strip)
       el.dataset.id = id
       el.tabIndex = -1
-      row = { el, strip, sig, held }
+      row = { el, strip, sig, held, inHold }
       this.rows.set(id, row)
     }
     row.sig = sig
@@ -646,36 +747,48 @@ export class Sections implements SectionsPort {
   /** The news ring, and the flash once when it arrived on show. */
   private paintNews(el: HTMLElement, news: boolean, flashing: boolean): void {
     el.classList.toggle('news', news)
+    const title = el.querySelector<HTMLElement>('.is-ti')
+    const ring = title?.querySelector('.is-ring')
+    if (news && title && !ring) title.insertBefore(newsRing(), title.firstChild)
+    else if (!news) ring?.remove()
     if (flashing) el.classList.add('flash')
   }
 
   /**
    * What a row holds. The full form: a question and a waiting delivery are cards (title, what they say, the acts); anything else is
-   * one line, a mark and its words. The light form: one line for everything, the acts as text links in it. A row is at most a dozen nodes.
+   * one line, a mark and its words. The light form: one line for everything, the acts as text links in it. Such a row is at most a dozen nodes.
+   * A deliverable is more than a line in both forms: its description, its passlist and what it serves in the vision (`parts`), a fixed
+   * number of nodes and five more for each check. It is made again only when its own view changes, as when one of its checks passes.
    */
   private fillRow(row: Row, view: RowView, light: boolean): void {
     const { el, strip } = row
     row.view = view
     this.o.strips.update(strip, view.id)
+    // A topic or the file of a deliverable is made again below: the keyboard that was on it goes to the new one (an agent may be passing checks meanwhile).
+    const leadsTo = (d: DOMStringMap): string | undefined => d.go ?? d.file
+    const pressed = el.contains(document.activeElement) ? leadsTo((document.activeElement as HTMLElement).dataset) : undefined
     // What acts.ts owns in the row (`data-own`) and the block (`data-block`) stay where they are: a field with the focus is never taken out and put back.
     const owned = (c: ChildNode): boolean => { const d = (c as HTMLElement).dataset; return d?.own !== undefined || d?.block !== undefined }
     for (const c of [...el.childNodes]) if (!owned(c)) c.remove()
     el.dataset.k = view.kind
     delete el.dataset.mk
+    delete el.dataset.w
     el.dataset.form = light ? 'light' : 'full'
     el.dataset.st = view.kind === 'question' ? (view.taken ? 'taken' : view.open ? 'open' : 'answered') : view.kind === 'yours' ? (view.done ? 'done' : 'todo') : view.state
-    el.title = view.kind === 'deliverable' && view.tip ? view.tip : ''
-    const text = (cls: string, label: string | undefined, body: string): HTMLElement => {
+    const text = (cls: string, body: string): HTMLElement => {
       const s = make('span', cls)
-      s.append(this.o.linkify(label ? `${label} ${body}` : body))
+      s.append(this.o.linkify(body))
       return s
     }
     const out: Node[] = []
     this.long.release(view.id)
-    const serves = view.kind === 'deliverable' && view.serves ? servesLines(view.serves, (t) => this.o.linkify(t)) : []
     const answer = (t: string, cls: string): HTMLElement[] => (isLongAnswer(t) ? this.long.make(view.id, t, cls, this.active === view.id ? 0 : -1) : [make('b', cls, this.o.linkify(t))])
     switch (view.kind) {
       case 'question':
+        if (view.said !== undefined) {
+          out.push(make('b', 'is-ti', this.o.linkify(view.text)), make('span', 'is-yr', view.said, ...(view.answer ? answer(view.answer, 'is-an') : [])))
+          break
+        }
         if (!view.open) {
           out.push(make('span', 'is-ti', this.o.linkify(view.text)), ...answer(view.answer ?? '', 'is-an'))
           break
@@ -688,31 +801,29 @@ export class Sections implements SectionsPort {
           out.push(line, ...(view.taken.answer ? answer(view.taken.answer, 'is-an') : []))
           break
         }
-        if (view.why) out.push(text('is-p', undefined, view.why))
-        if (view.detail) out.push(text('is-p is-dt', undefined, view.detail))
-        if (view.suggestion) out.push(text('is-p is-sg', undefined, view.suggestion))
+        if (view.why) out.push(text('is-p', view.why))
+        if (view.detail) out.push(text('is-p is-dt', view.detail))
+        if (view.suggestion) out.push(text('is-p is-sg', view.suggestion))
         break
       case 'deliverable':
         if (view.acts.length > 0) {
           if (light) el.dataset.mk = 'package'
           out.push(make('b', 'is-ti', this.o.linkify(view.text), ...(view.round ? [make('span', 'is-n', ` ${view.round}`)] : [])))
           if (view.file && this.o.file) out.push(fileButton(view.file, this.o.file.mac))
-          out.push(...serves)
-          if (view.note) out.push(text('is-p', undefined, view.note))
-          if (view.how) out.push(light ? text('is-p', view.howLabel, view.how) : make('span', 'is-p is-how', make('span', 'is-hl', `${view.howLabel} `), this.o.linkify(view.how)))
         } else if (view.state === 'returned') {
-          out.push(make('span', 'is-ti is-dm', this.o.linkify(view.text), ...(view.round ? [make('span', 'is-n', ` ${view.round}`)] : [])), ...serves)
-          if (view.note) out.push(text('is-p', undefined, view.note))
+          out.push(make('span', 'is-ti is-dm', this.o.linkify(view.text), ...(view.round ? [make('span', 'is-n', ` ${view.round}`)] : [])))
         } else {
           el.dataset.mk = light ? 'package' : view.state === 'approved' ? 'done' : view.state
-          out.push(make('span', 'is-ti', this.o.linkify(view.text)), ...serves)
+          out.push(make('span', 'is-ti', this.o.linkify(view.text)))
           if (view.word) {
+            el.dataset.w = ''
             const w = make('span', 'is-w', view.word)
             // Still to come (not delivered or approved): the word says so on hover, as in the drawing.
             if (view.state !== 'approved' && view.state !== 'delivered') w.title = `${view.word}: ainda vai ser entregue`
             out.push(w)
           }
         }
+        out.push(...this.parts(view, light))
         break
       case 'yours':
         out.push(make('span', 'is-ti', this.o.linkify(view.text)))
@@ -722,9 +833,34 @@ export class Sections implements SectionsPort {
         break
     }
     const stop = [...el.childNodes].find((c) => owned(c) && (c as HTMLElement).dataset.own !== 'box') ?? strip
-    for (const n of out) el.insertBefore(n, stop)
+    // A returned delivery's block stays right after the title (blocks.ts `placeBlock`): the rest goes past it.
+    const block = view.kind === 'deliverable' && view.state === 'returned' ? ([...el.childNodes] as HTMLElement[]).find((c) => c.dataset?.block !== undefined) : undefined
+    // Read once: what follows the block, so the rest keeps its order. A block elsewhere in the row is placed by `placeBlock` afterwards.
+    const rest = block && stop === block ? block.nextSibling : stop
+    out.forEach((n, i) => el.insertBefore(n, block && i > 0 ? rest! : stop))
     this.o.acts?.mount(el, view, strip, this.active === view.id ? 0 : -1)
-    this.o.onRow?.({ id: view.id, element: el, actions: strip, block: view.block === true, mount: (node) => { el.append(node) } })
+    this.o.onRow?.({ id: view.id, element: el, actions: strip, block: view.block === true, mount: (node) => { placeBlock(el, node) } })
+    if (pressed !== undefined) {
+      const again = [...el.querySelectorAll<HTMLElement>('[data-go], [data-file]')].find((b) => leadsTo(b.dataset) === pressed)
+      ;(again ?? el).focus({ preventScroll: true })
+    }
+  }
+
+  /** What a deliverable says under its name, the same in every state; a part it does not have leaves nothing behind. */
+  private parts(view: Extract<RowView, { kind: 'deliverable' }>, light: boolean): HTMLElement[] {
+    const linkify = (t: string): Node => this.o.linkify(t)
+    const out: HTMLElement[] = []
+    if (view.description) out.push(make('span', 'is-p is-ds', linkify(view.description)))
+    if (view.note) {
+      // "Devolvida:" and "Você pediu:" are the label, the words of who returned it are what is to be read.
+      const cut = view.note.indexOf(': ') + 1
+      out.push(make('span', 'is-p is-dnote', make('span', 'is-n', view.note.slice(0, cut)), linkify(view.note.slice(cut))))
+    }
+    const body: HTMLElement[] = []
+    if (view.passlist) body.push(passlistPart(view.passlist, light, linkify))
+    if (view.serves) body.push(make('div', 'is-dv', ...(light ? [] : [make('p', 'is-dh', 'Atende na visão')]), ...servesLines(view.serves, linkify)))
+    if (body.length > 0) out.push(make('div', 'is-db', ...body))
+    return out
   }
 
   // ---- the one listener of each kind -------------------------------------------------------
@@ -739,7 +875,13 @@ export class Sections implements SectionsPort {
     const head = dataOf(target, '.is-sh')?.sec
     if (head) { this.toggle(`s:${head}`, false, this.secs.get(head as SectionKey)?.head ?? (target.closest('.is-sh') as HTMLElement)); return }
     const go = dataOf(target, '[data-go]')?.go
-    if (go) { if (this.reveal(go)) this.rows.get(go)?.el.focus({ preventScroll: true }); return }
+    if (go) {
+      if (this.reveal(go)) { if (go[0] === 'p') this.secs.get('plan')?.plan?.focus?.(go); else this.rows.get(go)?.el.focus({ preventScroll: true }) }
+      return
+    }
+    const see = dataOf(target, '[data-see]')?.see
+    if (see) { this.revealHold(see); return }
+    if (this.holds?.click(target)) return
     if (this.o.vision?.opens(target)) { this.editVision(); return }
     const own = this.o.vision?.press(target)
     if (own) { this.steadyVision(own.draw, own.el); return }
@@ -770,13 +912,23 @@ export class Sections implements SectionsPort {
   }
 
   private onContext(e: MouseEvent): void {
-    const id = dataOf(e.target as HTMLElement, '[data-id]')?.id
+    const target = e.target as HTMLElement
+    let id = dataOf(target, '[data-id]')?.id
+    // In a block, out of its question: the menu of its step. An agent's name has a menu of its own, and a field the app's.
+    if (id === undefined && !e.defaultPrevented && !isField(target)) id = this.heldStep(target)
     if (!id) return
     e.preventDefault()
     this.o.onMenu(id, { x: e.clientX, y: e.clientY })
   }
 
+  /** The step of the block a target is in. */
+  private heldStep(target: HTMLElement): string | undefined {
+    const key = dataOf(target, '[data-hold]')?.hold
+    return key === undefined ? undefined : this.last?.layout.hold?.blocks.find((b) => b.key === key)?.step
+  }
+
   private onKey(e: KeyboardEvent): void {
+    if (this.holds?.key(e)) return
     const written = this.o.vision?.key(e)
     if (written) { this.steadyVision(written, this.o.vision!.element); return }
     if (this.o.acts?.key(e)) return

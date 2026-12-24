@@ -23,7 +23,8 @@ export type ChoiceKind = string
 export type Choice =
   | { kind: 'profile'; profile: Profile; ref?: undefined; query?: undefined; adjusted?: AdjustedChoice }
   /** `query`: for a source's row, the text typed when it was picked (the source finds the row again with it). */
-  | { kind: ChoiceKind; profile?: undefined; ref?: string; query?: string }
+  /** `allowed`: the person said yes to what opening it asks for (work-panel.ts). */
+  | { kind: ChoiceKind; profile?: undefined; ref?: string; query?: string; allowed?: boolean }
 
 /** A profile opened with its line adjusted (chooser-adjust.ts): the args for this tab only, or the new profile to save and open. */
 export interface AdjustedChoice {
@@ -136,7 +137,18 @@ export interface ChooserItem {
   exact?: readonly string[]
   /** Shown with a dashed border: recognized from the field's text. */
   detected?: boolean
+  /** A source's row that does something (a picker) instead of naming a thing that exists: listed above the existing ones. */
+  action?: boolean
+  /** What Enter and the main button do with this row, in place of "Abrir <name>" ("Entrar", "Conversar com Sara"); `button`: a button on the row does it in one click. */
+  act?: { verb: string; name?: string; button?: boolean }
+  /** The ways to open this one row (a person's agent), shown on it while it is highlighted; the row's own `act` is the one whose id is the row's. */
+  ways?: readonly ItemWay[]
+  /** A letter in the icon's place (a person's agent). */
+  initial?: string
 }
+
+/** One way to open a row: the id it is picked by, what its button says and what it is called read alone. */
+export interface ItemWay { id: string; label: string; full: string; act: NonNullable<ChooserItem['act']> }
 
 const fold = (s: string): string => foldChars(s).join('')
 const words = (s: string): string[] => fold(s).split(/[^\p{L}\p{N}]+/u).filter(Boolean)
@@ -214,7 +226,7 @@ export function matchItem(item: ChooserItem, query: string): ItemMatch | undefin
 export const MAX_RECENT = 3
 
 export type ChooserRow =
-  | { kind: 'sep'; label: string; icon: IconName; recent: boolean }
+  | { kind: 'sep'; /** Which group, for the ones told apart. */ id?: string; label: string; icon: IconName; recent: boolean }
   | { kind: 'item'; item: ChooserItem; positions: number[]; recent: boolean; n: number | undefined }
 
 /**
@@ -248,6 +260,44 @@ export function chooserRows(items: readonly ChooserItem[], query: string, recent
   let n = 0
   for (const r of rows) if (r.kind === 'item') { n++; r.n = n <= 9 ? n : undefined }
   return rows
+}
+
+/** The headings a type puts over its two top parts; the existing things' title is the type's own (ChooserType.existing). */
+const CREATE_HEADING = { label: 'Novo', icon: 'plus' }
+const ACTION_HEADING = { label: 'Abrir', icon: 'folder-open' }
+
+/**
+ * The rows of one chosen type: the row the text names exactly, then the rows that create (verb 'create', all of them,
+ * whatever was typed), then the other actions, then the things that already exist under `existing`. The last two are
+ * filtered and ranked by the text. The first row is the default highlight, so Enter creates unless the text names a row.
+ * The type's `prefix` may have been taken by the type itself ("#" picks Canais), so a row is also named by prefix + text.
+ */
+export function typeRows(items: readonly ChooserItem[], query: string, existing: { label: string; icon: IconName }, prefix = ''): ChooserRow[] {
+  const searched = foldQuery(query).length > 0
+  const asked = fold(query.trim())
+  const whole = asked.startsWith(prefix) ? asked : prefix + asked
+  const exact = searched ? items.filter(it => it.exact?.includes(asked) || it.exact?.includes(whole)) : []
+  const rest = items.filter(it => !exact.includes(it))
+  const creates = (it: ChooserItem): boolean => it.button?.verb === 'create'
+  const exists = (it: ChooserItem): boolean => !creates(it) && !it.action && it.kind.startsWith(SOURCE_PREFIX)
+  const row = (item: ChooserItem, positions: number[]): ChooserRow => ({ kind: 'item', item, positions, recent: false, n: undefined })
+  const positionsOf = (item: ChooserItem): number[] => (searched ? matchItem(item, query)?.positions ?? [] : [])
+  const matched = (list: readonly ChooserItem[]): ChooserRow[] => {
+    if (!searched) return list.map(it => row(it, []))
+    const hits = list.flatMap((item, order) => { const m = matchItem(item, query); return m ? [{ item, order, m }] : [] })
+    hits.sort((a, b) => a.m.score - b.m.score || a.order - b.order)
+    return hits.map(h => row(h.item, h.m.positions))
+  }
+  const out: ChooserRow[] = exact.map(it => row(it, positionsOf(it)))
+  const part = (heading: { label: string; icon: IconName }, rows: ChooserRow[]): void => {
+    if (rows.length) out.push({ kind: 'sep', ...heading, recent: false }, ...rows)
+  }
+  part(CREATE_HEADING, rest.filter(creates).map(it => row(it, positionsOf(it))))
+  part(ACTION_HEADING, matched(rest.filter(it => !creates(it) && !exists(it))))
+  part(existing, matched(rest.filter(exists)))
+  let n = 0
+  for (const r of out) if (r.kind === 'item') { n++; r.n = n <= 9 ? n : undefined }
+  return out
 }
 
 /** The rows with a recognized paste first (it is what the person just gave), renumbered 1–9 as shown. */
@@ -341,6 +391,7 @@ export function effectiveFolder(item: ChooserItem | undefined, folder: string, t
 /** What the primary button says for the highlighted item ("Abrir Claude", "Criar nota", "Abrir nota…"; the busy form while opening). */
 export function openLabel(item: ChooserItem | undefined, busy = false): { verb: string; name: string } {
   if (!item) return { verb: busy ? 'Abrindo' : 'Abrir', name: '' }
+  if (item.act) return { verb: busy ? `${item.act.verb}…` : item.act.verb, name: busy ? '' : item.act.name ?? '' }
   const create = item.button?.verb === 'create'
   const verb = busy ? (create ? 'Criando' : 'Abrindo') : create ? 'Criar' : 'Abrir'
   const name = item.kind === 'profile' ? item.name : item.button?.name ?? item.name
@@ -349,10 +400,11 @@ export function openLabel(item: ChooserItem | undefined, busy = false): { verb: 
 }
 
 /**
- * The Esc ladder: an adjusted command line goes back to the search; the cheat sheet closes; text in the search clears it; an open folder list closes; a chosen type goes
+ * The Esc ladder: the sign-in goes back to the list (it goes on by itself); an adjusted command line goes back to the search; the cheat sheet closes; text in the search clears it; an open folder list closes; a chosen type goes
  * back to Tudo; else the chooser cancels (what that means is the host's: the origin).
  */
-export function escLayer(state: { query: string; recentsOpen: boolean; cheat?: boolean; typed?: boolean; adjust?: boolean }): 'close-adjust' | 'close-cheat' | 'clear' | 'close-recents' | 'clear-type' | 'cancel' {
+export function escLayer(state: { query: string; recentsOpen: boolean; cheat?: boolean; typed?: boolean; adjust?: boolean; signIn?: boolean }): 'close-sign-in' | 'close-adjust' | 'close-cheat' | 'clear' | 'close-recents' | 'clear-type' | 'cancel' {
+  if (state.signIn) return 'close-sign-in'
   if (state.adjust) return 'close-adjust'
   if (state.cheat) return 'close-cheat'
   if (state.query) return 'clear'

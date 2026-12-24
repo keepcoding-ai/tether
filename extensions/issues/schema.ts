@@ -5,17 +5,22 @@
 // doors: what does not fit becomes an IssueError that names the file or the verb, the field, the value seen and what to do.
 import { z } from 'zod'
 import { ATTACHMENT_PREFIX } from '../../app/shared/tether-url.ts'
-import { cut, ISSUE_ID_RE, IssueError, ITEM_ID_RE } from './rules.ts'
+import { REVIEW_STAYS } from './hold-view.ts'
+import { CHECK_ID_RE, cut, ISSUE_ID_RE, IssueError, ITEM_ID_RE } from './rules.ts'
 
 export const SECTIONS = ['questions', 'plan', 'yours', 'deliverables'] as const
 /** The issue's workflow: its rules (ids r1, r2…) and the deviations from them (dev1…). Lists of items like the sections, but written only by the verb `workflow`. */
 export const WORKFLOW_LISTS = ['workflow', 'dev'] as const
 export const LISTS = [...SECTIONS, ...WORKFLOW_LISTS] as const
+/** The lists `read` gives by name: LISTS and what the issue uses on the machine. */
+export const READ_SECTIONS = [...LISTS, 'used'] as const
 export const PLAN_STATES = ['planned', 'doing', 'blocked', 'done', 'parked'] as const
 export const DELIVERABLE_STATES = ['planned', 'delivered', 'approved', 'returned', 'parked'] as const
-export const STAGES = ['planning', 'doing', 'presenting', 'closed'] as const
+export const STAGES = ['planning', 'impeded', 'doing', 'presenting', 'closed'] as const
 /** The two pauses: `suspended` stays in sight (marked), `hibernated` leaves the default list and counts. */
 export const PAUSES = ['suspended', 'hibernated'] as const
+/** What of the machine an impediment may wait for. */
+export const RESOURCES = ['memory', 'disk', 'internet'] as const
 
 const Text = z.string().min(1)
 /** When something happened: an ISO date and time. */
@@ -26,10 +31,15 @@ const IssueId = z.string().regex(ISSUE_ID_RE, 'id de issue, como i_ab12cd3')
 const idOf = (letter: string, example: string) => z.string().regex(new RegExp(`^${letter}[1-9]\\d*$`), `id de item, como ${example}`)
 const PlanId = idOf('p', 'p3')
 const DeliverableId = idOf('d', 'd3')
+/** A check of a passlist: numbered by the document's counter, but not an item of any list (the core's ITEM_ID_RE does not know it). */
+const CheckId = idOf('c', 'c7')
+/** What the verb `item` changes: items, and checks of a passlist. */
+const ItemOrCheckId = z.string().regex(new RegExp(`${ITEM_ID_RE.source}|${CHECK_ID_RE.source}`), 'id de item, como p3, ou de verificação, como c7')
 const ItemId = z.string().regex(ITEM_ID_RE, 'id de item, como p3')
 /** What can have a block: an item, or an attachment by the key the links use (`file:<name>`); whether the name serves is the store's to say. */
 const BlockKey = z.string().regex(new RegExp(`${ITEM_ID_RE.source}|^${ATTACHMENT_PREFIX}`), 'id de item, como p3, ou um anexo, como file:relatorio.pdf')
 const RuleId = idOf('r', 'r3')
+const UsedId = idOf('u', 'u3')
 const Count = z.number().int().nonnegative()
 
 // ---- items.json ------------------------------------------------------------------------------
@@ -44,20 +54,39 @@ export const Question = z.object({
   answer: Text.optional(), resolvedAt: At.optional(), resolvedBy: Text.optional(), resolvedByName: z.string().optional(),
 }).strict()
 
+/** What an impediment waits for: exactly one. `issue`: another one closes (`number` is its number, kept here because it never changes); `question`: one of this issue is answered; `resource`: the machine has it (`free` GB, for memory and disk); `date`: only the deadline. */
+const HoldWait = z.object({ issue: IssueId.optional(), number: z.number().int().min(1).optional(), question: idOf('q', 'q3').optional(), resource: z.enum(RESOURCES).optional(), free: z.number().positive().optional(), date: z.literal(true).optional() }).strict()
+  .refine((w) => [w.issue, w.question, w.resource, w.date].filter((v) => v !== undefined).length === 1, 'um só de issue, question, resource e date')
+  .refine((w) => (w.number !== undefined) === (w.issue !== undefined), 'number (o número da issue) com issue, e só com ela')
+  .refine((w) => (w.free !== undefined) === (w.resource === 'memory' || w.resource === 'disk'), 'free (GB) com resource memory ou disk, e só com eles')
+
+/** The tether called the owner (daemon/hold-clock.ts): what for (the awaited issue closed, the resource fits, the time passed), when it last did, and how many calls had no answer so far. `free`: the GB found, when a resource that has GB fit. `nobody`: there was no owner to call, so nobody was. */
+export const Woke = z.object({ why: z.enum(['issue', 'resource', 'due']), at: At, n: z.number().int().min(1), free: z.number().nonnegative().optional(), nobody: z.literal(true).optional() }).strict()
+
+/** The impediment of a blocked leaf: why, the way out, and when it must be reviewed. `way`: the agent solves it (`plan` says how), or whom the issue is for does, by answering a question. `every`: the minutes the deadline was set with, which suggest the next one and space the calls. `woke`: gone when the impediment changes. */
+export const Hold = z.object({
+  reason: Text, way: z.enum(['agent', 'to']), plan: Text.optional(), wait: HoldWait, review: At, every: z.number().int().min(1), by: Text, byName: z.string(), at: At, woke: Woke.optional(),
+}).strict().refine((h) => (h.way === 'agent' ? h.plan !== undefined : h.wait.question !== undefined), 'plan quando way é agent, ou wait.question quando way é to')
+
 /** `state` is the leaf's own. A group's is derived from its children (`derivePlan`), and only `parked` counts when written on it. */
 export const PlanItem = z.object({
   id: PlanId, ...common,
   parent: PlanId.optional(), state: z.enum(PLAN_STATES),
+  /** Only on a `blocked` leaf, and gone when it leaves that state. Old blocked leaves have none (`holdOf`). */
+  hold: Hold.optional(),
   /** The returned deliverable this item is the rework of. */
   redo: DeliverableId.optional(),
 }).strict()
 
 export const Yours = z.object({ id: idOf('y', 'y3'), ...common, done: z.boolean() }).strict()
 
-/** The facts of the round in course (`deliveredAt`, `decidedAt`…) start again at each delivery, but a redelivery keeps the `note` and `decidedBy*` of the return it answers; approving clears `note`. */
+/** One check of a passlist; `passed`: the agent ran it on the finished piece and it held. */
+export const Check = z.object({ id: CheckId, text: Text, passed: z.object({ at: At, by: Text, byName: z.string() }).strict().optional() }).strict()
+
+/** `text` is the deliverable's name; `passlist`: what the agent verifies on the finished piece before delivering it. The facts of the round in course (`deliveredAt`, `decidedAt`…) start again at each delivery, but a redelivery keeps the `note` and `decidedBy*` of the return it answers; approving clears `note`. */
 export const Deliverable = z.object({
   id: DeliverableId, ...common,
-  how: Text.optional(), milestone: PlanId.optional(), state: z.enum(DELIVERABLE_STATES), round: z.number().int().min(1),
+  description: Text.optional(), passlist: z.array(Check).default([]), milestone: PlanId.optional(), state: z.enum(DELIVERABLE_STATES), round: z.number().int().min(1),
   /** The attachment of this issue to look at before approving, by its name as the folder spells it. */
   file: Text.optional(),
   note: Text.optional(),
@@ -71,6 +100,25 @@ export const WfRule = z.object({ id: RuleId, ...common }).strict()
 /** A deviation: the owner did it differently (`text`, what) and says why; `rule` is the one it departs from. */
 export const Deviation = z.object({ id: z.string().regex(/^dev[1-9]\d*$/, 'id de desvio, como dev3'), ...common, why: Text, rule: RuleId.optional() }).strict()
 
+/** `in-use`; then how it ended: `clean` (undone), `kept` (it became an attachment, `file`) or `left` (it stayed, and `left` says why). */
+export const USED_STATES = ['in-use', 'clean', 'kept', 'left'] as const
+
+/**
+ * Something the issue uses on the machine, raised by its owner, who gives it back (used-rules.ts): `text` is what it is. Not one of
+ * LISTS: only the verb `resource` writes it, and the tab has no row for it.
+ */
+export const Used = z.object({
+  id: UsedId, ...common,
+  /** A free word; `folder` and `file` are the ones the tether knows how to undo. */
+  kind: Text, where: Text,
+  /** How it is undone; absent only for a folder or a file. */
+  undo: Text.optional(),
+  /** Until when it serves: an item of the plan, or words. */
+  until: z.object({ milestone: PlanId.optional(), words: Text.optional() }).strict().refine((u) => (u.milestone === undefined) !== (u.words === undefined), 'milestone ou words, um dos dois'),
+  state: z.enum(USED_STATES),
+  endedAt: At.optional(), endedBy: Text.optional(), endedByName: z.string().optional(), left: Text.optional(), file: Text.optional(),
+}).strict()
+
 /** Where the rules came from: a shared workflow (its id and the name it had) and the model's rules as applied, to say what changed here. */
 const OneOrMany = z.union([Text, z.array(Text)])
 export const Wf = z.object({ from: OneOrMany.optional(), fromName: OneOrMany.optional(), base: z.array(Text).optional(), by: Text.optional(), at: At.optional() }).strict()
@@ -79,18 +127,54 @@ export const Wf = z.object({ from: OneOrMany.optional(), fromName: OneOrMany.opt
 export const SharedWorkflow = z.object({ id: z.string().regex(/^w_[0-9a-z]{7}$/), name: Text, line: z.string(), rules: z.array(Text), by: z.string(), at: At }).strict()
 export type SharedWorkflow = z.infer<typeof SharedWorkflow>
 
+/** An old name in the `Name: description` form splits at its first ": ", when the name is short and both sides say something. */
+const OLD_NAME_MAX = 80
+const LIST_MARKER = /^(?:[-*]|\d+[.)])(?:\s+|$)/
+
+/**
+ * items.json of before the passlist, brought to today's shape as it is read (pure and deterministic; written only when something
+ * else writes the file). A deliverable with no `passlist` is old: each line of its `how` becomes a check, without a mark, and its
+ * text may split into name and description. Nothing is cut; what does not look like the old shape goes on to be refused.
+ */
+function migrateItems(raw: unknown): unknown {
+  const isObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v)
+  if (!isObject(raw) || !Array.isArray(raw.deliverables) || !Number.isInteger(raw.next)) return raw
+  if (!raw.deliverables.some((d) => isObject(d) && d.passlist === undefined)) return raw
+  let next = raw.next as number
+  const deliverables = raw.deliverables.map((d: unknown) => {
+    if (!isObject(d) || d.passlist !== undefined) return d
+    const { how, ...out } = d
+    // A `how` that is no text is left where it is, for the refusal to name it.
+    if (how !== undefined && (typeof how !== 'string' || how === '')) return d
+    const lines = (how ?? '').split(/\r?\n/).map((l) => l.trim().replace(LIST_MARKER, '').trim()).filter((l) => l !== '')
+    const at = typeof out.text === 'string' ? out.text.indexOf(': ') : -1
+    if (at > 0 && out.description === undefined) {
+      const text = out.text as string
+      const name = text.slice(0, at).trim()
+      const description = text.slice(at + 2).trim()
+      if (name !== '' && name.length <= OLD_NAME_MAX && description !== '') Object.assign(out, { text: name, description })
+    }
+    return { ...out, passlist: lines.map((text) => ({ id: `c${next++}`, text })) }
+  })
+  return { ...raw, next, deliverables }
+}
+
 /**
  * items.json. Strict at every level: a key this version does not know is refused, never dropped by the next write. `next` is
  * the number of the next item of any section. The plan is flat, in the order it reads: a parent, then its whole branch.
  */
-export const ItemsDoc = z.object({
+export const ItemsDoc = z.preprocess(migrateItems, z.object({
   version: z.literal(1), rev: Count, next: z.number().int().min(1), updated: At, updatedBy: Text, updatedByName: z.string(),
   questions: z.array(Question), plan: z.array(PlanItem), yours: z.array(Yours), deliverables: z.array(Deliverable),
   /** Absent in the files older than workflows: read as empty. */
   workflow: z.array(WfRule).default([]), dev: z.array(Deviation).default([]), wf: Wf.optional(),
+  /** What the issue uses on the machine. Absent in the files older than it: read as empty. */
+  used: z.array(Used).default([]),
+  /** The calls made because the issue stopped with nothing on the record that brings it back (`watchOf`); gone at the next act on the items, unless a step blocked with no impediment remains. */
+  stopped: Woke.optional(),
 }).strict().superRefine((doc, ctx) => {
   const seen = new Set<string>()
-  for (const section of LISTS) {
+  for (const section of [...LISTS, 'used'] as const) {
     doc[section].forEach((item, i) => {
       const path = [section, i, 'id']
       if (seen.has(item.id)) ctx.addIssue({ code: 'custom', path, message: 'um id que nenhum outro item tenha' })
@@ -98,6 +182,12 @@ export const ItemsDoc = z.object({
       seen.add(item.id)
     })
   }
+  doc.deliverables.forEach((d, i) => d.passlist.forEach((check, j) => {
+    const path = ['deliverables', i, 'passlist', j, 'id']
+    if (seen.has(check.id)) ctx.addIssue({ code: 'custom', path, message: 'um id que nenhuma outra verificação tenha' })
+    if (Number(check.id.slice(1)) >= doc.next) ctx.addIssue({ code: 'custom', path, message: `um id menor que o contador next (${doc.next})` })
+    seen.add(check.id)
+  }))
   // The branch being read, from the first level down: a parent that is not in it is missing, comes later, or had its branch broken.
   const branch: string[] = []
   doc.plan.forEach((item, i) => {
@@ -105,7 +195,7 @@ export const ItemsDoc = z.object({
     if (item.parent !== undefined && branch.length === 0) ctx.addIssue({ code: 'custom', path: ['plan', i, 'parent'], message: 'o id de um item que venha antes, com este dentro do ramo dele' })
     branch.push(item.id)
   })
-})
+}))
 
 // ---- ISSUE.md --------------------------------------------------------------------------------
 
@@ -127,12 +217,16 @@ export const Issue = z.object({
   id: IssueId, number: z.number().int().min(1), title: Text,
   owner: Text.optional(), ownerName: z.string().optional(), to: Text, toName: z.string(),
   openedBy: Text, openedByName: z.string(), tags: z.array(Text), channel: Text.optional(), desk: Text.optional(),
+  /** When the issue was tied to the channel it is in (the last tie or move); issues tied before this was written have none, and count from `created`. */
+  channelAt: At.optional(),
   created: At, updated: At,
   /** Who made the last change (the one `updated` dates); old files have none. */
   updatedBy: Text.optional(), updatedByName: z.string().optional(),
   closedAt: At.optional(), closedBy: Text.optional(), closedByName: z.string().optional(),
   /** What the closing said (the first line of its note, short): the outcome the list shows on a closed row. Gone when the issue reopens. */
   closedNote: Text.optional(),
+  /** When the issue started, or `false` when somebody took it back to planning. Absent in old files: their items tell (`startedOf`). */
+  started: z.union([At, z.literal(false)]).optional(),
   pause: Pause.optional(),
   visionChange: VisionChange.optional(),
   /** Keys of the front matter the model does not know, written back as they came. */
@@ -145,8 +239,8 @@ export type FrontMatter = Record<string, string | string[]>
 /** The front matter's key of each property, in the order they are written. */
 const KEY: Record<Exclude<keyof Issue, 'extra' | 'pause' | 'visionChange'>, string> = {
   id: 'id', number: 'number', title: 'title', owner: 'owner', ownerName: 'owner_name', to: 'to', toName: 'to_name',
-  openedBy: 'opened_by', openedByName: 'opened_by_name', tags: 'tags', channel: 'channel', desk: 'desk', created: 'created', updated: 'updated', updatedBy: 'updated_by', updatedByName: 'updated_by_name',
-  closedAt: 'closed', closedBy: 'closed_by', closedByName: 'closed_by_name', closedNote: 'closed_note',
+  openedBy: 'opened_by', openedByName: 'opened_by_name', tags: 'tags', channel: 'channel', channelAt: 'channel_at', desk: 'desk', created: 'created', updated: 'updated', updatedBy: 'updated_by', updatedByName: 'updated_by_name',
+  closedAt: 'closed', closedBy: 'closed_by', closedByName: 'closed_by_name', closedNote: 'closed_note', started: 'started',
 }
 const PROPS = Object.keys(KEY) as (keyof typeof KEY)[]
 
@@ -207,7 +301,7 @@ export function readIssue(meta: FrontMatter, file: string): Issue {
   for (const prop of PROPS) {
     const value = meta[KEY[prop]]
     if (value === undefined || value === '') continue
-    raw[prop] = prop === 'number' && /^\d+$/.test(String(value)) ? Number(value) : prop === 'tags' && typeof value === 'string' ? [value] : value
+    raw[prop] = prop === 'number' && /^\d+$/.test(String(value)) ? Number(value) : prop === 'tags' && typeof value === 'string' ? [value] : prop === 'started' && value === 'false' ? false : value
   }
   raw.tags ??= []
   raw.toName ??= raw.to
@@ -221,7 +315,7 @@ export function issueFrontMatter(issue: Issue): FrontMatter {
   const meta: FrontMatter = {}
   for (const prop of PROPS) {
     const value = issue[prop]
-    if (value !== undefined) meta[KEY[prop]] = typeof value === 'number' ? String(value) : value
+    if (value !== undefined) meta[KEY[prop]] = typeof value === 'number' || typeof value === 'boolean' ? String(value) : value
   }
   return { ...meta, ...issue.pause ? pauseFrontMatter(issue.pause) : {}, ...issue.visionChange ? Object.fromEntries(VISION_FIELDS.map((f) => [VISION_KEY[f], issue.visionChange![f]])) : {}, ...issue.extra }
 }
@@ -231,9 +325,13 @@ export function issueFrontMatter(issue: Issue): FrontMatter {
 /** One line of activity.jsonl. `act` is open on purpose: an older tether must still show what a newer one wrote. */
 export const ActivityEntry = z.object({ at: At, by: Text, byName: z.string(), act: Text, item: ItemId.optional(), text: z.string(),
   /** An agent did something the person must know of (an agent paused the issue): the screen shows it to her. */
-  forPerson: z.literal(true).optional() })
+  forPerson: z.literal(true).optional(),
+  /** The act left the step `item` waiting for this open question, which it was not waiting for before: whom the issue is for is told (`noticesOf`). */
+  waits: idOf('q', 'q3').optional() })
 
 export const PlanCounts = z.object({ planned: Count, doing: Count, blocked: Count, done: Count, parked: Count })
+
+export const MilestoneCounts = z.object({ done: Count, doing: Count, blocked: Count, all: Count })
 
 /** The pause as the list and the screen carry it. `canReturn` is computed when read or listed, never stored: another issue closed, or a date passed. */
 export const SummaryPause = Pause.extend({ canReturn: z.boolean().optional() })
@@ -241,11 +339,13 @@ export const SummaryPause = Pause.extend({ canReturn: z.boolean().optional() })
 export const Summary = z.object({
   id: IssueId, number: z.number().int().min(1), title: Text, stage: z.enum(STAGES), /** What the pause's kind says, derived from `pause` (its only source): the panels that only need to know whether it rests read this. */ rest: z.enum(PAUSES).optional(), pause: SummaryPause.optional(),
   owner: Text.optional(), ownerName: z.string().optional(), to: Text, toName: z.string(), openedBy: Text, openedByName: z.string(),
-  tags: z.array(Text), channel: Text.optional(), desk: Text.optional(), created: At, updated: At, /** Who made the last change (absent in summaries written before it, and when nobody is known). */ updatedBy: Text.optional(), updatedByName: z.string().optional(), closedAt: At.optional(),
+  tags: z.array(Text), channel: Text.optional(), /** As in `Issue`: absent, the tie counts from `created`. */ channelAt: At.optional(), desk: Text.optional(), created: At, updated: At, /** Who made the last change (absent in summaries written before it, and when nobody is known). */ updatedBy: Text.optional(), updatedByName: z.string().optional(), closedAt: At.optional(),
   /** What waits for the person; open questions; deliverables waiting, approved, and all but the parked. */
   withYou: Count, questions: Count, delivered: Count, approved: Count, deliverables: Count,
   /** The plan's leaves by state. */
   counts: PlanCounts,
+  /** The plan's first level by state, as the issue's screen counts it; absent when the plan has no milestones. */
+  milestones: MilestoneCounts.optional(),
   /** The first leaf being done, and the first open question. */
   now: z.string().optional(), question: z.string().optional(),
   /** The delivery that has waited for the person the longest (an open issue that is for her), with the attachment to look at. */
@@ -256,6 +356,33 @@ export const Summary = z.object({
   outcome: z.string().optional(),
   /** The ids of the shared workflows the issue's rules were copied from (`wf.from`); absent when it follows none. */
   wfFrom: z.array(Text).optional(),
+  /** How many things of the machine the issue has in use; absent when none. */
+  used: z.number().int().min(1).optional(),
+  /** The issue has started and was not taken back to planning. Absent only in entries of an older shape. */
+  started: z.boolean().optional(),
+  /** The impediment that shows first (open issues): the step, why, and whose turn it is (the person's, the agent the issue is for, the owner's, another issue's, the machine's). No `review`: a step blocked before impediments were kept. */
+  hold: z.object({
+    item: PlanId, text: z.string(), reason: z.string(), turn: z.enum(['you', 'to', 'owner', 'issue', 'machine']),
+    issue: IssueId.optional(), /** The number of `issue`. */ number: z.number().int().min(1).optional(), question: z.string().optional(), resource: z.enum(RESOURCES).optional(), review: At.optional(),
+    /** The calls the owner has not answered (`Woke.n`); absent when there was none. */ calls: Count.optional(), /** What it waited for came, and the calls are for that. */ came: z.literal(true).optional(), /** The GB found then. */ free: z.number().nonnegative().optional(),
+  }).optional(),
+  /** The calls the owner has not answered about what has nothing on the record to bring it back (`ItemsDoc.stopped`), open issues only; 0: the time came and there was no owner to call; absent when it did not come. */
+  stopped: z.object({ calls: Count }).optional(),
+  /**
+   * What the tether asks the owner about what has nothing on the record to bring it back: with no `calls`, `at` is when it will ask;
+   * else when it last did, and how many times. Worked out as the summary leaves the store, never stored: it depends on the clock and
+   * on there being a pane to ask. Absent when there is nothing to ask, or nobody.
+   */
+  ask: z.object({ at: At, calls: z.number().int().min(1).optional() }).optional(),
+})
+
+/**
+ * What the clock of the impediments keeps of an open issue, so that it reads no items.json to know when to call. `since` of a hold:
+ * the step's last change; of `stopped` (present only while the issue is stopped with nothing on the record): when it stopped.
+ */
+export const Watch = z.object({
+  holds: z.array(z.object({ id: PlanId, wait: HoldWait, review: At, every: z.number().int().min(1), at: At, since: At, woke: Woke.optional() })),
+  stopped: z.object({ since: At, woke: Woke.optional() }).optional(),
 })
 
 /**
@@ -268,7 +395,9 @@ export const IndexEntry = Summary.extend({
   sizes: z.object({ issue: z.number(), items: z.number() }).optional(),
   hashes: z.object({ issue: z.string(), items: z.string() }).optional(),
   /** The version of what a summary carries; an entry of an older one is read again from its folder at boot. */
-  shape: z.union([z.literal(2), z.literal(3), z.literal(4)]).optional(),
+  shape: z.union([z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6)]).optional(),
+  /** Open issues only, and always there in them: one without it is read again. */
+  watch: Watch.optional(),
 })
 export const IndexFile = z.object({ version: z.literal(1), nextNumber: z.number().int().min(1), issues: z.array(IndexEntry) })
 /** closed.json: the closed issues' entries, kept out of memory; read only when a list asks for closed issues. */
@@ -278,11 +407,11 @@ export const ClosedFile = z.object({ version: z.literal(1), issues: z.array(Inde
  * A changed item, whole. A plan item also says the sibling it comes after (`prev`; absent: the first under its parent). They
  * come in the order of the plan: taking each with its branch and putting it after `prev`, one by one, gives the new plan.
  */
-export const ChangedItem = z.union([Question, PlanItem.extend({ prev: PlanId.optional() }), Yours, Deliverable, WfRule, Deviation])
+export const ChangedItem = z.union([Question, PlanItem.extend({ prev: PlanId.optional() }), Yours, Deliverable, WfRule, Deviation, Used])
 
 /** The event `issue`. No `summary`: the issue is gone. `description`: the body changed, read it again if it is in view. */
 export const IssueEvent = z.object({
-  id: IssueId, rev: Count, summary: Summary.optional(), items: z.array(ChangedItem).optional(), removed: z.array(ItemId).optional(), description: z.literal(true).optional(),
+  id: IssueId, rev: Count, summary: Summary.optional(), items: z.array(ChangedItem).optional(), removed: z.array(z.union([ItemId, UsedId])).optional(), description: z.literal(true).optional(),
   /** The attachments folder changed (a file came or went, or the block or the mark of one changed): the list is not in the event, read it again if it is in view. */
   attachments: z.literal(true).optional(),
 })
@@ -300,6 +429,9 @@ export const IssueAttachment = z.object({ name: z.string(), size: Count, at: At,
   id: z.string().optional(),
 })
 
+/** The last time the tether looked at a resource some impediment waits for: how much was free (GB), or whether the internet answered. */
+export const ResourceCheck = z.object({ resource: z.enum(RESOURCES), at: At, free: z.number().nonnegative().optional(), up: z.boolean().optional() })
+
 /** What the screen's `read` answers. */
 export const IssueDocument = z.object({
   summary: Summary, description: z.string(), rev: Count,
@@ -308,10 +440,19 @@ export const IssueDocument = z.object({
   questions: z.array(Question), plan: z.array(PlanItem), yours: z.array(Yours), deliverables: z.array(Deliverable),
   /** The workflow, its deviations and where it came from; absent when a document has none. */
   workflow: z.array(WfRule).optional(), dev: z.array(Deviation).optional(), wf: Wf.optional(),
+  /** What the issue uses on the machine; absent when a document has none. */
+  used: z.array(Used).optional(),
   /** True when a model the rules were copied from (`wf.from`) is no shared workflow any more: the screen says "já apagado". Looked at (one stat per model) only when a read is made of an issue that follows one. */
   modelGone: z.literal(true).optional(),
   /** The attachments folder at read time; absent when a read did not look. */
   attachments: z.array(IssueAttachment).optional(),
+  /** The last check of each resource the issue's impediments wait for, one per `resource` (the disk is the one of the owner's folder), so an impediment finds its own by `wait.resource`; absent when it waits for none, or none was checked since the tether started. */
+  checks: z.array(ResourceCheck).optional(),
+  /**
+   * The summary's `ask` (`calls` 0: it will ask), kept apart because a screen may read it again alone. `rev`: of the items it was reckoned for, so in a document that events moved on it says nothing until read again.
+   * Absent when there is nothing to ask, or nobody.
+   */
+  ask: z.object({ rev: Count, at: At, calls: Count }).optional(),
 })
 
 // ---- arguments of the verbs, which are the screen's requests ----------------------------------
@@ -324,17 +465,25 @@ const place = { under: z.string().optional(), before: z.string().optional(), aft
 export const Move = z.object(place).strict()
 const ItemState = z.enum(PLAN_STATES)
 
+/** The impediment as it is asked for: all optional, because one refusal names everything missing (hold-rules.ts), and a change says only what changes. */
+const HoldArg = z.object({
+  reason: z.string().optional(), plan: z.string().optional(),
+  wait: z.object({ issue: Ref.optional(), question: z.string().optional(), resource: z.enum(RESOURCES).optional(), free: z.number().optional(), date: z.literal(true).optional() }).strict().optional(),
+  review: z.string().optional(),
+}).strict()
+
 /** The topics of the vision a deliverable serves; they are kept at the start of its `why`, never in a field of their own. */
 const Topics = z.array(z.string().regex(/^v[1-9]\d*$/, 'id de tópico da visão, como v1')).optional()
 
+/** `section: "passlist"` adds one check to the deliverable `under`; `passlist` is the checks a new deliverable is born with. */
 const AddItem = z.object({
-  section: z.enum(SECTIONS), text: z.string(), why: z.string().optional(),
-  how: z.string().optional(), milestone: z.string().optional(), topics: Topics,
+  section: z.enum([...SECTIONS, 'passlist']), text: z.string(), why: z.string().optional(),
+  description: z.string().optional(), passlist: z.array(z.string()).optional(), milestone: z.string().optional(), topics: Topics,
   state: ItemState.optional(), ...place,
   detail: z.string().optional(), suggestion: z.string().optional(), options: z.array(z.string()).optional(),
 }).strict()
 
-const NewDeliverable = z.object({ text: z.string(), how: z.string().optional(), why: z.string().optional(), milestone: z.string().optional(), topics: Topics }).strict()
+const NewDeliverable = z.object({ text: z.string(), description: z.string().optional(), passlist: z.array(z.string()).optional(), why: z.string().optional(), milestone: z.string().optional(), topics: Topics }).strict()
 
 /**
  * What narrows a list; the acts that take a filter take exactly these. `pause`: a hibernated issue is out of sight unless asked for,
@@ -355,6 +504,9 @@ const pauseArgs = { issue: Ref.optional(), filter: ListFilter.optional(), reason
 /** The acts of the verb `workflow`: rules of an issue (set, apply, deviate) and the shared workflows (save, list, read, remove). */
 export const WORKFLOW_OPS = ['set', 'apply', 'deviate', 'save', 'list', 'read', 'remove', 'uses', 'bring', 'rename', 'duplicate'] as const
 
+/** `until`: an id of the plan (`p3`) or words. */
+const AddUsed = z.object({ what: z.string(), kind: z.string(), where: z.string(), undo: z.string().optional(), until: z.string(), why: z.string().optional() }).strict()
+
 /** The arguments of each verb, by its name. */
 export const ARGS = {
   create: z.object({
@@ -364,23 +516,29 @@ export const ARGS = {
     workflow: z.string().optional(),
   }).strict(),
   list: z.object({ ...filter, closed: z.boolean().optional(), limit: z.number().int().min(1).max(200).optional(), cursor: z.string().optional() }).strict(),
-  read: z.object({ issue: Ref, item: BlockKey.optional(), section: z.enum(LISTS).optional(), activity: z.boolean().optional(), all: z.boolean().optional() }).strict(),
+  read: z.object({ issue: Ref, item: BlockKey.optional(), section: z.enum(READ_SECTIONS).optional(), activity: z.boolean().optional(), all: z.boolean().optional() }).strict(),
   /** `vision`: the whole vision ("" takes it away); `why`: why it changed, required of an agent that changes the vision of another. */
-  set: z.object({ issue: Ref, title: z.string().optional(), vision: z.string().optional(), description: z.string().optional(), why: z.string().optional(), owner: z.string().optional(), to: z.string().optional(), tags: z.array(z.string()).optional() }).strict(),
+  set: z.object({ issue: Ref, title: z.string().optional(), vision: z.string().optional(), description: z.string().optional(), why: z.string().optional(), owner: z.string().optional(), to: z.string().optional(), tags: z.array(z.string()).optional(), /** `false` takes a started issue back to planning; there is no `true`, an issue starts by its work. */ started: z.literal(false).optional() }).strict(),
   /** The channel the issue is tied to: a room name or a channel id; "" unties it. */
   channel: z.object({ issue: Ref, channel: z.string() }).strict(),
   /** The desk the issue lives in: a desk id; "" takes it out of every desk. */
   desk: z.object({ issue: Ref, desk: z.string() }).strict(),
   plan: z.object({ issue: Ref, outline: z.string(), under: z.string().optional() }).strict(),
   item: z.object({
-    issue: Ref, ids: Ids.optional(), state: ItemState.optional(), text: z.string().optional(), why: z.string().optional(), how: z.string().optional(),
+    issue: Ref, ids: z.array(ItemOrCheckId).min(1).optional(), state: ItemState.optional(), hold: HoldArg.optional(), text: z.string().optional(), why: z.string().optional(), description: z.string().optional(),
     milestone: z.string().optional(), topics: Topics, done: z.boolean().optional(), move: Move.optional(), add: AddItem.optional(), remove: z.literal(true).optional(),
   }).strict(),
-  ask: z.object({ issue: Ref, question: z.string(), detail: z.string().optional(), suggestion: z.string().optional(), options: z.array(z.string()).optional() }).strict(),
+  /** `holds`: the plan step that cannot go on without the answer, blocked in the same write; `reason` and `review` are its impediment's. */
+  ask: z.object({
+    issue: Ref, question: z.string(), detail: z.string().optional(), suggestion: z.string().optional(), options: z.array(z.string()).optional(),
+    holds: z.string().optional(), reason: z.string().optional(), review: z.string().optional(),
+  }).strict(),
   /** `reopen` with `answer`: the person answers again a question already resolved, in one write (item-rules.ts refuses it to an agent). */
   resolve: z.object({ issue: Ref, item: ItemId, answer: z.string().optional(), reopen: z.literal(true).optional() }).strict(),
   /** `file`: an attachment of the issue to look at before approving; "" takes it out, left out it stays. */
-  deliver: z.object({ issue: Ref, item: ItemId.optional(), text: z.string().optional(), how: z.string().optional(), file: z.string().optional(), milestone: z.string().optional(), topics: Topics }).strict(),
+  deliver: z.object({ issue: Ref, item: ItemId, file: z.string().optional(), milestone: z.string().optional(), topics: Topics }).strict(),
+  /** The agent ran one check of a passlist on the finished piece; `passed: false` takes the mark off. */
+  pass: z.object({ issue: Ref, check: CheckId, passed: z.boolean().optional() }).strict(),
   approve: z.object({ issue: Ref, items: Ids, said: z.string().optional() }).strict(),
   return: z.object({ issue: Ref, item: ItemId, note: z.string().optional(), said: z.string().optional() }).strict(),
   close: z.object({ issue: Ref, note: z.string().optional() }).strict(),
@@ -404,6 +562,14 @@ export const ARGS = {
     op: z.enum(WORKFLOW_OPS), issue: Ref.optional(), shared: z.string().optional(), text: z.string().optional(), name: z.string().optional(), line: z.string().optional(),
     rule: RuleId.optional(), why: z.string().optional(), merge: z.boolean().optional(),
   }).strict(),
+  /** What the issue uses on the machine: `add` links (one, or a list in one write), `ids` with fields changes, `ids` with `remove` unlinks, `ids` with `state` ends (`left` needs its why) or brings back. */
+  resource: z.object({
+    issue: Ref, add: z.union([AddUsed, z.array(AddUsed).min(1)]).optional(), ids: z.array(UsedId).min(1).optional(),
+    what: z.string().optional(), where: z.string().optional(), undo: z.string().optional(), until: z.string().optional(), remove: z.literal(true).optional(),
+    state: z.enum(['clean', 'left', 'in-use']).optional(), left: z.string().optional(),
+  }).strict(),
+  /** Removes folders and files the issue uses: exactly one of `ids`, `milestone` (what serves until it) and `all`; `keep`: files of them that become attachments first. */
+  clean: z.object({ issue: Ref, ids: z.array(UsedId).min(1).optional(), milestone: PlanId.optional(), all: z.literal(true).optional(), keep: z.array(z.string()).min(1).optional() }).strict(),
   /** A file onto the issue: `path` (a file of this machine, copied in) or `content` (base64) with its `name`. `mark`: its short mark; with `name` alone, the mark of an attachment that is there ("" takes it out). */
   attach: z.object({ issue: Ref, path: z.string().optional(), content: z.string().optional(), name: z.string().optional(), mark: z.string().optional() }).strict(),
   detach: z.object({ issue: Ref, name: z.string() }).strict(),
@@ -442,7 +608,7 @@ function expected(issue: z.ZodIssue): string {
     case 'too_small': return issue.type === 'string' ? 'um texto que não seja vazio' : issue.type === 'array' ? 'uma lista com ao menos um' : `um número a partir de ${issue.minimum}`
     case 'too_big': return `no máximo ${issue.maximum}`
     case 'invalid_string': return issue.validation === 'datetime' ? 'uma data com hora, como 2026-12-12T10:00:00.000Z' : issue.message
-    // The only union a person writes is the issue's reference.
+    // The union left whole by `narrowed` is the issue's reference.
     case 'invalid_union': return 'o número, o id ou o link da issue'
     default: return issue.message
   }
@@ -454,12 +620,22 @@ function problem(issue: z.ZodIssue, raw: unknown, nameOf: (path: Path) => string
     const at = nameOf(issue.path)
     return `${at === '' ? '' : `${at}: `}${issue.keys.map((k) => `"${k}"`).join(', ')} não existe aqui`
   }
+  // Taking the deadline of an impediment away, written as null.
+  if (issue.path.join('.') === 'hold.review' && issue.code === 'invalid_type' && issue.received === 'null') return `hold.${REVIEW_STAYS}`
   return `${nameOf(issue.path) || 'o conteúdo'}: veio ${seenAt(raw, issue.path)}, esperado ${expected(issue)}`
 }
 
+/** A union whose value has the type of only one of its options says that option's problems, which name the field; the others stay whole. */
+function narrowed(issue: z.ZodIssue): z.ZodIssue[] {
+  if (issue.code !== 'invalid_union') return [issue]
+  const near = issue.unionErrors.filter((e) => !e.issues.some((i) => i.code === 'invalid_type' && i.path.length === issue.path.length))
+  return near.length === 1 ? near[0]!.issues.flatMap(narrowed) : [issue]
+}
+
 function problems(error: z.ZodError, raw: unknown, nameOf: (path: Path) => string): string {
-  const shown = error.issues.slice(0, PROBLEMS_SHOWN).map((i) => problem(i, raw, nameOf)).join('; ')
-  const more = error.issues.length - PROBLEMS_SHOWN
+  const issues = error.issues.flatMap(narrowed)
+  const shown = issues.slice(0, PROBLEMS_SHOWN).map((i) => problem(i, raw, nameOf)).join('; ')
+  const more = issues.length - PROBLEMS_SHOWN
   return more > 0 ? `${shown}; e mais ${more}` : shown
 }
 
@@ -491,14 +667,24 @@ export type Section = (typeof SECTIONS)[number]
 export type List = (typeof LISTS)[number]
 export type WfRule = z.infer<typeof WfRule>
 export type Deviation = z.infer<typeof Deviation>
+export type Used = z.infer<typeof Used>
+export type UsedState = (typeof USED_STATES)[number]
+export type ReadSection = (typeof READ_SECTIONS)[number]
 export type Wf = z.infer<typeof Wf>
 export type PlanState = (typeof PLAN_STATES)[number]
 export type DeliverableState = (typeof DELIVERABLE_STATES)[number]
 export type Stage = (typeof STAGES)[number]
 export type Question = z.infer<typeof Question>
 export type PlanItem = z.infer<typeof PlanItem>
+export type Hold = z.infer<typeof Hold>
+export type HoldArgs = z.infer<typeof HoldArg>
+export type Woke = z.infer<typeof Woke>
+export type Watch = z.infer<typeof Watch>
+export type Resource = (typeof RESOURCES)[number]
+export type ResourceCheck = z.infer<typeof ResourceCheck>
 export type Yours = z.infer<typeof Yours>
 export type Deliverable = z.infer<typeof Deliverable>
+export type Check = z.infer<typeof Check>
 export type ItemsDoc = z.infer<typeof ItemsDoc>
 export type Issue = z.infer<typeof Issue>
 export type SummaryPause = z.infer<typeof SummaryPause>
@@ -508,6 +694,7 @@ export type PauseKind = (typeof PAUSES)[number]
 export type ListFilter = z.infer<typeof ListFilter>
 export type ActivityEntry = z.infer<typeof ActivityEntry>
 export type PlanCounts = z.infer<typeof PlanCounts>
+export type MilestoneCounts = z.infer<typeof MilestoneCounts>
 export type Summary = z.infer<typeof Summary>
 export type IndexEntry = z.infer<typeof IndexEntry>
 export type IndexFile = z.infer<typeof IndexFile>
@@ -523,4 +710,4 @@ export type ItemArgs = Omit<ArgsOf<'item'>, 'issue'>
 
 /** The items of an issue that has none yet. */
 export const emptyItems = (stamp: { by: string; byName: string; at: string }): ItemsDoc =>
-  ({ version: 1, rev: 0, next: 1, updated: stamp.at, updatedBy: stamp.by, updatedByName: stamp.byName, questions: [], plan: [], yours: [], deliverables: [], workflow: [], dev: [] })
+  ({ version: 1, rev: 0, next: 1, updated: stamp.at, updatedBy: stamp.by, updatedByName: stamp.byName, questions: [], plan: [], yours: [], deliverables: [], workflow: [], dev: [], used: [] })

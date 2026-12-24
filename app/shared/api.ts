@@ -1,9 +1,11 @@
 // The narrow API the preload exposes to the renderer as `window.tether` (contextBridge).
 // Shared by the preload (implements it) and the renderer (consumes it).
 import type { AttentionState, MuteChoice } from './os-notify.ts'
+import type { UpdateView } from './update-notice.ts'
 import type { ToastRequest, ToastTarget } from './toast-target.ts'
 import type { Event as DaemonEvent, Notice, ObjectKind, Profile, ProfileInput, Reply, Request } from '../../src/daemon/protocol.ts'
 import type { DerivedAgent, DerivedAgentInput, OriginalAgentEdit } from '../../src/agents/derived-data.ts'
+import type { HandsAccountState, HandsAgent, HandsAgentsResult, HandsProblem, HandsSignInResult, HandsSignOutResult } from '../../src/agents/hands-account.ts'
 import type { ActiveDesk } from './active-desk.ts'
 import type { IDisposable } from './vscode-lifecycle.ts'
 import type { AskRequest, Confirmations, DialogAnswer } from './dialog.ts'
@@ -15,6 +17,7 @@ import type { FileTarget } from './file-open.ts'
 import type { PerfSnapshot } from '../../src/core/perf.ts'
 import type { ProbeSummary } from './probe-app.ts'
 import type { RendererPerf, RendererReport } from './perf-renderer.ts'
+import type { PerfHistory } from './perf-history.ts'
 import type { KeybindingsFileState } from './keybindings.ts'
 import type { ResolvedPath } from './vscode-terminal-link-detector.ts'
 import type { ExtTransport } from './ext-ipc.ts'
@@ -61,6 +64,14 @@ export interface MainExtensionsList { manifests: ExtensionSummary[]; choices: Ex
 
 /** The choices in force after the "Extensões" toggle. `asks`: nothing was written, for one from outside would run again: it goes by the question of `outsideExtensions.ask`. */
 export interface ExtensionSwitched extends ExtensionChoices { asks?: true }
+
+/**
+ * Turning an extension on with no restart (ExtensionManifest.live). `ids`: what the window has to activate too (empty: all of it
+ * was on already). Refused with why: 'next-start' it can only wait for the next start (nothing was written); 'not-saved'
+ * settings.json did not take the choice; 'old-tetherd' the one running turns nothing on while it runs; 'failed' tetherd did not
+ * answer or could not activate it. In the last two the choice is written, and the next start has it.
+ */
+export type ExtensionTurnedOn = { ok: true; ids: string[]; /** Marked for good as turned on by the sign-in (app/main/hands-by-sign-in.ts). */ bySignIn?: true } | { ok: false; why: 'next-start' | 'not-saved' | 'old-tetherd' | 'failed' }
 
 export type { Profile, ProfileInput }
 
@@ -139,6 +150,7 @@ export type DerivedAgentsList = { agents: DerivedAgent[]; originals?: OriginalAg
 export type OriginalAgentSaved = { ok: true; edit?: OriginalAgentEdit } | { ok: false; message: string }
 export type DerivedAgentSaved = { ok: true; agent: DerivedAgent } | { ok: false; message: string }
 export type DerivedAgentDeleted = { ok: true } | { ok: false; message: string }
+export type { HandsAccountState, HandsAgent, HandsAgentsResult, HandsProblem, HandsSignInResult, HandsSignOutResult }
 
 /** A new note file, created empty; `askGitignore` names the repository whose `.gitignore` lacks `.tether/`. */
 export type NotePrepared = { path: string; askGitignore?: string }
@@ -149,6 +161,12 @@ export type NoteWritten = { ok: true; mtimeMs: number } | { ok: false; message: 
 export type NoteRenamed = { ok: true } | { ok: false; message: string }
 
 export interface TetherApi {
+  /** Hands an error of this page to main's fault registry. */
+  reportFault(fault: import('./fault-page.ts').PageFault): void
+  /** The recorded faults of every process, the most recently seen first; already redacted. */
+  listFaults(): Promise<import('../../src/core/faults.ts').Fault[]>
+  /** Hands the fault of signature `sig` to an agent, on the person's act; the text is composed by tetherd. */
+  handFault(sig: string, target: import('./fault-hand.ts').FaultTarget, seen: import('./fault-hand.ts').FaultSeen): Promise<import('./fault-hand.ts').FaultHandResult>
   /** Sends a request to the daemon; resolves with the daemon's reply (an `error` reply resolves, it does not throw). */
   request(body: RequestBody): Promise<Reply>
   /** Fire-and-forget keystrokes. */
@@ -162,6 +180,8 @@ export interface TetherApi {
   panelVisible(slotId: string, visible: boolean): void
   reconnect(): void
   loadLayout(): Promise<unknown | null>
+  /** Slots the sync could not create here yet: their panes are kept without a slot. null: unknown (the file could not be read). */
+  waitingSlots(): Promise<string[] | null>
   saveLayout(layout: unknown): Promise<void>
   /** Main is about to sync (app/main/sync-runner.ts): the renderer writes its arrangement now; main hears back once the listener's promise settles. */
   onFlushLayout(listener: () => Promise<void> | void): () => void
@@ -192,6 +212,18 @@ export interface TetherApi {
   deleteDerivedAgent(id: string): Promise<DerivedAgentDeleted>
   /** An original agent's edit (same file): every field blank removes it, and the agent is back as it comes. */
   saveOriginalAgent(edit: OriginalAgentEdit): Promise<OriginalAgentSaved>
+  /** The person's account at an organization (account of the hands): where it stands now. Its key never reaches tether. */
+  getHandsAccount(): Promise<HandsAccountState>
+  /** Asks the organization for the person's agents; an empty list is a success. */
+  listHandsAgents(): Promise<HandsAgentsResult>
+  /** Starts signing in at `address`; the answer only says it started. The code, and the end, come through onHandsAccount. */
+  signInHands(address: string): Promise<HandsSignInResult>
+  /** Gives up the sign-in going on; nothing happens when there is none. */
+  cancelHandsSignIn(): Promise<void>
+  /** Ends the access at the organization and forgets the address. */
+  signOutHands(): Promise<HandsSignOutResult>
+  /** Every change of the account: the code came out, signed in, the list arrived, a problem, signed out. */
+  onHandsAccount(listener: (state: HandsAccountState) => void): () => void
   /** In-app menu commands that live in main: "Sair e encerrar tudo…" (asks through onAsk) and "Voltar a perguntar". */
   command(cmd: MainCommand): void
   openExternal(url: string): void
@@ -208,7 +240,8 @@ export interface TetherApi {
   /** Shows an existing file or folder, selected, in its folder in the file manager (shell.showItemInFolder); never runs anything. */
   showInFolder(path: string): Promise<{ ok: true } | { ok: false; message: string }>
   readClipboard(): Promise<string>
-  writeClipboard(text: string): void
+  /** True when the text went to the clipboard, false when it did not; never rejects. */
+  writeClipboard(text: string): Promise<boolean>
   /** The path on disk of a File from a paste or a drop (Electron's webUtils.getPathForFile); '' for one with no file behind it (a pasted print). */
   pathForFile(file: File): string
   /** Current theme setting and the scheme it paints right now. */
@@ -288,6 +321,12 @@ export interface TetherApi {
   outsideExtensions: ExtensionInstallApi
   /** The "Extensões" toggle: on or off at the next start ("Reiniciar o app"); answers the choices in force. One from outside is only turned off here, and one that would make one from outside run again is not turned on (`asks`). */
   setExtensionEnabled(id: string, on: boolean): Promise<ExtensionSwitched>
+  /** Turns on, in tetherd and in main, an extension that may be turned on while the tether runs; the window activates its own half after it. */
+  turnOnExtension(id: string, bySignIn?: boolean): Promise<ExtensionTurnedOn>
+  /** Whether it was "Entrar" ("Seus agentes") that turned the hands extension on, on this home. */
+  handsBySignIn(): Promise<boolean>
+  /** Whether the hands would find Claude Code on this machine (app/main/claude-for-hands.ts); it is looked for, never run. */
+  claudeForHands(): Promise<boolean>
   /** The configuration registry's settings (app/main/main.ts settings:*): list, write one key, remove one key, the file, and its ensure-then-path for "Abrir settings.json". */
   settingsList(): Promise<SettingsList>
   settingsSet(key: string, value: SettingValue): Promise<SettingWriteResult>
@@ -306,6 +345,8 @@ export interface TetherApi {
   toastReport(line: string): void
   /** Performance ruler: main-process and daemon snapshots newer than `since` (wall-clock ms). */
   perfGet(since?: number): Promise<PerfGet>
+  /** Memory per owner and the stalls of the last `hours` (default 6, at most 24), read from the rulers' files on each call. */
+  perfHistory(hours?: number): Promise<PerfHistory>
   /** The renderer's ruler reports to the main (summary every 5 s when something happened; incidents at once). */
   perfReport(report: RendererReport): void
   /** Without a slot: every notice (the menu opened). With one: that slot's notice (its pane was visited). */
@@ -313,6 +354,21 @@ export interface TetherApi {
   /** Mutes the toasts for a while; null lifts the mute. `notifications.os` is never touched. */
   attentionMute(choice: MuteChoice | null): void
   onAttention(listener: (state: AttentionState) => void): () => void
+  /** What the last check of the update channel found (app/shared/update-notice.ts). */
+  updateGet(): Promise<UpdateView>
+  /** "Procurar agora": checks and answers what was found. */
+  updateCheck(): Promise<UpdateView>
+  /** True the first time a notice's key is asked for, across restarts. */
+  updateClaim(key: string): Promise<boolean>
+  onUpdate(listener: (view: UpdateView) => void): () => void
+  /** The person's click only (app/main/update-apply.ts); resolves when the apply or the rollback ends. */
+  updateApply(mode: 'now' | 'when-idle', rollback: boolean): Promise<{ ok: true } | { ok: false; code: string; message: string }>
+  updateCancel(): Promise<boolean>
+  /** A card that does not come back was closed. */
+  updateClose(key: string): Promise<void>
+  /** `tether update apply|rollback` asked for the card: the one waiting at start, then each as it comes. */
+  updateAskPending(): Promise<'apply' | 'rollback' | undefined>
+  onUpdateAsk(listener: (ask: 'apply' | 'rollback') => void): () => void
   /** The desk the person is on (changed or first seen): main hands it to the user extensions' `desks.active`. */
   setActiveDesk(desk: ActiveDesk): void
   /** The dotted keys that changed in settings.json (a write of ours or an edit on disk). */

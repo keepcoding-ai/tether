@@ -68,6 +68,9 @@ async function launch(home: string, pipeName = pipe): Promise<{ app: ElectronApp
   env.TETHER_PIPE = pipeName
   env.TETHER_HOME = home
   env.TETHER_E2E_HIDDEN = '1'
+  // The codex this test opens never sees the person's account or settings.
+  env.CODEX_HOME = join(home, 'codex-home')
+  mkdirSync(env.CODEX_HOME, { recursive: true })
   const app = await _electron.launch({ executablePath: electronPath, args: [mainPath], env })
   const page = await app.firstWindow()
   page.setDefaultTimeout(15_000)
@@ -129,9 +132,10 @@ test('app chooser: popup, strip "+", Ctrl+N, origins, digits, focus mode, edge "
     assert.equal(snap.shown[0]!.id, 'claude')
     assert.ok(snap.shown.some(s => s.id === 'kind:note-new') && snap.shown.some(s => s.id === 'kind:empty'), 'notes and the empty pane are offered in the popup')
     assert.ok(snap.focused, 'the search has the keyboard')
-    // The bands: one per agent of the extensions on (claude, soul, then hands since 84b08a6c and codex since d0e7ec75, each with its own default
-    // profile whatever the machine), the shell, the note extension's group, the sections the extensions add (Abrir for the file and browser, Novo for the channel), the empty pane. Every engine on by default has its band (PRODUCT_EXTENSIONS.default).
-    assert.deepEqual(await page.locator('#dlg-new .ch-sep').allInnerTexts().then(l => l.map(s => s.trim().toLowerCase())), ['claude', 'soul', 'hands', 'codex', 'codewhale', 'hermes', 'oh-my-pi', 'opencode', 'openclaude', 'shell', 'nota', 'abrir', 'abrir', 'novo', 'vazio'])
+    // The bands of a fresh home: one per engine on from the factory (claude and codex, PRODUCT_EXTENSIONS.default; the others are off until
+    // the person turns them on), "Seus agentes" (for everyone, signed in or not), the shell, the note extension's group, the sections the
+    // extensions add (Abrir for the file and browser, Novo for the channel), the empty pane.
+    assert.deepEqual(await page.locator('#dlg-new .ch-sep').allInnerTexts().then(l => l.map(s => s.trim().toLowerCase())), ['claude', 'codex', 'seus agentes', 'shell', 'nota', 'abrir', 'abrir', 'novo', 'vazio'])
     assert.equal(await page.locator('#dlg-new .btn.primary .go-l').innerText(), 'Abrir')
     await page.fill('#dlg-new .ch-path-input', work)
     await page.click('#dlg-new .ch-item[data-id="powershell"]')
@@ -215,19 +219,19 @@ test('app chooser: popup, strip "+", Ctrl+N, origins, digits, focus mode, edge "
     await page.waitForFunction(id => window.__tether.empty(id)?.query === '', e3.id)
     s3 = (await page.evaluate(id => window.__tether.empty(id), e3.id))!
     assert.ok((await ids(page)).includes(e3.id), 'Esc with text only cleared it')
-    const n = s3.shown.find(x => x.id === 'soul')?.n
-    assert.ok(n && n <= 9, 'soul has a number')
-    assert.equal(await page.locator(`.empty-panel[data-empty-id="${e3.id}"] .ch-item[data-id="soul"] kbd.num`).innerText(), String(n))
+    const n = s3.shown.find(x => x.id === 'codex')?.n
+    assert.ok(n && n <= 9, 'codex has a number')
+    assert.equal(await page.locator(`.empty-panel[data-empty-id="${e3.id}"] .ch-item[data-id="codex"] kbd.num`).innerText(), String(n))
     before = await ids(page)
     await page.locator(`.empty-panel[data-empty-id="${e3.id}"] .ch-path-input`).fill(work)
     await page.locator(`.empty-panel[data-empty-id="${e3.id}"] .ch-q`).focus()
     await page.keyboard.press(String(n))
-    await page.waitForFunction(id => window.__tether.empty(id)?.highlight === 'soul', e3.id)
+    await page.waitForFunction(id => window.__tether.empty(id)?.highlight === 'codex', e3.id)
     assert.ok((await ids(page)).includes(e3.id), 'the digit only selects: the pane is still there')
     await page.keyboard.press('Enter')
     await page.waitForFunction(() => window.__tether.empties().length === 0)
-    const soul = newOf(before, await ids(page))
-    assert.equal((await page.evaluate(() => window.__tether.slots())).find(s => s.slotId === soul)?.kind, 'soul', 'Enter opened soul in the pane\'s place')
+    const codex = newOf(before, await ids(page))
+    assert.equal((await page.evaluate(() => window.__tether.slots())).find(s => s.slotId === codex)?.kind, 'codex', 'Enter opened codex in the pane\'s place')
 
     // 6. ⤢: the same chooser in focus mode with the typed text; Esc hands it back.
     await focusShell(page, shell!)
@@ -235,16 +239,16 @@ test('app chooser: popup, strip "+", Ctrl+N, origins, digits, focus mode, edge "
     await page.waitForFunction(() => window.__tether.empties().length === 1)
     const e4 = (await empties(page))[0]!
     await page.waitForFunction(id => window.__tether.empty(id)?.focused === true, e4.id)
-    await page.keyboard.type('so')
+    await page.keyboard.type('cod')
     await page.locator(`.empty-panel[data-empty-id="${e4.id}"] .ch-expand`).click()
     await page.waitForSelector('#dlg-new[open]')
     assert.ok(await page.locator('#new-context').isVisible(), 'the context chip')
     assert.equal(await page.locator('#dlg-new .where').count(), 0, 'the pane is the place: no "Onde"')
     snap = (await page.evaluate(() => window.__tether.chooser()))!
-    assert.equal(snap.query, 'so', 'the typed text travelled')
-    assert.equal(snap.shown[0]!.id, 'soul')
+    assert.equal(snap.query, 'cod', 'the typed text travelled')
+    assert.equal(snap.shown[0]!.id, 'codex')
     assert.ok(snap.focused)
-    await page.evaluate(() => window.__tether.runCommand('theme.dark'))
+    await page.evaluate(() => (globalThis as unknown as { tether: { setTheme(s: string): void } }).tether.setTheme('dark'))
     await sleep(300)
     await shot(app, 'chooser-focus-dark')
     await page.keyboard.press('Escape') // clears the popup's text
@@ -307,7 +311,7 @@ test('app chooser: popup, strip "+", Ctrl+N, origins, digits, focus mode, edge "
     assert.equal(await page.locator('#dlg-new .placement-group').count(), 3, 'PAINEL / QUADRO / MESA')
     await page.click('#dlg-new .placement[data-level="pane"][data-placement="below"]')
     assert.match(await page.locator('#dlg-new .where-sum .w').innerText(), /^abaixo de /)
-    await page.evaluate(() => window.__tether.runCommand('theme.light'))
+    await page.evaluate(() => (globalThis as unknown as { tether: { setTheme(s: string): void } }).tether.setTheme('light'))
     await page.waitForFunction(() => document.documentElement.dataset.theme === 'light')
     await sleep(300)
     await shot(app, 'chooser-popup-light')
@@ -336,7 +340,7 @@ test('app chooser: popup, strip "+", Ctrl+N, origins, digits, focus mode, edge "
     await page.waitForFunction(id => window.__tether.empty(id)?.focused === true, e6.id)
     await sleep(300)
     await shot(app, 'chooser-light')
-    await page.evaluate(() => window.__tether.runCommand('theme.dark'))
+    await page.evaluate(() => (globalThis as unknown as { tether: { setTheme(s: string): void } }).tether.setTheme('dark'))
     await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark')
     await sleep(300)
     await shot(app, 'chooser-dark')
@@ -407,7 +411,7 @@ test('app chooser in an empty pane: card on a wide / tall pane, click selects, d
     }
     const e1 = await openEmpty(shell!)
     const pane1 = `.empty-panel[data-empty-id="${e1}"]`
-    await page.evaluate(() => window.__tether.runCommand('theme.dark'))
+    await page.evaluate(() => (globalThis as unknown as { tether: { setTheme(s: string): void } }).tether.setTheme('dark'))
 
     // 1. Wide and tall: a card of at most 760px, centred, hanging from the top, its bottom band right under the list.
     await resize(app, page, 2560, 1080)
@@ -450,9 +454,9 @@ test('app chooser in an empty pane: card on a wide / tall pane, click selects, d
     // 4. A click only selects; a double click on an item that is not selected opens it.
     await resize(app, page, 1280, 800)
     await page.locator(`${pane1} .ch-path-input`).fill(work)
-    await page.locator(`${pane1} .ch-item[data-id="soul"]`).click()
-    await page.waitForFunction(id => window.__tether.empty(id)?.highlight === 'soul', e1)
-    assert.deepEqual(await page.locator(`${pane1} .ch-item.hl`).evaluateAll(els => els.map(e => e.getAttribute('data-id'))), ['soul'], 'the click selected the item')
+    await page.locator(`${pane1} .ch-item[data-id="codex"]`).click()
+    await page.waitForFunction(id => window.__tether.empty(id)?.highlight === 'codex', e1)
+    assert.deepEqual(await page.locator(`${pane1} .ch-item.hl`).evaluateAll(els => els.map(e => e.getAttribute('data-id'))), ['codex'], 'the click selected the item')
     await sleep(300)
     assert.deepEqual((await empties(page)).map(e => e.id), [e1], 'a click does not open: the pane is still there')
     let before = await ids(page)

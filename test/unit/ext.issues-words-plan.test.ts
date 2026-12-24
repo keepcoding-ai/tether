@@ -6,7 +6,7 @@ import { mount, type El } from './issues-plan-rig.ts'
 import { derivePlan } from '../../extensions/issues/plan-walk.ts'
 import type { PlanItem, PlanState } from '../../extensions/issues/schema.ts'
 
-const ENGLISH = new Set(['needs-you', 'deliverables', 'plan', 'yours', 'planning', 'doing', 'presenting', 'closed', 'suspended', 'hibernated', 'planned', 'blocked', 'done', 'parked', 'state', 'owner', 'to', 'tags', 'tag', 'desk'])
+const ENGLISH = new Set(['needs-you', 'deliverables', 'plan', 'yours', 'planning', 'impeded', 'doing', 'presenting', 'closed', 'suspended', 'hibernated', 'planned', 'blocked', 'done', 'parked', 'state', 'owner', 'to', 'tags', 'tag', 'desk'])
 const leaks = (texts: readonly string[]): string[] => texts.flatMap((t) => (t.toLowerCase().match(/[\p{L}][\p{L}-]*/gu) ?? []).filter((w) => ENGLISH.has(w)).map((w) => `${w} in “${t}”`))
 
 describe('the plan view', () => {

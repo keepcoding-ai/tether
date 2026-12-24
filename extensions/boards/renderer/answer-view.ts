@@ -3,7 +3,7 @@
 // after the other). The panel lives INSIDE its row (one node more in one row: an act touches only its row) and is rebuilt only when what
 // it says changes (`answerSig`); what was typed is kept by the flow, so a rebuild never loses it.
 import { icon } from '../../../app/renderer/icons.ts'
-import type { Ask } from '../one-rules.ts'
+import type { Ask, AskCheck } from '../one-rules.ts'
 import { el } from './dom.ts'
 
 export interface AnswerView {
@@ -38,6 +38,21 @@ function button(act: string, label: string, cls: string, ic?: Parameters<typeof 
   return b
 }
 
+/** The checks of a delivery, one per line, only to read. Without a mark in a delivered one (a delivery of before the marks): a dot. */
+function passlist(checks: readonly AskCheck[]): HTMLElement {
+  const ul = el('ul', 'bd-pass')
+  for (const c of checks) {
+    const li = el('li')
+    const mark = el('span', c.passed ? 'bd-mk ok' : 'bd-mk')
+    mark.setAttribute('role', 'img')
+    mark.setAttribute('aria-label', c.passed ? 'passada' : 'sem marca')
+    if (c.passed) mark.append(icon('check'))
+    li.append(mark, el('span', '', c.text))
+    ul.append(li)
+  }
+  return ul
+}
+
 export function buildAnswer(v: AnswerView): HTMLElement {
   const p = el('div', 'bd-ra')
   p.dataset.ra = v.issue
@@ -64,10 +79,9 @@ export function buildAnswer(v: AnswerView): HTMLElement {
       for (const x of a.options) { const b = button('aopt', x, `bd-btn${v.draft === x ? ' on' : ''}`); b.dataset.v = x; o.append(b) }
       p.append(o)
     }
-  } else if (a.how) {
-    const s = el('p', 'bd-dim')
-    s.append(document.createTextNode('Como conferir: '), el('span', '', a.how))
-    p.append(s)
+  } else {
+    if (a.description) p.append(el('p', 'bd-ra-d', a.description))
+    if (a.passlist) p.append(passlist(a.passlist))
   }
   const f = el('input', 'bd-field')
   f.type = 'text'

@@ -48,10 +48,11 @@ export async function releaseSlot(home: string, slotId: string, io: DaemonIo = f
 }
 
 /**
- * At the start of the tetherd that owns the pipe no agent is alive: the key and MCP files of a slot of this home are left
- * over from a daemon that was killed (their keys died with it). A file written since the sweep began is a live agent's.
+ * At the start of the tetherd that owns the pipe the only agents alive are the ones it adopted (`adopted`): the key and MCP
+ * files of any other slot of this home are left over from a daemon that was killed (their keys died with it). A file written since the sweep began is a live agent's.
  */
-export async function sweepStale(home: string, io: DaemonIo = fsIo): Promise<number> {
+export async function sweepStale(home: string, io: DaemonIo = fsIo, adopted: readonly string[] = []): Promise<number> {
+  const spared = new Set(adopted)
   const since = Date.now()
   let n = 0
   for (const [dir, ext] of [[keysDirOf(home), '.key'], [mcpDirOf(home), '.json']] as const) {
@@ -59,6 +60,7 @@ export async function sweepStale(home: string, io: DaemonIo = fsIo): Promise<num
     try { names = (await io.readdir(dir)).map(d => d.name) } catch { /* no folder */ }
     for (const f of names) {
       const slotId = f.endsWith(ext) ? f.slice(0, -ext.length) : undefined
+      if (slotId !== undefined && spared.has(slotId)) continue
       const ours = f.endsWith('.tmp') || (slotId !== undefined && SLOT_ID_RE.test(slotId) && await io.exists(slotMetaPath(home, slotId)).catch(() => false))
       if (!ours) continue
       if (await io.stat(join(dir, f)).then(st => st.mtimeMs >= since, () => false)) continue

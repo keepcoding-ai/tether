@@ -9,7 +9,7 @@ import { _electron, type ElectronApplication, type Page } from 'playwright-core'
 import { stringifyFrontmatter } from '../../app/shared/records/frontmatter.ts'
 import { askQuestion } from '../../extensions/issues/item-rules.ts'
 import { issueFrontMatter } from '../../extensions/issues/schema.ts'
-import { claim, killOwned, type Owned } from '../kill.ts'
+import { claim, findProcesses, killOwned, testHomeOfDaemon, type Owned } from '../kill.ts'
 import { Scene } from '../unit/issues-screen-fixture.ts'
 import { killElectron } from './electron.ts'
 
@@ -48,12 +48,32 @@ export async function launch(home: string, pipe: string, extraEnv: Record<string
   Object.assign(env, extraEnv)
   const errors: string[] = []
   const app = await _electron.launch({ executablePath: electronPath, args: [mainPath], env })
-  const page = await app.firstWindow()
-  page.setDefaultTimeout(15_000)
-  page.on('pageerror', e => { errors.push(`pageerror: ${e.stack}`) })
-  page.on('console', m => { if (m.type() === 'error') errors.push(`console: ${m.text()}`) })
-  await page.waitForSelector('#conn.on', { timeout: 30_000 })
-  return { app, page, errors }
+  // The caller only gets `app` on success, so a failure past this point closes here what the launch started.
+  try {
+    const page = await app.firstWindow()
+    page.setDefaultTimeout(15_000)
+    page.on('pageerror', e => { errors.push(`pageerror: ${e.stack}`) })
+    page.on('console', m => { if (m.type() === 'error') errors.push(`console: ${m.text()}`) })
+    await page.waitForSelector('#conn.on', { timeout: 120_000 }) // a limit, not a delay: a loaded machine is slow to open the daemon
+    return { app, page, errors }
+  } catch (err) {
+    await closeFailedLaunch(app, home).catch(e => console.error(`cleanup of the failed launch: ${String(e)}`))
+    throw err
+  }
+}
+
+/** Kills the app and the tetherd of `home`. A daemon whose command line does not tell its home is only reported. */
+async function closeFailedLaunch(app: ElectronApplication, home: string): Promise<void> {
+  await killElectron(app, root).catch(e => console.error(`cleanup of the failed launch: ${String(e)}`))
+  const key = (p: string): string => (process.platform === 'win32' ? resolve(p).toLowerCase() : resolve(p))
+  // The daemon runs under its own name, or as plain node when the renamed copy could not be made.
+  for (const name of process.platform === 'win32' ? ['tetherd.exe', 'node.exe'] : ['tetherd', 'node']) {
+    for (const d of await findProcesses({ name, cmdIncludes: daemonMain })) {
+      const its = testHomeOfDaemon(d)
+      if (its === undefined) console.error(`cleanup of the failed launch: tetherd pid ${d.pid} has no known home; not killed`)
+      else if (key(its) === key(home)) await killOwned(d, { tree: true })
+    }
+  }
 }
 
 /** The app and its tetherd as this test owns them: `stop` leaves none of them alive (also after a failure). */
@@ -103,6 +123,15 @@ export async function ask<T = any>(page: Page, ext: string, name: string, args?:
   return reply.result as T
 }
 
+/** `page.waitForFunction` tests the predicate's return synchronously (an async one returns a truthy Promise), so async checks are polled from node. */
+export async function untilTrue(what: string, check: () => Promise<boolean>, timeout = 20_000): Promise<void> {
+  const end = Date.now() + timeout
+  while (!(await check())) {
+    if (Date.now() > end) throw new Error(`timed out after ${timeout} ms waiting for ${what}`)
+    await sleep(100)
+  }
+}
+
 /** The link as the OS hands it to the running app (what a click on `tether://board/<id>` does). */
 export async function follow(app: ElectronApplication, url: string): Promise<void> {
   await app.evaluate(({ app }, u) => { app.emit('second-instance', {}, [process.execPath, u], process.cwd()) }, url)
@@ -115,22 +144,23 @@ export type StageName = 'planning' | 'doing' | 'presenting' | 'closed'
  * An issue written into the home BEFORE the app starts, in the stage asked, by the issues' own rules (the same fixture the issue
  * screen's tests use: a plan is the agent's, so the person's requests cannot make one). `n` makes the id and the number.
  */
-export function seedIssue(home: string, n: number, title: string, stage: StageName, tags: string[] = [], extra: { owner?: { id: string; name: string } | null; updated?: string; asks?: { question: string; suggestion?: string; options?: string[] }[]; deliveries?: { text: string; how: string }[] } = {}): Seed {
+export function seedIssue(home: string, n: number, title: string, stage: StageName, tags: string[] = [], extra: { owner?: { id: string; name: string } | null; updated?: string; asks?: { question: string; suggestion?: string; options?: string[] }[]; deliveries?: { text: string; passlist: string[] }[] } = {}): Seed {
   const sc = new Scene('Marco\n  Passo 1', { owner: extra.owner === undefined ? { id: 'a1', name: 'god' } : extra.owner })
   const step = sc.items.plan.find(p => p.text === 'Passo 1')!.id
   if (stage === 'doing') sc.item({ ids: [step], state: 'doing' })
   if (stage === 'presenting') { // all done and every deliverable approved: ready, nothing pending, and nothing waits for the person
     sc.item({ ids: [step], state: 'done' })
-    sc.deliverables({ text: 'Entrega pronta', how: 'Já conferida' })
+    sc.deliverables({ text: 'Entrega pronta', passlist: ['Já conferida'] })
     const d = sc.items.deliverables.at(-1)!.id
     sc.deliver(d)
     sc.approve(d)
   }
   for (const a of extra.asks ?? []) sc.act((d, st) => askQuestion(d, a, st))
-  for (const x of extra.deliveries ?? []) { sc.deliverables({ text: x.text, how: x.how }); sc.deliver(sc.items.deliverables.at(-1)!.id) }
+  for (const x of extra.deliveries ?? []) { sc.deliverables({ text: x.text, passlist: x.passlist }); sc.deliver(sc.items.deliverables.at(-1)!.id) }
   if (stage === 'closed') sc.close()
   const id = `i_${String(n).padStart(7, '0')}`
-  const issue = { ...sc.issue, id, number: n, title, tags, ...(extra.updated ? { updated: extra.updated } : {}) }
+  // A closed one was closed at its last change, not at the fixture's fixed clock: past 7 days it would leave the rows for the archive (#54).
+  const issue = { ...sc.issue, id, number: n, title, tags, ...(extra.updated ? { updated: extra.updated, ...(stage === 'closed' ? { closedAt: extra.updated } : {}) } : {}) }
   const dir = join(home, 'issues', id)
   mkdirSync(dir, { recursive: true })
   const items = extra.updated ? { ...sc.items, updated: extra.updated } : sc.items // the summary's `updated` is the later of the issue's and the items'
@@ -157,7 +187,7 @@ export async function plusTab(page: Page): Promise<{ sel: string; id: string }> 
 }
 
 /** The cut every board had at birth before "desta mesa": the seeded issues are in no desk, so a board born in a desk would be empty for them. */
-export const OPEN_CUT = ['planning', 'doing', 'presenting'] as const
+export const OPEN_CUT = ['planning', 'impeded', 'doing', 'presenting'] as const
 
 /**
  * Creates a board the way a person does: the `+`, the `*` prefix, a name, Enter. Returns the board's id once its tab is open.

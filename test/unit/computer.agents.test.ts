@@ -4,9 +4,9 @@
 // daemon entry. No screen is touched: the slots' servers here are inert.
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { ENV_COMPUTER_MCP_KEY, createComputerLaunchMiddleware, keyFileOf, mcpFileOf, releaseSlot, sweepStale } from '../../extensions/computer/agents.ts'
 import { serveFor } from '../../extensions/computer/daemon.ts'
 import { emblemPanes } from '../../extensions/computer/rules.ts'
@@ -188,6 +188,19 @@ describe('computer: the launch middleware', () => {
       assert.deepEqual(t.revoked, ['abc123'])
       assert.equal(existsSync(mcpFileOf(t.home, 'abc123')), false)
       assert.ok(!t.logs.join('\n').includes(KEY))
+    } finally { t.done() }
+  })
+
+  test('the sweep spares the files of the agents adopted from the previous tetherd', async () => {
+    const t = setup()
+    try {
+      mkdirSync(join(t.home, 'slots'), { recursive: true })
+      for (const dir of [dirname(keyFileOf(t.home, 'x')), dirname(mcpFileOf(t.home, 'x'))]) mkdirSync(dir, { recursive: true })
+      for (const id of ['alive', 'dead']) for (const f of [join(t.home, 'slots', `${id}.json`), keyFileOf(t.home, id), mcpFileOf(t.home, id)]) writeFileSync(f, '{}')
+      await new Promise(r => setTimeout(r, 20)) // the files are older than the sweep
+      assert.equal(await sweepStale(t.home, undefined, ['alive']), 2)
+      assert.ok(existsSync(keyFileOf(t.home, 'alive')) && existsSync(mcpFileOf(t.home, 'alive')))
+      assert.ok(!existsSync(keyFileOf(t.home, 'dead')) && !existsSync(mcpFileOf(t.home, 'dead')))
     } finally { t.done() }
   })
 

@@ -11,6 +11,8 @@ const SETTING = 'notifications.os'
 
 export interface BellDeps {
   openSlot(slotId: string): void
+  /** A notice of a new version was clicked: the settings page on the updates section. */
+  openUpdate(): void
   /** "Mais opções…": the settings page on the notifications section. */
   showSettings(key: string): void
   /** The other toolbar popups close when this one opens. */
@@ -59,10 +61,10 @@ export function setupBell(deps: BellDeps): { close(): void } {
       b.type = 'button'
       b.className = `bell-item${e.seen ? '' : ' unseen'}`
       const name = Object.assign(document.createElement('span'), { className: 'bell-name', textContent: e.label })
-      const kind = Object.assign(document.createElement('span'), { className: `bell-kind ${e.kind}`, textContent: e.kind === 'waiting' ? 'esperando' : PANE_MARK_TEXT.done })
+      const kind = Object.assign(document.createElement('span'), { className: `bell-kind ${e.kind}`, textContent: e.kind === 'update' ? 'atualização' : e.kind === 'waiting' ? 'esperando' : PANE_MARK_TEXT.done })
       const at = Object.assign(document.createElement('span'), { className: 'bell-at', textContent: hhmm(e.at) })
       b.append(name, kind, at)
-      b.addEventListener('click', () => { toggle(false); deps.openSlot(e.slotId) })
+      b.addEventListener('click', () => { toggle(false); if (e.kind === 'update') deps.openUpdate(); else deps.openSlot(e.slotId) })
       li.append(b)
       list.append(li)
     }

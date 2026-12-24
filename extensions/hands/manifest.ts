@@ -10,6 +10,8 @@ export const manifest: ExtensionManifest = {
   displayName: 'hands',
   description: 'Painéis do hands, o cliente dos agentes, que retomam a própria sessão.',
   hosts: ['renderer', 'daemon'],
+  // Signing in from the chooser turns it on with no restart: its halves only register.
+  live: true,
   // Its agents reach the remote app as conversations ("Direto").
-  contributes: { remote: [{ id: 'hands', use: 'direct', title: 'hands' }] },
+  contributes: { remote: [{ id: 'hands', use: 'direct', title: 'hands' }, { id: 'led-claude', use: 'direct', title: 'Claude Code' }] },
 }

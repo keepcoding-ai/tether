@@ -4,7 +4,7 @@
 // The model's keys (`planning`, `needs`, `owner`...), the tool names, the ids and the CLI stay English; only what is SHOWN comes from here.
 //
 // This replaces the old decision to show the model's English names (it is gone from view-rules.ts too).
-import type { DeliverableState, PauseKind, PlanState, Stage } from './schema.ts'
+import type { DeliverableState, PauseKind, PlanState, Stage, UsedState } from './schema.ts'
 
 // ---- the word "issue" itself (the person may still rename it: change it here and nowhere else) --------------------------
 
@@ -52,9 +52,11 @@ const singulars = <K extends string>(table: Readonly<Record<K, readonly [string,
 // ---- the moment of the issue ----------------------------------------------------------------------------------------
 
 /** The moment of an issue (its `stage`), as one issue says it. */
-export const STAGE_NAME: Readonly<Record<Stage, string>> = { planning: 'planejando', doing: 'andando', presenting: 'apresentando', closed: 'encerrada' }
+export const STAGE_NAME: Readonly<Record<Stage, string>> = { planning: 'planejando', impeded: 'impedida', doing: 'andando', presenting: 'apresentando', closed: 'encerrada' }
 /** The same, for many issues (a group's head, a count). */
-export const STAGE_MANY: Readonly<Record<Stage, string>> = { planning: 'planejando', doing: 'andando', presenting: 'apresentando', closed: 'encerradas' }
+export const STAGE_MANY: Readonly<Record<Stage, string>> = { planning: 'planejando', impeded: 'impedidas', doing: 'andando', presenting: 'apresentando', closed: 'encerradas' }
+/** The name of a board's column (head, rail, narrow tab): `impeded` names the moment, so it stays in the singular. */
+export const COLUMN_NAME: Readonly<Record<Stage, string>> = { ...STAGE_MANY, impeded: STAGE_NAME.impeded }
 
 /** An issue's pause, as the issue says it. */
 export const PAUSE_NAME: Readonly<Record<PauseKind, string>> = { suspended: 'suspensa', hibernated: 'hibernada' }
@@ -64,15 +66,17 @@ export const PAUSE_MANY: Readonly<Record<PauseKind, string>> = { suspended: 'sus
 
 /** The state of a plan item (a step: masculine): [one, many]. */
 export const PLAN_STATE: Readonly<Record<PlanState, readonly [string, string]>> = {
-  planned: ['a fazer', 'a fazer'], doing: ['fazendo', 'fazendo'], blocked: ['travado', 'travados'], done: ['feito', 'feitos'], parked: ['deixado de lado', 'deixados de lado'],
+  planned: ['a fazer', 'a fazer'], doing: ['fazendo', 'fazendo'], blocked: ['impedido', 'impedidos'], done: ['feito', 'feitos'], parked: ['deixado de lado', 'deixados de lado'],
 }
 /** The state of a plan item, in the singular. */
 export const STATE_WORD: Readonly<Record<PlanState, string>> = singulars(PLAN_STATE)
-/** "1 travada", "2 travadas": issues (feminine) that are blocked, as the pad's group counts them. */
-export const BLOCKED_ISSUES: readonly [string, string] = ['travada', 'travadas']
+/** "1 impedida", "2 impedidas": issues (feminine) that are impeded, as the pad's group counts them. */
+export const BLOCKED_ISSUES: readonly [string, string] = ['impedida', 'impedidas']
 export const blockedIssuesCount = (n: number): string => `${n} ${BLOCKED_ISSUES[n === 1 ? 0 : 1]}`
+/** An issue of any other moment that has an impeded step: never the bare word, which is the moment's. */
+export const WITH_BLOCKED_STEP = 'com passo impedido'
 
-/** "1 travado", "2 travados", "3 a fazer": the state word agreeing with `n`. */
+/** "1 impedido", "2 impedidos", "3 a fazer": the state word agreeing with `n`. */
 export const planStateCount = (state: PlanState, n: number): string => `${n} ${PLAN_STATE[state][n === 1 ? 0 : 1]}`
 
 /** The state of a deliverable (an "entrega": feminine): [one, many]. */
@@ -83,13 +87,25 @@ export const DELIVERY_STATE: Readonly<Record<DeliverableState, readonly [string,
 export const DELIVERABLE_STATE_NAME: Readonly<Record<DeliverableState, string>> = singulars(DELIVERY_STATE)
 /** The state of a deliverable agreeing with `n` ("1 entrega aprovada" is `n === 1`). */
 export const deliveryState = (state: DeliverableState, n: number): string => DELIVERY_STATE[state][n === 1 ? 0 : 1]
+/** "1 entrega para conferir", "2 entregas para conferir": what was delivered and waits for whom the issue is for. */
+export const toCheckCount = (n: number): string => `${n} ${n === 1 ? 'entrega' : 'entregas'} para conferir`
 /** "está aprovada", "espera aval": a sentence's way to say a deliverable's state. */
 export const deliverySays = (state: DeliverableState): string => (state === 'delivered' ? DELIVERABLE_STATE_NAME.delivered : `está ${DELIVERABLE_STATE_NAME[state]}`)
+
+/** "1 verificação" / "3 verificações" of a passlist. */
+export const checkCount = (n: number): string => `${n} ${n === 1 ? 'verificação' : 'verificações'}`
+/** A check, by whether the piece passed it. */
+export const checkState = (passed: boolean): string => (passed ? 'passou' : 'por passar')
 
 /** A question's state. */
 export const QUESTION_STATE = { open: 'em aberto', answered: 'respondida', resolved: 'resolvida' } as const
 /** A task of the person ("tarefa": feminine). */
 export const YOURS_STATE = { done: 'feita', todo: 'por fazer' } as const
+
+/** What the issue uses on the machine: its state, and its kind (the two the tether knows have a word; the others are as written). */
+const USED_STATE: Readonly<Record<UsedState, string>> = { 'in-use': 'em uso', clean: 'limpo', kept: 'guardado na issue', left: 'ficou na máquina' }
+export const usedState = (state: UsedState): string => USED_STATE[state]
+export const usedKind = (kind: string): string => (kind === 'folder' ? 'pasta' : kind === 'file' ? 'arquivo' : kind)
 
 /** An attachment's kind, as a citation says it in place of a state: by its extension, else "arquivo". */
 const FILE_KIND: Readonly<Record<string, string>> = {
@@ -100,8 +116,20 @@ export const fileKindWord = (name: string): string => FILE_KIND[/\.([^./\\]+)$/.
 
 // ---- the sections -----------------------------------------------------------------------------------------------------
 
-export const SECTION_TITLE = { vision: 'Visão', needs: 'Precisa de você', deliv: 'Entregas', plan: 'Plano', yours: 'Suas tarefas', attachments: 'Anexos', workflow: 'Workflow' } as const
-export type SectionKey = 'vision' | 'needs' | 'deliv' | 'plan' | 'yours'
+export const SECTION_TITLE = { hold: 'O que impede', vision: 'Visão', needs: 'Precisa de você', deliv: 'Entregáveis', plan: 'Plano', yours: 'Suas tarefas', attachments: 'Anexos', workflow: 'Workflow' } as const
+export type SectionKey = 'hold' | 'vision' | 'needs' | 'deliv' | 'plan' | 'yours'
+
+// ---- what impedes the issue -------------------------------------------------------------------------------------------
+
+/** The section "O que impede" and what leads to it from the plan: the names of its lines, its buttons and the menu of the deadline. */
+export const IMPEDE = {
+  step: 'Segura o passo', stopped: 'Parou no passo', who: 'Quem resolve', until: 'Destrava quando', solved: 'Resolve-se quando', due: 'Rever até',
+  /** The plan's words that lead to the block, and the block's that lead to the plan. */
+  see: 'Ver o que impede', goStep: 'Ir ao passo no plano', stoppedHere: 'parou aqui',
+  you: 'Você', withAnswer: 'com a resposta acima', nobody: 'Ninguém ainda: a issue está sem dono',
+  undo: 'Desfazer', change: 'Mudar o prazo', ask: 'Rever até quando?', pick: 'Escolher dia e hora…', current: 'é o de agora',
+  field: 'Novo prazo', save: 'Guardar', cancel: 'Cancelar', badDue: 'Escolha um dia e uma hora que ainda não passaram', farDue: 'Escolha um prazo de até 30 dias',
+} as const
 
 // ---- the vision -------------------------------------------------------------------------------------------------------
 

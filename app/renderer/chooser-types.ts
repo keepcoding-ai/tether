@@ -17,26 +17,28 @@ export interface ChooserType {
   icon: string
   /** False: the type is on the rail but nothing opens it yet; choosing it lists "em breve". */
   ready: boolean
+  /** The title over the type's list of things that already exist. Absent: the type keeps its own groups (Perfis). */
+  existing?: string
 }
 
 /** The rail in order, after "Tudo". A type turned off here stays on the rail and lists "em breve". */
 export const CHOOSER_TYPES: readonly ChooserType[] = [
   { scope: 'profile', prefix: '>', label: 'Perfis', icon: 'sparkle', ready: true },
-  { scope: 'note', prefix: '~', label: 'Notas', icon: 'note-pencil', ready: true },
-  { scope: 'web', prefix: '@', label: 'Navegador', icon: 'globe-simple', ready: true },
-  { scope: 'file', prefix: '/', label: 'Arquivos', icon: 'file', ready: true },
-  { scope: 'channel', prefix: '#', label: 'Canais', icon: 'chats-circle', ready: true },
-  { scope: 'screen', prefix: ':', label: 'Telas', icon: 'gear-six', ready: true },
+  { scope: 'note', prefix: '~', label: 'Notas', icon: 'note-pencil', ready: true, existing: 'Notas que já existem' },
+  { scope: 'web', prefix: '@', label: 'Navegador', icon: 'globe-simple', ready: true, existing: 'Guias que já existem' },
+  { scope: 'file', prefix: '/', label: 'Arquivos', icon: 'file', ready: true, existing: 'Arquivos que já existem' },
+  { scope: 'channel', prefix: '#', label: 'Canais', icon: 'chats-circle', ready: true, existing: 'Canais que já existem' },
+  { scope: 'screen', prefix: ':', label: 'Telas', icon: 'gear-six', ready: true, existing: 'Telas que já existem' },
 ]
 
 /**
  * The issue type: not on the fixed rail. It is present only while an extension has registered a source for it
  * (TetherUi.chooser.source('issue', …)); see presentTypes.
  */
-export const ISSUE_TYPE: ChooserType = { scope: 'issue', prefix: '!', label: 'Issues', icon: 'flag', ready: true }
+export const ISSUE_TYPE: ChooserType = { scope: 'issue', prefix: '!', label: 'Issues', icon: 'flag', ready: true, existing: 'Issues que já existem' }
 
 /** The board type (the board of issues): present only while an extension registered a source for 'board', like the issue type. */
-export const BOARD_TYPE: ChooserType = { scope: 'board', prefix: '*', label: 'Quadros', icon: 'columns', ready: true }
+export const BOARD_TYPE: ChooserType = { scope: 'board', prefix: '*', label: 'Quadros', icon: 'columns', ready: true, existing: 'Quadros que já existem' }
 
 /**
  * The types of the rail right now: the fixed ones, plus the issue type when `hasSource('issue')` and the board type when
@@ -134,11 +136,11 @@ export function typeKey(state: TypeState, ev: TypeKey, fieldEmpty: boolean, type
 // ---------- what each type lists ----------
 
 /**
- * The type an item belongs to: a profile is Perfis; a source's row (kind `src:<scope>`) and a recognized paste
+ * The type an item belongs to: a profile is Perfis, and so are the person's agents; a source's row (kind `src:<scope>`) and a recognized paste
  * (`paste:<scope>`) the type they name; a contributed item the type its group names ('note' → Notas); the rest only in Tudo.
  */
 export function scopeOfItem(item: ChooserItem): ChooserScope {
-  if (item.kind === 'profile') return 'profile'
+  if (item.kind === 'profile' || item.kind === 'account') return 'profile'
   const m = /^(?:src|paste):(\w+)$/.exec(item.kind)
   if (m) return typeOf(m[1] as ChooserScope)?.scope ?? 'all'
   return typeOf(item.group as ChooserScope)?.scope ?? 'all'
@@ -188,6 +190,8 @@ export interface ChooserSourceItem {
   button?: { verb: 'create' | 'open'; name: string }
   /** A file: the core opens it with its viewer (the source has nothing to do). */
   path?: string
+  /** A row that does something (a picker) instead of naming a thing that exists: listed above the existing ones. */
+  action?: boolean
 }
 
 /** What a source answers: its rows now, or later (a request to the daemon). */
@@ -200,7 +204,7 @@ export function sourceItemOf(scope: Exclude<ChooserScope, 'all'>, s: ChooserSour
   return {
     id: `src:${scope}:${s.id}`, kind: `src:${scope}`, group: `src:${scope}:${s.section.label}`, name: s.name, hint: s.hint, hintNone: false,
     icon: s.icon, keywords: [...new Set(words.map(fold))], unsafe: false, default: false, button: s.button ?? { verb: 'open', name: s.name },
-    section: s.section, ...(s.exact ? { exact: s.exact.map(fold) } : {}), ...(s.primary ? { primary: true } : {}), ...(s.tag ? { tag: s.tag } : {}), ...(s.seal ? { seal: s.seal } : {}), ...(s.badge ? { badge: s.badge } : {}),
+    section: s.section, ...(s.exact ? { exact: s.exact.map(fold) } : {}), ...(s.primary ? { primary: true } : {}), ...(s.tag ? { tag: s.tag } : {}), ...(s.seal ? { seal: s.seal } : {}), ...(s.badge ? { badge: s.badge } : {}), ...(s.action ? { action: true } : {}),
   }
 }
 

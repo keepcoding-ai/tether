@@ -2,7 +2,7 @@
 // Built as CommonJS (app/dist/preload.cjs) because the renderer runs sandboxed.
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type { Event as DaemonEvent, Notice } from '../../src/daemon/protocol.ts'
-import type { ConnectionState, TetherApi } from '../shared/api.ts'
+import type { ConnectionState, HandsAccountState, TetherApi } from '../shared/api.ts'
 import type { AskRequest, Confirmations } from '../shared/dialog.ts'
 import type { FontSizeCommand } from '../shared/font.ts'
 import type { TerminalAppearance } from '../shared/terminal-theme.ts'
@@ -13,7 +13,10 @@ import type { ExtSettingChange } from '../shared/api.ts'
 import type { SettingsError } from '../shared/settings-file.ts'
 import type { AttentionState } from '../shared/os-notify.ts'
 import type { ToastTarget } from '../shared/toast-target.ts'
+import type { UpdateView } from '../shared/update-notice.ts'
+import { copyOutcome } from '../shared/clipboard-write.ts'
 import { extChannel } from '../shared/ext-ipc.ts'
+import { FAULT_HAND_REQUEST, faultHandResult } from '../shared/fault-hand.ts'
 import type { SurfaceEvent } from '../shared/surface-panel-rules.ts'
 
 function on<T>(channel: string, listener: (value: T) => void): () => void {
@@ -26,6 +29,9 @@ function on<T>(channel: string, listener: (value: T) => void): () => void {
 ipcRenderer.on('perf:ping', (_e, seq: number) => ipcRenderer.send('perf:pong', seq))
 
 const api: TetherApi = {
+  reportFault: fault => ipcRenderer.send('faults:record', fault),
+  listFaults: () => ipcRenderer.invoke('faults:list'),
+  handFault: (sig, target, seen) => ipcRenderer.invoke('tether:request', { t: 'ext-request', ext: 'core', name: FAULT_HAND_REQUEST, args: { sig, target, seen } }).then(faultHandResult),
   request: body => ipcRenderer.invoke('tether:request', body),
   notice: (notice: Notice) => ipcRenderer.send('tether:notice', notice),
   onEvent: listener => on<DaemonEvent>('tether:event', listener),
@@ -34,6 +40,7 @@ const api: TetherApi = {
   panelVisible: (slotId, visible) => ipcRenderer.send('panel:visible', slotId, visible),
   reconnect: () => ipcRenderer.send('tether:reconnect'),
   loadLayout: () => ipcRenderer.invoke('layout:load'),
+  waitingSlots: () => ipcRenderer.invoke('layout:waiting-slots'),
   saveLayout: layout => ipcRenderer.invoke('layout:save', layout),
   onFlushLayout: listener => on<number>('tether:flush-layout', id => { void Promise.resolve().then(listener).catch(() => {}).finally(() => ipcRenderer.send('tether:layout-flushed', id)) }),
   backupLayout: (version?: 1 | 2 | 3) => ipcRenderer.invoke('layout:backup', version ?? 1),
@@ -49,6 +56,12 @@ const api: TetherApi = {
   saveDerivedAgent: agent => ipcRenderer.invoke('derived-agents:save', agent),
   deleteDerivedAgent: id => ipcRenderer.invoke('derived-agents:delete', id),
   saveOriginalAgent: edit => ipcRenderer.invoke('derived-agents:save-original', edit),
+  getHandsAccount: () => ipcRenderer.invoke('hands-account:get'),
+  listHandsAgents: () => ipcRenderer.invoke('hands-account:agents'),
+  signInHands: address => ipcRenderer.invoke('hands-account:sign-in', address),
+  cancelHandsSignIn: () => ipcRenderer.invoke('hands-account:cancel'),
+  signOutHands: () => ipcRenderer.invoke('hands-account:sign-out'),
+  onHandsAccount: listener => on<HandsAccountState>('tether:hands-account', listener),
   command: cmd => ipcRenderer.send('tether:command', cmd),
   openExternal: url => ipcRenderer.send('shell:open-external', url),
   pendingTetherLink: () => ipcRenderer.invoke('tether-link:pending'),
@@ -58,7 +71,7 @@ const api: TetherApi = {
   openPath: path => ipcRenderer.invoke('shell:open-path', path),
   showInFolder: path => ipcRenderer.invoke('shell:show-in-folder', path),
   readClipboard: () => ipcRenderer.invoke('clipboard:read'),
-  writeClipboard: text => ipcRenderer.send('clipboard:write', text),
+  writeClipboard: text => copyOutcome(ipcRenderer.invoke('clipboard:write', text)),
   pathForFile: file => { try { return webUtils.getPathForFile(file) } catch { return '' } },
   getTheme: () => ipcRenderer.invoke('theme:get'),
   setTheme: setting => ipcRenderer.send('theme:set', setting),
@@ -120,6 +133,9 @@ const api: TetherApi = {
     cancel: token => ipcRenderer.invoke('extensions:outside-cancel', token),
   },
   setExtensionEnabled: (id, on) => ipcRenderer.invoke('extensions:set-enabled', id, on),
+  turnOnExtension: (id, bySignIn) => ipcRenderer.invoke('extensions:turn-on', id, bySignIn),
+  handsBySignIn: () => ipcRenderer.invoke('hands-account:by-sign-in'),
+  claudeForHands: () => ipcRenderer.invoke('hands-account:claude'),
   settingsList: () => ipcRenderer.invoke('settings:list'),
   settingsSet: (key, value) => ipcRenderer.invoke('settings:set', key, value),
   settingsReset: key => ipcRenderer.invoke('settings:reset', key),
@@ -127,6 +143,7 @@ const api: TetherApi = {
   settingsOpen: () => ipcRenderer.invoke('settings:open'),
   attentionGet: () => ipcRenderer.invoke('attention:get'),
   perfGet: since => ipcRenderer.invoke('perf:get', since),
+  perfHistory: hours => ipcRenderer.invoke('perf:history', hours),
   perfReport: report => ipcRenderer.send('perf:renderer', report),
   attentionSeen: (slotId?: string) => ipcRenderer.send('attention:seen', slotId),
   attentionMute: choice => ipcRenderer.send('attention:mute', choice),
@@ -136,6 +153,15 @@ const api: TetherApi = {
   toastReport: line => ipcRenderer.send('toast:result', line),
   setActiveDesk: desk => ipcRenderer.send('desk:active', desk),
   onAttention: listener => on<AttentionState>('tether:attention', listener),
+  updateGet: () => ipcRenderer.invoke('update:get'),
+  updateCheck: () => ipcRenderer.invoke('update:check'),
+  updateClaim: key => ipcRenderer.invoke('update:claim', key),
+  onUpdate: listener => on<UpdateView>('tether:update', listener),
+  updateApply: (mode, rollback) => ipcRenderer.invoke(rollback ? 'update:rollback' : 'update:apply', mode),
+  updateCancel: () => ipcRenderer.invoke('update:cancel'),
+  updateClose: key => ipcRenderer.invoke('update:close', key),
+  updateAskPending: () => ipcRenderer.invoke('update:ask-pending'),
+  onUpdateAsk: listener => on<'apply' | 'rollback'>('tether:update-ask', listener),
   onSettingsChanged: listener => on<string[]>('tether:settings-changed', listener),
   onSettingsErrors: listener => on<SettingsError[]>('tether:settings-errors', listener),
   onSettingsWriteFailed: listener => on<string>('tether:settings-write-failed', listener),

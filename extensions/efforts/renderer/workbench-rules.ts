@@ -1,7 +1,8 @@
 // The Workbench's pure rules: the state the pane keeps (view, desk, filter, sort), the filter, the board's columns, the list's order,
 // the counts and the small texts (relative time, the owner's state). No DOM and no I/O, so the unit test reads them as they are.
 import { paneStateOf, type PaneStateView } from '../../../app/shared/pane-state.ts'
-import { isStatus, STATUSES, statusOrder, type Status, type Summary } from '../rules.ts'
+import { splitDone } from '../../done-rules.ts'
+import { effortDoneAt, isStatus, STATUSES, statusOrder, type Status, type Summary } from '../rules.ts'
 
 /** The desk selector's value for the efforts that have no desk. '' means every desk. */
 export const NO_DESK = '-'
@@ -28,7 +29,7 @@ export interface WbState {
   desk: string
   filter: Filter
   sort: Sort
-  /** The Done column lists every one, not only those touched today. */
+  /** "Ver todos" is open: the done efforts past the latest five are listed. */
   allDone: boolean
   /** The state tab the narrowest tier's Kanban shows (absent: the first column with someone). */
   tab?: Status
@@ -128,24 +129,64 @@ export interface Column {
   total: number
   /** That also pass the bar. */
   filtered: number
-  /** What the column lists, newest first. */
+  /** What the column draws as cards, newest first. */
   cards: Summary[]
-  /** Passing the bar but left out of the list (Done keeps only those touched today). */
-  hidden: number
+  /** The Done column only: what is past the cards. */
+  done?: DoneView
   /** The column has nobody in the chosen desk: it is drawn narrow. */
   empty: boolean
 }
 
-/** The five columns in the order of STATUSES. Done lists only those touched today, unless `allDone` or the bar asks for Done itself. */
-export function boardColumns(all: readonly Summary[], s: Pick<WbState, 'desk' | 'filter' | 'allDone'>, now: Date): Column[] {
+/** The five columns in the order of STATUSES. Done draws its latest five as cards; open, its rows take their place. */
+export function boardColumns(all: readonly Summary[], s: Pick<WbState, 'desk' | 'filter' | 'allDone'>, now: Date, archiveLimit = ARCHIVE_BLOCK): Column[] {
   const { base, shown } = visible(all, s)
   return STATUSES.map(status => {
     const total = base.filter(e => e.status === status).length
     const mine = shown.filter(e => e.status === status).sort(byRecent)
-    const trimmed = status === 'done' && s.filter.status === '' && !s.allDone
-    const cards = trimmed ? mine.filter(e => isToday(e.updated, now)) : mine
-    return { status, total, filtered: mine.length, cards, hidden: mine.length - cards.length, empty: total === 0 }
+    const column = { status, total, filtered: mine.length, empty: total === 0 }
+    if (status !== 'done') return { ...column, cards: mine }
+    const done = doneView(mine, now, s.allDone, archiveLimit)
+    return { ...column, cards: done.open ? [] : done.shown, done }
   })
+}
+
+// ---- the done ones -----------------------------------------------------------------------------
+
+/** How many archived efforts "Ver mais antigos" brings at a time. */
+export const ARCHIVE_BLOCK = 20
+
+export interface DoneView {
+  /** "Ver todos" is open (only where there is something past the latest five). */
+  open: boolean
+  /** Every done one, recent and archived. */
+  total: number
+  /** The latest five of the last seven days: what is shown collapsed. */
+  shown: Summary[]
+  /** Every one of the last seven days: the open view's first section. */
+  recent: Summary[]
+  /** The archive loaded so far, and how many it holds. */
+  older: Summary[]
+  archivedTotal: number
+  /** There is more than what the collapsed screen shows. */
+  link: boolean
+  /** Nothing in the last seven days, but there is an archive. */
+  noneRecent: boolean
+}
+
+export function doneView(done: readonly Summary[], now: Date, open: boolean, archiveLimit = ARCHIVE_BLOCK): DoneView {
+  const { shown, more, archived } = splitDone(done, now.getTime(), effortDoneAt)
+  const link = done.length > shown.length
+  return {
+    open: open && link, total: done.length, shown, recent: [...shown, ...more], older: archived.slice(0, archiveLimit),
+    archivedTotal: archived.length, link, noneRecent: shown.length === 0 && archived.length > 0,
+  }
+}
+
+/** For a list that mixes the statuses: the efforts it draws itself (collapsed, the latest done among them) and the done view. */
+export function foldDone(list: readonly Summary[], now: Date, open: boolean, archiveLimit = ARCHIVE_BLOCK): { rest: Summary[]; done: DoneView } {
+  const done = doneView(list.filter(e => e.status === 'done'), now, open, archiveLimit)
+  const drawn = new Set(done.open ? [] : done.shown.map(e => e.id))
+  return { rest: list.filter(e => e.status !== 'done' || drawn.has(e.id)), done }
 }
 
 /** The column's number: "filtered/total" while a filter narrows it, else the total. */

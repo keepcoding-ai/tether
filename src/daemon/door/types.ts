@@ -84,6 +84,11 @@ export interface DoorSlots {
   /** When (ms epoch) the slot's screen last received output bytes, always tracked; 0 if it never painted, undefined if the slot does not exist. */
   paintedAt(slotId: string): number | undefined
   /**
+   * Output reached the screen of this one slot (every chunk, with no data: read the screen when it matters). Called in the middle of
+   * the slot's output, so the listener only takes note and leaves. Costs nothing while nobody listens; ends with the slot too.
+   */
+  onOutput(slotId: string, listener: () => void): IDisposable
+  /**
    * Before an act on the slot: when the app suspended its pane (an idle agent stopped to save resources), it is resumed and
    * this resolves once the agent is up ('running'), or the start settles without it, or a long timeout passes; then with the
    * slot's state. A slot that is not suspended resolves at once (a starting one once it runs). `why` goes to the log.
@@ -103,6 +108,13 @@ export interface DoorAgentDesks {
   opened(slotId: string, deskId: string): void
   /** Whether the desk lets an agent open and close panes in it. */
   mayOpen(deskId: string): boolean
+  /**
+   * Whether the agent may act now on a pane that is not its own (the pipe's guard, asker-guard.ts): it commands the pane, the
+   * hand is not with the person and, for `open-close`, that capability is on. Absent: agents act on their own panes only.
+   */
+  actOn?(slotId: string, paneId: string, act: 'use' | 'open-close'): 'ok' | 'not-commanded' | 'with-user' | 'off'
+  /** The agent that commands the pane while the hand is not with the person: what is typed in it may be that agent's. */
+  commanderOf?(paneId: string): string | undefined
 }
 
 export interface DoorDesks {

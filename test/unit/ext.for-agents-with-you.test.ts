@@ -8,7 +8,7 @@ import { WithYou, type WithYouApi, type WithYouClock } from '../../extensions/fo
 import { EXT_ID } from '../../extensions/for-agents/manifest.ts'
 import { OBJECT_KEYS, type Effective, type Hand } from '../../extensions/for-agents/rules.ts'
 import {
-  ANSWER_KEY, NUDGE_KEY, afterKeep, afterNudge, askStep, configOf, heldRows, mayAsk, nudgeAt, nudgeDue, openAsk, startQuiet,
+  ANSWER_KEY, NUDGE_KEY, afterKeep, afterNudge, askStep, askText, configOf, heldRows, mayAsk, nudgeAt, nudgeDue, openAsk, startQuiet,
   touched, watched, type Ask,
 } from '../../extensions/for-agents/with-you-rules.ts'
 
@@ -61,6 +61,11 @@ describe('with-you rules', () => {
     const ask = openAsk('boss', T0, CFG)
     assert.deepEqual(askStep(ask, { now: T0 + 1_000, hand: taken, unsent: true, typed: true }), { do: 'keep', why: 'typed' })
     assert.deepEqual(askStep({ ...ask, answer: 'keep' }, { now: T0 + 1_000, hand: taken, unsent: false }), { do: 'keep', why: 'answered' })
+  })
+
+  test('the request says what happens with no answer, only when there is a deadline', () => {
+    assert.equal(askText('Atrium', openAsk('boss', T0, CFG)), 'Pede esta guia de volta. Sem resposta, ela volta para Atrium.')
+    assert.equal(askText('Atrium', openAsk('boss', T0, configOf('30', 'off'))), 'Pede esta guia de volta.')
   })
 
   test('the timeout takes; "Devolver" gives at once', () => {

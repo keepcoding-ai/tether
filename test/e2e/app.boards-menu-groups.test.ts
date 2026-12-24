@@ -3,7 +3,7 @@
 // saves what the person sees to C:/atrium/.tmp/menu-groups-shots/ (board-more, board-right, board-row, channel; -dark and -light):
 //   1. the board's ⋯ and its right click read the same: Renomear…, Emblema…, Espiar, Mover…, "Mostrar colunas como ›" | "Pasta e link ›" |
 //      Apagar o quadro, the close; and there is one rename and one link of each kind;
-//   2. the row of the list: Responder | Pôr em primeiro, Pôr no fim, Escolher | Tags…, Mesa…, Quem dirige… (Suspender when the issue can);
+//   2. the row of the list: the issue's number and title, Responder, Pôr em primeiro, Pôr no fim, Escolher | the issue's own menu;
 //   3. "Só as issues…" in blocks apart.
 // Run alone: node --test test/e2e/app.boards-menu-groups.test.ts   (TETHER_* unset; one E2E at a time; BOARDS_NO_BUILD=1 skips the build)
 import { test } from 'node:test'
@@ -57,7 +57,7 @@ test('boards menus in groups: the ⋯, the right click and the row read in block
     const close = async (): Promise<void> => { await page.keyboard.press('Escape'); await page.locator('#ctx-menu').waitFor({ state: 'hidden' }) }
 
     for (const theme of ['dark', 'light'] as const) {
-      await page.evaluate((t) => window.__tether.runCommand(`theme.${t}`), theme)
+      await page.evaluate((t) => (globalThis as unknown as { tether: { setTheme(s: string): void } }).tether.setTheme(t), theme)
       await page.waitForFunction((t) => document.documentElement.dataset.theme === t, theme)
 
       // ---- 1. the board's ⋯ and the tab's right click: one reading ----
@@ -86,16 +86,16 @@ test('boards menus in groups: the ⋯, the right click and the row read in block
       await page.waitForFunction((b) => { const s = window.__tether.ext.boards.board(b); return s?.view === 'list' && Object.values(s.listRows).flat().length >= 4 }, kanban, { timeout: 20_000 })
       const row = pane.locator('.bd-lr', { hasText: 'Pintar a parede' }).first()
       await row.hover()
-      await row.locator('.bd-rm').click({ force: true })
+      await row.locator('.bd-qa [data-qa="more"]').click()
       await page.locator('#ctx-menu').waitFor()
       const rowRows = await drawn(page)
       await shoot('board-row', theme)
       await close()
       console.log(`${theme} row: ${rowRows.join(' ')}`)
-      assert.ok(rowRows.includes('boards.choose') && rowRows.includes('boards.tags') && rowRows.includes('boards.owner'), 'the row menu has its rows')
-      assert.equal(rowRows[0], 'boards.answer', 'the issue that waits for the person leads with Responder')
-      assert.ok(rowRows.indexOf('|') > 0, 'the row menu has blocks apart')
-      assert.deepEqual(rowRows.slice(rowRows.indexOf('boards.tags'), rowRows.indexOf('boards.tags') + 3), ['boards.tags', 'boards.desk', 'boards.owner'], 'Tags, Mesa, Quem dirige together')
+      assert.equal(rowRows[1], 'boards.answer', 'under the heading, the issue that waits for the person leads with Responder')
+      assert.ok(rowRows.indexOf('boards.choose') < rowRows.indexOf('|'), 'the row\'s own acts are the first block')
+      assert.ok(rowRows.indexOf('issues.tags') > rowRows.indexOf('|'), 'then the issue\'s own menu')
+      assert.equal(rowRows.includes('boards.tags') || rowRows.includes('boards.owner'), false, 'what the issue\'s menu has is not said twice')
       await ask<any>(page, 'boards', 'set', { id: kanban, view: 'kanban' })
 
       // ---- the channel's, the mold ----

@@ -195,7 +195,7 @@ export class PropBar {
       if (moved) {
         // All shown and whole until the next measure (which comes after the layout and before the frame is drawn).
         for (const c of [...this.values.children]) (c as HTMLElement).hidden = false
-        this.values.classList.remove('solo')
+        this.values.classList.remove('solo', 'keeps')
         this.more.hidden = true
         this.widths = undefined
         this.fitted = -1
@@ -256,10 +256,12 @@ export class PropBar {
         s.dataset.pause = paused.kind
         s.title = paused.tip
         s.append(icon(paused.kind === 'suspended' ? 'pause' : 'moon'), PAUSE_WORD[paused.kind])
-        if (!paused.canReturn) return [b, s]
+        // Impeded, the line under the title has the state and its turn: the folded bar says only the pause.
+        const state = v.stage === 'impeded' && !full ? [] : [b]
+        if (!paused.canReturn) return [...state, s]
         const back = make('span', 'is-pr is-back', 'pode voltar')
         back.title = 'o que a pausa esperava já aconteceu: retome quando quiser'
-        return [b, s, back]
+        return [...state, s, back]
       }
       case 'agent': return [this.agent(v.id, v.name)]
       case 'channel': {
@@ -318,12 +320,15 @@ export class PropBar {
       if (w.some((x) => x === 0)) return
       this.widths = w
     }
-    const n = valuesThatFit(this.widths, width - BAR_REST, VALUES_GAP, MORE_ROOM)
+    // The owner is never dropped: with it second, two values stay and its name gives way.
+    const keep = cells[1]?.dataset.pr === 'owner' ? 2 : 1
+    const n = valuesThatFit(this.widths, width - BAR_REST, VALUES_GAP, MORE_ROOM, keep)
     if (n === this.fitted) return
     // Write.
     this.fitted = n
     cells.forEach((c, i) => { c.hidden = i >= n })
     this.values.classList.toggle('solo', n === 1)
+    this.values.classList.toggle('keeps', keep === 2 && n === 2)
     const left = cells.length - n
     this.more.hidden = left === 0
     if (left > 0) {

@@ -12,7 +12,8 @@ import { fsIo } from '../../src/daemon/ext-io.ts'
 import type { DaemonIo } from '../../src/daemon/ext-api.ts'
 import { openIssuesStore, type IssuesStore, type StoreOptions } from '../../extensions/issues/daemon/store.ts'
 import { applyItem, askQuestion } from '../../extensions/issues/item-rules.ts'
-import { closeIssue, IssueError, pauseIssue, reopenIssue, resumeIssue, setIssue } from '../../extensions/issues/rules.ts'
+import { endHolds } from '../../extensions/issues/hold-rules.ts'
+import { closeIssue, IssueError, pauseIssue, reopenIssue, resumeIssue, setIssue, takeBackToPlanning } from '../../extensions/issues/rules.ts'
 import { IssueEvent, type Stage, type Summary } from '../../extensions/issues/schema.ts'
 
 const homes: string[] = []
@@ -31,7 +32,7 @@ async function newHome(): Promise<string> {
 
 interface Opened { s: IssuesStore; calls: string[]; events: IssueEvent[]; logs: string[] }
 /** One minute per reading of the clock, from `hour`; ids in sequence from `seed`. */
-function open(home: string, o: { hour?: number; seed?: number; io?: Partial<DaemonIo> } & Pick<StoreOptions, 'flushMs'> = {}): Opened {
+function open(home: string, o: { hour?: number; seed?: number; io?: Partial<DaemonIo> } & Pick<StoreOptions, 'flushMs' | 'ask'> = {}): Opened {
   const calls: string[] = []
   const logs: string[] = []
   const base = { ...fsIo, ...o.io }
@@ -42,7 +43,7 @@ function open(home: string, o: { hour?: number; seed?: number; io?: Partial<Daem
   let tick = 0
   let n = o.seed ?? 0
   const s = openIssuesStore({
-    io, home, log: (m) => logs.push(m), flushMs: o.flushMs ?? 60_000,
+    io, home, log: (m) => logs.push(m), flushMs: o.flushMs ?? 60_000, ...(o.ask ? { ask: o.ask } : {}),
     now: () => new Date(Date.UTC(2026, 11, 12, o.hour ?? 8, tick++)), random: () => (n++).toString(36).padStart(7, '0'),
   })
   const events: IssueEvent[] = []
@@ -54,6 +55,28 @@ const askIn = (s: IssuesStore, id: string, question: string, who = ANA) => s.act
 const pathIn = (home: string, id: string, file: string): string => join(home, 'issues', id, file)
 const count = (calls: readonly string[], call: string): number => calls.filter((c) => c === call).length
 const sorted = async (s: IssuesStore) => (await s.list({ closed: true, limit: 200 })).issues
+
+describe('when the owner is asked', () => {
+  test('worked out as the summary leaves, in the list, the event and the answer, only for what stopped; in neither file', async () => {
+    const home = await newHome()
+    const at = '2026-12-13T08:00:00.000Z'
+    const asked: (string | undefined)[] = []
+    const { s, events } = open(home, { ask: (issue) => { asked.push(issue.owner); return { at } } })
+    const going = (await create(s, 'anda', { plan: '> um' })).issue.id
+    const { issue: { id } } = await create(s, 'parou', { plan: '> um\ndois' })
+    assert.deepEqual(asked, [], 'under way, nothing is asked about')
+    const r = await s.actOnItems(id, ANA, (doc, stamp) => applyItem(doc, { ids: ['p1'], state: 'done' }, stamp))
+    assert.deepEqual([r.summary.stage, r.summary.ask, events.at(-1)!.summary!.ask, (await s.get(id)).summary.ask], ['impeded', { at }, { at }, { at }])
+    assert.deepEqual((await s.list()).issues.map((x) => [x.id, x.ask]).sort(), [[going, undefined], [id, { at }]].sort())
+    assert.ok(asked.every((x) => x === 'a1'))
+    await s.flush()
+    assert.ok(!(await fsIo.readText(join(home, 'issues', 'index.json'))).includes('"ask"'))
+    const closed = await s.actOnIssue(id, GUGA, ({ issue }, stamp) => closeIssue(issue, undefined, stamp))
+    assert.equal(closed.summary.ask, undefined, 'closed, nothing is asked')
+    await s.dispose()
+    assert.ok(!(await fsIo.readText(join(home, 'issues', 'closed.json'))).includes('"ask"'))
+  })
+})
 
 describe('an issue is born', () => {
   test('whole, in one write of each file, with rev 1 and its items announced only by the summary', async () => {
@@ -83,6 +106,47 @@ describe('an issue is born', () => {
     const [a, b] = await Promise.all([create(s, 'a'), create(s, 'b')])
     assert.deepEqual([a.issue.number, b.issue.number], [1, 2])
     assert.equal(s.idOfNumber(2), b.issue.id)
+  })
+})
+
+describe('an items.json from before the passlist', () => {
+  const at = '2026-12-01T10:00:00.000Z'
+  const item = { at, by: 'a1', byName: 'ana', updated: at }
+  const long = `conferir ${'x'.repeat(900)}`
+  const old: {
+    version: number; rev: number; next: number; updated: string; updatedBy: string; updatedByName: string
+    questions: unknown[]; plan: unknown[]; yours: unknown[]
+    deliverables: { id: string; text: string; description?: string; why?: string; how?: string; state: string; round: number; note?: string; decidedBy?: string; deliveredAt?: string; decidedAt?: string; at: string; by: string; byName: string; updated: string }[]
+  } = {
+    version: 1, rev: 7, next: 5, updated: at, updatedBy: 'a1', updatedByName: 'ana', questions: [], plan: [], yours: [],
+    deliverables: [
+      { id: 'd1', text: 'Relatório: o PDF do mês: final', why: 'v1', how: `- abre\r\n\r\n* tem capa\n1. tem índice\n2) ${long}\n- `, state: 'approved', round: 2, deliveredAt: at, decidedAt: at, decidedBy: 'user', ...item },
+      { id: 'd2', text: `${'n'.repeat(81)}: longo demais para nome`, how: '10 páginas ou mais', state: 'returned', round: 1, note: 'falta', ...item },
+      { id: 'd3', text: 'Sem como: ', state: 'planned', round: 1, ...item },
+      { id: 'd4', text: 'http://x sem separador', state: 'parked', round: 1, ...item },
+    ],
+  }
+
+  test('is read with every check, split names and the same states; it is written only when another act writes it', async () => {
+    const home = await newHome()
+    const { s } = open(home)
+    const { issue: { id } } = await create(s)
+    const file = pathIn(home, id, 'items.json')
+    await fsIo.writeTextAtomic(file, JSON.stringify(old))
+    const { doc } = await s.get(id)
+    const [a, b, c, d] = doc.deliverables
+    assert.deepEqual([a!.text, a!.description, a!.why, 'how' in a!], ['Relatório', 'o PDF do mês: final', 'v1', false])
+    assert.deepEqual(a!.passlist, [{ id: 'c5', text: 'abre' }, { id: 'c6', text: 'tem capa' }, { id: 'c7', text: 'tem índice' }, { id: 'c8', text: long }])
+    assert.deepEqual([b!.text, b!.description, b!.passlist], [old.deliverables[1]!.text, undefined, [{ id: 'c9', text: '10 páginas ou mais' }]])
+    assert.deepEqual([c!.text, c!.passlist, d!.text, d!.passlist, doc.next, doc.rev], ['Sem como: ', [], 'http://x sem separador', [], 10, 7])
+    assert.deepEqual(doc.deliverables.map((x) => [x.state, x.round, x.note, x.decidedBy]), old.deliverables.map((x) => [x.state, x.round, x.note, x.decidedBy]))
+    assert.deepEqual((await s.get(id)).doc, doc, 'deterministic')
+    assert.equal(await fsIo.readText(file), JSON.stringify(old), 'reading writes nothing')
+
+    await askIn(s, id, 'segue?')
+    const written = JSON.parse(await fsIo.readText(file)) as { next: number; deliverables: object[] }
+    assert.deepEqual([written.next, written.deliverables], [11, doc.deliverables])
+    assert.deepEqual((await s.get(id)).doc.deliverables, doc.deliverables, 'idempotent')
   })
 })
 
@@ -160,6 +224,114 @@ describe('an act', () => {
   })
 })
 
+describe('when the issue started', () => {
+  const stored = async (home: string, id: string): Promise<string | undefined> => /^started: "?([^"\r\n]+)"?/m.exec((await fsIo.tryReadText(pathIn(home, id, 'ISSUE.md')))!)?.[1]
+  const step = (s: IssuesStore, id: string, state: 'planned' | 'doing' | 'done') => s.actOnItems(id, ANA, (doc, stamp) => applyItem(doc, { ids: ['p1'], state }, stamp))
+
+  test('the act that starts it writes the mark with the items, once; a plan born under way starts at birth', async () => {
+    const home = await newHome()
+    const { s, calls, events } = open(home)
+    const { issue: { id }, summary } = await create(s, 'um', { plan: 'a\nb' })
+    assert.deepEqual([summary.started, await stored(home, id)], [false, undefined])
+    calls.length = 0
+    const doing = await step(s, id, 'doing')
+    assert.deepEqual([doing.issue.started, doing.summary.started, await stored(home, id)], [doing.doc.updated, true, doing.doc.updated])
+    assert.deepEqual(calls.filter((c) => c.startsWith('write')), ['writeTextAtomic items.json', 'writeTextAtomic ISSUE.md'])
+    assert.equal(events.at(-1)!.summary!.started, true)
+    calls.length = 0
+    const back = await step(s, id, 'planned')
+    assert.deepEqual([back.issue.started, back.summary.started], [doing.doc.updated, true], 'it does not go back by itself')
+    assert.deepEqual(calls.filter((c) => c.startsWith('write')), ['writeTextAtomic items.json'])
+    const born = await create(s, 'dois', { plan: 'x a' })
+    assert.deepEqual([born.summary.started, await stored(home, born.issue.id)], [true, born.issue.created])
+    await s.dispose()
+    const again = open(home)
+    assert.equal((await again.s.get(id)).issue.started, doing.doc.updated)
+    await again.s.dispose()
+  })
+
+  test('an old record is inferred, and stored by the act that would take the evidence away', async () => {
+    const home = await newHome()
+    const a = open(home)
+    const { issue: { id } } = await create(a.s, 'um', { plan: 'x a' })
+    await a.s.flush()
+    await a.s.dispose()
+    const path = pathIn(home, id, 'ISSUE.md')
+    await fsIo.writeTextAtomic(path, (await fsIo.tryReadText(path))!.replace(/^started:.*\r?\n/m, ''))
+    const b = open(home)
+    const old = await b.s.get(id)
+    assert.deepEqual([old.issue.started, old.summary.started], [undefined, true])
+    const back = await step(b.s, id, 'planned')
+    assert.deepEqual([back.issue.started, back.summary.started, await stored(home, id)], [old.doc.plan[0]!.updated, true, old.doc.plan[0]!.updated])
+    await b.s.dispose()
+  })
+
+  test('taken back, false is kept on disk and in the summary; closing, pausing and reopening leave it; the next work starts it again', async () => {
+    const home = await newHome()
+    const a = open(home)
+    const { issue: { id } } = await create(a.s, 'um', { plan: 'x a' })
+    const acted = await a.s.actOnIssue(id, GUGA, ({ issue }, stamp) => ({ issue: { ...issue, started: false, updated: stamp.at }, entries: [{ at: stamp.at, by: stamp.by, byName: stamp.byName, act: 'set', text: 'voltou a issue a planejar' }] }))
+    assert.deepEqual([acted.summary.started, await stored(home, id)], [false, 'false'])
+    await a.s.actOnIssue(id, GUGA, ({ issue }, stamp) => pauseIssue(issue, 'suspended', {}, stamp))
+    await a.s.actOnIssue(id, GUGA, ({ issue }, stamp) => closeIssue(issue, undefined, stamp))
+    await a.s.actOnIssue(id, GUGA, ({ issue }, stamp) => reopenIssue(issue, undefined, stamp))
+    await a.s.dispose()
+    const b = open(home)
+    const read = await b.s.get(id)
+    assert.deepEqual([read.issue.started, read.summary.started], [false, false])
+    await step(b.s, id, 'planned')
+    const again = await step(b.s, id, 'doing')
+    assert.deepEqual([again.issue.started, again.summary.started], [again.doc.updated, true])
+    await b.s.dispose()
+  })
+
+  test('an act on both files writes the items first and tells one event; with ISSUE.md failing, what the items say stands and the act can be repeated', async () => {
+    const home = await newHome()
+    let down = false
+    const { s, calls, events, logs } = open(home, { io: { writeTextAtomic: (path, text) => (down && path.endsWith('ISSUE.md') ? Promise.reject(new Error('caiu')) : fsIo.writeTextAtomic(path, text)) } })
+    const back = (id: string) => s.actOnIssue(id, GUGA, ({ issue, doc }, stamp) => ({ ...takeBackToPlanning(issue, doc, stamp), items: endHolds(doc, stamp) }))
+    const held = async (title: string): Promise<string> => {
+      const { issue: { id } } = await create(s, title, { plan: 'a' })
+      await s.actOnItems(id, ANA, (doc, stamp) => askQuestion(doc, { question: 'qual?', holds: 'p1' }, stamp, id))
+      calls.length = 0; events.length = 0
+      return id
+    }
+    const one = await held('um')
+    const r = await back(one)
+    assert.deepEqual(calls.filter((c) => /^(write|append)/.test(c)), ['writeTextAtomic items.json', 'writeTextAtomic ISSUE.md', 'appendText activity.jsonl'])
+    assert.deepEqual([r.issue.started, r.doc.plan[0]!.state, r.doc.rev, events.length, events[0]!.summary!.started, events[0]!.items!.map((i) => i.id)], [false, 'planned', 3, 1, false, ['p1']])
+    assert.deepEqual(r.entries.map((e) => e.act), ['set', 'state'])
+
+    const two = await held('dois')
+    down = true
+    await assert.rejects(back(two), /só parte foi feita.*caiu.*Repita/)
+    down = false
+    const half = await s.get(two)
+    assert.deepEqual([half.doc.plan[0]!.state, typeof half.issue.started, half.summary.hold], ['planned', 'string', undefined], 'started, with nothing impeding it')
+    assert.deepEqual([events.length, events[0]!.summary!.started], [1, true])
+    assert.match((await s.activity(two))[0]!.text, /estava \S+: qual\?/, 'what held it is kept')
+    assert.equal(logs.length, 1)
+    const again = await back(two)
+    assert.deepEqual([again.issue.started, again.entries.length], [false, 1])
+    await s.dispose()
+  })
+
+  test('an index of shape 5 reads its issues again once and carries whether each started', async () => {
+    const home = await newHome()
+    const a = open(home)
+    await create(a.s, 'um', { plan: 'x a' })
+    await a.s.dispose()
+    const index = join(home, 'issues', 'index.json')
+    const file = JSON.parse((await fsIo.tryReadText(index))!) as { issues: Array<Record<string, unknown>> }
+    for (const e of file.issues) { delete e.started; e.shape = 5 }
+    await fsIo.writeTextAtomic(index, JSON.stringify(file))
+    const b = open(home)
+    assert.deepEqual((await sorted(b.s)).map((x) => x.started), [true])
+    assert.equal(count(b.calls, 'tryReadText items.json'), 1)
+    await b.s.dispose()
+  })
+})
+
 describe('after a restart', () => {
   test('the folder gives the same state, without reading an issue that did not change', async () => {
     const home = await newHome()
@@ -219,17 +391,49 @@ describe('after a restart', () => {
   test('pausing and resuming recompute the stage of the summary, the index and the event', async () => {
     const home = await newHome()
     const a = open(home)
-    const one = await create(a.s, 'um')
-    await askIn(a.s, one.issue.id, 'quando?')
+    const asked = await create(a.s, 'pergunta')
+    await askIn(a.s, asked.issue.id, 'quando?')
+    assert.equal((await a.s.get(asked.issue.id)).summary.stage, 'planning', 'a question starts nothing')
+    const one = await create(a.s, 'um', { plan: '> a' })
     assert.equal((await a.s.get(one.issue.id)).summary.stage, 'doing')
     const paused = await a.s.actOnIssue(one.issue.id, GUGA, ({ issue }, stamp) => pauseIssue(issue, 'suspended', {}, stamp))
-    assert.equal(paused.summary.stage, 'planning', 'paused: nobody works on it')
-    assert.deepEqual((await sorted(a.s)).filter((x) => x.id === one.issue.id).map((x) => x.stage), ['planning'], 'the index follows')
+    assert.equal(paused.summary.stage, 'impeded', 'paused after it started: nobody works on it')
+    assert.deepEqual((await sorted(a.s)).filter((x) => x.id === one.issue.id).map((x) => x.stage), ['impeded'], 'the index follows')
     const back = await a.s.actOnIssue(one.issue.id, GUGA, ({ issue }, stamp) => resumeIssue(issue, undefined, stamp))
     assert.equal(back.summary.stage, 'doing', 'resumed')
     await a.s.dispose()
   })
-  test('an index of shape 2 reads its open issues again once, with the right stage, and keeps nextNumber; a closed entry of shape 2 is not read again', async () => {
+  test('an index of shape 4 reads open and closed issues again once, for the milestones, and stores them as shape 6', async () => {
+    const home = await newHome()
+    const a = open(home)
+    const one = await create(a.s, 'um', { plan: 'M\n  x a\n  b' })
+    const two = await create(a.s, 'dois', { plan: 'M\n  x a' })
+    await a.s.actOnIssue(two.issue.id, GUGA, ({ issue }, stamp) => closeIssue(issue, undefined, stamp))
+    await a.s.flush()
+    await a.s.dispose()
+    const files = ['index.json', 'closed.json'].map((f) => join(home, 'issues', f))
+    const entries = async (path: string): Promise<Array<Record<string, unknown>>> => (JSON.parse((await fsIo.tryReadText(path))!) as { issues: Array<Record<string, unknown>> }).issues
+    for (const path of files) {
+      const file = JSON.parse((await fsIo.tryReadText(path))!) as { issues: Array<Record<string, unknown>> }
+      for (const e of file.issues) { delete e.milestones; e.shape = 4 }
+      await fsIo.writeTextAtomic(path, JSON.stringify(file))
+    }
+    const expected = [[one.issue.id, { done: 0, doing: 1, blocked: 0, all: 1 }], [two.issue.id, { done: 1, doing: 0, blocked: 0, all: 1 }]].sort()
+    const found = async (s: IssuesStore): Promise<unknown[]> => (await sorted(s)).map((x) => [x.id, x.milestones]).sort()
+    const b = open(home)
+    assert.deepEqual(await found(b.s), expected)
+    assert.equal(count(b.calls, 'tryReadText items.json'), 2, 'both are read again')
+    await b.s.flush()
+    await b.s.dispose()
+    for (const path of files) assert.deepEqual((await entries(path)).map((e) => e.shape), [6])
+    const c = open(home)
+    assert.deepEqual(await found(c.s), expected)
+    assert.deepEqual(await found(c.s), expected)
+    assert.equal(count(c.calls, 'tryReadText items.json'), 0, 'once only')
+    await c.s.dispose()
+  })
+
+  test('an index of shape 2 reads its issues again once, open and closed, with the right stage, and keeps nextNumber', async () => {
     const home = await newHome()
     const a = open(home)
     const one = await create(a.s, 'um')
@@ -241,7 +445,7 @@ describe('after a restart', () => {
     const index = join(home, 'issues', 'index.json')
     const closedFile = join(home, 'issues', 'closed.json')
     const old = JSON.parse((await fsIo.tryReadText(index))!) as { nextNumber: number; issues: Array<Record<string, unknown>> }
-    assert.ok(old.issues.every((e) => e.shape === 4), 'written as shape 4')
+    assert.ok(old.issues.every((e) => e.shape === 6), 'written as shape 6')
     for (const e of old.issues) { e.shape = 2; e.stage = 'presenting' } // the old rule said so
     await fsIo.writeTextAtomic(index, JSON.stringify(old))
     const closed = JSON.parse((await fsIo.tryReadText(closedFile))!) as { issues: Array<Record<string, unknown>> }
@@ -249,12 +453,12 @@ describe('after a restart', () => {
     await fsIo.writeTextAtomic(closedFile, JSON.stringify(closed))
     const b = open(home)
     const listed = await sorted(b.s)
-    assert.deepEqual(listed.filter((x) => x.id === one.issue.id).map((x) => x.stage), ['doing'], 'the open issue has the stage of the new rule')
-    assert.equal(count(b.calls, 'tryReadText items.json'), 1, 'only the open one is read again')
+    assert.deepEqual(listed.filter((x) => x.id === one.issue.id).map((x) => x.stage), ['planning'], 'the open issue has the stage of the new rule')
+    assert.equal(count(b.calls, 'tryReadText items.json'), 2, 'both are read again')
     await b.s.flush()
     await b.s.dispose()
     const rewritten = JSON.parse((await fsIo.tryReadText(index))!) as { nextNumber: number; issues: Array<{ shape?: number; stage: string }> }
-    assert.deepEqual([rewritten.nextNumber, rewritten.issues.map((e) => [e.shape, e.stage])], [old.nextNumber, [[4, 'doing']]])
+    assert.deepEqual([rewritten.nextNumber, rewritten.issues.map((e) => [e.shape, e.stage])], [old.nextNumber, [[6, 'planning']]])
     const c = open(home)
     await sorted(c.s)
     assert.equal(count(c.calls, 'tryReadText items.json'), 0, 'the second boot reads no folder')
@@ -382,7 +586,7 @@ describe('the index in memory', () => {
     let pages = 0
     do {
       const page = await s.list({ limit: 200, ...(cursor ? { cursor } : {}) })
-      assert.deepEqual([page.total, page.counts], [450, { planning: 350, doing: 100, presenting: 0, closed: 50 }])
+      assert.deepEqual([page.total, page.counts], [450, { planning: 350, impeded: 0, doing: 100, presenting: 0, closed: 50 }])
       seen.push(...page.issues.map((x) => x.id))
       cursor = page.next
       pages++
@@ -395,7 +599,7 @@ describe('the index in memory', () => {
     assert.equal(await totals({ closed: true }), 500)
     assert.equal(await totals({ stage: ['closed'] }), 50)
     const doing = await s.list({ stage: ['doing'], tag: 'acao', limit: 1 })
-    assert.deepEqual([doing.total, doing.issues.length, doing.counts], [100, 1, { planning: 0, doing: 100, presenting: 0, closed: 0 }])
+    assert.deepEqual([doing.total, doing.issues.length, doing.counts], [100, 1, { planning: 0, impeded: 0, doing: 100, presenting: 0, closed: 0 }])
     assert.deepEqual([await totals({ to: 'b1', closed: true }), await totals({ owner: 'b1' }), await totals({ with_you: true })], [250, 0, 0])
     assert.deepEqual([await totals({ text: 'ACAO' }), await totals({ text: '#250' }), await totals({ text: 'ana julia 499' })], [100, 1, 1])
     await assert.rejects(s.list({ cursor: 'x' }), code('bad-arg', /next/))
@@ -516,6 +720,64 @@ describe('a file busy under the rename', () => {
   })
 })
 
+describe('what the clock of the impediments follows', () => {
+  const hold = { reason: 'falta', plan: 'espero', wait: { resource: 'internet' as const }, review: '2h' }
+  const files = (calls: readonly string[]): string[] => calls.filter((c) => /^\w*[rR]ead\w*Text (items\.json|ISSUE\.md)$/.test(c))
+
+  test('is kept beside the summary, in the index and never in what leaves the store, and a restart reads no issue for it', async () => {
+    const home = await newHome()
+    const a = open(home)
+    const { issue: { id } } = await create(a.s, 'A', { plan: 'um' })
+    await create(a.s, 'nada a seguir', { plan: 'um' })
+    assert.deepEqual(a.s.watches(), [])
+    const r = await a.s.actOnItems(id, ANA, (doc, stamp) => applyItem(doc, { ids: ['p1'], state: 'blocked', hold }, stamp))
+    const { wait, review, every, at } = r.doc.plan[0]!.hold!
+    const kept = [{ id, holds: [{ id: 'p1', wait, review, every, at, since: at }] }]
+    const followed = (s: IssuesStore) => s.watches().map(({ summary, watch }) => ({ id: summary.id, ...watch }))
+    assert.deepEqual(followed(a.s), kept)
+    assert.ok(!('watch' in r.summary) && !('watch' in a.events.at(-1)!.summary!))
+    await a.s.dispose()
+    const b = open(home, { hour: 9, seed: 50 })
+    await b.s.ready
+    assert.deepEqual([followed(b.s), files(b.calls)], [kept, []])
+    assert.ok((await b.s.list()).issues.every((s) => !('watch' in s)))
+  })
+
+  test('an open issue of an index without it is read again, once; a closed one is not', async () => {
+    const home = await newHome()
+    const a = open(home)
+    const { issue: { id } } = await create(a.s, 'aberta', { plan: 'um' })
+    const { issue: { id: over } } = await create(a.s, 'fechada')
+    await a.s.actOnIssue(over, GUGA, ({ issue }, stamp) => closeIssue(issue, undefined, stamp))
+    await a.s.dispose()
+    const path = join(home, 'issues', 'index.json')
+    const file = JSON.parse(await fsIo.readText(path)) as { issues: { watch?: unknown }[] }
+    for (const e of file.issues) delete e.watch
+    await fsIo.writeTextAtomic(path, JSON.stringify(file))
+    const b = open(home, { hour: 9, seed: 50 })
+    await b.s.dispose()
+    assert.deepEqual(files(b.calls).length, 2, `${id}: its two files, and none of ${over}`)
+    const c = open(home, { hour: 10, seed: 60 })
+    await c.s.ready
+    assert.deepEqual(files(c.calls), [])
+  })
+
+  test('when an issue closed is known from memory, also after a restart, and goes when it reopens', async () => {
+    const home = await newHome()
+    const a = open(home)
+    const { issue: { id } } = await create(a.s)
+    assert.equal(a.s.closedAt(id), undefined)
+    const { issue } = await a.s.actOnIssue(id, GUGA, ({ issue }, stamp) => closeIssue(issue, undefined, stamp))
+    assert.equal(a.s.closedAt(id), issue.closedAt)
+    await a.s.dispose()
+    const b = open(home, { hour: 9 })
+    await b.s.ready
+    assert.equal(b.s.closedAt(id), issue.closedAt)
+    await b.s.actOnIssue(id, GUGA, ({ issue }, stamp) => reopenIssue(issue, undefined, stamp))
+    assert.equal(b.s.closedAt(id), undefined)
+  })
+})
+
 describe('closed issues out of memory', () => {
   const closeIt = (s: IssuesStore, id: string) => s.actOnIssue(id, GUGA, ({ issue }, stamp) => closeIssue(issue, undefined, stamp))
   const reopenIt = (s: IssuesStore, id: string) => s.actOnIssue(id, GUGA, ({ issue }, stamp) => reopenIssue(issue, undefined, stamp))
@@ -527,7 +789,7 @@ describe('closed issues out of memory', () => {
     const words = fold(q.text ?? '').split(/\s+/).filter((w) => w !== '')
     const tag = q.tag === undefined ? undefined : fold(q.tag)
     const wanted = (st: Stage): boolean => (q.stage?.length ? q.stage.includes(st) : q.closed === true || st !== 'closed')
-    const counts: Record<Stage, number> = { planning: 0, doing: 0, presenting: 0, closed: 0 }
+    const counts: Record<Stage, number> = { planning: 0, impeded: 0, doing: 0, presenting: 0, closed: 0 }
     const hits: Summary[] = []
     for (const x of all) {
       const hay = fold([`issue#${x.number}`, x.title, ...x.tags, x.ownerName ?? ''].join('\n'))

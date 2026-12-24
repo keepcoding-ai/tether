@@ -45,6 +45,7 @@ describe('fit', () => {
     assert.deepEqual([...openStages(ROOM + RAIL * 3, order)], ['doing'])
     assert.deepEqual([...openStages(2 * ROOM + 2 * RAIL, readingOrder(['planning', 'doing', 'presenting', 'closed'], count, ['planning']))], ['planning', 'doing'])
     assert.equal(openStages(0, order).size, 4, 'not laid out: nothing is a rail')
+    assert.deepEqual(readingOrder(['planning', 'impeded', 'doing', 'presenting', 'closed'], () => 1, []), ['doing', 'impeded', 'presenting', 'planning', 'closed'])
   })
   test('choosing a rail puts it first and keeps the last ones at hand', () => {
     assert.deepEqual(choose(choose(choose(choose([], 'doing'), 'closed'), 'planning'), 'presenting'), ['presenting', 'planning', 'closed'])

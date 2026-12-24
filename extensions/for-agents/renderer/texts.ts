@@ -251,6 +251,8 @@ export function closeOpenedDialog(t: CloseOpenedText): DialogSpec {
 
 // ---- the Direto (renderer/direct-source.ts) -------------------------------------------------------------------------------------
 export const DIRECT_TEXT = {
+  /** The title of the plan's card: the same words as the transcript's line of ExitPlanMode. */
+  planAsks: 'O plano está pronto: aprova?',
   open: 'Abrir o Direto',
   openTip: 'Ver a conversa deste agente como chat, no lugar do terminal',
   close: 'Voltar ao terminal',
@@ -270,7 +272,7 @@ export const DIRECT_TEXT = {
   boxLabel: 'Mensagem para o agente',
   listLabel: 'Conversa com o agente',
   you: 'Você',
-  card: { permission: 'O agente pede permissão', question: 'O agente pergunta', dialog: 'O agente espera uma escolha' },
+  card: { permission: 'O agente pede permissão', question: 'O agente pergunta', dialog: 'O agente espera uma escolha', screen: 'O agente parou numa tela que o Tether não conhece', screenTitle: 'Veja a tela dele e responda por aqui' },
   note: {
     'with-user': 'Você está digitando no terminal: o texto ficou aqui como rascunho.',
     busy: 'O agente está recebendo outra mensagem agora; tente enviar de novo.',
@@ -278,6 +280,11 @@ export const DIRECT_TEXT = {
     unsupported: 'Este agente não recebe mensagens pelo Direto.',
     'no-request': 'O pedido já não está na tela.',
     'answer-with-user': 'Você está digitando no terminal: responda por lá ou limpe a caixa dele.',
+    changed: 'A tela mudou. Veja a pergunta de novo.',
+    'answer-busy': 'A resposta anterior ainda está a caminho. Espere um instante.',
+    'answer-unsupported': 'Esta pergunta só se responde no terminal do agente.',
+    'reply-unsent': 'O agente não recebeu a resposta. Responda no terminal dele.',
+    'reply-bad': 'A resposta não foi aceita. Revise ou responda no terminal do agente.',
     failed: (m: string) => `Não deu certo: ${m}`,
   },
 } as const

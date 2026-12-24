@@ -2,7 +2,7 @@
 // cannot rebuild. Every save keeps the previous content in layout.json.bak (an atomic rename), the new
 // content lands by temp + rename, and a missing, empty or corrupt layout.json falls back to the backup.
 // All disk work goes through the executor (the main loop never waits for it); saves of one file run one at a time, in order.
-import { dirname } from 'node:path'
+import { dirname, join } from 'node:path'
 import type { Executor } from '../../src/exec/executor.ts'
 
 export function layoutBackupPath(path: string): string {
@@ -22,6 +22,21 @@ async function readLayout(ex: Executor, path: string): Promise<unknown | null> {
 
 export async function loadLayoutFile(ex: Executor, path: string): Promise<unknown | null> {
   return (await readLayout(ex, path)) ?? (await readLayout(ex, layoutBackupPath(path)))
+}
+
+/**
+ * The slots the sync could not create on this machine yet (`waiting` of <TETHER_HOME>/sync-state.json, written by
+ * src/core/sync/engine.ts): their panes wait for them and are not orphans. No file: none. null: the file is there but
+ * could not be read, so nobody knows which panes are waiting.
+ */
+export async function loadWaitingSlots(ex: Executor, home: string): Promise<string[] | null> {
+  const path = join(home, 'sync-state.json')
+  try {
+    const doc = JSON.parse(await ex.run('readText', [path])) as { waiting?: unknown } | null
+    return Array.isArray(doc?.waiting) ? doc.waiting.filter((x): x is string => typeof x === 'string') : []
+  } catch {
+    return (await ex.run('exists', [path]).catch(() => true)) ? null : []
+  }
 }
 
 const chains = new Map<string, Promise<void>>()

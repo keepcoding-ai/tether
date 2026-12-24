@@ -20,10 +20,12 @@ import type { ColorScheme } from '../shared/theme.ts'
 import { renderChoices, roveWithArrows } from './dialog.ts'
 import { decodeOsc52 } from './clipboard.ts'
 import { createActionBar, type ActionBar } from './action-bar.ts'
-import type { ContextMenuEntry, ContextMenuRow, PaneBanner, PaneFace, PaneFaceView } from './ext-api.ts'
+import type { ContextMenuEntry, ContextMenuRow, PaneFace, PaneFaceView, PaneFootView } from './ext-api.ts'
+import type { PlacedFoot } from './pane-feet.ts'
 import { icon, setIcon, type IconName } from './icons.ts'
 import { rondaLabel, rondaTooltip } from './ronda-rules.ts'
 import { headerKey } from './panel-header-rules.ts'
+import { elsewhereNotice } from './elsewhere-rules.ts'
 import { detailsOpen } from './pane-details.ts'
 import { IS_MAC, paneShortcutOf, shortcutHint } from './shortcuts.ts'
 import { hintParam, loadingStage, type PaneHint } from './loading.ts'
@@ -193,22 +195,24 @@ function unconfirmedOverlay(s: SlotState): OverlaySpec {
 
 function exitedOverlay(s: SlotState): OverlaySpec {
   const shell = s.kind === 'shell'
+  const away = elsewhereNotice(s)
   return {
-    icon: 'stop-circle', title: shell ? 'O shell terminou' : `${KIND_LABEL[s.kind]} terminou`, tone: 'info',
-    text: shell ? 'Nenhum processo neste painel.' : 'Nenhum processo neste painel; a conversa está salva.',
+    icon: 'stop-circle', title: shell ? 'O shell terminou' : `${KIND_LABEL[s.kind]} terminou`, tone: away ? 'warn' : 'info',
+    text: away?.exited ?? (shell ? 'Nenhum processo neste painel.' : 'Nenhum processo neste painel; a conversa está salva.'),
     choices: [
-      { id: 'start', icon: 'play', label: 'Iniciar de novo', consequence: shell ? 'Abre um shell novo na mesma pasta.' : 'Retoma a conversa deste slot.', tone: 'safe' },
+      { id: 'start', icon: 'play', label: 'Iniciar de novo', consequence: away?.start ?? (shell ? 'Abre um shell novo na mesma pasta.' : 'Retoma a conversa deste slot.'), tone: 'safe' },
       CLOSE,
     ],
   }
 }
 
 function asleepOverlay(s: SlotState): OverlaySpec {
+  const away = elsewhereNotice(s)
   return {
-    icon: 'eye-closed', title: 'Guia hibernada', tone: 'info',
-    text: s.kind === 'shell' ? 'O shell foi parado para poupar a máquina.' : `O ${KIND_LABEL[s.kind]} foi parado para poupar a máquina. A conversa está salva e volta de onde parou.`,
+    icon: 'eye-closed', title: 'Guia hibernada', tone: away ? 'warn' : 'info',
+    text: away?.asleep ?? (s.kind === 'shell' ? 'O shell foi parado para poupar a máquina.' : `O ${KIND_LABEL[s.kind]} foi parado para poupar a máquina. A conversa está salva e volta de onde parou.`),
     choices: [
-      { id: 'start', icon: 'sun', label: 'Despertar', consequence: s.kind === 'shell' ? 'Abre um shell novo na mesma pasta.' : 'Retoma a conversa de onde parou.', tone: 'safe' },
+      { id: 'start', icon: 'sun', label: 'Despertar', consequence: away?.start ?? (s.kind === 'shell' ? 'Abre um shell novo na mesma pasta.' : 'Retoma a conversa de onde parou.'), tone: 'safe' },
       CLOSE,
     ],
   }
@@ -233,12 +237,16 @@ export interface PanelHost {
   isSuspended?(slotId: string): boolean
   /** The person's input before it goes to the pane: true when the host holds it (a suspended pane resuming). */
   takeInput?(slotId: string, data: string): boolean
-  /** A click or a scroll in the pane's terminal (use of the pane; resumes a suspended one). A click on an extension's banner is not use. */
+  /** A click or a scroll in the pane's terminal (use of the pane; resumes a suspended one). */
   onUse?(slotId: string, kind: 'pointer' | 'scroll'): void
-  /** The extensions' banner of the pane now (`TetherUi.panes.setBanner`), read when the pane is set up. */
-  bannerOf?(slotId: string): PaneBanner | undefined
   /** An extension's face by its id (`TetherUi.panes.registerFace`); the pane's params say which one it shows (`face`). */
   faceOf?(faceId: string): PaneFace | undefined
+  /** The extension's foot placed on the pane (`TetherUi.panes.setFoot`). */
+  footOf?(slotId: string): PlacedFoot | undefined
+  /** The pane is the active one of the place in use (each desk, the drawer and a pad's frames have an active pane of their own). */
+  isCurrentPane?(slotId: string): boolean
+  /** The pane's panel was disposed (closed, or moved: then another one is born in the same go). */
+  onGone?(slotId: string): void
   onAction(slotId: string, action: PanelAction): void
   /** Keys the terminal must not swallow (app shortcuts); return true when handled here. */
   onKey(ev: KeyboardEvent, panel: TerminalPanel): boolean
@@ -395,6 +403,8 @@ export class TerminalPanel implements IContentRenderer {
   private readonly overlay: HTMLElement
   /** The discreet "Suspensa" sign over a suspended pane's last screen. */
   private readonly suspendedSign: HTMLElement
+  /** The strip that says the conversation stayed on the other machine, while no card says it. */
+  private readonly elsewhereSign: HTMLElement
   private readonly loading: { root: HTMLElement; icon: HTMLElement; text: HTMLElement }
   /** The xterm is open in the DOM (after the font loaded). */
   private opened = false
@@ -511,14 +521,19 @@ export class TerminalPanel implements IContentRenderer {
     const signText = document.createElement('span'); signText.textContent = SUSPENDED_LABEL
     sign.append(icon('leaf'), signText)
     this.suspendedSign = sign
-    body.append(this.termHost, loading, sign, this.overlay)
+    const away = document.createElement('div'); away.className = 'panel-elsewhere'; away.hidden = true
+    away.setAttribute('role', 'status')
+    this.elsewhereSign = away
+    body.append(this.termHost, loading, sign, away, this.overlay)
     this.body = body
     for (const type of ['pointerdown', 'wheel'] as const) {
       body.addEventListener(type, ev => {
-        if (!this.slotId || (ev.target instanceof Element && ev.target.closest('.panel-banner'))) return
+        if (!this.slotId) return
         this.host.onUse?.(this.slotId, type === 'wheel' ? 'scroll' : 'pointer')
       }, { passive: true, capture: true })
     }
+    // Of the terminal and the foot, the last to have the keyboard gets it when the pane is active again.
+    for (const type of ['pointerdown', 'focusin'] as const) body.addEventListener(type, () => { if (this.foot && !this.loan) this.foot.placed.keyboard = false })
     // The header sits in a grid wrapper whose row animates between 0fr and 1fr (styles.css); `inert` while
     // collapsed keeps its pill out of the tab order.
     const details = document.createElement('div')
@@ -614,7 +629,6 @@ export class TerminalPanel implements IContentRenderer {
     this.layoutTitle = params.title
     this.hint = hintParam(params.params)
     this.setDetails(detailsOpen(params.params))
-    this.setBanner(this.host.bannerOf?.(this.slotId))
     this.faceId = faceParam(params.params)
     params.api.onDidParametersChange(p => { if ('details' in p) this.setDetails(detailsOpen(p)); this.faceId = faceParam(p); this.syncFace() })
     // The chrome (header, loading skeleton) paints now, from the layout's hint if the daemon has not answered.
@@ -623,6 +637,7 @@ export class TerminalPanel implements IContentRenderer {
     // so the current state is applied too (deferred: the element is not laid out yet).
     this.api = params.api
     followActive(params.api, () => this.followFocus())
+    this.syncFoot()
     void this.boot()
   }
 
@@ -758,7 +773,7 @@ export class TerminalPanel implements IContentRenderer {
       if (this.face !== face) return
       if (visible && !face.view) {
         try { face.view = provider.mount(host, this.slotId) } catch (e) { console.error('panes.setFace mount', e); return }
-        if (this.api?.isActive && !this.host.renameHoldsKeyboard()) face.view.focus()
+        if (this.api?.isActive) this.followFocus()
       } else if (!visible && face.view) this.unmountFace(face)
     })
     this.face = face
@@ -786,40 +801,60 @@ export class TerminalPanel implements IContentRenderer {
     if (this.api?.isActive) this.followFocus()
   }
 
-  /** An extension's strip over the top of the terminal (absolute: the terminal never resizes for it). */
-  private banner: { root: HTMLElement; text: HTMLElement; shape: string; actions: PaneBanner['actions'] } | undefined
+  /** The extension's foot under the terminal: its host element, its own visibility report, and the view while on screen. */
+  private foot: { placed: PlacedFoot; host: HTMLElement; reporter: VisibilityReporter; view: PaneFootView | undefined } | undefined
 
-  /** Draws, updates or removes the pane's banner; only what differs is written (a countdown sets it every second). */
-  setBanner(b: PaneBanner | undefined): void {
-    if (!b) { this.banner?.root.remove(); this.banner = undefined; return }
-    const shape = JSON.stringify([b.tone ?? 'info', (b.actions ?? []).map(a => [a.id, a.label, a.primary === true])])
-    if (this.banner && this.banner.shape !== shape) { this.banner.root.remove(); this.banner = undefined }
-    if (!this.banner) {
-      const root = document.createElement('div')
-      root.className = b.tone === 'ask' ? 'panel-banner ask' : 'panel-banner'
-      root.setAttribute('role', b.tone === 'ask' ? 'alert' : 'status')
-      const text = document.createElement('span'); text.className = 'tx'
-      root.append(text)
-      ;(b.actions ?? []).slice(0, 3).forEach((a, i) => {
-        const btn = document.createElement('button')
-        btn.type = 'button'
-        btn.className = a.primary ? 'pb-btn pri' : 'pb-btn'
-        btn.dataset.action = a.id
-        btn.textContent = a.label
-        // The handler reads the newest actions: an update with the same buttons swaps no element.
-        btn.addEventListener('click', ev => {
-          ev.stopPropagation()
-          const act = this.banner?.actions?.[i]
-          try { act?.run() } catch (err) { console.error('panes.setBanner action', err) }
-        })
-        root.append(btn)
-      })
-      this.banner = { root, text, shape, actions: b.actions }
-      this.body.append(root)
-    }
-    this.banner.actions = b.actions
-    if (this.banner.text.textContent !== b.text) this.banner.text.textContent = b.text
+  /**
+   * Draws the foot the host has for this pane, or takes it away. It goes after the body, in the flow: the terminal gives it the
+   * room and refits, and the peek card, which borrows the body alone, leaves it in the tab. Its view lives as a face's does.
+   */
+  syncFoot(): void {
+    if (this.disposed || this.foot?.placed === this.host.footOf?.(this.slotId)) return
+    const hadKeyboard = this.dropFoot()
+    const placed = this.host.footOf?.(this.slotId)
+    if (!placed) { if (hadKeyboard) this.focus(); return }
+    const host = document.createElement('div')
+    host.className = 'panel-foot'
+    host.addEventListener('focusin', () => { placed.keyboard = true })
+    this.element.append(host)
+    const foot: NonNullable<TerminalPanel['foot']> = { placed, host, view: undefined, reporter: undefined as unknown as VisibilityReporter }
+    // The pane is what is watched: a foot not mounted yet has no height, so it would never be reported on screen.
+    foot.reporter = new VisibilityReporter(this.element, visible => {
+      if (this.foot !== foot) return
+      if (visible && !foot.view) {
+        const takes = placed.keyboard && this.api?.isActive && (this.host.isCurrentPane?.(this.slotId) ?? true)
+        try { foot.view = placed.foot.mount(host, this.slotId) } catch (e) {
+          console.error('panes.setFoot mount', e)
+          host.replaceChildren()
+          placed.keyboard = false // the terminal gets it
+        }
+        if (takes) this.followFocus()
+      } else if (!visible && foot.view) this.unmountFoot(foot)
+    })
+    this.foot = foot
   }
+
+  private unmountFoot(foot: NonNullable<TerminalPanel['foot']>): void {
+    const view = foot.view
+    foot.view = undefined
+    try { view?.dispose() } catch (e) { console.error('panes.setFoot dispose', e) }
+    foot.host.replaceChildren()
+  }
+
+  /** The foot leaves the pane; whether the keyboard was in it. */
+  private dropFoot(): boolean {
+    const foot = this.foot
+    if (!foot) return false
+    const hadKeyboard = foot.host.contains(document.activeElement)
+    this.foot = undefined
+    this.unmountFoot(foot)
+    foot.reporter.dispose()
+    foot.host.remove()
+    return hadKeyboard
+  }
+
+  /** The pane's request (pane-requests.ts) goes under the status bar, in the flow: the terminal gives it the room and refits. */
+  dockRequest(request: HTMLElement): void { this.details.after(request) }
 
   /** Current slot state applied to the header and the overlay (on init and on every `state` event). */
   render(): void {
@@ -895,6 +930,9 @@ export class TerminalPanel implements IContentRenderer {
     else if (status === 'exited' && suspended) this.overlay.hidden = true // the last screen stays in view; any use resumes
     else if (status === 'exited') this.showOverlay(this.host.isAsleep?.(this.slotId) ? asleepOverlay(s) : exitedOverlay(s))
     else this.overlay.hidden = true
+    const away = this.overlay.hidden ? elsewhereNotice(s)?.running : undefined
+    this.elsewhereSign.hidden = !away
+    if (away && this.elsewhereSign.textContent !== away) this.elsewhereSign.textContent = away
     const sign = suspended && (status === 'exited' || status === 'starting')
     if (this.suspendedSign.hidden !== !sign) this.suspendedSign.hidden = !sign
     const resuming = sign && status === 'starting'
@@ -1012,8 +1050,16 @@ export class TerminalPanel implements IContentRenderer {
     if (!this.ready && data.length > 0) this.markReady()
   }
 
-  /** Focuses the xterm when there is one; a pane that mounts while active takes the focus then (mountTerm). */
-  focus(): void { if (this.face?.view) this.face.view.focus(); else this.term?.focus() }
+  /**
+   * Focuses the xterm when there is one; a pane that mounts while active takes the focus then (mountTerm). The foot comes first
+   * when it had the keyboard last; not mounted yet, it takes the focus when it mounts (syncFoot), and the terminal does not.
+   */
+  focus(): void {
+    if (this.foot?.placed.keyboard && !this.loan) {
+      try { this.foot.view?.focus() } catch (e) { console.error('panes.setFoot focus', e) }
+    } else if (this.face?.view) this.face.view.focus()
+    else this.term?.focus()
+  }
 
   /** The focus that comes by itself (activation, a new xterm), unlike the one the person asks for. */
   private followFocus(): void { if (!this.host.renameHoldsKeyboard()) this.focus() }
@@ -1218,7 +1264,7 @@ export class TerminalPanel implements IContentRenderer {
     if (!loan || this.disposed) return
     this.loan = undefined
     if (loan.notice.parentNode) loan.notice.replaceWith(this.body)
-    else this.element.append(this.body)
+    else this.element.insertBefore(this.body, this.foot?.host ?? null)
     this.forceResize = true
     this.afterMove()
     this.syncMount() // kept while the last report says in view; released when the pane is reported out of view
@@ -1301,8 +1347,10 @@ export class TerminalPanel implements IContentRenderer {
   }
 
   dispose(opts: { detach?: boolean } = {}): void {
+    this.dropFoot()
     this.dropFace()
     this.disposed = true
+    if (this.slotId) this.host.onGone?.(this.slotId)
     this.head.bar.dispose()
     this.observer?.disconnect()
     this.visibility?.dispose()

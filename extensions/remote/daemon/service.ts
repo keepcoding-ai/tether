@@ -10,6 +10,7 @@
 import { join } from 'node:path'
 import { userInfo } from 'node:os'
 import { remoteBenchOn } from '../../../src/core/paths.ts'
+import { requirePrivate } from '../../../src/core/private-file.ts'
 import { setPortalCredential } from '../../../src/daemon/handshake.ts'
 import { servedPipeOf } from '../../../src/daemon/pipe-key.ts'
 import { pipePath } from '../../../src/daemon/protocol.ts'
@@ -32,13 +33,15 @@ import {
 import { makeNotice } from '../../../src/remoted/notice.ts'
 import type { RemoteCatalogEntry } from '../../../app/shared/remote-catalog.ts'
 import { AuditLog } from './audit.ts'
-import { ensureKeys, rotateTicketKey } from './keys.ts'
+import { ensureKeys, rotateTicketKey, type KeyTexts } from './keys.ts'
 import { newPortalCredential, spawnPortal, type PortalChild, type SpawnPortal } from './portal.ts'
 
 /** The requests that only read: every other one of the pipe changes state or is a gesture, so it leaves a line even when refused. */
 export const READ_REQUESTS: ReadonlySet<RemoteRequest> = new Set<RemoteRequest>(['remote.status', 'device.list', 'pair.state'])
 const CMD_TIMEOUT_MS = 15_000
 const PENDING_CMDS_MAX = 8
+/** 32 devices with their tickets and used key ids fit many times over. */
+const REGISTRY_BYTES_MAX = 4 << 20
 const RESPAWN_FIRST_MS = 2_000
 const RESPAWN_MAX_MS = 5 * 60_000
 /** The native notice of a K_T change for a full deny list (fio-spec 6.1 E-6): what happened, and what the person does. */
@@ -71,6 +74,8 @@ export class RemoteService {
   #devices: DeviceEntry[] = []
   #config: RemoteConfig = { v: 2, mode: 'off', houseName: 'tether' }
   #loaded: Promise<void> | undefined
+  /** Why devices.json or config.json was refused: nothing is served or written over them until a later load takes them. */
+  #untrusted: string | undefined
   #portal: PortalChild | undefined
   #portalState: PortalState = { kind: 'off' }
   #link: 'up' | 'down' = 'down'
@@ -122,8 +127,24 @@ export class RemoteService {
 
   #load(): Promise<void> {
     this.#loaded ??= (async () => {
-      this.#config = parseConfig(await this.#d.io.tryReadText(join(this.#dir, 'config.json')).catch(() => undefined))
-      const reg = parseRegistry(await this.#d.io.tryReadText(join(this.#dir, 'devices.json')).catch(() => undefined))
+      let config: string | undefined
+      let registry: string | undefined
+      try {
+        config = await this.#read('config.json')
+        registry = await this.#read('devices.json')
+      } catch (e) {
+        const why = (e as Error).message
+        if (this.#untrusted !== why) this.#d.log(`remote: ${why}`)
+        this.#untrusted = why
+        this.#portalState = { kind: 'refused', reason: why }
+        this.#loaded = undefined // the next request looks again: the person may have put the file right
+        return
+      }
+      const recovered = this.#untrusted !== undefined
+      this.#untrusted = undefined
+      if (recovered) this.#portalState = { kind: 'off' }
+      this.#config = parseConfig(config)
+      const reg = parseRegistry(registry)
       if (reg.dropped) this.#d.log(`remote: ${reg.dropped} unreadable entr${reg.dropped === 1 ? 'y' : 'ies'} of devices.json ignored`)
       // Scope families added after a device was paired (rules.ts SCOPE_MIGRATIONS): once per device, written at once, so the
       // portal's init carries the migrated scopes and a scope the person switches off later is never switched on again.
@@ -134,6 +155,7 @@ export class RemoteService {
           () => this.#d.log(`remote: scopes of ${mig.migrated} device${mig.migrated === 1 ? '' : 's'} migrated`),
           (e: Error) => this.#d.log(`remote: migrated scopes not written (${e.message})`))
       }
+      if (recovered && this.#on) void this.#serial(() => this.#startPortal()).catch((e: Error) => this.#d.log(`remote: not started (${e.message})`))
     })()
     return this.#loaded
   }
@@ -145,6 +167,7 @@ export class RemoteService {
    * private; one that exists and is open is refused, not fixed: whoever could write there may have planted a device.
    */
   async #privateFolder(): Promise<void> {
+    this.#trusted()
     if (!(await this.#d.io.exists(this.#dir))) {
       await this.#d.executor.run('ensurePrivateDir', [this.#dir])
     }
@@ -153,8 +176,32 @@ export class RemoteService {
     }
   }
 
+  /** Throws while the registry or the config on disk is refused: this process knows neither, so it must not act on them. */
+  #trusted(): void {
+    if (this.#untrusted !== undefined) throw new DoorError('bad-request', this.#untrusted)
+  }
+
+  /**
+   * A file of the folder that holds a key or decides whom the house trusts, only while the file itself is the user's and closed
+   * to others: a refusal throws with what to do, and never counts as missing (a missing house.key is a new identity, which
+   * unpairs every device). Files of the previous versions pass on Windows, where they carry the private folder's entries;
+   * elsewhere they were born readable by all inside the 0700 folder that guarded them, so while it does they are restricted first.
+   */
+  async #read(name: string): Promise<string | undefined> {
+    const path = join(this.#dir, name)
+    const { executor } = this.#d
+    if (process.platform !== 'win32' && await executor.run('isPrivateFolder', [this.#dir]).catch(() => false)) {
+      await executor.run('restrictKeyFile', [path]).catch(() => { /* missing or not ours: the read says which */ })
+    }
+    try { return await requirePrivate(path, { executor, max: REGISTRY_BYTES_MAX }) } catch (e) {
+      throw new DoorError('bad-request', `${(e as Error).message}. A remota não usa esse arquivo. Se ele é seu, deixe-o só para o seu usuário; se não, apague a pasta ${this.#dir} e pareie de novo`)
+    }
+  }
+
+  /** Every file of the folder but the audit is born private: the keys, and the registry and config that say whom to trust. */
   async #write(name: string, text: string): Promise<void> {
-    await this.#d.io.writeTextAtomic(join(this.#dir, name), text)
+    this.#trusted()
+    await this.#d.executor.run('writePrivateFile', [join(this.#dir, name), text])
   }
 
   #saveRegistry(): Promise<void> { return this.#write('devices.json', serializeRegistry(this.#devices)) }
@@ -188,12 +235,18 @@ export class RemoteService {
     const relay = this.#served(this.#config)?.relayUrl
     if (!relay || !relayUrlAllowed(relay)) throw new DoorError('bad-request', 'sem relay válido configurado (wss://, ou ws:// só para localhost)')
     await this.#privateFolder()
-    const keys = await ensureKeys({
-      house: await this.#d.io.tryReadText(join(this.#dir, KEY_FILES.house)),
-      relay: await this.#d.io.tryReadText(join(this.#dir, KEY_FILES.relay)),
-      ticket: await this.#d.io.tryReadText(join(this.#dir, KEY_FILES.ticket)),
-      vapid: await this.#d.io.tryReadText(join(this.#dir, KEY_FILES.vapid)),
-    }, Math.floor(this.#now / 1000))
+    let cur: KeyTexts
+    try {
+      cur = {
+        house: await this.#read(KEY_FILES.house), relay: await this.#read(KEY_FILES.relay),
+        ticket: await this.#read(KEY_FILES.ticket), vapid: await this.#read(KEY_FILES.vapid),
+      }
+    } catch (e) {
+      this.#portalState = { kind: 'refused', reason: (e as Error).message }
+      throw e
+    }
+    const keys = await ensureKeys(cur, Math.floor(this.#now / 1000))
+    if (keys.house && this.#devices.length > 0) this.#d.log(`remote: ${KEY_FILES.house} ${cur.house === undefined ? 'missing' : 'malformed'}: new identity, the ${this.#devices.length} device(s) of the old one are dropped`)
     if (keys.house) await this.#write(KEY_FILES.house, keys.house)
     if (keys.relay) await this.#write(KEY_FILES.relay, keys.relay)
     if (keys.ticket) await this.#write(KEY_FILES.ticket, keys.ticket)
@@ -416,7 +469,7 @@ export class RemoteService {
       this.#audit('remote.ticket-rotate', 'held:deny-full')
       return
     }
-    const ticket = await rotateTicketKey(await this.#d.io.tryReadText(join(this.#dir, KEY_FILES.house)), Math.floor(nowMs / 1000))
+    const ticket = await rotateTicketKey(await this.#read(KEY_FILES.house), Math.floor(nowMs / 1000))
     this.#ticketRotatedMs = nowMs
     const kept = this.#devices.filter((d) => d.state !== 'revoked')
     for (const d of kept) await this.#revoke(d, 'deny-full')
@@ -547,6 +600,7 @@ export class RemoteService {
    * of a relay change that leaves the paired devices out (`confirmRelayChange`). Answers `{ on: true }`.
    */
   async #turnOn(a: Record<string, unknown>, by: string): Promise<{ on: true }> {
+    this.#trusted()
     const bad = (m: string): DoorError => new DoorError('bad-request', m)
     const c = this.#config
     if (a.relay !== undefined && a.relay !== 'keep' && a.relay !== 'own') throw bad('relay desconhecido: escolha o relay da Keep ou o seu')

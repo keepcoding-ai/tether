@@ -5,13 +5,16 @@
 /** settings.json key (core setting, section "Links"). */
 export const PLAIN_CLICK_KEY = 'links.plainClick'
 
-/** The link-menu actions a plain click may take on an address, in the order the menu shows them. */
-export const PLAIN_CLICK_CHOICES = ['follow', 'browser-side', 'peek', 'view', 'browser', 'external', 'bridge'] as const
+/**
+ * `quick` (no star: the link is seen first in the quick view), then the link-menu actions a plain click may take on an
+ * address, in the order the menu shows them.
+ */
+export const PLAIN_CLICK_CHOICES = ['quick', 'follow', 'browser-side', 'peek', 'view', 'browser', 'external', 'bridge'] as const
 export type PlainClickChoice = (typeof PLAIN_CLICK_CHOICES)[number]
-export const PLAIN_CLICK_LABELS: readonly string[] = ['Abrir em guia, nesta mesa', 'Abrir ao lado, nesta mesa', 'Espiar, nesta mesa', 'Visualizar, nesta mesa', 'Abrir na mesa Browser', 'Navegador do sistema', 'Navegador conectado ao Bridge']
+export const PLAIN_CLICK_LABELS: readonly string[] = ['Abrir na visão rápida', 'Abrir em guia, nesta mesa', 'Abrir ao lado, nesta mesa', 'Espiar, nesta mesa', 'Visualizar, nesta mesa', 'Abrir na mesa Browser', 'Navegador do sistema', 'Navegador conectado ao Bridge']
 
 /** What the plain click does until the person stars another row. */
-export const PLAIN_CLICK_DEFAULT: PlainClickChoice = 'follow'
+export const PLAIN_CLICK_DEFAULT: PlainClickChoice = 'quick'
 
 /** The setting's value as a choice; anything missing or unknown is the default. */
 export function normalizePlainClick(value: unknown): PlainClickChoice {

@@ -11,6 +11,10 @@ export interface ExtensionNode {
   requires?: readonly string[]
   /** Offered only when the tether runs from its source (ExtensionManifest.devOnly): off, with no choice, otherwise. */
   devOnly?: true
+  /** No longer offered (ExtensionManifest.retired): on only by a choice already written, which can be taken back and never made. */
+  retired?: true
+  /** May be turned on while the tether runs (ExtensionManifest.live). */
+  live?: true
 }
 
 /** Where the tether runs: `fromSource` false is a packaged build (app/shared/unpacked-path.ts runsFromSource). Default: from source. */
@@ -43,8 +47,12 @@ export interface ExtensionStatus {
 const followedBy = (product: ProductExtensions, id: string): string | undefined =>
   Object.hasOwn(product.companions, id) ? product.companions[id] : undefined
 
-/** A dev-only extension outside a clone of the source: off, with no choice and no requirement pulled on. */
-const unavailable = (node: ExtensionNode | undefined, ctx: ExtensionContext): boolean => node?.devOnly === true && ctx.fromSource === false
+/** The choice written for `id`; an id in both lists is off. */
+const choiceOf = (choices: ExtensionChoices, id: string): boolean | undefined => choices.disabled.includes(id) ? false : choices.enabled.includes(id) ? true : undefined
+
+/** A dev-only extension outside a clone of the source, or a retired one the person did not have on: off, with no choice and no requirement pulled on. */
+const unavailable = (node: ExtensionNode | undefined, choices: ExtensionChoices, ctx: ExtensionContext): boolean =>
+  (node?.devOnly === true && ctx.fromSource === false) || (node?.retired === true && choiceOf(choices, node.id) !== true)
 
 function levelOf(product: ProductExtensions, id: string): ExtensionLevel {
   if (product.builtin.includes(id)) return 'builtin'
@@ -87,13 +95,13 @@ export function resolveExtensions(catalog: readonly ExtensionNode[], choices: Ex
     const deps = dependencies(product, node)
     const cyclic = reachable(byId, product, id).has(id)
     const base: Pick<ExtensionStatus, 'level' | 'choice' | 'wanted'> = { level, wanted: true }
-    if (unavailable(node, ctx)) return { level, wanted: false, state: 'off' }
+    if (unavailable(node, choices, ctx)) return { level, wanted: false, state: 'off' }
     if (level === 'companion') {
       // In a cycle there is nothing to follow; a followed one that is unknown or in error is this one's error too.
       const followed = cyclic ? undefined : byId.get(followedBy(product, id)!)
       if (followed) base.wanted = visit(followed).state !== 'off'
     } else if (level !== 'builtin') {
-      const choice = choices.disabled.includes(id) ? false : choices.enabled.includes(id) ? true : undefined
+      const choice = choiceOf(choices, id)
       if (choice !== undefined) base.choice = choice
       base.wanted = choice ?? level === 'default'
     }
@@ -116,11 +124,11 @@ export function resolveExtensions(catalog: readonly ExtensionNode[], choices: Ex
  * The choices after the person turns `id` on or off. On also turns on everything it depends on; builtins and companions
  * on the way take no choice. Off leaves the dependents' choices alone. A choice equal to the default is still written, so
  * it survives a change of level. A builtin, a companion or an unknown id changes nothing (`choices` itself comes back),
- * nor does turning on a dev-only one outside the source (turning it off is still written).
+ * nor does turning on a dev-only one outside the source or a retired one that is off (turning it off is still written).
  */
 export function chooseExtension(catalog: readonly ExtensionNode[], choices: ExtensionChoices, product: ProductExtensions, id: string, on: boolean, ctx: ExtensionContext = {}): ExtensionChoices {
   const byId = new Map(catalog.map(n => [n.id, n]))
-  const choosable = (x: string): boolean => { const level = levelOf(product, x); return (level === 'default' || level === 'none') && !unavailable(byId.get(x), ctx) }
+  const choosable = (x: string): boolean => { const level = levelOf(product, x); return (level === 'default' || level === 'none') && !unavailable(byId.get(x), choices, ctx) }
   const leavable = (x: string): boolean => { const level = levelOf(product, x); return level === 'default' || level === 'none' }
   if (!byId.has(id) || !(on ? choosable(id) : leavable(id))) return choices
   if (!on) return { enabled: choices.enabled.filter(x => x !== id), disabled: [...new Set([...choices.disabled, id])] }
@@ -147,4 +155,17 @@ export function wokenWith(catalog: readonly ExtensionNode[], choices: ExtensionC
   const before = resolveExtensions(catalog, choices, product, ctx)
   const after = resolveExtensions(catalog, chooseExtension(catalog, choices, product, id, true, ctx), product, ctx)
   return [...after].filter(([x, s]) => x !== id && s.state === 'on' && before.get(x)!.wanted && before.get(x)!.state !== 'on').map(([x]) => x)
+}
+
+/**
+ * What turning `id` on now, over what is `active` (the choices the process runs with), puts on besides what already is; empty
+ * when it is on already. Undefined when it has to wait for the next start: `id` or something it brings along is not `live`.
+ */
+export function liveTurnOn(catalog: readonly ExtensionNode[], active: ExtensionChoices, product: ProductExtensions, id: string, ctx: ExtensionContext = {}): string[] | undefined {
+  const live = new Set(catalog.filter(n => n.live).map(n => n.id))
+  const before = resolveExtensions(catalog, active, product, ctx)
+  const after = resolveExtensions(catalog, chooseExtension(catalog, active, product, id, true, ctx), product, ctx)
+  if (!live.has(id) || after.get(id)?.state !== 'on') return undefined
+  const ids = [...after].filter(([x, s]) => s.state === 'on' && before.get(x)?.state !== 'on').map(([x]) => x)
+  return ids.every(x => live.has(x)) ? ids : undefined
 }

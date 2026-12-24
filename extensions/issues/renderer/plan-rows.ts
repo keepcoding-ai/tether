@@ -6,6 +6,7 @@
 // the person opened or closed (a key in the folds) wins over that, and lasts through any change of the plan.
 import { getRenderRange, type IRangeMapQuery } from '../../../app/renderer/vscode-list-view.ts'
 import type { PlanView } from '../plan-walk.ts'
+import type { HoldMark } from './hold-rows.ts'
 import { STATE_WORD as PLAN_STATE_NAME } from './view-rules.ts'
 import type { PlanState } from '../schema.ts'
 import { planRow } from './view-rules.ts'
@@ -38,7 +39,7 @@ interface RowBase {
 }
 export interface MilestoneRow extends RowBase { kind: 'milestone'; text: string; why?: string; state: PlanState; word: string; open: boolean; here: boolean; counts: RowCounts; says: RowSays[] }
 /** `open` and `counts` only when it has parts. `indent`: steps to the right (0 for a milestone's own tasks). */
-export interface TaskRow extends RowBase { kind: 'task'; text: string; why?: string; state: PlanState; word: string; indent: number; open?: boolean; counts?: RowCounts; says: RowSays[] }
+export interface TaskRow extends RowBase { kind: 'task'; text: string; why?: string; state: PlanState; word: string; indent: number; open?: boolean; counts?: RowCounts; says: RowSays[]; /** What holds it, in short: it leads to "O que impede", and stands in the place of the reason. */ mark?: string }
 /** Two or more finished neighbours in one line. */
 export interface RunRow extends RowBase { kind: 'run'; ids: string[]; label: string; peek: string; open: boolean }
 export type PlanRow = MilestoneRow | TaskRow | RunRow
@@ -99,7 +100,7 @@ function countsOf(view: PlanView, kids: readonly number[], parked: boolean): Row
 }
 
 /** The deepest items inside a group that are stuck, then those being done: what really waits and what really runs. */
-function saysOf(view: PlanView, i: number): RowSays[] {
+function saysOf(view: PlanView, i: number, marks: HoldMarks): RowSays[] {
   const out: RowSays[] = []
   for (const state of ['blocked', 'doing'] as const) {
     let first: RowSays | undefined
@@ -107,7 +108,8 @@ function saysOf(view: PlanView, i: number): RowSays[] {
       const node = view.nodes[k]!
       if (node.state !== state || (node.kids > 0 && childrenOf(view, k).some((c) => view.nodes[c]!.state === state))) continue
       if (first) { first.more++; continue }
-      first = { state, label: PLAN_STATE_NAME[state], text: node.item.text, ...(state === 'blocked' && node.item.why ? { why: node.item.why } : {}), more: 0 }
+      const why = state === 'blocked' ? marks.get(node.item.id)?.text ?? node.item.why : undefined
+      first = { state, label: PLAN_STATE_NAME[state], text: node.item.text, ...(why ? { why } : {}), more: 0 }
       out.push(first)
     }
   }
@@ -115,9 +117,11 @@ function saysOf(view: PlanView, i: number): RowSays[] {
 }
 
 const NO_NEWS: ReadonlySet<string> = new Set()
+export type HoldMarks = ReadonlyMap<string, HoldMark>
+export const NO_MARKS: HoldMarks = new Map()
 
-/** The rows on show, in order. `light`: the form of a small issue, one plain line per item. */
-export function planRows(view: PlanView, folds: PlanFolds = {}, light = false, news: ReadonlySet<string> = NO_NEWS): PlanList {
+/** The rows on show, in order. `light`: the form of a small issue, one plain line per item. `marks`: the steps "O que impede" has a block of. */
+export function planRows(view: PlanView, folds: PlanFolds = {}, light = false, news: ReadonlySet<string> = NO_NEWS, marks: HoldMarks = NO_MARKS): PlanList {
   const rows: PlanRow[] = []
   const at = new Map<string, number>()
   const here = currentMilestone(view)
@@ -147,14 +151,16 @@ export function planRows(view: PlanView, folds: PlanFolds = {}, light = false, n
     const common = { key: id, ...base, text, ...(why ? { why } : {}), ...(node.item.block ? { block: true as const } : {}), ...(hasNews ? { news: true as const } : {}), state: node.state }
     const name = PLAN_STATE_NAME[node.state]
     if (node.kids === 0) {
-      const word = light ? planRow(node.item, node.state).word : node.state === 'done' || node.state === 'planned' ? '' : name
-      push({ kind: 'task', ...common, word, indent: place.indent, says: [] })
+      const mark = marks.get(id)
+      const word = mark?.word ?? (light ? planRow(node.item, node.state).word : node.state === 'done' || node.state === 'planned' ? '' : name)
+      const { why: _why, ...bare } = common
+      push({ kind: 'task', ...(mark ? { ...bare, mark: mark.text } : common), word, indent: place.indent, says: [] })
       return
     }
     const open = groupOpen(view, folds, i, here)
     const kids = childrenOf(view, i)
     const counts = countsOf(view, kids, node.state === 'parked')
-    const says = open ? [] : saysOf(view, i)
+    const says = open ? [] : saysOf(view, i, marks)
     if (node.depth === 1) {
       push({ kind: 'milestone', ...common, word: name, open, here: id === here, counts, says })
       if (open) list(withRuns(view, kids), { level: base.level + 1, indent: 0, up: id, card: id }, 'tarefas feitas')
@@ -207,7 +213,7 @@ export function rowName(row: PlanRow): string {
 /** The rest of it: the reason and what a closed group says. */
 export function rowDescription(row: PlanRow): string {
   if (row.kind === 'run') return row.peek
-  return [row.why ?? '', ...row.says.map((s) => `${s.label}${s.more > 0 ? ` ${s.more + 1}` : ''}: ${s.text}${s.why ? `: ${s.why}` : ''}`)].filter(Boolean).join('. ')
+  return [(row.kind === 'task' ? row.mark : undefined) ?? row.why ?? '', ...row.says.map((s) => `${s.label}${s.more > 0 ? ` ${s.more + 1}` : ''}: ${s.text}${s.why ? `: ${s.why}` : ''}`)].filter(Boolean).join('. ')
 }
 
 // ---- folds -----------------------------------------------------------------------------------
@@ -263,7 +269,7 @@ export function guessExtent(rows: readonly PlanRow[], i: number): number {
   const outside = row.card === undefined ? TOP_GAP : rows[i + 1]?.card === row.card ? 0 : CARD_END
   if (row.kind === 'run') return outside + (row.card === undefined ? 30 : 26)
   if (row.kind === 'milestone') return row.open ? 35 + 5 + (row.why ? 21 : 0) : 35 + 18 * row.says.length + (row.state === 'planned' && row.why ? 18 : 0) + TOP_GAP
-  return outside + 24 + (row.why ? 17 : 0) + 18 * row.says.length
+  return outside + 24 + (row.why || row.mark ? 17 : 0) + 18 * row.says.length
 }
 
 /** The measured extent is kept by row and by how it is folded. */

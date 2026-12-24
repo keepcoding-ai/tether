@@ -6,6 +6,7 @@ import { createActionBar } from '../../app/renderer/action-bar.ts'
 import { barStrip } from '../../app/renderer/bar-menu-rows.ts'
 import { getMenuState, onMenuStateChange } from '../../app/renderer/menu-state.ts'
 import { IS_MAC, openLink } from '../../app/renderer/link-open.ts'
+import { copyAndTell } from './renderer/copy-link.ts'
 import { everyDesk } from './renderer/desk-names.ts'
 import { offsetOf } from './renderer/block-rules.ts'
 import { EditorSlot, type EditorFactory } from './renderer/blocks.ts'
@@ -49,9 +50,11 @@ import { agentLinkDeps, agentLinkKind, linkAgent, type AgentLinkDeps } from './r
 import { CHANNEL_COMPONENT, CHANNEL_TAB, channelPaneId } from '../channels/manifest.ts'
 import { channelEmbeds } from '../channels/renderer/embed.ts'
 import { discussIn, issueQuote } from './renderer/channel-rules.ts'
+import { cardMenu, issueActs, runInPane } from './renderer/issue-acts-feed.ts'
 import { ChannelDirectory } from './renderer/channel-directory.ts'
 import { ChannelStrips } from './renderer/channel-strip.ts'
 import { pageEnv, SpeechQuotes } from './renderer/speech-quote.ts'
+import { AgentAsk } from './renderer/agent-ask.ts'
 
 export { manifest } from './manifest.ts'
 
@@ -188,21 +191,33 @@ export function activate(ui: TetherUi): Disposable[] {
   // The one live editor of the whole window, whichever issue's tab holds it.
   const slot = new EditorSlot()
 
-  const copy = (issue: string, item: string | undefined): void => {
-    ui.shell.writeClipboard(issueUrl(issue, item))
-    ui.toast.show({ text: 'Link copiado', ms: 2500 })
-  }
+  const copy = (issue: string, item: string | undefined): Promise<boolean> => copyAndTell(ui, issueUrl(issue, item))
   // The issue is read as its channel is: a plain click follows a link, in the tab, in the plan and in the pad.
   const linkify = (text: string): Node => ui.links.linkify(text, { plainOpens: true })
   /** What an agent's name needs to lead to its tab. */
   const agentLinks: AgentLinkDeps = agentLinkDeps(ui)
+  /** The press on a citation's card: it alone turns a tab shown on its channel back to the issue; then the app's own link. */
+  const openCited = (issue: string, item: string | undefined): void => { live.get(issuePaneId(issue))?.pressedCard(); ui.links.follow({ kind: 'issue', id: issue, ...(item ? { item } : {}) }) }
+  // "Discutir" with an agent: the box at the foot of its tab (renderer/agent-ask.ts).
+  const asks = new AgentAsk({
+    setFoot: (agent, foot) => ui.panes.setFoot(agent, foot),
+    hasTab: (agent) => { const a = ui.agents.get(agent); return !!a && a.alive && a.placed !== false && agentLinks.sleepingDesk?.(agent) === undefined },
+    showAgent: (agent) => { ui.agents.focus(agent) },
+    send: (issue, agent, item, text) => client.discuss(issue, agent, item, text),
+    open: openCited,
+    identity: (agent, name) => ownerChip(agent, name, false).build() ?? document.createElement('span'),
+    say: (text) => { ui.toast.show({ text, ms: 4000 }) },
+  })
   const host: IssueHost = {
     client,
+    // Made below; the press comes long after.
+    openIssue: (id) => { openIssue(id) },
     linkify,
     copyLink: copy,
     // The identity badge of the pad's rows (ownerChip, below), compact: one drawing of an agent in the list and in the issue's header.
     chip: (id, name) => ownerChip(id, name, false, true).build() ?? document.createElement('span'),
     chipKey: (id, name) => ownerChip(id, name, false, true).key,
+    identity: (id, name) => ownerChip(id, name, false).build() ?? document.createElement('span'),
     agentLinks,
     agentChanged: (l) => ui.agents.onDidChange((pane) => { l(pane.slotId) }),
     openTag: (tag) => { ui.pads.open(PAD_ID); padLive?.showTag(tag) },
@@ -269,6 +284,7 @@ export function activate(ui: TetherUi): Disposable[] {
     },
     agents: () => ui.agents.list().map((a) => ({ id: a.slotId, name: a.name, kind: a.kind, alive: a.alive })),
     showAgent: (id) => { ui.agents.focus(id) },
+    askAgent: (issue, agent, item, card) => asks.ask(agent, { issue, item, card }),
     say: (text) => { ui.toast.show({ text, ms: 4000 }) },
     workflows: { open: (id) => { openWorkflowInPad(id) }, openAll: () => { openWorkflowsInPad() } },
     mountPlan: (options) => new PlanAccordion(options),
@@ -278,7 +294,7 @@ export function activate(ui: TetherUi): Disposable[] {
       pickFile: () => window.tether.pickFile(),
       pathOf: (file) => window.tether.pathForFile(file),
       mac: IS_MAC,
-      open: (path, how) => { openLink({ kind: 'file', path, isDirectory: false }, { how }) },
+      open: (path, how) => { openLink({ kind: 'file', path, isDirectory: false }, { how, navigation: true }) },
       openFolder: (path) => ui.shell.openPath(path),
     },
     freeze: () => ui.surfaces.freezeWhile('issue-folder'),
@@ -325,7 +341,7 @@ export function activate(ui: TetherUi): Disposable[] {
     ask: (spec) => ui.dialogs.ask(spec).then((a) => a.choice, () => undefined),
     channels: { list: () => channelEmbeds.list(), peek: (channel, quote) => channelEmbeds.peek(channel, quote) },
     say: (text) => { ui.toast.show({ text, ms: 4000 }) },
-    copyLink: (id) => { ui.shell.writeClipboard(workflowUrl(id)); ui.toast.show({ text: 'Link copiado', ms: 2500 }) },
+    copyLink: (id) => { void copyAndTell(ui, workflowUrl(id)) },
     open: openWorkflow,
     openAll: openWorkflowList,
   }
@@ -365,7 +381,10 @@ export function activate(ui: TetherUi): Disposable[] {
   })
   const heard = client.onSeen((id, summary) => { seals.seen(id, summary) })
   const presence = watch.onPresence((id) => { seals.tab(id) })
-  const placed = ui.agents.onDidChange((pane) => { seals.placed(pane.slotId) })
+  const placed = ui.agents.onDidChange((pane) => {
+    seals.placed(pane.slotId)
+    if (!ui.agents.get(pane.slotId)) asks.forget(pane.slotId)
+  })
   // The number on the rail's icon: the seals and the badge ask the same first page, so the start-up reading is one request, shared.
   const railBadge = new RailBadge((badge) => { ui.pads.setBadge(PAD_ID, badge) })
   const railHeard = client.onSeen((id, summary) => { railBadge.seen(id, summary) })
@@ -393,7 +412,7 @@ export function activate(ui: TetherUi): Disposable[] {
   // is the person's own press: it alone turns a tab shown on its channel back to the issue (`pressedCard`); then the app's own link, where
   // the core places the pane and asks `reveal`, which unfolds the way to the item and scrolls to it.
   const quotes = new SpeechQuotes({ read: (ref) => client.readOnce(ref), onSeen: (l) => client.onSeen(l), activity: (issue) => client.activity(issue, { limit: 200 }), resolve: (issue, item, answer) => client.resolve(issue, item, answer) }, pageEnv(), {
-    open: (issue, item) => { live.get(issuePaneId(issue))?.pressedCard(); ui.links.follow({ kind: 'issue', id: issue, ...(item ? { item } : {}) }) },
+    open: openCited,
     draft: (issue, item) => { for (const p of live.values()) { const t = p.issueId === issue ? p.answerDraft(item) : undefined; if (t) return t } return undefined },
     say: (text) => { ui.toast.show({ text, ms: 6000 }) },
   })
@@ -453,17 +472,17 @@ export function activate(ui: TetherUi): Disposable[] {
   let held: IssuePane | undefined
   const hold = (id: string): IssuePane => {
     held?.dispose()
-    held = new IssuePane(padIssueHost, id)
+    held = new IssuePane({ ...padIssueHost, unseen: true }, id)
     held.init(paneInit(id, false, paneTitle(titledOf(id))))
     return held
   }
   /** `then`, once the issue was read (`read` is false when it could not be); its document is kept until `then` is through. */
-  const onceRead = async <T>(id: string, then: (read: boolean) => T): Promise<T> => {
+  const onceRead = async <T>(id: string, then: (read: boolean) => T | Promise<T>): Promise<T> => {
     const ref = client.open(id)
     try {
       const ready = (): boolean => ref.state().doc !== undefined || ref.state().status !== 'loading'
       if (!ready()) await new Promise<void>((resolve) => { const sub = ref.onDidChange(() => { if (ready()) { sub.dispose(); resolve() } }) })
-      return then(ref.state().doc !== undefined)
+      return await then(ref.state().doc !== undefined)
     } finally { ref.dispose() }
   }
   /** The acts the pad's batch bar also does go through the batch path with this one issue (the note and the undo come with it); the rest run as they were. */
@@ -478,10 +497,42 @@ export function activate(ui: TetherUi): Disposable[] {
     return { ...r, ...kids }
   })
   const heldRows = (id: string): Promise<ActMenuEntry[]> => onceRead(id, () => hold(id).menuRows({ tab: false }))
+  /** The issue's own rows with no tab around them: of its tab's pane when there is one, else of the held one. */
+  const ownRows = async (id: string): Promise<ActMenuEntry[]> => live.get(issuePaneId(id))?.menuRows({ tab: false }) ?? await heldRows(id)
+  const peekIssue = (id: string): string | undefined => { const s = spec(id); return ui.panes.peekNew(ISSUE_TYPE, { id: s.id, title: s.title, params: s.params }) }
+  const discussIssue = (id: string, at?: HTMLElement): void => {
+    void onceRead(id, (read) => {
+      if (!read) { host.say('Não consegui ler a issue.'); return }
+      void (live.get(issuePaneId(id)) ?? padPanes.get(id) ?? hold(id)).discuss(undefined, at)
+    })
+  }
+  /** A card's row that draws inside the issue's pane: the pane is brought to her sight, then the row of that pane runs. */
+  const runShown = (id: string, rowId: string): void => {
+    const paneId = issuePaneId(id)
+    void onceRead(id, (read) => runInPane({
+      inFront: () => { const p = ui.panes.find(paneId); return p !== undefined && ui.panes.deskOf(paneId) === ui.desks.activeId() && p.api.isVisible !== false },
+      show: () => { if (!peekIssue(id)) openIssue(id) },
+      // A turn of the loop: the pane just made or lent draws the document before its row runs.
+      read: async () => { await new Promise((resolve) => { setTimeout(resolve, 0) }); return read },
+      pane: () => live.get(paneId),
+      say: (text) => { host.say(text) },
+    }, rowId))
+  }
+  /** The acts on one issue for another extension (the boards' card): nothing is read before one of them is asked. */
+  const acts = issueActs.publish({
+    // Read first: a tab's pane that is still loading has no rows yet.
+    menu: (id, at) => onceRead(id, async () => cardMenu(await ownRows(id) as ContextMenuRow[], {
+      title: titledOf(id), open: () => { openIssue(id) }, peek: () => { peekIssue(id) }, copy: () => { copy(id, undefined) },
+      discuss: () => { discussIssue(id, at) }, inPane: (rowId) => { runShown(id, rowId) },
+    })),
+    discuss: discussIssue,
+    peek: (id) => { peekIssue(id) },
+    copyLink: (id) => { copy(id, undefined) },
+  })
   const padMenu = async (id: string, x: number, y: number, opener: HTMLElement, extra: readonly ActMenuRow[], via: PadVia): Promise<void> => {
     // The issue's own rows, gathered as a tab's menu gathers them (no tab here: no core rows, no "Mover…"). The row's own "Reabrir"
     // is in `extra` already: the issue's "Reabrir a issue" would be the same act twice.
-    const own0 = live.get(issuePaneId(id))?.menuRows({ tab: false }) ?? await heldRows(id)
+    const own0 = await ownRows(id)
     const all = rewire(own0, via)
     const own = all.filter((r) => r === 'sep' || !('id' in r) || !(r.id === 'issues.reopen' && extra.some((e) => e !== 'sep' && e.id === 'issues.pad-reopen')))
     const below = [...extra, ...gathered(all)]
@@ -613,8 +664,7 @@ export function activate(ui: TetherUi): Disposable[] {
     // or in the quick view (the issue's pane lent or built in the card, then the item revealed in it).
     openItem: (issue, item, how) => {
       if (how === 'open') { ui.links.follow({ kind: 'issue', id: issue, item }); return }
-      const s = spec(issue)
-      const pane = ui.panes.peekNew(ISSUE_TYPE, { id: s.id, title: s.title, params: s.params })
+      const pane = peekIssue(issue)
       if (pane) reveal(pane, item)
     },
     now: () => Date.now(),
@@ -667,8 +717,9 @@ export function activate(ui: TetherUi): Disposable[] {
     ui.pads.register({ id: TAB_ISSUE_PAD_ID, create: (padHost) => new OwnPadView('panel', padHost, ownPads, ownDeps) }),
     ui.pads.register({ id: DESK_ISSUE_PAD_ID, create: (padHost) => new OwnPadView('desk', padHost, ownPads, ownDeps) }),
     ui.commands.registerCommand(PAD_OPEN_COMMAND, () => ui.pads.open(PAD_ID)),
-    { dispose: () => { closeNewIssue(); held?.dispose(); held = undefined } },
+    { dispose: () => { acts.dispose(); closeNewIssue(); held?.dispose(); held = undefined } },
     { dispose: () => { openTabs.dispose() } },
+    { dispose: () => { asks.dispose() } },
     summaries, heard, closedHeard, presence, placed, chooser, search, newIssueMenu, stripHandle, quotesHandle,
     { dispose: () => { quotes.dispose() } },
     { dispose: () => { strips.dispose(); directory.dispose() } },

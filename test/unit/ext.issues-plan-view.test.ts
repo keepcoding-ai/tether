@@ -338,8 +338,8 @@ test('the state word of a task says its state as title', () => {
   const r = mount()
   r.view.update(derivePlan([item('p0', undefined, 'blocked')]), [])
   const w = r.root.find('pa-st')[0]!
-  assert.equal(w.nodes[0], 'travado')
-  assert.equal(w.title, 'travado')
+  assert.equal(w.nodes[0], 'impedido')
+  assert.equal(w.title, 'impedido')
 })
 
 test('news arrives while hidden and is seen on return in the same update: the row flashes once, without the ring', () => {
@@ -355,4 +355,17 @@ test('news arrives while hidden and is seen on return in the same update: the ro
   r.row('a').fire('animationend', { animationName: 'pa-flash' })
   r.view.update(derivePlan(plan), ['a'], false, new Set())
   assert.equal(r.row('a').classList.contains('flash'), false, 'only once')
+})
+
+test('news: a ringed row that changed again flashes again; the same drawing without it does not', () => {
+  const plan = [item('m'), item('a', 'm'), item('b', 'm')]
+  const r = mount({ folds: { m: true } })
+  const news = new Set(['a'])
+  r.view.update(derivePlan(plan), [], false, news)
+  assert.equal(r.row('a').classList.contains('flash'), false)
+  r.view.update(derivePlan(plan), [], false, news, new Set(['a']))
+  assert.ok(r.row('a').classList.contains('news') && r.row('a').classList.contains('flash'))
+  r.row('a').fire('animationend', { animationName: 'pa-flash' })
+  r.view.update(derivePlan(plan), ['a'], false, news, new Set())
+  assert.equal(r.row('a').classList.contains('flash'), false)
 })

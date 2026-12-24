@@ -9,7 +9,7 @@ import assert from 'node:assert/strict'
 import { after, before, describe, test } from 'node:test'
 import { OP_CODES, RES_STATUS, toHex } from '../../src/remote/index.ts'
 import { ITEMS_ACTIVITY_MAX, ITEMS_PAGE_MAX, itemsArgs, itemsChangedOf } from '../../src/remote/items.ts'
-import { ITEMS_DOC_MAX, resultBody } from '../../src/remote/projection.ts'
+import { ITEMS_DOC_MAX, ITEMS_ITEM_TEXT_MAX, resultBody } from '../../src/remote/projection.ts'
 import { EVT } from '../../src/remote/scopes.ts'
 import { ItemsFeed, ITEMS_NOTICE_GAP_MS } from '../../src/remoted/feeds.ts'
 import { pipeReads } from '../../src/remoted/reads.ts'
@@ -47,6 +47,10 @@ describe('issues, boards and efforts from afar: arguments', () => {
     assert.deepEqual(itemsArgs('boards.issues', { board: 'b_abc1234' }), { id: 'b_abc1234', per: 20 })
     assert.deepEqual(itemsArgs('boards.more', { board: 'b_abc1234', stage: 'doing', after: '2026|i_x', per: 5 }), { id: 'b_abc1234', stage: 'doing', after: '2026|i_x', per: 5 })
     assert.equal(itemsArgs('boards.more', { board: 'b_abc1234', stage: 'nope', after: 'x' }), 'bad-request')
+    assert.deepEqual(itemsArgs('boards.more', { board: 'b_abc1234', stage: 'impeded', after: 'x' }), { id: 'b_abc1234', stage: 'impeded', after: 'x', per: 20 })
+    const every = ['planning', 'impeded', 'doing', 'presenting', 'closed']
+    assert.deepEqual(itemsArgs('issues.list', { stage: every }), { stage: every, limit: ITEMS_PAGE_MAX })
+    assert.equal(itemsArgs('issues.list', { stage: [...every, 'doing'] }), 'bad-request', 'no more names than there are stages')
     assert.equal(itemsArgs('boards.read', { board: 'b/../x' }), 'bad-request')
     assert.deepEqual(itemsArgs('boards.act', { issue: 'i_abc1234', do: 'approve', item: 'd1' }), { issue: 'i_abc1234', do: 'approve', item: 'd1' })
     assert.deepEqual(itemsArgs('boards.act', { issue: 'i_abc1234', do: 'close' }), { issue: 'i_abc1234', do: 'close' })
@@ -96,6 +100,19 @@ describe('issues, boards and efforts from afar: projectors', () => {
     assert.deepEqual(doc.questions[0].options, ['a', '~/b'])
   })
 
+  test('a deliverable: its description and passlist, of each check only id, words and whether it passed; capped', () => {
+    const doc = json(resultBody('issues.read', { home: HOME, answer: { summary: SUMMARY, description: '', rev: 1, questions: [], plan: [], yours: [], deliverables: [
+      { id: 'd1', text: 'tela', description: `em ${HOME}\\obra`, how: 'velho', state: 'delivered', round: 1, passlist: [
+        { id: 'c1', text: `abre ${HOME}`, passed: { at: ISO, by: 'a1', byName: 'knot' } }, { id: 'c2', text: 'x'.repeat(ITEMS_ITEM_TEXT_MAX + 5), extra: 1 }, { text: 'sem id' }] },
+    ] } }))
+    const d = doc.deliverables[0]
+    assert.equal(JSON.stringify(doc).includes(LOGIN), false)
+    assert.equal(d.how, undefined)
+    assert.equal(d.description, 'em ~\\obra')
+    assert.deepEqual(d.passlist[0], { id: 'c1', text: 'abre ~', passed: true })
+    assert.deepEqual([d.passlist.length, d.passlist[1].passed, d.passlist[1].text.length, Object.keys(d.passlist[1])], [2, false, ITEMS_ITEM_TEXT_MAX, ['id', 'text', 'passed']])
+  })
+
   test('a board: its filter field by field (the folders with the home out), never its deliveries; an effort never carries its repositories', () => {
     const b = json(resultBody('boards.read', { home: HOME, answer: { board: { version: 1, id: 'b_abc1234', name: 'quadro', view: 'kanban', filter: { dir: [`${HOME}\\obra`], text: 'x', mom: ['doing'] }, hands: [{ id: 'h', agent: 'a1' }], fold: ['x'], rev: 2, created: ISO, updated: ISO } } }))
     assert.deepEqual(b, { board: { id: 'b_abc1234', name: 'quadro', view: 'kanban', filter: { mom: ['doing'], text: 'x', dir: ['~\\obra'] }, rev: 2, created: ISO, updated: ISO } })
@@ -108,11 +125,50 @@ describe('issues, boards and efforts from afar: projectors', () => {
     assert.equal(JSON.stringify(e).includes(LOGIN), false)
     assert.equal(JSON.stringify(e).includes('repo'), false, 'no repositories')
     assert.equal(e.effort.openDecisions, 1)
+    const done = { id: 'e1', title: 'feita', status: 'done', labels: [], updated: ISO, closedAt: ISO }
+    assert.equal(json(resultBody('efforts.list', { answer: { efforts: [done] } })).efforts[0].closedAt, ISO)
+    assert.equal(json(resultBody('efforts.read', { answer: { effort: done } })).effort.closedAt, ISO)
     assert.deepEqual(e.decisions[0], { id: 'd1', question: 'cor?', rev: 0, options: ['azul', 'verde'], askedByName: 'knot', askedAt: ISO })
     assert.deepEqual(e.attachments, [{ name: 'a.txt', size: 3, at: ISO }])
     assert.deepEqual(e.checklist.agent, [{ id: 'c1', text: 'passo', state: 'done' }])
     assert.deepEqual(json(resultBody('issues.set', { answer: { acted: true, rev: 5, summary: SUMMARY, items: [{ id: 'q1' }], entries: [{ text: 'x' }] } })).rev, 5)
     assert.deepEqual(Object.keys(json(resultBody('issues.set', { answer: { acted: true, rev: 5, summary: SUMMARY, items: [] } }))).sort(), ['acted', 'rev', 'summary'])
+  })
+
+  // A phone released before the stage `impeded`: it knows these four names and these field names, nothing else.
+  test('the stage impeded, read as an older phone reads it: no issue is lost and the totals add up', () => {
+    const OLD = ['planning', 'doing', 'presenting', 'closed']
+    const issue = (id: string, stage: string): Record<string, unknown> => ({ ...SUMMARY, id, stage })
+    const known = (rows: { id: string; stage: string }[]): string[] => rows.filter((r) => OLD.includes(r.stage)).map((r) => r.id)
+
+    const list = json(resultBody('issues.list', { home: HOME, answer: { issues: [issue('i_imp0001', 'impeded'), issue('i_doi0001', 'doing')], total: 2, counts: { planning: 0, impeded: 1, doing: 1, presenting: 0, closed: 0 } } }))
+    assert.deepEqual(known(list.issues), ['i_imp0001', 'i_doi0001'])
+    assert.deepEqual(list.issues.map((r: any) => [r.stage, r.moment]), [['doing', 'impeded'], ['doing', undefined]])
+    assert.deepEqual(OLD.map((k) => list.counts[k]), [0, 2, 0, 0])
+    assert.equal(list.counts.impeded, 1)
+
+    const stage = (name: string, id: string, total: number, next?: string): Record<string, unknown> => ({ stage: name, issues: [issue(id, name)], total, ...(next ? { next } : {}) })
+    const board = json(resultBody('boards.issues', { home: HOME, answer: { id: 'b_abc1234', rev: 1, stages: [
+      stage('planning', 'i_pla0001', 1), stage('impeded', 'i_imp0001', 4, 'ci'), stage('doing', 'i_doi0001', 2, 'cd'), stage('presenting', 'i_pre0001', 1), stage('closed', 'i_clo0001', 1),
+    ] } }))
+    assert.deepEqual(board.stages.map((p: any) => p.stage), OLD, 'every page is one the old phone keeps')
+    assert.deepEqual(board.stages.flatMap((p: any) => known(p.issues)), ['i_pla0001', 'i_doi0001', 'i_imp0001', 'i_pre0001', 'i_clo0001'], 'the doing rows first')
+    assert.equal(board.stages.reduce((n: number, p: any) => n + p.total, 0), 9)
+    assert.deepEqual([board.stages[1].total, board.stages[1].next, board.stages[1].impeded], [6, 'cd', { total: 4, next: 'ci' }])
+
+    const alone = json(resultBody('boards.issues', { home: HOME, answer: { id: 'b_abc1234', rev: 1, stages: [stage('impeded', 'i_imp0001', 3, 'ci')] } }))
+    assert.deepEqual(alone.stages.map((p: any) => [p.stage, p.total, p.next, p.impeded, known(p.issues)]), [['doing', 3, undefined, { total: 3, next: 'ci' }, ['i_imp0001']]])
+
+    const without = json(resultBody('boards.issues', { home: HOME, answer: { id: 'b_abc1234', rev: 1, stages: [stage('doing', 'i_doi0001', 1, 'cd')] } }))
+    assert.deepEqual([without.stages[0].total, without.stages[0].next, without.stages[0].impeded], [1, 'cd', undefined])
+
+    const more = json(resultBody('boards.more', { home: HOME, answer: { id: 'b_abc1234', stage: 'impeded', issues: [issue('i_imp0002', 'impeded')] } }))
+    assert.deepEqual([more.stage, more.issues[0].stage, more.issues[0].moment], ['impeded', 'doing', 'impeded'])
+    const acted = json(resultBody('boards.act', { answer: { stage: 'impeded', withYou: 1 } }))
+    assert.deepEqual(acted, { withYou: 1, stage: 'doing', moment: 'impeded' })
+    assert.deepEqual(json(resultBody('boards.act', { answer: { stage: 'closed', withYou: 0 } })), { withYou: 0, stage: 'closed' })
+    const set = json(resultBody('issues.set', { answer: { acted: true, rev: 2, summary: issue('i_imp0001', 'impeded') } }))
+    assert.deepEqual([set.summary.stage, set.summary.moment], ['doing', 'impeded'])
   })
 })
 

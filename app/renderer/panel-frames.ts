@@ -10,6 +10,7 @@
 //
 // Each frame may carry a small record (`PanelFrameMeta`) written while its panel lives: the panel's label and desk, and
 // when its content last changed. A loose frame keeps it, so the manager can still say "antes em <painel>".
+import { labelParam } from '../shared/label-rules.ts'
 import type { SerializedDockview } from 'dockview-core'
 import { EMPTY_COMPONENT } from '../shared/empty.ts'
 import { noteParams } from '../shared/notes.ts'
@@ -42,6 +43,8 @@ export interface FramePane {
   file?: string
   /** The address a browser pane shows. */
   url?: string
+  /** The label ids in the pane's params (a pane with no slot). */
+  labels?: string[]
 }
 
 export interface PanelFrameRow {
@@ -101,7 +104,8 @@ export function panesOf(state: unknown): FramePane[] {
     for (const [id, p] of Object.entries(view.panels)) {
       const file = noteParams(p.params)?.path
       const url = typeof (p.params as Record<string, unknown> | undefined)?.url === 'string' ? (p.params as Record<string, string>).url : undefined
-      out.push({ id, title: p.title ?? id, component: p.contentComponent ?? 'terminal', ...(file ? { file } : {}), ...(url ? { url } : {}) })
+      const labels = labelParam(p.params)
+      out.push({ id, title: p.title ?? id, component: p.contentComponent ?? 'terminal', ...(file ? { file } : {}), ...(url ? { url } : {}), ...(labels.length ? { labels } : {}) })
     }
   }
   return out

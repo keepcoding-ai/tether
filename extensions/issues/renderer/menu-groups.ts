@@ -5,7 +5,7 @@
 //
 // What a group name means (the issue's ⋯, its right click and the issue's row in the pad):
 //  - 'identity': the issue's own name and place (Renomear…, Mover…: the core's rows, `sameAs`); 'talk': to discuss it; 'set': what
-//    the person sets on it (Etiquetas…, the description, the flip, and the submenus Pessoas ›, Canal ›, Mesa ›, Workflow ›);
+//    the person sets on it (Etiquetas da issue…, the description, the flip, and the submenus Pessoas ›, Canal ›, Mesa ›, Workflow ›);
 //    'last' stays last (danger: the close).
 //  - 'new', 'sleep', 'folder': the core's groups of a pane's menu (app/renderer/tab-menu-groups.ts TabMenuGroup); the row declares
 //    it as its `group`, and the core gathers them in "Novo ›", "Dormir ›" and "Pasta e link ›".
@@ -24,6 +24,9 @@ const TAB_GROUPS: ReadonlySet<string> = new Set<TabMenuGroup>(['agent', 'new', '
 
 /** Rows whose id is fixed, and the group each belongs to. */
 export const ROW_GROUPS: Readonly<Record<string, string>> = {
+  // The card's menu on a board (renderer/issue-acts-feed.ts): the two rows it adds over the issue's own
+  'issues.card-open': 'card',
+  'issues.card-peek': 'card',
   // The issue's ⋯, the tab's right click and the issue's row in the pad
   'issues.rename': 'identity',
   'issues.move': 'identity',
@@ -47,6 +50,14 @@ export const ROW_GROUPS: Readonly<Record<string, string>> = {
   'issues.desk-out': 'desk',
   'issues.wf-write': 'workflow',
   'issues.wf-apply': 'workflow',
+  // "Voltar a planejar": it changes the issue's moment, so it stands alone
+  'issues.replan': 'replan',
+  // "Mudar o prazo", in "O que impede"
+  'issues.due-hour': 'due',
+  'issues.due-evening': 'due',
+  'issues.due-tomorrow': 'due',
+  'issues.due-monday': 'due',
+  'issues.due-pick': 'due',
   'issues.mine': 'new',
   'issues.attach': 'new',
   'issues.suspend': 'sleep',

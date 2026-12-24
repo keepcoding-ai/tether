@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import {
-  EFFORTS_DONE_OPEN, EFFORTS_FOLD, effortsOf, modelSignature, regencyModelOf, stalledOf, waitingOf,
+  ARCHIVE_BLOCK, conversationsOf, doneList, doneViewOf, EFFORTS_DONE_OPEN, EFFORTS_FOLD, effortsOf, modelSignature, regencyModelOf, stalledOf, waitingOf,
   type EffortInput, type EffortsInput, type RegencyInput,
 } from '../../extensions/regency/model.ts'
 import type { Decision, Summary } from '../../extensions/efforts/rules.ts'
@@ -106,11 +106,11 @@ describe('regency with efforts: the "Efforts" section', () => {
     effort('r', { status: 'review' }), effort('t', { status: 'done' }), effort('old', { status: 'done', updated: '2026-11-20T10:00:00' }),
   ]
 
-  test('five groups in the board order; "Concluído" holds only today\'s and starts folded; the open count leaves done out', () => {
+  test('five groups in the board order; "Concluído" holds every done one and starts folded; the open count leaves done out', () => {
     const s = effortsOf(input({ efforts: efforts({ efforts: all }) }))!
     assert.deepEqual(s.groups.map(g => [g.status, g.label, g.count, g.collapsed]), [
       ['queued', 'Na fila', 1, false], ['doing', 'Andando', 1, false], ['stalled', 'Parado', 1, false],
-      ['review', 'Para conferir', 1, false], ['done', 'Concluído', 1, true],
+      ['review', 'Para conferir', 1, false], ['done', 'Concluído', 2, true],
     ])
     assert.equal(s.open, 4)
     assert.deepEqual(s.groups[4]!.rows, [])
@@ -122,7 +122,7 @@ describe('regency with efforts: the "Efforts" section', () => {
     let s = effortsOf(input({ efforts: efforts({ efforts: all, folds: ['doing', EFFORTS_DONE_OPEN] }) }))!
     assert.equal(s.groups[1]!.collapsed, true)
     assert.deepEqual(s.groups[1]!.rows, [])
-    assert.deepEqual(s.groups[4]!.rows.map(r => r.target.id), ['t'])
+    assert.deepEqual(s.groups[4]!.rows.map(r => r.target.id), ['t', 'old'])
     s = effortsOf(input({ efforts: efforts({ efforts: all, folds: [EFFORTS_FOLD] }) }))!
     assert.equal(s.collapsed, true)
     assert.ok(s.groups.every(g => g.rows.length === 0))
@@ -208,5 +208,47 @@ describe('regency with efforts: an edited decision reaches the card', () => {
     await t.settle()
     assert.ok(t.reads.length > n, 'read again after the refusal')
     assert.deepEqual([t.source.decisions()[0]!.question, t.source.decisions()[0]!.rev], ['Nova?', 1])
+  })
+})
+
+describe('regency done lists: 5 latest, "Ver todos", the archive', () => {
+  const NOW = Date.parse('2026-11-29T12:00:00Z')
+  const ago = (days: number): string => new Date(NOW - days * 86_400_000).toISOString()
+  const done = (id: string, days: number): EffortInput => effort(id, { status: 'done', closedAt: ago(days), updated: ago(0) })
+  const groupOfDone = (list: EffortInput[]) => effortsOf(input({ now: NOW, efforts: efforts({ efforts: list, folds: [EFFORTS_DONE_OPEN] }) }))!.groups[4]!
+
+  test('newest first by the closing date; the short view draws 5 and "Ver todos" counts them all', () => {
+    const g = groupOfDone([done('old', 30), ...[6, 1, 2, 3, 4, 5].map(d => done(`e${d}`, d))])
+    assert.deepEqual(g.rows.map(r => r.target.id), ['e1', 'e2', 'e3', 'e4', 'e5', 'e6', 'old'])
+    assert.equal(g.recent, 6)
+    assert.equal(g.count, 7)
+    assert.deepEqual(doneViewOf(g.count, g.recent!, 0), { recent: 5, archive: 0, older: 0, all: true })
+    assert.deepEqual(doneViewOf(g.count, g.recent!, 1), { recent: 6, archive: 1, older: 0, all: false })
+  })
+
+  test('the archive comes in blocks of 20', () => {
+    assert.equal(ARCHIVE_BLOCK, 20)
+    assert.deepEqual(doneViewOf(28, 6, 1), { recent: 6, archive: 20, older: 2, all: false })
+    assert.deepEqual(doneViewOf(28, 6, 2), { recent: 6, archive: 22, older: 0, all: false })
+  })
+
+  test('nothing recent but an archive: no row, the link stays; 5 or fewer recent and no archive: no link', () => {
+    const g = groupOfDone([done('a', 8), done('b', 9)])
+    assert.equal(g.recent, 0)
+    assert.deepEqual(doneViewOf(g.count, 0, 0), { recent: 0, archive: 0, older: 0, all: true })
+    assert.equal(doneViewOf(5, 5, 0).all, false)
+    assert.equal(doneViewOf(0, 0, 0).all, false)
+  })
+
+  test('channels: a closed one is dated by its closing, a done effort\'s by the effort; the old ones are the archive', () => {
+    const channels = [
+      channel('x', { closed: { at: ago(10), by: 'user' } } as Partial<ChannelSummary>),
+      channel('y', { closed: { at: ago(1), by: 'user' } } as Partial<ChannelSummary>),
+      channel('z', { linked: true } as Partial<ChannelSummary>),
+    ]
+    const c = conversationsOf(input({ now: NOW, channels, efforts: efforts({ todayStart: NOW, efforts: [done('e', 3)].map(e => ({ ...e, channel: 'z', updated: ago(3) })) }) }))
+    assert.deepEqual([c.open[0]!.effortDone, c.open[0]!.doneAt], [true, ago(3)])
+    const l = doneList(c.closed, r => r.doneAt, NOW)
+    assert.deepEqual([l.rows.map(r => r.target.id), l.recent], [['y', 'x'], 1])
   })
 })

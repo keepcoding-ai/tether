@@ -147,7 +147,7 @@ export function mountDirect(place: HTMLElement, o: DirectAfarOptions): DirectAfa
         return body as T
       }
       case 'direct.send': return await write(name, { slotId, text: String(args.text ?? '') }) as T
-      case 'direct.answer': return await write(name, { slotId, choice: String(args.choice ?? '') }) as T
+      case 'direct.answer': return await write(name, { slotId, choice: String(args.choice ?? ''), id: String(args.id ?? '') }) as T
     }
   }
 

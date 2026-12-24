@@ -11,7 +11,7 @@
 import { mergeFolders, mergeProfiles, suggestFolder, suggestProfile, type HabitSet } from '../../src/core/desk-habits.ts'
 import type { Profile } from '../../src/daemon/protocol.ts'
 import type { EmptyOrigin } from '../shared/empty.ts'
-import { SOURCE_PREFIX, type Choice, type ChooserItem, type ChooserRow, choiceOf, chooserItems, chooserHints, chooserRows, effectiveFolder, escLayer, filterFolders, itemForDigit, openLabel, rowItems, withDetectedRow, withoutDigits } from './chooser-rules.ts'
+import { SOURCE_PREFIX, type Choice, type ChooserItem, type ChooserRow, choiceOf, chooserItems, chooserHints, chooserRows, typeRows, effectiveFolder, escLayer, filterFolders, itemForDigit, openLabel, rowItems, withDetectedRow, withoutDigits } from './chooser-rules.ts'
 import { SourceFeed, type FeedEntry } from './chooser-feed.ts'
 import { detectPaste, type Detected } from './chooser-detect.ts'
 import { adjustedLaunch, adjustedName, adjustedProfileInput, commandLineOf, isAdjustable } from './chooser-adjust.ts'
@@ -22,9 +22,13 @@ import { iconByName, type IconName } from './icons.ts'
 import { defaultOf } from './profiles.ts'
 import { LEVELS } from './shortcuts.ts'
 import { UNSAFE_LABEL, UNSAFE_TOOLTIP } from './panel.ts'
+import { ACCOUNT_KIND, accountChoice, accountPick, inWay, searchedItems, wayOf, withAccount, type AccountPick } from './your-agents-rules.ts'
+import type { YourAgents } from './your-agents.ts'
+import { SignInPanel } from './sign-in-panel.ts'
+import { WorkPanel } from './work-panel.ts'
 import type { ChooserDestination, ChooserDestinationOption, ChooserDestinations } from './ext-api.ts'
 import { folderSuffix } from '../shared/tether-folder.ts'
-import { ALL_TYPE, CHOOSER_TYPES, SOON_TEXT,  chipOf, detectedChip, detectedItem, digitsAreText, isSoon, labelOf, scopeItems, scopeOfDetected, setType, teachText, typeKey, typed, type ChooserScope, type ChooserType, type TypeState } from './chooser-types.ts'
+import { ALL_TYPE, CHOOSER_TYPES, SOON_TEXT,  chipOf, detectedChip, detectedItem, digitsAreText, isSoon, labelOf, scopeItems, scopeOfDetected, setType, teachText, typeKey, typeOf, typed, type ChooserScope, type ChooserType, type TypeState } from './chooser-types.ts'
 
 const iconEl = (name: string): SVGSVGElement => iconByName(name)
 const PAGE = 8
@@ -49,6 +53,8 @@ export interface ChooserHost {
   types?(): readonly ChooserType[]
   /** The sources of the rail's types (the browser's tabs, the channels, the files, the screens, the issues), asked at each draw with the typed text. */
   sources?(): readonly FeedEntry[]
+  /** The person's agents ("Seus agentes", in Tudo and Perfis). Absent: no such group. */
+  account?: YourAgents
 }
 
 /** What travels between a pane's chooser and its focus-mode popup (and what a test reads). */
@@ -56,6 +62,8 @@ export interface ChooserState {
   query: string
   /** The highlighted item's id. */
   highlight: string | undefined
+  /** The way chosen on the highlighted row (ItemWay.id), when it is not the row's own; gone when the highlight leaves the row. */
+  way?: string | undefined
   folder: string
   /** The person edited the folder: a profile's own folder no longer replaces it. */
   touched: boolean
@@ -185,6 +193,14 @@ export class Chooser {
   private adjust: { itemId: string; text: string; save: boolean; name: string } | undefined
   /** The card's "$ …" line, rewritten as the person types. */
   private adjustRun: HTMLElement | undefined
+  private readonly main: HTMLElement
+  /** The sign-in, in the list's place while open (sign-in-panel.ts). */
+  private signIn: SignInPanel | undefined
+  /** What working with Claude Code asks first, in the list's place while open (work-panel.ts). */
+  private work: WorkPanel | undefined
+  private readonly stopAccount: (() => void) | undefined
+  /** The account just came in: its first agent is highlighted once listed, if the person moved nothing meanwhile (the highlight then). */
+  private cameIn: { highlight: string | undefined } | undefined
 
   constructor(host: ChooserHost, opts: ChooserOptions) {
     this.host = host
@@ -243,7 +259,9 @@ export class Chooser {
       const row = t.closest<HTMLElement>('.ch-item')
       if (!row) return
       this.state.highlight = row.dataset.id
+      this.state.way = t.closest<HTMLElement>('.ch-way')?.dataset.way
       this.paintHighlight()
+      if (t.closest('.ch-act')) { void this.open(this.highlighted()); return }
       if (ev.detail === 1) this.pressedRow = row.dataset.id
     })
     // A double click opens the item, same as select + Enter (the destination and folder as they stand); never on the manage links.
@@ -263,7 +281,9 @@ export class Chooser {
       this.pressedRow = undefined
       ev.stopPropagation()
       if (this.busy || !this.items.some(i => i.id === id)) return
-      if (this.state.highlight !== id) { this.state.highlight = id; this.paintHighlight() }
+      this.state.highlight = id
+      this.state.way = undefined
+      this.paintHighlight()
       void this.open(this.highlighted())
     }, true)
     // The selection moves only by a click, the arrows, a digit or the search; the mouse over a row is only a hover (CSS).
@@ -288,7 +308,7 @@ export class Chooser {
       this.applyType(b.dataset.scope as ChooserScope, 'click')
       this.query.focus()
     })
-    const main = el('div', 'ch-main', this.rail, this.list)
+    const main = this.main = el('div', 'ch-main', this.rail, this.list)
 
     // ---- bottom: folder, where, actions ----
     this.error = el('div', 'ch-err'); this.error.hidden = true; this.error.setAttribute('role', 'alert')
@@ -365,6 +385,7 @@ export class Chooser {
     // ---- wiring ----
     this.query.addEventListener('input', () => {
       // Adjusting: the field is the command line, not a search.
+      this.closeSignIn()
       if (this.adjust) { this.adjust.text = this.query.value; if (this.adjustRun) this.adjustRun.textContent = `$ ${this.adjust.text}`; return }
       this.state.query = this.query.value; this.state.highlight = undefined
       const before = this.type
@@ -397,6 +418,12 @@ export class Chooser {
     this.query.value = this.state.query
     this.paintType()
     this.render()
+    this.stopAccount = host.account?.onDidChange(() => this.accountChanged())
+    if (host.account) {
+      void host.account.opened()
+      // A sign-in going on is shown again where it was: closing the chooser does not end it.
+      if (host.account.state?.state === 'entering') this.openSignIn()
+    }
     // The pane is placed (its desk is known) a moment after it is made: the habits are asked then.
     setTimeout(() => {
       if (this.disposed) return
@@ -453,6 +480,7 @@ export class Chooser {
 
   /** The only door to the type: the rail, a prefix, Ctrl+↑/↓, Backspace, the chip's ×, the cheat sheet all come here. */
   private applyType(scope: ChooserScope, how: 'click' | 'key'): void {
+    this.closeSignIn()
     this.leaveAdjust()
     this.type = setType(scope, how)
     this.cheatOpen = false
@@ -510,6 +538,7 @@ export class Chooser {
   }
 
   private toggleCheat(): void {
+    this.closeSignIn()
     this.cheatOpen = !this.cheatOpen
     this.render()
     this.query.focus()
@@ -595,6 +624,103 @@ export class Chooser {
     return card
   }
 
+  // ---------- the person's agents (your-agents.ts) ----------
+
+  private openSignIn(): void {
+    const account = this.host.account
+    if (!account || this.signIn || this.disposed) return
+    this.closeSignIn()
+    this.cheatOpen = false
+    this.closeRecents()
+    // What was typed to find the row did its job: left there, it would hide the agents that come.
+    this.state.query = ''
+    this.query.value = ''
+    this.signIn = new SignInPanel(account, {
+      close: signedIn => {
+        // Confirmed in the browser while the person is in another pane: the keyboard stays there.
+        const held = this.main.contains(document.activeElement)
+        this.closeSignIn(signedIn)
+        if (held) this.query.focus()
+      },
+    })
+    this.showInPlace(this.signIn)
+  }
+
+  /** A panel in the list's place; the bottom band has nothing to open meanwhile. */
+  private showInPlace(panel: SignInPanel | WorkPanel): void {
+    this.list.hidden = true
+    this.main.append(panel.element)
+    this.element.classList.add('signing')
+  }
+
+  /** Back to the list from the panel in its place; a sign-in itself goes on, the question about Claude Code is dropped. */
+  private closeSignIn(signedIn = false): void {
+    const panel = this.signIn ?? this.work
+    if (!panel) return
+    panel.element.remove()
+    this.signIn = undefined
+    this.work = undefined
+    this.list.hidden = false
+    this.element.classList.remove('signing')
+    if (signedIn) this.cameIn = { highlight: this.state.highlight }
+    this.render()
+  }
+
+  private accountChanged(): void {
+    if (this.disposed) return
+    this.signIn?.update()
+    if (this.busy) return // drawn when it ends (setBusy)
+    // A button of the group that goes away with the old rows gives the keyboard back to the search.
+    const held = this.list.contains(document.activeElement)
+    this.render()
+    if (held) this.query.focus()
+  }
+
+  private async accountAct(what: 'sign-in' | 'retry'): Promise<void> {
+    const account = this.host.account
+    if (!account) return
+    if (what === 'retry') { await account.retry(); return }
+    this.setError(undefined)
+    this.setBusy(true)
+    const ready = await account.ready()
+    if (this.disposed) return
+    this.setBusy(false)
+    if (!ready) { this.render(); return }
+    this.openSignIn()
+    this.signIn?.focus()
+  }
+
+  /** Working with Claude Code: the person's yes for this session, or what is missing on this machine. Only the yes opens. */
+  private async askToWork(item: ChooserItem, choice: Choice, cwd: string): Promise<void> {
+    const account = this.host.account
+    if (!account) return
+    this.setError(undefined)
+    this.setBusy(true)
+    const here = await account.claudeHere()
+    if (this.disposed) return
+    this.setBusy(false)
+    this.cheatOpen = false
+    this.closeRecents()
+    const back = (): void => { this.closeSignIn(); this.query.focus() }
+    this.work = new WorkPanel(item.name, here, {
+      close: back,
+      install: () => account.openClaudeInstall(),
+      allow: () => { back(); void this.openChoice({ ...choice, allowed: true } as Choice, cwd) },
+    })
+    this.showInPlace(this.work)
+    this.work.focus()
+  }
+
+  /** The foot of the group: the organization, and the ways out of it. */
+  private accountFoot(host: string): HTMLElement {
+    const account = this.host.account!
+    const act = (text: string, run: () => void): HTMLElement => { const b = button('lnk'); b.append(text); b.addEventListener('click', run); return b }
+    const org = el('span', 'org', host); org.title = host
+    return el('div', 'ch-acct-foot', org,
+      act('Trocar de conta', () => { void account.signOut().then(out => { if (out && !this.disposed) void this.accountAct('sign-in') }) }),
+      act('Sair', () => { void account.signOut() }))
+  }
+
   /** "Deixar vazia": the host keeps the place as an empty tab; nothing is opened. */
   private keepEmpty(): void {
     if (!this.opts.onKeepEmpty || this.busy || this.disposed) return
@@ -603,6 +729,8 @@ export class Chooser {
 
   focus(): void {
     if (this.disposed) return
+    const panel = this.signIn ?? this.work
+    if (panel) { panel.focus(); return }
     this.query.focus()
     this.query.select()
   }
@@ -652,14 +780,21 @@ export class Chooser {
     const soon = isSoon(scope)
     // A type nothing opens yet lists no items ("em breve"); the next steps give it its own items through the same scope.
     const query = this.state.query
-    const offered = [...chooserItems(profiles, { empty: !!this.opts.offerEmpty }), ...this.feed.read(this.host.sources?.() ?? [], query)]
+    const account = scope === 'all' || scope === 'profile' ? this.host.account?.view() : undefined
+    // Searched, the person's agents rank with the rest; else they are a group of their own (withAccount).
+    const found = query.trim() ? searchedItems(account?.items ?? [], query) : []
+    const offered = [...chooserItems(profiles, { empty: !!this.opts.offerEmpty }), ...found, ...this.feed.read(this.host.sources?.() ?? [], query)]
     const all = soon ? [] : scopeItems(offered, scope, query)
     const recentIds = this.habits ? mergeProfiles(this.habits) : this.host.recentProfiles()
     // A path or an address in the field (pasted or typed) is offered first; in Navegador any single word is an address to try.
     const word = query.trim()
     const detected: Detected | undefined = detectPaste(query) ?? (scope === 'web' && word && !/\s/.test(word) ? { type: 'web', url: word } : undefined)
     this.paintDetected(detected)
-    const rows = withDetectedRow(chooserRows(all, query, recentIds), soon ? undefined : detectedItem(detected, scope))
+    // A type with things that already exist puts creating first and them last; "Tudo" and Perfis keep their own groups.
+    const type = typeOf(scope)
+    const plain = type?.existing ? typeRows(all, query, { label: type.existing, icon: type.icon }, type.prefix) : chooserRows(all, query, recentIds)
+    const listed = account && !query.trim() ? withAccount(plain, account) : plain
+    const rows = withDetectedRow(listed, soon ? undefined : detectedItem(detected, scope))
     this.rows = digitsAreText(scope) ? withoutDigits(rows) : rows
     this.items = rowItems(this.rows)
     this.list.dataset.scope = scope
@@ -668,6 +803,11 @@ export class Chooser {
       const recent = this.habits ? suggestProfile({ habits: this.habits, profiles }) : this.host.recentProfiles()[0]
       this.state.highlight = (recent && this.items.some(i => i.id === recent) ? recent : undefined) ?? defaultOf(profiles, 'claude')?.id
       this.autoPick = this.state.highlight
+    }
+    const first = this.cameIn && this.items.find(i => i.kind === ACCOUNT_KIND)
+    if (first) {
+      if (this.state.highlight === this.cameIn!.highlight) this.state.highlight = first.id
+      this.cameIn = undefined
     }
     this.list.replaceChildren()
     if (this.cheatOpen) { this.list.append(this.cheatSheet()); this.paintHighlight(); return }
@@ -687,11 +827,17 @@ export class Chooser {
       this.list.append(empty)
     }
     const byId = new Map(profiles.map(p => [p.id, p]))
-    for (const r of this.rows) {
-      if (r.kind === 'sep') { this.list.append(el('div', `ch-sep${r.recent ? ' rec' : ''}`, iconEl(r.icon), r.label)); continue }
-      const p = r.item.kind === 'profile' ? byId.get(r.item.id) : undefined
-      this.list.append(this.renderItem(r, !!p && isAdjustable(p)))
-    }
+    const accountEnd = this.rows.findLastIndex(r => (r.kind === 'sep' ? r.id : r.item.kind) === ACCOUNT_KIND)
+    this.rows.forEach((r, i) => {
+      if (r.kind === 'sep') this.list.append(el('div', `ch-sep${r.recent ? ' rec' : ''}`, iconEl(r.icon), r.label))
+      else {
+        const p = r.item.kind === 'profile' ? byId.get(r.item.id) : undefined
+        this.list.append(this.renderItem(r, !!p && isAdjustable(p)))
+      }
+      if (i !== accountEnd || !account) return
+      for (const text of account.notes) { const n = el('div', 'ch-acct-note', text); n.setAttribute('role', 'status'); this.list.append(n) }
+      if (account.foot && !query.trim()) this.list.append(this.accountFoot(account.foot.host))
+    })
     this.paintHighlight()
   }
 
@@ -706,7 +852,10 @@ export class Chooser {
     if (it.default) { const d = el('span', 'selo', 'padrão'); d.title = `Pré-selecionado para ${it.group === 'claude' ? 'Claude' : it.group}`; name.append(d) }
     if (r.recent && this.state.query) name.append(el('span', 'selo rec', 'recente'))
     const hint = el('span', `ch-hint${it.hintNone ? ' none' : ''}`, it.hint); hint.title = it.hint
-    row.append(el('span', 'ch-i', iconEl(it.icon)), el('span', 'ch-t', name, hint))
+    const icon = it.initial ? el('span', 'ch-i ch-av', it.initial) : el('span', 'ch-i', iconEl(it.icon))
+    if (it.initial) icon.setAttribute('aria-hidden', 'true')
+    row.append(icon, el('span', 'ch-t', name, hint))
+    if (it.act?.button) { const b = button('btn ch-act'); b.tabIndex = -1; b.append(it.act.verb); row.append(b) }
     if (it.unsafe) { const u = el('span', 'ch-unsafe', iconEl('shield-warning'), UNSAFE_LABEL); u.title = UNSAFE_TOOLTIP; row.append(u) }
     if (it.detected) row.classList.add('det')
     if (it.seal) name.append(el('span', 'selo', it.seal))
@@ -732,6 +881,7 @@ export class Chooser {
       ...(this.opts.onKeepEmpty ? [line([kbd('Ctrl'), kbd('↵')], 'deixa a guia vazia')] : []),
       line([kbd('Esc')], 'volta um passo (cola, busca, tipo) e, no fim, cancela'),
       line([kbd('1'), '–', kbd('9')], 'marca a linha'),
+      ...(this.host.account ? [line([kbd('←'), kbd('→')], 'num dos seus agentes: conversar ou trabalhar com o Claude Code')] : []),
       line([kbd('Ctrl'), kbd('↑'), kbd('↓')], 'troca o tipo'),
       line([kbd('⌫')], 'no campo vazio, tira o tipo'),
       line(['colar'], 'caminho ou endereço: o tipo é entendido sozinho'),
@@ -745,17 +895,66 @@ export class Chooser {
   /** The highlight moved: classes, the folder, the button; the list is not rebuilt. */
   private paintHighlight(): void {
     const cur = this.highlighted()
+    if (!cur?.ways?.some(w => w.id === this.state.way)) this.state.way = undefined
     for (const row of this.list.querySelectorAll<HTMLElement>('.ch-item')) {
       const on = row.dataset.id === cur?.id
       row.classList.toggle('hl', on)
       row.setAttribute('aria-selected', String(on))
-      if (on) { row.scrollIntoView({ block: 'nearest' }); this.query.setAttribute('aria-activedescendant', row.id ||= `ch-opt-${cur!.id.replace(/[^\w-]/g, '_')}`) }
+      const way = this.paintWays(row, on ? cur : undefined)
+      if (on) { row.scrollIntoView({ block: 'nearest' }); row.id ||= `ch-opt-${cur!.id.replace(/[^\w-]/g, '_')}`; this.query.setAttribute('aria-activedescendant', (way ?? row).id) }
     }
     if (!cur) this.query.removeAttribute('aria-activedescendant')
     this.paintFolder()
     this.paintGo()
     this.paintWhere()
     this.keepSelectedInView()
+  }
+
+  /**
+   * The ways of the highlighted row (`item`), as buttons under its name, and none on the others. For a screen reader the row
+   * is then the group of its ways, and the one in use, given back, is the active option.
+   */
+  private paintWays(row: HTMLElement, item: ChooserItem | undefined): HTMLElement | undefined {
+    let box = row.querySelector<HTMLElement>('.ch-ways')
+    if (!item?.ways) {
+      if (box) { box.remove(); row.setAttribute('role', 'option'); row.removeAttribute('aria-label') }
+      return undefined
+    }
+    if (!box) {
+      box = el('span', 'ch-ways')
+      for (const w of item.ways) {
+        const b = button('btn ch-act ch-way'); b.tabIndex = -1; b.append(w.label)
+        b.dataset.way = w.id; b.id = `ch-way-${w.id.replace(/[^\w-]/g, '_')}`
+        b.setAttribute('role', 'option'); b.setAttribute('aria-label', w.full)
+        box.append(b)
+      }
+      row.append(box)
+    }
+    row.setAttribute('role', 'group'); row.setAttribute('aria-label', item.name); row.removeAttribute('aria-selected')
+    const now = wayOf(item, this.state.way)
+    const at = item.ways.findIndex(w => w === now)
+    let used: HTMLElement | undefined
+    box.querySelectorAll<HTMLElement>('.ch-way').forEach((b, i) => {
+      const on = i === at
+      b.classList.toggle('on', on)
+      b.setAttribute('aria-selected', String(on))
+      b.querySelector('kbd')?.remove()
+      // The key that reaches the neighbour of the way in use.
+      if (Math.abs(i - at) === 1) { const k = kbd(i > at ? '→' : '←'); k.setAttribute('aria-hidden', 'true'); b.append(k) }
+      if (on) used = b
+    })
+    return used
+  }
+
+  /** ←/→ on a row with ways: the neighbour is the one in use; false when there is none that way. */
+  private moveWay(step: number): boolean {
+    const cur = this.highlighted()
+    const now = wayOf(cur, this.state.way)
+    const next = now && cur!.ways![cur!.ways!.indexOf(now) + step]
+    if (!next) return false
+    this.state.way = next.id
+    this.paintHighlight()
+    return true
   }
 
   /** The bottom band can change height ("Salvar em", a warning): once laid out, the selected row is scrolled back into view. */
@@ -887,7 +1086,8 @@ export class Chooser {
   }
 
   private paintGo(): void {
-    const cur = this.highlighted()
+    const row = this.highlighted()
+    const cur = row && inWay(row, this.state.way)
     const label = openLabel(cur, this.busy)
     this.go.classList.toggle('warnb', !!cur?.unsafe)
     this.go.disabled = this.busy || !cur
@@ -1028,6 +1228,11 @@ export class Chooser {
     if (ev.key === 'Enter' && ev.ctrlKey && !ev.altKey && !ev.metaKey && !ev.shiftKey && this.opts.onKeepEmpty) { ev.preventDefault(); ev.stopPropagation(); this.keepEmpty(); return }
     if (ev.target === this.folderInput) return // its own keys (onFolderKey)
     const target = ev.target as HTMLElement
+    // The sign-in, and the question about Claude Code, have their own field and buttons: here only Esc, which goes back to the list.
+    if (this.signIn || this.work) {
+      if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); this.cancel(false) }
+      return
+    }
     // Adjusting: Enter (or Shift+Enter) opens with the edited line, Esc steps back; every other key is typing.
     if (this.adjust) {
       if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); this.cancel(false); return }
@@ -1055,6 +1260,12 @@ export class Chooser {
     }
     if (ev.ctrlKey || ev.metaKey || ev.altKey) return // the app's chords
     if (target.closest('.ch-dest-chips') && (ev.key === 'ArrowLeft' || ev.key === 'ArrowRight')) { ev.preventDefault(); ev.stopPropagation(); this.moveDest(ev.key === 'ArrowLeft' ? -1 : 1); return }
+    // On one of the person's agents, ←/→ choose how to open it; inside the typed text they are still the caret's.
+    if (inSearch && !ev.shiftKey && (ev.key === 'ArrowLeft' || ev.key === 'ArrowRight')) {
+      const end = this.query.value.length
+      if (this.query.selectionStart === end && this.query.selectionEnd === end && this.moveWay(ev.key === 'ArrowLeft' ? -1 : 1)) { ev.preventDefault(); ev.stopPropagation() }
+      return
+    }
     switch (ev.key) {
       case 'ArrowDown': ev.preventDefault(); ev.stopPropagation(); this.move(1); return
       case 'ArrowUp': ev.preventDefault(); ev.stopPropagation(); this.move(-1); return
@@ -1074,7 +1285,7 @@ export class Chooser {
     }
     if (inSearch && !digitsAreText(this.type.scope) && /^[1-9]$/.test(ev.key)) {
       const item = itemForDigit(this.rows, ev.key)
-      if (item) { ev.preventDefault(); ev.stopPropagation(); this.state.highlight = item.id; this.paintHighlight() }
+      if (item) { ev.preventDefault(); ev.stopPropagation(); this.state.highlight = item.id; this.state.way = undefined; this.paintHighlight() }
       return
     }
     // A letter typed anywhere in the chooser goes to the search.
@@ -1083,7 +1294,8 @@ export class Chooser {
 
   /** The Esc ladder (or the Cancelar button, which skips it). */
   private cancel(direct: boolean): void {
-    const layer = direct ? 'cancel' : escLayer({ query: this.state.query, recentsOpen: this.recentsOpen, cheat: this.cheatOpen, typed: this.type.scope !== 'all', adjust: !!this.adjust })
+    const layer = direct ? 'cancel' : escLayer({ query: this.state.query, recentsOpen: this.recentsOpen, cheat: this.cheatOpen, typed: this.type.scope !== 'all', adjust: !!this.adjust, signIn: !!(this.signIn ?? this.work) })
+    if (layer === 'close-sign-in') { this.closeSignIn(); this.query.focus(); return }
     if (layer === 'close-adjust') { this.closeAdjust(); return }
     if (layer === 'close-cheat') { this.cheatOpen = false; this.render(); return }
     if (layer === 'clear') { this.state.query = ''; this.query.value = ''; this.state.highlight = undefined; this.render(); return }
@@ -1095,8 +1307,25 @@ export class Chooser {
   // ---------- opening ----------
 
   private async open(item: ChooserItem | undefined): Promise<void> {
-    if (!item || this.busy || this.disposed) return
-    let choice = choiceOf(item.id, this.host.profiles())
+    if (this.busy || this.disposed) return
+    // Enter right after typing: a source asked on a pause still has the rows of an older text. In a type, unless the
+    // person picked a row that does not create, what opens is decided once the answers for this text are in.
+    const scope = this.type.scope
+    const picked = this.items.some(i => i.id === this.state.highlight) && item?.button?.verb !== 'create'
+    const waiting = !picked && typeOf(scope)?.existing ? this.feed.flush((this.host.sources?.() ?? []).filter(e => e.scope === scope)) : undefined
+    if (waiting) {
+      this.setBusy(true)
+      await waiting
+      if (this.disposed) return
+      this.setBusy(false)
+      this.render()
+      return this.open(this.highlighted())
+    }
+    if (!item) return
+    item = inWay(item, this.state.way)
+    const pick: AccountPick | undefined = accountPick(item.id)
+    if (pick && !('agent' in pick)) { await this.accountAct(pick.do); return }
+    let choice = accountChoice(item.id) ?? choiceOf(item.id, this.host.profiles())
     if (!choice) { this.setError('Escolha um perfil.'); return }
     if (this.adjust && choice.profile && item.id === this.adjust.itemId) {
       const adjusted = this.adjustedChoice(choice.profile)
@@ -1104,9 +1333,14 @@ export class Chooser {
       choice = { ...choice, adjusted }
     }
     const cwd = effectiveFolder(item, this.state.folder, this.state.touched).folder.trim()
-    if (choice.kind === 'profile' && !cwd) { this.setError('Informe a pasta.'); return }
+    if ((choice.kind === 'profile' || choice.kind === ACCOUNT_KIND) && !cwd) { this.setError('Informe a pasta.'); return }
     // A source's row is found again with the text that produced it.
     if (!choice.profile && choice.kind.startsWith(SOURCE_PREFIX)) choice = { ...choice, query: this.state.query }
+    if (pick?.do === 'code') { await this.askToWork(item, choice, cwd); return }
+    await this.openChoice(choice, cwd)
+  }
+
+  private async openChoice(choice: Choice, cwd: string): Promise<void> {
     this.setError(undefined)
     this.setBusy(true)
     try {
@@ -1127,6 +1361,7 @@ export class Chooser {
   dispose(): void {
     this.disposed = true
     this.feed.dispose()
+    this.stopAccount?.()
     this.folderResize.disconnect()
     this.element.remove()
   }

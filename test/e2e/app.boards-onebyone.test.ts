@@ -18,7 +18,7 @@ import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
 import type { Page } from 'playwright-core'
 import { removeHome, tempHome, uniquePipe } from '../unit/daemon.helpers.ts'
-import { ask, build, follow, freeRamGB, launch, Owner, seedIssue, sleep, snap, stageNow, writeSettings, type Seed } from './boards-kit.ts'
+import { ask, build, follow, freeRamGB, launch, Owner, seedIssue, sleep, snap, stageNow, untilTrue, writeSettings, type Seed } from './boards-kit.ts'
 
 declare const window: any
 declare const document: any
@@ -36,12 +36,12 @@ test('boards one by one: the line offers it, answer and follow the suggestion, a
   const pipe = uniquePipe(home)
   const seeds: Seed[] = [
     seedIssue(home, 1, 'Escolher a cor da sala', 'planning', [], { owner: GOD, updated: ago(1), asks: [{ question: 'Qual cor para a sala?', suggestion: 'verde' }] }),
-    seedIssue(home, 2, 'Tela de entrada', 'planning', [], { owner: GOD, updated: ago(2), deliveries: [{ text: 'a tela de entrada', how: 'abra a loja' }] }),
+    seedIssue(home, 2, 'Tela de entrada', 'planning', [], { owner: GOD, updated: ago(2), deliveries: [{ text: 'a tela de entrada', passlist: ['abra a loja'] }] }),
     seedIssue(home, 3, 'Revisar o contrato', 'planning', [], { owner: GOD, updated: ago(3), asks: [{ question: 'Qual o prazo?', options: ['hoje', 'amanhã'] }, { question: 'Quem assina?' }] }),
-    seedIssue(home, 4, 'Trocar a lâmpada', 'planning', [], { owner: GOD, updated: ago(4), deliveries: [{ text: 'a lâmpada nova', how: 'ligue o interruptor' }] }),
+    seedIssue(home, 4, 'Trocar a lâmpada', 'planning', [], { owner: GOD, updated: ago(4), deliveries: [{ text: 'a lâmpada nova', passlist: ['ligue o interruptor'] }] }),
     seedIssue(home, 5, 'Pintar a cerca', 'planning', [], { owner: GOD, updated: ago(5) }),
     seedIssue(home, 6, 'Lixar a mesa', 'planning', [], { owner: GOD, updated: ago(6), asks: [{ question: 'Qual lixa?' }] }),
-    seedIssue(home, 7, 'Fechar a conta', 'planning', [], { owner: GOD, updated: ago(7), deliveries: [{ text: 'a conta fechada', how: 'confira o extrato' }] }),
+    seedIssue(home, 7, 'Fechar a conta', 'planning', [], { owner: GOD, updated: ago(7), deliveries: [{ text: 'a conta fechada', passlist: ['confira o extrato'] }] }),
   ]
   const own = new Owner()
   try {
@@ -190,7 +190,7 @@ test('boards one by one: the line offers it, answer and follow the suggestion, a
     await tab.hover()
     await tab.locator('.close').click()
     await page.waitForFunction(i => !window.__tether.panelIds().includes(i), TAB)
-    await page.waitForFunction(async n => (await window.tether.request({ t: 'ext-request', ext: 'issues', name: 'read', args: { issue: n } })).result.deliverables[0].state === 'approved', id(7), { timeout: 8_000 })
+    await untilTrue('the held approval to be sent', async () => (await ask<any>(page, 'issues', 'read', { issue: id(7) })).deliverables[0].state === 'approved', 8_000)
     assert.equal((await d(7)).state, 'approved', 'the pane closed with the approval held: it was sent, not lost')
     await open()
     await until((s) => s.one.on === false && s.one.waiting.length === 1)

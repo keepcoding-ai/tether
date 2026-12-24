@@ -40,7 +40,7 @@ test('perf boards views: no timer, no polling in list and panel, a hidden list r
     owner: i % 7 === 6 ? null : AGENTS[i % 3]!, updated: ago(i % 9),
     // four issues wait for the person: two questions (one with a suggestion), two deliveries
     ...(i === 3 || i === 19 ? { asks: [{ question: `Qual cor em ${i}?`, ...(i === 3 ? { suggestion: 'verde' } : {}) }] } : {}),
-    ...(i === 11 || i === 15 ? { deliveries: [{ text: `a entrega ${i}`, how: 'confira' }] } : {}),
+    ...(i === 11 || i === 15 ? { deliveries: [{ text: `a entrega ${i}`, passlist: ['confira'] }] } : {}),
   }))
   const own = new Owner()
   const report: string[] = []

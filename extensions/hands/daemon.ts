@@ -9,6 +9,9 @@
 import type { IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import { withMcpConfigFlag } from '../../src/agents/mcp.ts'
 import { handsAdapter, handsSkills } from '../../src/agents/hands.ts'
+import { handsFactoryProfile } from '../../src/agents/hands-profile.ts'
+import { LED_CLAUDE } from '../../src/agents/led-by.ts'
+import { leadInSlotArgs, ledClaudeAgent } from '../../src/agents/led-claude.ts'
 import type { LaunchPlan } from '../../src/agents/types.ts'
 import type { AgentContribution, TetherDaemon } from '../../src/daemon/ext-api.ts'
 import { DEFAULT_ENTER_DELAY_MS, typingWith } from '../../src/daemon/door/typing.ts'
@@ -31,8 +34,7 @@ export const handsAgent: AgentContribution = {
   adapter: handsAdapter,
   // The client's own `turn` lines say busy/idle; before the first one, Enter + output quiet, and a bare BEL is a wait.
   attention: { idle: true, bel: true },
-  // Not a default profile; no args (the hands has no -g: its config is ~/.hands).
-  defaultProfiles: () => [{ id: 'hands', name: 'hands', agent: 'hands', args: [] }],
+  defaultProfiles: () => [handsFactoryProfile()],
   reservedArgs: {
     '--resume': RESUME_REASON,
     '-r': RESUME_REASON,
@@ -54,9 +56,17 @@ export const handsAgent: AgentContribution = {
   skills: handsSkills,
 }
 
+/**
+ * Claude Code conducted by one of the person's agents (src/agents/led-claude.ts). It has no profile: a pane is created with
+ * `-H <address> -a <id>` as its own args, as the hands' panes of "Seus agentes" are, and keeps them for every resume.
+ */
+export { LED_CLAUDE }
+export const ledClaude: AgentContribution = ledClaudeAgent(LED_CLAUDE, 'Claude Code', leadInSlotArgs)
+
 export function activate(api: TetherDaemon): IDisposable[] {
   return [
     api.agents.register(handsAgent),
+    api.agents.register(ledClaude),
     api.doctor.register(async () => probeHands()),
     api.doctor.register(async () => probeHandsExe()),
   ]

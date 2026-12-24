@@ -65,7 +65,11 @@ export function claudeLikeAgent(spec: ClaudeLikeAgentSpec): AgentContribution {
     // The ronda's channel (src/daemon/ronda-channel.ts): a server of the daemon's own, not on the approved channels list, so the
     // development flag; it asks for a confirmation at every start, option 1 already selected.
     ...(spec.channels === 'leading'
-      ? { channel: (server: string) => [DEV_CHANNELS_FLAG, `server:${server}`] }
+      ? {
+          channel: (server: string) => [DEV_CHANNELS_FLAG, `server:${server}`],
+          // One arg with `=`: the variadic `--allowedTools` swallows nothing that follows it.
+          toolLicense: (server: string) => [`--allowedTools=mcp__${server}`],
+        }
       : { channelPlan: (plan: LaunchPlan, servers: readonly string[]) => afterPrefix(plan, channelArgs(servers)) }),
     channelConfirm: DEV_CHANNELS_CONFIRM,
   }

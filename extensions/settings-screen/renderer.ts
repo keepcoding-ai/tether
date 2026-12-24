@@ -1,6 +1,7 @@
 // The settings screen's renderer entry: the pane type (the page in the peek card or as a tab, one at a time), the
 // command settings.show (Ctrl+, and "Configurações…" in ≡), the tab menu and the test hooks. Everything it reads and
 // writes goes through TetherUi.configuration (the core is settings.json's single writer).
+import { actionRequest } from '../../app/shared/update-notice.ts'
 import type { ContextMenuEntry, PaneType, TetherUi } from '../../app/renderer/ext-api.ts'
 import type { SettingEntry, SettingsList } from '../../app/shared/api.ts'
 import type { SettingValue } from '../../app/shared/vscode-configuration-registry.ts'
@@ -31,6 +32,19 @@ export function activate(ui: TetherUi): IDisposable[] {
     // The file opens in a tab behind the card: the card's screen closes so the person sees it.
     openFile: () => { const peeked = ui.panes.peekedScreen(); if (peeked && panels.has(peeked)) ui.panes.close(peeked); void ui.configuration.openFile() },
     runCommand: id => { void ui.commands.run(id) },
+    // A window without the preload (the unit tests' DOM) has no channel to show.
+    ...(window.tether?.updateGet ? {
+      update: {
+        status: () => window.tether.updateGet(),
+        check: () => window.tether.updateCheck(),
+        onDidChange: listener => window.tether.onUpdate(listener),
+        run: id => {
+          if (id === 'update.cancel') { void window.tether.updateCancel(); return }
+          const request = actionRequest(id)
+          if (request) void window.tether.updateApply(request.mode, request.rollback).then(reply => { if (!reply.ok) ui.ui.toast({ text: reply.message }) })
+        },
+      },
+    } : {}),
   }
 
   /**

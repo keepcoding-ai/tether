@@ -2,7 +2,7 @@
    approved prototype's: the name, the line of pieces (folded) or the table (open), the word box, and the kanban whose columns
    become rails where the width is short. No :has(). Linked from app/renderer/index.html, like the issues' sheets. */
 .bd-shell { height: 100%; min-width: 0; }
-.bd-pane { container: bd / inline-size; display: flex; flex-direction: column; height: 100%; min-width: 0; min-height: 0; outline: none; --bd-alert-text: color-mix(in srgb, var(--x-alert) 72%, var(--fg)); }
+.bd-pane { container: bd / inline-size; display: flex; flex-direction: column; height: 100%; min-width: 0; min-height: 0; outline: none; --bd-alert-text: color-mix(in srgb, var(--x-alert) 72%, var(--fg)); --bd-amber-text: color-mix(in srgb, var(--warn) 78%, var(--fg)); }
 html[data-theme="light"] .bd-pane { --bd-alert-text: color-mix(in srgb, var(--x-alert) 52%, var(--fg)); }
 .bd-pane [hidden] { display: none !important; }
 .bd-pane svg.ph { width: 1em; height: 1em; flex: none; fill: currentColor; }
@@ -81,6 +81,7 @@ html[data-theme="light"] .bd-pane { --bd-alert-text: color-mix(in srgb, var(--x-
 .bd-kz { margin: 0; padding: 6px 4px; color: var(--fg-dim); font-size: 12px; }
 .bd-md { flex: none; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--fg-dim); }
 .bd-md.doing { background: var(--ok); }
+.bd-md.impeded { background: var(--warn); }
 .bd-md.presenting { background: var(--accent); }
 .bd-md.planning { background: none; border: 1.5px solid var(--fg-dim); box-sizing: border-box; }
 .bd-md.closed { opacity: .6; }
@@ -145,7 +146,24 @@ html[data-theme="light"] .bd-pane { --bd-alert-text: color-mix(in srgb, var(--x-
 .bd-cn { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12px; color: var(--fg-dim); }
 .bd-cn svg.ph { width: 13px; height: 13px; }
 .bd-cn span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.bd-cn.bk { color: color-mix(in srgb, var(--warn) 78%, var(--fg)); }
+.bd-cn.bk { color: var(--bd-amber-text); }
+/* an impeded issue: whose turn it is, then why (turn-view.ts); on a card, a row and a line of the panel */
+.bd-tu { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12px; color: var(--bd-amber-text); }
+.bd-tu > svg.ph { width: 13px; height: 13px; color: var(--warn); }
+.bd-tu > .bd-dotm { margin: 0 3px; }
+.bd-tu.you { color: var(--bd-alert-text); }
+.bd-tu.you .tu, .bd-tu.owner .tu, .bd-tu.to .tu { font-weight: 600; }
+.bd-tu.machine, .bd-tu.paused { color: var(--fg-dim); }
+.bd-tu .tu { flex: none; white-space: nowrap; }
+.bd-tu .wy { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-dim); }
+.bd-why { padding-left: 19px; font-size: 12px; line-height: 1.4; color: var(--fg-dim); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+/* the awaited issue's number: over the title's button, which covers the card */
+.bd-pane button.bd-go { position: relative; z-index: 1; display: inline; padding: 0 2px; margin: 0 -2px; border: 0; border-radius: 4px; background: none; font: inherit; color: inherit; text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 45%, transparent); text-underline-offset: 2px; cursor: pointer; }
+.bd-pane button.bd-go:hover { background: color-mix(in srgb, currentColor 14%, transparent); }
+.bd-pane button.bd-go:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
+/* "1 impedido", while another step goes on */
+.bd-pane .bd-mk { flex: none; display: inline-flex; align-items: center; gap: 4px; margin-left: auto; padding-left: 6px; color: var(--bd-amber-text); overflow: visible; position: relative; z-index: 1; }
+.bd-mk svg.ph { width: 13px; height: 13px; color: var(--warn); }
 .bd-cf { display: flex; align-items: center; gap: 8px; min-width: 0; margin-top: 3px; font-size: 12px; color: var(--fg-dim); white-space: nowrap; }
 .bd-who { display: inline-flex; align-items: center; gap: 5px; flex: 0 1 auto; min-width: 0; }
 .bd-who span { overflow: hidden; text-overflow: ellipsis; }
@@ -153,6 +171,39 @@ html[data-theme="light"] .bd-pane { --bd-alert-text: color-mix(in srgb, var(--x-
 .bd-ctg { display: inline-flex; gap: 4px; min-width: 0; overflow: hidden; align-items: center; }
 .bd-tag { display: inline-flex; align-items: center; height: 17px; padding: 0 6px; border: 1px solid var(--border); border-radius: 4px; font-size: 11px; color: var(--fg-dim); }
 @container bdkc (max-width: 300px) { .bd-ctg { display: none; } }
+.bd-cf time { position: relative; z-index: 1; }
+/* the plan, the same bar and number as the issue (plan.css draws it wider and is not counted on here) */
+.bd-pl { position: relative; z-index: 1; display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.bd-pl .pa-bar { display: inline-flex; gap: 1px; width: 40px; height: 4px; border-radius: 2px; overflow: hidden; background: var(--bg-hover-2, var(--bg-hover)); flex: none; }
+.bd-pl .pa-bar i { display: block; height: 100%; background: color-mix(in srgb, var(--fg) 60%, transparent); }
+.bd-pl .pa-bar .doing { background: var(--ok); }
+.bd-pl .pa-bar .blocked { background: var(--warn); }
+.bd-pl .pa-n { font-size: 11.5px; font-weight: 400; color: var(--fg-dim); white-space: nowrap; font-variant-numeric: tabular-nums; }
+@container bdkc (max-width: 240px) { .bd-pl .pa-bar { width: 24px; } }
+/* the card's actions: one strip for the pane, moved into the card in hand (card-acts.ts); over the card, so nothing grows */
+/* every rule asks .float: the open answer's buttons are a .bd-qa too */
+.bd-qa.float { display: inline-flex; flex: none; z-index: 2; }
+.bd-pane .bd-qa.float button { display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--fg-dim); cursor: pointer; }
+.bd-pane .bd-qa.float button:hover { background: var(--bg-hover-2, var(--bg-hover)); color: var(--fg); }
+.bd-pane .bd-qa.float button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.bd-pane .bd-qa.float button.ok { color: var(--ok); }
+.bd-pane .bd-qa.float svg.ph { width: 15px; height: 15px; }
+.bd-qa.float { position: absolute; top: 5px; right: 5px; background: var(--qa-bg, var(--bg-3, var(--bg-hover))); border-radius: 5px; }
+.bd-qa.float::before { content: ""; position: absolute; top: 0; bottom: 0; right: 100%; width: 22px; background: linear-gradient(to right, transparent, var(--qa-bg, var(--bg-3, var(--bg-hover)))); pointer-events: none; }
+/* lit while its own menu is up, or the owner's (the app says so on the opener) */
+.bd-card.lit, .bd-card:has(.bd-who[aria-expanded="true"]) { background: var(--bg-3, var(--bg-hover)); }
+@container bdkc (max-width: 220px) { .bd-card .bd-cf { gap: 6px; } .bd-pl .pa-bar { width: 16px; } }
+
+/* the compact view: the title in one line, and the plan's bar as a line on the card's bottom edge (anchored on the card, so .bd-pl
+   is static). Scoped under .bd-card, which also outweighs the narrow columns' widths of the bar. */
+.v-compact .bd-card { gap: 2px; padding: 5px 10px 6px; margin-bottom: 5px; overflow: hidden; }
+.bd-pane.v-compact .bd-t { display: block; width: 100%; white-space: nowrap; text-overflow: ellipsis; }
+/* inset: the card clips what passes its edge */
+.v-compact .bd-card .bd-t:focus-visible::after { outline-offset: -2px; }
+.v-compact .bd-card .bd-cf { margin-top: 0; }
+.v-compact .bd-card .bd-pl { position: static; }
+.v-compact .bd-card .pa-bar { position: absolute; left: 0; right: 0; bottom: 0; width: auto; height: 2px; border-radius: 0; }
+.v-compact .bd-card > .bd-qa.float { top: 3px; }
 
 /* the empty words */
 .bd-bz { flex: 1; display: grid; place-content: center; grid-template-columns: minmax(0, 380px); min-height: 0; padding: 24px 16px; overflow-y: auto; }
@@ -174,7 +225,7 @@ html[data-theme="light"] .bd-pane { --bd-alert-text: color-mix(in srgb, var(--x-
 .bd-pane .bd-lgrp { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 7px; border: 0; border-radius: 5px; background: none; color: var(--fg-dim); font-size: 12px; cursor: pointer; }
 .bd-pane .bd-lgrp:hover { background: var(--bg-hover); color: var(--fg); }
 .bd-lgrp svg.ph { width: 11px; height: 11px; }
-.bd-lh, .bd-lr { --lc: minmax(0, 1fr) 150px minmax(0, .8fr) 152px 168px 110px 74px; display: grid; grid-template-columns: var(--lc); align-items: center; gap: 0 14px; padding: 0 16px; }
+.bd-lh, .bd-lr { --lc: minmax(0, 1fr) 120px 84px minmax(0, .8fr) 142px 168px 110px 74px; display: grid; grid-template-columns: var(--lc); align-items: center; gap: 0 14px; padding: 0 16px; }
 .bd-lh { flex: none; height: 30px; border-bottom: 1px solid var(--border); font-size: 12px; color: var(--fg-dim); scrollbar-gutter: stable; overflow: hidden; }
 .bd-lh button { display: inline-flex; align-items: center; gap: 4px; margin: 0 -5px; padding: 2px 5px; border: 0; border-radius: 4px; background: none; cursor: pointer; }
 .bd-lh button:hover { background: var(--bg-hover); color: var(--fg); }
@@ -182,7 +233,11 @@ html[data-theme="light"] .bd-pane { --bd-alert-text: color-mix(in srgb, var(--x-
 .bd-lh svg.ph { width: 10px; height: 10px; }
 .bd-lbody { scrollbar-gutter: stable; padding: 0; }
 .bd-lr { position: relative; min-height: 34px; border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent); cursor: pointer; }
-.bd-lr:hover, .bd-lr:focus-within { background: var(--bg-2); }
+.bd-lr:hover, .bd-lr:focus-within, .bd-lr.lit { background: var(--bg-2); }
+/* the card's strip (card-acts.ts), over the hour at the row's end; z 1 keeps it under the sticky head of a group */
+.bd-lr, .bd-pr { --qa-bg: var(--bg-2); }
+.bd-lr .bd-qa.float { top: 50%; margin-top: -11px; right: 4px; z-index: 1; }
+.bd-pr .bd-qa.float { top: 4px; right: 6px; }
 .bd-lr > *, .bd-lh > * { min-width: 0; }
 .bd-lr .bd-lt, .bd-pr .bd-lt { position: static; display: block; max-width: 100%; padding: 0; border: 0; background: none; font-size: 13px; font-weight: 500; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
 .bd-lr .bd-lt::after, .bd-pr .bd-lt::after { content: ""; position: absolute; inset: 0; }
@@ -190,7 +245,12 @@ html[data-theme="light"] .bd-pane { --bd-alert-text: color-mix(in srgb, var(--x-
 .bd-lr .bd-lt:focus-visible::after, .bd-pr .bd-lt:focus-visible::after { outline: 2px solid var(--accent); outline-offset: -2px; }
 .bd-l-m { display: flex; align-items: center; gap: 7px; overflow: hidden; font-size: 12px; }
 .bd-l-y, .bd-l-o { overflow: hidden; }
+.bd-l-p { display: flex; align-items: center; }
 .bd-l-d { overflow: hidden; min-width: 0; }
+/* "rever até": only while a row has a deadline (.bd-dues), and only where it fits beside the others; the turn's tip says it always */
+.bd-l-v { display: none; font-size: 12px; color: var(--fg-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bd-l-v .late { color: var(--bd-amber-text); font-weight: 600; }
+.bd-list .bd-l-v .pre { display: none; }
 .bd-l-g { display: flex; gap: 4px; overflow: hidden; align-items: center; }
 .bd-l-w { text-align: right; font-size: 11.5px; color: var(--fg-dim); font-variant-numeric: tabular-nums; }
 .bd-gh { position: sticky; top: 0; z-index: 2; margin: 0; background: var(--bg); border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
@@ -203,12 +263,32 @@ html[data-theme="light"] .bd-pane { --bd-alert-text: color-mix(in srgb, var(--x-
 .bd-gs { margin-left: 4px; }
 .bd-lbody > .bd-kz { padding: 14px 16px; }
 .bd-lrows + .bd-more, .bd-pane .bd-ps .bd-more { margin: 2px 0; }
-@container bd (max-width: 1100px) { .bd-lh, .bd-lr { --lc: minmax(0, 1.2fr) 92px minmax(0, 1fr) 150px 56px; } .bd-l-g, .bd-l-d { display: none; } .bd-lmt { display: none; } }
+@container bd (max-width: 1100px) { .bd-lh, .bd-lr { --lc: minmax(0, 1.2fr) 64px 76px minmax(0, 1fr) 140px 56px; } .bd-l-g, .bd-l-d { display: none; } .bd-lmt { display: none; } }
+@container bd (min-width: 1241px) {
+  .bd-dues .bd-lh, .bd-dues .bd-lr { --lc: minmax(0, 1fr) 92px 78px minmax(0, 1.2fr) 104px 124px 168px 110px 56px; }
+  .bd-dues .bd-l-v { display: block; }
+}
+@container bd (min-width: 901px) and (max-width: 1100px) {
+  .bd-dues .bd-lh, .bd-dues .bd-lr { --lc: minmax(0, 1fr) 64px 76px minmax(0, 1.2fr) 104px 140px 56px; }
+  .bd-dues .bd-l-v { display: block; }
+}
 @container bd (max-width: 720px) {
   .bd-lh { display: none; }
-  .bd-lr { --lc: auto auto minmax(0, 1fr) auto; grid-template-areas: "t t t y" "m o x w"; min-height: 48px; padding: 7px 12px; gap: 3px 12px; }
-  .bd-lr > .bd-l-t { grid-area: t; } .bd-lr > .bd-l-m { grid-area: m; } .bd-lr > .bd-l-o { grid-area: o; } .bd-lr > .bd-l-w { grid-area: w; } .bd-lr > .bd-l-y { grid-area: y; justify-self: end; }
+  .bd-lr { --lc: auto auto minmax(0, 1fr) auto; grid-template-areas: "t t t y" "m o p w"; min-height: 48px; padding: 7px 12px; gap: 3px 12px; }
+  .bd-lr > .bd-l-t { grid-area: t; } .bd-lr > .bd-l-m { grid-area: m; } .bd-lr > .bd-l-o { grid-area: o; } .bd-lr > .bd-l-w { grid-area: w; } .bd-lr > .bd-l-y { grid-area: y; justify-self: end; } .bd-lr > .bd-l-p { grid-area: p; }
   .bd-l-y .bd-cn { display: none; }
+  .bd-lr .bd-qa.float { top: auto; bottom: 4px; margin: 0; }
+  .bd-lr.bd-asked .bd-qa.float { top: 4px; bottom: auto; }
+  /* what goes on is hidden here, not the steps impeded meanwhile */
+  .bd-l-y .bd-cn.sd { display: flex; }
+  .bd-l-y .bd-cn.sd > :not(.bd-mk) { display: none; }
+  /* an impeded issue takes a third line: the turn with its reason, then the deadline */
+  .bd-lr.bd-im { --lc: 122px auto minmax(0, 1fr) auto; grid-template-areas: "t t t w" "m y y y" "o p v v"; padding-block: 8px; gap: 4px 12px; }
+  .bd-lr.bd-im .bd-lmt { display: inline; }
+  .bd-lr.bd-im > .bd-l-y { justify-self: start; max-width: 100%; }
+  .bd-lr.bd-im > .bd-l-v { display: block; grid-area: v; justify-self: end; }
+  .bd-lr.bd-im > .bd-l-v .pre { display: inline; }
+  .bd-lr.bd-im > .bd-qa.float { top: 4px; bottom: auto; }
 }
 .bd-panel { overflow-y: auto; padding: 0 0 22px; }
 .bd-pns { display: flex; border-bottom: 1px solid var(--border); }
@@ -220,7 +300,7 @@ html[data-theme="light"] .bd-pane { --bd-alert-text: color-mix(in srgb, var(--x-
 .bd-pn:disabled b { color: var(--fg-dim); }
 .bd-pn > span { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--fg-dim); white-space: nowrap; }
 .bd-pn.me:not(:disabled) b { color: var(--bd-alert-text); }
-.bd-pn.st:not(:disabled) b, .bd-pn.st:not(:disabled) svg.ph { color: color-mix(in srgb, var(--warn) 78%, var(--fg)); }
+.bd-pn.st:not(:disabled) b, .bd-pn.st:not(:disabled) svg.ph { color: var(--bd-amber-text); }
 .bd-pgs { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 .bd-pgs > div { min-width: 0; }
 .bd-pgs > div + div { border-left: 1px solid var(--border); }
@@ -228,29 +308,32 @@ html[data-theme="light"] .bd-pane { --bd-alert-text: color-mix(in srgb, var(--x-
 .bd-ps h3 { display: flex; align-items: center; gap: 7px; margin: 0 0 4px; padding: 0 8px; font-size: 13px; font-weight: 650; }
 .bd-ps .bd-kz { padding: 4px 8px; }
 .bd-pr { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 1px 12px; padding: 6px 8px; border-radius: 6px; cursor: pointer; }
-.bd-pr:hover, .bd-pr:focus-within { background: var(--bg-2); }
+.bd-pr:hover, .bd-pr:focus-within, .bd-pr.lit { background: var(--bg-2); }
 .bd-pr-t { display: flex; align-items: center; min-width: 0; }
 .bd-pr time { font-size: 11.5px; color: var(--fg-dim); line-height: 19px; }
 .bd-pr-x { grid-column: 1 / -1; display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12px; color: var(--fg-dim); }
 .bd-pr-x svg.ph { width: 13px; height: 13px; }
 .bd-pr-x span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bd-pr-x .bd-pl { margin-left: auto; overflow: visible; }
+/* an impeded one: the turn and its reason, the deadline and the plan at the end; the reason is what gives way */
+.bd-pr-x .bd-tu { flex: 0 1 auto; }
+.bd-pr-x .bd-tu .tu { flex: none; overflow: visible; }
+.bd-pr-x .bd-l-v { display: inline; flex: none; margin-left: auto; }
+.bd-pr-x .bd-l-v ~ .bd-pl, .bd-pr-x .bd-mk ~ .bd-pl { margin-left: 4px; }
 .bd-po { display: flex; align-items: center; gap: 12px; min-height: 28px; padding: 0 8px; font-size: 12.5px; }
 .bd-po .bd-dim { margin-left: auto; flex: none; white-space: nowrap; font-size: 12px; }
 @container bd (max-width: 640px) { .bd-pgs { grid-template-columns: minmax(0, 1fr); } .bd-pgs > div + div { border-left: 0; } }
 @container bd (max-width: 560px) { .bd-pns { flex-wrap: wrap; } .bd-pn { flex: 1 1 33%; padding: 9px 12px 8px; } .bd-pn b { font-size: 22px; } }
 @media (prefers-reduced-motion: reduce) { .bd-gb > svg.ph { transition: none; } }
 
-/* The board's own order (slice Q5): grip and row menu show on hover and focus only; the drop line and the quiet line. */
+/* The board's own order (slice Q5): the grip shows on hover and focus only; the drop line and the quiet line. */
 .bd-lbody { position: relative; }
 .bd-lr .bd-gr { position: absolute; left: 3px; top: 50%; z-index: 1; width: 10px; height: 18px; margin-top: -9px; border-radius: 3px; cursor: grab; opacity: 0; touch-action: none;
   background: radial-gradient(circle, var(--fg-dim) 1.1px, transparent 1.4px) 0 0 / 5px 6px; }
-.bd-lr .bd-rm { position: absolute; right: 1px; top: 50%; z-index: 1; display: grid; place-items: center; width: 16px; height: 22px; margin-top: -11px; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--fg-dim); cursor: pointer; opacity: 0; }
-.bd-rm svg.ph { width: 12px; height: 12px; }
-.bd-lr:hover .bd-gr, .bd-lr:focus-within .bd-gr, .bd-lr:hover .bd-rm, .bd-lr:focus-within .bd-rm { opacity: 1; }
-.bd-lr .bd-rm:hover { background: var(--bg-hover); color: var(--fg); }
+.bd-lr:hover .bd-gr, .bd-lr:focus-within .bd-gr { opacity: 1; }
 .bd-sorted .bd-gr { display: none; }
 .bd-dragging, .bd-dragging * { cursor: grabbing; user-select: none; }
-.bd-dragging .bd-lr:hover .bd-rm { opacity: 0; }
+.bd-dragging .bd-qa.float { display: none; }
 .bd-nodrop, .bd-nodrop * { cursor: not-allowed; }
 .bd-lr.held { opacity: .45; }
 .bd-dl { position: absolute; left: 0; right: 0; height: 2px; margin-top: -1px; background: var(--accent); pointer-events: none; z-index: 2; }
@@ -264,13 +347,20 @@ html[data-theme="light"] .bd-pane { --bd-alert-text: color-mix(in srgb, var(--x-
 .bd-pane .bd-lq .bd-lnk:hover, .bd-pane .bd-ln .bd-lnk:hover { text-decoration: underline; }
 /* One by one: the panel under the row being answered. It lives inside its row, on a line of its own. */
 .bd-lr.bd-asked, .bd-lr.bd-asked:hover { background: color-mix(in srgb, var(--fg) 7%, transparent); cursor: default; }
-.bd-lr.bd-asked .bd-gr, .bd-lr.bd-asked .bd-rm { top: 17px; }
+/* an open answer makes the row tall: grip and strip stay on its first line */
+.bd-lr.bd-asked .bd-gr, .bd-lr.bd-asked .bd-qa.float { top: 17px; }
 .bd-ra { grid-column: 1 / -1; grid-area: auto; position: relative; z-index: 2; display: grid; gap: 6px; padding: 2px 0 10px 22px; font-size: 12.5px; line-height: 1.45; cursor: default; }
 .bd-ra > * { max-width: 640px; min-width: 0; }
 .bd-ra p { margin: 0; overflow-wrap: anywhere; }
 .bd-ra p.bd-dim { font-size: 12px; color: var(--fg-dim); }
 .bd-ra p.bd-dim span { color: var(--fg); }
 .bd-ra .bd-al { color: var(--bd-alert-text); font-weight: 600; }
+.bd-ra p.bd-ra-d { white-space: pre-wrap; }
+.bd-ra .bd-pass { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.bd-pass li { display: flex; gap: 6px; overflow-wrap: anywhere; }
+.bd-pass .bd-mk { flex: none; display: inline-grid; place-items: center; width: 12px; height: 1.45em; color: var(--fg-dim); }
+.bd-pass .bd-mk:not(.ok)::before { content: ''; width: 4px; height: 4px; border-radius: 50%; background: currentColor; }
+.bd-pass .bd-mk svg.ph { width: 12px; height: 12px; }
 .bd-ra .bd-field { height: 28px; padding: 0 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg); font: inherit; font-size: 12.5px; }
 .bd-ra .bd-field:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 .bd-ra .bd-qa, .bd-ra .bd-opts { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
@@ -341,7 +431,32 @@ html[data-theme="light"] .bd-pane { --bd-alert-text: color-mix(in srgb, var(--x-
 .bd-lh, .bd-lr { padding-left: 36px; }
 .bd-lr .bd-ck { left: 13px; }
 
-/* The owner's name leads to the agent's tab (issues/renderer/agent-link.ts). */
-.bd-who.is-agent-link { cursor: pointer; border-radius: 4px; }
-.bd-who.is-agent-link:hover > span { text-decoration: underline; }
-.bd-who.is-agent-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* The closed issues past the latest five (done-box.ts). */
+.bd-done { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.bd-done[hidden] { display: none; }
+.bd-done-sep { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; padding: 8px 6px 2px; font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--fg-dim); }
+.bd-done-sep[hidden] { display: none; }
+.bd-done-sep small { font-size: 11px; font-weight: 400; letter-spacing: 0; text-transform: none; }
+.bd-dr { display: flex; align-items: center; gap: 6px; padding: 3px 6px; border-radius: 5px; min-width: 0; }
+.bd-dr:hover { background: var(--bg-hover); }
+.bd-dr-main { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: 11px; white-space: nowrap; overflow: hidden; }
+.bd-pane .bd-dr-t { margin: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-size: 12.5px; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.bd-dr-main > span { overflow: hidden; text-overflow: ellipsis; }
+.bd-pane .bd-dr .bd-btn { flex: none; margin: 0; }
+/* An agent owner as one piece (agent-piece.ts), in the looks of a channel's speaker; the channels' sheet may not be loaded. */
+.bd-who.ag { gap: 0; position: relative; z-index: 1; }
+.bd-pane .bd-who.ag { color: hsl(var(--oh, 0) var(--mark-s) var(--mark-fg-l)); }
+.bd-pane button.bd-who.ag { min-width: 0; max-width: 100%; padding: 0 2px; margin: 0 -2px; border: 0; border-radius: 4px; background: none; font: inherit; text-align: left; cursor: pointer; }
+.bd-pane button.bd-who.ag:hover { background: color-mix(in srgb, currentColor 14%, transparent); }
+.bd-pane button.bd-who.ag:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
+.bd-pane .bd-who.ag.gone { opacity: .55; }
+/* 16 px cells, never taller than the line's own text */
+.bd-who.ag > .ch-em, .bd-who.ag > .emb-chip, .bd-who.ag > .aid-letter { margin-block: -1px; flex: none; }
+.bd-who.ag > .emb-chip, .bd-who.ag > .aid-letter { margin-inline: 3px 4px; }
+/* With no engine cell before it (a gone agent of unknown engine) the mark starts the piece, in line with the others. */
+.bd-who.ag > .emb-chip:first-child, .bd-who.ag > .aid-letter:first-child { margin-inline-start: 0; }
+.bd-who.ag > .ch-em { display: inline-grid; place-items: center; width: 16px; height: 16px; border-radius: 4px; color: hsl(var(--oh, 0) var(--mark-s) var(--mark-fg-l)); background: hsl(var(--oh, 0) var(--mark-s) 50% / var(--mark-bg-a)); border: 1px solid hsl(var(--oh, 0) var(--mark-s) 50% / var(--mark-line-a)); }
+.bd-who.ag .ch-em .aid-seal { position: static; width: auto; height: auto; background: none; color: inherit; border-radius: 0; display: inline-grid; place-items: center; }
+.bd-who.ag .ch-em svg.ph { width: 10px; height: 10px; }
+.bd-who.ag .emb-chip svg.ph { width: 11px; height: 11px; }
+.bd-who.ag .ch-agent { min-width: 0; font-weight: 600; white-space: nowrap; }

@@ -21,11 +21,11 @@ const loaders = {
 /** The operations each lazy module exports (exec.table.test.ts checks the lists against the modules). */
 export const lazyNames = {
   agents: ['resolveClaude', 'resolveCodex', 'ensureSettingsFile', 'userNotify', 'resolveShell', 'resolveSoul', 'soulLaunch', 'renamedNode', 'loadSkills', 'materializeSkills'],
-  ext: ['writeTextAtomicDir', 'readBytes', 'writeBytesDir', 'appendLineDir'],
+  ext: ['writeTextAtomicDir', 'readBytes', 'writeBytesDir', 'appendLineDir', 'nodeTaskStart', 'nodeTaskRead', 'nodeTaskEnd'],
   hands: ['resolveHands', 'handsLaunch'],
   git: ['gitRun'],
   context: ['contextRead', 'contextComposition'],
-  os: ['killTree', 'sampleProcessTable', 'listListeners', 'startTime', 'startTimeInfo', 'stopStartTimeHelper', 'ensurePrivateDir', 'procPlan', 'identifyProcess', 'listeningOwner', 'restrictKeyFile', 'isPrivateFolder', 'runBuild'],
+  os: ['killTree', 'sampleProcessTable', 'listListeners', 'startTime', 'startTimeInfo', 'stopStartTimeHelper', 'ensurePrivateDir', 'procPlan', 'identifyProcess', 'listeningOwner', 'createKeyFile', 'placeKeyFile', 'dropKeyFile', 'restrictKeyFile', 'isPrivateFolder', 'runBuild'],
 } as const
 
 const lazy: Record<string, (...a: unknown[]) => Promise<unknown>> = {}

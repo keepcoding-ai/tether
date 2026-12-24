@@ -8,6 +8,7 @@ import { toDisposable, type IDisposable } from '../../../app/shared/vscode-lifec
 import type { SlotMeta } from '../../core/event.ts'
 import type { DeskMap, DeskMapDesk, DeskMapPane, SlotState } from '../protocol.ts'
 import { DoorError, type DoorReplyBody, type DoorRequestHandler, type SlotPort } from './port.ts'
+import type { PaneAct, PaneVerdict } from '../asker-guard.ts'
 import type { DoorAgentDesks, DoorDesks } from './types.ts'
 import { HabitKeeper, type Habits } from './habits.ts'
 import { placeFor, type DeskInfo, type Origin, type Placement } from '../../core/desk-affinity.ts'
@@ -255,6 +256,11 @@ export class DeskService implements DoorDesks {
 
   /** What the agent extension registered (`DoorDesks.useAgentDesks`). */
   private agents: DoorAgentDesks | undefined
+
+  /** Whether the agent may act on another's pane: the extension's answer; without one no agent commands anything. */
+  actOn(slotId: string, paneId: string, act: PaneAct): PaneVerdict { return this.agents?.actOn?.(slotId, paneId, act) ?? 'not-commanded' }
+
+  commanderOf(paneId: string): string | undefined { return this.agents?.commanderOf?.(paneId) }
 
   useAgentDesks(provider: DoorAgentDesks): IDisposable {
     if (this.agents) throw new Error('as mesas dos agentes já têm quem responda')

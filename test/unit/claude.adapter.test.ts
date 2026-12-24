@@ -171,7 +171,7 @@ describe('claudeAdapter.plan', () => {
     }
   })
 
-  test('settings file: PostToolUse is guarded by a shell test so Node only spawns when a pause request or a notice exists', async () => {
+  test('settings file: PostToolUse is guarded by a shell test so Node only spawns when a pause request, a notice or a wait of the chat exists', async () => {
     const home = homes.make()
     await claudeAdapter.plan({ slot, home, extraArgs: [] })
     const settings = JSON.parse(readFileSync(join(home, 'claude-settings.json'), 'utf8')) as {
@@ -180,7 +180,7 @@ describe('claudeAdapter.plan', () => {
     const group = settings.hooks.PostToolUse!.find((g) => g.matcher === '*')!
     assert.equal(group.matcher, '*')
     const command = group.hooks[0]!.command
-    assert.match(command, /^\{ test -e "\$TETHER_HOME\/slots\/\$TETHER_SLOT_ID\.pause-request\.json" \|\| test -e "\$TETHER_HOME\/slots\/\$TETHER_SLOT_ID\.notices\.jsonl"; \} && node ".*claude-hook\.mjs" PostToolUse \|\| true$/)
+    assert.match(command, /^\{ test -e "\$TETHER_HOME\/slots\/\$TETHER_SLOT_ID\.pause-request\.json" \|\| test -e "\$TETHER_HOME\/slots\/\$TETHER_SLOT_ID\.notices\.jsonl" \|\| \{ set -- "\$TETHER_HOME\/slots\/\$TETHER_SLOT_ID"\.ask\.\*\.json; test -e "\$1"; \}; \} && node ".*claude-hook\.mjs" PostToolUse \|\| true$/)
     assert.ok(!command.includes('\\'))
   })
 
@@ -453,9 +453,12 @@ describe('status line', () => {
 
   test('PermissionRequest hook: present by default and when on, absent when off', () => {
     const hooks = (o: object) => (o as { hooks: Record<string, unknown> }).hooks
-    assert.deepEqual(hooks(hookSettings('C:/x/hook.mjs', null)).PermissionRequest, [{ matcher: '*', hooks: [{ type: 'command', command: 'node "C:/x/hook.mjs" PermissionRequest' }] }])
-    assert.ok(hooks(hookSettings('C:/x/hook.mjs', null, true)).PermissionRequest)
-    assert.equal('PermissionRequest' in hooks(hookSettings('C:/x/hook.mjs', null, false)), false)
+    const ask = { matcher: 'AskUserQuestion|ExitPlanMode', hooks: [{ type: 'command', command: 'node "C:/x/hook.mjs" Ask', timeout: 43200 }] }
+    const refusal = { matcher: '*', hooks: [{ type: 'command', command: 'node "C:/x/hook.mjs" PermissionRequest' }] }
+    assert.deepEqual(hooks(hookSettings('C:/x/hook.mjs', null)).PermissionRequest, [ask, refusal])
+    assert.deepEqual(hooks(hookSettings('C:/x/hook.mjs', null, true)).PermissionRequest, [ask, refusal])
+    assert.deepEqual(hooks(hookSettings('C:/x/hook.mjs', null, false)).PermissionRequest, [ask], 'the question is heard with the refusal off')
+    assert.ok((hooks(hookSettings('C:/x/hook.mjs', null)).PostToolUse as object[]).some((h) => JSON.stringify(h) === JSON.stringify({ matcher: 'AskUserQuestion|ExitPlanMode', hooks: [{ type: 'command', command: 'node "C:/x/hook.mjs" AskDone' }] })))
   })
 
   test('the settings file of a launch follows denyPermissionPrompts', async () => {
@@ -465,9 +468,10 @@ describe('status line', () => {
       const plan = await claudeAdapter.plan({ slot: { ...slot, cwd: configs.make() }, home, extraArgs: [], ...(denyPermissionPrompts === undefined ? {} : { denyPermissionPrompts }) })
       return JSON.parse(readFileSync(plan.args[1]!, 'utf8')).hooks as Record<string, unknown>
     }
-    assert.ok((await read()).PermissionRequest)
-    assert.ok((await read(true)).PermissionRequest)
-    assert.equal('PermissionRequest' in (await read(false)), false)
+    const matchers = async (on?: boolean) => ((await read(on)).PermissionRequest as { matcher: string }[]).map((h) => h.matcher)
+    assert.deepEqual(await matchers(), ['AskUserQuestion|ExitPlanMode', '*'])
+    assert.deepEqual(await matchers(true), ['AskUserQuestion|ExitPlanMode', '*'])
+    assert.deepEqual(await matchers(false), ['AskUserQuestion|ExitPlanMode'])
   })
 
   test('the hook script writes nothing on PermissionRequest outside bypass mode', () => {

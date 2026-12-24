@@ -166,6 +166,12 @@ export class PanelHost {
     return this.handle(sub)
   }
 
+  /** Ends the run of `name`, whoever started it; with no host or no such run there is nothing to end. */
+  async stopRun(name: string): Promise<void> {
+    const conn = await this.connection(false)
+    await conn?.request({ t: 'stop', name, graceMs: 0 }).catch(() => {})
+  }
+
   /** A pane already alive in the host (after tetherd restarted). undefined when it is not there or has ended. */
   async adopt(name: string, opts: PanelCallbacks): Promise<AdoptedPanel | undefined> {
     const conn = await this.connection(false)
@@ -225,6 +231,7 @@ export class PanelHost {
     if (!c) return undefined
     if (this.conn && !this.conn.isClosed) { c.close(); return this.conn }
     this.conn = c
+    c.meter = { enter: () => perf.enter('host:data:chunk'), exit: () => perf.exit() } // many small outputs of one pane add up
     c.on('data', perf.wrap('host:data', (name: string, data: string, off: number | undefined) => this.onData(name, data, off)))
     c.on('lag', (name) => void this.resync(c, name))
     c.on('exit', perf.wrap('host:exit', (name: string, run: number, exit: { code: number }) => this.onExit(name, run, exit.code)))

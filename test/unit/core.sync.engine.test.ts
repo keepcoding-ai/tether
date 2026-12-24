@@ -400,6 +400,7 @@ describe('sync engine (in-memory provider)', () => {
     assert.deepEqual(rb.unmappedPlaces, ['proj'])
     assert.equal(b.work.slots.length, 0)
     assert.equal(b.plans[0]?.slots, undefined)
+    assert.deepEqual(rb.born, [])
 
     const again = await b.engine.sync()
     assert.deepEqual(again.removed, [])
@@ -411,9 +412,33 @@ describe('sync engine (in-memory provider)', () => {
     writePlaceMap(b.home, { proj: there })
     const im = await b.engine.importAll()
     assert.deepEqual(im.pending, [])
+    assert.deepEqual(im.born, ['s9'], 'it left the waiting list by being created')
     assert.deepEqual(b.work.slots.map((s) => [s.slotId, s.cwd]), [['s9', there]])
     const last = await b.engine.sync()
     assert.deepEqual([last.written, last.removed, last.pushed], [[], [], false])
+    assert.deepEqual(last.born, [], 'a birth is told once')
+    a.work.slots[0]!.name = 'Outro'
+    await a.engine.sync()
+    const renamed = await b.engine.sync()
+    assert.deepEqual([renamed.applied.slots, renamed.born], [true, []], 'a rename is not a birth')
+  })
+
+  test('a waiting slot that leaves without being created is not born; one found created by an import cut short is', async () => {
+    const remote = newRemote()
+    const a = machine('a', (d) => fakeProvider(d, remote))
+    const b = machine('b', (d) => fakeProvider(d, remote))
+    const proj = join(root, `outside-${++seq}`, 'proj')
+    a.work.layout = { v: 4, desks: [desk('desk-1', 'Mesa', { s8: terminal('s8', proj), s9: terminal('s9', proj) })], activeDesk: 'desk-1' }
+    a.work.slots = [slot('s8', proj), slot('s9', proj)]
+    await a.engine.connect()
+    assert.equal((await b.engine.connect()).pending.length, 2)
+    b.work.slots.push(slot('s8', at(b, 'proj')))
+    assert.deepEqual((await b.engine.sync()).born, ['s8'])
+    a.work.layout = { v: 4, desks: [desk('desk-1', 'Mesa', {})], activeDesk: 'desk-1' }
+    a.work.slots = []
+    await a.engine.sync()
+    const gone = await b.engine.sync()
+    assert.deepEqual([gone.pending, gone.born], [[], []])
   })
 
   test('behind: the push retries after a pull and lands the other machine\'s change too', async () => {
@@ -860,4 +885,20 @@ describe('sync engine: choices of extensions from outside', () => {
       assert.deepEqual(['note', 'whatever'].map(out), [false, true], text)
     }
   })
+})
+
+test('no exported file carries a session title; the given name travels', async () => {
+  const remote = newRemote()
+  const a = machine('a', (d) => fakeProvider(d, remote))
+  seedA(a)
+  const panels = (a.work.layout.desks as any[])[0].frames.views.f1.panels
+  const [first] = Object.keys(panels)
+  panels[first!].title = 'SESSION-TITLE-SECRET'
+  panels['900'] = { ...terminal('900', panels[first!].params.hint.cwd), title: 'Nome dado' }
+  ;(a.work.layout.desks as any[])[0].frames.views.f1.grid.root.data.views.push('900')
+  a.work.slots.push(slot('900', panels[first!].params.hint.cwd, 'Nome dado'))
+  await a.engine.sync()
+  const files = [...scan(a.dir).values()].join('\n')
+  assert.doesNotMatch(files, /SESSION-TITLE-SECRET/)
+  assert.match(files, /"title": ?"Nome dado"/)
 })

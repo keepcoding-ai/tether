@@ -11,6 +11,7 @@ import type { ChannelSummary, MemberInfo, MessageReactions, PinView, PollState }
 import { groupChannels, type GroupId } from './channel-groups.ts'
 import { compareNamed } from './names.ts'
 import { isDeaf } from './flip-rules.ts'
+import type { PairTool } from './pair.ts'
 import { quoteOf, type Quote } from './speech-refs.ts'
 
 /** The answer of the `history` request. `polls`: the state of each poll line of the page (open, or its result). */
@@ -28,6 +29,10 @@ export const BOTTOM_SLACK_PX = 80
 /** The lines the pane holds, ascending by `seq`, with no repeat. `more`: older lines exist; `last`: the newest `seq` known. */
 export interface Timeline { lines: readonly Line[]; more: boolean; last: number }
 
+/** A line as the view holds it. `covered`: it is no row for now (a conversation of two, whose card draws the same thing). */
+export type ViewLine = Line & { covered?: true; /** An activity drawn as a block (pair-tools.ts). */ tool?: PairTool }
+const covered = (l: Line): boolean => (l as ViewLine).covered === true
+
 export const emptyTimeline = (): Timeline => ({ lines: [], more: false, last: 0 })
 
 /** Whether `a` was edited or deleted later than `b` (the edit notices are no row: a page is how a pane that missed one learns of it). */
@@ -37,7 +42,7 @@ const amendedLater = (a: Line, b: Line): boolean => (a.deletedAt !== undefined &
 function mergeLines(held: readonly Line[], incoming: readonly Line[]): Line[] {
   const bySeq = new Map<number, Line>()
   for (const l of incoming) bySeq.set(l.seq, l)
-  for (const l of held) { const had = bySeq.get(l.seq); if (!had || !amendedLater(had, l)) bySeq.set(l.seq, l) }
+  for (const l of held) { const had = bySeq.get(l.seq); if (!had || (!amendedLater(had, l) && covered(had) === covered(l))) bySeq.set(l.seq, l) }
   return [...bySeq.values()].sort((a, b) => a.seq - b.seq)
 }
 
@@ -123,13 +128,16 @@ export function trimmedHead(t: Timeline, max: number, keep = max): Timeline {
  * A line whose `seq` is held already, with other content (a conversation of two: the reply that grew comes again under its place):
  * it takes the held one's place. The same timeline when the line is not held or nothing changed.
  */
+/** A call's change comes whole with its first line: only how it ended, and what it answered, can differ. */
+const sameTool = (a: PairTool | undefined, b: PairTool | undefined): boolean => a?.state === b?.state && a?.result === b?.result && a?.diff?.rows.length === b?.diff?.rows.length
+
 export function replaceLine(t: Timeline, line: Line): Timeline {
   // From the end: what grows is the newest.
   let i = t.lines.length - 1
   while (i >= 0 && t.lines[i]!.seq > line.seq) i--
   if (i < 0 || t.lines[i]!.seq !== line.seq) return t
   const had = t.lines[i]!
-  if (had.body === line.body && had.kind === line.kind && had.detail === line.detail && had.at === line.at) return t
+  if (had.body === line.body && had.kind === line.kind && had.detail === line.detail && had.at === line.at && covered(had) === covered(line) && sameTool((had as ViewLine).tool, (line as ViewLine).tool)) return t
   const lines = [...t.lines]
   lines[i] = line
   return { ...t, lines }
@@ -209,7 +217,7 @@ export interface SayRow {
   continued: boolean
 }
 
-export interface NoticeRow { kind: 'notice'; seq: number; at: string; time: string; glyph: NoticeGlyph; text: string; /** An activity's longer text (its title). */ detail?: string }
+export interface NoticeRow { kind: 'notice'; seq: number; at: string; time: string; glyph: NoticeGlyph; text: string; /** An activity's longer text (its title). */ detail?: string; tool?: PairTool }
 export interface DayRow { kind: 'day'; key: string; label: string }
 /** "novas para você · 14:05": drawn right before the first unseen line addressed to the person (the orange line of the conversation). */
 export interface UnseenRow { kind: 'unseen'; seq: number; label: string }
@@ -306,11 +314,11 @@ export function rowsOf(lines: readonly Line[], opts: RowsOptions = {}): Row[] {
   }
   for (const l of lines) {
     // The person's edit or deletion of a speech: it changed that speech (a read folds it) and is no row of its own.
-    if (amendOf(l) || pinOf(l)) continue
+    if (amendOf(l) || pinOf(l) || covered(l)) continue
     const day = dayKey(new Date(l.at))
     if (day !== lastDay && !day.includes('NaN')) { rows.push({ kind: 'day', key: day, label: dayLabel(l.at, now) }); lastDay = day; prev = undefined }
     if (l.kind === 'notice') {
-      rows.push({ kind: 'notice', seq: l.seq, at: l.at, time: timeOf(l.at), glyph: noticeGlyph(l.event?.type), text: nameYou(screenText(l.event?.type, l.body), moderator), ...(l.detail ? { detail: l.detail } : {}) })
+      rows.push({ kind: 'notice', seq: l.seq, at: l.at, time: timeOf(l.at), glyph: noticeGlyph(l.event?.type), text: nameYou(screenText(l.event?.type, l.body), moderator), ...(l.detail ? { detail: l.detail } : {}), ...((l as ViewLine).tool ? { tool: (l as ViewLine).tool! } : {}) })
       prev = undefined
       continue
     }
@@ -543,6 +551,15 @@ export function muteBar(answer: MembersAnswer): string {
 /** Whether the pane is reading the end of the conversation: a new line then scrolls into view; otherwise it only counts. */
 export const isNearBottom = (scrollTop: number, clientHeight: number, scrollHeight: number, slack = BOTTOM_SLACK_PX): boolean =>
   scrollHeight - (scrollTop + clientHeight) <= slack
+
+/**
+ * `stick` after a scroll event. `handled` is the conversation's height the size observers last saw (undefined: none yet). A
+ * scroll event of an earlier append can be delivered after something took room from the conversation (a card) and before the
+ * observer ran: the distance to the end then comes from the resize, not from a scroll, so such an event never turns `stick`
+ * off. At a height already handled, the position alone decides.
+ */
+export const stickAfterScroll = (stick: boolean, handled: number | undefined, scrollTop: number, clientHeight: number, scrollHeight: number): boolean =>
+  handled !== undefined && handled !== clientHeight ? stick : isNearBottom(scrollTop, clientHeight, scrollHeight)
 
 export const unreadLabel = (n: number): string => (n === 1 ? '1 fala nova' : `${n} falas novas`)
 

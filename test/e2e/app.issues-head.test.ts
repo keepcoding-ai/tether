@@ -209,20 +209,25 @@ test('the issue header: what waits, Propriedades folded and open, its live value
     const pid = (text: string): string => doc.plan.find((p: any) => p.text === text)?.id
     // States: the first milestone blocked (two tasks done, one blocked), the second planned, the third doing.
     await asGod('item', { issue: SEL, ids: [pid('Clicar no tipo escreve o prefixo'), pid('Sete tipos com ícone e nome')], state: 'done' })
-    await asGod('item', { issue: SEL, ids: [pid('Trilho de ícones na guia estreita')], state: 'blocked', why: 'espera a sua resposta sobre a guia estreita' })
+    await asGod('item', { issue: SEL, ids: [pid('Trilho de ícones na guia estreita')], state: 'blocked', why: 'espera a sua resposta sobre a guia estreita', hold: { reason: 'espera a sua resposta sobre a guia estreita', plan: 'sigo com o que você disser', wait: { date: true }, review: '1d' } })
     await asGod('item', { issue: SEL, ids: [pid('Contar o que você mais abre')], state: 'doing' })
     // Deliverables: one waiting for approval, one approved, two coming with their milestones.
-    for (const [text, ms, how] of [
+    for (const [text, ms, check] of [
       ['A barra lateral com os sete tipos', 'Barra lateral com os tipos', 'Abra o + e passe o mouse nos tipos.'],
       ['O trilho de ícones na guia estreita', 'Barra lateral com os tipos', 'Estreite a guia até 300 px.'],
       ['A paleta com prefixos', 'Paleta com prefixos', 'Digite > no campo.'],
       ['As sugestões pelo uso', 'Sugestões pelo uso', 'Abra o + depois de usar um dia.'],
-    ] as const) await asGod('item', { issue: SEL, add: { section: 'deliverables', text, how, milestone: pid(ms) } })
+    ] as const) await asGod('item', { issue: SEL, add: { section: 'deliverables', text, passlist: [check], milestone: pid(ms) } })
     doc = await read(SEL)
     const did = (text: string): string => doc.deliverables.find((d: any) => d.text === text)?.id
-    await asGod('deliver', { issue: SEL, item: did('O trilho de ícones na guia estreita') })
+    /** The agent runs each check of the passlist, then delivers. */
+    const deliver = async (item: string): Promise<void> => {
+      for (const c of doc.deliverables.find((d: any) => d.id === item).passlist) await asGod('pass', { issue: SEL, check: c.id })
+      await asGod('deliver', { issue: SEL, item })
+    }
+    await deliver(did('O trilho de ícones na guia estreita'))
     await req('approve', { issue: SEL, items: [did('O trilho de ícones na guia estreita')] })
-    await asGod('deliver', { issue: SEL, item: did('A barra lateral com os sete tipos') })
+    await deliver(did('A barra lateral com os sete tipos'))
     // "Precisa de você" (needs): three answered, two open.
     for (const [q, opts] of [
       ['Ícones da barra: os do tether ou os do Phosphor?', ['os do tether', 'Phosphor']],
@@ -302,7 +307,7 @@ test('the issue header: what waits, Propriedades folded and open, its live value
     await until(() => inView(pane.locator('[data-wf="head"]').first()), 5_000, 'the workflow section to come into view')
     await top()
     await row('channel').locator('.is-pv-menu').click()
-    assert.deepEqual(await menuIds(), ['issues.channel-go', 'issues.channel-swap', 'issues.channel-unlink'], 'the channel\'s menu')
+    assert.deepEqual(await menuIds(), ['issues.channel-go', 'issues.channel-beside', 'issues.channel-swap', 'issues.channel-unlink'], 'the channel\'s menu')
     await closeMenu()
     await row('channel').locator('.is-chan').click({ button: 'right' })
     assert.equal((await menuIds())[0], 'issues.channel-go', 'the right button opens the same menu')

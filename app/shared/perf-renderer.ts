@@ -359,11 +359,13 @@ export class RendererPerfStore {
   private prioritySamples = 0
   private belowRaised = 0
   private latestEcho: EchoSummary | null = null
+  /** Told every incident, reported by the window or raised by the main. */
+  onIncident: ((i: RendererIncident) => void) | undefined
 
   report(r: RendererReport): void {
-    if (r.t === 'summary') { this.summaries.push(r.summary); this.latestEcho = r.summary.echo } else this.incidents.push(r.incident)
+    if (r.t === 'summary') { this.summaries.push(r.summary); this.latestEcho = r.summary.echo } else this.incident(r.incident)
   }
-  incident(i: RendererIncident): void { this.incidents.push(i) }
+  incident(i: RendererIncident): void { this.incidents.push(i); this.onIncident?.(i) }
   samplePriority(at: number, priority: number | null): PrioritySample {
     const s = { at, priority, name: priorityName(priority) }
     this.priorities.push(s)

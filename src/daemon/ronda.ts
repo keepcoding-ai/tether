@@ -77,9 +77,9 @@ export function buildChannelText(r: Pick<Ronda, 'nudge' | 'criterion' | 'setBy'>
   return line ? `${line}\n${text}` : text
 }
 
-/** The stimulus `off` answers when the ronda has a criterion and the call was not forced. */
-export function criterionStimulus(criterion: string): string {
-  return `Esta ronda tem um critério de parada: ${criterion}. Você cumpriu? Se não cumpriu, não deveria cumprir antes de parar? Para parar mesmo assim, use --off --force.`
+/** The stimulus `off` answers when the ronda has a criterion and the call was not forced; `force`: how the caller forces it. */
+export function criterionStimulus(criterion: string, force = '--off --force'): string {
+  return `Esta ronda tem um critério de parada: ${criterion}. Você cumpriu? Se não cumpriu, não deveria cumprir antes de parar? Para parar mesmo assim, use ${force}.`
 }
 
 export interface RondaChange {
@@ -118,6 +118,49 @@ export function applyChange(cur: Ronda | undefined, change: RondaChange, now: nu
     changed = true
   }
   return { ronda: next, outcome: !cur ? 'created' : changed ? 'updated' : 'unchanged' }
+}
+
+/** The ronda as the slot's state carries it (protocol.ts SlotState.ronda). */
+export type RondaView = Ronda & { due?: boolean; channel?: 'listening' | 'none' }
+
+// What the agent reads back, from the CLI (src/cli/ronda.ts) and from the MCP tools (ronda-tools.ts) alike.
+
+function clock(iso: string): string {
+  const d = new Date(iso)
+  const p = (n: number): string => String(n).padStart(2, '0')
+  return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
+}
+
+/** The pane's ronda, or that it is off. */
+export function describeRonda(r: RondaView | null | undefined): string {
+  if (!r) return 'Ronda desligada neste painel.\n'
+  const lines = [
+    `Ronda ligada: a cada ${formatInterval(r.intervalMs)}.`,
+    r.due ? 'Próximo cutucão: já na hora, esperando o agente ficar ocioso.' : `Próximo cutucão: ${clock(r.nextAt)}.`,
+    `Cutucão extra: ${r.nudge ?? '(nenhum)'}${r.nudge && r.setBy?.nudge ? ' (posto de longe, pela pessoa)' : ''}`,
+    `Critério de parada: ${r.criterion ?? '(nenhum)'}${r.criterion && r.setBy?.criterion ? ' (posto de longe, pela pessoa)' : ''}`,
+  ]
+  if (r.channel === 'listening') lines.push('Canal: ouvindo (o cutucão chega ao agente por dentro, sem tocar a caixa de texto).')
+  else if (r.channel === 'none') lines.push('Canal: sem canal agora (o agente não está rodando ou ainda não conectou); a ronda espera o canal para cutucar.')
+  if (r.lastAt) lines.push(`Último cutucão: ${clock(r.lastAt)}.`)
+  return lines.join('\n') + '\n'
+}
+
+/** The answer to a `set`; `defaulted`: the call named no interval. */
+export function describeRondaSet(outcome: string | undefined, r: RondaView | null | undefined, defaulted: boolean): string {
+  const head = outcome === 'created' ? `Ronda ligada${defaulted ? ` (padrão ${RONDA_DEFAULT_INTERVAL})` : ''}.`
+    : outcome === 'updated' ? 'Ronda atualizada.'
+    : 'A ronda já está ligada assim; nada mudou.'
+  return `${head}\n${describeRonda(r)}${r ? `Texto que o tether vai enviar pelo canal: ${buildChannelText(r)}\n` : ''}`
+}
+
+/** The answer to an `off` that went through. */
+export function describeRondaOff(outcome: string | undefined): string {
+  return outcome === 'was-off' ? 'A ronda já estava desligada.\n' : 'Ronda desligada.\n'
+}
+
+export function describeRondaUnavailable(why: string): string {
+  return `Ronda indisponível neste painel: ${why}\n`
 }
 
 export function isRonda(x: unknown): x is Ronda {

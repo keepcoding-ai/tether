@@ -1,6 +1,6 @@
-// E2E of the "Claude pela Soul" pane with everything real in the middle: the app (hidden window, own home and pipe) starts its own
+// E2E of a pane of the retired claude-soul agent (extensions/claude-soul), on for who already had its choice written, with everything real in the middle: the app (hidden window, own home and pipe) starts its own
 // tetherd; the pane runs the hands (TETHER_HANDS_CMD), which connects to a Soul served on this machine and launches Claude Code with
-// the model served by a Soul agent. Nothing touches the person's tether. Steps:
+// the Soul agent present, which also serves the model. Nothing touches the person's tether. Steps:
 //   1. the profile (agent `claude-soul`, the hands' connection flags) is seeded in profiles.json; the pane is opened by the app's own
 //      "+ Novo painel" dialog;
 //   2. the test waits for Claude Code's prompt, answering the start dialogs the hands' fresh Claude home shows (folder trust,
@@ -65,14 +65,15 @@ async function launch(home: string, pipe: string): Promise<{ app: ElectronApplic
   return { app, page }
 }
 
-test('Claude pela Soul: the hands opens Claude Code on a Soul agent, it answers through the conductor and resumes its session', { timeout: 900_000 }, async () => {
+test('claude-soul: the hands opens Claude Code on a Soul agent, it answers through the conductor and resumes its session', { timeout: 900_000 }, async () => {
   const build = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit' })
   assert.equal(build.status, 0, 'app build failed')
   mkdirSync(SHOTS, { recursive: true })
   const home = tempHome()
   const work = mkdtempSync(join(tmpdir(), 'tether-claude-soul-work-'))
+  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { enabled: ['claude-soul'] } }))
   writeFileSync(join(home, 'profiles.json'), JSON.stringify({ v: 1, profiles: [
-    { id: PROFILE, name: 'Claude pela Soul (teste)', agent: 'claude-soul', args: ['-S', SOUL_STORE, '-H', SOUL_HOST, '-a', SOUL_AGENT] },
+    { id: PROFILE, name: 'Claude Code pelo hands (teste)', agent: 'claude-soul', args: ['-S', SOUL_STORE, '-H', SOUL_HOST, '-a', SOUL_AGENT] },
   ] }))
   const pipe = uniquePipe(home)
   const daemons: Owned[] = []
@@ -167,7 +168,7 @@ test('Claude pela Soul: the hands opens Claude Code on a Soul agent, it answers 
     assert.equal(first.kind, 'claude-soul')
     const cmd1 = (await identify(first.pid))?.cmd ?? ''
     note(`guia aberta ${slotId}, pid ${first.pid}: ${cmd1.replace(/--settings\s+\S+/, '--settings …').slice(0, 400)}`)
-    assert.match(cmd1, /launch claude --proxy --/, 'the hands launches claude')
+    assert.match(cmd1, /launch claude --(?: |$)/, 'the hands launches claude')
     await shot(page, '01-guia-aberta.png')
 
     // ---- 2. Claude Code's prompt ----

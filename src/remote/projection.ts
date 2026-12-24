@@ -14,9 +14,10 @@ import { ENV_MAX, PROC_NEW_ERROR_CODES } from './procs-new.ts'
 import { CREATE_ERROR_CODES, createOptionsView, createSlotAnswer, type CreateOptions, type CreateSlotAnswer } from './create.ts'
 import { b64url, utf8, type Bytes } from './bytes.ts'
 import { IMAGE_TYPES, OTHER_TYPE } from './files.ts'
-import { NOTE_BASE_RE, NOTE_FILE_MAX, NOTE_PANE_RE, NOTE_PANE_TYPES } from './items.ts'
+import { ISSUE_STAGES, NOTE_BASE_RE, NOTE_FILE_MAX, NOTE_PANE_RE, NOTE_PANE_TYPES } from './items.ts'
 import { PRESENCE, type Presence } from './constants.ts'
 import { sanitizeDeclaredName } from './content.ts'
+import { DIRECT_ASK_RE } from './direct.ts'
 import { knownScopes, type EvtName, type OpName, type ScopeFamily } from './scopes.ts'
 import { noticeTag, PUSH_BODIES, PUSH_TITLE, type PushKind, type PushNotice } from './webpush.ts'
 import { LAST_ANSWER_MAX_CHARS, PEEK_CLOSED_WHY, PEEK_SEQ_MAX, type PeekClosedWhy } from './peek.ts'
@@ -823,7 +824,9 @@ function uploaded(s: UploadedSource): Uploaded {
  * `lines`: what the pane's seal says (the terminal's line, the extensions' messages; the app shows the first that is not
  * "Esperando você" as what the agent is doing). Only while the app publishes (`live`); each one line, as a title is.
  */
-export interface RemotePane { id: string; type: string; icon: string; title: string; attention?: 'done' | 'waiting'; busy?: true; asleep?: true; exited?: true; lines?: string[] }
+export interface RemotePane { id: string; type: string; icon: string; title: string; attention?: 'done' | 'waiting'; busy?: true; asleep?: true; exited?: true; lines?: string[]; labels?: string[] }
+/** A label of the person's catalog; a pane names the ones it wears by id. */
+export interface RemoteLabel { id: string; name: string; color: string; icon: string }
 export interface RemoteDesk { id: string; name: string; color: string; kind: 'queue' | 'system' | 'drawer'; asleep: boolean; icon?: string; panes: RemotePane[] }
 export interface RemoteOwner { id: string; name: string }
 export interface RemoteChannel {
@@ -845,7 +848,7 @@ export interface RemoteAgent { id: string; kind: string; name: string; emblem?: 
 export interface RemoteClosed { slotId: string; kind: string; name: string; title?: string; endedAt?: string }
 /** The entry of the Regency's model as a device gets it: the shape of RegencyInput (extensions/regency/model.ts), field by field. */
 export interface RemoteRegencyInput {
-  desks: { desks: RemoteDesk[] }
+  desks: { desks: RemoteDesk[]; labels?: RemoteLabel[] }
   owners: { desk: Record<string, RemoteOwner>; pane: Record<string, RemoteOwner> }
   channels: RemoteChannel[]
   channelMarks: Record<string, RemoteChannelMarks>
@@ -866,6 +869,8 @@ export interface RegencyTreeSource {
 }
 
 const TREE_DESKS_MAX = 256
+const TREE_LABELS_MAX = 128
+const TREE_PANE_LABELS_MAX = 32
 const TREE_PANES_MAX = 512
 const TREE_CHANNELS_MAX = 512
 const TREE_AGENTS_MAX = 1024
@@ -884,8 +889,14 @@ function remotePane(v: unknown, home: string | undefined, live: boolean): Remote
     {
       attention: oneOf(p.attention, ['done', 'waiting'] as const), busy: p.busy === true ? true : undefined, asleep: p.asleep === true ? true : undefined, exited: p.exited === true ? true : undefined,
       lines: lines.length > 0 ? lines : undefined,
+      labels: Array.isArray(p.labels) && p.labels.length > 0 ? arr(p.labels, TREE_PANE_LABELS_MAX).map(x => idOf(x)) : undefined,
     },
   )
+}
+
+function remoteLabel(v: unknown, home: string | undefined): RemoteLabel {
+  const l = rec(v)
+  return { id: idOf(l.id), name: label(l.name, 32, home), color: short(l.color), icon: short(l.icon) }
 }
 
 function remoteDesk(v: unknown, home: string | undefined, live: boolean): RemoteDesk {
@@ -970,7 +981,10 @@ export function regencyTree(s: RegencyTreeSource): RegencyTree {
   const owner = (x: unknown): RemoteOwner => ({ id: idOf(rec(x).id), name: label(rec(x).name, 64, home) })
   const input = opt<RemoteRegencyInput>(
     {
-      desks: { desks: arr(rec(i.desks).desks, TREE_DESKS_MAX).map(d => remoteDesk(d, home, live)) },
+      desks: opt<RemoteRegencyInput['desks']>(
+        { desks: arr(rec(i.desks).desks, TREE_DESKS_MAX).map(d => remoteDesk(d, home, live)) },
+        { labels: Array.isArray(rec(i.desks).labels) ? arr(rec(i.desks).labels, TREE_LABELS_MAX).map(l => remoteLabel(l, home)) : undefined },
+      ),
       owners: { desk: byId(owners.desk, owner), pane: byId(owners.pane, owner) },
       channels: arr(i.channels, TREE_CHANNELS_MAX).map(c => remoteChannel(c, home)),
       channelMarks: byId(i.channelMarks, x => remoteMarks(x, s.channels === true)),
@@ -1125,7 +1139,14 @@ export interface DirectEventBody {
   pos?: number
 }
 /** The card on the screen (extensions/for-agents/conductor-api.ts Detected). */
-export interface DirectCardBody { state: 'busy' | 'idle' | 'unknown' | 'permission' | 'question' | 'dialog'; card?: { title: string; text: string; options: { id: string; label: string }[] } }
+export interface DirectCardBody {
+  state: 'busy' | 'idle' | 'unknown' | 'permission' | 'question' | 'dialog'
+  /** The question's name: what `direct.answer` gives back. */
+  id?: string
+  /** `said`: the same question in the person's language. The rows of a question answered with keys do not go (the app only). */
+  card?: { title: string; text: string; options: DirectOptionBody[]; said?: { title: string; text?: string; options: DirectOptionBody[] } }
+}
+export interface DirectOptionBody { id: string; label: string }
 export interface DirectAnswerSource { answer: unknown; home?: string }
 
 /** The most of one event's text a device gets (an agent's answer as the last answer gives it); `cut` says the rest stayed. */
@@ -1169,8 +1190,11 @@ function directCardOf(v: unknown, home: string | undefined): DirectCardBody {
   const state = oneOf(d.state, CARD_STATES) ?? 'unknown'
   if (state !== 'permission' && state !== 'question' && state !== 'dialog') return { state: state === 'busy' || state === 'idle' ? state : 'unknown' }
   const c = rec(d.card)
-  const options = arr(c.options, 16).map(rec).filter((o) => typeof o.id === 'string' && OPTION_ID_RE.test(o.id)).map((o) => ({ id: o.id as string, label: label(o.label, 200, home) }))
-  return { state, card: { title: label(c.title, 200, home), text: convText(c.text, DIRECT_DETAIL_MAX, home).text, options } }
+  const optionsOf = (v: unknown): DirectOptionBody[] => arr(v, 16).map(rec).filter((o) => typeof o.id === 'string' && OPTION_ID_RE.test(o.id)).map((o) => ({ id: o.id as string, label: label(o.label, 200, home) }))
+  const s = c.said === undefined ? undefined : rec(c.said)
+  const said = s && { title: label(s.title, 200, home), ...(s.text !== undefined ? { text: convText(s.text, DIRECT_DETAIL_MAX, home).text } : {}), options: optionsOf(s.options) }
+  const card = { title: label(c.title, 200, home), text: convText(c.text, DIRECT_DETAIL_MAX, home).text, options: optionsOf(c.options), ...(said ? { said } : {}) }
+  return { state, ...(typeof d.id === 'string' && DIRECT_ASK_RE.test(d.id) ? { id: d.id } : {}), card }
 }
 
 const directRefusal = (a: Record<string, unknown>): { ok: false; reason: string } =>
@@ -1264,13 +1288,30 @@ const counted = (v: unknown, keys: readonly string[]): Record<string, number> =>
 
 // -- issues
 
-export const ISSUE_STAGE_NAMES = ['planning', 'doing', 'presenting', 'closed'] as const
+// The phone's app is released apart from tetherd and nothing is negotiated: one answer carries both readings, since every
+// parser picks fields one by one. The stage `impeded` goes out as `doing` (which every phone knows) plus what a newer phone
+// reads: `moment` on the row (and on an act's answer), an `impeded` key in the counts, an `impeded` object on a board's
+// doing page. An older phone loses no issue from the lists and counts. What it cannot reach: the impeded cards of a board
+// past their first page (the joined page keeps the doing page's cursor).
+
+type AfarStage = Exclude<(typeof ISSUE_STAGES)[number], 'impeded'>
+/** A stage as it goes out; undefined for a name that is no stage. */
+function afarStage(v: unknown): { stage: AfarStage; moment?: 'impeded' } | undefined {
+  const stage = oneOf(v, ISSUE_STAGES)
+  return stage === undefined ? undefined : stage === 'impeded' ? { stage: 'doing', moment: 'impeded' } : { stage }
+}
+/** The counts by stage: `doing` holds the impeded ones too, and `impeded` says how many of them they are. */
+function stageCounts(v: unknown): Record<string, number> {
+  const c = counted(v, ISSUE_STAGES)
+  return { ...c, doing: c.doing! + c.impeded! }
+}
+
 const PLAN_STATE_NAMES = ['planned', 'doing', 'blocked', 'done', 'parked'] as const
 const DELIVERABLE_STATE_NAMES = ['planned', 'delivered', 'approved', 'returned', 'parked'] as const
 const PAUSE_NAMES = ['suspended', 'hibernated'] as const
 
 export interface IssueSummaryBody {
-  id: string; number: number; title: string; stage: (typeof ISSUE_STAGE_NAMES)[number]
+  id: string; number: number; title: string; stage: AfarStage; moment?: 'impeded'
   rest?: (typeof PAUSE_NAMES)[number]; pause?: { kind: (typeof PAUSE_NAMES)[number]; reason?: string; byName?: string; at?: string; canReturn?: true }
   owner?: string; ownerName?: string; to?: string; toName?: string; openedByName?: string
   tags: string[]; channel?: string; desk?: string; created?: string; updated?: string; closedAt?: string
@@ -1283,17 +1324,17 @@ function issueSummary(v: unknown, home: string | undefined): IssueSummaryBody | 
   const s = rec(v)
   const id = itemId(s.id)
   const number = int(s.number, 1)
-  const stage = oneOf(s.stage, ISSUE_STAGE_NAMES)
-  if (!id || number === undefined || !stage) return undefined
+  const at = afarStage(s.stage)
+  if (!id || number === undefined || !at) return undefined
   const p = rec(s.pause)
   const kind = oneOf(p.kind, PAUSE_NAMES)
   const pause = kind ? opt<NonNullable<IssueSummaryBody['pause']>>({ kind }, { reason: tline(p.reason, ITEM_TITLE_MAX, home), byName: tline(p.byName, NAME_MAX, home), at: when(p.at), canReturn: bool(p.canReturn) }) : undefined
   return opt<IssueSummaryBody>({
-    id, number, title: label(s.title, ITEM_TITLE_MAX, home), stage, tags: names(s.tags, 40, home),
+    id, number, title: label(s.title, ITEM_TITLE_MAX, home), stage: at.stage, tags: names(s.tags, 40, home),
     withYou: int(s.withYou) ?? 0, questions: int(s.questions) ?? 0, delivered: int(s.delivered) ?? 0, approved: int(s.approved) ?? 0, deliverables: int(s.deliverables) ?? 0,
     counts: counted(s.counts, PLAN_STATE_NAMES) as IssueSummaryBody['counts'],
   }, {
-    rest: oneOf(s.rest, PAUSE_NAMES), pause,
+    moment: at.moment, rest: oneOf(s.rest, PAUSE_NAMES), pause,
     owner: itemId(s.owner), ownerName: tline(s.ownerName, NAME_MAX, home), to: itemId(s.to), toName: tline(s.toName, NAME_MAX, home), openedByName: tline(s.openedByName, NAME_MAX, home),
     channel: itemId(s.channel), desk: itemId(s.desk), created: when(s.created), updated: when(s.updated), closedAt: when(s.closedAt),
     now: tline(s.now, ITEM_TITLE_MAX, home), question: tline(s.question, ITEM_TITLE_MAX, home), askSince: when(s.askSince), outcome: tline(s.outcome, ITEM_TITLE_MAX, home),
@@ -1305,7 +1346,7 @@ const issueSummaries = (v: unknown, max: number, home: string | undefined): Issu
 /** `issues.list`: a page of summaries, how many match, how many in each stage, the next page's cursor. */
 function issuesList(s: ItemsAnswerSource): { issues: IssueSummaryBody[]; total: number; counts: Record<string, number>; next?: string; hibernated?: number } {
   const a = rec(s.answer)
-  return optx({ issues: issueSummaries(a.issues, ITEMS_ROWS_MAX, s.home), total: int(a.total) ?? 0, counts: counted(a.counts, ISSUE_STAGE_NAMES) }, { next: itemsCursor(a.next), hibernated: int(a.hibernated) || undefined })
+  return optx({ issues: issueSummaries(a.issues, ITEMS_ROWS_MAX, s.home), total: int(a.total) ?? 0, counts: stageCounts(a.counts) }, { next: itemsCursor(a.next), hibernated: int(a.hibernated) || undefined })
 }
 const itemsCursor = (v: unknown): string | undefined => (typeof v === 'string' && v.length <= 200 && !/[\u0000-\u001f\u007f]/.test(v) ? v : undefined)
 
@@ -1317,6 +1358,12 @@ function itemBase(v: Record<string, unknown>, home: string | undefined): { id: s
 }
 function list<T>(v: unknown, f: (x: Record<string, unknown>) => T | undefined): T[] {
   return arr(v, ITEMS_LIST_MAX).map((x) => f(rec(x))).filter((x): x is T => x !== undefined)
+}
+
+/** A check of a deliverable's passlist: its words and whether it passed; who passed it and when do not go. */
+function checkOf(v: Record<string, unknown>, home: string | undefined): { id: string; text: string; passed: boolean } | undefined {
+  const id = itemId(v.id)
+  return id ? { id, text: ttext(v.text, ITEMS_ITEM_TEXT_MAX, home).text, passed: typeof v.passed === 'object' && v.passed !== null } : undefined
 }
 
 export interface IssueDocBody {
@@ -1338,7 +1385,7 @@ function issueDoc(s: ItemsAnswerSource): IssueDocBody | Record<string, never> {
     questions: list(a.questions, (q) => { const b = itemBase(q, h); return b && optx({ ...b, state: oneOf(q.state, ['open', 'resolved'] as const) ?? 'open' }, { detail: tmulti(q.detail, ITEMS_ITEM_TEXT_MAX, h), suggestion: tmulti(q.suggestion, ITEMS_ITEM_TEXT_MAX, h), options: q.options === undefined ? undefined : arr(q.options, 32).map((o) => label(o, ITEM_TITLE_MAX, h)), answer: tmulti(q.answer, ITEMS_ITEM_TEXT_MAX, h), resolvedAt: when(q.resolvedAt), resolvedByName: tline(q.resolvedByName, NAME_MAX, h) }) }),
     plan: list(a.plan, (p) => { const b = itemBase(p, h); return b && optx({ ...b, state: oneOf(p.state, PLAN_STATE_NAMES) ?? 'planned' }, { parent: itemId(p.parent), redo: itemId(p.redo) }) }),
     yours: list(a.yours, (y) => { const b = itemBase(y, h); return b && { ...b, done: y.done === true } }),
-    deliverables: list(a.deliverables, (x) => { const b = itemBase(x, h); return b && optx({ ...b, state: oneOf(x.state, DELIVERABLE_STATE_NAMES) ?? 'planned', round: int(x.round, 1) ?? 1 }, { how: tmulti(x.how, ITEMS_ITEM_TEXT_MAX, h), milestone: itemId(x.milestone), note: tmulti(x.note, ITEMS_ITEM_TEXT_MAX, h), deliveredAt: when(x.deliveredAt), deliveredByName: tline(x.deliveredByName, NAME_MAX, h), decidedAt: when(x.decidedAt), decidedByName: tline(x.decidedByName, NAME_MAX, h) }) }),
+    deliverables: list(a.deliverables, (x) => { const b = itemBase(x, h); return b && optx({ ...b, state: oneOf(x.state, DELIVERABLE_STATE_NAMES) ?? 'planned', round: int(x.round, 1) ?? 1, passlist: list(x.passlist, (c) => checkOf(c, h)) }, { description: tmulti(x.description, ITEMS_ITEM_TEXT_MAX, h), milestone: itemId(x.milestone), note: tmulti(x.note, ITEMS_ITEM_TEXT_MAX, h), deliveredAt: when(x.deliveredAt), deliveredByName: tline(x.deliveredByName, NAME_MAX, h), decidedAt: when(x.decidedAt), decidedByName: tline(x.decidedByName, NAME_MAX, h) }) }),
   }
   if (d.cut) out.cut = true
   if (Array.isArray(a.workflow) && a.workflow.length > 0) out.workflow = list(a.workflow, (r) => itemBase(r, h))
@@ -1416,26 +1463,39 @@ function boardRead(s: ItemsAnswerSource): { board?: BoardBody } {
   const b = boardOf(rec(s.answer).board, s.home)
   return b ? { board: b } : {}
 }
-interface StagePageBody { stage: (typeof ISSUE_STAGE_NAMES)[number]; issues: IssueSummaryBody[]; total: number; next?: string }
-/** `boards.issues`: the first page of each stage of the board (as its filter lets in), with the board's revision. */
+interface StagePageBody { stage: (typeof ISSUE_STAGES)[number]; issues: IssueSummaryBody[]; total: number; next?: string; impeded?: { total: number; next?: string } }
+/**
+ * `boards.issues`: the first page of each stage of the board (as its filter lets in), with the board's revision. The impeded
+ * page goes inside the doing one (its rows after, the totals summed, its own total and cursor in `impeded`); a board with no
+ * doing page has it go out as the doing one.
+ */
 function boardIssues(s: ItemsAnswerSource): { id: string; rev: number; stages: StagePageBody[] } {
   const a = rec(s.answer)
-  const stages = arr(a.stages, 4).map(rec).flatMap((p): StagePageBody[] => {
-    const stage = oneOf(p.stage, ISSUE_STAGE_NAMES)
+  const stages = arr(a.stages, ISSUE_STAGES.length).map(rec).flatMap((p): StagePageBody[] => {
+    const stage = oneOf(p.stage, ISSUE_STAGES)
     return stage ? [opt<StagePageBody>({ stage, issues: issueSummaries(p.issues, ITEMS_ROWS_MAX, s.home), total: int(p.total) ?? 0 }, { next: itemsCursor(p.next) })] : []
   })
+  const at = stages.findIndex((p) => p.stage === 'impeded')
+  if (at >= 0) {
+    const [held] = stages.splice(at, 1) as [StagePageBody]
+    let doing = stages.find((p) => p.stage === 'doing')
+    if (!doing) stages.splice(at, 0, (doing = { stage: 'doing', issues: [], total: 0 }))
+    doing.issues = [...doing.issues, ...held.issues]
+    doing.total += held.total
+    doing.impeded = opt<NonNullable<StagePageBody['impeded']>>({ total: held.total }, { next: held.next })
+  }
   return { id: itemId(a.id) ?? '', rev: int(a.rev) ?? 0, stages }
 }
-/** `boards.more`: the next page of one stage. */
+/** `boards.more`: the next page of one stage; `stage` is the one asked, `impeded` included (only a phone that knows it asks). */
 function boardMore(s: ItemsAnswerSource): { id: string; stage?: string; issues: IssueSummaryBody[]; next?: string } {
   const a = rec(s.answer)
-  return optx({ id: itemId(a.id) ?? '', issues: issueSummaries(a.issues, ITEMS_ROWS_MAX, s.home) } as { id: string; stage?: string; issues: IssueSummaryBody[]; next?: string }, { stage: oneOf(a.stage, ISSUE_STAGE_NAMES), next: itemsCursor(a.next) })
+  return optx({ id: itemId(a.id) ?? '', issues: issueSummaries(a.issues, ITEMS_ROWS_MAX, s.home) } as { id: string; stage?: string; issues: IssueSummaryBody[]; next?: string }, { stage: oneOf(a.stage, ISSUE_STAGES), next: itemsCursor(a.next) })
 }
 
 /** `boards.act`: the issue's stage after the act and what waits for the person in it. */
-function boardActed(s: ItemsAnswerSource): { stage?: string; withYou: number } {
+function boardActed(s: ItemsAnswerSource): { stage?: string; moment?: 'impeded'; withYou: number } {
   const a = rec(s.answer)
-  return optx({ withYou: int(a.withYou) ?? 0 } as { stage?: string; withYou: number }, { stage: oneOf(a.stage, ISSUE_STAGE_NAMES) })
+  return { withYou: int(a.withYou) ?? 0, ...afarStage(a.stage) }
 }
 
 // -- efforts
@@ -1446,7 +1506,7 @@ export interface EffortSummaryBody {
   id: string; title: string; status: (typeof EFFORT_STATUS_NAMES)[number]; owner?: string; ownerName?: string; desk?: string; deskName?: string
   labels: string[]; now?: string; next?: string; link?: string; channel?: string; openDecisions: number
   question?: { id: string; text: string; askedByName?: string }; attachments: number
-  checklist?: { agent: { done: number; total: number }; user: { done: number; total: number } }; updated?: string
+  checklist?: { agent: { done: number; total: number }; user: { done: number; total: number } }; updated?: string; closedAt?: string
 }
 
 const checkCount = (v: unknown): EffortSummaryBody['checklist'] | undefined => {
@@ -1466,7 +1526,7 @@ function effortSummary(v: unknown, home: string | undefined): EffortSummaryBody 
     owner: itemId(e.owner), ownerName: tline(e.ownerName, NAME_MAX, home), desk: itemId(e.desk), deskName: tline(e.deskName, NAME_MAX, home),
     now: tline(e.now, ITEM_TITLE_MAX, home), next: tline(e.next, ITEM_TITLE_MAX, home), link: tline(e.link, ITEM_TITLE_MAX, home), channel: itemId(e.channel),
     question: qid ? optx({ id: qid, text: label(q.text, ITEM_TITLE_MAX, home) }, { askedByName: tline(q.askedByName, NAME_MAX, home) }) : undefined,
-    checklist: checkCount(e.checklist), updated: when(e.updated),
+    checklist: checkCount(e.checklist), updated: when(e.updated), closedAt: when(e.closedAt),
   })
 }
 
@@ -1529,7 +1589,7 @@ function effortRead(s: ItemsAnswerSource): Record<string, unknown> {
 }
 /** The effort's own fields a summary reads (never `code`, `extra`, or the rest of the record). */
 const pickEffort = (e: Record<string, unknown>): Record<string, unknown> =>
-  ({ id: e.id, title: e.title, status: e.status, owner: e.owner, ownerName: e.ownerName, desk: e.desk, deskName: e.deskName, labels: e.labels, now: e.now, next: e.next, link: e.link, channel: e.channel, updated: e.updated })
+  ({ id: e.id, title: e.title, status: e.status, owner: e.owner, ownerName: e.ownerName, desk: e.desk, deskName: e.deskName, labels: e.labels, now: e.now, next: e.next, link: e.link, channel: e.channel, updated: e.updated, closedAt: e.closedAt })
 
 const effortActivity = (s: ItemsAnswerSource): { entries: EffortActivityBody[] } => ({ entries: effortEntries(s.answer, s.home) })
 /** `efforts.answer`: the decision as it is now. */
@@ -1880,6 +1940,7 @@ export const RESULTS = {
   'panes.suspend': appActed,
   'panes.move': appActed,
   'panes.close': appActed,
+  'panes.label': appActed,
   'closed.reopen': appActed,
   'closed.forget': appActed,
   'owners.give': appActed,

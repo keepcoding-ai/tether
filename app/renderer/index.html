@@ -19,6 +19,7 @@
   <link rel="stylesheet" href="../../extensions/settings-screen/settings.css">
   <link rel="stylesheet" href="../../extensions/quick-actions/quick-actions.css">
   <link rel="stylesheet" href="../../extensions/perf-screen/perf.css">
+  <link rel="stylesheet" href="../../extensions/faults-screen/faults.css">
   <link rel="stylesheet" href="../../extensions/panel-pad-manager/manager.css">
   <link rel="stylesheet" href="extensions.css">
   <link rel="stylesheet" href="bell.css">
@@ -34,6 +35,9 @@
   <link rel="stylesheet" href="../../extensions/computer/computer.css">
   <link rel="stylesheet" href="../../extensions/processes/processes.css">
   <link rel="stylesheet" href="../../extensions/channels/renderer/channels.css">
+  <link rel="stylesheet" href="../../extensions/channels/renderer/pair-card.css">
+  <link rel="stylesheet" href="../../extensions/channels/renderer/pair-tools.css">
+  <link rel="stylesheet" href="../../extensions/soul/renderer/soul-chat.css">
   <link rel="stylesheet" href="../../extensions/regency/renderer/regency.css">
   <link rel="stylesheet" href="../../extensions/efforts/renderer/efforts.css">
   <link rel="stylesheet" href="../../extensions/efforts/renderer/views.css">
@@ -96,6 +100,7 @@
             <dt>versão</dt><dd id="conn-version">—</dd>
             <dt>agentes</dt><dd id="conn-agents">—</dd>
           </dl>
+          <div id="conn-update" hidden></div>
           <button id="conn-restart" type="button"><span class="i" data-icon="arrow-clockwise"></span>Reiniciar o tetherd</button>
         </div>
       </div>
@@ -250,6 +255,7 @@
             <span class="field-error" data-for="name" hidden></span>
           </label>
         </div>
+        <div id="derived-conductor" class="field"><!-- derived-conductor.ts --></div>
         <label id="derived-command-field" class="field">
           <span>Comando</span>
           <span class="row">

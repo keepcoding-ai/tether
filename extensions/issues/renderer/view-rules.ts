@@ -6,9 +6,11 @@
 // The renderer must not load zod, so nothing here imports schema.ts at run time (types only); the plan's walk is plan-walk.ts,
 // the same one the daemon reads.
 import { pauseWaits, USER } from '../rules.ts'
-import { derivePlan, type PlanView } from '../plan-walk.ts'
+import type { HoldView } from './hold-rows.ts'
+import { impededBy, type ImpededTurn } from '../hold-view.ts'
+import { derivePlan, milestoneCounts, type PlanView } from '../plan-walk.ts'
 import { channelWord, type ChannelInfo } from './channel-rules.ts'
-import { DELIVERABLE_STATE_NAME, PAUSE_NAME, planStateCount, PROP_LABEL, SECTION_TITLE, STAGE_NAME, STATE_WORD, deliveryState, milestoneCount, type SectionKey } from '../words.ts'
+import { checkCount, DELIVERABLE_STATE_NAME, IMPEDE, PAUSE_NAME, planStateCount, PROP_LABEL, SECTION_TITLE, STAGE_NAME, STATE_WORD, deliveryState, milestoneCount, type SectionKey } from '../words.ts'
 import { servesOf, visionOf, withOutside, type ServesView } from './vision-view-rules.ts'
 import type { Deliverable, DeliverableState, IssueDocument, PauseKind, PlanCounts, PlanItem, PlanState, Question, Stage, Summary, SummaryPause, Yours } from '../schema.ts'
 
@@ -20,7 +22,7 @@ export const plural = (n: number, one: string, many: string): string => `${n} ${
 // the daemon's own sentences read it too. They are re-exported here for the screen's files.
 export { STAGE_NAME, STATE_WORD, DELIVERABLE_STATE_NAME, SECTION_TITLE, type SectionKey }
 export const STAGE_TIP: Record<Stage, string> = {
-  planning: 'por começar, ou parada', doing: 'alguém está tocando, ou espera uma resposta', presenting: 'tudo entregue, nada pendente', closed: 'acabou',
+  planning: 'por começar', impeded: 'começou, e agora ninguém está tocando', doing: 'alguém está tocando', presenting: 'tudo entregue, nada pendente', closed: 'acabou',
 }
 
 /** How a person is named: the person herself is "você". */
@@ -87,6 +89,8 @@ export interface HeaderView {
   hasDescription: boolean
   /** Empty in the light form: there the properties bar is all the header holds besides the title. */
   parts: HeaderPart[]
+  /** The issue is impeded: whose turn it is, said beside the state, in both forms. */
+  turn?: TurnView
   /** The strip under the header of an issue that is closed or rests, with the act that brings it back. `more`: the pause's reason and age. */
   strip?: StripView
 }
@@ -96,8 +100,24 @@ export interface StripView { icon: 'check-circle' | 'pause-circle' | 'moon'; tex
 const PAUSED_LINE: Record<PauseKind, string> = { suspended: 'Parada: ninguém mexe nela até voltar.', hibernated: 'Dormindo: ninguém mexe nela até voltar.' }
 const PAUSED_STRIP: Record<PauseKind, string> = { suspended: 'Suspensa. O dono parou onde estava.', hibernated: 'Hibernada. Fica na lista de hibernadas até você chamar.' }
 
-/** The first thing that waits for the person, as "com você" names it: the oldest open question, else the first delivery she has to check. */
+/** The check icon: what it waited for was answered, and the owner has only to read it. `silent`: it is the person's because the owner does not answer, so the way is to what impedes the issue. */
+export interface TurnView { icon: 'you' | 'question' | 'flag' | 'memory' | 'pause' | 'alarm' | 'check'; words: string; issue?: { id: string; number: number }; tip: string; silent?: true }
+
+const TURN_ICON: Readonly<Record<ImpededTurn, TurnView['icon']>> = { you: 'you', to: 'question', owner: 'question', issue: 'flag', machine: 'memory', paused: 'pause' }
+
+/** Whose turn it is in an impeded issue; undefined in any other moment. */
+export function turnOf(doc: IssueDocument, now: number): TurnView | undefined {
+  const by = impededBy(doc.summary, now)
+  if (!by) return undefined
+  const wait = by.from === 'hold' ? doc.summary.hold?.question : undefined
+  const answered = by.turn === 'owner' && wait !== undefined && doc.questions.some((q) => q.id === wait && q.state !== 'open')
+  return { icon: by.late ? 'alarm' : answered ? 'check' : TURN_ICON[by.turn], words: by.words, ...(by.issue ? { issue: by.issue } : {}), tip: answered ? 'A pergunta já foi respondida' : by.reason, ...(by.from === 'silence' ? { silent: true as const } : {}) }
+}
+
+/** The first thing that waits for the person, as "com você" names it: the question that impedes the issue, the oldest open one, else the first delivery she has to check. */
 export function firstWaiting(doc: IssueDocument): string | undefined {
+  const { hold } = doc.summary
+  if (hold?.turn === 'you' && hold.question !== undefined && doc.questions.some((q) => q.id === hold.question && q.state === 'open')) return hold.question
   return doc.questions.find((q) => q.state === 'open')?.id ?? (doc.summary.to === USER ? doc.deliverables.find((d) => d.state === 'delivered')?.id : undefined)
 }
 
@@ -126,13 +146,19 @@ export function openPartsOf(s: Summary): OpenPart[] {
   return parts
 }
 
+/** Who closed it and with whose approval: the issue's header and the channel strip both say this, after `closedLead`. No `who`: the issue had no owner. */
+export function closedPartOf(s: Summary): Extract<HeaderPart, { kind: 'closed' }> {
+  return { kind: 'closed', ...(s.owner ? { who: nameOf(s.owner, s.ownerName), whoId: s.owner } : {}), aval: s.to === USER ? 'com o seu aval' : `com o aval de ${nameOf(s.to, s.toName)}` }
+}
+export const closedLead = (who: string | undefined): string => (who === undefined ? 'Encerrada' : 'Encerrada por')
+
 /** `now`: the moment, for the age of a pause (it comes from the caller). */
 export function headerOf(doc: IssueDocument, now: number, light: boolean = isLight(doc)): HeaderView {
   const s = doc.summary
   const head: HeaderView = { title: s.title, light, hasDescription: visionOf(doc.description).body.trim() !== '', parts: [] }
   if (s.closedAt !== undefined) {
     head.strip = { icon: 'check-circle', text: 'Encerrada. Tudo continua aqui.', act: { id: 'reopen', label: 'Reabrir' } }
-    if (!light) head.parts.push({ kind: 'closed', ...(s.owner ? { who: nameOf(s.owner, s.ownerName), whoId: s.owner } : {}), aval: s.to === USER ? 'com o seu aval' : `com o aval de ${nameOf(s.to, s.toName)}` })
+    if (!light) head.parts.push(closedPartOf(s))
     return head
   }
   const pause = s.pause
@@ -142,8 +168,12 @@ export function headerOf(doc: IssueDocument, now: number, light: boolean = isLig
       more: [...(pause.reason ? [pause.reason] : []), ageWords(pause.at, now)].join(' · '), act: { id: 'resume', label: 'Retomar' },
     }
   }
+  const turn = turnOf(doc, now)
+  if (turn) head.turn = turn
   if (light) return head
-  head.parts.push(...openPartsOf(s))
+  // The turn already says who must act and that nothing goes on: beside it only what it leaves out.
+  const by = impededBy(s, now)
+  head.parts.push(...openPartsOf(s).filter((p) => !by || (p.kind === 'with-you' && (by.words !== 'espera você' || by.from === 'silence')) || (p.kind === 'checking' && by.from !== 'delivery')))
   return head
 }
 
@@ -185,7 +215,7 @@ export function deskWord(id: string | undefined, name: string | undefined): stri
  * `main` ones: state, owner, to, channel. `workflow` is the counted rules of the document, when it has any.
  */
 export function propsOf(summary: Summary, channelOf?: (id: string) => ChannelInfo | undefined, deskNameOf?: (id: string) => string | undefined, workflow?: string): PropView[] {
-  const out: PropView[] = [{ key: 'state', label: PROP_LABEL.state, main: true, value: { kind: 'state', stage: summary.stage, word: STAGE_NAME[summary.stage], tip: `${STAGE_NAME[summary.stage]}: ${STAGE_TIP[summary.stage]}` } }]
+  const out: PropView[] = [{ key: 'state', label: PROP_LABEL.state, /* impeded, the line under the title says it, with the turn; the bar keeps the pause */ main: summary.stage !== 'impeded' || summary.pause !== undefined, value: { kind: 'state', stage: summary.stage, word: STAGE_NAME[summary.stage], tip: `${STAGE_NAME[summary.stage]}: ${STAGE_TIP[summary.stage]}` } }]
   if (summary.owner) out.push({ key: 'owner', label: PROP_LABEL.owner, tip: 'quem dirige', main: true, value: { kind: 'agent', id: summary.owner, name: nameOf(summary.owner, summary.ownerName) } })
   out.push({ key: 'to', label: PROP_LABEL.to, tip: 'quem recebe e dá o aval', main: true, value: { kind: 'agent', id: summary.to, name: nameOf(summary.to, summary.toName) } })
   out.push(summary.channel
@@ -202,14 +232,15 @@ export function propsOf(summary: Summary, channelOf?: (id: string) => ChannelInf
 
 /**
  * How many of the folded bar's values fit, whole, in `room` px: they leave from the last to the first, and while any is left out the
- * "+N" (`more` px wide) takes its place at the end. The first value always stays (it is the one that may be cut). `gap` is the bar's.
+ * "+N" (`more` px wide) takes its place at the end. The first `keep` values always stay (the last of them is the one that may be cut).
+ * `gap` is the bar's.
  */
-export function valuesThatFit(widths: readonly number[], room: number, gap: number, more: number): number {
+export function valuesThatFit(widths: readonly number[], room: number, gap: number, more: number, keep = 1): number {
   const total = (n: number): number => widths.slice(0, n).reduce((a, w) => a + w, 0) + Math.max(0, n - 1) * gap
   if (total(widths.length) <= room) return widths.length
   let n = widths.length - 1
-  while (n > 1 && total(n) + gap + more > room) n--
-  return Math.max(1, n)
+  while (n > keep && total(n) + gap + more > room) n--
+  return Math.min(widths.length, Math.max(keep, n))
 }
 
 const MONTHS = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez']
@@ -230,15 +261,20 @@ export function whenText(iso: string, now: number): string {
 
 // ---- rows ------------------------------------------------------------------------------------
 
-export interface Act { id: 'resolve' | 'approve' | 'return'; label: string; primary?: boolean }
+export interface Act { id: 'resolve' | 'approve' | 'return' | 'talk' | 'undo'; label: string; primary?: boolean }
 
 /** A row; `block`: the item has a markdown block (the sign shows, the text is read only when it is opened). */
 export type RowView = RowBody & { block?: true }
 type RowBody =
-  | { kind: 'question'; id: string; text: string; why?: string; detail?: string; suggestion?: string; options: string[]; open: boolean; answer?: string; /** Answered while the person still has her own text in the field. */ taken?: TakenView; acts: Act[] }
-  | { kind: 'deliverable'; id: string; text: string; state: DeliverableState | PlanState; word: string; tip?: string; round?: string; how?: string; howLabel: string; note?: string; /** The topics of the vision it serves; absent when the vision has none. */ serves?: ServesView; /** The attachment to look at before approving: a waiting delivery's, while it is still an attachment of the issue. */ file?: string; acts: Act[] }
+  | { kind: 'question'; id: string; text: string; why?: string; detail?: string; suggestion?: string; options: string[]; open: boolean; answer?: string; /** Answered while the person still has her own text in the field. */ taken?: TakenView; /** Answered and still drawn in "O que impede": the words before the answer. */ said?: string; acts: Act[] }
+  | { kind: 'deliverable'; id: string; text: string; state: DeliverableState | PlanState; word: string; round?: string; description?: string; passlist?: PasslistView; note?: string; /** The topics of the vision it serves; absent when the vision has none. */ serves?: ServesView; /** The attachment to look at before approving: a waiting delivery's, while it is still an attachment of the issue. */ file?: string; acts: Act[] }
   | { kind: 'plan'; id: string; text: string; why?: string; state: PlanState; /** Said only when it is not the ordinary run of things. */ word: string }
   | { kind: 'yours'; id: string; text: string; done: boolean }
+
+/** `pass`: the agent ran it and it held; `wait`: still to pass; `none`: delivered before there were passlists, so nobody knows. */
+export type CheckMark = 'pass' | 'wait' | 'none'
+/** The passlist of a deliverable. `of`: how many passed, absent when no mark was ever kept; `hint`: why there is none. */
+export interface PasslistView { count: string; of?: { passed: number; all: number }; hint?: string; checks: { id: string; text: string; mark: CheckMark }[] }
 
 /** What an open answer field says of a question somebody answered while the person wrote: who, and the answer it got (none: resolved without one). */
 export interface TakenView { line: string; answer?: string }
@@ -255,6 +291,15 @@ export function takenOf(q: Pick<Question, 'answer' | 'resolvedBy' | 'resolvedByN
     line: q.resolvedBy === USER ? `${did} por você noutra guia` : `${did} por ${q.resolvedByName || 'alguém'} enquanto você escrevia`,
     ...(q.answer ? { answer: q.answer } : {}),
   }
+}
+
+/** An answered question that still holds a step: who said what, and the way to take her own answer back. */
+export function answeredRow(view: RowView, q: Question): RowView {
+  if (view.kind !== 'question' || view.open) return view
+  const mine = q.resolvedBy === USER
+  const { answer: _, ...rest } = view
+  const said = `${mine ? 'Você' : nameOf(q.resolvedBy, q.resolvedByName) || 'Alguém'} ${q.answer ? 'respondeu:' : 'marcou como resolvida'}`
+  return { ...rest, said, ...(q.answer ? { answer: q.answer } : {}), acts: mine ? [{ id: 'undo', label: IMPEDE.undo }] : [] }
 }
 
 /** The row of a held question. */
@@ -291,20 +336,36 @@ export function deliverableState(d: Deliverable, walk: PlanView): { state: Deliv
   return { state, word: d.state === 'planned' ? STATE_WORD[state as PlanState] : DELIVERABLE_STATE_NAME[d.state] }
 }
 
+/**
+ * Undefined when there is no check. A piece delivered or approved with NO mark comes from before the passlist (the reading of the old
+ * file made its checks out of a text): it is said so, for "0 de 3" there would read as a failure. One mark is enough to count again.
+ */
+export function passlistOf(d: Pick<Deliverable, 'passlist' | 'state'>): PasslistView | undefined {
+  const all = d.passlist.length
+  if (all === 0) return undefined
+  const passed = d.passlist.filter((c) => c.passed).length
+  const old = passed === 0 && (d.state === 'delivered' || d.state === 'approved')
+  const checks = d.passlist.map((c) => ({ id: c.id, text: c.text, mark: old ? 'none' as const : c.passed ? 'pass' as const : 'wait' as const }))
+  if (!old) return { count: `${passed} de ${all}`, of: { passed, all }, checks }
+  const from = all === 1 ? 'A verificação veio' : 'As verificações vieram'
+  return { count: checkCount(all), hint: `Entregue antes de a passlist existir. ${from} do texto antigo, sem registro de passagem.`, checks }
+}
+
 /** `files`: the names of the issue's attachments; a `file` not among them was taken out, and the row shows no button for it. */
 export function deliverableRow(d: Deliverable, walk: PlanView, toPerson: boolean, serves?: ServesView, files?: readonly { name: string }[]): RowView {
   const { state, word: said } = deliverableState(d, walk)
   const waiting = d.state === 'delivered'
-  // What is not waiting is one line: its state word (a returned one says it in its note) and the way to check, in the tooltip.
+  // What waits says its state by its buttons, and a returned one by its note: neither has the word.
   const word = waiting || d.state === 'returned' ? '' : said
+  const passlist = passlistOf(d)
   const stop = (t: string): string => (/[.!?…]$/.test(t) ? '' : '.')
   return {
     kind: 'deliverable', id: d.id, text: d.text, state, word, ...(serves ? { serves } : {}),
     ...(waiting && d.file !== undefined && files?.some((f) => f.name === d.file) ? { file: d.file } : {}),
     ...(d.round > 1 ? { round: `${d.round}ª vez` } : {}),
-    ...(d.how ? (waiting ? { how: d.how } : { tip: `Como conferir: ${d.how}` }) : {}), howLabel: 'Como conferir:',
+    ...(d.description ? { description: d.description } : {}), ...(passlist ? { passlist } : {}),
     ...(d.note ? { note: d.state === 'returned' ? `Devolvida: “${d.note}”${stop(d.note)} Voltou para o plano.` : `${d.decidedBy !== undefined && d.decidedBy !== USER ? d.decidedByName || d.decidedBy : 'Você'} pediu: ${d.note}` } : {}),
-    acts: waiting ? [{ id: 'approve', label: 'Aprovar', primary: toPerson }, { id: 'return', label: 'Devolver' }] : [],
+    acts: waiting ? [{ id: 'approve', label: 'Aprovar', primary: toPerson }, { id: 'return', label: 'Devolver' }, { id: 'talk', label: 'Conversar' }] : [],
   }
 }
 
@@ -318,7 +379,7 @@ export const yoursRow = (y: Yours): RowView => ({ kind: 'yours', id: y.id, text:
 // ---- sections --------------------------------------------------------------------------------
 
 /** A run of rows in a section. `folded` ones show only `label` (and `peek`) until the person opens them. */
-export interface GroupView { kind: 'open' | 'answered' | 'waiting' | 'coming' | 'returned' | 'approved' | 'items'; ids: string[]; folded?: boolean; label?: string; peek?: string }
+export interface GroupView { kind: 'open' | 'answered' | 'waiting' | 'coming' | 'returned' | 'approved' | 'items'; ids: string[]; folded?: boolean; label?: string; peek?: string; /** What closes the peek, in the text's own colour: the answer. */ answer?: string }
 
 export interface SectionView {
   key: SectionKey
@@ -330,11 +391,13 @@ export interface SectionView {
   /** The plan's head: the milestones as a bar (done, doing, blocked, of all). */
   bar?: { done: number; doing: number; blocked: number; all: number }
   /** "2 com Rita": deliveries that wait for somebody else. */
-  aside?: string
+  aside?: { text: string; id: string; name: string }
 }
 
 export interface LayoutView {
   light: boolean
+  /** What the section `hold` draws (hold-blocks.ts). */
+  hold?: HoldView
   sections: SectionView[]
   /** When no section exists. */
   empty?: EmptyView
@@ -355,16 +418,35 @@ function questionGroups(questions: readonly Question[], held: ReadonlyMap<string
   if (open.length > 0) groups.push({ kind: 'open', ids: open.map((q) => q.id) })
   if (answered.length > 0) {
     const last = answered[answered.length - 1]!
-    groups.push({ kind: 'answered', ids: answered.map((q) => q.id), folded: true, label: plural(answered.length, 'respondida', 'respondidas'), peek: `a última: ${last.text} ${last.answer || 'resolvida'}` })
+    groups.push({ kind: 'answered', ids: answered.map((q) => q.id), folded: true, label: plural(answered.length, 'respondida', 'respondidas'), peek: `a última: ${last.text}`, answer: last.answer || 'resolvida' })
   }
   return groups
 }
 
 const NONE_HELD: ReadonlyMap<string, HeldView> = new Map()
 
-/** The layout with the held questions among the open ones. The count stays the daemon's: what waits for the person there. */
-export function withHeld(layout: LayoutView, questions: readonly Question[], held: ReadonlyMap<string, HeldView>): LayoutView {
+/**
+ * The layout with "O que impede" first. The questions drawn in its blocks leave "Precisa de você" (which goes when it had no other), and
+ * the line of an empty issue gives way. This section keeps its head in the light form, as the vision does.
+ */
+export function withHolds(layout: LayoutView, doc: IssueDocument, holds: HoldView | undefined): LayoutView {
+  if (!holds) return layout
+  const { empty: _empty, ...rest } = layout
+  const here = new Set(holds.questions)
+  const others = doc.questions.filter((q) => !here.has(q.id))
+  const open = others.filter((q) => q.state === 'open').length
+  const sections = here.size === 0 ? layout.sections : layout.sections.flatMap((s): SectionView[] => {
+    if (s.key !== 'needs') return [s]
+    if (others.length === 0) return []
+    return [{ ...s, groups: questionGroups(others, NONE_HELD), ...(s.count ? { count: open } : {}), ...(s.summary === undefined ? {} : { summary: open > 0 ? '' : 'tudo respondido' }) }]
+  })
+  return { ...rest, hold: holds, sections: [{ key: 'hold', title: SECTION_TITLE.hold, groups: here.size > 0 ? [{ kind: 'open', ids: holds.questions }] : [], count: holds.mine, summary: holds.since }, ...sections] }
+}
+
+/** The layout with the held questions among the open ones. The count stays the daemon's: what waits for the person there. `except`: the questions "O que impede" draws. */
+export function withHeld(layout: LayoutView, questions: readonly Question[], held: ReadonlyMap<string, HeldView>, except: readonly string[] = []): LayoutView {
   if (held.size === 0) return layout
+  if (except.length > 0) questions = questions.filter((q) => !except.includes(q.id))
   return { ...layout, sections: layout.sections.map((s) => (s.key === 'needs' ? { ...s, groups: questionGroups(questions, held), ...(s.summary === undefined ? {} : { summary: '' }) } : s)) }
 }
 
@@ -403,20 +485,19 @@ export function layoutOf(doc: IssueDocument, walk: PlanView = derivePlan(doc.pla
       key: 'deliv', title: SECTION_TITLE.deliv, groups,
       count: mine && !quiet ? waiting.length : 0,
       summary: withOutside(s.deliverables > 0 ? `${s.approved} de ${s.deliverables} ${deliveryState('approved', s.deliverables)}` : '', visionOf(doc.description), doc.deliverables),
-      ...(!mine && waiting.length > 0 ? { aside: `${waiting.length} com ${nameOf(s.to, s.toName)}` } : {}),
+      ...(!mine && waiting.length > 0 ? { aside: { text: `${waiting.length} com`, id: s.to, name: nameOf(s.to, s.toName) } } : {}),
     })
   }
 
   if (doc.plan.length > 0) {
-    const top = walk.nodes.filter((n) => n.depth === 1 && n.state !== 'parked')
-    const milestones = walk.nodes.some((n) => n.depth === 1 && n.kids > 0)
+    const bar: SectionView['bar'] = milestoneCounts(walk)
     let summary: string
-    let bar: SectionView['bar']
-    if (milestones) {
-      const done = top.filter((n) => n.state === 'done').length
-      const blocked = top.filter((n) => n.state === 'blocked').length
-      summary = `${done} de ${milestoneCount(top.length)} ${done === 1 && top.length === 1 ? 'feito' : 'feitos'}${blocked > 0 ? `, ${planStateCount('blocked', blocked)}` : ''}`
-      bar = { done, doing: top.filter((n) => n.state === 'doing').length, blocked, all: top.length }
+    if (bar) {
+      const { done, all } = bar
+      // The words count what is really stuck (the deepest blocked items, a milestone with none inside being one); the bar counts milestones.
+      const holds = new Set(walk.nodes.filter((n) => n.state === 'blocked').map((n) => n.item.parent))
+      const stuck = walk.nodes.filter((n) => n.state === 'blocked' && !holds.has(n.item.id)).length
+      summary = `${done} de ${milestoneCount(all)} ${done === 1 && all === 1 ? 'feito' : 'feitos'}${stuck > 0 ? `, ${planStateCount('blocked', stuck)}` : ''}`
     } else {
       const c = walk.counts
       const live = c.planned + c.doing + c.blocked + c.done

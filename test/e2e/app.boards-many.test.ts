@@ -9,8 +9,8 @@
 //   4. who directs on 2: set, and the undo puts each issue's previous owner back; the mesa on 3 (one request each, one undo that
 //      puts each one's own desk back, none stays none), and the key D;
 //   5. close on 2: really closed (the one act of the person that moves a moment), and the undo reopens them;
-//   5b. suspend on 3 chosen (with a reason, and without): one request per issue, they stay in sight and in their moment, one undo resumes
-//      exactly those; an issue already suspended is not fit again; Esc cancels;
+//   5b. suspend on 3 chosen (with a reason, and without): one request per issue, they stay in sight (a "doing" one reads "impeded"
+//      while paused), one undo resumes exactly those; an issue already suspended is not fit again; Esc cancels;
 //   6. the chosen rows move together with Alt+arrows, keeping their order, in one undo;
 //   7. on the row: the tag cell, T, the owner caret, O and the row menu open the chooser (text box, arrows, Enter, Esc);
 //   8. tidy up: the line says "4 a arrumar"; one click gathers three groups with counts, the kept record is not written; fixing a cell makes
@@ -22,7 +22,7 @@ import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
 import type { Page } from 'playwright-core'
 import { removeHome, tempHome, uniquePipe } from '../unit/daemon.helpers.ts'
-import { ask, build, follow, freeRamGB, launch, Owner, seedIssue, sleep, snap, stageNow, writeSettings } from './boards-kit.ts'
+import { ask, build, follow, freeRamGB, launch, Owner,seedIssue, sleep, snap, stageNow, writeSettings } from './boards-kit.ts'
 
 declare const window: any
 declare const document: any
@@ -255,13 +255,15 @@ test('boards many: choose, tag/owner/close on several with one undo, change on t
     for (const n of [1, 3, 7]) assert.deepEqual(await pauseOf(n).then((p) => [p.kind, p.reason, p.by]), ['suspended', 'espera o cliente', 'user'])
     assert.equal(await pauseOf(2), undefined, 'the ones not chosen are not touched')
     assert.match(await foot(), /3 suspensas: espera o cliente/)
-    for (const n of [1, 3, 7]) assert.deepEqual([await stageNow(page, id(n)), await row(n).count()], [stages0.get(n), 1], `issue ${n} keeps its moment and stays in sight`)
+    // Nobody works on a paused issue: one that was "doing" has started, so it reads "impeded" while paused (rules.ts `stageOf`); the ones that never started stay "planning".
+    for (const n of [1, 3, 7]) assert.deepEqual([await stageNow(page, id(n)), await row(n).count()], [stages0.get(n) === 'doing' ? 'impeded' : stages0.get(n), 1], `issue ${n} stays in sight, in the moment of a paused one`)
     assert.equal(await row(1).locator('.bd-md.suspended').count(), 1, 'the row carries the pause mark')
     assert.ok((await built()) - b5 <= 3, `the act builds only the rows it changed: ${(await built()) - b5}`)
     await pane.locator('.bd-ln [data-act="lundo"]').click()
     await until((s) => s.many.note === undefined && !s.many.busy && s.many.chosen.length === 3)
     assert.equal((await stats()).acts - a5, 6, 'the undo is one resume per issue it took')
     for (const n of [1, 3, 7]) assert.equal(await pauseOf(n), undefined, `issue ${n} resumed`)
+    for (const n of [1, 3, 7]) assert.equal(await stageNow(page, id(n)), stages0.get(n), `issue ${n} is back in its moment`)
     // no reason: the person may say nothing; an issue already paused is not fit again ("1 de 2")
     await choose([2, 4])
     await pane.locator('.bd-lbat [data-k="suspend"]').click()
@@ -310,11 +312,18 @@ test('boards many: choose, tag/owner/close on several with one undo, change on t
     await page.keyboard.press('o')
     await until((s) => s.many.pick?.kind === 'owner')
     await page.keyboard.press('Escape')
+    // With several chosen the row's menu is the batch one; with one, the issue's (its tags are the issue's own).
+    await title(7).focus()
+    await page.keyboard.press(' ')
+    await title(8).focus()
+    await page.keyboard.press(' ')
     await row(7).hover()
-    await row(7).locator('.bd-rm').click()
+    await row(7).locator('.bd-qa [data-qa="more"]').click()
     await page.locator('#ctx-menu li[data-row-id="boards.tags"]').click()
     await until((s) => s.many.pick?.kind === 'tag')
     await page.keyboard.press('Escape')
+    await until((s) => s.many.pick === undefined)
+    await page.keyboard.press('Escape') // lets the choice go
     assert.equal((await stats()).acts, acts7, 'opening and closing the chooser sends nothing')
 
     // ---- 8. tidy up ----
@@ -364,16 +373,16 @@ test('boards many: choose, tag/owner/close on several with one undo, change on t
     await ask(page, 'issues', 'hibernate', { issue: id(2) })
     await ask(page, 'issues', 'suspend', { issue: id(3) })
     await page.waitForFunction((b) => !window.__tether.ext.boards.board(b).listRows[''].includes('i_0000002'), bid, { timeout: 15_000 })
-    assert.ok((await rows()).includes(id(3)), 'a suspended issue stays in the list, in its moment')
-    const all4 = ['planning', 'doing', 'presenting', 'closed']
-    await ask(page, 'boards', 'set', { id: bid, filter: { mom: [...all4, 'hibernated'] } })
+    assert.ok((await rows()).includes(id(3)), 'a suspended issue stays in the list')
+    const allStages = ['planning', 'impeded', 'doing', 'presenting', 'closed']
+    await ask(page, 'boards', 'set', { id: bid, filter: { mom: [...allStages, 'hibernated'] } })
     await page.waitForFunction((b) => window.__tether.ext.boards.board(b).listRows[''].includes('i_0000002'), bid, { timeout: 15_000 })
     assert.equal((await rows()).length, 8, 'asking for hibernated brings it back beside the others')
     await ask(page, 'boards', 'set', { id: bid, filter: { mom: ['hibernated'] } })
     await page.waitForFunction((b) => window.__tether.ext.boards.board(b).listRows[''].join() === 'i_0000002', bid, { timeout: 15_000 })
     await ask(page, 'boards', 'set', { id: bid, filter: { mom: ['suspended'] } })
     await page.waitForFunction((b) => window.__tether.ext.boards.board(b).listRows[''].join() === 'i_0000003', bid, { timeout: 15_000 })
-    assert.equal(await stageNow(page, id(3)), stages0.get(3), 'suspended keeps its moment')
+    assert.deepEqual([stages0.get(3), await stageNow(page, id(3))], ['doing', 'impeded'], 'suspended after it started: nobody works on it, so it reads impeded')
     await ask(page, 'issues', 'resume', { issue: id(2) })
     await ask(page, 'issues', 'resume', { issue: id(3) })
     await ask(page, 'boards', 'set', { id: bid, filter: {} })

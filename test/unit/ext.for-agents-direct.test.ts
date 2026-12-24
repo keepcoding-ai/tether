@@ -70,6 +70,7 @@ describe('the Direto service', () => {
       write: async (_id: string, data: string, mark?: unknown) => { written.push({ data, ...(mark ? { mark } : {}) }) },
       keys: async (_id: string, keys: unknown, mark?: unknown) => { written.push({ data: keys, ...(mark ? { mark } : {}) }) },
       readScreen: () => ({ data: '', end: 0, cols: 80, rows: 24 }),
+      onOutput: () => toDisposable(() => {}),
     },
     desks: { map: () => undefined },
     delivery: { claim: () => ({ release: (typed: boolean) => { claims.push(typed) } }), quiet: () => quiet },
@@ -214,7 +215,9 @@ describe('the Direto service', () => {
     service.stateChanged(slot)
     await service.idle()
     assert.deepEqual(emitted.filter((e) => e.name === DIRECT_EVENT.card).map((e) => e.payload.card.state), ['idle', 'permission'], 'once per change')
-    assert.deepEqual(await service.card(SLOT), seen)
+    const { id, ...card } = await service.card(SLOT)
+    assert.deepEqual(card, seen)
+    assert.match(id!, /^[0-9a-f]{8}-1$/, 'a question has a name')
   })
 
   test('send types through the conductor, and never over the person: with-user, nothing typed', async () => {
@@ -255,13 +258,15 @@ describe('the Direto service', () => {
   })
 
   test('answer reads the screen now: no card is no-request; a card is answered as an answer', async () => {
-    assert.deepEqual(await service.answer(SLOT, 'yes'), { ok: false, reason: 'no-request' })
+    assert.deepEqual(await service.answer(SLOT, 'yes'), { ok: false, reason: 'no-id' })
+    assert.deepEqual(await service.answer(SLOT, 'yes', '00000000-1'), { ok: false, reason: 'no-request' })
     assert.deepEqual(written, [])
     seen = { state: 'permission', card: { title: 'Bash', text: 'rm x', options: [{ id: 'yes', label: 'Sim' }] } }
-    assert.deepEqual(await service.answer(SLOT, 'yes'), { ok: true, card: 'Sim', proven: true })
+    const { id } = await service.card(SLOT)
+    assert.deepEqual(await service.answer(SLOT, 'yes', id), { ok: true, card: 'Sim', proven: true })
     assert.deepEqual(written, [{ data: 'yes', mark: { answer: true } }])
     free = false
-    assert.deepEqual(await service.answer(SLOT, 'yes'), { ok: false, reason: 'with-user' })
+    assert.deepEqual(await service.answer(SLOT, 'yes', id), { ok: false, reason: 'with-user' })
     await assert.rejects(service.answer(SLOT, 'talvez'), /choice/)
   })
 

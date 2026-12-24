@@ -69,7 +69,7 @@ describe('card', () => {
     assert.deepEqual([v.owner, v.tags, v.moreTags, v.when], ['Ana', ['a', 'b'], 1, '09:05'])
     assert.equal(cardView({ ...base, ownerName: undefined }, NOW).owner, 'sem dono')
   })
-  test('the owner\'s name is a link to the agent\'s tab; the click focuses once and does not open the card', () => {
+  test('the owner is a link to the agent\'s tab; the click focuses once and does not open the card', () => {
     const focused: string[] = []
     const links: AgentLinkDeps = { get: (id) => (id === 's_a' ? { alive: true } : undefined), focus: (id) => { focused.push(id); return true } }
     const v = cardView(base, NOW, links)
@@ -82,8 +82,8 @@ describe('card', () => {
     who.fire('click', { stopPropagation: () => { stopped++ } })
     assert.deepEqual(focused, ['s_a'])
     assert.equal(stopped, 1)
-    assert.equal(who.title, 'Ir para a guia de Ana')
-    assert.equal(who.getAttribute('tabindex'), '0')
+    assert.equal(who.title, 'Ana\nClique: ir para a guia · Alt+clique ou botão direito: espiar')
+    assert.equal(who.tag, 'button')
   })
   test('an owner that is gone is no link and says so; without the means, or without an owner, the name stays text', () => {
     const links: AgentLinkDeps = { get: () => undefined, focus: () => true }
@@ -104,9 +104,13 @@ describe('card', () => {
     const who = row.querySelector('.bd-who')!
     let stopped = 0
     who.fire('click', { stopPropagation: () => { stopped++ } })
-    assert.deepEqual([focused, stopped, who.title], [['s_a'], 1, 'Ir para a guia de Ana'])
+    assert.deepEqual([focused, stopped, who.tag, who.title.split('\n')[0]], [['s_a'], 1, 'button', 'Ana'])
     assert.equal((ownerRow({ slot: '', name: 'sem dono', by: {} }, links) as unknown as FNode).querySelector('.bd-who')!.getAttribute('tabindex'), null)
     assert.equal((ownerRow({ slot: 's_a', name: 'Ana', by: {} }) as unknown as FNode).querySelector('.bd-who')!.getAttribute('tabindex'), null)
+  })
+  test('"Quem dirige": each moment\'s word agrees with its number', () => {
+    const said = (n: number): string => (ownerRow({ slot: '', name: 'sem dono', by: { impeded: n } }) as unknown as FNode).querySelector('.bd-dim')!.textContent
+    assert.deepEqual([said(1), said(2)], ['1 impedida', '2 impedidas'])
   })
   test('without a task: blocked, or the agent checks a delivery for someone else; closed says no task', () => {
     assert.equal(cardView({ ...base, counts: { ...base.counts, blocked: 2 } }, NOW).now?.kind, 'blocked')

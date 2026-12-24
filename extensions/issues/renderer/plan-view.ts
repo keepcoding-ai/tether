@@ -14,11 +14,12 @@ import type { PlanView } from '../plan-walk.ts'
 import { sameData } from './doc-rules.ts'
 import { flashArrivals, sameNews } from './news-rules.ts'
 import type { ItemStrips } from './item-strip.ts'
-import { STATE_ICON } from './marks.ts'
+import { STATE_ICON, newsRing } from './marks.ts'
 import {
   extentKey, isFold, OVERSCAN, piecesOf, planRows, reveal, rowAfter, rowDescription, rowName, spanAt, toggleFold, topsOf, WINDOW_OVER,
-  type MilestoneRow, type Piece, type PlanFolds, type PlanList, type PlanRow, type RowSays, type RowSpan, type Space, type TaskRow,
+  NO_MARKS, type HoldMarks, type MilestoneRow, type Piece, type PlanFolds, type PlanList, type PlanRow, type RowSays, type RowSpan, type Space, type TaskRow,
 } from './plan-rows.ts'
+import { IMPEDE } from '../words.ts'
 
 export interface PlanViewOptions {
   /** Where the plan goes; it belongs to the plan from here on (it becomes the tree). */
@@ -78,6 +79,7 @@ export class PlanAccordion {
   private active: string | undefined
   private hit: string | undefined
   private news: ReadonlySet<string> = new Set()
+  private marks: HoldMarks = NO_MARKS
   /** The ids that just came into the news while the plan was on show: the rows that flash once. */
   private flash = new Set<string>()
   private watching: { resize: ResizeObserver; spaces: IntersectionObserver } | undefined
@@ -97,17 +99,19 @@ export class PlanAccordion {
   get folds(): PlanFolds { return this.openFolds }
 
   /** The plan as it is now. `ids`: the items that changed (doc-rules `Applied.ids`; those of other sections do not matter here). */
-  update(view: PlanView, ids: readonly string[], light = false, news: ReadonlySet<string> = this.news): void {
+  update(view: PlanView, ids: readonly string[], light = false, news: ReadonlySet<string> = this.news, again?: ReadonlySet<string>, marks: HoldMarks = NO_MARKS): void {
     if (this.disposed) return
     const before = this.view
-    const newsMoved = !sameNews(news, this.news)
+    const marksMoved = !sameMarks(marks, this.marks)
+    this.marks = marks
+    const newsMoved = !sameNews(news, this.news) || [...again ?? []].some((id) => view.at.has(id))
     // A row that gains news flashes once, on show or when the tab comes back with it (the flash waits in the set for the drawing).
     if (newsMoved && before) {
-      // An id that left the news (seen on return) keeps its flash until its row is drawn; the set holds only ids of the plan.
-      flashArrivals(this.flash, this.news, news, (id) => view.at.has(id))
+      // An id that left the news before its row was drawn keeps its flash until its row is drawn; the set holds only ids of the plan.
+      flashArrivals(this.flash, this.news, news, (id) => view.at.has(id), again)
     }
     this.news = news
-    const touched = before === undefined || newsMoved || light !== this.light || ids.some((id) => view.at.has(id) || before.at.has(id))
+    const touched = before === undefined || newsMoved || marksMoved || light !== this.light || ids.some((id) => view.at.has(id) || before.at.has(id))
     this.view = view
     this.light = light
     if (!touched) return
@@ -134,6 +138,9 @@ export class PlanAccordion {
     this.asked = undefined
     if (asked !== undefined) this.reveal(asked)
   }
+
+  /** The keyboard goes to an item's row, when it is drawn. */
+  focus(id: string): void { this.drawn.get(id)?.element.focus({ preventScroll: true }) }
 
   /** Opens the way to an item, scrolls to it and flashes it. False when the plan has no such item. */
   reveal(id: string): boolean {
@@ -196,7 +203,7 @@ export class PlanAccordion {
     if (!view) return
     this.stale = false
     const old = this.list
-    this.list = planRows(view, this.foldsToDraw(view, shut), this.light, this.news)
+    this.list = planRows(view, this.foldsToDraw(view, shut), this.light, this.news, this.marks)
     this.o.root.classList.toggle('light', this.light)
     const focused = this.o.root.contains(document.activeElement)
     if (this.active !== undefined && this.ownIndex(this.active) === undefined) {
@@ -388,7 +395,7 @@ export class PlanAccordion {
     set('aria-posinset', String(row.pos))
     set('aria-setsize', String(row.size))
     set('aria-expanded', isFold(row) ? String(row.open === true) : undefined)
-    set('aria-label', rowName(row))
+    set('aria-label', row.news ? `${rowName(row)}, novidade` : rowName(row))
     set('aria-description', rowDescription(row))
     set('aria-current', row.kind === 'milestone' && row.here ? 'step' : undefined)
     // A neighbour came or went: only the numbers above changed, not what is seen.
@@ -399,7 +406,7 @@ export class PlanAccordion {
     if (row.kind === 'run') {
       element.className = `pa-f${hit}`
       element.dataset.fold = ''
-      main.replaceChildren(caret(row.open), classed(STATE_ICON.done(), 'pa-g'), el('b', '', row.label), ...(row.open ? [] : [el('span', 'pa-peek', row.peek)]))
+      main.replaceChildren(caret(row.open), classed(STATE_ICON.done(), 'pa-g'), ...(row.news ? [newsRing()] : []), el('b', '', row.label), ...(row.open ? [] : [el('span', 'pa-peek', row.peek)]))
       return
     }
     element.className = `it pa-r pa-${row.state}${row.kind === 'task' ? ' pa-t' : ''}${hit}`
@@ -421,7 +428,7 @@ export class PlanAccordion {
     }
     const waits = !row.open && row.state === 'planned' && row.why ? [el('span', 'pa-ln wait', el('span', '', this.o.linkify(row.why)))] : []
     d.main.replaceChildren(
-      caret(row.open), classed(STATE_ICON[row.state](), 'pa-g'), el('span', 'pa-ti', this.o.linkify(row.text)),
+      caret(row.open), classed(STATE_ICON[row.state](), 'pa-g'), el('span', 'pa-ti', ...(row.news ? [newsRing()] : []), this.o.linkify(row.text)),
       el('span', 'pa-pr', bar, el('span', 'pa-n', `${c.done}/${c.all}`)), el('span', 'pa-st', row.word), ...row.says.map(says), ...waits,
     )
     if (!row.open) {
@@ -439,13 +446,22 @@ export class PlanAccordion {
     if (row.indent > 0) d.element.style.setProperty('--pa-in', String(row.indent))
     else d.element.style.removeProperty('--pa-in')
     const text = el('span', 'pa-tx')
+    if (row.news) text.append(newsRing())
     if (row.open === undefined) text.append(this.o.linkify(row.text))
     else {
       const title = el('span', 'pa-tt', this.o.linkify(row.text), el('span', 'pa-n', `${row.counts!.done}/${row.counts!.all}`), caret(row.open))
       title.dataset.fold = ''
       text.append(title, ...row.says.map(says))
     }
-    if (row.why) text.append(el('span', 'pa-why', this.o.linkify(row.why)))
+    d.main.className = row.mark ? 'pa-main marked' : 'pa-main'
+    // Taken by the list that holds the plan (sections.ts), which knows where the block is.
+    if (row.mark) {
+      const b = Object.assign(el('button', 'pa-why pa-see', row.mark) as HTMLButtonElement, { type: 'button', title: IMPEDE.see })
+      b.dataset.see = row.key
+      b.setAttribute('aria-label', `${IMPEDE.see}: ${row.mark}`)
+      b.tabIndex = this.active === row.key ? 0 : -1
+      text.append(b)
+    } else if (row.why) text.append(el('span', 'pa-why', this.o.linkify(row.why)))
     d.main.replaceChildren(classed(STATE_ICON[row.state](), 'pa-g'), text, ...(row.word ? [Object.assign(el('span', 'pa-st', row.word), { title: row.word })] : []))
   }
 
@@ -462,6 +478,7 @@ export class PlanAccordion {
       const index = k === key ? 0 : -1
       if (d.element.tabIndex !== index) d.element.tabIndex = index
       if (d.actions) this.o.strips.tab(d.actions, index)
+      if (d.row.kind === 'task' && d.row.mark) { const see = d.main.querySelector<HTMLElement>('.pa-see'); if (see) see.tabIndex = index }
     }
   }
 
@@ -553,6 +570,8 @@ export class PlanAccordion {
     ['click', this.onClick], ['contextmenu', this.onContextMenu], ['keydown', this.onKeydown], ['focusin', this.onFocusIn], ['animationend', this.onAnimationEnd],
   ]
 }
+
+const sameMarks = (a: HoldMarks, b: HoldMarks): boolean => a === b || (a.size === b.size && [...a].every(([id, m]) => { const o = b.get(id); return o?.text === m.text && o.word === m.word }))
 
 /** Where a row's own place is: an open milestone's strip may be stuck to the edge, and its card is not (1 = the card's border). */
 const placeOf = (d: Drawn): number => (d.card ? d.card.getBoundingClientRect().top + 1 : d.element.getBoundingClientRect().top)

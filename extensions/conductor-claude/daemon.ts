@@ -1,4 +1,4 @@
-// The claude conductors (Claude Code, OpenClaude and Claude pela Soul) in tetherd: registers itself in conductorRegistry (../for-agents/conductor-api.ts); the acts live in conductor.ts.
+// The claude conductors (Claude Code, OpenClaude and Claude Code by the hands) in tetherd: registers itself in conductorRegistry (../for-agents/conductor-api.ts); the acts live in conductor.ts.
 import type { IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import type { TetherDaemon } from '../../src/daemon/ext-api.ts'
 import { conductorRegistry } from '../for-agents/conductor-api.ts'

@@ -15,6 +15,7 @@ import { createNotifier, type DeliveryPort } from '../../extensions/issues/daemo
 import * as ops from '../../extensions/issues/daemon/ops.ts'
 import { openIssuesStore } from '../../extensions/issues/daemon/store.ts'
 import { IssueError } from '../../extensions/issues/rules.ts'
+import { addAndDeliver, ready } from './issues-pass-rig.ts'
 
 const homes: string[] = []
 after(async () => { for (const h of homes) await fsIo.rm(h) })
@@ -46,7 +47,7 @@ async function bench() {
     await ops.createIssue(ctx, GUGA, { title: 'Deploy', owner: 'ana', tags: ['loja'] })
     await ops.addPlan(ctx, ANA, { issue: 1, outline: 'Marco\n  um' })
     await ops.ask(ctx, ANA, { issue: 1, question: 'qual cor?', suggestion: 'verde' })
-    await ops.deliverItem(ctx, ANA, { issue: 1, text: 'a tela', how: 'abra a loja', milestone: 'p1' })
+    await addAndDeliver(ctx, ANA, 1, { text: 'a tela', milestone: 'p1' })
     await notifier.settled()
     sent.length = 0
   }
@@ -79,6 +80,8 @@ describe('the door\'s acts are the person\'s', () => {
     await notifier.settled()
     assert.equal(sent.length, 1)
 
+    // The return took the marks off: every check is passed again before the new delivery.
+    await ready(ctx, ANA, 1, 'd4')
     await ops.deliverItem(ctx, ANA, { issue: 1, item: 'd4' })
     await notifier.settled()
     sent.length = 0

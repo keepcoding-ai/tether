@@ -8,7 +8,8 @@ import type { ColorScheme } from '../../../app/shared/theme.ts'
 import type { MarkdownReader } from './issue-pane.ts'
 
 const schemeNow = (): ColorScheme => (getComputedStyle(document.documentElement).colorScheme.includes('light') ? 'light' : 'dark')
-const FIT_CSS = 'html,body{background:transparent!important;overflow:hidden}body{padding:0 2px!important;min-height:0!important}#root>:first-child{margin-top:0!important}#root>:last-child{margin-bottom:0!important}'
+// The preview's sheet is a document's; here the text takes the drawing's size (13px, its table's cells tighter).
+const FIT_CSS = 'html,body{background:transparent!important;overflow:hidden}body{font-size:13px;line-height:1.65;padding:0 2px!important;min-height:0!important}table{font-size:.95em;line-height:1.45}th,td{padding:5px 10px}#root>:first-child{margin-top:0!important}#root>:last-child{margin-bottom:0!important}'
 
 /** The app's theme signals (`ui.theme`): the frame is painted with the theme of the moment, so it must be painted again when it changes. */
 export interface ThemeSignals { onChange(listener: () => void): { dispose(): void }; onAppearance(listener: () => void): { dispose(): void } }

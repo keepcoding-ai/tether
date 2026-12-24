@@ -46,7 +46,7 @@ describe('applyEvent: the next write', () => {
     const run = (e: ReturnType<Scene['ask']>): void => { doc = applyEvent(doc, e).doc; same(doc, scene) }
     run(scene.ask('Qual escala?'))
     run(scene.ask('Qual prazo?'))
-    run(scene.deliverables({ text: 'Planta baixa', how: 'abra o PDF' }))
+    run(scene.deliverables({ text: 'Planta baixa', passlist: ['abre no leitor de PDF'] }))
     run(scene.item({ add: { section: 'yours', text: 'Ligar para o síndico' } }, PERSON))
     const before = doc
     const e = scene.resolve('q4', 'sexta')
@@ -269,7 +269,7 @@ describe('reconcile: a reading over the document on screen', () => {
     scene.ask('Qual?')
     const old = scene.document()
     const copy = JSON.parse(JSON.stringify(scene.document())) as IssueDocument
-    scene.item({ ids: ['p3'], state: 'blocked' })
+    scene.block('p3')
     const fresh = JSON.parse(JSON.stringify(scene.document())) as IssueDocument
     const r = reconcile(old, fresh)
     assert.deepEqual(r.ids.sort(), ['p3'])

@@ -20,6 +20,7 @@ import type { TetherDaemon } from '../../src/daemon/ext-api.ts'
 import type { DeskMap, DeskMapDesk, DoorSlots, ExtRequestContext } from '../../src/daemon/door/types.ts'
 import type { ErrorCode, SlotState } from '../../src/daemon/protocol.ts'
 import { AfarCaps, afarDevice, AfarMade, slotLiveFromAfar, type Release } from '../../src/daemon/afar-caps.ts'
+import { isRetiredProfile, offeredMotors } from '../../src/core/motor-shown.ts'
 import { isUnsafe } from '../../src/core/unsafe.ts'
 import { NO_HABITS, suggestProfile, type HabitSet } from '../../src/core/desk-habits.ts'
 import {
@@ -407,6 +408,9 @@ export class ActBridge {
         if (a.to === a.deskId) refuseAct('same-desk', 'a guia já está nessa mesa')
         this.#handsOff(a.paneId)
         return
+      case 'panes.label':
+        this.#paneOf(map, a.deskId, a.paneId)
+        return
       case 'panes.close':
         this.#paneOf(map, a.deskId, a.paneId)
         this.#handsOff(a.paneId)
@@ -501,7 +505,7 @@ export class Creator {
     // An engine the file has no profile of opens with the default tetherd merges in (core/profile.ts mergeMissingMotors).
     for (const e of engines) {
       const d = this.#d.defaultFor(e)
-      if (d && !out.some((p) => p.id === d.id) && out.length < CREATE_PROFILES_MAX) out.push({ id: d.id, name: d.name, engine: e, default: true, ...marks(d) })
+      if (d && !isRetiredProfile(d) && !out.some((p) => p.id === d.id) && out.length < CREATE_PROFILES_MAX) out.push({ id: d.id, name: d.name, engine: e, default: true, ...marks(d) })
     }
     return out
   }
@@ -584,14 +588,14 @@ async function appFoldersOf(io: TetherDaemon['io'], home: string): Promise<{ pin
   return { pinned, recent: Array.isArray(recent) ? recent.filter((p): p is string => typeof p === 'string') : [] }
 }
 
-/** The profiles of profiles.json (names, engines, ids): only what the choices show. */
+/** The profiles of profiles.json (names, engines, ids): only what the choices show, so not the retired one the tether came with. */
 async function profilesOf(io: TetherDaemon['io'], home: string): Promise<CreatorProfile[]> {
   // Loaded when asked: core/profile.ts loads the agents, which load the extensions, this one among them (a cycle at import).
   const { parseProfilesFile, profilesPath } = await import('../../src/core/profile.ts')
   const text = await io.tryReadText(profilesPath(home)).catch(() => undefined)
   if (text === undefined) return []
   const parsed = parseProfilesFile(text)
-  return parsed.ok ? parsed.profiles.map((p) => ({ id: p.id, name: p.name, agent: p.agent, args: [...p.args] })) : []
+  return parsed.ok ? parsed.profiles.filter((p) => !isRetiredProfile(p)).map((p) => ({ id: p.id, name: p.name, agent: p.agent, args: [...p.args] })) : []
 }
 
 /**
@@ -619,11 +623,11 @@ export function activateWith(
     noteHabit: (deskId, what) => api.desks.noteHabit(deskId, what),
     habits: (deskId) => api.desks.habitsOf(deskId),
     // Loaded when asked, as profilesOf: the registry loads the agents, which load the extensions (a cycle at import).
-    // Only the engines the person sees (core/motor-shown.ts): a derived agent whose base is off is left out with it.
+    // Only the engines the person sees (core/motor-shown.ts): a derived agent whose base is off is left out with it. One no
+    // longer offered is there only with a profile the person made of it.
     engines: async () => {
-      const [{ agentRegistry, registryMotors }, { isMotorShown }] = await Promise.all([import('../../src/agents/registry.ts'), import('../../src/core/motor-shown.ts')])
-      const on = registryMotors(agentRegistry)
-      return agentRegistry.names().filter((n) => isMotorShown(n, on))
+      const { agentRegistry, registryMotors } = await import('../../src/agents/registry.ts')
+      return offeredMotors(agentRegistry.names(), registryMotors(agentRegistry), await profilesOf(api.io, api.home))
     },
     profiles: () => profilesOf(api.io, api.home),
     defaultFor: (engine) => api.profiles.defaultFor(engine),

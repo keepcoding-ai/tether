@@ -3,6 +3,8 @@
 // only; and what text an OSC 52 payload sets.
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { copyOutcome, tryCopy } from '../../app/shared/clipboard-write.ts'
 import { decodeOsc52 } from '../../app/renderer/clipboard.ts'
 import { PANE_SHORTCUTS, paneShortcutHint, paneShortcutOf, resolvedDefaults, chordLabel, chordOn, type Chord } from '../../app/renderer/shortcuts.ts'
 
@@ -86,4 +88,26 @@ describe('OSC 52 decoder', () => {
     assert.equal(decodeOsc52('c;not base64!'), undefined)
     assert.equal(decodeOsc52('c;/w=='), undefined, 'invalid UTF-8 is refused')
   })
+})
+
+describe('writeClipboard says whether it copied', () => {
+  test('main answers false when the write throws; the reply to the caller never rejects', async () => {
+    const written: string[] = []
+    assert.equal(tryCopy(() => { written.push('a') }), true)
+    assert.deepEqual(written, ['a'])
+    assert.equal(tryCopy(() => { throw new Error('no clipboard') }), false)
+    assert.deepEqual(await Promise.all([Promise.resolve(true), Promise.resolve(false), Promise.reject(new Error('ipc'))].map(copyOutcome)), [true, false, false])
+  })
+
+  test('main handles the request and the preload asks for the answer', () => {
+    const src = (p: string): string => readFileSync(new URL(`../../app/${p}`, import.meta.url), 'utf8')
+    assert.match(src('main/main.ts'), /ipcMain\.handle\('clipboard:write', \(_e, text: string\) => tryCopy\(\(\) => clipboard\.writeText\(text\)\)\)/)
+    assert.match(src('preload/preload.ts'), /writeClipboard: text => copyOutcome\(ipcRenderer\.invoke\('clipboard:write', text\)\)/)
+  })
+})
+
+test('the plain clipboard glyph is registered beside clipboard-text', () => {
+  const icons = readFileSync(new URL('../../app/renderer/icons.ts', import.meta.url), 'utf8')
+  assert.match(icons, /import clipboard from '@phosphor-icons\/core\/assets\/regular\/clipboard\.svg'/)
+  assert.match(icons, /^\s+clipboard,\r?$/m)
 })

@@ -14,8 +14,10 @@ import { ContextService } from './context-service.ts'
 import { loadOpTable } from '../exec/inline.ts'
 import { PerfLog } from '../exec/perf-log.ts'
 import { tetherHome } from '../core/paths.ts'
+import { ENV_AGENT_PROCESS } from './asker.ts'
 import { pingDaemon } from './client.ts'
 import { choicesIn } from '../agents/load.ts'
+import { agentsReloader } from './reload-agents.ts'
 import { agentRegistry } from '../agents/registry.ts'
 import { extensionCatalog } from '../../app/shared/ext-catalog.ts'
 import { EXT_FAULT_EVENT } from '../../app/shared/external-faults.ts'
@@ -28,8 +30,11 @@ import { ProfileStore } from '../core/profile.ts'
 import { DerivedAgentStore } from '../agents/derived-store.ts'
 import { UserSettings } from '../core/user-settings.ts'
 import { createGuard } from './guard.ts'
+import { captureThrown } from '../../app/shared/fault-sink.ts'
+import { faultsDir, installFaultCapture, profileSecrets, type FaultCapture } from '../core/faults-capture.ts'
 import { pipePath } from './protocol.ts'
 import { startDaemon, type Daemon } from './server.ts'
+import { refusedByHandoff } from '../update/handoff.ts'
 
 export function pidFilePath(home: string): string {
   return join(home, 'tetherd.pid')
@@ -48,8 +53,15 @@ function readPidFile(home: string): number | undefined {
   }
 }
 
+/** Set as soon as main() knows its home; a failed start waits for it before exiting. */
+let faults: FaultCapture | undefined
+
 async function main(): Promise<void> {
+  delete process.env[ENV_AGENT_PROCESS] // started from an agent's process: nothing this tetherd launches inherits that
   const home = tetherHome()
+  let profileValues = (): string[] => []
+  let pipeKey: string | undefined
+  faults = installFaultCapture({ dir: faultsDir(home), secrets: () => [...profileValues(), ...(pipeKey ? [pipeKey] : [])] })
   const pipe = pipePath(home, userInfo().username)
   mkdirSync(home, { recursive: true })
   // The one executor of this process: the log (and the persisted ruler) are its first clients. Lines are batched in memory and
@@ -63,13 +75,13 @@ async function main(): Promise<void> {
   const perfLog = new PerfLog(executor, perf, home, {
     everyMs: Number(process.env.TETHER_PERF_PERSIST_MS) || 60_000,
     emergency,
-    sample: () => (daemonRef ? { slots: daemonRef.slotCounts() } : {}),
+    sample: () => (daemonRef ? { slots: daemonRef.slotCounts(), slotMem: daemonRef.slotMemory() } : {}),
   })
   let external: TetherdExternals | undefined
   // Flushes both batches and stops the workers, never waiting more than 2 s (a stuck disk must not hold the exit).
   const finish = async (code: number): Promise<never> => {
     await Promise.race([
-      (external?.clear() ?? Promise.resolve()).then(() => perfLog.stop()).then(() => logBatch.close()).then(() => executor.close()),
+      Promise.all([faults?.settle(), (external?.clear() ?? Promise.resolve()).then(() => perfLog.stop()).then(() => logBatch.close()).then(() => executor.close())]),
       new Promise((r) => setTimeout(r, 2000)),
     ]).catch(() => {})
     return process.exit(code)
@@ -79,6 +91,12 @@ async function main(): Promise<void> {
   if (running) {
     log(`another tetherd (pid ${running.pid}) is already running on ${pipe}; exiting`)
     process.stdout.write(`tetherd já está em execução (pid ${running.pid}) em ${pipe}\n`)
+    return void await finish(0)
+  }
+  const awaited = await refusedByHandoff(home, import.meta.dirname)
+  if (awaited !== undefined) {
+    log(`the panes are being handed to the tetherd of version ${awaited}; this one is of another version and leaves`)
+    process.stderr.write(`tetherd: o tether está trocando para a versão ${awaited}; tente de novo em instantes\n`)
     return void await finish(0)
   }
   const stale = readPidFile(home)
@@ -101,6 +119,7 @@ async function main(): Promise<void> {
   // slots are kept, listed as agent-unavailable.
   // The snapshots the extensions read (settings, profiles) are loaded by the executor (the daemon's start loads the profiles); the daemon shares them.
   const profileStore = new ProfileStore(home, executor, log)
+  profileValues = () => profileSecrets(profileStore.profiles())
   const userSettings = new UserSettings(home, executor, process.env, log)
   await userSettings.fresh() // the profiles load after the activation: reading them consults the agent registry the extensions fill
   // The derived agents (src/agents/derived.ts) are read now and registered right after the extensions' agents, before the slots load.
@@ -128,7 +147,7 @@ async function main(): Promise<void> {
 
   let daemon: Daemon
   try {
-    daemon = await startDaemon({ home, pipe, log, backgroundBoot: true, executor, profileStore, userSettings, onShutdown: () => exit('shutdown request'), transformPlan: extHost.transformPlan, onSlot: extHost.emitSlot, extFailed: extHost.failed, extBuilds: external.builds, agentNames: extHost.names, door, context, reloadAgents: async () => { await derivedAgents.fresh() } })
+    daemon = await startDaemon({ onKey: (key) => { pipeKey = key }, home, pipe, log, backgroundBoot: true, executor, profileStore, userSettings, onShutdown: () => exit('shutdown request'), transformPlan: extHost.transformPlan, onSlot: extHost.emitSlot, extFailed: extHost.failed, extBuilds: external.builds, agentNames: extHost.names, door, context, reloadAgents: agentsReloader({ settings: userSettings, extensions: extHost, profiles: profileStore, derived: derivedAgents }) })
   } catch (e) {
     const err = e as NodeJS.ErrnoException
     if (err.code === 'EADDRINUSE' || err.code === 'EACCES') {
@@ -155,7 +174,7 @@ async function main(): Promise<void> {
   // A hold left by an extension that is not active now (turned off, failed) has no keeper: it goes before anyone reads it.
   await door.releaseInactive(extHost.activated)
   // Only the owner of the pipe gets here: the extensions' startup side effects (files, helper processes) run now.
-  extHost.emitStarted()
+  extHost.emitStarted(daemon.adopted())
   external.alive()
   perfLog.start()
 
@@ -171,6 +190,7 @@ async function main(): Promise<void> {
   }
   const guard = createGuard({
     log, healthy: () => daemon.listening(),
+    record: (kind, e) => captureThrown(kind, 'daemon', e),
     external: external.errors(extHost, (f) => {
       door.tellPerson(EXT_FAULT_EVENT, f)
       void door.releaseInactive(extHost.activated) // what it held has no keeper now
@@ -181,7 +201,9 @@ async function main(): Promise<void> {
   process.on('exit', (code) => { log(`process exit ${code}`); logBatch.emergencySync(); perfLog.batch.emergencySync() })
 }
 
-void main().catch((e: Error) => {
+void main().catch(async (e: Error) => {
   process.stderr.write(`tetherd: ${e.stack ?? e.message}\n`)
+  captureThrown('uncaught', 'daemon', e)
+  await faults?.settle()
   process.exit(1)
 })

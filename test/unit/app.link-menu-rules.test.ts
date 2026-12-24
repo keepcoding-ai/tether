@@ -2,7 +2,7 @@
 // copy text.
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { PLAIN_CLICK_DEFAULT, browserPlacement, isPeekClick, linkCopyText, linkMenuPlan, normalizePlainClick, paneOfLink, plainClickOf, relativeCopyText, relativeToFolder, type LinkMenuLine } from '../../app/renderer/link-menu-rules.ts'
+import { browserPlacement, isPeekClick, linkCopyText, linkMenuPlan, normalizePlainClick, paneOfLink, plainClickOf, relativeCopyText, relativeToFolder, type LinkMenuLine } from '../../app/renderer/link-menu-rules.ts'
 
 const labels = (plan: LinkMenuLine[]): string[] => plan.map(l => (l === 'sep' ? '-' : 'heading' in l ? `# ${l.heading}` : 'note' in l ? `> ${l.note}` : l.hint ? `${l.label} [${l.hint}]` : l.label))
 const actions = (plan: LinkMenuLine[]): string[] => plan.map(l => (l === 'sep' ? '-' : 'heading' in l ? `# ${l.heading}` : 'note' in l ? '>' : l.action))
@@ -77,9 +77,9 @@ describe('link menu rows', () => {
     })
     test('a saved row the menu does not offer (no quick view, no Bridge, junk) falls back to "Abrir em guia"', () => {
       const off = { ...facts, peekable: false, tetherBrowser: true, plainOpens: true }
-      for (const saved of ['peek', 'bridge', 'copy', 7, undefined]) assert.equal(plainClickOf(link, { ...off, plainClick: saved }), PLAIN_CLICK_DEFAULT, String(saved))
+      for (const saved of ['peek', 'bridge', 'copy', 7, undefined]) assert.equal(plainClickOf(link, { ...off, plainClick: saved }), 'follow', String(saved))
       assert.equal(normalizePlainClick('view'), 'view')
-      assert.equal(normalizePlainClick('copy'), 'follow')
+      assert.equal(normalizePlainClick('copy'), 'quick')
     })
     test('"Abrir em guia" opens in this desk; the Browser desk is its own row, as "Abrir em guia" used to do; beside stays beside', () => {
       assert.deepEqual(browserPlacement('follow'), { side: false, here: true })
@@ -91,6 +91,21 @@ describe('link menu rows', () => {
       assert.equal(plainClickOf(link, { ...facts, plainOpens: true, plainClick: 'external' }), 'follow')
       assert.equal(plainClickOf({ kind: 'channel', id: 'c1' }, { ...on, plainClick: 'external' }), 'follow')
     })
+  })
+  test('a link followed into the quick view first: "Abrir em guia" carries no Ctrl+clique, peek and view keep theirs', () => {
+    assert.deepEqual(labels(linkMenuPlan({ kind: 'channel', id: 'c1' }, { ...facts, quickFirst: true })), ['Abrir em guia', 'Espiar [Ctrl+Alt+clique]', 'Visualizar [Ctrl+Shift+clique]', '-', 'Copiar link'])
+  })
+  test('an address she starred nothing for: the footer says the quick view and no row is starred; her star on "Abrir em guia" says this desk', () => {
+    const link = { kind: 'external', url: 'https://a.b/' } as const
+    const on = { ...facts, tetherBrowser: true, plainOpens: true, quickFirst: true }
+    const starred = (plan: LinkMenuLine[]): string[] => plan.flatMap(l => (typeof l === 'object' && 'action' in l && l.star?.on ? [l.action] : []))
+    assert.equal(labels(linkMenuPlan(link, on)).at(-1), '> Clique simples: Abrir na visão rápida')
+    assert.deepEqual(starred(linkMenuPlan(link, on)), [])
+    assert.ok(labels(linkMenuPlan(link, on)).includes('Abrir em guia'), 'no Ctrl+clique on the row')
+    const mine = linkMenuPlan(link, { ...on, plainClick: 'follow' })
+    assert.equal(labels(mine).at(-1), '> Clique simples: Abrir em guia, nesta mesa')
+    assert.deepEqual(starred(mine), ['follow'])
+    assert.equal(labels(linkMenuPlan(link, { ...on, plainClick: 'external' })).at(-1), '> Clique simples: Navegador do sistema, fora do tether')
   })
   test('the Bridge row belongs to http(s) links only', () => {
     const f = { ...facts, bridgeBrowser: 'Chrome' }

@@ -14,7 +14,7 @@ import { deserialize } from './vscode-contextkey.ts'
  * The version of what an extension gets: the three hosts' APIs and the manifest. `minor` goes up when something is added,
  * `major` when something an extension uses changes or leaves.
  */
-export const EXTENSION_API = { major: 1, minor: 9 } as const
+export const EXTENSION_API = { major: 1, minor: 17 } as const
 
 export interface ManifestProblem {
   /** Where: 'id', 'contributes.pads[0].title'. */
@@ -108,7 +108,7 @@ export function manifestProblems(data: unknown): ManifestProblem[] {
   add('engines.tether', engineProblem(isPlainObject(data.engines) ? data.engines.tether : undefined))
   add('access', access(data.access))
   if (data.requires !== undefined && !(Array.isArray(data.requires) && data.requires.every(isText))) add('requires', 'precisa ser uma lista de ids')
-  for (const k of ['devOnly', 'daemonWhen'] as const) if (data[k] !== undefined) add(k, 'só as extensões do próprio Tether usam')
+  for (const k of ['devOnly', 'retired', 'daemonWhen', 'live'] as const) if (data[k] !== undefined) add(k, 'só as extensões do próprio Tether usam')
 
   const c = data.contributes
   if (c === undefined) return out

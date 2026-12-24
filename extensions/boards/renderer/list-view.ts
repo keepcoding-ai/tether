@@ -1,4 +1,4 @@
-// The board seen as a list: a header of columns (issue, momento, agora, owner, tags, mexida), the rows, and the groups. Read only: a
+// The board seen as a list: a header of columns (`COLUMNS`), the rows, and the groups. Read only: a
 // click on a header sorts what is in sight (passing: it is not saved and touches no order), a click on a group folds it, a click on a row
 // opens the issue (the pane's one listener reads `data-open`). Only what is shown is built: a group gives LIST_FIRST rows and "mais"
 // gives more; a folded group builds none. A row is rebuilt only when its signature changes; the others stay as they are (reconcile).
@@ -14,8 +14,11 @@ import {
 import { orderItems, unknownIds, type Place } from '../order-rules.ts'
 import { gapOf, type BatchView } from '../many-rules.ts'
 import { answerSig, buildAnswer, type AnswerView } from './answer-view.ts'
-import { buildWho, cardView, titleButton, type CardView } from './card.ts'
-import type { AgentLinkDeps } from '../../issues/renderer/agent-link.ts'
+import { buildNow, buildPlan, buildWaits, buildWho, cardView, openTip, titleButton, type CardView } from './card.ts'
+import { buildDue, buildTurn, REVIEW_BY } from './turn-view.ts'
+import { createDoneBox } from './done-box.ts'
+import type { ClosedView } from '../closed-rules.ts'
+import type { OwnerLinks } from './agent-piece.ts'
 import { drawersLast } from './desk-names.ts'
 import { el, reconcile, setHidden } from './dom.ts'
 import { ListDrag } from './list-drag.ts'
@@ -32,15 +35,15 @@ export interface RowView extends CardView {
 }
 
 /** What a row says of an issue: the card's words plus the moment and, in the group "paradas", the days still. */
-export function rowView(s: Summary, now: number, inStale: boolean, gap: 'tag' | 'owner' | undefined = undefined, deskName: (id: string) => string = (id) => id, links?: Pick<AgentLinkDeps, 'get'>): RowView {
-  return { ...cardView(s, now, links), token: tokenOf(s), stale: inStale ? daysStill(s, now) : undefined, gap, desk: s.desk ? deskName(s.desk) : '' }
+export function rowView(s: Summary, now: number, inStale: boolean, gap: 'tag' | 'owner' | undefined = undefined, deskName: (id: string) => string = (id) => id, links?: Pick<OwnerLinks, 'get' | 'identity' | 'drew'>, peeks = false): RowView {
+  return { ...cardView(s, now, links, peeks), token: tokenOf(s), stale: inStale ? daysStill(s, now) : undefined, gap, desk: s.desk ? deskName(s.desk) : '' }
 }
 export const rowSig = (v: RowView): string => JSON.stringify(v)
 
-/** The columns of the header, in order. `tags` has no order of its own. */
-export const COLUMNS: readonly { key: SortKey | 'tags' | 'desk'; cls: string; label: string }[] = [
-  { key: 'title', cls: 'bd-l-t', label: 'issue' }, { key: 'moment', cls: 'bd-l-m', label: 'momento' }, { key: 'me', cls: 'bd-l-y', label: 'agora' },
-  { key: 'owner', cls: 'bd-l-o', label: 'dono' }, { key: 'tags', cls: 'bd-l-g', label: 'etiquetas' }, { key: 'desk', cls: 'bd-l-d', label: 'mesa' }, { key: 'changed', cls: 'bd-l-w', label: 'mexida' },
+/** The columns of the header, in order. The ones with no order of their own are not a `SortKey`. `review` is there only while a row has a deadline (`bd-dues`). */
+export const COLUMNS: readonly { key: SortKey | 'plan' | 'review' | 'tags' | 'desk'; cls: string; label: string }[] = [
+  { key: 'title', cls: 'bd-l-t', label: 'issue' }, { key: 'moment', cls: 'bd-l-m', label: 'momento' }, { key: 'plan', cls: 'bd-l-p', label: 'plano' }, { key: 'me', cls: 'bd-l-y', label: 'agora' },
+  { key: 'review', cls: 'bd-l-v', label: REVIEW_BY }, { key: 'owner', cls: 'bd-l-o', label: 'dono' }, { key: 'tags', cls: 'bd-l-g', label: 'etiquetas' }, { key: 'desk', cls: 'bd-l-d', label: 'mesa' }, { key: 'changed', cls: 'bd-l-w', label: 'mexida' },
 ]
 
 const ALL = '\0all'
@@ -48,8 +51,10 @@ const plural = (n: number, one: string, many: string): string => `${n} ${n === 1
 
 /** What the list needs from the pane at each paint. */
 export interface ListInput {
+  /** The closed issues' view; `items` then holds only the closed ones shown as rows. */
+  closed?: ClosedView
   /** What an owner's name needs to lead to the agent's tab; absent: plain text. */
-  agentLinks?: AgentLinkDeps
+  agentLinks?: OwnerLinks
   items: readonly Summary[]
   now: number
   grouping: Grouping
@@ -64,6 +69,8 @@ export interface ListInput {
   empty: string
   /** The name of a desk, by id (the app's; the id itself when the desk is gone). */
   deskName: (id: string) => string
+  /** Alt+click peeks a row (the issues' acts are on). */
+  peeks?: boolean
 }
 
 /** The one quiet line: what it says, the links beside it and how many other things wait behind "mais". */
@@ -74,38 +81,31 @@ export const BY: Record<SortKey, string> = { changed: 'Por mexida', title: 'Por 
 
 interface GroupEl { key: string; section: HTMLElement; head: HTMLButtonElement | undefined; label: HTMLElement | undefined; count: HTMLElement | undefined; rows: HTMLElement; more: HTMLButtonElement; sig: string }
 
-export function buildRow(v: RowView, links?: AgentLinkDeps): HTMLElement {
-  const row = el('div', 'bd-lr')
+export function buildRow(v: RowView, links?: OwnerLinks): HTMLElement {
+  const row = el('div', v.turn ? 'bd-lr bd-im' : 'bd-lr')
   row.dataset.open = v.id
   const grip = el('span', 'bd-gr')
   grip.dataset.act = 'grip'
   grip.title = 'Arrastar (ou Alt+↑ e Alt+↓)'
-  const rm = el('button', 'bd-rm')
-  rm.type = 'button'
-  rm.dataset.act = 'rmenu'
-  rm.title = 'Mais ações (M)'
-  rm.setAttribute('aria-label', 'Mais ações da issue')
-  rm.append(icon('dots-three'))
   const t = el('span', 'bd-l-t')
-  const b = titleButton('bd-lt', v)
+  const b = titleButton('bd-lt', v, openTip(v.peeks))
   t.append(b)
   const m = el('span', 'bd-l-m')
   m.append(el('span', `bd-md ${v.token}`), el('span', 'bd-lmt', tokenName(v.token)))
+  // The cell stays with no plan: the columns must not move.
+  const p = el('span', 'bd-l-p')
+  const plan = buildPlan(v.plan)
+  if (plan) p.append(plan)
   const y = el('span', 'bd-l-y')
-  if (v.waits) {
-    const w = el('span', 'bd-cm')
-    w.append(el('span', 'bd-dotm'), el('span', '', v.waits))
-    y.append(w)
-  } else if (v.stale !== undefined) {
+  // One line: what waits for the person wins, then the days of the group "paradas".
+  if (v.turn?.turn === 'you') y.append(buildTurn(v.turn, v.turn.reason))
+  else if (v.waits) y.append(buildWaits(v.waits))
+  else if (v.stale !== undefined) {
     const n = el('span', 'bd-cn')
     n.append(icon('clock'), el('span', '', `há ${v.stale} dias sem mudança`))
     y.append(n)
-  } else if (v.now) {
-    const n = el('span', `bd-cn ${v.now.kind === 'blocked' ? 'bk' : ''}`)
-    n.append(icon(v.now.kind === 'blocked' ? 'question' : v.now.kind === 'check' ? 'check' : 'circle-half'), el('span', '', v.now.text))
-    n.title = v.now.text
-    y.append(n)
-  }
+  } else if (v.turn) y.append(buildTurn(v.turn, v.turn.reason))
+  else if (v.now) y.append(buildNow(v.now, v.side))
   const o = el('span', 'bd-l-o')
   if (v.gap === 'owner') {
     const b = el('button', 'bd-gap', 'pôr dono')
@@ -150,7 +150,7 @@ export function buildRow(v: RowView, links?: AgentLinkDeps): HTMLElement {
   ck.title = 'Escolher (Espaço). Shift: do último até aqui'
   ck.setAttribute('aria-label', 'Escolher esta issue')
   ck.append(icon('check'))
-  row.append(grip, ck, t, m, y, o, g, d, w, rm)
+  row.append(grip, ck, t, m, p, y, buildDue(v.turn), o, g, d, w)
   return row
 }
 
@@ -167,6 +167,8 @@ export class ListView {
   private batchSig = ''
   private sureSig = ''
   private chosen: ReadonlySet<string> = new Set()
+  /** The closed ones past the latest five: under the groups (done-box.ts). */
+  private readonly done = createDoneBox()
   /** The tidy-up is on: the groups are the tidy ones, and nothing here is the board's order. */
   private tidyOn = false
   private emptyText = ''
@@ -199,7 +201,7 @@ export class ListView {
     this.bar.append(el('span', 'bd-sp'), this.groupBtn)
     for (const c of COLUMNS) {
       const cell = el('span', c.cls)
-      if (c.key === 'tags' || c.key === 'desk') cell.textContent = c.label
+      if (c.key === 'plan' || c.key === 'review' || c.key === 'tags' || c.key === 'desk') cell.textContent = c.label
       else {
         const b = el('button')
         b.type = 'button'
@@ -213,7 +215,7 @@ export class ListView {
       this.head.append(cell)
     }
     this.empty.hidden = true
-    this.body.append(this.empty)
+    this.body.append(this.empty, this.done.element)
     this.line.hidden = true
     this.undoBar.hidden = true
     this.batch.hidden = true
@@ -375,8 +377,10 @@ export class ListView {
     const made = inp.grouping === 'none' ? undefined : groupsOf(ordered, inp.grouping, inp.now, inp.deskName)
     const grouped = made && inp.grouping === 'desk' ? drawersLast(made) : made
     const list = grouped ?? [{ key: ALL, label: '', items: ordered }]
-    setHidden(this.empty, list.some((g) => g.items.length > 0))
+    this.done.update(inp.closed, inp.now)
+    setHidden(this.empty, list.some((g) => g.items.length > 0) || !this.done.element.hidden)
     const keep = new Set<string>()
+    let dues = false
     list.forEach((g, i) => {
       keep.add(g.key)
       this.scopes.set(g.key, g.items.map((s) => s.id))
@@ -399,7 +403,8 @@ export class ListView {
       if (shut) { if (ge.rows.firstChild) ge.rows.replaceChildren(); setHidden(ge.more, true); return }
       const cap = this.caps.get(g.key) ?? LIST_FIRST
       const gap = gapOf(g.key, inp.grouping)
-      const views = g.items.slice(0, cap).map((s) => rowView(s, inp.now, inp.grouping === 'tidy' && g.key === 'stale', gap, inp.deskName, inp.agentLinks))
+      const views = g.items.slice(0, cap).map((s) => rowView(s, inp.now, inp.grouping === 'tidy' && g.key === 'stale', gap, inp.deskName, inp.agentLinks, inp.peeks))
+      dues ||= views.some((v) => v.turn?.due !== undefined)
       const made = reconcile(ge.rows, views, (v) => v.id, rowSig, (v) => buildRow(v, inp.agentLinks))
       this.built += made.length
       if (this.chosen.size > 0) for (const n of made) if (this.chosen.has(n.dataset.key ?? '')) this.mark(n, true)
@@ -408,6 +413,7 @@ export class ListView {
       if (left > 0) ge.more.replaceChildren(icon('caret-down'), el('span', '', left > MORE_STEP ? `mais ${MORE_STEP} de ${left}` : `mais ${left}`))
     })
     for (const [k, ge] of this.groups) if (!keep.has(k)) { ge.section.remove(); this.groups.delete(k) }
+    if (this.element.classList.contains('bd-dues') !== dues) this.element.classList.toggle('bd-dues', dues)
     this.groupMarks()
   }
 

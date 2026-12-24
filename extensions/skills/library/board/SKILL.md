@@ -25,11 +25,11 @@ boards_read {"board": "b_ab12cd3"}   # um quadro: filtro, agrupamento, mesa fixa
 ## Fazer, ler, mudar
 
 ```
-boards_create {"name": "Tarefas da mesa", "filter": {"mom": ["planning", "doing", "presenting"]}}
+boards_create {"name": "Tarefas da mesa", "filter": {"mom": ["planning", "impeded", "doing", "presenting"]}}
 boards_set {"board": "b_ab12cd3", "name": "Em andamento", "view": "list", "group": "agent"}
 ```
 
-- `filter` diz quais issues entram, todas as condições juntas: `me` (`any`, `q`, `d`: o que espera a pessoa), `agent` (`{role, not, v: [ids de agente]}`), `tags` (`{how, v}`), `mom` (os momentos: `planning`, `doing`, `presenting`, `closed`), `date`, `text`, `dir` (pastas), `desk` (mesas: `"here"` é a mesa do lugar onde o quadro está aberto, `"none"` são as issues sem mesa, ou ids de mesa). Sem filtro, o quadro novo mostra as issues da mesa em que você está (ou da mesa a que o fixa), e as em aberto quando não há mesa.
+- `filter` diz quais issues entram, todas as condições juntas: `me` (`any`, `q`, `d`: o que espera a pessoa), `agent` (`{role, not, v: [ids de agente]}`), `tags` (`{how, v}`), `mom` (os momentos: `planning`, `impeded`, `doing`, `presenting`, `closed`), `date`, `text`, `dir` (pastas), `desk` (mesas: `"here"` é a mesa do lugar onde o quadro está aberto, `"none"` são as issues sem mesa, ou ids de mesa). Sem filtro, o quadro novo mostra as issues da mesa em que você está (ou da mesa a que o fixa), e as em aberto quando não há mesa.
 - Em `boards_set`, o `filter` troca o filtro inteiro: leia o quadro antes para mudar só uma condição. O que você não disser fica como está.
 - `view` é `kanban` (o padrão), `list` ou `panel`; `group` agrupa a lista (`none`, `agent`, `tag`, `tidy`).
 - `narrow` diz como um kanban estreito mostra as colunas: `horizontal` (o padrão, trilhos finos), `vertical` (sanfona, uma coluna aberta) ou `tabs` (guias).

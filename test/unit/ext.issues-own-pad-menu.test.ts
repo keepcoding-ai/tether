@@ -45,8 +45,8 @@ describe('the manifest', () => {
   test('declares the two pads with their scopes, sides and icons', () => {
     const pads = manifest.contributes?.pads ?? []
     const by = (id: string) => pads.find((p) => p.id === id)
-    assert.deepEqual([by('issues.tab-issue')?.scope, by('issues.tab-issue')?.defaultSide, by('issues.tab-issue')?.icon], ['panel', 'left', 'tabs'])
-    assert.deepEqual([by('issues.desk-issue')?.scope, by('issues.desk-issue')?.defaultSide, by('issues.desk-issue')?.icon], ['desk', 'right', 'cards'])
+    assert.deepEqual([by('issues.tab-issue')?.scope, by('issues.tab-issue')?.defaultSide, by('issues.tab-issue')?.icon], ['panel', 'left', 'clipboard-text'])
+    assert.deepEqual([by('issues.desk-issue')?.scope, by('issues.desk-issue')?.defaultSide, by('issues.desk-issue')?.icon], ['desk', 'right', 'clipboard-text'])
     assert.equal(by('issues.list')?.icon, 'flag')
   })
 })

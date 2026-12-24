@@ -13,7 +13,7 @@ import * as ops from '../../extensions/issues/daemon/ops.ts'
 import { ISSUE_REQUESTS } from '../../extensions/issues/daemon/requests.ts'
 import { openIssuesStore } from '../../extensions/issues/daemon/store.ts'
 import { ISSUE_VERBS } from '../../extensions/issues/daemon/verbs.ts'
-import { applyBlock } from '../../extensions/issues/item-rules.ts'
+import { addDeliverables, applyBlock } from '../../extensions/issues/item-rules.ts'
 import { IssueError } from '../../extensions/issues/rules.ts'
 import { ItemsDoc, type IssueEvent } from '../../extensions/issues/schema.ts'
 import { EditorSlot, type EditorOptions } from '../../extensions/issues/renderer/blocks.ts'
@@ -44,7 +44,7 @@ async function bench() {
   const home = await mkdtemp(join(tmpdir(), 'tether-issues-blocks-'))
   homes.push(home)
   const ctx = open(home)
-  const born = await ops.createIssue(ctx, ANA, { title: 'Deploy', plan: 'Marco\n  um\n  dois', deliverables: [{ text: 'a tela', how: 'abrir' }] })
+  const born = await ops.createIssue(ctx, ANA, { title: 'Deploy', plan: 'Marco\n  um\n  dois', deliverables: [{ text: 'a tela', description: 'abrir' }] })
   const id = born.summary.id
   return { home, ctx, id, dir: join(home, 'issues', id) }
 }
@@ -232,7 +232,7 @@ async function tab(scene: Scene, o: { plan?: object; beside?: () => boolean } = 
   const slot = new EditorSlot()
   const quiet = { dispose: (): void => {} }
   const host: IssueHost = {
-    client, linkify: (t) => page.createTextNode(t) as never, copyLink: () => {}, menu: () => {},
+    client, linkify: (t) => page.createTextNode(t) as never, copyLink: async () => true, menu: () => {},
     bar: () => ({ element: new PNode('button') as never, dispose: () => {} }), pick: async () => undefined,
     channels: { list: () => [], create: async () => ({ refusal: '' }), openWithQuote: () => false, peek: () => false },
     onChannel: () => quiet, desks: { list: () => [], drawers: () => [], nameOf: () => undefined, onDidChange: () => quiet }, onClosed: () => quiet,
@@ -289,7 +289,7 @@ function every(): Scene {
   const s = new Scene('Marco\n  Montar a prateleira\n  Pintar')
   s.ask('Qual cor?')
   s.item({ add: { section: 'yours', text: 'Comprar tinta' } }, PERSON)
-  s.deliverables({ text: 'A foto', how: 'abrir' })
+  s.deliverables({ text: 'A foto', description: 'abrir' })
   const by = { at: '2026-12-12T10:00:00.000Z', by: 'a1', byName: 'ana', updated: '2026-12-12T10:00:00.000Z' }
   s.items = { ...s.items, workflow: [{ id: 'r1', text: 'Medir duas vezes', ...by }, { id: 'r2', text: 'Cortar uma', ...by }], dev: [{ id: 'dev1', text: 'Cortou sem medir', why: 'pressa', ...by }] } as never
   return s
@@ -810,5 +810,100 @@ describe('a block new to its item, asked for in the channel', () => {
     await f.emit(put(s2, q))
     assert.deepEqual(f.pane.snapshot().blocks.open, [q])
     assert.deepEqual(blockOf(f, q)!.scrolled, [], 'in a field: no scroll')
+  })
+})
+
+// ---- where the open block is in its row ------------------------------------------------------------------------------------
+
+describe('the open block in a row that waits for her', () => {
+  /** The parts of a row, in DOM order (which is the reading and the keyboard order). */
+  const parts = (row: FNode): string[] => row.children.map((c) => (c.dataset.block !== undefined ? 'BLOCK' : c.dataset.own ?? c.className.split(' ')[0]!))
+  const sign = (row: FNode): FNode | undefined => row.querySelectorAll('.is-bs')[0]
+  const act = (row: FNode): FNode | undefined => row.children.find((c) => c.dataset.own === 'acts')
+
+  async function waiting(kind: 'q' | 'd') {
+    const s = every()
+    const id = idsOf(s)[kind]
+    if (kind === 'd') s.deliver(id)
+    s.act((d, st) => applyBlock(d, { item: id, on: true, text: 'um' }, st))
+    const t = await tab(s)
+    return { t, s, id, row: (): FNode => t.row(id)! }
+  }
+  const placed = (row: FNode, what: string): void => {
+    const p = parts(row)
+    const at = p.indexOf('BLOCK')
+    const after = p.findIndex((x) => x === 'acts' || x === 'field' || x === 'strip')
+    assert.deepEqual([at >= 0, at === after - 1, p.indexOf('is-ti') < at], [true, true, true], `${what}: ${p.join(' ')}`)
+  }
+
+  for (const [name, kind] of [['a question', 'q'], ['a delivery', 'd']] as const) {
+    test(`${name}: after the texts and before what acts, opened by click, repainted, reopened and with the form open`, async () => {
+      const { t, s, id, row } = await waiting(kind)
+      await t.press(sign(row()))
+      placed(row(), 'opened')
+      assert.equal(parts(row()).includes('acts'), true)
+      await t.emit(s.act((d, st) => applyBlock(d, { item: id, on: true, text: 'dois' }, st)))
+      placed(row(), 'repainted')
+      await t.press(sign(row()))
+      assert.equal(parts(row()).includes('BLOCK'), false)
+      await t.press(sign(row()))
+      placed(row(), 'reopened')
+      // The form of "Resolver" and of "Devolver".
+      await t.press(row().children.find((c) => c.dataset.own === 'acts' && (c.dataset.act === 'resolve' || c.dataset.act === 'return')))
+      assert.equal(parts(row()).includes('field'), true)
+      placed(row(), 'the form open')
+      await t.press(row().querySelectorAll('button').find((b) => b.dataset.fa === 'cancel'))
+      assert.equal(act(row()) !== undefined, true)
+      placed(row(), 'the form closed')
+    })
+  }
+
+  test('opened before the row is drawn', async () => {
+    const { t, row } = await waiting('q')
+    await t.press(sign(row()))
+    const head = t.el.querySelectorAll('.is-sh').find((h) => h.dataset.sec === 'needs')!
+    await t.press(head); await t.press(head)
+    placed(row(), 'drawn again')
+  })
+
+  test('returned with a note, a passlist and what it serves: title, block, the note, the two together; repainted and coming from waiting', async () => {
+    const s = new Scene()
+    s.description = '## Visão\n\nA frase.\n\n- v1: um'
+    s.act((d, st) => addDeliverables(d, [{ text: 'A foto', why: 'v1 | porque sim' }], st))
+    const id = s.items.deliverables[0]!.id
+    s.deliver(id)
+    s.act((d, st) => applyBlock(d, { item: id, on: true, text: 'um' }, st))
+    const t = await tab(s)
+    await t.press(sign(t.row(id)!))
+    const order = ['is-ti', 'BLOCK', 'is-p', 'is-db', 'strip']
+    await t.emit(s.returnIt(id, 'falta'))
+    assert.deepEqual(parts(t.row(id)!), order, 'from waiting')
+    assert.deepEqual(parts(t.row(id)!.querySelector('.is-db')!), ['is-dp', 'is-dv'])
+    assert.deepEqual(parts(t.row(id)!.querySelector('.is-dv')!).slice(-2), ['is-sv', 'is-sv-w'])
+    // A topic of the vision reworded: the serves line changes, so the row is filled again with the block already in its place.
+    const before = t.row(id)!.querySelector('.is-sv')
+    const ev = s.set({ description: 'mudou a visão' }, PERSON)
+    s.description = '## Visão\n\nA frase.\n\n- v1: outro'
+    await t.emit({ ...ev, description: true })
+    assert.equal(t.row(id)!.querySelector('.is-sv') === before, false, 'filled again')
+    assert.deepEqual(parts(t.row(id)!), order, 'repainted')
+  })
+
+  test('a delivery that starts to wait while its block is written takes it before the acts, with the focus; returned, right after the title', async () => {
+    const s = every()
+    const { d } = idsOf(s)
+    const t = await tab(s)
+    const e = await t.write(d, 'meu')
+    await t.emit(s.deliver(d))
+    placed(t.row(d)!, 'delivered')
+    assert.equal(t.typing(e), true)
+    await t.emit(s.returnIt(d, 'falta'))
+    for (const what of ['returned', 'repainted']) {
+      const p = parts(t.row(d)!)
+      assert.equal(p.indexOf('BLOCK'), p.indexOf('is-ti') + 1, `${what}: ${p.join(' ')}`)
+      assert.equal(p.includes('is-p'), true)
+      await t.emit(s.item({ add: { section: 'yours', text: what } }, PERSON))
+    }
+    assert.equal(t.typing(e), true)
   })
 })

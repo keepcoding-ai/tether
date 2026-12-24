@@ -4,6 +4,7 @@
 // An act opens a draft of the document, changes it and commits: any refusal on the way throws and the given document is as it
 // was. Every act costs one pass over the plan, however many items it names.
 import { entryOf, ID_LETTER, IssueError, LIMITS, listOf, longText, quoted, sectionOf, SECTION_NAME, touched, USER, wantLine, type Act, type Stamp } from './rules.ts'
+import { bareSteps, holdOf, holdWords, type HoldNames } from './hold-view.ts'
 import { derivePlan, PLAN_STATE_NAME, type PlanNode, type PlanView } from './plan-walk.ts'
 import { LISTS, type ActivityEntry, type ChangedItem, type ItemsDoc, type Move, type PlanCounts, type PlanItem, type PlanState, type List } from './schema.ts'
 
@@ -28,7 +29,7 @@ export interface Draft {
 }
 
 export function openDraft(before: ItemsDoc, stamp: Stamp): Draft {
-  const doc: ItemsDoc = { ...before, questions: [...before.questions], plan: [...before.plan], yours: [...before.yours], deliverables: [...before.deliverables], workflow: [...before.workflow], dev: [...before.dev] }
+  const doc: ItemsDoc = { ...before, questions: [...before.questions], plan: [...before.plan], yours: [...before.yours], deliverables: [...before.deliverables], workflow: [...before.workflow], dev: [...before.dev], used: [...before.used] }
   const at = new Map<string, number>()
   for (const s of LISTS) doc[s].forEach((item, i) => at.set(item.id, i))
   return { before, doc, view: derivePlan(before.plan), stamp, at, touched: new Set(), removed: [], entries: [] }
@@ -71,19 +72,34 @@ export function setList<S extends List>(d: Draft, section: S, list: ItemsDoc[S])
   list.forEach((item, i) => d.at.set(item.id, i))
 }
 
-export function commit(d: Draft): ActResult {
-  if (d.touched.size === 0 && d.removed.length === 0) return { doc: d.before, changed: [], removed: [], entries: [] }
+/** `call`: the tether only wrote that it called the owner. That is no work on the issue: its last change, and who made it, stay as they were. */
+export function commit(d: Draft, call = false): ActResult {
+  if (!call && d.touched.size === 0 && d.removed.length === 0) return { doc: d.before, changed: [], removed: [], entries: [] }
   d.doc.rev++
-  d.doc.updated = d.stamp.at
-  d.doc.updatedBy = d.stamp.by
-  d.doc.updatedByName = d.stamp.byName
+  if (!call) {
+    d.doc.updated = d.stamp.at
+    d.doc.updatedBy = d.stamp.by
+    d.doc.updatedByName = d.stamp.byName
+    // Somebody worked on the items: the calls for a stopped issue start over, unless what they were for is still there.
+    if (d.doc.stopped && !(bareSteps(d.view).length > 0 && bareSteps(derivePlan(d.doc.plan)).length > 0)) delete d.doc.stopped
+  }
   const changed: ChangedItem[] = []
   for (const s of LISTS) {
     if (s === 'plan') {
       for (const { item, prev } of derivePlan(d.doc.plan).nodes) if (d.touched.has(item.id)) changed.push({ ...item, ...(prev ? { prev } : {}) })
     } else for (const item of d.doc[s]) if (d.touched.has(item.id)) changed.push(item)
   }
+  for (const u of d.doc.used) if (d.touched.has(u.id)) changed.push(u)
   return { doc: d.doc, changed, removed: d.removed, entries: d.entries }
+}
+
+/** How the words of an impediment name the issue or the question it waits for. */
+export const namesOf = (d: Draft): HoldNames => ({ issue: (id) => d.stamp.find?.(id)?.number, question: (id) => d.doc.questions.find((q) => q.id === id)?.text })
+
+/** What a step that leaves `blocked` was held by, for the end of the entry that says it left; empty for one that is not blocked. */
+function wasHeld(d: Draft, item: PlanItem): string {
+  const held = holdOf(item)
+  return held === undefined ? '' : `; estava ${PLAN_STATE_NAME.blocked}: ${held.hold ? holdWords(held.hold, namesOf(d)) : held.reason}`
 }
 
 /** The plan is the agent's: the person talks about an item, she does not change it. */
@@ -99,14 +115,16 @@ function replacePlan(d: Draft, plan: PlanItem[], leftParents: Iterable<string>, 
   // A leaf that got children: what it had done or was doing is now its children's to say; parked stays, it parks the branch.
   if (newParent !== undefined) {
     const item = itemAt(d, 'plan', newParent)
-    if (item.state !== 'planned' && item.state !== 'parked') patchItem(d, 'plan', newParent, { state: 'planned' })
+    if (item.state === 'blocked' && d.view.nodes[d.view.at.get(newParent)!]!.kids === 0) record(d, 'state', `fez de ${quoted(item.text)} um grupo${wasHeld(d, item)}`, newParent)
+    if (item.state !== 'planned' && item.state !== 'parked') patchItem(d, 'plan', newParent, { state: 'planned', hold: undefined })
   }
   const withKids = new Set(plan.map((i) => i.parent))
-  // A group that lost its last child is a leaf again, with the state it showed.
+  // A group that lost its last child is a leaf again, with the state it showed; not `blocked`, whose impediment went with the child.
   for (const id of new Set(leftParents)) {
     const was = d.view.at.get(id)
     if (was === undefined || withKids.has(id) || !d.at.has(id)) continue
-    const { inner } = d.view.nodes[was]!
+    const shown = d.view.nodes[was]!.inner
+    const inner = shown === 'blocked' ? 'planned' : shown
     if (itemAt(d, 'plan', id).state !== inner) patchItem(d, 'plan', id, { state: inner })
   }
 }
@@ -164,7 +182,7 @@ export function addToPlan(d: Draft, items: readonly PlanDraftItem[], where: Move
 
 export const whereWords = (d: Draft, parent: string | undefined): string => (parent ? `em ${quoted(itemAt(d, 'plan', parent).text)}` : 'no primeiro nível do plano')
 
-/** Writes the state of a leaf, parks a group, or brings a parked group back (`planned`) with its children as they were. */
+/** Writes the state of a leaf (never `blocked`, which hold-rules.ts writes with its impediment), parks a group, or brings a parked group back (`planned`) with its children as they were. */
 export function setPlanState(d: Draft, id: string, state: PlanState): void {
   const item = itemAt(d, 'plan', id)
   const { kids, inner } = d.view.nodes[d.view.at.get(id)!]!
@@ -175,8 +193,8 @@ export function setPlanState(d: Draft, id: string, state: PlanState): void {
     }
     if (parked === (state === 'parked')) return
   } else if (item.state === state) return
-  patchItem(d, 'plan', id, { state })
-  record(d, 'state', kids === 0 ? `marcou ${quoted(item.text)} como ${PLAN_STATE_NAME[state]}` : state === 'parked' ? `parou ${quoted(item.text)} e tudo dentro dele` : `voltou com ${quoted(item.text)} e o que há dentro dele`, id)
+  patchItem(d, 'plan', id, { state, hold: undefined })
+  record(d, 'state', kids === 0 ? `marcou ${quoted(item.text)} como ${PLAN_STATE_NAME[state]}${wasHeld(d, item)}` : state === 'parked' ? `parou ${quoted(item.text)} e tudo dentro dele` : `voltou com ${quoted(item.text)} e o que há dentro dele`, id)
 }
 
 /** Takes items, each with its branch, to one place, in the order they are named. */
@@ -230,7 +248,7 @@ export function removePlanItems(d: Draft, ids: ReadonlySet<string>): void {
     if (!ids.has(id)) continue
     if (parent !== undefined) parents.push(parent)
     d.removed.push(id)
-    record(d, 'remove', `removeu ${quoted(text)} do plano`, id)
+    record(d, 'remove', `removeu ${quoted(text)} do plano${node.kids === 0 ? wasHeld(d, node.item) : ''}`, id)
   }
   replacePlan(d, d.doc.plan.filter((i) => !ids.has(i.id)), parents, undefined)
   for (const { id, text, milestone } of d.doc.deliverables) {

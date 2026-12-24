@@ -3,23 +3,25 @@
 // `ui.panes.identityMenu`). Pure: no DOM; the caller builds the rows, these rules only decide which come and in what order.
 
 /** The block's rows, by id: what marks, pins and the manager's rules refer to (never the label). */
-export const IDENTITY_IDS = { rename: 'pane.rename', emblem: 'tab.emblem', hue: 'tab.hue' } as const
+export const IDENTITY_IDS = { rename: 'pane.rename', emblem: 'tab.emblem', labels: 'tab.labels', hue: 'tab.hue' } as const
 export type IdentityKind = keyof typeof IDENTITY_IDS
 /** The block's order. */
-export const IDENTITY_ORDER: readonly IdentityKind[] = ['rename', 'emblem', 'hue']
+export const IDENTITY_ORDER: readonly IdentityKind[] = ['rename', 'emblem', 'labels', 'hue']
 
 export const RENAME_LABEL = 'Renomear…'
 export const EMBLEM_LABEL = 'Emblema…'
+/** The pane's labels, a submenu (label-menu.ts). */
+export const LABELS_LABEL = 'Etiquetas'
 /** The agent's colour ("Cor…"), right after its emblem. */
 export const HUE_LABEL = 'Cor…'
-export const IDENTITY_LABELS: Readonly<Record<IdentityKind, string>> = { rename: RENAME_LABEL, emblem: EMBLEM_LABEL, hue: HUE_LABEL }
-export const IDENTITY_ICONS = { rename: 'pencil-simple', emblem: 'tag', hue: 'palette' } as const satisfies Record<IdentityKind, string>
+export const IDENTITY_LABELS: Readonly<Record<IdentityKind, string>> = { rename: RENAME_LABEL, emblem: EMBLEM_LABEL, labels: LABELS_LABEL, hue: HUE_LABEL }
+export const IDENTITY_ICONS = { rename: 'pencil-simple', emblem: 'tag', labels: 'bookmarks-simple', hue: 'palette' } as const satisfies Record<IdentityKind, string>
 
 /** What the target can have edited. */
 export interface IdentityFacts {
   /** The target can be renamed here (a slot, or a pane whose type has no rename of its own). */
   canRename: boolean
-  /** The target wears an emblem: a pane with a tab, or an agent (its slot keeps it). */
+  /** The target wears an emblem and labels: a pane with a tab, or an agent (its slot keeps them). */
   hasEmblem: boolean
   /** The target is an agent (a slot): its colour lives in its slot. */
   isSlot: boolean
@@ -27,7 +29,7 @@ export interface IdentityFacts {
 
 /** Which rows the block has for that target, in order: the colour only for an agent; nothing for a target with nothing to edit. */
 export function identityKinds(facts: IdentityFacts): IdentityKind[] {
-  return IDENTITY_ORDER.filter(k => (k === 'rename' ? facts.canRename : k === 'emblem' ? facts.hasEmblem : facts.isSlot))
+  return IDENTITY_ORDER.filter(k => (k === 'rename' ? facts.canRename : k === 'emblem' || k === 'labels' ? facts.hasEmblem : facts.isSlot))
 }
 
 /**

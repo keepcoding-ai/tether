@@ -6,7 +6,8 @@ import assert from 'node:assert/strict'
 import { describe, mock, test } from 'node:test'
 import { doc, FNode, refusal, setupActs, tick, type ActsRig } from './issues-acts-rig.ts'
 import { NO_DAEMON } from '../../app/shared/api.ts'
-import { addDeliverables, askQuestion, deliver, resolveQuestion } from '../../extensions/issues/item-rules.ts'
+import { issueUrl } from '../../app/shared/tether-url.ts'
+import { addDeliverables, askQuestion, resolveQuestion } from '../../extensions/issues/item-rules.ts'
 import { ANA, ISSUE_ID, PERSON, Scene } from './issues-screen-fixture.ts'
 
 // The fake DOM has no caret: a textarea's own setSelectionRange, just enough to read where it was put.
@@ -35,8 +36,8 @@ function busyScene(): Scene {
   const s = new Scene('a')
   s.act((d, st) => askQuestion(d, { question: 'Qual planta?', options: ['a nova', 'a de 2024'], suggestion: 'a nova' }, st))
   s.act((d, st) => askQuestion(d, { question: 'Quantos andares?' }, st))
-  s.act((d, st) => addDeliverables(d, [{ text: 'Planta lida', how: 'abra o arquivo' }], st))
-  s.act((d, st) => deliver(d, { item: 'd4', how: 'abra o arquivo' }, st))
+  s.act((d, st) => addDeliverables(d, [{ text: 'Planta lida', description: 'abra o arquivo' }], st))
+  s.deliver('d4')
   for (const t of ['um', 'dois', 'tres']) s.item({ add: { section: 'yours', text: t } })
   return s
 }
@@ -138,11 +139,11 @@ describe('a question: answer in place', () => {
   })
 })
 
-describe('a deliverable waiting: Aprovar and Devolver', () => {
+describe('a deliverable waiting: Aprovar, Devolver and Conversar', () => {
   test('Aprovar asks approve with the item', async () => {
     const scene = busyScene()
     const r = await setupActs(scene)
-    assert.deepEqual(acts(r.row('d4')), ['approve', 'return'])
+    assert.deepEqual(acts(r.row('d4')), ['approve', 'return', 'talk'])
     act(r.row('d4'), 'approve').fire('click')
     await tick()
     assert.deepEqual(r.daemon.calls, [{ name: 'approve', args: { issue: ISSUE_ID, items: ['d4'] } }])
@@ -166,6 +167,66 @@ describe('a deliverable waiting: Aprovar and Devolver', () => {
     await tick()
     assert.deepEqual(r.daemon.calls, [{ name: 'return', args: { issue: ISSUE_ID, item: 'd4', note: 'falta a cota' } }])
     assert.ok(r.field('d4') === undefined, 'it is not there')
+  })
+})
+describe('"Conversar" of a waiting deliverable', () => {
+  const talk = (r: ActsRig): void => { act(r.row('d4'), 'talk').fire('click') }
+  const quotesOf = (r: ActsRig): unknown[][] => r.chan.quotes.map((q) => [q.how, q.channel, q.quote?.link, q.quote?.card?.to])
+  const cited = (channel: string): unknown[] => ['peek', channel, issueUrl(ISSUE_ID, 'd4'), ANA.id]
+
+  test('with a channel: opens it with the deliverable quoted, for the owner; no channel is made, no menu', async () => {
+    const scene = busyScene()
+    scene.issue.channel = 'c_1'
+    const r = await setupActs(scene)
+    talk(r)
+    await tick()
+    assert.deepEqual(quotesOf(r), [cited('c_1')])
+    assert.deepEqual([r.chan.created.length, r.daemon.calls.length, r.menus.length], [0, 0, 0])
+  })
+
+  test('with no channel: two clicks make one, tie it and open it, with no menu', async () => {
+    const r = await setupActs(busyScene())
+    talk(r)
+    talk(r)
+    await tick(); await tick()
+    assert.equal(r.chan.created.length, 1)
+    assert.deepEqual(r.daemon.calls, [{ name: 'channel', args: { issue: ISSUE_ID, channel: 'c_9' } }])
+    assert.deepEqual(quotesOf(r), [cited('c_9')])
+    assert.equal(r.menus.length, 0)
+  })
+
+  test('a refused creation: the line says why, nothing opens, and the button works again', async () => {
+    const r = await setupActs(busyScene())
+    r.chan.createAnswer = { refusal: 'o nome já está em uso.' }
+    talk(r)
+    await tick(); await tick()
+    assert.match(r.el.querySelector('.is-anote')!.textContent, /Não consegui criar o canal.*já está em uso/)
+    assert.deepEqual([r.chan.quotes.length, r.daemon.calls.length], [0, 0])
+    r.chan.createAnswer = { ok: true, id: 'c_9' }
+    talk(r)
+    await tick(); await tick()
+    assert.deepEqual(quotesOf(r), [cited('c_9')])
+  })
+
+  test('the item left the issue before the click: it is said, and no channel is made', async () => {
+    const scene = busyScene()
+    const r = await setupActs(scene)
+    const button = act(r.row('d4'), 'talk')
+    r.daemon.emit(scene.item({ ids: ['d4'], remove: true }))
+    await tick()
+    button.fire('click')
+    await tick()
+    assert.equal(r.chan.created.length, 0)
+  })
+
+  test('the item menu keeps one way to discuss, and with no channel it still asks where', async () => {
+    const r = await setupActs(busyScene())
+    r.row('d4').fire('contextmenu', { clientX: 1, clientY: 1 })
+    assert.deepEqual(r.menuIds().filter((id) => /talk|discuss/.test(id)), ['issues.discuss', 'issues.discuss-other'])
+    r.menuRow('issues.discuss').run()
+    await tick(); await tick()
+    assert.ok(r.menuIds().includes('issues.talk-create'))
+    assert.equal(r.chan.created.length, 0)
   })
 })
 
@@ -258,7 +319,7 @@ describe('the issue: rename, owner, to, tags, close, reopen, activity', () => {
     assert.deepEqual(r.menuIds(), [
       'issues.rename', '-', 'issues.discuss', 'issues.discuss-other', '-',
       'issues.tags', 'issues.people', 'issues.owner', 'issues.to', 'issues.channel', 'issues.channel-link', 'issues.channel-create', 'issues.desk-move', 'issues.desk-to-d_obra', 'issues.desk-to-d_casa', '-', 'issues.desk-to-drawer', 'issues.desk-to-drawer-2', 'issues.desk-to-drawer-3', 'issues.desk-to-drawer-4',
-      'issues.workflow', 'issues.wf-write', 'issues.wf-apply', '-',
+      'issues.workflow', 'issues.wf-write', 'issues.wf-apply', '-', 'issues.replan', '-',
       'issues.mine', 'group:Dormir', 'issues.suspend', 'issues.hibernate', 'group:Pasta e link', 'issues.copy-link', 'issues.activity', '-', 'issues.close',
     ])
 
@@ -351,8 +412,8 @@ describe('the right click: only the acts that are valid now', () => {
     const scene = busyScene()
     scene.approve('d4')
     scene.resolve(qid(scene, 1), 'quatro')
-    scene.act((d, st) => addDeliverables(d, [{ text: 'Outra', how: 'veja' }], st))
-    scene.act((d, st) => deliver(d, { item: 'd8', how: 'veja' }, st))
+    scene.act((d, st) => addDeliverables(d, [{ text: 'Outra', description: 'veja' }], st))
+    scene.deliver('d8')
     const r = await setupActs(scene)
     const ids = (id: string): string[] => { r.row(id).fire('contextmenu', { clientX: 1, clientY: 1 }); return r.menuIds() }
     assert.deepEqual(ids(qid(scene, 0)), ['issues.resolve', '-', 'issues.discuss', 'issues.discuss-other', '-', 'issues.copy-link'])
@@ -861,19 +922,20 @@ describe('the focus after an act', () => {
 })
 
 describe('light form', () => {
-  test('with the acts in the line, no item of the light form passes 13 nodes', async () => {
+  test('with the acts in the line, no line of the light form passes 13 nodes; a deliverable has its description and passlist besides', async () => {
     const scene = new Scene('a\nb')
     scene.act((d, s) => askQuestion(d, { question: 'Qual planta?', detail: 'a de 2024 ou a nova' }, s))
-    scene.act((d, s) => addDeliverables(d, [{ text: 'Planta lida', how: 'abra o arquivo' }], s))
-    scene.act((d, s) => deliver(d, { item: 'd4', how: 'abra o arquivo' }, s))
+    scene.act((d, s) => addDeliverables(d, [{ text: 'Planta lida', description: 'abra o arquivo' }], s))
+    scene.deliver('d4')
     scene.item({ add: { section: 'yours', text: 'Ver o orçamento' } })
     const r = await setupActs(scene)
     assert.equal(r.pane.snapshot().light, true)
     const costs = r.rows().map(nodes)
     console.log(`  nodes per item with the acts (light form): ${costs.join(', ')}`)
-    for (const c of costs) assert.ok(c <= 13, `${c} nodes`)
+    for (const c of [costs[0]!, costs[2]!]) assert.ok(c <= 13, `${c} nodes`)
+    assert.ok(costs[1]! <= 22 + 5, `${costs[1]} nodes with one check`)
     assert.deepEqual(acts(r.row('q3')), ['resolve'])
-    assert.deepEqual(acts(r.row('d4')), ['approve', 'return'])
+    assert.deepEqual(acts(r.row('d4')), ['approve', 'return', 'talk'])
     assert.deepEqual(acts(r.row('y5')), ['mark'])
     assert.deepEqual(r.el.querySelector('.is-secs')!.listening, { click: 1, contextmenu: 1, keydown: 1, input: 1, auxclick: 1, focusin: 1, animationend: 1 }, 'still one listener per kind')
   })

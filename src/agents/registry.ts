@@ -7,7 +7,7 @@
 import type { IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import { toDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import type { AgentName } from '../core/event.ts'
-import type { MotorsOn } from '../core/motor-shown.ts'
+import { isRetiredMotor, type MotorsOn } from '../core/motor-shown.ts'
 import type { Profile, ProfileLaunch } from '../core/profile.ts'
 import { editedLaunch } from './original-edits.ts'
 import type { AttentionOptions } from '../daemon/attention.ts'
@@ -60,6 +60,12 @@ export interface AgentContribution {
    * HTTP server. Absent (and no `rondaPlan`) = the ronda is unavailable to the agent.
    */
   channel?: (server: string) => string[]
+  /**
+   * The CLI args that let the agent call the tools of the MCP server named `server` without asking, in this launch only. The
+   * core adds them after the ronda's channel, for its own server, whose tools act only on the agent's pane. Absent: the CLI
+   * takes no such arg (soul refuses `--allowedTools` outside `--print`), and it asks as usual.
+   */
+  toolLicense?: (server: string) => string[]
   /**
    * The args that turn on the channels of SEVERAL servers in one launch (the ronda's and the agent door's `tether`).
    * Absent: the core joins the values of `channel(server)` under the first flag.
@@ -206,8 +212,8 @@ export function isAgentName(x: unknown): x is AgentName {
   return typeof x === 'string' && x !== 'shell' && AGENT_NAME_RE.test(x)
 }
 
-/** "use claude, soul ou shell", from what is registered now. */
+/** "use claude, soul ou shell", from what is registered now; an agent no longer offered is not suggested. */
 export function agentChoices(withShell = true): string {
-  const names = [...agentRegistry.names(), ...(withShell ? ['shell'] : [])]
+  const names = [...agentRegistry.names().filter((n) => !isRetiredMotor(n)), ...(withShell ? ['shell'] : [])]
   return names.length <= 1 ? names.join('') : `${names.slice(0, -1).join(', ')} ou ${names[names.length - 1]}`
 }

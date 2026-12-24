@@ -44,7 +44,8 @@ const DECISION_ID_RE = /^[A-Za-z0-9_-]{1,64}$/
 /** A page's cursor as the extensions give them (an issue's list, a stage's `updated|id`, an effort's list): short, one line. */
 const CURSOR_RE = /^[^\u0000-\u001f\u007f]{1,200}$/
 
-export const ISSUE_STAGES = ['planning', 'doing', 'presenting', 'closed'] as const
+/** The issues' stages, in their order (extensions/issues/schema.ts STAGES); projection.ts reads this same list. */
+export const ISSUE_STAGES = ['planning', 'impeded', 'doing', 'presenting', 'closed'] as const
 export const EFFORT_STATUSES = ['queued', 'doing', 'stalled', 'review', 'done'] as const
 
 /** The most rows one page from afar asks (the extensions' own ceiling is 200; a page must fit one answer, READ_BODY_MAX). */

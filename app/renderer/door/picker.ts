@@ -13,7 +13,7 @@ import type { ContextMenuRow, ContextMenuSurface, PickItem, PickManySpec, PickSp
 import { engineOf as pickEngine } from '../agent-ui.ts'
 import { normalizeHue } from './desk-seal-rules.ts'
 import { PickerBars } from './picker-bars.ts'
-import { PAGER_START, PICK_NUMBERED, PICK_PAGE_AHEAD, PICK_ROW_PX, PICK_VIRTUAL_MIN, confirmText, displayRows, filterByTags, foldKey, hasEngineColumn, hasStateColumn, isRowMenuKey, leavingRows, stateMark, headingName, listViewport, manyChosen, manyCount, manyFooter, moveLine, numberedRow, orderedItems, pagedRows, pagerFail, pagerNext, pagerReset, pagerSettle, pickLines, rankPicks, rereadPages, reselectLine, rowWindow, runList, runMany, runSteps, sameWindow, scrollToShow, spotOf, tagGroups, toggleMark, toggleTag, type Ask, type AskContext, type PickAnswer, type PickDisplay, type PickEntry, type PickHeading, type PickLine, type PickRow, type PickSpot, type RowWindow } from './picker-rules.ts'
+import { PAGER_START, PICK_NUMBERED, PICK_PAGE_AHEAD, PICK_ROW_PX, PICK_VIRTUAL_MIN, confirmText, displayRows, filterByTags, foldKey, hasEngineColumn, hasStateColumn, isRowMenuKey, leavingRows, stateMark, headingName, listViewport, manyChosen, manyCount, manyFooter, moveLine, numberedRow, orderedItems, pagedRows, pagerFail, pagerNext, pagerReset, pagerSettle, pickLines, rankPicks, rereadPages, reselectLine, rowWindow, runList, runMany, runSteps, sameWindow, scrollToShow, spotOf, tagGroups, toggleMark, toggleTag, type Ask, type AskContext, type PickAnswer, type PickDisplay, type PickEntry, type PickHeading, type PickLine, type PickRow, type PickSpot, type RowWindow, type TypedPickSpec } from './picker-rules.ts'
 
 /** The icon for a name the app has; undefined for one it does not (the row then draws without one). */
 type MakeIcon = (name: string) => SVGSVGElement | undefined
@@ -143,6 +143,7 @@ export class Picker {
       let els = new Map<number, HTMLElement>()
       const folds = many ? undefined : spec.folds
       const tags = spec.tags ?? []
+      const typed = !many && (spec as TypedPickSpec<T>).typed === true
       const page = spec.page
       let on: ReadonlySet<string> = new Set((spec.tagsOn ?? []).filter(id => tags.some(t => t.id === id)))
       let pager = PAGER_START
@@ -424,7 +425,7 @@ export class Picker {
       // scroll (the person may be reading far from the selected row).
       const draw = (keep?: PickSpot<T>, kept?: HTMLElement, stay = false): void => {
         const featured = !page && spec.featured && filterByTags([spec.featured], tags, on).length > 0 ? spec.featured : undefined
-        const ranked = page ? pagedRows(items, input.value) : rankPicks(featured, filterByTags(items, tags, on), input.value)
+        const ranked = typed && input.value.trim() !== '' ? [] : page ? pagedRows(items, input.value) : rankPicks(featured, filterByTags(items, tags, on), input.value)
         const made = !many && spec.create && input.value.trim() !== '' ? spec.create(input.value) : undefined
         if (made) ranked.push({ item: made, featured: false, runs: [{ text: made.label, hit: false }], created: true })
         lines = pickLines(ranked, input.value, folds)
@@ -446,7 +447,7 @@ export class Picker {
           return
         }
         empty.hidden = true
-        numbered = input.value === '' && !many
+        numbered = input.value === '' && !many && !typed
         agentList = hasEngineColumn(items, spec.featured)
         stateColumn = hasStateColumn(items, spec.featured)
         selected = reselectLine(lines, keep)
@@ -588,8 +589,8 @@ export class Picker {
           case 'Tab': ev.preventDefault(); break // the field is the only stop
           default: {
             if (ev.ctrlKey || ev.altKey || ev.metaKey || ev.isComposing) break
-            // The digits choose a row only where the rows wear numbers; a many box draws none, so a digit there is text.
-            const n = many ? undefined : numberedRow(ev.key, input.value, rows.length)
+            // The digits choose a row only where the rows wear numbers; a many box or a typed one draws none, so a digit there is text.
+            const n = many || typed ? undefined : numberedRow(ev.key, input.value, rows.length)
             if (n !== undefined) { ev.preventDefault(); choose(n) }
           }
         }

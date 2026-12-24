@@ -23,7 +23,7 @@ describe('the requests of one issue', () => {
   const doc = {
     summary: { to: 'user' },
     questions: [{ id: 'q1', text: 'qual cor?', suggestion: 'verde', options: ['verde', 'azul'], state: 'open' }, { id: 'q2', text: 'feita', state: 'resolved' }],
-    deliverables: [{ id: 'd3', text: 'a tela', how: 'abra', state: 'delivered' }, { id: 'd4', text: 'outra', state: 'approved' }],
+    deliverables: [{ id: 'd3', text: 'a tela', description: 'abra', passlist: [{ id: 'c1', text: 'abre', passed: { at: 'x' } }, { id: 'c2', text: 'fecha' }], state: 'delivered' }, { id: 'd4', text: 'outra', state: 'approved' }],
   }
   test('open questions then deliveries; handled ones are gone; a delivery waits only when the issue is for her', () => {
     assert.deepEqual(asksOf(doc).map((a) => [a.kind, a.id]), [['q', 'q1'], ['d', 'd3']])
@@ -31,6 +31,9 @@ describe('the requests of one issue', () => {
     assert.deepEqual(asksOf(doc, new Set(['q1', 'd3'])), [])
     assert.deepEqual(asksOf({ ...doc, summary: { to: 'a1' } }).map((a) => a.id), ['q1'])
     assert.deepEqual(asksOf(doc)[0], { kind: 'q', id: 'q1', text: 'qual cor?', options: ['verde', 'azul'], suggestion: 'verde' })
+  })
+  test('a delivery carries its description and its passlist, each check passed or not', () => {
+    assert.deepEqual(asksOf(doc)[1], { kind: 'd', id: 'd3', text: 'a tela', options: [], description: 'abra', passlist: [{ id: 'c1', text: 'abre', passed: true }, { id: 'c2', text: 'fecha', passed: false }] })
   })
   test('the answer is the words, else the suggestion, else nothing yet', () => {
     assert.equal(answerOf('  azul ', 'verde'), 'azul')

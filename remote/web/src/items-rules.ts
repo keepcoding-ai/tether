@@ -81,7 +81,8 @@ export function touches(open: { kind: ThingKind; id: string }, c: ItemChanged): 
 
 // ---------------------------------------------------------------- issues
 
-export const ISSUE_STAGES = ['planning', 'doing', 'presenting', 'closed'] as const
+/** The issues' stages, in their order (the same list as src/remote/items.ts). */
+export const ISSUE_STAGES = ['planning', 'impeded', 'doing', 'presenting', 'closed'] as const
 export type Stage = (typeof ISSUE_STAGES)[number]
 
 export interface IssueRow {
@@ -93,7 +94,8 @@ export interface IssueRow {
 export function issueRowOf(v: unknown): IssueRow | undefined {
   const s = rec(v)
   const i = id(s.id)
-  const stage = oneOf(s.stage, ISSUE_STAGES)
+  // A stage an older app does not know comes as `moment`, beside the one it does (src/remote/projection.ts).
+  const stage = oneOf(s.moment, ISSUE_STAGES) ?? oneOf(s.stage, ISSUE_STAGES)
   const number = typeof s.number === 'number' && Number.isInteger(s.number) && s.number > 0 ? s.number : undefined
   if (!i || !stage || number === undefined) return undefined
   const out: IssueRow = {
@@ -118,7 +120,8 @@ export function issuePageOf(body: Record<string, unknown>): Page<IssueRow> & { t
 }
 
 export interface Question { id: string; text: string; open: boolean; detail?: string; options: string[]; answer?: string; byName?: string; resolvedByName?: string }
-export interface Deliverable { id: string; text: string; state: 'planned' | 'delivered' | 'approved' | 'returned' | 'parked'; how?: string; note?: string; round: number }
+export interface Deliverable { id: string; text: string; state: 'planned' | 'delivered' | 'approved' | 'returned' | 'parked'; description?: string; passlist: Check[]; note?: string; round: number }
+export interface Check { id: string; text: string; passed: boolean }
 export interface Step { id: string; text: string; state: 'planned' | 'doing' | 'blocked' | 'done' | 'parked' }
 export interface IssueDoc {
   summary: IssueRow; description: string; cut: boolean; rev: number
@@ -143,8 +146,10 @@ export function issueDocOf(body: Record<string, unknown>): IssueDoc | undefined 
       return out
     }),
     deliverables: items(body.deliverables, (d, i) => {
-      const out: Deliverable = { id: i, text: str(d.text, 4000), state: oneOf(d.state, ['planned', 'delivered', 'approved', 'returned', 'parked'] as const) ?? 'planned', round: count(d.round) || 1 }
-      const how = opt(d.how, 4000); if (how) out.how = how
+      const out: Deliverable = { id: i, text: str(d.text, 4000), state: oneOf(d.state, ['planned', 'delivered', 'approved', 'returned', 'parked'] as const) ?? 'planned', round: count(d.round) || 1,
+        passlist: items(d.passlist, (c, ci) => ({ id: ci, text: str(c.text, 4000), passed: c.passed === true })) }
+      // A server of before the passlist sends `how` instead: shown as the description.
+      const description = opt(d.description, 4000) ?? opt(d.how, 4000); if (description) out.description = description
       const note = opt(d.note, 4000); if (note) out.note = note
       return out
     }),
@@ -188,14 +193,27 @@ export function boardOf(v: unknown): BoardRow | undefined {
 }
 
 export interface StagePage { stage: Stage; rows: IssueRow[]; total: number; next?: string }
-/** `boards.issues`: the first page of each stage, in the stages' order; undefined when the body is not one. */
+const stagePage = (stage: Stage, rows: IssueRow[], total: number, after: unknown): StagePage => {
+  const next = cursor(after)
+  return { stage, rows, total, ...(next ? { next } : {}) }
+}
+/**
+ * `boards.issues`: the first page of each stage, in the stages' order; undefined when the body is not one. A doing page with
+ * `impeded` holds two: it is split by the rows' stage, each with its total and cursor. The doing one stays even when empty,
+ * since the answer does not tell a board that shows only the impeded from one with nothing in doing.
+ */
 export function boardIssuesOf(body: Record<string, unknown>): StagePage[] | undefined {
   if (!Array.isArray(body.stages)) return undefined
-  const pages = arr(body.stages, 4).map(rec).flatMap((p): StagePage[] => {
+  const pages = arr(body.stages, ISSUE_STAGES.length).map(rec).flatMap((p): StagePage[] => {
     const stage = oneOf(p.stage, ISSUE_STAGES)
     if (!stage) return []
-    const next = cursor(p.next)
-    return [{ stage, rows: issueRows(p.issues), total: count(p.total), ...(next ? { next } : {}) }]
+    const rows = issueRows(p.issues)
+    if (stage !== 'doing' || !isRec(p.impeded)) return [stagePage(stage, rows, count(p.total), p.next)]
+    const held = p.impeded
+    return [
+      stagePage('impeded', rows.filter((r) => r.stage === 'impeded'), count(held.total), held.next),
+      stagePage('doing', rows.filter((r) => r.stage !== 'impeded'), Math.max(0, count(p.total) - count(held.total)), p.next),
+    ]
   })
   return pages.sort((a, b) => ISSUE_STAGES.indexOf(a.stage) - ISSUE_STAGES.indexOf(b.stage))
 }
@@ -302,10 +320,10 @@ export function issueListBody(f: IssueFilter, limit: number, after?: string): Re
 
 // ---------------------------------------------------------------- the words
 
-export const STAGE_NAMES: Readonly<Record<Stage, string>> = { planning: 'Planejando', doing: 'Fazendo', presenting: 'Apresentando', closed: 'Fechada' }
+export const STAGE_NAMES: Readonly<Record<Stage, string>> = { planning: 'Planejando', impeded: 'Impedida', doing: 'Fazendo', presenting: 'Apresentando', closed: 'Fechada' }
 export const STATUS_NAMES: Readonly<Record<EffortStatus, string>> = { queued: 'Na fila', doing: 'Em andamento', stalled: 'Parada', review: 'Em revisão', done: 'Concluída' }
 export const DELIVERABLE_NAMES: Readonly<Record<Deliverable['state'], string>> = { planned: 'prevista', delivered: 'entregue, espera você', approved: 'aprovada', returned: 'devolvida', parked: 'deixada de lado' }
-export const STEP_NAMES: Readonly<Record<Step['state'], string>> = { planned: 'a fazer', doing: 'fazendo', blocked: 'travado', done: 'feito', parked: 'deixado de lado' }
+export const STEP_NAMES: Readonly<Record<Step['state'], string>> = { planned: 'a fazer', doing: 'fazendo', blocked: 'impedido', done: 'feito', parked: 'deixado de lado' }
 
 export const ITEMS_TEXT = {
   back: 'Itens',

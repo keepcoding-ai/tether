@@ -8,19 +8,25 @@ import { createSelect, type SelectButton } from './select-button.ts'
 import { agentTable, agentUi, ownAgentUi } from './agent-ui.ts'
 import type { Profile, ProfileInput, SlotState } from '../../src/daemon/protocol.ts'
 import type { ProfileAgent } from '../../src/core/profile.ts'
+import type { AgentConductor } from '../../src/agents/derived-data.ts'
 import type { DerivedAgent, DerivedAgentDeleted, DerivedAgentInput, DerivedAgentSaved, OriginalAgentEdit, OriginalAgentSaved, ProfileDeleted, ProfileSaved } from '../shared/api.ts'
 import { DERIVABLE_BASES, FIXED_COMMAND_AGENTS } from '../../src/agents/derived-data.ts'
+import { ConductorField, NO_CONDUCTOR, type ConductorAccount } from './derived-conductor.ts'
 import { agentsInOrder, commandName, DERIVED_COLORS, DERIVED_ICON_GRID, derivedAgent, derivedIcon, fieldOfAgentError, originalEdit, type AgentField } from './derived-agents.ts'
 import { formatArgs, parseArgs } from './args.ts'
 import { askDialog } from './dialog.ts'
 import { icon, KIND_ICON, type IconName } from './icons.ts'
 import { profileOptions } from './profile-options.ts'
+import { isRetiredMotor } from '../../src/core/motor-shown.ts'
 import { isUnsafe, isUnsafeArg } from '../../src/core/unsafe.ts'
 import { UNSAFE_LABEL, UNSAFE_TOOLTIP } from './panel.ts'
 import { deleteDerivedAgentSituation, deleteProfileSituation } from './situations.ts'
 
 /** The agents in the profile manager's order: the native agents, then the derived ones (alphabetical, each a top-level section), then the shell. */
 export const agentOrder = (): ProfileAgent[] => [...agentsInOrder(), 'shell']
+
+/** The agents a new profile may start from: one no longer offered is there only in a profile that already has it. */
+const newProfileAgents = (): ProfileAgent[] => agentOrder().filter(a => !isRetiredMotor(a))
 
 const isDerivable = (agent: string): boolean => (DERIVABLE_BASES as readonly string[]).includes(agent)
 export const AGENT_LABEL: Record<ProfileAgent, string> = agentTable('Shell', ui => ui.label, n => n)
@@ -165,6 +171,8 @@ export interface ManagerHost {
   reloadAgents(): Promise<void>
   /** An original agent's edit; every field blank gives the agent back as it comes. */
   saveOriginal(edit: OriginalAgentEdit): Promise<OriginalAgentSaved>
+  /** The person's agents, for who conducts a derived one. */
+  account: ConductorAccount
 }
 
 /** The value of the icon radio that stands for the picture the person sent. */
@@ -208,10 +216,12 @@ export class ProfileManager {
   private upload: string | undefined
   /** "Derivado de": the agents a new one can come from. */
   private readonly baseSelect: SelectButton
+  /** "Quem conduz" a derived agent; an original agent has none. */
+  private readonly conductor: ConductorField
   /** The agent's form edits an original agent (an extension's): the same fields, each one optional. */
   private original = false
   /** The derived form's hints as index.html has them, put back after an original agent's. */
-  private readonly hints: { lead: string; command: string; config: string }
+  private readonly hints: { lead: string; command: string; config: string; args: string }
 
   constructor(host: ManagerHost) {
     this.host = host
@@ -221,10 +231,12 @@ export class ProfileManager {
     this.list = document.getElementById('profiles-list') as HTMLElement
     this.baseSelect = createSelect({ rows: [], value: 'claude', label: 'Derivado de', className: 'derived-base' })
     document.getElementById('derived-base')!.append(this.baseSelect.element)
+    this.conductor = new ConductorField(document.getElementById('derived-conductor')!, host.account, () => { this.layoutConducted(); this.previewAgent() })
     this.hints = {
       lead: document.getElementById('derived-lead')!.innerHTML,
       command: document.getElementById('derived-command-hint')!.innerHTML,
       config: document.getElementById('derived-config-hint')!.innerHTML,
+      args: this.af<HTMLInputElement>('args').placeholder,
     }
     this.wire()
     this.wireAgent()
@@ -283,7 +295,7 @@ export class ProfileManager {
   }
 
   private agent(): ProfileAgent {
-    return ((new FormData(this.form).get('agent') as ProfileAgent | null) ?? agentOrder()[0]!)
+    return ((new FormData(this.form).get('agent') as ProfileAgent | null) ?? newProfileAgents()[0]!)
   }
 
   private edit(id: string | undefined): void {
@@ -297,7 +309,7 @@ export class ProfileManager {
     this.refresh()
   }
 
-  private startNew(agent: ProfileAgent = agentOrder()[0]!): void {
+  private startNew(agent: ProfileAgent = newProfileAgents()[0]!): void {
     this.editing = undefined
     this.fill({ id: '', name: '', agent, args: [], env: {}, cwd: '', shell: '', default: false, extensions: {} })
     this.refresh()
@@ -331,7 +343,7 @@ export class ProfileManager {
   /** The agent options, from the AgentUi registry (plus the edited profile's agent when its extension is off). */
   private renderAgentRadios(current: ProfileAgent): void {
     const row = this.form.querySelector<HTMLElement>('.row.agents')!
-    const names = agentOrder()
+    const names = newProfileAgents()
     if (!names.includes(current)) names.splice(names.length - 1, 0, current)
     // The key holds each agent's icon and label too: an edited derived agent redraws its option.
     const key = names.map(n => `${n}:${KIND_ICON[n]}:${AGENT_LABEL[n]}`).join(',')
@@ -552,7 +564,7 @@ export class ProfileManager {
     this.original = false
     this.fillAgent({
       id: '', base: from?.base ?? base, name: from ? `${from.name} (cópia)` : '', command: from?.command ?? '', configDir: from?.configDir ?? '',
-      args: from?.args ?? [], env: from?.env ?? {}, icon: from?.icon ?? DERIVED_ICON_GRID[1]!, color: from?.color ?? DERIVED_COLORS[1]!,
+      args: from?.args ?? [], env: from?.env ?? {}, icon: from?.icon ?? DERIVED_ICON_GRID[1]!, color: from?.color ?? DERIVED_COLORS[1]!, conductor: from?.conductor,
     })
     this.showForm('agent')
     this.refresh()
@@ -564,7 +576,7 @@ export class ProfileManager {
     const a = derivedAgent(id)
     if (!a) { this.editOriginal(id); return }
     this.original = false
-    this.fillAgent({ id: a.id, base: a.base, name: a.name, command: a.command, configDir: a.configDir ?? '', args: a.args ?? [], env: a.env ?? {}, icon: a.icon, color: a.color ?? '' })
+    this.fillAgent({ id: a.id, base: a.base, name: a.name, command: a.command, configDir: a.configDir ?? '', args: a.args ?? [], env: a.env ?? {}, icon: a.icon, color: a.color ?? '', conductor: a.conductor })
     this.showForm('agent')
     this.editingAgent = a.id
     this.refresh()
@@ -585,9 +597,11 @@ export class ProfileManager {
     this.refresh()
   }
 
-  private fillAgent(v: { id: string; base: string; name: string; command: string; configDir: string; args: string[]; env: Record<string, string>; icon: string; color: string }): void {
+  private fillAgent(v: { id: string; base: string; name: string; command: string; configDir: string; args: string[]; env: Record<string, string>; icon: string; color: string; conductor?: AgentConductor | undefined }): void {
     this.clearAgentErrors()
+    this.conductor.fill(v.conductor)
     this.layoutAgentForm(v.id)
+    this.layoutConducted()
     this.upload = v.icon.startsWith('data:') ? v.icon : undefined
     this.af<HTMLInputElement>('id').value = v.id
     const bases = DERIVABLE_BASES.filter(b => agentUi(b) || b === v.base)
@@ -634,6 +648,16 @@ export class ProfileManager {
     lead.textContent = `${label} vem com o Tether. O que você mudar aqui vale para todos os perfis e painéis de ${label}, a partir do próximo início de cada um. Campo vazio = o padrão.`
     commandHint.textContent = `O executável que o Tether roda no lugar do ${label} que ele acharia no PATH (útil quando o ${label} está instalado fora do PATH). Recebe os mesmos argumentos. Vazio = o Tether procura sozinho.`
     configHint.textContent = `Onde ${label} guarda sessões e login: o Tether passa esta pasta ao ${label} (quando o perfil não define a sua) e procura aqui para retomar a conversa. Vazio = a pasta de sempre.`
+  }
+
+  /** Conducted by one of the person's agents, the hands sets the command and the config folder: their fields go away, with what they hold. */
+  private layoutConducted(): void {
+    document.getElementById('derived-conductor')!.hidden = this.original
+    if (this.original) return
+    const led = this.conductor.led
+    document.getElementById('derived-command-field')!.hidden = led
+    document.getElementById('derived-config-field')!.hidden = led
+    this.af<HTMLInputElement>('args').placeholder = led ? '--model opus' : this.hints.args
   }
 
   private renderIconGrid(selected: string): void {
@@ -699,7 +723,8 @@ export class ProfileManager {
   private previewAgent(): void {
     const own = this.original ? ownAgentUi(this.editingAgentId() ?? '') : undefined
     const name = this.af<HTMLInputElement>('name').value.trim() || own?.label || 'Novo agente'
-    const command = commandName(this.af<HTMLInputElement>('command').value.trim()) || (own ? 'procura no PATH' : 'comando')
+    const led = !this.original && this.conductor.led
+    const command = led ? `com ${this.conductor.read()?.agentName ?? 'um dos seus agentes'}` : commandName(this.af<HTMLInputElement>('command').value.trim()) || (own ? 'procura no PATH' : 'comando')
     const color = this.agentColor()
     const look = { icon: this.agentIcon(), ...(color ? { color } : {}) }
     const item = document.createElement('span'); item.className = 'profile-option selected preview-item'
@@ -734,15 +759,17 @@ export class ProfileManager {
     const input: DerivedAgentInput = {
       base: this.baseSelect.value as DerivedAgentInput['base'],
       name: this.af<HTMLInputElement>('name').value,
-      command: this.af<HTMLInputElement>('command').value.trim(),
       icon: this.agentIcon(),
     }
+    const conductor = this.conductor.read()
+    if (conductor) input.conductor = conductor
+    else input.command = this.af<HTMLInputElement>('command').value.trim()
     const id = this.af<HTMLInputElement>('id').value
     if (id) input.id = id
     const color = this.agentColor()
     if (color && !input.icon.startsWith('data:')) input.color = color
     const configDir = this.af<HTMLInputElement>('configDir').value.trim()
-    if (configDir) input.configDir = configDir
+    if (configDir && !conductor) input.configDir = configDir
     return { ...input, ...this.readAgentLaunch() }
   }
 
@@ -796,6 +823,7 @@ export class ProfileManager {
 
   private async saveAgent(): Promise<void> {
     if (this.original) { await this.saveOriginal(); return }
+    if (this.conductor.led && !this.conductor.read()) { this.showAgentErrors(NO_CONDUCTOR); return }
     const input = this.readAgentForm()
     const r = await this.host.saveAgent(input)
     if (!r.ok) { this.showAgentErrors(r.message); return }

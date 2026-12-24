@@ -3,7 +3,7 @@
 // default; app/shared/ext-state.ts); what runs now is said only when it differs (stateText). A change takes effect at "Reiniciar o app"
 // (decision 3), so a row whose next start differs from what runs says so. One from outside that could not even join the catalog
 // has a row of its own, with no switch; one installed since the app started has one too, and one taken out keeps its row only
-// while it still runs. Pure (rows and texts), unit-tested.
+// while it still runs, as does a retired one (ExtensionManifest.retired) that was turned off, which cannot be turned on again. Pure (rows and texts), unit-tested.
 import type { ExtensionManifest, ExtensionSummary, Host } from '../../extensions/types.ts'
 import { NOTHING_OUTSIDE, PATH_MAX, plainName, plainText, REASON_MAX, TEXT_MAX, VERSION_MAX, type OutsideList, type OutsideView } from '../shared/extension-install.ts'
 import { isExternalId } from '../shared/installed-extensions.ts'
@@ -157,6 +157,16 @@ export function extensionRows(all: readonly ExtensionSummary[], failed: readonly
     }
     const then = next.get(m.id)
     if (!then) continue
+    if (m.retired && !then.wanted) {
+      // It cannot be turned on again: no switch, and no row once it stopped.
+      if (ranIn.some(s => s.state === 'on')) {
+        leaving.push({
+          key: m.id, id: m.id, displayName: m.displayName, version: m.version, description: m.description ?? '', hosts: [...m.hosts],
+          choosable: false, state: 'enabled', wanted: false, pending: pendingLabel('off', m.hosts),
+        })
+      }
+      continue
+    }
     // One installed since the app started runs nowhere, whatever this window's states say of an id it did not know.
     const running: ExtensionStatus[] = view?.run === 'new' ? [{ level: then.level, wanted: false, state: 'off' }] : ranIn
     // When the processes differ, the one the next start changes says how it runs.

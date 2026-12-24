@@ -44,7 +44,7 @@ const daemonMain = join(root, 'src', 'daemon', 'main.ts')
 const pipe = `\\\\.\\pipe\\tether-linkbridge-${process.pid}`
 // The menu of an http link with the browser extension on (link-menu-rules.ts addressPlan): the surface's strip of pins on top,
 // three groups by where the address opens (the Bridge row ends the last one, only with a browser connected), the copy, the settings block.
-const menuOf = (...bridge: string[]): string[] => ['', '-', 'Nesta mesa', 'Abrir em guia [Ctrl+clique]', 'Abrir ao lado', 'Espiar [Ctrl+Alt+clique]', 'Visualizar [Ctrl+Shift+clique]', '-',
+const menuOf = (...bridge: string[]): string[] => ['', '-', 'Nesta mesa', 'Abrir em guia', 'Abrir ao lado', 'Espiar [Ctrl+Alt+clique]', 'Visualizar [Ctrl+Shift+clique]', '-',
   'Na mesa Browser', 'Abrir na mesa Browser', '-', 'Fora do tether', 'Navegador do sistema [botão do meio]', ...bridge, '-', 'Copiar link', '-', 'Ações rápidas…']
 const STATUS ='.status-wrap[data-status="web-bridge.status"]'
 

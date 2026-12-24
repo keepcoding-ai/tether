@@ -8,6 +8,7 @@ import type { Profile, SlotKind, SlotState } from '../../src/daemon/protocol.ts'
 import type { DialogContext, DialogSpec } from '../shared/dialog.ts'
 import type { LeaveNotice, LeaveQuestion } from './pane-leave.ts'
 import type { DerivedAgent, LinkAssociation } from '../shared/api.ts'
+import { isRetiredProfile, RETIRED_PROFILE_LABEL } from '../../src/core/motor-shown.ts'
 import { isUnsafe } from '../../src/core/unsafe.ts'
 import { KIND_ICON } from './icons.ts'
 import { identityOf } from './agent-identity-rules.ts'
@@ -203,7 +204,7 @@ export function deleteProfileSituation(p: Profile, users: SlotState[]): DialogSp
 }
 
 /** Deleting a derived agent that has profiles: they go with it; its panes stay, unable to start until it exists again. */
-export function deleteDerivedAgentSituation(a: Pick<DerivedAgent, 'id' | 'name' | 'command'>, profiles: Profile[], users: SlotState[]): DialogSpec {
+export function deleteDerivedAgentSituation(a: Pick<DerivedAgent, 'id' | 'name' | 'command' | 'conductor'>, profiles: Profile[], users: SlotState[]): DialogSpec {
   const n = profiles.length
   const status = users.length === 0
     ? { label: n === 1 ? '1 perfil' : `${n} perfis`, tone: 'dim' as const }
@@ -214,7 +215,7 @@ export function deleteDerivedAgentSituation(a: Pick<DerivedAgent, 'id' | 'name' 
     tone: 'danger',
     icon: 'trash',
     title: `Apagar o agente "${a.name}"?`,
-    context: { icon: KIND_ICON[a.id] ?? 'terminal-window', name: a.name, lines: [a.command, profiles.map(p => p.name).join(', ')], status },
+    context: { icon: KIND_ICON[a.id] ?? 'terminal-window', name: a.name, lines: [a.conductor ? `conduzido por ${a.conductor.agentName}` : a.command, profiles.map(p => p.name).join(', ')], status },
     choices: [
       { id: 'keep', icon: 'arrow-square-out', label: 'Manter o agente', consequence: 'Nada muda.', tone: 'neutral' },
       { id: 'delete', icon: 'trash', label: 'Apagar o agente e os perfis dele', consequence: `${n === 1 ? 'O perfil dele também é apagado.' : `Os ${n} perfis dele também são apagados.`}${panes}`, tone: 'destructive' },
@@ -246,7 +247,7 @@ export function switchProfileSituation(s: SlotState, profiles: Profile[]): Dialo
   const items = profiles.filter(p => p.agent === kind).map(p => {
     const args = profileArgsOf(p)
     return {
-      id: p.id, icon: KIND_ICON[kind] ?? 'terminal-window', label: p.name,
+      id: p.id, icon: KIND_ICON[kind] ?? 'terminal-window', label: isRetiredProfile(p) ? RETIRED_PROFILE_LABEL : p.name,
       detail: args.length ? args.join(' ') : (shell && !p.shell ? 'shell padrão' : 'sem argumentos'),
       ...(isUnsafe(p.args) ? { mark: 'sem restrições' } : {}),
       ...(p.id === currentId ? { current: true } : {}),

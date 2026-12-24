@@ -33,7 +33,10 @@ const dir = e.FAKE_PANES_DIR
 const envFile = path.join(dir, e.TETHER_SLOT_ID + '.env.json')
 const inFile = path.join(dir, e.TETHER_SLOT_ID + '.in')
 fs.writeFileSync(envFile + '.tmp', JSON.stringify({ pid: process.pid, id: e.TETHER_SLOT_ID, key: e.TETHER_SLOT_KEY }))
-fs.renameSync(envFile + '.tmp', envFile)
+// Windows refuses to rename over a file the test has open for reading (it polls this one after a restart), so try again for a while.
+for (const until = Date.now() + 5000; ; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20)) {
+  try { fs.renameSync(envFile + '.tmp', envFile); break } catch (err) { if (!['EPERM', 'EACCES', 'EBUSY'].includes(err.code) || Date.now() >= until) throw err }
+}
 fs.appendFileSync(inFile, '<<launch ' + process.pid + '>>\n')
 setInterval(() => {}, 60000)
 const argv = process.argv.slice(2)
@@ -119,14 +122,17 @@ describe('issues extension in a real tetherd', { timeout: 420_000 }, () => {
   // ---- helpers ----------------------------------------------------------------------------------
 
   async function connect(): Promise<void> {
-    app = await DaemonClient.connect({ home, pipe, client: 'app', env })
+    // A loaded machine takes longer than the client's default 15 s to boot a tetherd; same wait as the other real-daemon tests.
+    app = await DaemonClient.connect({ home, pipe, client: 'app', env, startTimeoutMs: 45_000 })
     daemonPid = app.hello.pid
   }
 
   async function stopDaemon(): Promise<void> {
     await app.request({ t: 'shutdown' })
     app.close()
-    await waitUntil(() => !pidAlive(daemonPid), 30_000, `daemon ${daemonPid} to exit`)
+    // The daemon waits 15 s before killing a pane that never reported its start (the fake engine never does), then kills the
+    // trees and releases the browser bridge; on a loaded machine that took 46 s.
+    await waitUntil(() => !pidAlive(daemonPid), 90_000, `daemon ${daemonPid} to exit`)
     daemonPid = 0
   }
 
@@ -191,6 +197,12 @@ describe('issues extension in a real tetherd', { timeout: 420_000 }, () => {
   /** The same document through the real CLI, as an agent reads it. */
   const docCli = (who: string, issue: number | string): Promise<Json> => agent(who, 'read', { issue, all: true })
   const listOf = (args: Json): Promise<Json> => person('list', args)
+  /** The agent passes every check of a deliverable still to be passed, one `pass` each, through the real door. */
+  async function passAll(who: string, issue: number, item: string): Promise<void> {
+    const left = (await doc(who, issue)).deliverables.find((d: Json) => d.id === item).passlist.filter((c: Json) => !c.passed)
+    assert.ok(left.length > 0, `${item} has checks to pass`)
+    for (const c of left) assert.equal((await agent(who, 'pass', { issue, check: c.id })).acted, true, `pass ${c.id}`)
+  }
   /** After a restart both panes are relaunched at once. */
   async function relaunchPanes(): Promise<void> {
     await Promise.all(['alfa', 'beta'].map(async (n) => {
@@ -248,7 +260,7 @@ describe('issues extension in a real tetherd', { timeout: 420_000 }, () => {
   })
 
   test('1. A opens an issue with a plan and a deliverable, adds plan lines, moves one to doing; the stage follows', async () => {
-    const created = await agent('alfa', 'create', { title: 'Primeira issue', description: 'Corpo da primeira.', plan: 'Marco um\n  Passo a\n  Passo b', deliverables: [{ text: 'Relatório', how: 'abra o relatório' }] })
+    const created = await agent('alfa', 'create', { title: 'Primeira issue', description: 'Corpo da primeira.', plan: 'Marco um\n  Passo a\n  Passo b', deliverables: [{ text: 'Relatório', passlist: ['abra o relatório'] }] })
     assert.equal(created.number, 1, 'the first issue is number 1')
     assert.equal(created.stage, 'planning', 'a new issue with only planned items is in planning')
     ids.i1 = created.issue
@@ -289,6 +301,7 @@ describe('issues extension in a real tetherd', { timeout: 420_000 }, () => {
 
   test('3. A delivers; the person returns it with a note; A reworks, delivers again; the person approves; A closes', async () => {
     const d1 = ids.d1 as string
+    await passAll('alfa', 1, d1)
     let r = await agent('alfa', 'deliver', { issue: 1, item: d1 })
     assert.equal(r.acted, true)
     let d = await doc('alfa', 1)
@@ -305,6 +318,8 @@ describe('issues extension in a real tetherd', { timeout: 420_000 }, () => {
     assert.equal(redo.redo, d1, 'it points at the deliverable it redoes')
     assert.equal(d.summary.stage, 'doing')
 
+    // The return took the marks off: every check is passed again.
+    await passAll('alfa', 1, d1)
     r = await agent('alfa', 'deliver', { issue: 1, item: d1 })
     assert.equal(r.acted, true)
     d = await doc('alfa', 1)
@@ -323,7 +338,7 @@ describe('issues extension in a real tetherd', { timeout: 420_000 }, () => {
   })
 
   test('4. an issue for agent B: B is told once and approves; it closes with no act of the person; A cannot approve its own', async () => {
-    const created = await agent('alfa', 'create', { title: 'Segunda issue', to: panes.beta!.slotId, deliverables: [{ text: 'Pacote', how: 'rode o pacote' }] })
+    const created = await agent('alfa', 'create', { title: 'Segunda issue', to: panes.beta!.slotId, deliverables: [{ text: 'Pacote', passlist: ['rode o pacote'] }] })
     assert.equal(created.number, 2)
     ids.i2 = created.issue
     let d = await doc('alfa', 2)
@@ -331,6 +346,7 @@ describe('issues extension in a real tetherd', { timeout: 420_000 }, () => {
     const d2 = d.deliverables[0].id as string
     ids.d2 = d2
 
+    await passAll('alfa', 2, d2)
     await agent('alfa', 'deliver', { issue: 2, item: d2 })
     d = await doc('alfa', 2)
     assert.equal(d.summary.withYou, 0, 'a delivery for an agent does not wait for the person')

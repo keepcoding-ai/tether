@@ -37,8 +37,8 @@ import {
   type BatchAct, type UndoStep,
 } from './pad-batch-rules.ts'
 import {
-  askWords, BYS, byStep, plainKey, searchKeyOf, chipName, contextOf, closedAt, cutOldest, daemonWords, FILTER_WORD, fold, groupsOf, hit, isFiltering, isOpen, momentOf, monthOpen, monthsOf, namedNext, numberAsked, numberFirst, ORDERS, outcomeOf, parseTerms, withoutChips,
-  filterEntryOf, filterMenuOf, foldAllTo, passes, placeNamed, rowAt, SHUT, sortGroup, stripShows, stripWords, suggest, TOP, topsOf, touchedAt, waitAt, waitsForYou, type By, type Filter, type FilterRow, type Names, type Order, type Suggestion, type Term,
+  askWords, BYS, byStep, plainKey, searchKeyOf, chipName, contextOf, closedAt, cutOldest, daemonWords, FILTER_WORD, fold, groupsOf, hit, isBlocked, isFiltering, isOpen, momentOf, monthOpen, monthsOf, namedNext, numberAsked, numberFirst, ORDERS, outcomeOf, parseTerms, withoutChips,
+  filterEntryOf, filterMenuOf, foldAllTo, heldRow, passes, placeNamed, rowAt, SHUT, sortGroup, stripShows, stripWords, suggest, TOP, topsOf, touchedAt, waitAt, waitsAgain, waitsForYou, type By, type Filter, type FilterRow, type Names, type Order, type Suggestion, type Term,
   flipCount,
 } from './pad-rules.ts'
 
@@ -102,6 +102,10 @@ interface Saved { by: By; order: Order; folds: Record<string, boolean>; side: Si
 /** The box under a row of "Esperam você": reading, ready, writing, or done (the note stays until the list is left). */
 interface Resolve {
   kind: 'q' | 'd'
+  /** Since when the issue waited as the box opened (ms): where its row stays while the box is there. */
+  since: number
+  /** "Desfazer" was done: the pin goes once the summary says the question is open again. */
+  undone?: boolean
   phase: 'loading' | 'ready' | 'busy' | 'done'
   item: string | undefined
   /** The suggestion of a question, or the text of the delivery. */
@@ -366,7 +370,11 @@ export class IssuesPad implements PadView {
     this.side = saved.side
     this.menuWf = saved.side === 'workflows'
     this.env = {
-      summary: (id) => this.open.get(id) ?? this.hits.get(id) ?? (this.named?.id === id ? this.named : undefined) ?? this.found.get(id) ?? this.closed.get(id),
+      summary: (id) => {
+        const s = this.open.get(id) ?? this.hits.get(id) ?? (this.named?.id === id ? this.named : undefined) ?? this.found.get(id) ?? this.closed.get(id)
+        const r = this.resolving.get(id)
+        return s && r ? { ...s, askSince: new Date(r.since).toISOString() } : s
+      },
       now: () => deps.now(),
       terms: () => this.terms,
       loose: () => this.by !== 'moment' || this.number !== undefined,
@@ -555,7 +563,7 @@ export class IssuesPad implements PadView {
   private sigOf(s: Summary): string {
     const sort = this.order === 'name' ? s.title : String(touchedAt(s))
     const shown = this.filtering ? passes(s, this.terms, this.filters, this.names) : true
-    return [momentOf(s, this.deps.now()), s.owner ?? '', s.desk ?? '', s.tags.join('\u0002'), s.withYou > 0, s.pause?.kind ?? '', s.counts.blocked > 0 && s.counts.doing === 0, sort, this.by === 'moment' && s.withYou > 0 ? waitAt(s) : '', shown].join('\u0001')
+    return [momentOf(s, this.deps.now()), s.owner ?? '', s.desk ?? '', s.tags.join('\u0002'), s.withYou > 0, s.pause?.kind ?? '', isBlocked(s), sort, this.by === 'moment' && s.withYou > 0 ? waitAt(s) : '', shown].join('\u0001')
   }
 
   /** An event of the daemon: the summary of an issue (undefined: it is gone). */
@@ -595,6 +603,7 @@ export class IssuesPad implements PadView {
     else if (heldClosed) this.closedTotal = Math.max(0, this.closedTotal - 1)
     this.count(s, 1)
     this.open.set(id, s)
+    this.settleUndo(id)
     const sig = this.sigOf(s)
     if (this.sigs.get(id) !== sig) { this.sigs.set(id, sig); this.listDirty = true }
     else for (const k of this.list.keysOf.get(id) ?? []) this.dirtyKeys.add(k)
@@ -693,7 +702,7 @@ export class IssuesPad implements PadView {
     const listed = [...(hitsMode ? this.hits : this.open).values()].filter((s) => !filt || passes(s, this.terms, this.filters, this.names))
     const placed = placeNamed(this.named, listed, this.terms, this.filters, this.names)
     const open = placed.open
-      .map((s) => (s.withYou === 0 && this.pinned(s.id) ? { ...s, withYou: 1 } : s))
+      .map((s) => this.held(s))
     const items: PadItem[] = []
     const groups = groupsOf(this.by, open, now, this.names).filter((g) => g.items.length > 0)
     for (const g of groups) sortGroup(this.by, g.key, g.items, this.order)
@@ -705,7 +714,7 @@ export class IssuesPad implements PadView {
       const opened = this.moreOpen.has(mkey)
       const cut = !filt ? cutOldest(g.items, TOP, opened, (s) => this.pinned(s.id), you ? waitAt : touchedAt) : { shown: g.items, extra: 0, cut: false }
       let q = 0, d = 0, blocked = 0
-      for (const s of g.items) { q += s.questions; d += s.delivered; if (s.counts.blocked > 0 && s.counts.doing === 0 && !s.pause) blocked++ }
+      for (const s of g.items) { q += s.questions; d += s.delivered; if (isBlocked(s)) blocked++ }
       const note = you ? askWords({ q, d }) || 'tudo resolvido' : this.by === 'moment' && g.key === 'stale' ? 'sem mudança há 5 dias ou mais' : ''
       const head: GroupItem = {
         kind: 'group', key: gkey, gkey, title: g.title, count: g.items.length, open: isOpened, you, asks: q + d, blocked, note, more: this.listCut,
@@ -1496,6 +1505,11 @@ export class IssuesPad implements PadView {
   private boxKey(id: string): string { return `${BOX_GROUP}|${id}|box` }
   private pinned(id: string): boolean { return this.resolving.has(id) || this.kept.has(id) }
 
+  private held(s: Summary): Summary {
+    const r = this.resolving.get(s.id)
+    return r ? heldRow(s, r.since) : s
+  }
+
   private boxView(id: string): BoxView | undefined {
     const r = this.resolving.get(id)
     if (!r) return undefined
@@ -1526,7 +1540,7 @@ export class IssuesPad implements PadView {
     if (s.questions === 0 && s.delivered === 0) return
     if (this.resolving.has(id)) { this.focusBox = id; this.schedule(); return }
     const kind = s.questions > 0 ? 'q' : 'd'
-    this.resolving.set(id, { kind, phase: 'loading', item: undefined, suggestion: undefined, text: '', draft: '', ver: ++this.resolveVer, note: '', undoItem: undefined })
+    this.resolving.set(id, { kind, since: waitAt(s), phase: 'loading', item: undefined, suggestion: undefined, text: '', draft: '', ver: ++this.resolveVer, note: '', undoItem: undefined })
     this.focusBox = id
     this.list.hold = youKey(id)
     this.listDirty = true
@@ -1619,12 +1633,19 @@ export class IssuesPad implements PadView {
     try {
       await this.deps.client.reopenQuestion(id, r.undoItem)
       if (this.resolving.get(id) !== r) return
-      this.resolving.delete(id)
-      this.kept.delete(id)
-      if (this.lastDone === id) this.lastDone = undefined
-      this.listDirty = true
-      this.schedule()
+      r.undone = true
+      this.settleUndo(id)
     } catch (e) { this.deps.say(e instanceof Error ? e.message : String(e)) }
+  }
+
+  private settleUndo(id: string): void {
+    const r = this.resolving.get(id), s = this.open.get(id) ?? this.hits.get(id)
+    if (!r?.undone || (s && !waitsAgain(s, r.since))) return
+    this.resolving.delete(id)
+    this.kept.delete(id)
+    if (this.lastDone === id) this.lastDone = undefined
+    this.listDirty = true
+    this.schedule()
   }
 
   private readonly onBoxInput = (e: Event): void => {

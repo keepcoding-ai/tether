@@ -9,7 +9,7 @@ import { toDisposable, type IDisposable } from '../../app/shared/vscode-lifecycl
 import { slotAnswerPath } from '../../src/core/paths.ts'
 import { conductorRegistry, type Conductor, type Detected } from '../../extensions/for-agents/conductor-api.ts'
 import { WriteGate } from '../../extensions/for-agents/daemon/guard.ts'
-import { Notices, deskReceivedBody, finishedBody, handLine, returnedBody } from '../../extensions/for-agents/daemon/notices.ts'
+import { Notices, deskReceivedBody, finishedBody, handLine, permissionBody, questionBody, returnedBody } from '../../extensions/for-agents/daemon/notices.ts'
 import { OwnershipStore } from '../../extensions/for-agents/daemon/ownership.ts'
 import { ScreenWatch, type WatchTimers } from '../../extensions/for-agents/daemon/watch.ts'
 import { EXT_ID } from '../../extensions/for-agents/manifest.ts'
@@ -855,6 +855,22 @@ describe('for-agents: the screen watch (X4)', () => {
     assert.equal(timers.live.size, 0)
   })
 
+  test('a request open in the middle of a turn: told once while it is walked through, and the turn goes on', async () => {
+    let seen: Detected = { state: 'busy' }
+    const asks = conductorRegistry.register({ ...fake, id: 'asks-x4', watch: true, match: (t) => (t.paneId === 'p2' ? 99 : undefined), detect: async () => seen })
+    const list = (at: number): Detected => ({ state: 'dialog', card: { title: 'Trocar?', text: ['Sim', 'Não'].map((o, i) => `${i === at ? '❯' : ' '} ${i + 1}. ${o}`).join('\n'), options: [{ id: '1', label: 'Sim' }, { id: '2', label: 'Não' }], busy: true } })
+    const picker = (at: number): Detected => ({ state: 'dialog', card: { title: 'Modelos', text: `linha ${at}`, options: [], view: { rows: [`linha ${at}`], keys: [] }, busy: true } })
+    try {
+      watch.stateChanged(w.set('p2', { turn: 'busy' }))
+      for (const s of [list(0), list(1), list(0)]) { seen = s; await watch.beat() }
+      assert.equal(w.signals.length, 1, 'the cursor is not another request')
+      for (const s of [picker(0), picker(1)]) { seen = s; await watch.beat() }
+      assert.equal(w.signals.length, 2)
+      assert.ok(w.signals.every((s) => s.kind === 'waiting'), 'never the end of a turn')
+      assert.equal(w.states.get('p2')!.turn, 'busy')
+    } finally { asks.dispose() }
+  })
+
   test('a conductor that does not watch, or a pane with no conductor, is never watched', () => {
     const quiet = conductorRegistry.register({ ...fake, id: 'quiet-x4', watch: false, match: (t) => (t.paneId === 'p2' ? 99 : undefined) })
     try {
@@ -881,6 +897,16 @@ describe('for-agents: the screen watch (X4)', () => {
       assert.equal(w.delivered[0]!.msg.body.split('\n')[0], 'pede permissão · guia p1 · mesa cena')
     } finally { sub.dispose(); notices.dispose() }
   })
+})
+
+test('the words of a request: a numbered option says what it is, and one answered with keys says how', () => {
+  const card = { title: 'Bash command', text: 'mkdir x', options: [{ id: 'yes', label: 'Yes' }, { id: '3', label: 'Yes, and switch to auto mode' }, { id: 'no', label: 'No' }] }
+  assert.deepEqual(permissionBody('p1', 'cena', card).split('\n').slice(-2), ['Opções: yes · 3 (Yes, and switch to auto mode) · no', 'Responder: agents answer p1 <opção>'])
+  const picker = { title: 'Select model', text: '❯ Opus', options: [], view: { rows: ['❯ Opus'], keys: [] } }
+  for (const body of [permissionBody('p1', 'cena', picker), questionBody('p1', 'cena', picker)]) {
+    assert.deepEqual(body.split('\n').slice(-3), ['❯ Opus', 'Ver a tela: agents read-screen p1', 'Responder com teclas: agents keys p1'])
+    assert.doesNotMatch(body, /agents answer/)
+  }
 })
 
 test('the extension id the notices speak for is the same as everywhere', () => {

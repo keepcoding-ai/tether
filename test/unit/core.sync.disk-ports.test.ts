@@ -150,3 +150,17 @@ describe('disk ports', () => {
     assert.equal(JSON.parse(readFileSync(join(home, 'profiles.json'), 'utf8')).profiles.length, 3, 'the file is the daemon\'s to write')
   })
 })
+
+test('slot labels reach the meta file without a daemon and go through set-slot-labels with one', async () => {
+  const { home, user } = dirs()
+  mkdirSync(join(home, 'slots'), { recursive: true })
+  writeFileSync(join(home, 'slots', 'old.json'), JSON.stringify(meta('old', 'Antigo')))
+  const plan = { slots: { create: [], rename: [{ slotId: 'old', name: 'N' }], labels: [{ slotId: 'old', labels: ['l-a'] }] } }
+  await createDiskPorts({ home, userDir: user }).apply(plan)
+  const saved = JSON.parse(readFileSync(join(home, 'slots', 'old.json'), 'utf8'))
+  assert.deepEqual([saved.name, saved.labels], ['N', ['l-a']])
+  const calls: unknown[] = []
+  const daemon: DaemonRequester = { request: async (body) => { calls.push(body); return { t: 'ok', id: 1 } } }
+  await createDiskPorts({ home, userDir: user, daemon }).apply(plan)
+  assert.deepEqual(calls.at(-1), { t: 'set-slot-labels', slotId: 'old', labels: ['l-a'] })
+})

@@ -151,4 +151,13 @@ export interface TetherDaemon extends DoorApi {
    * tetherd that owns the pipe has it live; elsewhere it knows no slot.
    */
   context: ContextQuery
+  /** What an extension that serves MCP over HTTP (mcp-http.ts) needs so the agents adopted from the previous tetherd keep their tools. */
+  mcpSwap: McpSwap
+}
+
+export interface McpSwap {
+  /** The agents' slots adopted by this tetherd's boot, from the start on (`onStarted`); empty before it and in a satellite. */
+  adopted(): readonly string[]
+  /** The slot's agent was left without the server (`true`), or got it back (`false`): its state says so. */
+  lost(slotId: string, server: string, lost: boolean): void
 }

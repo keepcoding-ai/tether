@@ -1,14 +1,16 @@
 // The issue's own rules (extensions/issues/rules.ts): references, ids, the acts on the issue, stage, what waits for the person,
 // the summary, what stays open at closing and who is told of what.
-import { describe, test } from 'node:test'
+import { before, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { applyItem, approve, askQuestion, deliver, resolveQuestion, returnDeliverable } from '../../extensions/issues/item-rules.ts'
+import { applyItem, approve, askQuestion, deliver, passCheck, resolveQuestion, returnDeliverable } from '../../extensions/issues/item-rules.ts'
 import { applyOutline } from '../../extensions/issues/outline-rules.ts'
-import { derivePlan } from '../../extensions/issues/plan-walk.ts'
+import { whenWords } from '../../extensions/issues/hold-view.ts'
+import { derivePlan, milestoneCounts } from '../../extensions/issues/plan-walk.ts'
 import {
-  approvalFacts, closeIssue, IssueError, issueUrl, LIMITS, newIssueId, noticesOf, openIssue, openWork, openWorkLines, parseIssueRef, pauseIssue, reopenIssue, resumeIssue, setChannel, setDesk, setIssue, shownDeliverable, stageOf, summaryOf, withYouOf,
+  approvalFacts, closeIssue, IssueError, issueUrl, LIMITS, markStarted, newIssueId, startedOf,noticesOf, openIssue, openWork, openWorkLines, parseIssueRef, pauseIssue, reopenIssue, resumeIssue, setChannel, setDesk, setIssue, shownDeliverable, stageOf, summaryOf, withYouOf,
 } from '../../extensions/issues/rules.ts'
 import { emptyItems, Summary, type Issue, type ItemsDoc } from '../../extensions/issues/schema.ts'
+import { blocking, planOf } from './issues-hold-fixture.ts'
 
 const ANA = { by: 'a1', byName: 'ana', at: '2026-12-12T10:00:00.000Z' }
 const BIA = { by: 'b1', byName: 'bia', at: '2026-12-12T10:30:00.000Z' }
@@ -17,8 +19,15 @@ const PERSON = { id: 'user', name: 'Guga' }
 const code = (c: string, words?: RegExp) => (e: unknown): boolean => e instanceof IssueError && e.code === c && (words === undefined || words.test(e.message))
 
 const issue = (over: Partial<Issue> = {}): Issue => ({ ...openIssue({ id: 'i_ab12cd3', number: 12, title: 'Deploy', person: PERSON }, ANA).issue, ...over })
-const planned = (outline: string): ItemsDoc => applyOutline(emptyItems(ANA), { outline }, ANA).doc
+const planned = (outline: string): ItemsDoc => planOf(emptyItems(ANA), outline, ANA)
 const stage = (doc: ItemsDoc, i: Issue = issue()): string => stageOf(i, doc, derivePlan(doc.plan))
+/** Passes every check of the deliverable `id` and delivers it. */
+const give = (doc: ItemsDoc, id: string, stamp = ANA) => deliver(doc.deliverables.find((d) => d.id === id)!.passlist.reduce((now, c) => passCheck(now, { check: c.id }, stamp).doc, doc), { item: id }, stamp)
+/** A new deliverable with one check, delivered. */
+const deliverNew = (doc: ItemsDoc, text: string, stamp = ANA) => {
+  const made = applyItem(doc, { add: { section: 'deliverables', text, passlist: ['abra'] } }, stamp).doc
+  return give(made, made.deliverables.at(-1)!.id, stamp)
+}
 
 describe('who made the last change', () => {
   const who = (i: Issue): [string | undefined, string | undefined, string] => [i.updatedBy, i.updatedByName, i.updated]
@@ -39,10 +48,30 @@ describe('who made the last change', () => {
   })
 })
 
+describe('when the issue was tied to its channel', () => {
+  const names = (id: string): string => id
+  test('born in a channel, tied or moved: dated then; untied: gone; another act leaves it; the summary carries it', () => {
+    assert.equal(issue().channelAt, undefined)
+    const born = openIssue({ id: 'i_ab12cd3', number: 12, title: 'Deploy', person: PERSON, channel: 'c1' }, ANA).issue
+    assert.equal(born.channelAt, ANA.at)
+    const tied = setChannel(issue(), 'c1', names, BIA).issue
+    assert.equal(tied.channelAt, BIA.at)
+    const moved = setChannel(tied, 'c2', names, GUGA).issue
+    assert.equal(moved.channelAt, GUGA.at)
+    assert.equal(setIssue(moved, { title: 'Outro' }, BIA).issue.channelAt, GUGA.at)
+    assert.equal(reopenIssue(closeIssue(moved, undefined, BIA).issue, undefined, BIA).issue.channelAt, GUGA.at)
+    assert.equal('channelAt' in setChannel(moved, undefined, names, BIA).issue, false)
+    const doc = emptyItems(ANA)
+    assert.equal(summaryOf(moved, doc, derivePlan(doc.plan)).channelAt, GUGA.at)
+    const old = summaryOf(issue({ channel: 'c1' }), doc, derivePlan(doc.plan))
+    assert.equal('channelAt' in old, false, 'tied before the field: whoever reads counts from `created`')
+  })
+})
+
 describe('who changed an item last', () => {
   test('a change leaves the author and records who changed it: the person in questions and deliverables, another agent in the plan', () => {
     let doc = askQuestion(planned('a'), { question: 'q?' }, BIA).doc
-    doc = deliver(doc, { text: 'PDF', how: 'abra' }, BIA).doc
+    doc = deliverNew(doc, 'PDF', BIA).doc
     const q = resolveQuestion(doc, { item: doc.questions[0]!.id, answer: 'sim' }, GUGA).doc.questions[0]!
     assert.deepEqual([q.by, q.updatedBy, q.updatedByName], ['b1', 'user', 'Guga'])
     const p = applyItem(doc, { ids: [doc.plan[0]!.id], state: 'parked' }, BIA).doc.plan[0]!
@@ -118,10 +147,10 @@ describe('stage', () => {
   const make = (outline: string, ...states: Array<'planned' | 'delivered' | 'approved' | 'returned' | 'parked'>): ItemsDoc => {
     let doc = outline === '' ? emptyItems(ANA) : planned(outline)
     for (const [i, state] of states.entries()) {
-      doc = applyItem(doc, { add: { section: 'deliverables', text: `D${i}` } }, ANA).doc
+      doc = applyItem(doc, { add: { section: 'deliverables', text: `D${i}`, passlist: ['abra'] } }, ANA).doc
       const id = doc.deliverables[doc.deliverables.length - 1]!.id
       if (state === 'parked') doc = applyItem(doc, { ids: [id], state: 'parked' }, ANA).doc
-      if (state !== 'planned' && state !== 'parked') doc = deliver(doc, { item: id, how: 'abra' }, ANA).doc
+      if (state !== 'planned' && state !== 'parked') doc = give(doc, id).doc
       if (state === 'approved') doc = approve(doc, { items: [id] }, GUGA, 'user').doc
       if (state === 'returned') doc = returnDeliverable(doc, { item: id }, GUGA, 'user').doc
     }
@@ -130,24 +159,40 @@ describe('stage', () => {
   test('planning: nothing, only planned, only parked', () => {
     assert.equal(stage(emptyItems(ANA)), 'planning')
     assert.equal(stage(planned('a\n- b')), 'planning')
-    assert.equal(stage(planned('- M\n  > a\n  x b')), 'planning', 'what is inside a parked branch counts as parked')
+    assert.equal(stage(planned('- M\n  a\n  b')), 'planning')
     assert.equal(stage(make('', 'planned', 'parked')), 'planning')
     assert.equal(stage(make('', 'parked')), 'planning', 'a parked deliverable is ignored')
   })
-  test('planning: half done and nobody working on it is stopped, not doing', () => {
-    assert.equal(stage(planned('x a\nb')), 'planning', 'done and others planned, none doing')
-    assert.equal(stage(planned('x a\nx b')), 'planning', 'all steps done and no deliverable')
-    assert.equal(stage(planned('! a')), 'planning', 'a blocked step alone, no question')
-    assert.equal(stage(planned('x a\n! b\nc')), 'planning')
+  test('impeded: it started and nobody is working on it, whatever the reason', () => {
+    assert.equal(stage(planned('x a\nb')), 'impeded', 'done and others planned, none doing')
+    assert.equal(stage(planned('x a\nx b')), 'impeded', 'all steps done and no deliverable')
+    assert.equal(stage(planned('! a')), 'impeded', 'a blocked step alone, no question')
+    assert.equal(stage(planned('x a\n! b\nc')), 'impeded')
+    assert.equal(stage(planned('- M\n  > a\n  x b')), 'impeded', 'what is inside a parked branch is not going on, but it was started')
+  })
+  test('the record says whether it started, before any item: started and stopped with nothing registered; taken back to planning', () => {
+    const at = (started: string | false): Issue => issue({ started })
+    assert.equal(stage(planned('a'), at(ANA.at)), 'impeded', 'no item shows the start any more')
+    assert.equal(stage(emptyItems(ANA), at(ANA.at)), 'impeded')
+    assert.equal(stage(planned('x a\nb'), at(false)), 'planning', 'taken back')
+    assert.equal(stage(planned('x a\n> b'), at(false)), 'doing', 'somebody is working')
+    assert.equal(stage(make('', 'returned'), at(ANA.at)), 'doing')
+    assert.equal(stage(planned('a'), { ...at(ANA.at), pause: pauseIssue(issue(), 'suspended', {}, GUGA).issue.pause }), 'impeded', 'suspended after it started')
+    assert.equal(stage(planned('x a'), { ...at(false), pause: pauseIssue(issue(), 'suspended', {}, GUGA).issue.pause }), 'planning', 'suspended and never started')
   })
   test('doing: a live leaf is doing', () => {
     assert.equal(stage(planned('M\n  x a\n  > b')), 'doing')
     assert.equal(stage(planned('x a\n! b\n> c')), 'doing')
     assert.equal(stage(planned('> a')), 'doing')
   })
-  test('doing: an open question (it waits for the one the issue is for)', () => {
-    assert.equal(stage(askQuestion(emptyItems(ANA), { question: 'q?' }, ANA).doc), 'doing')
-    assert.equal(stage(askQuestion(planned('! a'), { question: 'q?' }, ANA).doc), 'doing', 'blocked plus an open question')
+  test('an open question works for nobody: planning before the start (it waits for the person all the same), impeded after it', () => {
+    const asked = (outline: string): ItemsDoc => askQuestion(outline === '' ? emptyItems(ANA) : planned(outline), { question: 'q?' }, ANA).doc
+    assert.equal(stage(asked('')), 'planning')
+    assert.equal(withYouOf(issue(), asked('')), 1)
+    assert.equal(stage(asked('a')), 'planning')
+    assert.equal(stage(asked('! a')), 'impeded', 'blocked plus an open question')
+    assert.equal(stage(asked('x a\nb')), 'impeded')
+    assert.equal(stage(asked('> a')), 'doing', 'somebody is working meanwhile')
   })
   test('presenting: every deliverable is delivered or approved and nothing is pending', () => {
     assert.equal(stage(make('', 'delivered')), 'presenting')
@@ -159,12 +204,12 @@ describe('stage', () => {
     assert.equal(stage(make('', 'delivered', 'parked')), 'presenting', 'a parked deliverable is ignored')
     assert.equal(stage(askQuestion(make('', 'delivered'), { question: 'q?' }, ANA).doc), 'presenting', 'an open question does not take it out')
   })
-  test('planning: delivered or approved in part, or with a step still to do', () => {
-    assert.equal(stage(make('a', 'delivered')), 'planning', 'a plan step to do')
-    assert.equal(stage(make('! a', 'delivered')), 'planning', 'a blocked step, no question')
-    assert.equal(stage(make('', 'delivered', 'planned')), 'planning', 'a deliverable still planned')
-    assert.equal(stage(make('', 'approved', 'planned')), 'planning')
-    assert.equal(stage(make('a', 'approved')), 'planning', 'all approved, a step planned')
+  test('impeded: delivered or approved in part, or with a step still to do', () => {
+    assert.equal(stage(make('a', 'delivered')), 'impeded', 'a plan step to do')
+    assert.equal(stage(make('! a', 'delivered')), 'impeded', 'a blocked step, no question')
+    assert.equal(stage(make('', 'delivered', 'planned')), 'impeded', 'a deliverable still planned')
+    assert.equal(stage(make('', 'approved', 'planned')), 'impeded')
+    assert.equal(stage(make('a', 'approved')), 'impeded', 'all approved, a step planned')
   })
   test('doing: a plan step doing beats a delivered deliverable; a returned deliverable is doing', () => {
     assert.equal(stage(make('> a', 'delivered')), 'doing')
@@ -172,23 +217,23 @@ describe('stage', () => {
     assert.equal(stage(make('', 'returned')), 'doing')
   })
   test('a returned deliverable is doing with nothing else moving: its rework parked', () => {
-    let doc = deliver(emptyItems(ANA), { text: 'PDF', how: 'abra' }, ANA).doc
+    let doc = deliverNew(emptyItems(ANA), 'PDF').doc
     doc = returnDeliverable(doc, { item: 'd1' }, GUGA, 'user').doc
-    doc = applyItem(doc, { ids: ['p2'], state: 'parked' }, ANA).doc
+    doc = applyItem(doc, { ids: ['p3'], state: 'parked' }, ANA).doc
     assert.equal(derivePlan(doc.plan).counts.doing, 0)
     assert.equal(stage(doc), 'doing')
-    assert.equal(stage(applyItem(doc, { ids: ['d1'], state: 'parked' }, ANA).doc), 'planning', 'given up on')
+    assert.equal(stage(applyItem(doc, { ids: ['d1'], state: 'parked' }, ANA).doc), 'impeded', 'given up on, after it started')
   })
   test('real cases: issue#20 rev 10, issue#20 rev 6 and 7 and issue#30 and issue#32 rev 1', () => {
-    assert.equal(stage(make('x a\nx b\nc\nd', 'planned', 'planned')), 'planning', 'issue#20 rev 10: steps done, others planned, none doing, deliverables planned')
-    assert.equal(stage(make('! a\nb\nc', 'planned', 'planned')), 'planning', 'issue#20 rev 6 and 7: one blocked, the rest planned, deliverables planned')
-    assert.equal(stage(planned('! a\nb\nc')), 'planning', 'issue#30 and issue#32 rev 1: one blocked step, no deliverable')
+    assert.equal(stage(make('x a\nx b\nc\nd', 'planned', 'planned')), 'impeded', 'issue#20 rev 10: steps done, others planned, none doing, deliverables planned')
+    assert.equal(stage(make('! a\nb\nc', 'planned', 'planned')), 'impeded', 'issue#20 rev 6 and 7: one blocked, the rest planned, deliverables planned')
+    assert.equal(stage(planned('! a\nb\nc')), 'impeded', 'issue#30 and issue#32 rev 1: one blocked step, no deliverable')
   })
   test('a paused issue is never doing; presenting and closed do not change', () => {
     const paused = (kind: 'suspended' | 'hibernated'): Issue => pauseIssue(issue(), kind, {}, GUGA).issue
-    assert.equal(stage(planned('> a'), paused('suspended')), 'planning', 'paused + a leaf doing')
+    assert.equal(stage(planned('> a'), paused('suspended')), 'impeded', 'paused + a leaf doing')
     assert.equal(stage(askQuestion(emptyItems(ANA), { question: 'q?' }, ANA).doc, paused('hibernated')), 'planning', 'hibernated + an open question')
-    assert.equal(stage(make('', 'returned'), paused('suspended')), 'planning', 'paused + returned')
+    assert.equal(stage(make('', 'returned'), paused('suspended')), 'impeded', 'paused + returned')
     assert.equal(stage(make('', 'delivered'), paused('suspended')), 'presenting', 'paused + all delivered')
     assert.equal(stage(planned('> a'), { ...issue({ closedAt: ANA.at }), pause: paused('suspended').pause }), 'closed')
     const back = resumeIssue(paused('suspended'), undefined, GUGA).issue
@@ -196,7 +241,7 @@ describe('stage', () => {
   })
   test('real case Transition#3: suspended, 14 steps done, 3 planned, 2 deliverables planned', () => {
     const outline = `${Array.from({ length: 14 }, (_, i) => `x s${i}`).join('\n')}\na\nb\nc`
-    assert.equal(stage(make(outline, 'planned', 'planned'), pauseIssue(issue(), 'suspended', {}, GUGA).issue), 'planning')
+    assert.equal(stage(make(outline, 'planned', 'planned'), pauseIssue(issue(), 'suspended', {}, GUGA).issue), 'impeded')
   })
   test('closed beats everything; reopening goes back to what the items say', () => {
     const doc = planned('> a')
@@ -211,11 +256,11 @@ describe('what is computed', () => {
     let d = askQuestion(emptyItems(ANA), { question: 'Qual?' }, ANA).doc // q1
     d = askQuestion(d, { question: 'Quando?' }, ANA).doc // q2
     d = resolveQuestion(d, { item: 'q1' }, GUGA).doc
-    d = deliver(d, { text: 'PDF', how: 'abra' }, ANA).doc // d3
-    d = applyItem(d, { add: { section: 'deliverables', text: 'Deck' } }, ANA).doc // d4
-    d = applyItem(d, { add: { section: 'deliverables', text: 'Velho' } }, ANA).doc // d5
-    d = applyItem(d, { ids: ['d5'], state: 'parked' }, ANA).doc
-    return applyOutline(d, { outline: 'M\n  x a\n  > b\n  > c\n- d' }, BIA).doc // p6 to p10
+    d = deliverNew(d, 'PDF').doc // d3 (c4)
+    d = applyItem(d, { add: { section: 'deliverables', text: 'Deck' } }, ANA).doc // d5
+    d = applyItem(d, { add: { section: 'deliverables', text: 'Velho' } }, ANA).doc // d6
+    d = applyItem(d, { ids: ['d6'], state: 'parked' }, ANA).doc
+    return applyOutline(d, { outline: 'M\n  x a\n  > b\n  > c\n- d' }, BIA).doc // p7 to p11
   })()
 
   test('withYou: open questions, and deliveries only when the issue is for the person; closed or resting is zero', () => {
@@ -233,6 +278,20 @@ describe('what is computed', () => {
     assert.deepEqual(s.counts, { planned: 0, doing: 2, blocked: 0, done: 1, parked: 1 })
     assert.deepEqual([s.withYou, s.questions, s.delivered, s.approved, s.deliverables, s.now, s.question, s.stage], [2, 1, 1, 0, 2, 'b', 'Quando?', 'doing'])
     assert.equal(s.updated, BIA.at, 'the later of the issue and its items')
+  })
+
+  test('milestones: the first level not parked, by state; absent when no first-level item has steps', () => {
+    const of = (outline: string) => {
+      const d = planned(outline)
+      const s = summaryOf(issue(), d, derivePlan(d.plan))
+      assert.deepEqual(Summary.strict().parse(s), s)
+      assert.deepEqual(milestoneCounts(derivePlan(d.plan)), s.milestones)
+      return s.milestones
+    }
+    assert.equal(of('x a\nb'), undefined)
+    assert.equal('milestones' in summaryOf(issue(), emptyItems(ANA), derivePlan([])), false)
+    assert.deepEqual(of('A\n  x a\n  b\nB\n  ! c\nC\n  . d\nD\n  - e\n- E\n  f'), { done: 0, doing: 1, blocked: 1, all: 3 }, 'parked milestones are left out')
+    assert.deepEqual(of('A\n  x a\nB\n  x b\nx c'), { done: 3, doing: 0, blocked: 0, all: 3 }, 'all done, a first-level leaf included')
   })
 
   test('summary updatedBy: the newer of the issue and its items file; unknown when old files lack it', () => {
@@ -264,9 +323,9 @@ describe('what is computed', () => {
 
   test('closing tells what stays open: questions, live leaves, deliverables not approved', () => {
     const work = openWork(doc, derivePlan(doc.plan))
-    assert.deepEqual([work.questions.map((i) => i.id), work.plan.map((i) => i.text), work.deliverables.map((i) => i.id)], [['q2'], ['b', 'c'], ['d3', 'd4']])
+    assert.deepEqual([work.questions.map((i) => i.id), work.plan.map((i) => i.text), work.deliverables.map((i) => i.id)], [['q2'], ['b', 'c'], ['d3', 'd5']])
     assert.deepEqual(openWorkLines(work), [
-      '1 pergunta em aberto: q2 "Quando?"', '2 itens do plano por terminar: p8 "b", p9 "c"', '2 entregáveis sem aprovação: d3 "PDF", d4 "Deck"',
+      '1 pergunta em aberto: q2 "Quando?"', '2 itens do plano por terminar: p9 "b", p10 "c"', '2 entregáveis sem aprovação: d3 "PDF", d5 "Deck"',
     ])
     const many = planned('a\nb\nc\nd\ne\nf\ng')
     assert.match(openWorkLines(openWork(many, derivePlan(many.plan)))[0]!, /^7 itens .* e mais 2$/)
@@ -275,24 +334,25 @@ describe('what is computed', () => {
 })
 
 describe('notices: tudo aprovado', () => {
-  const two = deliver(deliver(emptyItems(ANA), { text: 'PDF', how: 'x' }, ANA).doc, { text: 'Deck', how: 'y' }, ANA).doc
+  let two: ItemsDoc
+  before(() => { two = deliverNew(deliverNew(emptyItems(ANA), 'PDF').doc, 'Deck').doc }) // d1 (c2), d3 (c4)
   const facts = (i: Issue, d: ItemsDoc): { allApproved: boolean; planLeft: number } => approvalFacts(i, d, derivePlan(d.plan))
   const END = /; tudo aprovado: feche com issues_close \{"issue":"#12"\}$/
   test('aprovar o último fecha a conta e a última linha de approve leva o aviso', () => {
     const first = approve(two, { items: ['d1'] }, GUGA, 'user')
     assert.equal(facts(issue(), first.doc).allApproved, false, 'um entre dois')
     assert.doesNotMatch(noticesOf(issue(), first.entries, facts(issue(), first.doc))[0]!.line, /tudo aprovado/)
-    const last = approve(first.doc, { items: ['d2'] }, GUGA, 'user')
+    const last = approve(first.doc, { items: ['d3'] }, GUGA, 'user')
     const lines = noticesOf(issue(), last.entries, facts(issue(), last.doc))
     assert.match(lines.at(-1)!.line, END)
-    const both = approve(two, { items: ['d1', 'd2'] }, GUGA, 'user')
+    const both = approve(two, { items: ['d1', 'd3'] }, GUGA, 'user')
     const l2 = noticesOf(issue(), both.entries, facts(issue(), both.doc))
     assert.equal(l2.length, 2)
     assert.doesNotMatch(l2[0]!.line, /tudo aprovado/)
     assert.match(l2[1]!.line, END)
   })
   test('pergunta em aberto, entregável parado e issue sem entregável', () => {
-    const asked = askQuestion(deliver(emptyItems(ANA), { text: 'PDF', how: 'x' }, ANA).doc, { question: 'q?' }, ANA)
+    const asked = askQuestion(deliverNew(emptyItems(ANA), 'PDF').doc, { question: 'q?' }, ANA)
     const ok = approve(asked.doc, { items: ['d1'] }, GUGA, 'user')
     assert.equal(facts(issue(), ok.doc).allApproved, false)
     assert.doesNotMatch(noticesOf(issue(), ok.entries, facts(issue(), ok.doc))[0]!.line, /tudo aprovado/)
@@ -305,7 +365,7 @@ describe('notices: tudo aprovado', () => {
   })
   test('o plano decide o final: itens por fazer, parado, yours aberto, 1 e N, e o refazer que terminou sozinho', () => {
     const withPlan = (outline: string): ItemsDoc => ({ ...two, plan: applyOutline(emptyItems(ANA), { outline }, ANA).doc.plan })
-    const text = (d: ItemsDoc): string => { const r = approve(d, { items: ['d1', 'd2'] }, GUGA, 'user'); return noticesOf(issue(), r.entries, facts(issue(), r.doc)).at(-1)!.line }
+    const text = (d: ItemsDoc): string => { const r = approve(d, { items: ['d1', 'd3'] }, GUGA, 'user'); return noticesOf(issue(), r.entries, facts(issue(), r.doc)).at(-1)!.line }
     assert.match(text(withPlan('a')), /; entregas aprovadas; o plano ainda tem 1 item: siga, ou marque o que já fez$/)
     assert.match(text(withPlan('a\nb\nc')), /o plano ainda tem 3 itens: siga/)
     assert.doesNotMatch(text(withPlan('a')), /feche com/)
@@ -317,11 +377,11 @@ describe('notices: tudo aprovado', () => {
     assert.match(text(done), END)
     assert.match(text({ ...two, yours: [{ id: 'y1', text: 'data', state: 'open' } as never] }), END)
     const back = returnDeliverable(two, { item: 'd1', note: 'refaz' }, GUGA, 'user')
-    const again = deliver(back.doc, { item: 'd1', how: 'x' }, ANA)
+    const again = give(back.doc, 'd1')
     assert.match(text(again.doc), END, 'o item Refazer terminou sozinho')
   })
   test('issue de outro agente como to: o dono recebe o aviso, o próprio decisor não', () => {
-    const r = approve(deliver(emptyItems(ANA), { text: 'PDF', how: 'x' }, ANA).doc, { items: ['d1'] }, BIA, 'b1')
+    const r = approve(deliverNew(emptyItems(ANA), 'PDF').doc, { items: ['d1'] }, BIA, 'b1')
     const lines = noticesOf(issue({ to: 'b1' }), r.entries, facts(issue({ to: 'b1' }), r.doc))
     assert.deepEqual(lines.map((n) => n.slot), ['a1'])
     assert.match(lines[0]!.line, END)
@@ -330,7 +390,7 @@ describe('notices: tudo aprovado', () => {
 })
 
 describe('notices', () => {
-  const doc = deliver(emptyItems(ANA), { text: 'PDF', how: 'abra o arquivo' }, ANA)
+  const doc = deliverNew(emptyItems(ANA), 'PDF')
   test('the owner hears of a decision by somebody else: who, the text, the words and how to read it', () => {
     const r = returnDeliverable(doc.doc, { item: 'd1', note: 'falta\na capa' }, GUGA, 'user')
     assert.deepEqual(noticesOf(issue(), r.entries), [{
@@ -339,11 +399,29 @@ describe('notices', () => {
     assert.deepEqual(noticesOf(issue({ owner: 'b1' }), approve(doc.doc, { items: ['d1'], said: 'Guga no canal' }, BIA, 'user').entries), [], 'never to who did it')
     assert.deepEqual(noticesOf(issue({ owner: undefined }), r.entries), [])
   })
-  test('a delivery wakes the agent the issue is for, with how to check, and never the person', () => {
+  test('a delivery wakes the agent the issue is for, with how many checks passed, and never the person', () => {
     assert.deepEqual(noticesOf(issue(), doc.entries), [])
     const [n] = noticesOf(issue({ to: 'b1' }), doc.entries)
     assert.equal(n!.slot, 'b1')
-    assert.match(n!.line, /ana entregou "PDF"\. Como conferir: abra o arquivo/)
+    assert.match(n!.line, /ana entregou "PDF"\. Passou em 1 verificação/)
+  })
+  test('a step that starts to wait for a question is told to whom the issue is for, with all it takes to answer; the answer tells the owner whose turn it is', () => {
+    const bias = issue({ to: 'b1', toName: 'bia' })
+    const facts = (d: ItemsDoc) => approvalFacts(bias, d, derivePlan(d.plan))
+    const asked = askQuestion(planned('a'), { question: 'Qual cor?', holds: 'p1', reason: 'a marca mudou.' }, ANA)
+    const by = whenWords('2026-12-13T10:00:00.000Z')
+    assert.deepEqual(noticesOf(bias, asked.entries, facts(asked.doc)), [{
+      slot: 'b1', line: `#12 "Deploy" q2: ana precisa da sua resposta: "Qual cor?". A pergunta segura o passo p1 "a", por este motivo: a marca mudou. O prazo para rever é ${by}. → issues_resolve {"issue":"#12","item":"q2","answer":"a sua resposta"}`,
+    }])
+    const rich = askQuestion(planned('a'), { question: 'Qual cor?', holds: 'p1', options: ['azul'] }, ANA)
+    assert.match(noticesOf(bias, rich.entries, facts(rich.doc))[0]!.line, /motivo: a própria pergunta\. .*; o resto da pergunta está em issues_read \{"issue":"#12","item":"q2"\}$/)
+    assert.deepEqual(noticesOf(issue(), asked.entries, facts(asked.doc)), [], 'never the person')
+    assert.deepEqual(noticesOf(issue({ to: 'a1' }), asked.entries, facts(asked.doc)), [], 'never the one who acted')
+
+    const answered = resolveQuestion(asked.doc, { item: 'q2', answer: 'azul.' }, BIA)
+    assert.deepEqual(noticesOf(bias, answered.entries, facts(answered.doc)), [{
+      slot: 'a1', line: '#12 "Deploy" q2: bia resolveu a pergunta "Qual cor?": azul. A pergunta segura o passo p1 "a", que continua impedido: agora é a sua vez de pô-lo para andar, com issues_item {"issue":"#12","ids":["p1"],"state":"doing"} → issues_read {"issue":"#12","item":"q2"}',
+    }])
   })
   test('resolved, made owner, closed and reopened reach the owner; the rest goes only to the activity', () => {
     const asked = askQuestion(emptyItems(ANA), { question: 'q?' }, BIA)
@@ -380,9 +458,61 @@ describe('notices', () => {
   })
 })
 
+describe('the start of an issue', () => {
+  const view = (doc: ItemsDoc) => derivePlan(doc.plan)
+  const started = (doc: ItemsDoc, i: Issue = issue()): string | false => startedOf(i, doc, view(doc))
+  const after = (before: ItemsDoc, next: ItemsDoc, i: Issue = issue()) => markStarted(i, before, next, BIA.at).started
+
+  test('a leaf born or made doing, done or blocked starts it; planned and parked do not', () => {
+    for (const mark of ['>', 'x', '!']) assert.equal(after(emptyItems(ANA), planned(`${mark} a`)), BIA.at, mark)
+    assert.equal(after(emptyItems(ANA), planned('a\n- b')), undefined)
+    const doc = planned('a')
+    for (const args of [{ ids: ['p1'], state: 'doing' as const }, { ids: ['p1'], state: 'done' as const }, blocking('p1')]) assert.equal(after(doc, applyItem(doc, args, BIA).doc), BIA.at, args.state)
+    assert.equal(after(doc, applyItem(doc, { ids: ['p1'], state: 'parked' }, BIA).doc), undefined)
+    assert.equal(summaryOf(issue(), doc, view(doc)).started, false)
+  })
+
+  test('a deliverable delivered, returned or approved starts it; a new one still to deliver does not', () => {
+    const none = emptyItems(ANA)
+    const planned1 = applyItem(none, { add: { section: 'deliverables', text: 'PDF', passlist: ['abra'] } }, ANA).doc
+    assert.equal(after(none, planned1), undefined)
+    const sent = give(planned1, 'd1').doc
+    assert.equal(after(planned1, sent), BIA.at)
+    for (const next of [approve(sent, { items: ['d1'] }, GUGA, 'user').doc, returnDeliverable(sent, { item: 'd1', note: 'n' }, GUGA, 'user').doc]) assert.equal(after(sent, next, issue({ started: false })), BIA.at)
+  })
+
+  test('once set no later act moves it; taken back, only new work starts it again', () => {
+    const doc = planned('x a\nb')
+    const next = applyItem(doc, { ids: ['p2'], state: 'doing' }, BIA).doc
+    assert.equal(after(doc, next, issue({ started: ANA.at })), ANA.at)
+    assert.equal(after(doc, next, issue({ started: false })), BIA.at)
+    assert.equal(after(doc, applyItem(doc, { ids: ['p2'], text: 'outro' }, BIA).doc, issue({ started: false })), false)
+    assert.equal(started(doc, issue({ started: false })), false)
+    const parked = applyItem(deliverNew(emptyItems(ANA), 'PDF').doc, { ids: ['d1'], state: 'parked' }, ANA).doc
+    assert.equal(after(parked, applyItem(parked, { ids: ['d1'], state: 'planned' }, BIA).doc, issue({ started: false })), false, 'bringing a parked one back is no work')
+  })
+
+  test('an old record answers from its items, with the earliest instant they carry, and keeps it when the act removes them', () => {
+    const early = planned('x a')
+    const sent = deliverNew(early, 'PDF', BIA).doc
+    assert.equal(started(sent), ANA.at)
+    assert.equal(started(deliverNew(emptyItems(ANA), 'PDF', BIA).doc), BIA.at)
+    assert.equal(started(planned('a')), false)
+    assert.equal(after(early, applyItem(early, { ids: ['p1'], state: 'planned' }, BIA).doc), ANA.at)
+    assert.equal(started(early, issue({ started: BIA.at })), BIA.at)
+  })
+
+  test('it stays through closing, reopening, pausing and resuming', () => {
+    const i = issue({ started: ANA.at })
+    const paused = pauseIssue(i, 'suspended', {}, GUGA).issue
+    const closed = closeIssue(paused, undefined, GUGA).issue
+    assert.deepEqual([paused, resumeIssue(paused, undefined, GUGA).issue, closed, reopenIssue(closed, undefined, GUGA).issue].map((x) => x.started), [ANA.at, ANA.at, ANA.at, ANA.at])
+  })
+})
+
 describe('how the agents are told "#N"', () => {
   test('notices and refusals say #12, never issue#12', () => {
-    const doc = deliver(emptyItems(ANA), { text: 'PDF', how: 'x' }, ANA)
+    const doc = deliverNew(emptyItems(ANA), 'PDF')
     const r = returnDeliverable(doc.doc, { item: 'd1', note: 'falta' }, GUGA, 'user')
     const lines = noticesOf(issue(), r.entries).map((n) => n.line)
     const closed = issue({ closedAt: '2026-12-12T12:00:00.000Z' })

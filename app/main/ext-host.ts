@@ -11,13 +11,16 @@
 //                           at the next start, decision 3); answers the choices in force. One from outside is only turned off,
 //                           and one of the product that would make one from outside run again is not turned on (`asks`):
 //                           those go on by the answer to a question (app/main/extension-install.ts)
+//   extensions:turn-on    turns on now, with no restart, one the manifest marks `live`: writes the choice, has tetherd activate
+//                         it, and answers what the window has to activate (turnOnLive)
 // The extensions' own traffic goes on the bus (app/shared/ext-ipc.ts). No Electron import at runtime: main.ts passes
 // ipcMain and the window in, so this is unit-tested with fakes.
 import type { BrowserWindow, WebContents } from 'electron'
 import { summaryOf, type ExtensionEntry, type ExtensionManifest } from '../../extensions/types.ts'
+import { captureThrown } from '../shared/fault-sink.ts'
 import { activateExtensions, type ActivationResult, type ExtensionStates } from '../shared/ext-activation.ts'
 import { PRODUCT_EXTENSIONS, type ProductExtensions } from '../shared/ext-product.ts'
-import { chooseExtension, resolveExtensions, wokenWith, type ExtensionChoices } from '../shared/ext-state.ts'
+import { chooseExtension, liveTurnOn, resolveExtensions, wokenWith, type ExtensionChoices } from '../shared/ext-state.ts'
 import { applyMigrations, stateOf, withState } from '../shared/ext-migrations.ts'
 import { migrateRetention } from '../shared/resource-life.ts'
 import { mainIpc, type MainIpcTransport } from '../shared/ext-ipc.ts'
@@ -35,7 +38,7 @@ import { inertMainDaemon, type MainExtDaemon } from './ext-daemon.ts'
 import { BRAND } from '../shared/brand.ts'
 import { ActiveDeskHub, parseActiveDesk } from '../shared/active-desk.ts'
 
-import type { ExtensionSwitched, ExtObjects, ExtSettingChange, MainExtensionsList } from '../shared/api.ts'
+import type { ExtensionSwitched, ExtensionTurnedOn, ExtObjects, ExtSettingChange, MainExtensionsList } from '../shared/api.ts'
 import type { ObjectKind } from '../../src/daemon/protocol.ts'
 export type { ExtSettingChange, MainExtensionsList }
 
@@ -63,6 +66,12 @@ export interface MainHostDeps {
   log(msg: string): void
   /** What failed to activate in the connected tetherd; undefined: not known. */
   daemonFailed?(): MainExtensionsList['daemonFailed']
+  /** Resolves when settings.json holds what was written. */
+  settingsSaved?(): Promise<void>
+  /** Has tetherd (and main's own agents) turn on what the choices say now and may be turned on while running; the extensions active there after it, 'old' for a tetherd that does not do it, undefined with no answer. */
+  daemonTurnOn?(choices: ExtensionChoices): Promise<readonly string[] | 'old' | undefined>
+  /** Marks for good that the sign-in turned the extension on; false when it could not. */
+  markBySignIn?(id: string): Promise<boolean>
   /** The care of the extensions from outside; absent in the unit tests. */
   external?: Pick<ExternalBoot, 'windowAsked' | 'turnedOn' | 'report'>
   /** Moves a path to the system's trash (shell.trashItem); absent in the unit tests. */
@@ -157,6 +166,7 @@ export class MainExtensionHost {
       if (on) deps.external?.turnedOn(after.enabled)
       return after
     })
+    deps.ipc.handle('extensions:turn-on', (_e, id: unknown, bySignIn: unknown): Promise<ExtensionTurnedOn> => (typeof id === 'string' ? this.turnOnLive(id, bySignIn === true) : Promise.resolve({ ok: false, why: 'next-start' })))
   }
 
   /**
@@ -176,7 +186,7 @@ export class MainExtensionHost {
       const settings = e.manifest.contributes?.settings
       if (settings && states.get(e.manifest.id)?.state === 'on') this.store.add(this.configuration.registerConfiguration({ id: e.manifest.id, title: plainName(e.manifest.displayName, e.manifest.id), properties: settings }))
     }
-    this.result = activateExtensions(this.list, id => this.apiFor(id), this.store, states, this.owned)
+    this.result = activateExtensions(this.list, id => this.apiFor(id), this.store, states, this.owned, (id, err) => captureThrown('load', `ext:${id}`, err))
     for (const [id, subs] of this.subscriptions) {
       const own = this.owned.get(id)
       if (own) own.add(subs); else subs.dispose()
@@ -251,6 +261,32 @@ export class MainExtensionHost {
     this.deps.writeSettings({ ...this.deps.readSettings(), ...after })
     this.deps.log(`extensões: ${id} ${on ? 'ligada' : 'desligada'} (vale no próximo início)`)
     return this.choices()
+  }
+
+  /**
+   * Turns on, with no restart, an extension of the house that may be (ExtensionManifest.live), when all it brings along may be
+   * too. It counts as on for this process only once tetherd has it. `bySignIn`: asked by "Entrar"; marked when it was off.
+   */
+  async turnOnLive(id: string, bySignIn = false): Promise<ExtensionTurnedOn> {
+    const active = this.activeChoices ?? this.choices()
+    const product = this.deps.product ?? PRODUCT_EXTENSIONS
+    const context = { fromSource: this.fromSource }
+    const ids = this.ours.has(id) && !this.wakesOutside(id) ? liveTurnOn(this.deps.catalog, active, product, id, context) : undefined
+    if (!ids) return { ok: false, why: 'next-start' }
+    const choices = this.setEnabled(id, true)
+    if (!this.isOnNext(id)) return { ok: false, why: 'not-saved' }
+    await this.deps.settingsSaved?.()
+    const there = await this.deps.daemonTurnOn?.(choices)
+    // An older tetherd that already started with it needs nothing.
+    if (there === 'old' ? ids.length > 0 : !there?.includes(id)) {
+      this.deps.log(`extensões: ${id} não ligou com o app aberto (${there === 'old' ? 'tetherd antigo' : 'o tetherd não a ativou'}); vale no próximo início`)
+      return { ok: false, why: there === 'old' ? 'old-tetherd' : 'failed' }
+    }
+    this.activeChoices = chooseExtension(this.deps.catalog, this.activeChoices ?? active, product, id, true, context)
+    if (ids.length) this.deps.log(`extensões: ligadas sem reiniciar: ${ids.join(', ')}`)
+    // Without the mark it is on all the same.
+    const marked = bySignIn && ids.includes(id) && await this.deps.markBySignIn?.(id).catch(() => false)
+    return { ok: true, ids, ...(marked ? { bySignIn: true } : {}) }
   }
 
   /** Writes one setting and tells both sides. A value main has a schema for is normalized; an unknown key is kept as given (the renderer normalized it). */

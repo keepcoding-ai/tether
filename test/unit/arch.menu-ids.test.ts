@@ -31,6 +31,8 @@ const NOT_A_MENU_ROW: Readonly<Record<string, string>> = {
   'app/renderer/peek.ts': 'the quick view repaints a text only when it changed: compares what a DOM node shows with a head or foot label',
   'extensions/regency/renderer/system-view.ts': 'finds an interval option of a picker (PickItem) by its text: not a menu row',
   'extensions/efforts/renderer/workbench-work.ts': 'NEW_LABEL and EDIT_LABEL name the fields of a held form (an effort label), not a menu row',
+  'extensions/conductor-claude/said.ts': 'the options of a question read from the screen of an agent: not a menu row',
+  'extensions/conductor-claude/screen.ts': 'the options of a question read from the screen of an agent: not a menu row',
   'extensions/conductor-hands/conductor.ts': 'the options of a CLI prompt read from the screen of an agent: not a menu row',
 }
 

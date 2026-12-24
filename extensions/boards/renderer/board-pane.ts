@@ -10,14 +10,17 @@ import type { ContextMenuEntry, ContextMenuRow, PickSpec } from '../../../app/re
 import { icon } from '../../../app/renderer/icons.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import { conds, lineOf, onlyThisDesk, type Cond, type Filter, type Stage } from '../filter-rules.ts'
-import { issueTitled, STAGE_MANY } from '../../issues/words.ts'
+import { COLUMN_NAME, issueTitled } from '../../issues/words.ts'
 import type { Summary } from '../../issues/schema.ts'
 import { byNewest, type Touched } from './board-model.ts'
+import { DrawnOwners, type OwnerLinks } from './agent-piece.ts'
 import { buildCard, cardSig, cardView } from './card.ts'
-import type { AgentLinkDeps } from '../../issues/renderer/agent-link.ts'
-import type { BoardViewKind, BoardsClient, BoardView, GroupKind, SetPatch } from './client.ts'
+import { CardActs, type OwnRows } from './card-acts.ts'
+import type { IssueActsFeed } from '../../issues/renderer/issue-acts-feed.ts'
+import type { BoardViewKind, BoardsClient, BoardView, LookKind } from './client.ts'
 import { el, reconcile } from './dom.ts'
-import { BoardFeed, MORE_PER, WIDE_MAX, type FeedChange } from './feed.ts'
+import { LayoutSave, type Layout } from './layout-save.ts'
+import { BoardFeed, MORE_PER, WIDE_MAX, WIDE_PER, type FeedChange } from './feed.ts'
 import { ADD_TITLE, COND_NAME, COND_TIP, EDITABLE, addRows, clearAll, dropCond, editorRows, keepWord, missing, sameFilter, type EditorCtx } from './filter-edit.ts'
 import { choose, isNarrow, KN_CHOICES, KN_LABEL, knIcon, knNow, knOf, openStages, readingOrder, type KnMode } from './fit.ts'
 import { followsPlace, passesDesk } from '../desk-rules.ts'
@@ -25,6 +28,8 @@ import { boardParams, boardTitle, noticeOf, seenWide } from './pane-rules.ts'
 import type { PlaceDesks } from './place-desks.ts'
 import { BY, ListView, type QuietLine } from './list-view.ts'
 import { syncTake } from './answer-view.ts'
+import { ARCHIVE_BLOCK, closedView, type ClosedView } from '../closed-rules.ts'
+import { createDoneBox, type DoneBox } from './done-box.ts'
 import { OneFlow } from './one-flow.ts'
 import { offerLine, offers, passLine, waitingIds, waitsForYou } from '../one-rules.ts'
 import {
@@ -35,10 +40,11 @@ import { ManyFlow, type RunHook } from './many-flow.ts'
 import { handAllLabel, handLine, handSay, lateOf, lateText, lookOf, planHand, sameHands, splitHand, without, withLate, type Hand, type HandLook } from '../hand-rules.ts'
 import { PickView } from './pick-view.ts'
 import { PanelView } from './panel-view.ts'
+import { DeadlineTimer } from './deadline.ts'
 import { ViewWatcher } from './visibility.ts'
 import { grouped } from './menu-groups.ts'
-import { rowMenuRows } from './menu-rows.ts'
-import { GROUP_LABEL, MENU_MAX, foldKey, listOf, panelOf, type Grouping, type NumberKey, type SortKey, type SortState } from '../view-rules.ts'
+import { ownRows, rowMenuRows, type RowMenuActs, type RowMenuView } from './menu-rows.ts'
+import { GROUP_LABEL, MENU_MAX, foldKey, listOf, nextReview, panelOf, type Grouping, type NumberKey, type SortKey, type SortState } from '../view-rules.ts'
 import { adoptSort, fullOrder, joinsRun, moveInOrder, positionText, sameOrder, stepOf, trimOrder, type Place } from '../order-rules.ts'
 
 /** What the pane needs of the app. */
@@ -54,9 +60,15 @@ export interface BoardHost {
   /** The agents of the window, by slot id. */
   agents(): readonly { slot: string; name: string }[]
   nameOf(slot: string): string
-  /** What an owner's name on a card or a row needs to lead to the agent's tab; absent: plain text. */
-  agentLinks?: AgentLinkDeps
+  /** What an owner on a card or a row needs to be drawn as the agent and to lead to it; absent: plain text. */
+  agentLinks?: OwnerLinks
+  /** An agent's state, name or marks may have changed: its slot, or undefined for any of them. */
+  onOwnerChange?(listener: (slot: string | undefined) => void): IDisposable
   say(text: string): void
+  /** The issues' acts on one issue (the card's strip, menu and peek); absent or inactive: Abrir and Copiar link. */
+  issueActs?: IssueActsFeed
+  /** Copies an issue's link and says so, for when the issues' acts are off. */
+  copyIssue(issue: string): void
   /** Opens an issue (the app's own link, with its gestures). */
   follow(issue: string): void
   close(paneId: string): void
@@ -88,6 +100,7 @@ interface Column {
   cards: HTMLElement
   empty: HTMLElement
   more: HTMLButtonElement
+  done: DoneBox | undefined
   /** What the rail and the tab say now (so a repaint with the same words writes nothing). */
   said: string
   n: number
@@ -119,14 +132,11 @@ const setWait = (w: WaitSign, n: number): void => {
   w.num.textContent = String(n)
   w.root.title = `${n} com você`
 }
-const tabLabel = (stage: Stage, n: number, w: number): string => `${STAGE_MANY[stage]}, ${plural(n, 'issue', 'issues')}${w > 0 ? `, ${w} com você` : ''}`
+const tabLabel = (stage: Stage, n: number, w: number): string => `${COLUMN_NAME[stage]}, ${plural(n, 'issue', 'issues')}${w > 0 ? `, ${w} com você` : ''}`
 
 const VIEWS: readonly { key: BoardViewKind; icon: 'columns' | 'list-bullets' | 'squares-four'; label: string }[] = [
   { key: 'kanban', icon: 'columns', label: 'kanban' }, { key: 'list', icon: 'list-bullets', label: 'lista' }, { key: 'panel', icon: 'squares-four', label: 'painel' },
 ]
-
-/** How the board is looked at: the record's, until the person changes it here and the daemon has it (then the record says it). */
-interface Layout { view?: BoardViewKind; grp?: GroupKind; fold?: string[]; kn?: KnMode }
 
 export interface BoardSnapshot {
   boardId: string
@@ -162,6 +172,11 @@ export class BoardPane {
   private readonly host: BoardHost
   private readonly boardId: string
   private readonly feed: BoardFeed
+  /** The host's links, noting what each owner's piece shows in `drawn`. */
+  private readonly links: OwnerLinks | undefined
+  private readonly drawn = new DrawnOwners()
+  /** An owner may have changed while the pane was out of sight. */
+  private ownersOld = false
   private readonly subs: IDisposable[] = []
   private api: GroupPanelPartInitParameters['api'] | undefined
   private headBar: ActionBar | undefined
@@ -178,16 +193,29 @@ export class BoardPane {
   private readonly notice = el('div', 'bd-notice')
   private readonly body = el('div', 'bd-body')
   private readonly note = el('div', 'bd-bz')
+  private readonly cardActs: CardActs
   private kanban: HTMLElement | undefined
   private listV: ListView | undefined
+  /** "Ver todos" of the closed ones, and how much of the archive it shows: this pane's alone. */
+  private closedOpen = false
+  private closedLimit = ARCHIVE_BLOCK
+  private readonly reopening = new Set<string>()
   private panelV: PanelView | undefined
   private readonly flip = el('span', 'bd-flip')
+  private readonly laySave = new LayoutSave<BoardView>((patch) => this.host.client.set(this.boardId, patch), {
+    saved: (b) => { this.recordChanged(b) },
+    failed: (e) => {
+      this.host.say(e instanceof Error ? e.message : String(e))
+      this.paintFlip()
+      if (this.feed.visible && this.feed.data.loaded) this.paintBody()
+    },
+  })
   /** What the person changed in how to look, until the record has it. */
-  private lay: Layout | undefined
-  private layBusy = false
-  private layAgain = false
+  private get lay(): Layout | undefined { return this.laySave.overlay }
   /** The way of looking last drawn, to see another tab change it. */
   private drawnLay = ''
+  /** The cards' look on screen ('' out of the kanban), to follow a flip once. */
+  private drawnLook: LookKind | '' = ''
   /** While a word is typed every group is open, so no hit hides; what is folded then lasts as long as the word. */
   private passingShut = new Set<string>()
   private cols = new Map<Stage, Column>()
@@ -254,9 +282,13 @@ export class BoardPane {
   private shownById = new Map<string, Summary>()
   private waitIds: string[] = []
 
+  /** The nearest deadline of an impeded issue: when it passes, its card says another turn. */
+  private readonly deadline = new DeadlineTimer(() => { this.paintStages({ stages: new Set(['impeded']), ids: new Set() }) })
+
   constructor(host: BoardHost, boardId: string) {
     this.host = host
     this.boardId = boardId
+    this.links = host.agentLinks && { ...host.agentLinks, drew: (slot, key) => { this.drawn.note(slot, key) } }
     this.many = new ManyFlow({
       client: host.client, say: (t) => { host.say(t) }, changed: () => { this.manyChanged() }, restore: (set) => { this.choose(set) },
     })
@@ -267,6 +299,12 @@ export class BoardPane {
       timers: { set: (fn, ms) => setTimeout(fn, ms), clear: (h) => { clearTimeout(h as ReturnType<typeof setTimeout>) } },
     })
     this.element.tabIndex = -1
+    this.cardActs = new CardActs({
+      root: this.body, acts: host.issueActs, menu: (x, y, rows, opener) => { host.menu(x, y, rows, opener) },
+      open: (id) => { host.follow(id) }, copy: (id) => { host.copyIssue(id) }, say: (t) => { host.say(t) },
+      visible: () => !this.disposed && this.feed.visible, busy: () => this.pick !== undefined || this.sure !== undefined || this.renaming !== undefined,
+      own: (id, row) => this.rowOwn(id, row),
+    })
     const bar = host.bar({
       // The bar's ⋯ reads the tab's menu (tabRows) for these same rows, already in the core's groups: the own rows would come first and
       // flat, so they are only the bar's until the pane is known (the same rows, never another list, for the pins).
@@ -341,10 +379,14 @@ export class BoardPane {
     this.subs.push({ dispose: () => { ro.disconnect() } })
     this.subs.push(new ViewWatcher(this.element, (v) => {
       this.feed.setVisible(v)
+      if (!v) this.deadline.dispose() // back in sight, the reading draws and aims again
       if (v && this.kanban && this.view() === 'kanban') this.applyFit() // a change of the way made while it was out of sight is drawn now (classes, and only if it differs)
       // The desk changed while the board was out of sight: it was only marked old, and pays now.
       if (v && this.deskOld) { this.deskOld = false; if (this.feed.data.loaded) { this.syncDeskPass(); this.paintBody(); this.paintBar() } }
+      if (v && this.ownersOld) { this.ownersOld = false; this.ownersChanged(undefined) }
     }))
+    const owners = this.host.onOwnerChange?.((slot) => { this.ownersChanged(slot) })
+    if (owners) this.subs.push(owners)
     this.api.setTitle?.(boardTitle(client.board(this.boardId)?.name ?? this.api.title))
     this.paintName()
     this.paintBar()
@@ -363,6 +405,8 @@ export class BoardPane {
     this.chosen = new Set()
     this.tellChoice()
     for (const s of this.subs) s.dispose()
+    this.deadline.dispose()
+    this.cardActs.dispose()
     this.flow.dispose()
     this.many.dispose()
     this.listV?.dispose()
@@ -388,10 +432,32 @@ export class BoardPane {
       { id: 'boards.rename', sameAs: 'pane.rename', icon: 'pencil-simple', label: 'Renomear…', run: () => { this.beginRename() } },
       // "Mover…" is the core's row too (sameAs): the core adds none for a type, so the board gives its own.
       { id: 'boards.move', sameAs: 'pane.move', icon: 'arrow-square-out', label: 'Mover…', run: () => { if (this.api) this.host.move(this.api.id) } },
+      ...this.lookRows(),
       ...this.knRows(),
       ...this.handRows().map(grouped),
       { id: 'boards.remove', icon: 'trash', label: 'Apagar o quadro', danger: true, dynamic: true, run: () => { this.removeBoard() } },
     ]
+  }
+
+  /** One row that names what the click brings; the compact form is of the card, so only the kanban has it. */
+  private lookRows(): ContextMenuEntry[] {
+    if (this.view() !== 'kanban') return []
+    const compact = this.lookNow() === 'compact'
+    return [{
+      id: 'boards.look', icon: compact ? 'arrows-out-line-vertical' : 'arrows-in-line-vertical', label: compact ? 'Visão expandida' : 'Visão compacta',
+      run: () => { this.commitLayout({ look: this.lookNow() === 'compact' ? 'expanded' : 'compact' }) },
+    }]
+  }
+
+  private lookNow(): LookKind { return this.lay?.look ?? this.record()?.look ?? 'expanded' }
+
+  /** The pane's class follows the cards, and the bar (a pinned row) gets the new word. */
+  private syncLook(): void {
+    const look = this.view() === 'kanban' ? this.lookNow() : ''
+    if (look === this.drawnLook) return
+    this.drawnLook = look
+    this.element.classList.toggle('v-compact', look === 'compact')
+    this.headBar?.changed()
   }
 
   /** "Mostrar colunas como": the panes' three choices (same names, same icons), only while the kanban is too narrow for all its columns. */
@@ -494,6 +560,17 @@ export class BoardPane {
       case 'state': this.paintNotice(); this.paintBody(); break
       case 'stages': this.paintStages(c.touched); break
     }
+  }
+
+  /**
+   * The app's agents or marks changed. Agents change state all the time: one that owns nothing drawn costs a lookup, and a
+   * repaint happens only when a piece would read differently (the reconcile then rebuilds only that agent's cards).
+   */
+  private ownersChanged(slot: string | undefined): void {
+    if (this.disposed || (slot !== undefined && !this.drawn.has(slot))) return
+    if (!this.feed.visible) { this.ownersOld = true; return }
+    if (!this.feed.data.loaded || !this.drawn.stale(slot, this.host.agentLinks)) return
+    this.paintStages({ stages: new Set(this.feed.data.stages), ids: new Set() })
   }
 
   private paintName(): void {
@@ -663,7 +740,15 @@ export class BoardPane {
   }
 
   /** The body after a reading: the kanban, or the words that say why there is none. */
-  private paintBody(): void {
+  private paintBody(): void { this.cardActs.keep(() => { this.drawBody() }); this.aimDeadline() }
+
+  /** Called after each drawing of what the daemon says: the next deadline is the one of what is loaded now. Out of sight nothing waits. */
+  private aimDeadline(): void {
+    const now = this.host.now()
+    this.deadline.aim(this.feed.visible && !this.disposed ? nextReview(this.feed.data.stage('impeded')?.issues ?? [], now) : undefined, now)
+  }
+
+  private drawBody(): void {
     const d = this.feed.data
     const blocked = noticeOf(this.boardId, this.feed.state)?.blocks ?? false
     if (blocked || !d.loaded) { this.setNote(undefined, true); return }
@@ -690,7 +775,7 @@ export class BoardPane {
   private keptGrouping(): Grouping { return this.lay?.grp ?? this.record()?.grp ?? 'none' }
   private grouping(): Grouping { return this.tidy ? 'tidy' : this.keptGrouping() }
   private shutNow(): ReadonlySet<string> { return this.tidy ? this.tidyShut : this.word.trim() !== '' ? this.passingShut : new Set(this.lay?.fold ?? this.record()?.fold ?? []) }
-  private layKey(): string { const v = this.view(); return v === 'list' ? `${v}|${this.grouping()}|${[...this.shutNow()].join(',')}` : v }
+  private layKey(): string { const v = this.view(); return v === 'list' ? `${v}|${this.grouping()}|${[...this.shutNow()].join(',')}` : v === 'kanban' ? `${v}|${this.lookNow()}` : v }
 
   /** Only the active view is kept: the other two are let go when the way of looking changes (their nodes cost memory, never time). */
   private dropOthers(): void {
@@ -703,6 +788,11 @@ export class BoardPane {
   private items(): Summary[] { return this.feed.data.shownAll(this.word, this.host.now()) }
 
   private paintList(): void {
+    this.cardActs.keep(() => { this.drawList() })
+    this.takeAltFocus() // after: a focus taken during the repaint would not bring the strip along
+  }
+
+  private drawList(): void {
     if (!this.listV) {
       this.listV = new ListView()
       this.listV.onDrop = (id, group, to) => { const lv = this.listV; this.moveRows(lv ? togetherOf(lv.scopeOf(group), this.chosen, id) : [id], to, group, undefined, id) }
@@ -710,13 +800,18 @@ export class BoardPane {
     }
     this.listV.element.hidden = false
     const order = this.orderNow()
-    const items = this.items()
+    const all = this.items()
     const now = this.host.now()
-    this.tidyN = tidyCount(items, now)
+    this.tidyN = tidyCount(all, now)
+    // The closed ones past the latest five leave the rows (and all of them while "Ver todos" is open): the box under the list has them.
+    const closed = this.tidy ? undefined : this.closedNow()
+    const rows = new Set(closed && !closed.open ? closed.shown.map((s) => s.id) : [])
+    const items = closed ? all.filter((s) => s.stage !== 'closed' || rows.has(s.id)) : all
     this.listV.paint({
-      items, now, grouping: this.grouping(), shut: this.shutNow(), order, fresh: this.fresh, tidy: this.tidy !== undefined,
+      items, closed, now, grouping: this.grouping(), shut: this.shutNow(), order, fresh: this.fresh, tidy: this.tidy !== undefined,
       deskName: this.deskName,
-      ...(this.host.agentLinks ? { agentLinks: this.host.agentLinks } : {}),
+      ...(this.links ? { agentLinks: this.links } : {}),
+      peeks: this.host.issueActs?.active === true,
       empty: this.tidy ? 'Nada mais a arrumar: todas têm etiqueta e dono, e nenhuma está parada.' : 'nenhuma agora',
     })
     this.drawnOrder = order
@@ -726,8 +821,34 @@ export class BoardPane {
     this.paintLine()
     this.paintFoot()
     this.paintAsk()
-    this.takeAltFocus()
     this.drawnLay = this.layKey()
+  }
+
+  // ---- the closed ones ---------------------------------------------------------------------
+
+  /** What the closed stage shows (closed-rules.ts), undefined when the board does not list it. */
+  private closedNow(): ClosedView | undefined {
+    const d = this.feed.data
+    const data = d.stage('closed')
+    if (!data) return undefined
+    const now = this.host.now()
+    return closedView({
+      items: d.shown('closed', this.word, now), loaded: data.issues, total: data.total, narrowed: this.word.trim() !== '' || d.byDesk,
+      open: this.closedOpen, limit: this.closedLimit, now,
+    })
+  }
+
+  private repaintClosed(): void {
+    if (this.view() === 'list') this.paintList()
+    else if (this.view() === 'kanban') this.paintStage('closed')
+  }
+
+  private reopen(id: string): void {
+    if (this.reopening.has(id)) return
+    this.reopening.add(id)
+    this.host.client.act({ issue: id, do: 'reopen' })
+      .catch((e: unknown) => { this.host.say(e instanceof Error ? e.message : String(e)) })
+      .finally(() => { this.reopening.delete(id) })
   }
 
   // ---- the board's own order ---------------------------------------------------------------
@@ -1053,26 +1174,34 @@ export class BoardPane {
     lv.scrollToRow(id, at.group)
   }
 
-  private openRowMenu(row: HTMLElement, a: HTMLElement, e: MouseEvent | undefined): void {
+  /**
+   * What a row of the list adds to the issue's menu (card-acts.ts). `whole`: today's menu instead, with several chosen (it acts
+   * on all of them, the issue's on one) or with the issues' acts off. A card and a line of the panel add nothing.
+   */
+  private rowOwn(id: string, row: HTMLElement): OwnRows | undefined {
     const lv = this.listV
-    const id = row.dataset.key
-    if (!lv || !id) return
+    if (!lv || !row.classList.contains('bd-lr')) return undefined
+    // The menu takes over from the chooser, which would else count as the board being busy.
+    if (this.pick) this.closePick(false)
     const gk = lv.groupOfRow(row)
     const scope = lv.scopeOf(gk)
     const waits = this.shownById.get(id)
     const batch = this.chosen.has(id)
     const together = batch ? [...this.chosen] : [id]
-    const rows = rowMenuRows({
+    const view: RowMenuView = {
       ...(waits && waitsForYou(waits) ? { waits: { questions: waits.questions } } : {}),
       sorted: !!lv.sorted(), canTop: !!stepOf(scope, id, 'top'), canEnd: !!stepOf(scope, id, 'end'),
       batch, n: batch ? this.chosen.size : 1, canSuspend: this.summariesOf(together).some(canSuspend),
-    }, {
+    }
+    const acts: RowMenuActs = {
       answer: () => { this.flow.openSingle(id) }, keepSort: () => { this.keepSort() }, backOwn: () => { lv.setSort(undefined); this.paintList() },
       putFirst: () => { this.moveRows([id], { top: true }, gk) }, putLast: () => { this.moveRows([id], { end: true }, gk) },
-      choose: () => { this.chooseRow(id, false) }, pick: (kind) => { this.openPickFor(kind, id, a) }, suspend: () => { this.askSuspend(together) },
-    })
-    const at = e && (e.clientX || e.clientY) ? { x: e.clientX, y: e.clientY } : (() => { const r = a.getBoundingClientRect(); return { x: r.left, y: r.bottom } })()
-    this.host.menu(at.x, at.y, rows, a)
+      choose: () => { this.chooseRow(id, false) }, suspend: () => { this.askSuspend(together) },
+      // The chooser hangs from the title: always on screen, which the narrow list's tags and desk cells are not.
+      pick: (kind) => { const r = lv.rowEl(id, gk) ?? row; this.openPickFor(kind, id, r.querySelector<HTMLElement>('.bd-lt') ?? r) },
+    }
+    const whole = !this.host.issueActs?.active || view.n > 1
+    return { whole, rows: whole ? rowMenuRows(view, acts) : ownRows(view, acts) }
   }
 
   private openLineMore(a: HTMLElement, e: MouseEvent): void {
@@ -1106,7 +1235,8 @@ export class BoardPane {
     }
     const row = typing ? null : t.closest<HTMLElement>('.bd-lr')
     if (!row || !lv.element.contains(row) || !row.dataset.key) return false
-    if (e.key === ' ' && !e.ctrlKey && !e.altKey && !e.metaKey && !(t.closest('.bd-ra'))) {
+    // On a button of the strip (or of the open answer) Space presses the button.
+    if (e.key === ' ' && !e.ctrlKey && !e.altKey && !e.metaKey && !t.closest('.bd-qa, .bd-ra')) {
       e.preventDefault(); e.stopPropagation()
       this.chooseRow(row.dataset.key, e.shiftKey)
       return true
@@ -1132,11 +1262,6 @@ export class BoardPane {
       if (!s || !waitsForYou(s)) return false
       e.preventDefault()
       this.flow.openSingle(row.dataset.key)
-      return true
-    }
-    if (e.key.toLowerCase() === 'm' && !e.ctrlKey && !e.altKey && !e.metaKey) {
-      e.preventDefault()
-      this.openRowMenu(row, row.querySelector<HTMLElement>('.bd-rm') ?? row, undefined)
       return true
     }
     return false
@@ -1469,12 +1594,14 @@ export class BoardPane {
 
   private panelNow(): ReturnType<typeof panelOf> { return panelOf(this.items(), this.feed.data.stages, this.host.now()) }
 
-  private paintPanel(): void {
+  private paintPanel(): void { this.cardActs.keep(() => { this.drawPanel() }) }
+
+  private drawPanel(): void {
     if (!this.panelV) { this.panelV = new PanelView(); this.body.append(this.panelV.element) }
     this.panelV.element.hidden = false
     // With a word typed the numbers count what the word leaves; else the daemon's totals (not all of a very large stage is loaded).
     const totals = this.word.trim() === '' && !this.feed.data.byDesk ? this.feed.data.totals() : {}
-    this.panelV.paint(this.panelNow(), this.feed.data.stages, totals, this.host.now(), this.host.agentLinks)
+    this.panelV.paint(this.panelNow(), this.feed.data.stages, totals, this.host.now(), this.links, this.host.issueActs?.active === true)
     this.drawnLay = this.layKey()
   }
 
@@ -1484,6 +1611,7 @@ export class BoardPane {
       const on = b.dataset.v === v
       if (b.classList.contains('on') !== on) { b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)) }
     }
+    this.syncLook()
   }
 
   /** Another tab (or an agent) changed how the board is looked at: the active view is drawn once. */
@@ -1501,7 +1629,7 @@ export class BoardPane {
   /** The person changes how to look: the screen answers at once, and `set` carries it to every tab of the board. */
   private commitLayout(patch: Layout): void {
     if (this.disposed) return
-    this.lay = { ...this.lay, ...patch }
+    this.laySave.add(patch)
     this.paintFlip()
     if (patch.kn !== undefined && patch.view === undefined && patch.grp === undefined && patch.fold === undefined) {
       // Only the way the columns give way: the kanban's classes change, nothing is drawn again.
@@ -1511,28 +1639,7 @@ export class BoardPane {
       this.paintBody()
       if (was !== this.view()) this.feed.widen()
     }
-    if (this.layBusy) { this.layAgain = true; return }
-    this.saveLayout()
-  }
-
-  private saveLayout(): void {
-    const p = this.lay
-    if (!p) return
-    this.layBusy = true
-    const patch: SetPatch = { ...(p.view ? { view: p.view } : {}), ...(p.grp ? { grp: p.grp } : {}), ...(p.fold ? { fold: p.fold } : {}), ...(p.kn ? { kn: p.kn } : {}) }
-    this.host.client.set(this.boardId, patch).then((b) => {
-      this.layBusy = false
-      if (this.layAgain) { this.layAgain = false; this.saveLayout(); return }
-      this.lay = undefined
-      this.recordChanged(b)
-    }, (e: unknown) => {
-      this.layBusy = false
-      this.layAgain = false
-      this.lay = undefined
-      this.host.say(e instanceof Error ? e.message : String(e))
-      this.paintFlip()
-      if (this.feed.visible && this.feed.data.loaded) this.paintBody()
-    })
+    this.laySave.flush()
   }
 
   private openGroupMenu(a: HTMLElement, e: MouseEvent): void {
@@ -1634,27 +1741,32 @@ export class BoardPane {
     section.dataset.stage = stage
     const rail = el('button', 'bd-kr')
     rail.type = 'button'; rail.dataset.act = 'rail'; rail.dataset.stage = stage
-    rail.title = `Abrir ${STAGE_MANY[stage]}`
+    rail.title = `Abrir ${COLUMN_NAME[stage]}`
     const railCount = el('b', '', '0')
     const rl = el('span', 'bd-rl')
-    rl.append(el('span', `bd-md ${stage}`), el('span', '', STAGE_MANY[stage]))
+    rl.append(el('span', `bd-md ${stage}`), el('span', '', COLUMN_NAME[stage]))
     const railWait = waitSign()
     rail.append(railCount, rl, railWait.root)
     const h = el('h3', 'bd-kh')
     const count = el('span', 'bd-kn', '0')
-    h.append(el('span', `bd-md ${stage}`), STAGE_MANY[stage], count)
+    h.append(el('span', `bd-md ${stage}`), COLUMN_NAME[stage], count)
     const scroll = el('div', 'bd-scroll')
     const cards = el('div', 'bd-cards')
     const empty = el('p', 'bd-kz', 'nenhuma agora')
     const more = el('button', 'bd-more')
     more.type = 'button'; more.dataset.act = 'more'; more.dataset.stage = stage
     more.hidden = true
+    const done = stage === 'closed' ? createDoneBox() : undefined
     scroll.append(cards, empty, more)
+    if (done) scroll.append(done.element)
     section.append(rail, h, scroll)
-    return { stage, section, rail, railCount, railWait, count, cards, empty, more, said: '', n: 0, w: 0, st: '' }
+    return { stage, section, rail, railCount, railWait, count, cards, empty, more, done, said: '', n: 0, w: 0, st: '' }
   }
 
-  private paintStages(t: Touched): void {
+  /** A card that changes column leaves one stage and enters another: the strip is moved once, after all of them. */
+  private paintStages(t: Touched): void { this.cardActs.keep(() => { this.drawStages(t) }); this.aimDeadline() }
+
+  private drawStages(t: Touched): void {
     // The board may turn into the empty words, or come back from them: then the body is redone, once.
     if (this.wantedNote() !== this.noteKind) { this.paintBody(); this.paintBar(); return }
     if (this.noteKind === 'empty') return
@@ -1668,21 +1780,27 @@ export class BoardPane {
     if (pn) pn.textContent = this.whoSays()
   }
 
-  private paintStage(stage: Stage): void {
+  private paintStage(stage: Stage): void { this.cardActs.keep(() => { this.drawStage(stage) }) }
+
+  private drawStage(stage: Stage): void {
     const c = this.cols.get(stage)
     const data = this.feed.data.stage(stage)
     if (!c || !data) return
     const now = this.host.now()
+    const closed = stage === 'closed' ? this.closedNow() : undefined
     const shown = this.feed.data.shown(stage, this.word, now)
     const word = this.word.trim() !== ''
     const n = word || this.feed.data.byDesk ? shown.length : data.total
     c.count.textContent = String(n)
     c.railCount.textContent = String(n)
-    c.section.setAttribute('aria-label', `${STAGE_MANY[stage]}, ${n}`)
-    const views = shown.map((s) => cardView(s, now, this.host.agentLinks))
-    this.built += reconcile(c.cards, views, (v) => v.id, cardSig, (v) => buildCard(v, this.host.agentLinks)).length
-    c.empty.hidden = views.length > 0
-    const left = this.feed.data.left(stage)
+    c.section.setAttribute('aria-label', `${COLUMN_NAME[stage]}, ${n}`)
+    const views = (closed ? (closed.open ? [] : closed.shown) : shown).map((s) => cardView(s, now, this.links, this.host.issueActs?.active, this.lookNow() === 'compact'))
+    this.built += reconcile(c.cards, views, (v) => v.id, cardSig, (v) => buildCard(v, this.links)).length
+    c.done?.update(closed, now)
+    c.empty.hidden = views.length > 0 || (c.done !== undefined && !c.done.element.hidden)
+    // The closed column pages through its own box, and asks by itself for what the latest five and the numbers need.
+    if (closed?.want && (this.feed.data.stage(stage)?.issues.length ?? 0) < WIDE_MAX && this.feed.state.status === 'ready' && !this.feed.state.offline) this.feed.loadMore(stage, WIDE_PER)
+    const left = closed ? 0 : this.feed.data.left(stage)
     c.more.hidden = left <= 0
     if (left > 0) {
       c.more.replaceChildren(icon('caret-down'), el('span', '', left > MORE_PER ? `mais ${MORE_PER} de ${left}` : `mais ${left}`))
@@ -1700,7 +1818,7 @@ export class BoardPane {
     if (said === c.said) return
     c.said = said
     setWait(c.railWait, c.w)
-    c.rail.title = `Abrir ${STAGE_MANY[c.stage]}: ${plural(c.n, 'issue', 'issues')}${c.w > 0 ? `, ${c.w} com você` : ''}`
+    c.rail.title = `Abrir ${COLUMN_NAME[c.stage]}: ${plural(c.n, 'issue', 'issues')}${c.w > 0 ? `, ${c.w} com você` : ''}`
     if (c.tab) { c.tab.count.textContent = String(c.n); setWait(c.tab.wait, c.w); c.tab.button.setAttribute('aria-label', tabLabel(c.stage, c.n, c.w)) }
   }
 
@@ -1764,7 +1882,7 @@ export class BoardPane {
         button.setAttribute('role', 'tab')
         const count = el('span', 'bd-kn', '0')
         const wait = waitSign()
-        button.append(el('span', `bd-md ${s}`), el('span', 'bd-kl', STAGE_MANY[s]), count, wait.root)
+        button.append(el('span', `bd-md ${s}`), el('span', 'bd-kl', COLUMN_NAME[s]), count, wait.root)
         c.tab = { button, count, wait }
         c.st = ''
         c.said = ''
@@ -1811,11 +1929,13 @@ export class BoardPane {
     const t = e.target as HTMLElement | null
     if (!t || typeof t.closest !== 'function') return
     if (this.pick && !t.closest('.bd-pk')) this.closePick(false)
+    // A card's own act already answered (card-acts.ts, on the body): the strip's buttons and the Alt+click that peeked.
+    if (e.defaultPrevented) return
     const a = t.closest<HTMLElement>('[data-act]')
     if (a) { this.act(a, e); return }
     if (t.closest('.bd-ra') || t.closest('.bd-pk')) return
     const card = t.closest<HTMLElement>('[data-open]')
-    if (card?.dataset.open && this.listV?.element.contains(card) && (e.ctrlKey || e.metaKey || e.shiftKey)) { e.preventDefault(); this.chooseRow(card.dataset.open, e.shiftKey); return }
+    if (card?.dataset.open && this.listV?.element.contains(card) && !card.closest('.bd-done') && (e.ctrlKey || e.metaKey || e.shiftKey)) { e.preventDefault(); this.chooseRow(card.dataset.open, e.shiftKey); return }
     if (card?.dataset.open) this.host.follow(card.dataset.open)
   }
 
@@ -1824,10 +1944,10 @@ export class BoardPane {
     const stage = a.dataset.stage as Stage | undefined
     switch (a.dataset.act) {
       case 'rename': this.beginRename(); break
+      case 'issue': if (a.dataset.issue) this.host.follow(a.dataset.issue); break
       case 'view': { const v = a.dataset.v as BoardViewKind | undefined; if (v && v !== this.view()) this.commitLayout({ view: v }); break }
       case 'sort': if (this.listV && a.dataset.k) { this.listV.sortBy(a.dataset.k as SortKey); this.paintList() } break
       case 'grip': break
-      case 'rmenu': { const row = a.closest<HTMLElement>('.bd-lr'); if (row) this.openRowMenu(row, a, e); break }
       case 'lback': if (this.listV) { this.listV.setSort(undefined); this.paintList() } break
       case 'lnew': this.goNew(); break
       case 'lqmore': this.openLineMore(a, e); break
@@ -1867,6 +1987,9 @@ export class BoardPane {
       case 'clear': this.commit(clearAll(this.filterNow())); break
       case 'qoff': this.setWord(''); this.qin.focus(); break
       case 'keep': this.keepWord(); break
+      case 'done-all': this.closedOpen = !this.closedOpen; this.closedLimit = ARCHIVE_BLOCK; this.repaintClosed(); break
+      case 'done-older': this.closedLimit += ARCHIVE_BLOCK; this.repaintClosed(); break
+      case 'done-reopen': if (a.dataset.id) this.reopen(a.dataset.id); break
       case 'more': if (stage) { this.feed.loadMore(stage); this.paintStage(stage) } break
       case 'rail':
         if (stage) this.openStage(stage)
@@ -1891,6 +2014,7 @@ export class BoardPane {
     if (this.askKey(e, t)) return
     if (this.listKey(e, t)) return
     if (this.escKey(e, t)) return
+    if (this.cardActs.key(e)) return
     if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey && t && !/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) && !t.isContentEditable) {
       e.preventDefault()
       this.qin.focus()

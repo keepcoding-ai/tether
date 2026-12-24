@@ -111,7 +111,7 @@ describe('agent registry', () => {
 
   test('default profiles come from the contributions, in the same order and content as before', () => {
     const ids = defaultProfiles({}, 'linux').map((p) => p.id)
-    assert.deepEqual(ids, ['claude', 'soul', 'hands', 'codex', 'codex-dev', 'codewhale', 'codewhale-dev', 'hermes', 'hermes-dev', 'omp', 'omp-dev', 'opencode', 'opencode-dev', 'openclaude', 'openclaude-dev', 'qwen', 'qwen-dev', 'grok', 'grok-dev', 'crush', 'crush-dev', 'aider', 'aider-dev', 'claude-pela-soul', 'shell'])
+    assert.deepEqual(ids, ['claude', 'soul', 'hands', 'codex', 'codex-dev', 'codewhale', 'codewhale-dev', 'hermes', 'hermes-dev', 'omp', 'omp-dev', 'opencode', 'opencode-dev', 'openclaude', 'openclaude-dev', 'qwen', 'qwen-dev', 'grok', 'grok-dev', 'crush', 'crush-dev', 'aider', 'aider-dev', 'shell'])
     const dev = defaultProfiles({}, 'linux').find((p) => p.id === 'openclaude-dev')!
     assert.deepEqual(dev.args, ['--dangerously-skip-permissions'])
     assert.ok(!defaultProfiles({}, 'linux').some((p) => p.id === 'claude-dev'), 'no factory claude-dev')
@@ -152,7 +152,7 @@ describe('persisted format stays compatible (fixtures)', () => {
     const read = readProfiles(home)
     assert.equal(read.problem, undefined)
     // the fixture has no hands or codex profile: their defaults enter after the file's (lumo is unregistered, so no default for it)
-    assert.deepEqual(read.profiles.map((p) => p.id), ['claude', 'soul', 'lumo', 'powershell', 'hands', 'codex', 'codex-dev', 'codewhale', 'codewhale-dev', 'hermes', 'hermes-dev', 'omp', 'omp-dev', 'opencode', 'opencode-dev', 'openclaude', 'openclaude-dev', 'qwen', 'qwen-dev', 'grok', 'grok-dev', 'crush', 'crush-dev', 'aider', 'aider-dev', 'claude-pela-soul'])
+    assert.deepEqual(read.profiles.map((p) => p.id), ['claude', 'soul', 'lumo', 'powershell', 'hands', 'codex', 'codex-dev', 'codewhale', 'codewhale-dev', 'hermes', 'hermes-dev', 'omp', 'omp-dev', 'opencode', 'opencode-dev', 'openclaude', 'openclaude-dev', 'qwen', 'qwen-dev', 'grok', 'grok-dev', 'crush', 'crush-dev', 'aider', 'aider-dev'])
   })
 
   test('a hand-made profile with the id of an extension that is turned on stays as it is: not overwritten, not duplicated', () => {

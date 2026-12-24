@@ -33,7 +33,7 @@ export const lookOf = (s: Pick<Summary, 'number' | 'title' | 'stage' | 'owner' |
 export interface HandSplit {
   /** Their owner becomes the agent: no owner, or still planning (or all of them, when the person asked for that). */
   pass: Summary[]
-  /** Under way or presenting with another agent: they stay with him, in the delivery all the same. */
+  /** Under way, impeded or presenting with another agent: they stay with him, in the delivery all the same. */
   stay: Summary[]
   /** Already the agent's. */
   mine: Summary[]

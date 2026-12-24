@@ -18,7 +18,11 @@ export type SyncEntities = Record<string, Record<string, unknown>>
 export type LayoutJson = Record<string, unknown>
 /** This machine's desks: local desk id → uid (the identity that travels). */
 export type DeskIds = Record<string, string>
-export interface LayoutCodecOpts extends PlaceOpts { newUid?: () => string }
+export interface LayoutCodecOpts extends PlaceOpts {
+  newUid?: () => string
+  /** slot id → the name the person gave it: the only title of a terminal pane that travels. */
+  slotNames?: Readonly<Record<string, string>>
+}
 
 /**
  * Keys whose string value is a machine path inside a desk or the workspace: `hint.cwd` of a terminal pane,
@@ -148,6 +152,40 @@ function terminalSlots(desk: unknown): string[] {
     }
   }
   return out
+}
+
+// ---------- terminal tab titles ----------
+// A terminal pane's title is `given name ?? session title ?? folder`, and the session title is conversation: it never
+// travels. The entity carries `title` only when the person named the slot; the importing machine keeps the title it
+// already shows for that slot, else shows the folder.
+
+/** Calls `visit` on every terminal pane (params with a `slotId`) anywhere inside `value`, pads included. */
+function eachSlotPane(value: unknown, visit: (pane: Obj, slotId: string, params: Obj) => void): void {
+  if (Array.isArray(value)) { for (const v of value) eachSlotPane(v, visit); return }
+  if (!isObject(value)) return
+  if (isObject(value.params) && typeof value.params.slotId === 'string') visit(value, value.params.slotId, value.params)
+  for (const v of Object.values(value)) eachSlotPane(v, visit)
+}
+
+/** Replaces every terminal title in a desk entity (a copy, edited in place) with the given name, or drops it. */
+function stripSessionTitles(entity: Obj, names: Readonly<Record<string, string>>): void {
+  eachSlotPane(entity, (pane, slotId) => {
+    if (!Object.hasOwn(pane, 'title')) return
+    if (Object.hasOwn(names, slotId)) put(pane, 'title', names[slotId])
+    else delete pane.title
+  })
+}
+
+/** Titles the panes that arrived without one: this machine's title for the slot, else the folder's name. */
+function fillTitles(entity: Obj, mine: ReadonlyMap<string, unknown>, w: Walk): void {
+  eachSlotPane(entity, (pane, slotId, params) => {
+    if (Object.hasOwn(pane, 'title')) return
+    if (mine.has(slotId)) { if (mine.get(slotId) !== undefined) put(pane, 'title', mine.get(slotId)); return }
+    const cwd = isObject(params.hint) ? params.hint.cwd : undefined
+    if (!isPlaceRefShape(cwd)) return
+    const folder = (cwd.rel || fromRef(cwd, w.map, w.opts) || cwd.place).split(/[\\/]/).filter(Boolean).pop()
+    if (folder !== undefined) put(pane, 'title', folder)
+  })
 }
 
 // ---------- view state ----------
@@ -284,11 +322,13 @@ export function exportLayout(
       put(entity, 'pads', kept)
     } else if (pads !== undefined) put(entity, 'pads', structuredClone(pads))
     stripViewState(entity.pads) // frames pads nest desks of their own
+    stripSessionTitles(entity, opts?.slotNames ?? {})
     put(desks, uid, entity)
     order.push(uid)
   })
   const meta: Obj = { order: { ids: order } }
   if (Array.isArray(layout.emblems)) meta.emblems = { emblems: structuredClone(layout.emblems) }
+  if (Array.isArray(layout.labels)) meta.labels = { labels: structuredClone(layout.labels) }
   if (isObject(layout.workspace)) {
     const folders: Walk = { map: w.map, opts, unmapped: w.unmapped, fileKeys: [] } // pinned `path`s are folders
     meta.workspace = toPlaces(layout.workspace, folders)
@@ -329,13 +369,18 @@ export function importLayout(
     }
   }
 
+  const myTitles = new Map<string, unknown>()
+  eachSlotPane(out.desks, (pane, slotId) => { myTitles.set(slotId, pane.title) })
+
   // Incoming desks by uid. A malformed entity is ignored; the desk this machine keeps under that uid stays as it is.
   interface Incoming { desk: Obj; mine?: Obj; keep?: true }
   const incoming = new Map<string, Incoming>()
   for (const [uid, e] of Object.entries(deskEntities)) {
     const mine = byUid.get(uid)
     if (isDeskShape(e) && e.id === uid) {
-      incoming.set(uid, { desk: fromPlaces(e, w) as Obj, ...(mine ? { mine } : {}) })
+      const titled = structuredClone(e)
+      fillTitles(titled, myTitles, w)
+      incoming.set(uid, { desk: fromPlaces(titled, w) as Obj, ...(mine ? { mine } : {}) })
     } else {
       skipped.push(`${DESKS}/${uid}`)
       if (mine) incoming.set(uid, { desk: mine, mine, keep: true })
@@ -407,6 +452,8 @@ export function importLayout(
   if (isObject(meta)) {
     const emblems = meta.emblems
     if (isObject(emblems) && Array.isArray(emblems.emblems)) out.emblems = inOrderOf(structuredClone(emblems.emblems), out.emblems) // verbatim: emblems hold no machine paths
+    const labels = meta.labels
+    if (isObject(labels) && Array.isArray(labels.labels)) out.labels = inOrderOf(structuredClone(labels.labels), out.labels) // verbatim: labels hold no machine paths
     if (isObject(meta.workspace)) out.workspace = inOrderOf(fromPlaces(meta.workspace, w), out.workspace)
   }
   return { layout: out, ids: finalIds, arrived, removed, unmappedPlaces: [...w.unmapped].sort(), skipped }
