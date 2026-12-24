@@ -527,6 +527,32 @@ describe('stopped with nothing on the record', () => {
     assert.equal(c.sent.length, 2, 'daily')
     await c.stop()
   })
+
+  test('the end of the clock waits for the write of clock.json under way', async () => {
+    let started!: () => void
+    let release!: () => void
+    const writing = new Promise<void>((r) => { started = r })
+    const held = new Promise<void>((r) => { release = r })
+    let written = false
+    const b = await boot(await world(), { io: { writeTextAtomic: async (path, text) => {
+      if (basename(path) !== 'clock.json') return fsIo.writeTextAtomic(path, text)
+      started()
+      await held
+      await fsIo.writeTextAtomic(path, text)
+      written = true
+    } } })
+    const { summary: { id } } = await ops.createIssue(b.ctx, ANA, { title: 'A', owner: 'a1', plan: '> um\ndois' })
+    await ops.changeItems(b.ctx, ANA, { issue: id, ids: ['p1'], state: 'done' })
+    await writing
+    let ended = false
+    const end = b.hold.dispose().then(() => { ended = true })
+    for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r))
+    assert.equal(ended, false, 'the clock ended with clock.json still being written')
+    const stopped = b.stop().then(() => written)
+    release()
+    assert.equal(await stopped, true)
+    await end
+  })
 })
 
 describe('what the document says of the asking', () => {
