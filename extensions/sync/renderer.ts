@@ -12,16 +12,20 @@ import type { IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import { toDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import type { SyncChannels } from './ipc.ts'
 import { CMD, STATUS_ID, manifest } from './manifest.ts'
-import { EMPTY_VIEW, URL_PICK, connectAvailable, disconnectDialog, failedDialog, keyringOf, looksLikeGitUrl, newPassphraseProblem, nowAvailable, passDoneDialog, passFormOf, passphraseAvailable, passphraseButton, passphraseFlowOf, popoverOf, stateOf, statusVisible, titleOf, urlRow, type PassphraseOp, type PassphraseRequest, type SyncView } from './rules.ts'
+import { EMPTY_VIEW, URL_PICK, askAfterConnect, connectAvailable, disconnectDialog, failedDialog, keyringOf, looksLikeGitUrl, newPassphraseProblem, nowAvailable, passDoneDialog, passFormOf, passphraseAvailable, passphraseButton, passphraseFlowOf, popoverOf, stateOf, statusVisible, titleOf, urlRow, type PassphraseOp, type PassphraseRequest, type SyncView } from './rules.ts'
 import { openPassForm, type PassSubmit, type PassValues } from './passphrase-form.ts'
 
 export { manifest } from './manifest.ts'
+
+/** Set from a connection until its passphrase step ends; in sessionStorage because the connection may reload the window. */
+const ASK_KEY = 'tether.sync.askAfterConnect'
 
 export function activate(ui: TetherUi): IDisposable[] {
   const ipc = ui.ipc<SyncChannels>()
   let view: SyncView = { ...EMPTY_VIEW }
   let handle: StatusHandle | undefined
   let acting = false
+  let asking = false
 
   const el = (tag: string, className?: string, text?: string): HTMLElement => {
     const e = document.createElement(tag)
@@ -80,7 +84,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     } else if (handle) { handle.dispose(); handle = undefined }
   }
 
-  const apply = (v: SyncView): void => { view = v; syncIcon() }
+  const apply = (v: SyncView): void => { view = v; syncIcon(); void askPending() }
 
   const act = async <T>(fn: () => Promise<T>): Promise<T> => {
     acting = true
@@ -98,13 +102,25 @@ export function activate(ui: TetherUi): IDisposable[] {
     const url = await ui.pick.list<string>({ title: URL_PICK.title, placeholder: URL_PICK.placeholder, emptyText: URL_PICK.empty, items: [], create: urlRow })
     if (url === undefined) return
     if (!looksLikeGitUrl(url)) { await ui.dialogs.ask(failedDialog('Endereço não reconhecido', 'Isso não parece o endereço de um repositório git: use https://…, ssh://… ou git@servidor:caminho.')); return }
+    sessionStorage.setItem(ASK_KEY, '1')
     const r = await act(() => ipc.invoke('connect', url))
-    if (!r.ok) { await ui.dialogs.ask(failedDialog('Não deu para conectar', r.message)); return }
+    if (!r.ok) { sessionStorage.removeItem(ASK_KEY); await ui.dialogs.ask(failedDialog('Não deu para conectar', r.message)); return }
     apply(r.view)
-    // The wizard's second step, once: create the passphrase on the first machine, type it on a new one.
-    const k = keyringOf(r.view)
-    if (k?.state === 'none') await passphrase('set')
-    else if (k?.state === 'needs-passphrase') await passphrase('unlock')
+  }
+
+  /**
+   * The wizard's second step, once per connection: create the passphrase on the first machine, type it on a new one. The
+   * mark goes only when the step ends, so a reload that takes the page with the step open brings it back.
+   */
+  const askPending = async (): Promise<void> => {
+    if (asking || acting || !sessionStorage.getItem(ASK_KEY)) return
+    const step = askAfterConnect(view)
+    if (step === 'wait') return
+    asking = true
+    try {
+      if (step !== 'none') await passphrase(step)
+      sessionStorage.removeItem(ASK_KEY)
+    } finally { asking = false }
   }
 
   /** One request to main; a refusal stays in the step (a wrong passphrase empties its field for another try). */

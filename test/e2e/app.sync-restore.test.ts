@@ -247,8 +247,6 @@ test('a computer restored from the sync repository, by the screen: desk, panes a
   const url = pathToFileURL(remote).href
   const a = new Machine('a')
   const b = new Machine('b')
-  /** What the screen should do and does not yet: reported at the end as `todo` subtests (they do not fail the run). */
-  const known: { name: string; check: () => void }[] = []
   try {
     for (const d of ['casa', 'obra', 'so-em-a']) mkdirSync(join(a.person, d))
     for (const d of ['casa', 'obra']) mkdirSync(join(b.person, d))
@@ -299,8 +297,20 @@ test('a computer restored from the sync repository, by the screen: desk, panes a
     const got = await b.connect(url, '06-B-conectar-ao-repositorio')
     assert.equal(got.connect.remoteEmpty, false)
     assert.equal(got.keyring.state, 'needs-passphrase')
-    const asked = await b.page.waitForSelector('dialog.sync-pass', { timeout: 10_000 }).then(() => true, () => false)
-    known.push({ name: 'B asks for the passphrase right after connecting', check: () => assert.ok(asked, 'the window reloaded with the desks that arrived and the step never opened: she has to find "Digitar a senha…"') })
+    // The window reloaded with the desks that arrived: the step opens by itself on the new page.
+    const step = b.page.locator('dialog.sync-pass[data-dialog="sync.passphrase.unlock"]')
+    await t.test('B asks for the passphrase right after connecting', async () => {
+      await step.waitFor({ timeout: 30_000 })
+      await b.shot('31-B-pede-a-senha-ao-conectar')
+      // Cancelled, it does not come back with another reload.
+      await step.locator('[data-choice="cancel"]').click()
+      await step.waitFor({ state: 'detached' })
+      await b.page.reload()
+      await b.page.waitForSelector('#conn.on')
+      await untilTrue('b: the view is back', async () => !!(await b.view().catch(() => ({}))).last)
+      await sleep(1500)
+      assert.equal(await step.count(), 0, 'cancelled: the reload does not ask again')
+    })
     const onArrival = await b.popover()
     // A new machine with only what the app makes by itself takes the repository: no conflict, no desk of its own, nothing sent.
     assert.doesNotMatch(onArrival, /Conflito em|Subi/)
@@ -308,8 +318,8 @@ test('a computer restored from the sync repository, by the screen: desk, panes a
     const deskNames = (m: Machine): Promise<string[]> => m.page.evaluate(() => (window as any).__tether.layout().desks.map((d: any) => d.name))
     assert.deepEqual(await deskNames(b), ['Mesa 1'], "A's desk only")
     await b.shot('07-B-sync-ao-chegar')
-    if (!asked) await b.page.click('.sync-pop [data-action="passphrase"]')
-    await b.page.waitForSelector('dialog.sync-pass[data-dialog="sync.passphrase.unlock"]')
+    await b.page.click('.sync-pop [data-action="passphrase"]')
+    await step.waitFor()
     await b.page.fill('dialog.sync-pass [data-field="passphrase"]', PASS)
     await b.shot('08-B-digitar-a-senha')
     await b.submitPassphrase('Senha certa')
@@ -469,5 +479,4 @@ test('a computer restored from the sync repository, by the screen: desk, panes a
     await removeHome(repo)
   }
   assert.deepEqual([...a.owner.alive(), ...b.owner.alive()], [], 'no process of ours left')
-  for (const k of known) await t.test(k.name, { todo: 'defect seen on the screen (#51)' }, k.check)
 })
