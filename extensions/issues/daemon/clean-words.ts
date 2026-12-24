@@ -1,6 +1,7 @@
 // What the cleaning says, in the words of whoever asked: why a folder or a file was not removed and the way out, for every code of the
 // engine. A new code without words does not compile, and the test reads the codes from the engine's files.
 import type { Facts } from '../clean/guards.ts'
+import type { RecordOff } from '../clean/git.ts'
 import type { RefusalCode, Result, Stage } from '../clean/remove.ts'
 import type { Owned } from './clean-holders.ts'
 
@@ -38,7 +39,7 @@ export const REFUSAL_WORDS: Readonly<Record<RefusalCode, (f: Facts) => Reason>> 
   'git-changes': () => ({ why: 'tem mudanças que o git ainda não guardou', way: `${LOOK_GIT}, faça o commit do que vale e limpe de novo` }),
   'git-changes-inside': () => ({ why: 'fica dentro de um repositório e tem arquivos que o git não guardou nem ignora', way: `${LOOK_GIT}, guarde o que vale (commit ou keep); se nada vale, ${LEAVE}` }),
   'git-tracked-inside': () => ({ why: 'tem arquivos que fazem parte de um projeto no git', way: NOT_YOURS }),
-  'git-unpushed': () => ({ why: 'é um repositório com commits que só existem nele', way: 'leve os commits a outro lugar (git push) e limpe de novo' }),
+  'git-unpushed': () => ({ why: 'é um repositório com commits que só existem nele', way: `guarde o que vale (keep anexa os arquivos mesmo assim); com commits só dele a pasta não sai, então ${LEAVE}` }),
   'git-stash': () => ({ why: 'o repositório tem trabalho guardado no stash', way: 'veja com git stash list, resolva cada um e limpe de novo' }),
   'git-detached': (f) => ({ why: `tem commits fora de qualquer ramo (${text(f.commit).slice(0, 10)})`, way: 'crie um ramo para eles (git branch) e limpe de novo' }),
   'git-locked': () => ({ why: 'o worktree foi trancado por alguém (git worktree lock)', way: `se foi você, destranque com git worktree unlock e limpe de novo; se não, ${LEAVE}` }),
@@ -60,6 +61,9 @@ export function refusalWords(code: RefusalCode, facts: Facts): Reason {
   const all = [...kinds.values()]
   return { why: all.map((r) => r.why).join('; '), way: all.map((r) => r.way).join('; ') }
 }
+
+/** The record git still has of a worktree that was removed. With another folder in its place now, the command would take that one. */
+export const recordWords = (r: RecordOff): string => `o git ainda guarda o registro do worktree ${shown(r.path)}${r.why === 'path-in-use' ? ', e já há outra pasta nesse lugar: deixe o registro como está' : `: rode git worktree remove "${shown(r.path)}" no repositório dele`}`
 
 /** Where a failure was. */
 export const STAGE_WORDS: Readonly<Record<Stage, string>> = {

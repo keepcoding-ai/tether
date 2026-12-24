@@ -9,7 +9,7 @@ import { setAgentExecutor } from '../../src/agents/agent-exec.ts'
 import { createExecutor } from '../../src/exec/executor.ts'
 import type { Holder } from '../../extensions/issues/clean/holders.ts'
 import { ownersOf, type Probe } from '../../extensions/issues/daemon/clean-holders.ts'
-import { heldWords, REFUSAL_WORDS, refusalWords, STAGE_WORDS } from '../../extensions/issues/daemon/clean-words.ts'
+import { heldWords, recordWords, REFUSAL_WORDS, refusalWords, STAGE_WORDS } from '../../extensions/issues/daemon/clean-words.ts'
 import { bench, child, data, end, slot, there, win } from './issues-clean-rig.ts'
 
 const ex = createExecutor({ mode: 'worker' })
@@ -91,6 +91,14 @@ test('nobody found: it says so, and how many could not be read', () => {
   assert.match(heldWords([], 12, 'a1').reason.why, /não achei quem é, e 12 processos não puderam ser lidos/)
   assert.match(heldWords([], 'all', 'a1').reason.why, /não sei olhar/)
   assert.match(heldWords([], 'failed', 'a1').reason.why, /falhou/)
+})
+
+test('git: only the record of that worktree, never over a folder that took its place, and no push', () => {
+  assert.match(recordWords({ path: 'C:\\t\\w x', off: false, why: 'git 128' }), /git worktree remove "C:\/t\/w x"/)
+  assert.doesNotMatch(recordWords({ path: 'C:\\t\\w', off: false, why: 'path-in-use' }), /git worktree/)
+  const w = refusalWords('git-unpushed', {})
+  assert.match(w.way, /keep .*state left/)
+  assert.doesNotMatch(w.way, /push|limpe de novo/)
 })
 
 test('every code of the engine has words, a reason and a way out', () => {

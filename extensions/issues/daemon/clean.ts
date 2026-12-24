@@ -14,7 +14,7 @@ import { covers, endUsed, isPathKind, localPath, type UsedEnd } from '../used-ru
 import { issueNo, usedKind, usedState } from '../words.ts'
 import { ownersOf } from './clean-holders.ts'
 import type { Cleaner } from './clean-run.ts'
-import { failureWords, heldWords, NOT_KNOWN, refusalWords, shown, type Reason } from './clean-words.ts'
+import { failureWords, heldWords, NOT_KNOWN, recordWords, refusalWords, type Reason } from './clean-words.ts'
 import { actOnItems, attachAny, resolveIssue, type IssuesCtx } from './ops.ts'
 import type { IssueVerbDef } from './verbs.ts'
 
@@ -134,7 +134,7 @@ function conclude(d: Done, r: Result | undefined, held: ReturnType<typeof heldWo
       if (r.result === 'gone') { d.notes.push('já não existia'); return }
       if (r.links > 0) d.notes.push(`${r.links === 1 ? '1 link desfeito' : `${r.links} links desfeitos`}, sem tocar no que há do outro lado`)
       const stuck = r.records.filter((x) => !x.off)
-      if (stuck.length > 0) d.notes.push(`o git ainda guarda o registro do worktree ${shown(stuck[0]!.path)}: rode git worktree prune no repositório dele`)
+      d.notes.push(...stuck.map(recordWords))
       return
     }
     case 'refused': d.reason = refusalWords(r.code, r.facts); return
