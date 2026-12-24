@@ -229,7 +229,7 @@ describe('the topics of a deliverable', () => {
     const items = JSON.parse(await readFile(file('items.json'), 'utf8')) as { deliverables: object[] }
     const known = new Set(['id', 'text', 'why', 'how', 'milestone', 'state', 'round', 'at', 'by', 'byName', 'updated', 'updatedBy', 'updatedByName', 'deliveredAt', 'deliveredBy', 'deliveredByName'])
     assert.deepEqual(items.deliverables.flatMap((d) => Object.keys(d)).filter((k) => !known.has(k)), [])
-    assert.deepEqual(Object.keys(items).sort(), ['deliverables', 'dev', 'next', 'plan', 'questions', 'rev', 'updated', 'updatedBy', 'updatedByName', 'version', 'workflow', 'yours'])
+    assert.deepEqual(Object.keys(items).sort(), ['deliverables', 'dev', 'next', 'plan', 'questions', 'rev', 'updated', 'updatedBy', 'updatedByName', 'used', 'version', 'workflow', 'yours'])
   })
 
   test('a topic the vision has not, or topics on what is no deliverable, refuse the whole act', async () => {
