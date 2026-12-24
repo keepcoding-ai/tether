@@ -4,7 +4,8 @@
 //   1. approve, return, answer a question, mark a task, open and fold a part: what is above stays, the next that waits takes the place of the
 //      one that left and the keyboard (the last one gives it to the one before);
 //   2. several approvals in a row with the keyboard; an agent that rewrites rows above, below and the neighbour, while the person only reads,
-//      with the keyboard in the list, and while an approval is on its way; the keyboard taken elsewhere is not pulled back;
+//      with the keyboard in the list, and while an approval is on its way; the keyboard taken elsewhere is not pulled back
+//      (while she only reads, what the row right above grows pushes the rows below it);
 //   3. the list of the pad: issues above leave while she reads; an inline answer gives the keyboard to the next issue that waits;
 //   4. nothing over the button of the next delivery, and no balloon under the mouse that rests there.
 // The two orders of an act are FORCED, never waited for by luck: a gate in Electron main holds either the daemon's answer (the event is on the
@@ -212,6 +213,7 @@ test('a long issue: approving, returning, answering, marking and folding keep th
         return { tops, states, width: pane.clientWidth, height: pane.clientHeight, focus: pane.contains(document.activeElement) ? document.activeElement.closest('[data-id]')?.dataset.id : undefined }
       }, PAGE)
       const topOf = async (id: string): Promise<number | undefined> => (await rows()).tops[id]
+      const heightOf = (id: string): Promise<number> => page.evaluate(([p, i]: [string, string]) => document.querySelector(p).querySelector(`.is-it[data-id="${i}"]`).getBoundingClientRect().height, [PAGE, id] as [string, string])
       /** The selector's top inside the page. */
       const topAt = (selector: string): Promise<number> => page.evaluate(([p, s]: [string, string]) => { const pane = document.querySelector(p); return pane.querySelector(s).getBoundingClientRect().top - pane.getBoundingClientRect().top }, [PAGE, selector] as [string, string])
       const place = async (selector: string, at: number): Promise<void> => {
@@ -351,6 +353,7 @@ test('a long issue: approving, returning, answering, marking and folding keep th
           await placeRow(m.id)
           await keyboardOn(withKeyboard ? m.id : undefined)
           const at = await topOf(m.id), w = await waits()
+          let ref = at
           // Every frame painted meanwhile: two corrections of one move (ours and the browser's) would show as a jump that comes back.
           await page.evaluate(([p, i]: [string, string]) => {
             const seen: number[] = window.__seen = []
@@ -363,17 +366,26 @@ test('a long issue: approving, returning, answering, marking and folding keep th
             window.requestAnimationFrame(look)
           }, [PAGE, m.id] as [string, string])
           for (const [what, id] of [['the first', w[0]!], ['the ninth', w[8]!], ['the one right above', m.before], ['the next', m.next], ['the last', w[w.length - 1]!]] as const) {
+            // Decided: only reading, the page is held by the first row in sight that did not change, so what the row right above grows pushes this one down.
+            const pushes = !withKeyboard && id === m.before, height = pushes ? await heightOf(id) : 0
             await rewrite(id, withKeyboard ? 4 : 2)
             await settled()
-            near(await topOf(m.id), at, `${what} rewritten`)
+            if (pushes) {
+              const grew = await heightOf(id) - height
+              assert.ok(grew > 0, `${what} rewritten: it grew (${Math.round(grew)} px)`)
+              const now = await topOf(m.id)
+              near(now, ref! + grew, `${what} rewritten`)
+              ref = now
+            } else near(await topOf(m.id), ref, `${what} rewritten`)
           }
           await ask('approve', { issue: it.id, items: w.slice(1, 5) })
           await settled()
-          near(await topOf(m.id), at, 'four above approved somewhere else')
+          near(await topOf(m.id), ref, 'four above approved somewhere else')
           const seen: number[] = await page.evaluate(() => { const s = window.__seen; window.__seen = undefined; return s })
           assert.ok(seen.length > 0, 'the frames were looked at')
+          // The row only ever goes down, from where it was to where the growth above left it: no frame outside of that.
           near(Math.min(...seen), at, 'the highest it was in any frame')
-          near(Math.max(...seen), at, 'the lowest it was in any frame')
+          near(Math.max(...seen), ref, 'the lowest it was in any frame')
           assert.equal((await rows()).focus, withKeyboard ? m.id : undefined, 'the keyboard is where it was')
         })
       }
