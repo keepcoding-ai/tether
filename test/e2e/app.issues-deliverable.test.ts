@@ -158,8 +158,11 @@ test('the deliverable of an issue: its states wide and narrow, the passlist live
     const ch = await channels.channelsReady()!
     assert.ok(ch, 'the channels of this process are open')
 
-    /** `tether issues <verb>` as the owner's pane runs it: the exit code and what it answered. */
-    const run = async (name: string, args: Record<string, unknown>): Promise<{ code: number; text: string }> => {
+    /**
+     * `tether issues <verb>` as the owner's pane runs it: the exit code and what it answered. `plain` leaves out the second `--json`:
+     * a refusal read as JSON is only `{"error":"bad-state"}`, and the text that names the missing checks is what the agent reads.
+     */
+    const run = async (name: string, args: Record<string, unknown>, plain = false): Promise<{ code: number; text: string }> => {
       const file = join(home, `who-${god}.json`)
       await until(() => existsSync(file), 20_000, 'the stand-in to write who it is')
       const me = JSON.parse(readFileSync(file, 'utf8')) as { id: string; key: string }
@@ -168,7 +171,8 @@ test('the deliverable of an issue: its states wide and narrow, the passlist live
       delete env.NODE_TEST_CONTEXT
       Object.assign(env, { TETHER_HOME: home, TETHER_PIPE: pipe, TETHER_SLOT_ID: me.id, TETHER_SLOT_KEY: me.key })
       return new Promise(res => {
-        execFile(process.execPath, [BIN, 'issues', name, '--json', JSON.stringify(args), '--json'], { env, encoding: 'utf8', timeout: 60_000, windowsHide: true }, (err, stdout, stderr) => {
+        const argv = plain ? [BIN, 'issues', name, '--json', JSON.stringify(args)] : [BIN, 'issues', name, '--json', JSON.stringify(args), '--json']
+        execFile(process.execPath, argv, { env, encoding: 'utf8', timeout: 60_000, windowsHide: true }, (err, stdout, stderr) => {
           const code = err ? (typeof (err as { code?: unknown }).code === 'number' ? (err as { code: number }).code : 99) : 0
           res({ code, text: (code === 0 ? stdout : stderr).trim() })
         })
@@ -283,7 +287,7 @@ test('the deliverable of an issue: its states wide and narrow, the passlist live
 
     // ---- the passlist, by the door ------------------------------------------------------------------------------------------------
     const [first, second, third] = script!.passlist
-    const refused = await run('deliver', { issue, item: script!.id })
+    const refused = await run('deliver', { issue, item: script!.id }, true)
     assert.notEqual(refused.code, 0, 'a delivery with checks still to pass is refused')
     assert.ok(refused.text.includes(second!.text) && refused.text.includes(third!.text), `the refusal names what is missing: ${refused.text}`)
     assert.ok(!refused.text.includes(first!.text), `and only that: ${refused.text}`)
@@ -291,7 +295,7 @@ test('the deliverable of an issue: its states wide and narrow, the passlist live
     await verb('pass', { issue, check: second!.id })
     await until(async () => (await row(script!.id).locator('.is-ck.pass').count()) === 2, 15_000, 'the mark to move on screen')
     assert.equal((await row(script!.id).locator('.is-dc').textContent())?.trim(), '2 de 3')
-    const still = await run('deliver', { issue, item: script!.id })
+    const still = await run('deliver', { issue, item: script!.id }, true)
     assert.notEqual(still.code, 0, 'one check missing still refuses')
     assert.ok(still.text.includes(third!.text) && !still.text.includes(second!.text), `it names the one left: ${still.text}`)
     assert.equal((await doc()).deliverables.find(d => d.id === script!.id)?.state, 'planned')
