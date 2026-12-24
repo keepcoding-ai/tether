@@ -26,6 +26,20 @@ test('WindowStats: timer lag, long task and rAF stall become incidents', () => {
   assert.deepEqual(s.incidents.map(i => i.kind), ['timer-lag', 'long-task', 'raf-stalled', 'webgl-lost'])
 })
 
+test('WindowStats.timerLag: a system pause (no work measured) is not a window stall', () => {
+  const s = new WindowStats(0, wall)
+  s.timerLag(11_000)
+  assert.equal(s.incidents.length, 0)
+  assert.equal(s.flush(12_000, true, new EchoTracker()), undefined)
+})
+
+test('WindowStats: a real 5 s busy loop stays recorded through the long task', () => {
+  const s = new WindowStats(0, wall)
+  s.timerLag(5000); s.longTask(5000, 'long-frame')
+  assert.deepEqual(s.incidents.map(i => [i.kind, i.ms]), [['long-frame', 5000]])
+  assert.equal(s.flush(6000, true, new EchoTracker())?.longFrames.maxMs, 5000)
+})
+
 test('WindowStats.flush: quiet window sends nothing; typing, backlog or a gap makes it notable; counters reset', () => {
   const echo = new EchoTracker()
   const s = new WindowStats(0, wall)

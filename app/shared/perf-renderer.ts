@@ -8,6 +8,8 @@
 export const LONG_FRAME_INCIDENT_MS = 200
 /** A frame the ruler asked for and did not get for this long, with the window visible, is an incident. */
 export const RAF_STALL_INCIDENT_MS = 1000
+/** A timer later than this is the whole system pausing (suspend, sleep), as in the gap rule of src/core/perf.ts. */
+export const TIMER_PAUSE_GAP_MS = 3000
 /** A summary goes out when the window took at least this to serve an asked frame, or saw a timer lag of at least this. */
 export const NOTABLE_GAP_MS = 100
 /** While visible and idle, the ruler asks for one frame when its last frame is at least this old. */
@@ -179,8 +181,12 @@ export class WindowStats {
     if (ms > this.longFrameMax) this.longFrameMax = ms
     if (ms > LONG_FRAME_INCIDENT_MS) { this.longFrames++; this.incidents.push({ at: this.wall(), kind, ms: round(ms) }) }
   }
-  /** A timer that fired `ms` later than asked. */
+  /**
+   * A timer that fired `ms` later than asked. Past TIMER_PAUSE_GAP_MS it is discarded: a paused app does no work, while a
+   * window really busy that long is still recorded by `longTask`, which measures work.
+   */
   timerLag(ms: number): void {
+    if (ms > TIMER_PAUSE_GAP_MS) return
     if (ms > this.timerLagMax) this.timerLagMax = ms
     if (ms > LONG_FRAME_INCIDENT_MS) this.incidents.push({ at: this.wall(), kind: 'timer-lag', ms: round(ms) })
   }
