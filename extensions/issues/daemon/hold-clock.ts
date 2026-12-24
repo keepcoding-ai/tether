@@ -111,7 +111,7 @@ export function createHoldClock(o: HoldClockOptions): HoldClock {
   let timer: unknown
   let disposed = false
   let running: Promise<void> | undefined
-  /** The call being written and told: the end waits for it, and for nothing else (a look at the network may take seconds). */
+  /** The call being written and told: the end waits for it and for the write of clock.json, not for the rest of a pass (a look at the network may take seconds). */
   let calling: Promise<void> | undefined
   let again = false
   let unhear: (() => void) | undefined
@@ -119,6 +119,8 @@ export function createHoldClock(o: HoldClockOptions): HoldClock {
   let born: number | undefined
   /** clock.json does not have it: it is written the first time a stopped issue is seen. */
   let bornUnsaved = false
+  /** The write of clock.json once started: the end waits for it. */
+  let saving: Promise<void> | undefined
   let raisedAt = -Infinity
   /** Panes raised within the last RAISE_MS: they are coming, though their state may not say so yet. */
   const raised = new Map<string, number>()
@@ -256,10 +258,11 @@ export function createHoldClock(o: HoldClockOptions): HoldClock {
   const bornKnown = readBorn()
   async function saveBorn(): Promise<void> {
     await bornKnown
-    if (!bornUnsaved) return
+    // No write starts after the end: nothing would wait for it.
+    if (disposed || !bornUnsaved) return
     bornUnsaved = false
-    await o.io.writeTextAtomic(bornPath, `${JSON.stringify({ version: 1, since: new Date(born!).toISOString() })}\n`)
-      .catch((e: unknown) => o.log(`issues: ${bornPath} não foi gravado: ${reasonOf(e)}; as issues paradas contam o dia de novo no próximo início`))
+    await (saving = o.io.writeTextAtomic(bornPath, `${JSON.stringify({ version: 1, since: new Date(born!).toISOString() })}\n`)
+      .catch((e: unknown) => o.log(`issues: ${bornPath} não foi gravado: ${reasonOf(e)}; as issues paradas contam o dia de novo no próximo início`)))
   }
 
   const worldOf = (owner: string | undefined): CallWorld => ({ now: clock.now(), born: born ?? clock.now(), closedAt: (id) => store.closedAt(id), reachable: owner !== undefined })
@@ -384,7 +387,7 @@ export function createHoldClock(o: HoldClockOptions): HoldClock {
       unhear?.()
       if (timer !== undefined) clock.clear(timer)
       timer = undefined
-      await calling
+      await Promise.all([calling, saving])
     },
   }
 }
