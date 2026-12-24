@@ -215,6 +215,7 @@ const paneRequests = (slotId: string): RequestBody[] => [
   { t: 'resize', slotId, cols: 62, rows: 18 },
   { t: 'rename-slot', slotId, name: 'tomado' },
   { t: 'set-slot-identity', slotId, hue: 7 },
+  { t: 'set-slot-labels', slotId, labels: ['l-x'] },
   { t: 'seen', slotId },
   { t: 'unseen', slotId },
   { t: 'ronda-set', slotId, interval: '10m' },
