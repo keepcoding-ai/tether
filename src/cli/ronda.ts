@@ -4,8 +4,7 @@
 //   ronda --status [--json]                             the pane's ronda
 //   ronda --off [--force]                               switch off (with a criterion: the stimulus, unless --force)
 import { DaemonError, type DaemonClient } from '../daemon/client.ts'
-import type { Ronda } from '../daemon/protocol.ts'
-import { buildChannelText, formatInterval, RONDA_DEFAULT_INTERVAL } from '../daemon/ronda.ts'
+import { describeRonda, describeRondaOff, describeRondaSet, describeRondaUnavailable } from '../daemon/ronda.ts'
 import { parseArgs, UsageError } from './args.ts'
 
 export interface RondaIo {
@@ -17,25 +16,7 @@ export interface RondaIo {
 
 export const RONDA_USAGE = 'uso: tether patrol [intervalo] [--nudge "<texto>"] [--criterion "<critério>"] | --status [--json] | --off [--force]  [--slot <id>]'
 
-function clock(iso: string): string {
-  const d = new Date(iso)
-  const p = (n: number): string => String(n).padStart(2, '0')
-  return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
-}
-
-export function describeRonda(r: (Ronda & { due?: boolean; channel?: 'listening' | 'none' }) | null | undefined): string {
-  if (!r) return 'Ronda desligada neste painel.\n'
-  const lines = [
-    `Ronda ligada: a cada ${formatInterval(r.intervalMs)}.`,
-    r.due ? 'Próximo cutucão: já na hora, esperando o agente ficar ocioso.' : `Próximo cutucão: ${clock(r.nextAt)}.`,
-    `Cutucão extra: ${r.nudge ?? '(nenhum)'}${r.nudge && r.setBy?.nudge ? ' (posto de longe, pela pessoa)' : ''}`,
-    `Critério de parada: ${r.criterion ?? '(nenhum)'}${r.criterion && r.setBy?.criterion ? ' (posto de longe, pela pessoa)' : ''}`,
-  ]
-  if (r.channel === 'listening') lines.push('Canal: ouvindo (o cutucão chega ao agente por dentro, sem tocar a caixa de texto).')
-  else if (r.channel === 'none') lines.push('Canal: sem canal agora (o agente não está rodando ou ainda não conectou); a ronda espera o canal para cutucar.')
-  if (r.lastAt) lines.push(`Último cutucão: ${clock(r.lastAt)}.`)
-  return lines.join('\n') + '\n'
-}
+export { describeRonda } from '../daemon/ronda.ts'
 
 export async function cmdRonda(argv: string[], io: RondaIo): Promise<number> {
   const a = parseArgs(argv, { valued: ['nudge', 'criterion', 'slot'], flags: ['status', 'off', 'force', 'json'] })
@@ -59,7 +40,7 @@ export async function cmdRonda(argv: string[], io: RondaIo): Promise<number> {
     if (off) {
       try {
         const reply = await client.request({ t: 'ronda-off', slotId, ...(a.flags.has('force') ? { force: true } : {}) })
-        io.out(reply.rondaOutcome === 'was-off' ? 'A ronda já estava desligada.\n' : 'Ronda desligada.\n')
+        io.out(describeRondaOff(reply.rondaOutcome))
         return 0
       } catch (e) {
         // The stimulus goes to stdout: it is meant for the agent to read and answer, not an error to swallow.
@@ -77,14 +58,10 @@ export async function cmdRonda(argv: string[], io: RondaIo): Promise<number> {
       ...(a.options.criterion !== undefined ? { criterion: a.options.criterion } : {}),
       })
     } catch (e) {
-      if (e instanceof DaemonError && e.code === 'ronda-unavailable') { io.out(`Ronda indisponível neste painel: ${e.message}
-`); return 4 }
+      if (e instanceof DaemonError && e.code === 'ronda-unavailable') { io.out(describeRondaUnavailable(e.message)); return 4 }
       throw e
     }
-    const head = reply.rondaOutcome === 'created' ? `Ronda ligada${interval === undefined ? ` (padrão ${RONDA_DEFAULT_INTERVAL})` : ''}.`
-      : reply.rondaOutcome === 'updated' ? 'Ronda atualizada.'
-      : 'A ronda já está ligada assim; nada mudou.'
-    io.out(`${head}\n${describeRonda(reply.ronda)}${reply.ronda ? `Texto que o tether vai enviar pelo canal: ${buildChannelText(reply.ronda)}\n` : ''}`)
+    io.out(describeRondaSet(reply.rondaOutcome, reply.ronda, interval === undefined))
     return 0
   } finally {
     client.close()
