@@ -171,7 +171,7 @@ describe('a deliverable waiting: Aprovar, Devolver and Conversar', () => {
 })
 describe('"Conversar" of a waiting deliverable', () => {
   const talk = (r: ActsRig): void => { act(r.row('d4'), 'talk').fire('click') }
-  const quotesOf = (r: ActsRig): unknown[][] => r.chan.quotes.map((q) => [q.how, q.channel, q.quote?.link, (q.quote?.card as { to?: string } | undefined)?.to])
+  const quotesOf = (r: ActsRig): unknown[][] => r.chan.quotes.map((q) => [q.how, q.channel, q.quote?.link, q.quote?.card?.to])
   const cited = (channel: string): unknown[] => ['peek', channel, issueUrl(ISSUE_ID, 'd4'), ANA.id]
 
   test('with a channel: opens it with the deliverable quoted, for the owner; no channel is made, no menu', async () => {
