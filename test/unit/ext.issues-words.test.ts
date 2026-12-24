@@ -12,7 +12,7 @@ import { pauseIssue } from '../../extensions/issues/rules.ts'
 import { MOMENTS, BYS, FILTER_WORD, stateWord, stateOf, chipName } from '../../extensions/issues/renderer/pad-rules.ts'
 import { itemFacts, quoteView } from '../../extensions/issues/renderer/quote-rules.ts'
 import { headerOf, layoutOf, propsOf, rowOf } from '../../extensions/issues/renderer/view-rules.ts'
-import { COLUMN_NAME, DELIVERABLE_STATE_NAME,PAUSE_MANY, PAUSE_NAME, PROP_LABEL, SECTION_TITLE, STAGE_MANY, STAGE_NAME, STATE_WORD, blockedIssuesCount, deliveryState, issueNo, issueSpoken, issueTitled, planStateCount } from '../../extensions/issues/words.ts'
+import { COLUMN_NAME, DELIVERABLE_STATE_NAME, PAUSE_MANY, PAUSE_NAME, PROP_LABEL, SECTION_TITLE, STAGE_MANY, STAGE_NAME, STATE_WORD, blockedIssuesCount, deliveryState, issueNo, issueSpoken, issueTitled, planStateCount } from '../../extensions/issues/words.ts'
 import { PLAN_STATE_NAME } from '../../extensions/issues/plan-walk.ts'
 import type { Summary } from '../../extensions/issues/schema.ts'
 

@@ -132,7 +132,7 @@ const setWait = (w: WaitSign, n: number): void => {
   w.num.textContent = String(n)
   w.root.title = `${n} com você`
 }
-const tabLabel = (stage: Stage, n: number, w: number): string => `${COLUMN_NAME[stage]}, ${plural(n,'issue', 'issues')}${w > 0 ? `, ${w} com você` : ''}`
+const tabLabel = (stage: Stage, n: number, w: number): string => `${COLUMN_NAME[stage]}, ${plural(n, 'issue', 'issues')}${w > 0 ? `, ${w} com você` : ''}`
 
 const VIEWS: readonly { key: BoardViewKind; icon: 'columns' | 'list-bullets' | 'squares-four'; label: string }[] = [
   { key: 'kanban', icon: 'columns', label: 'kanban' }, { key: 'list', icon: 'list-bullets', label: 'lista' }, { key: 'panel', icon: 'squares-four', label: 'painel' },
@@ -1818,7 +1818,7 @@ export class BoardPane {
     if (said === c.said) return
     c.said = said
     setWait(c.railWait, c.w)
-    c.rail.title = `Abrir ${COLUMN_NAME[c.stage]}:${plural(c.n, 'issue', 'issues')}${c.w > 0 ? `, ${c.w} com você` : ''}`
+    c.rail.title = `Abrir ${COLUMN_NAME[c.stage]}: ${plural(c.n, 'issue', 'issues')}${c.w > 0 ? `, ${c.w} com você` : ''}`
     if (c.tab) { c.tab.count.textContent = String(c.n); setWait(c.tab.wait, c.w); c.tab.button.setAttribute('aria-label', tabLabel(c.stage, c.n, c.w)) }
   }
 

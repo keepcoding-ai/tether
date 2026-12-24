@@ -5,7 +5,7 @@
 import { icon } from '../../../app/renderer/icons.ts'
 
 import type { Summary } from '../../issues/schema.ts'
-import { PAUSE_MANY, PAUSE_NAME, STAGE_MANY, STAGE_NAME, WITH_BLOCKED_STEP,toCheckCount } from '../../issues/words.ts'
+import { PAUSE_MANY, PAUSE_NAME, STAGE_MANY, STAGE_NAME, WITH_BLOCKED_STEP, toCheckCount } from '../../issues/words.ts'
 import { OPEN_STAGES, type Stage } from '../filter-rules.ts'
 import { PANEL_FIRST, MORE_STEP, tokenName, whyStill, type NumberKey, type Panel } from '../view-rules.ts'
 import { whoOf, type OwnerLinks, type Who } from './agent-piece.ts'
