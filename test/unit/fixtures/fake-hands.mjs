@@ -14,7 +14,7 @@ appendFileSync(`${plan}.log`, JSON.stringify({
   pid: process.pid, args, cwd: process.cwd(), configDir: process.env.HANDS_CONFIG_DIR, noUpdate: process.env.SOUL_CLI_NO_UPDATE,
   report: process.env.HANDS_SESSION_EVENTS, shared: process.env.HANDS_SHARED_FOLDERS,
 }) + '\n')
-const claude = args.indexOf('launch') > 0 && args[args.indexOf('launch') + 1] === 'claude' ? args.slice(args.indexOf('--') + 1) : undefined
+const claude = args.includes('launch') && args[args.indexOf('launch') + 1] === 'claude' ? args.slice(args.indexOf('--') + 1) : undefined
 if (claude) {
   const after = (name) => (claude.includes(name) ? claude[claude.indexOf(name) + 1] : undefined)
   const session_id = after('--session-id') ?? after('--resume')

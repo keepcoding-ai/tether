@@ -431,6 +431,6 @@ export const claudeConductor: Conductor = claudeLikeConductor(CLAUDE_CONDUCTOR_I
 export const OPENCLAUDE_CONDUCTOR_ID = 'openclaude'
 export const openclaudeConductor: Conductor = claudeLikeConductor(OPENCLAUDE_CONDUCTOR_ID)
 
-/** Claude pela Soul's panes: Claude Code itself, opened by the hands with the model served by a Soul agent. */
+/** The panes of the retired claude-soul extension: Claude Code itself, opened by the hands with a Soul agent. */
 export const CLAUDE_SOUL_CONDUCTOR_ID = 'claude-soul'
 export const claudeSoulConductor: Conductor = claudeLikeConductor(CLAUDE_SOUL_CONDUCTOR_ID)

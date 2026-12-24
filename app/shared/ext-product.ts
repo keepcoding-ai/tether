@@ -20,7 +20,7 @@ export const PRODUCT_EXTENSIONS: ProductExtensions = {
   ],
   // Not here, so off until the person turns it on in Settings (extensions.enabled; a choice already written keeps winning): the
   // agent CLIs other than claude and codex ('codewhale', 'hermes', 'omp', 'opencode', 'openclaude', 'openclaw', 'qwen', 'grok', 'crush', 'aider', 'soul'), 'hands'
-  // (its program comes with the installer) and 'claude-soul' (needs an account and the hands; the client never sees it by default).
+  // (its program comes with the installer) and 'claude-soul' (retired: on only for who already had it on, ExtensionManifest.retired).
   companions: {
     'conductor-terminal': 'for-agents',
     'conductor-claude': 'for-agents',
