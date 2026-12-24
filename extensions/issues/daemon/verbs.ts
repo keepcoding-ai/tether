@@ -212,7 +212,7 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
     description: 'Read an issue. The default is short and does not grow with the plan: properties, what waits for the person, what was returned, the milestones in progress with the lines still to do, and the rest counted. For more: `item` (one item; a plan item brings its branch), `section` (one whole list), `activity` (the last entries) or `all` (everything). A blocked step says why, the way out and what makes the tether call the owner to review it.',
     help: 'Lê uma issue: <issue> [item] (--section, --activity, --all).',
     docs: {
-      issue: REF, item: `One item with all its fields. ${IDS} A deliverable (\`item: "d1"\`) brings its passlist with the ids of the checks. A topic of the vision (v1) brings the deliverables that serve it, and \`file:<name>\` an attachment with its block.`, section: 'One whole list: questions, plan, yours, deliverables, workflow, dev, or used (what the issue has raised on the machine).', activity: `The last ${ACTIVITY_LINES} entries of the activity, who did what.`,
+      issue: REF, item: `One item with all its fields. ${IDS} A deliverable (\`item: "d1"\`) brings its passlist with the ids of the checks. A topic of the vision (v1) brings the deliverables that serve it, u (u1) is something the issue uses on the machine, and \`file:<name>\` an attachment with its block.`, section: 'One whole list: questions, plan, yours, deliverables, workflow, dev, or used (what the issue has raised on the machine).', activity: `The last ${ACTIVITY_LINES} entries of the activity, who did what.`,
       all: 'The whole issue, no cuts (can be long).',
     },
     positional: ['issue', 'item'],
@@ -488,7 +488,7 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
     needsProof: false,
     description: 'The address of an issue, or of one of its items (checked to exist): `tether://issue/<id>?item=<item>`, which any agent reads with `issues_read` and the person opens on her screen.',
     help: 'Dá o endereço de uma issue ou item: <issue> [item].',
-    docs: { issue: REF, item: `${IDS} Or a topic of the vision: v1.` },
+    docs: { issue: REF, item: `${IDS} Or a topic of the vision: v1, or something used on the machine: u1.` },
     positional: ['issue', 'item'],
     async run(ctx, _by, a) {
       const l = await ops.linkTo(ctx, a)

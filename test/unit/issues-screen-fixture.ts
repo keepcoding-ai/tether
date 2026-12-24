@@ -52,10 +52,10 @@ export class Scene {
 
   /** The document as `read` answers it. */
   document(): IssueDocument {
-    const { rev, questions, plan, yours, deliverables, workflow, dev } = this.items
+    const { rev, questions, plan, yours, deliverables, workflow, dev, used } = this.items
     return {
       summary: summaryOf(this.issue, this.items, derivePlan(plan)), description: this.description, rev, questions, plan, yours, deliverables,
-      ...(workflow?.length ? { workflow } : {}), ...(dev?.length ? { dev } : {}), ...(this.attachments ? { attachments: this.attachments } : {}),
+      ...(workflow?.length ? { workflow } : {}), ...(dev?.length ? { dev } : {}), ...(used?.length ? { used } : {}), ...(this.attachments ? { attachments: this.attachments } : {}),
     }
   }
 

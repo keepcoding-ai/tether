@@ -22,7 +22,7 @@ import type { ActMenuRow } from './acts.ts'
 import { attachLink, bornBlocks, carriesBlock, DESCRIPTION_KEY, editorKey, handover, insertionOf, isItemGone, isOtherFile, itemName, offsetOf, orphanText, otherFile, signTitle, splitFiles, TAKEN_KEEP, TAKEN_TAKE, takenSeeText, textTaken, textTakenLine, TYPING_MS, type PastedFile, type TextTaker, type Written } from './block-rules.ts'
 import type { MarkdownReader } from './issue-pane.ts'
 import type { PlanRowHook } from './plan-view.ts'
-import { isTopicId } from '../rules.ts'
+import { isTopicId, isUsedId } from '../rules.ts'
 import { icon } from '../../../app/renderer/icons.ts'
 import { attachmentName } from '../../../app/shared/tether-url.ts'
 
@@ -522,8 +522,8 @@ export class Blocks {
   /** What the row's ⋯ offers for its block. */
   menuRows(id: string): ActMenuRow[] {
     const doc = this.p.doc()
-    // A topic is a line of the description: it has no block of its own.
-    if (!doc || isTopicId(id)) return []
+    // A topic is a line of the description and what is used on the machine is not of the lists: neither has a block.
+    if (!doc || isTopicId(id) || isUsedId(id)) return []
     if (!carriesBlock(doc, id)) return [{ id: 'issues.block-write', icon: 'text-align-left', label: 'Escrever um trecho', run: () => { this.write(id) } }]
     const open = this.entries.has(id)
     return [

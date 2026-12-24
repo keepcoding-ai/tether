@@ -2,10 +2,10 @@
 // no request (unit-tested in test/unit/ext.issues-quote.test.ts). The live part is speech-quote.ts.
 import { attachmentName, parseTetherUrl } from '../../../app/shared/tether-url.ts'
 import { derivePlan } from '../plan-walk.ts'
-import { isTopicId, ITEM_ID_RE, listOf } from '../rules.ts'
+import { isTopicId, isUsedId, ITEM_ID_RE, listOf } from '../rules.ts'
 import type { IssueDocument, List, PlanState } from '../schema.ts'
 // One source for the state words (words.ts), so a quote, the tab and the daemon say the same word for the same state.
-import { DELIVERABLE_STATE_NAME, fileKindWord, issueNo, QUESTION_STATE, SECTION_TITLE, STAGE_NAME, STATE_WORD, topicDeliveries, YOURS_STATE } from '../words.ts'
+import { DELIVERABLE_STATE_NAME, fileKindWord, issueNo, QUESTION_STATE, SECTION_TITLE, STAGE_NAME, STATE_WORD, topicDeliveries, usedState, YOURS_STATE } from '../words.ts'
 import { fileIcon } from '../../../app/shared/quick-open.ts'
 import { coverVision } from '../vision-rules.ts'
 import { visionOf } from './vision-view-rules.ts'
@@ -45,13 +45,14 @@ export function quoteRef(token: string): QuoteRef | undefined {
 
 // ---- what an item is, for a quote --------------------------------------------------------------
 
-/** What can be quoted: the issue, an item of one of its lists, a topic of its vision, or an attachment (which the document keeps by name). */
-export type ItemKind = 'issue' | List | 'topic' | 'attachment'
+/** What can be quoted: the issue, an item of one of its lists, a topic of its vision, something it uses on the machine, or an attachment (which the document keeps by name). */
+export type ItemKind = 'issue' | List | 'topic' | 'used' | 'attachment'
 /** The kind a key names: no key is the issue, `file:<name>` an attachment, an id its list. Undefined: not a key of an item. */
 export function kindOf(item: string | undefined): ItemKind | undefined {
   if (item === undefined) return 'issue'
   if (attachmentName(item) !== undefined) return 'attachment'
   if (isTopicId(item)) return 'topic'
+  if (isUsedId(item)) return 'used'
   return ITEM_ID_RE.test(item) ? listOf(item) : undefined
 }
 
@@ -88,6 +89,7 @@ const FACTS: Record<ItemKind, (doc: IssueDocument, item: string) => Facts | unde
     const served = coverVision(vision, doc.deliverables).topics.find((t) => t.id === id)?.deliverables.length ?? 0
     return topic && { part: SECTION_TITLE.vision, text: topic.text, state: topicDeliveries(served) }
   },
+  used: (doc, id) => find(doc.used, id, (u) => ({ part: SECTION_TITLE.used, text: u.text, state: usedState(u.state), ...(u.state === 'left' ? { tone: 'warn' } : u.state === 'in-use' ? { tone: 'good' } : {}) })),
   attachment: (doc, item) => {
     const name = attachmentName(item)
     return doc.attachments?.some((a) => a.name === name) ? { part: SECTION_TITLE.attachments, text: name!, state: 'anexo' } : undefined
@@ -133,7 +135,7 @@ export function quoteView(doc: IssueDocument, item?: string): QuoteView | undefi
 /** The part of the issue each kind lives in: what the card says after the title, even when the item is gone. */
 const PART: Record<ItemKind, string> = {
   issue: '', questions: SECTION_TITLE.needs, plan: SECTION_TITLE.plan, yours: SECTION_TITLE.yours, deliverables: SECTION_TITLE.deliv,
-  workflow: SECTION_TITLE.workflow, dev: SECTION_TITLE.workflow, topic: SECTION_TITLE.vision, attachment: SECTION_TITLE.attachments,
+  workflow: SECTION_TITLE.workflow, dev: SECTION_TITLE.workflow, topic: SECTION_TITLE.vision, used: SECTION_TITLE.used, attachment: SECTION_TITLE.attachments,
 }
 
 /**

@@ -17,7 +17,7 @@ import { applyItem, approve, askQuestion, BLOCK_MAX, deliver, passCheck, resolve
 import { endHolds } from '../hold-rules.ts'
 import { applyOutline } from '../outline-rules.ts'
 import { derivePlan } from '../plan-walk.ts'
-import { approvalFacts, closeIssue, cut, entryOf, IssueError, issueUrl, isTopicId, openWork, parseIssueRef, pauseIssue, quoted, reopenIssue, resumeIssue, seePause, setChannel, setDesk, setIssue, takeBackToPlanning, touched, USER, wantLine, workflowUrl, type BackIn, type OpenWork, type Who } from '../rules.ts'
+import { approvalFacts, closeIssue, cut, entryOf, IssueError, issueUrl, isTopicId, isUsedId, openWork, parseIssueRef, pauseIssue, quoted, reopenIssue, resumeIssue, seePause, setChannel, setDesk, setIssue, takeBackToPlanning, touched, USER, wantLine, workflowUrl, type BackIn, type OpenWork, type Who } from '../rules.ts'
 import { LISTS, type ActivityEntry, type AppListArgs, type ArgsOf, type ChangedItem, type IssueDocument, type ListFilter, type PauseKind, type Summary, type Wf } from '../schema.ts'
 import { approvedMany, channelIssues, issueNo, lineQuote, PERSON_DID } from '../words.ts'
 import { readVision } from '../vision-rules.ts'
@@ -157,7 +157,7 @@ export async function linkTo(ctx: IssuesCtx, a: ArgsOf<'link'>): Promise<{ id: s
   const { issue, doc, description } = await ctx.store.get(ref.id)
   if (item !== undefined && isTopicId(item)) {
     if (!readVision(description)?.topics.some((t) => t.id === item)) throw new IssueError('no-item', `${item} não existe na visão da issue ${issueNo(issue.number)}; veja os tópicos com \`read\``)
-  } else if (item !== undefined && !LISTS.some((s) => doc[s].some((i) => i.id === item))) throw new IssueError('no-item', `${item} não existe na issue ${issueNo(issue.number)}; veja os ids com \`read\``)
+  } else if (item !== undefined && !(isUsedId(item) ? doc.used.some((u) => u.id === item) : LISTS.some((s) => doc[s].some((i) => i.id === item)))) throw new IssueError('no-item', `${item} não existe na issue ${issueNo(issue.number)}; veja os ids com \`read\``)
   return { id: issue.id, number: issue.number, ...(item === undefined ? {} : { item }), url: issueUrl(issue.id, item) }
 }
 

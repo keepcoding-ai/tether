@@ -10,8 +10,8 @@
 //   - description: true       the body is not in the event: read again, but only when the event is newer than the document.
 // Objects of the items an event did not touch keep their identity, and so do the lists it did not touch; so whoever draws can
 // tell what changed by `===`, and the ids the answer names are the only rows to redo.
-import { ITEM_ID_RE } from '../rules.ts'
-import type { ChangedItem, IssueDocument, IssueEvent, PlanItem, Section, Summary } from '../schema.ts'
+import { isUsedId, ITEM_ID_RE } from '../rules.ts'
+import type { ChangedItem, IssueDocument, IssueEvent, PlanItem, Section, Summary, Used } from '../schema.ts'
 
 /** What applying one event did. `ids` are the items replaced, added or removed; `summary`: the summary was replaced. */
 export interface Applied {
@@ -70,8 +70,16 @@ function applyItems(doc: IssueDocument, items: readonly ChangedItem[], removed: 
     const own = (lists[section] ??= [...doc[section]] as never) as IssueDocument[S]
     return own
   }
+  // What the issue uses on the machine is in no section: a list of its own, absent while empty.
+  let used: Used[] | undefined
+  const ownUsed = (): Used[] => (used ??= [...doc.used ?? []])
   const ids: string[] = []
   for (const id of removed) {
+    if (isUsedId(id)) {
+      const at = (used ?? doc.used ?? []).findIndex((u) => u.id === id)
+      if (at >= 0) { ownUsed().splice(at, 1); ids.push(id) }
+      continue
+    }
     const section = sectionOfId(id)
     if (section === undefined) return undefined
     const at = doc[section].findIndex((item) => item.id === id)
@@ -83,6 +91,14 @@ function applyItems(doc: IssueDocument, items: readonly ChangedItem[], removed: 
     ids.push(id)
   }
   for (const changed of items) {
+    if (isUsedId(changed.id)) {
+      const own = ownUsed()
+      const at = own.findIndex((u) => u.id === changed.id)
+      if (at < 0) own.push(changed as Used)
+      else own[at] = changed as Used
+      ids.push(changed.id)
+      continue
+    }
     const section = sectionOfId(changed.id)
     if (section === undefined) return undefined
     if (section === 'plan') {
@@ -96,7 +112,7 @@ function applyItems(doc: IssueDocument, items: readonly ChangedItem[], removed: 
     }
     ids.push(changed.id)
   }
-  return { doc: { ...doc, ...lists }, ids }
+  return { doc: { ...doc, ...lists, ...(used ? { used } : {}) }, ids }
 }
 
 /** The index after the last item of the branch that starts at `from` (a branch is the items right after it that hang from it). */
@@ -180,10 +196,10 @@ export function reconcile(old: IssueDocument, fresh: IssueDocument): Reconciled 
     for (const gone of before) if (!inIds.has(gone.id)) { ids.push(gone.id); identical = false }
     lists[section] = (identical ? old[section] : out) as never
   }
-  // The workflow's rules and deviations (r1…, dev1…) are lists of their own: an event that names one is always read again, so this is
-  // where they change. Where they came from (`wf`, `modelGone`) is the section's and moves with them: a change marks `wf`.
-  const flow: Pick<IssueDocument, 'workflow' | 'dev' | 'wf' | 'modelGone'> = {}
-  for (const key of ['workflow', 'dev'] as const) {
+  // What the issue uses on the machine (u1…) and the workflow's rules and deviations (r1…, dev1…) are lists of their own: an event
+  // that names a rule or a deviation is always read again, so this is where those change. Where they came from (`wf`, `modelGone`) is the section's and moves with them: a change marks `wf`.
+  const flow: Pick<IssueDocument, 'used' | 'workflow' | 'dev' | 'wf' | 'modelGone'> = {}
+  for (const key of ['used', 'workflow', 'dev'] as const) {
     const before = (old[key] ?? []) as { id: string }[]
     const incoming = (fresh[key] ?? []) as { id: string }[]
     const byId = new Map(before.map((item, i) => [item.id, i]))
@@ -204,7 +220,7 @@ export function reconcile(old: IssueDocument, fresh: IssueDocument): Reconciled 
   if (origin ? old.wf !== undefined : fresh.wf !== undefined) flow.wf = origin ? old.wf! : fresh.wf!
   if (origin ? old.modelGone === true : fresh.modelGone === true) flow.modelGone = true
   const summary = !sameData(old.summary, fresh.summary)
-  const { workflow: _w, dev: _d, wf: _f, modelGone: _g, ...rest } = fresh
+  const { used: _u, workflow: _w, dev: _d, wf: _f, modelGone: _g, ...rest } = fresh
   const doc: IssueDocument = { ...rest, ...lists, ...flow, summary: summary ? fresh.summary : old.summary }
   return { doc, ids, summary }
 }

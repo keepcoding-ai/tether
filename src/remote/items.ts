@@ -33,7 +33,7 @@ export const itemsExtOf = (op: ItemsOp): (typeof ITEMS_EXT)[keyof typeof ITEMS_E
 
 /** The ids the extensions make (app/shared/tether-url.ts ISSUE_ID_RE, ITEM_ID_RE, BOARD_ID_RE; app/shared/records/ids.ts SAFE_ID_RE). */
 export const ISSUE_ID_RE = /^i_[0-9a-z]{7}$/
-export const ITEM_ID_RE = /^(dev|[qpydrv])([1-9]\d*)$/
+export const ITEM_ID_RE = /^(dev|[qpydrvu])([1-9]\d*)$/
 export const BOARD_ID_RE = /^b_[0-9a-z]{7}$/
 export const EFFORT_ID_RE = /^[A-Za-z0-9_-]{1,64}$/
 /** A note's or a preview's pane (app/shared/notes.ts newNotePanelId, app/shared/preview.ts newPreviewPanelId). */

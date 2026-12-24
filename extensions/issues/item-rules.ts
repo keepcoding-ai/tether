@@ -9,7 +9,7 @@ import {
 import { holdForQuestion, holdStep, refuseBornBlocked } from './hold-rules.ts'
 import { stepsByQuestion, stepsWords } from './hold-view.ts'
 import { PLAN_STATE_NAME } from './plan-walk.ts'
-import { CHECK_ID_RE, cut, IssueError, LIMITS, listOf, longText, quoted, SECTION_NAME, sectionOf, touched, USER, wantLine, type Stamp } from './rules.ts'
+import { CHECK_ID_RE, cut, IssueError, isUsedId, LIMITS, listOf, longText, quoted, SECTION_NAME, sectionOf, touched, USER, wantLine, type Stamp } from './rules.ts'
 import { linkWhy, whyEdits } from './vision-acts.ts'
 import type { Check, Deliverable, DeliverableState, ItemArgs, ItemsDoc, NewItem, PlanState, Section } from './schema.ts'
 
@@ -501,6 +501,7 @@ export const BLOCK_MAX = 200_000
  * a block the item never had changes nothing.
  */
 export function applyBlock(doc: ItemsDoc, args: { item: string; on: boolean; text?: string }, stamp: Stamp): ActResult {
+  if (isUsedId(args.item)) throw new IssueError('bad-arg', `block: ${args.item} é algo que a issue usa na máquina e não tem trecho; o que ele é, o dono diz com \`issues_resource\``)
   const d = openDraft(doc, stamp)
   const section = listOf(args.item)
   const item = itemAt(d, section, args.item)

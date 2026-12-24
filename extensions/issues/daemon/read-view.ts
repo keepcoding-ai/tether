@@ -8,7 +8,7 @@ import { sizeLabel } from '../../channels/attachments.ts'
 import { DELIVERABLE_STATE_NAME, STAGE_NAME, checkState, deliveryState, issueNo, planStateCount, usedKind, usedState } from '../words.ts'
 import { holdOf, holdWords, reviewedBy, stepsByQuestion, stepsWords, type HoldNames } from '../hold-view.ts'
 import { PLAN_STATE_NAME, derivePlan, type PlanNode, type PlanView } from '../plan-walk.ts'
-import { backWords, cut, isTopicId, PAUSE_NAME, quoted } from '../rules.ts'
+import { backWords, cut, isTopicId, isUsedId, PAUSE_NAME, quoted } from '../rules.ts'
 import { outlived } from '../used-rules.ts'
 import { bodyOf } from '../vision-acts.ts'
 import { visionChangeLines } from '../vision-change.ts'
@@ -208,6 +208,10 @@ export function itemText(doc: IssueDocument, id: string, extras: ReadExtras = {}
     return a ? `Anexo ${attachmentLine(a)}` : `${id}: não há anexo com esse nome na issue ${issueNo(doc.summary.number)}; veja os nomes com \`read\``
   }
   if (isTopicId(id)) return topicText(doc, id, (d) => deliverableLine(d, true))
+  if (isUsedId(id)) {
+    const u = doc.used?.find((x) => x.id === id)
+    return u ? [cleanerLine(doc), ...usedLine(doc, u, true, outlived(u, derivePlan(doc.plan)))].join('\n') : `${id}: não existe na issue ${issueNo(doc.summary.number)}; veja os ids com \`read\``
+  }
   const q = doc.questions.find((i) => i.id === id)
   if (q) return questionLine(q, true, stepsByQuestion(doc.plan)).join('\n')
   const y = doc.yours.find((i) => i.id === id)

@@ -115,11 +115,15 @@ export const SECTION_NAME: Record<List, string> = { questions: 'perguntas', plan
 /** A topic of the vision (v1, v2…): it has an address like an item, but it lives in the description and is in no list. */
 export const isTopicId = (id: string): boolean => /^v[1-9]\d*$/.test(id)
 
+/** Something the issue uses on the machine (u1, u2…): it has an address like an item, but only `resource` and `clean` change it. */
+export const isUsedId = (id: string): boolean => /^u[1-9]\d*$/.test(id)
+
 /** The list (a section, or the workflow's rules or deviations) an item id belongs to: its letters say it. */
 export function listOf(id: string): List {
   const m = ITEM_ID_RE.exec(id)
   if (!m) throw new IssueError('no-item', `item "${id}" não é um id de item; use q3 (pergunta), p3 (plano), y3 (seu), d3 (entregável), r3 (regra do workflow) ou dev3 (desvio), como \`read\` mostra`)
   if (isTopicId(id)) throw new IssueError('bad-arg', `${id} é um tópico da visão, não um item das listas; ele muda pela visão: use \`set\` com \`vision\``)
+  if (isUsedId(id)) throw new IssueError('bad-arg', `${id} é algo que a issue usa na máquina, não um item das listas; o dono dela muda com \`issues_resource\` e devolve com \`issues_clean\``)
   return LIST_OF[m[1]!]!
 }
 
