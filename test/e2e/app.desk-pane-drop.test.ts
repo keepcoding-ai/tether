@@ -5,6 +5,7 @@
 //   2. the same on the Browser's pill;
 //   3. "Mover…" from the tab lists every drawer the capsule shows and the Browser, and moving there through the dialog works.
 // The counts of drawers are never fixed: the test walks what the capsule and the dialog show.
+// Proof photos: TETHER_SHOTS=<folder> saves numbered PNGs of the drag, the dialog and the arrival; without it, none is taken.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -33,6 +34,35 @@ const electronPath = require('electron') as string
 const mainPath = join(root, 'app', 'dist', 'main.cjs')
 const daemonMain = join(root, 'src', 'daemon', 'main.ts')
 const pipe = `\\\\.\\pipe\\tether-panedrop-${process.pid}`
+
+const shotsDir = process.env.TETHER_SHOTS ? resolve(process.env.TETHER_SHOTS) : undefined
+let shots = 0
+async function shot(page: Page, name: string): Promise<void> {
+  if (!shotsDir) return
+  await sleep(600) // let the dialog, the desk switch and the terminal paint
+  await page.screenshot({ path: join(shotsDir, `${String(++shots).padStart(2, '0')}-${name}.png`) })
+}
+
+/** For the photos only: the shell of `slotId` prints a line that tells its pane apart on screen. */
+async function mark(page: Page, slotId: string, text: string): Promise<void> {
+  if (!shotsDir) return
+  await sleep(2_500) // the prompt
+  await page.evaluate(([id, data]) => (window as unknown as { tether: { notice(m: unknown): void } }).tether.notice({ t: 'input', slotId: id, data }), [slotId, `clear; echo "${text}"\r`] as const)
+  await sleep(1_000)
+}
+
+/** For the photos only: opens the drawer or the Browser desk by its control in the capsule and shows the moved pane there. */
+async function shootArrival(page: Page, control: string, deskId: string, name: string): Promise<void> {
+  if (!shotsDir) return
+  const active = () => page.evaluate(() => (window as unknown as { __tether: { activeDesk(): string } }).__tether.activeDesk())
+  const origin = await active()
+  if (origin !== deskId) await page.click(control)
+  await page.waitForFunction(d => (window as unknown as { __tether: { activeDesk(): string } }).__tether.activeDesk() === d, deskId)
+  await sleep(1_000)
+  await shot(page, name)
+  await page.keyboard.press('Control+1')
+  await page.waitForFunction(() => (window as unknown as { __tether: { activeDesk(): string } }).__tether.activeDesk() === 'desk-1')
+}
 
 const sleep = (ms: number): Promise<void> => new Promise(r => setTimeout(r, ms))
 
@@ -77,7 +107,7 @@ async function center(page: Page, selector: string): Promise<Pt> {
  * HTML5 drag under Playwright here (no dragstart reaches the document), so the events are the ones the browser fires:
  * dragstart on the tab (dockview's own handler records the dragged pane), dragover and drop on the target, dragend.
  */
-async function dragTabTo(page: Page, target: string): Promise<void> {
+async function dragTabTo(page: Page, target: string, photo?: string): Promise<void> {
   const lit = await page.evaluate(async ([tabSel, targetSel]) => {
     const tab = [...document.querySelectorAll(tabSel!)].at(-1) as HTMLElement // the newest tab: the pane just created
     const to = document.querySelector(targetSel!) as HTMLElement
@@ -89,12 +119,13 @@ async function dragTabTo(page: Page, target: string): Promise<void> {
     fire(tab, 'dragstart')
     fire(to, 'dragenter')
     fire(to, 'dragover')
+    // The drag is held here, over the target, until the second evaluate releases it.
+    ;(globalThis as unknown as { __release: () => void }).__release = () => { fire(to, 'drop'); fire(tab, 'dragend') }
     await new Promise(r => setTimeout(r, 100))
-    const lit = to.classList.contains('pane-drop')
-    fire(to, 'drop')
-    fire(tab, 'dragend')
-    return lit
+    return to.classList.contains('pane-drop')
   }, ['.desk-layer[data-desk="desk-1"] .tether-tab', target] as const)
+  if (photo) await shot(page, photo)
+  await page.evaluate(() => (globalThis as unknown as { __release: () => void }).__release())
   assert.ok(lit, `${target} lights up: it takes the drop`)
 }
 
@@ -105,6 +136,7 @@ test('a tab dropped on a drawer or on the Browser opens "Mover…" there, and th
   const build = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit' })
   assert.equal(build.status, 0, 'app build failed')
   mkdirSync(artifacts, { recursive: true })
+  if (shotsDir) mkdirSync(shotsDir, { recursive: true })
   const home = mkdtempSync(join(tmpdir(), 'tether-panedrop-'))
   const daemons: Owned[] = []
   let app: ElectronApplication | undefined
@@ -137,30 +169,63 @@ test('a tab dropped on a drawer or on the Browser opens "Mover…" there, and th
     void common
 
     // ---- 1. each ⚡ ----
-    for (const bolt of bolts) {
+    for (const [i, bolt] of bolts.entries()) {
       console.log(`drop on ${bolt}`)
       const pane = await createShell(page, root)
-      await dragTabTo(page, `#desk-switch .seg.drawer-bolt[data-drop-desk="${bolt}"]`)
+      const label = `gaveta-${i + 1}`
+      await mark(page, pane, `PAINEL MOVIDO PARA ${label.toUpperCase()}`)
+      const control = `#desk-switch .seg.drawer-bolt[data-drop-desk="${bolt}"]`
+      await dragTabTo(page, control, i === 0 ? `${label}-a-arrasto-sobre-o-raio` : undefined)
       await dialogOpen(page)
       assert.deepEqual(await page.locator('dialog.move .mv-row').evaluateAll(els => els.map(e => (e as HTMLElement).dataset.scope).filter((v, i, a) => a.indexOf(v) === i)), [bolt], 'the dialog shows that drawer alone')
       await page.click(`dialog.move .mv-row[data-scope="${bolt}"]:not(.f)`)
       await page.click('dialog.move .oz.bottom')
+      await shot(page, `${label}-b-dialogo-mover`)
       await page.click('#mv-go')
       await dialogClosed(page)
       await page.waitForFunction(([id, d]) => window.__tether.deskOf(id!) === d, [pane, bolt] as const)
+      if (i === 0) await shootArrival(page, control, bolt, `${label}-c-aberta-com-o-painel`)
     }
 
     // ---- 2. the Browser's pill ----
     console.log('drop on the Browser')
     const onBrowser = await createShell(page, root)
-    await dragTabTo(page, browserPill)
+    await mark(page, onBrowser, 'PAINEL MOVIDO PARA O BROWSER')
+    await dragTabTo(page, browserPill, 'browser-a-arrasto-sobre-a-pilula')
     await dialogOpen(page)
     assert.deepEqual(await page.locator('dialog.move .mv-row').evaluateAll(els => els.map(e => (e as HTMLElement).dataset.scope).filter((v, i, a) => a.indexOf(v) === i)), ['browser.desk'], 'the dialog shows the Browser alone')
     await page.click('dialog.move .mv-row[data-scope="browser.desk"]:not(.f)')
     await page.click('dialog.move .oz.bottom')
+    await shot(page, 'browser-b-dialogo-mover')
     await page.click('#mv-go')
     await dialogClosed(page)
     await page.waitForFunction(id => window.__tether.deskOf(id) === 'browser.desk', onBrowser)
+    await shootArrival(page, browserPill, 'browser.desk', 'browser-c-aberto-com-o-painel')
+
+    // ---- photos of the whole "Mover…", opened from the tab's own menu: every drawer and the Browser ----
+    if (shotsDir) {
+      await createShell(page, root)
+      await page.locator('.desk-layer[data-desk="desk-1"] .tether-tab').last().click({ button: 'right' })
+      await page.getByText('Mover…', { exact: true }).last().click()
+      await dialogOpen(page)
+      // As many shots as it takes for every drawer and the Browser to have been in view in the tree.
+      let pending = [...drawers.map(d => d.id), 'browser.desk']
+      for (let n = 1; pending.length; n++) {
+        await page.locator(`dialog.move .mv-row[data-scope="${pending[0]}"]:not(.f)`).evaluate((e, block) => e.scrollIntoView({ block }), n === 1 ? 'nearest' as const : 'start' as const)
+        const seen = await page.evaluate(ids => {
+          const box = document.querySelector('dialog.move .mv-tree')!.getBoundingClientRect()
+          return ids.filter(id => {
+            const r = document.querySelector(`dialog.move .mv-row[data-scope="${id}"]:not(.f)`)!.getBoundingClientRect()
+            return r.top >= box.top - 1 && r.bottom <= box.bottom + 1
+          })
+        }, pending)
+        assert.ok(seen.length, `${pending[0]} can be scrolled into view`)
+        await shot(page, `mover-pela-aba-todas-as-gavetas-e-o-browser-${n}`)
+        pending = pending.filter(id => !seen.includes(id))
+      }
+      await page.keyboard.press('Escape')
+      await dialogClosed(page)
+    }
 
     // ---- 3. "Mover…" lists the same desks and moves there ----
     console.log('Mover… to every special desk')
@@ -170,6 +235,8 @@ test('a tab dropped on a drawer or on the Browser opens "Mover…" there, and th
       await dialogOpen(page)
       await page.click(`dialog.move .mv-row[data-scope="${target}"]:not(.f)`)
       await page.click('dialog.move .oz.bottom')
+      const other = drawers.findIndex(d => d.id === target)
+      if (other >= 0 && !bolts.includes(target)) await shot(page, `gaveta-${other + 1}-dialogo-mover-pela-aba`)
       await page.click('#mv-go')
       await dialogClosed(page)
       await page.waitForFunction(([id, d]) => window.__tether.deskOf(id!) === d, [pane, target] as const)
