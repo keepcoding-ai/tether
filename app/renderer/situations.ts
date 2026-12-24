@@ -8,6 +8,7 @@ import type { Profile, SlotKind, SlotState } from '../../src/daemon/protocol.ts'
 import type { DialogContext, DialogSpec } from '../shared/dialog.ts'
 import type { LeaveNotice, LeaveQuestion } from './pane-leave.ts'
 import type { DerivedAgent, LinkAssociation } from '../shared/api.ts'
+import { isRetiredProfile, RETIRED_PROFILE_LABEL } from '../../src/core/motor-shown.ts'
 import { isUnsafe } from '../../src/core/unsafe.ts'
 import { KIND_ICON } from './icons.ts'
 import { identityOf } from './agent-identity-rules.ts'
@@ -246,7 +247,7 @@ export function switchProfileSituation(s: SlotState, profiles: Profile[]): Dialo
   const items = profiles.filter(p => p.agent === kind).map(p => {
     const args = profileArgsOf(p)
     return {
-      id: p.id, icon: KIND_ICON[kind] ?? 'terminal-window', label: p.name,
+      id: p.id, icon: KIND_ICON[kind] ?? 'terminal-window', label: isRetiredProfile(p) ? RETIRED_PROFILE_LABEL : p.name,
       detail: args.length ? args.join(' ') : (shell && !p.shell ? 'shell padrão' : 'sem argumentos'),
       ...(isUnsafe(p.args) ? { mark: 'sem restrições' } : {}),
       ...(p.id === currentId ? { current: true } : {}),

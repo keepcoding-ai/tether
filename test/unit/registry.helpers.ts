@@ -10,7 +10,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-/** Every daemon extension the product leaves off: the agent CLIs besides claude and codex, the hands and claude-soul. */
+/** Every daemon extension the product leaves off: the agent CLIs besides claude and codex, the hands and claude-soul (retired: on because the choice is written). */
 export const AGENT_EXTENSIONS: readonly string[] = extensions.map((e) => e.manifest.id).filter((id) =>
   ['soul', 'hands', 'codewhale', 'hermes', 'omp', 'opencode', 'openclaude', 'qwen', 'grok', 'crush', 'aider', 'claude-soul'].includes(id))
 

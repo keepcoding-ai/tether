@@ -57,10 +57,10 @@ export function sameLeadArgs(slot: Pick<SlotMeta, 'agent' | 'args'>): string[] {
   return by.address !== undefined && by.agentId !== undefined ? ['-H', by.address, '-a', by.agentId] : []
 }
 
-const APPEND_PROMPT = '--append-system-prompt'
+export const APPEND_PROMPT = '--append-system-prompt'
 
 /** `args` without `--append-system-prompt <text>` (or `=<text>`), and its text: the last one, as claude reads a repeated option. */
-function takeAppendedPrompt(args: readonly string[]): { args: string[]; prompt?: string } {
+export function takeAppendedPrompt(args: readonly string[]): { args: string[]; prompt?: string } {
   const kept: string[] = []
   let prompt: string | undefined
   for (let i = 0; i < args.length; i++) {

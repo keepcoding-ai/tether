@@ -331,6 +331,7 @@ export interface ExtensionManifest {
   /** Extensions that must activate first. */
   requires?: readonly string[]
   // `devOnly`: only the tether's own extensions.
+  // `retired`: only the tether's own extensions.
   // `daemonWhen`: only the tether's own extensions.
   // `live`: only the tether's own extensions.
   /**

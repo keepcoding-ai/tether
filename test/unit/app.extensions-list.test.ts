@@ -44,7 +44,7 @@ describe('the "Extensões" screen rows', () => {
   test('the choosable extensions of the catalog, whatever their hosts, sorted by name; no builtin, no companion', () => {
     const all = rows({})
     const hidden = [...PRODUCT_EXTENSIONS.builtin, ...Object.keys(PRODUCT_EXTENSIONS.companions)]
-    assert.deepEqual([...all.keys()].sort(), manifests.map(m => m.id).filter(id => !hidden.includes(id)).sort())
+    assert.deepEqual([...all.keys()].sort(), manifests.filter(m => !m.retired).map(m => m.id).filter(id => !hidden.includes(id)).sort())
     const names = [...all.values()].map(r => r.displayName)
     assert.deepEqual(names, [...names].sort((a, b) => a.localeCompare(b, 'pt-BR')))
     assert.ok([...all.values()].every(r => r.choosable && !r.pending && !r.reason))
@@ -53,6 +53,17 @@ describe('the "Extensões" screen rows', () => {
       const one = screen([manifest('d', { hosts: [host] })], { builtin: [], default: ['d'], companions: {} })
       assert.deepEqual(says(one({}).get('d')), ['enabled', true, undefined, undefined], host)
     }
+  })
+
+  test('a retired one: no row; with the choice written, a switch to turn it off; then no switch, and no row once it stopped', () => {
+    const on: Choices = { enabled: ['claude-soul'] }
+    const off: Choices = { disabled: ['claude-soul'] }
+    assert.ok(!rows({}).has('claude-soul'))
+    const row = rows(on).get('claude-soul')
+    assert.deepEqual([row?.choosable, ...says(row)!], [true, 'enabled', true, undefined, undefined])
+    const leaving = rows(off, on).get('claude-soul')
+    assert.deepEqual([leaving?.choosable, ...says(leaving)!], [false, 'enabled', false, LATER_OFF_DAEMON, undefined])
+    assert.ok(!rows(off).has('claude-soul'))
   })
 
   test('a builtin or a companion that failed says why and has no switch; one of the others keeps its switch', () => {

@@ -17,12 +17,16 @@ import { formatArgs, parseArgs } from './args.ts'
 import { askDialog } from './dialog.ts'
 import { icon, KIND_ICON, type IconName } from './icons.ts'
 import { profileOptions } from './profile-options.ts'
+import { isRetiredMotor } from '../../src/core/motor-shown.ts'
 import { isUnsafe, isUnsafeArg } from '../../src/core/unsafe.ts'
 import { UNSAFE_LABEL, UNSAFE_TOOLTIP } from './panel.ts'
 import { deleteDerivedAgentSituation, deleteProfileSituation } from './situations.ts'
 
 /** The agents in the profile manager's order: the native agents, then the derived ones (alphabetical, each a top-level section), then the shell. */
 export const agentOrder = (): ProfileAgent[] => [...agentsInOrder(), 'shell']
+
+/** The agents a new profile may start from: one no longer offered is there only in a profile that already has it. */
+const newProfileAgents = (): ProfileAgent[] => agentOrder().filter(a => !isRetiredMotor(a))
 
 const isDerivable = (agent: string): boolean => (DERIVABLE_BASES as readonly string[]).includes(agent)
 export const AGENT_LABEL: Record<ProfileAgent, string> = agentTable('Shell', ui => ui.label, n => n)
@@ -291,7 +295,7 @@ export class ProfileManager {
   }
 
   private agent(): ProfileAgent {
-    return ((new FormData(this.form).get('agent') as ProfileAgent | null) ?? agentOrder()[0]!)
+    return ((new FormData(this.form).get('agent') as ProfileAgent | null) ?? newProfileAgents()[0]!)
   }
 
   private edit(id: string | undefined): void {
@@ -305,7 +309,7 @@ export class ProfileManager {
     this.refresh()
   }
 
-  private startNew(agent: ProfileAgent = agentOrder()[0]!): void {
+  private startNew(agent: ProfileAgent = newProfileAgents()[0]!): void {
     this.editing = undefined
     this.fill({ id: '', name: '', agent, args: [], env: {}, cwd: '', shell: '', default: false, extensions: {} })
     this.refresh()
@@ -339,7 +343,7 @@ export class ProfileManager {
   /** The agent options, from the AgentUi registry (plus the edited profile's agent when its extension is off). */
   private renderAgentRadios(current: ProfileAgent): void {
     const row = this.form.querySelector<HTMLElement>('.row.agents')!
-    const names = agentOrder()
+    const names = newProfileAgents()
     if (!names.includes(current)) names.splice(names.length - 1, 0, current)
     // The key holds each agent's icon and label too: an edited derived agent redraws its option.
     const key = names.map(n => `${n}:${KIND_ICON[n]}:${AGENT_LABEL[n]}`).join(',')
