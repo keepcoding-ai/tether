@@ -7,7 +7,7 @@ description: >-
 
 # issue
 
-Uma issue é um assunto que você e a pessoa resolvem juntos. Ela guarda dono (`owner`), para quem é (`to`, a pessoa por padrão), a descrição (que começa pela visão de quem pediu) e quatro listas: perguntas (`q1`…), o plano do agente (`p1`…), o que é da pessoa fazer (`y1`…) e os entregáveis, que ela aprova ou devolve (`d1`…). Cada verificação da passlist de um entregável também tem id (`c7`…). A Atividade registra quem fez o quê. Não há trava entre agentes; a fase (planejando, impedida, andando, apresentando, encerrada) vem dos itens, ninguém a escreve.
+Uma issue é um assunto que você e a pessoa resolvem juntos. Ela guarda dono (`owner`), para quem é (`to`, a pessoa por padrão), a descrição (que começa pela visão de quem pediu) e quatro listas: perguntas (`q1`…), o plano do agente (`p1`…), o que é da pessoa fazer (`y1`…) e os entregáveis, que ela aprova ou devolve (`d1`…), e também o que a issue usa na máquina (`u1`…, seção 10). Cada verificação da passlist de um entregável também tem id (`c7`…). A Atividade registra quem fez o quê. Não há trava entre agentes; a fase (planejando, impedida, andando, apresentando, encerrada) vem dos itens, ninguém a escreve.
 
 - Apresentando: todos os entregáveis estão prontos e nada está pendente.
 - Andando: há um passo em `doing` ou uma entrega devolvida.
