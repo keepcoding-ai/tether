@@ -71,7 +71,7 @@ export interface ExtensionSwitched extends ExtensionChoices { asks?: true }
  * settings.json did not take the choice; 'old-tetherd' the one running turns nothing on while it runs; 'failed' tetherd did not
  * answer or could not activate it. In the last two the choice is written, and the next start has it.
  */
-export type ExtensionTurnedOn = { ok: true; ids: string[] } | { ok: false; why: 'next-start' | 'not-saved' | 'old-tetherd' | 'failed' }
+export type ExtensionTurnedOn = { ok: true; ids: string[]; /** Marked for good as turned on by the sign-in (app/main/hands-by-sign-in.ts). */ bySignIn?: true } | { ok: false; why: 'next-start' | 'not-saved' | 'old-tetherd' | 'failed' }
 
 export type { Profile, ProfileInput }
 
@@ -322,7 +322,9 @@ export interface TetherApi {
   /** The "Extensões" toggle: on or off at the next start ("Reiniciar o app"); answers the choices in force. One from outside is only turned off here, and one that would make one from outside run again is not turned on (`asks`). */
   setExtensionEnabled(id: string, on: boolean): Promise<ExtensionSwitched>
   /** Turns on, in tetherd and in main, an extension that may be turned on while the tether runs; the window activates its own half after it. */
-  turnOnExtension(id: string): Promise<ExtensionTurnedOn>
+  turnOnExtension(id: string, bySignIn?: boolean): Promise<ExtensionTurnedOn>
+  /** Whether it was "Entrar" ("Seus agentes") that turned the hands extension on, on this home. */
+  handsBySignIn(): Promise<boolean>
   /** The configuration registry's settings (app/main/main.ts settings:*): list, write one key, remove one key, the file, and its ensure-then-path for "Abrir settings.json". */
   settingsList(): Promise<SettingsList>
   settingsSet(key: string, value: SettingValue): Promise<SettingWriteResult>

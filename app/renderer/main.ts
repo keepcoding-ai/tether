@@ -7,7 +7,7 @@ import { PANE_STATE_TEXT } from '../shared/pane-state.ts'
 import { type AddPanelOptions, type DockviewTheme, type GroupPanelPartInitParameters, type IDockviewPanel, type SerializedDockview } from 'dockview-core'
 import type { Event as DaemonEvent, Notice, Profile, SlotKind, SlotState } from '../../src/daemon/protocol.ts'
 import type { SlotExt as SlotCreateExt } from '../../src/core/slot-ext.ts'
-import type { ConnectionState, RequestBody, SettingEntry } from '../shared/api.ts'
+import type { ConnectionState, ExtensionTurnedOn, RequestBody, SettingEntry } from '../shared/api.ts'
 import type { AskRequest, Confirmations } from '../shared/dialog.ts'
 import { stepFontSize, type FontSizeCommand } from '../shared/font.ts'
 import { DEFAULT_APPEARANCE, terminalFontOptions, type TerminalAppearance } from '../shared/terminal-theme.ts'
@@ -6073,15 +6073,15 @@ addChooserSource('screen', {
 })
 
 /** "Seus agentes": one account for every chooser. What its conversations run on is turned on by the person's own click. */
-const yourAgents = new YourAgents(window.tether, async () => {
-  const error = await turnOnHere(ACCOUNT_ENGINE)
+const yourAgents = new YourAgents(window.tether, async bySignIn => {
+  const error = await turnOnHere(ACCOUNT_ENGINE, bySignIn)
   for (const p of extensionsPanels.values()) void p.refresh()
   return error
 })
 
 /** What every chooser (inside a pane, in the popup) needs from the renderer. */
 const chooserHost: ChooserHost = {
-  profiles: () => profiles,
+  profiles: () => yourAgents.offered(profiles),
   recentProfiles: () => recentProfiles,
   habits: deskId => habitsFor(deskId),
   pickFolder: initial => window.tether.pickFolder(initial),
@@ -6683,7 +6683,8 @@ async function openNewDialog(opts: NewPanelOptions = {}): Promise<void> {
   // The folder pointed at (the one of the tab it came from, the asked one); the habits of the desk the pane will be born in come after it.
   const folder = ctx ? ctx.state.folder : opts.cwd ?? paneCwdOf(reference) ?? ''
   const bornIn = ctx ? desks.deskOf(ctx.panel.id) : drawer.isOpen || (reference && framePadOf(reference)) ? undefined : personBirthOf(reference ? desks.deskOf(reference) : undefined)?.deskId
-  const chooser = new Chooser(chooserHost, {
+  // A profile asked for by name is there, offered to the others or not.
+  const chooser = new Chooser(wanted ? { ...chooserHost, profiles: () => { const offered = chooserHost.profiles(); return offered.some(p => p.id === wanted.id) ? offered : profiles } } : chooserHost, {
     mode: 'popup',
     origin: 'add',
     folder,
@@ -8218,8 +8219,9 @@ function logExternalErrors(): void {
  * Turns on, with no restart, an extension of the house marked `live` (ExtensionManifest.live): main writes the choice and has
  * tetherd activate it, then this window does. Answers why not, for the person; undefined once it is on everywhere.
  */
-async function turnOnHere(id: string): Promise<string | undefined> {
-  const r = await window.tether.turnOnExtension(id)
+async function turnOnHere(id: string, bySignIn = false): Promise<string | undefined> {
+  const ask = (): Promise<ExtensionTurnedOn> => window.tether.turnOnExtension(id, bySignIn)
+  const r = bySignIn ? await yourAgents.turningOn(!rendererActivation.active.includes(id), ask) : await ask()
   if (!r.ok) return turnOnText(r.why)
   const on = new Set([id, ...r.ids])
   const states = new Map(runningStates)
@@ -8404,7 +8406,7 @@ function activateRendererExtensions(): void {
         },
       },
       create: {
-        items: deskId => createItemsOf(chooserItems(profiles, { empty: true }), mergeProfiles(habitsNow(deskId))),
+        items: deskId => createItemsOf(chooserItems(yourAgents.offered(profiles), { empty: true }), mergeProfiles(habitsNow(deskId))),
         onDidChange: listener => { createItemListeners.add(listener); return add(toDisposable(() => { createItemListeners.delete(listener) })) },
         slot: spec => createSlotOn(spec),
         item: spec => createItemOn(spec),
@@ -8740,7 +8742,7 @@ registerCorePaneTypes()
 const externalLoaded = prepareRendererExtensions()
 if (externalLoaded) await externalLoaded
 // Fetched first: an await after the activation would run the extensions' microtasks before setupDock makes the desks.
-const derivedList = await fetchDerivedAgents()
+const [derivedList] = await Promise.all([fetchDerivedAgents(), yourAgents.load()])
 activateRendererExtensions()
 // Applied after it: a derived agent's base may be an extension's.
 registerDerivedAgents(derivedList)

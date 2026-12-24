@@ -20,7 +20,7 @@ async function box(state: HandsAccountState, turnOn: () => Promise<string | unde
     signInHands: async a => { calls.push(`in ${a}`); tell({ state: 'entering', address: ADDRESS }); return { ok: true } },
     cancelHandsSignIn: async () => { calls.push('cancel'); tell({ state: 'out' }) },
     signOutHands: async () => { calls.push('out'); tell({ state: 'out' }); return { ok: true } },
-    onHandsAccount: l => { tell = l; return () => {} }, openExternal: u => { calls.push(`open ${u}`) },
+    handsBySignIn: async () => false, onHandsAccount: l => { tell = l; return () => {} }, openExternal: u => { calls.push(`open ${u}`) },
   }, turnOn)
   const opened: { choice: { kind: string; ref?: string }; cwd: string }[] = []
   let cancels = 0

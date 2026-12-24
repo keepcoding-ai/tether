@@ -5,6 +5,8 @@ import assert from 'node:assert/strict'
 import { handsProblem, type HandsAccountState } from '../../src/agents/hands-account.ts'
 import { chooserRows, openLabel, type ChooserItem } from '../../app/renderer/chooser-rules.ts'
 import { scopeItems } from '../../app/renderer/chooser-types.ts'
+import type { Profile } from '../../src/core/profile.ts'
+import { handsAgent } from '../../extensions/hands/daemon.ts'
 import { registerAgentUi } from '../../app/renderer/agent-ui.ts'
 import { claudeUi } from '../../extensions/claude/ui.ts'
 import { YourAgents, type AccountApi } from '../../app/renderer/your-agents.ts'
@@ -109,12 +111,57 @@ function fake(first: HandsAccountState, over: Partial<AccountApi> = {}) {
     signInHands: async a => { calls.push(`in ${a}`); return { ok: true } },
     cancelHandsSignIn: async () => { calls.push('cancel') },
     signOutHands: async () => { calls.push('out'); tell({ state: 'out' }); return { ok: true } },
+    handsBySignIn: async () => false,
     onHandsAccount: l => { tell = l; return () => {} },
     openExternal: u => { calls.push(`open ${u}`) },
     ...over,
   }
   return { api, calls, tell: (s: HandsAccountState) => tell(s) }
 }
+
+describe('the profile the hands comes with', () => {
+  const factory = handsAgent.defaultProfiles(process.env, process.platform)[0]!
+  const claude: Profile = { id: 'claude', name: 'Claude', agent: 'claude', args: [], default: true }
+  const make = async (over: Partial<AccountApi> = {}) => { const a = new YourAgents(fake({ state: 'out' }, over).api, async () => undefined); await a.load(); return a }
+  const offered = (a: YourAgents, p: Profile): boolean => a.offered([claude, p]).includes(p)
+
+  test('turned on by "Entrar" it is left out, from before the answer; the others stay', async () => {
+    const a = await make()
+    let meanwhile = true
+    await a.turningOn(true, async () => { meanwhile = offered(a, factory); return { ok: true, ids: ['hands'], bySignIn: true } })
+    assert.deepEqual([meanwhile, a.offered([claude, factory])], [false, [claude]])
+    assert.equal(offered(a, JSON.parse(JSON.stringify({ args: [], agent: 'hands', name: 'hands', id: 'hands', default: false, env: {} })) as Profile), false, 'saved again with nothing changed')
+    await a.turningOn(false, async () => ({ ok: true, ids: [] }))
+    assert.equal(offered(a, factory), false, '"Entrar" again: the mark stays')
+  })
+  test('with no mark it stays: turned on elsewhere, already on, not written, not turned on', async () => {
+    const a = await make()
+    assert.equal(offered(a, factory), true)
+    let meanwhile = false
+    await a.turningOn(false, async () => { meanwhile = offered(a, factory); return { ok: true, ids: [] } })
+    assert.deepEqual([meanwhile, offered(a, factory)], [true, true], 'already on: it never goes away')
+    await a.turningOn(true, async () => ({ ok: true, ids: ['hands'] }))
+    assert.equal(offered(a, factory), true, 'the mark was not written')
+    await a.turningOn(true, async () => ({ ok: false, why: 'failed' }))
+    await assert.rejects(a.turningOn(true, async () => { throw new Error('gone') }))
+    assert.equal(offered(a, factory), true)
+    assert.equal(offered(await make({ handsBySignIn: async () => { throw new Error('gone') } }), factory), true)
+  })
+  test('marked on another day: edited in any field, or made by the person, it stays', async () => {
+    const a = await make({ handsBySignIn: async () => true })
+    assert.equal(offered(a, factory), false)
+    const edits: Partial<Profile>[] = [{ name: 'Mãos' }, { args: ['-a', 'sara'] }, { cwd: 'D:\\obra' }, { env: { X: '1' } }, { default: true }, { extensions: { pause: { on: true } } }]
+    for (const e of edits) assert.equal(offered(a, { ...factory, ...e }), true, JSON.stringify(e))
+    assert.equal(offered(a, { ...factory, id: 'hands-2', name: 'Minhas mãos' }), true)
+  })
+  test('only "Entrar" says it is the sign-in; a conversation does not', async () => {
+    const asked: boolean[] = []
+    const a = new YourAgents(fake(inside()).api, async bySignIn => { asked.push(bySignIn); return undefined })
+    await a.ready()
+    await a.launch('account:talk:ag-1')
+    assert.deepEqual(asked, [true, false])
+  })
+})
 
 describe('the controller', () => {
   test('opening asks for the list only inside, and the same state is not drawn twice', async () => {

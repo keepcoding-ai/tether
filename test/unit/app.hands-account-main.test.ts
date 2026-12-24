@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ENV_HANDS_CMD, handsDataDir } from '../../src/agents/hands.ts'
 import type { HandsAccountState } from '../../src/agents/hands-account.ts'
+import { markBySignIn, readBySignIn } from '../../app/main/hands-by-sign-in.ts'
 import { HandsAccount, registerHandsAccount, type HandsAccountTimes } from '../../app/main/hands-account-main.ts'
 import { tempDirs } from './tmp.helpers.ts'
 
@@ -236,6 +237,39 @@ test('signing in right after asking to sign out waits for it', async () => {
   assert.equal(JSON.parse(readFileSync(accountFile(), 'utf8')).address, 'https://outra.exemplo.com')
 })
 
+test('the mark of "Entrar" outlives an expired key, changing accounts and signing out', async () => {
+  assert.equal(await readBySignIn(home), false)
+  assert.equal(await markBySignIn(home, () => {}), true)
+  remember()
+  plan({ logout: {}, login: { err: CODE + SIGNED }, agents: { err: 'answered 401 unauthorized\n', code: 1 } })
+  const a = account()
+  await a.listAgents()
+  assert.equal(last()?.state === 'in' && last()?.problem?.kind, 'expired')
+  assert.equal(await readBySignIn(home), true, 'expired')
+  await a.signOut()
+  assert.equal(await readBySignIn(home), true, 'out')
+  await a.signIn('https://outra.exemplo.com')
+  await until('the other account', () => last()?.state === 'in')
+  await a.listAgents()
+  await a.signOut()
+  assert.ok(!existsSync(accountFile()))
+  assert.equal(await readBySignIn(home), true, 'changed and out')
+})
+
+test('a mark that cannot be written, or does not read, is no mark, and nothing throws', async () => {
+  writeFileSync(join(home, 'hands'), 'a file where the folder goes')
+  const said: string[] = []
+  assert.equal(await markBySignIn(home, (m) => said.push(m)), false)
+  assert.equal(said.length, 1)
+  assert.equal(await readBySignIn(home), false)
+  const other = dirs.make()
+  mkdirSync(join(other, 'hands'))
+  for (const text of ['{', 'null', '{"turnedOnBySignIn":"sim"}']) {
+    writeFileSync(join(other, 'hands', 'by-sign-in.json'), text)
+    assert.equal(await readBySignIn(other), false)
+  }
+})
+
 test('the app leaving ends what is running, and says nothing more', async () => {
   plan({ login: { err: [CODE, ''], hang: true } })
   const a = account()
@@ -264,4 +298,5 @@ test('the channels: the ones the preload calls, over one account', async () => {
   assert.ok(sent.every(([c]) => c === 'tether:hands-account'))
   assert.deepEqual(await call('agents'), { ok: true, address: ORG, agents: AGENTS })
   assert.deepEqual(await call('sign-out'), { ok: true })
+  assert.equal(await call('by-sign-in'), false)
 })

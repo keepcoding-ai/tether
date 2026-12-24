@@ -20,6 +20,7 @@ import { installMainFaults } from './faults-main.ts'
 import { useBundledNode } from './bundled-node.ts'
 import { useBundledHands } from './bundled-hands.ts'
 import { registerHandsAccount } from './hands-account-main.ts'
+import { markBySignIn } from './hands-by-sign-in.ts'
 import { handOffToCookieRuntime } from './cookie-runtime-main.ts'
 import { scheduleShortcutHeal } from './shortcut-heal-main.ts'
 import { ackFromLiveInstance, relaunchArgs, relaunchedFrom } from './relaunch.ts'
@@ -855,6 +856,7 @@ const extensionHost = new MainExtensionHost(mainExtensions, {
   log: msg => appLog(msg),
   daemonFailed: () => daemon?.hello.extFailed,
   settingsSaved: async () => { await settingsStore.flush() },
+  markBySignIn: async id => id === 'hands' && await markBySignIn(home, appLog),
   daemonTurnOn: async choices => {
     if (!daemon) return undefined
     const r = await request({ t: 'agents-reload' })

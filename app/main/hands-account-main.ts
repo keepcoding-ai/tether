@@ -13,6 +13,7 @@ import {
   accountArgs, accountFileText, failureOf, handsOrigin, handsProblem, loginEnd, logoutEnd, parseAccountFile, parseHandsAgents, readLogin, safeDetail,
   type HandsAccountCommand, type HandsAccountState, type HandsAgent, type HandsAgentsResult, type HandsProblem, type HandsSignInResult, type HandsSignOutResult, type LoginCode,
 } from '../../src/agents/hands-account.ts'
+import { readBySignIn } from './hands-by-sign-in.ts'
 import { editedCommand, editedLaunch } from '../../src/agents/original-edits.ts'
 
 export interface HandsAccountTimes {
@@ -357,5 +358,6 @@ export function registerHandsAccount(ipcMain: Pick<IpcMain, 'handle'>, home: str
   ipcMain.handle('hands-account:sign-in', (_e, address: unknown): Promise<HandsSignInResult> => account.signIn(address))
   ipcMain.handle('hands-account:cancel', (): void => account.cancelSignIn())
   ipcMain.handle('hands-account:sign-out', (): Promise<HandsSignOutResult> => account.signOut())
+  ipcMain.handle('hands-account:by-sign-in', (): Promise<boolean> => readBySignIn(home))
   return account
 }

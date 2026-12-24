@@ -233,6 +233,19 @@ test('"Seus agentes": turned on by one click, signed in, talked to, and out, by 
     writeFileSync(gone[0], '')
     await agentsShown()
     assert.equal(await box.locator('.ch-item[data-id^="account:talk:"]').count(), AGENTS.length)
+    // What "Entrar" turned on is not offered by its own name: no row, no heading, not even searched. The window has its profile.
+    const noHands = async (when: string): Promise<void> => {
+      assert.ok((await page.evaluate(() => window.__tether.profiles())).some(p => p.agent === 'hands'), `${when}: the profile is known`)
+      assert.equal(await box.locator('.ch-item[data-group="hands"]').count(), 0, `${when}: no row of the hands`)
+      assert.ok(!(await box.locator('.ch-sep').allInnerTexts()).some(t => t.trim().toLowerCase() === 'hands'), `${when}: no heading of the hands`)
+    }
+    await noHands('signed in')
+    await box.locator('.ch-q').fill('hands')
+    await until('the search', async () => (await page.evaluate(() => window.__tether.chooser()))?.query === 'hands')
+    await noHands('searched')
+    await box.locator('.ch-q').fill('')
+    await until('the whole list again', async () => (await page.evaluate(() => window.__tether.chooser()))?.query === '')
+    await agentsShown()
     const foot = box.locator('.ch-acct-foot')
     assert.match(await foot.innerText(), /agentes\.exemplo\.com[\s\S]*Trocar de conta[\s\S]*Sair/)
     await shot('4-tres-agentes', row(talk(AGENTS[1]!.id)))
@@ -275,6 +288,7 @@ test('"Seus agentes": turned on by one click, signed in, talked to, and out, by 
     await box.getByText('Entrar na sua conta', { exact: true }).waitFor()
     assert.equal(await foot.count(), 0)
     assert.equal(ran().filter(r => r.args[0] === 'logout').length, 1)
+    await noHands('signed out')
     await shot('7-saiu', row(SIGN_IN))
     await close()
 

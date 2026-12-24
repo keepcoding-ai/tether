@@ -70,6 +70,8 @@ export interface MainHostDeps {
   settingsSaved?(): Promise<void>
   /** Has tetherd (and main's own agents) turn on what the choices say now and may be turned on while running; the extensions active there after it, 'old' for a tetherd that does not do it, undefined with no answer. */
   daemonTurnOn?(choices: ExtensionChoices): Promise<readonly string[] | 'old' | undefined>
+  /** Marks for good that the sign-in turned the extension on; false when it could not. */
+  markBySignIn?(id: string): Promise<boolean>
   /** The care of the extensions from outside; absent in the unit tests. */
   external?: Pick<ExternalBoot, 'windowAsked' | 'turnedOn' | 'report'>
   /** Moves a path to the system's trash (shell.trashItem); absent in the unit tests. */
@@ -164,7 +166,7 @@ export class MainExtensionHost {
       if (on) deps.external?.turnedOn(after.enabled)
       return after
     })
-    deps.ipc.handle('extensions:turn-on', (_e, id: unknown): Promise<ExtensionTurnedOn> => (typeof id === 'string' ? this.turnOnLive(id) : Promise.resolve({ ok: false, why: 'next-start' })))
+    deps.ipc.handle('extensions:turn-on', (_e, id: unknown, bySignIn: unknown): Promise<ExtensionTurnedOn> => (typeof id === 'string' ? this.turnOnLive(id, bySignIn === true) : Promise.resolve({ ok: false, why: 'next-start' })))
   }
 
   /**
@@ -263,9 +265,9 @@ export class MainExtensionHost {
 
   /**
    * Turns on, with no restart, an extension of the house that may be (ExtensionManifest.live), when all it brings along may be
-   * too. It counts as on for this process only once tetherd has it.
+   * too. It counts as on for this process only once tetherd has it. `bySignIn`: asked by "Entrar"; marked when it was off.
    */
-  async turnOnLive(id: string): Promise<ExtensionTurnedOn> {
+  async turnOnLive(id: string, bySignIn = false): Promise<ExtensionTurnedOn> {
     const active = this.activeChoices ?? this.choices()
     const product = this.deps.product ?? PRODUCT_EXTENSIONS
     const context = { fromSource: this.fromSource }
@@ -282,7 +284,9 @@ export class MainExtensionHost {
     }
     this.activeChoices = chooseExtension(this.deps.catalog, this.activeChoices ?? active, product, id, true, context)
     if (ids.length) this.deps.log(`extensões: ligadas sem reiniciar: ${ids.join(', ')}`)
-    return { ok: true, ids }
+    // Without the mark it is on all the same.
+    const marked = bySignIn && ids.includes(id) && await this.deps.markBySignIn?.(id).catch(() => false)
+    return { ok: true, ids, ...(marked ? { bySignIn: true } : {}) }
   }
 
   /** Writes one setting and tells both sides. A value main has a schema for is normalized; an unknown key is kept as given (the renderer normalized it). */

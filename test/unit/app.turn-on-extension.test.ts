@@ -12,7 +12,7 @@ import { manifests } from '../../extensions/index.manifests.ts'
 
 type Answer = Awaited<ReturnType<NonNullable<MainHostDeps['daemonTurnOn']>>>
 
-function setup(answer: Answer, initial: Partial<ExtensionChoices> = {}, writes = true) {
+function setup(answer: Answer, initial: Partial<ExtensionChoices> = {}, writes = true, mark?: MainHostDeps['markBySignIn']) {
   let stored = readExtensionsSettings(initial)
   const steps: string[] = []
   const handlers = new Map<string, (...args: unknown[]) => unknown>()
@@ -22,10 +22,11 @@ function setup(answer: Answer, initial: Partial<ExtensionChoices> = {}, writes =
     readSettings: () => stored, writeSettings: s => { steps.push('write'); if (writes) stored = s }, readFile: () => ({}), writeFile: () => {},
     settingsSaved: async () => { steps.push('saved') },
     daemonTurnOn: async () => { steps.push('tetherd'); return answer },
+    ...(mark ? { markBySignIn: async id => { steps.push(`mark ${id}`); return mark(id) } } : {}),
   })
   host.activate()
   const list = (): MainExtensionsList => handlers.get('extensions:list')!({}) as MainExtensionsList
-  return { turnOn: (id: unknown) => handlers.get('extensions:turn-on')!({}, id), stored: () => stored, steps, list }
+  return { turnOn: (id: unknown, bySignIn?: unknown) => handlers.get('extensions:turn-on')!({}, id, bySignIn), stored: () => stored, steps, list }
 }
 
 /** The row of the "Extensões" screen, for a window that activated what main answered. */
@@ -69,5 +70,25 @@ describe('extensions:turn-on', () => {
     }
     const t = setup(['hands'], {}, false)
     assert.deepEqual([await t.turnOn('hands'), t.steps], [{ ok: false, why: 'not-saved' }, ['write']])
+  })
+
+  test('"Entrar" marks what it turned on, once; not when it was on, asked from "Extensões", or not turned on', async () => {
+    const on = ['hands', 'conductor-hands']
+    const yes = async (): Promise<boolean> => true
+    const t = setup(on, {}, true, yes)
+    assert.equal((await t.turnOn('hands', true) as { bySignIn?: true }).bySignIn, true)
+    assert.deepEqual(await t.turnOn('hands', true), { ok: true, ids: [] }, 'again: it was on')
+    assert.deepEqual(t.steps.filter(s => s.startsWith('mark')), ['mark hands'])
+    for (const [other, bySignIn] of [[setup(on, { enabled: ['hands'] }, true, yes), true], [setup(on, {}, true, yes), undefined], [setup('old', {}, true, yes), true]] as const) {
+      assert.ok(!('bySignIn' in (await other.turnOn('hands', bySignIn) as object)))
+      assert.ok(!other.steps.some(s => s.startsWith('mark')))
+    }
+  })
+
+  test('the mark that could not be written does not hold the sign-in', async () => {
+    for (const mark of [async () => false, async () => { throw new Error('disk') }]) {
+      const r = await setup(['hands', 'conductor-hands'], {}, true, mark).turnOn('hands', true) as { ok: boolean }
+      assert.deepEqual([r.ok, 'bySignIn' in r], [true, false])
+    }
   })
 })
