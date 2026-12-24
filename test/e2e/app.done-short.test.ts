@@ -3,6 +3,7 @@
 //   efforts: a tetherd in this process with the real channels and efforts record; the record's clock is moved back while an effort
 //            is made and concluded, so its `closedAt` is real. Screens: the Kanban's "Concluído" column, the Regency's "Concluído".
 //   boards:  closed issues written into the home before the app starts. Screen: a board's closed column.
+// Then "Reabrir" is clicked on an archived one (Kanban and board): it leaves "Concluído" and is back open (Andando on the Kanban).
 // Each in two homes: recent and old ones together, and old ones only.
 // Captures go to DONE_SHOTS_DIR (default C:/atrium/.tmp/done-shots).
 // Run alone: node --test --test-force-exit test/e2e/app.done-short.test.ts   (one E2E at a time: the build is remade)
@@ -29,7 +30,7 @@ import { registerEffortRequests } from '../../extensions/efforts/daemon/requests
 import { openEffortsStore } from '../../extensions/efforts/daemon/store.ts'
 import { EXT_ID } from '../../extensions/efforts/manifest.ts'
 import { removeHome, tempHome, uniquePipe, waitUntil } from '../unit/daemon.helpers.ts'
-import { ask, build, follow, launch as launchBoards, Owner, seedIssue, sleep, writeSettings } from './boards-kit.ts'
+import { ask, build, follow, launch as launchBoards, Owner, seedIssue, sleep, stageNow, writeSettings } from './boards-kit.ts'
 import { confirmComputerOff, turnComputerOff } from './computer-off.ts'
 import { killElectron } from './electron.ts'
 
@@ -206,6 +207,27 @@ async function effortsScenario(kind: Kind): Promise<void> {
     await sizeTo(app, 1500, 2200)
     await capture(page, list, `regency-${kind}-open-full`)
 
+    // ---- "Reabrir" on an archived one, back on the Kanban ----
+    await sizeTo(app, 1500, 900)
+    await page.evaluate(() => window.__tether.ext.efforts.open())
+    await col.locator('.ef-done-all').click()
+    const archived = col.locator('.ef-done-old .ef-dr').first()
+    await archived.waitFor()
+    const reopened = (await archived.getAttribute('data-effort'))!
+    await archived.scrollIntoViewIfNeeded()
+    await capture(page, board, `efforts-kanban-${kind}-before-reopen`)
+    await archived.getByRole('button', { name: /^Reabrir / }).click()
+    const doing = board.locator(`.ef-col[data-status="doing"] .ef-card[data-effort="${reopened}"]`)
+    await doing.waitFor().catch(() => {})
+    await col.locator(`[data-effort="${reopened}"]`).waitFor({ state: 'detached' }).catch(() => {})
+    await sizeTo(app, 1500, 2200)
+    await capture(page, board, `efforts-kanban-${kind}-reopened`)
+    same(`${kind} kanban reopened: in "Andando"`, await doing.isVisible(), true)
+    same(`${kind} kanban reopened: left "Concluído"`, await col.locator(`[data-effort="${reopened}"]`).count(), 0)
+    same(`${kind} kanban reopened: header count`, await col.locator('.ef-col-n').innerText(), String(total - 1))
+    same(`${kind} kanban reopened: archive head`, (await texts(col.locator('.ef-done-sep:visible'))).at(-1)?.toLowerCase(), 'arquivo 22 com mais de 7 dias')
+    same(`${kind} kanban reopened: status on the record`, (await store.get(reopened))?.effort.status, 'doing')
+
     console.log(`efforts ${kind}: ${defects.length} differences`)
     assert.deepEqual(defects, [])
   } finally {
@@ -271,6 +293,26 @@ async function boardScenario(kind: Kind): Promise<void> {
     same(`${kind} board open: older`, await texts(col.locator('[data-act="done-older"]')), ['Ver mais antigos (3)'])
     await sizeTo(app, 1500, 2200)
     await capture(page, pane, `board-${kind}-open`)
+
+    // ---- "Reabrir" on an archived one ----
+    await sizeTo(app, 1500, 900)
+    // The archive's rows come after the recent ones; the newest archived one is the first of them.
+    const archived = col.locator('.bd-dr').nth(recent)
+    const reopened = (await archived.locator('[data-open]').getAttribute('data-open'))!
+    await archived.scrollIntoViewIfNeeded()
+    await capture(page, pane, `board-${kind}-before-reopen`)
+    await archived.getByRole('button', { name: /^Reabrir / }).click()
+    const back = pane.locator(`.bd-kc:not([data-stage="closed"]) [data-open="${reopened}"]`)
+    await back.first().waitFor().catch(() => {})
+    await col.locator(`[data-open="${reopened}"]`).waitFor({ state: 'detached' }).catch(() => {})
+    await sizeTo(app, 1500, 2200)
+    await capture(page, pane, `board-${kind}-reopened`)
+    const stage = await stageNow(page, reopened)
+    console.log(`board ${kind}: reopened ${reopened} is in stage ${stage}`)
+    same(`${kind} board reopened: open on the record`, stage !== 'closed', true)
+    same(`${kind} board reopened: in its open column`, await pane.locator(`.bd-kc[data-stage="${stage}"] [data-open="${reopened}"]:visible`).count(), 1)
+    same(`${kind} board reopened: left "Concluído"`, await col.locator(`[data-open="${reopened}"]`).count(), 0)
+    same(`${kind} board reopened: header count`, (await col.getAttribute('aria-label'))?.split(', ').at(-1), String(total - 1))
     console.log(`board ${kind}: ${defects.length} differences`)
     assert.deepEqual(defects, [])
   } finally {
