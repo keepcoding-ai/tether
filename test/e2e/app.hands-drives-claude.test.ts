@@ -79,9 +79,11 @@ test('hands drives a guia of another engine through the tether MCP', { timeout: 
   const home = tempHome()
   const work = mkdtempSync(join(tmpdir(), 'tether-hands-drives-work-'))
   const soulArgs = ['-S', SOUL_STORE, '-H', SOUL_HOST, '-a', SOUL_AGENT]
+  // claude-soul is retired: on only with its choice written.
+  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { enabled: ['hands', 'claude-soul'] } }))
   writeFileSync(join(home, 'profiles.json'), JSON.stringify({ v: 1, profiles: [
     { id: PROFILE, name: 'Hands (teste)', agent: 'hands', args: [...soulArgs, ...MODE_ARGS] },
-    { id: CS_PROFILE, name: 'Claude pela Soul (teste)', agent: 'claude-soul', args: soulArgs },
+    { id: CS_PROFILE, name: 'Claude Code pelo hands (teste)', agent: 'claude-soul', args: soulArgs },
   ] }))
   const pipe = uniquePipe(home)
   const daemons: Owned[] = []

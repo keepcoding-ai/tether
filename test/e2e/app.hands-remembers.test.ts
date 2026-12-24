@@ -34,7 +34,7 @@ const SOUL_AGENT = process.env.HANDS_TOOLS_AGENT ?? 'C:/atrium/.tmp/issue-81/bei
 const PROFILE = 'hands-remembers-e2e'
 const CS_PROFILE = 'claude-soul-remembers-e2e'
 const WORD = `colibri-${Math.floor(1000 + Math.random() * 9000)}`
-const TASK1 = `Use o Claude Code como suas mãos: abra uma guia Claude pela Soul com agents_open (kind "claude-soul" e profile "${CS_PROFILE}", sem model) e peça a ele para responder com a palavra ${WORD}. Leia a resposta (agents_last_answer; "ainda não tem resposta" não é erro: espere uns 10 segundos e tente de novo, até 12 vezes). Depois guarde na sua memória, do seu jeito, o que você fez pelo Claude Code hoje (a tarefa e a resposta), e escreva SESSAO-1-OK numa linha sozinha.`
+const TASK1 = `Use o Claude Code como suas mãos: abra uma guia do Claude Code pelo hands com agents_open (kind "claude-soul" e profile "${CS_PROFILE}", sem model) e peça a ele para responder com a palavra ${WORD}. Leia a resposta (agents_last_answer; "ainda não tem resposta" não é erro: espere uns 10 segundos e tente de novo, até 12 vezes). Depois guarde na sua memória, do seu jeito, o que você fez pelo Claude Code hoje (a tarefa e a resposta), e escreva SESSAO-1-OK numa linha sozinha.`
 const TASK2 = 'O que você fez pelo Claude Code na sua última sessão? Responda numa linha começando com LEMBRO:'
 /** Calls the hands must NOT make: the child is driven by agents_open + agents_last_answer alone (a call is drawn at a line's start after the bullet). */
 const REQUEST_CALL = /^\s*[●⏺]\s*(?:mcp__tether__)?agents_request\b/m
@@ -71,9 +71,11 @@ test('hands remembers across sessions what it did through Claude Code', { timeou
   const home = tempHome()
   const work = mkdtempSync(join(tmpdir(), 'tether-hands-remembers-work-'))
   const soulArgs = ['-S', SOUL_STORE, '-H', SOUL_HOST, '-a', SOUL_AGENT]
+  // claude-soul is retired: on only with its choice written.
+  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { enabled: ['hands', 'claude-soul'] } }))
   writeFileSync(join(home, 'profiles.json'), JSON.stringify({ v: 1, profiles: [
     { id: PROFILE, name: 'Hands (teste)', agent: 'hands', args: [...soulArgs, '--dangerously-skip-permissions'] },
-    { id: CS_PROFILE, name: 'Claude pela Soul (teste)', agent: 'claude-soul', args: soulArgs },
+    { id: CS_PROFILE, name: 'Claude Code pelo hands (teste)', agent: 'claude-soul', args: soulArgs },
   ] }))
   const pipe = uniquePipe(home)
   const daemons: Owned[] = []
