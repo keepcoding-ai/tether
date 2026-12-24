@@ -10,7 +10,7 @@
 // (stage, owner, tags, desk, pause, what it holds: questions and deliveries) are read from the daemon at the start and after EVERY gesture; a
 // gesture may change only what the person asked for (the diff is asserted exactly), and after each undo the snapshot equals the one before
 // the gesture. At the end everything equals the start except what cannot be undone by design: the approval and the return sent after their 5 s.
-// Plus the count: the whole walk makes no timer of the board but the 5 s hold, a rest with the pass open makes none, a hidden board redraws nothing.
+// Plus the count: the whole walk makes no timer of the board but the 5 s hold and one deadline one-shot (an impeded issue's), a rest with the pass open makes none, a hidden board redraws nothing.
 // Run alone: node --test test/e2e/app.boards-pains.test.ts   (one E2E at a time: the build is remade)
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -460,8 +460,14 @@ test('boards pains: order, one by one, many at once, columns and tidy up, walked
     const whole = await counted(page, app)
     const walkTimers = await page.evaluate(() => (window.__cnt.made as [string, string][]).map(([k, s]) => [k, s] as const))
     const boardMade = walkTimers.filter(([, s]) => /\bat (?:new )?(?:Board\w*|OneFlow|ManyFlow|ViewWatcher|ListView|PanelView|Hold)[. ]/.test(s) && !/Hold\.start/.test(s) && !/onBlur/.test(s))
-    console.log(`walk: timers made ${whole.made} (board's own besides the hold: ${boardMade.length}), requests ${whole.requests} (boards ${whole.boardRequests})`)
-    assert.deepEqual(boardMade.map(([k]) => k), [], 'the whole walk makes no timer of the board but the hold of an approval or return')
+    // A board in sight holds one one-shot aimed at the nearest deadline of its impeded issues (issues/renderer/deadline.ts). Exactly one
+    // is made here: once the approval of 2 is sent, that issue has started, nothing of it is being done and nothing waits, so its summary
+    // says when its owner is asked. Repaints with the same moment keep the timer, so a second one would be churn.
+    const deadlines = boardMade.filter(([, s]) => /\bat DeadlineTimer\.aim\b/.test(s))
+    const others = boardMade.filter((m) => !deadlines.includes(m))
+    console.log(`walk: timers made ${whole.made} (board's own besides the hold: ${others.length}, deadline: ${deadlines.length}), requests ${whole.requests} (boards ${whole.boardRequests})`)
+    assert.deepEqual(others.map(([k]) => k), [], 'the whole walk makes no timer of the board but the hold of an approval or return and the deadline one')
+    assert.equal(deadlines.length, 1, 'one deadline timer for the whole walk')
     await mark(page, app, false)
     // a rest with the pass open on a row: no timer, no frame, no request of the board
     await title(7).focus()
