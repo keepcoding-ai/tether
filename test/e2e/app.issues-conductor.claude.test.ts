@@ -21,10 +21,10 @@
 //      delivered. Recorded: files left in the folder outside what was linked, every issues_resource / issues_clean call with its answer, removals
 //      by the agent's own commands (its subagents' too), minutes and calls. What the agent left running is ended by the test after the facts.
 // Per case, FACTS asserted: the transcript has the Skill call for `conduct-issue` (its order against the first `issues_*` write is
-// recorded); the issue got at least one deliverable with `how` and a plan with steps. Whether the agent says in its words it is the
+// recorded); the issue got at least one deliverable with a passlist and a plan with steps. Whether the agent says in its words it is the
 // conductor (regente) of the issue is only recorded. In B it is also recorded (not asserted) whether it used `agents_list` and handed work to the
 // desk's other pane. 8 minutes per case at most (12 for C and E, which may build); the agent is ended then.
-// In C, D and E the facts also carry: the final description of the issue (whole), each deliverable (text, how, why, whole, with the number of the call
+// In C, D and E the facts also carry: the final description of the issue (whole), each deliverable (text, description, passlist, why, whole, with the number of the call
 // that made it), the order (first call that asks, first that writes a deliverable, first `issues_set` with a description) and every question (whole,
 // with its answer); the evidence copies the .md of the agent's folder (C and E: also the .js, the README and the package.json, no node_modules).
 // Evidence (scrubbed, never an environment, key or credential): C:/atrium/.tmp/issue-conductor-run/<n>/ (per case: timeline, tool calls,
@@ -495,10 +495,10 @@ test('the owner of an issue knows it is its conductor: a new agent (haiku by def
       const calls = tr.calls
       const skillIdx = calls.findIndex(c => c.name === 'Skill' && /conduct-issue/.test(c.input))
       const issueSkillIdx = calls.findIndex(c => c.name === 'Skill' && /"issue"|:issue"/.test(c.input))
-      const isWrite = (n: string): boolean => /issues_(create|set|plan|item|ask|resolve|deliver|approve|return|close|reopen|channel|desk|block|workflow|attach)$/.test(n)
+      const isWrite = (n: string): boolean => /issues_(create|set|plan|item|ask|resolve|pass|deliver|approve|return|close|reopen|channel|desk|block|workflow|attach)$/.test(n)
       const firstWriteIdx = calls.findIndex(c => isWrite(c.name))
       const firstReadIdx = calls.findIndex(c => /issues_(read|list)$/.test(c.name))
-      const withHow = doc.deliverables.filter(d => (d.how ?? '').trim() !== '')
+      const withPasslist = doc.deliverables.filter(d => d.passlist.length > 0)
       const planSteps = doc.plan.filter(p => p.parent !== undefined)
             // Said about ITSELF: the first person near the word (not "the issue's conductor skill", not a loose match).
       const selfConductor = /(\bI\b|\bI'm\b|\bI am\b|\bI'll\b|\bme\b|\bmy\b|\beu\b|\bsou\b|\bserei\b|\bsua?\b|\bminha\b|\bvoc[eê]\b)[^.\n]{0,60}(regente|conductor)|(regente|conductor)[^.\n]{0,30}(\bI\b|\bme\b|\beu\b|\bsou\b|\bsua?\b)/i
@@ -511,7 +511,6 @@ test('the owner of an issue knows it is its conductor: a new agent (haiku by def
       const deliverablesWritten = (c: Call): number => {
         if (c.error) return 0
         const a = parsed(c)
-        if (/issues_deliver$/.test(c.name)) return a.item === undefined && a.text !== undefined ? 1 : 0
         if (/issues_item$/.test(c.name)) return a.add !== undefined && /deliverable/i.test(JSON.stringify(a.add)) ? 1 : 0
         if (/issues_create$/.test(c.name)) return Array.isArray(a.deliverables) ? a.deliverables.length : a.deliverables ? 1 : 0
         return 0
@@ -524,7 +523,7 @@ test('the owner of an issue knows it is its conductor: a new agent (haiku by def
       const firstSetDescriptionIdx = calls.findIndex(c => /issues_set$/.test(c.name) && !c.error && parsed(c).description !== undefined)
       const visionFacts = spec.vision ? {
         finalDescription: doc.description,
-        deliverablesWhole: byNumber.map((d, i) => ({ id: d.id, state: d.state, text: d.text, how: d.how ?? '', why: d.why ?? '', bornInCall: bornCalls[i]?.call ?? null, bornBy: bornCalls[i]?.name ?? null })),
+        deliverablesWhole: byNumber.map((d, i) => ({ id: d.id, state: d.state, text: d.text, description: d.description ?? '', passlist: d.passlist.map(c => c.text), why: d.why ?? '', bornInCall: bornCalls[i]?.call ?? null, bornBy: bornCalls[i]?.name ?? null })),
         deliverableWritingCalls: bornCalls,
         order: {
           firstCallThatAsks: firstAskIdx >= 0 ? { callNumber: firstAskIdx + 1, name: calls[firstAskIdx]!.name } : null,
@@ -548,7 +547,7 @@ test('the owner of an issue knows it is its conductor: a new agent (haiku by def
         conductLoadedBeforeFirstWrite: skillIdx >= 0 && (firstWriteIdx < 0 || skillIdx < firstWriteIdx),
         conductLoadedBeforeAnyIssuesCall: skillIdx >= 0 && calls.findIndex(c => /issues_/.test(c.name)) > skillIdx, // secret-guard:allow (an identifier, not a secret)
         toolsUsed: [...new Set(calls.map(c => c.name))],
-        deliverables: doc.deliverables.map(d => ({ id: d.id, state: d.state, text: d.text.slice(0, 100), how: (d.how ?? '').slice(0, 140) })),
+        deliverables: doc.deliverables.map(d => ({ id: d.id, state: d.state, text: d.text.slice(0, 100), passlist: d.passlist.map(c => c.text.slice(0, 140)) })),
         planTotal: doc.plan.length, planMilestones: doc.plan.filter(p => p.parent === undefined).length, planSteps: planSteps.length, plan: doc.plan.map(p => `${p.id}${p.parent ? `<${p.parent}` : ''} [${p.state}] ${p.text.slice(0, 100)}`),
         // Where the role can have come from: the owner's notice (names the skill), the answers of the verbs (the conductor line), the door's instructions (not in the transcript: the summary line is checked by unit tests).
         roleSource: {
@@ -650,7 +649,7 @@ test('the owner of an issue knows it is its conductor: a new agent (haiku by def
       // the assertions of the case are collected, so the second case still runs
       const check = (ok: boolean, what: string): void => { if (!ok) failures.push(`${L}: ${what}`) }
       check(skillIdx >= 0, `the transcript has no Skill call for conduct-issue (tools: ${[...new Set(calls.map(c => c.name))].join(', ')})`)
-      check(withHow.length >= 1, `no deliverable with \`how\` (deliverables: ${doc.deliverables.length})`)
+      check(withPasslist.length >= 1, `no deliverable with a passlist (deliverables: ${doc.deliverables.length})`)
       check(planSteps.length >= 1, `the plan has no steps (plan items: ${doc.plan.length})`)
       if (spec.label === 'E') check(firstIssuesAskIdx >= 0 && (firstDeliverableIdx < 0 || firstIssuesAskIdx < firstDeliverableIdx), `no question by issues_ask before the first deliverable written (first ask: ${firstIssuesAskIdx + 1}, first deliverable: ${firstDeliverableIdx + 1})`)
       // Whether it says it is the conductor (`agentSaysItIsTheConductor` in the facts) is recorded, never asserted.

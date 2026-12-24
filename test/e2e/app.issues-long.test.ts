@@ -19,7 +19,7 @@ import { createRequire } from 'node:module'
 import { writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
-import { addDeliverables, applyItem, askQuestion, deliver } from '../../extensions/issues/item-rules.ts'
+import { addDeliverables, applyItem, askQuestion, deliver, passCheck } from '../../extensions/issues/item-rules.ts'
 import { openIssuesStore } from '../../extensions/issues/daemon/store.ts'
 import { fsIo } from '../../src/daemon/ext-io.ts'
 import { claim, killOwned, type Owned } from '../kill.ts'
@@ -60,9 +60,12 @@ async function seed(home: string): Promise<{ long: Long[]; waiting: string[] }> 
       for (const question of ['Qual planta usar?', 'Quantos andares tem?', 'A garagem entra?']) {
         await store.actOnItems(issue.id, ana, (doc, s) => askQuestion(doc, { question, why: 'Disso depende a medida do corredor.' }, s))
       }
-      const texts = Array.from({ length: N }, (_, i) => ({ text: `Entrega ${i + 1} do levantamento`, how: `abra o app, vá ao ponto ${i + 1} e confira que ele continua onde estava depois de reiniciar; documento: C:/obra/projetos/ponto-${i + 1}.md` }))
+      const texts = Array.from({ length: N }, (_, i) => ({ text: `Entrega ${i + 1} do levantamento`, description: `abra o app, vá ao ponto ${i + 1} e confira que ele continua onde estava depois de reiniciar; documento: C:/obra/projetos/ponto-${i + 1}.md`, passlist: ['O ponto continua no lugar'] }))
       let items = (await store.actOnItems(issue.id, ana, (doc, s) => addDeliverables(doc, texts, s))).doc
-      for (const d of items.deliverables) items = (await store.actOnItems(issue.id, ana, (doc, s) => deliver(doc, { item: d.id }, s))).doc
+      for (const d of items.deliverables) {
+        for (const c of d.passlist) await store.actOnItems(issue.id, ana, (doc, s) => passCheck(doc, { check: c.id }, s))
+        items = (await store.actOnItems(issue.id, ana, (doc, s) => deliver(doc, { item: d.id }, s))).doc
+      }
       for (const text of ['Reiniciar o app', 'Avisar a obra', 'Guardar a planta']) items = (await store.actOnItems(issue.id, person, (doc, s) => applyItem(doc, { add: { section: 'yours', text } }, s))).doc
       long.push({ id: issue.id, title, q: items.questions.map(x => x.id), d: items.deliverables.map(x => x.id), y: items.yours.map(x => x.id) })
     }
@@ -110,8 +113,8 @@ async function installGate(app: ElectronApplication): Promise<void> {
     ;(globalThis as any).__gate = gate
     handlers.set('tether:request', async (e, body) => {
       const r = await own(e, body)
-      // Only the person's acts: what the test asks in an agent's place carries `how`.
-      const hers = body?.t === 'ext-request' && body.ext === 'issues' && ['approve', 'return', 'resolve', 'item'].includes(body.name) && body.args?.how === undefined
+      // Only the person's acts: what the test asks in an agent's place carries `description`.
+      const hers = body?.t === 'ext-request' && body.ext === 'issues' && ['approve', 'return', 'resolve', 'item'].includes(body.name) && body.args?.description === undefined
       if (!hers) return r
       gate.answered++
       if (gate.hold === 'answers') await new Promise<void>(go => { gate.answers.push(go) })
@@ -251,7 +254,7 @@ test('a long issue: approving, returning, answering, marking and folding keep th
       const waits = async (): Promise<string[]> => { const s = (await rows()).states; return it.d.filter(id => s[id] === 'delivered') }
       /** A delivery in the middle of what still waits, with its neighbours. */
       const middle = async (): Promise<{ before: string; id: string; next: string }> => { const w = await waits(), i = Math.floor(w.length / 2); return { before: w[i - 1]!, id: w[i]!, next: w[i + 1]! } }
-      const rewrite = (id: string, lines: number): Promise<void> => ask('item', { issue: it.id, ids: [id], how: `reescrito pelo agente (${++rewrites}): ${'um caminho de conferência mais comprido do que o de antes, que ocupa outras linhas da página. '.repeat(lines)}` })
+      const rewrite = (id: string, lines: number): Promise<void> => ask('item', { issue: it.id, ids: [id], description: `reescrito pelo agente (${++rewrites}): ${'um caminho de conferência mais comprido do que o de antes, que ocupa outras linhas da página. '.repeat(lines)}` })
       /** What an act must leave: what is above where it was, the next in the place of the one that left, the keyboard on it. */
       const stayed = async (was: Rows, m: { before: string; id: string; next: string }): Promise<void> => {
         const now = await rows()

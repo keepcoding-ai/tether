@@ -1,8 +1,8 @@
 // The issue's own rules (extensions/issues/rules.ts): references, ids, the acts on the issue, stage, what waits for the person,
 // the summary, what stays open at closing and who is told of what.
-import { describe, test } from 'node:test'
+import { before, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { applyItem, approve, askQuestion, deliver, resolveQuestion, returnDeliverable } from '../../extensions/issues/item-rules.ts'
+import { applyItem, approve, askQuestion, deliver, passCheck, resolveQuestion, returnDeliverable } from '../../extensions/issues/item-rules.ts'
 import { applyOutline } from '../../extensions/issues/outline-rules.ts'
 import { whenWords } from '../../extensions/issues/hold-view.ts'
 import { derivePlan, milestoneCounts } from '../../extensions/issues/plan-walk.ts'
@@ -21,6 +21,13 @@ const code = (c: string, words?: RegExp) => (e: unknown): boolean => e instanceo
 const issue = (over: Partial<Issue> = {}): Issue => ({ ...openIssue({ id: 'i_ab12cd3', number: 12, title: 'Deploy', person: PERSON }, ANA).issue, ...over })
 const planned = (outline: string): ItemsDoc => planOf(emptyItems(ANA), outline, ANA)
 const stage = (doc: ItemsDoc, i: Issue = issue()): string => stageOf(i, doc, derivePlan(doc.plan))
+/** Passes every check of the deliverable `id` and delivers it. */
+const give = (doc: ItemsDoc, id: string, stamp = ANA) => deliver(doc.deliverables.find((d) => d.id === id)!.passlist.reduce((now, c) => passCheck(now, { check: c.id }, stamp).doc, doc), { item: id }, stamp)
+/** A new deliverable with one check, delivered. */
+const deliverNew = (doc: ItemsDoc, text: string, stamp = ANA) => {
+  const made = applyItem(doc, { add: { section: 'deliverables', text, passlist: ['abra'] } }, stamp).doc
+  return give(made, made.deliverables.at(-1)!.id, stamp)
+}
 
 describe('who made the last change', () => {
   const who = (i: Issue): [string | undefined, string | undefined, string] => [i.updatedBy, i.updatedByName, i.updated]
@@ -64,7 +71,7 @@ describe('when the issue was tied to its channel', () => {
 describe('who changed an item last', () => {
   test('a change leaves the author and records who changed it: the person in questions and deliverables, another agent in the plan', () => {
     let doc = askQuestion(planned('a'), { question: 'q?' }, BIA).doc
-    doc = deliver(doc, { text: 'PDF', how: 'abra' }, BIA).doc
+    doc = deliverNew(doc, 'PDF', BIA).doc
     const q = resolveQuestion(doc, { item: doc.questions[0]!.id, answer: 'sim' }, GUGA).doc.questions[0]!
     assert.deepEqual([q.by, q.updatedBy, q.updatedByName], ['b1', 'user', 'Guga'])
     const p = applyItem(doc, { ids: [doc.plan[0]!.id], state: 'parked' }, BIA).doc.plan[0]!
@@ -140,10 +147,10 @@ describe('stage', () => {
   const make = (outline: string, ...states: Array<'planned' | 'delivered' | 'approved' | 'returned' | 'parked'>): ItemsDoc => {
     let doc = outline === '' ? emptyItems(ANA) : planned(outline)
     for (const [i, state] of states.entries()) {
-      doc = applyItem(doc, { add: { section: 'deliverables', text: `D${i}` } }, ANA).doc
+      doc = applyItem(doc, { add: { section: 'deliverables', text: `D${i}`, passlist: ['abra'] } }, ANA).doc
       const id = doc.deliverables[doc.deliverables.length - 1]!.id
       if (state === 'parked') doc = applyItem(doc, { ids: [id], state: 'parked' }, ANA).doc
-      if (state !== 'planned' && state !== 'parked') doc = deliver(doc, { item: id, how: 'abra' }, ANA).doc
+      if (state !== 'planned' && state !== 'parked') doc = give(doc, id).doc
       if (state === 'approved') doc = approve(doc, { items: [id] }, GUGA, 'user').doc
       if (state === 'returned') doc = returnDeliverable(doc, { item: id }, GUGA, 'user').doc
     }
@@ -210,9 +217,9 @@ describe('stage', () => {
     assert.equal(stage(make('', 'returned')), 'doing')
   })
   test('a returned deliverable is doing with nothing else moving: its rework parked', () => {
-    let doc = deliver(emptyItems(ANA), { text: 'PDF', how: 'abra' }, ANA).doc
+    let doc = deliverNew(emptyItems(ANA), 'PDF').doc
     doc = returnDeliverable(doc, { item: 'd1' }, GUGA, 'user').doc
-    doc = applyItem(doc, { ids: ['p2'], state: 'parked' }, ANA).doc
+    doc = applyItem(doc, { ids: ['p3'], state: 'parked' }, ANA).doc
     assert.equal(derivePlan(doc.plan).counts.doing, 0)
     assert.equal(stage(doc), 'doing')
     assert.equal(stage(applyItem(doc, { ids: ['d1'], state: 'parked' }, ANA).doc), 'impeded', 'given up on, after it started')
@@ -249,11 +256,11 @@ describe('what is computed', () => {
     let d = askQuestion(emptyItems(ANA), { question: 'Qual?' }, ANA).doc // q1
     d = askQuestion(d, { question: 'Quando?' }, ANA).doc // q2
     d = resolveQuestion(d, { item: 'q1' }, GUGA).doc
-    d = deliver(d, { text: 'PDF', how: 'abra' }, ANA).doc // d3
-    d = applyItem(d, { add: { section: 'deliverables', text: 'Deck' } }, ANA).doc // d4
-    d = applyItem(d, { add: { section: 'deliverables', text: 'Velho' } }, ANA).doc // d5
-    d = applyItem(d, { ids: ['d5'], state: 'parked' }, ANA).doc
-    return applyOutline(d, { outline: 'M\n  x a\n  > b\n  > c\n- d' }, BIA).doc // p6 to p10
+    d = deliverNew(d, 'PDF').doc // d3 (c4)
+    d = applyItem(d, { add: { section: 'deliverables', text: 'Deck' } }, ANA).doc // d5
+    d = applyItem(d, { add: { section: 'deliverables', text: 'Velho' } }, ANA).doc // d6
+    d = applyItem(d, { ids: ['d6'], state: 'parked' }, ANA).doc
+    return applyOutline(d, { outline: 'M\n  x a\n  > b\n  > c\n- d' }, BIA).doc // p7 to p11
   })()
 
   test('withYou: open questions, and deliveries only when the issue is for the person; closed or resting is zero', () => {
@@ -316,9 +323,9 @@ describe('what is computed', () => {
 
   test('closing tells what stays open: questions, live leaves, deliverables not approved', () => {
     const work = openWork(doc, derivePlan(doc.plan))
-    assert.deepEqual([work.questions.map((i) => i.id), work.plan.map((i) => i.text), work.deliverables.map((i) => i.id)], [['q2'], ['b', 'c'], ['d3', 'd4']])
+    assert.deepEqual([work.questions.map((i) => i.id), work.plan.map((i) => i.text), work.deliverables.map((i) => i.id)], [['q2'], ['b', 'c'], ['d3', 'd5']])
     assert.deepEqual(openWorkLines(work), [
-      '1 pergunta em aberto: q2 "Quando?"', '2 itens do plano por terminar: p8 "b", p9 "c"', '2 entregáveis sem aprovação: d3 "PDF", d4 "Deck"',
+      '1 pergunta em aberto: q2 "Quando?"', '2 itens do plano por terminar: p9 "b", p10 "c"', '2 entregáveis sem aprovação: d3 "PDF", d5 "Deck"',
     ])
     const many = planned('a\nb\nc\nd\ne\nf\ng')
     assert.match(openWorkLines(openWork(many, derivePlan(many.plan)))[0]!, /^7 itens .* e mais 2$/)
@@ -327,24 +334,25 @@ describe('what is computed', () => {
 })
 
 describe('notices: tudo aprovado', () => {
-  const two = deliver(deliver(emptyItems(ANA), { text: 'PDF', how: 'x' }, ANA).doc, { text: 'Deck', how: 'y' }, ANA).doc
+  let two: ItemsDoc
+  before(() => { two = deliverNew(deliverNew(emptyItems(ANA), 'PDF').doc, 'Deck').doc }) // d1 (c2), d3 (c4)
   const facts = (i: Issue, d: ItemsDoc): { allApproved: boolean; planLeft: number } => approvalFacts(i, d, derivePlan(d.plan))
   const END = /; tudo aprovado: feche com issues_close \{"issue":"#12"\}$/
   test('aprovar o último fecha a conta e a última linha de approve leva o aviso', () => {
     const first = approve(two, { items: ['d1'] }, GUGA, 'user')
     assert.equal(facts(issue(), first.doc).allApproved, false, 'um entre dois')
     assert.doesNotMatch(noticesOf(issue(), first.entries, facts(issue(), first.doc))[0]!.line, /tudo aprovado/)
-    const last = approve(first.doc, { items: ['d2'] }, GUGA, 'user')
+    const last = approve(first.doc, { items: ['d3'] }, GUGA, 'user')
     const lines = noticesOf(issue(), last.entries, facts(issue(), last.doc))
     assert.match(lines.at(-1)!.line, END)
-    const both = approve(two, { items: ['d1', 'd2'] }, GUGA, 'user')
+    const both = approve(two, { items: ['d1', 'd3'] }, GUGA, 'user')
     const l2 = noticesOf(issue(), both.entries, facts(issue(), both.doc))
     assert.equal(l2.length, 2)
     assert.doesNotMatch(l2[0]!.line, /tudo aprovado/)
     assert.match(l2[1]!.line, END)
   })
   test('pergunta em aberto, entregável parado e issue sem entregável', () => {
-    const asked = askQuestion(deliver(emptyItems(ANA), { text: 'PDF', how: 'x' }, ANA).doc, { question: 'q?' }, ANA)
+    const asked = askQuestion(deliverNew(emptyItems(ANA), 'PDF').doc, { question: 'q?' }, ANA)
     const ok = approve(asked.doc, { items: ['d1'] }, GUGA, 'user')
     assert.equal(facts(issue(), ok.doc).allApproved, false)
     assert.doesNotMatch(noticesOf(issue(), ok.entries, facts(issue(), ok.doc))[0]!.line, /tudo aprovado/)
@@ -357,7 +365,7 @@ describe('notices: tudo aprovado', () => {
   })
   test('o plano decide o final: itens por fazer, parado, yours aberto, 1 e N, e o refazer que terminou sozinho', () => {
     const withPlan = (outline: string): ItemsDoc => ({ ...two, plan: applyOutline(emptyItems(ANA), { outline }, ANA).doc.plan })
-    const text = (d: ItemsDoc): string => { const r = approve(d, { items: ['d1', 'd2'] }, GUGA, 'user'); return noticesOf(issue(), r.entries, facts(issue(), r.doc)).at(-1)!.line }
+    const text = (d: ItemsDoc): string => { const r = approve(d, { items: ['d1', 'd3'] }, GUGA, 'user'); return noticesOf(issue(), r.entries, facts(issue(), r.doc)).at(-1)!.line }
     assert.match(text(withPlan('a')), /; entregas aprovadas; o plano ainda tem 1 item: siga, ou marque o que já fez$/)
     assert.match(text(withPlan('a\nb\nc')), /o plano ainda tem 3 itens: siga/)
     assert.doesNotMatch(text(withPlan('a')), /feche com/)
@@ -369,11 +377,11 @@ describe('notices: tudo aprovado', () => {
     assert.match(text(done), END)
     assert.match(text({ ...two, yours: [{ id: 'y1', text: 'data', state: 'open' } as never] }), END)
     const back = returnDeliverable(two, { item: 'd1', note: 'refaz' }, GUGA, 'user')
-    const again = deliver(back.doc, { item: 'd1', how: 'x' }, ANA)
+    const again = give(back.doc, 'd1')
     assert.match(text(again.doc), END, 'o item Refazer terminou sozinho')
   })
   test('issue de outro agente como to: o dono recebe o aviso, o próprio decisor não', () => {
-    const r = approve(deliver(emptyItems(ANA), { text: 'PDF', how: 'x' }, ANA).doc, { items: ['d1'] }, BIA, 'b1')
+    const r = approve(deliverNew(emptyItems(ANA), 'PDF').doc, { items: ['d1'] }, BIA, 'b1')
     const lines = noticesOf(issue({ to: 'b1' }), r.entries, facts(issue({ to: 'b1' }), r.doc))
     assert.deepEqual(lines.map((n) => n.slot), ['a1'])
     assert.match(lines[0]!.line, END)
@@ -382,7 +390,7 @@ describe('notices: tudo aprovado', () => {
 })
 
 describe('notices', () => {
-  const doc = deliver(emptyItems(ANA), { text: 'PDF', how: 'abra o arquivo' }, ANA)
+  const doc = deliverNew(emptyItems(ANA), 'PDF')
   test('the owner hears of a decision by somebody else: who, the text, the words and how to read it', () => {
     const r = returnDeliverable(doc.doc, { item: 'd1', note: 'falta\na capa' }, GUGA, 'user')
     assert.deepEqual(noticesOf(issue(), r.entries), [{
@@ -391,11 +399,11 @@ describe('notices', () => {
     assert.deepEqual(noticesOf(issue({ owner: 'b1' }), approve(doc.doc, { items: ['d1'], said: 'Guga no canal' }, BIA, 'user').entries), [], 'never to who did it')
     assert.deepEqual(noticesOf(issue({ owner: undefined }), r.entries), [])
   })
-  test('a delivery wakes the agent the issue is for, with how to check, and never the person', () => {
+  test('a delivery wakes the agent the issue is for, with how many checks passed, and never the person', () => {
     assert.deepEqual(noticesOf(issue(), doc.entries), [])
     const [n] = noticesOf(issue({ to: 'b1' }), doc.entries)
     assert.equal(n!.slot, 'b1')
-    assert.match(n!.line, /ana entregou "PDF"\. Como conferir: abra o arquivo/)
+    assert.match(n!.line, /ana entregou "PDF"\. Passou em 1 verificação/)
   })
   test('a step that starts to wait for a question is told to whom the issue is for, with all it takes to answer; the answer tells the owner whose turn it is', () => {
     const bias = issue({ to: 'b1', toName: 'bia' })
@@ -466,9 +474,9 @@ describe('the start of an issue', () => {
 
   test('a deliverable delivered, returned or approved starts it; a new one still to deliver does not', () => {
     const none = emptyItems(ANA)
-    const planned1 = applyItem(none, { add: { section: 'deliverables', text: 'PDF' } }, ANA).doc
+    const planned1 = applyItem(none, { add: { section: 'deliverables', text: 'PDF', passlist: ['abra'] } }, ANA).doc
     assert.equal(after(none, planned1), undefined)
-    const sent = deliver(planned1, { item: 'd1' }, ANA).doc
+    const sent = give(planned1, 'd1').doc
     assert.equal(after(planned1, sent), BIA.at)
     for (const next of [approve(sent, { items: ['d1'] }, GUGA, 'user').doc, returnDeliverable(sent, { item: 'd1', note: 'n' }, GUGA, 'user').doc]) assert.equal(after(sent, next, issue({ started: false })), BIA.at)
   })
@@ -480,15 +488,15 @@ describe('the start of an issue', () => {
     assert.equal(after(doc, next, issue({ started: false })), BIA.at)
     assert.equal(after(doc, applyItem(doc, { ids: ['p2'], text: 'outro' }, BIA).doc, issue({ started: false })), false)
     assert.equal(started(doc, issue({ started: false })), false)
-    const parked = applyItem(deliver(emptyItems(ANA), { text: 'PDF', how: 'x' }, ANA).doc, { ids: ['d1'], state: 'parked' }, ANA).doc
+    const parked = applyItem(deliverNew(emptyItems(ANA), 'PDF').doc, { ids: ['d1'], state: 'parked' }, ANA).doc
     assert.equal(after(parked, applyItem(parked, { ids: ['d1'], state: 'planned' }, BIA).doc, issue({ started: false })), false, 'bringing a parked one back is no work')
   })
 
   test('an old record answers from its items, with the earliest instant they carry, and keeps it when the act removes them', () => {
     const early = planned('x a')
-    const sent = deliver(early, { text: 'PDF', how: 'x' }, BIA).doc
+    const sent = deliverNew(early, 'PDF', BIA).doc
     assert.equal(started(sent), ANA.at)
-    assert.equal(started(deliver(emptyItems(ANA), { text: 'PDF', how: 'x' }, BIA).doc), BIA.at)
+    assert.equal(started(deliverNew(emptyItems(ANA), 'PDF', BIA).doc), BIA.at)
     assert.equal(started(planned('a')), false)
     assert.equal(after(early, applyItem(early, { ids: ['p1'], state: 'planned' }, BIA).doc), ANA.at)
     assert.equal(started(early, issue({ started: BIA.at })), BIA.at)
@@ -504,7 +512,7 @@ describe('the start of an issue', () => {
 
 describe('how the agents are told "#N"', () => {
   test('notices and refusals say #12, never issue#12', () => {
-    const doc = deliver(emptyItems(ANA), { text: 'PDF', how: 'x' }, ANA)
+    const doc = deliverNew(emptyItems(ANA), 'PDF')
     const r = returnDeliverable(doc.doc, { item: 'd1', note: 'falta' }, GUGA, 'user')
     const lines = noticesOf(issue(), r.entries).map((n) => n.line)
     const closed = issue({ closedAt: '2026-12-12T12:00:00.000Z' })

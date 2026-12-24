@@ -44,7 +44,7 @@ async function bench() {
   const home = await mkdtemp(join(tmpdir(), 'tether-issues-blocks-'))
   homes.push(home)
   const ctx = open(home)
-  const born = await ops.createIssue(ctx, ANA, { title: 'Deploy', plan: 'Marco\n  um\n  dois', deliverables: [{ text: 'a tela', how: 'abrir' }] })
+  const born = await ops.createIssue(ctx, ANA, { title: 'Deploy', plan: 'Marco\n  um\n  dois', deliverables: [{ text: 'a tela', description: 'abrir' }] })
   const id = born.summary.id
   return { home, ctx, id, dir: join(home, 'issues', id) }
 }
@@ -289,7 +289,7 @@ function every(): Scene {
   const s = new Scene('Marco\n  Montar a prateleira\n  Pintar')
   s.ask('Qual cor?')
   s.item({ add: { section: 'yours', text: 'Comprar tinta' } }, PERSON)
-  s.deliverables({ text: 'A foto', how: 'abrir' })
+  s.deliverables({ text: 'A foto', description: 'abrir' })
   const by = { at: '2026-12-12T10:00:00.000Z', by: 'a1', byName: 'ana', updated: '2026-12-12T10:00:00.000Z' }
   s.items = { ...s.items, workflow: [{ id: 'r1', text: 'Medir duas vezes', ...by }, { id: 'r2', text: 'Cortar uma', ...by }], dev: [{ id: 'dev1', text: 'Cortou sem medir', why: 'pressa', ...by }] } as never
   return s
@@ -848,8 +848,8 @@ describe('the open block in a row that waits for her', () => {
       assert.equal(parts(row()).includes('BLOCK'), false)
       await t.press(sign(row()))
       placed(row(), 'reopened')
-      // The form of "Resolver" and of "Devolver" (the last button of each).
-      await t.press(row().children.filter((c) => c.dataset.own === 'acts').at(-1))
+      // The form of "Resolver" and of "Devolver".
+      await t.press(row().children.find((c) => c.dataset.own === 'acts' && (c.dataset.act === 'resolve' || c.dataset.act === 'return')))
       assert.equal(parts(row()).includes('field'), true)
       placed(row(), 'the form open')
       await t.press(row().querySelectorAll('button').find((b) => b.dataset.fa === 'cancel'))
@@ -866,7 +866,7 @@ describe('the open block in a row that waits for her', () => {
     placed(row(), 'drawn again')
   })
 
-  test('returned with serves lines and a note: title, block, the lines in their order, the note; repainted and coming from waiting', async () => {
+  test('returned with a note, a passlist and what it serves: title, block, the note, the two together; repainted and coming from waiting', async () => {
     const s = new Scene()
     s.description = '## Visão\n\nA frase.\n\n- v1: um'
     s.act((d, st) => addDeliverables(d, [{ text: 'A foto', why: 'v1 | porque sim' }], st))
@@ -875,9 +875,11 @@ describe('the open block in a row that waits for her', () => {
     s.act((d, st) => applyBlock(d, { item: id, on: true, text: 'um' }, st))
     const t = await tab(s)
     await t.press(sign(t.row(id)!))
-    const order = ['is-ti', 'BLOCK', 'is-sv', 'is-sv-w', 'is-p', 'strip']
+    const order = ['is-ti', 'BLOCK', 'is-p', 'is-db', 'strip']
     await t.emit(s.returnIt(id, 'falta'))
     assert.deepEqual(parts(t.row(id)!), order, 'from waiting')
+    assert.deepEqual(parts(t.row(id)!.querySelector('.is-db')!), ['is-dp', 'is-dv'])
+    assert.deepEqual(parts(t.row(id)!.querySelector('.is-dv')!).slice(-2), ['is-sv', 'is-sv-w'])
     // A topic of the vision reworded: the serves line changes, so the row is filled again with the block already in its place.
     const before = t.row(id)!.querySelector('.is-sv')
     const ev = s.set({ description: 'mudou a visão' }, PERSON)

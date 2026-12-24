@@ -4,8 +4,9 @@ import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { endHolds } from '../../extensions/issues/hold-rules.ts'
 import { dueWords, everyWords, holdOf, holdWords, impededBy, NO_REASON, stepsByQuestion,stepsWords, whenWords } from '../../extensions/issues/hold-view.ts'
-import { applyItem, askQuestion, deliver, resolveQuestion, returnDeliverable } from '../../extensions/issues/item-rules.ts'
+import { applyItem, askQuestion, deliver, passCheck, resolveQuestion, returnDeliverable } from '../../extensions/issues/item-rules.ts'
 import { applyOutline } from '../../extensions/issues/outline-rules.ts'
+import type { ActResult } from '../../extensions/issues/plan-rules.ts'
 import { derivePlan } from '../../extensions/issues/plan-walk.ts'
 import { closeIssue, IssueError, noticesOf, openIssue, parseIssueRef, summaryOf, type IssueFinder, type Stamp } from '../../extensions/issues/rules.ts'
 import { emptyItems, ItemsDoc, Summary, type HoldArgs, type Issue } from '../../extensions/issues/schema.ts'
@@ -23,6 +24,8 @@ const planned = (outline: string): ItemsDoc => applyOutline(emptyItems(ANA), { o
 const block = (doc: ItemsDoc, id: string, hold?: HoldArgs, stamp = ANA) => applyItem(doc, { ids: [id], state: 'blocked', ...(hold ? { hold } : {}) }, stamp, SELF)
 const change = (doc: ItemsDoc, id: string, hold: HoldArgs, stamp = LATER) => applyItem(doc, { ids: [id], hold }, stamp, SELF)
 const step = (doc: ItemsDoc, id = 'p1') => doc.plan.find((i) => i.id === id)!
+/** Passes each check of a deliverable and delivers it. */
+const give = (doc: ItemsDoc, id: string, stamp: Stamp): ActResult => deliver(doc.deliverables.find((d) => d.id === id)!.passlist.reduce((now, c) => passCheck(now, { check: c.id }, stamp).doc, doc), { item: id }, stamp)
 /** The message of the refusal, checked to have the code. */
 function refusal(run: () => unknown, code = 'bad-hold'): string {
   try { run() } catch (e) {
@@ -294,17 +297,18 @@ describe('leaving `blocked`', () => {
     const grown = applyOutline(doc, { outline: 'b', under: 'p2' }, LATER)
     assert.deepEqual(['hold' in step(grown.doc, 'p2'), step(grown.doc, 'p2').state], [false, 'planned'])
     assert.match(grown.entries[0]!.text, /fez de "a" um grupo; estava impedido: falta espaço/)
-    let back = returnDeliverable(deliver(emptyItems(ANA), { text: 'PDF', how: 'abra' }, ANA).doc, { item: 'd1', note: 'capa' }, GUGA, 'user').doc
-    back = block(back, 'p2', DISK).doc
-    const sent = deliver(back, { item: 'd1' }, LATER)
-    assert.deepEqual([step(sent.doc, 'p2').state, 'hold' in step(sent.doc, 'p2')], ['done', false])
+    const made = applyItem(emptyItems(ANA), { add: { section: 'deliverables', text: 'PDF', passlist: ['abra'] } }, ANA).doc
+    let back = returnDeliverable(give(made, 'd1', ANA).doc, { item: 'd1', note: 'capa' }, GUGA, 'user').doc
+    back = block(back, 'p3', DISK).doc
+    const sent = give(back, 'd1', LATER)
+    assert.deepEqual([step(sent.doc, 'p3').state, 'hold' in step(sent.doc, 'p3')], ['done', false])
     assert.ok(sent.entries.some((e) => WAS.test(e.text)))
   })
 
   test('returning a deliverable whose milestone was held keeps the return as the first entry', () => {
     let doc = block(planned('M'), 'p1', DISK).doc
-    doc = applyItem(doc, { add: { section: 'deliverables', text: 'PDF', milestone: 'p1' } }, ANA).doc
-    doc = deliver(doc, { item: 'd2', how: 'abra' }, ANA).doc
+    doc = applyItem(doc, { add: { section: 'deliverables', text: 'PDF', passlist: ['abra'], milestone: 'p1' } }, ANA).doc
+    doc = give(doc, 'd2', ANA).doc
     const r = returnDeliverable(doc, { item: 'd2', note: 'capa' }, GUGA, 'user')
     assert.deepEqual(r.entries.map((e) => e.act), ['return', 'state'])
   })

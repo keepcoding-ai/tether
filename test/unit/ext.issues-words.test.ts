@@ -69,8 +69,8 @@ function full(): Scene {
   s.ask('Qual planta?')
   s.item({ add: { section: 'yours', text: 'Ver o orçamento' } })
   s.deliverables({ text: 'Planta lida' }, { text: 'Corte feito' }, { text: 'Laudo' }, { text: 'Foto' })
-  s.act((d, st) => deliver(d, { item: idOf(s, 'deliverables', 1), how: 'abra o arquivo' }, st))
-  s.act((d, st) => deliver(d, { item: idOf(s, 'deliverables', 2), how: 'abra' }, st))
+  s.deliver(idOf(s, 'deliverables', 1))
+  s.deliver(idOf(s, 'deliverables', 2))
   s.act((d, st) => approve(d, { items: [idOf(s, 'deliverables', 2)] }, st, s.issue.to), PERSON)
   s.issue.tags = ['obra', 'urgente']
   s.issue.channel = 'c_1'
@@ -93,7 +93,7 @@ describe('the table of words', () => {
     assert.deepEqual(COLUMN_NAME, { planning: 'planejando', impeded: 'impedida', doing: 'andando', presenting: 'apresentando', closed: 'encerradas' })
     assert.deepEqual(STATE_WORD, { planned: 'a fazer', doing: 'fazendo', blocked: 'impedido', done: 'feito', parked: 'deixado de lado' })
     assert.deepEqual(PLAN_STATE_NAME, STATE_WORD)
-    assert.deepEqual(SECTION_TITLE, { hold: 'O que impede', vision: 'Visão', needs: 'Precisa de você', deliv: 'Entregas', plan: 'Plano', yours: 'Suas tarefas', attachments: 'Anexos', workflow: 'Workflow' })
+    assert.deepEqual(SECTION_TITLE, { hold: 'O que impede', vision: 'Visão', needs: 'Precisa de você', deliv: 'Entregáveis', plan: 'Plano', yours: 'Suas tarefas', attachments: 'Anexos', workflow: 'Workflow' })
     assert.deepEqual(DELIVERABLE_STATE_NAME, { planned: 'por entregar', delivered: 'espera aval', approved: 'aprovada', returned: 'devolvida', parked: 'deixada de lado' })
     assert.equal(PROP_LABEL.openedBy, 'aberta por')
     assert.deepEqual(PAUSE_NAME, { suspended: 'suspensa', hibernated: 'hibernada' })
@@ -120,7 +120,7 @@ describe('the issue tab', () => {
     const moments: [string, (s: Scene) => void][] = [
       ['planning', () => {}],
       ['doing', (s) => { s.item({ ids: ['p2'], state: 'doing' }) }],
-      ['presenting', (s) => { s.act((d, st) => addDeliverables(d, [{ text: 'Laudo' }], st)); s.act((d, st) => deliver(d, { item: idOf(s, 'deliverables', 0), how: 'abra' }, st)) }],
+      ['presenting', (s) => { s.act((d, st) => addDeliverables(d, [{ text: 'Laudo' }], st)); s.deliver(idOf(s, 'deliverables', 0)) }],
       ['closed', (s) => { s.close() }],
       ['suspended', (s) => { s.issue = pauseIssue(s.issue, 'suspended', { reason: 'espera o contrato' }, stampOf(40)).issue }],
       ['hibernated', (s) => { s.issue = pauseIssue(s.issue, 'hibernated', { reason: 'só no mês que vem' }, stampOf(40)).issue }],
@@ -168,7 +168,7 @@ describe('the issue tab', () => {
     assert.deepEqual(props.map((p) => p.label), ['momento', 'dono', 'para', 'canal', 'aberta por', 'etiquetas', 'aberta em', 'mudou em', 'workflow', 'mesa'])
     assert.deepEqual(leaks([...props.flatMap((p) => [p.label, p.tip ?? '', ...(p.value.kind === 'state' ? [p.value.word, p.value.tip] : [])])]), [])
     const layout = layoutOf(document)
-    assert.deepEqual(layout.sections.map((s) => s.title), ['Precisa de você', 'Entregas', 'Plano', 'Suas tarefas'])
+    assert.deepEqual(layout.sections.map((s) => s.title), ['Precisa de você', 'Entregáveis', 'Plano', 'Suas tarefas'])
     assert.deepEqual(leaks(layout.sections.flatMap((s) => [s.title, s.summary ?? '', s.aside?.text ?? ''])), [])
     const ids = [...[0, 1, 2, 3].map((n) => idOf(scene, 'plan', n)), ...[0, 1, 2].map((n) => idOf(scene, 'deliverables', n))]
     const words = ids.map((id) => { const row = rowOf(document, id); return row && 'word' in row ? row.word : '?' })
@@ -211,7 +211,7 @@ describe('the pad, the quote, the strip and the picker', () => {
     assert.deepEqual(leaks(lines), [])
     assert.equal(quoteView(document, p3)?.state, 'impedido')
     assert.equal(quoteView(document, d3)?.state, 'aprovada')
-    assert.equal(itemFacts(document, d1)?.part, 'Entregas')
+    assert.equal(itemFacts(document, d1)?.part, 'Entregáveis')
     assert.equal(itemFacts(document, idOf(scene, 'questions', 0))?.part, 'Precisa de você')
     assert.equal(itemFacts(document)?.state, 'andando')
   })

@@ -57,7 +57,7 @@ test('issue menus in groups: the ⋯, the right clicks, the pad row and the work
   writeSettings(home, { extensions: { enabled: ['issues', 'channels'] } })
   const pipe = uniquePipe(home)
   // The open one: owner, a plan item, an open question and a delivered deliverable. The closed one: closed.
-  const open = seedIssue(home, 1, OPEN_TITLE, 'doing', [], { owner: GOD, asks: [{ question: 'Posso seguir?' }], deliveries: [{ text: 'A parede pintada', how: 'Veja a sala' }] })
+  const open = seedIssue(home, 1, OPEN_TITLE, 'doing', [], { owner: GOD, asks: [{ question: 'Posso seguir?' }], deliveries: [{ text: 'A parede pintada', passlist: ['Veja a sala'] }] })
   const closed = seedIssue(home, 2, CLOSED_TITLE, 'closed', [], { owner: GOD })
   const own = new Owner()
   try {

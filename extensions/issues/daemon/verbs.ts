@@ -176,13 +176,13 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
   verb({
     name: 'create',
     needsProof: true,
-    description: `Open an issue: a subject the person and agents settle together, with an owner agent (you, by default), questions, your plan, what is left for the person and deliverables she checks. Open one only when the person asks; check \`issues_list\` first for one that already covers it. \`vision\` is the vision of whom the issue is for (\`to\`), in that person's own words: whoever receives the issue knows only what is written, and the deliverables are what realizes it. \`plan\` is an outline: ${OUTLINE_HELP}. Answers its number and id.`,
+    description: `Open an issue: a subject the person and agents settle together, with an owner agent (you, by default), questions, your plan, what is left for the person and the deliverables, which she approves or gives back. Open one only when the person asks; check \`issues_list\` first for one that already covers it. \`vision\` is the vision of whom the issue is for (\`to\`), in that person's own words: whoever receives the issue knows only what is written, and the deliverables are the pieces that make it material. \`plan\` is the way to build them, an outline: ${OUTLINE_HELP}. Answers its number and id.`,
     help: 'Abre uma issue: <título> (--vision, --description, --owner, --to, --tags, --channel, --desk, --plan, --deliverables em JSON).',
     docs: {
       title: 'One line, what the issue is about.', vision: 'One sentence that says the whole, as a fact in the present (the thing, or who it serves, as the subject; never "eu quero"), then the topics in lines `- v1: <Label>. <a fact of that future>`, each understood alone, in the PO\'s words, without the solution. Kept at the start of the description, under `## Visão`.',
       description: 'Markdown: the rest of what is wanted and why.',
-      owner: 'The agent that carries it: slot id or the unique name of a live agent. Default: you.', to: 'Who it is for and checks the deliverables: `user` (the person, the default) or an agent.',
-      tags: 'Short labels.', channel: 'A channel to tie it to: the room name (`obra`, `#obra`) or its id. When the request came in a channel, pass that room; the owner joins it.', workflow: 'A shared workflow (name or id): the issue starts with its rules (`issues_workflow` op list shows them).', desk: 'The desk (its id) the issue lives in. Default: the desk your own pane is in, taken once, now; the person\'s own issues have none. See the ids with `agents_list`.', plan: `The first plan, as an outline: ${OUTLINE_HELP}.`, deliverables: 'What will be delivered: `[{text, how, why?, milestone?, topics?}]`; `how` says how to check it; `topics` says which topics of the vision it serves (`["v2"]`).',
+      owner: 'The agent that carries it: slot id or the unique name of a live agent. Default: you.', to: 'Who it is for and approves or gives back the deliverables: `user` (the person, the default) or an agent.',
+      tags: 'Short labels.', channel: 'A channel to tie it to: the room name (`obra`, `#obra`) or its id. When the request came in a channel, pass that room; the owner joins it.', workflow: 'A shared workflow (name or id): the issue starts with its rules (`issues_workflow` op list shows them).', desk: 'The desk (its id) the issue lives in. Default: the desk your own pane is in, taken once, now; the person\'s own issues have none. See the ids with `agents_list`.', plan: `The first plan, as an outline: ${OUTLINE_HELP}.`, deliverables: 'The pieces that make the vision material: `[{text, description, passlist, why?, milestone?, topics?}]`; `text` is the name, which says which piece it is; `description` says what it is; `passlist` is the set of checks, defined together with the deliverable, that the agent runs on the finished piece to confirm that it matches what was planned (`["…", "…"]`); `topics` says which topics of the vision it serves (`["v2"]`).',
     },
     positional: ['title'],
     async run(ctx, by, a) {
@@ -212,7 +212,7 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
     description: 'Read an issue. The default is short and does not grow with the plan: properties, what waits for the person, what was returned, the milestones in progress with the lines still to do, and the rest counted. For more: `item` (one item; a plan item brings its branch), `section` (one whole list), `activity` (the last entries) or `all` (everything). A blocked step says why, the way out and what makes the tether call the owner to review it.',
     help: 'Lê uma issue: <issue> [item] (--section, --activity, --all).',
     docs: {
-      issue: REF, item: `One item with all its fields. ${IDS} A topic of the vision (v1) brings the deliverables that serve it, and \`file:<name>\` an attachment with its block.`, section: 'One whole list: questions, plan, yours, deliverables, workflow, dev, or used (what the issue has raised on the machine).', activity: `The last ${ACTIVITY_LINES} entries of the activity, who did what.`,
+      issue: REF, item: `One item with all its fields. ${IDS} A deliverable (\`item: "d1"\`) brings its passlist with the ids of the checks. A topic of the vision (v1) brings the deliverables that serve it, and \`file:<name>\` an attachment with its block.`, section: 'One whole list: questions, plan, yours, deliverables, workflow, dev, or used (what the issue has raised on the machine).', activity: `The last ${ACTIVITY_LINES} entries of the activity, who did what.`,
       all: 'The whole issue, no cuts (can be long).',
     },
     positional: ['issue', 'item'],
@@ -272,12 +272,12 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
   verb({
     name: 'item',
     needsProof: true,
-    description: `Change items, or add or remove one, in one write. \`ids\` plus what to change: plan item \`state\` (planned|doing|blocked|done|parked; a group's own state comes from its children, so only planned or parked is written on it), \`hold\` (required with \`state: "blocked"\`, one step at a time: why, the way out and when to review it), \`text\`, \`why\`; deliverable \`how\`, \`milestone\`, \`topics\`, \`state\` (planned or parked); the person's item \`done\`; \`move\` {under, before, after} for plan items. \`add\` {section, text, ...} makes a new one (section: questions|plan|yours|deliverables; plan also takes state, under, before, after; question also detail, suggestion, options; deliverable also how, milestone, topics), alone. \`remove: true\` takes ids out (refused for a group with children, and for what is resolved or approved). ${PLAN_ORDER} Ask with \`issues_ask\`, answer with \`issues_resolve\`, deliver with \`issues_deliver\`.`,
-    help: 'Muda itens: <issue> <ids...> (--state, --hold JSON, --text, --why, --how, --milestone, --topics, --done, --move JSON, --add JSON, --remove).',
+    description: `Change items, or add or remove one, in one write. \`ids\` plus what to change: plan item \`state\` (planned|doing|blocked|done|parked; a group's own state comes from its children, so only planned or parked is written on it), \`hold\` (required with \`state: "blocked"\`, one step at a time: why, the way out and when to review it), \`text\`, \`why\`; deliverable \`description\`, \`milestone\`, \`topics\`, \`state\` (planned or parked); the person's item \`done\`; \`move\` {under, before, after} for plan items. A check of a passlist changes by \`ids: ["c7"]\` with \`text\`, or goes with \`remove: true\`; \`add\` {section: "passlist", under: "d1", text} adds one, and the checks a new deliverable is born with come in \`passlist\`. \`add\` {section, text, ...} makes a new one (section: questions|plan|yours|deliverables; plan also takes state, under, before, after; question also detail, suggestion, options; deliverable also description, passlist, milestone, topics), alone. \`remove: true\` takes ids out (refused for a group with children, and for what is resolved or approved). ${PLAN_ORDER} Ask with \`issues_ask\`, answer with \`issues_resolve\`, deliver with \`issues_deliver\`.`,
+    help: 'Muda itens: <issue> <ids...> (--state, --hold JSON, --text, --why, --description, --milestone, --topics, --done, --move JSON, --add JSON, --remove).',
     docs: {
-      issue: REF, ids: `The items to change, one change for all. ${IDS}`, state: 'planned, doing, blocked, done or parked. `blocked` takes one step and needs `hold`; leaving it takes the impediment away (the activity keeps what it was).',
+      issue: REF, ids: `The items to change, one change for all. ${IDS} A check of a passlist is c and a number (c7).`, state: 'planned, doing, blocked, done or parked. `blocked` takes one step and needs `hold`; leaving it takes the impediment away (the activity keeps what it was).',
       hold: 'Plan step: its impediment, `{reason, plan?, wait, review?}`. `reason`: one line. `wait`, exactly one: `{issue: "#64"}` (it closes), `{question: "q3"}` (an open question of this issue is answered), `{resource: "memory"|"disk", free: 20}` (GB free), `{resource: "internet"}` or `{date: true}` (only the deadline). `plan`: how you will solve it; leave it out only when whom the issue is for solves it by answering the question. `review`: when to review it, `"30m"`, `"2h"`, `"1d"`, a day or a moment, 1 minute to 30 days ahead; left out, 1 day (issue, question) or 2 h (resource); required with `date`. On a step already blocked, send only what changes: `{review: "3h"}`; the deadline changes, it is never taken away. The tether wakes the owner to review it: when the awaited issue closes, the question is answered or the resource fits (it checks memory, disk and internet by itself every 2 minutes), at the deadline, and again after the same interval if nothing changed; so never wait in a loop. When the step starts to wait for a question, whom the issue is for is told, if it is an agent; to ask and block in one call, use `issues_ask` with `holds`.', text: 'New one-line text (one item at a time).', why: 'The reason, in a line or more.',
-      how: 'Deliverable: how to check it.', milestone: 'Deliverable: the plan item it belongs to; "" frees it.', topics: TOPICS, done: 'The person\'s item: true or false.',
+      description: 'Deliverable: what the piece is, in a line or more; "" takes it out.', milestone: 'Deliverable: the plan item it belongs to; "" frees it.', topics: TOPICS, done: 'The person\'s item: true or false.',
       move: 'Plan items: `{under?, before?, after?}`; `under: ""` is the first level; without before/after, the end of the parent.',
       add: 'A new item: `{section, text, why?, ...}`; alone, without ids.', remove: 'true: take the ids out of the issue.',
     },
@@ -319,15 +319,24 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
   verb({
     name: 'deliver',
     needsProof: true,
-    description: 'Deliver something for checking: an existing deliverable (`item`: d…, planned or returned) or a new one (`text`), always with `how` to check it. When what you deliver is a file, attach it first (`issues_attach`) and name it in `file`: the person looks at it from the list before approving. It goes to whom the issue is for. When a returned one is delivered again, its rework in the plan is done.',
-    help: 'Entrega: <issue> (--item d3 | --text "…") --how "como conferir" (--file relatorio.pdf, um anexo da issue; --milestone, --topics).',
+    description: 'Deliver a finished piece: a deliverable of the issue (`item`: d…, planned or returned) whose passlist has every check passed (`issues_pass`); while one is missing it is refused, naming each. Whom the issue is for then approves it or gives it back. When what you deliver is a file, attach it first (`issues_attach`) and name it in `file`: the person looks at it from the list before approving. When a returned one is delivered again, its rework in the plan is done.',
+    help: 'Entrega: <issue> --item d3 (--file relatorio.pdf, um anexo da issue; --milestone, --topics).',
     docs: {
-      issue: REF, item: 'A deliverable already in the issue: d1, d2…', text: 'A new deliverable, born delivered (instead of `item`).', how: 'How to check it. Required for a new one.',
+      issue: REF, item: 'A deliverable already in the issue: d1, d2…',
       file: 'The attachment of this issue to look at before approving, by its name as `issues_read` lists it. Left out, what it had stays; "" takes it out.',
       milestone: 'The plan item it belongs to.', topics: TOPICS,
     },
     positional: ['issue'],
     async run(ctx, by, a) { return answer(await ops.deliverItem(ctx, by, a)) },
+  }),
+  verb({
+    name: 'pass',
+    needsProof: true,
+    description: 'Record that the finished piece passed one check of a deliverable\'s passlist (`check`: c…), one call per check, right after running it on the piece. `passed: false` takes the mark off. `issues_deliver` accepts a deliverable once every check has passed.',
+    help: 'Passa uma verificação da passlist: <issue> --check c7 (--json \'{"passed":false}\' tira a marca).',
+    docs: { issue: REF, check: 'The check: c1, c2…, as `issues_read` shows it.', passed: 'false: take the mark off. Left out: passed.' },
+    positional: ['issue'],
+    async run(ctx, by, a) { return answer(await ops.passItem(ctx, by, a)) },
   }),
   verb({
     name: 'approve',
@@ -493,10 +502,10 @@ export const SUMMARY = 'A living work you and the person share. If you own one, 
 
 /** The door's instructions for the whole namespace, after the summaries and only while they fit: short, and never pushy. */
 export const INSTRUCTIONS = [
-  'Issues are subjects the person and agents settle together: questions for her, your plan, what is hers to do and deliverables she checks.',
+  'Issues are subjects the person and agents settle together: questions for her, your plan, what is hers to do and the deliverables, which she approves or gives back.',
   'Open one only when the person asks; when one is already open for the work, keep it: `issues_list` first, then `issues_read`.',
-  'On an open issue, write each step where it happens (plan, `issues_ask` instead of waiting in the chat, `issues_deliver` with how to check it).',
-  'The owner answers for the issue from start to end: it writes what the person wants, the deliverables with how to check them and the plan,',
+  'On an open issue, write each step where it happens (plan, `issues_ask` instead of waiting in the chat, `issues_pass` for each check, then `issues_deliver`).',
+  'The owner answers for the issue from start to end: it writes what the person wants, the deliverables that make it material, each with a short passlist, and the plan,',
   'hands out the work (to the panes of its desk, or to its own subagents), checks it itself, keeps the issue true at every step and closes it once approved.',
   'Say `#16` to the person. Never put a secret in an issue.',
 ].join('\n')

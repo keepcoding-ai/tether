@@ -461,7 +461,7 @@ describe('agent door MCP server (D5)', () => {
     assert.equal(mcp.wakes('w4'), false, 'relaunched without the channel')
     mcp.revoke('w1')
     assert.equal(mcp.wakes('w1'), false)
-    // Claude pela Soul: Claude Code on the hands' API key drops the development channels, while its stream opens. With the
+    // claude-soul: Claude Code on the hands' API key drops the development channels, while its stream opens. With the
     // delivery on, its launch takes no channel flag, and the open stream does not make it wake (the delivery types instead).
     const on2 = mcp.enableDelivery()
     const cs = claudeSoulAgent

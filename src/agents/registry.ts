@@ -7,7 +7,7 @@
 import type { IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import { toDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import type { AgentName } from '../core/event.ts'
-import type { MotorsOn } from '../core/motor-shown.ts'
+import { isRetiredMotor, type MotorsOn } from '../core/motor-shown.ts'
 import type { Profile, ProfileLaunch } from '../core/profile.ts'
 import { editedLaunch } from './original-edits.ts'
 import type { AttentionOptions } from '../daemon/attention.ts'
@@ -206,8 +206,8 @@ export function isAgentName(x: unknown): x is AgentName {
   return typeof x === 'string' && x !== 'shell' && AGENT_NAME_RE.test(x)
 }
 
-/** "use claude, soul ou shell", from what is registered now. */
+/** "use claude, soul ou shell", from what is registered now; an agent no longer offered is not suggested. */
 export function agentChoices(withShell = true): string {
-  const names = [...agentRegistry.names(), ...(withShell ? ['shell'] : [])]
+  const names = [...agentRegistry.names().filter((n) => !isRetiredMotor(n)), ...(withShell ? ['shell'] : [])]
   return names.length <= 1 ? names.join('') : `${names.slice(0, -1).join(', ')} ou ${names[names.length - 1]}`
 }

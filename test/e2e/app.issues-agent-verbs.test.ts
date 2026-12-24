@@ -262,12 +262,13 @@ setInterval(() => {}, 1000)
       console.log(`B ${step}: ${JSON.stringify(c)}`)
       assert.deepEqual(c, { seals: {}, bells: 0, dots: 0, toast: null }, `${step}: nothing may call the person, and no seal on the tabs of alfa (${slots.alfa}) or beta (${slots.beta}). Next step: find who lit it (extensions/issues/renderer/seal.ts, summary.withYou for an issue whose \`to\` is an agent)`)
     }
-    const forB = await agent('alfa', 'create', { title: 'Pacote para a Beta', to: slots.beta, deliverables: [{ text: 'Pacote', how: 'rode o pacote' }] })
+    const forB = await agent('alfa', 'create', { title: 'Pacote para a Beta', to: slots.beta, deliverables: [{ text: 'Pacote', passlist: ['O pacote roda'] }] })
     const B = forB.issue as string
     const bNum = forB.number as number
     const dB = ((await read(bNum)).deliverables as Json[])[0]!.id as string
     assert.equal((await read(bNum)).summary.to, slots.beta, 'the issue is for beta')
     await quiet('created')
+    for (const c of (await read(bNum)).deliverables[0].passlist as Json[]) await agent('alfa', 'pass', { issue: bNum, check: c.id })
     await agent('alfa', 'deliver', { issue: bNum, item: dB })
     await until(async () => (await read(bNum)).deliverables[0].state === 'delivered', 20_000, 'the delivery in the daemon')
     assert.equal((await read(bNum)).summary.withYou, 0, 'a delivery for an agent does not wait for the person')
@@ -300,9 +301,10 @@ setInterval(() => {}, 1000)
     await quiet('closed')
 
     // ---- control: the same flow for the PERSON lights the seal on alfa's tab, so the checks above can fail ----
-    const forMe = await agent('alfa', 'create', { title: 'Pacote para a pessoa', deliverables: [{ text: 'Pacote', how: 'rode o pacote' }] })
+    const forMe = await agent('alfa', 'create', { title: 'Pacote para a pessoa', deliverables: [{ text: 'Pacote', passlist: ['O pacote roda'] }] })
     const cNum = forMe.number as number
     const dC = ((await read(cNum)).deliverables as Json[])[0]!.id as string
+    for (const c of (await read(cNum)).deliverables[0].passlist as Json[]) await agent('alfa', 'pass', { issue: cNum, check: c.id })
     await agent('alfa', 'deliver', { issue: cNum, item: dC })
     const t0 = Date.now()
     await page.waitForFunction(id => document.querySelector(`.tether-tab[data-slot="${id}"] .attn`)?.className.includes('waiting') === true, slots.alfa, { timeout: 20_000 })

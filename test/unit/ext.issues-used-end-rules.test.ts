@@ -1,7 +1,7 @@
 // How what the issue uses ends (extensions/issues/used-rules.ts): the owner says it, the milestone asks back, closing waits for it.
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { applyItem, deliver, returnDeliverable } from '../../extensions/issues/item-rules.ts'
+import { addDeliverables, applyItem, deliver, passCheck, returnDeliverable } from '../../extensions/issues/item-rules.ts'
 import { applyOutline } from '../../extensions/issues/outline-rules.ts'
 import { derivePlan } from '../../extensions/issues/plan-walk.ts'
 import { IssueError, noticesOf, openWork, openWorkLines } from '../../extensions/issues/rules.ts'
@@ -98,10 +98,12 @@ describe('the milestone asks back', () => {
     assert.deepEqual(ended(left, applyItem(left, { ids: ['p2'], state: 'done' }, ANA).doc), [])
   })
   test('a delivery that finishes the rework ends it too', () => {
-    const first = deliver(emptyItems(ANA), { text: 'PDF', how: 'abrir' }, ANA).doc
+    // d1 with the check c2; the return takes its mark off and makes the rework p3, which u4 serves until.
+    const pass = (d: ItemsDoc): ItemsDoc => passCheck(d, { check: 'c2' }, ANA).doc
+    const first = deliver(pass(addDeliverables(emptyItems(ANA), [{ text: 'PDF', passlist: ['abrir'] }], ANA).doc), { item: 'd1' }, ANA).doc
     const back = returnDeliverable(first, { item: 'd1', note: 'x' }, GUGA, 'user').doc
-    const using = run(back, { add: { ...FOLDER, until: 'p2' } }).doc
-    assert.deepEqual(ended(using, deliver(using, { item: 'd1' }, ANA).doc), [['p2', 'done', ['u3']]])
+    const using = pass(run(back, { add: { ...FOLDER, until: 'p3' } }).doc)
+    assert.deepEqual(ended(using, deliver(using, { item: 'd1' }, ANA).doc), [['p3', 'done', ['u4']]])
   })
   test('the words name the milestone, the entries and the gesture of each kind', () => {
     const before = run(doc(), { add: { ...SERVER, where: 'x', until: 'p2' } }).doc

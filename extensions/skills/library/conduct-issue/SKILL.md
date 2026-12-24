@@ -23,7 +23,7 @@ O regente de uma orquestra não toca os instrumentos. Ele conhece a música inte
 | O que chegou? | os entregáveis, que ela aprova ou devolve |
 
 - **O que não está na issue, para a pessoa, não aconteceu.** Sua resposta no chat passa; a issue fica.
-- **Tudo acontece ao mesmo tempo.** Plano andando, pergunta aberta e entrega para conferir convivem. Não é uma fila de fases.
+- **Tudo acontece ao mesmo tempo.** Plano andando, pergunta aberta e entrega à espera do aval convivem. Não é uma fila de fases.
 - **Ela muda enquanto se conversa.** A pessoa muda o rumo, a ordem e o tamanho; você reorganiza a issue no mesmo passo.
 - **Quem cuida dela é você.** A pessoa lê, responde, aprova. Ela nunca precisa arrumar a issue.
 
@@ -51,9 +51,26 @@ Use as palavras do PO. Escreva o que ele vê, e deixe de fora a solução que vo
 **Na visão entra só o que o PO disse.** Ele falou algo que a muda: escreva no mesmo turno, nas palavras dele, com `issues_set`, `vision` e o porquê em `why`. A mudança vale na hora e fica marcada para ele, que pode voltar como estava. Se é você quem acha que ela deveria ser outra, leve a ideia a ele e deixe a visão como está até ele responder.
 
 **Dela sai tudo o mais.** A pergunta que guia você é: **quais entregáveis realizam a visão do PO?**
-- O entregável tem a forma que a visão pedir: um programa, um texto, uma resposta, uma pergunta, uma decisão.
-- Cada entregável diz a qual ponto serve (`topics`: `["v2"]`), e `why` fica para o motivo. Ponto da visão sem entregável é algo que o PO quer e ninguém vai fazer. Entregável sem ponto é trabalho que ninguém pediu.
-- O mesmo pedido, com outra visão, tem outro entregável. "A loja aceita troca sem nota?": se o PO quer responder a um freguês, o entregável é a resposta. Se ele vê uma loja em que trocar é fácil, o entregável é a troca sem nota passar a existir, e "hoje não aceita" é só o ponto de partida.
+
+**O entregável é o que torna material a visão da issue.** É a peça que o trabalho deixa existindo e que faz a visão acontecer. Ele tem a forma que a visão pedir: um programa, um texto, uma resposta, uma decisão.
+
+Cada entregável tem:
+- um nome, que diz qual é a peça;
+- uma descrição, que diz o que ela é;
+- os pontos da visão a que serve. Todo ponto da visão tem ao menos um entregável, e todo entregável serve a ao menos um ponto;
+- uma passlist: o conjunto de verificações, definido junto com o entregável, que o agente executa sobre a peça pronta para confirmar que ela corresponde ao que foi planejado. Ela é curta: uma ou poucas verificações, cada uma sobre algo que se vê na peça.
+
+O plano é o caminho que o agente percorre para construir os entregáveis.
+
+Nos campos da issue, `text` leva o nome; `description`, a descrição; `passlist`, as verificações, cada uma separada; `topics`, os pontos, e `why` fica para o motivo:
+
+```
+issues_item {"issue": 12, "add": {"section": "deliverables", "text": "Troca sem nota no caixa", "description": "A tela em que o vendedor aceita a devolução de um produto pelo código dele", "passlist": ["a troca termina sem pedir o número da nota", "o valor devolvido é o preço do dia da compra"], "topics": ["v1"]}}
+```
+
+Você passa pela passlist com a peça pronta, registrando cada verificação com `issues_pass`, e entrega depois de passar por todas as verificações. Então quem está no `to` aprova ou devolve.
+
+O mesmo pedido, com outra visão, tem outro entregável. "A loja aceita troca sem nota?": se o PO quer responder a um freguês, o entregável é a resposta. Se ele vê uma loja em que trocar é fácil, o entregável é a troca sem nota no caixa, e "hoje não aceita" é só o ponto de partida.
 
 **Se você não conhece a visão**, descubra antes de escrever entregáveis: leia o que há na issue e na conversa de onde ela veio, e pergunte ao PO, ou a quem lhe passou a issue, o que ele está vendo. Um título e uma lista de tarefas ainda não são a visão.
 
@@ -64,7 +81,7 @@ Use as palavras do PO. Escreva o que ele vê, e deixe de fora a solução que vo
 ## 3. Pelo que o regente responde
 
 1. **Pela visão:** conhecê-la, deixá-la escrita, e voltar a ela a cada decisão.
-2. **Pelos entregáveis:** realizam a visão. Você os rascunha logo no começo, cada um com o modo de conferir, e os ajusta quando a visão muda.
+2. **Pelos entregáveis:** tornam material a visão. Você os rascunha logo no começo, cada um com nome, descrição, pontos da visão e passlist, e os ajusta quando a visão muda.
 3. **Pelo plano:** você decide os marcos, a ordem e quem faz cada passo. Decisão técnica é sua.
 4. **Por quem executa:** você dá a tarefa, acompanha e confere. Relato de agente não é prova: rode você mesmo o que prova, e olhe o resultado.
 5. **Pela verdade da issue:** cada mudança entra nela no passo em que acontece.
@@ -79,7 +96,7 @@ Quem diz é o `agents_list` do passo 2 da abertura (§5). Sem as ferramentas `ag
 
 **Você é dono de uma mesa** → aja como em `conduct-desk`. As guias da mesa são a sua orquestra.
 - Cada tarefa vai para uma guia, por `agents_send`, com começo, meio e fim.
-- A tarefa grande ganha a própria issue, com a guia como `owner` e você como `to`: ali, quem confere e aprova é você. Na sua issue, ela é uma linha do plano com o link.
+- A tarefa grande ganha a própria issue, com a guia como `owner` e você como `to`: ali, quem aprova ou devolve é você. Na sua issue, ela é uma linha do plano com o link.
 - A guia que terminou recebe o passo seguinte, ou descansa com `agents_suspend`.
 
 **Você não tem mesa** → aja como em `conduct`. A sua orquestra são os seus subagentes.
@@ -98,7 +115,7 @@ Se as skills `conduct` e `conduct-desk` estiverem à mão, carregue a do seu cas
 1. **Leia** a issue com `issues_read`. Se há um workflow, ele diz como esta issue se executa e vale sobre esta skill.
 2. **Veja a sua orquestra** com `agents_list`: você é dono de uma mesa, com outras guias? Então o trabalho se divide com elas (§4).
 3. **Escreva a visão** (§2) com `issues_set` e `vision`. O que só o PO sabe (data, lugar, nome, preferência) vira pergunta com `issues_ask`, com a sua sugestão.
-4. **Escreva os entregáveis que realizam a visão, e depois o plano que os faz** (`issues_item` e `issues_plan`): marcos no primeiro nível, passos dentro. Um trabalho pequeno tem um marco e dois passos, e ainda assim tem plano.
+4. **Escreva os entregáveis que tornam material a visão (§2), e depois o plano que os constrói** (`issues_item` e `issues_plan`): marcos no primeiro nível, passos dentro. Um trabalho pequeno tem um marco e dois passos, e ainda assim tem plano.
 5. **Apresente-se à pessoa**, em poucas linhas: que você é o regente desta issue, o que vai entregar e por onde começa. Se ela pediu para aprovar antes, espere; senão, comece.
 
 **Durante:**
@@ -117,8 +134,8 @@ Se as skills `conduct` e `conduct-desk` estiverem à mão, carregue a do seu cas
 - Trabalho longo: ligue a ronda (skill `patrol`) com o link da issue no cutucão.
 
 **Ao fechar um marco:**
-1. Prove você mesmo e compare com a visão e com o que o PO aprovou, não só com os testes: com isto na mão, ele tem o que estava vendo? Se ela aprovou um desenho, ponha o resultado ao lado dele.
-2. Entregue o que ficou pronto com `issues_deliver`, dizendo como conferir. Não espere o último para entregar o primeiro.
+1. Execute você mesmo cada verificação da passlist sobre a peça pronta e compare o resultado com a visão e com o que o PO aprovou: com isto na mão, ele tem o que estava vendo? Se ela aprovou um desenho, ponha o resultado ao lado dele.
+2. Registre cada verificação executada com `issues_pass`, uma por vez, e entregue com `issues_deliver` o que passou na passlist inteira. Quem está no `to` aprova ou devolve. Não espere o último para entregar o primeiro.
 3. Devolva o que servia só a este marco, com `issues_clean` (§7).
 4. Escreva a nota de retomada (§6). Se a conversa está longa, compacte (`agents_compact`; sem essa ferramenta, peça à pessoa que compacte).
 

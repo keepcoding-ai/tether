@@ -83,7 +83,7 @@ const SEEDS: Seed[] = [
 function seed(home: string, s: Seed): void {
   const sc = new Scene(s.outline, { owner: s.owner })
   for (const question of s.asks ?? []) sc.ask(question)
-  if (s.delivery) { sc.deliverables({ text: s.delivery, how: 'Olhe a bandeja' }); sc.deliver(sc.items.deliverables.at(-1)!.id) }
+  if (s.delivery) { sc.deliverables({ text: s.delivery, passlist: ['O ícone aparece na bandeja'] }); sc.deliver(sc.items.deliverables.at(-1)!.id) }
   if (s.hold) {
     const { text, reason, review, wait = { question: sc.items.questions.at(-1)!.id }, ago = 0 } = s.hold
     const step = sc.items.plan.find((p) => p.text === text)!

@@ -36,12 +36,12 @@ test('boards one by one: the line offers it, answer and follow the suggestion, a
   const pipe = uniquePipe(home)
   const seeds: Seed[] = [
     seedIssue(home, 1, 'Escolher a cor da sala', 'planning', [], { owner: GOD, updated: ago(1), asks: [{ question: 'Qual cor para a sala?', suggestion: 'verde' }] }),
-    seedIssue(home, 2, 'Tela de entrada', 'planning', [], { owner: GOD, updated: ago(2), deliveries: [{ text: 'a tela de entrada', how: 'abra a loja' }] }),
+    seedIssue(home, 2, 'Tela de entrada', 'planning', [], { owner: GOD, updated: ago(2), deliveries: [{ text: 'a tela de entrada', passlist: ['abra a loja'] }] }),
     seedIssue(home, 3, 'Revisar o contrato', 'planning', [], { owner: GOD, updated: ago(3), asks: [{ question: 'Qual o prazo?', options: ['hoje', 'amanhã'] }, { question: 'Quem assina?' }] }),
-    seedIssue(home, 4, 'Trocar a lâmpada', 'planning', [], { owner: GOD, updated: ago(4), deliveries: [{ text: 'a lâmpada nova', how: 'ligue o interruptor' }] }),
+    seedIssue(home, 4, 'Trocar a lâmpada', 'planning', [], { owner: GOD, updated: ago(4), deliveries: [{ text: 'a lâmpada nova', passlist: ['ligue o interruptor'] }] }),
     seedIssue(home, 5, 'Pintar a cerca', 'planning', [], { owner: GOD, updated: ago(5) }),
     seedIssue(home, 6, 'Lixar a mesa', 'planning', [], { owner: GOD, updated: ago(6), asks: [{ question: 'Qual lixa?' }] }),
-    seedIssue(home, 7, 'Fechar a conta', 'planning', [], { owner: GOD, updated: ago(7), deliveries: [{ text: 'a conta fechada', how: 'confira o extrato' }] }),
+    seedIssue(home, 7, 'Fechar a conta', 'planning', [], { owner: GOD, updated: ago(7), deliveries: [{ text: 'a conta fechada', passlist: ['confira o extrato'] }] }),
   ]
   const own = new Owner()
   try {

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { DAY_MS, dueCalls, nextCallAt, ownerLine, toLine, watchOf, writeCalls, type Call, type CallWorld } from '../../extensions/issues/hold-watch.ts'
 import { endHolds } from '../../extensions/issues/hold-rules.ts'
 import { reviewedBy, whenWords } from '../../extensions/issues/hold-view.ts'
-import { applyItem, askQuestion, deliver, returnDeliverable } from '../../extensions/issues/item-rules.ts'
+import { applyItem, askQuestion, deliver, passCheck, returnDeliverable } from '../../extensions/issues/item-rules.ts'
 import { applyOutline } from '../../extensions/issues/outline-rules.ts'
 import { derivePlan } from '../../extensions/issues/plan-walk.ts'
 import { parseIssueRef, type IssueFinder, type Stamp } from '../../extensions/issues/rules.ts'
@@ -118,7 +118,8 @@ describe('stopped with nothing on the record', () => {
     assert.equal(stoppedOf(doc, false), undefined)
     assert.equal(stoppedOf(applyItem(doc, { ids: ['p1'], state: 'doing' }, at(T0)).doc), undefined)
     assert.equal(stoppedOf(askQuestion(doc, { question: 'qual?' }, at(T0)).doc), undefined)
-    const delivered = deliver(doc, { text: 'a tela', how: 'abra' }, at(T0)).doc
+    const made = applyItem(doc, { add: { section: 'deliverables', text: 'a tela', passlist: ['abra'] } }, at(T0)).doc
+    const delivered = deliver(passCheck(made, { check: 'c3' }, at(T0)).doc, { item: 'd2' }, at(T0)).doc
     assert.equal(stoppedOf(delivered), undefined)
     assert.equal(stoppedOf(returnDeliverable(delivered, { item: 'd2', note: 'falta' }, at(T0, 'user', 'Guga'), 'user').doc), undefined)
     assert.equal(stoppedOf(block(doc, 'p1', DISK)), undefined)
