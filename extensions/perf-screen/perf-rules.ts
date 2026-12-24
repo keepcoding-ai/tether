@@ -202,7 +202,7 @@ export const TABS_SHOWN = 5
 /** The computer is "busy" from this machine load on, when the process itself used under a third of the time it was late. */
 const BUSY_MACHINE_PCT = 85
 const BUSY_CPU_SHARE = 1 / 3
-/** A blocked loop writes two incidents (the section and the late sample, up to one sample later): they are one freeze. */
+/** How long after a stop the late loop may still be written (one sample), and how far apart a busy computer stops two processes. */
 const SAME_FREEZE_MS = 1100
 /** A part without a reading for this long had stopped; less is only a late line of the ruler. */
 const HOLE_MS = 3 * 60_000
@@ -322,32 +322,55 @@ export function explain(s: StallLite, nameOf: NameOf): { who: string; cause: str
   }
   if (s.culprit) return { who: where, cause: culpritText(s.culprit) + by }
   if (s.slotId) return { who: where, cause: `Trabalho de ${tab()}` }
+  if (s.where === 'main') return { who: where, cause: 'A causa não foi identificada' }
   return { who: UNKNOWN, cause: 'A medição não apontou ninguém' }
 }
 
 /** Long, but nothing stopped: a step that waited (`wall`) or the disk working beside the loop. */
 const isWait = (s: StallLite): boolean => s.wall === true || s.kind === 'slow-io'
 
-/** Which measure of one stop speaks for it: the late loop knows the computer's load, a late key only who suffered. */
-const weight = (s: StallLite): number => (s.kind === 'loop-lag' ? 2 : s.kind === 'key-echo' ? 0 : 1)
+/** Which measure of one stop speaks for it: a requested block says why, the late loop knows the computer's load, a late key only who suffered. */
+const weight = (s: StallLite): number => (s.kind === 'debug-block' ? 3 : s.kind === 'loop-lag' ? 2 : s.kind === 'key-echo' ? 0 : 1)
+
+/** When the stop happened. A requested block is written as it begins; every other measure, once the stop is over (or still going). */
+const spanOf = (s: StallLite): readonly [from: number, to: number] => (s.kind === 'debug-block' ? [s.at, s.at + s.durationMs] : [s.at - s.durationMs, s.at])
+const overlapMs = (a: StallLite, b: StallLite): number => Math.min(spanOf(a)[1], spanOf(b)[1]) - Math.max(spanOf(a)[0], spanOf(b)[0])
+
+/** `s` measured the stop that `seen` measured. */
+function sameStop(s: StallLite, seen: StallLite): boolean {
+  if (s.where === seen.where) {
+    if (overlapMs(s, seen) > 0) return true
+    // The late loop is written at the next sample, so a short section may end just before the delay it seems to start at.
+    const [lag, other] = s.kind === 'loop-lag' ? [s, seen] : [seen, s]
+    const late = lag.at - spanOf(other)[1]
+    return lag.kind === 'loop-lag' && other.kind !== 'loop-lag' && late >= 0 && late <= SAME_FREEZE_MS
+  }
+  // Between processes, only what one of them says about the other: the main's heartbeat blames the window when the main itself
+  // stopped, and a key is late in one process because another one stopped.
+  const echoOf = s.kind === 'key-echo' && seen.where !== 'window'
+  const beatOf = s.kind === 'heartbeat-stall' && seen.where === 'main'
+  return (echoOf || beatOf) && overlapMs(s, seen) >= s.durationMs / 2
+}
 
 /** The freezes of the period, newest first: half a second or more, one entry per stop even when several measures saw it. */
 export function freezesOf(stalls: readonly StallLite[]): StallLite[] {
-  const out: Array<{ s: StallLite; kinds: Set<string> }> = []
-  const open = new Map<string, { s: StallLite; kinds: Set<string> }>()
-  for (const s of stalls.filter(x => x.durationMs >= FREEZE_MS && !isWait(x)).sort((a, b) => a.at - b.at)) {
-    const last = open.get(s.where)
-    if (last && s.at - last.s.at <= SAME_FREEZE_MS && !last.kinds.has(s.kind)) {
-      // The late key names the tab that suffered, not the one to blame: any other measure of the same stop speaks for it.
-      const [main, other] = weight(s) > weight(last.s) ? [s, last.s] : [last.s, s]
-      const slotId = main.slotId ?? (other.kind === 'key-echo' ? undefined : other.slotId)
-      last.kinds.add(s.kind)
-      last.s = { ...main, durationMs: Math.max(main.durationMs, other.durationMs), culprit: main.culprit ?? other.culprit, ...(slotId ? { slotId } : {}) }
-      continue
+  const out: Array<{ s: StallLite; seen: StallLite[] }> = []
+  // The measure that speaks for a stop comes first; each of the others joins one stop at most, so none chains two distinct ones.
+  for (const s of stalls.filter(x => x.durationMs >= FREEZE_MS && !isWait(x)).sort((a, b) => weight(b) - weight(a) || a.at - b.at)) {
+    let best: (typeof out)[number] | undefined
+    let most = -Infinity
+    for (const stop of out) {
+      for (const m of stop.seen) {
+        if (m.where !== stop.s.where || !sameStop(s, m) || overlapMs(s, m) <= most) continue
+        best = stop
+        most = overlapMs(s, m)
+      }
     }
-    const entry = { s, kinds: new Set([s.kind]) }
-    open.set(s.where, entry)
-    out.push(entry)
+    if (!best) { out.push({ s, seen: [s] }); continue }
+    best.seen.push(s)
+    // The late key names the tab that suffered, not the one to blame.
+    const slotId = best.s.slotId ?? (s.kind === 'key-echo' ? undefined : s.slotId)
+    best.s = { ...best.s, durationMs: Math.max(best.s.durationMs, s.durationMs), culprit: best.s.culprit ?? s.culprit, ...(slotId ? { slotId } : {}) }
   }
   // A busy computer stops every process at once: one freeze, the longest.
   const one: StallLite[] = []
@@ -554,7 +577,8 @@ export function historyBands(h: HistoryLite | null, chart: ChartModel | null, no
     const at = [...new Set(Array.from({ length: MEMORY_ROWS + 1 }, (_, i) => Math.round((chart.series.length - 1) * (1 - i / MEMORY_ROWS))))]
     for (const i of at) {
       const p = chart.series[i]!
-      rows.push([i === chart.series.length - 1 ? 'agora' : whenText(p.t, now), ...CHART_BANDS.map(b => memText(p[b.id])), memText(totalOf(p))])
+      const noted = totalOf(p) > 0
+      rows.push([i === chart.series.length - 1 ? 'agora' : whenText(p.t, now), ...CHART_BANDS.map(b => (noted ? memText(p[b.id]) : DASH)), noted ? memText(totalOf(p)) : 'sem anotações'])
     }
   }
   const tally = new Map<string, { n: number; max: number }>()

@@ -127,6 +127,38 @@ test('freezesOf: a busy computer that stopped two processes is one freeze, the l
   assert.deepEqual(list.map(s => [s.where, s.durationMs]), [['window', 1400], ['main', 900]])
 })
 
+test('freezesOf: measures whose time overlaps are one freeze, whatever their hour of writing', () => {
+  // A requested block is written as it begins, the late loop once it is over.
+  const block = freezesOf([stall({ at: 100_000, kind: 'debug-block', durationMs: 11_500 }), stall({ at: 112_000, durationMs: 11_700, culprit: 'req:debug-block' }), stall({ at: 111_600, kind: 'key-echo', durationMs: 1100 })])
+  assert.deepEqual(block.map(s => [s.kind, s.durationMs]), [['debug-block', 11_700]])
+  // The same kind twice over one interval.
+  assert.equal(freezesOf([stall({ at: 200_000, kind: 'slow', durationMs: 5000 }), stall({ at: 203_000, kind: 'slow', durationMs: 8000 })]).length, 1)
+  // The main stopped: its heartbeat says the window did, and the app's key probe was late.
+  const main = freezesOf([stall({ at: 312_000, where: 'main', durationMs: 11_700 }), stall({ at: 311_500, where: 'window', kind: 'heartbeat-stall', durationMs: 11_500 }), stall({ at: 311_400, kind: 'key-echo', durationMs: 1100 })])
+  assert.deepEqual(main.map(s => [s.where, s.durationMs]), [['main', 11_700]])
+})
+
+test('freezesOf: distinct stops stay apart', () => {
+  // A key stuck through two stops joins one of them and does not chain them.
+  assert.equal(freezesOf([stall({ at: 10_000, durationMs: 2000 }), stall({ at: 14_000, durationMs: 2000 }), stall({ at: 14_100, kind: 'key-echo', durationMs: 6000 })]).length, 2)
+  // Two processes stopped at once for reasons of their own.
+  assert.equal(freezesOf([stall({ at: 30_000, durationMs: 3000 }), stall({ at: 30_000, where: 'window', kind: 'long-frame', durationMs: 3000 })]).length, 2)
+  // A short delay of the main does not explain a long silence of the window.
+  assert.equal(freezesOf([stall({ at: 50_000, where: 'main', durationMs: 600 }), stall({ at: 51_000, where: 'window', kind: 'heartbeat-stall', durationMs: 9000 })]).length, 2)
+})
+
+test('explain: an unlabeled stop of the main says where it was and that the cause is not known', () => {
+  assert.deepEqual(explain(stall({ where: 'main' }), names), { who: 'Núcleo do app', cause: 'A causa não foi identificada' })
+})
+
+test('historyBands: an hour with nothing written says so instead of 0 MB', () => {
+  const h = hist()
+  h.points = h.points.slice(30)
+  const rows = historyBands(h, buildScreen(input({ history: h })).chart, T).memory.table!.rows
+  assert.deepEqual(rows.at(-1)!.slice(1), ['—', '—', '—', '—', 'sem anotações'])
+  assert.doesNotMatch(rows[0]!.join(' '), /sem anotações/)
+})
+
 test('seriesOf: a late line keeps the last reading; a long hole is a part that was closed', () => {
   const h = hist()
   h.points = h.points.filter((_, k) => k !== 10 && (k < 20 || k >= 40)).map((p, i) => (i < 5 ? { t: p.t, mb: { tetherd: 256 } } : p))
