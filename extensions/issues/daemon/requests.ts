@@ -9,6 +9,7 @@ import type { TetherDaemon } from '../../../src/daemon/ext-api.ts'
 import type { ErrorCode } from '../../../src/daemon/protocol.ts'
 import { IssueError, USER, type Who } from '../rules.ts'
 import { readArgs, type ArgsName } from '../schema.ts'
+import { cleanMachine } from './clean.ts'
 import * as ops from './ops.ts'
 import { tellAgent } from './talk.ts'
 
@@ -58,6 +59,7 @@ export const ISSUE_REQUESTS: ReadonlyArray<readonly [ArgsName | 'desk-rehome', H
   ['workflow', (c, by, a) => ops.workflowOp(c, by, readArgs('workflow', a))],
   // Always refused to the person, in words: what the issue uses is its owner's to say.
   ['resource', (c, by, a) => ops.useOnMachine(c, by, readArgs('resource', a))],
+  ['clean', (c, by, a) => cleanMachine(c, by, readArgs('clean', a))],
   ['attach', (c, by, a) => ops.attachAny(c, by, readArgs('attach', a))],
   ['detach', (c, by, a) => ops.detachFile(c, by, readArgs('detach', a))],
   ['path', (c, _by, a) => ops.attachmentPath(c, readArgs('path', a))],

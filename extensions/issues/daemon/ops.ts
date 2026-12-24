@@ -26,6 +26,7 @@ import type { Notifier } from './notify.ts'
 import { asList, deviate, joinWf, modelWords, parseRules, parseWf, setRules, wfText } from '../workflow-rules.ts'
 import { ruleChanges } from '../wf-origin.ts'
 import { applyUsed, closeUsed, endedMilestones, endedWords, type EndedMilestone, type UsedResult } from '../used-rules.ts'
+import type { Cleaner } from './clean-run.ts'
 import { pauseLine, type ReadExtras } from './read-view.ts'
 import type { SharedWorkflow, Workflows } from './workflows.ts'
 import type { Acted, ActivityRead, IssuesStore, ItemsRule, ListPage } from './store.ts'
@@ -45,6 +46,8 @@ export interface IssuesCtx {
   desks?: { map(): DeskMap | undefined }
   /** The clock of a read's words ("há 3 dias"); the store keeps its own. Default: the system's. */
   now?: () => number
+  /** What removes folders and files (`clean`); absent in a ctx that cleans nothing. */
+  cleaner?: Cleaner
   /** The shared workflows' folder; absent where workflows are not wired (a ctx of a test that does not use them). */
   workflows?: Workflows
 }
@@ -161,7 +164,7 @@ function finish(ctx: IssuesCtx, r: Acted, ended: EndedMilestone[] = []): ActOutc
 }
 
 /** The one door of every act on the items: whatever ends a milestone here asks back what served only it. */
-async function actOnItems(ctx: IssuesCtx, by: Who, ref: Ref, rule: ItemsRule, detail?: Detail, file?: string): Promise<ActOutcome> {
+export async function actOnItems(ctx: IssuesCtx, by: Who, ref: Ref, rule: ItemsRule, detail?: Detail, file?: string): Promise<ActOutcome> {
   let ended: EndedMilestone[] = []
   const r = await ctx.store.actOnItems((await resolveIssue(ctx, ref)).id, by, (doc, ...rest) => {
     const done = rule(doc, ...rest)

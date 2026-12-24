@@ -16,6 +16,7 @@ import { STAGE_MANY, STAGE_NAME, issueNo } from '../words.ts'
 import { cut, issueUrl, openWorkLines, PAUSE_NAME, type Who } from '../rules.ts'
 import { ARGS, readArgs, type ArgsName, type ArgsOf, type Summary } from '../schema.ts'
 import { endedWords } from '../used-rules.ts'
+import { CLEAN_VERB } from './clean.ts'
 import { inputSchemaOf } from './json-schema.ts'
 import * as ops from './ops.ts'
 import { ACTIVITY_LINES, activityText, agentText, defaultRead, fullRead, hasPlanLines, itemText, PLAN_LEGEND, sectionText, toText } from './read-view.ts'
@@ -432,6 +433,7 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
       return answer(o, { tookIn: o.tookIn }, tail)
     },
   }),
+  verb(CLEAN_VERB),
   verb({
     name: 'attach',
     needsProof: true,

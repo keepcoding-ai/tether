@@ -447,6 +447,8 @@ export const ARGS = {
     what: z.string().optional(), where: z.string().optional(), undo: z.string().optional(), until: z.string().optional(), remove: z.literal(true).optional(),
     state: z.enum(['clean', 'left', 'in-use']).optional(), left: z.string().optional(),
   }).strict(),
+  /** Removes folders and files the issue uses: exactly one of `ids`, `milestone` (what serves until it) and `all`; `keep`: files of them that become attachments first. */
+  clean: z.object({ issue: Ref, ids: z.array(UsedId).min(1).optional(), milestone: PlanId.optional(), all: z.literal(true).optional(), keep: z.array(z.string()).min(1).optional() }).strict(),
   /** A file onto the issue: `path` (a file of this machine, copied in) or `content` (base64) with its `name`. `mark`: its short mark; with `name` alone, the mark of an attachment that is there ("" takes it out). */
   attach: z.object({ issue: Ref, path: z.string().optional(), content: z.string().optional(), name: z.string().optional(), mark: z.string().optional() }).strict(),
   detach: z.object({ issue: Ref, name: z.string() }).strict(),
