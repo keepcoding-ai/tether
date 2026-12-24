@@ -1,7 +1,7 @@
 // The verb `resource` end to end (verbs.ts over ops.ts and a real record in a temporary home): linking, changing and unlinking what
 // the issue uses on the machine, what `read` shows of it, the count of the summary, the event and the screen's document.
 import assert from 'node:assert/strict'
-import { mkdtemp } from 'node:fs/promises'
+import { mkdtemp, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
@@ -36,7 +36,7 @@ async function bench() {
   registerIssueVerbs({ verbs: { register: (v) => { verbs.set(v.name, v); return { dispose: () => {} } }, instructions: () => ({ dispose: () => {} }) }, log: () => {} }, Promise.resolve(ctx))
   const call = async (name: string, args: Record<string, unknown>, who = ANA): Promise<VerbResult> => verbs.get(name)!.run(who, args) as Promise<VerbResult>
   await call('create', { title: 'A', plan: 'Marco\n  passo' })
-  return { ctx, store, call, openStore }
+  return { ctx, store, call, openStore, home }
 }
 const FOLDER = { what: 'a pasta do teste', kind: 'pasta', where: 'C:\\t\\x', until: 'p2' }
 const SERVER = { what: 'o servidor', kind: 'Processo', where: 'http://localhost:4100', undo: 'parar o processo', until: 'a pessoa conferir' }
@@ -71,6 +71,21 @@ test('links, reads, changes and unlinks', async () => {
   assert.equal('used' in (await ops.readDocument(ctx, 1)).summary, false, 'the count is absent when zero')
   assert.equal(events.length, 4)
   assert.deepEqual((await ops.readActivity(ctx, { issue: 1, limit: 4 })).map((e) => e.act), ['unuse', 'edit-used', 'use', 'use'], 'one line per act')
+})
+
+test('an empty list stays out of items.json, so an older tether still opens the issue; read back, it is always a list', async () => {
+  const { store, call, openStore, home } = await bench()
+  const id = (await store.list({})).issues[0]!.id
+  const onDisk = async (): Promise<Record<string, any>> => JSON.parse(await readFile(join(home, 'issues', id, 'items.json'), 'utf8')) as Record<string, any>
+  const readBack = async (): Promise<string[]> => { const s = openStore(); await s.ready; const { used } = (await s.get(id)).doc; await s.dispose(); return used.map((u) => u.id) }
+  assert.equal('used' in await onDisk(), false, 'after create')
+  await call('plan', { issue: 1, outline: 'Outro marco' })
+  assert.deepEqual([(await onDisk()).rev, 'used' in await onDisk(), await readBack()], [2, false, []], 'after an act')
+
+  const [u] = data(await call('resource', { issue: 1, add: { ...FOLDER, until: 'o fim' } })).items as string[]
+  assert.deepEqual([(await onDisk()).used.map((x: { id: string }) => x.id), await readBack()], [[u], [u]])
+  await call('resource', { issue: 1, ids: [u], remove: true })
+  assert.deepEqual(['used' in await onDisk(), await readBack()], [false, []], 'after the only one is unlinked')
 })
 
 test('one bad one refuses all; another agent, the person and a caller with no proof are refused', async () => {
