@@ -11,8 +11,8 @@
 import { manifests } from '../../../extensions/index.manifests.ts'
 import { EXTENSIONS_DIR, INSTALLED_FILE, readRegistry } from '../../../app/shared/installed-extensions.ts'
 import { createHash } from 'node:crypto'
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
+import { isAbsolute, join } from 'node:path'
 import type { SlotMeta } from '../event.ts'
 import type { Profile } from '../profile.ts'
 import { createEntityStore, serializeEntity } from '../storage/entity-store.ts'
@@ -23,7 +23,7 @@ import { exportSettings, importSettings } from './codecs/settings.ts'
 import { exportSlots, importSlots } from './codecs/slots.ts'
 import { ensureRing, systemKeyStore, type KeyStore } from './keystore.ts'
 import { reconcileKeyring, type KeyringStatus } from './keyring.ts'
-import { readPlaceMap, writePlaceMap, type PlaceMap } from './places.ts'
+import { holdsHome, isPlaceName, placeRootFor, readPlaceMap, writePlaceMap, type PlaceMap } from './places.ts'
 import type { ConnectResult, ProviderStatus, PullConflict, SyncProvider } from './provider.ts'
 import { findClear, hasSealed, openEntity, sealEntity, SealUnavailable, SEALED_COLLECTIONS, type KeyRing, type LockedField } from './seal.ts'
 
@@ -161,9 +161,23 @@ export interface SyncReport extends ExportReport, ImportReport {
   keyring?: KeyringStatus
 }
 
+/** Why a slot of the folder does not exist here yet: its place has no folder on this machine, or its args are still sealed. */
+export type WaitingFor = { place: string; rel: string } | { locked: true }
+
+/** A folder the person gave to a waiting pane that cannot be used; the message is hers to read. Nothing was changed. */
+export class FolderRefused extends Error {
+  readonly code: 'not-waiting' | 'locked' | 'no-folder' | 'home' | 'not-inside'
+  constructor(code: FolderRefused['code'], message: string) { super(message); this.code = code }
+}
+
 export interface SyncEngine {
   exportAll(): Promise<ExportReport>
   importAll(): Promise<ImportReport>
+  /**
+   * The person says which folder of this machine is the one the waiting slot lives in: its place gets that folder and every
+   * slot that waited for the place is created. No network: what changed goes out in the next sync. Throws FolderRefused.
+   */
+  giveFolder(slotId: string, folder: string): Promise<ExportReport & ImportReport>
   sync(): Promise<SyncReport>
   connect(): Promise<SyncReport>
   status(): Promise<ProviderStatus>
@@ -206,6 +220,8 @@ interface EngineState {
    * Their panes are on the desks without a slot, and the app must not take them for orphans (app/main/layout-file.ts reads this).
    */
   waiting: string[]
+  /** What each one of `waiting` waits for, by slot id (the pane says it, and `giveFolder` maps it). */
+  waitingFor: Record<string, WaitingFor>
   /** Profiles renamed on this machine only, because their shared name was taken here: the export sends the shared one. */
   localNames: LocalNames
 }
@@ -223,16 +239,27 @@ function readState(home: string): EngineState {
   const base: Record<string, string> = {}
   if (isObject(doc) && isObject(doc.base)) for (const [k, v] of Object.entries(doc.base)) if (typeof v === 'string') base[k] = v
   const waiting = isObject(doc) && Array.isArray(doc.waiting) ? doc.waiting.filter((x): x is string => typeof x === 'string') : []
+  const waitingFor: Record<string, WaitingFor> = {}
+  const reasons = isObject(doc) && isObject(doc.waitingFor) ? doc.waitingFor : {}
+  for (const id of waiting) {
+    const r = Object.hasOwn(reasons, id) ? reasons[id] : undefined
+    if (!isObject(r)) continue
+    if (r.locked === true) waitingFor[id] = { locked: true }
+    else if (isPlaceName(r.place) && typeof r.rel === 'string') waitingFor[id] = { place: r.place, rel: r.rel }
+  }
+  // A state of an older tether has no reasons: the next sync imports again and learns them.
+  const unexplained = waiting.some((id) => !waitingFor[id])
   const localNames: LocalNames = {}
   if (isObject(doc) && isObject(doc.localNames)) {
     for (const [id, n] of Object.entries(doc.localNames)) if (isObject(n) && typeof n.from === 'string' && typeof n.to === 'string') localNames[id] = { from: n.from, to: n.to }
   }
-  return { base, needsImport: isObject(doc) && doc.needsImport === true, waiting, localNames }
+  return { base, needsImport: unexplained || (isObject(doc) && doc.needsImport === true), waiting, waitingFor, localNames }
 }
 
 function writeState(home: string, s: EngineState): void {
   mkdirSync(home, { recursive: true })
-  writeJsonAtomic(join(home, STATE_FILE), { v: 1, base: s.base, ...(s.needsImport ? { needsImport: true } : {}), ...(s.waiting.length > 0 ? { waiting: s.waiting } : {}), ...(Object.keys(s.localNames).length > 0 ? { localNames: s.localNames } : {}) })
+  const waitingFor = Object.fromEntries(s.waiting.flatMap((id) => (s.waitingFor[id] ? [[id, s.waitingFor[id]]] : [])))
+  writeJsonAtomic(join(home, STATE_FILE), { v: 1, base: s.base, ...(s.needsImport ? { needsImport: true } : {}), ...(s.waiting.length > 0 ? { waiting: s.waiting, waitingFor } : {}), ...(Object.keys(s.localNames).length > 0 ? { localNames: s.localNames } : {}) })
 }
 
 /** The next sync imports the folder even when the pull brings nothing (keys arrived: what was locked may open now). */
@@ -515,11 +542,14 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
     if (se.changed.keybindings) plan.keybindings = se.keybindings
     const waitingBefore = new Set(readState(home).waiting)
     const waiting = uniqSorted([...sr.pending.map((p) => p.slotId), ...lockedOut])
+    const waitingFor: Record<string, WaitingFor> = {}
+    for (const p of sr.pending) waitingFor[p.slotId] = { place: p.place, rel: (entities['slots']![p.slotId] as { cwd: { rel: string } }).cwd.rel }
+    for (const id of lockedOut) waitingFor[id] = { locked: true }
     if (Object.keys(plan).length > 0) {
       // Before the desks land: an import cut short must not leave their panes looking like orphans.
       const before = readState(home)
       // The local names too: cut short, the next export must already know them.
-      writeState(home, { ...before, waiting: uniqSorted([...before.waiting, ...waiting]), localNames: { ...before.localNames, ...pr.localNames } })
+      writeState(home, { ...before, waiting: uniqSorted([...before.waiting, ...waiting]), waitingFor: { ...before.waitingFor, ...waitingFor }, localNames: { ...before.localNames, ...pr.localNames } })
       await ports.apply(plan)
     }
 
@@ -549,7 +579,7 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
     for (const id of keepLocal) newBase[`settings/${id}`] = baseBefore[`settings/${id}`]!
     for (const [uid, mode] of modes) if (mode === 'keep') newBase[`${HABITS_COLLECTION}/${uid}`] = baseBefore[`${HABITS_COLLECTION}/${uid}`]!
     for (const [key, v] of Object.entries(baseBefore)) if (v === HELD && Object.hasOwn(newBase, key)) newBase[key] = HELD // still to be sent
-    writeState(home, { base: newBase, needsImport: false, waiting, localNames: pr.localNames })
+    writeState(home, { base: newBase, needsImport: false, waiting, waitingFor, localNames: pr.localNames })
 
     const skipped = [...unreadable, ...(hr?.skipped ?? []).map((id) => `${HABITS_COLLECTION}/${id}`), ...pr.skipped.map((id) => `profiles/${id}`), ...(lr?.skipped ?? []), ...sr.skipped.map((id) => `slots/${id}`)]
     if (!layoutOk) skipped.push('layout')
@@ -573,6 +603,26 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
     }
   }
 
+  const isDir = (path: string): boolean => { try { return statSync(path).isDirectory() } catch { return false } }
+
+  async function giveFolderNow(slotId: string, folder: string): Promise<ExportReport & ImportReport> {
+    reread()
+    const reason = readState(home).waitingFor[slotId]
+    if (!reason) throw new FolderRefused('not-waiting', 'esta guia não espera mais uma pasta; sincronize de novo')
+    if ('locked' in reason) throw new FolderRefused('locked', 'esta guia espera a senha da sincronização, não uma pasta')
+    if (!isAbsolute(folder) || !isDir(folder)) throw new FolderRefused('no-folder', 'a pasta escolhida não existe')
+    const root = placeRootFor(folder, reason.rel, isDir, opts)
+    if (root === undefined) throw new FolderRefused('not-inside', `a pasta escolhida não tem "${reason.rel}" dentro: escolha a pasta que é "${reason.place}" nesta máquina, ou a própria "${reason.rel}"`)
+    if (holdsHome(root, opts)) throw new FolderRefused('home', 'essa é a sua pasta pessoal inteira (ou uma acima dela): escolha uma pasta dentro dela, ou fora')
+    // The export goes first, with the map as it was: a folder already used here under another name (inside the home, say) must
+    // not have its entities rewritten under this place. The import then takes the new map into the base.
+    const ex = await exportNow()
+    writePlaceMap(home, { ...readPlaceMap(home), [reason.place]: root })
+    requestImport(home) // an import cut short is done by the next sync
+    const im = await importNow()
+    return { ...ex, ...im, skipped: uniqSorted([...ex.skipped, ...im.skipped]), born: uniqSorted([...ex.born, ...im.born]) }
+  }
+
   async function cycle(connecting: boolean): Promise<SyncReport> {
     reread()
     const report: SyncReport = {
@@ -583,8 +633,10 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
     if (connecting) report.connect = await provider.connect()
     Object.assign(report, await exportNow()) // before any import: the local desks must be in the folder first
 
+    let imported = false
     const importInto = async (): Promise<void> => {
       const im = await importNow()
+      imported = true
       for (const k of Object.keys(im.applied) as (keyof Applied)[]) report.applied[k] ||= im.applied[k]
       report.born = uniqSorted([...report.born, ...im.born])
       report.pending = im.pending
@@ -620,6 +672,8 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
     }
 
     await pullAndImport()
+    // No import in this cycle: the slots that wait still do, and the report says so.
+    if (!imported) report.pending = Object.entries(readState(home).waitingFor).flatMap(([slotId, w]) => ('place' in w ? [{ slotId, place: w.place }] : []))
     let push = await provider.push()
     for (let tries = 0; !push.pushed && push.reason === 'behind' && tries < BEHIND_RETRIES; tries++) {
       await pullAndImport()
@@ -643,6 +697,7 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
 
   return {
     exportAll: () => serial(() => { reread(); return exportNow() }),
+    giveFolder: (slotId, folder) => serial(() => giveFolderNow(slotId, folder)),
     importAll: () => serial(() => { reread(); return importNow() }),
     sync(): Promise<SyncReport> {
       if (waitingSync) return waitingSync

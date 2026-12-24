@@ -1424,6 +1424,9 @@ ipcMain.handle('tether:connection', (): ConnectionState => connectionState())
 // layout.json keeps its previous content in layout.json.bak on every save and falls back to it (layout-file.ts).
 ipcMain.handle('layout:load', () => loadLayoutFile(mainExec, layoutPath))
 ipcMain.handle('layout:waiting-slots', () => loadWaitingSlots(mainExec, home))
+ipcMain.handle('layout:give-waiting-folder', (_e, slotId: unknown, folder: unknown) =>
+  typeof slotId === 'string' && typeof folder === 'string' ? syncRunner.giveFolder(slotId, folder) : { ok: false, message: 'pedido inválido' })
+syncRunner.onDidChange(s => { if (!s.running) win?.webContents.send('tether:waiting-slots') })
 ipcMain.handle('layout:save', (_e, layout: unknown) => syncRunner.saveLayout(layout)) // held while a sync child runs
 // The renderer asks for this when it reads an older file (v1, v2, v3): layout.json.bak rotates on every save, layout.v<n>.bak
 // keeps the last content of that version for good (a copy: layout.json itself is not touched until the person changes

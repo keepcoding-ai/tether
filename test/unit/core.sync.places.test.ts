@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
-import {
+import { holdsHome, placeRootFor,
   ensureRef,
   fromRef,
   isPlaceName,
@@ -168,5 +168,22 @@ describe('place map on disk', () => {
     }))
     assert.deepEqual(readPlaceMap(home), { ok: '/ok' })
     assert.equal(existsSync(placesPath(home)), true)
+  })
+})
+
+describe('placeRootFor and holdsHome: the folder the person picks for a waiting pane', () => {
+  const win = { platform: 'win32' as const, homedir: 'C:\\Users\\ana' }
+  const has = (...dirs: string[]) => (p: string): boolean => dirs.some((d) => d.toLowerCase() === p.toLowerCase())
+  test('the place itself, or the pane\'s own folder inside it; neither: undefined', () => {
+    assert.equal(placeRootFor('d:\\obra\\', '', has(), win), 'D:\\obra')
+    assert.equal(placeRootFor('D:\\obra', 'casa/planta', has('D:\\obra\\casa\\planta'), win), 'D:\\obra')
+    assert.equal(placeRootFor('D:\\obra\\Casa\\planta', 'casa/planta', has(), win), 'D:\\obra')
+    assert.equal(placeRootFor('D:\\outra', 'casa/planta', has(), win), undefined)
+    assert.equal(placeRootFor('/srv/obra/casa', 'casa', has(), { platform: 'linux', homedir: '/home/ana' }), '/srv/obra')
+    assert.equal(placeRootFor('D:\\obra', '../x', has(), win), undefined)
+  })
+  test('the home folder and what holds it are not a place; what is inside or beside it is', () => {
+    for (const d of ['C:\\Users\\ANA', 'C:\\Users', 'C:\\']) assert.equal(holdsHome(d, win), true, d)
+    for (const d of ['C:\\Users\\ana\\obra', 'D:\\', 'C:\\Users\\anabel']) assert.equal(holdsHome(d, win), false, d)
   })
 })

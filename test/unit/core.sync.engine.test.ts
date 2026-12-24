@@ -6,7 +6,7 @@ import { dirname, join, relative } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import type { SlotMeta } from '../../src/core/event.ts'
 import type { Profile } from '../../src/core/profile.ts'
-import { createSyncEngine, outsideExtensions, requestImport, type ApplyPlan, type SyncEngine, type Working } from '../../src/core/sync/engine.ts'
+import { createSyncEngine, FolderRefused, outsideExtensions, requestImport, type ApplyPlan, type SyncEngine, type Working } from '../../src/core/sync/engine.ts'
 import { KEYRING_FILE, setPassphrase, unlockPassphrase } from '../../src/core/sync/keyring.ts'
 import { memoryKeyStore, type KeyStore } from '../../src/core/sync/keystore.ts'
 import { encodeKey, LOCKED_NOTE, newKey, type KeyRing } from '../../src/core/sync/seal.ts'
@@ -421,6 +421,42 @@ describe('sync engine (in-memory provider)', () => {
     await a.engine.sync()
     const renamed = await b.engine.sync()
     assert.deepEqual([renamed.applied.slots, renamed.born], [true, []], 'a rename is not a birth')
+  })
+
+  test('giveFolder: the place gets the folder, every slot that waited for it is born, and what was here is not rewritten', async () => {
+    const remote = newRemote()
+    const a = machine('a', (d) => fakeProvider(d, remote))
+    const b = machine('b', (d) => fakeProvider(d, remote))
+    const proj = join(root, `outside-${++seq}`, 'proj')
+    const homeOf = (id: string): string => (JSON.parse(readFileSync(join(b.dir, 'slots', `${id}.json`), 'utf8')) as { cwd: { place: string } }).cwd.place
+    a.work.slots = [slot('s7', at(a, 'obra')), slot('s8', proj), slot('s9', join(proj, 'sub'))]
+    a.work.layout = { v: 4, desks: [desk('desk-1', 'Mesa', Object.fromEntries(a.work.slots.map((s) => [s.slotId, terminal(s.slotId, s.cwd)])))], activeDesk: 'desk-1' }
+    await a.engine.connect()
+    await b.engine.connect()
+    const again = await b.engine.sync()
+    assert.deepEqual(again.pending.map((p) => p.slotId), ['s8', 's9'], 'a cycle with nothing to import still says who waits')
+
+    const obra = at(b, 'obra')
+    mkdirSync(obra, { recursive: true })
+    const refused = (code: string) => (e: unknown): boolean => e instanceof FolderRefused && e.code === code
+    await assert.rejects(b.engine.giveFolder('s7', obra), refused('not-waiting'))
+    await assert.rejects(b.engine.giveFolder('s9', obra), refused('not-inside'))
+    await assert.rejects(b.engine.giveFolder('s8', join(obra, 'x')), refused('no-folder'))
+    await assert.rejects(b.engine.giveFolder('s8', at(b, '')), refused('home'))
+    assert.deepEqual(readPlaceMap(b.home), {}, 'a refusal changes nothing')
+
+    // The folder is one B already uses under its home: s7 keeps travelling as home.
+    mkdirSync(join(obra, 'sub'))
+    const r = await b.engine.giveFolder('s9', join(obra, 'sub')) // the pane's own folder: the place is the one above
+    assert.deepEqual([r.born, r.pending], [['s8', 's9'], []])
+    assert.deepEqual(readPlaceMap(b.home), { proj: obra })
+    assert.deepEqual(b.work.slots.map((s) => [s.slotId, s.cwd]), [['s7', obra], ['s8', obra], ['s9', join(obra, 'sub')]])
+    const after = await b.engine.sync()
+    assert.deepEqual([after.written, after.removed, after.pending], [[], [], []])
+    assert.equal(homeOf('s7'), 'home')
+    assert.equal(homeOf('s8'), 'proj')
+    await a.engine.sync()
+    assert.deepEqual(a.work.slots.map((s) => s.cwd), [at(a, 'obra'), proj, join(proj, 'sub')])
   })
 
   test('a waiting slot that leaves without being created is not born; one found created by an import cut short is', async () => {
