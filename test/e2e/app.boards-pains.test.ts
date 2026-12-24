@@ -246,9 +246,9 @@ test('boards pains: order, one by one, many at once, columns and tidy up, walked
     assert.equal(await inField(1), true, 'the keyboard is in the field')
     await page.keyboard.press('Enter')
     await until((s) => s.one.open === id(2))
-    // Its open question is all that made it "doing" (rules.ts `stageOf`): answered, it reads "planning" again.
-    const b1 = await changed('follow the suggestion of 1', ['1.items', '1.stage'])
-    assert.deepEqual([b1[1].stage, cur[1].stage], ['doing', 'planning'])
+    // It never started: an open question leaves it in "planning", before and after the answer (rules.ts `stageOf`).
+    const b1 = await changed('follow the suggestion of 1', ['1.items'])
+    assert.deepEqual([b1[1].stage, cur[1].stage], ['planning', 'planning'])
     assert.match(await foot(), /Respondida: “verde”/)
     await lundo()
     await until((s) => s.one.open === id(1) && s.one.asks > 0)
@@ -347,15 +347,16 @@ test('boards pains: order, one by one, many at once, columns and tidy up, walked
     await lundo()
     await until((s) => s.many.note === undefined && !s.many.busy && s.many.chosen.length === 3)
     await restored('undo of the mesa', bD)
-    // suspend on three, with a reason: they stay in sight, and the "doing" ones read "planning" while paused; one undo resumes exactly those
+    // suspend on three, with a reason: they stay in sight; the "doing" one (7) reads "impeded" while paused, the ones that never started
+    // (1 and 3) stay in "planning"; one undo resumes exactly those
     await choose([1, 3, 7])
     await pane.locator('.bd-lbat [data-k="suspend"]').click()
     await until((s) => /^Suspender 3/.test(s.many.ask || ''))
     await page.keyboard.type('espera o cliente')
     await page.keyboard.press('Enter')
     await until((s) => /suspensas/.test(s.many.note || '') && !s.many.busy)
-    const bS = await changed('suspend 1, 3, 7', ['1.pause', '1.stage', '3.pause', '3.stage', '7.pause', '7.stage'])
-    assert.deepEqual([1, 3, 7].map(n => [bS[n].stage, cur[n].stage]), [['doing', 'planning'], ['doing', 'planning'], ['doing', 'planning']])
+    const bS = await changed('suspend 1, 3, 7', ['1.pause', '3.pause', '7.pause', '7.stage'])
+    assert.deepEqual([1, 3, 7].map(n => [bS[n].stage, cur[n].stage]), [['planning', 'planning'], ['planning', 'planning'], ['doing', 'impeded']])
     for (const n of [1, 3, 7]) assert.equal(await row(n).count(), 1, `issue ${n} stays in sight`)
     await lundo()
     await until((s) => s.many.note === undefined && !s.many.busy && s.many.chosen.length === 3)
