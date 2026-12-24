@@ -533,6 +533,18 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
     }
     const places = readPlaceMap(home)
     const ids = readDeskIds(home)
+    // What was held back for want of a key is newer here than in the folder, or not there at all: this machine's version stands
+    // (else the import would take it for removed elsewhere), until an export can send it.
+    const before = readState(home)
+    const heldKeys = Object.keys(before.base).filter((key) => before.base[key] === HELD)
+    if (heldKeys.length > 0) {
+      const mine = project(work, places, ids, before.localNames, opts).entities
+      for (const key of heldKeys) {
+        const collection = key.slice(0, key.lastIndexOf('/'))
+        const id = key.slice(collection.length + 1)
+        if (Object.hasOwn(mine[collection] ?? {}, id)) (entities[collection] ??= {})[id] = mine[collection]![id]
+      }
+    }
     const pr = importProfiles(entities, work.profiles, places, opts)
     const layoutOk = isObject(work.layout) && work.layout.v === 4
     const lr = layoutOk ? importLayout(entities, work.layout, places, ids, opts) : undefined
@@ -540,7 +552,7 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
     // A settings/keybindings entity whose local projection no longer matches the base was edited after the last
     // export: the folder copy is older, so it must not overwrite it. Keep the local value and leave the old base
     // entry in place, so the next export sees the difference and sends it.
-    const baseBefore = readState(home).base
+    const baseBefore = before.base
     const localProj = exportSettings(work.settings, work.keybindings, opts.localSettings, opts.isOutside).entities['settings'] ?? {}
     const keepLocal = ['settings', 'keybindings'].filter((id) => {
       const old = baseBefore[`settings/${id}`]
@@ -570,14 +582,13 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
     if (hr && Object.keys(hr.habits).length > 0) plan.habits = hr.habits
     if (se.changed.settings) plan.settings = se.settings
     if (se.changed.keybindings) plan.keybindings = se.keybindings
-    const waitingBefore = new Set(readState(home).waiting)
+    const waitingBefore = new Set(before.waiting)
     const waiting = uniqSorted([...sr.pending.map((p) => p.slotId), ...lockedOut])
     const waitingFor: Record<string, WaitingFor> = {}
     for (const p of sr.pending) waitingFor[p.slotId] = { place: p.place, rel: (entities['slots']![p.slotId] as { cwd: { rel: string } }).cwd.rel }
     for (const id of lockedOut) waitingFor[id] = { locked: true }
     if (Object.keys(plan).length > 0) {
       // Before the desks land: an import cut short must not leave their panes looking like orphans.
-      const before = readState(home)
       // The local names too: cut short, the next export must already know them.
       writeState(home, { ...before, waiting: uniqSorted([...before.waiting, ...waiting]), waitingFor: { ...before.waitingFor, ...waitingFor }, localNames: { ...before.localNames, ...pr.localNames } })
       await ports.apply(plan)
@@ -609,7 +620,8 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
     for (const id of keepLocal) newBase[`settings/${id}`] = baseBefore[`settings/${id}`]!
     for (const [uid, mode] of modes) if (mode === 'keep') newBase[`${HABITS_COLLECTION}/${uid}`] = baseBefore[`${HABITS_COLLECTION}/${uid}`]!
     for (const [key, v] of Object.entries(baseBefore)) if (v === HELD && Object.hasOwn(newBase, key)) newBase[key] = HELD // still to be sent
-    writeState(home, { base: newBase, needsImport: false, waiting, waitingFor, localNames: pr.localNames })
+    // Locked only because the key store did not answer: the next sync looks again, even with nothing new in the folder.
+    writeState(home, { base: newBase, needsImport: locked.length > 0 && ringError !== undefined, waiting, waitingFor, localNames: pr.localNames })
 
     const skipped = [...unreadable, ...(hr?.skipped ?? []).map((id) => `${HABITS_COLLECTION}/${id}`), ...pr.skipped.map((id) => `profiles/${id}`), ...(lr?.skipped ?? []), ...sr.skipped.map((id) => `slots/${id}`)]
     if (!layoutOk) skipped.push('layout')

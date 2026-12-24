@@ -4,15 +4,18 @@
 // as the additional authenticated data, under the key that lives outside the repo (keystore.ts).
 //   blob = kid (4 bytes) | nonce (12) | tag (16) | ciphertext
 // A value this machine cannot open (no key with that kid, or a blob that fails the GCM check) does not break the entity:
-// the field is left out (the address) or shows LOCKED_NOTE (the titles), and the ciphertext rides along in the pane's
-// `sealed` marker, so the next export sends it back unchanged.
+// the field is left out (the address) or shows LOCKED_NOTE (the titles), and the ciphertext rides along in the `sealed`
+// marker of the pane's params, so the next export sends it back unchanged.
 // Pure: node:crypto only, no file, no process. The same rule backs the pre-commit guard (findClear / checkFiles).
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto'
 
 export const SEAL_PREFIX = 'enc:v1:'
 /** What a field this machine cannot open shows in its place. */
 export const LOCKED_NOTE = 'cifrado — esta máquina não tem a chave'
-/** The pane key that keeps the ciphertexts this machine could not open (never written to the folder). */
+/**
+ * The key of a pane's `params` that keeps the ciphertexts this machine could not open (never written to the folder). In the
+ * params because dockview saves nothing else of a pane that it does not know: a key of the pane itself is gone once the window saves.
+ */
 export const SEALED_KEY = 'sealed'
 /** The dockview component of a browser tab pane (extensions/browser/manifest.ts WEB_COMPONENT). */
 export const BROWSER_COMPONENT = 'browser-web'
@@ -196,8 +199,20 @@ function walkHolders(collection: string, value: unknown, prev: unknown, visit: (
 }
 
 function markerOf(pane: Obj): Obj | undefined {
-  const m = pane[SEALED_KEY]
+  // On the pane itself: where an older tether kept it.
+  const m = getAt(pane, ['params', SEALED_KEY]) ?? pane[SEALED_KEY]
   return isObject(m) && isObject(m.fields) ? m.fields : undefined
+}
+
+function dropMarker(pane: Obj): void {
+  delete pane[SEALED_KEY]
+  deleteAt(pane, ['params', SEALED_KEY])
+}
+
+/** A pane that shows the note but lost its marker (the window of an older tether saved it): the folder's ciphertexts stand for it. */
+function lostMarker(pane: Obj, prev: Obj | undefined): Obj | undefined {
+  if (!prev || prev.id !== pane.id || !PANE_FIELDS.some((f) => getAt(pane, f.at) === LOCKED_NOTE)) return undefined
+  return Object.fromEntries(PANE_FIELDS.map((f) => [f.name, getAt(prev, f.at)]))
 }
 
 /** The text a field in clear seals to, or undefined when there is nothing in clear to seal. */
@@ -264,7 +279,7 @@ export function sealEntity(collection: string, value: unknown, ring: KeyRing | u
   if (!SEALED_COLLECTIONS.includes(collection)) return value
   const out = structuredClone(value)
   walkHolders(collection, out, prev, (holder, prevHolder, _path, fields, pane) => {
-    const marker = pane ? markerOf(holder) : undefined
+    const marker = pane ? markerOf(holder) ?? lostMarker(holder, prevHolder) : undefined
     for (const f of fields) {
       const cur = getAt(holder, f.at)
       const kept = marker?.[f.name]
@@ -279,7 +294,7 @@ export function sealEntity(collection: string, value: unknown, ring: KeyRing | u
       }
       setAt(holder, f.at, sealText(plain, f.name, ring.keys[0]!))
     }
-    if (pane) delete holder[SEALED_KEY]
+    if (pane) dropMarker(holder)
   })
   return out
 }
@@ -312,8 +327,8 @@ export function openEntity(collection: string, id: string, value: unknown, ring:
       locked.push({ path: `${collection}/${id}${fieldPath(path, f)}`, reason: o.ok ? 'bad' : o.reason })
     }
     if (!pane) return
-    if (Object.keys(marker).length > 0) holder[SEALED_KEY] = { note: LOCKED_NOTE, fields: marker }
-    else delete holder[SEALED_KEY]
+    dropMarker(holder)
+    if (Object.keys(marker).length > 0) setAt(holder, ['params', SEALED_KEY], { note: LOCKED_NOTE, fields: marker })
   })
   return { value: out, locked }
 }
