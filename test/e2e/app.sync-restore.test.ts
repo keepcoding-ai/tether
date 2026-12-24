@@ -6,7 +6,9 @@
 //   2. machine B, empty: she connects to the same repository and types the passphrase; the desk, the panes and the profile come,
 //      hibernated; the agent says its conversation stayed on the other machine, asleep and awake;
 //   3. both sync again: A lost nothing, no word of the conversation is in any object of the repository (history included), and
-//      neither B's window nor its logs carry an error.
+//      neither B's window nor its logs carry an error;
+//   4. the pane whose folder B does not have says so and offers to choose it: chosen (the native dialog is answered in Electron's
+//      main), the pane is born there with the app open, and A loses nothing; closing a waiting pane says, and is, a close on both.
 // Screenshots and both machines' logs in SYNC_RESTORE_SHOTS_DIR (default C:/atrium/.tmp/i51-fotos).
 // Run alone: node --import ./test/svg-hook.mjs --test --test-concurrency=1 test/e2e/app.sync-restore.test.ts
 import { test } from 'node:test'
@@ -123,9 +125,9 @@ class Machine {
   }
 
   /** The window as she sees it (capturePage: the window is hidden). */
-  async shot(name: string): Promise<void> {
+  async shot(name: string, settleMs = 500): Promise<void> {
     await this.page.mouse.move(640, 798)
-    await sleep(500)
+    await sleep(settleMs)
     const b64 = await this.app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0]!.webContents.capturePage()).toPNG().toString('base64'))
     writeFileSync(join(SHOTS, `${name}.png`), Buffer.from(b64, 'base64'))
   }
@@ -196,6 +198,14 @@ class Machine {
 
   paneText(id: string): Promise<string> { return this.page.locator(`.panel[data-slot-id="${id}"]`).innerText() }
 
+  /** The next native "Escolher pasta" answers `path` (the dialog itself never opens). */
+  answerFolder(path: string): Promise<void> {
+    return this.app.evaluate(({ dialog }, p) => { dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [p] })) as unknown as typeof dialog.showOpenDialog }, path)
+  }
+
+  /** A choice of the card inside a pane. */
+  onCard(id: string, action: string): Promise<void> { return this.page.click(`.panel[data-slot-id="${id}"] .panel-overlay [data-action="${action}"]`) }
+
   /** How the stand-in was started on this machine, once per start. */
   starts(id: string): { args: string[]; cwd: string }[] {
     const f = join(this.home, 'bench', `${id}.starts.jsonl`)
@@ -242,6 +252,8 @@ test('a computer restored from the sync repository, by the screen: desk, panes a
   try {
     for (const d of ['casa', 'obra', 'so-em-a']) mkdirSync(join(a.person, d))
     for (const d of ['casa', 'obra']) mkdirSync(join(b.person, d))
+    mkdirSync(join(b.base, 'meu-terreno')) // the same place on B, under another name
+    mkdirSync(join(a.base, 'galpao'))
     mkdirSync(join(a.base, 'terreno')) // outside the person's home: it travels under a place name, unknown to B
     writeFileSync(join(a.home, 'profiles.json'), JSON.stringify({ v: 1, profiles: [{ id: 'arquiteta', name: 'Arquiteta', agent: 'claude', args: [] }] }))
 
@@ -341,14 +353,17 @@ test('a computer restored from the sync repository, by the screen: desk, panes a
     assert.match(await b.paneText(gone), /Escolher outra pasta/)
     await b.shot('14-B-guia-cuja-pasta-nao-existe')
     await b.activate(outside)
-    await sleep(1000)
+    await untilTrue('the card of the waiting guide', async () => /A pasta desta guia ficou na outra máquina/.test(await b.paneText(outside)))
     const waiting = await b.paneText(outside)
-    known.push({ name: 'a guide waiting for a folder says what it waits for', check: () => assert.doesNotMatch(waiting, /Slot desconhecido/) })
-    await b.shot('15-B-guia-que-espera-uma-pasta')
+    assert.match(waiting, /"terreno"/, 'it says which folder it was')
+    assert.match(waiting, /Escolher a pasta/)
+    assert.match(waiting, /sai desta mesa e, na próxima sincronização, também da outra máquina/)
+    assert.doesNotMatch(waiting, /Slot desconhecido|Só remove o painel/)
+    await b.shot('21-B-guia-espera-a-pasta')
 
     // ---- 3. both sync again ----
     const again = await b.syncNow()
-    known.push({ name: 'the popover keeps saying a pane waits for a folder', check: () => assert.match(again, /painel espera/) })
+    assert.match(again, /painel espera/, 'the popover keeps saying a pane waits')
     await b.shot('16-B-sincronizada-de-novo')
     await b.closePopover()
     await a.syncNow()
@@ -371,25 +386,75 @@ test('a computer restored from the sync repository, by the screen: desk, panes a
       assert.ok(text.includes(NAMED), `control: the search sees what did travel (${dir})`)
       for (const w of [ASKED, ANSWERED, TITLED, PASS]) assert.ok(!text.includes(w), `${w} is in ${dir}`)
     }
+    // ---- 4. the guide that waits for a folder ----
+    // Closing it is asked, in words that say it goes from A too; left open, it stays.
+    await b.activate(outside)
+    await b.onCard(outside, 'close')
+    const ask = b.page.locator('dialog.ask[open]')
+    await ask.waitFor()
+    assert.match(await ask.innerText(), /Fechar esta guia também na outra máquina\?/)
+    await b.shot('22-B-fechar-avisa')
+    await ask.getByText('Deixar aberta').click()
+    await ask.waitFor({ state: 'detached' })
+    assert.ok((await b.panes()).includes(outside))
+
+    // A folder that cannot be it is refused on the card, and she may choose again.
+    await b.answerFolder(b.person)
+    await b.onCard(outside, 'give-folder')
+    await untilTrue('the refusal on the card', async () => /Não deu para usar essa pasta: essa é a sua pasta pessoal inteira/.test(await b.paneText(outside)), 60_000)
+    await b.shot('23-B-pasta-recusada')
+
+    const there = join(b.base, 'meu-terreno')
+    const electronPid = b.app.process().pid
+    await b.answerFolder(there)
+    await b.onCard(outside, 'give-folder')
+    await untilTrue('the card says it is on its way', async () => /Abrindo a guia na pasta escolhida/.test(await b.paneText(outside)))
+    await b.shot('24-B-abrindo-na-pasta-escolhida', 0)
+    await untilTrue('the guide is born and runs', async () => (await b.slot(outside).catch(() => undefined))?.status === 'running' && b.starts(outside).length === 1, 60_000)
+    await b.page.waitForSelector('#conn.on')
+    assert.equal(b.starts(outside)[0]!.cwd.toLowerCase(), there.toLowerCase(), 'in the folder she chose')
+    assert.equal(b.app.process().pid, electronPid, 'the app was not reopened')
+    assert.deepEqual((await b.panes()).filter(p => all.includes(p)), all, 'in its own place, with the others')
+    await untilTrue('its screen', async () => (await b.page.evaluate(i => (window as any).__tether.text(i), outside) as string).includes('Agente de teste pronto.'))
+    assert.equal((await b.slot(shell))!.status, 'running', 'the ones that ran still run')
+    await b.shot('25-B-guia-nascida')
+
+    const settled = await b.syncNow()
+    assert.doesNotMatch(settled, /espera/)
+    await b.closePopover()
+    await a.syncNow()
+    await a.closePopover()
+    assert.deepEqual((await a.panes()).filter(p => all.includes(p)), all, 'A lost no pane')
+    assert.deepEqual((await a.slots()).map(s => [s.slotId, s.pid]).sort(), pidsOfA, 'nor a process')
+    assert.equal((await a.slot(outside))!.cwd.toLowerCase(), join(a.base, 'terreno').toLowerCase(), "A's folder is A's")
+    await a.activate(outside)
+    await a.shot('26-A-nao-perdeu-guia')
+
+    // Closing one that waits does what its words say: it goes from both, and only it.
+    const shed = await create('claude', join(a.base, 'galpao'), { name: 'Galpão' })
+    await sleep(1500) // the debounced layout save
+    await a.syncNow()
+    await a.closePopover()
+    await b.syncNow()
+    await b.closePopover()
+    assert.ok((await b.panes()).includes(shed))
+    await b.activate(shed)
+    await untilTrue('it waits too', async () => /"galpao"/.test(await b.paneText(shed)))
+    await b.onCard(shed, 'close')
+    await ask.locator('[data-choice="close-everywhere"]').click()
+    await untilTrue('closed on B', async () => !(await b.panes()).includes(shed))
+    await sleep(1500)
+    await b.syncNow()
+    await b.closePopover()
+    await a.syncNow()
+    await a.closePopover()
+    assert.deepEqual((await a.panes()).filter(p => [...all, shed].includes(p)), all, 'it left A, as the question said, and nothing else did')
+
     for (const m of [a, b]) {
       assert.deepEqual(m.errors, [], `no error in the window of ${m.label}`)
-      assert.deepEqual(m.logErrors(), [], `no error in the logs of ${m.label}`)
-    }
-
-    // ---- what "Fechar painel", the only way out of the waiting guide, does to A ----
-    await b.activate(outside)
-    const close = b.page.locator(`.panel[data-slot-id="${outside}"] [data-action="close"]`)
-    if (/Só remove o painel/.test(waiting)) {
-      await close.click()
-      const discard = b.page.getByText('Descartar e fechar') // the card calls it safe; this asks as if work could be lost
-      if (await discard.waitFor({ timeout: 5_000 }).then(() => true, () => false)) { await b.shot('19-B-fechar-a-guia-que-esperava'); await discard.click() }
-      await untilTrue('closed on B', async () => !(await b.panes()).includes(outside))
-      await sleep(1500) // the debounced layout save
-      await b.syncNow()
-      await a.syncNow()
-      await a.shot('20-A-sem-a-guia')
-      const left = await a.panes()
-      known.push({ name: '"Só remove o painel" on B does not take the guide from A', check: () => assert.deepEqual(left.filter(p => all.includes(p)), all) })
+      // The folder refused above is told in B's log, once; nothing else is.
+      const [told, others] = [m.logErrors().filter(l => l.includes('sync: pasta: falhou') && l.includes('home: ')), m.logErrors().filter(l => !(l.includes('sync: pasta: falhou') && l.includes('home: ')))]
+      assert.deepEqual([told.length, others], [m === b ? 1 : 0, []], `no error in the logs of ${m.label}`)
     }
   } catch (e) {
     for (const m of [a, b]) if (m.page) await m.shot(`falha-${m.label}`).catch(() => {})
