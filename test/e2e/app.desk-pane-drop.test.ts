@@ -3,7 +3,8 @@
 //   1. a tab dragged onto a ⚡ (every one the capsule shows) lights it and opens "Mover…" on that drawer alone; a zone and
 //      "Mover" put the tab there;
 //   2. the same on the Browser's pill;
-//   3. "Mover…" from the tab lists every drawer the capsule shows and the Browser, and moving there through the dialog works.
+//   3. "Mover…" from the tab lists every drawer the capsule shows and the Browser, and moving there through the dialog works;
+//   4. once step 3 filled them and the capsule is set to "Em linha" (the default, "Menu", shows one ⚡), the four ⚡ are shown, and the drag works on the ones step 1 did not have.
 // The counts of drawers are never fixed: the test walks what the capsule and the dialog show.
 // Proof photos: TETHER_SHOTS=<folder> saves numbered PNGs of the drag, the dialog and the arrival; without it, none is taken.
 import { test } from 'node:test'
@@ -169,13 +170,12 @@ test('a tab dropped on a drawer or on the Browser opens "Mover…" there, and th
     void common
 
     // ---- 1. each ⚡ ----
-    for (const [i, bolt] of bolts.entries()) {
+    const dropOnBolt = async (bolt: string, label: string, dragPhoto: boolean, arrivalPhoto: boolean): Promise<void> => {
       console.log(`drop on ${bolt}`)
       const pane = await createShell(page, root)
-      const label = `gaveta-${i + 1}`
       await mark(page, pane, `PAINEL MOVIDO PARA ${label.toUpperCase()}`)
       const control = `#desk-switch .seg.drawer-bolt[data-drop-desk="${bolt}"]`
-      await dragTabTo(page, control, i === 0 ? `${label}-a-arrasto-sobre-o-raio` : undefined)
+      await dragTabTo(page, control, dragPhoto ? `${label}-a-arrasto-sobre-o-raio` : undefined)
       await dialogOpen(page)
       assert.deepEqual(await page.locator('dialog.move .mv-row').evaluateAll(els => els.map(e => (e as HTMLElement).dataset.scope).filter((v, i, a) => a.indexOf(v) === i)), [bolt], 'the dialog shows that drawer alone')
       await page.click(`dialog.move .mv-row[data-scope="${bolt}"]:not(.f)`)
@@ -184,8 +184,9 @@ test('a tab dropped on a drawer or on the Browser opens "Mover…" there, and th
       await page.click('#mv-go')
       await dialogClosed(page)
       await page.waitForFunction(([id, d]) => window.__tether.deskOf(id!) === d, [pane, bolt] as const)
-      if (i === 0) await shootArrival(page, control, bolt, `${label}-c-aberta-com-o-painel`)
+      if (arrivalPhoto) await shootArrival(page, control, bolt, `${label}-c-aberta-com-o-painel`)
     }
+    for (const [i, bolt] of bolts.entries()) await dropOnBolt(bolt, `gaveta-${i + 1}`, i === 0, i === 0)
 
     // ---- 2. the Browser's pill ----
     console.log('drop on the Browser')
@@ -241,6 +242,17 @@ test('a tab dropped on a drawer or on the Browser opens "Mover…" there, and th
       await dialogClosed(page)
       await page.waitForFunction(([id, d]) => window.__tether.deskOf(id!) === d, [pane, target] as const)
     }
+
+    // ---- 4. the drag on the other drawers: inline, the capsule shows one ⚡ per drawer that holds panes (step 3 filled them) ----
+    await page.click('#btn-drawer-menu')
+    await page.getByText('Em linha', { exact: true }).click()
+    await page.keyboard.press('Escape')
+    const shown = () => page.locator('#desk-switch .seg.drawer-bolt[data-drop-desk]').evaluateAll(els => els.map(e => (e as HTMLElement).dataset.dropDesk!))
+    await page.waitForFunction(n => document.querySelectorAll('#desk-switch .seg.drawer-bolt[data-drop-desk]').length === n, drawers.length)
+    const all = await shown()
+    assert.equal(all.length, 4, 'the four ⚡ are shown')
+    assert.deepEqual(all, drawers.map(d => d.id))
+    for (const [i, bolt] of all.entries()) if (!bolts.includes(bolt)) await dropOnBolt(bolt, `gaveta-${i + 1}`, true, true)
   } finally {
     if (app) await killElectron(app, root).catch(() => {})
     for (const d of daemons) await killOwned(d, { tree: true })
