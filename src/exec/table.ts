@@ -21,7 +21,7 @@ const loaders = {
 /** The operations each lazy module exports (exec.table.test.ts checks the lists against the modules). */
 export const lazyNames = {
   agents: ['resolveClaude', 'resolveCodex', 'ensureSettingsFile', 'userNotify', 'resolveShell', 'resolveSoul', 'soulLaunch', 'renamedNode', 'loadSkills', 'materializeSkills'],
-  ext: ['writeTextAtomicDir'],
+  ext: ['writeTextAtomicDir', 'nodeTaskStart', 'nodeTaskRead', 'nodeTaskEnd'],
   hands: ['resolveHands', 'handsLaunch'],
   git: ['gitRun'],
   context: ['contextRead', 'contextComposition'],
