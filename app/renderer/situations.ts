@@ -214,7 +214,7 @@ export function deleteDerivedAgentSituation(a: Pick<DerivedAgent, 'id' | 'name' 
     tone: 'danger',
     icon: 'trash',
     title: `Apagar o agente "${a.name}"?`,
-    context: { icon: KIND_ICON[a.id] ?? 'terminal-window', name: a.name, lines: [a.command, profiles.map(p => p.name).join(', ')], status },
+    context: { icon: KIND_ICON[a.id] ?? 'terminal-window', name: a.name, lines: [a.conductor ? `conduzido por ${a.conductor.agentName}` : a.command, profiles.map(p => p.name).join(', ')], status },
     choices: [
       { id: 'keep', icon: 'arrow-square-out', label: 'Manter o agente', consequence: 'Nada muda.', tone: 'neutral' },
       { id: 'delete', icon: 'trash', label: 'Apagar o agente e os perfis dele', consequence: `${n === 1 ? 'O perfil dele também é apagado.' : `Os ${n} perfis dele também são apagados.`}${panes}`, tone: 'destructive' },
