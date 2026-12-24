@@ -22,7 +22,7 @@ import { samePath, tetherHome, userDir } from '../core/paths.ts'
 import { readProfiles } from '../core/profile-sync.ts'
 import { storageRoots } from '../core/storage/areas.ts'
 import { createDiskPorts } from '../core/sync/disk-ports.ts'
-import { createSyncEngine, FolderRefused, requestImport, type SyncEngine, type SyncReport } from '../core/sync/engine.ts'
+import { createSyncEngine, FolderRefused, requestImport, TRASH_DIR, type SyncEngine, type SyncReport } from '../core/sync/engine.ts'
 import { systemKeyStore, type KeyStore } from '../core/sync/keystore.ts'
 import { changePassphrase, forgotPassphrase, KeyringError, MIN_PASSPHRASE, setPassphrase, unlockPassphrase, type KeyringOpResult } from '../core/sync/keyring.ts'
 import type { KdfParams } from '../core/sync/seal.ts'
@@ -95,7 +95,7 @@ export interface SyncIo {
 const configPath = (home: string): string => join(home, 'sync.json')
 const lastPath = (home: string): string => join(home, 'sync-last.json')
 const lockPath = (home: string): string => join(home, 'sync.lock')
-const trashDir = (home: string): string => join(home, 'sync-trash')
+const trashDir = (home: string): string => join(home, TRASH_DIR)
 
 const isObject = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x)
 

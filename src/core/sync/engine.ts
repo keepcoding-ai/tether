@@ -3,6 +3,8 @@
 //   - exportAll writes this machine's projection into the folder, one file per entity (<collection>/<id>.json).
 //   - importAll reads the folder, runs the imports against the working files and hands the ports only what changed.
 //   - sync = export -> pull -> (import when the pull changed something) -> push, retrying a `behind` push.
+//   - the first sync of a machine is pull -> export -> import -> push when the repository has content: only what the person made
+//     here goes in, never what the app creates by itself (first-meeting.ts). Until its import ends, the machine never synced.
 // The engine keeps a `base` in <home>: the hash of each entity of this machine's projection as of the last sync. An
 // entity is written only when the local projection moved away from the base (or its file is missing), and deleted only
 // when it was in the base and left the projection. So what this machine never had (a slot whose place is pending here,
@@ -12,7 +14,7 @@ import { manifests } from '../../../extensions/index.manifests.ts'
 import { EXTENSIONS_DIR, INSTALLED_FILE, readRegistry } from '../../../app/shared/installed-extensions.ts'
 import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
-import { isAbsolute, join } from 'node:path'
+import { dirname, isAbsolute, join, relative, sep } from 'node:path'
 import type { SlotMeta } from '../event.ts'
 import type { Profile } from '../profile.ts'
 import { createEntityStore, serializeEntity } from '../storage/entity-store.ts'
@@ -21,6 +23,7 @@ import { exportLayout, importLayout, type DeskIds, type LayoutCodecOpts, type La
 import { exportProfiles, importProfiles, type LocalNames } from './codecs/profiles.ts'
 import { exportSettings, importSettings } from './codecs/settings.ts'
 import { exportSlots, importSlots } from './codecs/slots.ts'
+import { isUntouchedDesk, meet } from './first-meeting.ts'
 import { ensureRing, systemKeyStore, type KeyStore } from './keystore.ts'
 import { reconcileKeyring, type KeyringStatus } from './keyring.ts'
 import { holdsHome, isPlaceName, placeRootFor, readPlaceMap, writePlaceMap, type PlaceMap } from './places.ts'
@@ -64,6 +67,8 @@ export interface SyncPorts {
   read(): Promise<Working>
   /** Writes what the plan carries. The engine never calls it with an empty plan. */
   apply(plan: ApplyPlan): Promise<void>
+  /** The profiles the app creates by itself on this machine (default: none): untouched, they do not go into a repository that has content. */
+  factoryProfiles?(): Profile[]
 }
 
 export interface SyncEngineOpts extends LayoutCodecOpts {
@@ -190,6 +195,8 @@ const LAYOUT_COLLECTIONS = ['desks', 'layout', 'slots', HABITS_COLLECTION] // th
 export const BEHIND_RETRIES = 3
 export const DESK_IDS_FILE = 'desk-ids.json'
 export const STATE_FILE = 'sync-state.json'
+/** Where a local version goes when the repository's stands (as the provider's trash: `<home>/sync-trash/<time>/<path>`). */
+export const TRASH_DIR = 'sync-trash'
 /** The base entry of an entity held back for want of a key: never equal to a hash, so the next export tries again. */
 const HELD = 'held'
 
@@ -412,7 +419,29 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
   /** This operation's options: who is from outside is read once. */
   const operation = (): SyncEngineOpts => ({ ...opts, isOutside: opts.isOutside ?? outsideExtensions(home, opts.productExtensions) })
 
-  async function exportNow(): Promise<ExportReport> {
+  /** No sync ever ended here: nothing in the base but what was held back. */
+  const neverSynced = (): boolean => Object.values(readState(home).base).every((v) => v === HELD)
+
+  /** What this machine puts into the folder a repository just filled (first-meeting.ts); what lost a clash goes to the trash. */
+  async function meetFolder(work: Working, proj: Projection, opts: SyncEngineOpts): Promise<{ entities: SyncEntities; conflicts: PullConflict[] }> {
+    const folder = await readFolder()
+    const habits = proj.entities[HABITS_COLLECTION] ?? {}
+    const desks = (Array.isArray(work.layout.desks) ? work.layout.desks : []) as { id: string }[]
+    const freshDesks = new Set(desks.filter(isUntouchedDesk).map((d) => proj.ids[d.id]).filter((uid): uid is string => uid !== undefined && !Object.hasOwn(habits, uid)))
+    const factory = exportProfiles(ports.factoryProfiles?.() ?? [], proj.places, opts).entities['profiles']!
+    const met = meet(proj.entities, folder.entities, { unreadable: folder.skipped, freshDesks, factory })
+    const stamp = new Date().toISOString().replace(/:/g, '')
+    const conflicts = met.clashes.map(({ collection, id, mine }): PullConflict => {
+      const file = join(home, TRASH_DIR, stamp, ...relative(dir, fileOf(collection, id)).split(sep))
+      mkdirSync(dirname(file), { recursive: true })
+      writeFileSync(file, serializeEntity(mine))
+      return { path: relative(dir, fileOf(collection, id)).split(sep).join('/'), trashed: true }
+    })
+    return { entities: met.write, conflicts }
+  }
+
+  /** `meeting`: the folder holds a repository this machine never synced with. The base waits for the import: cut short, it meets again. */
+  async function exportNow(meeting = false): Promise<ExportReport & { conflicts: PullConflict[] }> {
     const opts = operation()
     const work = await ports.read()
     const state = readState(home)
@@ -422,7 +451,8 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
     const removed: string[] = []
     const held: string[] = []
     const fresh = new Set<string>()
-    for (const [collection, byId] of Object.entries(proj.entities)) {
+    const { entities, conflicts } = meeting ? await meetFolder(work, proj, opts) : { entities: proj.entities, conflicts: [] }
+    for (const [collection, byId] of Object.entries(entities)) {
       for (const [id, value] of Object.entries(byId)) {
         const key = `${collection}/${id}`
         fresh.add(key)
@@ -446,18 +476,18 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
         written.push(key)
       }
     }
-    for (const key of Object.keys(state.base)) {
+    if (!meeting) for (const key of Object.keys(state.base)) {
       const collection = key.slice(0, key.lastIndexOf('/'))
       if (fresh.has(key) || !proj.covered.has(collection) || !OWNED_COLLECTIONS.includes(collection)) continue
       if (store.delete(collection, key.slice(collection.length + 1))) removed.push(key)
     }
-    const base = baseOf(proj, state.base)
+    const base = meeting ? {} : baseOf(proj, state.base)
     for (const key of held) base[key] = HELD
     const existing = new Set(work.slots.map((m) => m.slotId))
     // A local name the person changed is over: choosing that same text later is a name like any other.
     const localNames = Object.fromEntries(Object.entries(state.localNames).filter(([id, n]) => work.profiles.some((p) => p.id === id && p.name === n.to)))
     writeState(home, { ...state, base, localNames, waiting: state.waiting.filter((id) => !existing.has(id)) })
-    return { written: written.sort(), removed: removed.sort(), skipped: proj.skipped, leaks: proj.leaks, localPads: proj.localPads, localHabits: proj.localHabits, held: held.sort(), warnings: [...warnings], born: state.waiting.filter((id) => existing.has(id)) }
+    return { conflicts, written: written.sort(), removed: removed.sort(), skipped: proj.skipped, leaks: proj.leaks, localPads: proj.localPads, localHabits: proj.localHabits, held: held.sort(), warnings: [...warnings], born: state.waiting.filter((id) => existing.has(id)) }
   }
 
   /** The folder's entities, the sealed fields opened (or locked, see seal.ts openEntity). */
@@ -616,7 +646,7 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
     if (holdsHome(root, opts)) throw new FolderRefused('home', 'essa é a sua pasta pessoal inteira (ou uma acima dela): escolha uma pasta dentro dela, ou fora')
     // The export goes first, with the map as it was: a folder already used here under another name (inside the home, say) must
     // not have its entities rewritten under this place. The import then takes the new map into the base.
-    const ex = await exportNow()
+    const { conflicts: _none, ...ex } = await exportNow()
     writePlaceMap(home, { ...readPlaceMap(home), [reason.place]: root })
     requestImport(home) // an import cut short is done by the next sync
     const im = await importNow()
@@ -631,7 +661,18 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
       applied: noneApplied(), pending: [], missingEnv: {}, unmappedPlaces: [], arrivedDesks: [], removedDesks: [], locked: [],
     }
     if (connecting) report.connect = await provider.connect()
-    Object.assign(report, await exportNow()) // before any import: the local desks must be in the folder first
+    // A machine that never synced looks at the repository first: what is there decides what of this machine goes in.
+    let meeting = false
+    if (neverSynced() && !report.connect?.remoteEmpty) {
+      const r = await provider.pull()
+      report.pulled = r.changed
+      report.conflicts.push(...r.conflicts)
+      meeting = OWNED_COLLECTIONS.some((c) => store.list(c).length > 0)
+      if (meeting) requestImport(home) // an import cut short is done by the next sync
+    }
+    const { conflicts, ...exported } = await exportNow(meeting) // before any import: the local desks must be in the folder first
+    Object.assign(report, exported)
+    report.conflicts.push(...conflicts)
 
     let imported = false
     const importInto = async (): Promise<void> => {
@@ -671,7 +712,10 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
       await keyring()
     }
 
-    await pullAndImport()
+    if (meeting) {
+      await importInto()
+      await keyring()
+    } else await pullAndImport()
     // No import in this cycle: the slots that wait still do, and the report says so.
     if (!imported) report.pending = Object.entries(readState(home).waitingFor).flatMap(([slotId, w]) => ('place' in w ? [{ slotId, place: w.place }] : []))
     let push = await provider.push()
@@ -696,7 +740,7 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
   let waitingSync: Promise<SyncReport> | undefined
 
   return {
-    exportAll: () => serial(() => { reread(); return exportNow() }),
+    exportAll: () => serial(async () => { reread(); const { conflicts: _none, ...ex } = await exportNow(); return ex }),
     giveFolder: (slotId, folder) => serial(() => giveFolderNow(slotId, folder)),
     importAll: () => serial(() => { reread(); return importNow() }),
     sync(): Promise<SyncReport> {
