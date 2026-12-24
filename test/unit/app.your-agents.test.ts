@@ -2,6 +2,8 @@
 // the window's controller, with a made-up account.
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
+// The agents first, through the loader, as in every real host: it reaches the daemon index (and the hands extension).
+import '../../src/agents/load.ts'
 import { handsProblem, type HandsAccountState } from '../../src/agents/hands-account.ts'
 import { chooserRows, openLabel, type ChooserItem } from '../../app/renderer/chooser-rules.ts'
 import { scopeItems } from '../../app/renderer/chooser-types.ts'
