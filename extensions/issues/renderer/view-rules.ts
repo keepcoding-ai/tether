@@ -6,9 +6,11 @@
 // The renderer must not load zod, so nothing here imports schema.ts at run time (types only); the plan's walk is plan-walk.ts,
 // the same one the daemon reads.
 import { pauseWaits, USER } from '../rules.ts'
+import type { HoldView } from './hold-rows.ts'
+import { impededBy, type ImpededTurn } from '../hold-view.ts'
 import { derivePlan, milestoneCounts, type PlanView } from '../plan-walk.ts'
 import { channelWord, type ChannelInfo } from './channel-rules.ts'
-import { DELIVERABLE_STATE_NAME, PAUSE_NAME, planStateCount, PROP_LABEL, SECTION_TITLE, STAGE_NAME, STATE_WORD, deliveryState, milestoneCount, type SectionKey } from '../words.ts'
+import { DELIVERABLE_STATE_NAME, IMPEDE, PAUSE_NAME, planStateCount, PROP_LABEL, SECTION_TITLE, STAGE_NAME, STATE_WORD, deliveryState, milestoneCount, type SectionKey } from '../words.ts'
 import { servesOf, visionOf, withOutside, type ServesView } from './vision-view-rules.ts'
 import type { Deliverable, DeliverableState, IssueDocument, PauseKind, PlanCounts, PlanItem, PlanState, Question, Stage, Summary, SummaryPause, Yours } from '../schema.ts'
 
@@ -20,7 +22,7 @@ export const plural = (n: number, one: string, many: string): string => `${n} ${
 // the daemon's own sentences read it too. They are re-exported here for the screen's files.
 export { STAGE_NAME, STATE_WORD, DELIVERABLE_STATE_NAME, SECTION_TITLE, type SectionKey }
 export const STAGE_TIP: Record<Stage, string> = {
-  planning: 'por começar, ou parada', doing: 'alguém está tocando, ou espera uma resposta', presenting: 'tudo entregue, nada pendente', closed: 'acabou',
+  planning: 'por começar', impeded: 'começou, e agora ninguém está tocando', doing: 'alguém está tocando', presenting: 'tudo entregue, nada pendente', closed: 'acabou',
 }
 
 /** How a person is named: the person herself is "você". */
@@ -87,6 +89,8 @@ export interface HeaderView {
   hasDescription: boolean
   /** Empty in the light form: there the properties bar is all the header holds besides the title. */
   parts: HeaderPart[]
+  /** The issue is impeded: whose turn it is, said beside the state, in both forms. */
+  turn?: TurnView
   /** The strip under the header of an issue that is closed or rests, with the act that brings it back. `more`: the pause's reason and age. */
   strip?: StripView
 }
@@ -96,8 +100,24 @@ export interface StripView { icon: 'check-circle' | 'pause-circle' | 'moon'; tex
 const PAUSED_LINE: Record<PauseKind, string> = { suspended: 'Parada: ninguém mexe nela até voltar.', hibernated: 'Dormindo: ninguém mexe nela até voltar.' }
 const PAUSED_STRIP: Record<PauseKind, string> = { suspended: 'Suspensa. O dono parou onde estava.', hibernated: 'Hibernada. Fica na lista de hibernadas até você chamar.' }
 
-/** The first thing that waits for the person, as "com você" names it: the oldest open question, else the first delivery she has to check. */
+/** The check icon: what it waited for was answered, and the owner has only to read it. `silent`: it is the person's because the owner does not answer, so the way is to what impedes the issue. */
+export interface TurnView { icon: 'you' | 'question' | 'flag' | 'memory' | 'pause' | 'alarm' | 'check'; words: string; issue?: { id: string; number: number }; tip: string; silent?: true }
+
+const TURN_ICON: Readonly<Record<ImpededTurn, TurnView['icon']>> = { you: 'you', to: 'question', owner: 'question', issue: 'flag', machine: 'memory', paused: 'pause' }
+
+/** Whose turn it is in an impeded issue; undefined in any other moment. */
+export function turnOf(doc: IssueDocument, now: number): TurnView | undefined {
+  const by = impededBy(doc.summary, now)
+  if (!by) return undefined
+  const wait = by.from === 'hold' ? doc.summary.hold?.question : undefined
+  const answered = by.turn === 'owner' && wait !== undefined && doc.questions.some((q) => q.id === wait && q.state !== 'open')
+  return { icon: by.late ? 'alarm' : answered ? 'check' : TURN_ICON[by.turn], words: by.words, ...(by.issue ? { issue: by.issue } : {}), tip: answered ? 'A pergunta já foi respondida' : by.reason, ...(by.from === 'silence' ? { silent: true as const } : {}) }
+}
+
+/** The first thing that waits for the person, as "com você" names it: the question that impedes the issue, the oldest open one, else the first delivery she has to check. */
 export function firstWaiting(doc: IssueDocument): string | undefined {
+  const { hold } = doc.summary
+  if (hold?.turn === 'you' && hold.question !== undefined && doc.questions.some((q) => q.id === hold.question && q.state === 'open')) return hold.question
   return doc.questions.find((q) => q.state === 'open')?.id ?? (doc.summary.to === USER ? doc.deliverables.find((d) => d.state === 'delivered')?.id : undefined)
 }
 
@@ -148,8 +168,12 @@ export function headerOf(doc: IssueDocument, now: number, light: boolean = isLig
       more: [...(pause.reason ? [pause.reason] : []), ageWords(pause.at, now)].join(' · '), act: { id: 'resume', label: 'Retomar' },
     }
   }
+  const turn = turnOf(doc, now)
+  if (turn) head.turn = turn
   if (light) return head
-  head.parts.push(...openPartsOf(s))
+  // The turn already says who must act and that nothing goes on: beside it only what it leaves out.
+  const by = impededBy(s, now)
+  head.parts.push(...openPartsOf(s).filter((p) => !by || (p.kind === 'with-you' && (by.words !== 'espera você' || by.from === 'silence')) || (p.kind === 'checking' && by.from !== 'delivery')))
   return head
 }
 
@@ -191,7 +215,7 @@ export function deskWord(id: string | undefined, name: string | undefined): stri
  * `main` ones: state, owner, to, channel. `workflow` is the counted rules of the document, when it has any.
  */
 export function propsOf(summary: Summary, channelOf?: (id: string) => ChannelInfo | undefined, deskNameOf?: (id: string) => string | undefined, workflow?: string): PropView[] {
-  const out: PropView[] = [{ key: 'state', label: PROP_LABEL.state, main: true, value: { kind: 'state', stage: summary.stage, word: STAGE_NAME[summary.stage], tip: `${STAGE_NAME[summary.stage]}: ${STAGE_TIP[summary.stage]}` } }]
+  const out: PropView[] = [{ key: 'state', label: PROP_LABEL.state, /* impeded, the line under the title says it, with the turn; the bar keeps the pause */ main: summary.stage !== 'impeded' || summary.pause !== undefined, value: { kind: 'state', stage: summary.stage, word: STAGE_NAME[summary.stage], tip: `${STAGE_NAME[summary.stage]}: ${STAGE_TIP[summary.stage]}` } }]
   if (summary.owner) out.push({ key: 'owner', label: PROP_LABEL.owner, tip: 'quem dirige', main: true, value: { kind: 'agent', id: summary.owner, name: nameOf(summary.owner, summary.ownerName) } })
   out.push({ key: 'to', label: PROP_LABEL.to, tip: 'quem recebe e dá o aval', main: true, value: { kind: 'agent', id: summary.to, name: nameOf(summary.to, summary.toName) } })
   out.push(summary.channel
@@ -237,12 +261,12 @@ export function whenText(iso: string, now: number): string {
 
 // ---- rows ------------------------------------------------------------------------------------
 
-export interface Act { id: 'resolve' | 'approve' | 'return'; label: string; primary?: boolean }
+export interface Act { id: 'resolve' | 'approve' | 'return' | 'undo'; label: string; primary?: boolean }
 
 /** A row; `block`: the item has a markdown block (the sign shows, the text is read only when it is opened). */
 export type RowView = RowBody & { block?: true }
 type RowBody =
-  | { kind: 'question'; id: string; text: string; why?: string; detail?: string; suggestion?: string; options: string[]; open: boolean; answer?: string; /** Answered while the person still has her own text in the field. */ taken?: TakenView; acts: Act[] }
+  | { kind: 'question'; id: string; text: string; why?: string; detail?: string; suggestion?: string; options: string[]; open: boolean; answer?: string; /** Answered while the person still has her own text in the field. */ taken?: TakenView; /** Answered and still drawn in "O que impede": the words before the answer. */ said?: string; acts: Act[] }
   | { kind: 'deliverable'; id: string; text: string; state: DeliverableState | PlanState; word: string; tip?: string; round?: string; how?: string; howLabel: string; note?: string; /** The topics of the vision it serves; absent when the vision has none. */ serves?: ServesView; /** The attachment to look at before approving: a waiting delivery's, while it is still an attachment of the issue. */ file?: string; acts: Act[] }
   | { kind: 'plan'; id: string; text: string; why?: string; state: PlanState; /** Said only when it is not the ordinary run of things. */ word: string }
   | { kind: 'yours'; id: string; text: string; done: boolean }
@@ -262,6 +286,15 @@ export function takenOf(q: Pick<Question, 'answer' | 'resolvedBy' | 'resolvedByN
     line: q.resolvedBy === USER ? `${did} por você noutra guia` : `${did} por ${q.resolvedByName || 'alguém'} enquanto você escrevia`,
     ...(q.answer ? { answer: q.answer } : {}),
   }
+}
+
+/** An answered question that still holds a step: who said what, and the way to take her own answer back. */
+export function answeredRow(view: RowView, q: Question): RowView {
+  if (view.kind !== 'question' || view.open) return view
+  const mine = q.resolvedBy === USER
+  const { answer: _, ...rest } = view
+  const said = `${mine ? 'Você' : nameOf(q.resolvedBy, q.resolvedByName) || 'Alguém'} ${q.answer ? 'respondeu:' : 'marcou como resolvida'}`
+  return { ...rest, said, ...(q.answer ? { answer: q.answer } : {}), acts: mine ? [{ id: 'undo', label: IMPEDE.undo }] : [] }
 }
 
 /** The row of a held question. */
@@ -342,6 +375,8 @@ export interface SectionView {
 
 export interface LayoutView {
   light: boolean
+  /** What the section `hold` draws (hold-blocks.ts). */
+  hold?: HoldView
   sections: SectionView[]
   /** When no section exists. */
   empty?: EmptyView
@@ -369,9 +404,28 @@ function questionGroups(questions: readonly Question[], held: ReadonlyMap<string
 
 const NONE_HELD: ReadonlyMap<string, HeldView> = new Map()
 
-/** The layout with the held questions among the open ones. The count stays the daemon's: what waits for the person there. */
-export function withHeld(layout: LayoutView, questions: readonly Question[], held: ReadonlyMap<string, HeldView>): LayoutView {
+/**
+ * The layout with "O que impede" first. The questions drawn in its blocks leave "Precisa de você" (which goes when it had no other), and
+ * the line of an empty issue gives way. This section keeps its head in the light form, as the vision does.
+ */
+export function withHolds(layout: LayoutView, doc: IssueDocument, holds: HoldView | undefined): LayoutView {
+  if (!holds) return layout
+  const { empty: _empty, ...rest } = layout
+  const here = new Set(holds.questions)
+  const others = doc.questions.filter((q) => !here.has(q.id))
+  const open = others.filter((q) => q.state === 'open').length
+  const sections = here.size === 0 ? layout.sections : layout.sections.flatMap((s): SectionView[] => {
+    if (s.key !== 'needs') return [s]
+    if (others.length === 0) return []
+    return [{ ...s, groups: questionGroups(others, NONE_HELD), ...(s.count ? { count: open } : {}), ...(s.summary === undefined ? {} : { summary: open > 0 ? '' : 'tudo respondido' }) }]
+  })
+  return { ...rest, hold: holds, sections: [{ key: 'hold', title: SECTION_TITLE.hold, groups: here.size > 0 ? [{ kind: 'open', ids: holds.questions }] : [], count: holds.mine, summary: holds.since }, ...sections] }
+}
+
+/** The layout with the held questions among the open ones. The count stays the daemon's: what waits for the person there. `except`: the questions "O que impede" draws. */
+export function withHeld(layout: LayoutView, questions: readonly Question[], held: ReadonlyMap<string, HeldView>, except: readonly string[] = []): LayoutView {
   if (held.size === 0) return layout
+  if (except.length > 0) questions = questions.filter((q) => !except.includes(q.id))
   return { ...layout, sections: layout.sections.map((s) => (s.key === 'needs' ? { ...s, groups: questionGroups(questions, held), ...(s.summary === undefined ? {} : { summary: '' }) } : s)) }
 }
 

@@ -10,7 +10,7 @@ import { blockedIssuesCount, issueNo, issueSpoken, TAB_OPEN_TIP } from '../words
 import { attachGesture, attachTip, openAttachment } from './block-rules.ts'
 import { packageMark } from './marks.ts'
 import { headCount } from './pad-cut-rules.ts'
-import { askWords, asksOf, deliveryHow, deliveryTip, highlight, momentOf, outcomeOf, sayOf, stateOf, stateWord, valueOf, waitedFor, type Say, type Term } from './pad-rules.ts'
+import { askWords, asksOf, deliveryHow, deliveryTip, highlight, isBlocked, momentOf, outcomeOf, sayOf, stateOf, stateWord, valueOf, waitedFor, type Say, type Term } from './pad-rules.ts'
 
 /** The rows' heights (px): a group's header, an issue's row, the row of an issue that waits for the person (two lines of text), the row "mais N". */
 export const HEIGHT = { group: 34, issue: 48, you: 64, more: 30, ask: 116, done: 38 } as const
@@ -344,7 +344,7 @@ function bindIssue(r: Row, item: IssueItem, env: RowEnv): void {
   const state = stateOf(s)
   const owner = env.chip(s.owner, s.ownerName, true)
   // The state word shows for a blocked issue, and for every row when the list is not grouped by moment (the group no longer says it) or the search names an issue.
-  const showState = item.closed ? false : state === 'blocked' || env.loose()
+  const showState = item.closed ? false : isBlocked(s) || env.loose()
   const picked = env.picked(item.id)
   const resolving = env.box(item.id) !== undefined
   const resWord = item.you && !item.closed && !resolving ? (s.questions > 0 ? 'Responder' : s.delivered > 0 ? 'Conferir' : '') : ''

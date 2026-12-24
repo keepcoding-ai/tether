@@ -13,8 +13,13 @@
 .pa-st { flex: none; margin-left: auto; padding-left: 8px; font-size: 11.5px; line-height: 18px; font-weight: 400; white-space: nowrap; color: var(--fg-dim); }
 .pa-n { font-size: 11.5px; font-weight: 400; color: var(--fg-dim); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .pa-why { display: block; font-size: 12px; line-height: 1.45; color: var(--fg-dim); font-style: normal; overflow-wrap: anywhere; white-space: pre-line; }
+/* What holds the step, in short: it leads to "O que impede". */
+.pa button.pa-see { width: fit-content; max-width: 100%; margin: 0; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--pa-warn); font-size: 12px; text-align: left; text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 45%, transparent); text-underline-offset: 3px; cursor: pointer; }
+.pa button.pa-see:hover { text-decoration-color: currentColor; }
+.pa button.pa-see:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
 /* Colour only where something asks for attention. */
+.pa .pa-main.marked > .pa-st { color: var(--pa-warn); }
 .pa .pa-doing > .pa-main :is(.pa-g, .pa-st), .pa .pa-ln.doing b { color: var(--pa-ok); }
 .pa .pa-blocked > .pa-main :is(.pa-g, .pa-st), .pa .pa-ln.blocked b { color: var(--pa-warn); }
 

@@ -3,6 +3,7 @@
 // in), so the screen and the tests run the very same code. Nothing here changes an issue or the board: these are readings.
 // Only what the issues' `Summary` carries is used: the stage, `rest` (suspended, hibernated), `counts.blocked`, `withYou`, `now`,
 // `owner`, `tags`, `updated`. Desk and folder are not in it yet (slice Q3), so no rule here speaks of them.
+import { impededBy, reviewOf } from '../issues/hold-view.ts'
 import type { Summary } from '../issues/schema.ts'
 import { daysAgo, fold, type Stage } from './filter-rules.ts'
 import { PAUSE_NAME, STAGE_NAME } from '../issues/words.ts'
@@ -24,15 +25,26 @@ export const isLive = (s: Pick<Summary, 'stage' | 'rest'>): boolean => s.stage !
 export const daysStill = (s: Pick<Summary, 'updated'>, now: number): number => daysAgo(s.updated, now)
 /** Open, awake, and no change for STALE_DAYS or more. */
 export const isStale = (s: Summary, now: number): boolean => isLive(s) && daysStill(s, now) >= STALE_DAYS
-/** Awake with a blocked leaf in its plan. */
-export const isBlocked = (s: Summary): boolean => isLive(s) && s.counts.blocked > 0
+/** Awake, of a moment other than `impeded`, with a blocked leaf in its plan. */
+export const hasBlockedStep = (s: Summary): boolean => isLive(s) && s.stage !== 'impeded' && s.counts.blocked > 0
+/** Awake, started and with nobody working on it. */
+export const isImpeded = (s: Pick<Summary, 'stage' | 'rest'>): boolean => isLive(s) && s.stage === 'impeded'
 /** Open and suspended. Hibernated is not counted. */
 export const isSuspended = (s: Summary): boolean => s.stage !== 'closed' && s.rest === 'suspended'
-/** What does not go on, under any of its names. */
-export const isStill = (s: Summary, now: number): boolean => isStale(s, now) || isBlocked(s) || isSuspended(s)
+
+/** The nearest deadline still to come among the impeded issues (`reviewOf`): when one of them starts to say something else with no event of the daemon's. */
+export function nextReview(items: readonly Summary[], now: number): number | undefined {
+  let next: number | undefined
+  for (const s of items) {
+    const review = s.stage === 'impeded' ? reviewOf(s, now) : undefined
+    const at = review === undefined ? NaN : Date.parse(review)
+    if (at > now && (next === undefined || at < next)) next = at
+  }
+  return next
+}
 
 /** The tokens of the "momento" column, in the order a person reads them; a resting issue shows its rest. */
-export const TOKENS = ['planning', 'doing', 'presenting', 'closed', 'suspended', 'hibernated'] as const
+export const TOKENS = ['planning', 'impeded', 'doing', 'presenting', 'closed', 'suspended', 'hibernated'] as const
 export type Token = (typeof TOKENS)[number]
 /** The word for a token as one issue says it ("andando", "suspensa"). */
 export const tokenName = (t: Token): string => (t === 'suspended' || t === 'hibernated' ? PAUSE_NAME[t] : STAGE_NAME[t])
@@ -45,15 +57,18 @@ export type NumberKey = 'me' | 'stop' | 'blk' | 'sus' | Stage
 export interface OwnerCount { slot: string; name: string; n: number; by: Partial<Record<Stage, number>> }
 
 export interface Panel {
-  /** Awake issues that wait for the person. */
+  /** Awake issues that wait for the person: something is hers to answer or check (`withYou`), or the turn is hers (`impededBy`). */
   me: Summary[]
   /** The ones with no change for STALE_DAYS (the number "paradas"). */
   stop: Summary[]
+  /** The ones of another moment with a blocked step (the number "com passo impedido"); `impeded` ones are counted in `by` alone. */
   blk: Summary[]
   sus: Summary[]
-  /** The section "Parou": any of the three. */
+  /** The section "Impedidas": impeded and not waiting for the person (those are in `me` alone). */
+  imp: Summary[]
+  /** The section "Parou": stale or suspended, and not impeded. */
   still: Summary[]
-  /** The section "Andando agora": awake, in `doing`, nothing blocked. */
+  /** The section "Andando agora": awake, in `doing`, with a step impeded or not. */
   go: Summary[]
   /** One list per stage the board shows. */
   by: Record<Stage, Summary[]>
@@ -68,18 +83,20 @@ const NO_OWNER = 'sem dono'
  * more than was loaded.
  */
 export function panelOf(items: readonly Summary[], stages: readonly Stage[], now: number): Panel {
-  const p: Panel = { me: [], stop: [], blk: [], sus: [], still: [], go: [], by: { planning: [], doing: [], presenting: [], closed: [] }, owners: [] }
+  const p: Panel = { me: [], stop: [], blk: [], sus: [], imp: [], still: [], go: [], by: { planning: [], impeded: [], doing: [], presenting: [], closed: [] }, owners: [] }
   const own = new Map<string, OwnerCount>()
   for (const s of items) {
     if (stages.includes(s.stage)) p.by[s.stage].push(s)
     const live = isLive(s)
-    if (live && s.withYou > 0) p.me.push(s)
-    const stale = isStale(s, now), blk = isBlocked(s), sus = isSuspended(s)
+    // The turn may be the person's with nothing of hers to answer: the owner was called and did not.
+    const mine = s.withYou > 0 || impededBy(s, now)?.turn === 'you'
+    if (live && mine) p.me.push(s)
+    const stale = isStale(s, now), sus = isSuspended(s)
     if (stale) p.stop.push(s)
-    if (blk) p.blk.push(s)
+    if (hasBlockedStep(s)) p.blk.push(s)
     if (sus) p.sus.push(s)
-    if (stale || blk || sus) p.still.push(s)
-    if (live && s.stage === 'doing' && s.counts.blocked === 0) p.go.push(s)
+    if (isImpeded(s)) { if (!mine) p.imp.push(s) } else if (stale || sus) p.still.push(s)
+    if (live && s.stage === 'doing') p.go.push(s)
     if (live) {
       const slot = s.owner ?? ''
       let o = own.get(slot)
@@ -98,9 +115,8 @@ export function listOf(p: Panel, k: NumberKey): Summary[] {
 }
 
 /** Why an issue is in "Parou", in the words of the panel. */
-export type StillWhy = { kind: 'blocked'; n: number } | { kind: 'suspended' } | { kind: 'stale'; days: number; token: Token }
+export type StillWhy = { kind: 'suspended' } | { kind: 'stale'; days: number; token: Token }
 export function whyStill(s: Summary, now: number): StillWhy {
-  if (isBlocked(s)) return { kind: 'blocked', n: s.counts.blocked }
   if (isSuspended(s)) return { kind: 'suspended' }
   return { kind: 'stale', days: daysStill(s, now), token: tokenOf(s) }
 }

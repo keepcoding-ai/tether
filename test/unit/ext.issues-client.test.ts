@@ -206,7 +206,7 @@ describe('events', () => {
     assert.equal(fake.count('read'), 2)
     assert.equal(ref.state().doc, before, 'the document on screen is not touched while it is read again')
     // Events during that reading wait, in order.
-    const during = scene.item({ ids: ['p3'], state: 'blocked' })
+    const during = scene.block('p3')
     fake.emit(during)
     held.resolve(clone(scene.document()))
     await tick()
@@ -223,8 +223,8 @@ describe('events', () => {
     await tick()
     const held = gate<IssueDocument>()
     fake.handlers.set('read', () => held.promise)
+    scene.block('p2')
     scene.item({ ids: ['p2'], state: 'done' })
-    scene.item({ ids: ['p2'], state: 'blocked' })
     fake.emit(scene.item({ ids: ['p3'], state: 'doing' })) // gap: reading 1
     const stale = clone(scene.document()) // reading 1 answers... then a newer write happens
     const newer = scene.item({ ids: ['p3'], state: 'done' })
@@ -297,7 +297,7 @@ describe('events', () => {
 })
 
 describe('the cache of summaries', () => {
-  const page = (scene: Scene): IssueListPage => ({ issues: [clone(scene.document().summary)], total: 1, counts: { planning: 1, doing: 0, presenting: 0, closed: 0 }, broken: 0 })
+  const page = (scene: Scene): IssueListPage => ({ issues: [clone(scene.document().summary)], total: 1, counts: { planning: 1, impeded: 0, doing: 0, presenting: 0, closed: 0 }, broken: 0 })
 
   test('list asks with the filters, answers as the daemon did, and keeps what came', async () => {
     const { fake, client, scene } = setup()
@@ -330,7 +330,7 @@ describe('the cache of summaries', () => {
   test('the cache is bounded: the least recently asked-for goes first', async () => {
     const { fake, client, scene } = setup()
     const base = scene.document().summary
-    fake.handlers.set('list', () => ({ issues: Array.from({ length: MAX_SUMMARIES + 20 }, (_, i) => ({ ...base, id: `i_${String(i).padStart(7, '0')}` })), total: 0, counts: { planning: 0, doing: 0, presenting: 0, closed: 0 }, broken: 0 }))
+    fake.handlers.set('list', () => ({ issues: Array.from({ length: MAX_SUMMARIES + 20 }, (_, i) => ({ ...base, id: `i_${String(i).padStart(7, '0')}` })), total: 0, counts: { planning: 0, impeded: 0, doing: 0, presenting: 0, closed: 0 }, broken: 0 }))
     await client.list()
     assert.equal(client.summary('i_0000000'), undefined)
     assert.ok(client.summary(`i_${String(MAX_SUMMARIES + 19).padStart(7, '0')}`))

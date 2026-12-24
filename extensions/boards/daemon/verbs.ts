@@ -35,7 +35,7 @@ export interface BoardVerbDef<N extends VerbArgsName = VerbArgsName> {
 }
 
 const REF = 'The board: its id (`b_ab12cd3`) or its `tether://board/…` link. Left out, it is the board the person touched last on her screen, and the answer names it.'
-const FILTER = 'The cut of the issues, all conditions together: `{me?: any|q|d, agent?: {role: any|owner|to|opened, not, v: [slot ids]}, tags?: {how: any|all|none, v: [tags]}, mom?: [planning|doing|presenting|closed|suspended|hibernated] (suspended stay in their column; hibernated are out of the default list and come in only when named), date?: {by: changed|opened, k: 0|7|30|>7|>30|range, a?, b?}, text?, dir?: [folders], desk?: ["here" (the desk of the place where the board is open) | "none" (issues in no desk) | desk ids]}`.'
+const FILTER = 'The cut of the issues, all conditions together: `{me?: any|q|d, agent?: {role: any|owner|to|opened, not, v: [slot ids]}, tags?: {how: any|all|none, v: [tags]}, mom?: [planning|impeded|doing|presenting|closed|suspended|hibernated] (impeded: started and nobody is working on it; suspended stay in their column; hibernated are out of the default list and come in only when named), date?: {by: changed|opened, k: 0|7|30|>7|>30|range, a?, b?}, text?, dir?: [folders], desk?: ["here" (the desk of the place where the board is open) | "none" (issues in no desk) | desk ids]}`.'
 const BORN = 'Without a filter, a new board shows the issues of the desk you are in (or the one you pin it to), and the open ones when there is no desk.'
 const DESK = 'Pin the board to a desk (the desk id): "this desk" then means that one wherever the board opens. Without it the board follows the desk of the place it is open in.'
 
@@ -159,7 +159,7 @@ export const BOARD_VERBS: readonly BoardVerbDef[] = [
   verb({
     name: 'hand',
     needsProof: true,
-    description: 'Hand the board\'s list to an agent, as the person\'s "Entregar a…" does: the issues with no owner, or still planning, pass to him; those under way or presenting with another agent stay with that agent (and are in the delivery all the same). He is told once, with the list in order. What to hand: `all` (the whole open list), `ids` (issues named), or neither: what the person has chosen on her screen ("essas"). With nothing chosen, or more than 20, it refuses and says to ask her.',
+    description: 'Hand the board\'s list to an agent, as the person\'s "Entregar a…" does: the issues with no owner, or still planning, pass to him; those under way, impeded or presenting with another agent stay with that agent (and are in the delivery all the same). He is told once, with the list in order. What to hand: `all` (the whole open list), `ids` (issues named), or neither: what the person has chosen on her screen ("essas"). With nothing chosen, or more than 20, it refuses and says to ask her.',
     help: 'Entrega a lista a um agente: <agente> [quadro] (--all a lista toda, --ids as citadas; sem nenhum, as que a pessoa escolheu na tela).',
     docs: { board: REF, agent: 'The agent: slot id or the unique name of a live agent.', ids: 'Only these issues (ids or numbers like `#12`), at most 20.', all: 'The whole open list, as in sight.' },
     positional: ['agent'],

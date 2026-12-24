@@ -38,7 +38,7 @@ class Host implements ChooserHost {
     if (this.gates) await this.gates
     if (this.failList) throw this.failList
     const rows = this.issues.filter((s) => (!args.with_you || s.withYou > 0) && (!args.text || s.title.toLowerCase().includes(args.text.toLowerCase())))
-    return { issues: rows.slice(0, args.limit ?? 50), total: rows.length, counts: { planning: 0, doing: 0, presenting: 0, closed: 0 }, broken: 0 }
+    return { issues: rows.slice(0, args.limit ?? 50), total: rows.length, counts: { planning: 0, impeded: 0, doing: 0, presenting: 0, closed: 0 }, broken: 0 }
   }
   /** The dialog: what it was opened with; the person writes `typed` when it came with no title, or leaves. */
   async create(title: string | undefined, owner: string | undefined): Promise<{ id: string; number: number; title: string } | undefined> {
@@ -98,7 +98,7 @@ describe('rows and order', () => {
 
   test('through the chooser\'s own filter: an issue the daemon found by body, not by title, stays; the create row stays; a title that starts with the text goes first', async () => {
     const h = new Host()
-    h.list = async () => ({ issues: [sum('i_1', { title: 'Seletor de guia' }), sum('i_2', { title: 'Paleta com prefixos' })], total: 2, counts: { planning: 0, doing: 2, presenting: 0, closed: 0 }, broken: 0 })
+    h.list = async () => ({ issues: [sum('i_1', { title: 'Seletor de guia' }), sum('i_2', { title: 'Paleta com prefixos' })], total: 2, counts: { planning: 0, impeded: 0, doing: 2, presenting: 0, closed: 0 }, broken: 0 })
     const items = [...await source(h).items('paleta')].map((r) => sourceItemOf('issue', r))
     const shown = chooserRows(items, 'paleta', []).flatMap((r) => (r.kind === 'item' ? [r.item.name] : []))
     assert.deepEqual(shown, ['#2 Paleta com prefixos', 'Criar issue: paleta', '#1 Seletor de guia'])

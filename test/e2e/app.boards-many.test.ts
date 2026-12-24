@@ -9,7 +9,7 @@
 //   4. who directs on 2: set, and the undo puts each issue's previous owner back; the mesa on 3 (one request each, one undo that
 //      puts each one's own desk back, none stays none), and the key D;
 //   5. close on 2: really closed (the one act of the person that moves a moment), and the undo reopens them;
-//   5b. suspend on 3 chosen (with a reason, and without): one request per issue, they stay in sight (a "doing" one reads "planning"
+//   5b. suspend on 3 chosen (with a reason, and without): one request per issue, they stay in sight (a "doing" one reads "impeded"
 //      while paused), one undo resumes exactly those; an issue already suspended is not fit again; Esc cancels;
 //   6. the chosen rows move together with Alt+arrows, keeping their order, in one undo;
 //   7. on the row: the tag cell, T, the owner caret, O and the row menu open the chooser (text box, arrows, Enter, Esc);
@@ -22,7 +22,7 @@ import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
 import type { Page } from 'playwright-core'
 import { removeHome, tempHome, uniquePipe } from '../unit/daemon.helpers.ts'
-import { ask, build, follow, freeRamGB, launch, Owner, pastBoot, seedIssue, sleep, snap, stageNow, writeSettings } from './boards-kit.ts'
+import { ask, build, follow, freeRamGB, launch, Owner,seedIssue, sleep, snap, stageNow, writeSettings } from './boards-kit.ts'
 
 declare const window: any
 declare const document: any
@@ -51,7 +51,6 @@ test('boards many: choose, tag/owner/close on several with one undo, change on t
   try {
     let page: Page, errs: string[]
     ;({ app: own.app, page, errors: errs } = await launch(home, pipe))
-    const booted = errs.length
     const app = own.app!
     await own.claimDaemon(page)
     await page.waitForFunction(() => typeof window.__tether.ext?.boards?.board === 'function' && typeof window.__tether.ext?.boards?.boardStats === 'function')
@@ -256,8 +255,8 @@ test('boards many: choose, tag/owner/close on several with one undo, change on t
     for (const n of [1, 3, 7]) assert.deepEqual(await pauseOf(n).then((p) => [p.kind, p.reason, p.by]), ['suspended', 'espera o cliente', 'user'])
     assert.equal(await pauseOf(2), undefined, 'the ones not chosen are not touched')
     assert.match(await foot(), /3 suspensas: espera o cliente/)
-    // Nobody works on a paused issue: one that was "doing" reads "planning" while paused (rules.ts `stageOf`); the others keep theirs.
-    for (const n of [1, 3, 7]) assert.deepEqual([await stageNow(page, id(n)), await row(n).count()], [stages0.get(n) === 'doing' ? 'planning' : stages0.get(n), 1], `issue ${n} stays in sight, in the moment of a paused one`)
+    // Nobody works on a paused issue: one that was "doing" has started, so it reads "impeded" while paused (rules.ts `stageOf`); the ones that never started stay "planning".
+    for (const n of [1, 3, 7]) assert.deepEqual([await stageNow(page, id(n)), await row(n).count()], [stages0.get(n) === 'doing' ? 'impeded' : stages0.get(n), 1], `issue ${n} stays in sight, in the moment of a paused one`)
     assert.equal(await row(1).locator('.bd-md.suspended').count(), 1, 'the row carries the pause mark')
     assert.ok((await built()) - b5 <= 3, `the act builds only the rows it changed: ${(await built()) - b5}`)
     await pane.locator('.bd-ln [data-act="lundo"]').click()
@@ -375,15 +374,15 @@ test('boards many: choose, tag/owner/close on several with one undo, change on t
     await ask(page, 'issues', 'suspend', { issue: id(3) })
     await page.waitForFunction((b) => !window.__tether.ext.boards.board(b).listRows[''].includes('i_0000002'), bid, { timeout: 15_000 })
     assert.ok((await rows()).includes(id(3)), 'a suspended issue stays in the list')
-    const all4 = ['planning', 'doing', 'presenting', 'closed']
-    await ask(page, 'boards', 'set', { id: bid, filter: { mom: [...all4, 'hibernated'] } })
+    const allStages = ['planning', 'impeded', 'doing', 'presenting', 'closed']
+    await ask(page, 'boards', 'set', { id: bid, filter: { mom: [...allStages, 'hibernated'] } })
     await page.waitForFunction((b) => window.__tether.ext.boards.board(b).listRows[''].includes('i_0000002'), bid, { timeout: 15_000 })
     assert.equal((await rows()).length, 8, 'asking for hibernated brings it back beside the others')
     await ask(page, 'boards', 'set', { id: bid, filter: { mom: ['hibernated'] } })
     await page.waitForFunction((b) => window.__tether.ext.boards.board(b).listRows[''].join() === 'i_0000002', bid, { timeout: 15_000 })
     await ask(page, 'boards', 'set', { id: bid, filter: { mom: ['suspended'] } })
     await page.waitForFunction((b) => window.__tether.ext.boards.board(b).listRows[''].join() === 'i_0000003', bid, { timeout: 15_000 })
-    assert.deepEqual([stages0.get(3), await stageNow(page, id(3))], ['doing', 'planning'], 'suspended: nobody works on it, so it reads planning')
+    assert.deepEqual([stages0.get(3), await stageNow(page, id(3))], ['doing', 'impeded'], 'suspended after it started: nobody works on it, so it reads impeded')
     await ask(page, 'issues', 'resume', { issue: id(2) })
     await ask(page, 'issues', 'resume', { issue: id(3) })
     await ask(page, 'boards', 'set', { id: bid, filter: {} })
@@ -391,7 +390,7 @@ test('boards many: choose, tag/owner/close on several with one undo, change on t
 
     // ---- 9. the moment of no issue moved by anything but the close and its undo ----
     for (let n = 1; n <= 8; n++) assert.equal(await stageNow(page, id(n)), stages0.get(n), `issue ${n} is where its own rule has it`)
-    assert.deepEqual(pastBoot(errs, booted), [], 'no error in the console')
+    assert.deepEqual(errs, [], 'no error in the console')
   } finally {
     await own.stop()
     if (existsSync(home)) await removeHome(home).catch(() => {})

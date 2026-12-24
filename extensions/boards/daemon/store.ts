@@ -12,7 +12,7 @@ import { createKeyedQueue } from '../../../app/shared/records/keyed-queue.ts'
 import { BOARD_ID_RE } from '../../../app/shared/tether-url.ts'
 import type { DaemonIo } from '../../../src/daemon/ext-api.ts'
 import { defaultFilter, type Filter } from '../filter-rules.ts'
-import { BoardError, readBoard, type BoardRecord } from '../schema.ts'
+import { BoardError, MOMENTS_NOW, readBoard, type BoardRecord } from '../schema.ts'
 
 const ID_TRIES = 50
 
@@ -116,7 +116,7 @@ export function openBoardsStore(opts: StoreOptions): BoardsStore {
       await ready
       const id = freeId()
       const at = now().toISOString()
-      const board: BoardRecord = { version: 1, id, name: input.name, view: input.view ?? 'kanban', filter: input.filter ?? defaultFilter(), ...(input.pinDesk ? { pinDesk: input.pinDesk } : {}), created: at, updated: at, rev: 1 }
+      const board: BoardRecord = { version: 1, id, name: input.name, view: input.view ?? 'kanban', filter: input.filter ?? defaultFilter(), ...(input.pinDesk ? { pinDesk: input.pinDesk } : {}), moments: MOMENTS_NOW, created: at, updated: at, rev: 1 }
       await write(board)
       boards.set(id, board)
       tell(id, board)

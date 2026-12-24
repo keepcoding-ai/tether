@@ -32,7 +32,7 @@ const door = (items: Summary[]): Pick<IssuesDoor, 'list' | 'onChange'> => ({
   onChange: () => () => {},
   async list(q: ListQuery = {}): Promise<ListPage> {
     const hits = items.filter((s) => (q.stage?.length ? q.stage.includes(s.stage) : q.closed === true || s.stage !== 'closed'))
-    return { issues: hits.slice(0, q.limit ?? 50), total: hits.length, counts: { planning: 0, doing: 0, presenting: 0, closed: 0 }, broken: 0 }
+    return { issues: hits.slice(0, q.limit ?? 50), total: hits.length, counts: { planning: 0, impeded: 0, doing: 0, presenting: 0, closed: 0 }, broken: 0 }
   },
 })
 
@@ -79,7 +79,7 @@ describe('registration and input schemas', () => {
   test('the filter is the record\'s own shape, nested', async () => {
     const schema = inputOf(BOARD_VERBS.find((v) => v.name === 'create')!) as { properties: Record<string, any> }
     assert.deepEqual(Object.keys(schema.properties.filter.properties), ['me', 'agent', 'tags', 'mom', 'date', 'text', 'desk', 'dir'])
-    assert.equal(schema.properties.filter.properties.mom.items.enum.length, 6)
+    assert.equal(schema.properties.filter.properties.mom.items.enum.length, 7)
   })
 })
 
@@ -135,9 +135,9 @@ describe('create, list, read, set', () => {
       assert.deepEqual(await filterOf({ desk: 'd_other' }), { desk: ['here'] })
     })
     test('an agent in no desk or in the drawer: "em aberto" as before', async () => {
-      assert.deepEqual(await filterOf({}), { mom: ['planning', 'doing', 'presenting'] })
+      assert.deepEqual(await filterOf({}), { mom: ['planning', 'impeded', 'doing', 'presenting'] })
       const drawer: VerbCaller = { ...CALLER, state: { ...slot, inDrawer: true } as unknown as SlotState }
-      assert.deepEqual(await filterOf({}, drawer), { mom: ['planning', 'doing', 'presenting'] })
+      assert.deepEqual(await filterOf({}, drawer), { mom: ['planning', 'impeded', 'doing', 'presenting'] })
     })
     test('a filter asked is kept as it came, an empty one included', async () => {
       assert.deepEqual(await filterOf({ filter: { me: 'q' } }, inDesk), { me: 'q' })
@@ -155,7 +155,7 @@ describe('create, list, read, set', () => {
       const t = await bench()
       await t.call('create', { name: 'Q' })
       await t.call('set', { board: ID, name: 'R' }, inDesk)
-      assert.deepEqual(t.store.get(ID)!.filter, { mom: ['planning', 'doing', 'presenting'] })
+      assert.deepEqual(t.store.get(ID)!.filter, { mom: ['planning', 'impeded', 'doing', 'presenting'] })
     })
   })
 

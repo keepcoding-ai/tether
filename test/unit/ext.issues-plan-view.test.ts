@@ -338,8 +338,8 @@ test('the state word of a task says its state as title', () => {
   const r = mount()
   r.view.update(derivePlan([item('p0', undefined, 'blocked')]), [])
   const w = r.root.find('pa-st')[0]!
-  assert.equal(w.nodes[0], 'travado')
-  assert.equal(w.title, 'travado')
+  assert.equal(w.nodes[0], 'impedido')
+  assert.equal(w.title, 'impedido')
 })
 
 test('news arrives while hidden and is seen on return in the same update: the row flashes once, without the ring', () => {

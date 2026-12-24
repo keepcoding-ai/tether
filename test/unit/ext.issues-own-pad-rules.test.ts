@@ -21,6 +21,12 @@ describe('Issue da guia', () => {
     const idle = [mk({ id: 'c', owner: 's1', stage: 'presenting', updated: '2026-12-03T00:00:00.000Z' }), mk({ id: 'd', owner: 's1', updated: '2026-12-05T00:00:00.000Z' })]
     assert.equal(id(ruleForPanel(idle, 's1')), 'd')
   })
+  test('none doing: the impeded one wins over a more recent one, unless it is at rest', () => {
+    const stuck = mk({ id: 'a', owner: 's1', stage: 'impeded', updated: '2026-12-01T00:00:00.000Z' }), next = mk({ id: 'b', owner: 's1', updated: '2026-12-09T00:00:00.000Z' })
+    assert.equal(id(ruleForPanel([stuck, next], 's1')), 'a')
+    assert.equal(id(ruleForPanel([{ ...stuck, pause: { kind: 'suspended', by: 's1', byName: 'S', at: '2026-12-01T00:00:00.000Z' } }, next], 's1')), 'b')
+    assert.equal(id(ruleForPanel([stuck, mk({ id: 'c', owner: 's1', stage: 'doing', updated: '2026-11-01T00:00:00.000Z' })], 's1')), 'c')
+  })
   test('a tie in time goes to the higher number', () => {
     const t = '2026-12-05T00:00:00.000Z'
     const a = mk({ id: 'a', owner: 's1', updated: t }), b = mk({ id: 'b', owner: 's1', updated: t })

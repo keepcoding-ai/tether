@@ -24,8 +24,8 @@ export const isNarrow = (width: number, columns: number): boolean => width > 0 &
 /** The mode in force: the board's own where it is narrow, the plain open columns where it is not. */
 export const knNow = (width: number, columns: number, kn: unknown): KnMode => (isNarrow(width, columns) ? knOf(kn) : 'horizontal')
 
-/** Which column opens first when the others tie: the one at work, then what waits for the person, then what is planned, then what is over. */
-export const PRIORITY: readonly Stage[] = ['doing', 'presenting', 'planning', 'closed']
+/** Which column opens first when the others tie: the one at work, then what is impeded, then what waits for the person, then what is planned, then what is over. */
+export const PRIORITY: readonly Stage[] = ['doing', 'impeded', 'presenting', 'planning', 'closed']
 
 /** The stages in the order they take the room: the ones the person opened (last first), then the ones with issues, then by priority. */
 export function readingOrder(stages: readonly Stage[], count: (s: Stage) => number, chosen: readonly Stage[]): Stage[] {

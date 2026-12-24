@@ -203,7 +203,7 @@ export function deleteProfileSituation(p: Profile, users: SlotState[]): DialogSp
 }
 
 /** Deleting a derived agent that has profiles: they go with it; its panes stay, unable to start until it exists again. */
-export function deleteDerivedAgentSituation(a: Pick<DerivedAgent, 'id' | 'name' | 'command'>, profiles: Profile[], users: SlotState[]): DialogSpec {
+export function deleteDerivedAgentSituation(a: Pick<DerivedAgent, 'id' | 'name' | 'command' | 'conductor'>, profiles: Profile[], users: SlotState[]): DialogSpec {
   const n = profiles.length
   const status = users.length === 0
     ? { label: n === 1 ? '1 perfil' : `${n} perfis`, tone: 'dim' as const }
@@ -214,7 +214,7 @@ export function deleteDerivedAgentSituation(a: Pick<DerivedAgent, 'id' | 'name' 
     tone: 'danger',
     icon: 'trash',
     title: `Apagar o agente "${a.name}"?`,
-    context: { icon: KIND_ICON[a.id] ?? 'terminal-window', name: a.name, lines: [a.command, profiles.map(p => p.name).join(', ')], status },
+    context: { icon: KIND_ICON[a.id] ?? 'terminal-window', name: a.name, lines: [a.conductor ? `conduzido por ${a.conductor.agentName}` : a.command, profiles.map(p => p.name).join(', ')], status },
     choices: [
       { id: 'keep', icon: 'arrow-square-out', label: 'Manter o agente', consequence: 'Nada muda.', tone: 'neutral' },
       { id: 'delete', icon: 'trash', label: 'Apagar o agente e os perfis dele', consequence: `${n === 1 ? 'O perfil dele também é apagado.' : `Os ${n} perfis dele também são apagados.`}${panes}`, tone: 'destructive' },

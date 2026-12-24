@@ -880,11 +880,11 @@ describe('the room of the signs and the state word (issues.css)', () => {
 })
 
 describe('the plan on a narrow tab', () => {
-  test('the summary colours only "N travado(s)"', async () => {
+  test('the summary colours only "N impedido(s)"', async () => {
     const r = await setup(new Scene('M\n  ! a\nN\n  b'), { opened: [] })
     const sum = (r.pane.element as unknown as FNode).querySelector('.is-bl')!
-    assert.equal(sum.textContent, '1 travado')
-    assert.equal(sum.parent!.textContent, '0 de 2 marcos feitos, 1 travado')
+    assert.equal(sum.textContent, '1 impedido')
+    assert.equal(sum.parent!.textContent, '0 de 2 marcos feitos, 1 impedido')
   })
 
   test('the CSS: the count and the state stay at the right of the title; only under 260px do they go below', () => {

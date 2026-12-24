@@ -54,6 +54,29 @@ test('the list, the two failures and signing out read as what they are', async (
   assert.equal(logoutEnd(await out.end, out.err()), 'out')
 })
 
+test('`launch claude` stands for a Claude Code: transcript, the SessionStart hooks of --settings, its arguments, and it stays', async () => {
+  const home = dirs.make()
+  const got = join(home, 'hook.json')
+  const hook = join(home, 'hook.mjs')
+  writeFileSync(hook, `import { readFileSync, writeFileSync } from 'node:fs'\nwriteFileSync(${JSON.stringify(got)}, readFileSync(0))\n`)
+  const settings = join(home, 'settings.json')
+  writeFileSync(settings, JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: 'command', command: `node "${hook.replaceAll('\\', '/')}"` }] }] } }))
+  const args = ['-H', ORG, '-a', 'ag-sara', 'launch', 'claude', '--', '--settings', settings, '--session-id', 'abc-1', '--allowedTools=mcp__tether']
+  const before = process.env.HANDS_CONFIG_DIR
+  process.env.HANDS_CONFIG_DIR = join(home, 'data')
+  const r = run(home, args)
+  if (before === undefined) delete process.env.HANDS_CONFIG_DIR; else process.env.HANDS_CONFIG_DIR = before
+  await until(() => r.out().includes('arg: --allowedTools=mcp__tether'))
+  assert.match(r.out(), /HANDS-FAKE CLAUDE/)
+  const said = JSON.parse(readFileSync(got, 'utf8')) as { session_id: string; source: string; transcript_path: string }
+  assert.deepEqual([said.session_id, said.source], ['abc-1', 'startup'])
+  assert.ok(readFileSync(said.transcript_path, 'utf8').length > 0)
+  assert.deepEqual((JSON.parse(readFileSync(join(home, 'plan.json.log'), 'utf8')) as { args: string[] }).args, args)
+  assert.equal(r.child.exitCode, null)
+  r.child.kill()
+  await r.end
+})
+
 test('a conversation writes its arguments, reports its start and stays', async () => {
   const home = dirs.make()
   const r = run(home, ['-H', ORG, '-a', 'ag-sara'])

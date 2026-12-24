@@ -36,8 +36,8 @@ test('the current and the blocked milestones are open, the others only a strip w
   assert.ok(run.kind === 'run' && run.label === '2 tarefas feitas' && run.peek === 'p6 · p5' && !run.open)
   // A closed group says what is stuck, with its reason, and what runs.
   assert.ok(group.kind === 'task' && group.open === false)
-  assert.deepEqual(group.says.map((s) => [s.label, s.text, s.why, s.more]), [['travado', 'Outra', 'espera a rede', 0], ['fazendo', 'Parte', undefined, 0]])
-  assert.equal(rowDescription(group), 'travado: Outra: espera a rede. fazendo: Parte')
+  assert.deepEqual(group.says.map((s) => [s.label, s.text, s.why, s.more]), [['impedido', 'Outra', 'espera a rede', 0], ['fazendo', 'Parte', undefined, 0]])
+  assert.equal(rowDescription(group), 'impedido: Outra: espera a rede. fazendo: Parte')
   const last = rows.at(-1)!
   assert.ok(last.kind === 'milestone' && last.counts.all === 1, 'a parked child is not counted')
   assert.equal(rowName(last), 'Fim, a fazer, 0 de 1')
@@ -80,7 +80,7 @@ test('a plan with no milestones: plain lines, no strip; the light form has no ru
   assert.deepEqual(rowsOf(flat).map((r) => [r.key, r.kind]), [['p1+', 'run'], ['p3', 'task'], ['p4', 'task'], ['p5', 'task']])
   const light = rowsOf(flat, {}, true)
   assert.equal(keys(light), 'p1 p2 p3 p4 p5')
-  assert.deepEqual(light.map((r) => (r.kind === 'task' ? r.word : '?')), ['', '', '', 'travado', ''])
+  assert.deepEqual(light.map((r) => (r.kind === 'task' ? r.word : '?')), ['', '', '', 'impedido', ''])
   assert.ok(light.every((r) => !isFold(r)))
 })
 

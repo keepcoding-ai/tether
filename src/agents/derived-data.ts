@@ -1,11 +1,17 @@
 // The data of a derived agent (src/agents/derived.ts, issue #85): its shape in <home>/agents.json, the checks and the edits on
 // the list. Pure and free of node: the renderer imports it too. The same file keeps the edits of the agents that come with the
 // tether (`originals`): the same fields, each one optional, laid over the extension's agent (src/agents/original-edits.ts).
+import { ledByProblems, checkedLedBy, type LedBy } from './led-by.ts'
 import { AGENT_NAME_RE } from './registry.ts'
 
 /** The agents another can be derived from. */
 export const DERIVABLE_BASES = ['claude'] as const
 export type DerivableBase = (typeof DERIVABLE_BASES)[number]
+
+/** The Soul agent that conducts a derived agent's Claude Code (src/agents/led-claude.ts); `agentName` is how a person reads it. */
+export interface AgentConductor extends LedBy {
+  agentName: string
+}
 
 export interface DerivedAgent {
   /** The agent's name (SlotMeta.agent, profiles' `agent`): derived from the first name, never changed by a rename. */
@@ -17,8 +23,10 @@ export interface DerivedAgent {
   icon: string
   /** `#rrggbb`, the icon's colour in the app. */
   color?: string
-  /** What runs in place of the base's executable: an absolute path (`.exe`, `.cmd`) or a name on PATH. */
+  /** What runs in place of the base's executable: an absolute path (`.exe`, `.cmd`) or a name on PATH. Empty with a `conductor`: the hands runs. */
   command: string
+  /** Who conducts it: the hands opens Claude Code with this agent present, and sets the command and the config folder. Absent = Claude Code itself. */
+  conductor?: AgentConductor
   /** Where the agent keeps its sessions (the tether looks here); absent = the base's (~/.claude). */
   configDir?: string
   /** Args right after the command, before everything the tether and the launch profile add (a wrapper's own args). */
@@ -27,8 +35,8 @@ export interface DerivedAgent {
   env?: Record<string, string>
 }
 
-/** What a client sends to create (no id) or edit (id) a derived agent. */
-export type DerivedAgentInput = Omit<DerivedAgent, 'id'> & { id?: string }
+/** What a client sends to create (no id) or edit (id) a derived agent; `command` may be missing only with a `conductor`. */
+export type DerivedAgentInput = Omit<DerivedAgent, 'id' | 'command'> & { id?: string; command?: string }
 
 /**
  * An agent that comes with the tether (an extension's: claude, codex…) as the person edited it: a derived agent's fields, each
@@ -94,11 +102,17 @@ export function isDerivableBase(x: unknown): x is DerivableBase {
   return (DERIVABLE_BASES as readonly unknown[]).includes(x)
 }
 
-/** Shape check of one entry of the file (validateDerivedAgent judges the content). */
+function isConductor(x: unknown): x is AgentConductor {
+  return isObject(x) && [x.address, x.agentId, x.agentName].every((v) => typeof v === 'string' && v.trim() !== '')
+}
+
+/** Shape check of one entry of the file (validateDerivedAgent judges the content); a conducted one may come with no command. */
 export function isDerivedAgent(x: unknown): x is DerivedAgent {
   if (!isObject(x)) return false
   if (typeof x.id !== 'string' || !AGENT_NAME_RE.test(x.id) || x.id === 'shell') return false
-  if (!isDerivableBase(x.base) || typeof x.name !== 'string' || typeof x.icon !== 'string' || typeof x.command !== 'string') return false
+  if (!isDerivableBase(x.base) || typeof x.name !== 'string' || typeof x.icon !== 'string') return false
+  if (x.conductor !== undefined && !isConductor(x.conductor)) return false
+  if (typeof x.command !== 'string' && !(x.command === undefined && x.conductor !== undefined)) return false
   if (x.color !== undefined && typeof x.color !== 'string') return false
   if (x.configDir !== undefined && typeof x.configDir !== 'string') return false
   return launchShapeOk(x)
@@ -130,7 +144,7 @@ export function parseDerivedAgents(text: string | undefined): DerivedAgentsRead 
   for (const entry of parsed.agents) {
     if (!isDerivedAgent(entry) || seen.has(entry.id)) { skipped++; continue }
     seen.add(entry.id)
-    agents.push(entry)
+    agents.push(entry.command === undefined ? { ...entry, command: '' } : entry)
   }
   const originals: OriginalAgentEdit[] = []
   const edited = new Set<string>()
@@ -154,11 +168,17 @@ export function validateDerivedAgent(d: DerivedAgentInput): string[] {
   const errors: string[] = []
   if (typeof d.name !== 'string' || !d.name.trim()) errors.push('o agente precisa de um nome')
   if (!isDerivableBase(d.base)) errors.push(`só dá para derivar de ${DERIVABLE_BASES.join(', ')}`)
-  if (typeof d.command !== 'string' || !d.command.trim()) errors.push('o comando é obrigatório: o executável que roda no lugar do agente base')
+  if (d.conductor !== undefined) errors.push(...conductorProblems(d.conductor))
+  else if (typeof d.command !== 'string' || !d.command.trim()) errors.push('o comando é obrigatório: o executável que roda no lugar do agente base')
   if (d.icon === undefined) errors.push(ICON_INVALID)
   errors.push(...lookProblems(d))
   if (d.id !== undefined && (typeof d.id !== 'string' || !AGENT_NAME_RE.test(d.id) || d.id === 'shell')) errors.push(`id inválido: ${JSON.stringify(d.id)}`)
   return errors
+}
+
+function conductorProblems(c: unknown): string[] {
+  if (!isObject(c)) return ['quem conduz o agente precisa de um endereço, um id e um nome']
+  return [...ledByProblems(c), ...(typeof c.agentName === 'string' && c.agentName.trim() ? [] : ['falta o nome de quem conduz o agente'])]
 }
 
 const ICON_INVALID = 'ícone inválido: escolha um da grade ou envie um SVG ou PNG'
@@ -219,9 +239,11 @@ export function derivedIdOf(name: string, taken: Iterable<string>): string {
 }
 
 function normalize(d: DerivedAgentInput, id: string): DerivedAgent {
-  const out: DerivedAgent = { id, base: d.base, name: d.name.trim(), icon: d.icon, command: d.command.trim() }
+  // Conducted: an empty command, so a tether from before the conductor keeps the entry in the file (it asks for the text there).
+  const out: DerivedAgent = { id, base: d.base, name: d.name.trim(), icon: d.icon, command: d.conductor ? '' : (d.command ?? '').trim() }
   if (d.color) out.color = d.color.toLowerCase()
-  if (d.configDir?.trim()) out.configDir = d.configDir.trim()
+  if (d.conductor) out.conductor = { ...checkedLedBy(d.conductor), agentName: d.conductor.agentName.trim() }
+  else if (d.configDir?.trim()) out.configDir = d.configDir.trim()
   return { ...out, ...launchFieldsOf(d) }
 }
 

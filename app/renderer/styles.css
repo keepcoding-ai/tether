@@ -1552,6 +1552,13 @@ button[hidden] { display: none !important; }
 .profile-group h4 .group-agent .ph { width: 13px; height: 13px; }
 .manager-form .row.agents .derive-link { display: inline-flex; align-items: center; gap: 3px; font-size: 12px; color: var(--accent); background: none; border: 1px dashed color-mix(in srgb, var(--accent) 55%, var(--border)); border-radius: 6px; padding: 1px 8px; }
 .manager-form .row.agents .derive-link .ph { width: 12px; height: 12px; }
+.derived-ways { display: grid; gap: 6px; padding: 4px 0; }
+.manager-form .derived-way { display: flex; align-items: flex-start; gap: 6px; cursor: pointer; }
+.derived-way input { accent-color: var(--accent); margin: 2px 2px 0 0; }
+.derived-way-n { display: block; }
+.manager-form .derived-way .hint { margin-top: 1px; }
+.derived-conductor-pick { display: grid; gap: 4px; justify-items: start; margin-top: 6px; }
+.derived-conductor-pick[hidden] { display: none; }
 .derived-title { margin: 0 0 2px; font-size: 15px; }
 .derived-lead { margin: 0 0 12px; }
 .derived-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px; }
@@ -2015,7 +2022,12 @@ dialog.ask.move .primary:disabled { opacity: .45; cursor: not-allowed; backgroun
 .ch-acct-foot .org { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ch-acct-foot .lnk { flex: none; }
 .ch-acct-foot .lnk:focus-visible, .ch-acct .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-/* The sign-in (sign-in-panel.ts), in the list's place. */
+/* The ways to open the highlighted agent, on a line of their own under its name. */
+.ch-item:has(> .ch-ways) { flex-wrap: wrap; row-gap: 4px; }
+.ch-ways { flex: 1 0 100%; min-width: 0; box-sizing: border-box; display: flex; flex-wrap: wrap; gap: 6px; padding: 0 0 4px 28px; }
+.ch .btn.ch-way { max-width: 100%; white-space: normal; text-align: left; }
+.ch .btn.ch-way.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); font-weight: 600; }
+/* The sign-in (sign-in-panel.ts) and the question about Claude Code (work-panel.ts), in the list's place. */
 .ch-acct { flex: 1; min-width: 0; min-height: 0; overflow-y: auto; box-sizing: border-box; padding: 16px; display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
 .ch-acct p { margin: 0; max-width: 100%; overflow-wrap: anywhere; }
 .ch-acct-l { font-size: 13px; font-weight: 600; color: var(--fg); }
@@ -2134,6 +2146,7 @@ dialog.ask.move .primary:disabled { opacity: .45; cursor: not-allowed; backgroun
   .ch { --pad: 10px; }
   .ch-hint { display: none; }
   .ch-item { min-height: 32px; gap: 8px; }
+  .ch-ways { padding-left: 0; }
   .ch-unsafe { padding: 1px 6px 1px 4px; font-size: 10.5px; }
   .ch .btn .nm { display: none; }
   .ch input.ch-q[type="text"] { font-size: 13px; }

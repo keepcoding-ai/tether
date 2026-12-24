@@ -7,6 +7,7 @@ import type { ActResult } from '../../extensions/issues/plan-rules.ts'
 import { derivePlan } from '../../extensions/issues/plan-walk.ts'
 import { closeIssue, openIssue, setIssue, summaryOf, type IssuePatch, type Stamp } from '../../extensions/issues/rules.ts'
 import { emptyItems, type Issue, type IssueDocument, type IssueEvent, type ItemArgs, type ItemsDoc } from '../../extensions/issues/schema.ts'
+import { blocking, planOf } from './issues-hold-fixture.ts'
 
 export const ISSUE_ID = 'i_abc1234'
 export const PERSON = { id: 'user', name: 'Guga' }
@@ -30,7 +31,7 @@ export class Scene {
     this.issue = openIssue({ id: ISSUE_ID, number: 1, title: 'Levantar a planta', person: PERSON, ...(o.owner === null ? {} : { owner: o.owner ?? ANA }), ...(o.to ? { to: o.to } : {}) }, first).issue
     if (o.owner === null) { delete this.issue.owner; delete this.issue.ownerName }
     this.items = emptyItems(first)
-    if (outline) this.items = applyOutline(this.items, { outline }, first).doc
+    if (outline) this.items = planOf(this.items, outline, first)
   }
 
   stamp(by = ANA): Stamp { return stampOf(this.clock++, by) }
@@ -55,6 +56,8 @@ export class Scene {
   }
 
   item(args: ItemArgs, by = ANA): IssueEvent { return this.act((d, s) => applyItem(d, args, s), by) }
+  /** Blocks one step, with an impediment. */
+  block(id: string, reason?: string): IssueEvent { return this.item(blocking(id, reason)) }
   outline(text: string, under?: string): IssueEvent { return this.act((d, s) => applyOutline(d, { outline: text, ...(under ? { under } : {}) }, s)) }
   ask(question: string): IssueEvent { return this.act((d, s) => askQuestion(d, { question }, s)) }
   resolve(item: string, answer?: string): IssueEvent { return this.act((d, s) => resolveQuestion(d, { item, ...(answer ? { answer } : {}) }, s), PERSON) }

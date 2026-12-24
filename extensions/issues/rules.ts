@@ -5,7 +5,8 @@
 // `derivePlan`), so whoever needs several of these answers walks the plan once.
 import { base36, oneLine } from '../../app/shared/records/ids.ts'
 import { ISSUE_ID_RE, ITEM_ID_RE, issueUrl } from '../../app/shared/tether-url.ts'
-import { milestoneCounts, type PlanView } from './plan-walk.ts'
+import { firstHold, stepsByQuestion, stepsWords, whenWords } from './hold-view.ts'
+import { derivePlan, milestoneCounts, type PlanView } from './plan-walk.ts'
 import { asList } from './wf-origin.ts'
 import { PAUSE_NAME, issueNo } from './words.ts'
 import type { ActivityEntry, Deliverable, DeliverableState, Issue, ItemsDoc, Pause, PauseKind, PlanItem, PlanState, Question, List, Section, Stage, Summary, Used } from './schema.ts'
@@ -50,6 +51,8 @@ export type IssueErrorCode =
   | 'bad-path' | 'already-used'
   /** Closing with something still in use on the machine. */
   | 'in-use'
+  /** Blocking a step without a reason, a way out or a deadline, or with one that does not fit. */
+  | 'bad-hold'
 
 /** A refusal. The message is for whoever asked: the cause, the data it hit and what to do next. */
 export class IssueError extends Error {
@@ -61,8 +64,11 @@ export class IssueError extends Error {
   }
 }
 
-/** Who acted (the daemon proves it) and when. */
-export interface Stamp { by: string; byName: string; at: string }
+/** Another issue by any of its references, from the record's memory; undefined when there is none. A text that is no reference throws `bad-ref`. */
+export type IssueFinder = (ref: string | number) => { id: string; number: number; closed: boolean } | undefined
+
+/** Who acted (the daemon proves it) and when. `find`: how the act's rules look at the other issues, given by the store. */
+export interface Stamp { by: string; byName: string; at: string; find?: IssueFinder }
 
 /** The issue's own mark of an act: when it changed and who changed it. Every issue-level write spreads this. */
 export const touched = (stamp: Stamp): Pick<Issue, 'updated' | 'updatedBy' | 'updatedByName'> => ({ updated: stamp.at, updatedBy: stamp.by, updatedByName: stamp.byName })
@@ -155,6 +161,8 @@ export type Act =
   | 'create' | 'owner' | 'set' | 'describe' | 'close' | 'reopen' | 'channel' | 'desk' | 'suspend' | 'hibernate' | 'resume' | 'seen'
   | 'add' | 'edit' | 'state' | 'move' | 'remove'
   | 'resolve' | 'reopen-question' | 'deliver' | 'approve' | 'return' | 'block' | 'attach' | 'detach' | 'workflow' | 'deviate' | 'use' | 'edit-used' | 'unuse' | 'end-used' | 'reuse'
+  /** The tether called the owner to review an impediment (hold-watch.ts). */
+  | 'call'
 
 export const entryOf = (stamp: Stamp, act: Act, text: string, item?: string): ActivityEntry =>
   ({ at: stamp.at, by: stamp.by, byName: stamp.byName, act, ...(item ? { item } : {}), text })
@@ -348,18 +356,69 @@ type Open = Pick<Issue, 'closedAt' | 'pause' | 'to'>
  * 1. `closed`: it has `closedAt`;
  * 2. `presenting`: there is a deliverable, every one is `delivered` or `approved`, and no live plan leaf is planned, doing or blocked:
  *    all is ready and nothing is pending, only the owner's closing is missing (an open question does not take it out);
- * 3. `doing`: somebody is working or the issue waits for an answer: a live leaf is `doing`, a deliverable is `returned`, or a question is open;
- *    but never when the issue is paused (suspended or hibernated): nobody is working on it, so it falls to `planning`;
- * 4. `planning`: all the rest, what is yet to start or is stopped, even half done (steps done with others planned, a `blocked` leaf with no open question).
- * Parked things count for nothing. So an issue nobody is working on goes back to `planning` instead of staying in `doing` forever.
+ * 3. `doing`: somebody is working: a live leaf is `doing` or a live deliverable is `returned`; never when the issue is paused
+ *    (suspended or hibernated);
+ * 4. `impeded`: it started (`startedOf`) and nobody is working on it, whatever the reason: only blocked steps, an open question, a pause,
+ *    or steps left with nothing registered. Who has the turn, and why, is `impededBy` (hold-view.ts);
+ * 5. `planning`: it never started, or was taken back to planning. An open question leaves it here (it waits for the person all the same).
+ * Parked things count for nothing. So an issue that started never goes back to `planning` by itself, only by `takeBackToPlanning`.
  */
-export function stageOf(issue: Pick<Issue, 'closedAt' | 'pause'>, doc: ItemsDoc, view: PlanView): Stage {
+export function stageOf(issue: Pick<Issue, 'closedAt' | 'pause' | 'started'>, doc: ItemsDoc, view: PlanView): Stage {
   if (issue.closedAt !== undefined) return 'closed'
   const live = doc.deliverables.filter((d) => d.state !== 'parked')
   const { planned, doing, blocked } = view.counts
   if (live.length > 0 && live.every((d) => d.state === 'delivered' || d.state === 'approved') && planned + doing + blocked === 0) return 'presenting'
-  if (issue.pause === undefined && (doing > 0 || live.some((d) => d.state === 'returned') || doc.questions.some((q) => q.state === 'open'))) return 'doing'
-  return 'planning'
+  if (issue.pause === undefined && (doing > 0 || live.some((d) => d.state === 'returned'))) return 'doing'
+  return startedOf(issue, doc, view) === false ? 'planning' : 'impeded'
+}
+
+// ---- the start -------------------------------------------------------------------------------
+
+/** The states of a plan leaf, and of a deliverable, that only work leads to. */
+const STARTED_STEP: ReadonlySet<PlanState> = new Set(['doing', 'done', 'blocked'])
+const STARTED_DELIVERY: ReadonlySet<DeliverableState> = new Set(['delivered', 'returned', 'approved'])
+
+/** When the issue started, or `false` while it has not (or was taken back to planning). The record says so; an old record has nothing and its items tell. */
+export function startedOf(issue: Pick<Issue, 'started'>, doc: ItemsDoc, view: PlanView): string | false {
+  if (issue.started !== undefined) return issue.started
+  const times = [
+    ...view.nodes.filter((n) => n.kids === 0 && STARTED_STEP.has(n.item.state)).map((n) => n.item.updated),
+    ...doc.deliverables.filter((d) => d.deliveredAt !== undefined || STARTED_DELIVERY.has(d.state)).map((d) => d.deliveredAt ?? d.decidedAt ?? d.updated),
+  ]
+  return times.reduce<string | false>((min, t) => (min === false || t < min ? t : min), false)
+}
+
+/** A leaf became (or was born) doing, done or blocked, or a deliverable was delivered, returned or approved. Bringing a parked deliverable back is no work. */
+function startsWork(before: ItemsDoc, after: ItemsDoc): boolean {
+  const was = new Map<string, string>([...before.plan, ...before.deliverables].map((i) => [i.id, i.state]))
+  return derivePlan(after.plan).nodes.some((n) => n.kids === 0 && STARTED_STEP.has(n.item.state) && was.get(n.item.id) !== n.item.state)
+    || after.deliverables.some((d) => STARTED_DELIVERY.has(d.state) && was.get(d.id) !== d.state && was.get(d.id) !== 'parked')
+}
+
+/**
+ * The issue after an act on its items. The start is set once, by the first act that starts it, and no later act moves it. An old
+ * record gets what its items said BEFORE the act, so that an act taking that evidence away does not take the start with it.
+ */
+export function markStarted(issue: Issue, before: ItemsDoc, after: ItemsDoc, at: string): Issue {
+  if (typeof issue.started === 'string') return issue
+  const old = issue.started === undefined ? startedOf(issue, before, derivePlan(before.plan)) : false
+  const started = old || (startsWork(before, after) ? at : false)
+  return started ? { ...issue, started } : issue
+}
+
+/** What the activity says of the gesture below; `set` covers every property, so the notice to the owner knows this one by its text. */
+const BACK_TO_PLANNING = 'voltou a issue a planejar'
+
+/** The explicit gesture that takes a started issue back to planning, refused while a step is being done. Not started: nothing to take back. The impediments end with it, in the same act (`endHolds`). */
+export function takeBackToPlanning(issue: Issue, doc: ItemsDoc, stamp: Stamp): IssueResult {
+  const view = derivePlan(doc.plan)
+  const doing = view.nodes.filter((n) => n.kids === 0 && n.state === 'doing')
+  if (doing.length > 0) {
+    const named = doing.slice(0, OPEN_LISTED).map((n) => `${n.item.id} ${quoted(n.item.text)}`).join(', ')
+    throw new IssueError('bad-state', `há passo fazendo: ${named}${doing.length > OPEN_LISTED ? ` e mais ${doing.length - OPEN_LISTED}` : ''}; marque como done, blocked ou planned antes de voltar a issue a planejar`)
+  }
+  if (startedOf(issue, doc, view) === false) return { issue, entries: [] }
+  return { issue: { ...issue, started: false, ...touched(stamp) }, entries: [entryOf(stamp, 'set', BACK_TO_PLANNING)] }
 }
 
 /** An agent paused the issue and the person has not opened it since: the pause itself waits for her. */
@@ -413,6 +472,8 @@ export function summaryOf(issue: Issue, doc: ItemsDoc, view: PlanView): Summary 
   const delivery = oldestDelivery(issue, doc)
   const milestones = milestoneCounts(view)
   const used = doc.used.filter((u) => u.state === 'in-use').length
+  const asked = doc.stopped?.nobody ? 0 : doc.stopped?.n
+  const hold = issue.closedAt === undefined ? firstHold(view, doc.questions, issue.to === USER, asked) : undefined
   const count = (s: DeliverableState): number => doc.deliverables.filter((d) => d.state === s).length
   return {
     id: issue.id, number: issue.number, title: issue.title, stage: stageOf(issue, doc, view),
@@ -435,6 +496,9 @@ export function summaryOf(issue: Issue, doc: ItemsDoc, view: PlanView): Summary 
     ...(issue.closedAt && issue.closedNote ? { outcome: issue.closedNote } : {}),
     ...(from.length > 0 ? { wfFrom: from } : {}),
     ...(used > 0 ? { used } : {}),
+    started: startedOf(issue, doc, view) !== false,
+    ...(hold ? { hold } : {}),
+    ...(asked !== undefined && issue.closedAt === undefined ? { stopped: { calls: asked } } : {}),
   }
 }
 
@@ -471,21 +535,45 @@ export function openWorkLines(work: OpenWork): string[] {
 // ---- notices ---------------------------------------------------------------------------------
 
 export const NOTICE_WORDS_MAX = 600
-/** The acts that wake the owner, and the one that wakes an agent the issue is for. */
+/** The acts that wake the owner, and the one that wakes an agent the issue is for; so does an entry that says a step now waits for a question (`waits`). */
 const OWNER_ACTS: ReadonlySet<string> = new Set<Act>(['resolve', 'approve', 'return', 'owner', 'describe', 'close', 'reopen', 'suspend', 'hibernate', 'resume', 'workflow'])
 const TO_ACTS: ReadonlySet<string> = new Set<Act>(['deliver'])
+
+/** The person edits one thing of the plan, the deadline of an impediment (`movesDeadline` of item-rules.ts), and the owner works by it. */
+const movedDeadline = (e: ActivityEntry): boolean => e.by === USER && e.act === 'edit' && e.item !== undefined && sectionOf(e.item) === 'plan'
+
+/** The issue went back to planning, which ends its impediments: the owner stops waiting for them. */
+const backToPlanning = (e: ActivityEntry): boolean => e.act === 'set' && e.text === BACK_TO_PLANNING
 
 /** One fact for one agent. Lines of several facts, even of several issues, join as they are: each one names its issue and how to read it. */
 export interface Notice { slot: string; line: string }
 
-/** What the document says after an act that a line must carry. */
-export interface NoticeFacts { allApproved: boolean; planLeft: number; /** What the milestones this act ended ask back of the owner (`endedWords`). */ ended?: string }
+/** What the document says after an act that a line must carry. `doc`: the questions and the plan, for what ties one to the other. */
+export interface NoticeFacts { allApproved: boolean; planLeft: number; /** What the milestones this act ended ask back of the owner (`endedWords`). */ ended?: string; doc?: Pick<ItemsDoc, 'questions' | 'plan'> }
 
 /** `allApproved`: the open issue has nothing alive to check (a deliverable not parked, all approved, no open question); `planLeft`: the plan's leaves still to do, doing or blocked. */
 export function approvalFacts(issue: Pick<Issue, 'closedAt'>, doc: ItemsDoc, view: PlanView): NoticeFacts {
   const alive = doc.deliverables.filter((d) => d.state !== 'parked')
   const allApproved = issue.closedAt === undefined && !doc.questions.some((q) => q.state === 'open') && alive.length > 0 && alive.every((d) => d.state === 'approved')
-  return { allApproved, planLeft: openWork(doc, view).plan.length }
+  return { allApproved, planLeft: openWork(doc, view).plan.length, doc }
+}
+
+/** What whom the issue is for reads when a step of the plan starts to wait for a question: the question, the step, why, the deadline and how to answer. */
+function askedWords(no: string, e: ActivityEntry, doc: NoticeFacts['doc']): string | undefined {
+  const q = doc?.questions.find((x) => x.id === e.waits)
+  const step = doc?.plan.find((x) => x.id === e.item)
+  if (!q || !step?.hold) return undefined
+  const { reason, review } = step.hold
+  const more = q.detail || q.suggestion || q.options || q.why || q.block ? `; o resto da pergunta está em issues_read ${JSON.stringify({ issue: no, item: q.id })}` : ''
+  return `${e.byName} precisa da sua resposta: "${q.text}". A pergunta segura ${stepsWords([step])}, por este motivo: ${reason === q.text ? 'a própria pergunta' : reason.replace(/[.;\s]+$/, '')}. O prazo para rever é ${whenWords(review)}. → issues_resolve ${JSON.stringify({ issue: no, item: q.id, answer: 'a sua resposta' })}${more}`
+}
+
+/** What the owner reads after the answer to a question that holds steps: they stay blocked until the owner moves them. */
+function answeredWords(no: string, question: string | undefined, doc: NoticeFacts['doc']): string {
+  const steps = question === undefined || !doc ? undefined : stepsByQuestion(doc.plan).get(question)
+  if (!steps) return ''
+  const one = steps.length === 1
+  return `. A pergunta segura ${stepsWords(steps)}, que ${one ? 'continua impedido' : 'continuam impedidos'}: agora é a sua vez de ${one ? 'pô-lo' : 'pô-los'} para andar, com issues_item ${JSON.stringify({ issue: no, ids: steps.map((s) => s.id), state: 'doing' })}`
 }
 
 /** Who must know of what an act recorded, and the line each gets. `issue` is as the act left it. Never the one who acted, never the person. */
@@ -496,10 +584,17 @@ export function noticesOf(issue: Pick<Issue, 'number' | 'title' | 'owner' | 'to'
   const handed = entries.some((e) => e.act === 'owner')
   for (const e of entries) {
     if (e.act === 'describe' && handed) continue
-    const slot = OWNER_ACTS.has(e.act) ? issue.owner : TO_ACTS.has(e.act) ? issue.to : undefined
+    const slot = OWNER_ACTS.has(e.act) || movedDeadline(e) || backToPlanning(e) ? issue.owner : TO_ACTS.has(e.act) || e.waits !== undefined ? issue.to : undefined
     if (slot === undefined || slot === USER || slot === e.by) continue
+    if (e.waits !== undefined) {
+      const asked = askedWords(issueNo(issue.number), e, facts?.doc)
+      if (asked) out.push({ slot, line: `${issueNo(issue.number)} ${quoted(issue.title)} ${e.waits}: ${asked}` })
+      continue
+    }
     const read = `issues_read ${JSON.stringify({ issue: `${issueNo(issue.number)}`, ...(e.item ? { item: e.item } : {}) })}${e.act === 'owner' ? '; você é o regente dela: carregue a skill conduct-issue; sem visão escrita, descubra qual é antes de escrever entregáveis' : ''}`
-    const fact = e.act === 'owner' ? 'passou a issue para você' : e.act === 'workflow' ? 'mudou o workflow; releia o workflow' : cut(oneLine(e.text), NOTICE_WORDS_MAX)
+    const held = e.act === 'resolve' ? answeredWords(issueNo(issue.number), e.item, facts?.doc) : ''
+    const said = cut(oneLine(e.text), NOTICE_WORDS_MAX)
+    const fact = e.act === 'owner' ? 'passou a issue para você' : e.act === 'workflow' ? 'mudou o workflow; releia o workflow' : backToPlanning(e) ? `${said}: os impedimentos acabaram, e os passos que estavam impedidos voltaram para "a fazer"` : held ? `${said.replace(/\.$/, '')}${held}` : said
     out.push({ slot, line: `${issueNo(issue.number)} ${quoted(issue.title)}${e.item ? ` ${e.item}` : ''}: ${e.byName} ${fact} → ${read}` })
     if (e.act === 'approve') lastApprove = out.length - 1
   }

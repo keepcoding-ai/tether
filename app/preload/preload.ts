@@ -135,6 +135,7 @@ const api: TetherApi = {
   setExtensionEnabled: (id, on) => ipcRenderer.invoke('extensions:set-enabled', id, on),
   turnOnExtension: (id, bySignIn) => ipcRenderer.invoke('extensions:turn-on', id, bySignIn),
   handsBySignIn: () => ipcRenderer.invoke('hands-account:by-sign-in'),
+  claudeForHands: () => ipcRenderer.invoke('hands-account:claude'),
   settingsList: () => ipcRenderer.invoke('settings:list'),
   settingsSet: (key, value) => ipcRenderer.invoke('settings:set', key, value),
   settingsReset: key => ipcRenderer.invoke('settings:reset', key),

@@ -10,9 +10,9 @@ import { PAUSE_MANY, STAGE_MANY, TAG_WORD } from '../issues/words.ts'
 
 export type Stage = Summary['stage']
 /** The columns, in the order a person reads them. */
-export const STAGES = ['planning', 'doing', 'presenting', 'closed'] as const
+export const STAGES = ['planning', 'impeded', 'doing', 'presenting', 'closed'] as const
 /** What "em aberto" means. */
-export const OPEN_STAGES = ['planning', 'doing', 'presenting'] as const
+export const OPEN_STAGES = ['planning', 'impeded', 'doing', 'presenting'] as const
 /**
  * The two rests an issue can be in besides its stage (the issues' pauses). A rest is a moment of the filter too: `suspended` lets
  * the suspended ones in whatever their stage (they stay in their column), `hibernated` lets the hibernated in (the issues' list
@@ -60,6 +60,17 @@ export function dirName(path: string): string {
 export const emptyFilter = (): Filter => ({})
 /** The filter of a new board: "em aberto". */
 export const defaultFilter = (): Filter => ({ mom: [...OPEN_STAGES] })
+/** The stages are exactly the open ones: "em aberto". */
+const isOpenSet = (stages: readonly Stage[]): boolean => stages.length === OPEN_STAGES.length && OPEN_STAGES.every((s) => stages.includes(s))
+/**
+ * The filter of a record written before `impeded`, when such an issue read as `planning` or `doing`: one that showed both takes `impeded`
+ * in, whatever else it shows; any other stays as it is.
+ */
+export function withImpeded(f: Filter): Filter {
+  const mom = f.mom
+  if (!mom?.includes('planning') || !mom.includes('doing')) return f
+  return { ...f, mom: [...STAGES.filter((s) => s === 'impeded' || mom.includes(s)), ...momRests(f)] }
+}
 /** The filter of a new board at birth: "desta mesa" alone when it is born in a desk (not "em aberto" too), "em aberto" outside one. Only birth reads it: a stored board never changes. */
 export const newBoardFilter = (inDesk: boolean): Filter => (inDesk ? { desk: [HERE] } : defaultFilter())
 
@@ -169,9 +180,9 @@ const SAY: { [K in Cond]: Say<K> } = {
     const on = STAGES.filter((t) => v.includes(t)), off = STAGES.filter((t) => !v.includes(t))
     if (rests.length > 0) {
       if (on.length === 0) return `em ${alt(rests.map(word))}`
-      return on.length === 3 && OPEN_STAGES.every((t) => on.includes(t)) ? `em aberto e ${both(rests.map(word))}` : `em ${alt([...on, ...rests].map(word))}`
+      return isOpenSet(on) ? `em aberto e ${both(rests.map(word))}` : `em ${alt([...on, ...rests].map(word))}`
     }
-    return on.length === 3 && OPEN_STAGES.every((t) => on.includes(t)) ? 'em aberto' : off.length === 0 ? 'em qualquer momento' : off.length <= 2 ? `menos ${both(off.map(word))}` : `em ${alt(on.map(word))}`
+    return isOpenSet(on) ? 'em aberto' : off.length === 0 ? 'em qualquer momento' : off.length <= 2 ? `menos ${both(off.map(word))}` : `em ${alt(on.map(word))}`
   },
   text: (v) => `com ${both(v.trim().split(/\s+/).map((w) => `“${w}”`))}`,
 }
