@@ -78,7 +78,7 @@ export interface OpTypes {
   writeTextAtomicDir: { args: [path: string, text: string]; value: null }
   /** Starts a node child on a script of ours, with `input` as its whole stdin; the value names the task. */
   nodeTaskStart: { args: [script: string, input: string]; value: number }
-  /** The task's stdout lines from the `from`th on; waits up to `waitMs` for something new. `null`: no such task (its worker died). */
+  /** The task's stdout lines from the `from`th on; waits up to `waitMs` for something new. `null`: no such task (its worker died, or it ended over a minute ago). */
   nodeTaskRead: { args: [task: number, from: number, waitMs: number]; value: NodeTaskRead | null }
   /** Forgets the task, ending its child when it is still there. */
   nodeTaskEnd: { args: [task: number]; value: null }

@@ -1,6 +1,6 @@
 // Operations the daemon extensions need beyond the basic file set (api.io): a private atomic write that also creates
-// the folders, and a short-lived node child for work that would hold a worker. Synchronous on purpose, like ops-fs.ts: it runs
-// inside an executor worker (exempt area of the sync ratchet).
+// the folders, and a short-lived node child for work that would hold a worker. The write is synchronous on purpose, like ops-fs.ts
+// (exempt area of the sync ratchet); the child operations are not. All of it runs inside an executor worker.
 import { spawn, type ChildProcess } from 'node:child_process'
 import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
@@ -14,10 +14,12 @@ let seq = 0
 // Read by short waits and not by one operation as long as the child: closing the executor waits for the operations under way, and
 // a child at work must not hold tetherd's end.
 
-interface Task { child: ChildProcess; lines: string[]; last: number; why: string; end?: { code: number | null }; wake: Set<() => void> }
+interface Task { child: ChildProcess; lines: string[]; last: number; why: string; end?: { code: number | null }; wake: Set<() => void>; forget?: NodeJS.Timeout }
 const tasks = new Map<number, Task>()
 let taskSeq = 0
 const WHY_TAIL = 400
+// How long an ended task is still answered when nobody called nodeTaskEnd.
+const ENDED_TTL_MS = 60_000
 
 /**
  * Runs `script` (a .ts of the tether, by its path on the disk) under the node this process runs on: tetherd's own executable,
@@ -29,6 +31,13 @@ function nodeTaskStart(script: string, input: string): number {
   const id = ++taskSeq
   tasks.set(id, task)
   const woke = (): void => { for (const w of [...task.wake]) w() }
+  const ended = (code: number | null): void => {
+    if (!task.end) {
+      task.end = { code }
+      task.forget = setTimeout(() => tasks.delete(id), ENDED_TTL_MS).unref()
+    }
+    woke()
+  }
   const text = new StringDecoder('utf8')
   let rest = ''
   child.stdout!.on('data', (b: Buffer) => {
@@ -42,8 +51,8 @@ function nodeTaskStart(script: string, input: string): number {
   })
   child.stderr!.on('data', (b: Buffer) => { task.why = (task.why + b.toString('utf8')).slice(-WHY_TAIL) })
   child.stdin!.on('error', () => { /* it left before reading: its end says so */ })
-  child.on('error', (e) => { task.why ||= e.message; task.end ??= { code: null }; woke() })
-  child.on('close', (code) => { task.end ??= { code }; woke() }) // after stdout ended: `lines` is complete
+  child.on('error', (e) => { task.why ||= e.message; ended(null) })
+  child.on('close', ended) // after stdout ended: `lines` is complete
   child.stdin!.end(input)
   return id
 }
@@ -64,6 +73,7 @@ async function nodeTaskRead(id: number, from: number, waitMs: number): Promise<N
 function nodeTaskEnd(id: number): null {
   const task = tasks.get(id)
   tasks.delete(id)
+  clearTimeout(task?.forget)
   if (task && !task.end) task.child.kill()
   return null
 }
