@@ -127,7 +127,9 @@ describe('issues extension in a real tetherd', { timeout: 420_000 }, () => {
   async function stopDaemon(): Promise<void> {
     await app.request({ t: 'shutdown' })
     app.close()
-    await waitUntil(() => !pidAlive(daemonPid), 30_000, `daemon ${daemonPid} to exit`)
+    // The daemon waits 15 s before killing a pane that never reported its start (the fake engine never does), then kills the
+    // trees and releases the browser bridge; on a loaded machine that took 46 s.
+    await waitUntil(() => !pidAlive(daemonPid), 90_000, `daemon ${daemonPid} to exit`)
     daemonPid = 0
   }
 

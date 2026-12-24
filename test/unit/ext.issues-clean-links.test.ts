@@ -2,7 +2,7 @@
 // failure does not stop the others, a removal cut short is taken up. Everything, the folders the links lead to included, is inside
 // a mkdtemp of this run.
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { promises as fs, realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -171,7 +171,7 @@ test('guards on the disk: a project, a link to a project, others, age and kind',
 test('an 8.3 name is judged and removed by its real name', { skip: !win }, async (t) => {
   const d = join(box, 'a long name for a folder')
   await put(join(d, 'a.txt'))
-  const short = execFileSync('cmd', ['/d', '/c', `for %I in ("${d}") do @echo %~sI`], { encoding: 'utf8', windowsVerbatimArguments: true }).trim()
+  const short = spawnSync('cmd', ['/d', '/c', `for %I in ("${d}") do @echo %~sI`], { encoding: 'utf8', windowsVerbatimArguments: true }).stdout.trim()
   if (!short.includes('~')) return t.skip('8.3 names are off in this volume')
   const r = await one(folder(short), { protected: [d] })
   assert.equal(r.result === 'refused' && r.code, 'protected')
