@@ -102,8 +102,8 @@ Se as skills `conduct` e `conduct-desk` estiverem à mão, carregue a do seu cas
 
 **Durante:**
 - Um marco em andamento por vez. Dentro dele, o que é independente anda em paralelo.
-- Passo começou, `doing`; provado, `done`; travou, `blocked` com o motivo; ficou para depois, `parked`. A fase da issue sai daí: `doing` é só o que está sendo tocado agora.
-- Uma pergunta separa os lugares: **isso me trava?** Trava: `issues_ask`. Não trava e é dela: `yours`. É técnico: decida.
+- Passo começou, `doing`; provado, `done`; algo o segura, `blocked` com motivo, saída e prazo para rever (skill `issue`); ficou para depois, `parked`. A fase da issue sai daí: `doing` é só o que está sendo tocado agora, e a issue que já começou sem nada andando fica impedida.
+- Uma pergunta separa os lugares: **isso me trava?** Trava: `issues_ask`, com `holds` no passo que ela segura. Não trava e é dela: `yours`. É técnico: decida.
 - A pergunta se entende sozinha, por quem não acompanhou o trabalho: diga o que a pessoa vai ver ou ter em cada opção, nas palavras dela. Se ela preferir conversar antes de decidir, converse, e depois resolva você a pergunta com o que combinaram (`issues_resolve`).
 - O que a pergunta cita vai junto: o link que abre no lugar certo, ou a imagem, na própria linha da pergunta. Quem responde não procura nada.
 - Antes de perguntar, releia a visão e o que já foi decidido. Se a resposta está ali, ela é sua: decida e siga. Ao PO vai só o que a visão não responde. Ele corrige vendo funcionar, e isso custa menos a ele do que responder o óbvio.

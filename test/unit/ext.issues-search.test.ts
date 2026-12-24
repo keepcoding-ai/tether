@@ -22,7 +22,7 @@ class Host implements SearchHost {
   failNumber: Error | undefined
   async list(args: ListArgs): Promise<IssueListPage> {
     this.lists.push(args)
-    return { issues: this.open, total: this.open.length, counts: { planning: 0, doing: 0, presenting: 0, closed: 0 }, broken: 0 }
+    return { issues: this.open, total: this.open.length, counts: { planning: 0, impeded: 0, doing: 0, presenting: 0, closed: 0 }, broken: 0 }
   }
   async byNumber(n: number): Promise<Summary | undefined> {
     this.numbers.push(n)

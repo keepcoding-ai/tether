@@ -5,8 +5,9 @@
 //   2. identity: the owner is one button (engine, emblem or letter, name) to the agent's tab; peek, its menu, live rename and emblem;
 //   3. compact: flipped in the board's ⋯, followed by a second place, kept in the record and by a reborn pane; measured;
 //   4. list: the "plano" column at three widths, the strip, the row's and the batch's menus, Space and T/O/D;
-//   5. panel: the plan, the strip, the issue's menu, the words of "Parou";
+//   5. panel: the plan, the strip, the issue's menu, the words of "Impedidas";
 //   6. numbers: elements per card, row, line and strip; no request on hover, focus or a repaint;
+//   7. impeded (#138): whose turn it is and why, the link to the awaited issue, one section of the panel, and their photos;
 //   photos, dark and light, to C:/atrium/.tmp/board-card-shots/ (app-*.png, and study-*.png of the approved design, to compare).
 // Every scene runs even when an earlier one failed; the test fails at the end with the whole list.
 // The clipboard is the machine's and is never read or written: right after the launch the app's two clipboard channels (and the
@@ -19,11 +20,15 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { Locator, Page } from 'playwright-core'
 import { stringifyFrontmatter } from '../../app/shared/records/frontmatter.ts'
-import { issueFrontMatter } from '../../extensions/issues/schema.ts'
+import { OPEN_STAGES } from '../../extensions/boards/filter-rules.ts'
+import { dueWords } from '../../extensions/issues/hold-view.ts'
+import { applyItem } from '../../extensions/issues/item-rules.ts'
+import type { IssueFinder } from '../../extensions/issues/rules.ts'
+import { issueFrontMatter, type HoldArgs, type Issue } from '../../extensions/issues/schema.ts'
 import { killTestPtyd } from '../kill.ts'
 import { removeHome, tempHome, uniquePipe } from '../unit/daemon.helpers.ts'
 import { Scene } from '../unit/issues-screen-fixture.ts'
-import { ask, build, follow, freeRamGB, launch, OPEN_CUT, Owner, sleep, snap, writeSettings } from './boards-kit.ts'
+import { ask, build, follow, freeRamGB, launch, Owner, sleep, snap, writeSettings } from './boards-kit.ts'
 
 declare const window: any
 declare const document: any
@@ -49,7 +54,21 @@ const ALL = [42, 57, 61, 64, 70, 75]
 /** One milestone per entry, each with one step whose mark sets the milestone's state (the outline's marks: x > ! .). */
 const milestones = (steps: string[]): string => steps.map((s, i) => `Marco ${i + 1}\n  ${s}`).join('\n')
 
-interface Seed { number: number; title: string; tags: string[]; outline: string; owner: { id: string; name: string } | null; days?: number; asks?: string[]; delivery?: string }
+interface Seed { number: number; title: string; tags: string[]; outline: string; owner: { id: string; name: string } | null; days?: number; asks?: string[]; delivery?: string; hold?: SeedHold; asleep?: true }
+/** One step impeded: its text, why, what it waits for (none: the last question of the issue) and the deadline. `ago`: minutes since it was written. */
+interface SeedHold { text: string; reason: string; wait?: NonNullable<HoldArgs['wait']>; review: string; ago?: number }
+
+/** The impeded issues of the approved drawing, the one whose deadline passed, and the two under way. They sleep until their own scene. */
+const TAG = 'cena'
+const IMPEDED: Seed[] = ([
+  { number: 157, title: T57, tags: [TAG], owner: { id: 'seed-compasso', name: 'Compasso' }, asks: ['O aviso some sozinho ou espera você fechar?'], outline: 'x Saber quando o trabalho acabou\nx Juntar avisos iguais\nx Guardar os avisos perdidos\nAviso que não rouba o foco\nUsar por um dia', hold: { text: 'Aviso que não rouba o foco', reason: 'O aviso some sozinho ou espera você fechar?', review: '4h' } },
+  { number: 161, title: T61, tags: [TAG], owner: { id: 'seed-faisca', name: 'Faísca' }, outline: 'x Repetir o erro numa máquina limpa\nLevar os arquivos dentro do instalador\nAssinar o pacote\nTestar em três máquinas', hold: { text: 'Levar os arquivos dentro do instalador', reason: 'Falta o ícone novo da bandeja', wait: { issue: '#164' }, review: '1d' } },
+  { number: 162, title: `${T61}, prazo vencido`, tags: [TAG], owner: { id: 'seed-faisca', name: 'Faísca' }, outline: 'x Repetir o erro numa máquina limpa\nLevar os arquivos dentro do instalador\nAssinar o pacote', hold: { text: 'Levar os arquivos dentro do instalador', reason: 'Falta o ícone novo da bandeja', wait: { issue: '#164' }, review: '30m', ago: 60 } },
+  { number: 173, title: 'Abrir cem guias sem perder velocidade', tags: [TAG], owner: { id: 'seed-nilo', name: 'Nilo' }, outline: 'x Medir com dez guias\nx Descansar as guias paradas\nMedir com cem guias\nEscrever o que mudou', hold: { text: 'Medir com cem guias', reason: 'Falta memória para abrir as cem guias', wait: { resource: 'memory', free: 9000 }, review: '3h' } },
+  { number: 166, title: 'Exportar uma conversa em PDF', tags: [TAG], owner: { id: 'seed-compasso', name: 'Compasso' }, outline: 'x Escolher o formato da página\nMontar as páginas\nGuardar as imagens junto\nConferir impresso' },
+  { number: 142, title: T42, tags: [TAG], owner: { id: 'seed-nilo', name: 'Nilo' }, outline: 'x Guardar o assunto de cada conversa\nx Achar por palavra inteira\n> Pôr os achados mais recentes em cima\nAchar palavras parecidas\nFiltrar por agente', hold: { text: 'Achar palavras parecidas', reason: 'Sem internet para baixar o índice', wait: { resource: 'internet' }, review: '2h' } },
+  { number: 164, title: T64, tags: [TAG], owner: { id: 'seed-nilo', name: 'Nilo' }, outline: 'x Desenhar o ícone escuro\nx Trocar junto com o tema\n> Conferir em tela de alta definição' },
+] satisfies Seed[]).map((s) => ({ ...s, asleep: true as const }))
 
 const SEEDS: Seed[] = [
   { number: 42, title: T42, tags: ['busca', 'produto'], owner: { id: 'seed-nilo', name: 'Nilo' }, outline: milestones(['x Guardar o assunto de cada conversa', 'x Achar por palavra inteira', 'x Mostrar o trecho achado', '> Pôr os achados mais recentes em cima', '! Achar palavras parecidas | falta o índice', 'Filtrar por agente', 'Medir com mil conversas']) },
@@ -65,8 +84,16 @@ function seed(home: string, s: Seed): void {
   const sc = new Scene(s.outline, { owner: s.owner })
   for (const question of s.asks ?? []) sc.ask(question)
   if (s.delivery) { sc.deliverables({ text: s.delivery, how: 'Olhe a bandeja' }); sc.deliver(sc.items.deliverables.at(-1)!.id) }
+  if (s.hold) {
+    const { text, reason, review, wait = { question: sc.items.questions.at(-1)!.id }, ago = 0 } = s.hold
+    const step = sc.items.plan.find((p) => p.text === text)!
+    // Written at the machine's own hour (the fixture's clock is a fixed day), so the deadline is ahead or passed when the app reads it.
+    const at = new Date(Date.now() - ago * 60_000).toISOString()
+    const find: IssueFinder = (ref) => { const n = Number(String(ref).replace('#', '')); return { id: id(n), number: n, closed: false } }
+    sc.act((d, stamp) => applyItem(d, { ids: [step.id], state: 'blocked', hold: { reason, plan: 'Sigo quando isso chegar', wait, review } }, { ...stamp, at, find }))
+  }
   const updated = new Date(Date.now() - (s.days ? s.days * 86_400_000 : (s.number - 40) * 60_000)).toISOString()
-  const issue = { ...sc.issue, id: id(s.number), number: s.number, title: s.title, tags: s.tags, updated }
+  const issue: Issue = { ...sc.issue, id: id(s.number), number: s.number, title: s.title, tags: s.tags, updated, ...(s.asleep ? { pause: { kind: 'hibernated', by: 'user', byName: 'Você', at: updated } } : {}) }
   const dir = join(home, 'issues', issue.id)
   mkdirSync(dir, { recursive: true })
   writeFileSync(join(dir, 'items.json'), `${JSON.stringify({ ...sc.items, updated }, null, 1)}\n`)
@@ -85,7 +112,7 @@ test('boards card (#132): plan, acts, agent identity, compact view; list and pan
   const stub = join(work, 'agent-stub.mjs')
   writeFileSync(stub, 'setInterval(() => {}, 1000)\n')
   writeFileSync(join(home, 'profiles.json'), JSON.stringify({ v: 1, profiles: [{ id: 'p1', name: 'Alfa', agent: 'soul', args: [] }] }))
-  for (const s of SEEDS) seed(home, s)
+  for (const s of [...SEEDS, ...IMPEDED]) seed(home, s)
   const pipe = uniquePipe(home)
   const own = new Owner()
   const failures: string[] = []
@@ -110,8 +137,6 @@ test('boards card (#132): plan, acts, agent identity, compact view; list and pan
     })
     const page = launched.page
     const errors = launched.errors
-    // Errors of the boot, before any scene (see the check of the window's errors at the end).
-    const booted = errors.length
     await own.claimDaemon(page)
     page.setDefaultTimeout(6_000)
     await page.waitForFunction(() => typeof window.__tether.ext?.boards?.board === 'function' && typeof window.__tether.ext?.boards?.boardPlaces === 'function', undefined, { timeout: 20_000 })
@@ -186,7 +211,7 @@ test('boards card (#132): plan, acts, agent identity, compact view; list and pan
     /** The extension requests of the window since the last call. */
     const requests = (): Promise<string[]> => app.evaluate(() => (globalThis as any).__seen.splice(0) as string[])
 
-    const bid = (await ask<{ board: { id: string } }>(page, 'boards', 'create', { name: 'Produto', filter: { mom: [...OPEN_CUT] } })).board.id
+    const bid = (await ask<{ board: { id: string } }>(page, 'boards', 'create', { name: 'Produto', filter: { mom: [...OPEN_STAGES] } })).board.id
     const boardPane = `board:${bid}`
     await follow(app, `tether://board/${bid}`)
     const cardsIn = (): Promise<number> => snap(page, bid).then(s => Object.values(s.stages as Record<string, string[]>).flat().length)
@@ -553,11 +578,12 @@ test('boards card (#132): plan, acts, agent identity, compact view; list and pan
       await count('panel line', '.bd-pr')
       const tail = await line(61).evaluate((l: any) => { const x = l.querySelector('.bd-pr-x'), p = x.lastElementChild; return { plan: p.classList.contains('bd-pl') as boolean, gap: x.getBoundingClientRect().right - p.getBoundingClientRect().right } })
       check(tail.plan && Math.abs(tail.gap) <= 1, `the plan closes the second line (${tail.plan}, ${tail.gap}px)`)
-      const stop = pane.locator('.bd-ps[data-sec="s-stop"]')
-      const blocked = await stop.locator(`.bd-pr[data-open="${id(61)}"] .bd-pr-x`).innerText()
-      check(blocked.includes('1 travado'), `"Parou" says the blocked one: ${blocked}`)
-      const stale = await stop.locator(`.bd-pr[data-open="${id(75)}"] .bd-pr-x`).innerText()
-      check(/ninguém mexe há \d+ dias, em /.test(stale), `"Parou" says the stale one: ${stale}`)
+      const impeded = pane.locator('.bd-ps[data-sec="s-imp"]')
+      const blocked = await impeded.locator(`.bd-pr[data-open="${id(61)}"] .bd-pr-x`).innerText()
+      check(blocked.includes('espera Faísca'), `"Impedidas" says whose turn it is: ${blocked}`)
+      const alone = await impeded.locator(`.bd-pr[data-open="${id(75)}"] .bd-pr-x`).innerText()
+      check(alone.includes('Sem motivo'), `"Impedidas" says there is no reason: ${alone}`)
+      same(await pane.locator('.bd-ps[data-sec="s-stop"] .bd-pr').count(), 0, 'an impeded issue is not under "Parou"')
       await line(61).hover()
       same(await strips(), id(61), 'the strip goes to the line')
       check(await line(61).evaluate((l: any) => { const a = l.querySelector('.bd-qa.float').getBoundingClientRect(), b = l.querySelector('time').getBoundingClientRect(); return (a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom) as boolean }), 'the strip is over the hour')
@@ -669,8 +695,9 @@ test('boards card (#132): plan, acts, agent identity, compact view; list and pan
     for (const theme of ['dark', 'light'] as const) {
       await scene(`photos ${theme}`, async () => {
         const out = (shot: Shot): string => fileOf('app', shot, theme)
-        // The study draws the five issues in one column; here they are in two, so both columns are in the picture.
-        const columns = [pane.locator('.bd-kc[data-stage="planning"]'), pane.locator('.bd-kc[data-stage="doing"]')]
+        // The study draws the five issues in one column; here they are in three, so the three columns are in the picture.
+        const doing = pane.locator('.bd-kc[data-stage="doing"]')
+        const columns = [pane.locator('.bd-kc[data-stage="planning"]'), pane.locator('.bd-kc[data-stage="impeded"]'), doing]
         const who = card(42).locator('.bd-who.ag')
         await setTheme(theme)
         await size(1500, 900)
@@ -679,17 +706,17 @@ test('boards card (#132): plan, acts, agent identity, compact view; list and pan
         console.log(`pads open at the photos: ${open.join(' ') || 'none'}`)
         for (const p of open) await page.evaluate(x => window.__tether.togglePad(x), p)
         await show('kanban', 'compact')
-        await fit(columns[1]!, wide.column ?? 300, 1 / 3)
+        await fit(doing, wide.column ?? 300, 1 / 4)
         await away()
         await crop(page, out('card-compact'), columns)
         await show('kanban')
         await away()
         await crop(page, out('card-expanded'), columns)
         await card(42).hover()
-        await crop(page, out('card-strip'), [columns[1]!])
+        await crop(page, out('card-strip'), [doing])
         await card(42).locator('.bd-t').click({ button: 'right', position: { x: 12, y: 10 } })
         await menu.waitFor()
-        await crop(page, out('card-menu'), [columns[1]!, menu])
+        await crop(page, out('card-menu'), [doing, menu])
         await closeMenu()
         await away()
         await page.evaluate(() => (document.activeElement as any)?.blur())
@@ -709,7 +736,7 @@ test('boards card (#132): plan, acts, agent identity, compact view; list and pan
         await page.evaluate(() => (document.activeElement as any)?.blur())
         await who.click({ button: 'right' })
         await menu.waitFor()
-        await crop(page, out('agent-menu'), [columns[1]!, menu])
+        await crop(page, out('agent-menu'), [doing, menu])
         await closeMenu()
         await away()
         await page.evaluate(() => (document.activeElement as any)?.blur())
@@ -758,12 +785,73 @@ test('boards card (#132): plan, acts, agent identity, compact view; list and pan
       await app.evaluate(() => { (globalThis as any).__study?.destroy() })
     }
 
+    // ================= 7. the impeded issues, in a board of their own =================
+    // Last, and slept until here, so that the other scenes keep their six issues.
+    for (const s of IMPEDED) await ask(page, 'issues', 'resume', { issue: id(s.number) })
+    // The tether only asks an owner that has a pane: the one with no reason gets the stand-in.
+    await ask(page, 'issues', 'set', { issue: id(166), owner: compasso })
+    const cut = (await ask<{ board: { id: string } }>(page, 'boards', 'create', { name: 'Impedidas', filter: { mom: [...OPEN_STAGES], tags: { how: 'any', v: [TAG] } } })).board.id
+    await follow(app, `tether://board/${cut}`)
+    const board2 = page.locator(`${TAB}:visible`).first()
+    const at = (sel: string, n: number): Locator => board2.locator(`${sel}[data-open="${id(n)}"]`).first()
+    const look = async (view: 'kanban' | 'list' | 'panel', how: 'expanded' | 'compact' = 'expanded'): Promise<void> => {
+      await page.evaluate(p => window.__tether.activatePanel(p), `board:${cut}`)
+      await ask(page, 'boards', 'set', { id: cut, view, look: how })
+      await page.waitForFunction(([b, x]) => { const s = window.__tether.ext.boards.board(b); return s?.visible && !s.stale && s.view === x && s.draws > 0 }, [cut, view] as const, { timeout: 20_000 })
+      if (view === 'kanban') {
+        // In a narrow pane the column may be a rail.
+        await board2.locator('.bd-kb').waitFor()
+        const rail = board2.locator('[data-act="rail"][data-stage="impeded"]:visible').first()
+        if (!(await at('.bd-card', 157).isVisible()) && (await rail.count())) await rail.click()
+      }
+      await at(view === 'kanban' ? '.bd-card' : view === 'list' ? '.bd-lr' : '.bd-pr', 157).waitFor()
+      if (view === 'kanban') await until(async () => (await board2.evaluate((e: any) => e.classList.contains('v-compact') as boolean)) === (how === 'compact'), `the ${how} look`)
+    }
+
+    await scene('7 impeded: whose turn it is, and the number opens the other issue', async () => {
+      await look('kanban')
+      for (const [n, turn, why] of [[157, 'espera você', 'O aviso some sozinho ou espera você fechar?'], [161, 'espera a #164', 'Falta o ícone novo da bandeja'], [173, 'espera a máquina', 'Sem memória: confere a cada 2 min'], [166, 'espera Compasso', 'Sem motivo: o tether vai perguntar']] as const) {
+        same(await at('.bd-card', n).locator('.bd-tu .tu').innerText(), turn, `#${n}: the turn`)
+        same(await at('.bd-card', n).locator('.bd-why').innerText(), why, `#${n}: the reason`)
+      }
+      same(await at('.bd-card', 162).locator('.bd-tu .tu').innerText(), 'espera Faísca', 'the deadline passed: the owner\'s turn')
+      same((await at('.bd-card', 142).locator('.bd-mk').innerText()).trim(), '1 impedido', 'the step impeded while another goes on')
+      await look('list')
+      const { ask: asks } = await ask<{ ask?: { at: string; calls: number } }>(page, 'issues', 'read', { issue: id(166) })
+      check(asks?.calls === 0, 'the issue says when its owner will be asked')
+      // The words before the hour are drawn only where no header says them.
+      const hour = (await at('.bd-lr', 166).locator('.bd-l-v').innerText()).replace('rever até', '').trim()
+      same(hour, asks ? dueWords(asks.at, Date.now()).text : 'an hour', '#166: the list says the hour the issue says')
+      await look('panel')
+      same(await board2.locator(`.bd-pr[data-open="${id(157)}"]`).evaluateAll((l: any[]) => l.map(x => x.closest('.bd-ps').dataset.sec).filter(x => x === 's-me' || x === 's-imp').join()), 's-me', 'what waits for the person is in one section')
+      await look('kanban')
+      await at('.bd-card', 161).locator('.bd-go').click()
+      await until(async () => (await panelIds()).includes(`issue:${id(164)}`), 'the awaited issue to open')
+      check(!(await panelIds()).includes(`issue:${id(161)}`), 'the card\'s own issue stays closed')
+    })
+
+    for (const theme of ['dark', 'light'] as const) {
+      await scene(`photos impeded ${theme}`, async () => {
+        const out = (what: string): string => `${SHOTS}/app-impeded-${what}-${theme}.png`
+        await setTheme(theme)
+        for (const width of [1366, 600]) {
+          await size(width, 900)
+          await look('kanban', 'compact')
+          await away()
+          await crop(page, out(`compact-${width}`), [board2.locator('.bd-kb')])
+          await look('kanban')
+          await crop(page, out(`expanded-${width}`), [board2.locator('.bd-kb')])
+          await look('list')
+          await crop(page, out(`list-${width}`), [board2.locator('.bd-list')])
+          await look('panel')
+          await crop(page, out(`panel-${width}`), [board2.locator('.bd-panel')])
+        }
+        await size(1366, 900)
+      })
+    }
+
     console.log(`photos in ${SHOTS}`)
-    // The one error let through is the core's, at boot and older than the card: an extension asks for the desks before the dock
-    // is built (app/renderer/main.ts `deskViews`, no guard where `deskTree` has one).
-    const wrong = errors.filter((e, i) => !(i < booted && /^console: for-agents: .*reading 'desks'/.test(e)))
-    console.log(`boot errors let through: ${errors.length - wrong.length}`)
-    check(wrong.length === 0, `the window logged errors: ${wrong.slice(0, 5).map(e => e.split('\n')[0]).join(' / ')}`)
+    check(errors.length === 0, `the window logged errors: ${errors.slice(0, 5).map(e => e.split('\n')[0]).join(' / ')}`)
   } finally {
     await own.stop()
     await killTestPtyd(home).catch(() => [])

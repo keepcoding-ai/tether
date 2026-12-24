@@ -15,19 +15,20 @@ const item = (rows: ContextMenuRow[], id: string): ContextMenuItem => {
 }
 
 describe('the changes', () => {
-  test('stages: never none; all four is no condition; the rest stays', () => {
-    const open: Filter = { mom: ['planning', 'doing', 'presenting'], text: 'x' }
+  test('stages: never none; all of them is no condition; the rest stays', () => {
+    const open: Filter = { mom: ['planning', 'impeded', 'doing', 'presenting'], text: 'x' }
+    assert.deepEqual(toggleStage(open, 'impeded', false).mom, ['planning', 'doing', 'presenting'])
     assert.deepEqual(toggleStage(open, 'closed', true).mom, undefined)
     // the rests: in and out keep the stages; with none left the board is what it was
     const h = toggleRest(open, 'hibernated', true)
-    assert.deepEqual(h.mom, ['planning', 'doing', 'presenting', 'hibernated'])
-    assert.deepEqual(toggleStage(h, 'doing', false).mom, ['planning', 'presenting', 'hibernated'], 'a stage out keeps the rest')
-    assert.deepEqual(toggleRest(h, 'hibernated', false).mom, ['planning', 'doing', 'presenting'])
-    assert.equal(toggleRest({ mom: ['planning', 'doing', 'presenting', 'closed', 'suspended'] }, 'suspended', false).mom, undefined)
+    assert.deepEqual(h.mom, ['planning', 'impeded', 'doing', 'presenting', 'hibernated'])
+    assert.deepEqual(toggleStage(h, 'doing', false).mom, ['planning', 'impeded', 'presenting', 'hibernated'], 'a stage out keeps the rest')
+    assert.deepEqual(toggleRest(h, 'hibernated', false).mom, ['planning', 'impeded', 'doing', 'presenting'])
+    assert.equal(toggleRest({ mom: ['planning', 'impeded', 'doing', 'presenting', 'closed', 'suspended'] }, 'suspended', false).mom, undefined)
     assert.deepEqual(toggleRest({ mom: ['suspended'] }, 'hibernated', true).mom, ['suspended', 'hibernated'], 'a mom of rests alone stays rests alone')
-    assert.deepEqual(toggleStage(open, 'doing', false).mom, ['planning', 'presenting'])
+    assert.deepEqual(toggleStage(open, 'doing', false).mom, ['planning', 'impeded', 'presenting'])
     assert.equal(toggleStage({ mom: ['doing'] }, 'doing', false).mom?.[0], 'doing', 'the last one cannot go')
-    assert.equal(toggleStage({}, 'closed', false).mom?.join(), 'planning,doing,presenting')
+    assert.equal(toggleStage({}, 'closed', false).mom?.join(), 'planning,impeded,doing,presenting')
     assert.equal(toggleStage(open, 'closed', true).text, 'x')
   })
   test('agents and tags toggle without doubling; roles and modes keep the choice', () => {
@@ -113,12 +114,13 @@ describe('the editors', () => {
   })
 
   test('momento: a switch per stage reads the filter now and commits at once', () => {
-    const x = ctx({ mom: ['planning', 'doing', 'presenting'] })
+    const x = ctx({ mom: ['planning', 'impeded', 'doing', 'presenting'] })
     const rows = editorRows('mom', x.c)
+    assert.equal(item(rows, 'boards.mom.impeded').control?.kind, 'switch')
     const closed = item(rows, 'boards.mom.closed')
     assert.equal(closed.control?.kind === 'switch' && closed.control.get(), false)
     ;(closed.control as { set(v: boolean): void }).set(true)
-    assert.equal(x.now().mom, undefined, 'all four: no condition')
+    assert.equal(x.now().mom, undefined, 'all of them: no condition')
     const doing = item(editorRows('mom', x.c), 'boards.mom.doing')
     assert.equal(doing.control?.kind === 'switch' && doing.control.get(), true)
   })

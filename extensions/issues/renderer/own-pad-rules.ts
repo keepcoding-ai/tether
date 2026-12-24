@@ -32,12 +32,14 @@ function movedLast(list: readonly PadIssue[]): PadIssue | undefined {
   return best
 }
 
-/** "Issue da guia": among the agent's open issues, the one doing (several: the moved last), else the moved last. No agent: none. */
+/** "Issue da guia": among the agent's open issues, the one doing (several: the moved last), else the one impeded and not at rest, else the moved last. No agent: none. */
 export function ruleForPanel(issues: readonly PadIssue[], agent: string | undefined): PadIssue | undefined {
   if (!agent) return undefined
   const mine = issues.filter((s) => s.owner === agent && isOpenForPad(s))
   const doing = mine.filter((s) => s.stage === 'doing')
-  return movedLast(doing.length > 0 ? doing : mine)
+  if (doing.length > 0) return movedLast(doing)
+  const impeded = mine.filter((s) => s.stage === 'impeded' && s.pause === undefined)
+  return movedLast(impeded.length > 0 ? impeded : mine)
 }
 
 /**

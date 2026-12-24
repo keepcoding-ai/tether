@@ -7,14 +7,15 @@ description: >-
 
 # issue
 
-Uma issue é um assunto que você e a pessoa resolvem juntos. Ela guarda dono (`owner`), para quem é (`to`, a pessoa por padrão), a descrição (que começa pela visão de quem pediu) e quatro listas: perguntas (`q1`…), o plano do agente (`p1`…), o que é da pessoa fazer (`y1`…) e os entregáveis que ela confere (`d1`…). A Atividade registra quem fez o quê. Não há trava entre agentes; a fase (planejando, fazendo, apresentando, fechada) vem dos itens, ninguém a escreve.
+Uma issue é um assunto que você e a pessoa resolvem juntos. Ela guarda dono (`owner`), para quem é (`to`, a pessoa por padrão), a descrição (que começa pela visão de quem pediu) e quatro listas: perguntas (`q1`…), o plano do agente (`p1`…), o que é da pessoa fazer (`y1`…) e os entregáveis que ela confere (`d1`…). A Atividade registra quem fez o quê. Não há trava entre agentes; a fase (planejando, impedida, andando, apresentando, encerrada) vem dos itens, ninguém a escreve.
 
 - Apresentando: todos os entregáveis estão prontos e nada está pendente.
-- Fazendo: há um passo em `doing`, uma entrega devolvida ou uma pergunta aberta.
-- Planejando: todo o resto, o que falta começar ou está parado, mesmo com metade pronta.
-- Issue suspensa ou hibernada nunca está fazendo: ninguém a toca.
+- Andando: há um passo em `doing` ou uma entrega devolvida.
+- Impedida: a issue já começou e nada a faz andar (nem passo em `doing`, nem entrega devolvida). Ela mostra de quem é a vez e por quê.
+- Planejando: ainda não começou. Começa no primeiro passo em `doing` (ou já marcado `blocked` ou `done`) ou na primeira entrega.
+- Issue suspensa ou hibernada nunca está andando: ninguém a toca.
 
-Por isso marque `doing` só no que está sendo tocado agora, e tire a marca quando parar. Um passo `blocked` sem pergunta aberta conta como parado: se espera a pessoa, pergunte com `issues_ask`.
+Marque `doing` só no que está sendo tocado agora, e tire a marca quando parar. Uma issue que já começou não volta sozinha para o planejamento; só `issues_set {"issue": 12, "started": false}` a leva de volta, com nenhum passo em `doing`, e isso encerra os impedimentos dela.
 
 A pessoa abre a issue para saber de tudo sem lhe perguntar. O que não está nela, para ela, não aconteceu: a issue nunca fica atrás da conversa.
 
@@ -90,9 +91,25 @@ A cada passo, no passo em que acontece, mude o estado dos itens (`issues_item`, 
 ```
 issues_item {"issue": 12, "ids": ["p2"], "state": "doing"}
 issues_item {"issue": 12, "ids": ["p2", "p3"], "state": "done"}
-issues_item {"issue": 12, "ids": ["p5"], "state": "blocked", "why": "falta o acesso ao banco"}
 issues_item {"issue": 12, "ids": ["p6"], "state": "parked"}                     # deixado de lado, ainda à vista
 ```
+
+**Impedimento.** Impedir é dizer o que segura o passo e o que vai soltá-lo. O tether só aceita `blocked` com o motivo (`reason`), a saída e o que se espera (`wait`), e todo impedimento guarda um prazo para rever (`review`). `free` é em GB; `review` em duração conta a partir de agora, e um momento se escreve `2026-12-28T09:00:00Z`; ao esperar uma data, `review` é esse momento. Na mudança, mande só os campos que mudam: os outros ficam. Primeiro decida de quem é a saída.
+
+- **É sua:** escreva em `plan` como vai resolver.
+```
+issues_item {"issue": 12, "ids": ["p5"], "state": "blocked", "hold": {"reason": "depende do cadastro novo", "plan": "sigo quando a #64 fechar", "wait": {"issue": "#64"}}}
+issues_item {"issue": 12, "ids": ["p7"], "state": "blocked", "hold": {"reason": "falta memória para os testes", "plan": "rodo quando couber", "wait": {"resource": "memory", "free": 6}}}   # ou "disk"; "internet" sem free
+issues_item {"issue": 12, "ids": ["p8"], "state": "blocked", "hold": {"reason": "o extrato ainda não saiu", "plan": "baixo e sigo", "wait": {"date": true}, "review": "3d"}}   # ao esperar data, review é obrigatório
+```
+- **É de quem a issue é para:** faça a pergunta presa ao passo, numa chamada só, `issues_ask` com `holds` (`reason` e `review` opcionais). A pessoa vê a pergunta e o passo que ela segura.
+```
+issues_ask {"issue": 12, "question": "Posso usar a conta de teste?", "suggestion": "Sim", "holds": "p9", "reason": "o envio precisa de uma conta"}
+```
+- O prazo nasce sugerido (1 dia; 2 horas para recurso); ajuste com `review` ("30m", "2h", "1d", uma data), até 30 dias. Ele se muda, nunca se tira: `issues_item {"issue": 12, "ids": ["p5"], "hold": {"review": "3h"}}`.
+- Não fique esperando em laço: o tether confere memória, disco e internet a cada 2 minutos e acorda você quando couber, quando a outra issue fechar, quando responderem e quando o prazo vencer. Siga em outro passo; se todos os que restam estão impedidos, encerre o turno, sem precisar dizer nada à pessoa: a issue já mostra de quem é a vez e por quê.
+- Quando for acordado: ponha o passo em `doing` se ele está livre, ou mude o impedimento (`reason`, `plan`, `wait`, `review`). O passo só anda quando você o põe para andar. Se a primeira chamada fica sem resposta, na segunda a vez passa a quem a issue é para.
+- Antes de impedir: se o que falta é um recurso que você mesmo segura e já não usa, solte-o (só o que é seu).
 
 Só os itens sem filhos recebem estado; o de um grupo vem dos filhos. Use `move`, `text`, `why` ou `remove: true` para ajustar o plano, e `add` para um item solto. Se o rumo mudou, mude a descrição (`issues_set`) e os entregáveis, e diga isso em uma linha.
 
@@ -123,7 +140,7 @@ Com tudo aprovado por quem a issue é para (`to`) e o plano cumprido, feche no m
 
 ## 4. Os avisos
 
-O tether avisa você, num aviso curto com o número da issue, o item, quem fez e o comando para ler, quando alguém resolve uma pergunta sua, aprova ou devolve um entregável seu, passa a issue para você, ou a fecha ou reabre. Se a issue é para você, avisa também de uma entrega. Leia a issue com o comando do aviso e siga; um aviso cheio de mudanças traz o resumo "+N mudanças antes; leia a issue".
+O tether avisa você, num aviso curto com o número da issue, o item, quem fez e o comando para ler, quando alguém resolve uma pergunta sua, aprova ou devolve um entregável seu, passa a issue para você, ou a fecha ou reabre. Se a issue é para você, avisa também de uma entrega. O tether também chama você para rever um impedimento, e a pessoa pode mudar o prazo dele ou devolver a issue ao planejamento. Leia a issue com o comando do aviso e siga; um aviso cheio de mudanças traz o resumo "+N mudanças antes; leia a issue".
 
 ## 5. A issue e o canal
 
@@ -135,7 +152,7 @@ Uma issue pode viver numa mesa do tether (uma por vez); sem mesa, ela vive fora 
 
 ## 7. Pausar a issue
 
-Pausar é dizer que a issue espera, sem fechá-la. São dois jeitos. **`issues_suspend`** é para o que continua à vista: um impedimento (falta acesso, falta uma resposta de fora), uma urgência que passou na frente, ou simplesmente nada a fazer agora. A issue segue na lista e nas contagens de "em aberto", marcada como suspensa, e nada dela é cobrado da pessoa. **`issues_hibernate`** é para o que saiu de vista: não há demanda de verdade, ou uma parte foi entregue e o resto ninguém quer agora. A hibernada some da lista e das contagens padrão; `issues_list` com `pause: "hibernated"` (ou `"any"`) a mostra. Hibernar uma suspensa troca a pausa.
+Pausar é dizer que a issue espera, sem fechá-la. São dois jeitos. **`issues_suspend`** é a decisão de parar por ora, com a issue à vista: uma urgência que passou na frente, nada a fazer agora, ou a pessoa pediu. O que segura um passo não é motivo para suspender: escreve-se como impedimento do passo, que tem o que o faça ser revisto; a issue suspensa ninguém revê até ser retomada. A issue segue na lista e nas contagens de "em aberto", marcada como suspensa, e nada dela é cobrado da pessoa. **`issues_hibernate`** é para o que saiu de vista: não há demanda de verdade, ou uma parte foi entregue e o resto ninguém quer agora. A hibernada some da lista e das contagens padrão; `issues_list` com `pause: "hibernated"` (ou `"any"`) a mostra. Hibernar uma suspensa troca a pausa.
 
 - **Diga o motivo, sempre.** `reason` é uma linha. Para a pessoa é opcional; **para você, agente, é obrigatório**: sem ele a pausa é recusada. E a pessoa é avisada de que você pausou (a linha vai na atividade, marcada para ela), então escreva o motivo de modo que ela entenda sem abrir mais nada.
 - **Diga quando pode voltar, se souber.** `back` aceita `{issue, date, phrase}`: a issue de que ela depende (pode voltar quando aquela fechar), uma data (`2026-12-20`) ou palavras (`"quando a pessoa voltar"`). Issue e data o tether confere ao ler: a issue passa a dizer "pode voltar". A frase só é mostrada, nunca calculada. **Nada volta sozinho**: quem retoma é você ou a pessoa, com `issues_resume`.

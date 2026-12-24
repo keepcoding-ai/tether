@@ -1,28 +1,33 @@
 // The board seen as a panel: numbers (com você, paradas, blocked and suspended only when there are some, then one per column the board
-// shows) and four sections (Espera por você, Parou, Andando agora, Quem dirige). Read only: a number opens a menu the pane builds, a line
+// shows) and five sections (Espera por você, Parou, Impedidas, Andando agora, Quem dirige). Read only: a number opens a menu the pane builds, a line
 // opens its issue. A number is rebuilt when its value changes, a line when its words change; the rest stays. Only what the summaries say:
 // the first open question, the plan's numbers (the card's), the current task, the owner; nothing is asked of the daemon.
 import { icon } from '../../../app/renderer/icons.ts'
 
 import type { Summary } from '../../issues/schema.ts'
-import { PAUSE_MANY, PAUSE_NAME, PLAN_STATE, STAGE_MANY, planStateCount } from '../../issues/words.ts'
+import { PAUSE_MANY, PAUSE_NAME, STAGE_MANY, STAGE_NAME, WITH_BLOCKED_STEP, toCheckCount } from '../../issues/words.ts'
 import { OPEN_STAGES, type Stage } from '../filter-rules.ts'
 import { PANEL_FIRST, MORE_STEP, tokenName, whyStill, type NumberKey, type Panel } from '../view-rules.ts'
 import { whoOf, type OwnerLinks, type Who } from './agent-piece.ts'
 import { buildPlan, buildWho, cardPlan, openTip, titleButton, whenWord, type CardPlan } from './card.ts'
 import { el, reconcile, setHidden } from './dom.ts'
+import { buildDue, buildSide, buildTurn, saysWait, sideView, turnView, type SideView, type TurnView } from './turn-view.ts'
 
 const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`
 
-export type SectionKey = 's-me' | 's-stop' | 's-go'
+export type SectionKey = 's-me' | 's-stop' | 's-imp' | 's-go'
 const SECTIONS: readonly { key: SectionKey; title: string; none: string; col: 0 | 1 }[] = [
   { key: 's-me', title: 'Espera por você', none: 'Nada espera por você aqui.', col: 0 },
   { key: 's-stop', title: 'Parou', none: 'Nada parado.', col: 0 },
+  { key: 's-imp', title: 'Impedidas', none: 'Nada impedido.', col: 1 },
   { key: 's-go', title: 'Andando agora', none: 'Nada andando.', col: 1 },
 ]
 
 interface NumView { key: NumberKey; n: number; label: string; cls: string; stage: Stage | undefined }
-interface LineView { id: string; number: number; title: string; when: string; whenTitle: string; icon: 'question' | 'check' | 'pause' | 'clock' | 'robot'; text: string; dim: string; plan: CardPlan; peeks: boolean }
+interface LineView { id: string; number: number; title: string; when: string; whenTitle: string; icon: 'question' | 'check' | 'pause' | 'clock' | 'robot'; text: string; dim: string; turn?: TurnView; side?: SideView; plan: CardPlan; peeks: boolean }
+
+/** The moment's word agreeing with the number written before it. */
+const stageWord = (stage: Stage, n: number): string => (n === 1 ? STAGE_NAME : STAGE_MANY)[stage]
 
 /** The numbers, in order: com você, paradas, blocked and suspended when there are some, then the columns the board shows. */
 export function numbersOf(p: Panel, stages: readonly Stage[], totals: Partial<Record<Stage, number>>): NumView[] {
@@ -30,9 +35,12 @@ export function numbersOf(p: Panel, stages: readonly Stage[], totals: Partial<Re
     { key: 'me', n: p.me.length, label: 'com você', cls: 'me', stage: undefined },
     { key: 'stop', n: p.stop.length, label: 'paradas', cls: 'st', stage: undefined },
   ]
-  if (p.blk.length > 0) out.push({ key: 'blk', n: p.blk.length, label: PLAN_STATE.blocked[1], cls: 'st', stage: undefined })
-  if (p.sus.length > 0) out.push({ key: 'sus', n: p.sus.length, label: PAUSE_MANY.suspended, cls: 'st', stage: undefined })
-  for (const s of stages) out.push({ key: s, n: Math.max(totals[s] ?? 0, p.by[s].length), label: STAGE_MANY[s], cls: '', stage: s })
+  if (p.blk.length > 0) out.push({ key: 'blk', n: p.blk.length, label: WITH_BLOCKED_STEP, cls: 'st', stage: undefined })
+  if (p.sus.length > 0) out.push({ key: 'sus', n: p.sus.length, label: p.sus.length === 1 ? PAUSE_NAME.suspended : PAUSE_MANY.suspended, cls: 'st', stage: undefined })
+  for (const s of stages) {
+    const n = Math.max(totals[s] ?? 0, p.by[s].length)
+    out.push({ key: s, n, label: stageWord(s, n), cls: '', stage: s })
+  }
   return out
 }
 
@@ -40,19 +48,22 @@ function lineOf(sec: SectionKey, s: Summary, now: number, peeks: boolean): LineV
   const w = whenWord(s.updated, now)
   const plan = cardPlan(s)
   const base = { id: s.id, number: s.number, title: s.title, when: w.text, whenTitle: w.title, plan, peeks }
+  const turn = turnView(s, now)
   if (sec === 's-me') {
     const q = s.questions > 0
-    const text = q ? (s.question ?? plural(s.questions, 'pergunta', 'perguntas')) : plural(s.delivered, 'entrega para conferir', 'entregas para conferir')
-    return { ...base, icon: q ? 'question' : 'check', text, dim: s.withYou > 1 ? `+${s.withYou - 1}` : '' }
+    const text = q ? (s.question ?? plural(s.questions, 'pergunta', 'perguntas')) : toCheckCount(s.delivered)
+    // Whatever waits for her and the line does not say.
+    const more = turn?.turn === 'you' && !saysWait(turn) ? s.withYou : s.withYou - 1
+    return { ...base, icon: q ? 'question' : 'check', text, dim: more > 0 ? `+${more}` : '', ...(turn?.turn === 'you' ? { turn } : {}) }
   }
+  if (sec === 's-imp') return { ...base, icon: 'question', text: '', dim: '', ...(turn ? { turn } : {}) }
   if (sec === 's-stop') {
     const y = whyStill(s, now)
-    // Counts what the plan's number counts; a blocked leaf inside a milestone under way blocks no milestone: then the leaves.
-    return y.kind === 'blocked' ? { ...base, icon: 'question', text: planStateCount('blocked', plan.blocked || y.n), dim: '' }
-      : y.kind === 'suspended' ? { ...base, icon: 'pause', text: PAUSE_NAME.suspended, dim: '' }
-        : { ...base, icon: 'clock', text: `ninguém mexe há ${y.days} dias, em ${tokenName(y.token)}`, dim: '' }
+    return y.kind === 'suspended' ? { ...base, icon: 'pause', text: PAUSE_NAME.suspended, dim: '' }
+      : { ...base, icon: 'clock', text: `ninguém mexe há ${y.days} dias, em ${tokenName(y.token)}`, dim: '' }
   }
-  return { ...base, icon: 'robot', text: s.now ?? s.ownerName ?? '', dim: '' }
+  const side = sideView(s, plan.blocked)
+  return { ...base, icon: 'robot', text: s.now ?? s.ownerName ?? '', dim: '', ...(side ? { side } : {}) }
 }
 
 const buildLine = (v: LineView): HTMLElement => {
@@ -62,8 +73,11 @@ const buildLine = (v: LineView): HTMLElement => {
   const time = el('time', '', v.when)
   time.title = v.whenTitle
   const x = el('span', 'bd-pr-x')
-  x.append(icon(v.icon), el('span', '', v.text))
+  if (v.turn) x.append(buildTurn(v.turn, v.turn.reason))
+  else x.append(icon(v.icon), el('span', '', v.text))
   if (v.dim) x.append(el('span', 'bd-dim', v.dim))
+  if (v.turn?.due) x.append(buildDue(v.turn))
+  if (v.side) x.append(buildSide(v.side))
   const plan = buildPlan(v.plan)
   if (plan) x.append(plan)
   row.append(el('span', 'bd-pr-t', ''), time, x)
@@ -74,7 +88,7 @@ const buildLine = (v: LineView): HTMLElement => {
 /** One row of "Quem dirige": an agent owner is its identity, the same piece as on a card. */
 export function ownerRow(o: { slot: string; name: string; by: Partial<Record<Stage, number>> }, links?: OwnerLinks, who: Who = whoOf(o.slot, o.name, links)): HTMLElement {
   const row = el('div', 'bd-po')
-  const by = [...OPEN_STAGES].reverse().filter((m) => o.by[m]).map((m) => `${o.by[m]} ${STAGE_MANY[m]}`).join(', ')
+  const by = [...OPEN_STAGES].reverse().filter((m) => o.by[m]).map((m) => `${o.by[m]} ${stageWord(m, o.by[m]!)}`).join(', ')
   row.append(buildWho(who, links), el('span', 'bd-dim', by))
   return row
 }
@@ -149,7 +163,7 @@ export class PanelView {
       b.append(el('b', '', String(n.n)), t)
       return b
     }).length
-    const lists: Record<SectionKey, Summary[]> = { 's-me': p.me, 's-stop': p.still, 's-go': p.go }
+    const lists: Record<SectionKey, Summary[]> = { 's-me': p.me, 's-stop': p.still, 's-imp': p.imp, 's-go': p.go }
     for (const s of SECTIONS) {
       const ui = this.secs.get(s.key)!
       const all = lists[s.key]

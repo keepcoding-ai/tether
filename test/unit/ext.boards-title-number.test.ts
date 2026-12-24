@@ -47,7 +47,7 @@ describe('the number on the title button', () => {
   })
 
   test('the signature that decides a redraw changes with the number', () => {
-    const v = { id: 'i_1', number: 3, title: 'T', waits: undefined, now: undefined, plan: { done: 0, doing: 0, blocked: 0, all: 0, ms: false }, compact: false, peeks: false, owner: 'x', ownerId: undefined, ownerLink: undefined, tags: [], moreTags: 0, when: 'hoje', whenTitle: 'hoje' }
+    const v = { id: 'i_1', number: 3, title: 'T', waits: undefined, now: undefined, turn: undefined, side: undefined, plan: { done: 0, doing: 0, blocked: 0, all: 0, ms: false }, compact: false, peeks: false, owner: 'x', ownerId: undefined, ownerLink: undefined, tags: [], moreTags: 0, when: 'hoje', whenTitle: 'hoje' }
     assert.notEqual(card.cardSig(v), card.cardSig({ ...v, number: 4 }))
   })
 })

@@ -256,10 +256,12 @@ export class PropBar {
         s.dataset.pause = paused.kind
         s.title = paused.tip
         s.append(icon(paused.kind === 'suspended' ? 'pause' : 'moon'), PAUSE_WORD[paused.kind])
-        if (!paused.canReturn) return [b, s]
+        // Impeded, the line under the title has the state and its turn: the folded bar says only the pause.
+        const state = v.stage === 'impeded' && !full ? [] : [b]
+        if (!paused.canReturn) return [...state, s]
         const back = make('span', 'is-pr is-back', 'pode voltar')
         back.title = 'o que a pausa esperava já aconteceu: retome quando quiser'
-        return [b, s, back]
+        return [...state, s, back]
       }
       case 'agent': return [this.agent(v.id, v.name)]
       case 'channel': {

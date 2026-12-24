@@ -163,23 +163,47 @@ test('issue pauses: the bar, the ⋯ rows and form, hibernating, a batch, an age
     const summaryOf = async (n: number): Promise<any> => (await req('read', { issue: n })).summary
     const bar = (title: string) => page.locator('.is-pane').filter({ has: page.locator('.is-t', { hasText: title }) }).first()
     const menuTexts = async (): Promise<string[]> => (await page.locator('#ctx-menu li[role^=menuitem]:not([data-row-id="menu.quick-actions"])').allInnerTexts()).map(t => t.replace(/\s+/g, ' ').trim())
-    // The ⋯ menu gathers rows in submenus (Canal ›, Mesa ›, Dormir ›): the rows are read by hovering each, and pressed where they are.
+    // The ⋯ menu gathers rows in submenus (Canal ›, Mesa ›, Dormir ›). The menu draws every submenu's rows with it, hidden until
+    // their submenu opens (app/renderer/main.ts), so they are all read from the DOM without opening any.
     const deepTexts = async (): Promise<string[]> => {
-      // Rows are read by id (a word like "canal" also names the "Discutir" rows), the submenus hovered one by one.
-      const all = new Map<string, string>()
-      const read = async (): Promise<void> => { for (const r of await page.locator('#ctx-menu li[data-row-id]').evaluateAll(es => es.map(e => [(e as HTMLElement).dataset.rowId ?? '', (e.textContent ?? '').replace(/\s+/g, ' ').trim()] as const))) all.set(r[0], r[1]) }
-      await read()
-      const subs = page.locator('#ctx-menu li.sub')
-      for (let k = 0; k < await subs.count(); k++) { await subs.nth(k).hover(); await read() }
-      return [...all].filter(([id]) => /^issues\.(suspend|hibernate|resume)/.test(id)).map(([, t]) => t)
+      // Rows are read by id (a word like "canal" also names the "Discutir" rows). A row's text also holds its hint; its
+      // accessible name (`aria-label`) is the label alone (app/renderer/menu-row-name.ts).
+      const rows = await page.locator('#ctx-menu li[data-row-id]').evaluateAll(es => es.map(e => [(e as HTMLElement).dataset.rowId ?? '', e.getAttribute('aria-label') ?? ''] as const))
+      return [...new Map(rows)].filter(([id]) => /^issues\.(suspend|hibernate|resume)/.test(id)).map(([, t]) => t)
     }
     const pressText = async (text: string): Promise<void> => {
-      const row = page.locator('#ctx-menu li[data-row-id^="issues."]:not([data-row-id^="issues.discuss"]):not(.sub)', { hasText: text }).first()
-      if (!(await row.isVisible())) { const subs = page.locator('#ctx-menu li.sub'); for (let k = 0; k < await subs.count(); k++) { await subs.nth(k).hover(); if (await row.isVisible()) break } }
+      const sel = 'li[data-row-id^="issues."]:not([data-row-id^="issues.discuss"]):not(.sub)'
+      const row = page.locator(`#ctx-menu ${sel}`, { hasText: text }).first()
+      await row.waitFor({ state: 'attached', timeout: 15_000 })
+      // The submenus that hold the row, outermost first (DOM order). A click opens one at once; hover opens it only after a delay
+      // that a redraw of the menu cancels (app/renderer/menu-submenus.ts).
+      const holders = page.locator('#ctx-menu li.sub').filter({ has: page.locator(sel, { hasText: text }) })
+      for (let k = 0; k < await holders.count(); k++) await holders.nth(k).click()
+      await row.waitFor({ state: 'visible', timeout: 15_000 }).catch((e: Error) => { throw new Error(`the menu row "${text}" did not become visible: ${e.message}`) })
       await row.click()
     }
+    // A pane's button is clicked only once it is the element at its own centre: while the layout is being placed, another pane (a
+    // terminal's textarea) can lie over it.
+    const clickOnTop = async (target: ReturnType<Page['locator']>, what: string): Promise<void> => {
+      await target.waitFor({ timeout: 30_000 }).catch((e: Error) => { throw new Error(`${what} did not become visible: ${e.message}`) })
+      let over = ''
+      await until(async () => {
+        await target.scrollIntoViewIfNeeded()
+        over = await target.evaluate((el: any) => {
+          const r = el.getBoundingClientRect()
+          const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)
+          if (el.contains(hit)) return ''
+          const name = (e: any): string => `${e.tagName.toLowerCase()}.${[...e.classList].join('.')}`
+          const owner = hit?.closest('.panel, .is-pane')
+          return `${hit ? name(hit) : 'nothing'}${owner ? ` in ${name(owner)} ${owner.getAttribute('data-slot-id') ?? ''}` : ''}, at ${Math.round(r.x)},${Math.round(r.y)} ${Math.round(r.width)}x${Math.round(r.height)}`
+        })
+        return over === ''
+      }, 30_000, `${what} to be on top`).catch((e: Error) => { throw new Error(`${e.message}; on top of it: ${over}`) })
+      await target.click()
+    }
+    const openDots = (pane: ReturnType<typeof bar>): Promise<void> => clickOnTop(pane.locator('.ab-more').first(), 'the ⋯ of the issue pane')
     const openMenu = async (pane: ReturnType<typeof bar>): Promise<string[]> => {
-      await pane.locator('.ab-more').first().click()
+      await openDots(pane)
       await page.waitForSelector('#ctx-menu li')
       return await deepTexts()
     }
@@ -223,7 +247,7 @@ test('issue pauses: the bar, the ⋯ rows and form, hibernating, a batch, an age
     }
     await page.evaluate(() => window.tether.setTheme('dark'))
     // The strip's own button brings it back (the same act as the ⋯'s Retomar).
-    await pane.locator('.is-strip [data-resume]').click()
+    await clickOnTop(pane.locator('.is-strip [data-resume]'), 'the strip\'s resume button')
     await word(pane).waitFor({ state: 'detached' })
     assert.equal((await summaryOf(mine.summary.number)).pause, undefined, 'resumed: the record has no pause')
     assert.deepEqual(await openMenu(pane), ['Suspender…', 'Hibernar…'])
@@ -235,7 +259,7 @@ test('issue pauses: the bar, the ⋯ rows and form, hibernating, a batch, an age
       const p = await req<{ issues: { number: number }[]; hibernated?: number }>('list', args)
       return { numbers: p.issues.map(i => i.number), hibernated: p.hibernated ?? 0 }
     }
-    await pane.locator('.ab-more').first().click()
+    await openDots(pane)
     await pressText('Hibernar…')
     await page.locator('dialog.picker[open]').waitFor()
     await page.keyboard.press('Enter')

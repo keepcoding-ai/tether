@@ -2,7 +2,9 @@
 // flip and the ⋯; the properties bar, folded, prop-bar.ts), the strip of an issue that rests or is closed, the state of the reading in
 // words, and the sections. It holds ONE reference to the issue's document (client.open) and redraws only
 // what an event names: the rows by id (sections.ts), the header when the summary was replaced. A tab out of sight marks itself
-// stale and does nothing; on show it applies what is pending once. No timers, no requests of its own: the document is the client's.
+// stale and does nothing; on show it applies what is pending once. The document is the client's. One timer
+// at most, in sight, aimed at the next deadline of an impediment or at the next check of what one waits for, which no event tells: then the
+// issue is read once and only the words of that check are redone. One reading at most of each issue it waits for.
 import type { GroupPanelPartInitParameters } from 'dockview-core'
 import { icon } from '../../../app/renderer/icons.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
@@ -29,11 +31,14 @@ import { putRows } from './own-pad-rules.ts'
 import { foldsOf, issueParams, noticeOf, paneTitle, type Notice } from './pane-rules.ts'
 import type { PlanFolds } from './plan-rows.ts'
 import type { PlanViewOptions } from './plan-view.ts'
-import { newsRing } from './marks.ts'
+import { newsRing, TURN_MARK } from './marks.ts'
 import type { CardView } from './quote-rules.ts'
 import { Sections, type PlanLike, type SectionFolds } from './sections.ts'
 import { issueUrl, USER } from '../rules.ts'
-import { closedLead, deskWord, firstWaiting, formOf, headerOf, isLight, layoutOf, nameOf, pauseView, propsOf, waitingPause, whenText, type HeaderPart, type StripView } from './view-rules.ts'
+import { closedLead, deskWord, firstWaiting, formOf, headerOf, isLight, layoutOf, nameOf, pauseView, propsOf, STAGE_NAME, waitingPause, whenText, withHolds, type HeaderPart, type LayoutView, type StripView, type TurnView } from './view-rules.ts'
+import { DeadlineTimer } from './deadline.ts'
+import { CHECK_MINUTES } from '../hold-view.ts'
+import { awaitedIn, holdViewOf, type HoldView } from './hold-rows.ts'
 import { agentMark, personMark, PropBar } from './prop-bar.ts'
 import { linkAgent, type AgentLinkDeps } from './agent-link.ts'
 import { createPropMemory, descKey, propKey, type PropMemory } from './prop-memory.ts'
@@ -57,7 +62,9 @@ export interface IssueBar { element: HTMLElement; dispose(): void; /** The rows 
 export interface IssueHost {
   /** Puts an issue in an own pad ("Pôr na prancheta ▸"): `can` says whether there is a focused panel / active desk to put it in. */
   ownPads?: { can(kind: 'panel' | 'desk'): boolean; put(kind: 'panel' | 'desk', issue: string): void }
-  client: Pick<IssuesClient, 'open' | 'activity' | 'set' | 'seePause' | 'block' | 'setBlock' | 'attach' | 'detach' | 'pathOf' | 'workflowSet' | 'workflowApply' | 'workflowSave' | 'workflowList' | 'workflowRead' | 'seeVisionChange' | 'restoreVision'> & ActsClient
+  client: Pick<IssuesClient, 'setReview' | 'summary' | 'readNumber' | 'readOnce' | 'onSeen' | 'open' | 'activity' | 'set' | 'seePause' | 'block' | 'setBlock' | 'attach' | 'detach' | 'pathOf' | 'workflowSet' | 'workflowApply' | 'workflowSave' | 'workflowList' | 'workflowRead' | 'seeVisionChange' | 'restoreVision'> & ActsClient
+  /** Opens another issue's tab (or brings it forward); absent, an awaited issue is plain text. */
+  openIssue?(issue: string): void
   /** The app's `ui.links.linkify`. */
   linkify(text: string): Node
   /** Copies the link of the issue (or of one item) and says whether it did; resolves true only when the text was copied. */
@@ -152,6 +159,8 @@ const make = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, 
 const descriptionOf = (doc: IssueDocument): string => visionOf(doc.description).body
 
 const ACTIVITY_PAGE = 30
+/** The items and the owner a reading of the clock was made for: with another of either, whom it asks and when may be another. */
+const lookKey = (doc: IssueDocument): string => `${doc.rev} ${doc.summary.owner ?? ''}`
 /** The pin of the submenu "Discutir com outro canal ou agente" (a submenu is pinned by its label). */
 const OTHER_PIN = groupId(TALK_TEXT.other)
 /**
@@ -239,6 +248,20 @@ export class IssuePane {
   /** The issue the pause waits for and the hearing of its closing (only while the pause waits for one and cannot return yet). */
   private backWatched: string | undefined
   private backWatching: IDisposable | undefined
+  /** "O que impede" as last drawn, on which day, and the timer of its next deadline. */
+  private hold: HoldView | undefined
+  private holdDay = ''
+  private readonly deadline = new DeadlineTimer(() => { this.timePassed() })
+  /** The deadline already drawn as passed: the timer is not aimed at it again. */
+  private passed: number | undefined
+  /** What the clock of the impediments said in the last reading made for it alone, when that was, and for which items and owner. */
+  private looks: { checks: IssueDocument['checks']; ask: IssueDocument['ask'] } | undefined
+  private lookedAt = 0
+  private lookedFor = ''
+  /** The issues it waits for that the client does not hold: how they go, the ones already asked for, and the hearing of them. */
+  private readonly awaited = new Map<string, Summary>()
+  private readonly awaitAsked = new Set<string>()
+  private awaiting: IDisposable | undefined
   /** The channel changed its name or closed while the tab was out of sight: the header is redone on show. */
   private headDirty = false
   /** The signs at the end of the items' rows, in every section. */
@@ -451,6 +474,13 @@ export class IssuePane {
       onMenu: (id, at) => { acts.itemMenu(id, at) },
       onRow: (row) => { this.blocks?.decorate(row) }, writing: () => this.blocks?.written ?? [],
       vision: this.vision,
+      holds: {
+        now: () => this.host.now(), visible: () => this.visible, say: (text) => { this.host.say(text) },
+        ...(this.host.openIssue ? { openIssue: (id: string) => { this.host.openIssue!(id) } } : {}),
+        menu: (x, y, rows, opener) => { this.host.menu(x, y, rows, opener) },
+        setReview: (step, at) => this.host.client.setReview(this.issueId, step, at),
+        talk: (agent, step) => { void acts.tellAgent(agent, step) },
+      },
       who: (id, name) => ({ key: this.host.chipKey?.(id, name) ?? name, build: () => this.identity(id, name) }),
       mountPlan: (root) => this.host.mountPlan({
         root, scroller: this.element, linkify: (t) => this.host.linkify(t),
@@ -501,14 +531,20 @@ export class IssuePane {
       else if (t.closest('[data-flip]')) this.flipTo((t.closest('[data-flip]') as HTMLElement).dataset.flip === 'channel' ? 'channel' : 'issue')
       else if (t.closest('[data-reopen]')) void acts.reopen()
       else if (t.closest('[data-resume]')) void acts.resume()
-      else if (t.closest('[data-mine]')) this.toMine()
+      else if (t.closest('[data-mine]')) this.toMine((t.closest('[data-mine]') as HTMLElement).dataset.mine === 'hold')
+      else if (t.closest('[data-turn-issue]')) this.host.openIssue?.((t.closest('[data-turn-issue]') as HTMLElement).dataset.turnIssue!)
       else if (t.closest('[data-anote-x]')) this.paintHeadNote(undefined)
       else if (t.closest('[data-activity]')) this.onActivityClick(t.closest('[data-activity]') as HTMLElement)
     }
     this.element.addEventListener('click', click)
     this.subs.push({ dispose: () => { this.element.removeEventListener('click', click) } })
     this.ref = this.host.client.open(this.issueId)
-    this.subs.push(this.ref.onDidChange((c) => { this.onChange(c) }))
+    this.subs.push(this.ref.onDidChange((c) => {
+      const doc = this.ref?.state().doc
+      // Just read: what it says of the clock is of now.
+      if (c.first && doc) this.markLook(doc)
+      this.onChange(c)
+    }))
     const newsHeard = this.host.news?.onDidChange((issue) => { if (issue === this.issueId) { this.paintFlip(); this.repaintNews() } })
     if (newsHeard) this.subs.push(newsHeard)
     const marksHeard = this.host.channelMarks?.onDidChange(() => { this.paintFlip() })
@@ -528,6 +564,8 @@ export class IssuePane {
     this.watching?.dispose()
     this.deskWatching?.dispose()
     this.backWatching?.dispose()
+    this.awaiting?.dispose()
+    this.deadline.dispose()
     this.strips.dispose()
     clearTimeout(this.copied)
     this.dropEmbed()
@@ -697,8 +735,10 @@ export class IssuePane {
     // The visit is over; the rings go when the tab is drawn again (nothing is painted out of sight).
     if (!visible) { this.lingering.clear(); this.visitEnded = true }
     if (visible) this.syncFlip()
+    if (visible && this.holdAged()) { this.headDirty = true; this.redo = true; this.stale = true }
     this.applyVisible(visible && this.view === 'issue')
     this.paintHeadOver()
+    this.aimDeadline()
   }
 
   /** The issue's own view comes into or goes out of sight: what was pending is paid once on show. */
@@ -714,6 +754,7 @@ export class IssuePane {
     if (visible) this.ackPause(this.drawn)
     if (visible) { this.acts?.setVisible(true); this.strips.shown() }
     if (visible && this.asked !== undefined && this.drawn !== undefined) { const item = this.asked; this.show(item) }
+    this.aimDeadline()
   }
 
   private show(item: string): void {
@@ -741,6 +782,7 @@ export class IssuePane {
     if (this.sections) this.sections.steady(pending.all ? 'all' : pending.ids, paint)
     else paint()
     const { doc } = this.ref!.state()
+    this.aimDeadline()
     if (!doc || this.secs.hidden) return
     this.ackPause(doc)
     if (this.asked !== undefined && this.visible) this.show(this.asked)
@@ -763,7 +805,7 @@ export class IssuePane {
       if (doc.summary !== this.drawnSummary) this.paintHead(doc)
       this.paintDescription(doc)
       if (this.walk?.plan !== doc.plan) this.walk = { plan: doc.plan, view: derivePlan(doc.plan) }
-      const layout = layoutOf(doc, this.walk.view, this.light)
+      const layout = this.layout(doc, this.walk.view)
       const { news, again } = this.newsToDraw(doc)
       this.sections?.update(doc, layout, this.walk.view, pending.all || this.drawn === undefined ? 'all' : pending.ids, news, again)
       this.drawn = doc
@@ -831,19 +873,27 @@ export class IssuePane {
     if (desk?.value.kind === 'desk') this.deskWord = desk.value.word
     this.propBar?.set(props, s.pause ? pauseView(s.pause, now) : undefined)
     this.paintPauseNote(s)
-    // The light form has no line: the properties bar takes its place beside the flip and the ⋯ (the drawing's light header).
+    // The light form has no line: the properties bar takes its place beside the flip and the ⋯ (the drawing's light header). Impeded, it has one.
     if (this.propBar) {
-      const into = head.light ? this.nl : this.head
-      const before = head.light ? this.right : this.view === 'channel' ? this.pnote : this.propBar.table
+      const inLine = head.light && !head.turn
+      const into = inLine ? this.nl : this.head
+      const before = inLine ? this.right : this.view === 'channel' ? this.pnote : this.propBar.table
       if (this.propBar.bar.parentElement !== into || this.propBar.bar.nextSibling !== before) into.insertBefore(this.propBar.bar, before)
     }
-    const sig = JSON.stringify(head.parts.map((p) => [p, 'whoId' in p && p.whoId !== undefined ? this.host.chipKey?.(p.whoId, p.who ?? '') : '']))
-    if (sig !== this.lineSig) { this.lineSig = sig; this.line.replaceChildren(...head.parts.map((p) => this.partEl(p))) }
-    this.line.hidden = head.parts.length === 0
+    const sig = JSON.stringify([head.turn, head.parts.map((p) => [p, 'whoId' in p && p.whoId !== undefined ? this.host.chipKey?.(p.whoId, p.who ?? '') : ''])])
+    if (sig !== this.lineSig) {
+      this.lineSig = sig
+      // The turn is redone when its time passes, with nobody touching the tab: the keyboard on it stays on it.
+      const held = this.line.contains(document.activeElement)
+      this.line.replaceChildren(...(head.turn ? this.turnEls(head.turn) : []), ...head.parts.map((p) => this.partEl(p)))
+      if (held) (this.line.querySelector<HTMLElement>('button') ?? this.element).focus({ preventScroll: true })
+    }
+    this.line.hidden = head.parts.length === 0 && !head.turn
     this.paintStrip(head.strip)
     this.head.classList.toggle('light', head.light)
+    this.head.classList.toggle('turned', head.turn !== undefined)
     // The rows the ⋯ holds follow the state: a bar with one of them pinned is redone only when that moved.
-    const rows = [s.closedAt !== undefined, s.pause?.kind, s.channel, s.channel && this.host.channels.list().find((c) => c.id === s.channel)?.name, s.desk !== undefined, head.hasDescription, this.descOpen].join('|')
+    const rows = [s.closedAt !== undefined, s.started === true && s.stage !== 'planning' && s.counts.doing === 0, s.pause?.kind, s.channel, s.channel && this.host.channels.list().find((c) => c.id === s.channel)?.name, s.desk !== undefined, head.hasDescription, this.descOpen].join('|')
     if (rows !== this.barSig) { this.barSig = rows; this.bar?.changed?.() }
     this.watchChannel(s.channel)
     this.watchDesk(s.desk)
@@ -909,8 +959,110 @@ export class IssuePane {
     const doc = this.drawn
     if (!doc || !this.walk || this.disposed || !this.sections) return
     const { news, again } = this.newsToDraw(doc)
-    this.sections.update(doc, layoutOf(doc, this.walk.view, this.light), this.walk.view, new Set(), news, again)
+    this.sections.update(doc, this.layout(doc, this.walk.view), this.walk.view, new Set(), news, again)
     if (this.attach?.setNews(news, again)) this.attach.refold()
+  }
+
+  // ---- what impedes the issue --------------------------------------------------------------------
+
+  /** What the list draws, with "O que impede" first when something impedes the issue. */
+  private layout(doc: IssueDocument, walk: PlanView): LayoutView {
+    const now = this.host.now()
+    this.hold = holdViewOf(this.withLooks(doc), walk, now, (id) => this.host.client.summary(id) ?? this.awaited.get(id))
+    this.holdDay = new Date(now).toDateString()
+    this.watchAwaited()
+    return withHolds(layoutOf(doc, walk, this.light), doc, this.hold)
+  }
+
+  /** The timer goes to the nearest of the deadline still to come and the next reading of the clock; out of sight there is none. */
+  private aimDeadline(): void {
+    const now = this.host.now()
+    const next = this.hold?.next === this.passed ? undefined : this.hold?.next
+    const times = this.tabVisible && !this.disposed ? [next, this.lookAt(now)].filter((t): t is number => t !== undefined) : []
+    this.deadline.aim(times.length > 0 ? Math.min(...times) : undefined, now)
+  }
+
+  private timePassed(): void {
+    const now = this.host.now()
+    const look = this.lookAt(now), next = this.hold?.next
+    if (look !== undefined && look <= now) this.readLooks()
+    if (next !== undefined && next <= now) { this.passed = next; this.redrawHold() }
+    this.aimDeadline()
+  }
+
+  /**
+   * When to read what the clock of the impediments says: a little after the check a block waits for is due, and at once when the items
+   * moved to a stop whose question has no hour here. A check that did not come is asked for again only an interval later.
+   */
+  private lookAt(now: number): number | undefined {
+    const { hold, drawn } = this
+    if (!hold || !drawn || !this.visible || this.disposed) return undefined
+    if (hold.unasked && this.lookedFor !== lookKey(drawn)) return now
+    if (hold.look === undefined) return undefined
+    return hold.look > this.lookedAt ? hold.look : this.lookedAt + CHECK_MINUTES * 60_000
+  }
+
+  private markLook(doc: IssueDocument): void {
+    this.lookedAt = this.host.now()
+    this.lookedFor = lookKey(doc)
+  }
+
+  /** Reads the issue for what no event tells, and redraws only the words that say it: the document on the screen stays the same, so nothing else is redone. With no answer they stay as they are. */
+  private readLooks(): void {
+    this.markLook(this.drawn!)
+    this.host.client.readOnce(this.issueId).then(({ checks, ask }) => {
+      if (this.disposed) return
+      this.looks = { checks, ask }
+      if (this.visible) this.repaintNews()
+      else { this.redo = true; this.stale = true }
+      this.aimDeadline()
+    }).catch(() => {})
+  }
+
+  /** The document with the newest that is known of the clock. */
+  private withLooks(doc: IssueDocument): IssueDocument {
+    if (!this.looks) return doc
+    const { checks = [], ask } = this.looks
+    const newest = new Map((doc.checks ?? []).map((c) => [c.resource, c]))
+    for (const c of checks) { const have = newest.get(c.resource); if (!have || c.at >= have.at) newest.set(c.resource, c) }
+    return { ...doc, checks: [...newest.values()], ...(ask?.rev === doc.rev ? { ask } : {}) }
+  }
+
+  /** The hour changed what the blocks and the header say: both again, now or when next in sight. */
+  private redrawHold(): void {
+    if (this.disposed || this.drawn === undefined) return
+    this.headDirty = true
+    this.redo = true
+    if (this.visible) this.flush()
+    else { this.stale = true; this.paintHeadOver() }
+  }
+
+  /** Back in sight: a deadline that passed meanwhile, or another day ("hoje" is now "ontem"). */
+  private holdAged(): boolean {
+    const now = this.host.now()
+    return this.hold !== undefined && ((this.hold.next !== undefined && this.hold.next <= now) || this.holdDay !== new Date(now).toDateString())
+  }
+
+  /** How the awaited issues go: the client's copy, else one reading of each; then the events tell, heard only while something waits for one. */
+  private watchAwaited(): void {
+    const ids = new Set(awaitedIn(this.hold).map((x) => x.id))
+    for (const id of [...this.awaitAsked, ...this.awaited.keys()]) if (!ids.has(id)) { this.awaitAsked.delete(id); this.awaited.delete(id) }
+    if (ids.size === 0) { this.awaiting?.dispose(); this.awaiting = undefined; return }
+    const { client } = this.host
+    this.awaiting ??= client.onSeen((id, s) => { if (s && awaitedIn(this.hold).some((x) => x.id === id)) this.awaitedMoved(id, s) })
+    for (const { id, number } of awaitedIn(this.hold)) {
+      if (client.summary(id) || this.awaited.has(id) || this.awaitAsked.has(id)) continue
+      this.awaitAsked.add(id)
+      // With no answer the block goes on without that line.
+      client.readNumber(number).then((s) => { if (s?.id === id) this.awaitedMoved(id, s) }).catch(() => {})
+    }
+  }
+
+  private awaitedMoved(id: string, s: Summary): void {
+    if (this.disposed) return
+    this.awaited.set(id, s)
+    if (this.visible) this.repaintNews()
+    else { this.redo = true; this.stale = true }
   }
 
   /** The person has the issue open and an agent's pause waits for her: she is told it is seen, once per pause. */
@@ -968,6 +1120,8 @@ export class IssuePane {
     this.pending.all = true
     if (!this.visible) this.stale = true
     else this.flush()
+    // The blocks name who must act.
+    if (this.hold && this.visible) this.repaintNews()
   }
 
   private onChannelChanged(): void {
@@ -1575,6 +1729,35 @@ export class IssuePane {
 
   // ---- the line under the title ---------------------------------------------------------------
 
+  /** "impedida" and whose turn it is: the person's leads to what waits for her, the awaited issue's number to that issue. */
+  private turnEls(t: TurnView): HTMLElement[] {
+    const state = make('span', 'is-pr is-state is-imp', STAGE_NAME.impeded)
+    state.dataset.stage = 'impeded'
+    if (t.icon === 'you') {
+      const b = make('button', 'is-part is-wy is-turn', t.words)
+      b.type = 'button'
+      b.dataset.mine = t.silent ? 'hold' : '1'
+      b.title = `${t.tip}\nClique: ir até lá`
+      return [state, b]
+    }
+    const e = make('span', 'is-part is-turn')
+    e.dataset.turn = t.icon
+    e.title = t.tip
+    const words = make('span', 'is-tx', t.words)
+    if (t.issue && this.host.openIssue) {
+      const no = issueNo(t.issue.number)
+      words.textContent = t.words.slice(0, -no.length)
+      const go = make('button', 'is-go', no)
+      go.type = 'button'
+      go.dataset.turnIssue = t.issue.id
+      go.title = `Abrir a ${no}`
+      go.setAttribute('aria-label', `abrir a issue ${t.issue.number}`)
+      words.append(go)
+    }
+    e.append(TURN_MARK[t.icon](), words)
+    return [state, e]
+  }
+
   /** One part of the line: "com você" (a button that goes to what waits), what the owner does, who checks, or the closing. */
   private partEl(p: HeaderPart): HTMLElement {
     switch (p.kind) {
@@ -1626,9 +1809,10 @@ export class IssuePane {
     return this.host.identity?.(id, name) ?? this.chip(id, name)
   }
 
-  /** "com você": the issue's view at the first thing that waits for the person, opened and flashed. */
-  private toMine(): void {
+  /** "com você": the issue's view at the first thing that waits for the person, opened and flashed; `hold`: at what impedes the issue, whose owner does not answer. */
+  private toMine(hold: boolean): void {
     if (this.view === 'channel') this.flipTo('issue')
+    if (hold) { this.sections?.revealSection('hold'); return }
     const doc = this.ref?.state().doc
     const id = doc && firstWaiting(doc)
     if (id !== undefined) this.reveal(id)

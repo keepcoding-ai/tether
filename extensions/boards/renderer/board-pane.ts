@@ -10,7 +10,7 @@ import type { ContextMenuEntry, ContextMenuRow, PickSpec } from '../../../app/re
 import { icon } from '../../../app/renderer/icons.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import { conds, lineOf, onlyThisDesk, type Cond, type Filter, type Stage } from '../filter-rules.ts'
-import { issueTitled, STAGE_MANY } from '../../issues/words.ts'
+import { COLUMN_NAME, issueTitled } from '../../issues/words.ts'
 import type { Summary } from '../../issues/schema.ts'
 import { byNewest, type Touched } from './board-model.ts'
 import { DrawnOwners, type OwnerLinks } from './agent-piece.ts'
@@ -40,10 +40,11 @@ import { ManyFlow, type RunHook } from './many-flow.ts'
 import { handAllLabel, handLine, handSay, lateOf, lateText, lookOf, planHand, sameHands, splitHand, without, withLate, type Hand, type HandLook } from '../hand-rules.ts'
 import { PickView } from './pick-view.ts'
 import { PanelView } from './panel-view.ts'
+import { DeadlineTimer } from './deadline.ts'
 import { ViewWatcher } from './visibility.ts'
 import { grouped } from './menu-groups.ts'
 import { ownRows, rowMenuRows, type RowMenuActs, type RowMenuView } from './menu-rows.ts'
-import { GROUP_LABEL, MENU_MAX, foldKey, listOf, panelOf, type Grouping, type NumberKey, type SortKey, type SortState } from '../view-rules.ts'
+import { GROUP_LABEL, MENU_MAX, foldKey, listOf, nextReview, panelOf, type Grouping, type NumberKey, type SortKey, type SortState } from '../view-rules.ts'
 import { adoptSort, fullOrder, joinsRun, moveInOrder, positionText, sameOrder, stepOf, trimOrder, type Place } from '../order-rules.ts'
 
 /** What the pane needs of the app. */
@@ -131,7 +132,7 @@ const setWait = (w: WaitSign, n: number): void => {
   w.num.textContent = String(n)
   w.root.title = `${n} com você`
 }
-const tabLabel = (stage: Stage, n: number, w: number): string => `${STAGE_MANY[stage]}, ${plural(n, 'issue', 'issues')}${w > 0 ? `, ${w} com você` : ''}`
+const tabLabel = (stage: Stage, n: number, w: number): string => `${COLUMN_NAME[stage]}, ${plural(n, 'issue', 'issues')}${w > 0 ? `, ${w} com você` : ''}`
 
 const VIEWS: readonly { key: BoardViewKind; icon: 'columns' | 'list-bullets' | 'squares-four'; label: string }[] = [
   { key: 'kanban', icon: 'columns', label: 'kanban' }, { key: 'list', icon: 'list-bullets', label: 'lista' }, { key: 'panel', icon: 'squares-four', label: 'painel' },
@@ -281,6 +282,9 @@ export class BoardPane {
   private shownById = new Map<string, Summary>()
   private waitIds: string[] = []
 
+  /** The nearest deadline of an impeded issue: when it passes, its card says another turn. */
+  private readonly deadline = new DeadlineTimer(() => { this.paintStages({ stages: new Set(['impeded']), ids: new Set() }) })
+
   constructor(host: BoardHost, boardId: string) {
     this.host = host
     this.boardId = boardId
@@ -375,6 +379,7 @@ export class BoardPane {
     this.subs.push({ dispose: () => { ro.disconnect() } })
     this.subs.push(new ViewWatcher(this.element, (v) => {
       this.feed.setVisible(v)
+      if (!v) this.deadline.dispose() // back in sight, the reading draws and aims again
       if (v && this.kanban && this.view() === 'kanban') this.applyFit() // a change of the way made while it was out of sight is drawn now (classes, and only if it differs)
       // The desk changed while the board was out of sight: it was only marked old, and pays now.
       if (v && this.deskOld) { this.deskOld = false; if (this.feed.data.loaded) { this.syncDeskPass(); this.paintBody(); this.paintBar() } }
@@ -400,6 +405,7 @@ export class BoardPane {
     this.chosen = new Set()
     this.tellChoice()
     for (const s of this.subs) s.dispose()
+    this.deadline.dispose()
     this.cardActs.dispose()
     this.flow.dispose()
     this.many.dispose()
@@ -734,7 +740,13 @@ export class BoardPane {
   }
 
   /** The body after a reading: the kanban, or the words that say why there is none. */
-  private paintBody(): void { this.cardActs.keep(() => { this.drawBody() }) }
+  private paintBody(): void { this.cardActs.keep(() => { this.drawBody() }); this.aimDeadline() }
+
+  /** Called after each drawing of what the daemon says: the next deadline is the one of what is loaded now. Out of sight nothing waits. */
+  private aimDeadline(): void {
+    const now = this.host.now()
+    this.deadline.aim(this.feed.visible && !this.disposed ? nextReview(this.feed.data.stage('impeded')?.issues ?? [], now) : undefined, now)
+  }
 
   private drawBody(): void {
     const d = this.feed.data
@@ -1729,15 +1741,15 @@ export class BoardPane {
     section.dataset.stage = stage
     const rail = el('button', 'bd-kr')
     rail.type = 'button'; rail.dataset.act = 'rail'; rail.dataset.stage = stage
-    rail.title = `Abrir ${STAGE_MANY[stage]}`
+    rail.title = `Abrir ${COLUMN_NAME[stage]}`
     const railCount = el('b', '', '0')
     const rl = el('span', 'bd-rl')
-    rl.append(el('span', `bd-md ${stage}`), el('span', '', STAGE_MANY[stage]))
+    rl.append(el('span', `bd-md ${stage}`), el('span', '', COLUMN_NAME[stage]))
     const railWait = waitSign()
     rail.append(railCount, rl, railWait.root)
     const h = el('h3', 'bd-kh')
     const count = el('span', 'bd-kn', '0')
-    h.append(el('span', `bd-md ${stage}`), STAGE_MANY[stage], count)
+    h.append(el('span', `bd-md ${stage}`), COLUMN_NAME[stage], count)
     const scroll = el('div', 'bd-scroll')
     const cards = el('div', 'bd-cards')
     const empty = el('p', 'bd-kz', 'nenhuma agora')
@@ -1752,7 +1764,7 @@ export class BoardPane {
   }
 
   /** A card that changes column leaves one stage and enters another: the strip is moved once, after all of them. */
-  private paintStages(t: Touched): void { this.cardActs.keep(() => { this.drawStages(t) }) }
+  private paintStages(t: Touched): void { this.cardActs.keep(() => { this.drawStages(t) }); this.aimDeadline() }
 
   private drawStages(t: Touched): void {
     // The board may turn into the empty words, or come back from them: then the body is redone, once.
@@ -1781,7 +1793,7 @@ export class BoardPane {
     const n = word || this.feed.data.byDesk ? shown.length : data.total
     c.count.textContent = String(n)
     c.railCount.textContent = String(n)
-    c.section.setAttribute('aria-label', `${STAGE_MANY[stage]}, ${n}`)
+    c.section.setAttribute('aria-label', `${COLUMN_NAME[stage]}, ${n}`)
     const views = (closed ? (closed.open ? [] : closed.shown) : shown).map((s) => cardView(s, now, this.links, this.host.issueActs?.active, this.lookNow() === 'compact'))
     this.built += reconcile(c.cards, views, (v) => v.id, cardSig, (v) => buildCard(v, this.links)).length
     c.done?.update(closed, now)
@@ -1806,7 +1818,7 @@ export class BoardPane {
     if (said === c.said) return
     c.said = said
     setWait(c.railWait, c.w)
-    c.rail.title = `Abrir ${STAGE_MANY[c.stage]}: ${plural(c.n, 'issue', 'issues')}${c.w > 0 ? `, ${c.w} com você` : ''}`
+    c.rail.title = `Abrir ${COLUMN_NAME[c.stage]}: ${plural(c.n, 'issue', 'issues')}${c.w > 0 ? `, ${c.w} com você` : ''}`
     if (c.tab) { c.tab.count.textContent = String(c.n); setWait(c.tab.wait, c.w); c.tab.button.setAttribute('aria-label', tabLabel(c.stage, c.n, c.w)) }
   }
 
@@ -1870,7 +1882,7 @@ export class BoardPane {
         button.setAttribute('role', 'tab')
         const count = el('span', 'bd-kn', '0')
         const wait = waitSign()
-        button.append(el('span', `bd-md ${s}`), el('span', 'bd-kl', STAGE_MANY[s]), count, wait.root)
+        button.append(el('span', `bd-md ${s}`), el('span', 'bd-kl', COLUMN_NAME[s]), count, wait.root)
         c.tab = { button, count, wait }
         c.st = ''
         c.said = ''
@@ -1932,6 +1944,7 @@ export class BoardPane {
     const stage = a.dataset.stage as Stage | undefined
     switch (a.dataset.act) {
       case 'rename': this.beginRename(); break
+      case 'issue': if (a.dataset.issue) this.host.follow(a.dataset.issue); break
       case 'view': { const v = a.dataset.v as BoardViewKind | undefined; if (v && v !== this.view()) this.commitLayout({ view: v }); break }
       case 'sort': if (this.listV && a.dataset.k) { this.listV.sortBy(a.dataset.k as SortKey); this.paintList() } break
       case 'grip': break

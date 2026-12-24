@@ -22,7 +22,8 @@ describe('conds, empty and default', () => {
   test('empty holds nothing and passes all; the default is "em aberto"', () => {
     assert.deepEqual(conds(emptyFilter()), [])
     assert.equal(ok(emptyFilter(), { stage: 'closed' }), true)
-    assert.deepEqual(defaultFilter().mom, ['planning', 'doing', 'presenting'])
+    assert.deepEqual(defaultFilter().mom, ['planning', 'impeded', 'doing', 'presenting'])
+    assert.equal(ok(defaultFilter(), { stage: 'impeded' }), true)
     assert.equal(lineOf(defaultFilter(), names), 'em aberto')
     assert.equal(lineOf(emptyFilter(), names), 'todas as issues, sem filtro')
   })
@@ -164,9 +165,9 @@ describe('mom: the real stage decides', () => {
     assert.equal(ok({}, { rest: 'hibernated' }), false, 'a board with no moment condition does not list the hibernated either')
   })
   test('stagesOf with a rest: the open columns are read too (a suspended issue keeps its column)', () => {
-    assert.deepEqual(stagesOf({ mom: ['suspended'] }), ['planning', 'doing', 'presenting'])
-    assert.deepEqual(stagesOf({ mom: ['closed', 'hibernated'] }), ['planning', 'doing', 'presenting', 'closed'])
-    assert.deepEqual(stagesOf({ mom: ['doing', 'suspended'] }), ['planning', 'doing', 'presenting'])
+    assert.deepEqual(stagesOf({ mom: ['suspended'] }), ['planning', 'impeded', 'doing', 'presenting'])
+    assert.deepEqual(stagesOf({ mom: ['closed', 'hibernated'] }), ['planning', 'impeded', 'doing', 'presenting', 'closed'])
+    assert.deepEqual(stagesOf({ mom: ['doing', 'suspended'] }), ['planning', 'impeded', 'doing', 'presenting'])
   })
   test('an old saved record (stages only) loads as it was, and the new values are accepted; the sentence of each', () => {
     const old = readArgs('create', { name: 'Velho', filter: { mom: ['planning', 'doing'], text: 'x' } }).filter
@@ -176,19 +177,20 @@ describe('mom: the real stage decides', () => {
     assert.equal(lineOf({ mom: ['suspended'] }, names), 'em suspensas')
     assert.equal(lineOf({ mom: ['hibernated'] }, names), 'em hibernadas')
     assert.equal(lineOf({ mom: ['suspended', 'hibernated'] }, names), 'em suspensas ou hibernadas')
-    assert.equal(lineOf({ mom: ['planning', 'doing', 'presenting', 'hibernated'] }, names), 'em aberto e hibernadas')
+    assert.equal(lineOf({ mom: ['planning', 'impeded', 'doing', 'presenting', 'hibernated'] }, names), 'em aberto e hibernadas')
     assert.equal(lineOf({ mom: ['closed', 'suspended'] }, names), 'em encerradas ou suspensas')
   })
   test('stagesOf: the stages the filter lets in, or all', () => {
     assert.deepEqual(stagesOf({ mom: ['presenting', 'planning'] }), ['planning', 'presenting'])
-    assert.deepEqual(stagesOf({}), ['planning', 'doing', 'presenting', 'closed'])
+    assert.deepEqual(stagesOf({}), ['planning', 'impeded', 'doing', 'presenting', 'closed'])
   })
   test('phrases', () => {
-    assert.equal(lineOf({ mom: ['planning', 'doing', 'presenting'] }, names), 'em aberto')
-    assert.equal(lineOf({ mom: ['planning', 'doing', 'presenting', 'closed'] }, names), 'em qualquer momento')
-    assert.equal(lineOf({ mom: ['planning', 'doing', 'closed'] }, names), 'menos apresentando')
+    assert.equal(lineOf({ mom: ['planning', 'impeded', 'doing', 'presenting'] }, names), 'em aberto')
+    assert.equal(lineOf({ mom: ['planning', 'impeded', 'doing', 'presenting', 'closed'] }, names), 'em qualquer momento')
+    assert.equal(lineOf({ mom: ['planning', 'impeded', 'doing', 'closed'] }, names), 'menos apresentando')
     assert.equal(lineOf({ mom: ['doing'] }, names), 'em andando')
-    assert.equal(lineOf({ mom: ['doing', 'closed'] }, names), 'menos planejando e apresentando')
+    assert.equal(lineOf({ mom: ['impeded', 'doing', 'closed'] }, names), 'menos planejando e apresentando')
+    assert.equal(lineOf({ mom: ['planning', 'doing', 'presenting'] }, names), 'menos impedidas e encerradas', 'impedida unticked: no longer "em aberto"')
   })
 })
 
@@ -255,7 +257,7 @@ describe('text', () => {
 
 describe('all together', () => {
   test('every condition has to hold; the sentence follows the order of the page', () => {
-    const f: Filter = { mom: ['planning', 'doing', 'presenting'], tags: { how: 'any', v: ['perf'] }, me: 'any' }
+    const f: Filter = { mom: ['planning', 'impeded', 'doing', 'presenting'], tags: { how: 'any', v: ['perf'] }, me: 'any' }
     assert.equal(ok(f, { withYou: 1 }), true)
     assert.equal(ok(f, { withYou: 1, stage: 'closed' }), false)
     assert.equal(ok(f, { withYou: 1, tags: [] }), false)
