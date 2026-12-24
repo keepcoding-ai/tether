@@ -73,6 +73,8 @@ import hand from '@phosphor-icons/core/assets/regular/hand.svg'
 import hourglass from '@phosphor-icons/core/assets/regular/hourglass.svg'
 import info from '@phosphor-icons/core/assets/regular/info.svg'
 import play from '@phosphor-icons/core/assets/regular/play.svg'
+import plug from '@phosphor-icons/core/assets/regular/plug.svg'
+import packageIcon from '@phosphor-icons/core/assets/regular/package.svg'
 import plugs from '@phosphor-icons/core/assets/regular/plugs.svg'
 import puzzlePiece from '@phosphor-icons/core/assets/regular/puzzle-piece.svg'
 import tagIcon from '@phosphor-icons/core/assets/regular/tag.svg'
@@ -258,6 +260,8 @@ const SVG = {
   hourglass,
   info,
   play,
+  plug,
+  package: packageIcon,
   plugs,
   'puzzle-piece': puzzlePiece,
   tag: tagIcon,

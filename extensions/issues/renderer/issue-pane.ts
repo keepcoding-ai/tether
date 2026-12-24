@@ -13,6 +13,7 @@ import type { IssueDocument, Summary } from '../schema.ts'
 import type { ContextMenuEntry, PickSpec } from '../../../app/renderer/ext-api.ts'
 import type { LinkHow } from '../../../app/renderer/link-gesture-rules.ts'
 import { AttachSection, trackFileDrag } from './attachments.ts'
+import { UsedSection } from './used-section.ts'
 import { openIssueFolder, type IssueFolder } from './issue-folder.ts'
 import { Blocks, Edit, type EditorFactory, type EditorSlot } from './blocks.ts'
 import { blockTakerOf, DESCRIPTION_KEY, descTakerOf, editorKey, isField, opensBorn, scrollsBorn } from './block-rules.ts'
@@ -335,6 +336,9 @@ export class IssuePane {
   /** The window "Pasta da issue", while it is open. */
   private folderWin: IssueFolder | undefined
   private attachDrawn: IssueDocument['attachments']
+  /** What the issue uses on the machine (made the first time it uses something), and what its section was last drawn from. */
+  private used: UsedSection | undefined
+  private usedFrom: readonly unknown[] = []
   /** The workflow's section (made the first time the issue has rules or the person writes them) and its gestures. */
   private wf: WorkflowSection | undefined
   private wfActs: WorkflowActs | undefined
@@ -491,8 +495,8 @@ export class IssuePane {
       folds: this.folds, onFolds: (f) => { this.folds = f; this.keep() }, onShown: () => { this.seeShown() }, visible: this.visible,
       // A waiting delivery's file opens as its row in "Anexos" opens it.
       ...(this.host.files ? { file: { mac: this.host.files.mac === true, open: (name: string, how: LinkHow) => { void this.attach?.open(name, how) } } } : {}),
-      // The workflow and the attachments go under "Suas tarefas": its column on a wide tab, after it on a narrow one.
-      side: () => [this.wf?.element, this.attach?.element],
+      // The workflow, the attachments and what the issue uses go under "Suas tarefas": its column on a wide tab, after it on a narrow one.
+      side: () => [this.wf?.element, this.attach?.element, this.used?.element],
     })
     acts.attach(this.sections)
     const paneId = p.api.id
@@ -574,6 +578,7 @@ export class IssuePane {
     void this.descEdit?.finish().finally(() => { this.descEdit?.end() })
     this.folderWin?.close()
     this.attach?.dispose()
+    this.used?.dispose()
     this.wf?.dispose()
     this.sections?.dispose()
     this.acts?.dispose()
@@ -760,7 +765,7 @@ export class IssuePane {
   private show(item: string): void {
     this.asked = undefined
     const file = attachmentName(item)
-    const ok = (file !== undefined ? this.attach?.reveal(file) : this.sections?.reveal(item)) ?? false
+    const ok = (file !== undefined ? this.attach?.reveal(file) : this.used?.reveal(item) || this.sections?.reveal(item)) ?? false
     this.miss.hidden = ok
     if (!ok) this.miss.textContent = `O ${file !== undefined ? `anexo ${file}` : `item ${item}`} não está nesta issue: pode ter sido removido, ou o link é de outra.`
   }
@@ -814,6 +819,7 @@ export class IssuePane {
       if (doc.attachments !== this.attachDrawn) { this.attachDrawn = doc.attachments; this.attach?.update(doc.attachments) }
       else if (attachNews) this.attach?.refold()
       this.folderWin?.update(doc.summary.title, doc.attachments)
+      this.paintUsed(doc, this.walk.view)
       this.paintWorkflow(doc)
       this.sections?.side()
       this.acts?.sync(doc)
@@ -1373,6 +1379,32 @@ export class IssuePane {
     // Files dragged over the tab show "Solte para anexar à issue"; dropped, they are attached.
     const untrack = trackFileDrag(this.element, 'is-dropping', (files) => { void this.attach?.take(files) })
     this.subs.push({ dispose: untrack })
+  }
+
+  // ---- what the issue uses on the machine --------------------------------------------------------
+
+  /** "Recursos", after the attachments: fed only when the entries, the plan, the owner or the attachments changed. */
+  private paintUsed(doc: IssueDocument, walk: PlanView): void {
+    if (!this.used && !doc.used?.length) return
+    const { owner: id, ownerName } = doc.summary
+    // Only an agent is told to undo: an issue the person owns names nobody.
+    const owner = id === undefined || id === USER ? undefined : nameOf(id, ownerName)
+    const from = [doc.used, walk, owner, doc.attachments]
+    if (this.used && from.every((v, i) => v === this.usedFrom[i])) return
+    this.usedFrom = from
+    this.used ??= this.makeUsed()
+    this.used.update({ used: doc.used, walk, ...(owner === undefined ? {} : { owner }), files: new Set((doc.attachments ?? []).map((a) => a.name)) })
+  }
+
+  private makeUsed(): UsedSection {
+    const h = this.host
+    const f = h.files
+    return new UsedSection({
+      ...(f ? { openFolder: (path: string) => f.openFolder(path), openFile: (name: string, how: LinkHow) => { void this.attach?.open(name, how) } } : {}),
+      mac: f?.mac === true, strips: this.strips, onMenu: (item, at) => { this.acts?.itemMenu(item, at) }, say: (text) => { this.paintHeadNote(text) }, now: () => h.now(),
+      folded: () => this.folds['s:used'] ?? false,
+      toggle: () => { this.folds = { ...this.folds, 's:used': !(this.folds['s:used'] ?? false) }; this.keep(); this.used?.refold() },
+    })
   }
 
   // ---- the vision ----------------------------------------------------------------------------

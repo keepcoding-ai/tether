@@ -116,8 +116,28 @@ export const fileKindWord = (name: string): string => FILE_KIND[/\.([^./\\]+)$/.
 
 // ---- the sections -----------------------------------------------------------------------------------------------------
 
-export const SECTION_TITLE = { hold: 'O que impede', vision: 'Visão', needs: 'Precisa de você', deliv: 'Entregáveis', plan: 'Plano', yours: 'Suas tarefas', attachments: 'Anexos', workflow: 'Workflow' } as const
+export const SECTION_TITLE = { hold: 'O que impede', vision: 'Visão', needs: 'Precisa de você', deliv: 'Entregáveis', plan: 'Plano', yours: 'Suas tarefas', attachments: 'Anexos', workflow: 'Workflow', used: 'Recursos' } as const
 export type SectionKey = 'hold' | 'vision' | 'needs' | 'deliv' | 'plan' | 'yours'
+
+// ---- what the issue uses on the machine -------------------------------------------------------------------------------
+
+/** The kinds the section "Recursos" has an icon for, as the icon's label; another kind is said by its own word. */
+export const USED_KIND_NAME = { folder: 'Pasta', file: 'Arquivo', process: 'Processo', docker: 'Contêiner do Docker' } as const
+
+/** The section "Recursos": its head, its rows (a folder is feminine, the other kinds masculine) and the line of what ended well. */
+export const USED_VIEW = {
+  inUse: (n: number): string => `${n} em uso`, leftBehind: (n: number): string => (n === 1 ? '1 deixado para trás' : `${n} deixados para trás`), allClean: 'tudo limpo',
+  until: (words: string): string => `até ${words}`, untilEnd: (milestone: string): string => `até o fim de “${milestone}”`,
+  /** A milestone that left the plan has no text any more. */
+  servedUntil: (milestone?: string): string => (milestone === undefined ? 'servia até o fim de um marco' : `servia até o fim de “${milestone}”`),
+  milestoneDone: 'O marco terminou.', milestoneGone: 'O marco saiu do plano.', told: (owner: string): string => `${owner} foi avisado para desfazer.`,
+  leftFolder: 'Deixada para trás', leftOther: 'Deixado para trás',
+  how: 'Como se desfaz:', undoFolder: 'apagar a pasta.', undoFile: 'apagar o arquivo.',
+  clean: (n: number): string => (n === 1 ? '1 limpo' : `${n} limpos`), cleanLast: (n: number, last: string): string => (n === 1 ? `1 limpo: ${last}` : `${n} limpos, o último: ${last}`),
+  older: (n: number): string => (n === 1 ? 'e mais 1, mais antigo' : `e mais ${n}, mais antigos`),
+  undone: { folder: 'apagada', file: 'apagado', process: 'parado', docker: 'removido', other: 'desfeito' }, kept: 'guardado na issue', keptAs: 'guardado como anexo:',
+  openFolder: 'Abrir a pasta', notOpened: (why: string): string => `Não consegui abrir a pasta: ${why}`,
+} as const
 
 // ---- what impedes the issue -------------------------------------------------------------------------------------------
 

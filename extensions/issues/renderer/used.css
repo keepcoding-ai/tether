@@ -1,0 +1,43 @@
+/* The section "Recursos" of the issue's tab (used-section.ts): what the issue uses on the machine. The head and the body are the side
+   sections' (`.is-fs`, `.is-fh`, `.is-fbd` in issues.css), the signs are the items' strip. Only the app's tokens. The narrow form asks
+   the container `attach`, which every `.is-fs` declares. */
+.is-fs.used > .is-fbd { grid-template-columns: minmax(0, 1fr); gap: 0; }
+.is-fs.used .is-fh-n > .w { color: var(--warn); }
+
+.is-rs { position: relative; display: flex; align-items: flex-start; gap: 7px; min-width: 0; min-height: 24px; box-sizing: border-box; padding: 5px calc(var(--is-sw, 58px) + 6px) 6px 14px; border-radius: 5px; line-height: 1.4; }
+.is-rs + .is-rs { border-top: 1px dashed var(--border); border-radius: 0; }
+.is-rs > .is-ia { top: 1px; }
+.is-pane .is-rs:is(:hover, :focus-within) > .is-ia > button { color: var(--accent); }
+.is-pane .is-rs:is(:hover, :focus-within) > .is-ia > .is-ot { opacity: 1; }
+.is-rs-i { flex: none; margin-top: 1.5px; color: var(--fg-dim); }
+.is-pane .is-rs-i > svg.ph { display: block; width: 15px; height: 15px; }
+.is-rs-b { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.is-rs-b > p { margin: 0; }
+
+.is-pane .is-rs-n { display: block; width: 100%; padding: 0; border: 0; background: none; font-size: 13px; line-height: 1.4; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+.is-pane .is-rs-n > svg.ph { display: inline-block; width: 9px; height: 9px; margin-left: 6px; color: var(--fg-dim); vertical-align: 0; }
+.is-rs-n:hover { text-decoration: underline; }
+.is-rs-s, .is-rs-o, .is-rs-h { font-size: 12px; line-height: 1.5; }
+.is-rs-s { color: var(--fg-dim); }
+.is-pane .is-rs-k { display: inline; padding: 0; border: 0; background: none; color: var(--fg); text-align: left; text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--fg) 40%, transparent); text-underline-offset: 2px; overflow-wrap: anywhere; cursor: pointer; }
+.is-pane .is-rs-k:hover { color: var(--accent); }
+:is(.is-rs-n, .is-rs-k, .is-rs-more):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.is-rs-b > .is-rs-h { margin-top: 4px; padding-left: 8px; border-left: 2px solid var(--border); white-space: pre-line; }
+.is-rs-h > span { color: var(--fg-dim); }
+/* Left on the machine: the reason and the icon in the warning colour. */
+.is-rs-o.w, .is-rs.left > .is-rs-i { color: var(--warn); }
+
+/* What ended well: one line, and its rows a step in. */
+.is-pane .is-rs-more { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; min-height: 26px; padding: 2px 4px 2px 14px; border: 0; border-radius: 5px; background: none; color: var(--fg-dim); font-size: 12px; line-height: 1.45; text-align: left; cursor: pointer; }
+.is-pane .is-rs-more:hover { background: var(--bg-hover); color: var(--fg); }
+.is-pane .is-rs-more > svg.ph { width: 11px; height: 11px; }
+.is-rs-e { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.is-rs.clean { padding-left: 31px; color: var(--fg-dim); }
+.is-rs-old { margin: 0; padding: 3px 4px 3px 31px; font-size: 12px; line-height: 1.5; color: var(--fg-dim); }
+
+/* Where a link arrived (the animation is issues.css's). */
+.is-rs.hit { animation: is-hit 2.4s ease-out; }
+@media (prefers-reduced-motion: reduce) { .is-rs.hit { animation-timing-function: step-end; } }
+
+/* As in the attachments: with no room for the signs, they stay in the row's menu. */
+@container attach (max-width: 219px) { .is-rs > .is-ia { display: none; } .is-rs { padding-right: 4px; } }
