@@ -41,3 +41,22 @@
 
 /* As in the attachments: with no room for the signs, they stay in the row's menu. */
 @container attach (max-width: 219px) { .is-rs > .is-ia { display: none; } .is-rs { padding-right: 4px; } }
+
+/* The window of a closing refused by what is in use (close-refused.ts): the modal base is `is-nw` (new-issue.css). Only the list scrolls. */
+dialog.is-nw.is-ur { width: 460px; }
+.is-ur-h { flex: none; display: flex; align-items: flex-start; gap: 8px; padding: 14px 12px 0 16px; }
+.is-ur-h > h2 { flex: 1; min-width: 0; margin: 0; font-size: 15px; font-weight: 650; line-height: 1.4; overflow-wrap: anywhere; }
+.is-ur .is-ur-x { flex: none; display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--fg-dim); cursor: pointer; }
+.is-ur .is-ur-x:hover { background: var(--bg-hover); color: var(--fg); }
+.is-ur-x:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.is-ur-x > svg.ph { width: 14px; height: 14px; }
+.is-ur-p { flex: none; margin: 0; padding: 6px 16px 8px; color: var(--fg-dim); overflow-wrap: anywhere; }
+.is-ur-l { flex: 0 1 auto; min-height: 48px; margin: 0; padding: 4px 16px 0; overflow-y: auto; border-top: 1px solid var(--border); list-style: none; }
+.is-ur-r { display: flex; align-items: flex-start; gap: 8px; min-width: 0; padding: 5px 0 6px; line-height: 1.4; }
+.is-ur-r + .is-ur-r { border-top: 1px dashed var(--border); }
+.is-ur-r > .is-rs-i > svg.ph { display: block; width: 15px; height: 15px; }
+.is-ur-r p { margin: 0; }
+.is-ur-s { font-size: 12px; padding: 8px 16px 10px; }
+.is-ur-n { flex: 0 1 auto; min-width: 0; margin: 0; font-size: 12.5px; line-height: 1.45; overflow-wrap: anywhere; }
+.is-ur-n.err { flex-basis: 100%; max-height: 20vh; overflow-y: auto; color: var(--err); }
+@media (max-width: 480px) { dialog.is-nw.is-ur { width: calc(100vw - 24px); max-width: none; max-height: 84vh; margin: 8vh auto auto; border-width: 1px; border-radius: 12px; } }

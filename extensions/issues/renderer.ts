@@ -485,14 +485,17 @@ export function activate(ui: TetherUi): Disposable[] {
       return await then(ref.state().doc !== undefined)
     } finally { ref.dispose() }
   }
-  /** The acts the pad's batch bar also does go through the batch path with this one issue (the note and the undo come with it); the rest run as they were. */
+  /**
+   * The acts the pad's batch bar also does go through the batch path with this one issue (the note and the undo come with it); the rest
+   * run as they were, and so does the closing of an issue with something in use, which answers with its window (close-refused.ts).
+   */
   const ROW_ACT: Record<string, BatchAct> = { 'issues.resume': 'resume', 'issues.suspend': 'suspend', 'issues.hibernate': 'hibernate', 'issues.close': 'close', 'issues.reopen': 'reopen', 'issues.desk-out': 'desk' }
   const DESK_TO = 'issues.desk-to-'
-  const rewire = (rows: ActMenuEntry[], via: PadVia): ActMenuEntry[] => rows.map((r): ActMenuEntry => {
+  const rewire = (id: string, rows: ActMenuEntry[], via: PadVia): ActMenuEntry[] => rows.map((r): ActMenuEntry => {
     if (r === 'sep' || !('id' in r)) return r
-    const kids = r.children ? { children: rewire([...r.children], via) } : {}
+    const kids = r.children ? { children: rewire(id, [...r.children], via) } : {}
     const act = ROW_ACT[r.id]
-    if (act) return { ...r, ...kids, run: () => { via(act, act === 'desk' ? '' : undefined) } }
+    if (act) return { ...r, ...kids, run: () => { if (act === 'close' && (live.get(issuePaneId(id)) ?? (held?.issueId === id ? held : undefined))?.usesNow) r.run(); else via(act, act === 'desk' ? '' : undefined) } }
     if (r.id.startsWith(DESK_TO)) return { ...r, ...kids, run: () => { via('desk', r.id.slice(DESK_TO.length)) } }
     return { ...r, ...kids }
   })
@@ -533,7 +536,7 @@ export function activate(ui: TetherUi): Disposable[] {
     // The issue's own rows, gathered as a tab's menu gathers them (no tab here: no core rows, no "Mover…"). The row's own "Reabrir"
     // is in `extra` already: the issue's "Reabrir a issue" would be the same act twice.
     const own0 = await ownRows(id)
-    const all = rewire(own0, via)
+    const all = rewire(id, own0, via)
     const own = all.filter((r) => r === 'sep' || !('id' in r) || !(r.id === 'issues.reopen' && extra.some((e) => e !== 'sep' && e.id === 'issues.pad-reopen')))
     const below = [...extra, ...gathered(all)]
     // "Guia ›": what the issue's tab can do, read now (the tab's menu changes with its state), minus the acts already below. No tab: no rows, the core draws it dimmed.

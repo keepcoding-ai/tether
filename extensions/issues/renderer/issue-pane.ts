@@ -426,6 +426,8 @@ export class IssuePane {
     const acts = new Acts({
       issue: this.issueId, client: this.host.client,
       doc: () => this.ref?.state().doc,
+      reread: () => this.ref?.reload() ?? Promise.resolve(),
+      freeze: () => this.host.freeze?.() ?? { dispose: () => {} },
       linkify: (t) => this.host.linkify(t),
       menu: (x, y, rows, opener, surface) => { this.host.menu(x, y, rows, opener, surface) },
       converse: (channel, quote) => this.converse(channel, quote),
@@ -707,6 +709,8 @@ export class IssuePane {
     if (doc && (c.summary || c.first)) this.api?.setTitle?.(paneTitle(doc.summary.title, doc.summary.number))
     if (c.first || this.drawn === undefined) this.pending.all = true
     for (const id of c.ids) this.pending.ids.add(id)
+    // The window over the app follows even when this pane is out of sight (closing from the pad's row or a card).
+    this.acts?.follow(this.ref?.state().status === 'gone' ? undefined : doc)
     // In sight or not: an editor whose text somebody else changed stops saving by itself at once.
     this.checkDescription()
     // One drawing: the text whose item is gone goes to its box, then the rows; what she sees, and the editor she types in, stay where they are.
@@ -1284,6 +1288,9 @@ export class IssuePane {
 
   /** The text in the answer field of a question of this tab, when it is open with one. */
   answerDraft(item: string): string | undefined { return this.acts?.answerDraft(item) }
+
+  /** The issue has something in use on the machine, as last read: its closing answers with the window, not with a refusal in words. */
+  get usesNow(): boolean { return this.ref?.state().doc?.used?.some((u) => u.state === 'in-use') ?? false }
 
   /** "Discutir esse assunto", of the issue (no item) or of an item: the same act as the signs'. */
   discuss(item?: string, at?: HTMLElement): Promise<void> { return this.acts?.discuss(item, at ? { at } : undefined) ?? Promise.resolve() }

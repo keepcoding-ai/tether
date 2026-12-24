@@ -139,6 +139,25 @@ export const USED_VIEW = {
   openFolder: 'Abrir a pasta', notOpened: (why: string): string => `Não consegui abrir a pasta: ${why}`,
 } as const
 
+/** The names said in the request to clean; the rest is counted. */
+const ASKED_NAMES = 5
+/** The window that answers when the person closes an issue with something still in use (close-refused.ts). */
+export const USED_CLOSE = {
+  title: (n: number): string => `Ainda não dá para fechar: ${USED_VIEW.inUse(n)}`, back: 'Voltar para a issue',
+  open: (owner: string): string => `A issue continua aberta até ${owner} limpar o que abriu.`, stays: 'O que não sair pode ficar para trás, com o motivo escrito.',
+  talk: 'Conversar sobre isso', ask: (owner: string): string => `Pedir a ${owner} que limpe`, sent: (owner: string): string => `Pedido enviado. Quando ${owner} limpar, feche de novo.`,
+  clean: 'Tudo limpo. Já dá para fechar.', close: 'Fechar a issue',
+  /** What goes written, not sent, to the conversation. */
+  draft: 'Sobre o que falta limpar para fechar: ',
+  /** With no name to call the owner by. */
+  owner: 'o dono', noOwner: 'A issue está sem dono agora; escolha um dono e peça de novo.',
+  /** The person's word to the owner; the tether adds the issue's address. */
+  request: (names: readonly string[]): string => {
+    const more = names.length - ASKED_NAMES
+    return `Quero fechar esta issue, e ela ainda usa ${names.length} ${names.length === 1 ? 'coisa' : 'coisas'} nesta máquina: ${names.slice(0, ASKED_NAMES).join(', ')}${more > 0 ? ` e mais ${more}` : ''}. Limpe o que abriu; o que não sair, deixe para trás com o motivo escrito. Me avise quando terminar.`
+  },
+} as const
+
 // ---- what impedes the issue -------------------------------------------------------------------------------------------
 
 /** The section "O que impede" and what leads to it from the plan: the names of its lines, its buttons and the menu of the deadline. */

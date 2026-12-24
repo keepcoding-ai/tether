@@ -25,9 +25,12 @@ import { itemName, orphanText } from './block-rules.ts'
 import type { OutsideQuote } from '../../channels/renderer/embed.ts'
 import type { Deliverable, IssueDocument, PauseKind, Question, Summary, Yours } from '../schema.ts'
 import { askPause } from './pause-flow.ts'
-import type { CloseResult, IssuesClient } from './client.ts'
+import type { CloseResult, IssueRequestError, IssuesClient } from './client.ts'
 import type { RowActs, SectionsPort } from './sections.ts'
-import { issueTitled, VISION_ACT } from '../words.ts'
+import { issueTitled, USED_CLOSE, VISION_ACT } from '../words.ts'
+import { derivePlan } from '../plan-walk.ts'
+import { openCloseRefused, type CloseRefused, type Holding } from './close-refused.ts'
+import { inUseRows } from './used-view-rules.ts'
 import { everyDesk, type DeskSource } from './desk-names.ts'
 import { nameOf, plural, takenOf, type EmptyView, type HeldView, type RowView } from './view-rules.ts'
 
@@ -59,6 +62,10 @@ export interface ActsHost {
   client: ActsClient
   /** The document as it is now. */
   doc(): IssueDocument | undefined
+  /** Reads the document again; `doc` has it once this is through. */
+  reread(): Promise<void>
+  /** Holds the shown web surfaces still under a modal window, until disposed. */
+  freeze(): { dispose(): void }
   /** A field went away (closed, or its item left the issue): the pane may settle the form it held while the field was open. */
   ended?(): void
   /** The app's `ui.links.linkify`. */
@@ -111,8 +118,8 @@ export interface ActsHost {
   editVision?(topic: string): void
 }
 
-/** The button that asked to discuss (where the menu of a channel hangs) and the words, if any, that go to the conversation written and not sent. */
-export interface TalkDraft { draft?: string; at: HTMLElement }
+/** The button that asked to discuss (where the menu of a channel hangs; absent, the sign of what is discussed) and the words, if any, that go to the conversation written and not sent. */
+export interface TalkDraft { draft?: string; at?: HTMLElement }
 
 type Kind = 'a' | 'r' | 'e' | 'n'
 /** A chip is selected only while the field's text (trimmed) is its value. */
@@ -202,6 +209,9 @@ export class Acts implements RowActs {
   private disposed = false
   /** The newborn screen's form (set by `born`), kept so the focus stays through events and a hidden tab. */
   private newborn: Newborn | undefined
+  /** The window of a closing refused by what is in use, while it is open, and what it was last given. */
+  private refusedWin: CloseRefused | undefined
+  private refusedFrom: readonly unknown[] = []
 
   constructor(host: ActsHost) { this.host = host }
 
@@ -209,6 +219,7 @@ export class Acts implements RowActs {
 
   dispose(): void {
     this.disposed = true
+    this.refusedWin?.close()
     this.fields.clear()
     this.busy.clear()
     this.answered.clear()
@@ -1279,16 +1290,16 @@ export class Acts implements RowActs {
   }
 
   /**
-   * "Conversar" of a waiting deliverable: the same as discussing it, but an issue with no channel gets one on the click, with no menu.
+   * "Conversar" of a waiting deliverable, or (no item) of the issue: the same as discussing it, but an issue with no channel gets one on the click, with no menu.
    * A second click while the channel is being made does nothing (`createChannel` is under the issue's own lock).
    */
-  private async talk(item: string): Promise<void> {
+  private async talk(item?: string, ask?: TalkDraft): Promise<void> {
     const doc = this.host.doc()
     if (!doc || this.disposed) return
-    if (doc.summary.channel !== undefined) { await this.discuss(item); return }
+    if (doc.summary.channel !== undefined) { await this.discuss(item, ask); return }
     // No channel is made for an item that already left the issue (`quoted` says so).
     if (!this.quoted(item)) return
-    await this.goOn(item, () => this.createChannel())
+    await this.goOn(item, () => this.createChannel(), ask)
   }
 
   /** The quote in the channel's quick view; a refusal says what to do. */
@@ -1342,8 +1353,69 @@ export class Acts implements RowActs {
   }
 
   async closeIssue(): Promise<void> {
-    const r: CloseResult | undefined = await this.issueAct('close', () => this.host.client.close(this.host.issue))
-    if (!r) return
+    const r = await this.issueAct('close', () => this.tryClose())
+    if (!r || this.disposed) return
+    if (!('inUse' in r)) { this.sayClosed(r); return }
+    const now = this.holding()
+    if (now && now.rows.length > 0) this.openRefused(now)
+    else this.host.headNote(r.inUse)
+  }
+
+  /** The request to close. Refused by what is in use on the machine, it answers the daemon's words, the document read again when it does not have what is in use. */
+  private async tryClose(): Promise<CloseResult | { inUse: string }> {
+    try { return await this.host.client.close(this.host.issue) } catch (e) {
+      if (!(e instanceof Error) || (e as Partial<IssueRequestError>).code !== 'in-use') throw e
+      if (!this.holding()?.rows.length) await this.host.reread()
+      return { inUse: e.message }
+    }
+  }
+
+  /** What holds the closing, as the document in hand has it. */
+  private holding(): Holding | undefined {
+    const doc = this.host.doc()
+    return doc && { owner: this.ownerWord() || USED_CLOSE.owner, rows: inUseRows(doc.used, derivePlan(doc.plan)) }
+  }
+
+  private openRefused(now: Holding): void {
+    if (this.refusedWin) return
+    this.refusedWin = openCloseRefused({
+      freeze: () => this.host.freeze(),
+      ask: () => this.askClean(),
+      talk: () => { void this.talk(undefined, { draft: USED_CLOSE.draft }) },
+      close: async () => {
+        const r = await this.tryClose()
+        if ('inUse' in r) {
+          // Something came into use meanwhile: the window lists it, or says the daemon's words.
+          if (!this.holding()?.rows.length) throw new Error(r.inUse)
+          this.follow(this.host.doc())
+          return false
+        }
+        if (!this.disposed) this.sayClosed(r)
+        return true
+      },
+    }, now, () => { this.refusedWin = undefined; this.refusedFrom = [] })
+  }
+
+  /** The person's word to the owner: what is in use, by name. What became of it, in words; one only written in its box is never "enviado". */
+  private async askClean(): Promise<string> {
+    const owner = this.host.doc()?.summary.owner
+    const rows = this.holding()?.rows ?? []
+    if (owner === undefined) throw new Error(USED_CLOSE.noOwner)
+    const told = await this.host.client.discuss(this.host.issue, owner, undefined, USED_CLOSE.request(rows.map((r) => r.text)))
+    return told.unsent ? toldWords(told) : USED_CLOSE.sent(told.name)
+  }
+
+  /** The document changed, in sight or not (undefined: the issue is gone): the open window follows it, and leaves with an issue closed elsewhere. */
+  follow(doc: IssueDocument | undefined): void {
+    if (!this.refusedWin) return
+    if (!doc || doc.summary.closedAt !== undefined) { this.refusedWin.close(); return }
+    const from = [doc.used, doc.plan, doc.summary.owner, doc.summary.ownerName]
+    if (from.every((v, i) => v === this.refusedFrom[i]) && this.refusedFrom.length > 0) return
+    this.refusedFrom = from
+    this.refusedWin.update(this.holding()!)
+  }
+
+  private sayClosed(r: CloseResult): void {
     const open = [
       r.open.questions.length > 0 ? plural(r.open.questions.length, 'pergunta', 'perguntas') : '',
       r.open.plan.length > 0 ? plural(r.open.plan.length, 'item do plano', 'itens do plano') : '',

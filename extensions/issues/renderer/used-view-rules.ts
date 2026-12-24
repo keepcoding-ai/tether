@@ -151,3 +151,8 @@ export function usedView(p: UsedInput): UsedView | undefined {
     } } : {}),
   }
 }
+
+/** What holds the closing: the rows of what is in use, in the section's order. */
+export function inUseRows(used: IssueDocument['used'], walk: PlanView): UsedRow[] {
+  return usedView({ used: used?.filter((u) => u.state === 'in-use'), walk, files: new Set(), now: 0 })?.rows ?? []
+}
