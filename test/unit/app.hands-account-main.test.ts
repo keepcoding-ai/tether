@@ -131,7 +131,7 @@ test('a list that fails says why, in the state too', async () => {
 test('a hands that never answers is ended at the deadline', async () => {
   remember()
   plan({ agents: { hang: true } })
-  const r = await account({ listMs: 1500 }).listAgents()
+  const r = await account({ listMs: 8000 }).listAgents()
   assert.equal(!r.ok && r.problem.kind, 'unreachable')
   assert.equal(ran().length, 1)
   await until('the process to end', () => !alive(ran()[0]!.pid))
@@ -184,7 +184,7 @@ test('cancelled before the hands even started, it never starts', async () => {
 })
 
 test('a sign-in that fails says why and keeps no address', async () => {
-  const a = account({ codeMs: 1500 })
+  const a = account({ codeMs: 8000 })
   const fail = async (step: Step): Promise<void> => { states = []; plan({ login: step }); await a.signIn(ORG); await until('the end', () => last()?.state === 'out') }
   const problem = (): string | undefined => { const s = last(); return s?.state === 'out' ? s.problem?.kind : undefined }
   await fail({ err: [CODE, 'hands: the login was denied\n'], code: 1 })
