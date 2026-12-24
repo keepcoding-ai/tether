@@ -4,12 +4,12 @@
 // app/renderer/main.ts does it, and tetherd in a process of its own. Every test says which API its tether has.
 import { after, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { execFile } from 'node:child_process'
+import { execFile, spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { EventEmitter } from 'node:events'
+import { EventEmitter, once } from 'node:events'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, relative, resolve, win32 } from 'node:path'
+import { dirname, join, relative, resolve, win32 } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import type { TetherMain } from '../../app/main/ext-api.ts'
@@ -301,9 +301,10 @@ describe('a new version of the app', () => {
 
   /**
    * What our customInit does over these variables: its own lines, under NSIS's rules for the few instructions it uses; any
-   * other one fails. The text and the exit code it stops with, or null when it lets the installer go on.
+   * other one fails. The text and the exit code it stops with, or null when it lets the installer go on. `asked`: what the
+   * question about a tether of the source code answers.
    */
-  function runCustomInit(nsh: string, env: NodeJS.ProcessEnv, vars: Readonly<Record<string, string>>): { text: string; code: number } | null {
+  function runCustomInit(nsh: string, env: NodeJS.ProcessEnv, vars: Readonly<Record<string, string>>, asked = '0'): { text: string; code: number } | null {
     const macros = new Map([...nsh.matchAll(/^!macro (\w+)(?: (\w+))?\r?\n(.*?)^!macroend/gms)].map(m => [m[1]!, { param: m[2], body: m[3]! }]))
     const state = new Map(Object.entries(vars).map(([k, v]) => [k.toLowerCase(), v])) // NSIS names ignore case
     const value = (token: string): string => token.replace(/^"(.*)"$/s, '$1').replace(/\$\\([rn"])|\$(\w+)/g, (_, esc: string | undefined, name: string) => {
@@ -314,12 +315,13 @@ describe('a new version of the app', () => {
     })
     const strCpy = (s: string, max: string, from: string): string => { const rest = s.slice(Number(from)); return max === '' ? rest : rest.slice(0, Number(max)) }
     let code = 0, text = ''
+    const stack: string[] = []
     const run = (name: string, arg = ''): boolean => { // true: it quit
       const macro = macros.get(name)
       assert.ok(macro, `macro ${name}`)
       const ifs: boolean[] = []
       for (const line of macro.body.split(/\r?\n/).map(l => l.trim()).filter(l => l && !l.startsWith('#'))) {
-        const [op, ...args] = (macro.param ? line.replaceAll(`\${${macro.param}}`, arg) : line).replace(/ # .*$/, '').match(/"(?:\$\\"|[^"])*"|\S+/g)!
+        const [op, ...args] = (macro.param ? line.replaceAll(`\${${macro.param}}`, arg) : line).replace(/ # .*$/, '').match(/`[^`]*`|"(?:\$\\"|[^"])*"|\S+/g)!
         if (op === '${EndIf}') { ifs.pop(); continue }
         if (op === '${If}') {
           assert.ok(args.length === 3 && ['==', '!='].includes(args[1]!), line)
@@ -335,6 +337,8 @@ describe('a new version of the app', () => {
             assert.deepEqual([args[0], ...args.slice(2)], ['MB_OK|MB_ICONSTOP', '/SD', 'IDOK'])
             if (on) text = value(args[1]!)
             break
+          case 'nsExec::Exec': assert.equal(args.length, 1, line); if (on) stack.push(asked); break
+          case 'Pop': assert.ok(stack.length, line); set(stack.pop()!); break
           case 'SetErrorLevel': if (on) code = Number(args[0]); break
           case 'Quit': if (on) return true; break
           case '!insertmacro': if (on && run(args[0]!, args[1])) return true; break
@@ -346,6 +350,63 @@ describe('a new version of the app', () => {
     }
     return run('customInit') ? { text, code } : null
   }
+
+  /** The command line by which the installer asks whether the tether of this home runs from its source, as Windows gets it. */
+  function sourceQuestion(nsh: string): string {
+    const line = /^\s*nsExec::Exec `([^`]*)`\r?$/m.exec(nsh)?.[1]
+    assert.ok(line, 'the question')
+    assert.ok(line.length < 1000, 'it fits a string of NSIS')
+    return line.replaceAll('$SYSDIR', win32.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32')).replaceAll('$$', '$')
+  }
+
+  test('the installer knows a tether that runs from its source in this home, and no other', { skip: process.platform !== 'win32', timeout: 120_000 }, async () => {
+    const question = sourceQuestion(readFileSync(join(ROOT, 'scripts/installer.nsh'), 'utf8'))
+    const at = /^"([^"]+)" (.*)$/s.exec(question)!
+    const local = mkdtempSync(join(tmpdir(), 'tether-installer-'))
+    const home = join(local, 'tether'), other = join(local, 'outra casa')
+    for (const dir of [home, other]) mkdirSync(dir)
+    /** The exit code; `home` by LOCALAPPDATA unless TETHER_HOME says another. */
+    const ask = (over: NodeJS.ProcessEnv = {}): number | null => {
+      const env: NodeJS.ProcessEnv = { ...process.env, LOCALAPPDATA: local, ...over }
+      if (over.TETHER_HOME === undefined) delete env.TETHER_HOME
+      return spawnSync(at[1]!, [at[2]!], { env, windowsVerbatimArguments: true, windowsHide: true, stdio: 'ignore' }).status
+    }
+    const running: ChildProcess[] = []
+    /** A process with the command line of a tetherd whose files are under `root`. */
+    const tetherd = async (root: string): Promise<string> => {
+      const main = join(local, root, 'src', 'daemon', 'main.ts')
+      mkdirSync(dirname(main), { recursive: true })
+      writeFileSync(main, "process.stdout.write('up'); setInterval(() => {}, 1000)\n")
+      const child = spawn(process.execPath, [main], { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true })
+      running.push(child)
+      await once(child.stdout!, 'data')
+      return String(child.pid)
+    }
+    const says = (pid: string, where = home): void => { writeFileSync(join(where, 'tetherd.pid'), pid) }
+    try {
+      assert.equal(ask(), 0, 'no tetherd was ever here')
+      const source = await tetherd('meu codigo'), packed = await tetherd(join('Programs', 'tether', 'resources', 'app.asar.unpacked'))
+      says(source)
+      assert.equal(ask(), 3, 'of the source')
+      says(`${source}\n`)
+      assert.equal(ask({ TETHER_HOME: ' ' }), 3, 'an empty TETHER_HOME is none')
+      assert.equal(ask({ TETHER_HOME: other }), 0, 'of another home')
+      says(source, other); says(packed)
+      assert.equal(ask(), 0, 'of a package: an update goes on')
+      assert.equal(ask({ TETHER_HOME: other }), 3, 'the home of TETHER_HOME')
+      says(String(process.pid))
+      assert.equal(ask(), 0, 'the number is of another program now')
+      says('nada')
+      assert.equal(ask(), 0, 'no number')
+      const first = running[0]!, gone = once(first, 'exit')
+      first.kill(); await gone
+      says(source)
+      assert.equal(ask(), 0, 'it is closed')
+    } finally {
+      for (const child of running) child.kill()
+      rmSync(local, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+    }
+  })
 
   test('the installer has nothing of ours that deletes, its folder is apart from the home, and it stops before an update deletes one', () => {
     const yml = readFileSync(join(ROOT, 'electron-builder.yml'), 'utf8').split(/\r?\n/)
@@ -365,7 +426,9 @@ describe('a new version of the app', () => {
     const nsh = readFileSync(join(ROOT, 'scripts/installer.nsh'), 'utf8')
     assert.equal(nsh.replace(/^!macro .*?^!macroend/gms, '').replace(/^#.*$/gm, '').trim(), '', 'nothing outside its macros')
     const code = nsh.replace(/^\s*#.*$/gm, '')
-    assert.doesNotMatch(code, /^\s*(?:Delete|RMDir|Rename|File|CopyFiles|CreateDirectory|SetOutPath|WriteUninstaller|Write(?:Reg|INI)\w*|Delete(?:Reg|INI)\w*|FileOpen|FileWrite\w*|Exec\w*|\w+::\w+|!(?!macro\b|macroend\b|insertmacro\b)\w+)\b/im)
+    assert.equal(code.match(/\w+::\w+/g)?.join(), 'nsExec::Exec', 'one command of its own')
+    assert.doesNotMatch(sourceQuestion(nsh), /\b(?:Stop|Remove|Set|New|Move|Copy|Rename|Clear|Add|Out|Start|Invoke)-|taskkill|[^-\w]>/i, 'which only looks')
+    assert.doesNotMatch(code.replace(/^\s*nsExec::Exec .*$/m, ''), /^\s*(?:Delete|RMDir|Rename|File|CopyFiles|CreateDirectory|SetOutPath|WriteUninstaller|Write(?:Reg|INI)\w*|Delete(?:Reg|INI)\w*|FileOpen|FileWrite\w*|Exec\w*|\w+::\w+|!(?!macro\b|macroend\b|insertmacro\b)\w+)\b/im)
 
     // electron-builder's own order: ours runs with both folders read from the registry, and before the old uninstaller.
     const templates = join(ROOT, 'node_modules/app-builder-lib/templates/nsis')
@@ -398,6 +461,11 @@ describe('a new version of the app', () => {
 
       const stops = (over: Readonly<Record<string, string>>) => runCustomInit(nsh, env, { PROFILE: 'C:\\Users\\ana', perUserInstallationFolder: '', perMachineInstallationFolder: '', INSTDIR: folder, ...over })
       assert.equal(stops({}), null, 'a first install')
+      const vars = { PROFILE: 'C:\\Users\\ana', perUserInstallationFolder: '', perMachineInstallationFolder: '', INSTDIR: folder }
+      const source = runCustomInit(nsh, env, vars, '3')
+      assert.equal(source?.code, 3, 'a tether of the source code runs')
+      assert.match(source!.text, /código-fonte[\s\S]*Nada foi alterado\.[\s\S]*Sair e encerrar tudo/)
+      for (const answer of ['0', '1', 'error', 'timeout']) assert.equal(runCustomInit(nsh, env, vars, answer), null, `the question answered ${answer}`)
       for (const name of ['perUserInstallationFolder', 'perMachineInstallationFolder', 'INSTDIR']) {
         for (const bad of [home, `${home}\\`, home.toUpperCase(), local, `${local}\\`, 'C:\\Users\\ana', 'C:\\', 'C:']) {
           const stop = stops({ [name]: bad })
