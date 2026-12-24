@@ -99,7 +99,8 @@ test('the library has no machine path and no link out of its folder', () => {
   // Made-up examples of an argument, not real places. Exact pieces, by skill.
   const EXAMPLES: Record<string, string[]> = {
     efforts: ['C:\\\\caminho\\\\absoluto\\\\relatorio.pdf', 'C:\\\\repos\\\\app'],
-    issue: ['C:/…/relatorio.pdf'],
+    'conduct-issue': ['C:/trabalho/cartao-12', 'C:/trabalho/cartao-12/relatorio.md'],
+    issue: ['C:/…/relatorio.pdf', 'C:/trabalho/cartao-12', 'C:/trabalho/cartao-12/relatorio.md'],
     todo: ['d:/my-note.md'],
   }
   for (const s of skillsOf()) {
