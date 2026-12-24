@@ -197,6 +197,8 @@ test('boards order: Alt+arrows and the grip move rows, the order is the board\'s
     await page.locator('#ctx-menu li[data-row-id="boards.group.agent"]').click()
     await page.waitForFunction(b => Object.keys(window.__tether.ext.boards.board(b).listRows).length === 3, bid)
     const g0 = (await snap(page, bid)).listRows as Record<string, string[]>
+    // The pane draws the grouping before its save lands, and that save moves `rev`: the baseline is read once the record holds it.
+    await untilTrue('the record to hold the grouping', async () => (await record()).grp === 'agent')
     const recG = await record()
     const from = g0.a1![0]!
     await pane.locator(`.bd-lr[data-key="${from}"]`).hover()
