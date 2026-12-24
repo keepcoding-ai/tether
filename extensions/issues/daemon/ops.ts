@@ -24,7 +24,6 @@ import { readVision } from '../vision-rules.ts'
 import { bornDescription, changeBody, wantTopics } from '../vision-acts.ts'
 import { restoreVision, seeVisionChange, visionChangeAfter, withVisionChange } from '../vision-change.ts'
 import { stepsByQuestion } from '../hold-view.ts'
-import { watchOf } from '../hold-watch.ts'
 import type { HoldClock } from './hold-clock.ts'
 import type { Notifier } from './notify.ts'
 import { asList, deviate, joinWf, modelWords, parseRules, parseWf, setRules, wfText } from '../workflow-rules.ts'
@@ -51,7 +50,7 @@ export interface IssuesCtx {
   /** The shared workflows' folder; absent where workflows are not wired (a ctx of a test that does not use them). */
   workflows?: Workflows
   /** The clock of the impediments; absent in a ctx that has none. */
-  clock?: Pick<HoldClock, 'wake' | 'lastCheck' | 'ask'>
+  clock?: Pick<HoldClock, 'wake' | 'lastCheck'>
 }
 
 // ---- who ---------------------------------------------------------------------------------------
@@ -139,8 +138,8 @@ export async function readDocument(ctx: IssuesCtx, ref: Ref): Promise<IssueDocum
   const gone = ctx.workflows !== undefined && origins.length > 0 && (await Promise.all(origins.map((o) => ctx.workflows!.exists(o)))).some((x) => !x)
   const waited = new Set(plan.flatMap((i) => i.hold?.wait.resource ?? []))
   const checks = [...waited].flatMap((r) => ctx.clock?.lastCheck(summary, r) ?? [])
-  const ask = ctx.clock && (summary.stage === 'impeded' || summary.counts.blocked > 0) ? await ctx.clock.ask(issue, watchOf(issue, doc, derivePlan(plan))?.stopped) : undefined
-  return { summary, description, ...(visionChange ? { visionChange } : {}), rev, questions, plan, yours, deliverables, workflow, dev, ...(wf === undefined ? {} : { wf }), ...(gone ? { modelGone: true as const } : {}), attachments, ...(checks.length > 0 ? { checks } : {}), ...(ask ? { ask: { rev, ...ask } } : {}), ...(item === undefined ? {} : { item }) }
+  const { ask } = summary
+  return { summary, description, ...(visionChange ? { visionChange } : {}), rev, questions, plan, yours, deliverables, workflow, dev, ...(wf === undefined ? {} : { wf }), ...(gone ? { modelGone: true as const } : {}), attachments, ...(checks.length > 0 ? { checks } : {}), ...(ask ? { ask: { rev, at: ask.at, calls: ask.calls ?? 0 } } : {}), ...(item === undefined ? {} : { item }) }
 }
 
 export async function readActivity(ctx: IssuesCtx, a: ArgsOf<'activity'>): Promise<ActivityRead[]> {

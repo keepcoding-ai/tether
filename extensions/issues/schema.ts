@@ -297,6 +297,12 @@ export const Summary = z.object({
   }).optional(),
   /** The calls the owner has not answered about what has nothing on the record to bring it back (`ItemsDoc.stopped`), open issues only; 0: the time came and there was no owner to call; absent when it did not come. */
   stopped: z.object({ calls: Count }).optional(),
+  /**
+   * What the tether asks the owner about what has nothing on the record to bring it back: with no `calls`, `at` is when it will ask;
+   * else when it last did, and how many times. Worked out as the summary leaves the store, never stored: it depends on the clock and
+   * on there being a pane to ask. Absent when there is nothing to ask, or nobody.
+   */
+  ask: z.object({ at: At, calls: z.number().int().min(1).optional() }).optional(),
 })
 
 /**
@@ -370,8 +376,7 @@ export const IssueDocument = z.object({
   /** The last check of each resource the issue's impediments wait for, one per `resource` (the disk is the one of the owner's folder), so an impediment finds its own by `wait.resource`; absent when it waits for none, or none was checked since the tether started. */
   checks: z.array(ResourceCheck).optional(),
   /**
-   * What the tether asks the owner about what has nothing on the record to bring it back: with no `calls`, `at` is when it will ask; else
-   * when it last did. `rev`: of the items it was reckoned for, so in a document that events moved on it says nothing until read again.
+   * The summary's `ask` (`calls` 0: it will ask), kept apart because a screen may read it again alone. `rev`: of the items it was reckoned for, so in a document that events moved on it says nothing until read again.
    * Absent when there is nothing to ask, or nobody.
    */
   ask: z.object({ rev: Count, at: At, calls: Count }).optional(),

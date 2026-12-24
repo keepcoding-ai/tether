@@ -20,7 +20,7 @@ import { CHECK_MINUTES, hearsEvent } from '../hold-view.ts'
 import { dueCalls, nextCallAt, ownerLine, stoppedAt, tellsTo, toLine, watchOf, writeCalls, type Call, type CallWorld, type MadeCall } from '../hold-watch.ts'
 import { derivePlan } from '../plan-walk.ts'
 import { USER, type Who } from '../rules.ts'
-import type { Issue, IssueEvent, Resource, ResourceCheck, Watch } from '../schema.ts'
+import type { Issue, IssueEvent, Resource, ResourceCheck, Summary, Watch } from '../schema.ts'
 import type { Notifier } from './notify.ts'
 import type { IssuesStore, Watched } from './store.ts'
 
@@ -91,8 +91,10 @@ export interface HoldClock {
   wake(slotId: string): void
   /** The last check, since the tether started, of a resource as this issue waits for it: of the disk, the one of its owner's folder. An issue has one owner, so one reading per resource says it all. */
   lastCheck(issue: Pick<Issue, 'owner'>, resource: Resource): ResourceCheck | undefined
-  /** When the owner of an issue that stopped with nothing on the record will be asked (`calls` 0), or last was; undefined when there is nothing to ask or nobody. */
-  ask(issue: Pick<Issue, 'owner' | 'pause'>, stopped: Watch['stopped']): Promise<{ at: string; calls: number } | undefined>
+  /** When the owner of an issue that stopped with nothing on the record will be asked (no `calls`), or last was; undefined when there is nothing to ask or nobody. From memory: complete once `ready`. */
+  ask(issue: Pick<Summary, 'owner' | 'pause'>, stopped: Watch['stopped']): Summary['ask']
+  /** Resolves when `ask` can answer: one small file read, started with the clock. Never rejects. */
+  ready: Promise<void>
   /** For tests: resolves when nothing is being done. */
   settled(): Promise<void>
   /** Stops the timer; resolves when what was being written is written. */
@@ -113,8 +115,10 @@ export function createHoldClock(o: HoldClockOptions): HoldClock {
   let calling: Promise<void> | undefined
   let again = false
   let unhear: (() => void) | undefined
-  /** When this clock first ran in this home (`clock.json`); read, or written, the first time a stopped issue is seen. */
+  /** When this clock first ran in this home (`clock.json`): read as the clock is made; undefined until then. */
   let born: number | undefined
+  /** clock.json does not have it: it is written the first time a stopped issue is seen. */
+  let bornUnsaved = false
   let raisedAt = -Infinity
   /** Panes raised within the last RAISE_MS: they are coming, though their state may not say so yet. */
   const raised = new Map<string, number>()
@@ -239,21 +243,24 @@ export function createHoldClock(o: HoldClockOptions): HoldClock {
 
   // ---- the calls -----------------------------------------------------------------------------
 
-  /** Reads the date this clock first ran here, or writes today's. */
-  async function firstRun(): Promise<number> {
+  /** Reads the date this clock first ran here; with none on the disk, it is now. */
+  async function readBorn(): Promise<void> {
     const text = await o.io.tryReadText(bornPath).catch(() => undefined)
     try {
       const at = text === undefined ? NaN : Date.parse((JSON.parse(text) as { since?: string }).since ?? '')
-      if (!Number.isNaN(at)) return at
+      if (!Number.isNaN(at)) { born = at; return }
     } catch { /* not readable: it counts from now */ }
-    const now = clock.now()
-    await o.io.writeTextAtomic(bornPath, `${JSON.stringify({ version: 1, since: new Date(now).toISOString() })}\n`)
-      .catch((e: unknown) => o.log(`issues: ${bornPath} não foi gravado: ${reasonOf(e)}; as issues paradas contam o dia de novo no próximo início`))
-    return now
+    born = clock.now()
+    bornUnsaved = true
   }
-  let bornKnown: Promise<void> | undefined
-  /** Read once, whoever asks first. */
-  const knowBorn = (): Promise<void> => (bornKnown ??= firstRun().then((at) => { born = at }))
+  const bornKnown = readBorn()
+  async function saveBorn(): Promise<void> {
+    await bornKnown
+    if (!bornUnsaved) return
+    bornUnsaved = false
+    await o.io.writeTextAtomic(bornPath, `${JSON.stringify({ version: 1, since: new Date(born!).toISOString() })}\n`)
+      .catch((e: unknown) => o.log(`issues: ${bornPath} não foi gravado: ${reasonOf(e)}; as issues paradas contam o dia de novo no próximo início`))
+  }
 
   const worldOf = (owner: string | undefined): CallWorld => ({ now: clock.now(), born: born ?? clock.now(), closedAt: (id) => store.closedAt(id), reachable: owner !== undefined })
 
@@ -314,7 +321,7 @@ export function createHoldClock(o: HoldClockOptions): HoldClock {
   async function pass(): Promise<void> {
     for (const [id, until] of [...refused]) if (until <= clock.now() || until - clock.now() > RETRY_MS) refused.delete(id)
     const open = awake()
-    if (born === undefined && open.some((x) => x.watch.stopped && !x.watch.stopped.woke)) await knowBorn()
+    if ((born === undefined || bornUnsaved) && open.some((x) => x.watch.stopped && !x.watch.stopped.woke)) await saveBorn()
     const hits = await checkMachine(open)
     const due = open.flatMap((x) => {
       const world = worldOf(ownerOf(x.summary))
@@ -360,14 +367,17 @@ export function createHoldClock(o: HoldClockOptions): HoldClock {
       trigger()
     },
     lastCheck: (issue, resource) => checks.get(placeOf(issue, resource)),
-    async ask(issue, stopped) {
+    ask(issue, stopped) {
+      if (!stopped || issue.pause) return undefined
       const owner = ownerOf(issue)
-      if (!stopped || issue.pause || owner === undefined) return undefined
+      if (owner === undefined) return undefined
       const { woke } = stopped
       if (woke && !woke.nobody) return { at: woke.at, calls: woke.n }
-      if (!woke) await knowBorn()
-      return { at: new Date(stoppedAt(stopped, worldOf(owner))!).toISOString(), calls: 0 }
+      // Not known yet: no hour is said rather than one that would change.
+      if (!woke && born === undefined) return undefined
+      return { at: new Date(stoppedAt(stopped, worldOf(owner))!).toISOString() }
     },
+    ready: bornKnown,
     async settled() { await store.ready; while (running) await running },
     async dispose() {
       disposed = true

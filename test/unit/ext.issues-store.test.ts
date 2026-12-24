@@ -32,7 +32,7 @@ async function newHome(): Promise<string> {
 
 interface Opened { s: IssuesStore; calls: string[]; events: IssueEvent[]; logs: string[] }
 /** One minute per reading of the clock, from `hour`; ids in sequence from `seed`. */
-function open(home: string, o: { hour?: number; seed?: number; io?: Partial<DaemonIo> } & Pick<StoreOptions, 'flushMs'> = {}): Opened {
+function open(home: string, o: { hour?: number; seed?: number; io?: Partial<DaemonIo> } & Pick<StoreOptions, 'flushMs' | 'ask'> = {}): Opened {
   const calls: string[] = []
   const logs: string[] = []
   const base = { ...fsIo, ...o.io }
@@ -43,7 +43,7 @@ function open(home: string, o: { hour?: number; seed?: number; io?: Partial<Daem
   let tick = 0
   let n = o.seed ?? 0
   const s = openIssuesStore({
-    io, home, log: (m) => logs.push(m), flushMs: o.flushMs ?? 60_000,
+    io, home, log: (m) => logs.push(m), flushMs: o.flushMs ?? 60_000, ...(o.ask ? { ask: o.ask } : {}),
     now: () => new Date(Date.UTC(2026, 11, 12, o.hour ?? 8, tick++)), random: () => (n++).toString(36).padStart(7, '0'),
   })
   const events: IssueEvent[] = []
@@ -55,6 +55,28 @@ const askIn = (s: IssuesStore, id: string, question: string, who = ANA) => s.act
 const pathIn = (home: string, id: string, file: string): string => join(home, 'issues', id, file)
 const count = (calls: readonly string[], call: string): number => calls.filter((c) => c === call).length
 const sorted = async (s: IssuesStore) => (await s.list({ closed: true, limit: 200 })).issues
+
+describe('when the owner is asked', () => {
+  test('worked out as the summary leaves, in the list, the event and the answer, only for what stopped; in neither file', async () => {
+    const home = await newHome()
+    const at = '2026-12-13T08:00:00.000Z'
+    const asked: (string | undefined)[] = []
+    const { s, events } = open(home, { ask: (issue) => { asked.push(issue.owner); return { at } } })
+    const going = (await create(s, 'anda', { plan: '> um' })).issue.id
+    const { issue: { id } } = await create(s, 'parou', { plan: '> um\ndois' })
+    assert.deepEqual(asked, [], 'under way, nothing is asked about')
+    const r = await s.actOnItems(id, ANA, (doc, stamp) => applyItem(doc, { ids: ['p1'], state: 'done' }, stamp))
+    assert.deepEqual([r.summary.stage, r.summary.ask, events.at(-1)!.summary!.ask, (await s.get(id)).summary.ask], ['impeded', { at }, { at }, { at }])
+    assert.deepEqual((await s.list()).issues.map((x) => [x.id, x.ask]).sort(), [[going, undefined], [id, { at }]].sort())
+    assert.ok(asked.every((x) => x === 'a1'))
+    await s.flush()
+    assert.ok(!(await fsIo.readText(join(home, 'issues', 'index.json'))).includes('"ask"'))
+    const closed = await s.actOnIssue(id, GUGA, ({ issue }, stamp) => closeIssue(issue, undefined, stamp))
+    assert.equal(closed.summary.ask, undefined, 'closed, nothing is asked')
+    await s.dispose()
+    assert.ok(!(await fsIo.readText(join(home, 'issues', 'closed.json'))).includes('"ask"'))
+  })
+})
 
 describe('an issue is born', () => {
   test('whole, in one write of each file, with rev 1 and its items announced only by the summary', async () => {

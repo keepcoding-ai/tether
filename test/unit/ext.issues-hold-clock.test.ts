@@ -13,7 +13,7 @@ import { CHECK_MS, createHoldClock, diskOf, RAISE_MS, type HoldClock } from '../
 import { createNotifier } from '../../extensions/issues/daemon/notify.ts'
 import * as ops from '../../extensions/issues/daemon/ops.ts'
 import { openIssuesStore } from '../../extensions/issues/daemon/store.ts'
-import type { HoldArgs, PlanItem } from '../../extensions/issues/schema.ts'
+import type { HoldArgs, IssueEvent, PlanItem, Summary } from '../../extensions/issues/schema.ts'
 
 const homes: string[] = []
 after(async () => { for (const h of homes) await fsIo.rm(h) })
@@ -90,7 +90,7 @@ async function boot(w: World, o: { io?: Partial<DaemonIo> } = {}): Promise<Bench
     userFree: (id: string) => w.panes[id]?.typing !== true,
     start: async (id: string, choice?: 'resume' | 'new') => { w.started.push([id, choice, w.time.now]); w.panes[id] = { status: 'running' }; return slotOf(id)! },
   }
-  const store = openIssuesStore({ io, home: w.home, now: () => new Date(w.time.now), random: () => (seed++).toString(36).padStart(7, '0'), log: (m) => logs.push(m), flushMs: 60_000 })
+  const store = openIssuesStore({ io, home: w.home, now: () => new Date(w.time.now), random: () => (seed++).toString(36).padStart(7, '0'), log: (m) => logs.push(m), flushMs: 60_000, ask: (issue, stopped) => hold.ask(issue, stopped) })
   const notifier = createNotifier({
     deliver: async (slot, msg) => {
       await w.onSend?.()
@@ -102,12 +102,12 @@ async function boot(w: World, o: { io?: Partial<DaemonIo> } = {}): Promise<Bench
     pending: () => [], cancel: () => false,
   }, (m) => logs.push(m))
   const look = <T>(what: string, v: () => T) => async (): Promise<T> => { w.machine.looks.push(what); return v() }
-  const hold = createHoldClock({
+  const hold: HoldClock = createHoldClock({
     store, slots, notifier, io, home: w.home, log: (m) => logs.push(m), author: ops.TETHER_AUTHOR, clock: w.time.clock,
     machine: { memory: look('memory', () => w.machine.memory), disk: async (path) => { w.machine.looks.push('disk'); w.machine.paths.push(path); return w.machine.disks[path] ?? w.machine.disk },internet: look('internet', () => w.machine.internet) },
   })
   const ctx: ops.IssuesCtx = { store, slots, channels: () => undefined, notifier, clock: hold }
-  await store.ready
+  await Promise.all([store.ready, hold.ready])
   const quiet = async (): Promise<void> => { await new Promise((r) => setImmediate(r)); await hold.settled(); await notifier.settled(); await hold.settled() }
   const advance = async (ms: number): Promise<void> => {
     const until = w.time.now + ms
@@ -545,6 +545,48 @@ describe('what the document says of the asking', () => {
     assert.equal((await ask())!.calls, 2)
     delete b.panes.a1
     assert.equal(await ask(), undefined)
+    await b.stop()
+  })
+
+  test('the list and the events say the same hour as the document: the call and a new owner change it at once; nobody to ask, or a pause, takes it away', async () => {
+    const b = await boot(await world())
+    const { summary: { id } } = await ops.createIssue(b.ctx, ANA, { title: 'A', owner: 'a1', plan: '> um\ndois' })
+    const events: IssueEvent[] = []
+    b.ctx.store.onChange((e) => { events.push(e) })
+    /** The hour in the last event, which must be the one of the list and of the document. */
+    const said = async (): Promise<Summary['ask']> => {
+      await b.quiet()
+      const last = events.at(-1)!.summary!.ask
+      const { summary, ask } = await ops.readDocument(b.ctx, id)
+      assert.deepEqual([(await b.ctx.store.list()).issues[0]!.ask, summary.ask, ask && { at: ask.at, ...(ask.calls ? { calls: ask.calls } : {}) }], [last, last, last])
+      return last
+    }
+    await ops.changeItems(b.ctx, ANA, { issue: id, ids: ['p1'], state: 'done' })
+    assert.deepEqual(await said(), { at: new Date(T0 + DAY).toISOString() })
+    await b.advance(DAY)
+    assert.deepEqual(await said(), { at: new Date(T0 + DAY).toISOString(), calls: 1 })
+    await ops.setProperties(b.ctx, GUGA, { issue: id, owner: '' })
+    assert.equal(await said(), undefined, 'nobody to ask')
+    await ops.setProperties(b.ctx, GUGA, { issue: id, owner: 'b1' })
+    assert.notEqual(await said(), undefined)
+    await ops.pauseIssues(b.ctx, GUGA, 'suspended', { issue: id })
+    assert.equal(await said(), undefined, 'paused')
+    await b.stop()
+  })
+
+  test('after a restart the first list already says the hour, with no issue\'s file open and the date of the first run kept', async () => {
+    const w = await world()
+    const a = await boot(w)
+    const { summary: { id } } = await ops.createIssue(a.ctx, ANA, { title: 'A', owner: 'a1', plan: '> um\ndois' })
+    await ops.changeItems(a.ctx, ANA, { issue: id, ids: ['p1'], state: 'done' }); await a.quiet()
+    const before = (await a.ctx.store.list()).issues[0]!.ask
+    await a.stop()
+    assert.ok(!/"ask"/.test(await fsIo.readText(join(w.home, 'issues', 'index.json'))), 'never stored')
+    w.time.now += HOUR
+    const b = await boot(w)
+    b.calls.length = 0
+    assert.deepEqual((await b.ctx.store.list()).issues[0]!.ask, before)
+    assert.deepEqual(b.calls, [])
     await b.stop()
   })
 })

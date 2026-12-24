@@ -6,7 +6,7 @@ import { toDisposable, type IDisposable } from '../../app/shared/vscode-lifecycl
 import type { TetherDaemon } from '../../src/daemon/ext-api.ts'
 import { channelsReady } from '../channels/daemon.ts'
 import { wireDeskOwners } from './daemon/desk-owners.ts'
-import { createHoldClock } from './daemon/hold-clock.ts'
+import { createHoldClock, type HoldClock } from './daemon/hold-clock.ts'
 import { createNotifier, type Notifier } from './daemon/notify.ts'
 import * as ops from './daemon/ops.ts'
 import type { IssuesCtx } from './daemon/ops.ts'
@@ -105,17 +105,18 @@ export function activate(api: TetherDaemon): IDisposable[] {
   return [
     api.onStarted(() => {
       if (disposed) return
-      const store = openIssuesStore({ io: api.io, home: api.home, log: (m) => api.log(m) })
+      const store = openIssuesStore({ io: api.io, home: api.home, log: (m) => api.log(m), ask: (issue, stopped) => clock.ask(issue, stopped) })
       const notifier: Notifier = createNotifier(api.delivery, (m) => api.log(m))
       // What makes every impediment be reviewed: it starts by itself once the record opened, and catches up with what is overdue.
-      const clock = createHoldClock({ store, slots: api.slots, desks: api.desks, notifier, io: api.io, home: api.home, log: (m) => api.log(m), author: ops.TETHER_AUTHOR })
+      const clock: HoldClock = createHoldClock({ store, slots: api.slots, desks: api.desks, notifier, io: api.io, home: api.home, log: (m) => api.log(m), author: ops.TETHER_AUTHOR })
       const ctx: IssuesCtx = { store, slots: api.slots, channels: channelsReady, notifier, clock, delivery: api.delivery, desks: api.desks, workflows: openWorkflows({ io: api.io, home: api.home, onChange: (e) => { api.events.emit('workflow', e) } }) }
       stop = emitChanges(api, store)
       // What is pending is told, then the index is written: the next start reads only what differs from it.
       closing = async () => { await clock.dispose(); await notifier.settled(); await store.dispose() }
       // A channel's speech that cites an open question tells the issue's owner, on its way, that closing it is its own act.
       store.ready.then(() => channelsReady()).then((c) => { if (!disposed) unhook = hookSpeech(c, ctx) }, () => undefined)
-      store.ready.then(() => { resolve(ctx); resolveDoor(doorOver(ctx)) }, (e: unknown) => api.log(`o registro das issues não abriu: ${(e as Error).message}`))
+      // The clock reads its one small file while the record opens: the first list already says when each owner is asked.
+      Promise.all([store.ready, clock.ready]).then(() => { resolve(ctx); resolveDoor(doorOver(ctx)) }, (e: unknown) => api.log(`o registro das issues não abriu: ${(e as Error).message}`))
     }),
     ...registerIssueVerbs(api, ctxReady),
     ...registerIssueRequests(api, ctxReady),

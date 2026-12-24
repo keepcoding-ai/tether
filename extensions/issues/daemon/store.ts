@@ -73,6 +73,8 @@ export interface StoreOptions {
   random?: () => string
   log?: (msg: string) => void
   flushMs?: number
+  /** `Summary.ask` of an open issue, given what of it is stopped. Called for each summary that leaves the store: it answers from memory. Absent: no summary has one. */
+  ask?: (issue: Pick<Summary, 'owner' | 'pause'>, stopped: NonNullable<Watch['stopped']>) => Summary['ask']
 }
 
 /** The filters of the verb `list`, with the agents already resolved to slot ids, plus the app's `open_only`. */
@@ -276,8 +278,13 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
   let timer: NodeJS.Timeout | undefined
   let disposed = false
 
-  /** The summary as it leaves the store: a paused issue says whether it may come back now (another issue closed, or the date passed). Never stored. */
-  const shown = (s: Summary): Summary => (s.pause ? { ...s, pause: { ...s.pause, canReturn: canReturn(s.pause, (id) => closedIds.has(id), now().getTime()) } } : s)
+  /** The summary as it leaves the store: a paused issue says whether it may come back now (another issue closed, or the date passed), and one stopped with nothing on the record says when its owner is asked. Never stored. */
+  const shown = (s: Summary): Summary => {
+    if (s.pause) return { ...s, pause: { ...s.pause, canReturn: canReturn(s.pause, (id) => closedIds.has(id), now().getTime()) } }
+    const stopped = index.get(s.id)?.watch?.stopped
+    const ask = stopped && opts.ask?.(s, stopped)
+    return ask ? { ...s, ask } : s
+  }
   /** Memory only: every issue that exists is there, by its number and whether it is closed. */
   const find: IssueFinder = (ref) => {
     const r = parseIssueRef(ref)
