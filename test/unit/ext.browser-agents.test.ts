@@ -20,7 +20,7 @@ import { DaemonExtensionHost } from '../../src/daemon/ext-host.ts'
 import type { McpBackendSpec } from '../../src/daemon/mcp-http.ts'
 
 const registry = new AgentRegistry()
-new DaemonExtensionHost({ home: 'C:/unused', log: () => {}, agents: registry, extensions: daemonIndex.filter(e => e.manifest.id === 'claude' || e.manifest.id === 'soul') }).activate()
+new DaemonExtensionHost({ home: 'C:/unused', log: () => {}, agents: registry, enabled: ['soul'], extensions: daemonIndex.filter(e => e.manifest.id === 'claude' || e.manifest.id === 'soul') }).activate()
 
 const SERVER = 'C:/app/extensions/browser/vendor/tether-browser/server.mjs'
 const NODE = 'C:/Program Files/nodejs/node.exe'
