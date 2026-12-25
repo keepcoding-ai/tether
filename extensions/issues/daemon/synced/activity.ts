@@ -1,0 +1,35 @@
+// The activity of an issue: one file per machine, which only that machine writes (`atividade/<machine>.jsonl`), joined on reading.
+import { randomUUID } from 'node:crypto'
+import type { DaemonSynced } from '../../../../src/daemon/ext-api.ts'
+import { ActivityEntry } from '../../schema.ts'
+import type { ActivityRead } from '../store.ts'
+
+const DEFAULT = 50
+const MAX = 200
+const compare = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
+
+/** One line per entry, in their order, at the end of this machine's file. */
+export async function appendActivity(synced: DaemonSynced, dir: string, machine: string, entries: readonly ActivityEntry[]): Promise<void> {
+  for (const { at, ...entry } of entries) await synced.appendLine(`${dir}/${machine}.jsonl`, JSON.stringify({ id: randomUUID(), em: at, maquina: machine, ...entry }))
+}
+
+/** Newest first. `n` counts the lines of all the machines together, the oldest first; one that cannot be read is skipped. */
+export async function readActivity(synced: DaemonSynced, dir: string, q: { limit?: number; before?: number }): Promise<ActivityRead[]> {
+  const files = (await synced.readdir(dir)).filter((f) => f.isFile && f.name.endsWith('.jsonl'))
+  const texts = await Promise.all(files.map((f) => synced.tryReadText(`${dir}/${f.name}`)))
+  const all: { entry: ActivityEntry; machine: string; line: number }[] = []
+  files.forEach((f, i) => {
+    const machine = f.name.slice(0, -'.jsonl'.length)
+    for (const [line, raw] of (texts[i] ?? '').split('\n').entries()) {
+      if (raw === '') continue
+      try {
+        const { em, ...entry } = JSON.parse(raw) as { em?: unknown }
+        all.push({ entry: ActivityEntry.parse({ ...entry, at: em }), machine, line })
+      } catch { continue }
+    }
+  })
+  all.sort((a, b) => compare(a.entry.at, b.entry.at) || compare(a.machine, b.machine) || a.line - b.line)
+  const limit = Math.min(Math.max(1, q.limit ?? DEFAULT), MAX)
+  const end = Math.min(all.length, Math.max(0, (q.before ?? Infinity) - 1))
+  return all.slice(Math.max(0, end - limit), end).map(({ entry }, i) => ({ ...entry, n: Math.max(0, end - limit) + i + 1 })).reverse()
+}
