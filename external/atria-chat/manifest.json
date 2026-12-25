@@ -1,0 +1,28 @@
+{
+  "id": "atria-chat",
+  "version": "1.0.0",
+  "displayName": "Átria",
+  "description": "Uma prancheta para conversar com a Átria e ler o que ela escreve por conta própria.",
+  "hosts": ["renderer", "main"],
+  "engines": { "tether": "^1.0" },
+  "access": [
+    "Envia o que você escreve ao sould, no endereço das configurações (de fábrica, http://localhost:8720), e recebe a resposta",
+    "Lê o arquivo de estado do chat da Átria (chat.atria.json) para continuar a mesma sessão; nunca escreve nele",
+    "Lê, a cada segundo, o arquivo em que a Átria escreve por conta própria (to-guga.jsonl); nunca escreve nele",
+    "Guarda no próprio tether o número da última sessão; as mensagens ficam só na memória, até o app fechar"
+  ],
+  "contributes": {
+    "settings": {
+      "url": { "type": "string", "default": "http://localhost:8720", "title": "Endereço do sould" },
+      "stateFile": { "type": "string", "default": "C:/atrium/workspace/lar/soma/sould/state/chat.atria.json", "title": "Arquivo de estado do chat (só leitura)" },
+      "outbox": { "type": "string", "default": "C:/agents/soul/atria/to-guga.jsonl", "title": "Arquivo do que a Átria escreve por conta própria (só leitura)" },
+      "speaker": { "type": "string", "default": "Guga", "title": "Seu nome na conversa" }
+    },
+    "commands": [
+      { "command": "atria-chat.open", "title": "Conversar com a Átria", "category": "Átria", "icon": "chat-circle-dots" }
+    ],
+    "pads": [
+      { "id": "atria-chat.pad", "title": "Átria", "icon": "chat-circle-dots", "defaultSide": "right", "scope": "global", "order": 90 }
+    ]
+  }
+}

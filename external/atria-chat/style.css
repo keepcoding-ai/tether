@@ -1,0 +1,17 @@
+/* The colours and the spacing are the app's tokens, so the pad follows the theme. */
+.atria-chat { display: flex; flex-direction: column; height: 100%; min-height: 0; color: var(--fg); font: 13px var(--ui); }
+.atria-chat-list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; padding: 12px; }
+.atria-chat-item { flex: none; max-width: 92%; align-self: flex-start; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; user-select: text; }
+.atria-chat-item[data-from="person"] { align-self: flex-end; background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.atria-chat-item[data-unprompted="true"] { border-color: var(--accent); }
+.atria-chat-item[data-state="error"] { border-color: var(--err); }
+.atria-chat-head { display: flex; flex-wrap: wrap; gap: var(--gap); margin-bottom: 4px; color: var(--fg-dim); font-size: 11px; }
+.atria-chat-label { color: var(--accent); }
+.atria-chat-text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; }
+.atria-chat-item[data-state="waiting"] .atria-chat-text { color: var(--fg-dim); font-style: italic; }
+.atria-chat-error, .atria-chat-notice { color: var(--err); white-space: pre-wrap; overflow-wrap: anywhere; }
+.atria-chat-notice { padding: 0 12px 8px; }
+.atria-chat-form { display: flex; align-items: flex-end; gap: var(--gap); padding: 12px; border-top: 1px solid var(--border); }
+.atria-chat-input { flex: 1; min-width: 0; resize: vertical; padding: 6px 8px; color: var(--fg); background: var(--bg); border: 1px solid var(--border); border-radius: 6px; font: inherit; }
+.atria-chat-send { flex: none; height: 30px; padding: 0 12px; color: var(--on-accent); background: var(--accent); border: 0; border-radius: 6px; font: inherit; cursor: pointer; }
+.atria-chat [hidden] { display: none; }
