@@ -101,7 +101,7 @@ describe('the route of a being', () => {
     logs.length = 0
   })
 
-  test('the key opens it, and only the verbs offered to beings exist', async () => {
+  test('the key opens it; three tools, and through them only the verbs offered to beings exist', async () => {
     const { home, door, api, id, client } = await setup()
     api.verbs.register(verb('closed'))
     api.verbs.register(verb('open', { beings: true, run: (c) => ({ text: `${c.being?.id} ${c.state.name} ${api.reach.current()}` }) }))
@@ -110,11 +110,12 @@ describe('the route of a being', () => {
     assert.equal((await client.initialize()).msg!.result.serverInfo.name, 'tether')
     assert.deepEqual((await client.post({ jsonrpc: '2.0', id: 2, method: 'ping' })).msg!.result, {})
     const tools = await client.post({ jsonrpc: '2.0', id: 3, method: 'tools/list' })
-    assert.deepEqual(tools.msg!.result.tools.map((t: Json) => t.name), ['probe_open'])
-    const called = await client.post({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'probe_open' } })
-    assert.equal(called.msg!.result.content[0].text, `${id} Ana ${id}`)
-    const [hidden, none] = [await client.post({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'probe_closed' } }), await client.post({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'probe_nope' } })]
-    assert.equal(JSON.stringify(hidden).replace('probe_closed', 'X'), JSON.stringify(none).replace('probe_nope', 'X'))
+    assert.deepEqual(tools.msg!.result.tools.map((t: Json) => t.name), ['find', 'describe', 'run'])
+    const called = await client.post({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'run', arguments: { id: 'probe.open' } } })
+    assert.equal(called.msg!.result.structuredContent.output.text, `${id} Ana ${id}`)
+    const [hidden, none] = [await client.post({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'run', arguments: { id: 'probe.closed' } } }), await client.post({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'run', arguments: { id: 'probe.nope' } } })]
+    assert.equal(JSON.stringify(hidden).replaceAll('probe.closed', 'X'), JSON.stringify(none).replaceAll('probe.nope', 'X'))
+    assert.equal((await client.post({ jsonrpc: '2.0', id: 6, method: 'tools/call', params: { name: 'probe_open' } })).msg!.error.code, -32602)
     // A renewed key takes the place of the old one; the last being gone, nothing listens and its events go with it.
     await door.beings!.registry.renew(id)
     assert.equal((await client.initialize()).status, 401)
@@ -230,8 +231,8 @@ describe('the route of a being', () => {
     api.verbs.register(verb('echo', { beings: true, run: async (c) => ({ text: (await api.delivery.deliver(c.slotId, said('own'))).state }) }))
     await client.initialize()
     const s = await client.open()
-    const r = await client.post({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'probe_echo' } })
-    assert.equal(r.msg!.result.content[0].text, 'dropped')
+    const r = await client.post({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'run', arguments: { id: 'probe.echo' } } })
+    assert.equal(r.msg!.result.structuredContent.output.text, 'dropped')
     assert.equal((await api.delivery.deliver(id, said('mine', { from: { name: 'Ana', id, role: 'member' } }))).state, 'dropped')
     await api.delivery.deliver(id, said('other'))
     await until(() => events(s).length === 1, 'the other event')

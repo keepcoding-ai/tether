@@ -43,10 +43,6 @@ const daemonMain = join(root, 'src', 'daemon', 'main.ts')
 const sleep = (ms: number): Promise<void> => new Promise(r => setTimeout(r, ms))
 const REAL = process.env.BEING_FLIGHT === '1'
 
-/** The tools the flight uses, found by name among the ones the server offers to beings. */
-const DESK_TOOL = /^agents_(create_desk|new_desk|desk_create|desk)$/
-const OPEN_TOOL = /^agents_open$/
-
 const t0 = Date.now()
 const say = (line: string): void => console.log(`# ${new Date().toISOString().slice(11, 23)} +${((Date.now() - t0) / 1000).toFixed(1)}s ${line}`)
 
@@ -91,13 +87,14 @@ test('the first flight: with the window closed, a being makes a desk, opens an a
     onReplaced: () => say('replaced'),
     onState: (s: string, reason?: string) => say(`client ${s}${reason ? `: ${reason}` : ''}`),
   })
-  const tool = async (name: string, args: Record<string, unknown>): Promise<ToolResult> => {
-    say(`call ${name} ${JSON.stringify(args)}`)
-    const r = await client.call(name, args)
+  /** Runs a function of the registry: its output. */
+  const run = async (id: string, input: Record<string, unknown>): Promise<any> => {
+    say(`run ${id} ${JSON.stringify(input)}`)
+    const r = await client.call('run', { id, input })
     const text = r.content?.map(c => c.text ?? '').join('\n') ?? ''
-    say(`answer ${name}: ${text}`)
-    assert.ok(!r.isError, `${name}: ${text}`)
-    return r
+    say(`answer ${id}: ${text}`)
+    assert.ok(!r.isError, `${id}: ${text}`)
+    return r.structuredContent.output.data
   }
 
   const daemons: Owned[] = []
@@ -117,13 +114,7 @@ test('the first flight: with the window closed, a being makes a desk, opens an a
 
     await Promise.race([client.start(), sleep(30_000).then(() => assert.fail('the being did not connect in 30 s'))])
     say('being connected')
-    const tools = await client.listTools()
-    say(`tools: ${tools.map(t => t.name).join(', ')}`)
-    const named = (re: RegExp): string => {
-      const found = tools.find(t => re.test(t.name))
-      assert.ok(found, `no tool matches ${re}: ${JSON.stringify(tools)}`)
-      return found.name
-    }
+    assert.deepEqual((await client.listTools()).map(t => t.name), ['find', 'describe', 'run'])
 
     // ---- close to the tray ----
     await page.evaluate(() => { window.__samePage = true })
@@ -133,11 +124,10 @@ test('the first flight: with the window closed, a being makes a desk, opens an a
     say('window closed')
 
     // ---- the desk and the agent ----
-    const made = await tool(named(DESK_TOOL), {})
-    const deskId: string = made.structuredContent?.desk?.id ?? made.structuredContent?.desk
+    const deskId: string = (await run('desks.create', {})).desk?.id
     assert.ok(deskId, 'the desk tool answered the desk')
-    const opened = await tool(named(OPEN_TOOL), { kind: 'claude', model: 'haiku', desk: deskId, cwd: work, brief: 'Responda só com a palavra pronto, sem usar ferramenta.' })
-    const paneId: string = opened.structuredContent?.pane
+    const opened = await run('agents.open', { kind: 'claude', model: 'haiku', desk: deskId, cwd: work, brief: 'Responda só com a palavra pronto, sem usar ferramenta.' })
+    const paneId: string = opened.pane
     assert.ok(paneId, 'the open tool answered the pane')
     const state = await until('the agent process', 60_000, async () => (await watcher!.request({ t: 'list' })).slots?.find((s: SlotState) => s.slotId === paneId && s.pid))
     seenPids.add((state as SlotState).pid!)

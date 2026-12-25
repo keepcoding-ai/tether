@@ -90,7 +90,7 @@ export class DoorHost implements DoorSeams {
     this.suspend = new SuspendWaker({ port: () => this.portRef, panes: () => this.desks, log: (msg) => this.opts.log(msg) })
     this.verbs = new VerbRegistry({ keys: this.slotKeys, stateOf: (slotId) => this.portRef?.stateOf(slotId), reach: this.reach })
     this.coreReach()
-    this.functions = new FunctionRegistry({ verbs: this.verbs, log: (msg) => this.log(msg), ...(opts.appCallMs !== undefined ? { appCallMs: opts.appCallMs } : {}) })
+    this.functions = new FunctionRegistry({ verbs: this.verbs, log: (msg) => this.log(msg), reach: this.reach, onScreen: () => this.desks.onScreen(), ...(opts.appCallMs !== undefined ? { appCallMs: opts.appCallMs } : {}) })
     this.requests.register('functions-offer', this.functions.handleOffer)
     this.requests.register('function-result', this.functions.handleResult)
     this.slotsService = new SlotsService(() => this.portRef, (msg) => this.opts.log(msg), () => this.desks, () => ({ isFree: (slotId) => this.delivery.presence.isFree(slotId, Date.now(), 'user'), typedAt: (slotId) => this.delivery.presence.typedAt(slotId, 'user') }), () => this.suspend, this.reach)
@@ -127,7 +127,7 @@ export class DoorHost implements DoorSeams {
   /** Reads the registry; it is served only from `adopted` on, when this tetherd is known to own the pipe. */
   private attachBeings(home: string): void {
     const registry = new BeingRegistry(home, (msg) => this.opts.log(msg))
-    this.beings = { registry, server: new BeingServer({ home, registry, verbs: this.verbs, log: (msg) => this.opts.log(msg) }) }
+    this.beings = { registry, server: new BeingServer({ home, registry, functions: this.functions, log: (msg) => this.opts.log(msg) }) }
     registry.onDidChange(({ type, being }) => {
       if (type === 'removed') this.objects.dropPane(being.id).catch((e: unknown) => this.log(`objects: ${(e as Error).message}`))
     })

@@ -6,8 +6,7 @@ import { forBroadcast } from '../env-names.ts'
 import type { DoorReplyBody } from '../door/port.ts'
 import type { Request } from '../protocol.ts'
 import type { ProcState } from '../procs.ts'
-import type { FunctionCaller } from './caller.ts'
-import { defineFunction, FunctionError, type CoreFunction } from './registry.ts'
+import { defineFunction, FunctionError, type CoreFunction, type FunctionCaller } from './registry.ts'
 
 type ProcType = Extract<Request['t'], `proc-${string}`>
 

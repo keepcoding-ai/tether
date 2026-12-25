@@ -16,12 +16,16 @@ const client = new BeingClient({
   onState: (state, reason) => {},
 })
 await client.start()             // resolves when online
-const tools = await client.listTools()
-const result = await client.call('tool_name', { key: 'value' })
+const found = await client.call('find', { query: 'create desk' })      // what the tether can do, by words
+const whole = await client.call('describe', { id: 'desks.create' })    // one function: its input and its output
+const result = await client.call('run', { id: 'desks.create', input: { name: 'Study' } })
 client.stop()
 ```
 Events come one at a time, in order; the cursor is saved after `onEvent` resolves. Delivery is at least once:
 make the handler idempotent by `event.id`. A rejected handler is retried with the same event.
+
+The tools are always these three. `structuredContent` of `run` is `{ ok: true, output }`, or `{ ok: false, code, message }` with
+`isError`. What a being does not reach answers as what does not exist.
 
 ## Protocol
 

@@ -9,17 +9,22 @@
 // goes only to the connection that offered the function, has its own deadline (no timer stands while nothing is called), and
 // ends at once when that connection closes.
 //
+// What a being reaches is decided here and nowhere else, by asking door/reach.ts and never by a rule of its own: what exists for
+// it (`exists`: in the search, in `describe` and in `run` alike) and what it may act on (`refusalFor`).
+//
 // A function with a `houseEffect` leaves a trace in tetherd's log: who ran it, with what, and how it ended.
 //
 // Cost: each function is indexed for the search once, when it is declared or offered; the merged catalog is rebuilt on the
 // first use after a change. A closing connection touches only its own calls.
 import type { z } from 'zod'
-import { isFunctionId, type AppFunctionHost, type FunctionCall, type FunctionInfo, type FunctionOutcome, type FunctionRefused, type FunctionScope, type JsonSchema } from '../../../app/shared/functions.ts'
+import { isFunctionId, otherDesk, type AppFunctionHost, type FunctionCall, type FunctionInfo, type FunctionOutcome, type FunctionRefused, type FunctionScope, type JsonSchema } from '../../../app/shared/functions.ts'
 import { toDisposable, type IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import { jsonSchemaOf } from '../../core/json-schema.ts'
 import { DoorError, type DoorReplyBody, type DoorRequestContext, type DoorRequestHandler } from '../door/port.ts'
+import { Reach } from '../door/reach.ts'
 import type { RegisteredVerb, VerbRegistry } from '../door/verbs.ts'
-import type { FunctionCaller } from './caller.ts'
+import type { VerbCaller } from '../door/types.ts'
+import type { ProcBy } from '../procs.ts'
 import { invalidInputText, unknownShape, validateInput } from './validate.ts'
 
 /** Longer than the 3 s after which the app answers `waiting` for a command that opened a box. */
@@ -28,7 +33,20 @@ const LINE_MAX = 160
 const LOG_INPUT_MAX = 400
 /** Ends the line a search shows of a function with a `houseEffect`. */
 export const HOUSE_MARK = ' [affects the whole house]'
+/** What a being must reach for the functions of scope `house` to exist for it. */
+const HOUSE = { kind: 'house', id: 'house' }
 const HOSTS: readonly AppFunctionHost[] = ['main', 'window']
+
+/** Who runs a function. It is always an agent: what it starts in the background is never the person's. */
+export interface FunctionCaller {
+  /** As whom the contributed verbs run; `being` in it says whose reach the call has. */
+  verb: VerbCaller
+  /** As whom the acts on processes are signed. */
+  by: ProcBy
+}
+
+export const unknownFunction = (id: string): Extract<FunctionOutcome, { ok: false }> => (
+  { ok: false, code: 'unknown-function', message: `There is no function ${JSON.stringify(id.slice(0, 100))}. Use find to search by what you want to do.` })
 
 /** A refusal or failure of a function with a code of its own. */
 export class FunctionError extends Error {
@@ -49,12 +67,12 @@ export interface CoreFunction {
 
 /** Declares a function in zod; the schemas an agent reads are derived from it. */
 export function defineFunction<A extends z.AnyZodObject>(def: {
-  id: string; title: string; description: string; scope: FunctionScope; secret?: true; houseEffect?: string; input: A; output: z.ZodTypeAny
+  id: string; title: string; description: string; scope: FunctionScope; targets?: FunctionInfo['targets']; secret?: true; houseEffect?: string; input: A; output: z.ZodTypeAny
   run(caller: FunctionCaller, args: z.infer<A>): unknown
 }): CoreFunction {
-  const { id, title, description, scope, secret, houseEffect } = def
+  const { id, title, description, scope, targets, secret, houseEffect } = def
   return {
-    info: { id, title, description, input: jsonSchemaOf(def.input), output: jsonSchemaOf(def.output), host: 'daemon', scope, ...(secret ? { secret } : {}), ...(houseEffect ? { houseEffect } : {}) },
+    info: { id, title, description, input: jsonSchemaOf(def.input), output: jsonSchemaOf(def.output), host: 'daemon', scope, ...(targets ? { targets } : {}), ...(secret ? { secret } : {}), ...(houseEffect ? { houseEffect } : {}) },
     run: (caller, input) => {
       const read = def.input.safeParse(input)
       // zod's own messages may quote the value: only the field is named.
@@ -113,12 +131,17 @@ function scoreOf(e: Indexed, words: readonly string[]): number | undefined {
 export interface FunctionRegistryOptions {
   verbs: VerbRegistry
   log(msg: string): void
+  /** What each being reaches. Default: one that reaches nothing. */
+  reach?: Reach
+  /** The desk on the person's screen; undefined when it is not known. */
+  onScreen?(): string | undefined
   /** The deadline of a call to the app (tests). Default APP_CALL_MS. */
   appCallMs?: number
 }
 
 export class FunctionRegistry {
   private readonly opts: FunctionRegistryOptions
+  private readonly reach: Reach
   private readonly core = new Map<string, Indexed & { fn: CoreFunction }>()
   private readonly offers = new Map<AppFunctionHost, Offer>()
   private readonly conns = new Map<number, Conn>()
@@ -128,13 +151,14 @@ export class FunctionRegistry {
 
   constructor(opts: FunctionRegistryOptions) {
     this.opts = opts
+    this.reach = opts.reach ?? new Reach()
     opts.verbs.onDidChange(() => { this.merged = undefined })
   }
 
   /** Functions of tetherd's own. An id already declared, or a schema the validator does not know, is a bug: it throws. */
   declare(functions: readonly CoreFunction[]): IDisposable {
     for (const { info } of functions) {
-      const bad = !isFunctionId(info.id) ? 'id' : this.core.has(info.id) ? 'already declared' : unknownShape(info.input)
+      const bad = !isFunctionId(info.id) ? 'id' : this.core.has(info.id) ? 'already declared' : unknownShape(info.input) ?? badTargets(info.targets, info.input)
       if (bad) throw new Error(`function ${info.id}: ${bad}`)
     }
     for (const fn of functions) this.core.set(fn.info.id, { ...indexed(fn.info), fn })
@@ -142,18 +166,19 @@ export class FunctionRegistry {
     return toDisposable(() => { for (const fn of functions) this.core.delete(fn.info.id); this.merged = undefined })
   }
 
+  /** Of tetherd itself; what a caller is shown goes by `search` and `describe`. */
   get(id: string): FunctionInfo | undefined { return this.catalog().get(id)?.info }
   list(): FunctionInfo[] { return [...this.catalog().values()].map((e) => e.info) }
 
   /**
-   * The functions in which every word of `text` is found, best first: words in the id or title before words only in the
+   * The functions there are for `caller` in which every word of `text` is found, best first: words in the id or title before words only in the
    * description. No word: all of them, by id. `after`: the id the previous page ended with; undefined when it is not there any more.
    */
-  search(text: string, limit: number, after?: string): { found: FoundFunction[]; total: number; next?: string } | undefined {
+  search(caller: FunctionCaller, text: string, limit: number, after?: string): { found: FoundFunction[]; total: number; next?: string } | undefined {
     const words = normalize(text).split(/\s+/).filter(Boolean)
     const hits: { e: Entry; score: number }[] = []
     for (const e of this.catalog().values()) {
-      const score = scoreOf(e, words)
+      const score = this.exists(e, caller) ? scoreOf(e, words) : undefined
       if (score !== undefined) hits.push({ e, score })
     }
     hits.sort((a, b) => b.score - a.score) // stable: equal ones stay by id
@@ -167,26 +192,73 @@ export class FunctionRegistry {
     }
   }
 
+  /** One function whole, when there is one for `caller`. */
+  describe(caller: FunctionCaller, id: string): FunctionInfo | undefined {
+    const e = this.catalog().get(id)
+    return e && this.exists(e, caller) ? e.info : undefined
+  }
+
   /** Validates and runs. Never rejects. */
   async run(caller: FunctionCaller, id: string, input: unknown = {}): Promise<FunctionOutcome> {
     const e = this.catalog().get(id)
-    if (!e) return { ok: false, code: 'unknown-function', message: `There is no function ${JSON.stringify(id.slice(0, 100))}. Use find to search by what you want to do.` }
-    const fields = validateInput(e.info.input, input, { secret: e.info.secret === true })
+    if (!e) return unknownFunction(id)
     const trace = e.info.houseEffect === undefined ? undefined : (what: string): void => this.opts.log(`functions: ${callerText(caller)}: ${id} ${what}`)
+    if (!this.exists(e, caller)) {
+      trace?.('refused, out of reach')
+      return unknownFunction(id)
+    }
+    const fields = validateInput(e.info.input, input, { secret: e.info.secret === true })
     if (fields.length > 0) {
       trace?.(`refused, invalid input ${inputText(e.info, input)}`)
       return { ok: false, code: 'invalid-input', message: invalidInputText(id, fields), fields }
     }
     const args = input as Record<string, unknown>
+    const { refusal, desk } = this.refusalFor(e, caller, args)
+    if (refusal) {
+      trace?.(`refused, out of reach ${inputText(e.info, args)}`)
+      return refusal
+    }
     trace?.(`runs with ${inputText(e.info, args)}`)
-    const r = await this.execute(e, caller, args)
+    const r = await this.execute(e, caller, args, desk)
     trace?.(r.ok ? 'ended ok' : `ended ${JSON.stringify(r.code)}`)
     return r
   }
 
-  private async execute(e: Entry, caller: FunctionCaller, args: Record<string, unknown>): Promise<FunctionOutcome> {
+  // ---- the reach of a being ---------------------------------------------------------------------
+
+  /** Whether there is this function for the caller. One there is not answers as an invented id does. */
+  private exists(e: Entry, { verb }: FunctionCaller): boolean {
+    const being = verb.being?.id
+    if (being === undefined) return true
+    if (e.from === 'verb') return e.verb.verb.beings === true
+    return e.info.scope !== 'house' || this.reach.sees(being, HOUSE)
+  }
+
+  /**
+   * Why a being may not run it with this input, or, when it acts on the desk on the screen, that desk. A verb runs in the
+   * being's scope (VerbRegistry.run), which shows it only what the being reaches.
+   */
+  private refusalFor(e: Entry, { verb }: FunctionCaller, args: Record<string, unknown>): { refusal?: FunctionOutcome; desk?: string } {
+    const being = verb.being?.id
+    if (being === undefined || e.from === 'verb') return {}
+    let given = false
+    for (const [field, kind] of Object.entries(e.info.targets ?? {})) {
+      const value = Object.hasOwn(args, field) ? args[field] : undefined
+      for (const id of value === undefined ? [] : Array.isArray(value) ? value as unknown[] : [value]) {
+        given = true
+        if (typeof id === 'string' && this.reach.sees(being, { kind, id })) continue
+        const named = e.info.secret ? '' : ` ${(JSON.stringify(id) ?? '').slice(0, 100)}`
+        return { refusal: { ok: false, code: 'unknown-target', message: `Nothing was run: there is no ${kind}${named} (in ${field}).` } }
+      }
+    }
+    if (e.info.scope === 'house' || given) return {}
+    const desk = this.opts.onScreen?.()
+    return desk !== undefined && this.reach.sees(being, { kind: 'desk', id: desk }) ? { desk } : { refusal: otherDesk(e.info.id) }
+  }
+
+  private async execute(e: Entry, caller: FunctionCaller, args: Record<string, unknown>, desk: string | undefined): Promise<FunctionOutcome> {
     try {
-      if (e.from === 'app') return await this.callApp(e.host, e.info, args)
+      if (e.from === 'app') return await this.callApp(e.host, e.info, args, desk)
       if (e.from === 'core') return { ok: true, output: (await e.fn.run(caller, args)) ?? null }
       return await this.runVerb(e.verb, caller, args)
     } catch (err) {
@@ -243,7 +315,7 @@ export class FunctionRegistry {
 
   // ---- inside ----------------------------------------------------------------------------------
 
-  private callApp(host: AppFunctionHost, info: FunctionInfo, input: Record<string, unknown>): Promise<FunctionOutcome> {
+  private callApp(host: AppFunctionHost, info: FunctionInfo, input: Record<string, unknown>, desk: string | undefined): Promise<FunctionOutcome> {
     const conn = this.offers.get(host)?.conn
     if (!conn) return Promise.resolve({ ok: false, code: 'no-app', message: `Nothing was run: ${info.id} runs in ${host === 'window' ? 'the window of the tether app' : 'the tether app'}, which is not open. Ask the person to open it, then try again.` })
     const call = `f${++this.callSeq}`
@@ -252,7 +324,7 @@ export class FunctionRegistry {
       const end = (r: FunctionOutcome): void => { clearTimeout(timer); conn.calls.delete(call); resolve(r) }
       const timer = setTimeout(() => end({ ok: false, code: 'timeout', message: `The tether app did not answer ${info.id} in ${Math.round(ms / 1000)} s: it may or may not have been done. Check before repeating it.` }), ms)
       conn.calls.set(call, end)
-      conn.send({ call, id: info.id, input })
+      conn.send({ call, id: info.id, input, ...(desk !== undefined ? { desk } : {}) })
     })
   }
 
@@ -305,6 +377,15 @@ function appOf(ctx: DoorRequestContext): { conn: number; send: NonNullable<DoorR
   return { conn: ctx.conn, send: ctx.send }
 }
 
+/** Why `targets` is not a map from fields of the input to kinds. */
+function badTargets(targets: unknown, input: JsonSchema): string | undefined {
+  if (targets === undefined) return undefined
+  if (typeof targets !== 'object' || targets === null || Array.isArray(targets)) return 'targets is not an object'
+  const fields = (input.properties ?? {}) as object
+  const bad = Object.entries(targets).find(([field, kind]) => !Object.hasOwn(fields, field) || typeof kind !== 'string' || !kind)
+  return bad && `targets.${bad[0]} is not a field of the input with a kind`
+}
+
 /** An offered function with only the fields of the contract, or why it cannot be taken. */
 function readInfo(raw: unknown, host: AppFunctionHost): FunctionInfo | string {
   if (typeof raw !== 'object' || raw === null) return 'not an object'
@@ -319,6 +400,8 @@ function readInfo(raw: unknown, host: AppFunctionHost): FunctionInfo | string {
   const bad = unknownShape(f.input)
   if (bad) return `input schema not known (${bad})`
   if ((f.input as JsonSchema).type !== 'object') return 'the input is not an object'
+  const wrong = badTargets(f.targets, f.input as JsonSchema)
+  if (wrong) return wrong
   if (typeof f.output !== 'object' || f.output === null || Array.isArray(f.output)) return 'no output schema'
-  return { id: f.id, title: f.title, description: f.description, input: f.input as JsonSchema, output: f.output as JsonSchema, host, scope: f.scope, ...(f.secret ? { secret: true as const } : {}), ...(f.houseEffect !== undefined ? { houseEffect: f.houseEffect } : {}) }
+  return { id: f.id, title: f.title, description: f.description, input: f.input as JsonSchema, output: f.output as JsonSchema, host, scope: f.scope, ...(f.targets ? { targets: f.targets as Record<string, string> } : {}), ...(f.secret ? { secret: true as const } : {}), ...(f.houseEffect !== undefined ? { houseEffect: f.houseEffect } : {}) }
 }

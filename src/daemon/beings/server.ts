@@ -1,7 +1,7 @@
 // The way in and the way back of the beings (registry.ts): one MCP server over Streamable HTTP, apart from the panes' ones,
 // with a route per being (`/mcp/<beingId>`, its key as the bearer) and the being's numbered log (event-log.ts) behind it.
 //
-// In: the verbs offered to beings, as tools; the caller is the being of the route.
+// In: the three tools in front of the function registry (functions/mcp.ts); the caller is the being of the route.
 // Back: `push` appends an event to the being's log and only then sends it on the client's GET stream, whose SSE `id:` is the
 // event's id, the cursor. A client that opens the stream with `Last-Event-ID` gets what the log has after it and then the live
 // ones; without it, only live ones. There is one reader per stream (`pump`), and an event goes straight from memory only when
@@ -15,11 +15,11 @@ import { mkdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import { removeBusy, writeAtomic } from '../../exec/atomic-write-async.ts'
-import { toolNameOf, toolResultOf } from '../door/mcp.ts'
-import type { VerbRegistry } from '../door/verbs.ts'
+import { callFunctionTool, TOOLS } from '../functions/mcp.ts'
+import type { FunctionRegistry } from '../functions/registry.ts'
 import { McpHttpHost, type McpBackend, type McpEventStream, type McpTransport } from '../mcp-http.ts'
 import { LEGACY_REVISIONS } from '../ronda-channel.ts'
-import { beingCaller } from './caller.ts'
+import { beingFunctionCaller } from './caller.ts'
 import { BeingEventLog, formatCursor, parseCursor, type EventStamp } from './event-log.ts'
 import type { Being, BeingRegistry } from './registry.ts'
 
@@ -40,6 +40,7 @@ export interface BeingEvent {
 
 const INSTRUCTIONS = [
   'Este servidor é a porta do tether, um terminal de agentes, para você, um ser que vive fora dele.',
+  'São três ferramentas: `find` procura em poucas palavras o que o tether faz, `describe` mostra uma função por inteiro e `run` a executa. Uma entrada recusada diz qual campo está errado e o que se espera.',
   'As ferramentas mostram e alcançam só o que é seu: as mesas que a pessoa deu a você e as guias que você abriu.',
   `O que acontece chega como \`${BEING_EVENT}\`; os campos são gravados pelo tether, nunca por quem escreveu o corpo (\`body\`).`,
   'Com `from.role` igual a `user` ou `moderator`, quem fala é a pessoa dona deste tether; com `member`, outro agente; com `system`, o próprio tether.',
@@ -76,7 +77,7 @@ interface OpenLog {
 export interface BeingServerOptions {
   home: string
   registry: BeingRegistry
-  verbs: VerbRegistry
+  functions: FunctionRegistry
   log(msg: string): void
   /** How long a busy saved port is asked for again. Default 3 s. */
   portWaitMs?: number
@@ -89,12 +90,10 @@ export class BeingServer {
   /** A removed being's log on its way out: one opened again under the same id waits for it. */
   private readonly dropping = new Map<string, Promise<void>>()
   private readonly feeds = new Map<string, Feed>()
-  private readonly backends = new Map<string, BeingBackend>()
   private readonly subs: IDisposable[] = []
   private started = false
   /** Opening and closing the port, one at a time. */
   private turn: Promise<void> = Promise.resolve()
-  private toolsKey = ''
 
   constructor(opts: BeingServerOptions) {
     this.opts = opts
@@ -119,8 +118,6 @@ export class BeingServer {
       else this.grant(being)
       void this.settle()
     }))
-    this.toolsKey = JSON.stringify(this.tools())
-    this.subs.push(this.opts.verbs.onDidChange(() => this.verbsChanged()))
     for (const being of this.opts.registry.list()) this.grant(being)
     return this.settle()
   }
@@ -156,11 +153,7 @@ export class BeingServer {
 
   private grant(being: Being): void {
     this.host.grantDigest(being.id, being.sha256, {
-      create: () => {
-        const backend = new BeingBackend(being.id, this)
-        this.backends.set(being.id, backend)
-        return backend
-      },
+      create: () => new BeingBackend(being.id, this),
     })
   }
 
@@ -195,14 +188,12 @@ export class BeingServer {
   private async shut(): Promise<void> {
     await removeBusy(beingEndpointPath(this.opts.home)).catch((e: unknown) => this.opts.log(`beings: endereço não apagado: ${reasonOf(e)}`))
     this.feeds.clear()
-    this.backends.clear()
     await this.host.close()
   }
 
   private dropped(id: string): void {
     this.host.revoke(id)
     this.feeds.delete(id)
-    this.backends.delete(id)
     const open = this.logs.get(id)
     this.logs.delete(id)
     const gone = Promise.resolve(this.dropping.get(id))
@@ -281,34 +272,18 @@ export class BeingServer {
     return {
       protocolVersion: version,
       serverInfo: { name: 'tether', version: '1.0.0' },
-      capabilities: { tools: { listChanged: true }, experimental: { 'tether/event': {} } },
+      capabilities: { tools: {}, experimental: { 'tether/event': {} } },
       instructions: INSTRUCTIONS,
     }
-  }
-
-  /** @internal The verbs offered to beings. */
-  tools(): Json[] {
-    return this.opts.verbs.list('mcp', 'being').map(({ verb }) => ({ name: toolNameOf(verb), description: verb.description, inputSchema: verb.input, ...(verb.outputSchema ? { outputSchema: verb.outputSchema } : {}) }))
   }
 
   /** @internal `tools/call`, with the being of the route as the caller. */
   async call(id: string, params: Json): Promise<Json> {
     const name = typeof params.name === 'string' ? params.name : ''
-    const entry = this.opts.verbs.list('mcp', 'being').find(({ verb }) => toolNameOf(verb) === name)
-    if (!entry) return { error: { code: -32602, message: `Unknown tool: ${name}` } }
-    const args = params.arguments ?? {}
-    if (!isPlainObject(args)) return { error: { code: -32602, message: 'arguments must be an object' } }
     const being = this.opts.registry.get(id)
     if (!being) return { result: { content: [{ type: 'text', text: `não existe o ser ${id}` }], isError: true } }
-    const r = await this.opts.verbs.run(entry, beingCaller(being), args)
-    return { result: toolResultOf(r, entry.verb.outputSchema !== undefined, entry.verb.textComplete === true) }
-  }
-
-  private verbsChanged(): void {
-    const key = JSON.stringify(this.tools())
-    if (key === this.toolsKey) return
-    this.toolsKey = key
-    for (const b of this.backends.values()) b.send('notifications/tools/list_changed')
+    const result = await callFunctionTool(this.opts.functions, beingFunctionCaller(being), name, params.arguments)
+    return result ? { result } : { error: { code: -32602, message: `Unknown tool: ${name.slice(0, 100)}` } }
   }
 }
 
@@ -333,14 +308,12 @@ class BeingBackend implements McpBackend {
       const params = isPlainObject(raw.params) ? raw.params : {}
       if (method === 'initialize') reply({ result: this.owner.initializeResult(this.id, params.protocolVersion) })
       else if (method === 'ping') reply({ result: {} })
-      else if (method === 'tools/list') reply({ result: { tools: this.owner.tools() } })
+      else if (method === 'tools/list') reply({ result: { tools: TOOLS } })
       else if (method === 'tools/call') void this.owner.call(this.id, params).then(reply, (e: unknown) => reply({ error: { code: -32603, message: reasonOf(e) } }))
       else reply({ error: { code: -32601, message: 'Method not found' } })
     }
     await t.start()
   }
-
-  send(method: string): void { void this.transport?.send({ jsonrpc: '2.0', method }) }
 
   async close(): Promise<void> {
     const t = this.transport

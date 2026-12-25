@@ -1,39 +1,30 @@
-// The lean MCP entry end to end: a real tetherd on a test home and pipe, a fake CallerSource, a client that knows only
+// The lean MCP entry end to end: a real tetherd on a test home and pipe, a registered being whose client knows only
 // find, describe and run over HTTP on localhost, and an app that offers functions over the pipe.
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { after, before, describe, test } from 'node:test'
 import type { FunctionInfo } from '../../app/shared/functions.ts'
 import { DaemonClient } from '../../src/daemon/client.ts'
 import { DoorHost } from '../../src/daemon/door/host.ts'
-import type { CallerRoutes, CallerSource, FunctionCaller } from '../../src/daemon/functions/caller.ts'
 import { PROCESS_ASKS } from '../../src/daemon/functions/processes.ts'
-import type { SlotState } from '../../src/daemon/protocol.ts'
 import { startDaemon, type Daemon } from '../../src/daemon/server.ts'
 import { HostClient } from '../../src/procd/client.ts'
 import { ProcHost } from '../../src/procd/host.ts'
 import { hostStore } from '../../src/procd/run-store.ts'
 import { removeHome, tempHome, uniquePipe } from './daemon.helpers.ts'
 
-const KEY = 'bench-key'
-/** Grants one caller, `ana`, when the entry opens. */
-class FakeSource implements CallerSource {
-  url = ''
-  routes: CallerRoutes | undefined
-  who: FunctionCaller | undefined = { verb: { slotId: 'ana', state: { slotId: 'ana' } as SlotState, via: 'mcp', proven: true }, by: { as: 'ana' } }
-  open(routes: CallerRoutes): void { this.routes = routes; this.url = routes.grant('ana', KEY) }
-  callerOf(id: string): FunctionCaller | undefined { return id === 'ana' ? this.who : undefined }
-}
-
 const offered = (id: string, over: Partial<FunctionInfo> = {}): FunctionInfo => ({
-  id, title: 'Renomear a guia', description: 'Give a pane a name. Longer text.', host: 'window', scope: 'desk',
+  id, title: 'Renomear a guia', description: 'Give a pane a name. Longer text.', host: 'window', scope: 'house',
   input: { type: 'object', properties: { name: { type: 'string', description: 'x'.repeat(600) } }, required: ['name'] }, output: {}, ...over,
 })
 
 describe('the lean MCP entry', () => {
   const home = tempHome()
   const hostPipe = uniquePipe(home)
-  const source = new FakeSource()
-  const door = new DoorHost({ log: () => {} })
+  const door = new DoorHost({ log: () => {}, beings: true })
+  door.reach.teach('house', (being) => being === 'being-ana')
+  let url = ''
+  let KEY = ''
   let host: ProcHost
   let daemon: Daemon
   let app: DaemonClient
@@ -41,7 +32,7 @@ describe('the lean MCP entry', () => {
   let seq = 0
 
   async function rpc(method: string, params: unknown = {}, key = KEY) {
-    const r = await fetch(source.url, {
+    const r = await fetch(url, {
       method: 'POST',
       headers: { 'content-type': 'application/json', accept: 'application/json', authorization: `Bearer ${key}`, ...(session ? { 'mcp-session-id': session } : {}) },
       body: JSON.stringify({ jsonrpc: '2.0', id: ++seq, method, params }),
@@ -54,14 +45,18 @@ describe('the lean MCP entry', () => {
   before(async () => {
     host = new ProcHost({ home, pipe: hostPipe, store: hostStore })
     await host.listen()
-    daemon = await startDaemon({ home, pipe: uniquePipe(home), memoryIntervalMs: 0, door, callerSource: source, connectProcHost: () => HostClient.open(hostPipe) })
+    daemon = await startDaemon({ home, pipe: uniquePipe(home), memoryIntervalMs: 0, door, connectProcHost: () => HostClient.open(hostPipe) })
     app = await DaemonClient.open(daemon.pipe, 'app', { home })
+    const { being, keyPath } = await door.beings!.registry.add('Ana')
+    KEY = readFileSync(keyPath, 'utf8').trim()
+    await door.beings!.server.start()
+    url = `http://localhost:${door.beings!.server.port}/mcp/${being.id}`
     session = (await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } })).session
   })
   after(async () => { app?.close(); await daemon?.close(); await host?.close(); await removeHome(home) })
 
   test('three tools, on localhost, behind the key', async () => {
-    assert.match(source.url, /^http:\/\/localhost:\d+\/mcp\/ana$/)
+    assert.match(url, /^http:\/\/localhost:\d+\/mcp\/being-ana$/)
     assert.deepEqual((await rpc('tools/list')).body!.result.tools.map((t: { name: string }) => t.name), ['find', 'describe', 'run'])
     assert.equal((await rpc('tools/list', {}, 'wrong')).status, 401)
     assert.equal((await rpc('tools/call', { name: 'other' })).body!.error.code, -32602)
@@ -102,7 +97,7 @@ describe('the lean MCP entry', () => {
     const started = await run('proc.start', { name: 'web', recipe: { command: process.execPath, args: ['-e', 'setInterval(() => {}, 1000)'], cwd: home, env: { API_TOKEN: 'abc123', PLAIN: 'visible-value' } } })
     assert.equal(started.output?.process.status, 'running', JSON.stringify(started))
     const infoOf = await run('proc.info', { name: 'web' })
-    assert.deepEqual([infoOf.output.process.startedBy.label, infoOf.output.process.card.recipeBy], ['ana', 'agent'])
+    assert.deepEqual([infoOf.output.process.startedBy.label, infoOf.output.process.card.recipeBy], ['Ana', 'agent'])
     assert.ok(!JSON.stringify([started, infoOf]).match(/abc123|visible-value/))
     assert.equal((await run('proc.use', { name: 'web', purpose: 'teste' })).output.process.usedBy[0].purpose, 'teste')
     assert.equal((await run('proc.release', { name: 'web' })).output.released, true)
@@ -114,12 +109,9 @@ describe('the lean MCP entry', () => {
     assert.equal((await run('proc.info', { name: 'web' })).code, 'unknown-proc')
   })
 
-  test('a caller the source no longer knows runs nothing; revoked, its key stops', async () => {
-    const was = source.who
-    source.who = undefined
-    assert.equal((await tool('find', { query: '' })).structuredContent.code, 'unknown-caller')
-    source.who = was
-    source.routes!.revoke('ana')
+  test('a being taken out of the registry runs nothing: its key stops', async () => {
+    await door.beings!.registry.add('Bia') // the port stays open
+    await door.beings!.registry.remove('being-ana')
     assert.equal((await rpc('tools/list')).status, 401)
   })
 })

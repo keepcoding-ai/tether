@@ -13,8 +13,10 @@ import type { DoorReplyBody, DoorRequestContext } from '../../src/daemon/door/po
 import { SlotKeys } from '../../src/daemon/door/slot-key.ts'
 import type { VerbContribution } from '../../src/daemon/door/types.ts'
 import { VerbRegistry } from '../../src/daemon/door/verbs.ts'
-import type { FunctionCaller } from '../../src/daemon/functions/caller.ts'
-import { defineFunction, FunctionRegistry } from '../../src/daemon/functions/registry.ts'
+import { beingFunctionCaller } from '../../src/daemon/beings/caller.ts'
+import { Reach } from '../../src/daemon/door/reach.ts'
+import { callFunctionTool } from '../../src/daemon/functions/mcp.ts'
+import { defineFunction, FunctionRegistry, type FunctionCaller, type FunctionRegistryOptions } from '../../src/daemon/functions/registry.ts'
 import { unknownShape, validateInput } from '../../src/daemon/functions/validate.ts'
 import type { SlotState } from '../../src/daemon/protocol.ts'
 
@@ -27,11 +29,11 @@ const info = (id: string, over: Partial<FunctionInfo> = {}): FunctionInfo => ({
   id, title: `Título de ${id}`, description: 'When needed.', input: { type: 'object', properties: {} }, output: {}, host: 'main', scope: 'house', ...over,
 })
 
-function bench(appCallMs = 5_000, log: (m: string) => void = () => {}) {
-  const verbs = new VerbRegistry({ keys: new SlotKeys(), stateOf: () => undefined })
-  const functions = new FunctionRegistry({ verbs, log, appCallMs })
+function bench(appCallMs = 5_000, log: (m: string) => void = () => {}, opts: Partial<FunctionRegistryOptions> = {}) {
+  const verbs = new VerbRegistry({ keys: new SlotKeys(), stateOf: () => undefined, ...(opts.reach ? { reach: opts.reach } : {}) })
+  const functions = new FunctionRegistry({ verbs, log, appCallMs, ...opts })
   const calls: (FunctionCall & { conn: number })[] = []
-  const ctx = (conn: number, client = 'app'): DoorRequestContext => ({ client, conn, send: (e) => { if (e.t === 'function-call') calls.push({ call: e.call, id: e.id, input: e.input, conn }) } })
+  const ctx = (conn: number, client = 'app'): DoorRequestContext => ({ client, conn, send: (e) => { if (e.t === 'function-call') calls.push({ call: e.call, id: e.id, input: e.input, ...(e.desk !== undefined ? { desk: e.desk } : {}), conn }) } })
   const offer = (list: FunctionInfo[], conn = 1, host = 'main', client = 'app') => functions.handleOffer({ t: 'functions-offer', id: 1, host, functions: list }, ctx(conn, client)) as DoorReplyBody
   const answer = (body: Record<string, unknown>, conn = 1) => functions.handleResult({ t: 'function-result', id: 1, ...body }, ctx(conn))
   return { verbs, functions, calls, offer, answer, ctx }
@@ -84,7 +86,7 @@ describe('the registry of functions', () => {
     const running = functions.run(caller, 'command.a')
     functions.connClosed(1)
     assert.equal(failed(await running).code, 'app-gone')
-    assert.equal(functions.search('command.a', 5)!.found[0]!.id, 'command.a')
+    assert.equal(functions.search(caller, 'command.a', 5)!.found[0]!.id, 'command.a')
     const r = failed(await functions.run(caller, 'command.a'))
     assert.equal(r.code, 'no-app')
     assert.match(r.message, /not open/)
@@ -108,8 +110,8 @@ describe('the registry of functions', () => {
     const { functions, offer, answer, calls } = bench(5_000, (m) => logs.push(m))
     const input = { type: 'object', properties: { value: { type: 'string' } }, required: ['value'] }
     offer([info('setting.a', { houseEffect: 'Changes it for all.', input }), info('setting.b', { houseEffect: 'Same.', secret: true, input }), info('setting.c', { input })])
-    assert.match(functions.search('setting.a', 1)!.found[0]!.line, /affects the whole house/)
-    assert.doesNotMatch(functions.search('setting.c', 1)!.found[0]!.line, /house/)
+    assert.match(functions.search(caller, 'setting.a', 1)!.found[0]!.line, /affects the whole house/)
+    assert.doesNotMatch(functions.search(caller, 'setting.c', 1)!.found[0]!.line, /house/)
     assert.equal(functions.get('setting.a')!.houseEffect, 'Changes it for all.')
     logs.length = 0
     for (const [i, id] of ['setting.a', 'setting.b', 'setting.c'].entries()) {
@@ -132,15 +134,110 @@ describe('the registry of functions', () => {
       info('command.aaa', { title: 'Outra coisa', description: 'It can also rename a pane.' }),
       info('command.pane.rename', { title: 'Renomear a guia', description: 'Give a pane a name.' }),
     ])
-    assert.deepEqual(functions.search('RENAME pane', 10)!.found.map((f) => f.id), ['command.pane.rename', 'command.aaa'])
-    assert.equal(functions.search('rename nothing', 10)!.total, 0)
-    const first = functions.search('configuracao', 50)!
+    assert.deepEqual(functions.search(caller, 'RENAME pane', 10)!.found.map((f) => f.id), ['command.pane.rename', 'command.aaa'])
+    assert.equal(functions.search(caller, 'rename nothing', 10)!.total, 0)
+    const first = functions.search(caller, 'configuracao', 50)!
     assert.deepEqual([first.found.length, first.total], [50, 500])
     const seen = new Set(first.found.map((f) => f.id))
-    for (let next = first.next; next;) { const p = functions.search('configuracao', 50, next)!; for (const f of p.found) seen.add(f.id); next = p.next }
+    for (let next = first.next; next;) { const p = functions.search(caller, 'configuracao', 50, next)!; for (const f of p.found) seen.add(f.id); next = p.next }
     assert.equal(seen.size, 500)
-    assert.equal(functions.search('configuracao', 5, 'command.gone'), undefined)
-    assert.equal(functions.search('', 5)!.total, 502)
+    assert.equal(functions.search(caller, 'configuracao', 5, 'command.gone'), undefined)
+    assert.equal(functions.search(caller, '', 5)!.total, 502)
+  })
+})
+
+describe('what a being reaches', () => {
+  const ana = beingFunctionCaller({ id: 'being-ana', name: 'Ana' }) // has the house
+  const bia = beingFunctionCaller({ id: 'being-bia', name: 'Bia' }) // has not
+  /** Ana owns the desk d1 and the pane p1; Bia, d2 and p2. */
+  function lab(logs: string[] = []) {
+    const reach = new Reach()
+    const own: Record<string, readonly string[]> = { 'being-ana': ['desk d1', 'pane p1', 'house house'], 'being-bia': ['desk d2', 'pane p2'] }
+    for (const kind of ['desk', 'pane', 'house']) reach.teach(kind, (being, id) => own[being]!.includes(`${kind} ${id}`))
+    const screen = { desk: undefined as string | undefined }
+    const b = bench(5_000, (m) => logs.push(m), { reach, onScreen: () => screen.desk })
+    const say = (caller: FunctionCaller, tool: string, args: Record<string, unknown>) => callFunctionTool(b.functions, caller, tool, args)
+    return { ...b, reach, screen, say }
+  }
+  const input = { type: 'object', properties: { pane: { type: 'string' }, panes: { type: 'array', items: { type: 'string' } } } }
+  const like = (answer: unknown, id: string): string => JSON.stringify(answer).replaceAll(id, 'X')
+
+  test('of the house, and a verb not offered: they are there or answer in everything as an invented id', async () => {
+    const logs: string[] = []
+    const { functions, verbs, offer, answer, calls, say } = lab(logs)
+    verbs.register('ext', verb('closed'))
+    verbs.register('ext', verb('open', { beings: true, run: (c) => ({ text: c.being!.id }) }))
+    functions.declare([defineFunction({ id: 'core.all', title: 'Tudo', description: 'All.', scope: 'house', input: z.object({ must: z.string() }), output: z.object({}), run: () => ({}) })])
+    offer([info('setting.a', { houseEffect: 'All of it.', input: { type: 'object', properties: { must: { type: 'string' } }, required: ['must'] } }), info('command.here', { scope: 'desk' })])
+    logs.length = 0
+    assert.deepEqual(functions.search(ana, '', 9)!.found.map((f) => f.id), ['command.here', 'core.all', 'probe.open', 'setting.a'])
+    const page = functions.search(bia, '', 1)!
+    assert.deepEqual([page.found.map((f) => f.id), page.total, functions.search(bia, '', 9, page.next)!.found.map((f) => f.id)], [['command.here'], 2, ['probe.open']])
+    assert.equal(functions.search(bia, '', 9, 'setting.a'), undefined, 'not a page to go on from')
+    for (const [caller, id] of [[bia, 'setting.a'], [bia, 'core.all'], [bia, 'probe.closed'], [ana, 'probe.closed']] as const) {
+      for (const [tool, args] of [['describe', {}], ['run', {}], ['run', { input: { must: 'x' } }], ['run', { input: { wrong: 1 } }]] as const) {
+        assert.equal(like(await say(caller, tool, { id, ...args }), id), like(await say(caller, tool, { id: 'no.such', ...args }), 'no.such'), `${tool} ${id}`)
+      }
+    }
+    assert.equal(calls.length, 0)
+    assert.deepEqual([...new Set(logs)], ['functions: "Bia" (being-bia): setting.a refused, out of reach'])
+    logs.length = 0
+    const running = functions.run(ana, 'setting.a', { must: 'x' })
+    answer({ call: calls[0]!.call, ok: true, output: 1 })
+    assert.deepEqual(await running, { ok: true, output: 1 })
+    assert.deepEqual(logs, ['functions: "Ana" (being-ana): setting.a runs with {"must":"x"}', 'functions: "Ana" (being-ana): setting.a ended ok'])
+    assert.deepEqual(await functions.run(bia, 'probe.open'), { ok: true, output: { text: 'being-bia' } })
+  })
+
+  test('with nobody to answer for the house, no being has it', () => {
+    const { functions, offer } = bench()
+    offer([info('setting.a')])
+    assert.equal(functions.describe(ana, 'setting.a'), undefined)
+    assert.ok(functions.describe(caller, 'setting.a'))
+  })
+
+  test('a target of another answers as an invented one and never reaches the app; its own does, whatever is on the screen', async () => {
+    const { functions, offer, answer, calls, screen } = lab()
+    offer([info('command.rename', { scope: 'desk', input, targets: { pane: 'pane', panes: 'pane' } }), info('command.arg', { scope: 'desk', input: { type: 'object', properties: { arg: {} } }, targets: { arg: 'thing' } })])
+    screen.desk = 'd1'
+    const [others, none] = [failed(await functions.run(ana, 'command.rename', { pane: 'p2' })), failed(await functions.run(ana, 'command.rename', { pane: 'zz' }))]
+    assert.deepEqual([others.code, like(others, 'p2')], ['unknown-target', like(none, 'zz')])
+    assert.equal(failed(await functions.run(ana, 'command.rename', { panes: ['p1', 'p2'] })).code, 'unknown-target')
+    for (const arg of ['p1', 7, null]) assert.equal(failed(await functions.run(ana, 'command.arg', { arg })).code, 'unknown-target')
+    assert.equal(calls.length, 0)
+    screen.desk = 'd2'
+    const running = functions.run(ana, 'command.rename', { pane: 'p1' })
+    assert.deepEqual(calls.map(({ id, desk }) => [id, desk]), [['command.rename', undefined]])
+    answer({ call: calls[0]!.call, ok: true })
+    assert.equal((await running).ok, true)
+  })
+
+  test('with no target it acts on the screen: only while the desk there is its own, and the call says which', async () => {
+    const { functions, offer, answer, calls, screen } = lab()
+    offer([info('command.close', { scope: 'desk', input, targets: { panes: 'pane' } })])
+    for (const desk of [undefined, 'd2', 'gone']) {
+      screen.desk = desk
+      for (const args of [{}, { panes: [] }]) {
+        const r = failed(await functions.run(ana, 'command.close', args))
+        assert.equal(r.code, 'other-desk')
+        assert.match(r.message, /Nothing was run.*desk on the person's screen.*not yours/)
+      }
+    }
+    assert.equal(calls.length, 0)
+    screen.desk = 'd1'
+    const running = functions.run(ana, 'command.close')
+    assert.equal(calls[0]!.desk, 'd1')
+    answer({ call: calls[0]!.call, ok: true })
+    assert.equal((await running).ok, true)
+    screen.desk = undefined
+    void functions.run(caller, 'command.close') // no being: as ever
+    assert.equal(calls.length, 2)
+  })
+
+  test('targets that are not fields of the input are refused in an offer', () => {
+    const { offer } = bench()
+    const reply = offer([info('command.a', { input, targets: { nope: 'pane' } }), info('command.b', { input, targets: { pane: '' } }), info('command.c', { input, targets: { pane: 'pane' } })])
+    assert.deepEqual(reply.refused!.map((r) => r.id), ['command.a', 'command.b'])
   })
 })
 

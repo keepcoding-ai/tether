@@ -12,7 +12,10 @@
 export type FunctionHost = 'daemon' | 'main' | 'window'
 /** The sides of the app: the ones that offer their functions over the pipe. */
 export type AppFunctionHost = Exclude<FunctionHost, 'daemon'>
-/** What a function reaches: the caller's desk, or the whole house. */
+/**
+ * What a function acts on: `desk`, the target it is given or, with none, what is on the person's screen; `house`, nothing of a
+ * desk. A being runs one of `desk` only on what is its own, and one of `house` exists only for a being that has the house.
+ */
 export type FunctionScope = 'desk' | 'house'
 
 /** A JSON Schema, as it travels. It may use the shapes the validation of a call knows (src/daemon/functions/validate.ts). */
@@ -30,6 +33,11 @@ export interface FunctionInfo {
   output: JsonSchema
   host: FunctionHost
   scope: FunctionScope
+  /**
+   * The input fields that name a thing somebody owns, and its kind: 'pane', 'desk' or one an extension taught to the reach of the
+   * beings (src/daemon/door/reach.ts). A field holds an id or a list of them. For a being, one it does not reach does not exist.
+   */
+  targets?: Readonly<Record<string, string>>
   /** The input or what it touches may hold a secret: no answer carries a value, neither an output nor an error. */
   secret?: true
   /**
@@ -60,6 +68,8 @@ export type FunctionErrorCode =
   | 'no-app'           // its side of the app is not connected
   | 'app-gone'         // the app left with the call under way: it may or may not have been done
   | 'timeout'          // the app did not answer in time: it may or may not have been done
+  | 'unknown-target'   // refused before it ran: what a field of `targets` names does not exist for this caller
+  | 'other-desk'       // refused before it ran: it acts on the desk on the screen, which is not the caller's
   | 'failed'           // the function failed without a code of its own
 
 export type FunctionOutcome =
@@ -87,7 +97,13 @@ export interface FunctionCall {
   /** The function to run. */
   id: string
   input: Record<string, unknown>
+  /** It was allowed for acting on this desk, the one on the screen: when the window is not on it any more, the call is refused. */
+  desk?: string
 }
+
+/** The refusal of a call that acts on the screen, for a caller that does not own what is there. */
+export const otherDesk = (id: string): { ok: false; code: 'other-desk'; message: string } => (
+  { ok: false, code: 'other-desk', message: `Nothing was run: ${id} acts on the desk on the person's screen, and that desk is not yours.` })
 
 /** Body of `function-result`. One for a call that already ended (deadline) is accepted and ignored. */
 export type FunctionResult =

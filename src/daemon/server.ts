@@ -82,8 +82,6 @@ import { osUser, ProcManager, type GuardOptions } from './proc-manager.ts'
 import { AfarCaps } from './afar-caps.ts'
 import { ownerName, ProcError, WAIT_MAX_MS, type ProcAuthor, type ProcBy } from './procs.ts'
 import { DoorHost } from './door/host.ts'
-import type { CallerSource } from './functions/caller.ts'
-import { FunctionEntry } from './functions/mcp.ts'
 import { processFunctions, type ProcAskRequest } from './functions/processes.ts'
 import { retentionDaysIn, retentionMsOf } from '../../app/shared/resource-life.ts'
 import { typingOf } from './door/typing.ts'
@@ -279,11 +277,6 @@ export interface DaemonOptions {
   userSettings?: UserSettings
   /** The agent door (door/host.ts): the daemon attaches its SlotPort to it and calls its hooks. Default: a door of its own, inert. */
   door?: DoorSeams
-  /**
-   * Who may call the lean MCP entry (functions/mcp.ts) and as whom. Absent, as in tetherd today: the entry does not exist and
-   * nothing listens.
-   */
-  callerSource?: CallerSource
   /** The ceilings on what is made from afar (RR5 M-2, afar-caps.ts; tests lower them). Default: AFAR_CAPS. */
   afarCaps?: AfarCaps
   /**
@@ -630,7 +623,6 @@ class DaemonImpl implements Daemon {
   private panelHostPid: number | undefined
   /** The agent door's hooks (door/port.ts); no-ops while no door service is on. */
   private readonly door: DoorSeams
-  private readonly functionEntry: FunctionEntry | undefined
   private readonly context: ContextService
   private readonly ownContext: boolean
   /** The ceilings on what is made from afar: here, the live one on a `remote` client's start of a slot made from afar. */
@@ -741,7 +733,6 @@ class DaemonImpl implements Daemon {
     this.context = opts.context ?? new ContextService({ exec: this.executor, home: opts.home, log: this.log, compose: (...a) => this.executor.run('contextComposition', a) })
     this.door.attach(this.slotPort())
     this.door.functions?.declare(processFunctions((req, caller) => this.procAsk({ ...req, id: 0, by: caller.by } as ProcAskRequest, 'cli', () => true)))
-    if (opts.callerSource && this.door.functions) this.functionEntry = new FunctionEntry({ registry: this.door.functions, source: opts.callerSource, log: this.log })
   }
 
   /** The slot operations the agent door drives: the same methods the pipe's requests run. */
@@ -928,7 +919,6 @@ class DaemonImpl implements Daemon {
     const relaunch = this.relaunchAtBoot(metas, ownedElsewhere)
     this.booting = Promise.all([hydration, relaunch]).then(() => undefined)
     await served
-    if (!this.closing) await this.functionEntry?.open().catch((e: Error) => this.log(`functions: the entry was not opened (${e.message})`))
     if (this.memoryIntervalMs > 0) {
       this.memoryTimer = setInterval(perf.wrap('timer:memory', () => void this.sampleMemory()), this.memoryIntervalMs)
       this.memoryTimer.unref()
@@ -1451,7 +1441,6 @@ class DaemonImpl implements Daemon {
     if (this.closing) return
     this.closing = true
     perf.stop()
-    await this.functionEntry?.close()
     try { await this.door.closing?.() } catch (e) { this.log(`door closing: ${(e as Error).message}`) }
     if (this.memoryTimer) clearInterval(this.memoryTimer)
     if (this.memoryKick) clearTimeout(this.memoryKick)
