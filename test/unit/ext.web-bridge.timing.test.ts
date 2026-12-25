@@ -438,7 +438,7 @@ describe('web-bridge: daemon host (real vendored bundle, temp home)', () => {
       settings: { get: () => undefined },
       profiles: { get: () => undefined, defaultFor: () => undefined, list: () => [] },
       io: fsIo,
-      synced: createSynced({ id: 'web-bridge', disk: fsSyncedDisk, folder: async () => join(home, 'sync'), machine: async () => 'm', connected: async () => false }),
+      synced: createSynced({ id: 'web-bridge', disk: fsSyncedDisk, folder: async () => join(home, 'sync'), trash: join(home, 'sync-trash'), machine: async () => 'm', connected: async () => false }),
       log: m => log.push(m),
       onSlot: () => toDisposable(() => {}),
       context: INERT_CONTEXT,
