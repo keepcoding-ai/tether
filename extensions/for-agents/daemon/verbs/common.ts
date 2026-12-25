@@ -4,6 +4,7 @@
 // same for the CLI and the MCP tool because both read the same `VerbResult`.
 import { isBeingId } from '../../../../src/daemon/beings/id.ts'
 import type { TetherDaemon, VerbCaller, VerbResult } from '../../../../src/daemon/ext-api.ts'
+import type { DeskMap, DeskMapPane } from '../../../../src/daemon/protocol.ts'
 import { ConductError, conductorRegistry, type Conductor, type ConductorAct, type ConductorTarget } from '../../conductor-api.ts'
 import { capabilityOn, relationOf, type CapabilityId, type Effective, type OwnerId } from '../../rules.ts'
 import type { ScreenReaders } from '../../screen/index.ts'
@@ -101,10 +102,15 @@ export function optNumber(args: Record<string, unknown>, key: string): number | 
 
 // ---- panes ------------------------------------------------------------------------------------
 
+/** Every pane of the map outside the desks: `drawer` is only the first of the drawers. */
+export function drawerPanes(map: DeskMap | undefined): DeskMapPane[] {
+  return [...new Map([...(map?.drawer ?? []), ...(map?.drawers ?? []).flatMap((d) => d.panes)].map((p) => [p.id, p])).values()]
+}
+
 /** The pane's type in the desk map (a slot's pane: 'terminal'); a slot with no pane yet reads as 'terminal'. */
 export function paneTypeOf(deps: VerbDeps, paneId: string): string | undefined {
   const map = deps.api.desks.map()
-  const hit = map?.desks.flatMap((d) => d.panes).find((p) => p.id === paneId) ?? map?.drawer.find((p) => p.id === paneId)
+  const hit = map?.desks.flatMap((d) => d.panes).find((p) => p.id === paneId) ?? drawerPanes(map).find((p) => p.id === paneId)
   return hit?.type ?? (deps.api.slots.get(paneId) ? 'terminal' : undefined)
 }
 
@@ -135,15 +141,22 @@ export function resolveIn(deps: VerbDeps, pool: Iterable<string>, guia: string):
   return named[0]
 }
 
-/** The panes an owner has to do with: given to it, in its desks, or its own. A superset; `relationOf` says what it may do. */
+/**
+ * The panes an owner has to do with: given to it, in its desks, or its own; for a being that reaches every desk, all there are.
+ * A superset; `relationOf` says what it may do.
+ */
 export function poolOf(deps: VerbDeps, owner: OwnerId): Set<string> {
+  if (deps.store.commandsAll(owner)) {
+    const map = deps.api.desks.map()
+    return new Set([...(map?.desks.flatMap((d) => d.panes) ?? []), ...drawerPanes(map)].map((p) => p.id).concat(deps.api.slots.list().map((s) => s.slotId)))
+  }
   const pool = deps.store.panesOf(owner)
   if (isBeingId(owner)) pool.delete(owner) // a being is no pane
   return pool
 }
 
 export function relation(deps: VerbDeps, owner: OwnerId, paneId: string): { eff: Effective; rel: 'command' | 'view' | undefined } {
-  const eff = deps.store.effectiveOf(paneId)
+  const eff = deps.store.effectiveFor(owner, paneId)
   return { eff, rel: relationOf(eff, owner) }
 }
 

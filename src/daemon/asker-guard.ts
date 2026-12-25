@@ -46,6 +46,8 @@ export const ASKER_RULES: Readonly<Record<ClientMessage['t'], Rule>> = {
   'pause-start': 'person', 'pause-remove': 'person', 'pause-cancel': 'person', 'pause-resume': 'person', 'pause-more-answer': 'person',
   'desk-map': 'person', 'object-set': 'person', 'habit': 'person', 'habits-apply': 'person', 'agent-opened': 'person',
   'decision-hold': 'person', 'decision-release': 'person',
+  // Who the beings are and how far each reaches. There is no verb for it either (beings/registry.ts).
+  'being-list': 'person', 'being-add': 'person', 'being-remove': 'person', 'being-renew': 'person', 'being-reach': 'person',
 
   'proc-list': 'free', 'proc-info': 'free', 'proc-start': 'free', 'proc-stop': 'free', 'proc-restart': 'free', 'proc-adopt': 'free',
   'proc-note': 'free', 'proc-forget': 'free', 'proc-resources': 'free', 'proc-reserved': 'free', 'proc-restore': 'free', 'proc-empty': 'free',

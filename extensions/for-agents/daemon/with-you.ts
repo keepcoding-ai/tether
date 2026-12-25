@@ -208,7 +208,7 @@ export class WithYou {
   /** An owner asks for a pane it commands (the verb checked the command). */
   async request(paneId: string, by: OwnerId): Promise<RequestAnswer> {
     const cfg = this.config()
-    const eff = this.store.effectiveOf(paneId)
+    const eff = this.store.effectiveFor(by, paneId)
     const target = eff.hand === 'owner'
       ? { state: 'owner' as const }
       : { state: 'user' as const, hand: this.handOf(paneId), quiet: this.quiet.get(paneId) }
@@ -233,8 +233,7 @@ export class WithYou {
     const hand = this.handOf(paneId)
     const now = this.clock.now()
     // Turned off while a request was open, or the pane is no longer hers to give (revoked, given to another): it just goes.
-    const eff = this.store.effectiveOf(paneId)
-    if (cfg.nudgeMs === undefined || eff.commander !== ask.by) { this.clearAsk(paneId); return }
+    if (cfg.nudgeMs === undefined || this.store.effectiveFor(ask.by, paneId).commander !== ask.by) { this.clearAsk(paneId); return }
     const step = askStep(ask, { now, hand, unsent: this.unsent(paneId), typed: this.typed.has(paneId) })
     if (step.do === 'wait') {
       if (step.at !== undefined) this.schedule(paneId, step.at)
@@ -249,7 +248,9 @@ export class WithYou {
       // This service hears the change of the objects before notices.ts does (daemon.ts wires it first), so when she gave the
       // pane back herself the reason is read in this same dispatch; on a timeout the hand's event fires before `giveBack`
       // resolves. Either way the reason never outlives the change it explains.
-      this.reasons.set(paneId, text)
+      // The hand notice goes to the pane's owner: a being that asked for a pane it does not own is told here.
+      if (this.store.effectiveOf(paneId).commander === ask.by) this.reasons.set(paneId, text)
+      else this.tell(ask.by, text)
       this.clearAsk(paneId)
       if (hand) {
         this.store.giveBack({ pane: paneId })

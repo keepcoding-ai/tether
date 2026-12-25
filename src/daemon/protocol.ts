@@ -3,6 +3,7 @@
 // Terminal bytes travel as UTF-8 strings (node-pty emits strings).
 
 import type { ReportedFailure } from '../../app/shared/external-faults.ts'
+import type { BeingReach } from './beings/registry.ts'
 import type { ProcProblem } from './proc-problems.ts'
 import type { AgentName, Binding, SlotCreator, SlotWant } from '../core/event.ts'
 import type { PerfSnapshot } from '../core/perf.ts'
@@ -483,6 +484,19 @@ export type Request =
   /** Drops that hold, also one still opening. One that is not there is `ok`. */
   | { t: 'decision-release'; id: number; hold: string }
   /**
+   * The beings, the agents living outside the tether (beings/registry.ts). The person's alone: never an agent's, never from afar.
+   * `being` is an id. Reply: `beings` to `being-list`, `being` to the others (of a removed one, as it was). No reply carries a
+   * key, only the path of its file. Daemons before these requests answer bad-request.
+   */
+  | { t: 'being-list'; id: number }
+  /** Registers one and writes its key; with no `desks` and `house` it is born isolated. */
+  | { t: 'being-add'; id: number; name: string; desks?: BeingReach['desks']; house?: BeingReach['house'] }
+  | { t: 'being-remove'; id: number; being: string }
+  /** A new key in the same file; the old one stops working. */
+  | { t: 'being-renew'; id: number; being: string }
+  /** How far it reaches; what is not given stays. It holds from its next call on. */
+  | { t: 'being-reach'; id: number; being: string; desks?: BeingReach['desks']; house?: BeingReach['house'] }
+  /**
    * Politely ask agents to stop at a safe point. One batch at a time: with one active, the slots not yet in it are added
    * to it (`pause-active` only when none is). `slotIds`: those slots (unknown, shell, dead, asleep or suspended ones stay
    * out; an idle agent enters already stopped); omitted = every agent slot mid-turn (`turn === 'busy'`). `deadlineMs`:
@@ -594,6 +608,16 @@ export type ClientMessage = Request | Notice
 
 // --- daemon → client ------------------------------------------------------------------------
 
+/** A being as the person's clients see it. */
+export interface BeingInfo {
+  id: string
+  name: string
+  createdAt: string
+  reach: BeingReach
+  /** The file that holds its key. */
+  keyPath: string
+}
+
 export type Reply =
   | {
       t: 'ok'
@@ -668,6 +692,10 @@ export type Reply =
       verbs?: { ns: string; name: string; help: string; input: Record<string, unknown>; positional?: string[] }[]
       /** verb. */
       verb?: { text: string; data?: unknown; isError?: boolean }
+      /** being-list. */
+      beings?: BeingInfo[]
+      /** being-add / being-remove / being-renew / being-reach. */
+      being?: BeingInfo
       /** object-get. */
       objects?: { desk: Record<string, Record<string, unknown>>; pane: Record<string, Record<string, unknown>> }
       /** ext-request: what the extension's handler returned (any JSON). */

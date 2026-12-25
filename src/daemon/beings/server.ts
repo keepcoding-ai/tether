@@ -40,7 +40,7 @@ export interface BeingEvent {
 
 const INSTRUCTIONS = [
   'Este servidor é a porta do tether, um terminal de agentes, para você, um ser que vive fora dele.',
-  'As ferramentas mostram e alcançam só o que é seu: as mesas que a pessoa deu a você e as guias que você abriu.',
+  'As ferramentas mostram e alcançam só o que a pessoa lhe abriu: as suas mesas e as guias que você abriu ou, se ela decidiu assim, todas as mesas do tether. Só ela muda isso, e a mudança vale já na sua próxima chamada.',
   `O que acontece chega como \`${BEING_EVENT}\`; os campos são gravados pelo tether, nunca por quem escreveu o corpo (\`body\`).`,
   'Com `from.role` igual a `user` ou `moderator`, quem fala é a pessoa dona deste tether; com `member`, outro agente; com `system`, o próprio tether.',
 ].join(' ')
@@ -115,6 +115,7 @@ export class BeingServer {
     if (this.started) return this.turn
     this.started = true
     this.subs.push(this.opts.registry.onDidChange(({ type, being }) => {
+      if (type === 'reach') return // the key is the same: a new grant would end the session
       if (type === 'removed') this.dropped(being.id)
       else this.grant(being)
       void this.settle()

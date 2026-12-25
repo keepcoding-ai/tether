@@ -115,7 +115,7 @@ export interface DoorAgentDesks {
   actOn?(slotId: string, paneId: string, act: 'use' | 'open-close'): 'ok' | 'not-commanded' | 'with-user' | 'off'
   /** The desk's live owner, an agent's slot or a being's id. Absent: no being reaches any desk (reach.ts). One lookup: asked once per desk listed. */
   ownerOf?(deskId: string): string | undefined
-  /** The agent that commands the pane while the hand is not with the person: what is typed in it may be that agent's. */
+  /** The agent that commands the pane while the hand is not with the person, or the one whose typing is reaching it now: what is typed in it may be that agent's. */
   commanderOf?(paneId: string): string | undefined
 }
 
@@ -434,7 +434,10 @@ export interface DoorObjects {
 // ---- reach -----------------------------------------------------------------------------------
 
 export interface ReachTarget {
-  /** 'pane' and 'desk' are the core's; an extension teaches its own. */
+  /**
+   * The core's: 'pane' and 'desk'; 'desks' with the id 'all' (it reaches and commands every desk and pane there is, whoever owns
+   * them); 'house' with the id 'house' (the tether itself). An extension teaches its own.
+   */
   kind: string
   id: string
 }

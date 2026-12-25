@@ -1,6 +1,7 @@
 // A lab bench: the app (window hidden) and a tetherd of this tree, on a home, a preferences folder and a pipe of their own under
 // --root, with the asked beings registered. One foreground command that stays up until it is stopped:
-//   node clients/being/bench.mjs --root <dir> --being <Name> [--being <Name>]
+//   node clients/being/bench.mjs --root <dir> --being <Name> [--being <Name>] [--total <Name>]
+// --being registers an isolated being; --total, one that reaches every desk and the tether itself, also when it exists already.
 // It stops only what is its own: the processes it started, found by their pid files and by executables inside its home. When it
 // is killed with no signal, the next start on the same root stops what was left.
 import { execFileSync, spawn } from 'node:child_process'
@@ -20,8 +21,8 @@ function fail(message) {
   process.exit(1)
 }
 
-const { values } = parseArgs({ options: { root: { type: 'string' }, being: { type: 'string', multiple: true } } })
-if (!values.root) fail('uso: node clients/being/bench.mjs --root <pasta> --being <Nome> [--being <Nome>]')
+const { values } = parseArgs({ options: { root: { type: 'string' }, being: { type: 'string', multiple: true }, total: { type: 'string', multiple: true } } })
+if (!values.root) fail('uso: node clients/being/bench.mjs --root <pasta> --being <Nome> [--being <Nome>] [--total <Nome>]')
 const root = resolve(values.root)
 const home = join(root, 'home')
 const userDir = join(root, 'user')
@@ -133,8 +134,13 @@ await registry.ready
 for (const name of values.being ?? []) {
   if (!registry.list().some((b) => b.name === name.trim())) await registry.add(name)
 }
+const TOTAL = { desks: 'all', house: 'yes' }
+for (const name of values.total ?? []) {
+  const known = registry.list().find((b) => b.name === name.trim())
+  await (known ? registry.setReach(known.id, TOTAL) : registry.add(name, TOTAL))
+}
 const beings = registry.list()
-if (beings.length === 0) fail('nenhum ser registrado: passe --being <Nome>')
+if (beings.length === 0) fail('nenhum ser registrado: passe --being <Nome> ou --total <Nome>')
 
 const main = join(tree, 'app', 'dist', 'main.cjs')
 if (!existsSync(main)) fail(`falta ${main}: rode npm run app:build nesta árvore`)
@@ -184,7 +190,7 @@ if (!stopping) {
     'bancada no ar (Ctrl+C para parar)',
     `casa:      ${home}`,
     `endereço:  ${endpointFile}`,
-    ...beings.map((b) => `chave:     ${beingKeyPath(home, b.id)}  (${b.id})`),
+    ...beings.map((b) => `chave:     ${beingKeyPath(home, b.id)}  (${b.id}, mesas: ${b.reach.desks === 'all' ? 'todas' : 'as dele'}, casa: ${b.reach.house === 'yes' ? 'sim' : 'não'})`),
     `log:       ${benchLog}`,
     `log tetherd: ${join(home, 'tetherd.log')}`,
     `pids:      bancada ${process.pid}, app ${app.pid}, tetherd ${tetherd}`,

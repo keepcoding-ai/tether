@@ -32,6 +32,7 @@ async function deskForBeing(deps: VerbDeps, caller: VerbCaller, from: string | u
   const cameFrom = from === undefined ? undefined : deps.api.desks.deskOf(from)?.id ?? from
   const hit = mine.find((d) => d.id === cameFrom) ?? (mine.length === 1 ? mine[0] : undefined)
   if (hit) return hit.id
+  if (cameFrom !== undefined && deps.api.desks.map()?.desks.some((d) => d.id === cameFrom && d.kind === 'queue') && deps.store.commandsDesk(caller.slotId, cameFrom)) return cameFrom
   if (mine.length > 1) refuse('which-desk', `você tem mais de uma mesa; diga em qual abrir (desk): ${mine.map((d) => `${d.id} (${d.name})`).join(', ')}`, { desks: mine })
   if (!cwd) refuse('bad-request', NO_FOLDER)
   return (await firstDesk(deps, caller)).id
@@ -124,6 +125,7 @@ export const openVerb: VerbDef = {
       ...(computer !== undefined ? { ext: { [COMPUTER_EXT]: { [COMPUTER_OPTION]: computer } } } : {}),
     })
     const paneId = slot.slotId
+    if (caller.being) await deps.store.bornPane(paneId, deskId, owner)
     deps.api.desks.agentOpened(owner, deskId)
     deps.api.desks.noteHabit(deskId, { folder: cwd, ...(profile ? { profileId: profile } : {}) })
     touch(deps, paneId, owner, 'open')

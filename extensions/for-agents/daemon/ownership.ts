@@ -3,8 +3,12 @@
 // three scopes, the forgotten owner's mark, the last act). It holds no rule of its own: who commands what is rules.ts; who
 // may give or revoke is `mayGiveOrRevoke`; a desk that takes no owner is `deskAcceptsOwner`. Every write is one key of one
 // object, so the reconciler (reconcile.ts) learns of it from `objects.onDidChange` like it learns of the app's writes.
+//
+// A being the person let reach every desk commands every pane without owning it: `commandsAll` asks it of the door's reach, and
+// `effectiveFor`, `commandsDesk` and `mayGive` are where it counts. What is about the owner (the hold, the route, the notices)
+// reads `effectiveOf`, which knows owners only.
 import { isBeingId } from '../../../src/daemon/beings/id.ts'
-import type { DoorDesks, DoorObjects } from '../../../src/daemon/ext-api.ts'
+import type { DoorDesks, DoorObjects, DoorReach } from '../../../src/daemon/ext-api.ts'
 import {
   OBJECT_KEYS, agentDeskOf, deskAcceptsOwner, effective, mayGiveOrRevoke,
   type DeskFacts, type Effective, type Frozen, type Hand, type Inventory, type LastAct, type OwnerId, type Ownership, type PaneFacts,
@@ -74,10 +78,12 @@ export class OwnershipStore {
   private readonly frozenSet = new Set<OwnerId>()
 
   private readonly log: (msg: string) => void
+  private readonly reach: Pick<DoorReach, 'sees'> | undefined
   /** The 'owner' keys (`kind:id`) this store is writing now: their change event is its own, already logged. */
   private readonly ownWrites = new Set<string>()
 
-  constructor(objects: DoorObjects, desks: DoorDesks, now: () => string = () => new Date().toISOString(), log: (msg: string) => void = () => {}) {
+  constructor(objects: DoorObjects, desks: DoorDesks, now: () => string = () => new Date().toISOString(), log: (msg: string) => void = () => {}, reach?: Pick<DoorReach, 'sees'>) {
+    this.reach = reach
     this.objects = objects
     this.desks = desks
     this.now = now
@@ -163,6 +169,35 @@ export class OwnershipStore {
     return effective(this.paneFacts(paneId), this.deskOfPane(paneId), this.frozenSet)
   }
 
+  /** The person let this being reach every desk: it commands what others own, and what nobody does. Asked anew each time. */
+  commandsAll(who: OwnerId): boolean {
+    return isBeingId(who) && this.reach?.sees(who, { kind: 'desks', id: 'all' }) === true
+  }
+
+  /**
+   * The ownership of a pane as `who` acts on it: `effectiveOf`, but with a being that reaches every desk as the commander of any
+   * pane that exists. The hand stays as it is: with the person on what she took or paused, and everywhere for a being she paused.
+   */
+  effectiveFor(who: OwnerId, paneId: string): Effective {
+    const eff = this.effectiveOf(paneId)
+    if (eff.commander === who || !this.commandsAll(who) || !this.reach!.sees(who, { kind: 'pane', id: paneId })) return eff
+    const { viewer: _, ...rest } = eff
+    // On a pane somebody owns the hand is already told by `effectiveOf`.
+    const hand = eff.commander === undefined ? this.paneFacts(paneId).hand ?? this.deskOfPane(paneId)?.hand : undefined
+    const why = eff.handWhy ?? hand?.why ?? (this.frozenSet.has(who) ? 'paused' : undefined)
+    return { ...rest, commander: who, ...(why ? { hand: 'user', handWhy: why } : { hand: 'owner' }) }
+  }
+
+  /** Whether `who` rules the desk: its live owner, or a being that reaches every desk. */
+  commandsDesk(who: OwnerId, deskId: string): boolean {
+    return ownsDesk(this, who, deskId) || (this.commandsAll(who) && this.reach!.sees(who, { kind: 'desk', id: deskId }))
+  }
+
+  /** Whether `who` gives and revokes the pane (rules.ts `mayGiveOrRevoke`), or reaches every desk. */
+  mayGive(who: Who, paneId: string): boolean {
+    return mayGiveOrRevoke(who, this.deskOfPane(paneId)) || (this.commandsAll(who) && this.reach!.sees(who, { kind: 'pane', id: paneId }))
+  }
+
   /** The two inventories a pane's capability is read from (rules.ts `capabilityOn`). */
   inventoryOf(paneId: string): { desk?: Inventory; pane?: Inventory } {
     const desk = this.desks.deskOf(paneId)
@@ -235,12 +270,22 @@ export class OwnershipStore {
   }
 
   /**
+   * A pane a being opened in a desk that is not its own: it is born its owner, as nobody else would tell it what happens there.
+   * In a desk of its own the pane needs nothing: the desk's owner commands it.
+   */
+  async bornPane(paneId: string, deskId: string, being: OwnerId): Promise<void> {
+    if (ownsDesk(this, being, deskId)) return
+    await this.writeOwner('pane', paneId, { owner: being, since: this.now(), givenBy: being })
+    this.traceOwner('deu', 'pane', paneId, being, being, this.route(being))
+  }
+
+  /**
    * Agent `by` giving an agent desk to `to`: refused to itself (`self`) and to an agent whose own pane it does not command now
    * (`not-governed`; governing is `effective()` on that pane, so it does not pass down a chain). `nameOf` names them in the text.
    */
   refuseAgentGift(by: OwnerId, to: OwnerId, nameOf: (id: OwnerId) => string = (id) => id): void {
     if (to === by) throw new OwnershipRefusal('self', 'um agente não dá uma mesa de agente a si mesmo: quem dá uma mesa a você é a pessoa')
-    if (this.effectiveOf(to).commander !== by) {
+    if (this.effectiveFor(by, to).commander !== by) {
       throw new OwnershipRefusal('not-governed', `você não governa ${nameOf(to)}: só se dá uma mesa de agente a um agente que você comanda (a guia dele numa mesa sua, ou dada a você); governar não passa adiante`)
     }
   }
@@ -312,7 +357,7 @@ export class OwnershipStore {
    * it is: a pane the person took stays with the person until she gives it back.
    */
   async givePane(paneId: string, to: OwnerId, by: Who = 'user'): Promise<Ownership> {
-    if (!mayGiveOrRevoke(by, this.deskOfPane(paneId))) throw new OwnershipRefusal('not-owner', `só a pessoa ou o dono da mesa dá a guia ${paneId}`)
+    if (!this.mayGive(by, paneId)) throw new OwnershipRefusal('not-owner', `só a pessoa ou o dono da mesa dá a guia ${paneId}`)
     const value: Ownership = { owner: to, since: this.now(), givenBy: by }
     await this.writeOwner('pane', paneId, value)
     this.traceOwner('deu', 'pane', paneId, to, by, this.route(by))
@@ -321,7 +366,7 @@ export class OwnershipStore {
 
   /** Takes a pane's own owner away (it falls back to the desk's owner, or to the person). Same permission as giving. */
   async revokePane(paneId: string, by: Who = 'user'): Promise<void> {
-    if (!mayGiveOrRevoke(by, this.deskOfPane(paneId))) throw new OwnershipRefusal('not-owner', `só a pessoa ou o dono da mesa revoga a guia ${paneId}`)
+    if (!this.mayGive(by, paneId)) throw new OwnershipRefusal('not-owner', `só a pessoa ou o dono da mesa revoga a guia ${paneId}`)
     const was = asOwnership(this.objects.get('pane', paneId, OBJECT_KEYS.owner))
     if (!was) throw new OwnershipRefusal('not-given', `a guia ${paneId} não foi dada a ninguém`)
     await this.writeOwner('pane', paneId, undefined)

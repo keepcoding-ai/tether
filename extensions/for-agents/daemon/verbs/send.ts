@@ -16,7 +16,7 @@ import { awakeTarget, commanded, conductorFor, GUIA_PROP, ok, optFlag, paneName,
 /** Delivers `body` to a pane in the owner's envelope; the receipt as the verb's data. */
 export async function deliverAsOwner(deps: VerbDeps, caller: VerbCaller, paneId: string, body: string): Promise<Record<string, unknown>> {
   const receipt = await deps.api.delivery.deliver(paneId, { kind: 'message', from: { name: paneName(deps, caller.slotId), id: caller.slotId, role: 'owner' }, body })
-  const withUser = receipt.state === 'queued' && deps.store.effectiveOf(paneId).hand === 'user'
+  const withUser = receipt.state === 'queued' && deps.store.effectiveFor(caller.slotId, paneId).hand === 'user'
   return { id: receipt.id, state: receipt.state, ...(withUser ? { why: 'with-user' } : {}), ...(receipt.unsent ? { unsent: true } : {}) }
 }
 
@@ -80,6 +80,21 @@ export const sendVerb: VerbDef = {
   },
 }
 
+/**
+ * A pane nobody owns, commanded by a being that reaches every desk, on an engine with no way inside: the delivery types only in
+ * a pane an owner holds, so a message queued there would never leave. It is typed now, or refused with the reason.
+ */
+async function typeUnheld(deps: VerbDeps, caller: VerbCaller, paneId: string, target: ConductorTarget, conductor: Conductor, ctx: ConductorContext, text: string): Promise<VerbResult> {
+  const slot = deps.api.slots.get(paneId)
+  const name = paneName(deps, paneId)
+  if (deps.gate.check(paneId, caller.slotId)) refuse('with-user', 'a guia está com a pessoa agora; nada foi enviado')
+  if (slot?.status !== 'running') refuse('not-running', `a guia ${name} não está rodando; nada foi enviado`)
+  if (slot.turn === 'busy' || slot.attention === 'waiting' || deps.api.delivery.pausedSince?.(paneId) !== undefined || !deps.api.delivery.quiet(paneId) || !(await idleOnScreen(target, ctx))) {
+    refuse('busy', `a guia ${name} não está livre e o motor dela só recebe pelo terminal; nada foi enviado. Tente quando o turno acabar`)
+  }
+  return (await typeThroughConductor(deps, caller, paneId, conductor, ctx, text)) ?? refuse('with-user', 'a guia está com a pessoa agora; nada foi enviado')
+}
+
 async function sendOn(deps: VerbDeps, caller: VerbCaller, paneId: string, target: ConductorTarget, conductor: Conductor, ctx: ConductorContext, text: string, raw: boolean): Promise<VerbResult> {
   if (!raw) {
     // The core's `pathOf` already says 'terminal' only for a pane held, alive, out of a turn, with nothing waiting for an answer
@@ -88,6 +103,7 @@ async function sendOn(deps: VerbDeps, caller: VerbCaller, paneId: string, target
       const typed = await typeThroughConductor(deps, caller, paneId, conductor, ctx, text)
       if (typed) return typed
     }
+    if (deps.store.effectiveOf(paneId).commander === undefined && deps.api.delivery.routeOf(paneId) === 'wait') return typeUnheld(deps, caller, paneId, target, conductor, ctx, text)
     const data = await deliverAsOwner(deps, caller, paneId, text)
     touch(deps, paneId, caller.slotId, 'send')
     if (data.unsent) refuse('unsent', `o texto ficou na caixa de ${paneName(deps, paneId)} sem o Enter (a guia mudou de mãos ou o usuário digitou); não foi enviado`, { id: data.id })

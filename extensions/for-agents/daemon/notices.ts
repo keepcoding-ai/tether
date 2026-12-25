@@ -422,7 +422,8 @@ export class Notices {
     const name = nameOf(e.id)
     const panes = [e.id]
     if (next !== undefined && next !== e.id) {
-      told(next, `você recebeu a guia ${name}`, panes)
+      // A pane a being just opened (`bornPane`) is no news to it either.
+      if (!(isBeingId(next) && v?.givenBy === next)) told(next, `você recebeu a guia ${name}`, panes)
       // The desk's owner no longer commands it: it only sees.
       const deskOwner = this.wiring.store.deskOfPane(e.id)?.owner
       if (deskOwner && !deskOwner.ended && deskOwner.owner !== next && deskOwner.owner !== e.id) {
