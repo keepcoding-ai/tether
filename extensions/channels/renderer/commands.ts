@@ -11,6 +11,8 @@ import type { MemberMenuSource } from './local-panes.ts'
 import { BROADCAST_NAME_PICK, broadcastCreateRow } from './broadcast-rules.ts'
 import { agentBoxItem, agentsPage, boxTags, chipsOf, MEMBERS_PACK, membersArgs, membersDesks, noDeskRow, outsideAgents, type BoxAgent } from './members-box.ts'
 import { CHANNEL_PANE_PREFIX, CMD, channelIdOfPane } from '../manifest.ts'
+import { withInput } from '../../command-input.ts'
+import { agentActs } from './agent-acts.ts'
 import { paneStateOf, type PaneStateFacts } from '../../../app/shared/pane-state.ts'
 import {
   NAME_PICK, PICK, GIVE_SELF, giveFolds, giveItems, RENAME_NAME_PICK, renameRow, agentLabel, channelPick, closeDialog, createRow, failedDialog, findChannel, joinItems, joinResultDialog, memberItem, memberItems, muteDialog, openGroupFolds, pickFolds, removeDialog, reopenDialog,
@@ -132,6 +134,8 @@ export async function starChannel(ui: TetherUi, channelId: string, on: boolean):
 export interface CommandDeps {
   /** Opens the channel's pane or brings the one that exists forward (P3). */
   open(channelId: string, name?: string): void
+  /** Opens it on a desk, behind, the person staying where she is; false when it has a pane already or the desk refuses. */
+  openOn(channelId: string, deskId: string, name?: string): boolean
   directory: Directory
   /** The member's menu of the channel's view (local-panes.ts `memberMenu`): the rows of the members' box take it for their bar and menu. */
   memberMenu?(channelId: string): MemberMenuSource | undefined
@@ -554,12 +558,13 @@ export function createCommands(ui: TetherUi, deps: CommandDeps): Disposable[] {
     return id !== undefined && id.startsWith(CHANNEL_PANE_PREFIX) ? channelIdOfPane(id) : undefined
   }
   const ASKS_CHANNEL = new Set<string>([CMD.join, CMD.remove, CMD.mute, CMD.unmute, CMD.deafen, CMD.undeafen, CMD.members, CMD.close, CMD.reopen])
+  const acts = agentActs(ui, { directory: dir, openOn: deps.openOn, memberText })
   const disposables: Disposable[] = handlers.map(([id, fn]) =>
-    ui.commands.registerCommand(id, (_source, raw) => {
+    ui.commands.registerCommand(id, withInput(acts[id]!, (_source, raw) => {
       const arg = argOf(raw)
       const here = arg.channel === undefined && ASKS_CHANNEL.has(id) ? activeChannel() : undefined
       return fn(here !== undefined ? { ...arg, channel: here } : arg)
-    }))
+    })))
 
   // Test hook: fires a command as a menu does (a picker waits for the person, so it never resolves with the flow).
   ui.test.expose('run', (id: string, raw?: unknown): void => { void ui.commands.run(id, raw) })
