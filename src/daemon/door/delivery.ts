@@ -84,6 +84,8 @@ export interface DeliveryOptions {
    * it is resumed; the queue goes on its own once the agent is up (the `stateChanged` and stream edges).
    */
   wake?(slotId: string): void
+  /** Runs what the delivery does for everybody (the queues, the listeners) out of a being's scope (reach.ts). */
+  outside?<T>(fn: () => T): T
 }
 
 const codeSuffix = (e: unknown): string => { const c = errorCode(e); return c === undefined ? '' : ` (${c})` }
@@ -205,6 +207,8 @@ export class DeliveryService {
       if (open && this.queues.has(slotId)) void this.kick(slotId)
     })
   }
+
+  private outside<T>(fn: () => T): T { return this.opts.outside ? this.opts.outside(fn) : fn() }
 
   // ---- server hooks (through DoorHost) ---------------------------------------------------------
 
@@ -459,7 +463,7 @@ export class DeliveryService {
     if (pending && this.scheduled.has(slotId)) return pending
     this.scheduled.add(slotId)
     const run = (pending ?? Promise.resolve())
-      .then(() => { this.scheduled.delete(slotId); return this.pump(slotId) })
+      .then(() => { this.scheduled.delete(slotId); return this.outside(() => this.pump(slotId)) })
       .catch((e: unknown) => this.opts.log(`door: entrega para ${slotId} falhou: ${message(e)}`))
     this.pumps.set(slotId, run)
     void run.then(() => { if (this.pumps.get(slotId) === run) this.pumps.delete(slotId) })
@@ -617,7 +621,7 @@ export class DeliveryService {
     const r = this.receipt(item, state, undefined, unsent)
     for (const l of [...this.listeners]) {
       if (l.ext !== '' && l.ext !== item.ext) continue
-      try { l.fn(r) } catch (e) { this.opts.log(`door: ouvinte da entrega falhou: ${message(e)}`) }
+      try { this.outside(() => l.fn(r)) } catch (e) { this.opts.log(`door: ouvinte da entrega falhou: ${message(e)}`) }
     }
   }
 

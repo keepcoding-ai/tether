@@ -9,6 +9,7 @@ import type { SlotMeta } from '../../core/event.ts'
 import type { DeskMap, DeskMapDesk, DeskMapPane, SlotState } from '../protocol.ts'
 import { DoorError, type DoorReplyBody, type DoorRequestHandler, type SlotPort } from './port.ts'
 import type { PaneAct, PaneVerdict } from '../asker-guard.ts'
+import type { Reach } from './reach.ts'
 import type { DoorAgentDesks, DoorDesks } from './types.ts'
 import { HabitKeeper, type Habits } from './habits.ts'
 import { placeFor, type DeskInfo, type Origin, type Placement } from '../../core/desk-affinity.ts'
@@ -17,6 +18,8 @@ export interface DeskServiceOptions {
   log: (msg: string) => void
   /** The folder's canonical form for the habits (the real one by default). */
   canonical?: (path: string) => string
+  /** In a being's call, only the desks and panes it reaches are there. Absent: nothing is hidden. */
+  reach?: Reach
 }
 
 export function desksPath(home: string): string {
@@ -86,6 +89,7 @@ export function findDesk(map: DeskMap | undefined, ref: string): DeskLookup {
 
 export class DeskService implements DoorDesks {
   private readonly log: (msg: string) => void
+  private readonly reach: Reach | undefined
   private port: SlotPort | undefined
   private current: DeskMap | undefined
   private currentText: string | undefined
@@ -114,6 +118,7 @@ export class DeskService implements DoorDesks {
 
   constructor(opts: DeskServiceOptions) {
     this.log = opts.log
+    this.reach = opts.reach
     this.habits = new HabitKeeper({ log: opts.log, ...(opts.canonical ? { canonical: opts.canonical } : {}) })
     this.ready = new Promise<void>((resolve) => { this.resolveReady = resolve })
   }
@@ -139,12 +144,35 @@ export class DeskService implements DoorDesks {
 
   // ---- DoorDesks ---------------------------------------------------------------------------------
 
-  map(): DeskMap | undefined { return this.current }
+  /** In a being's call, the part of the map it reaches. */
+  map(): DeskMap | undefined {
+    const map = this.current
+    const reach = this.reach
+    if (!map || reach?.current() === undefined) return map
+    const reached = (p: DeskMapPane): boolean => !reach.hides('pane', p.id)
+    const drawers = map.drawers?.map((d) => ({ id: d.id, panes: d.panes.filter(reached) })).filter((d) => d.panes.length > 0)
+    const onScreen = this.onScreen()
+    return {
+      desks: map.desks.filter((d) => !reach.hides('desk', d.id)),
+      drawer: map.drawer.filter(reached),
+      ...(drawers ? { drawers } : {}),
+      ...(onScreen !== undefined ? { onScreen } : {}),
+    }
+  }
 
-  deskOf(paneId: string): DeskMapDesk | undefined { return this.byPane.get(paneId) }
+  deskOf(paneId: string): DeskMapDesk | undefined {
+    const desk = this.byPane.get(paneId)
+    return desk && !this.reach?.hides('desk', desk.id) ? desk : undefined
+  }
 
   /** The desk on the app's screen, as the last map said (machine state, never synced); undefined when it did not say. */
-  onScreen(): string | undefined { return this.current?.onScreen }
+  onScreen(): string | undefined {
+    const id = this.current?.onScreen
+    return id !== undefined && !this.reach?.hides('desk', id) ? id : undefined
+  }
+
+  /** The desk's live owner, as the agent extension says. */
+  ownerOf(deskId: string): string | undefined { return this.agents?.ownerOf?.(deskId) }
 
   /** The app suspended this pane to save resources (map `suspended`): anything that needs it resumes it first. */
   isSuspended(paneId: string): boolean { return this.suspendedPanes.has(paneId) }
@@ -170,10 +198,11 @@ export class DeskService implements DoorDesks {
 
   /**
    * The `paneRequest` a slot born in `deskId` carries. With a known map, an unknown desk is refused (`bad-request`); with no
-   * map yet (the app never ran) the request is kept as asked, and a later map that lacks the desk drops it.
+   * map yet (the app never ran) the request is kept as asked, and a later map that lacks the desk drops it. A being is always
+   * refused a desk it does not reach.
    */
   paneRequestFor(deskId: string): { deskId: string } {
-    if (this.current && !this.current.desks.some((d) => d.id === deskId)) throw new DoorError('bad-request', `a mesa ${deskId} não existe`)
+    if (this.reach?.hides('desk', deskId) || (this.current && !this.current.desks.some((d) => d.id === deskId))) throw new DoorError('bad-request', `a mesa ${deskId} não existe`)
     return { deskId }
   }
 
@@ -208,7 +237,7 @@ export class DeskService implements DoorDesks {
 
   /** The desk the caller pointed at (id or unique name); a `DoorError` when there is none, or several (it says their ids). */
   pointed(ref: string): DeskMapDesk {
-    const found = findDesk(this.current, ref)
+    const found = findDesk(this.map(), ref)
     if ('desk' in found) return found.desk
     throw new DoorError('bad-request', found.error === 'ambiguous' ? `há mais de uma mesa chamada "${ref}": use o id (${found.ids.join(', ')})` : `a mesa ${ref} não existe`)
   }
@@ -217,7 +246,7 @@ export class DeskService implements DoorDesks {
 
   /** The desks as the rule sees them; empty before the first map. */
   private infos(): DeskInfo[] {
-    return (this.current?.desks ?? []).map((d) => ({ id: d.id, kind: d.kind, ...(d.asleep ? { asleep: true } : {}) }))
+    return (this.map()?.desks ?? []).map((d) => ({ id: d.id, kind: d.kind, ...(d.asleep ? { asleep: true } : {}) }))
   }
 
   /** The one answer to "in which desk is born what this agent opens": the rule, fed with what the agent has right now. */
@@ -282,7 +311,7 @@ export class DeskService implements DoorDesks {
       this.persist(port.home)
       this.habits.prune(map).catch((e: unknown) => this.log(`door: hábitos não podados: ${(e as Error).message}`))
       port.broadcast({ t: 'desks', map })
-      for (const l of [...this.listeners]) l(map)
+      for (const l of [...this.listeners]) l(map) // the app's request: never in a being's scope
       await this.noteDeskChanges(port, before)
     }
     await this.settleRequests(port, map)

@@ -21,10 +21,11 @@ import { ExtRequestService } from './ext-requests.ts'
 import { DoorMcp } from './mcp.ts'
 import { AttentionRouteService } from './attention-route.ts'
 import { ObjectService } from './objects.ts'
+import { Reach } from './reach.ts'
 import { SlotKeys } from './slot-key.ts'
 import { SlotsService } from './slots.ts'
 import { SuspendWaker } from './suspend.ts'
-import { DOOR_MCP_SERVER, ENV_SLOT_KEY, type DeliveryClaim, type DoorApi, type DoorAttention, type DoorDelivery, type DoorDesks, type DoorEvents, type DoorObjects, type DoorPerson, type DoorRequests, type DoorSlots, type DoorVerbs } from './types.ts'
+import { DOOR_MCP_SERVER, ENV_SLOT_KEY, type DeliveryClaim, type DoorApi, type DoorAttention, type DoorDelivery, type DoorDesks, type DoorEvents, type DoorObjects, type DoorPerson, type DoorReach, type DoorRequests, type DoorSlots, type DoorVerbs } from './types.ts'
 import { VerbRegistry } from './verbs.ts'
 import { AskQueue, ASK_OWNER } from '../ask.ts'
 
@@ -40,6 +41,8 @@ export class DoorHost implements DoorSeams {
   private readonly opts: DoorHostOptions
   private readonly handlers = new Map<string, DoorRequestHandler>()
   private portRef: SlotPort | undefined
+  /** What each being reaches, and the scope its calls run in: the services below read it. */
+  readonly reach = new Reach()
   /** The per-launch slot keys (digests only) that prove a CLI verb call came from that slot's environment. */
   readonly slotKeys = new SlotKeys()
   /** The contributed verbs: the CLI's `verb-list`/`verb` read it here, and the MCP server (D5) reads the same one. */
@@ -74,10 +77,11 @@ export class DoorHost implements DoorSeams {
   constructor(opts: DoorHostOptions) {
     this.opts = opts
     this.suspend = new SuspendWaker({ port: () => this.portRef, panes: () => this.desks, log: (msg) => this.opts.log(msg) })
-    this.verbs = new VerbRegistry({ keys: this.slotKeys, stateOf: (slotId) => this.portRef?.stateOf(slotId) })
-    this.slotsService = new SlotsService(() => this.portRef, (msg) => this.opts.log(msg), () => this.desks, () => ({ isFree: (slotId) => this.delivery.presence.isFree(slotId, Date.now(), 'user'), typedAt: (slotId) => this.delivery.presence.typedAt(slotId, 'user') }), () => this.suspend)
+    this.verbs = new VerbRegistry({ keys: this.slotKeys, stateOf: (slotId) => this.portRef?.stateOf(slotId), reach: this.reach })
+    this.coreReach()
+    this.slotsService = new SlotsService(() => this.portRef, (msg) => this.opts.log(msg), () => this.desks, () => ({ isFree: (slotId) => this.delivery.presence.isFree(slotId, Date.now(), 'user'), typedAt: (slotId) => this.delivery.presence.typedAt(slotId, 'user') }), () => this.suspend, this.reach)
     this.requests.register('read-screen', this.slotsService.handleReadScreen)
-    this.desks = new DeskService({ log: (msg) => this.log(msg) })
+    this.desks = new DeskService({ log: (msg) => this.log(msg), reach: this.reach })
     this.requests.register('desk-map', this.desks.handleMap)
     this.requests.register('place-for-agent', this.desks.handlePlace)
     this.requests.register('habits', this.desks.habits.handleHabits)
@@ -85,7 +89,7 @@ export class DoorHost implements DoorSeams {
     this.requests.register('habits-apply', this.desks.habits.handleHabitsApply)
     this.requests.register('agent-opened', this.desks.handleOpened)
     this.attentionService = new AttentionRouteService(() => this.portRef, (msg) => this.log(msg))
-    this.objects = new ObjectService({ log: (msg) => this.log(msg) })
+    this.objects = new ObjectService({ log: (msg) => this.log(msg), reach: this.reach })
     this.requests.register('object-get', this.objects.handleGet)
     this.requests.register('object-set', this.objects.handleSet)
     this.desks.onDidChange((map) => { this.objects.handleDeskMap(map).catch((e: unknown) => this.log(`objects: ${(e as Error).message}`)) })
@@ -96,9 +100,19 @@ export class DoorHost implements DoorSeams {
     this.requests.register('decision-hold', this.decisions.handleHold)
     this.requests.register('decision-release', this.decisions.handleRelease)
     this.mcp = new DoorMcp({ log: (msg) => this.opts.log(msg), verbs: this.verbs, port: () => this.portRef, onLost: (slotId, lost) => this.mcpLost(slotId, DOOR_MCP_SERVER, lost) })
-    this.delivery = new DeliveryService({ log: (msg) => this.opts.log(msg), mcp: this.mcp, port: () => this.portRef, wake: (slotId) => { this.suspend.resume(slotId, 'entrega') } })
+    this.delivery = new DeliveryService({ log: (msg) => this.opts.log(msg), mcp: this.mcp, port: () => this.portRef, outside: (fn) => this.reach.outside(fn), wake: (slotId) => { this.suspend.resume(slotId, 'entrega') } })
     this.ask = opts.ask ? this.coreAsk() : undefined
     if (opts.ask) this.coreFaultHand()
+  }
+
+  /** The kinds the core knows. The desk's owner comes from the extension that gives desks; with none, no being reaches a desk. */
+  private coreReach(): void {
+    const owns = (beingId: string, deskId: string): boolean => this.desks.ownerOf(deskId) === beingId
+    this.reach.teach('desk', owns)
+    this.reach.teach('pane', (beingId, paneId) => {
+      const desk = this.desks.deskOf(paneId)
+      return (desk !== undefined && owns(beingId, desk.id)) || this.portRef?.meta(paneId)?.createdBy?.slotId === beingId
+    })
   }
 
   /** The ask queue on the core's own parts of the door: verbs and delivery as an extension gets them, under `core`. */
@@ -196,7 +210,8 @@ export class DoorHost implements DoorSeams {
   /** What a slot born now records as its origin (see DeskService.originFor). */
   originFor(deskId: string | undefined): Pick<SlotMeta, 'originDesk' | 'originPending'> { return this.desks.originFor(deskId) }
 
-  stateChanged(state: SlotState): void { this.suspend.stateChanged(state); this.attentionService.stateChanged(state); this.slotsService.stateChanged(state); this.delivery.stateChanged(state) }
+  /** Whoever caused the change, those who hear it work for everybody: never in a being's scope. */
+  stateChanged(state: SlotState): void { this.reach.outside(() => { this.suspend.stateChanged(state); this.attentionService.stateChanged(state); this.slotsService.stateChanged(state); this.delivery.stateChanged(state) }) }
 
   output(slotId: string): void { this.slotsService.output(slotId) }
 
@@ -316,7 +331,13 @@ export class DoorHost implements DoorSeams {
       deciding: () => this.decisions.open,
       onDeciding: (settle) => own.add(this.decisions.guard(ext, settle)),
     }
-    return { slots, desks, verbs, delivery, attention, objects, requests, events, person }
+    const reach: DoorReach = {
+      teach: (kind, resolver) => own.add(this.reach.teach(kind, resolver)),
+      sees: (beingId, target) => this.reach.sees(beingId, target),
+      current: () => this.reach.current(),
+      outside: (fn) => this.reach.outside(fn),
+    }
+    return { slots, desks, verbs, delivery, attention, objects, requests, events, person, reach }
   }
 
   /** Logs through tetherd's log (for the services the next slices add). */

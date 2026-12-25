@@ -10,11 +10,15 @@ import { mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { DisposableStore, toDisposable, type IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import type { DeskMap, ObjectKind } from '../protocol.ts'
+import { isBeingId } from '../beings/id.ts'
 import { DoorError, doorUnavailable, type DoorReplyBody, type DoorRequestHandler, type SlotPort } from './port.ts'
+import type { Reach } from './reach.ts'
 import type { DoorObjects } from './types.ts'
 
 export interface ObjectServiceOptions {
   log: (msg: string) => void
+  /** In a being's call, what it does not reach has no data. Absent: nothing is hidden. */
+  reach?: Reach
 }
 
 export function objectsDir(home: string): string {
@@ -52,6 +56,7 @@ function snapshotOf(space: Space | undefined): Snapshot {
 
 export class ObjectService {
   private readonly log: (msg: string) => void
+  private readonly reach: Reach | undefined
   private port: SlotPort | undefined
   private readonly spaces = new Map<string, Space>()
   private readonly changeListeners = new Set<(ext: string, e: ObjectChange) => void>()
@@ -68,6 +73,7 @@ export class ObjectService {
 
   constructor(opts: ObjectServiceOptions) {
     this.log = opts.log
+    this.reach = opts.reach
     this.ready = new Promise<void>((resolve, reject) => { this.settleReady = { resolve, reject } })
   }
 
@@ -102,13 +108,19 @@ export class ObjectService {
 
   // ---- reads (sync, memory) ---------------------------------------------------------------------
 
+  /** A being's own data sits in the pane object of its id: it always sees it. */
+  private hides(kind: ObjectKind, id: string): boolean {
+    return this.reach !== undefined && this.reach.hides(kind, id) && id !== this.reach.current()
+  }
+
   get<T>(ext: string, kind: ObjectKind, id: string, key: string): T | undefined {
+    if (this.hides(kind, id)) return undefined
     return this.spaces.get(ext)?.[kind].get(id)?.get(key) as T | undefined
   }
 
   entries<T>(ext: string, kind: ObjectKind, key: string): [string, T][] {
     const out: [string, T][] = []
-    for (const [id, keys] of this.spaces.get(ext)?.[kind] ?? []) if (keys.has(key)) out.push([id, keys.get(key) as T])
+    for (const [id, keys] of this.spaces.get(ext)?.[kind] ?? []) if (keys.has(key) && !this.hides(kind, id)) out.push([id, keys.get(key) as T])
     return out
   }
 
@@ -153,7 +165,7 @@ export class ObjectService {
 
   /**
    * A desk-map arrived: a desk it lacks, and a pane it lacks that is not a slot, lose their data. A slot's pane is never dropped
-   * by a map (it lives with the slot, even in a drawer-less moment); the slot's forget drops it.
+   * by a map (it lives with the slot, even in a drawer-less moment); the slot's forget drops it. Nor is a being's, which has no pane.
    */
   async handleDeskMap(map: DeskMap): Promise<void> {
     const port = this.port
@@ -163,7 +175,7 @@ export class ObjectService {
     const panes = new Set<string>(map.drawer.map((p) => p.id))
     for (const d of map.desks) for (const p of d.panes) panes.add(p.id)
     await this.drop('desk', (id) => !desks.has(id))
-    await this.drop('pane', (id) => !panes.has(id) && port.meta(id) === undefined)
+    await this.drop('pane', (id) => !panes.has(id) && port.meta(id) === undefined && !isBeingId(id))
   }
 
   private async drop(kind: ObjectKind, doomed: (id: string) => boolean): Promise<void> {
@@ -179,7 +191,7 @@ export class ObjectService {
       if (gone.length === 0) continue
       for (const g of gone) {
         for (const key of Object.keys(g.data)) port.broadcast({ t: 'object', ext, kind, objectId: g.id, key })
-        for (const l of [...this.dropListeners]) l(ext, g)
+        this.tell(() => { for (const l of [...this.dropListeners]) l(ext, g) })
       }
       await this.persist(port.home, ext)
     }
@@ -187,7 +199,13 @@ export class ObjectService {
 
   private announce(port: SlotPort, ext: string, e: ObjectChange): void {
     port.broadcast({ t: 'object', ext, kind: e.kind, objectId: e.id, key: e.key, ...(e.value === undefined ? {} : { value: e.value }) })
-    for (const l of [...this.changeListeners]) l(ext, e)
+    this.tell(() => { for (const l of [...this.changeListeners]) l(ext, e) })
+  }
+
+  /** The listeners work for everybody: they never run in the scope of the being whose call changed something. */
+  private tell(run: () => void): void {
+    if (this.reach) this.reach.outside(run)
+    else run()
   }
 
   /** The extension's whole space as it is when the write runs; one write at a time, the last state wins. */

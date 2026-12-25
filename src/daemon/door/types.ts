@@ -113,6 +113,8 @@ export interface DoorAgentDesks {
    * hand is not with the person and, for `open-close`, that capability is on. Absent: agents act on their own panes only.
    */
   actOn?(slotId: string, paneId: string, act: 'use' | 'open-close'): 'ok' | 'not-commanded' | 'with-user' | 'off'
+  /** The desk's live owner, an agent's slot or a being's id. Absent: no being reaches any desk (reach.ts). One lookup: asked once per desk listed. */
+  ownerOf?(deskId: string): string | undefined
   /** The agent that commands the pane while the hand is not with the person: what is typed in it may be that agent's. */
   commanderOf?(paneId: string): string | undefined
 }
@@ -149,13 +151,16 @@ export interface DoorDesks {
 // ---- 3. verbs --------------------------------------------------------------------------------
 
 export interface VerbCaller {
-  /** The caller's slot. */
+  /** The caller's slot; for a being (an agent living outside the tether), its id (`being-…`, see `being`). */
   slotId: string
+  /** For a being, a synthetic state (no slot, no process, no folder): only its id and its name mean anything. */
   state: SlotState
   /** The way the call came in. */
   via: 'mcp' | 'cli'
   /** Identity proven by the slot's key (TETHER_SLOT_KEY). Always true over 'mcp'. */
   proven: boolean
+  /** Present only when the caller is a being. The verb then runs in its scope: the door shows it only what the being reaches. */
+  being?: { id: string; name: string }
 }
 
 export interface VerbResult {
@@ -185,6 +190,8 @@ export interface VerbContribution<A = Record<string, unknown>> {
   positional?: readonly string[]
   /** Where it shows. Default: both. */
   exits?: readonly ('mcp' | 'cli')[]
+  /** Offered to beings too (over MCP). Without it the verb does not exist for them: neither listed nor callable. */
+  beings?: true
   run(caller: VerbCaller, args: A): Promise<VerbResult> | VerbResult
 }
 
@@ -424,6 +431,29 @@ export interface DoorObjects {
   onDidDrop(listener: (e: { kind: ObjectKind; id: string; data: Record<string, unknown> }) => void): IDisposable
 }
 
+// ---- reach -----------------------------------------------------------------------------------
+
+export interface ReachTarget {
+  /** 'pane' and 'desk' are the core's; an extension teaches its own. */
+  kind: string
+  id: string
+}
+
+/** Whether the being reaches the thing `id` of the kind; false for an id that does not exist. */
+export type ReachResolver = (beingId: string, id: string) => boolean
+
+/** What a being reaches. In a being's call `slots`, `desks` and `objects` already hide what it does not. */
+export interface DoorReach {
+  /** Teaches a kind of the extension's own. One resolver per kind. */
+  teach(kind: string, resolver: ReachResolver): IDisposable
+  /** False for an unknown kind or id: answer it exactly as what does not exist, same code and same words. */
+  sees(beingId: string, target: ReachTarget): boolean
+  /** The being whose call this code runs in; undefined in any other call. */
+  current(): string | undefined
+  /** Runs `fn` with the whole tether in sight, for work that is not the being's to see (e.g. handing what it said to every member of a room). */
+  outside<T>(fn: () => T): T
+}
+
 // ---- 8. extension requests and events (the pipe between an extension's two halves) -----------
 
 /** Who asked, as the handler sees it: the asking client's kind from its hello ('app' | 'cli' | 'test' | 'remote'). */
@@ -473,4 +503,5 @@ export interface DoorApi {
   requests: DoorRequests
   events: DoorEvents
   person: DoorPerson
+  reach: DoorReach
 }
