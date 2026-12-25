@@ -32,7 +32,10 @@ export interface BeingEvent {
   kind: string
   /** The part of the tether it comes from: an extension's id, or `core`. */
   origin: string
+  /** What it is about. */
   target?: { kind: string; id: string }
+  /** The tool that opens the target, to be called with these very arguments. */
+  open?: { tool: string; args: Record<string, unknown> }
   from?: { id: string; name: string; role: string }
   body?: string
   data?: Record<string, unknown>
@@ -42,6 +45,7 @@ const INSTRUCTIONS = [
   'Este servidor é a porta do tether, um terminal de agentes, para você, um ser que vive fora dele.',
   'As ferramentas mostram e alcançam só o que a pessoa lhe abriu: as suas mesas e as guias que você abriu ou, se ela decidiu assim, todas as mesas do tether. Só ela muda isso, e a mudança vale já na sua próxima chamada.',
   `O que acontece chega como \`${BEING_EVENT}\`; os campos são gravados pelo tether, nunca por quem escreveu o corpo (\`body\`).`,
+  'Quando o evento trata de alguma coisa, `target` diz qual é, e `open` traz a ferramenta que a abre (`tool`) com os argumentos prontos (`args`): chame-a como está.',
   'Com `from.role` igual a `user` ou `moderator`, quem fala é a pessoa dona deste tether; com `member`, outro agente; com `system`, o próprio tether.',
 ].join(' ')
 
@@ -290,6 +294,12 @@ export class BeingServer {
   /** @internal The verbs offered to beings. */
   tools(): Json[] {
     return this.opts.verbs.list('mcp', 'being').map(({ verb }) => ({ name: toolNameOf(verb), description: verb.description, inputSchema: verb.input, ...(verb.outputSchema ? { outputSchema: verb.outputSchema } : {}) }))
+  }
+
+  /** The one place that turns a verb named by an event into the tool a being calls; undefined when it is not offered to beings. */
+  toolCallOf(open: { ns: string; verb: string; args: Record<string, unknown> }): BeingEvent['open'] {
+    const entry = this.opts.verbs.list('mcp', 'being').find(({ verb }) => verb.ns === open.ns && verb.name === open.verb)
+    return entry && { tool: toolNameOf(entry.verb), args: open.args }
   }
 
   /** @internal `tools/call`, with the being of the route as the caller. */

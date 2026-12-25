@@ -305,7 +305,7 @@ export class AskQueue {
   }
 
   private report(item: AskWireItem, answer: AskAnswer): Promise<unknown> {
-    const msg: DeliveryMessage = { kind: 'notice', from: { ...SYSTEM_FROM }, body: outcomeText(item, answer) }
+    const msg: DeliveryMessage = { kind: 'notice', from: { ...SYSTEM_FROM }, body: outcomeText(item, answer), about: { kind: 'ask', id: item.id } }
     return this.deps.delivery.deliver(item.slotId, msg).catch((e: unknown) => {
       this.deps.log(`ask: não entreguei o desfecho de ${item.id} a ${item.slotId}: ${(e as Error).message}`)
     })

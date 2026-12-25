@@ -556,11 +556,14 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
     return body
   }
 
+  /** The room of a message and what it is about: the channel, by its id (a name may change or be of a closed one). */
+  const roomOf = (ch: Channel): Pick<DeliveryMessage, 'room' | 'about'> =>
+    ({ room: ch.name, about: { kind: 'channel', id: ch.id, open: { ns: 'channels', verb: 'read', args: { canal: ch.id } } } })
   const envelopeOf = (ch: Channel, line: Line, path: 'inside' | 'terminal' | 'wait', tools: boolean): DeliveryMessage => {
     const ref = `${ch.name}#${line.seq}`
-    if (line.kind === 'notice') return { kind: 'notice', room: ch.name, from: { ...SYSTEM_FROM }, body: line.body, ref }
+    if (line.kind === 'notice') return { kind: 'notice', ...roomOf(ch), from: { ...SYSTEM_FROM }, body: line.body, ref }
     const msg: DeliveryMessage = {
-      kind: 'message', room: ch.name, body: withReplyHint(withFiles(line.body, line.files), ch.name, path, tools), ref,
+      kind: 'message', ...roomOf(ch), body: withReplyHint(withFiles(line.body, line.files), ch.name, path, tools), ref,
       from: { name: line.from.name, id: line.from.id, role: deliveryRoleOf(line.from.role) },
     }
     if (line.to?.length) msg.to = line.to
@@ -578,7 +581,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
     return msg
   }
   const noticeOf = (ch: Channel, body: string, ref?: number): DeliveryMessage =>
-    ({ kind: 'notice', room: ch.name, from: { ...SYSTEM_FROM }, body, ...(ref !== undefined ? { ref: `${ch.name}#${ref}` } : {}) })
+    ({ kind: 'notice', ...roomOf(ch), from: { ...SYSTEM_FROM }, body, ...(ref !== undefined ? { ref: `${ch.name}#${ref}` } : {}) })
 
   /** Delivers; a refusal of the core (the slot vanished) is logged and reads as `away`. */
   async function send(agent: AgentId, msg: DeliveryMessage, until?: string): Promise<DeliveryReceipt | undefined> {
@@ -1309,7 +1312,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
 
   /** The request of `p` as `agent` gets it: the question (and how to vote, when typed); the poll's parts are attributes. */
   const requestOf = (ch: Channel, p: OpenPoll, agent: AgentId): DeliveryMessage => ({
-    kind: 'request', room: ch.name, ref: `${ch.name}#${p.seq}`,
+    kind: 'request', ...roomOf(ch), ref: `${ch.name}#${p.seq}`,
     from: { name: p.author.name, id: p.author.id, role: deliveryRoleOf(roleIn(p.author.id, ch) ?? 'member') },
     body: withVoteHint(p.question, ch.name, p.seq, api.delivery.routeOf(agent), api.delivery.hasTools(agent)),
     poll: { poll: p.type, options: numberedOptions(p.options), closes: clockText(p.closesAt, clock.now()) },
@@ -1366,7 +1369,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
   }
   /** The result notice of a closed poll as its author gets it: the close line's text, the poll's parts as attributes. */
   const resultNotice = (ch: Channel, line: Line, result: PollResult): DeliveryMessage => ({
-    kind: 'notice', room: ch.name, from: { ...SYSTEM_FROM }, body: line.body, ref: `${ch.name}#${line.seq}`,
+    kind: 'notice', ...roomOf(ch), from: { ...SYSTEM_FROM }, body: line.body, ref: `${ch.name}#${line.seq}`,
     poll: { poll: `${ch.name}#${result.poll}`, closedBy: result.by, tally: tallyText(result.tally) },
   })
   /** The open polls of `ch` all of whose still called voted close (one called left). Inside the lane. */

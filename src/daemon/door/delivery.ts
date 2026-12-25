@@ -43,7 +43,7 @@ import { DoorError, doorUnavailable, type InputMark, type InputOrigin, type Slot
 import { terminalText } from './terminal-text.ts'
 import { typingOf, type Typing } from './typing.ts'
 import { UserPresence } from './user-presence.ts'
-import type { DeliveryClaim, DeliveryMessage, DeliveryPoll, DeliveryReceipt, DeliveryRole, DeliveryState, DoorDelivery, Typist, TypistContext } from './types.ts'
+import type { DeliveryAbout, DeliveryClaim, DeliveryMessage, DeliveryPoll, DeliveryReceipt, DeliveryRole, DeliveryState, DoorDelivery, Typist, TypistContext } from './types.ts'
 
 /** After a terminal delivery, the next one to the same slot waits this long (and then for the turn it opened to end). */
 export const DOOR_SETTLE_MS = 2_000
@@ -72,6 +72,8 @@ export interface DeliveryBeings {
   has(id: string): boolean
   /** Keeps the event for the being; rejects when it could not. */
   push(id: string, event: BeingEvent): Promise<unknown>
+  /** The tool call a being makes to run the verb; undefined when the verb is not offered to beings. */
+  toolCallOf(open: NonNullable<DeliveryAbout['open']>): BeingEvent['open']
   /** The being whose call, not finished yet, led to this delivery. */
   acting(): string | undefined
 }
@@ -124,7 +126,7 @@ export function checkMessage(raw: unknown): DeliveryMessage {
     || !from || !isStr(from.name) || !isStr(from.id) || !from.id || !isStr(from.role) || !ROLES.has(from.role as DeliveryRole)
     || (m.room !== undefined && !isStr(m.room)) || (m.inReplyTo !== undefined && !isStr(m.inReplyTo))
     || (m.ref !== undefined && !isStr(m.ref)) || (m.reactions !== undefined && !isStr(m.reactions)) || (m.to !== undefined && !(Array.isArray(m.to) && m.to.every(isStr)))
-    || (m.poll !== undefined && !isPoll(m.poll)) || (m.gap !== undefined && !isStr(m.gap)) || (m.reserved !== undefined && typeof m.reserved !== 'boolean') || (m.sharedBy !== undefined && !isStr(m.sharedBy))) {
+    || (m.poll !== undefined && !isPoll(m.poll)) || (m.gap !== undefined && !isStr(m.gap)) || (m.reserved !== undefined && typeof m.reserved !== 'boolean') || (m.sharedBy !== undefined && !isStr(m.sharedBy)) || (m.about !== undefined && !isAbout(m.about))) {
     throw new DoorError('bad-request', 'delivery.deliver: mensagem inválida (kind, from {name, id, role} e body são obrigatórios)')
   }
   const poll = m.poll
@@ -144,7 +146,17 @@ export function checkMessage(raw: unknown): DeliveryMessage {
     ...(m.gap ? { gap: m.gap } : {}),
     ...(m.reserved === true ? { reserved: true } : {}),
     ...(m.sharedBy ? { sharedBy: m.sharedBy } : {}),
+    ...(m.about ? { about: structuredClone(m.about) } : {}),
   }
+}
+
+const isFilled = (x: unknown): x is string => isStr(x) && x !== ''
+
+function isAbout(a: unknown): a is DeliveryAbout {
+  const x = a as Partial<DeliveryAbout> | null
+  if (!x || typeof x !== 'object' || !isFilled(x.kind) || !isFilled(x.id)) return false
+  const o = x.open as Partial<NonNullable<DeliveryAbout['open']>> | undefined
+  return o === undefined || (!!o && typeof o === 'object' && isFilled(o.ns) && isFilled(o.verb) && !!o.args && typeof o.args === 'object' && !Array.isArray(o.args))
 }
 
 /** A poll part: `poll` a non-empty string, the other fields strings when present. */
@@ -473,10 +485,14 @@ export class DeliveryService {
     const own = msg.from.id === id || beings.acting() === id
     const late = until !== undefined && Date.parse(until) <= this.now()
     if (!own && !late) {
+      const { about } = msg
+      const target = about ? { kind: about.kind, id: about.id } : msg.room ? { kind: 'channel', id: msg.room } : undefined
+      const open = about?.open && beings.toolCallOf(about.open)
       const event: BeingEvent = {
         kind: msg.kind,
         origin: ext,
-        ...(msg.room ? { target: { kind: 'room', id: msg.room } } : {}),
+        ...(target ? { target } : {}),
+        ...(open ? { open } : {}),
         from: { ...msg.from },
         body: msg.body,
         data: { ...deliveryMeta(msg, ext, item.id), ...(until ? { until } : {}) },

@@ -16,6 +16,7 @@ import {
   ANSWER_KEY, NUDGE_KEY, afterKeep, afterNudge, asAsk, askStep, configOf, mayAsk, nudgeAt, nudgeDue, nudgeText, openAsk,
   outcomeText, startQuiet, touched, watched, type Ask, type AskRefusal, type Quiet, type WithYouConfig,
 } from '../with-you-rules.ts'
+import { aboutPane } from './about.ts'
 import { ownerIsThere, ownerName } from './owner.ts'
 import type { OwnershipStore } from './ownership.ts'
 
@@ -195,12 +196,12 @@ export class WithYou {
     if (owner === undefined) return
     const desk = this.api.desks.deskOf(paneId)?.name ?? 'sem mesa'
     this.api.log(`com você: cutucada ao dono ${owner} pela guia ${paneId}`)
-    this.tell(owner, nudgeText(paneId, this.nameOf(paneId), desk, cfg.nudgeMs ?? 0))
+    this.tell(owner, paneId, nudgeText(paneId, this.nameOf(paneId), desk, cfg.nudgeMs ?? 0))
   }
 
-  private tell(owner: OwnerId, body: string): void {
+  private tell(owner: OwnerId, paneId: string, body: string): void {
     if (!ownerIsThere(this.api, owner)) return
-    this.api.delivery.deliver(owner, { kind: 'notice', from: SYSTEM_FROM, body }).catch((e: unknown) => this.api.log(`com você: aviso a ${owner} falhou: ${(e as Error).message}`))
+    this.api.delivery.deliver(owner, { kind: 'notice', from: SYSTEM_FROM, body, about: aboutPane(paneId) }).catch((e: unknown) => this.api.log(`com você: aviso a ${owner} falhou: ${(e as Error).message}`))
   }
 
   // ---- the request ------------------------------------------------------------------------------------------------------------
@@ -250,7 +251,7 @@ export class WithYou {
       // resolves. Either way the reason never outlives the change it explains.
       // The hand notice goes to the pane's owner: a being that asked for a pane it does not own is told here.
       if (this.store.effectiveOf(paneId).commander === ask.by) this.reasons.set(paneId, text)
-      else this.tell(ask.by, text)
+      else this.tell(ask.by, paneId, text)
       this.clearAsk(paneId)
       if (hand) {
         this.store.giveBack({ pane: paneId })
@@ -264,7 +265,7 @@ export class WithYou {
     this.clearAsk(paneId)
     if (step.why === 'typed') this.schedule(paneId)
     else if (this.due.has(paneId)) { this.due.delete(paneId); this.arm() }
-    this.tell(ask.by, text)
+    this.tell(ask.by, paneId, text)
   }
 
   private clearAsk(paneId: string): void {

@@ -6,6 +6,7 @@
 // through the conductor and the gate: it serves to correct an agent mid-turn on an engine with no inside entry, and it refuses
 // with `with-user` rather than write over the person.
 import { randomBytes } from 'node:crypto'
+import { isBeingId } from '../../../../src/daemon/beings/id.ts'
 import { terminalText } from '../../../../src/daemon/door/terminal-text.ts'
 import type { VerbCaller, VerbResult } from '../../../../src/daemon/ext-api.ts'
 import { EXT_ID } from '../../manifest.ts'
@@ -15,7 +16,7 @@ import { awakeTarget, commanded, conductorFor, GUIA_PROP, ok, optFlag, paneName,
 
 /** Delivers `body` to a pane in the owner's envelope; the receipt as the verb's data. */
 export async function deliverAsOwner(deps: VerbDeps, caller: VerbCaller, paneId: string, body: string): Promise<Record<string, unknown>> {
-  const receipt = await deps.api.delivery.deliver(paneId, { kind: 'message', from: { name: paneName(deps, caller.slotId), id: caller.slotId, role: 'owner' }, body })
+  const receipt = await deps.api.delivery.deliver(paneId, { kind: 'message', from: { name: paneName(deps, caller.slotId), id: caller.slotId, role: 'owner' }, body, about: { kind: isBeingId(caller.slotId) ? 'being' : 'pane', id: caller.slotId } })
   const withUser = receipt.state === 'queued' && deps.store.effectiveFor(caller.slotId, paneId).hand === 'user'
   return { id: receipt.id, state: receipt.state, ...(withUser ? { why: 'with-user' } : {}), ...(receipt.unsent ? { unsent: true } : {}) }
 }

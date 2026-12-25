@@ -18,10 +18,12 @@ import { slotIsLive, slotTitle } from '../../../app/shared/agent-info.ts'
 import { toDisposable, type IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import { slotAnswerPath } from '../../../src/core/paths.ts'
 import type { DeliveryMessage, DeliveryReceipt, TetherDaemon } from '../../../src/daemon/ext-api.ts'
+import type { DeliveryAbout } from '../../../src/daemon/door/types.ts'
 import type { SlotState } from '../../../src/daemon/protocol.ts'
 import { conductorRegistry, type DetectedCard } from '../conductor-api.ts'
 import { OBJECT_KEYS } from '../rules.ts'
 import { createScreenReaders, screenString, type ScreenReaders } from '../screen/index.ts'
+import { aboutDesk, aboutPane, aboutPanes } from './about.ts'
 import { buildContext } from './context.ts'
 import type { WriteGate } from './guard.ts'
 import { ownerIsThere, ownerName } from './owner.ts'
@@ -241,6 +243,7 @@ export class Notices {
       kind: what.what === 'finished' ? 'notice' : 'request',
       from: { name: `${now.kind} · ${slotTitle(now)}`, id: paneId, role: 'member' },
       body,
+      about: aboutPane(paneId, what.what === 'finished' ? 'last-answer' : 'read-screen'),
     }
     this.supersede(paneId)
     await this.send(owner, msg, [paneId])
@@ -329,14 +332,16 @@ export class Notices {
     for (const [owner, panes] of batch) {
       if (this.disposed) return
       const lines: string[] = []
+      const told: string[] = []
       for (const id of panes) {
         const s = this.api.slots.get(id)
         if (!s?.attentionFor || s.attentionFor.slotId !== owner) continue
         const what = await this.classify(s)
+        told.push(id)
         lines.push(`${id} (${LABEL[what.what]})`)
       }
       if (lines.length === 0) continue
-      await this.send(owner, { kind: 'notice', from: SYSTEM_FROM, body: returnedBody(lines) })
+      await this.send(owner, { kind: 'notice', from: SYSTEM_FROM, body: returnedBody(lines), ...aboutPanes(this.api.desks, told) })
     }
   }
 
@@ -392,7 +397,7 @@ export class Notices {
     // A hand notice that waits is indexed by its panes too: the next change of those panes replaces it, so the queue an owner
     // reads later holds the latest news of each pane and not the history.
     for (const [owner, { lines, panes: told }] of byOwner) {
-      void this.send(owner, { kind: 'notice', from: SYSTEM_FROM, body: lines.join('\n') }, told).catch((err: unknown) => this.api.log(`aviso da mão falhou: ${(err as Error).message}`))
+      void this.send(owner, { kind: 'notice', from: SYSTEM_FROM, body: lines.join('\n'), ...aboutPanes(this.api.desks, told) }, told).catch((err: unknown) => this.api.log(`aviso da mão falhou: ${(err as Error).message}`))
     }
   }
 
@@ -407,15 +412,15 @@ export class Notices {
     if (next !== undefined) this.owners.set(key, next)
     else this.owners.delete(key)
     if (prev === next) return
-    const told = (to: string, text: string, panes?: string[]): void => {
-      void this.send(to, { kind: 'notice', from: SYSTEM_FROM, body: text }, panes).catch((err: unknown) => this.api.log(`aviso da posse falhou: ${(err as Error).message}`))
+    const told = (to: string, text: string, about: DeliveryAbout, panes?: string[]): void => {
+      void this.send(to, { kind: 'notice', from: SYSTEM_FROM, body: text, about }, panes).catch((err: unknown) => this.api.log(`aviso da posse falhou: ${(err as Error).message}`))
     }
     if (e.kind === 'desk') {
       const name = this.deskNameOf(e.id)
       this.dropWelcome(e.id, next)
       // A being's own new desk (`bornDesk`) is no news to it.
       if (next !== undefined && !(isBeingId(next) && v?.givenBy === next)) this.received(next, e.id)
-      if (prev !== undefined) told(prev, `a mesa ${name} foi revogada`)
+      if (prev !== undefined) told(prev, `a mesa ${name} foi revogada`, { kind: 'desk', id: e.id })
       return
     }
     const nameOf = (id: string): string => ownerName(this.api, id)
@@ -423,14 +428,14 @@ export class Notices {
     const panes = [e.id]
     if (next !== undefined && next !== e.id) {
       // A pane a being just opened (`bornPane`) is no news to it either.
-      if (!(isBeingId(next) && v?.givenBy === next)) told(next, `você recebeu a guia ${name}`, panes)
+      if (!(isBeingId(next) && v?.givenBy === next)) told(next, `você recebeu a guia ${name}`, aboutPane(e.id), panes)
       // The desk's owner no longer commands it: it only sees.
       const deskOwner = this.wiring.store.deskOfPane(e.id)?.owner
       if (deskOwner && !deskOwner.ended && deskOwner.owner !== next && deskOwner.owner !== e.id) {
-        told(deskOwner.owner, `a guia ${name} foi dada a ${nameOf(next)}: agora você só vê`, panes)
+        told(deskOwner.owner, `a guia ${name} foi dada a ${nameOf(next)}: agora você só vê`, aboutPane(e.id), panes)
       }
     }
-    if (prev !== undefined && prev !== e.id) told(prev, `a guia ${name} foi revogada`, panes)
+    if (prev !== undefined && prev !== e.id) told(prev, `a guia ${name} foi revogada`, { kind: 'pane', id: e.id }, panes)
   }
 
   private deskNameOf(deskId: string): string {
@@ -443,7 +448,7 @@ export class Notices {
       this.whenDeskKnown(deskId, () => {
         // Still its owner after the wait (it may have been revoked or given on).
         if (this.owners.get(`desk:${deskId}`) !== owner) return
-        void this.send(owner, { kind: 'notice', from: SYSTEM_FROM, body: deskReceivedBody(this.deskNameOf(deskId), deskId) }).catch((err: unknown) => this.api.log(`aviso da posse falhou: ${(err as Error).message}`))
+        void this.send(owner, { kind: 'notice', from: SYSTEM_FROM, body: deskReceivedBody(this.deskNameOf(deskId), deskId), about: aboutDesk(deskId) }).catch((err: unknown) => this.api.log(`aviso da posse falhou: ${(err as Error).message}`))
       })
       return
     }
@@ -490,7 +495,7 @@ export class Notices {
       const kept = this.api.objects.get<string>('desk', deskId, OBJECT_KEYS.welcome)
       void this.api.objects.set('desk', deskId, OBJECT_KEYS.welcome, undefined).catch(() => {})
       if (kept !== owner || !mine || mine.ended || mine.owner !== owner) continue
-      void this.send(owner, { kind: 'notice', from: SYSTEM_FROM, body: deskReceivedBody(this.deskNameOf(deskId), deskId) }).catch((err: unknown) => this.api.log(`aviso da posse falhou: ${(err as Error).message}`))
+      void this.send(owner, { kind: 'notice', from: SYSTEM_FROM, body: deskReceivedBody(this.deskNameOf(deskId), deskId), about: aboutDesk(deskId) }).catch((err: unknown) => this.api.log(`aviso da posse falhou: ${(err as Error).message}`))
     }
   }
 
@@ -501,7 +506,7 @@ export class Notices {
     if (now === this.frozenTold.has(e.id)) return
     if (now) this.frozenTold.add(e.id)
     else this.frozenTold.delete(e.id)
-    void this.send(e.id, { kind: 'notice', from: SYSTEM_FROM, body: now ? 'você foi pausada em tudo' : 'você foi retomada' }).catch((err: unknown) => this.api.log(`aviso da pausa falhou: ${(err as Error).message}`))
+    void this.send(e.id, { kind: 'notice', from: SYSTEM_FROM, body: now ? 'você foi pausada em tudo' : 'você foi retomada', about: { kind: isBeingId(e.id) ? 'being' : 'pane', id: e.id } }).catch((err: unknown) => this.api.log(`aviso da pausa falhou: ${(err as Error).message}`))
   }
 
   // ---- delivering -------------------------------------------------------------------------------

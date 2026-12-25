@@ -115,7 +115,7 @@ export class DoorHost implements DoorSeams {
 
   private get deliveryBeings(): DeliveryBeings | undefined {
     const server = this.beings?.server
-    return server && { has: (id) => server.has(id), push: (id, event) => server.push(id, event), acting: () => this.reach.acting() }
+    return server && { has: (id) => server.has(id), push: (id, event) => server.push(id, event), toolCallOf: (open) => server.toolCallOf(open), acting: () => this.reach.acting() }
   }
 
   /** Reads the registry; it is served only from `adopted` on, when this tetherd is known to own the pipe. */

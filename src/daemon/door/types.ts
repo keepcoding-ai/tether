@@ -262,6 +262,19 @@ export interface DeliveryMessage {
    * the body: the `shared_by` attribute inside, `compartilhada por <name>` in the header when typed.
    */
   sharedBy?: string
+  /**
+   * What the message is about and how to open it. Written by the extension or the core, never taken from the body or from who wrote
+   * it. Only a being's event carries it: the channel meta and the typed text of a pane do not.
+   */
+  about?: DeliveryAbout
+}
+
+/** What a message is about: `kind` is the word the reach is taught with (`pane`, `desk`, `channel`, `issue`, `board`) or the thing's own. */
+export interface DeliveryAbout {
+  kind: string
+  id: string
+  /** The verb that opens it, with the arguments complete. */
+  open?: { ns: string; verb: string; args: Record<string, unknown> }
 }
 
 export interface DeliveryPoll {

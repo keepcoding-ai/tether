@@ -2,6 +2,8 @@
 // delivery) and a fake slot port. The app's half of the bridge is played by the test: it hears `create-agent-desk`, `rename-desk`
 // and `close-desk`, changes the desk map and answers `hibernated`, as renderer/sleep.ts does.
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { DisposableStore } from '../../app/shared/vscode-lifecycle.ts'
@@ -13,7 +15,7 @@ import { CLOSE_DESK_EVENT, CREATE_AGENT_DESK_EVENT, HIBERNATED_REQUEST, RENAME_D
 import { ASK_ANSWER_REQUEST } from '../../app/shared/ask-rules.ts'
 import { ASK_OWNER } from '../../src/daemon/ask.ts'
 import { beingCaller } from '../../src/daemon/beings/caller.ts'
-import type { BeingEvent } from '../../src/daemon/beings/server.ts'
+import { beingEndpointPath, type BeingEvent } from '../../src/daemon/beings/server.ts'
 import { DoorHost } from '../../src/daemon/door/host.ts'
 import type { SlotCreateInput, SlotPort } from '../../src/daemon/door/port.ts'
 import type { VerbCaller, VerbResult } from '../../src/daemon/door/types.ts'
@@ -46,6 +48,7 @@ describe('for-agents: a being owns desks and opens panes in them', () => {
   const live = new Map<string, Partial<SlotState>>()
   let pushed: { to: string; event: BeingEvent }[]
   let typed: string[]
+  let screen: string
   let forgot: string[]
 
   const stateOf = (slotId: string): SlotState | undefined => {
@@ -97,7 +100,7 @@ describe('for-agents: a being owns desks and opens panes in them', () => {
   beforeEach(async () => {
     home = tempHome()
     metas.clear(); live.clear()
-    created = []; pushed = []; typed = []; forgot = []; mapSeq = 0
+    created = []; pushed = []; typed = []; screen = ''; forgot = []; mapSeq = 0
     map = { desks: [], drawer: [] }
     own = new DisposableStore()
     door = new DoorHost({ log: () => {}, ask: true, beings: true })
@@ -109,7 +112,7 @@ describe('for-agents: a being owns desks and opens panes in them', () => {
       saveMeta: async () => {},
       isAlive: (id: string) => metas.has(id),
       paintedAt: () => 0,
-      readScreen: () => ({ data: '', cols: 80, rows: 24, start: 0, end: 0, reset: false }),
+      readScreen: () => ({ data: screen, cols: 80, rows: 24, start: 0, end: 0, reset: false }),
       write: (id: string, data: string) => { typed.push(`${id} ${door.commanderOf(id) ?? '-'} ${data}`) },
       forget: async (id: string) => { forgot.push(id) }, seen: () => {}, signal: () => {},
       broadcastState: (id: string) => { const s = stateOf(id); if (s) door.stateChanged(s) },
@@ -221,6 +224,51 @@ describe('for-agents: a being owns desks and opens panes in them', () => {
     assert.deepEqual(toldTo(bia), [])
     const s = stateOf(pane)!
     assert.deepEqual([s.attention, s.attentionFor], [undefined, { slotId: ana.slotId, value: 'done' }])
+  })
+
+  test('the "terminou" says the pane and the tool that opens it: called as it is, on the route of the being, it answers the last answer', async () => {
+    const pane = paneOf(await run(ana, 'agents', 'open', { kind: 'claude', cwd: home }))
+    await forAgents.idle()
+    screen = 'Os testes passaram.\r\n'
+    turn(pane, { turn: 'busy', busySince: '2026-12-25T10:00:00.000Z' })
+    turn(pane, { attention: 'done', idleSince: '2026-12-25T10:00:09.000Z' })
+    await until('the notice', () => toldTo(ana).length > 0)
+    const event = toldTo(ana)[0]!
+    assert.deepEqual(event.target, { kind: 'pane', id: pane })
+    assert.ok(event.open, 'how to open it')
+
+    await door.beings!.server.start()
+    const { url } = JSON.parse(readFileSync(beingEndpointPath(home), 'utf8')) as { url: string }
+    const key = readFileSync(join(home, 'beings', 'keys', `${ana.slotId}.key`), 'utf8').trim()
+    let session: string | undefined
+    const post = async (id: number, method: string, params: object): Promise<any> => {
+      const r = await fetch(`${url}/mcp/${ana.slotId}`, { method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id, method, params }), headers: { 'content-type': 'application/json', accept: 'application/json', authorization: `Bearer ${key}`, ...(session ? { 'mcp-session-id': session } : {}) } })
+      session ??= r.headers.get('mcp-session-id') ?? undefined
+      return r.json()
+    }
+    await post(1, 'initialize', { protocolVersion: '2025-06-18', capabilities: {} })
+    const { result } = await post(2, 'tools/call', { name: event.open.tool, arguments: event.open.args })
+    assert.equal(result?.isError, undefined, JSON.stringify(result))
+    assert.match(result.content[0].text, /Os testes passaram\./)
+  })
+
+  test('every other thing a being is told of names it; a verb not offered to beings, or a thing it lost, has no `open`', async () => {
+    const pane = paneOf(await run(ana, 'agents', 'open', { kind: 'shell', cwd: home }))
+    const last = async (n: number): Promise<BeingEvent> => { await until(`event ${n}`, () => toldTo(ana).length >= n); return toldTo(ana)[n - 1]! }
+    await forAgents.store.take({ pane }, 'taken')
+    const hand = await last(1)
+    assert.deepEqual([hand.target, hand.open], [{ kind: 'pane', id: pane }, { tool: 'agents_read_screen', args: { guia: pane } }])
+    await forAgents.store.giveDesk('p1', ana.slotId)
+    const desk = await last(2)
+    assert.deepEqual([desk.target, desk.open], [{ kind: 'desk', id: 'p1' }, { tool: 'agents_list', args: { desk: 'p1' } }])
+    assert.equal((await run(ana, 'agents', 'list', desk.open!.args)).isError, undefined)
+    await forAgents.store.revokeDesk('p1')
+    const lost = await last(3)
+    assert.deepEqual([lost.target, lost.open], [{ kind: 'desk', id: 'p1' }, undefined])
+    const { deliver } = door.apiFor('probe', own).delivery
+    const from = { name: 'tether', id: 'tether', role: 'system' } as const
+    await deliver(ana.slotId, { kind: 'notice', from, body: 'x', about: { kind: 'issue', id: 'i_1', open: { ns: 'nada', verb: 'read', args: {} } } })
+    assert.deepEqual([(await last(4)).target, (await last(4)).open], [{ kind: 'issue', id: 'i_1' }, undefined])
   })
 
   test("another being: the first's pane and desk answer as what does not exist, also by the exact id", async () => {

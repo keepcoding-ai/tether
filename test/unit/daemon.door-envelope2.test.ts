@@ -19,6 +19,17 @@ test('a message without to and ref keeps today\'s meta and header, byte for byte
   assert.equal(terminalText(base, 'channels', 'm_1'), '[tether · channels · #obra · de claude · conferente (member) · m_1] oi')
 })
 
+test('what a message is about is checked and kept, and never enters the meta nor the typed text of a pane', () => {
+  const about = { kind: 'pane', id: 'g1', open: { ns: 'agents', verb: 'last-answer', args: { guia: 'g1' } } }
+  const msg = checkMessage({ ...base, about })
+  assert.deepEqual(msg, { ...base, about })
+  assert.deepEqual(deliveryMeta(msg, 'channels', 'm_1'), deliveryMeta(base, 'channels', 'm_1'))
+  assert.equal(terminalText(msg, 'channels', 'm_1'), terminalText(base, 'channels', 'm_1'))
+  for (const bad of ['g1', null, { kind: 'pane' }, { kind: 'pane', id: 'g1', open: { ns: 'agents', verb: 'list' } }, { kind: 'pane', id: 'g1', open: { ns: 'agents', verb: 'list', args: [] } }]) {
+    assert.throws(() => checkMessage({ ...base, about: bad }), (e: unknown) => (e as { code?: string }).code === 'bad-request')
+  }
+})
+
 test('meta carries to (comma-joined, sanitised) and ref; an empty to is absent', () => {
   const meta = deliveryMeta({ ...base, to: ['Atrium', 'soul\n· bancada'], ref: 'obra#42' }, 'channels', 'm_1')
   assert.equal(meta.to, 'Atrium,soul · bancada')

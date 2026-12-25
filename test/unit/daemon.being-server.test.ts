@@ -137,7 +137,7 @@ describe('the route of a being', () => {
     assert.equal(s.heard[1]!.id, e.id)
     assert.ok(Number.isFinite(Date.parse(e.at)))
     assert.deepEqual({ ...e, id: '', at: '' }, {
-      id: '', at: '', kind: 'message', origin: 'probe', target: { kind: 'room', id: 'sala' }, from: { name: 'Bia', id: 's9', role: 'member' }, body: 'e1',
+      id: '', at: '', kind: 'message', origin: 'probe', target: { kind: 'channel', id: 'sala' }, from: { name: 'Bia', id: 's9', role: 'member' }, body: 'e1',
       data: { kind: 'message', origin: 'probe', room: 'sala', from: 'Bia', from_id: 's9', role: 'member', id: receipt.id },
     })
     assert.deepEqual(readdirSync(home).includes('slots'), false, 'no inbox')
