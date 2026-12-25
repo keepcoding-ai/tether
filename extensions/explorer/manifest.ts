@@ -5,9 +5,12 @@
 // the command ids are in people's layout.json and keybindings.json and never change. Its shape mirrors VS Code's
 // files.contribution (@7faf984): a view container on the left, "Open Folder" on the empty view, `explorer.focus`.
 // Slice 5: the file operations (new file/folder, rename, trash, copy path, "Novo painel aqui"), on the selected row.
+import { inputOf, PATH_INPUT } from '../command-input.ts'
 import type { ExtensionManifest } from '../types.ts'
 
 const EXPLORER = 'Explorador'
+
+const PATH = { type: 'string', minLength: 1, description: PATH_INPUT }
 
 export const manifest: ExtensionManifest = {
   id: 'explorer',
@@ -26,17 +29,49 @@ export const manifest: ExtensionManifest = {
     },
     commands: [
       { command: 'explorer.focus', title: 'Explorador: focar', category: EXPLORER, icon: 'files', scope: 'house' },
-      { command: 'explorer.open-folder', title: 'Explorador: abrir pasta…', category: EXPLORER, icon: 'folder-open' },
-      { command: 'explorer.reveal', title: 'Revelar no explorador', category: EXPLORER, icon: 'target' },
-      { command: 'explorer.refresh', title: 'Explorador: atualizar', category: EXPLORER, icon: 'arrows-clockwise' },
-      { command: 'explorer.collapse-all', title: 'Explorador: recolher tudo', category: EXPLORER, icon: 'arrows-in-line-vertical' },
-      { command: 'explorer.new-file', title: 'Explorador: novo arquivo…', category: EXPLORER, icon: 'file-plus' },
-      { command: 'explorer.new-folder', title: 'Explorador: nova pasta…', category: EXPLORER, icon: 'folder-plus' },
-      { command: 'explorer.rename', title: 'Explorador: renomear…', category: EXPLORER, icon: 'pencil-simple' },
-      { command: 'explorer.delete', title: 'Explorador: mover para a lixeira', category: EXPLORER, icon: 'trash' },
-      { command: 'explorer.copy-path', title: 'Explorador: copiar caminho', category: EXPLORER, icon: 'copy' },
-      { command: 'explorer.copy-relative-path', title: 'Explorador: copiar caminho relativo', category: EXPLORER, icon: 'copy' },
-      { command: 'explorer.new-pane', title: 'Explorador: novo painel aqui…', category: EXPLORER, icon: 'terminal-window' },
+      {
+        command: 'explorer.open-folder', title: 'Explorador: abrir pasta…', category: EXPLORER, icon: 'folder-open', scope: 'house',
+        description: 'Use it to open a folder as a project of the person: it is pinned in the explorer and joins the recent folders.',
+        input: inputOf(['path'], { path: PATH }),
+      },
+      { command: 'explorer.reveal', title: 'Revelar no explorador', category: EXPLORER, icon: 'target', scope: 'house' },
+      { command: 'explorer.refresh', title: 'Explorador: atualizar', category: EXPLORER, icon: 'arrows-clockwise', scope: 'house' },
+      { command: 'explorer.collapse-all', title: 'Explorador: recolher tudo', category: EXPLORER, icon: 'arrows-in-line-vertical', scope: 'house' },
+      {
+        command: 'explorer.new-file', title: 'Explorador: novo arquivo…', category: EXPLORER, icon: 'file-plus', scope: 'house',
+        description: 'Use it to create an empty file inside an open project, with the folders on the way. One that exists is refused; nothing opens.',
+        input: inputOf(['path'], { path: PATH }),
+      },
+      {
+        command: 'explorer.new-folder', title: 'Explorador: nova pasta…', category: EXPLORER, icon: 'folder-plus', scope: 'house',
+        description: 'Use it to create a folder inside an open project, with the ones on the way. One that exists is refused.',
+        input: inputOf(['path'], { path: PATH }),
+      },
+      {
+        command: 'explorer.rename', title: 'Explorador: renomear…', category: EXPLORER, icon: 'pencil-simple', scope: 'house',
+        description: 'Use it to rename a file or folder inside an open project, in the same folder; the notes that show it follow. A name that is taken is refused.',
+        input: inputOf(['path', 'name'], { path: PATH, name: { type: 'string', minLength: 1, description: 'The new name, with no slash.' } }),
+      },
+      {
+        command: 'explorer.delete', title: 'Explorador: mover para a lixeira', category: EXPLORER, icon: 'trash', scope: 'house',
+        description: 'Use it to send a file or folder inside an open project to the trash of the system, from where the person can restore it.',
+        input: inputOf(['path'], {
+          path: PATH, confirmed: { type: 'boolean', description: 'true does it with no question: the file, or the folder with all it holds, leaves the project. Without it the person is asked on the screen.' },
+        }),
+      },
+      { command: 'explorer.copy-path', title: 'Explorador: copiar caminho', category: EXPLORER, icon: 'copy', scope: 'house' },
+      { command: 'explorer.copy-relative-path', title: 'Explorador: copiar caminho relativo', category: EXPLORER, icon: 'copy', scope: 'house' },
+      {
+        command: 'explorer.new-pane', title: 'Explorador: novo painel aqui…', category: EXPLORER, icon: 'terminal-window', scope: 'house',
+        description: 'Use it to start a terminal or an agent in a folder, on a desk: it is born there behind the tabs, and nobody is taken to it.',
+        input: inputOf(['folder', 'desk', 'kind'], {
+          folder: PATH, desk: { type: 'string', minLength: 1, description: 'The id of the desk it is born on.' },
+          kind: { type: 'string', minLength: 1, description: 'What runs in it: "shell" for a terminal, or an agent ("claude", "codex"…).' },
+          profile: { type: 'string', minLength: 1, description: 'The id of a profile of that engine; without it, the one the desk uses most.' },
+          name: { type: 'string', minLength: 1, description: 'The name of the pane.' },
+        }),
+        targets: { desk: 'desk' },
+      },
     ],
     keybindings: [
       { key: 'ctrl+k e', command: 'explorer.focus' },                   // VS Code's "focus the explorer" is Ctrl+Shift+E (taken here: duplicate below)

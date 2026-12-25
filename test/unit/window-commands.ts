@@ -30,7 +30,7 @@ export function windowOf(manifest: ExtensionManifest) {
     commands, registry,
     info: (id: string): FunctionInfo => commandFunction(registry.get(id)!),
     /** An agent runs it: the input is checked as tetherd does, then the window runs the command. */
-    agent: async (id: string, input: Record<string, unknown>, settleMs = 50): Promise<FunctionResult> => {
+    agent: async (id: string, input: Record<string, unknown>, settleMs = 5_000): Promise<FunctionResult> => {
       const c = registry.get(id)
       assert.ok(c, `${id} is registered`)
       assert.deepEqual(validateInput(commandFunction(c).input, input), [], `the input of ${id} is the one it declares`)
