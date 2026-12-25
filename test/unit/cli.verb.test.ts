@@ -26,6 +26,11 @@ function rig() {
     ns: 'agents', name: 'boom', description: 'boom', help: 'falha', input: { type: 'object', properties: {} },
     run: () => ({ text: 'deu ruim', isError: true }),
   })
+  reg.register('x', {
+    ns: 'agents', name: 'ask', description: 'ask', help: 'pergunta',
+    input: { type: 'object', properties: { options: { type: 'array', items: { type: 'object' } }, tags: { type: 'array', items: { type: 'string' } } } },
+    run: (caller, args) => { calls.push({ caller, args }); return { text: 'ok' } },
+  })
   reg.register('x', { ns: 'agents', name: 'mcp-only', description: 'm', help: 'só tool', input: {}, exits: ['mcp'], run: () => ({ text: 'm' }) })
   const client = {
     request: async (req: { t: string }) => {
@@ -129,5 +134,31 @@ describe('cli: tether <ns> <verbo>', () => {
     const t0 = Date.now()
     assert.equal(await helpWithVerbs(usage, () => new Promise(() => {}), 50), usage)
     assert.ok(Date.now() - t0 < 1000)
+  })
+
+  describe('an array flag of objects', () => {
+    const A = { id: 'a', label: 'A' }, B = { id: 'b', label: 'B' }, C = { id: 'c', label: 'C' }
+    const j = JSON.stringify
+    const run = async (argv: string[]): Promise<Record<string, unknown>> => {
+      const { calls, io } = rig()
+      assert.equal(await cmdVerb('agents', ['ask', ...argv], io({ TETHER_SLOT_ID: 'me' })), 0)
+      return calls[0]!.args
+    }
+
+    test('one flag carrying a JSON list gives a flat list of objects', async () => {
+      assert.deepEqual(await run(['--options', j([A, B])]), { options: [A, B] })
+    })
+
+    test('the repeated form gives the same flat list', async () => {
+      assert.deepEqual(await run(['--options', j(A), '--options', j(B)]), { options: [A, B] })
+    })
+
+    test('mixing a JSON list and single objects keeps the order', async () => {
+      assert.deepEqual(await run(['--options', j(A), '--options', j([B, C]), '--options', j(A)]), { options: [A, B, C, A] })
+    })
+
+    test('an array of strings stays one item per flag, even when the value looks like a JSON list', async () => {
+      assert.deepEqual(await run(['--tags', 'a', '--tags', '["b","c"]', '--tags', '[d']), { tags: ['a', '["b","c"]', '[d'] })
+    })
   })
 })
