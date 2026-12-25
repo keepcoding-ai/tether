@@ -1,11 +1,14 @@
 // `api.synced`: the folder of one extension in the synced area, `<sync folder>/extensions/<id>/`. It only checks the paths and
 // asks the disk facade (ext-io.ts); committing, sending and joining the files is the sync's (src/core/sync), which never looks
-// inside them. Works the same with no sync connected.
+// inside them. Works the same with no sync connected. SyncedChanges ties it to the sync both ways: what an extension wrote asks
+// the app for a cycle, and what a cycle brought is told to the extension it belongs to.
 import { isAbsolute, join } from 'node:path'
 import { isReservedName } from '../../app/shared/installed-extensions.ts'
+import { toDisposable, type IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import { SYNC_EXTENSIONS_DIR, storageRoots } from '../core/storage/areas.ts'
+import type { SyncedArrivals } from '../core/synced-arrivals.ts'
 import { retryBusy } from '../exec/atomic-write-async.ts'
-import type { DaemonIo, DaemonSynced } from './ext-api.ts'
+import type { DaemonIo, DaemonSynced, SyncedChange } from './ext-api.ts'
 import type { SyncedDisk } from './ext-io.ts'
 
 const NAME = /^[a-z0-9_-](?:[a-z0-9._-]*[a-z0-9_-])?$/
@@ -13,6 +16,8 @@ const PATH_MAX = 512
 
 /** One name of a path: what any system of the person's can hold, and never a write in flight (`.tmp`). */
 const isName = (name: string): boolean => NAME.test(name) && !name.endsWith('.tmp') && !isReservedName(name)
+
+const isPath = (path: string): boolean => path.length <= PATH_MAX && path.split('/').every(isName)
 
 /** A path the synced folder refuses. */
 export class SyncedPathError extends Error {
@@ -37,21 +42,97 @@ export async function syncFolder(home: string, io: Pick<DaemonIo, 'tryReadText'>
   return storageRoots({ ...env, TETHER_HOME: home }).sync
 }
 
+/** At most one request for a sync per this long, whatever the number of writes. */
+export const WRITTEN_WINDOW_MS = 1_000
+
+export interface SyncedClock {
+  setTimeout(fn: () => void, ms: number): unknown
+  clearTimeout(handle: unknown): void
+}
+const realClock: SyncedClock = {
+  setTimeout: (fn, ms) => setTimeout(fn, ms).unref(),
+  clearTimeout: (h) => clearTimeout(h as NodeJS.Timeout),
+}
+
+export interface SyncedChangesOptions {
+  /** Asks the app for a sync. */
+  ask: () => void
+  log: (msg: string) => void
+  clock?: SyncedClock
+}
+
+/** The two ways between the extensions' folders and the sync, one for all the extensions of a host. */
+export class SyncedChanges implements IDisposable {
+  private readonly opts: SyncedChangesOptions
+  private readonly clock: SyncedClock
+  private readonly listeners = new Map<string, Set<(e: SyncedChange) => void>>()
+  private window: unknown
+  private again = false
+
+  constructor(opts: SyncedChangesOptions) {
+    this.opts = opts
+    this.clock = opts.clock ?? realClock
+  }
+
+  /** A write changed something. The first one asks at once; those of the next second share one request at its end, so the last write always has a request after it. */
+  readonly written = (): void => {
+    if (this.window !== undefined) { this.again = true; return }
+    this.window = this.clock.setTimeout(() => {
+      this.window = undefined
+      if (!this.again) return
+      this.again = false
+      this.written()
+    }, WRITTEN_WINDOW_MS)
+    this.opts.ask()
+  }
+
+  listen(id: string, listener: (e: SyncedChange) => void): IDisposable {
+    const own = this.listeners.get(id) ?? new Set()
+    this.listeners.set(id, own)
+    const entry = (e: SyncedChange): void => listener(e) // the same function given twice is two listeners
+    own.add(entry)
+    return toDisposable(() => { own.delete(entry) })
+  }
+
+  /** What a sync brought: each extension hears its own paths, and only those the API can name. */
+  arrived(what: SyncedArrivals): void {
+    for (const [id, own] of [...this.listeners]) {
+      const mine = what === 'all' ? 'all' : Object.hasOwn(what, id) ? what[id]! : []
+      const paths = mine === 'all' ? undefined : mine.filter(isPath)
+      if (paths?.length === 0) continue
+      for (const l of [...own]) {
+        try { l(paths ? { paths: [...paths] } : {}) } catch (e) { this.opts.log(`synced.onDidChange listener of ${id} failed: ${(e as Error).message}`) }
+      }
+    }
+  }
+
+  dispose(): void {
+    if (this.window !== undefined) this.clock.clearTimeout(this.window)
+    this.window = undefined
+    this.again = false
+    this.listeners.clear()
+  }
+}
+
 export interface SyncedOptions {
   /** The extension's id. */
   id: string
   disk: SyncedDisk
   /** The sync folder, asked at each call. */
   folder: () => Promise<string>
+  /** Default: nobody asks for a sync, and nothing arrives (a bare test). */
+  changes?: SyncedChanges
 }
 
-export function createSynced({ id, disk, folder }: SyncedOptions): DaemonSynced {
+export function createSynced({ id, disk, folder, changes }: SyncedOptions): DaemonSynced {
   /** The absolute path; rejects one that is not allowed before touching the disk. `''` (the extension's folder) only where `root` says so. */
   const at = async (path: string, root = false): Promise<string> => {
     const parts = root && path === '' ? [] : typeof path === 'string' && path.length <= PATH_MAX ? path.split('/') : ['']
     if (!isName(id) || !parts.every(isName)) throw new SyncedPathError(path)
     return join(await folder(), SYNC_EXTENSIONS_DIR, id, ...parts)
   }
+  /** A copy: the caller may reuse its buffer. */
+  const bytesOf = (data: string | Uint8Array): Uint8Array => typeof data === 'string' ? new TextEncoder().encode(data) : new Uint8Array(data)
   let last: Promise<unknown> = Promise.resolve()
   /** One write at a time, in the order they were called; one that fails does not hold the next. */
   const inOrder = <T>(op: () => Promise<T>): Promise<T> => {
@@ -75,18 +156,31 @@ export function createSynced({ id, disk, folder }: SyncedOptions): DaemonSynced 
       return entries.filter((e) => isName(e.name)).sort((a, b) => (a.name < b.name ? -1 : 1))
     },
     exists: async (path) => await disk.exists(await at(path)),
-    write: (path, data) => {
-      const bytes = typeof data === 'string' ? new TextEncoder().encode(data) : new Uint8Array(data) // a copy: the caller may reuse its buffer
-      return inOrder(async () => ({ changed: await disk.writeBytes(await at(path), bytes) }))
+    write: (path, data, options) => {
+      const bytes = bytesOf(data)
+      const was = options?.was
+      const expected = was === undefined || was === null ? was : bytesOf(was)
+      return inOrder(async () => {
+        const file = await at(path)
+        // `{ was: undefined }` is what a missing file reads as (tryReadText): taken as "no check" it would write over another machine's.
+        if (options !== undefined && expected === undefined) throw new TypeError('write recebe em `was` o texto ou os bytes lidos por último, ou null quando o arquivo não existia')
+        const changed = await disk.writeBytes(file, bytes, expected)
+        if (changed) changes?.written()
+        return { changed }
+      })
     },
     appendLine: (path, line) => inOrder(async () => {
       const file = await at(path)
       if (typeof line !== 'string' || line === '' || /[\r\n]/.test(line)) throw new TypeError('appendLine recebe uma linha só, com texto e sem quebra de linha')
       await disk.appendLine(file, line)
+      changes?.written()
     }),
     rm: (path) => inOrder(async () => {
       const target = await at(path)
-      await retryBusy(() => disk.rm(target))
+      if (!(await disk.exists(target))) return
+      // Also when it fails: part of a folder may be gone.
+      try { await retryBusy(() => disk.rm(target)) } finally { changes?.written() }
     }),
+    onDidChange: (listener) => changes?.listen(id, listener) ?? toDisposable(() => {}),
   }
 }

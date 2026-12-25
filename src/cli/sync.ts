@@ -343,6 +343,12 @@ async function runNow(io: SyncIo, home: string, json: boolean, fromApp: boolean)
       ports: createDiskPorts({ home, userDir: userDir(io.env), daemon }),
       ...(io.homedir ? { opts: { homedir: io.homedir } } : {}),
       ...(io.keys ? { keys: io.keys } : {}),
+      // With no tetherd it stays in the engine's state for a next sync. Dropping it there would lose nothing either: an extension
+      // reads its whole folder when it starts, and it only starts with tetherd.
+      onArrived: async (extensions) => {
+        if (!daemon) throw new Error('tetherd is not running')
+        await daemon.request({ t: 'synced-arrived', extensions })
+      },
     })
     let last: SyncLast
     try {

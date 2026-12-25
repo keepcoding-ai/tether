@@ -6,10 +6,21 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import { closeSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, statSync, writeSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
-import { writeAtomicSync } from './atomic-write.ts'
+import { realAtomicFs, writeAtomicSync } from './atomic-write.ts'
+import { changedError } from './atomic-write-async.ts'
 import type { NodeTaskRead } from './protocol.ts'
 
 let seq = 0
+
+/** Throws `changed` unless the file holds `was` (null: unless there is no file). */
+function mustHold(path: string, was: Uint8Array | null): void {
+  let now: Buffer | null
+  try { now = readFileSync(path) } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e
+    now = null
+  }
+  if (now === null || was === null ? now !== was : !now.equals(was)) throw changedError()
+}
 
 // ---- a node child ----
 // Read by short waits and not by one operation as long as the child: closing the executor waits for the operations under way, and
@@ -88,11 +99,16 @@ export const extOps = {
     return null
   },
   readBytes: (path: string): Uint8Array => readFileSync(path),
-  /** writeTextAtomicDir for bytes, only when the file does not already hold them. Answers whether it wrote. */
-  writeBytesDir: (path: string, bytes: Uint8Array): boolean => {
+  /**
+   * writeTextAtomicDir for bytes, only when the file does not already hold them. Answers whether it wrote. With `was`, only over
+   * those bytes (null: over no file), looked at again right before the rename; else it throws `changed`.
+   */
+  writeBytesDir: (path: string, bytes: Uint8Array, was?: Uint8Array | null): boolean => {
+    const check = was === undefined ? undefined : () => mustHold(path, was)
+    check?.()
     if (statSync(path, { throwIfNoEntry: false })?.size === bytes.byteLength && readFileSync(path).equals(bytes)) return false
     mkdirSync(dirname(path), { recursive: true })
-    writeAtomicSync(`${path}.${process.pid}.${seq++}.tmp`, path, bytes, 0o600)
+    writeAtomicSync(`${path}.${process.pid}.${seq++}.tmp`, path, bytes, 0o600, realAtomicFs, check)
     return true
   },
   /**

@@ -9,6 +9,7 @@ import { UsageError } from '../../src/cli/args.ts'
 import { acquireSyncLock, appIsOpen, cmdSync, machineLabel, readSyncConfig, readSyncLast, type SyncIo } from '../../src/cli/sync.ts'
 import { writePlaceMap } from '../../src/core/sync/places.ts'
 import { memoryKeyStore } from '../../src/core/sync/keystore.ts'
+import { askerRefusal } from '../../src/daemon/asker-guard.ts'
 import { encodeKey } from '../../src/core/sync/seal.ts'
 
 let root: string
@@ -219,6 +220,29 @@ describe('cli: tether sync', () => {
     assert.match(text, /\/\/ the theme/)
     assert.match(text, /\/\/ stays/)
     assert.match(text, /"theme": "dark"/)
+  })
+
+  test('what arrived for an extension is handed to tetherd; refused or with no tetherd, the next run hands it', async () => {
+    const remote = bareRemote()
+    const asked: unknown[] = []
+    let refuse = true
+    const daemon = { hello: {}, close: () => {}, request: async (r: { t: string }) => { if (r.t !== 'synced-arrived') return {}; if (refuse) throw new Error('bad-request'); asked.push(r); return {} } }
+    const a = box()
+    const b = box()
+    for (const m of [a, b]) seedEmptyLayout(m)
+    const file = (m: Box, name: string): string => join(m.user, 'sync', 'extensions', 'issues', name)
+    mkdirSync(join(file(a, 'x'), '..'), { recursive: true })
+    writeFileSync(file(a, 'a.json'), '1')
+    assert.equal(await run(a, 'connect', remote), 0, a.err)
+    assert.equal(await run(b, 'connect', remote), 0, b.err) // no tetherd
+    b.io.connect = async () => daemon as never
+    assert.equal(await run(b, 'now'), 0, b.err) // one that does not know the request
+    refuse = false
+    assert.equal(await run(b, 'now'), 0, b.err)
+    assert.deepEqual(asked, [{ t: 'synced-arrived', extensions: { issues: ['a.json'] } }])
+    assert.equal(await run(b, 'now'), 0, b.err)
+    assert.equal(asked.length, 1)
+    assert.equal(askerRefusal({ who: 'agent', slotId: 's1' }, asked[0] as Record<string, unknown>, () => 'ok'), 'person-only')
   })
 
   test('status shows the masked URL, the machine, the pending files and the last sync; --json too', async () => {

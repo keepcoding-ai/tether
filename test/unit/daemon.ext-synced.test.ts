@@ -9,7 +9,8 @@ import { after, before, describe, test } from 'node:test'
 import type { DaemonSynced, TetherDaemon } from '../../src/daemon/ext-api.ts'
 import { DaemonExtensionHost } from '../../src/daemon/ext-host.ts'
 import { createExecutorSyncedDisk, fsSyncedDisk } from '../../src/daemon/ext-io.ts'
-import { createSynced, syncFolder } from '../../src/daemon/ext-synced.ts'
+import { DoorHost } from '../../src/daemon/door/host.ts'
+import { createSynced, syncFolder, SyncedChanges, WRITTEN_WINDOW_MS } from '../../src/daemon/ext-synced.ts'
 import { createSyncEngine, type Working } from '../../src/core/sync/engine.ts'
 import { memoryKeyStore } from '../../src/core/sync/keystore.ts'
 import { SyncError } from '../../src/core/sync/provider.ts'
@@ -98,6 +99,22 @@ for (const [name, disk] of Object.entries(disks)) {
       for (const line of ['', 'a\nb', 'a\n', 'a\r']) await assert.rejects(synced.appendLine(path, line), TypeError)
     })
 
+    test('a write that says what it read never covers a version that came meanwhile', async () => {
+      const { synced, own } = door()
+      const changed = { code: 'changed' }
+      const file = join(own, 'r.json')
+      assert.deepEqual(await synced.write('r.json', 'á1', { was: null }), { changed: true })
+      assert.deepEqual(await synced.write('r.json', '2', { was: 'á1' }), { changed: true })
+      assert.deepEqual(await synced.write('r.json', '3', { was: new TextEncoder().encode('2') }), { changed: true })
+      writeFileSync(file, 'from the other machine')
+      for (const was of ['3', '', null, new Uint8Array()]) await assert.rejects(synced.write('r.json', '4', { was }), changed)
+      assert.equal(readFileSync(file, 'utf8'), 'from the other machine')
+      await assert.rejects(synced.write('gone.json', 'x', { was: 'there' }), changed)
+      await assert.rejects(synced.write('r.json', 'x', { was: await synced.tryReadText('gone.json') } as never), TypeError, 'undefined is not "no check"')
+      assert.deepEqual(readdirSync(own), ['r.json'], 'no temp, nothing created')
+      assert.deepEqual(await synced.write('r.json', '5'), { changed: true }, 'without the option, as always')
+    })
+
     test('lists only what a path can name, and removes a file or a whole thing', async () => {
       const { synced, own } = door()
       await synced.write('b/partes/p.json', '1')
@@ -112,6 +129,44 @@ for (const [name, disk] of Object.entries(disks)) {
     })
   })
 }
+
+/** Timers fired by hand. */
+function fakeTimers() {
+  const timers = new Map<number, () => void>()
+  let n = 0
+  return {
+    clock: { setTimeout: (fn: () => void, ms: number) => { assert.equal(ms, WRITTEN_WINDOW_MS); timers.set(++n, fn); return n }, clearTimeout: (h: unknown) => { timers.delete(h as number) } },
+    fire: () => { const due = [...timers.values()]; timers.clear(); for (const fn of due) fn() },
+    get pending() { return timers.size },
+  }
+}
+
+test('what really changed asks for a sync, once at the start of the window and once at its end', async () => {
+  const t = fakeTimers()
+  let asked = 0
+  const changes = new SyncedChanges({ ask: () => { asked++ }, log: () => {}, clock: t.clock })
+  const sync = newDir('sync')
+  const synced = createSynced({ id: 'issues', disk: fsSyncedDisk, folder: async () => sync, changes })
+  await synced.write('a.json', '1')
+  assert.equal(asked, 1, 'the first one at once')
+  for (let i = 0; i < 20; i++) await synced.appendLine('log.jsonl', String(i))
+  assert.equal(asked, 1)
+  t.fire()
+  assert.equal(asked, 2, 'the others share one, after the last')
+  t.fire()
+  assert.equal(asked, 2)
+  assert.equal(t.pending, 0, 'idle: no timer')
+  // Nothing changed: nothing is asked.
+  await synced.write('a.json', '1')
+  await synced.rm('missing')
+  await assert.rejects(synced.write('a.json', '2', { was: 'x' }), { code: 'changed' })
+  await assert.rejects(synced.write('A', '2'), refused)
+  assert.equal(asked, 2)
+  await synced.rm('a.json')
+  assert.equal(asked, 3)
+  changes.dispose()
+  assert.equal(t.pending, 0)
+})
 
 test('the sync folder is the one of the connection, else the default of the home', async () => {
   const home = newDir('home')
@@ -142,6 +197,48 @@ test('the host gives each extension its own folder', async () => {
   assert.equal(readFileSync(join(sync, 'extensions', 'one', 'x.json'), 'utf8'), 'one')
   assert.equal(readFileSync(join(sync, 'extensions', 'two', 'x.json'), 'utf8'), 'two')
   host.dispose()
+})
+
+test('the host: a write reaches the app alone; what a sync brought reaches each extension with its own paths', async () => {
+  const home = newDir('home')
+  const sync = newDir('sync')
+  mkdirSync(home)
+  writeFileSync(join(home, 'sync.json'), JSON.stringify({ dir: sync }))
+  const logs: string[] = []
+  const sent: unknown[] = []
+  const door = new DoorHost({ log: () => {} })
+  Object.defineProperty(door, 'port', { value: { broadcast: (...a: unknown[]) => { sent.push(a) } } })
+  const apis: TetherDaemon[] = []
+  const heard: [string, unknown][] = []
+  const manifests = ['one', 'two', 'mute'].map((id) => ({ id, displayName: id, hosts: ['daemon'], contributes: {} }))
+  const host = new DaemonExtensionHost({
+    home, log: (m) => logs.push(m), executor, door, catalog: manifests as never, product: { builtin: ['one', 'two', 'mute'], default: [], companions: {} },
+    extensions: manifests.map((manifest) => ({ manifest, activate: (api: TetherDaemon) => {
+      apis.push(api)
+      if (api.id === 'mute') return []
+      if (api.id === 'one') api.synced.onDidChange(() => { throw new Error('broken listener') })
+      return [api.synced.onDidChange((e) => { heard.push([api.id, e]) })]
+    } })) as never,
+  })
+  host.activate()
+  assert.deepEqual(host.failed, [])
+  await apis[0]!.synced.write('x.json', '1')
+  assert.deepEqual(sent, [[{ t: 'synced-written' }, ['app']]])
+  const arrive = (extensions: unknown) => door.requestHandler('synced-arrived')!({ t: 'synced-arrived', id: 1, extensions } as never, { client: 'cli' } as never)
+  await arrive({ one: ['a/b.json', 'gone.json', 'Not A Name'], mute: ['z.json'], unknown: ['y.json'] })
+  assert.deepEqual(heard.splice(0), [['one', { paths: ['a/b.json', 'gone.json'] }]])
+  assert.equal(logs.filter((l) => l.includes('broken listener')).length, 1)
+  await arrive({ two: 'all' })
+  assert.deepEqual(heard.splice(0), [['two', {}]])
+  await arrive('all')
+  assert.deepEqual(heard.splice(0), [['one', {}], ['two', {}]])
+  for (const bad of [undefined, 7, ['a'], { one: 'a' }, { one: [1] }]) await assert.rejects(arrive(bad), { code: 'bad-request' })
+  assert.equal(sent.length, 1, 'what arrives asks for no sync')
+  host.discard({ id: 'one', error: 'taken back' })
+  await arrive({ one: ['a.json'], two: ['b.json'] })
+  assert.deepEqual(heard.splice(0), [['two', { paths: ['b.json'] }]])
+  host.dispose()
+  assert.equal(door.requestHandler('synced-arrived'), undefined)
 })
 
 // ---- two homes and a bare repository -------------------------------------------------------------------------------

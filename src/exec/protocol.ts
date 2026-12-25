@@ -77,7 +77,7 @@ export interface OpTypes {
   materializeSkills: { args: [spec: MaterializeSpec]; value: string }
   writeTextAtomicDir: { args: [path: string, text: string]; value: null }
   readBytes: { args: [path: string]; value: Uint8Array }
-  writeBytesDir: { args: [path: string, bytes: Uint8Array]; value: boolean }
+  writeBytesDir: { args: [path: string, bytes: Uint8Array, was?: Uint8Array | null]; value: boolean }
   appendLineDir: { args: [path: string, line: string]; value: null }
   /** Starts a node child on a script of ours, with `input` as its whole stdin; the value names the task. */
   nodeTaskStart: { args: [script: string, input: string]; value: number }

@@ -11,6 +11,7 @@
 // When: at open (the window waits at most OPEN_WAIT_MS), CHANGE_DEBOUNCE_MS after the last change, every PERIODIC_MS, on
 // `tether://sync/now`, and at exit (a detached child, only when something changed since the last good cycle). Nothing runs without
 // <home>/sync.json: with sync off the cost is one asynchronous existence check per trigger.
+// What an extension writes in its synced folder (api.synced) is a change too: tetherd says so (its `synced-written` event).
 // What the child itself writes (settings through the watcher, keybindings through theirs, the reload) is an echo, never a change.
 // The runner is pure of Electron: every effect is injected (unit-tested in test/unit/app.sync-runner.test.ts); wireSyncRunner at the
 // end binds it to the app's process (node binary, CLI script, executor, window).
@@ -49,7 +50,7 @@ export interface PassphraseOutcome { ok: boolean; code?: string; message: string
 interface Job { args: readonly string[]; requireConfig: boolean }
 const SYNC_JOB: Job = { args: SYNC_ARGS, requireConfig: true }
 
-export type ChangeKind = 'layout' | 'settings' | 'profiles' | 'keybindings'
+export type ChangeKind = 'layout' | 'settings' | 'profiles' | 'keybindings' | 'extensions'
 
 export interface SyncResult {
   at: string
@@ -379,9 +380,12 @@ export class SyncRunner {
 
   // ---- changes ----
 
-  /** Something the person changed: a cycle CHANGE_DEBOUNCE_MS after the last one. Echoes of the sync's own writes are ignored. */
+  /**
+   * Something the person changed: a cycle CHANGE_DEBOUNCE_MS after the last one. Echoes of the sync's own writes are ignored;
+   * `extensions` has none (the child writes those files without tetherd), so each one counts, for the push at exit too.
+   */
   changed(kind: ChangeKind): void {
-    if (this.stopped) return
+    if (this.stopped) { if (kind === 'extensions') this.changeSeq++; return }
     if (this.running) { this.duringRun.add(kind); return }
     if (this.echo && this.clock.now() < this.echo.until && this.echo.kinds.has(kind)) return
     this.registerChange()
@@ -443,7 +447,7 @@ export class SyncRunner {
     if (this.exited) return false
     this.exited = true
     const covered = this.running ? this.startSeq : this.syncedSeq
-    if (!this.connected || this.changeSeq <= covered) return false
+    if (!this.connected || (this.changeSeq <= covered && !this.duringRun.has('extensions'))) return false
     try {
       const child = this.deps.spawnChild(SYNC_EXIT_ARGS, true)
       child.once('error', () => undefined)

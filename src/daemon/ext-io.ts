@@ -6,7 +6,7 @@ import { mkdir, open, readdir, readFile, rename, rm, stat, writeFile, appendFile
 import { dirname } from 'node:path'
 import type { DaemonIo } from './ext-api.ts'
 import type { Executor } from '../exec/executor.ts'
-import { retryBusy } from '../exec/atomic-write-async.ts'
+import { changedError, retryBusy } from '../exec/atomic-write-async.ts'
 
 const missing = (e: unknown): boolean => (e as { code?: string } | undefined)?.code === 'ENOENT'
 let seq = 0
@@ -14,8 +14,11 @@ let seq = 0
 /** What the synced folder (ext-synced.ts) needs of the disk beyond `api.io`; the extensions never get it. */
 export interface SyncedDisk extends DaemonIo {
   readBytes(path: string): Promise<Uint8Array>
-  /** Temp + rename, creating the folders, unless the file already holds these bytes. Answers whether it wrote. */
-  writeBytes(path: string, bytes: Uint8Array): Promise<boolean>
+  /**
+   * Temp + rename, creating the folders, unless the file already holds these bytes. Answers whether it wrote. With `was`, a file
+   * that does not hold those bytes (null: that exists) is left alone and it rejects with `code: 'changed'`.
+   */
+  writeBytes(path: string, bytes: Uint8Array, was?: Uint8Array | null): Promise<boolean>
   /** Adds the line and its line feed at the end, creating the file and its folders; a last line cut short is closed first. */
   appendLine(path: string, line: string): Promise<void>
 }
@@ -24,7 +27,7 @@ export function createExecutorSyncedDisk(executor: Executor): SyncedDisk {
   return {
     ...createExecutorIo(executor),
     readBytes: (path) => executor.run('readBytes', [path]),
-    writeBytes: (path, bytes) => executor.run('writeBytesDir', [path, bytes]),
+    writeBytes: (path, bytes, was) => executor.run('writeBytesDir', was === undefined ? [path, bytes] : [path, bytes, was]),
     appendLine: async (path, line) => { await executor.run('appendLineDir', [path, line]) },
   }
 }
@@ -74,14 +77,20 @@ export const fsIo: DaemonIo = {
 export const fsSyncedDisk: SyncedDisk = {
   ...fsIo,
   readBytes: (path) => readFile(path),
-  writeBytes: async (path, bytes) => {
+  writeBytes: async (path, bytes, was) => {
+    const check = async (): Promise<void> => {
+      if (was === undefined) return
+      const now = await readFile(path).catch((e) => { if (missing(e)) return null; throw e })
+      if (now === null || was === null ? now !== was : !now.equals(was)) throw changedError()
+    }
+    await check()
     const there = await stat(path).catch((e) => { if (missing(e)) return undefined; throw e })
     if (there?.size === bytes.byteLength && (await readFile(path)).equals(bytes)) return false
     await mkdir(dirname(path), { recursive: true })
     const tmp = `${path}.${process.pid}.${seq++}.tmp`
     try {
       await writeFile(tmp, bytes, { mode: 0o600 })
-      await retryBusy(() => rename(tmp, path))
+      await retryBusy(async () => { await check(); await rename(tmp, path) })
     } catch (e) {
       await rm(tmp, { force: true }).catch(() => {})
       throw e

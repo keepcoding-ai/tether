@@ -4,6 +4,7 @@
 
 import type { ReportedFailure } from '../../app/shared/external-faults.ts'
 import type { ProcProblem } from './proc-problems.ts'
+import type { SyncedArrivals } from '../core/synced-arrivals.ts'
 import type { AgentName, Binding, SlotCreator, SlotWant } from '../core/event.ts'
 import type { PerfSnapshot } from '../core/perf.ts'
 import type { Probe } from '../core/perf-probe.ts'
@@ -458,6 +459,8 @@ export type Request =
   | { t: 'habit'; id: number; deskId?: string; folder?: string; profileId?: string; profiles?: string[]; note?: { id: 'project' | 'home' | 'other'; folder?: string } }
   /** The sync brought the habits of these desks (local desk id → `{ folders, profiles, pendingFolders? }`): each replaces the desk's own habit. */
   | { t: 'habits-apply'; id: number; desks: Record<string, { folders: string[]; profiles: string[]; pendingFolders?: { place: string; rel: string }[] }> }
+  /** The sync changed files in the extensions' synced folders (api.synced): each extension hears its own (`synced.onDidChange`). Answered once they were told. */
+  | { t: 'synced-arrived'; id: number; extensions: SyncedArrivals }
   /** Agent door: a pane the agent asked for was born in the desk (answered by `place-for-agent`): remembered as its last desk used. */
   | { t: 'agent-opened'; id: number; slotId: string; deskId: string }
   /** Agent door: the contributed verbs. Reply: `verbs`. */
@@ -707,6 +710,8 @@ export type Event =
   | { t: 'desks'; map: DeskMap }
   /** Agent door: one key of an extension's object data changed (`value` absent: deleted). */
   | { t: 'object'; ext: string; kind: ObjectKind; objectId: string; key: string; value?: unknown }
+  /** An extension wrote in its synced folder (api.synced): at most one per second, whatever the number of writes. Only to the app, which syncs. */
+  | { t: 'synced-written' }
   /** Agent door: an event of the daemon half of extension `ext` (its `events.emit(name, payload)`), to every client. */
   | { t: 'ext-event'; ext: string; name: string; payload?: unknown }
 

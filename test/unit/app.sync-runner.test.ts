@@ -321,6 +321,29 @@ describe('sync runner: when it runs', () => {
     assert.equal(h.children.length, 2)
   })
 
+  test('what an extension wrote: one cycle after the last; written while one runs, another follows, whatever that one applied', async () => {
+    const h = harness()
+    h.runner.changed('extensions')
+    await h.clock.advance(CHANGE_DEBOUNCE_MS - 1)
+    h.runner.changed('extensions')
+    await h.clock.advance(CHANGE_DEBOUNCE_MS - 1)
+    assert.equal(h.children.length, 0)
+    await h.clock.advance(1)
+    const c = await h.childNow()
+    h.runner.changed('extensions')
+    c.finish({ profiles: true, layout: true, slots: true, settings: true, keybindings: true, habits: true })
+    await h.clock.advance(CHANGE_DEBOUNCE_MS)
+    assert.equal(h.children.length, 2)
+  })
+
+  test('with the sync off a write of an extension costs one existence check', async () => {
+    const h = harness({ configured: false })
+    for (let i = 0; i < 50; i++) h.runner.changed('extensions')
+    await h.clock.advance(CHANGE_DEBOUNCE_MS)
+    assert.deepEqual([h.configChecks, h.children.length, h.flushes], [1, 0, 0])
+    assert.equal(h.runner.pushOnExit(), false)
+  })
+
   test('periodic: every PERIODIC_MS after open', async () => {
     const h = harness()
     const open = h.runner.atOpen()
@@ -379,6 +402,20 @@ describe('sync runner: exit', () => {
     assert.equal(h.runner.pushOnExit(), false, 'once')
     await h.clock.advance(PERIODIC_MS + CHANGE_DEBOUNCE_MS)
     assert.equal(h.children.length, 2)
+  })
+
+  test('what an extension wrote is pending at exit: after the last cycle, during the one that runs, and while the app leaves', async () => {
+    for (const when of ['after', 'during', 'leaving']) {
+      const h = harness()
+      const p = h.runner.run('abertura')
+      const c = await h.childNow()
+      if (when === 'during') h.runner.changed('extensions')
+      else { c.finish(); await p }
+      if (when === 'after') h.runner.changed('extensions')
+      h.runner.stop()
+      if (when === 'leaving') h.runner.changed('extensions')
+      assert.equal(h.runner.pushOnExit(), true, when)
+    }
   })
 
   test('a failed last cycle leaves the change pending for the exit push', async () => {

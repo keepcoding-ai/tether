@@ -329,7 +329,7 @@ describe('the pipe, guarded', () => {
     const person: RequestBody[] = [
       { t: 'shutdown' }, { t: 'debug-block', ms: 1 }, { t: 'pause-start' }, { t: 'pause-remove', slotId: A }, { t: 'pause-cancel' }, { t: 'pause-resume' }, { t: 'pause-more-answer', slotId: A, accept: true },
       { t: 'desk-map', map: { desks: [], drawer: [] } }, { t: 'object-set', ext: EXT_ID, kind: 'pane', objectId: B, key: 'owner', value: { owner: A, since: 'x', givenBy: 'user' } },
-      { t: 'habit' }, { t: 'habits-apply', desks: {} }, { t: 'agent-opened', slotId: A, deskId: 'mine' }, { t: 'decision-hold', hold: 'h' }, { t: 'decision-release', hold: 'h' }, { t: 'proc-host-stop', force: true },
+      { t: 'habit' }, { t: 'habits-apply', desks: {} }, { t: 'synced-arrived', extensions: 'all' }, { t: 'agent-opened', slotId: A, deskId: 'mine' }, { t: 'decision-hold', hold: 'h' }, { t: 'decision-release', hold: 'h' }, { t: 'proc-host-stop', force: true },
     ]
     for (const r of person) assert.equal(await answer(a, r), denied, r.t)
     await sleep(300)

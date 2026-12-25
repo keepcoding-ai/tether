@@ -430,6 +430,9 @@ async function holdDaemon(held: boolean): Promise<void> {
   else if (!daemon) { recovering = true; recoverDelay = 500; scheduleRecover(0) }
 }
 
+/** A tetherd was connected before in this run of the app. */
+let hadDaemon = false
+
 function connectDaemon(): Promise<void> {
   if (connecting) return connecting
   if (handingOff) return Promise.resolve()
@@ -443,6 +446,10 @@ function connectDaemon(): Promise<void> {
       client.on('data', (slotId, data, p) => { perfEchoData(slotId); win?.webContents.send('tether:event', probe && p ? { t: 'data', slotId, data, probe: extendProbe(p) } : { t: 'data', slotId, data }) }) // probe: main-out stamp
       client.on('removed', slotId => { slotStates.delete(slotId); panelRouter.onRemoved(slotId); osNotifyRules.remove(slotId); attentionHistory.remove(slotId); sendAttention(); agentTracker.remove(slotId); updateTray(); win?.webContents.send('tether:event', { t: 'removed', slotId }) })
       client.on('sessions-changed', v => win?.webContents.send('tether:event', { t: 'sessions-changed', v }))
+      client.on('synced-written', () => syncRunner.changed('extensions'))
+      // What an extension wrote while no app was listening (the end of the old tetherd, the start of this one) told nobody.
+      if (hadDaemon) syncRunner.changed('extensions')
+      hadDaemon = true
       client.on('pause', batch => win?.webContents.send('tether:event', { t: 'pause', batch }))
       client.on('profiles', () => void forwardProfiles(client))
       client.on('proc', proc => win?.webContents.send('tether:event', { t: 'proc', proc }))

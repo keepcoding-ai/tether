@@ -21,10 +21,12 @@ export const realAtomicFs: AtomicFs = {
   sleep: (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms) },
 }
 
-export function writeAtomicSync(tmp: string, path: string, text: string | Uint8Array, mode?: number, fs: AtomicFs = realAtomicFs): void {
+/** `check` runs right before each try of the rename: when it throws, the target is left as it is. */
+export function writeAtomicSync(tmp: string, path: string, text: string | Uint8Array, mode?: number, fs: AtomicFs = realAtomicFs, check?: () => void): void {
   try {
     fs.write(tmp, text, mode)
     for (let tried = 0; ; tried++) {
+      check?.()
       try { fs.rename(tmp, path); return } catch (e) {
         const code = errorCode(e)
         if (tried >= PAUSES_MS.length || code === undefined || !BUSY.has(code)) throw e

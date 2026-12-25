@@ -27,12 +27,14 @@ import type { SlotState } from './protocol.ts'
 import { BRAND } from '../../app/shared/brand.ts'
 import type { Executor } from '../exec/executor.ts'
 import { createExecutorIo, createExecutorSyncedDisk, fsIo, fsSyncedDisk } from './ext-io.ts'
-import { createSynced, syncFolder } from './ext-synced.ts'
+import { createSynced, syncFolder, SyncedChanges } from './ext-synced.ts'
+import { parseArrivals } from '../core/synced-arrivals.ts'
 import { INERT_CONTEXT, type ContextQuery } from './context-service.ts'
 import { AgentNames, AGENT_NAMES_FILE } from '../core/agent-names.ts'
 import { slotTitle } from '../../app/shared/agent-info.ts'
 import { join } from 'node:path'
 import { DoorHost } from './door/host.ts'
+import { DoorError } from './door/port.ts'
 
 type Middleware = (plan: LaunchPlan, slot: SlotMeta, state?: SlotState) => LaunchPlan | Promise<LaunchPlan>
 /** A middleware with the extension that registered it (for the ceiling's log). */
@@ -117,12 +119,21 @@ export class DaemonExtensionHost implements IDisposable {
   private readonly opts: DaemonHostOptions
   /** The agent door behind each extension's door services; inert unless tetherd's daemon attached its port. */
   readonly door: DoorHost
+  /** Between the extensions' synced folders and the sync; it reaches the app only where the door has its port (tetherd). */
+  private readonly synced: SyncedChanges
   /** The last name seen per slot (<home>/agent-names.json); tetherd hands it to the daemon, which teaches it the names. */
   readonly names: AgentNames
 
   constructor(opts: DaemonHostOptions) {
     this.opts = opts
     this.door = opts.door ?? new DoorHost({ log: opts.log })
+    this.synced = this.store.add(new SyncedChanges({ ask: () => this.door.port?.broadcast({ t: 'synced-written' }, ['app']), log: opts.log }))
+    this.store.add(this.door.requests.register('synced-arrived', async (req) => {
+      const arrived = parseArrivals((req as { extensions?: unknown }).extensions)
+      if (!arrived) throw new DoorError('bad-request', 'synced-arrived: extensions precisa dizer os caminhos por extensão')
+      this.synced.arrived(arrived)
+      return {}
+    }))
     this.names = new AgentNames(join(opts.home, AGENT_NAMES_FILE), opts.executor ? createExecutorIo(opts.executor) : fsIo, opts.log)
   }
 
@@ -272,6 +283,7 @@ export class DaemonExtensionHost implements IDisposable {
     const { home, log } = this.opts
     const io = this.opts.executor ? createExecutorIo(this.opts.executor) : fsIo
     const disk = this.opts.executor ? createExecutorSyncedDisk(this.opts.executor) : fsSyncedDisk
+    const synced = createSynced({ id, disk, folder: () => syncFolder(home, disk), changes: this.synced })
     const agents = this.opts.agents ?? agentRegistry
     const removing = <T>(list: T[], item: T): IDisposable => toDisposable(() => {
       const i = list.indexOf(item)
@@ -313,7 +325,7 @@ export class DaemonExtensionHost implements IDisposable {
         list: () => [...this.profileStore.profiles()],
       },
       io,
-      synced: createSynced({ id, disk, folder: () => syncFolder(home, disk) }),
+      synced: { ...synced, onDidChange: (l) => own.add(synced.onDidChange(perf.wrap(`ext:${id}:synced`, l))) },
       log: (msg) => log(`[${id}] ${msg}`),
       context: this.opts.context ?? INERT_CONTEXT,
       mcpSwap: { adopted: () => this.adopted, lost: (slotId, server, lost) => this.door.mcpLost(slotId, server, lost) },

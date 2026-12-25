@@ -57,6 +57,10 @@ export interface DaemonIo {
  * letters, digits, `-`, `_` and `.`, does not start or end with a dot nor end in `.tmp`, and is not a name Windows reserves; any
  * other path rejects with `code: 'invalid-path'`. Writes of one extension run in the order they were called.
  * Never put a password, key or token here: the remote keeps every version.
+ *
+ * With the sync connected, what you write goes out by itself, about half a minute after the last write, while the app is open;
+ * you ask for nothing. What comes from the other machines is told by `onDidChange`. When two machines changed the same file,
+ * the version already on the remote stays in the folder and the other one goes to a trash folder on the machine that lost.
  */
 export interface DaemonSynced {
   /** Rejects with `code: 'ENOENT'` when the file does not exist; so does `readBytes`. */
@@ -70,8 +74,13 @@ export interface DaemonSynced {
   /**
    * Writes the whole file, creating its folders: a reader sees the old file or the new one, never half. A file that already
    * holds these bytes is left alone, and `changed` is false.
+   *
+   * `options.was` protects what another machine wrote: pass what you last read from the file (or last wrote to it), `null` when
+   * there was no file. If the file holds anything else now, nothing is written and the promise rejects with `code: 'changed'`:
+   * read it again, redo your change over it, and write. Without `options` the file is replaced whatever it holds. Use it for
+   * every file you keep in memory: the sync may change one a moment before `onDidChange` tells you.
    */
-  write(path: string, data: string | Uint8Array): Promise<{ changed: boolean }>
+  write(path: string, data: string | Uint8Array, options?: SyncedWriteOptions): Promise<{ changed: boolean }>
   /**
    * Adds one line to a file that only grows (one file per machine). `line` is one complete line without its line break. A line
    * an earlier crash cut short stays in the file, closed, above the new one: a reader skips a line it cannot parse.
@@ -79,6 +88,29 @@ export interface DaemonSynced {
   appendLine(path: string, line: string): Promise<void>
   /** Removes a file, or a folder with all it holds. A missing path is not an error. */
   rm(path: string): Promise<void>
+  /**
+   * Runs `listener` after a sync changed files of this extension's folder: read the ones it names again. Only what came from
+   * another machine is told, never your own writes. It is called at least once per change: the same path may come again, also when
+   * the file did not change since. What arrived while tetherd was not running may not be told: read your folder when you start.
+   * Writing from the listener is a change like any other and is sent; to answer every arrival with a write would keep two
+   * machines writing to each other.
+   */
+  onDidChange(listener: (e: SyncedChange) => void): IDisposable
+}
+
+/** What a sync changed in the extension's synced folder. */
+export interface SyncedChange {
+  /**
+   * The files that were added, changed or removed (one that is gone does not exist any more), and those where two machines
+   * collided; relative to the folder, as the other calls take them. Absent when there are too many to list (over 500, as on the
+   * first sync of a new machine) or when the sync was interrupted and cannot tell: read the whole folder again.
+   */
+  paths?: string[]
+}
+
+export interface SyncedWriteOptions {
+  /** The content the file must still have for the write to happen: a text (compared as UTF-8) or bytes; `null` for no file. */
+  was: string | Uint8Array | null
 }
 
 /**

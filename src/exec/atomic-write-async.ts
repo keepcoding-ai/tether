@@ -13,6 +13,9 @@ export function errorCode(e: unknown): string | undefined {
   return typeof code === 'string' ? code : undefined
 }
 
+/** What a write answers when the file is not the one the writer read (`was`). */
+export const changedError = (): Error => Object.assign(new Error('o arquivo mudou desde a leitura: nada foi gravado; leia de novo antes de gravar'), { code: 'changed' })
+
 export type AsyncAtomicFs = {
   write(path: string, text: string): Promise<void>
   rename(from: string, to: string): Promise<void>
