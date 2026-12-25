@@ -1,6 +1,6 @@
 // Generated from the tether: never edit it. What an extension from outside gets: `ExtensionManifest` (manifest.json),
 // `TetherUi` (the `activate` of renderer.js), `TetherMain` (main.js) and `TetherDaemon` (daemon.js), with every type they reach.
-// Extension API 1.18 (manifest.json: "engines": { "tether": "^1.18" }), surface 9b4b8c05322fe7e9.
+// Extension API 1.19 (manifest.json: "engines": { "tether": "^1.19" }), surface eb637183b3024034.
 // In a .js that starts with `// @ts-check`: `/** @param {import('./tether-ext').TetherUi} ui */`.
 
 // ---------- of the package dockview-core: only what an extension meets of it ----------
@@ -133,6 +133,8 @@ export interface CommandContribution {
   input?: JsonSchema
   /** What running it changes for the whole house and who is affected (English): an agent is warned, and each of its runs is logged. */
   houseEffect?: string
+  /** What an agent passes it may hold a password, a key or a token: neither its input, its result nor its error is told or logged. */
+  secret?: true
 }
 
 /** A default keybinding (VS Code `contributes.keybindings`), in the key table's format: `ctrl` is the app modifier. */
@@ -2746,6 +2748,8 @@ export interface Command {
   input?: JsonSchema
   /** What running it changes for the whole house and who is affected (English): an agent is warned, and each of its runs is logged. */
   houseEffect?: string
+  /** What an agent passes it may hold a password, a key or a token: neither its input, its result nor its error is told or logged. */
+  secret?: true
   /** The `when` of a declared command, as written: what an agent is told when the command cannot run. */
   whenText?: string
   /** Left out of the palette's list (a setting row covers it); its chord and menu entries keep working. */

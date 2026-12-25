@@ -1,9 +1,10 @@
 // The commands as functions (app/renderer/window-functions.ts): what is offered, and how a call runs and is answered.
-import { test } from 'node:test'
+import { mock, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { appCommands, type CommandHost } from '../../app/renderer/app-commands.ts'
 import { commandFromContribution, CommandRegistry, type Command, type CommandContext } from '../../app/renderer/commands.ts'
 import { commandFunction, offerCommands, runCommandFunction } from '../../app/renderer/window-functions.ts'
+import { manifest as sync } from '../../extensions/sync/manifest.ts'
 import { isFunctionId, type FunctionCall, type FunctionInfo, type FunctionResult } from '../../app/shared/functions.ts'
 
 const cmd = (id: string, extra: Partial<Command> = {}): Command => ({ id, title: id, run: () => {}, ...extra })
@@ -70,6 +71,31 @@ test('one that waits for the person is answered `waiting`', async () => {
   registry.register(cmd('t.box', { run: () => new Promise(() => {}) }))
   const r = await run('t.box')
   assert.ok(r.ok && (r.output as { outcome: string }).outcome === 'waiting')
+})
+
+test('a secret command: marked in the offer, and what it was given comes out of no answer and no log', async () => {
+  const secret = (sync.contributes?.commands ?? []).filter(c => commandFunction(commandFromContribution(c, () => {})).secret)
+  assert.deepEqual(secret.map(c => c.command), ['sync.connect', 'sync.passphrase'])
+  const given = 'palavras que ninguem le'
+  const { registry, run } = setup()
+  const throws = (arg: unknown): never => { throw new Error(`bad: ${String(arg)}`) }
+  registry.register(
+    cmd('s.sync', { secret: true, run: (_s, arg) => throws(arg) }), cmd('s.async', { secret: true, run: async (_s, arg) => throws(arg) }),
+    cmd('s.echo', { secret: true, run: (_s, arg) => ({ arg }) }),
+    cmd('s.late', { secret: true, run: async (_s, arg) => { await new Promise(r => setTimeout(r, 40)); throws(arg) } }))
+  const logged = mock.method(console, 'error', () => {})
+  try {
+    for (const id of ['s.sync', 's.async']) {
+      const r = await run(id, { arg: given })
+      assert.ok(!r.ok && r.code === 'failed' && !r.message.includes(given))
+    }
+    assert.deepEqual(await run('s.echo', { arg: given }), { call: 'c', ok: true, output: { outcome: 'ran' } })
+    const late = await run('s.late', { arg: given })
+    assert.ok(late.ok && !JSON.stringify(late).includes(given))
+    await new Promise(r => setTimeout(r, 60))
+    assert.equal(logged.mock.callCount(), 1)
+    assert.ok(!logged.mock.calls[0]!.arguments.map(String).join(' ').includes(given))
+  } finally { logged.mock.restore() }
 })
 
 test('pane.rename: with input it renames that pane, with no pane active; without, the gesture of today', async () => {

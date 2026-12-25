@@ -35,7 +35,7 @@ export function commandFunction(c: Command): FunctionInfo {
   return {
     id: `${COMMAND_FUNCTION}${c.id}`, title: c.group ? `${c.group}: ${c.title}` : c.title, description: describe(c),
     input: c.input ?? ANY_ARG, output: OUTPUT, host: 'window', scope: 'house',
-    ...(c.houseEffect ? { houseEffect: c.houseEffect } : {}),
+    ...(c.houseEffect ? { houseEffect: c.houseEffect } : {}), ...(c.secret ? { secret: true } : {}),
   }
 }
 
@@ -50,6 +50,8 @@ function isJson(v: unknown, depth = 0): boolean {
   return (proto === Object.prototype || proto === null) && Object.values(v).every(x => x === undefined || isJson(x, depth + 1))
 }
 
+/** All that is told of the failure of a secret command: its own message may repeat what it was given. */
+const SECRET_FAILED = 'the command failed; the reason is on the person\'s screen or in the app\'s log'
 const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 
 /** Runs the command of a call and answers it. Never rejects. */
@@ -64,15 +66,15 @@ export async function runCommandFunction(registry: CommandRegistry, { call, id, 
     }
     const arg = c.input ? input : input.arg
     const run = Promise.resolve(arg === undefined ? c.run('agent') : c.run('agent', arg)).then((result): FunctionResult => (
-      { call, ok: true, output: { outcome: 'ran', ...(result !== undefined && isJson(result) ? { result } : {}) } }))
+      { call, ok: true, output: { outcome: 'ran', ...(!c.secret && result !== undefined && isJson(result) ? { result } : {}) } }))
     let waited = false
-    run.catch((e: unknown) => { if (waited) console.error(`${id}, run by an agent, failed after its answer:`, e) })
+    run.catch((e: unknown) => { if (waited) console.error(`${id}, run by an agent, failed after its answer`, ...(c.secret ? [] : [e])) })
     const late = new Promise<FunctionResult>(resolve => {
       timer = setTimeout(() => { waited = true; resolve({ call, ok: true, output: { outcome: 'waiting', note: WAITING_NOTE } }) }, settleMs)
     })
     return await Promise.race([run, late])
   } catch (e) {
-    return { call, ok: false, code: 'failed', message: messageOf(e) || 'the command failed' }
+    return { call, ok: false, code: 'failed', message: c.secret ? SECRET_FAILED : messageOf(e) || 'the command failed' }
   } finally { clearTimeout(timer) }
 }
 

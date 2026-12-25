@@ -48,6 +48,8 @@ export interface CommandContribution {
   input?: JsonSchema
   /** What running it changes for the whole house and who is affected (English): an agent is warned, and each of its runs is logged. */
   houseEffect?: string
+  /** What an agent passes it may hold a password, a key or a token: neither its input, its result nor its error is told or logged. */
+  secret?: true
 }
 
 /** A default keybinding (VS Code `contributes.keybindings`), in the key table's format: `ctrl` is the app modifier. */

@@ -74,6 +74,8 @@ export interface Command {
   input?: JsonSchema
   /** What running it changes for the whole house and who is affected (English): an agent is warned, and each of its runs is logged. */
   houseEffect?: string
+  /** What an agent passes it may hold a password, a key or a token: neither its input, its result nor its error is told or logged. */
+  secret?: true
   /** The `when` of a declared command, as written: what an agent is told when the command cannot run. */
   whenText?: string
   /** Left out of the palette's list (a setting row covers it); its chord and menu entries keep working. */
@@ -101,6 +103,7 @@ export function commandFromContribution(c: CommandContribution, run: (source?: R
     ...(c.description ? { description: c.description } : {}),
     ...(c.input ? { input: c.input } : {}),
     ...(c.houseEffect ? { houseEffect: c.houseEffect } : {}),
+    ...(c.secret ? { secret: true } : {}),
     ...(c.when ? { whenText: c.when } : {}),
     ...(expr ? { when: (ctx: CommandContext) => evaluate(expr, key => contextKey(ctx, key)) } : {}),
     run: (source, arg) => run(source, arg),
