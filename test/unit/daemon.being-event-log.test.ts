@@ -79,6 +79,16 @@ describe('being event log', () => {
     assert.deepEqual((await log.read(undefined, 100)).events.map((e) => e.event), range(1, 50).map((n) => ({ n })))
   })
 
+  test('appends that wait together share one write', async () => {
+    const fs = faulty()
+    let writes = 0
+    fs.fail.write = (p, d, at) => { writes++; return realEventLogFs.write(p, d, at) }
+    const log = await BeingEventLog.open(tmp.make(), { fs })
+    await Promise.all(range(1, 50).map((n) => log.append(n)))
+    assert.equal(writes, 1)
+    assert.deepEqual(seqs(await log.read(undefined, 100)), range(1, 50))
+  })
+
   test('an append resolves only after its write finished', async () => {
     const fs = faulty()
     const log = await BeingEventLog.open(tmp.make(), { fs })
@@ -237,7 +247,7 @@ describe('being event log', () => {
     // Half of the line reaches the disk, then the whole of it: both writes end in an error.
     for (const part of [0.5, 1]) {
       fs.fail.write = async (p, d, at) => {
-        delete fs.fail.write
+        if (!Buffer.from(d).includes('lost')) return realEventLogFs.write(p, d, at)
         await realEventLogFs.write(p, d.subarray(0, Math.floor(d.length * part)), at)
         throw new Error('disk full')
       }

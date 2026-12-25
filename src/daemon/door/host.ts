@@ -15,7 +15,9 @@ import type { SlotState } from '../protocol.ts'
 import type { PaneAct, PaneVerdict } from '../asker-guard.ts'
 import { DoorError, type DoorRequestHandler, type DoorSeams, type InputMark, type InputOrigin, type LaunchContext, type LaunchGrant, type SlotPort } from './port.ts'
 import { DecisionHolds } from './decision.ts'
-import { DeliveryService } from './delivery.ts'
+import { BeingRegistry } from '../beings/registry.ts'
+import { BeingServer } from '../beings/server.ts'
+import { DeliveryService, type DeliveryBeings } from './delivery.ts'
 import { DeskService } from './desks.ts'
 import { ExtRequestService } from './ext-requests.ts'
 import { DoorMcp } from './mcp.ts'
@@ -33,6 +35,8 @@ export interface DoorHostOptions {
   log: (msg: string) => void
   /** tetherd's own door: the core's notices and questions to the person (src/daemon/ask.ts) with their verbs, under `core`. */
   ask?: boolean
+  /** tetherd's own door: the registered beings are served (src/daemon/beings/). */
+  beings?: boolean
   /** How long `decision-hold` waits for what is under way. Default: DECISION_SETTLE_MS. */
   decisionSettleMs?: number
 }
@@ -43,6 +47,8 @@ export class DoorHost implements DoorSeams {
   private portRef: SlotPort | undefined
   /** What each being reaches, and the scope its calls run in: the services below read it. */
   readonly reach = new Reach()
+  /** The beings and their server, once the server's port arrived; only in tetherd's own door. */
+  beings: { registry: BeingRegistry; server: BeingServer } | undefined
   /** The per-launch slot keys (digests only) that prove a CLI verb call came from that slot's environment. */
   readonly slotKeys = new SlotKeys()
   /** The contributed verbs: the CLI's `verb-list`/`verb` read it here, and the MCP server (D5) reads the same one. */
@@ -100,9 +106,23 @@ export class DoorHost implements DoorSeams {
     this.requests.register('decision-hold', this.decisions.handleHold)
     this.requests.register('decision-release', this.decisions.handleRelease)
     this.mcp = new DoorMcp({ log: (msg) => this.opts.log(msg), verbs: this.verbs, port: () => this.portRef, onLost: (slotId, lost) => this.mcpLost(slotId, DOOR_MCP_SERVER, lost) })
-    this.delivery = new DeliveryService({ log: (msg) => this.opts.log(msg), mcp: this.mcp, port: () => this.portRef, outside: (fn) => this.reach.outside(fn), wake: (slotId) => { this.suspend.resume(slotId, 'entrega') } })
+    this.delivery = new DeliveryService({ log: (msg) => this.opts.log(msg), mcp: this.mcp, port: () => this.portRef, outside: (fn) => this.reach.outside(fn), beings: () => this.deliveryBeings, wake: (slotId) => { this.suspend.resume(slotId, 'entrega') } })
     this.ask = opts.ask ? this.coreAsk() : undefined
     if (opts.ask) this.coreFaultHand()
+  }
+
+  private get deliveryBeings(): DeliveryBeings | undefined {
+    const server = this.beings?.server
+    return server && { has: (id) => server.has(id), push: (id, event) => server.push(id, event), acting: () => this.reach.acting() }
+  }
+
+  /** Reads the registry; it is served only from `adopted` on, when this tetherd is known to own the pipe. */
+  private attachBeings(home: string): void {
+    const registry = new BeingRegistry(home, (msg) => this.opts.log(msg))
+    this.beings = { registry, server: new BeingServer({ home, registry, verbs: this.verbs, log: (msg) => this.opts.log(msg) }) }
+    registry.onDidChange(({ type, being }) => {
+      if (type === 'removed') this.objects.dropPane(being.id).catch((e: unknown) => this.log(`objects: ${(e as Error).message}`))
+    })
   }
 
   /** The kinds the core knows. The desk's owner comes from the extension that gives desks; with none, no being reaches a desk. */
@@ -159,8 +179,10 @@ export class DoorHost implements DoorSeams {
   /** Tells the person's clients something of the core's own: an `ext-event` under `core`. */
   tellPerson(name: string, payload: unknown): void { this.extRequests.eventsFor(ASK_OWNER, this.coreOwn).emit(name, payload, { to: 'person' }) }
 
-  /** tetherd closes: the open questions go back to their agents as `dismissed` while the slots still run. */
-  async closing(): Promise<void> { await this.ask?.dispose() }
+  /** tetherd closes: the open questions go back to their agents as `dismissed` while the slots still run; then the beings' port closes. */
+  async closing(): Promise<void> {
+    try { await this.ask?.dispose() } finally { await this.beings?.server.stop() }
+  }
 
   /** The server's port; undefined in a satellite. */
   get port(): SlotPort | undefined { return this.portRef }
@@ -188,13 +210,17 @@ export class DoorHost implements DoorSeams {
     this.slotKeys.attach(port.home, (msg) => this.log(msg))
     this.objects.attach(port)
     this.delivery.attach(port)
+    if (this.opts.beings) this.attachBeings(port.home)
   }
 
   requestHandler(t: string): DoorRequestHandler | undefined {
     return this.handlers.get(t)
   }
 
-  adopted(slotIds: readonly string[]): Promise<void> { return this.mcp.restore(slotIds) }
+  adopted(slotIds: readonly string[]): Promise<void> {
+    void this.beings?.server.start() // a busy port may take seconds: the boot does not wait for it
+    return this.mcp.restore(slotIds)
+  }
 
   mcpLost(slotId: string, server: string, lost: boolean): void {
     const of = this.lostMcp.get(slotId) ?? new Set<string>()

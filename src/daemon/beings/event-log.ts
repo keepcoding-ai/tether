@@ -5,9 +5,9 @@
 //   grows. It always stays, even empty: its name alone keeps the numbering when everything older expired.
 //
 // Order and crashes: appends, reads and removals run one at a time, in call order. `append` resolves only once the write
-// finished, so a caller that sends afterwards never shows a seq the next daemon could give to another event. The guarantee is
-// against a crash of the daemon, not of the machine: nothing is fsynced. A write that failed may have left its line whole on
-// disk, so its seq is spent; the running log never returns that line, a log opened later may.
+// finished and the disk has it (datasync), so a caller that sends afterwards never shows a seq that, after a crash or a power
+// cut, would be given to another event. The appends that wait together share one write and one datasync. A write that failed may
+// have left its lines whole on disk, so their seqs are spent; the running log never returns those lines, a log opened later may.
 //
 // One instance per folder: two would write over each other. There is no timer: retention runs when a segment turns, on open
 // and on read. In memory there is one small record per segment, never an event.
@@ -85,7 +85,7 @@ export class EventLogError extends Error {
 export type EventLogFs = {
   /** Makes an empty file. */
   create(path: string): Promise<void>
-  /** Leaves the file as its first `at` bytes followed by `data`; safe to repeat after a failure. */
+  /** Leaves the file as its first `at` bytes followed by `data`, on the disk itself; safe to repeat after a failure. */
   write(path: string, data: Uint8Array, at: number): Promise<void>
   read(path: string): Promise<Buffer>
   /** Removes the file; absent is fine. */
@@ -101,6 +101,7 @@ export const realEventLogFs: EventLogFs = {
       for (let done = 0; done < data.length;) {
         done += (await file.write(data, done, data.length - done, at + done)).bytesWritten
       }
+      await file.datasync()
     } finally {
       await file.close()
     }
@@ -134,6 +135,9 @@ type Segment = {
   newestAt: number
 }
 
+/** An append waiting for its write. */
+type Waiting = { body: string; resolve: (stamp: EventStamp) => void; reject: (e: unknown) => void }
+
 export class BeingEventLog {
   readonly epoch: string
   private readonly folder: string
@@ -144,6 +148,8 @@ export class BeingEventLog {
   /** The last segment must be followed by a new one before anything else is written: the new file may already exist. */
   private turning = false
   private tail: Promise<unknown> = Promise.resolve()
+  /** The appends the last operation of the queue will write; undefined when that one is not a write still to start. */
+  private batch: Waiting[] | undefined
 
   private constructor(folder: string, epoch: string, segments: Segment[], nextSeq: number, opts: Required<EventLogOptions>) {
     this.folder = folder
@@ -189,31 +195,76 @@ export class BeingEventLog {
   }
 
   /**
-   * Gives `event` the next seq and writes it; resolves once the write finished. Rejects with EventLogError when the event is
+   * Gives `event` the next seq and writes it; resolves once it is on the disk. Rejects with EventLogError when the event is
    * no JSON or passes the ceiling, and with the file error when the write failed; the next append is not affected.
    */
   async append(event: unknown): Promise<EventStamp> {
     // Turned into text at the call: a later change of the object by the caller is not logged.
     const body = toJson(event)
-    const { maxLineBytes, now, fs } = this.opts
+    const { maxLineBytes } = this.opts
     if (Buffer.byteLength(body) > maxLineBytes) throw tooLarge(maxLineBytes)
-    return this.run(async () => {
-      const seq = this.nextSeq
-      const at = now()
-      const line = Buffer.from(`{"seq":${seq},"at":${at},"event":${body}}\n`)
-      if (line.length > maxLineBytes) throw tooLarge(maxLineBytes)
-      if (this.mustTurn(line.length)) {
-        await this.turn()
-        await this.trim()
-      }
-      const last = this.segments.at(-1)!
-      this.nextSeq = seq + 1
-      await fs.write(segmentPath(this.folder, last.first), line, last.size)
-      last.size += line.length
-      last.oldestAt ??= at
-      last.newestAt = at
-      return { id: formatCursor({ epoch: this.epoch, seq }), seq, at }
+    return new Promise((resolve, reject) => {
+      const waiting: Waiting = { body, resolve, reject }
+      if (this.batch) { this.batch.push(waiting); return }
+      const batch = [waiting]
+      void this.run(async () => {
+        if (this.batch === batch) this.batch = undefined
+        await this.write(batch)
+      })
+      this.batch = batch
     })
+  }
+
+  /** The point after the last event: where a reader of only what comes next starts. */
+  head(): Promise<string> {
+    return this.run(async () => formatCursor({ epoch: this.epoch, seq: this.nextSeq - 1 }))
+  }
+
+  /** Writes the batch in order, in as few writes as the segments allow. Never rejects: each append gets its own outcome. */
+  private async write(batch: readonly Waiting[]): Promise<void> {
+    const { maxLineBytes, now, fs } = this.opts
+    let lines: { line: Buffer; stamp: EventStamp; to: Waiting }[] = []
+    let bytes = 0
+    const flush = async (): Promise<void> => {
+      if (lines.length === 0) return
+      const done = lines
+      const data = Buffer.concat(done.map((l) => l.line), bytes)
+      lines = []
+      bytes = 0
+      const last = this.segments.at(-1)!
+      const put = async (data: Buffer, first: EventStamp, newest: EventStamp): Promise<void> => {
+        await fs.write(segmentPath(this.folder, last.first), data, last.size)
+        last.size += data.length
+        last.oldestAt ??= first.at
+        last.newestAt = newest.at
+      }
+      try {
+        await put(data, done[0]!.stamp, done.at(-1)!.stamp)
+        for (const l of done) l.to.resolve(l.stamp)
+      } catch (e) {
+        if (done.length === 1) { done[0]!.to.reject(e); return }
+        // One by one, so each append has its own outcome.
+        for (const { line, stamp, to } of done) {
+          try { await put(line, stamp, stamp); to.resolve(stamp) } catch (own) { to.reject(own) }
+        }
+      }
+    }
+    for (const to of batch) {
+      try {
+        const at = now()
+        const line = Buffer.from(`{"seq":${this.nextSeq},"at":${at},"event":${to.body}}\n`)
+        if (line.length > maxLineBytes) throw tooLarge(maxLineBytes)
+        if (bytes > 0 && this.mustTurn(line.length, bytes)) await flush()
+        if (bytes === 0 && this.mustTurn(line.length)) {
+          await this.turn()
+          await this.trim()
+        }
+        const seq = this.nextSeq++
+        lines.push({ line, stamp: { id: formatCursor({ epoch: this.epoch, seq }), seq, at }, to })
+        bytes += line.length
+      } catch (e) { to.reject(e) }
+    }
+    await flush()
   }
 
   /** Up to `limit` events after the cursor text `after`, in order; from the oldest kept when it is undefined. */
@@ -261,11 +312,13 @@ export class BeingEventLog {
     if (bad > 0) this.opts.log(`beings: ${bad} linha(s) inválida(s) em ${path}, ignoradas`)
   }
 
-  private mustTurn(incoming: number): boolean {
+  /** `unwritten`: the bytes already meant for the last segment. */
+  private mustTurn(incoming: number, unwritten = 0): boolean {
     if (this.turning) return true
     const last = this.segments.at(-1)!
-    if (last.size === 0) return false
-    return last.size + incoming > this.opts.segmentBytes || this.isOld(last.oldestAt ?? last.newestAt)
+    const size = last.size + unwritten
+    if (size === 0) return false
+    return size + incoming > this.opts.segmentBytes || (last.size > 0 && this.isOld(last.oldestAt ?? last.newestAt))
   }
 
   private isOld(at: number): boolean {
@@ -310,6 +363,7 @@ export class BeingEventLog {
 
   /** Chains `op` after the ones before it, whatever their outcome. */
   private run<T>(op: () => Promise<T>): Promise<T> {
+    this.batch = undefined // a later append goes after this operation, in a batch of its own
     const mine = this.tail.then(op)
     this.tail = mine.catch(() => {})
     return mine

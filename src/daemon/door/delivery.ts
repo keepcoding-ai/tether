@@ -16,6 +16,9 @@
 // queue is looked at again; on a resume the daemon types its note under a claim, so the queue goes after the note settled.
 // The tether never types over the user: no `held`, no terminal path, ever.
 //
+// A being (an agent living outside the tether, beings/) has none of this: its delivery is an event appended to its log, which
+// its client gets now or when it comes back. Nothing is typed, nothing waits here.
+//
 // The queue is looked at again only at edges that already exist, with no timer per slot: a slot's state went out
 // (`stateChanged`, which `setHeld` also fires), the slot's MCP stream opened, and ONE silence timer for all slots, armed only
 // while some queued slot waits for time alone (the user's silence or the settle).
@@ -30,6 +33,9 @@ import { toDisposable, type DisposableStore, type IDisposable } from '../../../a
 import { agentRegistry } from '../../agents/registry.ts'
 import { slotsDir } from '../../core/paths.ts'
 import { errorCode, realAsyncAtomicFs, removeBusy, writeAtomic, type AsyncAtomicFs } from '../../exec/atomic-write-async.ts'
+import { EventLogError } from '../beings/event-log.ts'
+import { isBeingId } from '../beings/id.ts'
+import type { BeingEvent } from '../beings/server.ts'
 import { PAUSE_EXT } from '../pause.ts'
 import type { SlotState } from '../protocol.ts'
 import { deliveryMeta } from './channel-meta.ts'
@@ -61,6 +67,15 @@ interface QueuedItem {
   pass?: true
 }
 
+/** What the delivery needs of the beings (BeingServer). */
+export interface DeliveryBeings {
+  has(id: string): boolean
+  /** Keeps the event for the being; rejects when it could not. */
+  push(id: string, event: BeingEvent): Promise<unknown>
+  /** The being whose call, not finished yet, led to this delivery. */
+  acting(): string | undefined
+}
+
 /** What the delivery needs of the MCP server (DoorMcp): the stream state, the channel, the stream edges. */
 export interface DeliveryMcp {
   connected(slotId: string): boolean
@@ -73,6 +88,8 @@ export interface DeliveryMcp {
 export interface DeliveryOptions {
   port(): SlotPort | undefined
   mcp: DeliveryMcp
+  /** The registered beings; undefined where they are not served. */
+  beings?(): DeliveryBeings | undefined
   log(msg: string): void
   /** The typing of a slot's agent (tests override); default: the agent contribution's, else the core's. */
   typingFor?(agent: string): Typing
@@ -96,6 +113,7 @@ export function inboxPath(home: string, slotId: string): string {
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e))
+const newDeliveryId = (): string => `m_${Date.now().toString(36)}${randomBytes(5).toString('hex')}`
 const isStr = (x: unknown): x is string => typeof x === 'string'
 
 /** The message as given, checked; `bad-request` otherwise. */
@@ -285,6 +303,7 @@ export class DeliveryService {
 
   /** How a slot receives now. */
   pathOf(slotId: string): 'inside' | 'terminal' | 'wait' {
+    if (this.isBeing(slotId)) return 'inside'
     const port = this.opts.port()
     if (!port || this.paused(slotId)) return 'wait'
     if (this.opts.mcp.wakes(slotId)) return 'inside'
@@ -335,6 +354,7 @@ export class DeliveryService {
 
   /** The route a slot has, with no interlock: inside if its stream is open, the terminal if an agent holds a live pane, else wait. */
   routeOf(slotId: string): 'inside' | 'terminal' | 'wait' {
+    if (this.isBeing(slotId)) return 'inside'
     const port = this.opts.port()
     if (!port) return 'wait'
     if (this.opts.mcp.wakes(slotId)) return 'inside'
@@ -346,7 +366,7 @@ export class DeliveryService {
    * still has the tools). `connected`, not `wakes`: Codex has tools and does not wake. False means "not known", not "none".
    */
   hasTools(slotId: string): boolean {
-    return this.hadStream.has(slotId) || this.opts.mcp.connected(slotId)
+    return this.isBeing(slotId) || this.hadStream.has(slotId) || this.opts.mcp.connected(slotId)
   }
 
   /**
@@ -415,10 +435,11 @@ export class DeliveryService {
     const msg = checkMessage(rawMsg)
     const paths = checkPaths(rawPaths)
     const until = checkUntil(rawUntil)
+    if (isBeingId(slotId)) return this.deliverToBeing(ext, slotId, msg, until)
     await this.ready
     if (!port.meta(slotId)) throw new DoorError('unknown-slot', `slot desconhecido: ${slotId}`)
     const item: QueuedItem = {
-      id: `m_${Date.now().toString(36)}${randomBytes(5).toString('hex')}`, ext, slotId, msg, ...(paths ? { paths } : {}), at: new Date().toISOString(),
+      id: newDeliveryId(), ext, slotId, msg, ...(paths ? { paths } : {}), at: new Date().toISOString(),
       ...(until ? { until } : {}), ...(pass ? { pass: true as const } : {}),
     }
     let result: DeliveryReceipt | undefined
@@ -437,6 +458,36 @@ export class DeliveryService {
     // A paused slot is left asleep: its queue goes when the pause lets go of it, not before.
     if (!this.paused(slotId)) this.opts.wake?.(slotId)
     return this.receipt(item, 'queued', item.at)
+  }
+
+  private isBeing(id: string): boolean { return isBeingId(id) && this.opts.beings?.()?.has(id) === true }
+
+  /**
+   * To a being: `inside` once the event is in its log (its client gets it now or when it comes back). What the being itself did
+   * (it speaks, or its own call led here) is `dropped`: it never comes back to it.
+   */
+  private async deliverToBeing(ext: string, id: string, msg: DeliveryMessage, until: string | undefined): Promise<DeliveryReceipt> {
+    const beings = this.opts.beings?.()
+    if (!beings?.has(id)) throw new DoorError('unknown-slot', `slot desconhecido: ${id}`)
+    const item: QueuedItem = { id: newDeliveryId(), ext, slotId: id, msg, at: new Date().toISOString() }
+    const own = msg.from.id === id || beings.acting() === id
+    const late = until !== undefined && Date.parse(until) <= this.now()
+    if (!own && !late) {
+      const event: BeingEvent = {
+        kind: msg.kind,
+        origin: ext,
+        ...(msg.room ? { target: { kind: 'room', id: msg.room } } : {}),
+        from: { ...msg.from },
+        body: msg.body,
+        data: { ...deliveryMeta(msg, ext, item.id), ...(until ? { until } : {}) },
+      }
+      try { await beings.push(id, event) } catch (e) {
+        throw e instanceof EventLogError ? new DoorError('bad-request', `a mensagem não cabe num evento do ser ${id}`) : e
+      }
+    }
+    const state: DeliveryState = own || late ? 'dropped' : 'inside'
+    this.emit(item, state)
+    return this.receipt(item, state)
   }
 
   private cancel(ext: string, id: string): boolean {
