@@ -65,6 +65,8 @@ import { EXTERNAL_EXT_SCHEME, externalEntries, NO_EXTERNAL, opensWithoutExternal
 import { EXT_FAULT_EVENT } from '../shared/external-faults.ts'
 import { ExternalBoot, type ErrorSource, type ExternalBootDeps } from './external-boot.ts'
 import { decisionGuard } from './decision-hold.ts'
+import { isHouseAct, type HouseActAnswer, type HouseActAsk } from '../shared/house-act.ts'
+import { runHouseAct } from './house-act.ts'
 import { PRODUCT_EXTENSIONS } from '../shared/ext-product.ts'
 import { ExtensionInstall, type ExtensionInstallDeps } from './extension-install.ts'
 import { importInstalled, moveUserFolders, readInstalledExtensions, type InstalledExtension, type InstalledExtensions } from '../../src/core/installed-extensions.ts'
@@ -671,17 +673,26 @@ ipcMain.on('tether:command', (_e, cmd: unknown) => {
   else if (cmd === 'toggle-devtools') win?.webContents.toggleDevTools()
   else if (cmd === 'toggle-fullscreen') win?.setFullScreen(!win.isFullScreen())
 })
+ipcMain.handle('tether:house-act', (e, act: unknown, raw: unknown): Promise<HouseActAnswer> => {
+  if (!isHouseAct(act) || e.sender !== win?.webContents) return Promise.resolve({ started: false, why: 'refused' })
+  const { agent, confirmed } = (raw ?? {}) as { agent?: unknown; confirmed?: unknown }
+  const ask: HouseActAsk = { agent: agent === true, confirmed: confirmed === true }
+  return act === 'quit-all' ? quitAll(ask) : act === 'restart-daemon' ? restartDaemon(ask) : reloadAll(ask)
+})
 
 /**
  * "Reiniciar tudo": the daemon restarts with the code on disk; the app reconnects (close handler) and reloads the
  * renderer. It ends every agent first, so the person confirms it in the in-app dialog (which says how many run).
  */
-async function reloadAll(): Promise<void> {
-  if (!daemon) { void connectDaemon(); return }
-  const { choice } = await ask('reload-all')
-  if (choice !== 'reload') return
-  if (!daemon) { void connectDaemon(); return }
-  await request({ t: 'shutdown' })
+async function reloadAll(how: HouseActAsk = {}): Promise<HouseActAnswer> {
+  if (!daemon) { void connectDaemon(); return { started: false, why: 'tetherd was away: the app is connecting to it' } }
+  return runHouseAct(how, {
+    ask: async () => (await ask('reload-all')).choice === 'reload',
+    act: async () => {
+      if (!daemon) { void connectDaemon(); return }
+      await request({ t: 'shutdown' })
+    },
+  })
 }
 
 let relaunching = false
@@ -745,12 +756,21 @@ function leaveWithin(ms: number): void {
   setTimeout(() => { tray?.destroy(); tray = undefined; exitApp() }, ms).unref()
 }
 
-async function quitAll(): Promise<void> {
-  await openWindow() // the question is put in the window, which the tray may be hiding
-  if (!win) return
-  const { choice } = await ask('quit-all')
-  if (choice === 'close-window') { win?.close(); return }
-  if (choice !== 'quit') return
+async function quitAll(how: HouseActAsk = {}): Promise<HouseActAnswer> {
+  return runHouseAct(how, {
+    ask: async () => {
+      await openWindow() // the question is put in the window, which the tray may be hiding
+      if (!win) return false
+      const { choice } = await ask('quit-all')
+      if (choice === 'close-window') win?.close()
+      return choice === 'quit'
+    },
+    act: endEverything,
+  })
+}
+
+async function endEverything(): Promise<void> {
+  if (quittingAll) return
   quittingAll = true
   quitting = true
   leaveWithin(20_000)
@@ -1310,11 +1330,19 @@ function toggleWindow(): void {
 }
 
 /** "Reiniciar serviço": graceful `shutdown` through the pipe, then a new tetherd; panels come back through the renderer's reconnect path. */
-async function restartDaemon(): Promise<void> {
+async function restartDaemon(how: HouseActAsk = {}): Promise<HouseActAnswer> {
+  if (restartingDaemon) return { started: false, why: 'it is restarting already' }
+  return runHouseAct(how, {
+    ask: async () => {
+      await openWindow()
+      return (await ask('restart-daemon')).choice === 'restart'
+    },
+    act: replaceDaemon,
+  })
+}
+
+async function replaceDaemon(): Promise<void> {
   if (restartingDaemon) return
-  await openWindow()
-  const { choice } = await ask('restart-daemon')
-  if (choice !== 'restart') return
   restartingDaemon = true
   try {
     const old = daemon

@@ -66,6 +66,7 @@ const api: TetherApi = {
   signOutHands: () => ipcRenderer.invoke('hands-account:sign-out'),
   onHandsAccount: listener => on<HandsAccountState>('tether:hands-account', listener),
   command: cmd => ipcRenderer.send('tether:command', cmd),
+  houseAct: (act, ask) => ipcRenderer.invoke('tether:house-act', act, ask),
   openExternal: url => ipcRenderer.send('shell:open-external', url),
   pendingTetherLink: () => ipcRenderer.invoke('tether-link:pending'),
   linkAssociation: () => ipcRenderer.invoke('tether-link:association'),

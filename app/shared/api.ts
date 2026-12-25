@@ -1,5 +1,6 @@
 // The narrow API the preload exposes to the renderer as `window.tether` (contextBridge).
 // Shared by the preload (implements it) and the renderer (consumes it).
+import type { HouseAct, HouseActAnswer, HouseActAsk } from './house-act.ts'
 import type { AttentionState, MuteChoice } from './os-notify.ts'
 import type { UpdateView } from './update-notice.ts'
 import type { ToastRequest, ToastTarget } from './toast-target.ts'
@@ -237,6 +238,8 @@ export interface TetherApi {
   onHandsAccount(listener: (state: HandsAccountState) => void): () => void
   /** In-app menu commands that live in main: "Sair e encerrar tudo…" (asks through onAsk) and "Voltar a perguntar". */
   command(cmd: MainCommand): void
+  /** An act that ends the agents of the house, answered once it is decided (app/shared/house-act.ts). */
+  houseAct(act: HouseAct, ask?: HouseActAsk): Promise<HouseActAnswer>
   openExternal(url: string): void
   /** A tether:// link the app was started with or got before the renderer listened; after this call, links come through onTetherLink. */
   pendingTetherLink(): Promise<string | undefined>
