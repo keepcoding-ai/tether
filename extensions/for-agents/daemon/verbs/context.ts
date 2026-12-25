@@ -3,7 +3,7 @@
 // the refresh of stale data up to 1,5 s (P9); the loop only awaits, the read runs on the context lane. `pendingCompact` comes
 // from the queue of deferred commands (PendingCommands), the one place that knows a compaction is waiting.
 import { contextLine, withAge } from '../../../../src/context/view.ts'
-import { GUIA_PROP, ok, paneName, poolOf, refuse, relation, resolveIn, type VerbDef } from './common.ts'
+import { GUIA_PROP, ok, ownPaneOf, paneName, poolOf, refuse, relation, resolveIn, type VerbDef } from './common.ts'
 
 export const contextVerb: VerbDef = {
   name: 'context',
@@ -14,10 +14,10 @@ export const contextVerb: VerbDef = {
   positional: ['guia'],
   async run(deps, caller, args) {
     const guia = typeof args.guia === 'string' && args.guia.trim() !== '' ? args.guia.trim() : undefined
-    let paneId = caller.slotId
-    if (guia !== undefined && guia !== caller.slotId) {
-      const found = resolveIn(deps, poolOf(deps, caller.slotId), guia)
-      if (found === undefined || relation(deps, caller.slotId, found).rel === undefined) refuse('not-mine', `nenhuma guia sua se chama ${JSON.stringify(guia)}`)
+    let paneId = guia ?? ownPaneOf(caller)
+    if (paneId !== caller.slotId) {
+      const found = resolveIn(deps, poolOf(deps, caller.slotId), paneId)
+      if (found === undefined || relation(deps, caller.slotId, found).rel === undefined) refuse('not-mine', `nenhuma guia sua se chama ${JSON.stringify(paneId)}`)
       paneId = found
     }
     const g = await deps.api.context.fresh(paneId)

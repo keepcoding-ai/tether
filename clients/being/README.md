@@ -20,7 +20,6 @@ const tools = await client.listTools()
 const result = await client.call('tool_name', { key: 'value' })
 client.stop()
 ```
-
 Events come one at a time, in order; the cursor is saved after `onEvent` resolves. Delivery is at least once:
 make the handler idempotent by `event.id`. A rejected handler is retried with the same event.
 
@@ -31,4 +30,10 @@ make the handler idempotent by `event.id`. A rejected handler is retried with th
 - MCP Streamable HTTP, 2025-06-18: `initialize`, `mcp-session-id`, `notifications/initialized`, `tools/*`.
 - GET `accept: text/event-stream` with `Last-Event-ID`; each SSE `id:` is the cursor, also on frames without data.
 - Notifications: `notifications/tether/event`, `.../gap`, `.../replaced` (do not reconnect).
-- The server sends a comment every 20 s; 45 s of silence drops the link. 404: new session. 401: retried.
+- A server comment every 20 s; 45 s of silence drops the link. 404: new session. 401: retried.
+
+## Lab bench
+`node clients/being/bench.mjs --root <dir> --being "Lab One"` (from a tether tree with `app/dist` built) runs the app,
+window hidden, and its tetherd on a home, preferences folder and pipe of their own, and prints the paths a client
+needs: `<dir>/home/beings/endpoint.json` and `<dir>/home/beings/keys/being-lab-one.key`. Beings are kept across restarts.
+Ctrl+C stops it; if it is killed with no signal, the next start on the same `--root` stops what was left.

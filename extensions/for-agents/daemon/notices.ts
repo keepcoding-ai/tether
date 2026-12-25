@@ -13,6 +13,7 @@
 // ownership cancels them.
 //
 // Wiring in daemon.ts, one line after `wire` builds the pieces:   `disposables.push(...registerNotices(api, { store, gate }))`
+import { isBeingId } from '../../../src/daemon/beings/id.ts'
 import { slotIsLive, slotTitle } from '../../../app/shared/agent-info.ts'
 import { toDisposable, type IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import { slotAnswerPath } from '../../../src/core/paths.ts'
@@ -23,6 +24,7 @@ import { OBJECT_KEYS } from '../rules.ts'
 import { createScreenReaders, screenString, type ScreenReaders } from '../screen/index.ts'
 import { buildContext } from './context.ts'
 import type { WriteGate } from './guard.ts'
+import { ownerIsThere, ownerName } from './owner.ts'
 import type { OwnershipStore } from './ownership.ts'
 import { detectOn, panesAffected, targetFor, type WatchApi } from './watch.ts'
 
@@ -348,7 +350,7 @@ export class Notices {
     for (const [deskId, who] of this.api.objects.entries<string>('desk', OBJECT_KEYS.welcome)) {
       if (typeof who === 'string') this.addWelcome(who, deskId)
     }
-    for (const who of [...this.welcomes.keys()]) { const o = this.api.slots.get(who); if (o && slotIsLive(o)) this.flushWelcomes(who) }
+    for (const who of [...this.welcomes.keys()]) if (ownerIsThere(this.api, who)) this.flushWelcomes(who)
     for (const [deskId] of this.wiring.store.ownedDesks()) {
       for (const p of this.api.desks.map()?.desks.find((d) => d.id === deskId)?.panes ?? []) this.noteHand(p.id)
     }
@@ -399,7 +401,7 @@ export class Notices {
   /** The gains and losses of a change of `owner`: each agent affected is told in one line (the person's gestures and agents' `give`). */
   private ownerChanged(e: { kind: 'desk' | 'pane'; id: string; value?: unknown }): void {
     const key = `${e.kind}:${e.id}`
-    const v = e.value as { owner?: unknown; ended?: unknown } | undefined
+    const v = e.value as { owner?: unknown; ended?: unknown; givenBy?: unknown } | undefined
     const next = v && typeof v.owner === 'string' && !v.ended ? v.owner : undefined
     const prev = this.owners.get(key)
     if (next !== undefined) this.owners.set(key, next)
@@ -411,11 +413,12 @@ export class Notices {
     if (e.kind === 'desk') {
       const name = this.deskNameOf(e.id)
       this.dropWelcome(e.id, next)
-      if (next !== undefined) this.received(next, e.id)
+      // A being's own new desk (`bornDesk`) is no news to it.
+      if (next !== undefined && !(isBeingId(next) && v?.givenBy === next)) this.received(next, e.id)
       if (prev !== undefined) told(prev, `a mesa ${name} foi revogada`)
       return
     }
-    const nameOf = (id: string): string => { const s = this.api.slots.get(id); return s ? slotTitle(s) : id }
+    const nameOf = (id: string): string => ownerName(this.api, id)
     const name = nameOf(e.id)
     const panes = [e.id]
     if (next !== undefined && next !== e.id) {
@@ -433,10 +436,9 @@ export class Notices {
     return this.api.desks.map()?.desks.find((d) => d.id === deskId)?.name ?? deskId
   }
 
-  /** A desk was received: a live owner is told now; a sleeping one gets the mark in the desk object and is told when it is live again (nothing wakes it). */
+  /** A desk was received: a live owner (a being always is) is told now; a sleeping one gets the mark in the desk object and is told when it is live again (nothing wakes it). */
   private received(owner: string, deskId: string): void {
-    const o = this.api.slots.get(owner)
-    if (o && slotIsLive(o)) {
+    if (isBeingId(owner) || ownerIsThere(this.api, owner)) {
       this.whenDeskKnown(deskId, () => {
         // Still its owner after the wait (it may have been revoked or given on).
         if (this.owners.get(`desk:${deskId}`) !== owner) return
@@ -505,8 +507,7 @@ export class Notices {
 
   /** Delivers to a live owner (an owner that is away gets nothing: no queue). `panes` index a notice that may wait. */
   private async send(owner: string, msg: DeliveryMessage, panes: readonly string[] = []): Promise<void> {
-    const o = this.api.slots.get(owner)
-    if (!o || !slotIsLive(o)) return
+    if (!ownerIsThere(this.api, owner)) return
     let receipt: DeliveryReceipt
     try {
       receipt = await this.api.delivery.deliver(owner, msg)

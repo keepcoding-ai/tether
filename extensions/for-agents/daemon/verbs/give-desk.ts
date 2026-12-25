@@ -8,7 +8,7 @@ import type { VerbApi } from './common.ts'
 import { CREATE_AGENT_DESK_EVENT } from '../../sleep-names.ts'
 import { agentNamed } from './give.ts'
 import { askApp, SLEEP_ANSWER_MS } from './hibernate.ts'
-import { ok, paneName, refuse, wantString, type VerbDef } from './common.ts'
+import { ok, outside, paneName, refuse, wantString, type VerbDef } from './common.ts'
 
 /** Resolves true once `deskId` is in the desk map (now, or on a later map), false after `ms`. */
 export function deskInMap(api: Pick<VerbApi, 'desks'>, deskId: string, ms: number): Promise<boolean> {
@@ -20,6 +20,8 @@ export function deskInMap(api: Pick<VerbApi, 'desks'>, deskId: string, ms: numbe
     const sub = api.desks.onDidChange(() => { if (has()) done(true) })
   })
 }
+
+export const NO_MAP = 'a mesa nasceu na janela, mas não chegou ao tether a tempo de receber dono: ela ficou sem dono, e a pessoa pode dá-la ou fechá-la'
 
 export const giveDeskVerb: VerbDef = {
   name: 'give-desk',
@@ -39,9 +41,12 @@ export const giveDeskVerb: VerbDef = {
     const r = await askApp(deps, CREATE_AGENT_DESK_EVENT, { agent }, 'o app não respondeu: a mesa nasce na janela e sem o app aberto não há quem a faça; nada foi feito')
     if (r.state !== 'created' || r.desk === undefined) refuse('no-app', `o app não criou a mesa (${r.state}); nada foi feito`)
     const deskId = r.desk
-    if (!(await deskInMap(deps.api, deskId, SLEEP_ANSWER_MS))) refuse('no-map', 'a mesa nasceu na janela, mas não chegou ao tether a tempo de receber dono: ela ficou sem dono, e a pessoa pode dá-la ou fechá-la')
-    const ownership = await deps.store.giveDesk(deskId, agent, caller.slotId)
-    const deskName = deps.api.desks.map()?.desks.find((d) => d.id === deskId)?.name ?? deskId
+    // The new desk is never the giver's: a being would not see it.
+    const { ownership, deskName } = await outside(deps, async () => {
+      if (!(await deskInMap(deps.api, deskId, SLEEP_ANSWER_MS))) refuse('no-map', NO_MAP)
+      const ownership = await deps.store.giveDesk(deskId, agent, caller.slotId)
+      return { ownership, deskName: deps.api.desks.map()?.desks.find((d) => d.id === deskId)?.name ?? deskId }
+    })
     return ok(`Mesa de agente ${JSON.stringify(deskName)} dada a ${name}.`, { desk: { id: deskId, name: deskName }, ownership })
   },
 }

@@ -3,7 +3,6 @@
 // and a command typed then would hit its own turn. It is deferred to the end of that turn, and until the person is free
 // there too (`{ deferred: true }`); the pending ones show in `list`. A command is always typed raw (decision F1).
 import { toDisposable, type IDisposable } from '../../../../app/shared/vscode-lifecycle.ts'
-import { slotIsLive } from '../../../../app/shared/agent-info.ts'
 import type { VerbCaller, VerbResult } from '../../../../src/daemon/ext-api.ts'
 import type { ScreenRead } from '../../../../src/daemon/protocol.ts'
 import type { DeliveryClaim } from '../../../../src/daemon/door/types.ts'
@@ -14,8 +13,9 @@ import { createScreenReaders, historyString, screenString } from '../../screen/i
 import { conductorFor } from './common.ts'
 import { buildContext, type ContextDeps } from '../context.ts'
 import { SYSTEM_FROM } from '../notices.ts'
+import { ownerIsThere } from '../owner.ts'
 import { ReturnWatch, realClock, returnBody, trimToEcho, type ReturnClock, type ReturnResult } from './command-return.ts'
-import { awakeTarget, ok, commanded, optString, refuse, touch, wantString, GUIA_PROP, targetOf, type VerbDef, type VerbDeps } from './common.ts'
+import { awakeTarget, ok, commanded, optString, outside, ownPaneOf, refuse, touch, wantString, GUIA_PROP, targetOf, type VerbDef, type VerbDeps } from './common.ts'
 
 const GIVE_UP_MS = 5 * 60_000
 const POLL_MS = 500
@@ -249,8 +249,7 @@ export class PendingCommands {
 
   /** A system message that opens a turn in the owner (the way the pause notice goes); nothing for an owner that is away. */
   private async deliver(deps: VerbDeps, owner: string, body: string): Promise<void> {
-    const o = deps.api.slots.get(owner)
-    if (!o || !slotIsLive(o)) return
+    if (!ownerIsThere(deps.api, owner)) return
     try { await deps.api.delivery.deliver(owner, { kind: 'notice', from: SYSTEM_FROM, body }) } catch (e) { deps.api.log(`retorno a ${owner} falhou: ${(e as Error).message}`) }
   }
 
@@ -277,7 +276,7 @@ export const commandVerb: VerbDef = {
     const name = wantString(args, 'name').replace(/^\//, '')
     const extra = optString(args, 'args')
     const wantsReturn = args.return !== false
-    const guia = optString(args, 'guia') ?? caller.slotId
+    const guia = optString(args, 'guia') ?? ownPaneOf(caller)
     return issueCommand(deps, caller, commanded(deps, caller, guia, 'command'), name, extra, wantsReturn)
   },
 }
@@ -298,7 +297,8 @@ export async function issueCommand(deps: VerbDeps, caller: VerbCaller, resolved:
   }
   await awakeTarget(deps, paneId, 'command')
   if (wantsReturn) {
-    deps.pending.add(paneId, caller.slotId, name, extra, true)
+    // The queue's one timer serves every pane: it is never armed inside a being's scope.
+    outside(deps, () => deps.pending.add(paneId, caller.slotId, name, extra, true))
     return ok(`Comando ${name} na fila da guia; vai quando o turno dela acabar e a pessoa estiver quieta, e o resultado volta como aviso.`, { deferred: true, return: true })
   }
   const r = await runCommand(deps, caller.slotId, paneId, name, extra)

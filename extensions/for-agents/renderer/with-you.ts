@@ -10,6 +10,7 @@ import type { ContextMenuRow, Disposable, PaneRequest, TetherUi } from '../../..
 import { toDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import { WITH_YOU_STATUS } from '../manifest.ts'
 import { OBJECT_KEYS, effective, type DeskFacts, type Frozen, type Hand, type Ownership } from '../rules.ts'
+import { beingName } from './owner-name.ts'
 import { titleOf } from './menus.ts'
 import { NUDGE_KEY, asAsk, askText, configOf, heldRows, type Ask, type HeldRow } from '../with-you-rules.ts'
 import type { HeldMark } from './view-model.ts'
@@ -39,7 +40,7 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, te
 }
 
 const set = (ui: TetherUi, id: string, key: string, value: unknown): void => { ui.objects.set('pane', id, key, value).catch((e: unknown) => console.error(`for-agents: com você: ${(e as Error).message}`)) }
-const nameOf = (ui: TetherUi, id: string): string => { const p = ui.panes.describe(id); return p ? titleOf(ui, p) : (ui.agents.get(id)?.name ?? id) }
+const nameOf = (ui: TetherUi, id: string): string => { const p = ui.panes.describe(id); return p ? titleOf(ui, p) : (ui.agents.get(id)?.name ?? beingName(ui, id) ?? id) }
 /** Whether an owner may ask for a pane back at all (the setting is live). */
 const asksOn = (ui: TetherUi): boolean => configOf(ui.settings.get(NUDGE_KEY), undefined).nudgeMs !== undefined
 

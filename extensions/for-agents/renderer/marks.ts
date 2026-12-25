@@ -5,6 +5,7 @@
 import type { TetherUi } from '../../../app/renderer/ext-api.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import { OBJECT_KEYS, type Hand, type LastAct, type Ownership } from '../rules.ts'
+import { beingName } from './owner-name.ts'
 import { ownerBoard } from './owner-board.ts'
 import { heldMenu } from './with-you.ts'
 import { computeView, type PaneMarks, type SealMark, type ViewInput } from './view-model.ts'
@@ -24,7 +25,7 @@ function readInput(ui: TetherUi): ViewInput {
     frozen: new Set(ui.objects.entries('pane', OBJECT_KEYS.frozen).map(([id]) => id)),
     deskOwner: map<Ownership>('desk', OBJECT_KEYS.owner),
     deskHand: map<Hand>('desk', OBJECT_KEYS.hand),
-    nameOf: id => ui.agents.get(id)?.name,
+    nameOf: id => ui.agents.get(id)?.name ?? beingName(ui, id),
     kindOf: id => ui.agents.get(id)?.kind,
   }
 }

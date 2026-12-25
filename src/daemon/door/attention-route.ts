@@ -4,8 +4,11 @@
 // with no code of its own. The daemon's own attention state (turn, ronda, pause) is untouched: only the SlotState is edited.
 // The route lives in the slot's meta (`attentionTo`), so it survives a restart; this service keeps only the reverse index
 // recipient -> routed slots, so a recipient that leaves or returns re-emits just the slots that point to it.
+// A being (an agent living outside the tether, beings/) is a recipient too, with no slot and always live: what is told to it is
+// stored for it. When it is removed, the extension that routed to it takes the route away.
 import { toDisposable, type DisposableStore } from '../../../app/shared/vscode-lifecycle.ts'
 import type { SlotMeta } from '../../core/event.ts'
+import { isBeingId } from '../beings/id.ts'
 import type { SlotState } from '../protocol.ts'
 import { DoorError, doorUnavailable, type SlotPort } from './port.ts'
 import type { DoorAttention } from './types.ts'
@@ -95,7 +98,7 @@ export class AttentionRouteService {
         const port = live('attention.route')
         const meta = port.meta(slotId)
         if (!meta) throw new DoorError('unknown-slot', `slot desconhecido: ${slotId}`)
-        if (!port.meta(to)) throw new DoorError('unknown-slot', `slot desconhecido: ${to}`)
+        if (!isBeingId(to) && !port.meta(to)) throw new DoorError('unknown-slot', `slot desconhecido: ${to}`)
         if (slotId === to) throw new DoorError('bad-request', 'um slot não desvia a atenção para si mesmo')
         this.scan()
         if (meta.attentionTo === to) return
@@ -127,9 +130,10 @@ export class AttentionRouteService {
 
   // ---- internals ---------------------------------------------------------------------------------
 
-  /** Recipient exists, has a process and is running or starting. */
+  /** Recipient exists, has a process and is running or starting; or is a being. */
   private isLive(to: string): boolean {
     const port = this.port()
+    if (isBeingId(to)) return port !== undefined
     return port !== undefined && port.meta(to) !== undefined && port.isAlive(to)
   }
 

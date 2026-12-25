@@ -9,6 +9,8 @@ const CATEGORY = 'Agentes'
 export const EXT_ID = 'for-agents'
 /** The namespace of the verbs (VerbContribution.ns), distinct from the id. */
 export const VERB_NS = 'agents'
+/** The verbs of a being (an agent living outside the tether) over desks of its own. */
+export const DESK_VERB_NS = 'desks'
 /** The top bar's "Comigo" indicator (`contributes.status`): the panes the person holds. Never renamed. */
 export const WITH_YOU_STATUS = 'for-agents.with-you'
 

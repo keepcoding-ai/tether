@@ -12,10 +12,11 @@
 import { toDisposable, type IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import type { TetherDaemon, VerbCaller, VerbResult } from '../../../src/daemon/ext-api.ts'
 import { LAST_ANSWER_REQUEST } from '../../../src/remote/peek.ts'
-import { VERB_NS } from '../manifest.ts'
+import { DESK_VERB_NS, VERB_NS } from '../manifest.ts'
 import { readLastAnswer } from './last-answer-read.ts'
 import { createScreenReaders } from '../screen/index.ts'
 import type { WriteGate } from './guard.ts'
+import { markBeing } from './owner.ts'
 import type { OwnershipStore } from './ownership.ts'
 import type { WithYou } from './with-you.ts'
 import { requestVerb } from './verbs/request.ts'
@@ -24,6 +25,7 @@ import { closeVerb } from './verbs/close.ts'
 import { commandVerb, PendingCommands } from './verbs/command.ts'
 import { compactVerb } from './verbs/compact.ts'
 import { fail, failOf, type VerbApi, type VerbDef, type VerbDeps } from './verbs/common.ts'
+import { DESK_VERBS } from './verbs/desks.ts'
 import { giveVerb } from './verbs/give.ts'
 import { giveDeskVerb } from './verbs/give-desk.ts'
 import { hibernateVerb, SleepBridge } from './verbs/hibernate.ts'
@@ -80,9 +82,9 @@ const provingNeeded = (needs: boolean | ((args: Record<string, unknown>) => bool
 }
 
 /** A call that came without the proof of identity leaves marked, in the data, the text and the log. */
-function mark(r: VerbResult, caller: VerbCaller, name: string, log: (m: string) => void): VerbResult {
+function mark(r: VerbResult, caller: VerbCaller, verb: string, log: (m: string) => void): VerbResult {
   if (caller.proven) return r
-  log(`agents ${name} chamado por ${caller.slotId} sem prova de identidade (${caller.via})`)
+  log(`${verb} chamado por ${caller.slotId} sem prova de identidade (${caller.via})`)
   const data = typeof r.data === 'object' && r.data !== null && !Array.isArray(r.data) ? r.data : {}
   return { ...r, text: `${r.text} (${NOT_PROVEN_CALLER})`, data: { ...data, proven: false } }
 }
@@ -101,18 +103,24 @@ export function registerVerbs(api: VerbApi & Pick<TetherDaemon, 'verbs' | 'onSlo
     pending.dispose(),
     toDisposable(() => readers.dispose()),
   ]
-  for (const def of AGENT_VERBS) {
+  const all = [...AGENT_VERBS.map((def) => ({ ns: VERB_NS, def })), ...DESK_VERBS.map((def) => ({ ns: DESK_VERB_NS, def }))]
+  for (const { ns, def } of all) {
     out.push(api.verbs.register({
-      ns: VERB_NS, name: def.name, description: def.description, help: def.help, input: def.input,
+      // Every verb is offered to beings: what one may touch is the reach's (door/reach.ts) and the ownership's to say.
+      beings: true,
+      ns, name: def.name, description: def.description, help: def.help, input: def.input,
       ...(def.positional ? { positional: def.positional } : {}),
       run: async (caller, args) => {
         if (!caller.proven && provingNeeded(def.needsProof, args)) {
-          api.log(`agents ${def.name} recusado a ${caller.slotId}: sem prova de identidade (${caller.via})`)
+          api.log(`${ns} ${def.name} recusado a ${caller.slotId}: sem prova de identidade (${caller.via})`)
           return fail('not-proven', NOT_PROVEN_TEXT, { proven: false })
         }
         let r: VerbResult
-        try { r = await def.run(deps, caller, args) } catch (e) { r = failOf(e); if (r.data && (r.data as { error?: string }).error === 'internal') api.log(`agents ${def.name}: ${(e as Error).stack ?? (e as Error).message}`) }
-        return mark(r, caller, def.name, (m) => api.log(m))
+        try {
+          if (caller.being) await markBeing(api, caller.being.id, caller.being.name)
+          r = await def.run(deps, caller, args)
+        } catch (e) { r = failOf(e); if (r.data && (r.data as { error?: string }).error === 'internal') api.log(`${ns} ${def.name}: ${(e as Error).stack ?? (e as Error).message}`) }
+        return mark(r, caller, `${ns} ${def.name}`, (m) => api.log(m))
       },
     }))
   }

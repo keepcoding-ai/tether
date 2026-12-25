@@ -7,7 +7,6 @@
 // The request (`agents request`) is data on the pane object (`ask`), which the app draws as the pane's request and answers ("Ainda
 // preciso" writes `answer: 'keep'`; "Devolver" gives the hand back). The daemon alone closes a request: it gives the hand back
 // on a timeout (never with unsent text in the box), tells the owner the outcome and clears `ask`.
-import { slotIsLive, slotTitle } from '../../../app/shared/agent-info.ts'
 import { ExpiryQueue } from '../../../app/shared/resource-life.ts'
 import { toDisposable, type IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import type { TetherDaemon } from '../../../src/daemon/ext-api.ts'
@@ -17,6 +16,7 @@ import {
   ANSWER_KEY, NUDGE_KEY, afterKeep, afterNudge, asAsk, askStep, configOf, mayAsk, nudgeAt, nudgeDue, nudgeText, openAsk,
   outcomeText, startQuiet, touched, watched, type Ask, type AskRefusal, type Quiet, type WithYouConfig,
 } from '../with-you-rules.ts'
+import { ownerIsThere, ownerName } from './owner.ts'
 import type { OwnershipStore } from './ownership.ts'
 
 export type WithYouApi = Pick<TetherDaemon, 'objects' | 'slots' | 'desks' | 'delivery' | 'settings' | 'log' | 'requests'>
@@ -75,7 +75,7 @@ export class WithYou {
   private handOf(paneId: string): Hand | undefined { return this.store.paneFacts(paneId).hand }
   private askOf(paneId: string): Ask | undefined { return asAsk(this.api.objects.get('pane', paneId, OBJECT_KEYS.ask)) }
   private isWatched(paneId: string): boolean { return watched(this.store.effectiveOf(paneId), this.handOf(paneId)) }
-  private nameOf(id: string): string { const s = this.api.slots.get(id); return s ? slotTitle(s) : id }
+  private nameOf(id: string): string { return ownerName(this.api, id) }
   /** Unsent text in the pane's box: a draft of hers, or her typing still settling (the delivery's interlock). */
   private unsent(paneId: string): boolean { return this.api.slots.get(paneId) !== undefined && !this.api.slots.userFree(paneId) }
 
@@ -199,8 +199,7 @@ export class WithYou {
   }
 
   private tell(owner: OwnerId, body: string): void {
-    const o = this.api.slots.get(owner)
-    if (!o || !slotIsLive(o)) return
+    if (!ownerIsThere(this.api, owner)) return
     this.api.delivery.deliver(owner, { kind: 'notice', from: SYSTEM_FROM, body }).catch((e: unknown) => this.api.log(`com você: aviso a ${owner} falhou: ${(e as Error).message}`))
   }
 

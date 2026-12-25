@@ -2,7 +2,7 @@
 // never takes the pane: it opens the request she answers on the pane, and returns at once; the outcome reaches the owner as a
 // notice. Refusals: `off` (she turned the requests off), `kept` (she took it for herself, "Pegar para mim", or holds it through
 // the desk), `paused`, `in-use` (she used it a moment ago, or already said she still needs it).
-import { commanded, GUIA_PROP, ok, paneName, refuse, touch, wantString, type VerbDef } from './common.ts'
+import { commanded, GUIA_PROP, ok, outside, paneName, refuse, touch, wantString, type VerbDef } from './common.ts'
 
 const REFUSALS = {
   'off': 'os pedidos de guia estão desligados nas preferências da pessoa: espere que ela devolva',
@@ -23,7 +23,7 @@ export const requestVerb: VerbDef = {
     const withYou = deps.withYou
     if (!withYou) refuse('off', REFUSALS.off)
     const name = paneName(deps, paneId)
-    const r = await withYou.request(paneId, caller.slotId)
+    const r = await outside(deps, () => withYou.request(paneId, caller.slotId)) // its one timer serves every pane
     if ('refused' in r) refuse(r.refused, `${name}: ${REFUSALS[r.refused]}`)
     if (r.state === 'yours') return ok(`A guia ${name} já está com você.`, { state: 'yours' })
     touch(deps, paneId, caller.slotId, 'request')

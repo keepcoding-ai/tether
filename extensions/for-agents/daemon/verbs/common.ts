@@ -2,18 +2,19 @@
 // order the contract's table lists them (ownership, inventory, conductor), and the error shape. An error is a `ConductError`
 // thrown anywhere below a verb; `verbs.ts` turns it into the verb's error result (`isError`, `data.error` = the code), the
 // same for the CLI and the MCP tool because both read the same `VerbResult`.
-import { slotTitle } from '../../../../app/shared/agent-info.ts'
+import { isBeingId } from '../../../../src/daemon/beings/id.ts'
 import type { TetherDaemon, VerbCaller, VerbResult } from '../../../../src/daemon/ext-api.ts'
 import { ConductError, conductorRegistry, type Conductor, type ConductorAct, type ConductorTarget } from '../../conductor-api.ts'
 import { capabilityOn, relationOf, type CapabilityId, type Effective, type OwnerId } from '../../rules.ts'
 import type { ScreenReaders } from '../../screen/index.ts'
 import type { WriteGate } from '../guard.ts'
+import { ownerName } from '../owner.ts'
 import type { OwnershipStore } from '../ownership.ts'
 import type { PendingCommands } from './command.ts'
 import type { SleepBridge } from './hibernate.ts'
 import type { WithYou } from '../with-you.ts'
 
-export type VerbApi = Pick<TetherDaemon, 'slots' | 'desks' | 'delivery' | 'attention' | 'objects' | 'agents' | 'profiles' | 'io' | 'home' | 'log' | 'events' | 'requests' | 'context'>
+export type VerbApi = Pick<TetherDaemon, 'slots' | 'desks' | 'delivery' | 'attention' | 'objects' | 'agents' | 'profiles' | 'io' | 'home' | 'log' | 'events' | 'requests' | 'context'> & Partial<Pick<TetherDaemon, 'reach'>>
 
 export interface VerbDeps {
   api: VerbApi
@@ -113,9 +114,16 @@ export function targetOf(deps: VerbDeps, paneId: string): ConductorTarget {
   return { paneId, type: paneTypeOf(deps, paneId) ?? 'unknown', ...(slot ? { slot } : {}) }
 }
 
-export function paneName(deps: VerbDeps, paneId: string): string {
-  const slot = deps.api.slots.get(paneId)
-  return slot ? slotTitle(slot) : paneId
+/** The name of a pane, or of a being. */
+export function paneName(deps: VerbDeps, paneId: string): string { return ownerName(deps.api, paneId) }
+
+/** Runs `fn` with the whole tether in sight when the caller is a being (reach.ts): for the tether's own work, not the being's sight. */
+export function outside<T>(deps: Pick<VerbDeps, 'api'>, fn: () => T): T { return deps.api.reach ? deps.api.reach.outside(fn) : fn() }
+
+/** The caller's own pane, for a verb called with no `guia`. A being has none. */
+export function ownPaneOf(caller: VerbCaller): string {
+  if (caller.being) refuse('bad-request', 'diga a guia (guia): você vive fora do tether e não tem uma guia própria')
+  return caller.slotId
 }
 
 /** Resolves `guia` (an id, else a name unique in `pool`). Undefined when nothing matches; `ambiguous` when a name repeats. */
@@ -129,7 +137,9 @@ export function resolveIn(deps: VerbDeps, pool: Iterable<string>, guia: string):
 
 /** The panes an owner has to do with: given to it, in its desks, or its own. A superset; `relationOf` says what it may do. */
 export function poolOf(deps: VerbDeps, owner: OwnerId): Set<string> {
-  return deps.store.panesOf(owner)
+  const pool = deps.store.panesOf(owner)
+  if (isBeingId(owner)) pool.delete(owner) // a being is no pane
+  return pool
 }
 
 export function relation(deps: VerbDeps, owner: OwnerId, paneId: string): { eff: Effective; rel: 'command' | 'view' | undefined } {
