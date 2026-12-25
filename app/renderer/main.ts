@@ -10,9 +10,10 @@ import type { SlotExt as SlotCreateExt } from '../../src/core/slot-ext.ts'
 import type { ConnectionState, ExtensionTurnedOn, RequestBody, SettingEntry, WaitingSlot } from '../shared/api.ts'
 import type { AskRequest, Confirmations } from '../shared/dialog.ts'
 import { stepFontSize, type FontSizeCommand } from '../shared/font.ts'
-import { DEFAULT_APPEARANCE, terminalFontOptions, type TerminalAppearance } from '../shared/terminal-theme.ts'
+import { DEFAULT_APPEARANCE, fontOf, normalizeAppearance, terminalFontOptions, type TerminalAppearance } from '../shared/terminal-theme.ts'
 import { normalizeTheme, type ThemeState } from '../shared/theme.ts'
 import { appCommands, unreadLabel, GROUP, type CommandHost } from './app-commands.ts'
+import { createCommandActs, type DeskPlace, type Placed } from './command-acts.ts'
 import { installBuilderGuard, isBuilder, onBuilderChange, setBuilder } from './builder-mode.ts'
 import { BuilderPill, type PillBoard } from './builder-pill.ts'
 import { commandFromContribution, CommandRegistry, logFailed, type CommandContext } from './commands.ts'
@@ -83,7 +84,7 @@ import { openPinMenu, setPinMenuHost } from './pin-menu.ts'
 import { menuCatalog, menuTree, stripBySide, type CloseKind, type RowMarks, type TreeStripPin } from './menu-tree.ts'
 import { noteSurface, openQuickActionsScreen } from './surface-catalog.ts'
 import { groupedPaneMenu, groupedTabMenu, withSubmenuBeforeLast, type PaneMenuOps, type TabMenuGroup, type TabMenuOps } from './tab-menu-groups.ts'
-import { endedLabel, namesLabel, panesByLabel, type SearchTab } from './session-search-rules.ts'
+import { endedLabel, namesLabel, panesByLabel, searchTabs, type SearchTab } from './session-search-rules.ts'
 import { sessionStateOf } from '../../src/daemon/sessions-vocab.ts'
 import { setupSessionSearch, type SessionSearch } from './session-search.ts'
 import { ICON_NAMES, icon, KIND_ICON, type IconName } from './icons.ts'
@@ -1596,7 +1597,7 @@ function declareSystemDesk(decl: { id: string; title: string; icon?: IconName; c
   if (decl.icon) systemIcons.set(decl.id, decl.icon)
   desks.declareSystem({ id: decl.id, name: decl.title }) // a system desk is special: no hue of its own (isSpecialDesk)
   const unregister = commands.register({
-    id: `desk.system.${decl.id}`, title: systemToggleTitles.get(decl.id) ?? `Abrir ou fechar ${decl.title}`, group: decl.title, icon: decl.icon ?? 'cards', ignoreRepeat: true,
+    id: `desk.system.${decl.id}`, title: systemToggleTitles.get(decl.id) ?? `Abrir ou fechar ${decl.title}`, group: decl.title, icon: decl.icon ?? 'cards', scope: 'house', ignoreRepeat: true,
     run: () => toggleTarget(decl.id),
   })
   return () => {
@@ -1851,9 +1852,10 @@ function isLiveSlot(s: SlotState): boolean {
  * desk (safe, default), or stop what runs and close the panes (their slots stay under "Slots fechados"); the tabs that
  * would lose something are asked about first, as the × does, and a cancel keeps the desk. `decided`: the answer already
  * given elsewhere (a gesture from afar, confirmed on the device), so no dialog comes forward: as for an owner, what saves by
- * itself is saved, and a pane that would still lose something keeps the desk open ('unsaved').
+ * itself is saved, and a pane that would still lose something keeps the desk open ('unsaved'). `to`: the desk that takes the
+ * panes of a decided 'move', in place of the neighbour.
  */
-async function closeDesk(id: string, decided?: 'move' | 'stop'): Promise<'unsaved' | undefined> {
+async function closeDesk(id: string, decided?: 'move' | 'stop', to?: string): Promise<'unsaved' | undefined> {
   // The last common desk never closes; an agent desk does not count, and always may.
   if (desks.isSystem(id) || !desks.desk(id) || (!desks.isAgent(id) && desks.commonDesks.length <= 1)) return
   // The desk's pads go with it: their panes are the desk's panes for this question (same dialog, same answers).
@@ -1863,7 +1865,7 @@ async function closeDesk(id: string, decided?: 'move' | 'stop'): Promise<'unsave
   // A blank pane holds nothing: a desk with only those closes without asking, like an empty desk.
   const panes = [...(desks.desk(id)?.panels ?? []), ...deskPads.flatMap(p => p.desk.panels), ...panelPads.flatMap(p => p.desk.panels)].filter(p => !empties.get(p.id)?.blank)
   if (panes.length > 0) {
-    const neighbour = neighbourDesk(desks.desks, id)!
+    const neighbour = to ?? neighbourDesk(desks.desks, id)!
     const states = panes.map(p => slots.get(p.id)).filter((s): s is SlotState => s !== undefined)
     if (decided) {
       const safe = await Promise.all(panes.map(p => settledContent(p.id)))
@@ -3020,6 +3022,23 @@ function placeOnDesk(options: AddPanelOptions, deskId: string, front: boolean, w
   return desk.addPanel({ ...base, position: { referencePanel: ref, direction: 'within', ...(where?.index !== undefined ? { index: where.index } : {}) } } as AddPanelOptions, undefined, ref)
 }
 
+/** A pane born at `target` of a desk (a split, a frame's edge, a new frame) with that desk's active pane, the screen and the keyboard as they were. */
+function placeAside(options: AddPanelOptions, deskId: string, target: Target, reference?: string): IDockviewPanel | undefined {
+  const desk = desks.desk(deskId)
+  if (!desk) return undefined
+  const restore = viewKeeper(options.id)
+  const before = desk.activePanel
+  // It has to be active in the group it opens, which shows nothing otherwise; the desk's active pane comes back after it.
+  const panel = desk.addPanel(options, target, reference)
+  if (before) {
+    before.api.setActive()
+    const frame = desk.frameOf(before.id)
+    if (frame) desk.focusFrame(frame.id)
+  }
+  restore()
+  return panel
+}
+
 /** The default desk a link the person follows is born in (`linkDesk`); undefined: placement as always. `from`: the pane the link is in. */
 function linkHome({ from, ...act }: Omit<LinkAct, 'onScreen' | 'fromPad'> & { from?: string | undefined }): string | undefined {
   const fromPad = from ? framePadOf(from) !== undefined : padInFocus() !== undefined
@@ -3225,14 +3244,14 @@ async function convertDrawerGesture(drawerId: string): Promise<void> {
  * and tabs (guide-exits.ts wholeDeskUnit, through the person's carry, so what a tab holds goes along), and the drawer's desk
  * pads into the new desk's same pads (as closing a desk carries them). Only views move: every slot keeps its process. The new
  * desk comes to the front, which takes the drawer off the screen; the drawer is left empty. Nothing arrived (cancelled,
- * refused): the new desk goes and the drawer keeps everything.
+ * refused): the new desk goes and the drawer keeps everything. `stay`: the person stays where she is. Gives back the new desk's id.
  */
-async function convertDrawer(drawerId: string, name: string): Promise<boolean> {
+async function convertDrawer(drawerId: string, name: string, stay = false): Promise<string | undefined> {
   const source = desks.desk(drawerId)
-  if (!source || !drawerConvertible(drawerId)) return false
+  if (!source || !drawerConvertible(drawerId)) return undefined
   const id = desks.create('after', desks.commonDesks.at(-1)?.id, { activate: false, name })
   const target = desks.desk(id)
-  if (!target) return false
+  if (!target) return undefined
   const places: Array<[Desk, Desk]> = []
   for (const pad of [...framePads].filter(p => p.deskId === drawerId && p.desk.panels.length > 0)) {
     const view = sidebars?.viewOf(pad.padId, id)
@@ -3245,12 +3264,11 @@ async function convertDrawer(drawerId: string, name: string): Promise<boolean> {
   if (target.panels.length === 0 && !result.ok) {
     desks.remove(id)
     afterDrawerMove()
-    return false
+    return undefined
   }
-  desks.switchTo(id)
-  setFocusedPad(undefined)
+  if (!stay) { desks.switchTo(id); setFocusedPad(undefined) }
   afterDrawerMove()
-  const first = target.activePanel?.id
+  const first = stay ? undefined : target.activePanel?.id
   if (first) requestAnimationFrame(() => focusPane(first))
   // The drawer was a desk with issues: they follow it to the new desk (the issues' own desk act, one per issue), once the layout
   // was handed to main and tetherd answered that it holds the desk map with the new desk.
@@ -3264,7 +3282,7 @@ async function convertDrawer(drawerId: string, name: string): Promise<boolean> {
     log: message => console.warn(message),
     tell: text => { showToast({ text }) },
   })
-  return true
+  return id
 }
 
 /** The drawer pill's menu (its ⋯ and its right click): what can be done with that drawer. */
@@ -5062,12 +5080,25 @@ function restartMenuEntry(slotId: string): MenuEntry[] {
   return [{ id: 'pane.restart', icon: 'arrow-clockwise', label: 'Reiniciar agente', tip: RESTART_UNREGISTERED_TIP, disabled: true, run: () => {} }]
 }
 
-async function sendSetProfile(slot: SlotState, profileId: string | null, name: string, restart: boolean): Promise<void> {
-  const { slotId } = slot
+/** The switch alone, with no word to the person: the refusal, when there was one. */
+async function requestProfile(slotId: string, profileId: string | null, restart: boolean): Promise<{ code: string; message: string } | undefined> {
   pendingSwitches.add(slotId)
   try {
     const reply = await window.tether.request({ t: 'set-profile', slotId, profileId, restart })
-    if (reply.t === 'ok') { if (reply.slot) applyState(reply.slot); return }
+    if (reply.t === 'error') return reply
+    if (reply.t === 'ok' && reply.slot) applyState(reply.slot)
+    return undefined
+  } finally {
+    pendingSwitches.delete(slotId)
+  }
+}
+
+async function sendSetProfile(slot: SlotState, profileId: string | null, name: string, restart: boolean): Promise<void> {
+  const { slotId } = slot
+  const reply = await requestProfile(slotId, profileId, restart)
+  if (!reply) return
+  pendingSwitches.add(slotId) // the dialogs below speak of this switch: another is not offered meanwhile
+  try {
     const current = slots.get(slotId) ?? slot
     if (reply.code === 'unconfirmed') {
       const next = await askDialog(switchProfileUnconfirmedSituation(current, name))
@@ -6014,17 +6045,18 @@ function createTargetRefusal(deskId: string): string | undefined {
 }
 
 /** A resolved choice into its desk; the item's `after` (the note's .gitignore question) runs without taking the keyboard. */
-function placeCreated(r: { options: AddPanelOptions; after?: () => Promise<void> }, deskId: string, front: boolean | undefined): CreateResult | { error: string } {
+function placeCreated(r: { options: AddPanelOptions; after?: () => Promise<void> }, deskId: string, front: boolean | undefined, where?: { target?: Target; reference?: string }): CreateResult | { error: string } {
   // The desk may have gone (or fallen asleep) while the daemon answered.
   const refused = createTargetRefusal(deskId)
-  const panel = refused ? undefined : placeOnDesk(r.options, deskId, front === true)
+  const reference = where?.reference && desks.desk(deskId)?.getPanel(where.reference) ? where.reference : undefined
+  const panel = refused ? undefined : where?.target ? placeAside(r.options, deskId, where.target, reference) : placeOnDesk(r.options, deskId, front === true, reference ? { reference } : undefined)
   if (!panel) return { error: refused ?? 'Essa mesa não existe mais.' }
   scheduleSave()
   if (r.after) r.after().catch(err => console.error('create: after', err))
   return { paneId: panel.id, deskId }
 }
 
-async function createSlotOn(spec: { deskId: string; kind: string; cwd: string; profileId?: string; name?: string; front?: boolean; ext?: SlotCreateExt }): Promise<CreateResult | { error: string }> {
+async function createSlotOn(spec: { deskId: string; kind: string; cwd: string; profileId?: string; name?: string; front?: boolean; ext?: SlotCreateExt; where?: { target?: Target; reference?: string } }): Promise<CreateResult | { error: string }> {
   const refused = createTargetRefusal(spec.deskId)
   if (refused) return { error: refused }
   // No profile asked: the one the desk's habits suggest (core/desk-habits: its habit, the overall one, the engine's default, its first).
@@ -6037,11 +6069,11 @@ async function createSlotOn(spec: { deskId: string; kind: string; cwd: string; p
   const choice = choiceOf(profile.id, profiles)
   if (!choice) return { error: 'Esse perfil não existe mais.' }
   const name = spec.name?.trim()
-  const r = await resolveChoice(choice, spec.cwd, undefined, name || undefined, spec.ext, spec.deskId, gridOnDesk(desks.desk(spec.deskId)))
+  const r = await resolveChoice(choice, spec.cwd, undefined, name || undefined, spec.ext, spec.deskId, spec.where?.reference || spec.where?.target ? gridBeside(spec.where.reference, spec.where.target) : gridOnDesk(desks.desk(spec.deskId)))
   if (!r) return { error: 'o daemon não devolveu o slot' }
   if ('error' in r) return r
   if (!('options' in r)) return { error: 'o daemon não devolveu o slot' }
-  return placeCreated(r, spec.deskId, spec.front)
+  return placeCreated(r, spec.deskId, spec.front, spec.where)
 }
 
 async function createItemOn(spec: { deskId: string; itemId: string; cwd: string; destination?: ChooserDestination; front?: boolean }): Promise<CreateResult | { error: string } | undefined> {
@@ -6987,7 +7019,95 @@ const dialogEnd = (dlg: HTMLDialogElement | null): Promise<void> => new Promise(
   else resolve()
 })
 
+/** One step along the queue, or to an end; at the edge it does nothing. */
+function placeDesk(id: string, where: DeskPlace): void {
+  const last = desks.commonDesks.length - 1
+  const at = desks.commonDesks.findIndex(d => d.id === id)
+  if (at < 0) return
+  const to = where === 'left' ? at - 1 : where === 'right' ? at + 1 : where === 'first' ? 0 : last
+  if (to !== at && to >= 0 && to <= last) desks.move(id, to)
+}
+
+/** Hibernates one pane that runs (or is suspended) and is not on its way to sleep. */
+async function hibernateOne(id: string, ask = true): Promise<void> {
+  const s = slots.get(id)
+  if (s && (isLiveSlot(s) || suspended.has(id)) && !hibernations.has(id)) await hibernatePanes([id], `da guia "${panelTitle(s)}"`, undefined, ask)
+}
+
+/** "Duplicar painel" with nothing brought forward and no chooser when tetherd refuses. */
+async function duplicateAside(paneId: string, deskId: string, target: Target): Promise<Placed> {
+  const slot = slots.get(paneId)
+  if (!slot) return { error: `não há processo na guia ${paneId}` }
+  const reply = await window.tether.request({ ...duplicateRequest(slot, profiles), ...gridFields(gridBeside(paneId, target)) })
+  if (reply.t === 'error' || !reply.slot) return { error: reply.t === 'error' ? reply.message : 'o daemon não devolveu o slot' }
+  slots.set(reply.slot.slotId, reply.slot)
+  return placeCreated({ options: slotPanelOptions(reply.slot) }, deskId, false, { target, reference: paneId })
+}
+
+/** The commands' acts by id (command-acts.ts), over the same steps the boxes run. */
+const commandActs = createCommandActs({
+  pane: id => {
+    const panel = findPanel(id)
+    return panel && {
+      desk: desks.deskOf(id), kind: slots.get(id)?.kind, asleep: asleepPanes.has(id), suspended: suspended.has(id), waiting: waitingOf(id) !== undefined,
+      group: panel.group.panels.map(p => p.id),
+    }
+  },
+  desk: id => desks.desk(id) && {
+    kind: desks.isDrawer(id) ? 'drawer' : desks.isSystem(id) ? 'system' : desks.isAgent(id) ? 'agent' : 'queue',
+    asleep: desks.desks.find(d => d.id === id)?.asleep === true,
+  },
+  activeDesk: () => desks.activeDeskId,
+  commonDesks: () => desks.commonDesks.length,
+  open: async ({ deskId, cwd, profileId, engine, name, reference, target }) => {
+    if (profiles.length === 0) await loadProfiles()
+    const kind = engine ?? profiles.find(p => p.id === profileId)?.agent
+    if (!kind) return { error: `não há perfil ${profileId}; há: ${profiles.map(p => `${p.id} (${p.name})`).join(', ')}` }
+    return createSlotOn({ deskId, cwd, kind, ...(profileId ? { profileId } : {}), ...(name ? { name } : {}), where: { ...(target ? { target } : {}), ...(reference ? { reference } : {}) } })
+  },
+  duplicate: duplicateAside,
+  settled: settledContent,
+  close: async (id, process) => { if (slots.has(id)) await closeGuideQuiet(id, process); else closeSlotless(id) },
+  closeAsking: id => closePanel(id),
+  suspend: suspendPane,
+  hibernate: hibernateOne,
+  wake: async id => { const a = await startSlot(id); return a.ok ? undefined : a.message ?? 'it did not start' },
+  profiles: async () => { if (profiles.length === 0) await loadProfiles(); return profiles.filter(p => !isRetiredProfile(p)) },
+  setProfile: async (id, profileId, restart) => (await requestProfile(id, profileId, restart))?.message,
+  move: movePaneQuiet,
+  renameDesk: renameDeskTo,
+  recolorDesk: (id, color) => desks.recolor(id, color),
+  placeDesk,
+  closeDesk,
+  closeDeskAsking: async id => { await closeDesk(id) },
+  drawerPanes: id => deskPanes(id).map(p => p.id),
+  drawerFull: drawerConvertible,
+  convertDrawer: (id, name) => convertDrawer(id, convertedDeskName(name ?? ''), true),
+  peek: id => peekPane(id),
+  setTheme: async value => window.tether.settingsSet('theme', value),
+  setTerminalLook: async change => {
+    // A font chosen with nothing said of ligatures takes its own default, as in the dialog.
+    const ligatures = change.font !== undefined && change.ligatures === undefined ? { ligatures: fontOf(change.font).ligaturesByDefault } : {}
+    await changeAppearance(normalizeAppearance({ ...appearance, ...ligatures, ...change }))
+    return { ...appearance }
+  },
+  pause: async (slotIds, deadlineMs, release) => {
+    const r = await window.tether.request({ t: 'pause-start', slotIds, ...(deadlineMs !== undefined ? { deadlineMs } : {}), ...(release ? { release } : {}) })
+    if (r.t === 'error') return { error: r.message }
+    const over = ['removed', 'resumed', 'resume-skipped']
+    return { paused: (r.pause?.entries ?? []).filter(e => !over.includes(e.state)).map(e => e.slotId) }
+  },
+  associateLinks: async () => { const after = await window.tether.associateLinks(); return { isMine: after.isMine, current: after.current } },
+  pathKind: async path => (await window.tether.inspectFile(path)).kind,
+  openProject,
+  search: text => searchTabs(text, searchableTabs()).map(h => {
+    const place = describePane(h.id)?.place
+    return { pane: h.id, title: h.label, ...(place ? { place } : {}), ...(h.ended ? { ended: true as const } : {}) }
+  }),
+})
+
 const commandHost: CommandHost = {
+  acts: commandActs,
   newPanel: async opts => { await openNewDialog(opts); await dialogEnd($<HTMLDialogElement>('dlg-new')) },
   newTab: () => newTab(),
   duplicateActive: target => duplicateActive(target),
@@ -7008,7 +7128,7 @@ const commandHost: CommandHost = {
   toggleUnread: id => { const s = slots.get(id); return s && setUnread(id, !s.attentionHeld) },
   suspendPane: id => suspendPane(id),
   toggleNoSuspend: id => setNoSuspend(id, !suspended.isNoSuspend(id)),
-  hibernatePane: id => { const s = slots.get(id); if (s && (isLiveSlot(s) || suspended.has(id)) && !hibernations.has(id)) return hibernatePanes([id], `da guia "${panelTitle(s)}"`) },
+  hibernatePane: id => hibernateOne(id),
   toggleDetails: id => { if (slots.has(id)) togglePaneDetails(id) },
   openRequest: id => paneRequests.open(id, true),
   copyLink: id => copyPaneLink(id),
@@ -7029,13 +7149,7 @@ const commandHost: CommandHost = {
   createDesk: side => { createBlankDesk(side) },
   // Positions and the cycle are the capsule's (the common desks); from a system desk or an agent desk, they start at the way back.
   cycleDesk: step => desks.switchTo(cycleDesk(desks.commonDesks.filter(d => !d.asleep || d.id === desks.activeDeskId), desks.isSystem(desks.activeDeskId) || desks.isAgent(desks.activeDeskId) ? desks.returnDeskId : desks.activeDeskId, step)),
-  moveActiveDesk: where => {
-    const last = desks.commonDesks.length - 1
-    const at = desks.commonDesks.findIndex(d => d.id === desks.activeDeskId)
-    if (at < 0) return
-    const to = where === 'left' ? at - 1 : where === 'right' ? at + 1 : where === 'first' ? 0 : last
-    if (to !== at && to >= 0 && to <= last) desks.move(desks.activeDeskId, to)
-  },
+  moveActiveDesk: where => { placeDesk(desks.activeDeskId, where) },
   goToDesk: position => { const id = deskAt(desks.commonDesks, position); if (id) desks.switchTo(id) },
   toggleBuilder: () => { if (isBuilder()) leaveBuilder(); else setBuilder(true) },
   deskActions: () => { if (desks.isSystem(desks.activeDeskId)) return; const r = document.querySelector('#desk-switch .seg.on')?.getBoundingClientRect(); showDeskMenu(desks.activeDeskId, r?.left ?? 200, (r?.bottom ?? 40) + 4) },
@@ -7058,9 +7172,9 @@ const commandHost: CommandHost = {
   restoreConfirmations: () => window.tether.command('restore-confirmations'),
   associateLinks: () => associateLinks(),
   closeWindow: () => window.tether.closeWindow(),
-  quitAll: () => window.tether.command('quit-all'),
-  restartDaemon: () => window.tether.command('restart-daemon'),
-  reloadAll: () => window.tether.command('reload-all'),
+  quitAll: ask => window.tether.houseAct('quit-all', ask),
+  restartDaemon: ask => window.tether.houseAct('restart-daemon', ask),
+  reloadAll: ask => window.tether.houseAct('reload-all', ask),
   relaunchApp: () => window.tether.command('relaunch-app'),
   toggleDevTools: () => window.tether.command('toggle-devtools'),
   toggleFullscreen: () => window.tether.command('toggle-fullscreen'),
@@ -7455,6 +7569,7 @@ function setupUi(): void {
   commands.register(...appCommands(commandHost))
   commands.register(...workspaceCommands({
     pickAndOpen: async () => { const f = await window.tether.pickFolder(currentProject); if (f) openProject(f) },
+    open: folder => commandActs.openProject({ folder }),
     toggleTarget: () => folderOf(projectFolders, paneCwdOf(currentDesk().activePanel?.id), CASE_INSENSITIVE) ?? projectFolders.find(f => f.path === currentProject),
     togglePin: path => setWorkspace(togglePin(workspaceState, path, CASE_INSENSITIVE)),
   }))

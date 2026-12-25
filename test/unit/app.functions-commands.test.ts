@@ -51,9 +51,12 @@ test('a command that declares no scope is of the desk, and names nothing a being
   assert.equal('undeclaredInput' in of('x.z'), false)
   assert.deepEqual([of('x.z').scope, of('x.z').targets], ['house', { room: 'channel' }])
   assert.deepEqual([of('pane.rename').scope, of('pane.rename').targets], ['desk', { pane: 'pane' }])
-  // Nothing that acts on a pane, a frame, a desk already there or a drawer is of the house.
+  // Of the house among these: what makes a desk, takes the person to another, or acts on a drawer, on the card or on a pane that is gone.
   const house = registry.all().map(commandFunction).filter(f => f.scope === 'house').map(f => f.id.slice('command.'.length))
-  assert.deepEqual(house.filter(id => /^(pane|frame|desk|drawer|peek)\./.test(id)), ['desk.new', 'desk.new-before', 'desk.new-empty'])
+  assert.deepEqual(house.filter(id => /^(pane|frame|desk|drawer|peek)\./.test(id)), [
+    'pane.reopen-closed', 'desk.new', 'desk.new-before', 'desk.new-empty', 'desk.next', 'desk.previous', ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => `desk.go.${n}`), 'desk.builder',
+    'drawer.toggle', ...[1, 2, 3, 4].map(n => `drawer.toggle.${n}`), 'drawer.quick-terminal', 'drawer.convert-to-desk', 'peek.close'])
+  assert.deepEqual(['sessions.menu', 'sessions.manage', 'sessions.search', 'pause.start', 'peek.pick'].map(id => of(id).scope), ['house', 'house', 'house', 'desk', 'desk'])
 })
 
 test('a call allowed for one desk runs only while the window is on it', async () => {
@@ -88,6 +91,17 @@ test('one that cannot run now says so with its `when`; a throw and an unknown on
   assert.deepEqual(await run('t.async'), { call: 'c', ok: false, code: 'failed', message: 'two' })
   const none = await run('t.none')
   assert.ok(!none.ok && none.code === 'unknown-function')
+})
+
+test('a declared input that comes empty is the gesture of the person: it asks `when`, and no arg reaches the command', async () => {
+  const seen: unknown[][] = []
+  const declared = cmd('t.in', { input: { type: 'object', properties: { x: {} } }, when: ctx => ctx.pane, run: (...a) => { seen.push(a) } })
+  const off = setup(), on = setup({ pane: true })
+  off.registry.register(declared); on.registry.register(declared)
+  assert.equal((await off.run('t.in') as { code?: string }).code, 'unavailable')
+  await off.run('t.in', { x: 1 })
+  await on.run('t.in')
+  assert.deepEqual(seen, [['agent', { x: 1 }], ['agent']])
 })
 
 test('one that waits for the person is answered `waiting`', async () => {

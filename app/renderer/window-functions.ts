@@ -66,11 +66,13 @@ export async function runCommandFunction(registry: CommandRegistry, { call, id, 
   if (desk !== undefined && deskInHand() !== desk) return { call, ...otherDesk(id) }
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
-    // A command with a declared input names its target: `when` speaks of the active pane.
-    if (!c.input && !registry.isAvailable(c)) {
+    // An input that a command declares names its target: `when` speaks of the active pane. With an empty one, the run is the
+    // person's gesture, on what is active.
+    const named = c.input !== undefined && Object.values(input).some(v => v !== undefined)
+    if (!named && !registry.isAvailable(c)) {
       return { call, ok: false, code: 'unavailable', message: `"${c.title}" exists and cannot run now${c.whenText ? `: it needs ${c.whenText}` : ', with what is active on the person\'s screen'}` }
     }
-    const arg = c.input ? input : input.arg
+    const arg = named ? input : c.input ? undefined : input.arg
     const run = Promise.resolve(arg === undefined ? c.run('agent') : c.run('agent', arg)).then((result): FunctionResult => (
       { call, ok: true, output: { outcome: 'ran', ...(!c.secret && result !== undefined && isJson(result) ? { result } : {}) } }))
     let waited = false
