@@ -1,0 +1,89 @@
+// The app's side of tether's functions (app/main/functions/host.ts), over a fake connection and a fake window.
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { AppFunctions, FunctionError, type FunctionConnection, type MainFunction } from '../../app/main/functions/host.ts'
+import type { FunctionCall, FunctionInfo, FunctionResult, FunctionsOffer } from '../../app/shared/functions.ts'
+
+const fn = (id: string, run: MainFunction['run']): MainFunction => ({ id, title: id, description: id, input: { type: 'object' }, output: {}, scope: 'house', run })
+const ofWindow = (id: string): FunctionInfo => ({ id, title: id, description: id, input: { type: 'object' }, output: {}, scope: 'house', host: 'window' })
+
+function link() {
+  const offers: FunctionsOffer[] = []
+  const results: FunctionResult[] = []
+  const connection: FunctionConnection = { offer: async o => { offers.push(o); return [] }, result: async r => { results.push(r) } }
+  return { connection, offers, results }
+}
+
+function setup(open = true) {
+  let list = [
+    fn('a.ok', input => ({ got: input })), fn('a.none', () => undefined),
+    fn('a.throw', () => { throw new Error('broke') }), fn('a.code', async () => { throw new FunctionError('own-code', 'no') }),
+  ]
+  const calls: FunctionCall[] = []
+  const app = new AppFunctions({ functions: () => list, toWindow: c => { if (open) calls.push(c); return open }, log: () => {}, delayMs: 5 })
+  return { app, calls, add: (f: MainFunction) => { list = [...list, f]; app.changed() } }
+}
+
+test('both lists are offered on every connection, and nothing of `run` travels', () => {
+  const { app } = setup()
+  app.windowOffers([ofWindow('command.x.y')])
+  for (let i = 0; i < 2; i++) {
+    const l = link()
+    app.connected(l.connection)
+    assert.deepEqual(l.offers.map(o => [o.host, o.functions.map(f => f.id)]), [['main', ['a.ok', 'a.none', 'a.throw', 'a.code']], ['window', ['command.x.y']]])
+    assert.ok(l.offers[0]!.functions.every(f => f.host === 'main' && !('run' in f)))
+    app.lost(l.connection)
+  }
+})
+
+test('a burst of changes is one offer', async () => {
+  const { app, add } = setup()
+  const l = link()
+  app.connected(l.connection)
+  add(fn('b.one', () => 1)); add(fn('b.two', () => 2))
+  await new Promise(r => setTimeout(r, 40))
+  assert.equal(l.offers.length, 3)
+  assert.ok(l.offers[2]!.functions.some(f => f.id === 'b.two'))
+})
+
+test('one answer per call, a throw included, on the connection that called', async () => {
+  const { app } = setup()
+  const [one, two] = [link(), link()]
+  app.connected(one.connection)
+  app.connected(two.connection)
+  for (const id of ['a.ok', 'a.none', 'a.throw', 'a.code', 'a.gone']) await app.call(one.connection, { call: id, id, input: { n: 1 } })
+  assert.deepEqual(one.results, [
+    { call: 'a.ok', ok: true, output: { got: { n: 1 } } }, { call: 'a.none', ok: true, output: null },
+    { call: 'a.throw', ok: false, code: 'failed', message: 'broke' }, { call: 'a.code', ok: false, code: 'own-code', message: 'no' },
+    { call: 'a.gone', ok: false, code: 'unknown-function', message: 'the app has no function "a.gone" now' },
+  ])
+  assert.deepEqual(two.results, [])
+})
+
+test('a call goes to the window and back once; the window that goes ends its calls and its offer', async () => {
+  const { app, calls } = setup()
+  const l = link()
+  app.connected(l.connection)
+  app.windowOffers([ofWindow('command.x.y')])
+  const first = app.call(l.connection, { call: 'c1', id: 'command.x.y', input: { arg: 1 } })
+  const second = app.call(l.connection, { call: 'c2', id: 'command.x.y', input: {} })
+  assert.deepEqual(calls.map(c => c.input), [{ arg: 1 }, {}])
+  app.windowAnswers({ call: calls[0]!.call, ok: true, output: 7 })
+  app.windowAnswers({ call: calls[0]!.call, ok: true, output: 8 })
+  await first
+  app.windowGone()
+  await second
+  assert.equal(l.results.length, 2)
+  assert.deepEqual(l.results[0], { call: 'c1', ok: true, output: 7 })
+  const gone = l.results[1]!
+  assert.ok(!gone.ok && gone.call === 'c2' && gone.code === 'app-gone')
+  assert.deepEqual(l.offers.at(-1), { host: 'window', functions: [] })
+})
+
+test('a window that cannot be reached is told', async () => {
+  const { app } = setup(false)
+  const l = link()
+  app.windowOffers([ofWindow('command.x.y')])
+  await app.call(l.connection, { call: 'c', id: 'command.x.y', input: {} })
+  assert.ok(!l.results[0]!.ok && l.results[0]!.code === 'no-app')
+})

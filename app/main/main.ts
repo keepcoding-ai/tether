@@ -72,6 +72,9 @@ import { createExternalExtHandler } from './external-ext-scheme.ts'
 import type { TetherMain } from './ext-api.ts'
 import { DoorObjects } from './door-objects.ts'
 import { MainExtensionHost, type MainHostDeps } from './ext-host.ts'
+import { AppFunctions, type FunctionConnection } from './functions/host.ts'
+import { settingsFunctions } from './functions/settings.ts'
+import { extensionsFunctions } from './functions/extensions.ts'
 import { SurfaceManager } from './surfaces.ts'
 import { SurfaceBridge } from './surface-bridge.ts'
 import { externalPath, runsFromSource } from '../shared/unpacked-path.ts'
@@ -430,6 +433,14 @@ async function holdDaemon(held: boolean): Promise<void> {
   else if (!daemon) { recovering = true; recoverDelay = 500; scheduleRecover(0) }
 }
 
+/** The functions' side of one connection to tetherd. */
+function functionLinkOf(client: DaemonClient): FunctionConnection {
+  return {
+    offer: async offer => (await client.request({ t: 'functions-offer', ...offer })).refused ?? [],
+    result: async result => { await client.request({ t: 'function-result', ...result }) },
+  }
+}
+
 function connectDaemon(): Promise<void> {
   if (connecting) return connecting
   if (handingOff) return Promise.resolve()
@@ -437,6 +448,7 @@ function connectDaemon(): Promise<void> {
     try {
       const client = await connectOnce()
       daemon = client
+      const functionLink = functionLinkOf(client)
       void health.mark('daemon')
       void health.verify(healthChecks)
       client.on('state', slot => { slotStates.set(slot.slotId, slot); panelRouter.onState(slot); noteAttention(slot); if (attentionHistory.settle(slot.slotId, slot.attention)) sendAttention(); agentTracker.apply(slot); updateTray(); win?.webContents.send('tether:event', { t: 'state', slot }) })
@@ -454,7 +466,9 @@ function connectDaemon(): Promise<void> {
       client.on('desks', map => win?.webContents.send('tether:event', { t: 'desks', map }))
       client.on('ext-event', e => { extDaemon.event(e); win?.webContents.send('tether:event', { t: 'ext-event', ...e }) })
       client.on('object', e => { extensionHost.objectEvent(e); win?.webContents.send('tether:event', { t: 'object', ...e }) })
+      client.on('function-call', c => { void appFunctions.call(functionLink, c) })
       client.on('close', () => {
+        appFunctions.lost(functionLink)
         if (daemon !== client) return
         daemon = undefined
         extDaemon.lost()
@@ -481,6 +495,7 @@ function connectDaemon(): Promise<void> {
       if (recoverTimer) { clearTimeout(recoverTimer); recoverTimer = undefined }
       sendConnection(connectionState())
       extDaemon.connected()
+      appFunctions.connected(functionLink)
       externalBoot.daemonTold(client.hello.extFailed)
       extensionInstall.tetherdUses(client.hello.extBuilds)
       void syncSlots(client)
@@ -932,7 +947,7 @@ async function startExtensions(installed: InstalledExtensions): Promise<void> {
 //   settings:open    creates an empty file when absent and answers its path (the renderer opens it in a note tab)
 extensionHost.configuration.registerConfiguration(CORE_SETTINGS)
 const settingsPath = join(userHome, 'settings.json')
-ipcMain.handle('settings:list', (): SettingsList => {
+function listSettings(): SettingsList {
   const reg = extensionHost.configuration
   const file = settingsStore.value
   const titles = new Map(reg.getConfigurationNodes().map(n => [n.id, n.title ?? n.id]))
@@ -940,7 +955,8 @@ ipcMain.handle('settings:list', (): SettingsList => {
     entries: reg.properties().map(p => ({ key: p.key, node: p.node, nodeTitle: titles.get(p.node) ?? p.node, schema: p.schema, value: reg.readAt(file, p.key)!, configured: reg.isConfigured(file, p.key) })),
     errors: [...settingsStore.errors],
   }
-})
+}
+ipcMain.handle('settings:list', listSettings)
 function writeSettingKey(key: unknown, value: unknown, reset: boolean): SettingWriteResult {
   const schema = typeof key === 'string' ? extensionHost.configuration.schemaAt(key) : undefined
   if (typeof key !== 'string' || !schema) return { ok: false, message: 'Configuração desconhecida.' }
@@ -960,6 +976,34 @@ ipcMain.handle('settings:open', async (): Promise<{ ok: true; path: string } | {
     return { ok: true, path: settingsPath }
   } catch (err) { return { ok: false, message: err instanceof Error ? err.message : String(err) } }
 })
+
+// ---------- functions for the agents ----------
+// What an agent finds and runs through tetherd (app/shared/functions.ts): the settings, the extensions and, relayed, the window's.
+
+/** Waits for the file and says whether it holds what is in force. */
+async function settingsSaved(): Promise<boolean> {
+  await settingsStore.flush()
+  const onDisk = await mainExec.run('readText', [settingsPath]).catch(() => '')
+  return onDisk === settingsStore.fileText
+}
+const settingsFunctionsNow = (): ReturnType<typeof settingsFunctions> => settingsFunctions({ list: listSettings, write: writeSettingKey, saved: settingsSaved })
+const extensionFunctions = extensionsFunctions({
+  host: () => extensionHost,
+  saved: settingsSaved,
+  turnedOn: (id, ids) => win?.webContents.send('tether:extension-turned-on', { id, ids }),
+})
+const appFunctions = new AppFunctions({
+  functions: () => [...settingsFunctionsNow(), ...extensionFunctions],
+  toWindow: call => {
+    if (!win || win.isDestroyed() || win.webContents.isDestroyed()) return false
+    win.webContents.send('tether:function-call', call)
+    return true
+  },
+  log: msg => appLog(msg),
+})
+extensionHost.configuration.onDidChange(() => appFunctions.changed())
+ipcMain.on('functions:offer', (e, functions: unknown) => { if (e.sender === win?.webContents) appFunctions.windowOffers(functions) })
+ipcMain.on('functions:result', (e, result: unknown) => { if (e.sender === win?.webContents) appFunctions.windowAnswers(result) })
 
 // ---------- terminal appearance ----------
 // The renderer owns the dialog and applies the change to every xterm; main keeps the file and echoes the
@@ -1182,12 +1226,12 @@ function createWindow(): void {
     void hideToTray()
   })
   // A new page (a reload too) asks again; an iframe loading inside the page (a preview) does not unseat what the page announced once.
-  created.webContents.on('did-start-navigation', details => { if (win === created && restartsPage(details)) { tetherLinkListening = false; targetMailbox.reset('page navigation'); extensionInstall.pageGone() } })
+  created.webContents.on('did-start-navigation', details => { if (win === created && restartsPage(details)) { tetherLinkListening = false; targetMailbox.reset('page navigation'); extensionInstall.pageGone(); appFunctions.windowGone() } })
   // A reloaded page (main frame; a subframe never fires this) attaches its panes again, the old ones never detach: the link starts over.
   created.webContents.on('did-navigate', () => { if (win === created) panelRouter.reset() })
-  created.webContents.on('render-process-gone', (_e, gone) => { if (win === created) { extensionInstall.pageGone(); externalBoot.windowGone(gone.reason) } })
+  created.webContents.on('render-process-gone', (_e, gone) => { if (win === created) { extensionInstall.pageGone(); appFunctions.windowGone(); externalBoot.windowGone(gone.reason) } })
   created.on('closed', () => {
-    if (win === created) { extensionInstall.pageGone(); externalBoot.windowClosed() }
+    if (win === created) { extensionInstall.pageGone(); appFunctions.windowGone(); externalBoot.windowClosed() }
     if (win === created) { win = undefined; tetherLinkListening = false; targetMailbox.reset('window closed') } // a new window asks for its pending link again
     // Nobody will answer the dialogs asked of a window that is gone.
     for (const resolve of pendingAsks.values()) resolve({ choice: 'cancel', remember: false })
