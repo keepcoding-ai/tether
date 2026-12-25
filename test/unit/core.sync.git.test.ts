@@ -395,6 +395,8 @@ describe('git provider: what goes in steps', () => {
     const e = (path: string, sha?: string) => ({ path, mode: sha ? '100644' : '000000', sha })
     const steps = remoteSteps([e('desks/a.json', '1'), e(`${X}/a`), e(`${X}/b`, '1'), e(`${X}/c`), e(`${X}/c/d`, '1'), e(`${X}/e`, '9'), e('slots/s.json')], (sha) => Number(sha), { files: 9, bytes: 5 })
     assert.deepEqual(steps.map((s) => s.map((x) => x.path)), [['slots/s.json', 'desks/a.json'], [`${X}/b`, `${X}/c/d`], [`${X}/e`], [`${X}/a`]])
+    const thing = ['registro.json', 'partes/p.json', 'atividade/m.jsonl', 'anexos/z.png'].map((f) => e(`${X}/t/${f}`, '1')) // as a diff.orderFile may give them
+    assert.deepEqual(remoteSteps(thing, () => 1, { files: 2, bytes: 5 }).flat().map((x) => x.path.slice(X.length + 3)), ['anexos/z.png', 'atividade/m.jsonl', 'partes/p.json', 'registro.json'])
     assert.deepEqual(parseRaw(':100644 000000 aa 00 D\0x y\0:000000 100644 00 bb A\0ç\0'), [{ path: 'x y', mode: '000000', sha: undefined }, { path: 'ç', mode: '100644', sha: 'bb' }])
     assert.match(importScript([{ ref: 'r', mark: 1, message: 'é', changes: [e('a "b"\\c', 'ff')] }]), /data 2\né\nM 100644 ff "a \\"b\\"\\\\c"\n/)
     assert.equal(withoutProgress('Writing objects:  50% (1/2)\rWriting objects: 100% (2/2), done.\nfatal: boom\n'), 'fatal: boom\n')

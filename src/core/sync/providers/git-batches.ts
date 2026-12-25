@@ -37,11 +37,12 @@ export function inBatches<T>(items: readonly T[], sizeOf: (item: T) => number, l
 /**
  * The steps a change goes to the remote in: the engine's own collections first and together (half an arrangement is never seen
  * by another machine), then the extensions' files by the limits, and what was removed at the end (a thing that moved is never
- * nowhere).
+ * nowhere). The extensions' files go in the order of their paths, whatever order git gave (the person's diff.orderFile changes
+ * it): of a new thing, the file whose name comes last in its folder arrives last, and a reader may take it for "complete".
  */
 export function remoteSteps(entries: readonly RawEntry[], sizeOf: (sha: string) => number, limits: BatchLimits): RawEntry[][] {
   const isOwn = (e: RawEntry): boolean => !e.path.startsWith(`${SYNC_EXTENSIONS_DIR}/`)
-  const theirs = entries.filter((e) => !isOwn(e))
+  const theirs = entries.filter((e) => !isOwn(e)).sort((a, b) => (a.path < b.path ? -1 : 1))
   const folders = new Set<string>()
   for (const e of theirs) if (e.sha) for (let i = e.path.indexOf('/'); i >= 0; i = e.path.indexOf('/', i + 1)) folders.add(e.path.slice(0, i))
   return [
