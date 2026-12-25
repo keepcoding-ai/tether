@@ -107,6 +107,8 @@ export class SyncHome {
   read(path: string): Promise<string> { return this.call('readText', path) }
   writeBytes(path: string, bytes: Uint8Array): Promise<{ changed: boolean }> { return this.ask('write-bytes', { path, base64: Buffer.from(bytes).toString('base64') }) }
   async readBytes(path: string): Promise<Buffer> { return Buffer.from(await this.ask<string>('read-bytes', { path }), 'base64') }
+  conflicts(): Promise<{ id: string; path: string; at: string }[]> { return this.call('conflicts') }
+  async readLost(id: string): Promise<Buffer> { return Buffer.from(await this.ask<string>('read-lost', { id }), 'base64') }
   /** What the listeners heard since the last time. */
   heard(): Promise<{ changes: { paths?: string[] }[]; sends: number }> { return this.ask('heard') }
   reserve(from: number): Promise<number> { return this.ask('reserve', { from }) }

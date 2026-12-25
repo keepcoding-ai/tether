@@ -104,6 +104,8 @@ export interface OpTypes {
   runBuild: { args: [argv: string[], timeoutMs: number, tail: number]; value: { error: string | null } }
   gitRun: { args: [cwd: string, args: string[]]; value: { code: number | null; out: string } }
   /** Whether the remote of a sync folder, as last seen here, holds the bytes a file of it has now. */
+  /** The versions of an extension's files that lost a conflict and wait for a decision (synced-lost.ts). */
+  syncedLost: { args: [trash: string, sub: string, folder: string, settled: readonly string[]]; value: string[] }
   syncedIsSent: { args: [dir: string, path: string]; value: boolean }
   /** One slice of a slot's context read: the cursor travels in and out (the worker keeps no state); `done` false = call again. */
   contextRead: { args: [engine: string, slotId: string, home: string, cursor: ContextCursor | null, budgetBytes: number]; value: ContextReadReply }
@@ -165,6 +167,7 @@ export const OP_META = {
   isPrivateFolder: { lane: 'work', idempotent: true },
   runBuild: { lane: 'work', idempotent: true },
   gitRun: { lane: 'work', idempotent: true },
+  syncedLost: { lane: 'work', idempotent: true },
   syncedIsSent: { lane: 'work', idempotent: true },
   contextRead: { lane: 'context', idempotent: true },
   contextComposition: { lane: 'context', idempotent: true },

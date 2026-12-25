@@ -33,7 +33,7 @@ for (const [name, disk] of Object.entries(disks)) {
   describe(`api.synced over the ${name} disk`, () => {
     const door = (): { synced: DaemonSynced; own: string } => {
       const sync = newDir('sync')
-      return { synced: createSynced({ id: 'issues', disk, folder: async () => sync, machine: async () => 'm', connected: async () => false }), own: join(sync, 'extensions', 'issues') }
+      return { synced: createSynced({ id: 'issues', disk, folder: async () => sync, trash: join(sync, '..', 'none'), machine: async () => 'm', connected: async () => false }), own: join(sync, 'extensions', 'issues') }
     }
 
     test('a path that leaves the folder, or with a name another system cannot hold, is refused before the disk', async () => {
@@ -117,6 +117,63 @@ for (const [name, disk] of Object.entries(disks)) {
       assert.deepEqual(await synced.write('r.json', '5'), { changed: true }, 'without the option, as always')
     })
 
+    test('conflicts: what lost and waits for a decision, of this extension alone; settling keeps the file and lasts', async () => {
+      const [sync, trash] = [newDir('sync'), newDir('trash')]
+      const door = (id: string): DaemonSynced => createSynced({ id, disk, folder: async () => sync, trash, machine: async () => 'm', connected: async () => true })
+      const issues = door('issues')
+      assert.deepEqual(await issues.conflicts(), [], 'no trash yet')
+      const [t1, t2] = ['2026-11-22T101112.123Z', '2026-11-23T000000.000Z']
+      const lose = (stamp: string, path: string, text: string | Uint8Array): void => {
+        const file = join(trash, ...stamp.split('/'), ...path.split('/'))
+        mkdirSync(dirname(file), { recursive: true })
+        writeFileSync(file, text)
+      }
+      const bytes = Uint8Array.from({ length: 300 }, (_, i) => i % 256)
+      lose(t2, 'extensions/issues/r/a.json', 'newer')
+      lose(`${t1}-late`, 'extensions/issues/r/a.json', 'late')
+      lose(t1, 'extensions/issues/r/a.json', bytes)
+      lose(t1, 'extensions/issues/r/gone.json', 'x')
+      lose(t1, 'extensions/issues/same.json', 'the same')
+      for (const hidden of ['Not A Name', 'losing.tmp', '.x/a']) lose(t1, `extensions/issues/${hidden}`, 'x')
+      lose(t1, 'extensions/other/a.json', 'of the other')
+      lose(t1, 'desks/d.json', 'of the engine')
+      lose('not-a-stamp', 'extensions/issues/r/a.json', 'x')
+      await issues.write('r/a.json', 'winner')
+      await issues.write('same.json', 'the same')
+      const list = await issues.conflicts()
+      assert.deepEqual(list.map(({ path, at }) => [path, at]), [
+        ['r/a.json', '2026-11-22T10:11:12.123Z'], ['r/gone.json', '2026-11-22T10:11:12.123Z'],
+        ['r/a.json', '2026-11-22T10:11:12.123Z'], ['r/a.json', '2026-11-23T00:00:00.000Z'],
+      ])
+      assert.equal(new Date(list[0]!.at).toISOString(), list[0]!.at)
+      assert.deepEqual(await issues.readLost(list[0]!.id), bytes)
+      const text = async (id: string): Promise<string> => new TextDecoder().decode(await issues.readLost(id))
+      assert.deepEqual([await text(list[2]!.id), await text(list[3]!.id)], ['late', 'newer'])
+
+      const [theirs] = await door('other').conflicts()
+      assert.equal(theirs!.path, 'a.json')
+      for (const id of ['', t1, `${t1}/`, `${t1}/r`, `${t1}/none.json`, `${t1}/../other/a.json`, `${t1}/..\\other\\a.json`, `../${t1}/r/a.json`, 'settled/issues.json', 'not-a-stamp/r/a.json', `${t1}/Not A Name`, theirs!.id, undefined as unknown as string]) {
+        await assert.rejects(issues.readLost(id), { code: 'ENOENT' }, String(id))
+        await issues.settle(id)
+      }
+      assert.equal(existsSync(join(trash, 'settled')), false, 'nothing to record')
+
+      await Promise.all([issues.settle(list[0]!.id), issues.settle(list[1]!.id), issues.settle(list[0]!.id)])
+      const left = [list[2], list[3]]
+      assert.deepEqual(await issues.conflicts(), left)
+      assert.deepEqual(await door('issues').conflicts(), left, 'another tetherd')
+      assert.deepEqual(await issues.readLost(list[0]!.id), bytes, 'settled, not deleted')
+      assert.equal((await door('other').conflicts()).length, 1)
+
+      rmSync(join(trash, t1), { recursive: true }) // the person emptied part of it
+      await issues.settle(list[2]!.id)
+      assert.deepEqual(JSON.parse(readFileSync(join(trash, 'settled', 'issues.json'), 'utf8')), [list[2]!.id], 'the record keeps only what is there')
+      writeFileSync(join(trash, 'settled', 'issues.json'), '[half')
+      assert.equal((await issues.conflicts()).length, 2, 'a broken record asks again')
+      await issues.write('r/a.json', 'newer')
+      assert.deepEqual((await issues.conflicts()).map((c) => c.id), [list[2]!.id], 'the file holds that version now')
+    })
+
     test('lists only what a path can name, and removes a file or a whole thing', async () => {
       const { synced, own } = door()
       await synced.write('b/partes/p.json', '1')
@@ -148,7 +205,7 @@ test('what really changed asks for a sync, once at the start of the window and o
   let asked = 0
   const changes = new SyncedChanges({ ask: () => { asked++ }, log: () => {}, clock: t.clock })
   const sync = newDir('sync')
-  const synced = createSynced({ id: 'issues', disk: fsSyncedDisk, folder: async () => sync, changes, machine: async () => 'm', connected: async () => false })
+  const synced = createSynced({ id: 'issues', disk: fsSyncedDisk, folder: async () => sync, trash: join(sync, '..', 'none'), changes, machine: async () => 'm', connected: async () => false })
   await synced.write('a.json', '1')
   assert.equal(asked, 1, 'the first one at once')
   for (let i = 0; i < 20; i++) await synced.appendLine('log.jsonl', String(i))
@@ -296,7 +353,7 @@ function machine(url: string, name: string, extra: Partial<GitProviderOpts> = {}
   const engine = createSyncEngine({ dir, home, provider, keys: memoryKeyStore(), ports: { read: async () => work, apply: async () => {} }, opts: { isOutside: () => false }, onArrived: async (a) => changes.arrived(a) })
   /** The API as a tetherd that just started gives it. */
   const start = (): DaemonSynced => createSynced({
-    id: 'issues', disk: disks.executor, folder: () => syncFolder(home, fsSyncedDisk, {}), changes,
+    id: 'issues', disk: disks.executor, folder: () => syncFolder(home, fsSyncedDisk, {}), trash: trashDir, changes,
     machine: () => machineId(home), connected: async () => (await syncLink(home, fsSyncedDisk)) !== undefined,
   })
   const link = (): void => writeFileSync(join(home, 'sync.json'), JSON.stringify({ provider: 'git', url, machine: name, dir }))
@@ -449,6 +506,37 @@ describe('the files of an extension between two homes', () => {
     assert.equal(await a.synced.isSent('r/a.json'), true)
     await a.synced.rm('r/a.json')
     assert.equal(await a.synced.isSent('r/a.json'), false, 'no file here')
+  })
+
+  test('conflicts: the machine that lost sees its version, also of a file the other one removed; the winner has nothing to decide', SLOW, async () => {
+    const remote = newRemote()
+    const a = machine(remote, 'a')
+    const b = machine(remote, 'b')
+    for (const path of ['r/both.json', 'r/removed.json']) await a.synced.write(path, 'base')
+    await a.engine.connect()
+    await b.engine.connect()
+    await a.synced.write('r/both.json', 'from a')
+    await a.synced.rm('r/removed.json')
+    await a.engine.sync()
+    await b.synced.write('r/both.json', 'from b')
+    await b.synced.write('r/removed.json', 'still wanted')
+    const heard: string[] = []
+    b.synced.onDidChange((e) => { heard.push(...e.paths!) })
+    await b.engine.sync()
+    await a.engine.sync()
+    assert.deepEqual(await a.synced.conflicts(), [])
+    const [both, removed, ...more] = await b.start().conflicts()
+    assert.deepEqual([both!.path, removed!.path, more], ['r/both.json', 'r/removed.json', []])
+    assert.ok([both, removed].every((c) => heard.includes(c!.path)), 'told by onDidChange')
+    assert.equal(Buffer.from(await b.synced.readLost(both!.id)).toString(), 'from b')
+    assert.equal(await b.synced.tryReadText('r/removed.json'), undefined)
+    await b.synced.write('r/removed.json', await b.synced.readLost(removed!.id), { was: null }) // she wants it back
+    await b.synced.settle(removed!.id)
+    await b.synced.settle(both!.id)
+    assert.deepEqual(await b.start().conflicts(), [])
+    await b.engine.sync()
+    await a.engine.sync()
+    assert.equal(await a.synced.readText('r/removed.json'), 'still wanted')
   })
 
   for (const met of [true, false]) test(`two machines claim the same thing before syncing (${met ? 'both known to the repository' : 'both new to it'}): one keeps it, the other sees whose it is`, SLOW, async () => {

@@ -60,7 +60,10 @@ export interface DaemonIo {
  *
  * With the sync connected, what you write goes out by itself, about half a minute after the last write, while the app is open;
  * you ask for nothing. What comes from the other machines is told by `onDidChange`. When two machines changed the same file,
- * the version already on the remote stays in the folder and the other one goes to a trash folder on the machine that lost.
+ * the version already on the remote stays in the folder and the other one goes to a trash folder on the machine that lost,
+ * where nothing deletes it. Only that machine knows of it, and only you can tell the person: ask `conflicts` when you start and
+ * after each `onDidChange`, show her the version of `readLost` beside the file, write the one she chooses (with `was`), and
+ * `settle`. She sees both and chooses; none disappears without her knowing.
  *
  * To reserve something among the person's machines (a block of numbers, say), make each thing a file that only one can hold:
  * 1. write the claim, `write('blocks/7.json', JSON.stringify({ machine: await machine() }), { was: null })`; `changed` means it is
@@ -68,6 +71,7 @@ export interface DaemonIo {
  * 2. wait for `onDidSend`, and look also when you start: the notice may be missed;
  * 3. read the file again. It still has your `machine()` and `isSent` says true: it is yours, for good. It has another machine's:
  *    try the next one. Otherwise keep waiting, and do not use it yet.
+ * A claim that lost is a conflict too (`conflicts`): there is nothing to ask the person, `settle` it yourself.
  * With `connected()` false there is no one to wait for. What was taken that way may still be lost when the person connects: from
  * then on it is yours only by step 3.
  */
@@ -120,6 +124,31 @@ export interface DaemonSynced {
    * sent: ask `isSent`. The notice may be missed (tetherd was not running), so ask when you start too.
    */
   onDidSend(listener: () => void): IDisposable
+  /**
+   * The versions of this extension's files that lost a conflict on this machine and are not settled, oldest first. The same file
+   * may have more than one. Read from the disk at each call, so it is right after a restart: call it when you start and after each
+   * `onDidChange` (which names the files where two machines collided), not in a loop. A version equal to what the file holds now is
+   * not listed. The file may not exist: the other machine removed it while this one changed it.
+   */
+  conflicts(): Promise<SyncedConflict[]>
+  /** The whole content of a version that lost, settled or not. Rejects with `code: 'ENOENT'` when there is none with this id. */
+  readLost(id: string): Promise<Uint8Array>
+  /**
+   * The person decided about this version, or a rule of yours did: `conflicts` does not list it again on this machine. It writes
+   * nothing in the folder: write the version she chose first, and settle also when she keeps the one that is there. The lost version
+   * is not deleted. Settling twice, or an id that is not there, is not an error.
+   */
+  settle(id: string): Promise<void>
+}
+
+/** A version of a file that lost to another machine's. */
+export interface SyncedConflict {
+  /** Names this version for `readLost` and `settle`; its form may change, so take nothing from it. */
+  id: string
+  /** The file, relative to the folder, as the other calls take it. */
+  path: string
+  /** When it lost: ISO, UTC, by this machine's clock. */
+  at: string
 }
 
 /** What a sync changed in the extension's synced folder. */

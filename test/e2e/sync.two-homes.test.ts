@@ -145,6 +145,18 @@ describe('two homes, two tetherds and one repository', () => {
     const [stamp, ...more] = readdirSync(trash)
     assert.deepEqual(more, [])
     assert.equal(readFileSync(join(trash, stamp!, 'extensions', PROBE, ...path.split('/')), 'utf8'), 'from b')
+
+    const [lost, ...others] = await b.conflicts()
+    assert.deepEqual([lost!.path, others], [path, []])
+    assert.equal((await b.readLost(lost!.id)).toString(), 'from b')
+    assert.equal(await b.read(path), 'from a', 'the two versions, side by side')
+    await b.call('settle', lost!.id)
+    assert.deepEqual(await b.conflicts(), [])
+    assert.deepEqual(await a.conflicts(), [], 'nothing to decide where it won')
+    await b.stop()
+    await b.start()
+    assert.deepEqual(await b.conflicts(), [], 'settled for good')
+    assert.equal((await b.readLost(lost!.id)).toString(), 'from b')
   })
 
   test('both reserve the same number before syncing: one confirms it, the other sees whose it is and confirms the next', SLOW, async () => {

@@ -7,6 +7,7 @@ import { dirname } from 'node:path'
 import type { DaemonIo } from './ext-api.ts'
 import type { Executor } from '../exec/executor.ts'
 import { changedError, retryBusy } from '../exec/atomic-write-async.ts'
+import { syncedLost } from '../exec/synced-lost.ts'
 
 const missing = (e: unknown): boolean => (e as { code?: string } | undefined)?.code === 'ENOENT'
 let seq = 0
@@ -23,6 +24,11 @@ export interface SyncedDisk extends DaemonIo {
   appendLine(path: string, line: string): Promise<void>
   /** Whether the remote of the sync folder `dir`, as last seen here, holds the bytes its file `path` ('/' separators) has now. */
   isSent(dir: string, path: string): Promise<boolean>
+  /**
+   * What `trash` holds under `sub` ('/' separators) in each of its stamps, as `<stamp>/<path>`, oldest first; without the ones in
+   * `settled` and those equal to the file of `folder` at the same path.
+   */
+  lost(trash: string, sub: string, folder: string, settled: readonly string[]): Promise<string[]>
 }
 
 export function createExecutorSyncedDisk(executor: Executor): SyncedDisk {
@@ -32,6 +38,7 @@ export function createExecutorSyncedDisk(executor: Executor): SyncedDisk {
     writeBytes: (path, bytes, was) => executor.run('writeBytesDir', was === undefined ? [path, bytes] : [path, bytes, was]),
     appendLine: async (path, line) => { await executor.run('appendLineDir', [path, line]) },
     isSent: (dir, path) => executor.run('syncedIsSent', [dir, path]),
+    lost: (trash, sub, folder, settled) => executor.run('syncedLost', [trash, sub, folder, settled]),
   }
 }
 
@@ -111,4 +118,5 @@ export const fsSyncedDisk: SyncedDisk = {
     } finally { await file.close() }
   },
   isSent: async () => false, // the question runs git, in the executor alone; the processes without one never act for an extension
+  lost: syncedLost,
 }

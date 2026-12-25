@@ -1,7 +1,7 @@
 // Operations the daemon extensions need beyond the basic file set (api.io): a private atomic write that also creates
 // the folders, the byte-exact reads and writes of the synced folder (api.synced), and a short-lived node child for work that would
-// hold a worker. The file operations are synchronous on purpose, like ops-fs.ts (exempt area of the sync ratchet); the child
-// operations are not. All of it runs inside an executor worker.
+// hold a worker. The file operations are synchronous on purpose, like ops-fs.ts (exempt area of the sync ratchet); syncedLost and
+// the child operations are not. All of it runs inside an executor worker.
 import { spawn, type ChildProcess } from 'node:child_process'
 import { closeSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, statSync, writeSync } from 'node:fs'
 import { dirname } from 'node:path'
@@ -9,6 +9,7 @@ import { StringDecoder } from 'node:string_decoder'
 import { realAtomicFs, writeAtomicSync } from './atomic-write.ts'
 import { changedError } from './atomic-write-async.ts'
 import type { NodeTaskRead } from './protocol.ts'
+import { syncedLost } from './synced-lost.ts'
 
 let seq = 0
 
@@ -127,5 +128,6 @@ export const extOps = {
     } finally { closeSync(fd) }
     return null
   },
+  syncedLost,
   nodeTaskStart, nodeTaskRead, nodeTaskEnd,
 }

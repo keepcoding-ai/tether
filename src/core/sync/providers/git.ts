@@ -10,7 +10,7 @@
 // killed one leaves is taken away by the next cycle (git-recovery.ts).
 import { execFile } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { lstat, mkdir, readFile, rename } from 'node:fs/promises'
+import { lstat, mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { retryBusy } from '../../../exec/atomic-write-async.ts'
 import { SYNC_EXTENSIONS_DIR } from '../../storage/areas.ts'
@@ -361,10 +361,13 @@ export function createGitProvider(opts: GitProviderOpts): SyncProvider {
     const conflicts: PullConflict[] = []
     for (const [path, stages] of [...(await unmerged())].sort(([a], [b]) => (a < b ? -1 : 1))) {
       let trashed = false
-      const trash = (folder: string, bytes: Buffer): void => {
+      // Whole or not there: an extension may be reading the trash (api.synced.readLost), and what it reads may be written back.
+      const trash = async (folder: string, bytes: Buffer): Promise<void> => {
         const target = join(trashDir, folder, ...path.split('/'))
-        mkdirSync(dirname(target), { recursive: true })
-        writeFileSync(target, bytes)
+        await mkdir(dirname(target), { recursive: true })
+        const half = join(dirname(target), 'losing.tmp')
+        await writeFile(half, bytes)
+        await retryBusy(() => rename(half, target))
         trashed = true
       }
       const side = async (stage: 2 | 3): Promise<Buffer | undefined> => {
@@ -376,7 +379,7 @@ export function createGitProvider(opts: GitProviderOpts): SyncProvider {
       }
       const ours = await side(2)
       const theirs = await side(3)
-      if (ours) trash(stamp, ours)
+      if (ours) await trash(stamp, ours)
       // The remote's version takes the place in one rename, right after the last look at what is there: a local write that
       // landed since the merge goes to the trash too, never under it.
       const file = join(dir, ...path.split('/'))
@@ -385,12 +388,12 @@ export function createGitProvider(opts: GitProviderOpts): SyncProvider {
         writeFileSync(incoming, theirs)
         await mkdir(dirname(file), { recursive: true })
         const late = await lateWrite(file, [ours, theirs])
-        if (late) trash(`${stamp}-late`, late)
+        if (late) await trash(`${stamp}-late`, late)
         await retryBusy(() => rename(incoming, file))
         await git(['add', '-f', '--', path])
       } else {
         const late = await lateWrite(file, [ours])
-        if (late) trash(`${stamp}-late`, late)
+        if (late) await trash(`${stamp}-late`, late)
         await git(['rm', '-f', '-q', '--', path]) // the remote deleted it
       }
       conflicts.push({ path, trashed })

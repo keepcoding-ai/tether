@@ -18,6 +18,7 @@ import { dirname, isAbsolute, join, relative, sep } from 'node:path'
 import type { SlotMeta } from '../event.ts'
 import type { Profile } from '../profile.ts'
 import { addArrivals, parseArrivals, type SyncedArrivals } from '../synced-arrivals.ts'
+import { SYNC_TRASH_DIR } from '../storage/areas.ts'
 import { createEntityStore, serializeEntity } from '../storage/entity-store.ts'
 import { exportHabits, HABITS_COLLECTION, importHabits, type HabitMode, type HabitsWork } from './codecs/habits.ts'
 import { exportLayout, importLayout, type DeskIds, type LayoutCodecOpts, type LayoutJson } from './codecs/layout.ts'
@@ -204,8 +205,6 @@ const LAYOUT_COLLECTIONS = ['desks', 'layout', 'slots', HABITS_COLLECTION] // th
 export const BEHIND_RETRIES = 3
 export const DESK_IDS_FILE = 'desk-ids.json'
 export const STATE_FILE = 'sync-state.json'
-/** Where a local version goes when the repository's stands (as the provider's trash: `<home>/sync-trash/<time>/<path>`). */
-export const TRASH_DIR = 'sync-trash'
 /** The base entry of an entity held back for want of a key: never equal to a hash, so the next export tries again. */
 const HELD = 'held'
 
@@ -449,7 +448,7 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
     const met = meet(proj.entities, folder.entities, { unreadable: folder.skipped, freshDesks, factory })
     const stamp = new Date().toISOString().replace(/:/g, '')
     const conflicts = met.clashes.map(({ collection, id, mine }): PullConflict => {
-      const file = join(home, TRASH_DIR, stamp, ...relative(dir, fileOf(collection, id)).split(sep))
+      const file = join(home, SYNC_TRASH_DIR, stamp, ...relative(dir, fileOf(collection, id)).split(sep))
       mkdirSync(dirname(file), { recursive: true })
       writeFileSync(file, serializeEntity(mine))
       return { path: relative(dir, fileOf(collection, id)).split(sep).join('/'), trashed: true }

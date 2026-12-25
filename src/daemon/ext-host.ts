@@ -29,6 +29,7 @@ import type { Executor } from '../exec/executor.ts'
 import { createExecutorIo, createExecutorSyncedDisk, fsIo, fsSyncedDisk } from './ext-io.ts'
 import { createSynced, syncFolder, syncLink, SyncedChanges } from './ext-synced.ts'
 import { machineId } from '../core/machine-id.ts'
+import { SYNC_TRASH_DIR } from '../core/storage/areas.ts'
 import { parseArrivals } from '../core/synced-arrivals.ts'
 import { INERT_CONTEXT, type ContextQuery } from './context-service.ts'
 import { AgentNames, AGENT_NAMES_FILE } from '../core/agent-names.ts'
@@ -286,7 +287,7 @@ export class DaemonExtensionHost implements IDisposable {
     const io = this.opts.executor ? createExecutorIo(this.opts.executor) : fsIo
     const disk = this.opts.executor ? createExecutorSyncedDisk(this.opts.executor) : fsSyncedDisk
     const synced = createSynced({
-      id, disk, folder: () => syncFolder(home, disk), changes: this.synced,
+      id, disk, folder: () => syncFolder(home, disk), trash: join(home, SYNC_TRASH_DIR), changes: this.synced,
       machine: () => machineId(home), connected: async () => (await syncLink(home, disk)) !== undefined,
     })
     const agents = this.opts.agents ?? agentRegistry

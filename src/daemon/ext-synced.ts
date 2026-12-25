@@ -9,6 +9,7 @@ import { SYNC_EXTENSIONS_DIR, storageRoots } from '../core/storage/areas.ts'
 import { parseSyncConfig, type SyncConfig } from '../core/sync-config.ts'
 import type { SyncedArrivals } from '../core/synced-arrivals.ts'
 import { retryBusy } from '../exec/atomic-write-async.ts'
+import { LOST_STAMP } from '../exec/synced-lost.ts'
 import type { DaemonIo, DaemonSynced, SyncedChange } from './ext-api.ts'
 import type { SyncedDisk } from './ext-io.ts'
 
@@ -27,6 +28,19 @@ export class SyncedPathError extends Error {
     super(`caminho recusado na pasta sincronizada: ${JSON.stringify(path)}; use nomes com letras minúsculas sem acento, dígitos, "-", "_" e ".", separados por "/", sem ponto no começo ou no fim, sem final ".tmp" e sem nome reservado do Windows`)
     this.name = 'SyncedPathError'
   }
+}
+
+/** The record, inside the trash, of the lost versions an extension settled: `settled/<id>.json`, a list of ids. */
+const SETTLED_DIR = 'settled'
+
+/** What `conflicts` calls a lost version: `<stamp>/<path>`. Undefined for anything that could leave the extension's own part of the trash. */
+function parseLost(id: unknown): { stamp: string; path: string; at: string } | undefined {
+  if (typeof id !== 'string') return undefined
+  const cut = id.indexOf('/')
+  const stamp = id.slice(0, Math.max(cut, 0))
+  const path = id.slice(cut + 1)
+  const time = LOST_STAMP.exec(stamp)
+  return time && isPath(path) ? { stamp, path, at: `${time[1]}:${time[2]}:${time[3]}` } : undefined
 }
 
 /** The link of this home to its remote, read at each call; undefined: not connected. */
@@ -143,6 +157,8 @@ export interface SyncedOptions {
   disk: SyncedDisk
   /** The sync folder, asked at each call. */
   folder: () => Promise<string>
+  /** Where the sync leaves the versions that lost a conflict (`<home>/sync-trash`). */
+  trash: string
   /** Default: nobody asks for a sync, and nothing arrives (a bare test). */
   changes?: SyncedChanges
   /** This machine's id (src/core/machine-id.ts). */
@@ -151,7 +167,7 @@ export interface SyncedOptions {
   connected: () => Promise<boolean>
 }
 
-export function createSynced({ id, disk, folder, changes, machine, connected }: SyncedOptions): DaemonSynced {
+export function createSynced({ id, disk, folder, trash, changes, machine, connected }: SyncedOptions): DaemonSynced {
   /** The absolute path; rejects one that is not allowed before touching the disk. `''` (the extension's folder) only where `root` says so. */
   const at = async (path: string, root = false): Promise<string> => {
     const parts = root && path === '' ? [] : typeof path === 'string' && path.length <= PATH_MAX ? path.split('/') : ['']
@@ -166,6 +182,24 @@ export function createSynced({ id, disk, folder, changes, machine, connected }: 
     const run = last.then(op)
     last = run.catch(() => {})
     return run
+  }
+  const record = join(trash, SETTLED_DIR, `${id}.json`)
+  const settled = async (): Promise<string[]> => {
+    if (!isName(id)) throw new SyncedPathError(id)
+    const text = await disk.tryReadText(record)
+    let list: unknown
+    try { list = JSON.parse(text ?? '[]') } catch { /* unreadable: asked again, never hidden */ }
+    return Array.isArray(list) ? list.filter((x) => parseLost(x) !== undefined) as string[] : []
+  }
+  /** The file of a lost version of this extension; undefined when there is none. */
+  const lostFile = async (lost: string): Promise<string | undefined> => {
+    const what = isName(id) ? parseLost(lost) : undefined
+    if (!what) return undefined
+    const file = join(trash, what.stamp, SYNC_EXTENSIONS_DIR, id, ...what.path.split('/'))
+    try { return (await disk.stat(file)).isFile ? file : undefined } catch (e) {
+      if (['ENOENT', 'ENOTDIR'].includes((e as { code?: string }).code ?? '')) return undefined
+      throw e
+    }
   }
   return {
     readText: async (path) => await disk.readText(await at(path)),
@@ -216,5 +250,26 @@ export function createSynced({ id, disk, folder, changes, machine, connected }: 
       return (await connected()) && await disk.isSent(await folder(), [SYNC_EXTENSIONS_DIR, id, path].join('/'))
     },
     onDidSend: (listener) => changes?.listenSent(id, listener) ?? toDisposable(() => {}),
+    conflicts: async () => {
+      const done = await settled()
+      const own = join(await folder(), SYNC_EXTENSIONS_DIR, id)
+      const lost = await disk.lost(trash, `${SYNC_EXTENSIONS_DIR}/${id}`, own, done)
+      return lost.flatMap((l) => {
+        const what = parseLost(l)
+        return what ? [{ id: l, path: what.path, at: what.at }] : []
+      })
+    },
+    readLost: async (lost) => {
+      const file = await lostFile(lost)
+      if (file === undefined) throw Object.assign(new Error(`versão perdida desconhecida: ${JSON.stringify(lost)}`), { code: 'ENOENT' })
+      const bytes = await disk.readBytes(file)
+      return new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+    },
+    settle: (lost) => inOrder(async () => {
+      const done = await settled()
+      if (done.includes(lost) || (await lostFile(lost)) === undefined) return
+      const there = await Promise.all(done.map(lostFile))
+      await disk.writeTextAtomic(record, `${JSON.stringify([...done.filter((_, i) => there[i] !== undefined), lost], null, 2)}\n`)
+    }),
   }
 }

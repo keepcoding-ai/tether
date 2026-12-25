@@ -10,6 +10,9 @@ export type StorageArea = 'sync' | 'local'
 /** The folder of the sync area where each extension has its own (`extensions/<id>/`); the sync engine never looks inside it. */
 export const SYNC_EXTENSIONS_DIR = 'extensions'
 
+/** Where a version that lost a conflict goes, on the machine that lost: `<home>/sync-trash/<UTC stamp>[-late]/<path in the sync folder>`. Nothing empties it. */
+export const SYNC_TRASH_DIR = 'sync-trash'
+
 export interface StorageRoots {
   sync: string
   local: string

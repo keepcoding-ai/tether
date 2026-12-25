@@ -33,10 +33,11 @@ export function activate(api) {
   return [
     synced.onDidChange((e) => { changes.push(e) }),
     synced.onDidSend(() => { sends++; void look().catch((e) => { lost.push(String(e)) }) }),
-    api.requests.handle('call', async (/** @type {{ op: 'write' | 'appendLine' | 'rm' | 'readText' | 'readdir' | 'isSent' | 'machine' | 'connected', args: any[] }} */ { op, args }) =>
+    api.requests.handle('call', async (/** @type {{ op: 'write' | 'appendLine' | 'rm' | 'readText' | 'readdir' | 'isSent' | 'machine' | 'connected' | 'conflicts' | 'settle', args: any[] }} */ { op, args }) =>
       await /** @type {(...a: any[]) => Promise<unknown>} */ (synced[op])(...args) ?? null),
     api.requests.handle('write-bytes', async (/** @type {{ path: string, base64: string }} */ a) => await synced.write(a.path, new Uint8Array(Buffer.from(a.base64, 'base64')))),
     api.requests.handle('read-bytes', async (/** @type {{ path: string }} */ a) => Buffer.from(await synced.readBytes(a.path)).toString('base64')),
+    api.requests.handle('read-lost', async (/** @type {{ id: string }} */ a) => Buffer.from(await synced.readLost(a.id)).toString('base64')),
     api.requests.handle('heard', () => { const out = { changes, sends }; changes = []; sends = 0; return out }),
     api.requests.handle('reserve', async (/** @type {{ from: number }} */ a) => { wanted = a.from; await claim(); return wanted }),
     api.requests.handle('reservation', () => ({ wanted, confirmed, lost })),
