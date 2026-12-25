@@ -8,6 +8,7 @@
 // function `register` returns; the CLI will be able to `tether run <id>` through `run`.
 import { chordLabel, shortcutHint, type Chord } from './shortcuts.ts'
 import type { CommandContribution } from '../../extensions/types.ts'
+import type { JsonSchema } from '../shared/functions.ts'
 import { deserialize, evaluate, type ContextValue } from '../shared/vscode-contextkey.ts'
 
 /** A Phosphor icon name of icons.ts (IconName). Not imported: icons.ts pulls the SVG assets, and this module stays pure for the unit tests. */
@@ -64,27 +65,40 @@ export interface Command {
   keepKeyWhenUnavailable?: boolean
   /** Destructive: painted in the error colour, like the ≡ menu's "Sair e encerrar tudo…". */
   danger?: boolean
+  /** For an agent (English): when to use it, and what `input` means. */
+  description?: string
+  /**
+   * The input an agent gives it, a JSON Schema object: it reaches `run` as `arg`. It names what the command acts on, so a run
+   * with it does not ask `when`, which speaks of the active pane; the handler refuses a target that does not exist by throwing.
+   */
+  input?: JsonSchema
+  /** The `when` of a declared command, as written: what an agent is told when the command cannot run. */
+  whenText?: string
   /** Left out of the palette's list (a setting row covers it); its chord and menu entries keep working. */
   hideFromPalette?: boolean
   /**
    * `source`: where the run came from (a chord, the palette, the menu, the CLI); most commands ignore it. `arg`: what a caller
    * that knows the target passes (a menu item, another command, a tether:// link); absent from the palette and from chords.
+   * What it returns (or resolves to) is told to an agent that ran it, when it is JSON; every other caller ignores it.
    */
-  run(source: RunSource, arg?: unknown): void | Promise<void>
+  run(source: RunSource, arg?: unknown): unknown
 }
 
 /** Where the palette's "recently used" list is kept between sessions. */
 export interface RecentStore { load(): string[]; save(ids: string[]): void }
 
-export type RunSource = 'palette' | 'key' | 'menu' | 'cli' | 'test'
+export type RunSource = 'palette' | 'key' | 'menu' | 'cli' | 'agent' | 'test'
 
 /** A command an extension declares (manifest `contributes.commands`, VS Code's package.json shape) with the handler its `activate` gives. */
-export function commandFromContribution(c: CommandContribution, run: (source?: RunSource, arg?: unknown) => void): Command {
+export function commandFromContribution(c: CommandContribution, run: (source?: RunSource, arg?: unknown) => unknown): Command {
   const expr = c.when ? deserialize(c.when) : undefined
   return {
     id: c.command, title: c.title, group: c.category, icon: c.icon,
     ...(c.keepKeyWhenUnavailable ? { keepKeyWhenUnavailable: true } : {}),
     ...(c.ignoreRepeat ? { ignoreRepeat: true } : {}),
+    ...(c.description ? { description: c.description } : {}),
+    ...(c.input ? { input: c.input } : {}),
+    ...(c.when ? { whenText: c.when } : {}),
     ...(expr ? { when: (ctx: CommandContext) => evaluate(expr, key => contextKey(ctx, key)) } : {}),
     run: (source, arg) => run(source, arg),
   }
@@ -125,6 +139,7 @@ export class CommandRegistry {
   private readonly context: () => CommandContext
   private readonly store: RecentStore | undefined
   private recent: string[]
+  private readonly listeners = new Set<() => void>()
 
   constructor(context: () => CommandContext, store?: RecentStore) {
     this.context = context
@@ -139,8 +154,21 @@ export class CommandRegistry {
       if (this.commands.has(c.id)) throw new Error(`command registered twice: ${c.id}`)
     }
     for (const c of commands) this.commands.set(c.id, c)
-    return () => { for (const c of commands) if (this.commands.get(c.id) === c) this.commands.delete(c.id) }
+    this.fire()
+    return () => {
+      let gone = false
+      for (const c of commands) if (this.commands.get(c.id) === c) gone = this.commands.delete(c.id)
+      if (gone) this.fire()
+    }
   }
+
+  /** Commands came or went. Returns the function that stops listening. */
+  onDidChange(listener: () => void): () => void {
+    this.listeners.add(listener)
+    return () => { this.listeners.delete(listener) }
+  }
+
+  private fire(): void { for (const l of [...this.listeners]) l() }
 
   get(id: string): Command | undefined {
     return this.commands.get(id) ?? this.commands.get(COMMAND_ALIASES[id] ?? '')

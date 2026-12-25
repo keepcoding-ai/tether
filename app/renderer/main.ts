@@ -16,6 +16,7 @@ import { appCommands, unreadLabel, GROUP, type CommandHost } from './app-command
 import { installBuilderGuard, isBuilder, onBuilderChange, setBuilder } from './builder-mode.ts'
 import { BuilderPill, type PillBoard } from './builder-pill.ts'
 import { commandFromContribution, CommandRegistry, type CommandContext } from './commands.ts'
+import { offerCommands } from './window-functions.ts'
 import { DUPLICATE_LABEL, duplicateRequest, EMPTY_SUFFIX, NEW_FRAME_LABEL, NEW_PANEL_LABEL, PLACEMENT_LABEL, SPLIT_EMPTY_LABEL, type Direction, type Target } from './create.ts'
 import { terminalKeyOwner } from './key-capture.ts'
 import { ChordDispatcher, scopeOf as keyScopeOf } from './chord-dispatch.ts'
@@ -6979,6 +6980,7 @@ const commandHost: CommandHost = {
   newEmptyDesk: () => newEmptyDesk(),
   activePane: scope => { const id = scope === 'desk' ? currentDesk().activePanel?.id : commandPaneId(); return id && (slots.has(id) || liveTypeOf(paneTypes, id)) ? id : undefined },
   renamePane: id => { renamePaneGesture(id) },
+  renamePaneAs: async (id, name) => (slots.has(id) || findPanel(id) ? renamePaneTo(id, name) : undefined),
   switchProfile: id => { if (slots.has(id)) void switchProfile(id) },
   restartAgent: id => { if (slots.has(id)) void restartAgent(id) },
   asleepMenu: () => {
@@ -8245,6 +8247,7 @@ function prepareRendererExtensions(): Promise<void> | undefined {
   extSettings = readExtensionsSettings(writeExtensionsSettings(window.tether.extSettingsSync()))
   runningStates = extensionStates(extSettings)
   window.tether.onExtSetting(onExtSetting)
+  window.tether.onExtensionTurnedOn(({ id, ids }) => { void activateHere(id, ids).then(why => { if (why) console.error(`extensão ${id}: ${why}`) }) })
   // main gives this start a time to end, and blames the extension named last when it does not (app/main/external-boot.ts).
   const { entries, loaded } = externalEntries<TetherUi, InstalledInWindow>(installed, 'renderer', runsHere, importExternal, {
     step: (phase, ids) => window.tether.externalStep(phase, ids),
@@ -8272,8 +8275,12 @@ function logExternalErrors(): void {
 async function turnOnHere(id: string, bySignIn = false): Promise<string | undefined> {
   const ask = (): Promise<ExtensionTurnedOn> => window.tether.turnOnExtension(id, bySignIn)
   const r = bySignIn ? await yourAgents.turningOn(!rendererActivation.active.includes(id), ask) : await ask()
-  if (!r.ok) return turnOnText(r.why)
-  const on = new Set([id, ...r.ids])
+  return r.ok ? activateHere(id, r.ids) : turnOnText(r.why)
+}
+
+/** The window's side of an extension that main and tetherd just turned on, and of `ids`, what came along. Answers why not, for the person. */
+async function activateHere(id: string, ids: readonly string[]): Promise<string | undefined> {
+  const on = new Set([id, ...ids])
   const states = new Map(runningStates)
   for (const x of on) { const was = states.get(x); states.set(x, { level: was?.level ?? 'none', wanted: true, state: 'on' }) }
   const waiting = uiExtensions.filter(e => on.has(e.manifest.id) && e.manifest.live && !rendererActivation.active.includes(e.manifest.id))
@@ -8290,7 +8297,7 @@ async function turnOnHere(id: string, bySignIn = false): Promise<string | undefi
   runningStates = states
   if (!rendererActivation.active.includes(id)) return turnOnText('window')
   // tetherd has a default profile for the agent now.
-  if (waiting.length || r.ids.length) await loadProfiles()
+  if (waiting.length || ids.length) await loadProfiles()
   return undefined
 }
 
@@ -8794,6 +8801,7 @@ if (externalLoaded) await externalLoaded
 // Fetched first: an await after the activation would run the extensions' microtasks before setupDock makes the desks.
 const [derivedList] = await Promise.all([fetchDerivedAgents(), yourAgents.load()])
 activateRendererExtensions()
+offerCommands(commands, window.tether)
 // Applied after it: a derived agent's base may be an extension's.
 registerDerivedAgents(derivedList)
 if (externalLoaded) window.tether.externalReady(ownFaults(installedExtensions, runsHere, rendererActivation.failed))

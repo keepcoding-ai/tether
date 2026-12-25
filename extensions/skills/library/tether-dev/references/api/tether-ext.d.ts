@@ -1,6 +1,6 @@
 // Generated from the tether: never edit it. What an extension from outside gets: `ExtensionManifest` (manifest.json),
 // `TetherUi` (the `activate` of renderer.js), `TetherMain` (main.js) and `TetherDaemon` (daemon.js), with every type they reach.
-// Extension API 1.16 (manifest.json: "engines": { "tether": "^1.16" }), surface 58184b6832cf78fd.
+// Extension API 1.17 (manifest.json: "engines": { "tether": "^1.17" }), surface d77bb48469608f88.
 // In a .js that starts with `// @ts-check`: `/** @param {import('./tether-ext').TetherUi} ui */`.
 
 // ---------- of the package dockview-core: only what an extension meets of it ----------
@@ -124,6 +124,13 @@ export interface CommandContribution {
   keepKeyWhenUnavailable?: boolean
   /** A held key runs it once (a toggle: one press, one toggle). */
   ignoreRepeat?: boolean
+  /** For an agent (English): when to use it, and what `input` means. */
+  description?: string
+  /**
+   * The input an agent gives it, a JSON Schema object: it reaches the handler as `arg`, and what the handler returns goes back.
+   * It names what the command acts on, so a run with it does not ask `when`; the handler throws for a target that does not exist.
+   */
+  input?: JsonSchema
 }
 
 /** A default keybinding (VS Code `contributes.keybindings`), in the key table's format: `ctrl` is the app modifier. */
@@ -1592,7 +1599,7 @@ export interface TetherUi {
     /** Commands with everything in code (an editor's own actions, registered while it has the focus). */
     register(...commands: Command[]): IDisposable
     /** The handler of a command the manifest declares (`contributes.commands`: title, category, icon, enablement). */
-    registerCommand(id: string, run: (source?: RunSource, arg?: unknown) => void): IDisposable
+    registerCommand(id: string, run: (source?: RunSource, arg?: unknown) => unknown): IDisposable
     /** Every registered command id. */
     ids(): string[]
     /**
@@ -2329,6 +2336,8 @@ export interface SchemaCommon {
   section?: string
   /** Order inside the node (lower first, VS Code's `order`); unordered properties follow by key. */
   order?: number
+  /** It can hold a password, a key or a token: no agent is told its value, only whether it is filled. */
+  secret?: true
 }
 
 export type SettingSchema =
@@ -2724,16 +2733,26 @@ export interface Command {
   keepKeyWhenUnavailable?: boolean
   /** Destructive: painted in the error colour, like the ≡ menu's "Sair e encerrar tudo…". */
   danger?: boolean
+  /** For an agent (English): when to use it, and what `input` means. */
+  description?: string
+  /**
+   * The input an agent gives it, a JSON Schema object: it reaches `run` as `arg`. It names what the command acts on, so a run
+   * with it does not ask `when`, which speaks of the active pane; the handler refuses a target that does not exist by throwing.
+   */
+  input?: JsonSchema
+  /** The `when` of a declared command, as written: what an agent is told when the command cannot run. */
+  whenText?: string
   /** Left out of the palette's list (a setting row covers it); its chord and menu entries keep working. */
   hideFromPalette?: boolean
   /**
    * `source`: where the run came from (a chord, the palette, the menu, the CLI); most commands ignore it. `arg`: what a caller
    * that knows the target passes (a menu item, another command, a tether:// link); absent from the palette and from chords.
+   * What it returns (or resolves to) is told to an agent that ran it, when it is JSON; every other caller ignores it.
    */
-  run(source: RunSource, arg?: unknown): void | Promise<void>
+  run(source: RunSource, arg?: unknown): unknown
 }
 
-export type RunSource = 'palette' | 'key' | 'menu' | 'cli' | 'test'
+export type RunSource = 'palette' | 'key' | 'menu' | 'cli' | 'agent' | 'test'
 
 // ---------- Fn, ChannelMap, Section and 5 more ----------
 
@@ -4633,6 +4652,12 @@ export interface AgentContribution {
    */
   channel?: (server: string) => string[]
   /**
+   * The CLI args that let the agent call the tools of the MCP server named `server` without asking, in this launch only. The
+   * core adds them after the ronda's channel, for its own server, whose tools act only on the agent's pane. Absent: the CLI
+   * takes no such arg (soul refuses `--allowedTools` outside `--print`), and it asks as usual.
+   */
+  toolLicense?: (server: string) => string[]
+  /**
    * The args that turn on the channels of SEVERAL servers in one launch (the ronda's and the agent door's `tether`).
    * Absent: the core joins the values of `channel(server)` under the first flag.
    */
@@ -4866,6 +4891,11 @@ export interface ContextQuery {
 export interface ContextListFilter { slots?: readonly string[]; since?: number; limit?: number; after?: string }
 
 export interface ContextPage { rev: number; items: ContextGauge[]; next?: string }
+
+// ---------- JsonSchema ----------
+
+/** A JSON Schema, as it travels. It may use the shapes the validation of a call knows. */
+export type JsonSchema = Record<string, unknown>
 
 // ---------- IconName ----------
 

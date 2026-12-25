@@ -29,6 +29,7 @@ import type { ExtensionsSettings, SettingSchema, SettingValue } from './vscode-c
 import type { SettingsError } from './settings-file.ts'
 import type { WindowsPtyOption } from './windows-pty.ts'
 import type { ExtensionChoices } from './ext-state.ts'
+import type { FunctionCall, FunctionInfo, FunctionResult } from './functions.ts'
 import type { ExtensionSummary } from '../../extensions/types.ts'
 
 /** A change of one extension setting (`extensions.<id>.<key>` of settings.json). */
@@ -381,6 +382,12 @@ export interface TetherApi {
   onUpdateAsk(listener: (ask: 'apply' | 'rollback') => void): () => void
   /** The desk the person is on (changed or first seen): main hands it to the user extensions' `desks.active`. */
   setActiveDesk(desk: ActiveDesk): void
+  /** The window's functions (app/shared/functions.ts), whole each time: main offers them to tetherd and hands the calls over; each is answered once. */
+  offerFunctions(functions: FunctionInfo[]): void
+  onFunctionCall(listener: (call: FunctionCall) => void): () => void
+  functionResult(result: FunctionResult): void
+  /** Main turned an extension on with the app open, asked by an agent: the window activates its own side of it, and of `ids`. */
+  onExtensionTurnedOn(listener: (on: { id: string; ids: string[] }) => void): () => void
   /** The dotted keys that changed in settings.json (a write of ours or an edit on disk). */
   onSettingsChanged(listener: (keys: string[]) => void): () => void
   /** The file's parse errors changed (empty once it parses again). */

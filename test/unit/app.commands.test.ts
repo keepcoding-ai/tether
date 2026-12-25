@@ -16,7 +16,7 @@ function stubHost(calls: string[]): CommandHost {
   const log = (name: string) => (...args: unknown[]): void => { calls.push([name, ...args.map(a => JSON.stringify(a))].join(' ')) }
   return {
     newPanel: log('newPanel'), newTab: log('newTab'), duplicateActive: log('duplicateActive'), activePane: () => 'slot-1',
-    renamePane: log('renamePane'), switchProfile: log('switchProfile'), restartAgent: log('restartAgent'), suspendPane: log('suspendPane'), toggleNoSuspend: log('toggleNoSuspend'), hibernatePane: log('hibernatePane'), toggleUnread: log('toggleUnread'), toggleDetails: log('toggleDetails'), openRequest: log('openRequest'),
+    renamePane: log('renamePane'), renamePaneAs: async (id, name) => { log('renamePaneAs')(id, name); return id === 'slot-1' ? true : undefined }, switchProfile: log('switchProfile'), restartAgent: log('restartAgent'), suspendPane: log('suspendPane'), toggleNoSuspend: log('toggleNoSuspend'), hibernatePane: log('hibernatePane'), toggleUnread: log('toggleUnread'), toggleDetails: log('toggleDetails'), openRequest: log('openRequest'),
     copyLink: log('copyLink'), copyFolder: log('copyFolder'), openFolder: log('openFolder'), movePane: log('movePane'), toggleBoard: log('toggleBoard'), setGroupView: log('setGroupView'), closePane: log('closePane'),
     createDesk: log('createDesk'), cycleDesk: log('cycleDesk'), goToDesk: log('goToDesk'), moveActiveDesk: log('moveActiveDesk'), deskActions: log('deskActions'), toggleBuilder: log('toggleBuilder'), closeDesk: log('closeDesk'),
     toggleDrawer: log('toggleDrawer'), toggleDrawerNumber: log('toggleDrawerNumber'), quickShell: log('quickShell'), convertDrawer: log('convertDrawer'), closePeek: log('closePeek'), pickPeek: log('pickPeek'), asleepMenu: log('asleepMenu'),

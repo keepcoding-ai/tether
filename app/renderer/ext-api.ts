@@ -1294,7 +1294,7 @@ export interface TetherUi {
     /** Commands with everything in code (an editor's own actions, registered while it has the focus). */
     register(...commands: Command[]): IDisposable
     /** The handler of a command the manifest declares (`contributes.commands`: title, category, icon, enablement). */
-    registerCommand(id: string, run: (source?: RunSource, arg?: unknown) => void): IDisposable
+    registerCommand(id: string, run: (source?: RunSource, arg?: unknown) => unknown): IDisposable
     /** Every registered command id. */
     ids(): string[]
     /**

@@ -12,6 +12,7 @@
 // manifest stays data; the only functions are a pane type's pure `owns`/`optionsOf` (its layout.json identity).
 import type { IDisposable } from '../app/shared/vscode-lifecycle.ts'
 import type { SettingSchema } from '../app/shared/vscode-configuration-registry.ts'
+import type { JsonSchema } from '../app/shared/functions.ts'
 
 export type Host = 'renderer' | 'main' | 'daemon'
 export const HOSTS: readonly Host[] = ['renderer', 'main', 'daemon']
@@ -38,6 +39,13 @@ export interface CommandContribution {
   keepKeyWhenUnavailable?: boolean
   /** A held key runs it once (a toggle: one press, one toggle). */
   ignoreRepeat?: boolean
+  /** For an agent (English): when to use it, and what `input` means. */
+  description?: string
+  /**
+   * The input an agent gives it, a JSON Schema object: it reaches the handler as `arg`, and what the handler returns goes back.
+   * It names what the command acts on, so a run with it does not ask `when`; the handler throws for a target that does not exist.
+   */
+  input?: JsonSchema
 }
 
 /** A default keybinding (VS Code `contributes.keybindings`), in the key table's format: `ctrl` is the app modifier. */

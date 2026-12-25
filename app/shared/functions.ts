@@ -15,7 +15,7 @@ export type AppFunctionHost = Exclude<FunctionHost, 'daemon'>
 /** What a function reaches: the caller's desk, or the whole house. */
 export type FunctionScope = 'desk' | 'house'
 
-/** A JSON Schema, as it travels. The shapes a schema may use are the ones src/daemon/functions/validate.ts knows. */
+/** A JSON Schema, as it travels. It may use the shapes the validation of a call knows (src/daemon/functions/validate.ts). */
 export type JsonSchema = Record<string, unknown>
 
 export interface FunctionInfo {

@@ -38,6 +38,8 @@ export interface CommandHost {
    */
   activePane(scope?: 'desk'): string | undefined
   renamePane(id: string): void
+  /** Renames a pane by id with no field on screen: whether it did, undefined for a pane that does not exist. */
+  renamePaneAs(id: string, name: string): Promise<boolean | undefined>
   switchProfile(id: string): void
   /** "Reiniciar agente": relaunch the pane's agent resuming the same session (the daemon refuses shells and unreported sessions). */
   restartAgent(id: string): void
@@ -137,6 +139,18 @@ const LEVEL_WORDING: Record<Level, string> = { pane: '', frame: 'na borda do qua
 const DESK_POSITIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9]
 const TAB_POSITIONS = DESK_POSITIONS
 
+const RENAME_INPUT = {
+  type: 'object', additionalProperties: false, required: ['pane', 'name'],
+  properties: {
+    pane: { type: 'string', minLength: 1, description: 'The id of the pane; for an agent or a terminal it is its slot id.' },
+    name: { type: 'string', description: 'The new name. Empty gives an agent or a terminal its automatic name back.' },
+  },
+}
+const renameAsked = (arg: unknown): { pane: string; name: string } | undefined => {
+  const a = arg as { pane?: unknown; name?: unknown } | null | undefined
+  return typeof a?.pane === 'string' && typeof a.name === 'string' ? { pane: a.pane, name: a.name } : undefined
+}
+
 export function appCommands(host: CommandHost): Command[] {
   const pane = { when: (ctx: { pane: boolean }) => ctx.pane }
   const withPane = (f: (id: string) => void) => (): void => { const id = host.activePane(); if (id) f(id) }
@@ -179,7 +193,16 @@ export function appCommands(host: CommandHost): Command[] {
     ...emptyFrames,
     ...DIRECTIONS.map((direction: Direction): Command => ({ id: `frame.focus.${direction}`, title: `Focar o painel vizinho ${PLACEMENT_LABEL[direction]}`, group: GROUP.frame, icon: 'arrow-square-out', ...pane, run: () => host.focusNeighbour(direction) })),
     { id: 'frame.close-tabs', title: 'Fechar todas as abas do quadro…', group: GROUP.frame, icon: 'x', ...pane, run: () => host.closeFrameTabs() },
-    { id: 'pane.rename', title: 'Renomear painel…', group: GROUP.pane, icon: 'pencil-simple', ...pane, run: withPane(id => host.renamePane(id)) },
+    { id: 'pane.rename', title: 'Renomear painel…', group: GROUP.pane, icon: 'pencil-simple', ...pane,
+      description: 'Use it to give a pane (a tab) another name, by its id, without taking the person anywhere. The result says whether it was renamed: some panes name themselves and refuse.',
+      input: RENAME_INPUT,
+      run: async (_source, arg) => {
+        const ask = renameAsked(arg)
+        if (!ask) { withPane(id => host.renamePane(id))(); return undefined }
+        const renamed = await host.renamePaneAs(ask.pane, ask.name)
+        if (renamed === undefined) throw new Error(`there is no pane "${ask.pane}" in the tether window`)
+        return { renamed }
+      } },
     { id: 'pane.switch-profile', title: 'Trocar perfil do painel…', group: GROUP.pane, icon: 'arrow-clockwise', ...pane, run: withPane(id => host.switchProfile(id)) },
     { id: 'pane.restart', title: 'Reiniciar agente do painel', group: GROUP.pane, icon: 'arrow-clockwise', ...pane, run: withPane(id => host.restartAgent(id)) },
     { id: 'pane.asleep', title: 'Guias hibernadas…', group: GROUP.pane, icon: 'moon', run: () => host.asleepMenu() },

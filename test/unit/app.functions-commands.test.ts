@@ -1,0 +1,108 @@
+// The commands as functions (app/renderer/window-functions.ts): what is offered, and how a call runs and is answered.
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { appCommands, type CommandHost } from '../../app/renderer/app-commands.ts'
+import { commandFromContribution, CommandRegistry, type Command, type CommandContext } from '../../app/renderer/commands.ts'
+import { commandFunction, offerCommands, runCommandFunction } from '../../app/renderer/window-functions.ts'
+import { isFunctionId, type FunctionCall, type FunctionInfo, type FunctionResult } from '../../app/shared/functions.ts'
+
+const cmd = (id: string, extra: Partial<Command> = {}): Command => ({ id, title: id, run: () => {}, ...extra })
+
+function setup(ctx: Partial<CommandContext> = {}) {
+  const saved: string[][] = []
+  const registry = new CommandRegistry(() => ({ pane: false, desks: 1, drawerOpen: false, focus: 'none', ...ctx }), { load: () => [], save: ids => { saved.push(ids) } })
+  const run = (id: string, input: Record<string, unknown> = {}): Promise<FunctionResult> => runCommandFunction(registry, { call: 'c', id: `command.${id}`, input }, 20)
+  return { registry, run, saved }
+}
+
+/** The app's own commands, over a host that records what was called. */
+function appRegistry(ctx: Partial<CommandContext> = {}) {
+  const calls: unknown[][] = []
+  const host = new Proxy({}, { get: (_t, name) => (...args: unknown[]) => {
+    calls.push([name, ...args])
+    if (name === 'activePane') return 'p1'
+    if (name === 'renamePaneAs') return Promise.resolve(args[0] === 'p2' ? true : args[0] === 'own' ? false : undefined)
+    return undefined
+  } }) as unknown as CommandHost
+  const s = setup(ctx)
+  s.registry.register(...appCommands(host))
+  return { ...s, calls }
+}
+
+test('every command of the registry is offered, well formed, with what it takes', () => {
+  const { registry } = appRegistry()
+  registry.register(commandFromContribution({ command: 'x.y', title: 'Fazer', category: 'X', icon: 'plus' }, () => {}))
+  const offered = registry.all().map(commandFunction)
+  assert.ok(offered.length > 100)
+  assert.ok(offered.every(f => isFunctionId(f.id) && f.host === 'window' && f.description))
+  assert.match(offered.find(f => f.id === 'command.x.y')!.description, /"Fazer" \(X\).*active on the person's screen/)
+  assert.deepEqual(offered.find(f => f.id === 'command.pane.rename')!.input.required, ['pane', 'name'])
+})
+
+test('a command runs with and without arg, as an agent, answers only JSON, and is not "recently used"', async () => {
+  const { registry, run, saved } = setup()
+  const seen: unknown[][] = []
+  registry.register(cmd('t.arg', { run: (...a) => { seen.push(a); return { n: a[1] } } }), cmd('t.void'), cmd('t.object', { run: () => new Map() }))
+  assert.deepEqual(await run('t.arg', { arg: [1] }), { call: 'c', ok: true, output: { outcome: 'ran', result: { n: [1] } } })
+  await run('t.arg')
+  assert.deepEqual(seen, [['agent', [1]], ['agent']])
+  for (const id of ['t.void', 't.object']) assert.deepEqual(await run(id), { call: 'c', ok: true, output: { outcome: 'ran' } })
+  assert.deepEqual(saved, [])
+})
+
+test('one that cannot run now says so with its `when`; a throw and an unknown one are errors', async () => {
+  const { registry, run } = setup()
+  registry.register(commandFromContribution({ command: 't.when', title: 'W', category: 'X', icon: 'plus', when: 'markdown.note' }, () => assert.fail('ran')),
+    cmd('t.sync', { run: () => { throw new Error('one') } }), cmd('t.async', { run: async () => { throw new Error('two') } }))
+  const when = await run('t.when')
+  assert.ok(!when.ok && when.code === 'unavailable' && when.message.includes('markdown.note'))
+  assert.deepEqual(await run('t.sync'), { call: 'c', ok: false, code: 'failed', message: 'one' })
+  assert.deepEqual(await run('t.async'), { call: 'c', ok: false, code: 'failed', message: 'two' })
+  const none = await run('t.none')
+  assert.ok(!none.ok && none.code === 'unknown-function')
+})
+
+test('one that waits for the person is answered `waiting`', async () => {
+  const { registry, run } = setup()
+  registry.register(cmd('t.box', { run: () => new Promise(() => {}) }))
+  const r = await run('t.box')
+  assert.ok(r.ok && (r.output as { outcome: string }).outcome === 'waiting')
+})
+
+test('pane.rename: with input it renames that pane, with no pane active; without, the gesture of today', async () => {
+  const off = appRegistry()
+  assert.deepEqual(await off.run('pane.rename', { pane: 'p2', name: 'n' }), { call: 'c', ok: true, output: { outcome: 'ran', result: { renamed: true } } })
+  assert.deepEqual(off.calls, [['renamePaneAs', 'p2', 'n']])
+  assert.deepEqual((await off.run('pane.rename', { pane: 'own', name: 'n' }) as { output: unknown }).output, { outcome: 'ran', result: { renamed: false } })
+  const none = await off.run('pane.rename', { pane: 'zz', name: 'n' })
+  assert.ok(!none.ok && none.message.includes('"zz"'))
+  assert.equal(await off.registry.run('pane.rename', 'key'), 'unavailable')
+  const on = appRegistry({ pane: true })
+  for (const source of ['palette', 'key', 'menu'] as const) assert.equal(await on.registry.run('pane.rename', source), 'ran')
+  assert.deepEqual(on.calls.filter(c => c[0] !== 'activePane'), [['renamePane', 'p1'], ['renamePane', 'p1'], ['renamePane', 'p1']])
+})
+
+test('the list is offered at once and after a burst of changes, once; the same list is not offered again', async () => {
+  const { registry } = setup()
+  registry.register(cmd('t.one'))
+  const offers: string[][] = []
+  const results: FunctionResult[] = []
+  let call: (c: FunctionCall) => void = () => {}
+  const stop = offerCommands(registry, {
+    offerFunctions: (f: FunctionInfo[]) => { offers.push(f.map(x => x.id)) }, onFunctionCall: l => { call = l; return () => {} }, functionResult: r => { results.push(r) },
+  }, { delayMs: 5 })
+  const pause = (): Promise<unknown> => new Promise(r => setTimeout(r, 40))
+  const remove = registry.register(cmd('t.two')); registry.register(cmd('t.three'))
+  await pause()
+  assert.deepEqual(offers, [['command.t.one'], ['command.t.one', 'command.t.two', 'command.t.three']])
+  registry.register(cmd('t.four'))()
+  await pause()
+  assert.equal(offers.length, 2)
+  remove()
+  await pause()
+  assert.equal(offers.length, 3)
+  call({ call: 'z', id: 'command.t.one', input: {} })
+  await pause()
+  assert.deepEqual(results, [{ call: 'z', ok: true, output: { outcome: 'ran' } }])
+  stop()
+})
