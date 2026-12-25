@@ -1,9 +1,9 @@
 // E2E of the system tray behaviour (hidden windows, private home/pipe, shell slots only). The tray menu itself is
 // native and cannot be clicked, so main exposes `(globalThis as unknown as G).__tetherTray`: the same functions the menu items call.
 //   1. the tray exists and its model follows the slots (one running pane);
-//   2. closing the window (X) shows the in-app notice once, then destroys the window: the app process and the
-//      daemon stay alive; a later close hides without asking;
-//   3. "Abrir" (tray) recreates the window: same slots, same daemon, same shell PID, scrollback intact;
+//   2. closing the window (X) shows the in-app notice once, then hides the window: the renderer, the app process and
+//      the daemon stay alive; a later close hides without asking;
+//   3. "Abrir" (tray) shows the same window: same page, slots, daemon, shell PID, scrollback intact;
 //      opening with a pane focuses it;
 //   4. a second launch while hidden brings the window back (and exits);
 //   5. "Reiniciar serviço" asks in the app's dialog, then the daemon is replaced and the panels come back;
@@ -82,11 +82,11 @@ async function ready(page: Page): Promise<Page> {
 const tray = {
   windowOpen: (app: ElectronApplication) => app.evaluate(() => (globalThis as unknown as G).__tetherTray.windowOpen()),
   model: (app: ElectronApplication) => app.evaluate(() => (globalThis as unknown as G).__tetherTray.model()),
-  /** Calls the hook that opens the window and returns the new window's page (the listener is armed first). */
+  /** Calls the hook that opens the window and returns its page: the one that was there when it was closed. */
   async open(app: ElectronApplication, slotId?: string): Promise<Page> {
-    const next = app.waitForEvent('window', { timeout: 30_000 })
     await app.evaluate((_, id) => (globalThis as unknown as G).__tetherTray.open(id), slotId)
-    return ready(await next)
+    assert.equal(app.windows().length, 1, 'no second window')
+    return ready(app.windows()[0]!)
   },
   /** The window's own close button path (BrowserWindow.close → the 'close' event main intercepts). */
   close: (app: ElectronApplication) => app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0]?.close() }),
@@ -138,18 +138,20 @@ test('tray: close hides to the tray (app + daemon alive), Abrir restores, restar
     await page.evaluate(id => window.__tether.activate(id), ids[1]!)
     await sleep(800) // the debounced layout save
 
-    // ---- 2. close (X): the notice once, then the window is gone and everything else lives ----
+    // ---- 2. close (X): the notice once, then the window is hidden and everything lives ----
+    await page.evaluate(() => { (globalThis as unknown as { __samePage?: boolean }).__samePage = true })
     await tray.close(app)
     await page.locator('dialog.ask[data-dialog="tray-first-close"][open]').waitFor()
     await page.locator('button.choice[data-choice="ok"]').click()
-    await waitUntil(async () => !(await tray.windowOpen(app!)), 5_000, 'the window to be destroyed')
+    await waitUntil(async () => !(await tray.windowOpen(app!)), 5_000, 'the window to hide')
     assert.equal(JSON.parse(readFileSync(join(home, 'settings.json'), 'utf8')).trayNoticeShown, true, 'the notice is remembered')
     assert.equal(await app.evaluate(() => process.pid), mainPid, 'the app process is still the same')
     assert.ok(pidAlive(daemonPid), 'the daemon is alive')
-    assert.equal((await tray.model(app)).running, 2, 'the tray still follows the daemon with no window')
+    assert.equal((await tray.model(app)).running, 2, 'the tray still follows the daemon with the window hidden')
 
-    // ---- 3. Abrir: the window comes back with the panes intact ----
+    // ---- 3. Abrir: the same window comes back with the panes intact ----
     page = await tray.open(app)
+    assert.equal(await page.evaluate(() => (globalThis as unknown as { __samePage?: boolean }).__samePage), true, 'the renderer was never destroyed')
     await page.waitForFunction(() => document.querySelectorAll('.tether-tab').length === 2, undefined, { timeout: 15_000 })
     assert.deepEqual([...(await idsOf(page))].sort(), [...ids].sort(), 'same slots')
     assert.equal(await daemonPidOf(page), daemonPid, 'the same tetherd')
@@ -166,12 +168,10 @@ test('tray: close hides to the tray (app + daemon alive), Abrir restores, restar
     // ---- 4. a second launch while hidden brings the window back ----
     await tray.close(app)
     await waitUntil(async () => !(await tray.windowOpen(app!)), 5_000, 'the window to hide again')
-    const next = app.waitForEvent('window', { timeout: 30_000 })
     const second = spawn(electronPath, [mainPath], { env: guardAppEnv(appEnv(home)), stdio: 'ignore', windowsHide: true })
     const secondExit = new Promise<number | null>(res => second.once('exit', code => res(code)))
-    page = await ready(await next)
     assert.equal(await secondExit, 0, 'the second launch exited at once')
-    assert.equal(await tray.windowOpen(app), true)
+    await waitUntil(() => tray.windowOpen(app!), 10_000, 'the second launch to bring the window back')
     assert.equal(await daemonPidOf(page), daemonPid)
 
     // ---- 5. Reiniciar serviço: asks first, then the daemon is replaced and the panels return ----
@@ -236,9 +236,8 @@ for (const mode of ['quit-keep', 'quit-all'] as const) {
       await waitUntil(async () => !(await tray.windowOpen(app!)), 5_000, 'the window to hide')
       const closed = app.waitForEvent('close', { timeout: 30_000 })
       if (mode === 'quit-all') {
-        const next = app.waitForEvent('window', { timeout: 30_000 })
         await app.evaluate(() => { (globalThis as unknown as G).__tetherTray.command('quit-all') }).catch(() => {})
-        const p = await ready(await next)
+        const p = page
         await p.locator('dialog.ask[data-dialog="quit-all"][open]').waitFor()
         await p.locator('button.choice[data-choice="quit"]').click()
       } else {
