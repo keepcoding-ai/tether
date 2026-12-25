@@ -551,6 +551,11 @@ function commandPaneId(): string | undefined {
   return cardHoldsKeys(cardKeyboard()) ? peekCard!.lentPane : currentDesk().activePanel?.id
 }
 
+/** The desk whose panes the commands act on; none while the keyboard is in a pad's frames or in a tab lent to the peek card. */
+function deskInHand(): string | undefined {
+  return padInFocus() || cardHoldsKeys(cardKeyboard()) ? undefined : desks.activeDeskId
+}
+
 function commandContext(): CommandContext {
   const active = document.activeElement
   const transient = !active || active === document.body || active.closest(TRANSIENT_FOCUS)
@@ -8176,7 +8181,7 @@ function contributeDeclared(manifest: ExtensionManifest, store: DisposableStore)
   for (const p of c.pads ?? []) {
     store.add(padRegistry.register({ ...p, extension: manifest.id }))
     store.add(toDisposable(commands.register({
-      id: padToggleCommand(p.id), title: `${p.title}: abrir ou fechar`, group: 'Barras laterais', icon: p.icon, ignoreRepeat: true,
+      id: padToggleCommand(p.id), title: `${p.title}: abrir ou fechar`, group: 'Barras laterais', scope: 'house', icon: p.icon, ignoreRepeat: true,
       run: () => sidebars?.toggle(p.id),
     })))
   }
@@ -8801,7 +8806,7 @@ if (externalLoaded) await externalLoaded
 // Fetched first: an await after the activation would run the extensions' microtasks before setupDock makes the desks.
 const [derivedList] = await Promise.all([fetchDerivedAgents(), yourAgents.load()])
 activateRendererExtensions()
-offerCommands(commands, window.tether)
+offerCommands(commands, window.tether, deskInHand)
 // Applied after it: a derived agent's base may be an extension's.
 registerDerivedAgents(derivedList)
 if (externalLoaded) window.tether.externalReady(ownFaults(installedExtensions, runsHere, rendererActivation.failed))

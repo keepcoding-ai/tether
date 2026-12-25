@@ -15,7 +15,7 @@ export const manifest: ExtensionManifest = {
   contributes: {
     paneTypes: [KEYBINDINGS_SCREEN_LAYOUT],
     commands: [
-      { command: 'keybindings.show', title: 'Atalhos de teclado', category: 'App', icon: 'keyboard' },
+      { command: 'keybindings.show', title: 'Atalhos de teclado', category: 'App', icon: 'keyboard', scope: 'house' },
       { command: 'keybindings.record', title: 'Atalhos de teclado: gravar o atalho da linha selecionada', category: 'App', icon: 'keyboard', when: 'keybindings.screen' },
     ],
     keybindings: [

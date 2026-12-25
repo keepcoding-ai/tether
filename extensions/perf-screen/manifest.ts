@@ -13,7 +13,7 @@ export const manifest: ExtensionManifest = {
   contributes: {
     paneTypes: [PERF_SCREEN_LAYOUT],
     commands: [
-      { command: 'perf.show', title: 'Desempenho', category: 'App', icon: 'clock' },
+      { command: 'perf.show', title: 'Desempenho', category: 'App', icon: 'clock', scope: 'house' },
     ],
     menus: {
       app: [

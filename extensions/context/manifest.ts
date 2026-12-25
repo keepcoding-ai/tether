@@ -13,7 +13,7 @@ export const manifest: ExtensionManifest = {
   description: 'Mostra o uso da janela de contexto do agente em foco, o peso fixo (skills, agentes, MCP, memória) e a curva por turno.',
   hosts: ['renderer', 'main', 'daemon'],
   contributes: {
-    commands: [{ command: OPEN_COMMAND, title: 'Contexto: abrir a prancheta', category: 'Contexto', icon: 'gauge' }],
+    commands: [{ command: OPEN_COMMAND, title: 'Contexto: abrir a prancheta', category: 'Contexto', icon: 'gauge', scope: 'house' }],
     // 'global': one view for the window; it follows the focused panel itself (TetherUi.panes.onDidChangeActive).
     pads: [{ id: PAD_ID, title: 'Contexto', icon: 'gauge', defaultSide: 'right', scope: 'global', order: 40 }],
   },

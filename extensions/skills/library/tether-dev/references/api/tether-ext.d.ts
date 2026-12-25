@@ -1,6 +1,6 @@
 // Generated from the tether: never edit it. What an extension from outside gets: `ExtensionManifest` (manifest.json),
 // `TetherUi` (the `activate` of renderer.js), `TetherMain` (main.js) and `TetherDaemon` (daemon.js), with every type they reach.
-// Extension API 1.19 (manifest.json: "engines": { "tether": "^1.19" }), surface eb637183b3024034.
+// Extension API 1.20 (manifest.json: "engines": { "tether": "^1.20" }), surface 8872799a08452bf4.
 // In a .js that starts with `// @ts-check`: `/** @param {import('./tether-ext').TetherUi} ui */`.
 
 // ---------- of the package dockview-core: only what an extension meets of it ----------
@@ -131,6 +131,13 @@ export interface CommandContribution {
    * It names what the command acts on, so a run with it does not ask `when`; the handler throws for a target that does not exist.
    */
   input?: JsonSchema
+  /**
+   * What it acts on: `house`, nothing of a desk (a theme, a settings screen, a side bar); `desk`, the default, its target or what is
+   * on the screen. A being runs one of `desk` only on what is its own, and has the ones of `house` only when it has the house.
+   */
+  scope?: 'desk' | 'house'
+  /** The fields of `input` (or `arg`) that name a pane, a desk or another owned thing, and its kind: `{ pane: 'pane' }`. Declare every one. */
+  targets?: Readonly<Record<string, string>>
   /** What running it changes for the whole house and who is affected (English): an agent is warned, and each of its runs is logged. */
   houseEffect?: string
   /** What an agent passes it may hold a password, a key or a token: neither its input, its result nor its error is told or logged. */
@@ -2217,7 +2224,7 @@ export interface TetherMain {
    */
   objects: ExtObjects
   /**
-   * The extension's daemon half, over main's own connection to tetherd: it works while the app sits in the tray with no window. The Browser's child process has none (inert).
+   * The extension's daemon half, over main's own connection to tetherd: it works while the app sits in the tray, window or no window. The Browser's child process has none (inert).
    */
   daemon: MainDaemon
   /**
@@ -2746,6 +2753,13 @@ export interface Command {
    * with it does not ask `when`, which speaks of the active pane; the handler refuses a target that does not exist by throwing.
    */
   input?: JsonSchema
+  /**
+   * What it acts on: `house`, nothing of a desk (a theme, a settings screen, a side bar); `desk`, the default, its target or what is
+   * on the screen. A being runs one of `desk` only on what is its own, and has the ones of `house` only when it has the house.
+   */
+  scope?: 'desk' | 'house'
+  /** The fields of `input` (or `arg`) that name a pane, a desk or another owned thing, and its kind: `{ pane: 'pane' }`. Declare every one. */
+  targets?: Readonly<Record<string, string>>
   /** What running it changes for the whole house and who is affected (English): an agent is warned, and each of its runs is logged. */
   houseEffect?: string
   /** What an agent passes it may hold a password, a key or a token: neither its input, its result nor its error is told or logged. */
@@ -4183,7 +4197,7 @@ export interface ExtDesks {
   onDidChangeActive(listener: (desk: ActiveDesk | undefined) => void): IDisposable
 }
 
-// ---------- SlotCreate, KeyName, DoorSlots and 27 more ----------
+// ---------- SlotCreate, KeyName, DoorSlots and 30 more ----------
 
 export interface SlotCreate {
   /** 'claude' | 'soul' | 'codex' | 'shell' | an extension's agent. */
@@ -4280,6 +4294,8 @@ export interface DoorAgentDesks {
   opened(slotId: string, deskId: string): void
   /** Whether the desk lets an agent open and close panes in it. */
   mayOpen(deskId: string): boolean
+  /** The desk's live owner, an agent's slot or a being's id. Absent: no being reaches any desk. One lookup: asked once per desk listed. */
+  ownerOf?(deskId: string): string | undefined
 }
 
 export interface DoorDesks {
@@ -4312,13 +4328,16 @@ export interface DoorDesks {
 }
 
 export interface VerbCaller {
-  /** The caller's slot. */
+  /** The caller's slot; for a being (an agent living outside the tether), its id (`being-…`, see `being`). */
   slotId: string
+  /** For a being, a synthetic state (no slot, no process, no folder): only its id and its name mean anything. */
   state: SlotState
   /** The way the call came in. */
   via: 'mcp' | 'cli'
   /** Identity proven by the slot's key (TETHER_SLOT_KEY). Always true over 'mcp'. */
   proven: boolean
+  /** Present only when the caller is a being. The verb then runs in its scope: the door shows it only what the being reaches. */
+  being?: { id: string; name: string }
 }
 
 export interface VerbResult {
@@ -4348,6 +4367,8 @@ export interface VerbContribution<A = Record<string, unknown>> {
   positional?: readonly string[]
   /** Where it shows. Default: both. */
   exits?: readonly ('mcp' | 'cli')[]
+  /** Offered to beings too (over MCP). Without it the verb does not exist for them: neither listed nor callable. */
+  beings?: true
   run(caller: VerbCaller, args: A): Promise<VerbResult> | VerbResult
 }
 
@@ -4574,6 +4595,27 @@ export interface DoorObjects {
   onDidDrop(listener: (e: { kind: ObjectKind; id: string; data: Record<string, unknown> }) => void): IDisposable
 }
 
+export interface ReachTarget {
+  /** 'pane' and 'desk' are the core's; an extension teaches its own. */
+  kind: string
+  id: string
+}
+
+/** Whether the being reaches the thing `id` of the kind; false for an id that does not exist. */
+export type ReachResolver = (beingId: string, id: string) => boolean
+
+/** What a being reaches. In a being's call `slots`, `desks` and `objects` already hide what it does not. */
+export interface DoorReach {
+  /** Teaches a kind of the extension's own. One resolver per kind. */
+  teach(kind: string, resolver: ReachResolver): IDisposable
+  /** False for an unknown kind or id: answer it exactly as what does not exist, same code and same words. */
+  sees(beingId: string, target: ReachTarget): boolean
+  /** The being whose call this code runs in; undefined in any other call. */
+  current(): string | undefined
+  /** Runs `fn` with the whole tether in sight, for work that is not the being's to see (e.g. handing what it said to every member of a room). */
+  outside<T>(fn: () => T): T
+}
+
 /** Who asked, as the handler sees it: the asking client's kind from its hello ('app' | 'cli' | 'test' | 'remote'). */
 export interface ExtRequestContext {
   client: string | undefined
@@ -4621,6 +4663,7 @@ export interface DoorApi {
   requests: DoorRequests
   events: DoorEvents
   person: DoorPerson
+  reach: DoorReach
 }
 
 // ---------- AgentMcp, AgentContribution ----------

@@ -43,6 +43,29 @@ test('every command of the registry is offered, well formed, with what it takes'
   assert.equal(commandFunction(declared).houseEffect, 'Everyone.')
 })
 
+test('a command that declares no scope is of the desk, and names nothing a being reaches; the house is declared', () => {
+  const { registry } = appRegistry()
+  registry.register(cmd('x.y'), commandFromContribution({ command: 'x.z', title: 'Z', category: 'X', icon: 'plus', scope: 'house', input: { type: 'object', properties: { room: {} } }, targets: { room: 'channel' } }, () => {}))
+  const of = (id: string): FunctionInfo => commandFunction(registry.get(id)!)
+  assert.deepEqual([of('x.y').scope, of('x.y').targets], ['desk', { arg: 'thing' }])
+  assert.deepEqual([of('x.z').scope, of('x.z').targets], ['house', { room: 'channel' }])
+  assert.deepEqual([of('pane.rename').scope, of('pane.rename').targets], ['desk', { pane: 'pane' }])
+  // Nothing that acts on a pane, a frame, a desk already there or a drawer is of the house.
+  const house = registry.all().map(commandFunction).filter(f => f.scope === 'house').map(f => f.id.slice('command.'.length))
+  assert.deepEqual(house.filter(id => /^(pane|frame|desk|drawer|peek)\./.test(id)), ['desk.new', 'desk.new-before', 'desk.new-empty'])
+})
+
+test('a call allowed for one desk runs only while the window is on it', async () => {
+  const { registry } = setup()
+  let ran = 0
+  registry.register(cmd('t.one', { run: () => { ran++ } }))
+  const on = (hand: string | undefined) => runCommandFunction(registry, { call: 'c', id: 'command.t.one', input: {}, desk: 'd1' }, 20, () => hand)
+  for (const hand of ['d2', undefined]) assert.equal((await on(hand) as { code?: string }).code, 'other-desk')
+  assert.equal(ran, 0)
+  assert.equal((await on('d1')).ok, true)
+  assert.equal(ran, 1)
+})
+
 test('a command runs with and without arg, as an agent, answers only JSON, and is not "recently used"', async () => {
   const { registry, run, saved } = setup()
   const seen: unknown[][] = []
@@ -119,7 +142,7 @@ test('the list is offered at once and after a burst of changes, once; the same l
   let call: (c: FunctionCall) => void = () => {}
   const stop = offerCommands(registry, {
     offerFunctions: (f: FunctionInfo[]) => { offers.push(f.map(x => x.id)) }, onFunctionCall: l => { call = l; return () => {} }, functionResult: r => { results.push(r) },
-  }, { delayMs: 5 })
+  }, () => 'd1', { delayMs: 5 })
   const pause = (): Promise<unknown> => new Promise(r => setTimeout(r, 40))
   const remove = registry.register(cmd('t.two')); registry.register(cmd('t.three'))
   await pause()
@@ -133,5 +156,8 @@ test('the list is offered at once and after a burst of changes, once; the same l
   call({ call: 'z', id: 'command.t.one', input: {} })
   await pause()
   assert.deepEqual(results, [{ call: 'z', ok: true, output: { outcome: 'ran' } }])
+  call({ call: 'y', id: 'command.t.one', input: {}, desk: 'd2' })
+  await pause()
+  assert.deepEqual((results[1] as { code: string }).code, 'other-desk')
   stop()
 })

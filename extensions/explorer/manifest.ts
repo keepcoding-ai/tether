@@ -25,7 +25,7 @@ export const manifest: ExtensionManifest = {
       confirmDelete: { type: 'boolean', default: true, title: 'Confirmar antes de mover para a lixeira', description: 'Pergunta antes de mandar um arquivo ou pasta para a lixeira.' },
     },
     commands: [
-      { command: 'explorer.focus', title: 'Explorador: focar', category: EXPLORER, icon: 'files' },
+      { command: 'explorer.focus', title: 'Explorador: focar', category: EXPLORER, icon: 'files', scope: 'house' },
       { command: 'explorer.open-folder', title: 'Explorador: abrir pasta…', category: EXPLORER, icon: 'folder-open' },
       { command: 'explorer.reveal', title: 'Revelar no explorador', category: EXPLORER, icon: 'target' },
       { command: 'explorer.refresh', title: 'Explorador: atualizar', category: EXPLORER, icon: 'arrows-clockwise' },

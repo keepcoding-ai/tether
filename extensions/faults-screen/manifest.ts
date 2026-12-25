@@ -12,7 +12,7 @@ export const manifest: ExtensionManifest = {
   contributes: {
     paneTypes: [FAULTS_SCREEN_LAYOUT],
     commands: [
-      { command: 'faults.show', title: 'Falhas', category: 'App', icon: 'bug' },
+      { command: 'faults.show', title: 'Falhas', category: 'App', icon: 'bug', scope: 'house' },
     ],
     menus: {
       app: [

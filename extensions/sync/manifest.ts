@@ -28,10 +28,10 @@ export const manifest: ExtensionManifest = {
     commands: [
       // Availability is the link's state (connected or not), known only at run time: the renderer registers each command with
       // its `when` in code (TetherUi.commands.register), so the palette shows `connect` only without a link and `now` only with one.
-      { command: CMD.connect, title: 'Conectar a um repositório…', category: CATEGORY, icon: 'link', secret: true, houseEffect: 'It links the profiles, desks, preferences and shortcuts of this house to a git repository, shared with the person\'s other computers.' },
-      { command: CMD.now, title: 'Sincronizar agora', category: CATEGORY, icon: 'arrows-clockwise', houseEffect: 'It sends the profiles, desks, preferences and shortcuts of this house to the git repository and takes in what the person\'s other computers sent.' },
+      { command: CMD.connect, title: 'Conectar a um repositório…', category: CATEGORY, icon: 'link', scope: 'house', secret: true, houseEffect: 'It links the profiles, desks, preferences and shortcuts of this house to a git repository, shared with the person\'s other computers.' },
+      { command: CMD.now, title: 'Sincronizar agora', category: CATEGORY, icon: 'arrows-clockwise', scope: 'house', houseEffect: 'It sends the profiles, desks, preferences and shortcuts of this house to the git repository and takes in what the person\'s other computers sent.' },
       // Create (first machine), type (a new machine), change, or make a new one when forgotten: by the repo's state.
-      { command: CMD.passphrase, title: 'Senha da sincronização…', category: CATEGORY, icon: 'lock-key', secret: true, houseEffect: 'It is the password that protects what the person\'s computers share: changing it affects all of them.' },
+      { command: CMD.passphrase, title: 'Senha da sincronização…', category: CATEGORY, icon: 'lock-key', scope: 'house', secret: true, houseEffect: 'It is the password that protects what the person\'s computers share: changing it affects all of them.' },
     ],
     status: [{ id: STATUS_ID, icon: 'arrows-clockwise', order: 55 }],
   },

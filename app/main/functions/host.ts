@@ -63,8 +63,8 @@ export class AppFunctions {
   }
 
   /** A call of `connection`. Resolves once it was answered; never rejects. */
-  async call(connection: FunctionConnection, { call, id, input }: FunctionCall): Promise<void> {
-    const outcome = await this.run(id, input)
+  async call(connection: FunctionConnection, { call, id, input, desk }: FunctionCall): Promise<void> {
+    const outcome = await this.run(id, input, desk)
     try { await connection.result({ call, ...outcome }) } catch (e) { this.deps.log(`funções: a resposta de ${id} não chegou ao tetherd: ${messageOf(e)}`) }
   }
 
@@ -93,22 +93,22 @@ export class AppFunctions {
 
   // ---------- inside ----------
 
-  private async run(id: string, input: Record<string, unknown>): Promise<Outcome> {
+  private async run(id: string, input: Record<string, unknown>, desk: string | undefined): Promise<Outcome> {
     try {
       const own = this.deps.functions().find(f => f.id === id)
       if (own) return { ok: true, output: (await own.run(input)) ?? null }
-      if (this.window.some(f => f.id === id)) return await this.askWindow(id, input)
+      if (this.window.some(f => f.id === id)) return await this.askWindow(id, input, desk)
       return { ok: false, code: 'unknown-function', message: `the app has no function "${id}" now` }
     } catch (e) {
       return { ok: false, code: e instanceof FunctionError ? e.code : 'failed', message: messageOf(e) || 'the function failed' }
     }
   }
 
-  private askWindow(id: string, input: Record<string, unknown>): Promise<Outcome> {
+  private askWindow(id: string, input: Record<string, unknown>, desk: string | undefined): Promise<Outcome> {
     const call = `w${++this.seq}`
     return new Promise(resolve => {
       this.atWindow.set(call, outcome => { this.atWindow.delete(call); resolve(outcome) })
-      if (!this.deps.toWindow({ call, id, input })) this.atWindow.get(call)?.({ ok: false, code: 'no-app', message: 'the tether window is closed: the person opens it from the tray' })
+      if (!this.deps.toWindow({ call, id, input, ...(desk !== undefined ? { desk } : {}) })) this.atWindow.get(call)?.({ ok: false, code: 'no-app', message: 'the tether window is closed: the person opens it from the tray' })
     })
   }
 

@@ -13,7 +13,7 @@ export const manifest: ExtensionManifest = {
   hosts: ['renderer', 'main'],
   contributes: {
     commands: [
-      { command: 'palette.quick-open', title: 'Ir para…', category: 'App', icon: 'magnifying-glass' },
+      { command: 'palette.quick-open', title: 'Ir para…', category: 'App', icon: 'magnifying-glass', scope: 'house' },
     ],
     keybindings: [
       { key: 'ctrl+p', command: 'palette.quick-open' },

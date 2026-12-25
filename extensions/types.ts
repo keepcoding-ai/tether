@@ -46,6 +46,13 @@ export interface CommandContribution {
    * It names what the command acts on, so a run with it does not ask `when`; the handler throws for a target that does not exist.
    */
   input?: JsonSchema
+  /**
+   * What it acts on: `house`, nothing of a desk (a theme, a settings screen, a side bar); `desk`, the default, its target or what is
+   * on the screen. A being runs one of `desk` only on what is its own, and has the ones of `house` only when it has the house.
+   */
+  scope?: 'desk' | 'house'
+  /** The fields of `input` (or `arg`) that name a pane, a desk or another owned thing, and its kind: `{ pane: 'pane' }`. Declare every one. */
+  targets?: Readonly<Record<string, string>>
   /** What running it changes for the whole house and who is affected (English): an agent is warned, and each of its runs is logged. */
   houseEffect?: string
   /** What an agent passes it may hold a password, a key or a token: neither its input, its result nor its error is told or logged. */

@@ -29,7 +29,7 @@ export const manifest: ExtensionManifest = {
       evaluate: { type: 'string', default: 'own-tabs', enum: ['own-tabs', 'all', 'off'], enumLabels: ['Só nas abas do agente', 'Em qualquer aba', 'Em nenhuma'], title: 'Onde um agente pode rodar código na página (evaluate)', description: 'Só nas abas do próprio agente, em qualquer aba, ou em nenhuma.', order: 3, houseEffect: 'It decides where every agent of the house can run code in the person\'s own browser; "all" takes in the tabs she is using, with her accounts.' },
     },
     commands: [
-      { command: 'web-bridge.install', title: `Instalar ${BRIDGE_NAME}…`, category: BRIDGE_NAME, icon: 'globe-simple' },
+      { command: 'web-bridge.install', title: `Instalar ${BRIDGE_NAME}…`, category: BRIDGE_NAME, icon: 'globe-simple', scope: 'house' },
     ],
     menus: {
       app: [
