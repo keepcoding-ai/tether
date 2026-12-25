@@ -15,6 +15,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { SlotMeta } from '../event.ts'
 import type { Profile } from '../profile.ts'
+import { addArrivals, parseArrivals, type SyncedArrivals } from '../synced-arrivals.ts'
 import { createEntityStore, serializeEntity } from '../storage/entity-store.ts'
 import { exportHabits, HABITS_COLLECTION, importHabits, type HabitMode, type HabitsWork } from './codecs/habits.ts'
 import { exportLayout, importLayout, type DeskIds, type LayoutCodecOpts, type LayoutJson } from './codecs/layout.ts'
@@ -24,7 +25,7 @@ import { exportSlots, importSlots } from './codecs/slots.ts'
 import { ensureRing, systemKeyStore, type KeyStore } from './keystore.ts'
 import { reconcileKeyring, type KeyringStatus } from './keyring.ts'
 import { readPlaceMap, writePlaceMap, type PlaceMap } from './places.ts'
-import type { ConnectResult, ProviderStatus, PullConflict, SyncProvider } from './provider.ts'
+import { SyncError, type ConnectResult, type ProviderStatus, type PullConflict, type PullResult, type SyncErrorCode, type SyncProvider } from './provider.ts'
 import { findClear, hasSealed, openEntity, sealEntity, SealUnavailable, SEALED_COLLECTIONS, type KeyRing, type LockedField } from './seal.ts'
 
 /** collection → id → value */
@@ -104,6 +105,12 @@ export interface SyncEngineDeps {
   opts?: SyncEngineOpts
   /** Where the key of the sealed fields lives (default: the system's store for `home`, see keystore.ts). */
   keys?: KeyStore
+  /**
+   * Told what a pull changed in the extensions' folders, conflicts included, right after it and before the push. What it was
+   * told counts as handed over once it resolves; when it rejects the sync goes on and the next one tells it again, with
+   * whatever else arrived. So the same path may come twice, and none is lost. Absent: nothing is kept.
+   */
+  onArrived?: (arrived: SyncedArrivals) => Promise<void>
 }
 
 export interface Applied { profiles: boolean; layout: boolean; slots: boolean; settings: boolean; keybindings: boolean; habits: boolean }
@@ -208,7 +215,14 @@ interface EngineState {
   waiting: string[]
   /** Profiles renamed on this machine only, because their shared name was taken here: the export sends the shared one. */
   localNames: LocalNames
+  /** What pulls changed in the extensions' folders and `onArrived` has not taken yet. */
+  arrived?: SyncedArrivals | undefined
+  /** A pull began and its result was not recorded: what it changed, if anything, is unknown. */
+  pulling?: boolean
 }
+
+/** The provider fails with these before it merges anything (a merge that fails is `git`). */
+const BEFORE_MERGE: ReadonlySet<SyncErrorCode> = new Set(['git-missing', 'auth', 'network', 'guard'])
 
 /** The profiles under their shared names. One the person renamed since goes out with the new name. */
 function withSharedNames(profiles: Profile[], names: LocalNames): Profile[] {
@@ -227,12 +241,13 @@ function readState(home: string): EngineState {
   if (isObject(doc) && isObject(doc.localNames)) {
     for (const [id, n] of Object.entries(doc.localNames)) if (isObject(n) && typeof n.from === 'string' && typeof n.to === 'string') localNames[id] = { from: n.from, to: n.to }
   }
-  return { base, needsImport: isObject(doc) && doc.needsImport === true, waiting, localNames }
+  const arrived = isObject(doc) ? parseArrivals(doc.arrived) : undefined
+  return { base, needsImport: isObject(doc) && doc.needsImport === true, waiting, localNames, arrived, pulling: isObject(doc) && doc.pulling === true }
 }
 
 function writeState(home: string, s: EngineState): void {
   mkdirSync(home, { recursive: true })
-  writeJsonAtomic(join(home, STATE_FILE), { v: 1, base: s.base, ...(s.needsImport ? { needsImport: true } : {}), ...(s.waiting.length > 0 ? { waiting: s.waiting } : {}), ...(Object.keys(s.localNames).length > 0 ? { localNames: s.localNames } : {}) })
+  writeJsonAtomic(join(home, STATE_FILE), { v: 1, base: s.base, ...(s.needsImport ? { needsImport: true } : {}), ...(s.waiting.length > 0 ? { waiting: s.waiting } : {}), ...(Object.keys(s.localNames).length > 0 ? { localNames: s.localNames } : {}), ...(s.arrived ? { arrived: s.arrived } : {}), ...(s.pulling ? { pulling: true } : {}) })
 }
 
 /** The next sync imports the folder even when the pull brings nothing (keys arrived: what was locked may open now). */
@@ -549,7 +564,7 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
     for (const id of keepLocal) newBase[`settings/${id}`] = baseBefore[`settings/${id}`]!
     for (const [uid, mode] of modes) if (mode === 'keep') newBase[`${HABITS_COLLECTION}/${uid}`] = baseBefore[`${HABITS_COLLECTION}/${uid}`]!
     for (const [key, v] of Object.entries(baseBefore)) if (v === HELD && Object.hasOwn(newBase, key)) newBase[key] = HELD // still to be sent
-    writeState(home, { base: newBase, needsImport: false, waiting, localNames: pr.localNames })
+    writeState(home, { ...state, base: newBase, needsImport: false, waiting, localNames: pr.localNames })
 
     const skipped = [...unreadable, ...(hr?.skipped ?? []).map((id) => `${HABITS_COLLECTION}/${id}`), ...pr.skipped.map((id) => `profiles/${id}`), ...(lr?.skipped ?? []), ...sr.skipped.map((id) => `slots/${id}`)]
     if (!layoutOk) skipped.push('layout')
@@ -607,8 +622,30 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
       await importInto()
     }
 
+    /** The provider's pull; what it changed in the extensions' folders is in the state before anything else happens. */
+    const pull = async (): Promise<PullResult> => {
+      if (!deps.onArrived) return await provider.pull()
+      const before = readState(home)
+      if (!before.pulling) writeState(home, { ...before, pulling: true })
+      let r: PullResult
+      try { r = await provider.pull() } catch (e) {
+        // Nothing was merged: the mark goes, unless an earlier pull left it.
+        if (!before.pulling && e instanceof SyncError && BEFORE_MERGE.has(e.code)) writeState(home, before)
+        throw e
+      }
+      const arrived = before.pulling ? 'all' : addArrivals(before.arrived, [...r.changed, ...r.conflicts.map((c) => c.path)])
+      writeState(home, { ...before, arrived, pulling: false })
+      if (arrived) {
+        try {
+          await deps.onArrived(arrived)
+          writeState(home, { ...readState(home), arrived: undefined })
+        } catch { /* it stays in the state: the next sync tells it again */ }
+      }
+      return r
+    }
+
     const pullAndImport = async (): Promise<void> => {
-      const r = await provider.pull()
+      const r = await pull()
       report.pulled = uniqSorted([...report.pulled, ...r.changed])
       report.conflicts.push(...r.conflicts)
       const state = readState(home)

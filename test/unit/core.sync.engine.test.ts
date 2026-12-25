@@ -11,7 +11,8 @@ import { KEYRING_FILE, setPassphrase, unlockPassphrase } from '../../src/core/sy
 import { memoryKeyStore, type KeyStore } from '../../src/core/sync/keystore.ts'
 import { encodeKey, LOCKED_NOTE, newKey, type KeyRing } from '../../src/core/sync/seal.ts'
 import { readPlaceMap, writePlaceMap } from '../../src/core/sync/places.ts'
-import type { PullConflict, SyncProvider } from '../../src/core/sync/provider.ts'
+import { SyncError, type PullConflict, type SyncProvider } from '../../src/core/sync/provider.ts'
+import { addArrivals, ARRIVED_PATHS_MAX, type SyncedArrivals } from '../../src/core/synced-arrivals.ts'
 import { createGitProvider } from '../../src/core/sync/providers/git.ts'
 
 let root: string
@@ -532,6 +533,82 @@ describe('sync engine (in-memory provider)', () => {
     assert.deepEqual(r.pulled, [])
     assert.ok(r.applied.layout)
     assert.deepEqual(deskNames(b), ['Mesa A'])
+  })
+})
+
+describe('sync engine: what arrived for the extensions', () => {
+  /** A machine whose hook records what it is told, and the remote's files changed by "another machine". */
+  function listening() {
+    const remote = newRemote()
+    const told: SyncedArrivals[] = []
+    const m = machine('m', (d) => fakeProvider(d, remote))
+    const hook = { fail: false }
+    const start = (provider: SyncProvider = m.provider): SyncEngine => createSyncEngine({
+      dir: m.dir, home: m.home, provider, keys: memoryKeyStore(PAIRED), opts: { homedir: m.user },
+      ports: { read: async () => structuredClone(m.work), apply: async () => {} },
+      onArrived: async (a) => { (m.provider as FakeProvider).calls.push('told'); if (hook.fail) throw new Error('no one there'); told.push(a) },
+    })
+    const theirs = (files: Record<string, string | undefined>): void => {
+      for (const [path, text] of Object.entries(files)) { if (text === undefined) remote.files.delete(path); else remote.files.set(path, text) }
+      remote.version++
+    }
+    const calls = (): string[] => (m.provider as FakeProvider).calls.splice(0)
+    return { m, told, hook, start, theirs, calls }
+  }
+
+  test('added, changed, removed and in conflict: told once, by extension, between the pull and the push', async () => {
+    const h = listening()
+    const engine = h.start()
+    h.theirs({ 'extensions/issues/a.json': '1', 'extensions/issues/r/b.json': '1', 'extensions/issues/c.json': '1', 'extensions/note/n.md': '1' })
+    await engine.connect()
+    assert.deepEqual(h.told.splice(0), [{ issues: ['a.json', 'c.json', 'r/b.json'], note: ['n.md'] }])
+    assert.deepEqual(h.calls(), ['connect', 'pull', 'told', 'push'])
+    put(h.m.dir, 'extensions/issues/c.json', 'mine')
+    h.theirs({ 'extensions/issues/a.json': undefined, 'extensions/issues/r/b.json': '2', 'extensions/issues/c.json': 'theirs', 'extensions/issues/new.json': '1', 'settings/other.json': '{}' })
+    assert.deepEqual((await engine.sync()).conflicts, [{ path: 'extensions/issues/c.json', trashed: true }])
+    assert.deepEqual(h.told.splice(0), [{ issues: ['a.json', 'c.json', 'new.json', 'r/b.json'] }])
+    put(h.m.dir, 'extensions/issues/own.json', 'mine') // only sent: nothing arrived
+    await engine.sync()
+    assert.deepEqual(h.told, [])
+  })
+
+  test('not taken: the sync goes on, and the next one tells it again with what else arrived', async () => {
+    const h = listening()
+    h.hook.fail = true
+    h.theirs({ 'extensions/issues/a.json': '1' })
+    await h.start().connect()
+    h.theirs({ 'extensions/issues/b.json': '1' })
+    await h.start().sync()
+    h.hook.fail = false
+    await h.start().sync() // another process, nothing new in the remote
+    assert.deepEqual(h.told.splice(0), [{ issues: ['a.json', 'b.json'] }])
+    await h.start().sync()
+    assert.deepEqual(h.told, [])
+  })
+
+  test('a pull cut short after its merge: the next sync says everything may have changed; one that never reached the remote says nothing', async () => {
+    const h = listening()
+    await h.start().connect()
+    const failing = (error: Error, merge: boolean): SyncProvider => ({ ...h.m.provider, pull: async () => { if (merge) await h.m.provider.pull(); throw error } })
+    await assert.rejects(h.start(failing(new SyncError('network', 'offline'), false)).sync())
+    await h.start().sync()
+    assert.deepEqual(h.told, [])
+    h.theirs({ 'extensions/issues/a.json': '1' })
+    await assert.rejects(h.start(failing(new Error('died'), true)).sync())
+    await assert.rejects(h.start(failing(new SyncError('network', 'offline'), false)).sync())
+    await h.start().sync()
+    assert.deepEqual(h.told.splice(0), ['all'])
+    await h.start().sync()
+    assert.deepEqual(h.told, [])
+  })
+
+  test('too many paths of one extension: it is told to read everything, the others keep their list', () => {
+    const many = Array.from({ length: ARRIVED_PATHS_MAX + 1 }, (_, i) => `extensions/issues/${i}.json`)
+    const all = addArrivals(undefined, [...many, 'extensions/note/n.md', 'extensions/stray', 'desks/a1.json'])
+    assert.deepEqual(all, { issues: 'all', note: ['n.md'] })
+    assert.deepEqual(addArrivals(all, ['extensions/issues/x.json', 'extensions/note/m.md']), { issues: 'all', note: ['m.md', 'n.md'] })
+    assert.equal((addArrivals(undefined, many.slice(1)) as Record<string, string[]>).issues!.length, ARRIVED_PATHS_MAX)
+    assert.equal(addArrivals(undefined, ['desks/a1.json']), undefined)
   })
 })
 
