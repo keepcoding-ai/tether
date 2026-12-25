@@ -51,6 +51,12 @@ export function memoryMachine(id: string): MemoryMachine {
     tryReadText: async (path) => mine.get(inside(path))?.toString('utf8'),
     readBytes: async (path) => read(path),
     exists: async (path) => [...mine.keys()].some((p) => p === inside(path) || p.startsWith(`${inside(path)}/`)),
+    readdir: async (dir) => {
+      const root = `${inside(dir)}/`
+      const names = new Map([...mine.keys()].filter((p) => p.startsWith(root)).map((p) => { const [name, ...rest] = p.slice(root.length).split('/'); return [name!, rest.length > 0] as const }))
+      if (names.size === 0) throw gone(dir)
+      return [...names].map(([name, isDirectory]) => ({ name, isFile: !isDirectory, isDirectory }))
+    },
     list: async (dir) => {
       const root = inside(dir) === '' ? '' : `${inside(dir)}/`
       return [...mine].filter(([p]) => p.startsWith(root)).map(([p, b]) => ({ path: p.slice(root.length), size: b.byteLength, mtimeMs: times.get(p)! }))
