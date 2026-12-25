@@ -8854,7 +8854,7 @@ void window.tether.getUi().then(applyUi)
 window.tether.onConfirmations(c => { confirmations = c })
 void window.tether.getConfirmations().then(c => { confirmations = c })
 window.tether.onAsk(req => { void onAsk(req) })
-// The tray menu picked a pane: wait for the layout to be restored (the window may have just been recreated), then focus it.
+// The tray menu picked a pane: wait for the layout to be restored (the window may have just been made), then focus it.
 window.tether.onOpenDrawer(() => {
   void (async () => {
     for (let i = 0; i < 100 && !layoutRestored; i++) await new Promise(r => setTimeout(r, 100))

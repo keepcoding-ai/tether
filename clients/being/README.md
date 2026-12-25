@@ -1,0 +1,34 @@
+# being-client
+
+The client of a "being": an agent living outside the tether that calls its tools and receives its events.
+One file, `being-client.mjs`, Node 24, no dependencies. Copy it into your program.
+
+```js
+import { BeingClient, fileCursorStore } from './being-client.mjs'
+
+const client = new BeingClient({
+  endpointFile: `${home}/beings/endpoint.json`,
+  keyFile: `${home}/beings/keys/being-ana.key`, // the file name is the being's id
+  cursorStore: fileCursorStore('./ana.cursor'), // or any { load(), save(cursor) }
+  onEvent: async (event) => {},  // { id, at, kind, origin, target?, from?, body?, data? }
+  onGap: async (gap) => {},      // { asked, oldest, reason }: events were lost on the server
+  onReplaced: () => {},          // another client took this being: this one stopped
+  onState: (state, reason) => {},
+})
+await client.start()             // resolves when online
+const tools = await client.listTools()
+const result = await client.call('tool_name', { key: 'value' })
+client.stop()
+```
+
+Events come one at a time, in order; the cursor is saved after `onEvent` resolves. Delivery is at least once:
+make the handler idempotent by `event.id`. A rejected handler is retried with the same event.
+
+## Protocol
+
+- `endpoint.json` `{ v: 1, url }` and the key file are read again at every reconnect. Route: `<url>/mcp/<beingId>`.
+- Every request carries `Authorization: Bearer <key>`. The key is a secret: never log it.
+- MCP Streamable HTTP, 2025-06-18: `initialize`, `mcp-session-id`, `notifications/initialized`, `tools/*`.
+- GET `accept: text/event-stream` with `Last-Event-ID`; each SSE `id:` is the cursor, also on frames without data.
+- Notifications: `notifications/tether/event`, `.../gap`, `.../replaced` (do not reconnect).
+- The server sends a comment every 20 s; 45 s of silence drops the link. 404: new session. 401: retried.

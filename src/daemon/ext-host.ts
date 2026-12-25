@@ -255,9 +255,11 @@ export class DaemonExtensionHost implements IDisposable {
 
   /** Slot lifecycle fan-out (DaemonOptions.onSlot). */
   readonly emitSlot = (kind: SlotEventKind, slot: SlotState): void => {
-    for (const l of [...this.slotListeners]) {
-      try { l({ kind, slot }) } catch (e) { this.opts.log(`onSlot listener failed: ${(e as Error).message}`) }
-    }
+    this.door.reach.outside(() => {
+      for (const l of [...this.slotListeners]) {
+        try { l({ kind, slot }) } catch (e) { this.opts.log(`onSlot listener failed: ${(e as Error).message}`) }
+      }
+    })
   }
 
   dispose(): void {

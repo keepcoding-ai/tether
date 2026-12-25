@@ -500,6 +500,9 @@ export function getSyncState(): SyncState {
 export const FLUSH_CHANNEL = 'tether:flush-layout'
 export const FLUSHED_CHANNEL = 'tether:layout-flushed'
 
+/** One sequence for every flusher: they share the reply channel. */
+let flushSeq = 0
+
 /**
  * `tether:flush-layout` to the window, answered by `tether:layout-flushed` with the same id once the renderer saved
  * (app/preload/preload.ts onFlushLayout). Resolves at once without a window, and after `ms` without an answer.
@@ -509,13 +512,12 @@ export function rendererLayoutFlusher(
   target: () => { send(channel: string, id: number): void } | undefined,
   ms = FLUSH_WAIT_MS,
 ): () => Promise<boolean> {
-  let seq = 0
   const waiting = new Map<number, (ok: boolean) => void>()
   ipc.on(FLUSHED_CHANNEL, (_e, id) => { if (typeof id === 'number') { waiting.get(id)?.(true); waiting.delete(id) } })
   return () => {
     const t = target()
     if (!t) return Promise.resolve(false)
-    const id = ++seq
+    const id = ++flushSeq
     return new Promise<boolean>(resolve => {
       const timer = setTimeout(() => { waiting.delete(id); resolve(false) }, ms)
       timer.unref?.()

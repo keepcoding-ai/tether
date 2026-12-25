@@ -1,8 +1,8 @@
 // Electron main process: one window, one connection to tetherd (spawned detached when nothing answers on
 // the pipe), a narrow IPC surface for the renderer (see app/shared/api.ts). Layout and recent folders live
-// under TETHER_HOME. Closing the window hides the app to the system tray (the window is destroyed, so the
-// renderer's memory is freed; the process stays, still connected to the daemon, to feed the tray). The daemon
-// keeps every slot running whatever the app does.
+// under TETHER_HOME. Closing the window hides it and leaves the app in the system tray: the renderer stays alive, so the desks
+// and the panes with no process (which live in it) keep answering the daemon. The daemon keeps every slot running whatever
+// the app does.
 // Built by app/build.mjs into app/dist/main.cjs (CommonJS: __dirname is available).
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, net, Notification, protocol, screen, shell, webContents } from 'electron'
 import { spawn } from 'node:child_process'
@@ -112,7 +112,7 @@ import { isProbeResultNotice, probeEnabled } from '../shared/probe-app.ts'
 // Key->echo probe (TETHER_PROBE=1): off by default; every use below sits behind this flag.
 const probe = probeEnabled(process.env)
 import { isSyncNowUrl, linkBringsWindow, TETHER_SCHEME, tetherUrlInArgv, updateAskOf, type UpdateAsk } from '../shared/tether-url.ts'
-import { wireSyncRunner } from './sync-runner.ts'
+import { wireSyncRunner, rendererLayoutFlusher } from './sync-runner.ts'
 import type { LinkAssociation } from '../shared/api.ts'
 import { NO_DAEMON } from '../shared/api.ts'
 import { MainExtDaemon } from './ext-daemon.ts'
@@ -487,7 +487,7 @@ function connectDaemon(): Promise<void> {
         recovering = true
         recoverDelay = 500
         sendConnection({ connected: false, pipe, error: 'conexão com o tetherd fechada' })
-        // The daemon died (or was shut down): bring one back (the tray keeps the app alive with no window)
+        // The daemon died (or was shut down): bring one back (the tray keeps the app alive with the window hidden)
         // and let the renderer restart its panels.
         scheduleRecover(500)
       })
@@ -526,7 +526,7 @@ function scheduleRecover(ms: number): void {
 }
 
 function windowInFront(): boolean {
-  return !!win && !win.isDestroyed() && win.isFocused() && !win.isMinimized()
+  return !!win && !win.isDestroyed() && !inTray && win.isFocused() && !win.isMinimized()
 }
 
 /** Feeds a slot state to the toast rules; a due toast waits a moment for others (one toast per burst). */
@@ -746,7 +746,7 @@ function leaveWithin(ms: number): void {
 }
 
 async function quitAll(): Promise<void> {
-  await openWindow() // from the tray there may be no window to ask in
+  await openWindow() // the question is put in the window, which the tray may be hiding
   if (!win) return
   const { choice } = await ask('quit-all')
   if (choice === 'close-window') { win?.close(); return }
@@ -833,7 +833,7 @@ type Settings = { theme?: unknown; terminal?: unknown; confirmations?: unknown; 
 const surfaces = new SurfaceManager({ dist: __dirname, window: () => win, ipc: ipcMain, log: msg => appLog(msg) })
 new SurfaceBridge({ surfaces: owner => surfaces.forOwner(owner), window: () => win, ipc: ipcMain, log: msg => appLog(msg), remote: owner => surfaces.remoteFor(owner) })
 const doorObjects = new DoorObjects(body => request(body))
-/** The extensions' main sides ask their daemon halves over main's own connection: it holds with no window (tray). */
+/** The extensions' main sides ask their daemon halves over main's own connection: it holds whatever the window does. */
 const extDaemon = new MainExtDaemon(body => request(body))
 addToCatalog(testManifests)
 /** The care of the extensions from outside (app/main/external-boot.ts): what fails is turned off, and the app opens. */
@@ -1220,6 +1220,7 @@ function createWindow(): void {
   const windowShown = (): boolean => !created.isMinimized() && created.isVisible()
   const windowMoved = (): void => { if (win === created) panelRouter.setWindowVisible(windowShown()) }
   created.on('minimize', windowMoved); created.on('restore', windowMoved); created.on('show', windowMoved); created.on('hide', windowMoved)
+  created.on('show', () => { if (win === created) inTray = false })
   created.on('close', e => {
     if (quitting || !tray) return
     e.preventDefault()
@@ -1232,7 +1233,7 @@ function createWindow(): void {
   created.webContents.on('render-process-gone', (_e, gone) => { if (win === created) { extensionInstall.pageGone(); appFunctions.windowGone(); externalBoot.windowGone(gone.reason) } })
   created.on('closed', () => {
     if (win === created) { extensionInstall.pageGone(); appFunctions.windowGone(); externalBoot.windowClosed() }
-    if (win === created) { win = undefined; tetherLinkListening = false; targetMailbox.reset('window closed') } // a new window asks for its pending link again
+    if (win === created) { win = undefined; inTray = false; tetherLinkListening = false; targetMailbox.reset('window closed') } // a new window asks for its pending link again
     // Nobody will answer the dialogs asked of a window that is gone.
     for (const resolve of pendingAsks.values()) resolve({ choice: 'cancel', remember: false })
     pendingAsks.clear()
@@ -1240,7 +1241,7 @@ function createWindow(): void {
   windowLoaded = new Promise(resolve => {
     created.webContents.once('did-finish-load', () => {
       applyZoom(readUi().zoom)
-      // A window recreated from the tray finds the daemon already connected: it only needs to be told.
+      // A window made after the daemon connected only needs to be told.
       if (daemon) sendConnection(connectionState())
       else void connectDaemon()
       resolve()
@@ -1251,47 +1252,41 @@ function createWindow(): void {
 
 // ---------- tray ----------
 
-/** Bumped by every open: a hide waiting to destroy the window gives up when the user opened it again meanwhile. */
-let openEpoch = 0
+/** The window was closed to the tray: it exists, hidden, and nobody is looking at it. */
+let inTray = false
 let hiding = false
-/** Longest renderer debounce (layout save) plus the IPC hop: the window is destroyed only after it. */
-const LAYOUT_FLUSH_MS = 500
+/** Asks the renderer to save its layout now and waits for it (bounded). */
+const flushLayoutBeforeTray = rendererLayoutFlusher(ipcMain, () => win?.webContents)
 
 /**
- * Closing the window = hiding the app to the tray. The BrowserWindow is destroyed (not just hidden) so the
- * renderer's memory (xterm buffers, WebGL contexts) is freed; opening creates a new one, which restores from
- * layout.json and re-attaches to the daemon exactly like a fresh launch. The first time, an in-app notice says
- * where the app went.
+ * Closing the window = hiding it, with the app in the tray. The BrowserWindow and its renderer stay alive: the desks and
+ * the panes with no process live there, and the daemon's requests about them are answered while the window is hidden. A
+ * hidden page draws nothing and its hosted panes stop receiving output (`windowMoved`). The first time, an in-app notice
+ * says where the app went.
  */
 async function hideToTray(): Promise<void> {
-  if (hiding || !win) return
+  if (hiding || inTray || !win) return
   hiding = true
   try {
     if (settings().trayNoticeShown !== true) {
       saveSetting('trayNoticeShown', true)
       await ask('tray-first-close')
     }
-    const closing = win
-    if (!closing || closing.isDestroyed()) return
-    const epoch = ++openEpoch
-    closing.hide()
-    // The renderer saves the layout 300 ms after the last change; destroying now would lose it.
-    await sleep(LAYOUT_FLUSH_MS)
-    if (epoch !== openEpoch || closing.isDestroyed()) return
-    // Stop the daemon streaming terminal output to a renderer that is gone (a new window attaches again).
-    for (const slotId of slotStates.keys()) void request({ t: 'detach', slotId })
-    closing.destroy()
   } finally {
     hiding = false
   }
+  if (!win || win.isDestroyed()) return
+  inTray = true
+  win.hide()
+  await flushLayoutBeforeTray()
 }
 
 /**
- * Shows the window, creating it when the app is in the tray; `focusSlot` asks the renderer to focus that pane,
- * `drawer` to open the drawer (the renderer waits for its layout to be restored first).
+ * Shows the window (hidden when the app is in the tray), creating it when there is none; `focusSlot` asks the renderer to
+ * focus that pane, `drawer` to open the drawer (the renderer waits for its layout to be restored first).
  */
 async function openWindow(focusSlot?: string, drawer = false): Promise<void> {
-  openEpoch++
+  inTray = false
   if (!win) createWindow()
   else showWindow()
   await windowLoaded
@@ -1309,7 +1304,7 @@ function showWindow(): void {
 
 /** Tray left click. */
 function toggleWindow(): void {
-  if (win && (hidden || win.isVisible()) && !win.isMinimized()) void hideToTray()
+  if (win && !inTray && (hidden || win.isVisible()) && !win.isMinimized()) void hideToTray()
   else void openWindow()
 }
 
@@ -1383,7 +1378,7 @@ function setupTray(): void {
 /** E2E hooks (the menu itself is native and cannot be clicked by Playwright): the same functions the menu items call. */
 Object.defineProperty(globalThis, '__tetherTray', {
   value: {
-    windowOpen: () => !!win && !win.isDestroyed(),
+    windowOpen: () => !!win && !win.isDestroyed() && !inTray,
     model: () => (tray ? tray.model() : trayModel([], trayNotices.list())),
     hasTray: () => !!tray,
     open: (slotId?: string) => openWindow(slotId),
@@ -1720,9 +1715,9 @@ function bringToFront(_event?: unknown, argv?: string[]): void {
   if (ask) { pendingUpdateAsk = ask; if (extensionsActive) void openWindow().then(deliverUpdateAsk); return }
   if (link) queueTetherLink(link)
   if (!extensionsActive) return // the start opens the window, and the link waits for it
-  // An agent's link that names its slot and does not ask for `--front` opens in the background: the window is not put in front (it is
-  // only made when there is none, the renderer being the one to follow the link). Anything else brings the window up, as ever.
-  if (!(link && win && !linkBringsWindow(link))) void openWindow() // creates the window when the app is hidden in the tray
+  // An agent's link that names its slot and does not ask for `--front` opens in the background: the window is neither shown nor put in
+  // front (it is only made when there is none, the renderer being the one to follow the link). Anything else brings the window up.
+  if (!(link && win && !linkBringsWindow(link))) void openWindow() // shows the window when the app is in the tray
   if (link) deliverTetherLink()
 }
 
