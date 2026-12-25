@@ -16,6 +16,9 @@ export function errorCode(e: unknown): string | undefined {
 /** What a write answers when the file is not the one the writer read (`was`). */
 export const changedError = (): Error => Object.assign(new Error('o arquivo mudou desde a leitura: nada foi gravado; leia de novo antes de gravar'), { code: 'changed' })
 
+/** What a write of the synced folder answers when the file would be bigger than the sync carries (SYNCED_FILE_MAX). */
+export const tooBigError = (max: number): Error => Object.assign(new Error(`arquivo grande demais para a pasta sincronizada: o limite é ${Math.floor(max / (1024 * 1024))} MB; nada foi gravado`), { code: 'too-big' })
+
 export type AsyncAtomicFs = {
   write(path: string, text: string): Promise<void>
   rename(from: string, to: string): Promise<void>

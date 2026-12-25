@@ -19,7 +19,7 @@ export function activate(api) {
   const block = (/** @type {number} */ n) => `blocks/${n}.json`
   const claim = async () => {
     for (;; wanted++) {
-      try { await synced.write(block(wanted), JSON.stringify({ machine: await synced.machine() }), { was: null }); return } catch (e) {
+      try { await synced.write(block(wanted), JSON.stringify({ machine: await synced.machine(), v: 1 }), { was: null }); return } catch (e) {
         if (/** @type {{ code?: string }} */ (e).code !== 'changed') throw e
       }
     }
@@ -33,7 +33,7 @@ export function activate(api) {
   return [
     synced.onDidChange((e) => { changes.push(e) }),
     synced.onDidSend(() => { sends++; void look().catch((e) => { lost.push(String(e)) }) }),
-    api.requests.handle('call', async (/** @type {{ op: 'write' | 'appendLine' | 'rm' | 'readText' | 'readdir' | 'isSent' | 'machine' | 'connected' | 'conflicts' | 'settle', args: any[] }} */ { op, args }) =>
+    api.requests.handle('call', async (/** @type {{ op: 'write' | 'appendLine' | 'rm' | 'readText' | 'readdir' | 'list' | 'isSent' | 'machine' | 'connected' | 'conflicts' | 'settle', args: any[] }} */ { op, args }) =>
       await /** @type {(...a: any[]) => Promise<unknown>} */ (synced[op])(...args) ?? null),
     api.requests.handle('write-bytes', async (/** @type {{ path: string, base64: string }} */ a) => await synced.write(a.path, new Uint8Array(Buffer.from(a.base64, 'base64')))),
     api.requests.handle('read-bytes', async (/** @type {{ path: string }} */ a) => Buffer.from(await synced.readBytes(a.path)).toString('base64')),

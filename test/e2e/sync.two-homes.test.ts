@@ -159,6 +159,25 @@ describe('two homes, two tetherds and one repository', () => {
     assert.equal((await b.readLost(lost!.id)).toString(), 'from b')
   })
 
+  test('lines far apart of the same file changed on both sides are a conflict too: nothing nobody wrote', SLOW, async () => {
+    const path = 'registros/8/registro.json'
+    const text = (first: string, last: string): string => JSON.stringify({ a: first, ...Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`k${i}`, i])), z: last }, null, 2)
+    await a.write(path, text('1', '1'))
+    await a.sync()
+    await b.sync()
+    await a.write(path, text('from a', '1'))
+    await b.write(path, text('1', 'from b'))
+    await a.sync()
+    await b.sync()
+    const [lost, ...others] = await b.conflicts()
+    assert.deepEqual([lost!.path, others], [path, []])
+    assert.equal(await b.read(path), text('from a', '1'))
+    assert.equal((await b.readLost(lost!.id)).toString(), text('1', 'from b'))
+    const listed = await b.call<{ path: string; size: number }[]>('list', 'registros/8')
+    assert.deepEqual(listed.map((f) => [f.path, f.size]), [[path, text('from a', '1').length]])
+    await b.call('settle', lost!.id)
+  })
+
   test('both reserve the same number before syncing: one confirms it, the other sees whose it is and confirms the next', SLOW, async () => {
     assert.deepEqual([await a.reserve(1), await b.reserve(1)], [1, 1])
     await a.sync()

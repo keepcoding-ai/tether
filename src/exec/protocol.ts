@@ -8,6 +8,7 @@ import type { Listener } from '../daemon/ports.ts'
 import type { ProcPlan } from '../procd/protocol.ts'
 import type { ContextCursor, ContextReadReply } from '../context/gauge.ts'
 import type { ContextComposition } from '../context/composition.ts'
+import type { ListedFile } from './synced-list.ts'
 
 /**
  * `io`: short, ordered operations (state, log, config), strictly FIFO. `work`: long ones (hashing, scans, agent launches), no
@@ -78,7 +79,7 @@ export interface OpTypes {
   writeTextAtomicDir: { args: [path: string, text: string]; value: null }
   readBytes: { args: [path: string]; value: Uint8Array }
   writeBytesDir: { args: [path: string, bytes: Uint8Array, was?: Uint8Array | null]; value: boolean }
-  appendLineDir: { args: [path: string, line: string]; value: null }
+  appendLineDir: { args: [path: string, line: string, max: number]; value: null }
   /** Starts a node child on a script of ours, with `input` as its whole stdin; the value names the task. */
   nodeTaskStart: { args: [script: string, input: string]; value: number }
   /** The task's stdout lines from the `from`th on; waits up to `waitMs` for something new. `null`: no such task (its worker died, or it ended over a minute ago). */
@@ -103,9 +104,11 @@ export interface OpTypes {
   isPrivateFolder: { args: [dir: string]; value: boolean }
   runBuild: { args: [argv: string[], timeoutMs: number, tail: number]; value: { error: string | null } }
   gitRun: { args: [cwd: string, args: string[]]; value: { code: number | null; out: string } }
-  /** Whether the remote of a sync folder, as last seen here, holds the bytes a file of it has now. */
+  /** Every file under a folder, with its size and date (synced-list.ts). */
+  syncedList: { args: [dir: string]; value: ListedFile[] }
   /** The versions of an extension's files that lost a conflict and wait for a decision (synced-lost.ts). */
   syncedLost: { args: [trash: string, sub: string, folder: string, settled: readonly string[]]; value: string[] }
+  /** Whether the remote of a sync folder, as last seen here, holds the bytes a file of it has now. */
   syncedIsSent: { args: [dir: string, path: string]; value: boolean }
   /** One slice of a slot's context read: the cursor travels in and out (the worker keeps no state); `done` false = call again. */
   contextRead: { args: [engine: string, slotId: string, home: string, cursor: ContextCursor | null, budgetBytes: number]; value: ContextReadReply }
@@ -167,6 +170,7 @@ export const OP_META = {
   isPrivateFolder: { lane: 'work', idempotent: true },
   runBuild: { lane: 'work', idempotent: true },
   gitRun: { lane: 'work', idempotent: true },
+  syncedList: { lane: 'work', idempotent: true },
   syncedLost: { lane: 'work', idempotent: true },
   syncedIsSent: { lane: 'work', idempotent: true },
   contextRead: { lane: 'context', idempotent: true },

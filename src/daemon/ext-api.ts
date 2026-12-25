@@ -53,7 +53,8 @@ export interface DaemonIo {
 /**
  * The extension's folder in the synced area (`api.synced`): what is written here follows the person to her other machines once
  * she connects the sync, and is a plain local folder until then. Files travel byte for byte; two machines that change different
- * files keep both changes, so keep one thing per file. Paths are relative to the folder and use '/'. Each name has lower-case
+ * files keep both changes, and the same file changed on both is always a conflict, wherever in it each one wrote (nothing is joined
+ * by lines): keep one thing per file. Paths are relative to the folder and use '/'. Each name has lower-case
  * letters, digits, `-`, `_` and `.`, does not start or end with a dot nor end in `.tmp`, and is not a name Windows reserves; any
  * other path rejects with `code: 'invalid-path'`. Writes of one extension run in the order they were called.
  * Never put a password, key or token here: the remote keeps every version.
@@ -66,7 +67,7 @@ export interface DaemonIo {
  * `settle`. She sees both and chooses; none disappears without her knowing.
  *
  * To reserve something among the person's machines (a block of numbers, say), make each thing a file that only one can hold:
- * 1. write the claim, `write('blocks/7.json', JSON.stringify({ machine: await machine() }), { was: null })`; `changed` means it is
+ * 1. write the claim, `write('blocks/7.json', JSON.stringify({ machine: await machine(), v: 1 }), { was: null })`; `changed` means it is
  *    taken: try the next one;
  * 2. wait for `onDidSend`, and look also when you start: the notice may be missed;
  * 3. read the file again. It still has your `machine()` and `isSent` says true: it is yours, for good. It has another machine's:
@@ -82,6 +83,12 @@ export interface DaemonSynced {
   readBytes(path: string): Promise<Uint8Array>
   /** The entries of a folder, sorted by name; `''` is the extension's own folder. Empty when the folder does not exist. */
   readdir(path: string): Promise<Array<{ name: string; isFile: boolean; isDirectory: boolean }>>
+  /**
+   * Every file under a folder (`''` or nothing: all of yours), in its subfolders too, sorted by path; the paths are relative to your
+   * own folder. Empty when the folder does not exist. One trip to the disk whatever the number of files: when you start, compare it
+   * with an index you keep on this machine and read only what differs.
+   */
+  list(dir?: string): Promise<SyncedFile[]>
   /** Whether there is a file (or a folder) at the path. */
   exists(path: string): Promise<boolean>
   /**
@@ -92,11 +99,14 @@ export interface DaemonSynced {
    * there was no file. If the file holds anything else now, nothing is written and the promise rejects with `code: 'changed'`:
    * read it again, redo your change over it, and write. Without `options` the file is replaced whatever it holds. Use it for
    * every file you keep in memory: the sync may change one a moment before `onDidChange` tells you.
+   *
+   * Over 95 MB it rejects with `code: 'too-big'` and writes nothing: the remote may refuse such a file, and with it everything else.
    */
   write(path: string, data: string | Uint8Array, options?: SyncedWriteOptions): Promise<{ changed: boolean }>
   /**
    * Adds one line to a file that only grows (one file per machine). `line` is one complete line without its line break. A line
-   * an earlier crash cut short stays in the file, closed, above the new one: a reader skips a line it cannot parse.
+   * an earlier crash cut short stays in the file, closed, above the new one: a reader skips a line it cannot parse. A file that would
+   * pass 95 MB is left as it is, and it rejects with `code: 'too-big'`.
    */
   appendLine(path: string, line: string): Promise<void>
   /** Removes a file, or a folder with all it holds. A missing path is not an error. */
@@ -104,7 +114,7 @@ export interface DaemonSynced {
   /**
    * Runs `listener` after a sync changed files of this extension's folder: read the ones it names again. Only what came from
    * another machine is told, never your own writes. It is called at least once per change: the same path may come again, also when
-   * the file did not change since. What arrived while tetherd was not running may not be told: read your folder when you start.
+   * the file did not change since. What arrived while tetherd was not running may not be told: compare your folder (`list`) when you start.
    * Writing from the listener is a change like any other and is sent; to answer every arrival with a write would keep two
    * machines writing to each other.
    */
@@ -139,6 +149,18 @@ export interface DaemonSynced {
    * is not deleted. Settling twice, or an id that is not there, is not an error.
    */
   settle(id: string): Promise<void>
+}
+
+/** A file of the extension's folder, as `list` finds it. */
+export interface SyncedFile {
+  /** Relative to the extension's folder, as the other calls take it. */
+  path: string
+  size: number
+  /**
+   * When the file was written on this machine, by its clock: another machine has another date for the same content. One that is not
+   * the date you kept says "read it again", and nothing more.
+   */
+  mtimeMs: number
 }
 
 /** A version of a file that lost to another machine's. */

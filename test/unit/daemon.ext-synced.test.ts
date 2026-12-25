@@ -2,10 +2,11 @@
 // the trip of its files between two homes through the real sync (engine + git) and a bare repository.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
+import { SYNCED_FILE_MAX } from '../../src/core/storage/areas.ts'
 import type { DaemonSynced, TetherDaemon } from '../../src/daemon/ext-api.ts'
 import { DaemonExtensionHost } from '../../src/daemon/ext-host.ts'
 import { createExecutorSyncedDisk, fsSyncedDisk } from '../../src/daemon/ext-io.ts'
@@ -45,6 +46,7 @@ for (const [name, disk] of Object.entries(disks)) {
         }
       }
       await assert.rejects(synced.readdir('..'), refused)
+      await assert.rejects(synced.list('..'), refused)
       await assert.rejects(synced.write(undefined as unknown as string, 'x'), refused)
       assert.equal(existsSync(own), false)
     })
@@ -172,6 +174,42 @@ for (const [name, disk] of Object.entries(disks)) {
       assert.equal((await issues.conflicts()).length, 2, 'a broken record asks again')
       await issues.write('r/a.json', 'newer')
       assert.deepEqual((await issues.conflicts()).map((c) => c.id), [list[2]!.id], 'the file holds that version now')
+    })
+
+    test('list: every file below, with the size and date the disk has, and only what a path can name', async () => {
+      const { synced, own } = door()
+      assert.deepEqual(await synced.list(), [])
+      for (const path of ['z.json', 'r/1/registro.json', 'r/1/partes/p.json', 'r/2/registro.json']) await synced.write(path, path)
+      for (const f of ['a.json.1.0.tmp', '.DS_Store', 'Not A Name']) writeFileSync(join(own, f), 'x')
+      mkdirSync(join(own, '.git'))
+      writeFileSync(join(own, '.git', 'config'), 'x')
+      mkdirSync(join(own, 'empty'))
+      const all = await synced.list()
+      assert.deepEqual(all.map((f) => f.path), ['r/1/partes/p.json', 'r/1/registro.json', 'r/2/registro.json', 'z.json'])
+      for (const f of all) {
+        const { size, mtimeMs } = statSync(join(own, ...f.path.split('/')))
+        assert.deepEqual(f, { path: f.path, size, mtimeMs })
+      }
+      assert.deepEqual(await synced.list(''), all)
+      assert.deepEqual((await synced.list('r/1')).map((f) => f.path), ['r/1/partes/p.json', 'r/1/registro.json'])
+      for (const none of ['missing', 'empty', 'z.json']) assert.deepEqual(await synced.list(none), [], none)
+    })
+
+    test('a file over the limit is refused and nothing is written; one at the limit is not', async () => {
+      const { synced, own } = door()
+      const tooBig = { code: 'too-big', message: /95 MB/ }
+      const over = new Uint8Array(SYNCED_FILE_MAX + 1)
+      await assert.rejects(synced.write('a.bin', over), tooBig)
+      await assert.rejects(synced.write('A.bin', over), refused, 'the path first')
+      await assert.rejects(synced.appendLine('a.jsonl', 'x'.repeat(SYNCED_FILE_MAX)), tooBig)
+      assert.equal(existsSync(own), false)
+      await synced.appendLine('a.jsonl', '1')
+      const file = join(own, 'a.jsonl')
+      truncateSync(file, SYNCED_FILE_MAX - 4)
+      await synced.appendLine('a.jsonl', '12') // the cut line's feed, two digits and a feed
+      assert.equal(statSync(file).size, SYNCED_FILE_MAX)
+      await assert.rejects(synced.appendLine('a.jsonl', '3'), tooBig)
+      assert.equal(statSync(file).size, SYNCED_FILE_MAX)
     })
 
     test('lists only what a path can name, and removes a file or a whole thing', async () => {
@@ -453,7 +491,7 @@ describe('the files of an extension between two homes', () => {
     assert.equal(readFileSync(file, 'utf8'), 'from a\n')
   })
 
-  test('a write while a conflict is resolved goes to the trash too; a merge left half done never commits its marks', SLOW, async () => {
+  test('a write while a conflict is resolved goes to the trash too; a merge left half done is finished by the next cycle', SLOW, async () => {
     const remote = newRemote()
     const a = machine(remote, 'a')
     let onConflict: (() => void) | undefined
@@ -467,7 +505,7 @@ describe('the files of an extension between two homes', () => {
     onConflict = () => { throw new Error('died here') }
     await assert.rejects(b.engine.sync(), /died here/)
     const file = join(b.own, 'r.json')
-    assert.match(readFileSync(file, 'utf8'), /<<<<<<</)
+    assert.equal(readFileSync(file, 'utf8'), 'from b\n', 'whole, with no marks')
     onConflict = () => writeFileSync(file, 'later\n')
     const r = await b.engine.sync()
     assert.deepEqual(r.conflicts, [{ path: 'extensions/issues/r.json', trashed: true }])

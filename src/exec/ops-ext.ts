@@ -1,14 +1,15 @@
 // Operations the daemon extensions need beyond the basic file set (api.io): a private atomic write that also creates
 // the folders, the byte-exact reads and writes of the synced folder (api.synced), and a short-lived node child for work that would
-// hold a worker. The file operations are synchronous on purpose, like ops-fs.ts (exempt area of the sync ratchet); syncedLost and
-// the child operations are not. All of it runs inside an executor worker.
+// hold a worker. The file operations are synchronous on purpose, like ops-fs.ts (exempt area of the sync ratchet); syncedLost,
+// syncedList and the child operations are not. All of it runs inside an executor worker.
 import { spawn, type ChildProcess } from 'node:child_process'
 import { closeSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, statSync, writeSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
 import { realAtomicFs, writeAtomicSync } from './atomic-write.ts'
-import { changedError } from './atomic-write-async.ts'
+import { changedError, tooBigError } from './atomic-write-async.ts'
 import type { NodeTaskRead } from './protocol.ts'
+import { syncedList } from './synced-list.ts'
 import { syncedLost } from './synced-lost.ts'
 
 let seq = 0
@@ -114,9 +115,10 @@ export const extOps = {
   },
   /**
    * Adds `line` and its line feed in a single write, creating the file and its folders. A last line cut short by a crash is
-   * closed first, so it never swallows the new one.
+   * closed first, so it never swallows the new one. A file that would pass `max` bytes is left as it is: `too-big`.
    */
-  appendLineDir: (path: string, line: string): null => {
+  appendLineDir: (path: string, line: string, max: number): null => {
+    if (Buffer.byteLength(line) + 1 > max) throw tooBigError(max) // before the file is created
     mkdirSync(dirname(path), { recursive: true })
     const fd = openSync(path, 'a+', 0o600)
     try {
@@ -124,10 +126,12 @@ export const extOps = {
       const last = Buffer.alloc(1)
       const cut = size > 0 && readSync(fd, last, 0, 1, size - 1) === 1 && last[0] !== 0x0a
       const data = Buffer.from(`${cut ? '\n' : ''}${line}\n`, 'utf8')
+      if (size + data.length > max) throw tooBigError(max)
       for (let at = 0; at < data.length;) at += writeSync(fd, data, at)
     } finally { closeSync(fd) }
     return null
   },
+  syncedList,
   syncedLost,
   nodeTaskStart, nodeTaskRead, nodeTaskEnd,
 }

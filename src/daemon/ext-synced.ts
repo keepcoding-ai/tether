@@ -5,10 +5,10 @@
 import { isAbsolute, join } from 'node:path'
 import { isReservedName } from '../../app/shared/installed-extensions.ts'
 import { toDisposable, type IDisposable } from '../../app/shared/vscode-lifecycle.ts'
-import { SYNC_EXTENSIONS_DIR, storageRoots } from '../core/storage/areas.ts'
+import { SYNC_EXTENSIONS_DIR, SYNCED_FILE_MAX, storageRoots } from '../core/storage/areas.ts'
 import { parseSyncConfig, type SyncConfig } from '../core/sync-config.ts'
 import type { SyncedArrivals } from '../core/synced-arrivals.ts'
-import { retryBusy } from '../exec/atomic-write-async.ts'
+import { retryBusy, tooBigError } from '../exec/atomic-write-async.ts'
 import { LOST_STAMP } from '../exec/synced-lost.ts'
 import type { DaemonIo, DaemonSynced, SyncedChange } from './ext-api.ts'
 import type { SyncedDisk } from './ext-io.ts'
@@ -216,15 +216,22 @@ export function createSynced({ id, disk, folder, trash, changes, machine, connec
       })
       return entries.filter((e) => isName(e.name)).sort((a, b) => (a.name < b.name ? -1 : 1))
     },
+    list: async (path = '') => {
+      const dir = await at(path, true)
+      const files = await disk.list(dir)
+      return files.map((f) => (path === '' ? f : { ...f, path: `${path}/${f.path}` })).filter((f) => isPath(f.path))
+    },
     exists: async (path) => await disk.exists(await at(path)),
     write: (path, data, options) => {
-      const bytes = bytesOf(data)
+      const tooBig = (typeof data === 'string' ? Buffer.byteLength(data) : data.byteLength) > SYNCED_FILE_MAX
+      const bytes = tooBig ? new Uint8Array() : bytesOf(data)
       const was = options?.was
       const expected = was === undefined || was === null ? was : bytesOf(was)
       return inOrder(async () => {
         const file = await at(path)
         // `{ was: undefined }` is what a missing file reads as (tryReadText): taken as "no check" it would write over another machine's.
         if (options !== undefined && expected === undefined) throw new TypeError('write recebe em `was` o texto ou os bytes lidos por último, ou null quando o arquivo não existia')
+        if (tooBig) throw tooBigError(SYNCED_FILE_MAX)
         const changed = await disk.writeBytes(file, bytes, expected)
         if (changed) changes?.written()
         return { changed }
@@ -233,7 +240,7 @@ export function createSynced({ id, disk, folder, trash, changes, machine, connec
     appendLine: (path, line) => inOrder(async () => {
       const file = await at(path)
       if (typeof line !== 'string' || line === '' || /[\r\n]/.test(line)) throw new TypeError('appendLine recebe uma linha só, com texto e sem quebra de linha')
-      await disk.appendLine(file, line)
+      await disk.appendLine(file, line, SYNCED_FILE_MAX)
       changes?.written()
     }),
     rm: (path) => inOrder(async () => {
