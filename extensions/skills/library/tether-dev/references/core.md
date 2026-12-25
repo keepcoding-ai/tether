@@ -182,8 +182,8 @@ O que o núcleo precisa saber antes de ativar a extensão vai como dado no manif
 - **Como se guarda o que viaja:** uma pasta por extensão, um arquivo por coisa, identidade aleatória. O que duas máquinas mudam mora em arquivos diferentes; registro que só cresce tem um arquivo por máquina. Número curto (`#16`) só sai de um bloco reservado para esta máquina.
 - **O que nunca viaja:** segredo em claro e caminho absoluto. Referência a algo que ficou na outra máquina mostra "não existe nesta máquina".
 - **O que viaja hoje:** perfis, configuração, atalhos, mesas, arranjo, painéis das mesas, hábitos e a pasta de cada extensão, pelo repositório git da pessoa. O que a extensão guarda por `daemon.objects` (seção 23) fica nesta máquina.
-- **Como se usa:** `daemon.synced`, a pasta da extensão que viaja (o anexo a chama de `api.synced`). Ler e gravar: `readText/tryReadText/readBytes/readdir/exists/write/appendLine/rm`; `write` com `was` não passa por cima do que a outra máquina escreveu. Gravar já pede a sincronização; o que chega vem por `onDidChange`. Para reservar algo entre as máquinas: `machine/connected/isSent/onDidSend`.
-- **O que ainda não existe para extensões:** escolher entre duas versões na tela e cifrar um campo. O anexo diz o que fazer enquanto isso.
+- **Como se usa:** `daemon.synced`, a pasta da extensão que viaja (o anexo a chama de `api.synced`). Ler e gravar: `readText/tryReadText/readBytes/readdir/exists/write/appendLine/rm`; `write` com `was` não passa por cima do que a outra máquina escreveu. Gravar já pede a sincronização; o que chega vem por `onDidChange`. Para reservar algo entre as máquinas: `machine/connected/isSent/onDidSend`. Quando duas máquinas mudaram o mesmo arquivo, a que perdeu vê a sua versão por `conflicts/readLost` e a encerra com `settle`: a extensão mostra as duas, e a pessoa escolhe.
+- **O que ainda não existe para extensões:** cifrar um campo. O anexo diz o que fazer enquanto isso.
 - **Antes de guardar ou migrar qualquer dado, leia** [o-que-viaja-entre-maquinas.md](./o-que-viaja-entre-maquinas.md): formato das pastas, números, conflitos, migração, prova e armadilhas.
 
 ---

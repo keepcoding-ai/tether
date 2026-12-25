@@ -33,6 +33,11 @@ Cada extensão tem uma pasta só dela na área sincronizada e nunca escreve fora
 
 - **Um arquivo por coisa.** Nunca uma lista única com tudo, nem um índice: a lista se monta lendo a pasta, e o índice, se fizer falta, é cache local.
 - **O que duas máquinas mudam mora em arquivos diferentes.** Se é comum alguém responder uma pergunta numa máquina enquanto o título muda na outra, a pergunta é uma parte. Arquivos diferentes se juntam sem conflito.
+- **`registro.json` é a prova de que a coisa chegou inteira.** Um envio grande vai em passos, e a outra máquina pode receber uma coisa em pedaços. Os arquivos vão em ordem alfabética do caminho, e numa coisa nova o `registro.json` é o último da pasta dela (`anexos`, `atividade`, `partes`, `registro.json`). Pasta sem ele ainda não está pronta, ou foi removida: não a mostre. Para valer:
+  - não crie na pasta da coisa nome que venha depois de `registro.json` na ordem alfabética;
+  - ao criar a coisa, grave o `registro.json` por último: a sincronização pode passar entre duas gravações.
+
+  Uma coisa que já existia e mudou pode ser vista pela metade até o ciclo seguinte.
 - **Anexo não muda.** Versão nova é anexo novo, com id novo.
 - **Identidade:** um id aleatório (UUID), dado uma vez. Título, número, data e nome da máquina não são identidade.
 - **Id da máquina:** `await api.synced.machine()`, aleatório e sempre o mesmo nesta máquina. Não crie outro. O nome do computador não serve: dois podem ter o mesmo.
@@ -61,7 +66,7 @@ Cada máquina reserva **blocos de cem**: o bloco `0001` é de 1 a 100, o `0002` 
 1. **Reservar:** pegue o menor bloco sem arquivo e grave a reserva com `write(caminho, reserva, { was: null })`. Rejeitou com `code: 'changed'`: já tem dono; tente o próximo.
 2. **Conferir:** com `connected()` verdadeiro, gravar não basta. Espere `onDidSend` e releia o arquivo:
    - tem o id desta máquina e `isSent(caminho)` é verdadeiro: **confirmado**, pode usar;
-   - tem o id de outra: ela chegou primeiro; volte ao passo 1 com o próximo bloco;
+   - tem o id de outra: ela chegou primeiro; volte ao passo 1 com o próximo bloco, e encerre o conflito da reserva que perdeu (seção 6);
    - tem o seu id e `isSent` é falso: ainda não foi; espere o próximo `onDidSend`.
 
    Faça esta conferência também ao ativar: `onDidSend` pode se perder. `isSent` pergunta ao git; chame quando precisar, não num laço.
@@ -86,9 +91,23 @@ Conflito é o mesmo arquivo mudado nas duas máquinas entre uma sincronização 
 
 - **A regra:** a pessoa vê as duas versões e escolhe. Nenhuma some sem ela saber.
 - **A exceção:** a reserva de números não se pergunta. Vale a que chegou primeiro ao remoto.
-- **Hoje:** vale a versão do remoto, também quando o remoto apagou o arquivo. A que perdeu vai para a lixeira da máquina que perdeu, `<TETHER_HOME>/sync-trash/<hora UTC>/`, com o mesmo caminho. O que foi gravado ali bem durante a junção vai para `<hora UTC>-late/`. Nenhuma das duas viaja: a outra máquina não sabe delas.
-- **O que o relatório diz:** uma linha por arquivo, "Conflito em <caminho>: valeu a versão do remoto; a sua ficou na lixeira (<pasta>)". Em `--json`, `conflicts` traz `path` e `trashed`; não separa a cópia `-late`. A extensão recebe o caminho em `onDidChange`, como qualquer mudança, sem saber que houve conflito.
-- **Hoje, também:** o git junta por linhas. Mudanças em linhas distantes do mesmo arquivo se misturam sem aviso, e o resultado pode ser um estado que ninguém escreveu. Campos que só fazem sentido juntos ficam na mesma parte; confira o que leu antes de usar.
+- **O que o núcleo faz:** fica na pasta a versão do remoto, também quando o remoto apagou o arquivo. A que perdeu vai para a lixeira da máquina que perdeu, `<TETHER_HOME>/sync-trash/<hora UTC>/`, com o mesmo caminho. O que foi gravado ali bem durante a junção vai para `<hora UTC>-late/`. Nenhuma das duas viaja, e nada esvazia a lixeira: a versão espera ali até a pessoa decidir, e depois também.
+- **O que o relatório diz:** uma linha por arquivo, "Conflito em <caminho>: valeu a versão do remoto; a sua ficou na lixeira (<pasta>)". Em `--json`, `conflicts` traz `path` e `trashed`; não separa a cópia `-late`. A extensão recebe o caminho em `onDidChange`, como qualquer mudança; quem diz que houve conflito é `conflicts()`.
+- **Só a máquina que perdeu vê o conflito.** Na outra, `conflicts()` vem vazio. O que a pessoa escolher viaja como qualquer mudança.
+
+### Mostrar as duas versões
+A tela da escolha é da extensão. Sem ela, a pessoa só sabe do conflito pelo relatório da sincronização.
+
+1. **Perguntar:** `conflicts()` ao ativar e depois de cada `onDidChange`. Dá `{ id, path, at }`, da mais antiga para a mais nova: `path` é o arquivo, `at` é quando perdeu (hora UTC). O mesmo arquivo pode vir mais de uma vez. Versão igual ao que o arquivo tem agora não vem.
+2. **Mostrar lado a lado:** `readLost(id)` dá os bytes da que perdeu; o arquivo em `path` é a que ficou. Se ele não existe, a outra máquina o apagou: a escolha é entre trazer de volta e deixar apagado.
+3. **A pessoa escolhe.** Enquanto não escolher, não encerre: a versão continua na lista, também depois de reiniciar.
+4. **Gravar a escolhida:** se for a que perdeu, ou uma mistura das duas, `write(path, escolhida, { was: o que você mostrou })`, com `null` se o arquivo não existia. Rejeitou com `code: 'changed'`: o arquivo mudou enquanto ela olhava; mostre de novo. Se for a que já está lá, não grave nada.
+5. **Encerrar:** `settle(id)`, nos dois casos e sempre depois de gravar. Ela sai da lista nesta máquina, e o arquivo da lixeira fica.
+
+**Reserva de números:** encerre sozinho. Em cada conflito com `path` em `numeros/`, chame `settle(id)` sem perguntar; de quem é o bloco se vê pelo passo 2 da seção 4.
+
+### Outros cuidados
+- **O git** junta por linhas. Mudanças em linhas distantes do mesmo arquivo se misturam sem aviso, e o resultado pode ser um estado que ninguém escreveu. Campos que só fazem sentido juntos ficam na mesma parte; confira o que leu antes de usar.
 - **Linha cortada na atividade** não é conflito: pule-a (seção 3).
 
 ## 7. Segredos
@@ -127,14 +146,20 @@ O original fica intocado até a prova. Cada passo só começa com o anterior con
    - mudar partes diferentes da mesma coisa em A e em B: as duas mudanças ficam; registrar atividade nas duas: cada uma mostra as linhas das duas, em ordem;
    - reservar o mesmo bloco nas duas antes de sincronizar: uma fica com ele, a outra vai para o próximo, nenhum número se repete;
    - sem o remoto (renomeie a pasta dele) e sem bloco: a coisa nasce sem número e ganha um quando ele volta;
-   - mudar o mesmo campo nas duas: nenhuma versão some em silêncio;
+   - mudar o mesmo campo nas duas: a que perdeu está na lixeira da casa que perdeu, e só dela;
    - abrir em B uma referência a um canal de A: "não existe nesta máquina".
-5. Isso prova os arquivos. `onDidChange`, `onDidSend` e `was` só rodam com a extensão ativa no tetherd: teste a sua regra com um `api.synced` de mentira, e quem vê a tela funcionando é a pessoa.
+5. Isso prova os arquivos. `onDidChange`, `onDidSend`, `was` e `conflicts` só rodam com a extensão ativa no tetherd: teste a sua regra com um `api.synced` de mentira, e quem vê a tela funcionando é a pessoa.
 
 ## 10. O que existe e o que ainda não existe
-**A sincronização** é um repositório git da pessoa, ligado por ela. Roda ao abrir o app, cerca de 30 s depois de uma mudança (também a de uma extensão), a cada 15 min, em "Sincronizar agora" e ao sair, se ficou mudança por enviar. Um ciclo tem 120 s, e cada passo do git, como o envio, 60 s. Leva perfis, configuração, atalhos, mesas, arranjo, painéis das mesas, hábitos e a pasta de cada extensão.
+**A sincronização** é um repositório git da pessoa, ligado por ela. Roda ao abrir o app, cerca de 30 s depois de uma mudança (também a de uma extensão), a cada 15 min, em "Sincronizar agora" e ao sair, se ficou mudança por enviar. Leva perfis, configuração, atalhos, mesas, arranjo, painéis das mesas, hábitos e a pasta de cada extensão.
 
-**Para extensões já existem** a pasta, o aviso nos dois sentidos, o id da máquina e a confirmação do envio: tudo em `api.synced`, desde a versão 1.17 da API das extensões.
+**Limites de tempo:**
+- O git é interrompido depois de 60 s **em silêncio**, não de 60 s no total. Cada chamada dura no máximo 10 min; com o app aberto, o ciclo inteiro também.
+- Um envio grande vai em passos de até 20 MB ou 2.000 arquivos. Interrompido, a próxima sincronização continua de onde parou.
+- Um arquivo sozinho maior que 20 MB é um passo só: cortado, recomeça do zero.
+- A busca do que veio das outras máquinas não tem passos: cortada, recomeça do zero.
+
+**Para extensões já existem** a pasta, o aviso nos dois sentidos, o id da máquina, a confirmação do envio e as versões que perderam um conflito: tudo em `api.synced`, desde a versão 1.17 da API das extensões.
 
 - **Como saber se a sua tem:** a versão está no alto de `references/api/tether-ext.d.ts` ("Extension API 1.17"), e `DaemonSynced`, no mesmo arquivo, traz cada chamada. Não achou: guarde na área local, já no formato da seção 2, e diga à pessoa que esses dados ainda moram só nesta máquina.
 - **No manifesto:** `"engines": { "tether": "^1.17" }`. Um tether mais antigo recusa a extensão com o motivo, em vez de quebrar ao chamar o que não tem.
@@ -142,14 +167,14 @@ O original fica intocado até a prova. Cada passo só começa com o anterior con
 
 | Ainda não existe | Enquanto isso |
 |---|---|
-| Escolher entre as duas versões na tela | partes pequenas, atividade por máquina e `was`; a versão que perdeu está na lixeira (seção 6) |
 | Cifrar um campo da extensão | o campo fica na área local |
 
-Se a pessoa precisa de um dos dois já, isso é mudança do núcleo: descreva-a para quem mantém o tether.
+Se a pessoa precisa disso já, é mudança do núcleo: descreva-a para quem mantém o tether.
 
 ## 11. Armadilhas
 - **Gravar a cada tecla ou a cada segundo.** Cada versão enviada fica no histórico para sempre. Grave no fim do gesto.
-- **Anexo grande.** O envio tem de caber em 60 s, e o repositório nunca emagrece. Some os tamanhos no inventário; se for muito, pergunte à pessoa antes de enviar.
-- **Pasta sem `registro.json`.** A coisa foi apagada numa máquina enquanto a outra ainda registrava atividade. Não a mostre e não a recrie.
+- **Anexo grande.** Um arquivo de mais de 20 MB vai inteiro ou recomeça, em até 10 min (seção 10), e o repositório nunca emagrece. Some os tamanhos no inventário; se for muito, pergunte à pessoa antes de enviar.
+- **Pasta sem `registro.json`.** A coisa ainda está chegando (seção 2), ou foi apagada numa máquina enquanto a outra registrava atividade. Não a mostre e não a recrie.
+- **Conflito que ninguém vê.** Extensão que não chama `conflicts()` deixa a pessoa sem saber que perdeu o que escreveu. Se ainda não tem a tela da escolha, ao menos avise.
 - **Estado da máquina dentro do registro.** "Aberta no painel 3" faz as duas máquinas brigarem pelo mesmo arquivo. Vai para a área local, ligado pelo id.
 - **Casa do tether copiada para outro computador.** Leva junto o id da máquina: as duas respondem o mesmo `machine()`, numeram no mesmo bloco e escrevem na mesma atividade, e nenhuma conferência percebe. Num computador novo, a pessoa instala o tether e liga a sincronização, em vez de copiar a pasta.
