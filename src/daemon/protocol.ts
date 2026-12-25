@@ -485,9 +485,9 @@ export type Request =
   | { t: 'decision-release'; id: number; hold: string }
   /**
    * The app offers the functions of one of its sides (app/shared/functions.ts); the list replaces that side's previous one and
-   * lasts as long as this connection. Reply: `refused`, when some were left out. `app-only` to any other client.
+   * lasts as long as this connection. `away`: that side is not there now; its functions stay findable and answer `no-app`. Reply: `refused`, when some were left out. `app-only` to any other client.
    */
-  | { t: 'functions-offer'; id: number; host: AppFunctionHost; functions: FunctionInfo[] }
+  | { t: 'functions-offer'; id: number; host: AppFunctionHost; functions: FunctionInfo[]; away?: true }
   /** The answer to a `function-call` event: `output` with `ok`, else `code` and `message` (FunctionResult). `app-only` too. */
   | { t: 'function-result'; id: number; call: string; ok: boolean; output?: unknown; code?: string; message?: string }
   /**
