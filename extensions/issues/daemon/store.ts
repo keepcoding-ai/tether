@@ -26,7 +26,7 @@
 // (no sizes, no hashes) has its issues read once more.
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
-import { REMOVED_DIR, safeAttachmentName } from '../../../app/shared/records/names.ts'
+import { REMOVED_DIR } from '../../../app/shared/records/names.ts'
 import { attachmentName } from '../../../app/shared/tether-url.ts'
 import { parseFrontmatter, stringifyFrontmatter } from '../../../app/shared/records/frontmatter.ts'
 import { base36, defaultRandom } from '../../../app/shared/records/ids.ts'
@@ -46,23 +46,15 @@ import {
   ActivityEntry, ClosedFile, emptyItems, IndexFile, issueFrontMatter, ItemsDoc, readIssue, readStoredJson,
   type AppListArgs, type ArgsOf, type ChangedItem, type IndexEntry, type Issue, type IssueAttachment, type IssueEvent, type Stage, type Summary, type Watch, type Wf,
 } from '../schema.ts'
+import { attachFail, byNewest, haystackOf, pick, wantPlainName } from './list-query.ts'
 
 /** The index is written at most this long after the first change it does not have yet. */
 export const INDEX_FLUSH_MS = 5000
 /** Issues looked at together at boot: the disk lane is shared with the rest of tetherd. */
 const BOOT_CONCURRENCY = 16
-const LIST_DEFAULT = 50
-const LIST_MAX = 200
 const ACTIVITY_DEFAULT = 50
 const ACTIVITY_MAX = 200
 const ID_TRIES = 50
-/** What an attachment refusal says: the cause and the next step. */
-const ATTACH_WORDS = {
-  'bad-name': 'o nome do arquivo não serve (vazio, escondido ou só separadores); passe name com um nome simples, como notas.md',
-  'no-source': 'não há arquivo no path dado; confira o caminho (um arquivo desta máquina, não uma pasta) e repita',
-  'no-attachment': 'não há anexo com esse nome nesta issue; veja os nomes com `read`',
-  'other-file': 'o anexo com esse nome já é outro arquivo, ou foi tirado da issue; nada foi gravado. Veja os anexos com `read`',
-} as const
 const ATTACH_ID_CHARS = 7
 
 export interface StoreOptions {
@@ -182,24 +174,10 @@ interface Step { issue: Issue; description: string; doc: ItemsDoc; changed: Chan
 
 const isMissing = (e: unknown): boolean => (e as { code?: string } | undefined)?.code === 'ENOENT'
 const reasonOf = (e: unknown): string => (e as Error | null)?.message ?? String(e)
-const fold = (s: string): string => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim()
-const haystackOf = (s: Summary): string => fold([`${issueNo(s.number)} ${s.number} issue#${s.number}`, s.title, ...s.tags, s.ownerName ?? ''].join('\n'))
 const sameTimes = (a: Times, b: Times): boolean => a.issue === b.issue && a.items === b.items
 const hashOf = (text: string): string => createHash('sha1').update(text).digest('base64url').slice(0, 16)
 /** The entry's marks, or undefined for an entry of the old format, of an older shape of summary, or open and without its watch (it has to be read again). Only shape 6 counts, for closed issues too: they also carry `started`. */
 const marksOf = (e: IndexEntry): Marks | undefined => (e.sizes && e.hashes && e.shape === 6 && (e.watch !== undefined || e.stage === 'closed') ? { mtimes: e.mtimes, sizes: e.sizes, hashes: e.hashes } : undefined)
-const pauseAsked = (q: ListQuery): boolean => q.pause !== undefined || q.batch !== undefined || q.canReturn !== undefined
-const compare = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
-
-type Position = Pick<Summary, 'updated' | 'id'>
-/** Newest first; the id breaks ties, so a cursor is exact. */
-const byNewest = (a: Position, b: Position): number => compare(b.updated, a.updated) || compare(a.id, b.id)
-
-function readCursor(cursor: string): Position {
-  const [updated, id, ...rest] = cursor.split('|')
-  if (!updated || !id || rest.length > 0 || !ISSUE_ID_RE.test(id)) throw new IssueError('bad-arg', `cursor: "${cursor}" não é um cursor de list; use o next da página anterior, ou tire o cursor para começar do início`)
-  return { updated, id }
-}
 
 export function openIssuesStore(opts: StoreOptions): IssuesStore {
   const { io } = opts
@@ -221,7 +199,6 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
   const attachDir = (id: string): string => join(root, id, 'attachments')
   /** Who put each attachment: the folder alone does not say. Hidden, so it is never listed or taken as a file name. */
   const notesPath = (dir: string): string => join(dir, '.by.json')
-  const attachFail = (code: keyof typeof ATTACH_WORDS): IssueError => new IssueError(code, ATTACH_WORDS[code])
   /** A Map, as the names come from outside: one like `__proto__` is a key like any other. */
   async function readNotes(dir: string): Promise<Map<string, FileNote>> {
     const text = await io.tryReadText(notesPath(dir))
@@ -234,11 +211,6 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
   const writeNotes = (dir: string, notes: Map<string, FileNote>): Promise<void> => io.writeTextAtomic(notesPath(dir), `${JSON.stringify(Object.fromEntries(notes))}\n`)
   const namesIn = async (dir: string): Promise<string[]> => {
     try { return (await io.readdir(dir)).filter((e) => e.isFile && !e.name.startsWith('.')).map((e) => e.name) } catch (e) { if (isMissing(e)) return []; throw e }
-  }
-  function wantPlainName(name: string): string {
-    const safe = safeAttachmentName(name)
-    if (!safe || safe !== name) throw attachFail('bad-name')
-    return safe
   }
   /** The attachment `name` as the folder spells it (a disk that does not tell the case finds it by another spelling; its block and its mark go by the real one). */
   async function attachmentOnDisk(id: string, name: string): Promise<string> {
@@ -656,37 +628,10 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
 
     async list(q = {}) {
       await ready
-      const words = fold(q.text ?? '').split(/\s+/).filter((w) => w !== '')
-      const tag = q.tag === undefined ? undefined : fold(q.tag)
-      const from = q.cursor === undefined ? undefined : readCursor(q.cursor)
-      const openOnly = q.open_only === true
-      const wanted = (stage: Stage): boolean => !(openOnly && stage === 'closed') && (q.stage?.length ? q.stage.includes(stage) : q.closed === true || stage !== 'closed')
-      const counts: Record<Stage, number> = { planning: 0, impeded: 0, doing: 0, presenting: 0, closed: 0 }
-      let hibernated = 0
-      const asked = pauseAsked(q)
-      const at = now().getTime()
-      const hits: Summary[] = []
-      const take = (s: Summary, haystack: string): void => {
-        if (q.owner !== undefined && s.owner !== q.owner) return
-        if (q.to !== undefined && s.to !== q.to) return
-        if (q.channel !== undefined && s.channel !== q.channel) return
-        if (q.desk !== undefined && s.desk !== q.desk) return
-        if (q.workflow !== undefined && s.wfFrom?.includes(q.workflow) !== true) return
-        if (q.with_you && s.withYou === 0) return
-        if (tag !== undefined && !s.tags.some((t) => fold(t) === tag)) return
-        if (!words.every((w) => haystack.includes(w))) return
-        if (q.pause !== undefined && (q.pause === 'any' ? s.pause === undefined : s.pause?.kind !== q.pause)) return
-        if (q.batch !== undefined && s.pause?.batch !== q.batch) return
-        if (q.canReturn !== undefined && (s.pause === undefined || canReturn(s.pause, (id) => closedIds.has(id), at) !== q.canReturn)) return
-        // A hibernated issue is out of sight (list and counts) unless a pause filter asks for it.
-        if (s.pause?.kind === 'hibernated' && !asked && q.with_you !== true) { hibernated++; return }
-        counts[s.stage]++
-        if (wanted(s.stage)) hits.push(s)
-      }
+      const picked = pick(q, (id) => closedIds.has(id), now().getTime())
+      const { take, counts, openOnly } = picked
       // The closed ones are read from disk only when they are listed, or when a filter decides how many of them count.
-      const filtered = q.owner !== undefined || q.to !== undefined || q.channel !== undefined || q.desk !== undefined || q.workflow !== undefined || q.with_you === true || tag !== undefined || words.length > 0 || asked
-      // `open_only` never reads them, filtered or not, and answers no count of them.
-      const read = !openOnly && (wanted('closed') || filtered) ? await closedSummaries() : undefined
+      const read = picked.needsClosed ? await closedSummaries() : undefined
       // From here on nothing awaits: the open and the closed are taken in the same instant, whatever an act did meanwhile.
       for (const { summary, haystack } of index.values()) take(summary, haystack)
       if (read === undefined) counts.closed = openOnly ? 0 : closedIds.size
@@ -696,11 +641,7 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
           if (s) take(s, haystackOf(s))
         }
       }
-      hits.sort(byNewest)
-      const rest = from === undefined ? hits : hits.filter((s) => byNewest(from, s) < 0)
-      const issues = rest.slice(0, Math.min(Math.max(1, q.limit ?? LIST_DEFAULT), LIST_MAX)).map(shown)
-      const last = issues.at(-1)
-      return { issues, total: hits.length, counts, ...(last && rest.length > issues.length ? { next: `${last.updated}|${last.id}` } : {}), hibernated, broken: brokenFolders.size }
+      return { ...picked.page(shown), broken: brokenFolders.size }
     },
 
     get: (id) => queue(id, async () => {
