@@ -20,9 +20,11 @@ import type { FixedBinding } from '../../app/renderer/keybindings-rules.ts'
 import { fileOpenFailedSituation, type OpenFileOptions } from '../../app/renderer/file-open.ts'
 import { isHtmlPath, isImagePath, isPdfPath, isPreviewablePath, isSvgPath, newPreviewPanelId, withPreview } from '../../app/shared/preview.ts'
 import { stripTether } from '../../app/shared/tether-folder.ts'
-import { cleanNoteName, isCodeMode, isModeSwitcherPlace, isNoteMode, isNoteOutlineShape, isNoteOutlineSide, isNoteRichFont, isNoteRichWidth, newNotePanelId, NOTE_COMPONENT, NOTE_TAB, noteDirOf, noteTitle, rebasePath, withNote, type CodeMode, type ModeSwitcherPlace, type NoteMode, type NoteOutlineShape, type NoteOutlineSide, type NoteRichFont, type NoteRichWidth } from '../../app/shared/notes.ts'
+import { cleanNoteName, isCodeMode, isModeSwitcherPlace, isNoteMode, isNoteOutlineShape, isNoteOutlineSide, isNoteRichFont, isNoteRichWidth, languageChoices, newNotePanelId, NOTE_COMPONENT, NOTE_TAB, noteDirOf, noteTitle, rebasePath, withNote, type CodeMode, type ModeSwitcherPlace, type NoteMode, type NoteOutlineShape, type NoteOutlineSide, type NoteRichFont, type NoteRichWidth } from '../../app/shared/notes.ts'
 import { NOTE_PREF_DEFAULTS, NOTE_PREFS, type NotePrefId, type NotePrefs } from '../../app/shared/note-prefs.ts'
 import type { IDisposable } from '../../app/shared/vscode-lifecycle.ts'
+import { withInput } from '../command-input.ts'
+import { noteActs } from './agent-acts.ts'
 import { noteConflictChoice } from './conflict-choice.ts'
 import { noteConflictSituation, noteGitignoreSituation, noteSaveAsFailedSituation } from './situations.ts'
 import { htmlPreviewLayout, imagePreviewLayout, mdPreviewLayout, noteLayout, previewPaneOptions } from './layouts.ts'
@@ -75,6 +77,16 @@ export function activate(ui: TetherUi): IDisposable[] {
 
   const notePanelOptions = (path: string) => ({ id: newNotePanelId(), component: NOTE_COMPONENT, tabComponent: NOTE_TAB, title: noteTitle(path), params: withNote(undefined, { path }) })
 
+  /** The save-as an agent asked, while it runs: why it failed is told to the agent, not to the person. */
+  let agentSave: { why?: string } | undefined
+  /** One save-as at a time, so a failure is told to whoever asked that one. */
+  let lastSaveAs: Promise<unknown> = Promise.resolve()
+  function saveInTurn(save: () => Promise<unknown>): Promise<unknown> {
+    const mine = lastSaveAs.then(save)
+    lastSaveAs = mine.catch(() => undefined)
+    return mine
+  }
+
   const noteHost: NoteHost = {
     io,
     getScheme: () => ui.theme.scheme(),
@@ -98,7 +110,10 @@ export function activate(ui: TetherUi): IDisposable[] {
     },
     onDirtyChange: panel => ui.panes.refreshTab(panel.id),
     askConflict: panel => ui.dialogs.ask(noteConflictSituation(panel.path)).then(a => noteConflictChoice(a.choice)),
-    saveAsFailed: async reason => { await ui.dialogs.ask(noteSaveAsFailedSituation(reason)) },
+    saveAsFailed: async reason => {
+      if (agentSave) { agentSave.why = reason; return }
+      await ui.dialogs.ask(noteSaveAsFailedSituation(reason))
+    },
     onSourceChange: panel => { for (const p of previewsOf(panel.path)) p.sourceChanged() },
     onScroll: panel => { for (const p of previewsOf(panel.path)) p.editorScrolled(panel) },
     onBarMenu: (_id, x, y, opener, all, rows) => ui.menus.context(x, y, rows ?? all, opener, { menu: 'note-strip', label: 'Faixa da nota', strip: false, preset: true }),
@@ -232,7 +247,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     if (!note) return
     const picked = await ipc.invoke('pickSaveAs', note.path)
     if (!picked || picked === note.path) { note.focus(); return }
-    await note.saveAs(picked)
+    await saveInTurn(() => note.saveAs(picked))
     ui.panes.refreshTab(note.id)
     note.focus()
   }
@@ -566,14 +581,33 @@ export function activate(ui: TetherUi): IDisposable[] {
     n?.setPrefOverride(id, !n.effectivePrefs()[id])
   }
 
+  const acts = noteActs(ui, {
+    note: pane => notes.get(pane),
+    noteByPath,
+    read: path => ipc.invoke('read', path),
+    openOnDesk: (path, deskId) => {
+      const born = ui.panes.openOnDesk(notePanelOptions(path), deskId)
+      if (born) ui.layout.scheduleSave()
+      return born
+    },
+    saveAs: async (pane, path) => {
+      const asked: { why?: string } = {}
+      await saveInTurn(async () => {
+        agentSave = asked
+        try { await notes.get(pane)?.saveAs(path) } finally { agentSave = undefined }
+      })
+      return asked.why
+    },
+    languages: () => languageChoices(monaco.languages.getLanguages().map(l => l.id)),
+  })
   subs.push(
     ui.commands.registerCommand('note.new', () => newNote()),
-    ui.commands.registerCommand('note.open', () => openNote()),
+    ui.commands.registerCommand('note.open', withInput(acts.open, () => openNote())),
     ui.commands.registerCommand('markdown.preview', () => { openPreview({ side: false }) }),
     ui.commands.registerCommand('markdown.preview.side', () => { openPreview({ side: true }) }),
     ui.commands.registerCommand('markdown.source', () => { const a = activeId(); if (a && previews.has(a)) openPreviewSource(a) }),
     ui.commands.registerCommand('note.save', () => { const id = activeNoteId(); return id ? notes.get(id)?.save() : undefined }),
-    ui.commands.registerCommand('note.save-as', () => saveNoteAs()),
+    ui.commands.registerCommand('note.save-as', withInput(acts.saveAs, () => saveNoteAs())),
     ui.commands.registerCommand('note.minimap', () => { const n = notes.get(activeNoteId() ?? ''); n?.setMinimapOverride(!n.minimapEnabled()) }),
     ui.commands.registerCommand('note.line-numbers', () => { const n = notes.get(activeNoteId() ?? ''); n?.setLineNumbersOverride(!n.lineNumbersEnabled()) }),
     ui.commands.registerCommand('note.line-numbers.reset', () => notes.get(activeNoteId() ?? '')?.setLineNumbersOverride(undefined)),
@@ -583,12 +617,12 @@ export function activate(ui: TetherUi): IDisposable[] {
     ui.commands.registerCommand('note.big-headings', () => toggleOwnPref('bigHeadings')),
     ui.commands.registerCommand('note.fit-narrow', () => toggleOwnPref('fitNarrow')),
     ui.commands.registerCommand('note.collapse-frontmatter', () => toggleOwnPref('collapseFrontmatter')),
-    ui.commands.registerCommand('note.prefs', () => notes.get(activeNoteId() ?? '')?.openPrefsBox()),
+    ui.commands.registerCommand('note.prefs', withInput(acts.prefs, () => notes.get(activeNoteId() ?? '')?.openPrefsBox())),
     ui.commands.registerCommand('note.prefs.reset', () => notes.get(activeNoteId() ?? '')?.resetPrefs()),
     ui.commands.registerCommand('note.mode.raw', () => notes.get(activeNoteId() ?? '')?.setMode('raw')),
     ui.commands.registerCommand('note.mode.formatted', () => notes.get(activeNoteId() ?? '')?.setMode('formatted')),
     ui.commands.registerCommand('note.mode.rich', () => notes.get(activeNoteId() ?? '')?.setMode('rich')),
-    ui.commands.registerCommand('note.language', () => notes.get(activeNoteId() ?? '')?.openLanguageBox()),
+    ui.commands.registerCommand('note.language', withInput(acts.language, () => notes.get(activeNoteId() ?? '')?.openLanguageBox())),
     ui.commands.registerCommand('note.outline', () => notes.get(activeNoteId() ?? '')?.toggleOutline()),
     ui.commands.registerCommand('note.outline.dock', () => notes.get(activeNoteId() ?? '')?.toggleOutlineDock()),
     ui.commands.registerCommand('note.find', () => notes.get(activeNoteId() ?? '')?.openFind()),
