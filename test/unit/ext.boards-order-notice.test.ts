@@ -51,7 +51,9 @@ async function bench(items: Summary[]) {
     cancel: (id: string) => { cancelled.push(id); return queue.delete(id) },
   }
   const names: Record<string, string> = { knot: 'knot', rivet: 'rivet' }
-  const orders = createOrderNotices({ delivery: delivery as never, reader: { door, now: () => NOW }, board: (id) => store.get(id), log: () => {} })
+  const logs: string[] = []
+  const notices = () => createOrderNotices({ delivery: delivery as never, reader: { door, now: () => NOW }, board: (id) => store.get(id), log: (m) => logs.push(m), file: { io: fsIo, home } })
+  const orders = notices()
   const focus = new Focus()
   const ctx = { store, door, watches: {}, now: () => NOW, names: (s: string) => names[s] ?? s, delivery, orders, focus, agents: (ref: string) => (names[ref] ? { id: ref, name: ref } : undefined) } as unknown as BoardsCtx
   const verbs = new Map<string, VerbContribution>()
@@ -59,7 +61,17 @@ async function bench(items: Summary[]) {
   const caller: VerbCaller = { slotId: 'a1', state: { slotId: 'a1', name: 'ana', kind: 'claude', cwd: 'C:/x', status: 'running' } as unknown as SlotState, via: 'mcp', proven: true }
   const call = (name: string, args: Record<string, unknown> = {}): Promise<VerbResult> => Promise.resolve(verbs.get(name)!.run(caller, args))
   const board = await store.create({ name: 'Fila', view: 'list', filter: {} })
-  return { store, ctx, call, sent, cancelled, owned, board, orders, all }
+  /** What waits in the agent's queue, which outlives the daemon. */
+  const queued = (slot: string): string[] => delivery.pending(slot).map((x) => x.id)
+  /** The daemon ends and another one starts over the same home and the same queue. */
+  const restart = async () => {
+    await ctx.orders!.dispose()
+    const next = notices()
+    ;(ctx as { orders: unknown }).orders = next
+    await next.ready
+    return next
+  }
+  return { home, store, ctx, call, sent, cancelled, owned, board, orders, all, logs, queued, restart }
 }
 
 const items5 = [sum(1), sum(2), sum(3), sum(4), sum(5)]
@@ -142,6 +154,50 @@ describe('the order notice: once, 2 s after the last move', () => {
     const body = orderNoticeOf('Fila', [...Array(50).keys()].map((i) => ({ id: `i${i}`, number: i + 1, title: `T${i}` })))
     assert.match(body, /sem interromper o que você já tem em mãos/)
     assert.match(body, /e mais 10/)
+  })
+})
+
+describe('the order notice after a restart of the daemon', () => {
+  /** A delivered list whose order moved, with the notice of it still in the agent's queue. */
+  async function waitingNotice() {
+    mock.timers.enable({ apis: ['setTimeout'] })
+    const t = await bench(items5)
+    await t.call('hand', { board: t.board.id, agent: 'knot', all: true })
+    await t.call('order', { board: t.board.id, ids: ['#1'] })
+    mock.timers.tick(ORDER_NOTICE_MS)
+    await t.orders.idle()
+    assert.equal(t.sent.length, 2)
+    return t
+  }
+
+  test('the notice that still waits is taken back before the new one goes', async () => {
+    const t = await waitingNotice()
+    const next = await t.restart()
+    await t.call('order', { board: t.board.id, ids: ['#2'] })
+    mock.timers.tick(ORDER_NOTICE_MS)
+    await next.idle()
+    assert.equal(t.sent.length, 3)
+    assert.deepEqual(t.queued('knot'), [t.sent[0]!.id, t.sent[2]!.id], 'the hand-over notice and the new order, not the old one')
+  })
+
+  test('ending the delivery takes it back', async () => {
+    const t = await waitingNotice()
+    const next = await t.restart()
+    next.forget(t.board.id, 'knot')
+    await next.idle()
+    assert.deepEqual(t.cancelled, [t.sent[1]!.id])
+  })
+
+  test('a broken file counts as empty and the notice still goes', async () => {
+    const t = await waitingNotice()
+    await t.ctx.orders!.idle()
+    await fsIo.writeTextAtomic(join(t.home, 'boards', '.notices', 'order.json'), '{ broken')
+    const next = await t.restart()
+    assert.match(t.logs.join('\n'), /order\.json/)
+    await t.call('order', { board: t.board.id, ids: ['#2'] })
+    mock.timers.tick(ORDER_NOTICE_MS)
+    await next.idle()
+    assert.equal(t.sent.length, 3)
   })
 })
 
