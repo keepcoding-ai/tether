@@ -32,6 +32,11 @@ export interface FunctionInfo {
   scope: FunctionScope
   /** The input or what it touches may hold a secret: no answer carries a value, neither an output nor an error. */
   secret?: true
+  /**
+   * What running it changes for the whole house, beyond the caller (English): "Stops it for every agent that uses it.". A
+   * warning, never a block: a search marks the function, `describe` shows the text and tetherd logs each run.
+   */
+  houseEffect?: string
 }
 
 /** The first segment is lowercase and names the family; the others also take capitals, so a command id and a setting key fit whole after it. */

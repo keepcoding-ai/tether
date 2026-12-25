@@ -9,6 +9,8 @@
 // goes only to the connection that offered the function, has its own deadline (no timer stands while nothing is called), and
 // ends at once when that connection closes.
 //
+// A function with a `houseEffect` leaves a trace in tetherd's log: who ran it, with what, and how it ended.
+//
 // Cost: each function is indexed for the search once, when it is declared or offered; the merged catalog is rebuilt on the
 // first use after a change. A closing connection touches only its own calls.
 import type { z } from 'zod'
@@ -23,6 +25,9 @@ import { invalidInputText, unknownShape, validateInput } from './validate.ts'
 /** Longer than the 3 s after which the app answers `waiting` for a command that opened a box. */
 export const APP_CALL_MS = 30_000
 const LINE_MAX = 160
+const LOG_INPUT_MAX = 400
+/** Ends the line a search shows of a function with a `houseEffect`. */
+export const HOUSE_MARK = ' [affects the whole house]'
 const HOSTS: readonly AppFunctionHost[] = ['main', 'window']
 
 /** A refusal or failure of a function with a code of its own. */
@@ -44,12 +49,12 @@ export interface CoreFunction {
 
 /** Declares a function in zod; the schemas an agent reads are derived from it. */
 export function defineFunction<A extends z.AnyZodObject>(def: {
-  id: string; title: string; description: string; scope: FunctionScope; secret?: true; input: A; output: z.ZodTypeAny
+  id: string; title: string; description: string; scope: FunctionScope; secret?: true; houseEffect?: string; input: A; output: z.ZodTypeAny
   run(caller: FunctionCaller, args: z.infer<A>): unknown
 }): CoreFunction {
-  const { id, title, description, scope, secret } = def
+  const { id, title, description, scope, secret, houseEffect } = def
   return {
-    info: { id, title, description, input: jsonSchemaOf(def.input), output: jsonSchemaOf(def.output), host: 'daemon', scope, ...(secret ? { secret } : {}) },
+    info: { id, title, description, input: jsonSchemaOf(def.input), output: jsonSchemaOf(def.output), host: 'daemon', scope, ...(secret ? { secret } : {}), ...(houseEffect ? { houseEffect } : {}) },
     run: (caller, input) => {
       const read = def.input.safeParse(input)
       // zod's own messages may quote the value: only the field is named.
@@ -87,7 +92,7 @@ function indexed(info: FunctionInfo): Indexed {
   const first = /^.*?[.!?](?=\s|$)/.exec(text)?.[0] ?? text
   return {
     info,
-    line: first.length <= LINE_MAX ? first : `${first.slice(0, LINE_MAX - 1).trimEnd()}…`,
+    line: (first.length <= LINE_MAX ? first : `${first.slice(0, LINE_MAX - 1).trimEnd()}…`) + (info.houseEffect ? HOUSE_MARK : ''),
     head: ` ${normalize(`${info.id.replace(/[.-]/g, ' ')} ${info.id} ${info.title}`)}`,
     body: normalize(text),
   }
@@ -167,8 +172,19 @@ export class FunctionRegistry {
     const e = this.catalog().get(id)
     if (!e) return { ok: false, code: 'unknown-function', message: `There is no function ${JSON.stringify(id.slice(0, 100))}. Use find to search by what you want to do.` }
     const fields = validateInput(e.info.input, input, { secret: e.info.secret === true })
-    if (fields.length > 0) return { ok: false, code: 'invalid-input', message: invalidInputText(id, fields), fields }
+    const trace = e.info.houseEffect === undefined ? undefined : (what: string): void => this.opts.log(`functions: ${callerText(caller)}: ${id} ${what}`)
+    if (fields.length > 0) {
+      trace?.(`refused, invalid input ${inputText(e.info, input)}`)
+      return { ok: false, code: 'invalid-input', message: invalidInputText(id, fields), fields }
+    }
     const args = input as Record<string, unknown>
+    trace?.(`runs with ${inputText(e.info, args)}`)
+    const r = await this.execute(e, caller, args)
+    trace?.(r.ok ? 'ended ok' : `ended ${JSON.stringify(r.code)}`)
+    return r
+  }
+
+  private async execute(e: Entry, caller: FunctionCaller, args: Record<string, unknown>): Promise<FunctionOutcome> {
     try {
       if (e.from === 'app') return await this.callApp(e.host, e.info, args)
       if (e.from === 'core') return { ok: true, output: (await e.fn.run(caller, args)) ?? null }
@@ -260,6 +276,22 @@ export class FunctionRegistry {
   }
 }
 
+/** The caller's name and id, for the log. */
+function callerText({ verb, by }: FunctionCaller): string {
+  const name = by.as ?? verb.state.name
+  return `${name ? `${JSON.stringify(name)} ` : ''}(${verb.slotId})`
+}
+
+/** The input for the log: of a secret function, only which declared fields came (an undeclared name could be the secret itself). */
+function inputText(info: FunctionInfo, input: unknown): string {
+  if (info.secret) {
+    const known = Object.keys((info.input.properties ?? {}) as object)
+    return `fields ${typeof input === 'object' && input !== null ? known.filter((k) => Object.hasOwn(input, k)).join(', ') || '(none)' : '(none)'}`
+  }
+  const text = JSON.stringify(input) ?? '{}'
+  return text.length <= LOG_INPUT_MAX ? text : `${text.slice(0, LOG_INPUT_MAX)}…`
+}
+
 const verbId = ({ verb }: RegisteredVerb): string => `${verb.ns}.${verb.name}`
 
 function verbInfo(entry: RegisteredVerb): FunctionInfo {
@@ -283,9 +315,10 @@ function readInfo(raw: unknown, host: AppFunctionHost): FunctionInfo | string {
   if (f.host !== host) return `host is not ${host}`
   if (f.scope !== 'desk' && f.scope !== 'house') return 'scope is not desk or house'
   if (f.secret !== undefined && f.secret !== true) return 'secret is not true'
+  if (f.houseEffect !== undefined && (typeof f.houseEffect !== 'string' || !f.houseEffect.trim())) return 'houseEffect is not a text'
   const bad = unknownShape(f.input)
   if (bad) return `input schema not known (${bad})`
   if ((f.input as JsonSchema).type !== 'object') return 'the input is not an object'
   if (typeof f.output !== 'object' || f.output === null || Array.isArray(f.output)) return 'no output schema'
-  return { id: f.id, title: f.title, description: f.description, input: f.input as JsonSchema, output: f.output as JsonSchema, host, scope: f.scope, ...(f.secret ? { secret: true as const } : {}) }
+  return { id: f.id, title: f.title, description: f.description, input: f.input as JsonSchema, output: f.output as JsonSchema, host, scope: f.scope, ...(f.secret ? { secret: true as const } : {}), ...(f.houseEffect !== undefined ? { houseEffect: f.houseEffect } : {}) }
 }

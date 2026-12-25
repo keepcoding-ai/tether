@@ -27,9 +27,9 @@ const info = (id: string, over: Partial<FunctionInfo> = {}): FunctionInfo => ({
   id, title: `Título de ${id}`, description: 'When needed.', input: { type: 'object', properties: {} }, output: {}, host: 'main', scope: 'house', ...over,
 })
 
-function bench(appCallMs = 5_000) {
+function bench(appCallMs = 5_000, log: (m: string) => void = () => {}) {
   const verbs = new VerbRegistry({ keys: new SlotKeys(), stateOf: () => undefined })
-  const functions = new FunctionRegistry({ verbs, log: () => {}, appCallMs })
+  const functions = new FunctionRegistry({ verbs, log, appCallMs })
   const calls: (FunctionCall & { conn: number })[] = []
   const ctx = (conn: number, client = 'app'): DoorRequestContext => ({ client, conn, send: (e) => { if (e.t === 'function-call') calls.push({ call: e.call, id: e.id, input: e.input, conn }) } })
   const offer = (list: FunctionInfo[], conn = 1, host = 'main', client = 'app') => functions.handleOffer({ t: 'functions-offer', id: 1, host, functions: list }, ctx(conn, client)) as DoorReplyBody
@@ -101,6 +101,28 @@ describe('the registry of functions', () => {
     const { functions, offer } = bench(30)
     offer([info('command.a')])
     assert.equal(failed(await functions.run(caller, 'command.a')).code, 'timeout')
+  })
+
+  test('a function with an effect on the house is marked, and each run is logged with who, what and how it ended', async () => {
+    const logs: string[] = []
+    const { functions, offer, answer, calls } = bench(5_000, (m) => logs.push(m))
+    const input = { type: 'object', properties: { value: { type: 'string' } }, required: ['value'] }
+    offer([info('setting.a', { houseEffect: 'Changes it for all.', input }), info('setting.b', { houseEffect: 'Same.', secret: true, input }), info('setting.c', { input })])
+    assert.match(functions.search('setting.a', 1)!.found[0]!.line, /affects the whole house/)
+    assert.doesNotMatch(functions.search('setting.c', 1)!.found[0]!.line, /house/)
+    assert.equal(functions.get('setting.a')!.houseEffect, 'Changes it for all.')
+    logs.length = 0
+    for (const [i, id] of ['setting.a', 'setting.b', 'setting.c'].entries()) {
+      const running = functions.run(caller, id, { value: 'v4lue' })
+      answer({ call: calls[i]!.call, ok: i !== 1, code: 'nope', message: 'v4lue' })
+      await running
+    }
+    await functions.run(caller, 'setting.b', { v4lue: 1 })
+    assert.deepEqual(logs, [
+      'functions: (s1): setting.a runs with {"value":"v4lue"}', 'functions: (s1): setting.a ended ok',
+      'functions: (s1): setting.b runs with fields value', 'functions: (s1): setting.b ended "nope"',
+      'functions: (s1): setting.b refused, invalid input fields (none)',
+    ])
   })
 
   test('the search: every word, no accents nor case, id and title before the description, in pages', () => {

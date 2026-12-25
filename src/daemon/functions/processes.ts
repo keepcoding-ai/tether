@@ -131,12 +131,14 @@ export function processFunctions(ask: (req: ProcAsk, caller: FunctionCaller) => 
     defineFunction({
       id: 'proc.stop', title: 'Parar um processo de fundo', scope: 'house',
       description: 'Stop a background process nobody needs running now. Refused when others declared a use of it or asked to wait.',
+      houseEffect: 'Stops it for everyone: the agents and the person who depend on it lose it too.',
       input: z.object({ name: Name, ...Guard }), output: One,
       run: (c, a) => one({ t: 'proc-stop', ...a }, c),
     }),
     defineFunction({
       id: 'proc.restart', title: 'Reiniciar um processo de fundo', scope: 'house',
       description: 'Stop a background process and start it again with its stored recipe, for it to take a change of code or settings. Refused when others declared a use of it or asked to wait.',
+      houseEffect: 'Everyone who depends on it loses it for a moment, and it comes back as a new run.',
       input: z.object({ name: Name, ...Guard }), output: One,
       run: async (c, a) => upOf((await ask({ t: 'proc-restart', ...a }, c)).proc!),
     }),
@@ -161,6 +163,7 @@ export function processFunctions(ask: (req: ProcAsk, caller: FunctionCaller) => 
     defineFunction({
       id: 'proc.wait', title: 'Pedir que ninguém mexa num processo por ora', scope: 'house',
       description: 'Ask the other agents not to stop, restart or delete a background process until you lift it with proc.unwait or the time comes.',
+      houseEffect: 'Every other agent is refused when it tries to stop, restart or delete it, until this is lifted.',
       input: z.object({ name: Name, reason: z.string().describe('Why they should wait.'), until: z.string().optional().describe('ISO date and time; without it, until lifted.') }), output: One,
       run: (c, a) => one({ t: 'proc-wait', ...a }, c),
     }),
@@ -185,6 +188,7 @@ export function processFunctions(ask: (req: ProcAsk, caller: FunctionCaller) => 
     defineFunction({
       id: 'proc.forget', title: 'Apagar um processo parado', scope: 'house',
       description: "Delete a stopped background process nobody needs any more. It leaves every agent's sight and goes to the person's reserve, where only she can restore it.",
+      houseEffect: 'It leaves the sight of every agent; only the person can bring it back.',
       input: z.object({ name: Name, waitMs: Guard.waitMs, force: Guard.force, override: Guard.override }),
       output: z.object({ note: z.string().optional().describe('Something worth knowing, as an adopted process that was left running.') }),
       run: async (c, a) => { const { note } = await ask({ t: 'proc-forget', ...a }, c); return note !== undefined ? { note } : {} },
