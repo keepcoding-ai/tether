@@ -48,6 +48,7 @@ Whoever asks brings the **vision**: what a person should be able to do, and what
    - `references/como-fazer-uma-prancheta.md`: how a pad is made.
    - `references/pranchetas-de-gestao.md`: the pads that manage resources with a deadline (tabs, computer, processes).
    - `references/janela-leve.md`: how anything that runs in the window stays fast with hundreds of panes open. Read it for every `renderer.js` and all CSS.
+   - `references/o-que-viaja-entre-maquinas.md`: what follows the person to another machine and what stays on this one, how to lay it out, number it, migrate it and prove it. Read it before you store any data or move data that already exists.
 
 ## The plan
 

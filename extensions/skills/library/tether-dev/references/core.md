@@ -176,6 +176,15 @@ O que o núcleo precisa saber antes de ativar a extensão vai como dado no manif
 - **Como se usa:** todo tipo de guia responde em `PaneTypeContribution.remote` (obrigatório). O tipo que chega ao aparelho (`item` ou `chat`) também se nomeia: `remoteTitle`, o nome do tipo no plural como a pessoa lê na lista (Issues, Notas, Canais), e `remoteIcon`, nome Phosphor em kebab-case; `pc-only` dispensa os dois. O que não é tipo de guia vai em `contributes.remote` (`RemoteFeatureContribution`: `id`, `use`, `title`, `icon`).
 - **O que está ligado:** `daemon.extensions.remoteCatalog()` devolve as entradas das extensões ligadas, fixas desde a ativação.
 
+## 27. O que viaja entre máquinas
+
+- **A pergunta que decide:** a pessoa espera ver isto noutra máquina? **Sim:** área sincronizada. **Não**, porque descreve a máquina (pid, janela, cache, log técnico, chave, porta, caminho absoluto): área local. Responda para cada dado que a feature guarda, antes de escolher onde gravar.
+- **Como se guarda o que viaja:** uma pasta por extensão, um arquivo por coisa, identidade aleatória. O que duas máquinas mudam mora em arquivos diferentes; registro que só cresce tem um arquivo por máquina. Número curto (`#16`) só sai de um bloco reservado para esta máquina.
+- **O que nunca viaja:** segredo em claro e caminho absoluto. Referência a algo que ficou na outra máquina mostra "não existe nesta máquina".
+- **O que viaja hoje:** perfis, configuração, atalhos, mesas, arranjo, painéis das mesas e hábitos, pelo repositório git da pessoa. O que a extensão guarda por `daemon.objects` (seção 23) fica nesta máquina.
+- **O que ainda não existe para extensões:** a pasta sincronizada própria, o aviso de mudança e a escolha do conflito na tela. Não monte um desvio: o anexo diz o que fazer enquanto isso.
+- **Antes de guardar ou migrar qualquer dado, leia** [o-que-viaja-entre-maquinas.md](./o-que-viaja-entre-maquinas.md): formato das pastas, números, conflitos, migração, prova e armadilhas.
+
 ---
 
 ## Fora do núcleo (não é este inventário)
