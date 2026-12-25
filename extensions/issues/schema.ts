@@ -54,8 +54,8 @@ export const Question = z.object({
   answer: Text.optional(), resolvedAt: At.optional(), resolvedBy: Text.optional(), resolvedByName: z.string().optional(),
 }).strict()
 
-/** What an impediment waits for: exactly one. `issue`: another one closes (`number` is its number, kept here because it never changes); `question`: one of this issue is answered; `resource`: the machine has it (`free` GB, for memory and disk); `date`: only the deadline. */
-const HoldWait = z.object({ issue: IssueId.optional(), number: z.number().int().min(1).optional(), question: idOf('q', 'q3').optional(), resource: z.enum(RESOURCES).optional(), free: z.number().positive().optional(), date: z.literal(true).optional() }).strict()
+/** What an impediment waits for: exactly one. `issue`: another one closes (`number` is its number, kept here because it never changes; 0: it has none yet); `question`: one of this issue is answered; `resource`: the machine has it (`free` GB, for memory and disk); `date`: only the deadline. */
+const HoldWait = z.object({ issue: IssueId.optional(), number: z.number().int().min(0).optional(), question: idOf('q', 'q3').optional(), resource: z.enum(RESOURCES).optional(), free: z.number().positive().optional(), date: z.literal(true).optional() }).strict()
   .refine((w) => [w.issue, w.question, w.resource, w.date].filter((v) => v !== undefined).length === 1, 'um só de issue, question, resource e date')
   .refine((w) => (w.number !== undefined) === (w.issue !== undefined), 'number (o número da issue) com issue, e só com ela')
   .refine((w) => (w.free !== undefined) === (w.resource === 'memory' || w.resource === 'disk'), 'free (GB) com resource memory ou disk, e só com eles')
@@ -337,7 +337,7 @@ export const MilestoneCounts = z.object({ done: Count, doing: Count, blocked: Co
 export const SummaryPause = Pause.extend({ canReturn: z.boolean().optional() })
 
 export const Summary = z.object({
-  id: IssueId, number: z.number().int().min(1), title: Text, stage: z.enum(STAGES), /** What the pause's kind says, derived from `pause` (its only source): the panels that only need to know whether it rests read this. */ rest: z.enum(PAUSES).optional(), pause: SummaryPause.optional(),
+  id: IssueId, /** 0: it has none yet (born with the sync on and no block of numbers confirmed). */ number: z.number().int().min(0), title: Text, stage: z.enum(STAGES), /** What the pause's kind says, derived from `pause` (its only source): the panels that only need to know whether it rests read this. */ rest: z.enum(PAUSES).optional(), pause: SummaryPause.optional(),
   owner: Text.optional(), ownerName: z.string().optional(), to: Text, toName: z.string(), openedBy: Text, openedByName: z.string(),
   tags: z.array(Text), channel: Text.optional(), /** As in `Issue`: absent, the tie counts from `created`. */ channelAt: At.optional(), desk: Text.optional(), created: At, updated: At, /** Who made the last change (absent in summaries written before it, and when nobody is known). */ updatedBy: Text.optional(), updatedByName: z.string().optional(), closedAt: At.optional(),
   /** What waits for the person; open questions; deliverables waiting, approved, and all but the parked. */
@@ -363,7 +363,7 @@ export const Summary = z.object({
   /** The impediment that shows first (open issues): the step, why, and whose turn it is (the person's, the agent the issue is for, the owner's, another issue's, the machine's). No `review`: a step blocked before impediments were kept. */
   hold: z.object({
     item: PlanId, text: z.string(), reason: z.string(), turn: z.enum(['you', 'to', 'owner', 'issue', 'machine']),
-    issue: IssueId.optional(), /** The number of `issue`. */ number: z.number().int().min(1).optional(), question: z.string().optional(), resource: z.enum(RESOURCES).optional(), review: At.optional(),
+    issue: IssueId.optional(), /** The number of `issue`. */ number: z.number().int().min(0).optional(), question: z.string().optional(), resource: z.enum(RESOURCES).optional(), review: At.optional(),
     /** The calls the owner has not answered (`Woke.n`); absent when there was none. */ calls: Count.optional(), /** What it waited for came, and the calls are for that. */ came: z.literal(true).optional(), /** The GB found then. */ free: z.number().nonnegative().optional(),
   }).optional(),
   /** The calls the owner has not answered about what has nothing on the record to bring it back (`ItemsDoc.stopped`), open issues only; 0: the time came and there was no owner to call; absent when it did not come. */

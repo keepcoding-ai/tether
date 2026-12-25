@@ -15,19 +15,19 @@ import { visionPieces } from './vision-rules.ts'
 /** The version of the format of a part. */
 const V = 1
 
-const RECORD = 'registro.json'
+export const RECORD = 'registro.json'
 const NUMBER = 'partes/numero.json'
 const STATE = 'partes/estado.json'
 const PEOPLE = 'partes/gente.json'
-const PLACE = 'partes/lugar.json'
+export const PLACE = 'partes/lugar.json'
 const TAGS = 'partes/etiquetas.json'
 const VISION = 'partes/visao.json'
 const TEXT = 'partes/descricao.json'
 const RULES = 'partes/regras.json'
-const partPath = (id: string): string => `partes/${id}.json`
-const blockPath = (id: string): string => `blocos/${id}.json`
+export const partPath = (id: string): string => `partes/${id}.json`
+export const blockPath = (id: string): string => `blocos/${id}.json`
 /** The id a part or a block is named by. */
-const idOfPath = (path: string): string | undefined => /^(?:partes|blocos)\/([^/]+)\.json$/.exec(path)?.[1]
+export const idOfPath = (path: string): string | undefined => /^(?:partes|blocos)\/([^/]+)\.json$/.exec(path)?.[1]
 
 const STAMP_KEYS = ['updated', 'updatedBy', 'updatedByName'] as const
 type StampKey = (typeof STAMP_KEYS)[number]
@@ -121,7 +121,7 @@ function sorted(v: unknown): unknown {
   return isObject(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => compare(a, b)).map(([k, x]) => [k, sorted(x)])) : v
 }
 /** The text of a part: the same value gives the same text. */
-const render = (part: Raw): string => `${JSON.stringify(sorted(part), null, 2)}\n`
+export const render = (part: Raw): string => `${JSON.stringify(sorted(part), null, 2)}\n`
 const same = (a: unknown, b: unknown): boolean => a === b || JSON.stringify(sorted(a)) === JSON.stringify(sorted(b))
 
 const kindOf = (id: string): Kind | undefined => {
@@ -196,7 +196,7 @@ function localOf(doc: ItemsDoc): LocalState {
   }
 }
 
-const isIssuePart = (path: string): boolean => (ISSUE_PARTS as readonly string[]).includes(path) || /^(?:partes|blocos)\/f-/.test(path)
+export const isIssuePart = (path: string): boolean => (ISSUE_PARTS as readonly string[]).includes(path) || /^(?:partes|blocos)\/f-/.test(path)
 
 // ---- split -----------------------------------------------------------------------------------
 
