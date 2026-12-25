@@ -1,5 +1,5 @@
-// The tetherd of the functions bench flight (functions-flight.ts): the parts src/daemon/main.ts wires together, plus the
-// fake CallerSource that makes the lean MCP entry listen. The entry's address goes to the parent over the IPC channel.
+// The tetherd of the functions bench flight (functions-flight.ts): the parts src/daemon/main.ts wires together, plus the lab's
+// answer to which being has the house. The parent registered the beings before this started.
 import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs'
 import { userInfo } from 'node:os'
 import { join } from 'node:path'
@@ -14,29 +14,20 @@ import { UserSettings } from '../../src/core/user-settings.ts'
 import { ContextService } from '../../src/daemon/context-service.ts'
 import { DoorHost } from '../../src/daemon/door/host.ts'
 import { DaemonExtensionHost } from '../../src/daemon/ext-host.ts'
-import type { CallerSource } from '../../src/daemon/functions/caller.ts'
-import { pipePath, type SlotState } from '../../src/daemon/protocol.ts'
+import { pipePath } from '../../src/daemon/protocol.ts'
 import { agentsReloader } from '../../src/daemon/reload-agents.ts'
 import { startDaemon, type Daemon } from '../../src/daemon/server.ts'
 import { createExecutor } from '../../src/exec/executor.ts'
 import { runsFromSource } from '../../app/shared/unpacked-path.ts'
 
-const CALLER = 'bench'
-const key = process.env.BENCH_MCP_KEY
-delete process.env.BENCH_MCP_KEY
-if (!key || !process.send) throw new Error('this entry is started by functions-flight.ts')
+/** The one being of the flight that has the house. */
+const WITH_HOUSE = 'being-bench'
+if (!process.send) throw new Error('this entry is started by functions-flight.ts')
 
 const home = tetherHome()
 mkdirSync(home, { recursive: true })
 const pipe = pipePath(home, userInfo().username)
 const log = (msg: string): void => appendFileSync(join(home, 'tetherd.log'), `${new Date().toISOString()} [${process.pid}] ${msg}\n`)
-
-const source: CallerSource = {
-  open: (routes) => { process.send!({ url: routes.grant(CALLER, key) }) },
-  callerOf: (id) => id === CALLER
-    ? { verb: { slotId: CALLER, state: { slotId: CALLER } as SlotState, via: 'mcp', proven: true }, by: { as: CALLER } }
-    : undefined,
-}
 
 const executor = createExecutor()
 const profileStore = new ProfileStore(home, executor, log)
@@ -44,7 +35,8 @@ const userSettings = new UserSettings(home, executor, process.env, log)
 await userSettings.fresh()
 const derived = new DerivedAgentStore(home, executor, agentRegistry, log)
 await derived.fresh()
-const door = new DoorHost({ log, ask: true })
+const door = new DoorHost({ log, ask: true, beings: true })
+door.reach.teach('house', (being) => being === WITH_HOUSE)
 const context = new ContextService({ exec: executor, home, log, compose: (...a) => executor.run('contextComposition', a) })
 agentRegistry.markLoaded()
 const extHost = new DaemonExtensionHost({
@@ -65,11 +57,11 @@ const leave = (): void => {
 }
 process.on('disconnect', leave) // the flight died: nothing of it stays behind
 process.on('message', (m: { ask?: string }) => {
-  if (m.ask === 'verbs') process.send!({ verbs: door.verbs.list('mcp').map(({ verb }) => `${verb.ns}.${verb.name}`) })
+  if (m.ask === 'verbs') process.send!({ verbs: door.verbs.list('mcp', 'being').map(({ verb }) => `${verb.ns}.${verb.name}`) })
 })
 
 daemon = await startDaemon({
-  callerSource: source, home, pipe, log, backgroundBoot: true, executor, profileStore, userSettings, onShutdown: leave,
+  home, pipe, log, backgroundBoot: true, executor, profileStore, userSettings, onShutdown: leave,
   transformPlan: extHost.transformPlan, onSlot: extHost.emitSlot, extFailed: extHost.failed, agentNames: extHost.names,
   door, context, reloadAgents: agentsReloader({ settings: userSettings, extensions: extHost, profiles: profileStore, derived }),
 })
@@ -77,3 +69,4 @@ writeFileSync(join(home, 'tetherd.pid'), `${process.pid}\n`)
 log(`bench tetherd started, pid ${process.pid}, home ${home}`)
 await door.releaseInactive(extHost.activated)
 extHost.emitStarted(daemon.adopted())
+process.send!({ ready: true })
