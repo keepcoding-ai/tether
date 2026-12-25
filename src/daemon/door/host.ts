@@ -27,6 +27,7 @@ import { SuspendWaker } from './suspend.ts'
 import { DOOR_MCP_SERVER, ENV_SLOT_KEY, type DeliveryClaim, type DoorApi, type DoorAttention, type DoorDelivery, type DoorDesks, type DoorEvents, type DoorObjects, type DoorPerson, type DoorRequests, type DoorSlots, type DoorVerbs } from './types.ts'
 import { VerbRegistry } from './verbs.ts'
 import { AskQueue, ASK_OWNER } from '../ask.ts'
+import { FunctionRegistry } from '../functions/registry.ts'
 
 export interface DoorHostOptions {
   log: (msg: string) => void
@@ -34,6 +35,8 @@ export interface DoorHostOptions {
   ask?: boolean
   /** How long `decision-hold` waits for what is under way. Default: DECISION_SETTLE_MS. */
   decisionSettleMs?: number
+  /** The deadline of a function call to the app (tests). Default: APP_CALL_MS. */
+  appCallMs?: number
 }
 
 export class DoorHost implements DoorSeams {
@@ -44,6 +47,8 @@ export class DoorHost implements DoorSeams {
   readonly slotKeys = new SlotKeys()
   /** The contributed verbs: the CLI's `verb-list`/`verb` read it here, and the MCP server (D5) reads the same one. */
   readonly verbs: VerbRegistry
+  /** Every function an agent can find and run: tetherd's own, the verbs and what the app offers. */
+  readonly functions: FunctionRegistry
   /** The desk map (D2): kept in <home>/desks.json, fed by the app's `desk-map`. */
   readonly desks: DeskService
   /** The slots service (D1): drives slots through the port, fans `stateChanged` out, answers `read-screen`. */
@@ -75,6 +80,9 @@ export class DoorHost implements DoorSeams {
     this.opts = opts
     this.suspend = new SuspendWaker({ port: () => this.portRef, panes: () => this.desks, log: (msg) => this.opts.log(msg) })
     this.verbs = new VerbRegistry({ keys: this.slotKeys, stateOf: (slotId) => this.portRef?.stateOf(slotId) })
+    this.functions = new FunctionRegistry({ verbs: this.verbs, log: (msg) => this.log(msg), ...(opts.appCallMs !== undefined ? { appCallMs: opts.appCallMs } : {}) })
+    this.requests.register('functions-offer', this.functions.handleOffer)
+    this.requests.register('function-result', this.functions.handleResult)
     this.slotsService = new SlotsService(() => this.portRef, (msg) => this.opts.log(msg), () => this.desks, () => ({ isFree: (slotId) => this.delivery.presence.isFree(slotId, Date.now(), 'user'), typedAt: (slotId) => this.delivery.presence.typedAt(slotId, 'user') }), () => this.suspend)
     this.requests.register('read-screen', this.slotsService.handleReadScreen)
     this.desks = new DeskService({ log: (msg) => this.log(msg) })
@@ -252,7 +260,7 @@ export class DoorHost implements DoorSeams {
 
   pauseReleased(slotIds?: readonly string[]): void { this.delivery.pauseReleased(slotIds) }
 
-  connClosed(conn: number): void { this.decisions.connClosed(conn); this.extRequests.connClosed(conn) }
+  connClosed(conn: number): void { this.decisions.connClosed(conn); this.functions.connClosed(conn); this.extRequests.connClosed(conn) }
   exited(slotId: string): void { this.lostMcp.delete(slotId); this.slotKeys.revoke(slotId); this.mcp.revoke(slotId); this.attentionService.exited(slotId) }
 
   forgotten(slotId: string): Promise<void> { this.lostMcp.delete(slotId); this.ask?.forgotten(slotId); this.slotKeys.revoke(slotId); this.mcp.revoke(slotId); this.slotsService.forgotten(slotId); this.suspend.forgotten(slotId); return Promise.all([this.attentionService.forgotten(slotId), this.objects.dropPane(slotId), this.delivery.forgotten(slotId)]).then(() => undefined) }

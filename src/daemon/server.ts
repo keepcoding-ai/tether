@@ -82,12 +82,15 @@ import { osUser, ProcManager, type GuardOptions } from './proc-manager.ts'
 import { AfarCaps } from './afar-caps.ts'
 import { ownerName, ProcError, WAIT_MAX_MS, type ProcAuthor, type ProcBy } from './procs.ts'
 import { DoorHost } from './door/host.ts'
+import type { CallerSource } from './functions/caller.ts'
+import { FunctionEntry } from './functions/mcp.ts'
+import { processFunctions, type ProcAskRequest } from './functions/processes.ts'
 import { retentionDaysIn, retentionMsOf } from '../../app/shared/resource-life.ts'
 import { typingOf } from './door/typing.ts'
 import { countsAsTyping } from './door/user-presence.ts'
 import { isPaneAsker, parseAsker, type Asker } from './asker.ts'
 import { askerRefusal, askerRefusalMessage, madeByAgent, type AskerIdentity } from './asker-guard.ts'
-import { DoorError, type DoorSeams, type InputMark, type InputOrigin, type SlotCreateInput, type SlotPort } from './door/port.ts'
+import { DoorError, type DoorReplyBody, type DoorSeams, type InputMark, type InputOrigin, type SlotCreateInput, type SlotPort } from './door/port.ts'
 
 /** The largest page of a `context` batch. */
 const CONTEXT_PAGE_MAX = 500
@@ -276,6 +279,11 @@ export interface DaemonOptions {
   userSettings?: UserSettings
   /** The agent door (door/host.ts): the daemon attaches its SlotPort to it and calls its hooks. Default: a door of its own, inert. */
   door?: DoorSeams
+  /**
+   * Who may call the lean MCP entry (functions/mcp.ts) and as whom. Absent, as in tetherd today: the entry does not exist and
+   * nothing listens.
+   */
+  callerSource?: CallerSource
   /** The ceilings on what is made from afar (RR5 M-2, afar-caps.ts; tests lower them). Default: AFAR_CAPS. */
   afarCaps?: AfarCaps
   /**
@@ -622,6 +630,7 @@ class DaemonImpl implements Daemon {
   private panelHostPid: number | undefined
   /** The agent door's hooks (door/port.ts); no-ops while no door service is on. */
   private readonly door: DoorSeams
+  private readonly functionEntry: FunctionEntry | undefined
   private readonly context: ContextService
   private readonly ownContext: boolean
   /** The ceilings on what is made from afar: here, the live one on a `remote` client's start of a slot made from afar. */
@@ -731,6 +740,8 @@ class DaemonImpl implements Daemon {
     this.ownContext = opts.context === undefined
     this.context = opts.context ?? new ContextService({ exec: this.executor, home: opts.home, log: this.log, compose: (...a) => this.executor.run('contextComposition', a) })
     this.door.attach(this.slotPort())
+    this.door.functions?.declare(processFunctions((req, caller) => this.procAsk({ ...req, id: 0, by: caller.by } as ProcAskRequest, 'cli', () => true)))
+    if (opts.callerSource && this.door.functions) this.functionEntry = new FunctionEntry({ registry: this.door.functions, source: opts.callerSource, log: this.log })
   }
 
   /** The slot operations the agent door drives: the same methods the pipe's requests run. */
@@ -917,6 +928,7 @@ class DaemonImpl implements Daemon {
     const relaunch = this.relaunchAtBoot(metas, ownedElsewhere)
     this.booting = Promise.all([hydration, relaunch]).then(() => undefined)
     await served
+    if (!this.closing) await this.functionEntry?.open().catch((e: Error) => this.log(`functions: the entry was not opened (${e.message})`))
     if (this.memoryIntervalMs > 0) {
       this.memoryTimer = setInterval(perf.wrap('timer:memory', () => void this.sampleMemory()), this.memoryIntervalMs)
       this.memoryTimer.unref()
@@ -1439,6 +1451,7 @@ class DaemonImpl implements Daemon {
     if (this.closing) return
     this.closing = true
     perf.stop()
+    await this.functionEntry?.close()
     try { await this.door.closing?.() } catch (e) { this.log(`door closing: ${(e as Error).message}`) }
     if (this.memoryTimer) clearInterval(this.memoryTimer)
     if (this.memoryKick) clearTimeout(this.memoryKick)
@@ -3078,47 +3091,22 @@ class DaemonImpl implements Daemon {
         await this.store.flush(slotMetaPath(this.home, slot.meta.slotId)) // barrier: the profile is on disk before the reply
         return { t: 'ok', id, slot: this.stateOf(slot) }
       }
-      case 'proc-list': {
-        // `mine`: the caller's own name decides; a caller with no name owns nothing (never "all").
-        const mine = req.mine === true ? (ownerName(this.procAuthor(req.by, client.kind)) ?? '') : undefined
-        const owner = mine ?? (typeof req.owner === 'string' ? req.owner : undefined)
-        if (owner !== undefined && !owner.trim()) return { t: 'ok', id, procs: [] }
-        return { t: 'ok', id, procs: await this.procs.list(owner !== undefined ? { owner } : {}) }
-      }
-      case 'proc-info': {
-        const { proc, events } = await this.procAct(() => this.procs.info(req.name))
-        return { t: 'ok', id, proc, events }
-      }
+      case 'proc-list':
+      case 'proc-info':
       case 'proc-start':
-        return { t: 'ok', id, proc: await this.procAct(() => this.procs.start(req.name, req.recipe, req.by, client.kind, req.force === true, client.kind === 'remote' ? req.device : undefined, client.kind === 'remote' ? undefined : req.note, client.kind !== 'remote' && typeof req.lease === 'string' ? { duration: req.lease, reason: typeof req.leaseReason === 'string' ? req.leaseReason : '' } : undefined, this.byAgent(client))) }
-      case 'proc-note':
-        return { t: 'ok', id, proc: await this.procAct(() => this.procs.note(String(req.name), req.note, req.by, client.kind)) }
       case 'proc-stop':
-        return { t: 'ok', id, proc: await this.procAct(() => this.procs.stop(req.name, optText(req.reason), req.by, client.kind, guardOf(req))) }
       case 'proc-restart':
-        return { t: 'ok', id, proc: await this.procAct(() => this.procs.restart(req.name, optText(req.reason), req.by, client.kind, guardOf(req), this.byAgent(client))) }
-      case 'proc-wait':
-        return { t: 'ok', id, proc: await this.procAct(() => this.procs.wait(req.name, { reason: req.reason, until: req.until }, req.by, client.kind)) }
-      case 'proc-unwait':
-        return { t: 'ok', id, proc: await this.procAct(() => this.procs.unwait(req.name, req.by, client.kind)) }
+      case 'proc-note':
       case 'proc-use':
-        return { t: 'ok', id, proc: await this.procAct(() => this.procs.use(req.name, typeof req.duration === 'string' ? req.duration : undefined, typeof req.purpose === 'string' ? req.purpose : undefined, req.by, client.kind)) }
+      case 'proc-release':
+      case 'proc-wait':
+      case 'proc-unwait':
       case 'proc-lease':
-        return { t: 'ok', id, proc: await this.procAct(() => this.procs.lease(req.name, typeof req.duration === 'string' ? req.duration : undefined, typeof req.reason === 'string' ? req.reason : undefined, req.by, client.kind)) }
-      case 'proc-release': {
-        const r = await this.procAct(() => this.procs.release(req.name, req.by, client.kind))
-        return { t: 'ok', id, proc: r.proc, released: r.released }
-      }
-      case 'proc-memory':
-        return { t: 'ok', id, memory: systemMemory() }
-      case 'proc-ports':
-        return { t: 'ok', id, ports: await this.procAct(() => this.procs.ports(req.check)) }
       case 'proc-adopt':
-        return { t: 'ok', id, proc: await this.procAct(() => this.procs.adoptExternal(String(req.name), Number(req.pid), req.recipe, req.by, client.kind, client.kind === 'remote' ? undefined : req.note, this.byAgent(client))) }
-      case 'proc-forget': {
-        const note = await this.procAct(() => this.procs.forget(req.name, req.by, client.kind, guardOf(req)))
-        return { t: 'ok', id, ...(note ? { note } : {}) }
-      }
+      case 'proc-forget':
+      case 'proc-ports':
+      case 'proc-memory':
+        return { t: 'ok', id, ...await this.procAsk(req, client.kind, () => this.byAgent(client)) }
       case 'proc-seen':
         await this.procAct(() => this.procs.seen(req.name))
         return { t: 'ok', id }
@@ -3174,8 +3162,58 @@ class DaemonImpl implements Daemon {
         const t = String((req as { t?: unknown }).t)
         const handler = this.door.requestHandler(t)
         if (!handler) throw new RequestError('bad-request', `mensagem desconhecida: ${t}`)
-        const body = await handler(req as unknown as { t: string; id: number } & Record<string, unknown>, { client: client.kind, conn: client.conn })
+        const body = await handler(req as unknown as { t: string; id: number } & Record<string, unknown>, { client: client.kind, conn: client.conn, send: (event) => this.send(client, event) })
         return { ...body, t: 'ok', id }
+      }
+    }
+  }
+
+  /**
+   * The acts on processes that an agent may do: one body for the pipe's requests and for the functions (functions/processes.ts).
+   * `byAgent`: whoever asks is an agent, or proves nothing.
+   */
+  private async procAsk(req: ProcAskRequest, kind: string | undefined, byAgent: () => boolean): Promise<DoorReplyBody> {
+    switch (req.t) {
+      case 'proc-list': {
+        // `mine`: the caller's own name decides; a caller with no name owns nothing (never "all").
+        const mine = req.mine === true ? (ownerName(this.procAuthor(req.by, kind)) ?? '') : undefined
+        const owner = mine ?? (typeof req.owner === 'string' ? req.owner : undefined)
+        if (owner !== undefined && !owner.trim()) return { procs: [] }
+        return { procs: await this.procs.list(owner !== undefined ? { owner } : {}) }
+      }
+      case 'proc-info': {
+        const { proc, events } = await this.procAct(() => this.procs.info(req.name))
+        return { proc, events }
+      }
+      case 'proc-start':
+        return { proc: await this.procAct(() => this.procs.start(req.name, req.recipe, req.by, kind, req.force === true, kind === 'remote' ? req.device : undefined, kind === 'remote' ? undefined : req.note, kind !== 'remote' && typeof req.lease === 'string' ? { duration: req.lease, reason: typeof req.leaseReason === 'string' ? req.leaseReason : '' } : undefined, byAgent())) }
+      case 'proc-note':
+        return { proc: await this.procAct(() => this.procs.note(String(req.name), req.note, req.by, kind)) }
+      case 'proc-stop':
+        return { proc: await this.procAct(() => this.procs.stop(req.name, optText(req.reason), req.by, kind, guardOf(req))) }
+      case 'proc-restart':
+        return { proc: await this.procAct(() => this.procs.restart(req.name, optText(req.reason), req.by, kind, guardOf(req), byAgent())) }
+      case 'proc-wait':
+        return { proc: await this.procAct(() => this.procs.wait(req.name, { reason: req.reason, until: req.until }, req.by, kind)) }
+      case 'proc-unwait':
+        return { proc: await this.procAct(() => this.procs.unwait(req.name, req.by, kind)) }
+      case 'proc-use':
+        return { proc: await this.procAct(() => this.procs.use(req.name, typeof req.duration === 'string' ? req.duration : undefined, typeof req.purpose === 'string' ? req.purpose : undefined, req.by, kind)) }
+      case 'proc-lease':
+        return { proc: await this.procAct(() => this.procs.lease(req.name, typeof req.duration === 'string' ? req.duration : undefined, typeof req.reason === 'string' ? req.reason : undefined, req.by, kind)) }
+      case 'proc-release': {
+        const r = await this.procAct(() => this.procs.release(req.name, req.by, kind))
+        return { proc: r.proc, released: r.released }
+      }
+      case 'proc-memory':
+        return { memory: systemMemory() }
+      case 'proc-ports':
+        return { ports: await this.procAct(() => this.procs.ports(req.check)) }
+      case 'proc-adopt':
+        return { proc: await this.procAct(() => this.procs.adoptExternal(String(req.name), Number(req.pid), req.recipe, req.by, kind, kind === 'remote' ? undefined : req.note, byAgent())) }
+      case 'proc-forget': {
+        const note = await this.procAct(() => this.procs.forget(req.name, req.by, kind, guardOf(req)))
+        return { ...(note ? { note } : {}) }
       }
     }
   }

@@ -2,6 +2,7 @@
 // Transport: a named pipe (Windows) / unix socket, newline-delimited JSON, one message per line.
 // Terminal bytes travel as UTF-8 strings (node-pty emits strings).
 
+import type { AppFunctionHost, FunctionCall, FunctionInfo, FunctionRefused } from '../../app/shared/functions.ts'
 import type { ReportedFailure } from '../../app/shared/external-faults.ts'
 import type { ProcProblem } from './proc-problems.ts'
 import type { AgentName, Binding, SlotCreator, SlotWant } from '../core/event.ts'
@@ -483,6 +484,13 @@ export type Request =
   /** Drops that hold, also one still opening. One that is not there is `ok`. */
   | { t: 'decision-release'; id: number; hold: string }
   /**
+   * The app offers the functions of one of its sides (app/shared/functions.ts); the list replaces that side's previous one and
+   * lasts as long as this connection. Reply: `refused`, when some were left out. `app-only` to any other client.
+   */
+  | { t: 'functions-offer'; id: number; host: AppFunctionHost; functions: FunctionInfo[] }
+  /** The answer to a `function-call` event: `output` with `ok`, else `code` and `message` (FunctionResult). `app-only` too. */
+  | { t: 'function-result'; id: number; call: string; ok: boolean; output?: unknown; code?: string; message?: string }
+  /**
    * Politely ask agents to stop at a safe point. One batch at a time: with one active, the slots not yet in it are added
    * to it (`pause-active` only when none is). `slotIds`: those slots (unknown, shell, dead, asleep or suspended ones stay
    * out; an idle agent enters already stopped); omitted = every agent slot mid-turn (`turn === 'busy'`). `deadlineMs`:
@@ -672,6 +680,8 @@ export type Reply =
       objects?: { desk: Record<string, Record<string, unknown>>; pane: Record<string, Record<string, unknown>> }
       /** ext-request: what the extension's handler returned (any JSON). */
       result?: unknown
+      /** functions-offer: the functions left out of the offer, and why. */
+      refused?: FunctionRefused[]
       /** place-for-agent: the desk and why (`core/desk-affinity`'s `PlacementWhy`); null when there is none. */
       placement?: { deskId: string; why: string } | null
       /** habits: the habit of the asked desk and the overall one (`src/daemon/door/habits.ts`). */
@@ -709,5 +719,7 @@ export type Event =
   | { t: 'object'; ext: string; kind: ObjectKind; objectId: string; key: string; value?: unknown }
   /** Agent door: an event of the daemon half of extension `ext` (its `events.emit(name, payload)`), to every client. */
   | { t: 'ext-event'; ext: string; name: string; payload?: unknown }
+  /** Run one of the functions this connection offered and answer with `function-result`. Only to that connection. */
+  | ({ t: 'function-call' } & FunctionCall)
 
 export type DaemonMessage = Reply | Event

@@ -1,0 +1,291 @@
+// The one registry of functions: what an agent can find, read and run, from three sources.
+//   core    declared in tetherd, in zod (`declare`)
+//   verbs   the VerbRegistry of the agent door: each verb with the `mcp` exit is the function `<ns>.<name>`, read from there
+//           whenever the verbs change, never declared again
+//   app     what a side of the app (its main process, its window) offered over the pipe, for as long as its connection lives
+// An id has one owner: tetherd's own first, then the side of the app that offered it first; the rest of an offer stands.
+//
+// The functions of a side that left stay findable: running one answers `no-app` with what has to be open. A call to the app
+// goes only to the connection that offered the function, has its own deadline (no timer stands while nothing is called), and
+// ends at once when that connection closes.
+//
+// Cost: each function is indexed for the search once, when it is declared or offered; the merged catalog is rebuilt on the
+// first use after a change. A closing connection touches only its own calls.
+import type { z } from 'zod'
+import { isFunctionId, type AppFunctionHost, type FunctionCall, type FunctionInfo, type FunctionOutcome, type FunctionRefused, type FunctionScope, type JsonSchema } from '../../../app/shared/functions.ts'
+import { toDisposable, type IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
+import { jsonSchemaOf } from '../../core/json-schema.ts'
+import { DoorError, type DoorReplyBody, type DoorRequestContext, type DoorRequestHandler } from '../door/port.ts'
+import type { RegisteredVerb, VerbRegistry } from '../door/verbs.ts'
+import type { FunctionCaller } from './caller.ts'
+import { invalidInputText, unknownShape, validateInput } from './validate.ts'
+
+/** Longer than the 3 s after which the app answers `waiting` for a command that opened a box. */
+export const APP_CALL_MS = 30_000
+const LINE_MAX = 160
+const HOSTS: readonly AppFunctionHost[] = ['main', 'window']
+
+/** A refusal or failure of a function with a code of its own. */
+export class FunctionError extends Error {
+  readonly code: string
+  constructor(code: string, message: string) {
+    super(message)
+    this.name = 'FunctionError'
+    this.code = code
+  }
+}
+
+/** A function of tetherd's own. */
+export interface CoreFunction {
+  info: FunctionInfo
+  /** Gets the input already validated. What it throws is the error, with its `code` when it has one. */
+  run(caller: FunctionCaller, input: Record<string, unknown>): unknown
+}
+
+/** Declares a function in zod; the schemas an agent reads are derived from it. */
+export function defineFunction<A extends z.AnyZodObject>(def: {
+  id: string; title: string; description: string; scope: FunctionScope; secret?: true; input: A; output: z.ZodTypeAny
+  run(caller: FunctionCaller, args: z.infer<A>): unknown
+}): CoreFunction {
+  const { id, title, description, scope, secret } = def
+  return {
+    info: { id, title, description, input: jsonSchemaOf(def.input), output: jsonSchemaOf(def.output), host: 'daemon', scope, ...(secret ? { secret } : {}) },
+    run: (caller, input) => {
+      const read = def.input.safeParse(input)
+      // zod's own messages may quote the value: only the field is named.
+      if (!read.success) throw new FunctionError('invalid-input', `Nothing was run: ${id} did not accept ${read.error.issues.map((i) => i.path.join('.') || 'the input').join(', ')}. Call describe to see the schema.`)
+      return def.run(caller, read.data)
+    },
+  }
+}
+
+/** The output of a verb that declares no schema: its text, and its data unless the text says it all. */
+const VERB_OUTPUT: JsonSchema = { type: 'object', properties: { text: { type: 'string' }, data: { type: 'object' } }, required: ['text'] }
+
+interface Indexed {
+  info: FunctionInfo
+  /** What a search shows. */
+  line: string
+  /** Normalized for the search: id and title, and the description. */
+  head: string
+  body: string
+}
+type Entry = Indexed & ({ from: 'core'; fn: CoreFunction } | { from: 'verb'; verb: RegisteredVerb } | { from: 'app'; host: AppFunctionHost })
+
+/** One side's last offer. `conn` is absent once its connection closed. */
+interface Offer { list: readonly Indexed[]; ids: ReadonlySet<string>; conn?: Conn }
+/** A connection of the app that offered something, with the calls it owes an answer to. */
+interface Conn { id: number; send(call: FunctionCall): void; calls: Map<string, (r: FunctionOutcome) => void> }
+
+export interface FoundFunction { id: string; title: string; line: string }
+
+/** Lowercase, with no accents: how both the words asked and the functions are compared. */
+const normalize = (s: string): string => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+
+function indexed(info: FunctionInfo): Indexed {
+  const text = info.description.replace(/\s+/g, ' ').trim()
+  const first = /^.*?[.!?](?=\s|$)/.exec(text)?.[0] ?? text
+  return {
+    info,
+    line: first.length <= LINE_MAX ? first : `${first.slice(0, LINE_MAX - 1).trimEnd()}…`,
+    head: ` ${normalize(`${info.id.replace(/[.-]/g, ' ')} ${info.id} ${info.title}`)}`,
+    body: normalize(text),
+  }
+}
+
+/** How well every word matches; undefined when one is nowhere. Each word found only in the description weighs over any gain in the head. */
+function scoreOf(e: Indexed, words: readonly string[]): number | undefined {
+  let score = 0
+  for (const w of words) {
+    if (e.head.includes(` ${w}`)) score += 2
+    else if (e.head.includes(w)) score += 1
+    else if (e.body.includes(w)) score -= 1000
+    else return undefined
+  }
+  return score
+}
+
+export interface FunctionRegistryOptions {
+  verbs: VerbRegistry
+  log(msg: string): void
+  /** The deadline of a call to the app (tests). Default APP_CALL_MS. */
+  appCallMs?: number
+}
+
+export class FunctionRegistry {
+  private readonly opts: FunctionRegistryOptions
+  private readonly core = new Map<string, Indexed & { fn: CoreFunction }>()
+  private readonly offers = new Map<AppFunctionHost, Offer>()
+  private readonly conns = new Map<number, Conn>()
+  /** The merged functions, ordered by id; undefined after a change. */
+  private merged: ReadonlyMap<string, Entry> | undefined
+  private callSeq = 0
+
+  constructor(opts: FunctionRegistryOptions) {
+    this.opts = opts
+    opts.verbs.onDidChange(() => { this.merged = undefined })
+  }
+
+  /** Functions of tetherd's own. An id already declared, or a schema the validator does not know, is a bug: it throws. */
+  declare(functions: readonly CoreFunction[]): IDisposable {
+    for (const { info } of functions) {
+      const bad = !isFunctionId(info.id) ? 'id' : this.core.has(info.id) ? 'already declared' : unknownShape(info.input)
+      if (bad) throw new Error(`function ${info.id}: ${bad}`)
+    }
+    for (const fn of functions) this.core.set(fn.info.id, { ...indexed(fn.info), fn })
+    this.merged = undefined
+    return toDisposable(() => { for (const fn of functions) this.core.delete(fn.info.id); this.merged = undefined })
+  }
+
+  get(id: string): FunctionInfo | undefined { return this.catalog().get(id)?.info }
+  list(): FunctionInfo[] { return [...this.catalog().values()].map((e) => e.info) }
+
+  /**
+   * The functions in which every word of `text` is found, best first: words in the id or title before words only in the
+   * description. No word: all of them, by id. `after`: the id the previous page ended with; undefined when it is not there any more.
+   */
+  search(text: string, limit: number, after?: string): { found: FoundFunction[]; total: number; next?: string } | undefined {
+    const words = normalize(text).split(/\s+/).filter(Boolean)
+    const hits: { e: Entry; score: number }[] = []
+    for (const e of this.catalog().values()) {
+      const score = scoreOf(e, words)
+      if (score !== undefined) hits.push({ e, score })
+    }
+    hits.sort((a, b) => b.score - a.score) // stable: equal ones stay by id
+    const from = after === undefined ? 0 : hits.findIndex((h) => h.e.info.id === after) + 1
+    if (after !== undefined && from === 0) return undefined
+    const page = hits.slice(from, from + limit)
+    return {
+      found: page.map(({ e }) => ({ id: e.info.id, title: e.info.title, line: e.line })),
+      total: hits.length,
+      ...(from + limit < hits.length ? { next: page.at(-1)!.e.info.id } : {}),
+    }
+  }
+
+  /** Validates and runs. Never rejects. */
+  async run(caller: FunctionCaller, id: string, input: unknown = {}): Promise<FunctionOutcome> {
+    const e = this.catalog().get(id)
+    if (!e) return { ok: false, code: 'unknown-function', message: `There is no function ${JSON.stringify(id.slice(0, 100))}. Use find to search by what you want to do.` }
+    const fields = validateInput(e.info.input, input, { secret: e.info.secret === true })
+    if (fields.length > 0) return { ok: false, code: 'invalid-input', message: invalidInputText(id, fields), fields }
+    const args = input as Record<string, unknown>
+    try {
+      if (e.from === 'app') return await this.callApp(e.host, e.info, args)
+      if (e.from === 'core') return { ok: true, output: (await e.fn.run(caller, args)) ?? null }
+      return await this.runVerb(e.verb, caller, args)
+    } catch (err) {
+      const code = (err as { code?: unknown } | null)?.code
+      return { ok: false, code: typeof code === 'string' && code ? code : 'failed', message: err instanceof Error ? err.message : String(err) }
+    }
+  }
+
+  // ---- the app's side of the pipe --------------------------------------------------------------
+
+  /** `functions-offer`: replaces what that side had offered. */
+  readonly handleOffer: DoorRequestHandler = (req, ctx): DoorReplyBody => {
+    const { conn, send } = appOf(ctx)
+    const host = req.host as AppFunctionHost
+    if (!HOSTS.includes(host)) throw new DoorError('bad-request', 'functions-offer pede host: main ou window')
+    if (!Array.isArray(req.functions)) throw new DoorError('bad-request', 'functions-offer pede a lista functions')
+    const taken = new Set([...this.core.keys(), ...this.opts.verbs.list('mcp').map(verbId)])
+    for (const [other, o] of this.offers) if (other !== host) for (const id of o.ids) taken.add(id)
+    const list: Indexed[] = []
+    const refused: FunctionRefused[] = []
+    for (const raw of req.functions as unknown[]) {
+      const read = readInfo(raw, host)
+      const why = typeof read === 'string' ? read : taken.has(read.id) ? 'the id already has an owner' : undefined
+      if (why !== undefined) { refused.push({ id: String((raw as { id?: unknown } | null)?.id ?? ''), why }); continue }
+      const info = read as FunctionInfo
+      taken.add(info.id)
+      list.push(indexed(info))
+    }
+    let c = this.conns.get(conn)
+    if (!c) this.conns.set(conn, c = { id: conn, send: (call) => send({ t: 'function-call', ...call }), calls: new Map() })
+    this.offers.set(host, { list, ids: new Set(list.map((e) => e.info.id)), conn: c })
+    this.merged = undefined
+    this.opts.log(`functions: ${host} offers ${list.length}${refused.length > 0 ? `; left out: ${refused.slice(0, 10).map((r) => `${r.id} (${r.why})`).join(', ')}${refused.length > 10 ? ', …' : ''}` : ''}`)
+    return refused.length > 0 ? { refused } : {}
+  }
+
+  /** `function-result`: only from the connection the call went to; one for a call already over is ignored. */
+  readonly handleResult: DoorRequestHandler = (req, ctx): DoorReplyBody => {
+    const { conn } = appOf(ctx)
+    if (typeof req.call !== 'string' || typeof req.ok !== 'boolean') throw new DoorError('bad-request', 'function-result pede call e ok')
+    this.conns.get(conn)?.calls.get(req.call)?.(req.ok
+      ? { ok: true, output: req.output ?? null }
+      : { ok: false, code: typeof req.code === 'string' && req.code ? req.code : 'failed', message: typeof req.message === 'string' ? req.message : '' })
+    return {}
+  }
+
+  connClosed(conn: number): void {
+    const c = this.conns.get(conn)
+    if (!c) return
+    this.conns.delete(conn)
+    for (const offer of this.offers.values()) if (offer.conn === c) delete offer.conn
+    for (const end of [...c.calls.values()]) end({ ok: false, code: 'app-gone', message: 'The tether app closed or restarted during the call: it may or may not have been done. Check before repeating it.' })
+  }
+
+  // ---- inside ----------------------------------------------------------------------------------
+
+  private callApp(host: AppFunctionHost, info: FunctionInfo, input: Record<string, unknown>): Promise<FunctionOutcome> {
+    const conn = this.offers.get(host)?.conn
+    if (!conn) return Promise.resolve({ ok: false, code: 'no-app', message: `Nothing was run: ${info.id} runs in ${host === 'window' ? 'the window of the tether app' : 'the tether app'}, which is not open. Ask the person to open it, then try again.` })
+    const call = `f${++this.callSeq}`
+    const ms = this.opts.appCallMs ?? APP_CALL_MS
+    return new Promise((resolve) => {
+      const end = (r: FunctionOutcome): void => { clearTimeout(timer); conn.calls.delete(call); resolve(r) }
+      const timer = setTimeout(() => end({ ok: false, code: 'timeout', message: `The tether app did not answer ${info.id} in ${Math.round(ms / 1000)} s: it may or may not have been done. Check before repeating it.` }), ms)
+      conn.calls.set(call, end)
+      conn.send({ call, id: info.id, input })
+    })
+  }
+
+  private async runVerb(entry: RegisteredVerb, caller: FunctionCaller, args: Record<string, unknown>): Promise<FunctionOutcome> {
+    const r = await this.opts.verbs.run(entry, caller.verb, args)
+    const data = typeof r.data === 'object' && r.data !== null && !Array.isArray(r.data) ? r.data as Record<string, unknown> : undefined
+    if (r.isError) return { ok: false, code: typeof data?.error === 'string' ? data.error : 'failed', message: r.text }
+    if (entry.verb.outputSchema && data) return { ok: true, output: data }
+    return { ok: true, output: { text: r.text, ...(data && !entry.verb.textComplete ? { data } : {}) } }
+  }
+
+  private catalog(): ReadonlyMap<string, Entry> {
+    if (this.merged) return this.merged
+    const all = new Map<string, Entry>()
+    const add = (e: Entry): void => { if (!all.has(e.info.id)) all.set(e.info.id, e) }
+    for (const e of this.core.values()) add({ ...e, from: 'core' })
+    for (const verb of this.opts.verbs.list('mcp')) add({ ...indexed(verbInfo(verb)), from: 'verb', verb })
+    for (const host of HOSTS) for (const e of this.offers.get(host)?.list ?? []) add({ ...e, from: 'app', host })
+    this.merged = new Map([...all].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+    return this.merged
+  }
+}
+
+const verbId = ({ verb }: RegisteredVerb): string => `${verb.ns}.${verb.name}`
+
+function verbInfo(entry: RegisteredVerb): FunctionInfo {
+  const { verb } = entry
+  return { id: verbId(entry), title: verb.help, description: verb.description, input: verb.input, output: verb.outputSchema ?? VERB_OUTPUT, host: 'daemon', scope: 'house' }
+}
+
+/** Only the app offers functions and answers for them, from a connection tetherd can call back. */
+function appOf(ctx: DoorRequestContext): { conn: number; send: NonNullable<DoorRequestContext['send']> } {
+  if (ctx.client !== 'app' || ctx.conn === undefined || !ctx.send) throw new DoorError('app-only', 'só o app do tether oferece funções')
+  return { conn: ctx.conn, send: ctx.send }
+}
+
+/** An offered function with only the fields of the contract, or why it cannot be taken. */
+function readInfo(raw: unknown, host: AppFunctionHost): FunctionInfo | string {
+  if (typeof raw !== 'object' || raw === null) return 'not an object'
+  const f = raw as Partial<Record<keyof FunctionInfo, unknown>>
+  if (!isFunctionId(f.id)) return 'malformed id'
+  if (typeof f.title !== 'string' || !f.title.trim()) return 'no title'
+  if (typeof f.description !== 'string' || !f.description.trim()) return 'no description'
+  if (f.host !== host) return `host is not ${host}`
+  if (f.scope !== 'desk' && f.scope !== 'house') return 'scope is not desk or house'
+  if (f.secret !== undefined && f.secret !== true) return 'secret is not true'
+  const bad = unknownShape(f.input)
+  if (bad) return `input schema not known (${bad})`
+  if ((f.input as JsonSchema).type !== 'object') return 'the input is not an object'
+  if (typeof f.output !== 'object' || f.output === null || Array.isArray(f.output)) return 'no output schema'
+  return { id: f.id, title: f.title, description: f.description, input: f.input as JsonSchema, output: f.output as JsonSchema, host, scope: f.scope, ...(f.secret ? { secret: true as const } : {}) }
+}

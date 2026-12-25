@@ -1,0 +1,164 @@
+// The registry of functions (src/daemon/functions/registry.ts) and its validator, with no tetherd: the three sources in one
+// catalog, the app's offer living as long as its connection, the calls to it, the search over hundreds of functions, and
+// refusals that teach without ever repeating what a secret function received.
+import assert from 'node:assert/strict'
+import { describe, test } from 'node:test'
+import { z } from 'zod'
+import { BOARD_VERBS, inputOf as boardInput } from '../../extensions/boards/daemon/verbs.ts'
+import { CHANNEL_VERBS } from '../../extensions/channels/daemon/verbs.ts'
+import { AGENT_VERBS } from '../../extensions/for-agents/daemon/verbs.ts'
+import { inputOf as issueInput, ISSUE_VERBS } from '../../extensions/issues/daemon/verbs.ts'
+import type { FunctionCall, FunctionInfo, FunctionOutcome } from '../../app/shared/functions.ts'
+import type { DoorReplyBody, DoorRequestContext } from '../../src/daemon/door/port.ts'
+import { SlotKeys } from '../../src/daemon/door/slot-key.ts'
+import type { VerbContribution } from '../../src/daemon/door/types.ts'
+import { VerbRegistry } from '../../src/daemon/door/verbs.ts'
+import type { FunctionCaller } from '../../src/daemon/functions/caller.ts'
+import { defineFunction, FunctionRegistry } from '../../src/daemon/functions/registry.ts'
+import { unknownShape, validateInput } from '../../src/daemon/functions/validate.ts'
+import type { SlotState } from '../../src/daemon/protocol.ts'
+
+const caller: FunctionCaller = { verb: { slotId: 's1', state: { slotId: 's1' } as SlotState, via: 'mcp', proven: true }, by: { slotId: 's1' } }
+const verb = (name: string, over: Partial<VerbContribution> = {}): VerbContribution => ({
+  ns: 'probe', name, description: `Use ${name} for this. More text.`, help: `verbo ${name}`,
+  input: { type: 'object', properties: { text: { type: 'string' } } }, run: () => ({ text: name }), ...over,
+})
+const info = (id: string, over: Partial<FunctionInfo> = {}): FunctionInfo => ({
+  id, title: `Título de ${id}`, description: 'When needed.', input: { type: 'object', properties: {} }, output: {}, host: 'main', scope: 'house', ...over,
+})
+
+function bench(appCallMs = 5_000) {
+  const verbs = new VerbRegistry({ keys: new SlotKeys(), stateOf: () => undefined })
+  const functions = new FunctionRegistry({ verbs, log: () => {}, appCallMs })
+  const calls: (FunctionCall & { conn: number })[] = []
+  const ctx = (conn: number, client = 'app'): DoorRequestContext => ({ client, conn, send: (e) => { if (e.t === 'function-call') calls.push({ call: e.call, id: e.id, input: e.input, conn }) } })
+  const offer = (list: FunctionInfo[], conn = 1, host = 'main', client = 'app') => functions.handleOffer({ t: 'functions-offer', id: 1, host, functions: list }, ctx(conn, client)) as DoorReplyBody
+  const answer = (body: Record<string, unknown>, conn = 1) => functions.handleResult({ t: 'function-result', id: 1, ...body }, ctx(conn))
+  return { verbs, functions, calls, offer, answer, ctx }
+}
+const failed = (r: FunctionOutcome) => { assert.equal(r.ok, false); return r as Extract<FunctionOutcome, { ok: false }> }
+
+describe('the registry of functions', () => {
+  test('three sources, one catalog: a core function, a verb read live, an offer; an id has one owner', async () => {
+    const { verbs, functions, offer } = bench()
+    functions.declare([defineFunction({ id: 'core.add', title: 'Somar', description: 'Add.', scope: 'house', input: z.object({ a: z.number().int(), b: z.number().int().optional() }), output: z.object({ sum: z.number() }), run: (_c, a) => ({ sum: a.a + (a.b ?? 0) }) })])
+    assert.deepEqual(await functions.run(caller, 'core.add', { a: 2, b: 3 }), { ok: true, output: { sum: 5 } })
+    assert.equal(functions.get('probe.say'), undefined)
+    let asked: unknown
+    const reg = verbs.register('ext', verb('say', { run: (c, a) => { asked = [c.slotId, a]; return { text: 'dito', data: { n: 1 } } } }))
+    verbs.register('ext', verb('cli-only', { exits: ['cli'] }))
+    verbs.register('ext', verb('typed', { outputSchema: { type: 'object' }, run: () => ({ text: 'x', data: { n: 2 } }) }))
+    verbs.register('ext', verb('no', { run: () => ({ text: 'not-found: não há', data: { error: 'not-found' }, isError: true }) }))
+    assert.equal(functions.get('probe.say')!.title, 'verbo say')
+    assert.deepEqual(await functions.run(caller, 'probe.say', { text: 'a' }), { ok: true, output: { text: 'dito', data: { n: 1 } } })
+    assert.deepEqual(asked, ['s1', { text: 'a' }])
+    assert.deepEqual(await functions.run(caller, 'probe.typed'), { ok: true, output: { n: 2 } })
+    assert.equal(failed(await functions.run(caller, 'probe.no')).code, 'not-found')
+    const reply = offer([info('setting.ui.deskLine'), info('core.add'), info('probe.say'), info('Bad'), info('command.x', { input: { type: 'object', oneOf: [] } })])
+    assert.deepEqual(reply.refused!.map((r) => r.id), ['core.add', 'probe.say', 'Bad', 'command.x'])
+    assert.deepEqual(functions.list().map((f) => f.id), ['core.add', 'probe.no', 'probe.say', 'probe.typed', 'setting.ui.deskLine'])
+    reg.dispose()
+    assert.equal(functions.get('probe.say'), undefined)
+    assert.equal(failed(await functions.run(caller, 'probe.say')).code, 'unknown-function')
+  })
+
+  test('only the app offers; a call goes to the connection that offered and takes only its answer', async () => {
+    const { functions, calls, offer, answer } = bench()
+    assert.throws(() => offer([info('command.a')], 1, 'main', 'cli'), { code: 'app-only' })
+    offer([info('command.a')], 1)
+    offer([info('command.b', { host: 'window' })], 2, 'window')
+    const running = functions.run(caller, 'command.a')
+    assert.deepEqual(calls.map((c) => [c.conn, c.id]), [[1, 'command.a']])
+    answer({ call: calls[0]!.call, ok: true, output: 'fake' }, 2)
+    answer({ call: calls[0]!.call, ok: true, output: { done: true } })
+    assert.deepEqual(await running, { ok: true, output: { done: true } })
+    answer({ call: calls[0]!.call, ok: true }) // late or repeated: ignored
+    const refused = functions.run(caller, 'command.b')
+    answer({ call: calls[1]!.call, ok: false, code: 'waiting', message: 'a box is open' }, 2)
+    assert.deepEqual(await refused, { ok: false, code: 'waiting', message: 'a box is open' })
+  })
+
+  test('the offer ends with its connection: still findable, `no-app` when run, a call under way ends at once; a new connection is not undone by the old one closing', async () => {
+    const { functions, offer } = bench()
+    offer([info('command.a'), info('command.old')], 1)
+    const running = functions.run(caller, 'command.a')
+    functions.connClosed(1)
+    assert.equal(failed(await running).code, 'app-gone')
+    assert.equal(functions.search('command.a', 5)!.found[0]!.id, 'command.a')
+    const r = failed(await functions.run(caller, 'command.a'))
+    assert.equal(r.code, 'no-app')
+    assert.match(r.message, /not open/)
+    offer([info('command.a')], 2)
+    offer([info('command.a')], 3)
+    functions.connClosed(2)
+    assert.equal(functions.get('command.old'), undefined)
+    const again = functions.run(caller, 'command.a')
+    functions.connClosed(3)
+    assert.equal(failed(await again).code, 'app-gone')
+  })
+
+  test('an app that does not answer ends by the deadline of the call', async () => {
+    const { functions, offer } = bench(30)
+    offer([info('command.a')])
+    assert.equal(failed(await functions.run(caller, 'command.a')).code, 'timeout')
+  })
+
+  test('the search: every word, no accents nor case, id and title before the description, in pages', () => {
+    const { functions, offer } = bench()
+    offer([
+      ...Array.from({ length: 500 }, (_, i) => info(`setting.group.key${i}`, { title: `Configuração número ${i}` })),
+      info('command.aaa', { title: 'Outra coisa', description: 'It can also rename a pane.' }),
+      info('command.pane.rename', { title: 'Renomear a guia', description: 'Give a pane a name.' }),
+    ])
+    assert.deepEqual(functions.search('RENAME pane', 10)!.found.map((f) => f.id), ['command.pane.rename', 'command.aaa'])
+    assert.equal(functions.search('rename nothing', 10)!.total, 0)
+    const first = functions.search('configuracao', 50)!
+    assert.deepEqual([first.found.length, first.total], [50, 500])
+    const seen = new Set(first.found.map((f) => f.id))
+    for (let next = first.next; next;) { const p = functions.search('configuracao', 50, next)!; for (const f of p.found) seen.add(f.id); next = p.next }
+    assert.equal(seen.size, 500)
+    assert.equal(functions.search('configuracao', 5, 'command.gone'), undefined)
+    assert.equal(functions.search('', 5)!.total, 502)
+  })
+})
+
+describe('the validator', () => {
+  const schema = {
+    type: 'object', required: ['name'],
+    properties: {
+      name: { type: 'string' }, n: { type: 'integer', minimum: 1, maximum: 5 }, kind: { type: 'string', enum: ['a', 'b'] }, ref: { type: ['string', 'number'] },
+      list: { type: 'array', items: { type: 'object', properties: { who: { type: 'string' } }, required: ['who'] } }, env: { type: 'object', additionalProperties: { type: 'string' } }, any: { description: 'free' },
+      from: { anyOf: [{ type: 'object', properties: { seq: { type: 'integer' } }, required: ['seq'] }, { type: 'array', items: { type: 'integer' } }] },
+    },
+  }
+
+  test('good inputs pass; each problem names its field, what came and what is expected', () => {
+    for (const any of [null, 1, 'x', [1], { a: { b: 1 } }]) assert.deepEqual(validateInput(schema, { name: 'x', n: 5, kind: 'a', ref: 1, list: [{ who: 'y' }], env: { A: '1' }, any, from: [1] }), [])
+    const fields = validateInput(schema, { n: 9, kind: 'c', ref: true, list: [{}], env: { A: 1 }, from: { seq: 'x' }, nmae: 'x' })
+    assert.deepEqual(fields.map((f) => f.path), ['name', 'n', 'kind', 'ref', 'list[0].who', 'env.A', 'from.seq', 'nmae'])
+    const by = Object.fromEntries(fields.map((f) => [f.path, `${f.problem} / ${f.expected}`]))
+    assert.equal(by.name, 'missing / string')
+    assert.equal(by.n, 'got number 9 / integer from 1 to 5')
+    assert.equal(by.kind, 'got string "c" / one of "a", "b"')
+    assert.match(by.nmae!, /^unknown property \/ only name, n, /)
+    assert.deepEqual(validateInput(schema, 'x').map((f) => f.path), [''])
+  })
+
+  test('a secret function: no value and no undeclared name comes back', async () => {
+    const S = 's3cr3t-value'
+    const bad = { name: 1, n: S, kind: S, ref: [S], list: S, env: { [S]: 1 }, from: S, [S]: S }
+    const { functions, offer } = bench()
+    offer([info('setting.token', { secret: true, input: schema })])
+    const r = failed(await functions.run(caller, 'setting.token', bad))
+    assert.equal(r.code, 'invalid-input')
+    assert.ok(r.fields!.length >= 8)
+    assert.ok(!JSON.stringify(r).includes(S))
+    assert.match(r.message, /describe/)
+  })
+
+  test('the schemas of the verbs of this repository are all known to it', () => {
+    for (const d of ISSUE_VERBS) assert.equal(unknownShape(issueInput(d)), undefined, d.name)
+    for (const d of BOARD_VERBS) assert.equal(unknownShape(boardInput(d)), undefined, d.name)
+    for (const d of [...CHANNEL_VERBS, ...AGENT_VERBS]) assert.equal(unknownShape(d.input), undefined, d.name)
+  })
+})
