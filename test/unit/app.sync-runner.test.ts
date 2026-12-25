@@ -6,10 +6,11 @@ import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import {
-  CHANGE_DEBOUNCE_MS, CHILD_TIMEOUT_MS, ECHO_MS, FLUSH_WAIT_MS, OPEN_WAIT_MS, PERIODIC_MS, SYNC_ARGS, SYNC_EXIT_ARGS,
+  CHANGE_DEBOUNCE_MS, CHILD_CEILING_MS, CHILD_TIMEOUT_MS, ECHO_MS, FLUSH_WAIT_MS, OPEN_WAIT_MS, PERIODIC_MS, SYNC_ARGS, SYNC_EXIT_ARGS,
   SyncRunner, rendererLayoutFlusher, withoutUrls, type ChildLike, type Clock, type SyncRunnerDeps,
   DISCONNECT_ARGS, cliSpawner, connectArgs, passphraseArgs, type SyncState,
 } from '../../app/main/sync-runner.ts'
+import { SYNC_SIGN } from '../../app/shared/sync-sign.ts'
 import { removeHome, tempHome } from './daemon.basics.ts'
 
 const tick = async (n = 10): Promise<void> => { for (let i = 0; i < n; i++) await new Promise<void>(r => setImmediate(r)) }
@@ -62,8 +63,8 @@ class FakeChild extends EventEmitter implements ChildLike {
   constructor(pid: number, args: readonly string[], detached: boolean) { super(); this.pid = pid; this.args = args; this.detached = detached }
   unref(): void { this.unrefed = true }
   /** Ends like `tether sync now --json` does. */
-  finish(applied: Record<string, boolean> = {}, ok = true, born: string[] = []): void {
-    this.stdout.emit('data', JSON.stringify({ at: new Date().toISOString(), ok, ...(ok ? {} : { error: { code: 'network', message: 'falhou em https://x.test/r.git' } }), report: ok ? { applied, born } : null }))
+  finish(applied: Record<string, boolean> = {}, ok = true, born: string[] = [], more = false): void {
+    this.stdout.emit('data', JSON.stringify({ at: new Date().toISOString(), ok, ...(ok ? {} : { error: { code: 'network', message: 'falhou em https://x.test/r.git' } }), report: ok ? { applied, born, ...(more ? { more } : {}) } : null }))
     this.emit('close', ok ? 0 : 1)
   }
 }
@@ -252,6 +253,51 @@ describe('sync runner: the cycle', () => {
     assert.equal(h.runner.state().running, false)
     assert.deepEqual(h.written, [{ held: true }], 'the hold is released even on failure')
     assert.equal(h.lasts.length, 1)
+  })
+
+  test('a child that signs lives past the limit of silence, up to the ceiling; the held save is written when it is killed', async () => {
+    const h = harness()
+    const p = h.runner.run('link')
+    const c = await h.childNow()
+    await h.runner.saveLayout({ held: true })
+    const half = CHILD_TIMEOUT_MS / 2
+    for (let t = half; t < CHILD_CEILING_MS; t += half) { await h.clock.advance(half); c.stderr.emit('data', `${SYNC_SIGN}\n`) }
+    assert.deepEqual([h.killed, h.written], [[], []])
+    await h.clock.advance(half)
+    const r = await p
+    assert.deepEqual([h.killed, h.written], [[c.pid], [{ held: true }]])
+    assert.equal(r?.error?.code, 'timeout')
+    assert.match(r?.error?.message ?? '', /continua de onde esta parou/)
+  })
+
+  test('the sign of life is never the message, also when it is the last line or comes in pieces', async () => {
+    for (const said of [['tether: algo deu errado\n', `${SYNC_SIGN}\n`], [SYNC_SIGN.slice(0, 5), `${SYNC_SIGN.slice(5)}\ntether: algo deu errado\n`]]) {
+      const h = harness()
+      const p = h.runner.run('link')
+      const c = await h.childNow()
+      for (const s of said) c.stderr.emit('data', s)
+      c.emit('close', 1)
+      assert.equal((await p)?.error?.message, 'algo deu errado')
+    }
+  })
+
+  test('a cycle that left a part to send: another follows at once, the held save is written between them, and the exit sends the rest', async () => {
+    const h = harness()
+    const p = h.runner.run('link')
+    const c = await h.childNow()
+    await h.runner.saveLayout({ n: 1 })
+    c.finish({}, true, [], true)
+    await p
+    const next = await h.childNow()
+    assert.equal(h.children.length, 2)
+    assert.deepEqual(h.written, [{ n: 1 }])
+    next.finish({}, true, [], true)
+    await tick()
+    h.runner.stop()
+    ;(await h.childNow()).finish({}, true, [], true)
+    await tick()
+    assert.equal(h.children.length, 3, 'no more cycles once the app leaves')
+    assert.equal(h.runner.pushOnExit(), true)
   })
 
   test('a failing child does not throw: logged without its URL, kept in memory; the child wrote its own sync-last.json', async () => {
@@ -458,6 +504,8 @@ describe('sync runner: exit', () => {
     h.runner.stop()
     await tick()
     assert.deepEqual(h.written, [{ last: true }])
+    await h.runner.saveLayout({ later: true })
+    assert.deepEqual(h.written, [{ last: true }, { later: true }], 'nobody would write one held now')
   })
 })
 

@@ -382,7 +382,7 @@ export const DOCTOR_NAME = 'sincronização'
 const HINTS: Record<string, string> = {
   auth: 'entre no git desta máquina (credencial ou chave SSH) e rode: tether sync now',
   network: 'confira a conexão e a URL; o próximo ciclo tenta de novo (ou rode: tether sync now)',
-  timeout: 'o remoto demorou demais; rode: tether sync now',
+  timeout: 'a próxima sincronização continua de onde esta parou (ou rode: tether sync now)',
   'git-missing': 'instale o git e ponha-o no PATH',
 }
 

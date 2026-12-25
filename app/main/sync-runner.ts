@@ -4,7 +4,8 @@
 // One cycle at a time (a request during a cycle schedules ONE more after it):
 //   a. the renderer writes its arrangement now (`tether:flush-layout`, bounded: the cycle goes on without an answer);
 //   b. the renderer's `layout:save` calls are HELD while the child runs (only the last one is kept);
-//   c. the child runs (bounded; its process tree is killed by pid when it overruns);
+//   c. the child runs (bounded by its silence, and by a ceiling; its process tree is killed by pid when it overruns). A long push
+//      stops after a while and says there is more: another cycle follows at once, and the held save is written between the two;
 //   d. released: the child applied the arrangement -> the held save is dropped and the window reloads; else the held save is written,
 //      and the window reloads only when a slot whose pane was waiting for it was born (its terminal attaches on the reload);
 //   e. the result stays in memory (getSyncState) and one line goes to the app log (never a URL).
@@ -20,6 +21,7 @@ import { access } from 'node:fs/promises'
 import { join } from 'node:path'
 import { withoutAsker } from '../../src/daemon/asker.ts'
 import type { Executor } from '../../src/exec/executor.ts'
+import { withoutSyncSigns } from '../shared/sync-sign.ts'
 import { saveLayoutFile } from './layout-file.ts'
 
 /** The machine-local settings the engine never sends (DEFAULT_LOCAL_SETTINGS of src/core/sync/codecs/settings.ts, copied: main must not import the engine). */
@@ -29,7 +31,10 @@ export const OPEN_WAIT_MS = 8_000
 export const CHANGE_DEBOUNCE_MS = 30_000
 export const PERIODIC_MS = 15 * 60_000
 export const FLUSH_WAIT_MS = 3_000
+/** A child that says nothing for this long is killed (it signs on its stderr while git works: app/shared/sync-sign.ts). */
 export const CHILD_TIMEOUT_MS = 120_000
+/** The longest a child may run, whatever it says. */
+export const CHILD_CEILING_MS = 10 * 60_000
 /** After a cycle that applied something, what its own writes stir up (watchers, the reloaded page) still arrives: ignored this long. */
 export const ECHO_MS = 5_000
 
@@ -60,7 +65,7 @@ export interface SyncResult {
   ok: boolean
   error?: { code: string; message: string }
   /** The engine's report as the CLI printed it (src/core/sync/engine.ts SyncReport); null when there is none. */
-  report: { applied?: Partial<Record<string, boolean>>; born?: string[] } & Record<string, unknown> | null
+  report: { applied?: Partial<Record<string, boolean>>; born?: string[]; more?: boolean } & Record<string, unknown> | null
   /** What started the cycle (abertura, mudança, periódico, link). */
   reason: string
   ms: number
@@ -146,6 +151,8 @@ export class SyncRunner {
   private changeSeq = 0
   private startSeq = 0
   private syncedSeq = 0
+  /** The last good cycle left a part to send. */
+  private partial = false
   private duringRun = new Set<ChangeKind>()
   private echo: { kinds: Set<string>; until: number } | undefined
   /** The child printed its own JSON (and so wrote sync-last.json itself). */
@@ -309,7 +316,11 @@ export class SyncRunner {
       return result
     }
     this.last = result
-    if (result.ok) this.syncedSeq = this.startSeq
+    if (result.ok) {
+      this.syncedSeq = this.startSeq
+      this.partial = result.report?.more === true
+      if (this.partial && !this.stopped) void this.run('continuação')
+    }
     // connect writes sync.json itself: the link exists from now on (or still does not).
     if (!job.requireConfig) this.connected = await this.deps.configExists().catch(() => false)
     this.deps.log(this.logLine(result))
@@ -325,7 +336,7 @@ export class SyncRunner {
     const ms = this.clock.now() - started
     this.childWroteLast = false
     if (out.spawnError !== undefined) return { at, ok: false, error: { code: 'spawn', message: out.spawnError }, report: null, reason, ms }
-    if (out.timedOut) return { at, ok: false, error: { code: 'timeout', message: `a sincronização passou de ${CHILD_TIMEOUT_MS / 1000} s e foi interrompida` }, report: null, reason, ms }
+    if (out.timedOut) return { at, ok: false, error: { code: 'timeout', message: 'a sincronização parou de responder e foi interrompida; a próxima continua de onde esta parou' }, report: null, reason, ms }
     let doc: unknown
     try { doc = JSON.parse(out.stdout.trim()) } catch { doc = undefined }
     if (doc && typeof doc === 'object' && typeof (doc as { ok?: unknown }).ok === 'boolean') {
@@ -354,11 +365,13 @@ export class SyncRunner {
       let stderr = ''
       let done = false
       let timer: unknown
+      let ceiling: unknown
       const finish = (o: Omit<ChildOutcome, 'stdout' | 'stderr'>): void => {
         if (done) return
         done = true
         this.clock.clearTimeout(timer)
-        resolve({ ...o, stdout, stderr })
+        this.clock.clearTimeout(ceiling)
+        resolve({ ...o, stdout, stderr: withoutSyncSigns(stderr) })
       }
       let child: ChildLike
       try { child = this.deps.spawnChild(args, false, input !== undefined) } catch (err) {
@@ -369,15 +382,22 @@ export class SyncRunner {
         child.stdin?.on('error', () => { /* the child went away early; its exit says so */ })
         child.stdin?.end(input)
       }
-      child.stdout?.on('data', c => { stdout += String(c) })
-      child.stderr?.on('data', c => { stderr += String(c) })
-      child.once('error', err => finish({ code: null, timedOut: false, spawnError: err.message }))
-      child.once('close', code => finish({ code, timedOut: false }))
-      timer = this.clock.setTimeout(() => {
+      const overrun = (): void => {
         if (done) return
         if (child.pid !== undefined) void this.deps.kill(child.pid)
         finish({ code: null, timedOut: true })
-      }, CHILD_TIMEOUT_MS)
+      }
+      const heard = (): void => {
+        if (done) return
+        this.clock.clearTimeout(timer)
+        timer = this.clock.setTimeout(overrun, CHILD_TIMEOUT_MS)
+      }
+      heard()
+      ceiling = this.clock.setTimeout(overrun, CHILD_CEILING_MS)
+      child.stdout?.on('data', c => { stdout += String(c); heard() })
+      child.stderr?.on('data', c => { stderr += String(c); heard() })
+      child.once('error', err => finish({ code: null, timedOut: false, spawnError: err.message }))
+      child.once('close', code => finish({ code, timedOut: false }))
     })
   }
 
@@ -390,7 +410,8 @@ export class SyncRunner {
 
   /** The `layout:save` handler: written now, or held while the child runs (only the last is kept). */
   saveLayout(layout: unknown): Promise<void> {
-    if (this.phase === 'hold') {
+    // The app is leaving: nobody would write a save held now.
+    if (this.phase === 'hold' && !this.stopped) {
       this.held = { layout }
       return Promise.resolve()
     }
@@ -468,7 +489,7 @@ export class SyncRunner {
     if (this.exited) return false
     this.exited = true
     const covered = this.running ? this.startSeq : this.syncedSeq
-    if (!this.connected || (this.changeSeq <= covered && !this.duringRun.has('extensions'))) return false
+    if (!this.connected || (!this.partial && this.changeSeq <= covered && !this.duringRun.has('extensions'))) return false
     try {
       const child = this.deps.spawnChild(SYNC_EXIT_ARGS, true)
       child.once('error', () => undefined)
