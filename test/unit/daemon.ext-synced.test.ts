@@ -263,7 +263,7 @@ test('the host: a write reaches the app alone; what a sync brought reaches each 
   await finished()
   assert.deepEqual([sentOne, sentTwo], [1, 1])
   off.dispose()
-  for (const bad of [undefined, 7, ['a'], { one: 'a' }, { one: [1] }]) await assert.rejects(arrive(bad), { code: 'bad-request' })
+  for (const bad of [undefined, 7, ['a'], { one: 'a' }, { one: [1] }]) await assert.rejects(async () => { await arrive(bad) }, { code: 'bad-request' })
   assert.equal(sent.length, 1, 'what arrives asks for no sync')
   host.discard({ id: 'one', error: 'taken back' })
   await finished()

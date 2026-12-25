@@ -668,11 +668,13 @@ describe('sync engine: what arrived for the extensions', () => {
 
     // And with a tetherd from the start: in the same cycle.
     const c = machine('c', (d) => fakeProvider(d, remote))
+    const toldC: SyncedArrivals[] = []
     await createSyncEngine({
       dir: c.dir, home: c.home, provider: c.provider, keys: memoryKeyStore(PAIRED), opts: { homedir: c.user },
-      ports: { read: async () => structuredClone(c.work), apply: async () => {} }, onArrived: async (x) => { told.push(x) },
+      ports: { read: async () => structuredClone(c.work), apply: async () => {} }, onArrived: async (x) => { toldC.push(x) },
     }).connect()
-    assert.deepEqual(told.slice(1), [{ issues: ['r/a.json'] }])
+    assert.deepEqual(toldC, [{ issues: ['r/a.json'] }])
+    assert.equal(told.length, 1)
   })
 
   test('a pull cut short after its merge: the next sync imports what it left in the folder', async () => {
