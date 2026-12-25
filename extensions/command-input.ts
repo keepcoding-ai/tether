@@ -46,3 +46,6 @@ export function pathOf(input: AgentInput, field: string): string {
   const root = windows ? /^[a-z]:\\$/i.test(path) : path === '/'
   return root ? path : path.replace(windows ? /\\+$/ : /\/+$/, '')
 }
+
+/** Said in the description of a command that acts on something shared as the person could, whoever runs it: its scope is `house`. */
+export const PERSONS_POWER = 'It acts with the person\'s power over'

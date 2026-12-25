@@ -2,7 +2,7 @@
 // With an input, the poll and the reaction to the last speech act on the channel it names, and no pane is needed.
 import type { Command } from '../../../app/renderer/commands.ts'
 import type { TetherUi } from '../../../app/renderer/ext-api.ts'
-import { inputOf, withInput } from '../../command-input.ts'
+import { inputOf, PERSONS_POWER, withInput } from '../../command-input.ts'
 import type { ChannelSummary } from '../daemon/requests.ts'
 import { CATEGORY, manifest, POLL_COMMAND_ID, REACT_COMMAND } from '../manifest.ts'
 import { POLL_OPTION_MAX, POLL_OPTIONS_MAX, POLL_OPTIONS_MIN, POLL_QUESTION_MAX } from '../rules.ts'
@@ -23,7 +23,7 @@ export function paneCommands(ui: TetherUi, active: () => PaneActs | undefined, c
   return [
     {
       ...row, scope: 'house', id: POLL_COMMAND_ID, title: 'Abrir enquete…',
-      description: 'Use it to put a question to the vote in a channel, in the name of the person; for a poll of yours, use the verbs of the channels. It answers the poll\'s number, when it closes and who is not hearing now.',
+      description: `Use it to put a question to the vote in a channel. ${PERSONS_POWER} any channel. It answers the number of the poll, when it closes and who is not hearing now.`,
       input: inputOf(['channel', 'question'], {
         channel: CHANNEL,
         question: { type: 'string', minLength: 1, maxLength: POLL_QUESTION_MAX },
@@ -38,7 +38,7 @@ export function paneCommands(ui: TetherUi, active: () => PaneActs | undefined, c
     { ...react, id: REACT_COMMAND, title: 'Reagir à fala focada…', description: 'It opens the choice of a reaction for the person. To react yourself, run command.channels.react.last.', run: () => { active()?.reactFocused(undefined) } },
     {
       ...react, id: `${REACT_COMMAND}.last`, title: 'Reagir à última fala…',
-      description: 'Use it to put a reaction on the newest speech of a channel, in the name of the person; for a reaction of yours, use the verbs of the channels.',
+      description: `Use it to put a reaction on the newest speech of a channel. ${PERSONS_POWER} any channel.`,
       input: inputOf(['channel', 'reaction'], {
         channel: CHANNEL, reaction: { type: 'string', minLength: 1, description: `An emoji, or one of: ${FIVE.map(f => f.name).join(', ')}.` },
       }),

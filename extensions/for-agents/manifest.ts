@@ -2,7 +2,7 @@
 // content the power the person has. Ownership is data in the door's objects (rules.ts), the daemon reconciles it with the
 // door (held, rerouted attention), the conductors (conductor-*) teach it each kind of content. The verbs' namespace is
 // `agents` (the agent sees mcp__tether__agents_send, runs `tether agents send`). Ids never change.
-import { inputOf } from '../command-input.ts'
+import { inputOf, PERSONS_POWER } from '../command-input.ts'
 import type { ExtensionManifest } from '../types.ts'
 import { ANSWER_CHOICES, ANSWER_DEFAULT, ANSWER_KEY, ANSWER_LABELS, NUDGE_CHOICES, NUDGE_DEFAULT, NUDGE_KEY, NUDGE_LABELS } from './with-you-rules.ts'
 
@@ -27,7 +27,7 @@ export const manifest: ExtensionManifest = {
     commands: [
       {
         command: 'for-agents.give', title: 'Dar a guia ativa a um agente…', category: CATEGORY, icon: 'robot', scope: 'house',
-        description: 'Use it to make an agent the owner of a pane or of a whole desk, in the name of the person: the owner reads it and commands it. Name one of `pane` and `desk`.',
+        description: `Use it to make an agent the owner of a pane or of a whole desk: the owner reads it and commands it. ${PERSONS_POWER} any pane and desk. Name one of "pane" and "desk".`,
         input: inputOf(['to'], {
           pane: { type: 'string', minLength: 1, description: 'The id of the pane to give.' },
           desk: { type: 'string', minLength: 1, description: 'The id of the desk to give, with the panes no other agent owns.' },

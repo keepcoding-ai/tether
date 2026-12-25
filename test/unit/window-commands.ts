@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { commandFromContribution, CommandRegistry, type Command, type RunSource } from '../../app/renderer/commands.ts'
 import { commandFunction, runCommandFunction } from '../../app/renderer/window-functions.ts'
 import type { FunctionInfo, FunctionResult } from '../../app/shared/functions.ts'
+import { PERSONS_POWER } from '../../extensions/command-input.ts'
 import type { ExtensionManifest } from '../../extensions/types.ts'
 import { unknownShape, validateInput } from '../../src/daemon/functions/validate.ts'
 
@@ -54,12 +55,9 @@ export function failureOf(r: FunctionResult): string {
   return r.ok ? '' : r.message
 }
 
-/**
- * An act in the name of the person over something shared is of the house, its targets kept: a being may be only a member of the
- * channel it names. A being without the house does its own through the verbs.
- */
+/** A command that acts with the person's power over something shared is of the house, its targets kept. */
 export function assertPersonsActsAreOfTheHouse(infos: readonly FunctionInfo[]): void {
-  for (const i of infos) if (/in the name of the person/.test(i.description)) assert.equal(i.scope, 'house', `${i.id} acts in the name of the person`)
+  for (const i of infos) if (i.description.includes(PERSONS_POWER)) assert.equal(i.scope, 'house', `${i.id} acts with the person's power`)
 }
 
 /** A declaration tetherd takes, that says when to use it and leaves no field of an owned thing out of `targets`. */

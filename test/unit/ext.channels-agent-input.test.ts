@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { TetherUi } from '../../app/renderer/ext-api.ts'
+import { PERSONS_POWER } from '../../extensions/command-input.ts'
 import { commandFunction } from '../../app/renderer/window-functions.ts'
 import type { ChannelSummary } from '../../extensions/channels/daemon/requests.ts'
 import { CMD, manifest } from '../../extensions/channels/manifest.ts'
@@ -164,9 +165,9 @@ test('the reactions to the focused speech take no input: the screen\'s channel m
   for (const id of ids) assert.equal(s.info(id).scope, 'house', id)
 })
 
-test('every channel command that acts in the name of the person is of the house; only opening a pane on a desk is of the desk', () => {
+test('every channel command that acts with the person\'s power is of the house; only opening a pane on a desk is of the desk', () => {
   const infos = setup().registry.all().map(commandFunction)
-  assert.ok(infos.filter(i => /in the name of the person/.test(i.description)).length >= 15)
+  assert.ok(infos.filter(i => i.description.includes(PERSONS_POWER)).length >= 15)
   assertPersonsActsAreOfTheHouse(infos)
   assert.deepEqual(infos.filter(i => i.scope === 'desk').map(i => i.id), ['command.channels.open'])
 })
