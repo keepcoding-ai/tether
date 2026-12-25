@@ -213,6 +213,7 @@ export function describeReport(r: SyncReport, home: string, profileNames: Readon
   const sent = r.written.length + r.removed.length
   lines.push(r.pushed ? `Enviado: ${plural(sent, 'item', 'itens')}.` : sent > 0 ? 'Nada foi enviado ainda (veja acima).' : 'Nada a enviar.')
   for (const c of r.conflicts) lines.push(`Conflito em ${c.path}: valeu a versão do remoto${c.trashed ? `; a sua ficou na lixeira (${trashDir(home)})` : ''}.`)
+  if (r.tooBig?.length) lines.push(`Grande demais para sincronizar (o limite é 95 MB por arquivo), só nesta máquina: ${r.tooBig.join(', ')}.`)
   if (r.pending.length) lines.push(`Aguardam uma pasta nesta máquina: ${r.pending.map((p) => `${p.slotId} (${p.place})`).join(', ')}.`)
   if (r.unmappedPlaces.length) lines.push(`Lugares sem pasta nesta máquina: ${r.unmappedPlaces.join(', ')}.`)
   for (const [id, names] of Object.entries(r.missingEnv)) {

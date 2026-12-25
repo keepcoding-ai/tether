@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, truncateSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
+import { SYNCED_FILE_MAX } from '../../src/core/storage/areas.ts'
 import { SyncError } from '../../src/core/sync/provider.ts'
 import { createGitProvider, gitEnv, isolationArgs, maskUrl, subcommandOf, type GitProviderOpts } from '../../src/core/sync/providers/git.ts'
 import { importScript, inBatches, parseRaw, remoteSteps, withoutProgress } from '../../src/core/sync/providers/git-batches.ts'
@@ -560,6 +561,52 @@ describe('git provider: an extension\'s file is joined whole, never by lines', (
     await b.provider.connect()
     assert.deepEqual((await b.provider.pull()).conflicts, [{ path: `${X}/other.json`, trashed: true }])
     assert.equal(trashed(b, `${X}/other.json`), json('1', 'b'))
+  })
+})
+
+describe('git provider: a file too big for the remote', () => {
+  const big = (dir: string, rel: string): void => { put(dir, rel, 'big'); truncateSync(join(dir, ...rel.split('/')), SYNCED_FILE_MAX + 1) }
+
+  test('it stays here, said in every push, and the rest goes; smaller, it goes too', async () => {
+    const remote = newRemote()
+    const a = machine(remote, 'a', SMALL)
+    put(a.dir, '.gitignore', '*.log\n')
+    for (const f of ['1.json', '2.json', '3.json']) put(a.dir, `${X}/${f}`, f)
+    const [plain, ignored, staged] = [`${X}/a [1].bin`, `${X}/b.log`, `${X}/staged.bin`] as const
+    for (const f of [plain, ignored, staged]) big(a.dir, f)
+    await a.provider.connect()
+    execFileSync('git', ['add', '--', staged], { cwd: a.dir })
+    assert.deepEqual(await a.provider.push(), { pushed: true, tooBig: [plain, ignored, staged] })
+    const small = ['.gitignore', `${X}/1.json`, `${X}/2.json`, `${X}/3.json`]
+    assert.deepEqual(remoteFiles(remote), small)
+    assert.deepEqual(await a.provider.push(), { pushed: false, tooBig: [plain, ignored, staged] })
+    writeFileSync(join(a.dir, ...plain.split('/')), 'small now')
+    assert.deepEqual(await a.provider.push(), { pushed: true, tooBig: [ignored, staged] })
+    assert.deepEqual(remoteFiles(remote), [...small, plain].sort())
+    // One the remote has that grew: the remote keeps what it had.
+    big(a.dir, `${X}/1.json`)
+    put(a.dir, `${X}/2.json`, 'changed')
+    assert.deepEqual((await a.provider.push()).tooBig, [`${X}/1.json`, ignored, staged])
+    assert.equal(remoteShow(remote, `${X}/1.json`), '1.json')
+    assert.equal(remoteShow(remote, `${X}/2.json`), 'changed')
+  })
+
+  test('the remote brings another version of it: that one comes, the big one goes to the trash, and nothing stops', async () => {
+    const remote = newRemote()
+    const a = await seeded(remote, { [`${X}/grew.bin`]: 'base', [`${X}/kept.bin`]: 'base' })
+    const b = machine(remote, 'b')
+    await b.provider.connect()
+    await b.provider.pull()
+    for (const f of ['grew.bin', 'kept.bin', 'new.bin']) big(b.dir, `${X}/${f}`)
+    put(a.dir, `${X}/grew.bin`, 'from a')
+    put(a.dir, `${X}/new.bin`, 'from a too')
+    await a.provider.push()
+    const r = await b.provider.pull()
+    assert.deepEqual(r.conflicts, [{ path: `${X}/grew.bin`, trashed: true }, { path: `${X}/new.bin`, trashed: true }])
+    assert.deepEqual([get(b.dir, `${X}/grew.bin`), get(b.dir, `${X}/new.bin`)], ['from a', 'from a too'])
+    for (const f of ['grew.bin', 'new.bin']) assert.equal(statSync(join(b.trashDir, '2026-11-23T100000.000Z-late', ...X.split('/'), f)).size, SYNCED_FILE_MAX + 1)
+    assert.equal(statSync(join(b.dir, ...X.split('/'), 'kept.bin')).size, SYNCED_FILE_MAX + 1)
+    assert.deepEqual(await b.provider.push(), { pushed: false, tooBig: [`${X}/kept.bin`] }, 'said also with nothing to send')
   })
 })
 

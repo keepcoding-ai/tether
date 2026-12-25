@@ -239,6 +239,7 @@ describe('sync rules: the passphrase', () => {
     const forgot = detailsOf({ keyring: { state: 'open' }, locked: [1, 2] }, base)
     assert.match(forgot[0]!.text, /2 campos cifrados continuam fechados/)
     assert.deepEqual(detailsOf({ keyring: { state: 'none' } }, base), [])
+    assert.deepEqual(detailsOf({ tooBig: ['extensions/x/a.bin'] }, base), [{ kind: 'too-big', text: 'Grande demais para sincronizar (o limite é 95 MB por arquivo), só nesta máquina: extensions/x/a.bin.' }])
     assert.equal(popoverOf(withKeyring({ state: 'needs-passphrase', changed: true }), NOW).tone, 'warn')
   })
 })
