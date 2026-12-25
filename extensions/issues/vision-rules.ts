@@ -210,6 +210,15 @@ export function withoutVision(description: string): string {
   return block ? joinLines([...s.lines.slice(0, block.from), ...s.lines.slice(block.to)]) : description
 }
 
+/** The description in three pieces, which put together are it byte by byte. Without a block it is all `after`: a vision written later goes above it. */
+export function visionPieces(description: string): { before: string; vision: string; after: string } {
+  const s = scan(description)
+  const block = findBlock(s)
+  if (!block) return { before: '', vision: '', after: description }
+  const { lines } = s
+  return { before: joinLines(lines.slice(0, block.from)), vision: joinLines(lines.slice(block.from, block.to)), after: joinLines(lines.slice(block.to)) }
+}
+
 // ---- writing ---------------------------------------------------------------------------------
 
 /** Puts a block above a description. Text that has no title of its own gets `## Descrição`, or the block would swallow it. */
