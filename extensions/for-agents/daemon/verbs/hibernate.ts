@@ -5,9 +5,9 @@
 // it with no dialog and nothing brought forward, and answers with the request `hibernated { ask, state, panes? }`. The first
 // answer wins; none in time = `no-app`, nothing changed.
 //
-// A desk: only one the caller owns. Its panes the caller does not command right now are spared and listed: its own pane (then
-// the desk is not marked asleep, only the other panes sleep), the ones with the person (`with-user`), the ones given to
-// another agent. The `open-close` line of the inventory, like close and restart. An owner does not hibernate its own pane.
+// A desk: only one the caller owns. Its panes the caller does not command right now are spared and listed: its own pane, the
+// ones with the person (`with-user`), the ones given to another agent. With a spared pane the desk is not marked asleep and
+// the other panes sleep as panes hibernated one by one: no wake of the desk resumes them, each is woken on its own. The `open-close` line of the inventory, like close and restart. An owner does not hibernate its own pane.
 import type { IDisposable } from '../../../../app/shared/vscode-lifecycle.ts'
 import type { TetherDaemon, VerbCaller } from '../../../../src/daemon/ext-api.ts'
 import { capabilityOn, OBJECT_KEYS, type Inventory } from '../../rules.ts'
@@ -150,7 +150,7 @@ async function hibernateDesk(deps: VerbDeps, caller: VerbCaller, ref: string) {
   for (const p of r.panes) touch(deps, p, caller.slotId, 'hibernate')
   const asleep = state === 'asleep'
   const parts = [
-    state === 'already' ? `Nenhuma guia a hibernar na mesa ${desk.name}.` : asleep ? `Mesa ${desk.name} hibernada (${r.panes.length} guia(s) dormiram).` : `${r.panes.length} guia(s) da mesa ${desk.name} dormiram.`,
+    state === 'already' ? `Nenhuma guia a hibernar na mesa ${desk.name}.` : asleep ? `Mesa ${desk.name} hibernada (${r.panes.length} guia(s) dormiram).` : `${r.panes.length} guia(s) da mesa ${desk.name} dormiram, uma a uma: acorde cada uma com \`agents wake <guia>\` (acordar a mesa não as religa).`,
     ...(spared.own ? [`A mesa segue acordada porque a sua guia está nela.`] : !asleep && spare.length > 0 ? ['A mesa segue acordada por causa das guias poupadas.'] : []),
     ...(spared.withUser.length ? [`Com a pessoa, não tocadas: ${names(deps, spared.withUser)}.`] : []),
     ...(spared.others.length ? [`Não comandadas por você, não tocadas: ${names(deps, spared.others)}.`] : []),
@@ -161,7 +161,7 @@ async function hibernateDesk(deps: VerbDeps, caller: VerbCaller, ref: string) {
 export const hibernateVerb: VerbDef = {
   name: 'hibernate',
   needsProof: true,
-  description: "Hibernate one of your panes (`guia`) or a desk of yours (`desk`), as the person's \"Hibernar guia\" / \"Hibernar mesa\": the processes stop and the panes sleep (the moon), not started when the tether starts, until woken (`agents wake`). Already asleep answers `already: true`. Refuses your own pane, and `with-user` when the person holds the pane. A desk spares and lists your own pane (the desk then stays awake), the panes with the person and the ones you do not command; the last awake desk does not sleep.",
+  description: "Hibernate one of your panes (`guia`) or a desk of yours (`desk`), as the person's \"Hibernar guia\" / \"Hibernar mesa\": the processes stop and the panes sleep (the moon), not started when the tether starts, until woken (`agents wake`). Already asleep answers `already: true`. Refuses your own pane, and `with-user` when the person holds the pane. A desk spares and lists your own pane, the panes with the person and the ones you do not command; with a spared pane the desk stays awake and the others sleep one by one: no wake of the desk resumes them, wake each with `agents wake <guia>`. The last awake desk does not sleep.",
   help: 'Hiberna uma guia ou uma mesa sua: para os processos e elas dormem (não sobem no início) até serem acordadas.',
   input: SLEEP_INPUT,
   positional: ['guia'],

@@ -3,7 +3,8 @@
 // - A pane: waking is the slot's `start` (resuming its session). The app clears a pane's sleep on any stopped → live change
 //   of its slot, whoever started it, so this needs no answer from the app. A live pane answers `already: true`.
 // - A desk: the app's own wake of a desk (`wake-desk`, through the bridge of hibernate.ts): only the panes the desk's sleep put
-//   down start again, the ones hibernated one by one stay asleep; the panes with the person are spared and listed.
+//   down start again, the ones hibernated one by one stay asleep (that includes the ones an owner's desk hibernation put down
+//   around a spared pane: the desk never slept); the panes with the person are spared and listed.
 // A suspended pane (`agents suspend`, or the app's sweep) is a stopped one: waking it resumes it like any other.
 // The `open-close` line of the inventory, like hibernate.
 import type { VerbCaller } from '../../../../src/daemon/ext-api.ts'
@@ -42,7 +43,7 @@ async function wakeDesk(deps: VerbDeps, caller: VerbCaller, ref: string) {
   if (state === 'no-desk') refuse('unknown-desk', `a mesa ${desk.name} não está no app`)
   for (const p of r.panes) touch(deps, p, caller.slotId, 'wake')
   const parts = [
-    state === 'already' ? `Nada a acordar na mesa ${desk.name}.` : `Mesa ${desk.name} acordada (${r.panes.length} guia(s) voltando).`,
+    state === 'already' ? `Nada a acordar na mesa ${desk.name}: guia hibernada uma a uma (também a que dormiu numa mesa com guia poupada) se acorda com \`agents wake <guia>\`.` : `Mesa ${desk.name} acordada (${r.panes.length} guia(s) voltando).`,
     ...(spared.withUser.length ? [`Com a pessoa, não tocadas: ${names(deps, spared.withUser)}.`] : []),
     ...(spared.others.length ? [`Não comandadas por você, não tocadas: ${names(deps, spared.others)}.`] : []),
   ]
@@ -52,7 +53,7 @@ async function wakeDesk(deps: VerbDeps, caller: VerbCaller, ref: string) {
 export const wakeVerb: VerbDef = {
   name: 'wake',
   needsProof: true,
-  description: 'Wake one of your hibernated panes (`guia`: its process starts again, resuming its session) or a desk of yours (`desk`: the panes its hibernation put to sleep start again; panes hibernated one by one stay asleep). Nothing takes the front from the person. Already awake answers `already: true`; `with-user` when the person holds the pane (a desk spares and lists those).',
+  description: 'Wake one of your hibernated panes (`guia`: its process starts again, resuming its session) or a desk of yours (`desk`: only the panes put to sleep by hibernating the whole desk start again; panes hibernated one by one stay asleep, and so do the ones a desk hibernation put down while a pane was spared: wake each with `guia`). Nothing takes the front from the person. Already awake answers `already: true`; `with-user` when the person holds the pane (a desk spares and lists those).',
   help: 'Acorda uma guia hibernada (retomando a sessão) ou uma mesa sua.',
   input: SLEEP_INPUT,
   positional: ['guia'],
