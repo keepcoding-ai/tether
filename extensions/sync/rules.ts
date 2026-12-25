@@ -12,6 +12,8 @@ export interface SyncReportShape {
   pushed?: boolean
   behind?: boolean
   conflicts?: { path: string; trashed: boolean }[]
+  /** Files too big to go. */
+  tooBig?: string[]
   pending?: { slotId: string; place: string }[]
   unmappedPlaces?: string[]
   missingEnv?: Record<string, string[]>
@@ -118,7 +120,7 @@ export function headlineOf(r: SyncReportShape): string {
   return `${first}${arrivedText} · ${sentText}`
 }
 
-export interface DetailLine { kind: 'conflict' | 'place' | 'env' | 'behind' | 'keyring'; text: string }
+export interface DetailLine { kind: 'conflict' | 'too-big' | 'place' | 'env' | 'behind' | 'keyring'; text: string }
 
 /** What needs a look after a good cycle: conflicts (where the local version went), places without a folder, missing env. */
 export function detailsOf(r: SyncReportShape, v: Pick<SyncView, 'trashDir' | 'profileNames'>): DetailLine[] {
@@ -126,6 +128,7 @@ export function detailsOf(r: SyncReportShape, v: Pick<SyncView, 'trashDir' | 'pr
   for (const c of r.conflicts ?? []) {
     out.push({ kind: 'conflict', text: `Conflito em ${c.path}: valeu a versão do remoto${c.trashed ? `; a sua ficou em ${v.trashDir ?? 'sync-trash'}` : ''}.` })
   }
+  if (r.tooBig?.length) out.push({ kind: 'too-big', text: `Grande demais para sincronizar (o limite é 95 MB por arquivo), só nesta máquina: ${r.tooBig.join(', ')}.` })
   const places = [...new Set([...(r.pending ?? []).map(p => p.place), ...(r.unmappedPlaces ?? [])])]
   if (places.length) {
     const panes = r.pending?.length ?? 0

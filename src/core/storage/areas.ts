@@ -10,6 +10,12 @@ export type StorageArea = 'sync' | 'local'
 /** The folder of the sync area where each extension has its own (`extensions/<id>/`); the sync engine never looks inside it. */
 export const SYNC_EXTENSIONS_DIR = 'extensions'
 
+/**
+ * The biggest file the sync carries. GitHub refuses a push with a file over 100 MB, and one that was committed would be refused in
+ * every push after it: `api.synced` does not write a bigger one, and the git provider leaves out one put there by hand.
+ */
+export const SYNCED_FILE_MAX = 95 * 1024 * 1024
+
 /** Where a version that lost a conflict goes, on the machine that lost: `<home>/sync-trash/<UTC stamp>[-late]/<path in the sync folder>`. Nothing empties it. */
 export const SYNC_TRASH_DIR = 'sync-trash'
 

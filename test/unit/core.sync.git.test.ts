@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, truncateSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
+import { SYNCED_FILE_MAX } from '../../src/core/storage/areas.ts'
 import { SyncError } from '../../src/core/sync/provider.ts'
 import { createGitProvider, gitEnv, isolationArgs, maskUrl, subcommandOf, type GitProviderOpts } from '../../src/core/sync/providers/git.ts'
 import { importScript, inBatches, parseRaw, remoteSteps, withoutProgress } from '../../src/core/sync/providers/git-batches.ts'
@@ -434,29 +435,29 @@ describe('git provider: what goes in steps', () => {
     assert.deepEqual(remoteLog(remote).at(-1), [`${X}/r0/r.json`])
   })
 
-  test('a file staged into a pack still merges by lines', async () => {
+  test('a file staged into a pack still merges by lines, in the engine\'s own collections', async () => {
     const remote = newRemote()
     const a = machine(remote, 'a', SMALL)
     const text = Array.from({ length: 40 }, (_, i) => `line ${i}\n`)
     const lines = (n: number, v: string): string => text.map((l, i) => (i === n ? `${v}\n` : l)).join('')
-    for (const f of ['p', 'q', 'r']) put(a.dir, `${X}/${f}.txt`, text.join(''))
+    for (const f of ['p', 'q', 'r']) put(a.dir, `desks/${f}.txt`, text.join(''))
     await a.provider.connect()
     await a.provider.push()
     const b = machine(remote, 'b', SMALL)
     await b.provider.connect()
     await b.provider.pull()
-    for (const f of ['p', 'q', 'r']) { put(a.dir, `${X}/${f}.txt`, lines(2, 'from a')); put(b.dir, `${X}/${f}.txt`, lines(35, 'from b')) }
+    for (const f of ['p', 'q', 'r']) { put(a.dir, `desks/${f}.txt`, lines(2, 'from a')); put(b.dir, `desks/${f}.txt`, lines(35, 'from b')) }
     await a.provider.pull()
     await a.provider.push()
     assert.deepEqual((await b.provider.pull()).conflicts, [])
-    assert.equal(get(b.dir, `${X}/p.txt`), text.map((l, i) => (i === 2 ? 'from a\n' : i === 35 ? 'from b\n' : l)).join(''))
+    assert.equal(get(b.dir, `desks/p.txt`), text.map((l, i) => (i === 2 ? 'from a\n' : i === 35 ? 'from b\n' : l)).join(''))
   })
 
   test('cut in the middle of the third push: the first two steps are there, and the next cycle goes on, with what the person changed since', async () => {
     const remote = newRemote()
     const count = join(root, `count-${++seq}`).replaceAll('\\', '/')
-    serverHook(remote, `echo x >> "${count}"\nif [ "$(wc -l < "${count}")" -eq 3 ]; then sleep 40; exit 1; fi`)
-    const a = machine(remote, 'a', { ...SMALL, silenceMs: 6_000 })
+    serverHook(remote, `echo x >> "${count}"\nif [ "$(wc -l < "${count}")" -eq 3 ]; then sleep 60; exit 1; fi`)
+    const a = machine(remote, 'a', { ...SMALL, silenceMs: 15_000 })
     for (let i = 0; i < 9; i++) put(a.dir, `${X}/${i}.json`, String(i))
     await a.provider.connect()
     await assert.rejects(a.provider.push(), (e: unknown) => {
@@ -494,6 +495,118 @@ describe('git provider: what goes in steps', () => {
     assert.deepEqual(remoteFiles(remote), [...Array.from({ length: 9 }, (_, i) => `${X}/${i}.json`), `${X}/b.json`])
     assert.equal(get(a.dir, `${X}/0.json`), 'b changed one already sent')
     assert.equal((await a.provider.status()).ahead, 0)
+  })
+})
+
+describe('git provider: an extension\'s file is joined whole, never by lines', () => {
+  const STAMP = '2026-11-23T100000.000Z'
+  const json = (first: string, last: string): string => `{\n  "a": "${first}",\n${Array.from({ length: 30 }, (_, i) => `  "k${i}": ${i},\n`).join('')}  "z": "${last}"\n}\n`
+  const trashed = (m: { trashDir: string }, rel: string, folder = STAMP): string => get(join(m.trashDir, folder), rel)
+  async function pair(files: Record<string, string>) {
+    const remote = newRemote()
+    const a = await seeded(remote, files)
+    const b = machine(remote, 'b')
+    await b.provider.connect()
+    await b.provider.pull()
+    return { remote, a, b }
+  }
+
+  test('changes far apart: a conflict with both versions whole, whatever the .gitattributes of the repository says; the engine\'s own still join', async () => {
+    const { a, b, remote } = await pair({ [`${X}/deep/er/r.json`]: json('1', '1'), 'desks/d.json': json('1', '1'), '.gitattributes': '* merge=union\n', [`${X}/.gitattributes`]: '*.json merge=text\n' })
+    // A repository made before this rule: the old attributes, replaced by the next cycle.
+    writeFileSync(join(b.dir, '.git', 'info', 'attributes'), '* -text !eol -ident !filter !working-tree-encoding !merge\n')
+    for (const f of [`${X}/deep/er/r.json`, 'desks/d.json']) { put(a.dir, f, json('from a', '1')); put(b.dir, f, json('1', 'from b')) }
+    await a.provider.push()
+    assert.deepEqual((await b.provider.pull()).conflicts, [{ path: `${X}/deep/er/r.json`, trashed: true }])
+    assert.equal(get(b.dir, `${X}/deep/er/r.json`), json('from a', '1'))
+    assert.equal(trashed(b, `${X}/deep/er/r.json`), json('1', 'from b'))
+    assert.equal(existsSync(join(b.trashDir, `${STAMP}-late`)), false, 'what the merge left there is no late write')
+    assert.equal(get(b.dir, 'desks/d.json'), json('from a', 'from b'))
+    assert.deepEqual(await b.provider.push(), { pushed: true })
+    assert.equal(remoteShow(remote, `${X}/deep/er/r.json`), json('from a', '1'))
+    assert.deepEqual((await a.provider.pull()).conflicts, [], 'decided once')
+  })
+
+  test('added on both, removed on one side and changed on the other, and the same change on both', async () => {
+    const { a, b } = await pair({ [`${X}/gone-there.json`]: 'base', [`${X}/gone-here.json`]: 'base', [`${X}/same.json`]: json('1', '1') })
+    for (const [m, name] of [[a, 'a'], [b, 'b']] as const) {
+      put(m.dir, `${X}/new.json`, `new from ${name}`)
+      put(m.dir, `${X}/new-same.json`, 'the same')
+      put(m.dir, `${X}/same.json`, json('2', '2'))
+    }
+    rmSync(join(a.dir, ...X.split('/'), 'gone-there.json'))
+    put(a.dir, `${X}/gone-here.json`, 'changed by a')
+    put(b.dir, `${X}/gone-there.json`, 'changed by b')
+    rmSync(join(b.dir, ...X.split('/'), 'gone-here.json'))
+    await a.provider.push()
+    assert.deepEqual((await b.provider.pull()).conflicts, [
+      { path: `${X}/gone-here.json`, trashed: false }, { path: `${X}/gone-there.json`, trashed: true }, { path: `${X}/new.json`, trashed: true },
+    ])
+    assert.equal(get(b.dir, `${X}/gone-here.json`), 'changed by a')
+    assert.equal(existsSync(join(b.dir, ...X.split('/'), 'gone-there.json')), false)
+    assert.equal(trashed(b, `${X}/gone-there.json`), 'changed by b')
+    assert.equal(get(b.dir, `${X}/new.json`), 'new from a')
+    assert.equal(trashed(b, `${X}/new.json`), 'new from b')
+    assert.equal(get(b.dir, `${X}/same.json`), json('2', '2'))
+    assert.equal(existsSync(join(b.trashDir, `${STAMP}-late`)), false)
+    assert.equal((await b.provider.status()).dirty, 0)
+  })
+
+  test('two machines that never met: only what differs is a conflict', async () => {
+    const remote = newRemote()
+    await seeded(remote, { [`${X}/same.json`]: json('1', '1'), [`${X}/other.json`]: json('a', '1') })
+    const b = machine(remote, 'b')
+    put(b.dir, `${X}/same.json`, json('1', '1'))
+    put(b.dir, `${X}/other.json`, json('1', 'b'))
+    await b.provider.connect()
+    assert.deepEqual((await b.provider.pull()).conflicts, [{ path: `${X}/other.json`, trashed: true }])
+    assert.equal(trashed(b, `${X}/other.json`), json('1', 'b'))
+  })
+})
+
+describe('git provider: a file too big for the remote', () => {
+  const big = (dir: string, rel: string): void => { put(dir, rel, 'big'); truncateSync(join(dir, ...rel.split('/')), SYNCED_FILE_MAX + 1) }
+
+  test('it stays here, said in every push, and the rest goes; smaller, it goes too', async () => {
+    const remote = newRemote()
+    const a = machine(remote, 'a', SMALL)
+    put(a.dir, '.gitignore', '*.log\n')
+    for (const f of ['1.json', '2.json', '3.json']) put(a.dir, `${X}/${f}`, f)
+    const [plain, ignored, staged] = [`${X}/a [1].bin`, `${X}/b.log`, `${X}/staged.bin`] as const
+    for (const f of [plain, ignored, staged]) big(a.dir, f)
+    await a.provider.connect()
+    execFileSync('git', ['add', '--', staged], { cwd: a.dir })
+    assert.deepEqual(await a.provider.push(), { pushed: true, tooBig: [plain, ignored, staged] })
+    const small = ['.gitignore', `${X}/1.json`, `${X}/2.json`, `${X}/3.json`]
+    assert.deepEqual(remoteFiles(remote), small)
+    assert.deepEqual(await a.provider.push(), { pushed: false, tooBig: [plain, ignored, staged] })
+    writeFileSync(join(a.dir, ...plain.split('/')), 'small now')
+    assert.deepEqual(await a.provider.push(), { pushed: true, tooBig: [ignored, staged] })
+    assert.deepEqual(remoteFiles(remote), [...small, plain].sort())
+    // One the remote has that grew: the remote keeps what it had.
+    big(a.dir, `${X}/1.json`)
+    put(a.dir, `${X}/2.json`, 'changed')
+    assert.deepEqual((await a.provider.push()).tooBig, [`${X}/1.json`, ignored, staged])
+    assert.equal(remoteShow(remote, `${X}/1.json`), '1.json')
+    assert.equal(remoteShow(remote, `${X}/2.json`), 'changed')
+  })
+
+  test('the remote brings another version of it: that one comes, the big one goes to the trash, and nothing stops', async () => {
+    const remote = newRemote()
+    const a = await seeded(remote, { [`${X}/grew.bin`]: 'base', [`${X}/kept.bin`]: 'base' })
+    const b = machine(remote, 'b')
+    await b.provider.connect()
+    await b.provider.pull()
+    for (const f of ['grew.bin', 'kept.bin', 'new.bin']) big(b.dir, `${X}/${f}`)
+    put(a.dir, `${X}/grew.bin`, 'from a')
+    put(a.dir, `${X}/new.bin`, 'from a too')
+    await a.provider.push()
+    const r = await b.provider.pull()
+    assert.deepEqual(r.conflicts, [{ path: `${X}/grew.bin`, trashed: true }, { path: `${X}/new.bin`, trashed: true }])
+    assert.deepEqual([get(b.dir, `${X}/grew.bin`), get(b.dir, `${X}/new.bin`)], ['from a', 'from a too'])
+    for (const f of ['grew.bin', 'new.bin']) assert.equal(statSync(join(b.trashDir, '2026-11-23T100000.000Z-late', ...X.split('/'), f)).size, SYNCED_FILE_MAX + 1)
+    assert.equal(statSync(join(b.dir, ...X.split('/'), 'kept.bin')).size, SYNCED_FILE_MAX + 1)
+    assert.deepEqual(await b.provider.push(), { pushed: false, tooBig: [`${X}/kept.bin`] }, 'said also with nothing to send')
   })
 })
 

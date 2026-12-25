@@ -10,10 +10,10 @@
 // killed one leaves is taken away by the next cycle (git-recovery.ts).
 import { execFile } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { lstat, mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { copyFile, lstat, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { retryBusy } from '../../../exec/atomic-write-async.ts'
-import { SYNC_EXTENSIONS_DIR } from '../../storage/areas.ts'
+import { SYNC_EXTENSIONS_DIR, SYNCED_FILE_MAX } from '../../storage/areas.ts'
 import { guardFiles } from '../keyring.ts'
 import { guardMessage, type GuardFinding } from '../seal.ts'
 import { importScript, inBatches, parseRaw, remoteSteps, removedFirst, withoutProgress, type BatchLimits, type ImportCommit } from './git-batches.ts'
@@ -71,9 +71,10 @@ const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
 
 /**
  * .git/info/attributes, which wins over any .gitattributes the repo carries (a template's `* text=auto` would rewrite line
- * endings): every file is stored and checked out byte for byte, and merged by git's own rules.
+ * endings): every file is stored and checked out byte for byte. The engine's own files merge by git's rules; an extension's never
+ * by lines (two changes far apart would join into a state nobody wrote): changed on both sides, it is a conflict, each version whole.
  */
-const RAW_ATTRIBUTES = '* -text !eol -ident !filter !working-tree-encoding !merge\n'
+const RAW_ATTRIBUTES = `* -text !eol -ident !filter !working-tree-encoding !merge\n${SYNC_EXTENSIONS_DIR}/** -merge\n`
 
 /** Every file of the folder but the temps of a write in flight (all of tether's atomic writes end the temp in `.tmp`). */
 const NO_TEMPS = ':(exclude,glob)**/*.tmp'
@@ -86,7 +87,7 @@ const BULK_FILES = 25
 const BATCH: BatchLimits = { files: 2_000, bytes: 20 * 1024 * 1024 }
 /** On `git add` alone: every file goes straight into one pack. Anywhere else it would make git take texts for binaries. */
 const INTO_A_PACK = ['-c', 'core.bigFileThreshold=1']
-const WRITES = new Set(['add', 'commit', 'fast-import', 'fetch', 'maintenance', 'merge', 'push', 'rm', 'update-ref'])
+const WRITES = new Set(['add', 'commit', 'fast-import', 'fetch', 'maintenance', 'merge', 'push', 'reset', 'rm', 'update-ref'])
 /** Where the commits of the steps are made; gone as soon as their names are known. */
 const STEP_REF = 'refs/tether/step'
 const KEEP_REF = 'refs/tether/keep'
@@ -270,18 +271,21 @@ export function createGitProvider(opts: GitProviderOpts): SyncProvider {
     return out.split('\0').filter((f) => f !== '' && !f.endsWith('.tmp'))
   }
 
-  /** Stages many files, some at a time (a cycle cut here keeps the ones before), straight into packs. */
-  async function addInBulk(files: readonly string[]): Promise<void> {
+  /** The size of each of these files of the folder; one that is gone is not there. */
+  async function sizesHere(files: readonly string[]): Promise<Map<string, number>> {
     const sizes = new Map<string, number>()
-    let bytes = 0
     for (const f of files) {
       const size = (await lstat(join(dir, ...f.split('/'))).catch(() => undefined))?.size
-      if (size === undefined) continue // gone since
-      sizes.set(f, size)
-      bytes += size
+      if (size !== undefined) sizes.set(f, size)
     }
-    if (sizes.size < bulkFiles && bytes <= batch.bytes) return
-    for (const some of inBatches([...sizes.keys()], (f) => sizes.get(f)!, batch)) {
+    return sizes
+  }
+
+  /** Stages many files, some at a time (a cycle cut here keeps the ones before), straight into packs. */
+  async function addInBulk(files: readonly string[], sizes: ReadonlyMap<string, number>): Promise<void> {
+    const bytes = files.reduce((sum, f) => sum + sizes.get(f)!, 0)
+    if (files.length < bulkFiles && bytes <= batch.bytes) return
+    for (const some of inBatches(files, (f) => sizes.get(f)!, batch)) {
       const args = ['--literal-pathspecs', ...INTO_A_PACK, 'add', '-f', '--verbose', '--pathspec-from-file=-', '--pathspec-file-nul']
       const r = await exec(args, some.join('\0'))
       // One that went away meanwhile refuses the whole call: the plain add that follows takes the others.
@@ -306,24 +310,34 @@ export function createGitProvider(opts: GitProviderOpts): SyncProvider {
     }))
   }
 
-  /** Commits whatever is pending in the folder. Returns true when a commit was made. */
-  async function commitPending(): Promise<boolean> {
+  /** `git add -A` of a part of the folder but the temps and `without`; those go by stdin, as many as they are. */
+  async function addAll(flags: readonly string[], part: string, without: readonly string[]): Promise<void> {
+    if (without.length === 0) { await git(['add', '-A', ...flags, '--', part, NO_TEMPS]); return }
+    await git(['add', '-A', ...flags, '--pathspec-from-file=-', '--pathspec-file-nul'], [part, NO_TEMPS, ...without.map((f) => `:(exclude,literal)${f}`)].join('\0'))
+  }
+
+  /** Commits whatever is pending in the folder, but the files too big for the remote, which it answers. */
+  async function commitPending(): Promise<string[]> {
     ensureIsolation()
     const pending = await dirtyFiles()
     const ignored = await ignoredFiles()
-    if (pending.length === 0 && ignored.length === 0) return false
+    if (pending.length === 0 && ignored.length === 0) return []
+    const sizes = await sizesHere([...pending.map((l) => l.slice(3)), ...ignored])
+    const tooBig = [...sizes].filter(([, size]) => size > SYNCED_FILE_MAX).map(([f]) => f).sort()
+    const goes = (f: string): boolean => sizes.has(f) && !tooBig.includes(f)
     // `XY path`: Y is the folder against the index; a file only staged (an add cut short) is not added again.
-    await addInBulk([...pending.filter((l) => l[1] !== ' ' && l[1] !== 'D').map((l) => l.slice(3)), ...ignored])
-    await git(['add', '-A', '--', '.', NO_TEMPS])
+    await addInBulk([...pending.filter((l) => l[1] !== ' ' && l[1] !== 'D').map((l) => l.slice(3)), ...ignored].filter(goes), sizes)
+    await addAll([], '.', tooBig.filter((f) => !ignored.includes(f))) // git refuses an ignored file by its name, even to leave it out
     // A .gitignore the repo carries must not hold back an extension's file (an attachment `x.log`) without a word.
-    if (ignored.length > 0) await git(['add', '-A', '-f', '--', SYNC_EXTENSIONS_DIR, NO_TEMPS])
+    if (ignored.length > 0) await addAll(['-f'], SYNC_EXTENSIONS_DIR, tooBig)
+    for (const l of pending) if (l[0] !== ' ' && l[0] !== '?' && tooBig.includes(l.slice(3))) await git(['reset', '-q', '--', `:(literal)${l.slice(3)}`]) // staged by hand
     // What is staged decides, not the folder: a write that lands after the add waits for the next commit.
     const staged = await git(['diff', '--cached', '--name-only', '--no-renames', '--no-ext-diff', '--no-textconv', '-z'])
-    if (staged === '') return false
+    if (staged === '') return tooBig
     await preCommit()
     if (staged.split('\0').length > bulkFiles) await commitInBulk(`sync: ${machine}`)
     else await git(['commit', '-q', '-m', `sync: ${machine}`])
-    return true
+    return tooBig
   }
 
   async function fetchRemote(): Promise<void> {
@@ -356,8 +370,38 @@ export function createGitProvider(opts: GitProviderOpts): SyncProvider {
     return bytes
   }
 
+  const stampNow = (): string => new Date(now()).toISOString().replace(/:/g, '')
+
+  /**
+   * A file left out for its size where the remote changed the same path: git would refuse the whole merge rather than write over
+   * it. It goes to the trash, as a write git never saw, and the remote's version comes.
+   */
+  async function giveWay(tooBig: readonly string[]): Promise<PullConflict[]> {
+    if (tooBig.length === 0) return []
+    const head = await headOrEmpty()
+    const base = await exec(['merge-base', head, remoteRef]) // none: unrelated histories, or nothing here yet
+    const differs = new Set(await changedBetween(head, remoteRef))
+    const theirs = base.code === 0 ? await changedBetween(base.stdout.toString('utf8').trim(), remoteRef) : [...differs]
+    const moved: PullConflict[] = []
+    for (const path of theirs) {
+      if (!differs.has(path) || !tooBig.includes(path)) continue
+      const file = join(dir, ...path.split('/'))
+      const target = join(trashDir, `${stampNow()}-late`, ...path.split('/'))
+      await mkdir(dirname(target), { recursive: true })
+      try { await retryBusy(() => rename(file, target)) } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== 'EXDEV') throw e
+        const half = join(dirname(target), 'losing.tmp') // the trash is on another disk
+        await copyFile(file, half)
+        await retryBusy(() => rename(half, target))
+        await retryBusy(() => rm(file))
+      }
+      moved.push({ path, trashed: true })
+    }
+    return moved
+  }
+
   async function resolveConflicts(): Promise<PullConflict[]> {
-    const stamp = new Date(now()).toISOString().replace(/:/g, '')
+    const stamp = stampNow()
     const conflicts: PullConflict[] = []
     for (const [path, stages] of [...(await unmerged())].sort(([a], [b]) => (a < b ? -1 : 1))) {
       let trashed = false
@@ -478,6 +522,18 @@ export function createGitProvider(opts: GitProviderOpts): SyncProvider {
     return { pushed: true }
   }
 
+  async function sendCommits(): Promise<PushResult> {
+    if (!(await hasHead())) return { pushed: false }
+    const known = await hasRemoteRef()
+    const range = known ? `${remoteRef}..HEAD` : 'HEAD'
+    if ((await count(range)) === 0) {
+      await tidy()
+      return { pushed: false }
+    }
+    if (await heavy(range)) return await sendInSteps(known)
+    return (await send('HEAD')) ? { pushed: true } : { pushed: false, reason: 'behind' }
+  }
+
   /** Git's own repacking, when it finds it due and nothing waits to go. One that failed is not tried again for a day. */
   async function tidy(): Promise<void> {
     const failed = join(isoDir, 'tidy-failed')
@@ -511,11 +567,12 @@ export function createGitProvider(opts: GitProviderOpts): SyncProvider {
       await recover()
       const unfinished = existsSync(join(dir, '.git', 'MERGE_HEAD')) ? await headOrEmpty() : undefined
       const resumed = (await finishMerge()) ?? []
-      await commitPending()
+      const tooBig = await commitPending()
       await fetchRemote()
       if (!(await hasRemoteRef())) return { changed: [], conflicts: resumed }
       const before = unfinished ?? await headOrEmpty()
       try {
+        const moved = await giveWay(tooBig)
         const merge = await exec([
           'merge', '--progress', '--no-edit', '--allow-unrelated-histories', '-m', `sync: ${machine} merge`, remoteRef,
         ])
@@ -526,7 +583,7 @@ export function createGitProvider(opts: GitProviderOpts): SyncProvider {
           await git(['commit', '-q', '--no-edit'])
         }
         const after = await headOrEmpty()
-        return { changed: await changedBetween(before, after), conflicts: [...resumed, ...conflicts] }
+        return { changed: await changedBetween(before, after), conflicts: [...resumed, ...moved.filter((m) => !conflicts.some((c) => c.path === m.path)), ...conflicts] }
       } catch (e) {
         if (e instanceof SyncError) e.merging = true
         throw e
@@ -535,16 +592,9 @@ export function createGitProvider(opts: GitProviderOpts): SyncProvider {
 
     async push(): Promise<PushResult> {
       await recover()
-      await commitPending()
-      if (!(await hasHead())) return { pushed: false }
-      const known = await hasRemoteRef()
-      const range = known ? `${remoteRef}..HEAD` : 'HEAD'
-      if ((await count(range)) === 0) {
-        await tidy()
-        return { pushed: false }
-      }
-      if (await heavy(range)) return await sendInSteps(known)
-      return (await send('HEAD')) ? { pushed: true } : { pushed: false, reason: 'behind' }
+      const tooBig = await commitPending()
+      const sent = await sendCommits()
+      return tooBig.length > 0 ? { ...sent, tooBig } : sent
     },
 
     async status(): Promise<ProviderStatus> {

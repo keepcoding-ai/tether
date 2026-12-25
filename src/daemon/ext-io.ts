@@ -6,7 +6,8 @@ import { mkdir, open, readdir, readFile, rename, rm, stat, writeFile, appendFile
 import { dirname } from 'node:path'
 import type { DaemonIo } from './ext-api.ts'
 import type { Executor } from '../exec/executor.ts'
-import { changedError, retryBusy } from '../exec/atomic-write-async.ts'
+import { changedError, retryBusy, tooBigError } from '../exec/atomic-write-async.ts'
+import { syncedList, type ListedFile } from '../exec/synced-list.ts'
 import { syncedLost } from '../exec/synced-lost.ts'
 
 const missing = (e: unknown): boolean => (e as { code?: string } | undefined)?.code === 'ENOENT'
@@ -20,8 +21,13 @@ export interface SyncedDisk extends DaemonIo {
    * that does not hold those bytes (null: that exists) is left alone and it rejects with `code: 'changed'`.
    */
   writeBytes(path: string, bytes: Uint8Array, was?: Uint8Array | null): Promise<boolean>
-  /** Adds the line and its line feed at the end, creating the file and its folders; a last line cut short is closed first. */
-  appendLine(path: string, line: string): Promise<void>
+  /**
+   * Adds the line and its line feed at the end, creating the file and its folders; a last line cut short is closed first. A file
+   * that would pass `max` bytes is left as it is and it rejects with `code: 'too-big'`.
+   */
+  appendLine(path: string, line: string, max: number): Promise<void>
+  /** Every file under `dir`, by path relative to it; empty when there is no such folder. */
+  list(dir: string): Promise<ListedFile[]>
   /** Whether the remote of the sync folder `dir`, as last seen here, holds the bytes its file `path` ('/' separators) has now. */
   isSent(dir: string, path: string): Promise<boolean>
   /**
@@ -36,7 +42,8 @@ export function createExecutorSyncedDisk(executor: Executor): SyncedDisk {
     ...createExecutorIo(executor),
     readBytes: (path) => executor.run('readBytes', [path]),
     writeBytes: (path, bytes, was) => executor.run('writeBytesDir', was === undefined ? [path, bytes] : [path, bytes, was]),
-    appendLine: async (path, line) => { await executor.run('appendLineDir', [path, line]) },
+    appendLine: async (path, line, max) => { await executor.run('appendLineDir', [path, line, max]) },
+    list: (dir) => executor.run('syncedList', [dir]),
     isSent: (dir, path) => executor.run('syncedIsSent', [dir, path]),
     lost: (trash, sub, folder, settled) => executor.run('syncedLost', [trash, sub, folder, settled]),
   }
@@ -107,16 +114,20 @@ export const fsSyncedDisk: SyncedDisk = {
     }
     return true
   },
-  appendLine: async (path, line) => {
+  appendLine: async (path, line, max) => {
+    if (Buffer.byteLength(line) + 1 > max) throw tooBigError(max) // before the file is created
     await mkdir(dirname(path), { recursive: true })
     const file = await open(path, 'a+', 0o600)
     try {
       const { size } = await file.stat()
       const last = Buffer.alloc(1)
       const cut = size > 0 && (await file.read(last, 0, 1, size - 1)).bytesRead === 1 && last[0] !== 0x0a
-      await file.appendFile(`${cut ? '\n' : ''}${line}\n`, 'utf8')
+      const data = Buffer.from(`${cut ? '\n' : ''}${line}\n`, 'utf8')
+      if (size + data.length > max) throw tooBigError(max)
+      await file.appendFile(data)
     } finally { await file.close() }
   },
   isSent: async () => false, // the question runs git, in the executor alone; the processes without one never act for an extension
   lost: syncedLost,
+  list: syncedList,
 }

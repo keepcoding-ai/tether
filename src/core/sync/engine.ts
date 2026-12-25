@@ -173,6 +173,8 @@ export interface SyncReport extends ExportReport, ImportReport {
   behind: boolean
   /** The push had no time for everything: the rest goes in the next sync. */
   more?: true
+  /** Files of the folder too big for the remote (PushResult.tooBig): they stay on this machine alone. */
+  tooBig?: string[]
   /** The ring of the sync passphrase in the folder against this machine's (keyring.ts reconcileKeyring); never a key. */
   keyring?: KeyringStatus
 }
@@ -775,6 +777,7 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
     report.pushed = push.pushed
     report.behind = !push.pushed && push.reason === 'behind'
     if (push.more) report.more = true
+    if (push.tooBig) report.tooBig = push.tooBig
     report.warnings = [...warnings]
     return report
   }

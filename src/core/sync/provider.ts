@@ -26,6 +26,8 @@ export interface PushResult {
   reason?: 'behind'
   /** Only part of it went, for the time this push had: push again for the rest. */
   more?: true
+  /** Files too big for the remote (paths relative to the sync folder): left out, still only on this machine. Absent when there is none. */
+  tooBig?: string[]
 }
 
 export interface ProviderStatus {
