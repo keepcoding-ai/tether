@@ -51,22 +51,32 @@ export function wire(api: TetherDaemon, doorOf: DoorOf, now: () => number = Date
           return named.length === 1 ? { id: named[0]!.slotId, name: slotTitle(named[0]!) } : undefined
         } catch { return undefined }
       }
-      Promise.all([store.ready, doorReady]).then(([, door]) => {
+      Promise.all([store.ready, doorReady]).then(async ([, door]) => {
         if (disposed) return
         const w = watches = new Watches({ door, board: (id) => store.get(id), emit: (n, p) => { api.events.emit(n, p, { to: 'person' }) }, now, log: (m) => api.log(m), env })
-        orders = createOrderNotices({ delivery: api.delivery, reader: { door, now, env }, board: (id) => store.get(id), log: (m) => api.log(m) })
+        const o = orders = createOrderNotices({ delivery: api.delivery, reader: { door, now, env }, board: (id) => store.get(id), log: (m) => api.log(m), file: { io: api.io, home: api.home } })
         stop = store.onChange((id, board) => {
           api.events.emit('board', board ? { id, board } : { id }, { to: 'person' })
           w.boardChanged(id, board)
-          if (!board) { orders?.forget(id); focus.forget(id) }
+          // Forgotten again once the file is read: a removal meanwhile must reach the notices that were still on disk.
+          if (!board) { o.forget(id); void o.ready.then(() => o.forget(id)); focus.forget(id) }
         })
+        // Whoever waits for the context finds the waiting notices already known, so `forget` takes them back at once.
+        await o.ready
+        if (disposed) return
         resolve({ store, door, watches: w, now, env, names, agents, focus, orders, ...(api.delivery ? { delivery: api.delivery } : {}) })
       }, (e: unknown) => { api.log(`o registro dos quadros não abriu: ${(e as Error).message}`); reject(e as Error) })
     }),
     ...registerBoardRequests(api, ready),
     ...registerBoardVerbs(api, ready),
     api.requests.onConnClosed((conn) => { watches?.dropConn(conn); focus.dropConn(conn) }),
-    toDisposable(() => { disposed = true; stop?.(); watches?.dispose(); orders?.dispose() }),
+    toDisposable(() => {
+      disposed = true
+      stop?.()
+      watches?.dispose()
+      // The disposal is synchronous: the write of the waiting notices is left to finish.
+      orders?.dispose().catch((e: unknown) => api.log(`quadros: o fim da gravação falhou: ${(e as Error).message}`))
+    }),
   ]
 }
 

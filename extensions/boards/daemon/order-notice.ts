@@ -2,7 +2,11 @@
 // all when the order ends as it was. The debounce lives here, in the daemon (closing the pane loses nothing). The one timer exists only
 // between a move and its notice, per board that is being moved; at rest there is none, and a board nobody moves costs nothing.
 // What the agent follows is what is in sight, so grouping counts: the order told is the list's rows as grouped. A notice of this
-// kind still waiting in the delivery is taken back before the new one goes (an agent has at most one of ours waiting).
+// kind still waiting in the delivery is taken back before the new one goes (an agent has at most one of ours waiting). The delivery's
+// queue survives a restart of the daemon, so which notice may wait is kept on disk too (<home>/boards/.notices/order.json; a subfolder,
+// since every .json right in <home>/boards is read as a board).
+import { join } from 'node:path'
+import type { DaemonIo } from '../../../src/daemon/ext-api.ts'
 import type { Summary } from '../../issues/schema.ts'
 import { groupsOf } from '../view-rules.ts'
 import { ORDER_NOTICE_MS, orderNoticeOf, type HandItem } from '../hand-rules.ts'
@@ -50,11 +54,14 @@ export interface OrderNotices {
   touch(before: BoardRecord | undefined, after: BoardRecord | undefined): void
   /** The agent's delivery was ended or renewed (or the board is gone, no `agent`): nothing of the order is to be told, and a notice still waiting is taken back. */
   forget(board: string, agent?: string): void
-  /** Resolves when every notice due so far was handed to the delivery, or failed. */
+  /** Resolves when every notice due so far was handed to the delivery, or failed, and what waits was written. */
   idle(): Promise<void>
+  /** Resolves when the notices that waited before this start are known. Never rejects. */
+  readonly ready: Promise<void>
   /** Boards whose notice is waiting for its 2 s (the tests read it: it is 0 at rest). */
   readonly waiting: number
-  dispose(): void
+  /** Stops the timers; resolves when what was being written is written. */
+  dispose(): Promise<void>
 }
 
 interface Entry { timer: unknown; baseline: Promise<Map<string, HandItem[]> | undefined>; skip: Set<string> }
@@ -66,6 +73,8 @@ export interface OrderDeps {
   log(msg: string): void
   timers?: OrderTimers
   ms?: number
+  /** Where the waiting notices are kept; without it, in memory only. */
+  file?: { io: Pick<DaemonIo, 'tryReadText' | 'writeTextAtomic'>; home: string }
 }
 
 /** The hands whose items changed from `a` to `b`, or the order or the grouping did: whether this record change can move a told order. */
@@ -82,14 +91,54 @@ export function createOrderNotices(d: OrderDeps): OrderNotices {
   const ms = d.ms ?? ORDER_NOTICE_MS
   const entries = new Map<string, Entry>()
   const running = new Set<Promise<void>>()
-  /** The last notice of ours for (board, agent) that may still wait in his queue. */
+  /** The last notice of ours for (board, agent) that may still wait in his queue, oldest first; on disk too when `file` is given. */
   const sent = new Map<string, string>()
   const key = (board: string, agent: string): string => `${board}\u0000${agent}`
+  const cap = (): void => { while (sent.size > KEPT) sent.delete(sent.keys().next().value as string) }
+  const path = d.file ? join(d.file.home, 'boards', '.notices', 'order.json') : ''
+  let dirty = false
+  let writing: Promise<void> | undefined
+
+  async function load(): Promise<void> {
+    if (!d.file) return
+    try {
+      const text = await d.file.io.tryReadText(path)
+      if (text === undefined) return
+      const doc = JSON.parse(text) as { version?: unknown; waiting?: unknown } | null
+      if (doc?.version !== 1 || !Array.isArray(doc.waiting)) throw new Error('formato desconhecido')
+      // What was set while reading is newer than the file.
+      const newer = [...sent]
+      sent.clear()
+      for (const x of doc.waiting as ({ board?: unknown; agent?: unknown; receipt?: unknown } | null)[]) {
+        if (typeof x?.board === 'string' && typeof x.agent === 'string' && typeof x.receipt === 'string') sent.set(key(x.board, x.agent), x.receipt)
+      }
+      for (const [k, receipt] of newer) { sent.delete(k); sent.set(k, receipt) }
+      cap()
+    } catch (e) { d.log(`quadros: não consegui ler ${path}: ${(e as Error).message}; sigo sem os avisos que esperavam`) }
+  }
+  const ready = load()
+
+  /** One write at a time, always of the latest state; changes made while it goes are written after it. */
+  function save(): void {
+    const file = d.file
+    if (!file) return
+    dirty = true
+    writing ??= (async () => {
+      await ready
+      while (dirty) {
+        dirty = false
+        const waiting = [...sent].map(([k, receipt]) => { const [board, agent] = k.split('\u0000'); return { board, agent, receipt } })
+        try { await file.io.writeTextAtomic(path, `${JSON.stringify({ version: 1, waiting })}\n`) } catch (e) { d.log(`quadros: ${path} não foi gravado: ${(e as Error).message}`) }
+      }
+      writing = undefined
+    })()
+  }
 
   function takeBack(board: string, agent: string): void {
     const k = key(board, agent), receipt = sent.get(k)
     if (receipt === undefined) return
     sent.delete(k)
+    save()
     try { if (d.delivery?.pending(agent).some((r) => r.id === receipt)) d.delivery.cancel(receipt) } catch { /* it already went */ }
   }
 
@@ -106,10 +155,11 @@ export function createOrderNotices(d: OrderDeps): OrderNotices {
       const cur = now.get(h.agent) ?? []
       const was = idsOf(baseline?.get(h.agent))
       if (cur.length === 0 || (was && sameOrder(was, idsOf(cur)))) continue
+      await ready
       takeBack(id, h.agent)
       try {
         const r = await d.delivery.deliver(h.agent, { kind: 'notice', from: { name: 'tether', id: 'tether', role: 'system' }, body: orderNoticeOf(b.name, cur) })
-        if (r.state === 'queued') { sent.set(key(id, h.agent), r.id); while (sent.size > KEPT) sent.delete(sent.keys().next().value as string) }
+        if (r.state === 'queued') { sent.set(key(id, h.agent), r.id); cap(); save() }
       } catch (err) { d.log(`quadros: o aviso da nova ordem de ${id} ao painel ${h.agent} falhou: ${(err as Error).message}`) }
     }
   }
@@ -140,11 +190,13 @@ export function createOrderNotices(d: OrderDeps): OrderNotices {
       e?.skip.add(agent)
       takeBack(board, agent)
     },
-    async idle() { while (running.size > 0) await Promise.all(running) },
+    async idle() { while (running.size > 0 || writing) await Promise.all([...running, writing]) },
+    ready,
     get waiting() { return entries.size },
-    dispose() {
+    async dispose() {
       for (const e of entries.values()) timers.clear(e.timer)
       entries.clear()
+      while (writing) await writing
     },
   }
 }
