@@ -44,8 +44,11 @@ const sleep = (ms: number): Promise<void> => new Promise(r => setTimeout(r, ms))
 const REAL = process.env.BEING_FLIGHT === '1'
 
 /** The tools the flight uses, found by name among the ones the server offers to beings. */
-const DESK_TOOL = /^agents_(create_desk|new_desk|desk_create|desk)$/
+const DESK_TOOL = /^desks_create$/
 const OPEN_TOOL = /^agents_open$/
+
+/** A verb's data: structured when the tool declares an output schema, else the JSON of the last text block. */
+const dataOf = (r: ToolResult): any => r.structuredContent ?? JSON.parse(r.content?.at(-1)?.text ?? 'null')
 
 const t0 = Date.now()
 const say = (line: string): void => console.log(`# ${new Date().toISOString().slice(11, 23)} +${((Date.now() - t0) / 1000).toFixed(1)}s ${line}`)
@@ -134,10 +137,10 @@ test('the first flight: with the window closed, a being makes a desk, opens an a
 
     // ---- the desk and the agent ----
     const made = await tool(named(DESK_TOOL), {})
-    const deskId: string = made.structuredContent?.desk?.id ?? made.structuredContent?.desk
+    const deskId: string = dataOf(made)?.desk?.id
     assert.ok(deskId, 'the desk tool answered the desk')
     const opened = await tool(named(OPEN_TOOL), { kind: 'claude', model: 'haiku', desk: deskId, cwd: work, brief: 'Responda só com a palavra pronto, sem usar ferramenta.' })
-    const paneId: string = opened.structuredContent?.pane
+    const paneId: string = dataOf(opened)?.pane
     assert.ok(paneId, 'the open tool answered the pane')
     const state = await until('the agent process', 60_000, async () => (await watcher!.request({ t: 'list' })).slots?.find((s: SlotState) => s.slotId === paneId && s.pid))
     seenPids.add((state as SlotState).pid!)
