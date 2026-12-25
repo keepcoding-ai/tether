@@ -133,8 +133,8 @@ export interface FunctionRegistryOptions {
   log(msg: string): void
   /** What each being reaches. Default: one that reaches nothing. */
   reach?: Reach
-  /** The desk on the person's screen; undefined when it is not known. */
-  onScreen?(): string | undefined
+  /** The desk the commands act on, the one in front of the person; undefined when it is not known. */
+  inFront?(): string | undefined
   /** The deadline of a call to the app (tests). Default APP_CALL_MS. */
   appCallMs?: number
 }
@@ -241,6 +241,9 @@ export class FunctionRegistry {
   private refusalFor(e: Entry, { verb }: FunctionCaller, args: Record<string, unknown>): { refusal?: FunctionOutcome; desk?: string } {
     const being = verb.being?.id
     if (being === undefined || e.from === 'verb') return {}
+    if (e.info.scope === 'desk' && e.info.undeclaredInput && Object.keys(args).length > 0) {
+      return { refusal: { ok: false, code: 'undeclared-input', message: `Nothing was run: ${e.info.id} does not declare what it accepts, so it runs only without ${Object.keys(e.info.input.properties ?? {}).join(', ')}.` } }
+    }
     let given = false
     for (const [field, kind] of Object.entries(e.info.targets ?? {})) {
       const value = Object.hasOwn(args, field) ? args[field] : undefined
@@ -252,7 +255,7 @@ export class FunctionRegistry {
       }
     }
     if (e.info.scope === 'house' || given) return {}
-    const desk = this.opts.onScreen?.()
+    const desk = this.opts.inFront?.()
     return desk !== undefined && this.reach.sees(being, { kind: 'desk', id: desk }) ? { desk } : { refusal: otherDesk(e.info.id) }
   }
 
@@ -402,8 +405,9 @@ function readInfo(raw: unknown, host: AppFunctionHost): FunctionInfo | string {
   const bad = unknownShape(f.input)
   if (bad) return `input schema not known (${bad})`
   if ((f.input as JsonSchema).type !== 'object') return 'the input is not an object'
+  if (f.undeclaredInput !== undefined && f.undeclaredInput !== true) return 'undeclaredInput is not true'
   const wrong = badTargets(f.targets, f.input as JsonSchema)
   if (wrong) return wrong
   if (typeof f.output !== 'object' || f.output === null || Array.isArray(f.output)) return 'no output schema'
-  return { id: f.id, title: f.title, description: f.description, input: f.input as JsonSchema, output: f.output as JsonSchema, host, scope: f.scope, ...(f.targets ? { targets: f.targets as Record<string, string> } : {}), ...(f.secret ? { secret: true as const } : {}), ...(f.houseEffect !== undefined ? { houseEffect: f.houseEffect } : {}) }
+  return { id: f.id, title: f.title, description: f.description, input: f.input as JsonSchema, output: f.output as JsonSchema, host, scope: f.scope, ...(f.targets ? { targets: f.targets as Record<string, string> } : {}), ...(f.undeclaredInput ? { undeclaredInput: true as const } : {}), ...(f.secret ? { secret: true as const } : {}), ...(f.houseEffect !== undefined ? { houseEffect: f.houseEffect } : {}) }
 }

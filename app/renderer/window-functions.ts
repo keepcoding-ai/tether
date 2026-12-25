@@ -16,8 +16,6 @@ const ANY_ARG: JsonSchema = {
   type: 'object', additionalProperties: false,
   properties: { arg: { description: 'What the command acts on, for the few that take it; most ignore it.' } },
 }
-/** The `arg` of a command that does not say what it names: a kind nobody teaches, so no being gives one. */
-const ARG_TARGETS = { arg: 'thing' }
 const OUTPUT: JsonSchema = {
   type: 'object', required: ['outcome'],
   properties: {
@@ -33,12 +31,12 @@ function describe(c: Command): string {
   return c.input ? what : `${what} It acts on what is active on the person's screen, and may open a choice there for the person to make.`
 }
 
-/** A command that declares no scope is `desk`, and the `arg` it does not declare names nothing a being reaches. */
+/** A command that declares no scope is `desk`; one that declares neither `input` nor `targets` says that its `arg` is undeclared. */
 export function commandFunction(c: Command): FunctionInfo {
-  const targets = c.targets ?? (c.input ? undefined : ARG_TARGETS)
   return {
     id: `${COMMAND_FUNCTION}${c.id}`, title: c.group ? `${c.group}: ${c.title}` : c.title, description: describe(c),
-    input: c.input ?? ANY_ARG, output: OUTPUT, host: 'window', scope: c.scope ?? 'desk', ...(targets ? { targets } : {}),
+    input: c.input ?? ANY_ARG, output: OUTPUT, host: 'window', scope: c.scope ?? 'desk', ...(c.targets ? { targets: c.targets } : {}),
+    ...(!c.input && !c.targets ? { undeclaredInput: true } : {}),
     ...(c.houseEffect ? { houseEffect: c.houseEffect } : {}), ...(c.secret ? { secret: true } : {}),
   }
 }

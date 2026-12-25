@@ -262,6 +262,8 @@ export interface DeskMap {
   drawers?: { id: string; panes: DeskMapPane[] }[]
   /** The desk on the app's screen (a queue desk or a system one); absent when the app did not say. */
   onScreen?: string
+  /** The desk in front of the person when it is not `onScreen`: an agent's desk or a drawer, open over it. */
+  front?: string
 }
 
 /** The objects an extension keeps data on (agent door, objects). */

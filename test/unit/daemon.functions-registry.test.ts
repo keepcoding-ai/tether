@@ -181,7 +181,7 @@ describe('what a being reaches', () => {
     const own: Record<string, readonly string[]> = { 'being-ana': ['desk d1', 'pane p1', 'house house'], 'being-bia': ['desk d2', 'pane p2'] }
     for (const kind of ['desk', 'pane', 'house']) reach.teach(kind, (being, id) => own[being]!.includes(`${kind} ${id}`))
     const screen = { desk: undefined as string | undefined }
-    const b = bench(5_000, (m) => logs.push(m), { reach, onScreen: () => screen.desk })
+    const b = bench(5_000, (m) => logs.push(m), { reach, inFront: () => screen.desk })
     const say = (caller: FunctionCaller, tool: string, args: Record<string, unknown>) => callFunctionTool(b.functions, caller, tool, args)
     return { ...b, reach, screen, say }
   }
@@ -224,12 +224,11 @@ describe('what a being reaches', () => {
 
   test('a target of another answers as an invented one and never reaches the app; its own does, whatever is on the screen', async () => {
     const { functions, offer, answer, calls, screen } = lab()
-    offer([info('command.rename', { scope: 'desk', input, targets: { pane: 'pane', panes: 'pane' } }), info('command.arg', { scope: 'desk', input: { type: 'object', properties: { arg: {} } }, targets: { arg: 'thing' } })])
+    offer([info('command.rename', { scope: 'desk', input, targets: { pane: 'pane', panes: 'pane' } })])
     screen.desk = 'd1'
     const [others, none] = [failed(await functions.run(ana, 'command.rename', { pane: 'p2' })), failed(await functions.run(ana, 'command.rename', { pane: 'zz' }))]
     assert.deepEqual([others.code, like(others, 'p2')], ['unknown-target', like(none, 'zz')])
     assert.equal(failed(await functions.run(ana, 'command.rename', { panes: ['p1', 'p2'] })).code, 'unknown-target')
-    for (const arg of ['p1', 7, null]) assert.equal(failed(await functions.run(ana, 'command.arg', { arg })).code, 'unknown-target')
     assert.equal(calls.length, 0)
     screen.desk = 'd2'
     const running = functions.run(ana, 'command.rename', { pane: 'p1' })
@@ -258,6 +257,23 @@ describe('what a being reaches', () => {
     screen.desk = undefined
     void functions.run(caller, 'command.close') // no being: as ever
     assert.equal(calls.length, 2)
+  })
+
+  test('an input nobody declared: with its own desk in front, a being runs it only without arg; of the house, with it', async () => {
+    const { functions, offer, calls, screen } = lab()
+    const generic = { input: { type: 'object', properties: { arg: {} } }, undeclaredInput: true as const }
+    offer([info('command.channels.rename', { scope: 'desk', ...generic }), info('command.theme.pick', generic)])
+    screen.desk = 'd1'
+    for (const arg of ['channel-of-bia', { room: 'channel-of-bia' }, 'p1', null]) {
+      const r = failed(await functions.run(ana, 'command.channels.rename', { arg }))
+      assert.equal(r.code, 'undeclared-input')
+      assert.match(r.message, /^Nothing was run: .* does not declare what it accepts, so it runs only without arg\.$/)
+    }
+    assert.equal(calls.length, 0)
+    void functions.run(ana, 'command.channels.rename')
+    void functions.run(ana, 'command.theme.pick', { arg: 'x' })
+    void functions.run(caller, 'command.channels.rename', { arg: 'channel-of-bia' }) // no being: as ever
+    assert.deepEqual(calls.map((c) => c.input), [{}, { arg: 'x' }, { arg: 'channel-of-bia' }])
   })
 
   test('targets that are not fields of the input are refused in an offer', () => {

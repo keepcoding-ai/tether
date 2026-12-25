@@ -264,6 +264,7 @@ const door = new DoorHost({
     scheduleSave()
   },
   layout: () => layoutJSON(),
+  frontDesk: () => desks.activeDeskId,
   paneType: component => (component === COMPONENT ? 'terminal' : paneTypes.byComponent(component)?.id ?? component),
   paneFile: (component, params) => (component === COMPONENT ? undefined : paneTypes.byComponent(component)?.fileOfParams?.(params)),
   systemDeskName: id => desks.systemDesks.find(d => d.id === id)?.name,

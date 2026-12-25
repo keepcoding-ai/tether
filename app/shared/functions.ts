@@ -39,6 +39,11 @@ export interface FunctionInfo {
    * beings (src/daemon/door/reach.ts). A field holds an id or a list of them. For a being, one it does not reach does not exist.
    */
   targets?: Readonly<Record<string, string>>
+  /**
+   * Its input is a generic one: nobody declared what the fields hold, so none can be checked. A being runs one of scope `desk`
+   * only without them.
+   */
+  undeclaredInput?: true
   /** The input or what it touches may hold a secret: no answer carries a value, neither an output nor an error. */
   secret?: true
   /**
@@ -70,6 +75,7 @@ export type FunctionErrorCode =
   | 'app-gone'         // the app left with the call under way: it may or may not have been done
   | 'timeout'          // the app did not answer in time: it may or may not have been done
   | 'unknown-target'   // refused before it ran: what a field of `targets` names does not exist for this caller
+  | 'undeclared-input' // refused before it ran: a field was given to a function that does not declare what it accepts
   | 'other-desk'       // refused before it ran: it acts on the desk on the screen, which is not the caller's
   | 'failed'           // the function failed without a code of its own
 

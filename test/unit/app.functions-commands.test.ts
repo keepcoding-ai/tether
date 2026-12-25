@@ -47,7 +47,8 @@ test('a command that declares no scope is of the desk, and names nothing a being
   const { registry } = appRegistry()
   registry.register(cmd('x.y'), commandFromContribution({ command: 'x.z', title: 'Z', category: 'X', icon: 'plus', scope: 'house', input: { type: 'object', properties: { room: {} } }, targets: { room: 'channel' } }, () => {}))
   const of = (id: string): FunctionInfo => commandFunction(registry.get(id)!)
-  assert.deepEqual([of('x.y').scope, of('x.y').targets], ['desk', { arg: 'thing' }])
+  assert.deepEqual([of('x.y').scope, of('x.y').targets, of('x.y').undeclaredInput], ['desk', undefined, true])
+  assert.equal('undeclaredInput' in of('x.z'), false)
   assert.deepEqual([of('x.z').scope, of('x.z').targets], ['house', { room: 'channel' }])
   assert.deepEqual([of('pane.rename').scope, of('pane.rename').targets], ['desk', { pane: 'pane' }])
   // Nothing that acts on a pane, a frame, a desk already there or a drawer is of the house.

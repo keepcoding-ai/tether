@@ -1,6 +1,6 @@
 // Generated from the tether: never edit it. What an extension from outside gets: `ExtensionManifest` (manifest.json),
 // `TetherUi` (the `activate` of renderer.js), `TetherMain` (main.js) and `TetherDaemon` (daemon.js), with every type they reach.
-// Extension API 1.20 (manifest.json: "engines": { "tether": "^1.20" }), surface 8872799a08452bf4.
+// Extension API 1.20 (manifest.json: "engines": { "tether": "^1.20" }), surface 5b60b0cf556ab3e9.
 // In a .js that starts with `// @ts-check`: `/** @param {import('./tether-ext').TetherUi} ui */`.
 
 // ---------- of the package dockview-core: only what an extension meets of it ----------
@@ -3740,6 +3740,8 @@ export interface DeskMap {
   drawers?: { id: string; panes: DeskMapPane[] }[]
   /** The desk on the app's screen (a queue desk or a system one); absent when the app did not say. */
   onScreen?: string
+  /** The desk in front of the person when it is not `onScreen`: an agent's desk or a drawer, open over it. */
+  front?: string
 }
 
 /** The objects an extension keeps data on (agent door, objects). */

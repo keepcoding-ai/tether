@@ -45,7 +45,7 @@ const paneOf = (p: DeskMapPane): DeskMapPane => {
 }
 
 /**
- * What decides whether the map changed for its listeners: the map without `onScreen` and without each pane's `title` and
+ * What decides whether the map changed for its listeners: the map without `onScreen` and `front`, and without each pane's `title` and
  * `file`. A tab's title follows its agent's session (it changes while the agent works) and a note's file follows a rename:
  * neither moves a pane, so neither wakes the listeners nor the broadcast; the new map is still kept, and written to disk.
  */
@@ -67,13 +67,13 @@ export function parseDeskMap(raw: unknown): DeskMap | undefined {
     if (!Array.isArray(x.panes) || !x.panes.every(isPane)) return undefined
     desks.push({ id: x.id, name: x.name, kind: x.kind, ...(x.asleep === true ? { asleep: true as const } : {}), ...(x.kind === 'queue' && x.agent === true ? { agent: true as const } : {}), panes: x.panes.map(paneOf) })
   }
-  const onScreen = (r as { onScreen?: unknown }).onScreen
+  const { onScreen, front } = r as { onScreen?: unknown; front?: unknown }
   const rawDrawers = (r as { drawers?: unknown }).drawers
   const drawers = Array.isArray(rawDrawers)
     ? rawDrawers.filter((d): d is { id: string; panes: unknown[] } => typeof d === 'object' && d !== null && typeof (d as { id?: unknown }).id === 'string' && Array.isArray((d as { panes?: unknown }).panes) && (d as { panes: unknown[] }).panes.every(isPane))
         .map((d) => ({ id: d.id, panes: (d.panes as DeskMapPane[]).map(paneOf) }))
     : undefined
-  return { desks, drawer: (r.drawer as DeskMapPane[]).map(paneOf), ...(drawers ? { drawers } : {}), ...(typeof onScreen === 'string' && onScreen ? { onScreen } : {}) }
+  return { desks, drawer: (r.drawer as DeskMapPane[]).map(paneOf), ...(drawers ? { drawers } : {}), ...(typeof onScreen === 'string' && onScreen ? { onScreen } : {}), ...(typeof front === 'string' && front ? { front } : {}) }
 }
 
 /** A desk named by the caller (id first, else a name): the desk, or why none (`ids`: the desks that share the name). */
@@ -170,6 +170,9 @@ export class DeskService implements DoorDesks {
     const id = this.current?.onScreen
     return id !== undefined && !this.reach?.hides('desk', id) ? id : undefined
   }
+
+  /** The desk whose panes a command of the window acts on: the one open over the screen's, else the screen's. Not cut by reach: who asks for a being checks it. */
+  inFront(): string | undefined { return this.current?.front ?? this.current?.onScreen }
 
   /** The desk's live owner, as the agent extension says. */
   ownerOf(deskId: string): string | undefined { return this.agents?.ownerOf?.(deskId) }
@@ -412,11 +415,11 @@ ${d.name}` : 'n' }
   }
 
   /**
-   * Takes the map as the current one; false when it is the same as before. A map that differs only in `onScreen` (the person
-   * switched desks) is kept for `onScreen()` and reported as unchanged: nothing is persisted, broadcast or heard.
+   * Takes the map as the current one; false when it is the same as before. A map that differs only in `onScreen` or `front` (the
+   * person switched desks) is kept for `onScreen()` and `inFront()` and reported as unchanged: nothing is persisted, broadcast or heard.
    */
   private adopt(map: DeskMap): 'same' | 'labels' | 'changed' {
-    const { onScreen: screen, ...body } = map
+    const { onScreen: screen, front: _front, ...body } = map
     if (screen && map.desks.some((d) => d.id === screen && d.kind === 'queue')) this.lastQueue = screen
     const bodyText = JSON.stringify(body)
     if (bodyText === this.bodyText) {
