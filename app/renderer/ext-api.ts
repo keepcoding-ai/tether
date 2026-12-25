@@ -1298,7 +1298,8 @@ export interface TetherUi {
     /** Every registered command id. */
     ids(): string[]
     /**
-     * Runs a command by id (a menu item calling another extension's command); 'unknown' when none is registered. `arg` reaches
+     * Runs a command by id (a menu item calling another extension's command); 'unknown' when none is registered. 'ran' says it
+     * started: a box it opened may still be on screen, and a later failure goes to the console. `arg` reaches
      * the handler as is (a command run without one, from the palette or a chord, asks for what it needs itself).
      */
     run(id: string, arg?: unknown): Promise<'ran' | 'unknown' | 'unavailable'>

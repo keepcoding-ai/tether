@@ -38,23 +38,23 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, te
   return e
 }
 
-const set = (ui: TetherUi, id: string, key: string, value: unknown): void => { ui.objects.set('pane', id, key, value).catch((e: unknown) => console.error(`for-agents: com você: ${(e as Error).message}`)) }
+const logged = (written: Promise<unknown>): void => { written.catch((e: unknown) => console.error(`for-agents: com você: ${(e as Error).message}`)) }
 const nameOf = (ui: TetherUi, id: string): string => { const p = ui.panes.describe(id); return p ? titleOf(ui, p) : (ui.agents.get(id)?.name ?? id) }
 /** Whether an owner may ask for a pane back at all (the setting is live). */
 const asksOn = (ui: TetherUi): boolean => configOf(ui.settings.get(NUDGE_KEY), undefined).nudgeMs !== undefined
 
-const giveBackPane = (ui: TetherUi, id: string): void => set(ui, id, OBJECT_KEYS.hand, undefined)
+const giveBackPane = (ui: TetherUi, id: string): Promise<unknown> => ui.objects.set('pane', id, OBJECT_KEYS.hand, undefined)
 /** "Pegar para mim": the hand she has gets the lock; a pane still with its owner is taken with it. */
-function keepPane(ui: TetherUi, id: string): void {
+function keepPane(ui: TetherUi, id: string): Promise<unknown> {
   const h = ui.objects.get<Hand>('pane', id, OBJECT_KEYS.hand)
-  set(ui, id, OBJECT_KEYS.hand, (h ? { ...h, keep: true } : { with: 'user', why: 'taken', by: 'gesture', since: new Date().toISOString(), keep: true }) satisfies Hand)
+  return ui.objects.set('pane', id, OBJECT_KEYS.hand, (h ? { ...h, keep: true } : { with: 'user', why: 'taken', by: 'gesture', since: new Date().toISOString(), keep: true }) satisfies Hand)
 }
 
 /** The menu of the "Com você" seal: give it back, keep it from being asked for (where it still can be), and since when it is hers. */
 export function heldMenu(ui: TetherUi, paneId: string, held: HeldMark, now = Date.now()): ContextMenuRow[] {
   return [
-    { id: 'for-agents.return', icon: 'arrow-u-up-left', label: WITH_YOU_TEXT.giveBack(nameOf(ui, held.owner)), run: () => giveBackPane(ui, paneId) },
-    ...(held.keep || !asksOn(ui) ? [] : [{ id: 'for-agents.keep', icon: 'lock-simple', label: WITH_YOU_TEXT.keep, run: () => keepPane(ui, paneId) }]),
+    { id: 'for-agents.return', icon: 'arrow-u-up-left', label: WITH_YOU_TEXT.giveBack(nameOf(ui, held.owner)), run: () => logged(giveBackPane(ui, paneId)) },
+    ...(held.keep || !asksOn(ui) ? [] : [{ id: 'for-agents.keep', icon: 'lock-simple', label: WITH_YOU_TEXT.keep, run: () => logged(keepPane(ui, paneId)) }]),
     { id: 'for-agents.held-since', icon: '', label: WITH_YOU_TEXT.since(sinceMin(held.since, now)), dynamic: true, disabled: true, run: () => {} },
   ]
 }
@@ -71,8 +71,8 @@ export function withYou(ui: TetherUi): Disposable[] {
   let queued = false
   let disposed = false
 
-  const giveBack = (id: string): void => giveBackPane(ui, id)
-  const still = (id: string): void => { const a = asks.get(id); if (a) set(ui, id, OBJECT_KEYS.ask, { ...a, answer: 'keep' } satisfies Ask) }
+  const giveBack = (id: string): void => logged(giveBackPane(ui, id))
+  const still = (id: string): void => { const a = asks.get(id); if (a) logged(ui.objects.set('pane', id, OBJECT_KEYS.ask, { ...a, answer: 'keep' } satisfies Ask)) }
 
   const requestOf = (r: HeldRow, ask: Ask): PaneRequest => ({
     id: 'ask', from: r.owner, text: askText(nameOf(ui, r.owner), ask), ...(ask.until !== undefined ? { deadline: Date.parse(ask.until) } : {}), actions: [
@@ -205,8 +205,8 @@ export function withYou(ui: TetherUi): Disposable[] {
     ui.desks.onDidChange(schedule),
     ui.agents.onDidChange(schedule),
     ui.settings.onChange(NUDGE_KEY, schedule),
-    ui.commands.registerCommand('for-agents.keep', (_s, arg) => { const id = activeTarget(arg); if (id) keepPane(ui, id) }),
-    ui.commands.registerCommand('for-agents.return-all', () => { for (const r of rows) giveBack(r.paneId) }),
+    ui.commands.registerCommand('for-agents.keep', (_s, arg) => { const id = activeTarget(arg); return id ? keepPane(ui, id) : undefined }),
+    ui.commands.registerCommand('for-agents.return-all', async () => { await Promise.all(rows.map(r => giveBackPane(ui, r.paneId))) }),
     toDisposable(() => {
       disposed = true
       for (const id of shown.keys()) ui.panes.setRequests(id, undefined)

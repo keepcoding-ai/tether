@@ -242,8 +242,7 @@ export function gestures(ui: TetherUi): IDisposable[] {
   const command = (id: string, body: (t: Target, arg: CommandArg) => Promise<void> | void): IDisposable =>
     ui.commands.registerCommand(id, (_source, arg) => {
       const t = targetOf(arg)
-      if (!t) return
-      Promise.resolve(body(t, (arg ?? {}) as CommandArg)).catch(warn(id))
+      return t && body(t, (arg ?? {}) as CommandArg)
     })
 
   const commands: IDisposable[] = [

@@ -18,12 +18,13 @@ export const UNREAD_LABEL = 'Marcar como não lido'
 export const READ_LABEL = 'Marcar como lido'
 export const unreadLabel = (held: boolean): string => held ? READ_LABEL : UNREAD_LABEL
 
+/** What starts something that ends later answers its promise: an agent's call waits for that end (window-functions.ts). */
 export interface CommandHost {
   /** The contextless popup ("Novo painel…"): the chooser with the "Onde" row. */
-  newPanel(opts?: { target?: Target }): void
+  newPanel(opts?: { target?: Target }): unknown
   /** Ctrl+Shift+T: an empty pane as a new tab of the active group (origin `add`: Esc closes it), the chooser inside. */
   newTab(): void
-  duplicateActive(target: Target): void
+  duplicateActive(target: Target): unknown
   /**
    * An empty pane (app/shared/empty.ts) relative to the active pane: beside it, at its frame's edge, or in a new frame at the
    * desk's edge. `origin`: from the chord it is a request (`add`: Esc closes it); from the palette it is layout (Esc only leaves).
@@ -37,19 +38,19 @@ export interface CommandHost {
    * lent tab: peek-rules.ts isStructureCommand).
    */
   activePane(scope?: 'desk'): string | undefined
-  renamePane(id: string): void
+  renamePane(id: string): unknown
   /** Renames a pane by id with no field on screen: whether it did, undefined for a pane that does not exist. */
   renamePaneAs(id: string, name: string): Promise<boolean | undefined>
-  switchProfile(id: string): void
+  switchProfile(id: string): unknown
   /** "Reiniciar agente": relaunch the pane's agent resuming the same session (the daemon refuses shells and unreported sessions). */
-  restartAgent(id: string): void
+  restartAgent(id: string): unknown
   /** "Hibernar guia": stop the pane's process and keep it asleep (not started on launch) until woken. */
-  suspendPane(id: string): void
+  suspendPane(id: string): unknown
   /** "Não suspender" / "Permitir suspender": toggles the mark that keeps an agent pane out of the suspension. */
   toggleNoSuspend(id: string): void
-  hibernatePane(id: string): void
+  hibernatePane(id: string): unknown
   /** "Marcar como não lido" / "Marcar como lido": toggles the unread mark of a slot's pane (the daemon keeps it through focus). */
-  toggleUnread(id: string): void
+  toggleUnread(id: string): unknown
   /** "Guias hibernadas…": the same list as the tab strip's moon, for the current desk; picking one wakes it. */
   asleepMenu(): void
   toggleDetails(id: string): void
@@ -58,13 +59,13 @@ export interface CommandHost {
   /** "Copiar link do painel": a tether:// link to the pane (app/shared/tether-url.ts). */
   copyLink(id: string): void
   copyFolder(id: string): void
-  openFolder(id: string): void
+  openFolder(id: string): unknown
   /** The board (the card of the pane's group): collapsed to its strip or opened; alone on the desk or the desk back. */
   toggleBoard(id: string, what: 'collapse' | 'maximize'): void
   /** "Mostrar painéis como": the pane's group as tabs or as an accordion (group-views.ts). */
   setGroupView(id: string, view: GroupView): void
-  movePane(id: string): void
-  closePane(id: string): void
+  movePane(id: string): unknown
+  closePane(id: string): unknown
   createDesk(side: 'before' | 'after'): void
   cycleDesk(step: 1 | -1): void
   goToDesk(position: number): void
@@ -74,33 +75,33 @@ export interface CommandHost {
   toggleBuilder(): void
   /** The current desk's menu (rename, colour, move…), opened under its chip. */
   deskActions(): void
-  closeDesk(): void
+  closeDesk(): unknown
   toggleDrawer(): void
   /** Opens or closes drawer `n` (1…4), the same toggle as its ⚡. */
   toggleDrawerNumber(n: number): void
-  quickShell(): void
+  quickShell(): unknown
   /** "Converter gaveta em mesa": asks the new desk's name, then everything in the active drawer becomes that desk. */
-  convertDrawer(): void
+  convertDrawer(): unknown
   /** Closes the peek card (peek.ts); the session it shows keeps running. */
   closePeek(): void
   /** "Espiar guia…": a picker of every tab (and of the live agents with no tab); the pick opens in the card. */
-  pickPeek(): void
+  pickPeek(): unknown
   /** The window's zoom (ui.zoom): one step up (1), one down (-1) or back to 100%. */
   zoom(step: 1 | -1 | 'reset'): void
   /** The size of the channels' text (ui.chatTextScale): one step up (1), one down (-1) or back to 100%. */
   chatTextScale(step: 1 | -1 | 'reset'): void
-  openTerminalTheme(): void
+  openTerminalTheme(): unknown
   fontSize(command: FontSizeCommand): void
-  openProfiles(): void
+  openProfiles(): unknown
   /** The "Sessões" popup: everything running, the polite pause and the resume. */
-  sessionsManage(): void
+  sessionsManage(): unknown
   /** Puts the caret in the toolbar's session search. */
   sessionSearch(): void
   /** "Sessões…" / "Pedir pausa…": opens the Sessões menu (the second one with the focus on the pause button); never pauses by itself. */
   sessionsMenu(focusPause: boolean): void
   restoreConfirmations(): void
   /** "Associar links tether:// a este tether…". */
-  associateLinks(): void
+  associateLinks(): unknown
   closeWindow(): void
   quitAll(): void
   restartDaemon(): void
@@ -112,7 +113,7 @@ export interface CommandHost {
   toggleFullscreen(): void
   showPalette(mode: PaletteMode): void
   /** The value box of one setting (the same one a row of Ctrl+P opens). */
-  editSetting(key: string): void
+  editSetting(key: string): unknown
   /** Ctrl+Shift+T: the last pane closed comes back (a slot resumes; a pane type says what else reopens). */
   reopenClosed(): void
   /** The tabs of the active group: next / previous (wrapping), the N-th, the last. */
@@ -121,7 +122,7 @@ export interface CommandHost {
   /** Ctrl+K Ctrl+arrows: the keyboard to the visible pane next to the active one in that direction. */
   focusNeighbour(direction: Direction): void
   /** Ctrl+K W: every tab of the active group closes (each agent pane confirms as a single close does). */
-  closeFrameTabs(): void
+  closeFrameTabs(): unknown
   /** The "Extensões" screen (a tab; one at a time). */
   showExtensions(): void
   /** Ctrl+B / Ctrl+Alt+B: a side bar opens (with the pad it had last) or closes (F10). */
@@ -153,8 +154,8 @@ const renameAsked = (arg: unknown): { pane: string; name: string } | undefined =
 
 export function appCommands(host: CommandHost): Command[] {
   const pane = { when: (ctx: { pane: boolean }) => ctx.pane }
-  const withPane = (f: (id: string) => void) => (): void => { const id = host.activePane(); if (id) f(id) }
-  const withDeskPane = (f: (id: string) => void) => (): void => { const id = host.activePane('desk'); if (id) f(id) }
+  const withPane = (f: (id: string) => unknown) => (): unknown => { const id = host.activePane(); return id ? f(id) : undefined }
+  const withDeskPane = (f: (id: string) => unknown) => (): unknown => { const id = host.activePane('desk'); return id ? f(id) : undefined }
   const duplicates = (['pane', 'frame', 'desk'] as const).flatMap(level => DIRECTIONS.map((direction: Direction): Command => ({
     id: `pane.duplicate.${level}.${direction}`,
     title: `${DUPLICATE_LABEL} ${LEVEL_WORDING[level]}${PLACEMENT_LABEL[direction]}`,
@@ -198,7 +199,7 @@ export function appCommands(host: CommandHost): Command[] {
       input: RENAME_INPUT,
       run: async (_source, arg) => {
         const ask = renameAsked(arg)
-        if (!ask) { withPane(id => host.renamePane(id))(); return undefined }
+        if (!ask) return withPane(id => host.renamePane(id))()
         const renamed = await host.renamePaneAs(ask.pane, ask.name)
         if (renamed === undefined) throw new Error(`there is no pane "${ask.pane}" in the tether window`)
         return { renamed }

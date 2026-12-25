@@ -37,7 +37,7 @@ export function activate(ui: TetherUi): IDisposable[] {
   // The cheap part of the snapshot (no rows): for polling while a big result set is in.
   ui.test.expose('searchStatus', () => view?.status())
   /** Opens the pad and runs `fn` on its view. */
-  const onView = (fn: (v: SearchView) => void) => () => { ui.pads.open(PAD); if (view) fn(view) }
+  const onView = (fn: (v: SearchView) => unknown) => (): unknown => { ui.pads.open(PAD); return view && fn(view) }
   return [
     ...editors.activate(),
     ui.panes.register(preview.paneType()),

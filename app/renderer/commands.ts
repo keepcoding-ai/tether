@@ -140,15 +140,21 @@ export function isCommandId(id: string): boolean {
 /** Ids that were renamed: the old id still runs (keybindings and scripts written for it keep working). */
 export const COMMAND_ALIASES: Readonly<Record<string, string>> = { 'pause.manage': 'sessions.manage' }
 
+/** The error of a secret command stays out of the log: it may repeat what the command was given. */
+export function logFailed(command: Command, error: unknown): void { console.error(`command ${command.id} failed`, ...(command.secret ? [] : [error])) }
+
 export class CommandRegistry {
   private readonly commands = new Map<string, Command>()
   private readonly context: () => CommandContext
   private readonly store: RecentStore | undefined
+  private readonly failed: (command: Command, error: unknown) => void
   private recent: string[]
   private readonly listeners = new Set<() => void>()
 
-  constructor(context: () => CommandContext, store?: RecentStore) {
+  /** `failed`: told of a command that `run` started and whose promise rejected. Default: the console. */
+  constructor(context: () => CommandContext, store?: RecentStore, failed: (command: Command, error: unknown) => void = logFailed) {
     this.context = context
+    this.failed = failed
     this.store = store
     this.recent = (store?.load() ?? []).filter(id => typeof id === 'string').slice(0, RECENT_LIMIT)
   }
@@ -203,13 +209,17 @@ export class CommandRegistry {
     return c.displayChord ? chordLabel(c.displayChord, mac) : ''
   }
 
-  /** Runs a command by id. Only a run from the palette counts as "recently used" (a chord held all day would flood it). */
+  /**
+   * Runs a command by id: 'ran' once it started, whatever it opened being still on screen (a handler answers the promise of its
+   * act; who needs its end calls the handler, as window-functions.ts does). A later rejection goes to `failed`. Only a run from the palette counts as "recently used" (a chord held all day would flood it).
+   */
   async run(id: string, source: RunSource = 'test', arg?: unknown): Promise<RunOutcome> {
     const c = this.get(id)
     if (!c) return 'unknown'
     if (!this.isAvailable(c)) return 'unavailable'
     if (source === 'palette') this.markUsed(c.id)
-    await (arg === undefined ? c.run(source) : c.run(source, arg))
+    const act: unknown = arg === undefined ? c.run(source) : c.run(source, arg)
+    Promise.resolve(act).catch((e: unknown) => { this.failed(c, e) })
     return 'ran'
   }
 

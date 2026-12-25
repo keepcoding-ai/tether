@@ -558,7 +558,7 @@ export function createCommands(ui: TetherUi, deps: CommandDeps): Disposable[] {
     ui.commands.registerCommand(id, (_source, raw) => {
       const arg = argOf(raw)
       const here = arg.channel === undefined && ASKS_CHANNEL.has(id) ? activeChannel() : undefined
-      void fn(here !== undefined ? { ...arg, channel: here } : arg).catch(e => console.error(id, e))
+      return fn(here !== undefined ? { ...arg, channel: here } : arg)
     }))
 
   // Test hook: fires a command as a menu does (a picker waits for the person, so it never resolves with the flow).
