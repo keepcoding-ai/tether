@@ -26,7 +26,7 @@ function middle(lo: string, hi: string | undefined): string | undefined {
   let onLo = true
   let onHi = hi !== undefined
   for (let i = 0; ; i++) {
-    const from = onLo && i < lo.length ? DIGITS.indexOf(lo[i]!) : -1
+    const from: number = onLo && i < lo.length ? DIGITS.indexOf(lo[i]!) : -1
     if (onHi && i >= hi!.length) return undefined
     const to = onHi ? DIGITS.indexOf(hi![i]!) : 36
     if (from > to) return undefined
