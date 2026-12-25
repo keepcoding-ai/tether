@@ -71,9 +71,10 @@ const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
 
 /**
  * .git/info/attributes, which wins over any .gitattributes the repo carries (a template's `* text=auto` would rewrite line
- * endings): every file is stored and checked out byte for byte, and merged by git's own rules.
+ * endings): every file is stored and checked out byte for byte. The engine's own files merge by git's rules; an extension's never
+ * by lines (two changes far apart would join into a state nobody wrote): changed on both sides, it is a conflict, each version whole.
  */
-const RAW_ATTRIBUTES = '* -text !eol -ident !filter !working-tree-encoding !merge\n'
+const RAW_ATTRIBUTES = `* -text !eol -ident !filter !working-tree-encoding !merge\n${SYNC_EXTENSIONS_DIR}/** -merge\n`
 
 /** Every file of the folder but the temps of a write in flight (all of tether's atomic writes end the temp in `.tmp`). */
 const NO_TEMPS = ':(exclude,glob)**/*.tmp'
