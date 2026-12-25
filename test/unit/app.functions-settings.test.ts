@@ -12,7 +12,7 @@ const HIDDEN = 'palavras que ninguem le'
 function setup(saved = true) {
   const registry = new ConfigurationRegistry()
   registry.registerConfiguration(CORE_SETTINGS)
-  registry.registerConfiguration({ id: 'demo', title: 'Demo', properties: { apiKey: { type: 'string', default: '', title: 'Chave', secret: true }, mode: { type: 'string', default: 'a', enum: ['a', 'b'], title: 'Modo' } } })
+  registry.registerConfiguration({ id: 'demo', title: 'Demo', properties: { apiKey: { type: 'string', default: '', title: 'Chave', secret: true }, reach: { type: 'boolean', default: false, title: 'Alcance', houseEffect: 'Every agent gets it.' }, mode: { type: 'string', default: 'a', enum: ['a', 'b'], title: 'Modo' } } })
   let text = ''
   const steps: string[] = []
   const file = () => parseSettings(text).value
@@ -79,11 +79,27 @@ test('the list filters by words and goes on from where it stopped', async () => 
   assert.ok((await run('settings.list', { text: 'atualizacoes canal' })).settings.some((s: { key: string }) => s.key === 'update.channel'))
 })
 
+test('what affects the whole house, or is a secret, is changed only by its own function, which carries the warning', async () => {
+  const { run, functions, steps } = setup()
+  for (const key of ['extensions.demo.reach', 'extensions.demo.apiKey']) {
+    for (const id of ['settings.set', 'settings.reset']) {
+      const r = await run(id, { key, ...(id === 'settings.set' ? { value: HIDDEN } : {}) })
+      assert.equal(r.code, 'own-function')
+      assert.ok(r.message.includes(`setting.${key}`) && !r.message.includes(HIDDEN))
+    }
+  }
+  assert.deepEqual(steps, [])
+  assert.equal((await run('setting.extensions.demo.reach', { value: true })).set, true)
+  assert.equal(functions().find(f => f.id === 'setting.extensions.demo.reach')!.houseEffect, 'Every agent gets it.')
+  assert.equal((await run('settings.get', { key: 'extensions.demo.reach' })).houseEffect, 'Every agent gets it.')
+  assert.deepEqual(functions().filter(f => f.id.startsWith('settings.') && f.houseEffect), [])
+})
+
 test('a secret is never told, only whether it is filled', async () => {
   const { run, functions } = setup()
   for (const key of ['extensions.demo.apiKey', 'update.url']) {
     const said = [
-      await run('settings.set', { key, value: HIDDEN }), await run(`setting.${key}`, { value: HIDDEN }), await run(`setting.${key}`), await run('settings.get', { key }), await run('settings.list', { limit: 100 }),
+      await run(`setting.${key}`, { value: HIDDEN }), await run('settings.set', { key, value: HIDDEN }), await run(`setting.${key}`), await run('settings.get', { key }), await run('settings.list', { limit: 100 }),
       await run('settings.set', { key: 'ui.zoom', value: HIDDEN }), await run('settings.set', { key: 'nope', value: HIDDEN }), functions().map(({ run: _run, ...f }) => f),
     ]
     assert.ok(!JSON.stringify(said).includes(HIDDEN))

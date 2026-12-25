@@ -46,6 +46,8 @@ export interface CommandContribution {
    * It names what the command acts on, so a run with it does not ask `when`; the handler throws for a target that does not exist.
    */
   input?: JsonSchema
+  /** What running it changes for the whole house and who is affected (English): an agent is warned, and each of its runs is logged. */
+  houseEffect?: string
 }
 
 /** A default keybinding (VS Code `contributes.keybindings`), in the key table's format: `ctrl` is the app modifier. */

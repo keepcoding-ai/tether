@@ -45,6 +45,7 @@ function allowed(s: SettingSchema): string {
 function told({ key, schema: s, value, configured, nodeTitle }: SettingEntry): Record<string, unknown> {
   return {
     key, title: s.title, ...(s.description ? { description: s.description } : {}), node: nodeTitle, set: configured,
+    ...(s.houseEffect ? { houseEffect: s.houseEffect } : {}),
     ...(s.secret ? { secret: true, filled: value !== '' } : { value }),
     default: s.default, allowed: allowed(s),
   }
@@ -66,6 +67,12 @@ export function settingsFunctions(deps: SettingsFunctionsDeps): MainFunction[] {
     if (!r.ok) throw new FunctionError('not-written', `${key} was not changed: ${r.message}`)
     if (!await deps.saved()) throw new FunctionError('not-saved', `${key} changed in the open app, but settings.json could not be confirmed on disk: it may be lost at the next start.`)
     return { key, done: reset ? 'reset' : 'set', set: entryOf(key).configured }
+  }
+  /** The generic pair leaves alone what has a warning or a secret: tetherd marks, logs and hides by function, so those go by their own. */
+  const generalWrite = (key: string, value: unknown, reset: boolean): Promise<Record<string, unknown>> => {
+    const { schema } = entryOf(key)
+    if (schema.houseEffect || schema.secret) throw new FunctionError('own-function', `${key} was not changed: ${schema.houseEffect ? 'it affects the whole house' : 'it is a secret'}, so it is changed only by its own function, ${SETTING_FUNCTION}${key}.`)
+    return write(key, value, reset)
   }
   const keyInput: JsonSchema = { type: 'string', minLength: 1, description: 'The full key, as settings.list gives it (ui.deskLine).' }
   const written = object({ key: { type: 'string' }, done: { type: 'string', enum: ['set', 'reset'] }, set: { type: 'boolean', description: 'Whether settings.json has a value for it now.' } })
@@ -96,15 +103,15 @@ export function settingsFunctions(deps: SettingsFunctionsDeps): MainFunction[] {
     },
     {
       ...base, id: 'settings.set', title: 'Mudar uma configuração', secret: true,
-      description: 'Change one setting of the tether, as the person would in its settings screen. It is on disk when this answers.',
+      description: 'Change one setting of the tether, as the person would in its settings screen. It is on disk when this answers. One that is secret or affects the whole house is refused here: use setting.<key>.',
       input: object({ key: keyInput, value: { description: 'What settings.get says it takes.' } }, ['key', 'value']), output: written,
-      run: ({ key, value }) => write(String(key), value, false),
+      run: ({ key, value }) => generalWrite(String(key), value, false),
     },
     {
       ...base, id: 'settings.reset', title: 'Voltar uma configuração ao padrão',
-      description: 'Put one setting of the tether back to its default, taking its value out of settings.json.',
+      description: 'Put one setting of the tether back to its default, taking its value out of settings.json. One that is secret or affects the whole house is refused here: use setting.<key>.',
       input: object({ key: keyInput }, ['key']), output: written,
-      run: ({ key }) => write(String(key), undefined, true),
+      run: ({ key }) => generalWrite(String(key), undefined, true),
     },
   ]
 
@@ -112,7 +119,7 @@ export function settingsFunctions(deps: SettingsFunctionsDeps): MainFunction[] {
     ...base, id: `${SETTING_FUNCTION}${key}`, title: `${nodeTitle}: ${s.title}`,
     description: `Setting of the tether: "${s.title}" (${nodeTitle}).${s.description ? ` ${s.description}` : ''} With no input it is read; \`value\` changes it; \`reset\` puts the default back.`,
     input: object({ value: valueSchema(s), reset: { type: 'boolean', description: 'true: back to the default. Not together with `value`.' } }),
-    output: { type: 'object' }, ...(s.secret ? { secret: true } : {}),
+    output: { type: 'object' }, ...(s.secret ? { secret: true } : {}), ...(s.houseEffect ? { houseEffect: s.houseEffect } : {}),
     run: ({ value, reset }) => {
       if (value !== undefined && reset === true) throw new FunctionError('invalid-input', 'give `value` or `reset`, not both')
       return value === undefined && reset !== true ? told(entryOf(key)) : write(key, value, reset === true)

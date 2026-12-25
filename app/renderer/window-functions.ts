@@ -35,6 +35,7 @@ export function commandFunction(c: Command): FunctionInfo {
   return {
     id: `${COMMAND_FUNCTION}${c.id}`, title: c.group ? `${c.group}: ${c.title}` : c.title, description: describe(c),
     input: c.input ?? ANY_ARG, output: OUTPUT, host: 'window', scope: 'house',
+    ...(c.houseEffect ? { houseEffect: c.houseEffect } : {}),
   }
 }
 

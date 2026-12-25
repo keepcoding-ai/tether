@@ -84,6 +84,7 @@ export function activate(ui: TetherUi): IDisposable[] {
   }
   const serveCommand = (id: string, title: string, set: boolean) => ({
     id, title, group: 'Painel', icon: 'monitor', ignoreRepeat: true,
+    ...(set ? { houseEffect: 'It gives the agent of the active pane the screen, mouse and keyboard of this computer, which the person and everyone in the house share.' } : {}),
     when: () => { const a = activePane(); return !!a && serveCommandShown(a.pane, id) },
     run: (): void => { const a = activePane(); if (a) void setServe(a.id, set) },
   })

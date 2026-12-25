@@ -24,9 +24,9 @@ export const manifest: ExtensionManifest = {
   hosts: ['renderer', 'main', 'daemon'],
   contributes: {
     settings: {
-      serveToAgents: { type: 'boolean', default: true, title: `Oferecer o ${BRIDGE_NAME} aos agentes dos painéis`, description: 'Os agentes dos painéis recebem as ferramentas do navegador.', order: 1 },
+      serveToAgents: { type: 'boolean', default: true, title: `Oferecer o ${BRIDGE_NAME} aos agentes dos painéis`, description: 'Os agentes dos painéis recebem as ferramentas do navegador.', order: 1, houseEffect: 'It gives every agent of the house, or takes from them, the tools that act in the person\'s own browser, with her accounts.' },
       agentWindows: { type: 'boolean', default: false, title: 'Abas dos agentes em uma janela própria por agente', description: 'Cada agente abre suas abas numa janela do navegador só dele.', order: 2 },
-      evaluate: { type: 'string', default: 'own-tabs', enum: ['own-tabs', 'all', 'off'], enumLabels: ['Só nas abas do agente', 'Em qualquer aba', 'Em nenhuma'], title: 'Onde um agente pode rodar código na página (evaluate)', description: 'Só nas abas do próprio agente, em qualquer aba, ou em nenhuma.', order: 3 },
+      evaluate: { type: 'string', default: 'own-tabs', enum: ['own-tabs', 'all', 'off'], enumLabels: ['Só nas abas do agente', 'Em qualquer aba', 'Em nenhuma'], title: 'Onde um agente pode rodar código na página (evaluate)', description: 'Só nas abas do próprio agente, em qualquer aba, ou em nenhuma.', order: 3, houseEffect: 'It decides where every agent of the house can run code in the person\'s own browser; "all" takes in the tabs she is using, with her accounts.' },
     },
     commands: [
       { command: 'web-bridge.install', title: `Instalar ${BRIDGE_NAME}…`, category: BRIDGE_NAME, icon: 'globe-simple' },

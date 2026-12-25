@@ -45,11 +45,13 @@ export const manifest: ExtensionManifest = {
         type: 'boolean', default: true, order: 1,
         title: 'Recusar sozinho as perguntas de permissão do Claude',
         description: 'Com as permissões liberadas, a pergunta de comando perigoso vira um "não" com a ordem de repensar, em vez de prender o agente esperando alguém.',
+        houseEffect: 'It holds for every Claude agent of the house: off, a question about a dangerous command waits for someone to answer it, instead of being refused.',
       },
       denyPermissionPromptsOnScreen: {
         type: 'boolean', default: true, order: 2,
         title: 'Recusar na tela as perguntas de permissão de Soul e Codex',
         description: 'Em guia sem dono e com as permissões liberadas, o tether responde "não" ao cartão e avisa o agente.',
+        houseEffect: 'It holds for every Soul and Codex agent with no owner: off, a permission question waits for someone to answer it, instead of being refused.',
       },
       [NUDGE_KEY]: {
         type: 'string', enum: [...NUDGE_CHOICES], enumLabels: [...NUDGE_LABELS], default: NUDGE_DEFAULT, order: 3,

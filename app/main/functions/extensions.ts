@@ -97,11 +97,13 @@ export function extensionsFunctions(deps: ExtensionsFunctionsDeps): MainFunction
     {
       id: 'extensions.turn-on', title: 'Ligar uma extensão', scope: 'house',
       description: 'Turn an extension of the tether on, with what it needs. The answer says whether it holds now or at the next start.',
+      houseEffect: 'Its code runs for the whole house: every agent and the person get what it adds, now or from the next start.',
       input, output, run: ({ id }) => turn(String(id), true),
     },
     {
       id: 'extensions.turn-off', title: 'Desligar uma extensão', scope: 'house',
       description: 'Turn an extension of the tether off; what depends on it stops too. It holds at the next start.',
+      houseEffect: 'Everyone loses it from the next start: the person and every agent that uses it, or something that depends on it.',
       input, output, run: ({ id }) => turn(String(id), false),
     },
   ]

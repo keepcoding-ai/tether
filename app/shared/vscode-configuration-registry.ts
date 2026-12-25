@@ -29,6 +29,8 @@ interface SchemaCommon {
   order?: number
   /** It can hold a password, a key or a token: no agent is told its value, only whether it is filled. */
   secret?: true
+  /** What changing it changes for the whole house and who is affected (English): an agent is warned, and each of its runs is logged. */
+  houseEffect?: string
 }
 
 export type SettingSchema =

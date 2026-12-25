@@ -282,12 +282,12 @@ export function appCommands(host: CommandHost): Command[] {
     { id: 'sessions.search', title: 'Buscar guia…', group: GROUP.app, icon: 'magnifying-glass', run: () => host.sessionSearch() },
     { id: 'links.associate', title: 'Associar links tether:// a este Tether…', group: GROUP.app, icon: 'link', run: () => host.associateLinks() },
     { id: 'confirmations.restore', title: 'Voltar a perguntar antes de fechar painéis', group: GROUP.app, icon: 'arrow-clockwise', run: () => host.restoreConfirmations() },
-    { id: 'daemon.restart', title: 'Reiniciar o tetherd… (encerra os agentes e retoma as sessões)', group: GROUP.app, icon: 'plugs', run: () => host.restartDaemon() },
-    { id: 'app.reload-all', title: 'Reiniciar tudo… (app e tetherd; encerra os agentes e retoma as sessões)', group: GROUP.app, icon: 'arrows-clockwise', danger: true, run: () => host.reloadAll() },
-    { id: 'app.relaunch', title: 'Reiniciar o app (os agentes continuam rodando)', group: GROUP.app, icon: 'arrow-clockwise', run: () => host.relaunchApp() },
+    { id: 'daemon.restart', title: 'Reiniciar o tetherd… (encerra os agentes e retoma as sessões)', group: GROUP.app, icon: 'plugs', houseEffect: 'It ends the process of every agent and terminal in the house, whatever they are doing, then resumes the sessions. Work of a turn under way is cut.', run: () => host.restartDaemon() },
+    { id: 'app.reload-all', title: 'Reiniciar tudo… (app e tetherd; encerra os agentes e retoma as sessões)', group: GROUP.app, icon: 'arrows-clockwise', danger: true, houseEffect: 'It closes the app and ends every agent and terminal in the house, whatever they are doing, then opens it and resumes the sessions.', run: () => host.reloadAll() },
+    { id: 'app.relaunch', title: 'Reiniciar o app (os agentes continuam rodando)', group: GROUP.app, icon: 'arrow-clockwise', houseEffect: 'It closes the window the person is using and opens it again. The agents go on running, without what the app does for them meanwhile.', run: () => host.relaunchApp() },
     { id: 'app.devtools', title: 'Ferramentas de desenvolvedor', group: GROUP.app, icon: 'bug', displayChord: { mod: true, shift: true, code: 'KeyI' }, run: () => host.toggleDevTools() },
     { id: 'window.fullscreen', title: 'Tela cheia', group: GROUP.app, icon: 'arrows-out-simple', displayChord: { code: 'F11' }, run: () => host.toggleFullscreen() },
     { id: 'window.close', title: 'Fechar a janela', group: GROUP.app, icon: 'app-window', displayChord: { mod: true, shift: true, code: 'KeyW' }, run: () => host.closeWindow() },
-    { id: 'app.quit-all', title: 'Sair e encerrar tudo…', group: GROUP.app, icon: 'power', danger: true, run: () => host.quitAll() },
+    { id: 'app.quit-all', title: 'Sair e encerrar tudo…', group: GROUP.app, icon: 'power', danger: true, houseEffect: 'It ends every agent and terminal in the house and closes the app. Nothing comes back until the person opens it again.', run: () => host.quitAll() },
   ]
 }

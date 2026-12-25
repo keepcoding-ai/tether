@@ -1,6 +1,6 @@
 // Generated from the tether: never edit it. What an extension from outside gets: `ExtensionManifest` (manifest.json),
 // `TetherUi` (the `activate` of renderer.js), `TetherMain` (main.js) and `TetherDaemon` (daemon.js), with every type they reach.
-// Extension API 1.17 (manifest.json: "engines": { "tether": "^1.17" }), surface d77bb48469608f88.
+// Extension API 1.18 (manifest.json: "engines": { "tether": "^1.18" }), surface 9b4b8c05322fe7e9.
 // In a .js that starts with `// @ts-check`: `/** @param {import('./tether-ext').TetherUi} ui */`.
 
 // ---------- of the package dockview-core: only what an extension meets of it ----------
@@ -131,6 +131,8 @@ export interface CommandContribution {
    * It names what the command acts on, so a run with it does not ask `when`; the handler throws for a target that does not exist.
    */
   input?: JsonSchema
+  /** What running it changes for the whole house and who is affected (English): an agent is warned, and each of its runs is logged. */
+  houseEffect?: string
 }
 
 /** A default keybinding (VS Code `contributes.keybindings`), in the key table's format: `ctrl` is the app modifier. */
@@ -2338,6 +2340,8 @@ export interface SchemaCommon {
   order?: number
   /** It can hold a password, a key or a token: no agent is told its value, only whether it is filled. */
   secret?: true
+  /** What changing it changes for the whole house and who is affected (English): an agent is warned, and each of its runs is logged. */
+  houseEffect?: string
 }
 
 export type SettingSchema =
@@ -2740,6 +2744,8 @@ export interface Command {
    * with it does not ask `when`, which speaks of the active pane; the handler refuses a target that does not exist by throwing.
    */
   input?: JsonSchema
+  /** What running it changes for the whole house and who is affected (English): an agent is warned, and each of its runs is logged. */
+  houseEffect?: string
   /** The `when` of a declared command, as written: what an agent is told when the command cannot run. */
   whenText?: string
   /** Left out of the palette's list (a setting row covers it); its chord and menu entries keep working. */

@@ -37,6 +37,9 @@ test('every command of the registry is offered, well formed, with what it takes'
   assert.ok(offered.every(f => isFunctionId(f.id) && f.host === 'window' && f.description))
   assert.match(offered.find(f => f.id === 'command.x.y')!.description, /"Fazer" \(X\).*active on the person's screen/)
   assert.deepEqual(offered.find(f => f.id === 'command.pane.rename')!.input.required, ['pane', 'name'])
+  assert.deepEqual(offered.filter(f => f.houseEffect).map(f => f.id).sort(), ['app.quit-all', 'app.relaunch', 'app.reload-all', 'daemon.restart'].map(id => `command.${id}`))
+  const declared = commandFromContribution({ command: 'x.z', title: 'Z', category: 'X', icon: 'plus', houseEffect: 'Everyone.' }, () => {})
+  assert.equal(commandFunction(declared).houseEffect, 'Everyone.')
 })
 
 test('a command runs with and without arg, as an agent, answers only JSON, and is not "recently used"', async () => {

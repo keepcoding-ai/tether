@@ -72,6 +72,8 @@ export interface Command {
    * with it does not ask `when`, which speaks of the active pane; the handler refuses a target that does not exist by throwing.
    */
   input?: JsonSchema
+  /** What running it changes for the whole house and who is affected (English): an agent is warned, and each of its runs is logged. */
+  houseEffect?: string
   /** The `when` of a declared command, as written: what an agent is told when the command cannot run. */
   whenText?: string
   /** Left out of the palette's list (a setting row covers it); its chord and menu entries keep working. */
@@ -98,6 +100,7 @@ export function commandFromContribution(c: CommandContribution, run: (source?: R
     ...(c.ignoreRepeat ? { ignoreRepeat: true } : {}),
     ...(c.description ? { description: c.description } : {}),
     ...(c.input ? { input: c.input } : {}),
+    ...(c.houseEffect ? { houseEffect: c.houseEffect } : {}),
     ...(c.when ? { whenText: c.when } : {}),
     ...(expr ? { when: (ctx: CommandContext) => evaluate(expr, key => contextKey(ctx, key)) } : {}),
     run: (source, arg) => run(source, arg),
