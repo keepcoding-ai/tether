@@ -3,7 +3,8 @@
 // Where tetherd is up it owns an in-memory copy of the profiles and learns of slot renames only through its own requests,
 // so those writes go through it (`daemon`); a slot created on disk is adopted by it. The arrangement (layout.json) is
 // the renderer's while the app is open: the CLI decides whether that is safe before it calls `apply`.
-import { copyFileSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, readFileSync } from 'node:fs'
+import { writeAtomicSync } from '../../exec/atomic-write.ts'
 import { dirname, join } from 'node:path'
 import { parse, type ParseError } from 'jsonc-parser'
 import { parseSettings, setSettingText, treeValueAt, diffSettings } from '../../../app/shared/settings-file.ts'
@@ -36,9 +37,7 @@ function readText(file: string): string | undefined {
 
 function writeAtomic(file: string, text: string): void {
   mkdirSync(dirname(file), { recursive: true })
-  const tmp = `${file}.${process.pid}.tmp`
-  writeFileSync(tmp, text)
-  renameSync(tmp, file)
+  writeAtomicSync(`${file}.${process.pid}.tmp`, file, text)
 }
 
 export const habitsPath = (home: string): string => join(home, 'desk-habits.json')

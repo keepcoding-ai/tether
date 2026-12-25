@@ -13,7 +13,8 @@
 import { manifests } from '../../../extensions/index.manifests.ts'
 import { EXTENSIONS_DIR, INSTALLED_FILE, readRegistry } from '../../../app/shared/installed-extensions.ts'
 import { createHash } from 'node:crypto'
-import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { writeAtomicSync } from '../../exec/atomic-write.ts'
 import { dirname, isAbsolute, join, relative, sep } from 'node:path'
 import type { SlotMeta } from '../event.ts'
 import type { Profile } from '../profile.ts'
@@ -218,9 +219,7 @@ const uniqSorted = (xs: Iterable<string>): string[] => [...new Set(xs)].sort()
 function writeJsonAtomic(file: string, value: unknown): void {
   const text = serializeEntity(value)
   try { if (readFileSync(file, 'utf8') === text) return } catch { /* absent */ }
-  const tmp = `${file}.${process.pid}.tmp`
-  writeFileSync(tmp, text)
-  renameSync(tmp, file)
+  writeAtomicSync(`${file}.${process.pid}.tmp`, file, text)
 }
 
 function readJson(file: string): unknown {
