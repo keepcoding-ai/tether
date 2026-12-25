@@ -54,6 +54,14 @@ export function failureOf(r: FunctionResult): string {
   return r.ok ? '' : r.message
 }
 
+/**
+ * An act in the name of the person over something shared is of the house, its targets kept: a being may be only a member of the
+ * channel it names. A being without the house does its own through the verbs.
+ */
+export function assertPersonsActsAreOfTheHouse(infos: readonly FunctionInfo[]): void {
+  for (const i of infos) if (/in the name of the person/.test(i.description)) assert.equal(i.scope, 'house', `${i.id} acts in the name of the person`)
+}
+
 /** A declaration tetherd takes, that says when to use it and leaves no field of an owned thing out of `targets`. */
 export function assertDeclared(info: FunctionInfo, targets: Readonly<Record<string, string>> | undefined, scope: 'desk' | 'house'): void {
   assert.equal(unknownShape(info.input), undefined, info.id)
@@ -61,6 +69,7 @@ export function assertDeclared(info: FunctionInfo, targets: Readonly<Record<stri
   assert.match(info.description, /^[A-Z][^"]*\buse it\b|^Use it /i, info.id)
   assert.deepEqual(info.targets, targets, info.id)
   assert.equal(info.scope, scope, info.id)
+  assertPersonsActsAreOfTheHouse([info])
   for (const field of Object.keys(info.input.properties ?? {})) {
     if (NAMES_AN_OWNED_THING.test(field)) assert.ok(info.targets?.[field], `${info.id}: "${field}" names an owned thing and is in no target`)
   }

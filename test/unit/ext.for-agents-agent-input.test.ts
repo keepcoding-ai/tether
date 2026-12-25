@@ -29,7 +29,7 @@ function setup(choice = 'cancel') {
 
 test('for-agents.give: with an input the pane or the desk is given and nothing opens; without one, the picker', async () => {
   const s = setup()
-  assertDeclared(s.info(GIVE), { pane: 'pane', desk: 'desk', to: 'pane' }, 'desk')
+  assertDeclared(s.info(GIVE), { pane: 'pane', desk: 'desk', to: 'pane' }, 'house')
   assert.deepEqual(resultOf(await s.agent(GIVE, { pane: 'p1', to: 'a1', confirmed: true })), { given: true, kind: 'pane', id: 'p1', to: 'a1' })
   assert.deepEqual(resultOf(await s.agent(GIVE, { desk: 'd1', to: 'a1', confirmed: true })), { given: true, kind: 'desk', id: 'd1', to: 'a1' })
   assert.deepEqual(s.writes.map(w => [w[0], w[1], w[3]]), [['pane', 'p1', 'a1'], ['desk', 'd1', 'a1']])

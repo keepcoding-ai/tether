@@ -3,11 +3,12 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { TetherUi } from '../../app/renderer/ext-api.ts'
+import { commandFunction } from '../../app/renderer/window-functions.ts'
 import type { ChannelSummary } from '../../extensions/channels/daemon/requests.ts'
 import { CMD, manifest } from '../../extensions/channels/manifest.ts'
 import { createCommands } from '../../extensions/channels/renderer/commands.ts'
 import { paneCommands } from '../../extensions/channels/renderer/pane-commands.ts'
-import { assertDeclared, failureOf, resultOf, windowOf } from './window-commands.ts'
+import { assertDeclared, assertPersonsActsAreOfTheHouse, failureOf, resultOf, windowOf } from './window-commands.ts'
 
 const sum = (over: Partial<ChannelSummary> & { id: string; name: string }): ChannelSummary => ({
   title: over.name, owner: { kind: 'user' }, members: 1, seenByUser: 0, createdAt: '2026-12-01T10:00:00Z', ...over,
@@ -52,7 +53,7 @@ function setup(o: { choice?: string; lines?: object[]; pages?: { lines: object[]
 }
 
 const ON_AGENT = { channel: 'channel', agent: 'pane' }
-const CASES: { id: string; input: Record<string, unknown>; asks: [string, object]; result: object; targets?: Record<string, string>; scope?: 'house'; confirmed?: string }[] = [
+const CASES: { id: string; input: Record<string, unknown>; asks: [string, object]; result: object; targets?: Record<string, string>; confirmed?: string }[] = [
   { id: CMD.join, input: { channel: 'c1', agent: 'a1' }, asks: ['join', { channel: 'c1', agent: 'a1' }], result: { channel: 'c1', name: 'obra', agent: 'a1', done: true }, targets: ON_AGENT },
   { id: CMD.remove, input: { channel: 'c1', agent: 'a1', confirmed: true }, asks: ['remove', { channel: 'c1', agent: 'a1' }], result: { channel: 'c1', name: 'obra', agent: 'a1', done: true }, targets: ON_AGENT, confirmed: 'remove' },
   { id: CMD.mute, input: { channel: 'c1', agent: 'a1', confirmed: true }, asks: ['mute', { channel: 'c1', agent: 'a1' }], result: { channel: 'c1', name: 'obra', agent: 'a1', done: true }, targets: ON_AGENT, confirmed: 'mute' },
@@ -63,14 +64,14 @@ const CASES: { id: string; input: Record<string, unknown>; asks: [string, object
   { id: CMD.reopen, input: { channel: 'c2', confirmed: true }, asks: ['reopen', { channel: 'c2' }], result: { channel: 'c2', name: 'velho', done: true }, targets: { channel: 'channel' }, confirmed: 'reopen' },
   { id: CMD.rename, input: { channel: 'c1', name: 'casa' }, asks: ['rename', { channel: 'c1', name: 'casa' }], result: { channel: 'c1', name: 'casa', was: 'obra', changed: true }, targets: { channel: 'channel' } },
   { id: CMD.give, input: { channel: 'c1', agent: 'a1' }, asks: ['give', { channel: 'c1', to: 'a1' }], result: { channel: 'c1', name: 'obra', agent: 'a1', changed: true }, targets: ON_AGENT },
-  { id: CMD.create, input: { name: 'casa', title: 'A casa' }, asks: ['create', { name: 'casa', title: 'A casa' }], result: { channel: 'new', name: 'casa' }, scope: 'house' },
-  { id: CMD.createBroadcast, input: { name: 'casa' }, asks: ['create', { name: 'casa', kind: 'broadcast' }], result: { channel: 'new', name: 'casa' }, scope: 'house' },
+  { id: CMD.create, input: { name: 'casa', title: 'A casa' }, asks: ['create', { name: 'casa', title: 'A casa' }], result: { channel: 'new', name: 'casa' } },
+  { id: CMD.createBroadcast, input: { name: 'casa' }, asks: ['create', { name: 'casa', kind: 'broadcast' }], result: { channel: 'new', name: 'casa' } },
 ]
 
 for (const c of CASES) {
   test(`${c.id}: with an input it asks tetherd and opens nothing; without one, the person's box; an unknown target is refused`, async () => {
     const s = setup()
-    assertDeclared(s.info(c.id), c.targets, c.scope ?? 'desk')
+    assertDeclared(s.info(c.id), c.targets, 'house')
     assert.deepEqual(resultOf(await s.agent(c.id, c.input)), c.result)
     assert.deepEqual(s.asked, [c.asks])
     assert.deepEqual([s.boxes, s.opened], [[], []])
@@ -120,7 +121,7 @@ test('channels.open: behind, on the desk named; one with a pane stays where it i
 
 test('channels.members: calls each agent and tells who was refused; without an input, the box', async () => {
   const s = setup()
-  assertDeclared(s.info(CMD.members), { channel: 'channel', agents: 'pane' }, 'desk')
+  assertDeclared(s.info(CMD.members), { channel: 'channel', agents: 'pane' }, 'house')
   const r = resultOf(await s.agent(CMD.members, { channel: 'c1', agents: ['a1', 'ghost'] })) as { joined: string[]; refused: { agent: string; why: string }[] }
   assert.deepEqual([r.joined, r.refused.map(x => x.agent), s.boxes], [['a1'], ['ghost'], []])
   assert.match(r.refused[0]!.why, /unknown-agent/)
@@ -131,7 +132,7 @@ test('channels.members: calls each agent and tells who was refused; without an i
 
 test('channels.poll: opens the poll with the form\'s limits; without an input, the form', async () => {
   const s = setup()
-  assertDeclared(s.info('channels.poll'), { channel: 'channel', voters: 'pane' }, 'desk')
+  assertDeclared(s.info('channels.poll'), { channel: 'channel', voters: 'pane' }, 'house')
   const r = resultOf(await s.agent('channels.poll', { channel: 'c1', question: 'Vamos?', options: ['sim', 'não'], voters: ['a1'], person: true, minutes: 5 }))
   assert.deepEqual(r, { channel: 'c1', poll: 7, closesAt: 'T', notHearing: ['a1'] })
   assert.deepEqual(s.asked, [['poll', { channel: 'c1', question: 'Vamos?', options: ['sim', 'não'], to: ['a1', 'user'], timeoutMs: 300_000 }]])
@@ -147,7 +148,7 @@ test('channels.poll: opens the poll with the form\'s limits; without an input, t
 
 test('channels.react.last: on the newest speech, pages back; without an input, the picker of the pane', async () => {
   const s = setup({ pages: [{ lines: [{ seq: 50, kind: 'notice' }], more: true }, { lines: [{ seq: 3, kind: 'message' }, { seq: 4, kind: 'message' }, { seq: 5, kind: 'message', deletedAt: 'T' }], more: false }] })
-  assertDeclared(s.info('channels.react.last'), { channel: 'channel' }, 'desk')
+  assertDeclared(s.info('channels.react.last'), { channel: 'channel' }, 'house')
   assert.deepEqual(resultOf(await s.agent('channels.react.last', { channel: 'c1', reaction: '👍' })), { channel: 'c1', seq: 4, emoji: '👍', changed: true })
   assert.deepEqual(s.asked, [['react', { channel: 'c1', seq: 4, reaction: '👍' }]])
   s.person('channels.react.last')
@@ -161,4 +162,11 @@ test('the reactions to the focused speech take no input: the screen\'s channel m
   const ids = s.registry.all().map(c => c.id).filter(id => id.startsWith('channels.react') && id !== 'channels.react.last')
   assert.equal(ids.length, 6)
   for (const id of ids) assert.equal(s.info(id).scope, 'house', id)
+})
+
+test('every channel command that acts in the name of the person is of the house; only opening a pane on a desk is of the desk', () => {
+  const infos = setup().registry.all().map(commandFunction)
+  assert.ok(infos.filter(i => /in the name of the person/.test(i.description)).length >= 15)
+  assertPersonsActsAreOfTheHouse(infos)
+  assert.deepEqual(infos.filter(i => i.scope === 'desk').map(i => i.id), ['command.channels.open'])
 })

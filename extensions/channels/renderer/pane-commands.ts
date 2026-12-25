@@ -22,7 +22,7 @@ export function paneCommands(ui: TetherUi, active: () => PaneActs | undefined, c
   const react = { ...row, ignoreRepeat: true, scope: 'house' as const }
   return [
     {
-      ...row, id: POLL_COMMAND_ID, title: 'Abrir enquete…',
+      ...row, scope: 'house', id: POLL_COMMAND_ID, title: 'Abrir enquete…',
       description: 'Use it to put a question to the vote in a channel, in the name of the person; for a poll of yours, use the verbs of the channels. It answers the poll\'s number, when it closes and who is not hearing now.',
       input: inputOf(['channel', 'question'], {
         channel: CHANNEL,
@@ -37,7 +37,7 @@ export function paneCommands(ui: TetherUi, active: () => PaneActs | undefined, c
     },
     { ...react, id: REACT_COMMAND, title: 'Reagir à fala focada…', description: 'It opens the choice of a reaction for the person. To react yourself, run command.channels.react.last.', run: () => { active()?.reactFocused(undefined) } },
     {
-      ...react, scope: 'desk', id: `${REACT_COMMAND}.last`, title: 'Reagir à última fala…',
+      ...react, id: `${REACT_COMMAND}.last`, title: 'Reagir à última fala…',
       description: 'Use it to put a reaction on the newest speech of a channel, in the name of the person; for a reaction of yours, use the verbs of the channels.',
       input: inputOf(['channel', 'reaction'], {
         channel: CHANNEL, reaction: { type: 'string', minLength: 1, description: `An emoji, or one of: ${FIVE.map(f => f.name).join(', ')}.` },

@@ -26,7 +26,7 @@ export const manifest: ExtensionManifest = {
     // owner everywhere), and with none they act on the active pane. `for-agents.inventory` opens the inventory pad.
     commands: [
       {
-        command: 'for-agents.give', title: 'Dar a guia ativa a um agente…', category: CATEGORY, icon: 'robot',
+        command: 'for-agents.give', title: 'Dar a guia ativa a um agente…', category: CATEGORY, icon: 'robot', scope: 'house',
         description: 'Use it to make an agent the owner of a pane or of a whole desk, in the name of the person: the owner reads it and commands it. Name one of `pane` and `desk`.',
         input: inputOf(['to'], {
           pane: { type: 'string', minLength: 1, description: 'The id of the pane to give.' },
