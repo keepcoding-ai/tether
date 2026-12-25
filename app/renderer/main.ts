@@ -228,7 +228,7 @@ import { loadTerminalFonts, TerminalThemeDialog, terminalFontsLoaded } from './t
 import { restartDaemonSituation, trayFirstCloseSituation } from './tray-situations.ts'
 import { ALLOW_SUSPEND_LABEL, AUTO_SUSPEND_OFF, canSuspendNow, DEFAULT_SUSPEND, isBusyTurn, NO_SUSPEND_LABEL, normalizeSuspend, SUSPEND_SWEEP_MS, SuspendBook, sweepSuspend, type SuspendCandidate, type SuspendOutcome, type SuspendSettings } from './suspend.ts'
 import { appStartsPane, reconcileLayoutWants, wantMark, type WantMark } from './slot-want.ts'
-import { HibernationStops, offersHibernate } from './hibernate-rules.ts'
+import { deskWakeStarts, HibernationStops, offersHibernate, ownerDeskSleep } from './hibernate-rules.ts'
 import { watchOverlays } from './overlay-freeze.ts'
 
 const COMPONENT = TERMINAL_COMPONENT
@@ -1956,12 +1956,8 @@ async function hibernatePanes(ids: string[], where: string, before?: () => void,
  */
 function wakeDesk(id: string, spare: ReadonlySet<string> = new Set(), report?: (answer: WakeAnswer) => void, settled?: () => void): string[] {
   if (desks.desks.find(d => d.id === id)?.asleep) desks.setAsleep(id, false)
-  const started: string[] = []
-  const answers: Promise<WakeAnswer>[] = []
-  for (const p of deskPanes(id)) {
-    if (spare.has(p.id) || !deskSleptPanes.delete(p.id)) continue
-    if (asleepPanes.has(p.id)) { started.push(p.id); answers.push(startSlot(p.id)) }
-  }
+  const started = deskWakeStarts(deskPanes(id).map(p => p.id), spare, deskSleptPanes, asleepPanes)
+  const answers: Promise<WakeAnswer>[] = started.map(p => startSlot(p))
   if (report || settled) void Promise.all(answers).then(all => { const refused = all.find(a => !a.ok); if (refused) report?.(refused); settled?.() })
   scheduleSave()
   return started
@@ -1969,17 +1965,16 @@ function wakeDesk(id: string, spare: ReadonlySet<string> = new Set(), report?: (
 
 /**
  * "Hibernar mesa" for an owner (the door): no dialog, and the visible desk never changes ('in-view' instead). With a spared
- * pane in the desk the desk stays awake and only the others sleep, counted as put down by the desk (its wake resumes them).
+ * pane in the desk the desk stays awake and only the others sleep, as panes hibernated one by one: no wake of the desk resumes
+ * them (hibernate-rules.ts ownerDeskSleep).
  */
 async function hibernateDeskFor(id: string, spare: readonly string[]): Promise<{ state: DeskSleep; panes: string[] }> {
   if (!desks.desk(id) || desks.isSystem(id)) return { state: 'no-desk', panes: [] }
   if (desks.desks.find(d => d.id === id)?.asleep) return { state: 'already', panes: [] }
-  const keep = new Set(spare)
-  const ids = deskPanes(id).map(p => p.id)
-  const targets = ids.filter(p => slots.has(p) && !keep.has(p) && !asleepPanes.has(p))
-  if (ids.some(p => keep.has(p))) {
+  const { partial, targets } = ownerDeskSleep(deskPanes(id).map(p => p.id), spare, p => slots.has(p) && !asleepPanes.has(p))
+  if (partial) {
     if (targets.length === 0) return { state: 'already', panes: [] }
-    await hibernatePanes(targets, `da mesa "${deskName(id)}"`, () => { for (const t of targets) deskSleptPanes.add(t) }, false)
+    await hibernatePanes(targets, `da mesa "${deskName(id)}"`, undefined, false)
     return { state: 'partial', panes: targets }
   }
   // An agent desk never is the last desk, and an open one closes (hibernateDesk): only a common desk in view stays awake.

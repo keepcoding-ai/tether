@@ -2,7 +2,7 @@
 // ends the wait, and when the menu offers the row. Pure: no DOM, no daemon.
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { HibernationStops, offersHibernate } from '../../app/renderer/hibernate-rules.ts'
+import { deskWakeStarts, HibernationStops, offersHibernate, ownerDeskSleep } from '../../app/renderer/hibernate-rules.ts'
 import type { SlotState } from '../../src/daemon/protocol.ts'
 
 const slot = (over: Partial<SlotState> = {}): SlotState => ({ slotId: 'a', kind: 'claude', cwd: '/w', status: 'running', ...over })
@@ -79,4 +79,38 @@ test('the menu offers "Hibernar guia" to a live or suspended pane only, not rest
   assert.equal(offersHibernate(slot({ stopping: true }), false, false), false)
   assert.equal(offersHibernate(slot(), false, true), false)
   assert.equal(offersHibernate(undefined, false, false), false)
+})
+
+describe("an owner's desk sleep with a spared pane, then the desk's wake", () => {
+  const OWN = 'own'
+  const panes = [OWN, 'a', 'b']
+
+  test('the panes an owner put down around its own pane stay asleep when the desk wakes (the switch, or the wake on purpose)', () => {
+    const asleep = new Set<string>()
+    const deskSlept = new Set<string>()
+    // The owner hibernates its desk; its own pane is spared, so the desk stays awake and the others sleep.
+    const r = ownerDeskSleep(panes, [OWN], p => !asleep.has(p))
+    assert.equal(r.partial, true)
+    assert.deepEqual(r.targets, ['a', 'b'])
+    for (const t of r.targets) asleep.add(t)
+    // Later the whole desk is hibernated: only the pane awake then is the desk's to wake.
+    for (const p of panes) if (!asleep.has(p)) { deskSlept.add(p); asleep.add(p) }
+    assert.deepEqual(deskWakeStarts(panes, new Set(), deskSlept, asleep), [OWN], 'only what the desk itself put down starts')
+    assert.deepEqual([...deskSlept], [], 'no mark left to resume them on a later wake')
+  })
+
+  test('a desk put down whole still wakes whole, and a pane hibernated one by one before stays asleep', () => {
+    const asleep = new Set(['b'])
+    const r = ownerDeskSleep(panes, [], p => !asleep.has(p))
+    assert.deepEqual(r, { partial: false, targets: [OWN, 'a'] })
+    const deskSlept = new Set(r.targets)
+    for (const t of r.targets) asleep.add(t)
+    assert.deepEqual(deskWakeStarts(panes, new Set(), deskSlept, asleep), [OWN, 'a'])
+  })
+
+  test('a wake spares what it is told to, and keeps its mark for the next wake', () => {
+    const deskSlept = new Set(['a', 'b'])
+    assert.deepEqual(deskWakeStarts(panes, new Set(['a']), deskSlept, new Set(['a', 'b'])), ['b'])
+    assert.deepEqual([...deskSlept], ['a'])
+  })
 })

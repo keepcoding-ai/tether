@@ -32,3 +32,34 @@ export class HibernationStops {
 export function offersHibernate(slot: SlotState | undefined, suspended: boolean, hibernating: boolean): boolean {
   return slot !== undefined && (isLiveStatus(slot) || suspended) && !slot.restarting && !slot.stopping && !hibernating
 }
+
+/** An owner's "Hibernar mesa" (the door) read against the desk. */
+export interface OwnerDeskSleep {
+  /**
+   * A spared pane sits on the desk: the desk stays awake and only `targets` sleep, as panes hibernated one by one. They get
+   * no desk mark (`deskSleptPanes`), so no wake of the desk resumes them: each is woken on its own.
+   */
+  partial: boolean
+  /** The panes to put down: the ones with a process, not spared, not asleep already. */
+  targets: string[]
+}
+
+/** `sleeps`: the pane has a slot and is not hibernated yet. */
+export function ownerDeskSleep(panes: readonly string[], spare: readonly string[], sleeps: (id: string) => boolean): OwnerDeskSleep {
+  const keep = new Set(spare)
+  const targets = panes.filter(p => !keep.has(p) && sleeps(p))
+  return { partial: panes.some(p => keep.has(p)), targets }
+}
+
+/**
+ * Waking a desk: the panes that start. Only the ones the desk's hibernation put down (`deskSlept`, consumed here for every pane
+ * not spared) and still asleep; a pane hibernated one by one carries no such mark and stays asleep.
+ */
+export function deskWakeStarts(panes: readonly string[], spare: ReadonlySet<string>, deskSlept: Set<string>, asleep: ReadonlySet<string>): string[] {
+  const started: string[] = []
+  for (const p of panes) {
+    if (spare.has(p) || !deskSlept.delete(p)) continue
+    if (asleep.has(p)) started.push(p)
+  }
+  return started
+}
