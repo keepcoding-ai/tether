@@ -6,7 +6,7 @@
 // The data lives in the door's per-object store (`objects`, this extension's space): a pane object is keyed by its slotId
 // (terminal pane) or its pane id (note, browser); a desk object by the layout's desk id. The keys are OBJECT_KEYS.
 
-/** Who owns: the slotId of the PANE the agent runs in, never its session (compact, /clear, restarts change nothing). */
+/** Who owns: the slotId of the PANE the agent runs in, never its session (compact, /clear, restarts change nothing); or a being's id (an agent living outside the tether). */
 export type OwnerId = string
 
 /** What a capability of the inventory is called. The conductors declare theirs; the desk ones are this extension's. */
@@ -25,7 +25,11 @@ export const OBJECT_KEYS = {
   ask: 'ask',
   /** On a desk object: the owner that received the desk while asleep and still waits to be told how to conduct it. */
   welcome: 'welcome',
+  /** On the pane object of a being's id: its `BeingMark`. A being has no slot, so its name is read here, and the object's drop says it is gone. */
+  being: 'being',
 } as const
+
+export interface BeingMark { name: string }
 
 /** Key 'owner' on a desk or pane object. Absent: no declared owner. */
 export interface Ownership {
@@ -215,7 +219,7 @@ export function agentDeskOf(desks: readonly { id: string; agent?: boolean | unde
   return desks.find(d => d.agent === true && ownerOfLive(ownerOf(d.id)) === agent)?.id
 }
 
-/** Giving agent desk `deskId` to `to` is refused when `to` already owns another agent desk (one agent desk per agent). */
+/** Giving agent desk `deskId` to `to` is refused when `to` already owns another agent desk (one agent desk per agent). A being owns any number: it is not asked here. */
 export function refusesAgentDesk(desks: readonly { id: string; agent?: boolean | undefined }[], ownerOf: (deskId: string) => Ownership | undefined, deskId: string, to: OwnerId): boolean {
   if (desks.find(d => d.id === deskId)?.agent !== true) return false
   const held = agentDeskOf(desks, ownerOf, to)

@@ -12,9 +12,11 @@ import { identityOf, type Identity } from '../../../app/renderer/agent-identity-
 import { ownerEmblem } from '../../../app/renderer/desk-owner.ts'
 import { icon } from '../../../app/renderer/icons.ts'
 import { OBJECT_KEYS, agentDeskOf, type Hand, type OwnerId, type Ownership } from '../rules.ts'
+import { isBeingId } from '../../../src/daemon/beings/id.ts'
 import { RESUME_PANES_REQUEST, type ResumePanesArgs } from '../sleep-names.ts'
 import { writes } from './gestures.ts'
 import { readFacts, type MenuFacts } from './menus.ts'
+import { beingName } from './owner-name.ts'
 import { AGENT_DESK, L, giveAgentDeskDialog, removeAgentDeskDialog } from './texts.ts'
 
 // ---- the models, pure ----------------------------------------------------------------------------------------------------------
@@ -134,8 +136,10 @@ export function agentDeskList(i: AgentDeskInput): AgentDeskListRow[] {
     const o = i.ownerOf(d.id)
     const owner = o && !o.ended ? o.owner : undefined
     const agent = owner !== undefined && i.nameOf ? i.nameOf(owner) : (o?.ended?.name ?? d.name.replace(/^Mesa de /, ''))
+    // A being may own several desks: the row says the desk's name, not the owner's.
+    const name = owner !== undefined && isBeingId(owner) ? d.name : agent
     const { agents, suspended } = agentPanesOf(i, d.panes)
-    const r = { deskId: d.id, agent, ...(owner !== undefined ? { owner } : {}), name: agent, count: ` · ${AGENT_DESK.count(d.panes.length)}`, label: AGENT_DESK.row(agent, d.panes.length), open: i.openId === d.id, suspended: agents.length > 0 && suspended.length === agents.length, asleep: d.asleep }
+    const r = { deskId: d.id, agent, ...(owner !== undefined ? { owner } : {}), name, count: ` · ${AGENT_DESK.count(d.panes.length)}`, label: AGENT_DESK.row(name, d.panes.length), open: i.openId === d.id, suspended: agents.length > 0 && suspended.length === agents.length, asleep: d.asleep }
     return { ...r, manage: agentDeskManage(r, i.handOf?.(d.id)) }
   })
 }
@@ -171,10 +175,10 @@ export function agentDesk(ui: TetherUi, art: AgentDeskArt = ART): IDisposable[] 
   // The button reads the desks alone on every change; the menu (one gesture) reads the panes and the hands too.
   const input = (menu = false): AgentDeskInput => ({
     desks: ui.desks.list(), ownerOf, openId: ui.desks.agent.openId(), lastId: ui.desks.agent.lastId(),
-    ...(menu ? { nameOf: (id: OwnerId) => ui.agents.nameOf(id), paneOf: paneOf(), handOf: (id: string) => ui.objects.get<Hand>('desk', id, OBJECT_KEYS.hand) } : {}),
+    ...(menu ? { nameOf: (id: OwnerId) => beingName(ui, id) ?? ui.agents.nameOf(id), paneOf: paneOf(), handOf: (id: string) => ui.objects.get<Hand>('desk', id, OBJECT_KEYS.hand) } : {}),
   })
   const identity = (agent: OwnerId) => {
-    const name = ui.agents.nameOf(agent)
+    const name = beingName(ui, agent) ?? ui.agents.nameOf(agent)
     return identityOf({ kind: ui.agents.get(agent)?.kind ?? 'shell', name, seed: agent, emblem: ui.panes.personEmblem(agent) })
   }
   const emblem = (owner: OwnerId | undefined): Node[] => art.emblem(owner !== undefined ? identity(owner) : undefined)

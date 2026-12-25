@@ -330,7 +330,7 @@ export class AskQueue {
 
   private notifyVerb(): VerbContribution {
     return {
-      ns: 'person', name: 'notify',
+      ns: 'person', name: 'notify', beings: true,
       description: 'Shows the person a notice in the corner of her screen and returns its id at once. It passes on its own (8 s, `ttlMs`, or never with `persistent`). Without actions nothing comes back; with actions, the action clicked, `expired` or `dismissed` reaches you later as a notice naming the id.',
       help: 'mostra um aviso à pessoa (some sozinho; com ações, o desfecho volta como aviso)',
       input: {
@@ -351,7 +351,7 @@ export class AskQueue {
 
   private askVerb(): VerbContribution {
     return {
-      ns: 'person', name: 'ask',
+      ns: 'person', name: 'ask', beings: true,
       description: 'Asks the person a question and returns its id at once, without waiting. She answers by picking an option or an action, declines, or writes to you instead; the outcome (answered with optionId/actionId and the changed advanced values, declined, replied with her text, which grants nothing, or dismissed) reaches you later as a notice naming the id. Never expires. Give `options` or `actions`.',
       help: 'faz uma pergunta à pessoa (não espera; a resposta volta como aviso)',
       input: {
