@@ -27,6 +27,8 @@ interface SchemaCommon {
   section?: string
   /** Order inside the node (lower first, VS Code's `order`); unordered properties follow by key. */
   order?: number
+  /** It can hold a password, a key or a token: no agent is told its value, only whether it is filled. */
+  secret?: true
 }
 
 export type SettingSchema =

@@ -102,6 +102,7 @@ export const CORE_SETTINGS: ConfigurationNode = {
     [UPDATE_URL_KEY]: {
       type: 'string', default: UPDATE_URL_DEFAULT, title: 'Endereço do canal',
       description: 'Onde está o manifesto assinado do canal; <channel> vira o nome do canal.', section: 'Atualizações', order: 46,
+      secret: true, // the address of a private channel carries its access token
     },
   },
 }
