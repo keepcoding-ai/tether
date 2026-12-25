@@ -19,7 +19,7 @@ export type FunctionScope = 'desk' | 'house'
 export type JsonSchema = Record<string, unknown>
 
 export interface FunctionInfo {
-  /** Dotted lowercase, the same shape as a command id: `pane.rename`, `agents.read-screen`. Unique in the house. */
+  /** Dotted: `agents.read-screen`, `command.desk.go.3`, `setting.ui.deskLine` (FUNCTION_ID). Unique in the house. */
   id: string
   /** What the person reads (Portuguese). */
   title: string
@@ -34,8 +34,8 @@ export interface FunctionInfo {
   secret?: true
 }
 
-/** The same shape the app demands of a command id (app/renderer/commands.ts ID_SHAPE). */
-export const FUNCTION_ID = /^[a-z][a-z0-9-]*(\.[a-z0-9-]+)+$/
+/** The first segment is lowercase and names the family; the others also take capitals, so a command id and a setting key fit whole after it. */
+export const FUNCTION_ID = /^[a-z][a-z0-9-]*(\.[A-Za-z0-9-]+)+$/
 export const isFunctionId = (id: unknown): id is string => typeof id === 'string' && FUNCTION_ID.test(id)
 
 /** One field of an input that was refused. */
