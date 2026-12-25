@@ -169,6 +169,8 @@ export interface SyncReport extends ExportReport, ImportReport {
   pushed: boolean
   /** The remote kept moving: the last push was still `behind` after the retries. */
   behind: boolean
+  /** The push had no time for everything: the rest goes in the next sync. */
+  more?: true
   /** The ring of the sync passphrase in the folder against this machine's (keyring.ts reconcileKeyring); never a key. */
   keyring?: KeyringStatus
 }
@@ -244,8 +246,8 @@ interface EngineState {
   pulling?: boolean
 }
 
-/** The provider fails with these before it merges anything, unless the error says `merging` (a git that hung there is `network` too). */
-const BEFORE_MERGE: ReadonlySet<SyncErrorCode> = new Set(['git-missing', 'auth', 'network', 'guard'])
+/** The provider fails with these before it merges anything, unless the error says `merging` (a git that hung there is `timeout` too). */
+const BEFORE_MERGE: ReadonlySet<SyncErrorCode> = new Set(['git-missing', 'auth', 'network', 'guard', 'timeout'])
 
 /** The profiles under their shared names. One the person renamed since goes out with the new name. */
 function withSharedNames(profiles: Profile[], names: LocalNames): Profile[] {
@@ -774,6 +776,7 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
     }
     report.pushed = push.pushed
     report.behind = !push.pushed && push.reason === 'behind'
+    if (push.more) report.more = true
     report.warnings = [...warnings]
     return report
   }

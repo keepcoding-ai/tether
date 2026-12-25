@@ -5,10 +5,12 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
+import { SYNC_SIGN } from '../../app/shared/sync-sign.ts'
 import { UsageError } from '../../src/cli/args.ts'
 import { acquireSyncLock, appIsOpen, cmdSync, machineLabel, readSyncConfig, readSyncLast, type SyncIo } from '../../src/cli/sync.ts'
 import { writePlaceMap } from '../../src/core/sync/places.ts'
 import { memoryKeyStore } from '../../src/core/sync/keystore.ts'
+import { SyncError } from '../../src/core/sync/provider.ts'
 import { createGitProvider } from '../../src/core/sync/providers/git.ts'
 import { askerRefusal } from '../../src/daemon/asker-guard.ts'
 import { encodeKey } from '../../src/core/sync/seal.ts'
@@ -251,6 +253,9 @@ describe('cli: tether sync', () => {
     b.io.connect = async () => daemon as never
     assert.equal(await run(b, 'now'), 0, b.err)
     assert.equal(sent, 3, 'still behind: not said')
+    b.io.createProvider = (o) => ({ ...createGitProvider(o), push: async () => ({ pushed: true, more: true }) })
+    assert.equal(await run(b, 'now'), 0, b.err)
+    assert.equal(sent, 3, 'a part is left: not said')
     assert.equal(askerRefusal({ who: 'agent', slotId: 's1' }, { t: 'synced-sent' }, () => 'ok'), 'person-only')
     assert.equal(askerRefusal({ who: 'agent', slotId: 's1' }, asked[0] as Record<string, unknown>, () => 'ok'), 'person-only')
   })
@@ -338,6 +343,25 @@ describe('cli: tether sync', () => {
     assert.equal(remoteCommits(remote), commits)
     a.io.env = { ...a.env, TETHER_USER_DIR: join(a.user.toUpperCase(), '') + '\\' }
     if (process.platform === 'win32') assert.equal(await run(a, 'now'), 0, a.err)
+  })
+
+  test('a first connection that git left halfway keeps the link, says it goes on, and the next sync does; the app gets a sign of life', async () => {
+    const remote = bareRemote()
+    const b = box()
+    seedA(b, join(b.user, 'proj'))
+    const signs: string[] = []
+    b.io.sign = (l) => { signs.push(l) }
+    b.io.createProvider = (o) => ({ ...createGitProvider(o), push: async () => { throw Object.assign(new SyncError('timeout', 'o git parou; a próxima sincronização continua de onde esta parou'), { resumable: true }) } })
+    assert.equal(await run(b, 'connect', remote), 1)
+    assert.match(b.err, /continua de onde esta parou$/m)
+    assert.doesNotMatch(b.err, /Nada ficou conectado/)
+    assert.equal(readSyncLast(b.home)?.error?.code, 'timeout')
+    assert.deepEqual(signs, [], 'nobody asked')
+    delete b.io.createProvider
+    assert.equal(await run(b, 'now', '--from-app', '--json'), 0, b.err)
+    assert.ok(signs.length > 0 && signs.every((l) => l === `${SYNC_SIGN}\n`))
+    assert.ok(remoteCommits(remote) > 0)
+    assert.equal(readSyncConfig(b.home)?.pending, undefined)
   })
 
   test('a reconnection that fails keeps the link', async () => {

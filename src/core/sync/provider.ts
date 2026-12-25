@@ -24,6 +24,8 @@ export interface PushResult {
   pushed: boolean
   /** `behind`: the remote moved on; pull and try again. Absent when there was simply nothing to send. */
   reason?: 'behind'
+  /** Only part of it went, for the time this push had: push again for the rest. */
+  more?: true
 }
 
 export interface ProviderStatus {
@@ -50,12 +52,14 @@ export interface SyncProvider {
   disconnect(): Promise<void>
 }
 
-export type SyncErrorCode = 'git-missing' | 'auth' | 'network' | 'git' | 'guard'
+export type SyncErrorCode = 'git-missing' | 'auth' | 'network' | 'git' | 'guard' | 'timeout'
 
 export class SyncError extends Error {
   readonly code: SyncErrorCode
   /** A pull failed after it began to merge: the folder may have changed. */
   merging?: boolean
+  /** What was done so far stays, and the next sync goes on from there. */
+  resumable?: boolean
   constructor(code: SyncErrorCode, message: string) {
     super(message)
     this.name = 'SyncError'

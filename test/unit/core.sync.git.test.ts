@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import { SyncError } from '../../src/core/sync/provider.ts'
-import { createGitProvider, gitEnv, isolationArgs, maskUrl, subcommandOf } from '../../src/core/sync/providers/git.ts'
+import { createGitProvider, gitEnv, isolationArgs, maskUrl, subcommandOf, type GitProviderOpts } from '../../src/core/sync/providers/git.ts'
+import { importScript, inBatches, parseRaw, remoteSteps, withoutProgress } from '../../src/core/sync/providers/git-batches.ts'
+import { isolationPaths } from '../../src/core/sync/providers/git-isolation.ts'
+import { markRunning, recoverRepository } from '../../src/core/sync/providers/git-recovery.ts'
 
 let root: string
 let seq = 0
@@ -30,7 +33,7 @@ function newRemote(): string {
   return dir
 }
 
-function machine(url: string, name: string, extra: { git?: string; env?: NodeJS.ProcessEnv } = {}) {
+function machine(url: string, name: string, extra: Partial<GitProviderOpts> = {}) {
   const base = join(root, `${name}-${++seq}`)
   const dir = join(base, 'sync')
   const trashDir = join(base, 'trash')
@@ -365,5 +368,185 @@ describe('git provider: isolated from the person\'s git setup', () => {
     ])
     assert.equal(env.GIT_AUTHOR_NAME, 'tether')
     assert.equal(env.PATH, 'p')
+  })
+})
+
+// ---- many files, long calls, cut cycles ----------------------------------------------------------------------------
+
+const X = 'extensions/x'
+/** Small limits: packs from 2 files on, 3 files or 5000 bytes a step. */
+const SMALL = { bulkFiles: 2, batch: { files: 3, bytes: 5_000 } }
+/** What each commit of the remote changed, the oldest first. */
+const remoteLog = (remote: string): string[][] =>
+  execFileSync('git', ['--git-dir', remote, 'log', '--reverse', '-m', '--first-parent', '--no-renames', '--format=%x00', '--name-only', 'main'], { encoding: 'utf8' })
+    .split('\0').slice(1).map((c) => c.split('\n').filter(Boolean))
+const isTimeout = (e: unknown): boolean => e instanceof SyncError && e.code === 'timeout'
+/** A hook of the remote, which is a server of its own. */
+function serverHook(remote: string, script: string): void {
+  const hooks = join(root, `server-hooks-${++seq}`)
+  mkdirSync(hooks)
+  writeFileSync(join(hooks, 'pre-receive'), `#!/bin/sh\n${script}\n`, { mode: 0o755 })
+  execFileSync('git', ['--git-dir', remote, 'config', 'core.hooksPath', hooks])
+}
+
+describe('git provider: what goes in steps', () => {
+  test('the steps: the collections first and together, the files by the limits, a big one by itself, what left at the end', () => {
+    assert.deepEqual(inBatches([1, 1, 1, 1, 9, 1], (n) => n, { files: 3, bytes: 5 }), [[1, 1, 1], [1], [9], [1]])
+    const e = (path: string, sha?: string) => ({ path, mode: sha ? '100644' : '000000', sha })
+    const steps = remoteSteps([e('desks/a.json', '1'), e(`${X}/a`), e(`${X}/b`, '1'), e(`${X}/c`), e(`${X}/c/d`, '1'), e(`${X}/e`, '9'), e('slots/s.json')], (sha) => Number(sha), { files: 9, bytes: 5 })
+    assert.deepEqual(steps.map((s) => s.map((x) => x.path)), [['slots/s.json', 'desks/a.json'], [`${X}/b`, `${X}/c/d`], [`${X}/e`], [`${X}/a`]])
+    assert.deepEqual(parseRaw(':100644 000000 aa 00 D\0x y\0:000000 100644 00 bb A\0ç\0'), [{ path: 'x y', mode: '000000', sha: undefined }, { path: 'ç', mode: '100644', sha: 'bb' }])
+    assert.match(importScript([{ ref: 'r', mark: 1, message: 'é', changes: [e('a "b"\\c', 'ff')] }]), /data 2\né\nM 100644 ff "a \\"b\\"\\\\c"\n/)
+    assert.equal(withoutProgress('Writing objects:  50% (1/2)\rWriting objects: 100% (2/2), done.\nfatal: boom\n'), 'fatal: boom\n')
+  })
+
+  test('many files go in several commits, each within the limits, and arrive byte for byte', async () => {
+    const remote = newRemote()
+    const a = machine(remote, 'a', SMALL)
+    put(a.dir, 'desks/d1.json', '1')
+    put(a.dir, 'slots/s1.json', '1')
+    put(a.dir, '.gitignore', '*.log\n')
+    const bytes = Buffer.from(Uint8Array.from({ length: 9_000 }, (_, i) => (i * 31 + (i >> 8)) % 256))
+    for (let i = 0; i < 7; i++) put(a.dir, `${X}/r${i}/r.json`, `{"n":${i}}\r\n`)
+    put(a.dir, `${X}/held.log`, 'ignored by the repository')
+    writeFileSync(join(a.dir, ...X.split('/'), 'big.bin'), bytes)
+    await a.provider.connect()
+    assert.deepEqual(await a.provider.push(), { pushed: true })
+    const log = remoteLog(remote)
+    assert.deepEqual(log[0], ['.gitignore', 'desks/d1.json', 'slots/s1.json'])
+    assert.deepEqual(log.slice(1).map((c) => c.length), [1, 3, 3, 2])
+    assert.deepEqual(log[1], [`${X}/big.bin`])
+    const s = await a.provider.status()
+    assert.deepEqual([s.dirty, s.ahead, s.behind], [0, 0, 0])
+    const b = machine(remote, 'b')
+    await b.provider.connect()
+    await b.provider.pull()
+    assert.ok(readFileSync(join(b.dir, ...X.split('/'), 'big.bin')).equals(bytes))
+    assert.equal(get(b.dir, `${X}/r6/r.json`), '{"n":6}\r\n')
+    // Taken out and moved, with new ones: what left goes last.
+    rmSync(join(a.dir, ...X.split('/'), 'r0'), { recursive: true })
+    put(a.dir, `${X}/r1/s/moved.json`, 'x')
+    for (let i = 7; i < 11; i++) put(a.dir, `${X}/r${i}/r.json`, `y${i}`)
+    await a.provider.pull()
+    assert.deepEqual(await a.provider.push(), { pushed: true })
+    assert.deepEqual(remoteLog(remote).at(-1), [`${X}/r0/r.json`])
+  })
+
+  test('a file staged into a pack still merges by lines', async () => {
+    const remote = newRemote()
+    const a = machine(remote, 'a', SMALL)
+    const text = Array.from({ length: 40 }, (_, i) => `line ${i}\n`)
+    const lines = (n: number, v: string): string => text.map((l, i) => (i === n ? `${v}\n` : l)).join('')
+    for (const f of ['p', 'q', 'r']) put(a.dir, `${X}/${f}.txt`, text.join(''))
+    await a.provider.connect()
+    await a.provider.push()
+    const b = machine(remote, 'b', SMALL)
+    await b.provider.connect()
+    await b.provider.pull()
+    for (const f of ['p', 'q', 'r']) { put(a.dir, `${X}/${f}.txt`, lines(2, 'from a')); put(b.dir, `${X}/${f}.txt`, lines(35, 'from b')) }
+    await a.provider.pull()
+    await a.provider.push()
+    assert.deepEqual((await b.provider.pull()).conflicts, [])
+    assert.equal(get(b.dir, `${X}/p.txt`), text.map((l, i) => (i === 2 ? 'from a\n' : i === 35 ? 'from b\n' : l)).join(''))
+  })
+
+  test('cut in the middle of the third push: the first two steps are there, and the next cycle goes on, with what the person changed since', async () => {
+    const remote = newRemote()
+    const count = join(root, `count-${++seq}`).replaceAll('\\', '/')
+    serverHook(remote, `echo x >> "${count}"\nif [ "$(wc -l < "${count}")" -eq 3 ]; then sleep 40; exit 1; fi`)
+    const a = machine(remote, 'a', { ...SMALL, silenceMs: 6_000 })
+    for (let i = 0; i < 9; i++) put(a.dir, `${X}/${i}.json`, String(i))
+    await a.provider.connect()
+    await assert.rejects(a.provider.push(), (e: unknown) => {
+      assert.ok(e instanceof SyncError && e.code === 'timeout' && e.resumable, String(e))
+      assert.match(e.message, /continua de onde esta parou/)
+      return true
+    })
+    assert.equal(remoteFiles(remote).length, 6)
+    put(a.dir, `${X}/0.json`, 'changed after it was sent')
+    const again = createGitProvider({ dir: a.dir, url: remote, trashDir: a.trashDir, machine: 'a', ...SMALL })
+    assert.deepEqual((await again.pull()).conflicts, [])
+    assert.deepEqual(await again.push(), { pushed: true })
+    assert.equal(remoteFiles(remote).length, 9)
+    assert.equal(remoteShow(remote, `${X}/0.json`), 'changed after it was sent')
+    assert.ok(!existsSync(a.trashDir))
+  })
+
+  test('another machine sends between the steps: behind, a merge without conflicts, and the rest goes', async () => {
+    const remote = newRemote()
+    const a = machine(remote, 'a', { ...SMALL, pushBudgetMs: 0 })
+    for (let i = 0; i < 9; i++) put(a.dir, `${X}/${i}.json`, String(i))
+    await a.provider.connect()
+    assert.deepEqual(await a.provider.push(), { pushed: true, more: true })
+    assert.equal(remoteFiles(remote).length, 3)
+    const b = machine(remote, 'b')
+    await b.provider.connect()
+    await b.provider.pull()
+    put(b.dir, `${X}/b.json`, 'b')
+    put(b.dir, `${X}/0.json`, 'b changed one already sent')
+    assert.deepEqual(await b.provider.push(), { pushed: true })
+    assert.deepEqual(await a.provider.push(), { pushed: false, reason: 'behind' })
+    assert.deepEqual((await a.provider.pull()).conflicts, [])
+    assert.deepEqual(await a.provider.push(), { pushed: true, more: true })
+    assert.deepEqual(await a.provider.push(), { pushed: true })
+    assert.deepEqual(remoteFiles(remote), [...Array.from({ length: 9 }, (_, i) => `${X}/${i}.json`), `${X}/b.json`])
+    assert.equal(get(a.dir, `${X}/0.json`), 'b changed one already sent')
+    assert.equal((await a.provider.status()).ahead, 0)
+  })
+})
+
+describe('git provider: a git that hangs, and what it leaves', () => {
+  /** A remote behind an ssh that runs this script instead. */
+  const withSsh = (code: string, extra: Partial<GitProviderOpts>) => {
+    const script = join(root, `ssh-${++seq}.cjs`)
+    writeFileSync(script, code)
+    const slash = (p: string): string => `"${p.replaceAll('\\', '/')}"`
+    return machine('ssh://nobody@host.invalid/x.git', 's', { env: { ...process.env, GIT_SSH_COMMAND: `${slash(process.execPath)} ${slash(script)}`, GIT_SSH_VARIANT: 'simple' }, ...extra })
+  }
+  const TALKS = "let n = 0; setInterval(() => { process.stderr.write('still here\\n'); if (++n === 20) process.exit(1) }, 250)"
+
+  test('silence ends a call; one that keeps talking lasts longer than that, up to the ceiling; neither is a network error', async () => {
+    await assert.rejects(withSsh('setTimeout(() => {}, 30000)', { silenceMs: 2_000 }).provider.connect(), (e: unknown) => isTimeout(e) && !(e as SyncError).resumable)
+    let signs = 0
+    await assert.rejects(withSsh(TALKS, { silenceMs: 3_000, onSign: () => { signs++ } }).provider.connect(), (e: unknown) => e instanceof SyncError && e.code === 'network')
+    assert.ok(signs > 5)
+    await assert.rejects(withSsh(TALKS, { silenceMs: 3_000, ceilingMs: 3_500 }).provider.connect(), isTimeout)
+  })
+
+  test('a lock goes only when its owner is known dead, or is older than any call of ours, with no git of ours alive', async () => {
+    const remote = newRemote()
+    const { dir } = await seeded(remote, { 'x.json': '1' })
+    const lock = join(dir, '.git', 'index.lock')
+    const pack = join(dir, '.git', 'objects', 'pack', 'tmp_pack_abc')
+    const none = async (): Promise<string[]> => ['C:\\other\\git.exe status']
+    const run = (commandLines: () => Promise<string[]>) => recoverRepository(dir, { ceilingMs: 600_000, commandLines, settleMs: 50 })
+    writeFileSync(lock, '')
+    writeFileSync(pack, 'half')
+    await run(async () => assert.fail('nothing to ask'))
+    assert.ok(existsSync(lock) && existsSync(pack), 'young, and nobody of ours was killed')
+    markRunning(dir)
+    await run(async () => { throw new Error('no list') })
+    assert.ok(existsSync(lock), 'unknown is not dead')
+    await assert.rejects(run(async () => [`git -c core.hooksPath=${isolationPaths(dir).hooksDir} add -A`]), (e: unknown) => isTimeout(e) && (e as SyncError).resumable === true)
+    assert.ok(existsSync(lock) && existsSync(pack))
+    await run(none)
+    assert.ok(!existsSync(lock) && !existsSync(pack), 'its owner is dead')
+    writeFileSync(lock, '')
+    await run(none)
+    assert.ok(existsSync(lock), 'the mark went with the first')
+    const old = statSync(lock).mtimeMs / 1000 - 601
+    utimesSync(lock, old, old)
+    await run(none)
+    assert.ok(!existsSync(lock))
+  })
+
+  test('a lock left by a killed git does not stop the next cycle', async () => {
+    const remote = newRemote()
+    const a = await seeded(remote, { 'x.json': '1' })
+    markRunning(a.dir)
+    writeFileSync(join(a.dir, '.git', 'index.lock'), '')
+    put(a.dir, 'x.json', '2')
+    assert.deepEqual(await a.provider.push(), { pushed: true })
+    assert.equal(remoteShow(remote, 'x.json'), '2')
   })
 })

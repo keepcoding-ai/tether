@@ -39,6 +39,7 @@ export function isolationArgs(hooks: string, empty: string): string[] {
     'user.name=tether',
     'user.email=tether@localhost',
     'user.useConfigOnly=false',
+    'maintenance.auto=false', // Windows repacks in the foreground, in silence, in the middle of a fetch: git.ts asks for it when nothing waits
   ]
   return pairs.flatMap((p) => ['-c', p])
 }

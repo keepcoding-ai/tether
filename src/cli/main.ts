@@ -43,6 +43,12 @@ import '../agents/load-sync.ts'
 import '../agents/derived-load-sync.ts'
 import { connectWithCause, context, lastActivity, resolveSlot, SlotNotFound, statesFromStore, tryConnect, type Context } from './slots.ts'
 
+/** The app that reads it may leave in the middle of a sync: the sync goes on. */
+function signOnStderr(line: string): void {
+  if (process.stderr.listenerCount('error') === 0) process.stderr.on('error', () => {})
+  process.stderr.write(line)
+}
+
 export const USAGE = `uso: tether <comando> [opções]
 
   ls [--json] [--summary]             lista os slots (--json: estado bruto; --summary: contagem por estado)
@@ -176,7 +182,7 @@ export async function main(argv: string[]): Promise<number> {
       case 'pause': return await cmdPause(rest, { out, err, env: process.env })
       case 'patrol':
       case 'ronda': return await cmdRonda(rest, { out, err, env: process.env, connect: () => tryConnect(context()) })
-      case 'sync': return await cmdSync(rest, { out, err, env: process.env, connect: () => tryConnect(context()) })
+      case 'sync': return await cmdSync(rest, { out, err, env: process.env, connect: () => tryConnect(context()), sign: signOnStderr })
       case 'remote': return await cmdRemote(rest, { out, err, env: process.env, home: context().home, connect: () => tryConnect(context()) })
       case 'proc': return await cmdProc(rest, { out, err, env: process.env, home: context().home, cwd: process.cwd(), connect: () => tryConnect(context()) })
       default:

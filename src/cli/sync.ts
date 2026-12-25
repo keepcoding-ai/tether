@@ -17,6 +17,7 @@
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readlinkSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { hostname } from 'node:os'
 import { join } from 'node:path'
+import { SYNC_SIGN, SYNC_SIGN_EVERY_MS } from '../../app/shared/sync-sign.ts'
 import { pidExists } from '../core/liveness.ts'
 import { samePath, tetherHome, userDir } from '../core/paths.ts'
 import { readProfiles } from '../core/profile-sync.ts'
@@ -43,6 +44,13 @@ export type PassphraseOp = typeof PASSPHRASE_OPS[number]
 export const SYNC_LINK = 'tether://sync/now'
 /** How long a command that handed the work to the app waits for its report. */
 export const DELEGATE_WAIT_MS = 120_000
+/** And the longest, while a sync is seen running (its lock). */
+export const DELEGATE_MAX_MS = 11 * 60_000
+/**
+ * With the app open, one cycle sends for this long and leaves the rest to the next, which the app starts at once: it holds the
+ * window's saves while the cycle runs.
+ */
+export const APP_PUSH_BUDGET_MS = 45_000
 
 export interface SyncLast {
   at: string
@@ -57,6 +65,8 @@ export interface SyncIo {
   env: NodeJS.ProcessEnv
   /** A connected tetherd, or undefined. Asked only when a run is about to start. */
   connect: () => Promise<DaemonClient | undefined>
+  /** Writes the sign of life for the app that started this (app/shared/sync-sign.ts). Default: none. */
+  sign?: (line: string) => void
   /** Defaults to tetherHome(env). */
   home?: string
   /** The person's home folder for the places that travel as "home"; default: the OS's (tests set their own). */
@@ -181,6 +191,7 @@ export function describeSyncError(e: unknown): { code: string; message: string }
     switch (e.code) {
       case 'git-missing': return { code: e.code, message: 'o git não está instalado (ou não está no PATH): instale o git e tente de novo' }
       case 'auth': return { code: e.code, message: 'o remoto recusou o acesso: entre no git desta máquina (credencial ou chave SSH) e tente de novo' }
+      case 'timeout': return { code: e.code, message: e.message }
       case 'network': return { code: e.code, message: 'não consegui falar com o remoto: confira a URL e a conexão e tente de novo' }
       default: return { code: e.code, message: maskUrl(e.message) }
     }
@@ -300,9 +311,19 @@ function wrongDir(io: SyncIo, cfg: SyncConfig): boolean {
   return true
 }
 
-function providerFor(io: SyncIo, home: string, cfg: SyncConfig): SyncProvider {
+function providerFor(io: SyncIo, home: string, cfg: SyncConfig, app?: { continues: boolean }): SyncProvider {
   const make = io.createProvider ?? createGitProvider
-  return make({ dir: storageRoots(io.env).sync, url: cfg.url, trashDir: trashDir(home), machine: cfg.machine })
+  let signed = -Infinity
+  const onSign = (): void => {
+    const at = performance.now()
+    if (at - signed < SYNC_SIGN_EVERY_MS) return
+    signed = at
+    io.sign?.(`${SYNC_SIGN}\n`)
+  }
+  return make({
+    dir: storageRoots(io.env).sync, url: cfg.url, trashDir: trashDir(home), machine: cfg.machine,
+    ...(app ? { onSign } : {}), ...(app?.continues ? { pushBudgetMs: APP_PUSH_BUDGET_MS } : {}),
+  })
 }
 
 function show(io: SyncIo, home: string, last: SyncLast, json: boolean): number {
@@ -372,7 +393,8 @@ async function runNow(io: SyncIo, home: string, json: boolean, fromApp: boolean)
   const daemon = await io.connect()
   const now = io.now ?? Date.now
   try {
-    const provider = providerFor(io, home, cfg)
+    // The push at the app's exit (no --json) has nobody to go on with the rest: it sends everything.
+    const provider = providerFor(io, home, cfg, fromApp ? { continues: json } : undefined)
     const engine = engineFor(io, home, provider, daemon)
     let last: SyncLast
     try {
@@ -381,12 +403,13 @@ async function runNow(io: SyncIo, home: string, json: boolean, fromApp: boolean)
       const report = linked ? await engine.sync() : await engine.connect()
       last = { at: new Date(now()).toISOString(), ok: true, report }
       // What the folder had is in the remote: the extensions that wait for it may look (synced.onDidSend). Missed, they look by themselves.
-      if (!report.behind) await daemon?.request({ t: 'synced-sent' }).catch(() => undefined)
+      if (!report.behind && !report.more) await daemon?.request({ t: 'synced-sent' }).catch(() => undefined)
       // The first success fixes the folder: an old sync.json without `dir` gains it here.
       if (cfg.pending || !cfg.dir) writeJsonAtomic(configPath(home), { provider: 'git', url: cfg.url, machine: cfg.machine, dir: cfg.dir ?? storageRoots(io.env).sync } satisfies SyncConfig)
     } catch (e) {
       const error = describeSyncError(e)
-      if (cfg.pending) {
+      // One that git left halfway keeps the link: the next sync goes on from there.
+      if (cfg.pending && !(e instanceof SyncError && e.resumable)) {
         // A first connection that failed leaves no link: drop origin (the files stay) and sync.json.
         try { await engine.disconnect() } catch { /* nothing to unlink */ }
         rmSync(configPath(home), { force: true })
@@ -402,6 +425,11 @@ async function runNow(io: SyncIo, home: string, json: boolean, fromApp: boolean)
   }
 }
 
+/** Whether a sync of this home is running (its lock, held by a living process). */
+function syncRuns(home: string): boolean {
+  try { return pidExists(Number.parseInt(readFileSync(lockPath(home), 'utf8').trim(), 10)) } catch { return false }
+}
+
 /** The app owns the arrangement: ask it to run the sync (it calls us back with --from-app) and print what it reports. */
 async function delegateToApp(io: SyncIo, home: string, json: boolean): Promise<number> {
   const now = io.now ?? Date.now
@@ -415,7 +443,7 @@ async function delegateToApp(io: SyncIo, home: string, json: boolean): Promise<n
   for (;;) {
     const last = readSyncLast(home)
     if (last && Date.parse(last.at) >= started) return show(io, home, last, json)
-    if (now() >= deadline) {
+    if (now() >= deadline && !(syncRuns(home) && now() < started + DELEGATE_MAX_MS)) {
       io.err(`tether: o app está aberto mas não respondeu em ${Math.round((io.delegateWaitMs ?? DELEGATE_WAIT_MS) / 1000)} s; confira se ele terminou de abrir e tente de novo\n`)
       return 1
     }

@@ -5,14 +5,19 @@
 // certificates, url rewrites, ssh) is inherited; what could stop or change a commit (hooks, signing, fsmonitor, global
 // ignores and attributes, merge policy, colour, a GIT_DIR left in the environment) is overridden. Before each commit of
 // local changes the tether's own pre-commit runs in this process (`guard`): it refuses a sealed field or a sync key in clear.
+// Many files are staged and committed in packs (git-batches.ts), and go to the remote in steps, each one a commit and a push: a
+// cycle cut in the middle leaves the earlier steps there. A call is given up by its silence, not by how long it takes; what a
+// killed one leaves is taken away by the next cycle (git-recovery.ts).
 import { execFile } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { mkdir, readFile, rename } from 'node:fs/promises'
+import { lstat, mkdir, readFile, rename } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { retryBusy } from '../../../exec/atomic-write-async.ts'
 import { SYNC_EXTENSIONS_DIR } from '../../storage/areas.ts'
 import { guardFiles } from '../keyring.ts'
 import { guardMessage, type GuardFinding } from '../seal.ts'
+import { importScript, inBatches, parseRaw, remoteSteps, removedFirst, withoutProgress, type BatchLimits, type ImportCommit } from './git-batches.ts'
+import { markEnded, markRunning, recoverRepository } from './git-recovery.ts'
 import { gitEnv, isolationArgs, isolationPaths, SYNC_BRANCH } from './git-isolation.ts'
 import {
   SyncError,
@@ -39,7 +44,20 @@ export interface GitProviderOpts {
   /** The git binary. */
   git?: string
   now?: () => number
-  timeoutMs?: number
+  /** A git call that says nothing for this long is killed (default 60 s); `add`, `fetch`, `merge` and `push` are told to say how they go. */
+  silenceMs?: number
+  /** The longest a git call may last, whatever it says (default 10 min). */
+  ceilingMs?: number
+  /** From how many pending files on they are staged and committed in packs. */
+  bulkFiles?: number
+  /** The most that goes to the remote in one step. */
+  batch?: BatchLimits
+  /** After this long in one push, the steps left stay for the next one (PushResult.more). Default: all of them go. */
+  pushBudgetMs?: number
+  /** Called whenever git says something or ends: the cycle is alive. */
+  onSign?: () => void
+  /** The command line of every process of the machine (recovery). */
+  commandLines?: () => Promise<string[]>
   /** The environment git starts from (default process.env); the GIT_* variables outside KEPT_GIT_ENV are dropped. */
   env?: NodeJS.ProcessEnv
   /**
@@ -62,6 +80,17 @@ const NO_TEMPS = ':(exclude,glob)**/*.tmp'
 
 /** The pre-commit reads the staged files in batches of about this many bytes: attachments are not all in memory at once. */
 const GUARD_BATCH_BYTES = 32 * 1024 * 1024
+
+/** Measured on Windows: a pack costs 1 s whatever the count; loose objects 5 s for 25 files, 12 s for 50. Fewer stay loose, or each small cycle would leave a pack. */
+const BULK_FILES = 25
+const BATCH: BatchLimits = { files: 2_000, bytes: 20 * 1024 * 1024 }
+/** On `git add` alone: every file goes straight into one pack. Anywhere else it would make git take texts for binaries. */
+const INTO_A_PACK = ['-c', 'core.bigFileThreshold=1']
+const WRITES = new Set(['add', 'commit', 'fast-import', 'fetch', 'maintenance', 'merge', 'push', 'rm', 'update-ref'])
+/** Where the commits of the steps are made; gone as soon as their names are known. */
+const STEP_REF = 'refs/tether/step'
+const KEEP_REF = 'refs/tether/keep'
+const TIDY_AGAIN_MS = 24 * 60 * 60_000
 
 /** The git subcommand of an argument list: the first word that is not an option nor the value of a `-c`. */
 export function subcommandOf(args: readonly string[]): string {
@@ -95,7 +124,12 @@ export function createGitProvider(opts: GitProviderOpts): SyncProvider {
   const branch = opts.branch ?? SYNC_BRANCH
   const gitBin = opts.git ?? 'git'
   const now = opts.now ?? Date.now
-  const timeout = opts.timeoutMs ?? 60_000
+  const silenceMs = opts.silenceMs ?? 60_000
+  const ceilingMs = opts.ceilingMs ?? 10 * 60_000
+  const bulkFiles = opts.bulkFiles ?? BULK_FILES
+  const batch = opts.batch ?? BATCH
+  const sign = opts.onSign ?? ((): void => {})
+  const commandLines = opts.commandLines ?? (async () => await (await import('../../../update/cleanup.ts')).processCommandLines())
   const remoteRef = `origin/${branch}`
   const guard = opts.guard === undefined ? guardFiles : opts.guard
   const { isoDir, hooksDir, emptyFile } = isolationPaths(dir)
@@ -113,36 +147,62 @@ export function createGitProvider(opts: GitProviderOpts): SyncProvider {
     writeFileSync(attributes, RAW_ATTRIBUTES)
   }
 
-  function exec(args: string[]): Promise<RunResult> {
+  function exec(args: string[], input?: string): Promise<RunResult> {
+    const sub = subcommandOf(args)
+    const writes = WRITES.has(sub)
+    if (writes) markRunning(dir)
     return new Promise((resolve, reject) => {
-      execFile(
+      let gaveUp = false
+      let silence: NodeJS.Timeout | undefined
+      let settled = false
+      const hung = (): SyncError => {
+        // A fetch has nothing to go on from: what it had received goes with it.
+        const e = new SyncError('timeout', sub === 'fetch'
+          ? 'o remoto parou de responder e a busca foi interrompida; a próxima sincronização tenta de novo'
+          : 'o git parou de responder e foi interrompido; a próxima sincronização continua de onde esta parou')
+        if (sub !== 'fetch') e.resumable = true
+        return e
+      }
+      const child = execFile(
         gitBin,
         [...base, ...args],
-        {
-          cwd: dir,
-          timeout,
-          encoding: 'buffer',
-          windowsHide: true,
-          maxBuffer: 256 * 1024 * 1024,
-          env,
-        },
+        { cwd: dir, encoding: 'buffer', windowsHide: true, maxBuffer: 256 * 1024 * 1024, env },
         (err, stdout, stderr) => {
+          clearTimeout(silence)
+          clearTimeout(ceiling)
+          settled = true
+          if (gaveUp) return reject(hung())
+          if (writes) markEnded(dir)
+          sign()
           const errText = stderr.toString('utf8')
           if (!err) return resolve({ code: 0, stdout, stderr: errText })
-          const e = err as NodeJS.ErrnoException & { killed?: boolean }
+          const e = err as NodeJS.ErrnoException
           if (e.code === 'ENOENT') {
             return reject(new SyncError('git-missing', `git não encontrado (${gitBin})`))
           }
-          if (e.killed) return reject(new SyncError('network', `o git não respondeu em ${Math.round(timeout / 1000)}s`))
           const code = typeof e.code === 'number' ? e.code : 1
           resolve({ code, stdout, stderr: errText })
         },
       )
+      const giveUp = (): void => {
+        if (gaveUp || settled) return
+        gaveUp = true // the mark stays: the next cycle looks at what it left
+        void import('../../../exec/ops-os.ts').then((os) => os.killTree(child.pid ?? 0)).finally(() => {
+          child.kill('SIGKILL')
+          setTimeout(() => { if (!settled) reject(hung()) }, 5_000).unref() // something of its tree still holds the pipes
+        })
+      }
+      const ceiling = setTimeout(giveUp, ceilingMs)
+      const heard = (): void => { clearTimeout(silence); silence = setTimeout(giveUp, silenceMs) }
+      heard()
+      for (const out of [child.stdout, child.stderr]) out?.on('data', () => { if (!gaveUp && !settled) { heard(); sign() } })
+      child.stdin?.on('error', () => { /* git left before reading it all: its exit says why */ })
+      if (input !== undefined) child.stdin?.end(input)
     })
   }
 
   function fail(args: string[], r: RunResult): SyncError {
-    const cause = causeOf(r.stderr)
+    const cause = causeOf(withoutProgress(r.stderr))
     const sub = subcommandOf(args)
     const shown = cause ? `\n${cause}` : ` (código ${r.code}, sem mensagem do git)`
     if (/authentication failed|permission denied|could not read (username|password)|access denied|invalid credentials|requested url returned error: 40[13]|repository not found|terminal prompts disabled/i.test(cause)) {
@@ -161,7 +221,7 @@ export function createGitProvider(opts: GitProviderOpts): SyncProvider {
     const findings: GuardFinding[] = []
     let batch: { file: string; text: string }[] = []
     let size = 0
-    const check = (): void => { findings.push(...guard(batch)); batch = []; size = 0 }
+    const check = (): void => { findings.push(...guard(batch)); batch = []; size = 0; sign() }
     for (const file of out.split('\0').filter(Boolean)) {
       let bytes: Buffer
       try { bytes = await readFile(join(dir, ...file.split('/'))) } catch (e) {
@@ -178,8 +238,8 @@ export function createGitProvider(opts: GitProviderOpts): SyncProvider {
   }
 
   /** Runs git, throws SyncError on a non-zero exit. */
-  async function git(args: string[]): Promise<string> {
-    const r = await exec(args)
+  async function git(args: string[], input?: string): Promise<string> {
+    const r = await exec(args, input)
     if (r.code !== 0) throw fail(args, r)
     return r.stdout.toString('utf8')
   }
@@ -203,24 +263,71 @@ export function createGitProvider(opts: GitProviderOpts): SyncProvider {
     return out.split('\0').filter(Boolean)
   }
 
+  /** The extensions' files a .gitignore the repo carries would hold back. */
+  async function ignoredFiles(): Promise<string[]> {
+    if (!existsSync(join(dir, SYNC_EXTENSIONS_DIR))) return []
+    const out = await git(['ls-files', '-o', '-i', '--exclude-standard', '-z', '--', SYNC_EXTENSIONS_DIR])
+    return out.split('\0').filter((f) => f !== '' && !f.endsWith('.tmp'))
+  }
+
+  /** Stages many files, some at a time (a cycle cut here keeps the ones before), straight into packs. */
+  async function addInBulk(files: readonly string[]): Promise<void> {
+    const sizes = new Map<string, number>()
+    let bytes = 0
+    for (const f of files) {
+      const size = (await lstat(join(dir, ...f.split('/'))).catch(() => undefined))?.size
+      if (size === undefined) continue // gone since
+      sizes.set(f, size)
+      bytes += size
+    }
+    if (sizes.size < bulkFiles && bytes <= batch.bytes) return
+    for (const some of inBatches([...sizes.keys()], (f) => sizes.get(f)!, batch)) {
+      const args = ['--literal-pathspecs', ...INTO_A_PACK, 'add', '-f', '--verbose', '--pathspec-from-file=-', '--pathspec-file-nul']
+      const r = await exec(args, some.join('\0'))
+      // One that went away meanwhile refuses the whole call: the plain add that follows takes the others.
+      if (r.code !== 0 && !/did not match any files/.test(r.stderr)) throw fail(args, r)
+    }
+  }
+
+  /** Commits what is staged, with every tree it makes in one pack. */
+  async function commitInBulk(message: string): Promise<void> {
+    const changes = removedFirst(parseRaw(await git(['diff', '--cached', '--raw', '-z', '--no-renames', '--no-abbrev', '--no-ext-diff'])))
+    const from = (await hasHead()) ? (await git(['rev-parse', 'HEAD'])).trim() : undefined
+    await fastImport([{ ref: `refs/heads/${branch}`, mark: 1, message, from, changes }])
+  }
+
+  /** Makes the commits and answers their names by mark. */
+  async function fastImport(commits: readonly ImportCommit[]): Promise<Map<number, string>> {
+    const marks = join(isoDir, 'marks')
+    await git(['-c', 'fastimport.unpackLimit=1', 'fast-import', '--quiet', '--force', '--date-format=now', `--export-marks=${marks}`], importScript(commits))
+    return new Map((await readFile(marks, 'utf8')).split('\n').filter(Boolean).map((l) => {
+      const [mark, sha] = l.split(' ')
+      return [Number(mark!.slice(1)), sha!]
+    }))
+  }
+
   /** Commits whatever is pending in the folder. Returns true when a commit was made. */
   async function commitPending(): Promise<boolean> {
     ensureIsolation()
+    const pending = await dirtyFiles()
+    const ignored = await ignoredFiles()
+    if (pending.length === 0 && ignored.length === 0) return false
+    // `XY path`: Y is the folder against the index; a file only staged (an add cut short) is not added again.
+    await addInBulk([...pending.filter((l) => l[1] !== ' ' && l[1] !== 'D').map((l) => l.slice(3)), ...ignored])
     await git(['add', '-A', '--', '.', NO_TEMPS])
     // A .gitignore the repo carries must not hold back an extension's file (an attachment `x.log`) without a word.
-    if (existsSync(join(dir, SYNC_EXTENSIONS_DIR))) {
-      const ignored = await git(['ls-files', '-o', '-i', '--exclude-standard', '-z', '--', SYNC_EXTENSIONS_DIR])
-      if (ignored.split('\0').some((f) => f !== '' && !f.endsWith('.tmp'))) await git(['add', '-A', '-f', '--', SYNC_EXTENSIONS_DIR, NO_TEMPS])
-    }
+    if (ignored.length > 0) await git(['add', '-A', '-f', '--', SYNC_EXTENSIONS_DIR, NO_TEMPS])
     // What is staged decides, not the folder: a write that lands after the add waits for the next commit.
-    if ((await git(['diff', '--cached', '--name-only', '--no-renames', '--no-ext-diff', '--no-textconv', '-z'])) === '') return false
+    const staged = await git(['diff', '--cached', '--name-only', '--no-renames', '--no-ext-diff', '--no-textconv', '-z'])
+    if (staged === '') return false
     await preCommit()
-    await git(['commit', '-q', '-m', `sync: ${machine}`])
+    if (staged.split('\0').length > bulkFiles) await commitInBulk(`sync: ${machine}`)
+    else await git(['commit', '-q', '-m', `sync: ${machine}`])
     return true
   }
 
   async function fetchRemote(): Promise<void> {
-    await git(['fetch', '-q', 'origin'])
+    await git(['fetch', '--progress', 'origin'])
   }
 
   /** Unmerged paths with the stages each has (1 base, 2 ours/local, 3 theirs/remote). */
@@ -306,6 +413,78 @@ export function createGitProvider(opts: GitProviderOpts): SyncProvider {
     return out.split('\0').filter(Boolean).sort()
   }
 
+  /** Whether the commits not yet on the remote, with every version of every file, weigh more than one step takes. */
+  async function heavy(range: string): Promise<boolean> {
+    const objects = (await git(['rev-list', '--objects', '--no-object-names', range])).split('\n').filter(Boolean)
+    const blobs = [...(await sizesOf(objects)).values()]
+    return blobs.length > batch.files || blobs.reduce((a, b) => a + b, 0) > batch.bytes
+  }
+
+  /** The size of each blob among these objects. */
+  async function sizesOf(shas: readonly string[]): Promise<Map<string, number>> {
+    const out = shas.length ? await git(['cat-file', '--batch-check=%(objecttype) %(objectname) %(objectsize)'], `${shas.join('\n')}\n`) : ''
+    return new Map(out.split('\n').flatMap((l) => {
+      const [type, sha, size] = l.split(' ')
+      return type === 'blob' ? [[sha!, Number(size)] as const] : []
+    }))
+  }
+
+  /** One push of `commit` as the remote's branch; false when the remote moved on. */
+  async function send(commit: string): Promise<boolean> {
+    const args = ['push', '--progress', 'origin', `${commit}:refs/heads/${branch}`]
+    const r = await exec(args)
+    if (r.code === 0) {
+      await exec(['update-ref', `refs/remotes/${remoteRef}`, commit]) // keep the tracking ref honest if fetch refspec is odd
+      return true
+    }
+    if (/non-fast-forward|fetch first|\[rejected\]|failed to push some refs/i.test(r.stderr) && !/permission|denied|authentication/i.test(r.stderr)) return false
+    throw fail(args, r)
+  }
+
+  /**
+   * Sends what the remote lacks in steps. They are commits of their own, in line after the remote's (the ones made here may have a
+   * merge between them, which no push could cross halfway), so each step is a push that only adds. Before each push this machine's
+   * branch gets a commit that has that step as a parent, with the same files: cut anywhere, the next merge knows the step as
+   * common ground, and what the person changed since is a plain change over it.
+   */
+  async function sendInSteps(known: boolean): Promise<PushResult> {
+    const started = performance.now()
+    if (known && !(await ok(['merge-base', '--is-ancestor', remoteRef, 'HEAD']))) return { pushed: false, reason: 'behind' }
+    const entries = parseRaw(await git(['diff', '--raw', '-z', '--no-renames', '--no-abbrev', '--no-ext-diff', known ? remoteRef : EMPTY_TREE, 'HEAD']))
+    const sizes = await sizesOf(entries.flatMap((e) => e.sha ? [e.sha] : []))
+    const steps = remoteSteps(entries, (sha) => sizes.get(sha) ?? 0, batch)
+    if (steps.length === 0) return (await send('HEAD')) ? { pushed: true } : { pushed: false, reason: 'behind' }
+    let head = (await git(['rev-parse', 'HEAD'])).trim()
+    const top = known ? (await git(['rev-parse', remoteRef])).trim() : undefined
+    const n = steps.length
+    const marks = await fastImport(steps.flatMap((changes, i): ImportCommit[] => {
+      const message = n > 1 ? `sync: ${machine} (${i + 1}/${n})` : `sync: ${machine}`
+      const step: ImportCommit = { ref: STEP_REF, mark: i + 1, message, from: i > 0 ? `:${i}` : top, changes }
+      return i < n - 1 ? [step, { ref: KEEP_REF, mark: n + i + 1, message, from: head, merge: `:${i + 1}`, changes: [] }] : [step]
+    }))
+    for (const ref of [STEP_REF, KEEP_REF]) await exec(['update-ref', '-d', ref])
+    if ((await git(['rev-parse', `${marks.get(n)!}^{tree}`])) !== (await git(['rev-parse', 'HEAD^{tree}']))) throw new SyncError('git', 'os passos do envio não somam o que esta máquina tem; nada foi enviado')
+    for (let i = 1; i <= n; i++) {
+      const step = marks.get(i)!
+      const mine = i < n ? marks.get(n + i)! : step
+      await git(['update-ref', `refs/heads/${branch}`, mine, head])
+      head = mine
+      if (!(await send(step))) return { pushed: false, reason: 'behind' }
+      if (i < n && opts.pushBudgetMs !== undefined && performance.now() - started > opts.pushBudgetMs) return { pushed: true, more: true }
+    }
+    return { pushed: true }
+  }
+
+  /** Git's own repacking, when it finds it due and nothing waits to go. One that failed is not tried again for a day. */
+  async function tidy(): Promise<void> {
+    const failed = join(isoDir, 'tidy-failed')
+    const at = (await lstat(failed).catch(() => undefined))?.mtimeMs
+    if (at !== undefined && Date.now() - at < TIDY_AGAIN_MS) return
+    if (!(await ok(['maintenance', 'run', '--auto', '--quiet']).catch(() => false))) writeFileSync(failed, '')
+  }
+
+  const recover = async (): Promise<void> => { if (isRepo()) await recoverRepository(dir, { ceilingMs, commandLines }) }
+
   async function headOrEmpty(): Promise<string> {
     return (await hasHead()) ? (await git(['rev-parse', 'HEAD'])).trim() : EMPTY_TREE
   }
@@ -317,6 +496,7 @@ export function createGitProvider(opts: GitProviderOpts): SyncProvider {
       mkdirSync(dir, { recursive: true })
       if (!isRepo()) await git(['init', '-q', '--template=', '-b', branch])
       ensureIsolation()
+      await recover()
       const cur = await exec(['remote', 'get-url', 'origin'])
       if (cur.code !== 0) await git(['remote', 'add', 'origin', url])
       else if (cur.stdout.toString('utf8').trim() !== url) await git(['remote', 'set-url', 'origin', url])
@@ -325,6 +505,7 @@ export function createGitProvider(opts: GitProviderOpts): SyncProvider {
     },
 
     async pull(): Promise<PullResult> {
+      await recover()
       const unfinished = existsSync(join(dir, '.git', 'MERGE_HEAD')) ? await headOrEmpty() : undefined
       const resumed = (await finishMerge()) ?? []
       await commitPending()
@@ -333,7 +514,7 @@ export function createGitProvider(opts: GitProviderOpts): SyncProvider {
       const before = unfinished ?? await headOrEmpty()
       try {
         const merge = await exec([
-          'merge', '--no-edit', '--allow-unrelated-histories', '-m', `sync: ${machine} merge`, remoteRef,
+          'merge', '--progress', '--no-edit', '--allow-unrelated-histories', '-m', `sync: ${machine} merge`, remoteRef,
         ])
         let conflicts: PullConflict[] = []
         if (merge.code !== 0) {
@@ -350,20 +531,17 @@ export function createGitProvider(opts: GitProviderOpts): SyncProvider {
     },
 
     async push(): Promise<PushResult> {
+      await recover()
       await commitPending()
       if (!(await hasHead())) return { pushed: false }
-      const ahead = (await hasRemoteRef()) ? await count(`${remoteRef}..HEAD`) : await count('HEAD')
-      if (ahead === 0) return { pushed: false }
-      const args = ['push', '-q', 'origin', `HEAD:refs/heads/${branch}`]
-      const r = await exec(args)
-      if (r.code === 0) {
-        await exec(['update-ref', `refs/remotes/${remoteRef}`, 'HEAD']) // keep the tracking ref honest if fetch refspec is odd
-        return { pushed: true }
+      const known = await hasRemoteRef()
+      const range = known ? `${remoteRef}..HEAD` : 'HEAD'
+      if ((await count(range)) === 0) {
+        await tidy()
+        return { pushed: false }
       }
-      if (/non-fast-forward|fetch first|\[rejected\]|failed to push some refs/i.test(r.stderr) && !/permission|denied|authentication/i.test(r.stderr)) {
-        return { pushed: false, reason: 'behind' }
-      }
-      throw fail(args, r)
+      if (await heavy(range)) return await sendInSteps(known)
+      return (await send('HEAD')) ? { pushed: true } : { pushed: false, reason: 'behind' }
     },
 
     async status(): Promise<ProviderStatus> {
