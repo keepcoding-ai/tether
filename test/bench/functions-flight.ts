@@ -484,12 +484,17 @@ async function flight(): Promise<void> {
     // Its own desk there: the same command runs. The next one, tetherd not having heard of the change yet, is stopped by the window.
     await page!.evaluate(id => window.__tether.switchDesk(id), ownDesk)
     await sleep(1_500)
+    // A pane opened away from the screen is not the active one until the person goes to it.
+    await page!.locator(`.tether-tab[data-slot="${slotId}"]:visible`).first().click()
+    await sleep(300)
     const details = await reach('barra de status do painel', i => i.id.startsWith('command.') && i.scope === 'desk')
+    const loose = await tool('run', { id: details.id, input: { arg: hers.desk } })
+    need(loose.error && loose.data.code === 'undeclared-input', `an arg nobody declared: ${short(loose.data)}`)
     const own = await call(details)
     await page!.evaluate(id => window.__tether.switchDesk(id), hers.desk)
     const raced = await tool('run', { id: details.id })
     need(raced.error && raced.data.code === 'other-desk', `just after the person changed desks: ${short(raced.data)}`)
-    return `other-desk for ${seen.join(', ')}; ${details.id} on its own desk: ${own.outcome}; refused again right after the person left it`
+    return `other-desk for ${seen.join(', ')}; ${details.id} on its own desk: ${own.outcome}, and with an arg: undeclared-input; refused again right after the person left it`
   })
 
   await step('o. a being without the house', 30_000, async () => {
