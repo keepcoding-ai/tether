@@ -33,7 +33,10 @@ export const itemsExtOf = (op: ItemsOp): (typeof ITEMS_EXT)[keyof typeof ITEMS_E
 
 /** The ids the extensions make (app/shared/tether-url.ts ISSUE_ID_RE, ITEM_ID_RE, BOARD_ID_RE; app/shared/records/ids.ts SAFE_ID_RE). */
 export const ISSUE_ID_RE = /^i_[0-9a-z]{7}$/
-export const ITEM_ID_RE = /^(dev|[qpydrv])([1-9]\d*)$/
+export const ITEM_ID_RE = /^(?!v\d*-)(dev|[qpydrv])([1-9]\d*)(-[0-9a-z]{3})?$/
+/** What an answer names, and what an approval or a return names, with or without a machine's mark. */
+const QUESTION_ID_RE = /^q[1-9]\d*(?:-[0-9a-z]{3})?$/
+const DELIVERABLE_ID_RE = /^d[1-9]\d*(?:-[0-9a-z]{3})?$/
 export const BOARD_ID_RE = /^b_[0-9a-z]{7}$/
 export const EFFORT_ID_RE = /^[A-Za-z0-9_-]{1,64}$/
 /** A note's or a preview's pane (app/shared/notes.ts newNotePanelId, app/shared/preview.ts newPreviewPanelId). */
@@ -146,20 +149,20 @@ export function itemsArgs(op: ItemsOp, body: Body): Args | 'bad-request' {
     }
     case 'issues.resolve': {
       const issue = issueRef(body.issue)
-      if (issue === undefined || !(typeof body.item === 'string' && /^q[1-9]\d*$/.test(body.item))) return bad
+      if (issue === undefined || !(typeof body.item === 'string' && QUESTION_ID_RE.test(body.item))) return bad
       if (!someText(body.answer, ITEMS_TEXT_MAX)) return bad
       return { issue, item: body.item, answer: body.answer }
     }
     case 'issues.approve': {
       const issue = issueRef(body.issue)
       const items = body.items
-      if (issue === undefined || !Array.isArray(items) || items.length === 0 || items.length > APPROVE_MAX || !items.every((x) => typeof x === 'string' && /^d[1-9]\d*$/.test(x))) return bad
+      if (issue === undefined || !Array.isArray(items) || items.length === 0 || items.length > APPROVE_MAX || !items.every((x) => typeof x === 'string' && DELIVERABLE_ID_RE.test(x))) return bad
       if (body.said !== undefined && !someText(body.said, ITEMS_TEXT_MAX)) return bad
       return { issue, items: [...new Set(items as string[])], ...(body.said !== undefined ? { said: body.said } : {}) }
     }
     case 'issues.return': {
       const issue = issueRef(body.issue)
-      if (issue === undefined || !(typeof body.item === 'string' && /^d[1-9]\d*$/.test(body.item))) return bad
+      if (issue === undefined || !(typeof body.item === 'string' && DELIVERABLE_ID_RE.test(body.item))) return bad
       if (body.note !== undefined && !someText(body.note, ITEMS_TEXT_MAX)) return bad
       if (body.said !== undefined && !someText(body.said, ITEMS_TEXT_MAX)) return bad
       return { issue, item: body.item, ...(body.note !== undefined ? { note: body.note } : {}), ...(body.said !== undefined ? { said: body.said } : {}) }
@@ -196,7 +199,7 @@ export function itemsArgs(op: ItemsOp, body: Body): Args | 'bad-request' {
       if (tags !== undefined) return bad
       if (act === 'close' || act === 'reopen') return item === undefined && text === undefined ? { issue, do: act } : bad
       // An answer names a question; an approval and a return name a delivery.
-      const itemRe = act === 'answer' ? /^q[1-9]\d*$/ : /^d[1-9]\d*$/
+      const itemRe = act === 'answer' ? QUESTION_ID_RE : DELIVERABLE_ID_RE
       if (!(typeof item === 'string' && itemRe.test(item))) return bad
       if (act === 'approve' && text !== undefined) return bad
       return { issue, do: act, item, ...(text !== undefined ? { text } : {}) }

@@ -3,7 +3,7 @@
 // and counts for the whole plan: the rules, the summary and the screen all read it, so no one disagrees and no one searches.
 // An act opens a draft of the document, changes it and commits: any refusal on the way throws and the given document is as it
 // was. Every act costs one pass over the plan, however many items it names.
-import { entryOf, ID_LETTER, IssueError, LIMITS, listOf, longText, quoted, sectionOf, SECTION_NAME, touched, USER, wantLine, type Act, type Stamp } from './rules.ts'
+import { entryOf, ID_LETTER, IssueError, itemId, LIMITS, listOf, longText, quoted, sectionOf, SECTION_NAME, touched, USER, wantLine, type Act, type Stamp } from './rules.ts'
 import { bareSteps, holdOf, holdWords, type HoldNames } from './hold-view.ts'
 import { derivePlan, PLAN_STATE_NAME, type PlanNode, type PlanView } from './plan-walk.ts'
 import { LISTS, type ActivityEntry, type ChangedItem, type ItemsDoc, type Move, type PlanCounts, type PlanItem, type PlanState, type List } from './schema.ts'
@@ -54,7 +54,7 @@ export function patchItem<S extends List>(d: Draft, section: S, id: string, patc
 }
 
 /** The id of the next item: one counter for the whole issue, so an id is never used twice. */
-export const takeId = (d: Draft, section: List): string => `${ID_LETTER[section]}${d.doc.next++}`
+export const takeId = (d: Draft, section: List): string => itemId(ID_LETTER[section], d.doc.next++, d.stamp.mark)
 
 /** Adds an item at the end of a list other than the plan. */
 export function appendItem<S extends Exclude<List, 'plan'>>(d: Draft, section: S, item: ItemOf<S>): void {

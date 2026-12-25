@@ -7,7 +7,7 @@ import { oneLine } from '../../app/shared/records/ids.ts'
 import { isSecretName } from '../channels/attachments.ts'
 import { commit, openDraft, record, type ActResult, type Draft } from './plan-rules.ts'
 import { derivePlan, type PlanView } from './plan-walk.ts'
-import { cut, IssueError, LIMITS, longText, quoted, touched, USER, wantLine, type Stamp } from './rules.ts'
+import { cut, IssueError, ITEM_MARK, itemId, LIMITS, longText, quoted, touched, USER, wantLine, type Stamp } from './rules.ts'
 import type { ArgsOf, Issue, ItemsDoc, Used } from './schema.ts'
 import { issueNo, usedKind, usedState } from './words.ts'
 
@@ -76,10 +76,12 @@ function wantUndo(kind: string, raw: string | undefined): string | undefined {
   return undo
 }
 
+const PLAN_ID_RE = new RegExp(`^p[1-9]\\d*${ITEM_MARK}$`)
+
 /** Until when it serves: an id of the plan is a milestone, which must exist and not be done; anything else is words. */
 function wantUntil(d: Draft, raw: string): Used['until'] {
   const text = wantLine(raw, 'until')
-  if (!/^p[1-9]\d*$/.test(text)) return { words: text }
+  if (!PLAN_ID_RE.test(text)) return { words: text }
   const at = d.view.at.get(text)
   if (at === undefined) throw new IssueError('no-item', `until: ${text} não existe no plano desta issue; veja os ids com \`read\`, ou diga em palavras até quando serve`)
   const node = d.view.nodes[at]!
@@ -134,7 +136,7 @@ function addUsed(d: Draft, a: NewUsed, taken: UsedResult['tookIn']): string {
   const why = longText(a.why, 'why')
   guardPlace(d, kind, where)
   const entry: Used = {
-    id: `u${d.doc.next++}`, text, ...(why ? { why } : {}), at: stamp.at, by: stamp.by, byName: stamp.byName, ...touched(stamp),
+    id: itemId('u', d.doc.next++, stamp.mark), text, ...(why ? { why } : {}), at: stamp.at, by: stamp.by, byName: stamp.byName, ...touched(stamp),
     kind, where, ...(undo ? { undo } : {}), until, state: 'in-use',
   }
   d.doc.used.push(entry)

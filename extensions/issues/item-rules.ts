@@ -9,7 +9,7 @@ import {
 import { holdForQuestion, holdStep, refuseBornBlocked } from './hold-rules.ts'
 import { stepsByQuestion, stepsWords } from './hold-view.ts'
 import { PLAN_STATE_NAME } from './plan-walk.ts'
-import { CHECK_ID_RE, cut, IssueError, LIMITS, listOf, longText, quoted, SECTION_NAME, sectionOf, touched, USER, wantLine, type Stamp } from './rules.ts'
+import { CHECK_ID_RE, cut, IssueError, itemId, LIMITS, listOf, longText, quoted, SECTION_NAME, sectionOf, touched, USER, wantLine, type Stamp } from './rules.ts'
 import { linkWhy, whyEdits } from './vision-acts.ts'
 import type { Check, Deliverable, DeliverableState, ItemArgs, ItemsDoc, NewItem, PlanState, Section } from './schema.ts'
 
@@ -101,7 +101,7 @@ function newChecks(d: Draft, texts: readonly string[], have: number): Check[] {
   guardChecker(d.stamp)
   const lines = texts.map((t) => wantLine(t, 'passlist'))
   if (have + lines.length > LIMITS.checks) throw new IssueError('too-many', `passlist: seriam ${checkCount(have + lines.length)} e o máximo é ${LIMITS.checks}; junte as parecidas ou divida o entregável`)
-  return lines.map((text) => ({ id: `c${d.doc.next++}`, text }))
+  return lines.map((text) => ({ id: itemId('c', d.doc.next++, d.stamp.mark), text }))
 }
 
 function addDeliverable(d: Draft, a: NewDeliverable): string {

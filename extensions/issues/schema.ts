@@ -6,7 +6,7 @@
 import { z } from 'zod'
 import { ATTACHMENT_PREFIX } from '../../app/shared/tether-url.ts'
 import { REVIEW_STAYS } from './hold-view.ts'
-import { CHECK_ID_RE, cut, ISSUE_ID_RE, IssueError, ITEM_ID_RE } from './rules.ts'
+import { CHECK_ID_RE, cut, ISSUE_ID_RE, IssueError, ITEM_ID_RE, ITEM_MARK, numberOfId } from './rules.ts'
 
 export const SECTIONS = ['questions', 'plan', 'yours', 'deliverables'] as const
 /** The issue's workflow: its rules (ids r1, r2…) and the deviations from them (dev1…). Lists of items like the sections, but written only by the verb `workflow`. */
@@ -28,7 +28,7 @@ const At = z.string().datetime({ offset: true })
 /** A day (`2026-12-20`) or a moment (`2026-12-20T09:00:00Z`): when an issue may come back. */
 const BackDate = z.string().refine((s) => /^\d{4}-\d{2}-\d{2}(T.+)?$/.test(s) && !Number.isNaN(Date.parse(s)), 'uma data como 2026-12-20 ou 2026-12-20T09:00:00Z')
 const IssueId = z.string().regex(ISSUE_ID_RE, 'id de issue, como i_ab12cd3')
-const idOf = (letter: string, example: string) => z.string().regex(new RegExp(`^${letter}[1-9]\\d*$`), `id de item, como ${example}`)
+const idOf = (letter: string, example: string) => z.string().regex(new RegExp(`^${letter}[1-9]\\d*${ITEM_MARK}$`), `id de item, como ${example}`)
 const PlanId = idOf('p', 'p3')
 const DeliverableId = idOf('d', 'd3')
 /** A check of a passlist: numbered by the document's counter, but not an item of any list (the core's ITEM_ID_RE does not know it). */
@@ -98,7 +98,7 @@ export const Deliverable = z.object({
 export const WfRule = z.object({ id: RuleId, ...common }).strict()
 
 /** A deviation: the owner did it differently (`text`, what) and says why; `rule` is the one it departs from. */
-export const Deviation = z.object({ id: z.string().regex(/^dev[1-9]\d*$/, 'id de desvio, como dev3'), ...common, why: Text, rule: RuleId.optional() }).strict()
+export const Deviation = z.object({ id: z.string().regex(new RegExp(`^dev[1-9]\\d*${ITEM_MARK}$`), 'id de desvio, como dev3'), ...common, why: Text, rule: RuleId.optional() }).strict()
 
 /** `in-use`; then how it ended: `clean` (undone), `kept` (it became an attachment, `file`) or `left` (it stayed, and `left` says why). */
 export const USED_STATES = ['in-use', 'clean', 'kept', 'left'] as const
@@ -178,14 +178,14 @@ export const ItemsDoc = z.preprocess(migrateItems, z.object({
     doc[section].forEach((item, i) => {
       const path = [section, i, 'id']
       if (seen.has(item.id)) ctx.addIssue({ code: 'custom', path, message: 'um id que nenhum outro item tenha' })
-      if (Number(/\d+$/.exec(item.id)![0]) >= doc.next) ctx.addIssue({ code: 'custom', path, message: `um id menor que o contador next (${doc.next})` })
+      if (numberOfId(item.id) >= doc.next) ctx.addIssue({ code: 'custom', path, message: `um id menor que o contador next (${doc.next})` })
       seen.add(item.id)
     })
   }
   doc.deliverables.forEach((d, i) => d.passlist.forEach((check, j) => {
     const path = ['deliverables', i, 'passlist', j, 'id']
     if (seen.has(check.id)) ctx.addIssue({ code: 'custom', path, message: 'um id que nenhuma outra verificação tenha' })
-    if (Number(check.id.slice(1)) >= doc.next) ctx.addIssue({ code: 'custom', path, message: `um id menor que o contador next (${doc.next})` })
+    if (numberOfId(check.id) >= doc.next) ctx.addIssue({ code: 'custom', path, message: `um id menor que o contador next (${doc.next})` })
     seen.add(check.id)
   }))
   // The branch being read, from the first level down: a parent that is not in it is missing, comes later, or had its branch broken.

@@ -4,7 +4,7 @@
 // own files: plan-rules.ts, item-rules.ts, outline-rules.ts. The plan's derived states arrive ready (`PlanView`, from
 // `derivePlan`), so whoever needs several of these answers walks the plan once.
 import { base36, oneLine } from '../../app/shared/records/ids.ts'
-import { ISSUE_ID_RE, ITEM_ID_RE, issueUrl } from '../../app/shared/tether-url.ts'
+import { ISSUE_ID_RE, ITEM_ID_RE, ITEM_MARK, issueUrl } from '../../app/shared/tether-url.ts'
 import { firstHold, stepsByQuestion, stepsWords, whenWords } from './hold-view.ts'
 import { derivePlan, milestoneCounts, type PlanView } from './plan-walk.ts'
 import { asList } from './wf-origin.ts'
@@ -69,8 +69,8 @@ export class IssueError extends Error {
 /** Another issue by any of its references, from the record's memory; undefined when there is none. A text that is no reference throws `bad-ref`. */
 export type IssueFinder = (ref: string | number) => { id: string; number: number; closed: boolean } | undefined
 
-/** Who acted (the daemon proves it) and when. `find`: how the act's rules look at the other issues, given by the store. */
-export interface Stamp { by: string; byName: string; at: string; find?: IssueFinder }
+/** Who acted (the daemon proves it) and when. `find`: how the act's rules look at the other issues, given by the store. `mark`: what the ids this act makes end with (`idMark`); absent, they are plain. */
+export interface Stamp { by: string; byName: string; at: string; find?: IssueFinder; mark?: string }
 
 /** The issue's own mark of an act: when it changed and who changed it. Every issue-level write spreads this. */
 export const touched = (stamp: Stamp): Pick<Issue, 'updated' | 'updatedBy' | 'updatedByName'> => ({ updated: stamp.at, updatedBy: stamp.by, updatedByName: stamp.byName })
@@ -100,10 +100,10 @@ export function longText(raw: string | undefined, what: string): string | undefi
 // ---- ids and references ----------------------------------------------------------------------
 
 // The id shapes and the link's text live in app/shared/tether-url.ts (the core parses the link too); one source, re-exported here.
-export { ISSUE_ID_RE, ITEM_ID_RE, issueUrl }
+export { ISSUE_ID_RE, ITEM_ID_RE, ITEM_MARK, issueUrl }
 const ID_CHARS = 7
 /** A check of a passlist: an id of the extension alone, from the same counter as the items. */
-export const CHECK_ID_RE = /^c[1-9]\d*$/
+export const CHECK_ID_RE = new RegExp(`^c[1-9]\\d*${ITEM_MARK}$`)
 
 /** `i_` + 7 base36 characters from `random()` chunks. */
 export const newIssueId = (random: () => string): string => `i_${base36(random, ID_CHARS)}`
@@ -111,6 +111,29 @@ export const newIssueId = (random: () => string): string => `i_${base36(random, 
 export const ID_LETTER: Record<List, string> = { questions: 'q', plan: 'p', yours: 'y', deliverables: 'd', workflow: 'r', dev: 'dev' }
 const LIST_OF: Record<string, List> = { q: 'questions', p: 'plan', y: 'yours', d: 'deliverables', r: 'workflow', dev: 'dev' }
 export const SECTION_NAME: Record<List, string> = { questions: 'perguntas', plan: 'plano', yours: 'seus itens', deliverables: 'entregáveis', workflow: 'regras do workflow', dev: 'desvios do workflow' }
+
+/** The id that takes the number `next`: `p43`, or `p43-k3x` with a machine's mark. */
+export const itemId = (letters: string, next: number, mark?: string): string => `${letters}${next}${mark ? `-${mark}` : ''}`
+
+/** The number an id carries: what comes after its letters, whatever mark follows. 0 when it has none. */
+export const numberOfId = (id: string): number => Number(/^[a-z]+(\d+)/.exec(id)?.[1] ?? 0)
+/** The order of ids: by number, then as text. */
+export const byId = (a: string, b: string): number => numberOfId(a) - numberOfId(b) || (a < b ? -1 : a > b ? 1 : 0)
+
+/** The mark the ids made on the machine `here` carry, in an issue born on `born`: none at home, `mark` (its own) anywhere else. */
+export const idMark = (born: string | undefined, here: string, mark: string): string | undefined => (born === here ? undefined : mark)
+
+const MARKS = 36 ** 3
+/** The mark of a machine for one issue: 3 characters that come from its id, and others while they are in `taken`, the marks other machines have there. */
+export function machineMark(machine: string, taken: ReadonlySet<string> = new Set()): string {
+  for (let round = 0; ; round++) {
+    // FNV-1a, 32 bits.
+    let hash = 0x811c9dc5
+    for (const c of `${round}:${machine}`) hash = Math.imul(hash ^ c.codePointAt(0)!, 0x01000193) >>> 0
+    const mark = (hash % MARKS).toString(36).padStart(3, '0')
+    if (!taken.has(mark)) return mark
+  }
+}
 
 /** A topic of the vision (v1, v2…): it has an address like an item, but it lives in the description and is in no list. */
 export const isTopicId = (id: string): boolean => /^v[1-9]\d*$/.test(id)

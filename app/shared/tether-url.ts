@@ -45,9 +45,11 @@ export type WorkflowLink = { kind: 'workflow'; id: string; slot?: string; front?
 const PANE_ID = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/
 const ABSOLUTE = /^(?:[a-zA-Z]:[\\/]|\/(?!\/))/
 
-/** An issue's id (`i_` + 7 base36) and an item's (`q`uestion, `p`lan, `y`ours, `d`eliverable, `r`ule of the workflow, `dev`iation, `v`: a topic of the vision + a counter): the contract of extensions/issues/rules.ts, which takes them from here. */
+/** An issue's id (`i_` + 7 base36) and an item's (`q`uestion, `p`lan, `y`ours, `d`eliverable, `r`ule of the workflow, `dev`iation, `v`: a topic of the vision + a counter, and for an item made away from the machine its issue was born on, `-` and that machine's mark: `p43-k3x`): the contract of extensions/issues/rules.ts, which takes them from here. */
 export const ISSUE_ID_RE = /^i_[0-9a-z]{7}$/
-export const ITEM_ID_RE = /^(dev|[qpydrv])([1-9]\d*)$/
+/** The mark an id may end with, as a pattern to build id patterns with. A topic of the vision takes none. */
+export const ITEM_MARK = '(?:-[0-9a-z]{3})?'
+export const ITEM_ID_RE = /^(?!v\d*-)(dev|[qpydrv])([1-9]\d*)(-[0-9a-z]{3})?$/
 /**
  * An attachment of an issue has no id: where an item is named, it is `file:<name>` (a name alone, never a path). In the link it is a
  * parameter of its own, so whoever only knows the items still reads the issue.

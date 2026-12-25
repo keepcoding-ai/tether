@@ -8,7 +8,7 @@
 // act changed, on top of the part as it was read. A part is never deleted: it is marked `removed`.
 import { z } from 'zod'
 import { isOrderKey, keysBetween, spacedKeys } from './order-rules.ts'
-import { IssueError, USER } from './rules.ts'
+import { byId, IssueError, numberOfId, USER } from './rules.ts'
 import { Deliverable, Deviation, emptyItems, Issue, PlanItem, Question, readStored, Used, Wf, WfRule, Woke, Yours, type ItemsDoc } from './schema.ts'
 import { visionPieces } from './vision-rules.ts'
 
@@ -124,10 +124,6 @@ function sorted(v: unknown): unknown {
 const render = (part: Raw): string => `${JSON.stringify(sorted(part), null, 2)}\n`
 const same = (a: unknown, b: unknown): boolean => a === b || JSON.stringify(sorted(a)) === JSON.stringify(sorted(b))
 
-/** The number an id carries: what comes after its letters. */
-const numberOf = (id: string): number => Number(/^[a-z]+(\d+)/.exec(id)?.[1] ?? 0)
-/** The order of ids: by number, then as text. */
-const byId = (a: string, b: string): number => numberOf(a) - numberOf(b) || compare(a, b)
 const kindOf = (id: string): Kind | undefined => {
   const letters = /^([a-z]+)\d/.exec(id)?.[1]
   return letters !== undefined && Object.hasOwn(KINDS, letters) ? letters as Kind : undefined
@@ -271,7 +267,7 @@ function readingOrder(steps: ReadonlyMap<string, PlanItem>, parents: ReadonlyMap
 /** The highest number any id of the parts carries, removed and unreadable ones included. */
 function highestNumber(parts: ReadonlyMap<string, string>, raw: ReadonlyMap<string, Raw>): number {
   let top = 0
-  const see = (id: unknown): void => { if (typeof id === 'string') top = Math.max(top, numberOf(id)) }
+  const see = (id: unknown): void => { if (typeof id === 'string') top = Math.max(top, numberOfId(id)) }
   for (const [path, text] of parts) {
     const id = idOfPath(path)
     if (id === undefined || (path !== RULES && kindOf(id) === undefined)) continue
