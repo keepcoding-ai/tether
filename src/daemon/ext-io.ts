@@ -21,6 +21,8 @@ export interface SyncedDisk extends DaemonIo {
   writeBytes(path: string, bytes: Uint8Array, was?: Uint8Array | null): Promise<boolean>
   /** Adds the line and its line feed at the end, creating the file and its folders; a last line cut short is closed first. */
   appendLine(path: string, line: string): Promise<void>
+  /** Whether the remote of the sync folder `dir`, as last seen here, holds the bytes its file `path` ('/' separators) has now. */
+  isSent(dir: string, path: string): Promise<boolean>
 }
 
 export function createExecutorSyncedDisk(executor: Executor): SyncedDisk {
@@ -29,6 +31,7 @@ export function createExecutorSyncedDisk(executor: Executor): SyncedDisk {
     readBytes: (path) => executor.run('readBytes', [path]),
     writeBytes: (path, bytes, was) => executor.run('writeBytesDir', was === undefined ? [path, bytes] : [path, bytes, was]),
     appendLine: async (path, line) => { await executor.run('appendLineDir', [path, line]) },
+    isSent: (dir, path) => executor.run('syncedIsSent', [dir, path]),
   }
 }
 
@@ -107,4 +110,5 @@ export const fsSyncedDisk: SyncedDisk = {
       await file.appendFile(`${cut ? '\n' : ''}${line}\n`, 'utf8')
     } finally { await file.close() }
   },
+  isSent: async () => false, // the question runs git, in the executor alone; the processes without one never act for an extension
 }

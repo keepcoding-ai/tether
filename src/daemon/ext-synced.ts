@@ -6,6 +6,7 @@ import { isAbsolute, join } from 'node:path'
 import { isReservedName } from '../../app/shared/installed-extensions.ts'
 import { toDisposable, type IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import { SYNC_EXTENSIONS_DIR, storageRoots } from '../core/storage/areas.ts'
+import { parseSyncConfig, type SyncConfig } from '../core/sync-config.ts'
 import type { SyncedArrivals } from '../core/synced-arrivals.ts'
 import { retryBusy } from '../exec/atomic-write-async.ts'
 import type { DaemonIo, DaemonSynced, SyncedChange } from './ext-api.ts'
@@ -26,6 +27,13 @@ export class SyncedPathError extends Error {
     super(`caminho recusado na pasta sincronizada: ${JSON.stringify(path)}; use nomes com letras minúsculas sem acento, dígitos, "-", "_" e ".", separados por "/", sem ponto no começo ou no fim, sem final ".tmp" e sem nome reservado do Windows`)
     this.name = 'SyncedPathError'
   }
+}
+
+/** The link of this home to its remote, read at each call; undefined: not connected. */
+export async function syncLink(home: string, io: Pick<DaemonIo, 'tryReadText'>): Promise<SyncConfig | undefined> {
+  const text = await io.tryReadText(join(home, 'sync.json'))
+  if (text === undefined) return undefined
+  try { return parseSyncConfig(JSON.parse(text)) } catch { return undefined }
 }
 
 /**
@@ -66,6 +74,7 @@ export class SyncedChanges implements IDisposable {
   private readonly opts: SyncedChangesOptions
   private readonly clock: SyncedClock
   private readonly listeners = new Map<string, Set<(e: SyncedChange) => void>>()
+  private readonly sentListeners = new Set<{ id: string; listener: () => void }>()
   private window: unknown
   private again = false
 
@@ -94,6 +103,19 @@ export class SyncedChanges implements IDisposable {
     return toDisposable(() => { own.delete(entry) })
   }
 
+  listenSent(id: string, listener: () => void): IDisposable {
+    const entry = { id, listener }
+    this.sentListeners.add(entry)
+    return toDisposable(() => { this.sentListeners.delete(entry) })
+  }
+
+  /** A sync ended with nothing left to send. */
+  sent(): void {
+    for (const { id, listener } of [...this.sentListeners]) {
+      try { listener() } catch (e) { this.opts.log(`synced.onDidSend listener of ${id} failed: ${(e as Error).message}`) }
+    }
+  }
+
   /** What a sync brought: each extension hears its own paths, and only those the API can name. */
   arrived(what: SyncedArrivals): void {
     for (const [id, own] of [...this.listeners]) {
@@ -111,6 +133,7 @@ export class SyncedChanges implements IDisposable {
     this.window = undefined
     this.again = false
     this.listeners.clear()
+    this.sentListeners.clear()
   }
 }
 
@@ -122,9 +145,13 @@ export interface SyncedOptions {
   folder: () => Promise<string>
   /** Default: nobody asks for a sync, and nothing arrives (a bare test). */
   changes?: SyncedChanges
+  /** This machine's id (src/core/machine-id.ts). */
+  machine: () => Promise<string>
+  /** Whether the sync is connected, asked at each call. */
+  connected: () => Promise<boolean>
 }
 
-export function createSynced({ id, disk, folder, changes }: SyncedOptions): DaemonSynced {
+export function createSynced({ id, disk, folder, changes, machine, connected }: SyncedOptions): DaemonSynced {
   /** The absolute path; rejects one that is not allowed before touching the disk. `''` (the extension's folder) only where `root` says so. */
   const at = async (path: string, root = false): Promise<string> => {
     const parts = root && path === '' ? [] : typeof path === 'string' && path.length <= PATH_MAX ? path.split('/') : ['']
@@ -182,5 +209,12 @@ export function createSynced({ id, disk, folder, changes }: SyncedOptions): Daem
       try { await retryBusy(() => disk.rm(target)) } finally { changes?.written() }
     }),
     onDidChange: (listener) => changes?.listen(id, listener) ?? toDisposable(() => {}),
+    machine,
+    connected,
+    isSent: async (path) => {
+      await at(path) // refuses a path that is not allowed
+      return (await connected()) && await disk.isSent(await folder(), [SYNC_EXTENSIONS_DIR, id, path].join('/'))
+    },
+    onDidSend: (listener) => changes?.listenSent(id, listener) ?? toDisposable(() => {}),
   }
 }

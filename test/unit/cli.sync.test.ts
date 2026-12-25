@@ -9,6 +9,7 @@ import { UsageError } from '../../src/cli/args.ts'
 import { acquireSyncLock, appIsOpen, cmdSync, machineLabel, readSyncConfig, readSyncLast, type SyncIo } from '../../src/cli/sync.ts'
 import { writePlaceMap } from '../../src/core/sync/places.ts'
 import { memoryKeyStore } from '../../src/core/sync/keystore.ts'
+import { createGitProvider } from '../../src/core/sync/providers/git.ts'
 import { askerRefusal } from '../../src/daemon/asker-guard.ts'
 import { encodeKey } from '../../src/core/sync/seal.ts'
 
@@ -225,8 +226,9 @@ describe('cli: tether sync', () => {
   test('what arrived for an extension is handed to tetherd; refused or with no tetherd, the next run hands it', async () => {
     const remote = bareRemote()
     const asked: unknown[] = []
+    let sent = 0
     let refuse = true
-    const daemon = { hello: {}, close: () => {}, request: async (r: { t: string }) => { if (r.t !== 'synced-arrived') return {}; if (refuse) throw new Error('bad-request'); asked.push(r); return {} } }
+    const daemon = { hello: {}, close: () => {}, request: async (r: { t: string }) => { if (r.t === 'synced-sent') sent++; if (r.t !== 'synced-arrived') return {}; if (refuse) throw new Error('bad-request'); asked.push(r); return {} } }
     const a = box()
     const b = box()
     for (const m of [a, b]) seedEmptyLayout(m)
@@ -242,6 +244,14 @@ describe('cli: tether sync', () => {
     assert.deepEqual(asked, [{ t: 'synced-arrived', extensions: { issues: ['a.json'] } }])
     assert.equal(await run(b, 'now'), 0, b.err)
     assert.equal(asked.length, 1)
+    assert.equal(sent, 3, 'each run that ended with nothing left to send says so')
+    b.io.connect = async () => ({ ...daemon, request: async () => { throw new Error('gone') } }) as never
+    assert.equal(await run(b, 'now'), 0, 'a notice that is lost fails nothing')
+    b.io.createProvider = (o) => ({ ...createGitProvider(o), push: async () => ({ pushed: false, reason: 'behind' }) })
+    b.io.connect = async () => daemon as never
+    assert.equal(await run(b, 'now'), 0, b.err)
+    assert.equal(sent, 3, 'still behind: not said')
+    assert.equal(askerRefusal({ who: 'agent', slotId: 's1' }, { t: 'synced-sent' }, () => 'ok'), 'person-only')
     assert.equal(askerRefusal({ who: 'agent', slotId: 's1' }, asked[0] as Record<string, unknown>, () => 'ok'), 'person-only')
   })
 

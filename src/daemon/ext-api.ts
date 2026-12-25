@@ -61,6 +61,15 @@ export interface DaemonIo {
  * With the sync connected, what you write goes out by itself, about half a minute after the last write, while the app is open;
  * you ask for nothing. What comes from the other machines is told by `onDidChange`. When two machines changed the same file,
  * the version already on the remote stays in the folder and the other one goes to a trash folder on the machine that lost.
+ *
+ * To reserve something among the person's machines (a block of numbers, say), make each thing a file that only one can hold:
+ * 1. write the claim, `write('blocks/7.json', JSON.stringify({ machine: await machine() }), { was: null })`; `changed` means it is
+ *    taken: try the next one;
+ * 2. wait for `onDidSend`, and look also when you start: the notice may be missed;
+ * 3. read the file again. It still has your `machine()` and `isSent` says true: it is yours, for good. It has another machine's:
+ *    try the next one. Otherwise keep waiting, and do not use it yet.
+ * With `connected()` false there is no one to wait for. What was taken that way may still be lost when the person connects: from
+ * then on it is yours only by step 3.
  */
 export interface DaemonSynced {
   /** Rejects with `code: 'ENOENT'` when the file does not exist; so does `readBytes`. */
@@ -96,6 +105,21 @@ export interface DaemonSynced {
    * machines writing to each other.
    */
   onDidChange(listener: (e: SyncedChange) => void): IDisposable
+  /** The random id of this machine, always the same one: made once, kept on this machine, never sent by the sync itself. */
+  machine(): Promise<string>
+  /** Whether the person connected the sync on this machine. */
+  connected(): Promise<boolean>
+  /**
+   * Whether the remote has this file exactly as it is here now, by what this machine last sent or received (it does not go to the
+   * network). False when the sync is not connected, when there is no such file, when it was never sent, and when it changed since.
+   * It is right after a restart too. Each call asks git: call it when you need to know, not in a loop.
+   */
+  isSent(path: string): Promise<boolean>
+  /**
+   * Runs `listener` after a sync that ended with nothing left to send, whether it sent something or not. It does not say what was
+   * sent: ask `isSent`. The notice may be missed (tetherd was not running), so ask when you start too.
+   */
+  onDidSend(listener: () => void): IDisposable
 }
 
 /** What a sync changed in the extension's synced folder. */

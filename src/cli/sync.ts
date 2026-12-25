@@ -21,6 +21,7 @@ import { pidExists } from '../core/liveness.ts'
 import { samePath, tetherHome, userDir } from '../core/paths.ts'
 import { readProfiles } from '../core/profile-sync.ts'
 import { storageRoots } from '../core/storage/areas.ts'
+import { parseSyncConfig, type SyncConfig } from '../core/sync-config.ts'
 import { createDiskPorts } from '../core/sync/disk-ports.ts'
 import { createSyncEngine, FolderRefused, requestImport, TRASH_DIR, type SyncEngine, type SyncReport } from '../core/sync/engine.ts'
 import { systemKeyStore, type KeyStore } from '../core/sync/keystore.ts'
@@ -42,16 +43,6 @@ export type PassphraseOp = typeof PASSPHRASE_OPS[number]
 export const SYNC_LINK = 'tether://sync/now'
 /** How long a command that handed the work to the app waits for its report. */
 export const DELEGATE_WAIT_MS = 120_000
-
-export interface SyncConfig {
-  provider: 'git'
-  url: string
-  machine: string
-  /** Set by a first `connect` until its first run succeeds: a failure before that leaves no link behind. */
-  pending?: true
-  /** The sync folder this connection uses (userDir/sync when it was made). A command that resolves another folder refuses. */
-  dir?: string
-}
 
 export interface SyncLast {
   at: string
@@ -111,13 +102,7 @@ function writeJsonAtomic(file: string, value: unknown): void {
 }
 
 export function readSyncConfig(home: string): SyncConfig | undefined {
-  const doc = readJson(configPath(home))
-  if (!isObject(doc) || doc.provider !== 'git' || typeof doc.url !== 'string' || !doc.url || typeof doc.machine !== 'string' || !doc.machine) return undefined
-  return {
-    provider: 'git', url: doc.url, machine: doc.machine,
-    ...(doc.pending === true ? { pending: true as const } : {}),
-    ...(typeof doc.dir === 'string' && doc.dir ? { dir: doc.dir } : {}),
-  }
+  return parseSyncConfig(readJson(configPath(home)))
 }
 
 export function readSyncLast(home: string): SyncLast | undefined {
@@ -395,6 +380,8 @@ async function runNow(io: SyncIo, home: string, json: boolean, fromApp: boolean)
       const linked = existsSync(join(storageRoots(io.env).sync, '.git')) && (await provider.status()).connected
       const report = linked ? await engine.sync() : await engine.connect()
       last = { at: new Date(now()).toISOString(), ok: true, report }
+      // What the folder had is in the remote: the extensions that wait for it may look (synced.onDidSend). Missed, they look by themselves.
+      if (!report.behind) await daemon?.request({ t: 'synced-sent' }).catch(() => undefined)
       // The first success fixes the folder: an old sync.json without `dir` gains it here.
       if (cfg.pending || !cfg.dir) writeJsonAtomic(configPath(home), { provider: 'git', url: cfg.url, machine: cfg.machine, dir: cfg.dir ?? storageRoots(io.env).sync } satisfies SyncConfig)
     } catch (e) {

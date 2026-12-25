@@ -27,7 +27,8 @@ import type { SlotState } from './protocol.ts'
 import { BRAND } from '../../app/shared/brand.ts'
 import type { Executor } from '../exec/executor.ts'
 import { createExecutorIo, createExecutorSyncedDisk, fsIo, fsSyncedDisk } from './ext-io.ts'
-import { createSynced, syncFolder, SyncedChanges } from './ext-synced.ts'
+import { createSynced, syncFolder, syncLink, SyncedChanges } from './ext-synced.ts'
+import { machineId } from '../core/machine-id.ts'
 import { parseArrivals } from '../core/synced-arrivals.ts'
 import { INERT_CONTEXT, type ContextQuery } from './context-service.ts'
 import { AgentNames, AGENT_NAMES_FILE } from '../core/agent-names.ts'
@@ -134,6 +135,7 @@ export class DaemonExtensionHost implements IDisposable {
       this.synced.arrived(arrived)
       return {}
     }))
+    this.store.add(this.door.requests.register('synced-sent', async () => { this.synced.sent(); return {} }))
     this.names = new AgentNames(join(opts.home, AGENT_NAMES_FILE), opts.executor ? createExecutorIo(opts.executor) : fsIo, opts.log)
   }
 
@@ -283,7 +285,10 @@ export class DaemonExtensionHost implements IDisposable {
     const { home, log } = this.opts
     const io = this.opts.executor ? createExecutorIo(this.opts.executor) : fsIo
     const disk = this.opts.executor ? createExecutorSyncedDisk(this.opts.executor) : fsSyncedDisk
-    const synced = createSynced({ id, disk, folder: () => syncFolder(home, disk), changes: this.synced })
+    const synced = createSynced({
+      id, disk, folder: () => syncFolder(home, disk), changes: this.synced,
+      machine: () => machineId(home), connected: async () => (await syncLink(home, disk)) !== undefined,
+    })
     const agents = this.opts.agents ?? agentRegistry
     const removing = <T>(list: T[], item: T): IDisposable => toDisposable(() => {
       const i = list.indexOf(item)
@@ -325,7 +330,7 @@ export class DaemonExtensionHost implements IDisposable {
         list: () => [...this.profileStore.profiles()],
       },
       io,
-      synced: { ...synced, onDidChange: (l) => own.add(synced.onDidChange(perf.wrap(`ext:${id}:synced`, l))) },
+      synced: { ...synced, onDidChange: (l) => own.add(synced.onDidChange(perf.wrap(`ext:${id}:synced`, l))), onDidSend: (l) => own.add(synced.onDidSend(perf.wrap(`ext:${id}:synced`, l))) },
       log: (msg) => log(`[${id}] ${msg}`),
       context: this.opts.context ?? INERT_CONTEXT,
       mcpSwap: { adopted: () => this.adopted, lost: (slotId, server, lost) => this.door.mcpLost(slotId, server, lost) },

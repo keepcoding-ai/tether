@@ -44,7 +44,7 @@ export const ASKER_RULES: Readonly<Record<ClientMessage['t'], Rule>> = {
   'shutdown': 'person', 'debug-block': 'person', 'handoff': 'person',
   'probe': 'person',
   'pause-start': 'person', 'pause-remove': 'person', 'pause-cancel': 'person', 'pause-resume': 'person', 'pause-more-answer': 'person',
-  'desk-map': 'person', 'object-set': 'person', 'habit': 'person', 'habits-apply': 'person', 'synced-arrived': 'person', 'agent-opened': 'person',
+  'desk-map': 'person', 'object-set': 'person', 'habit': 'person', 'habits-apply': 'person', 'synced-arrived': 'person', 'synced-sent': 'person', 'agent-opened': 'person',
   'decision-hold': 'person', 'decision-release': 'person',
 
   'proc-list': 'free', 'proc-info': 'free', 'proc-start': 'free', 'proc-stop': 'free', 'proc-restart': 'free', 'proc-adopt': 'free',

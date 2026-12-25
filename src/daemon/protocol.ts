@@ -461,6 +461,8 @@ export type Request =
   | { t: 'habits-apply'; id: number; desks: Record<string, { folders: string[]; profiles: string[]; pendingFolders?: { place: string; rel: string }[] }> }
   /** The sync changed files in the extensions' synced folders (api.synced): each extension hears its own (`synced.onDidChange`). Answered once they were told. */
   | { t: 'synced-arrived'; id: number; extensions: SyncedArrivals }
+  /** A sync ended with the remote holding what the folder had: every extension that asked hears it (`synced.onDidSend`). */
+  | { t: 'synced-sent'; id: number }
   /** Agent door: a pane the agent asked for was born in the desk (answered by `place-for-agent`): remembered as its last desk used. */
   | { t: 'agent-opened'; id: number; slotId: string; deskId: string }
   /** Agent door: the contributed verbs. Reply: `verbs`. */

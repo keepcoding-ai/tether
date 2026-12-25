@@ -103,6 +103,8 @@ export interface OpTypes {
   isPrivateFolder: { args: [dir: string]; value: boolean }
   runBuild: { args: [argv: string[], timeoutMs: number, tail: number]; value: { error: string | null } }
   gitRun: { args: [cwd: string, args: string[]]; value: { code: number | null; out: string } }
+  /** Whether the remote of a sync folder, as last seen here, holds the bytes a file of it has now. */
+  syncedIsSent: { args: [dir: string, path: string]; value: boolean }
   /** One slice of a slot's context read: the cursor travels in and out (the worker keeps no state); `done` false = call again. */
   contextRead: { args: [engine: string, slotId: string, home: string, cursor: ContextCursor | null, budgetBytes: number]; value: ContextReadReply }
   /** The composition a soul/hands slot measured: the bytes of its last `context` line, at the place the read left in the cursor. */
@@ -163,6 +165,7 @@ export const OP_META = {
   isPrivateFolder: { lane: 'work', idempotent: true },
   runBuild: { lane: 'work', idempotent: true },
   gitRun: { lane: 'work', idempotent: true },
+  syncedIsSent: { lane: 'work', idempotent: true },
   contextRead: { lane: 'context', idempotent: true },
   contextComposition: { lane: 'context', idempotent: true },
 } as const satisfies Record<OpName, { lane: Lane; idempotent: boolean }>
