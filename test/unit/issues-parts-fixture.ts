@@ -62,7 +62,17 @@ const bare = (): WholeIssue => ({
   doc: { version: 1, rev: 0, next: 1, updated: T0, updatedBy: 'a1', updatedByName: 'ana', questions: [], plan: [], yours: [], deliverables: [], workflow: [], dev: [], used: [], wf: { from: 'w_ab12cd3', fromName: 'Obra' } },
   blocks: new Map(),
 })
-export const SAMPLES = (): WholeIssue[] => [full(), bare()]
+/** The same as `full`, with every item, check, rule, deviation and used thing made on a machine away from home: each id, and whatever cites it, ends with its mark. */
+export const marked = (): WholeIssue => {
+  const mark = (text: string): string => text.replace(/^(dev|[qpydcru])([1-9]\d*)$/, '$1$2-k3x')
+  const whole = full()
+  return {
+    ...whole,
+    doc: JSON.parse(JSON.stringify(whole.doc), (_, v: unknown) => (typeof v === 'string' ? mark(v) : v)) as WholeIssue['doc'],
+    blocks: new Map([...whole.blocks!].map(([id, text]) => [mark(id), text])),
+  }
+}
+export const SAMPLES = (): WholeIssue[] => [full(), bare(), marked()]
 
 /** The issue as the store would read it back from its parts. */
 export function reread(parts: ReadonlyMap<string, string>, local?: LocalState): MountedIssue {
