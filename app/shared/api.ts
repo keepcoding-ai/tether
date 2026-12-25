@@ -160,6 +160,12 @@ export type ImageRead = { ok: true; bytes: Uint8Array; size: number } | { ok: fa
 export type NoteWritten = { ok: true; mtimeMs: number } | { ok: false; message: string }
 export type NoteRenamed = { ok: true } | { ok: false; message: string }
 
+/**
+ * A pane whose slot the sync could not create here yet: `place` (and `rel` inside it) names the folder it had on the other
+ * machine; `locked`: it waits for the sync passphrase; neither: the reason is not known until the next sync.
+ */
+export interface WaitingSlot { slotId: string; place?: string; rel?: string; locked?: true }
+
 export interface TetherApi {
   /** Hands an error of this page to main's fault registry. */
   reportFault(fault: import('./fault-page.ts').PageFault): void
@@ -181,7 +187,11 @@ export interface TetherApi {
   reconnect(): void
   loadLayout(): Promise<unknown | null>
   /** Slots the sync could not create here yet: their panes are kept without a slot. null: unknown (the file could not be read). */
-  waitingSlots(): Promise<string[] | null>
+  waitingSlots(): Promise<WaitingSlot[] | null>
+  /** A cycle ended: what the waiting slots wait for may have changed. */
+  onWaitingSlots(listener: () => void): () => void
+  /** The folder of this machine the waiting slot lives in: the slot is created there and the window reloads (then no answer arrives). */
+  giveWaitingFolder(slotId: string, folder: string): Promise<{ ok: boolean; message?: string }>
   saveLayout(layout: unknown): Promise<void>
   /** Main is about to sync (app/main/sync-runner.ts): the renderer writes its arrangement now; main hears back once the listener's promise settles. */
   onFlushLayout(listener: () => Promise<void> | void): () => void

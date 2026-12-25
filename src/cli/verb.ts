@@ -49,6 +49,15 @@ function coerce(name: string, raw: string, type: string | undefined): unknown {
   }
 }
 
+/** The value as a JSON array, or undefined when it is not one. */
+function jsonList(raw: string): unknown[] | undefined {
+  if (!raw.trimStart().startsWith('[')) return undefined
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    return Array.isArray(parsed) ? parsed : undefined
+  } catch { return undefined }
+}
+
 /** Splits the `--json` occurrences: a value starting with `{` is the args object, a bare `--json` asks for JSON output. */
 function splitJson(argv: string[]): { rest: string[]; input: Record<string, unknown>; asJson: boolean } {
   const rest: string[] = []
@@ -94,7 +103,14 @@ function buildArgs(v: VerbInfo, argv: string[]): { args: Record<string, unknown>
   })
   for (const [name, value] of Object.entries(a.options)) if (name !== 'slot') args[name] = coerce(name, value, kindOf(name))
   for (const name of a.flags) args[name] = true
-  for (const [name, values] of Object.entries(a.multi)) args[name] = values.map((x) => coerce(name, x, schema[name]?.items?.type))
+  for (const [name, values] of Object.entries(a.multi)) {
+    const type = schema[name]?.items?.type
+    args[name] = values.flatMap((x) => {
+      // One flag may carry the whole list as JSON (`--options '[{…},{…}]'`): its items are spread, not nested. Text items stay as typed.
+      const list = type !== undefined && type !== 'string' && type !== 'array' ? jsonList(x) : undefined
+      return list ?? [coerce(name, x, type)]
+    })
+  }
   const required = Array.isArray(v.input.required) ? (v.input.required as string[]) : []
   for (const name of required) {
     if (args[name] === undefined) throw new UsageError(`${v.ns} ${v.name}: falta ${positional.includes(name) ? `<${name}>` : `--${name}`}`)

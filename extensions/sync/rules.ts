@@ -210,6 +210,19 @@ export function passphraseFlowOf(v: SyncView): PassphraseOp {
   return 'set'
 }
 
+/**
+ * The passphrase step a connection leads to, read from the view after it: create it (a repo without one) or type it (only
+ * when the repo has one this machine does not open). `wait`: the view does not carry the connection's result yet; `none`: nothing to ask.
+ */
+export function askAfterConnect(v: SyncView): 'wait' | 'none' | 'set' | 'unlock' {
+  if (!v.last) return 'wait'
+  if (!v.last.ok) return 'none'
+  if (!v.connected) return 'wait'
+  const state = keyringOf(v)?.state
+  if (state === 'none') return 'set'
+  return state === 'needs-passphrase' ? 'unlock' : 'none'
+}
+
 /** The popover's button for the passphrase, worded by what it will do. */
 export function passphraseButton(v: SyncView): string {
   return { set: 'Criar senha…', unlock: 'Digitar a senha…', change: 'Trocar a senha…', forgot: 'Refazer a senha…' }[passphraseFlowOf(v)]

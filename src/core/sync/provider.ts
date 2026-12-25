@@ -54,6 +54,8 @@ export type SyncErrorCode = 'git-missing' | 'auth' | 'network' | 'git' | 'guard'
 
 export class SyncError extends Error {
   readonly code: SyncErrorCode
+  /** A pull failed after it began to merge: the folder may have changed. */
+  merging?: boolean
   constructor(code: SyncErrorCode, message: string) {
     super(message)
     this.name = 'SyncError'

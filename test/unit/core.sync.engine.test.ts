@@ -4,9 +4,10 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
 import { after, before, describe, test } from 'node:test'
+import { emptyDesk } from '../../app/renderer/layout.ts'
 import type { SlotMeta } from '../../src/core/event.ts'
 import type { Profile } from '../../src/core/profile.ts'
-import { createSyncEngine, outsideExtensions, requestImport, type ApplyPlan, type SyncEngine, type Working } from '../../src/core/sync/engine.ts'
+import { createSyncEngine, FolderRefused, outsideExtensions, requestImport, type ApplyPlan, type SyncEngine, type Working } from '../../src/core/sync/engine.ts'
 import { KEYRING_FILE, setPassphrase, unlockPassphrase } from '../../src/core/sync/keyring.ts'
 import { memoryKeyStore, type KeyStore } from '../../src/core/sync/keystore.ts'
 import { encodeKey, LOCKED_NOTE, newKey, type KeyRing } from '../../src/core/sync/seal.ts'
@@ -14,6 +15,7 @@ import { readPlaceMap, writePlaceMap } from '../../src/core/sync/places.ts'
 import { SyncError, type PullConflict, type SyncProvider } from '../../src/core/sync/provider.ts'
 import { addArrivals, ARRIVED_PATHS_MAX, type SyncedArrivals } from '../../src/core/synced-arrivals.ts'
 import { createGitProvider } from '../../src/core/sync/providers/git.ts'
+import { isUntouchedDesk } from '../../src/core/sync/first-meeting.ts'
 
 let root: string
 let seq = 0
@@ -143,6 +145,7 @@ interface Machine {
   work: Working
   plans: ApplyPlan[]
   reads: number
+  factory: Profile[]
   engine: SyncEngine
   provider: SyncProvider
 }
@@ -164,6 +167,7 @@ function machine(name: string, makeProvider: (dir: string) => SyncProvider, work
     work,
     plans: [] as ApplyPlan[],
     reads: 0,
+    factory: [] as Profile[],
   } as Machine
   mkdirSync(m.dir, { recursive: true })
   m.provider = makeProvider(m.dir)
@@ -176,6 +180,7 @@ function machine(name: string, makeProvider: (dir: string) => SyncProvider, work
     opts: { homedir: m.user, newUid: () => `${name}${++n}` },
     ports: {
       async read() { m.reads++; return structuredClone(m.work) },
+      factoryProfiles: () => structuredClone(m.factory),
       async apply(plan) {
         assert.ok(Object.keys(plan).length > 0, 'apply called with an empty plan')
         m.plans.push(structuredClone(plan))
@@ -424,6 +429,42 @@ describe('sync engine (in-memory provider)', () => {
     assert.deepEqual([renamed.applied.slots, renamed.born], [true, []], 'a rename is not a birth')
   })
 
+  test('giveFolder: the place gets the folder, every slot that waited for it is born, and what was here is not rewritten', async () => {
+    const remote = newRemote()
+    const a = machine('a', (d) => fakeProvider(d, remote))
+    const b = machine('b', (d) => fakeProvider(d, remote))
+    const proj = join(root, `outside-${++seq}`, 'proj')
+    const homeOf = (id: string): string => (JSON.parse(readFileSync(join(b.dir, 'slots', `${id}.json`), 'utf8')) as { cwd: { place: string } }).cwd.place
+    a.work.slots = [slot('s7', at(a, 'obra')), slot('s8', proj), slot('s9', join(proj, 'sub'))]
+    a.work.layout = { v: 4, desks: [desk('desk-1', 'Mesa', Object.fromEntries(a.work.slots.map((s) => [s.slotId, terminal(s.slotId, s.cwd)])))], activeDesk: 'desk-1' }
+    await a.engine.connect()
+    await b.engine.connect()
+    const again = await b.engine.sync()
+    assert.deepEqual(again.pending.map((p) => p.slotId), ['s8', 's9'], 'a cycle with nothing to import still says who waits')
+
+    const obra = at(b, 'obra')
+    mkdirSync(obra, { recursive: true })
+    const refused = (code: string) => (e: unknown): boolean => e instanceof FolderRefused && e.code === code
+    await assert.rejects(b.engine.giveFolder('s7', obra), refused('not-waiting'))
+    await assert.rejects(b.engine.giveFolder('s9', obra), refused('not-inside'))
+    await assert.rejects(b.engine.giveFolder('s8', join(obra, 'x')), refused('no-folder'))
+    await assert.rejects(b.engine.giveFolder('s8', at(b, '')), refused('home'))
+    assert.deepEqual(readPlaceMap(b.home), {}, 'a refusal changes nothing')
+
+    // The folder is one B already uses under its home: s7 keeps travelling as home.
+    mkdirSync(join(obra, 'sub'))
+    const r = await b.engine.giveFolder('s9', join(obra, 'sub')) // the pane's own folder: the place is the one above
+    assert.deepEqual([r.born, r.pending], [['s8', 's9'], []])
+    assert.deepEqual(readPlaceMap(b.home), { proj: obra })
+    assert.deepEqual(b.work.slots.map((s) => [s.slotId, s.cwd]), [['s7', obra], ['s8', obra], ['s9', join(obra, 'sub')]])
+    const after = await b.engine.sync()
+    assert.deepEqual([after.written, after.removed, after.pending], [[], [], []])
+    assert.equal(homeOf('s7'), 'home')
+    assert.equal(homeOf('s8'), 'proj')
+    await a.engine.sync()
+    assert.deepEqual(a.work.slots.map((s) => s.cwd), [at(a, 'obra'), proj, join(proj, 'sub')])
+  })
+
   test('a waiting slot that leaves without being created is not born; one found created by an import cut short is', async () => {
     const remote = newRemote()
     const a = machine('a', (d) => fakeProvider(d, remote))
@@ -562,7 +603,7 @@ describe('sync engine: what arrived for the extensions', () => {
     h.theirs({ 'extensions/issues/a.json': '1', 'extensions/issues/r/b.json': '1', 'extensions/issues/c.json': '1', 'extensions/note/n.md': '1' })
     await engine.connect()
     assert.deepEqual(h.told.splice(0), [{ issues: ['a.json', 'c.json', 'r/b.json'], note: ['n.md'] }])
-    assert.deepEqual(h.calls(), ['connect', 'pull', 'told', 'push'])
+    assert.deepEqual(h.calls(), ['connect', 'pull', 'told', 'pull', 'push']) // the first look at the repository found nothing of the engine's own: a normal cycle follows
     put(h.m.dir, 'extensions/issues/c.json', 'mine')
     h.theirs({ 'extensions/issues/a.json': undefined, 'extensions/issues/r/b.json': '2', 'extensions/issues/c.json': 'theirs', 'extensions/issues/new.json': '1', 'settings/other.json': '{}' })
     assert.deepEqual((await engine.sync()).conflicts, [{ path: 'extensions/issues/c.json', trashed: true }])
@@ -602,6 +643,57 @@ describe('sync engine: what arrived for the extensions', () => {
     assert.deepEqual(h.told, [])
   })
 
+  test('the first meeting of a new machine with a repository hands it the extensions\' files, and the arrivals outlive an import cut short', async () => {
+    const remote = newRemote()
+    const a = machine('a', (d) => fakeProvider(d, remote))
+    seedA(a)
+    put(a.dir, 'extensions/issues/r/a.json', '1')
+    await a.engine.connect()
+    const b = machine('b', (d) => fakeProvider(d, remote))
+    const told: SyncedArrivals[] = []
+    let taking = false
+    let failing = true
+    const start = (): SyncEngine => createSyncEngine({
+      dir: b.dir, home: b.home, provider: b.provider, keys: memoryKeyStore(PAIRED), opts: { homedir: b.user },
+      ports: { read: async () => structuredClone(b.work), apply: async (plan) => { if (failing) throw new Error('disk full'); if (plan.layout) b.work.layout = plan.layout } },
+      onArrived: async (x) => { if (!taking) throw new Error('no tetherd'); told.push(x) },
+    })
+    await assert.rejects(start().connect(), /disk full/)
+    failing = false
+    await start().sync() // imports: the state is written whole again
+    assert.deepEqual(deskNames(b), ['Mesa A'])
+    taking = true
+    await start().sync()
+    assert.deepEqual(told, [{ issues: ['r/a.json'] }])
+
+    // And with a tetherd from the start: in the same cycle.
+    const c = machine('c', (d) => fakeProvider(d, remote))
+    await createSyncEngine({
+      dir: c.dir, home: c.home, provider: c.provider, keys: memoryKeyStore(PAIRED), opts: { homedir: c.user },
+      ports: { read: async () => structuredClone(c.work), apply: async () => {} }, onArrived: async (x) => { told.push(x) },
+    }).connect()
+    assert.deepEqual(told.slice(1), [{ issues: ['r/a.json'] }])
+  })
+
+  test('a pull cut short after its merge: the next sync imports what it left in the folder', async () => {
+    const remote = newRemote()
+    const a = machine('a', (d) => fakeProvider(d, remote))
+    const b = machine('b', (d) => fakeProvider(d, remote))
+    seedA(a)
+    await a.engine.connect()
+    await b.engine.connect()
+    a.work.layout.desks = [desk('desk-1', 'Obra', { s1: terminal('s1', at(a, 'work', 'proj')) })]
+    await a.engine.sync()
+    const pull = b.provider.pull
+    b.provider.pull = async () => { await pull(); throw Object.assign(new SyncError('network', 'git hung'), { merging: true }) }
+    await assert.rejects(b.engine.sync())
+    assert.deepEqual(deskNames(b), ['Mesa A'])
+    b.provider.pull = pull
+    const r = await b.engine.sync()
+    assert.deepEqual(r.pulled, [])
+    assert.deepEqual(deskNames(b), ['Obra'])
+  })
+
   test('too many paths of one extension: it is told to read everything, the others keep their list', () => {
     const many = Array.from({ length: ARRIVED_PATHS_MAX + 1 }, (_, i) => `extensions/issues/${i}.json`)
     const all = addArrivals(undefined, [...many, 'extensions/note/n.md', 'extensions/stray', 'desks/a1.json'])
@@ -609,6 +701,135 @@ describe('sync engine: what arrived for the extensions', () => {
     assert.deepEqual(addArrivals(all, ['extensions/issues/x.json', 'extensions/note/m.md']), { issues: 'all', note: ['m.md', 'n.md'] })
     assert.equal((addArrivals(undefined, many.slice(1)) as Record<string, string[]>).issues!.length, ARRIVED_PATHS_MAX)
     assert.equal(addArrivals(undefined, ['desks/a1.json']), undefined)
+  })
+})
+
+// ---- a machine that never synced meets a repository -----------------------------------------------------------------
+
+describe('sync engine: the first meeting of a machine and a repository', () => {
+  const FACTORY: Profile[] = [
+    { id: 'claude', name: 'Claude', agent: 'claude', args: [], default: true },
+    { id: 'powershell', name: 'PowerShell', agent: 'shell', args: [], shell: { command: 'C:\\Program Files\\pwsh.exe', args: ['-NoLogo'] }, default: true },
+  ]
+  /** What the app leaves on disk by itself: one empty desk, the factory profiles, no choice of settings. */
+  function fresh(m: Machine): void {
+    m.factory = FACTORY
+    m.work = { profiles: structuredClone(FACTORY), layout: { v: 4, desks: [emptyDesk()], activeDesk: 'desk-1', deskSeq: 1, workspace: { pinned: [] } } as unknown as Working['layout'], slots: [], settings: { window: { x: 1 } }, keybindings: undefined, habits: {} }
+  }
+  const pair = async (): Promise<{ remote: Remote; a: Machine; b: Machine }> => {
+    const remote = newRemote()
+    const a = machine('a', (d) => fakeProvider(d, remote))
+    const b = machine('b', (d) => fakeProvider(d, remote))
+    fresh(a)
+    seedA(a)
+    a.work.layout.workspace = { pinned: [] }
+    a.work.settings = { theme: 'dark', terminal: { fontSize: 14 } }
+    await a.engine.connect()
+    fresh(b)
+    return { remote, a, b }
+  }
+
+  test('only what the app creates by itself: it takes the repository, with no conflict, no extra desk and nothing sent', async () => {
+    const { remote, a, b } = await pair()
+    const before = new Map(remote.files)
+    const r = await b.engine.connect()
+    assert.deepEqual(r.conflicts, [])
+    assert.deepEqual([r.written, r.removed, r.pushed], [[], [], false])
+    assert.deepEqual(deskNames(b), ['Mesa A'])
+    assert.equal(b.work.layout.activeDesk, (b.work.layout.desks as { id: string }[])[0]!.id)
+    assert.deepEqual(b.work.profiles.map((p) => p.id), ['main'])
+    assert.deepEqual(b.work.settings, { theme: 'dark', terminal: { fontSize: 14 }, window: { x: 1 } })
+    const again = await b.engine.sync()
+    assert.deepEqual([again.written, again.pushed], [[], false], 'nor in the next sync')
+    assert.deepEqual(remote.files, before)
+    await a.engine.sync()
+    assert.deepEqual(deskNames(a), ['Mesa A'])
+  })
+
+  test('an import cut short does not send the factory things in the next sync', async () => {
+    const { remote, b } = await pair()
+    const before = new Map(remote.files)
+    const push = b.plans.push
+    b.plans.push = () => { throw new Error('disk full') }
+    await assert.rejects(b.engine.connect(), /disk full/)
+    b.plans.push = push
+    const r = await b.engine.sync()
+    assert.deepEqual([r.written, r.conflicts], [[], []])
+    assert.deepEqual(deskNames(b), ['Mesa A'])
+    assert.deepEqual(remote.files, before)
+  })
+
+  test('what the person made there stays and is sent: pane, named desk, profile, setting, shortcut; the untouched desk is left out', async () => {
+    const { a, b } = await pair()
+    a.work.keybindings = [{ key: 'ctrl+k', command: 'a' }]
+    await a.engine.sync()
+    b.work.layout.desks = [emptyDesk(), { ...emptyDesk('desk-2', 'Obra') }, desk('desk-3', 'Mesa 2', { s9: terminal('s9', at(b, 'x')) })]
+    b.work.layout.deskSeq = 3
+    b.work.slots = [{ ...slot('s9', at(b, 'x')), profileId: 'claude' }]
+    b.work.profiles.push(profile('mine'))
+    b.work.settings = { terminal: { cursor: 'bar' }, ui: { zoom: 2 } }
+    b.work.keybindings = [{ key: 'ctrl+j', command: 'b' }]
+    const r = await b.engine.connect()
+    assert.deepEqual(r.conflicts, [])
+    assert.equal(r.pushed, true)
+    const settings = { theme: 'dark', terminal: { fontSize: 14, cursor: 'bar' }, ui: { zoom: 2 } }
+    await a.engine.sync()
+    for (const m of [a, b]) {
+      assert.deepEqual(deskNames(m), ['Mesa A', 'Obra', 'Mesa 2'], m.name)
+      assert.deepEqual(m.work.slots.map((s) => s.slotId).filter((id) => id !== 'loose').sort(), ['s1', 's9'])
+      assert.deepEqual(m.work.profiles.map((p) => p.id), ['main', 'claude', 'mine'], 'a factory profile goes only with the pane that uses it')
+      assert.deepEqual(m.work.settings, settings)
+      assert.deepEqual(m.work.keybindings, [{ key: 'ctrl+k', command: 'a' }, { key: 'ctrl+j', command: 'b' }])
+    }
+  })
+
+  test('the same thing set differently on both: the repository wins, the local one is in the trash and the report says so', async () => {
+    const { b } = await pair()
+    b.work.settings = { theme: 'light', ui: { zoom: 2 } }
+    const r = await b.engine.connect()
+    assert.deepEqual(r.conflicts, [{ path: 'settings/settings.json', trashed: true }])
+    assert.deepEqual(b.work.settings, { theme: 'dark', terminal: { fontSize: 14 }, ui: { zoom: 2 } })
+    const kept = [...scan(join(b.home, 'sync-trash'))]
+    assert.equal(kept.length, 1)
+    assert.match(kept[0]![0], /\/settings\/settings\.json$/)
+    assert.equal(JSON.parse(kept[0]![1]).theme, 'light')
+  })
+
+  test('a factory profile the person changed wins over the untouched one of the repository', async () => {
+    const remote = newRemote()
+    const a = machine('a', (d) => fakeProvider(d, remote))
+    const b = machine('b', (d) => fakeProvider(d, remote))
+    fresh(a)
+    await a.engine.connect()
+    fresh(b)
+    b.work.profiles[0]!.name = 'Meu Claude'
+    const r = await b.engine.connect()
+    assert.deepEqual(r.conflicts, [])
+    await a.engine.sync()
+    for (const m of [a, b]) assert.equal(m.work.profiles.find((p) => p.id === 'claude')?.name, 'Meu Claude')
+  })
+
+  test('the first machine in an empty repository sends everything, its untouched desk and factory profiles included', async () => {
+    const remote = newRemote()
+    const a = machine('a', (d) => fakeProvider(d, remote))
+    fresh(a)
+    const r = await a.engine.connect()
+    assert.equal(r.pushed, true)
+    assert.deepEqual([...remote.files.keys()].sort(), ['desks/a1.json', 'layout/order.json', 'layout/workspace.json', 'profiles.meta/order.json', 'profiles/claude.json', 'profiles/powershell.json', 'settings/settings.json'])
+    assert.equal(a.plans.length, 0)
+  })
+
+  test('an untouched desk is the one the app makes, and nothing the person did to it', () => {
+    const d = emptyDesk() as unknown as Record<string, unknown>
+    const views = { 'frame-1': { grid: { root: { type: 'branch', data: [] } }, panels: {} } }
+    assert.equal(isUntouchedDesk(d), true)
+    assert.equal(isUntouchedDesk({ ...d, pads: {}, frames: { ...(d.frames as object), views } }), true, 'as the app saves it')
+    const leaf = { type: 'leaf', data: { id: 'f' } }
+    for (const [what, x] of Object.entries({
+      name: { ...d, name: 'Obra' }, colour: { ...d, color: 'red' }, pad: { ...d, pads: { notes: { text: 'x' } } }, agent: { ...d, agent: true },
+      arrangement: { ...d, padArrangement: {} }, frames: { ...d, frames: { grid: { root: { type: 'branch', data: [leaf, leaf] } }, views: {} } },
+      pane: desk('desk-1', 'Mesa 1', { s1: terminal('s1', 'C:\\x') }),
+    })) assert.equal(isUntouchedDesk(x), false, what)
   })
 })
 

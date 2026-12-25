@@ -5,7 +5,7 @@ import { describe, test } from 'node:test'
 import {
   connectAvailable, disconnectDialog, failedDialog, looksLikeGitUrl, maskUrl, noticeAction, nowAvailable, popoverOf, profileNamesOf,
   stateOf, statusVisible, titleOf, urlRow, type SyncLastView, type SyncView,
-  keyringOf, newPassphraseProblem, passFormOf, passphraseButton, passphraseFlowOf, passphraseInput, detailsOf, passDoneDialog,
+  askAfterConnect, keyringOf, newPassphraseProblem, passFormOf, passphraseButton, passphraseFlowOf, passphraseInput, detailsOf, passDoneDialog,
 } from '../../extensions/sync/rules.ts'
 
 const NOW = Date.parse('2026-11-23T12:00:00Z')
@@ -186,6 +186,15 @@ describe('sync rules: the passphrase', () => {
     assert.equal(passphraseFlowOf(withKeyring({ state: 'damaged' })), 'forgot')
     assert.deepEqual(keyringOf(withKeyring({ state: 'needs-passphrase', changed: true })), { state: 'needs-passphrase', changed: true })
     assert.equal(keyringOf(withKeyring({ state: 'qualquer' })), undefined)
+  })
+
+  test('after a connection: create on a repo without one, type only when the repo is locked here', () => {
+    assert.equal(askAfterConnect(base), 'wait')
+    assert.equal(askAfterConnect({ ...withKeyring({ state: 'none' }), connected: false }), 'wait')
+    assert.equal(askAfterConnect(failed('auth', 'recusado')), 'none')
+    assert.equal(askAfterConnect(withKeyring({ state: 'none' })), 'set')
+    assert.equal(askAfterConnect(withKeyring({ state: 'needs-passphrase' })), 'unlock')
+    assert.equal(askAfterConnect(withKeyring({ state: 'open' })), 'none')
   })
 
   test('a new passphrase: at least 8 characters, typed the same twice', () => {

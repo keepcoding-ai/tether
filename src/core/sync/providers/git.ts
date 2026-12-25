@@ -393,17 +393,22 @@ export function createGitProvider(opts: GitProviderOpts): SyncProvider {
       await fetchRemote()
       if (!(await hasRemoteRef())) return { changed: [], conflicts: resumed }
       const before = unfinished ?? await headOrEmpty()
-      const merge = await exec([
-        'merge', '--no-edit', '--allow-unrelated-histories', '-m', `sync: ${machine} merge`, remoteRef,
-      ])
-      let conflicts: PullConflict[] = []
-      if (merge.code !== 0) {
-        if ((await unmerged()).size === 0) throw fail(['merge'], merge)
-        conflicts = await resolveConflicts()
-        await git(['commit', '-q', '--no-edit'])
+      try {
+        const merge = await exec([
+          'merge', '--no-edit', '--allow-unrelated-histories', '-m', `sync: ${machine} merge`, remoteRef,
+        ])
+        let conflicts: PullConflict[] = []
+        if (merge.code !== 0) {
+          if ((await unmerged()).size === 0) throw fail(['merge'], merge)
+          conflicts = await resolveConflicts()
+          await git(['commit', '-q', '--no-edit'])
+        }
+        const after = await headOrEmpty()
+        return { changed: await changedBetween(before, after), conflicts: [...resumed, ...conflicts] }
+      } catch (e) {
+        if (e instanceof SyncError) e.merging = true
+        throw e
       }
-      const after = await headOrEmpty()
-      return { changed: await changedBetween(before, after), conflicts: [...resumed, ...conflicts] }
     },
 
     async push(): Promise<PushResult> {

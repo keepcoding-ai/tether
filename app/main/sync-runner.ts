@@ -37,6 +37,8 @@ export const SYNC_ARGS: readonly string[] = ['sync', 'now', '--from-app', '--jso
 export const SYNC_EXIT_ARGS: readonly string[] = ['sync', 'now', '--from-app']
 /** `tether sync connect <url>` from the app: the same guarded cycle as `now` (flush, hold, reload), started without sync.json. */
 export const connectArgs = (url: string): readonly string[] => ['sync', 'connect', url, '--from-app', '--json']
+/** `tether sync folder <slot> <dir>` from the app: gives a waiting pane its folder of this machine, in the guarded cycle, with no network. */
+export const folderArgs = (slotId: string, folder: string): readonly string[] => ['sync', 'folder', slotId, folder, '--from-app', '--json']
 export const DISCONNECT_ARGS: readonly string[] = ['sync', 'disconnect']
 /** The sync passphrase's operations (src/cli/sync.ts PASSPHRASE_OPS, copied: main must not import the CLI). */
 export const PASSPHRASE_OPS = ['set', 'unlock', 'change', 'forgot'] as const
@@ -47,7 +49,8 @@ export const passphraseArgs = (op: PassphraseOp): readonly string[] => ['sync', 
 /** What a passphrase operation answered: its code and message (the CLI's, never a secret). */
 export interface PassphraseOutcome { ok: boolean; code?: string; message: string }
 
-interface Job { args: readonly string[]; requireConfig: boolean }
+/** `local`: not a sync (nothing pushed or pulled): the last cycle's result and the changes yet to send stay as they are. */
+interface Job { args: readonly string[]; requireConfig: boolean; local?: true }
 const SYNC_JOB: Job = { args: SYNC_ARGS, requireConfig: true }
 
 export type ChangeKind = 'layout' | 'settings' | 'profiles' | 'keybindings' | 'extensions'
@@ -187,6 +190,19 @@ export class SyncRunner {
     return this.start('conexão', { args: connectArgs(url), requireConfig: false })
   }
 
+  /**
+   * The folder of this machine a waiting pane lives in (`tether sync folder`), under the same guard as a cycle: its slot is
+   * created and the window reloads with it. A cycle follows a success. A refusal's message is the person's to read.
+   */
+  async giveFolder(slotId: string, folder: string): Promise<{ ok: boolean; message?: string }> {
+    while (this.current) await this.current
+    const r = await this.start('pasta', { args: folderArgs(slotId, folder), requireConfig: true, local: true })
+    if (!r) return { ok: false, message: 'a sincronização não está configurada' }
+    if (!r.ok) return { ok: false, message: r.error?.message ?? 'não deu para usar a pasta' }
+    void this.run('pasta')
+    return { ok: true }
+  }
+
   /** `tether sync disconnect` (the files stay); no cycle runs meanwhile. The message is the CLI's one line. */
   async disconnect(): Promise<{ ok: boolean; message: string }> {
     while (this.current) await this.current
@@ -253,7 +269,7 @@ export class SyncRunner {
     this.running = true
     this.emit()
     this.startSeq = this.changeSeq
-    this.clearDebounce() // the changes so far ride on this cycle
+    if (!job.local) this.clearDebounce() // the changes so far ride on this cycle
     this.duringRun.clear()
     let result: SyncResult | undefined
     try {
@@ -286,6 +302,11 @@ export class SyncRunner {
       // A held save that reached the disk is the person's own change: it goes in the next cycle.
       if (held && !applied.layout) this.registerChange()
       this.duringRun.clear()
+    }
+    if (job.local) {
+      this.deps.log(this.logLine(result))
+      this.emit()
+      return result
     }
     this.last = result
     if (result.ok) this.syncedSeq = this.startSeq

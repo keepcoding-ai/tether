@@ -135,7 +135,7 @@ describe('seal: the entities', () => {
     assert.equal(pane.params.title, LOCKED_NOTE)
     assert.equal(pane.title, LOCKED_NOTE)
     assert.equal(pane.params.tabId, 't-w1')
-    assert.equal(pane[SEALED_KEY].note, 'cifrado — esta máquina não tem a chave')
+    assert.equal(pane.params[SEALED_KEY].note, 'cifrado — esta máquina não tem a chave')
     assert.deepEqual(value.frames.views.f1.panels.s1, terminal)
     assert.equal(value.name, 'Mesa A')
     assert.deepEqual(locked, [
@@ -154,7 +154,7 @@ describe('seal: the entities', () => {
     const p = again.frames.views.f1.panels.w1
     assert.deepEqual(openText(p.params.url, 'browser.url', mine), { ok: true, value: 'https://here.test/' })
     assert.equal(p.title, sealed.frames.views.f1.panels.w1.title)
-    assert.equal(p[SEALED_KEY], undefined)
+    assert.equal(p.params[SEALED_KEY], undefined)
   })
 
   test('(d) a tampered field opens as bad and the others still open', () => {

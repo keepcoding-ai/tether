@@ -83,6 +83,30 @@ export function fromRef(ref: PlaceRef, map: PlaceMap, opts?: PlaceOpts): string 
   return c.win ? upperDrive(out) : out
 }
 
+/**
+ * The folder a place gets when the person picks `dir` for a pane that lives at `rel` inside it: `dir` itself, or, when she
+ * picked the pane's own folder, the ancestor that has it at `rel`. undefined: `dir` neither has `rel` inside nor ends in it.
+ */
+export function placeRootFor(dir: string, rel: string, isDir: (path: string) => boolean, opts?: PlaceOpts): string | undefined {
+  const c = ctx(opts)
+  const root = cleanDir(c, dir)
+  const inside = fromRef({ place: 'x', rel }, { x: root }, opts)
+  if (inside === undefined) return undefined
+  const base = parts(c, root)
+  const target = parts(c, inside)
+  const tail = target.segs.slice(base.segs.length)
+  if (tail.length === 0 || isDir(inside)) return root
+  const cut = base.segs.length - tail.length
+  if (cut < 0 || !tail.every((s, i) => fold(c, s) === fold(c, base.segs[cut + i]!))) return undefined
+  return cleanDir(c, base.root + base.segs.slice(0, cut).join(c.p.sep))
+}
+
+/** Whether `dir` is the person's home folder or holds it: as a place, it would answer for every folder that travels as home. */
+export function holdsHome(dir: string, opts?: PlaceOpts): boolean {
+  const c = ctx(opts)
+  return contains(c, parts(c, dir), parts(c, c.home))
+}
+
 /** A name for a new place: the folder's last segment, lower-case ASCII, `[a-z0-9-]`; `-2`, `-3`… when taken. */
 export function placeName(path: string, taken: Iterable<string>, opts?: PlaceOpts): string {
   const c = ctx(opts)

@@ -18,6 +18,8 @@ export interface SlotTabState {
   slot: SlotState | undefined
   /** The daemon answered and its slot list is loaded: from then on, a slot that is not there is unknown. */
   daemonReady: boolean
+  /** The slot does not exist here yet and why (waiting-pane.ts `waitingTip`). */
+  waiting?: string | undefined
   /** The pane was hibernated on purpose. */
   asleep: boolean
   /** The app stopped the idle agent to save resources; it resumes when used. */
@@ -34,7 +36,7 @@ const iconOf = (kind: string): IconName => engineOf(kind).icon as IconName
 const rondaTip = rondaMarkTooltip
 
 /** The view of a terminal's tab. The title is the pane's. */
-export function slotTabView(pane: PaneTabPane, { slot: s, daemonReady, asleep, suspended, noSuspend, pause }: SlotTabState, now?: number): PaneTabView {
+export function slotTabView(pane: PaneTabPane, { slot: s, daemonReady, waiting, asleep, suspended, noSuspend, pause }: SlotTabState, now?: number): PaneTabView {
   if (!s && !daemonReady) {
     // Before the daemon answers: what the layout remembers of the pane, and a "starting" dot.
     const hint = hintParam(pane.params)
@@ -44,6 +46,10 @@ export function slotTabView(pane: PaneTabPane, { slot: s, daemonReady, asleep, s
       status: { kind: 'starting' },
       marks: hint?.unsafe ? [{ kind: 'unsafe' }] : [],
     }
+  }
+  if (!s && waiting !== undefined) {
+    const hint = hintParam(pane.params)
+    return { icon: hint ? iconOf(hint.kind) : 'question', tooltip: `${pane.title ?? pane.id}\n${waiting}`, status: { kind: 'unconfirmed', tip: waiting } }
   }
   if (!s) return { icon: 'question', tooltip: `Slot ${pane.id} (desconhecido)`, status: { kind: 'error' } }
   const status = effectiveStatus(s)

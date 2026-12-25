@@ -4,6 +4,7 @@
 // All disk work goes through the executor (the main loop never waits for it); saves of one file run one at a time, in order.
 import { dirname, join } from 'node:path'
 import type { Executor } from '../../src/exec/executor.ts'
+import type { WaitingSlot } from '../shared/api.ts'
 
 export function layoutBackupPath(path: string): string {
   return `${path}.bak`
@@ -25,15 +26,20 @@ export async function loadLayoutFile(ex: Executor, path: string): Promise<unknow
 }
 
 /**
- * The slots the sync could not create on this machine yet (`waiting` of <TETHER_HOME>/sync-state.json, written by
+ * The slots the sync could not create on this machine yet, and what each waits for (`waiting` and `waitingFor` of <TETHER_HOME>/sync-state.json, written by
  * src/core/sync/engine.ts): their panes wait for them and are not orphans. No file: none. null: the file is there but
  * could not be read, so nobody knows which panes are waiting.
  */
-export async function loadWaitingSlots(ex: Executor, home: string): Promise<string[] | null> {
+export async function loadWaitingSlots(ex: Executor, home: string): Promise<WaitingSlot[] | null> {
   const path = join(home, 'sync-state.json')
   try {
-    const doc = JSON.parse(await ex.run('readText', [path])) as { waiting?: unknown } | null
-    return Array.isArray(doc?.waiting) ? doc.waiting.filter((x): x is string => typeof x === 'string') : []
+    const doc = JSON.parse(await ex.run('readText', [path])) as { waiting?: unknown; waitingFor?: Record<string, { place?: unknown; rel?: unknown; locked?: unknown } | undefined> } | null
+    const ids = Array.isArray(doc?.waiting) ? doc.waiting.filter((x): x is string => typeof x === 'string') : []
+    return ids.map(slotId => {
+      const why = doc?.waitingFor?.[slotId]
+      if (why?.locked === true) return { slotId, locked: true }
+      return typeof why?.place === 'string' ? { slotId, place: why.place, rel: typeof why.rel === 'string' ? why.rel : '' } : { slotId }
+    })
   } catch {
     return (await ex.run('exists', [path]).catch(() => true)) ? null : []
   }
