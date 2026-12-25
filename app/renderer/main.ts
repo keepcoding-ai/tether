@@ -15,7 +15,7 @@ import { normalizeTheme, type ThemeState } from '../shared/theme.ts'
 import { appCommands, unreadLabel, GROUP, type CommandHost } from './app-commands.ts'
 import { installBuilderGuard, isBuilder, onBuilderChange, setBuilder } from './builder-mode.ts'
 import { BuilderPill, type PillBoard } from './builder-pill.ts'
-import { commandFromContribution, CommandRegistry, type CommandContext } from './commands.ts'
+import { commandFromContribution, CommandRegistry, logFailed, type CommandContext } from './commands.ts'
 import { offerCommands } from './window-functions.ts'
 import { DUPLICATE_LABEL, duplicateRequest, EMPTY_SUFFIX, NEW_FRAME_LABEL, NEW_PANEL_LABEL, PLACEMENT_LABEL, SPLIT_EMPTY_LABEL, type Direction, type Target } from './create.ts'
 import { terminalKeyOwner } from './key-capture.ts'
@@ -156,7 +156,7 @@ import type { ExtensionEntry, ExtensionManifest } from '../../extensions/types.t
 import { addToCatalog, extensionCatalog } from '../shared/ext-catalog.ts'
 import { wholeManifest } from '../shared/ext-manifest.ts'
 import { externalEntries, externalUrl, EXTERNAL_EXT_SCHEME, ownFaults, STYLE_FILE, type Blockable, type WindowExtension } from '../shared/external-ext.ts'
-import { createExternalErrors } from '../shared/external-errors.ts'
+import { createExternalErrors, type ExternalErrors } from '../shared/external-errors.ts'
 import { DisposableStore, toDisposable, type IDisposable } from '../shared/vscode-lifecycle.ts'
 import { addSelfRemoving } from '../shared/store-disposable.ts'
 import { uiIpc } from '../shared/ext-ipc.ts'
@@ -601,10 +601,12 @@ function peekChordKeeps(command: string): boolean {
   return screenOwns(flags => when({ ...ctx, flags, ...(flags.has('keybindings.screen') ? { keybindings: true } : {}) }), base, screen)
 }
 
+/** The errors of the installed extensions, once one of them runs here (logExternalErrors). */
+let externalErrors: ExternalErrors | undefined
 const commands = new CommandRegistry(commandContext, {
   load: () => { try { const v = JSON.parse(localStorage.getItem(RECENT_COMMANDS_KEY) ?? '[]'); return Array.isArray(v) ? v : [] } catch { return [] } },
   save: ids => { try { localStorage.setItem(RECENT_COMMANDS_KEY, JSON.stringify(ids)) } catch { /* storage unavailable: recents live for the session */ } },
-})
+}, (command, error) => { logFailed(command, error); if (!command.secret) externalErrors?.take(error, `command ${command.id}`) })
 let palette: CommandPalette
 
 const $ =<T extends HTMLElement>(id: string): T => {
@@ -2837,7 +2839,7 @@ function closePeek(): void { peekCard?.dismiss() }
  * "Espiar guia…": every tab, grouped by where it lives (a desk, the drawer), with the type's icon and an agent's identity,
  * plus the live agents no tab shows ("Sem guia", the agent's own card); the pick opens in the card (peekPane).
  */
-function pickPeek(): void {
+async function pickPeek(): Promise<void> {
   const now = Date.now()
   const items: PickItem<string>[] = []
   for (const panel of allPanels()) {
@@ -2860,7 +2862,8 @@ function pickPeek(): void {
     const emblem = emblemOfPanel(s.slotId)
     items.push({ value: s.slotId, label: h.title, detail: h.text, group: 'Sem guia', engine: s.kind, icon: KIND_ICON[s.kind] ?? 'terminal-window', letter: letterOf(h.title), ...(emblem ? { emblem } : {}), hue: hueOf(s.slotId) })
   }
-  void door.pickList<string>({ title: 'Espiar guia', placeholder: 'Buscar guia…', items, emptyText: 'Nenhuma guia para espiar.' }).then(id => { if (id) peekPane(id) })
+  const id = await door.pickList<string>({ title: 'Espiar guia', placeholder: 'Buscar guia…', items, emptyText: 'Nenhuma guia para espiar.' })
+  if (id) peekPane(id)
 }
 
 /** A menu a view described as data (place-menu.ts MenuSpec) as the context menu's rows. */
@@ -3062,7 +3065,7 @@ function peekHost(): PeekHost {
     copyLink: copyPaneLink,
     emblemMenu: (slotId, x, y, back) => { if (findPanel(slotId) || slots.has(slotId)) openEmblemMenu(slotId, x, y, back) },
     hueMenu: (slotId, x, y, back) => { if (slots.has(slotId)) openHueMenu(slotId, x, y, back) },
-    renameTab: slotId => { renamePaneGesture(slotId) },
+    renameTab: slotId => { void renamePaneGesture(slotId) },
     slot: id => slots.get(id),
     profileExtensions: profileExtensionsOf,
     createPanel: createPeekPanel,
@@ -5562,8 +5565,8 @@ const FOCUS_GUIDE_LABEL = 'Focar guia'
 const CLOSE_GUIDE_LABEL = 'Fechar guia'
 
 /** "Renomear…" anywhere: the tab's own field (brought forward when out of view), else the pane type's own rename. */
-function renamePaneGesture(id: string): void {
-  void startTabRename(id).then(opened => { if (!opened) liveTypeOf(paneTypes, id)?.rename?.(id) })
+async function renamePaneGesture(id: string): Promise<void> {
+  if (!(await startTabRename(id))) liveTypeOf(paneTypes, id)?.rename?.(id)
 }
 
 /**
@@ -5576,7 +5579,7 @@ function identityRows(id: string, opts: { rename?: () => void; at?: () => { x: n
   const isSlot = slots.has(id)
   const at = opts.at ?? focusedPoint
   const run: Record<Exclude<IdentityKind, 'labels'>, () => void> = {
-    rename: opts.rename ?? (() => renamePaneGesture(id)),
+    rename: opts.rename ?? (() => { void renamePaneGesture(id) }),
     emblem: () => { const p = at(); openEmblemMenu(id, p.x, p.y) },
     hue: () => { const p = at(); openHueMenu(id, p.x, p.y) },
   }
@@ -6977,17 +6980,23 @@ function onEdge(target: Target, op: 'add' | 'menu', frameId: string | undefined,
 // live behind the toolbar's menu button. Theme and "voltar a perguntar" talk to main; quit-all asks through onAsk.
 
 /** What the app's commands do (app/renderer/app-commands.ts declares them over this host). */
+/** Settles when a dialog on screen closes; at once when it is not open. */
+const dialogEnd = (dlg: HTMLDialogElement | null): Promise<void> => new Promise(resolve => {
+  if (dlg?.open) dlg.addEventListener('close', () => resolve(), { once: true })
+  else resolve()
+})
+
 const commandHost: CommandHost = {
-  newPanel: opts => { void openNewDialog(opts) },
+  newPanel: async opts => { await openNewDialog(opts); await dialogEnd($<HTMLDialogElement>('dlg-new')) },
   newTab: () => newTab(),
-  duplicateActive: target => { void duplicateActive(target) },
+  duplicateActive: target => duplicateActive(target),
   splitEmpty: (target, origin) => splitEmpty(target, origin),
   newEmptyDesk: () => newEmptyDesk(),
   activePane: scope => { const id = scope === 'desk' ? currentDesk().activePanel?.id : commandPaneId(); return id && (slots.has(id) || liveTypeOf(paneTypes, id)) ? id : undefined },
-  renamePane: id => { renamePaneGesture(id) },
+  renamePane: id => renamePaneGesture(id),
   renamePaneAs: async (id, name) => (slots.has(id) || findPanel(id) ? renamePaneTo(id, name) : undefined),
-  switchProfile: id => { if (slots.has(id)) void switchProfile(id) },
-  restartAgent: id => { if (slots.has(id)) void restartAgent(id) },
+  switchProfile: id => (slots.has(id) ? switchProfile(id) : undefined),
+  restartAgent: id => (slots.has(id) ? restartAgent(id) : undefined),
   asleepMenu: () => {
     const ids = deskPanes(desks.activeDeskId).map(p => p.id).filter(id => asleepPanes.has(id))
     const items: MenuEntry[] = ids.length
@@ -6995,23 +7004,27 @@ const commandHost: CommandHost = {
       : [{ id: 'tab.wake.none', dynamic: true, icon: 'moon' as const, label: 'Nenhuma guia hibernada nesta mesa', run: () => {} }]
     showContextMenu(Math.round(innerWidth / 2) - 120, 80, [{ heading: 'Guias hibernadas' }, ...items])
   },
-  toggleUnread: id => { const s = slots.get(id); if (s) void setUnread(id, !s.attentionHeld) },
-  suspendPane: id => { void suspendPane(id) },
+  toggleUnread: id => { const s = slots.get(id); return s && setUnread(id, !s.attentionHeld) },
+  suspendPane: id => suspendPane(id),
   toggleNoSuspend: id => setNoSuspend(id, !suspended.isNoSuspend(id)),
-  hibernatePane: id => { const s = slots.get(id); if (s && (isLiveSlot(s) || suspended.has(id)) && !hibernations.has(id)) void hibernatePanes([id], `da guia "${panelTitle(s)}"`) },
+  hibernatePane: id => { const s = slots.get(id); if (s && (isLiveSlot(s) || suspended.has(id)) && !hibernations.has(id)) return hibernatePanes([id], `da guia "${panelTitle(s)}"`) },
   toggleDetails: id => { if (slots.has(id)) togglePaneDetails(id) },
   openRequest: id => paneRequests.open(id, true),
   copyLink: id => copyPaneLink(id),
   copyFolder: id => { const f = liveTypeOf(paneTypes, id)?.folderOf?.(id); if (f) window.tether.writeClipboard(f); else if (slots.has(id)) copyFolder(id) },
-  openFolder: id => { const f = liveTypeOf(paneTypes, id)?.folderOf?.(id); if (f) void window.tether.openPath(f); else if (slots.has(id)) openFolder(id) },
-  movePane: id => { void openMove(id) },
+  openFolder: async id => {
+    const folder = liveTypeOf(paneTypes, id)?.folderOf?.(id) || slots.get(id)?.cwd
+    const r = folder ? await window.tether.openPath(folder) : undefined
+    if (r && !r.ok) throw new Error(`open folder: ${r.message}`)
+  },
+  movePane: id => openMove(id),
   toggleBoard: (id, what) => { actOnBoardOf(id, what === 'collapse' ? 'toggle-collapse' : 'toggle-maximize') },
   setGroupView: (id, view) => {
     const frame = deskHolding(id)?.frameOf(id)
     const panel = frame?.dock.getPanel(id)
     if (frame && panel) groupView(frame.dock.id, panel.group.id, view)
   },
-  closePane: id => { void closePanel(id) },
+  closePane: id => closePanel(id),
   createDesk: side => { createBlankDesk(side) },
   // Positions and the cycle are the capsule's (the common desks); from a system desk or an agent desk, they start at the way back.
   cycleDesk: step => desks.switchTo(cycleDesk(desks.commonDesks.filter(d => !d.asleep || d.id === desks.activeDeskId), desks.isSystem(desks.activeDeskId) || desks.isAgent(desks.activeDeskId) ? desks.returnDeskId : desks.activeDeskId, step)),
@@ -7025,24 +7038,24 @@ const commandHost: CommandHost = {
   goToDesk: position => { const id = deskAt(desks.commonDesks, position); if (id) desks.switchTo(id) },
   toggleBuilder: () => { if (isBuilder()) leaveBuilder(); else setBuilder(true) },
   deskActions: () => { if (desks.isSystem(desks.activeDeskId)) return; const r = document.querySelector('#desk-switch .seg.on')?.getBoundingClientRect(); showDeskMenu(desks.activeDeskId, r?.left ?? 200, (r?.bottom ?? 40) + 4) },
-  closeDesk: () => { if (!desks.isSystem(desks.activeDeskId)) void closeDesk(desks.activeDeskId) },
+  closeDesk: () => (desks.isSystem(desks.activeDeskId) ? undefined : closeDesk(desks.activeDeskId)),
   // With the card open the key closes the card and nothing else: the drawer under it stays as it is (a second press toggles it).
   toggleDrawer: () => { if (peekCard?.isOpen) peekCard.dismiss(); else toggleTarget(drawerIdOf(drawerPrefs.get().default)) },
   toggleDrawerNumber: n => { if (peekCard?.isOpen) peekCard.dismiss(); else toggleTarget(drawerIdOf(n)) },
-  quickShell: () => { void quickShell() },
-  convertDrawer: () => { void convertDrawerGesture(drawer.id) },
+  quickShell: () => quickShell(),
+  convertDrawer: () => convertDrawerGesture(drawer.id),
   closePeek,
   pickPeek,
   zoom: step => window.tether.setUi({ ...ui, zoom: step === 'reset' ? TEXT_SCALE_DEFAULT : stepTextScale(ui.zoom, step) }),
   chatTextScale: step => window.tether.setUi({ ...ui, chatTextScale: step === 'reset' ? TEXT_SCALE_DEFAULT : stepTextScale(ui.chatTextScale, step) }),
-  openTerminalTheme: () => themeDialog.show(),
+  openTerminalTheme: () => { themeDialog.show(); return dialogEnd($<HTMLDialogElement>('dlg-term-theme')) },
   fontSize: command => runFontSizeCommand(command),
-  openProfiles: () => openProfiles(),
-  sessionsManage: () => openPauseDialog(),
+  openProfiles: () => { openProfiles(); return dialogEnd($<HTMLDialogElement>('dlg-profiles')) },
+  sessionsManage: () => { openPauseDialog(); return dialogEnd(document.querySelector<HTMLDialogElement>('dialog[data-dialog="sessions"]')) },
   sessionSearch: () => sessionSearch?.focus(),
   sessionsMenu: focusPause => { if (focusPause) sessionsMenu?.openOnPause(); else sessionsMenu?.setOpen(true) },
   restoreConfirmations: () => window.tether.command('restore-confirmations'),
-  associateLinks: () => { void associateLinks() },
+  associateLinks: () => associateLinks(),
   closeWindow: () => window.tether.closeWindow(),
   quitAll: () => window.tether.command('quit-all'),
   restartDaemon: () => window.tether.command('restart-daemon'),
@@ -7051,7 +7064,7 @@ const commandHost: CommandHost = {
   toggleDevTools: () => window.tether.command('toggle-devtools'),
   toggleFullscreen: () => window.tether.command('toggle-fullscreen'),
   showPalette: mode => palette.show(mode),
-  editSetting: key => { void changeSettingByKey(key) },
+  editSetting: key => changeSettingByKey(key),
   reopenClosed: () => reopenClosed(),
   cycleTab: step => {
     const active = currentDesk().activePanel
@@ -7068,10 +7081,10 @@ const commandHost: CommandHost = {
     if (next && next !== active) { next.api.setActive(); requestAnimationFrame(() => focusPane(next.id)) }
   },
   focusNeighbour: direction => focusNeighbour(direction),
-  closeFrameTabs: () => {
+  closeFrameTabs: async () => {
     const active = currentDesk().activePanel
     if (!active) return
-    void (async () => { for (const p of [...active.group.panels]) await closePanel(p.id) })()
+    for (const p of [...active.group.panels]) await closePanel(p.id)
   },
   showExtensions: () => openExtensions(),
   toggleSideBar: side => sidebars?.toggleSide(side),
@@ -7440,7 +7453,7 @@ function setupUi(): void {
   })
   commands.register(...appCommands(commandHost))
   commands.register(...workspaceCommands({
-    pickAndOpen: () => { void window.tether.pickFolder(currentProject).then(f => { if (f) openProject(f) }) },
+    pickAndOpen: async () => { const f = await window.tether.pickFolder(currentProject); if (f) openProject(f) },
     toggleTarget: () => folderOf(projectFolders, paneCwdOf(currentDesk().activePanel?.id), CASE_INSENSITIVE) ?? projectFolders.find(f => f.path === currentProject),
     togglePin: path => setWorkspace(togglePin(workspaceState, path, CASE_INSENSITIVE)),
   }))
@@ -8269,6 +8282,7 @@ function logExternalErrors(): void {
     places: installedExtensions.filter(x => runsHere(x.manifest.id)).map(x => ({ id: x.manifest.id, at: `${EXTERNAL_EXT_SCHEME}://${x.manifest.id}/` })),
     log: text => window.tether.externalError(text),
   })
+  externalErrors = errors
   window.addEventListener('error', e => { errors.take(e.error, 'uncaught exception') })
   window.addEventListener('unhandledrejection', e => { errors.take(e.reason, 'unhandled rejection') })
 }

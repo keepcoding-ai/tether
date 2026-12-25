@@ -994,6 +994,7 @@ const extensionFunctions = extensionsFunctions({
 })
 const appFunctions = new AppFunctions({
   functions: () => [...settingsFunctionsNow(), ...extensionFunctions],
+  quitting: () => quitting || quittingAll,
   toWindow: call => {
     if (!win || win.isDestroyed() || win.webContents.isDestroyed()) return false
     win.webContents.send('tether:function-call', call)

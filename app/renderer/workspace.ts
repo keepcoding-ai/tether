@@ -214,7 +214,7 @@ export function isEmptyChange(e: FoldersChangeEvent): boolean {
 
 export interface WorkspaceCommandHost {
   /** "Abrir pasta como projeto…": the native folder picker, then open (and pin) what was picked. */
-  pickAndOpen(): void
+  pickAndOpen(): unknown
   /** The project the pin toggle acts on: the active pane's, else the current one; undefined when there is none. */
   toggleTarget(): ProjectFolder | undefined
   togglePin(path: string): void

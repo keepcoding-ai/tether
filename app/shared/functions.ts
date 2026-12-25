@@ -6,7 +6,8 @@
 //   app -> tetherd   request `functions-offer`   { host, functions }                 replaces the previous list of that host
 //   tetherd -> app   event   `function-call`     { call, id, input }                 only to the connection that offered it
 //   app -> tetherd   request `function-result`   { call, ok, output | code+message } once per call
-// An offer lasts as long as its connection. The input of a call was already validated against the schema the app offered.
+// A side that leaves stays known: its functions are found and running one answers `no-app`. It leaves when its connection
+// closes, or when the app offers its list with `away` (the window closed, the app is still there). The input of a call was already validated against the schema the app offered.
 
 /** Where the code of a function runs. */
 export type FunctionHost = 'daemon' | 'main' | 'window'
@@ -82,6 +83,8 @@ export type FunctionOutcome =
 export interface FunctionsOffer {
   host: AppFunctionHost
   functions: FunctionInfo[]
+  /** Nobody is there to run them now. An offer without it brings the side back. An empty list is another thing: a side with no functions. */
+  away?: true
 }
 
 /** A function of an offer that was left out, and why; the others of the same offer stand. */

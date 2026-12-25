@@ -165,12 +165,12 @@ export function activate(ui: TetherUi): IDisposable[] {
   // Each command is shown only when it serves: the manifest's title/category/icon with a `when` over the link's state.
   const declared = (id: string) => manifest.contributes!.commands!.find(c => c.command === id)!
   const commands = ui.commands.register(
-    { ...commandFromContribution(declared(CMD.connect), () => { void connect() }), when: () => connectAvailable(view) },
-    { ...commandFromContribution(declared(CMD.now), () => { void syncNow() }), when: () => nowAvailable(view) },
+    { ...commandFromContribution(declared(CMD.connect), () => connect()), when: () => connectAvailable(view) },
+    { ...commandFromContribution(declared(CMD.now), () => syncNow()), when: () => nowAvailable(view) },
     {
       ...commandFromContribution(declared(CMD.passphrase), () => {
-        if (view.connected) void passphrase()
-        else void ui.dialogs.ask(failedDialog('A sincronização está desligada', 'Conecte primeiro a um repositório (Sincronização: Conectar a um repositório…); a senha da sincronização vem logo depois.'))
+        if (view.connected) return passphrase()
+        return ui.dialogs.ask(failedDialog('A sincronização está desligada', 'Conecte primeiro a um repositório (Sincronização: Conectar a um repositório…); a senha da sincronização vem logo depois.'))
       }),
       when: () => passphraseAvailable(view),
     },

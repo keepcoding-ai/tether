@@ -477,7 +477,7 @@ export function activate(ui: TetherUi): IDisposable[] {
 
   return [
     links,
-    ui.commands.registerCommand('web-bridge.install', () => { void run() }),
+    ui.commands.registerCommand('web-bridge.install', () => run()),
     toDisposable(() => guide?.close()),
     handle,
     onStatus,

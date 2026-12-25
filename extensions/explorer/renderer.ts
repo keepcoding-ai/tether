@@ -63,12 +63,12 @@ export function activate(ui: TetherUi): IDisposable[] {
     }),
     // Opens the pad (focusing it when it was closed) and puts the keyboard in it when it already was open.
     ui.commands.registerCommand('explorer.focus', () => { ui.pads.open(PAD); view?.focus() }),
-    ui.commands.registerCommand('explorer.open-folder', () => { ui.pads.open(PAD); void view?.pickFolder() }),
+    ui.commands.registerCommand('explorer.open-folder', () => { ui.pads.open(PAD); return view?.pickFolder() }),
     // A caller that knows the file (a link's menu) passes its path; the palette and the chord reveal the active pane's file.
-    ui.commands.registerCommand('explorer.reveal', (_source, arg) => { void reveal(typeof arg === 'string' ? arg : undefined) }),
+    ui.commands.registerCommand('explorer.reveal', (_source, arg) => reveal(typeof arg === 'string' ? arg : undefined)),
     ui.commands.registerCommand('explorer.refresh', () => { ui.pads.open(PAD); view?.refresh() }),
     ui.commands.registerCommand('explorer.collapse-all', () => { ui.pads.open(PAD); view?.collapseAll() }),
     ...(['new-file', 'new-folder', 'rename', 'delete', 'copy-path', 'copy-relative-path', 'new-pane'] as const).map((op: FileOp) =>
-      ui.commands.registerCommand(`explorer.${op}`, () => { ui.pads.open(PAD); view?.run(op) })),
+      ui.commands.registerCommand(`explorer.${op}`, () => { ui.pads.open(PAD); return view?.run(op) })),
   ]
 }

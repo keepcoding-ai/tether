@@ -95,7 +95,7 @@ interface Indexed {
 }
 type Entry = Indexed & ({ from: 'core'; fn: CoreFunction } | { from: 'verb'; verb: RegisteredVerb } | { from: 'app'; host: AppFunctionHost })
 
-/** One side's last offer. `conn` is absent once its connection closed. */
+/** One side's last offer. `conn` is absent while that side is away: it said so, or its connection closed. */
 interface Offer { list: readonly Indexed[]; ids: ReadonlySet<string>; conn?: Conn }
 /** A connection of the app that offered something, with the calls it owes an answer to. */
 interface Conn { id: number; send(call: FunctionCall): void; calls: Map<string, (r: FunctionOutcome) => void> }
@@ -269,12 +269,13 @@ export class FunctionRegistry {
 
   // ---- the app's side of the pipe --------------------------------------------------------------
 
-  /** `functions-offer`: replaces what that side had offered. */
+  /** `functions-offer`: replaces what that side had offered. With `away` the calls under way stay: that side still answers them. */
   readonly handleOffer: DoorRequestHandler = (req, ctx): DoorReplyBody => {
     const { conn, send } = appOf(ctx)
     const host = req.host as AppFunctionHost
     if (!HOSTS.includes(host)) throw new DoorError('bad-request', 'functions-offer pede host: main ou window')
     if (!Array.isArray(req.functions)) throw new DoorError('bad-request', 'functions-offer pede a lista functions')
+    if (req.away !== undefined && req.away !== true) throw new DoorError('bad-request', 'functions-offer aceita away só como true')
     const taken = new Set([...this.core.keys(), ...this.opts.verbs.list('mcp').map(verbId)])
     for (const [other, o] of this.offers) if (other !== host) for (const id of o.ids) taken.add(id)
     const list: Indexed[] = []
@@ -287,11 +288,12 @@ export class FunctionRegistry {
       taken.add(info.id)
       list.push(indexed(info))
     }
+    const away = req.away === true
     let c = this.conns.get(conn)
-    if (!c) this.conns.set(conn, c = { id: conn, send: (call) => send({ t: 'function-call', ...call }), calls: new Map() })
-    this.offers.set(host, { list, ids: new Set(list.map((e) => e.info.id)), conn: c })
+    if (!c && !away) this.conns.set(conn, c = { id: conn, send: (call) => send({ t: 'function-call', ...call }), calls: new Map() })
+    this.offers.set(host, { list, ids: new Set(list.map((e) => e.info.id)), ...(away || !c ? {} : { conn: c }) })
     this.merged = undefined
-    this.opts.log(`functions: ${host} offers ${list.length}${refused.length > 0 ? `; left out: ${refused.slice(0, 10).map((r) => `${r.id} (${r.why})`).join(', ')}${refused.length > 10 ? ', …' : ''}` : ''}`)
+    this.opts.log(`functions: ${host} ${away ? 'is away, with' : 'offers'} ${list.length}${refused.length > 0 ? `; left out: ${refused.slice(0, 10).map((r) => `${r.id} (${r.why})`).join(', ')}${refused.length > 10 ? ', …' : ''}` : ''}`)
     return refused.length > 0 ? { refused } : {}
   }
 

@@ -14,13 +14,13 @@ function link() {
   return { connection, offers, results }
 }
 
-function setup(open = true) {
+function setup(open = true, quitting = () => false) {
   let list = [
     fn('a.ok', input => ({ got: input })), fn('a.none', () => undefined),
     fn('a.throw', () => { throw new Error('broke') }), fn('a.code', async () => { throw new FunctionError('own-code', 'no') }),
   ]
   const calls: FunctionCall[] = []
-  const app = new AppFunctions({ functions: () => list, toWindow: c => { if (open) calls.push(c); return open }, log: () => {}, delayMs: 5 })
+  const app = new AppFunctions({ functions: () => list, toWindow: c => { if (open) calls.push(c); return open }, log: () => {}, delayMs: 5, quitting })
   return { app, calls, add: (f: MainFunction) => { list = [...list, f]; app.changed() } }
 }
 
@@ -42,8 +42,8 @@ test('a burst of changes is one offer', async () => {
   app.connected(l.connection)
   add(fn('b.one', () => 1)); add(fn('b.two', () => 2))
   await new Promise(r => setTimeout(r, 40))
-  assert.equal(l.offers.length, 3)
-  assert.ok(l.offers[2]!.functions.some(f => f.id === 'b.two'))
+  assert.equal(l.offers.length, 2)
+  assert.ok(l.offers[1]!.functions.some(f => f.id === 'b.two'))
 })
 
 test('one answer per call, a throw included, on the connection that called', async () => {
@@ -60,7 +60,7 @@ test('one answer per call, a throw included, on the connection that called', asy
   assert.deepEqual(two.results, [])
 })
 
-test('a call goes to the window and back once; the window that goes ends its calls and its offer', async () => {
+test('a call goes to the window and back once; the window that goes ends its calls and says it is away, with its list', async () => {
   const { app, calls } = setup()
   const l = link()
   app.connected(l.connection)
@@ -77,7 +77,39 @@ test('a call goes to the window and back once; the window that goes ends its cal
   assert.deepEqual(l.results[0], { call: 'c1', ok: true, output: 7 })
   const gone = l.results[1]!
   assert.ok(!gone.ok && gone.call === 'c2' && gone.code === 'app-gone')
-  assert.deepEqual(l.offers.at(-1), { host: 'window', functions: [] })
+  const away = { host: 'window', functions: [ofWindow('command.x.y')], away: true }
+  assert.deepEqual(l.offers.at(-1), away)
+  const said = l.offers.length
+  app.windowGone()
+  assert.equal(l.offers.length, said, 'away is said once')
+  const next = link()
+  app.connected(next.connection)
+  assert.deepEqual(next.offers.at(-1), away, 'a new tetherd learns it too')
+  app.windowOffers([ofWindow('command.x.y')])
+  assert.deepEqual(next.offers.at(-1), { host: 'window', functions: [ofWindow('command.x.y')] })
+})
+
+test('before the window offers, nothing is said of it: the list of the last run stands', () => {
+  const { app } = setup()
+  const l = link()
+  app.connected(l.connection)
+  app.windowGone()
+  assert.ok(!l.offers.some(o => o.host === 'window' && !o.away))
+  assert.ok(!l.offers.some(o => o.functions.length === 0 && o.host === 'main'))
+})
+
+test('while the app quits nothing is offered, not even a change waiting its turn', async () => {
+  const state = { quitting: false }
+  const { app, add } = setup(true, () => state.quitting)
+  const l = link()
+  app.connected(l.connection)
+  const said = l.offers.length
+  add(fn('b.one', () => 1))
+  state.quitting = true
+  app.windowOffers([])
+  app.windowGone()
+  await new Promise(r => setTimeout(r, 40))
+  assert.equal(l.offers.length, said)
 })
 
 test('a window that cannot be reached is told', async () => {

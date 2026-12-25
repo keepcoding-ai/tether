@@ -17,13 +17,13 @@ function setup(ctx: Partial<CommandContext> = {}) {
 }
 
 /** The app's own commands, over a host that records what was called. */
-function appRegistry(ctx: Partial<CommandContext> = {}) {
+function appRegistry(ctx: Partial<CommandContext> = {}, act: () => unknown = () => undefined) {
   const calls: unknown[][] = []
   const host = new Proxy({}, { get: (_t, name) => (...args: unknown[]) => {
     calls.push([name, ...args])
     if (name === 'activePane') return 'p1'
     if (name === 'renamePaneAs') return Promise.resolve(args[0] === 'p2' ? true : args[0] === 'own' ? false : undefined)
-    return undefined
+    return act()
   } }) as unknown as CommandHost
   const s = setup(ctx)
   s.registry.register(...appCommands(host))
@@ -118,6 +118,41 @@ test('a secret command: marked in the offer, and what it was given comes out of 
     await new Promise(r => setTimeout(r, 60))
     assert.equal(logged.mock.callCount(), 1)
     assert.ok(!logged.mock.calls[0]!.arguments.map(String).join(' ').includes(given))
+  } finally { logged.mock.restore() }
+})
+
+test('a core command that opens a box waits for its end; its failure is the answer of the agent, and the person\'s run logs it', async () => {
+  const boxes = ['desk.close', 'pane.new', 'pane.duplicate.pane.right', 'pane.rename', 'pane.switch-profile', 'pane.restart', 'pane.suspend', 'pane.hibernate', 'pane.mark-unread',
+    'pane.open-folder', 'pane.move', 'pane.close', 'frame.close-tabs', 'drawer.quick-terminal', 'peek.pick', 'terminal.theme', 'profiles.manage', 'sessions.manage', 'links.associate', 'theme.pick']
+  const ctx = { pane: true, desks: 2, unread: false }
+  const open = appRegistry(ctx, () => new Promise(() => {}))
+  const broken = appRegistry(ctx, () => Promise.reject(new Error('refused')))
+  const logged = mock.method(console, 'error', () => {})
+  try {
+    for (const id of boxes) {
+      const waits = await open.run(id)
+      assert.ok(waits.ok && (waits.output as { outcome: string }).outcome === 'waiting', id)
+      const fails = await broken.run(id)
+      assert.ok(!fails.ok && fails.code === 'failed' && fails.message === 'refused', id)
+      assert.equal(await open.registry.run(id, 'palette'), 'ran', 'the person\'s run does not wait for the box')
+      assert.equal(logged.mock.callCount(), 0)
+      // An unhandled rejection here would fail the test by itself.
+      for (const source of ['palette', 'key', 'menu'] as const) assert.equal(await broken.registry.run(id, source), 'ran')
+      await new Promise(r => setImmediate(r))
+      assert.equal(logged.mock.callCount(), 3, id)
+      logged.mock.resetCalls()
+    }
+  } finally { logged.mock.restore() }
+})
+
+test('the failure of a secret command run by the person is logged without its error', async () => {
+  const { registry } = setup()
+  registry.register(cmd('s.async', { secret: true, run: async () => { throw new Error('palavras que ninguem le') } }))
+  const logged = mock.method(console, 'error', () => {})
+  try {
+    await registry.run('s.async', 'palette')
+    await new Promise(r => setImmediate(r))
+    assert.deepEqual(logged.mock.calls.map(c => c.arguments), [['command s.async failed']])
   } finally { logged.mock.restore() }
 })
 

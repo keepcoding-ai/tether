@@ -99,6 +99,32 @@ describe('the registry of functions', () => {
     assert.equal(failed(await again).code, 'app-gone')
   })
 
+  test('a side that says it is away: findable, `no-app` with what to open, a call under way still answered; its next offer brings it back', async () => {
+    const { functions, offer, answer, calls, ctx } = bench()
+    const window = [info('command.a', { host: 'window' })]
+    offer([info('setting.a')], 1)
+    offer(window, 1, 'window')
+    const running = functions.run(caller, 'command.a')
+    const away = (conn: number) => functions.handleOffer({ t: 'functions-offer', id: 1, host: 'window', functions: window, away: true }, ctx(conn))
+    away(1)
+    assert.equal(functions.search(caller, 'command.a', 5)!.found[0]!.id, 'command.a')
+    const r = failed(await functions.run(caller, 'command.a'))
+    assert.equal(r.code, 'no-app')
+    assert.match(r.message, /window of the tether app, which is not open/)
+    answer({ call: calls[0]!.call, ok: false, code: 'app-gone', message: 'closed' })
+    assert.equal(failed(await running).code, 'app-gone')
+    const other = functions.run(caller, 'setting.a')
+    answer({ call: calls[1]!.call, ok: true, output: 1 })
+    assert.deepEqual(await other, { ok: true, output: 1 }, 'the other side of the same connection is there')
+    offer(window, 1, 'window')
+    const back = functions.run(caller, 'command.a')
+    answer({ call: calls[2]!.call, ok: true, output: 2 })
+    assert.deepEqual(await back, { ok: true, output: 2 })
+    away(2)
+    assert.equal(failed(await functions.run(caller, 'command.a')).code, 'no-app')
+    assert.throws(() => functions.handleOffer({ t: 'functions-offer', id: 1, host: 'window', functions: window, away: 'yes' }, ctx(1)), { code: 'bad-request' })
+  })
+
   test('an app that does not answer ends by the deadline of the call', async () => {
     const { functions, offer } = bench(30)
     offer([info('command.a')])

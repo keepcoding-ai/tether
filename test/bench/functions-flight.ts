@@ -6,7 +6,7 @@
 // It ends only the processes it started, by identity, and leaves its folder (C:/atrium/.tmp/functions-bench/<time>) in place.
 import { spawn, execFile, type ChildProcess } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { existsSync, mkdirSync, openSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, openSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { homedir, userInfo } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -294,12 +294,13 @@ async function flight(): Promise<void> {
 
   await step('a. registry counts', 30_000, async () => {
     const ids: string[] = []
+    const titles = new Map<string, string>()
     let after: string | undefined
     let announced = 0
     do {
       const r = await tool('find', { query: '', limit: 50, ...(after ? { after } : {}) })
       need(!r.error, `find: ${r.text}`)
-      ids.push(...(r.data.functions as Json[]).map(f => f.id))
+      for (const f of r.data.functions as Json[]) { ids.push(f.id); titles.set(f.id, f.title) }
       announced = r.data.total
       after = r.data.next
     } while (after)
@@ -318,6 +319,8 @@ async function flight(): Promise<void> {
       else if (verbs.has(id)) kinds.verbs++
       else { kinds.rest++; const family = id.split('.')[0]!; rest[family] = (rest[family] ?? 0) + 1 }
     }
+    // The whole list, so two runs are compared by id and not only by count.
+    writeFileSync(join(run, 'functions.json'), `${JSON.stringify(ids.map(id => ({ id, title: titles.get(id), host: described.get(id)!.host })), null, 1)}\n`)
     need(hosts.daemon && hosts.main && hosts.window, `a host is missing: ${JSON.stringify(hosts)}`)
     const house = ids.filter(id => described.get(id)!.houseEffect)
     const houseBy = house.reduce<Record<string, number>>((n, id) => { const h = described.get(id)!.host as string; n[h] = (n[h] ?? 0) + 1; return n }, {})

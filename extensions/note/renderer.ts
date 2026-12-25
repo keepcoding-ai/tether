@@ -567,13 +567,13 @@ export function activate(ui: TetherUi): IDisposable[] {
   }
 
   subs.push(
-    ui.commands.registerCommand('note.new', () => { void newNote() }),
-    ui.commands.registerCommand('note.open', () => { void openNote() }),
+    ui.commands.registerCommand('note.new', () => newNote()),
+    ui.commands.registerCommand('note.open', () => openNote()),
     ui.commands.registerCommand('markdown.preview', () => { openPreview({ side: false }) }),
     ui.commands.registerCommand('markdown.preview.side', () => { openPreview({ side: true }) }),
     ui.commands.registerCommand('markdown.source', () => { const a = activeId(); if (a && previews.has(a)) openPreviewSource(a) }),
-    ui.commands.registerCommand('note.save', () => { const id = activeNoteId(); if (id) void notes.get(id)?.save() }),
-    ui.commands.registerCommand('note.save-as', () => { void saveNoteAs() }),
+    ui.commands.registerCommand('note.save', () => { const id = activeNoteId(); return id ? notes.get(id)?.save() : undefined }),
+    ui.commands.registerCommand('note.save-as', () => saveNoteAs()),
     ui.commands.registerCommand('note.minimap', () => { const n = notes.get(activeNoteId() ?? ''); n?.setMinimapOverride(!n.minimapEnabled()) }),
     ui.commands.registerCommand('note.line-numbers', () => { const n = notes.get(activeNoteId() ?? ''); n?.setLineNumbersOverride(!n.lineNumbersEnabled()) }),
     ui.commands.registerCommand('note.line-numbers.reset', () => notes.get(activeNoteId() ?? '')?.setLineNumbersOverride(undefined)),

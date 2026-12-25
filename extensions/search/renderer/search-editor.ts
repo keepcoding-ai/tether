@@ -223,18 +223,18 @@ export class SearchEditors {
   }
 
   /** F12: the line under the cursor of the active search editor. */
-  goToActive(): void {
+  goToActive(): Promise<boolean> | void {
     const active = this.active()
     const line = active?.editor?.getPosition()?.lineNumber
-    if (active && line !== undefined) void this.goTo(active.model, line)
+    if (active && line !== undefined) return this.goTo(active.model, line)
   }
 
   // ---------- "pesquisar de novo" ----------
 
   /** Ctrl+Shift+R / the command: the active pane, when it is a search editor. */
-  rerunActive(): void {
+  rerunActive(): Promise<boolean> | void {
     const active = this.active()
-    if (active) void this.rerun(active.model, active.editor)
+    if (active) return this.rerun(active.model, active.editor)
   }
 
   /**
