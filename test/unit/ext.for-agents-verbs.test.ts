@@ -4,9 +4,10 @@
 // (`object-set` on the pipe); the agents' verbs run through the door's registry (the MCP exit) and through the pipe's `verb`
 // request (the CLI exit). The user's home, pipe and tetherd are never touched.
 import assert from 'node:assert/strict'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
+import { isDeepStrictEqual } from 'node:util'
 import { DisposableStore } from '../../app/shared/vscode-lifecycle.ts'
 import { conductorRegistry, ConductError, type Conductor, type Detected } from '../../extensions/for-agents/conductor-api.ts'
 import { wire } from '../../extensions/for-agents/daemon.ts'
@@ -17,9 +18,8 @@ import type { ExtensionEntry } from '../../extensions/types.ts'
 import '../../src/agents/load.ts'
 import { agentRegistry } from '../../src/agents/registry.ts'
 import type { AgentAdapter, LaunchPlan } from '../../src/agents/types.ts'
-import { inboxPath } from '../../src/daemon/door/delivery.ts'
 import { DoorHost } from '../../src/daemon/door/host.ts'
-import type { DoorAttention, DoorSlots, VerbResult } from '../../src/daemon/door/types.ts'
+import type { DoorAttention, DoorDelivery, DoorSlots, VerbResult } from '../../src/daemon/door/types.ts'
 import { DaemonExtensionHost } from '../../src/daemon/ext-host.ts'
 import type { TetherDaemon } from '../../src/daemon/ext-api.ts'
 import type { Profile } from '../../src/core/profile.ts'
@@ -72,6 +72,9 @@ describe('for-agents: the verbs of the owner (X3)', () => {
   let detected: Detected = { state: 'idle' }
   /** What the fake boot waits for before it ends (a first-open dialog being answered). */
   let bootHold: Promise<void> | undefined
+  /** What the extension told each agent and the delivery took, in order: typed at once, or in the queue. */
+  const told: { to: string; body: string }[] = []
+  let delivery: DoorDelivery
   let stopped = false
   let lastText: string | undefined
   let unregister: { dispose(): void }
@@ -129,7 +132,13 @@ describe('for-agents: the verbs of the owner (X3)', () => {
     unregister = conductorRegistry.register(fake)
     const entry: ExtensionEntry<TetherDaemon> = {
       manifest,
-      activate: (api) => { const w = wire(api); fa = w.forAgents; return w.disposables },
+      activate: (api) => {
+        delivery = api.delivery
+        const deliver: DoorDelivery['deliver'] = async (to, msg, opts) => { const got = await delivery.deliver(to, msg, opts); told.push({ to, body: msg.body }); return got }
+        const w = wire(Object.create(api, { delivery: { value: Object.create(delivery, { deliver: { value: deliver } }) } }) as TetherDaemon)
+        fa = w.forAgents
+        return w.disposables
+      },
     }
     door = new DoorHost({ log: (m) => logs.push(m) })
     const profiles: Profile[] = [
@@ -192,11 +201,10 @@ describe('for-agents: the verbs of the owner (X3)', () => {
   }
   const screenOf = (id: string): string => slots.readScreen(id).data
   const quiet = async (): Promise<void> => { await sleep(250) }
-  // The notices of the owner (notices.ts) are on: A is no pane "de si" in most cases, so what is told to A waits in its queue,
-  // which is the inbox file of the delivery. A case that expects a notice waits for it there, and a case that makes a message
-  // wait for a pane waits for it to be typed before the next one starts, so no case leaves anything in another's way.
-  const inboxOf = (id: string): string => { try { return readFileSync(inboxPath(home, id), 'utf8') } catch { return '' } }
-  const toldTo = (id: string, text: string, what: string): Promise<void> => waitUntil(() => inboxOf(id).includes(text), 20_000, what)
+  // The notices of the owner (notices.ts) are on. The pane of an owner is held, so a notice is typed into it at once when it is free, and
+  // waits only while a turn is open there or the delivery before it settles (2 s). The inbox file has only what waits, so it does not say
+  // what an owner was told: `told` does. A case takes `told.length` before the act and waits for its notice from there on.
+  const toldTo = (id: string, text: string, what: string, from: number): Promise<void> => waitUntil(() => told.slice(from).some((t) => t.to === id && t.body.includes(text)), 20_000, what)
   /**
    * Empties a queue that waits for the pane to be typed into. The fake agent has no report of its own, so each typed message
    * leaves its turn open; the pane takes the next one only when the turn is closed, and the test closes it with the same signal
@@ -204,7 +212,7 @@ describe('for-agents: the verbs of the owner (X3)', () => {
    */
   const drainInto = async (id: string, what: string): Promise<void> => {
     const deadline = Date.now() + 90_000
-    while (inboxOf(id).trim() !== '' || slots.get(id)?.turn === 'busy') {
+    while (delivery.pending(id).length > 0 || slots.get(id)?.turn === 'busy') {
       if (Date.now() > deadline) throw new Error(`timeout (90000 ms) waiting for ${what}`)
       if (slots.get(id)?.turn === 'busy') attention.signal(id, 'done')
       await sleep(400)
@@ -270,13 +278,15 @@ describe('for-agents: the verbs of the owner (X3)', () => {
     assert.match(screenOf(p1), /de Atrium \(owner\)/)
     assert.match(screenOf(p1), /olá p1/)
 
+    const from1 = told.length
     await appSet('pane', p1, 'hand', { with: 'user', why: 'taken', by: 'gesture', since: new Date().toISOString() })
-    await toldTo(A, 'o usuário tomou a guia p1', 'the owner told that p1 was taken')
+    await toldTo(A, 'o usuário tomou a guia p1', 'the owner told that p1 was taken', from1)
     const q = await call(A, 'send', { guia: p1, text: 'espera' })
     assert.equal(data(q).state, 'queued')
     assert.equal(data(q).why, 'with-user')
+    const from2 = told.length
     await appSet('pane', p1, 'hand')
-    await toldTo(A, 'o usuário devolveu a guia p1', 'the owner told that p1 was given back')
+    await toldTo(A, 'o usuário devolveu a guia p1', 'the owner told that p1 was given back', from2)
     // The fake agent has no report of its own: its turn ends only by a signal, and the delivery types into an agent that is not in
     // a turn. The case ends the turn itself and waits for the message that waited to be typed, so it does not come in the middle
     // of a later case.
@@ -299,8 +309,9 @@ describe('for-agents: the verbs of the owner (X3)', () => {
     assert.equal(codeOf(refused), 'with-user')
     await quiet()
     assert.doesNotMatch(screenOf(p2), /nao/)
+    const from3 = told.length
     await appSet('pane', p2, 'hand')
-    await toldTo(A, 'o usuário devolveu a guia p2', 'the owner told that p2 was given back')
+    await toldTo(A, 'o usuário devolveu a guia p2', 'the owner told that p2 was given back', from3)
   })
 
   test('errors of ownership: a pane of another desk, a pane only seen, an unknown name', async () => {
@@ -380,22 +391,23 @@ describe('for-agents: the verbs of the owner (X3)', () => {
 
     stopped = true
     await quiet()
-    const toldBefore = inboxOf(A).split(`terminou · guia ${p1} · mesa cena`).length - 1 // what earlier cases left in the queue does not count
+    const before = told.length
     const done = await call(A, 'interrupt', { guia: p1 })
     assert.equal(data(done).state, 'stopped')
     await waitUntil(() => slots.get(p1)?.attentionFor?.value === 'done' && slots.get(p1)?.attentionFor?.slotId === A, 60_000, 'the done signal, routed to the owner')
-    const told = `terminou · guia ${p1} · mesa cena`
-    await waitUntil(() => inboxOf(A).split(told).length - 1 > toldBefore, 60_000, 'the owner told that the turn ended')
+    await toldTo(A, `terminou · guia ${p1} · mesa cena`, 'the owner told that the turn ended', before)
     attention.seen(p1)
 
+    const from4 = told.length
     await appSet('pane', p1, 'hand', { with: 'user', why: 'paused', by: 'gesture', since: new Date().toISOString() })
-    await toldTo(A, 'p1 foi pausada para você', 'the owner told that p1 was paused')
-    const before = screenOf(p1)
+    await toldTo(A, 'p1 foi pausada para você', 'the owner told that p1 was paused', from4)
+    const screen = screenOf(p1)
     assert.equal(codeOf(await call(A, 'interrupt', { guia: p1 })), 'with-user')
     await quiet()
-    assert.equal(screenOf(p1), before)
+    assert.equal(screenOf(p1), screen)
+    const from5 = told.length
     await appSet('pane', p1, 'hand')
-    await toldTo(A, 'p1 foi retomada', 'the owner told that p1 was resumed')
+    await toldTo(A, 'p1 foi retomada', 'the owner told that p1 was resumed', from5)
     stopped = false
     detected = { state: 'idle' }
   })
@@ -448,8 +460,9 @@ describe('for-agents: the verbs of the owner (X3)', () => {
     assert.notEqual(codeOf(await call(A, 'answer', { guia: p1, choice: 'session' })), 'bad-request')
     await appSet('pane', p1, 'hand', { with: 'user', why: 'taken', by: 'gesture', since: new Date().toISOString() })
     assert.equal(codeOf(await call(A, 'answer', { guia: p1, choice: 'no' })), 'with-user')
+    const from6 = told.length
     await appSet('pane', p1, 'hand')
-    await toldTo(A, 'o usuário devolveu a guia p1', 'the owner told that p1 was given back')
+    await toldTo(A, 'o usuário devolveu a guia p1', 'the owner told that p1 was given back', from6)
     detected = { state: 'idle' }
   })
 
@@ -490,9 +503,14 @@ describe('for-agents: the verbs of the owner (X3)', () => {
       await sleep(300)
     }
     // Whatever is left (the command itself opens a turn, late notices may follow): empty it, so the case leaves A idle.
-    await drainInto(A, 'the turn of the deferred command and any late notice to end')
-    attention.seen(A)
-    const mine = ((data(await call(A, 'list')).desks as { panes: unknown[] }[])[0]!.panes as { id: string; relation: string; pending: number }[]).find((p) => p.id === A)
+    // The command's own result comes back as a notice, when it comes: the list is read again after one that arrived in between.
+    const mineNow = async (): Promise<{ relation: string; pending: number } | undefined> => {
+      await drainInto(A, 'the turn of the deferred command and any late notice to end')
+      attention.seen(A)
+      return ((data(await call(A, 'list')).desks as { panes: unknown[] }[])[0]!.panes as { id: string; relation: string; pending: number }[]).find((p) => p.id === A)
+    }
+    let mine = await mineNow()
+    for (let i = 0; i < 10 && mine?.pending !== 0; i++) mine = await mineNow()
     assert.equal(mine?.relation, 'self')
     assert.equal(mine?.pending, 0)
     await appSet('pane', A, 'owner')
@@ -511,8 +529,9 @@ describe('for-agents: the verbs of the owner (X3)', () => {
     assert.equal(codeOf(await call(A, 'type', { guia: p3, text: 'x' })), 'not-commanded')
     await appSet('pane', p1, 'hand', { with: 'user', why: 'taken', by: 'gesture', since: new Date().toISOString() })
     assert.equal(codeOf(await call(A, 'type', { guia: p1, text: 'nope' })), 'with-user')
+    const from7 = told.length
     await appSet('pane', p1, 'hand')
-    await toldTo(A, 'o usuário devolveu a guia p1', 'the owner told that p1 was given back')
+    await toldTo(A, 'o usuário devolveu a guia p1', 'the owner told that p1 was given back', from7)
     await quiet()
     assert.doesNotMatch(screenOf(p1), /nope/)
   })
@@ -703,17 +722,26 @@ describe('for-agents: the verbs of the owner (X3)', () => {
   })
 
   test('without proof a read runs marked and a write is refused; with the key the CLI exit answers as the MCP exit', async () => {
-    const mcp = await call(A, 'list')
-    const unproven = await call(A, 'list', {}, { proven: false })
+    // The list says how each pane is now, and a pane may still be starting: two exits are compared over a moment in which nothing moved.
+    const still = async <T extends VerbResult>(other: () => Promise<T>): Promise<{ mcp: VerbResult; got: T }> => {
+      for (let i = 0; ; i++) {
+        const mcp = await call(A, 'list')
+        const got = await other()
+        if (isDeepStrictEqual(data(await call(A, 'list')), data(mcp))) return { mcp, got }
+        assert.ok(i < 60, 'the list never rested')
+        await quiet()
+      }
+    }
+    const { mcp, got: unproven } = await still(() => call(A, 'list', {}, { proven: false }))
     assert.equal(unproven.isError, undefined)
     assert.equal(data(unproven).proven, false)
     assert.match(unproven.text, /sem prova de identidade/)
     assert.deepEqual({ ...data(unproven), proven: undefined }, { ...data(mcp), proven: undefined })
 
     // The CLI exit is the pipe's `verb` request; with no slot key the identity is not proven.
-    const viaPipe = (await rec.client.request({ t: 'verb', ns: 'agents', name: 'list', slotId: A, args: {} })) as unknown as { verb: VerbResult }
-    assert.equal(data(viaPipe.verb).proven, false)
-    assert.deepEqual({ ...data(viaPipe.verb), proven: undefined }, { ...data(mcp), proven: undefined })
+    const viaPipe = await still(async () => ((await rec.client.request({ t: 'verb', ns: 'agents', name: 'list', slotId: A, args: {} })) as unknown as { verb: VerbResult }).verb)
+    assert.equal(data(viaPipe.got).proven, false)
+    assert.deepEqual({ ...data(viaPipe.got), proven: undefined }, { ...data(viaPipe.mcp), proven: undefined })
     const err = (await rec.client.request({ t: 'verb', ns: 'agents', name: 'send', slotId: A, args: { guia: p3, text: 'x' } })) as unknown as { verb: VerbResult }
     assert.equal(codeOf(err.verb), 'not-proven')
     assert.equal(err.verb.isError, true)
