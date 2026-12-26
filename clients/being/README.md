@@ -14,6 +14,7 @@ const client = new BeingClient({
   onGap: async (gap) => {},      // { asked, oldest, reason }: events were lost on the server
   onReplaced: () => {},          // another client took this being: this one waits (see Replaced)
   onState: (state, reason) => {}, // 'refused': who answers did not prove to be the tether; the key was not sent
+  onSlow: (call) => {},          // optional: a call still waits (see Calls)
 })
 await client.start()             // resolves when online
 const found = await client.call('find', { query: 'create desk' })      // what the tether can do, by words
@@ -26,6 +27,33 @@ make the handler idempotent by `event.id`. A rejected handler is retried with th
 
 The tools are always these three. `structuredContent` of `run` is `{ ok: true, output }`, or `{ ok: false, code, message }` with
 `isError`. What a being does not reach answers as what does not exist.
+
+## Calls
+
+A call has no deadline: `call` waits as long as it takes, for the connection and for the answer, and a function that takes an
+hour is answered after an hour. The option `callTimeoutMs` is accepted and ignored. What ends a call:
+
+- its answer, or an HTTP error of the tether;
+- its own connection falling (tetherd died, the socket was reset), or its session ending on the server;
+- `stop()`, and being replaced (next section);
+- your signal: `client.call(name, args, { signal })`. It ends the wait; an act already asked for goes on in the tether.
+
+A call that was sent and will have no answer fails with `error.code === 'call-outcome-unknown'`: the act may have happened, and
+the client did not and will not send it again. Look at what is there before repeating it. An error without that code came before
+the call was sent, or is what the tether answered. The one resend is after a 404 or a 401, given before the request is looked at.
+
+While there is no connection a call waits for one, also before `start()`. To see that a slow call is alive, give `onSlow`. It
+is called after `slowMs` (30 s by default) and then every `slowMs`, for each request still waiting, `listTools` included, with
+`{ id, method, name, waitedMs, state, events }`:
+
+- `id`: a number, the same for the whole call; `method`: `tools/call` or `tools/list`; `name`: the tool (`find`, `describe`, `run`);
+- `state`: `no-session` (not sent yet) or `sent`; `events`: whether the event stream is open.
+
+The arguments and the answer are never in it. Its timer ends with the call and does not hold the process; what it throws is
+ignored.
+
+A call's requests do not go by `fetch`, which gives up by itself after 300 s without headers or with a silent body. If your
+program puts a deadline of its own around `call`, it brings back the risk of repeating an act that is still going on.
 
 ## Replaced
 

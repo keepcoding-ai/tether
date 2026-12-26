@@ -7,9 +7,16 @@
 // The key: whoever listens at the address may not be the tether (the address file outlives a crash). Before each connection the
 // server proves that it knows the key's digest for this being and this port (#prove); only then does the key leave this process.
 //
+// A call has no deadline: a function may take as long as it takes, and giving up on one whose act goes on invites a repeat. What
+// ends it is its answer, the fall of its own connection, `stop()`, a replacement or the caller's signal. A call that was sent and
+// got no answer fails with the code `call-outcome-unknown` and is never sent again from here. So its requests go by `node:http`:
+// `fetch` has limits of its own for the headers and for the silence of a body.
+//
 // One connection per being: a client that connects replaces the one that was there. The replaced one waits and, from time to
 // time, asks for the connection only if nobody has it, so two clients never take it from each other in turns.
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
+import { request as httpRequest } from 'node:http'
+import { request as httpsRequest } from 'node:https'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { basename, dirname } from 'node:path'
 
@@ -21,6 +28,8 @@ const REPLACED = 'notifications/tether/replaced'
 const SEEN_MAX = 1000
 /** Items waiting for the handler before the stream stops being read. */
 const QUEUE_MAX = 100
+/** The system asks a quiet connection of a call for a sign of life this often: a peer that vanished ends the call, a slow one does not. */
+const PEER_CHECK_MS = 30_000
 const PROOF_TIMEOUT_MS = 10_000
 /** The answer to a challenge is read up to here: nothing is known yet of who sends it. */
 const PROOF_ANSWER_MAX = 1024
@@ -53,6 +62,13 @@ export function fileCursorStore(path) {
   }
 }
 
+const STOPPED = 'o cliente está parado'
+/** Resolves when `signal` aborts. */
+const aborted = (signal) => new Promise((resolve) => {
+  if (signal.aborted) resolve()
+  else signal.addEventListener('abort', resolve, { once: true })
+})
+
 const IN_USE = 'outra conexão deste ser está em uso'
 
 class HttpError extends Error {
@@ -66,6 +82,14 @@ class HttpError extends Error {
 class UnprovenError extends Error {
   constructor(why) {
     super(`não enviei a chave: ${why}`)
+  }
+}
+
+/** A call was sent and its answer will not come. */
+class UnknownOutcomeError extends Error {
+  code = 'call-outcome-unknown'
+  constructor(why, cause) {
+    super(`${why}. A chamada já tinha sido enviada: o ato pode ter acontecido, e ela não foi repetida. Confira antes de repetir`, { cause })
   }
 }
 
@@ -95,12 +119,14 @@ export class BeingClient {
    * 'offline'.
    * 'replaced': another client of this being took the connection. Every `returnMs`, more or less, it is asked for only if free;
    * the state stays 'replaced' until 'online', and calls fail at once. With `returnMs: 0` a replaced client stops for good.
+   * `onSlow({ id, method, name, waitedMs, state, events })` is told every `slowMs` of each request still waiting: `state` is
+   * 'no-session' or 'sent', `events` whether the event stream is open. Nothing of the arguments or the answer is in it.
    */
-  constructor({ endpointFile, keyFile, beingId, cursorStore, onEvent, onGap, onReplaced, onState,
-    silenceMs = 45_000, minDelayMs = 500, maxDelayMs = 15_000, callTimeoutMs = 300_000, returnMs = 15_000 }) {
+  constructor({ endpointFile, keyFile, beingId, cursorStore, onEvent, onGap, onReplaced, onState, onSlow,
+    silenceMs = 45_000, minDelayMs = 500, maxDelayMs = 15_000, returnMs = 15_000, slowMs = 30_000 }) {
     this.#opts = {
-      endpointFile, keyFile, cursorStore, onEvent, onGap, onReplaced, onState,
-      beingId: beingId ?? basename(keyFile, '.key'), silenceMs, minDelayMs, maxDelayMs, callTimeoutMs, returnMs,
+      endpointFile, keyFile, cursorStore, onEvent, onGap, onReplaced, onState, onSlow,
+      beingId: beingId ?? basename(keyFile, '.key'), silenceMs, minDelayMs, maxDelayMs, returnMs, slowMs,
     }
   }
 
@@ -130,9 +156,13 @@ export class BeingClient {
     return tools
   }
 
-  /** The tool's result as MCP gives it (`content`, `structuredContent`, `isError`). A protocol error is thrown. */
-  call(name, args = {}) {
-    return this.#request('tools/call', { name, arguments: args })
+  /**
+   * The tool's result as MCP gives it (`content`, `structuredContent`, `isError`), however long it takes. A protocol error is
+   * thrown; the code `call-outcome-unknown` says that the call was sent and the act may have happened. `signal` gives up on it:
+   * before it was sent the signal's reason is thrown, after that the error above, with the reason as its `cause`.
+   */
+  call(name, args = {}, { signal } = {}) {
+    return this.#request('tools/call', { name, arguments: args }, signal)
   }
 
   // ---- connection -----------------------------------------------------------------------------
@@ -246,7 +276,8 @@ export class BeingClient {
           if (conn.signal.aborted) return
         }
         // Not reading is the backpressure; the server goes on from the cursor when it is read again.
-        if (this.#queued > QUEUE_MAX) await this.#queue
+        // The end of the connection ends this wait: a handler may be waiting for a call that needs the next session.
+        if (this.#queued > QUEUE_MAX) await Promise.race([this.#queue, aborted(conn.signal)])
         listen()
       }
     } catch (e) {
@@ -363,40 +394,104 @@ export class BeingClient {
 
   // ---- requests -------------------------------------------------------------------------------
 
-  async #request(method, params) {
-    for (let again = true; ; again = false) {
-      if (this.#replaced && !this.#stop.signal.aborted) throw new Error(IN_USE)
-      const session = this.#session ?? await this.#wait(AbortSignal.timeout(this.#opts.callTimeoutMs))
-      try {
-        const signal = AbortSignal.any([this.#stop.signal, AbortSignal.timeout(this.#opts.callTimeoutMs)])
-        return (await this.#post(session, { jsonrpc: '2.0', id: ++this.#nextId, method, params }, signal)).result
-      } catch (e) {
-        // 404 and 401 are answered before the request is looked at: a new session can safely send it again.
-        if (e.status !== 404 && e.status !== 401) throw e
-        if (this.#session === session) this.#session = undefined
-        session.conn.abort(e)
-        if (!again) throw e
+  async #request(method, params, signal) {
+    const id = ++this.#nextId
+    const progress = { sent: false }
+    const slow = this.#watch(id, method, params.name, progress)
+    try {
+      for (let again = true; ; again = false) {
+        signal?.throwIfAborted()
+        if (this.#replaced && !this.#stop.signal.aborted) throw new Error(IN_USE)
+        const session = this.#session ?? await this.#wait({ call: true, signal })
+        try {
+          return (await this.#post(session, { jsonrpc: '2.0', id, method, params }, signal ? AbortSignal.any([this.#stop.signal, signal]) : this.#stop.signal, {}, progress)).result
+        } catch (e) {
+          // 404 and 401 are answered before the request is looked at: a new session can safely send it again.
+          if (e.status !== 404 && e.status !== 401) throw this.#outcome(e, method, progress, signal)
+          progress.sent = false
+          if (this.#session === session) this.#session = undefined
+          session.conn.abort(e)
+          if (!again) throw e
+        }
       }
+    } finally {
+      clearInterval(slow)
     }
   }
 
-  async #post(session, message, signal, headers = {}) {
-    const res = await this.#fetch(session.url, {
-      method: 'POST',
-      headers: { ...session.headers, 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...headers },
-      body: JSON.stringify(message),
-      signal,
-    })
-    const text = await res.text()
-    if (!res.ok) throw new HttpError(res.status)
+  /** What the caller is told of a request that failed with `e`: whether the act of a call may have happened. */
+  #outcome(e, method, progress, signal) {
+    const stopped = this.#stop.signal.aborted
+    if (!progress.sent) return stopped ? new Error(STOPPED) : signal?.aborted ? signal.reason : e
+    if (method !== 'tools/call' || !e.unanswered) return e
+    return stopped ? new UnknownOutcomeError(STOPPED, e)
+      : signal?.aborted ? new UnknownOutcomeError('quem chamou desistiu da chamada', signal.reason)
+        : new UnknownOutcomeError(e.message, e)
+  }
+
+  /** Tells the host of a request that goes on waiting. The timer does not hold the process. */
+  #watch(id, method, name, progress) {
+    const { onSlow, slowMs } = this.#opts
+    if (!onSlow) return undefined
+    const from = performance.now()
+    return setInterval(() => {
+      const told = { id, method, name, waitedMs: Math.round(performance.now() - from), state: progress.sent ? 'sent' : 'no-session', events: this.#session !== undefined }
+      try { Promise.resolve(onSlow(told)).catch(() => {}) } catch { /* the listener's own problem */ }
+    }, slowMs).unref()
+  }
+
+  /** `progress.sent` is set once the request may have reached the server; an error after which no answer comes has `unanswered`. */
+  async #post(session, message, signal, headers = {}, progress = {}) {
+    const res = await this.#send(session.url, {
+      ...session.headers, 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...headers,
+    }, JSON.stringify(message), signal, progress)
+    if (res.status < 200 || res.status > 299) throw new HttpError(res.status)
     if (message.id === undefined) return {}
-    const bodies = res.headers.get('content-type')?.includes('text/event-stream')
+    const text = new TextDecoder().decode(res.body)
+    const bodies = res.headers['content-type']?.includes('text/event-stream')
       ? text.split('\n').filter((l) => l.startsWith('data:')).map((l) => l.slice(5))
       : [text]
-    const answer = bodies.map((b) => JSON.parse(b)).find((m) => m.id === message.id)
-    if (!answer) throw new Error(`o tether não respondeu a ${message.method}`)
-    if (answer.error) throw Object.assign(new Error(answer.error.message), { code: answer.error.code })
-    return { result: answer.result, sessionId: res.headers.get('mcp-session-id') }
+    const answer = bodies.map((b) => { try { return JSON.parse(b) } catch { return undefined } }).find((m) => m?.id === message.id)
+    if (!answer) throw Object.assign(new Error(`o tether não respondeu a ${message.method}`), { unanswered: true })
+    // -32000: the session ended with this request under way.
+    if (answer.error) throw Object.assign(new Error(answer.error.message), { code: answer.error.code, unanswered: answer.error.code === -32000 })
+    return { result: answer.result, sessionId: res.headers['mcp-session-id'] }
+  }
+
+  /**
+   * One POST, with no deadline: `{ status, headers, body }` with the body whole. A redirect comes back as the answer it is. Each
+   * request has a connection of its own (`agent: false`), so none goes out on one that the server is about to close.
+   */
+  #send(url, headers, body, signal, progress) {
+    return new Promise((resolve, reject) => {
+      const fail = (e) => {
+        signal.removeEventListener('abort', abort)
+        reject(Object.assign(new Error(`não consegui falar com o tether (${e.code || e.name})`), { unanswered: true }))
+        req.destroy()
+      }
+      const abort = () => fail({ name: signal.reason?.name ?? 'AbortError' })
+      const secure = url.protocol === 'https:'
+      const req = (secure ? httpsRequest : httpRequest)(url, { method: 'POST', headers, agent: false })
+      req.on('socket', (socket) => {
+        socket.setKeepAlive(true, PEER_CHECK_MS)
+        socket.once(secure ? 'secureConnect' : 'connect', () => { progress.sent = true })
+      })
+      req.on('error', fail)
+      // After an answer or an error this changes nothing; without either, nothing else would end the wait.
+      req.on('close', () => fail({ code: 'ECONNRESET' }))
+      req.on('response', (res) => {
+        const chunks = []
+        res.on('data', (chunk) => { chunks.push(chunk) })
+        res.on('error', fail)
+        res.on('end', () => {
+          signal.removeEventListener('abort', abort)
+          resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) })
+        })
+      })
+      if (signal.aborted) return abort()
+      signal.addEventListener('abort', abort)
+      req.end(body)
+    })
   }
 
   /** A redirect comes back as the answer it is, never followed: the key goes to no other address. */
@@ -410,15 +505,15 @@ export class BeingClient {
 
   // ---- small things ---------------------------------------------------------------------------
 
-  /** The next live session; rejects on stop. With `signal` it is a call's wait: rejects also when that aborts or when replaced. */
-  #wait(signal) {
-    if (this.#stop.signal.aborted) return Promise.reject(new Error('o cliente está parado'))
+  /** The next live session; rejects on stop and on `signal`. The wait of a `call` rejects also when replaced. */
+  #wait({ call = false, signal } = {}) {
+    if (this.#stop.signal.aborted) return Promise.reject(new Error(STOPPED))
     return new Promise((resolve, reject) => {
-      const waiter = { resolve, reject, call: signal !== undefined }
+      const settle = (end) => (value) => { signal?.removeEventListener('abort', abort); end(value) }
+      const waiter = { resolve: settle(resolve), reject: settle(reject), call }
+      const abort = () => { if (this.#waiters.delete(waiter)) waiter.reject(signal.reason) }
       this.#waiters.add(waiter)
-      signal?.addEventListener('abort', () => {
-        if (this.#waiters.delete(waiter)) reject(new Error('sem conexão com o tether'))
-      }, { once: true })
+      signal?.addEventListener('abort', abort)
     })
   }
 
@@ -437,7 +532,7 @@ export class BeingClient {
     this.#stop.abort()
     this.#conn?.abort()
     this.#session = undefined
-    for (const w of this.#waiters) w.reject(new Error('o cliente está parado'))
+    for (const w of this.#waiters) w.reject(new Error(STOPPED))
     this.#waiters.clear()
     this.#state(state)
   }
