@@ -21,6 +21,12 @@ export const CMD = {
 export const TRAVEL_KEY = 'travel'
 export const TRAVEL_TITLE = 'O que eu crio viaja entre as minhas máquinas'
 
+/**
+ * Her "levar" of each kind (`extensions.sync.<key>`), saved in settings.json, never renamed. The screen that asks her writes it, so a
+ * kind is declared below only once it can travel; `channels` is only named here.
+ */
+export const TRAVEL_KIND_KEYS = { notes: 'travelNotes', boards: 'travelBoards', channels: 'travelChannels' } as const
+
 export const CATEGORY = 'Sincronização'
 
 export const manifest: ExtensionManifest = {
@@ -34,8 +40,20 @@ export const manifest: ExtensionManifest = {
       [TRAVEL_KEY]: {
         type: 'boolean', default: false, order: 1,
         title: TRAVEL_TITLE,
-        description: 'Hoje viajam as issues e os workflows: vão para o repositório da sincronização e aparecem nas suas outras máquinas. Os outros tipos ainda não viajam; quando um deles passar a viajar, o tether pergunta a você antes da primeira ida dele. O registro de hoje fica inteiro nesta máquina, sem mudança. Vale a partir do próximo início do tether: antes de levar qualquer coisa, ele procura segredos nos textos e pergunta a você sobre cada um. Vale também para as suas outras máquinas: cada uma leva o que é dela no próximo início. Depois de levadas, desligar não traz as issues de volta: o registro novo continua em uso, porque o que foi feito desde então só está nele.',
+        description: 'Hoje viajam as issues e os workflows: vão para o repositório da sincronização e aparecem nas suas outras máquinas. Os outros tipos (notas, quadros) o tether só leva depois de perguntar: ele pergunta a você antes da primeira ida de cada um. O registro de hoje das issues fica inteiro nesta máquina, sem mudança. Vale a partir do próximo início do tether: antes de levar qualquer coisa, ele procura segredos nos textos e pergunta a você sobre cada um. Vale também para as suas outras máquinas: cada uma leva o que é dela no próximo início. Depois de levadas, desligar não traz as issues de volta: o registro novo continua em uso, porque o que foi feito desde então só está nele.',
         houseEffect: 'From the next start of the tether, every issue and shared workflow of the house is carried to the repository of the sync, on her other machines too (each carries its own at its next start), and every agent reads and writes them there; turning it off afterwards does not bring them back. Other kinds of things ask her before their first trip.',
+      },
+      [TRAVEL_KIND_KEYS.notes]: {
+        type: 'boolean', default: false, order: 2,
+        title: 'Levar as minhas notas',
+        description: `Só vale com "${TRAVEL_TITLE}" ligado. As notas da pasta "Minhas notas" vão para o repositório da sincronização e aparecem nas suas outras máquinas; as notas dentro dos projetos não vão. Os arquivos continuam na mesma pasta. Desligar para de levar e de trazer: tudo o que está aqui fica, e o que já foi enviado continua no repositório.`,
+        houseEffect: 'With the travel setting on, every file of the person\'s own notes folder is sent to the repository of the sync and written on her other machines, and what changes there is written here. The repository keeps every version of what was sent.',
+      },
+      [TRAVEL_KIND_KEYS.boards]: {
+        type: 'boolean', default: false, order: 3,
+        title: 'Levar os meus quadros',
+        description: `Só vale com "${TRAVEL_TITLE}" ligado. Os quadros vão para o repositório da sincronização e aparecem nas suas outras máquinas. Desligar para de levar e de trazer: tudo o que está aqui fica, e o que já foi enviado continua no repositório.`,
+        houseEffect: 'With the travel setting on, the person\'s boards are sent to the repository of the sync and written on her other machines, and what changes there is written here. The repository keeps every version of what was sent.',
       },
     },
     commands: [
