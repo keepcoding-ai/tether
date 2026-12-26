@@ -15,7 +15,7 @@ import { SYNCED_FILE_MAX } from '../../../src/core/storage/areas.ts'
 import type { DaemonIo } from '../../../src/daemon/ext-api.ts'
 import { Held, type State } from '../../../src/daemon/records/mirror.ts'
 import { changedError, errorCode } from '../../../src/exec/atomic-write-async.ts'
-import { baseOf, freePath, nameKey, tooManyGone, travels, type NoteRef } from '../travel-rules.ts'
+import { baseOf, freePath, nameKey, tooManyGone, travels, type NoteRef, type VersionRef } from '../travel-rules.ts'
 
 interface Coming { name: string; disk: string; hash: string; /** The file it takes the place of. */ from?: string }
 interface Entry {
@@ -35,6 +35,8 @@ interface Entry {
   twin?: string
   /** A write of ours on its way. */
   coming?: Coming
+  /** She joined the two in this one, and it is taking the place of the note it is a version of, whose text was `was`. */
+  over?: { id: string; was: string }
 }
 
 /** The folder is not there, and it had notes. */
@@ -81,7 +83,8 @@ export class WorkingNotes {
   #taken = new Map<string, string>()
   #renames: { from: string; to: string }[] = []
   #pairs: { note: string; other: string }[] = []
-  #takeAway = new Set<string>()
+  #takeAway = new Map<string, { stays: string; was: string }>()
+  #refused = new Set<string>()
   /** Something was left for a later pass because it was being written. */
   busy = false
 
@@ -129,12 +132,18 @@ export class WorkingNotes {
   renamed(from: string, to: string): void { this.#renames.push({ from, to }) }
   /** `other` was made from `note` with the text that did not stay in it. */
   paired(note: string, other: string): void { this.#pairs.push({ note, other }) }
-  /** She joined the two: the other version leaves the folder at the next look. Says whether the two are a pair. */
-  merged(stays: string, goes: string): boolean {
+  /**
+   * She joined the two: `goes` leaves the folder at the next look, if its text still is `was`, and `stays` has the name of the note.
+   * Says whether the two are a pair.
+   */
+  merged(stays: string, goes: string, was: string): boolean {
     if (!this.pairs().some((p) => (p.note.id === stays && p.other.id === goes) || (p.note.id === goes && p.other.id === stays))) return false
-    this.#takeAway.add(goes)
+    this.#refused.delete(goes)
+    this.#takeAway.set(goes, { stays, was })
     return true
   }
+  /** It was not taken away, for it has another text. */
+  refused(goes: string): boolean { return this.#refused.delete(goes) }
   /** The ones that are gone were removed by her. */
   async removeGone(): Promise<void> {
     for (const [id, e] of this.#map) if (e.gone) await this.#put(id, { ...e, gone: undefined, removed: this.#stamp() })
@@ -143,10 +152,11 @@ export class WorkingNotes {
   // ---- what is told ----
 
   gone(): string[] { return [...this.#map].flatMap(([id, e]) => (e.gone ? [id] : [])) }
-  pairs(): { note: NoteRef; other: NoteRef }[] {
+  pairs(): { note: VersionRef; other: VersionRef }[] {
+    const version = (id: string, e: Entry): VersionRef => ({ ...this.#ref(id, e), hash: e.hash ?? '' })
     return [...this.#map].flatMap(([id, e]) => {
       const note = e.twin === undefined ? undefined : this.#map.get(e.twin)
-      return note && !e.removed && !e.gone && !note.removed && !note.gone ? [{ note: this.#ref(e.twin!, note), other: this.#ref(id, e) }] : []
+      return note && !e.removed && !e.gone && !note.removed && !note.gone ? [{ note: version(e.twin!, note), other: version(id, e) }] : []
     })
   }
   twin(id: string): string | undefined { return this.#map.get(id)?.twin }
@@ -216,6 +226,38 @@ export class WorkingNotes {
   }
 
   /**
+   * The version `id` takes the place of the note it is of: that note goes on being the same one on every machine, with this text, and
+   * the version is removed. So no machine ever has two files for one name, whatever arrives first. The entry says it (`over`) from
+   * before the first move to after the last: each step finds out by the disk whether it was done.
+   */
+  async #takePlace(id: string): Promise<void> {
+    const { io } = this.#d
+    const e = this.#map.get(id)!
+    const { id: over, was } = e.over!
+    const o = this.#map.get(over)
+    const leave = async (): Promise<void> => { this.#refused.add(over); await this.#put(id, { ...e, over: undefined }) }
+    if (!o || e.removed) return leave()
+    const [from, to] = [e.disk ?? e.name, o.disk ?? o.name]
+    const mine = await this.#hashOf(from)
+    const there = await this.#hashOf(to)
+    if (mine === undefined) {
+      // Moved already, or she took it away after a cut.
+      if (there === undefined || there === was) return leave()
+    } else {
+      if (there !== undefined) {
+        try { await this.#putAway(to, (b) => sha(b) === was) } catch (err) { if (errorCode(err) !== 'changed') throw err; return leave() }
+      }
+      // Written again meanwhile.
+      if (await io.exists(this.#path(to))) return leave()
+      await io.rename(this.#path(from), this.#path(to))
+    }
+    await this.#seen(over, { ...o, hash: mine ?? there!, gone: undefined, removed: undefined, coming: undefined }, to)
+    await this.#put(id, { ...e, over: undefined, gone: undefined, removed: this.#stamp() })
+    this.#d.wrote(this.#path(to), this.#path(from))
+    this.#d.wrote(this.#path(to))
+  }
+
+  /**
    * Looks at the folder and settles which file is which note. Answers the notes that are there. `back`: she wants the ones that are
    * gone, so a folder that is not there is one to be made.
    */
@@ -231,14 +273,24 @@ export class WorkingNotes {
         if (live(e) && (disk === from || disk.startsWith(`${from}/`))) await this.#put(id, rename(e, to + disk.slice(from.length)))
       }
     }
-    for (const id of this.#takeAway) {
+    for (const [id, e] of this.#map) if (e.over) await this.#takePlace(id)
+    for (const [id, { stays, was }] of this.#takeAway) {
       const e = this.#map.get(id)
+      const s = this.#map.get(stays)
       if (!e || !live(e)) { this.#takeAway.delete(id); continue }
       const disk = e.disk ?? e.name
-      await this.#putAway(disk, () => true).catch((err: unknown) => { if (errorCode(err) !== 'changed') throw err })
-      await this.#put(id, { ...e, gone: undefined, removed: this.#stamp() })
+      if (await this.#hashOf(disk) !== was) this.#refused.add(id)
+      else if (s && live(s) && s.twin === id) {
+        await this.#put(stays, { ...s, over: { id, was } })
+        await this.#takePlace(stays)
+      } else {
+        try {
+          await this.#putAway(disk, (b) => sha(b) === was)
+          await this.#put(id, { ...e, gone: undefined, removed: this.#stamp() })
+          this.#d.wrote(this.#path(disk))
+        } catch (err) { if (errorCode(err) !== 'changed') throw err; this.#refused.add(id) }
+      }
       this.#takeAway.delete(id)
-      this.#d.wrote(this.#path(disk))
     }
 
     let files: Map<string, Seen>

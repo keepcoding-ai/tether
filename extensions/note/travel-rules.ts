@@ -50,6 +50,8 @@ export const tooManyGone = (gone: number, of: number): boolean => gone > GONE_AT
 // ---- what is told ------------------------------------------------------------------------------
 
 export interface NoteRef { id: string; /** Its path inside the folder, as it is on this disk. */ name: string; /** Absolute. */ path: string }
+/** One of two versions; `hash` is of the text it had at the last look, so that an act over it can tell a newer one. */
+export interface VersionRef extends NoteRef { hash: string }
 export type HeldKind = SecretKind | 'nome-de-segredo'
 export interface HeldFinding { id: string; kind: HeldKind; /** A sure one always stays: nothing she says makes it go. */ sure: boolean }
 export interface HeldNote extends NoteRef {
@@ -73,7 +75,7 @@ export interface NotesTravel {
   sending?: { done: number; total: number }
   held: HeldNote[]
   /** Notes that changed on two machines: both are in the folder. `note` has the name, `other` is the version put beside it. */
-  conflicts: { note: NoteRef; other: NoteRef }[]
+  conflicts: { note: VersionRef; other: VersionRef }[]
   /** Notes that are not in the folder any more and nobody said were removed; nothing is done to them on any machine until she says. */
   gone?: { why: 'folder' | 'many'; count: number; /** The first ones. */ names: string[] }
   /** What could not be carried, and is tried again. */
@@ -87,7 +89,7 @@ export const SHOWN = 200
 
 /** What the band of the note at `path` says; none for most. `same`: whether two paths are the same file. */
 export type NoteBand =
-  | { kind: 'versions'; note: NoteRef; other: NoteRef }
+  | { kind: 'versions'; note: VersionRef; other: VersionRef }
   | { kind: 'held'; note: HeldNote; canGo: boolean }
 export function bandOf(t: NotesTravel | undefined, path: string, same: (a: string, b: string) => boolean): NoteBand | undefined {
   if (t?.state !== 'on') return undefined

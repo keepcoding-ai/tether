@@ -5,14 +5,14 @@ import assert from 'node:assert/strict'
 import { covered, drain, pass, Rig, shownButton, shownTexts, typeIn, type Note } from './support/note-panel-rig.ts'
 import { noteConflictSituation } from '../../extensions/note/situations.ts'
 import { followTravel, type TravelClient } from '../../extensions/note/travel-client.ts'
-import type { NotesTravel } from '../../extensions/note/travel-rules.ts'
+import type { NotesTravel, VersionRef } from '../../extensions/note/travel-rules.ts'
 
 let rig: Rig
 beforeEach(() => { mock.timers.enable({ apis: ['setTimeout'] }); mock.method(console, 'error', () => {}); rig = new Rig() })
 afterEach(() => { rig.closeAll(); mock.timers.reset(); mock.restoreAll() })
 
 const folder = (): string => rig.path.replace(/\\a\.md$/, '')
-const at = (name: string): { id: string; name: string; path: string } => ({ id: `id-${name}`, name, path: `${folder()}\\${name}` })
+const at = (name: string, hash = 'h1'): VersionRef => ({ id: `id-${name}`, hash, name, path: `${folder()}\\${name}` })
 const state = (o: Partial<NotesTravel> = {}): NotesTravel => ({ kind: 'notes', state: 'on', folder: folder(), elsewhere: false, held: [], conflicts: [], failed: [], counts: { held: 0, conflicts: 0, failed: 0 }, ...o })
 
 /** The window's side over notes of the rig and a tetherd that answers `now`. */
@@ -61,7 +61,7 @@ describe('the band', () => {
     assert.equal(shownButton(n, 'Já juntei: tirar a outra')!.disabled, true)
     await drain()
     await pass(1000)
-    assert.deepEqual(w.asked.at(-1), { name: 'travel-merged', args: { stays: 'id-a.md', goes: other.id } })
+    assert.deepEqual(w.asked.at(-1), { name: 'travel-merged', args: { stays: 'id-a.md', goes: other.id, seen: 'h1' } })
     assert.deepEqual(shownTexts(n).filter((t) => t.includes('versão') || t.includes('máquina')), [])
     assert.equal(shownButton(n, 'Ver lado a lado'), undefined)
   })
@@ -73,11 +73,37 @@ describe('the band', () => {
     const w = client(state({ conflicts: [{ note: at('b.md'), other }] }), [n])
     await drain()
     assert.ok(shownTexts(n).some((t) => t.includes('"b.md"')))
-    w.c.answer = () => { throw new Error('As duas versões mudaram; olhe de novo.') }
+    // The look that refuses is told before the refusal, with the other one's new text.
+    w.c.answer = () => {
+      w.c.state = state({ conflicts: [{ note: at('b.md', 'h2'), other }] })
+      w.events.get('travel')!({})
+      throw new Error('As duas versões mudaram; olhe de novo.')
+    }
     shownButton(n, 'Já juntei: tirar a outra')!.click()
     await drain()
     assert.ok(shownTexts(n).some((t) => t.startsWith('As duas versões mudaram; olhe de novo.')))
     assert.equal(shownButton(n, 'Já juntei: tirar a outra')!.disabled, false)
+    w.c.answer = () => state()
+    shownButton(n, 'Já juntei: tirar a outra')!.click()
+    await drain()
+    assert.deepEqual(w.asked.at(-1)!.args, { stays: 'id-a.md', goes: 'id-b.md', seen: 'h2' })
+    assert.deepEqual(shownTexts(n).filter((t) => t.includes('vers')), [])
+  })
+
+  test('joined in the other version: its tab, and the one of the note, are of the one file with the joined text', async () => {
+    const copy = `${folder()}\\a (outra versão).md`
+    rig.disk.set(rig.path, 'um')
+    rig.disk.set(copy, 'um e dois')
+    const [first, second] = [await rig.note(), await rig.note(copy)]
+    const w = client(state(), [first, second])
+    await drain()
+    rig.disk.delete(copy)
+    rig.disk.set(rig.path, 'um e dois')
+    w.events.get('travel-renamed')!({ from: copy, to: rig.path })
+    await first.onExternalChange()
+    await pass(3000)
+    assert.deepEqual([first, second].map((n) => [n.path, n.text, n.dirty]), [[rig.path, 'um e dois', false], [rig.path, 'um e dois', false]])
+    assert.deepEqual([rig.writes, rig.questions.length, rig.disk.has(copy)], [[], 0, false])
   })
 
   test('held: a doubtful one may go or stay; a sure one can only stay; answered, or with nothing travelling, no band', async () => {

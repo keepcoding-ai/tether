@@ -70,8 +70,11 @@ export interface NotesTravelling extends IDisposable {
   held(id: string, answer: HeldAnswer): Promise<NotesTravel>
   /** The notes that are gone: `removed`, by her, or `back`, she wants them. */
   gone(answer: 'removed' | 'back'): Promise<NotesTravel>
-  /** She joined the two versions in `stays`. */
-  merged(stays: string, goes: string): Promise<NotesTravel>
+  /**
+   * She joined the two versions in `stays`, which has the name of the note from then on; `goes` leaves the folder. `seen`: the hash
+   * of `goes` she was shown; with another text it stays (`changed`).
+   */
+  merged(stays: string, goes: string, seen: string): Promise<NotesTravel>
   /** Resolves when no pass is running nor waiting to. */
   settled(): Promise<void>
 }
@@ -379,9 +382,11 @@ export function openNotesTravel(d: TravelDeps): NotesTravelling {
       await run({ back: answer === 'back' })
       return snapshot()
     },
-    async merged(stays, goes) {
-      if (!needWork().merged(stays, goes)) throw new TravelRefusal('not-found', 'As duas versões mudaram; olhe de novo.')
+    async merged(stays, goes, seen) {
+      const w = needWork()
+      if (!w.merged(stays, goes, seen)) throw new TravelRefusal('not-found', 'As duas versões mudaram; olhe de novo.')
       await run()
+      if (w.refused(goes)) throw new TravelRefusal('changed', 'A outra mudou depois que este aviso apareceu, e por isso ficou. Olhe o que mudou nela antes de tirar.')
       return snapshot()
     },
     async settled() { while (running || timer) await (running ?? new Promise((r) => { setTimeout(r, 5) })) },

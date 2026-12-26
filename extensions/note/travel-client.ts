@@ -5,7 +5,7 @@ import type { TetherUi } from '../../app/renderer/ext-api.ts'
 import type { NoteBandView } from '../../app/renderer/note-panel.ts'
 import type { IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import { EXT_ID, TRAVEL_KEY, TRAVEL_KIND_KEYS } from '../sync/manifest.ts'
-import { bandView } from './travel-band.ts'
+import { bandView, type BandActs } from './travel-band.ts'
 import { bandOf, type NotesTravel } from './travel-rules.ts'
 
 interface OpenNote { readonly path: string; setPath(path: string): void; setBand(view: NoteBandView | undefined): void; settle(): Promise<boolean> }
@@ -32,15 +32,30 @@ export function followTravel(ui: Pick<TetherUi, 'daemon' | 'configuration' | 'op
   let state: NotesTravel | undefined
   let disposed = false
 
-  const draw = (note: OpenNote): void => note.setBand(bandView(bandOf(state, note.path, same), {
+  /** By the note that was to go. Kept here: the look that refuses may also draw the band again. */
+  const refusals = new Map<string, string>()
+
+  const draw = (note: OpenNote): void => {
+    const band = bandOf(state, note.path, same)
+    note.setBand(bandView(band, actsOf(note), band?.kind === 'versions' ? refusals.get(band.other.id) : undefined))
+  }
+  const actsOf = (note: OpenNote): BandActs => ({
     beside: path => ui.openers.open(path, { side: true, source: true }),
-    merged: async (stays, goes, goesPath) => {
+    merged: async (stays, goes) => {
       // What is still in an editor is not in the file that would be taken away, nor in the one that stays.
-      for (const n of [note, d.noteByPath(goesPath)]) if (n && !await n.settle()) throw new Error('Uma das duas ainda tem texto por gravar. Tente de novo.')
-      take(await ui.daemon.request<NotesTravel>('travel-merged', { stays, goes }))
+      for (const n of [note, d.noteByPath(goes.path)]) if (n && !await n.settle()) throw new Error('Uma das duas ainda tem texto por gravar. Tente de novo.')
+      try {
+        const next = await ui.daemon.request<NotesTravel>('travel-merged', { stays, goes: goes.id, seen: goes.hash })
+        refusals.delete(goes.id)
+        take(next)
+      } catch (e) {
+        refusals.set(goes.id, e instanceof Error ? e.message : String(e))
+        for (const n of d.notes()) draw(n)
+        throw e
+      }
     },
     held: async (id, say) => { take(await ui.daemon.request<NotesTravel>('travel-held', { id, say })) },
-  }))
+  })
   function take(next: NotesTravel): void {
     if (disposed) return
     state = next

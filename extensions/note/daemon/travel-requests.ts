@@ -9,7 +9,8 @@
 //   travel-both { note, other }          the editor kept both: `other` has the text that did not stay in `note`
 //   travel-held { id, say }              `carry`, it is no secret (refused `sure` when it surely is); `stay`, only here
 //   travel-gone { say }                  `removed`, she removed them; `back`, she wants them
-//   travel-merged { stays, goes }        she joined the two versions in `stays`; `goes` leaves the folder, on every machine
+//   travel-merged { stays, goes, seen }  she joined the two versions in `stays`; `goes` leaves the folder, on every machine, and the one
+//                                        left has the name of the note (refused `changed` when `goes` is not the text of hash `seen`)
 import { isAbsolute } from 'node:path'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import { DoorError } from '../../../src/daemon/door/port.ts'
@@ -36,6 +37,6 @@ export function registerTravelRequests(api: Pick<TetherDaemon, 'requests'>, trav
     on('travel-both', (a) => { travel.both(path(a, 'note'), path(a, 'other')) }),
     on('travel-held', (a) => travel.held(text(a, 'id'), oneOf(a, 'say', ['carry', 'stay']))),
     on('travel-gone', (a) => travel.gone(oneOf(a, 'say', ['removed', 'back']))),
-    on('travel-merged', (a) => travel.merged(text(a, 'stays'), text(a, 'goes'))),
+    on('travel-merged', (a) => travel.merged(text(a, 'stays'), text(a, 'goes'), text(a, 'seen'))),
   ]
 }

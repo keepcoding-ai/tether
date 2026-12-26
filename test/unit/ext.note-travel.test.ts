@@ -223,11 +223,71 @@ describe('changed on both', () => {
       assert.deepEqual([here?.kind, here?.kind === 'versions' && here.other.name, beside?.kind === 'versions' && beside.other.name], ['versions', copy, name])
     }
     const { note, other: o } = (await b.t.state()).conflicts[0]!
-    await assert.rejects(b.t.merged(note.id, 'x'), { code: 'not-found' })
-    await b.t.merged(note.id, o.id)
+    await assert.rejects(b.t.merged(note.id, 'x', o.hash), { code: 'not-found' })
+    await b.t.merged(note.id, o.id, o.hash)
     await rest(a, b)
     for (const n of [a, b]) { assert.deepEqual(Object.keys(await n.all()), ['v/Roteiro.md']); assert.deepEqual((await n.t.state()).conflicts, []) }
     assert.equal(Object.values(await filesIn(join(b.m.home, 'note-local', 'removidas'))).length, 1)
+  })
+
+  test('joined in the other version: it has the name of the note on both machines, and the first text is kept away', async () => {
+    const [a, b] = await two({ 'v/Roteiro.md': 'um' })
+    await a.write('v/Roteiro.md', 'de a')
+    await b.write('v/Roteiro.md', 'de b')
+    await rest(a, b)
+    const { note, other: copy } = (await a.t.state()).conflicts[0]!
+    const first = await a.read(note.name)
+    await a.write(copy.name, 'de a e de b')
+    a.wrote.length = 0
+    const s = await a.t.merged(copy.id, note.id, note.hash)
+    assert.deepEqual([await a.all(), s.conflicts], [{ 'v/Roteiro.md': 'de a e de b' }, []])
+    assert.deepEqual(a.wrote[0], { path: note.path, from: copy.path })
+    assert.deepEqual(Object.values(await filesIn(join(a.m.home, 'note-local', 'removidas'))), [first])
+    await rest(a, b)
+    for (const n of [a, b]) { assert.deepEqual(await n.all(), { 'v/Roteiro.md': 'de a e de b' }); assert.deepEqual((await n.t.state()).conflicts, []) }
+    assert.ok(Object.values(await filesIn(join(b.m.home, 'note-local', 'antes'))).includes(first))
+    // It is the same note as ever: written on either side, it arrives as itself.
+    await b.write('v/Roteiro.md', 'mais')
+    await rest(a, b)
+    assert.deepEqual(await a.all(), { 'v/Roteiro.md': 'mais' })
+  })
+
+  test('the one to be taken away changed since she was shown it: refused in words, nothing moves, and the new look lets her', async () => {
+    const [a, b] = await two({ 'Roteiro.md': 'um' })
+    await a.write('Roteiro.md', 'de a')
+    await b.write('Roteiro.md', 'de b')
+    await rest(a, b)
+    for (const back of [false, true]) {
+      const pair = (await a.t.state()).conflicts[0]!
+      const [stays, goes] = back ? [pair.note, pair.other] : [pair.other, pair.note]
+      await a.write(goes.name, `outro texto ${back}`)
+      await sleep(QUIET + 5)
+      const before = await a.all()
+      await assert.rejects(a.t.merged(stays.id, goes.id, goes.hash), (e: Error & { code: string }) => e.code === 'changed' && /mudou/.test(e.message))
+      assert.deepEqual(await a.all(), before)
+    }
+    const { note, other: copy } = (await a.t.state()).conflicts[0]!
+    await a.t.merged(copy.id, note.id, note.hash)
+    await rest(a, b)
+    for (const n of [a, b]) assert.deepEqual(await n.all(), { 'Roteiro.md': 'outro texto true' })
+  })
+
+  test('joined here while the other machine goes on writing the first: its text is not lost', async () => {
+    const [a, b] = await two({ 'Roteiro.md': 'um' })
+    await a.write('Roteiro.md', 'de a')
+    await b.write('Roteiro.md', 'de b')
+    await rest(a, b)
+    const { note, other: copy } = (await a.t.state()).conflicts[0]!
+    await b.write('Roteiro.md', 'b continua')
+    await b.rest()
+    await a.t.merged(copy.id, note.id, note.hash)
+    const joined = await a.read('Roteiro.md')
+    await rest(a, b)
+    // Two other versions of the same minute have one name, which each disk may number.
+    for (const n of [a, b]) {
+      const all = await n.all()
+      assert.deepEqual([all['Roteiro.md'], Object.values(all).sort()], [joined, [joined, 'b continua'].sort()])
+    }
   })
 
   test('the editor saves every 300 ms while a version arrives: nothing written is lost, and one other version is made', async () => {
@@ -333,10 +393,36 @@ describe('cuts', () => {
     assert.deepEqual(Object.values(all).sort(), [...texts].sort(), `cut ${n}`)
     return left <= 0
   }
+  /** The same for the join of two versions; what a cut left undone is asked for again, as she would. */
+  async function cutJoin(n: number, into: 'note' | 'other'): Promise<boolean> {
+    const [a, b] = await two({ 'Roteiro.md': 'um' })
+    await a.write('Roteiro.md', 'de a')
+    await b.write('Roteiro.md', 'de b')
+    await rest(a, b)
+    const join2 = async (): Promise<void> => {
+      const p = (await a.t.state()).conflicts[0]
+      if (p) await a.t.merged(p[into].id, p[into === 'note' ? 'other' : 'note'].id, p[into === 'note' ? 'other' : 'note'].hash)
+    }
+    const stays = await a.read((await a.t.state()).conflicts[0]![into].name)
+    let left = n
+    const hit = (): void => { if (--left === 0) throw new Error('caiu') }
+    a.onWrite = hit
+    const armed = (): void => { a.m.beforeWrite(() => { armed(); hit() }) }
+    armed()
+    await join2()
+    a.onWrite = undefined
+    a.start()
+    await rest(a, b)
+    await join2()
+    await rest(a, b)
+    for (const m of [a, b]) assert.deepEqual(await m.all(), { 'Roteiro.md': stays }, `cut ${n} ${m === a ? 'a' : 'b'}`)
+    return left <= 0
+  }
   /** Every write in its turn, a few homes at a time. Answers how many there were. */
-  async function cuts(act: (a: Notas, b: Notas) => Promise<void>, texts: string[]): Promise<number> {
+  const cuts = (act: (a: Notas, b: Notas) => Promise<void>, texts: string[]): Promise<number> => inTurn((n) => cut(n, act, texts))
+  async function inTurn(one: (n: number) => Promise<boolean>): Promise<number> {
     for (let n = 0; ; n += 8) {
-      const done = await Promise.all(Array.from({ length: 8 }, (_, i) => cut(n + i + 1, act, texts)))
+      const done = await Promise.all(Array.from({ length: 8 }, (_, i) => one(n + i + 1)))
       if (done.includes(false)) return n + done.filter((d) => d).length
     }
   }
@@ -347,6 +433,10 @@ describe('cuts', () => {
   test('what arrives: a new note, another name with another text, a removal', async () => {
     const n = await cuts(async (_, b) => { await b.write('Nova.md', 'nova'); await b.move('Roteiro.md', 'Plano.md'); b.t.renamed(join(b.folder, 'Roteiro.md'), join(b.folder, 'Plano.md')); await b.write('Plano.md', 'outro'); await b.remove('Lista.md') }, ['nova', 'outro'])
     assert.ok(n > 8, String(n))
+  })
+  for (const into of ['note', 'other'] as const) test(`two versions joined in ${into === 'note' ? 'the note' : 'the other one'}`, async () => {
+    const n = await inTurn((i) => cutJoin(i, into))
+    assert.ok(n > 5, String(n))
   })
   test('changed on both', async () => {
     const n = await cuts(async (a, b) => { await a.write('Roteiro.md', 'de a'); await b.write('Roteiro.md', 'de b') }, ['de a', 'de b', 'dois'])
