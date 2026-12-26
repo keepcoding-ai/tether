@@ -1,6 +1,8 @@
 // `agents list`: what the owner has: its desks with their panes, and the panes given to it outside them. Reading has no
 // inventory line and needs no hand: a pane it only sees is listed too (`relation: 'see'`). This is how an owner finds its way
 // again after compacting.
+import { clockOf } from '../../../../src/daemon/pause.ts'
+import type { SlotState } from '../../../../src/daemon/protocol.ts'
 import { computerOn } from '../../../computer/rules.ts'
 import { conductorRegistry } from '../../conductor-api.ts'
 import { OBJECT_KEYS, type LastAct } from '../../rules.ts'
@@ -52,6 +54,7 @@ function paneEntry(deps: VerbDeps, labelsOf: (paneId: string) => readonly { name
   else if (mark.suspended) entry.suspended = true
   if (mark.noSuspend) entry.noSuspend = true
   if (slot && computerOn(slot.ext, slot.profileId ? deps.api.profiles.get(slot.profileId)?.extensions : undefined)) entry.computer = true
+  if (slot?.work?.length) entry.work = slot.work
   if (last) entry.last = last
   const labels = labelsOf(paneId).map((l) => l.name)
   if (labels.length > 0) entry.labels = labels
@@ -62,7 +65,22 @@ function paneEntry(deps: VerbDeps, labelsOf: (paneId: string) => readonly { name
 const PAGE = 100
 const PAGE_MAX = 200
 
-const paneLine = (e: Record<string, unknown>): string => `  - ${e.name} (${e.kind ?? e.type}, ${e.asleep ? 'hibernada' : e.suspended ? 'suspensa' : e.turn === 'busy' ? 'em turno' : 'parada'})${e.labels ? ` [${(e.labels as string[]).join(', ')}]` : ''}`
+type Work = NonNullable<SlotState['work']>[number]
+
+const ENDED: Record<NonNullable<Work['end']>['how'], string> = { completed: 'bem', failed: 'com falha', killed: 'parado', unknown: 'sem saber como' }
+
+/** The tail of a pane's line: what still runs in the background or, with nothing running, what ended last. */
+function workNote(work: readonly Work[] = []): string {
+  const running = work.filter((w) => !w.end)
+  if (running.length > 0) return `; ao fundo: ${running.slice(0, 2).map((w) => `${w.title} desde ${clockOf(w.since)}`).join(', ')}${running.length > 2 ? ` e mais ${running.length - 2}` : ''}`
+  // The list is ordered by start, which is not the order of ending.
+  const last = work.filter((w) => w.end).sort((a, b) => Date.parse(a.end!.at) - Date.parse(b.end!.at)).at(-1)
+  if (!last?.end) return ''
+  const { how, code, at } = last.end
+  return `; ao fundo acabou: ${last.title}, ${ENDED[how]}${how === 'failed' && code !== undefined ? ` (código ${code})` : ''} às ${clockOf(at)}`
+}
+
+const paneLine = (e: Record<string, unknown>): string => `  - ${e.name} (${e.kind ?? e.type}, ${e.asleep ? 'hibernada' : e.suspended ? 'suspensa' : e.turn === 'busy' ? 'em turno' : 'parada'})${e.labels ? ` [${(e.labels as string[]).join(', ')}]` : ''}${workNote(e.work as Work[] | undefined)}`
 
 interface Owner { id: string; name: string }
 
@@ -119,7 +137,7 @@ async function listAll(deps: VerbDeps, who: string, q: { desk: string | undefine
 export const listVerb: VerbDef = {
   name: 'list',
   needsProof: false,
-  description: 'List what you own in the tether: your desks (each with its panes) and the panes given to you outside them. `relation` says what you may do with a pane: command, self (your own pane), or see (read only). `labels` are the labels it wears. `off` lists the abilities turned off for it. Use it to find your way again after compacting. When the person let you reach every desk, it lists them all, each desk and pane with its `owner` (null: the person), in pages: `next`, when there is one, is the `from` of the next page.',
+  description: 'List what you own in the tether: your desks (each with its panes) and the panes given to you outside them. `relation` says what you may do with a pane: command, self (your own pane), or see (read only). `labels` are the labels it wears. `work` lists the commands the pane left running in the background (title, since when, the path of its output, and how each ended): the pane may be idle and still have work. `off` lists the abilities turned off for it. Use it to find your way again after compacting. When the person let you reach every desk, it lists them all, each desk and pane with its `owner` (null: the person), in pages: `next`, when there is one, is the `from` of the next page.',
   help: 'Lista o que é seu: as mesas com as guias e as guias dadas a você.',
   input: { type: 'object', properties: { desk: { type: 'string', description: 'Only this desk (id or name).' }, all: { type: 'boolean', description: 'Also the panes you only see inside your desks (default: yes); false keeps only the ones you command.' }, label: { type: 'string', description: 'Only the panes wearing this label (name, case-insensitive).' }, from: { type: 'integer', description: 'Only when you reach every desk: where the page starts (the `next` of the page before).' }, limit: { type: 'integer', description: `Only when you reach every desk: how many desks and panes a page has (default ${PAGE}, at most ${PAGE_MAX}).` } } },
   async run(deps, caller, args) {

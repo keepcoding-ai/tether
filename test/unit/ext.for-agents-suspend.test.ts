@@ -153,6 +153,51 @@ describe('for-agents: suspend', () => {
     assert.equal(JSON.stringify(r.data).includes('"noSuspend":true'), true)
   })
 
+  describe('list: the commands a pane left running in the background', () => {
+    const at = (h: number, m: number): string => new Date(2026, 0, 5, h, m).toISOString()
+    const work = (title: string, since: string, end?: Record<string, unknown>): Record<string, unknown> => ({ id: title, kind: 'command', title, since, output: `/out/${title}.log`, ...(end ? { end } : {}) })
+    const listed = async (items?: Record<string, unknown>[]): Promise<{ line: string; entry: Record<string, unknown> }> => {
+      if (items) slot.work = items
+      const d = deps as unknown as { api: Record<string, unknown>; store: Record<string, unknown> }
+      d.api.objects = { get: () => undefined }
+      d.api.delivery = { pathOf: () => 'wait', pending: () => [] }
+      d.store.ownedDesks = () => []
+      d.store.ownedPanes = () => [[PANE, { owner: OWNER, since: '' }]]
+      d.store.deskFacts = () => ({})
+      ;(deps as unknown as { pending: unknown }).pending = { held: () => [], count: () => 0 }
+      const r = await listVerb.run(deps, caller, {}).catch(failOf)
+      return { line: r.text.split('\n').find((l) => l.startsWith('  - '))!, entry: (r.data as { panes: Record<string, unknown>[] }).panes[0]! }
+    }
+
+    test('one running: the pane is still idle and the line says what runs; the output path is only in the data', async () => {
+      const items = [work('build', at(9, 5))]
+      const r = await listed(items)
+      assert.match(r.line, /, parada\); ao fundo: build desde 09:05$/)
+      assert.deepEqual(r.entry.work, items)
+    })
+
+    test('three running: two titles and how many more', async () => {
+      const r = await listed([work('a', at(9, 0)), work('b', at(9, 1)), work('c', at(9, 2))])
+      assert.match(r.line, /; ao fundo: a desde 09:00, b desde 09:01 e mais 1$/)
+    })
+
+    test('none running, one ended well: only the latest to end is told', async () => {
+      const r = await listed([work('late', at(8, 0), { at: at(10, 30), how: 'completed', code: 0 }), work('soon', at(9, 0), { at: at(9, 30), how: 'killed' })])
+      assert.match(r.line, /; ao fundo acabou: late, bem às 10:30$/)
+    })
+
+    test('none running, one failed with a code', async () => {
+      const r = await listed([work('test', at(9, 0), { at: at(9, 45), how: 'failed', code: 2 })])
+      assert.match(r.line, /; ao fundo acabou: test, com falha \(código 2\) às 09:45$/)
+    })
+
+    test('no work: line and data as before', async () => {
+      const r = await listed()
+      assert.match(r.line, /, parada\)$/)
+      assert.equal('work' in r.entry, false)
+    })
+  })
+
   test('the app half answers the event through ui.panes.suspend', async () => {
     const seen: string[] = []
     const requests: unknown[] = []
