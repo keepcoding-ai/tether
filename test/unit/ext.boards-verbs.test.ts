@@ -59,7 +59,8 @@ const ID = 'b_0000000'
 describe('registration and input schemas', () => {
   test('six verbs in the `boards` namespace, with the arguments of VERB_ARGS and no `open`, no sort', async () => {
     const t = await bench()
-    assert.deepEqual([...t.verbs.keys()], ['create', 'list', 'read', 'set', 'order', 'hand'])
+    assert.deepEqual([...t.verbs.keys()], ['create', 'list', 'read', 'set', 'order', 'hand', 'hands', 'remove'])
+    assert.deepEqual([...t.verbs.values()].filter((v) => v.exits?.length === 0).map((v) => v.name), ['hands', 'remove'], 'only beings with the power of the person are offered these')
     assert.deepEqual(BOARD_VERBS.map((v) => v.name), ['create', 'list', 'read', 'set', 'order', 'hand'])
     for (const v of t.verbs.values()) assert.equal(v.ns, 'boards')
     for (const def of BOARD_VERBS) {

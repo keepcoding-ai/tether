@@ -70,11 +70,11 @@ export function restoreVision(issue: Issue, description: string, at: string, sta
 
 const WHY_MAX = 300
 
-/** What a read says of the mark, after the vision. `full`: the whole reason and the text of before. */
+/** What a read says of the mark, after the vision. `full`: the whole reason, the text of before and the exact moment, which names the change to who puts it back. */
 export function visionChangeLines(change: VisionChange | undefined, toName: string, full = false): string[] {
   if (change === undefined) return []
   return [
     `Visão mudada por ${change.byName} em ${change.at.slice(0, 16).replace('T', ' ')}: ${full ? change.why : cut(oneLine(change.why), WHY_MAX)} (${toName} ainda não viu a mudança)`,
-    ...full ? ['Como a visão era antes:', ...change.before.split(/\r?\n/).map((l) => (l.trim() === '' ? '' : `  ${l}`))] : [],
+    ...full ? [`Momento exato da mudança (at): ${change.at}`, 'Como a visão era antes:', ...change.before.split(/\r?\n/).map((l) => (l.trim() === '' ? '' : `  ${l}`))] : [],
   ]
 }

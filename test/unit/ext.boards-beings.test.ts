@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { activate as boards } from '../../extensions/boards/daemon.ts'
-import { BOARD_VERBS } from '../../extensions/boards/daemon/verbs.ts'
+import { BEING_BOARD_VERBS, BOARD_VERBS } from '../../extensions/boards/daemon/verbs.ts'
 import { activate as channels, channelsReady } from '../../extensions/channels/daemon.ts'
 import { activate as issues, issuesReady } from '../../extensions/issues/daemon.ts'
 import { type Being, BeingsBench, until } from './daemon.beings-bench.ts'
@@ -103,6 +103,33 @@ describe('boards: beings', () => {
     const house = (await b.byPane('s1', 'boards.create', { name: 'Da casa' })).data.board
     assert.equal((await record(house)).madeBy, undefined)
     assert.equal((await b.byPane('s1', 'boards.list')).data.total, 3)
+  })
+
+  test('a total being ends a delivery and removes a board, in its name; an isolated one finds neither verb, not even for its own board', async () => {
+    await b.does(ana, 'boards.hand', { board: hidden, agent: 's1', all: true })
+    await b.person('boards', 'set', { id: hidden, name: 'Dela' })
+    assert.equal((await b.does(ana, 'boards.hands', { board: hidden, agent: bia.id })).acted, false)
+    assert.deepEqual((await b.does(ana, 'boards.hands', { board: hidden, agent: 's1' })).ended, ['s1'])
+    const after = await record(hidden)
+    assert.deepEqual([after.hands, after.editedBy], [undefined, { id: ana.id, name: 'Ana' }])
+    assert.equal((await (await issuesReady())!.read(i1)).summary.owner, 's1', 'who directs each issue stays')
+    await b.does(ana, 'boards.hand', { board: hidden, agent: bia.id, all: true })
+    assert.deepEqual((await b.does(ana, 'boards.hands', { board: hidden })).ended, [bia.id])
+
+    const own = (await b.does(bia, 'boards.create', { name: 'Da Bia', filter: {} })).board
+    for (const { name } of BEING_BOARD_VERBS) {
+      const said = async (id: string): Promise<string> => JSON.stringify(await b.run(bia, id, { board: own, confirm: true })).replaceAll(id, 'X')
+      assert.equal(await said(`boards.${name}`), await said('boards.nope'), name)
+    }
+    const unsure = await b.run(ana, 'boards.remove', { board: hidden })
+    assert.equal(!unsure.ok && unsure.code, 'needs-confirm')
+    assert.ok(await record(hidden))
+    const nobody = await b.run(ana, 'boards.remove', { board: NOBODY, confirm: true })
+    assert.equal(!nobody.ok && nobody.code, 'no-board')
+    await b.does(ana, 'boards.remove', { board: hidden, confirm: true })
+    assert.equal((await b.does(ana, 'boards.list')).total, 1)
+    assert.match(b.runs().at(-1)!, new RegExp(`Ana.*boards\\.remove on board "${hidden}": ended ok`))
+    for (const exit of ['mcp', 'cli'] as const) assert.deepEqual(b.door.verbs.list(exit).filter((v) => v.verb.ns === 'boards').map((v) => v.verb.name), BOARD_VERBS.map((v) => v.name))
   })
 
   test('each act leaves one line in the log, with the board and not what was written', async () => {

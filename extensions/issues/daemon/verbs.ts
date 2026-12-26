@@ -24,8 +24,8 @@ import * as ops from './ops.ts'
 import { ACTIVITY_LINES, activityText, agentText, defaultRead, fullRead, hasPlanLines, itemText, PLAN_LEGEND, sectionText, toText } from './read-view.ts'
 import type { ListPage } from './store.ts'
 
-/** The verbs of the agents: `activity` of ARGS is the screen's, and `read` covers it for them. */
-export type VerbName = Exclude<ArgsName, 'activity' | 'path'>
+/** The verbs: `activity` of ARGS is the screen's, and `read` covers it for the agents. */
+export type VerbName = Exclude<ArgsName, 'activity'>
 
 export interface IssueVerbDef<N extends VerbName = VerbName> {
   name: N
@@ -571,6 +571,33 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
   }),
 ]
 
+/** What only beings with the person's power are offered, as functions: a pane gets none of these, neither as a tool nor on the command line. */
+export const BEING_ISSUE_VERBS: readonly IssueVerbDef[] = [
+  verb({
+    name: 'path',
+    beings: 'total',
+    needsProof: true,
+    description: 'Where the attachments of an issue are on this machine: the absolute path of the folder, or of the file `name`, to open or to read it. It does not say whether the file is there: `issues.read` lists the attachments.',
+    help: 'Diz onde estão os anexos de uma issue nesta máquina.',
+    docs: { issue: REF, name: 'The attachment, as `issues.read` lists it. Left out: the folder.' },
+    async run(ctx, _by, a) {
+      const { path } = await ops.attachmentPath(ctx, a)
+      return ok(path, { path })
+    },
+  }),
+  verb({
+    name: 'vision-restore',
+    beings: 'total',
+    houseEffect: 'The vision of the issue goes back to the text it had, for everyone, and its owner is told.',
+    houseTargets: ['issue', 'at'],
+    needsProof: true,
+    description: 'Put the vision of an issue back as it was before an agent changed it, while the change was not yet seen by whom the issue is for. `at` names the change you read: one made since then is refused (`vision-changed-again`). The rest of the description stays.',
+    help: 'Volta a visão de uma issue como era antes da mudança.',
+    docs: { issue: REF, at: 'The exact moment of the change (ISO), as `issues.read` with `all: true` says it.' },
+    async run(ctx, by, a) { return answer(await ops.restoreVisionOf(ctx, by, a)) },
+  }),
+]
+
 /** The one-line summary of the extension in the door's instructions (kept inside the client's cut): the owner's role comes first. */
 export const SUMMARY = 'A living work you and the person share. If you own one, you are its conductor: load skill tether:conduct-issue first; tether:issue is the tool manual.'
 
@@ -613,9 +640,9 @@ export const inputOf = (def: IssueVerbDef): Record<string, unknown> => inputSche
 /** Registers at once (the tools exist from the first `initialize`); a call waits for the record, which `ready` says. */
 export function registerIssueVerbs(api: Pick<TetherDaemon, 'verbs' | 'log'> & SightApi, ready: Promise<ops.IssuesCtx>): IDisposable[] {
   const out: IDisposable[] = []
-  for (const def of ISSUE_VERBS) {
+  for (const def of [...ISSUE_VERBS, ...BEING_ISSUE_VERBS]) {
     out.push(api.verbs.register({
-      ns: VERB_NS, name: def.name, description: def.description, help: def.help, input: inputOf(def), beings: def.beings,
+      ns: VERB_NS, name: def.name, description: def.description, help: def.help, input: inputOf(def), beings: def.beings, ...BEING_ISSUE_VERBS.includes(def) ? { exits: [] } : {},
       ...def.houseEffect ? { houseEffect: def.houseEffect, houseTargets: def.houseTargets ?? [] } : {}, ...def.textComplete ? { textComplete: true } : {}, ...def.positional ? { positional: def.positional } : {},
       run: async (caller, raw) => {
         if (!caller.proven && provingNeeded(def.needsProof, raw)) {

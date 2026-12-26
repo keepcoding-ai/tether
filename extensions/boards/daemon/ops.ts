@@ -166,10 +166,10 @@ export async function handOver(c: Pick<BoardsCtx, 'store' | 'now' | 'delivery' |
 }
 
 /** The board's deliveries as given (ending one, including the new ones, the undo of a hand-over); `cancel` takes back a notice still waiting. */
-export async function setHands(c: Pick<BoardsCtx, 'store' | 'delivery' | 'orders'>, raw: unknown): Promise<{ board: BoardRecord }> {
+export async function setHands(c: Pick<BoardsCtx, 'store' | 'delivery' | 'orders' | 'author'>, raw: unknown): Promise<{ board: BoardRecord }> {
   const a = readArgs('hands', raw)
   const before = mustBoard(c, a.id)
-  const board = await c.store.setHands(a.id, a.hands)
+  const board = await c.store.setHands(a.id, a.hands, c.author)
   // A delivery that ended takes its order notice with it; one whose issues changed (the late ones come in) tells the new order, once.
   for (const h of before.hands ?? []) if (!a.hands.some((x) => x.agent === h.agent)) c.orders?.forget(a.id, h.agent)
   c.orders?.touch(before, board)

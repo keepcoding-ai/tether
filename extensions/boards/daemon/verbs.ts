@@ -13,8 +13,9 @@ import { authorOfCaller } from '../../issues/daemon/verbs.ts'
 import { inputSchemaOf } from '../../../src/core/json-schema.ts'
 import { STAGE_MANY } from '../../issues/words.ts'
 import { lineOf, newBoardFilter, STAGES, type Filter } from '../filter-rules.ts'
+import { without } from '../hand-rules.ts'
 import { VERB_NS } from '../manifest.ts'
-import { readVerbArgs, VERB_ARGS, type BoardRecord, type VerbArgsName, type VerbArgsOf } from '../schema.ts'
+import { BoardError, readVerbArgs, VERB_ARGS, type BoardRecord, type VerbArgsName, type VerbArgsOf } from '../schema.ts'
 import { boardsSeenBy } from './beings.ts'
 import * as ops from './ops.ts'
 
@@ -187,6 +188,46 @@ export const BOARD_VERBS: readonly BoardVerbDef[] = [
   }),
 ]
 
+/** What only beings with the person's power are offered, as functions: a pane gets none of these, neither as a tool nor on the command line. */
+export const BEING_BOARD_VERBS: readonly BoardVerbDef[] = [
+  verb({
+    name: 'hands',
+    houseEffect: 'The agent no longer has the list, and a notice still waiting for it is taken back.',
+    houseTargets: ['board', 'agent'],
+    needsProof: true,
+    description: 'End the delivery of a board\'s list to an agent (`agent`), or every delivery of the board. Who directs each issue stays as it is, and the agent is not told. To hand the list over, or to add issues to a delivery, use `boards.hand`.',
+    help: 'Encerra a entrega da lista de um quadro.',
+    docs: { board: 'The board: its id or its `tether://board/…` link.', agent: 'Whose delivery ends: the slot id, or the name, as `boards.read` says it. Left out: all of them.' },
+    async run(c, a) {
+      const b = boardOf(c, a.board)
+      const hands = b.hands ?? []
+      const agent = a.agent
+      const byId = agent === undefined ? undefined : hands.find((h) => h.agent === agent)
+      const gone = agent === undefined ? hands : byId ? [byId] : hands.filter((h) => h.name === agent || nameOfSlot(c)(h.agent) === agent)
+      if (agent !== undefined && gone.length > 1) throw new BoardError('bad-arg', `hands: mais de um agente com esse nome tem a lista do quadro ${b.id}; diga o id de um deles: ${gone.map((h) => h.agent).join(', ')}`)
+      if (gone.length === 0) return ok(`Nada mudou no quadro “${b.name}” (${b.id}): ${agent === undefined ? 'a lista não está entregue a ninguém' : 'a lista não está com esse agente'}.`, { board: b.id, acted: false, ended: [] })
+      for (const h of gone) await ops.setHands(c, { id: b.id, hands: without(ops.readBoardRecord(c, { id: b.id }).hands ?? [], h.agent), cancel: h.id })
+      const names = gone.map((h) => nameOfSlot(c)(h.agent) || h.name)
+      return ok(`Lista do quadro “${b.name}” (${b.id}) tirada de ${names.join(', ')}. Quem dirige cada issue continua.`, { board: b.id, acted: true, ended: gone.map((h) => h.agent) })
+    },
+  }),
+  verb({
+    name: 'remove',
+    houseEffect: 'The board leaves the person\'s list and closes wherever it is open; nothing in the tether brings it back.',
+    houseTargets: ['board'],
+    needsProof: true,
+    description: 'Remove a board. The issues it shows stay as they are. No function restores it, so pass `confirm: true`; without it nothing is done.',
+    help: 'Remove um quadro (não volta).',
+    docs: { board: 'The board: its id or its `tether://board/…` link.', confirm: 'true: you are sure.' },
+    async run(c, a) {
+      const b = boardOf(c, a.board)
+      if (a.confirm !== true) return fail('needs-confirm', `nada foi removido: o quadro “${b.name}” (${b.id}) não volta. Chame de novo com confirm: true se é isso mesmo`)
+      await ops.removeBoard(c, { id: b.id })
+      return ok(`Removi o quadro “${b.name}” (${b.id}). As issues continuam como estavam.`, { board: b.id, removed: true })
+    },
+  }),
+]
+
 /** The door's instructions for the whole namespace: short, and never pushy. */
 /** The one-line summary of the extension in the door's instructions (kept inside the client's cut). */
 export const SUMMARY = 'Saved cuts of the issues (name, filter, view) the person opens on her screen; load skill tether:board.'
@@ -221,9 +262,9 @@ export const inputOf = (def: BoardVerbDef): Record<string, unknown> => inputSche
 /** Registers at once (the tools exist from the first `initialize`); a call waits for the record, which `ready` says. */
 export function registerBoardVerbs(api: Pick<TetherDaemon, 'verbs' | 'log'> & SightApi & Partial<Pick<TetherDaemon, 'delivery'>>, ready: Promise<ops.BoardsCtx>): IDisposable[] {
   const out: IDisposable[] = []
-  for (const def of BOARD_VERBS) {
+  for (const def of [...BOARD_VERBS, ...BEING_BOARD_VERBS]) {
     out.push(api.verbs.register({
-      ns: VERB_NS, name: def.name, description: def.description, help: def.help, input: inputOf(def), beings: true,
+      ns: VERB_NS, name: def.name, description: def.description, help: def.help, input: inputOf(def), ...BEING_BOARD_VERBS.includes(def) ? { beings: 'total' as const, exits: [] } : { beings: true as const },
       ...def.houseEffect ? { houseEffect: def.houseEffect, houseTargets: def.houseTargets ?? [] } : {}, ...def.textComplete ? { textComplete: true } : {}, ...def.positional ? { positional: def.positional } : {},
       run: async (caller, raw) => {
         if (!caller.proven && provingNeeded(def.needsProof, raw)) {

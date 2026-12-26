@@ -209,6 +209,10 @@ export const VERB_ARGS = {
   order: z.object({ board: RefOrLast, ids: z.array(z.string().min(1).max(200)).min(1).max(HAND_IDS_MAX) }).strict(),
   /** The list (or the issues named, or what the person has chosen) handed to an agent, as the screen's "Entregar a…" does. */
   hand: z.object({ board: RefOrLast, agent: z.string().min(1).max(200), ids: z.array(z.string().min(1).max(200)).min(1).max(HAND_IDS_MAX).optional(), all: z.boolean().optional() }).strict(),
+  /** The delivery of the list to an agent ended, or every one of the board, as the screen's "Tirar do…" and "Dispensar" do. */
+  hands: z.object({ board: Ref, agent: z.string().min(1).max(200).optional() }).strict(),
+  /** The board and the act say which: the one touched last is never meant here. */
+  remove: z.object({ board: Ref, confirm: z.boolean().optional() }).strict(),
 } as const
 export type VerbArgsName = keyof typeof VERB_ARGS
 export type VerbArgsOf<N extends VerbArgsName> = z.infer<(typeof VERB_ARGS)[N]>

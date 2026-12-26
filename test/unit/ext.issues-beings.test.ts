@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, test } from 'node:test'
 import { activate as channels, channelsReady } from '../../extensions/channels/daemon.ts'
 import { USER } from '../../extensions/channels/rules.ts'
 import { activate as issues, issuesReady } from '../../extensions/issues/daemon.ts'
-import { ISSUE_VERBS } from '../../extensions/issues/daemon/verbs.ts'
+import { BEING_ISSUE_VERBS, ISSUE_VERBS } from '../../extensions/issues/daemon/verbs.ts'
 import { type Being, BeingsBench, until } from './daemon.beings-bench.ts'
 
 const NOBODY = 'i_zzzzzzz'
@@ -163,6 +163,35 @@ describe('issues: beings', () => {
     assert.match(lines[0]!, new RegExp(`Ana.*issues\\.ask on issue "${hidden.id}": ended ok`))
     assert.match(lines[1]!, new RegExp(`Bia Luz.*issues\\.set on issue "${hidden.id}": ended "no-issue"`))
     assert.doesNotMatch(b.logs.join('\n'), /s3cret/)
-    for (const def of ISSUE_VERBS) assert.equal(def.houseEffect === undefined, ['list', 'read', 'link'].includes(def.name), def.name)
+    for (const def of [...ISSUE_VERBS, ...BEING_ISSUE_VERBS]) assert.equal(def.houseEffect === undefined, ['list', 'read', 'link', 'path'].includes(def.name), def.name)
+  })
+
+  test('a total being finds an attachment on the disk and puts a changed vision back, in its name; an isolated one finds neither verb', async () => {
+    const vision = (phrase: string): string => `## Visão\n\nComo a pessoa eu quero:\n- v1: ${phrase}`
+    await b.does(ana, 'issues.set', { issue: hidden.id, description: vision('ler'), to: 'user' })
+    await b.byPane('s1', 'issues.set', { issue: hidden.id, description: vision('s3cret'), why: 'mudou o rumo' })
+    const door = (await issuesReady())!
+    const change = (await door.read(hidden.id)).visionChange
+    assert.ok(change, 'the vision of the person was changed by an agent')
+    const at = /\(at\): (\S+)/.exec((await b.run(ana, 'issues.read', { issue: hidden.id, all: true }) as { output: { text: string } }).output.text)?.[1]
+    assert.equal(at, change.at, 'the read says the moment that names the change')
+    const from = b.runs().length
+    const early = await b.run(ana, 'issues.vision-restore', { issue: hidden.id, at: '2020-01-01T00:00:00.000Z' })
+    assert.equal(!early.ok && early.code, 'vision-changed-again')
+    await b.does(ana, 'issues.vision-restore', { issue: hidden.id, at })
+    const doc = await door.read(hidden.id)
+    assert.match(doc.description, /v1: ler/)
+    assert.deepEqual([doc.visionChange, doc.summary.updatedBy], [undefined, ana.id])
+    assert.match(b.runs().slice(from).at(-1)!, new RegExp(`Ana.*issues\\.vision-restore on issue "${hidden.id}", at .*: ended ok`))
+
+    await b.does(ana, 'issues.attach', { issue: hidden.id, name: 'a.txt', content: 'eA==' })
+    assert.match((await b.does(ana, 'issues.path', { issue: hidden.id, name: 'a.txt' })).path, /attachments[\\/]a\.txt$/)
+    const out = await b.run(ana, 'issues.path', { issue: hidden.id, name: '../../x' })
+    assert.equal(out.ok, false, 'a name is never a path')
+    for (const { name } of BEING_ISSUE_VERBS) {
+      const said = async (id: string): Promise<string> => JSON.stringify(await b.run(bia, id, { issue: hidden.id, at })).replaceAll(id, 'X')
+      assert.equal(await said(`issues.${name}`), await said('issues.nope'), name)
+    }
+    for (const exit of ['mcp', 'cli'] as const) assert.deepEqual(b.door.verbs.list(exit).filter((v) => v.verb.ns === 'issues').map((v) => v.verb.name), ISSUE_VERBS.map((v) => v.name))
   })
 })
