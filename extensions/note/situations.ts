@@ -61,3 +61,14 @@ export function noteConflictSituation(path: string, both = false): DialogSpec {
     guardTyping: true,
   }
 }
+
+/** The notes that are gone from the folder were removed by her: they leave the other machines too. */
+export function notesRemovedSituation(count: number): DialogSpec {
+  const one = count === 1
+  return {
+    situation: 'note.travel-removed', tone: 'warn', icon: 'trash', title: one ? 'Tirar a nota das outras máquinas também?' : `Tirar as ${count} notas das outras máquinas também?`,
+    message: one ? 'Ela não está mais na pasta desta máquina.' : 'Elas não estão mais na pasta desta máquina.',
+    choices: [{ id: 'removed', icon: 'trash', label: one ? 'Eu apaguei: tirar' : 'Eu apaguei: tirar todas', consequence: `${one ? 'Ela sai' : 'Elas saem'} da pasta de notas de todas as suas máquinas; o repositório guarda o que já recebeu.`, tone: 'destructive' }],
+    cancelLabel: 'Deixar como está',
+  }
+}

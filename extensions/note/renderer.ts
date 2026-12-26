@@ -26,10 +26,12 @@ import type { IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import { withInput } from '../command-input.ts'
 import { noteActs } from './agent-acts.ts'
 import { noteConflictChoice } from './conflict-choice.ts'
-import { noteConflictSituation, noteGitignoreSituation, noteSaveAsFailedSituation } from './situations.ts'
+import { noteConflictSituation, noteGitignoreSituation, notesRemovedSituation, noteSaveAsFailedSituation } from './situations.ts'
 import { htmlPreviewLayout, imagePreviewLayout, mdPreviewLayout, noteLayout, previewPaneOptions } from './layouts.ts'
 import type { NoteChannels } from './ipc.ts'
 import { followTravel } from './travel-client.ts'
+import { notesRow } from './travel-row.ts'
+import { travelFeed } from '../sync/renderer/travel-feed.ts'
 
 export { manifest } from './manifest.ts'
 
@@ -89,7 +91,12 @@ export function activate(ui: TetherUi): IDisposable[] {
   }
 
   const travel = followTravel(ui, { notes: () => notes.values(), noteByPath, previewsOf: path => previewsOf(path), writeBeside: (path, text) => ipc.invoke('writeBeside', path, text) })
-  subs.push(travel)
+  subs.push(travel, travelFeed.provide(notesRow({
+    state: travel.state, onDidChange: travel.onDidChange, look: travel.look, say: travel.say,
+    open: path => { void openNote(path) },
+    beside: (note, other) => { void openNote(note).then(() => ui.openers.open(other, { side: true, source: true, root: travel.state()?.folder ?? '' })) },
+    sureRemoved: async count => (await ui.dialogs.ask(notesRemovedSituation(count))).choice === 'removed',
+  })))
 
   const noteHost: NoteHost = {
     io,

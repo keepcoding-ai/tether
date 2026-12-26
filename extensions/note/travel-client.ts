@@ -16,6 +16,13 @@ export interface TravelClientDeps {
   writeBeside(path: string, text: string): Promise<{ ok: true; path: string } | { ok: false; message: string }>
 }
 export interface TravelClient extends IDisposable {
+  /** What tetherd last said. */
+  state(): NotesTravel | undefined
+  onDidChange(l: () => void): IDisposable
+  /** Tells tetherd to read the settings again, and counts the notes. Rejects with the words for her. */
+  look(): Promise<void>
+  /** A request whose answer is the state after it. Rejects with the words for her. */
+  say(name: string, args: unknown): Promise<void>
   /** Whether the note at `path` is one of those that travel. */
   has(path: string): boolean
   /** What the file at `path`, which is not there, is: `undefined` when it is not one of those that travel. */
@@ -33,6 +40,7 @@ const same = (a: string, b: string): boolean => plain(a) === plain(b)
 export function followTravel(ui: Pick<TetherUi, 'daemon' | 'configuration' | 'openers'>, d: TravelClientDeps): TravelClient {
   let state: NotesTravel | undefined
   let disposed = false
+  const listeners = new Set<() => void>()
 
   /** By the note that was to go. Kept here: the look that refuses may also draw the band again. */
   const refusals = new Map<string, string>()
@@ -56,12 +64,15 @@ export function followTravel(ui: Pick<TetherUi, 'daemon' | 'configuration' | 'op
         throw e
       }
     },
-    held: async (id, say) => { take(await ui.daemon.request<NotesTravel>('travel-held', { id, say })) },
+    held: (id, answer) => say('travel-held', { id, say: answer }),
   })
+  async function say(name: string, args?: unknown): Promise<void> { take(await ui.daemon.request<NotesTravel>(name, args)) }
   function take(next: NotesTravel): void {
     if (disposed) return
-    state = next
+    // The notes are counted only when it is asked for: until the next time, the last count holds.
+    state = next.total === undefined && state?.total !== undefined && next.state !== 'off' && same(next.folder, state.folder) ? { ...next, total: state.total } : next
     for (const n of d.notes()) { draw(n); void n.awaitedChanged() }
+    for (const l of [...listeners]) l()
   }
 
   let asking = false
@@ -95,12 +106,19 @@ export function followTravel(ui: Pick<TetherUi, 'daemon' | 'configuration' | 'op
   ]
   return {
     has, awaits, draw,
+    state: () => state,
+    onDidChange(l) { listeners.add(l); return { dispose: () => { listeners.delete(l) } } },
+    async look() {
+      await say('travel-look')
+      if (state?.state !== 'off') await say('travel', { count: true })
+    },
+    say,
     async keepBeside(path, text) {
       const r = await d.writeBeside(path, text)
       if (r.ok) tell('travel-both', { note: path, other: r.path })
       return r.ok ? { ok: true } : r
     },
     renamed(from, to) { if (has(from) || has(to)) tell('travel-renamed', { from, to }) },
-    dispose() { disposed = true; for (const s of subs) s?.dispose() },
+    dispose() { disposed = true; listeners.clear(); for (const s of subs) s?.dispose() },
   }
 }
