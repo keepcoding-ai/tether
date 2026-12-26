@@ -35,3 +35,20 @@ export async function openOutput(io: Pick<VerbApi['io'], 'realpath' | 'stat'>, o
     return { path, size: st.size, lastSign: new Date(st.mtimeMs).toISOString() }
   } catch (e) { return { why: whyUnread(e) } }
 }
+
+/** At most `free` operations at once; the others wait in order. */
+export class Lanes {
+  private free: number
+  private readonly waiting: (() => void)[] = []
+  constructor(free: number) { this.free = free }
+
+  async run<T>(op: () => Promise<T>): Promise<T> {
+    if (this.free > 0) this.free--
+    else await new Promise<void>((go) => { this.waiting.push(go) })
+    try { return await op() } finally {
+      const next = this.waiting.shift()
+      if (next) next()
+      else this.free++
+    }
+  }
+}

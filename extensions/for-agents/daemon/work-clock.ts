@@ -12,7 +12,7 @@ import { DoorError } from '../../../src/daemon/door/port.ts'
 import type { ExtRequestContext, TetherDaemon } from '../../../src/daemon/ext-api.ts'
 import type { SlotState, SlotWorkItem } from '../../../src/daemon/protocol.ts'
 import { WORK_SIGNS_REQUEST, WORK_STEPS_EVENT, WORK_WATCH_REQUEST, type WorkSigns, type WorkSteps } from '../work-steps-names.ts'
-import { BAD_PATH, openOutput, whyUnread } from './verbs/work-output.ts'
+import { BAD_PATH, Lanes, openOutput, whyUnread } from './verbs/work-output.ts'
 import { InvalidPlans, onPlansChanged, PIECE_BYTES, readPlans, type StepCount, type StepCounts, type WorkPlan } from './verbs/work-steps.ts'
 import type { WatchTimers } from './watch.ts'
 
@@ -57,23 +57,6 @@ interface Pane {
   loading?: boolean
   loadAgain?: boolean
   told?: boolean
-}
-
-/** At most `free` operations at once; the others wait in order. */
-class Lanes {
-  private free: number
-  private readonly waiting: (() => void)[] = []
-  constructor(free: number) { this.free = free }
-
-  async run<T>(op: () => Promise<T>): Promise<T> {
-    if (this.free > 0) this.free--
-    else await new Promise<void>((go) => { this.waiting.push(go) })
-    try { return await op() } finally {
-      const next = this.waiting.shift()
-      if (next) next()
-      else this.free++
-    }
-  }
 }
 
 const samePlan = (a: WorkPlan, b: WorkPlan): boolean => a.at === b.at && a.total === b.total && JSON.stringify(a.marks) === JSON.stringify(b.marks)
