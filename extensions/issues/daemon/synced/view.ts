@@ -55,7 +55,7 @@ export function openView(id: string, texts: ReadonlyMap<string, string>, local: 
   const { files, problems } = filesOf(parts)
   const names = new Map(files.map((f) => [f.id, f.name]))
   const { desk, ...bare } = parts.issue
-  const issue: Issue = desk !== undefined && local.desk?.name === desk ? { ...bare, desk: local.desk.id } : bare
+  const issue: Issue = desk === undefined ? bare : local.desk?.name === desk ? { ...bare, desk: local.desk.id } : { ...bare, deskName: desk }
   const nameOf = (i: Filed): string | undefined => names.get(i.file!)
   const doc: ItemsDoc = { ...parts.doc, deliverables: refiled(parts.doc.deliverables, nameOf), used: refiled(parts.doc.used, nameOf) }
   const plan = derivePlan(doc.plan)
@@ -66,9 +66,9 @@ export function openView(id: string, texts: ReadonlyMap<string, string>, local: 
 /** The parts an act has to write, in the order to write them, and what stays here. */
 export function changesOf(view: View, after: After, here: Here, names: PlaceNames): { write: Map<string, string>; local: IssueLocal } {
   const { parts, local } = view
-  const kept = after.issue.desk === view.issue.desk
+  const kept = after.issue.desk === view.issue.desk && after.issue.deskName === view.issue.deskName
   const deskName = kept ? parts.issue.desk : after.issue.desk === undefined ? undefined : names.desk?.(after.issue.desk) || after.issue.desk
-  const { desk: _, ...bare } = after.issue
+  const { desk: _, deskName: _away, ...bare } = after.issue
   const channel = after.issue.channel
   const channelName = channel === undefined || channel === view.issue.channel ? undefined : names.channel?.(channel)
   /** What an item pointed to stays as the part says it; a new one is the attachment of that name. */

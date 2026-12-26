@@ -28,13 +28,16 @@ export interface LocalArea {
   readonly root: string
   read(id: string): Promise<IssueLocal>
   write(id: string, local: IssueLocal): Promise<void>
+  /** The size and the date of its file, in one text; '' when there is none. */
+  stampOf(id: string): Promise<string>
 }
 
 export function openLocalArea(o: { io: DaemonIo; home: string; now: () => Date; log: (m: string) => void }): LocalArea {
   const root = join(o.home, 'issues-local')
   const pathOf = (id: string): string => join(root, 'issues', `${id}.json`)
-  /** For an issue this machine knows nothing of: a `rev` no window that is open can be ahead of. */
-  const unknown = (): IssueLocal => ({ v: 1, ...emptyLocal(), rev: Math.floor(o.now().getTime() / 1000) })
+  /** For an issue this machine knows nothing of: a `rev` no window that is open can be ahead of, the same one while this store is open. */
+  let first: number | undefined
+  const unknown = (): IssueLocal => ({ v: 1, ...emptyLocal(), rev: first ??= Math.floor(o.now().getTime() / 1000) })
   return {
     root,
     async read(id) {
@@ -49,5 +52,9 @@ export function openLocalArea(o: { io: DaemonIo; home: string; now: () => Date; 
       }
     },
     write: (id, local) => o.io.writeTextAtomic(pathOf(id), `${JSON.stringify(local, null, 1)}\n`),
+    stampOf: (id) => o.io.stat(pathOf(id)).then((s) => `${s.size}:${s.mtimeMs}`, (e: unknown) => {
+      if ((e as { code?: string } | null)?.code === 'ENOENT') return ''
+      throw e
+    }),
   }
 }

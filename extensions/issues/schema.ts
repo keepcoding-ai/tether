@@ -237,7 +237,7 @@ export const Issue = z.object({
 export type FrontMatter = Record<string, string | string[]>
 
 /** The front matter's key of each property, in the order they are written. */
-const KEY: Record<Exclude<keyof Issue, 'extra' | 'pause' | 'visionChange'>, string> = {
+const KEY: Record<Exclude<keyof Issue, 'extra' | 'pause' | 'visionChange' | 'deskName'>, string> = {
   id: 'id', number: 'number', title: 'title', owner: 'owner', ownerName: 'owner_name', to: 'to', toName: 'to_name',
   openedBy: 'opened_by', openedByName: 'opened_by_name', tags: 'tags', channel: 'channel', channelAt: 'channel_at', desk: 'desk', created: 'created', updated: 'updated', updatedBy: 'updated_by', updatedByName: 'updated_by_name',
   closedAt: 'closed', closedBy: 'closed_by', closedByName: 'closed_by_name', closedNote: 'closed_note', started: 'started',
@@ -686,7 +686,8 @@ export type Yours = z.infer<typeof Yours>
 export type Deliverable = z.infer<typeof Deliverable>
 export type Check = z.infer<typeof Check>
 export type ItemsDoc = z.infer<typeof ItemsDoc>
-export type Issue = z.infer<typeof Issue>
+/** `deskName`: the desk it is in, by name, when that desk is of another machine; there is no `desk` then. No file keeps it as such. */
+export type Issue = z.infer<typeof Issue> & { deskName?: string }
 export type SummaryPause = z.infer<typeof SummaryPause>
 export type Pause = z.infer<typeof Pause>
 export type VisionChange = z.infer<typeof VisionChange>

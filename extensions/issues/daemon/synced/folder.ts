@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto'
 import { limiter } from '../../../../src/core/limit.ts'
 import type { DaemonSynced, SyncedFile } from '../../../../src/daemon/ext-api.ts'
 import { RECORD } from '../../parts-rules.ts'
+import { markOf } from './index-file.ts'
 
 /** Files read at the same time, whoever asks: the disk lane is shared with the rest of tetherd. */
 const READS = 16
@@ -21,6 +22,8 @@ export interface FolderFiles {
   others: ReadonlyMap<string, number>
   /** The machines that wrote in its activity. */
   machines: ReadonlySet<string>
+  /** What the listing said of all of them (index-file.ts), taken before any was read; none after a write of ours. */
+  mark?: string
 }
 
 /** What a write of several parts did: `moved`, nothing was written, as one of them is not what was read; else which were, and what stopped it. */
@@ -47,7 +50,8 @@ export function openFolders(synced: DaemonSynced, machine: string): IssueFolders
     async read(id, last, listed) {
       const root = path(id, '')
       const [texts, seen, others, machines] = [new Map<string, string>(), new Map<string, SyncedFile>(), new Map<string, number>(), new Set<string>()]
-      const found = (listed ?? await files(id)).map((f) => ({ ...f, path: f.path.slice(root.length) }))
+      const all = listed ?? await files(id)
+      const found = all.map((f) => ({ ...f, path: f.path.slice(root.length) }))
       const read = await Promise.all(found.map(async (f): Promise<string | undefined> => {
         if (!PART.test(f.path)) return undefined
         const was = last?.seen.get(f.path)
@@ -58,7 +62,7 @@ export function openFolders(synced: DaemonSynced, machine: string): IssueFolders
         if (writer !== undefined) machines.add(writer)
         if (!PART.test(f.path)) { if (writer !== machine) others.set(f.path, f.size) } else if (read[i] !== undefined) { texts.set(f.path, read[i]); seen.set(f.path, f) }
       })
-      return { texts, seen, others, machines }
+      return { texts, seen, others, machines, mark: markOf(all, machine) }
     },
     async write(id, parts, read) {
       // One part is checked by its own write.
@@ -78,7 +82,7 @@ export function openFolders(synced: DaemonSynced, machine: string): IssueFolders
 }
 
 /** The reading after a write of ours, with no trip to the disk. */
-export function withWritten(read: FolderFiles, parts: ReadonlyMap<string, string>, others: ReadonlyMap<string, number> = new Map()): FolderFiles {
+export function withWritten({ mark: _, ...read }: FolderFiles, parts: ReadonlyMap<string, string>, others: ReadonlyMap<string, number> = new Map()): FolderFiles {
   return { ...read, texts: new Map([...read.texts, ...parts]), seen: new Map([...read.seen].filter(([path]) => !parts.has(path))), others: new Map([...read.others, ...others]) }
 }
 

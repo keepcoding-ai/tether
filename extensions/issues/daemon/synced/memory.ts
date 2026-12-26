@@ -1,4 +1,7 @@
-// What the store answers without a disk: the summary of every issue, by id, number and channel, and what the clock follows.
+// What the store answers without a disk: the summary of every open issue, by id, number and channel, and what the clock follows. Of
+// a closed one only what `#N`, the channels and the acts need stays here; its summary is in the index file (index-file.ts) and
+// passes through memory when a list asks for it, or while that file does not have it yet (`late`).
+import type { Row, Stamps, Which } from './index-file.ts'
 import type { IssueLocal } from './local.ts'
 import type { View } from './view.ts'
 import type { PartProblem } from '../../parts-rules.ts'
@@ -9,27 +12,68 @@ import { byNewest, haystackOf, pick } from '../list-query.ts'
 import type { ListPage, ListQuery, StoreOptions, Watched } from '../store.ts'
 
 /** An issue in memory. `print`: what was read of its folder when this was made. */
-export interface Entry { summary: Summary; haystack: string; watch?: Watch; problems: PartProblem[]; print: string; local: IssueLocal }
+export interface Entry {
+  number: number; created: string; channel?: string; closedAt?: string
+  problems: readonly PartProblem[]; print: string
+  /** Its files as they were when read; none after an act, until they are looked at again. */
+  stamps?: Stamps
+  /** Of an open one only. */
+  open?: { summary: Summary; haystack: string; watch?: Watch; local?: IssueLocal }
+}
+/** Gives the summaries of the closed issues, from the index file. */
+export type ReadClosed = () => Promise<ReadonlyMap<string, Summary>>
 
 export class IssueMemory {
   private readonly entries = new Map<string, Entry>()
   /** An issue with no number yet is not here. Two machines that numbered alone before they met may have given one number twice. */
   private readonly byNumber = new Map<number, Set<string>>()
   private readonly byChannel = new Map<string, Set<string>>()
+  private readonly late = new Map<string, Summary>()
+  private closed = 0
+  /** Which of the two files does not say what is here. */
+  readonly unsaved = new Set<Which>()
   private readonly o: { now: () => Date; log: (m: string) => void; ask?: StoreOptions['ask'] }
 
   constructor(o: { now: () => Date; log: (m: string) => void; ask?: StoreOptions['ask'] }) { this.o = o }
 
-  get size(): number { return this.entries.size }
+  /** Summaries in memory. */
+  get size(): number { return this.entries.size - this.closed + this.late.size }
   get(id: string): Entry | undefined { return this.entries.get(id) }
   ids(): string[] { return [...this.entries.keys()] }
-  readonly isClosed = (id: string): boolean => this.entries.get(id)?.summary.stage === 'closed'
+  readonly isClosed = (id: string): boolean => { const e = this.entries.get(id); return e !== undefined && e.open === undefined }
 
-  put({ summary, watch, problems, local }: View, print: string): void {
-    const { id, number, channel } = summary
-    const known = this.entries.get(id)?.summary.number === number
-    this.drop(id)
-    this.entries.set(id, { summary, haystack: haystackOf(summary), ...(watch ? { watch } : {}), problems, print, local })
+  /** The issue as it was read. `stamps`: its files then, when they are known. */
+  put({ summary, watch, problems, local }: View, print: string, stamps?: Stamps): void {
+    const was = this.entries.get(summary.id)
+    const isClosed = summary.stage === 'closed'
+    this.set(summary, { problems, print, ...(stamps ? { stamps } : {}), ...(isClosed ? {} : { open: { summary, haystack: haystackOf(summary), ...(watch ? { watch } : {}), local } }) })
+    if (was && was.print === print && stamps && was.stamps?.mark === stamps.mark && was.stamps.own === stamps.own && (was.open === undefined) === isClosed) return
+    if (isClosed) this.late.set(summary.id, summary)
+    this.unsaved.add(isClosed ? 'closed' : 'open')
+    // It left the other file.
+    if (was && (was.open === undefined) !== isClosed) this.unsaved.add(isClosed ? 'open' : 'closed')
+  }
+
+  /** The issue as the index has it. */
+  putRow({ summary, watch, print, mark, own }: Row): void {
+    this.set(summary, { problems: [], print, stamps: { mark, own }, ...(summary.stage === 'closed' ? {} : { open: { summary, haystack: haystackOf(summary), ...(watch ? { watch } : {}) } }) })
+  }
+
+  /** Its files were looked at, and it is what they say. */
+  stamp(id: string, stamps: Stamps): void {
+    const e = this.entries.get(id)
+    if (!e) return
+    e.stamps = stamps
+    this.unsaved.add(e.open ? 'open' : 'closed')
+  }
+
+  private set(summary: Summary, rest: Pick<Entry, 'problems' | 'print' | 'stamps' | 'open'>): void {
+    const { id, number, channel, created, closedAt } = summary
+    const known = this.entries.get(id)?.number === number
+    const late = this.late.get(id)
+    this.forget(id)
+    this.entries.set(id, { number, created, ...(channel === undefined ? {} : { channel }), ...(closedAt === undefined ? {} : { closedAt }), ...rest })
+    if (!rest.open) { this.closed++; if (late) this.late.set(id, late) }
     if (number > 0) {
       this.byNumber.set(number, (this.byNumber.get(number) ?? new Set()).add(id))
       const first = this.idOfNumber(number)!
@@ -38,19 +82,72 @@ export class IssueMemory {
     if (channel !== undefined) this.byChannel.set(channel, (this.byChannel.get(channel) ?? new Set()).add(id))
   }
 
-  drop(id: string): boolean {
-    const was = this.entries.get(id)?.summary
-    if (!was) return false
+  private forget(id: string): Entry | undefined {
+    const was = this.entries.get(id)
+    if (!was) return undefined
     this.entries.delete(id)
+    this.late.delete(id)
+    if (!was.open) this.closed--
     const out = <K>(map: Map<K, Set<string>>, key: K): void => { const ids = map.get(key); ids?.delete(id); if (ids?.size === 0) map.delete(key) }
     out(this.byNumber, was.number)
     if (was.channel !== undefined) out(this.byChannel, was.channel)
-    return true
+    return was
   }
+
+  drop(id: string): boolean {
+    const was = this.forget(id)
+    if (was) this.unsaved.add(was.open ? 'open' : 'closed')
+    return was !== undefined
+  }
+
+  // ---- what the index files get --------------------------------------------------------------
+
+  /** The rows of the open issues: the ones whose files were looked at since they changed, and that were taken whole. */
+  openRows(): Row[] {
+    return [...this.entries.values()].flatMap(({ open, stamps, print, problems }) => (open && stamps && problems.length === 0 ? [{ ...stamps, print, summary: open.summary, ...(open.watch ? { watch: open.watch } : {}) }] : []))
+  }
+
+  /** The same for the closed ones, over the rows the file has. `saved` is called once they are there. */
+  closedRows(there: readonly Row[]): { rows: Row[]; saved: () => void } {
+    const file = new Map(there.map((r) => [r.summary.id, r]))
+    const late = new Map(this.late)
+    const rows: Row[] = []
+    for (const [id, { open, stamps, print, problems }] of this.entries) {
+      const row = file.get(id)
+      const summary = late.get(id) ?? (row?.print === print ? row.summary : undefined)
+      // One with no row keeps its summary here: the file cannot give it.
+      if (open || !stamps || problems.length > 0 || !summary) late.delete(id)
+      else rows.push({ ...stamps, print, summary })
+    }
+    return { rows, saved: () => { for (const [id, s] of late) if (this.late.get(id) === s) this.late.delete(id) } }
+  }
+
+  /** The summaries of the closed issues: what the file has with what it does not have yet on top; and the ones nobody has. */
+  closedOver(there: readonly Row[]): { found: Map<string, Summary>; missing: string[] } {
+    const file = new Map(there.map((r) => [r.summary.id, r]))
+    const found = new Map<string, Summary>()
+    const missing: string[] = []
+    for (const [id, e] of this.entries) {
+      if (e.open) continue
+      const row = file.get(id)
+      const summary = this.late.get(id) ?? (row?.print === e.print ? row.summary : undefined)
+      if (summary) found.set(id, summary); else missing.push(id)
+    }
+    return { found, missing }
+  }
+
+  /** The summary of a closed issue the file should have and has not. */
+  keep(summary: Summary): void {
+    if (!this.isClosed(summary.id)) return
+    this.late.set(summary.id, summary)
+    this.unsaved.add('closed')
+  }
+
+  // ---- answers -------------------------------------------------------------------------------
 
   /** Of two with one number, the one that was born first. */
   idOfNumber(number: number): string | undefined {
-    const born = (id: string): string => `${this.entries.get(id)!.summary.created}|${id}`
+    const born = (id: string): string => `${this.entries.get(id)!.created}|${id}`
     return [...this.byNumber.get(number) ?? []].sort((a, b) => (born(a) < born(b) ? -1 : 1))[0]
   }
 
@@ -59,37 +156,48 @@ export class IssueMemory {
   readonly find: IssueFinder = (ref) => {
     const r = parseIssueRef(ref)
     const id = r.id ?? this.idOfNumber(r.number!)
-    const number = id === undefined ? undefined : this.entries.get(id)?.summary.number
+    const number = id === undefined ? undefined : this.entries.get(id)?.number
     return id === undefined || number === undefined ? undefined : { id, number, closed: this.isClosed(id) }
   }
 
   /** The summary as it leaves the store: a paused issue says whether it may come back now, and one stopped with nothing on the record when its owner is asked. Never stored. */
   readonly shown = (s: Summary): Summary => {
     if (s.pause) return { ...s, pause: { ...s.pause, canReturn: canReturn(s.pause, this.isClosed, this.o.now().getTime()) } }
-    const stopped = this.entries.get(s.id)?.watch?.stopped
+    const stopped = this.entries.get(s.id)?.open?.watch?.stopped
     const ask = stopped && this.o.ask?.(s, stopped)
     return ask ? { ...s, ask } : s
   }
 
-  list(q: ListQuery): Omit<ListPage, 'broken'> {
+  async list(q: ListQuery, readClosed: ReadClosed): Promise<Omit<ListPage, 'broken'>> {
     const picked = pick(q, this.isClosed, this.o.now().getTime())
-    for (const { summary, haystack } of this.entries.values()) if (!picked.openOnly || summary.stage !== 'closed') picked.take(summary, haystack)
+    const read = picked.needsClosed ? await readClosed() : undefined
+    // From here on nothing awaits: the open and the closed are taken in the same instant, whatever an act did meanwhile.
+    for (const [id, { open }] of this.entries) {
+      if (open) { picked.take(open.summary, open.haystack); continue }
+      const summary = read && (this.late.get(id) ?? read.get(id))
+      if (summary) picked.take(summary, haystackOf(summary))
+    }
+    if (!read) picked.counts.closed = picked.openOnly ? 0 : this.closed
     return picked.page(this.shown)
   }
 
-  followers(workflow: string): { open: Summary[]; closed: number } {
-    const all = [...this.entries.values()].map((e) => e.summary).filter((s) => s.wfFrom?.includes(workflow))
-    const open = all.filter((s) => s.stage !== 'closed').sort(byNewest)
-    return { open, closed: all.length - open.length }
+  followersOpen(workflow: string): Summary[] {
+    return this.openSummaries().filter((s) => s.wfFrom?.includes(workflow)).sort(byNewest)
+  }
+  async followersClosed(workflow: string, readClosed: ReadClosed): Promise<number> {
+    const read = await readClosed()
+    return this.ids().filter((id) => this.isClosed(id) && (this.late.get(id) ?? read.get(id))?.wfFrom?.includes(workflow)).length
   }
 
   useCounts(): Map<string, number> {
     const counts = new Map<string, number>()
-    for (const { summary } of this.entries.values()) if (summary.stage !== 'closed') for (const w of summary.wfFrom ?? []) counts.set(w, (counts.get(w) ?? 0) + 1)
+    for (const summary of this.openSummaries()) for (const w of summary.wfFrom ?? []) counts.set(w, (counts.get(w) ?? 0) + 1)
     return counts
   }
 
   watches(): Watched[] {
-    return [...this.entries.values()].flatMap(({ summary, watch }) => (summary.stage !== 'closed' && watch && (watch.holds.length > 0 || watch.stopped) ? [{ summary, watch }] : []))
+    return [...this.entries.values()].flatMap(({ open }) => (open?.watch && (open.watch.holds.length > 0 || open.watch.stopped) ? [{ summary: open.summary, watch: open.watch }] : []))
   }
+
+  private openSummaries(): Summary[] { return [...this.entries.values()].flatMap(({ open }) => (open ? [open.summary] : [])) }
 }

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { DaemonIo, DaemonSynced } from '../../src/daemon/ext-api.ts'
 import { fsIo, fsSyncedDisk, type SyncedDisk } from '../../src/daemon/ext-io.ts'
-import { createSynced } from '../../src/daemon/ext-synced.ts'
+import { createSynced, SyncedChanges } from '../../src/daemon/ext-synced.ts'
 
 export interface MemoryMachine {
   readonly home: string
@@ -14,8 +14,13 @@ export interface MemoryMachine {
   readonly io: DaemonIo
   readonly synced: DaemonSynced
   restart(): DaemonSynced
-  /** The files of `from`: changed only there they come, on both sides the ones of `from` stay. Answers the paths that changed. */
-  arrive(from: MemoryMachine, paths?: readonly string[]): Promise<string[]>
+  /**
+   * The files of `from`: changed only there they come, on both sides the ones of `from` stay. Answers the paths that changed; with
+   * `tell` the extension hears of them too, by `onDidChange`: with the paths, or with none (`all`).
+   */
+  arrive(from: MemoryMachine, paths?: readonly string[], tell?: 'paths' | 'all'): Promise<string[]>
+  /** The text of a file, changed by a hand that is not the store's; the same text gives it another date. */
+  edit(path: string, by: (text: string) => string): void
   failWrite(nth?: number): void
   beforeWrite(run: () => unknown, nth?: number): void
   /** The files this machine changed that gave way to the other's. */
@@ -31,7 +36,7 @@ export function memoryMachine(id: string): MemoryMachine {
   const home = mkdtempSync(join(tmpdir(), 'tether-memory-'))
   process.on('exit', () => rmSync(home, { recursive: true, force: true }))
   const folder = join(home, 'sync', 'extensions', 'issues')
-  const [mine, own] = [new Map<string, Buffer>(), new Map<string, string>()]
+  const [mine, own] = [new Map<string, Buffer>(), new Map<string, { text: string; mtimeMs: number }>()]
   const bases = new WeakMap<MemoryMachine, Map<string, Buffer>>()
   const clashes: string[] = []
   let armed: { left: number; run: () => unknown }[] = []
@@ -75,20 +80,30 @@ export function memoryMachine(id: string): MemoryMachine {
   const kept = (path: string): boolean => /issues-local[\\/]issues[\\/]/.test(path)
   const io: DaemonIo = {
     ...fsIo,
-    tryReadText: async (path) => (kept(path) ? own.get(path) : fsIo.tryReadText(path)),
-    writeTextAtomic: async (path, text) => { if (kept(path)) own.set(path, text); else await fsIo.writeTextAtomic(path, text) },
+    tryReadText: async (path) => (kept(path) ? own.get(path)?.text : fsIo.tryReadText(path)),
+    writeTextAtomic: async (path, text) => { if (kept(path)) own.set(path, { text, mtimeMs: time++ }); else await fsIo.writeTextAtomic(path, text) },
+    stat: async (path) => {
+      if (!kept(path)) return fsIo.stat(path)
+      const file = own.get(path)
+      if (!file) throw gone(path)
+      return { size: Buffer.byteLength(file.text), mtimeMs: file.mtimeMs, isFile: true, isDirectory: false }
+    },
   }
   let synced: DaemonSynced
+  let changes: SyncedChanges | undefined
   const restart = (): DaemonSynced => {
     armed = []
-    synced = createSynced({ id: 'issues', disk, folder: async () => join(home, 'sync'), trash: join(home, 'sync-trash'), machine: async () => id, connected: async () => true })
+    changes?.dispose()
+    changes = new SyncedChanges({ ask: () => {}, log: (msg) => console.error(msg) })
+    synced = createSynced({ id: 'issues', disk, changes, folder: async () => join(home, 'sync'), trash: join(home, 'sync-trash'), machine: async () => id, connected: async () => true })
     return synced
   }
   restart()
   const self: MemoryMachine = {
     home, io, clashes, restart,
     get synced() { return synced },
-    arrive: async (from, paths) => {
+    edit: (path, by) => set(path, Buffer.from(by(mine.get(path)!.toString('utf8')))),
+    arrive: async (from, paths, tell) => {
       const { mine: theirs, bases: others } = files.get(from)!
       const met = bases.get(from) ?? new Map<string, Buffer>()
       bases.set(from, met)
@@ -103,6 +118,7 @@ export function memoryMachine(id: string): MemoryMachine {
         told.push(path)
         if (there) met.set(path, there); else met.delete(path)
       }
+      if (tell && told.length > 0) changes!.arrived({ issues: tell === 'all' ? 'all' : told })
       return told
     },
     failWrite: (nth = 1) => self.beforeWrite(() => { throw new Error('injected failure') }, nth),

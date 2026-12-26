@@ -3,6 +3,7 @@
 //
 //   registros/<id>/registro.json, partes/, blocos/, anexos/, atividade/<machine>.jsonl     travels (parts-rules.ts, files.ts)
 //   <home>/issues-local/issues/<id>.json, abertos/, grandes/                               this machine's (local.ts, bytes.ts)
+//   <home>/issues-local/indice.json, fechadas.json                                         a cache of the summaries (index-file.ts)
 //
 // An act: the queue of its issue; the folder as it is now; the pure rule; which parts change; each one checked and then written over
 // what was read, in an order where stopping anywhere leaves an issue that makes sense; the activity; one event. A part another
@@ -10,31 +11,39 @@
 //
 // What changed here with nobody acting is told as `arrived` finds it, and also by whoever reads the issue: its `rev` goes up and the
 // event has no items, which a screen takes as "read it again".
+//
+// Start: the folder is listed once and compared with the index; an issue whose files are as the index saw them is served from it, and
+// every other one is read before `ready`. The index is written some time after the first change it does not have, whatever their
+// number. An act leaves its issue without stamps; they are taken when the index is written, by looking at the folder again, so what
+// another machine wrote in between is found and told, never recorded as known. A crash before that costs reading those issues again.
 import { randomUUID } from 'node:crypto'
 import { attachmentName } from '../../../../app/shared/tether-url.ts'
 import { defaultRandom } from '../../../../app/shared/records/ids.ts'
 import { createKeyedQueue } from '../../../../app/shared/records/keyed-queue.ts'
-import { mapLimit } from '../../../../src/core/limit.ts'
+import { limiter, mapLimit } from '../../../../src/core/limit.ts'
 import type { DaemonSynced, SyncedFile } from '../../../../src/daemon/ext-api.ts'
 import { addDeliverables, applyBlock, dropDeliveryFile } from '../../item-rules.ts'
 import { applyOutline } from '../../outline-rules.ts'
 import { idOfPath, isIssuePart, PLACE, RECORD, split, type Here, type PartProblem } from '../../parts-rules.ts'
 import type { ActResult } from '../../plan-rules.ts'
 import { entryOf, idMark, ISSUE_ID_RE, IssueError, ITEM_ID_RE, machineMark, markStarted, newIssueId, openIssue, touched, type Stamp, type Who } from '../../rules.ts'
-import { emptyItems, type ActivityEntry, type Issue, type IssueEvent, type ItemsDoc } from '../../schema.ts'
+import { emptyItems, type ActivityEntry, type Issue, type IssueEvent, type ItemsDoc, type Summary } from '../../schema.ts'
 import { setRules } from '../../workflow-rules.ts'
 import { attachFail, wantPlainName } from '../list-query.ts'
-import type { Acted, IssuesStore, StoreOptions } from '../store.ts'
+import { INDEX_FLUSH_MS, type Acted, type IssuesStore, type StoreOptions } from '../store.ts'
 import { appendActivity, readActivity } from './activity.ts'
 import { openBytes, type Put } from './bytes.ts'
 import { changed, fileBlock, fileNamed, filePart, nameFor, removedBy, type FilePart } from './files.ts'
 import { issueOfPath, isWhole, openFolders, printOf, withWritten, type FolderFiles, type IssueFolders, type Wrote } from './folder.ts'
+import { markOf, openIndexFiles, type IndexFiles, type Row } from './index-file.ts'
 import { openLocalArea, type Dated, type IssueLocal } from './local.ts'
 import { IssueMemory } from './memory.ts'
 import { changesOf, marksIn, openView, partName, placed, type After, type PlaceNames, type View } from './view.ts'
 
 /** Issues read together at start; the files of all of them share the lane of folder.ts. */
 const BOOT_CONCURRENCY = 16
+/** Issues looked at together, after acts on them, to write the index: nobody waits for it. */
+const SETTLE_CONCURRENCY = 4
 /** Issues whose texts stay in memory between two acts. */
 const HELD = 8
 /** How many times an act looks again when a part it writes was changed under it. */
@@ -47,7 +56,7 @@ export interface IssueNumbers {
   next(): number | undefined | Promise<number | undefined>
 }
 
-export interface SyncedStoreOptions extends Omit<StoreOptions, 'flushMs'> {
+export interface SyncedStoreOptions extends StoreOptions {
   synced: DaemonSynced
   numbers?: IssueNumbers
   /** What the channels and the desks of this machine are called: their names travel with the issue. */
@@ -61,6 +70,8 @@ export interface SyncedIssuesStore extends IssuesStore {
   problems(): (PartProblem & { id: string })[]
 }
 
+/** How to look at an issue. `fresh`: every part is read again; `named`: these are, whatever their dates say. `passing`: nobody is using it, its texts do not push others out of memory. */
+interface Look { fresh?: boolean; named?: ReadonlySet<string>; passing?: boolean }
 interface Loaded { files: FolderFiles; print: string; view: View }
 /** What an act leaves to write. `more`: parts of its own (attachments), after the ones the rules changed. */
 interface Step extends After {
@@ -74,6 +85,7 @@ interface Step extends After {
 const NOTHING = { changed: [], removed: [] } satisfies Partial<Step>
 
 const reasonOf = (e: unknown): string => (e as Error | null)?.message ?? String(e)
+const isNoIssue = (e: unknown): boolean => e instanceof IssueError && e.code === 'no-issue'
 const datedBy = ({ updated, updatedBy, updatedByName }: Dated): Dated => ({ updated, ...(updatedBy === undefined ? {} : { updatedBy }), ...(updatedByName === undefined ? {} : { updatedByName }) })
 const noIssue = (id: string): IssueError => new IssueError('no-issue', `a issue ${id} não existe; veja as que existem com \`list\``)
 
@@ -94,6 +106,13 @@ export function openSyncedIssuesStore(opts: SyncedStoreOptions): SyncedIssuesSto
   let machine = ''
   let folders!: IssueFolders
   let bytes!: ReturnType<typeof openBytes>
+  let index!: IndexFiles
+  /** Issues the index cannot have yet: an act wrote in them and their files were not looked at since. */
+  const loose = new Set<string>()
+  let timer: NodeJS.Timeout | undefined
+  let disposed = false
+  /** The issue being created: until it is whole it is nobody's news. */
+  let creating: string | undefined
 
   const emit = (e: IssueEvent): void => {
     const out = e.summary ? { ...e, summary: memory.shown(e.summary) } : e
@@ -106,9 +125,15 @@ export function openSyncedIssuesStore(opts: SyncedStoreOptions): SyncedIssuesSto
 
   const activityDir = (id: string): string => folders.path(id, 'atividade')
 
-  /** `hold`: keep its texts for the next act. */
-  function remember(id: string, loaded: Loaded, hold = true): void {
-    memory.put(loaded.view, loaded.print)
+  /** `hold`: keep its texts for the next act. `own`: the stamp of what this machine keeps of it, for who just took it. */
+  function remember(id: string, loaded: Loaded, { hold = true, own }: { hold?: boolean; own?: string } = {}): void {
+    const known = memory.get(id)
+    const mine = own ?? (known?.print === loaded.print ? known.stamps?.own : undefined)
+    const mark = loaded.files.mark
+    const stamps = mark === undefined || mine === undefined ? undefined : { mark, own: mine }
+    memory.put(loaded.view, loaded.print, stamps)
+    if (stamps) loose.delete(id); else loose.add(id)
+    indexChanged()
     unread.delete(id)
     held.delete(id)
     if (hold) held.set(id, loaded)
@@ -121,35 +146,48 @@ export function openSyncedIssuesStore(opts: SyncedStoreOptions): SyncedIssuesSto
     await local.write(id, next).catch((e: unknown) => log(`issues: o que só esta máquina sabe de ${id} não foi gravado: ${reasonOf(e)}`))
   }
 
-  async function load(id: string, o: { fresh?: boolean; listed?: readonly SyncedFile[] } = {}): Promise<Loaded | undefined> {
+  async function load(id: string, o: Look & { listed?: readonly SyncedFile[] } = {}): Promise<Loaded | undefined> {
     const last = o.fresh ? undefined : held.get(id)
-    const files = await folders.read(id, last?.files, o.listed)
+    const root = folders.path(id, '')
+    const files = await folders.read(id, last && o.named?.size ? { ...last.files, seen: new Map([...last.files.seen].filter(([path]) => !o.named!.has(root + path))) } : last?.files, o.listed)
     if (!isWhole(files)) return undefined
     const print = printOf(files)
     if (last?.print === print) return { ...last, files }
-    const view = openView(id, files.texts, memory.get(id)?.local ?? await local.read(id))
+    const view = openView(id, files.texts, held.get(id)?.view.local ?? memory.get(id)?.open?.local ?? await local.read(id))
     return view && { files, print, view }
   }
 
   /** The issue as its folder is now. What is not as this store last knew it is told: somebody else wrote it. */
-  async function current(id: string, o: { fresh?: boolean } = {}): Promise<Loaded> {
+  async function current(id: string, o: Look = {}): Promise<Loaded> {
+    const hold = !o.passing || held.has(id)
     const found = ISSUE_ID_RE.test(id) ? await load(id, o) : undefined
     if (!found) {
       held.delete(id)
-      if (memory.drop(id)) emit({ id, rev: 0 })
+      loose.delete(id)
+      if (memory.drop(id)) { indexChanged(); emit({ id, rev: 0 }) }
       throw noIssue(id)
     }
     const known = memory.get(id)
-    if (known?.print === found.print) { remember(id, found); return found }
+    if (known?.print === found.print) { remember(id, found, { hold }); return found }
     const was = found.view.local
     const next = { ...was, rev: was.rev + 1 }
     const view = openView(id, found.files.texts, next)!
     const loaded = { ...found, view }
-    remember(id, loaded)
+    remember(id, loaded, { hold })
     tellProblems(id, view.problems, known?.problems)
     await keepLocal(id, next, was)
+    await settled(id, loaded)
     emit({ id, rev: view.doc.rev, summary: view.summary, description: true, attachments: true })
     return loaded
+  }
+
+  /** The stamps of an issue just read, with nothing of ours written in its folder since. In its queue. */
+  async function settled(id: string, { files }: Loaded): Promise<void> {
+    if (files.mark === undefined || !memory.get(id)) return
+    const own = await local.stampOf(id).catch(() => undefined)
+    if (own === undefined) return
+    memory.stamp(id, { mark: files.mark, own })
+    loose.delete(id)
   }
 
   function tellProblems(id: string, problems: readonly PartProblem[], before: readonly PartProblem[] = []): void {
@@ -158,28 +196,136 @@ export function openSyncedIssuesStore(opts: SyncedStoreOptions): SyncedIssuesSto
 
   // ---- start ---------------------------------------------------------------------------------
 
-  /**
-   * Every issue of the folder, read once, a few at a time. The place of an index kept between two starts: given what it knew of each
-   * file (`SyncedFile`), only the issues that differ need `load`; the others go to `memory` as the index has them.
-   */
+  /** Every issue of the folder: from the index when its files are as it saw them, else read, a few at a time. */
   async function boot(): Promise<void> {
     machine = await synced.machine()
     folders = openFolders(synced, machine)
     bytes = openBytes({ io, synced, root: local.root, machine, path: folders.path })
-    const listed = new Map<string, SyncedFile[]>()
-    for (const f of await folders.files()) {
-      const id = issueOfPath(f.path)
-      if (id !== undefined && ISSUE_ID_RE.test(id)) listed.set(id, [...listed.get(id) ?? [], f])
-    }
-    const found = await mapLimit([...listed], BOOT_CONCURRENCY, async ([id, files]) => {
-      try { return [id, await load(id, { listed: files })] as const } catch (e) {
+    index = openIndexFiles({ io, root: local.root, machine, log })
+    const [open, closed, files] = await Promise.all([index.read('open'), index.read('closed'), folders.files()])
+    // Cut between its two files, a write leaves an issue in both: the one that is as the folder says is the good one.
+    const rows = new Map<string, Row[]>()
+    for (const row of [...open, ...closed]) rows.set(row.summary.id, [...rows.get(row.summary.id) ?? [], row])
+    const served = { open: 0, closed: 0 }
+    await mapLimit([...byIssue(files)], BOOT_CONCURRENCY, async ([id, listed]) => {
+      try {
+        const own = await local.stampOf(id)
+        const mark = markOf(listed, machine)
+        const known = rows.get(id)
+        const row = known?.find((r) => r.mark === mark && r.own === own)
+        if (row) { memory.putRow(row); served[row.summary.stage === 'closed' ? 'closed' : 'open']++; return }
+        const found = await load(id, { listed })
+        if (!found) return
+        // A window may still have it as it was: what changed with nobody here to tell it counts as an arrival.
+        const missed = known !== undefined && known.every((r) => r.print !== found.print)
+        const next = { ...found.view.local, rev: found.view.local.rev + 1 }
+        remember(id, missed ? { ...found, view: openView(id, found.files.texts, next)! } : found, { hold: false, own })
+        tellProblems(id, found.view.problems)
+        if (missed) { await keepLocal(id, next, found.view.local); await settled(id, found) }
+      } catch (e) {
         unread.set(id, reasonOf(e))
         log(`issues: ${id} ficou fora da lista. ${reasonOf(e)}`)
-        return undefined
       }
     })
-    for (const f of found) if (f?.[1]) { remember(f[0], f[1], false); tellProblems(f[0], f[1].view.problems) }
+    if (served.open !== open.length) memory.unsaved.add('open')
+    if (served.closed !== closed.length) memory.unsaved.add('closed')
+    indexChanged()
   }
+
+  function byIssue(files: readonly SyncedFile[]): Map<string, SyncedFile[]> {
+    const out = new Map<string, SyncedFile[]>()
+    for (const f of files) {
+      const id = issueOfPath(f.path)
+      if (id === undefined || !ISSUE_ID_RE.test(id)) continue
+      const own = out.get(id)
+      if (own) own.push(f); else out.set(id, [f])
+    }
+    return out
+  }
+
+  // ---- the index -----------------------------------------------------------------------------
+
+  /** It is written after the delay, once for all that changes until then. */
+  function indexChanged(): void {
+    if (timer !== undefined || disposed || (loose.size === 0 && memory.unsaved.size === 0)) return
+    timer = setTimeout(() => {
+      timer = undefined
+      writeIndex().catch((e: unknown) => log(`issues: o índice das issues não foi gravado (${reasonOf(e)}); a próxima mudança tenta de novo e, sem ela, o próximo início relê as issues mudadas`))
+    }, opts.flushMs ?? INDEX_FLUSH_MS)
+    timer.unref()
+  }
+
+  /** `quick`: an issue whose texts are not in memory is left for the next start to read. */
+  const writeIndex = (quick = false): Promise<void> => queue('\0index', async () => {
+    clearTimeout(timer)
+    timer = undefined
+    await mapLimit([...loose].filter((id) => !quick || held.has(id)), SETTLE_CONCURRENCY, (id) => queue(id, async () => {
+      if (loose.has(id)) await settled(id, await current(id, { passing: true }))
+    }).catch((e: unknown) => { if (!isNoIssue(e)) log(`issues: ${id} fica fora do índice por enquanto: ${reasonOf(e)}`) }))
+    // The closed ones first: cut between the two, an issue that just closed is in both files, and only one is as the folder says.
+    for (const which of ['closed', 'open'] as const) {
+      if (!memory.unsaved.has(which)) continue
+      const there = which === 'closed' ? await index.read('closed') : []
+      memory.unsaved.delete(which)
+      const { rows, saved } = which === 'closed' ? memory.closedRows(there) : { rows: memory.openRows(), saved: () => {} }
+      try { await index.write(which, rows) } catch (e) { memory.unsaved.add(which); throw e }
+      saved()
+    }
+  })
+
+  /** The summaries of the closed issues, for one answer; read in the lane of the index, so no write of it is half seen. */
+  const closedOnes = (): Promise<ReadonlyMap<string, Summary>> => queue('\0index', async () => {
+    const { found, missing } = memory.closedOver(await index.read('closed'))
+    if (missing.length === 0) return found
+    log(`issues: ${missing.length} fechada(s) sem resumo no índice (${missing.slice(0, 5).join(', ')}); lidas da pasta`)
+    await mapLimit(missing, BOOT_CONCURRENCY, (id) => queue(id, async () => {
+      const { summary } = (await current(id, { passing: true })).view
+      memory.keep(summary)
+      found.set(id, summary)
+    }).catch((e: unknown) => { if (!isNoIssue(e)) log(`issues: ${id} ficou fora desta lista: ${reasonOf(e)}`) }))
+    indexChanged()
+    return found
+  })
+
+  // ---- what arrives --------------------------------------------------------------------------
+
+  /** Issues to look at, each with the paths told of it, until its turn comes: what is told meanwhile is one look. */
+  const due = new Map<string, { named: Set<string>; done: Promise<void> }>()
+  const looks = limiter(BOOT_CONCURRENCY)
+
+  /** Outside the issue's queue until there is room, so an act on it does not wait for the others. */
+  function look(id: string, paths: readonly string[]): Promise<void> {
+    const waiting = due.get(id)
+    if (waiting) { for (const p of paths) waiting.named.add(p); return waiting.done }
+    const named = new Set(paths)
+    const done = looks(() => queue(id, async () => {
+      due.delete(id)
+      if (id !== creating) await current(id, { named, passing: true })
+    })).catch((e: unknown) => { if (!isNoIssue(e)) log(`issues: ${id} não foi relida depois do que chegou: ${reasonOf(e)}`) })
+    due.set(id, { named, done })
+    return done
+  }
+
+  async function arrived(paths?: readonly string[]): Promise<void> {
+    await ready
+    if (disposed) return
+    if (paths !== undefined) {
+      const told = new Map<string, string[]>()
+      for (const p of paths) { const id = issueOfPath(p); if (id !== undefined && ISSUE_ID_RE.test(id)) told.set(id, [...told.get(id) ?? [], p]) }
+      await Promise.all([...told].map(([id, own]) => look(id, own)))
+      return
+    }
+    // An issue whose files are as they were is not read. One an act just wrote in has no stamps: it is looked at.
+    const listed = byIssue(await folders.files())
+    const ids = [...new Set([...listed.keys(), ...memory.ids()])].filter((id) => {
+      const files = listed.get(id)
+      return files === undefined || memory.get(id)?.stamps?.mark !== markOf(files, machine)
+    })
+    await Promise.all(ids.map((id) => look(id, [])))
+  }
+
+  // Before the folder is listed: what arrives during the start waits for it and is compared after.
+  const listening = synced.onDidChange(({ paths }) => { arrived(paths).catch((e: unknown) => log(`issues: o que chegou de outra máquina não foi lido: ${reasonOf(e)}`)) })
 
   const ready = boot()
   // Whoever awaits it gets the failure; with nobody awaiting it must not be an unhandled rejection.
@@ -315,7 +461,7 @@ export function openSyncedIssuesStore(opts: SyncedStoreOptions): SyncedIssuesSto
 
     async list(q = {}) {
       await ready
-      return { ...memory.list(q), broken: unread.size }
+      return { ...await memory.list(q, closedOnes), broken: unread.size }
     },
 
     get: (id) => reading(id, ({ view }) => ({ issue: view.issue, description: view.description, doc: view.doc, summary: memory.shown(view.summary) })),
@@ -323,7 +469,7 @@ export function openSyncedIssuesStore(opts: SyncedStoreOptions): SyncedIssuesSto
     // One creation at a time: the number and the id are taken here, and the others only see the issue when it is whole.
     create: (input, who) => queue('\0create', async () => {
       await ready
-      const id = await freeId()
+      const id = creating = await freeId()
       const stamp = stampOf(who)
       const { issue: born, entries: opened } = openIssue({ ...input, id, number: 0 }, stamp)
       const empty = emptyItems(stamp)
@@ -352,6 +498,7 @@ export function openSyncedIssuesStore(opts: SyncedStoreOptions): SyncedIssuesSto
       const files: FolderFiles = { texts: parts, seen: new Map(), others: new Map(), machines: new Set([machine]) }
       const view = openView(id, parts, kept)!
       remember(id, { files, print: printOf(files), view })
+      creating = undefined
       // Nobody has it open yet: the items are not worth sending.
       emit({ id, rev: view.doc.rev, summary: view.summary })
       return answer(view, { changed: [...planned?.changed ?? [], ...full?.changed ?? [], ...flowed?.changed ?? []], removed: [], entries })
@@ -471,14 +618,14 @@ export function openSyncedIssuesStore(opts: SyncedStoreOptions): SyncedIssuesSto
 
     async usesOf(workflow, o = {}) {
       await ready
-      const { open, closed } = memory.followers(workflow)
-      return o.closed === false ? { open } : { open, closed }
+      const open = memory.followersOpen(workflow)
+      return o.closed === false ? { open } : { open, closed: await memory.followersClosed(workflow, closedOnes) }
     },
     async useCounts() { await ready; return memory.useCounts() },
     idOfNumber: (number) => memory.idOfNumber(number),
-    numberOf: (id) => memory.get(id)?.summary.number,
+    numberOf: (id) => memory.get(id)?.number,
     watches: () => memory.watches(),
-    closedAt: (id) => memory.get(id)?.summary.closedAt,
+    closedAt: (id) => memory.get(id)?.closedAt,
     issuesOfChannel: (channel) => memory.issuesOfChannel(channel),
     broken: () => [...unread].map(([id, reason]) => ({ id, reason })),
     memoryEntries: () => memory.size,
@@ -488,18 +635,18 @@ export function openSyncedIssuesStore(opts: SyncedStoreOptions): SyncedIssuesSto
       return () => { listeners.delete(listener) }
     },
 
-    async arrived(paths) {
-      await ready
-      const ids = new Set((paths ?? (await folders.files()).map((f) => f.path)).map(issueOfPath).filter((id): id is string => id !== undefined && ISSUE_ID_RE.test(id)))
-      if (paths === undefined) for (const id of memory.ids()) ids.add(id)
-      await mapLimit([...ids], BOOT_CONCURRENCY, (id) => queue(id, () => current(id, { fresh: true })).catch((e: unknown) => {
-        if (!(e instanceof IssueError && e.code === 'no-issue')) log(`issues: ${id} não foi relida depois do que chegou: ${reasonOf(e)}`)
-      }))
-    },
+    arrived,
     problems: () => memory.ids().flatMap((id) => memory.get(id)!.problems.map((p) => ({ id, ...p }))),
 
-    // Every act writes all it has to before it answers: there is no index to write yet.
-    flush: () => ready,
-    dispose: () => ready.catch(() => undefined),
+    async flush() {
+      await ready
+      await writeIndex()
+    },
+    async dispose() {
+      disposed = true
+      listening.dispose()
+      if (!await ready.then(() => true, () => false)) return
+      await writeIndex(true)
+    },
   }
 }

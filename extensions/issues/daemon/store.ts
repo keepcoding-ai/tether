@@ -48,6 +48,8 @@ import {
 } from '../schema.ts'
 import { attachFail, byNewest, haystackOf, pick, wantPlainName } from './list-query.ts'
 
+/** The shape of the summaries both records keep in their indexes: raised when what a summary carries changes, and every issue is read again. */
+export const SUMMARY_SHAPE = 6
 /** The index is written at most this long after the first change it does not have yet. */
 export const INDEX_FLUSH_MS = 5000
 /** Issues looked at together at boot: the disk lane is shared with the rest of tetherd. */
@@ -177,7 +179,7 @@ const reasonOf = (e: unknown): string => (e as Error | null)?.message ?? String(
 const sameTimes = (a: Times, b: Times): boolean => a.issue === b.issue && a.items === b.items
 const hashOf = (text: string): string => createHash('sha1').update(text).digest('base64url').slice(0, 16)
 /** The entry's marks, or undefined for an entry of the old format, of an older shape of summary, or open and without its watch (it has to be read again). Only shape 6 counts, for closed issues too: they also carry `started`. */
-const marksOf = (e: IndexEntry): Marks | undefined => (e.sizes && e.hashes && e.shape === 6 && (e.watch !== undefined || e.stage === 'closed') ? { mtimes: e.mtimes, sizes: e.sizes, hashes: e.hashes } : undefined)
+const marksOf = (e: IndexEntry): Marks | undefined => (e.sizes && e.hashes && e.shape === SUMMARY_SHAPE && (e.watch !== undefined || e.stage === 'closed') ? { mtimes: e.mtimes, sizes: e.sizes, hashes: e.hashes } : undefined)
 
 export function openIssuesStore(opts: StoreOptions): IssuesStore {
   const { io } = opts
@@ -275,7 +277,7 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
   // ---- the index -----------------------------------------------------------------------------
 
   const entryOf = (summary: Summary, marks: Marks, watch?: Watch): Entry => ({ summary, marks, haystack: haystackOf(summary), ...(watch ? { watch } : {}) })
-  const stored = (e: Entry): IndexFile['issues'][number] => ({ ...e.summary, ...e.marks, shape: 6, ...(e.watch ? { watch: e.watch } : {}) })
+  const stored = (e: Entry): IndexFile['issues'][number] => ({ ...e.summary, ...e.marks, shape: SUMMARY_SHAPE, ...(e.watch ? { watch: e.watch } : {}) })
 
   /** The entries of closed.json as they are on disk; a file that does not validate is logged and counts as empty. */
   async function readClosedFile(): Promise<ClosedFile['issues']> {

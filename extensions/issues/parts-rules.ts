@@ -32,8 +32,8 @@ export const idOfPath = (path: string): string | undefined => /^(?:partes|blocos
 const STAMP_KEYS = ['updated', 'updatedBy', 'updatedByName'] as const
 type StampKey = (typeof STAMP_KEYS)[number]
 const isStampKey = (key: string): boolean => (STAMP_KEYS as readonly string[]).includes(key)
-/** Where each property of the issue lives. Its stamp is not here: every part has one, and the issue's is the newest. */
-const PROP_PART: Record<Exclude<keyof Issue, StampKey>, string> = {
+/** Where each property of the issue lives. Its stamp is not here: every part has one, and the issue's is the newest. Nor `deskName`: here the desk goes by `desk` and `names`. */
+const PROP_PART: Record<Exclude<keyof Issue, StampKey | 'deskName'>, string> = {
   id: RECORD, title: RECORD, created: RECORD, openedBy: RECORD, openedByName: RECORD, extra: RECORD,
   number: NUMBER,
   started: STATE, pause: STATE, closedAt: STATE, closedBy: STATE, closedByName: STATE, closedNote: STATE,

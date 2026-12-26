@@ -271,10 +271,12 @@ export function setChannel(issue: Issue, channel: string | undefined, names: (id
  * the activity. What is already so counts as nothing. The owner is never looked at: changing the owner does not change the desk.
  */
 export function setDesk(issue: Issue, desk: string | undefined, names: (id: string) => string, stamp: Stamp): IssueResult {
-  if (desk === issue.desk) return { issue, entries: [] }
-  const { desk: _was, ...rest } = issue
+  // One of another machine has only a name here: it can be taken out, or changed for one of this machine.
+  const away = issue.desk ? undefined : issue.deskName
+  if (desk === issue.desk && away === undefined) return { issue, entries: [] }
+  const { desk: _was, deskName: _name, ...rest } = issue
   const next: Issue = { ...rest, ...(desk ? { desk } : {}), ...touched(stamp) }
-  const text = !issue.desk ? `levou a issue para a mesa ${names(desk!)}` : !desk ? `tirou a issue da mesa ${names(issue.desk)}` : `trocou a issue da mesa ${names(issue.desk)} para ${names(desk)}`
+  const text = !issue.desk && desk ? `levou a issue para a mesa ${names(desk)}` : !desk ? `tirou a issue da mesa ${away ?? names(issue.desk!)}` : `trocou a issue da mesa ${names(issue.desk!)} para ${names(desk)}`
   return { issue: next, entries: [entryOf(stamp, 'desk', text)] }
 }
 
