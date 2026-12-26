@@ -42,7 +42,7 @@ Dentro da pasta que viaja:
 - **Campos que só fazem sentido juntos ficam no mesmo arquivo:** é ele que ganha ou perde inteiro.
 - **`registro.json` é a prova de que a coisa chegou inteira.** Um envio grande vai em passos, e a outra máquina pode receber uma coisa em pedaços. Os arquivos vão em ordem alfabética do caminho, e numa coisa nova o `registro.json` é o último da pasta dela (`anexos`, `atividade`, `partes`, `registro.json`). Pasta sem ele ainda não está pronta, ou foi removida: não a mostre. Para valer:
   - não crie na pasta da coisa nome que venha depois de `registro.json` na ordem alfabética;
-  - ao criar a coisa, grave o `registro.json` por último: a sincronização pode passar entre duas gravações.
+  - ao criar a coisa, grave o `registro.json` por último: a sincronização pode passar entre duas gravações. `writeNew([[caminho, dado], …])` cria todos numa chamada só, mais rápido, e grava o último da lista depois dos outros: ponha o `registro.json` no fim.
 
   Uma coisa que já existia e mudou pode ser vista pela metade até o ciclo seguinte.
 - **Anexo não muda.** Versão nova é anexo novo, com id novo.
@@ -61,7 +61,7 @@ Dentro da pasta que viaja:
 8. **O aviso é automático, nos dois sentidos**, como abaixo. Grave uma vez por gesto da pessoa.
 
 ### Um ato em vários arquivos
-Nada grava vários arquivos de uma vez, e a sincronização pode passar entre duas gravações.
+Nada muda vários arquivos de uma vez (`writeNew` só cria, e também não é um ato único), e a sincronização pode passar entre duas gravações.
 1. Antes de gravar, releia todos e confira com o que você tinha lido.
 2. Grave numa ordem em que parar em qualquer ponto deixe um estado válido. O arquivo que anuncia o ato vai por último.
 3. `changed` na primeira gravação: nada foi feito; releia e refaça. `changed` depois dela: pare, releia tudo e diga à pessoa o que foi feito e o que não foi.
@@ -152,11 +152,11 @@ O original fica intocado até a prova. Cada passo só começa com o anterior con
 | 6. Comparar | arquivo por arquivo: contagem do passo 2, anexos por hash, registros e atividade campo a campo, lidos de volta do disco | zero diferenças; uma só já para a migração |
 | 7. Varrer | procure segredo e campo com caminho absoluto na cópia, **antes** de levá-la: o que entra na pasta sincronizada sai sozinho em cerca de 30 s | nada encontrado; caminho citado em prosa da pessoa fica, e não para a migração |
 | 8. Provar | faça a prova da seção 9 com essa cópia | a segunda casa de teste mostra a mesma contagem e o mesmo conteúdo |
-| 9. Levar | reserve todo bloco que tenha número em uso (seção 4) e grave a cópia com `api.synced.write(…, { was: null })`, o `registro.json` de cada coisa por último | relida por `api.synced`, é igual à cópia; cada número em uso cai num bloco com reserva. Não espere `isSent`: sem rede, a troca ficaria parada. Só um número **novo** espera a confirmação (seção 4) |
+| 9. Levar | reserve todo bloco que tenha número em uso (seção 4) e grave a cópia com `api.synced.writeNew`: numa chamada tudo o que não é `registro.json`, e só depois dela, noutra, os `registro.json` | relida por `api.synced`, é igual à cópia; cada número em uso cai num bloco com reserva. Não espere `isSent`: sem rede, a troca ficaria parada. Só um número **novo** espera a confirmação (seção 4) |
 | 10. Trocar | a extensão passa a ler e gravar só na área nova; uma marca na área local diz que migrou | abrir de novo não migra outra vez; criar e mudar uma coisa só mexe na área nova |
 
 - **Falhou até o passo 8:** a extensão segue no original e nada se perdeu. Corrija e repita do 4.
-- **O ponto sem volta é o primeiro `registro.json` enviado,** porque a outra máquina já pode tê-lo mudado. Com a sincronização ligada, conte desde que ele foi gravado. Anote na área local que o passo 9 começou: dali em diante a migração se termina na próxima vez que a extensão ativar, e nunca se desfaz. Ao repetir, `changed` quer dizer que o arquivo já está lá: deixe-o como está.
+- **O ponto sem volta é o primeiro `registro.json` enviado,** porque a outra máquina já pode tê-lo mudado. Com a sincronização ligada, conte desde que ele foi gravado. Anote na área local que o passo 9 começou: dali em diante a migração se termina na próxima vez que a extensão ativar, e nunca se desfaz. Ao repetir, `writeNew` pula o que já está igual (`there`) e termina o resto; `changed` traz em `paths` os que já têm outro conteúdo: deixe-os como estão e repita sem eles.
 - Leia e grave num lugar só: gravar nos dois cria duas verdades. Cada máquina migra o que é dela. Os ids aleatórios juntam tudo sem choque; os números podem colidir (seção 4).
 - Apagar o original é decisão da pessoa, depois da prova.
 
