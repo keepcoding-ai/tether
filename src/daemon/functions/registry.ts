@@ -10,7 +10,9 @@
 // ends at once when that connection closes.
 //
 // What a being reaches is decided here and nowhere else, by asking door/reach.ts and never by a rule of its own: what exists for
-// it (`exists`: in the search, in `describe` and in `run` alike) and what it may act on (`refusalFor`).
+// it (`exists`: in the search, in `describe` and in `run` alike) and what it may act on (`refusalFor`). A being of total reach
+// (the kind `person`) has the person's power: nothing it asks is refused for its reach, and an id that does not exist is
+// answered by the act itself.
 //
 // A function with a `houseEffect` leaves a trace in tetherd's log: who ran it, with what, and how it ended.
 //
@@ -35,6 +37,8 @@ const LOG_INPUT_MAX = 400
 export const HOUSE_MARK = ' [affects the whole house]'
 /** What a being must reach for the functions of scope `house` to exist for it. */
 const HOUSE = { kind: 'house', id: 'house' }
+/** What a being reaches when it has all the power the person has. */
+const PERSON = { kind: 'person', id: 'person' }
 const HOSTS: readonly AppFunctionHost[] = ['main', 'window']
 
 /** Who runs a function. It is always an agent: what it starts in the background is never the person's. */
@@ -235,12 +239,13 @@ export class FunctionRegistry {
   }
 
   /**
-   * Why a being may not run it with this input, or, when it acts on the desk on the screen, that desk. A verb runs in the
+   * Why a being may not run it with this input, or, when it acts on the desk on the screen, that desk. One of total reach is
+   * never refused, and no desk is named for it: it acts on whichever is on the screen, as the person does. A verb runs in the
    * being's scope (VerbRegistry.run), which shows it only what the being reaches.
    */
   private refusalFor(e: Entry, { verb }: FunctionCaller, args: Record<string, unknown>): { refusal?: FunctionOutcome; desk?: string } {
     const being = verb.being?.id
-    if (being === undefined || e.from === 'verb') return {}
+    if (being === undefined || e.from === 'verb' || this.reach.sees(being, PERSON)) return {}
     if (e.info.scope === 'desk' && e.info.undeclaredInput && Object.keys(args).length > 0) {
       return { refusal: { ok: false, code: 'undeclared-input', message: `Nothing was run: ${e.info.id} does not declare what it accepts, so it runs only without ${Object.keys(e.info.input.properties ?? {}).join(', ')}.` } }
     }

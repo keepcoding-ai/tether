@@ -19,7 +19,7 @@ import { DaemonClient } from '../../src/daemon/client.ts'
 import { claim, findProcesses, killOwned, type Owned } from '../kill.ts'
 
 type Json = Record<string, any>
-declare const window: { __tether: { desks(): { id: string }[]; slots(): { slotId: string }[]; openSlot(slotId: string): Promise<void>; switchDesk(id: string): void; activeDesk(): string; deskOf(id: string): string | undefined } }
+declare const window: { __tether: { desks(): { id: string }[]; slots(): { slotId: string }[]; openSlot(slotId: string): Promise<void>; switchDesk(id: string): void; activeDesk(): string; activeId(): string | undefined; text(slotId: string): string; deskOf(id: string): string | undefined } }
 
 const root = resolve(import.meta.dirname, '..', '..')
 const daemonEntry = join(import.meta.dirname, 'functions-flight-daemon.ts')
@@ -481,20 +481,23 @@ async function flight(): Promise<void> {
     }
     need(await page!.locator('dialog[open]').count() === 0, 'a box opened')
     need((await deskIds()).join() === before.join(), 'the desks changed')
-    // The being of total reach, on its own desk: a command runs. The next one, tetherd not having heard of the change yet, is stopped by the window.
+    // The being of total reach acts on whichever desk is on the screen, also right after the person changes it.
     await page!.evaluate(id => window.__tether.switchDesk(id), ownDesk)
     await sleep(1_500)
     // A pane opened away from the screen is not the active one until the person goes to it.
     await page!.locator(`.tether-tab[data-slot="${slotId}"]:visible`).first().click()
     await sleep(300)
     const details = await reach('barra de status do painel', i => i.id.startsWith('command.') && i.scope === 'desk')
+    const guests = await tool('run', { id: details.id, input: { arg: hers.desk } }, guest)
+    need(guests.error && guests.data.code === 'undeclared-input', `an arg nobody declared, by guest: ${short(guests.data)}`)
     const loose = await tool('run', { id: details.id, input: { arg: hers.desk } })
-    need(loose.error && loose.data.code === 'undeclared-input', `an arg nobody declared: ${short(loose.data)}`)
+    need(!loose.error, `an arg nobody declared, by bench: ${short(loose.data)}`)
     const own = await call(details)
     await page!.evaluate(id => window.__tether.switchDesk(id), hers.desk)
     const raced = await tool('run', { id: details.id })
-    need(raced.error && raced.data.code === 'other-desk', `just after the person changed desks: ${short(raced.data)}`)
-    return `other-desk for guest: ${seen.join(', ')}; ${details.id} by bench on its own desk: ${own.outcome}, and with an arg: undeclared-input; refused again right after the person left it`
+    // `unavailable` is the command's own answer when the desk that came has no active pane.
+    need(!raced.error || raced.data.code === 'unavailable', `just after the person changed desks: ${short(raced.data)}`)
+    return `other-desk for guest: ${seen.join(', ')}; with an arg, ${details.id}: undeclared-input for guest, runs for bench; by bench on its own desk: ${own.outcome}, right after the person left it: ${raced.error ? raced.data.code : raced.data.output.outcome}`
   })
 
   await step('o. a being without the house', 30_000, async () => {
@@ -522,6 +525,108 @@ async function flight(): Promise<void> {
     const trace = readFileSync(join(home, 'tetherd.log'), 'utf8').split('\n').filter(l => l.includes('"guest" (being-guest)') && l.includes('refused, out of reach'))
     need(trace.length > 0, 'no refusal of guest in the log')
     return `${total} functions for it; ${ofHouse.length} of the house answer as an invented id in describe and run; ${trace.length} refusals logged, as: ${short(trace[0]!.replace(/^\S+ \[\d+\] /, ''), 120)}`
+  })
+
+  /** What the person has in front of her: the desk, the active pane and where her keyboard is. */
+  const screen = (): Promise<Record<'desk' | 'pane' | 'focus', string>> => page!.evaluate(() => {
+    const at = document.activeElement
+    const slot = at?.closest('[data-slot]')?.getAttribute('data-slot')
+    return {
+      desk: window.__tether.activeDesk(), pane: window.__tether.activeId() ?? 'none',
+      focus: at ? `${at.tagName.toLowerCase()}${at.id ? `#${at.id}` : ''}${at.getAttribute('aria-label') ? ` "${at.getAttribute('aria-label')}"` : ''}${slot ? ` of ${slot}` : ''}` : 'none',
+    }
+  })
+  const watched: string[] = []
+  const moved: string[] = []
+  /** Runs an act of a being and notes whether the person's screen moved with it, also when the act fails. */
+  async function watching<T>(what: string, act: () => Promise<T>): Promise<T> {
+    const before = await screen()
+    try { return await act() } finally {
+      await sleep(600) // what an act moves may come after its answer
+      const after = await screen()
+      watched.push(what)
+      for (const k of ['desk', 'pane', 'focus'] as const) if (before[k] !== after[k]) moved.push(`${what} moved the ${k}: ${before[k]} -> ${after[k]}`)
+    }
+  }
+  /** The person goes to her own desk and clicks her pane. */
+  async function personOnHers(): Promise<void> {
+    need(hers.pane, 'there is no pane of the person: see m')
+    await page!.evaluate(id => window.__tether.switchDesk(id), hers.desk)
+    await page!.locator(`.tether-tab[data-slot="${hers.pane}"]:visible`).first().click()
+    await sleep(800)
+    const now = await screen()
+    need(now.desk === hers.desk && now.pane === hers.pane, `the person is not on her pane: ${short(now)}`)
+  }
+  const invented = 'aaaaaaaa-0000-4000-8000-000000000000'
+  const stateOf = async (id: string): Promise<Json | undefined> => (await client!.request({ t: 'list' })).slots?.find(s => s.slotId === id)
+
+  await step('p1. the total being closes a channel of the person', 30_000, async () => {
+    await personOnHers()
+    const command = (words: string, title: string): Promise<Json> => reach(words, (i, t) => i.id.startsWith('command.') && t.endsWith(title))
+    // Created with the person's power: the channel is hers, not the being's.
+    const made = await call(await command('criar canal', ': Criar canal…'), { name: 'bench-of-the-person' })
+    const id = made.result?.channel as string
+    need(id, `create: ${short(made)}`)
+    const record = async (): Promise<Json | undefined> => ((await client!.request({ t: 'ext-request', ext: 'channels', name: 'list', args: { closed: true } })).result as { channels: Json[] }).channels.find(c => c.id === id)
+    const open = await record()
+    need(open && !open.closed && !JSON.stringify(open.owner).includes(bench.id), `the channel before: ${short(open)}`)
+    const close = await command('encerrar canal', ': Encerrar canal…')
+    const same = await sameAsInvented('guest', x => tool('run', { id: close.id, input: { channel: x, confirmed: true } }, guest), id, invented)
+    need(!(await record())?.closed, 'guest closed it')
+    const out = await watching(close.id, () => call(close, { channel: id, confirmed: true }))
+    await settled('the record of the channel is closed', async () => Boolean((await record())?.closed))
+    return `${close.id} answered ${short(out)}; owner ${short(open.owner)}; record closed ${short((await record())!.closed)}; ${same}`
+  })
+
+  await step('p2. the total being renames a pane of the person', 20_000, async () => {
+    need(rename, 'the rename function was not reached in g')
+    await personOnHers()
+    const out = await watching(rename.id, () => call(rename!, { pane: hers.pane, name: 'named-by-bench' }))
+    await settled('tetherd has the new name', async () => (await stateOf(hers.pane))?.name === 'named-by-bench')
+    return `${rename.id} answered ${short(out)}; tetherd's state: name "named-by-bench"`
+  })
+
+  await step('p3. the total being types in a pane of the person', 35_000, async () => {
+    need(hers.pane, 'there is no pane of the person: see m')
+    if ((await stateOf(hers.pane))?.status !== 'running') await client!.request({ t: 'start', slotId: hers.pane })
+    await personOnHers() // its terminal is drawn while it is in front of her
+    const text = (): Promise<string> => page!.evaluate(id => window.__tether.text(id), hers.pane)
+    await settled('the shell of the person shows its prompt', async () => (await stateOf(hers.pane))?.status === 'running' && (await text()).trim() !== '', 12_000)
+    await personOnHers()
+    const type = await reach('type text terminal panes', i => i.host === 'daemon' && i.id.endsWith('.type') && i.input?.required?.includes('text'))
+    const field = (type.input.required as string[]).find(k => k !== 'text')!
+    const mark = `typed-${randomBytes(4).toString('hex')}`
+    const same = await sameAsInvented('guest', x => tool('run', { id: type.id, input: { [field]: x, text: `${mark}-guest` } }, guest), hers.pane, invented)
+    const r = await watching(type.id, () => tool('run', { id: type.id, input: { [field]: hers.pane, text: mark } }))
+    if (r.error && ['not-commanded', 'not-mine', 'not-owner'].includes(r.data.code)) throw new Pending(`${type.id} does not take a total being as the commander of a pane it does not own yet: ${r.data.code}: ${r.data.message}`)
+    need(!r.error, `${type.id}: ${short(r.data)}`)
+    await settled('the text is on the screen of the pane', async () => (await text()).includes(mark))
+    need(!(await text()).includes(`${mark}-guest`), 'the text of guest is on the screen')
+    return `${type.id} wrote "${mark}" on the screen of the person's pane; ${same}`
+  })
+
+  await step('p4. the screen of the person does not move', 38_000, async () => {
+    need(ownDesk && slotId, 'there is no desk or pane of bench: see f and g')
+    await personOnHers()
+    const onOwn = (): Promise<number> => page!.evaluate(id => window.__tether.slots().filter(s => window.__tether.deskOf(s.slotId) === id).length, ownDesk)
+    const shell = { desk: ownDesk, folder: run, engine: 'shell' }
+    const failed: string[] = []
+    for (const [words, title, input] of [
+      ['duplicar painel direita', ': Duplicar painel à direita', { pane: slotId, desk: ownDesk }],
+      ['novo quadro', ': Novo quadro…', shell],
+      ['novo painel borda quadro', ': Novo painel na borda do quadro…', { ...shell, beside: slotId }],
+    ] as [string, string, Json][]) {
+      const fn = await reach(words, (i, t) => i.id.startsWith('command.') && t.endsWith(title))
+      const before = await onOwn()
+      try {
+        await watching(fn.id, async () => {
+          await call(fn, input)
+          await settled(`one more pane on the desk of bench after ${fn.id}`, async () => (await onOwn()) === before + 1, 7_000)
+        })
+      } catch (e) { failed.push((e as Error).message) }
+    }
+    need(moved.length === 0 && failed.length === 0, [...moved, ...failed].join('; '))
+    return `desk, active pane and focus stayed through ${watched.join(', ')}`
   })
 
   await step('h. command that opens a box', 20_000, async () => {

@@ -14,7 +14,7 @@ import { SlotKeys } from '../../src/daemon/door/slot-key.ts'
 import type { VerbContribution } from '../../src/daemon/door/types.ts'
 import { VerbRegistry } from '../../src/daemon/door/verbs.ts'
 import { beingFunctionCaller } from '../../src/daemon/beings/caller.ts'
-import { Reach } from '../../src/daemon/door/reach.ts'
+import { Reach, teachCore } from '../../src/daemon/door/reach.ts'
 import { callFunctionTool } from '../../src/daemon/functions/mcp.ts'
 import { defineFunction, FunctionRegistry, type FunctionCaller, type FunctionRegistryOptions } from '../../src/daemon/functions/registry.ts'
 import { unknownShape, validateInput } from '../../src/daemon/functions/validate.ts'
@@ -274,6 +274,47 @@ describe('what a being reaches', () => {
     void functions.run(ana, 'command.theme.pick', { arg: 'x' })
     void functions.run(caller, 'command.channels.rename', { arg: 'channel-of-bia' }) // no being: as ever
     assert.deepEqual(calls.map((c) => c.input), [{}, { arg: 'x' }, { arg: 'channel-of-bia' }])
+  })
+
+  test('total reach is refused nothing, on any desk; half of it is not total, and the isolated is refused as ever', async () => {
+    const records = {
+      'being-total': { desks: 'all', house: 'yes' }, 'being-desks': { desks: 'all', house: 'no' },
+      'being-house': { desks: 'own', house: 'yes' }, 'being-alone': { desks: 'own', house: 'no' },
+    } as const
+    const reach = new Reach()
+    teachCore(reach, {
+      recordOf: (id) => records[id as keyof typeof records], deskExists: (id) => id === 'd1', ownerOf: () => undefined,
+      paneExists: (id) => id === 'p1', deskOf: () => 'd1', openerOf: () => undefined,
+    })
+    const screen = { desk: 'd1' as string | undefined }
+    const logs: string[] = []
+    const { functions, offer, calls } = bench(5_000, (m) => logs.push(m), { reach, inFront: () => screen.desk })
+    offer([
+      info('command.loose', { scope: 'desk', input: { type: 'object', properties: { arg: {} } }, undeclaredInput: true }),
+      info('command.channel', { scope: 'desk', input: { type: 'object', properties: { channel: { type: 'string' } } }, targets: { channel: 'channel' }, houseEffect: 'It closes.' }),
+      info('command.rename', { scope: 'desk', input, targets: { pane: 'pane', panes: 'pane' } }),
+      info('command.here', { scope: 'desk' }),
+    ])
+    const who = (id: string) => beingFunctionCaller({ id: `being-${id}`, name: id })
+    const asks: [string, Record<string, unknown>, string][] = [
+      ['command.loose', { arg: 'x' }, 'undeclared-input'],
+      ['command.channel', { channel: 'c1' }, 'unknown-target'],
+      ['command.rename', { pane: 'zz' }, 'unknown-target'],
+      ['command.here', {}, 'other-desk'],
+    ]
+    screen.desk = undefined // no being reaches a desk nobody knows
+    for (const being of ['desks', 'house', 'alone']) {
+      for (const [id, args, code] of asks) assert.equal(failed(await functions.run(who(being), id, args)).code, code, `${being} ${id}`)
+    }
+    assert.equal(calls.length, 0)
+    logs.length = 0
+    for (const desk of [undefined, 'd1', 'd2']) {
+      screen.desk = desk
+      calls.length = 0
+      for (const [id, args] of asks) void functions.run(who('total'), id, args)
+      assert.deepEqual(calls.map((c) => [c.id, c.input, c.desk]), asks.map(([id, args]) => [id, args, undefined]), `with ${desk} on the screen`)
+    }
+    assert.deepEqual([...new Set(logs)], ['functions: "total" (being-total): command.channel runs with {"channel":"c1"}'])
   })
 
   test('targets that are not fields of the input are refused in an offer', () => {
