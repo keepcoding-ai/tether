@@ -83,7 +83,7 @@ async function fake(t: TestContext) {
       } else if (state.lostOpening) { state.lostOpening = false; res.writeHead(409).end(); return }
       else if (req.headers['mcp-session-id'] !== `s${state.session}`) { res.writeHead(404).end(); return }
       if (m.id === undefined) { res.writeHead(202).end(); return }
-      const result = m.method === 'initialize' ? { protocolVersion: '2025-06-18' } : { content: [{ type: 'text', text: m.params.name }] }
+      const result = m.method === 'initialize' ? { protocolVersion: '2025-06-18' } : m.method === 'ping' ? {} : { content: [{ type: 'text', text: m.params.name }] }
       res.writeHead(200, { 'content-type': 'application/json', 'mcp-session-id': `s${state.session}` }).end(JSON.stringify({ jsonrpc: '2.0', id: m.id, result }))
     })
   }

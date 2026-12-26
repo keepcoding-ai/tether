@@ -47,13 +47,38 @@ is called after `slowMs` (30 s by default) and then every `slowMs`, for each req
 `{ id, method, name, waitedMs, state, events }`:
 
 - `id`: a number, the same for the whole call; `method`: `tools/call` or `tools/list`; `name`: the tool (`find`, `describe`, `run`);
-- `state`: `no-session` (not sent yet) or `sent`; `events`: whether the event stream is open.
+- `state`: `no-session` (not sent yet: it waits for the stream to be open) or `sent`; `events`: whether the event stream is open.
 
 The arguments and the answer are never in it. Its timer ends with the call and does not hold the process; what it throws is
 ignored.
 
 A call's requests do not go by `fetch`, which gives up by itself after 300 s without headers or with a silent body. If your
 program puts a deadline of its own around `call`, it brings back the risk of repeating an act that is still going on.
+
+## When the stream falls
+
+The events come on one long request, and it can fall, or go silent for `silenceMs` (45 s by default), with the tether alive. The
+client then tries again, at growing intervals (`minDelayMs` to `maxDelayMs`) that go back to the first only when a stream brings
+a frame or a comment, not when it merely opens. Each try reads the address and the key again, asks for the proof, and goes on
+with the same session, from the cursor:
+
+| What it finds | What happens | Calls already sent |
+| --- | --- | --- |
+| the session is there | its stream opens again | go on, and get their answers |
+| no way to the server, no proof, a timeout, a 5xx | tries again; the session is kept | go on while their own connections do |
+| 400, 401 or 404 for the session, another address or another key | a new session | `call-outcome-unknown`, once the server ends them |
+| 409, or the replaced notice | gives way (next section) | `call-outcome-unknown` |
+
+Events: what was published meanwhile arrives after the reopening, in order; a frame cut in the middle was not received, so it
+comes again whole. The one hole is before the first cursor: if the very first stream of a being falls before any frame came,
+there is nothing to go on from, and what was published in between is not sent.
+
+A call made while there is no stream waits and is sent once, when the stream is open: before that the server at the address has
+not proved itself, and the key goes with every call.
+
+States: `offline` with the reason, `connecting`, and `online` when the stream is open. `offline` is about the events and new
+calls; it does not say that a call already sent was lost: only the call itself tells that. `refused` takes the place of `offline`
+when who answers at the address did not prove to be the tether.
 
 ## Replaced
 
@@ -74,7 +99,9 @@ connection only if free, the client stays `replaced`: it only asks for the proof
 - MCP Streamable HTTP, 2025-06-18: `initialize`, `mcp-session-id`, `notifications/initialized`, `tools/*`.
 - GET `accept: text/event-stream` with `Last-Event-ID`; each SSE `id:` is the cursor, also on frames without data.
 - Notifications: `notifications/tether/event`, `.../gap`, `.../replaced` (do not reconnect; ask only if free).
-- A server comment every 20 s; 45 s of silence drops the link. 404: new session. 401: retried.
+- A server comment every 20 s; 45 s of silence drops the stream. After a fall: the proof, a `ping` on the known session (200: it
+  lives; 400, 401, 404: `initialize`; 409: replaced), then the GET on it. The `ping` comes first because the GET of a replaced
+  session opens with 200 and only then brings the notice.
 - Only if free: `initialize` with the header `tether-if-free: 1`. 409, with nothing of the other client touched, while one is
   there: its stream is open, a request of it is being answered, or either was so in the last 5 s. Send it only when the proof's
   answer has `ifFree: true`: an older tether ignores the header and replaces the other client.

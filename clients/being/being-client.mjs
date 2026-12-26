@@ -12,6 +12,11 @@
 // got no answer fails with the code `call-outcome-unknown` and is never sent again from here. So its requests go by `node:http`:
 // `fetch` has limits of its own for the headers and for the silence of a body.
 //
+// The session outlives its event stream: when only the stream falls, or goes silent, the server is proved again and the stream is
+// opened on the same session, from the cursor, so a call under way keeps its answer. A new session, which ends those calls on the
+// server, is for when the old one is refused, the address or the key is another, or there is none. A call made while there is no
+// stream waits for it: until the server has proved itself again, whoever listens at the address may not be the tether.
+//
 // One connection per being: a client that connects replaces the one that was there. The replaced one waits and, from time to
 // time, asks for the connection only if nobody has it, so two clients never take it from each other in turns.
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
@@ -24,6 +29,8 @@ const PROTOCOL = '2025-06-18'
 const EVENT = 'notifications/tether/event'
 const GAP = 'notifications/tether/gap'
 const REPLACED = 'notifications/tether/replaced'
+/** The statuses of a session that the server does not have, or not for this key. */
+const REFUSED = [400, 401, 404]
 /** Event ids remembered to discard repeats. */
 const SEEN_MAX = 1000
 /** Items waiting for the handler before the stream stops being read. */
@@ -96,8 +103,10 @@ class UnknownOutcomeError extends Error {
 export class BeingClient {
   #opts
   #stop = new AbortController()
-  /** The live connection: set once its event stream is open. */
+  /** The live session: set while its event stream is open. Calls go out on it. */
   #session
+  /** The last session made, open stream or not: what a fallen stream is opened on again. Unset once the server refuses it. */
+  #known
   /** The abort of the connection being made or in use. */
   #conn
   #waiters = new Set()
@@ -107,6 +116,7 @@ export class BeingClient {
   #resume
   #seen = new Set()
   #nextId = 0
+  /** Tries since a stream last proved alive: the delay grows with it. */
   #attempt = 0
   /** Another client has the connection: this one waits for it to be free. */
   #replaced = false
@@ -115,6 +125,7 @@ export class BeingClient {
   /**
    * `endpointFile` and `keyFile` are read again at every reconnect. The being's id is the key file's name unless `beingId`
    * is given. `onState(state, reason)` gets 'connecting', 'online', 'offline', 'refused', 'error', 'replaced' and 'stopped'.
+   * 'offline': there is no event stream, and calls wait; those already sent go on if the session does. 'online': the stream is open.
    * 'refused': whoever answers at the address did not prove to be the tether, so the key was not sent; it tries again, as when
    * 'offline'.
    * 'replaced': another client of this being took the connection. Every `returnMs`, more or less, it is asked for only if free;
@@ -191,7 +202,7 @@ export class BeingClient {
         if (e instanceof UnprovenError) state = 'refused'
         reason = e.message
         // Replaced before the stream was open.
-        if (e.status === 409 && returnMs > 0) this.#giveWay()
+        if (e.status === 409 && (returnMs > 0 || this.#known)) this.#giveWay()
       }
       this.#session = undefined
       conn.abort()
@@ -204,9 +215,22 @@ export class BeingClient {
     }
   }
 
-  /** One session: check the server, initialize (only if free, when replaced), open the stream and read it until it ends. */
+  /** One stream: check the server, take the known session or make one, open the stream and read it until it ends. */
   async #connection(conn) {
-    const { endpointFile, keyFile, beingId, silenceMs } = this.#opts
+    const { url, key } = await this.#address()
+    const { ifFree } = await this.#prove(url, key, conn.signal)
+    if (this.#known && (this.#known.url.href !== url.href || this.#known.key !== key || !await this.#lives(this.#known, conn))) this.#known = undefined
+    if (!this.#known) {
+      const session = await this.#initialize(url, key, ifFree, conn)
+      conn.signal.throwIfAborted()
+      this.#known = session
+    }
+    await this.#listen(this.#known, conn)
+  }
+
+  /** The address and the key, as their files are now. */
+  async #address() {
+    const { endpointFile, keyFile, beingId } = this.#opts
     let url
     try {
       const endpoint = JSON.parse(await readFile(endpointFile, 'utf8'))
@@ -225,13 +249,32 @@ export class BeingClient {
     }
     // A header the runtime refuses is quoted in its error message: the key is checked before it gets there.
     if (!/^[\x21-\x7e]+$/.test(key)) throw new Error('o arquivo da chave não tem uma chave válida')
+    return { url, key }
+  }
 
-    const { ifFree } = await this.#prove(url, key, conn.signal)
+  /** False when the server refuses the session. A replaced one throws 409; a failure of the network throws and says nothing of it. */
+  async #lives(session, conn) {
+    try {
+      // Asked before the stream: the GET of a replaced session opens as any other, and the client would say it is online.
+      await this.#post(session, { jsonrpc: '2.0', id: ++this.#nextId, method: 'ping' }, this.#opening(conn))
+      return true
+    } catch (e) {
+      if (REFUSED.includes(e.status)) return false
+      throw e
+    }
+  }
+
+  #opening(conn) {
+    return AbortSignal.any([conn.signal, AbortSignal.timeout(this.#opts.silenceMs)])
+  }
+
+  /** A new session; only if free, when replaced. */
+  async #initialize(url, key, ifFree, conn) {
     // A tether that does not know the header would give the connection, taking it from the other client.
     if (this.#replaced && !ifFree) throw new Error('este tether não sabe dar a conexão só se estiver livre')
 
-    const session = { url, headers: { authorization: `Bearer ${key}` }, conn }
-    const opening = AbortSignal.any([conn.signal, AbortSignal.timeout(silenceMs)])
+    const session = { url, key, headers: { authorization: `Bearer ${key}` } }
+    const opening = this.#opening(conn)
     const hello = await this.#post(session, {
       jsonrpc: '2.0', id: ++this.#nextId, method: 'initialize',
       params: { protocolVersion: PROTOCOL, capabilities: {}, clientInfo: { name: 'tether-being', version: '1.0.0' } },
@@ -239,19 +282,27 @@ export class BeingClient {
     session.headers['mcp-session-id'] = hello.sessionId
     session.headers['mcp-protocol-version'] = hello.result.protocolVersion
     await this.#post(session, { jsonrpc: '2.0', method: 'notifications/initialized' }, opening)
+    return session
+  }
 
+  /** Opens the event stream of the session and reads it until it ends. */
+  async #listen(session, conn) {
+    const { silenceMs } = this.#opts
     let timer
     const listen = () => { timer = setTimeout(() => conn.abort(new Error('o tether ficou mudo')), silenceMs) }
     listen()
     try {
-      const res = await this.#fetch(url, {
+      const res = await this.#fetch(session.url, {
         headers: { ...session.headers, accept: 'text/event-stream', ...(this.#resume ? { 'last-event-id': this.#resume } : {}) },
         signal: conn.signal,
       })
-      if (!res.ok) throw new HttpError(res.status)
+      conn.signal.throwIfAborted()
+      if (!res.ok) {
+        if (REFUSED.includes(res.status)) this.#known = undefined
+        throw new HttpError(res.status)
+      }
       this.#session = session
       this.#replaced = false
-      this.#attempt = 0
       this.#state('online')
       for (const w of this.#waiters) w.resolve(session)
       this.#waiters.clear()
@@ -268,10 +319,14 @@ export class BeingClient {
         for (const raw of lines) {
           const line = raw.replace(/\r$/, '')
           if (line === '') {
-            if (id !== undefined || data.length > 0) this.#frame(id, data.join('\n'))
+            if (id !== undefined || data.length > 0) {
+              this.#attempt = 0
+              this.#frame(id, data.join('\n'))
+            }
             id = undefined
             data = []
           } else if (line.startsWith('id:')) id = line.slice(3).trim()
+          else if (line.startsWith(':')) this.#attempt = 0
           else if (line.startsWith('data:')) data.push(line.slice(5).replace(/^ /, ''))
           if (conn.signal.aborted) return
         }
@@ -358,6 +413,7 @@ export class BeingClient {
 
   /** Another client has the connection. What was already received goes on to the handler. */
   #giveWay() {
+    this.#known = undefined
     if (this.#replaced || this.#stop.signal.aborted) return
     if (this.#opts.returnMs > 0) {
       this.#replaced = true
@@ -409,8 +465,11 @@ export class BeingClient {
           // 404 and 401 are answered before the request is looked at: a new session can safely send it again.
           if (e.status !== 404 && e.status !== 401) throw this.#outcome(e, method, progress, signal)
           progress.sent = false
-          if (this.#session === session) this.#session = undefined
-          session.conn.abort(e)
+          // Unless a newer one is already there, the next connection makes a new session.
+          if (this.#known === session) {
+            this.#known = this.#session = undefined
+            this.#conn.abort(e)
+          }
           if (!again) throw e
         }
       }
