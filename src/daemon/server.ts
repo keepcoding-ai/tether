@@ -83,7 +83,9 @@ import { osUser, ProcManager, type GuardOptions, type ProcBeing } from './proc-m
 import { AfarCaps } from './afar-caps.ts'
 import { ownerName, ProcError, WAIT_MAX_MS, type ProcAuthor, type ProcBy } from './procs.ts'
 import { DoorHost } from './door/host.ts'
+import { paneFunctions, type PaneFunctionsDeps } from './functions/panes.ts'
 import { processFunctions, type ProcAskRequest } from './functions/processes.ts'
+import { profileFunctions, type ProfileFunctionsDeps } from './functions/profiles.ts'
 import { retentionDaysIn, retentionMsOf } from '../../app/shared/resource-life.ts'
 import { typingOf } from './door/typing.ts'
 import { countsAsTyping } from './door/user-presence.ts'
@@ -752,6 +754,32 @@ class DaemonImpl implements Daemon {
     this.context = opts.context ?? new ContextService({ exec: this.executor, home: opts.home, log: this.log, compose: (...a) => this.executor.run('contextComposition', a) })
     this.door.attach(this.slotPort())
     this.door.functions?.declare(processFunctions((req, caller) => this.procAsk({ ...req, id: 0, by: caller.by } as ProcAskRequest, 'cli', () => true, procBeing(this.door, caller.verb.being?.id))))
+    const person = this.personDeps()
+    this.door.functions?.declare([...profileFunctions(person), ...paneFunctions(person)])
+  }
+
+  /** What the functions of the person's own things run on: the code of the requests of the same name. */
+  private personDeps(): ProfileFunctionsDeps & PaneFunctionsDeps {
+    const flushed = async (batch: PauseBatch): Promise<PauseBatch> => { await this.flushPause(); return batch }
+    const ronda = this.rondaOps()
+    return {
+      total: (id) => this.door.isolated?.(id) === false,
+      log: this.log,
+      profiles: async () => { await this.profileStore.fresh(); const { profiles, problem } = this.profileStore.read(); return { profiles, problem: problem !== undefined } },
+      saveProfile: (input) => this.saveProfile(input),
+      deleteProfile: async (id) => { await this.deleteProfile(id) },
+      pane: (id) => this.stateOf(this.slot(id)),
+      pause: {
+        get: () => this.batch,
+        remove: async (pane) => flushed(this.pauseRemove(pane)),
+        cancel: async () => flushed(this.pauseCancel()),
+        resume: async (panes) => flushed(this.pauseResume(panes)),
+        moreAnswer: async (pane, accept) => flushed(this.pauseMoreAnswer(pane, accept)),
+      },
+      ronda: { get: async (pane) => ronda.get(pane), set: async (pane, change) => ronda.set(pane, change), off: async (pane, force) => ronda.off(pane, force) },
+      identity: (pane, emblem, hue) => this.setIdentityById(pane, emblem, hue),
+      unread: (pane, on) => this.setUnread(this.slot(pane), on),
+    }
   }
 
   /** The slot operations the agent door drives: the same methods the pipe's requests run. */
@@ -3077,9 +3105,7 @@ class DaemonImpl implements Daemon {
         return { t: 'ok', id }
       }
       case 'unseen': {
-        const slot = this.slot(req.slotId)
-        if (this.stateOf(slot).attentionFor) return { t: 'ok', id }
-        if (req.off ? slot.attention.seen(true) : slot.attention.defer()) this.broadcastState(slot)
+        this.setUnread(this.slot(req.slotId), !req.off)
         return { t: 'ok', id }
       }
       case 'detach': {
@@ -3140,29 +3166,11 @@ class DaemonImpl implements Daemon {
         return { t: 'ok', id, profiles: read.profiles, ...(read.problem ? { problem: read.problem } : {}) }
       }
       case 'profile-save': {
-        const input = req.profile as Partial<ProfileInput> | undefined
-        if (!input || typeof input !== 'object') throw new RequestError('bad-request', 'perfil obrigatório')
-        if (!isProfileAgent(input.agent)) throw new RequestError('invalid-profile', `agente inválido: ${String(input.agent)} (use ${agentChoices()})`)
-        // An agent derived a moment ago (agents.json) may not have reached this registry yet: read the file before refusing.
-        if (input.agent !== 'shell' && !agentRegistry.has(input.agent)) await this.reloadAgents?.()
-        let saved: { profile: Profile; warnings: string[] }
-        try {
-          saved = this.profileStore.save({ ...input, agent: input.agent, name: String(input.name ?? ''), args: Array.isArray(input.args) ? input.args : [] })
-        } catch (e) {
-          if (e instanceof ProfileError) throw new RequestError('invalid-profile', e.message)
-          throw e
-        }
-        await this.profileStore.flush()
-        this.log(`profile ${saved.profile.id} saved (${saved.profile.agent} "${saved.profile.name}")`)
-        this.broadcastProfiles()
+        const saved = await this.saveProfile(req.profile as Partial<ProfileInput> | undefined)
         return { t: 'ok', id, profile: saved.profile, warnings: saved.warnings }
       }
       case 'profile-delete': {
-        const profile = await this.requireProfile(req.profileId)
-        this.profileStore.delete(profile.id)
-        await this.profileStore.flush()
-        this.log(`profile ${profile.id} deleted`)
-        this.broadcastProfiles()
+        await this.deleteProfile(req.profileId)
         return { t: 'ok', id }
       }
       case 'pause-start':
@@ -3572,6 +3580,40 @@ class DaemonImpl implements Daemon {
     if (!pty || pty.exit || slot.sizeUnknown) return
     slot.repaintAskedAt = slot.scrollback.end
     pty.resize(slot.cols, slot.rows)
+  }
+
+  /** `unseen`: whether the mark changed. A commanded pane keeps its own: who commands it hears from it. */
+  private setUnread(slot: Slot, on: boolean): boolean {
+    if (this.stateOf(slot).attentionFor) return false
+    const changed = on ? slot.attention.defer() : slot.attention.seen(true)
+    if (changed) this.broadcastState(slot)
+    return changed
+  }
+
+  private async saveProfile(input: Partial<ProfileInput> | undefined): Promise<{ profile: Profile; warnings: string[] }> {
+    if (!input || typeof input !== 'object') throw new RequestError('bad-request', 'perfil obrigatório')
+    if (!isProfileAgent(input.agent)) throw new RequestError('invalid-profile', `agente inválido: ${String(input.agent)} (use ${agentChoices()})`)
+    // An agent derived a moment ago (agents.json) may not have reached this registry yet: read the file before refusing.
+    if (input.agent !== 'shell' && !agentRegistry.has(input.agent)) await this.reloadAgents?.()
+    let saved: { profile: Profile; warnings: string[] }
+    try {
+      saved = this.profileStore.save({ ...input, agent: input.agent, name: String(input.name ?? ''), args: Array.isArray(input.args) ? input.args : [] })
+    } catch (e) {
+      if (e instanceof ProfileError) throw new RequestError('invalid-profile', e.message)
+      throw e
+    }
+    await this.profileStore.flush()
+    this.log(`profile ${saved.profile.id} saved (${saved.profile.agent} "${saved.profile.name}")`)
+    this.broadcastProfiles()
+    return saved
+  }
+
+  private async deleteProfile(profileId: unknown): Promise<void> {
+    const profile = await this.requireProfile(profileId)
+    this.profileStore.delete(profile.id)
+    await this.profileStore.flush()
+    this.log(`profile ${profile.id} deleted`)
+    this.broadcastProfiles()
   }
 
   /** A profile the memory does not know is looked up again on disk before the request fails (the CLI may have just written it). */
