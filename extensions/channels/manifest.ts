@@ -68,6 +68,7 @@ export const manifest: ExtensionManifest = {
       { id: 'channel', use: 'chat', title: 'Canais', icon: 'chats-circle' },
       { id: 'broadcast', use: 'chat', title: 'Broadcast', icon: 'chats-circle' },
     ],
+    palettePrefixes: [{ prefix: '#', name: 'canais' }, { prefix: '!', name: 'broadcasts' }],
     settings: {
       [SEND_DELAY_KEY]: {
         type: 'string', enum: SEND_DELAY_CHOICES, enumLabels: SEND_DELAY_LABELS, default: SEND_DELAY_DEFAULT, title: 'Envio com atraso',

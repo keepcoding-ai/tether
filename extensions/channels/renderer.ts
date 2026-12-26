@@ -13,6 +13,7 @@ import { createNotifier } from './renderer/notify.ts'
 import { createStatus } from './renderer/status.ts'
 import { failedDialog, refusalWords } from './renderer/texts.ts'
 import { NEW_BROADCAST_ROW, BROADCAST_TEXT, channelExact, channelLabel } from './renderer/broadcast-rules.ts'
+import { channelHint, channelRows } from './renderer/palette-rows.ts'
 
 import { channelPaneId, CMD } from './manifest.ts'
 
@@ -90,11 +91,10 @@ export function activate(ui: TetherUi): Disposable[] {
     items: () => [
       ...directory.list().filter(c => c.closed === undefined).map(c => {
         const unread = marks.of(c.id).unread
-        const owner = c.owner.kind === 'user' ? 'você' : c.owner.name
         return {
           id: c.id, name: channelLabel(c), exact: channelExact(c), icon: 'chats-circle', section: { label: 'Canais', icon: 'chats-circle' },
           ...(c.kind === 'broadcast' ? { tag: BROADCAST_TEXT.seal } : {}),
-          hint: unread ? `${unread} ${unread === 1 ? 'mensagem nova' : 'mensagens novas'}` : c.kind === 'broadcast' ? `dono: ${owner} · sem membros fixos` : `dono: ${owner} · ${c.members} ${c.members === 1 ? 'membro' : 'membros'}`,
+          hint: channelHint(c, unread),
           ...(unread ? { badge: String(unread) } : {}), keywords: ['canal', 'channel', 'sala', c.name, c.title, ...(c.kind === 'broadcast' ? ['broadcast'] : [])].filter(Boolean),
           button: { verb: 'open' as const, name: channelLabel(c) },
         }
@@ -112,7 +112,16 @@ export function activate(ui: TetherUi): Disposable[] {
       return { options: panes.optionsOf(c.id, c.name) }
     },
   })
+  // The palette's `#` and `!`: a pick opens the channel as the top bar's list does.
+  const palettePrefix = (prefix: string, kind: 'channel' | 'broadcast', placeholder: string, emptyText: string): Disposable => ui.palette.registerPrefix({
+    prefix, placeholder, emptyText,
+    rows: () => channelRows(directory.list(), kind, id => marks.of(id).unread),
+    open: id => panes.open(id, directory.list().find(c => c.id === id)?.name),
+    onDidChange: marks.onDidChange,
+  })
   return [
+    palettePrefix('#', 'channel', 'Digite o nome de um canal.', 'Nenhum canal aberto.'),
+    palettePrefix('!', 'broadcast', 'Digite o nome de um broadcast.', 'Nenhum broadcast aberto.'),
     { dispose: () => { pairs?.dispose(); pairs = undefined } },
     feed,
     links,
