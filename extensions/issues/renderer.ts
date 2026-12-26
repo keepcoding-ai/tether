@@ -35,6 +35,8 @@ import { gathered } from './renderer/menu-groups.ts'
 import type { BatchAct } from './renderer/pad-batch-rules.ts'
 import { tabRows } from './renderer/tab-rows.ts'
 import { TravelWatch } from './renderer/travel-watch.ts'
+import { issuesRow } from './renderer/travel-row.ts'
+import { travelFeed } from '../sync/renderer/travel-feed.ts'
 import { askPause } from './renderer/pause-flow.ts'
 import { OpenTabs } from './renderer/open-tabs.ts'
 import { IssuesPad, type OwnerChip, type PadDeps, type PadDetail, type PadVia } from './renderer/pad.ts'
@@ -697,6 +699,13 @@ export function activate(ui: TetherUi): Disposable[] {
     if (padLive) padLive.showWorkflows(); else openWorkflowList()
   }
   ui.test.expose('issuesPad', () => padLive?.testView())
+  const travelRow = travelFeed.provide(issuesRow({
+    watch: travel,
+    count: async () => { const p = await client.list({ closed: true, limit: 1 }, { keep: false }); return p.total + (p.hibernated ?? 0) },
+    openTravel: () => { ui.pads.open(PAD_ID); padLive?.openTravel() },
+    openIssues: () => { ui.pads.open(PAD_ID) },
+    now: () => Date.now(),
+  }))
 
   // ---- the pads "Issue da guia" and "Issue da mesa": ONE issue each (renderer/own-pad.ts). Nothing here runs until a view is made. ------------
 
@@ -742,6 +751,7 @@ export function activate(ui: TetherUi): Disposable[] {
     { dispose: () => { quotes.dispose() } },
     { dispose: () => { strips.dispose(); directory.dispose() } },
     railHeard, reopened, stripsAgain,
+    travelRow,
     { dispose: () => { travel.dispose() } },
     { dispose: () => { seals.dispose(); railBadge.dispose(); startReads.clear() } },
     { dispose: () => { client.dispose() } },

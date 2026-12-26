@@ -7,6 +7,8 @@ import { createPairMount, type PairMount } from './renderer/pair-mount.ts'
 import { createChannel, createCommands, createDirectory, joinAgent, starChannel, type Directory } from './renderer/commands.ts'
 import { holds } from './renderer/holds.ts'
 import { channelEmbeds } from './renderer/embed.ts'
+import { channelsRow } from './renderer/travel-row.ts'
+import { travelFeed } from '../sync/renderer/travel-feed.ts'
 import { createMarks } from './renderer/marks.ts'
 import { createMenus } from './renderer/menus.ts'
 import { createNotifier } from './renderer/notify.ts'
@@ -115,6 +117,7 @@ export function activate(ui: TetherUi): Disposable[] {
   return [
     { dispose: () => { pairs?.dispose(); pairs = undefined } },
     feed,
+    travelFeed.provide(channelsRow),
     links,
     chooser,
     ...directory.disposables, ...marks.disposables, ...panes.disposables,
