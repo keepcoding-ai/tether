@@ -16,6 +16,7 @@ import { bindDeskOwners } from './desk-owners.ts'
 import { OBJECT_KEYS, type BeingMark, type Ownership } from './rules.ts'
 import { registerDenyOnScreen } from './daemon/deny-on-screen.ts'
 import { registerDirect } from './daemon/direct.ts'
+import { registerOwnersTravel } from './daemon/travel-wire.ts'
 import { registerNotices } from './daemon/notices.ts'
 import { registerVerbs } from './daemon/verbs.ts'
 import { registerWatch } from './daemon/watch.ts'
@@ -75,6 +76,8 @@ export function wire(api: TetherDaemon): { forAgents: ForAgentsDaemon; disposabl
     ...registerWatch(api, { store, gate, reconciler }),
     // The Direto of each agent (the person's chat over its transcript): requests of the app, a watcher per open Direto only.
     ...registerDirect(api).disposables,
+    // Who commands what on her other machines: its own file and its own reader, for the screen alone. Nothing above knows of it.
+    ...registerOwnersTravel(api),
     api.onStarted(() => { reconciler.start().catch((e: unknown) => api.log(`a passada de partida falhou: ${(e as Error).message}`)) }),
     toDisposable(() => { reconciler.undo().catch((e: unknown) => api.log(`desfazer a posse falhou: ${(e as Error).message}`)) }),
   ]
