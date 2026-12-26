@@ -174,6 +174,13 @@ const total = (d: Direto): number => { let n = 0; for (const c of d.readers.valu
 const degradedOf = (ref: TranscriptRef | undefined): boolean => ref !== undefined && !Object.hasOwn(DIRECT_LOG_PARSERS, ref.format)
 const stateKeyOf = (s: SlotState): string => `${s.status}|${s.turn ?? ''}|${s.attention ?? ''}`
 
+/** The transcript of a slot by its engine's adapter, with the slot's profile env; undefined when the engine does not say or it is not on disk yet. */
+export async function transcriptOf(api: Pick<TetherDaemon, 'agents' | 'profiles'>, slot: SlotState): Promise<TranscriptRef | undefined> {
+  if (!slot.binding || slot.kind === 'shell') return undefined
+  const env = slot.profileId ? api.profiles.get(slot.profileId)?.env : undefined
+  return api.agents.get(slot.kind)?.adapter?.transcript?.(slot.binding, env ? { env } : undefined)
+}
+
 /** The Direto of every slot that has one open. Never a watcher, a reader or a timer for a slot nobody reads. */
 export class DirectService {
   private readonly api: DirectApi
@@ -200,12 +207,7 @@ export class DirectService {
   /** The slot's transcript and its format; undefined when the engine does not say or it is not on disk yet. */
   async locate(slot: SlotState): Promise<TranscriptRef | undefined> {
     if (this.opts.locate) return this.opts.locate(slot)
-    const binding = slot.binding
-    if (!binding || slot.kind === 'shell') return undefined
-    const adapter = this.api.agents.get(slot.kind)?.adapter
-    if (!adapter?.transcript) return undefined
-    const env = slot.profileId ? this.api.profiles.get(slot.profileId)?.env : undefined
-    try { return await adapter.transcript(binding, env ? { env } : undefined) } catch (e) {
+    try { return await transcriptOf(this.api, slot) } catch (e) {
       this.api.log(`direto ${slot.slotId}: achar o transcript falhou: ${(e as Error).message}`)
       return undefined
     }
