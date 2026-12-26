@@ -9,6 +9,7 @@
 // Any other client is refused with `not-moderator`.
 // Memory: one timer for every channel (`seen`), cleared on dispose; the ids of the channels made from afar, at most their
 // live ceiling (src/daemon/afar-caps.ts: a device creates at most so many an hour, and so many standing).
+import { beingIsThere } from './beings.ts'
 import { slotIsLive } from '../../../app/shared/agent-info.ts'
 import { toDisposable, type IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import { AfarCaps, afarDevice, AfarMade } from '../../../src/daemon/afar-caps.ts'
@@ -298,7 +299,7 @@ export function registerChannelRequests(
       const ch = channelOf(c, a)
       const info = (id: string, m: Channel['members'][string]): MemberInfo => {
         const slot = api.slots.get(id)
-        const alive = slot !== undefined && slotIsLive(slot)
+        const alive = beingIsThere(api, id) || (slot !== undefined && slotIsLive(slot))
         const d = alive ? undefined : api.desks?.deskOf(id)
         const asleep = d !== undefined && (d.asleep === true || d.panes.some((p) => p.id === id && p.asleep === true))
         // Who commands the desk of its pane (one map read and one feed read per member: no scan).

@@ -9,7 +9,7 @@ export const reopenVerb: VerbDef = {
   input: { type: 'object', properties: { canal: CANAL_PROP }, required: ['canal'] },
   positional: ['canal'],
   async run(deps, caller, args) {
-    const ch = resolveChannel(deps, wantString(args, 'canal'), { closed: true })
+    const ch = resolveChannel(deps, caller, wantString(args, 'canal'), { closed: true })
     const done = settle(await deps.channels.reopen(caller.slotId, ch.id))
     return ok(`Canal #${ch.name} reaberto.`, { channel: refOf(done.channel), reopened: { at: done.line.at } })
   },

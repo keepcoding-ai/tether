@@ -20,7 +20,7 @@ export const roundVerb: VerbDef = {
   },
   positional: ['canal', 'seq'],
   async run(deps, caller, args) {
-    const ch = resolveChannel(deps, wantString(args, 'canal'), { closed: optFlag(args, 'closed') })
+    const ch = resolveChannel(deps, caller, wantString(args, 'canal'), { closed: optFlag(args, 'closed') })
     const seq = optInt(args, 'seq')
     if (seq === undefined) refuse('bad-request', 'seq: o número da mensagem ou da enquete')
     const state = optString(args, 'state')

@@ -1,0 +1,277 @@
+// The channels, for beings (agents living outside the tether): the extension's own `activate` over a real DoorHost (its registry
+// of beings, its reach, its delivery) and a fake slot port. Every gesture goes through the registry of functions, as a being's
+// call over MCP does. Ana has the person's power; Bia, Caio and Davi are isolated.
+import assert from 'node:assert/strict'
+import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, test } from 'node:test'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { DisposableStore } from '../../app/shared/vscode-lifecycle.ts'
+import { activate, channelsReady } from '../../extensions/channels/daemon.ts'
+import type { Channels } from '../../extensions/channels/daemon/fanout.ts'
+import { isMember, USER } from '../../extensions/channels/rules.ts'
+import { wire } from '../../extensions/for-agents/daemon.ts'
+import { CREATE_AGENT_DESK_EVENT, HIBERNATED_REQUEST, type CreateAgentDeskEvent } from '../../extensions/for-agents/sleep-names.ts'
+import type { SlotMeta } from '../../src/core/event.ts'
+import { beingFunctionCaller } from '../../src/daemon/beings/caller.ts'
+import type { BeingEvent } from '../../src/daemon/beings/server.ts'
+import { DoorHost } from '../../src/daemon/door/host.ts'
+import type { SlotPort } from '../../src/daemon/door/port.ts'
+import type { TetherDaemon } from '../../src/daemon/ext-api.ts'
+import { fsIo } from '../../src/daemon/ext-io.ts'
+import type { DeskMap, SlotState } from '../../src/daemon/protocol.ts'
+import { removeHome, tempHome } from './daemon.basics.ts'
+
+const LINK = 'https://example.com/a/b?x=1&y=%20z#frag'
+
+interface Person { id: string; name: string }
+type Answer = { ok: true; output: { text: string; data: Record<string, any> } } | { ok: false; code: string; message: string }
+
+async function until(what: string, ok: () => boolean): Promise<void> {
+  for (let i = 0; i < 300; i++) { if (ok()) return; await sleep(10) }
+  assert.fail(`não aconteceu: ${what}`)
+}
+
+describe('channels: beings as members', () => {
+  let home: string
+  let door: DoorHost
+  let own: DisposableStore
+  let ch: Channels
+  let map: DeskMap
+  let mapSeq: number
+  let ana: Person, bia: Person, caio: Person, davi: Person
+  let pushed: { to: string; event: BeingEvent }[]
+  let logs: string[]
+  let touched: string[]
+  const metas = new Map<string, SlotMeta>()
+
+  const stateOf = (slotId: string): SlotState | undefined => {
+    const meta = metas.get(slotId)
+    if (!meta) return undefined
+    const state = { slotId, kind: meta.agent, name: meta.name, cwd: meta.cwd, status: 'running' } as SlotState
+    door.decorate(meta, state)
+    return state
+  }
+  const setMap = async (next: DeskMap): Promise<void> => {
+    map = next
+    await door.desks.handleMap({ t: 'desk-map', id: ++mapSeq, map }, { client: 'app' })
+    await door.objects.handleDeskMap(map)
+  }
+  const addPane = async (slotId: string, desk: string, cwd: string): Promise<void> => {
+    metas.set(slotId, { slotId, agent: 'claude', cwd, name: slotId } as SlotMeta)
+    await setMap({ ...map, desks: map.desks.map((d) => (d.id === desk ? { ...d, panes: [...d.panes, { id: slotId, type: 'terminal' }] } : d)) })
+  }
+  const register = async (name: string, total = false): Promise<Person> => {
+    const { being } = await door.beings!.registry.add(name)
+    if (total) await door.beings!.registry.setReach(being.id, { desks: 'all', house: 'yes' })
+    return { id: being.id, name: being.name }
+  }
+  const run = (who: Person, id: string, input: Record<string, unknown> = {}): Promise<Answer> =>
+    door.functions.run(beingFunctionCaller(who), id, input) as Promise<Answer>
+  const does = async (who: Person, verb: string, input: Record<string, unknown> = {}): Promise<Record<string, any>> => {
+    const r = await run(who, `channels.${verb}`, input)
+    assert.ok(r.ok, `${who.name} ${verb}: ${JSON.stringify(r)}`)
+    return r.output.data
+  }
+  const refused = async (who: Person, verb: string, input: Record<string, unknown>): Promise<string> => {
+    const r = await run(who, `channels.${verb}`, input)
+    assert.equal(r.ok, false, `${who.name} ${verb} devia ser recusado: ${JSON.stringify(r)}`)
+    return (r as { code: string }).code
+  }
+  const toldTo = (who: Person): BeingEvent[] => pushed.filter((p) => p.to === who.id).map((p) => p.event)
+  const speechesTo = (who: Person): BeingEvent[] => toldTo(who).filter((e) => e.kind === 'message')
+
+  beforeEach(async () => {
+    home = tempHome()
+    metas.clear()
+    pushed = []; logs = []; touched = []; mapSeq = 0
+    map = { desks: [], drawer: [] }
+    own = new DisposableStore()
+    door = new DoorHost({ log: () => {}, ask: true, beings: true })
+    door.attach({
+      home, stateOf,
+      list: () => [...metas.keys()].map((id) => stateOf(id)!),
+      meta: (id: string) => metas.get(id),
+      saveMeta: async () => {}, isAlive: (id: string) => metas.has(id), paintedAt: () => 0,
+      readScreen: () => ({ data: '', cols: 80, rows: 24, start: 0, end: 0, reset: false }),
+      write: (id: string) => { touched.push(`write ${id}`) }, start: async (id: string) => { touched.push(`start ${id}`) },
+      forget: async () => {}, seen: () => {}, signal: () => {}, broadcastState: () => {},
+      broadcast: (ev: { ext?: string; name?: string; payload?: unknown }) => {
+        if (ev.ext !== 'for-agents' || ev.name !== CREATE_AGENT_DESK_EVENT) return
+        const { ask, ...made } = ev.payload as CreateAgentDeskEvent & { ask: string }
+        queueMicrotask(() => { void door.requestHandler('ext-request')!({ t: 'ext-request', id: 1, ext: 'for-agents', name: HIBERNATED_REQUEST, args: { ask, state: 'created', desk: 'm1' } }, { client: 'app' }) })
+        setTimeout(() => { void setMap({ ...map, desks: [...map.desks, { id: 'm1', name: made.name ?? 'Mesa', kind: 'queue', agent: true, panes: [] }] }) }, 5)
+      },
+    } as unknown as SlotPort)
+    const { server, registry } = door.beings!
+    await registry.ready
+    const push = server.push.bind(server)
+    server.push = (to, event) => { pushed.push({ to, event }); return push(to, event) }
+    const apiOf = (id: string): TetherDaemon => ({
+      ...door.apiFor(id, own), id, home, log: (m: string) => { logs.push(m) },
+      agents: { get: () => undefined, nameOf: (x: string) => x },
+      profiles: { get: () => undefined, list: () => [], defaultFor: () => undefined },
+      settings: { get: () => undefined }, extensions: { isActive: () => false },
+      io: fsIo, context: { get: () => undefined, onDidChange: () => ({ dispose() {} }) },
+      onSlot: () => ({ dispose() {} }), onStarted: (l: () => void) => { l(); return { dispose() {} } },
+    }) as unknown as TetherDaemon
+    for (const d of wire(apiOf('for-agents')).disposables) own.add(d)
+    for (const d of activate(apiOf('channels'))) own.add(d)
+    ch = await channelsReady()!
+    await setMap({ desks: [{ id: 'p1', name: 'Pessoa', kind: 'queue', panes: [] }], drawer: [], onScreen: 'p1' })
+    ana = await register('Ana', true)
+    bia = await register('Bia Luz')
+    caio = await register('Caio')
+    davi = await register('Davi')
+  })
+  afterEach(async () => {
+    own.dispose()
+    await door.closing()
+    await door.desks.flush()
+    await door.objects.flush()
+    await removeHome(home)
+  })
+
+  test('three isolated beings talk in a channel one of them made', async () => {
+    const made = await does(bia, 'create', { name: 'noite', members: ['Caio', davi.id] })
+    assert.deepEqual(made.joined, [{ id: caio.id, name: 'caio' }, { id: davi.id, name: 'davi' }])
+    assert.deepEqual(ch.store.get(made.channel.id)!.owner, { kind: 'agent', id: bia.id, name: 'Bia Luz' })
+    const entered = toldTo(caio).find((e) => e.body!.startsWith('você entrou'))!
+    assert.match(entered.body!, /você entrou em #noite.*por Bia Luz.*channels\.say/s)
+    assert.doesNotMatch(entered.body!, /mcp__/)
+
+    const said = await does(bia, 'say', { canal: 'noite', text: `olhem ${LINK}`, to: ['caio'] })
+    assert.deepEqual(said.delivered.map((d: { state: string }) => d.state), ['inside', 'inside'])
+    for (const who of [caio, davi]) {
+      const [e] = speechesTo(who)
+      assert.equal(e!.body, `olhem ${LINK}`)
+      assert.deepEqual(e!.from, { name: 'Bia Luz', id: bia.id, role: 'member' })
+      assert.deepEqual(e!.target, { kind: 'channel', id: made.channel.id })
+      assert.deepEqual(e!.open, { tool: 'run', args: { id: 'channels.read', input: { canal: made.channel.id } } })
+      assert.equal(e!.data!.room, 'noite')
+      assert.equal(e!.data!.ref, `noite#${said.seq}`)
+      assert.equal(e!.data!.to, 'caio')
+    }
+    assert.equal(speechesTo(bia).length, 0, 'what it said does not come back')
+
+    const reply = await does(caio, 'say', { canal: 'noite', text: 'vi', reply: said.seq })
+    assert.equal(speechesTo(bia)[0]!.data!.reply_to, `noite#${said.seq}`)
+    assert.equal(speechesTo(bia)[0]!.from!.name, 'Caio')
+    await does(davi, 'react', { canal: 'noite', seq: said.seq, reaction: 'agree' })
+    assert.match(toldTo(bia).at(-1)!.body!, new RegExp(`Reações às suas falas em #noite.*${said.seq}`))
+    const told = toldTo(bia).length
+    await does(davi, 'react', { canal: 'noite', seq: said.seq, reaction: 'seen' })
+    assert.equal(toldTo(bia).length, told, 'a light one rides on what comes next')
+
+    const read = await does(davi, 'read', { canal: 'noite' })
+    assert.ok(read.lines.some((l: any) => l.body === `olhem ${LINK}` && l.reactions?.[0]?.by[0] === 'Davi'), 'the link is whole and the reaction has the name')
+    assert.ok(read.lines.some((l: any) => l.seq === reply.seq && l.replyTo === said.seq))
+    const listed = await does(davi, 'list', { all: true })
+    assert.deepEqual(listed.channels.map((c: any) => [c.name, c.role, c.as]), [['noite', 'member', 'Davi']])
+    const { members } = await does(caio, 'members', { canal: 'noite' })
+    assert.deepEqual(members.map((m: any) => [m.name, m.kind, m.alive, m.path]), [['Bia Luz', 'being', true, 'inside'], ['Caio', 'being', true, 'inside'], ['Davi', 'being', true, 'inside']])
+
+    await does(caio, 'leave', { canal: 'noite' })
+    assert.equal(await refused(caio, 'read', { canal: 'noite' }), 'unknown-channel')
+    assert.deepEqual(touched, [], 'nothing of a being is typed into or woken')
+  })
+
+  test('the person muted, quieted and said: the same rules hold for a being, and its name shows to the person', async () => {
+    const id = (await does(bia, 'create', { name: 'noite', members: [caio.id] })).channel.id
+    assert.ok((await ch.say(USER, id, { body: 'boa noite' })).ok)
+    assert.equal(speechesTo(caio)[0]!.from!.role, 'moderator')
+    await ch.mute(USER, id, caio.id)
+    assert.equal(await refused(caio, 'say', { canal: id, text: 'oi' }), 'muted')
+    await does(bia, 'say', { canal: id, text: 'ainda ouve' })
+    assert.equal(speechesTo(caio).at(-1)!.body, 'ainda ouve')
+    await ch.quiet(USER, id, true)
+    assert.equal(await refused(bia, 'say', { canal: id, text: 'oi' }), 'quiet')
+    const asked = await door.requestHandler('ext-request')!({ t: 'ext-request', id: 2, ext: 'channels', name: 'members', args: { channel: id } }, { client: 'app' }) as any
+    const rows = JSON.stringify(asked)
+    assert.ok(rows.includes('"name":"Caio"') && !rows.includes('"path":"away"'), rows)
+  })
+
+  test('an isolated being: a channel it is not in answers as one that does not exist, until someone brings it in', async () => {
+    assert.ok((await ch.create(USER, { name: 'segredo' })).ok)
+    const id = ch.store.findOpen('segredo')!.id
+    for (const verb of ['read', 'members', 'join', 'leave']) for (const ref of ['segredo', id]) {
+      const real = await run(bia, `channels.${verb}`, { canal: ref })
+      const invented = await run(bia, `channels.${verb}`, { canal: 'inventado' })
+      assert.deepEqual(JSON.parse(JSON.stringify(real).replaceAll(ref, 'X')), JSON.parse(JSON.stringify(invented).replaceAll('inventado', 'X')), `${verb} ${ref}`)
+    }
+    assert.equal(await refused(bia, 'say', { canal: id, text: 'oi' }), 'unknown-channel')
+    assert.equal(await refused(bia, 'react', { canal: id, seq: 1, reaction: 'seen' }), 'unknown-channel')
+    assert.deepEqual((await does(bia, 'list', { all: true, closed: true })).channels, [])
+    assert.equal(door.reach.sees(bia.id, { kind: 'channel', id }), false)
+    await does(ana, 'join', { canal: id, agent: 'Bia Luz' })
+    assert.equal(door.reach.sees(bia.id, { kind: 'channel', id }), true)
+    await does(bia, 'say', { canal: id, text: 'cheguei' })
+    await addPane('s1', 'p1', home)
+    const own1 = await does(bia, 'create', { name: 'dela', members: ['s1'] })
+    assert.deepEqual(own1.failed, [{ agent: 's1', error: 'unknown-agent' }], "another's pane is not there")
+  })
+
+  test('a total being reaches every channel and moderates one of the person in its own name', async () => {
+    assert.ok((await ch.create(USER, { name: 'obra' })).ok)
+    const id = ch.store.findOpen('obra')!.id
+    await ch.say(USER, id, { body: 'antes dela' })
+    assert.equal(door.reach.sees(ana.id, { kind: 'channel', id }), true)
+    assert.equal(door.reach.sees(ana.id, { kind: 'channel', id: 'nada' }), false)
+    assert.ok((await does(ana, 'read', { canal: 'obra' })).lines.some((l: any) => l.body === 'antes dela'))
+    assert.deepEqual((await does(ana, 'list', { all: true })).channels.map((c: any) => c.name), ['obra'])
+    await does(ana, 'join', { canal: 'obra', agent: caio.id })
+    const lines = await ch.store.history(id)
+    assert.equal(lines.at(-1)!.event!.by, ana.id)
+    assert.match(toldTo(caio).at(-1)!.body!, /por Ana/)
+    await does(ana, 'join', { canal: 'obra' })
+    await does(ana, 'say', { canal: 'obra', text: 'oi' })
+    assert.equal(speechesTo(caio).at(-1)!.from!.name, 'Ana')
+    const pane = await addPane('s1', 'p1', home).then(() => does(ana, 'join', { canal: 'obra', agent: 's1' }))
+    assert.equal(pane.member.id, 's1')
+  })
+
+  test('files: a total being attaches what the account opens, an isolated one only what is inside the folder of a pane of its own', async () => {
+    const room = join(home, 'work'), out = join(home, 'out')
+    mkdirSync(join(room, 'sub'), { recursive: true }); mkdirSync(out)
+    writeFileSync(join(room, 'sub', 'in.png'), 'PNG-in'); writeFileSync(join(out, 'out.png'), 'PNG-out'); writeFileSync(join(room, '.env'), 'x')
+    symlinkSync(out, join(room, 'way'), 'junction')
+    const id = (await does(bia, 'create', { name: 'fotos', members: [ana.id] })).channel.id
+    const say = (who: Person, path: string): Promise<Answer> => run(who, 'channels.say', { canal: id, text: 'foto', files: [path] })
+    assert.equal(((await say(bia, join(room, 'sub', 'in.png'))) as any).code, 'not-found', 'no pane of its own yet')
+    const made = await run(bia, 'desks.create', { name: 'Dela' })
+    assert.ok(made.ok, JSON.stringify(made))
+    await addPane('s9', 'm1', room)
+    const good = await say(bia, join(room, 'sub', 'in.png'))
+    assert.ok(good.ok, JSON.stringify(good))
+    const path = good.output.data.files[0] as string
+    assert.equal(readFileSync(path, 'utf8'), 'PNG-in')
+    assert.ok(speechesTo(ana).at(-1)!.body!.includes(path), 'the event brings the path')
+    for (const p of [join(out, 'out.png'), join(room, 'way', 'out.png'), join(room, '..', 'out', 'out.png'), join(room, 'none.png'), join(out, 'none.png')]) {
+      const r = await say(bia, p) as any
+      assert.equal(r.code, 'not-found', p)
+    }
+    assert.equal((await say(bia, join(room, '.env')) as any).code, 'secret-file')
+    const all = await say(ana, join(out, 'out.png'))
+    assert.ok(all.ok, JSON.stringify(all))
+    assert.equal((await say(ana, join(room, '.env')) as any).code, 'secret-file')
+    assert.equal((await say(ana, out) as any).code, 'is-folder')
+  })
+
+  test('a desk a being owns has its channel, with the being as owner', async () => {
+    const made = await run(bia, 'desks.create', { name: 'Dela' })
+    assert.ok(made.ok, JSON.stringify(made))
+    await until('the channel of the desk', () => ch.store.channels().some((c) => c.desk === 'm1' && isMember(c, bia.id)))
+    const c = ch.store.channels().find((x) => x.desk === 'm1')!
+    assert.equal(c.owner.kind === 'agent' && c.owner.id, bia.id)
+    assert.equal(door.reach.sees(bia.id, { kind: 'channel', id: c.id }), true)
+    assert.equal(door.reach.sees(caio.id, { kind: 'channel', id: c.id }), false)
+    assert.deepEqual(logs.filter((l) => l.includes('unknown-agent')), [])
+  })
+
+  test('a being taken out of the registry leaves its channels', async () => {
+    const id = (await does(bia, 'create', { name: 'noite', members: [caio.id] })).channel.id
+    await door.beings!.registry.remove(caio.id)
+    await until('caio left', () => !isMember(ch.store.get(id)!, caio.id))
+    await until('bia is told', () => toldTo(bia).some((e) => /caio saiu de #noite$/.test(e.body ?? '')))
+  })
+})

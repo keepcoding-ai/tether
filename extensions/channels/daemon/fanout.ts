@@ -83,12 +83,13 @@ import {
   deafenedNotice, gapText, reactionNotice, undeafenedNotice, reservedLine, unreservedLine, sharedLine, sharedMoreNotice,
   roundSummaryText, withBroadcastHint,
 } from './notices.ts'
+import { beingIsThere, hasPersonsPower, isBeingId, knownBeingName, markBeing, readableBeingId } from './beings.ts'
 
 /** What the fan-out uses of the daemon API (`desks` tells a sleeping desk from a stopped process; without it, "parado"). */
 /** The channels' events go only to the person's clients (app, remote): what was said is hers, never every pipe's (a cli, a test). */
 export const TO_PERSON = { to: 'person' } as const
 
-export type ChannelsApi = Pick<TetherDaemon, 'slots' | 'delivery' | 'attention' | 'events' | 'settings' | 'log'> & Partial<Pick<TetherDaemon, 'desks'>>
+export type ChannelsApi = Pick<TetherDaemon, 'slots' | 'delivery' | 'attention' | 'events' | 'settings' | 'log'> & Partial<Pick<TetherDaemon, 'desks' | 'objects' | 'reach'>>
 
 /** At most this many broadcast targets of the whole tether woken by the waves and not put back to sleep yet. */
 export const WAKE_CAP = 8
@@ -510,8 +511,10 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
     if (who === USER) return moderatorName()
     const s = slotOf(who)
     if (s) return slotTitle(s)
+    const known = isBeingId(who) ? knownBeingName(api, who) : undefined
+    if (known) return known
     for (const ch of store.channelsOf(who)) { const m = ch.members[who]; if (m) return m.name }
-    return who
+    return isBeingId(who) ? readableBeingId(who) : who
   }
 
   // ---- memory (see the header) ----
@@ -623,16 +626,18 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
     if (w) api.delivery.cancel(w.receipt)
   }
 
+  /** A being is never away: what is delivered to it is kept for it. */
   const isAway = (agent: AgentId): boolean => {
+    if (isBeingId(agent)) return !beingIsThere(api, agent)
     const s = slotOf(agent)
     return !s || !slotIsLive(s)
   }
   /**
-   * Whether `who` sees the line `seq` of the channel (rules.ts `visibleTo`): the person always; an agent in its open window
+   * Whether `who` sees the line `seq` of the channel (rules.ts `visibleTo`): the person (and a being with her power) always; an agent in its open window
    * from memory, else by its closed windows (audience.json, read only then). A line it does not see is, to it, no line at all.
    */
   async function sees(ch: Channel, who: Who, seq: number): Promise<boolean> {
-    if (who === USER || visibleTo(who, seq, ch)) return true
+    if (who === USER || visibleTo(who, seq, ch) || hasPersonsPower(api, who)) return true
     // A broadcast's target sees by the line (rules.ts `broadcastSees`): an open round that asked it, else the line itself.
     if (isBroadcast(ch) && !hears(ch, who)) {
       if (Object.hasOwn(book.get(ch.id, seq)?.members ?? {}, who)) return true
@@ -871,7 +876,13 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
     })
   const ownerEnded = (ch: Channel, agent: AgentId, name: string): Promise<Line> => notice(ch, ownerEndedLine(ch.name, name, moderatorName()), 'owner-ended', agent)
 
-  const isAgent = (id: AgentId): boolean => { const s = slotOf(id); return s !== undefined && s.kind !== 'shell' }
+  /** Puts `agent` in the channel's record; a being gets its mark, so its end is heard. */
+  async function enter(...args: Parameters<ChannelStore['join']>): ReturnType<ChannelStore['join']> {
+    if (isBeingId(args[1])) await markBeing(api, args[1])
+    return store.join(...args)
+  }
+
+  const isAgent = (id: AgentId): boolean => { if (isBeingId(id)) return beingIsThere(api, id); const s = slotOf(id); return s !== undefined && s.kind !== 'shell' }
 
   // ---- the read cursor (see the header): batched, one timer per kind for the whole tether ----
   /** The cursors that rose since the last event, per channel (bounded by the members of the channels touched in READ_EVENT_MS). */
@@ -1249,7 +1260,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
     const from = spec.from ? await fromSet(ch, spec.from) : undefined
     if (typeof from === 'string') return from
     const owner = agentOwnerOf(ch)
-    const ids = resolveTarget(spec, agentFacts(), from).filter((a) => a !== who && a !== owner)
+    const ids = resolveTarget(spec, isBeingId(who) ? agentFacts().filter((a) => api.reach?.sees(who, { kind: 'pane', id: a.id }) === true) : agentFacts(), from).filter((a) => a !== who && a !== owner)
     return ids.length ? { ids, spec } : 'nobody-targeted'
   }
 
@@ -1473,11 +1484,11 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
     new Map(joined.map((a) => {
       const route = api.delivery.routeOf(a)
       const owner = ch.owner.kind === 'agent' && ch.owner.id === a
-      return [a, !owner && route !== 'inside' ? null : joinedNotice(ch.name, DESK_JOINER, Object.keys(ch.members).filter((m) => m !== a).map(nameOf), route, api.delivery.hasTools(a), nameOf(a))]
+      return [a, !owner && route !== 'inside' ? null : joinedNotice(ch.name, DESK_JOINER, Object.keys(ch.members).filter((m) => m !== a).map(nameOf), route, api.delivery.hasTools(a), nameOf(a), false, isBeingId(a))]
     }))
   /** Joins `agent` by 'desk' in the store; whether it is new. Inside the lane. */
   async function deskJoin(ch: Channel, agent: AgentId): Promise<boolean> {
-    const done = await store.join(ch.id, agent, nameOf(agent), 'desk')
+    const done = await enter(ch.id, agent, nameOf(agent), 'desk')
     if (!done.ok || done.already) return false
     forgetMissed(agent, ch.id)
     return true
@@ -1641,7 +1652,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
   }
   /** The join notice of an agent a linked gesture brought in; `by` absent when it did the act itself. */
   const linkedJoinNotice = (ch: Channel, agent: AgentId, by: Who, byName = nameOf(by)): string =>
-    joinedNotice(ch.name, by === agent ? undefined : byName, Object.keys(ch.members).filter((m) => m !== agent).map(nameOf), api.delivery.routeOf(agent), api.delivery.hasTools(agent), nameOf(agent))
+    joinedNotice(ch.name, by === agent ? undefined : byName, Object.keys(ch.members).filter((m) => m !== agent).map(nameOf), api.delivery.routeOf(agent), api.delivery.hasTools(agent), nameOf(agent), false, isBeingId(agent))
 
   const linked: LinkedGestures = {
     async open(owner, input) {
@@ -1668,7 +1679,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         if (!isAgent(owner)) return fail('unknown-agent')
         if (ch.owner.kind === 'agent' && ch.owner.id === owner && !ch.ownerEnded && isMember(ch, owner)) return { ok: true as const, channel: ch, changed: false }
         await store.setOwner(id, { kind: 'agent', id: owner, name: nameOf(owner) })
-        const joined = await store.join(id, owner, nameOf(owner), by === owner ? 'self' : by)
+        const joined = await enter(id, owner, nameOf(owner), by === owner ? 'self' : by)
         if (!joined.ok) return joined
         if (!joined.already) forgetMissed(owner, id)
         const line = await notice(ch, ownerChangedLine(ch.name, nameOf(owner)), 'owner-changed', owner, by)
@@ -1901,7 +1912,9 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         api.events.emit('reaction', { channelId: id, room: ch.name, line } satisfies ReactionEvent, TO_PERSON)
         const delay = op === 'add' ? reactionNoticeDelay(reaction.name) : undefined
         const author = target.from.id
-        if (delay !== undefined && author !== by.id && isMember(ch, author)) {
+        // A being has no turn to protect: a reaction that asks for a notice is told at once.
+        if (delay !== undefined && author !== by.id && isBeingId(author)) await tellReactions(ch, author)
+        else if (delay !== undefined && author !== by.id && isMember(ch, author)) {
           const at = clock.now() + delay
           if (store.armReaction(id, author, new Date(at).toISOString())) {
             await store.flush()
@@ -2102,14 +2115,14 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         const refusal = joinRefusal(who, ch, target)
         if (refusal) return fail(refusal)
         const author = authorOf(who, opts)
-        const done = await store.join(id, target, nameOf(target), joinerOf(author, target))
+        const done = await enter(id, target, nameOf(target), joinerOf(author, target))
         if (!done.ok) return done
         if (done.already) return { ok: true as const, channel: ch, already: true }
         forgetMissed(target, id)
         const line = await notice(ch, joinedLine(ch.name, nameOf(target)), 'join', target, author.id, opts)
         emitChannel(ch)
         const members = Object.keys(ch.members).filter((m) => m !== target).map(nameOf)
-        const text = joinedNotice(ch.name, author.id === target ? undefined : author.name, members, api.delivery.routeOf(target), api.delivery.hasTools(target), nameOf(target), opts?.fromAfar === true)
+        const text = joinedNotice(ch.name, author.id === target ? undefined : author.name, members, api.delivery.routeOf(target), api.delivery.hasTools(target), nameOf(target), opts?.fromAfar === true, isBeingId(target))
         await fanout(ch, line, undefined, new Map([[target, text]]))
         return { ok: true as const, channel: ch, already: false, line }
       })
@@ -2410,7 +2423,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         const author = authorOf(who, opts)
         let joinedNew = false
         if (to !== USER) {
-          const joined = await store.join(id, to, nameOf(to), joinerOf(author, to))
+          const joined = await enter(id, to, nameOf(to), joinerOf(author, to))
           if (!joined.ok) return joined
           joinedNew = !joined.already
           if (joinedNew) forgetMissed(to, id)
@@ -2434,7 +2447,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
       // One index write for every channel; then each channel's line and fan-out in its own lane.
       const gone = await store.forget(agent)
       await Promise.all(gone.map(({ channel: ch, endedOwner }) => lane(ch.id, async () => {
-        const line = await notice(ch, forgottenLine(ch.name, label), 'leave', agent)
+        const line = await notice(ch, (isBeingId(agent) ? leftLine : forgottenLine)(ch.name, label), 'leave', agent)
         if (endedOwner) await ownerEnded(ch, agent, label)
         emitChannel(ch)
         await fanout(ch, line)
