@@ -39,6 +39,9 @@ Comece por `node "$TETHER_CLI" agents list`: mostra suas mesas (cada uma com sua
 | `give <guia> <to>` | Dá uma guia das suas mesas a outro agente (por id ou nome), ou a si mesmo com `self`; quem recebe a comanda e você só vê. A pessoa pode retomá-la quando quiser. |
 | `give-desk <to>` | Dá uma mesa de agente nova a um agente que você governa (a guia dele está numa mesa sua ou foi dada a você): nasce na janela, vazia e fechada, "Mesa de <agente>", e ele é avisado. Responde o id e o nome da mesa. Recusa dar a si mesmo (`self`), a quem você não governa (`not-governed`) e a segunda mesa de um agente (`one-agent-desk`, com a que ele já tem); sem o app aberto, `no-app`. |
 | `revoke <guia>` | Retoma uma guia que você deu: volta ao seu comando. Recusa com `not-given` se a guia não tem dono próprio. |
+| `controls <guia> [--set '{"model":"opus"}']` | Mostra ou muda o modelo, o esforço e o modo do agente aberto, sem reiniciar. Cada mudança diz no que deu (`applied`, `asks`, `refused`...). |
+| `inventory <guia>` ou `--mesa <mesa>` | Mostra o que você pode ali. Mudar (`--set`) é da pessoa, ou de um agente de fora do tether. |
+| `hand <take\|return\|keep\|pause\|resume> <guia>` | Toma, devolve, pausa ou retoma. Só para um agente de fora do tether: para você responde `not-owner`. |
 
 Para mandar um comando a uma guia de shell, use `send <guia> <text>`: a guia de shell recebe o texto puro, sem cabeçalho e sem precisar de `--raw` (ou `type` seguido de `keys <guia> enter`).
 
