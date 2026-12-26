@@ -14,6 +14,7 @@ import { planFor } from '../daemon/proc-launch-sync.ts'
 import { parseLsof, parseNetstat, type Listener } from '../daemon/ports.ts'
 import type { EnvMap, ProcPlanRecipe, StartTimeInfo, StartTimeMethod } from './protocol.ts'
 import type { ProcPlan } from '../procd/protocol.ts'
+import { createFileHolders } from './ops-holders.ts'
 import { createPrivateFile, dropPrivateFile, placePrivateFile } from './win-key-file.ts'
 
 // ---- kill a tree ----
@@ -280,6 +281,10 @@ export function startTimeInfo(): StartTimeInfo {
   return { method: startTimeMethod(), stats: { ...counts }, helperPid: helper?.pid ?? null }
 }
 
+// ---- who has a file open (ops-holders.ts) ----
+
+const fileHolders = createFileHolders({ timeoutMs: SAMPLE_TIMEOUT_MS, ownPids: () => [process.pid, helper?.pid] })
+
 // ---- private folders and process recipes ----
 
 /** The owner-only check of a folder (whoami + icacls on Windows): its own memory lives in this worker. */
@@ -430,4 +435,5 @@ export const osOps = {
   dropKeyFile,
   restrictKeyFile,
   isPrivateFolder,
+  fileHolders,
 }

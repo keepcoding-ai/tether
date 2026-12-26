@@ -244,7 +244,7 @@ describe('the requests of the pipe: the person-facing ones leave a line when ref
         stat: async (p) => { const x = await stat(p); return { size: x.size, mtimeMs: x.mtimeMs, isFile: x.isFile(), isDirectory: x.isDirectory() } },
         readdir: async (p) => (await readdir(p, { withFileTypes: true })).map((d) => ({ name: d.name, isFile: d.isFile(), isDirectory: d.isDirectory() })),
         exists: (p) => stat(p).then(() => true, () => false),
-        readTail: fsIo.readTail, realpath: fsIo.realpath, readRange: fsIo.readRange,
+        readTail: fsIo.readTail, realpath: fsIo.realpath, readRange: fsIo.readRange, holders: fsIo.holders,
       }
       const svc = new RemoteService({ home, io, log: () => {}, env: {}, executor: agentExecutor() })
       const args = { relayUrl: 'wss://x.example/API_TOKEN=s3cr3t', digits: '123456', pairId: 'ab'.repeat(16), device: 'zz-s3cr3t' }

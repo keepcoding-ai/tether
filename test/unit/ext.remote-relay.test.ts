@@ -33,6 +33,7 @@ const nodeIo: DaemonIo = {
   readTail: fsIo.readTail,
   realpath: fsIo.realpath,
   readRange: fsIo.readRange,
+  holders: fsIo.holders,
 }
 
 const OWN = 'ws://localhost:9/v1/house'

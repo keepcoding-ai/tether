@@ -39,6 +39,7 @@ const nodeIo: DaemonIo = {
   readTail: fsIo.readTail,
   realpath: fsIo.realpath,
   readRange: fsIo.readRange,
+  holders: fsIo.holders,
 }
 
 const OLD = ['attention', 'channels', 'regency:read', 'peek:terminal:read', 'peek:browser']

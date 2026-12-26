@@ -44,6 +44,7 @@ const nodeIo: DaemonIo = {
   readTail: fsIo.readTail,
   realpath: fsIo.realpath,
   readRange: fsIo.readRange,
+  holders: fsIo.holders,
 }
 
 /** Opens <dir> to Everyone (read), as a home outside the profile would inherit. */

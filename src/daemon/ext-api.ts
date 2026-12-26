@@ -66,6 +66,13 @@ export interface DaemonIo {
    * A folder rejects with `EISDIR`, any other non-file with `EINVAL`.
    */
   readRange(path: string, from: number, maxBytes: number): Promise<{ text: string; next: number; size: number }>
+  /**
+   * Which processes have each file open right now, one answer per file in the order asked: whoever holds it plus their
+   * descendants, once each, by pid; empty when nobody does. The service's own processes never count. At most 100 files
+   * (otherwise `code: 'EINVAL'`). It only looks. A call costs about a second of a helper process and only one runs at a time,
+   * the others wait: ask for all the files at once, and seldom.
+   */
+  holders(files: readonly string[]): Promise<readonly FileHolders[]>
 }
 
 /**
@@ -146,3 +153,22 @@ export interface McpSwap {
   /** The slot's agent was left without the server (`true`), or got it back (`false`): its state says so. */
   lost(slotId: string, server: string, lost: boolean): void
 }
+
+/** A process that has a file open, or descends from one that has (`DaemonIo.holders`). */
+export interface HolderProcess {
+  pid: number
+  /** The image name (`node.exe`). */
+  name: string
+  /** When it was born, ISO 8601: with `pid` it names the process, since a pid is reused. */
+  bornAt: string
+  /** Processor time spent since its birth, user plus kernel. */
+  cpuMs: number
+  /** Write operations made since its birth, to anything. */
+  writes: number
+}
+
+/**
+ * Who has a file open, or why that is unknown: `unsupported` (not Windows, or outside tetherd), `missing` (no file there),
+ * `failed` (the query itself failed or ran out of time; it says nothing about the processes).
+ */
+export type FileHolders = { processes: HolderProcess[] } | { unread: 'unsupported' | 'missing' | 'failed' }

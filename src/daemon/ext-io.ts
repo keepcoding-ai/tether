@@ -7,6 +7,7 @@ import { constants } from 'node:fs'
 import { dirname } from 'node:path'
 import type { DaemonIo } from './ext-api.ts'
 import type { Executor } from '../exec/executor.ts'
+import { allUnread, checkHolderFiles } from '../exec/file-holders.ts'
 
 const missing = (e: unknown): boolean => (e as { code?: string } | undefined)?.code === 'ENOENT'
 let seq = 0
@@ -91,6 +92,7 @@ export function createExecutorIo(executor: Executor): DaemonIo {
     readTail: (path, maxBytes) => executor.run('readTail', [path, maxBytes]),
     realpath: (path) => executor.run('realpath', [path]),
     readRange: (path, from, maxBytes) => executor.run('readRange', [path, from, maxBytes]),
+    holders: (files) => executor.run('fileHolders', [files]),
   }
 }
 
@@ -119,4 +121,6 @@ export const fsIo: DaemonIo = {
   readTail,
   realpath: (path) => realpath(path),
   readRange,
+  // The query creates a process, which only the executor may do.
+  holders: async (files) => { checkHolderFiles(files); return allUnread(files, 'unsupported') },
 }

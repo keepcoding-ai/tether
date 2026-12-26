@@ -3,6 +3,7 @@
 // implementations live in ops-*.ts (the only place where `*Sync` is allowed) and are never imported by the loop.
 
 import type { ExeName, ExeResult } from '../core/exe.ts'
+import type { FileHolders } from '../daemon/ext-api.ts'
 import type { ProcRow } from '../daemon/memory.ts'
 import type { Listener } from '../daemon/ports.ts'
 import type { ProcPlan } from '../procd/protocol.ts'
@@ -110,6 +111,8 @@ export interface OpTypes {
   realpath: { args: [path: string]; value: string }
   /** A piece of a regular file from a byte position, as text; see `DaemonIo.readRange`. */
   readRange: { args: [path: string, from: number, maxBytes: number]; value: { text: string; next: number; size: number } }
+  /** Who has each file open, and what those processes spent; see `DaemonIo.holders`. */
+  fileHolders: { args: [files: readonly string[]]; value: FileHolders[] }
 }
 
 export type OpName = keyof OpTypes
@@ -168,6 +171,7 @@ export const OP_META = {
   readTail: { lane: 'io', idempotent: true },
   realpath: { lane: 'io', idempotent: true },
   readRange: { lane: 'io', idempotent: true },
+  fileHolders: { lane: 'work', idempotent: true },
 } as const satisfies Record<OpName, { lane: Lane; idempotent: boolean }>
 
 export interface ExecRequest { id: number; op: string; args: unknown[] }
