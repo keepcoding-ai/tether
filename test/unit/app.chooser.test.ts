@@ -210,7 +210,7 @@ describe('the empty pane\'s origin and the new-tab command', () => {
     assert.equal(list.find(c => c.id === 'pane.new-tab')!.title, 'Nova aba')
     await r.run('pane.new-tab')
     await r.run('pane.new')
-    assert.deepEqual(calls, ['newTab', 'newPanel'])
+    assert.deepEqual(calls, ['newTab', 'newPanel {}'])
   })
 })
 
