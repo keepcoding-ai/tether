@@ -2,17 +2,17 @@
 // of them, `s t 1` only those and the ones they need.
 // A tetherd and an app of this worktree, hidden, on a home, a user folder and a pipe of their own, and an MCP client over
 // http://localhost that knows only `find`, `describe` and `run`: each function is reached by words. The steps s to z
-// and 1 to 6, which prove one function each, use the words of its id.
+// and 1 to 8, which prove one function each, use the words of its id.
 // It flies as two registered beings: `bench`, of total reach (every desk and the house), and `guest`, isolated. Their keys go from their private
 // files straight into the header, and are never printed.
 // It ends only the processes it started, by identity, and leaves its folder (C:/atrium/.tmp/functions-bench/<time>) in place.
 import { spawn, execFile, type ChildProcess } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, rmdirSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, rmdirSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { createServer } from 'node:net'
 import { homedir, userInfo } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { parse as parseJsonc } from 'jsonc-parser'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
 import { beingEndpointPath, BEING_EVENT } from '../../src/daemon/beings/server.ts'
@@ -72,7 +72,7 @@ const EXTENSIONS_ON = ['issues', 'boards', 'efforts', 'soul', 'regency']
 /** The steps whose work another one starts from, by letter. */
 const NEEDS: Record<string, string> = { g: 'f', h: 'f', i: 'g', j: 'f', k: 'd', l: 'a', m: 'fg', n: 'fgm', o: 'a', p: 'fgm', r: 'm' }
 const asked = process.argv.slice(2).flatMap(a => a.toLowerCase().split(',')).filter(Boolean)
-for (const a of asked) if (!/^[a-z1-6]$/.test(a)) throw new Error(`a step is one letter, a to z, or one digit, 1 to 6: ${a}`)
+for (const a of asked) if (!/^[a-z1-8]$/.test(a)) throw new Error(`a step is one letter, a to z, or one digit, 1 to 8: ${a}`)
 const flown = new Set(asked)
 for (const letter of flown) for (const n of NEEDS[letter] ?? '') flown.add(n) // a set grows while it is walked
 const flies = (name: string): boolean => flown.size === 0 || flown.has(name[0]!)
@@ -839,7 +839,7 @@ async function flight(): Promise<void> {
     return houseProof(change, () => call(change, { key: current.key, value: current.value }))
   })
 
-  // ---- what beings gained since the live version: s to z, and 1 to 6 ----
+  // ---- what beings gained since the live version: s to z, and 1 to 8 ----
   // These steps prove one function each, so they name it; it is still reached by `find`, by the words of its id.
 
   const named = (id: string): Promise<Json> => reach(id.split(/[.-]/).join(' '), i => i.id === id)
@@ -1367,6 +1367,14 @@ async function flight(): Promise<void> {
     need(made.channel?.id && (made.joined as Json[]).some(j => j.id === guest.id), `create: ${short(made)}`)
     return made.channel
   }
+  /** One more isolated being, with a session of its own. */
+  async function isolatedBeing(name: string): Promise<Being> {
+    const { being } = await ran(await named('being.add'), { name: `${name} ${randomBytes(3).toString('hex')}`, desks: 'own', house: 'no' }) as { being: Json }
+    need(being?.reach?.desks === 'own' && being.reach.house === 'no', `add: ${short(being)}`)
+    const who: Being = { id: being.id, keyPath: being.keyPath }
+    await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'functions-flight', version: '1' } }, who)
+    return who
+  }
   /** A text of a line, page by page, as `who` gets it. */
   async function pagesOf(who: Being, canal: string, seq: number, file: string | number): Promise<string[]> {
     const pages: string[] = []
@@ -1425,10 +1433,7 @@ async function flight(): Promise<void> {
 
   await step('2. an isolated being outside the channel asks for the same line', 40_000, () => offScreen('channels.attachment by a stranger', async () => {
     const { channel, seq, marker, chunk } = await sharedLine()
-    const { being } = await ran(await named('being.add'), { name: `stranger ${randomBytes(3).toString('hex')}`, desks: 'own', house: 'no' }) as { being: Json }
-    need(being?.reach?.desks === 'own' && being.reach.house === 'no', `add: ${short(being)}`)
-    const stranger: Being = { id: being.id, keyPath: being.keyPath }
-    await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'functions-flight', version: '1' } }, stranger)
+    const stranger = await isolatedBeing('stranger')
     // The same question has an answer for who is in the channel.
     for (const file of [1, 2]) {
       const r = await tool('run', { id: 'channels.attachment', input: { canal: channel.id, seq, file } }, guest)
@@ -1683,6 +1688,158 @@ async function flight(): Promise<void> {
       return `${session}, never started, reopened on ${desk} and ran (pid ${pid}); while it had a pane forget was refused; stopped and closed, it was forgotten only with confirm; an invented session and an invented desk are refused; both functions are unknown-function for guest`
     } finally { if (await stateOf(session)) await client!.request({ t: 'forget', slotId: session }) } // it stops the process first
   }))
+
+  // 7 and 8. the notes a being made
+
+  const NOTE_PAGE = 50_000
+  const notesFolder = join(user, 'notes')
+  interface MadeNote { note: string; pane: string; path: string }
+  /** Each function of these steps is reached by `find` once; after that it is run by its id. */
+  const reachNotes = async (): Promise<void> => {
+    for (const id of ['command.note.new', 'command.pane.close', 'note.list', 'note.read', 'command.note.reopen', 'command.note.write', 'command.note.read', 'agents.read-screen']) await named(id)
+  }
+  const runAs = (who: Being, id: string, input: Json = {}): Promise<any> => ran({ id }, input, who)
+  /** The note in the list of `who`: these steps ask for the newest ones, which are in its first page. */
+  const listed = async (who: Being, note: string): Promise<Json | undefined> => ((await runAs(who, 'note.list')).notes as Json[]).find(n => n.note === note)
+  /** tetherd knows of a tab that opened or closed once the map of the desks reaches it, with the layout's save. */
+  const listedIn = (who: Being, note: string, pane: string | undefined): Promise<void> => settled(`note.list of ${who.id} has ${note} ${pane ? `open in ${pane}` : 'closed'}`, async () => {
+    const row = await listed(who, note)
+    return row !== undefined && row.open === (pane !== undefined) && row.pane === pane
+  }, 8_000)
+  async function makeNote(who: Being, desk: string, title: string, text: string): Promise<MadeNote> {
+    const made = await runAs(who, 'command.note.new', { desk, title, text })
+    need(/^n_/.test(made.note) && made.pane && made.path, `command.note.new by ${who.id} answered ${short(made)}`)
+    need(samePath(dirname(made.path), notesFolder), `the note is outside the folder of this run: ${made.path}`)
+    await listedIn(who, made.note, made.pane)
+    return { note: made.note, pane: made.pane, path: made.path }
+  }
+  async function closeNote(who: Being, { note, pane }: MadeNote): Promise<void> {
+    const out = await runAs(who, 'command.pane.close', { pane, stop: false })
+    need(out.closed === true && await page!.evaluate(id => window.__tether.deskOf(id), pane) === undefined, `command.pane.close answered ${short(out)}`)
+    await listedIn(who, note, undefined)
+  }
+  /** The whole note by its id, page by page, and the size of each page. */
+  async function wholeNote(who: Being, note: string): Promise<{ text: string; pages: number[] }> {
+    let text = ''
+    const pages: number[] = []
+    for (let next: number | undefined = 0; next !== undefined;) {
+      const r: Json = await runAs(who, 'note.read', { note, ...(next > 0 ? { from: next } : {}) })
+      need(r.note === note && typeof r.text === 'string' && r.text.length <= NOTE_PAGE, `note.read from ${next}: ${short(r)}`)
+      text += r.text
+      pages.push(r.text.length)
+      const more: boolean = text.length < r.characters
+      need((r.cut === true) === more && r.next === (more ? text.length : undefined) && (!more || r.text.length === NOTE_PAGE), `page ${pages.length} ends at ${text.length} of ${r.characters}, with cut ${r.cut} and next ${r.next}`)
+      next = r.next
+    }
+    return { text, pages }
+  }
+
+  await step('7. guest closes a long note of its own, finds it, reads it, opens it again and writes in it', 70_000, async () => {
+    await reachNotes()
+    const tag = randomBytes(3).toString('hex')
+    const text = Array.from({ length: 1_500 }, (_, i) => `${i} ${tag}: ação, coração, português, às três, pão e maçã\n`).join('')
+    need(text.length > NOTE_PAGE, `the text has only ${text.length} characters`)
+    const { out, still } = await whileSheTypes(async () => {
+      const desk = await makeDesk('Mesa da nota longa', guest)
+      const title = `Nota longa ${tag}`
+      const made = await makeNote(guest, desk, title, text)
+      await closeNote(guest, made)
+      const row = await listed(guest, made.note)
+      need(row?.title === title && row.open === false && row.gone === undefined, `the row of the closed note: ${short(row)}`)
+      const closed = await wholeNote(guest, made.note)
+      need(closed.pages.length > 1 && closed.text === text, `closed, note.read gave ${closed.text.length} characters in ${closed.pages.length} page(s), not the ${text.length} written`)
+
+      const back = await runAs(guest, 'command.note.reopen', { note: made.note, desk })
+      need(back.note === made.note && back.opened === true && back.pane, `command.note.reopen answered ${short(back)}`)
+      need(await page!.evaluate(id => window.__tether.deskOf(id), back.pane) === desk, 'the note opened again is not on the desk of guest')
+      await listedIn(guest, made.note, back.pane)
+
+      const added = `the last line, ${randomBytes(6).toString('hex')}`
+      const wrote = await runAs(guest, 'command.note.write', { pane: back.pane, text: added, mode: 'append' })
+      need(wrote.characters === text.length + added.length, `command.note.write answered ${short(wrote)}`)
+      await settled('the new text is saved', () => readFileSync(made.path, 'utf8') === text + added)
+      const now = await wholeNote(guest, made.note)
+      need(now.text === text + added, `after the writing, note.read gave ${now.text.length} characters, ending in ${short(now.text.slice(-60))}`)
+
+      const screenOf = await tool('run', { id: 'agents.read-screen', input: { guia: back.pane } }, guest)
+      need(screenOf.error && screenOf.data.code === 'no-conductor', `agents.read-screen of a note: ${short(screenOf.data)}`)
+      need(String(screenOf.data.message).includes('command.note.read') && String(screenOf.data.message).includes(back.pane), `the refusal does not name what reads the note: ${short(screenOf.data)}`)
+      // What the refusal says to run answers.
+      const told = await runAs(guest, 'command.note.read', { pane: back.pane })
+      need(told.text === (text + added).slice(0, NOTE_PAGE), `command.note.read answered ${short(told)}`)
+      return `${made.note}: closed, listed as not open, read equal in pages of ${closed.pages.join(', ')}; opened again in ${back.pane}, written in and read by id with the new text (${now.text.length} characters); agents.read-screen: ${short(screenOf.data.message)}`
+    })
+    return `${out}; ${still}`
+  })
+
+  await step('8. a note of another, or one that is gone, for an isolated being', 90_000, async () => {
+    await reachNotes()
+    const tag = randomBytes(3).toString('hex')
+    // The person's note: a file of her notes folder, open on her desk. No record names it, so it is asked for by all it has.
+    await ensureHers()
+    mkdirSync(notesFolder, { recursive: true })
+    const herPath = join(notesFolder, `hers-${tag}.md`)
+    writeFileSync(herPath, 'a note of the person\n')
+    await page!.evaluate(id => window.__tether.switchDesk(id), hers.desk)
+    await page!.evaluate(p => window.__tether.openFile(p), herPath)
+    let herPane = ''
+    await settled('the note of the person is open', async () => (herPane = await page!.evaluate(name => window.__tether.notes().find(n => n.path.endsWith(name))?.id ?? '', `hers-${tag}.md`)) !== '', 6_000)
+    need(await page!.evaluate(id => window.__tether.deskOf(id), herPane) === hers.desk, 'the note of the person is not on her desk')
+    await sleep(1_500) // the map with it reaches tetherd with the layout's save
+
+    const { out, still } = await whileSheTypes(async () => {
+      const stranger = await isolatedBeing('reader')
+      const [guestDesk, strangerDesk, benchDesk] = [await makeDesk('Notas do guest', guest), await makeDesk('Notas do outro', stranger), await makeDesk('Notas da bancada')]
+      const [guestText, benchText] = [`of guest ${tag}`, `of bench ${tag}`]
+      const ofGuest = await makeNote(guest, guestDesk, `guest-${tag}`, guestText)
+      const ofBench = await makeNote(bench, benchDesk, `bench-${tag}`, benchText)
+      // Each id has an answer for who reaches the note.
+      need((await wholeNote(guest, ofGuest.note)).text === guestText, 'guest does not read its own note')
+      need((await wholeNote(bench, ofBench.note)).text === benchText, 'bench does not read its own note')
+      need((await wholeNote(bench, ofGuest.note)).text === guestText && (await listed(bench, ofGuest.note))?.by === guest.id, 'the total being does not read the note of guest, or is not told whose it is')
+
+      const noSuchNote = 'n_zzzzzzzzzz'
+      const alike: string[] = []
+      for (const [what, who, desk, ids] of [
+        ['the note of guest, for another', stranger, strangerDesk, [ofGuest.note]],
+        ['the note of bench, for guest', guest, guestDesk, [ofBench.note]],
+        ['the note of the person, for guest', guest, guestDesk, [herPane, `hers-${tag}`, herPath.replaceAll('\\', '/')]],
+      ] as [string, Being, string, string[]][]) {
+        for (const id of ids) {
+          const read = await sameAsInvented(`note.read, ${what}`, note => tool('run', { id: 'note.read', input: { note } }, who), id, noSuchNote)
+          const reopen = await sameAsInvented(`command.note.reopen, ${what}`, note => tool('run', { id: 'command.note.reopen', input: { note, desk } }, who), id, noSuchNote)
+          need(read.endsWith(': unknown-note') && reopen.endsWith(': unknown-target'), `refused for another reason: ${read}; ${reopen}`)
+        }
+        alike.push(what)
+      }
+      need((await runAs(stranger, 'note.list')).total === 0, 'the other being has notes in its list')
+      need(await listed(guest, ofBench.note) === undefined, 'the note of bench is in the list of guest')
+
+      const lost = await makeNote(guest, guestDesk, `lost-${tag}`, 'soon deleted')
+      await closeNote(guest, lost)
+      need((await wholeNote(guest, lost.note)).text === 'soon deleted', 'guest does not read the note before it is deleted')
+      const isGone = async (when: string): Promise<void> => {
+        const read = await tool('run', { id: 'note.read', input: { note: lost.note } }, guest)
+        need(read.error && read.data.code === 'gone', `note.read, ${when}: ${short(read.data)}`)
+        const row = await listed(guest, lost.note)
+        need(row?.gone === true && row.open === false, `note.list, ${when}: ${short(row)}`)
+        // A command of the window fails with one code, `failed`: the reason is in its words.
+        const reopen = await tool('run', { id: 'command.note.reopen', input: { note: lost.note, desk: guestDesk } }, guest)
+        need(reopen.error && /não existe mais/.test(reopen.data.message), `command.note.reopen, ${when}: ${short(reopen.data)}`)
+      }
+      unlinkSync(lost.path) // makeNote saw that it is in the folder of this run
+      await isGone('deleted')
+      const other = `another-${randomBytes(6).toString('hex')}`
+      const from = answers.length
+      writeFileSync(lost.path, other)
+      await isGone('with another file in its place')
+      need(!answers.slice(from).some(a => a.includes(other)), 'what the new file holds is in an answer')
+      const notesOn = async (desk: string): Promise<string> => (await panesOn(desk)).filter(p => p.startsWith('note:')).join()
+      need(await notesOn(strangerDesk) === '' && await notesOn(guestDesk) === ofGuest.pane, `a refusal opened a note: ${short([await notesOn(strangerDesk), await notesOn(guestDesk)])}`)
+      return `as an invented id in note.read and command.note.reopen: ${alike.join('; ')}; the total being reads the note of guest; deleted: gone in read, list and reopen, also with a new file of that name`
+    })
+    return `${out}; ${still}`
+  })
 
   await step('j. app closed', 25_000, async () => {
     need(newDesk, 'the command of f was not reached')
