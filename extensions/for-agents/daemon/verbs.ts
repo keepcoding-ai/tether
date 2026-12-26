@@ -53,9 +53,10 @@ import { typeVerb } from './verbs/type.ts'
 import { wakeVerb } from './verbs/wake.ts'
 import { createWorkVerb, workVerb } from './verbs/work.ts'
 import { dropPlans, type StepCounts } from './verbs/work-steps.ts'
+import type { SilenceFollow } from './work-silence-follow.ts'
 
-/** What the verbs need of the extension's wiring (the `store` and `gate` of `wire`). `counts`: shared with the clock of the steps (work-clock.ts). */
-export interface VerbsWiring { store: OwnershipStore; gate: WriteGate; withYou?: WithYou; direct?: VerbDeps['direct']; openingClock?: OpeningClock; counts?: StepCounts }
+/** What the verbs need of the extension's wiring (the `store` and `gate` of `wire`). `counts`: shared with the clock of the steps (work-clock.ts). `silence`: why a background command is quiet. */
+export interface VerbsWiring { store: OwnershipStore; gate: WriteGate; withYou?: WithYou; direct?: VerbDeps['direct']; openingClock?: OpeningClock; counts?: StepCounts; silence?: Pick<SilenceFollow, 'state'> }
 
 /** The contract's table 3.1, in order; computer after restart; hibernate, suspend, wake and move after it; give-desk after give; hand, inventory and controls after revoke; compact after context; label and labels last. */
 export const AGENT_VERBS: readonly VerbDef[] = [
@@ -117,7 +118,8 @@ export function registerVerbs(api: VerbApi & Pick<TetherDaemon, 'verbs' | 'onSlo
     openings.dispose(),
     toDisposable(() => readers.dispose()),
   ]
-  const work = wiring.counts ? createWorkVerb({ counts: wiring.counts }) : workVerb
+  const { counts, silence } = wiring
+  const work = counts || silence ? createWorkVerb({ ...(counts ? { counts } : {}), ...(silence ? { silence: (slotId, id) => silence.state(slotId, id) } : {}) }) : workVerb
   const all = [...AGENT_VERBS.map((def) => ({ ns: VERB_NS, def: def === workVerb ? work : def })), ...DESK_VERBS.map((def) => ({ ns: DESK_VERB_NS, def }))]
   for (const { ns, def } of all) {
     out.push(api.verbs.register({

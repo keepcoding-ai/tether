@@ -66,7 +66,7 @@ export function wire(api: TetherDaemon, opts: { openingClock?: OpeningClock } = 
   const direct = registerDirect(api)
   // One count of the steps for the verb and the clock: what one read the other does not read again.
   const counts = new StepCounts()
-  // The silence of the background commands: the notices tell the owner. It only looks.
+  // The silence of the background commands: the verb reads it, the notices tell the owner. It only looks.
   const silence = new SilenceFollow({ io: api.io, slots: api.slots, effectiveOf: (id) => store.effectiveOf(id), isThere: (owner) => ownerIsThere(api, owner), log: (m) => api.log(m) })
   const disposables: IDisposable[] = [
     ...bindDeskOwners(api.objects),
@@ -82,7 +82,7 @@ export function wire(api: TetherDaemon, opts: { openingClock?: OpeningClock } = 
     api.onSlot((ev) => { if (ev.kind === 'removed') forgotten(ev.slot.slotId, slotTitle(ev.slot)) }),
     // Before the notices: a hand given back by a request leaves its reason for the hand notice in the same change event.
     ...registerWithYou(api, withYou),
-    ...registerVerbs(api, { store, gate, withYou, direct: direct.service, counts, ...opts }),
+    ...registerVerbs(api, { store, gate, withYou, direct: direct.service, counts, silence, ...opts }),
     ...registerWorkClock(api, counts),
     ...registerNotices(api, { store, gate, handReason: (id) => withYou.takeReason(id), silence }),
     ...registerSilenceFollow(api, silence),

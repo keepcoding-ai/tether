@@ -1,5 +1,5 @@
 // The silence of a background command, told: one notice to the agent that commands the pane (extensions/for-agents/daemon/
-// work-silence-follow.ts, notices.ts). Everything is joined by the real `wire`; the door, the disk,
+// work-silence-follow.ts, notices.ts) and the verdict in `agents work`. Everything is joined by the real `wire`; the door, the disk,
 // the processes, the timers and the hour are fakes.
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -7,7 +7,8 @@ import { dirname, join, relative, resolve } from 'node:path'
 import { afterEach, beforeEach, describe, mock, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { wire } from '../../extensions/for-agents/daemon.ts'
-import type { DeliveryMessage, DeliveryReceipt, FileHolders, HolderProcess, VerbContribution } from '../../src/daemon/ext-api.ts'
+import type { SilenceState } from '../../extensions/for-agents/daemon/work-silence.ts'
+import type { DeliveryMessage, DeliveryReceipt, FileHolders, HolderProcess, VerbCaller, VerbContribution, VerbResult } from '../../src/daemon/ext-api.ts'
 import type { DeskMap, SlotState, SlotWorkItem } from '../../src/daemon/protocol.ts'
 
 const HOME = process.platform === 'win32' ? 'C:\\t' : '/t'
@@ -66,6 +67,11 @@ describe('for-agents: the silence of a background command, told', () => {
     if (!f) throw Object.assign(new Error(`ENOENT: '${p}'`), { code: 'ENOENT' })
     return answer(f)
   })
+  const work = async (args: Record<string, unknown> = {}): Promise<{ text: string; silence: SilenceState | undefined }> => {
+    const r: VerbResult = await verbs.get('agents work')!.run({ slotId: OWNER, proven: true } as VerbCaller, { guia: PANE, ...args })
+    assert.equal(r.isError, undefined, r.text)
+    return { text: r.text, silence: (r.data as { work: { silence?: SilenceState }[] }).work[0]?.silence }
+  }
 
   beforeEach(async () => {
     mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: T0 })
@@ -170,7 +176,7 @@ describe('for-agents: the silence of a background command, told', () => {
       await beat(3)
       await off()
       await beat(12)
-      assert.deepEqual(told(), [], what)
+      assert.deepEqual([told(), (await stateOf())], [[], undefined], what)
       await on()
       await beat(6)
       assert.equal(told().length, 0, `${what}: the silence starts over`)
@@ -179,6 +185,10 @@ describe('for-agents: the silence of a background command, told', () => {
       setSlot(PANE, { work: [] })
     }
   })
+  const stateOf = async (): Promise<SilenceState | undefined> => {
+    const r = await verbs.get('agents work')!.run({ slotId: OWNER, proven: true } as VerbCaller, { guia: PANE })
+    return (r.data as { work?: { silence?: SilenceState }[] }).work?.[0]?.silence
+  }
 
   test('a pane that goes to another agent: the new one is told of the silence, the old one no more', async () => {
     one()
@@ -226,9 +236,61 @@ describe('for-agents: the silence of a background command, told', () => {
     hold('b1', proc({ cpuMs: 90_000 }))
     await beat(5)
     setSlot(OWNER, { turn: 'idle' })
-    assert.deepEqual(cancelled, [])
+    assert.deepEqual([(await work()).silence?.verdict, cancelled], ['quiet-working', []])
     await setObj('desk', 'd1', 'owner', undefined)
     assert.deepEqual(cancelled, [told()[0]!.id])
+  })
+
+  test('agents work: each verdict with its proofs, and the old one is not shown', async () => {
+    const plain = 'isso não diz se parou'
+    one()
+    await beat()
+    let r = await work()
+    assert.equal(r.silence?.verdict, 'gathering')
+    assert.ok(r.text.includes('quieto; o tether ainda junta provas'), r.text)
+    hold('b1', proc({ cpuMs: 2200, writes: 112 }))
+    await beat()
+    r = await work()
+    assert.deepEqual([r.silence?.verdict, r.silence?.cpuMs, r.silence?.writes], ['quiet-working', 1200, 12])
+    assert.ok(r.text.includes('sem saída nova há 2 min; quieto, mas trabalhando (neste silêncio gastou 1,2 s de processador e fez 12 escritas)'), r.text)
+    await beat(6)
+    r = await work()
+    assert.deepEqual([r.silence?.verdict, r.silence?.still, r.silence?.processes], ['stopped', 6, 1])
+    assert.ok(r.text.includes('sem saída nova há 8 min; parado sem explicação: 6 olhadas seguidas sem avanço, 1 processo vivo; investigue'), r.text)
+    assert.ok(!r.text.includes(plain))
+    held.set(outputOf('b1'), { unread: 'failed' })
+    await beat(5)
+    r = await work()
+    assert.deepEqual([r.silence?.verdict, r.silence?.why], ['unknown', 'failed'])
+    assert.ok(r.text.includes('não sei se parou: a olhada nos processos falhou'), r.text)
+    mock.timers.tick(1000)
+    write('b1', `${SECRET}\nmore\n`)
+    r = await work()
+    assert.equal(r.silence, undefined, 'a sign after the verdict')
+    r = await work()
+    assert.ok(r.silence === undefined && r.text.includes(plain), r.text)
+    mock.timers.tick(30_000); write('b1', 'moving now\n'); mock.timers.tick(29_000)
+    await settled()
+    r = await work()
+    assert.equal(r.silence?.verdict, 'moving')
+    r = await work()
+    assert.ok(r.text.includes('sem saída nova há 29 s') && !r.text.includes(plain) && !r.text.includes('quieto'), r.text)
+  })
+
+  test('agents work: waiting for input, a command that ended, and one that is not followed', async () => {
+    one('Continue? ')
+    await beat(2)
+    let r = await work()
+    assert.equal(r.silence?.verdict, 'waiting-input')
+    assert.ok(r.text.includes('parece esperar entrada: a última linha é um pedido, 1 olhada seguida sem avanço; investigue'), r.text)
+    setSlot(PANE, { work: [item('b1', { end: { how: 'completed', at: new Date().toISOString() } })] })
+    r = await work()
+    assert.ok(r.silence === undefined && !r.text.includes('entrada'), r.text)
+    setSlot(PANE, { work: [item('b1')] })
+    await setObj('pane', PANE, 'hand', { with: 'user', why: 'taken' })
+    await work()
+    r = await work()
+    assert.ok(r.silence === undefined && r.text.includes('isso não diz se parou'), r.text)
   })
 })
 
