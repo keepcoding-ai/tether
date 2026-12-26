@@ -37,7 +37,7 @@ import type { ActAuthor, VerbCaller, VerbContribution } from '../door/types.ts'
 import type { ProcBy } from '../procs.ts'
 import { invalidInputText, unknownShape, validateInput } from './validate.ts'
 
-/** Longer than the 3 s after which the app answers `waiting` for a command that opened a box. */
+/** Longer than the 20 s after which the window answers `waiting` at the latest (INPUT_SETTLE_MS, app/renderer/window-functions.ts), with room for a slow machine. */
 export const APP_CALL_MS = 30_000
 const LINE_MAX = 160
 const LOG_INPUT_MAX = 400

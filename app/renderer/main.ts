@@ -2761,6 +2761,11 @@ function escBlocked(): boolean {
     || appMenuOpen() || (sessionsMenu?.isOpen() ?? false) || (quickMenu?.isOpen() ?? false)
 }
 
+/** The boxes on the screen that a command may have opened to ask the person; the palette and the menus are the person's own. */
+function openBoxes(): readonly Element[] {
+  return [...document.querySelectorAll(`dialog[open]:not(#palette), #desk-colors, input.desk-rename, #${NAME_FIELD_INPUT_ID}`)]
+}
+
 // ---------- the peek card (app/renderer/peek.ts; the rules in peek-rules.ts) ----------
 // A live slot that no tab shows opens in a card over everything, its terminal registered in `panels` like a pane's (the
 // slot has no other view, so the card's terminal is the one the output, the visibility and the pty size follow).
@@ -9048,7 +9053,7 @@ if (externalLoaded) await externalLoaded
 // Fetched first: an await after the activation would run the extensions' microtasks before setupDock makes the desks.
 const [derivedList] = await Promise.all([fetchDerivedAgents(), yourAgents.load()])
 activateRendererExtensions()
-offerCommands(commands, window.tether, deskInHand)
+offerCommands(commands, window.tether, deskInHand, { boxes: openBoxes })
 // Applied after it: a derived agent's base may be an extension's.
 registerDerivedAgents(derivedList)
 if (externalLoaded) window.tether.externalReady(ownFaults(installedExtensions, runsHere, rendererActivation.failed))
