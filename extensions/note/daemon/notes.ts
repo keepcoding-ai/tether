@@ -207,6 +207,9 @@ export class Notes {
     return {}
   }
 
+  /** Tells the panes that show a file that it changed. */
+  tell(file: string): void { this.#tell(file) }
+
   #tell(file: string): void {
     for (const id of this.index.of(this.#d.map()).panesOf(file)) this.#d.changed(id)
   }
@@ -217,14 +220,16 @@ const person = (ctx: ExtRequestContext): void => {
 }
 
 /** Registers the requests over `notes`. */
-export function registerNoteRequests(api: Pick<TetherDaemon, 'requests'>, notes: Promise<Notes>): IDisposable[] {
+export function registerNoteRequests(api: Pick<TetherDaemon, 'requests'>, notes: Promise<Notes>, travel?: { touched(): void }): IDisposable[] {
   return [
     api.requests.handle('list', async (_a, ctx) => { person(ctx); return (await notes).list() }),
     api.requests.handle('read', async (a, ctx) => { person(ctx); return (await notes).read(a) }),
     api.requests.handle('write', async (a, ctx) => { person(ctx); return (await notes).write(a) }),
     api.requests.handle('saved', async (a, ctx) => {
       if (ctx.client !== 'app') throw new DoorError('not-moderator' as ErrorCode, 'só o app diz que gravou uma nota')
-      return (await notes).saved(a)
+      const done = (await notes).saved(a)
+      travel?.touched()
+      return done
     }),
   ]
 }

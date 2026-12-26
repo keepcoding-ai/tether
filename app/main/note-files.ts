@@ -8,29 +8,12 @@
 //     file itself breaks across the rename our own save makes), debounced, reported to the renderer by path.
 // Every disk access except the watchers goes through the main executor (app/main/main-executor.ts), so it is async.
 import { type FSWatcher, watch } from 'node:fs'
-import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { isNotFound, mainExecutor } from './main-executor.ts'
-import { userDir } from '../../src/core/paths.ts'
+import { PERSONAL_FOLDER_DEFAULT, personalNotesDir, userNotesDir } from '../../src/core/notes-folder.ts'
 import { gitignoreCovers, gitignoreWithTether, noteFileName, NOTES_SUBDIR, uniqueFileName } from '../shared/notes.ts'
 
-/** The notes folder without a pane: the person's own, or the test home's. */
-export function userNotesDir(env: NodeJS.ProcessEnv = process.env, home: string = homedir()): string {
-  return join(userDir(env, { homedir: home }), 'notes')
-}
-
-/** The default of the setting "Pasta das minhas notas" (extensions.note.personalFolder). */
-export const PERSONAL_FOLDER_DEFAULT = '~/.tether/notes'
-
-/**
- * "Minhas notas": the folder of the setting (a leading `~` is the person's home), or, at its default or empty, the
- * person's own folder (under TETHER_HOME when it is set, so a test home never writes into the real one).
- */
-export function personalNotesDir(setting: string | undefined, env: NodeJS.ProcessEnv = process.env, home: string = homedir()): string {
-  const raw = (setting ?? '').trim()
-  if (!raw || raw === PERSONAL_FOLDER_DEFAULT) return userNotesDir(env, home)
-  return resolve(/^~(?=$|[\\/])/.test(raw) ? join(home, raw.slice(1)) : raw)
-}
+export { PERSONAL_FOLDER_DEFAULT, personalNotesDir, userNotesDir }
 
 /** The destination of a new note picked in the chooser: the project's `.tether/notes`, "Minhas notas", or a folder as chosen. */
 export type NoteDestinationId = 'project' | 'home' | 'other'

@@ -41,8 +41,11 @@ export interface Answer {
 
 /** What the user of a mirror gives. Anything that throws stops that thing alone, until the next pass. */
 export interface MirrorThings {
-  /** Every working copy, by its listing only. Rejects when their folder is not there: then nothing is done. */
-  list(): Promise<Iterable<{ id: string; size: number; mtimeMs: number }>>
+  /**
+   * Every working copy, by its listing only; `name` when the name travels too: a file keeps its size and date under another one.
+   * Rejects when their folder is not there: then nothing is done.
+   */
+  list(): Promise<Iterable<{ id: string; size: number; mtimeMs: number; name?: string }>>
   /** `undefined`: there is none, and nobody said it was removed; the thing is told as `missing` and left alone. */
   read(id: string): Promise<State | undefined>
   /**
@@ -330,7 +333,7 @@ export function openMirror({ synced, io, local, root = 'registros', things }: Mi
       const lost = lostOf.get(id) ?? []
       const w = here.get(id)
       const listed = there.get(id) ?? []
-      const seen = sha(JSON.stringify([w ? [w.size, w.mtimeMs] : null, ...listed.map((f) => [f.path, f.size, f.mtimeMs])]))
+      const seen = sha(JSON.stringify([w ? [w.size, w.mtimeMs, ...(w.name === undefined ? [] : [w.name])] : null, ...listed.map((f) => [f.path, f.size, f.mtimeMs])]))
       const base = known.get(id)
       if (base?.seen === seen && !base.sending && !base.settling && lost.length === 0) continue
       try {
