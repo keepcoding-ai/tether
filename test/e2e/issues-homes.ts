@@ -52,13 +52,13 @@ export class IssuesHome extends SyncHome {
     this.env.CLAUDE_CONFIG_DIR = join(root, `${name}-claude`)
     delete this.env.NODE_TEST_CONTEXT
     // Only what the issues need: the others have side effects of their own (a browser, a bridge).
-    this.settings({ extensions: { enabled: ['issues'], disabled: PRODUCT_EXTENSIONS.default.filter((x) => x !== 'claude' && x !== 'channels'), issues: { travel } } })
+    this.settings({ extensions: { enabled: ['issues'], disabled: PRODUCT_EXTENSIONS.default.filter((x) => x !== 'claude' && x !== 'channels'), sync: { travel } } })
   }
 
   /** settings.json, as the settings screen leaves it. */
   settings(value: Json): void { writeFileSync(join(this.user, 'settings.json'), JSON.stringify(value, null, 2)) }
   setting(): Json { return JSON.parse(readFileSync(join(this.user, 'settings.json'), 'utf8')) as Json }
-  travel(on: boolean): void { const s = this.setting(); this.settings({ ...s, extensions: { ...s.extensions, issues: { travel: on } } }) }
+  travel(on: boolean): void { const s = this.setting(); this.settings({ ...s, extensions: { ...s.extensions, sync: { travel: on } } }) }
 
   override async start(): Promise<void> {
     await super.start()
@@ -84,6 +84,17 @@ export class IssuesHome extends SyncHome {
   /** A request of the person's screen. */
   async person<T = Json>(name: string, args: unknown = {}): Promise<T> {
     return (await this.person_!.request({ t: 'ext-request', ext: 'issues', name, args })).result as T
+  }
+  /** Before the start: desks have owners here, and each desk with one has its channel. */
+  withDeskOwners(): void { const s = this.setting(); this.settings({ ...s, extensions: { ...s.extensions, disabled: s.extensions.disabled.filter((x: string) => x !== 'for-agents') } }) }
+  /** The person gives the desk to the agent; answers once the channel of the desk is there, with its room. */
+  async give(desk: string, slot: string): Promise<string> {
+    await this.person_!.request({ t: 'object-set', ext: 'for-agents', kind: 'desk', objectId: desk, key: 'owner', value: { owner: slot, since: new Date().toISOString(), givenBy: 'user' } })
+    return until(`the channel of ${desk} on ${this.name}`, () => {
+      const file = join(this.home, 'channels', 'index.json')
+      if (!existsSync(file)) return undefined
+      return (Object.values((JSON.parse(readFileSync(file, 'utf8')) as Json).channels) as Json[]).find((c) => c.id === `desk_${desk}`)?.name as string | undefined
+    })
   }
   async desks(names: Record<string, string>): Promise<void> {
     await this.person_!.request({ t: 'desk-map', map: { desks: Object.entries(names).map(([id, name]) => ({ id, name, kind: 'queue' as const, panes: [] })), drawer: [] } })
@@ -184,11 +195,11 @@ export const pathsOf = (remote: string): string[] => execFileSync('git', ['-C', 
 
 /**
  * What must be the same on every machine. Out go the readings each one makes for itself (the revision, who is away, the clock's next
- * call, the line number in the joined activity) and what never leaves: the desk's id, the address of what is in use.
+ * call, the line number in the joined activity, whether another issue here has the number) and what never leaves: the desk's id, the address of what is in use.
  */
 export function shared(said: Said): Json {
   const { rev: _r, summary, used: _u, usedAway: _ua, ask: _k, checks: _c, attachments, ...doc } = said.doc
-  const { away: _a, desk: _d, used: _n, ask: _q, ...sum } = summary
+  const { away: _a, desk: _d, used: _n, ask: _q, twin: _t, ...sum } = summary
   const { files, blocks } = said
   return { ...doc, summary: sum, attachments: (attachments ?? []).map(({ id: _i, ...f }: Json) => f), activity: said.activity.map(({ n: _l, away: _w, ...e }) => e), files, blocks }
 }

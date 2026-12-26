@@ -58,7 +58,7 @@ describe('what arrives from another machine', () => {
     const c = home('c')
     c.settings({})
     await c.connect(remote)
-    assert.deepEqual([c.setting()['extensions.issues.travel'], c.setting()['extensions.enabled']], [true, ['issues']], 'the setting came too')
+    assert.deepEqual([c.setting()['extensions.sync.travel'], c.setting()['extensions.enabled']], [true, ['issues']], 'the setting came too')
     await c.start()
     assert.equal((await c.still()).record, 'new')
     const [now, there] = [await a.whole(), await c.whole()]

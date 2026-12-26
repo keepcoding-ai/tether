@@ -134,7 +134,7 @@ test('the channels go on with no record: a speech that cites an issue\'s questio
   const logs: string[] = []
   const host = new DaemonExtensionHost({
     home, log: (m: string) => { logs.push(m) }, extensions: daemonIndex.filter((e) => ['issues', 'channels', 'boards'].includes(e.manifest.id)), enabled: ['issues', 'boards'],
-    settings: { get: () => ({ extensions: { issues: { travel: true } } }) },
+    settings: { get: () => ({ extensions: { sync: { travel: true } } }) },
   })
   host.activate()
   host.emitStarted()

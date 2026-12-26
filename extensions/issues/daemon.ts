@@ -4,9 +4,9 @@
 // change, in the contract's shape) at each act. Nothing here runs when the module loads.
 import { homedir } from 'node:os'
 import { toDisposable, type IDisposable } from '../../app/shared/vscode-lifecycle.ts'
-import { readExtensionsSettings, settingReaderOf } from '../../app/shared/vscode-configuration-registry.ts'
 import type { DaemonSynced, TetherDaemon } from '../../src/daemon/ext-api.ts'
 import { channelsReady } from '../channels/daemon.ts'
+import { travelsOn } from '../sync/travels.ts'
 import { tellArrived } from './daemon/arrived.ts'
 import { createCleaner } from './daemon/clean-run.ts'
 import { wireDeskOwners } from './daemon/desk-owners.ts'
@@ -27,7 +27,6 @@ import { citedQuestions, digestNote, withQuestionNotes } from './daemon/talk.ts'
 import { carriedBefore, clockPath, inTime, openTravel, type OpenRecord, type Travel } from './daemon/travel.ts'
 import { registerIssueVerbs } from './daemon/verbs.ts'
 import { openWorkflows } from './daemon/workflows.ts'
-import { manifest, TRAVEL_KEY } from './manifest.ts'
 import { USER } from './rules.ts'
 import { readArgs, type ArgsName, type ArgsOf, type IssueEvent, type WorkflowEvent } from './schema.ts'
 
@@ -159,9 +158,8 @@ async function placeNames(api: TetherDaemon): Promise<PlaceNames> {
   }
 }
 
-/** The setting that makes the issues travel, as settings.json has it now (the daemon hears no change of it). */
-const travelOn = (api: TetherDaemon): boolean =>
-  settingReaderOf(manifest.contributes!.settings!, readExtensionsSettings((api as Partial<TetherDaemon>).settings?.get<unknown>('extensions')).values[manifest.id]).get(TRAVEL_KEY) === true
+/** Whether what she creates travels, the issues with it, as settings.json has it now (the daemon hears no change of it). */
+const travelOn = (api: TetherDaemon): boolean => travelsOn((api as Partial<TetherDaemon>).settings?.get<unknown>('extensions'))
 
 /** The door when the open record may change under it: each call goes to the one there is, waits for it, or is refused in words. */
 function doorThrough({ use, onChange, onOpen }: Pick<Travel, 'use' | 'onChange' | 'onOpen'>): IssuesDoor {

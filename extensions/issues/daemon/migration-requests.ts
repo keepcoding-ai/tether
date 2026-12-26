@@ -6,6 +6,7 @@ import { DoorError } from '../../../src/daemon/door/port.ts'
 import type { ExtRequestContext } from '../../../src/daemon/door/types.ts'
 import type { TetherDaemon } from '../../../src/daemon/ext-api.ts'
 import type { ErrorCode } from '../../../src/daemon/protocol.ts'
+import { TRAVEL_TITLE } from '../../sync/manifest.ts'
 import { IssueError } from '../rules.ts'
 import type { MigrationState, Travel } from './travel.ts'
 
@@ -31,7 +32,7 @@ export function wireMigration(api: Pick<TetherDaemon, 'requests'>, travel: () =>
       try {
         if (!isIds(allow) || !isIds(hide) || (go !== undefined && typeof go !== 'boolean') || !(allow?.length || hide?.length || go)) throw new IssueError('bad-arg', 'migration-answer pede allow (viaja) e hide (fica só nesta máquina), listas de ids dos achados, ao menos uma com algo, ou go: true (levar agora)')
         const t = travel()
-        if (!t) throw new IssueError('bad-state', 'as issues não estão sendo levadas; nada espera resposta. Ligue "As issues viajam entre as minhas máquinas" e reinicie o tether')
+        if (!t) throw new IssueError('bad-state', `as issues não estão sendo levadas; nada espera resposta. Ligue "${TRAVEL_TITLE}" e reinicie o tether`)
         return await t.answer({ ...(allow ? { allow } : {}), ...(hide ? { hide } : {}), ...(go ? { go } : {}) })
       } catch (e) {
         if (e instanceof IssueError) throw new DoorError(e.code as ErrorCode, e.message)

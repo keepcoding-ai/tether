@@ -57,7 +57,7 @@ export function tether(m: Machine, o: TetherOptions = {}): Tether {
   const synced = { ...m.restart() }
   const api = {
     io: counted(fsIo, touched), home: m.home, ...(o.old ? {} : { synced: counted(synced) }), log: (x: string) => { t.logs.push(x) },
-    settings: { get: (key: string) => (key === 'extensions' && !o.unset ? { issues: { travel: t.on } } : undefined) },
+    settings: { get: (key: string) => (key === 'extensions' && !o.unset ? { sync: { travel: t.on } } : undefined) },
     slots: { get: (id: string) => SLOTS.find((s) => s.slotId === id), list: () => SLOTS, userFree: () => true, start: async () => undefined },
     desks: { map: () => desks, deskOf: () => undefined },
     delivery: { deliver: async (slotId: string, msg: DeliveryMessage) => { t.sent.push({ slot: slotId, msg }); return { id: `r${t.sent.length}`, slotId, state: 'inside', at: '' } }, pending: () => [], cancel: () => false, hasTools: () => true },

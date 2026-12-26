@@ -7,7 +7,9 @@ import { describe, test } from 'node:test'
 import { channelsReady } from '../../extensions/channels/daemon.ts'
 import { extensions as daemonIndex } from '../../extensions/index.daemon.ts'
 import { issuesReady } from '../../extensions/issues/daemon.ts'
-import { manifest, TRAVEL_KEY } from '../../extensions/issues/manifest.ts'
+import { manifest, TRAVEL_KEY, TRAVEL_TITLE } from '../../extensions/sync/manifest.ts'
+import { manifest as issues } from '../../extensions/issues/manifest.ts'
+import { travelsOn } from '../../extensions/sync/travels.ts'
 import { openWorkflows } from '../../extensions/issues/daemon/workflows.ts'
 import { fsIo } from '../../src/daemon/ext-io.ts'
 import { DaemonExtensionHost } from '../../src/daemon/ext-host.ts'
@@ -37,9 +39,11 @@ async function home(id: string, more: { answer?: string } = {}): Promise<Machine
 }
 
 describe('off', () => {
-  test('the setting is off by default and says what turning it off afterwards does', () => {
+  test('one setting for all she creates, of the sync: off by default, it says what travels today, that the others ask first, and what turning it off afterwards does', () => {
     const s = manifest.contributes!.settings![TRAVEL_KEY]!
-    assert.equal(s.default, false)
+    assert.deepEqual([s.default, s.title, TRAVEL_TITLE, issues.contributes!.settings], [false, TRAVEL_TITLE, 'O que eu crio viaja entre as minhas máquinas', undefined])
+    assert.deepEqual([undefined, {}, { sync: { travel: 'sim' } }, { issues: { travel: true } }, { sync: { travel: true } }].map(travelsOn), [false, false, false, false, true])
+    assert.match(s.description!, /Hoje viajam as issues e os workflows.*outros tipos.*pergunta a você antes da primeira ida/s)
     assert.match(s.description!, /repositório da sincronização.*inteiro nesta máquina.*próximo início.*desligar não traz/s)
   })
 
@@ -57,7 +61,7 @@ describe('off', () => {
     assert.deepEqual(t.told(), [])
     t.on = true
     if (!('unset' in o)) assert.match((await t.state()).note!, /próximo início/)
-    await assert.rejects(t.ask('migration-answer', { allow: ['x'] }), { code: 'bad-state' })
+    await assert.rejects(t.ask('migration-answer', { allow: ['x'] }), (e: Error & { code?: string }) => e.code === 'bad-state' && (o.old === true || e.message.includes(`Ligue "${TRAVEL_TITLE}"`)))
     await t.stop()
   })
 })
@@ -369,7 +373,7 @@ describe('an older tether wrote in today\'s record afterwards', () => {
 })
 
 describe('with the other extensions, in the daemon host of tetherd', () => {
-  const on = { extensions: { issues: { travel: true } } }
+  const on = { extensions: { sync: { travel: true } } }
   const run = (home: string, settings: Record<string, unknown>): DaemonExtensionHost => {
     const host = new DaemonExtensionHost({ home, log: () => {}, extensions: daemonIndex.filter((e) => ['issues', 'channels', 'boards'].includes(e.manifest.id)), enabled: ['issues', 'boards'], settings: { get: () => settings } })
     host.activate()

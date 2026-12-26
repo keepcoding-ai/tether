@@ -2,6 +2,7 @@
 // place and the words of each text that looks like a secret, and the summary of the end. Pure: no DOM, no clock (`now` comes in). The
 // shapes are the daemon's (daemon/travel.ts), types only. No finding ever carries its text, and nothing here asks for it.
 import type { FindingView, LeftView, MigrationEvent, MigrationState, StopView } from '../daemon/travel.ts'
+import { TRAVEL_TITLE } from '../../sync/manifest.ts'
 import { dueWords } from '../hold-view.ts'
 import { ITEM_ID_RE } from '../rules.ts'
 import { issueCount, issueNo } from '../words.ts'
@@ -28,7 +29,7 @@ export const TRAVEL = {
   untilGo: 'Você pode mudar qualquer resposta até levar.',
   over: 'As suas issues viajam entre as suas máquinas',
   overNow: 'Elas vivem agora na pasta que viaja: o que você fizer aqui aparece nas outras máquinas. O original continua inteiro nesta máquina, como estava.',
-  off: 'A configuração está desligada. As issues já levadas continuam na pasta que viaja, onde está tudo o que foi feito desde então.',
+  off: `A configuração “${TRAVEL_TITLE}” está desligada. As issues já levadas continuam na pasta que viaja, onde está tudo o que foi feito desde então.`,
   today: 'As suas issues seguem como sempre nesta máquina.',
   /** An issue's tab or a workflow's list that cannot be read meanwhile. */
   tab: 'As suas issues estão sendo levadas e ainda não abriram. Nada se perdeu.',
