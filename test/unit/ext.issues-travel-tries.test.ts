@@ -134,8 +134,8 @@ test('the record is not closed under who is at work on it, and the answers reach
     { id: 'f1', issue: 'i_ab12cd3', number: 7, item: 'q4', field: 'answer', kind: 'token', words: 'parece um token de acesso' },
     { id: 'f2', workflow: 'w_ab12cd3', field: 'rules[0]', kind: 'token', words: 'parece um token de acesso' },
   ])
-  assert.equal(r.travel.answer({ allow: ['f1'], hide: ['f1', 'f2'] }).moving, true)
-  assert.throws(() => r.travel.answer({ allow: ['f1'] }), { code: 'moving' })
+  assert.equal((await r.travel.answer({ allow: ['f1'], hide: ['f1', 'f2'] })).moving, true)
+  await assert.rejects(r.travel.answer({ allow: ['f1'] }), { code: 'moving' })
   await wait(20)
   assert.deepEqual(r.did, ['carry', 'open today'])
   end(); await long

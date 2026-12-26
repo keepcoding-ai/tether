@@ -14,7 +14,7 @@ import type { IssueEvent } from '../schema.ts'
 import { KIND_WORDS, type SecretKind } from '../secret-rules.ts'
 import { whenWords } from '../hold-view.ts'
 import type { IssuesCtx, RecordUse } from './ops.ts'
-import { migrateIssues, type Counts, type Finding, type Left, type MigrateOptions, type MigrateResult, type Phase } from './synced/migrate.ts'
+import { keepAnswers, migrateIssues, type Counts, type Finding, type Left, type MigrateOptions, type MigrateResult, type Phase } from './synced/migrate.ts'
 import { SECRET_NAME } from './synced/migrate-scan.ts'
 import type { PlaceNames } from './synced/view.ts'
 
@@ -117,7 +117,8 @@ export interface Travel {
   /** A record opened, at the start or after a while with none. */
   onOpen(listener: () => void): () => void
   state(): MigrationState
-  answer(a: { allow?: readonly string[]; hide?: readonly string[] }): MigrationState
+  /** Each answer is on the disk before it counts; with the last one the carrying goes on. */
+  answer(a: { allow?: readonly string[]; hide?: readonly string[] }): Promise<MigrationState>
   start(): void
   dispose(): Promise<void>
 }
@@ -132,6 +133,8 @@ export function openTravel(o: TravelOptions): Travel {
   const listeners = new Set<(e: IssueEvent) => void>()
   const openers = new Set<() => void>()
   const said = new Map<string, 'allow' | 'hide'>()
+  /** One answer at a time: each adds to the file of the one before. */
+  let saying: Promise<unknown> = Promise.resolve()
   let record: { which: 'today' | 'new'; open: OpenRecord } | undefined
   let result: MigrateResult | undefined
   let progress: { phase: Phase; done: number; total: number } | undefined
@@ -291,21 +294,27 @@ export function openTravel(o: TravelOptions): Travel {
     retry.unref()
   }
 
+  async function answer({ allow = [], hide = [] }: { allow?: readonly string[]; hide?: readonly string[] }): Promise<MigrationState> {
+    if (moving || disposed) throw refusal()
+    const waiting = new Set((result?.findings ?? []).map((f) => f.id))
+    const unknown = [...allow, ...hide].filter((id) => !waiting.has(id))
+    if (unknown.length > 0) throw new IssueError('bad-arg', `migration-answer: ${unknown.slice(0, 3).join(', ')} não espera resposta; peça \`migration\` de novo e responda ao que está lá. Nada foi gravado`)
+    // Said both ways, it stays: that can be undone.
+    try { await keepAnswers(api.io, api.home, { allow: allow.filter((id) => !hide.includes(id)), hide }) } catch (e) {
+      throw new IssueError('bad-state', `migration-answer: a resposta não foi gravada (${reasonOf(e)}). Nada mudou: repita`)
+    }
+    if (disposed) throw refusal()
+    for (const id of allow) said.set(id, 'allow')
+    for (const id of hide) said.set(id, 'hide')
+    if (waiting.size > 0 && said.size === waiting.size) void attempt(); else tell()
+    return state()
+  }
+
   return {
     use, state,
     onChange(listener) { listeners.add(listener); return () => { listeners.delete(listener) } },
     onOpen(listener) { openers.add(listener); return () => { openers.delete(listener) } },
-    answer({ allow = [], hide = [] }) {
-      if (moving) throw refusal()
-      const waiting = new Set((result?.findings ?? []).map((f) => f.id))
-      const unknown = [...allow, ...hide].filter((id) => !waiting.has(id))
-      if (unknown.length > 0) throw new IssueError('bad-arg', `migration-answer: ${unknown.slice(0, 3).join(', ')} não espera resposta; peça \`migration\` de novo e responda ao que está lá. Nada foi gravado`)
-      for (const id of allow) said.set(id, 'allow')
-      // Said both ways, it stays: that can be undone.
-      for (const id of hide) said.set(id, 'hide')
-      if (waiting.size > 0 && said.size === waiting.size) void attempt(); else tell()
-      return state()
-    },
+    answer: (a) => { const mine = saying.then(() => answer(a)); saying = mine.catch(() => undefined); return mine },
     start() { void attempt() },
     async dispose() {
       disposed = true

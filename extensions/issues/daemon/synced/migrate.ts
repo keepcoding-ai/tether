@@ -65,7 +65,7 @@ export interface MigrateOptions {
   home: string
   names?: PlaceNames
   scan?: Scan
-  /** Her answers to the findings of an earlier result; kept, they are given once. */
+  /** Her answers to the findings of an earlier result; kept, they are given once (`keepAnswers` keeps some before the next try). */
   answers?: Partial<Answers>
   onProgress?(p: { phase: Phase; done: number; total: number }): void
   now?: () => Date
@@ -111,6 +111,20 @@ class Stop extends Error {
   constructor(code: string, issue?: string, field?: string) { super(code); this.code = code; this.issue = issue; this.field = field }
 }
 
+const answersPath = (home: string): string => join(home, 'issues-local', 'migracao', 'respostas.json')
+/** The last thing said of a finding is what holds; in both lists at once, it is hidden. */
+function withAnswers(kept: Partial<Answers> | undefined, given: Partial<Answers>): Answers {
+  const again = new Set([...given.allow ?? [], ...given.hide ?? []])
+  const joined = (of: 'allow' | 'hide'): string[] => [...new Set([...(kept?.[of] ?? []).filter((id) => !again.has(id)), ...given[of] ?? []])]
+  return { allow: joined('allow'), hide: joined('hide') }
+}
+/** Keeps what she said of some findings, before the rest is answered: the next try asks only for the others. Ids only. Not while one runs. */
+export async function keepAnswers(io: Pick<DaemonIo, 'tryReadText' | 'writeTextAtomic'>, home: string, given: Partial<Answers>): Promise<void> {
+  const text = await io.tryReadText(answersPath(home))
+  const kept = text === undefined ? undefined : AnswersShape.parse(JSON.parse(text))
+  await io.writeTextAtomic(answersPath(home), `${JSON.stringify({ v: 1, ...withAnswers(kept, given) })}\n`)
+}
+
 /** Never rejects: what stopped it is in the result. Called at each start, before a record is opened, and not twice at once. */
 export async function migrateIssues(opts: MigrateOptions): Promise<MigrateResult> {
   const { io, home } = opts
@@ -124,7 +138,7 @@ export async function migrateIssues(opts: MigrateOptions): Promise<MigrateResult
   const work = join(home, 'issues-local', 'migracao')
   const local = openLocalArea({ io, home, now, log })
   const numbers = openBlockNumbers({ io, synced, home, log })
-  const paths = { state: join(work, 'estado.json'), mark: join(work, 'marca.json'), answers: join(work, 'respostas.json'), workflows: join(work, 'copia', 'workflows.json') }
+  const paths = { state: join(work, 'estado.json'), mark: join(work, 'marca.json'), answers: answersPath(home), workflows: join(work, 'copia', 'workflows.json') }
   const copyOf = (id: string): string => join(work, 'copia', `${id}.json`)
   const bytesAt = (id: string, disk: string): string => join(work, 'anexos', id, disk)
   const inFolder = (id: string, inside: string): string => `${RECORDS}/${id}/${inside}`
@@ -599,7 +613,7 @@ export async function migrateIssues(opts: MigrateOptions): Promise<MigrateResult
     const state = await readJson(State, paths.state)
     if (!mark && state?.carrying) result.use = 'none'
     const kept = await readJson(AnswersShape, paths.answers)
-    answers = { allow: [...new Set([...kept?.allow ?? [], ...opts.answers?.allow ?? []])], hide: [...new Set([...kept?.hide ?? [], ...opts.answers?.hide ?? []])] }
+    answers = withAnswers(kept, opts.answers ?? {})
     if (opts.answers?.allow?.length || opts.answers?.hide?.length) await writeJson(paths.answers, { v: 1, ...answers })
     if (mark) await late(mark, state)
     else {

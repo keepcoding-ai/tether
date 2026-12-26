@@ -32,7 +32,7 @@ export function wireMigration(api: Pick<TetherDaemon, 'requests'>, travel: () =>
         if (!isIds(allow) || !isIds(hide) || !(allow?.length || hide?.length)) throw new IssueError('bad-arg', 'migration-answer pede allow (viaja) e hide (fica só nesta máquina), listas de ids dos achados, ao menos uma com algo')
         const t = travel()
         if (!t) throw new IssueError('bad-state', 'as issues não estão sendo levadas; nada espera resposta. Ligue "As issues viajam entre as minhas máquinas" e reinicie o tether')
-        return t.answer({ ...(allow ? { allow } : {}), ...(hide ? { hide } : {}) })
+        return await t.answer({ ...(allow ? { allow } : {}), ...(hide ? { hide } : {}) })
       } catch (e) {
         if (e instanceof IssueError) throw new DoorError(e.code as ErrorCode, e.message)
         throw e

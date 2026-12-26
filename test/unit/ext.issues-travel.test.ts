@@ -1,7 +1,7 @@
 // The issues that travel, through the real daemon.ts (#84): what each start opens, the restart after it, the secrets that stop it and what
 // she answers, two machines, and the refusal of a secret written afterwards. The waits and the tries are in ext.issues-travel-tries.
 import assert from 'node:assert/strict'
-import { readdir, readFile, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { channelsReady } from '../../extensions/channels/daemon.ts'
@@ -264,6 +264,60 @@ describe('two machines', () => {
     assert.equal(await printOf(join(b.home, 'issues')), print)
     assert.ok((await readdir(join(b.folder, 'registros'))).length === 3)
   })
+})
+
+test('a file put in the folder by hand, and one whose note is from before the marks, are carried and take a mark and a block, with the author they had', async () => {
+  const m = await home('machine-a')
+  const s0 = tether(m)
+  const id = (await s0.ask('list')).issues.find((s: any) => s.number === 1).id
+  await s0.stop()
+  const dir = join(m.home, 'issues', id, 'attachments')
+  await mkdir(dir, { recursive: true })
+  for (const name of ['a-mao.txt', 'velho.txt']) await writeFile(join(dir, name), 'abc')
+  await writeFile(join(dir, '.by.json'), '{"velho.txt":{"by":"a9","byName":"bia"}}\n')
+  const t = tether(m, { on: true })
+  assert.equal((await t.still()).record, 'new')
+  for (const name of ['a-mao.txt', 'velho.txt']) {
+    await t.verb('attach', { issue: id, name, mark: 'ok' })
+    await t.verb('block', { issue: id, item: `file:${name}`, text: `de ${name}` })
+  }
+  const files = async () => (await t.ask('read', { issue: id })).attachments.map((a: any) => [a.name, a.by, a.byName, a.mark, a.block, typeof a.id])
+  assert.deepEqual(await files(), [['a-mao.txt', undefined, undefined, 'ok', true, 'string'], ['velho.txt', 'a9', 'bia', 'ok', true, 'string']])
+  // Taken out and put again, it starts clean.
+  await t.verb('detach', { issue: id, name: 'velho.txt' })
+  await t.verb('attach', { issue: id, name: 'velho.txt', content: 'YWJj' })
+  assert.deepEqual((await files())[1], ['velho.txt', 'a1', 'ana', undefined, undefined, 'string'])
+  await t.stop()
+})
+
+test('an answer to some of the findings outlives a restart, ids only; the last thing said holds; a text that changed is asked again', async () => {
+  const m = await home('machine-a', { answer: `entre com ${TOKEN}` })
+  const s0 = tether(m)
+  await s0.verb('ask', { issue: 2, question: `e ${TOKEN}?` })
+  await s0.stop()
+  const t = tether(m, { on: true })
+  const all = (await t.still()).findings
+  assert.ok(all.length > 1)
+  const mine = all.find((f) => f.field === 'text')!
+  const rest = all.filter((f) => f !== mine)
+  await t.ask('migration-answer', { allow: [mine.id] })
+  await Promise.all([t.ask('migration-answer', { hide: [mine.id] }), ...rest.slice(1).map((f) => t.ask('migration-answer', { hide: [f.id] }))])
+  await t.stop()
+  const kept = await readFile(join(m.home, 'issues-local', 'migracao', 'respostas.json'), 'utf8')
+  assert.deepEqual(JSON.parse(kept), { v: 1, allow: [], hide: [mine.id, ...rest.slice(1).map((f) => f.id)] })
+
+  const second = tether(m, { on: true })
+  const s = await second.still()
+  assert.deepEqual([s.record, s.waiting, s.findings.map((f) => f.id)], ['today', 1, [rest[0]!.id]])
+  // Today's record is still in use: the question already answered gets another text, with its secret in it.
+  await second.verb('item', { issue: 2, ids: ['q1'], text: `agora ${TOKEN}, sim?` })
+  await second.stop()
+  const third = tether(m, { on: true })
+  const again = await third.still()
+  assert.ok(again.findings.some((f) => f.item === 'q1' && f.id !== mine.id), JSON.stringify(again.findings))
+  assert.equal((await third.ask('migration-answer', { hide: again.findings.map((f) => f.id) })).moving, true)
+  assert.equal((await third.still()).record, 'new')
+  await third.stop()
 })
 
 describe('an older tether wrote in today\'s record afterwards', () => {
