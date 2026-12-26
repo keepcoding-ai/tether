@@ -1,11 +1,12 @@
-// The registry of beings: the autonomous agents outside the tether that the person registered, each with a key of its own.
+// The registry of beings: the registered autonomous agents outside the tether, each with a key of its own.
 // <home>/beings/beings.json keeps the sha256 digest of each key; the key itself lives only in <home>/beings/keys/<id>.key,
 // a private file made the same way as tetherd.key. The key is a secret: it never goes into a return value, a log line, an
 // error message or an argument of a command; only its file's path does.
 //
-// The record also says how far the being reaches (`reach`), read by door/reach.ts at every question. Only the person changes the
-// registry: the pipe's `being-*` requests (requests.ts, class `person` in asker-guard.ts). No verb does, not even for a being
-// that rules the whole tether: one that could widen a reach, its own or another's, would make the record worth nothing.
+// The record also says how far the being reaches (`reach`), read by door/reach.ts at every question. The registry is changed by
+// whoever has the person's power: the person, through the pipe's `being-*` requests (requests.ts, class `person` in
+// asker-guard.ts), and a being of total reach (the kind `person` of reach.ts). An isolated being changes no record, not even its
+// own. `add` defaults to the isolated reach: a caller that means more says so.
 import { createHash, timingSafeEqual } from 'node:crypto'
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'

@@ -103,15 +103,17 @@ export const USAGE = `uso: tether <comando> [opções]
   remote revoke <aparelho>            revoga um aparelho pareado (id ou começo único dele)
                                       (parear e ligar se faz no app, na tela; nunca por aqui)
   beings list [--json]                os seres: agentes que vivem fora do tether, com o alcance de cada um
-  beings add <nome> [--desks own|all] [--house yes|no]
-                                      registra um ser e grava a chave dele num arquivo privado (sem as
-                                      opções, ele nasce isolado: só as mesas dele)
+  beings add <nome> [--isolated | --desks own|all --house yes|no]
+                                      registra um ser e grava a chave dele num arquivo privado. Sem
+                                      opções, nasce com alcance total (todas as mesas e a casa); com
+                                      --isolated, só as mesas dele e sem a casa. Com só --desks ou só
+                                      --house, o que não for dito fica isolado
   beings reach <ser> [--desks own|all] [--house yes|no]
                                       muda o alcance: as mesas dele ou todas; e a casa (o próprio
                                       tether). Vale já na próxima chamada do ser
   beings renew <ser>                  troca a chave (a antiga para de valer)
   beings remove <ser>                 remove o ser, a chave e os eventos dele
-                                      (só a pessoa mexe nos seres: recusado a um agente)
+                                      (estes comandos são da pessoa: recusados a um agente numa guia)
   <ns> <verbo> [args]                 verbo contribuído por uma extensão (precisa do tetherd; sem
                                       <verbo>, lista os do <ns>)
   link                                imprime o link tether:// deste painel (só dentro do tether)

@@ -32,6 +32,15 @@ make the handler idempotent by `event.id`. A rejected handler is retried with th
 - Notifications: `notifications/tether/event`, `.../gap`, `.../replaced` (do not reconnect).
 - A server comment every 20 s; 45 s of silence drops the link. 404: new session. 401: retried.
 
+## Reach
+
+A being registered from the operating system account that runs tetherd (`tether beings add`) is born with total reach: every
+desk and the tether itself, which is all the power the person has in it. `--isolated` registers one that reaches only its own
+desks and the panes in them.
+
+The record isolates a well-behaved being. It is no fence against one that wants to get around it: a program of the same account
+can do whatever that account can. Real isolation asks for another operating system account or a container.
+
 ## Lab bench
 `node clients/being/bench.mjs --root <dir> --being "Lab One"` (from a tether tree with `app/dist` built) runs the app,
 window hidden, and its tetherd on a home, preferences folder and pipe of their own, and prints the paths a client
