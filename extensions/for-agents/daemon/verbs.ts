@@ -50,13 +50,14 @@ import { revokeVerb } from './verbs/revoke.ts'
 import { sendVerb } from './verbs/send.ts'
 import { typeVerb } from './verbs/type.ts'
 import { wakeVerb } from './verbs/wake.ts'
+import { workVerb } from './verbs/work.ts'
 
 /** What the verbs need of the extension's wiring (the `store` and `gate` of `wire`). */
 export interface VerbsWiring { store: OwnershipStore; gate: WriteGate; withYou?: WithYou; direct?: VerbDeps['direct']; openingClock?: OpeningClock }
 
 /** The contract's table 3.1, in order; computer after restart; hibernate, suspend, wake and move after it; give-desk after give; hand, inventory and controls after revoke; compact after context; label and labels last. */
 export const AGENT_VERBS: readonly VerbDef[] = [
-  listVerb, openVerb, sendVerb, interruptVerb, readScreenVerb, lastAnswerVerb, answerVerb, commandVerb,
+  listVerb, openVerb, sendVerb, interruptVerb, readScreenVerb, workVerb, lastAnswerVerb, answerVerb, commandVerb,
   typeVerb, keysVerb, closeVerb, restartVerb, computerVerb, hibernateVerb, suspendVerb, wakeVerb, moveVerb, giveVerb, giveDeskVerb, revokeVerb, handVerb, inventoryVerb, controlsVerb, contextVerb, compactVerb, requestVerb, labelVerb, labelsVerb,
 ]
 
