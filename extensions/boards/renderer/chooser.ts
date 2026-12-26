@@ -6,6 +6,7 @@ import type { ChooserSourceItem } from '../../../app/renderer/chooser-types.ts'
 import { BOARD_COMPONENT, BOARD_TAB } from '../manifest.ts'
 import { lineOf, newBoardFilter, type Filter } from '../filter-rules.ts'
 import type { BoardView } from './client.ts'
+import { manyOf } from '../away-refs.ts'
 import { boardPaneId, boardParams, boardTitle } from './pane-rules.ts'
 
 const SECTION = { label: 'Quadros', icon: 'columns' } as const
@@ -23,6 +24,8 @@ export interface ChooserHost {
   /** The board has a tab open: it is brought forward. */
   reveal(board: string): boolean
   names(slot: string): string
+  /** The desks of this machine: a board's filter may name one, or a desk of another machine. */
+  desks(): readonly { id: string; name: string }[]
 }
 
 export const typedOf = (query: string | undefined): string => (query ?? '').trim().replace(/\s+/g, ' ')
@@ -37,9 +40,10 @@ export function createRow(typed: string): ChooserSourceItem {
 }
 
 /** One board: its name, and what it shows said as one sentence. */
-export function boardRow(b: BoardView, names: (slot: string) => string): ChooserSourceItem {
+export function boardRow(b: BoardView, names: (slot: string) => string, desks: readonly { id: string; name: string }[] = []): ChooserSourceItem {
+  const deskName = (id: string): string => desks.find((d) => d.id === id)?.name ?? id
   return {
-    id: b.id, name: b.name, icon: 'columns', section: SECTION, hint: lineOf(b.filter, names),
+    id: b.id, name: b.name, icon: 'columns', section: SECTION, hint: lineOf(b.filter, names, deskName, manyOf(desks)),
     keywords: ['quadro', ...words(b.name.toLowerCase())], button: { verb: 'open', name: b.name },
   }
 }
@@ -60,8 +64,9 @@ export function boardChooser(host: ChooserHost, nameOf: (board: string) => strin
     const typed = typedOf(query)
     try {
       const boards = await host.boards()
+      const desks = host.desks()
       failure = ''
-      return [createRow(typed), ...boards.map((b) => boardRow(b, host.names))]
+      return [createRow(typed), ...boards.map((b) => boardRow(b, host.names, desks))]
     } catch (e) {
       failure = e instanceof Error ? e.message : String(e)
       return [createRow(typed), {

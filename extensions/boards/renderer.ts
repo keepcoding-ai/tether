@@ -127,6 +127,7 @@ export function activate(ui: TetherUi): Disposable[] {
     }),
     reveal: (board) => { const id = boardPaneId(board); if (!ui.panes.find(id)) return false; ui.panes.reveal(id); return true },
     names: (slot) => (slot === 'user' ? 'você' : ui.agents.nameOf(slot)),
+    desks: () => desksAndDrawers(ui.desks),
   }, (id) => client.board(id)?.name))
   const search = ui.search.source(boardSearch({ client, links: ui.links }))
 

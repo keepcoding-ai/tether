@@ -28,6 +28,8 @@ class Host implements ChooserHost {
   async ask(): Promise<string | undefined> { return this.answer }
   reveal(id: string): boolean { if (!this.open.has(id)) return false; this.revealed.push(id); return true }
   names(slot: string): string { return slot }
+  deskList = [{ id: 'desk-1', name: 'Site' }]
+  desks(): { id: string; name: string }[] { return this.deskList }
 }
 const place = { cwd: '' }
 
@@ -46,6 +48,14 @@ describe('rows', () => {
     assert.equal(typedOf('  a  b '), 'a b')
     assert.equal(createRow('').id, NEW_ID)
     assert.equal(boardRow(rec('b_aaaaaaa', 'X'), (s) => s).icon, 'columns')
+  })
+  test('a desk of the filter goes by its name; one of another machine says why it is not here, or that two have the name', async () => {
+    const h = new Host()
+    h.list = [{ ...rec('b_aaaaaaa', 'Perf'), filter: { desk: ['desk-1', 'fora:Loja'] } }]
+    const hint = async (): Promise<string | undefined> => [...(await boardChooser(h, () => undefined).items(undefined))][1]!.hint
+    assert.equal(await hint(), 'da mesa Site ou da mesa Loja, não existe nesta máquina')
+    h.deskList = [...h.deskList, { id: 'desk-2', name: 'Loja' }, { id: 'desk-3', name: 'Loja' }]
+    assert.equal(await hint(), 'da mesa Site ou da mesa Loja, há mais de uma mesa Loja nesta máquina')
   })
   test('the daemon away: the row to create stays, and a row says why', async () => {
     const h = new Host()
