@@ -87,7 +87,6 @@ const COMMANDS = listed([
   ['covered: command.sessions.search, command.pane.close, command.pane.hibernate, command.pane.asleep, command.pause.start', 'sessions.menu sessions.manage'],
   // ----- extensions -----
   ['deliberate: its argument is the pill\'s own, for opening without closing', 'efforts.open-workbench'],
-  ['gap: the path it takes as `arg` is not declared', 'explorer.reveal'],
   ['deliberate: it fills the person\'s clipboard with the row she selected', 'explorer.copy-path explorer.copy-relative-path'],
   ['gap: the pane or desk it takes as `arg` ({ kind, id }) is not declared', `
     for-agents.take for-agents.return for-agents.keep for-agents.pause for-agents.resume for-agents.go-to-owner for-agents.inventory for-agents.direct`],
@@ -99,7 +98,6 @@ const COMMANDS = listed([
   ['deliberate: it moves the person inside the editor she is in; command.note.read gives the text', 'note.outline note.find note.find.next note.find.prev'],
   ['covered: command.note.open, command.explorer.new-pane; the box is for the person', 'palette.quick-open quick-actions.open'],
   ['deliberate: how the one Regency panel in view shows itself', 'regency.immersion regency.fold-all regency.unfold-all regency.one-open'],
-  ['gap: only the result with the focus is replaced', 'search.replace'],
   ['covered: command.channels.react.last, channels.react', `
     channels.react channels.react.seen channels.react.agree channels.react.done channels.react.disagree channels.react.question`],
 ])
@@ -205,7 +203,7 @@ const FIELDS = listed([
   ['deliberate: the engine a profile starts, not an agent that is there', 'profile.save#agent'],
   ['deliberate: how far a being reaches, not a desk', 'being.add#desks being.reach#desks'],
   ['deliberate: a name written on the card of a process, which gives no access to who bears it', 'proc.list#owner proc.start#note.owner proc.note#note.owner proc.adopt#note.owner'],
-  ['deliberate: a path on the disk, and the pill of the workbench: nothing the reach knows', 'command.explorer.reveal#arg command.efforts.open-workbench#arg'],
+  ['deliberate: the pill of the workbench: nothing the reach knows', 'command.efforts.open-workbench#arg'],
   ['gap: a hole in the reach: a being with the house and only its own desks names a pane of others here', 'command.for-agents.go-to-owner#arg'],
 ])
 
@@ -494,7 +492,7 @@ test('the checker accuses what is new, what is stale and what is badly written',
   assert.equal(needsChoice({ ...bare, scope: 'house' }), false)
   assert.equal(needsChoice({ ...bare, scope: 'house', title: 'Fazer…' }), true)
   assert.equal(needsChoice({ ...bare, scope: 'house', when: () => true }), true)
-  assert.ok(readsArg.has('explorer.reveal') && readsArg.has('for-agents.go-to-owner') && !readsArg.has('explorer.focus'))
+  assert.ok(readsArg.has('for-agents.go-to-owner') && !readsArg.has('explorer.focus'))
   assert.equal(named('proc-stop'), 'proc.stop')
   assert.equal(named('efforts/edit_decision'), 'efforts.edit-decision')
   assert.equal(named('channels/deafen'), 'command.channels.deafen')

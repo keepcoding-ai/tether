@@ -2,7 +2,7 @@
 // projects. The pad id, the command ids and the replace preview's pane type are in people's layout.json and
 // keybindings.json and never change.
 import type { ExtensionManifest } from '../types.ts'
-import { REPLACE_ALL_INPUT } from './replace-input.ts'
+import { REPLACE_ALL_INPUT, REPLACE_INPUT } from './replace-input.ts'
 import { REPLACE_PREVIEW_LAYOUT } from './layouts.ts'
 
 const SEARCH = 'Pesquisar'
@@ -58,7 +58,12 @@ export const manifest: ExtensionManifest = {
         description: 'Use it to replace a text in the files of the open projects, whatever the search pad shows. It answers what changed and which files were left whole, with why; `limitHit` says that there may be more to find.',
         input: REPLACE_ALL_INPUT,
       },
-      { command: 'search.replace', title: 'Substituir', category: SEARCH, icon: 'swap', scope: 'house' },
+      {
+        // No `houseEffect`: it would write the input, text of the files, in tetherd's log.
+        command: 'search.replace', title: 'Substituir', category: SEARCH, icon: 'swap', scope: 'person',
+        description: 'Use it to replace a text in the files of one folder, whether it is a project or not. It answers how many files and lines changed and which files were left whole, with why; `limitHit` says that there may be more to find.',
+        input: REPLACE_INPUT,
+      },
       { command: 'search.open-editor', title: 'Abrir novo editor de pesquisa', category: SEARCH, icon: 'file-magnifying-glass', scope: 'house' },
       { command: 'search.editor.rerun', title: 'Pesquisar de novo no editor de pesquisa', category: SEARCH, icon: 'arrows-clockwise', scope: 'house' },
       { command: 'search.editor.go-to-file', title: 'Ir ao arquivo do resultado no editor de pesquisa', category: SEARCH, icon: 'arrow-square-out', scope: 'house' },

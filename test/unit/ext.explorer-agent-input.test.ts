@@ -12,9 +12,9 @@ import { createEntry, guardPath, guardWrite, renameEntry } from '../../extension
 import { manifest } from '../../extensions/explorer/manifest.ts'
 import { assertDeclared, failureOf, resultOf, windowOf } from './window-commands.ts'
 
-const ACTS = ['open-folder', 'new-file', 'new-folder', 'rename', 'delete', 'new-pane'] as const
+const ACTS = ['reveal', 'open-folder', 'new-file', 'new-folder', 'rename', 'delete', 'new-pane'] as const
 
-function setup(choice = 'keep') {
+function setup(choice = 'keep', tree = true) {
   const base = mkdtempSync(join(tmpdir(), 'tether-xp-act-'))
   const root = join(base, 'root')
   const other = join(base, 'other')
@@ -39,12 +39,12 @@ function setup(choice = 'keep') {
     },
   }
   const ui = {
-    workspace: { folders: () => projects.map(path => ({ path })), open: (p: string) => { projects.push(p); did.push(['open', p]) } },
+    workspace: { folderOf: (p: string) => { const path = projects.find(x => p.startsWith(x)); return path && { path } }, folders: () => projects.map(path => ({ path })), open: (p: string) => { projects.push(p); did.push(['open', p]) } },
     folders: { remember: (p: string) => { did.push(['remember', p]) } }, files: { didRename: (from: string, to: string) => { did.push(['didRename', from, to]) } },
     dialogs: { ask: async (d: { situation: string; remember?: unknown }) => { boxes.push(d.situation); assert.equal(d.remember, undefined); return { choice } } },
     create: { slot: async (spec: { deskId: string }) => { if (spec.deskId !== 'd1') return { error: 'Essa mesa não existe mais.' }; did.push(['slot', spec]); return { paneId: 's1', deskId: spec.deskId } } },
   } as unknown as TetherUi
-  const acts = explorerActs(ui, ipc as never)
+  const acts = explorerActs(ui, ipc as never, path => (tree ? (did.push(['reveal', path]), Promise.resolve(existsSync(path))) : undefined))
   for (const id of ACTS) w.commands.registerCommand(`explorer.${id}`, withInput(acts[id], () => { boxes.push(id) }))
   const rootsNow = (): string[] => roots
   return { ...w, root, other, did, boxes, rootsNow }
@@ -61,6 +61,19 @@ test('without an input each one is the person\'s box; each declares its input an
 
 test('every command of the explorer is of the house: they act on the disk and on the person\'s projects', () => {
   for (const c of manifest.contributes!.commands!) assert.equal(c.scope, 'house', c.command)
+})
+
+test('explorer.reveal: selects the file in the tree and opens nothing; what no project or no tree holds is refused', async () => {
+  const s = setup()
+  const path = join(s.root, 'a.txt')
+  assert.deepEqual(resultOf(await s.agent('explorer.reveal', { path })), { path, project: s.root })
+  assert.deepEqual([s.did, s.boxes], [[['reveal', path]], []])
+  assert.match(failureOf(await s.agent('explorer.reveal', { path: join(s.other, 'x') })), /no open project/)
+  assert.match(failureOf(await s.agent('explorer.reveal', { path: join(s.root, 'nope') })), /no row/)
+  const closed = setup('keep', false)
+  assert.match(failureOf(await closed.agent('explorer.reveal', { path: join(closed.root, 'a.txt') })), /not opened the explorer/)
+  s.person('explorer.reveal', path)
+  assert.deepEqual(s.boxes, ['reveal'], 'a menu names the file with a text, and goes the person\'s way')
 })
 
 test('explorer.open-folder: opens and remembers; a folder that does not exist leaves nothing open', async () => {
@@ -116,7 +129,7 @@ test('explorer.delete: the system\'s trash; without `confirmed` the person is as
 test('explorer.new-pane: born on the desk named; an unknown folder or desk is refused', async () => {
   const s = setup()
   assert.deepEqual(resultOf(await s.agent('explorer.new-pane', { folder: s.other, desk: 'd1', kind: 'shell', name: 'x' })), { pane: 's1', desk: 'd1', folder: s.other })
-  assert.deepEqual(s.did, [['slot', { deskId: 'd1', kind: 'shell', cwd: s.other, name: 'x' }]])
+  assert.deepEqual(s.did, [['slot', { deskId: 'd1', kind: 'shell', cwd: s.other, name: 'x', call: 'c' }]])
   assert.match(failureOf(await s.agent('explorer.new-pane', { folder: join(s.other, 'nope'), desk: 'd1', kind: 'shell' })), /no folder/)
   assert.match(failureOf(await s.agent('explorer.new-pane', { folder: s.other, desk: 'd9', kind: 'shell' })), /mesa/)
   assert.deepEqual(s.boxes, [])
