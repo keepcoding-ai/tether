@@ -96,7 +96,7 @@ test('a board opened with no record: refused in words, nothing of it lost, and i
   // The order moves with nothing to read it from: the agent that holds the list is told when the record opens.
   await b.ask('set', { id: board.id, order: [closed, two, one] })
   await new Promise((r) => setTimeout(r, 2300))
-  assert.deepEqual(b.sent, [])
+  assert.equal(b.sent.length, 0)
 
   // The next try, by itself.
   failing = false
