@@ -94,6 +94,31 @@ const everything = async (home: string): Promise<string[]> => (await fsSyncedDis
 const hand: Hand = { id: 'h_1', agent: 's_a', name: 'knot', ids: ['i_1', 'i_2'], had: ['i_1', 'i_2'], at: AT, moved: [] }
 
 describe('the setting', () => {
+  test('turned off during a pass: nothing more goes, nor comes, and on again it ends with nobody asked', async () => {
+    const [a, b] = [await house(machine('machine-a'), { kind: 'off' }), await house(machine('machine-b'))]
+    for (const name of ['A', 'B', 'C']) await a.store.create({ name })
+    const offAt = (h: House, part: string): Hit => { let once = true; return (p) => { if (once && p.replaceAll('\\', '/').includes(part)) { once = false; h.set('off') } } }
+    await a.again(offAt(a, '/boards-local/base/'))
+    a.set('on')
+    const s = await a.rest()
+    assert.deepEqual([s.kind, s.stopped, s.error, await a.m.synced.list('registros')], ['off', [], undefined, []])
+    a.set('on')
+    a.travel.settingChanged()
+    await a.travel.idle()
+    await fine(a)
+
+    await b.m.arrive(a.m)
+    await b.again(offAt(b, '/boards/b_'))
+    await b.rest()
+    assert.equal(b.store.list().length, 1, 'the one that was being written')
+    b.set('on')
+    b.travel.settingChanged()
+    await b.travel.idle()
+    await untilRest(a, b)
+    assert.deepEqual([names(b), said(b)], [['A', 'B', 'C'], said(a)])
+    await fine(b)
+    a.close(); b.close()
+  })
   for (const kind of ['off', 'ask'] as const) {
     test(`${kind}: the acts are today's and nothing else is written; on, what was there goes`, async () => {
       const h = await house(machine('machine-a'), { kind })
@@ -371,12 +396,13 @@ describe('what stays', () => {
 test('the extension: the setting is read at each act, the request `travel` starts what she just allowed, and the state goes to the person', async () => {
   const m = machine('machine-a')
   let settings: unknown = { sync: { travel: true } }
+  const heard = new Set<() => void>()
   const none = { dispose: () => {} }
   const handlers = new Map<string, (a: unknown, c: unknown) => Promise<any>>()
   const events: { name: string; payload: any; to?: string }[] = []
   let started = (): void => {}
   const api = {
-    io: fsIo, home: m.home, synced: m.synced, log: () => {}, settings: { get: () => settings }, slots: { get: () => undefined }, verbs: { register: () => none, instructions: () => none },
+    io: fsIo, home: m.home, synced: m.synced, log: () => {}, settings: { get: () => settings, onDidChange: (l: () => void) => { heard.add(l); return { dispose: () => { heard.delete(l) } } } }, slots: { get: () => undefined }, verbs: { register: () => none, instructions: () => none },
     desks: { map: () => ({ desks: [], drawer: [] }), ready: Promise.resolve(), onDidChange: () => none }, onStarted: (l: () => void) => { started = l; return none },
     events: { emit: (name: string, payload: unknown, o?: { to?: string }) => { events.push({ name, payload, ...o }) } },
     requests: { handle: (n: string, f: never) => { handlers.set(n, f); return none }, onConnClosed: () => none },
@@ -394,5 +420,23 @@ test('the extension: the setting is read at each act, the request `travel` start
   for (let i = 0; i < 200 && !events.some((e) => e.name === 'travel'); i++) await new Promise((r) => { setTimeout(r, 10) })
   const told = events.find((e) => e.name === 'travel')!
   assert.deepEqual([told.payload.sending, told.to], [[board.id], 'person'])
+
+  // Changed by anybody, with no request: each transition, and another setting that costs nothing.
+  const sent = async (): Promise<number> => (await m.synced.list('registros')).filter((f) => f.path.endsWith('/registro.json')).length
+  const say = async (sync: unknown): Promise<void> => { settings = { sync }; for (const l of [...heard]) l(); await new Promise((r) => { setTimeout(r, 60) }) }
+  const kinds = (): string[] => events.filter((e) => e.name === 'travel').map((e) => e.payload.kind)
+  await say({ travel: false, [TRAVEL_KIND_KEYS.boards]: true })
+  assert.equal(kinds().at(-1), 'off')
+  await ask('create', { name: 'B' })
+  await say({ travel: true })
+  assert.deepEqual([kinds().at(-1), await sent()], ['ask', 1])
+  await say({ travel: true, [TRAVEL_KIND_KEYS.boards]: true })
+  for (let i = 0; i < 200 && await sent() < 2; i++) await new Promise((r) => { setTimeout(r, 10) })
+  assert.equal(await sent(), 2)
+  for (let n = -1; n !== events.length;) { n = events.length; await new Promise((r) => { setTimeout(r, 100) }) }
+  const before = events.length
+  await say({ travel: true, [TRAVEL_KIND_KEYS.boards]: true, other: 1 })
+  assert.equal(events.length, before)
   for (const o of offs) o.dispose()
+  assert.equal(heard.size, 0)
 })

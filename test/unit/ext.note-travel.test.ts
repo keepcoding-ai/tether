@@ -20,6 +20,30 @@ const two = async (files: Record<string, string> = {}): Promise<[Notas, Notas]> 
 const other = (name: string): RegExp => new RegExp(`^${name} \\(outra versão, \\d\\d-\\d\\d \\d\\dh\\d\\d\\)\\.md$`)
 
 describe('while she did not say levar', () => {
+  test('turned off during a pass: nothing more goes, nor comes, and on again it ends with nobody asked', async () => {
+    const [a, b] = [new Notas('machine-a'), new Notas('machine-b')]
+    const names = ['uma.md', 'duas.md', 'pasta/três.md']
+    for (const n of names) await a.write(n, n)
+    const offAt = (x: Notas, part: string): void => { x.onWrite = (_, path) => { if (path.includes(part)) { x.setting.state = 'off'; x.onWrite = undefined } } }
+    offAt(a, '/note-local/base/')
+    const s = await a.rest()
+    assert.deepEqual([s.state, s.failed, a.logs, await a.m.synced.list('registros')], ['off', [], [], []])
+    a.setting.state = 'on'
+    assert.deepEqual((await a.rest()).failed, [])
+
+    await b.write('de b.md', 'b')
+    await b.m.arrive(a.m)
+    offAt(b, '/notas/')
+    await b.rest()
+    assert.equal(Object.keys(await b.all()).length, 2, 'its own, and the one that was being written')
+    b.setting.state = 'on'
+    await rest(a, b)
+    assert.deepEqual(await b.all(), await a.all())
+    assert.equal(Object.keys(await a.all()).length, 4)
+    const [x, y] = [await a.t.state(), await b.t.state()]
+    assert.deepEqual([x.conflicts, x.failed, x.gone, y.conflicts, y.failed, y.gone], [[], [], undefined, [], [], undefined])
+    a.t.dispose(); b.t.dispose()
+  })
   for (const state of ['off', 'ask'] as const) test(`${state}: nothing is written, and the folder is as it was`, async () => {
     const a = new Notas('machine-a')
     a.setting.state = state

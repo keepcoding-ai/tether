@@ -11,21 +11,26 @@ import { fsIo } from '../../src/daemon/ext-io.ts'
 import { machine } from './synced-machine.ts'
 import { QUIET, sleep } from './note-travel-rig.ts'
 
-function tether() {
+/** `old`: a tether before API 1.23, whose settings tell no change. */
+function tether(old = false) {
   const m = machine('machine-a')
   const folder = join(m.home, 'notas')
   const requests = new Map<string, (a: unknown, ctx: { client: string }) => Promise<unknown>>()
   const events: { name: string; payload: unknown; to?: string }[] = []
   const settings: Record<string, unknown> = {}
+  const heard = new Set<() => void>()
   let started = (): void => {}
   const all = activate({
-    io: fsIo, home: m.home, synced: m.synced, log: () => {}, settings: { get: () => settings },
+    io: fsIo, home: m.home, synced: m.synced, log: () => {}, settings: { get: () => settings, ...(old ? {} : { onDidChange: (l: () => void) => { heard.add(l); return { dispose: () => { heard.delete(l) } } } }) },
     desks: { map: () => undefined }, events: { emit: (name: string, payload: unknown, o?: { to?: string }) => { events.push({ name, payload, ...o }) } },
     requests: { handle: (name: string, run: never) => { requests.set(name, run); return { dispose() {} } } },
     onStarted: (l: () => void) => { started = l; return { dispose() {} } },
   } as unknown as TetherDaemon, { folder, quiet: QUIET })
   const ask = async <T = NotesTravel>(name: string, args?: unknown, client = 'app'): Promise<T> => await requests.get(name)!(args, { client }) as T
-  return { m, folder, ask, events, settings, start: () => started(), stop: () => { for (const d of all) d.dispose() } }
+  /** settings.json came to say this. */
+  const say = (key: string, value: unknown): void => { settings[key] = value; for (const l of [...heard]) l() }
+  const sent = async (): Promise<number> => (await m.synced.list('registros')).filter((f) => f.path.endsWith('/registro.json')).length
+  return { m, folder, ask, events, settings, say, sent, heard, start: () => started(), stop: () => { for (const d of all) d.dispose() } }
 }
 
 test('off, asked, on: the start and a save do nothing before "levar"; then the save is enough', async () => {
@@ -48,6 +53,57 @@ test('off, asked, on: the start and a save do nothing before "levar"; then the s
   for (let i = 0; i < 200 && (await t.ask('travel')).at === undefined; i++) await sleep(10)
   assert.ok(t.events.length > 0)
   assert.ok(t.events.every((e) => e.to === 'person' && !JSON.stringify(e.payload).includes('Roteiro')), JSON.stringify(t.events))
+  t.stop()
+})
+
+const until = async (cond: () => Promise<boolean>): Promise<boolean> => { for (let i = 0; i < 300; i++) { if (await cond()) return true; await sleep(10) } return false }
+
+test('the setting changed by anybody, with no request: on, the first trip begins; off, it stops; another setting costs nothing', async () => {
+  const t = tether()
+  await mkdir(t.folder)
+  await writeFile(join(t.folder, 'uma.md'), 'um')
+  t.start()
+  t.say('sync', { travel: true })
+  await sleep(QUIET * 4)
+  assert.deepEqual([await readdir(t.m.home), t.events.at(-1)!.payload], [['notas'], { kind: 'notes', state: 'ask' }])
+  t.say('sync', { travel: true, travelNotes: true })
+  assert.ok(await until(async () => await t.sent() === 1), 'the first trip')
+  assert.ok(await until(async () => (await t.ask('travel')).at !== undefined))
+
+  const { at } = await t.ask('travel')
+  const told = t.events.length
+  t.say('browser', { serveToAgents: false })
+  t.say('sync', { travel: true, travelNotes: true, other: 1 })
+  await sleep(QUIET * 4)
+  assert.deepEqual([(await t.ask('travel')).at, t.events.length], [at, told], 'no pass, nothing told')
+
+  t.say('sync', { travel: false, travelNotes: true })
+  assert.deepEqual(t.events.at(-1)!.payload, { kind: 'notes', state: 'off' })
+  await writeFile(join(t.folder, 'duas.md'), 'dois')
+  await t.ask('travel-touched')
+  await sleep(QUIET * 4)
+  assert.equal(await t.sent(), 1)
+
+  t.say('note', { personalFolder: join(t.m.home, 'outra') })
+  t.say('sync', { travel: true, travelNotes: true })
+  await sleep(QUIET * 4)
+  assert.deepEqual([(await t.ask('travel')).elsewhere, await t.sent()], [true, 1], 'on, over another folder')
+  t.say('note', {})
+  assert.ok(await until(async () => await t.sent() === 2), 'the usual folder again')
+  t.stop()
+  assert.equal(t.heard.size, 0)
+})
+
+test('a tether that tells no change of the settings: they wait for the look, as before', async () => {
+  const t = tether(true)
+  await mkdir(t.folder)
+  await writeFile(join(t.folder, 'uma.md'), 'um')
+  t.start()
+  t.say('sync', { travel: true, travelNotes: true })
+  await sleep(QUIET * 4)
+  assert.equal(await t.sent(), 0)
+  await t.ask('travel-look')
+  assert.ok(await until(async () => await t.sent() === 1))
   t.stop()
 })
 

@@ -33,9 +33,11 @@ export function travelSetting(extensions: unknown, usual: string = userNotesDir(
 export interface ActivateOptions { /** The usual "Minhas notas"; the tests give a temp one. */ folder?: string; quiet?: number }
 export function activate(api: TetherDaemon, o: ActivateOptions = {}): IDisposable[] {
   const notes = notesOver(api, nodeNoteDisk)
+  const settings = (api as Partial<TetherDaemon>).settings
+  const setting = (): ReturnType<TravelDeps['setting']> => travelSetting(settings?.get<unknown>('extensions'), o.folder)
   const travel = openNotesTravel({
     io: api.io, synced: (api as Partial<TetherDaemon>).synced, home: api.home, log: (m) => api.log(m), ...(o.quiet === undefined ? {} : { quiet: o.quiet }),
-    setting: () => travelSetting((api as Partial<TetherDaemon>).settings?.get<unknown>('extensions'), o.folder),
+    setting,
     // Thin: the paths go only in the answer to the app (`travel`).
     tell: (s) => api.events.emit('travel', { kind: s.kind, state: s.state }, { to: 'person' }),
     wrote: (path, from) => {
@@ -43,5 +45,13 @@ export function activate(api: TetherDaemon, o: ActivateOptions = {}): IDisposabl
       notes.tell(from ?? path)
     },
   })
-  return [...registerNoteRequests(api, Promise.resolve(notes), travel), ...registerTravelRequests(api, travel), travel, api.onStarted(() => { void travel.look() })]
+  // Her answer may come by the sync, with no screen to ask for a look. A tether before API 1.23 tells nothing: there the screen asks.
+  let was = JSON.stringify(setting())
+  const changed = settings?.onDidChange?.(() => {
+    const is = JSON.stringify(setting())
+    if (is === was) return
+    was = is
+    void travel.look()
+  })
+  return [...registerNoteRequests(api, Promise.resolve(notes), travel), ...registerTravelRequests(api, travel), travel, api.onStarted(() => { void travel.look() }), ...(changed ? [changed] : [])]
 }

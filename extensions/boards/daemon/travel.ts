@@ -1,7 +1,8 @@
 // The boards going to the person's other machines: a mirror (src/daemon/records/mirror.ts) between the records of the store, which
 // stay what the screens and the agents read and write, and the files of travel-rules.ts in `api.synced`. It runs only while her
 // setting for the boards is `on`; with `off` or `ask` nothing here reads or writes a thing. No clock: a pass is asked at the start,
-// after each change of a record, when something arrives, after a send, when a desk comes, goes or is renamed, and by the screen.
+// after each change of a record, when something arrives, after a send, when a desk comes, goes or is renamed, when the setting changes
+// and by the screen. Turned off during a pass, it stops before the next file; a board half sent is finished when it is on again.
 //
 //   <home>/boards-local/estado.json   the names the desks had, what each part was when both sides last said the same, what she
 //                                     allowed, the conflicts to tell and what is still to be sent
@@ -51,6 +52,8 @@ export interface BoardTravel {
   ask(): void
   /** The state now; the first look at it once the kind is `on` starts the passes. */
   look(): Promise<TravelState>
+  /** The setting is another: on, a pass begins; else the one that runs stops before its next write. The new state is told. */
+  settingChanged(): void
   restore(ids: readonly string[]): Promise<TravelState>
   allow(id: string, finding: string): Promise<TravelState>
   seen(id: string, beside: string): Promise<TravelState>
@@ -86,6 +89,9 @@ const fieldWord = (field: string): string => FIELD_WORDS[field] ?? (field.starts
 const reasonOf = (e: unknown): string => (e as Error | null)?.message ?? String(e)
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
+/** The kind stopped being on during a pass. */
+class TurnedOff extends Error {}
+
 export function openBoardTravel(d: TravelDeps): BoardTravel {
   const { store, synced, io } = d
   const file = join(d.home, 'boards-local', 'estado.json')
@@ -98,6 +104,14 @@ export function openBoardTravel(d: TravelDeps): BoardTravel {
   let report: MirrorReport | undefined
   let error: string | undefined
   let told = ''
+  /** The pass that is running stopped before its end. */
+  let halted = false
+  /** Before each step that writes. */
+  function goOn(): void {
+    if (d.kind() === 'on') return
+    halted = true
+    throw new TurnedOff('os quadros deixaram de viajar')
+  }
   /** What each part is in the state being sent or brought: it is the base once the pass ends well. */
   const next = new Map<string, PartHashes>()
   const findings = new Map<string, TravelFinding[]>()
@@ -166,6 +180,7 @@ export function openBoardTravel(d: TravelDeps): BoardTravel {
   }
 
   async function write(id: string, to: BoardRecord | undefined, was: BoardRecord | undefined): Promise<void> {
+    goOn()
     if (to) await store.put(to, was ?? null)
     else if (was) await store.take(id, was)
     d.changed?.(was, to)
@@ -173,11 +188,17 @@ export function openBoardTravel(d: TravelDeps): BoardTravel {
 
   function open(k: Kept, here: Place): Mirror {
     return openMirror({
-      synced, io, local: join(d.home, 'boards-local'), root: ROOT,
+      synced: {
+        ...synced,
+        write: async (...a) => { goOn(); return synced.write(...a) },
+        writeNew: async (files) => { goOn(); return synced.writeNew(files) },
+      },
+      io, local: join(d.home, 'boards-local'), root: ROOT,
       things: {
         // The records are in memory: what tells one changed is what it says, with the names the desks have now.
         list: async () => store.list().map((b) => { const said = saidOf(b, here); return { id: b.id, size: said.length, mtimeMs: Number.parseInt(findingId('', '', 0, said).slice(0, 12), 16) } }),
         read: async (id) => {
+          goOn()
           const b = store.get(id)
           if (b) return { bytes: bytesOf(b) }
           const broken = store.broken().find((x) => x.id === id)
@@ -229,10 +250,12 @@ export function openBoardTravel(d: TravelDeps): BoardTravel {
   let sentToCheck = true
   const wanted = new Set<string>()
   async function pass(): Promise<boolean> {
+    halted = false
     await d.desks.ready
     if (!d.desks.map()) { error = NO_DESKS; return false }
     const k = kept ??= await load()
     gone = await store.removed()
+    goOn()
     rememberDesks(k)
     await save(k)
     const here = place ??= {
@@ -243,6 +266,7 @@ export function openBoardTravel(d: TravelDeps): BoardTravel {
     }
     for (const b of store.list()) {
       const to = healed(b, here)
+      if (to) goOn()
       if (to) await store.put(to, b).catch((e: unknown) => { if ((e as { code?: string }).code !== 'changed') throw e })
     }
     mirror ??= open(k, here)
@@ -261,6 +285,8 @@ export function openBoardTravel(d: TravelDeps): BoardTravel {
     if (sentToCheck) { sentToCheck = false; await checkSent(k) }
     k.sending = [...new Set([...k.sending, ...r.sent])]
     await save(k)
+    // What a pass cut short found is not what there is: the next one says it.
+    if (halted) report = undefined
     return r.moving.length > 0
   }
 
@@ -273,6 +299,7 @@ export function openBoardTravel(d: TravelDeps): BoardTravel {
       try {
         if (await pass() && ++again <= AGAIN) due = true
       } catch (e) {
+        if (e instanceof TurnedOff) continue
         error = reasonOf(e)
         d.log(`quadros: a viagem parou: ${error}`)
       }
@@ -325,6 +352,10 @@ export function openBoardTravel(d: TravelDeps): BoardTravel {
     kind: d.kind,
     ask,
     async look() { if (!report && !error) ask(); return state() },
+    settingChanged() {
+      ask()
+      tell().catch((e: unknown) => { d.log(`quadros: o estado da viagem não foi dito: ${reasonOf(e)}`) })
+    },
     async restore(ids) { for (const id of ids) wanted.add(id); ask(); return settled() },
     async allow(id, finding) {
       await idle()

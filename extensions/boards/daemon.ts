@@ -18,7 +18,7 @@ import { createOrderNotices, type OrderNotices } from './daemon/order-notice.ts'
 import { registerBoardRequests } from './daemon/requests.ts'
 import { openBoardsStore } from './daemon/store.ts'
 import { registerBoardVerbs } from './daemon/verbs.ts'
-import { openBoardTravel, type BoardTravel } from './daemon/travel.ts'
+import { openBoardTravel, type BoardTravel, type TravelKindState } from './daemon/travel.ts'
 import { Watches } from './daemon/watching.ts'
 import { kindOf } from '../sync/travels.ts'
 
@@ -37,6 +37,7 @@ export function wire(api: TetherDaemon, doorOf: DoorOf, now: () => number = Date
   let watches: Watches | undefined
   let orders: OrderNotices | undefined
   let travel: BoardTravel | undefined
+  let offSettings: IDisposable | undefined
   const focus = new Focus()
   return [
     api.onStarted(() => {
@@ -70,12 +71,21 @@ export function wire(api: TetherDaemon, doorOf: DoorOf, now: () => number = Date
         // A tether without the synced folder keeps the boards here, as always.
         const { synced, desks, settings } = api as Partial<TetherDaemon>
         if (synced && desks) {
-          travel = openBoardTravel({
+          const kind = (): TravelKindState => kindOf(settings?.get<unknown>('extensions'), 'boards')
+          const t = travel = openBoardTravel({
             io: api.io, home: api.home, synced, store, desks, now, log: (m) => api.log(m),
-            kind: () => kindOf(settings?.get<unknown>('extensions'), 'boards'),
+            kind,
             agentName: (slot) => { const n = names(slot); return n === slot ? undefined : n },
             changed: (before, after) => { orders?.touch(before, after) },
             emit: (state) => { api.events.emit('travel', state, { to: 'person' }) },
+          })
+          // Her answer may come by the sync, with no screen to ask for a look. A tether before API 1.23 tells nothing: there the screen asks.
+          let was = kind()
+          offSettings = settings?.onDidChange?.(() => {
+            const is = kind()
+            if (is === was) return
+            was = is
+            t.settingChanged()
           })
         }
         resolve({ manyDesks: (name) => manyOf(desks?.map()?.desks ?? [])(name), store, door, watches: w, now, env, names, agents, focus, orders, ...(api.delivery ? { delivery: api.delivery } : {}), ...(travel ? { travel } : {}) })
@@ -84,7 +94,7 @@ export function wire(api: TetherDaemon, doorOf: DoorOf, now: () => number = Date
     ...registerBoardRequests(api, ready),
     ...registerBoardVerbs(api, ready),
     api.requests.onConnClosed((conn) => { watches?.dropConn(conn); focus.dropConn(conn) }),
-    toDisposable(() => { disposed = true; stop?.(); travel?.dispose(); watches?.dispose(); orders?.dispose() }),
+    toDisposable(() => { disposed = true; stop?.(); offSettings?.dispose(); travel?.dispose(); watches?.dispose(); orders?.dispose() }),
   ]
 }
 

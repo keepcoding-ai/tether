@@ -8,7 +8,9 @@
 //   <home>/note-local/                     the mirror's base, the map of names (working.ts), what she answered (respostas.json)
 //
 // A pass runs after a while with nobody writing, one at a time: told by the app (its watcher of the folder, the editor's `saved`), by an
-// arrival and by the end of a send. With the kind off or not asked yet nothing is read but the setting, and nothing is written.
+// arrival and by the end of a send. With the kind off or not asked yet nothing is read but the setting, and nothing is written. Turned
+// off during a pass, it stops before the next file: a note half sent is finished when the kind is on again, one of the folder is never
+// left half done, and the map of names is still saved, for it says what was done.
 import { join } from 'node:path'
 import { render } from '../../../app/shared/records/json.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
@@ -82,6 +84,9 @@ export interface NotesTravelling extends IDisposable {
   settled(): Promise<void>
 }
 
+/** The kind stopped being on during a pass. */
+class TurnedOff extends Error {}
+
 /** A refusal in words for the screen, with its code. */
 export class TravelRefusal extends Error {
   readonly code: string
@@ -107,8 +112,18 @@ export function openNotesTravel(d: TravelDeps): NotesTravelling {
   let away = false
   let brought = 0
   let at: string | undefined
+  /** The pass that is running stopped before its end. */
+  let halted = false
   /** `outraVersaoDe` of the records read in this pass. */
   const twins = new Map<string, string>()
+
+  /** Before each step that writes. */
+  function goOn(): void {
+    const { state, elsewhere } = d.setting()
+    if (state === 'on' && !elsewhere) return
+    halted = true
+    throw new TurnedOff('as notas deixaram de viajar')
+  }
 
   // ---- the two ways between a note and its files ----
 
@@ -250,7 +265,12 @@ export function openNotesTravel(d: TravelDeps): NotesTravelling {
     const w = work = new WorkingNotes({ io: d.io, folder, local, quiet, now, unnamed: (known) => unnamed(synced, known), wrote: (path, from) => { brought++; d.wrote(path, from) } })
     let back = false
     const m = openMirror({
-      synced, io: d.io, local,
+      synced: {
+        ...synced,
+        write: async (...a) => { goOn(); return synced.write(...a) },
+        writeNew: async (files) => { goOn(); return synced.writeNew(files) },
+      },
+      io: d.io, local,
       things: {
         list: async () => {
           const there = await w.look(back)
@@ -258,8 +278,9 @@ export function openNotesTravel(d: TravelDeps): NotesTravelling {
           if (ids.size > 0) { sending = { done: 0, total: ids.size, ids }; tellSoon() }
           return there
         },
-        read: (id) => w.read(id),
+        read: async (id) => { goOn(); return w.read(id) },
         write: async (id, to, was) => {
+          goOn()
           const twin = twins.get(id)
           await w.write(id, to, was, twin === id ? undefined : twin)
         },
@@ -284,6 +305,7 @@ export function openNotesTravel(d: TravelDeps): NotesTravelling {
     if (again) { clearTimeout(again); again = undefined }
     holding = new Map()
     twins.clear()
+    halted = false
     let report: MirrorReport | undefined
     try {
       machine ??= await d.synced.machine()
@@ -292,11 +314,14 @@ export function openNotesTravel(d: TravelDeps): NotesTravelling {
       report = await (back ? o.mirror.restore(o.work.gone()) : o.mirror.run())
       failed = []
       away = false
-      for (const s of report.stopped) {
-        if (s.held) { if (!holding.has(s.id)) holding.set(s.id, s.why) } else if (s.why !== '') failed.push({ name: o.work.ref(s.id)?.name, why: s.why })
+      // What a pass cut short found is not what there is: the next one says it.
+      if (!halted) {
+        for (const s of report.stopped) {
+          if (s.held) { if (!holding.has(s.id)) holding.set(s.id, s.why) } else if (s.why !== '') failed.push({ name: o.work.ref(s.id)?.name, why: s.why })
+        }
+        held = holding
+        at = new Date(now()).toISOString()
       }
-      held = holding
-      at = new Date(now()).toISOString()
     } catch (e) {
       away = e instanceof FolderAway
       if (!away) { failed = [{ why: reasonOf(e) }]; d.log(`as notas não foram levadas: ${reasonOf(e)}`) }
