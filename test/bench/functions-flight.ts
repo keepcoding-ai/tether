@@ -635,6 +635,40 @@ async function flight(): Promise<void> {
     return `desk, active pane and focus stayed through ${watched.join(', ')}`
   })
 
+  await step('r. an isolated being creates a note and writes in it', 38_000, async () => {
+    await personOnHers()
+    const already = moved.length
+    const mine = async (fn: Json, input: Json): Promise<Json> => {
+      const r = await tool('run', { id: fn.id, input }, guest)
+      need(!r.error, `${fn.id} by guest: ${short(r.data)}`)
+      return r.data.output as Json
+    }
+    const command = (words: string, title: string): Promise<Json> => reach(words, (i, t) => i.id.startsWith('command.') && t.endsWith(title))
+    const create = await reach('create new empty desk', i => i.host === 'daemon')
+    const [born, write, read] = [await command('nova nota', ': Nova nota'), await command('escrever na nota', ': Escrever na nota'), await command('ler a nota', ': Ler a nota')]
+    const desk = (await watching(create.id, () => mine(create, { name: 'Mesa do guest' }))).data?.desk?.id as string
+    need(desk, 'guest got no desk')
+    const note = (await watching(born.id, () => mine(born, { desk, title: 'Nota do guest' }))).result as Json
+    need(note?.pane && note.path, `${born.id} answered ${short(note)}`)
+    need(await page!.evaluate(id => window.__tether.deskOf(id), note.pane) === desk, 'the note is not on the desk of guest')
+    // tetherd knows whose the pane is once the map of the desks reaches it, with the layout's save.
+    let wrote = await tool('run', { id: write.id, input: { pane: note.pane, text: 'Hello', mode: 'append' } }, guest)
+    const at = Date.now()
+    while (wrote.error && wrote.data.code === 'unknown-target' && Date.now() - at < 6_000) {
+      await sleep(200)
+      wrote = await tool('run', { id: write.id, input: { pane: note.pane, text: 'Hello', mode: 'append' } }, guest)
+    }
+    const waited = Date.now() - at
+    need(!wrote.error, `${write.id} by guest, after ${waited} ms: ${short(wrote.data)}`)
+    const seen = (await watching(read.id, () => mine(read, { pane: note.pane }))).result as Json
+    need(seen?.text === 'Hello', `${read.id} answered ${short(seen)}`)
+    need(readFileSync(note.path, 'utf8') === 'Hello', `the file holds ${short(readFileSync(note.path, 'utf8'))}`)
+    const others = await sameAsInvented(`${born.id} on a desk of the person`, x => tool('run', { id: born.id, input: { desk: x } }, guest), hers.desk, invented)
+    const now = await screen()
+    need(moved.length === already && now.desk === hers.desk && now.pane === hers.pane, `the screen of the person moved: ${[...moved.slice(already), short(now)].join('; ')}`)
+    return `${note.path} on ${desk} holds "Hello", written ${waited} ms after it was born; the person stayed; ${others}`
+  })
+
   await step('h. command that opens a box', 20_000, async () => {
     // The commands act on the screen: the person goes to the desk of the being.
     await page!.evaluate(id => window.__tether.switchDesk(id), ownDesk)
