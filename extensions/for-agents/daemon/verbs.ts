@@ -28,8 +28,11 @@ import { commandVerb, PendingCommands } from './verbs/command.ts'
 import { compactVerb } from './verbs/compact.ts'
 import { fail, failOf, type VerbApi, type VerbDef, type VerbDeps } from './verbs/common.ts'
 import { DESK_VERBS } from './verbs/desks.ts'
+import { controlsVerb } from './verbs/controls.ts'
 import { giveVerb } from './verbs/give.ts'
 import { giveDeskVerb } from './verbs/give-desk.ts'
+import { handVerb } from './verbs/hand.ts'
+import { inventoryVerb } from './verbs/inventory.ts'
 import { hibernateVerb, SleepBridge } from './verbs/hibernate.ts'
 import { suspendVerb } from './verbs/suspend.ts'
 import { interruptVerb } from './verbs/interrupt.ts'
@@ -49,12 +52,12 @@ import { typeVerb } from './verbs/type.ts'
 import { wakeVerb } from './verbs/wake.ts'
 
 /** What the verbs need of the extension's wiring (the `store` and `gate` of `wire`). */
-export interface VerbsWiring { store: OwnershipStore; gate: WriteGate; withYou?: WithYou; openingClock?: OpeningClock }
+export interface VerbsWiring { store: OwnershipStore; gate: WriteGate; withYou?: WithYou; direct?: VerbDeps['direct']; openingClock?: OpeningClock }
 
-/** The contract's table 3.1, in order; computer after restart; hibernate, suspend, wake and move after it; give-desk after give; compact after context; label and labels last. */
+/** The contract's table 3.1, in order; computer after restart; hibernate, suspend, wake and move after it; give-desk after give; hand, inventory and controls after revoke; compact after context; label and labels last. */
 export const AGENT_VERBS: readonly VerbDef[] = [
   listVerb, openVerb, sendVerb, interruptVerb, readScreenVerb, lastAnswerVerb, answerVerb, commandVerb,
-  typeVerb, keysVerb, closeVerb, restartVerb, computerVerb, hibernateVerb, suspendVerb, wakeVerb, moveVerb, giveVerb, giveDeskVerb, revokeVerb, contextVerb, compactVerb, requestVerb, labelVerb, labelsVerb,
+  typeVerb, keysVerb, closeVerb, restartVerb, computerVerb, hibernateVerb, suspendVerb, wakeVerb, moveVerb, giveVerb, giveDeskVerb, revokeVerb, handVerb, inventoryVerb, controlsVerb, contextVerb, compactVerb, requestVerb, labelVerb, labelsVerb,
 ]
 
 /** The one-line summary of the extension in the door's instructions (kept inside the client's cut). */
@@ -96,7 +99,7 @@ export function registerVerbs(api: VerbApi & Pick<TetherDaemon, 'verbs' | 'onSlo
   const pending = new PendingCommands()
   const sleep = new SleepBridge(api)
   const openings = new Openings(wiring.openingClock)
-  const deps: VerbDeps = { api, store: wiring.store, gate: wiring.gate, readers, pending, sleep, openings, ...(wiring.withYou ? { withYou: wiring.withYou } : {}) }
+  const deps: VerbDeps = { api, store: wiring.store, gate: wiring.gate, readers, pending, sleep, openings, ...(wiring.withYou ? { withYou: wiring.withYou } : {}), ...(wiring.direct ? { direct: wiring.direct } : {}) }
   pending.bind(deps)
   const out: IDisposable[] = [
     sleep.listen(),

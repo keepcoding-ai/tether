@@ -484,18 +484,19 @@ export class DirectService {
   /**
    * Sets one control of the pane's agent, as the person would in the terminal (a slash command, a key), never over her typing
    * (`with-user`) nor in the middle of a message the tether types (`busy`). A value the agent does not offer here is
-   * `unavailable`; a typed command that did not go is `unsent`; any other refusal is `refused` with its code.
+   * `unavailable`; a typed command that did not go is `unsent`; any other refusal is `refused` with its code. `contextOf`: the hands
+   * that type, for one that is not the person (an owner's go through the gate, in its name).
    */
-  async control(slotId: string, id: string, value: unknown): Promise<DirectControlResult> {
+  async control(slotId: string, id: string, value: unknown, contextOf: (target: ConductorTarget) => ConductorContext = (t) => this.context(t)): Promise<DirectControlResult> {
     this.slot(slotId)
-    const r = await this.applyControl(slotId, id, value)
+    const r = await this.applyControl(slotId, id, value, contextOf)
     // One line per change: the slot, the control, the value asked (short JSON: a choice's value or a boolean) and the outcome.
     const asked = JSON.stringify(value) ?? String(value)
     this.api.log(`direto ${slotId}: controle ${id}=${asked.length > 40 ? `${asked.slice(0, 39)}…` : asked} -> ${r.state}${r.reason ? ` (${r.reason})` : ''}`)
     return r
   }
 
-  private async applyControl(slotId: string, id: string, value: unknown): Promise<DirectControlResult> {
+  private async applyControl(slotId: string, id: string, value: unknown, contextOf: (target: ConductorTarget) => ConductorContext): Promise<DirectControlResult> {
     const target = targetFor(this.api, slotId)
     const controls = conductorRegistry.controlsOf(target)
     if (!controls) return { state: 'refused', reason: 'unsupported' }
@@ -510,7 +511,7 @@ export class DirectService {
     try {
       if (!this.api.delivery.quiet(slotId, { ignoreDirty: true })) return { state: 'refused', reason: 'busy' }
       typed = true
-      const r = await controls.apply(this.context(target), id, value as string | boolean)
+      const r = await controls.apply(contextOf(target), id, value as string | boolean)
       if (r.unsent) return { state: 'unsent', reason: r.unsent.reason }
       this.held(slotId)
       return this.outcome(slotId, id, value as string | boolean, r)
