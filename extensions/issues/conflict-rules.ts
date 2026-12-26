@@ -195,15 +195,16 @@ export interface Chosen {
 export function chosen(o: { path: string; choice: Choice; text?: string; standing: string | undefined; written: string | undefined; texts: ReadonlyMap<string, string>; why?: string }, around: Around, stamp: Stamp): Chosen {
   const { path, choice, standing } = o
   const { label, item } = kindOfPart(path, around)
-  const name = `${label.charAt(0).toLowerCase()}${label.slice(1)}`
+  // Every label begins with its article: "O passo p1" -> "do passo p1".
+  const ofIt = `d${label.charAt(0).toLowerCase()}${label.slice(1)}`
   const line = (text: string): ActivityEntry => entryOf(stamp, 'choose', text, item !== undefined && ITEM_ID_RE.test(item) ? item : undefined)
   const write = new Map<string, string>()
-  if (o.why !== undefined || o.written === undefined) return { write, entry: line(`escolheu entre duas versões de ${name}: ficou ${STANDING}; a outra não pôde ser lida (${o.why ?? 'não é um texto'}) e está guardada na lixeira da máquina onde foi escrita`) }
+  if (o.why !== undefined || o.written === undefined) return { write, entry: line(`escolheu entre duas versões ${ofIt}: ficou ${STANDING}; a outra não pôde ser lida (${o.why ?? 'não é um texto'}) e está guardada na lixeira da máquina onde foi escrita`) }
   const written = o.written
   const [a, b] = [standing === undefined ? undefined : parse(standing), parse(written)]
   const [byA, byB] = [a === undefined ? 'outra máquina' : author(a), author(b)]
   const recall = (which: 'standing' | 'written'): string => recalled(path, which, standing, written, around)
-  if (choice === 'keep') return { write, entry: line(`escolheu entre duas versões de ${name}: ficou ${STANDING}, de ${byA}. A outra, de ${byB}, dizia:\n${recall('written')}`) }
+  if (choice === 'keep') return { write, entry: line(`escolheu entre duas versões ${ofIt}: ficou ${STANDING}, de ${byA}. A outra, de ${byB}, dizia:\n${recall('written')}`) }
 
   let next: Part
   if (choice === 'take') next = part(path, path === VISION ? without(b, 'visionChange') : b, a, stamp)
@@ -218,8 +219,8 @@ export function chosen(o: { path: string; choice: Choice; text?: string; standin
   }
   write.set(path, render({ ...next }))
   return { write, entry: line(choice === 'take'
-    ? `escolheu entre duas versões de ${name}: ficou a de ${byB}, no lugar da que estava valendo, de ${byA}, que dizia:\n${recall('standing')}`
-    : `juntou num texto novo duas versões de ${name}. A que estava valendo, de ${byA}, dizia:\n${recall('standing')}\nA outra, de ${byB}, dizia:\n${recall('written')}`) }
+    ? `escolheu entre duas versões ${ofIt}: ficou a de ${byB}, no lugar da que estava valendo, de ${byA}, que dizia:\n${recall('standing')}`
+    : `juntou num texto novo duas versões ${ofIt}. A que estava valendo, de ${byA}, dizia:\n${recall('standing')}\nA outra, de ${byB}, dizia:\n${recall('written')}`) }
 }
 
 /** The folder's part with the text the person wrote from both. */

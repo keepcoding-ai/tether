@@ -14,6 +14,10 @@ import { closeIssue, pauseIssue, seePause, setChannel, setIssue } from '../../ex
 import { seeVisionChange, visionChangeAfter, withVisionChange } from '../../extensions/issues/vision-change.ts'
 import { deviate, setRules } from '../../extensions/issues/workflow-rules.ts'
 import * as schema from '../../extensions/issues/schema.ts'
+import { createNotifier } from '../../extensions/issues/daemon/notify.ts'
+import type { IssuesCtx } from '../../extensions/issues/daemon/ops.ts'
+import { registerIssueRequests } from '../../extensions/issues/daemon/requests.ts'
+import { ISSUE_VERBS, registerIssueVerbs } from '../../extensions/issues/daemon/verbs.ts'
 import type { SyncedIssuesStore } from '../../extensions/issues/daemon/synced/store.ts'
 import { ANA, askIn, BIA, create, GUGA, openOn } from './issues-store-kits.ts'
 import { machine, type Write } from './synced-machine.ts'
@@ -119,13 +123,14 @@ describe('each kind of part', () => {
       if (['vision', 'description'].includes(c.kind)) assert.equal(now.description, lostView.description)
       const [line] = now.activity.filter((e) => e.act === 'choose')
       assert.equal(line!.by, 'user')
+      assert.ok(line!.text.startsWith(`escolheu entre duas versões d${c.label.charAt(0).toLowerCase()}${c.label.slice(1)}: ficou a de `), line!.text)
       for (const [, standing] of c.fields) assert.ok(line!.text.includes(standing), `"${standing}" can be found again in: ${line!.text}`)
     })
   }
 
   test('a deviation and the state of the issue', async () => {
     const r = await two()
-    const dev = (await r.a.s.actOnItems(r.id, ANA, (doc, st) => deviate(doc, { deviation: 'pulei', why: 'pressa' }, st))).doc.dev[0]!.id
+    const dev = (await r.a.s.actOnItems(r.id, ANA, (doc, st) => deviate(doc, { text: 'pulei', why: 'pressa' }, st, { id: ANA.id }))).doc.dev[0]!.id
     await r.b.s.arrived(await r.mb.arrive(r.ma))
     const path = `registros/${r.id}/partes/${dev}.json`
     for (const [m, why] of [[r.ma, 'sem tempo'], [r.mb, 'sem rede']] as const) {
@@ -464,5 +469,68 @@ describe('what is told', () => {
     r.a.events.length = 0
     await choose(r.a.s, r.id, c, 'keep')
     assert.deepEqual(r.a.events.map((e) => [e.summary?.choices, e.items]), [[undefined, undefined]])
+  })
+})
+
+describe('the requests of the screen and what an agent reads', () => {
+  /** The requests and the verbs over the machine that lost; bia owns the issue. */
+  async function doors() {
+    const r = await two()
+    await r.a.s.actOnIssue(r.id, GUGA, ({ issue }, st) => setIssue(issue, { owner: BIA }, st))
+    await r.b.s.arrived(await r.mb.arrive(r.ma))
+    await CASES[0]!.a(r); await CASES[0]!.b(r); await r.meet()
+    const told: string[] = []
+    const slots = [ANA, BIA].map((w) => ({ slotId: w.id, name: w.name, kind: 'claude', cwd: 'C:/x', status: 'running' }))
+    const notifier = createNotifier({ deliver: async (slotId: string, m: { body: string }) => { told.push(`${slotId}: ${m.body}`); return { id: `r${told.length}`, slotId, state: 'queued', at: '' } }, pending: () => [], cancel: () => false } as never, () => {})
+    const ctx = { store: r.a.s, slots: { get: (id: string) => slots.find((s) => s.slotId === id), list: () => slots }, channels: async () => ({ nameOf: () => 'Guga' }), notifier } as unknown as IssuesCtx
+    const handlers = new Map<string, (args: unknown, ctx: unknown) => Promise<any>>()
+    registerIssueRequests({ requests: { handle: (name: string, fn: never) => { handlers.set(name, fn); return { dispose() {} } } } } as never, Promise.resolve(ctx))
+    const verbs = new Map<string, { run(who: unknown, args: unknown): Promise<any> }>()
+    registerIssueVerbs({ verbs: { register: (v: never) => { verbs.set((v as { name: string }).name, v); return { dispose() {} } }, instructions: () => ({ dispose() {} }) }, log() {} } as never, Promise.resolve(ctx))
+    return {
+      ...r, told,
+      ask: (name: string, args: unknown, client = 'app') => handlers.get(name)!(args, { client }),
+      read: async (args: object = {}): Promise<string> => (await verbs.get('read')!.run({ slotId: ANA.id, state: slots[0], via: 'mcp', proven: true }, { issue: r.id, ...args })).text,
+    }
+  }
+
+  test('she sees the choices, chooses, and the owner is told only when the issue changed by it', async () => {
+    const d = await doors()
+    const { conflicts: [c] } = await d.ask('conflicts', { issue: 1 })
+    assert.deepEqual([c.label, c.fields, c.choices], ['A pergunta q7', [{ label: 'Resposta', standing: 'Sim, pode', written: 'Só depois da prova' }], ['keep', 'take']])
+    const args = { issue: 1, conflict: c.id, choice: 'take', shown: c.shown }
+    assert.equal((await d.ask('choose', { ...args, shown: 'outra coisa' }).catch((e) => e)).code, 'conflict-changed')
+    assert.equal((await d.ask('choose', { ...args, choice: 'talvez' }).catch((e) => e)).code, 'bad-arg')
+    d.told.length = 0
+    const done = await d.ask('choose', args)
+    assert.deepEqual([done.entries[0].act, done.entries[0].by, done.entries[0].item], ['choose', 'user', 'q7'])
+    await new Promise((ok) => setImmediate(ok))
+    assert.equal(d.told.length, 1)
+    assert.match(d.told[0]!, /^b1: /)
+    assert.deepEqual(await d.ask('conflicts', { issue: 1 }), { conflicts: [] })
+    await even(d)
+  })
+
+  test('the one in the folder stays: nobody is told', async () => {
+    const d = await doors()
+    const { conflicts: [c] } = await d.ask('conflicts', { issue: d.id })
+    d.told.length = 0
+    await d.ask('choose', { issue: d.id, conflict: c.id, choice: 'keep', shown: c.shown })
+    await new Promise((ok) => setImmediate(ok))
+    assert.deepEqual(d.told, [])
+    await even(d)
+  })
+
+  test('an agent knows a choice waits, in both ways of reading, and has no way to make it', async () => {
+    const d = await doors()
+    const LINE = 'Espera a escolha da pessoa: 1 versão escrita nesta máquina perdeu para a de outra máquina. Só ela escolhe, na tela da issue; até lá vale o que está aqui, e o trabalho segue.'
+    for (const args of [{}, { all: true }]) assert.equal((await d.read(args)).split('\n').filter((l) => l === LINE).length, 1, JSON.stringify(args))
+    assert.ok(!ISSUE_VERBS.some((v) => ['conflicts', 'choose'].includes(v.name)))
+    const { conflicts: [c] } = await d.ask('conflicts', { issue: 1 })
+    for (const client of ['cli', 'mcp', 'agent']) for (const name of ['conflicts', 'choose']) {
+      assert.equal((await d.ask(name, { issue: 1, conflict: c.id, choice: 'keep', shown: c.shown }, client).catch((e) => e)).code, 'not-moderator', `${client} ${name}`)
+    }
+    await d.ask('choose', { issue: 1, conflict: c.id, choice: 'keep', shown: c.shown })
+    for (const args of [{}, { all: true }]) assert.ok(!(await d.read(args)).includes('Espera a escolha'))
   })
 })

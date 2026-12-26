@@ -152,7 +152,7 @@ export function openConflicts(o: {
     return new Set(done ? note.lost : [])
   }
 
-  /** The versions that lost, read, each with what the rules make of it over the folder as it is. */
+  /** The text of a version that lost; undefined when it is no part, or no text. */
   const readText = async (lost: Lost): Promise<string | undefined> => (JSON_PART.test(lost.path) ? textOf(await synced.readLost(lost.id)) : undefined)
 
   return {
