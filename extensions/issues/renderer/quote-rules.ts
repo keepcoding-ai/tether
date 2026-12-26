@@ -178,6 +178,9 @@ export const QUOTE_TEXT = {
   itemGone: 'não está mais na issue',
   issueGone: 'Essa issue não existe mais',
   open: (head: string): string => `Abrir ${head} na issue`,
+  /** A number that several issues have. */
+  many: (n: number): string => `${n} issues com este número`,
+  which: 'Escolher qual abrir',
   resolve: 'Marcar como resolvida',
   resolved: (answer: string | undefined): string => (answer ? `resolvida: ${answer}` : 'resolvida'),
   gone: (token: string, why: string): string => `${token}: ${why}`,

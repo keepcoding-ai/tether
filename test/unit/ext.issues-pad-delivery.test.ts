@@ -16,7 +16,7 @@ const base: Summary = {
 }
 const you: IssueItem = { kind: 'issue', key: 'g|i_0000001', id: 'i_0000001', you: true, closed: false }
 
-function rig(s: Summary, item: IssueItem = you) {
+function rig(s: Summary, item: IssueItem = you, over: Partial<RowEnv> = {}) {
   let now = s
   const env: RowEnv = {
     summary: () => now,
@@ -29,7 +29,7 @@ function rig(s: Summary, item: IssueItem = you) {
     groupPicked: () => false,
     box: () => undefined,
     linkify: (t) => document.createTextNode(t),
-    mac: false,
+    mac: false, ...over,
   }
   const row = createRow('issue') as unknown as FNode
   const bind = (next?: Summary): void => { if (next) now = next; bindRow(row as never, item, env) }
@@ -54,6 +54,23 @@ test('a delivery with a file: "Entrega:", the file as a button with its name, th
   assert.equal(r.title.hidden, false)
   assert.equal(r.say.classList.contains('dv'), true, 'the title goes to a line of its own')
   assert.deepEqual(r.say.children.map((c) => c.className.split(' ')[0]), ['ip-al', 'ip-fb', 'ip-rst'])
+})
+
+test('two issues of one number: the row says when it was created, before what it says; heard too', () => {
+  const plain = rig(base, { ...you, you: false }, { twin: () => true })
+  assert.match(plain.lead.textContent, /^criada 1 dez, \d\d:00/)
+  assert.equal(plain.lead.hidden, false)
+  assert.match(plain.row.querySelector('.ip-rt')!.getAttribute('aria-label')!, /, criada 1 dez, \d\d:00$/)
+  assert.match(rig({ ...base, delivery: { id: 'd1', text: 'O menu', file: 'menu.png' } }, you, { twin: () => true }).lead.textContent, /^criada .* · Entrega:$/)
+  assert.doesNotMatch(rig(base).row.textContent, /criada/)
+})
+
+test('versions of two machines to choose from: their mark in the pill, in words', () => {
+  const r = rig({ ...base, delivered: 0, deliverables: 0, withYou: 2, choices: 2 })
+  assert.equal(r.row.querySelector('.ip-ask')!.title, 'Espera você: 2 versões para escolher')
+  assert.equal(r.say.textContent, '2 versões para escolher')
+  r.bind({ ...base, delivered: 0, deliverables: 0, withYou: 1, choices: 1 })
+  assert.equal(r.row.querySelector('.ip-ask')!.title, 'Espera você: 1 versão para escolher')
 })
 
 test('a one-line row shows the file alone', () => {

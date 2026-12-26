@@ -8,7 +8,7 @@ import type { IssueListPage, ListArgs } from './client.ts'
 import { issueNo, issueTitled, NEW_ISSUE } from '../words.ts'
 import { fold } from './pad-rules.ts'
 import { issueParams, issuePaneId, paneTitle } from './pane-rules.ts'
-import { pauseView, STAGE_NAME, waitingPause } from './view-rules.ts'
+import { createdText, pauseView, STAGE_NAME, waitingPause } from './view-rules.ts'
 import { sharedDetail, type SharedInfo } from './wf-rules.ts'
 import { ISSUE_COMPONENT, ISSUE_TAB } from '../manifest.ts'
 
@@ -25,8 +25,8 @@ export interface ChooserHost {
   list(args: ListArgs): Promise<IssueListPage>
   /** The dialog "Nova issue" with the title typed and the owner in: the issue made, or undefined when the person left. */
   create(title: string | undefined, owner: string | undefined): Promise<{ id: string; number: number; title: string } | undefined>
-  /** The issue of that number, whatever its state (closed and hibernated too); undefined when there is none. */
-  byNumber?(number: number): Promise<Summary | undefined>
+  /** The issues of that number, whatever their state (closed and hibernated too): none, one, or two that two machines numbered alike. */
+  byNumber?(number: number): Promise<readonly Summary[]>
   /** The slot of the agent that pane is (a shell or a note: undefined). */
   agentOf(paneId: string): string | undefined
   /** The ids of the tabs of the pane's group, in order. */
@@ -146,18 +146,18 @@ export function issueChooser(host: ChooserHost, titleOf: (issue: string) => stri
       // A number is also asked for by itself: the list leaves out the closed and the hibernated, and may be cut before it. That
       // reading failing (its file is broken) takes nothing from the list, which has its own failure.
       const [named, waiting, rest] = await Promise.all([
-        number === undefined ? undefined : host.byNumber?.(number).catch(() => undefined),
+        number === undefined ? [] : host.byNumber?.(number).catch(() => []) ?? [],
         host.list({ ...text, with_you: true, limit: ROWS_MAX }),
         host.list({ ...text, limit: 2 * ROWS_MAX }),
       ])
       failure = ''
       const now = host.now()
-      const ordered = orderIssues(waiting.issues, rest.issues).filter((s) => s.id !== named?.id)
+      const ordered = orderIssues(waiting.issues, rest.issues).filter((s) => !named.some((n) => n.id === s.id))
       // The name starts with the number, so the chooser ranks a title that starts with the text as high as the create row: the order given here keeps it first.
       const starts = (s: Summary): boolean => typed !== '' && fold(s.title).startsWith(fold(typed))
       const back = ordered.filter((s) => s.pause?.canReturn === true).length
       return [
-        ...(named ? [issueRow(named, typed, now)] : []),
+        ...named.map((s) => { const row = issueRow(s, typed, now); return named.length > 1 ? { ...row, hint: `${row.hint} · ${createdText(s, now)}` } : row }),
         ...ordered.filter(starts).map((s) => issueRow(s, typed, now)), createRow(typed), ...ordered.filter((s) => !starts(s)).map((s) => issueRow(s, typed, now)),
         ...(back > 0 ? [returnRow(back, typed)] : []), ...((rest.hibernated ?? 0) > 0 ? [hibernatedRow(rest.hibernated!, typed)] : []),
       ]

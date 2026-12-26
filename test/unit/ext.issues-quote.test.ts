@@ -35,16 +35,20 @@ class Rig {
     read: async (ref) => {
       this.reads.push(ref)
       if (this.failWith) throw Object.assign(new Error('falhou'), this.failWith)
+      if (this.twins.length > 0 && ref === this.twins[0]!.number) throw Object.assign(new Error('duas'), { code: 'ambiguous' })
       const d = this.docs.get(ref)
       if (!d) throw Object.assign(new Error(`issue ${ref} não existe`), { code: 'no-issue' })
       return d
     },
+    sameNumber: async () => this.twins,
     activity: async (issue) => { this.activityReads.push(issue); return this.lines },
     resolve: async (issue, item, answer) => { this.resolved.push([issue, item, answer]); if (this.failWith) throw Object.assign(new Error('falhou'), this.failWith); return { acted: true } },
     onSeen: (l) => { this.seenListeners.add(l); return { dispose: () => { this.seenListeners.delete(l) } } },
   }
   resolved: Array<[string, string, string | undefined]> = []
   activityReads: string[] = []
+  twins: Summary[] = []
+  asked: Array<[number, string[]]> = []
   lines: Array<{ act: string; item?: string; text: string }> = []
   draft: string | undefined
   said: string[] = []
@@ -58,7 +62,7 @@ class Rig {
     watch: (el, cb) => { this.view.set(el as unknown as FNode, cb); this.watching++; return { dispose: () => { this.view.delete(el as unknown as FNode); this.watching-- } } },
     live: (el) => !this.gone.has(el as unknown as FNode),
   }
-  quotes = new SpeechQuotes(this.client, this.env, { open: (i, item) => { this.opened.push([i, item]) }, draft: () => this.draft, say: (t) => { this.said.push(t) } })
+  quotes = new SpeechQuotes(this.client, this.env, { open: (i, item) => { this.opened.push([i, item]) }, draft: () => this.draft, which: (n, list) => { this.asked.push([n, list.map((s) => s.id)]) }, say: (t) => { this.said.push(t) } })
   slot(token: string): FNode {
     const s = fakeDoc.createElement('span')
     assert.equal(this.quotes.draw(token, s as unknown as HTMLElement), true, `${token} é de issue`)
@@ -69,6 +73,42 @@ class Rig {
 }
 const tick = (): Promise<void> => new Promise((r) => setImmediate(r))
 const text = (n: FNode): string => n.textContent
+
+describe('a number that two issues have', () => {
+  const two = (): Summary[] => [summary({ id: 'i_aaaaaaa', number: 16, title: 'De cá' }), summary({ id: 'i_bbbbbbb', number: 16, title: 'De lá', stage: 'closed' })]
+
+  test('"#16" and "issue#16" are a button that says so and asks which; an event of either reads again', async () => {
+    const r = new Rig()
+    r.twins = two()
+    const [bare, named] = [r.slot('#16'), r.slot('issue#16')]
+    r.see(bare); r.see(named)
+    await tick()
+    for (const s of [bare, named]) {
+      assert.equal(text(s), '#162 issues com este número')
+      assert.equal(s.children[0]!.title, '#16 De cá\n#16 De lá\nEscolher qual abrir')
+    }
+    assert.deepEqual(r.reads, [16], 'one reading for both')
+    bare.children[0]!.fire('click')
+    assert.deepEqual([r.asked, r.opened], [[[16, ['i_aaaaaaa', 'i_bbbbbbb']]], []])
+    r.twins = [r.twins[0]!, { ...r.twins[1]!, title: 'Outro nome' }]
+    r.event('i_bbbbbbb', r.twins[1])
+    await tick()
+    assert.match(bare.children[0]!.title, /Outro nome/)
+  })
+
+  test('the second one arriving later turns the card into the question', async () => {
+    const r = new Rig()
+    r.docs.set(16, docOf({ summary: two()[0]! }))
+    const s = r.slot('#16')
+    r.see(s)
+    await tick()
+    assert.match(text(s), /De cá/)
+    r.twins = two()
+    r.event('i_bbbbbbb', r.twins[1])
+    await tick()
+    assert.match(text(s), /2 issues com este número/)
+  })
+})
 
 describe('the token and the link', () => {
   test('finds issue#N as a whole word only', () => {

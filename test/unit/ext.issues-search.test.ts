@@ -19,15 +19,17 @@ class Host implements SearchHost {
   /** What the daemon answers the text with: already matched, newest first. */
   open: Summary[] = []
   byNo = new Map<number, Summary>()
+  twins: Summary[] = []
   failNumber: Error | undefined
   async list(args: ListArgs): Promise<IssueListPage> {
     this.lists.push(args)
     return { issues: this.open, total: this.open.length, counts: { planning: 0, impeded: 0, doing: 0, presenting: 0, closed: 0 }, broken: 0 }
   }
-  async byNumber(n: number): Promise<Summary | undefined> {
+  async byNumber(n: number): Promise<readonly Summary[]> {
     this.numbers.push(n)
     if (this.failNumber) throw this.failNumber
-    return this.byNo.get(n)
+    const one = this.byNo.get(n)
+    return one ? [one] : this.twins
   }
   links: SearchHost['links'] = { follow: (link) => { this.followed.push(link) } }
   now(): number { return Date.parse('2026-12-12T12:00:00Z') }
@@ -86,6 +88,17 @@ describe('order and rows', () => {
     assert.match(row!.detail!, /hibernada/)
   })
 
+  test('a number of two issues: both, first, told apart by the state and when each was created', async () => {
+    const h = new Host()
+    h.twins = [sum('i_a', 16, 'De cá', { created: '2026-12-11T10:15:00.000Z' }), sum('i_b', 16, 'De lá', { stage: 'closed', created: '2026-12-12T09:00:00.000Z' })]
+    h.open = [sum('i_1', 1, 'passo 16'), h.twins[0]!]
+    const rows = await issueSearch(h).items('#16')
+    assert.deepEqual(rows.map((r) => r.id), ['i_a', 'i_b', 'i_1'])
+    assert.match(rows[0]!.detail!, /^andando · criada ontem, \d\d:15$/)
+    assert.match(rows[1]!.detail!, /^encerrada · criada hoje, \d\d:00$/)
+    assert.equal(rows[2]!.detail, 'andando')
+  })
+
   test('a number that fails to be read takes nothing from the list', async () => {
     const h = new Host()
     h.failNumber = new Error('broken-file')
@@ -118,5 +131,9 @@ describe('open_only is the app\'s alone', () => {
     assert.deepEqual(asked, [{ text: 'x', open_only: true }, { text: 'x' }])
     assert.ok(!('open_only' in ARGS.list.shape))
     assert.throws(() => readArgs('list', { open_only: true }), /open_only/)
+    asked.length = 0
+    await list(ctx as never, { id: 'user', name: 'Guga' }, { number: 16, closed: true })
+    assert.deepEqual(asked, [{ closed: true, number: 16 }], 'the number too')
+    assert.throws(() => readArgs('list', { number: 16 }), /number/)
   })
 })

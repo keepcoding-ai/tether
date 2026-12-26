@@ -267,6 +267,8 @@ describe('a number that two issues have', () => {
     assert.deepEqual([(await resolveIssue(ctx, here)).id, (await resolveIssue(ctx, there)).id], [here, there])
     assert.deepEqual([a.s.numberOf(here), a.s.numberOf(there)], [16, 16], 'nothing is renumbered')
     assert.deepEqual((await a.s.list({ text: '#16', closed: true })).issues.map((s) => s.id).sort(), [here, there].sort())
+    await create(a.s, 'fala da #16')
+    assert.deepEqual((await a.s.list({ number: 16, closed: true })).issues.map((s) => s.id).sort(), [here, there].sort(), 'asked by the number, only them')
     await a.s.actOnIssue(here, ANA, ({ issue }, stamp) => setIssue(issue, { title: 'segue' }, stamp))
     const again = openOn(ma, { last: 16 }, { hour: 14, seed: 600 })
     await again.s.ready

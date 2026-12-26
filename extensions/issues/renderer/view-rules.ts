@@ -262,6 +262,9 @@ export function whenText(iso: string, now: number): string {
   return `${at.getDate()} ${MONTHS[at.getMonth()]}${at.getFullYear() === today.getFullYear() ? '' : ` ${at.getFullYear()}`}, ${hour}`
 }
 
+/** "criada ontem, 10:15": what tells apart two issues of one number. */
+export const createdText = (s: Pick<Summary, 'created'>, now: number): string => `criada ${whenText(s.created, now)}`
+
 // ---- rows ------------------------------------------------------------------------------------
 
 export interface Act { id: 'resolve' | 'approve' | 'return' | 'talk' | 'undo'; label: string; primary?: boolean }

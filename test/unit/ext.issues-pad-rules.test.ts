@@ -257,8 +257,8 @@ const asleep = { kind: 'hibernated', by: 'a1', byName: 'Ana', at: iso(DAY), seen
 /** The groups that show the named issue, as the pad places it: "Encerradas" for the closed one. */
 function shownIn(named: Summary | undefined, held: readonly Summary[], q = '#16', filters: readonly Filter[] = []): string[] {
   const terms = parseTerms(q)
-  const at = placeNamed(named, held.filter((s) => passes(s, terms, filters, names)), terms, filters, names)
-  return [...groupsOf('moment', at.open, NOW, names).flatMap((g) => g.items.map((s) => `${g.title}: ${s.id} ${stateWord(stateOf(s))}`)), ...(at.closed ? [`Encerradas: ${at.closed.id}`] : [])]
+  const at = placeNamed(named ? [named] : [], held.filter((s) => passes(s, terms, filters, names)), terms, filters, names)
+  return [...groupsOf('moment', at.open, NOW, names).flatMap((g) => g.items.map((s) => `${g.title}: ${s.id} ${stateWord(stateOf(s))}`)), ...at.closed.map((s) => `Encerradas: ${s.id}`)]
 }
 
 test('"#16" shows the issue 16 in any moment, once, in the group of its moment', () => {
@@ -271,7 +271,7 @@ test('"#16" shows the issue 16 in any moment, once, in the group of its moment',
   assert.deepEqual(shownIn(hibernated, [hibernated]), ['Hibernadas: x hibernada'], 'already at sight: not twice')
   assert.deepEqual(shownIn(closed, [other]), ['Encerradas: x'])
   assert.equal(isOpen({}, 'moment.hibernated', true, true), true, 'the group comes open')
-  assert.deepEqual([hibernated, open, closed].map((s) => placeNamed(s, [], parseTerms('#16'), [], names).uncounted), [1, 0, 0])
+  assert.deepEqual([hibernated, open, closed].map((s) => placeNamed([s], [], parseTerms('#16'), [], names).uncounted), [1, 0, 0])
   // The chips still hold, and no other search brings it.
   assert.deepEqual(shownIn(hibernated, [], '#16', [{ k: 'owner', v: 'a2' }]), [])
   assert.deepEqual(shownIn(hibernated, [], '#16', [{ k: 'owner', v: 'a1' }]), ['Hibernadas: x hibernada'])
@@ -280,16 +280,27 @@ test('"#16" shows the issue 16 in any moment, once, in the group of its moment',
 
 test('"#16" live: hibernated, resumed and closed, the issue stays in sight once; an older state and another issue change nothing', () => {
   const at = (min: number, o: Partial<Summary> = {}): Summary => issue({ id: 'x', number: 16, updated: iso(min * 60_000), ...o })
-  let named = namedNext(undefined, 16, at(40))
+  let named = namedNext([], 16, at(40))
   const steps: [Summary, string][] = [[at(30, { pause: asleep }), 'Hibernadas: x hibernada'], [at(20, { pause: { ...asleep, kind: 'suspended' } }), 'Suspensas: x suspensa'], [at(10, { stage: 'closed' }), 'Encerradas: x']]
   for (const [s, want] of steps) {
     named = namedNext(named, 16, s)
     // The open ones hold it only while it is open and awake.
-    assert.deepEqual(shownIn(named, s.stage === 'closed' || s.pause?.kind === 'hibernated' ? [] : [s]), [want])
+    assert.deepEqual(shownIn(named[0], s.stage === 'closed' || s.pause?.kind === 'hibernated' ? [] : [s]), [want])
   }
-  assert.equal(namedNext(named, 16, at(35))?.stage, 'closed', 'a late reading does not undo the event')
-  assert.equal(namedNext(named, 16, issue({ number: 7 }))?.id, 'x')
-  assert.equal(namedNext(undefined, undefined, at(1)), undefined, 'no number in the search: nothing is held')
+  assert.equal(namedNext(named, 16, at(35))[0]?.stage, 'closed', 'a late reading does not undo the event')
+  assert.equal(namedNext(named, 16, issue({ number: 7 }))[0]?.id, 'x')
+  assert.deepEqual(namedNext([], undefined, at(1)), [], 'no number in the search: nothing is held')
+})
+
+test('"#16" of two issues, numbered on two machines: both are placed, each in its moment, and each follows its own events', () => {
+  const [a, b] = [issue({ id: 'a', number: 16, stage: 'closed' }), issue({ id: 'b', number: 16, pause: asleep })]
+  const both = [a, b].reduce<readonly Summary[]>((all, s) => namedNext(all, 16, s), [])
+  const at = placeNamed(both, [], parseTerms('#16'), [], names)
+  assert.deepEqual([at.open.map((s) => s.id), at.closed.map((s) => s.id), at.uncounted], [['b'], ['a'], 1])
+  const awake = issue({ id: 'b', number: 16, updated: iso(0) })
+  const next = namedNext(both, 16, awake)
+  assert.deepEqual(next.map((s) => [s.id, s.pause]), [['a', undefined], ['b', undefined]])
+  assert.deepEqual(placeNamed(next, [awake], parseTerms('#16'), [], names).open.map((s) => s.id), ['b'], 'already at sight: once')
 })
 
 test('the two quick filters: "espera você" holds what waits for her, "impedidas" what is all blocked; both are removable chips', () => {

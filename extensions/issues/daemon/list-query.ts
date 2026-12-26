@@ -47,12 +47,13 @@ export function pick(q: ListQuery, closed: (id: string) => boolean, at: number):
   let hibernated = 0
   const asked = pauseAsked(q)
   const hits: Summary[] = []
-  const filtered = q.owner !== undefined || q.to !== undefined || q.channel !== undefined || q.desk !== undefined || q.workflow !== undefined || q.with_you === true || tag !== undefined || words.length > 0 || asked
+  const filtered = q.owner !== undefined || q.to !== undefined || q.channel !== undefined || q.desk !== undefined || q.workflow !== undefined || q.with_you === true || tag !== undefined || words.length > 0 || asked || q.number !== undefined
   return {
     counts, openOnly,
     // `open_only` never reads them, filtered or not, and answers no count of them.
     needsClosed: !openOnly && (wanted('closed') || filtered),
     take(s, haystack) {
+      if (q.number !== undefined && s.number !== q.number) return
       if (q.owner !== undefined && s.owner !== q.owner) return
       if (q.to !== undefined && s.to !== q.to) return
       if (q.channel !== undefined && s.channel !== q.channel) return
@@ -64,8 +65,8 @@ export function pick(q: ListQuery, closed: (id: string) => boolean, at: number):
       if (q.pause !== undefined && (q.pause === 'any' ? s.pause === undefined : s.pause?.kind !== q.pause)) return
       if (q.batch !== undefined && s.pause?.batch !== q.batch) return
       if (q.canReturn !== undefined && (s.pause === undefined || canReturn(s.pause, closed, at) !== q.canReturn)) return
-      // A hibernated issue is out of sight (list and counts) unless a pause filter asks for it.
-      if (s.pause?.kind === 'hibernated' && !asked && q.with_you !== true) { hibernated++; return }
+      // A hibernated issue is out of sight (list and counts) unless a pause filter or its own number asks for it.
+      if (s.pause?.kind === 'hibernated' && !asked && q.with_you !== true && q.number === undefined) { hibernated++; return }
       counts[s.stage]++
       if (wanted(s.stage)) hits.push(s)
     },

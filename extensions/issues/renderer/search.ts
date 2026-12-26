@@ -7,12 +7,12 @@ import { numberOf, ROWS_MAX, typedOf } from './chooser.ts'
 import type { IssueListPage, ListArgs } from './client.ts'
 import { fold } from './pad-rules.ts'
 import { issuePaneId } from './pane-rules.ts'
-import { pauseView, STAGE_NAME, waitingPause } from './view-rules.ts'
+import { createdText, pauseView, STAGE_NAME, waitingPause } from './view-rules.ts'
 
 export interface SearchHost {
   list(args: ListArgs): Promise<IssueListPage>
-  /** The issue of that number, whatever its state; undefined when there is none. */
-  byNumber(number: number): Promise<Summary | undefined>
+  /** The issues of that number, whatever their state: none, one, or two that two machines numbered alike. */
+  byNumber(number: number): Promise<readonly Summary[]>
   links: Pick<TetherUi['links'], 'follow'>
   /** The clock of the pause's age. */
   now(): number
@@ -24,6 +24,9 @@ function stateOf(s: Summary, now: number): string {
   const pause = pauseView(s.pause, now)
   return `${waitingPause(s) ?? pause.text}${pause.canReturn ? ' · pode voltar' : ''}`
 }
+
+/** The state and when it was created: what tells apart two issues of one number, wherever the person picks one. */
+export const twinDetail = (s: Summary, now: number): string => `${stateOf(s, now)} · ${createdText(s, now)}`
 
 const rowOf = (s: Summary, now: number): SearchItem =>
   ({ id: s.id, name: issueTitled(s), icon: 'flag', detail: stateOf(s, now), paneId: issuePaneId(s.id) })
@@ -48,12 +51,12 @@ export function issueSearch(host: SearchHost): SearchSource {
       const number = numberOf(typed)
       // The number is read by itself (the list leaves out closed and hibernated); that reading failing takes nothing from the list.
       const [named, page] = await Promise.all([
-        number === undefined ? undefined : host.byNumber(number).catch(() => undefined),
+        number === undefined ? [] : host.byNumber(number).catch(() => []),
         host.list({ text: typed, open_only: true, limit: 2 * ROWS_MAX }),
       ])
       const now = host.now()
-      const others = ranked(page.issues, typed).filter((s) => s.id !== named?.id)
-      return [...(named ? [named] : []), ...others].map((s) => rowOf(s, now))
+      const others = ranked(page.issues, typed).filter((s) => !named.some((n) => n.id === s.id))
+      return [...named.map((s) => (named.length > 1 ? { ...rowOf(s, now), detail: twinDetail(s, now) } : rowOf(s, now))), ...others.map((s) => rowOf(s, now))]
     },
     open: (id) => { host.links.follow({ kind: 'issue', id }) },
   }

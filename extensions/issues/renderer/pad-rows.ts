@@ -10,6 +10,7 @@ import { blockedIssuesCount, issueNo, issueSpoken, TAB_OPEN_TIP } from '../words
 import { attachGesture, attachTip, openAttachment } from './block-rules.ts'
 import { packageMark } from './marks.ts'
 import { headCount } from './pad-cut-rules.ts'
+import { createdText } from './view-rules.ts'
 import { askWords, asksOf, deliveryHow, deliveryTip, highlight, isBlocked, momentOf, outcomeOf, sayOf, stateOf, stateWord, valueOf, waitedFor, type Say, type Term } from './pad-rules.ts'
 
 /** The rows' heights (px): a group's header, an issue's row, the row of an issue that waits for the person (two lines of text), the row "mais N". */
@@ -64,6 +65,8 @@ export interface RowEnv {
   terms(): readonly Term[]
   /** The list is not grouped by moment, or the search names one issue (`#16`): every open row says its state. */
   loose(): boolean
+  /** Another issue at sight has this one's number. */
+  twin?(id: string): boolean
   /** The agent's mark and name as the list draws it; `key` says when it must be drawn again. */
   chip(slot: string | undefined, name: string | undefined, bare: boolean): { key: string; build(): HTMLElement | undefined }
   /** The issue has its tab open now. */
@@ -350,7 +353,9 @@ function bindIssue(r: Row, item: IssueItem, env: RowEnv): void {
   const resolving = env.box(item.id) !== undefined
   const resWord = item.you && !item.closed && !resolving ? (s.questions > 0 ? 'Responder' : s.delivered > 0 ? 'Conferir' : '') : ''
   const tabbed = env.tabOpen(item.id)
-  const sig = [item.key, item.you, item.closed, picked, tabbed, resWord, s.number, s.title, s.questions, s.delivered, s.choices ?? 0, say.lead, say.text, say.file ?? '', say.item ?? '', value.text, value.tip, showState ? state : '', owner.key, termsSig, momentOf(s, now)].join('\u0001')
+  // Two issues of one number: when each was created tells them apart.
+  const made = env.twin?.(item.id) ? createdText(s, now) : ''
+  const sig = [item.key, item.you, item.closed, picked, tabbed, resWord, made, s.number, s.title, s.questions, s.delivered, s.choices ?? 0, say.lead, say.text, say.file ?? '', say.item ?? '', value.text, value.tip, showState ? state : '', owner.key, termsSig, momentOf(s, now)].join('\u0001')
   if (r._sig === sig) return
   r._sig = sig
   r.dataset.id = item.id
@@ -371,7 +376,7 @@ function bindIssue(r: Row, item: IssueItem, env: RowEnv): void {
     if (runs.every((x) => !x.on)) setText(title!, s.title)
     else title!.replaceChildren(...runs.map((x) => (x.on ? el('mark', '', x.text) : document.createTextNode(x.text))))
   }
-  const spoken = issueSpoken(s)
+  const spoken = made ? `${issueSpoken(s)}, ${made}` : issueSpoken(s)
   setTitle(title!, spoken)
   if (title!.getAttribute('aria-label') !== spoken) title!.setAttribute('aria-label', spoken)
   // The pill: what waits for the person, by kind.
@@ -393,8 +398,9 @@ function bindIssue(r: Row, item: IssueItem, env: RowEnv): void {
   setHidden(st!, !showState)
   if (showState) { setText(st!, stateWord(state)); st!.className = `ip-st ${state}` }
   const [lead, file, text] = Array.from(sayBox!.children) as HTMLElement[]
-  setText(lead!, say.lead ? `${say.lead}:` : '')
-  setHidden(lead!, !say.lead)
+  const before = [made, say.lead ? `${say.lead}:` : ''].filter(Boolean).join(' · ')
+  setText(lead!, made && !say.lead && say.text ? `${made} ·` : before)
+  setHidden(lead!, before === '')
   bindFile(r, file!, say, env.mac === true)
   // With a button (the file, or the delivery itself), a row that waits says the title on a line of its own; a one-line row says the button alone.
   const button = say.file !== undefined || say.item !== undefined

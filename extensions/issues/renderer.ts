@@ -24,11 +24,11 @@ import { issueChooser, neighbourAgent, type ChooserHost } from './renderer/choos
 import { closeNewIssue, openNewIssue, type NewIssueHost } from './renderer/new-issue.ts'
 import { channelMenuRows } from './renderer/channel-menu.ts'
 import { openChannelBeside } from './renderer/beside.ts'
-import { issueSearch } from './renderer/search.ts'
+import { issueSearch, twinDetail } from './renderer/search.ts'
 import { chipView } from './renderer/flip-rules.ts'
 import { createPropMemory } from './renderer/prop-memory.ts'
 import { agentMark } from './renderer/prop-bar.ts'
-import { issueTitled, TAB_MENU_NAME } from './words.ts'
+import { issueNo, issueTitled, TAB_MENU_NAME } from './words.ts'
 import { issueIdOf, issueParams, issuePaneId, paneTitle } from './renderer/pane-rules.ts'
 import type { ActMenuEntry, ActMenuRow } from './renderer/acts.ts'
 import { gathered } from './renderer/menu-groups.ts'
@@ -411,9 +411,13 @@ export function activate(ui: TetherUi): Disposable[] {
   // `#12`, `issue#12` and the issue or item links in a channel's speeches, as a quote with the current state (renderer/speech-quote.ts). The click
   // is the person's own press: it alone turns a tab shown on its channel back to the issue (`pressedCard`); then the app's own link, where
   // the core places the pane and asks `reveal`, which unfolds the way to the item and scrolls to it.
-  const quotes = new SpeechQuotes({ read: (ref) => client.readOnce(ref), onSeen: (l) => client.onSeen(l), activity: (issue) => client.activity(issue, { limit: 200 }), resolve: (issue, item, answer) => client.resolve(issue, item, answer) }, pageEnv(), {
+  const quotes = new SpeechQuotes({ read: (ref) => client.readOnce(ref), sameNumber: (n) => client.sameNumber(n), onSeen: (l) => client.onSeen(l), activity: (issue) => client.activity(issue, { limit: 200 }), resolve: (issue, item, answer) => client.resolve(issue, item, answer) }, pageEnv(), {
     open: openCited,
     draft: (issue, item) => { for (const p of live.values()) { const t = p.issueId === issue ? p.answerDraft(item) : undefined; if (t) return t } return undefined },
+    which: (number, issues) => {
+      const now = Date.now()
+      void chooserHost.pickIssue(`${issueNo(number)}: qual delas?`, issues.map((s) => ({ id: s.id, label: issueTitled(s), detail: twinDetail(s, now) }))).then((id) => { if (id !== undefined) openCited(id, undefined) })
+    },
     say: (text) => { ui.toast.show({ text, ms: 6000 }) },
   })
   const quotesHandle = ui.links.provideBits(quotes)

@@ -152,20 +152,22 @@ export function withoutChips(items: Iterable<Summary>, terms: readonly Term[], n
   return n
 }
 
-/** The issue a `#16` search names, after a reading or an event brought `got`: whatever its moment, unless it is another issue or an older state than the held one. */
-export function namedNext(held: Summary | undefined, number: number | undefined, got: Summary): Summary | undefined {
+/** The issues a `#16` search names (two, when two machines numbered alike), after a reading or an event brought `got`: whatever its moment, unless it has another number or is an older state than the held one. */
+export function namedNext(held: readonly Summary[], number: number | undefined, got: Summary): readonly Summary[] {
   if (got.number !== number) return held
-  return held?.id !== got.id || newerSummary(held, got) ? got : held
+  const was = held.find((s) => s.id === got.id)
+  if (!was) return [...held, got]
+  return newerSummary(was, got) ? held.map((s) => (s === was ? got : s)) : held
 }
 
 /**
- * Where the named issue goes, given the open ones the list already shows: with them (it is hibernated, or not among the held ones), alone as
- * the closed one, or nowhere (already there, or a term or a chip leaves it out). `uncounted`: it is one the totals leave out (hibernated).
+ * Where each named issue goes, given the open ones the list already shows: with them (it is hibernated, or not among the held ones), with
+ * the closed ones, or nowhere (already there, or a term or a chip leaves it out). `uncounted`: how many the totals leave out (hibernated).
  */
-export function placeNamed(named: Summary | undefined, listed: readonly Summary[], terms: readonly Term[], filters: readonly Filter[], names: Names): { open: readonly Summary[]; closed: Summary | undefined; uncounted: number } {
-  if (!named || numberAsked(terms) === undefined || !passes(named, terms, filters, names) || listed.some((s) => s.id === named.id)) return { open: listed, closed: undefined, uncounted: 0 }
-  if (named.stage === 'closed') return { open: listed, closed: named, uncounted: 0 }
-  return { open: [...listed, named], closed: undefined, uncounted: named.pause?.kind === 'hibernated' ? 1 : 0 }
+export function placeNamed(named: readonly Summary[], listed: readonly Summary[], terms: readonly Term[], filters: readonly Filter[], names: Names): { open: readonly Summary[]; closed: readonly Summary[]; uncounted: number } {
+  const placed = numberAsked(terms) === undefined ? [] : named.filter((n) => passes(n, terms, filters, names) && !listed.some((s) => s.id === n.id))
+  const open = placed.filter((s) => s.stage !== 'closed')
+  return { open: open.length > 0 ? [...listed, ...open] : listed, closed: placed.filter((s) => s.stage === 'closed'), uncounted: open.filter((s) => s.pause?.kind === 'hibernated').length }
 }
 
 export const isFiltering = (q: string, filters: readonly Filter[]): boolean => q.trim() !== '' || filters.length > 0

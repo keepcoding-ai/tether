@@ -15,6 +15,7 @@ import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import type { IssueDocument, Summary } from '../schema.ts'
 import type { PlanState } from '../schema.ts'
 import listChecks from '@phosphor-icons/core/assets/regular/list-checks.svg'
+import { issueNo, issueTitled } from '../words.ts'
 import { own, STATE_ICON } from './marks.ts'
 import { cardView, findIssueTokens, itemFacts, QUOTE_TEXT, quoteRef, type CardView, type QuoteRef } from './quote-rules.ts'
 
@@ -22,6 +23,8 @@ import { cardView, findIssueTokens, itemFacts, QUOTE_TEXT, quoteRef, type CardVi
 export interface QuoteClient {
   /** One reading of an issue by number or id, kept nowhere (the quotes cache it themselves). */
   read(ref: string | number): Promise<IssueDocument>
+  /** The issues that share a number, when `read` refused it as `ambiguous`. */
+  sameNumber(number: number): Promise<readonly Summary[]>
   onSeen(listener: (id: string, summary: Summary | undefined) => void): IDisposable
   /** The issue's activity, newest first (one page): where an item taken out left its words. */
   activity(issue: string): Promise<ReadonlyArray<{ act: string; item?: string; text: string }>>
@@ -53,12 +56,16 @@ export interface QuoteHost {
   open(issue: string, item: string | undefined): void
   /** What the person left written in the question's answer field in the issue's tab: the answer, when she resolves it here. */
   draft(issue: string, item: string): string | undefined
+  /** Several issues have the number: the person picks which one opens. */
+  which(number: number, issues: readonly Summary[]): void
   /** A passing notice. */
   say(text: string): void
 }
 
 interface Entry {
   doc?: IssueDocument
+  /** The number is of several issues: these. */
+  many?: readonly Summary[]
   /** The daemon said there is no such issue. */
   missing?: true
   reading?: Promise<void>
@@ -83,6 +90,8 @@ export function removedWords(lines: ReadonlyArray<{ act: string; item?: string; 
   return out
 }
 
+const known = (e: Entry): boolean => e.doc !== undefined || e.many !== undefined || e.missing === true
+
 interface Bit {
   readonly slot: HTMLElement
   readonly token: string
@@ -98,7 +107,7 @@ interface Bit {
 /** The most readings kept (the oldest goes first; its quotes read again when next seen). */
 export const MOST_QUOTED = 64
 
-const isNoIssue = (e: unknown): boolean => (e as { code?: unknown } | null)?.code === 'no-issue'
+const codeOf = (e: unknown): unknown => (e as { code?: unknown } | null)?.code
 
 export class SpeechQuotes implements LinkBitProvider {
   private readonly client: QuoteClient
@@ -169,7 +178,7 @@ export class SpeechQuotes implements LinkBitProvider {
   /** The reading is in the cache: draw it; else read it (once per issue) and draw every quote of it that is in view. */
   private resolve(bit: Bit): void {
     const entry = this.cache.get(bit.ref.key)
-    if (entry && (entry.doc || entry.missing)) { this.paint(bit, entry); return }
+    if (entry && known(entry)) { this.paint(bit, entry); return }
     void this.load(bit.ref)
   }
 
@@ -178,22 +187,32 @@ export class SpeechQuotes implements LinkBitProvider {
     if (!entry) { this.cache.set(ref.key, (entry = {})); this.trim(ref.key) }
     if (entry.reading) return entry.reading
     const mine = entry
-    mine.reading = this.client.read(ref.ref).then(
-      (doc) => {
+    const read = async (): Promise<IssueDocument | readonly Summary[]> => {
+      try { return await this.client.read(ref.ref) } catch (e) {
+        if (codeOf(e) !== 'ambiguous' || typeof ref.ref !== 'number') throw e
+        const many = await this.client.sameNumber(ref.ref)
+        // Fewer than two: one of them left between the two readings; the next look reads again.
+        if (many.length < 2) throw e
+        return many
+      }
+    }
+    mine.reading = read().then(
+      (got) => {
         if (this.cache.get(ref.key) !== mine) return
-        mine.doc = doc
-        this.index(doc.summary, ref.key)
+        if ('summary' in got) mine.doc = got
+        else mine.many = got
+        for (const s of 'summary' in got ? [got.summary] : got) this.index(s, ref.key)
       },
       (e: unknown) => {
         if (this.cache.get(ref.key) !== mine) return
-        if (isNoIssue(e)) { mine.missing = true; return }
+        if (codeOf(e) === 'no-issue') { mine.missing = true; return }
         // Offline or broken: nothing is kept, so the next time it is in view it asks again; the text stays a plain link.
         this.cache.delete(ref.key)
       },
     ).then(() => {
       mine.reading = undefined
       if (this.disposed || this.cache.get(ref.key) !== mine) { this.repaint(ref.key); return }
-      if (mine.dirty) { mine.dirty = undefined; mine.doc = undefined; mine.missing = undefined; void this.load(ref); return }
+      if (mine.dirty) { mine.dirty = undefined; mine.doc = undefined; mine.many = undefined; mine.missing = undefined; void this.load(ref); return }
       this.repaint(ref.key)
     })
     return mine.reading
@@ -223,7 +242,7 @@ export class SpeechQuotes implements LinkBitProvider {
     for (const bit of [...(this.bits.get(key) ?? [])]) {
       if (!this.env.live(bit.slot)) { this.drop(bit); continue }
       if (!bit.visible) { bit.stale = true; continue }
-      if (entry && (entry.doc || entry.missing)) this.paint(bit, entry)
+      if (entry && known(entry)) this.paint(bit, entry)
       else this.paintPlain(bit)
     }
   }
@@ -254,6 +273,7 @@ export class SpeechQuotes implements LinkBitProvider {
   private paint(bit: Bit, entry: Entry): void {
     bit.stale = false
     const { item } = bit.ref
+    if (entry.many) { this.paintMany(bit, entry.many); return }
     if (!entry.doc) { this.paintMissing(bit); return }
     const gone = item !== undefined && bit.words === undefined && itemFacts(entry.doc, item) === undefined
     // A card drawn fresh has no words of its own: the activity says what the item was, read once for the issue.
@@ -274,6 +294,19 @@ export class SpeechQuotes implements LinkBitProvider {
       entry.removed = words
       this.repaint(key)
     })
+  }
+
+  /** The number of several issues: one button that asks which. */
+  private paintMany(bit: Bit, many: readonly Summary[]): void {
+    const number = many[0]!.number
+    const b = this.env.make('button') as HTMLButtonElement
+    b.type = 'button'
+    b.className = 'is-cite'
+    b.title = `${many.map((s) => issueTitled(s)).join('\n')}\n${QUOTE_TEXT.which}`
+    b.append(this.env.icon('flag'), this.span('is-cit-no', issueNo(number)), this.span('is-cite-ti', QUOTE_TEXT.many(many.length)))
+    b.addEventListener('click', (ev) => { ev.stopPropagation(); ev.preventDefault(); this.host.which(number, many) })
+    bit.slot.dataset.state = 'many'
+    bit.slot.replaceChildren(b)
   }
 
   private span(cls: string, ...kids: Array<Node | string>): HTMLElement { return span(this.env, cls, ...kids) }

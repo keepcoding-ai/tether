@@ -373,6 +373,20 @@ describe('failures, in words', () => {
     assert.match(err.message, /Não consegui aprovar \(i_abc1234\): d3 não está entregue: está planejado, por ana; só se aprova o que foi entregue/)
   })
 
+  test('the issues of a number: one, none, or the two that share it, the oldest first; another failure is said', async () => {
+    const { fake, client, scene } = setup()
+    assert.deepEqual((await client.readNumber(16)).map((s) => s.id), [ISSUE_ID])
+    fake.handlers.set('read', () => { throw refusal('no-issue', 'x') })
+    assert.deepEqual(await client.readNumber(16), [])
+    const s = scene.document().summary
+    fake.handlers.set('read', () => { throw refusal('ambiguous', 'x') })
+    fake.handlers.set('list', () => ({ issues: [{ ...s, id: 'i_2', created: '2026-12-12T00:00:00.000Z' }, { ...s, id: 'i_1', created: '2026-12-11T00:00:00.000Z' }], total: 2, counts: {}, broken: 0 }))
+    assert.deepEqual((await client.readNumber(16)).map((x) => x.id), ['i_1', 'i_2'])
+    assert.deepEqual(fake.calls.at(-1), { name: 'list', args: { number: 16, closed: true } })
+    fake.handlers.set('read', () => { throw refusal('broken', 'o arquivo não abre') })
+    await assert.rejects(client.readNumber(16), /o arquivo não abre/)
+  })
+
   test('a refusal without words still says what to do', async () => {
     const { fake, client } = setup()
     fake.handlers.set('close', () => { throw new Error('') })

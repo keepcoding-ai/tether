@@ -108,7 +108,7 @@ describe('rows and order', () => {
 describe('by number', () => {
   class Numbered extends Host {
     asked16: number[] = []
-    async byNumber(n: number): Promise<Summary | undefined> { this.asked16.push(n); return n === 16 ? sum('i_16', { title: 'Ligar a faixa', stage: 'closed' }) : undefined }
+    async byNumber(n: number): Promise<readonly Summary[]> { this.asked16.push(n); return n === 16 ? [sum('i_16', { title: 'Ligar a faixa', stage: 'closed' })] : [] }
   }
   const channels = ['regencia', 'sala-16', '2026'].map((name) => sourceItemOf('channel', { id: name, name: `#${name}`, hint: '', icon: 'x', section: { label: 'Canais', icon: 'x' } }))
   const shown = async (scope: ChooserScope, q: string, h: Host = new Numbered()): Promise<string[]> => {
@@ -134,6 +134,18 @@ describe('by number', () => {
     assert.deepEqual(await shown('channel', '16'), ['#16 Ligar a faixa', '#sala-16'])
     assert.deepEqual(await shown('channel', 'reg'), ['#regencia'])
     assert.deepEqual(await shown('channel', '2026'), ['#2026'])
+  })
+
+  test('a number of two issues: both come first, with the state and when each was created, and each opens its own', async () => {
+    const h = new Numbered()
+    h.byNumber = async () => [sum('i_16a', { number: 16, title: 'De cá', created: '2026-12-11T10:15:00.000Z' }), sum('i_16b', { number: 16, title: 'De lá', stage: 'closed', created: '2026-12-12T09:00:00.000Z' })]
+    h.issues = [sum('i_16a', { number: 16, title: 'De cá' })]
+    const rows = (await rowsOf(h, '#16')).slice(0, 2)
+    assert.deepEqual(rows.map((r) => r.name), ['#16 De cá', '#16 De lá'])
+    assert.match(rows[0]!.hint!, / · criada ontem, \d\d:15$/)
+    assert.match(rows[1]!.hint!, /encerrada · criada hoje, \d\d:00$/)
+    assert.equal((await source(h).open!('i_16b', place()) as { options: { id: string } }).options.id, 'issue:i_16b')
+    assert.equal((await rowsOf(h, '#16')).filter((r) => r.id === 'i_16a').length, 1)
   })
 
   test('a text that is no number asks nothing by number', async () => {

@@ -278,12 +278,18 @@ export class IssuesClient {
     return { dispose: () => { this.seenListeners.delete(listener) } }
   }
 
-  /** The issue of that number, whatever its state; undefined when there is none. */
-  async readNumber(number: number): Promise<Summary | undefined> {
-    try { return (await this.readOnce(number)).summary } catch (e) {
-      if (e instanceof IssueRequestError && e.code === 'no-issue') return undefined
+  /** The issues of that number, whatever their state: none, one, or the two that two machines numbered before they met. */
+  async readNumber(number: number): Promise<readonly Summary[]> {
+    try { return [(await this.readOnce(number)).summary] } catch (e) {
+      if (e instanceof IssueRequestError && e.code === 'no-issue') return []
+      if (e instanceof IssueRequestError && e.code === 'ambiguous') return this.sameNumber(number)
       throw e
     }
+  }
+  /** The issues that share a number, the oldest first; kept nowhere. */
+  async sameNumber(number: number): Promise<readonly Summary[]> {
+    const { issues } = await this.list({ number, closed: true }, { keep: false })
+    return [...issues].sort((a, b) => (a.created < b.created ? -1 : a.created > b.created ? 1 : 0))
   }
   /** One reading of an issue by number or id (the closed ones too), kept nowhere: for whoever caches it itself (the speech quotes). */
   readOnce(ref: string | number): Promise<IssueDocument> { return this.call<IssueDocument>('read', typeof ref === 'string' ? ref : undefined, { issue: ref }) }
