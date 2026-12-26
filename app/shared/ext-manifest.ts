@@ -60,6 +60,7 @@ const REMOTE_USES: readonly RemoteUse[] = ['direct', 'chat', 'item', 'pc-only']
 const WHERES: readonly KeyScope[] = ['window', 'terminal', 'note']
 /** A Phosphor name, as the remote app asks for it. */
 const REMOTE_ICON = /^[a-z0-9][a-z0-9-]{0,63}$/
+const PALETTE_PREFIX = /^[^\p{L}\p{N}\s>@]$/u
 const SETTING_KEY = /^[a-zA-Z0-9][a-zA-Z0-9.-]*$/
 
 // ---------- the shape of each contribution ----------
@@ -78,6 +79,7 @@ const LISTS: Readonly<Record<string, Shape>> = {
   panePills: { title: text, icon: text, paneId: text, after: optional(text) },
   paneTypes: { placement: optional(oneOf('main-area')), affinity: optional(oneOf('desk')), remote: oneOf(...REMOTE_USES), remoteTitle: optional(text) },
   procRecipes: { id: text, label: text, description: optional(text), command: text, args: texts, cwd: optional(text), port: optional(number) },
+  palettePrefixes: { prefix: v => (typeof v === 'string' && PALETTE_PREFIX.test(v) ? undefined : 'precisa ser um símbolo só, que não seja > nem @'), name: text },
   remote: { id: text, use: oneOf(...REMOTE_USES), title: text, icon: optional(text) },
 }
 const MENU_ITEM: Shape = { group: text, order: optional(number), label: optional(text), icon: optional(text), kind: optional(oneOf('radio', 'checkbox')) }

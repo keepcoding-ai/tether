@@ -36,7 +36,8 @@ import { ACCOUNT_ENGINE, ACCOUNT_KIND, turnOnText } from './your-agents-rules.ts
 import { CommandPalette, type PaletteModeProvider } from './palette.ts'
 import { fileOpenFailedSituation, openFile, type OpenFileOptions } from './file-open.ts'
 import { SELF_PAD_NEXT, selfPadRefusal } from './self-pad-rules.ts'
-import type { PaletteMode } from './palette-rules.ts'
+import { AGENTS_PREFIX, palettePrefixes, PaneVisits, type PaletteInputMode, type PaletteMode, type PalettePrefixProvider } from './palette-rules.ts'
+import { agentRows, type PaletteAgent } from './palette-agents.ts'
 import { editSetting, TERMINAL_FONT_KEY, TERMINAL_THEME_KEY, terminalEntries } from './palette-settings.ts'
 import { beginPaneDrag, boardAct, unfoldPane, type BoardAct, type Desk, deskHolding, type DeskHost, draggedPaneId, groupView, placeStats, transferFrame, transferPanel } from './desk.ts'
 import { boardStats } from './boards.ts'
@@ -503,7 +504,14 @@ async function syncHabits(): Promise<void> {
 }
 /** The panes activated last (most recent first, a few): where the keyboard goes back to when a laid-out empty pane is left with Esc. */
 const activeHistory: string[] = []
+const VISITS_KEY = 'tether.palette.visited'
+/** The panes the person was in, for the order of the palette's lists. */
+const paneVisits = new PaneVisits({
+  load: () => { try { return JSON.parse(localStorage.getItem(VISITS_KEY) ?? '[]') } catch { return [] } },
+  save: ids => { try { localStorage.setItem(VISITS_KEY, JSON.stringify(ids)) } catch { /* storage unavailable: kept for the session */ } },
+})
 function noteActive(id: string | undefined): void {
+  paneVisits.note(id)
   if (!id || activeHistory[0] === id) return
   activeHistory.unshift(id)
   if (activeHistory.length > 8) activeHistory.length = 8
@@ -1176,6 +1184,7 @@ function notifyActivePane(): void {
   const id = focusablePanelId()
   if (id === lastActivePane) return
   lastActivePane = id
+  paneVisits.note(id)
   sidebars?.render()
   const info = describePane(id)
   for (const l of activePaneListeners) l(info)
@@ -2345,7 +2354,11 @@ function dropOnDesk(ask: PaneDropAsk, unborn: UnbornPane | undefined): void {
 /** Where a pane of an unmounted pad frame is: the pad's title. */
 function savedFramePlace(id: string): string | undefined {
   const pane = savedFrameTabs().find(p => p.id === id)
-  const owner = pane ? frameOwnerOf(pane.key) : undefined
+  return pane ? placeOfSaved(pane) : undefined
+}
+
+function placeOfSaved(pane: SavedFramePane): string | undefined {
+  const owner = frameOwnerOf(pane.key)
   return owner ? padRegistry.get(owner.padId)?.title ?? 'Prancheta' : undefined
 }
 
@@ -6606,6 +6619,26 @@ const fileOpenHost = {
 
 /** What the box shows for text without `>`: the quick-open extension's mode, when it is on. */
 let paletteMode: PaletteModeProvider | undefined
+/** Who answers for each prefix of the box: `@` is the core's, the others are the extensions' that are on. */
+const prefixProviders = new Map<string, PalettePrefixProvider>([[AGENTS_PREFIX, {
+  prefix: AGENTS_PREFIX, placeholder: 'Digite o nome de um agente ou de uma mesa.', emptyText: 'Nenhum agente aberto.',
+  rows: () => agentRows(paletteAgents()),
+  open: id => { if (findPanel(id) || !revealSavedFramePane(id)) focusAgentPane(id) },
+  onDidChange: listener => { agentPaneListeners.add(listener); return toDisposable(() => { agentPaneListeners.delete(listener) }) },
+}]])
+
+/** The agents with a pane, the ones of pad frames not mounted yet included, and the live ones with none. */
+function paletteAgents(): PaletteAgent[] {
+  const saved = new Map(savedFrameTabs().map(p => [p.id, placeOfSaved(p) ?? 'Prancheta']))
+  const iconOf = (kind: string): string => KIND_ICON[kind] ?? 'terminal-window'
+  const shown = agentPanes().map((a): PaletteAgent => ({ id: a.paneId, name: a.name, icon: iconOf(a.kind), alive: a.alive, place: placeOf(a.paneId) ?? saved.get(a.paneId) ?? 'Sem guia' }))
+  const known = new Set(shown.map(a => a.id))
+  const kept = [...saved].flatMap(([id, place]): PaletteAgent[] => {
+    const slot = known.has(id) ? undefined : slots.get(id)
+    return slot && slot.kind !== 'shell' ? [{ id, name: panelTitle(slot), icon: iconOf(slot.kind), alive: false, place }] : []
+  })
+  return [...shown, ...kept]
+}
 
 /** Closes a pane with no slot behind it (a note, a preview, a screen): remembered for "reabrir", then removed. */
 function closeSlotless(id: string): void {
@@ -7590,6 +7623,11 @@ function setupUi(): void {
   palette = new CommandPalette($<HTMLDialogElement>('palette'), commands, () => paletteMode, {
     list: listSettings,
     edit: changeSetting,
+  }, {
+    all: () => palettePrefixes(extensionCatalog()),
+    provider: prefix => prefixProviders.get(prefix),
+    visited: () => paneVisits.list(),
+    noteVisit: paneId => paneVisits.note(paneId),
   })
   setupMenu()
   setupBuilder()
@@ -7907,7 +7945,7 @@ declare global {
       hibernateDesk(id: string): Promise<void>
       wakeDesk(id: string): string[]
       /** The palette: open or not, its mode, the ids on screen in order, the field's text. */
-      palette(): { open: boolean; mode?: PaletteMode; shown: string[]; input: string }
+      palette(): { open: boolean; mode?: PaletteInputMode; shown: string[]; input: string }
       /** Opens the palette as the chord does. */
       showPalette(mode?: PaletteMode): void
       /** The "Atalhos de teclado" screens, the chord pill and the key table (keys as the file writes them). */
@@ -8733,6 +8771,13 @@ function activateRendererExtensions(): void {
       },
       palette: {
         registerMode: provider => { paletteMode = provider; return add(toDisposable(() => { if (paletteMode === provider) paletteMode = undefined })) },
+        registerPrefix: provider => {
+          const { prefix } = provider
+          if (!manifest.contributes?.palettePrefixes?.some(p => p.prefix === prefix)) throw new Error(`prefixo da paleta não declarado no manifesto de ${id}: ${prefix}`)
+          if (prefixProviders.has(prefix)) throw new Error(`prefixo da paleta já em uso: ${prefix}`)
+          prefixProviders.set(prefix, provider)
+          return add(toDisposable(() => { if (prefixProviders.get(prefix) === provider) prefixProviders.delete(prefix) }))
+        },
         showMode: () => palette.show('default'),
       },
       agents: {

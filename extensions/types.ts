@@ -107,6 +107,17 @@ export interface PaneOptionsShape {
  */
 export type RemoteUse = 'direct' | 'chat' | 'item' | 'pc-only'
 
+/**
+ * A prefix of the command palette (`contributes.palettePrefixes`): typed first in the box, it lists what the extension
+ * registers for it (TetherUi.palette.registerPrefix). Declared so that the box can say the extension is off.
+ */
+export interface PalettePrefixContribution {
+  /** One symbol, neither a letter, a digit nor a space; `>` and `@` are the core's. */
+  prefix: string
+  /** What it lists, in the plural, in lower case ("canais"). */
+  name: string
+}
+
 /** What reaches the remote app and is not a pane type (`contributes.remote`): an agent engine, a kind of room. */
 export interface RemoteFeatureContribution {
   /** Unique within the extension. */
@@ -340,6 +351,8 @@ export interface ExtensionManifest {
     commands?: readonly CommandContribution[]
     keybindings?: readonly KeybindingContribution[]
     menus?: { app?: readonly MenuItemContribution[] }
+    /** Prefixes of the command palette, each with a list of its own. */
+    palettePrefixes?: readonly PalettePrefixContribution[]
     chooser?: { groups: readonly ChooserGroupContribution[]; items: readonly ChooserItemContribution[] }
     migrations?: readonly MigrationContribution[]
     /** Pads of the side bars. */

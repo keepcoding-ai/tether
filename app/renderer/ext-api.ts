@@ -22,6 +22,7 @@ import type { Target } from './create.ts'
 import type { FixedBinding, KbCommandInfo, KeybindingsFileInfo } from './keybindings-rules.ts'
 import type { Keybinding, KeyTable } from './shortcuts.ts'
 import type { PaletteModeProvider } from './palette.ts'
+import type { PalettePrefixProvider } from './palette-rules.ts'
 import type { PaneType } from './pane-registry.ts'
 import type { OpenFileOptions } from './file-open.ts'
 import type { LinkTarget, RegisteredLinkKind } from '../shared/links.ts'
@@ -71,6 +72,7 @@ export type { PaneType } from './pane-registry.ts'
 export type { PaneWork, PaneWorkDeclaration, Pending, PendingItem } from './pane-work.ts'
 export type { PaneTabMark, PaneTabPane, PaneTabRename, PaneTabSpec, PaneTabStatus, PaneTabView } from './pane-tab-rules.ts'
 export type { PaletteModeProvider, PaletteSearch } from './palette.ts'
+export type { PalettePrefixProvider, PaletteRow } from './palette-rules.ts'
 export type { ProjectFolder } from './workspace.ts'
 export type { AgentUi } from './agent-ui.ts'
 export type { AgentPane, AgentRonda, PanePlace, RondaAnswer, RondaChange } from './agent-panes.ts'
@@ -1434,10 +1436,12 @@ export interface TetherUi {
     /** A file was opened, whoever asked (text in an opener, or by the system's program): for a history of opened files. */
     onOpened(listener: (path: string) => void): IDisposable
   }
-  /** The command palette (Ctrl+Shift+P): extensions add the mode of text without `>`. */
+  /** The command palette (Ctrl+Shift+P): extensions add the mode of text without a prefix, and prefixes with a list of their own. */
   palette: {
     /** What the box shows for text without `>` (one extension at a time; the last registered wins). */
     registerMode(provider: PaletteModeProvider): IDisposable
+    /** Answers for a prefix of the manifest (`contributes.palettePrefixes`; an undeclared one throws): its rows and what opens one. */
+    registerPrefix(provider: PalettePrefixProvider): IDisposable
     /** Opens the box in that mode (empty field), as the mode's chord does. */
     showMode(): void
   }

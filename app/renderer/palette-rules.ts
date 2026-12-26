@@ -1,26 +1,153 @@
 // The command palette's rules, pure (app/renderer/palette.ts puts them on screen): what the text in the box
 // means, and how the commands are ordered and filtered for it.
 //
-// One box, two modes, as in VS Code: text starting with `>` is a command search; anything else goes to the default
+// One box, as in VS Code: text starting with `>` is a command search; with another declared prefix (`@` agents, the core's;
+// the extensions' `contributes.palettePrefixes`), that prefix's list; anything else goes to the default
 // mode an extension registers (the quick-open extension: files in the focused pane's folder; with none, the box only
 // hints at `>`). Ctrl+Shift+P opens the box with `>` already typed; the default mode's chord opens it empty.
-// Deleting the `>` turns one into the other.
+// Deleting the prefix goes back to the default mode.
+import type { IDisposable } from '../shared/vscode-lifecycle.ts'
+import type { ExtensionManifest } from '../../extensions/types.ts'
 import type { Command } from './commands.ts'
 import { clipRanges, wordFilter, type Range } from './word-filter.ts'
 
+/** The modes the box can be opened in. */
 export type PaletteMode = 'commands' | 'default'
+/** The modes it can be in: those, and the list of a declared prefix. */
+export type PaletteInputMode = PaletteMode | 'prefix'
 
 export const COMMAND_PREFIX = '>'
+export const AGENTS_PREFIX = '@'
 
-/** What the user wrote means: the mode and the query without the prefix (trimmed at the start). */
-export function parsePaletteInput(text: string): { mode: PaletteMode; query: string } {
+/** What the user wrote means: the mode and the query without the prefix (trimmed at the start). `prefixes`: the declared ones, besides `>`. */
+export function parsePaletteInput(text: string, prefixes: readonly string[] = []): { mode: PaletteMode; query: string } | { mode: 'prefix'; prefix: string; query: string } {
   if (text.startsWith(COMMAND_PREFIX)) return { mode: 'commands', query: text.slice(COMMAND_PREFIX.length).trimStart() }
+  const prefix = prefixes.find(p => text.startsWith(p))
+  if (prefix !== undefined) return { mode: 'prefix', prefix, query: text.slice(prefix.length).trimStart() }
   return { mode: 'default', query: text }
 }
 
 /** The text the box opens with for a mode. */
 export function initialInput(mode: PaletteMode): string {
   return mode === 'commands' ? COMMAND_PREFIX : ''
+}
+
+// ---------- the prefixes ----------
+
+/** A prefix the box knows. `extension`: the name of the extension that declares it (absent: the core's). */
+export interface PalettePrefix {
+  prefix: string
+  /** What it lists, in the plural ("canais"). */
+  name: string
+  extension?: string
+}
+
+/** The core's prefix, then the ones the extensions declare, on or off. A character belongs to the first that declares it. */
+export function palettePrefixes(manifests: readonly Pick<ExtensionManifest, 'displayName' | 'contributes'>[]): PalettePrefix[] {
+  const out: PalettePrefix[] = [{ prefix: AGENTS_PREFIX, name: 'agentes' }]
+  for (const m of manifests) {
+    for (const { prefix, name } of m.contributes?.palettePrefixes ?? []) {
+      if (prefix !== COMMAND_PREFIX && !out.some(p => p.prefix === prefix)) out.push({ prefix, name, extension: m.displayName })
+    }
+  }
+  return out
+}
+
+/** The line that names the prefixes while the box is empty. */
+export function prefixesHint(prefixes: readonly PalettePrefix[]): string {
+  return [{ prefix: COMMAND_PREFIX, name: 'comandos' }, ...prefixes].map(p => `${p.prefix} ${p.name}`).join('  ·  ')
+}
+
+/** What the box says for a prefix nobody answers. */
+export function prefixOffText(p: PalettePrefix): string {
+  return p.extension === undefined ? `A lista de ${p.name} não está disponível.` : `A extensão ${p.extension} está desligada. Ligue em Extensões para ver ${p.name} aqui.`
+}
+
+/** One row of a prefix's list. */
+export interface PaletteRow {
+  /** Unique in the list; what `open` gets. */
+  id: string
+  title: string
+  /** An icon name of icons.ts. */
+  icon: string
+  /** Beside the title; the typed text finds the row by it too (an agent's desk). */
+  detail?: string
+  /** At the right end, never searched. */
+  info?: string
+  /** The separator the row is under; the sections come in the order of their first row. */
+  section?: string
+  /** The pane that shows it: the ones visited last come first in their section. */
+  paneId?: string
+}
+
+/** What a prefix of the box lists and opens (TetherUi.palette.registerPrefix). */
+export interface PalettePrefixProvider {
+  /** The declared character. */
+  prefix: string
+  /** Under the list while only the prefix is typed ("Digite o nome de um canal."). */
+  placeholder: string
+  /** Every row there is now, in the order of those never visited. Read when the mode is entered and at each change, not per key. */
+  rows(): readonly PaletteRow[]
+  /** The text when there is no row at all. */
+  emptyText: string
+  /** Enter or a click on a row; the box is already closed. */
+  open(id: string): void | Promise<void>
+  /** The rows changed: the box draws them again while it shows them. */
+  onDidChange?(listener: () => void): IDisposable
+}
+
+export interface RankedRow {
+  row: PaletteRow
+  /** Highlighted ranges in the title and in the detail. */
+  title: Range[]
+  detail: Range[]
+}
+
+/**
+ * The rows for a query: section by section, the panes visited last on top (`visited`, most recent first), then the others as
+ * given. A query only filters, by the title or else by the detail; it never reorders.
+ */
+export function rankRows(rows: readonly PaletteRow[], query: string, visited: readonly string[]): RankedRow[] {
+  const q = query.trim()
+  const rank = new Map(visited.map((id, i) => [id, i]))
+  const rankOf = (row: PaletteRow): number => (row.paneId === undefined ? undefined : rank.get(row.paneId)) ?? visited.length
+  const sections = new Map<string | undefined, PaletteRow[]>()
+  for (const row of rows) {
+    const list = sections.get(row.section)
+    if (list) list.push(row); else sections.set(row.section, [row])
+  }
+  return [...sections.values()].flatMap(list => list.sort((a, b) => rankOf(a) - rankOf(b))).flatMap((row): RankedRow[] => {
+    if (q === '') return [{ row, title: [], detail: [] }]
+    const title = wordFilter(q, row.title)
+    if (title) return [{ row, title, detail: [] }]
+    const detail = row.detail === undefined ? null : wordFilter(q, row.detail)
+    return detail ? [{ row, title: [], detail }] : []
+  })
+}
+
+/** How many visited panes are kept. */
+export const VISITS_MAX = 200
+
+/** The panes the person was in, most recent first, kept across restarts by `store`. */
+export class PaneVisits {
+  private ids: readonly string[] | undefined
+  private readonly store: { load(): unknown; save(ids: readonly string[]): void }
+
+  constructor(store: { load(): unknown; save(ids: readonly string[]): void }) { this.store = store }
+
+  list(): readonly string[] {
+    if (!this.ids) {
+      const kept = this.store.load()
+      this.ids = Array.isArray(kept) ? kept.filter((id): id is string => typeof id === 'string').slice(0, VISITS_MAX) : []
+    }
+    return this.ids
+  }
+
+  note(id: string | undefined): void {
+    if (id === undefined || this.list()[0] === id) return
+    this.ids = [id, ...this.list().filter(x => x !== id)].slice(0, VISITS_MAX)
+    this.store.save(this.ids)
+  }
 }
 
 export interface RankedCommand {

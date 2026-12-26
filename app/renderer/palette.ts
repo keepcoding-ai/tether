@@ -5,13 +5,18 @@
 // matched ranges are highlighted, the key hint sits at the right of each row; the order is VS Code's: the
 // recently used first, then the others by title, under two separators. A modal <dialog>, so the terminals get no key while it is up; the backdrop is
 // clear (the box is a tool over the work, the way VS Code shows it), and the look is the app's dialog language.
-// Both modes also find the settings (palette-settings.ts): under the commands, above the files; choosing one opens its box.
+// The other prefixes (`@` agents, the extensions' ones) each list what their provider gives (palette-rules.ts PalettePrefixProvider).
+// Commands and files also find the settings (palette-settings.ts): under the commands, above the files; choosing one opens its box.
 import type { CommandRegistry } from './commands.ts'
 import { iconByName } from './icons.ts'
-import { FilesFlow, initialInput, MORE_POLL_MS, parsePaletteInput, rankCommands, selectionAfterRedraw, type PaletteMode, type RankedCommand } from './palette-rules.ts'
+import {
+  FilesFlow, initialInput, MORE_POLL_MS, parsePaletteInput, prefixesHint, prefixOffText, rankCommands, rankRows, selectionAfterRedraw,
+  type PaletteInputMode, type PaletteMode, type PalettePrefix, type PalettePrefixProvider, type PaletteRow, type RankedCommand,
+} from './palette-rules.ts'
 import { rankSettings } from './palette-settings.ts'
 import { shortcutOf } from './shortcuts.ts'
 import type { SettingEntry } from '../shared/api.ts'
+import type { IDisposable } from '../shared/vscode-lifecycle.ts'
 import { rangeRuns, type Range } from './word-filter.ts'
 
 const PAGE = 8
@@ -76,6 +81,18 @@ export interface PaletteSettings {
   edit(entry: SettingEntry): Promise<void>
 }
 
+/** The prefixes besides `>`, and the panes the person visited last. */
+export interface PalettePrefixes {
+  /** Every declared one, answered or not. */
+  all(): readonly PalettePrefix[]
+  /** Who answers for it; none: the extension that declares it is off. */
+  provider(prefix: string): PalettePrefixProvider | undefined
+  /** Pane ids, most recent first. */
+  visited(): readonly string[]
+  /** A row that shows this pane was opened from the box. */
+  noteVisit(paneId: string): void
+}
+
 /** A span with the matched runs in bold. */
 function marked(className: string, text: string, ranges: readonly Range[]): HTMLSpanElement {
   const span = document.createElement('span'); span.className = className
@@ -90,6 +107,7 @@ export class CommandPalette {
   private readonly input: HTMLInputElement
   private readonly list: HTMLUListElement
   private readonly empty: HTMLElement
+  private readonly hint: HTMLElement
   private ranked: RankedCommand[] = []
   private selected = 0
   private seq = 0
@@ -105,9 +123,13 @@ export class CommandPalette {
   private readonly settings: PaletteSettings
   private entries: SettingEntry[] = []
   private settingsSeq = 0
+  private readonly prefixes: PalettePrefixes
+  /** The prefix whose list is on screen, its rows as last read, and the text they were drawn for. */
+  private shownPrefix: { prefix: string; provider: PalettePrefixProvider | undefined; rows: readonly PaletteRow[]; text: string | undefined; watch: IDisposable | undefined } | undefined
 
-  constructor(dialog: HTMLDialogElement, registry: CommandRegistry, provider: () => PaletteModeProvider | undefined, settings: PaletteSettings) {
+  constructor(dialog: HTMLDialogElement, registry: CommandRegistry, provider: () => PaletteModeProvider | undefined, settings: PaletteSettings, prefixes: PalettePrefixes) {
     this.settings = settings
+    this.prefixes = prefixes
     this.dialog = dialog
     this.registry = registry
     this.provider = provider
@@ -126,6 +148,7 @@ export class CommandPalette {
     this.basePlaceholder = this.input.placeholder
     this.list = dialog.querySelector<HTMLUListElement>('ul')!
     this.empty = dialog.querySelector<HTMLElement>('.pal-empty')!
+    this.hint = dialog.querySelector<HTMLElement>('.pal-hint')!
     this.input.addEventListener('input', () => this.render())
     this.input.addEventListener('keydown', ev => this.onKey(ev))
     // The visible ✕ beside the Esc chip: the same close, without the keyboard.
@@ -133,7 +156,7 @@ export class CommandPalette {
     // Esc: the browser raises `cancel` on a modal dialog; it is ours (the field keeps its text until the next opening).
     dialog.addEventListener('cancel', ev => { ev.preventDefault(); this.hide() })
     // The box closed (any way): the default mode's search session ends (quick open: main drops its list and cache).
-    dialog.addEventListener('close', () => this.provider()?.end())
+    dialog.addEventListener('close', () => { this.leavePrefix(); this.provider()?.end() })
     // A click on the backdrop lands on the dialog element itself, never on a child.
     dialog.addEventListener('mousedown', ev => { if (ev.target === dialog) { ev.preventDefault(); this.hide() } })
     // Picking with the mouse must not move the focus out of the field.
@@ -145,6 +168,8 @@ export class CommandPalette {
       if (file) { void this.openFile(file.dataset.file!, ev.ctrlKey || ev.metaKey); return }
       const setting = (ev.target as HTMLElement).closest<HTMLElement>('li[data-setting]')
       if (setting) { void this.editSetting(setting.dataset.setting!); return }
+      const row = (ev.target as HTMLElement).closest<HTMLElement>('li[data-row]')
+      if (row) { void this.openRow(row.dataset.row!); return }
       const li = (ev.target as HTMLElement).closest<HTMLElement>('li[data-command]')
       if (li) void this.runId(li.dataset.command!)
     })
@@ -155,8 +180,12 @@ export class CommandPalette {
   }
 
   /** The mode the box is in right now (undefined while closed). */
-  get mode(): PaletteMode | undefined {
-    return this.dialog.open ? parsePaletteInput(this.input.value).mode : undefined
+  get mode(): PaletteInputMode | undefined {
+    return this.dialog.open ? this.parsed().mode : undefined
+  }
+
+  private parsed(): ReturnType<typeof parsePaletteInput> {
+    return parsePaletteInput(this.input.value, this.prefixes.all().map(p => p.prefix))
   }
 
   /** Opens the box in a mode (or switches the mode of an open box). */
@@ -177,7 +206,9 @@ export class CommandPalette {
       const entries = await this.settings.list()
       if (seq !== this.settingsSeq) return
       this.entries = entries
-      if (this.dialog.open && parsePaletteInput(this.input.value).query.trim() !== '') this.render()
+      if (!this.dialog.open) return
+      const { mode, query } = this.parsed()
+      if (mode !== 'prefix' && query.trim() !== '') this.render()
     } catch (err) { console.error('palette: the settings could not be read', err) }
   }
 
@@ -185,9 +216,9 @@ export class CommandPalette {
     if (this.dialog.open) this.dialog.close()
   }
 
-  /** The ids on screen, in order (tests): command ids, file paths in Quick Open, setting keys. */
+  /** The ids on screen, in order (tests): command ids, file paths in Quick Open, setting keys, the rows of a prefix. */
   shown(): string[] {
-    return [...this.list.querySelectorAll<HTMLElement>('li.pal-item')].map(li => li.dataset.command ?? li.dataset.pane ?? li.dataset.file ?? li.dataset.setting ?? '')
+    return [...this.list.querySelectorAll<HTMLElement>('li.pal-item')].map(li => li.dataset.command ?? li.dataset.pane ?? li.dataset.file ?? li.dataset.setting ?? li.dataset.row ?? '')
   }
 
   private onKey(ev: KeyboardEvent): void {
@@ -210,6 +241,7 @@ export class CommandPalette {
         if (li?.dataset.pane) this.openPane(li.dataset.pane)
         else if (li?.dataset.file) void this.openFile(li.dataset.file, ev.ctrlKey || ev.metaKey) // Ctrl+Enter: beside
         else if (li?.dataset.setting) void this.editSetting(li.dataset.setting)
+        else if (li?.dataset.row) void this.openRow(li.dataset.row)
         else if (li?.dataset.command) void this.runId(li.dataset.command)
       } break
       case 'Escape': ev.preventDefault(); ev.stopPropagation(); this.hide(); break
@@ -260,6 +292,74 @@ export class CommandPalette {
     await this.provider()?.open(path, side)
   }
 
+  private async openRow(id: string): Promise<void> {
+    const shown = this.shownPrefix
+    const paneId = shown?.rows.find(r => r.id === id)?.paneId
+    this.hide()
+    if (paneId !== undefined) this.prefixes.noteVisit(paneId)
+    await shown?.provider?.open(id)
+  }
+
+  private leavePrefix(): void {
+    this.shownPrefix?.watch?.dispose()
+    this.shownPrefix = undefined
+  }
+
+  /** The list of a prefix. The rows are read on entering it and when its provider says they changed; typing only filters them. */
+  private renderPrefix(prefix: string, query: string): void {
+    if (this.shownPrefix?.prefix !== prefix) {
+      this.leavePrefix()
+      const provider = this.prefixes.provider(prefix)
+      const shown = { prefix, provider, rows: provider?.rows() ?? [], text: undefined, watch: undefined as IDisposable | undefined }
+      this.shownPrefix = shown
+      shown.watch = provider?.onDidChange?.(() => {
+        if (this.shownPrefix !== shown) return
+        shown.rows = provider.rows()
+        this.render()
+      })
+    }
+    const shown = this.shownPrefix!
+    const text = this.input.value
+    const sameText = shown.text === text
+    shown.text = text
+    if (!sameText) this.moved = false
+    const before = sameText ? this.list.querySelectorAll<HTMLElement>('li.pal-item')[this.selected]?.dataset.row : undefined
+    const prevIndex = this.selected
+    const scrollTop = this.list.scrollTop
+    const ranked = rankRows(shown.rows, query, this.prefixes.visited())
+    const idBase = `pal-opt-${++this.seq}`
+    this.list.replaceChildren()
+    let section: string | undefined
+    ranked.forEach(({ row, title, detail }, i) => {
+      if (row.section !== undefined && row.section !== section) {
+        const sep = document.createElement('li'); sep.className = 'pal-sep'; sep.setAttribute('role', 'presentation'); sep.textContent = row.section
+        this.list.append(sep)
+      }
+      section = row.section
+      const li = document.createElement('li'); li.id = `${idBase}-${i}`; li.className = 'pal-item'; li.setAttribute('role', 'option')
+      li.dataset.row = row.id
+      const ic = document.createElement('span'); ic.className = 'pal-icon'; ic.append(iconEl(row.icon))
+      const words = document.createElement('span'); words.className = 'pal-text'
+      words.append(marked('pal-title', row.title, title))
+      if (row.detail) words.append(marked('pal-group', row.detail, detail))
+      li.append(ic, words)
+      if (row.info) { const info = document.createElement('span'); info.className = 'pal-value'; info.textContent = row.info; info.title = row.info; li.append(info) }
+      this.list.append(li)
+    })
+    this.hint.textContent = query.trim() === '' && ranked.length > 0 ? shown.provider!.placeholder : ''
+    this.hint.hidden = this.hint.textContent === ''
+    this.empty.hidden = ranked.length > 0
+    if (ranked.length === 0) {
+      this.empty.textContent = !shown.provider ? prefixOffText(this.prefixes.all().find(p => p.prefix === prefix)!)
+        : shown.rows.length === 0 ? shown.provider.emptyText : `Nada encontrado para “${query.trim()}”.`
+      this.input.removeAttribute('aria-activedescendant')
+      return
+    }
+    if (sameText) this.list.scrollTop = scrollTop
+    // The highlighted row stays by its id: the rows above may change under the person's Enter.
+    this.select(selectionAfterRedraw({ files: ranked.map(r => r.row.id), sameText, moved: this.moved, part: 'more', prevFile: before, prevIndex }), !sameText || this.moved)
+  }
+
   /** Quick Open's rows: the search runs in main (a worker); an answer that arrives after a newer keystroke is dropped. */
   private renderFiles(text: string): Promise<void> {
     return this.files.run(text)
@@ -292,7 +392,19 @@ export class CommandPalette {
   }
 
   private render(): void {
-    const { mode, query } = parsePaletteInput(this.input.value)
+    const parsed = this.parsed()
+    if (parsed.mode === 'prefix') {
+      this.files.cancel()
+      this.files.forget()
+      this.ranked = []
+      this.dialog.dataset.mode = parsed.mode
+      this.renderPrefix(parsed.prefix, parsed.query)
+      return
+    }
+    this.leavePrefix()
+    const { mode, query } = parsed
+    this.hint.hidden = this.input.value !== ''
+    if (!this.hint.hidden) this.hint.textContent = prefixesHint(this.prefixes.all().filter(p => this.prefixes.provider(p.prefix)))
     const provider = this.provider()
     this.input.placeholder = (mode === 'default' ? provider?.placeholder?.() : undefined) ?? this.basePlaceholder
     if (mode === 'default' && provider) {
