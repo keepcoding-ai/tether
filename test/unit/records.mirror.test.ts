@@ -362,6 +362,52 @@ test('a folder that disappears whole removes nothing, and an absence is told, no
   assert.deepEqual(await tree(a.folder), there)
 })
 
+test('the missing ones the person wants back come from what travels, also what the other machine changed since; the others stay missing', async () => {
+  const [a, b] = await pair('um')
+  for (const id of ['outra', 'nova']) await save(a, id, id)
+  await mirror(a).run()
+  await save(b, 'n', 'mudou la'); await mirror(b).run(); await a.arrive(b)
+  await rename(join(a.home, 'work'), join(a.home, 'unplugged'))
+  const m = mirror(a)
+  assert.deepEqual((await m.run()).missing.sort(), ['n', 'nova', 'outra'])
+  await save(a, 'nova', 'escrita de novo')
+  const r = await m.restore(['n', 'nova', 'nunca-houve'])
+  assert.deepEqual([r.brought, r.sent, r.missing, r.stopped, r.conflicts], [['n'], ['nova'], ['outra'], [], []])
+  assert.deepEqual(await working(a), { n: 'mudou la', nova: 'escrita de novo' })
+  assert.deepEqual((await m.run()).missing, ['outra'], 'the wish is of one pass')
+})
+
+test('a restore cut at each write, and asked again, ends the same', async () => {
+  const make = async (): Promise<Machine> => { const [a] = await pair('um'); await rename(join(a.home, 'work'), join(a.home, 'unplugged')); return a }
+  const clean = await make()
+  assert.deepEqual(fine(await mirror(clean).restore(['n'])).brought, ['n'])
+  const want = await sides(clean)
+  quiet(await mirror(clean).run())
+  let at = 1
+  for (; ; at++) {
+    const m = await make()
+    const { hit, writes } = dying(m, at)
+    await mirror(m, notes, both, hit).restore(['n'])
+    if (writes() < at) break
+    m.restart()
+    const again = mirror(m)
+    fine(await again.restore(['n']))
+    assert.deepEqual(await sides(m), want, `cut at ${at}`)
+    quiet(await again.run())
+  }
+  assert.ok(at > 2)
+})
+
+test('a restore asked during a pass is of the next one', async () => {
+  const [a] = await pair('um')
+  await rename(join(a.home, 'work'), join(a.home, 'unplugged'))
+  let during: Promise<MirrorReport> | undefined
+  const { read } = notes(a, none, both)
+  const m: Mirror = mirror(a, notes, both, none, { read: (id) => { during ??= m.restore([id]); return read(id) } })
+  assert.deepEqual((await m.run()).missing, ['n'])
+  assert.deepEqual((await during)!.brought, ['n'])
+})
+
 test('a removed thing changed on the other machine is asked about, and comes back', async () => {
   const [a, b] = await pair('um')
   await save(b, 'n', 'mais novo'); await mirror(b).run(); await a.arrive(b)

@@ -93,6 +93,11 @@ export interface MirrorOptions {
 export interface Mirror {
   /** One pass over everything. Asked during one, it runs once more after it, however many asked. Rejects when a side cannot be listed. */
   run(): Promise<MirrorReport>
+  /**
+   * The person wants these `missing` back: a pass that also writes their working copies from what travels. One that is there
+   * again is only looked at, one with nothing that travels stays `missing`, and so does one cut before it was written: ask again.
+   */
+  restore(ids: Iterable<string>): Promise<MirrorReport>
 }
 
 interface Base {
@@ -162,7 +167,7 @@ export function openMirror({ synced, io, local, root = 'registros', things }: Mi
     return new Map(read)
   }
 
-  async function pass(): Promise<MirrorReport> {
+  async function pass(wanted: ReadonlySet<string>): Promise<MirrorReport> {
     const known = bases ??= await loadBases()
     const report: MirrorReport = { sent: [], brought: [], conflicts: [], missing: [], waiting: [], moving: [], stopped: [] }
     const listLost = async (): Promise<Map<string, SyncedConflict[]>> => {
@@ -262,7 +267,7 @@ export function openMirror({ synced, io, local, root = 'registros', things }: Mi
       if (mine === undefined) {
         if (theirs === undefined || theirs === 'waiting') { if (b !== undefined && b !== 'removed') report.missing.push(id); return false }
         if (theirs !== 'removed') {
-          if (b !== undefined && b !== 'removed') { report.missing.push(id); return false }
+          if (b !== undefined && b !== 'removed' && !wanted.has(id)) { report.missing.push(id); return false }
           await bring(theirs)
           return lost.length > 0
         }
@@ -347,14 +352,19 @@ export function openMirror({ synced, io, local, root = 'registros', things }: Mi
 
   let running: Promise<unknown> = Promise.resolve()
   let next: Promise<MirrorReport> | undefined
-  return {
-    run() {
-      if (next) return next
-      const mine = next = running.then(() => { next = undefined; return pass() })
-      running = mine.catch(() => undefined)
-      return mine
-    },
+  let asked = new Set<string>()
+  function run(): Promise<MirrorReport> {
+    if (next) return next
+    const mine = next = running.then(() => {
+      const wanted = asked
+      asked = new Set()
+      next = undefined
+      return pass(wanted)
+    })
+    running = mine.catch(() => undefined)
+    return mine
   }
+  return { run, restore(ids) { for (const id of ids) asked.add(id); return run() } }
 }
 
 /** The versions of one sync together, the oldest first. A second version of the same file (written while the sync resolved the first) is another state. */
