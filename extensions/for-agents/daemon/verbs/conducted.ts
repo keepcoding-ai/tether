@@ -16,7 +16,8 @@ export async function runConducted(deps: VerbDeps, caller: VerbCaller, name: str
   const hit = conductorRegistry.verbsOf(target).find((v) => v.verb.name === name)
   if (!hit) refuse('unsupported', `nenhum condutor desta guia tem o verbo ${name}`)
   if (!capOn(deps, caller.slotId, hit.verb.capability, paneId)) refuse('off', `${hit.verb.capability} está desligado nesta guia`)
-  const r = await hit.verb.run(buildContext(deps, caller.slotId, target), { ...args, guia: paneId })
+  // In a pane that is opening there is no input box yet: what is typed answers a question of the agent and leaves no draft behind.
+  const r = await hit.verb.run(buildContext(deps, caller.slotId, target, { answer: deps.openings?.has(paneId) === true }), { ...args, guia: paneId })
   touch(deps, paneId, caller.slotId, name)
   return r
 }

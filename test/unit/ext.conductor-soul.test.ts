@@ -7,6 +7,7 @@ import { lastAssistantText, sendChunks, soulConductor } from '../../extensions/c
 import { activate, manifest } from '../../extensions/conductor-soul/daemon.ts'
 import { readSoulScreen } from '../../extensions/conductor-soul/screen.ts'
 import { conductorRegistry, type ConductorContext, type ScreenText } from '../../extensions/for-agents/conductor-api.ts'
+import type { OpeningWatch } from '../../extensions/for-agents/opening.ts'
 import type { SlotState } from '../../src/daemon/protocol.ts'
 
 const W = 120
@@ -122,6 +123,13 @@ function fakeCtx(screens: string[][], files: Files = {}, slotOver: Partial<SlotS
   }
   return { ctx, writes, keys }
 }
+/** An opening whose time passes by itself, watched until `ms`: what it told, and how it ended. */
+function watched(ms: number): { watch: OpeningWatch; told: string[][] } {
+  let t = 0
+  const told: string[][] = []
+  return { told, watch: { clock: { now: () => t, sleep: async (n) => { t += n } }, stopped: () => t > ms, standing: (rows) => { told.push(rows) } } }
+}
+
 const codeOf = async (p: Promise<unknown>): Promise<string | undefined> => p.then(() => undefined, (e: { code?: string }) => e.code)
 
 describe('conductor-soul: the acts', () => {
@@ -215,7 +223,9 @@ describe('conductor-soul: the acts', () => {
     await soulConductor.boot!(g.ctx)
     assert.deepEqual(g.keys, [])
     const other = fakeCtx([PROFILE.map((l) => l.replace('❯ 1', '  1').replace('  8  Create', '❯ 8  Create'))])
-    await soulConductor.boot!(other.ctx)
+    const { watch, told } = watched(200_000)
+    assert.equal(await soulConductor.boot!(other.ctx, watch), 'stopped', 'still waiting past 90 s: the prompt was not seen')
+    assert.equal(told.length, 1)
     assert.deepEqual(other.keys, [], 'a highlighted row that is not a named profile is the person\'s')
   })
 

@@ -6,8 +6,8 @@
 // down, 400 ms, enter. What no probe proved is marked `proven: false`.
 import { baseAgentOf } from '../../src/agents/registry.ts'
 import { slotAnswerPath } from '../../src/core/paths.ts'
-import type { SlotState } from '../../src/daemon/protocol.ts'
 import { ConductError, type AskedAnswer, type Conductor, type ConductorContext, type ConductorTarget, type Detected, type LastAnswer, type Proven } from '../for-agents/conductor-api.ts'
+import { LOOK_MS, untilPrompt, type OpeningEnd, type OpeningWatch } from '../for-agents/opening.ts'
 import { askedOf, askedPlanOf, mayStillCome, replyToAsk } from './asked.ts'
 import { claudeControls, currentModel } from './controls.ts'
 import { changesOption, isPlan, isSwitchModel, planSaid, saidOf } from './said.ts'
@@ -19,13 +19,10 @@ const PASTE_START = '\x1b[200~'
 const PASTE_END = '\x1b[201~'
 const PASTE_ENTER_DELAY_MS = 400
 const TRUST_GAP_MS = 400
-const BOOT_MAX_MS = 90_000
-const BOOT_POLL_MS = 300
 const INTERRUPT_POLL_MS = 250
 const INTERRUPT_MAX_MS = 4000
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
-const asConduct = (e: unknown): e is ConductError => e instanceof ConductError
 
 async function seeScreen(ctx: ConductorContext): Promise<Seen> {
   return readClaudeText(await ctx.screen())
@@ -287,40 +284,25 @@ const claudeConductorBase: Omit<Conductor, 'id' | 'match'> = {
 
   /**
    * The trust dialog of a folder Claude has not met: only when every fragment is on the screen, the cursor taken to "Yes" and
-   * Enter pressed once, there; then it waits for the prompt. The channels dialog is the core's (`channelConfirm`). Ends with the prompt, the slot's end, or after BOOT_MAX_MS.
+   * Enter pressed once, there; then it waits for the prompt. The channels dialog is the core's (`channelConfirm`). Any other
+   * (a new MCP server of the project) is a decision of whoever commands the pane, and is only waited for.
    */
-  async boot(ctx: ConductorContext): Promise<void> {
-    const deadline = Date.now() + BOOT_MAX_MS
+  boot(ctx: ConductorContext, watch?: OpeningWatch): Promise<OpeningEnd> {
     let answered = false
-    while (Date.now() < deadline) {
-      const slot: SlotState | undefined = ctx.slot()
-      if (!slot || slot.status === 'exited' || slot.status === 'error') return
-      const read = await ctx.screen()
-      const screen = read.screen
-      if (!answered && hasAll(screen, TRUST_DIALOG)) {
+    return untilPrompt(ctx, async (read) => {
+      if (!answered && hasAll(read.screen, TRUST_DIALOG)) {
         // Enter only with the cursor seen on "Yes, I trust"; otherwise one `down` and a new look. A blind down+enter answers
         // "No, exit" (and Claude quits) when another key moved the cursor in between.
-        const onYes = screen.some((row) => TRUST_YES_SELECTED.test(row))
-        try {
-          await ctx.keys([onYes ? 'enter' : 'down'])
-          if (onYes) {
-            answered = true
-            ctx.log('boot: diálogo de confiança respondido')
-          } else {
-            await sleep(TRUST_GAP_MS)
-            continue
-          }
-        } catch (e) {
-          // The pane is not in the owner's desk yet (the app adds it a moment after `open`): try again.
-          if (!(asConduct(e) && e.code === 'not-commanded')) throw e
-        }
-      } else {
-        const seen = readClaudeText(read)
-        if (seen.kind === 'idle' || seen.kind === 'busy') return
+        const onYes = read.screen.some((row) => TRUST_YES_SELECTED.test(row))
+        await ctx.keys([onYes ? 'enter' : 'down'])
+        if (!onYes) return { waitMs: TRUST_GAP_MS }
+        answered = true
+        ctx.log('boot: diálogo de confiança respondido')
+        return { waitMs: LOOK_MS }
       }
-      await sleep(BOOT_POLL_MS)
-    }
-    ctx.log('boot: o prompt não apareceu a tempo')
+      const { kind } = readClaudeText(read)
+      return kind === 'idle' || kind === 'busy' || kind === 'interrupted' ? 'prompt' : undefined
+    }, watch)
   },
 
   async send(ctx: ConductorContext, text: string): Promise<Submitted> {

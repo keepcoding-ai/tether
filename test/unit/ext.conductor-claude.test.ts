@@ -6,7 +6,9 @@ import { describe, test } from 'node:test'
 import { claudeConductor, sendPlan, submitLine, SUBMIT_TIMING, type Submitted } from '../../extensions/conductor-claude/conductor.ts'
 import { manifest } from '../../extensions/conductor-claude/daemon.ts'
 import { echoGap, readClaudeScreen, readClaudeText, sameLine } from '../../extensions/conductor-claude/screen.ts'
+import { ConductError } from '../../extensions/for-agents/conductor-api.ts'
 import type { ConductorContext, ScreenText } from '../../extensions/for-agents/conductor-api.ts'
+import type { OpeningWatch } from '../../extensions/for-agents/opening.ts'
 import { createScreenReaders } from '../../extensions/for-agents/screen/index.ts'
 import type { SlotState } from '../../src/daemon/protocol.ts'
 
@@ -238,6 +240,13 @@ function boxSim(o: { box?: string; echo?: boolean; enters?: ('submit' | 'newline
   }
   return { ctx, writes, box: () => box }
 }
+/** An opening whose time passes by itself, watched until `ms`: what it told, and how it ended. */
+function watched(ms: number): { watch: OpeningWatch; told: string[][] } {
+  let t = 0
+  const told: string[][] = []
+  return { told, watch: { clock: { now: () => t, sleep: async (n) => { t += n } }, stopped: () => t > ms, standing: (rows) => { told.push(rows) } } }
+}
+
 const codeOf = async (p: Promise<unknown>): Promise<string | undefined> => p.then(() => undefined, (e: { code?: string }) => e.code)
 
 describe('conductor-claude: the acts', () => {
@@ -597,6 +606,20 @@ describe('conductor-claude: the acts', () => {
     const g = fakeCtx([IDLE])
     await claudeConductor.boot!(g.ctx)
     assert.deepEqual(g.keys, [])
+  })
+
+  test('boot: a pane that ends first is `ended`; the person at the trust dialog (`with-user`) neither ends the wait nor hides the question', async () => {
+    const gone = fakeCtx([TRUST])
+    gone.ctx.slot = () => ({ slotId: 'p1', kind: 'claude', status: 'exited' } as unknown as SlotState)
+    assert.equal(await claudeConductor.boot!(gone.ctx), 'ended')
+    const busy = fakeCtx([TRUST])
+    busy.ctx.keys = async () => { throw new ConductError('with-user', 'a guia está com a pessoa agora') }
+    const { watch, told } = watched(200_000)
+    const logged: string[] = []
+    busy.ctx.log = (m) => { logged.push(m) }
+    assert.equal(await claudeConductor.boot!(busy.ctx, watch), 'stopped')
+    assert.deepEqual(logged, [])
+    assert.equal(told.length, 1)
   })
 
   test('boot: another key moved the cursor (to "Yes" first, or back to "No"): never an Enter on "No, exit"', async () => {

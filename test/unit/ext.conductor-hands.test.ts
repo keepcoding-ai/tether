@@ -7,6 +7,7 @@ import { digitFor, handsConductor, sendChunks } from '../../extensions/conductor
 import { activate, manifest } from '../../extensions/conductor-hands/daemon.ts'
 import { readHandsScreen } from '../../extensions/conductor-hands/screen.ts'
 import { conductorRegistry, type ConductorContext, type ScreenText } from '../../extensions/for-agents/conductor-api.ts'
+import type { OpeningWatch } from '../../extensions/for-agents/opening.ts'
 import type { SlotState } from '../../src/daemon/protocol.ts'
 
 const W = 120
@@ -127,6 +128,13 @@ function fakeCtx(screens: string[][], slotOver: Partial<SlotState> = {}): { ctx:
   }
   return { ctx, writes, keys }
 }
+/** An opening whose time passes by itself, watched until `ms`: what it told, and how it ended. */
+function watched(ms: number): { watch: OpeningWatch; told: string[][] } {
+  let t = 0
+  const told: string[][] = []
+  return { told, watch: { clock: { now: () => t, sleep: async (n) => { t += n } }, stopped: () => t > ms, standing: (rows) => { told.push(rows) } } }
+}
+
 const codeOf = async (p: Promise<unknown>): Promise<string | undefined> => p.then(() => undefined, (e: { code?: string }) => e.code)
 
 describe('conductor-hands: the acts', () => {
@@ -179,14 +187,16 @@ describe('conductor-hands: the acts', () => {
   })
 
   test('boot: leaves the host choice to the person; accepts the bypass warning only on an unsafe guia', async () => {
-    const host = fakeCtx([HOST])
-    await handsConductor.boot!(host.ctx)
-    assert.deepEqual(host.keys, [])
-    const safe = fakeCtx([BYPASS])
-    await handsConductor.boot!(safe.ctx)
-    assert.deepEqual(safe.keys, [])
+    for (const [screen, says] of [[HOST, /Which host do you want/], [BYPASS, /Bypass Permissions mode/]] as const) {
+      const f = fakeCtx([screen])
+      const { watch, told } = watched(200_000)
+      assert.equal(await handsConductor.boot!(f.ctx, watch), 'stopped', 'still waiting past 90 s: the prompt was not seen')
+      assert.deepEqual(f.keys, [])
+      assert.equal(told.length, 1)
+      assert.match(told[0]!.join('\n'), says)
+    }
     const unsafe = fakeCtx([BYPASS, IDLE], { unsafe: true })
-    await handsConductor.boot!(unsafe.ctx)
+    assert.equal(await handsConductor.boot!(unsafe.ctx), 'prompt')
     assert.deepEqual(unsafe.keys, [['down', 'enter']])
   })
 })

@@ -8,8 +8,8 @@
 // What no probe proved is marked `proven: false`.
 import { slotAnswerPath } from '../../src/core/paths.ts'
 import type { KeyName } from '../../src/daemon/door/types.ts'
-import type { SlotState } from '../../src/daemon/protocol.ts'
 import { ConductError, type Conductor, type ConductorContext, type ConductorTarget, type Detected, type LastAnswer, type Proven } from '../for-agents/conductor-api.ts'
+import { LOOK_MS, untilPrompt, type OpeningEnd, type OpeningWatch } from '../for-agents/opening.ts'
 import { winKeyEvents } from '../codex/typing.ts'
 import { alnum, composerDraft, echoedAbove, hasAll, NEW_CONVERSATION_DIALOG, readCodexScreen, UPDATE_DIALOG, type ParsedOption, type Seen } from './screen.ts'
 
@@ -21,8 +21,6 @@ const PASTE_END = '\x1b[201~'
 export const ENTER_DELAY_MS = 300
 const PASTE_ENTER_DELAY_MS = 400
 const COMMAND_ENTER_DELAY_MS = 500
-const BOOT_MAX_MS = 90_000
-const BOOT_POLL_MS = 300
 const INTERRUPT_POLL_MS = 250
 const INTERRUPT_MAX_MS = 6000
 const NEW_DIALOG_MAX_MS = 3000
@@ -35,7 +33,6 @@ const SUBMIT_MAX_MS = 8000
 /** A TOML basic string (JSON's escapes are valid TOML), the value of a `-c key=value`. */
 const tomlString = (s: string): string => JSON.stringify(s)
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
-const asConduct = (e: unknown): e is ConductError => e instanceof ConductError
 
 async function seeScreen(ctx: ConductorContext): Promise<Seen> {
   return readCodexScreen((await ctx.screen()).screen)
@@ -159,31 +156,20 @@ export const codexConductor: Conductor = {
   /**
    * The update dialog of a Codex that has a newer version, when the launch had no `check_for_update_on_startup=false`: Esc skips it
    * (Enter would run `npm install -g`, so Enter is never sent), only when every fragment is on the screen, once. Then it waits for the
-   * composer. Ends with the composer, the slot's end, or after BOOT_MAX_MS.
+   * composer; any other dialog (the folder trust) is a decision of whoever commands the pane.
    */
-  async boot(ctx: ConductorContext): Promise<void> {
-    const deadline = Date.now() + BOOT_MAX_MS
+  boot(ctx: ConductorContext, watch?: OpeningWatch): Promise<OpeningEnd> {
     let skipped = false
-    while (Date.now() < deadline) {
-      const slot: SlotState | undefined = ctx.slot()
-      if (!slot || slot.status === 'exited' || slot.status === 'error') return
-      const screen = (await ctx.screen()).screen
+    return untilPrompt(ctx, async ({ screen }) => {
       if (!skipped && hasAll(screen, UPDATE_DIALOG)) {
-        try {
-          await ctx.keys(['esc'])
-          skipped = true
-          ctx.log('boot: diálogo de atualização dispensado')
-        } catch (e) {
-          // The pane is not in the owner's desk yet (the app adds it a moment after `open`): try again.
-          if (!(asConduct(e) && e.code === 'not-commanded')) throw e
-        }
-      } else {
-        const seen = readCodexScreen(screen)
-        if (seen.kind === 'idle' || seen.kind === 'busy' || seen.kind === 'interrupted') return
+        await ctx.keys(['esc'])
+        skipped = true
+        ctx.log('boot: diálogo de atualização dispensado')
+        return { waitMs: LOOK_MS }
       }
-      await sleep(BOOT_POLL_MS)
-    }
-    ctx.log('boot: o prompt não apareceu a tempo')
+      const { kind } = readCodexScreen(screen)
+      return kind === 'idle' || kind === 'busy' || kind === 'interrupted' ? 'prompt' : undefined
+    }, watch)
   },
 
   async send(ctx: ConductorContext, text: string): Promise<Proven<void>> {
