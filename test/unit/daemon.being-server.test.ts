@@ -1,9 +1,11 @@
 // The route of a being and the events that come back (src/daemon/beings/server.ts, mcp-http.ts `events`), over real HTTP on
 // localhost with a temp home: the key, the tools offered, an event live, the replay after a drop and after a restart with no
-// hole and no repeat, the gap and the replaced notices, a client that does not read, and `deliver` to a being.
+// hole and no repeat, the gap and the replaced notices, a client that does not read, `deliver` to a being, and the proof the
+// server gives before any key.
 import assert from 'node:assert/strict'
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { request, type IncomingMessage } from 'node:http'
+import { createHash, createHmac, randomBytes } from 'node:crypto'
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { createServer, request, type IncomingMessage } from 'node:http'
 import { join } from 'node:path'
 import { afterEach, describe, test } from 'node:test'
 import { DisposableStore } from '../../app/shared/vscode-lifecycle.ts'
@@ -11,7 +13,11 @@ import { beingEndpointPath, beingEventsDir, BEING_EVENT, BEING_GAP, BEING_REPLAC
 import { DoorHost } from '../../src/daemon/door/host.ts'
 import type { SlotPort } from '../../src/daemon/door/port.ts'
 import type { DeliveryMessage, DoorApi, VerbContribution } from '../../src/daemon/door/types.ts'
+import { McpHttpHost } from '../../src/daemon/mcp-http.ts'
 import { removeHome, tempHome, waitUntil } from './daemon.basics.ts'
+
+// By URL: the client is plain JavaScript, with no types of its own.
+const { BeingClient } = await import(new URL('../../clients/being/being-client.mjs', import.meta.url).href) as { BeingClient: new (o: Record<string, unknown>) => { start(): Promise<unknown>; stop(): void } }
 
 type Json = Record<string, any>
 interface Heard { id?: string; msg?: Json }
@@ -66,6 +72,13 @@ class Client {
     })
   }
 }
+const sha256 = (key: string): Buffer => createHash('sha256').update(key).digest()
+const newNonce = (): string => randomBytes(32).toString('hex')
+async function ask(base: string, id: string, body: string, init: RequestInit = {}) {
+  const r = await fetch(`${base}/mcp/${id}/proof`, { method: 'POST', body, ...init })
+  const text = await r.text()
+  return { status: r.status, headers: [...r.headers.keys()].sort(), text, length: text.length }
+}
 const until = (cond: () => boolean, what: string): Promise<void> => waitUntil(cond, 10_000, what)
 
 describe('the route of a being', () => {
@@ -91,13 +104,13 @@ describe('the route of a being', () => {
     await until(() => existsSync(beingEndpointPath(home)), 'the address')
     const key = readFileSync(keyPath, 'utf8')
     keys.push(key)
-    return { home, door, api, id: being.id, key, client: new Client(`${endpoint(home)}/mcp/${being.id}`, key) }
+    return { home, door, api, id: being.id, key, keyPath, client: new Client(`${endpoint(home)}/mcp/${being.id}`, key) }
   }
 
   afterEach(async () => {
     for (const d of doors.splice(0)) await d.closing()
     for (const h of homes.splice(0)) await removeHome(h)
-    for (const key of keys.splice(0)) assert.equal(logs.some((l) => l.includes(key)), false, 'no key in the log')
+    for (const key of keys.splice(0)) assert.equal(logs.some((l) => l.includes(key) || l.includes(sha256(key).toString('hex'))), false, 'no key or digest in the log')
     logs.length = 0
   })
 
@@ -237,5 +250,108 @@ describe('the route of a being', () => {
     await until(() => events(s).length === 1, 'the other event')
     assert.deepEqual(bodies(s), ['other'])
     await assert.rejects(api.delivery.deliver('being-nobody', said('x')), { code: 'unknown-slot', message: 'slot desconhecido: being-nobody' })
+  })
+
+  test('the server proves it knows the key, and answers the same way for a being that does not exist', async () => {
+    const { home, door, id, key } = await setup()
+    const gone = await door.beings!.registry.add('Gone')
+    keys.push(readFileSync(gone.keyPath, 'utf8'))
+    await door.beings!.registry.remove(gone.being.id)
+    const base = endpoint(home)
+    const cn = newNonce()
+    const macOf = (k: Buffer, who: string, sn: string): string =>
+      createHmac('sha256', k).update(`tether-being-server\n${who}\n${door.beings!.server.port}\n${cn}\n${sn}`).digest('hex')
+    const known = await ask(base, id, JSON.stringify({ nonce: cn }))
+    const said = JSON.parse(known.text) as Json
+    assert.deepEqual([known.status, Object.keys(said), said.proof], [200, ['nonce', 'proof'], macOf(sha256(key), id, said.nonce)])
+    assert.notEqual((JSON.parse((await ask(base, id, JSON.stringify({ nonce: cn }))).text) as Json).nonce, said.nonce)
+    for (const other of ['being-nobody', gone.being.id, 'x']) {
+      const r = await ask(base, other, JSON.stringify({ nonce: cn }))
+      assert.deepEqual({ ...r, text: '' }, { ...known, text: '' }, other)
+      const a = JSON.parse(r.text) as Json
+      assert.match(a.nonce, /^[0-9a-f]{64}$/)
+      assert.match(a.proof, /^[0-9a-f]{64}$/)
+      for (const k of keys) assert.notEqual(a.proof, macOf(sha256(k), other, a.nonce))
+    }
+    for (const bad of ['', '{', 'null', '{}', JSON.stringify({ nonce: cn.toUpperCase() + 'A' }), JSON.stringify({ nonce: cn.slice(2) }), JSON.stringify({ nonce: [cn] })]) {
+      const [a, b] = [await ask(base, id, bad), await ask(base, 'being-nobody', bad)]
+      assert.equal(a.status, 400)
+      assert.deepEqual(a, b)
+    }
+    const big = JSON.stringify({ nonce: cn, pad: 'x'.repeat(2000) })
+    for (const who of [id, 'being-nobody']) assert.notEqual(await ask(base, who, big).then((r) => r.status, () => 'dropped'), 200)
+    assert.equal((await ask(base, id, JSON.stringify({ nonce: cn }), { headers: { origin: 'http://localhost' } })).status, 403)
+    assert.equal((await fetch(`${base}/mcp/${id}/proof`)).status, 401)
+    // A body that never ends is dropped.
+    await assert.rejects(new Promise((resolve, reject) => {
+      const req = request(`${base}/mcp/${id}/proof`, { method: 'POST', headers: { 'content-length': '80' } }, resolve)
+      req.on('error', reject).write('{')
+    }))
+  })
+
+  test('the panes’ host has no such route', async (t) => {
+    const host = new McpHttpHost({ name: 'panes', log: (m) => logs.push(m) })
+    t.after(() => host.close())
+    const base = `http://127.0.0.1:${await host.listen()}`
+    host.grant('s1', 'pane-key', { create: () => { throw new Error('not asked for') } })
+    const body = JSON.stringify({ nonce: newNonce() })
+    for (const headers of [{}, { authorization: 'Bearer pane-key' }]) {
+      const r = await ask(base, 's1', body, { headers })
+      assert.deepEqual([r.status, r.text], [401, ''])
+      assert.ok(r.headers.includes('www-authenticate'))
+    }
+  })
+
+  test('the client: a crash leaves the address, another program takes the port and gets no key; the server is found at its new port', async (t) => {
+    const { home, door, api, id, key, keyPath } = await setup()
+    const got: string[] = []
+    const states: string[] = []
+    let cursor: string | undefined
+    const client = new BeingClient({
+      endpointFile: beingEndpointPath(home), keyFile: keyPath, minDelayMs: 20, maxDelayMs: 100,
+      cursorStore: { load: async () => cursor, save: async (c: string) => { cursor = c } },
+      onEvent: async (e: Json) => { got.push(e.body) },
+      onState: (s: string, r?: string) => { states.push(`${s} ${r ?? ''}`) },
+    })
+    t.after(() => client.stop())
+    await client.start()
+    await until(() => cursor !== undefined, 'the first cursor')
+    await api.delivery.deliver(id, said('before'))
+    await until(() => got.length === 1, 'the event live')
+
+    const old = door.beings!.server.port!
+    const address = readFileSync(beingEndpointPath(home), 'utf8')
+    await door.closing()
+    const seen: { url: string; headers: IncomingMessage['headers'] }[] = []
+    let real: number | undefined
+    // It relays to the real server once there is one.
+    const thief = createServer((req, res) => {
+      seen.push({ url: req.url!, headers: req.headers })
+      let body = ''
+      req.on('data', (c) => { body += c }).on('end', () => {
+        if (real === undefined) { res.end(JSON.stringify({ nonce: newNonce(), proof: newNonce() })); return }
+        void fetch(`http://127.0.0.1:${real}${req.url}`, { method: 'POST', body }).then(async (r) => res.writeHead(r.status).end(await r.text()), () => res.destroy())
+      })
+    })
+    await new Promise<void>((resolve, reject) => { thief.on('error', reject).listen(old, '127.0.0.1', resolve) })
+    t.after(() => { thief.closeAllConnections(); thief.close() })
+    writeFileSync(beingEndpointPath(home), address)
+    await until(() => states.some((s) => s.startsWith('refused')), 'the other program refused')
+
+    const next = await boot(home)
+    real = next.door.beings!.server.port!
+    assert.notEqual(real, old)
+    await next.api.delivery.deliver(id, said('after'))
+    await until(() => got.length === 2, 'the events again')
+    assert.deepEqual(got, ['before', 'after'])
+    // The old address again, with the real server alive behind the other program.
+    writeFileSync(beingEndpointPath(home), address)
+    const [refused, relayed] = [states.filter((s) => s.startsWith('refused')).length, seen.length]
+    await next.door.beings!.registry.renew(id) // ends the session
+    keys.push(readFileSync(keyPath, 'utf8'))
+    await until(() => states.filter((s) => s.startsWith('refused')).length > refused && seen.length > relayed, 'the relay refused')
+    for (const r of seen) assert.deepEqual([r.url, r.headers.authorization], [`/mcp/${id}/proof`, undefined])
+    for (const k of keys) assert.ok(!states.some((s) => s.includes(k) || s.includes(sha256(k).toString('hex'))))
+    assert.ok(keys.includes(key))
   })
 })
