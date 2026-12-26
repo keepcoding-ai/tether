@@ -11,7 +11,7 @@ import { join } from 'node:path'
 import { z } from 'zod'
 import { SYNCED_FILE_MAX } from '../../../../src/core/storage/areas.ts'
 import type { DaemonIo, DaemonSynced } from '../../../../src/daemon/ext-api.ts'
-import { alike, conflictOf, ruled, type Conflict } from '../../conflict-rules.ts'
+import { alike, conflictOf, reconciled, ruled, type Conflict } from '../../conflict-rules.ts'
 import type { Around } from '../../conflict-words.ts'
 import { highestIn, type PartProblem } from '../../parts-rules.ts'
 import { entryOf, type Stamp } from '../../rules.ts'
@@ -227,14 +227,15 @@ export function openConflicts(o: {
       return [...byPath].map(([path, [oldest, ...later]]): Pending => {
         const standing = files.texts.get(path)
         const problem = problemOf(view, files, path, oldest!.text)
+        const written = problem || oldest!.text === undefined ? oldest!.text : reconciled(path, standing, oldest!.text)
         const part = view.parts.raw.get(path)
         const by = part?.updatedBy ?? part?.by
         const conflict = conflictOf({
-          id: oldest!.lost.id, path, at: oldest!.lost.at, more: later.length, shown: shownOf(standing), standing, written: oldest!.text, ...(problem ? { problem } : {}),
+          id: oldest!.lost.id, path, at: oldest!.lost.at, more: later.length, shown: shownOf(standing), standing, written, ...(problem ? { problem } : {}),
           machine: typeof part?.updated === 'string' && wrote(part.updated, typeof by === 'string' ? by : undefined) === machine ? 'this' : 'other',
         }, about)
         const twins = problem ? [] : later.filter((l) => l.text !== undefined && !problemOf(view, files, path, l.text) && alike(l.text, oldest!.text!)).map((l) => l.lost.id)
-        return { conflict, path, standing, written: oldest!.text, same: [oldest!.lost.id, ...twins], around: about }
+        return { conflict, path, standing, written, same: [oldest!.lost.id, ...twins], around: about }
       })
     },
   }

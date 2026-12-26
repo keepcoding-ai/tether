@@ -3,7 +3,7 @@
 // choice leaves. Pure: texts in, texts out; the disk is daemon/synced/conflicts.ts.
 //
 // By rule: the same but for who and when; removed on both; a step that is only in another place of the plan (the folder's stands);
-// a pause or a change of the vision seen on one side (it is seen). Everything else is hers, also a part removed on one side only.
+// a pause or a change of the vision seen on one side (it is seen); when the issue started (the earliest). Everything else is hers, also a part removed on one side only.
 import { differences, descriptionTexts, kindOfPart, knownKeys, placeWords, visionBody, type Around, type ConflictField, type ConflictKind, type Part } from './conflict-words.ts'
 import { whenWords } from './hold-view.ts'
 import { BLOCK_MAX } from './item-rules.ts'
@@ -72,11 +72,14 @@ export function alike(a: string | undefined, b: string): boolean {
 /** `ask`: it is for the person. `write`: what the folder's version becomes first. `said`: a line of the activity. */
 export interface Ruled { ask: boolean; write?: string; said?: { text: string; item?: string } }
 
-/** The folder's version with the seen marks of the other: what was seen on one machine is seen. */
+/** A version with what holds whichever is chosen: what was seen on one machine is seen, and an issue started when it first did. `false` (taken back to planning) is no date: somebody decided it. */
 function withSeen(path: string, standing: Part, written: Part): Part {
   if (path === STATE) {
     const [a, b] = [standing.pause as Part | undefined, written.pause as Part | undefined]
-    if (a && b && a.seen === undefined && b.seen === true && same(a, without(b, 'seen'))) return { ...standing, pause: { ...a, seen: true } }
+    const seen = a && b && a.seen === undefined && b.seen === true && same(a, without(b, 'seen'))
+    const [mine, other] = [standing.started, written.started]
+    const earlier = typeof other === 'string' && (mine === undefined || (typeof mine === 'string' && Date.parse(other) < Date.parse(mine)))
+    if (seen || earlier) return { ...standing, ...(seen ? { pause: { ...a, seen: true } } : {}), ...(earlier ? { started: other } : {}) }
   }
   if (path === VISION && standing.visionChange !== undefined && written.visionChange === undefined && standing.text === written.text) return without(standing, 'visionChange')
   return standing
@@ -97,6 +100,14 @@ export function ruled(path: string, standing: string | undefined, written: strin
     return { ask: false, said: { text: `o passo ${id} "${String(a.text)}" foi posto em dois lugares do plano, um em cada máquina: ficou ${placeWords(id!, a, around)}; o outro lugar, dado por ${author(lost)}, era ${placeWords(id!, lost, around)}`, item: id! } }
   }
   return { ask: true, ...write }
+}
+
+/** The version that lost as it is shown and taken: with what the folder's settles in it. Both can be read. */
+export const reconciled = (path: string, standing: string | undefined, written: string): string => {
+  if (standing === undefined) return written
+  const b = parse(written)
+  const now = withSeen(path, b, parse(standing))
+  return now === b ? written : render({ ...now })
 }
 
 // ---- for the person --------------------------------------------------------------------------

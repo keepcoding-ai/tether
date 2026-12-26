@@ -184,6 +184,46 @@ describe('by rule, with nothing asked', () => {
     assert.match(lines[0]!.text, /^o passo p3 "a2" foi posto em dois lugares.+: ficou dentro de p1 "A", em primeiro; o outro lugar, dado por Ana Júlia em .+, era no primeiro nível, depois de p4 "B"$/)
   })
 
+  const start = (s: S, id: string, who: typeof ANA, step: string) => item(s, id, who, { ids: [step], state: 'doing' })
+  const startedAt = async (s: S, id: string) => (await s.get(id)).issue.started as string
+
+  for (const first of ['here', 'there'] as const) test(`the issue started on both, first ${first}: the earliest stands, with nothing asked`, async () => {
+    const r = await two()
+    const [early, late] = first === 'here' ? [r.a, r.b] : [r.b, r.a]
+    if (first === 'there') {
+      // The other machine is the one ahead: its start is written as an older one.
+      await start(r.b.s, r.id, BIA, 'p2')
+      const path = `registros/${r.id}/partes/estado.json`
+      await r.mb.synced.write(path, (await r.mb.synced.tryReadText(path))!.replace(/"started": "[^"]+"/, '"started": "2026-12-12T10:00:00.000Z"'))
+      await start(r.a.s, r.id, ANA, 'p4')
+    } else { await start(r.a.s, r.id, ANA, 'p2'); await start(r.b.s, r.id, BIA, 'p4') }
+    const [is, isNot] = [await startedAt(early.s, r.id), await startedAt(late.s, r.id)]
+    assert.ok(is < isNot)
+    await r.meet()
+    assert.deepEqual([await r.a.s.conflicts!(r.id), (await r.a.s.get(r.id)).summary.choices], [[], undefined])
+    await even(r)
+    assert.equal(await startedAt(r.b.s, r.id), is)
+  })
+
+  for (const choice of ['keep', 'take'] as const) for (const first of ['here', 'there'] as const) test(`the start and a pause differ, started first ${first}, ${choice}: only the pause is asked, and the earliest start stays`, async () => {
+    const r = await two()
+    await start(r.a.s, r.id, ANA, 'p2')
+    await start(r.b.s, r.id, BIA, 'p4')
+    if (first === 'there') {
+      const path = `registros/${r.id}/partes/estado.json`
+      await r.mb.synced.write(path, (await r.mb.synced.tryReadText(path))!.replace(/"started": "[^"]+"/, '"started": "2026-12-12T10:00:00.000Z"'))
+    }
+    const is = first === 'here' ? await startedAt(r.a.s, r.id) : '2026-12-12T10:00:00.000Z'
+    await r.a.s.actOnIssue(r.id, GUGA, ({ issue }, st) => pauseIssue(issue, 'suspended', { reason: 'férias' }, st))
+    await r.meet()
+    const c = await only(r.a.s, r.id)
+    assert.deepEqual(c.fields.map((f) => [f.label, f.standing]), [['Situação', 'aberta']])
+    await choose(r.a.s, r.id, c, choice)
+    await even(r)
+    assert.deepEqual([await startedAt(r.b.s, r.id), (await r.b.s.get(r.id)).issue.pause?.reason], [is, choice === 'take' ? 'férias' : undefined])
+    assert.ok(!(await r.b.s.activity(r.id)).find((e) => e.act === 'choose')!.text.includes('Começo'))
+  })
+
   for (const side of ['a', 'b'] as const) test(`a pause and a change of the vision seen on ${side} are seen`, async () => {
     const r = await two()
     await r.a.s.actOnIssue(r.id, ANA, ({ issue }, st) => pauseIssue(issue, 'suspended', { reason: 'espera' }, st))
