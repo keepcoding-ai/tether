@@ -88,6 +88,7 @@ test('asked: how many, what will happen, and "Levar", which saves and only then 
   const notes = t.row('notes')
   assert.match(notes.textContent, /42 notas nesta máquina\..*vão para o repositório da sincronização/)
   assert.match(t.row('boards').textContent, /3 quadros nesta máquina\./)
+  assert.equal(t.root.textContent.split('vale para todas as suas máquinas').length, 2, 'said once, not in each row')
   assert.match(t.root.textContent, /pode não ser reconhecida.*Fechar esta tela deixa para depois/s)
   t.log.length = 0
   await t.click(t.button(notes, 'Levar'))
@@ -226,7 +227,7 @@ test('not connected is said once, at the top, with the way to connect', async ()
 
 test('turning it off says both cases first; giving up changes nothing; turning it on asks each kind', async () => {
   const said = JSON.stringify(offDialog())
-  assert.match(said, /não voltam para o lugar antigo.*Tudo o que está nesta máquina fica como está.*Continua no repositório/)
+  assert.match(said, /desliga em todas.*Tudo fica em cada máquina como está.*não voltam para o lugar antigo.*para de levar e de trazer.*Continua no repositório/)
   const t = rig()
   await t.travels.look()
   t.log.length = 0
@@ -237,7 +238,7 @@ test('turning it off says both cases first; giving up changes nothing; turning i
   await t.click(t.button(t.root, 'Parar de levar…'))
   assert.equal(t.log[0], 'save travel false')
   assert.match(t.row('notes').textContent, /Ficam só nesta máquina\./)
-  assert.match(t.root.textContent, /essa ida não tem volta/)
+  assert.match(t.root.textContent, /essa ida não tem volta.*Ligar aqui liga em todas as suas máquinas/)
   await t.click(t.button(t.root, 'Ligar'))
   assert.ok(t.has(t.row('notes'), 'Levar') && t.has(t.row('boards'), 'Levar'))
 })

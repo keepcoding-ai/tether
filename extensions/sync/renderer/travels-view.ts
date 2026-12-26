@@ -108,7 +108,7 @@ export class TravelsView {
   private footEls(asks: boolean): Node[] {
     const t = this.travels
     return [
-      ...(asks ? [make('p', '', T.scan), make('p', '', T.later)] : []),
+      ...(asks ? [make('p', '', T.everywhere), make('p', '', T.scan), make('p', '', T.later)] : []),
       ...(t.on ? [this.button('off', T.turnOff, () => t.turn(false), { busy: t.turning })] : []),
     ]
   }
