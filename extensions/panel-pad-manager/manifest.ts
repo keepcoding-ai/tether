@@ -12,8 +12,8 @@ export const manifest: ExtensionManifest = {
   hosts: ['renderer', 'main'],
   contributes: {
     commands: [
-      { command: 'panel-pad.manager', title: 'Abrir ou fechar o gestor de quadros', category: 'Prancheta do painel', icon: 'squares-four' },
-      { command: 'panel-pad.manager.loose', title: 'Ver quadros soltos', category: 'Prancheta do painel', icon: 'squares-four' },
+      { command: 'panel-pad.manager', title: 'Abrir ou fechar o gestor de quadros', category: 'Prancheta do painel', icon: 'squares-four', scope: 'house' },
+      { command: 'panel-pad.manager.loose', title: 'Ver quadros soltos', category: 'Prancheta do painel', icon: 'squares-four', scope: 'house' },
     ],
     keybindings: [
       { key: 'ctrl+k n', command: 'panel-pad.manager' },
