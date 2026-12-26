@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { registerBoardVerbs } from '../../extensions/boards/daemon/verbs.ts'
 import { parseFrontmatter } from '../../src/agents/skills.ts'
 
 const ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '..', '..')
@@ -31,11 +32,14 @@ test('the screen\'s record operations and the verbs use the same ones: create, l
   }
 })
 
-test('the daemon registers the verbs next to the requests; there is no open verb', () => {
+test('the daemon registers the verbs next to the requests; there is no open verb, and remove is only for a being of total reach, with no exit', () => {
   const daemon = read('extensions', 'boards', 'daemon.ts')
   assert.match(daemon, /registerBoardVerbs\(api, ready\)/)
   assert.doesNotMatch(verbs, /name: 'open'/)
-  assert.doesNotMatch(verbs, /name: 'remove'/)
+  const specs: { name: string; beings?: unknown; exits?: unknown }[] = []
+  registerBoardVerbs({ verbs: { register: (spec: (typeof specs)[number]) => { specs.push(spec); return { dispose: () => {} } }, instructions: () => ({ dispose: () => {} }) }, log: () => {} } as never, new Promise<never>(() => {}))
+  const remove = specs.filter((s) => s.name === 'remove')
+  assert.deepEqual(remove.map((s) => [s.beings, s.exits]), [['total', []]])
 })
 
 /** The checks of the skill's text; the line endings of the checkout (git's autocrlf) never matter. */

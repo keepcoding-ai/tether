@@ -12,8 +12,8 @@ import { tetherHome } from '../../src/core/paths.ts'
 import { ProfileStore } from '../../src/core/profile.ts'
 import { UserSettings } from '../../src/core/user-settings.ts'
 import { ContextService } from '../../src/daemon/context-service.ts'
-import { DoorHost } from '../../src/daemon/door/host.ts'
 import { DaemonExtensionHost } from '../../src/daemon/ext-host.ts'
+import { houseDoor } from '../../src/daemon/house-door.ts'
 import { pipePath } from '../../src/daemon/protocol.ts'
 import { agentsReloader } from '../../src/daemon/reload-agents.ts'
 import { startDaemon, type Daemon } from '../../src/daemon/server.ts'
@@ -33,7 +33,7 @@ const userSettings = new UserSettings(home, executor, process.env, log)
 await userSettings.fresh()
 const derived = new DerivedAgentStore(home, executor, agentRegistry, log)
 await derived.fresh()
-const door = new DoorHost({ log, ask: true, beings: true })
+const door = houseDoor({ home, log })
 const context = new ContextService({ exec: executor, home, log, compose: (...a) => executor.run('contextComposition', a) })
 agentRegistry.markLoaded()
 const extHost = new DaemonExtensionHost({

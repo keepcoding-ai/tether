@@ -130,7 +130,7 @@ test('for-agents.go-to-owner: a being with the house and its own desks names onl
       client: 'app', conn: 1,
       send: (e) => {
         if (e.t !== 'function-call') return
-        void runCommandFunction(s.registry, { call: e.call, id: e.id, input: e.input }, 5_000).then((r) => functions.handleResult({ t: 'function-result', id: 1, call: e.call, ...r }, ctx))
+        void runCommandFunction(s.registry, { call: e.call, id: e.id, input: e.input }, 5_000).then((r) => functions.handleResult({ t: 'function-result', id: 1, ...r }, ctx))
       },
     }
     functions.handleOffer({ t: 'functions-offer', id: 1, host: 'window', functions: [s.info(GO)] }, ctx)

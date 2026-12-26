@@ -41,7 +41,7 @@ export const manifest: ExtensionManifest = {
       // Of an agent alone: no context has `agent.input`, so the palette does not list them, and a run with an input does not ask it.
       {
         command: PAGE_STATE_COMMAND_ID, title: 'Navegador: ver o estado de uma página', category: 'Navegador', icon: 'globe-simple', when: 'agent.input', scope: 'desk',
-        description: 'Use it to know whether the page of a browser tab has loaded. It answers { title, url, state }, where state is loading, loaded or failed, and for a failed one error: { text, code? }, the browser\'s own text and code. It answers at once: while it says loading, call it again a second or two later. The url never carries a user name or a password.',
+        description: 'Use it to know whether the page of a browser tab has loaded. It answers { title, url, state }, where state is loading, loaded or failed, and for a failed one error: { text, code? }: why it did not open, and the browser\'s own code when it gave one. It answers at once: while it says loading, call it again a second or two later. The url never carries a user name or a password.',
         input: PAGE_STATE_INPUT, targets: { pane: 'pane' },
       },
       {
