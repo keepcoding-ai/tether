@@ -1,12 +1,13 @@
 // The lease of what agents open (modelo das pranchetas de gestão, item 3): every agent resource is born with the default lease
 // of its kind; the agent may ask for another one or renew it, always with a reason, up to the ceiling of the kind; close to the
 // deadline the tether nudges the owner agent (never the person); a lease that runs out with no answer closes the resource
-// with the reason "prazo vencido". The person's own tabs have no lease.
+// with the reason "prazo vencido". The person's own tabs have no lease. A process is the exception: time never stops it. Past its
+// deadline nothing is closed: whoever started it is called to investigate, once per deadline, and the default span starts again.
 //
 //   kind       default                                   ceiling (without an effort that declares the use)
 //   tab        30 min without use                        8 h
 //   computer   control back after 5 min idle; 1 h on     1 h
-//   process    4 h, even running                         24 h
+//   process    4 h, even running (then investigated)     24 h
 //
 // A lease is a deadline: the earlier of an absolute `until` and a sliding window after the last use (`idleMs`). An agent's own
 // lease (askLease) sets `until` and drops the window: what it asked for holds, used or not, until then.
@@ -32,12 +33,14 @@ export interface LeasePolicy {
    * tasks, not a loss: no nudge for it (its hour is nudged).
    */
   nudgesIdle: boolean
+  /** The end of the lease closes nothing: the owner is called to investigate then, with no nudge before it. */
+  investigates?: true
 }
 
 export const LEASE_POLICY: Readonly<Record<LeaseKind, LeasePolicy>> = {
   tab: { idleMs: 30 * MIN, ceilingMs: 8 * HOUR, nudgesIdle: true },
   computer: { idleMs: 5 * MIN, defaultMs: HOUR, ceilingMs: HOUR, nudgesIdle: false },
-  process: { defaultMs: 4 * HOUR, ceilingMs: 24 * HOUR, nudgesIdle: false },
+  process: { defaultMs: 4 * HOUR, ceilingMs: 24 * HOUR, nudgesIdle: false, investigates: true },
 }
 
 /** How often each service's one sweep timer looks at its leases (the heap: only what is due costs). */
@@ -135,8 +138,8 @@ export function deadlineOf(l: Lease): number | undefined {
 /** Whether the deadline is the end of the sliding window (not the absolute one). */
 const isIdleEnd = (l: Lease, d: number): boolean => l.idleMs !== undefined && l.lastUseAt + l.idleMs === d && (l.until === undefined || d < l.until)
 
-/** Whether the deadline in force gets a nudge (the end of a window that its kind does not nudge does not). */
-const nudges = (l: Lease, d: number): boolean => LEASE_POLICY[l.kind].nudgesIdle || !isIdleEnd(l, d)
+/** Whether the deadline in force gets a nudge (the end of a window that its kind does not nudge does not, nor one that closes nothing). */
+const nudges = (l: Lease, d: number): boolean => !LEASE_POLICY[l.kind].investigates && (LEASE_POLICY[l.kind].nudgesIdle || !isIdleEnd(l, d))
 
 /** How long before the deadline the owner is nudged: a fifth of the span that leads to it, between 1 and 10 minutes. */
 export function nudgeLeadOf(l: Lease): number {
@@ -149,7 +152,7 @@ export function nudgeLeadOf(l: Lease): number {
 
 export type LeaseStep = { do: 'none' } | { do: 'nudge'; deadline: number } | { do: 'expire'; deadline: number }
 
-/** What the lease asks for at `now`: nothing, a nudge to the owner (once per deadline), or closing the resource. */
+/** What the lease asks for at `now`: nothing, a nudge to the owner (once per deadline), or its end (closing the resource, or investigating it). */
 export function leaseStep(l: Lease, now: number): LeaseStep {
   const d = deadlineOf(l)
   if (d === undefined) return { do: 'none' }
@@ -184,6 +187,28 @@ const hhmm = (ms: number): string => { const d = new Date(ms); return `${String(
  */
 export function nudgeText(what: string, deadline: number, how: string): string {
   return `[tether] o prazo de ${what} vence às ${hhmm(deadline)}; sem resposta, o tether fecha com o motivo "prazo vencido". Se ainda precisa, prorrogue com motivo (${how}); se não, feche agora.`
+}
+
+/** The reason the tether itself writes with the new lease of a process that ran out alive. */
+export const RAN_OUT_REASON = 'o prazo venceu e ele segue rodando'
+
+/** What the tether knows of a process whose lease ran out, without reading its log. */
+export interface RanOutFacts {
+  /** How long it has been running. */
+  runningMs: number
+  /** How long its log has had no new line; 'empty' = no line at all; undefined = not known. */
+  quietMs?: number | 'empty'
+  /** Whether the owner itself declared a use (another's use holds the lease: this text is not written then). */
+  ownUse: boolean
+}
+
+/**
+ * The call to the panel that started a process whose lease ran out: what is known, that nothing was stopped, and the ways on.
+ * A notice is cut at 500 characters (only a name past 49 gets there): stopping comes last, the first to be lost.
+ */
+export function investigateText(name: string, f: RanOutFacts): string {
+  const quiet = f.quietMs === undefined ? 'não sei há quanto tempo o log não ganha linha' : f.quietMs === 'empty' ? 'o log não tem nenhuma linha' : `o log não ganha linha há ${spanText(f.quietMs)}`
+  return `[tether] ${name} roda há ${spanText(f.runningMs)} e o prazo venceu; o tether não o parou. ${quiet[0]!.toUpperCase()}${quiet.slice(1)}; ${f.ownUse ? 'só você declarou uso' : 'ninguém declarou uso'}. Investigue: tether proc logs ${name}. Se precisa dele: tether proc lease ${name} <tempo> --reason "…". Se provar que travou, ou não precisa mais: tether proc stop ${name} --reason "…". Sem resposta ele segue; novo aviso em ${spanText(LEASE_POLICY.process.defaultMs!)}.`
 }
 
 // ---- why a resource closed (the closed view of the three pads) ----
@@ -238,7 +263,7 @@ export class LeaseClock<K> {
 
   /**
    * What is due at `now`: the leases to nudge about (marked nudged, looked at again at the deadline) and the ones that ran out
-   * (taken out: the owner closes the resource). A key that came up early is put back at its time.
+   * (taken out: the owner closes the resource, or sets a new lease). A key that came up early is put back at its time.
    */
   sweep(now: number): { nudge: { key: K; lease: Lease; deadline: number }[]; expire: { key: K; lease: Lease }[] } {
     const nudge: { key: K; lease: Lease; deadline: number }[] = []
@@ -258,7 +283,7 @@ export class LeaseClock<K> {
 // ---- the texts every agent reads ----
 
 /** What every agent's tools say about leases (tool descriptions, instructions). */
-export const LEASE_RULE = 'Everything you open in the tether is yours to look after and carries a lease: a tab closes after 30 min without use, a computer session gives the control back after 5 min idle (and runs 1 h at most), a process stops after 4 h even running. Say what each one is for, and close it as soon as you no longer need it. If you need it longer, ask for a lease with a reason (up to 8 h for a tab, 1 h for the computer, 24 h for a process) and renew it the same way; close to the deadline the tether reminds you, and a lease that runs out with no answer closes the resource ("prazo vencido").'
+export const LEASE_RULE = 'Everything you open in the tether is yours to look after and carries a lease: a tab closes after 30 min without use, a computer session gives the control back after 5 min idle (and runs 1 h at most), a process is never stopped by time: after 4 h whoever started it is called to investigate. Say what each one is for, and close it as soon as you no longer need it. If you need it longer, ask for a lease with a reason (up to 8 h for a tab, 1 h for the computer, 24 h for a process) and renew it the same way; close to the deadline the tether reminds you, and a tab or computer session whose lease runs out with no answer is closed ("prazo vencido"). At the end of a process lease, look at it: renew with a reason, or stop it once you proved it is stuck.'
 
 // ---- the person's hand on a lease (the pad's row "⋯") ----
 

@@ -63,9 +63,9 @@ export const PROC_USAGE = `uso: tether proc <comando>
                                       declarar de novo renova
   release <nome>                      libera o seu uso
   lease <nome> <tempo> --reason "…"  outro prazo para um processo que roda (padrão 4h, até 24h a partir
-                                      de agora); pedir de novo prorroga; fica no histórico. Perto do fim o
-                                      tether avisa quem o iniciou; vencido sem resposta, o tether o para
-                                      ("prazo vencido"). Em start: --lease <tempo> --lease-reason "…"
+                                      de agora); pedir de novo prorroga; fica no histórico. Vencido, o
+                                      tether não o para: chama quem o iniciou a investigar.
+                                      Em start: --lease <tempo> --lease-reason "…"
   ports [--check N] [--json]          quem ouve em cada porta (do tether ou de fora) e as declaradas
   logs <nome> [--tail N] [--since HH:MM|ISO] [--run k]
                                       a saída da execução (padrão: a mais recente, 200 linhas)

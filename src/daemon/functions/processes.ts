@@ -141,11 +141,11 @@ export function processFunctions(ask: (req: ProcAsk, caller: FunctionCaller) => 
     }),
     defineFunction({
       id: 'proc.start', title: 'Iniciar um processo de fundo', scope: 'house', secret: true,
-      description: 'Start a server, worker or loop that must keep running after your turn. With a recipe it is registered under the name; without one the stored recipe runs again. It stops by itself after 4 h unless a lease says otherwise.',
+      description: 'Start a server, worker or loop that must keep running after your turn. With a recipe it is registered under the name; without one the stored recipe runs again. Time never stops it: after 4 h, or the lease you ask for, you are called to investigate it. Stop it when you no longer need it.',
       input: z.object({
         name: z.string().describe('Lowercase letters, digits, - and _.'),
         recipe: Recipe.optional(), note: Note.optional(),
-        lease: z.string().optional().describe('How long it may run, like "8h" (at most 24h), with `leaseReason`.'),
+        lease: z.string().optional().describe('How long until you are called to investigate it, like "8h" (at most 24h), with `leaseReason`.'),
         leaseReason: z.string().optional(),
         force: z.boolean().optional().describe('Start even when a declared port is busy.'),
       }),
@@ -199,7 +199,7 @@ export function processFunctions(ask: (req: ProcAsk, caller: FunctionCaller) => 
     }),
     defineFunction({
       id: 'proc.lease', title: 'Mudar o prazo de um processo que roda', scope: 'house',
-      description: 'Give a running background process more time before the tether stops it, or renew it when the tether warns you that the time is ending.',
+      description: 'Set when the tether next calls whoever started a running background process to investigate it, or renew that after the tether called you. Time never stops the process.',
       input: z.object({ name: Name, duration: z.string().describe('From now, like "8h" or "90m", at most 24h.'), reason: z.string().describe('Why it needs the time.') }), output: One,
       run: (c, a) => one({ t: 'proc-lease', ...a }, c),
     }),

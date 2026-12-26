@@ -24,7 +24,7 @@ export function processManage(host: ProcManageHost): ResourceManage {
     layout: 'standard',
     // In use: running and another agent declared it needs it (or uses it now): closing asks, cleaning never touches it.
     inUse: r => factsOf(r)?.inUse === true,
-    // Abandoned: it ended, crashed, or its lease ran out and nobody renewed it.
+    // Abandoned: it ended or crashed. A lease that ran out is not: the process runs on, its owner called to investigate.
     abandoned: r => factsOf(r)?.abandoned === true,
     actions: r => { const f = factsOf(r); return f ? barActions(f) : [] },
     mark: {

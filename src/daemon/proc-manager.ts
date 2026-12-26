@@ -15,7 +15,7 @@ import { relativeTime } from '../cli/format.ts'
 import { sampleProcessTable, systemMemory } from './memory.ts'
 import { detectProblems, ProblemBook, type ProblemOptionId, type ProblemProc, type ProcProblem } from './proc-problems.ts'
 import { noticeLine, quoted } from './notices.ts'
-import { askLease, CLOSE_REASON_TEXT, LEASE_SWEEP_MS, LeaseClock, newLease, nudgeText, ownerGone, parseSpan, type Lease } from '../../app/shared/resource-lease.ts'
+import { askLease, CLOSE_REASON_TEXT, investigateText, LEASE_POLICY, LEASE_SWEEP_MS, LeaseClock, newLease, ownerGone, parseSpan, RAN_OUT_REASON, type Lease } from '../../app/shared/resource-lease.ts'
 import { AfarCaps, afarDevice, type Release } from './afar-caps.ts'
 
 const unknownProc = (name: string): ProcError => new ProcError('unknown-proc', `não há processo ${name} (veja: tether proc ls)`)
@@ -197,7 +197,7 @@ export class ProcManager {
   /**
    * The leases of the live runs an agent started (app/shared/resource-lease.ts, kind 'process': 4 h even running, up to 24 h
    * asked with a reason): one heap, one sweep timer. The person's runs and adopted processes have none. `leaseOwner`: the panel
-   * that started the run (the nudge goes there; its removal is the owner gone).
+   * that started the run (called to investigate when the lease runs out; its removal is the owner gone).
    */
   private readonly leases = new LeaseClock<string>()
   private readonly leaseOwner = new Map<string, string>()
@@ -286,7 +286,7 @@ export class ProcManager {
       this.purgeTimer = setInterval(() => { void this.purgeExpired() }, this.purgeEveryMs)
       this.purgeTimer.unref()
     }
-    // A run found live at boot keeps at least a nudge's time: it is never stopped before its owner could answer.
+    // A run found live at boot has at least this long: its owner is not called before the panels are back and could answer.
     for (const e of this.entries.values()) if (isLive(e)) this.armLease(e, this.now() + BOOT_LEASE_FLOOR_MS)
     if (!this.closing) {
       this.leaseTimer = setInterval(() => this.sweepLeases(), this.leaseSweepMs)
@@ -811,24 +811,39 @@ export class ProcManager {
     else this.leaseOwner.delete(name)
   }
 
-  /** The one sweep of the leases: nudges to the panel that started the run, and the runs whose lease ran out are stopped. */
+  /**
+   * The one sweep of the leases. A run whose lease ran out is never stopped for it: a new default lease is recorded in the
+   * tether's name (so a restart knows it too) and the panel that started the run, if there is one, is called to investigate.
+   */
   private sweepLeases(): void {
     const now = this.now()
-    const due = this.leases.sweep(now)
-    for (const n of due.nudge) {
-      const slotId = this.leaseOwner.get(n.key)
-      if (!slotId) continue
-      try { this.store.append(slotNoticesPath(this.home, slotId), noticeLine(nudgeText(`o processo ${n.key}`, n.deadline, `tether proc lease ${n.key} <tempo> --reason "…"`))) } catch (err) { this.log(`lease notice to ${slotId} failed: ${(err as Error).message}`) }
-    }
-    for (const x of due.expire) {
+    for (const x of this.leases.sweep(now).expire) {
       const e = this.entries.get(x.key)
       if (!e || !isLive(e)) continue
+      // Someone is stopping it right now: looked at again at the next sweep, in case the stop fails.
+      if (e.stopping) { this.leases.set(x.key, { ...x.lease, until: now + this.leaseSweepMs }); continue }
       // Another panel declared it still needs the run: the lease waits for that use to end.
       const owner = this.leaseOwner.get(x.key)
       const others = liveUses(e.uses).filter((u) => u.by.slotId !== owner)
       if (others.length) { this.leases.set(x.key, { ...x.lease, until: Math.max(...others.map((u) => Date.parse(u.until))) }); continue }
-      void this.closeByTether(x.key, CLOSE_REASON_TEXT.expired)
+      // The sweep took it off the clock; the new lease renews the one that ran out.
+      this.leases.set(x.key, x.lease)
+      this.askLeaseOn(e, LEASE_POLICY.process.defaultMs!, RAN_OUT_REASON, TETHER_AUTHOR)
+      this.log(`proc ${x.key}: its lease ran out; still running`)
+      if (owner && (!this.slotExists || this.slotExists(owner))) void this.callToInvestigate(e, owner, now)
     }
+  }
+
+  /** One notice to the panel that started a run whose lease ran out, with what is known of it (never a line of its log). */
+  private async callToInvestigate(e: Entry, slotId: string, now: number): Promise<void> {
+    const name = e.card.name
+    const started = replay(e.events).started!
+    const last = await this.files.lastLogAt(name, started.run!)
+    if (!isLive(e) || replay(e.events).started?.run !== started.run) return
+    this.notifySlot(slotId, investigateText(name, {
+      runningMs: now - Date.parse(started.ts), ownUse: liveUses(e.uses).length > 0,
+      ...(last !== undefined ? { quietMs: last === 'empty' ? last : Math.max(0, now - last) } : {}),
+    }))
   }
 
   // ---- problems (proc-problems.ts) -------------------------------------------------------------
@@ -946,7 +961,7 @@ export class ProcManager {
   }
 
   private notifySlot(slotId: string, text: string): void {
-    try { this.store.append(slotNoticesPath(this.home, slotId), noticeLine(text)) } catch (err) { this.log(`problem notice to ${slotId} failed: ${(err as Error).message}`) }
+    try { this.store.append(slotNoticesPath(this.home, slotId), noticeLine(text)) } catch (err) { this.log(`notice to ${slotId} failed: ${(err as Error).message}`) }
   }
 
   /**
@@ -968,7 +983,7 @@ export class ProcManager {
     return this.problemList()
   }
 
-  /** The tether stops a live run for `reason` ("prazo vencido", "dono sumiu"): recorded as the tether's, the users told. */
+  /** The tether stops a live run for `reason` ("dono sumiu"): recorded as the tether's, the users told. */
   private closeByTether(name: string, reason: string): Promise<void> {
     return this.locked(name, async () => {
       const e = this.entries.get(name)
@@ -1632,7 +1647,7 @@ function isExternalLive(e: Entry): boolean {
 
 /** The tether itself, as the author of what it does on its own (a lease that ran out, an owner gone). */
 const TETHER_AUTHOR: ProcAuthor = { kind: 'external', label: 'tether' }
-/** The least a lease found at boot still runs: time for one nudge and an answer. */
+/** The least a lease found at boot still runs: time for the panels to be back. */
 const BOOT_LEASE_FLOOR_MS = 15 * 60_000
 
 /** A lease's span as written ("8h", "90m", "45"), or the refusal. */

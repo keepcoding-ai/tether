@@ -13,7 +13,7 @@ O tether guarda processos de fundo para você e para os outros agentes da máqui
 
 ## Propósito e prazo
 
-Todo processo que você sobe diz para que existe (`--purpose "…"` no start) e nasce com prazo: 4 h, mesmo rodando. Se precisa de mais, peça com motivo, até 24 h a partir de agora: `proc start <nome> --lease 8h --lease-reason "…" -- <comando…>`, ou depois `proc lease <nome> 8h --reason "…"`; pedir de novo prorroga, e cada prazo fica no histórico. Perto do fim o tether avisa você (nunca a pessoa); sem resposta, ele para o processo com o motivo "prazo vencido". Se o seu painel for fechado de vez, o tether para o que você subiu ("dono sumiu"). Pare o que não precisa mais assim que terminar.
+Todo processo que você sobe diz para que existe (`--purpose "…"` no start) e nasce com prazo de 4 h. O prazo não para o processo: quando vence, o tether chama você (nunca a pessoa) a investigar, e o processo segue rodando. Se precisa de mais, peça com motivo, até 24 h a partir de agora: `proc start <nome> --lease 8h --lease-reason "…" -- <comando…>`, ou depois `proc lease <nome> 8h --reason "…"`; pedir de novo prorroga, e cada prazo fica no histórico. Chamado, investigue (`proc logs <nome>`): se ainda precisa dele, prorrogue com motivo; pare só o que provou estar travado ou que não precisa mais. Sem resposta, o tether chama de novo a cada 4 h. Se o seu painel for fechado de vez, o tether para o que você subiu ("dono sumiu"). Pare o que não precisa mais assim que terminar.
 
 ## Fechar ou apagar
 

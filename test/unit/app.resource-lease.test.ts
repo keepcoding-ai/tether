@@ -4,7 +4,7 @@
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  askLease, CLOSE_REASON_TEXT, deadlineOf, LEASE_POLICY, LeaseClock, leaseStep, newLease, nudgeLeadOf, nudgeText, ownerGone, parseSpan, spanText, touchLease,
+  askLease, CLOSE_REASON_TEXT, deadlineOf, investigateText, LEASE_POLICY, LeaseClock, leaseStep, newLease, nudgeLeadOf, nudgeText, ownerGone, parseSpan, spanText, touchLease,
 } from '../../app/shared/resource-lease.ts'
 
 const MIN = 60_000
@@ -73,7 +73,18 @@ describe('resources: nudge and expiry', () => {
     let busy = newLease('computer', T0)
     for (let t = 4; t <= 56; t += 4) busy = touchLease(busy, T0 + t * MIN)
     assert.equal(leaseStep(busy, T0 + 53 * MIN).do, 'nudge', 'its hour is')
-    assert.equal(nudgeLeadOf(newLease('process', T0)), 10 * MIN)
+    const proc = newLease('process', T0)
+    assert.equal(leaseStep(proc, T0 + 4 * H - 1).do, 'none', 'a process is not nudged: its deadline closes nothing')
+    assert.equal(leaseStep(proc, T0 + 4 * H).do, 'expire')
+  })
+  test('the call to investigate a process: what is known, nothing stopped, the exact commands, within a notice', () => {
+    const t = investigateText('web', { runningMs: 4 * H, quietMs: 230 * MIN, ownUse: false })
+    assert.match(t, /web roda há 4 h e o prazo venceu; o tether não o parou\. O log não ganha linha há 3 h 50 min; ninguém declarou uso\. Investigue/)
+    for (const c of ['tether proc logs web', 'tether proc lease web <tempo> --reason "…"', 'tether proc stop web --reason "…"']) assert.ok(t.includes(c), c)
+    assert.match(investigateText('web', { runningMs: H, ownUse: true }), /Não sei há quanto tempo o log não ganha linha; só você declarou uso/)
+    assert.match(investigateText('web', { runningMs: H, quietMs: 'empty', ownUse: false }), /O log não tem nenhuma linha/)
+    const long = investigateText('x'.repeat(48), { runningMs: 230 * MIN, ownUse: false })
+    assert.ok(long.indexOf('Sem resposta') < 500, 'with a name of 48 characters the commands still fit the 500 characters of a notice')
   })
   test('the nudge says when, how to renew, and what happens without an answer', () => {
     const t = nudgeText('a guia t2', T0 + 30 * MIN, 'WebLease')
@@ -106,12 +117,19 @@ describe('resources: the lease clock', () => {
   })
   test('a renewal after the nudge clears it and moves the deadline', () => {
     const c = new LeaseClock<string>()
-    c.set('p', newLease('process', T0))
-    assert.equal(c.sweep(T0 + 4 * H - 5 * MIN).nudge.length, 1)
-    const r = askLease(c.get('p')!, 2 * H, 'carga noturna', T0 + 4 * H - 4 * MIN)
+    c.set('t', newLease('tab', T0))
+    assert.equal(c.sweep(T0 + 25 * MIN).nudge.length, 1)
+    const r = askLease(c.get('t')!, 2 * H, 'login demorado', T0 + 26 * MIN)
     assert.ok(r.ok)
-    c.set('p', r.lease)
-    assert.deepEqual(c.sweep(T0 + 4 * H + MIN), { nudge: [], expire: [] })
-    assert.equal(c.sweep(T0 + 6 * H).expire.length, 1)
+    c.set('t', r.lease)
+    assert.deepEqual(c.sweep(T0 + 31 * MIN), { nudge: [], expire: [] })
+    assert.equal(c.sweep(T0 + 3 * H).expire.length, 1)
+  })
+  test('a process goes from nothing to its end: no nudge on the way', () => {
+    const c = new LeaseClock<string>()
+    c.set('p', newLease('process', T0))
+    assert.deepEqual(c.sweep(T0 + 4 * H - MIN), { nudge: [], expire: [] })
+    const s = c.sweep(T0 + 4 * H)
+    assert.deepEqual([s.nudge.length, s.expire.map(e => e.key)], [0, ['p']])
   })
 })

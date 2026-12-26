@@ -11,7 +11,7 @@ import { activeWait, statusText } from '../../src/daemon/proc-texts.ts'
 import { CLOSE_REASON_TEXT } from '../../app/shared/resource-lease.ts'
 import { leaseLine, portsLine } from './pad-problems.ts'
 import { procAfarBadge } from './proc-afar.ts'
-import { canFreeMemory, endedLine, endedNeeded, isLive, isNeeded, leaseExpired, memoryLabel, memoryOf, memoryText, rowMarkOf, type RowMark, waitingText, whenText } from './proc-rules.ts'
+import { canFreeMemory, endedLine, endedNeeded, isLive, isNeeded, memoryLabel, memoryOf, memoryText, rowMarkOf, type RowMark, waitingText, whenText } from './proc-rules.ts'
 
 /** The pad's words for the lifecycle: "3 rodando · 12 parados · 4 reservados"; a record is a "processo". */
 export const PROC_WORDS = {
@@ -94,7 +94,7 @@ export function procSig(p: ProcState, row: RowState | undefined, name: (slotId: 
 
 /**
  * Why a process closed, for its row in the closed view, in the reasons of the model (CLOSE_REASON_TEXT): the tether's own stop
- * ("prazo vencido", "dono sumiu"), "você fechou", "fechou ao terminar" (its agent stopped it, or it ended by itself with 0),
+ * ("dono sumiu"; "prazo vencido" only in older histories: time no longer stops a process), "você fechou", "fechou ao terminar" (its agent stopped it, or it ended by itself with 0),
  * "caiu e o agente não religou" (a failure code, or it went down with the host). Another panel's stop says who; a free reason
  * rides along ("· motivo: deploy").
  */
@@ -166,7 +166,7 @@ export function procRecord(p: ProcState, row: RowState | undefined, name: (slotI
     ...(mb !== undefined ? { bytes: mb * MB } : {}), ...(badge ? { badge } : {}), ...(isLive(p) ? {} : { closedNote: stopNote(p, name) }), ...(keep ? { keep: true } : {}),
   }
   facts.set(rec, {
-    status: p.status, inUse: isNeeded(p), abandoned: !isLive(p) || leaseExpired(p, now), mark: rowMarkOf(p, !!problem), memory: memoryLabel(p) ?? '',
+    status: p.status, inUse: isNeeded(p), abandoned: !isLive(p), mark: rowMarkOf(p, !!problem), memory: memoryLabel(p) ?? '',
   })
   return rec
 }

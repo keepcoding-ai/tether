@@ -9,7 +9,7 @@ import {
 } from '../../extensions/processes/pad-records.ts'
 import { CLOSE_ACTION, sameRecord } from '../../app/renderer/resource-pad-rules.ts'
 import { barActions } from '../../extensions/processes/pad-row-actions.ts'
-import { isNeeded, leaseExpired } from '../../extensions/processes/proc-rules.ts'
+import { isNeeded } from '../../extensions/processes/proc-rules.ts'
 import { checkResourceAdapter } from './resource-pad.contract.ts'
 
 const NOW = Date.parse('2026-12-06T12:00:00.000Z')
@@ -185,13 +185,14 @@ describe('processes pad: the row to the management', () => {
     assert.equal(factsOf(procRecord(proc('p', { status: 'exited', exit: { code: 0, at, cause: 'own' } }), undefined, noNames, local, 'porta'))?.mark, 'warn')
     assert.equal(detailOf(proc('f', { status: 'exited', exit: { code: 3, at, cause: 'own' } }), undefined, local), 'caiu (3) às 09:05')
   })
-  test('in use is running and needed; abandoned is ended, crashed or a lease that ran out', () => {
+  test('in use is running and needed; abandoned is ended or crashed, never a live one whose lease ran out', () => {
     const needed = proc('n', { card: card('n', { needs: [{ who: 'ana', what: 'e2e', at: '2026-12-06T10:00:00.000Z' }] }) })
     assert.equal(isNeeded(needed), true)
     assert.equal(isNeeded({ ...needed, status: 'exited' }), false, 'ended: nobody uses it')
     assert.equal(isNeeded(proc('f')), false)
-    assert.equal(leaseExpired(proc('l', { lease: { until: '2026-12-06T11:00:00.000Z', renewals: 0 } as ProcState['lease'] }), now), true)
-    assert.equal(leaseExpired(proc('l', { lease: { until: '2026-12-06T13:00:00.000Z', renewals: 0 } as ProcState['lease'] }), now), false)
+    const past = proc('l', { lease: { until: '2026-12-06T11:00:00.000Z', renewals: 0 } as ProcState['lease'] })
+    assert.equal(factsOf(procRecord(past, undefined, noNames, now))?.abandoned, false, 'it runs on: "Limpar" leaves it')
+    assert.equal(factsOf(procRecord({ ...past, status: 'exited', exit: { at: '2026-12-06T11:50:00.000Z', cause: 'own', code: 1 } }, undefined, noNames, now))?.abandoned, true)
   })
   test('the management reads the facts of the record itself: an older record keeps its answer when the process moves on', () => {
     const needs = [{ who: 'ana', what: 'e2e', at: '2026-12-06T10:00:00.000Z' }]

@@ -237,12 +237,6 @@ export function menuActions(p: ProcState): MenuAction[] {
 export const isNeeded = (p: Pick<ProcState, 'status' | 'card' | 'uses'>): boolean =>
   isLive(p) && ((p.card.needs?.length ?? 0) > 0 || othersUses(p).length > 0)
 
-/** The run's lease ran out (tetherd stops it on its own soon): the pad counts it among the abandoned. */
-export const leaseExpired = (p: Pick<ProcState, 'status' | 'lease'>, now: number): boolean => {
-  const until = p.lease?.until ? Date.parse(p.lease.until) : NaN
-  return isLive(p) && Number.isFinite(until) && until < now
-}
-
 /** The command line, each argument with a space or a quote quoted. */
 export function commandLine(card: Pick<ProcCard, 'command' | 'args'>): string {
   return [card.command, ...card.args].map(a => /[\s"]/.test(a) || a === '' ? `"${a.replace(/"/g, '\\"')}"` : a).join(' ')

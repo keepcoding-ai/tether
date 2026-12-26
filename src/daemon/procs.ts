@@ -3,7 +3,7 @@
 // and the Portuguese texts. tether never restarts anything by itself and never kills by name: see proc-manager.ts.
 import { isAbsolute, join } from 'node:path'
 import type { Executor } from '../exec/executor.ts'
-import { procAdoptPath, procCardPath, procEventsPath, procRunPath, procsDir, procUsesPath } from '../core/paths.ts'
+import { procAdoptPath, procCardPath, procEventsPath, procLogPath, procRunPath, procsDir, procUsesPath } from '../core/paths.ts'
 import type { SlotStore } from '../core/slot-store.ts'
 import type { RunFile } from '../procd/protocol.ts'
 import { looksSecretName, looksSecretValue } from '../core/redact-args.ts'
@@ -649,6 +649,12 @@ export class ProcFiles {
   async readRun(name: string): Promise<RunFile | undefined> {
     const t = await this.text(procRunPath(this.home, name))
     return t === undefined ? undefined : parseRunFile(t)
+  }
+
+  /** When the log of a run last gained a line ('empty': it never did), from the file's own data, its content unread; undefined = not known. */
+  async lastLogAt(name: string, run: number): Promise<number | 'empty' | undefined> {
+    const s = await this.exec.run('stat', [procLogPath(this.home, name, run)]).then((v) => v, () => undefined)
+    return s === undefined ? undefined : s.size === 0 ? 'empty' : s.mtimeMs
   }
 
   writeCard(card: ProcCard): void { this.store.put(procCardPath(this.home, card.name), json(card)) }

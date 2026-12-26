@@ -45,14 +45,14 @@ Ao abrir um item com problema, o detalhe mostra, nesta ordem: o problema e o est
 
 1. **Declare o propósito** ao abrir: toda guia, sessão ou processo seu tem dono e para quê.
 2. **Use o prazo padrão** do tipo; peça outro só com motivo.
-3. **Renove com motivo** antes de vencer, até o teto do tipo. O tether cobra você (nunca a pessoa) perto do vencimento; sem resposta, fecha o recurso com o motivo "prazo vencido".
+3. **Renove com motivo** antes de vencer, até o teto do tipo. O tether cobra você (nunca a pessoa) perto do vencimento; sem resposta, fecha a guia ou a sessão com o motivo "prazo vencido". Processo não é parado por tempo: no vencimento, quem o iniciou é chamado a investigar.
 4. **Feche o que não usa mais.** Feche (volta pela lista de fechados) o que você ou a pessoa pode retomar; apague o que ninguém mais precisa. Quando um agente morre, o que era dele passa a quem herda a frente; sem herdeiro, o tether fecha.
 
 | Recurso | Padrão | Teto sem frente | Como pedir |
 |---|---|---|---|
 | Guia | 30 min sem uso | 8 h | `WebLease`, logo depois de `WebNewTab` ou antes de vencer, com motivo |
 | Sessão do computador | o controle volta após 5 min parado; 1 h seguida de uso | 1 h | `ComputerSession` com a ação `lease` |
-| Processo | 4 h, mesmo rodando | 24 h | `tether proc lease <nome> <tempo> --reason "…"`, ou na partida `tether proc start --lease 8h --lease-reason "…"` |
+| Processo | 4 h, e quem iniciou é chamado a investigar | 24 h | `tether proc lease <nome> <tempo> --reason "…"`, ou na partida `tether proc start --lease 8h --lease-reason "…"` |
 
 Acima do teto, só com uma frente que declare o uso. `--lease` sem `--lease-reason` é recusado. O motivo é uma linha de até 200 caracteres. Processos iniciados antes de existirem os prazos aparecem como "sem prazo" até alguém pedir um.
 
