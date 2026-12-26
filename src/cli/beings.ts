@@ -9,7 +9,7 @@ export interface BeingsIo {
   connect: () => Promise<DaemonClient | undefined>
 }
 
-const USAGE = 'uso: tether beings list [--json] | add <nome> | remove <ser> | renew <ser> | reach <ser>  (add e reach: [--desks own|all] [--house yes|no])'
+const USAGE = 'uso: tether beings list [--json] | add <nome> [--isolated] | remove <ser> | renew <ser> | reach <ser>  (add e reach: [--desks own|all] [--house yes|no])'
 
 const reachText = ({ reach }: BeingInfo): string =>
   `${reach.desks === 'all' ? 'todas as mesas' : 'só as mesas dele'}; ${reach.house === 'yes' ? 'com a casa' : 'sem a casa'}`
@@ -35,20 +35,24 @@ export async function cmdBeings(argv: string[], io: BeingsIo): Promise<number> {
   const [sub, ...rest] = argv
   if (!sub || !['list', 'add', 'remove', 'renew', 'reach'].includes(sub)) throw new UsageError(USAGE)
   const reaches = sub === 'add' || sub === 'reach'
-  const a = parseArgs(rest, { flags: sub === 'list' ? ['json'] : [], valued: reaches ? ['desks', 'house'] : [] })
+  const a = parseArgs(rest, { flags: sub === 'list' ? ['json'] : sub === 'add' ? ['isolated'] : [], valued: reaches ? ['desks', 'house'] : [] })
   const ref = a.positional.join(' ').trim()
   if ((ref === '') !== (sub === 'list')) throw new UsageError(USAGE)
   const desks = choice(a.options, 'desks', ['own', 'all'])
   const house = choice(a.options, 'house', ['yes', 'no'])
   if (sub === 'reach' && !desks && !house) throw new UsageError('diga o que muda: --desks own|all, --house yes|no')
-  const reach = { ...(desks ? { desks } : {}), ...(house ? { house } : {}) }
+  const isolated = a.flags.has('isolated')
+  if (isolated && (desks || house)) throw new UsageError('--isolated não combina com --desks nem --house')
+  const reach = isolated ? { desks: 'own' as const, house: 'no' as const } : { ...(desks ? { desks } : {}), ...(house ? { house } : {}) }
 
   const client = await io.connect()
   if (!client) throw new Error('tetherd parado: os seres são registrados com o tetherd rodando')
   try {
     if (sub === 'add') {
       const being = (await client.request({ t: 'being-add', name: ref, ...reach })).being!
-      io.out(`Ser ${being.name} registrado (${being.id}): ${reachText(being)}.\n  chave: ${being.keyPath}\n`)
+      const { desks, house } = being.reach
+      const born = desks === 'all' && house === 'yes' ? 'nasceu com alcance total' : desks === 'own' && house === 'no' ? 'nasceu isolado' : 'nasceu com alcance parcial'
+      io.out(`Ser ${being.name} registrado (${being.id}), ${born}: ${reachText(being)}.\n  chave: ${being.keyPath}\n`)
       return 0
     }
     const beings = (await client.request({ t: 'being-list' })).beings ?? []

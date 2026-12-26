@@ -15,11 +15,14 @@ import '../../src/agents/load.ts'
 import { ASKER_RULES, askerRefusal } from '../../src/daemon/asker-guard.ts'
 import type { PaneAsker } from '../../src/daemon/asker.ts'
 import { beingCaller } from '../../src/daemon/beings/caller.ts'
+import { BeingRegistry } from '../../src/daemon/beings/registry.ts'
+import { beingRequests } from '../../src/daemon/beings/requests.ts'
 import { DaemonClient, DaemonError, type RequestBody } from '../../src/daemon/client.ts'
 import { DoorHost } from '../../src/daemon/door/host.ts'
 import type { TetherDaemon } from '../../src/daemon/ext-api.ts'
 import { DaemonExtensionHost } from '../../src/daemon/ext-host.ts'
 import { startDaemon, type Daemon } from '../../src/daemon/server.ts'
+import { PIPE_REACH } from '../../src/remoted/reach.ts'
 import { removeHome, sleep, tempHome, uniquePipe } from './daemon.helpers.ts'
 
 const BIN = resolve(import.meta.dirname, '../../bin/tether.mjs')
@@ -79,7 +82,7 @@ describe('the beings are the person\'s to register and to let reach', () => {
     })
     host.emitStarted()
     person = await open(undefined, 'app')
-    await person.request({ t: 'being-add', name: 'Ana' })
+    await person.request({ t: 'being-add', name: 'Ana', desks: 'own', house: 'no' })
   })
   after(async () => {
     for (const c of clients) c.close()
@@ -88,6 +91,26 @@ describe('the beings are the person\'s to register and to let reach', () => {
     conductor?.dispose()
     for (const [k, v] of Object.entries(envBefore)) if (v === undefined) delete process.env[k]; else process.env[k] = v
     await removeHome(home)
+  })
+
+  test('born total from this account; isolated from the portal and from any other kind of client', async () => {
+    const elsewhere = tempHome()
+    try {
+      const registry = new BeingRegistry(elsewhere, () => {})
+      const add = new Map(beingRequests({ registry: () => registry, home: () => elsewhere, log: () => {} })).get('being-add')!
+      const born = async (client: string | undefined, name: string, more: object = {}) =>
+        (await add({ t: 'being-add', id: 1, name, ...more }, { client, conn: 1 } as never) as { being: { reach: unknown } }).being.reach
+      const total = { desks: 'all', house: 'yes' }
+      const isolated = { desks: 'own', house: 'no' }
+      assert.deepEqual(await born('cli', 'a'), total)
+      assert.deepEqual(await born('app', 'b'), total)
+      assert.deepEqual(await born('remote', 'c'), isolated)
+      assert.deepEqual(await born('remote', 'd', { ...total, origin: 'local' }), isolated)
+      assert.deepEqual(await born(undefined, 'e', { client: 'cli' }), isolated)
+      assert.equal(PIPE_REACH['being-add'], 'never', 'the portal does not even send it')
+    } finally {
+      await removeHome(elsewhere)
+    }
   })
 
   test('the five are of the class person', () => {
@@ -130,7 +153,12 @@ describe('the beings are the person\'s to register and to let reach', () => {
     const file = join(home, 'beings', 'keys', 'being-lia-2.key')
     const ok = async (...args: string[]): Promise<string> => { const r = await cli(undefined, 'beings', ...args); assert.equal(r.code, 0, r.err); return r.out }
     const added = await ok('add', 'Lia 2')
-    assert.ok(added.includes('being-lia-2') && added.includes('só as mesas dele') && added.includes(file), added)
+    assert.ok(added.includes('being-lia-2') && added.includes('nasceu com alcance total: todas as mesas; com a casa') && added.includes(file), added)
+    assert.match(await ok('reach', 'lia-2', '--desks', 'own', '--house', 'no'), /só as mesas dele; sem a casa/)
+    assert.match(await ok('add', 'Sol', '--isolated'), /nasceu isolado: só as mesas dele; sem a casa/)
+    assert.match(await ok('add', 'Mel', '--desks', 'all'), /nasceu com alcance parcial: todas as mesas; sem a casa/)
+    assert.match(await ok('add', 'Rui', '--house', 'yes'), /nasceu com alcance parcial: só as mesas dele; com a casa/)
+    for (const name of ['Sol', 'Mel', 'Rui']) await ok('remove', name)
     keys.push(readFileSync(file, 'utf8'))
     assert.match(await ok('reach', 'Lia 2', '--desks', 'all'), /todas as mesas; sem a casa/)
     assert.match(await ok('reach', 'lia-2', '--house', 'yes'), /todas as mesas; com a casa/)
@@ -142,7 +170,7 @@ describe('the beings are the person\'s to register and to let reach', () => {
     assert.equal(new Set(keys).size, 3)
     await ok('remove', 'Lia 2')
     assert.equal(existsSync(file), false)
-    for (const bad of [['reach', 'ana'], ['reach', 'ana', '--desks', 'x'], ['add'], ['nada']]) assert.equal((await cli(undefined, 'beings', ...bad)).code, 2, bad.join(' '))
+    for (const bad of [['reach', 'ana'], ['reach', 'ana', '--desks', 'x'], ['add'], ['add', 'x', '--isolated', '--house', 'yes'], ['nada']]) assert.equal((await cli(undefined, 'beings', ...bad)).code, 2, bad.join(' '))
     assert.equal((await cli(undefined, 'beings', 'renew', 'ninguém')).code, 1)
 
     const text = [...said, ...logs].join('\n')

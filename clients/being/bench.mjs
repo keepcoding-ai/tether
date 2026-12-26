@@ -131,8 +131,9 @@ if (stuck.length > 0) fail(`não consegui parar as sobras: ${stuck.join(', ')}`)
 const { BeingRegistry, beingKeyPath } = await import('../../src/daemon/beings/registry.ts')
 const registry = new BeingRegistry(home, (msg) => console.error(msg))
 await registry.ready
+const ISOLATED = { desks: 'own', house: 'no' }
 for (const name of values.being ?? []) {
-  if (!registry.list().some((b) => b.name === name.trim())) await registry.add(name)
+  if (!registry.list().some((b) => b.name === name.trim())) await registry.add(name, ISOLATED)
 }
 const TOTAL = { desks: 'all', house: 'yes' }
 for (const name of values.total ?? []) {

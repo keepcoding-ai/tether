@@ -2,8 +2,9 @@
 // by a resolver: the core teaches the ones of `teachCore`; an extension teaches its own (`channel`, `issue`). An unknown kind, an unknown id and a resolver that throws are not reached,
 // and what is not reached answers exactly as what does not exist.
 //
-// How far a being goes is what the person wrote in its record (beings/registry.ts), read at each question: a change holds from the
-// next one on. The id asked about is the one whose key was proven at the door; nothing of a request says how far it reaches.
+// How far a being goes is what its record says (beings/registry.ts), read at each question: a change holds from the next one on.
+// The record is changed by whoever has the person's power (the kind `person`); an isolated being never changes one.
+// The id asked about is the one whose key was proven at the door; nothing of a request says how far it reaches.
 //
 // A being's call runs in an ambient scope (`run`), which the door services read, so an extension's verb needs no check of its
 // own: another's panes and desks are simply not there. What the call merely sets off (a listener, a delivery, a process) runs

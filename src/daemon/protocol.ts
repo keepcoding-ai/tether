@@ -494,12 +494,12 @@ export type Request =
   /** The answer to a `function-call` event: `output` with `ok`, else `code` and `message` (FunctionResult). `app-only` too. */
   | { t: 'function-result'; id: number; call: string; ok: boolean; output?: unknown; code?: string; message?: string }
   /**
-   * The beings, the agents living outside the tether (beings/registry.ts). The person's alone: never an agent's, never from afar.
+   * The beings, the agents living outside the tether (beings/registry.ts). On the pipe they are the person's: never an agent's, never from afar.
    * `being` is an id. Reply: `beings` to `being-list`, `being` to the others (of a removed one, as it was). No reply carries a
    * key, only the path of its file. Daemons before these requests answer bad-request.
    */
   | { t: 'being-list'; id: number }
-  /** Registers one and writes its key; with no `desks` and `house` it is born isolated. */
+  /** Registers one and writes its key; with no `desks` and `house` it is born total, naming one leaves the other isolated (beings/requests.ts). */
   | { t: 'being-add'; id: number; name: string; desks?: BeingReach['desks']; house?: BeingReach['house'] }
   | { t: 'being-remove'; id: number; being: string }
   /** A new key in the same file; the old one stops working. */
