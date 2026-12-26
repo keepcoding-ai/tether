@@ -13,7 +13,7 @@ export const TRAVEL = {
   safe: 'Nada se perde: o original fica inteiro nesta máquina.',
   moving: 'As suas issues estão sendo levadas para a pasta que viaja entre as suas máquinas.',
   opening: 'Abrindo as issues…',
-  answer: 'Responder', see: 'Ver o que aconteceu', summary: 'Ver o resumo', dismiss: 'Dispensar o aviso',
+  answer: 'Responder', review: 'Ver e levar', go: 'Levar agora', see: 'Ver o que aconteceu', summary: 'Ver o resumo', dismiss: 'Dispensar o aviso',
   hide: 'Tirar do que viaja', allow: 'Não é segredo, levar',
   hideAll: 'Tirar todos desta issue', allowAll: 'Nenhum é segredo, levar todos',
   hideAllFlow: 'Tirar todos deste workflow',
@@ -22,9 +22,10 @@ export const TRAVEL = {
   looked: 'O tether procurou chaves, tokens e endereços com senha nos textos das suas issues. Diga, de cada um, se ele viaja.',
   mayMiss: 'Uma senha escrita com palavras comuns pode não ser reconhecida. Se você lembra de alguma, tire-a da issue antes de responder.',
   hideMeans: '“Tirar do que viaja” põe um aviso no lugar do texto, em todas as máquinas. O texto inteiro fica no original, nesta máquina.',
-  oneWay: 'Com a última resposta, as issues são levadas e passam a viver na pasta que viaja. Essa ida não tem volta; o original continua inteiro nesta máquina.',
+  oneWay: 'Com “Levar agora”, as issues são levadas e passam a viver na pasta que viaja. Essa ida não tem volta; o original continua inteiro nesta máquina.',
   rest: 'As outras issues já viajam. Só as que estão aqui esperam a sua resposta.',
-  untilLast: 'Você pode mudar uma resposta até dar a última.',
+  restGo: 'As outras issues já viajam. As que estão aqui são levadas como você respondeu.',
+  untilGo: 'Você pode mudar qualquer resposta até levar.',
   over: 'As suas issues viajam entre as suas máquinas',
   overNow: 'Elas vivem agora na pasta que viaja: o que você fizer aqui aparece nas outras máquinas. O original continua inteiro nesta máquina, como estava.',
   off: 'A configuração está desligada. As issues já levadas continuam na pasta que viaja, onde está tudo o que foi feito desde então.',
@@ -87,9 +88,10 @@ export function bandOf(e: MigrationEvent | undefined, o: { now: number; seen: bo
     return {
       kind: 'findings', go: TRAVEL.answer,
       title: `${plural(e.waiting, 'texto parece um segredo', 'textos parecem segredos')} e ${e.waiting === 1 ? 'espera' : 'esperam'} você`,
-      lines: [e.record === 'new' ? TRAVEL.rest : 'As issues são levadas depois das suas respostas. Até lá, tudo segue como sempre.'],
+      lines: [e.record === 'new' ? TRAVEL.rest : 'As issues só são levadas depois das suas respostas. Até lá, tudo segue como sempre.'],
     }
   }
+  if (e.ready) return { kind: 'findings', go: TRAVEL.review, title: 'Tudo respondido: falta levar', lines: [e.record === 'new' ? TRAVEL.restGo : 'As issues só são levadas quando você mandar. Até lá, tudo segue como sempre.'] }
   if (e.record === 'none') return { kind: 'stopped', ...noneWords(e, o.now) }
   if (e.stopped && e.stopped.code !== 'findings') {
     return { kind: 'stopped', title: `As issues ainda não foram levadas: ${whyStopped(e.stopped)}`, lines: [e.record === 'today' ? TRAVEL.today : TRAVEL.safe, againWords(e.stopped, o.now)] }
@@ -109,8 +111,10 @@ export function emptyOf(e: MigrationEvent | undefined, now: number): { title: st
   return QUIET.has(e.phase) ? { title: TRAVEL.opening, lines: [] } : { title: TRAVEL.moving, lines: [TRAVEL.safe], far: farOf(e) }
 }
 
+/** There are texts to answer, or answered and not taken yet. */
+export const hasAnswers = (e: MigrationEvent): boolean => e.waiting > 0 || e.ready === true
 /** There is something to open from the ⋯. */
-export const hasView = (e: MigrationEvent | undefined): boolean => e !== undefined && (e.record === 'new' || e.waiting > 0)
+export const hasView = (e: MigrationEvent | undefined): boolean => e !== undefined && (e.record === 'new' || hasAnswers(e))
 
 // ---- where a text is ---------------------------------------------------------------------------
 
@@ -189,10 +193,10 @@ export function groupName(g: Pick<FindingGroup, 'kind' | 'number' | 'secretTitle
 export const groupCount = (g: Pick<FindingGroup, 'items' | 'answered'>): string =>
   g.answered === 0 ? plural(g.items.length, 'texto', 'textos') : g.answered === g.items.length ? (g.answered === 1 ? 'respondido' : `${g.answered} respondidos`) : `${g.answered} de ${plural(g.items.length, 'respondido', 'respondidos')}`
 
-/** What is left to answer. The last answer is said before it is given: it sets everything going. */
+/** What is left to answer. */
 export function leftToAnswer(list: readonly Pick<FindingView, 'answer'>[]): string {
   const n = list.filter((f) => !f.answer).length
-  return `${n === 1 ? 'Falta 1 resposta, a última.' : `Faltam ${n} respostas.`} ${TRAVEL.untilLast}`
+  return `${n === 0 ? 'Tudo respondido.' : n === 1 ? 'Falta 1 resposta.' : `Faltam ${n} respostas.`} ${TRAVEL.untilGo}`
 }
 export const unreadWords = (n: number): string => (n === 1
   ? 'Há 1 anexo que não é texto: ninguém olhou dentro dele, e ele viaja como está.'

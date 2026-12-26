@@ -16,7 +16,7 @@ const NOW = Date.parse('2026-12-26T14:00:00Z')
 const JARGON = /migra|registro|commit|tetherd/i
 const find = (id: string, o: Partial<FindingView> = {}): FindingView => ({ id, issue: 'i_aaaaaa1', number: 31, field: 'answer', item: 'q4', kind: 'token', words: 'parece um token de acesso', ...o })
 const state = (o: Partial<MigrationState> = {}): MigrationState => ({ record: 'today', moving: false, waiting: 0, on: true, left: [], findings: [], unread: 0, taken: [], ...o })
-const waits = (findings: FindingView[], o: Partial<MigrationState> = {}): MigrationState => state({ phase: 'scan', stopped: { code: 'findings', words: 'x' }, findings, waiting: findings.filter((f) => !f.answer).length, ...o })
+const waits = (findings: FindingView[], o: Partial<MigrationState> = {}): MigrationState => state({ phase: 'scan', stopped: { code: 'findings', words: 'x' }, findings, waiting: findings.filter((f) => !f.answer).length, ...(findings.every((f) => f.answer) ? { ready: true } : {}), ...o })
 const COUNTS = { issues: 40, items: 900, attachments: 12, blocks: 3, lines: 5000, workflows: 4 }
 const OVER = state({ record: 'new', phase: 'done', counts: { old: COUNTS, new: { ...COUNTS, attachments: 11 } } })
 const NONE: MigrationEvent = { record: 'none', moving: false, waiting: 0, stopped: { code: 'bytes', words: 'a cópia de um anexo não ficou igual ao original', next: '2026-12-26T14:05:00Z' } }
@@ -36,6 +36,8 @@ describe('the words', () => {
     assert.match(bandOf({ ...NONE, stopped: { code: 'count', words: 'w' } }, o)!.lines.join(' '), /próximo início/)
     assert.match(bandOf(waits([find('a'), find('b')]), o)!.title, /^2 textos parecem segredos e esperam você$/)
     assert.match(bandOf(waits([find('a')]), o)!.title, /^1 texto parece um segredo e espera você$/)
+    const ready = bandOf(waits([find('a', { answer: 'hide' })]), o)!
+    assert.deepEqual([ready.title, ready.go, ready.dismiss], ['Tudo respondido: falta levar', TRAVEL.review, undefined])
     assert.equal(bandOf(OVER, o)!.dismiss, true)
     assert.equal(bandOf(OVER, { ...o, seen: true }), undefined)
     // The system's error is not for her.
@@ -65,10 +67,11 @@ describe('the words', () => {
     assert.deepEqual([linkItem({ item: 'q4' }), linkItem({ item: 'f-ab', file: 'a.txt' }), linkItem({ item: 'f-ab' }), linkItem({ item: 'u2' }), linkItem({})], ['q4', 'file:a.txt', undefined, undefined, undefined])
   })
 
-  test('grouped by issue in number order, the workflows last; the last answer is said', () => {
+  test('grouped by issue in number order, the workflows last; what is left to answer is said', () => {
     const g = groupsOf([find('w', { issue: undefined, workflow: 'w_1', item: undefined, field: 'name' }), find('a'), find('b', { issue: 'i_bbbbbb1', number: 7, answer: 'hide' }), find('c', { item: undefined, field: 'registro.title' })])
     assert.deepEqual(g.map((x) => [x.id, x.items.length, x.answered, x.secretTitle]), [['i_bbbbbb1', 1, 1, false], ['i_aaaaaa1', 2, 0, true], ['w_1', 1, 0, true]])
-    assert.match(leftToAnswer([find('a')]), /a última/)
+    assert.match(leftToAnswer([find('a')]), /^Falta 1 resposta\. Você pode mudar/)
+    assert.match(leftToAnswer([find('a', { answer: 'hide' })]), /^Tudo respondido\. Você pode mudar/)
     assert.match(leftToAnswer([find('a'), find('b')]), /^Faltam 2 respostas\. Você pode mudar/)
   })
 
@@ -125,9 +128,9 @@ async function setup(first: MigrationState | undefined, o: { saved?: unknown; op
       if (name === 'migration') { if (!w.state) throw new Error('unknown'); return w.state as T }
       if (name === 'migration-answer') {
         if (w.fail) throw w.fail
-        const a = args as { allow?: string[]; hide?: string[] }
+        const a = args as { allow?: string[]; hide?: string[]; go?: true }
         const findings = w.state!.findings.map((f) => (a.allow?.includes(f.id) ? { ...f, answer: 'allow' as const } : a.hide?.includes(f.id) ? { ...f, answer: 'hide' as const } : f))
-        w.state = findings.every((f) => f.answer) ? state({ moving: true, phase: 'build', done: 0, total: 2 }) : waits(findings, { unread: w.state!.unread })
+        w.state = a.go ? state({ moving: true, phase: 'build', done: 0, total: 2 }) : waits(findings, { unread: w.state!.unread })
         return w.state as T
       }
       if (!w.open) throw moving()
@@ -160,8 +163,8 @@ async function setup(first: MigrationState | undefined, o: { saved?: unknown; op
     count: (name: string) => w.calls.filter((c) => c.name === name).length,
     tell: async (s: MigrationState | MigrationEvent, keep = false) => {
       if (!keep && 'findings' in s) w.state = s
-      const { record, moving: m, phase, done, total, stopped, waiting } = s
-      for (const l of heard.get('migration') ?? []) l({ record, moving: m, waiting, ...(phase ? { phase } : {}), ...(done === undefined ? {} : { done, total }), ...(stopped ? { stopped } : {}) })
+      const { record, moving: m, phase, done, total, stopped, waiting, ready } = s
+      for (const l of heard.get('migration') ?? []) l({ record, moving: m, waiting, ...(ready ? { ready } : {}), ...(phase ? { phase } : {}), ...(done === undefined ? {} : { done, total }), ...(stopped ? { stopped } : {}) })
       await frame()
     },
     issue: async (e: IssueEvent) => { for (const l of heard.get('issue') ?? []) l(e); await frame() },
@@ -281,15 +284,30 @@ describe('what waits for an answer', () => {
     assert.equal(p.count('migration-answer'), 2, 'the same answer again writes nothing')
   })
 
-  test('all of one issue at once, never of the whole list; the last one sets it going, in the same view, until the summary', async () => {
+  test('all of one issue at once, never of the whole list; the last one sets nothing going, "Levar agora" does, in the same view, until the summary', async () => {
     const p = await setup(waits(list()))
     await p.press(p.buttons('a', 'travel')[0])
     const all = p.buttons('t', 'hide').filter((b) => b.dataset.f === undefined)
     assert.equal(all.length, 1, 'only the issue with more than one text has it')
     await p.press(all[0])
     assert.deepEqual(p.w.calls.filter((c) => c.name === 'migration-answer').map((c) => c.args), [{ hide: ['a', 'b'] }])
-    assert.match(p.view()!.textContent, /Falta 1 resposta, a última/)
+    assert.match(p.view()!.textContent, /Falta 1 resposta\./)
+    assert.equal(p.buttons('t', 'go').length, 0)
     await p.press(p.buttons('f', 'c').find((b) => b.dataset.t === 'allow'))
+    assert.match(p.view()!.textContent, /Tudo respondido.*não tem volta.*Levar agora/)
+    assert.equal(p.view()!.querySelectorAll('.ip-tg').length, 2, 'the answers are still there')
+    // One may change still, and the event of it takes nothing away.
+    await p.press(p.buttons('f', 'c').find((b) => b.dataset.t === 'hide'))
+    await p.tell(p.w.state!)
+    assert.equal(p.buttons('f', 'c').find((b) => b.dataset.t === 'hide')!.attrs.get('aria-pressed'), 'true')
+    p.w.fail = new Error('sem conexão')
+    await p.press(p.buttons('t', 'go')[0])
+    assert.match(p.view()!.textContent, /Não consegui levar agora: sem conexão/)
+    assert.equal(p.buttons('t', 'go')[0]!.disabled, false)
+    p.w.fail = undefined
+    await p.press(p.buttons('t', 'go')[0])
+    assert.deepEqual(p.w.calls.filter((c) => c.name === 'migration-answer').at(-1)!.args, { go: true })
+    assert.equal(p.buttons('t', 'go').length, 0)
     assert.match(p.view()!.textContent, /sendo levadas.*Copiando: 0 de 2/)
     assert.equal(p.view()!.querySelectorAll('.ip-tg').length, 0)
     await p.tell({ ...OVER, left: [{ issue: 'i_aaaaaa1', number: 31, name: 'q4 answer', reason: 'hidden', words: 'você pediu para ficar só nesta máquina' }], taken: [2], unread: 1, late: { entered: [], changed: ['x'], choices: 0 } })
@@ -298,6 +316,15 @@ describe('what waits for an answer', () => {
     assert.deepEqual(p.view()!.querySelectorAll('tr').slice(1).map((r) => r.children.map((c) => c.textContent)), [['Issues', '40', '40'], ['Itens', '900', '900'], ['Anexos', '12', '11'], ['Workflows', '4', '4']])
     assert.match(text, /mais antigo.*1 issue mudou.*você pediu para ficar só nesta máquina.*#31, Pergunta q4, a resposta.*viajou como estava.*101 a 200/)
     assert.doesNotMatch(text, JARGON)
+  })
+
+  test('all answered before a restart: the band says what is missing and opens the answers', async () => {
+    const p = await setup(waits(list().map((f) => ({ ...f, answer: 'hide' as const }))))
+    assert.match(p.band()!.textContent, /Tudo respondido: falta levar/)
+    await p.press(p.buttons('a', 'travel')[0])
+    assert.equal(p.view()!.querySelectorAll('.ip-tf').length, 3)
+    assert.equal(p.buttons('t', 'go').length, 1)
+    assert.equal(p.count('migration-answer'), 0)
   })
 
   test('a refusal is said on the card and nothing is lost', async () => {

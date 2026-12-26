@@ -246,7 +246,7 @@
 @media (prefers-reduced-motion: reduce) { .ip-tp-b i { transition: none; } }
 
 .ip-tv { box-sizing: border-box; height: 100%; overflow-y: auto; overflow-x: hidden; padding: 12px 12px 24px; outline: none; font-size: 12.5px; line-height: 1.5; scrollbar-width: thin; scrollbar-color: var(--bg-hover-2) transparent; }
-.ip-tv-h, .ip-tv-l, .ip-tv-e { max-width: 720px; }
+.ip-tv-h, .ip-tv-l, .ip-tv-g, .ip-tv-e { max-width: 720px; }
 .ip-tv h3 { margin: 0 0 6px; font-size: 14px; font-weight: 600; text-wrap: balance; }
 .ip-tv h4 { margin: 16px 0 3px; font-size: 12.5px; font-weight: 600; }
 .ip-tv p { margin: 0 0 6px; overflow-wrap: anywhere; text-wrap: pretty; }
@@ -255,6 +255,13 @@
 .ip-tv-h .ip-tv-s { color: var(--fg); font-weight: 600; }
 .ip-tv-l { display: grid; gap: 8px; }
 .ip-tv-l:empty { display: none; }
+.ip-tv-g { position: sticky; bottom: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; box-sizing: border-box; margin: 10px 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: 7px; background: var(--bg-2); }
+.ip-tv-g[hidden] { display: none; }
+.ip-tv-g p { flex: 1 1 220px; margin: 0; }
+.ip-tv-g .ip-btn { flex: none; height: 28px; }
+.ip-tv-g .ip-te { flex-basis: 100%; padding: 0; }
+.ip-tv .ip-lnk { border-radius: 4px; text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 45%, transparent); text-underline-offset: 3px; cursor: pointer; }
+.ip-tv .ip-lnk:hover { background: none; text-decoration-color: currentColor; }
 .ip-tv > .ip-cmore { margin: 8px 0; padding: 0 12px; }
 .ip-tg { min-width: 0; padding-bottom: 6px; border: 1px solid var(--border); border-radius: 8px; }
 .ip-tg > .ip-g { height: auto; min-height: 34px; }
@@ -277,6 +284,10 @@
 .ip-tt thead th { color: var(--fg-dim); font-size: 12px; }
 .ip-tt th[scope="row"] { padding-left: 0; text-align: left; }
 .ip-tr { margin: 0 0 4px; }
-.ip-tr summary { cursor: pointer; overflow-wrap: anywhere; }
+.ip-tr summary { display: flex; align-items: flex-start; gap: 6px; list-style: none; border-radius: 4px; cursor: pointer; }
+.ip-tr summary::-webkit-details-marker { display: none; }
+.ip-tr summary > .ip-gc { height: 1.5em; color: var(--fg-dim); }
+.ip-tr summary > span:last-child { min-width: 0; overflow-wrap: anywhere; }
+.ip-tr[open] > summary .ip-gc svg.ph { transform: rotate(90deg); }
 .ip-tr ul { margin: 4px 0 6px; padding-left: 28px; color: var(--fg-dim); overflow-wrap: anywhere; }
 .ip-tr .ip-lnk { margin-left: 26px; }

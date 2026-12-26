@@ -6,7 +6,7 @@
 import { icon } from '../../../app/renderer/icons.ts'
 import type { FindingView, MigrationState } from '../daemon/travel.ts'
 import {
-  countRows, emptyOf, bandOf, farOf, groupCount, groupName, groupsOf, lateWords, leftGroups, leftToAnswer, linkItem, placeWords, takenWords, TRAVEL, unreadWords,
+  countRows, emptyOf, bandOf, farOf, groupCount, groupName, groupsOf, hasAnswers, lateWords, leftGroups, leftToAnswer, linkItem, placeWords, takenWords, TRAVEL, unreadWords,
   type Band, type Far, type FindingGroup,
 } from './travel-rules.ts'
 import type { TravelWatch } from './travel-watch.ts'
@@ -158,7 +158,10 @@ export class TravelView {
   private readonly p: TravelPorts
   private readonly head = make('div', 'ip-tv-h')
   private readonly list = make('div', 'ip-tv-l')
+  /** "Levar agora", once each text has its answer: it stays in sight at the foot of the list. */
+  private readonly foot = make('div', 'ip-tv-g')
   private readonly end = make('div', 'ip-tv-e')
+  private goError = ''
   private readonly cards = new Map<string, Card>()
   private readonly more = button('ip-cmore', 'cards')
   /** The last whole answer: it stays on the page while the next one is read. */
@@ -175,7 +178,7 @@ export class TravelView {
     this.element.tabIndex = -1
     this.element.setAttribute('role', 'region')
     this.element.setAttribute('aria-label', 'Como as issues viajam')
-    this.element.append(this.head, this.list, this.more, this.end)
+    this.element.append(this.head, this.list, this.more, this.foot, this.end)
     this.element.addEventListener('click', this.onClick)
     this.sub = p.watch.onDidChange(() => { this.refresh() })
     this.paint()
@@ -194,9 +197,10 @@ export class TravelView {
   private paint(): void {
     const s = this.shown = this.p.watch.state() ?? this.shown
     const e = this.p.watch.brief() ?? s
-    const list = s && e && !e.moving && e.waiting > 0 ? s.findings : []
+    const list = s && e && !e.moving && hasAnswers(e) ? s.findings : []
     this.paintHead(e, s, list)
     this.paintCards(list)
+    this.paintFoot(list.length > 0 && e?.ready === true, e?.record === 'new')
     this.paintEnd(e, s)
   }
 
@@ -213,9 +217,10 @@ export class TravelView {
       const unread = s!.unread
       const left = leftToAnswer(list)
       const travelled = e?.record === 'new'
-      this.put(this.head, ['findings', unread, left, travelled], () => [
+      const ready = e?.ready === true
+      this.put(this.head, ['findings', unread, left, travelled, ready], () => [
         make('h3', '', 'Textos que parecem segredos'), make('p', '', TRAVEL.looked), make('p', '', TRAVEL.mayMiss), make('p', '', TRAVEL.hideMeans),
-        ...(unread > 0 ? [make('p', '', unreadWords(unread))] : []), make('p', 'ip-tv-w', travelled ? TRAVEL.rest : TRAVEL.oneWay), this.status(left),
+        ...(unread > 0 ? [make('p', '', unreadWords(unread))] : []), ...(ready ? [] : [make('p', 'ip-tv-w', travelled ? TRAVEL.rest : TRAVEL.oneWay)]), this.status(left),
       ])
       return
     }
@@ -227,6 +232,19 @@ export class TravelView {
       : e?.record === 'new' ? [] : [make('p', '', e ? TRAVEL.today : 'Lendo…')]))
   }
   private status(text: string): HTMLElement { const p = make('p', 'ip-tv-s', text); p.setAttribute('role', 'status'); return p }
+
+  private paintFoot(ready: boolean, travelled: boolean): void {
+    if (!ready) this.goError = ''
+    this.foot.hidden = !ready
+    this.put(this.foot, ready && [travelled, this.goError], () => {
+      if (!ready) return []
+      const error = make('p', 'ip-te', this.goError)
+      error.setAttribute('role', 'alert')
+      return [make('p', '', travelled ? TRAVEL.restGo : TRAVEL.oneWay), button('ip-btn pri', 'go', TRAVEL.go), ...(this.goError ? [error] : [])]
+    })
+    const go = this.foot.querySelector<HTMLButtonElement>('[data-t]')
+    if (go) go.disabled = this.busy
+  }
 
   private paintCards(list: readonly FindingView[]): void {
     const groups = groupsOf(list)
@@ -278,7 +296,7 @@ export class TravelView {
   }
 
   private leftEl(why: string, names: readonly string[]): HTMLElement {
-    const box = make('details', 'ip-tr', make('summary', '', `${plural(names.length, 'coisa', 'coisas')}: ${why}`))
+    const box = make('details', 'ip-tr', make('summary', '', make('span', 'ip-gc', icon('caret-right')), make('span', '', `${plural(names.length, 'coisa', 'coisas')}: ${why}`)))
     const list = make('ul', '', ...names.slice(0, NAMES).map((n) => make('li', '', n)))
     if (names.length > NAMES) {
       const all = button('ip-lnk', 'names', `Mostrar as outras ${names.length - NAMES}`)
@@ -293,6 +311,7 @@ export class TravelView {
     if (!b) return
     const act = b.dataset.t
     if (act === 'cards') { this.cardsMade += CARDS; this.paint(); return }
+    if (act === 'go') { void this.go(); return }
     const card = this.cards.get(b.closest<HTMLElement>('[data-g]')?.dataset.g ?? '')
     if (!card) return
     if (act === 'fold') { card.open = !card.open; card.paint(this.busy) }
@@ -306,17 +325,28 @@ export class TravelView {
     // The same answer again would write nothing.
     const fresh = ids.filter((id) => card.g.items.some((f) => f.id === id && f.answer !== how))
     if (fresh.length === 0) return
-    this.busy = true
     card.error = ''
-    for (const c of this.cards.values()) c.paint(true)
-    try { await this.p.watch.answer({ [how]: fresh }) } catch (e) {
-      card.error = `Não consegui gravar a resposta: ${words(e)}`
+    this.goError = ''
+    await this.send({ [how]: fresh }, (why) => { card.error = `Não consegui gravar a resposta: ${why}` })
+  }
+
+  private async go(): Promise<void> {
+    if (this.busy) return
+    this.goError = ''
+    await this.send({ go: true }, (why) => { this.goError = `Não consegui levar agora: ${why}` })
+  }
+
+  private async send(what: Parameters<TravelWatch['answer']>[0], failed: (why: string) => void): Promise<void> {
+    this.busy = true
+    this.paint()
+    try { await this.p.watch.answer(what) } catch (e) {
+      failed(words(e))
       void this.p.watch.need()
     }
     this.busy = false
     if (this.disposed) return
     this.paint()
-    // The cards may all be gone, with the keyboard: it was the last answer.
+    // The cards may all be gone, with the keyboard: the issues are on their way.
     const at = document.activeElement as HTMLElement | null
     if (this.visible && this.cards.size === 0 && (!at || at === document.body || !at.isConnected)) this.focus()
   }

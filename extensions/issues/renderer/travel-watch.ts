@@ -9,7 +9,7 @@ import type { IssuesDaemon } from './client.ts'
 type Daemon = Pick<IssuesDaemon, 'request' | 'onEvent'> & { onConnected?(listener: () => void): IDisposable }
 
 /** What of an event the lists depend on: how far a step is changes none of them. */
-const sigOf = (e: MigrationEvent): string => JSON.stringify([e.record, e.moving, e.waiting, e.moving ? '' : e.phase, e.stopped?.code, e.stopped?.next])
+const sigOf = (e: MigrationEvent): string => JSON.stringify([e.record, e.moving, e.waiting, e.ready === true, e.moving ? '' : e.phase, e.stopped?.code, e.stopped?.next])
 
 export class TravelWatch {
   private readonly daemon: Daemon
@@ -44,8 +44,8 @@ export class TravelWatch {
   /** The lists, for a screen that shows them. Resolves when a reading ended, well or not; rejects never. */
   need(): Promise<void> { return this.state() ? Promise.resolve() : this.ask() }
 
-  /** Her answers. Resolves with the new state taken; rejects with the daemon's words. */
-  async answer(a: { allow?: readonly string[]; hide?: readonly string[] }): Promise<void> {
+  /** Her answers, or `go`, once each is given. Resolves with the new state taken; rejects with the daemon's words. */
+  async answer(a: { allow?: readonly string[]; hide?: readonly string[]; go?: true }): Promise<void> {
     this.take(await this.daemon.request<MigrationState>('migration-answer', a), false)
   }
 
