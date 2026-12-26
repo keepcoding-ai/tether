@@ -2415,7 +2415,7 @@ class DaemonImpl implements Daemon {
       const pre = slot.preLaunch
       slot.preLaunch = undefined
       pre.release()
-      if (slot.status === 'starting' && !slot.pty && !slot.launching) {
+      if (slot.status === 'starting' && !isAlive(slot) && !slot.launching) { // the pty of a run that already ended may still be here
         slot.status = 'exited'
         this.broadcastState(slot)
         this.pump()

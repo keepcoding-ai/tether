@@ -4,6 +4,7 @@
 //     MAX_STARTING in 'starting' (sampled inside the daemon while the plans are pending), and each slot's states arrive in order;
 //   - a middleware that never answers is dropped at the host's ceiling: it holds the seat no longer than that;
 //   - a stop while the plan is pending cancels the launch: nothing is spawned when the plan finally comes;
+//   - the same over a run that ended by itself: the slot ends as `exited`, is announced, and starts again;
 //   - the ronda's MCP file is on disk when the agent is born (the fake agent checks it first thing, with a slow io lane).
 import assert from 'node:assert/strict'
 import { mkdirSync, writeFileSync } from 'node:fs'
@@ -193,6 +194,43 @@ describe('asynchronous launch', () => {
     assert.equal(plans, 1)
     assert.ok(!logs.some((m) => m.startsWith(`slot ${id}: spawned`)), 'nothing spawned after the cancel')
     assert.ok(!(rec.states as SlotState[]).some((s) => s.slotId === id && s.pid !== undefined), 'no client ever saw a pid')
+  })
+
+  test('a stop while the plan is pending, on a slot whose last run ended by itself: exited, announced, and it starts again', async () => {
+    let entered!: () => void
+    const inPlan = new Promise<void>((r) => { entered = r })
+    let plans = 0
+    const soul: AgentAdapter = {
+      name: 'soul',
+      plan: async (input) => {
+        plans++
+        if (plans === 1) return { ...inertPlan(input.slot.cwd), args: ['-e', '0'] } // a run that ends by itself
+        if (plans === 2) { entered(); return new Promise<LaunchPlan>(() => { /* never */ }) }
+        return inertPlan(input.slot.cwd)
+      },
+      sessionExists: async () => 'unknown',
+      title: async (b) => b.title,
+    }
+    const { daemon, cwd, rec, logs } = await boot({ adapters: { soul } })
+    const { slot } = await rec.client.request({ t: 'create', kind: 'soul', cwd, name: 'ended', start: true })
+    const id = slot!.slotId
+    const now = (): SlotState => daemon.slots().find((s) => s.slotId === id)!
+    await waitUntil(() => now().status === 'unconfirmed', 30_000, 'the first run ended')
+    const endedAt = now().endedAt
+    const starting = rec.client.request({ t: 'start', slotId: id, choice: 'new' })
+    await inPlan
+    assert.equal(now().status, 'starting')
+    const told = rec.states.length
+    await rec.client.request({ t: 'stop', slotId: id })
+    await starting
+    assert.equal(now().status, 'exited')
+    assert.equal(startingOf(daemon), 0, 'the seat is free again')
+    await waitUntil(() => (rec.states as SlotState[]).slice(told).some((s) => s.slotId === id && s.status === 'exited'), 5_000, 'the clients heard it')
+    assert.equal(now().endedAt, endedAt, 'the end of the run is the one it had')
+    assert.equal(logs.filter((m) => m.startsWith(`slot ${id}: exited (code`)).length, 1, 'one run, one exit')
+    await rec.client.request({ t: 'start', slotId: id, choice: 'new' })
+    await waitUntil(() => now().pid !== undefined, 30_000, 'started again')
+    assert.equal(plans, 3)
   })
 
   test('the ronda\'s MCP file is on disk when the agent is born (slow io lane: the spawn waits for the write)', async () => {
