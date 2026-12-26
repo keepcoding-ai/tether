@@ -162,6 +162,28 @@ export const VISION_CHANGE = {
   sign: 'mudou', seen: 'Entendi', restore: 'Voltar como estava', show: 'Ver o antes', hide: 'Esconder o antes', was: 'antes: ', added: 'novo', gone: 'saiu',
 } as const
 
+// ---- two versions of one part ------------------------------------------------------------------------------------------
+
+/** The section where the person chooses between what two machines wrote (renderer/choice-section.ts). */
+export const CHOICE = {
+  title: 'Duas versões',
+  lead: 'Isto foi mudado em duas máquinas. As duas versões estão guardadas: escolha a que fica.',
+  side: { standing: 'Está valendo', written: 'Escrita nesta máquina' },
+  /** The sides inside a sentence. */
+  which: { standing: 'a que está valendo', written: 'a escrita nesta máquina' },
+  machine: { this: 'esta máquina', other: 'outra máquina' },
+  pick: 'Ficar com esta', before: 'Antes dizia:',
+  join: 'Juntar num texto só', joinField: 'O texto juntado', joinHint: 'Os dois textos estão aqui, primeiro o que está valendo. Deixe o que fica e grave.',
+  sameStart: 'As duas começam iguais e mudam mais adiante.',
+  problem: { standing: 'A versão que está valendo não pode ser mostrada:', written: 'A versão escrita nesta máquina não pode ser mostrada:' },
+  waitsProblem: 'As duas continuam guardadas, e a escolha abre quando isso se resolver.',
+  done: 'Pronto. A outra ficou na atividade desta issue.', doneJoin: 'Pronto. As duas de antes ficaram na atividade desta issue.',
+  doneUnread: 'Pronto. A outra está guardada na lixeira da máquina onde foi escrita.',
+  gone: 'Esta escolha não espera mais. O seu texto continua aqui: copie o que quiser guardar antes de fechar.',
+  /** [one, many], after the number. */
+  count: ['versão para escolher', 'versões para escolher'],
+} as const
+
 // ---- a new issue ------------------------------------------------------------------------------------------------------
 
 /** The dialog "Nova issue": its fields, its low lines (with the title and the empty text of each line's picker) and its foot. */

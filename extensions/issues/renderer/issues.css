@@ -512,6 +512,40 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-sv-t { min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 .is-sv-w { display: block; max-width: 70ch; font-size: 12px; line-height: 1.45; color: var(--fg-dim); white-space: pre-line; overflow-wrap: anywhere; }
 
+/* "Duas versões" (choice-section.ts), over the sections while something waits: a card for each part, the open question's rule at its left. The two
+   sides are the same rows of one grid, so a field is beside itself; narrow, one side goes whole under the other. */
+.is-cxs { container: sec / inline-size; min-width: 0; padding: 2px 12px 10px 14px; border-bottom: 1px solid var(--border); }
+.is-cxs.off { display: none; }
+.is-cx-hd { display: flex; align-items: center; gap: 7px; min-height: 34px; }
+.is-cxs p, .is-cx-t { margin: 0; }
+.is-cx-h { font-size: 12.5px; line-height: 1.5; color: var(--fg-dim); }
+.is-cx-ls { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0; margin-top: 8px; }
+.is-cx { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; min-width: 0; margin-left: 4px; padding: 4px 0 6px 12px; border-left: 2px solid var(--x-alert); border-radius: 0 5px 5px 0; overflow-wrap: anywhere; }
+.is-cx-t { font-size: inherit; font-weight: 600; }
+.is-cx-a { font-size: 12.5px; line-height: 1.5; color: var(--fg-dim); white-space: pre-line; max-width: 70ch; }
+.is-cx-ss { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-width: 0; }
+.is-cx-s { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 8px; min-width: 0; padding: 8px 10px 10px; border: 1px solid var(--border); border-radius: 7px; background: var(--bg-2); }
+.is-cx-w, .is-cx-f { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 2px; min-width: 0; }
+.is-cx-st { font-weight: 600; }
+.is-cx-by, .is-cx-l { font-size: 12px; line-height: 1.45; color: var(--fg-dim); }
+.is-cx-rm { display: flex; align-items: center; gap: 5px; font-size: 12.5px; font-weight: 600; }
+.is-cx-rm svg.ph { width: 13px; height: 13px; }
+.is-cx-v, .is-cx-v.is-cl { display: block; max-width: 70ch; font-size: 12.5px; font-weight: 400; line-height: 1.5; white-space: pre-wrap; }
+.is-cx-v.is-cl:not(.all) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.is-cx-s > .is-ac { justify-self: start; align-self: end; margin: 0; }
+.is-cx-n, .is-cx-e { display: flex; align-items: flex-start; gap: 6px; font-size: 12.5px; line-height: 1.5; }
+.is-cx-n svg.ph, .is-cx-e svg.ph { width: 13px; height: 13px; margin-top: 3px; color: var(--warn); }
+.is-cx-ok { display: flex; align-items: center; gap: 6px; min-width: 0; margin-top: 6px; padding: 4px 8px; border-radius: 6px; background: color-mix(in srgb, var(--fg) 5%, transparent); font-size: 12.5px; line-height: 1.5; }
+.is-cx-ok > svg.ph { width: 13px; height: 13px; color: var(--fg-dim); }
+.is-cx-ok .is-ac { margin: 0; }
+.is-pane .is-cx > .is-in { max-height: 60vh; }
+:is(.is-cx, .is-cx-ok):focus { outline: none; }
+:is(.is-cx, .is-cx-ok):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@container sec (min-width: 520px) {
+  .is-cx-ss { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 10px; }
+  .is-cx-s { grid-row: span var(--is-cx-n); grid-template-rows: subgrid; }
+}
+
 /* Wide: what is only the person's goes to a column of its own, with the divider between them. */
 @container pane (min-width: 860px) {
   .is-secs.two { grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); min-height: 100%; padding: 0; }
@@ -633,7 +667,7 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-pane.is-flipped .is-hov-b > .is-prt { margin: 0; }
 .is-pane.is-flipped .is-hov-b > .is-desc { border-bottom: 0; }
 .is-pane.is-flipped .is-hov-b > .is-prt:not([hidden]) + .is-desc { border-top: 1px solid var(--border); }
-.is-pane.is-flipped > :is(.is-left, .is-actv, .is-miss, .is-secs, .is-fs) { display: none !important; }
+.is-pane.is-flipped > :is(.is-left, .is-actv, .is-miss, .is-cxs, .is-secs, .is-fs) { display: none !important; }
 .is-chost { flex: 1 1 0; min-height: 0; position: relative; }
 
 /* The light form's open answer field shows the question's why, detail and suggestion above it; the full form has them in the row. */

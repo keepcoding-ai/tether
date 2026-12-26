@@ -45,6 +45,7 @@ import { createPropMemory, descKey, propKey, type PropMemory } from './prop-memo
 import { FLIP_MARK, flipMarks, flipMarksSig, hasNews, itemsToSee, itemsWithNews, newsItemsOf } from './news-rules.ts'
 import type { NewsMemory } from './news-memory.ts'
 import type { EmbedMarks } from '../../channels/renderer/embed.ts'
+import { ChoiceSection } from './choice-section.ts'
 import { VisionSection } from './vision-section.ts'
 import { askDraftText, takerOf } from './vision-edit-rules.ts'
 import { visionOf } from './vision-view-rules.ts'
@@ -62,7 +63,7 @@ export interface IssueBar { element: HTMLElement; dispose(): void; /** The rows 
 export interface IssueHost {
   /** Puts an issue in an own pad ("Pôr na prancheta ▸"): `can` says whether there is a focused panel / active desk to put it in. */
   ownPads?: { can(kind: 'panel' | 'desk'): boolean; put(kind: 'panel' | 'desk', issue: string): void }
-  client: Pick<IssuesClient, 'setReview' | 'summary' | 'readNumber' | 'readOnce' | 'onSeen' | 'open' | 'activity' | 'set' | 'seePause' | 'block' | 'setBlock' | 'attach' | 'detach' | 'pathOf' | 'workflowSet' | 'workflowApply' | 'workflowSave' | 'workflowList' | 'workflowRead' | 'seeVisionChange' | 'restoreVision'> & ActsClient
+  client: Pick<IssuesClient, 'conflicts' | 'choose' | 'setReview' | 'summary' | 'readNumber' | 'readOnce' | 'onSeen' | 'open' | 'activity' | 'set' | 'seePause' | 'block' | 'setBlock' | 'attach' | 'detach' | 'pathOf' | 'workflowSet' | 'workflowApply' | 'workflowSave' | 'workflowList' | 'workflowRead' | 'seeVisionChange' | 'restoreVision'> & ActsClient
   /** Opens another issue's tab (or brings it forward); absent, an awaited issue is plain text. */
   openIssue?(issue: string): void
   /** The app's `ui.links.linkify`. */
@@ -328,6 +329,8 @@ export class IssuePane {
   private descShown: string | undefined
   private sections: Sections | undefined
   private vision: VisionSection | undefined
+  /** The versions of two machines that wait for her choice, above the sections. */
+  private choices: ChoiceSection | undefined
   private blocks: Blocks | undefined
   /** The box under the header of the texts whose item left the issue while she wrote (a block's and a field's); only while there is one. */
   private goneBox: HTMLElement | undefined
@@ -467,6 +470,8 @@ export class IssuePane {
     this.makeBlocks()
     this.acts = acts
     this.vision = this.makeVision()
+    this.choices = this.makeChoices()
+    this.element.insertBefore(this.choices.element, this.secs)
     this.sections = new Sections({
       root: this.secs, scroller: this.element, linkify: (t) => this.host.linkify(t), acts,
       focusFallback: () => { this.element.focus({ preventScroll: true }) },
@@ -575,6 +580,7 @@ export class IssuePane {
     this.folderWin?.close()
     this.attach?.dispose()
     this.wf?.dispose()
+    this.choices?.dispose()
     this.sections?.dispose()
     this.acts?.dispose()
     this.bar?.dispose()
@@ -601,14 +607,14 @@ export class IssuePane {
 
   /** A field holds text the person wrote: the tab must not be closed by someone else (the content's `pending`). */
   hasDraft(): boolean {
-    return (this.acts?.hasDraft() ?? false) || (this.wf?.hasDraft ?? false) || (this.vision?.hasDraft ?? false)
+    return (this.acts?.hasDraft() ?? false) || (this.wf?.hasDraft ?? false) || (this.vision?.hasDraft ?? false) || (this.choices?.hasDraft ?? false)
       // An editor waiting for her choice between her text and somebody else's.
       || (this.blocks?.paused ?? false) || (this.descEdit?.paused ?? false)
   }
 
   /** Something is open for writing: a field (even empty), an item in edit, a block, the description, the vision or the workflow's rules. */
   private editing(): boolean {
-    return (this.acts?.editing() ?? false) || (this.wf?.editing ?? false) || (this.blocks?.editing !== undefined) || (this.descEdit !== undefined && !this.descEdit.done) || (this.vision?.element.querySelector('.is-ve') ?? null) !== null
+    return (this.acts?.editing() ?? false) || (this.wf?.editing ?? false) || (this.choices?.editing ?? false) || (this.blocks?.editing !== undefined) || (this.descEdit !== undefined && !this.descEdit.done) || (this.vision?.element.querySelector('.is-ve') ?? null) !== null
   }
 
   /** Decides the form once for the header and the sections: the document's, unless something is open for writing. True: it changed. */
@@ -733,7 +739,7 @@ export class IssuePane {
     if (this.disposed) return
     this.tabVisible = visible
     // The visit is over; the rings go when the tab is drawn again (nothing is painted out of sight).
-    if (!visible) { this.lingering.clear(); this.visitEnded = true }
+    if (!visible) { this.lingering.clear(); this.visitEnded = true; this.choices?.left() }
     if (visible) this.syncFlip()
     if (visible && this.holdAged()) { this.headDirty = true; this.redo = true; this.stale = true }
     this.applyVisible(visible && this.view === 'issue')
@@ -796,7 +802,9 @@ export class IssuePane {
     const doc = state.doc
     const blocked = noticeOf(this.issueId, state)?.blocks ?? false
     this.head.hidden = this.secs.hidden = doc === undefined || blocked
+    if (this.choices) this.choices.element.classList.toggle('off', this.secs.hidden)
     if (!doc || blocked) { this.paintStrip(undefined); return }
+    this.choices?.sync(doc.summary, doc.rev)
     // One decision of the form for the header and the sections both.
     if (doc !== this.drawn || redo) this.acts?.settle(doc)
     if (this.decideForm(doc)) this.headDirty = true
@@ -1397,6 +1405,18 @@ export class IssuePane {
     })
   }
 
+  private makeChoices(): ChoiceSection {
+    const { client } = this.host
+    return new ChoiceSection({
+      linkify: (t) => this.host.linkify(t), now: () => this.host.now(),
+      load: () => client.conflicts(this.issueId),
+      // The answer may come before the event: the issue is read before the card leaves, so its rows say what she chose.
+      choose: async (c, choice, text) => { await client.choose(this.issueId, c, choice, text); await this.ref?.reload() },
+      steady: (draw, hold) => { if (this.sections) this.sections.steady(new Set(), draw, hold); else draw() },
+      ended: () => { this.settleForm() },
+    })
+  }
+
   // ---- the workflow --------------------------------------------------------------------------
 
   /** Nothing is made while the issue has no rules or deviations; the section is made the first time it has, or is wanted. */
@@ -1816,6 +1836,7 @@ export class IssuePane {
     const doc = this.ref?.state().doc
     const id = doc && firstWaiting(doc)
     if (id !== undefined) this.reveal(id)
+    else this.choices?.reveal()
   }
 
   /** The state goes to the plan, the workflow's count to its rules: the issue's view at that section, opened. */

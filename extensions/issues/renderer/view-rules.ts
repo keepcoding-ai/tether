@@ -10,7 +10,7 @@ import type { HoldView } from './hold-rows.ts'
 import { impededBy, type ImpededTurn } from '../hold-view.ts'
 import { derivePlan, milestoneCounts, type PlanView } from '../plan-walk.ts'
 import { channelWord, type ChannelInfo } from './channel-rules.ts'
-import { checkCount, DELIVERABLE_STATE_NAME, IMPEDE, PAUSE_NAME, planStateCount, PROP_LABEL, SECTION_TITLE, STAGE_NAME, STATE_WORD, deliveryState, milestoneCount, type SectionKey } from '../words.ts'
+import { checkCount, CHOICE, DELIVERABLE_STATE_NAME, IMPEDE, PAUSE_NAME, planStateCount, PROP_LABEL, SECTION_TITLE, STAGE_NAME, STATE_WORD, deliveryState, milestoneCount, type SectionKey } from '../words.ts'
 import { servesOf, visionOf, withOutside, type ServesView } from './vision-view-rules.ts'
 import type { Deliverable, DeliverableState, IssueDocument, PauseKind, PlanCounts, PlanItem, PlanState, Question, Stage, Summary, SummaryPause, Yours } from '../schema.ts'
 
@@ -27,6 +27,9 @@ export const STAGE_TIP: Record<Stage, string> = {
 
 /** How a person is named: the person herself is "você". */
 export const nameOf = (id: string | undefined, name: string | undefined): string => (id === USER ? 'você' : name || id || '')
+
+/** "2 versões para escolher": what two machines wrote of one part and waits for her; '' when there is none. */
+export const choicesText = ({ choices = 0 }: Pick<Summary, 'choices'>): string => (choices > 0 ? plural(choices, CHOICE.count[0], CHOICE.count[1]) : '')
 
 // ---- the light form --------------------------------------------------------------------------
 
@@ -132,7 +135,7 @@ export function openPartsOf(s: Summary): OpenPart[] {
   const parts: OpenPart[] = []
   const deliveries = s.to === USER ? s.delivered : 0
   if (s.withYou > 0) {
-    const mine = [s.questions > 0 ? plural(s.questions, 'pergunta', 'perguntas') : '', deliveries > 0 ? plural(deliveries, 'entrega', 'entregas') : '', waitingPause(s) ?? ''].filter(Boolean)
+    const mine = [s.questions > 0 ? plural(s.questions, 'pergunta', 'perguntas') : '', deliveries > 0 ? plural(deliveries, 'entrega', 'entregas') : '', waitingPause(s) ?? '', choicesText(s)].filter(Boolean)
     parts.push({ kind: 'with-you', text: `com você: ${mine.join(', ')}`, count: s.withYou })
   }
   if (s.pause) { parts.push({ kind: 'paused', text: PAUSED_LINE[s.pause.kind] }); return parts }
