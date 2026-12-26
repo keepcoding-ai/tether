@@ -11,7 +11,8 @@ import { redactText } from '../../../src/core/faults-redact.ts'
 
 /** Below this nobody is quiet; above it, only who is also past twice the longest gap it has already shown. */
 export const QUIET_MS = 45_000
-/** What a look must pass, since the one before, to be an advance. */
+/** What a look must pass, for each `FLOOR_EVERY_MS` since the one before (at least one), to be an advance. */
+export const FLOOR_EVERY_MS = 60_000
 export const CPU_FLOOR_MS = 100
 export const WRITES_FLOOR = 5
 /** Comparisons in a row with no advance that make it `stopped`. */
@@ -106,7 +107,9 @@ export function looked(s: Silence, answer: FileHolders, at: number): Silence {
     cpuMs += Math.max(0, p.cpuMs - (old?.cpuMs ?? 0))
     writes += Math.max(0, p.writes - (old?.writes ?? 0))
   }
-  const advanced = !same || cpuMs > CPU_FLOOR_MS || writes > WRITES_FLOOR
+  // An idle process spends a little all the time: looks far apart must not add it up to an advance.
+  const spans = Math.max(1, (at - s.look.at) / FLOOR_EVERY_MS)
+  const advanced = !same || cpuMs > CPU_FLOOR_MS * spans || writes > WRITES_FLOOR * spans
   return {
     ...next, advanced, still: advanced ? 0 : s.still + 1, prompt: advanced ? false : s.prompt,
     cpuMs: s.cpuMs + cpuMs, writes: s.writes + writes,
@@ -128,9 +131,10 @@ export function isEdge(s: Silence): boolean {
 }
 
 const PROMPTS = [
-  /\(y\/n\)/i, /\[y\/n\]/i, /\(yes\/no\)/i,
+  // At the end of the line, with at most a default after it ("(y/n) [n]: "): anything more is the answer already given.
+  /(?:\(y\/n\)|\[y\/n\]|\(yes\/no\)|Continue\?|Overwrite\?)[\s:?>]*(?:(?:\[[^[\]]*\]|\([^()]*\))[\s:?>]*)?$/i,
   /\b(?:Do you|Would you|Shall I|Are you sure|Ready to)\b.*\? *$/i,
-  /Press (?:any key|Enter)/i, /Continue\?/i, /Overwrite\?/i,
+  /Press (?:any key|Enter)/i,
 ]
 
 /** Whether the last line of the end of an output asks for something to be typed. Only the yes or no leaves here. */

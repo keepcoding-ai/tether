@@ -233,6 +233,18 @@ describe('for-agents: the clock of the silences', () => {
     assert.equal(edges.length, 1)
   })
 
+  test('the floor is per minute: what an idle process spends between looks far apart is no advance', async () => {
+    one()
+    await beat(1 + STILL_LOOKS)
+    assert.equal(state()!.verdict, 'stopped')
+    hold('b1', proc(1, { cpuMs: 1300, writes: 115 }))
+    await beat(SETTLED_BEATS)
+    assert.deepEqual([state()!.verdict, state()!.still, state()!.cpuMs, state()!.writes], ['stopped', 7, 300, 15])
+    hold('b1', proc(1, { cpuMs: 1900, writes: 115 }))
+    await beat(SETTLED_BEATS)
+    assert.deepEqual([state()!.verdict, state()!.still, edges.length], ['quiet-working', 0, 1])
+  })
+
   test('waiting-input: the last line asks and nothing advanced; while it advances it is working', async () => {
     one(`${SECRET}\nOverwrite the file? (y/N) `)
     await beat()
@@ -368,8 +380,10 @@ describe('for-agents: the clock of the silences', () => {
 })
 
 test('the last line of an output that asks for something', () => {
-  for (const yes of ['Go on? (y/n)', 'a\nProceed [Y/n] ', 'Are you sure you want this? \n', 'Press any key', 'press ENTER to go on', 'Do you agree?\u001b[0m ', '10%\rOverwrite?', 'Host (yes/no)']) assert.equal(looksLikePrompt(yes), true, yes)
-  for (const no of ['', '\n', 'Continue? yes\nok 3', 'ok 12 - does it work?', 'Would you believe', '(y/n)\nrunning']) assert.equal(looksLikePrompt(no), false, no)
+  for (const yes of ['Go on? (y/n)', 'a\nProceed [Y/n] ', 'Are you sure you want this? \n', 'Press any key', 'press ENTER to go on', 'Do you agree?\u001b[0m ', '10%\rOverwrite?', 'Host (yes/no)',
+    'Overwrite? [y/N]', 'Proceed? (y/n) [n]: ', 'Continue? (yes) > ', 'Go (y/n)?', 'Continue?:', 'Press any key to continue . . .']) assert.equal(looksLikePrompt(yes), true, yes)
+  for (const no of ['', '\n', 'Continue? yes\nok 3', 'ok 12 - does it work?', 'Would you believe', '(y/n)\nrunning',
+    'Continue? yes', '(y/n) y', 'Go on? [Y/n] n', 'Host (yes/no) yes', 'Overwrite? [y/N] y', 'Proceed? (y/n) [n]: n']) assert.equal(looksLikePrompt(no), false, no)
 })
 
 test('a file kept open that grew under the same hour gave its sign now, and an hour ahead is not in the future', () => {
