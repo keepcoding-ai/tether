@@ -55,7 +55,7 @@ export function wire(api: TetherDaemon, doorOf: DoorOf, now: () => number = Date
         if (disposed) return
         const w = watches = new Watches({ door, board: (id) => store.get(id), emit: (n, p) => { api.events.emit(n, p, { to: 'person' }) }, now, log: (m) => api.log(m), env })
         orders = createOrderNotices({ delivery: api.delivery, reader: { door, now, env }, board: (id) => store.get(id), log: (m) => api.log(m) })
-        const offOpen = door.onOpen?.(() => { w.again() })
+        const offOpen = door.onOpen?.(() => { w.again(); orders?.again() })
         const offBoards = store.onChange((id, board) => {
           api.events.emit('board', board ? { id, board } : { id }, { to: 'person' })
           w.boardChanged(id, board)

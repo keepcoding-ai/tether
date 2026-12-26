@@ -38,8 +38,8 @@ export interface BoardsCtx { store: BoardsStore; door: BoardDoor; watches: Watch
   /** The notice of a changed order of a delivered list (2 s after the last move). */
   orders?: OrderNotices }
 
-/** What the boards need of the issues' door: the reads, and (when the door has them) the person's acts. */
-export type BoardDoor = Pick<IssuesDoor, 'list' | 'onChange'> & Partial<Pick<IssuesDoor, 'read' | 'resolve' | 'approve' | 'returnItem' | 'set' | 'close' | 'reopen' | 'desk' | 'suspend' | 'resume'>>
+/** What the boards need of the issues' door: the reads, and (when the door has them) the person's acts and the word that its record opened. */
+export type BoardDoor = Pick<IssuesDoor, 'list' | 'onChange'> & Partial<Pick<IssuesDoor, 'read' | 'resolve' | 'approve' | 'returnItem' | 'set' | 'close' | 'reopen' | 'desk' | 'suspend' | 'resume' | 'onOpen'>>
 
 export function mustBoard(c: Pick<BoardsCtx, 'store'>, id: string): BoardRecord {
   const b = c.store.get(id)

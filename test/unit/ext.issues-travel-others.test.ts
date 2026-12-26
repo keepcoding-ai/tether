@@ -44,6 +44,7 @@ function boards(home: string, door: ReturnType<typeof issuesReady>) {
   const verbs = new Map<string, VerbContribution>()
   const listeners: ((name: string, payload: any) => void)[] = []
   const events: { name: string; payload: any }[] = []
+  const sent: { slot: string; body: string }[] = []
   const none = { dispose: () => {} }
   let start!: () => void
   const subs = wire({
@@ -51,11 +52,12 @@ function boards(home: string, door: ReturnType<typeof issuesReady>) {
     events: { emit: (name: string, payload: unknown) => { events.push({ name, payload }); for (const l of listeners) l(name, payload) } },
     requests: { handle: (name: string, fn: never) => { handlers.set(name, fn); return none }, onConnClosed: () => none },
     verbs: { register: (v: VerbContribution) => { verbs.set(v.name, v); return none }, instructions: () => none },
+    delivery: { deliver: async (slot: string, msg: { body: string }) => { sent.push({ slot, body: msg.body }); return { id: `r${sent.length}`, slotId: slot, state: 'inside', at: '' } }, pending: () => [], cancel: () => false },
     onStarted: (l: () => void) => { start = l; return none },
   } as unknown as TetherDaemon, () => door)
   start()
   return {
-    events, verbs, listeners, ask: (name: string, args: unknown = {}): Promise<any> => handlers.get(name)!(args, { client: 'app', conn: 1 }),
+    events, sent, verbs, listeners, ask: (name: string, args: unknown = {}): Promise<any> => handlers.get(name)!(args, { client: 'app', conn: 1 }),
     dispose: () => { for (const s of subs) s.dispose() },
   }
 }
@@ -63,7 +65,7 @@ function boards(home: string, door: ReturnType<typeof issuesReady>) {
 test('a board opened with no record: refused in words, nothing of it lost, and its screen reads again by itself when the record opens', async () => {
   const m = machine('machine-a')
   homes.push(m.home)
-  const [one, , closed] = await record(m.home)
+  const [one, two, closed] = await record(m.home)
   let failing = true
   const cut = ({ path }: { path: string }): void => { if (failing) m.beforeWrite(cut); if (failing && path.endsWith('registro.json')) throw new Error('caiu') }
   const t = tether(m, { on: true })
@@ -72,8 +74,8 @@ test('a board opened with no record: refused in words, nothing of it lost, and i
   assert.equal((await t.still()).record, 'none')
 
   const { board } = await b.ask('create', { name: 'Tudo', filter: { mom: ['planning', 'impeded', 'doing', 'presenting', 'closed'] } })
-  const hand = { id: 'h_aaaaaaa', agent: 'a1', name: 'ana', ids: [one, closed], had: [one, closed], at: '2026-12-01T10:00:00.000Z', moved: [] }
-  await b.ask('set', { id: board.id, order: [closed, one] })
+  const hand = { id: 'h_aaaaaaa', agent: 'a1', name: 'ana', ids: [one, two, closed], had: [one, two, closed], at: '2026-12-01T10:00:00.000Z', moved: [] }
+  await b.ask('set', { id: board.id, order: [closed, one, two] })
   await b.ask('hands', { id: board.id, hands: [hand] })
 
   const client = new BoardsClient({ request: (name, args) => b.ask(name, args) as never, onEvent: (name, l) => { b.listeners.push((n, p) => { if (n === name) l(p) }); return { dispose: () => {} } } })
@@ -91,13 +93,22 @@ test('a board opened with no record: refused in words, nothing of it lost, and i
   assert.equal(said.isError, true)
   assert.match(said.text, /as issues estão sendo levadas/)
 
+  // The order moves with nothing to read it from: the agent that holds the list is told when the record opens.
+  await b.ask('set', { id: board.id, order: [closed, two, one] })
+  await new Promise((r) => setTimeout(r, 2300))
+  assert.deepEqual(b.sent, [])
+
   // The next try, by itself.
   failing = false
   await until(() => feed.state.status === 'ready')
   assert.equal((await t.state()).record, 'new')
   assert.deepEqual(feed.data.stages.flatMap((s) => feed.data.stage(s)!.issues.map((i) => i.title)).sort(), ['Dois', 'Fechada', 'Um'])
   const kept = (await b.ask('read', { id: board.id })).board
-  assert.deepEqual([kept.order, kept.hands], [[closed, one], [hand]])
+  assert.deepEqual([kept.order, kept.hands], [[closed, two, one], [hand]])
+  await until(() => b.sent.length > 0)
+  await new Promise((r) => setTimeout(r, 2300))
+  assert.deepEqual(b.sent.map((x) => x.slot), ['a1'], 'once')
+  assert.match(b.sent[0]!.body, /Dois[\s\S]*Um/)
   assert.deepEqual((await b.ask('handstate', { ids: [one, closed] })).issues.map((i: any) => i.title), ['Um', 'Fechada'])
   // What the board shows was built again too: a closed issue that changes is not new to it.
   b.events.length = 0

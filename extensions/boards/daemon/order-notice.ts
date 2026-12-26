@@ -9,7 +9,7 @@ import { ORDER_NOTICE_MS, orderNoticeOf, type HandItem } from '../hand-rules.ts'
 import { orderItems, sameOrder } from '../order-rules.ts'
 import type { BoardRecord } from '../schema.ts'
 import { scanSummaries } from './listing.ts'
-import { aboutBoard, type BoardDoor, type HandDelivery } from './ops.ts'
+import { aboutBoard, NO_RECORD, type BoardDoor, type HandDelivery } from './ops.ts'
 import type { Env } from '../filter-rules.ts'
 
 type Reader = { door: Pick<BoardDoor, 'list'>; now(): number; env?: Env }
@@ -50,6 +50,8 @@ export interface OrderNotices {
   touch(before: BoardRecord | undefined, after: BoardRecord | undefined): void
   /** The agent's delivery was ended or renewed (or the board is gone, no `agent`): nothing of the order is to be told, and a notice still waiting is taken back. */
   forget(board: string, agent?: string): void
+  /** The issues' record opened: the notices that were due with none to read go now. */
+  again(): void
   /** Resolves when every notice due so far was handed to the delivery, or failed. */
   idle(): Promise<void>
   /** Boards whose notice is waiting for its 2 s (the tests read it: it is 0 at rest). */
@@ -57,7 +59,8 @@ export interface OrderNotices {
   dispose(): void
 }
 
-interface Entry { timer: unknown; baseline: Promise<Map<string, HandItem[]> | undefined>; skip: Set<string> }
+/** `before`: the board as it was before the first move, to know its order when the record could not be read then. */
+interface Entry { timer: unknown; before: BoardRecord; baseline: Promise<Map<string, HandItem[]> | undefined>; skip: Set<string>; held?: true }
 
 export interface OrderDeps {
   delivery: HandDelivery | undefined
@@ -82,6 +85,9 @@ export function createOrderNotices(d: OrderDeps): OrderNotices {
   const ms = d.ms ?? ORDER_NOTICE_MS
   const entries = new Map<string, Entry>()
   const running = new Set<Promise<void>>()
+  /** The notice being made of each board: an end of the delivery meanwhile is said to it too. */
+  const firing = new Map<string, Entry>()
+  let disposed = false
   /** The last notice of ours for (board, agent) that may still wait in his queue. */
   const sent = new Map<string, string>()
   const key = (board: string, agent: string): string => `${board}\u0000${agent}`
@@ -93,14 +99,35 @@ export function createOrderNotices(d: OrderDeps): OrderNotices {
     try { if (d.delivery?.pending(agent).some((r) => r.id === receipt)) d.delivery.cancel(receipt) } catch { /* it already went */ }
   }
 
-  async function fire(id: string, e: Entry): Promise<void> {
+  function run(id: string, e: Entry): void {
     entries.delete(id)
+    firing.set(id, e)
+    const it = fire(id, e).finally(() => { running.delete(it); if (firing.get(id) === e) firing.delete(id) })
+    running.add(it)
+  }
+
+  /** No record is open to say the order: the notice waits for it, joined to one that came after. */
+  function hold(id: string, e: Entry): void {
+    if (disposed || firing.get(id) !== e) return
+    const newer = entries.get(id)
+    if (newer) { newer.before = e.before; newer.baseline = e.baseline; return }
+    entries.set(id, { ...e, timer: undefined, held: true })
+  }
+
+  async function fire(id: string, e: Entry): Promise<void> {
     const b = d.board(id)
     if (!b?.hands || b.hands.length === 0 || !d.delivery) return
     let baseline: Map<string, HandItem[]> | undefined
     try { baseline = await e.baseline } catch { baseline = undefined }
     let now: Map<string, HandItem[]>
-    try { now = await toldOrders(d.reader, d.board(id) ?? b) } catch (err) { d.log(`quadros: não consegui montar a nova ordem de ${id}: ${(err as Error).message}`); return }
+    try {
+      now = await toldOrders(d.reader, d.board(id) ?? b)
+      baseline ??= await toldOrders(d.reader, e.before)
+    } catch (err) {
+      if ((err as { code?: unknown } | null)?.code === NO_RECORD) { hold(id, e); return }
+      d.log(`quadros: não consegui montar a nova ordem de ${id}: ${(err as Error).message}`)
+      return
+    }
     for (const h of b.hands) {
       if (e.skip.has(h.agent)) continue
       const cur = now.get(h.agent) ?? []
@@ -120,29 +147,30 @@ export function createOrderNotices(d: OrderDeps): OrderNotices {
       let e = entries.get(after.id)
       if (!e) {
         const base = toldOrders(d.reader, before).catch(() => undefined)
-        e = { timer: undefined, baseline: base, skip: new Set() }
+        e = { timer: undefined, before, baseline: base, skip: new Set() }
         entries.set(after.id, e)
       } else timers.clear(e.timer)
       const entry = e
-      entry.timer = timers.set(() => {
-        const run = fire(after.id, entry)
-        running.add(run)
-        void run.finally(() => running.delete(run))
-      }, ms)
+      delete entry.held
+      entry.timer = timers.set(() => { run(after.id, entry) }, ms)
     },
     forget(board, agent) {
       const e = entries.get(board)
       if (agent === undefined) {
         if (e) { timers.clear(e.timer); entries.delete(board) }
+        firing.delete(board)
         for (const k of [...sent.keys()]) if (k.startsWith(`${board}\u0000`)) takeBack(board, k.slice(board.length + 1))
         return
       }
       e?.skip.add(agent)
+      firing.get(board)?.skip.add(agent)
       takeBack(board, agent)
     },
+    again() { for (const [id, e] of [...entries]) if (e.held) run(id, e) },
     async idle() { while (running.size > 0) await Promise.all(running) },
     get waiting() { return entries.size },
     dispose() {
+      disposed = true
       for (const e of entries.values()) timers.clear(e.timer)
       entries.clear()
     },
