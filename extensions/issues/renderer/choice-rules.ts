@@ -19,7 +19,7 @@ export function sideLine(key: SideKey, s: ConflictSide, now: number): string {
 /** A side's button says what happens: a part removed there stays removed; one removed in what stands comes back with the side written here. */
 export function pickText(key: SideKey, c: Pick<Conflict, SideKey>): string {
   const { removed } = c[key]
-  if (removed !== undefined) return CHOICE.leave[removed]
+  if (removed !== undefined) return removed === 'Removido' ? CHOICE.leave.Removido : CHOICE.leave.Removida
   return key === 'written' && c.standing.removed !== undefined ? CHOICE.bringBack : CHOICE.pick
 }
 /** What a screen reader hears of it: its words, which side, and of what. */

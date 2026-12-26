@@ -127,7 +127,7 @@ class Card {
 
   private above(long: LongAnswers, linkify: (text: string) => Node, now: number): HTMLElement[] {
     const { c } = this
-    const out = [make('h4', 'is-cx-t', c.label), ...(c.about ? [make('p', 'is-cx-a', linkify(c.about))] : [])]
+    const out: HTMLElement[] = [make('h4', 'is-cx-t', c.label), ...(c.about ? [make('p', 'is-cx-a', linkify(c.about))] : [])]
     if (this.gone) return [...out, this.say('is-cx-n', 'status', CHOICE.gone)]
     if (this.changed) out.push(this.say('is-cx-n', 'status', CHOICE_REFUSED['conflict-changed']!))
     const partings = c.fields.map((f) => partingOf(f.standing, f.written))
