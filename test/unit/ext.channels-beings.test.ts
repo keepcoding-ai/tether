@@ -278,7 +278,7 @@ describe('channels: beings as members', () => {
     const poll = await does(bia, 'poll', { canal: id, question: 'vamos?' })
     const asked = toldTo(caio).at(-1)!
     assert.equal(asked.kind, 'request')
-    const seq = Number(asked.data!.ref!.split('#')[1])
+    const seq = Number(String(asked.data!.ref).split('#')[1])
     assert.ok(poll)
     await does(caio, 'vote', { canal: id, poll: seq, vote: '1' })
     await does(davi, 'vote', { canal: id, poll: seq, vote: '1' })
