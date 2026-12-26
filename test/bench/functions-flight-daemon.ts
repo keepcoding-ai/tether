@@ -1,6 +1,8 @@
 // The tetherd of the functions bench flight (functions-flight.ts): the parts src/daemon/main.ts wires together. The parent
 // registered the beings before this started.
+import { subscribe } from 'node:diagnostics_channel'
 import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs'
+import type { IncomingMessage, ServerResponse } from 'node:http'
 import { userInfo } from 'node:os'
 import { join } from 'node:path'
 import { extensionCatalog } from '../../app/shared/ext-catalog.ts'
@@ -53,7 +55,25 @@ const leave = (): void => {
   setTimeout(() => process.exit(1), 15_000).unref()
 }
 process.on('disconnect', leave) // the flight died: nothing of it stays behind
-process.on('message', (m: { ask?: string }) => {
+/** The HTTP requests being answered now, of any server of this process. */
+const underWay = new Map<ServerResponse, IncomingMessage>()
+subscribe('http.server.request.start', message => {
+  const { request, response } = message as { request: IncomingMessage; response: ServerResponse }
+  underWay.set(response, request)
+  response.once('close', () => underWay.delete(response))
+})
+/** Breaks the connections of a being that have a request under way, as when the network falls. Returns the methods of those requests. */
+function drop(being: string): string[] {
+  const methods: string[] = []
+  for (const request of [...underWay.values()]) {
+    if (request.url?.split('?')[0] !== `/mcp/${being}`) continue
+    methods.push(request.method ?? '')
+    request.socket.destroy()
+  }
+  return methods
+}
+process.on('message', (m: { ask?: string; being?: string }) => {
+  if (m.ask === 'drop' && m.being) process.send!({ dropped: drop(m.being) })
   if (m.ask === 'verbs') process.send!({ verbs: door.verbs.list('mcp', 'being').map(({ verb }) => `${verb.ns}.${verb.name}`) })
 })
 

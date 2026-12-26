@@ -2,7 +2,8 @@
 // of them, `s t 1` only those and the ones they need.
 // A tetherd and an app of this worktree, hidden, on a home, a user folder and a pipe of their own, and an MCP client over
 // http://localhost that knows only `find`, `describe` and `run`: each function is reached by words. The steps s to z
-// and 1 to 8, which prove one function each, use the words of its id.
+// and 1 to 8, which prove one function each, use the words of its id. The step 9 proves how a wait for the app ends, and flies last:
+// it leaves the app closed.
 // It flies as two registered beings: `bench`, of total reach (every desk and the house), and `guest`, isolated. Their keys go from their private
 // files straight into the header, and are never printed.
 // It ends only the processes it started, by identity, and leaves its folder (C:/atrium/.tmp/functions-bench/<time>) in place.
@@ -72,7 +73,7 @@ const EXTENSIONS_ON = ['issues', 'boards', 'efforts', 'soul', 'regency']
 /** The steps whose work another one starts from, by letter. */
 const NEEDS: Record<string, string> = { g: 'f', h: 'f', i: 'g', j: 'f', k: 'd', l: 'a', m: 'fg', n: 'fgm', o: 'a', p: 'fgm', r: 'm' }
 const asked = process.argv.slice(2).flatMap(a => a.toLowerCase().split(',')).filter(Boolean)
-for (const a of asked) if (!/^[a-z1-8]$/.test(a)) throw new Error(`a step is one letter, a to z, or one digit, 1 to 8: ${a}`)
+for (const a of asked) if (!/^[a-z1-9]$/.test(a)) throw new Error(`a step is one letter, a to z, or one digit, 1 to 9: ${a}`)
 const flown = new Set(asked)
 for (const letter of flown) for (const n of NEEDS[letter] ?? '') flown.add(n) // a set grows while it is walked
 const flies = (name: string): boolean => flown.size === 0 || flown.has(name[0]!)
@@ -134,9 +135,9 @@ let seq = 0
 /** Every response body, as it came. */
 const answers: string[] = []
 
-async function rpc(method: string, params: Json, as = bench): Promise<Json> {
+async function rpc(method: string, params: Json, as = bench, ms = 40_000): Promise<Json> {
   const r = await fetch(`${url}/mcp/${as.id}`, {
-    method: 'POST', signal: AbortSignal.timeout(40_000),
+    method: 'POST', signal: AbortSignal.timeout(ms),
     headers: { 'content-type': 'application/json', accept: 'application/json', authorization: `Bearer ${as.key ?? readFileSync(as.keyPath, 'utf8').trim()}`, ...(as.session ? { 'mcp-session-id': as.session } : {}) },
     body: JSON.stringify({ jsonrpc: '2.0', id: ++seq, method, params }),
   })
@@ -148,8 +149,8 @@ async function rpc(method: string, params: Json, as = bench): Promise<Json> {
   need(!body.error, `${method}: ${body.error?.message}`)
   return body.result as Json
 }
-async function tool(name: 'find' | 'describe' | 'run', args: Json, as = bench): Promise<{ error: boolean; data: Json; text: string; content: Json[] }> {
-  const r = await rpc('tools/call', { name, arguments: args }, as)
+async function tool(name: 'find' | 'describe' | 'run', args: Json, as = bench, ms?: number): Promise<{ error: boolean; data: Json; text: string; content: Json[] }> {
+  const r = await rpc('tools/call', { name, arguments: args }, as, ms)
   return { error: r.isError === true, data: r.structuredContent as Json, text: String(r.content?.[0]?.text ?? ''), content: r.content ?? [] }
 }
 
@@ -300,6 +301,40 @@ async function land(): Promise<void> {
   console.log(`processes left of this run: ${left.length ? left.join(', ') : 'none'}; folder kept: ${run}`)
 }
 
+// ---------- the answers of the window, held ----------
+
+/** From now on what the window answers stops in the app's main process, act done, until `releaseAnswers` or the end of the app. */
+async function holdAnswers(): Promise<void> {
+  await app!.evaluate(({ ipcMain }) => {
+    const channel = 'functions:result'
+    const listeners = ipcMain.listeners(channel) as ((...args: any[]) => void)[]
+    const held: any[][] = []
+    ipcMain.removeAllListeners(channel)
+    ipcMain.on(channel, (...args: any[]) => { held.push(args) })
+    ;(globalThis as any).__flightHeld = {
+      count: () => held.length,
+      release: () => {
+        ipcMain.removeAllListeners(channel)
+        for (const l of listeners) ipcMain.on(channel, l)
+        for (const args of held.splice(0)) for (const l of listeners) l(...args)
+      },
+    }
+  })
+}
+const heldAnswers = (): Promise<number> => app!.evaluate(() => (globalThis as any).__flightHeld.count() as number)
+const releaseAnswers = async (): Promise<void> => { await app?.evaluate(() => { (globalThis as any).__flightHeld.release() }) }
+
+/** The app offers in waves (extensions register late): waits until the total stands still. */
+async function offersStill(): Promise<void> {
+  let total = -1
+  for (let same = 0, i = 0; same < 4 && i < 60; i++) {
+    const now = (await tool('find', { query: '', limit: 1 })).data.total as number
+    same = now === total ? same + 1 : 0
+    total = now
+    await sleep(500)
+  }
+}
+
 // ---------- the flight ----------
 
 async function flight(): Promise<void> {
@@ -315,14 +350,7 @@ async function flight(): Promise<void> {
   need(tools.join() === 'find,describe,run', `the entry has other tools: ${tools.join()}`)
   await within(45_000, 'app', startApp())
 
-  // The app offers in waves (extensions register late): the total has to stand still.
-  let total = -1
-  for (let same = 0, i = 0; same < 4 && i < 60; i++) {
-    const now = (await tool('find', { query: '', limit: 1 })).data.total as number
-    same = now === total ? same + 1 : 0
-    total = now
-    await sleep(500)
-  }
+  await offersStill()
 
   await step('a. registry counts', 30_000, async () => {
     const ids: string[] = []
@@ -1850,6 +1878,133 @@ async function flight(): Promise<void> {
     need(r.error && r.data.code === 'no-app', `answered ${short(r.data)}; the last window offers in tetherd's log: ${offered.join(', then ')}`)
     need(/open/i.test(r.data.message), `the message does not say what to open: ${r.data.message}`)
     return `no-app: ${r.data.message}`
+  })
+
+  // 9. how a wait for the app ends: by its answer, by the fall of the caller's connection, or by the end of the app. It flies after
+  // j and opens the app again when j closed it.
+
+  const waitDesk = async (): Promise<string> => {
+    if (!app) {
+      const offers = (): number => logLines().filter(l => l.includes('functions: window offers')).length
+      const before = offers()
+      await startApp()
+      await settled('the window of the new app offers its functions', () => offers() > before, 15_000)
+      await offersStill()
+    }
+    return makeDesk('Mesa da espera')
+  }
+  /** The input of a note with a mark of its own, and the notes on the disk that carry the mark: one for each time the act was done. */
+  const markedNote = (desk: string): { input: Json; made(): number } => {
+    const mark = `wait-${randomBytes(6).toString('hex')}`
+    return {
+      input: { desk, title: mark, text: `text of ${mark}` },
+      made: () => existsSync(notesFolder) ? readdirSync(notesFolder).filter(f => f.endsWith('.md') && readFileSync(join(notesFolder, f), 'utf8').includes(`text of ${mark}`)).length : 0,
+    }
+  }
+  /** Watches a call without waiting for it: `end` tells how it settled, a rejection included; undefined until then. */
+  function watchCall<T>(work: Promise<T>): { end(): { value: T } | { error: unknown } | undefined } {
+    let seen: { value: T } | { error: unknown } | undefined
+    work.then(value => { seen = { value } }, (error: unknown) => { seen = { error } })
+    return { end: () => seen }
+  }
+  const endText = (end: { value: unknown } | { error: unknown } | undefined): string => !end ? 'nothing' : 'error' in end ? String(end.error) : short(end.value)
+
+  await step('9a. an answer of the app that takes 35 s', 150_000, async () => {
+    const HOLD_MS = 35_000
+    const fn = await named('command.note.new')
+    const { input, made } = markedNote(await waitDesk())
+    const about = (words: string): string[] => logLines().filter(l => l.includes(`(${bench.id}): ${fn.id} ${words}`))
+    const [slowBefore, overBefore] = [about('is still waited for after').length, about('is no longer waited for').length]
+    await holdAnswers()
+    let ms = 0
+    let call: ReturnType<typeof watchCall<Awaited<ReturnType<typeof tool>>>>
+    try {
+      const at = Date.now()
+      call = watchCall(tool('run', { id: fn.id, input }, bench, 90_000).finally(() => { ms = Date.now() - at }))
+      await settled('the window answered', async () => (await heldAnswers()) === 1, 10_000)
+      await sleep(HOLD_MS - (Date.now() - at))
+      need(!call.end(), `the call ended before the app answered: ${endText(call.end())}`)
+    } finally { await releaseAnswers() }
+    await settled('the call is answered', () => call.end() !== undefined, 10_000)
+    const end = call.end()
+    need(end && 'value' in end, `the call failed: ${endText(end)}`)
+    const r = end.value
+    const result = r.data.output?.result as Json | undefined
+    need(!r.error && r.data.output.outcome === 'ran' && result?.pane && result.path, `answered ${short(r.data)}`)
+    need(ms >= HOLD_MS, `answered in ${ms} ms`)
+    need(readFileSync(result.path, 'utf8') === input.text && made() === 1, `the note of the answer is not the one asked for, or was made ${made()} times`)
+    await settled('the log tells that the wait is over', () => about('is no longer waited for').length === overBefore + 1)
+    const slow = about('is still waited for after')
+    need(slow.length === slowBefore + 1, `${slow.length - slowBefore} line(s) of the slow wait in tetherd's log`)
+    return `answered after ${ms} ms with the note ${result.path}; log: ${short(plainLine(slow.at(-1)!))}`
+  })
+
+  await step('9b. the connection of being-client falls with a call under way', 120_000, async () => {
+    interface Client { start(): Promise<unknown>; stop(): void; call(name: string, args?: Json): Promise<Json> }
+    const { BeingClient } = await import(new URL('../../clients/being/being-client.mjs', import.meta.url).href) as { BeingClient: new (o: Json) => Client }
+    const fn = await named('command.note.new')
+    const { input, made } = markedNote(await waitDesk())
+    const states: string[] = []
+    // It takes the connection of bench from the flight, which asks for it back at the end.
+    const caller = new BeingClient({
+      endpointFile: beingEndpointPath(home), keyFile: bench.keyPath, beingId: bench.id,
+      cursorStore: { load: async () => undefined, save: async () => {} }, onState: (s: string) => { states.push(s) },
+    })
+    try {
+      await within(15_000, 'being-client is online', caller.start())
+      await holdAnswers()
+      try {
+        const call = watchCall(caller.call('run', { id: fn.id, input }))
+        await settled('the window answered', async () => (await heldAnswers()) === 1, 10_000)
+        need(!call.end(), `the call ended before the fall: ${endText(call.end())}`)
+        const from = states.length
+        const dropped = fromDaemon<string[]>('dropped')
+        daemon!.send({ ask: 'drop', being: bench.id })
+        const methods = await dropped
+        need([...methods].sort().join() === 'GET,POST', `the connections broken had ${short(methods)}, not the events and the call`)
+        await settled('the call ends', () => call.end() !== undefined, 10_000)
+        const end = call.end()
+        need(end && 'error' in end, `the call was answered: ${endText(end)}`)
+        const error = end.error as Error & { code?: unknown }
+        need(error.code === 'call-outcome-unknown', `the call failed with ${short(error.code)}: ${error.message}`)
+        await settled('being-client is online again', () => states.slice(from).includes('offline') && states.at(-1) === 'online', 20_000)
+        // The new connection takes calls, and a call sent again would go out with it.
+        const found = await within(10_000, 'find by being-client', caller.call('find', { query: '', limit: 1 }))
+        need(found.isError !== true, `find after the fall: ${short(found)}`)
+        await sleep(3_000)
+        need(await heldAnswers() === 1 && made() === 1, `the window answered ${await heldAnswers()} time(s) and there are ${made()} notes: the call was sent again`)
+        return `${error.code}: ${short(error.message)}; then ${states.slice(from).join(', ')}; the act was done once`
+      } finally { await releaseAnswers() }
+    } finally {
+      caller.stop()
+      bench.session = undefined
+      await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'functions-flight', version: '1' } })
+    }
+  })
+
+  await step('9c. the app ends with a call under way', 120_000, async () => {
+    const fn = await named('command.note.new')
+    const desk = await waitDesk()
+    const { input, made } = markedNote(desk)
+    await holdAnswers()
+    const call = watchCall(tool('run', { id: fn.id, input }, bench, 90_000))
+    try {
+      await settled('the window answered', async () => (await heldAnswers()) === 1, 10_000)
+      need(!call.end(), `the call ended before the app did: ${endText(call.end())}`)
+    } catch (e) { await releaseAnswers(); throw e }
+    await closeApp()
+    await settled('the call is answered', () => call.end() !== undefined, 15_000)
+    const end = call.end()
+    need(end && 'value' in end, `the call failed: ${endText(end)}`)
+    const gone = end.value
+    need(gone.error && gone.data.code === 'app-gone', `answered ${short(gone.data)}`)
+    need(/may or may not have been done/.test(gone.data.message) && !/nothing (was|has been)/i.test(gone.data.message), `the text of app-gone: ${gone.data.message}`)
+    need(made() === 1, `the act under way was done ${made()} times`)
+    const after = markedNote(desk)
+    const away = await tool('run', { id: fn.id, input: after.input })
+    need(away.error && away.data.code === 'no-app' && /nothing was run/i.test(away.data.message), `with the app away: ${short(away.data)}`)
+    need(after.made() === 0, 'the call made with the app away was done')
+    return `app-gone: ${gone.data.message} (the note was on the disk); then no-app: ${away.data.message}`
   })
 }
 
