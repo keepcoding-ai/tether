@@ -194,7 +194,7 @@ export interface SayInput {
 }
 
 /** `channels round`: a page of the targets of the round `seq` with their state, and its counters; `close` closes it first. */
-export interface RoundInput { seq: number; state?: RoundFilter; cursor?: string; limit?: number; close?: boolean }
+export interface RoundInput { seq: number; state?: RoundFilter; cursor?: string; limit?: number; close?: boolean; by?: ActVia['by'] }
 /** A round as its owner sees it: everything but the targets, which come in `page`. */
 export interface RoundView { round: Omit<Round, 'members'>; open: boolean; page: RoundPage }
 /** Event `round`: a round opened, moved (batched: one timer for the whole tether) or closed. Counters only, never who. */
@@ -2095,7 +2095,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
           round = (await closeRound(ch, input.seq, 'owner')) ?? round
           // A poll's round: its poll closes with it, by its author's hand.
           const p = ch.polls?.[String(input.seq)]
-          if (p) await closePoll(ch, p, { by: 'author', closer: personOf(who) })
+          if (p) await closePoll(ch, p, { by: 'author', closer: authorOf(who, input) })
           arm()
         }
         const { members: _targets, ...head } = round
