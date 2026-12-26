@@ -45,6 +45,7 @@ const SECTION_ACTIONS: Record<string, SectionAction[]> = {
   'core/Atualizações': [{ label: 'Procurar agora', icon: 'arrow-clockwise', command: UPDATE_ACTION }],
   'core/Tema': [{ label: 'Tema do Tether…', icon: 'palette', command: 'terminal.theme', description: 'Cores do terminal; fonte, tamanho e ligaduras do terminal e dos editores.' }],
   'core/Sincronização': [{ label: 'Senha da sincronização…', icon: 'lock-key', command: 'sync.passphrase', description: 'Criar, digitar numa máquina nova ou trocar a senha que tranca, no repositório, a chave do endereço e do título das abas.' }],
+  'sync/Sincronização': [{ label: 'O que eu crio viaja…', icon: 'arrows-left-right', command: 'sync.travels', description: 'O que já foi para as suas outras máquinas, o que está indo e o que espera você, tipo por tipo.' }],
   'core/Confirmações': [{ label: 'Voltar a perguntar antes de fechar painéis', icon: 'arrow-clockwise', command: 'confirmations.restore', description: 'Os painéis em que você marcou "não perguntar de novo" voltam a pedir confirmação antes de fechar.' }],
 }
 /** Sections that hold only actions (no setting declares them), placed after the node's own sections. */

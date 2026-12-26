@@ -41,3 +41,60 @@ dialog.ask.sync-pass .sync-pass-link:hover, dialog.ask.sync-pass .sync-pass-link
 dialog.ask.sync-pass .sync-pass-submit { background: var(--accent); color: var(--bg); border: 1px solid transparent; border-radius: 6px; padding: 5px 14px; font: inherit; font-weight: 600; cursor: pointer; }
 dialog.ask.sync-pass .sync-pass-submit:disabled, dialog.ask.sync-pass .cancel:disabled { opacity: .6; cursor: default; }
 dialog.ask.sync-pass .sync-pass-submit:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* The screen "O que eu crio viaja" (renderer/travels-view.ts). It is laid out by its own width: the pane may be a narrow column. */
+.sync-tv-pane { height: 100%; overflow-y: auto; background: var(--bg); color: var(--fg); font: 13px/1.5 var(--ui); container-type: inline-size; }
+.sync-tv { max-width: 760px; margin: 0 auto; padding: 24px 24px 32px; }
+.sync-tv p, .sync-tv h1, .sync-tv h2 { margin: 0; overflow-wrap: anywhere; }
+.sync-tv h1 { font-size: 18px; font-weight: 600; }
+.sync-tv h2 { font-size: 13.5px; font-weight: 600; }
+.sync-tv .ph { flex: none; width: 16px; height: 16px; margin-top: 2px; }
+.sync-tv button { padding: 4px 12px; border-radius: 5px; white-space: nowrap; }
+.sync-tv button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.sync-tv button[aria-disabled] { opacity: .55; cursor: default; }
+.sync-tv button[aria-busy] { cursor: progress; }
+.sync-tv-about { margin-top: 2px !important; color: var(--fg-dim); }
+.sync-tv-box { display: flex; align-items: flex-start; gap: 10px; margin-top: 14px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-2); }
+.sync-tv-box p { flex: 1; min-width: 0; }
+.sync-tv-box.warn > .ph { color: var(--warn); }
+.sync-tv-box button { align-self: center; }
+.sync-tv-rows { margin-top: 18px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-2); }
+.sync-tv-none { padding: 14px; color: var(--fg-dim); }
+.sync-tv-row { padding: 14px; outline: none; }
+.sync-tv-row + .sync-tv-row { border-top: 1px solid var(--border); }
+.sync-tv-main { display: flex; align-items: flex-start; gap: 10px; }
+.sync-tv-main > .ph { color: var(--fg-dim); }
+.sync-tv-text, .sync-tv-wait-text { flex: 1; min-width: 0; }
+.sync-tv-line { font-variant-numeric: tabular-nums; }
+.sync-tv-line.dim, .sync-tv-will { color: var(--fg-dim); }
+.sync-tv-line.ok { color: var(--ok); }
+.sync-tv-line.warn { color: var(--warn); }
+.sync-tv-will { margin-top: 2px !important; }
+.sync-tv-bar { height: 4px; margin-top: 6px; max-width: 320px; border-radius: 2px; overflow: hidden; background: var(--bg-hover-2); }
+.sync-tv-bar i { display: block; height: 100%; border-radius: 2px; background: var(--accent); transition: width var(--motion-fast, 160ms); }
+@media (prefers-reduced-motion: reduce) { .sync-tv-bar i { transition: none; } }
+.sync-tv-acts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.sync-tv-acts:empty { display: none; }
+.sync-tv-waits { list-style: none; margin: 10px 0 0 26px; padding: 0; }
+.sync-tv-waits li { display: flex; align-items: flex-start; gap: 8px; padding: 8px 0; border-top: 1px solid var(--border); }
+.sync-tv-waits li > .ph { color: var(--warn); }
+.sync-tv-waits li[data-wait="stays"] > .ph { color: var(--fg-dim); }
+.sync-tv-waits p { color: var(--fg-dim); }
+.sync-tv .sync-tv-name { display: block; max-width: 100%; padding: 0; border: 0; background: none; overflow: hidden; text-overflow: ellipsis; text-align: left; font-weight: 600; }
+.sync-tv button.sync-tv-name:hover { text-decoration: underline; }
+.sync-tv-row > button[data-f="more"], .sync-tv-more { margin-left: 26px; }
+.sync-tv-more { color: var(--fg-dim); }
+.sync-tv .sync-tv-fail { color: var(--err); }
+div.sync-tv-fail { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 8px 0 0 26px; }
+header > .sync-tv-fail { margin-top: 10px; }
+.sync-tv-foot { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin-top: 14px; color: var(--fg-dim); font-size: 12px; }
+.sync-tv-foot button { margin-top: 6px; }
+.sync-tv-spoken { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+@container (max-width: 520px) {
+  .sync-tv { padding: 16px 12px 24px; }
+  .sync-tv-main, .sync-tv-waits li, .sync-tv-box { flex-wrap: wrap; }
+  .sync-tv-main > .sync-tv-text, .sync-tv-waits .sync-tv-wait-text, .sync-tv-box p { flex-basis: calc(100% - 26px); }
+  .sync-tv-main > .sync-tv-acts, .sync-tv-waits .sync-tv-acts, .sync-tv-box button { margin-left: 26px; justify-content: flex-start; }
+  .sync-tv-waits { margin-left: 0; }
+  .sync-tv-row > button[data-f="more"], .sync-tv-more { margin-left: 0; }
+}

@@ -4,7 +4,7 @@
 // `when` in code so it shows only when it serves. The sync passphrase's wizard (passphrase-form.ts) opens once after a
 // connection (create it on the first machine, type it on a new one) and from the popover or "Senha da sincronização…". The state comes from main's `state` event: no polling here. The texts and rules
 // are rules.ts (unit-tested).
-import type { TetherUi } from '../../app/renderer/ext-api.ts'
+import type { PaneType, TetherUi } from '../../app/renderer/ext-api.ts'
 import type { StatusHandle } from '../../app/renderer/status-rules.ts'
 import { icon } from '../../app/renderer/icons.ts'
 import { commandFromContribution } from '../../app/renderer/commands.ts'
@@ -13,7 +13,12 @@ import { toDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import { withInput } from '../command-input.ts'
 import { syncActs } from './agent-acts.ts'
 import type { SyncChannels } from './ipc.ts'
-import { CMD, STATUS_ID, manifest } from './manifest.ts'
+import { TRAVELS_LAYOUT } from './layouts.ts'
+import { CMD, EXT_ID, STATUS_ID, TRAVEL_KEY, manifest } from './manifest.ts'
+import { travelFeed } from './renderer/travel-feed.ts'
+import { TravelNotice, Travels } from './renderer/travels.ts'
+import { offDialog } from './renderer/travels-rules.ts'
+import { TravelsPane, travelsTab } from './renderer/travels-view.ts'
 import { EMPTY_VIEW, URL_PICK, askAfterConnect, connectAvailable, disconnectDialog, failedDialog, keyringOf, looksLikeGitUrl, newPassphraseProblem, nowAvailable, passDoneDialog, passFormOf, passphraseAvailable, passphraseButton, passphraseFlowOf, popoverOf, stateOf, statusVisible, titleOf, urlRow, type PassphraseOp, type PassphraseRequest, type SyncView } from './rules.ts'
 import { openPassForm, type PassSubmit, type PassValues } from './passphrase-form.ts'
 
@@ -21,10 +26,16 @@ export { manifest } from './manifest.ts'
 
 /** Set from a connection until its passphrase step ends; in sessionStorage because the connection may reload the window. */
 const ASK_KEY = 'tether.sync.askAfterConnect'
+/** What the notice of what travels already told, in localStorage: it holds from one start to the next. */
+const TOLD_KEY = 'tether.sync.travels.told'
+/** How long the rows have to answer before the one notice speaks for all. */
+const NOTICE_AFTER = 1500
 
 export function activate(ui: TetherUi): IDisposable[] {
   const ipc = ui.ipc<SyncChannels>()
   let view: SyncView = { ...EMPTY_VIEW }
+  /** Main said how the link is. */
+  let known = false
   let handle: StatusHandle | undefined
   let acting = false
   let asking = false
@@ -86,7 +97,14 @@ export function activate(ui: TetherUi): IDisposable[] {
     } else if (handle) { handle.dispose(); handle = undefined }
   }
 
-  const apply = (v: SyncView): void => { view = v; syncIcon(); void askPending() }
+  const apply = (v: SyncView): void => {
+    const linked = known && view.connected
+    view = v
+    known = true
+    syncIcon()
+    if (linked !== v.connected) travels.changed()
+    void askPending()
+  }
 
   const act = async <T>(fn: () => Promise<T>): Promise<T> => {
     acting = true
@@ -164,6 +182,65 @@ export function activate(ui: TetherUi): IDisposable[] {
     else await ui.dialogs.ask(failedDialog('Não deu para desconectar', r.message))
   }
 
+  // What she creates, going to her other machines: the rows are the extensions' (renderer/travel-feed.ts).
+  let on = ui.settings.get<boolean>(TRAVEL_KEY) === true
+  const travels = new Travels({
+    feed: travelFeed,
+    on: () => on,
+    save: async (key, value) => {
+      const r = await ui.configuration.set(`extensions.${EXT_ID}.${key}`, value)
+      if (!r.ok) throw new Error(r.message)
+      if (key === TRAVEL_KEY) on = value
+    },
+    linked: () => (known ? view.connected : undefined),
+    connect: () => { void connect() },
+    sureOff: async () => (await ui.dialogs.ask(offDialog())).choice === 'off',
+    wait: ms => new Promise(r => { setTimeout(r, ms) }),
+  })
+  const panes = new Map<string, TravelsPane>()
+  const showTravels = (): void => {
+    const id = ui.panes.peekScreen(TRAVELS_LAYOUT.id)
+    if (id) requestAnimationFrame(() => ui.panes.focus(id))
+  }
+  const notice = new TravelNotice({
+    travels,
+    told: {
+      read: () => { try { const v: unknown = JSON.parse(localStorage.getItem(TOLD_KEY) ?? '[]'); return Array.isArray(v) ? v.map(String) : [] } catch { return [] } },
+      write: keys => { try { localStorage.setItem(TOLD_KEY, JSON.stringify(keys)) } catch { /* storage unavailable: told again at the next start */ } },
+    },
+    watched: () => [...panes.values()].some(p => p.shown),
+    show: text => { ui.toast.show({ text, ms: 12_000, action: { label: 'Ver', run: showTravels } }) },
+    later: run => { const t = setTimeout(run, NOTICE_AFTER); return () => { clearTimeout(t) } },
+  })
+  const travelsType: PaneType = {
+    ...TRAVELS_LAYOUT, hasSlot: false, icon: 'arrows-left-right',
+    create: () => {
+      const pane = new TravelsPane(travels)
+      const init = pane.init.bind(pane), dispose = pane.dispose.bind(pane)
+      pane.init = p => { init(p); panes.set(pane.id, pane) }
+      pane.dispose = () => { dispose(); if (panes.get(pane.id) === pane) panes.delete(pane.id) }
+      return pane
+    },
+    tab: travelsTab(id => { ui.panes.close(id) }),
+    has: id => panes.has(id),
+    work: { none: 'what the extensions say of their own things, asked again when it is seen; each answer is saved as it is given' },
+    tabMenu: (id, x, y) => {
+      ui.menus.context(x, y, [
+        { id: 'sync.travels-move', sameAs: 'pane.move', icon: 'arrow-square-out', label: 'Mover…', run: () => ui.panes.move(id) },
+        'sep',
+        { id: 'sync.travels-close', sameAs: 'pane.close', icon: 'x', label: 'Fechar', run: () => ui.panes.close(id) },
+      ])
+    },
+    focus: id => panes.get(id)?.focus(),
+  }
+  /** With the setting off not one request is made for the notice; the screen asks when it is opened. */
+  const lookIfOn = (): void => { if (on) void travels.look() }
+  const travelSubs = [
+    ui.panes.register(travelsType),
+    ui.daemon.onConnected?.(lookIfOn),
+    ui.settings.onChange(TRAVEL_KEY, v => { if ((v === true) === on) return; on = v === true; travels.changed(); lookIfOn() }),
+  ]
+
   const taken = <T extends { ok: true; view: SyncView } | { ok: false }>(r: T): T => { if (r.ok) apply(r.view); return r }
   const acts = syncActs({
     view: () => view,
@@ -184,6 +261,7 @@ export function activate(ui: TetherUi): IDisposable[] {
       })),
       when: () => passphraseAvailable(view),
     },
+    commandFromContribution(declared(CMD.travels), showTravels),
   )
 
   const onState = ipc.on('state', apply)
@@ -191,5 +269,5 @@ export function activate(ui: TetherUi): IDisposable[] {
 
   ui.test.expose('sync', { view: (): SyncView => view, visible: (): boolean => handle !== undefined })
 
-  return [commands, onState, toDisposable(() => { handle?.dispose(); handle = undefined })]
+  return [commands, onState, ...travelSubs.filter(s => s !== undefined), notice, toDisposable(() => { travels.dispose() }), toDisposable(() => { handle?.dispose(); handle = undefined })]
 }

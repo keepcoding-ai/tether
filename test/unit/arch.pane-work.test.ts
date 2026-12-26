@@ -27,6 +27,7 @@ const NOTHING_TO_LOSE = [
   'extensions/quick-actions/renderer.ts QUICK_ACTIONS_LAYOUT',
   'extensions/remote/renderer.ts DEVICES_LAYOUT',
   'extensions/search/renderer/preview-panel.ts REPLACE_PREVIEW_LAYOUT',
+  'extensions/sync/renderer.ts TRAVELS_LAYOUT',
 ]
 /** The only type that may ignore content that can be lost. Nothing else enters here. */
 const MAY_LOSE = `${NOTE} htmlPreviewLayout`

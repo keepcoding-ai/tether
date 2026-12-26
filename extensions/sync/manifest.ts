@@ -4,6 +4,7 @@
 // (authentication, git missing) and a `tether doctor` line. Ids never change.
 import type { ExtensionManifest } from '../types.ts'
 import { CONNECT_INPUT, PASSPHRASE_INPUT } from './agent-acts.ts'
+import { TRAVELS_LAYOUT, TRAVELS_TITLE } from './layouts.ts'
 
 export const EXT_ID = 'sync'
 
@@ -15,6 +16,7 @@ export const CMD = {
   connect: 'sync.connect',
   now: 'sync.now',
   passphrase: 'sync.passphrase',
+  travels: 'sync.travels',
 } as const
 
 /** The setting that makes what the person creates travel (`extensions.sync.travel`, read by travels.ts): saved in settings.json, never renamed. */
@@ -40,7 +42,7 @@ export const manifest: ExtensionManifest = {
       [TRAVEL_KEY]: {
         type: 'boolean', default: false, order: 1,
         title: TRAVEL_TITLE,
-        description: 'Hoje viajam as issues e os workflows: vão para o repositório da sincronização e aparecem nas suas outras máquinas. Os outros tipos (notas, quadros) o tether só leva depois de perguntar: ele pergunta a você antes da primeira ida de cada um. O registro de hoje das issues fica inteiro nesta máquina, sem mudança. Vale a partir do próximo início do tether: antes de levar qualquer coisa, ele procura segredos nos textos e pergunta a você sobre cada um. Vale também para as suas outras máquinas: cada uma leva o que é dela no próximo início. Depois de levadas, desligar não traz as issues de volta: o registro novo continua em uso, porque o que foi feito desde então só está nele.',
+        description: 'Hoje viajam as issues e os workflows: vão para o repositório da sincronização e aparecem nas suas outras máquinas. Os outros tipos (notas, quadros) o tether só leva depois de perguntar: ele pergunta a você antes da primeira ida de cada um. O registro de hoje das issues fica inteiro nesta máquina, sem mudança. Vale a partir do próximo início do tether: antes de levar qualquer coisa, ele procura segredos nos textos e pergunta a você sobre cada um. Vale também para as suas outras máquinas: cada uma leva o que é dela no próximo início. Depois de levadas, desligar não traz as issues de volta: o registro novo continua em uso, porque o que foi feito desde então só está nele. Dos outros tipos, desligar para de levar e de trazer: tudo o que está aqui fica, e o que já foi enviado continua no repositório.',
         houseEffect: 'From the next start of the tether, every issue and shared workflow of the house is carried to the repository of the sync, on her other machines too (each carries its own at its next start), and every agent reads and writes them there; turning it off afterwards does not bring them back. Other kinds of things ask her before their first trip.',
       },
       [TRAVEL_KIND_KEYS.notes]: {
@@ -63,7 +65,9 @@ export const manifest: ExtensionManifest = {
       { command: CMD.now, title: 'Sincronizar agora', category: CATEGORY, icon: 'arrows-clockwise', scope: 'house', houseEffect: 'It sends the profiles, desks, preferences and shortcuts of this house to the git repository and takes in what the person\'s other computers sent.' },
       // Create (first machine), type (a new machine), change, or make a new one when forgotten: by the repo's state.
       { command: CMD.passphrase, title: 'Senha da sincronização…', input: PASSPHRASE_INPUT, description: 'Use it to create, give, change or remake the password of the sync, once this house is linked to a repository. Nothing of what is given is repeated in the answer.', category: CATEGORY, icon: 'lock-key', scope: 'house', secret: true, houseEffect: 'It is the password that protects what the person\'s computers share: changing it affects all of them.' },
+      { command: CMD.travels, title: `${TRAVELS_TITLE}…`, description: 'Use it to show the person, per kind of thing, what went to her other computers, what is going and what waits for her answer. It only opens the screen.', category: CATEGORY, icon: 'arrows-left-right', scope: 'house' },
     ],
+    paneTypes: [TRAVELS_LAYOUT],
     status: [{ id: STATUS_ID, icon: 'arrows-clockwise', order: 55 }],
   },
 }
