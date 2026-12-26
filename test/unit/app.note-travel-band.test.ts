@@ -186,7 +186,7 @@ describe('a note that did not arrive', () => {
   })
 
   test('the watcher alone is enough too', async () => {
-    rig.awaits = async () => 'waiting'
+    rig.awaits = async (): Promise<'removed' | 'waiting'> => 'waiting'
     const n = await rig.note()
     assert.equal(waits(n), true)
     assert.deepEqual(rig.watched, [rig.path])
