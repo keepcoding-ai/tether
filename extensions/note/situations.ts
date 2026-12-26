@@ -38,20 +38,25 @@ export function noteSaveAsFailedSituation(reason: string): DialogSpec {
 
 /**
  * The note's file changed on disk while the editor holds edits not yet written. What it communicates: "two
- * versions exist; keeping one loses the other."
+ * versions exist; keeping one loses the other." For a note that travels (`both`), the version may be of another machine,
+ * and keeping the two is offered first.
  */
-export function noteConflictSituation(path: string): DialogSpec {
+export function noteConflictSituation(path: string, both = false): DialogSpec {
   return {
     situation: 'note-conflict',
     tone: 'warn',
     icon: 'warning',
     title: 'Esta nota mudou fora do Tether',
-    message: 'O arquivo foi alterado por outro programa enquanto você editava aqui. As duas versões são diferentes.',
+    message: both
+      ? 'O arquivo foi alterado por outro programa, ou chegou de outra máquina, enquanto você editava aqui. As duas versões são diferentes.'
+      : 'O arquivo foi alterado por outro programa enquanto você editava aqui. As duas versões são diferentes.',
     context: { icon: 'note-pencil', name: folderName(path), lines: [path] },
     choices: [
-      { id: 'keep', icon: 'pencil-simple', label: 'Manter o que está no editor', consequence: 'O texto daqui é gravado por cima do arquivo; a versão de fora se perde.', tone: 'safe' },
+      ...(both ? [{ id: 'both', icon: 'check', label: 'Guardar as duas', consequence: 'A versão de fora fica nesta nota; o que está no editor vira outra nota, ao lado dela na pasta.', tone: 'safe' as const }] : []),
+      { id: 'keep', icon: 'pencil-simple', label: 'Manter o que está no editor', consequence: 'O texto daqui é gravado por cima do arquivo; a versão de fora se perde.', tone: both ? 'neutral' : 'safe' },
       { id: 'reload', icon: 'arrow-clockwise', label: 'Carregar a versão do disco', consequence: 'O editor passa a mostrar o arquivo como está; o que você digitou e não foi gravado se perde.', tone: 'destructive' },
     ],
+    ...(both ? { defaultChoice: 'both' } : {}),
     cancelLabel: 'Decidir depois',
     guardTyping: true,
   }

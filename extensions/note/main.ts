@@ -16,6 +16,9 @@ import { readImage } from '../../app/main/image-files.ts'
 import { canonicalDir } from '../../src/core/paths-sync.ts'
 import type { IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import type { NoteChannels } from './ipc.ts'
+import { writeBeside } from './beside.ts'
+import type { NotesTravel } from './travel-rules.ts'
+import { FolderWatch } from './watch-folder.ts'
 
 export { manifest } from './manifest.ts'
 
@@ -38,6 +41,21 @@ export function activate(main: TetherMain): IDisposable[] {
       setTestNet: (net: Parameters<HtmlPreviews['setTestNet']>[0]) => htmlPreviews.setTestNet(net),
       egressBlocked: () => htmlPreviews.egressBlocked(),
     }
+  }
+  // While "Minhas notas" travels, tetherd hears of every change there (its state says whether, and which folder).
+  const travelling = new FolderWatch(() => { main.daemon.request('travel-touched').catch(() => { /* tetherd away: it looks at the folder when it starts */ }) })
+  let asking = false
+  let again = false
+  const followTravel = async (): Promise<void> => {
+    if (asking) { again = true; return }
+    asking = true
+    try {
+      do {
+        again = false
+        const s = await main.daemon.request<NotesTravel>('travel')
+        travelling.follow(s.state === 'on' && !s.elsewhere ? s.folder : undefined, s.gone?.why === 'folder')
+      } while (again)
+    } catch { /* tetherd away, or one that has no such request: asked again on the next connection */ } finally { asking = false }
   }
   const declined = (): string[] => {
     const list = main.state.get<unknown>('gitignoreDeclined')
@@ -78,6 +96,7 @@ export function activate(main: TetherMain): IDisposable[] {
     ipc.handle('read', path => isPath(path) ? readNote(path) : { ok: false, missing: false, message: 'Caminho inválido.' }),
     ipc.handle('readImage', path => isPath(path) && isImagePath(path) ? readImage(path) : { ok: false, missing: false, message: 'Só abro arquivos de imagem.' }),
     ipc.handle('write', (path, text) => isPath(path) && typeof text === 'string' ? writeNote(path, text) : { ok: false, message: 'Caminho inválido.' }),
+    ipc.handle('writeBeside', (path, text) => isPath(path) && typeof text === 'string' ? writeBeside(path, text) : { ok: false, message: 'Caminho inválido.' }),
     ipc.on('flush', (path, text) => { if (isPath(path) && typeof text === 'string') void writeNote(path, text) }),
     // The watches follow in the renderer (the note's `setPath`, a preview's retarget): each holder moves its own.
     ipc.handle('rename', (from, to) => isPath(from) && isPath(to) ? renameNote(from, to) : { ok: false, message: 'Caminho inválido.' }),
@@ -116,6 +135,8 @@ export function activate(main: TetherMain): IDisposable[] {
     ipc.on('htmlClose', partition => htmlPreviews.close(partition)),
     // Every app window's webviews become isolated previews (nothing else may be a webview).
     main.webviews.guard(host => guardHtmlPreviews(host, htmlPreviews)),
-    { dispose: () => { void htmlPreviews.dispose(); watchers.close() } },
+    main.daemon.onConnected(() => { void followTravel() }),
+    main.daemon.onEvent('travel', () => { void followTravel() }),
+    { dispose: () => { void htmlPreviews.dispose(); watchers.close(); travelling.dispose() } },
   ]
 }

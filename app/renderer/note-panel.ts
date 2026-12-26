@@ -86,7 +86,9 @@ export interface NoteHost {
   /** The text on disk and in the editor drifted apart or met again: the tab's mark follows. */
   onDirtyChange(panel: NotePanel): void
   /** The file changed outside while edits are pending here: the person decides (undefined: closed without a choice). */
-  askConflict(panel: NotePanel): Promise<'keep' | 'reload' | undefined>
+  askConflict(panel: NotePanel): Promise<'keep' | 'reload' | 'both' | undefined>
+  /** The answer `both`: `text` becomes a new file beside the note, which then shows the disk's. Only a host that offers the answer has it. */
+  keepBeside?(panel: NotePanel, text: string): Promise<{ ok: true } | { ok: false; message: string }>
   /** "Salvar como…" did not happen: tells the person why; resolves when it was read. */
   saveAsFailed(reason: string): Promise<void>
   /** The text in the editor changed, finished loading, or the editor went away: a preview of the file follows. */
@@ -188,7 +190,7 @@ export interface NoteSnapshot {
   error: string | undefined
 }
 
-type ConflictChoice = 'keep' | 'reload' | undefined
+type ConflictChoice = 'keep' | 'reload' | 'both' | undefined
 
 /** True while a disk reload is applied to the shared model: the markdown views mirroring it flash the changed lines. */
 let diskReloading = false
@@ -249,6 +251,16 @@ function noteFileOf(model: monaco.editor.ITextModel): NoteFile {
   let file = noteFiles.get(model)
   if (!file) { file = newNoteFile(); noteFiles.set(model, file) }
   return file
+}
+
+/** What the extension has to say over a note, with what the person can do about it (`setBand`). */
+export interface NoteBandView {
+  /** The same key is the same thing said: its buttons are not drawn again under the person's hand. */
+  key: string
+  title: string
+  text: string
+  /** A run that rejects shows its words in the band; meanwhile no button works. */
+  buttons: readonly { label: string; run(): void | Promise<void> }[]
 }
 
 interface NoticeRow { row: HTMLElement; show(title: string, text: string): void; hide(): void }
@@ -326,7 +338,9 @@ export class NotePanel implements IContentRenderer, PaneWork {
   /** The card over the editor. */
   private readonly state: { root: HTMLElement; icon: HTMLElement; title: HTMLElement; text: HTMLElement; retry: HTMLButtonElement }
   /** The rows above the editor. */
-  private readonly notices: { conflict: NoticeRow; failure: NoticeRow }
+  private readonly notices: { conflict: NoticeRow; failure: NoticeRow; band: NoticeRow }
+  private bandKey: string | undefined
+  private bandButtons: HTMLButtonElement[] = []
   private file = newNoteFile()
   private wasDirty = false
   private saveTimer: ReturnType<typeof setTimeout> | undefined
@@ -364,12 +378,12 @@ export class NotePanel implements IContentRenderer, PaneWork {
     this.state = { root, icon: ic, title, text, retry }
     const notices = document.createElement('div'); notices.className = 'note-notices'
     notices.setAttribute('role', 'status')
-    this.notices = { conflict: noticeRow('conflict'), failure: noticeRow('failure') }
+    this.notices = { conflict: noticeRow('conflict'), failure: noticeRow('failure'), band: noticeRow('band') }
     const resolve = document.createElement('button'); resolve.type = 'button'
     resolve.textContent = 'Resolver'
     resolve.addEventListener('click', () => { void this.resolveConflict() })
     this.notices.conflict.row.append(resolve)
-    notices.append(this.notices.conflict.row, this.notices.failure.row)
+    notices.append(this.notices.conflict.row, this.notices.failure.row, this.notices.band.row)
     this.strip = new NoteStrip({ setMode: mode => this.setMode(mode), focusEditor: () => this.focus(), openLanguage: () => this.openLanguageBox(), togglePrefs: () => this.togglePrefsBox(), toggleOutline: () => this.toggleOutline(), openBarMenu: (x, y, opener, all, rows) => { if (this.api) this.host.onBarMenu(this.api.id, x, y, opener, all, rows) }, tabEntries: () => this.api ? this.host.tabEntries(this.api.id) : [], prefsState: () => this.prefsState(), setPref: (id, value) => this.setPrefOverride(id, value as never) })
     this.langBox = new NoteLanguageBox({ choose: id => this.setLanguage(id), closed: () => this.focus() })
     this.prefsBox = new NotePrefsBox({
@@ -1275,6 +1289,28 @@ export class NotePanel implements IContentRenderer, PaneWork {
     else this.notices.failure.show('Não foi possível gravar a nota', `O texto continua aqui; ${conflict ? 'nada é gravado até você resolver o conflito' : 'a gravação é tentada de novo'}. Motivo: ${failed.message}`)
   }
 
+  /** Says something over the note until told otherwise (undefined: nothing to say). */
+  setBand(view: NoteBandView | undefined): void {
+    if (view?.key === this.bandKey) return
+    this.bandKey = view?.key
+    for (const b of this.bandButtons.splice(0)) b.remove()
+    if (!view) { this.notices.band.hide(); return }
+    const buttons = view.buttons.map(({ label, run }) => {
+      const b = document.createElement('button'); b.type = 'button'
+      b.textContent = label
+      b.addEventListener('click', () => {
+        for (const x of buttons) x.disabled = true
+        void (async () => run())().catch((err: unknown) => {
+          if (this.bandKey === view.key) this.notices.band.show(view.title, `${err instanceof Error ? err.message : String(err)} ${view.text}`)
+        }).finally(() => { for (const x of buttons) x.disabled = false })
+      })
+      return b
+    })
+    this.bandButtons = buttons
+    this.notices.band.row.append(...buttons)
+    this.notices.band.show(view.title, view.text)
+  }
+
   /** The conflict is open and its question is neither on screen nor about to be: the notice stands for it. */
   private conflictWaits(file: NoteFile): boolean {
     return file.conflict !== undefined && (file.conflict.postponed || file.askTimer !== undefined)
@@ -1558,6 +1594,24 @@ export class NotePanel implements IContentRenderer, PaneWork {
     if (disk !== undefined && disk === panel.text) {
       file.conflict = undefined
       this.markSaved(file, disk)
+    } else if (choice === 'both' && disk === conflict.shown && this.host.keepBeside) {
+      const text = panel.text
+      let kept: { ok: true } | { ok: false; message: string }
+      try { kept = await this.host.keepBeside(panel, text) } catch (err) { kept = { ok: false, message: err instanceof Error ? err.message : String(err) } }
+      if (file.conflict !== conflict) return
+      if (!kept.ok) {
+        // Nothing was decided: the text is still only here.
+        console.error(`nota ${this.path}: as duas versões não foram guardadas: ${kept.message}`)
+        this.setFailure(file, { kind: 'write', message: kept.message })
+        this.askLater(file)
+        return
+      }
+      const after = this.loadedPanel(file)
+      if (!after) return
+      // Typed while it was being kept: that is not in the other file, and is asked about.
+      if (after.text !== text) { this.openConflict(file, disk); await after.ask(file); return }
+      file.conflict = undefined
+      after.replaceText(disk)
     } else if (choice === 'reload' && disk === conflict.shown) {
       file.conflict = undefined
       panel.replaceText(disk)

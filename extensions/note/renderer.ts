@@ -29,6 +29,7 @@ import { noteConflictChoice } from './conflict-choice.ts'
 import { noteConflictSituation, noteGitignoreSituation, noteSaveAsFailedSituation } from './situations.ts'
 import { htmlPreviewLayout, imagePreviewLayout, mdPreviewLayout, noteLayout, previewPaneOptions } from './layouts.ts'
 import type { NoteChannels } from './ipc.ts'
+import { followTravel } from './travel-client.ts'
 
 export { manifest } from './manifest.ts'
 
@@ -87,6 +88,9 @@ export function activate(ui: TetherUi): IDisposable[] {
     return mine
   }
 
+  const travel = followTravel(ui, { notes: () => notes.values(), noteByPath, previewsOf: path => previewsOf(path), writeBeside: (path, text) => ipc.invoke('writeBeside', path, text) })
+  subs.push(travel)
+
   const noteHost: NoteHost = {
     io,
     getScheme: () => ui.theme.scheme(),
@@ -109,7 +113,8 @@ export function activate(ui: TetherUi): IDisposable[] {
       ui.layout.scheduleSave()
     },
     onDirtyChange: panel => ui.panes.refreshTab(panel.id),
-    askConflict: panel => ui.dialogs.ask(noteConflictSituation(panel.path)).then(a => noteConflictChoice(a.choice)),
+    askConflict: panel => ui.dialogs.ask(noteConflictSituation(panel.path, travel.has(panel.path))).then(a => noteConflictChoice(a.choice)),
+    keepBeside: (panel, text) => travel.keepBeside(panel.path, text),
     saveAsFailed: async reason => {
       if (agentSave) { agentSave.why = reason; return }
       await ui.dialogs.ask(noteSaveAsFailedSituation(reason))
@@ -118,7 +123,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     onScroll: panel => { for (const p of previewsOf(panel.path)) p.editorScrolled(panel) },
     onBarMenu: (_id, x, y, opener, all, rows) => ui.menus.context(x, y, rows ?? all, opener, { menu: 'note-strip', label: 'Faixa da nota', strip: false, preset: true }),
     tabEntries,
-    onPathChange: (panel, from) => { for (const p of previewsOf(from)) p.setPath(panel.path) },
+    onPathChange: (panel, from) => { for (const p of previewsOf(from)) p.setPath(panel.path); travel.draw(panel) },
     getMarkdownMode: markdownOpenIn,
     getCodeMode: codeOpenIn,
     getModeSwitcher: modeSwitcher,
@@ -270,6 +275,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     const to = dir ? `${dir}${sep}${name}` : name
     const r = await ipc.invoke('rename', note.path, to)
     if (!r.ok) { console.warn(`renomear nota: ${r.message}`); return }
+    travel.renamed(note.path, to)
     note.setPath(to)
     ui.panes.refreshTab(id)
   }
@@ -533,7 +539,12 @@ export function activate(ui: TetherUi): IDisposable[] {
   }
   const noteType: PaneType = {
     ...noteLayout, hasSlot: false, icon: 'note-pencil',
-    create: () => tracked(new NotePanel(noteHost), notes),
+    create: () => {
+      const note = tracked(new NotePanel(noteHost), notes)
+      const init = note.init.bind(note)
+      note.init = params => { init(params); travel.draw(note) }
+      return note
+    },
     work: 'content',
     tab: noteTab({
       isDirty: id => notes.get(id)?.dirty ?? false,
@@ -567,6 +578,7 @@ export function activate(ui: TetherUi): IDisposable[] {
   subs.push(ui.panes.register(htmlType), ui.panes.register(imageType), ui.panes.register(mdType), ui.panes.register(noteType))
   // A file renamed by another extension (the explorer): the notes showing it, or a file under a renamed folder, follow it.
   subs.push(ui.files.onDidRename(({ from, to }) => {
+    travel.renamed(from, to)
     for (const n of notes.values()) {
       const next = rebasePath(n.path, from, to)
       if (next !== undefined && next !== n.path) n.setPath(next)

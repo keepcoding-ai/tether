@@ -9,7 +9,7 @@ import { findMatches, matchFrom, type MdMatch } from '../../../app/renderer/md-e
 
 export type Read = { ok: true; text: string; mtimeMs: number } | { ok: false; missing: boolean; message: string }
 export type Written = { ok: true; mtimeMs: number } | { ok: false; message: string }
-export type Choice = 'keep' | 'reload' | undefined
+export type Choice = 'keep' | 'reload' | 'both' | undefined
 
 /** What the tests use of a NotePanel (its own types need the DOM and Monaco). */
 export interface Note {
@@ -32,6 +32,7 @@ export interface Note {
   readonly outline: { snapshot(): OutlineSnapshot; readonly root: FakeElement }
   readonly find: { snapshot(): FindSnapshot; readonly root: FakeElement; readonly input: FakeElement; readonly isOpen: boolean; setWidth(width: number): void; open(): void; close(): void }
   openFind(): void
+  setBand(view: { key: string; title: string; text: string; buttons: { label: string; run(): void | Promise<void> }[] } | undefined): void
   findNext(): void
   findPrev(): void
   readonly outlineOverride: string | undefined
@@ -562,6 +563,11 @@ export class Rig {
     getMarkdownMode: () => this.markdownMode, getCodeMode: () => this.codeMode, getModeSwitcher: () => this.modeSwitcher, openLink() {},
     getOutline: () => this.outlineShape, getOutlineSide: () => this.outlineSide,
     getBigHeadings: () => this.bigHeadings, getRichFont: () => this.richFont, getRichWidth: () => this.richWidth, getFitNarrow: () => this.fitNarrow, getCollapseFrontmatter: () => this.collapseFrontmatter,
+    keepBeside: async (n: Note, text: string): Promise<{ ok: true } | { ok: false; message: string }> => {
+      const r = this.onBeside ? await this.onBeside() : { ok: true as const }
+      if (r.ok) this.besides.push({ path: n.path, text })
+      return r
+    },
     askConflict: (): Promise<Choice> => {
       if (this.onAsk) return this.onAsk()
       const g = gate<Choice>()
@@ -569,6 +575,10 @@ export class Rig {
       return g.promise
     },
   }
+
+  /** The files made by "guardar as duas", in order; `onBeside` replaces it while set. */
+  readonly besides: { path: string; text: string }[] = []
+  onBeside: (() => Promise<{ ok: true } | { ok: false; message: string }>) | undefined
 
   /** A note that has just been built: its file is still being read. */
   build(path = this.path, extra: Record<string, unknown> = {}): Note {

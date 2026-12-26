@@ -24,6 +24,8 @@ export interface NoteChannels {
     readImage: (path: string) => ImageRead
     /** Atomic write. */
     write: (path: string, text: string) => NoteWritten
+    /** The text in a new file beside `path`, named as another version of it. */
+    writeBeside: (path: string, text: string) => { ok: true; path: string } | { ok: false; message: string }
     rename: (from: string, to: string) => NoteRenamed
     /** The OS file dialogs. */
     pickOpen: (initialDir?: string) => string | null
