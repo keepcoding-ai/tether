@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { createHash, createHmac, randomBytes } from 'node:crypto'
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import { connect, createServer as createTcpServer, type AddressInfo } from 'node:net'
+import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -252,94 +252,4 @@ test('a redirect from a server that proved itself does not carry the key away', 
   state.redirect = `http://127.0.0.1:${thief.port}/mcp/being-ana`
   await assert.rejects(c.call('x'), /307/)
   assert.deepEqual(thief.seen, [])
-})
-
-test('the address given directly works, with or without the route, and goes on from the cursor', async t => {
-  const { client, push, store, state, port } = await fake(t)
-  const got: string[] = []
-  const onEvent = async (e: { id: string }): Promise<void> => { got.push(e.id) }
-  const a = client({ endpointFile: undefined, url: `http://localhost:${port}`, onEvent })
-  await a.start()
-  push(1)
-  await until(async () => await store.load() === 'e-1', 5000, 'the first event')
-  a.stop()
-  state.log.push(2)
-  await client({ endpointFile: undefined, url: `http://127.0.0.1:${port}/mcp/being-ana`, onEvent }).start()
-  await until(async () => await store.load() === 'e-2', 5000, 'the event missed')
-  assert.deepEqual(got, ['e-1', 'e-2'])
-  assert.deepEqual([...state.paths], ['/mcp/being-ana/proof', '/mcp/being-ana'])
-})
-
-test('a bad configuration is refused at construction, without repeating the address', async t => {
-  const { client } = await fake(t)
-  const url = 'http://127.0.0.1:1'
-  assert.throws(() => client({ url }), /um dos dois/)
-  assert.throws(() => client({ endpointFile: undefined }), /um dos dois/)
-  for (const bad of ['http://hunter2@127.0.0.1:1', 'http://u:hunter2@127.0.0.1:1', 'http://127.0.0.1:1/?k=hunter2', 'ftp://hunter2', 'hunter2']) {
-    assert.throws(() => client({ endpointFile: undefined, url: bad }), (e: Error) => /endereço/.test(e.message) && !JSON.stringify([e.message, e.stack, e.cause, e]).includes('hunter2'))
-  }
-  for (const serverPort of [0, 65536, 1.5, '80', null]) assert.throws(() => client({ endpointFile: undefined, url, serverPort }), /serverPort/)
-})
-
-test('behind a forwarder at another port, the tether is known only by the port configured for it', async t => {
-  const { client, port, state } = await fake(t)
-  const forwarder = createTcpServer(near => {
-    const far = connect(port, '127.0.0.1')
-    near.pipe(far).pipe(near)
-    near.on('error', () => far.destroy()).on('close', () => far.destroy())
-    far.on('error', () => near.destroy()).on('close', () => near.destroy())
-  })
-  await new Promise<void>(r => forwarder.listen(0, '127.0.0.1', r))
-  t.after(() => { forwarder.close() })
-  const url = `http://127.0.0.1:${(forwarder.address() as AddressInfo).port}`
-  const states: string[] = []
-  const without = client({ endpointFile: undefined, url, onState: (s: string) => { states.push(s) } })
-  void without.start().catch(() => {})
-  await until(() => states.includes('refused'), 5000, 'refused')
-  without.stop()
-  assert.ok(!states.includes('online'))
-  assert.deepEqual([...state.paths], ['/mcp/being-ana/proof'])
-  const c = client({ endpointFile: undefined, url, serverPort: port })
-  await c.start()
-  assert.equal((await c.call('echo')).content[0].text, 'echo')
-})
-
-test('with serverPort, a false server still gets no key', async t => {
-  const { client, port } = await fake(t)
-  const { seen, port: other } = await stranger(t, (_q, res) => res.end(JSON.stringify({ nonce: randomBytes(32).toString('hex'), proof: randomBytes(32).toString('hex') })))
-  const states: string[] = []
-  void client({ endpointFile: undefined, url: `http://127.0.0.1:${other}`, serverPort: port, onState: (s: string) => { states.push(s) } }).start().catch(() => {})
-  await until(() => states.filter(s => s === 'refused').length >= 2, 5000, 'refused')
-  assert.ok(!states.includes('online'))
-  gotNoKey(seen)
-})
-
-test('http to another host makes no request unless plainHttp says so; https needs nothing', async t => {
-  const { client } = await fake(t)
-  const asked: { url: string; init: RequestInit }[] = []
-  // Nothing leaves the process: every request of the client ends here.
-  t.mock.method(globalThis, 'fetch', async (url: URL, init: RequestInit) => { asked.push({ url: String(url), init }); throw new TypeError('stub') })
-  const watch = (o: Record<string, unknown>): { states: string[]; stop(): void } => {
-    const states: string[] = []
-    const c = client({ endpointFile: undefined, ...o, onState: (s: string, r?: string) => { states.push(`${s} ${r ?? ''}`) } })
-    void c.start().catch(() => {})
-    return { states, stop: () => c.stop() }
-  }
-  for (const url of ['http://tether.example:47100', 'http://127.0.0.1.example', 'http://10.0.0.5:47100', 'http://0.0.0.0:47100']) {
-    for (const plainHttp of [undefined, 'false']) {
-      const { states, stop } = watch({ url, plainHttp })
-      await until(() => states.filter(s => s.startsWith('refused')).length >= 2, 5000, url)
-      stop()
-      assert.match(states.find(s => s.startsWith('refused'))!, /plainHttp: true/)
-    }
-  }
-  assert.deepEqual(asked, [])
-  for (const o of [{ url: 'http://tether.example:47100', plainHttp: true }, { url: 'https://tether.example' }, { url: 'http://[::1]:47100' }]) {
-    asked.length = 0
-    const { states, stop } = watch(o)
-    await until(() => states.some(s => s.startsWith('offline')), 5000, o.url)
-    stop()
-    assert.equal(asked[0]!.url, `${o.url}/mcp/being-ana/proof`)
-    assert.ok(!JSON.stringify(asked).includes(KEY) && !JSON.stringify(asked).toLowerCase().includes('authorization'))
-  }
 })

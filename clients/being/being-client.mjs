@@ -57,29 +57,12 @@ class HttpError extends Error {
   }
 }
 
-/** Whoever answers at the address did not prove to be the tether, or the way there is open: the key was not sent. */
+/** Whoever answers at the address did not prove to be the tether: the key was not sent. */
 class UnprovenError extends Error {
   constructor(why) {
     super(`não enviei a chave: ${why}`)
   }
 }
-
-/** The address as a URL. The errors never repeat it: it may carry a secret by mistake. */
-function parseAddress(text) {
-  let url
-  try { url = new URL(text) } catch { throw new Error('o endereço do tether não é uma URL válida') }
-  if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error('o endereço do tether precisa começar com http:// ou https://')
-  if (url.username || url.password || url.search) {
-    throw new Error('o endereço do tether não pode levar usuário, senha nem parâmetros (?...): a chave vem só do keyFile')
-  }
-  // The tether listens on 127.0.0.1 only; `localhost` may also be ::1, where another program can hold the same port.
-  // Over https the name stays: the certificate is for it.
-  if (url.protocol === 'http:' && url.hostname === 'localhost') url.hostname = '127.0.0.1'
-  return url
-}
-
-/** By the literal address only: what a name resolves to is not known before the request. */
-const isLoopback = ({ hostname }) => hostname === '[::1]' || /^127\.\d+\.\d+\.\d+$/.test(hostname)
 
 export class BeingClient {
   #opts
@@ -99,23 +82,15 @@ export class BeingClient {
   #started
 
   /**
-   * The address is `url` or what `endpointFile` says, exactly one of them. `endpointFile` and `keyFile` are read again at every
-   * reconnect. `serverPort` is the port the tether itself listens on, when a tunnel or a proxy makes it another than the one
-   * dialed: it comes from who set that up, never from who answers. `plainHttp` allows http: to a host that is not loopback.
-   * The being's id is the key file's name unless `beingId`
+   * `endpointFile` and `keyFile` are read again at every reconnect. The being's id is the key file's name unless `beingId`
    * is given. `onState(state, reason)` gets 'connecting', 'online', 'offline', 'refused', 'error', 'replaced' and 'stopped'.
-   * 'refused': whoever answers at the address did not prove to be the tether, or the address needs `plainHttp`, so the key was
-   * not sent; it tries again, as when 'offline'.
+   * 'refused': whoever answers at the address did not prove to be the tether, so the key was not sent; it tries again, as when
+   * 'offline'.
    */
-  constructor({ url, endpointFile, serverPort, plainHttp = false, keyFile, beingId, cursorStore, onEvent, onGap, onReplaced, onState,
+  constructor({ endpointFile, keyFile, beingId, cursorStore, onEvent, onGap, onReplaced, onState,
     silenceMs = 45_000, minDelayMs = 500, maxDelayMs = 15_000, callTimeoutMs = 300_000 }) {
-    if ((url == null) === (endpointFile == null)) throw new Error('informe url ou endpointFile: um dos dois, e só um')
-    if (url != null) parseAddress(url)
-    if (serverPort !== undefined && !(Number.isInteger(serverPort) && serverPort > 0 && serverPort < 65536)) {
-      throw new Error('serverPort precisa ser um número de porta, de 1 a 65535')
-    }
     this.#opts = {
-      address: url, endpointFile, serverPort, plainHttp: plainHttp === true, keyFile, cursorStore, onEvent, onGap, onReplaced, onState,
+      endpointFile, keyFile, cursorStore, onEvent, onGap, onReplaced, onState,
       beingId: beingId ?? basename(keyFile, '.key'), silenceMs, minDelayMs, maxDelayMs, callTimeoutMs,
     }
   }
@@ -184,20 +159,16 @@ export class BeingClient {
 
   /** One session: check the server, initialize, open the stream and read it until it ends. */
   async #connection(conn) {
-    const { endpointFile, plainHttp, keyFile, beingId, silenceMs } = this.#opts
-    let { address } = this.#opts
-    if (address == null) {
-      try {
-        address = JSON.parse(await readFile(endpointFile, 'utf8')).url
-      } catch (e) {
-        throw new Error(`não li o endereço do tether (${e.code ?? 'conteúdo inválido'})`)
-      }
+    const { endpointFile, keyFile, beingId, silenceMs } = this.#opts
+    let url
+    try {
+      const endpoint = JSON.parse(await readFile(endpointFile, 'utf8'))
+      url = new URL(endpoint.url)
+    } catch (e) {
+      throw new Error(`não li o endereço do tether (${e.code ?? 'conteúdo inválido'})`)
     }
-    const url = parseAddress(address)
-    if (url.protocol === 'http:' && !isLoopback(url) && !plainHttp) {
-      throw new UnprovenError('o endereço usa http: para fora desta máquina, e a chave passaria aberta pela rede. '
-        + 'Use https: ou um túnel que termine em 127.0.0.1; se o caminho já é cifrado (SSH, VPN) ou é um contêiner falando com a própria máquina, ligue plainHttp: true')
-    }
+    // The tether listens on 127.0.0.1 only; `localhost` may also be ::1, where another program can hold the same port.
+    if (url.hostname === 'localhost') url.hostname = '127.0.0.1'
     if (!url.pathname.includes('/mcp/')) url.pathname = `${url.pathname.replace(/\/$/, '')}/mcp/${encodeURIComponent(beingId)}`
     let key
     try {
@@ -265,8 +236,7 @@ export class BeingClient {
     }
   }
 
-  /** Resolves only if the server at `url` knows the key's digest and listens on the very port dialed (or on `serverPort`).
-   *  Sends nothing of the key. */
+  /** Resolves only if the server at `url` knows the key's digest and listens on the very port dialed. Sends nothing of the key. */
   async #prove(url, key, signal) {
     const target = new URL(url)
     target.pathname += '/proof'
@@ -301,7 +271,7 @@ export class BeingClient {
     const isHex = (v) => typeof v === 'string' && /^[0-9a-f]{64}$/.test(v)
     if (!isHex(answer?.nonce) || !isHex(answer.proof)) throw new UnprovenError('a resposta de quem atende nesse endereço não é a do tether')
     const id = decodeURIComponent(url.pathname.split('/mcp/').at(-1))
-    const port = this.#opts.serverPort ?? (url.port || (url.protocol === 'https:' ? '443' : '80'))
+    const port = url.port || (url.protocol === 'https:' ? '443' : '80')
     const want = createHmac('sha256', createHash('sha256').update(key).digest())
       .update(`tether-being-server\n${id}\n${port}\n${nonce}\n${answer.nonce}`).digest()
     if (!timingSafeEqual(Buffer.from(answer.proof, 'hex'), want)) {
