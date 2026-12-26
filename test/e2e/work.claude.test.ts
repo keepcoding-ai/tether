@@ -4,12 +4,14 @@
 // needs proof of who calls, is asked by a process running in the owner's own slot, with the key this tetherd gave that launch (the key
 // never leaves that environment).
 // One Claude in a bench folder new and empty, outside the house; its owner is a shell slot running that process. The person types ONE
-// prompt: run a command in the background (a line per second for ~25 s, exit code 3) and end the turn. Then nobody writes to the pane.
+// prompt: run a command in the background (a line per second for ~25 s, exit code 3), declare its steps and end the turn. Claude
+// declares them itself, by the tether's MCP tool `agents_declare`. Then nobody writes to the pane.
 //   1. command alive: the pane is idle, `work` has it (title, since, an output file that exists and grows, no `end`), the text says so;
 //   2. command over: `end` with the time, how it ended and code 3; the transcript has no user text but the prompt and Claude's own notice;
 //   3. the command line is in no marker (`*.work.*`) of the home, at any moment, nor in the list, nor in what `work` says;
 //   4. `work` says the output of the live command grew since the owner's last read (and prints, as a diagnostic, how far behind the
-//      file's last sign runs), then how it ended.
+//      file's last sign runs), then how it ended;
+//   5. `work` says which step the command is in: the count grows while it lives, agrees with the last line of the tail, and ends full.
 // Run alone: node --import ./test/svg-hook.mjs --test test/e2e/work.claude.test.ts
 import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
@@ -34,8 +36,10 @@ const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms
 const TITLE = 'prova de fundo'
 /** A word that exists only in the command line (and in what it prints): where it shows, the command line leaked. */
 const MARK = 'zarabatana'
-const COMMAND = `for i in $(seq 1 25); do echo ${MARK} $i; sleep 1; done; exit 3`
-const PROMPT = `Use the Bash tool once, with run_in_background true, description exactly "${TITLE}" and command exactly: ${COMMAND}   Then end your turn at once, replying only: feito. Never wait for the command nor read its output, not even when you are told that it ended.`
+const STEPS = 25
+const COMMAND = `for i in $(seq 1 ${STEPS}); do echo ${MARK} $i; sleep 1; done; exit 3`
+const DECLARE_TOOL = 'mcp__tether__agents_declare'
+const PROMPT = `Use the Bash tool once, with run_in_background true, description exactly "${TITLE}" and command exactly: ${COMMAND}   Then declare its steps with the tether tool agents_declare: total ${STEPS}, mark "${MARK} " (with the trailing space). Then end your turn at once, replying only: feito. Never wait for the command nor read its output, not even when you are told that it ended.`
 
 /** undefined when Claude Code is there, as the daemon would find it; else the reason, to pass as the `skip` of the test. */
 function claudeMissing(): string | undefined {
@@ -63,7 +67,7 @@ interface WorkRead {
   data: {
     readAt: string
     proven?: boolean
-    work: (SlotWorkItem & { size?: number; lastSign?: string; grew?: number; previousAt?: string; tail?: string[] })[]
+    work: (SlotWorkItem & { size?: number; lastSign?: string; grew?: number; previousAt?: string; tail?: string[]; step?: { done: number; total: number; marks: string[] } })[]
     unread: { fact: string; why: string }[]
   }
 }
@@ -196,12 +200,25 @@ class Rig {
   }
 }
 
-/** Every text that reached the agent as the user's, oldest first (tool results are not text). */
-function userTexts(state: SlotState): string[] {
+function transcriptLines(state: SlotState): string[] {
   const b = state.binding
   const file = b && findTranscript({ sessionId: b.sessionId, cwd: b.cwd })
-  if (!file || !existsSync(file)) return []
-  return readFileSync(file, 'utf8').split('\n').filter((l) => l.includes('"type":"user"')).flatMap((l) => {
+  return file && existsSync(file) ? readFileSync(file, 'utf8').split('\n') : []
+}
+
+/** The names of the tools the agent called, oldest first. */
+function toolNames(state: SlotState): string[] {
+  return transcriptLines(state).flatMap((l) => {
+    try {
+      const c = (JSON.parse(l) as { message?: { content?: unknown } }).message?.content
+      return Array.isArray(c) ? (c as { type?: string; name?: string }[]).filter((x) => x.type === 'tool_use').map((x) => x.name!) : []
+    } catch { return [] }
+  })
+}
+
+/** Every text that reached the agent as the user's, oldest first (tool results are not text). */
+function userTexts(state: SlotState): string[] {
+  return transcriptLines(state).filter((l) => l.includes('"type":"user"')).flatMap((l) => {
     let j: { type?: string; isMeta?: boolean; message?: { content?: unknown } }
     try { j = JSON.parse(l) as typeof j } catch { return [] }
     if (j.type !== 'user' || j.isMeta) return []
@@ -225,7 +242,7 @@ test('the owner of a pane sees the command it left in the background, alive and 
   writeFileSync(ownerFile, ownerScript(r.root, r.home, r.pipe))
   const owner = (await r.client.request({ t: 'create', kind: 'shell', cwd: r.root, name: 'dona', args: [process.execPath, ownerFile], start: true })).slot!.slotId
   r.seen.add((await r.waitFor('the owner process runs', async () => { const s = await r.state(owner); return s?.status === 'running' && s.pid ? s : undefined }, 30_000)).pid!)
-  const pane = (await r.client.request({ t: 'create', kind: 'claude', cwd: r.bench, name: 'bancada', args: ['--model', 'haiku', '--allowedTools', 'Bash'] })).slot!.slotId
+  const pane = (await r.client.request({ t: 'create', kind: 'claude', cwd: r.bench, name: 'bancada', args: ['--model', 'haiku', '--allowedTools', `Bash,${DECLARE_TOOL}`] })).slot!.slotId
   await r.client.request({ t: 'object-set', ext: 'for-agents', kind: 'pane', objectId: pane, key: 'owner', value: { owner, since: new Date().toISOString(), givenBy: 'user' } })
   r.terminal = await openSlot(r.client, pane)
   r.seen.add((await r.state(pane))!.pid!)
@@ -239,16 +256,33 @@ test('the owner of a pane sees the command it left in the background, alive and 
     return listed
   }
 
-  /** One `agents work` of the pane; neither the text nor the data carry the command line (what the command printed is the tail). */
+  /** One `agents work` of the pane; neither the text nor the data carry the command line (what the command printed is the tail,
+   *  and the mark is there as the one declared). */
   const read = async (lines?: number): Promise<WorkRead> => {
     const got = await r.work({ guia: pane, ...(lines === undefined ? {} : { lines }) })
-    const whole = JSON.stringify(got)
+    // The declared mark is in the data of the step, and only there is it let through.
+    const whole = JSON.stringify(got, (key, value: unknown) => {
+      if (key !== 'marks') return value
+      assert.deepEqual(value, [`${MARK} `], 'the marks are the declared ones')
+      return undefined
+    })
     for (const piece of [COMMAND, 'seq 1 25', `echo ${MARK}`, 'exit 3']) assert.ok(!whole.includes(piece), `work carries the command line: ${whole}`)
     assert.ok(!whole.replace(new RegExp(`${MARK} \\d+`, 'g'), '').includes(MARK), `work carries the command line: ${whole}`)
     if (lines === undefined) assert.ok(!whole.includes(MARK), `work shows output nobody asked for: ${whole}`)
     assert.equal(got.data.work.length, 1, whole)
     assert.deepEqual(got.data.unread.filter((u) => /^(output|tail):/.test(u.fact)), [], whole)
     return got
+  }
+
+  /** The step of a read with a tail: of the declared total, and at the last line printed, give or take one. */
+  const stepOf = (got: WorkRead): number => {
+    const { step, tail } = got.data.work[0]!
+    assert.ok(step, got.text)
+    assert.equal(step.total, STEPS, got.text)
+    const printed = Number(tail!.at(-1)!.split(' ')[1])
+    assert.ok(step.done > 0 && Math.abs(step.done - printed) <= 1, `step ${step.done}, last line ${printed}: ${got.text}`)
+    assert.ok(got.text.includes(`passo ${step.done} de ${STEPS} (contado pela marca)`), got.text)
+    return step.done
   }
 
   // The only thing anyone writes to the pane: text, a pause, Enter, the way the app does.
@@ -272,6 +306,8 @@ test('the owner of a pane sees the command it left in the background, alive and 
   const size = statSync(work.output).size
   await r.waitFor('the output file to grow', () => statSync(work.output!).size > size, 10_000)
   assert.ok(r.markers().length > 0, 'the marker is on the disk, where it was looked at')
+  const called = toolNames((await r.state(pane))!)
+  assert.ok(called.includes(DECLARE_TOOL), `Claude declared by the tether's tool (called: ${called.join(', ')})`)
   console.log(`# alive: ${JSON.stringify(alive.text)}`)
 
   // ---- 2. `work` on the live command: the first read has nothing to compare with, a later one says it grew ----
@@ -281,6 +317,7 @@ test('the owner of a pane sees the command it left in the background, alive and 
   assert.equal(seen.grew, undefined, 'the first read has nothing to compare with')
   assert.equal(seen.end, undefined, first.text)
   assert.ok(seen.tail?.length && seen.tail.every((l) => new RegExp(`^${MARK} \\d+$`).test(l)), `tail: ${JSON.stringify(seen.tail)}`)
+  const firstStep = stepOf(first)
   console.log(`# work, first: ${JSON.stringify(first.text)}`)
   await sleep(3_000)
   let previous = first.data.readAt
@@ -293,6 +330,10 @@ test('the owner of a pane sees the command it left in the background, alive and 
   assert.equal(grown.data.work[0]!.previousAt, previous, 'compared with the read before this one')
   assert.ok(grown.text.includes('a saída cresceu (+'), grown.text)
   console.log(`# work, grown: ${JSON.stringify(grown.text)}`)
+  const second = await read(3)
+  assert.equal(second.data.work[0]!.end, undefined, second.text)
+  assert.ok(stepOf(second) > firstStep, `the step advanced from ${firstStep}: ${second.text}`)
+  console.log(`# work, second step: ${JSON.stringify(second.text)}`)
 
   // Diagnostic, no assertion: does `lastSign` follow `size` while the writer holds the file open?
   for (let i = 1; i <= 5; i++) {
@@ -320,6 +361,8 @@ test('the owner of a pane sees the command it left in the background, alive and 
   assert.equal(last.data.work[0]!.end?.how, 'failed', last.text)
   assert.equal(last.data.work[0]!.end?.code, 3, last.text)
   assert.ok(last.text.includes('acabou com falha (código 3)'), last.text)
+  assert.equal(last.data.work[0]!.step?.done, STEPS, last.text)
+  assert.ok(last.text.includes(`passo ${STEPS} de ${STEPS}`), last.text)
   console.log(`# work, over: ${JSON.stringify(last.text)}`)
   // Read after every `work`: none of them wrote to the pane.
   const texts = userTexts((await r.state(pane))!)
