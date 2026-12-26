@@ -111,6 +111,8 @@ export function openSyncedIssuesStore(opts: SyncedStoreOptions): SyncedIssuesSto
   const loose = new Set<string>()
   let timer: NodeJS.Timeout | undefined
   let disposed = false
+  /** The start is still going through what the index had: written now, it would lose what was not reached yet. */
+  let starting = true
   /** The issue being created: until it is whole it is nobody's news. */
   let creating: string | undefined
 
@@ -207,7 +209,10 @@ export function openSyncedIssuesStore(opts: SyncedStoreOptions): SyncedIssuesSto
     const rows = new Map<string, Row[]>()
     for (const row of [...open, ...closed]) rows.set(row.summary.id, [...rows.get(row.summary.id) ?? [], row])
     const served = { open: 0, closed: 0 }
+    // With no index there is nothing to lose: it is written along the way, and a first start that is cut does not begin again.
+    starting = rows.size > 0
     await mapLimit([...byIssue(files)], BOOT_CONCURRENCY, async ([id, listed]) => {
+      if (disposed) throw new Error('o tether foi fechado antes de as issues abrirem')
       try {
         const own = await local.stampOf(id)
         const mark = markOf(listed, machine)
@@ -229,6 +234,7 @@ export function openSyncedIssuesStore(opts: SyncedStoreOptions): SyncedIssuesSto
     })
     if (served.open !== open.length) memory.unsaved.add('open')
     if (served.closed !== closed.length) memory.unsaved.add('closed')
+    starting = false
     indexChanged()
   }
 
@@ -247,7 +253,7 @@ export function openSyncedIssuesStore(opts: SyncedStoreOptions): SyncedIssuesSto
 
   /** It is written after the delay, once for all that changes until then. */
   function indexChanged(): void {
-    if (timer !== undefined || disposed || (loose.size === 0 && memory.unsaved.size === 0)) return
+    if (timer !== undefined || disposed || starting || (loose.size === 0 && memory.unsaved.size === 0)) return
     timer = setTimeout(() => {
       timer = undefined
       writeIndex().catch((e: unknown) => log(`issues: o índice das issues não foi gravado (${reasonOf(e)}); a próxima mudança tenta de novo e, sem ela, o próximo início relê as issues mudadas`))

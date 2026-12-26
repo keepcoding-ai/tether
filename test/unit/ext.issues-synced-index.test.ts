@@ -208,6 +208,42 @@ describe('a stop before the index is written', () => {
   })
 })
 
+describe('a start that takes long', () => {
+  /** The disk of `m`, slow to say how the file this machine keeps of `id` is: the start reaches that issue last. */
+  const lateFor = (m: MemoryMachine, id: string, wait: Promise<unknown>): DaemonIo => ({ ...m.io, stat: async (path) => { if (path.includes(id)) await wait; return m.io.stat(path) } })
+  const moment = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+  test('does not write the index before it went through all of it', async () => {
+    const { b, ids } = await three(memoryMachine('machine-a'))
+    b.m.edit(`registros/${ids[0]}/registro.json`, (t) => t.replace('"um"', '"outro"'))
+    const a = b.open({ io: lateFor(b.m, ids[2], moment(400)), flushMs: 1 })
+    await a.s.ready
+    b.reads.length = 0
+    await moment(200)
+    assert.deepEqual([await titles(a.s), b.read(), a.logs], [['dois', 'outro', 'três'], [], []])
+  })
+
+  test('cut with no index, it goes on from what it had read; closed, it ends at once and answers nobody with half a list', async () => {
+    const { b, ids } = await three(memoryMachine('machine-a'))
+    await rm(b.index('indice'))
+    await rm(b.index('fechadas'))
+    let go = (): void => {}
+    b.open({ io: lateFor(b.m, ids[1], new Promise<void>((r) => { go = r })), flushMs: 1 })
+    for (let i = 0; i < 100 && !await readFile(b.index('indice'), 'utf8').catch(() => ''); i++) await moment(20)
+    b.reads.length = 0
+    const again = b.open()
+    assert.deepEqual([await titles(again.s), b.read()], [['dois', 'três', 'um'], [ids[1]]])
+    go()
+    await again.s.dispose()
+    const shut = b.open()
+    const asked = assert.rejects(shut.s.list(), /foi fechado antes/)
+    await shut.s.dispose()
+    await asked
+    b.reads.length = 0
+    assert.deepEqual([await titles(b.open().s), b.read()], [['dois', 'três', 'um'], []])
+  })
+})
+
 describe('what arrives', () => {
   /** Two machines that have the same three issues, the first with its store open. */
   async function met() {

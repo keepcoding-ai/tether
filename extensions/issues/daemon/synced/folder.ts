@@ -96,4 +96,5 @@ export function printOf({ texts, others }: FolderFiles): string {
 }
 
 /** The issue a path of the extension's folder belongs to. */
-export const issueOfPath = (path: string): string | undefined => new RegExp(`^${RECORDS}/([^/]+)/`).exec(path)?.[1]
+const IN_ISSUE = new RegExp(`^${RECORDS}/([^/]+)/`)
+export const issueOfPath = (path: string): string | undefined => IN_ISSUE.exec(path)?.[1]
