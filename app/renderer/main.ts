@@ -205,7 +205,8 @@ import { agentRowOf, identityOf, markOf, rowSeals, slotRowInput } from './agent-
 import { badgeOf, tabListRowOf } from './agent-row-rules.ts'
 import { letterOf, menuRowIdentity } from './agent-identity-rules.ts'
 import { menuRowName } from './menu-row-name.ts'
-import { extensionRows, nextCatalog } from './extensions-list.ts'
+import { extensionRows, hereOf, missingOf, nextCatalog } from './extensions-list.ts'
+import { ELSEWHERE_REQUEST, NOWHERE_ELSE, type Elsewhere } from '../shared/extension-install.ts'
 import { agentPaneChanges, agentPaneOf, loosePaneOf, rondaAnswerOf, rondaSetRequest, type AgentPane } from './agent-panes.ts'
 import { AgentNamesView } from './agent-names.ts'
 import { profileViewsOf } from './profile-views.ts'
@@ -7327,14 +7328,26 @@ function openExtensions(): void {
   if (id && findPanel(id)) void extensionsPanels.get(id)?.refresh()
 }
 
+/**
+ * What the lists of her other machines say of the extensions from outside; nothing when the sync is off, tetherd is away or late: the
+ * screen never waits for it longer than this. The request also has this machine's own list brought up to date.
+ */
+const ELSEWHERE_WAIT_MS = 1_500
+const elsewhereNow = (): Promise<Elsewhere> => Promise.race([
+  door.daemonFor('sync').request<Elsewhere | undefined>(ELSEWHERE_REQUEST).then(e => e ?? NOWHERE_ELSE, () => NOWHERE_ELSE),
+  new Promise<Elsewhere>(r => { setTimeout(r, ELSEWHERE_WAIT_MS, NOWHERE_ELSE) }),
+])
+
 const extensionsHost: ExtensionsHost = {
   rows: async () => {
-    const [main, outside] = await Promise.all([window.tether.listMainExtensions(), window.tether.outsideExtensions.list()])
+    const [main, outside, elsewhere] = await Promise.all([window.tether.listMainExtensions(), window.tether.outsideExtensions.list(), elsewhereNow()])
     const failed = [...rendererActivation.failed, ...main.failed, ...(main.daemonFailed ?? [])]
     // A dev-only extension is offered only while the app runs from a clone of the source (ExtensionManifest.devOnly).
     const offered = extensionCatalog().filter(m => !m.devOnly || main.fromSource !== false)
     const next = resolveExtensions(nextCatalog(extensionCatalog(), outside), main.choices, PRODUCT_EXTENSIONS)
-    return extensionRows(offered, failed, next, runningStates, main.activeChoices && extensionStates(main.activeChoices), main.external, outside)
+    const rows = extensionRows(offered, failed, next, runningStates, main.activeChoices && extensionStates(main.activeChoices), main.external, outside, elsewhere)
+    const missing = missingOf(elsewhere, hereOf(extensionCatalog(), outside))
+    return { rows, ...(missing ? { missing } : {}) }
   },
   setEnabled: async (id, on) => {
     // One that turns on with no restart does it here; when it could not, the choice is written for the next start, as the others.

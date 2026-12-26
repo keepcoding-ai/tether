@@ -8,15 +8,16 @@ import type { GroupPanelPartInitParameters, IContentRenderer } from 'dockview-co
 import { createActionBar, type ActionBar } from './action-bar.ts'
 import type { ContextMenuItem } from './ext-api.ts'
 import { InstallFlow, type FlowEnd, type InstallFlowHost } from './extension-install-flow.ts'
-import { stateText, type ExtensionRow } from './extensions-list.ts'
+import { showElsewhere } from './extensions-elsewhere.ts'
+import { ONLY_HERE, stateText, type ExtensionRow, type MissingList } from './extensions-list.ts'
 import { icon } from './icons.ts'
 import type { PaneTabSpec } from './pane-tab-rules.ts'
 import { plainText, REASON_MAX } from '../shared/extension-install.ts'
 import { EXTENSIONS_TITLE } from '../shared/extensions-screen.ts'
 
 export interface ExtensionsHost {
-  /** The rows, gathered from every host (main answers over IPC). */
-  rows(): Promise<ExtensionRow[]>
+  /** The rows, gathered from every host (main answers over IPC), and what she has only on another machine. */
+  rows(): Promise<{ rows: ExtensionRow[]; missing?: MissingList }>
   /** The switch: on or off at the next start. One from outside is only turned off by it. `asks`: nothing changed, it goes on by the question. */
   setEnabled(id: string, on: boolean): Promise<{ asks?: true }>
   /** "Reiniciar o app" (the agents keep running). */
@@ -39,6 +40,7 @@ export class ExtensionsPanel implements IContentRenderer {
   private readonly host: ExtensionsHost
   private readonly list: HTMLElement
   private readonly restart: HTMLElement
+  private readonly there: HTMLElement
   private readonly said: HTMLElement
   private readonly flow: InstallFlow
   private readonly bars = new Map<string, ActionBar>()
@@ -52,10 +54,11 @@ export class ExtensionsPanel implements IContentRenderer {
     this.element = document.createElement('div')
     this.element.className = 'ext-pane'
     this.element.dataset.extensions = 'pane'
-    this.element.innerHTML = `<header><div class="ext-title"><h2>${EXTENSIONS_TITLE}</h2><button type="button" class="ext-install">Instalar de uma pasta…</button></div><p class="dim">O que o Tether carrega além do núcleo. Ligar ou desligar uma extensão vale depois de "Reiniciar o app"; os agentes continuam rodando.</p></header><div class="ext-said" role="status" hidden></div><div class="ext-restart" role="status" hidden><span>Há mudanças que valem depois de reiniciar o app.</span><button type="button" class="ext-relaunch">Reiniciar o app</button></div><div class="ext-list" tabindex="0" role="list" aria-label="${EXTENSIONS_TITLE}"></div>`
+    this.element.innerHTML = `<header><div class="ext-title"><h2>${EXTENSIONS_TITLE}</h2><button type="button" class="ext-install">Instalar de uma pasta…</button></div><p class="dim">O que o Tether carrega além do núcleo. Ligar ou desligar uma extensão vale depois de "Reiniciar o app"; os agentes continuam rodando.</p></header><div class="ext-said" role="status" hidden></div><div class="ext-restart" role="status" hidden><span>Há mudanças que valem depois de reiniciar o app.</span><button type="button" class="ext-relaunch">Reiniciar o app</button></div><section class="ext-elsewhere" hidden></section><div class="ext-list" tabindex="0" role="list" aria-label="${EXTENSIONS_TITLE}"></div>`
     this.list = this.element.querySelector<HTMLElement>('.ext-list')!
     this.restart = this.element.querySelector<HTMLElement>('.ext-restart')!
     this.restart.querySelector('button')!.addEventListener('click', () => host.relaunch())
+    this.there = this.element.querySelector<HTMLElement>('.ext-elsewhere')!
     this.said = this.element.querySelector<HTMLElement>('.ext-said')!
     const install = this.element.querySelector<HTMLButtonElement>('.ext-install')!
     install.prepend(icon('folder-open'))
@@ -121,7 +124,10 @@ export class ExtensionsPanel implements IContentRenderer {
     const active = document.activeElement
     if (key === undefined || (active && active !== document.body && !this.element.contains(active))) return
     const row = this.list.querySelector<HTMLElement>(`.ext-row[data-ext="${CSS.escape(key)}"]`)
-    ;(row?.querySelector<HTMLElement>(back) ?? this.list).focus()
+    // Still only on the other machine: back to its button.
+    const there = row ? null : this.there.querySelector<HTMLElement>(`[data-there="${CSS.escape(key)}"] button`)
+    if (there) there.focus()
+    else (row?.querySelector<HTMLElement>(back) ?? this.list).focus()
   }
 
   private say(what: FlowEnd | undefined): void {
@@ -134,11 +140,14 @@ export class ExtensionsPanel implements IContentRenderer {
   /** `switched`: the extension whose switch was used; the new one takes the keyboard when the old one had it. */
   async refresh(switched?: string): Promise<void> {
     const asked = ++this.asked
-    const rows = await this.host.rows()
+    const { rows, missing } = await this.host.rows()
     if (this.disposed || asked !== this.asked) return // a later one shows what is newer
     this.last = rows
     const focused = document.activeElement
     const refocus = switched !== undefined && focused instanceof HTMLElement && this.list.contains(focused) && focused.dataset.ext === switched
+    const picking = focused instanceof HTMLElement && this.there.contains(focused) ? focused.closest<HTMLElement>('[data-there]')?.dataset.there : undefined
+    showElsewhere(this.there, missing, row => { void this.end(this.flow.install(undefined, row), row.id, '.ext-toggle') })
+    if (picking !== undefined) (this.there.querySelector<HTMLElement>(`[data-there="${CSS.escape(picking)}"] button`) ?? this.list).focus()
     this.dropBars()
     this.list.innerHTML = this.last.length === 0
       ? '<p class="ext-empty dim">Nenhuma extensão instalada ainda. Os recursos que virarem extensão aparecem aqui.</p>'
@@ -150,6 +159,7 @@ export class ExtensionsPanel implements IContentRenderer {
   ${r.description ? `<div class="ext-desc dim">${esc(r.description)}</div>` : ''}
   ${r.hosts.length ? `<div class="ext-meta dim">Roda em: ${r.hosts.map(h => HOST_LABEL[h] ?? h).join(', ')}</div>` : ''}
   ${r.outside?.source ? `<div class="ext-source dim">Pasta de origem: ${esc(r.outside.source)}</div>` : ''}
+  ${r.outside?.onlyHere ? `<div class="ext-only-here">${ONLY_HERE}</div>` : ''}
   ${state ? `<span class="ext-state" id="${esc(this.textId(r, 'state'))}">${esc(state)}</span>` : ''}
   ${r.choosable ? `<button type="button" class="ext-toggle" role="switch" data-ext="${esc(r.id)}" aria-checked="${r.wanted}" aria-label="${esc(r.displayName)}"${describedBy ? ` aria-describedby="${esc(describedBy)}"` : ''}>${r.wanted ? 'Ligada' : 'Desligada'}</button>` : ''}
   ${r.reason ? `<div class="ext-reason" id="${esc(this.textId(r, 'reason'))}">${esc(r.reason)}</div>` : ''}

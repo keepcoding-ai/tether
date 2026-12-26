@@ -5,7 +5,7 @@
 // has a row of its own, with no switch; one installed since the app started has one too, and one taken out keeps its row only
 // while it still runs, as does a retired one (ExtensionManifest.retired) that was turned off, which cannot be turned on again. Pure (rows and texts), unit-tested.
 import type { ExtensionManifest, ExtensionSummary, Host } from '../../extensions/types.ts'
-import { NOTHING_OUTSIDE, PATH_MAX, plainName, plainText, REASON_MAX, TEXT_MAX, VERSION_MAX, type OutsideList, type OutsideView } from '../shared/extension-install.ts'
+import { NOTHING_OUTSIDE, NOWHERE_ELSE, PATH_MAX, plainName, plainText, REASON_MAX, TEXT_MAX, VERSION_MAX, type Elsewhere, type ElsewhereItem, type OutsideList, type OutsideView } from '../shared/extension-install.ts'
 import { isExternalId } from '../shared/installed-extensions.ts'
 import type { ExtensionStates } from '../shared/ext-activation.ts'
 import type { ExtensionStatus } from '../shared/ext-state.ts'
@@ -40,6 +40,8 @@ export interface OutsideActs {
   /** The folder it was installed from; absent: the registry does not say it in a way that holds. */
   source?: string
   update: boolean
+  /** As far as the tether knows, its code is on this computer alone. */
+  onlyHere?: true
   /** The version "Voltar à versão anterior" goes back to. */
   previous?: string
   remove: boolean
@@ -80,7 +82,12 @@ const summaryOfView = (o: OutsideView): ExtensionSummary & Pick<ExtensionManifes
   id: o.id, version: o.version, displayName: o.displayName, hosts: [...o.hosts], ...(o.description ? { description: o.description } : {}), ...(o.requires ? { requires: o.requires } : {}),
 })
 
-const actsOf = (o: OutsideView): OutsideActs => ({ source: o.source, update: true, remove: true, ...(o.previous !== undefined ? { previous: o.previous } : {}) })
+export const ONLY_HERE = 'O código desta extensão só existe neste computador. Guarde a pasta em um repositório seu.'
+
+/** Only when her other machines are known, none of them has it, and its folder is in no other place the disk tells of. */
+const isOnlyHere = (o: OutsideView, elsewhere: Elsewhere): boolean => elsewhere.known && !o.mayBeElsewhere && !elsewhere.items.some(x => x.id === o.id)
+
+const actsOf = (o: OutsideView, elsewhere: Elsewhere): OutsideActs => ({ source: o.source, update: true, remove: true, ...(isOnlyHere(o, elsewhere) ? { onlyHere: true } : {}), ...(o.previous !== undefined ? { previous: o.previous } : {}) })
 
 /** The author's texts of one from outside, as they are shown everywhere in this screen. */
 const plainSummary = <T extends Pick<ExtensionSummary, 'id' | 'displayName' | 'version' | 'description'>>(m: T): T => ({
@@ -128,9 +135,10 @@ function blockedReason(names: string, many: boolean, later: boolean): string {
  * An extension is compared only with the processes it runs in (main also runs the daemon side of the agents).
  * `external`: what main says of the ones from outside; its cause is the one to show, before what each process said.
  * `outside`: the ones from outside as they are installed now; with one that changed, `next` is of `nextCatalog`.
+ * `elsewhere`: what the lists of her other machines say.
  * The texts of the ones from outside are their author's: here they become plain, for the rows, the reasons and what is made of them.
  */
-export function extensionRows(all: readonly ExtensionSummary[], failed: readonly { id: string; error: string }[], next: ExtensionStates, inWindow: ExtensionStates = next, inMain: ExtensionStates = inWindow, external?: ExternalReport, outside: OutsideList = NOTHING_OUTSIDE): ExtensionRow[] {
+export function extensionRows(all: readonly ExtensionSummary[], failed: readonly { id: string; error: string }[], next: ExtensionStates, inWindow: ExtensionStates = next, inMain: ExtensionStates = inWindow, external?: ExternalReport, outside: OutsideList = NOTHING_OUTSIDE, elsewhere: Elsewhere = NOWHERE_ELSE): ExtensionRow[] {
   const theirs = new Set([...external?.ids ?? [], ...outside.installed.map(o => o.id), ...outside.removed])
   const catalog = all.map(m => (theirs.has(m.id) ? plainSummary(m) : m))
   const installed = outside.installed.map(plainView)
@@ -196,7 +204,7 @@ export function extensionRows(all: readonly ExtensionSummary[], failed: readonly
         else delete row.pending
       }
     } else if (failure && then.state === 'on' && external?.ids.includes(m.id)) row.pending = pendingLabel('on', m.hosts) // she turned it on again
-    if (view) row.outside = actsOf(view)
+    if (view) row.outside = actsOf(view, elsewhere)
     rows.set(m.id, view?.run === 'changed' ? swappedRow(row, view, then, running.some(s => s.state === 'on') && !failure && !blocked, namesOf) : row)
   }
   for (const row of rows.values()) {
@@ -214,3 +222,37 @@ export function extensionRows(all: readonly ExtensionSummary[], failed: readonly
   }))
   return [...[...rows.values()].filter(r => r.choosable || r.state === 'failed'), ...leaving, ...apart].sort((a, b) => a.displayName.localeCompare(b.displayName, 'pt-BR'))
 }
+
+/** What she has on another machine and not here: shown, with the way to today's installation. */
+export interface MissingList {
+  title: string
+  rows: readonly MissingRow[]
+  /** How many more there are. */
+  more: number
+}
+export interface MissingRow {
+  id: string
+  name: string
+  /** "1.2.0, ligada". */
+  says: string
+  versions: readonly string[]
+}
+
+const MISSING_MAX = 50
+const VERSIONS_MAX = 3
+const ON_TEXT: Readonly<Record<ElsewhereItem['on'], string>> = { on: 'ligada', off: 'desligada', some: 'ligada em uma delas' }
+const eitherFormat = new Intl.ListFormat('pt-BR', { type: 'disjunction' })
+export const versionsText = (versions: readonly string[]): string => eitherFormat.format(versions.slice(0, VERSIONS_MAX).map(v => plainText(v, VERSION_MAX)))
+
+/** `here`: the ids this computer has, whatever state they are in. Undefined: nothing to say. */
+export function missingOf(elsewhere: Elsewhere, here: ReadonlySet<string>): MissingList | undefined {
+  const all = elsewhere.items.filter(x => isExternalId(x.id) && !here.has(x.id)).map((x): MissingRow => ({
+    id: x.id, name: plainName(x.name, x.id), versions: x.versions, says: [versionsText(x.versions), ON_TEXT[x.on]].filter(Boolean).join(', '),
+  })).sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'))
+  if (!all.length) return undefined
+  return { title: elsewhere.machines > 1 ? 'Nas suas outras máquinas você também tem:' : 'Na outra máquina você também tem:', rows: all.slice(0, MISSING_MAX), more: Math.max(0, all.length - MISSING_MAX) }
+}
+
+/** The ids this computer has: the tether's own, and the ones from outside on disk, usable or not. One taken out is not here. */
+export const hereOf = (catalog: readonly Pick<ExtensionSummary, 'id'>[], outside: OutsideList): Set<string> =>
+  new Set([...catalog.map(m => m.id).filter(id => !outside.removed.includes(id)), ...outside.installed.map(o => o.id), ...outside.apart])

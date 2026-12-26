@@ -3,6 +3,7 @@
 import type { Host } from '../../extensions/types.ts'
 import type { DialogChoice, DialogSection, DialogSpec } from '../shared/dialog.ts'
 import { NAME_MAX, PATH_MAX, plainName, plainText, TEXT_MAX, VERSION_MAX, type AlsoOn, type ExtensionCard, type InspectResult, type Question, type Woken } from '../shared/extension-install.ts'
+import { versionsText } from './extensions-list.ts'
 
 const ACCESS_LINES = 30
 const PROBLEM_LINES = 200
@@ -62,8 +63,19 @@ function changesOf(card: ExtensionCard, from: NonNullable<ExtensionCard['from']>
   return lines.length ? capped(lines, ACCESS_LINES) : ['Nada em onde ela roda, nem no que o autor diz que ela usa.']
 }
 
+/** The extension of another machine she picks a folder for: what that machine's list said of it. */
+export interface There { id: string; name: string; versions: readonly string[] }
+
+/** What the list of the other machine said, beside what the folder is: information, never a guarantee. */
+function thereSections(card: ExtensionCard, there: There | undefined): DialogSection[] {
+  if (!there) return []
+  const versions = versionsText(there.versions)
+  if (card.id !== there.id) return [{ title: 'Na outra máquina', lines: [`Você escolheu a pasta para ${plainName(there.name, there.id)} (id ${there.id}). Esta pasta é de outra extensão.`] }]
+  return versions ? [{ title: 'Na outra máquina', lines: [`Versão ${versions}, pelo que diz a lista que veio de lá.`] }] : []
+}
+
 /** The card she confirms. Cancelling is the first choice, the focus and Enter; nothing of it is ever remembered. */
-export function installSituation(card: ExtensionCard): DialogSpec {
+export function installSituation(card: ExtensionCard, there?: There): DialogSpec {
   const name = plainName(card.displayName, card.id)
   const { from } = card
   return {
@@ -79,6 +91,7 @@ export function installSituation(card: ExtensionCard): DialogSpec {
     },
     sections: [
       { title: 'Pasta de origem', lines: [plainText(card.source, PATH_MAX)] },
+      ...thereSections(card, there),
       ...(from ? [{ title: 'O que muda', lines: changesOf(card, from) }] : []),
       ...alsoOnSections(card.alsoOn),
       { title: 'Onde roda', lines: ORDER.filter(h => card.hosts.includes(h)).map(h => WHERE[h]) },

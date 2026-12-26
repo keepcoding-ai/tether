@@ -17,6 +17,7 @@
 import { randomUUID } from 'node:crypto'
 import { isAbsolute, resolve } from 'node:path'
 import type { DecisionGuard, DecisionHold } from './decision-hold.ts'
+import { mayBeElsewhere } from './kept-folder.ts'
 import type { ExtensionManifest } from '../../extensions/types.ts'
 import { alsoOnOf, cardOf, plainName, wokenOf, type AlsoOn, type CatalogChoices, type ExtensionCard, type InspectResult, type InstallOutcome, type OutsideList, type OutsideView, type Question, type QuestionResult } from '../shared/extension-install.ts'
 import { chooseExtension, resolveExtensions } from '../shared/ext-state.ts'
@@ -176,16 +177,16 @@ export class ExtensionInstall {
     const reg = await this.folder.registry()
     const own = reg.entries.filter(e => !this.taken.has(e.id))
     return {
-      installed: own.map((e): OutsideView => {
+      installed: await Promise.all(own.map(async (e): Promise<OutsideView> => {
         const manifest = this.changed.get(e.id)
         const ran = this.session.get(e.id)
         return {
           id: e.id, displayName: e.displayName, version: e.version, hosts: e.hosts, source: e.source,
           ...(manifest?.description ? { description: manifest.description } : {}), ...(manifest?.requires ? { requires: manifest.requires } : {}),
-          ...(e.previous ? { previous: e.previous.version } : {}),
+          ...(e.previous ? { previous: e.previous.version } : {}), ...(await mayBeElsewhere(e.source) ? { mayBeElsewhere: true as const } : {}),
           run: ran === undefined ? 'new' : ran === e.digest ? 'same' : 'changed',
         }
-      }),
+      })),
       removed: reg.removed.map(r => r.id),
       apart: [...reg.failed.map(f => f.id), ...reg.entries.filter(e => this.taken.has(e.id)).map(e => e.id)],
     }

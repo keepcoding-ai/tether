@@ -4,7 +4,7 @@
 // refused. Answers what the screen has to say, or nothing. No DOM here: the host asks and picks.
 import type { DialogAnswer, DialogSpec } from '../shared/dialog.ts'
 import type { ExtensionInstallApi, InspectResult, InstallOutcome, Question } from '../shared/extension-install.ts'
-import { installSituation, problemsSituation, questionSituation, sameText } from './extension-install-texts.ts'
+import { installSituation, problemsSituation, questionSituation, sameText, type There } from './extension-install-texts.ts'
 
 export interface InstallFlowHost {
   api: ExtensionInstallApi
@@ -22,11 +22,14 @@ export class InstallFlow {
 
   constructor(host: InstallFlowHost) { this.host = host }
 
-  /** "Instalar de uma pasta…"; with `folder`, it goes straight to the card. An id already installed is updated. */
-  install(folder?: string): Promise<FlowEnd | undefined> {
+  /**
+   * "Instalar de uma pasta…"; with `folder`, it goes straight to the card. An id already installed is updated. `there`: the one of
+   * another machine she picks the folder for; it only adds what that machine said to the card, and main never hears of it.
+   */
+  install(folder?: string, there?: There): Promise<FlowEnd | undefined> {
     return this.alone(async () => {
       const picked = folder ?? await this.host.pickFolder()
-      return picked === null ? undefined : this.see({ folder: picked })
+      return picked === null ? undefined : this.see({ folder: picked }, there)
     })
   }
 
@@ -51,7 +54,7 @@ export class InstallFlow {
     return choice === yes ? this.end(await this.host.api.confirm(token)) : undefined
   }
 
-  private async see(ask: { folder?: string; id?: string }): Promise<FlowEnd | undefined> {
+  private async see(ask: { folder?: string; id?: string }, there?: There): Promise<FlowEnd | undefined> {
     let seen = await this.inspect(ask)
     if (seen.kind === 'gone' && ask.id !== undefined) {
       const folder = await this.host.pickFolder()
@@ -59,7 +62,7 @@ export class InstallFlow {
       seen = await this.inspect({ id: ask.id, folder })
     }
     switch (seen.kind) {
-      case 'card': return this.answer(installSituation(seen.card), 'install', seen.token)
+      case 'card': return this.answer(installSituation(seen.card, there), 'install', seen.token)
       case 'problems': await this.host.ask(problemsSituation(seen)); return undefined
       case 'same': return { tone: 'info', text: sameText(seen) }
       case 'gone': return { tone: 'error', text: 'A pasta não existe mais.' }
