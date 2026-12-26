@@ -83,6 +83,8 @@ export interface OutsideView {
   hosts: readonly Host[]
   requires?: readonly string[]
   source: string
+  /** Its folder may be somewhere besides this computer (app/main/kept-folder.ts); absent: as far as the disk tells, it is not. */
+  mayBeElsewhere?: true
   /** The version "Voltar à versão anterior" goes back to. */
   previous?: string
   /** `same`: the build this app started with. `changed`: another one, for the next start. `new`: the app started without it. */
@@ -98,6 +100,28 @@ export interface OutsideList {
 }
 
 export const NOTHING_OUTSIDE: OutsideList = { installed: [], removed: [], apart: [] }
+
+/** One extension from outside that the person has on another machine, by the list that came from there: said, never checked. */
+export interface ElsewhereItem {
+  id: string
+  name: string
+  /** One, or more when her machines differ; none: that list does not say it. */
+  versions: string[]
+  on: 'on' | 'off' | 'some'
+}
+
+/** What the lists of her other machines say (extensions/sync/outside-list.ts). It is only shown: nothing is done with it. */
+export interface Elsewhere {
+  /** False: what she creates does not travel, so nothing is known of the other machines. */
+  known: boolean
+  /** How many of them have any. */
+  machines: number
+  items: readonly ElsewhereItem[]
+}
+
+export const NOWHERE_ELSE: Elsewhere = { known: false, machines: 0, items: [] }
+/** The request of the extension `sync` that answers it. */
+export const ELSEWHERE_REQUEST = 'outside'
 
 /**
  * What the window asks of main. Nothing else in the tether installs, updates, turns on, goes back or takes out. A card or a question
