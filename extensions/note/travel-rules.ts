@@ -82,6 +82,8 @@ export interface NotesTravel {
   failed: { name?: string; why: string }[]
   /** Lists are cut at this many; the counts are whole. */
   counts: { held: number; conflicts: number; failed: number }
+  /** How many files the mirror wrote in the folder since it began: it changes when notes arrive. */
+  brought?: number
   /** The end of the last pass that went through. */
   at?: string
 }

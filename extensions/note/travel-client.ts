@@ -6,9 +6,9 @@ import type { NoteBandView } from '../../app/renderer/note-panel.ts'
 import type { IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import { EXT_ID, TRAVEL_KEY, TRAVEL_KIND_KEYS } from '../sync/manifest.ts'
 import { bandView, type BandActs } from './travel-band.ts'
-import { bandOf, type NotesTravel } from './travel-rules.ts'
+import { bandOf, travels, type NotesTravel } from './travel-rules.ts'
 
-interface OpenNote { readonly path: string; setPath(path: string): void; setBand(view: NoteBandView | undefined): void; settle(): Promise<boolean> }
+interface OpenNote { readonly path: string; setPath(path: string): void; setBand(view: NoteBandView | undefined): void; settle(): Promise<boolean>; awaitedChanged(): Promise<void> }
 export interface TravelClientDeps {
   notes(): Iterable<OpenNote>
   noteByPath(path: string): OpenNote | undefined
@@ -18,6 +18,8 @@ export interface TravelClientDeps {
 export interface TravelClient extends IDisposable {
   /** Whether the note at `path` is one of those that travel. */
   has(path: string): boolean
+  /** Whether the file at `path`, which is not there, is one that comes from another machine. */
+  awaits(path: string): boolean
   /** The band of a note that was opened, or has another path. */
   draw(note: OpenNote): void
   keepBeside(path: string, text: string): Promise<{ ok: true } | { ok: false; message: string }>
@@ -59,7 +61,7 @@ export function followTravel(ui: Pick<TetherUi, 'daemon' | 'configuration' | 'op
   function take(next: NotesTravel): void {
     if (disposed) return
     state = next
-    for (const n of d.notes()) draw(n)
+    for (const n of d.notes()) { draw(n); void n.awaitedChanged() }
   }
 
   let asking = false
@@ -74,6 +76,7 @@ export function followTravel(ui: Pick<TetherUi, 'daemon' | 'configuration' | 'op
   }
 
   const has = (path: string): boolean => state?.state === 'on' && !state.elsewhere && plain(path).startsWith(`${plain(state.folder).replace(/\/+$/, '')}/`)
+  const awaits = (path: string): boolean => has(path) && travels(path.replaceAll('\\', '/').slice(state!.folder.replace(/[\\/]+$/, '').length + 1))
   const tell = (name: string, args: unknown): void => { ui.daemon.request(name, args).catch(() => { /* found by the text at the next look */ }) }
 
   const subs = [
@@ -88,7 +91,7 @@ export function followTravel(ui: Pick<TetherUi, 'daemon' | 'configuration' | 'op
     ui.configuration.onDidChange(({ keys }) => { if (keys.some(k => SETTINGS.some(s => s === k || s.startsWith(`${k}.`)))) void ask('travel-look') }),
   ]
   return {
-    has, draw,
+    has, awaits, draw,
     async keepBeside(path, text) {
       const r = await d.writeBeside(path, text)
       if (r.ok) tell('travel-both', { note: path, other: r.path })

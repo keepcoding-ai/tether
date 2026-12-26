@@ -114,6 +114,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     },
     onDirtyChange: panel => ui.panes.refreshTab(panel.id),
     askConflict: panel => ui.dialogs.ask(noteConflictSituation(panel.path, travel.has(panel.path))).then(a => noteConflictChoice(a.choice)),
+    awaits: panel => travel.awaits(panel.path),
     keepBeside: (panel, text) => travel.keepBeside(panel.path, text),
     saveAsFailed: async reason => {
       if (agentSave) { agentSave.why = reason; return }

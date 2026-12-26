@@ -84,6 +84,8 @@ describe('what goes and comes', () => {
     await a.move('v', 'w')
     await rest(a, b)
     assert.deepEqual(await b.all(), { 'viagem/Plano.md': 'um', 'w/1.md': 'v1', 'w/2.md': 'v2' })
+    // Who waits for a file hears that some arrived.
+    assert.equal(b.told.at(-1)?.brought, b.wrote.length)
     assert.deepEqual(b.wrote.filter((w) => w.from?.endsWith('Roteiro.md')).map((w) => w.path), [join(b.folder, 'viagem', 'Plano.md')])
     await a.move('viagem/Plano.md', 'Plano.md')
     await a.write('Plano.md', 'outro texto')

@@ -102,6 +102,7 @@ export function openNotesTravel(d: TravelDeps): NotesTravelling {
   let sending: { done: number; total: number; ids: Set<string> } | undefined
   let failed: NotesTravel['failed'] = []
   let away = false
+  let brought = 0
   let at: string | undefined
   /** `outraVersaoDe` of the records read in this pass. */
   const twins = new Map<string, string>()
@@ -218,7 +219,7 @@ export function openNotesTravel(d: TravelDeps): NotesTravelling {
 
   function open(synced: DaemonSynced, folder: string): { work: WorkingNotes; mirror: Mirror } {
     if (work && mirror) return { work, mirror }
-    const w = work = new WorkingNotes({ io: d.io, folder, local, quiet, now, unnamed: (known) => unnamed(synced, known), wrote: d.wrote })
+    const w = work = new WorkingNotes({ io: d.io, folder, local, quiet, now, unnamed: (known) => unnamed(synced, known), wrote: (path, from) => { brought++; d.wrote(path, from) } })
     let back = false
     const m = openMirror({
       synced, io: d.io, local,
@@ -314,6 +315,7 @@ export function openNotesTravel(d: TravelDeps): NotesTravelling {
       held: list.slice(0, SHOWN), conflicts: conflicts.slice(0, SHOWN), failed: failed.slice(0, SHOWN),
       counts: { held: list.length, conflicts: conflicts.length, failed: failed.length },
       ...(gone.length > 0 ? { gone: { why: away ? 'folder' as const : 'many' as const, count: gone.length, names: gone.slice(0, 20).map((id) => w.ref(id)!.name) } } : {}),
+      ...(brought === 0 ? {} : { brought }),
       ...(at === undefined ? {} : { at }),
     }
   }

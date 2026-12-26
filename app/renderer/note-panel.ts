@@ -89,6 +89,8 @@ export interface NoteHost {
   askConflict(panel: NotePanel): Promise<'keep' | 'reload' | 'both' | undefined>
   /** The answer `both`: `text` becomes a new file beside the note, which then shows the disk's. Only a host that offers the answer has it. */
   keepBeside?(panel: NotePanel, text: string): Promise<{ ok: true } | { ok: false; message: string }>
+  /** The missing file of this note is to arrive from another machine: the note waits for it, instead of being an empty one. */
+  awaits?(panel: NotePanel): boolean
   /** "Salvar como…" did not happen: tells the person why; resolves when it was read. */
   saveAsFailed(reason: string): Promise<void>
   /** The text in the editor changed, finished loading, or the editor went away: a preview of the file follows. */
@@ -352,6 +354,12 @@ export class NotePanel implements IContentRenderer, PaneWork {
   /** The file was read (or is missing): until then nothing of this tab is written. A failed read does not count. */
   private loaded = false
   private loading = false
+  /** The file is missing and the host awaits it (`NoteHost.awaits`): a card says so and nothing is written. */
+  private awaiting = false
+  /** Shown as an empty note because the file was missing. */
+  private fromNothing = false
+  /** Asked to look for the file again while it was being read. */
+  private lookAgain = false
   private focused = false
   private watching = false
   /** NoteWorkState.revision. */
@@ -1070,11 +1078,20 @@ export class NotePanel implements IContentRenderer, PaneWork {
     let path: string
     let r: NoteRead
     do { // renamed during the read: the old name's answer (missing, by then) says nothing of this file
+      this.lookAgain = false
       path = this.path
       r = await this.readFile(path)
-    } while (path !== this.path && !this.disposed)
+    } while ((path !== this.path || this.lookAgain) && !this.disposed)
     this.loading = false
     if (this.disposed || !this.model) return
+    if (this.awaiting) { this.awaiting = false; this.unwatch() }
+    if (!r.ok && r.missing && this.loadedPanel() === undefined && this.host.awaits?.(this)) {
+      this.awaiting = true
+      this.editor?.updateOptions({ readOnly: true })
+      this.showState('clock', 'Esta nota ainda não chegou da outra máquina', 'Ela aparece aqui assim que chegar.')
+      this.watch()
+      return
+    }
     if (!r.ok && !r.missing) {
       // Not an empty note: the text is unknown, so there is nothing to edit nor to write (`loaded` stays false).
       // A markdown note has no editor yet: there is nothing to type into.
@@ -1092,6 +1109,7 @@ export class NotePanel implements IContentRenderer, PaneWork {
       const text = r.ok ? r.text : ''
       this.file.savedText = text
       this.model.setValue(text)
+      this.fromNothing = !r.ok
     }
     this.loaded = true
     if (this.isMarkdown) this.createMd()
@@ -1107,6 +1125,23 @@ export class NotePanel implements IContentRenderer, PaneWork {
     this.host.onSourceChange(this)
     if (this.pendingReveal) { const p = this.pendingReveal; this.pendingReveal = undefined; this.reveal(p) }
     if (this.api) focusIfStillActive(this.api, () => this.focus())
+  }
+
+  /** What the host awaits may have changed, or arrived. */
+  async awaitedChanged(): Promise<void> {
+    if (this.loading) { this.lookAgain = true; return }
+    if (this.awaiting) return this.load()
+    // Opened before the host knew: still empty and untouched, it becomes one that waits.
+    const file = this.file
+    const untouched = (): boolean => this.loaded && !this.disposed && this.fromNothing && this.file === file && file.panels.size === 1 && this.text === '' && !this.dirty && !file.saving && !file.conflict
+    if (!untouched() || !this.host.awaits?.(this)) return
+    const r = await this.readFile(this.path)
+    if (r.ok || !r.missing || !untouched()) return
+    this.loaded = this.fromNothing = false
+    this.unwatch()
+    // The markdown editor is built over the text read, where its undo history starts.
+    if (this.md) this.disposeView()
+    await this.load()
   }
 
   private pendingReveal: LineColumn | undefined
@@ -1452,6 +1487,7 @@ export class NotePanel implements IContentRenderer, PaneWork {
 
   /** The file changed on disk (main's watcher). With a question open it is left for the answer, which reads the disk again. */
   async onExternalChange(): Promise<void> {
+    if (this.awaiting) return this.awaitedChanged()
     const file = this.file
     if (this.disposed) return
     const check = (file.checking ?? Promise.resolve()).then(() => this.checkDisk(file))
@@ -1661,6 +1697,7 @@ export class NotePanel implements IContentRenderer, PaneWork {
     this.applyMode()
     this.api?.setTitle(noteTitle(path))
     if (this.loaded) this.watch()
+    else if (this.awaiting) void this.awaitedChanged()
     this.flushView()
     this.host.onPathChange(this, from)
     if (this.dirty || this.uncertain) this.scheduleSave()
@@ -1717,8 +1754,8 @@ export class NotePanel implements IContentRenderer, PaneWork {
     if (!this.editor) {
       this.disposeView()
       this.createMonaco(model)
-      // A failed read leaves nothing to edit (see `load`).
-      if (!this.loaded && !this.state.retry.hidden) this.editor!.updateOptions({ readOnly: true })
+      // A failed read, or a file that did not arrive, leaves nothing to edit (see `load`).
+      if (!this.loaded && (this.awaiting || !this.state.retry.hidden)) this.editor!.updateOptions({ readOnly: true })
       return
     }
     this.editor.setModel(model)

@@ -154,6 +154,88 @@ describe('the tabs follow', () => {
   })
 })
 
+describe('a note that did not arrive', () => {
+  const TITLE = 'Esta nota ainda não chegou da outra máquina'
+  const waits = (n: Note): boolean => covered(n) && shownTexts(n).includes(TITLE)
+  /** The window opens the layout before tetherd answers, or after. */
+  const window = (now: NotesTravel, notes: Note[]) => { const w = client(now, notes); rig.awaits = (p) => w.t.awaits(p); return w }
+
+  for (const name of ['a.md', 'a.txt']) test(`${name}: it says so, writes nothing, and reads itself when it arrives`, async () => {
+    const notes: Note[] = []
+    const w = window(state(), notes)
+    await drain()
+    const path = `${folder()}\\viagem\\${name}`
+    const n = await rig.note(path)
+    notes.push(n)
+    assert.deepEqual([waits(n), n.isReady, n.dirty], [true, false, false])
+    typeIn(n, 'nada')
+    n.flush()
+    await pass(3000)
+    assert.deepEqual(rig.writes, [])
+    w.events.get('travel')!({})
+    await drain()
+    assert.equal(waits(n), true)
+    // Its folder may not have been there to be watched: what tetherd tells is enough.
+    rig.disk.set(path, 'chegou')
+    w.events.get('travel')!({})
+    await drain()
+    assert.deepEqual([covered(n), n.text, n.isReady, n.dirty, rig.writes], [false, 'chegou', true, false, []])
+    typeIn(n, 'chegou e mudou')
+    await pass(3000)
+    assert.equal(rig.disk.get(path), 'chegou e mudou')
+  })
+
+  test('the watcher alone is enough too', async () => {
+    rig.awaits = () => true
+    const n = await rig.note()
+    assert.equal(waits(n), true)
+    assert.deepEqual(rig.watched, [rig.path])
+    await rig.outside(n, 'chegou')
+    assert.deepEqual([covered(n), n.text, rig.watched.length], [false, 'chegou', 2])
+  })
+
+  test('opened before tetherd answers: the empty note becomes one that waits; one she wrote in stays hers', async () => {
+    const [n, hers] = [await rig.note(), await rig.note(`${folder()}\\b.md`)]
+    typeIn(hers, 'meu')
+    window(state(), [n, hers])
+    await drain()
+    assert.deepEqual([waits(n), waits(hers), hers.text], [true, false, 'meu'])
+    await rig.outside(n, 'chegou')
+    assert.deepEqual([covered(n), n.text, n.md?.getText()], [false, 'chegou', 'chegou'])
+  })
+
+  test('it stops travelling: an empty note, as ever', async () => {
+    const notes: Note[] = []
+    const w = window(state(), notes)
+    await drain()
+    const n = await rig.note()
+    notes.push(n)
+    assert.equal(waits(n), true)
+    w.c.state = state({ state: 'off' })
+    w.settings('extensions.sync.travelNotes')
+    await drain()
+    assert.deepEqual([covered(n), n.isReady, n.text], [false, true, ''])
+    typeIn(n, 'novo')
+    await pass(3000)
+    assert.equal(rig.onDisk, 'novo')
+  })
+
+  test('off, asked, another folder in the setting, a project, a file that does not travel: an empty note, as today', async () => {
+    const cases: [NotesTravel, string][] = [
+      [state({ state: 'off' }), `${folder()}\\1.md`], [state({ state: 'ask' }), `${folder()}\\2.md`], [state({ elsewhere: true }), `${folder()}\\3.md`],
+      [state(), 'C:\\projeto\\.tether\\4.md'], [state(), `${folder()}\\.oculta\\5.md`],
+    ]
+    for (const [s, path] of cases) {
+      const notes: Note[] = []
+      window(s, notes)
+      await drain()
+      const n = await rig.note(path)
+      notes.push(n)
+      assert.deepEqual([path, covered(n), n.isReady, n.text], [path, false, true, ''])
+    }
+  })
+})
+
 describe('"guardar as duas"', () => {
   test('it is the first and the default of a note that travels', () => {
     const s = noteConflictSituation(rig.path, true)
