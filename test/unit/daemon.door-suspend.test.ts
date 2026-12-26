@@ -1,7 +1,7 @@
 // A pane the app suspended to save resources (door/suspend.ts) in a real tetherd on a test home and test pipe: what comes from
 // outside resumes it first and then acts, nothing lost. The fake agent is a `claude` slot whose process logs every stdin chunk;
 // the app's half (the desk map marking the pane `suspended`) is sent as the app sends it. The user's home, pipe and tetherd are
-// never touched.
+// never touched. How each wait of `awake` ends is proven on the waker alone, with a port and a clock of the test.
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
@@ -13,9 +13,12 @@ import { agentRegistry, type AgentContribution } from '../../src/agents/registry
 import type { AgentAdapter, LaunchPlan } from '../../src/agents/types.ts'
 import { slotEventsPath } from '../../src/core/paths.ts'
 import { DoorHost } from '../../src/daemon/door/host.ts'
+import type { SlotPort } from '../../src/daemon/door/port.ts'
+import { SuspendWaker } from '../../src/daemon/door/suspend.ts'
 import type { DeliveryMessage, DeliveryReceipt, DoorDelivery, DoorSlots } from '../../src/daemon/door/types.ts'
-import type { DeskMap } from '../../src/daemon/protocol.ts'
+import type { DeskMap, SlotState } from '../../src/daemon/protocol.ts'
 import { startDaemon, type Daemon } from '../../src/daemon/server.ts'
+import { SLOW_WAIT_EVERY_MS, SLOW_WAIT_MS, type WaitClock } from '../../src/daemon/slow-wait.ts'
 import { Recorder, removeHome, sleep, tempHome, uniquePipe, waitUntil } from './daemon.helpers.ts'
 
 const FAKE_AGENT = String.raw`
@@ -180,5 +183,222 @@ describe('agent door: a suspended pane resumes for what comes from outside', () 
     await sleep(800)
     assert.equal(slots.get(id)?.status, 'exited', 'a hibernated pane waits for an explicit wake')
     await slots.forget(id)
+  })
+})
+
+/** The waker over one slot the test moves by hand: what the server would say, when the test says it. */
+function rig(first: Partial<SlotState> = {}) {
+  const id = 'slot-1'
+  const logs: string[] = []
+  const w = { alive: false, marked: true, starts: 0 }
+  let slot: SlotState | undefined = { slotId: id, kind: 'claude', cwd: 'C:/x', status: 'exited', want: 'suspended', ...first } as SlotState
+  let answer: { resolve(): void; reject(e: Error): void } | undefined
+  let time = 0
+  let timers: { at: number; fn: () => void }[] = []
+  const clock: WaitClock = {
+    now: () => time,
+    after: (ms, fn) => { const t = { at: time + ms, fn }; timers.push(t); return () => { timers = timers.filter((x) => x !== t) } },
+  }
+  const port = {
+    stateOf: () => slot,
+    isAlive: () => w.alive,
+    start: () => { w.starts++; return new Promise<SlotState>((resolve, reject) => { answer = { resolve: () => resolve(slot!), reject } }) },
+  } as unknown as SlotPort
+  const waker = new SuspendWaker({ port: () => port, panes: () => ({ isSuspended: () => w.marked }), log: (m) => logs.push(m), clock })
+  return {
+    id, w, logs, waker,
+    /** The slot changes and the server broadcasts it. */
+    to(next: Partial<SlotState>, alive = w.alive): void { slot = { ...slot!, ...next }; w.alive = alive; waker.stateChanged(slot) },
+    /** The slot changes with no broadcast. */
+    quietly(next: Partial<SlotState>, alive = w.alive): void { slot = { ...slot!, ...next }; w.alive = alive },
+    async started(): Promise<void> { answer!.resolve(); await turn() },
+    async refused(message: string): Promise<void> { answer!.reject(new Error(message)); await turn() },
+    advance(ms: number): void {
+      const end = time + ms
+      for (;;) {
+        const next = timers.filter((t) => t.at <= end).sort((a, b) => a.at - b.at)[0]
+        if (!next) break
+        timers = timers.filter((t) => t !== next)
+        time = next.at
+        next.fn()
+      }
+      time = end
+    },
+    timers: () => timers.length,
+  }
+}
+const turn = (): Promise<void> => new Promise((r) => setImmediate(r))
+/** Follows a wait: `over` says whether it ended, `state` with what. */
+function follow(wait: Promise<SlotState | undefined>): { over: boolean; state?: SlotState } {
+  const seen: { over: boolean; state?: SlotState } = { over: false }
+  void wait.then((s) => { seen.over = true; if (s) seen.state = s })
+  return seen
+}
+
+describe('SuspendWaker.awake waits for a fact, never for a deadline', () => {
+  /** A resumed slot whose process is up and whose agent is still booting. */
+  const booting = async () => {
+    const r = rig()
+    const seen = follow(r.waker.awake(r.id, 'agents send'))
+    assert.equal(r.w.starts, 1)
+    r.to({ status: 'starting', want: 'run' }, true)
+    await r.started()
+    assert.equal(seen.over, false, 'starting: still waited for')
+    return { ...r, seen }
+  }
+
+  test('a start slower than two minutes is still waited for, told in the log, and ends when the agent is up', async () => {
+    const r = await booting()
+    const second = follow(r.waker.awake(r.id, 'agents type'))
+    assert.equal(r.timers(), 1, 'one watch per slot, however many wait')
+    r.advance(SLOW_WAIT_MS)
+    assert.ok(r.logs.includes('door: slot slot-1 (agents send) is still waited for after 30 s'), r.logs.join('\n'))
+    r.advance(2 * SLOW_WAIT_EVERY_MS)
+    await turn()
+    assert.equal(r.seen.over, false, 'ten minutes later: still waited for')
+    r.to({ status: 'running' })
+    await turn()
+    assert.equal(r.seen.state?.status, 'running')
+    assert.equal(second.state?.status, 'running')
+    assert.equal(r.timers(), 0, 'the watch ends with the wait')
+    assert.equal(r.logs.filter((l) => l.includes('is no longer waited for')).length, 1)
+  })
+
+  test('the agent leaves while booting: its state, and no second start, even with two callers', async () => {
+    const r = await booting()
+    const second = follow(r.waker.awake(r.id, 'agents type'))
+    r.to({ status: 'exited' }, false)
+    await turn()
+    assert.equal(r.seen.state?.status, 'exited')
+    assert.equal(second.state?.status, 'exited')
+    assert.equal(r.w.starts, 1)
+  })
+
+  test('someone hibernates it while it boots: the wait outlives the stop and ends with the exit', async () => {
+    const r = await booting()
+    r.w.marked = false
+    r.to({ want: 'asleep', stopping: true })
+    await turn()
+    assert.equal(r.seen.over, false, 'the process is still there')
+    r.to({ status: 'exited', stopping: undefined }, false)
+    await turn()
+    assert.equal(r.seen.state?.want, 'asleep')
+    assert.equal(r.w.starts, 1)
+  })
+
+  test('a queued start is waited for; taken out of the queue, it ends', async () => {
+    const r = rig()
+    const seen = follow(r.waker.awake(r.id, 'agents send'))
+    r.to({ status: 'queued' })
+    await r.started()
+    assert.equal(seen.over, false, 'queued: still waited for')
+    r.to({ status: 'exited' })
+    await turn()
+    assert.equal(seen.state?.status, 'exited')
+  })
+
+  test('the start answers without the slot going up (cancelled before its process): its state', async () => {
+    const r = rig()
+    const seen = follow(r.waker.awake(r.id, 'agents send'))
+    r.to({ title: 'the old run, read from the disk' })
+    await turn()
+    assert.equal(seen.over, false, 'an exited slot whose start is in flight is waited for')
+    await r.started()
+    assert.equal(seen.state?.status, 'exited')
+  })
+
+  test('the start is refused and the state does not change: its state, and the reason in the log', async () => {
+    const r = rig()
+    const seen = follow(r.waker.awake(r.id, 'agents send'))
+    await r.refused('a sessão já está aberta')
+    assert.equal(seen.state?.status, 'exited')
+    assert.ok(r.logs.some((l) => l.includes('a sessão já está aberta')))
+  })
+
+  for (const status of ['error', 'unconfirmed'] as const) {
+    test(`a queued start ends in ${status}: that state`, async () => {
+      const r = rig()
+      const seen = follow(r.waker.awake(r.id, 'agents send'))
+      r.to({ status: 'queued' })
+      await r.started()
+      r.to({ status })
+      await turn()
+      assert.equal(seen.state?.status, status)
+    })
+  }
+
+  test('the exit of the process still stopping is not an end: the resume runs after it', async () => {
+    const r = rig({ status: 'running', stopping: true })
+    r.w.alive = true
+    const seen = follow(r.waker.awake(r.id, 'agents send'))
+    assert.equal(r.w.starts, 0)
+    r.to({ stopping: undefined }) // the stop's wait is over and the kill comes: the server says `running` once more
+    await turn()
+    assert.equal(seen.over, false, 'the process being killed is not the agent up')
+    r.to({ status: 'exited' }, false)
+    await turn()
+    assert.equal(r.w.starts, 1)
+    assert.equal(seen.over, false)
+    r.to({ status: 'starting', want: 'run' }, true)
+    await r.started()
+    r.to({ status: 'running' })
+    await turn()
+    assert.equal(seen.state?.status, 'running')
+  })
+
+  test('the pane stops being suspended while its process leaves: the exit ends the wait, nothing is started', async () => {
+    const r = rig({ status: 'running', stopping: true })
+    r.w.alive = true
+    const seen = follow(r.waker.awake(r.id, 'agents send'))
+    r.w.marked = false
+    r.quietly({ want: 'asleep' })
+    r.to({ status: 'exited', stopping: undefined }, false)
+    await turn()
+    assert.equal(seen.state?.status, 'exited')
+    assert.equal(r.w.starts, 0)
+  })
+
+  test('a slot being stopped with no resume pending answers at once', async () => {
+    const r = rig({ status: 'running', stopping: true, want: 'ended' })
+    r.w.alive = true
+    r.w.marked = false
+    assert.equal((await r.waker.awake(r.id, 'agents send'))?.stopping, true)
+  })
+
+  test('the exit in the middle of a restart is not an end', async () => {
+    const r = await booting()
+    r.to({ status: 'exited', restarting: true }, false)
+    await turn()
+    assert.equal(r.seen.over, false)
+    r.to({ status: 'starting' }, true)
+    r.to({ status: 'running', restarting: undefined })
+    await turn()
+    assert.equal(r.seen.state?.status, 'running')
+  })
+
+  test('the slot is forgotten: nothing', async () => {
+    const r = await booting()
+    r.waker.forgotten(r.id)
+    await turn()
+    assert.equal(r.seen.over, true)
+    assert.equal(r.seen.state, undefined)
+  })
+
+  test('tetherd closes: the state as it is, no resume after, and a later wait answers at once', async () => {
+    const r = await booting()
+    r.waker.closing()
+    await turn()
+    assert.equal(r.seen.state?.status, 'starting')
+    assert.equal(r.timers(), 0)
+    assert.equal((await r.waker.awake(r.id, 'agents send'))?.status, 'starting')
+
+    const leaving = rig({ status: 'running', stopping: true })
+    leaving.w.alive = true
+    const seen = follow(leaving.waker.awake(leaving.id, 'agents send'))
+    leaving.waker.closing()
+    leaving.to({ status: 'exited', stopping: undefined }, false)
+    await turn()
+    assert.equal(seen.state?.status, 'running')
+    assert.equal(leaving.w.starts, 0, 'a closing tetherd starts nothing')
   })
 })

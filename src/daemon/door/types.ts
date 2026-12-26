@@ -91,8 +91,9 @@ export interface DoorSlots {
   onOutput(slotId: string, listener: () => void): IDisposable
   /**
    * Before an act on the slot: when the app suspended its pane (an idle agent stopped to save resources), it is resumed and
-   * this resolves once the agent is up ('running'), or the start settles without it, or a long timeout passes; then with the
-   * slot's state. A slot that is not suspended resolves at once (a starting one once it runs). `why` goes to the log.
+   * this resolves once the agent is up ('running') or nothing is under way for it any more (the start failed or was undone, the
+   * agent left), with no deadline; then with the slot's state, which may not be 'running'. A slot that is not suspended
+   * resolves at once (a starting one once it runs). `why` goes to the log.
    */
   awake(slotId: string, why: string): Promise<SlotState | undefined>
 }
