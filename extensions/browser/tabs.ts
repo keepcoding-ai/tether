@@ -287,7 +287,9 @@ export class TabRegistry {
     this.files = files
     session.then(s => s.onBlocked(b => {
       const tabId = b.webContentsId === undefined ? undefined : this.tabOfPage(b.webContentsId)
-      if (tabId !== undefined) this.events.blocked?.({ tabId, reason: b.reason, resourceType: b.resourceType, destination: b.destination })
+      if (tabId === undefined) return
+      if (b.resourceType === 'mainFrame') this.entries.get(tabId)?.load.blocked(b.reason)
+      this.events.blocked?.({ tabId, reason: b.reason, resourceType: b.resourceType, destination: b.destination })
     })).catch(() => {})
   }
 
@@ -835,7 +837,7 @@ export class TabRegistry {
     const onStart = (): void => { entry.loading = true; changed() }
     const { load } = entry
     const onLoadStart = (d: { url: string; isMainFrame: boolean; isSameDocument: boolean }): void => { if (d.isMainFrame && !d.isSameDocument) load.started(d.url) }
-    const onLoadPage = (): void => load.committed()
+    const onLoadPage = (_e: ElectronEvent, url: string, status: number): void => load.committed(url, status)
     const onLoadFail = (_e: ElectronEvent, code: number, text: string, url: string, isMainFrame: boolean): void => { if (isMainFrame) load.failed(code, text, url) }
     const onStop = (): void => { entry.loading = false; load.stopped(); changed(); if (entry.kind === 'web') ses.flush(); void countCookies() }
     // E9: the cookie count of the page's address (a sign, never the cookies), and the icon fetched by main.

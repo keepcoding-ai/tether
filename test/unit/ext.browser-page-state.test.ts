@@ -20,7 +20,7 @@ const tab = { title: 'A', url: 'https://a.test/' }
 test('born loading, loaded once the page came and stopped, and loading again at the next address', () => {
   const load = new LoadWatch()
   assert.equal(pageStateOf(tab, load).state, 'loading')
-  load.started('https://a.test/'); load.committed()
+  load.started('https://a.test/'); load.committed('https://a.test/')
   assert.equal(pageStateOf(tab, load).state, 'loading', 'the page came and its parts are still on their way')
   load.stopped()
   assert.deepEqual(pageStateOf(tab, load), { title: 'A', url: 'https://a.test/', state: 'loaded' })
@@ -34,7 +34,7 @@ test('a failure keeps the browser\'s text and code, through its error page, unti
   load.failed(-105, 'ERR_NAME_NOT_RESOLVED', 'https://nowhere.test/')
   load.started('chrome-error://chromewebdata/'); load.stopped()
   assert.deepEqual(pageStateOf(tab, load), { title: 'A', url: 'https://nowhere.test/', state: 'failed', error: { text: 'ERR_NAME_NOT_RESOLVED', code: -105 } })
-  load.started('https://a.test/'); load.committed(); load.stopped()
+  load.started('https://a.test/'); load.committed('https://a.test/'); load.stopped()
   assert.equal(pageStateOf(tab, load).error, undefined)
 })
 
@@ -44,19 +44,51 @@ test('a load given up: replaced by another says nothing; with no page behind it 
   assert.equal(load.state, 'loading')
   load.stopped()
   assert.deepEqual(pageStateOf(tab, load).error, { text: 'ERR_ABORTED', code: -3 })
-  load.started('https://a.test/'); load.committed(); load.stopped()
+  load.started('https://a.test/'); load.committed('https://a.test/'); load.stopped()
   load.started('https://a.test/file.zip'); load.failed(-3, 'ERR_ABORTED', 'https://a.test/file.zip'); load.stopped()
   assert.deepEqual(pageStateOf(tab, load), { title: 'A', url: 'https://a.test/', state: 'loaded' })
 })
 
+test('a new tab whose load is given up before any page came failed: the blank page of its birth is no page', () => {
+  const early = new LoadWatch()
+  early.stopped()
+  assert.equal(early.state, 'failed', 'nothing came')
+  const load = new LoadWatch()
+  load.started('about:blank'); load.committed('about:blank'); load.stopped()
+  assert.equal(load.state, 'loaded', 'the blank page was what was asked')
+  load.started('http://localhost:9/'); load.failed(-3, 'ERR_ABORTED', 'http://localhost:9/'); load.stopped()
+  assert.deepEqual(pageStateOf({ title: '', url: 'about:blank' }, load), { title: '', url: 'http://localhost:9/', state: 'failed', error: { text: 'ERR_ABORTED', code: -3 } })
+})
+
+test('an address where nothing listens failed: the proxy\'s 502 comes as an empty page, and a load given up after it has no page to go back to', () => {
+  const load = new LoadWatch()
+  load.started('https://a.test/'); load.committed('https://a.test/'); load.stopped()
+  load.started('http://localhost:9/'); load.committed('http://localhost:9/', 502); load.stopped()
+  assert.deepEqual(pageStateOf({ title: '', url: 'http://localhost:9/' }, load), { title: '', url: 'http://localhost:9/', state: 'failed', error: { text: 'HTTP 502: the server of the address was not reached' } })
+  load.started('https://a.test/file.zip'); load.stopped()
+  assert.equal(load.state, 'failed')
+  load.started('https://a.test/gone'); load.committed('https://a.test/gone', 404); load.stopped()
+  assert.equal(load.state, 'loaded', 'the site answered: its page is there')
+})
+
+test('a page the network filter refused says so, and why; the reason does not reach the next load', () => {
+  const load = new LoadWatch()
+  load.started('http://localhost:9/'); load.blocked('local-without-ticket'); load.failed(-20, 'ERR_BLOCKED_BY_CLIENT', 'http://localhost:9/'); load.stopped()
+  const { state, error } = pageStateOf(tab, load)
+  assert.deepEqual([state, error?.code], ['failed', -20])
+  assert.match(error!.text, /only with the person's permission/)
+  load.started('https://nowhere.test/'); load.failed(-105, 'ERR_NAME_NOT_RESOLVED', 'https://nowhere.test/')
+  assert.equal(load.error?.text, 'ERR_NAME_NOT_RESOLVED')
+})
+
 test('a page whose process ended failed; a file page tells the file\'s address, never the internal one', () => {
   const load = new LoadWatch()
-  load.started('https://a.test/'); load.committed(); load.stopped()
+  load.started('https://a.test/'); load.committed('https://a.test/'); load.stopped()
   assert.equal(pageStateOf({ ...tab, crashed: 'gone' }, load).state, 'failed')
   const file = { title: 'P', url: 'file:///C:/site/p.html', kind: 'file' as const }
   load.started('tether-file://f01/p.html')
   assert.equal(pageStateOf(file, load).url, file.url)
-  load.committed(); load.stopped()
+  load.committed('tether-file://f01/p.html'); load.stopped()
   const lost = pageStateOf({ ...file, problem: { kind: 'missing', title: 'Arquivo não encontrado', text: 'C:\\site\\p.html' } }, load)
   assert.deepEqual([lost.state, lost.error], ['failed', { text: 'the file is not there' }])
 })
