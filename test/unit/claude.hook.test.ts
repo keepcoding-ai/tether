@@ -475,3 +475,165 @@ describe('claude-hook: the plan of ExitPlanMode', () => {
     assert.deepEqual(await hook.done, { code: 0, out: '' })
   })
 })
+
+describe('claude-hook: background command markers', () => {
+  const SECRET = 'run-server --token hunter2-do-not-store'
+  const run = (home: string, event: string, extra: Record<string, unknown> = {}) =>
+    runHook([event], JSON.stringify({ session_id: 'sid', cwd: 'C:/x', ...extra }), { TETHER_HOME: home, TETHER_SLOT_ID: 's1' })
+  const started = (id: unknown, description: string | null = 'probe job', extra: Record<string, unknown> = {}) => ({
+    tool_name: 'Bash',
+    tool_input: { command: SECRET, ...(description === null ? {} : { description }), run_in_background: true },
+    tool_response: { stdout: '', stderr: '', interrupted: false, backgroundTaskId: id, backgroundOutputPath: 'C:\\t\\tasks\\out.output' },
+    ...extra,
+  })
+  const task = (id: string, extra: Record<string, unknown> = {}) => ({ id, type: 'shell', status: 'running', description: 'probe job', command: SECRET, ...extra })
+  const notice = (id: string, status: string, code?: number) =>
+    `<task-notification>\n<task-id>${id}</task-id>\n<status>${status}</status>\n<summary>Background command "probe job" ${status}${code === undefined ? '' : ` (exit code ${code})`}</summary>\n</task-notification>`
+  interface Marker { v: number; id: string; kind: string; title: string; since: string; output?: string; sessionId?: string; end?: { at: string; how: string; code?: number } }
+  const file = (home: string, id: string) => join(home, 'slots', `s1.work.${id}.json`)
+  const marker = (home: string, id: string) => JSON.parse(readFileSync(file(home, id), 'utf8')) as Marker
+  const names = (home: string): string[] => {
+    const dir = join(home, 'slots')
+    return existsSync(dir) ? readdirSync(dir).filter((n) => /^s1\.work\..*\.json$/.test(n)).sort() : []
+  }
+  const plant = (home: string, id: string, end?: Marker['end'], slot = 's1') => {
+    mkdirSync(join(home, 'slots'), { recursive: true })
+    writeFileSync(join(home, 'slots', `${slot}.work.${id}.json`), JSON.stringify({ v: 1, id, kind: 'command', title: 't', since: '2026-01-01T00:00:00.000Z', ...(end ? { end } : {}) }))
+  }
+  const quiet = (r: { status: number | null; stdout: string; stderr: string }) => assert.deepEqual([r.status, r.stdout, r.stderr], [0, '', ''])
+
+  test('rule 1: WorkStart with a backgroundTaskId leaves the marker', () => {
+    const home = tmpHome()
+    quiet(run(home, 'WorkStart', started('b870e41m5')))
+    const m = marker(home, 'b870e41m5')
+    assert.ok(!Number.isNaN(Date.parse(m.since)))
+    assert.deepEqual(m, { v: 1, id: 'b870e41m5', kind: 'command', title: 'probe job', since: m.since, output: 'C:\\t\\tasks\\out.output', sessionId: 'sid' })
+    assert.deepEqual(readdirSync(join(home, 'slots')), ['s1.work.b870e41m5.json'], 'no temp file left, nothing else reported')
+  })
+
+  test('rule 1: the title is one line of at most 120 characters, with a default', () => {
+    const home = tmpHome()
+    run(home, 'WorkStart', started('a', `  first\nsecond\t${'x'.repeat(200)}`))
+    run(home, 'WorkStart', started('b', null))
+    assert.equal(marker(home, 'a').title, `first second ${'x'.repeat(200)}`.slice(0, 120))
+    assert.equal(marker(home, 'b').title, 'comando de fundo')
+  })
+
+  test('rule 1: the id is cleaned; without one (or without the field) nothing is written; an ended marker is not reopened', () => {
+    const home = tmpHome()
+    for (const id of [undefined, '', '../..', 7]) quiet(run(home, 'WorkStart', started(id)))
+    quiet(run(home, 'WorkStart', { tool_name: 'Bash', tool_response: { stdout: '"backgroundTaskId":"fake"' } }))
+    assert.deepEqual(names(home), [])
+    run(home, 'WorkStart', started('../a.b'))
+    assert.deepEqual(names(home), ['s1.work.ab.json'])
+    const end = { at: '2026-01-02T00:00:00.000Z', how: 'completed' }
+    plant(home, 'done', end)
+    run(home, 'WorkStart', started('done'))
+    assert.deepEqual(marker(home, 'done').end, end)
+  })
+
+  test('rule 2: the main Stop adds the missing shell tasks and ends the open markers not listed', () => {
+    const home = tmpHome()
+    plant(home, 'listed')
+    plant(home, 'gone')
+    plant(home, 'ended', { at: '2026-01-02T00:00:00.000Z', how: 'failed', code: 1 })
+    quiet(run(home, 'Stop', { background_tasks: [task('listed'), task('new1', { description: 'new one' }), task('sub1', { type: 'subagent' })] }))
+    assert.deepEqual(names(home), ['s1.work.ended.json', 's1.work.gone.json', 's1.work.listed.json', 's1.work.new1.json'])
+    assert.equal(marker(home, 'listed').end, undefined)
+    assert.equal(marker(home, 'gone').end?.how, 'unknown')
+    assert.equal(marker(home, 'ended').end?.how, 'failed')
+    const n = marker(home, 'new1')
+    assert.deepEqual([n.title, n.kind, n.sessionId, 'output' in n, n.end], ['new one', 'command', 'sid', false, undefined])
+    assert.ok(existsSync(join(home, 'slots', 's1.attention')), 'the turn is still reported')
+  })
+
+  test('rule 2: without background_tasks, or on a subagent\'s Stop, nothing is touched', () => {
+    const home = tmpHome()
+    plant(home, 'open')
+    run(home, 'Stop')
+    run(home, 'Stop', { agent_id: 'a1', background_tasks: [task('other')] })
+    assert.deepEqual(names(home), ['s1.work.open.json'])
+    assert.equal(marker(home, 'open').end, undefined)
+    run(home, 'Stop', { background_tasks: [] })
+    assert.equal(marker(home, 'open').end?.how, 'unknown')
+  })
+
+  test('rule 3: a task notification closes the markers it names', () => {
+    const home = tmpHome()
+    for (const id of ['ok', 'bad', 'stop']) plant(home, id)
+    plant(home, 'lost', { at: '2026-01-02T00:00:00.000Z', how: 'unknown' })
+    plant(home, 'firm', { at: '2026-01-02T00:00:00.000Z', how: 'killed' })
+    const prompt = [notice('ok', 'completed', 0), notice('bad', 'failed', 2), notice('stop', 'stopped'), notice('lost', 'completed', 0), notice('firm', 'completed', 0), notice('nobody', 'completed', 0)].join('\n')
+    quiet(run(home, 'UserPromptSubmit', { prompt }))
+    const how = (id: string) => [marker(home, id).end?.how, marker(home, id).end?.code]
+    assert.deepEqual(how('ok'), ['completed', 0])
+    assert.deepEqual(how('bad'), ['failed', 2])
+    assert.deepEqual(how('stop'), ['killed', undefined])
+    assert.deepEqual(how('lost'), ['completed', 0])
+    assert.deepEqual(how('firm'), ['killed', undefined])
+    assert.ok(!Number.isNaN(Date.parse(marker(home, 'ok').end!.at)))
+    assert.ok(!existsSync(file(home, 'nobody')))
+    assert.ok(existsSync(join(home, 'slots', 's1.attention')), 'the turn start is still reported')
+    const other = tmpHome()
+    plant(other, 'kill')
+    run(other, 'UserPromptSubmit', { prompt: notice('kill', 'killed') })
+    assert.equal(marker(other, 'kill').end?.how, 'killed')
+  })
+
+  test('rule 4: TaskStop of a command closes its marker; a subagent\'s marker is still removed', () => {
+    const home = tmpHome()
+    plant(home, 'cmd1')
+    writeFileSync(join(home, 'slots', 's1.bg.agent1'), '')
+    quiet(run(home, 'SubagentKill', { tool_name: 'TaskStop', tool_input: { task_id: 'cmd1' } }))
+    quiet(run(home, 'SubagentKill', { tool_name: 'TaskStop', tool_input: { task_id: 'agent1' } }))
+    assert.equal(marker(home, 'cmd1').end?.how, 'killed')
+    assert.ok(!existsSync(join(home, 'slots', 's1.bg.agent1')))
+    assert.deepEqual(names(home), ['s1.work.cmd1.json'])
+  })
+
+  test('rule 5: a startup or resume drops the slot\'s markers; compact and clear keep them', () => {
+    for (const [source, left] of [['startup', 0], ['resume', 0], ['compact', 2], ['clear', 2]] as const) {
+      const home = tmpHome()
+      plant(home, 'open')
+      plant(home, 'ended', { at: '2026-01-02T00:00:00.000Z', how: 'completed' })
+      plant(home, 'other', undefined, 's12')
+      quiet(run(home, 'SessionStart', { source }))
+      assert.equal(names(home).length, left, source)
+      assert.ok(existsSync(join(home, 'slots', 's12.work.other.json')), source)
+      assert.equal(readEvents(home, 's1').length, 1, source)
+    }
+  })
+
+  test('rule 6: only the 5 most recently ended markers stay, open ones apart', () => {
+    const home = tmpHome()
+    for (let i = 1; i <= 6; i++) plant(home, `old${i}`, { at: `2026-01-0${i}T00:00:00.000Z`, how: 'completed' })
+    plant(home, 'open')
+    plant(home, 'now')
+    run(home, 'UserPromptSubmit', { prompt: notice('now', 'completed', 0) })
+    assert.deepEqual(names(home), ['now', 'old3', 'old4', 'old5', 'old6', 'open'].map((id) => `s1.work.${id}.json`))
+  })
+
+  test('rule 7: a subagent\'s command gets a marker too, and a failing write stays silent with exit 0', () => {
+    const home = tmpHome()
+    quiet(run(home, 'WorkStart', started('sub', 'from a subagent', { agent_id: 'a1' })))
+    assert.equal(marker(home, 'sub').title, 'from a subagent')
+    const notDir = join(tmpHome(), 'not-a-dir')
+    writeFileSync(notDir, 'x')
+    quiet(run(notDir, 'WorkStart', started('z')))
+  })
+
+  test('the command line is never written to any file of the home', () => {
+    const home = tmpHome()
+    run(home, 'WorkStart', started('a'))
+    run(home, 'WorkStart', started('b', null))
+    run(home, 'WorkStart', started('c', SECRET))
+    run(home, 'Stop', { background_tasks: [task('a'), task('d', { description: SECRET }), task('e', { description: undefined })] })
+    run(home, 'UserPromptSubmit', { prompt: notice('a', 'completed', 0) })
+    run(home, 'SubagentKill', { tool_name: 'TaskStop', tool_input: { task_id: 'd' } })
+    runHook(['WorkStart'], `{"tool_input":{"command":"${SECRET}"`, { TETHER_HOME: home, TETHER_SLOT_ID: 's1' })
+    assert.deepEqual([marker(home, 'c').title, marker(home, 'd').title], ['comando de fundo', 'comando de fundo'])
+    const all = (readdirSync(home, { recursive: true, withFileTypes: true })).filter((e) => e.isFile()).map((e) => readFileSync(join(e.parentPath, e.name), 'utf8'))
+    assert.ok(all.length >= 5)
+    for (const content of all) assert.ok(!content.includes('hunter2'), content)
+  })
+})

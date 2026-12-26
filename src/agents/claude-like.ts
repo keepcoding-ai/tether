@@ -87,7 +87,11 @@ export function hookSettings(hookPath: string = defaultHookPath(), statusLinePat
       matcher: '*',
       hooks: [{ type: 'command', command: `{ test -e "$TETHER_HOME/slots/$TETHER_SLOT_ID.pause-request.json" || test -e "$TETHER_HOME/slots/$TETHER_SLOT_ID.notices.jsonl" || { set -- "$TETHER_HOME/slots/$TETHER_SLOT_ID".ask.*.json; test -e "$1"; }; } && node "${script}" PostToolUse || true` }],
     },
-    // A background subagent stopped by TaskStop gets no SubagentStop: this removes its marker (claude-hook.mjs backgroundStep).
+    // A command sent to the background leaves a marker (claude-hook.mjs workStep). The shell reads the result and only
+    // calls Node when it names a background task.
+    { matcher: 'Bash|PowerShell', hooks: [{ type: 'command', command: `i=$(cat); case "$i" in *'"backgroundTaskId"'*) printf %s "$i" | node "${script}" WorkStart;; esac` }] },
+    // A background subagent stopped by TaskStop gets no SubagentStop: this removes its marker (claude-hook.mjs backgroundStep);
+    // a background command stopped by it has its marker ended (workStep).
     { matcher: 'TaskStop', hooks: [{ type: 'command', command: `node "${script}" SubagentKill` }] },
     // A question or a plan answered in the terminal ends the hook that waited for its answer (claude-hook.mjs askStep).
     { matcher: ASKING_TOOLS, hooks: [{ type: 'command', command: `node "${script}" AskDone` }] },

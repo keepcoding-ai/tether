@@ -1,6 +1,6 @@
 // Claude Code hook entry point. Claude runs it (via Git Bash on Windows) as:
 //   node "<abs path>/src/report/claude-hook.mjs" SessionStart|SessionEnd|Stop|Notification|UserPromptSubmit
-// (and PostToolUse, PermissionRequest, SubagentStart|SubagentStop|SubagentKill, Ask|AskDone)
+// (and PostToolUse, PermissionRequest, SubagentStart|SubagentStop|SubagentKill, Ask|AskDone, WorkStart)
 // with the hook payload on stdin and the slot's env (TETHER_SLOT_ID, TETHER_HOME).
 //
 // Rules (PRD RNF3): never write to stdout (SessionStart stdout is injected into Claude's
@@ -199,6 +199,131 @@ export function backgroundStep(home, slotId, hookName, payload) {
   return true
 }
 
+// ---- background commands -----------------------------------------------------------------------------------------------
+// One marker per shell task sent to the background, `<slot>.work.<taskId>.json`:
+// { v, id, kind: 'command', title, since, output?, sessionId?, end?: { at, how, code? } }. tetherd reads them.
+// The command line is never stored nor logged: it may carry a secret.
+
+const WORK_ENDED_KEPT = 5
+const WORK_TITLE_MAX = 120
+const WORK_DEFAULT_TITLE = 'comando de fundo'
+/** The statuses of a task notification and how each one ends a marker. */
+const WORK_HOW = new Map([['completed', 'completed'], ['failed', 'failed'], ['killed', 'killed'], ['stopped', 'killed']])
+
+/** @typedef {{ id: string, since: string, end?: { at: string, how: string, code?: number } } & Payload} Work */
+
+/** @param {unknown} v @returns {Payload} */
+const obj = (v) => (v && typeof v === 'object' ? /** @type {Payload} */ (v) : {})
+
+/** @param {unknown} v @returns {string} a task id safe for a file name; '' when nothing is left */
+const taskId = (v) => (str(v) ?? '').replace(/[^A-Za-z0-9_-]/g, '')
+
+/** The description on one line, capped. Claude may describe a task by its own command line: that one is not used.
+ * @param {unknown} description @param {unknown} command @returns {string} */
+function workTitle(description, command) {
+  const flat = (/** @type {unknown} */ v) => (str(v) ?? '').replace(/\s+/g, ' ').trim()
+  const title = flat(description)
+  const stem = title.replace(/(\u2026|\.\.\.)$/, '')
+  if (!title || (stem && flat(command).startsWith(stem))) return WORK_DEFAULT_TITLE
+  return [...title].slice(0, WORK_TITLE_MAX).join('')
+}
+
+/** @param {string} dir @param {string} slotId @param {string} id */
+const workPath = (dir, slotId, id) => join(dir, `${slotId}.work.${id}.json`)
+
+/** @param {string} path @returns {Work | undefined} */
+function readWork(path) {
+  try { return JSON.parse(readFileSync(path, 'utf8')) } catch { return undefined }
+}
+
+/** Replaced whole (temp + rename); the temp name does not end in .json, so it is never read as a marker.
+ * @param {string} path @param {object} work */
+function writeWork(path, work) {
+  const tmp = `${path}.${process.pid}.tmp`
+  writeFileSync(tmp, JSON.stringify(work))
+  renameSync(tmp, path)
+}
+
+/** @param {string} dir @param {string} slotId @returns {string[]} the paths of the slot's markers */
+function workFiles(dir, slotId) {
+  try {
+    return readdirSync(dir).filter((n) => n.startsWith(`${slotId}.work.`) && n.endsWith('.json')).map((n) => join(dir, n))
+  } catch {
+    return []
+  }
+}
+
+/** Ends a marker that is open, or whose end is not known; false when there is none to end.
+ * @param {string} path @param {string} at @param {string} how @param {number} [code] @returns {boolean} */
+function endWork(path, at, how, code) {
+  const work = readWork(path)
+  if (!work || (work.end && work.end.how !== 'unknown')) return false
+  writeWork(path, { ...work, end: code === undefined ? { at, how } : { at, how, code } })
+  return true
+}
+
+/** Drops the ended markers beyond the newest WORK_ENDED_KEPT. @param {string} dir @param {string} slotId */
+function pruneWork(dir, slotId) {
+  const ended = workFiles(dir, slotId).flatMap((path) => {
+    const at = readWork(path)?.end?.at
+    return at ? [{ path, at }] : []
+  })
+  ended.sort((a, b) => b.at.localeCompare(a.at))
+  for (const { path } of ended.slice(WORK_ENDED_KEPT)) drop(path)
+}
+
+/**
+ * Keeps the markers of background commands: `WorkStart` (a Bash/PowerShell result with `backgroundTaskId`) opens one; the
+ * main agent's Stop reconciles them with `background_tasks` (absent in older versions: nothing changes); a task
+ * notification in the prompt and TaskStop (`SubagentKill`) end them; a new or resumed session owns none.
+ * @param {string} home @param {string} slotId @param {string} hookName @param {Payload} payload @param {string} ts
+ */
+export function workStep(home, slotId, hookName, payload, ts) {
+  const dir = join(home, 'slots')
+  const sessionId = str(payload.session_id)
+  /** @param {string} id @param {string} title @param {string} [output] */
+  const open = (id, title, output) => {
+    mkdirSync(dir, { recursive: true })
+    const path = workPath(dir, slotId, id)
+    const before = readWork(path)
+    if (before?.end) return
+    writeWork(path, { v: 1, id, kind: 'command', title, since: before?.since ?? ts, ...(output ? { output } : {}), ...(sessionId ? { sessionId } : {}) })
+  }
+  let ended = false
+  if (hookName === 'SessionStart') {
+    if (payload.source === 'startup' || payload.source === 'resume') for (const path of workFiles(dir, slotId)) drop(path)
+  } else if (hookName === 'WorkStart') {
+    const response = obj(payload.tool_response)
+    const input = obj(payload.tool_input)
+    const id = taskId(response.backgroundTaskId)
+    if (id) open(id, workTitle(input.description, input.command), str(response.backgroundOutputPath))
+  } else if (hookName === 'Stop' && !str(payload.agent_id) && Array.isArray(payload.background_tasks)) {
+    const tasks = payload.background_tasks.map(obj)
+    const listed = new Set(tasks.map((t) => taskId(t.id)))
+    for (const t of tasks) {
+      const id = taskId(t.id)
+      if (t.type === 'shell' && id && !existsSync(workPath(dir, slotId, id))) open(id, workTitle(t.description, t.command))
+    }
+    for (const path of workFiles(dir, slotId)) {
+      const work = readWork(path)
+      if (work && !work.end && !listed.has(work.id)) ended = endWork(path, ts, 'unknown') || ended
+    }
+  } else if (hookName === 'UserPromptSubmit') {
+    for (const [, block = ''] of (str(payload.prompt) ?? '').matchAll(/<task-notification>([\s\S]*?)<\/task-notification>/g)) {
+      const id = taskId(/<task-id>([^<]*)<\/task-id>/.exec(block)?.[1])
+      const how = WORK_HOW.get(/<status>([^<]*)<\/status>/.exec(block)?.[1]?.trim() ?? '')
+      if (!id || !how) continue
+      // The summary repeats the description, so the last mention of a code is Claude's own.
+      const code = [...(/<summary>([\s\S]*?)<\/summary>/.exec(block)?.[1] ?? '').matchAll(/exit code (-?\d+)/g)].at(-1)?.[1]
+      ended = endWork(workPath(dir, slotId, id), ts, how, code === undefined ? undefined : Number(code)) || ended
+    }
+  } else if (hookName === 'SubagentKill') {
+    const id = taskId(obj(payload.tool_input).task_id)
+    if (id) ended = endWork(workPath(dir, slotId, id), ts, 'killed')
+  }
+  if (ended) pruneWork(dir, slotId)
+}
+
 /**
  * The last answer of the main agent: on Stop, `<home>/slots/<slot>.answer.json` = `{ ts, sessionId?, text, from }`, replaced whole
  * each turn (temp + rename). A subagent's Stop (`agent_id`) and a Stop without text write nothing. Never throws: a failed write is swallowed.
@@ -372,7 +497,9 @@ function record(stdin) {
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('not an object')
       payload = /** @type {Payload} */ (parsed)
     } catch (e) {
-      log(home, `slot ${slotId}: bad stdin (${/** @type {Error} */ (e).message}): ${stdin.slice(0, 200)}`)
+      // A payload with a command is not quoted: neither the text nor the parser's message, which repeats a piece of it.
+      const quoted = stdin.includes('"command"') ? '' : ` (${/** @type {Error} */ (e).message}): ${stdin.slice(0, 200)}`
+      log(home, `slot ${slotId}: bad stdin${quoted}`)
       return
     }
     const hookName = process.argv[2] ?? str(payload.hook_event_name) ?? ''
@@ -405,6 +532,9 @@ function record(stdin) {
     try { const p = pauseStep(home, slotId, hookName, payload, ts); if (p) parts.push(p) } catch (e) { log(home, `pause: ${/** @type {Error} */ (e).message}`) }
     if (parts.length) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: hookName, additionalContext: parts.join('\n\n') } }))
     if (hookName === 'PostToolUse') return
+    // Before the reports below: whoever reacts to them finds the markers up to date.
+    try { workStep(home, slotId, hookName, payload, ts) } catch (e) { log(home, `work: ${/** @type {Error} */ (e).message}`) }
+    if (hookName === 'WorkStart') return
     try { if (backgroundStep(home, slotId, hookName, payload)) return } catch (e) { log(home, `background: ${/** @type {Error} */ (e).message}`) }
     answerStep(home, slotId, hookName, payload, ts) // before the attention report: whoever reacts to 'done' finds the answer
     const attention = toAttention(hookName, payload, ts)

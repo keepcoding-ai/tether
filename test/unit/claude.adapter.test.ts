@@ -6,7 +6,7 @@ import { readdir as readdirP } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { claudeAdapter, cleanEnv, hookSettings, encodeProjectDir, watchTitleWith, withCommandDirOnPath, withoutSessionChoice } from '../../src/agents/claude.ts'
 import { findTranscript, lastCustomTitle } from '../../src/agents/claude-sync.ts'
-import { resolveClaudeCommand } from '../../src/exec/ops-agents.ts'
+import { findGitBash, resolveClaudeCommand } from '../../src/exec/ops-agents.ts'
 import type { Binding, SlotMeta } from '../../src/core/event.ts'
 import { agentExecutor } from '../../src/agents/agent-exec.ts'
 import { tempDirs } from './tmp.helpers.ts'
@@ -193,6 +193,26 @@ describe('claudeAdapter.plan', () => {
     const group = settings.hooks.PostToolUse!.find((g) => g.matcher === 'TaskStop')
     assert.ok(group, 'a PostToolUse group matches TaskStop')
     assert.equal(group.hooks[0]!.command, `node "${HOOK.replace(/\\/g, '/')}" SubagentKill`)
+  })
+
+  test('settings file: a Bash or PowerShell result calls Node only when it carries a background task id', () => {
+    const settings = hookSettings(HOOK, null) as { hooks: Record<string, { matcher?: string; hooks: { command: string }[] }[]> }
+    const group = settings.hooks.PostToolUse!.find((g) => g.matcher === 'Bash|PowerShell')
+    assert.ok(group, 'a PostToolUse group matches Bash|PowerShell')
+    const command = group.hooks[0]!.command
+    assert.ok(!command.includes('\\'))
+    const home = homes.make()
+    const bash = (process.platform === 'win32' ? findGitBash(process.env as Record<string, string>) : undefined) ?? 'sh'
+    const guard = (response: Record<string, unknown>, cmd = command) => {
+      const input = JSON.stringify({ session_id: 'sid', tool_name: 'Bash', tool_input: { command: 'x' }, tool_response: response })
+      return spawnSync(bash, ['-c', cmd], { input, encoding: 'utf8', env: { ...process.env, TETHER_HOME: home, TETHER_SLOT_ID: 'slot-1' }, timeout: 30_000 })
+    }
+    // Node swapped for a command that would show: without the field the guard runs nothing.
+    const idle = guard({ stdout: 'plain', stderr: '' }, command.replace(/node "[^"]*" WorkStart/, 'echo spawned'))
+    assert.deepEqual([idle.status, idle.stdout], [0, ''])
+    const real = guard({ stdout: '', backgroundTaskId: 'b1', backgroundOutputPath: 'C:/o' })
+    assert.deepEqual([real.status, real.stdout, real.stderr], [0, '', ''])
+    assert.equal((JSON.parse(readFileSync(join(home, 'slots', 'slot-1.work.b1.json'), 'utf8')) as { output: string }).output, 'C:/o')
   })
 
   test('settings file is written once and left alone afterwards', async () => {
