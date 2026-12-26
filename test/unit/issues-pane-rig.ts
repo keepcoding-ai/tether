@@ -47,6 +47,7 @@ export class FNode {
   get children(): FNode[] { return this.nodes.filter((n) => !n.isText) }
   get nextSibling(): FNode | null { const at = this.parent?.nodes.indexOf(this) ?? -1; return at < 0 ? null : this.parent!.nodes[at + 1] ?? null }
   get firstElementChild(): FNode | null { return this.children[0] ?? null }
+  get lastElementChild(): FNode | null { return this.children.at(-1) ?? null }
   get textContent(): string { return this.isText ? this.data : this.nodes.map((n) => n.textContent).join('') }
   set textContent(v: string) { for (const n of [...this.nodes]) n.remove(); if (v !== '') this.append(v) }
   append(...nodes: (FNode | string)[]): void { for (const n of nodes) this.insertBefore(n, null) }
