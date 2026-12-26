@@ -135,12 +135,13 @@ export function returnedBody(lines: readonly string[]): string {
 
 export type HandState = 'owner' | 'taken' | 'paused'
 
-/** The one line of a change of hand, from the state before to the state now (undefined: nothing to tell). */
-export function handLine(prev: HandState, now: HandState, name: string): string | undefined {
+/** The one line of a change of hand, from the state before to the state now (undefined: nothing to tell). `by`: the agent that did it. */
+export function handLine(prev: HandState, now: HandState, name: string, by?: string): string | undefined {
   if (prev === now) return undefined
-  if (now === 'taken') return `o usuário tomou a guia ${name}`
-  if (now === 'paused') return `${name} foi pausada para você`
-  return prev === 'paused' ? `${name} foi retomada` : `o usuário devolveu a guia ${name}`
+  const after = by === undefined ? '' : `, por ${by}`
+  if (now === 'taken') return `${by ?? 'o usuário'} tomou a guia ${name}`
+  if (now === 'paused') return `${name} foi pausada para você${after}`
+  return prev === 'paused' ? `${name} foi retomada${after}` : `${by ?? 'o usuário'} devolveu a guia ${name}`
 }
 
 // ---- the notices --------------------------------------------------------------------------------
@@ -375,6 +376,8 @@ export class Notices {
     if (e.key === OBJECT_KEYS.frozen) this.frozenChanged(e)
     // The hands are kept up to date by every change that can move them; only a change of the hand itself is told.
     const tell = e.key === OBJECT_KEYS.hand
+    const author = this.wiring.store.authorOf(e.kind, e.id, e.key)
+    const by = author === undefined ? undefined : signature(this.api, this.wiring.store, author)
     // One notice per owner, one line per pane (taking a desk touches every pane it commands).
     const byOwner = new Map<string, { lines: string[]; panes: string[] }>()
     for (const id of panes) {
@@ -384,10 +387,11 @@ export class Notices {
       if (now === 'owner') this.hands.delete(id)
       else this.hands.set(id, now)
       // The guia "de si" is the owner's own: it is never told of it (F5).
-      if (!tell || eff.commander === undefined || eff.commander === id) continue
+      // Nor is one told of what it did itself.
+      if (!tell || eff.commander === undefined || eff.commander === id || eff.commander === author) continue
       const s = this.api.slots.get(id)
       const reason = now === 'owner' && prev === 'taken' ? this.wiring.handReason?.(id) : undefined
-      const line = reason ?? handLine(prev, now, s ? slotTitle(s) : id)
+      const line = reason ?? handLine(prev, now, s ? slotTitle(s) : id, by)
       if (!line) continue
       const entry = byOwner.get(eff.commander) ?? { lines: [], panes: [] }
       entry.lines.push(line)
@@ -509,7 +513,10 @@ export class Notices {
     if (now === this.frozenTold.has(e.id)) return
     if (now) this.frozenTold.add(e.id)
     else this.frozenTold.delete(e.id)
-    void this.send(e.id, { kind: 'notice', from: SYSTEM_FROM, body: now ? 'você foi pausada em tudo' : 'você foi retomada', about: { kind: isBeingId(e.id) ? 'being' : 'pane', id: e.id } }).catch((err: unknown) => this.api.log(`aviso da pausa falhou: ${(err as Error).message}`))
+    const author = this.wiring.store.authorOf(e.kind, e.id, OBJECT_KEYS.frozen)
+    if (author === e.id) return
+    const by = author === undefined ? '' : `, por ${signature(this.api, this.wiring.store, author)}`
+    void this.send(e.id, { kind: 'notice', from: SYSTEM_FROM, body: `${now ? 'você foi pausada em tudo' : 'você foi retomada'}${by}`, about: { kind: isBeingId(e.id) ? 'being' : 'pane', id: e.id } }).catch((err: unknown) => this.api.log(`aviso da pausa falhou: ${(err as Error).message}`))
   }
 
   // ---- delivering -------------------------------------------------------------------------------

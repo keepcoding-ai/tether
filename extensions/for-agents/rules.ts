@@ -56,11 +56,13 @@ export interface Hand {
    * honored while it is set (with-you-rules.ts).
    */
   keep?: true
-  /** The agent that made the gesture, by a command of the app. Absent: the person. */
+  /** The agent that made the gesture. Absent: the person. */
   author?: OwnerId
+  /** The being with whose power the pane in `author` made it. */
+  being?: OwnerId
 }
 
-/** Key 'inventory'. On a desk: only what is OFF (absent = everything on). On a pane: only what DIFFERS from the desk. */
+/** Key 'inventory'. On a desk: only what is OFF (absent = everything on). On a pane: only what DIFFERS from the desk. Who set a line is kept in the same value (inventory-lines.ts). */
 export type Inventory = Record<CapabilityId, boolean>
 
 /** Key 'last' on a pane: the last thing an owner did there. */
@@ -71,6 +73,7 @@ export interface Frozen {
   since: string
   /** As in `Hand`. */
   author?: OwnerId
+  being?: OwnerId
 }
 
 /** What `effective()` reads of a pane: its id (slotId or pane id) and its two ownership keys. */
