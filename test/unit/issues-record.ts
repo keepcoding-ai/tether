@@ -3,7 +3,8 @@
 // written twice. What only one of them can answer, because it reads its files, is a test with `todayOnly`.
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { idOfPath } from '../../extensions/issues/parts-rules.ts'
+import { idOfPath, TEXT, VISION } from '../../extensions/issues/parts-rules.ts'
+import { visionPieces } from '../../extensions/issues/vision-rules.ts'
 import { openIssuesStore as openToday, type IssuesStore, type StoreOptions } from '../../extensions/issues/daemon/store.ts'
 import { openWorkflows as openTodaysWorkflows, type Workflows } from '../../extensions/issues/daemon/workflows.ts'
 import { guarded } from '../../extensions/issues/daemon/secret-guard.ts'
@@ -40,4 +41,20 @@ export async function textOnDisk(home: string, id: string, which: 'issue' | 'ite
   const isItem = (path: string): boolean => /^[a-z]+\d/.test(idOfPath(path) ?? '')
   const files = (await synced.list(`registros/${id}`)).map((f) => f.path.slice(`registros/${id}/`.length)).filter((p) => !p.startsWith('atividade/') && isItem(p) === (which === 'items'))
   return (await Promise.all(files.map(async (p) => `${p}\n${await synced.readText(`registros/${id}/${p}`)}`))).join('\n')
+}
+
+/** A part of an issue in the folder that travels, as it is there; one taken out stays, marked `removed`. */
+export async function partOf(home: string, id: string, path: string): Promise<Record<string, any>> {
+  return JSON.parse(await of(home).m.synced.readText(`registros/${id}/${path}`)) as Record<string, any>
+}
+/** The paths of what an issue has in one folder of the record that travels (`partes`, `blocos`, `anexos`). */
+export async function pathsOf(home: string, id: string, folder: string): Promise<string[]> {
+  return (await of(home).m.synced.list(`registros/${id}/${folder}`)).map((f) => f.path.slice(`registros/${id}/`.length))
+}
+/** The description as the carrying of an older issue puts it there: in the parts it is cut in, with its words as they were. */
+export function writeDescription(home: string, id: string, text: string): void {
+  const { before, vision, after } = visionPieces(text)
+  const put = (path: string, more: object): void => of(home).m.edit(`registros/${id}/${path}`, (part) => JSON.stringify({ ...JSON.parse(part) as object, ...more }))
+  put(TEXT, { before, after })
+  put(VISION, { text: vision })
 }

@@ -12,7 +12,7 @@ import type { SlotState } from '../../src/daemon/protocol.ts'
 import { CHECK_MS, createHoldClock, diskOf, RAISE_MS, type HoldClock } from '../../extensions/issues/daemon/hold-clock.ts'
 import { createNotifier } from '../../extensions/issues/daemon/notify.ts'
 import * as ops from '../../extensions/issues/daemon/ops.ts'
-import { openIssuesStore, todayOnly, TRAVELS } from './issues-record.ts'
+import { openIssuesStore, TRAVELS } from './issues-record.ts'
 import type { HoldArgs, IssueEvent, PlanItem, Summary } from '../../extensions/issues/schema.ts'
 
 const homes: string[] = []
@@ -601,14 +601,14 @@ describe('what the document says of the asking', () => {
     await b.stop()
   })
 
-  test('after a restart the first list already says the hour, with no issue\'s file open and the date of the first run kept', todayOnly, async () => {
+  test('after a restart the first list already says the hour, with no issue\'s file open and the date of the first run kept', async () => {
     const w = await world()
     const a = await boot(w)
     const { summary: { id } } = await ops.createIssue(a.ctx, ANA, { title: 'A', owner: 'a1', plan: '> um\ndois' })
     await ops.changeItems(a.ctx, ANA, { issue: id, ids: ['p1'], state: 'done' }); await a.quiet()
     const before = (await a.ctx.store.list()).issues[0]!.ask
     await a.stop()
-    assert.ok(!/"ask"/.test(await fsIo.readText(join(w.home, 'issues', 'index.json'))), 'never stored')
+    assert.ok(!/"ask"/.test(await fsIo.readText(join(w.home, ...(TRAVELS ? ['issues-local', 'indice.json'] : ['issues', 'index.json'])))), 'never stored')
     w.time.now += HOUR
     const b = await boot(w)
     b.calls.length = 0

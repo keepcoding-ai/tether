@@ -13,7 +13,7 @@ import { ISSUE_REQUESTS } from '../../extensions/issues/daemon/requests.ts'
 import { ISSUE_VERBS } from '../../extensions/issues/daemon/verbs.ts'
 import { IssueError } from '../../extensions/issues/rules.ts'
 import { IssueAttachment, readArgs, type IssueEvent } from '../../extensions/issues/schema.ts'
-import { openIssuesStore, todayOnly } from './issues-record.ts'
+import { openIssuesStore, partOf, pathsOf, todayOnly, TRAVELS } from './issues-record.ts'
 
 const homes: string[] = []
 const stores: Array<ops.IssuesCtx['store']> = []
@@ -56,11 +56,13 @@ async function bench() {
   const textOf = async (name: string) => ops.blockOf(ctx, await ops.readDocument(ctx, id), attachmentItem(name))
   const events: IssueEvent[] = []
   ctx.store.onChange((e) => events.push(e))
-  return { ctx, id, put, list, one, block, textOf, events, said, readdirs, exists, files: join(root, 'attachments'), blocks: join(root, 'blocks', 'files'), allBlocks: join(root, 'blocks') }
+  /** The blocks of attachments in the folder that travels, the ones taken out too. */
+  const parts = async () => Promise.all((await pathsOf(home, id, 'blocos')).filter((p) => p.startsWith('blocos/f-')).map((p) => partOf(home, id, p)))
+  return { home, parts, ctx, id, put, list, one, block, textOf, events, said, readdirs, exists, files: join(root, 'attachments'), blocks: join(root, 'blocks', 'files'), allBlocks: join(root, 'blocks') }
 }
 
 describe('the block of an attachment', () => {
-  test('written, replaced, read and taken out (kept apart), one entry and one event each', todayOnly, async () => {
+  test('written, replaced, read and taken out (kept apart), one entry and one event each', async () => {
     const b = await bench()
     await b.put('relatorio.pdf')
     assert.equal((await b.one('relatorio.pdf')).block, undefined)
@@ -74,8 +76,11 @@ describe('the block of an attachment', () => {
     assert.equal((await b.block('relatorio.pdf', '')).entries[0]!.text, 'tirou o bloco do anexo relatorio.pdf')
     assert.equal(await b.textOf('relatorio.pdf'), undefined)
     assert.equal((await b.one('relatorio.pdf')).block, undefined)
-    const [kept] = await readdir(join(b.blocks, '.removed'))
-    assert.equal(await readFile(join(b.blocks, '.removed', kept!), 'utf8'), '# Dois')
+    if (TRAVELS) assert.deepEqual((await b.parts()).map((p) => [p.text, p.removed.by]), [['# Dois', 'a1']])
+    else {
+      const [kept] = await readdir(join(b.blocks, '.removed'))
+      assert.equal(await readFile(join(b.blocks, '.removed', kept!), 'utf8'), '# Dois')
+    }
     assert.deepEqual(b.events.map((e) => e.attachments), [true, true, true])
     assert.equal((await ops.readActivity(b.ctx, { issue: b.id })).filter((e) => e.act === 'block').length, 3)
     // Nothing to take out: nothing is written, nobody is told.
@@ -90,7 +95,7 @@ describe('the block of an attachment', () => {
     assert.equal(b.events.length, 0)
   })
 
-  test('names from outside: none leaves the folder, meets an item\'s block or breaks the disk', todayOnly, async () => {
+  test('names from outside: none leaves the folder, meets an item\'s block or breaks the disk', async () => {
     const b = await bench()
     for (const bad of ['../x', '..\\x', 'a/b', '..', '', '.by.json', `C:\\x`, 'x'.repeat(201)]) {
       await assert.rejects(b.block(bad, 'x'), code('bad-name'), JSON.stringify(bad))
@@ -112,20 +117,27 @@ describe('the block of an attachment', () => {
       IssueAttachment.parse(a)
     }
     assert.equal(await b.ctx.store.readBlock(b.id, 'p3'), 'do item')
+    if (TRAVELS) {
+      const paths = await pathsOf(b.home, b.id, 'blocos')
+      assert.equal(paths.length, names.length + 1)
+      for (const p of paths) assert.match(p, /^blocos\/(p3|f-[0-9a-f-]{36})\.json$/)
+      return
+    }
     assert.deepEqual((await readdir(b.allBlocks)).sort(), ['files', 'p3.md'])
     const onDisk = await readdir(b.blocks)
     assert.equal(onDisk.length, names.length)
     for (const f of onDisk) assert.match(f, /^[0-9a-f]{40}\.md$/)
   })
 
-  test('the list knows the blocks by one listing of their folder, with no look per attachment', todayOnly, async () => {
+  test('the list knows the blocks by one listing of their folder, with no look per attachment', async () => {
     const b = await bench()
     for (let i = 0; i < 5; i++) await b.put(`f${i}.txt`)
     await b.block('f2.txt', 'x')
     b.readdirs.length = 0
     b.exists.length = 0
     assert.deepEqual((await b.list()).filter((a) => a.block).map((a) => a.name), ['f2.txt'])
-    assert.equal(b.readdirs.filter((p) => p === b.blocks).length, 1)
+    // In the record that travels a block comes with the parts of its issue, in the one reading of them.
+    if (!TRAVELS) assert.equal(b.readdirs.filter((p) => p === b.blocks).length, 1)
     assert.equal(b.exists.length, 0)
   })
 })
@@ -173,15 +185,17 @@ describe('the mark of an attachment', () => {
 })
 
 describe('the file and what goes with it', () => {
-  test('detach takes the block and the mark along, and a new file of the same name starts clean', todayOnly, async () => {
+  test('detach takes the block and the mark along, and a new file of the same name starts clean', async () => {
     const b = await bench()
     await b.put('r.pdf', 'pronto')
     await b.block('r.pdf', 'antigo')
     await ops.detachFile(b.ctx, ANA, { issue: b.id, name: 'r.pdf' })
-    assert.deepEqual(await readdir(b.blocks), ['.removed'])
-    const kept = JSON.parse(await readFile(join(b.files, '.removed', '.by.json'), 'utf8')) as Record<string, { mark: string; block: string; by: string }>
-    assert.deepEqual([kept['r.pdf']!.mark, kept['r.pdf']!.by], ['pronto', 'a1'])
-    assert.equal(await readFile(join(b.blocks, '.removed', kept['r.pdf']!.block), 'utf8'), 'antigo')
+    if (!TRAVELS) {
+      assert.deepEqual(await readdir(b.blocks), ['.removed'])
+      const kept = JSON.parse(await readFile(join(b.files, '.removed', '.by.json'), 'utf8')) as Record<string, { mark: string; block: string; by: string }>
+      assert.deepEqual([kept['r.pdf']!.mark, kept['r.pdf']!.by], ['pronto', 'a1'])
+      assert.equal(await readFile(join(b.blocks, '.removed', kept['r.pdf']!.block), 'utf8'), 'antigo')
+    }
     await b.put('r.pdf')
     const again = await b.one('r.pdf')
     assert.deepEqual([again.mark, again.block], [undefined, undefined])
@@ -189,6 +203,12 @@ describe('the file and what goes with it', () => {
     // A second one taken out keeps its own, beside the first.
     await b.block('r.pdf', 'novo')
     await ops.detachFile(b.ctx, ANA, { issue: b.id, name: 'r.pdf' })
+    if (TRAVELS) {
+      assert.deepEqual((await b.parts()).map((p) => p.text).sort(), ['antigo', 'novo'])
+      const marks = await Promise.all((await pathsOf(b.home, b.id, 'partes')).filter((p) => p.startsWith('partes/f-')).map((p) => partOf(b.home, b.id, p)))
+      assert.deepEqual(marks.map((p) => `${p.mark} ${p.removed !== undefined}`).sort(), ['pronto true', 'undefined true'])
+      return
+    }
     const both = JSON.parse(await readFile(join(b.files, '.removed', '.by.json'), 'utf8')) as Record<string, { block: string }>
     assert.deepEqual(Object.keys(both).sort(), ['r (2).pdf', 'r.pdf'])
     assert.equal(await readFile(join(b.blocks, '.removed', both['r (2).pdf']!.block), 'utf8'), 'novo')
@@ -243,20 +263,23 @@ describe('the id of an attachment: which file it is, beyond its name', () => {
   const write = (b: Awaited<ReturnType<typeof bench>>, fileId: string | undefined, text = 'x') =>
     ops.setBlock(b.ctx, GUGA, { issue: b.id, item: 'file:r.pdf', text, ...(fileId === undefined ? {} : { fileId }) })
 
-  test('an identical copy put back has another id; the mark and the block keep it; detach takes it along', todayOnly, async () => {
+  test('an identical copy put back has another id; the mark and the block keep it; detach takes it along', async () => {
     const b = await bench()
-    const src = join(b.allBlocks, '..', 'origem.pdf')
+    const src = join(b.home, 'origem.pdf')
     await writeFile(src, 'abc')
     const put = () => ops.attachAny(b.ctx, ANA, { issue: b.id, path: src, name: 'r.pdf' })
     await put()
     const first = await b.one('r.pdf')
-    assert.match(first.id!, /^[0-9a-z]{7}$/)
+    assert.match(first.id!, TRAVELS ? /^[0-9a-f-]{36}$/ : /^[0-9a-z]{7}$/)
     await ops.attachAny(b.ctx, GUGA, { issue: b.id, name: 'r.pdf', mark: 'pronto' })
     await write(b, first.id, 'antigo')
     assert.equal((await b.one('r.pdf')).id, first.id)
     await ops.detachFile(b.ctx, ANA, { issue: b.id, name: 'r.pdf' })
-    const kept = JSON.parse(await readFile(join(b.files, '.removed', '.by.json'), 'utf8')) as Record<string, { id: string }>
-    assert.equal(kept['r.pdf']!.id, first.id)
+    if (TRAVELS) assert.ok((await partOf(b.home, b.id, `partes/f-${first.id}.json`)).removed)
+    else {
+      const kept = JSON.parse(await readFile(join(b.files, '.removed', '.by.json'), 'utf8')) as Record<string, { id: string }>
+      assert.equal(kept['r.pdf']!.id, first.id)
+    }
     await put()
     const again = await b.one('r.pdf')
     assert.equal(again.size, first.size)

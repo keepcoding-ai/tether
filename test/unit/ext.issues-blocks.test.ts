@@ -22,7 +22,7 @@ import { IssuePane, type IssueHost } from '../../extensions/issues/renderer/issu
 import { PlanAccordion } from '../../extensions/issues/renderer/plan-view.ts'
 import { doc as page, FNode } from './issues-pane-rig.ts'
 import { ISSUE_ID, PERSON, Scene } from './issues-screen-fixture.ts'
-import { openIssuesStore, todayOnly } from './issues-record.ts'
+import { openIssuesStore, partOf, todayOnly, TRAVELS } from './issues-record.ts'
 
 const homes: string[] = []
 after(async () => { for (const h of homes) await fsIo.rm(h) })
@@ -52,25 +52,32 @@ async function bench() {
 const events = (ctx: ops.IssuesCtx) => { const seen: Array<{ items?: Array<{ id: string; block?: true }>; rev: number }> = []; ctx.store.onChange((e) => seen.push(e)); return seen }
 
 describe('the block of an item', () => {
-  test('written, replaced and taken out to blocks/.removed/, one entry and one event each', todayOnly, async () => {
-    const { ctx, id, dir } = await bench()
+  test('written, replaced and taken out to blocks/.removed/, one entry and one event each', async () => {
+    const { ctx, id, dir, home } = await bench()
+    const now = async (): Promise<string> => (TRAVELS ? (await partOf(home, id, 'blocos/p2.json')).text : readFile(join(dir, 'blocks', 'p2.md'), 'utf8'))
     const seen = events(ctx)
     const w = await ops.setBlock(ctx, ANA, { issue: id, item: 'p2', text: '# Desenho\n\ncorpo' })
     assert.equal(w.acted, true)
     assert.equal(w.entries.length, 1)
     assert.match(w.entries[0]!.text, /escreveu o bloco de p2/)
     assert.deepEqual(w.items.map((i) => [i.id, (i as { block?: true }).block]), [['p2', true]])
-    assert.equal(await readFile(join(dir, 'blocks', 'p2.md'), 'utf8'), '# Desenho\n\ncorpo')
+    assert.equal(await now(), '# Desenho\n\ncorpo')
     assert.equal(seen.length, 1)
     assert.deepEqual(seen[0]!.items!.map((i) => i.id), ['p2'])
 
     const r = await ops.setBlock(ctx, GUGA, { issue: id, item: 'p2', text: 'novo' })
     assert.match(r.entries[0]!.text, /trocou o bloco de p2/)
     assert.equal(r.entries[0]!.by, 'user')
-    assert.equal(await readFile(join(dir, 'blocks', 'p2.md'), 'utf8'), 'novo')
+    assert.equal(await now(), 'novo')
 
     const gone = await ops.setBlock(ctx, ANA, { issue: id, item: 'p2', text: '' })
     assert.match(gone.entries[0]!.text, /tirou o bloco de p2/)
+    if (TRAVELS) {
+      const part = await partOf(home, id, 'blocos/p2.json')
+      assert.deepEqual([part.text, part.removed.by], ['novo', 'a1'], 'kept, marked')
+      assert.equal((await ops.readDocument(ctx, id)).plan[1]!.block, undefined)
+      return
+    }
     assert.deepEqual((await readdir(join(dir, 'blocks'))).sort(), ['.removed'])
     assert.equal(await readFile(join(dir, 'blocks', '.removed', 'p2.md'), 'utf8'), 'novo')
     assert.equal((await ops.readDocument(ctx, id)).plan[1]!.block, undefined)

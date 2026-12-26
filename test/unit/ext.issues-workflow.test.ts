@@ -16,7 +16,7 @@ import { ISSUE_VERBS } from '../../extensions/issues/daemon/verbs.ts'
 import { IssueError } from '../../extensions/issues/rules.ts'
 import { ARGS, ItemsDoc, Wf } from '../../extensions/issues/schema.ts'
 import { diffFromBase, parseRules, parseWf, wfText } from '../../extensions/issues/workflow-rules.ts'
-import { openIssuesStore, openWorkflows, todayOnly } from './issues-record.ts'
+import { openIssuesStore, openWorkflows, TRAVELS } from './issues-record.ts'
 
 const homes: string[] = []
 after(async () => { for (const h of homes) await fsIo.rm(h) })
@@ -158,16 +158,18 @@ describe('shared workflows', () => {
     assert.match(read.text!, new RegExp(`tether://workflow/${(a.data.workflow as { id: string }).id}`))
     await assert.rejects(wf(ANA, { op: 'read', shared: 'nao existe' }), code('no-workflow', /op list/))
   })
-  test('remove moves the file to .removed, never deletes; the issue keeps its rules and the read says the model is gone', todayOnly, async () => {
+  test('remove moves the file to .removed, never deletes; the issue keeps its rules and the read says the model is gone', async () => {
     const { open, wf, doc, ctx, home } = await bench()
     const s = await open('Deploy')
     const saved = await wf(ANA, { op: 'save', text: DEPLOY })
     const id = (saved.data.workflow as { id: string }).id
     await wf(ANA, { op: 'apply', issue: s.number, shared: id })
     await wf(ANA, { op: 'remove', shared: 'Deploy' })
-    assert.equal(await fsIo.exists(join(home, 'issues', 'workflows', `${id}.json`)), false)
-    const removed = await fsIo.readdir(join(home, 'issues', 'workflows', '.removed'))
-    assert.equal(removed.length, 1)
+    if (!TRAVELS) {
+      assert.equal(await fsIo.exists(join(home, 'issues', 'workflows', `${id}.json`)), false)
+      const removed = await fsIo.readdir(join(home, 'issues', 'workflows', '.removed'))
+      assert.equal(removed.length, 1)
+    }
     assert.equal((await wf(ANA, { op: 'list' })).text, '(nenhum workflow compartilhado)')
     const d = await doc(s.number)
     assert.equal(d.workflow!.length, 3)
@@ -255,7 +257,7 @@ describe('apply with merge (Juntar)', () => {
     const { wf } = await bench()
     await assert.rejects(wf(ANA, { op: 'list', merge: true }), code('bad-arg', /merge só vale em apply/))
   })
-  test('a file written with one string as origin still reads as a one-item list', todayOnly, async () => {
+  test('a file written with one string as origin still reads as a one-item list', async () => {
     const { open, wf, doc, ctx } = await bench()
     const s = await open('Deploy')
     await wf(ANA, { op: 'save', text: DEPLOY })
@@ -264,7 +266,8 @@ describe('apply with merge (Juntar)', () => {
     assert.equal(Wf.parse(old).from, 'w_xxxxxxx')
     const d = await doc(s.number)
     const words = (await ops.readExtras(ctx, d.summary, { wf: old as never, workflow: [{ text: 'a' }] })).model
-    assert.match(words!, /^modelo Antigo, já apagado\. igual ao modelo$/)
+    // A workflow that travels and is not here may still come.
+    assert.match(words!, TRAVELS ? /^modelo Antigo \(ainda não chegou nesta máquina\)\. igual ao modelo$/ : /^modelo Antigo, já apagado\. igual ao modelo$/)
   })
 })
 
@@ -397,7 +400,7 @@ describe('the pad: uses, bring, rename, duplicate', () => {
     assert.match(r.text!, /Deploy .* · 2 em uso/)
     assert.equal(reads.closed, before, 'list of workflows did not touch closed.json')
   })
-  test('uses: the open ones with what each copy added and took, and the count of closed ones read from disk only now', todayOnly, async () => {
+  test('uses: the open ones with what each copy added and took, and the count of closed ones read from disk only now', async () => {
     const { open, wf, ctx, reads } = await bench()
     const m = idOf(await wf(ANA, { op: 'save', text: DEPLOY }))
     const a = await open('A'); const b = await open('B'); const c = await open('C')
@@ -406,7 +409,7 @@ describe('the pad: uses, bring, rename, duplicate', () => {
     await ops.close(ctx, GUGA, { issue: c.number })
     const before = reads.closed
     const r = await wf(ANA, { op: 'uses', shared: 'deploy' })
-    assert.ok(reads.closed > before, 'the closed ones were read for this request')
+    if (!TRAVELS) assert.ok(reads.closed > before, 'the closed ones were read for this request')
     const open2 = r.data.open as Use[]
     assert.deepEqual(open2.map((u) => u.number).sort(), [a.number, b.number])
     const ua = open2.find((u) => u.number === a.number)!

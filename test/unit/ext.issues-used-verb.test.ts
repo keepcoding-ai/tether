@@ -11,7 +11,7 @@ import type { SlotState } from '../../src/daemon/protocol.ts'
 import * as ops from '../../extensions/issues/daemon/ops.ts'
 import { inputOf, ISSUE_VERBS, registerIssueVerbs } from '../../extensions/issues/daemon/verbs.ts'
 import { IssueDocument, IssueEvent } from '../../extensions/issues/schema.ts'
-import { openIssuesStore, todayOnly } from './issues-record.ts'
+import { openIssuesStore, TRAVELS } from './issues-record.ts'
 
 const homes: string[] = []
 after(async () => { for (const h of homes) await fsIo.rm(h) })
@@ -73,19 +73,22 @@ test('links, reads, changes and unlinks', async () => {
   assert.deepEqual((await ops.readActivity(ctx, { issue: 1, limit: 4 })).map((e) => e.act), ['unuse', 'edit-used', 'use', 'use'], 'one line per act')
 })
 
-test('an empty list stays out of items.json, so an older tether still opens the issue; read back, it is always a list', todayOnly, async () => {
+test('an empty list stays out of items.json, so an older tether still opens the issue; read back, it is always a list', async () => {
   const { store, call, openStore, home } = await bench()
   const id = (await store.list({})).issues[0]!.id
   const onDisk = async (): Promise<Record<string, any>> => JSON.parse(await readFile(join(home, 'issues', id, 'items.json'), 'utf8')) as Record<string, any>
   const readBack = async (): Promise<string[]> => { const s = openStore(); await s.ready; const { used } = (await s.get(id)).doc; await s.dispose(); return used.map((u) => u.id) }
-  assert.equal('used' in await onDisk(), false, 'after create')
+  if (!TRAVELS) assert.equal('used' in await onDisk(), false, 'after create')
   await call('plan', { issue: 1, outline: 'Outro marco' })
-  assert.deepEqual([(await onDisk()).rev, 'used' in await onDisk(), await readBack()], [2, false, []], 'after an act')
+  assert.deepEqual(await readBack(), [], 'after an act')
+  if (!TRAVELS) assert.deepEqual([(await onDisk()).rev, 'used' in await onDisk()], [2, false])
 
   const [u] = data(await call('resource', { issue: 1, add: { ...FOLDER, until: 'o fim' } })).items as string[]
-  assert.deepEqual([(await onDisk()).used.map((x: { id: string }) => x.id), await readBack()], [[u], [u]])
+  assert.deepEqual(await readBack(), [u])
+  if (!TRAVELS) assert.deepEqual((await onDisk()).used.map((x: { id: string }) => x.id), [u])
   await call('resource', { issue: 1, ids: [u], remove: true })
-  assert.deepEqual(['used' in await onDisk(), await readBack()], [false, []], 'after the only one is unlinked')
+  assert.deepEqual(await readBack(), [], 'after the only one is unlinked')
+  if (!TRAVELS) assert.equal('used' in await onDisk(), false)
 })
 
 test('one bad one refuses all; another agent, the person and a caller with no proof are refused', async () => {

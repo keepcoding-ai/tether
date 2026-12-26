@@ -20,7 +20,7 @@ import { itemFacts, kindOf, quoteView } from '../../extensions/issues/renderer/q
 import type { IssueDocument } from '../../extensions/issues/schema.ts'
 import { bornDescription, changeBody, linkWhy } from '../../extensions/issues/vision-acts.ts'
 import { readVision } from '../../extensions/issues/vision-rules.ts'
-import { openIssuesStore, todayOnly } from './issues-record.ts'
+import { openIssuesStore, TRAVELS, writeDescription } from './issues-record.ts'
 
 const homes: string[] = []
 after(async () => { for (const h of homes) await fsIo.rm(h) })
@@ -56,7 +56,7 @@ async function bench() {
   const why = async (id: string): Promise<string | undefined> => (await ctx.store.get(ID)).doc.deliverables.find((d) => d.id === id)!.why
   const acts = async (): Promise<string[]> => (await ctx.store.activity(ID)).map((e) => e.text)
   const file = (name: string): string => join(home, 'issues', ID, name)
-  return { ctx, call, ok, refused, body, why, acts, file, delivered, notifier }
+  return { home, ctx, call, ok, refused, body, why, acts, file, delivered, notifier }
 }
 
 const VISION = 'Como Guga eu quero ver a visão:\n- ler inteira\n- saber o que falta'
@@ -210,7 +210,7 @@ describe('the topics of a deliverable', () => {
     for (const free of ['|solto', 'v1 é o principal', 'v9']) assert.equal(linkWhy(undefined, { why: free }), free)
   })
 
-  test('create, item, add and deliver tie them; nothing new is written in items.json', todayOnly, async () => {
+  test('create, item, add and deliver tie them; nothing new is written in items.json', async () => {
     const { ok, why, acts, file, ctx } = await bench()
     await ok('create', { title: 'A', vision: VISION, plan: 'um', deliverables: [{ text: 'tela', description: 'abra', why: 'para ler', topics: ['v1'] }, { text: 'b', description: 'c', why: 'v2' }] })
     assert.deepEqual([await why('d2'), await why('d3')], ['v1 | para ler', 'v2'])
@@ -231,6 +231,7 @@ describe('the topics of a deliverable', () => {
       await ok('deliver', { issue: 1, item, topics: ['v1'] })
     }
     assert.deepEqual([await why('d4'), await why('d5'), await why('d2')], ['v2', 'v1', 'v1 | outro motivo'])
+    if (TRAVELS) return
     const items = JSON.parse(await readFile(file('items.json'), 'utf8')) as { deliverables: object[] }
     const known = new Set(['id', 'text', 'why', 'description', 'passlist', 'milestone', 'state', 'round', 'at', 'by', 'byName', 'updated', 'updatedBy', 'updatedByName', 'deliveredAt', 'deliveredBy', 'deliveredByName'])
     assert.deepEqual(items.deliverables.flatMap((d) => Object.keys(d)).filter((k) => !known.has(k)), [])
@@ -291,12 +292,15 @@ describe('reading', () => {
     assert.match(await ok('set', { issue: 1, vision: 'f\n- v1: ler inteira\n- outro', why: 'w' }), /Tópicos da visão: v1, v3\./, 'v2 is not used again while a deliverable names it')
   })
 
-  test('an issue written before: the block in the description and the "v1" in the why are read, and a write keeps the rest', todayOnly, async () => {
-    const { ctx, ok, body, file } = await bench()
+  test('an issue written before: the block in the description and the "v1" in the why are read, and a write keeps the rest', async () => {
+    const { ctx, ok, body, file, home } = await bench()
     await ok('create', { title: 'A', description: 'x', deliverables: [{ text: 'tela', description: 'abra', why: 'v1: porque' }] })
     const old = '## Visão\r\n\r\nComo Guga eu quero:\r\n\r\n- ler\r\n- ver\r\n\r\n## O pedido\r\n\r\ntexto da pessoa  \r\n'
-    const md = await readFile(file('ISSUE.md'), 'utf8')
-    await writeFile(file('ISSUE.md'), md.slice(0, md.lastIndexOf('x')) + old)
+    if (TRAVELS) writeDescription(home, ID, old)
+    else {
+      const md = await readFile(file('ISSUE.md'), 'utf8')
+      await writeFile(file('ISSUE.md'), md.slice(0, md.lastIndexOf('x')) + old)
+    }
     assert.equal((await ctx.store.get(ID)).description, old)
     const r = await ok('read', { issue: 1 })
     assert.match(r, /Visão: Como Guga eu quero:\n {2}v1: ler\n {2}v2: ver\nTópicos sem entrega: v2\nDescrição: ## O pedido/)

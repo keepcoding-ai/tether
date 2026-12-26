@@ -15,7 +15,7 @@ import { Blocks, EditorSlot, type EditorOptions } from '../../extensions/issues/
 import { MAX_LOOSE, widestBlock } from '../../extensions/issues/renderer/menu-groups.ts'
 import type { IssueAttachment, IssueDocument } from '../../extensions/issues/schema.ts'
 import { FNode } from './issues-pane-rig.ts'
-import { openIssuesStore, todayOnly } from './issues-record.ts'
+import { openIssuesStore, pathsOf, TRAVELS } from './issues-record.ts'
 
 const homes: string[] = []
 after(async () => { for (const h of homes) await fsIo.rm(h) })
@@ -40,7 +40,7 @@ async function bench() {
 }
 
 describe('the attachments of an issue', () => {
-  test('a file is copied in (the original stays), a repeated name is numbered, one entry and one event each', todayOnly, async () => {
+  test('a file is copied in (the original stays), a repeated name is numbered, one entry and one event each', async () => {
     const { ctx, id, src, dir } = await bench()
     const seen: number[] = []
     ctx.store.onChange((e) => seen.push(e.rev))
@@ -53,16 +53,17 @@ describe('the attachments of an issue', () => {
     assert.equal(b.name, 'relatorio (2).txt')
     const c = await ops.attachAny(ctx, GUGA, { issue: id, path: src, name: 'outro.md' })
     assert.equal(c.name, 'outro.md')
-    assert.deepEqual((await readdir(dir)).filter((f) => !f.startsWith('.')).sort(), ['outro.md', 'relatorio (2).txt', 'relatorio.txt'])
+    assert.deepEqual((await ctx.store.attachments(id)).map((f) => f.name).sort(), ['outro.md', 'relatorio (2).txt', 'relatorio.txt'])
+    if (!TRAVELS) assert.deepEqual((await readdir(dir)).filter((f) => !f.startsWith('.')).sort(), ['outro.md', 'relatorio (2).txt', 'relatorio.txt'])
     assert.equal(await readFile(src, 'utf8'), 'conteúdo do relatório')
     assert.equal(seen.length, 3)
   })
 
-  test('content in base64 is written in under its name', todayOnly, async () => {
+  test('content in base64 is written in under its name', async () => {
     const { ctx, id, dir } = await bench()
     const r = await ops.attachAny(ctx, ANA, { issue: id, name: 'print.png', content: Buffer.from('bytes').toString('base64') })
     assert.equal(r.name, 'print.png')
-    assert.equal(await readFile(join(dir, 'print.png'), 'utf8'), 'bytes')
+    assert.equal(await readFile(await ctx.store.attachmentPath(id, 'print.png'), 'utf8'), 'bytes')
     await assert.rejects(ops.attachAny(ctx, ANA, { issue: id, content: 'YQ==' }), code('bad-arg', /name/))
     await assert.rejects(ops.attachAny(ctx, ANA, { issue: id, name: 'x.png', content: '%%%' }), code('bad-content', /base64/))
     await assert.rejects(ops.attachAny(ctx, ANA, { issue: id, name: 'x.png', content: '' }), code('empty-content'))
@@ -86,27 +87,33 @@ describe('the attachments of an issue', () => {
     assert.equal((await ops.readActivity(ctx, { issue: id })).filter((e) => e.act === 'attach').length, 0)
   })
 
-  test('detach moves the file to attachments/.removed/ and never deletes; a repeated removal is numbered', todayOnly, async () => {
-    const { ctx, id, src, dir } = await bench()
+  test('detach moves the file to attachments/.removed/ and never deletes; a repeated removal is numbered', async () => {
+    const { ctx, id, src, dir, home } = await bench()
     await ops.attachAny(ctx, ANA, { issue: id, path: src })
     const r = await ops.detachFile(ctx, GUGA, { issue: id, name: 'relatorio.txt' })
     assert.match(r.entries[0]!.text, /tirou o anexo relatorio\.txt/)
-    assert.deepEqual((await readdir(dir)).sort(), ['.by.json', '.removed'])
+    assert.deepEqual(await ctx.store.attachments(id), [])
+    if (!TRAVELS) assert.deepEqual((await readdir(dir)).sort(), ['.by.json', '.removed'])
     await ops.attachAny(ctx, ANA, { issue: id, path: src })
     await ops.detachFile(ctx, ANA, { issue: id, name: 'relatorio.txt' })
-    assert.deepEqual((await readdir(join(dir, '.removed'))).sort(), ['.by.json', 'relatorio (2).txt', 'relatorio.txt'])
-    assert.equal(await readFile(join(dir, '.removed', 'relatorio.txt'), 'utf8'), 'conteúdo do relatório')
+    if (TRAVELS) assert.equal((await pathsOf(home, id, 'anexos')).length, 2, 'the bytes of both stay')
+    else {
+      assert.deepEqual((await readdir(join(dir, '.removed'))).sort(), ['.by.json', 'relatorio (2).txt', 'relatorio.txt'])
+      assert.equal(await readFile(join(dir, '.removed', 'relatorio.txt'), 'utf8'), 'conteúdo do relatório')
+    }
     await assert.rejects(ops.detachFile(ctx, ANA, { issue: id, name: 'relatorio.txt' }), code('no-attachment', /`read`/))
     await assert.rejects(ops.detachFile(ctx, ANA, { issue: id, name: '../x' }), code('bad-name'))
   })
 
-  test('read lists the folder at read time: name, size, when and who; a file put there by hand has no author; the verbs and the request agree', todayOnly, async () => {
+  test('read lists the folder at read time: name, size, when and who; a file put there by hand has no author; the verbs and the request agree', async () => {
     const { ctx, id, src, dir } = await bench()
     assert.deepEqual((await ops.readDocument(ctx, id)).attachments, [])
     await ops.attachAny(ctx, ANA, { issue: id, path: src })
-    await writeFile(join(dir, 'a-mao.txt'), 'abc')
+    // Only today's record takes a file put in its folder by hand (what was there is carried: ext.issues-migrate.test.ts).
+    if (TRAVELS) await ops.attachAny(ctx, GUGA, { issue: id, name: 'a-mao.txt', content: 'YWJj' })
+    else await writeFile(join(dir, 'a-mao.txt'), 'abc')
     const list = (await ops.readDocument(ctx, id)).attachments!
-    assert.deepEqual(list.map((a) => [a.name, a.size, a.by, a.byName]), [['a-mao.txt', 3, undefined, undefined], ['relatorio.txt', Buffer.byteLength('conteúdo do relatório'), 'a1', 'ana']])
+    assert.deepEqual(list.map((a) => [a.name, a.size, a.by, a.byName]), [['a-mao.txt', 3, ...(TRAVELS ? ['user', 'Guga'] : [undefined, undefined])], ['relatorio.txt', Buffer.byteLength('conteúdo do relatório'), 'a1', 'ana']])
     assert.match(list[1]!.at, /^\d{4}-\d{2}-\d{2}T/)
     const read = await ISSUE_VERBS.find((v) => v.name === 'read')!.run(ctx, ANA, { issue: id } as never)
     assert.match(read.text, /Anexos \(2\): a-mao\.txt \(.*\); relatorio\.txt \(.*por ana/)
