@@ -21,6 +21,7 @@ import { STATUS_ID as BRIDGE_STATUS } from '../web-bridge/manifest.ts'
 import { systemModelOf, type SystemInput, type SystemModel } from './system-rules.ts'
 import type { SystemViewHost } from './renderer/system-view.ts'
 import { withInput } from '../command-input.ts'
+import { forgetAct, reopenAct } from './agent-closed.ts'
 import { createAct } from './agent-create.ts'
 import { createdText, planOf, runPlan, type CreateDraft, type CreateFixed, type CreateState } from './create-rules.ts'
 interface ToastAction { label: string; tip: string; run(): void }
@@ -895,6 +896,9 @@ export function activate(ui: TetherUi): Disposable[] {
     ui.commands.registerCommand(CMD.foldAll, () => { if (visible()) livePane()?.foldAllGroups() }),
     ui.commands.registerCommand(CMD.unfoldAll, () => { if (visible()) livePane()?.unfoldAllGroups() }),
     ui.commands.registerCommand(CMD.oneOpen, () => { if (visible()) livePane()?.toggleOneOpen() }),
+    // With no input, the person picks the session in the menu that lists them.
+    ui.commands.registerCommand(CMD.reopenSession, withInput(reopenAct(ui), () => ui.commands.run('sessions.menu'))),
+    ui.commands.registerCommand(CMD.forgetSession, withInput(forgetAct(ui), () => ui.commands.run('sessions.menu'))),
     // "Regência: Novo…" from the palette: the person asked for the Regency's card, so it comes to view first.
     ui.commands.registerCommand(CMD.create, withInput(createAct(seamsOf, createCtx), (_source, _arg, ctx) => {
       const opener = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : undefined

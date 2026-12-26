@@ -1,11 +1,13 @@
 // The acts on background processes an agent may do, as functions: the ones of `tether proc`, over the same body of code that
-// answers the pipe's `proc-*` requests (server.ts procAsk), signed by the caller. The rest of `proc-*` is in PROCESS_LEFT_OUT,
-// each with its reason; both tables together are total over the pipe's types, so a new `proc-*` does not compile until placed.
+// answers the pipe's `proc-*` requests (server.ts procAsk), signed by the caller; and proc.output, which reads the log on the disk.
+// The rest of `proc-*` is in PROCESS_LEFT_OUT, each with where it is or its reason; both tables together are total over the
+// pipe's types, so a new `proc-*` does not compile until placed.
 import { z } from 'zod'
 import { forBroadcast } from '../env-names.ts'
 import type { DoorReplyBody } from '../door/port.ts'
 import type { Request } from '../protocol.ts'
 import type { ProcState } from '../procs.ts'
+import { LINES_DEFAULT, LINES_MAX, readProcOutput, recipeSecrets } from './proc-output.ts'
 import { defineFunction, FunctionError, type CoreFunction, type FunctionCaller } from './registry.ts'
 
 type ProcType = Extract<Request['t'], `proc-${string}`>
@@ -20,16 +22,16 @@ export type ProcAskRequest = Extract<Request, { t: ProcAskType }>
 /** One of them without what tetherd fills in: the request's id and its author. */
 export type ProcAsk = { [K in ProcAskType]: Omit<Extract<Request, { t: K }>, 'id' | 'by'> }[ProcAskType]
 
-/** The `proc-*` requests that are not functions, and why. */
+/** The `proc-*` requests that are not functions over procAsk: where the function is, or why there is none. */
 export const PROCESS_LEFT_OUT: Readonly<Record<Exclude<ProcType, ProcAskType>, string>> = {
-  'proc-problems': "the person's: problems no agent solved, shown to her",
-  'proc-problem': "the person's: her answer to one of those problems",
-  'proc-resources': "the person's: the counts of her reserve",
-  'proc-reserved': "the person's: the processes agents deleted, which no agent sees again",
-  'proc-restore': "the person's: she takes a process back from her reserve",
-  'proc-empty': "the person's: it erases her reserve for good",
-  'proc-seen': "the person's: it says she looked at a process that ended",
-  'proc-attach': 'a stream to the connection that asked; a call has one answer',
+  'proc-problems': "the person's: proc.problems, in reserve.ts",
+  'proc-problem': "the person's answer to a problem: its timeline, the history of the process and the notice to the agents say that she gave it",
+  'proc-resources': "the person's: proc.resources, in reserve.ts",
+  'proc-reserved': "the person's: proc.reserved, in reserve.ts",
+  'proc-restore': 'the history of the process says that the person took it back',
+  'proc-empty': "the person's: proc.empty, in reserve.ts",
+  'proc-seen': "the person's: proc.seen, in reserve.ts",
+  'proc-attach': 'a stream to the connection that asked; a call has one answer: proc.output reads the last lines',
   'proc-detach': 'the end of that stream',
   'proc-host': 'upkeep of the tether itself: the state of the host behind every process',
   'proc-host-stop': 'upkeep of the tether itself: it stops the host behind every process',
@@ -92,7 +94,8 @@ function upOf(s: ProcState): { process: z.infer<typeof Row> } {
   return { process: rowOf(s) }
 }
 
-export function processFunctions(ask: (req: ProcAsk, caller: FunctionCaller) => Promise<DoorReplyBody>): CoreFunction[] {
+/** `home`: where the logs of the processes are. */
+export function processFunctions(ask: (req: ProcAsk, caller: FunctionCaller) => Promise<DoorReplyBody>, home: string): CoreFunction[] {
   const One = z.object({ process: Row })
   const one = async (req: ProcAsk, caller: FunctionCaller): Promise<z.infer<typeof One>> => ({ process: rowOf((await ask(req, caller)).proc!) })
   const recipeOf = (r: z.infer<typeof Recipe>) => ({ ...r, args: r.args ?? [] })
@@ -113,6 +116,28 @@ export function processFunctions(ask: (req: ProcAsk, caller: FunctionCaller) => 
       input: z.object({ name: Name }),
       output: z.object({ process: z.record(z.unknown()).describe('The whole state; `card` is the recipe and the declared purpose.'), events: z.array(z.record(z.unknown())) }),
       run: async (c, a) => { const r = await ask({ t: 'proc-info', name: a.name }, c); return { process: openState(r.proc!), events: r.events ?? [] } },
+    }),
+    defineFunction({
+      id: 'proc.output', title: 'Ler a saída de um processo de fundo', scope: 'house',
+      description: 'Read the last lines a background process printed, to learn why it failed or whether it is ready; with the `cursor` of the answer, only what came after. The output may hold secrets: what looks like one is masked, but not every one can be told, so do not repeat it anywhere else (a message, a file, a commit) beyond the piece you need.',
+      input: z.object({
+        name: Name,
+        lines: z.number().int().min(1).max(LINES_MAX).optional().describe(`At most this many lines. Default: ${LINES_DEFAULT}. Long lines are cut, and fewer come when they are too much text.`),
+        run: z.number().int().min(1).optional().describe('The run to read, of the ones in `runs`. Default: the last.'),
+        cursor: z.string().max(80).optional().describe('The `cursor` of an earlier answer: go on from there, in the same run.'),
+      }),
+      output: z.object({
+        run: z.number(), runs: z.array(z.number()).describe('The runs whose output is kept; the last one is the newest.'),
+        output: z.string().describe('One line each, with the time before it.'), lines: z.number(),
+        cursor: z.string().describe('Give it back to read what comes after.'),
+        more: z.boolean().describe('Going on from a cursor: there is more already; call again.'),
+        earlier: z.boolean().describe('There are lines before these ones.'),
+        reset: z.boolean().optional().describe('The place of the cursor is no longer kept: these are the last lines, and some may be missing in between.'),
+      }),
+      run: async (c, a) => {
+        const { name } = (await ask({ t: 'proc-info', name: a.name }, c)).proc! // one there is not ends here, before its name is a path
+        return await readProcOutput(home, a, await recipeSecrets(home, name))
+      },
     }),
     defineFunction({
       id: 'proc.start', title: 'Iniciar um processo de fundo', scope: 'house', secret: true,

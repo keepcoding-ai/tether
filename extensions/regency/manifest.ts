@@ -3,6 +3,7 @@
 // for-agents and the channel feed of channels; with channels off it is not there (it requires it). Ids (desk, pane, pane
 // type) are saved in layout.json and never change.
 import { PERSONS_POWER } from '../command-input.ts'
+import { FORGET_INPUT, FORGET_TARGETS, REOPEN_INPUT, REOPEN_TARGETS } from './agent-closed.ts'
 import { CREATE_INPUT, CREATE_TARGETS } from './agent-create.ts'
 import type { ExtensionManifest, PaneTypeContribution } from '../types.ts'
 
@@ -18,6 +19,7 @@ export const REGENCY_TITLE = 'Regência'
 export const CMD = {
   immersion: 'regency.immersion', create: 'regency.create',
   foldAll: 'regency.fold-all', unfoldAll: 'regency.unfold-all', oneOpen: 'regency.one-open',
+  reopenSession: 'regency.reopen-session', forgetSession: 'regency.forget-session',
 } as const
 /** The immersion's key: `Ctrl+\` is the core's (duplicate pane), so the Regency takes the one beside it. */
 export const IMMERSION_KEY = 'ctrl+shift+\\'
@@ -47,6 +49,12 @@ export const manifest: ExtensionManifest = {
       { command: CMD.foldAll, title: 'Recolher tudo', category: REGENCY_TITLE, icon: 'arrows-in-line-vertical' },
       { command: CMD.unfoldAll, title: 'Expandir tudo', category: REGENCY_TITLE, icon: 'arrows-out-line-vertical' },
       { command: CMD.oneOpen, title: 'Uma de cada vez', category: REGENCY_TITLE, icon: 'list-numbers' },
+      { command: CMD.reopenSession, title: 'Reabrir uma sessão encerrada…', category: REGENCY_TITLE, icon: 'arrow-counter-clockwise', scope: 'person', targets: REOPEN_TARGETS, input: REOPEN_INPUT,
+        description: 'Use it to bring back a session that ended and has no pane, by its id, on a desk: its pane is born there and its conversation goes on. The screen stays as it is.',
+        houseEffect: 'The session runs again, on the desk named.' },
+      { command: CMD.forgetSession, title: 'Esquecer uma sessão encerrada…', category: REGENCY_TITLE, icon: 'tray', scope: 'person', targets: FORGET_TARGETS, input: FORGET_INPUT,
+        description: 'Use it to have the tether forget a session that ended and has no pane, by its id. It cannot be undone, so it needs `confirm: true`. The answer says which one went.',
+        houseEffect: 'The session leaves the tether for good: the person can no longer reopen it from there.' },
     ],
     keybindings: [
       { key: IMMERSION_KEY, command: CMD.immersion },

@@ -91,7 +91,7 @@ describe('the lean MCP entry', () => {
 
   test('processes: every act is a function, and the caller signs what it does, as an agent', async () => {
     for (const t of PROCESS_ASKS) assert.ok(door.functions.get(t.replace('-', '.')), t)
-    assert.equal(door.functions.get('proc.reserved'), undefined)
+    assert.equal((await tool('describe', { id: 'proc.reserved' })).isError, true)
     const run = async (id: string, input: Record<string, unknown> = {}) => (await tool('run', { id, input })).structuredContent
     const started = await run('proc.start', { name: 'web', recipe: { command: process.execPath, args: ['-e', 'setInterval(() => {}, 1000)'], cwd: home, env: { API_TOKEN: 'abc123', PLAIN: 'visible-value' } } })
     assert.equal(started.output?.process.status, 'running', JSON.stringify(started))

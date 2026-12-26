@@ -49,6 +49,7 @@ import { paneFunctions } from '../../src/daemon/functions/panes.ts'
 import { processFunctions } from '../../src/daemon/functions/processes.ts'
 import { profileFunctions } from '../../src/daemon/functions/profiles.ts'
 import { FunctionRegistry } from '../../src/daemon/functions/registry.ts'
+import { reserveFunctions } from '../../src/daemon/functions/reserve.ts'
 
 const ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '..', '..')
 
@@ -148,11 +149,10 @@ const REQUESTS = listed([
   ['covered: pane.unread', 'unseen'],
   // ----- the house -----
   ['covered: profile.list', 'profiles-list'],
-  ['gap: the numbers of the performance ruler; command.perf.show only opens the screen', 'perf'],
-  ['gap: the output of a process is not read', 'proc-attach'],
-  ['gap: the problems of the processes, and the answer to one', 'proc-problems proc-problem'],
-  ['gap: the reserve of deleted processes is not read, given back nor emptied', 'proc-resources proc-reserved proc-restore proc-empty'],
-  ['gap: the mark of a process that ended is not cleared', 'proc-seen'],
+  ['covered: perf.read', 'perf'],
+  ['covered: proc.output', 'proc-attach'],
+  ['gap: the answer to a problem of the processes is written everywhere as the person\'s, for ProcManager.problemAct takes no author; proc.stop and proc.start solve the problem', 'proc-problem'],
+  ['gap: a process taken back from the reserve is written in its history as taken by the person, for ProcManager.restore takes no author', 'proc-restore'],
   // ----- the core's and the extensions' own requests -----
   ['deliberate: the person\'s answer to what was asked of her; given by an agent it would mean nothing', 'core/ask:items core/ask:answer'],
   ['covered: channels.read', 'channels/history'],
@@ -188,7 +188,7 @@ const REQUESTS = listed([
   ['deliberate: plumbing, the tree the app publishes and the acts of a device from afar on their way to the app', `
     regency/tree.publish regency/act.take regency/act.done regency/shot`],
   ['covered: agents.list', 'regency/tree.read'],
-  ['gap: reopening and forgetting a closed session by its id; the other acts have functions', 'regency/act'],
+  ['covered: command.regency.reopen-session, command.regency.forget-session; the other acts are of the agents, desks and panes', 'regency/act'],
   ['covered: profile.list', 'regency/create.options'],
   ['gap: the access from afar and its devices; command.remote.devices.show only opens the screen', `
     remote/remote.status remote/remote.on remote/remote.off remote/device.list remote/device.revoke remote/device.scopes remote/session.end`],
@@ -366,7 +366,7 @@ teachCore(reach, {
 const verbRegistry = new VerbRegistry({ keys: new SlotKeys(), stateOf: () => undefined, reach })
 for (const { ext, verb } of verbs) verbRegistry.register(ext, verb)
 const registry = new FunctionRegistry({ verbs: verbRegistry, reach, log: () => {} })
-const coreFunctions = [...processFunctions(async () => ({})), ...beingFunctions({ registry: () => undefined, home: ROOT, total: () => true, log: () => {} }), ...profileFunctions(standIn()), ...paneFunctions(standIn())]
+const coreFunctions = [...processFunctions(async () => ({}), ROOT), ...beingFunctions({ registry: () => undefined, home: ROOT, total: () => true, log: () => {} }), ...profileFunctions(standIn()), ...paneFunctions(standIn()), ...reserveFunctions(standIn())]
 registry.declare(coreFunctions)
 const refused = (['main', 'window'] as const).flatMap((host) => {
   const functions: FunctionInfo[] = host === 'window' ? commands.map(commandFunction) : mainFunctions.map(({ run: _run, ...f }) => ({ ...f, host }))
@@ -496,7 +496,7 @@ test('the checker accuses what is new, what is stale and what is badly written',
   assert.equal(named('proc-stop'), 'proc.stop')
   assert.equal(named('efforts/edit_decision'), 'efforts.edit-decision')
   assert.equal(named('channels/deafen'), 'command.channels.deafen')
-  assert.equal(named('proc-problems'), undefined)
+  assert.equal(named('proc-restore'), undefined)
   assert.ok(namesThing({ path: 'a', name: 'browserFor', schema: { description: 'The id of the pane of the agent.' } }))
   assert.ok(!namesThing({ path: 'a', name: 'text', schema: { description: 'What to write.' } }))
   const lines = listed([['because', 'a'], ['gap: x', 'b'], ['covered: proc.stop, no.such; note', 'c']])

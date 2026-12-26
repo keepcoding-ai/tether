@@ -85,6 +85,7 @@ import { ownerName, ProcError, WAIT_MAX_MS, type ProcAuthor, type ProcBy } from 
 import { DoorHost } from './door/host.ts'
 import { paneFunctions, type PaneFunctionsDeps } from './functions/panes.ts'
 import { processFunctions, type ProcAskRequest } from './functions/processes.ts'
+import { reserveFunctions, type ReserveFunctionsDeps } from './functions/reserve.ts'
 import { profileFunctions, type ProfileFunctionsDeps } from './functions/profiles.ts'
 import { retentionDaysIn, retentionMsOf } from '../../app/shared/resource-life.ts'
 import { typingOf } from './door/typing.ts'
@@ -753,13 +754,13 @@ class DaemonImpl implements Daemon {
     this.ownContext = opts.context === undefined
     this.context = opts.context ?? new ContextService({ exec: this.executor, home: opts.home, log: this.log, compose: (...a) => this.executor.run('contextComposition', a) })
     this.door.attach(this.slotPort())
-    this.door.functions?.declare(processFunctions((req, caller) => this.procAsk({ ...req, id: 0, by: caller.by } as ProcAskRequest, 'cli', () => true, procBeing(this.door, caller.verb.being?.id))))
+    this.door.functions?.declare(processFunctions((req, caller) => this.procAsk({ ...req, id: 0, by: caller.by } as ProcAskRequest, 'cli', () => true, procBeing(this.door, caller.verb.being?.id)), this.home))
     const person = this.personDeps()
-    this.door.functions?.declare([...profileFunctions(person), ...paneFunctions(person)])
+    this.door.functions?.declare([...profileFunctions(person), ...paneFunctions(person), ...reserveFunctions(person)])
   }
 
   /** What the functions of the person's own things run on: the code of the requests of the same name. */
-  private personDeps(): ProfileFunctionsDeps & PaneFunctionsDeps {
+  private personDeps(): ProfileFunctionsDeps & PaneFunctionsDeps & ReserveFunctionsDeps {
     const flushed = async (batch: PauseBatch): Promise<PauseBatch> => { await this.flushPause(); return batch }
     const ronda = this.rondaOps()
     return {
@@ -779,6 +780,14 @@ class DaemonImpl implements Daemon {
       ronda: { get: async (pane) => ronda.get(pane), set: async (pane, change) => ronda.set(pane, change), off: async (pane, force) => ronda.off(pane, force) },
       identity: (pane, emblem, hue) => this.setIdentityById(pane, emblem, hue),
       unread: (pane, on) => this.setUnread(this.slot(pane), on),
+      processes: {
+        problems: () => this.procs.problemList(),
+        counts: () => this.procs.resources(),
+        reserved: () => this.procs.reservedList(),
+        empty: (names) => this.procAct(() => this.procs.emptyReserved(names)),
+        seen: (name) => this.procAct(() => this.procs.seen(name)),
+      },
+      perf: (since) => perf.snapshot(since),
     }
   }
 
