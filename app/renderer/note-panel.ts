@@ -263,7 +263,7 @@ export interface NoteBandView {
   buttons: readonly { label: string; run(): void | Promise<void> }[]
 }
 
-interface NoticeRow { row: HTMLElement; show(title: string, text: string): void; hide(): void }
+interface NoticeRow { row: HTMLElement; /** Its buttons. */ acts: HTMLElement; show(title: string, text: string): void; hide(): void }
 
 /** A row above the editor, hidden until it has something to say. */
 function noticeRow(kind: string): NoticeRow {
@@ -274,9 +274,10 @@ function noticeRow(kind: string): NoticeRow {
   const heading = document.createElement('h3')
   const message = document.createElement('p')
   body.append(heading, message)
-  row.append(ic, body)
+  const acts = document.createElement('div'); acts.className = 'acts'
+  row.append(ic, body, acts)
   return {
-    row,
+    row, acts,
     show: (title, text) => { heading.textContent = title; message.textContent = text; row.hidden = false },
     hide: () => { row.hidden = true },
   }
@@ -382,7 +383,7 @@ export class NotePanel implements IContentRenderer, PaneWork {
     const resolve = document.createElement('button'); resolve.type = 'button'
     resolve.textContent = 'Resolver'
     resolve.addEventListener('click', () => { void this.resolveConflict() })
-    this.notices.conflict.row.append(resolve)
+    this.notices.conflict.acts.append(resolve)
     notices.append(this.notices.conflict.row, this.notices.failure.row, this.notices.band.row)
     this.strip = new NoteStrip({ setMode: mode => this.setMode(mode), focusEditor: () => this.focus(), openLanguage: () => this.openLanguageBox(), togglePrefs: () => this.togglePrefsBox(), toggleOutline: () => this.toggleOutline(), openBarMenu: (x, y, opener, all, rows) => { if (this.api) this.host.onBarMenu(this.api.id, x, y, opener, all, rows) }, tabEntries: () => this.api ? this.host.tabEntries(this.api.id) : [], prefsState: () => this.prefsState(), setPref: (id, value) => this.setPrefOverride(id, value as never) })
     this.langBox = new NoteLanguageBox({ choose: id => this.setLanguage(id), closed: () => this.focus() })
@@ -1307,7 +1308,7 @@ export class NotePanel implements IContentRenderer, PaneWork {
       return b
     })
     this.bandButtons = buttons
-    this.notices.band.row.append(...buttons)
+    this.notices.band.acts.append(...buttons)
     this.notices.band.show(view.title, view.text)
   }
 

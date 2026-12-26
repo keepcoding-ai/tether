@@ -26,7 +26,7 @@
 
 /* The strip over the editor (app/renderer/note-strip.ts): the previews' strip (`.hp-strip`, below), plus the note's own
    parts. It never wraps: a narrow pane sheds parts by priority (the container queries at the end of this block). */
-.note-panel { container: note-panel / inline-size; }
+.note-panel { container: note-panel / size; }
 .note-panel .note-strip { overflow: hidden; white-space: nowrap; }
 .note-panel .note-strip[hidden], .note-panel .ns-foot[hidden], .note-panel .note-strip [hidden] { display: none; }
 .note-panel .ns-name { flex: 0 1 auto; }
@@ -256,8 +256,12 @@
 /* The card lets clicks through, but not to its button. */
 .note-panel .note-state .card button { pointer-events: auto; }
 
-/* What a note that was read has to say: rows above the editor, never over it (a small pane scrolls them). */
-.note-panel .note-notices { flex: none; max-height: 40%; overflow-y: auto; }
+/* What a note that was read has to say: rows above the editor, never over it. A row is as tall as what it says, and its buttons go under
+   the text where they do not fit beside it. In a low pane only the text of a row scrolls, so the buttons stay in sight and the note
+   keeps some lines: 160px are the strip, a row's buttons and those lines. The rows themselves shrink only when not even that fits. */
+.note-panel .note-notices { --said: max(20px, calc(100cqh - 160px)); flex: 0 1 auto; min-height: 0; overflow-y: auto; }
+.note-panel .note-notices:has(.note-notice:not([hidden]) ~ .note-notice:not([hidden])) { --said: max(20px, calc((100cqh - 240px) / 2)); }
+.note-panel .note-notices + .note-body { flex-basis: 0; }
 .note-panel .note-notice {
   display: flex;
   flex-wrap: wrap;
@@ -272,9 +276,11 @@
 .note-panel .note-notice[hidden] { display: none; }
 .note-panel .note-notice .i { flex: none; color: var(--warn); }
 .note-panel .note-notice .i svg { display: block; width: 18px; height: 18px; }
-.note-panel .note-notice .body { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
+.note-panel .note-notice .body { flex: 1 1 200px; min-width: 0; max-height: var(--said); overflow-y: auto; overflow-wrap: anywhere; }
 .note-panel .note-notice h3 { margin: 0; font-size: 13px; font-weight: 600; color: var(--fg); }
 .note-panel .note-notice p { margin: 0; }
+.note-panel .note-notice .acts { flex: 0 1 auto; display: flex; flex-wrap: wrap; gap: 8px; }
+.note-panel .note-notice .acts:empty { display: none; }
 .note-panel .note-notice button { flex: none; }
 
 /* The markdown preview (app/renderer/preview-panel.ts): a frame filling the pane, under the same frame card. */
