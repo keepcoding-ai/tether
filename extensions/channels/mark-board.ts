@@ -3,7 +3,7 @@
 // places that hold it: the app keeps a board live from the daemon's events; tetherd builds one from the lines it keeps when a
 // remote device asks (`marks`). Pure: no DOM, no daemon, no node:*.
 // Memory: one small map per channel, at most MAX_HELD entries each.
-import type { Ask, Line } from './rules.ts'
+import { namesPerson, type Ask, type Line } from './rules.ts'
 
 /** Unseen lines kept per channel (the count stops growing past it). */
 export const MAX_HELD = 500
@@ -13,15 +13,13 @@ export type Heard = 'plain' | 'toMe'
 /** An open poll that calls the person and has no vote of hers: what lights the seal of the channel's tab. */
 export interface PollOwed { seq: number; closesAt: string }
 
-const norm = (s: string): string => s.trim().toLowerCase()
 
 /** What a line is to the person: undefined (not counted), a line for everyone, or one addressed to her. */
 export function classify(line: Line, moderator: string): Heard | undefined {
   // The opening of a poll is a new speech; its votes and its close are no line of the conversation (never reach here).
   if (line.kind !== 'message' && line.kind !== 'poll') return undefined
   if (line.from.id === 'user' || line.from.role === 'moderator') return undefined
-  const me = norm(moderator)
-  return (line.to ?? []).some(n => norm(n) === me) ? 'toMe' : 'plain'
+  return (line.to ?? []).some(n => namesPerson(n, moderator)) ? 'toMe' : 'plain'
 }
 
 export interface ChannelMarks {

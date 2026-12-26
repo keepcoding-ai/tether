@@ -24,6 +24,7 @@ import {
 import {
   emptyBody, errorBody, eventBody, PAGE_LINES_MAX, pushNotice, READ_BODY_MAX, regencyChanged, resultBody, type EventSource, type MarksSource, type RegencyChanged,
 } from '../remote/projection.ts'
+import { DEFAULT_PERSON_NAME, namesPerson } from '../../extensions/channels/rules.ts'
 import type { PushKind } from '../remote/webpush.ts'
 import type { PortalPush } from './push.ts'
 import type { AttentionView } from './attention.ts'
@@ -537,8 +538,9 @@ export class House {
       kind = 'poll'
     } else {
       if (line.kind !== 'message' || !Array.isArray(line.to) || line.to.length === 0) return
-      const me = await this.#moderatorName()
-      if (me === undefined || !line.to.some((n) => typeof n === 'string' && norm(n) === norm(me))) return
+      // A house that does not say her name still knows the default one.
+      const me = await this.#moderatorName() ?? DEFAULT_PERSON_NAME
+      if (!line.to.some((n) => typeof n === 'string' && namesPerson(n, me))) return
       kind = 'talk'
     }
     const notice = pushNotice({ kind, channelId: typeof p.channelId === 'string' ? p.channelId : undefined })

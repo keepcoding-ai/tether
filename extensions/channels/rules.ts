@@ -37,6 +37,15 @@ export function personName(value: unknown): string {
   return [...one].slice(0, PERSON_NAME_MAX).join('').trimEnd() || DEFAULT_PERSON_NAME
 }
 
+/**
+ * Whether a name written in a line's `to` is the person's: her name of now, or DEFAULT_PERSON_NAME, which the lines said
+ * before she chose one carry. Case and outer spaces aside. Other names she had before are not kept.
+ */
+export function namesPerson(name: string, current: string): boolean {
+  const norm = (s: string): string => s.trim().toLowerCase()
+  return norm(name) === norm(current) || norm(name) === DEFAULT_PERSON_NAME
+}
+
 /** The longest room name. */
 export const ROOM_NAME_MAX = 40
 

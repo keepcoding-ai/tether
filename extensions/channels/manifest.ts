@@ -80,6 +80,7 @@ export const manifest: ExtensionManifest = {
         type: 'string', default: DEFAULT_PERSON_NAME, title: 'Seu nome nos canais',
         description: 'Com que nome a sua fala chega aos agentes nos canais, para eles saberem quem falou. O papel não muda: a sua fala continua valendo como a da pessoa dona deste tether. Vazio: "usuário".',
         order: 1,
+        houseEffect: 'It is the person\'s own name: every agent in every channel reads their speech as coming from it.',
       },
     },
     commands: [

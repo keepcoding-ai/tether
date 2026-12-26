@@ -6,7 +6,7 @@ import { hueOf } from '../../../app/renderer/agent-hue.ts'
 import { tabUrl } from '../../../app/shared/tether-url.ts'
 import type { PaneEmblem } from '../../../app/renderer/ext-api.ts'
 import { fileRef, kindOf, KIND_LABEL, sizeLabel, type FileKind } from '../attachments.ts'
-import { amendOf, foldAmends, personName, pinOf, type ReaderCursor, type Line, type LineEventType, type LineFile } from '../rules.ts'
+import { amendOf, DEFAULT_PERSON_NAME, foldAmends, namesPerson, personName, pinOf, type ReaderCursor, type Line, type LineEventType, type LineFile } from '../rules.ts'
 import type { ChannelSummary, MemberInfo, MessageReactions, PinView, PollState } from '../daemon/requests.ts'
 import { groupChannels, type GroupId } from './channel-groups.ts'
 import { compareNamed } from './names.ts'
@@ -316,7 +316,10 @@ export function rowsOf(lines: readonly Line[], opts: RowsOptions = {}): Row[] {
     const day = dayKey(new Date(l.at))
     if (day !== lastDay && !day.includes('NaN')) { rows.push({ kind: 'day', key: day, label: dayLabel(l.at, now) }); lastDay = day; prev = undefined }
     if (l.kind === 'notice') {
-      rows.push({ kind: 'notice', seq: l.seq, at: l.at, time: timeOf(l.at), glyph: noticeGlyph(l.event?.type), text: nameYou(screenText(l.event?.type, l.body), moderator), ...(l.detail ? { detail: l.detail } : {}), ...((l as ViewLine).tool ? { tool: (l as ViewLine).tool! } : {}) })
+      // The record's lines may name her as before she chose a name; an agent's activity is its own words and keeps them.
+      const said = nameYou(screenText(l.event?.type, l.body), moderator)
+      const text = l.event?.type === 'activity' ? said : nameYou(said, DEFAULT_PERSON_NAME)
+      rows.push({ kind: 'notice', seq: l.seq, at: l.at, time: timeOf(l.at), glyph: noticeGlyph(l.event?.type), text, ...(l.detail ? { detail: l.detail } : {}), ...((l as ViewLine).tool ? { tool: (l as ViewLine).tool! } : {}) })
       prev = undefined
       continue
     }
@@ -341,7 +344,7 @@ export function rowsOf(lines: readonly Line[], opts: RowsOptions = {}): Row[] {
       continue
     }
     const to: Addressee[] = (l.to ?? []).map(n => {
-      if (n === moderator) return { name: 'você', you: true }
+      if (namesPerson(n, moderator)) return { name: 'você', you: true }
       const id = opts.idByName?.get(n)
       return { name: n, you: false, ...(id !== undefined ? { hue: hueOf(id) } : {}) }
     })

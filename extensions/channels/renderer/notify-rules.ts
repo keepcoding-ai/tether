@@ -2,7 +2,7 @@
 // may pop up (window out of focus or the channel's pane out of sight), the per-channel level kept in this window's localStorage
 // (the style of draft-store.ts) and the coalescing (at most one notification per channel per COALESCE_MS). The wiring to the
 // daemon's events, the Notification and the clock is notify.ts.
-import type { Line } from '../rules.ts'
+import { namesPerson, type Line } from '../rules.ts'
 
 export const NOTIFY_LEVELS = ['all', 'mine', 'off'] as const
 export type NotifyLevel = (typeof NOTIFY_LEVELS)[number]
@@ -36,7 +36,6 @@ export function writeNotifyLevel(storage: NotifyStorage | undefined, channelId: 
   } catch { /* storage unavailable: the choice lasts until the window closes only if the caller keeps it */ }
 }
 
-const norm = (s: string): string => s.trim().toLowerCase()
 
 /** A speech from someone else: a message or a poll, never her own, the moderator's, or a notice/reaction/vote. */
 export function isSpeechOfOthers(line: Pick<Line, 'kind' | 'from'>): boolean {
@@ -47,8 +46,7 @@ export function isSpeechOfOthers(line: Pick<Line, 'kind' | 'from'>): boolean {
 /** Whether the speech is addressed to her: her name in `to`, or the poll calls her to vote. */
 export function isForPerson(line: Pick<Line, 'kind' | 'from' | 'to' | 'poll'>, moderator: string): boolean {
   if (!isSpeechOfOthers(line)) return false
-  const me = norm(moderator)
-  return (line.to ?? []).some(n => norm(n) === me) || (line.poll?.to ?? []).some(p => norm(p.name) === me)
+  return (line.to ?? []).some(n => namesPerson(n, moderator)) || (line.poll?.to ?? []).some(p => namesPerson(p.name, moderator))
 }
 
 export interface NotifyContext {
