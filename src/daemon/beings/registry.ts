@@ -128,9 +128,14 @@ export class BeingRegistry {
     this.queue = this.ready
   }
 
+  /** How many are registered. */
+  get size(): number { return this.beings.size }
+
   list(): Being[] {
     return [...this.beings.values()].map(copyOf)
   }
+
+  has(id: string): boolean { return this.beings.has(id) }
 
   get(id: string): Being | undefined {
     const being = this.beings.get(id)

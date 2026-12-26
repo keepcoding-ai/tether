@@ -101,11 +101,12 @@ export class SlotsService {
   private hidden(slotId: string): boolean { return this.reach?.hides('pane', slotId) === true }
 
   /** The state as the caller may see it: a being does not learn of a desk that is not its own from a pane it opened there. */
-  private seen(state: SlotState): SlotState {
+  seen(state: SlotState): SlotState {
     const hides = (desk: { id: string } | undefined): boolean => desk !== undefined && this.reach?.hides('desk', desk.id) === true
-    if (!hides(state.desk) && !hides(state.originDesk)) return state
-    const { desk, originDesk, ...rest } = state
-    return { ...rest, ...(desk && !hides(desk) ? { desk } : {}), ...(originDesk && !hides(originDesk) ? { originDesk } : {}) }
+    const asked = state.paneRequest && { id: state.paneRequest.deskId }
+    if (!hides(state.desk) && !hides(state.originDesk) && !hides(asked)) return state
+    const { desk, originDesk, paneRequest, ...rest } = state
+    return { ...rest, ...(desk && !hides(desk) ? { desk } : {}), ...(originDesk && !hides(originDesk) ? { originDesk } : {}), ...(paneRequest && !hides(asked) ? { paneRequest } : {}) }
   }
 
   /** The slots part of extension `ext`'s API; its `onState` listeners land in `own`. */

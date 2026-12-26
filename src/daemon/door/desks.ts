@@ -290,10 +290,27 @@ export class DeskService implements DoorDesks {
 
   /** The habits of the desk and the overall ones; empty (and logged) when they cannot be read. */
   async habitsOf(deskId?: string): Promise<Habits> {
-    try { return await this.habits.habits(deskId) } catch (e) {
+    try { return await this.seenHabits(deskId) } catch (e) {
       this.log(`door: hábitos não lidos: ${(e as Error).message}`)
       return { desk: { folders: [], profiles: [] }, global: { folders: [], profiles: [] } }
     }
+  }
+
+  /** What was opened overall is the house's: one that does not reach the house gets the desk's part alone, of a desk it reaches. */
+  private async seenHabits(deskId?: string): Promise<Habits> {
+    const reach = this.reach
+    const known = deskId !== undefined && reach?.hides('desk', deskId) === true ? undefined : deskId
+    const all = await this.habits.habits(known)
+    return reach?.hides('house', 'house') ? { desk: all.desk, global: { folders: [], profiles: [] } } : all
+  }
+
+  /** The pipe's `habits`. */
+  readonly handleHabits: DoorRequestHandler = async (req, ctx): Promise<DoorReplyBody> => {
+    if (this.reach?.current() === undefined) return this.habits.handleHabits(req, ctx)
+    const { deskId } = req
+    if (deskId !== undefined && typeof deskId !== 'string') throw new DoorError('bad-request', 'habits: deskId precisa ser texto')
+    this.live()
+    return { habits: await this.seenHabits(deskId) }
   }
 
   /** What the agent extension registered (`DoorDesks.useAgentDesks`). */
@@ -340,7 +357,7 @@ export class DeskService implements DoorDesks {
     if (typeof slotId !== 'string' || !slotId) throw new DoorError('bad-request', 'place-for-agent precisa de slotId')
     const port = this.live()
     await this.ready
-    const placed = port.stateOf(slotId) ? this.placeForAgent(slotId) : undefined
+    const placed = port.stateOf(slotId) && !this.reach?.hides('pane', slotId) ? this.placeForAgent(slotId) : undefined
     return { placement: placed ? { deskId: placed.deskId, why: placed.why } : null }
   }
 

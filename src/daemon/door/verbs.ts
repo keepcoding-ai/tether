@@ -2,6 +2,7 @@
 // the two request handlers below) and, in slice D5, as a tool of the `tether` MCP server (which reads this same registry).
 // The handler always runs inside tetherd and learns who called through `VerbCaller`.
 import { toDisposable, type IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
+import { beingCaller } from '../beings/caller.ts'
 import type { SlotState } from '../protocol.ts'
 import { DoorError, type DoorReplyBody, type DoorRequestHandler } from './port.ts'
 import { Reach } from './reach.ts'
@@ -22,6 +23,8 @@ export interface VerbRegistryOptions {
   stateOf: (slotId: string) => SlotState | undefined
   /** Where a being's call runs. Default: one that reaches nothing. */
   reach?: Reach
+  /** The isolated being whose sight is all the slot has (DoorSeams.isolatedIn). Default: none. */
+  isolatedIn?: (slotId: string) => string | undefined
 }
 
 const unknownVerb = (ns: string, name: string): DoorError => new DoorError('unknown-verb', `não há o verbo ${ns} ${name}`)
@@ -100,38 +103,49 @@ export class VerbRegistry {
 
   /**
    * Runs a verb; a handler that throws becomes an error result, so a bug in one extension never breaks the caller's channel.
-   * A being's call runs in its scope (reach.ts); a verb not offered to beings is refused as one that does not exist.
+   * A being's call runs in its scope (reach.ts), and so does the call of a pane that comes from an isolated one, with the pane
+   * as the caller; a verb not offered to beings is refused as one that does not exist.
    */
   async run(entry: RegisteredVerb, caller: VerbCaller, args: Record<string, unknown>): Promise<VerbResult> {
     const being = caller.being?.id
-    if (being !== undefined && entry.verb.beings !== true) throw unknownVerb(entry.verb.ns, entry.verb.name)
+    const within = being ?? this.within(caller.slotId)
+    if (within !== undefined && entry.verb.beings !== true) throw unknownVerb(entry.verb.ns, entry.verb.name)
+    const run = (): VerbResult | Promise<VerbResult> => entry.verb.run(caller, args)
     try {
-      return await (being === undefined ? entry.verb.run(caller, args) : this.reach.run(being, () => entry.verb.run(caller, args)))
+      return await (being !== undefined ? this.reach.run(being, run) : within !== undefined ? this.reach.within(within, run) : run())
     } catch (e) {
       return { text: `${entry.verb.ns} ${entry.verb.name}: ${(e as Error).message}`, isError: true }
     }
   }
 
+  /** Whose sight a call of this slot has: that of the request that brought it, else that of the slot. */
+  within(slotId: string): string | undefined { return this.reach.current() ?? this.opts.isolatedIn?.(slotId) }
+
   // ---- the pipe's two requests -----------------------------------------------------------------
 
   /** `verb-list`: the verbs the CLI shows. */
   readonly handleList: DoorRequestHandler = (): DoorReplyBody => ({
-    verbs: this.list('cli').map(({ verb }) => ({
+    verbs: this.list('cli', this.reach.current() === undefined ? 'slot' : 'being').map(({ verb }) => ({
       ns: verb.ns, name: verb.name, help: verb.help, input: verb.input,
       ...(verb.positional ? { positional: [...verb.positional] } : {}),
     })),
   })
 
-  /** `verb`: runs one in the name of a slot. No key, or a wrong one, still runs it, with `proven: false`. */
-  readonly handleRun: DoorRequestHandler = async (req): Promise<DoorReplyBody> => {
+  /**
+   * `verb`: runs one in the name of a slot. No key, or a wrong one, still runs it, with `proven: false`. A shell that acts as a
+   * being (`ctx.as`) calls what is offered to beings as that being, and the rest as the pane it is.
+   */
+  readonly handleRun: DoorRequestHandler = async (req, ctx): Promise<DoorReplyBody> => {
     const { ns, name, slotId, key, args } = req as { ns?: unknown; name?: unknown; slotId?: unknown; key?: unknown; args?: unknown }
     if (typeof ns !== 'string' || typeof name !== 'string') throw new DoorError('bad-request', 'verb precisa de ns e name')
     if (typeof slotId !== 'string' || slotId === '') throw new DoorError('bad-request', 'verb precisa de slotId')
     if (args !== undefined && (typeof args !== 'object' || args === null || Array.isArray(args))) throw new DoorError('bad-request', 'os args do verbo precisam ser um objeto')
     const entry = this.find(ns, name)
     if (!entry || !(entry.verb.exits ?? ['mcp', 'cli']).includes('cli')) throw unknownVerb(ns, name)
-    const state = this.opts.stateOf(slotId)
+    if (entry.verb.beings !== true && this.within(slotId) !== undefined) throw unknownVerb(ns, name)
+    const state = this.reach.hides('pane', slotId) ? undefined : this.opts.stateOf(slotId)
     if (!state) throw new DoorError('unknown-slot', `slot desconhecido: ${slotId}`)
+    if (ctx.as?.shell === slotId && entry.verb.beings === true) return { verb: await this.run(entry, { ...beingCaller(ctx.as), via: 'cli' }, (args ?? {}) as Record<string, unknown>) }
     const proven = this.opts.keys.verify(slotId, typeof key === 'string' ? key : undefined)
     return { verb: await this.run(entry, { slotId, state, via: 'cli', proven }, (args ?? {}) as Record<string, unknown>) }
   }

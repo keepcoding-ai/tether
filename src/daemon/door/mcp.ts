@@ -140,7 +140,7 @@ class DoorBackend implements McpBackend {
         reply({ result: this.owner.initializeResult(this.slotId, params.protocolVersion, this.client) })
       }
       else if (m.method === 'ping') reply({ result: {} })
-      else if (m.method === 'tools/list') reply({ result: { tools: this.owner.tools() } })
+      else if (m.method === 'tools/list') reply({ result: { tools: this.owner.tools(this.slotId) } })
       else if (m.method === 'tools/call') {
         void this.owner.call(this.slotId, params).then(reply, (e: unknown) => reply({ error: { code: -32603, message: e instanceof Error ? e.message : String(e) } }))
       }
@@ -343,6 +343,11 @@ export class DoorMcp {
     return this.backends.get(slotId)?.send('notifications/claude/channel', { content, meta }) ?? false
   }
 
+  /** What the slots have changed (how far a being reaches): the clients of these ask for the tools again. */
+  toolsChanged(of: (slotId: string) => boolean): void {
+    for (const [slotId, b] of this.backends) if (of(slotId)) b.send('notifications/tools/list_changed')
+  }
+
   // ---- lifecycle -------------------------------------------------------------------------------
 
   /** The port once listening (the host listens at the first offer, or at the boot with a key to give back). */
@@ -369,19 +374,31 @@ export class DoorMcp {
       protocolVersion: version,
       serverInfo: { name: DOOR_MCP_SERVER, version: '1.0.0' },
       capabilities: { tools: { listChanged: true }, experimental: { 'claude/channel': {} } },
-      instructions: doorInstructions(this.opts.verbs.instructionParagraphs()),
+      instructions: doorInstructions(this.paragraphsFor(slotId)),
     }
   }
 
-  /** @internal The verbs with the `mcp` exit, as tools. */
-  tools(): Json[] {
-    return this.opts.verbs.list('mcp').map(({ verb }) => ({ name: toolNameOf(verb), description: verb.description, inputSchema: verb.input, ...(verb.outputSchema ? { outputSchema: verb.outputSchema } : {}) }))
+  /** The verbs a slot has as tools: to one that comes from an isolated being, only those offered to beings. */
+  private verbsFor(slotId: string | undefined): RegisteredVerb[] {
+    return this.opts.verbs.list('mcp', slotId !== undefined && this.opts.verbs.within(slotId) !== undefined ? 'being' : 'slot')
+  }
+
+  private paragraphsFor(slotId: string): ReturnType<VerbRegistry['instructionParagraphs']> {
+    const all = this.opts.verbs.instructionParagraphs()
+    if (this.opts.verbs.within(slotId) === undefined) return all
+    const exts = new Set(this.verbsFor(slotId).map((v) => v.ext))
+    return all.filter((p) => exts.has(p.ext))
+  }
+
+  /** @internal The verbs with the `mcp` exit, as tools; with a slot, those it has. */
+  tools(slotId?: string): Json[] {
+    return this.verbsFor(slotId).map(({ verb }) => ({ name: toolNameOf(verb), description: verb.description, inputSchema: verb.input, ...(verb.outputSchema ? { outputSchema: verb.outputSchema } : {}) }))
   }
 
   /** @internal `tools/call`: the verb of the tool, run with the slot of the route as the caller. */
   async call(slotId: string, params: Json): Promise<Json> {
     const name = params.name
-    const entry: RegisteredVerb | undefined = typeof name === 'string' ? this.opts.verbs.list('mcp').find(({ verb }) => toolNameOf(verb) === name) : undefined
+    const entry: RegisteredVerb | undefined = typeof name === 'string' ? this.verbsFor(slotId).find(({ verb }) => toolNameOf(verb) === name) : undefined
     if (!entry) return { error: { code: -32602, message: `Unknown tool: ${typeof name === 'string' ? name : ''}` } }
     const args = params.arguments
     if (args !== undefined && !isPlainObject(args)) return { error: { code: -32602, message: 'arguments must be an object' } }
