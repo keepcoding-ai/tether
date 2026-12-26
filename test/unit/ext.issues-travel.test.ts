@@ -147,7 +147,7 @@ describe('on', () => {
 })
 
 describe('secrets', () => {
-  test('found before anything leaves: today\'s record goes on, she answers each, and it goes on by itself with the record changing under the asks', async () => {
+  test('found before anything leaves: today\'s record goes on, she answers each, and with her go it goes on, the record changing under the asks', async () => {
     const m = await home('machine-a', { answer: `entre com ${TOKEN}` })
     const s0 = tether(m)
     await s0.verb('ask', { issue: 2, question: `e ${TOKEN}?` })
@@ -169,7 +169,11 @@ describe('secrets', () => {
     const [first, ...others] = s.findings.map((f) => f.id)
     const half = await t.ask('migration-answer', { allow: [first] })
     assert.deepEqual([half.moving, half.waiting, half.findings[0].answer], [false, others.length, 'allow'])
-    assert.equal((await t.ask('migration-answer', { hide: others })).moving, true)
+    await assert.rejects(t.ask('migration-answer', { go: true }), (e: { code: string; message: string }) => e.code === 'bad-state' && /falta.* resposta/.test(e.message))
+    const ready = await t.ask('migration-answer', { hide: others })
+    assert.deepEqual([ready.moving, ready.waiting, ready.ready], [false, 0, true])
+    assert.deepEqual(await m.synced.list(), [], 'the last answer sets nothing going')
+    assert.equal((await t.ask('migration-answer', { go: true })).moving, true)
     assert.deepEqual(await titles(t), ['Deploy', 'No meio', 'Tela'])
     const end = await t.still()
     assert.deepEqual([end.record, end.findings], ['new', []])
@@ -290,7 +294,7 @@ test('a file put in the folder by hand, and one whose note is from before the ma
   await t.stop()
 })
 
-test('an answer to some of the findings outlives a restart, ids only; the last thing said holds; a text that changed is asked again', async () => {
+test('the answers outlive a restart, ids only, and may still change; all answered and no go, a start carries nothing; a text that changed is asked again', async () => {
   const m = await home('machine-a', { answer: `entre com ${TOKEN}` })
   const s0 = tether(m)
   await s0.verb('ask', { issue: 2, question: `e ${TOKEN}?` })
@@ -303,19 +307,26 @@ test('an answer to some of the findings outlives a restart, ids only; the last t
   await t.ask('migration-answer', { allow: [mine.id] })
   await Promise.all([t.ask('migration-answer', { hide: [mine.id] }), ...rest.slice(1).map((f) => t.ask('migration-answer', { hide: [f.id] }))])
   await t.stop()
-  const kept = await readFile(join(m.home, 'issues-local', 'migracao', 'respostas.json'), 'utf8')
+  const kept = await readFile(join(m.home, 'issues-local', 'migracao', 'ditas.json'), 'utf8')
   assert.deepEqual(JSON.parse(kept), { v: 1, allow: [], hide: [mine.id, ...rest.slice(1).map((f) => f.id)] })
 
   const second = tether(m, { on: true })
   const s = await second.still()
-  assert.deepEqual([s.record, s.waiting, s.findings.map((f) => f.id)], ['today', 1, [rest[0]!.id]])
-  // Today's record is still in use: the question already answered gets another text, with its secret in it.
-  await second.verb('item', { issue: 2, ids: ['q1'], text: `agora ${TOKEN}, sim?` })
+  assert.deepEqual([s.record, s.waiting, s.ready, s.findings.length, s.findings.find((f) => f.id === mine.id)!.answer, s.findings.find((f) => !f.answer)!.id], ['today', 1, undefined, all.length, 'hide', rest[0]!.id])
+  await second.ask('migration-answer', { allow: [rest[0]!.id] })
   await second.stop()
+  const answered = tether(m, { on: true })
+  const a = await answered.still()
+  assert.deepEqual([a.record, a.waiting, a.ready, a.findings.length], ['today', 0, true, all.length])
+  assert.deepEqual(await m.synced.list(), [])
+  assert.equal((await answered.ask('migration-answer', { allow: [mine.id] })).findings.find((f: any) => f.id === mine.id).answer, 'allow')
+  // Today's record is still in use: the question already answered gets another text, with its secret in it.
+  await answered.verb('item', { issue: 2, ids: ['q1'], text: `agora ${TOKEN}, sim?` })
+  await answered.stop()
   const third = tether(m, { on: true })
   const again = await third.still()
   assert.ok(again.findings.some((f) => f.item === 'q1' && f.id !== mine.id), JSON.stringify(again.findings))
-  assert.equal((await third.ask('migration-answer', { hide: again.findings.map((f) => f.id) })).moving, true)
+  assert.equal((await third.ask('migration-answer', { hide: again.findings.map((f) => f.id), go: true })).moving, true)
   assert.equal((await third.still()).record, 'new')
   await third.stop()
 })

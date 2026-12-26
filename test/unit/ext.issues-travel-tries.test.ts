@@ -134,7 +134,7 @@ test('the record is not closed under who is at work on it, and the answers reach
     { id: 'f1', issue: 'i_ab12cd3', number: 7, item: 'q4', field: 'answer', kind: 'token', words: 'parece um token de acesso' },
     { id: 'f2', workflow: 'w_ab12cd3', field: 'rules[0]', kind: 'token', words: 'parece um token de acesso' },
   ])
-  assert.equal((await r.travel.answer({ allow: ['f1'], hide: ['f1', 'f2'] })).moving, true)
+  assert.equal((await r.travel.answer({ allow: ['f1'], hide: ['f1', 'f2'], go: true })).moving, true)
   await assert.rejects(r.travel.answer({ allow: ['f1'] }), { code: 'moving' })
   await wait(20)
   assert.deepEqual(r.did, ['carry', 'open today'])
@@ -142,6 +142,20 @@ test('the record is not closed under who is at work on it, and the answers reach
   assert.equal(await r.which(), 'new')
   assert.deepEqual(r.did, ['carry', 'open today', 'worked', 'close today', 'carry', 'open new'])
   assert.deepEqual(got, { allow: [], hide: ['f1', 'f2'] })
+  await r.travel.dispose()
+})
+
+test('cut after the go, the next start goes on by itself: what she said is with the carrying', async () => {
+  const finding = { id: 'f1', where: { issue: 'i_ab12cd3', field: 'answer' }, kind: 'token' }
+  const r = rig([() => done({ use: 'old', phase: 'scan', stopped: { code: 'findings' }, findings: [finding] }), async () => { await wait(30); return done() }])
+  r.travel.start()
+  await wait(20)
+  await assert.rejects(r.travel.answer({ go: true }), { code: 'bad-state' })
+  await r.travel.answer({ allow: ['f1'] })
+  assert.equal(await fsIo.tryReadText(join(r.home, 'issues-local', 'migracao', 'respostas.json')), undefined, 'the carrying knows nothing before the go')
+  assert.deepEqual([r.travel.state().ready, r.travel.state().moving], [true, false])
+  await r.travel.answer({ go: true })
+  assert.deepEqual(JSON.parse((await fsIo.tryReadText(join(r.home, 'issues-local', 'migracao', 'respostas.json')))!), { v: 1, allow: ['f1'], hide: [] })
   await r.travel.dispose()
 })
 

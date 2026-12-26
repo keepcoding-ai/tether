@@ -3,8 +3,11 @@
 // some issues already in sight of other machines. With none, every act and read is refused in words and it is tried again, a few times
 // with growing waits and at the next start. Whoever asks while it runs waits, WAIT_MS at most, and then gets the same words.
 //
-// The secrets it finds stop it before anything leaves; the person answers each one (`answer`), and with the last answer the open record
-// is closed, the carrying runs again and the record it names opens, with every ask waiting meanwhile.
+// The secrets it finds stop it before anything leaves; the person answers each one, and any answer may change until she says `go`
+// (`answer`): then the open record is closed, the carrying runs again and the record it names opens, with every ask waiting meanwhile.
+// Until the go her answers are in a file of this one (ditas.json), which the carrying does not know: a start with everything answered
+// finds the same texts, stops before anything leaves, and waits for the go. The go hands them to the carrying (respostas.json), and
+// from there on a start goes by itself.
 //
 // Closing in the middle has nothing to undo: what the carrying was doing goes on by itself or is cut, both safe, and its answer is dropped.
 import { join } from 'node:path'
@@ -53,6 +56,8 @@ export interface MigrationEvent {
   stopped?: StopView
   /** Findings that wait for her. */
   waiting: number
+  /** There are findings and each has its answer: only her `go` is missing. */
+  ready?: true
 }
 /** The answer of `migration` and of `migration-answer`. */
 export interface MigrationState extends MigrationEvent {
@@ -84,6 +89,8 @@ const STOP_WORDS: Readonly<Record<string, string>> = {
 const wordsOfKind = (kind: string): string => (kind === SECRET_NAME ? 'o nome é de arquivo de segredo' : KIND_WORDS[kind as SecretKind] ?? 'parece um segredo')
 const reasonOf = (e: unknown): string => (e as Error | null)?.message ?? String(e)
 const workOf = (home: string): string => join(home, 'issues-local', 'migracao')
+/** What she said before the go, ids only. */
+const saidPath = (home: string): string => join(workOf(home), 'ditas.json')
 
 /** Whether the issues of this home already left today's record, all or some: from then on it is not the one to open, whatever the setting says. */
 export async function carriedBefore(io: Pick<DaemonIo, 'exists' | 'tryReadText'>, home: string): Promise<boolean> {
@@ -117,8 +124,8 @@ export interface Travel {
   /** A record opened, at the start or after a while with none. */
   onOpen(listener: () => void): () => void
   state(): MigrationState
-  /** Each answer is on the disk before it counts; with the last one the carrying goes on. */
-  answer(a: { allow?: readonly string[]; hide?: readonly string[] }): Promise<MigrationState>
+  /** Each answer is on the disk before it counts. `go`: the carrying goes on; refused while an answer is missing. */
+  answer(a: { allow?: readonly string[]; hide?: readonly string[]; go?: boolean }): Promise<MigrationState>
   start(): void
   dispose(): Promise<void>
 }
@@ -132,7 +139,8 @@ export function openTravel(o: TravelOptions): Travel {
   const retryMs = o.retryMs ?? RETRY_MS
   const listeners = new Set<(e: IssueEvent) => void>()
   const openers = new Set<() => void>()
-  const said = new Map<string, 'allow' | 'hide'>()
+  /** What she said of the findings of `result`, as the file has it. */
+  let said: ReadonlyMap<string, 'allow' | 'hide'> = new Map()
   /** One answer at a time: each adds to the file of the one before. */
   let saying: Promise<unknown> = Promise.resolve()
   let record: { which: 'today' | 'new'; open: OpenRecord } | undefined
@@ -158,7 +166,9 @@ export function openTravel(o: TravelOptions): Travel {
   const stopped = (): StopView | undefined => failure && { ...failure, ...numberOf(failure.issue) }
   const brief = (): MigrationEvent => {
     const stop = stopped()
-    return { record: record?.which ?? 'none', moving, ...(moving && progress ? progress : result ? { phase: result.phase } : {}), ...(stop && !moving ? { stopped: stop } : {}), waiting: moving ? 0 : (result?.findings ?? []).filter((f) => !said.has(f.id)).length }
+    const findings = moving ? [] : result?.findings ?? []
+    const waiting = findings.filter((f) => !said.has(f.id)).length
+    return { record: record?.which ?? 'none', moving, ...(moving && progress ? progress : result ? { phase: result.phase } : {}), ...(stop && !moving ? { stopped: stop } : {}), waiting, ...(findings.length > 0 && waiting === 0 ? { ready: true } : {}) }
   }
   const findingView = (f: Finding): FindingView => {
     const { issue, item, field } = f.where
@@ -213,6 +223,24 @@ export function openTravel(o: TravelOptions): Travel {
 
   // ---- a try -----------------------------------------------------------------------------------
 
+  /** What was said before the go of what is found now; unreadable, she is asked again. */
+  async function readSaid(findings: readonly Finding[]): Promise<Map<string, 'allow' | 'hide'>> {
+    const out = new Map<string, 'allow' | 'hide'>()
+    if (findings.length === 0) return out
+    try {
+      const { allow, hide } = JSON.parse(await api.io.tryReadText(saidPath(api.home)) ?? '{}') as { allow?: unknown; hide?: unknown }
+      for (const { id } of findings) {
+        if (Array.isArray(hide) && hide.includes(id)) out.set(id, 'hide')
+        else if (Array.isArray(allow) && allow.includes(id)) out.set(id, 'allow')
+      }
+    } catch (e) { log(`as respostas dadas antes não puderam ser lidas, e são pedidas de novo: ${reasonOf(e)}`) }
+    return out
+  }
+  const listsOf = (m: ReadonlyMap<string, 'allow' | 'hide'>): { allow: string[]; hide: string[] } => {
+    const of = (which: 'allow' | 'hide'): string[] => [...m].filter(([, a]) => a === which).map(([id]) => id)
+    return { allow: of('allow'), hide: of('hide') }
+  }
+
   /** The clock of the impediments goes on from the day it began, in a file of its own: the folder of today is not written any more. */
   async function keepClock(): Promise<void> {
     const to = clockPath(api.home)
@@ -236,7 +264,8 @@ export function openTravel(o: TravelOptions): Travel {
     record = { which, open: { ...next, close: () => { off(); return next.close() } } }
   }
 
-  async function attempt(): Promise<void> {
+  /** `answers`: hers, with the go. */
+  async function attempt(answers?: { allow: string[]; hide: string[] }): Promise<void> {
     if (disposed || moving) return
     clearTimeout(retry)
     retry = undefined
@@ -252,15 +281,15 @@ export function openTravel(o: TravelOptions): Travel {
       await before?.open.close().catch((e: unknown) => log(`o fim da gravação falhou: ${reasonOf(e)}`))
       const names = await o.names()
       if (disposed) return
-      const answers = { allow: [...said].filter(([, a]) => a === 'allow').map(([id]) => id), hide: [...said].filter(([, a]) => a === 'hide').map(([id]) => id) }
       const mine = last.then(() => (disposed ? undefined : (o.migrate ?? migrateIssues)({
-        io: api.io, synced: o.synced, home: api.home, names, answers, log: (m) => api.log(m), onProgress: (p) => { progress = p; tell() },
+        io: api.io, synced: o.synced, home: api.home, names, ...(answers ? { answers } : {}), log: (m) => api.log(m), onProgress: (p) => { progress = p; tell() },
       })))
       last = mine.catch(() => undefined)
       const got = await mine
       if (disposed || !got) return
+      const kept = await readSaid(got.findings)
       result = got
-      said.clear()
+      said = kept
       const stop = got.stopped
       failure = stop && { code: stop.code, words: STOP_WORDS[stop.code] ?? `uma leitura ou gravação falhou (${stop.code})`, ...(stop.issue ? { issue: stop.issue } : {}) }
       // It answers `old` too when it could not read how far it went: with issues already carried, today's record is not the good one.
@@ -294,19 +323,26 @@ export function openTravel(o: TravelOptions): Travel {
     retry.unref()
   }
 
-  async function answer({ allow = [], hide = [] }: { allow?: readonly string[]; hide?: readonly string[] }): Promise<MigrationState> {
+  async function answer({ allow = [], hide = [], go = false }: { allow?: readonly string[]; hide?: readonly string[]; go?: boolean }): Promise<MigrationState> {
     if (moving || disposed) throw refusal()
     const waiting = new Set((result?.findings ?? []).map((f) => f.id))
     const unknown = [...allow, ...hide].filter((id) => !waiting.has(id))
     if (unknown.length > 0) throw new IssueError('bad-arg', `migration-answer: ${unknown.slice(0, 3).join(', ')} não espera resposta; peça \`migration\` de novo e responda ao que está lá. Nada foi gravado`)
     // Said both ways, it stays: that can be undone.
-    try { await keepAnswers(api.io, api.home, { allow: allow.filter((id) => !hide.includes(id)), hide }) } catch (e) {
-      throw new IssueError('bad-state', `migration-answer: a resposta não foi gravada (${reasonOf(e)}). Nada mudou: repita`)
+    const next = new Map([...said, ...allow.map((id) => [id, 'allow'] as const), ...hide.map((id) => [id, 'hide'] as const)])
+    if (go && waiting.size === 0) throw new IssueError('bad-state', 'migration-answer: nenhum texto espera resposta; não há o que levar agora')
+    const missing = waiting.size - next.size
+    if (go && missing > 0) throw new IssueError('bad-state', `migration-answer: ${missing === 1 ? 'falta 1 resposta' : `faltam ${missing} respostas`}; as issues só são levadas com todas. Nada foi gravado`)
+    const lists = listsOf(next)
+    try {
+      if (allow.length + hide.length > 0) await api.io.writeTextAtomic(saidPath(api.home), `${JSON.stringify({ v: 1, ...lists })}\n`)
+      said = next
+      if (go) await keepAnswers(api.io, api.home, lists)
+    } catch (e) {
+      throw new IssueError('bad-state', `migration-answer: a resposta não foi gravada (${reasonOf(e)}). Nada foi levado: repita`)
     }
     if (disposed) throw refusal()
-    for (const id of allow) said.set(id, 'allow')
-    for (const id of hide) said.set(id, 'hide')
-    if (waiting.size > 0 && said.size === waiting.size) void attempt(); else tell()
+    if (go) void attempt(lists); else tell()
     return state()
   }
 
