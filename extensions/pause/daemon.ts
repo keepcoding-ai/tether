@@ -5,7 +5,7 @@
 //   an ext-request), and an entry is noticed once. It goes inside only (typing into an agent would wake it out of turn) and is
 //   dropped at the entry's deadline. It is the one delivery that passes the pause's hold on the slot (`pausePass`, honored
 //   for this extension only). A receipt that says `inside` folds a `delivered` line into the report file.
-// - The verbs `pause ack|done|more`: the agent's answers as MCP tools. Each appends the same line the CLI (`tether pause`)
+// - The verbs `pause ack|done|more`: the agent's answers as MCP tools (a being answers for a pane it reaches, signed with its name). Each appends the same line the CLI (`tether pause`)
 //   appends to the caller's own report file, so the file stays the one source the core folds; the reply is the model's fold
 //   of that file plus the new line. The CLI exit is left out: `tether pause` is the core's own command there.
 import { dirname } from 'node:path'
@@ -32,6 +32,8 @@ export const INSTRUCTIONS = [
 ].join('\n')
 
 type Kind = 'ack' | 'done' | 'more'
+
+const PANE = { type: 'string', description: 'Only for one that lives outside the tether: the id of the pane whose part is answered.' }
 
 const fail = (text: string): VerbResult => ({ text, isError: true })
 
@@ -103,17 +105,31 @@ export function activate(api: TetherDaemon): IDisposable[] {
     return { state: receipt.state }
   }))
 
-  /** The caller's entry, folded, or the error that answers the call. */
-  const callerEntry = async (caller: VerbCaller): Promise<{ batch: PauseBatch; entry: PauseEntry } | VerbResult> => {
+  /**
+   * Whose part the call answers: a pane, its own; a being, the one of the pane it names, which it has to reach. One it does not
+   * reach and one that does not exist answer alike, before anything is said of the pause.
+   */
+  const paneOf = (caller: VerbCaller, pane: unknown): string | VerbResult => {
+    if (!caller.being) return pane === undefined || pane === caller.slotId ? caller.slotId : fail('Uma guia responde só pela própria parte na pausa: tire pane e repita. Nada foi anotado.')
+    if (typeof pane !== 'string' || pane === '') return fail('Diga de qual guia é a resposta (pane, o id dela). Nada foi anotado.')
+    return api.reach?.sees(caller.being.id, { kind: 'pane', id: pane }) === true ? pane : fail(`Nenhuma guia tem o id ${JSON.stringify(pane)}: nada foi anotado.`)
+  }
+
+  /** The entry of the pane, folded, or the error that answers the call. */
+  const entryOf = async (slotId: string, own: boolean): Promise<{ batch: PauseBatch; entry: PauseEntry } | VerbResult> => {
     const batch = await readBatch()
     if (!batch) return fail('Não há pausa em andamento: nada foi anotado.')
-    const entry = batch.entries.find((e) => e.slotId === caller.slotId)
-    if (!entry) return fail('Você não está nesta pausa: nada foi anotado.')
+    const entry = batch.entries.find((e) => e.slotId === slotId)
+    if (!entry) return fail(own ? 'Você não está nesta pausa: nada foi anotado.' : 'Essa guia não está nesta pausa: nada foi anotado.')
     return { batch, entry: await foldedEntry(batch, entry) }
   }
 
-  const answer = async (kind: Kind, caller: VerbCaller, text: string, minutes?: number): Promise<VerbResult> => {
-    const found = await callerEntry(caller)
+  const answer = async (kind: Kind, caller: VerbCaller, args: Record<string, unknown>, said: string, minutes?: number): Promise<VerbResult> => {
+    const slotId = paneOf(caller, args.pane)
+    if (typeof slotId !== 'string') return slotId
+    // What a being writes in the part of a pane says who wrote it: the note is read by the person and by the pane.
+    const text = caller.being ? `${caller.being.name}: ${said}` : said
+    const found = await entryOf(slotId, !caller.being)
     if (!('batch' in found)) return found
     const { batch, entry } = found
     const open = isLive(entry) || (kind === 'done' && entry.state === 'stopped-silent')
@@ -127,7 +143,7 @@ export function activate(api: TetherDaemon): IDisposable[] {
       // ack only: the agent already said what it is doing; the line would change nothing.
       return { text: 'Já estava anotado o que você está fazendo. Ao parar, mande pause_done com a nota de retomada.', data: { state: entry.state } }
     }
-    await appendLine(caller.slotId, line)
+    await appendLine(slotId, line)
     switch (kind) {
       case 'ack':
         return { text: `Anotado: você está preparando a parada. O prazo vai até ${next.deadlineAt ? clockOf(next.deadlineAt) : 'o fim combinado'}; ao parar, mande pause_done.`, data: { state: next.state, deadlineAt: next.deadlineAt } }
@@ -144,28 +160,28 @@ export function activate(api: TetherDaemon): IDisposable[] {
 
   const verbs: VerbContribution[] = [
     {
-      ns: PAUSE_NS, name: 'ack', exits: ['mcp'],
-      description: 'Answer a polite pause request of the tether as soon as you read it: say what you are doing and where you will stop. Acts only on your own entry.',
+      ns: PAUSE_NS, name: 'ack', exits: ['mcp'], beings: true, houseEffect: 'The person sees the pane as preparing to stop.', houseTargets: ['pane'],
+      description: 'Answer a polite pause request of the tether as soon as you read it: say what you are doing and where you will stop. Acts only on your own entry; one that lives outside the tether says in "pane" whose part it answers.',
       help: 'responde ao pedido de pausa: o que está fazendo e onde vai parar',
-      input: { type: 'object', properties: { text: { type: 'string', description: 'What you are doing and where you will stop.' } }, required: ['text'], additionalProperties: false },
+      input: { type: 'object', properties: { text: { type: 'string', description: 'What you are doing and where you will stop.' }, pane: PANE }, required: ['text'], additionalProperties: false },
       run: (caller, args) => {
         const text = textArg(args.text)
-        return text ? answer('ack', caller, text) : fail('Diga o que está fazendo e onde vai parar (text).')
+        return text ? answer('ack', caller, args, text) : fail('Diga o que está fazendo e onde vai parar (text).')
       },
     },
     {
-      ns: PAUSE_NS, name: 'done', exits: ['mcp'],
-      description: 'Tell the tether you stopped for the polite pause, with the resume note (where you stopped and the next step); then end your turn. Acts only on your own entry.',
+      ns: PAUSE_NS, name: 'done', exits: ['mcp'], beings: true, houseEffect: 'The pane counts as stopped, and the person resumes it with the note.', houseTargets: ['pane'],
+      description: 'Tell the tether you stopped for the polite pause, with the resume note (where you stopped and the next step); then end your turn. Acts only on your own entry; one that lives outside the tether says in "pane" whose part it answers.',
       help: 'avisa que parou, com a nota de retomada',
-      input: { type: 'object', properties: { text: { type: 'string', description: 'The resume note: where you stopped and the next step.' } }, required: ['text'], additionalProperties: false },
+      input: { type: 'object', properties: { text: { type: 'string', description: 'The resume note: where you stopped and the next step.' }, pane: PANE }, required: ['text'], additionalProperties: false },
       run: (caller, args) => {
         const text = textArg(args.text)
-        return text ? answer('done', caller, text) : fail('Escreva a nota de retomada: onde parou e o próximo passo (text).')
+        return text ? answer('done', caller, args, text) : fail('Escreva a nota de retomada: onde parou e o próximo passo (text).')
       },
     },
     {
-      ns: PAUSE_NS, name: 'more', exits: ['mcp'],
-      description: `Ask once for more time to reach a safe stop in a polite pause: minutes (at most ${MORE_MAX_MS / 60_000}) and the reason. Acts only on your own entry.`,
+      ns: PAUSE_NS, name: 'more', exits: ['mcp'], beings: true, houseEffect: 'The pause waits longer for the pane, once.', houseTargets: ['pane'],
+      description: `Ask once for more time to reach a safe stop in a polite pause: minutes (at most ${MORE_MAX_MS / 60_000}) and the reason. Acts only on your own entry; one that lives outside the tether says in "pane" whose part it answers.`,
       help: 'pede mais tempo uma vez: minutos (até 10) e o motivo',
       input: {
         type: 'object',
@@ -173,6 +189,7 @@ export function activate(api: TetherDaemon): IDisposable[] {
           // No `maximum`: an ask above the cap is granted the cap (src/daemon/pause.ts applyMore), not refused.
           minutes: { type: 'number', exclusiveMinimum: 0, description: `Minutes asked for (at most ${MORE_MAX_MS / 60_000}; more is cut to that).` },
           text: { type: 'string', description: 'Why the deadline is not enough.' },
+          pane: PANE,
         },
         required: ['minutes', 'text'],
         additionalProperties: false,
@@ -181,7 +198,7 @@ export function activate(api: TetherDaemon): IDisposable[] {
         const m = args.minutes
         if (typeof m !== 'number' || !Number.isFinite(m) || m <= 0) return fail('minutes deve ser um número positivo de minutos (até 10).')
         const text = textArg(args.text)
-        return text ? answer('more', caller, text, m) : fail('Diga o motivo de precisar de mais tempo (text).')
+        return text ? answer('more', caller, args, text, m) : fail('Diga o motivo de precisar de mais tempo (text).')
       },
     },
   ]
