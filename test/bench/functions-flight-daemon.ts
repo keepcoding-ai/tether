@@ -1,5 +1,5 @@
-// The tetherd of the functions bench flight (functions-flight.ts): the parts src/daemon/main.ts wires together, plus the lab's
-// answer to which being has the house. The parent registered the beings before this started.
+// The tetherd of the functions bench flight (functions-flight.ts): the parts src/daemon/main.ts wires together. The parent
+// registered the beings before this started.
 import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs'
 import { userInfo } from 'node:os'
 import { join } from 'node:path'
@@ -20,8 +20,6 @@ import { startDaemon, type Daemon } from '../../src/daemon/server.ts'
 import { createExecutor } from '../../src/exec/executor.ts'
 import { runsFromSource } from '../../app/shared/unpacked-path.ts'
 
-/** The one being of the flight that has the house. */
-const WITH_HOUSE = 'being-bench'
 if (!process.send) throw new Error('this entry is started by functions-flight.ts')
 
 const home = tetherHome()
@@ -36,7 +34,6 @@ await userSettings.fresh()
 const derived = new DerivedAgentStore(home, executor, agentRegistry, log)
 await derived.fresh()
 const door = new DoorHost({ log, ask: true, beings: true })
-door.reach.teach('house', (being) => being === WITH_HOUSE)
 const context = new ContextService({ exec: executor, home, log, compose: (...a) => executor.run('contextComposition', a) })
 agentRegistry.markLoaded()
 const extHost = new DaemonExtensionHost({

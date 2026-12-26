@@ -32,7 +32,10 @@ export interface BeingEvent {
   kind: string
   /** The part of the tether it comes from: an extension's id, or `core`. */
   origin: string
+  /** What it is about. */
   target?: { kind: string; id: string }
+  /** The tool that opens the target, to be called with these very arguments. */
+  open?: { tool: string; args: Record<string, unknown> }
   from?: { id: string; name: string; role: string }
   body?: string
   data?: Record<string, unknown>
@@ -41,8 +44,9 @@ export interface BeingEvent {
 const INSTRUCTIONS = [
   'Este servidor é a porta do tether, um terminal de agentes, para você, um ser que vive fora dele.',
   'São três ferramentas: `find` procura em poucas palavras o que o tether faz, `describe` mostra uma função por inteiro e `run` a executa. Uma entrada recusada diz qual campo está errado e o que se espera.',
-  'As ferramentas mostram e alcançam só o que é seu: as mesas que a pessoa deu a você e as guias que você abriu.',
+  'As ferramentas mostram e alcançam só o que a pessoa lhe abriu: as suas mesas e as guias que você abriu ou, se ela decidiu assim, todas as mesas do tether. Só ela muda isso, e a mudança vale já na sua próxima chamada.',
   `O que acontece chega como \`${BEING_EVENT}\`; os campos são gravados pelo tether, nunca por quem escreveu o corpo (\`body\`).`,
+  'Quando o evento trata de alguma coisa, `target` diz qual é, e `open` traz a ferramenta que a abre (`tool`) com os argumentos prontos (`args`): chame-a como está.',
   'Com `from.role` igual a `user` ou `moderator`, quem fala é a pessoa dona deste tether; com `member`, outro agente; com `system`, o próprio tether.',
 ].join(' ')
 
@@ -114,6 +118,7 @@ export class BeingServer {
     if (this.started) return this.turn
     this.started = true
     this.subs.push(this.opts.registry.onDidChange(({ type, being }) => {
+      if (type === 'reach') return // the key is the same: a new grant would end the session
       if (type === 'removed') this.dropped(being.id)
       else this.grant(being)
       void this.settle()
@@ -275,6 +280,16 @@ export class BeingServer {
       capabilities: { tools: {}, experimental: { 'tether/event': {} } },
       instructions: INSTRUCTIONS,
     }
+  }
+
+  /**
+   * The one place that turns a verb named by an event into the call a being makes: `run`, with the verb's function and its input.
+   * Undefined when that function does not exist for the being.
+   */
+  toolCallOf(id: string, open: { ns: string; verb: string; args: Record<string, unknown> }): BeingEvent['open'] {
+    const being = this.opts.registry.get(id)
+    const fn = being && this.opts.functions.describe(beingFunctionCaller(being), `${open.ns}.${open.verb}`)
+    return fn && { tool: 'run', args: { id: fn.id, input: open.args } }
   }
 
   /** @internal `tools/call`, with the being of the route as the caller. */

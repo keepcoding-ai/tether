@@ -55,6 +55,36 @@ describe('registry of beings', () => {
     assert.equal(again.verify(being.id, key), true)
   })
 
+  test('the reach: isolated by default and when damaged; a change is told, kept, and refused when unknown', async () => {
+    const { home, reg } = await open()
+    const { being } = await reg.add('Ana')
+    assert.deepEqual([being.reach, reg.reachOf(being.id), reg.reachOf('being-nobody')], Array(3).fill({ desks: 'own', house: 'no' }))
+    const seen: unknown[] = []
+    reg.onDidChange((c) => seen.push([c.type, c.being.reach]))
+    await reg.setReach(being.id, { desks: 'all' })
+    await reg.setReach(being.id, { desks: 'all' })
+    await reg.setReach(being.id, { house: 'yes' })
+    assert.deepEqual(seen, [['reach', { desks: 'all', house: 'no' }], ['reach', { desks: 'all', house: 'yes' }]])
+    for (const bad of [{ desks: 'todas' }, { house: true }, { desks: null }]) await assert.rejects(reg.setReach(being.id, bad as never), /deve ser/)
+    await assert.rejects(reg.setReach('being-nobody', { desks: 'all' }), /não existe/)
+    reg.get(being.id)!.reach.house = 'no'
+    assert.deepEqual((await open(home)).reg.reachOf(being.id), { desks: 'all', house: 'yes' })
+    assert.deepEqual((await reg.renew(being.id)).being.reach, { desks: 'all', house: 'yes' })
+
+    const file = JSON.parse(readFileSync(beingsPath(home), 'utf8')) as { beings: Record<string, unknown>[] }
+    for (const reach of [undefined, null, 'all', [], {}, { desks: 'all' }, { desks: 'all', house: 'sim' }, { desks: ['all'], house: 'yes' }]) {
+      writeFileSync(beingsPath(home), JSON.stringify({ ...file, beings: [{ ...file.beings[0], reach }] }))
+      assert.deepEqual((await open(home)).reg.reachOf(being.id), { desks: 'own', house: 'no' }, JSON.stringify(reach))
+    }
+
+    // What cannot be written is not given; what is taken back is gone all the same.
+    mkdirSync(`${beingsPath(home)}.${process.pid}.tmp`)
+    await assert.rejects(reg.setReach(being.id, { desks: 'own' }), /não consegui gravar/)
+    assert.deepEqual(reg.reachOf(being.id), { desks: 'own', house: 'yes' })
+    await assert.rejects(reg.setReach(being.id, { desks: 'all' }), /não consegui gravar/)
+    assert.deepEqual(reg.reachOf(being.id), { desks: 'own', house: 'yes' })
+  })
+
   test('two beings cannot share an id, also when added at once; bad names are refused', async () => {
     const { reg } = await open()
     const both = await Promise.allSettled([reg.add('Ana'), reg.add('aná')])

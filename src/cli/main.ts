@@ -27,6 +27,7 @@ import { localTime, relativeTime, shortId, statusLabel, table, truncate, truncat
 import { agentShutdownMessage, ownSlotOf, restartDaemon, selfShutdownMessage } from '../daemon/restart.ts'
 import { agentChoices, agentRegistry, registryMotors } from '../agents/registry.ts'
 import { isRetiredMotor, shownProfiles } from '../core/motor-shown.ts'
+import { cmdBeings } from './beings.ts'
 import { cmdPause } from './pause.ts'
 import { cmdRonda } from './ronda.ts'
 import { cmdProc } from './proc.ts'
@@ -101,6 +102,16 @@ export const USAGE = `uso: tether <comando> [opções]
   remote off                          desliga o acesso remoto (as sessões dos aparelhos terminam)
   remote revoke <aparelho>            revoga um aparelho pareado (id ou começo único dele)
                                       (parear e ligar se faz no app, na tela; nunca por aqui)
+  beings list [--json]                os seres: agentes que vivem fora do tether, com o alcance de cada um
+  beings add <nome> [--desks own|all] [--house yes|no]
+                                      registra um ser e grava a chave dele num arquivo privado (sem as
+                                      opções, ele nasce isolado: só as mesas dele)
+  beings reach <ser> [--desks own|all] [--house yes|no]
+                                      muda o alcance: as mesas dele ou todas; e a casa (o próprio
+                                      tether). Vale já na próxima chamada do ser
+  beings renew <ser>                  troca a chave (a antiga para de valer)
+  beings remove <ser>                 remove o ser, a chave e os eventos dele
+                                      (só a pessoa mexe nos seres: recusado a um agente)
   <ns> <verbo> [args]                 verbo contribuído por uma extensão (precisa do tetherd; sem
                                       <verbo>, lista os do <ns>)
   link                                imprime o link tether:// deste painel (só dentro do tether)
@@ -131,7 +142,7 @@ export const USAGE = `uso: tether <comando> [opções]
   trace --last [n] [--json]           as últimas n chamadas com erro, para achar o id
   help                                esta ajuda
 
-<slot> aceita o id, um prefixo único do id ou o nome; <perfil>, o id ou o nome.
+<slot> aceita o id, um prefixo único do id ou o nome; <perfil> e <ser>, o id ou o nome.
 --here roda o agente neste terminal em vez do tetherd (é o padrão quando o
 tetherd não está rodando). O perfil vale a cada início do slot, inclusive na
 retomada: editar o perfil muda o próximo início.
@@ -173,6 +184,7 @@ export async function main(argv: string[]): Promise<number> {
       case 'profiles': return await cmdProfiles(rest)
       case 'profile': return await cmdProfile(rest)
       case 'daemon': return await cmdDaemon(rest)
+      case 'beings': return await cmdBeings(rest, { out, connect: () => tryConnect(context()) })
       case 'pause': return await cmdPause(rest, { out, err, env: process.env })
       case 'patrol':
       case 'ronda': return await cmdRonda(rest, { out, err, env: process.env, connect: () => tryConnect(context()) })

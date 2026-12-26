@@ -84,13 +84,12 @@ export async function askApp(deps: VerbDeps, event: string, payload: Record<stri
   return r
 }
 
-/** A desk the caller owns (id or name), with `open-close` on: `unknown-desk`, `not-owner`, `off`. */
+/** A desk the caller owns, or reaches as one of every desk (id or name), with `open-close` on: `unknown-desk`, `not-owner`, `off`. */
 export function ownedDesk(deps: VerbDeps, caller: VerbCaller, ref: string): { id: string; name: string; asleep: boolean; panes: string[] } {
   const map = deps.api.desks.map()
   const d = map?.desks.find((x) => x.id === ref) ?? map?.desks.find((x) => x.name === ref)
   if (!d || d.kind !== 'queue') refuse('unknown-desk', `a mesa ${ref} não existe`)
-  const mine = deps.store.ownedDesks().some(([id, o]) => id === d.id && o.owner === caller.slotId && !o.ended)
-  if (!mine) refuse('not-owner', `a mesa ${d.name} não é sua`)
+  if (!deps.store.commandsDesk(caller.slotId, d.id)) refuse('not-owner', `a mesa ${d.name} não é sua`)
   if (!capabilityOn('open-close', deps.api.objects.get<Inventory>('desk', d.id, OBJECT_KEYS.inventory))) refuse('off', 'abrir e fechar guias está desligado nesta mesa')
   return { id: d.id, name: d.name, asleep: d.asleep === true, panes: d.panes.filter((p) => deps.api.slots.get(p.id) !== undefined).map((p) => p.id) }
 }

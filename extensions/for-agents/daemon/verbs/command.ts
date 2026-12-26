@@ -5,12 +5,13 @@
 import { toDisposable, type IDisposable } from '../../../../app/shared/vscode-lifecycle.ts'
 import type { VerbCaller, VerbResult } from '../../../../src/daemon/ext-api.ts'
 import type { ScreenRead } from '../../../../src/daemon/protocol.ts'
-import type { DeliveryClaim } from '../../../../src/daemon/door/types.ts'
+import type { DeliveryAbout, DeliveryClaim } from '../../../../src/daemon/door/types.ts'
 import { CLAUDE_CONDUCTOR_ID } from '../../../conductor-claude/conductor.ts'
 import { readClaudeText, shapeOf } from '../../../conductor-claude/screen.ts'
 import type { Proven } from '../../conductor-api.ts'
 import { createScreenReaders, historyString, screenString } from '../../screen/index.ts'
 import { conductorFor } from './common.ts'
+import { aboutPane } from '../about.ts'
 import { buildContext, type ContextDeps } from '../context.ts'
 import { SYSTEM_FROM } from '../notices.ts'
 import { ownerIsThere } from '../owner.ts'
@@ -160,7 +161,7 @@ export class PendingCommands {
           if (!slot || list.length === 0) this.release(paneId, false)
           // The owner is always told, with or without `return`: a command never goes away in silence.
           const why = !slot ? 'a guia sumiu' : next.heldBy
-          await this.deliver(deps, next.owner, `comando /${next.name}: não rodou; a guia não ficou livre em 5 min${why ? ` (${why})` : ''}`)
+          await this.deliver(deps, next.owner, slot ? aboutPane(paneId) : { kind: 'pane', id: paneId }, `comando /${next.name}: não rodou; a guia não ficou livre em 5 min${why ? ` (${why})` : ''}`)
           continue
         }
         // A command of oneself may go while only background subagents keep the turn busy: the main turn is over.
@@ -189,7 +190,7 @@ export class PendingCommands {
             const r = await runCommand(deps, next.owner, paneId, next.name, next.args)
             touch(deps, paneId, next.owner, 'command')
             const notRun = settle(deps, paneId, next.name, r, claude)
-            if (notRun) await this.deliver(deps, next.owner, notRun)
+            if (notRun) await this.deliver(deps, next.owner, aboutPane(paneId), notRun)
           } catch (e) { deps.api.log(`comando ${next.name} de ${paneId} falhou: ${(e as Error).message}`) }
         }
         // The command was typed (or failed): the pane settles before a delivery or the ronda may start a turn there.
@@ -211,10 +212,10 @@ export class PendingCommands {
       const r = await runCommand(deps, next.owner, paneId, next.name, next.args)
       touch(deps, paneId, next.owner, 'command')
       const notRun = settle(deps, paneId, next.name, r, claude)
-      if (notRun) { await this.deliver(deps, next.owner, notRun); return }
+      if (notRun) { await this.deliver(deps, next.owner, aboutPane(paneId), notRun); return }
     } catch (e) {
       deps.api.log(`comando ${next.name} de ${paneId} falhou: ${(e as Error).message}`)
-      await this.deliver(deps, next.owner, `comando ${label} falhou: ${(e as Error).message}`)
+      await this.deliver(deps, next.owner, aboutPane(paneId), `comando ${label} falhou: ${(e as Error).message}`)
       return
     }
     const target = (): ReturnType<typeof targetOf> => targetOf(deps, paneId)
@@ -235,7 +236,7 @@ export class PendingCommands {
       if (!result) return
       if (result.outcome === 'gone') deps.api.log(`retorno de ${next.name} em ${paneId}: a guia sumiu, nada a entregar`)
       const body = returnBody(label, result)
-      if (body !== undefined) await this.deliver(deps, next.owner, body)
+      if (body !== undefined) await this.deliver(deps, next.owner, aboutPane(paneId), body)
     }).catch((e: unknown) => { this.watches.delete(watch); deps.api.log(`retorno de ${next.name} em ${paneId} falhou: ${(e as Error).message}`) })
   }
 
@@ -248,9 +249,9 @@ export class PendingCommands {
   }
 
   /** A system message that opens a turn in the owner (the way the pause notice goes); nothing for an owner that is away. */
-  private async deliver(deps: VerbDeps, owner: string, body: string): Promise<void> {
+  private async deliver(deps: VerbDeps, owner: string, about: DeliveryAbout, body: string): Promise<void> {
     if (!ownerIsThere(deps.api, owner)) return
-    try { await deps.api.delivery.deliver(owner, { kind: 'notice', from: SYSTEM_FROM, body }) } catch (e) { deps.api.log(`retorno a ${owner} falhou: ${(e as Error).message}`) }
+    try { await deps.api.delivery.deliver(owner, { kind: 'notice', from: SYSTEM_FROM, body, about }) } catch (e) { deps.api.log(`retorno a ${owner} falhou: ${(e as Error).message}`) }
   }
 
   dispose(): IDisposable {

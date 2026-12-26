@@ -22,7 +22,6 @@ describe('the lean MCP entry', () => {
   const home = tempHome()
   const hostPipe = uniquePipe(home)
   const door = new DoorHost({ log: () => {}, beings: true })
-  door.reach.teach('house', (being) => being === 'being-ana')
   let url = ''
   let KEY = ''
   let host: ProcHost
@@ -47,7 +46,7 @@ describe('the lean MCP entry', () => {
     await host.listen()
     daemon = await startDaemon({ home, pipe: uniquePipe(home), memoryIntervalMs: 0, door, connectProcHost: () => HostClient.open(hostPipe) })
     app = await DaemonClient.open(daemon.pipe, 'app', { home })
-    const { being, keyPath } = await door.beings!.registry.add('Ana')
+    const { being, keyPath } = await door.beings!.registry.add('Ana', { house: 'yes' })
     KEY = readFileSync(keyPath, 'utf8').trim()
     await door.beings!.server.start()
     url = `http://localhost:${door.beings!.server.port}/mcp/${being.id}`

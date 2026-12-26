@@ -98,6 +98,9 @@ export class DeskService implements DoorDesks {
   /** The map's text without `onScreen`, titles and files (structureOf): what decides whether the listeners hear of it. */
   private structureText: string | undefined
   private byPane = new Map<string, DeskMapDesk>()
+  /** Every desk and every pane of the map, by id: in a desk or in a drawer, with a process or not. */
+  private deskIds = new Set<string>()
+  private paneIds = new Set<string>()
   /** The slots whose terminal pane sits in a desk. */
   private shownSlots = new Set<string>()
   /** The terminal panes parked in the drawer. */
@@ -173,6 +176,9 @@ export class DeskService implements DoorDesks {
 
   /** The desk whose panes a command of the window acts on: the one open over the screen's, else the screen's. Not cut by reach: who asks for a being checks it. */
   inFront(): string | undefined { return this.current?.front ?? this.current?.onScreen }
+  /** The map has this desk, or this pane, whoever asks. */
+  hasDesk(deskId: string): boolean { return this.deskIds.has(deskId) }
+  hasPane(paneId: string): boolean { return this.paneIds.has(paneId) }
 
   /** The desk's live owner, as the agent extension says. */
   ownerOf(deskId: string): string | undefined { return this.agents?.ownerOf?.(deskId) }
@@ -440,6 +446,8 @@ ${d.name}` : 'n' }
     this.current = map
     this.currentText = text
     this.byPane = new Map()
+    this.deskIds = new Set(map.desks.map((d) => d.id))
+    this.paneIds = new Set([...map.desks, { panes: map.drawer }, ...(map.drawers ?? [])].flatMap((d) => d.panes.map((p) => p.id)))
     this.shownSlots = new Set()
     this.drawerSlots = new Set()
     this.drawerOfSlot = new Map()

@@ -2,6 +2,10 @@
 // <home>/beings/beings.json keeps the sha256 digest of each key; the key itself lives only in <home>/beings/keys/<id>.key,
 // a private file made the same way as tetherd.key. The key is a secret: it never goes into a return value, a log line, an
 // error message or an argument of a command; only its file's path does.
+//
+// The record also says how far the being reaches (`reach`), read by door/reach.ts at every question. Only the person changes the
+// registry: the pipe's `being-*` requests (requests.ts, class `person` in asker-guard.ts). No verb does, not even for a being
+// that rules the whole tether: one that could widen a reach, its own or another's, would make the record worth nothing.
 import { createHash, timingSafeEqual } from 'node:crypto'
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
@@ -9,12 +13,27 @@ import { toDisposable, type IDisposable } from '../../../app/shared/vscode-lifec
 import { fillKeyFile, prepareKeyFile } from '../pipe-key.ts'
 import { BEING_ID_PREFIX, BEING_SLUG_MAX, isBeingId } from './id.ts'
 
+/** `desks`: its own desks and the panes in them, or every one there is. `house`: the tether itself (the kind `house` of reach.ts). */
+export interface BeingReach { desks: 'own' | 'all'; house: 'no' | 'yes' }
+
+export const ISOLATED: Readonly<BeingReach> = Object.freeze({ desks: 'own', house: 'no' })
+
+export const isDesksReach = (v: unknown): v is BeingReach['desks'] => v === 'own' || v === 'all'
+export const isHouseReach = (v: unknown): v is BeingReach['house'] => v === 'no' || v === 'yes'
+
+/** What a record says of the reach; anything not whole and exact is the isolated one, never a part of it. */
+function parseReach(v: unknown): BeingReach {
+  const { desks, house } = (typeof v === 'object' && v !== null ? v : {}) as Record<string, unknown>
+  return isDesksReach(desks) && isHouseReach(house) ? { desks, house } : { ...ISOLATED }
+}
+
 export interface Being {
   id: string
   name: string
   /** Hex digest of the key. */
   sha256: string
   createdAt: string
+  reach: BeingReach
 }
 
 export interface IssuedKey {
@@ -23,7 +42,7 @@ export interface IssuedKey {
   keyPath: string
 }
 
-export type BeingChange = { type: 'added' | 'renewed' | 'removed'; being: Being }
+export type BeingChange = { type: 'added' | 'renewed' | 'removed' | 'reach'; being: Being }
 
 const NAME_MAX = 80
 
@@ -44,6 +63,16 @@ function slugOf(name: string): string {
 
 const isPort = (x: unknown): x is number => Number.isInteger(x) && (x as number) > 0 && (x as number) < 65536
 
+const noBeing = (id: string): Error => new Error(isBeingId(id) ? `não existe o ser ${id}` : 'não existe um ser com esse id')
+
+/** `base` with the parts given in `change`; a value that is not one of the known ones is refused. */
+function reachWith(base: Readonly<BeingReach>, change: Partial<BeingReach>): BeingReach {
+  const { desks = base.desks, house = base.house } = change
+  if (!isDesksReach(desks)) throw new Error('desks deve ser own (só as mesas dele) ou all (todas)')
+  if (!isHouseReach(house)) throw new Error('house deve ser yes ou no')
+  return { desks, house }
+}
+
 interface Stored {
   beings: Map<string, Being>
   port: number | undefined
@@ -63,15 +92,17 @@ function parse(text: string): Stored | string {
   if (!Array.isArray(beings)) return 'falta a lista de seres'
   const found = new Map<string, Being>()
   for (const entry of beings as unknown[]) {
-    const { id, name, sha256, createdAt } = (entry ?? {}) as Record<string, unknown>
+    const { id, name, sha256, createdAt, reach } = (entry ?? {}) as Record<string, unknown>
     if (typeof id !== 'string' || !isBeingId(id) || found.has(id) || typeof name !== 'string'
       || typeof sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(sha256) || typeof createdAt !== 'string') {
       return 'há um registro de ser inválido'
     }
-    found.set(id, { id, name, sha256, createdAt })
+    found.set(id, { id, name, sha256, createdAt, reach: parseReach(reach) })
   }
   return { beings: found, port: port as number | undefined }
 }
+
+const copyOf = (b: Being): Being => ({ ...b, reach: { ...b.reach } })
 
 export class BeingRegistry {
   private beings = new Map<string, Being>()
@@ -97,12 +128,17 @@ export class BeingRegistry {
   }
 
   list(): Being[] {
-    return [...this.beings.values()].map((b) => ({ ...b }))
+    return [...this.beings.values()].map(copyOf)
   }
 
   get(id: string): Being | undefined {
     const being = this.beings.get(id)
-    return being && { ...being }
+    return being && copyOf(being)
+  }
+
+  /** How far the being reaches now. One that is not registered, or is being removed, is isolated. */
+  reachOf(id: string): Readonly<BeingReach> {
+    return this.removing.has(id) ? ISOLATED : this.beings.get(id)?.reach ?? ISOLATED
   }
 
   /** True only for the current key of a registered being. Anything else is false, never an error. */
@@ -125,8 +161,9 @@ export class BeingRegistry {
     })
   }
 
-  add(name: string): Promise<IssuedKey> {
+  add(name: string, reach: Partial<BeingReach> = {}): Promise<IssuedKey> {
     return this.serial(async () => {
+      const wanted = reachWith(ISOLATED, reach)
       const clean = name.trim()
       if (clean === '' || clean.length > NAME_MAX || /\p{Cc}/u.test(clean)) {
         throw new Error(`o nome de um ser precisa ter de 1 a ${NAME_MAX} caracteres, sem caracteres de controle`)
@@ -139,7 +176,7 @@ export class BeingRegistry {
       await this.assertWritable()
       const keyPath = beingKeyPath(this.home, id)
       const sha256 = await this.issueKey(keyPath)
-      const being: Being = { id, name: clean, sha256, createdAt: new Date().toISOString() }
+      const being: Being = { id, name: clean, sha256, createdAt: new Date().toISOString(), reach: wanted }
       try {
         await this.write(new Map(this.beings).set(id, being), this.savedPort)
       } catch (e) {
@@ -148,7 +185,7 @@ export class BeingRegistry {
       }
       this.beings.set(id, being)
       this.emit('added', being)
-      return { being: { ...being }, keyPath }
+      return { being: copyOf(being), keyPath }
     })
   }
 
@@ -156,7 +193,7 @@ export class BeingRegistry {
   renew(id: string): Promise<IssuedKey> {
     return this.serial(async () => {
       const current = this.beings.get(id)
-      if (!current) throw new Error(isBeingId(id) ? `não existe o ser ${id}` : 'não existe um ser com esse id')
+      if (!current) throw noBeing(id)
       await this.assertWritable()
       const keyPath = beingKeyPath(this.home, id)
       const being: Being = { ...current, sha256: await this.issueKey(keyPath) }
@@ -164,7 +201,27 @@ export class BeingRegistry {
       this.beings.set(id, being)
       this.emit('renewed', being)
       await this.write(this.beings, this.savedPort)
-      return { being: { ...being }, keyPath }
+      return { being: copyOf(being), keyPath }
+    })
+  }
+
+  /**
+   * Changes how far the being reaches; what is not given stays. It holds from the next question to reach.ts on. What is taken
+   * back is gone even if the write fails; what is given holds only once it is on disk.
+   */
+  setReach(id: string, reach: Partial<BeingReach>): Promise<Being> {
+    return this.serial(async () => {
+      const current = this.beings.get(id)
+      if (!current) throw noBeing(id)
+      const { reach: had } = current
+      const wanted = reachWith(had, reach)
+      if (wanted.desks === had.desks && wanted.house === had.house) return copyOf(current)
+      const being: Being = { ...current, reach: wanted }
+      this.beings.set(id, { ...current, reach: { desks: had.desks === 'all' ? wanted.desks : 'own', house: had.house === 'yes' ? wanted.house : 'no' } })
+      await this.write(new Map(this.beings).set(id, being), this.savedPort)
+      this.beings.set(id, being)
+      this.emit('reach', being)
+      return copyOf(being)
     })
   }
 
@@ -193,7 +250,7 @@ export class BeingRegistry {
   private emit(type: BeingChange['type'], being: Being): void {
     for (const listener of this.listeners) {
       try {
-        listener({ type, being: { ...being } })
+        listener({ type, being: copyOf(being) })
       } catch (e) {
         this.log(`beings: um ouvinte falhou: ${(e as Error).message}`)
       }

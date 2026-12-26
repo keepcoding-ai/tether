@@ -2,16 +2,20 @@
 // delivery) and a fake slot port. The app's half of the bridge is played by the test: it hears `create-agent-desk`, `rename-desk`
 // and `close-desk`, changes the desk map and answers `hibernated`, as renderer/sleep.ts does.
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { DisposableStore } from '../../app/shared/vscode-lifecycle.ts'
+import { terminalConductor } from '../../extensions/conductor-terminal/conductor.ts'
+import { conductorRegistry } from '../../extensions/for-agents/conductor-api.ts'
 import { wire, type ForAgentsDaemon } from '../../extensions/for-agents/daemon.ts'
 import type { Ownership } from '../../extensions/for-agents/rules.ts'
 import { CLOSE_DESK_EVENT, CREATE_AGENT_DESK_EVENT, HIBERNATED_REQUEST, RENAME_DESK_EVENT, type CreateAgentDeskEvent, type RenameDeskEvent } from '../../extensions/for-agents/sleep-names.ts'
 import { ASK_ANSWER_REQUEST } from '../../app/shared/ask-rules.ts'
 import { ASK_OWNER } from '../../src/daemon/ask.ts'
 import { beingCaller } from '../../src/daemon/beings/caller.ts'
-import type { BeingEvent } from '../../src/daemon/beings/server.ts'
+import { beingEndpointPath, type BeingEvent } from '../../src/daemon/beings/server.ts'
 import { DoorHost } from '../../src/daemon/door/host.ts'
 import type { SlotCreateInput, SlotPort } from '../../src/daemon/door/port.ts'
 import type { VerbCaller, VerbResult } from '../../src/daemon/door/types.ts'
@@ -43,6 +47,9 @@ describe('for-agents: a being owns desks and opens panes in them', () => {
   const metas = new Map<string, SlotMeta>()
   const live = new Map<string, Partial<SlotState>>()
   let pushed: { to: string; event: BeingEvent }[]
+  let typed: string[]
+  let screen: string
+  let forgot: string[]
 
   const stateOf = (slotId: string): SlotState | undefined => {
     const meta = metas.get(slotId)
@@ -93,7 +100,7 @@ describe('for-agents: a being owns desks and opens panes in them', () => {
   beforeEach(async () => {
     home = tempHome()
     metas.clear(); live.clear()
-    created = []; pushed = []; mapSeq = 0
+    created = []; pushed = []; typed = []; screen = ''; forgot = []; mapSeq = 0
     map = { desks: [], drawer: [] }
     own = new DisposableStore()
     door = new DoorHost({ log: () => {}, ask: true, beings: true })
@@ -105,8 +112,9 @@ describe('for-agents: a being owns desks and opens panes in them', () => {
       saveMeta: async () => {},
       isAlive: (id: string) => metas.has(id),
       paintedAt: () => 0,
-      readScreen: () => ({ data: '', cols: 80, rows: 24, start: 0, end: 0, reset: false }),
-      write: () => {}, seen: () => {}, signal: () => {},
+      readScreen: () => ({ data: screen, cols: 80, rows: 24, start: 0, end: 0, reset: false }),
+      write: (id: string, data: string) => { typed.push(`${id} ${door.commanderOf(id) ?? '-'} ${data}`) },
+      forget: async (id: string) => { forgot.push(id) }, seen: () => {}, signal: () => {},
       broadcastState: (id: string) => { const s = stateOf(id); if (s) door.stateChanged(s) },
       broadcast: (ev: { t?: string; ext?: string; name?: string; payload?: unknown }) => { if (ev.ext === 'for-agents' && ev.name) app(ev.name, ev.payload) },
       create: async (input: SlotCreateInput) => {
@@ -136,6 +144,7 @@ describe('for-agents: a being owns desks and opens panes in them', () => {
     forAgents = wired.forAgents
     for (const d of wired.disposables) own.add(d)
     await setMap({ desks: [{ id: 'p1', name: 'Pessoa', kind: 'queue', panes: [] }], drawer: [], onScreen: 'p1' })
+    own.add(conductorRegistry.register(terminalConductor))
     ana = await register('Ana')
     bia = await register('Bia')
   })
@@ -217,6 +226,51 @@ describe('for-agents: a being owns desks and opens panes in them', () => {
     assert.deepEqual([s.attention, s.attentionFor], [undefined, { slotId: ana.slotId, value: 'done' }])
   })
 
+  test('the "terminou" says the pane and the tool that opens it: called as it is, on the route of the being, it answers the last answer', async () => {
+    const pane = paneOf(await run(ana, 'agents', 'open', { kind: 'claude', cwd: home }))
+    await forAgents.idle()
+    screen = 'Os testes passaram.\r\n'
+    turn(pane, { turn: 'busy', busySince: '2026-12-25T10:00:00.000Z' })
+    turn(pane, { attention: 'done', idleSince: '2026-12-25T10:00:09.000Z' })
+    await until('the notice', () => toldTo(ana).length > 0)
+    const event = toldTo(ana)[0]!
+    assert.deepEqual(event.target, { kind: 'pane', id: pane })
+    assert.ok(event.open, 'how to open it')
+
+    await door.beings!.server.start()
+    const { url } = JSON.parse(readFileSync(beingEndpointPath(home), 'utf8')) as { url: string }
+    const key = readFileSync(join(home, 'beings', 'keys', `${ana.slotId}.key`), 'utf8').trim()
+    let session: string | undefined
+    const post = async (id: number, method: string, params: object): Promise<any> => {
+      const r = await fetch(`${url}/mcp/${ana.slotId}`, { method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id, method, params }), headers: { 'content-type': 'application/json', accept: 'application/json', authorization: `Bearer ${key}`, ...(session ? { 'mcp-session-id': session } : {}) } })
+      session ??= r.headers.get('mcp-session-id') ?? undefined
+      return r.json()
+    }
+    await post(1, 'initialize', { protocolVersion: '2025-06-18', capabilities: {} })
+    const { result } = await post(2, 'tools/call', { name: event.open.tool, arguments: event.open.args })
+    assert.equal(result?.isError, undefined, JSON.stringify(result))
+    assert.match(result.content[0].text, /Os testes passaram\./)
+  })
+
+  test('every other thing a being is told of names it; a verb not offered to beings, or a thing it lost, has no `open`', async () => {
+    const pane = paneOf(await run(ana, 'agents', 'open', { kind: 'shell', cwd: home }))
+    const last = async (n: number): Promise<BeingEvent> => { await until(`event ${n}`, () => toldTo(ana).length >= n); return toldTo(ana)[n - 1]! }
+    await forAgents.store.take({ pane }, 'taken')
+    const hand = await last(1)
+    assert.deepEqual([hand.target, hand.open], [{ kind: 'pane', id: pane }, { tool: 'run', args: { id: 'agents.read-screen', input: { guia: pane } } }])
+    await forAgents.store.giveDesk('p1', ana.slotId)
+    const desk = await last(2)
+    assert.deepEqual([desk.target, desk.open], [{ kind: 'desk', id: 'p1' }, { tool: 'run', args: { id: 'agents.list', input: { desk: 'p1' } } }])
+    assert.equal((await run(ana, 'agents', 'list', desk.open!.args.input as Record<string, unknown>)).isError, undefined)
+    await forAgents.store.revokeDesk('p1')
+    const lost = await last(3)
+    assert.deepEqual([lost.target, lost.open], [{ kind: 'desk', id: 'p1' }, undefined])
+    const { deliver } = door.apiFor('probe', own).delivery
+    const from = { name: 'tether', id: 'tether', role: 'system' } as const
+    await deliver(ana.slotId, { kind: 'notice', from, body: 'x', about: { kind: 'issue', id: 'i_1', open: { ns: 'nada', verb: 'read', args: {} } } })
+    assert.deepEqual([(await last(4)).target, (await last(4)).open], [{ kind: 'issue', id: 'i_1' }, undefined])
+  })
+
   test("another being: the first's pane and desk answer as what does not exist, also by the exact id", async () => {
     const pane = paneOf(await run(ana, 'agents', 'open', { kind: 'shell', cwd: home }))
     await addSlot('pp1', 'shell', 'p1')
@@ -256,6 +310,119 @@ describe('for-agents: a being owns desks and opens panes in them', () => {
     await until('the answer', () => toldTo(ana).length > 0)
     assert.equal(toldTo(ana).length, 1)
     assert.match(toldTo(ana)[0]!.body ?? '', new RegExp(`${id}.*answered: action yes`))
+  })
+
+  /** What the being is told of a pane or a desk, with its id taken out: the same words as for one that does not exist. */
+  const told = async (caller: VerbCaller, ns: string, verb: string, id: string, args: Record<string, unknown>): Promise<string> => {
+    const r = await run(caller, ns, verb, args)
+    return `${r.isError ? String(codeOf(r)) : 'ok'} ${r.text.replaceAll(id, '<id>')}`
+  }
+  interface Listed { desks: { id: string; owner: { id: string; name: string } | null; panes: { id: string; relation: string; owner: unknown }[] }[]; panes: { id: string }[]; total: { desks: number; panes: number }; next?: number }
+  const listed = async (caller: VerbCaller, args: Record<string, unknown> = {}): Promise<Listed> => {
+    const r = await run(caller, 'agents', 'list', args)
+    assert.equal(r.isError, undefined, r.text)
+    return r.data as Listed
+  }
+
+  test('the reach the person gives: every desk listed, read and commanded; the isolated one finds nothing outside its own, before and after; taken back, felt at the next call', async () => {
+    const { registry } = door.beings!
+    const hers = paneOf(await run(bia, 'agents', 'open', { kind: 'shell', cwd: home, name: 'da-bia' }))
+    await addSlot('pp1', 'shell', 'p1')
+    await addSlot('pp2', 'claude', 'p1')
+    await forAgents.idle()
+    const biaDesk = ownerOf('m1')!
+    const isolated = async (who: VerbCaller, ids: readonly string[], desks: readonly string[]): Promise<void> => {
+      for (const id of ids) {
+        for (const [verb, extra] of [['read-screen', {}], ['type', { text: 'x' }], ['send', { text: 'x' }], ['close', {}], ['context', {}], ['give', { to: 'pp2' }]] as const) {
+          const none = await told(who, 'agents', verb, 'nope', { guia: 'nope', ...extra })
+          assert.match(none, /^(?!ok)/)
+          assert.equal(await told(who, 'agents', verb, id, { guia: id, ...extra }), none, `${verb} ${id}`)
+        }
+      }
+      for (const id of desks) {
+        assert.equal(await told(who, 'desks', 'rename', id, { desk: id, name: 'x' }), await told(who, 'desks', 'rename', 'nope', { desk: 'nope', name: 'x' }))
+        assert.equal(await told(who, 'agents', 'open', id, { kind: 'shell', cwd: home, desk: id }), await told(who, 'agents', 'open', 'nope', { kind: 'shell', cwd: home, desk: 'nope' }))
+      }
+      const list = JSON.stringify(await run(who, 'agents', 'list'))
+      for (const id of [...ids, ...desks]) assert.equal(list.includes(`"${id}"`), false, list)
+    }
+    const sees = (who: VerbCaller, kind: string, id: string): boolean => door.reach.sees(who.slotId, { kind, id })
+    await isolated(ana, [hers, 'pp1', 'pp2'], ['m1', 'p1'])
+    await isolated(bia, ['pp1', 'pp2'], ['p1'])
+    assert.deepEqual([sees(ana, 'house', 'house'), sees(ana, 'desks', 'all')], [false, false])
+
+    await registry.setReach(ana.slotId, { desks: 'all' })
+    assert.deepEqual([sees(ana, 'desk', 'p1'), sees(ana, 'desk', 'nope'), sees(ana, 'pane', 'pp1'), sees(ana, 'pane', 'nope'), sees(ana, 'house', 'house')], [true, false, true, false, false])
+    const all = await listed(ana)
+    assert.deepEqual(all.desks.map((d) => [d.id, d.owner?.name ?? null, d.panes.map((p) => [p.id, p.relation])]), [['p1', null, [['pp1', 'command'], ['pp2', 'command']]], ['m1', 'Bia', [[hers, 'command']]]])
+    assert.deepEqual([all.total, all.next], [{ desks: 2, panes: 3 }, undefined])
+    const first = await listed(ana, { limit: 2 })
+    const second = await listed(ana, { limit: 2, from: first.next })
+    const third = await listed(ana, { limit: 2, from: second.next })
+    assert.deepEqual([first, second, third].map((p) => p.desks.map((d) => [d.id, d.panes.map((x) => x.id)])), [[['p1', ['pp1']]], [['p1', ['pp2']], ['m1', []]], [['m1', [hers]]]])
+    assert.equal(third.next, undefined)
+
+    for (const id of [hers, 'pp1']) {
+      assert.match(await told(ana, 'agents', 'read-screen', id, { guia: id }), /^ok /)
+      assert.match(await told(ana, 'agents', 'type', id, { guia: id, text: 'oi' }), /^ok /)
+    }
+    // The desk's owner is who the core hears of on its pane; on the person's, the one that types.
+    assert.deepEqual([...new Set(typed.map((t) => t.split(' ').slice(0, 2).join(' ')))], [`${hers} ${bia.slotId}`, `pp1 ${ana.slotId}`])
+    assert.equal(door.commanderOf('pp1'), undefined, 'only while it types')
+    assert.equal(deskOf(await run(ana, 'desks', 'rename', { desk: 'm1', name: 'Obra' })).name, 'Obra')
+    assert.match(await told(ana, 'agents', 'close', hers, { guia: hers }), /^ok /)
+    assert.deepEqual(forgot, [hers])
+    assert.deepEqual(ownerOf('m1'), biaDesk, 'acting made it the owner of nothing')
+    assert.equal(ownerOf('p1'), undefined)
+    await isolated(bia, ['pp1', 'pp2'], ['p1'])
+
+    // The notice of a pane still goes to its owner; what it opened in a desk of the person tells it.
+    const work = paneOf(await run(bia, 'agents', 'open', { kind: 'claude', cwd: home }))
+    const mine = paneOf(await run(ana, 'agents', 'open', { kind: 'claude', cwd: home, desk: 'p1' }))
+    await forAgents.idle()
+    assert.deepEqual([metas.get(work)?.attentionTo, metas.get(mine)?.attentionTo], [bia.slotId, ana.slotId])
+    for (const p of [work, mine]) {
+      turn(p, { turn: 'busy', busySince: '2026-12-25T10:00:00.000Z' })
+      turn(p, { attention: 'done', idleSince: '2026-12-25T10:00:09.000Z' })
+    }
+    await until('both notices', () => toldTo(ana).length > 0 && toldTo(bia).length > 0)
+    await sleep(60)
+    assert.deepEqual([toldTo(ana), toldTo(bia)].map((l) => l.map((e) => /guia (\S+)/.exec(e.body ?? '')?.[1])), [[mine], [work]])
+
+    await registry.setReach(ana.slotId, { desks: 'own' })
+    await isolated(ana, [work, 'pp1', 'pp2'], ['m1', 'p1'])
+    await registry.setReach(ana.slotId, { house: 'yes' })
+    assert.deepEqual([sees(ana, 'house', 'house'), sees(ana, 'house', 'x'), sees(bia, 'house', 'house'), sees(ana, 'desk', 'p1')], [true, false, false, false])
+  })
+
+  test('a pane in the hand of the person, or where she is typing, is with her for a being that reaches every desk too', async () => {
+    await door.beings!.registry.setReach(ana.slotId, { desks: 'all' })
+    const hers = paneOf(await run(bia, 'agents', 'open', { kind: 'shell', cwd: home }))
+    await addSlot('pp1', 'shell', 'p1')
+    await forAgents.store.take({ pane: hers }, 'taken')
+    door.input('pp1', 'rasc', 'user')
+    for (const id of [hers, 'pp1']) assert.equal(codeOf(await run(ana, 'agents', 'type', { guia: id, text: 'x' })), 'with-user', id)
+    assert.deepEqual(typed, [])
+  })
+
+  test('send to an agent of the person with no way inside: typed at once when it is free, refused and not left in a queue when it is not', async () => {
+    await door.beings!.registry.setReach(ana.slotId, { desks: 'all' })
+    await addSlot('pp1', 'claude', 'p1')
+    live.set('pp1', { turn: 'busy' })
+    assert.equal(codeOf(await run(ana, 'agents', 'send', { guia: 'pp1', text: 'oi' })), 'busy')
+    assert.deepEqual([typed, door.apiFor('for-agents', own).delivery.pending('pp1')], [[], []])
+    live.delete('pp1')
+    const r = await run(ana, 'agents', 'send', { guia: 'pp1', text: 'oi' })
+    assert.deepEqual([r.isError, (r.data as { state: string }).state], [undefined, 'typed'], r.text)
+    assert.match(typed.join(''), /oi/)
+  })
+
+  test('a being that was removed: its open question leaves the person\'s screen', async () => {
+    await run(ana, 'person', 'ask', { title: 'Sigo?', actions: [{ id: 'yes', label: 'Sim' }] })
+    await run(bia, 'person', 'ask', { title: 'E eu?', actions: [{ id: 'yes', label: 'Sim' }] })
+    assert.equal(door.ask!.snapshot().items.length, 2)
+    await door.beings!.registry.remove(ana.slotId)
+    assert.deepEqual(door.ask!.snapshot().items.map((i) => i.title), ['E eu?'])
   })
 
   test('a being that was removed: its desk keeps its name as ended and its pane\'s attention is the person\'s again', async () => {

@@ -15,7 +15,8 @@ import type { SlotState } from '../protocol.ts'
 import type { PaneAct, PaneVerdict } from '../asker-guard.ts'
 import { DoorError, type DoorRequestHandler, type DoorSeams, type InputMark, type InputOrigin, type LaunchContext, type LaunchGrant, type SlotPort } from './port.ts'
 import { DecisionHolds } from './decision.ts'
-import { BeingRegistry } from '../beings/registry.ts'
+import { BeingRegistry, ISOLATED } from '../beings/registry.ts'
+import { beingRequests } from '../beings/requests.ts'
 import { BeingServer } from '../beings/server.ts'
 import { DeliveryService, type DeliveryBeings } from './delivery.ts'
 import { DeskService } from './desks.ts'
@@ -23,7 +24,7 @@ import { ExtRequestService } from './ext-requests.ts'
 import { DoorMcp } from './mcp.ts'
 import { AttentionRouteService } from './attention-route.ts'
 import { ObjectService } from './objects.ts'
-import { Reach } from './reach.ts'
+import { Reach, teachCore } from './reach.ts'
 import { SlotKeys } from './slot-key.ts'
 import { SlotsService } from './slots.ts'
 import { SuspendWaker } from './suspend.ts'
@@ -113,6 +114,7 @@ export class DoorHost implements DoorSeams {
     this.decisions = new DecisionHolds({ log: (msg) => this.log(msg), ...(opts.decisionSettleMs !== undefined ? { settleMs: opts.decisionSettleMs } : {}) })
     this.requests.register('decision-hold', this.decisions.handleHold)
     this.requests.register('decision-release', this.decisions.handleRelease)
+    for (const [t, handler] of beingRequests({ registry: () => this.beings?.registry, home: () => this.portRef?.home, log: (msg) => this.opts.log(msg) })) this.requests.register(t, handler)
     this.mcp = new DoorMcp({ log: (msg) => this.opts.log(msg), verbs: this.verbs, port: () => this.portRef, onLost: (slotId, lost) => this.mcpLost(slotId, DOOR_MCP_SERVER, lost) })
     this.delivery = new DeliveryService({ log: (msg) => this.opts.log(msg), mcp: this.mcp, port: () => this.portRef, outside: (fn) => this.reach.outside(fn), beings: () => this.deliveryBeings, wake: (slotId) => { this.suspend.resume(slotId, 'entrega') } })
     this.ask = opts.ask ? this.coreAsk() : undefined
@@ -121,7 +123,7 @@ export class DoorHost implements DoorSeams {
 
   private get deliveryBeings(): DeliveryBeings | undefined {
     const server = this.beings?.server
-    return server && { has: (id) => server.has(id), push: (id, event) => server.push(id, event), acting: () => this.reach.acting() }
+    return server && { has: (id) => server.has(id), push: (id, event) => server.push(id, event), toolCallOf: (id, open) => server.toolCallOf(id, open), acting: () => this.reach.acting() }
   }
 
   /** Reads the registry; it is served only from `adopted` on, when this tetherd is known to own the pipe. */
@@ -129,17 +131,20 @@ export class DoorHost implements DoorSeams {
     const registry = new BeingRegistry(home, (msg) => this.opts.log(msg))
     this.beings = { registry, server: new BeingServer({ home, registry, functions: this.functions, log: (msg) => this.opts.log(msg) }) }
     registry.onDidChange(({ type, being }) => {
-      if (type === 'removed') this.objects.dropPane(being.id).catch((e: unknown) => this.log(`objects: ${(e as Error).message}`))
+      if (type !== 'removed') return
+      this.ask?.forgotten(being.id)
+      this.objects.dropPane(being.id).catch((e: unknown) => this.log(`objects: ${(e as Error).message}`))
     })
   }
 
-  /** The kinds the core knows. The desk's owner comes from the extension that gives desks; with none, no being reaches a desk. */
   private coreReach(): void {
-    const owns = (beingId: string, deskId: string): boolean => this.desks.ownerOf(deskId) === beingId
-    this.reach.teach('desk', owns)
-    this.reach.teach('pane', (beingId, paneId) => {
-      const desk = this.desks.deskOf(paneId)
-      return (desk !== undefined && owns(beingId, desk.id)) || this.portRef?.meta(paneId)?.createdBy?.slotId === beingId
+    teachCore(this.reach, {
+      recordOf: (beingId) => this.beings?.registry.reachOf(beingId) ?? ISOLATED,
+      deskExists: (deskId) => this.desks.hasDesk(deskId),
+      ownerOf: (deskId) => this.desks.ownerOf(deskId),
+      paneExists: (paneId) => this.desks.hasPane(paneId) || this.portRef?.meta(paneId) !== undefined,
+      deskOf: (paneId) => this.desks.deskOf(paneId)?.id,
+      openerOf: (paneId) => this.portRef?.meta(paneId)?.createdBy?.slotId,
     })
   }
 

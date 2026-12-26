@@ -1,15 +1,14 @@
 // `agents give` and `agents revoke`'s shared first steps live here too: only the live owner of the desk a pane sits in gives or
-// revokes it (`mayGiveOrRevoke`; the person always may, through the app). The owner of a pane does not pass it on.
+// revokes it (the store's `mayGive`; the person always may, through the app). The owner of a pane does not pass it on.
 // `give` grants `{ owner, givenBy: caller }`; `to: 'self'` makes the pane the agent's own ("de si").
 import { slotIsLive } from '../../../../app/shared/agent-info.ts'
-import { mayGiveOrRevoke } from '../../rules.ts'
 import { capOn, GUIA_PROP, ok, paneName, poolOf, refuse, resolveIn, touch, wantString, type VerbDef, type VerbDeps } from './common.ts'
 import type { VerbCaller } from '../../../../src/daemon/ext-api.ts'
 
 /** The pane of a desk the caller owns, resolved by id or name: `not-owner` for anything else, `off` when the desk turned it off. */
 export function ownedDeskPane(deps: VerbDeps, caller: VerbCaller, guia: string): string {
   const paneId = resolveIn(deps, poolOf(deps, caller.slotId), guia)
-  if (paneId === undefined || !mayGiveOrRevoke(caller.slotId, deps.store.deskOfPane(paneId))) refuse('not-owner', `a guia ${JSON.stringify(guia)} não está numa mesa sua`)
+  if (paneId === undefined || !deps.store.mayGive(caller.slotId, paneId)) refuse('not-owner', `a guia ${JSON.stringify(guia)} não está numa mesa sua`)
   if (!capOn(deps, 'give-revoke', paneId)) refuse('off', 'dar e revogar guias está desligado nesta mesa')
   return paneId
 }

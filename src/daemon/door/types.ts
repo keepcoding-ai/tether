@@ -115,7 +115,7 @@ export interface DoorAgentDesks {
   actOn?(slotId: string, paneId: string, act: 'use' | 'open-close'): 'ok' | 'not-commanded' | 'with-user' | 'off'
   /** The desk's live owner, an agent's slot or a being's id. Absent: no being reaches any desk (reach.ts). One lookup: asked once per desk listed. */
   ownerOf?(deskId: string): string | undefined
-  /** The agent that commands the pane while the hand is not with the person: what is typed in it may be that agent's. */
+  /** The agent that commands the pane while the hand is not with the person, or the one whose typing is reaching it now: what is typed in it may be that agent's. */
   commanderOf?(paneId: string): string | undefined
 }
 
@@ -262,6 +262,19 @@ export interface DeliveryMessage {
    * the body: the `shared_by` attribute inside, `compartilhada por <name>` in the header when typed.
    */
   sharedBy?: string
+  /**
+   * What the message is about and how to open it. Written by the extension or the core, never taken from the body or from who wrote
+   * it. Only a being's event carries it: the channel meta and the typed text of a pane do not.
+   */
+  about?: DeliveryAbout
+}
+
+/** What a message is about: `kind` is the word the reach is taught with (`pane`, `desk`, `channel`, `issue`, `board`) or the thing's own. */
+export interface DeliveryAbout {
+  kind: string
+  id: string
+  /** The verb that opens it, with the arguments complete. */
+  open?: { ns: string; verb: string; args: Record<string, unknown> }
 }
 
 export interface DeliveryPoll {
@@ -434,7 +447,10 @@ export interface DoorObjects {
 // ---- reach -----------------------------------------------------------------------------------
 
 export interface ReachTarget {
-  /** 'pane' and 'desk' are the core's; an extension teaches its own. */
+  /**
+   * The core's: 'pane' and 'desk'; 'desks' with the id 'all' (it reaches and commands every desk and pane there is, whoever owns
+   * them); 'house' with the id 'house' (the tether itself). An extension teaches its own.
+   */
   kind: string
   id: string
 }

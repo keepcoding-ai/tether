@@ -1,14 +1,48 @@
 // What a being (an agent living outside the tether, beings/) reaches: the one place that answers it. A kind of thing is taught
-// by a resolver: the core teaches `desk` (the being owns it) and `pane` (its desk is the being's, or the being opened it); an
-// extension teaches its own (`channel`, `issue`). An unknown kind, an unknown id and a resolver that throws are not reached,
+// by a resolver: the core teaches the ones of `teachCore`; an extension teaches its own (`channel`, `issue`). An unknown kind, an unknown id and a resolver that throws are not reached,
 // and what is not reached answers exactly as what does not exist.
+//
+// How far a being goes is what the person wrote in its record (beings/registry.ts), read at each question: a change holds from the
+// next one on. The id asked about is the one whose key was proven at the door; nothing of a request says how far it reaches.
 //
 // A being's call runs in an ambient scope (`run`), which the door services read, so an extension's verb needs no check of its
 // own: another's panes and desks are simply not there. What the call merely sets off (a listener, a delivery, a process) runs
 // `outside` it: that code works for everybody and must see everything.
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { toDisposable, type IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
+import type { BeingReach } from '../beings/registry.ts'
 import type { DoorReach, ReachResolver, ReachTarget } from './types.ts'
+
+/** What the core's kinds are answered from. Each is one lookup: they are asked once per desk and per pane listed. */
+export interface CoreFacts {
+  /** The being's record; the isolated one for a being that is not registered. */
+  recordOf(beingId: string): Readonly<BeingReach>
+  deskExists(deskId: string): boolean
+  /** The desk's live owner; with no extension that gives desks, none. */
+  ownerOf(deskId: string): string | undefined
+  paneExists(paneId: string): boolean
+  /** The desk the pane sits in, by id. */
+  deskOf(paneId: string): string | undefined
+  /** Who asked for the pane to be made. */
+  openerOf(paneId: string): string | undefined
+}
+
+/**
+ * The core's kinds. `desk`: the being owns it; `pane`: its desk is the being's, or the being opened it; with `desks: 'all'`,
+ * every one that exists. `desks` (one id, `all`): whether it is that, which is what commanding what another owns asks.
+ * `house` (one id, `house`): the tether itself.
+ */
+export function teachCore(reach: Reach, facts: CoreFacts): void {
+  const all = (beingId: string): boolean => facts.recordOf(beingId).desks === 'all'
+  reach.teach('desk', (beingId, deskId) => all(beingId) ? facts.deskExists(deskId) : facts.ownerOf(deskId) === beingId)
+  reach.teach('pane', (beingId, paneId) => {
+    if (all(beingId)) return facts.paneExists(paneId)
+    const desk = facts.deskOf(paneId)
+    return (desk !== undefined && facts.ownerOf(desk) === beingId) || facts.openerOf(paneId) === beingId
+  })
+  reach.teach('desks', (beingId, id) => id === 'all' && all(beingId))
+  reach.teach('house', (beingId, id) => id === 'house' && facts.recordOf(beingId).house === 'yes')
+}
 
 interface Scope {
   call: { being: string; live: boolean }

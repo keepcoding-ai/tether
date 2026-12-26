@@ -10,7 +10,7 @@ const client = new BeingClient({
   endpointFile: `${home}/beings/endpoint.json`,
   keyFile: `${home}/beings/keys/being-ana.key`, // the file name is the being's id
   cursorStore: fileCursorStore('./ana.cursor'), // or any { load(), save(cursor) }
-  onEvent: async (event) => {},  // { id, at, kind, origin, target?, from?, body?, data? }
+  onEvent: async (event) => {},  // { id, at, kind, origin, target?, open?, from?, body?, data? }
   onGap: async (gap) => {},      // { asked, oldest, reason }: events were lost on the server
   onReplaced: () => {},          // another client took this being: this one stopped
   onState: (state, reason) => {},
@@ -40,4 +40,6 @@ The tools are always these three. `structuredContent` of `run` is `{ ok: true, o
 `node clients/being/bench.mjs --root <dir> --being "Lab One"` (from a tether tree with `app/dist` built) runs the app,
 window hidden, and its tetherd on a home, preferences folder and pipe of their own, and prints the paths a client
 needs: `<dir>/home/beings/endpoint.json` and `<dir>/home/beings/keys/being-lab-one.key`. Beings are kept across restarts.
+`--being <Name>` registers an isolated being: its own desks and the panes in them. `--total <Name>` registers one that
+reaches every desk and the tether itself, or makes an existing one so.
 Ctrl+C stops it; if it is killed with no signal, the next start on the same `--root` stops what was left.

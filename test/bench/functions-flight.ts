@@ -1,7 +1,7 @@
 // Bench flight of tether's function registry: `node test/bench/functions-flight.ts`.
 // A tetherd and an app of this worktree, hidden, on a home, a user folder and a pipe of their own, and an MCP client over
 // http://localhost that knows only `find`, `describe` and `run`: no function id is written here, each one is reached by words.
-// It flies as two registered beings: `bench`, which has the house, and `guest`, which has not. Their keys go from their private
+// It flies as two registered beings: `bench`, of total reach (every desk and the house), and `guest`, isolated. Their keys go from their private
 // files straight into the header, and are never printed.
 // It ends only the processes it started, by identity, and leaves its folder (C:/atrium/.tmp/functions-bench/<time>) in place.
 import { spawn, execFile, type ChildProcess } from 'node:child_process'
@@ -13,7 +13,7 @@ import { join, resolve } from 'node:path'
 import { parse as parseJsonc } from 'jsonc-parser'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
 import { beingEndpointPath } from '../../src/daemon/beings/server.ts'
-import { BeingRegistry } from '../../src/daemon/beings/registry.ts'
+import { BeingRegistry, type BeingReach } from '../../src/daemon/beings/registry.ts'
 import { defaultTetherHome, samePath } from '../../src/core/paths.ts'
 import { DaemonClient } from '../../src/daemon/client.ts'
 import { claim, findProcesses, killOwned, type Owned } from '../kill.ts'
@@ -201,9 +201,9 @@ const fromDaemon = <T>(field: string): Promise<T> => new Promise((done, fail) =>
 
 async function startTetherd(): Promise<void> {
   const beings = new BeingRegistry(home, m => console.log(m))
-  const add = async (name: string): Promise<Being> => { const { being, keyPath } = await beings.add(name); return { id: being.id, keyPath } }
-  bench = await add('bench')
-  guest = await add('guest')
+  const add = async (name: string, reach: BeingReach): Promise<Being> => { const { being, keyPath } = await beings.add(name, reach); return { id: being.id, keyPath } }
+  bench = await add('bench', { desks: 'all', house: 'yes' })
+  guest = await add('guest', { desks: 'own', house: 'no' })
   const out = openSync(join(run, 'tetherd.out'), 'a')
   daemon = spawn(process.execPath, [daemonEntry], {
     cwd: run, env: process.env, stdio: ['ignore', out, out, 'ipc'], windowsHide: true,
@@ -444,7 +444,7 @@ async function flight(): Promise<void> {
 
   /** A pane and a desk of the person, made by her side of the lab. */
   let hers = { pane: '', desk: '' }
-  await step('m. what is not its own answers as an invented id', 30_000, async () => {
+  await step('m. for the isolated being, what is not its own answers as an invented id', 30_000, async () => {
     const pane = (await client!.request({ t: 'create', kind: 'shell', cwd: run, start: false })).slot!.slotId
     await settled('the window knows the pane', () => page!.evaluate(id => window.__tether.slots().some(s => s.slotId === id), pane))
     await page!.evaluate(id => window.__tether.openSlot(id), pane)
@@ -455,12 +455,12 @@ async function flight(): Promise<void> {
     await sleep(1_500)
     const none = 'aaaaaaaa-0000-4000-8000-000000000000'
     need(rename, 'the rename function was not reached in g')
-    const seen = [await sameAsInvented('command on a pane', id => tool('run', { id: rename!.id, input: { pane: id, name: 'taken' } }), pane, none)]
+    const seen = [await sameAsInvented('command on a pane', id => tool('run', { id: rename!.id, input: { pane: id, name: 'taken' } }, guest), pane, none)]
     const read = await reach('read screen pane', i => i.host === 'daemon' && i.id.includes('read'))
     const field = Object.keys(read.input.properties).find(k => (read.input.required as string[]).includes(k))!
-    seen.push(await sameAsInvented(`${read.id} on a pane`, id => tool('run', { id: read.id, input: { [field]: id } }), pane, none))
+    seen.push(await sameAsInvented(`${read.id} on a pane`, id => tool('run', { id: read.id, input: { [field]: id } }, guest), pane, none))
     const renameDesk = await reach('rename one of your desks')
-    seen.push(await sameAsInvented(`${renameDesk.id} on a desk`, id => tool('run', { id: renameDesk.id, input: { desk: id, name: 'taken' } }), desk, none))
+    seen.push(await sameAsInvented(`${renameDesk.id} on a desk`, id => tool('run', { id: renameDesk.id, input: { desk: id, name: 'taken' } }, guest), desk, none))
     const guests = await tool('run', { id: rename.id, input: { pane: slotId, name: 'taken' } }, guest)
     need(guests.error && guests.data.code === 'unknown-target', `the pane of bench, for guest: ${short(guests.data)}`)
     const names = (await client!.request({ t: 'list' })).slots?.map(s => s.name) ?? []
@@ -475,13 +475,13 @@ async function flight(): Promise<void> {
     const seen: string[] = []
     for (const [words, title] of [['fechar mesa', ': Fechar mesa…'], ['hibernar guia', ': Hibernar guia'], ['próxima mesa', ': Próxima mesa']] as const) {
       const fn = await reach(words, (i, t) => i.id.startsWith('command.') && t.endsWith(title))
-      const r = await tool('run', { id: fn.id })
+      const r = await tool('run', { id: fn.id }, guest)
       need(r.error && r.data.code === 'other-desk', `${fn.id}: ${short(r.data)}`)
       seen.push(fn.id)
     }
     need(await page!.locator('dialog[open]').count() === 0, 'a box opened')
     need((await deskIds()).join() === before.join(), 'the desks changed')
-    // Its own desk there: the same command runs. The next one, tetherd not having heard of the change yet, is stopped by the window.
+    // The being of total reach, on its own desk: a command runs. The next one, tetherd not having heard of the change yet, is stopped by the window.
     await page!.evaluate(id => window.__tether.switchDesk(id), ownDesk)
     await sleep(1_500)
     // A pane opened away from the screen is not the active one until the person goes to it.
@@ -494,7 +494,7 @@ async function flight(): Promise<void> {
     await page!.evaluate(id => window.__tether.switchDesk(id), hers.desk)
     const raced = await tool('run', { id: details.id })
     need(raced.error && raced.data.code === 'other-desk', `just after the person changed desks: ${short(raced.data)}`)
-    return `other-desk for ${seen.join(', ')}; ${details.id} on its own desk: ${own.outcome}, and with an arg: undeclared-input; refused again right after the person left it`
+    return `other-desk for guest: ${seen.join(', ')}; ${details.id} by bench on its own desk: ${own.outcome}, and with an arg: undeclared-input; refused again right after the person left it`
   })
 
   await step('o. a being without the house', 30_000, async () => {

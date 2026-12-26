@@ -18,6 +18,7 @@ import type { TetherDaemon } from '../../../src/daemon/ext-api.ts'
 import type { SlotState } from '../../../src/daemon/protocol.ts'
 import { ConductError, conductorRegistry, type ConductorContext, type Detected } from '../conductor-api.ts'
 import { createScreenReaders, type ScreenReaders } from '../screen/index.ts'
+import { aboutPane } from './about.ts'
 import { chunksOf } from './context.ts'
 import type { OwnershipStore } from './ownership.ts'
 import { CARD_POLL_MS, CARD_WAIT_MS, SYSTEM_FROM } from './notices.ts'
@@ -169,7 +170,7 @@ export class ScreenDenier {
       if (Date.now() >= gone) { this.api.log(`recusa na tela de ${paneId}: o cartão não saiu, a mensagem não foi entregue`); return }
       await new Promise<void>((r) => setTimeout(r, this.gonePollMs).unref?.())
     }
-    await this.api.delivery.deliver(paneId, { kind: 'notice', from: SYSTEM_FROM, body: DENY_MESSAGE })
+    await this.api.delivery.deliver(paneId, { kind: 'notice', from: SYSTEM_FROM, body: DENY_MESSAGE, about: aboutPane(paneId) })
   }
 
   forget(paneId: string): void {

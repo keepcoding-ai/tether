@@ -5,7 +5,7 @@
 // act that caused it. The lines that wait are kept in memory: after a restart the delivery still has its notice, and the next
 // one goes apart.
 import { createKeyedQueue } from '../../../app/shared/records/keyed-queue.ts'
-import type { DeliveryMessage, DoorDelivery } from '../../../src/daemon/door/types.ts'
+import type { DeliveryAbout, DeliveryMessage, DoorDelivery } from '../../../src/daemon/door/types.ts'
 import { noticesOf, type NoticeFacts } from '../rules.ts'
 import type { ActivityEntry, Issue } from '../schema.ts'
 import { issueNo } from '../words.ts'
@@ -27,12 +27,17 @@ export interface Notifier {
 export const NOTICE_LINES_MAX = 20
 
 /** Lines an agent has not got yet: in the delivery's queue under `receipt`, or (no receipt) left by a delivery that failed. `dropped`: changes that came before `lines` and were folded into one line. */
-interface Waiting { receipt?: string; lines: string[]; dropped: number }
+/** `issues` are the ids its lines are of: a notice that waited may join several. */
+interface Waiting { receipt?: string; lines: string[]; dropped: number; issues: ReadonlySet<string> }
+
+/** What a message of an issue (or of an item of it) is about, and the verb that reads it. */
+export const aboutIssue = (id: string, item?: string): DeliveryAbout =>
+  ({ kind: 'issue', id, open: { ns: 'issues', verb: 'read', args: { issue: id, ...(item === undefined ? {} : { item }) } } })
 
 const droppedLine = (n: number): string => `+${n} mudanças antes; leia a issue`
 
 /** The lines to send once the new ones join the old, folding the oldest into the count when there are too many. */
-function joined(old: Waiting | undefined, fresh: readonly string[]): Waiting {
+function joined(old: Waiting | undefined, fresh: readonly string[], issue: string): Waiting {
   let lines = [...old?.lines ?? [], ...fresh]
   let dropped = old?.dropped ?? 0
   if (lines.length + (dropped > 0 ? 1 : 0) > NOTICE_LINES_MAX) {
@@ -40,7 +45,7 @@ function joined(old: Waiting | undefined, fresh: readonly string[]): Waiting {
     dropped += lines.length - keep
     lines = lines.slice(-keep)
   }
-  return { lines, dropped }
+  return { lines, dropped, issues: new Set([...old?.issues ?? [], issue]) }
 }
 
 export function createNotifier(delivery: DeliveryPort, log: (msg: string) => void): Notifier {
@@ -65,11 +70,11 @@ export function createNotifier(delivery: DeliveryPort, log: (msg: string) => voi
   }
 
   async function send(slot: string, fresh: readonly string[], issue: Pick<Issue, 'id' | 'number'>): Promise<void> {
-    let all = joined(undefined, fresh)
+    let all = joined(undefined, fresh, issue.id)
     try {
-      all = joined(takeBack(slot), fresh)
+      all = joined(takeBack(slot), fresh, issue.id)
       const body = [...all.dropped > 0 ? [droppedLine(all.dropped)] : [], ...all.lines].join('\n')
-      const receipt = await delivery.deliver(slot, { kind: 'notice', from: FROM_TETHER, body })
+      const receipt = await delivery.deliver(slot, { kind: 'notice', from: FROM_TETHER, body, ...(all.issues.size === 1 ? { about: aboutIssue(issue.id) } : {}) })
       if (receipt.state === 'queued') waiting.set(slot, { ...all, receipt: receipt.id })
       else if (receipt.state === 'dropped') log(`issues: o aviso da ${issueNo(issue.number)} (${issue.id}) não chegou ao painel ${slot}: ele não existe mais`)
     } catch (e) {

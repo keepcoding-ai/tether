@@ -5,7 +5,7 @@ import type { IssuesDoor } from '../../issues/daemon.ts'
 import type { IssueDocument } from '../../issues/schema.ts'
 import { stagesOf, type Env, type Stage } from '../filter-rules.ts'
 import { base36, defaultRandom } from '../../../app/shared/records/ids.ts'
-import type { DoorDelivery } from '../../../src/daemon/door/types.ts'
+import type { DeliveryAbout, DoorDelivery } from '../../../src/daemon/door/types.ts'
 import { HAND_MAX, handLine, handSay, lateOf, lookOf, mergeHands, noticeOf, planHand, type Hand, type HandLook } from '../hand-rules.ts'
 import { ASK_ABOVE } from '../many-rules.ts'
 import { fullOrder, orderItems, trimOrder } from '../order-rules.ts'
@@ -132,6 +132,9 @@ export interface HandAnswer { hand: Hand; was: Hand[]; board: BoardRecord; told:
  * The delivery is kept in the board and the agent is told ONCE, with the ordered list. The owners changed before, by `act`, one
  * by one; this only records which and from what. Telling never fails the record: a notice that did not go is said in `told`.
  */
+/** What a notice of a board is about, and the verb that reads it. */
+export const aboutBoard = (id: string): DeliveryAbout => ({ kind: 'board', id, open: { ns: 'boards', verb: 'read', args: { board: id } } })
+
 export async function handOver(c: Pick<BoardsCtx, 'store' | 'now' | 'delivery' | 'orders'>, raw: unknown): Promise<HandAnswer> {
   const a = readArgs('hand', raw)
   const b = mustBoard(c, a.id)
@@ -144,7 +147,7 @@ export async function handOver(c: Pick<BoardsCtx, 'store' | 'now' | 'delivery' |
   let told: HandAnswer['told'] = 'none'
   if (c.delivery) {
     try {
-      const r = await c.delivery.deliver(a.agent, { kind: 'notice', from: { name: 'tether', id: 'tether', role: 'system' }, body: noticeOf(b.name, a.items) })
+      const r = await c.delivery.deliver(a.agent, { kind: 'notice', from: { name: 'tether', id: 'tether', role: 'system' }, body: noticeOf(b.name, a.items), about: aboutBoard(a.id) })
       told = r.state === 'queued' ? 'queued' : r.state === 'dropped' ? 'dropped' : 'sent'
       if (r.state === 'queued') remember(hand.id, a.agent, r.id)
     } catch { told = 'dropped' }
