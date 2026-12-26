@@ -1,6 +1,6 @@
 // Generated from the tether: never edit it. What an extension from outside gets: `ExtensionManifest` (manifest.json),
 // `TetherUi` (the `activate` of renderer.js), `TetherMain` (main.js) and `TetherDaemon` (daemon.js), with every type they reach.
-// Extension API 1.21 (manifest.json: "engines": { "tether": "^1.21" }), surface 35382dd5a6861b40.
+// Extension API 1.22 (manifest.json: "engines": { "tether": "^1.22" }), surface 704cdf39bc360115.
 // In a .js that starts with `// @ts-check`: `/** @param {import('./tether-ext').TetherUi} ui */`.
 
 // ---------- of the package dockview-core: only what an extension meets of it ----------
@@ -4418,6 +4418,8 @@ export interface VerbResult {
   text: string
   /** Structured, for `--json` on the CLI and `structuredContent` on the tool. */
   data?: unknown
+  /** A picture for the agent, on the tool and on the function; a verb gives none to a call by the CLI. */
+  image?: AnswerImage
   isError?: boolean
 }
 
@@ -5054,10 +5056,13 @@ export interface ContextListFilter { slots?: readonly string[]; since?: number; 
 
 export interface ContextPage { rev: number; items: ContextGauge[]; next?: string }
 
-// ---------- JsonSchema ----------
+// ---------- JsonSchema, AnswerImage ----------
 
 /** A JSON Schema, as it travels. It may use the shapes the validation of a call knows. */
 export type JsonSchema = Record<string, unknown>
+
+/** A picture beside an answer: `data` is base64. It goes to an agent as an image block of MCP, never inside the output. */
+export interface AnswerImage { data: string; mimeType: string }
 
 // ---------- IconName ----------
 
