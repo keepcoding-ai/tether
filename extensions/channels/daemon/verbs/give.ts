@@ -14,9 +14,9 @@ export const giveVerb: VerbDef = {
   },
   positional: ['canal', 'to'],
   async run(deps, caller, args) {
-    const ch = resolveChannel(deps, wantString(args, 'canal'))
+    const ch = resolveChannel(deps, caller, wantString(args, 'canal'))
     const ref = wantString(args, 'to')
-    const to = ref === USER ? USER : resolveAgent(deps, ref)
+    const to = ref === USER ? USER : resolveAgent(deps, caller, ref)
     const done = settle(await deps.channels.give(caller.slotId, ch.id, to))
     const name = to === USER ? 'a pessoa' : nameOfAgent(deps, to)
     const text = done.changed ? `#${done.channel.name} agora é de ${name}.` : `#${done.channel.name} já era de ${name}.`

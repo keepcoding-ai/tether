@@ -5,6 +5,7 @@ import type { IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import type { TetherDaemon } from '../../src/daemon/ext-api.ts'
 import { interruptAsPerson } from '../for-agents/daemon/interrupt-act.ts'
 import { createScreenReaders, type ScreenReaders } from '../for-agents/screen/index.ts'
+import { teachChannels, wireBeings } from './daemon/beings.ts'
 import { wireDeskChannels } from './daemon/desk-channel.ts'
 import { wireChannels, type Channels } from './daemon/fanout.ts'
 import { registerChannelRequests, type InterruptAgent } from './daemon/requests.ts'
@@ -42,7 +43,10 @@ function personInterrupter(api: TetherDaemon): { interrupt: InterruptAgent; disp
 export function activate(api: TetherDaemon): IDisposable[] {
   const channels = wireChannels(api, (a) => openStore(a.io, a.home, { log: (m) => a.log(m) }))
   ready = channels.ready
+  let opened: Channels | undefined
+  void channels.ready.then((c) => { opened = c })
   const interrupter = personInterrupter(api)
   return [api.delivery.enable(), ...channels.disposables, ...registerChannelRequests(api, channels.ready, undefined, undefined, undefined, interrupter.interrupt), ...registerVerbs(api, channels.ready), ...wireDeskChannels(api, channels.ready),
+    ...teachChannels(api, () => opened?.store), ...wireBeings(api, channels.ready),
     interrupter, { dispose: () => { if (ready === channels.ready) ready = undefined } }]
 }

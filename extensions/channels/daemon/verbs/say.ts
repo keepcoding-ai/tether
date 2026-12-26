@@ -3,7 +3,8 @@
 import { isAbsolute, resolve } from 'node:path'
 import { ATTACH_MAX_PER_SAY, refusalText, type FileRefusal, type FileSource } from '../../attachments.ts'
 import { isBroadcast, sayRefusal } from '../../rules.ts'
-import { CANAL_PROP, optFlag, ok, optInt, optString, optStrings, refOf, refuse, resolveChannel, settle, TARGET_PROP, wantString, whoByRef, type VerbDef, type VerbDeps } from './common.ts'
+import { resolvedSources, sourcesInside } from '../files.ts'
+import { CANAL_PROP, isTotal, optFlag, paneFolders, ok, optInt, optString, optStrings, refOf, refuse, resolveChannel, settle, TARGET_PROP, wantString, whoByRef, type VerbDef, type VerbDeps } from './common.ts'
 import type { Channel, Line } from '../../rules.ts'
 import type { LineReceipt, Refusal } from '../fanout.ts'
 
@@ -21,6 +22,7 @@ function addressees(deps: VerbDeps, ch: Channel, refs: readonly string[]): strin
 
 export const sayVerb: VerbDef = {
   name: 'say',
+  beings: true,
   description: 'Speak in a channel you are in. Every member hears it; `to` (a list of member names or ids, or `usuário` for the person) only marks whom it addresses; `reply` is the seq of the line it answers; `files` attaches files by path (at most 10, 20 MB each; no folders, no secrets such as .env or keys): they are copied into the channel and every member gets their paths in the `anexos:` line; `[imagem N]` (an image) or `[anexo N]` (any other file) in `text` cites the N-th of `files`. Returns at once with what became of the line for each member (`inside`, `typed`, `queued`, `away`). A muted member does not speak (`muted`). In a broadcast (`!`) its owner names `target` (who it reaches; `quick` asks for a one-line answer; `mode: "open"` sends each one the others\' replies in one summary when the round closes) and anyone else speaks only with `reply` = the owner\'s message that asked it.',
   help: 'Fala num canal em que você está (--to A --to usuário, --reply N, --files caminho).',
   input: {
@@ -30,7 +32,7 @@ export const sayVerb: VerbDef = {
   },
   positional: ['canal', 'text'],
   async run(deps, caller, args) {
-    const ch = resolveChannel(deps, wantString(args, 'canal'))
+    const ch = resolveChannel(deps, caller, wantString(args, 'canal'))
     const paths = optStrings(args, 'files') ?? []
     const text = optString(args, 'text') ?? ''
     if (text.trim() === '' && paths.length === 0) refuse('bad-request', 'text: texto obrigatório (ou files)')
@@ -52,8 +54,17 @@ export const sayVerb: VerbDef = {
     // The same check and copy as the person's: the daemon's, never the caller's word. A relative path is the agent's own folder's.
     if (paths.length > ATTACH_MAX_PER_SAY) refuse('too-many', refusalText('too-many', '', { accepted: 0, tried: paths.length }).rest)
     const cwd = deps.api.slots.get(caller.slotId)?.cwd
-    const files: FileSource[] = paths.map((p) => ({ path: isAbsolute(p) ? p : cwd ? resolve(cwd, p) : p }))
+    let files: FileSource[] = paths.map((p) => ({ path: isAbsolute(p) ? p : cwd ? resolve(cwd, p) : p }))
     if (files.some((f) => !isAbsolute(f.path))) refuse('bad-request', 'files: use caminhos absolutos')
+    // A being attaches what the account opens when it has the person's power, else only what is in the folder of a pane it reaches.
+    if (caller.being && files.length > 0) {
+      if (isTotal(deps, caller)) files = await resolvedSources(files)
+      else {
+        const got = await sourcesInside(paneFolders(deps, caller), files)
+        if (!got.ok) { const why = refusalText('not-found', got.file); refuse('not-found', `${why.lead} ${why.rest}`) }
+        files = got.files
+      }
+    }
     const r = await deps.channels.say(caller.slotId, ch.id, { body: text, ...(to ? { to } : {}), ...(target !== undefined ? { target: target as never } : {}), ...(quick ? { quick } : {}), ...(mode !== undefined ? { mode: mode as 'closed' | 'open' } : {}), ...(reply !== undefined ? { replyTo: reply } : {}), ...(files.length ? { files } : {}) })
     const why = !r.ok && r.file !== undefined && FILE_REFUSALS.has(r.error) ? refusalText(r.error as FileRefusal, r.file) : undefined
     const done = settle<{ ok: true; line: Line; receipts: Record<string, LineReceipt> }>(r, why && !r.ok ? { [r.error as Refusal]: `${why.lead} ${why.rest}` } : undefined)

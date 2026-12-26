@@ -1,21 +1,23 @@
 // `channels list`: the channels I am in (and, with `all`, the open ones I am not); the way to find my way again after compacting.
 import { roleIn } from '../../rules.ts'
 import { asName } from '../notices.ts'
-import { me, optFlag, ownerRow, ok, type VerbDef } from './common.ts'
+import { isTotal, me, reachesChannel, optFlag, ownerRow, ok, type VerbDef } from './common.ts'
 
 export const listVerb: VerbDef = {
   name: 'list',
+  beings: true,
   description: 'List the channels you are in: id, name, owner, your role, who spoke last. `all` adds the open channels you are not in; `closed` adds the closed ones. Run it to find your way again after compacting.',
   help: 'Lista os canais em que você está (all: também os abertos em que não está; closed: também os encerrados).',
   input: { type: 'object', properties: { all: { type: 'boolean' }, closed: { type: 'boolean' } } },
   async run(deps, caller, args) {
     const all = optFlag(args, 'all')
     const closed = optFlag(args, 'closed')
+    const viewer = isTotal(deps, caller) ? 'all' as const : caller.slotId
     const store = deps.channels.store
-    const pool = all ? store.channels() : store.channelsOf(caller.slotId)
+    const pool = all ? store.channels().filter((ch) => reachesChannel(deps, caller, ch)) : store.channelsOf(caller.slotId)
     const rows = await Promise.all(pool.filter((ch) => closed || !ch.closed).map(async (ch) => {
       // The last line the caller sees, never one said where it does not hear (a channel it was never in: none, nothing read).
-      const last = (await store.page(ch.id, caller.slotId, {}, 1)).lines[0]
+      const last = (await store.page(ch.id, viewer, {}, 1)).lines[0]
       const mine = ch.members[caller.slotId]
       return {
         id: ch.id, name: ch.name, title: ch.title,

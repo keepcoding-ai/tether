@@ -8,8 +8,8 @@ export const muteVerb: VerbDef = {
   input: { type: 'object', properties: { canal: CANAL_PROP, agent: AGENT_PROP }, required: ['canal', 'agent'] },
   positional: ['canal', 'agent'],
   async run(deps, caller, args) {
-    const ch = resolveChannel(deps, wantString(args, 'canal'))
-    const id = resolveAgent(deps, wantString(args, 'agent'))
+    const ch = resolveChannel(deps, caller, wantString(args, 'canal'))
+    const id = resolveAgent(deps, caller, wantString(args, 'agent'))
     const name = nameOfAgent(deps, id)
     const done = settle(await deps.channels.mute(caller.slotId, ch.id, id))
     return ok(done.changed ? `${name} está calado em #${ch.name}.` : `${name} já estava calado em #${ch.name}.`, { channel: refOf(done.channel), muted: { id, name }, already: !done.changed })

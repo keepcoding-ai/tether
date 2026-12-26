@@ -24,7 +24,7 @@ export const pollVerb: VerbDef = {
   },
   positional: ['canal', 'question'],
   async run(deps, caller, args) {
-    const ch = resolveChannel(deps, wantString(args, 'canal'))
+    const ch = resolveChannel(deps, caller, wantString(args, 'canal'))
     const question = wantString(args, 'question')
     const options = optStrings(args, 'options')
     const raw = args.timeout

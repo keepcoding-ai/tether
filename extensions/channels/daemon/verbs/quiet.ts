@@ -8,7 +8,7 @@ export const quietVerb: VerbDef = {
   input: { type: 'object', properties: { canal: CANAL_PROP, on: { type: 'boolean', description: 'true cala o canal (padrão); false o reabre' } }, required: ['canal'] },
   positional: ['canal'],
   async run(deps, caller, args) {
-    const ch = resolveChannel(deps, wantString(args, 'canal'))
+    const ch = resolveChannel(deps, caller, wantString(args, 'canal'))
     const on = args.on === undefined ? true : args.on === true
     const done = settle(await deps.channels.quiet(caller.slotId, ch.id, on))
     const text = done.changed ? (on ? `#${ch.name} está calado: só a pessoa fala.` : `#${ch.name} voltou a aceitar falas.`) : (on ? `#${ch.name} já estava calado.` : `#${ch.name} já aceitava falas.`)

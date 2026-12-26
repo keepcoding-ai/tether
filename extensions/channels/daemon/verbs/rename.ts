@@ -13,7 +13,7 @@ export const renameVerb: VerbDef = {
   },
   positional: ['canal', 'name'],
   async run(deps, caller, args) {
-    const ch = resolveChannel(deps, wantString(args, 'canal'))
+    const ch = resolveChannel(deps, caller, wantString(args, 'canal'))
     const name = wantString(args, 'name')
     const done = settle(await deps.channels.rename(caller.slotId, ch.id, name), badNameWords(name))
     const text = done.changed ? `Canal #${done.was} agora é #${done.channel.name}.` : `O canal já se chama #${done.channel.name}.`

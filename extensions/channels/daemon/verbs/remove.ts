@@ -8,8 +8,8 @@ export const removeVerb: VerbDef = {
   input: { type: 'object', properties: { canal: CANAL_PROP, agent: AGENT_PROP }, required: ['canal', 'agent'] },
   positional: ['canal', 'agent'],
   async run(deps, caller, args) {
-    const ch = resolveChannel(deps, wantString(args, 'canal'))
-    const id = resolveAgent(deps, wantString(args, 'agent'))
+    const ch = resolveChannel(deps, caller, wantString(args, 'canal'))
+    const id = resolveAgent(deps, caller, wantString(args, 'agent'))
     const name = nameOfAgent(deps, id)
     const done = settle(await deps.channels.remove(caller.slotId, ch.id, id))
     return ok(`${name} saiu de #${ch.name}, tirado por você.`, { channel: refOf(done.channel), removed: { id, name } })

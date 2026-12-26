@@ -9,7 +9,7 @@ export const closeVerb: VerbDef = {
   input: { type: 'object', properties: { canal: CANAL_PROP }, required: ['canal'] },
   positional: ['canal'],
   async run(deps, caller, args) {
-    const ch = resolveChannel(deps, wantString(args, 'canal'))
+    const ch = resolveChannel(deps, caller, wantString(args, 'canal'))
     const done = settle(await deps.channels.close(caller.slotId, ch.id))
     return ok(`Canal #${ch.name} encerrado.`, { channel: refOf(done.channel), closed: { at: done.channel.closed?.at ?? done.line.at } })
   },

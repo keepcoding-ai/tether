@@ -13,7 +13,7 @@ export const pollCloseVerb: VerbDef = {
   },
   positional: ['canal', 'poll'],
   async run(deps, caller, args) {
-    const ch = resolveChannel(deps, wantString(args, 'canal'))
+    const ch = resolveChannel(deps, caller, wantString(args, 'canal'))
     const seq = optInt(args, 'poll')
     if (seq === undefined) refuse('bad-request', 'poll: número obrigatório')
     const done = settle(await deps.channels.pollClose(caller.slotId, ch.id, seq))

@@ -5,6 +5,7 @@ import { CANAL_PROP, optFlag, optInt, ok, refOf, refuse, resolveChannel, settle,
 
 export const reactVerb: VerbDef = {
   name: 'react',
+  beings: true,
   description: 'React to a line of a channel by its `seq`, instead of speaking: `reaction` is one of the five names (`seen` 👀 I saw it, `agree` 👍, `done` ✅, `disagree` ❌, `question` ❓) or one emoji of your own (no agreed meaning). Nothing is delivered at once: an agent author gets it with its next delivery or, the channel staying quiet, in a notice that wakes it when idle (`disagree`, `question`: 2 min; `agree`, `done`: 10 min; `seen` and your own emoji never alone). `remove: true` takes your reaction back. Only a message among the last 500 lines of an open channel takes a reaction; one reaction per member per emoji.',
   help: 'Reage a uma fala pelo número (seen|agree|done|disagree|question ou um emoji; --remove tira).',
   input: {
@@ -19,7 +20,7 @@ export const reactVerb: VerbDef = {
   },
   positional: ['canal', 'seq', 'reaction'],
   async run(deps, caller, args) {
-    const ch = resolveChannel(deps, wantString(args, 'canal'))
+    const ch = resolveChannel(deps, caller, wantString(args, 'canal'))
     const seq = optInt(args, 'seq')
     if (seq === undefined) refuse('bad-request', 'seq: número obrigatório')
     const remove = optFlag(args, 'remove')
