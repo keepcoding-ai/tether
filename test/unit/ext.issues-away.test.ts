@@ -36,7 +36,12 @@ describe('an issue away from the machine it was born on', () => {
     const born = (await a.verb('a1', 'read', { issue: id })).text
     assert.doesNotMatch(born, /outra máquina|nesta máquina/)
     assert.match(born, /mesa: Site/)
-    assert.equal((await a.opened.s.get(id)).summary.away, undefined)
+    assert.deepEqual([(await a.opened.s.get(id)).summary.away, (await a.opened.s.get(id)).summary.awayOn], [undefined, undefined])
+    assert.deepEqual((await b.opened.s.get(id)).summary.awayOn, { owner: 'machine-a', to: 'machine-a', openedBy: 'machine-a' }, 'the machine of each one')
+    await ops.setProperties(b.ctx, GUGA, { issue: id, owner: 'a1' })
+    assert.deepEqual((await b.opened.s.get(id)).summary.awayOn, { to: 'machine-a', openedBy: 'machine-a' })
+    await bring(a, b)
+    assert.deepEqual((await a.opened.s.get(id)).summary.awayOn, { owner: 'machine-b' })
   })
 
   test('the pane that has the owner\'s id here is not the owner: not told, not woken, not brought into a channel, and may not clean', async () => {

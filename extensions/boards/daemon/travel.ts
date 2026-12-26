@@ -82,7 +82,7 @@ const AGAIN = 3
 
 const bytesOf = (b: BoardRecord): Uint8Array => new TextEncoder().encode(`${JSON.stringify(b, null, 1)}\n`)
 const FIELD_WORDS: Readonly<Record<string, string>> = { 'nome.name': 'o nome do quadro', 'filtro.text': 'o texto do filtro' }
-const fieldWord = (field: string): string => FIELD_WORDS[field] ?? (field.startsWith('entregas') ? 'o nome de um agente' : `o filtro (${field.replace(/^filtro\./, '')})`)
+const fieldWord = (field: string): string => FIELD_WORDS[field] ?? (field.startsWith('entregas') ? 'o nome de um agente' : field.startsWith('mesa') ? 'o nome da mesa do quadro' : `o filtro (${field.replace(/^filtro\./, '')})`)
 const reasonOf = (e: unknown): string => (e as Error | null)?.message ?? String(e)
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
@@ -123,8 +123,8 @@ export function openBoardTravel(d: TravelDeps): BoardTravel {
 
   function look(k: Kept, b: BoardRecord, here: Place): TravelFinding[] {
     const out: TravelFinding[] = []
-    const { nome, filtro } = partsOf(b, here)
-    mapTexts({ nome, filtro, entregas: ownHands(b.hands ?? []).map((h) => h.name) }, (text, field) => {
+    const { nome, filtro, mesa } = partsOf(b, here)
+    mapTexts({ nome, filtro, mesa, entregas: ownHands(b.hands ?? []).map((h) => h.name) }, (text, field) => {
       for (const [i, f] of secretsIn(text).entries()) {
         const id = findingId(`${b.id}/${field}`, f.kind, i, text)
         if (f.sure || !k.allow.includes(id)) out.push({ id, field, kind: f.kind, sure: f.sure })

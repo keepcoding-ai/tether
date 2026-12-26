@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import type { Summary } from '../../extensions/issues/schema.ts'
-import { agentRef, deskWord } from '../../extensions/boards/away-refs.ts'
+import { agentRef, deskWord, manyOf } from '../../extensions/boards/away-refs.ts'
 import { lineOf, passes, type Filter } from '../../extensions/boards/filter-rules.ts'
 import { handLine, keepAway, lateOf, mergeHands, withLate, type Hand } from '../../extensions/boards/hand-rules.ts'
 import { orderItems } from '../../extensions/boards/order-rules.ts'
@@ -53,7 +53,7 @@ describe('there and back', () => {
 
   test('the parts are the ones of the design, the record last, and what is local is in none', () => {
     const files = filesOf(board({ filter: { desk: ['desk-2'], mom: ['doing'], dir: ['C:\\w\\tether'] }, fold: ['tag.x'], hands: [hand()] }), new Map(), A)
-    assert.deepEqual([...files.keys()], ['entregas/machine-a.json', 'partes/filtro.json', 'partes/nome.json', 'partes/ordem.json', 'partes/vista.json', 'registro.json'])
+    assert.deepEqual([...files.keys()], ['entregas/machine-a.json', 'partes/filtro.json', 'partes/mesa.json', 'partes/nome.json', 'partes/ordem.json', 'partes/vista.json', 'registro.json'])
     const text = [...files.values()].map((b) => new TextDecoder().decode(b)).join('')
     assert.deepEqual(JSON.parse(new TextDecoder().decode(files.get('partes/filtro.json'))), { desk: ['Site'], dir: ['tether'], mom: ['doing'], v: 1 })
     for (const local of ['desk-2', 'C:', 'fold', 'rev', 'updated']) assert.ok(!text.includes(local), local)
@@ -94,6 +94,7 @@ describe('desks by name', () => {
     const b = go(pinned, A, two)
     assert.deepEqual(b.filter.desk, ['fora:Site', 'here'])
     assert.equal(healed(b, two), undefined)
+    assert.equal(lineOf({ desk: ['fora:Site'] }, (s) => s, (d) => d, manyOf(two.desks())), 'da mesa Site, há mais de uma mesa Site nesta máquina')
     const mine = board({ filter: { desk: ['desk-6'] } })
     assert.deepEqual(go(mine, two, two, mine).filter.desk, ['desk-6'])
   })
@@ -115,6 +116,15 @@ describe('agents and folders of another machine', () => {
     const own: Filter = { agent: { role: 'owner', not: false, v: ['s_a'] } }
     const [here, away] = [sum({}), sum({ away: { owner: true } })]
     assert.deepEqual([passes(f, here, 0), passes(f, away, 0), passes(own, here, 0), passes(own, away, 0)], [false, true, true, false])
+    const at = (o: Partial<Summary>, role: 'owner' | 'to' | 'opened' | 'any'): boolean[] => [f.agent!.v[0]!, 's_a'].map((a) => passes({ agent: { role, not: false, v: [a] } }, sum(o), 0))
+    for (const machine of ['machine-a', 'machine-c']) {
+      const is = [machine === 'machine-a', false]
+      assert.deepEqual(at({ away: { owner: true }, awayOn: { owner: machine } }, 'owner'), is, machine)
+      assert.deepEqual(at({ to: 's_a', away: { to: true }, awayOn: { to: machine } }, 'to'), is, machine)
+      assert.deepEqual(at({ owner: 's_x', openedBy: 's_a', awayOn: { openedBy: machine } }, 'opened'), is, machine)
+      assert.deepEqual(at({ owner: 's_x', openedBy: 's_a', awayOn: { openedBy: machine } }, 'any'), is, machine)
+    }
+    assert.deepEqual(at({ openedBy: 's_a', away: { owner: true }, awayOn: { owner: 'machine-a' } }, 'opened'), [false, true], 'opened here, by the same id as an owner elsewhere')
     assert.equal(lineOf(f, () => 'errado'), 'dirigidas por knot, não está nesta máquina')
   })
   test('a folder: only its last name goes; the condition is off there and says why, and the path is still whole here', () => {
@@ -162,6 +172,11 @@ describe('both changed it', () => {
     assert.deepEqual([two.board.view, two.board.order, two.lost], ['panel', ['i_2'], false])
     assert.equal(mergeBoards({ ...base, filter: { me: 'q' } }, { ...base, filter: { me: 'd' } }, was, A).lost, true)
     assert.equal(mergeBoards({ ...base, name: 'X' }, { ...base, name: 'Y' }, undefined, A).lost, true, 'with no base it is taken as lost')
+  })
+  test('the desk it is pinned to: by rule, and nothing is lost', () => {
+    const r = mergeBoards({ ...base, pinDesk: 'desk-2' }, { ...base, pinDesk: 'desk-3' }, was, A)
+    assert.deepEqual([r.board.pinDesk, r.lost], ['desk-3', false])
+    assert.equal(mergeBoards({ ...base, pinDesk: 'desk-2' }, { ...base, name: 'Y' }, was, A).board.pinDesk, 'desk-2')
   })
   test('the other version: always the same id for the same loss, its name within what a name holds, with no delivery', () => {
     const lost = { ...base, name: 'Meu dia', hands: [hand()] }

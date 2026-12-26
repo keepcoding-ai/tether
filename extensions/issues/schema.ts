@@ -386,6 +386,11 @@ export const Summary = z.object({
    * when all of it is here.
    */
   away: z.object({ owner: z.literal(true).optional(), to: z.literal(true).optional(), channel: z.string().optional(), desk: z.string().optional(), used: z.number().int().min(1).optional() }).optional(),
+  /**
+   * The machines of the owner, of whom it is for and of whom opened it, each one only when it is an agent of another machine: an id
+   * of a pane means something only there. Absent when none is, and in an issue that does not travel.
+   */
+  awayOn: z.object({ owner: z.string().optional(), to: z.string().optional(), openedBy: z.string().optional() }).optional(),
 })
 /** Something of the issue in use on another machine, or on this one at a place it no longer knows (`lost`): what can be said of it, with no address. */
 export const UsedAway = z.object({ id: Used.shape.id, text: z.string(), kind: Used.shape.kind, lost: z.literal(true).optional() })

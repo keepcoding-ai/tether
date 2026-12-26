@@ -10,6 +10,7 @@ import { slotIsLive, slotTitle } from '../../app/shared/agent-info.ts'
 import { toDisposable, type IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import type { TetherDaemon } from '../../src/daemon/ext-api.ts'
 import { issuesReady } from '../issues/daemon.ts'
+import { manyOf } from './away-refs.ts'
 import type { Env } from './filter-rules.ts'
 import type { BoardDoor, BoardsCtx } from './daemon/ops.ts'
 import { Focus } from './daemon/focus.ts'
@@ -77,7 +78,7 @@ export function wire(api: TetherDaemon, doorOf: DoorOf, now: () => number = Date
             emit: (state) => { api.events.emit('travel', state, { to: 'person' }) },
           })
         }
-        resolve({ store, door, watches: w, now, env, names, agents, focus, orders, ...(api.delivery ? { delivery: api.delivery } : {}), ...(travel ? { travel } : {}) })
+        resolve({ manyDesks: (name) => manyOf(desks?.map()?.desks ?? [])(name), store, door, watches: w, now, env, names, agents, focus, orders, ...(api.delivery ? { delivery: api.delivery } : {}), ...(travel ? { travel } : {}) })
       }, (e: unknown) => { api.log(`o registro dos quadros não abriu: ${(e as Error).message}`); reject(e as Error) })
     }),
     ...registerBoardRequests(api, ready),

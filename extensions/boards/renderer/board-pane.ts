@@ -9,6 +9,7 @@ import type { ActionBar } from '../../../app/renderer/action-bar.ts'
 import type { ContextMenuEntry, ContextMenuRow, PickSpec } from '../../../app/renderer/ext-api.ts'
 import { icon } from '../../../app/renderer/icons.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
+import { manyOf } from '../away-refs.ts'
 import { conds, lineOf, onlyThisDesk, type Cond, type Filter, type Stage } from '../filter-rules.ts'
 import { COLUMN_NAME, issueTitled } from '../../issues/words.ts'
 import type { Summary } from '../../issues/schema.ts'
@@ -615,7 +616,7 @@ export class BoardPane {
 
   private deskName = (id: string): string => this.host.deskList?.().find((d) => d.id === id)?.name ?? id
 
-  private piece(k: Cond, f: Filter): string { return lineOf({ [k]: f[k] } as Filter, this.names, this.deskName) }
+  private piece(k: Cond, f: Filter): string { return lineOf({ [k]: f[k] } as Filter, this.names, this.deskName, manyOf(this.host.deskList?.() ?? [])) }
 
   private countText(): string {
     const d = this.feed.data

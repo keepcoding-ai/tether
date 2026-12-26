@@ -16,10 +16,13 @@ const AGENT_RE = /^([^@/]+)@([^@/]+)\/(.*)$/s
 export const agentRef = (v: string): AgentRef | undefined => { const m = AGENT_RE.exec(v); return m ? { id: m[1]!, machine: m[2]!, name: m[3]! } : undefined }
 export const awayAgent = (r: AgentRef): string => `${r.id}@${r.machine}/${r.name}`
 
-/** "Site, não existe nesta máquina"; a desk of this machine by `deskName`. */
-export function deskWord(v: string, deskName: (id: string) => string = (id) => id): string {
+/** Whether more than one desk of this machine has the name. */
+export type ManyDesks = (name: string) => boolean
+export const manyOf = (desks: readonly { name: string }[]): ManyDesks => (name) => desks.filter((d) => d.name === name).length > 1
+/** "Site, não existe nesta máquina", or "Site, há mais de uma mesa Site nesta máquina"; a desk of this machine by `deskName`. */
+export function deskWord(v: string, deskName: (id: string) => string = (id) => id, many?: ManyDesks): string {
   const name = farName(v)
-  return name === undefined ? deskName(v) : `${name}, ${AWAY.place}`
+  return name === undefined ? deskName(v) : `${name}, ${many?.(name) ? `há mais de uma mesa ${name} nesta máquina` : AWAY.place}`
 }
 /** "Knot, não está nesta máquina"; an agent of this machine by `nameOf`. */
 export function agentWord(v: string, nameOf: (slot: string) => string): string {

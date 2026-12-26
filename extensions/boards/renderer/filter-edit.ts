@@ -7,7 +7,7 @@ import { PAUSE_MANY, STAGE_MANY } from '../../issues/words.ts'
 import {
   RESTS, STAGES, conds, dirName, momRests, momStages, type AgentRole, type Cond, type DateKind, type Filter, type MeFilter, type Rest, type Stage, type TagHow,
 } from '../filter-rules.ts'
-import { agentWord, deskWord, DIR_OFF, farName } from '../away-refs.ts'
+import { agentWord, deskWord, DIR_OFF, farName, manyOf } from '../away-refs.ts'
 import { HERE, NONE } from '../desk-rules.ts'
 import { inBlocks } from './menu-groups.ts'
 
@@ -170,7 +170,7 @@ export function editorRows(k: Cond, ctx: EditorCtx): ContextMenuRow[] {
     rows.push(sw('boards.desk.none', 'monitor', 'Sem mesa', has(NONE), (on) => { ctx.commit(toggleDesk(f(), NONE, on)) }))
     const list = [...ctx.desks()]
     const pin = ctx.pinned()
-    for (const d of [...f().desk ?? [], ...(pin !== undefined && farName(pin) !== undefined ? [pin] : [])]) if (d !== HERE && d !== NONE && !list.some((x) => x.id === d)) list.push({ id: d, name: deskWord(d) })
+    for (const d of [...f().desk ?? [], ...(pin !== undefined && farName(pin) !== undefined ? [pin] : [])]) if (d !== HERE && d !== NONE && !list.some((x) => x.id === d)) list.push({ id: d, name: deskWord(d, undefined, manyOf(ctx.desks())) })
     for (const d of list) rows.push(sw(`boards.desk.${d.id}`, 'monitor', d.name, has(d.id), (on) => { ctx.commit(toggleDesk(f(), d.id, on)) }))
     rows.push({ heading: 'Fixar o quadro' })
     rows.push({ id: 'boards.pin.none', icon: 'push-pin', label: 'Segue a mesa do lugar onde está', checked: ctx.pinned() === undefined, radio: true, dynamic: true, run: () => { ctx.pin(null) } })

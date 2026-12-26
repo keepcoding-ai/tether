@@ -108,7 +108,7 @@ describe('the start', () => {
   for (const [name, spoil] of Object.entries({
     'gone': (p: string) => rm(p),
     'cut short': async (p: string) => writeFile(p, (await readFile(p, 'utf8')).slice(0, 200)),
-    'of another version': async (p: string) => writeFile(p, (await readFile(p, 'utf8')).replace('"v":1', '"v":2')),
+    'of another version': async (p: string) => writeFile(p, (await readFile(p, 'utf8')).replace('"v":2', '"v":1')),
     'with summaries of another shape': async (p: string) => writeFile(p, (await readFile(p, 'utf8')).replace(/"shape":\d+/, '"shape":1')),
     'of another machine': async (p: string) => writeFile(p, (await readFile(p, 'utf8')).replace('machine-a', 'machine-z')),
   })) {

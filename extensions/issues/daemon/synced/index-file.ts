@@ -20,7 +20,7 @@ export interface Stamps { mark: string; own: string }
 
 const Row = z.object({ mark: z.string(), own: z.string(), print: z.string(), summary: Summary, watch: Watch.optional() })
 export type Row = z.infer<typeof Row>
-const IndexOfIssues = z.object({ v: z.literal(1), /** Raised when the same files give another summary. */ shape: z.literal(SUMMARY_SHAPE), machine: z.string(), issues: z.array(Row) })
+const IndexOfIssues = z.object({ /** 2: the summaries say the machines of who is away (`awayOn`), which only this record knows. */ v: z.literal(2), /** Raised when the same files give another summary. */ shape: z.literal(SUMMARY_SHAPE), machine: z.string(), issues: z.array(Row) })
 
 /** The hash of a listing of one issue. The activity of this machine is not in it: only this store writes it, and no summary comes from it. */
 export function markOf(files: readonly SyncedFile[], machine: string): string {
@@ -50,6 +50,6 @@ export function openIndexFiles(o: { io: DaemonIo; root: string; machine: string;
         return []
       }
     },
-    write: (which, issues) => o.io.writeTextAtomic(pathOf(which), `${JSON.stringify({ v: 1, shape: SUMMARY_SHAPE, machine: o.machine, issues: [...issues] } satisfies z.input<typeof IndexOfIssues>)}\n`),
+    write: (which, issues) => o.io.writeTextAtomic(pathOf(which), `${JSON.stringify({ v: 2, shape: SUMMARY_SHAPE, machine: o.machine, issues: [...issues] } satisfies z.input<typeof IndexOfIssues>)}\n`),
   }
 }

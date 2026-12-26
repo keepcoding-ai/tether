@@ -6,7 +6,7 @@
 // screen ("esta mesa" is the place's), so `passes` lets it through and the screen applies desk-rules.ts `passesDesk` on what it shows.
 import type { Summary } from '../issues/schema.ts'
 import { toHere, ownerHere } from '../issues/away-rules.ts'
-import { agentRef, agentWord, deskWord, DIR_OFF, farName } from './away-refs.ts'
+import { agentRef, agentWord, deskWord, DIR_OFF, farName, type ManyDesks } from './away-refs.ts'
 import { HERE, NONE } from './desk-rules.ts'
 import { PAUSE_MANY, STAGE_MANY, TAG_WORD } from '../issues/words.ts'
 
@@ -127,11 +127,12 @@ const TEST: { [K in Cond]: Test<K> } = {
   me: (s, v) => (v === 'q' ? s.questions > 0 : v === 'd' ? s.delivered > 0 && s.to === 'user' : s.withYou > 0),
   agent: (s, v) => {
     // An agent here and one of another machine may have the same id: each only matches on its own side.
-    const owner = { id: s.owner, here: ownerHere(s) !== undefined }, to = { id: s.to, here: toHere(s) !== undefined }
-    // The issue does not say where its opener is: it is away for sure only when it is the owner, and the owner is.
-    const opened = { id: s.openedBy, here: s.openedBy !== s.owner || owner.here }
+    const on = s.awayOn
+    const owner = { id: s.owner, here: ownerHere(s) !== undefined, on: on?.owner }, to = { id: s.to, here: toHere(s) !== undefined, on: on?.to }
+    // A summary that names no machine says nothing of where its opener is: away for sure only when it is the owner, and the owner is.
+    const opened = { id: s.openedBy, here: on ? on.openedBy === undefined : s.openedBy !== s.owner || owner.here, on: on?.openedBy }
     const who = v.role === 'any' ? [owner, to, opened] : [v.role === 'owner' ? owner : v.role === 'to' ? to : opened]
-    const hit = v.v.some((a) => { const away = agentRef(a); return who.some((w) => (away ? !w.here && w.id === away.id : w.here && w.id === a)) })
+    const hit = v.v.some((a) => { const away = agentRef(a); return who.some((w) => (away ? !w.here && w.id === away.id && (w.on ?? away.machine) === away.machine : w.here && w.id === a)) })
     return v.not ? !hit : hit
   },
   tags: (s, v) => (v.how === 'all' ? v.v.every((t) => s.tags.includes(t)) : v.how === 'none' ? !v.v.some((t) => s.tags.includes(t)) : v.v.some((t) => s.tags.includes(t))),
@@ -168,7 +169,7 @@ const MONTHS = 'jan fev mar abr mai jun jul ago set out nov dez'.split(' ')
 const isoBr = (s: string | undefined): string => (s ? `${Number(s.slice(8))} ${MONTHS[Number(s.slice(5, 7)) - 1] ?? ''}` : '')
 const DATE_SAY: Record<string, string> = { '0': 'hoje', '7': 'nos últimos 7 dias', '30': 'nos últimos 30 dias', '>7': 'há mais de 7 dias', '>30': 'há mais de 30 dias' }
 
-type Say<K extends Cond> = (v: NonNullable<Filter[K]>, name: (slot: string) => string, deskName: (id: string) => string) => string
+type Say<K extends Cond> = (v: NonNullable<Filter[K]>, name: (slot: string) => string, deskName: (id: string) => string, many: ManyDesks | undefined) => string
 const SAY: { [K in Cond]: Say<K> } = {
   me: (v) => ({ any: 'que esperam por você', q: 'com pergunta para você', d: 'com entrega para você' })[v],
   agent: (v, name) => {
@@ -179,7 +180,7 @@ const SAY: { [K in Cond]: Say<K> } = {
   },
   tags: (v) => `${v.how === 'none' ? 'sem ' : 'com '}${v.v.length > 1 ? `as ${TAG_WORD.many} ` : `a ${TAG_WORD.one} `}${(v.how === 'all' ? both : alt)(v.v)}`,
   dir: (v) => `${v.length > 1 ? 'dos projetos ' : 'do projeto '}${alt(v.map(dirName))}${v.every((d) => farName(d) !== undefined) ? ` (${DIR_OFF})` : ''}`,
-  desk: (v, _name, deskName) => alt(v.map((d) => (d === HERE ? 'desta mesa' : d === NONE ? 'sem mesa' : `da mesa ${deskWord(d, deskName)}`))),
+  desk: (v, _name, deskName, many) => alt(v.map((d) => (d === HERE ? 'desta mesa' : d === NONE ? 'sem mesa' : `da mesa ${deskWord(d, deskName, many)}`))),
   date: (v) => (v.k === 'range'
     ? `${v.by === 'opened' ? 'abertas ' : 'mexidas '}${v.a && v.b ? `de ${isoBr(v.a)} a ${isoBr(v.b)}` : v.a ? `desde ${isoBr(v.a)}` : `até ${isoBr(v.b)}`}`
     : `${v.by === 'opened' ? 'abertas ' : v.k[0] === '>' ? 'paradas ' : 'mexidas '}${DATE_SAY[v.k]}`),
@@ -196,8 +197,8 @@ const SAY: { [K in Cond]: Say<K> } = {
   text: (v) => `com ${both(v.trim().split(/\s+/).map((w) => `“${w}”`))}`,
 }
 
-/** The filter as a sentence: "que esperam por você, com a etiqueta x, em aberto". `names` gives the name of a slot id. */
-export function lineOf(f: Filter, names: (slot: string) => string, deskName: (id: string) => string = (id) => id): string {
-  const parts = conds(f).map((k) => (SAY[k] as Say<Cond>)(f[k] as never, names, deskName))
+/** The filter as a sentence: "que esperam por você, com a etiqueta x, em aberto". `names` gives the name of a slot id. `many`: which names more than one desk here has. */
+export function lineOf(f: Filter, names: (slot: string) => string, deskName: (id: string) => string = (id) => id, many?: ManyDesks): string {
+  const parts = conds(f).map((k) => (SAY[k] as Say<Cond>)(f[k] as never, names, deskName, many))
   return parts.join(', ') || 'todas as issues, sem filtro'
 }

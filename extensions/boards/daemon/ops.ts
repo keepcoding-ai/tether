@@ -13,6 +13,7 @@ import { BoardError, readArgs, type BoardRecord } from '../schema.ts'
 import { ownerHere } from '../../issues/away-rules.ts'
 import type { Summary } from '../../issues/schema.ts'
 import { issueNamed, issueNo, STAGE_NAME } from '../../issues/words.ts'
+import type { ManyDesks } from '../away-refs.ts'
 import type { Focus } from './focus.ts'
 import { firstPage, scanSummaries } from './listing.ts'
 import { listInSight, type OrderNotices } from './order-notice.ts'
@@ -32,6 +33,8 @@ export interface BoardsCtx { store: BoardsStore; door: BoardDoor; watches: Watch
   env?: Env
   /** The name of a slot id, for the sentence of a filter. */
   names?: (slot: string) => string
+  /** The names more than one desk here has. */
+  manyDesks?: ManyDesks
   /** An agent by slot id, else by a name only one live agent has (the verbs say "knot"); undefined when there is none. */
   agents?: (ref: string) => { id: string; name: string } | undefined
   /** What the screen told: the board touched last and what is chosen in each list. Memory only. */

@@ -79,6 +79,10 @@ export function openView(id: string, texts: ReadonlyMap<string, string>, local: 
   const { desk, channel: room, ...bare } = parts.issue
   const deskHere = desk !== undefined && local.desk?.name === desk
   const other = (machine: string | undefined): true | undefined => (machine !== undefined && machine !== self ? true : undefined)
+  const on = (who: string | undefined, machine: string | undefined): string | undefined => (who !== undefined && who !== USER && other(machine) ? machine : undefined)
+  // Whoever opened it was on the machine the issue was born on: `registro.json` says which.
+  const [owner, to, openedBy] = [on(bare.owner, parts.panes.owner), on(bare.to, parts.panes.to), on(bare.openedBy, parts.machine)]
+  const awayOn: Summary['awayOn'] = owner || to || openedBy ? { ...(owner ? { owner } : {}), ...(to ? { to } : {}), ...(openedBy ? { openedBy } : {}) } : undefined
   const away = awayOf({
     owner: other(parts.panes.owner), to: other(parts.panes.to), desk: deskHere ? undefined : desk,
     // Whether the channel is here changes with no change in the issue: memory.ts takes this out as the summary leaves, when it is.
@@ -93,7 +97,7 @@ export function openView(id: string, texts: ReadonlyMap<string, string>, local: 
   // twice. With no agent as owner, it is the one where the issue was born.
   const clockAt = issue.owner === undefined || issue.owner === USER ? parts.machine : parts.panes.owner ?? parts.machine
   const watch = other(clockAt) ? undefined : watchOf(issue, doc, plan)
-  return { issue, description: parts.description, doc, summary: summaryOf(issue, doc, plan), ...(watch ? { watch } : {}), files, problems: [...parts.problems, ...problems], parts, local }
+  return { issue, description: parts.description, doc, summary: { ...summaryOf(issue, doc, plan), ...(awayOn ? { awayOn } : {}) }, ...(watch ? { watch } : {}), files, problems: [...parts.problems, ...problems], parts, local }
 }
 
 /** The parts an act has to write, in the order to write them, and what stays here. */

@@ -41,7 +41,7 @@ const BORN = 'Without a filter, a new board shows the issues of the desk you are
 const DESK = 'Pin the board to a desk (the desk id): "this desk" then means that one wherever the board opens. Without it the board follows the desk of the place it is open in.'
 
 const nameOfSlot = (c: ops.BoardsCtx) => (slot: string): string => c.names?.(slot) ?? slot
-const filterLine = (c: ops.BoardsCtx, b: BoardRecord): string => lineOf(b.filter, nameOfSlot(c))
+const filterLine = (c: ops.BoardsCtx, b: BoardRecord): string => lineOf(b.filter, nameOfSlot(c), undefined, c.manyDesks)
 const linkOf = (id: string): string => boardUrl(id)
 const OPEN_HOW = (id: string): string => `Para abrir na tela: node "$TETHER_CLI" focus ${linkOf(id)} --pad desk|panel|global.`
 
@@ -55,7 +55,7 @@ const idOf = (ref: string): string => {
 const boardIdOf = (c: ops.BoardsCtx, ref: string | undefined): string => (ref !== undefined && ref.trim() !== '' ? idOf(ref) : ops.lastBoardId(c))
 const boardOf = (c: ops.BoardsCtx, ref: string | undefined): BoardRecord => ops.readBoardRecord(c, { id: boardIdOf(c, ref) })
 
-const head = (c: ops.BoardsCtx, b: BoardRecord): string => `quadro ${b.id} ${JSON.stringify(b.name)} · ${b.view}${b.pinDesk ? ` · fixado na mesa ${deskWord(b.pinDesk)}` : ''} · rev ${b.rev}`
+const head = (c: ops.BoardsCtx, b: BoardRecord): string => `quadro ${b.id} ${JSON.stringify(b.name)} · ${b.view}${b.pinDesk ? ` · fixado na mesa ${deskWord(b.pinDesk, undefined, c.manyDesks)}` : ''} · rev ${b.rev}`
 const dataOf = (c: ops.BoardsCtx, b: BoardRecord): Record<string, unknown> => ({
   board: b.id, name: b.name, view: b.view, filter: b.filter, filterText: filterLine(c, b), group: b.grp ?? 'none', narrow: b.kn ?? 'horizontal', ...b.pinDesk ? { desk: b.pinDesk } : {}, rev: b.rev, url: linkOf(b.id),
 })
@@ -89,7 +89,7 @@ export const BOARD_VERBS: readonly BoardVerbDef[] = [
       const { boards, broken } = ops.listBoards(c, a)
       const lines = [
         boards.length === 0 ? 'Nenhum quadro.' : `${boards.length} quadro${boards.length === 1 ? '' : 's'}:`,
-        ...boards.map((b) => `${b.id} ${JSON.stringify(b.name)} · ${b.view}${b.pinDesk ? ` · mesa ${deskWord(b.pinDesk)}` : ''} · ${filterLine(c, b)}`),
+        ...boards.map((b) => `${b.id} ${JSON.stringify(b.name)} · ${b.view}${b.pinDesk ? ` · mesa ${deskWord(b.pinDesk, undefined, c.manyDesks)}` : ''} · ${filterLine(c, b)}`),
         ...broken.length > 0 ? [`${broken.length} arquivo(s) de quadro ficaram fora da lista por serem inválidos: ${broken.map((x) => x.id).join(', ')}.`] : [],
       ]
       return ok(lines.join('\n'), { total: boards.length, boards: boards.map((b) => ({ board: b.id, name: b.name, view: b.view, filterText: filterLine(c, b), url: linkOf(b.id) })), broken })

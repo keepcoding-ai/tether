@@ -1,7 +1,8 @@
 // A board as the files that travel between the person's machines, and back. Pure; daemon only (the record's door has zod).
 //
 //   registros/<id>/entregas/<machine>.json   the deliveries to the agents of that machine: only it writes the file
-//   registros/<id>/partes/filtro.json        the filter, and the desk the board is pinned to (`pin`): it says what "esta mesa" cuts
+//   registros/<id>/partes/filtro.json        the filter
+//                         mesa.json          the desk the board is pinned to (`pin`)
 //                         nome.json          the name; `removed` when the person removed the board
 //                         ordem.json         the board's own order of the list
 //                         vista.json         how it is looked at: view, grp, kn, look, moments
@@ -27,7 +28,7 @@ export interface Place {
 }
 
 type Raw = Record<string, unknown>
-export const PARTS = ['filtro', 'nome', 'ordem', 'vista'] as const
+export const PARTS = ['filtro', 'mesa', 'nome', 'ordem', 'vista'] as const
 export type PartName = (typeof PARTS)[number]
 type Parts = Record<PartName, Raw>
 type Files = ReadonlyMap<string, Uint8Array>
@@ -96,8 +97,8 @@ export function partsOf(b: BoardRecord, here: Place): Parts {
       ...(agent ? { agent: { ...agent, v: agent.v.map((a) => agentOut(a, here)) } } : {}),
       ...(desk ? { desk: unique(desk.map((d) => deskOut(d, here))) } : {}),
       ...(dir ? { dir: unique(dir.map(dirName)) } : {}),
-      ...(b.pinDesk === undefined ? {} : { pin: deskOut(b.pinDesk, here) }),
     },
+    mesa: { pin: b.pinDesk === undefined ? undefined : deskOut(b.pinDesk, here) },
     nome: { name: b.name },
     ordem: { order: b.order },
     vista: { grp: b.grp, kn: b.kn, look: b.look, moments: b.moments, view: b.view },
@@ -166,9 +167,10 @@ export function boardOf(id: string, files: Files, mine: BoardRecord | undefined,
   const [record, name] = [parse(files, RECORD), parse(files, partPath('nome'))]
   if (!record || !name) return 'waiting'
   if (name.removed) return 'removed'
-  const [filter, order, view] = (['filtro', 'ordem', 'vista'] as const).map((p) => parse(files, partPath(p)))
-  if (!filter || !order || !view) return 'waiting'
-  const { v: _, pin, agent, desk, dir, ...rest } = filter
+  const [filter, desks, order, view] = (['filtro', 'mesa', 'ordem', 'vista'] as const).map((p) => parse(files, partPath(p)))
+  if (!filter || !desks || !order || !view) return 'waiting'
+  const { v: _, agent, desk, dir, ...rest } = filter
+  const { pin } = desks
   const texts = (x: unknown): string[] => (Array.isArray(x) ? x.filter((t): t is string => typeof t === 'string') : [])
   const who = agent as { v?: unknown } | undefined
   const hands = [...files.keys()].filter((p) => p.startsWith(HANDS)).sort().map((p) => {
@@ -215,7 +217,7 @@ export function besideOf(lost: BoardRecord, here: Place): BoardRecord {
   const id = `b_${BigInt(`0x${digest([lost.id, partSaid(nome), partSaid(filtro)].join('\0')).slice(0, 24)}`).toString(36).padStart(7, '0').slice(-7)}`
   return { ...rest, id, name: otherName(lost.name), rev: 1 }
 }
-/** The parts whose loss makes another board; how it is looked at and its order are made again with a gesture. */
+/** The parts whose loss makes another board; how it is looked at, its order and its desk are made again with a gesture. */
 const KEPT_PARTS = ['nome', 'filtro'] as const
 /** Whether `ours` lost a name or a filter to `theirs`. */
 export const losesTo = (ours: BoardRecord, theirs: BoardRecord, here: Place): boolean => {
@@ -240,7 +242,7 @@ export function mergeBoards(ours: BoardRecord, theirs: BoardRecord, base: PartHa
   const look = from('vista')
   const hands = [...ownHands(ours.hands ?? []), ...(theirs.hands ?? []).filter(handAway)]
   const board = {
-    ...ours, name: from('nome').name, filter: from('filtro').filter, pinDesk: from('filtro').pinDesk, order: from('ordem').order,
+    ...ours, name: from('nome').name, filter: from('filtro').filter, pinDesk: from('mesa').pinDesk, order: from('ordem').order,
     view: look.view, grp: look.grp, kn: look.kn, look: look.look, moments: look.moments,
     hands: hands.length > 0 ? hands : undefined, updated: theirs.updated, rev: ours.rev + 1,
   }
