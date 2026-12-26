@@ -540,6 +540,36 @@ describe('the person\'s requests', () => {
     assert.notEqual(ref.state().doc, doc)
   })
 
+  test('the two versions: the list is asked and unwrapped; a choice goes with what she was shown, and its text only when she wrote one', async () => {
+    const { fake, client } = setup()
+    fake.handlers.set('conflicts', () => ({ conflicts: [{ id: 'l1' }] }))
+    assert.deepEqual(await client.conflicts(ISSUE_ID), [{ id: 'l1' }])
+    fake.handlers.set('choose', () => ({ acted: true }))
+    await client.choose(ISSUE_ID, { id: 'l1', shown: 'abc' }, 'keep')
+    await client.choose(ISSUE_ID, { id: 'l1', shown: 'abc' }, 'join', 'as duas')
+    assert.deepEqual(fake.calls.slice(-3).map((c) => [c.name, c.args]), [
+      ['conflicts', { issue: ISSUE_ID }],
+      ['choose', { issue: ISSUE_ID, conflict: 'l1', choice: 'keep', shown: 'abc' }],
+      ['choose', { issue: ISSUE_ID, conflict: 'l1', choice: 'join', shown: 'abc', text: 'as duas' }],
+    ])
+  })
+
+  test('a refused choice is said in the screen\'s words, with its code; any other failure keeps the daemon\'s', async () => {
+    const { fake, client } = setup()
+    const said = async (code: string): Promise<string> => {
+      fake.handlers.set('choose', () => { throw refusal(code, 'o motivo do daemon') })
+      const e = await client.choose(ISSUE_ID, { id: 'l1', shown: 'abc' }, 'take').then(() => assert.fail('refused'), (x: unknown) => x as IssueRequestError)
+      assert.ok(e instanceof IssueRequestError)
+      assert.equal(e.code, code)
+      return e.message
+    }
+    assert.equal(await said('conflict-changed'), 'A versão que está valendo mudou agora. Veja de novo antes de escolher.')
+    assert.match(await said('no-conflict'), /^Esta escolha não espera mais/)
+    assert.match(await said('empty-text'), /vazio/)
+    assert.match(await said('long-text'), /Encurte-o/)
+    assert.match(await said('bad-state'), /^Não consegui gravar a sua escolha .*o motivo do daemon$/)
+  })
+
   test('the person\'s id is the daemon\'s', () => assert.equal(PERSON.id, 'user'))
 })
 

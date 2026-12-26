@@ -9,6 +9,7 @@
 import type { OfflineRetry } from '../../../app/renderer/door/ext-requests.ts'
 import { isOffline } from '../../../app/renderer/door/ext-requests.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
+import type { Choice, Conflict } from '../conflict-rules.ts'
 import type { AppListArgs, ArgsOf, ChangedItem, Deliverable, IssueDocument, IssueEvent, PlanItem, Question, Stage, Summary, WorkflowEvent } from '../schema.ts'
 import { applyEvent, newerSummary, reconcile } from './doc-rules.ts'
 import type { SharedInfo } from './wf-rules.ts'
@@ -74,7 +75,19 @@ const WHAT: Record<string, string> = {
   resolve: 'resolver a pergunta', discuss: 'falar com o agente', approve: 'aprovar', return: 'devolver', close: 'fechar a issue', reopen: 'reabrir a issue', link: 'copiar o link',
   activity: 'ler o histórico', channel: 'ligar a issue ao canal', desk: 'levar a issue para uma mesa',
   suspend: 'suspender a issue', hibernate: 'hibernar a issue', resume: 'retomar a issue', seen: 'marcar a pausa como vista', 'vision-seen': 'marcar a mudança da visão como vista', 'vision-restore': 'voltar a visão como estava',
+  conflicts: 'ler as duas versões', choose: 'gravar a sua escolha',
   block: 'gravar o trecho do item', workflow: 'mudar o workflow', 'workflow-list': 'ler os workflows compartilhados', 'workflow-save': 'salvar o workflow como compartilhado', 'workflow-remove': 'apagar o workflow compartilhado', 'workflow-uses': 'ler quem usa o workflow', 'workflow-rename': 'renomear o workflow compartilhado', 'workflow-duplicate': 'duplicar o workflow compartilhado', 'workflow-bring': 'trazer a mudança da cópia para o modelo', attach: 'anexar o arquivo', detach: 'tirar o anexo', path: 'achar a pasta dos anexos',
+}
+
+/**
+ * What a refused choice between two versions says beside its card: short, and always that nothing was written. A code that is not here
+ * has the daemon's own words.
+ */
+export const CHOICE_REFUSED: Readonly<Record<string, string>> = {
+  'conflict-changed': 'A versão que está valendo mudou agora. Veja de novo antes de escolher.',
+  'no-conflict': 'Esta escolha não espera mais: já foi feita, ou as duas versões ficaram iguais. Nada foi gravado agora.',
+  'empty-text': 'O texto está vazio. Escreva o que fica das duas, ou escolha uma delas. Nada foi gravado.',
+  'long-text': 'O texto passou do tamanho que cabe. Encurte-o e grave de novo. Nada foi gravado.',
 }
 
 /** The daemon's refusal already names cause, data and what to do; the client adds what was being done and to which issue. */
@@ -508,6 +521,17 @@ export class IssuesClient {
   seeVisionChange(issue: string, at: string): Promise<ActResult> { return this.call('vision-seen', issue, { issue, at }) }
   /** Puts the vision back as it was before that change; refused when there is none (`bad-state`) or a newer one than `at` (`vision-changed-again`). */
   restoreVision(issue: string, at: string): Promise<ActResult> { return this.call('vision-restore', issue, { issue, at }) }
+  /** The choices between two versions of a part that wait for the person on this machine, read now; asked only when the summary counts some. */
+  async conflicts(issue: string): Promise<Conflict[]> { return (await this.call<{ conflicts: Conflict[] }>('conflicts', issue, { issue })).conflicts }
+  /** The person chose. `c`: the conflict as she saw it (what changed since is refused, `conflict-changed`); `text`: what she wrote from both, with `join`. */
+  async choose(issue: string, c: Pick<Conflict, 'id' | 'shown'>, choice: Choice, text?: string): Promise<ActResult> {
+    try { return await this.call('choose', issue, { issue, conflict: c.id, choice, shown: c.shown, ...(text === undefined ? {} : { text }) }) } catch (e) {
+      const said = e instanceof IssueRequestError ? CHOICE_REFUSED[e.code] : undefined
+      if (said === undefined) throw e
+      const { act, code, offline } = e as IssueRequestError
+      throw new IssueRequestError(act, issue, code, said, offline)
+    }
+  }
   /** The markdown block of an item, read now (the item's own `read`); "" when it has none. Asked only when the person opens it. */
   async block(issue: string, item: string): Promise<string> {
     const r = await this.call<{ block?: string }>('read', issue, { issue, item })
