@@ -13,7 +13,7 @@
 //
 // Security: 127.0.0.1 only; every request carries `Authorization: Bearer <key>` and the key is the slot's own (granted by the
 // launch middleware, compared in constant time over sha256 digests, revoked when the agent exits). A request with an Origin
-// header is refused (no browser page may drive it, whatever it guesses). The host keeps only the digest; no log line carries
+// header is refused (no browser page may drive it, whatever it guesses). The one route with no key is `proof`, off by default. The host keeps only the digest; no log line carries
 // a key or a message body.
 //
 // A swap of tetherd (a crash, a kill, an update: the panes live on in tether-ptyd and the next tetherd adopts them): with
@@ -125,6 +125,12 @@ export interface McpHttpHostOptions {
    * or on the one it opens later. Its other requests get 409, not the 404 that asks a client to start again.
    */
   replaced?: unknown
+  /**
+   * Opens `POST /mcp/<slotId>/proof`, the one route that asks for no key: the answer to a client that wants to know who listens
+   * here before it sends its key. `asked` is the request's JSON; undefined = 400. It must not tell whether the slot exists.
+   * Without this option the route does not exist.
+   */
+  proof?: (slotId: string, asked: unknown, port: number) => object | undefined
   /** Keeps the grants across a swap of tetherd; then the host is opened with `start`. */
   persist?: McpPersist
 }
@@ -174,6 +180,9 @@ const REPLACED_MAX = 8
 const LOST_AFTER_MS = 45_000
 const PORT_WAIT_MS = 3_000
 const PORT_RETRY_MS = 150
+/** A request for a proof comes from anyone: small and quick, or dropped. */
+const PROOF_BODY_MAX = 512
+const PROOF_TIMEOUT_MS = 5_000
 
 function sseWrite(res: ServerResponse, msg: string): void {
   if (!res.writableEnded && !res.destroyed) res.write(`event: message\ndata: ${msg}\n\n`)
@@ -425,8 +434,25 @@ export class McpHttpHost {
     return timingSafeEqual(hash, s.keyHash) ? s : undefined
   }
 
+  /** `McpHttpHostOptions.proof`. False when the request is for another route. */
+  private async prove(req: IncomingMessage, res: ServerResponse): Promise<boolean> {
+    const m = this.opts.proof && req.method === 'POST' ? /^\/mcp\/([^/?#]+)\/proof$/.exec(req.url ?? '') : null
+    if (!m) return false
+    const timer = setTimeout(() => req.destroy(), PROOF_TIMEOUT_MS)
+    let answer: object | undefined
+    try {
+      const slotId = decodeURIComponent(m[1]!)
+      const asked: unknown = JSON.parse(await this.body(req, PROOF_BODY_MAX))
+      if (this.portNo !== undefined) answer = this.opts.proof!(slotId, asked, this.portNo)
+    } catch { /* not a request for a proof */ } finally { clearTimeout(timer) }
+    if (answer) res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(answer))
+    else res.writeHead(400).end()
+    return true
+  }
+
   private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     if (req.headers.origin !== undefined) { res.writeHead(403).end(); return }
+    if (await this.prove(req, res)) return
     const slot = this.authorize(req)
     // One answer for "no such slot" and "wrong key": a caller learns nothing about which slots exist.
     if (!slot) { res.writeHead(401, { 'www-authenticate': 'Bearer' }).end(); return }
@@ -516,8 +542,7 @@ export class McpHttpHost {
     this.toServer(slot, live, text, msg)
   }
 
-  private body(req: IncomingMessage): Promise<string> {
-    const max = this.opts.maxBodyBytes ?? 32 * 1024 * 1024
+  private body(req: IncomingMessage, max = this.opts.maxBodyBytes ?? 32 * 1024 * 1024): Promise<string> {
     return new Promise((resolve, reject) => {
       const parts: Buffer[] = []
       let n = 0

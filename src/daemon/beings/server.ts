@@ -9,8 +9,15 @@
 // that does not read is not written to: it goes on from its cursor, out of the log, when it reads again.
 //
 // It listens only while some being is registered, on the port it had before when that one is free, and tells the address in
-// <home>/beings/endpoint.json, which the clients read at each reconnect. The file goes when the server closes, so no client
-// sends its key to whoever took the port. No timer and no scan per being: what an event costs is its own being's.
+// <home>/beings/endpoint.json, which the clients read at each reconnect. The file goes when the server closes, but
+// a crash leaves it, and another program may then have the port. So the client asks for a proof before it sends its key:
+//
+//   client -> POST /mcp/<beingId>/proof { nonce: cn }     cn: 32 random bytes, hex; no key in the request
+//   server -> 200 { nonce: sn, proof }                    proof = HMAC(sha256(key), "tether-being-server\n" + beingId + "\n" + port
+//                                                                 + "\n" + cn + "\n" + sn)
+//
+// `port` is the one listened on here and the one the client dialed: a program at another port cannot pass this answer on as its own.
+// No timer and no scan per being: what an event costs is its own being's.
 import { mkdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
@@ -18,6 +25,7 @@ import { removeBusy, writeAtomic } from '../../exec/atomic-write-async.ts'
 import { toolNameOf, toolResultOf } from '../door/mcp.ts'
 import type { VerbRegistry } from '../door/verbs.ts'
 import { McpHttpHost, type McpBackend, type McpEventStream, type McpTransport } from '../mcp-http.ts'
+import { isNonce, newNonce } from '../pipe-key.ts'
 import { LEGACY_REVISIONS } from '../ronda-channel.ts'
 import { beingCaller } from './caller.ts'
 import { BeingEventLog, formatCursor, parseCursor, type EventStamp } from './event-log.ts'
@@ -107,6 +115,11 @@ export class BeingServer {
       log: opts.log,
       events: (id, stream, lastEventId) => this.follow(id, stream, lastEventId),
       replaced: { jsonrpc: '2.0', method: BEING_REPLACED, params: {} },
+      proof: (id, asked, port) => {
+        if (!isPlainObject(asked) || !isNonce(asked.nonce)) return undefined
+        const nonce = newNonce()
+        return { nonce, proof: opts.registry.serverProof(id, port, asked.nonce, nonce) }
+      },
     })
   }
 

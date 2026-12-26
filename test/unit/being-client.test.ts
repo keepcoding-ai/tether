@@ -1,7 +1,8 @@
 // The reference client of the beings (clients/being/) against a fake server: what it hands over, in which order, and what it
-// remembers across drops and restarts.
+// remembers across drops and restarts. And whom it gives its key to: only a server that proved to be the tether.
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
+import { createHash, createHmac, randomBytes } from 'node:crypto'
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -23,13 +24,33 @@ async function until(done: () => boolean | Promise<boolean>, ms: number, what: s
 }
 
 const KEY = 'a1b2c3d4'
+const sha256 = (key: string): Buffer => createHash('sha256').update(key).digest()
+const proofOf = (key: string, port: number, cn: string, sn: string): string =>
+  createHmac('sha256', sha256(key)).update(`tether-being-server\nbeing-ana\n${port}\n${cn}\n${sn}`).digest('hex')
+async function bodyOf(req: IncomingMessage): Promise<string> {
+  let text = ''
+  for await (const c of req) text += c
+  return text
+}
 const event = (n: number): string => `event: message\nid: e-${n}\ndata: ${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/tether/event', params: { id: `e-${n}`, kind: 'notice', body: `n${n}` } })}\n\n`
 
 async function fake(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), 'being-client-'))
-  const state = { stream: undefined as ServerResponse | undefined, session: 0, resumed: [] as (string | undefined)[], paths: new Set<string>(), log: [] as number[], key: KEY }
+  const state = { stream: undefined as ServerResponse | undefined, session: 0, resumed: [] as (string | undefined)[], paths: new Set<string>(), hosts: new Set<string>(), nonces: [] as string[], log: [] as number[], key: KEY, redirect: undefined as string | undefined }
   const answer = (req: IncomingMessage, res: ServerResponse): void => {
     state.paths.add(req.url!)
+    state.hosts.add(req.headers.host!)
+    if (req.url!.endsWith('/proof')) {
+      assert.equal(req.headers.authorization, undefined)
+      void bodyOf(req).then(text => {
+        const cn = JSON.parse(text).nonce as string
+        const nonce = randomBytes(32).toString('hex')
+        state.nonces.push(cn)
+        res.writeHead(200).end(JSON.stringify({ nonce, proof: proofOf(state.key, port, cn, nonce) }))
+      })
+      return
+    }
+    if (state.redirect) { res.writeHead(307, { location: state.redirect }).end(); return }
     if (req.headers.authorization !== `Bearer ${state.key}`) { res.writeHead(401).end(); return }
     if (req.method === 'GET') {
       const after = req.headers['last-event-id'] as string | undefined
@@ -54,9 +75,11 @@ async function fake(t: TestContext) {
   }
   const server = createServer(answer)
   await new Promise<void>(r => server.listen(0, '127.0.0.1', r))
+  const port = (server.address() as AddressInfo).port
   const endpointFile = join(dir, 'endpoint.json')
   const keyFile = join(dir, 'being-ana.key')
-  writeFileSync(endpointFile, JSON.stringify({ v: 1, url: `http://localhost:${(server.address() as AddressInfo).port}` }))
+  const address = (at: number): void => writeFileSync(endpointFile, JSON.stringify({ v: 1, url: `http://localhost:${at}` }))
+  address(port)
   writeFileSync(keyFile, `${KEY}\n`)
   const clients: Client[] = []
   t.after(() => { for (const c of clients) c.stop(); server.closeAllConnections(); server.close() })
@@ -67,11 +90,33 @@ async function fake(t: TestContext) {
     return c
   }
   const push = (n: number): void => { state.log.push(n); state.stream!.write(event(n)) }
-  return { state, store, client, push, keyFile }
+  return { state, store, client, push, keyFile, port, address }
+}
+
+/** Another program at the address: records every request and answers as told. */
+async function stranger(t: TestContext, answer: (req: IncomingMessage, res: ServerResponse, body: string) => unknown) {
+  const seen: { url: string; headers: IncomingMessage['headers']; body: string }[] = []
+  const server = createServer((req, res) => {
+    void bodyOf(req).then(body => { seen.push({ url: req.url!, headers: req.headers, body }); return answer(req, res, body) }).catch(() => res.destroy())
+  })
+  await new Promise<void>(r => server.listen(0, '127.0.0.1', r))
+  t.after(() => { server.closeAllConnections(); server.close() })
+  return { seen, port: (server.address() as AddressInfo).port }
+}
+
+/** No request carried the key, its digest or an Authorization header, and only challenges came. */
+function gotNoKey(seen: { url: string; headers: IncomingMessage['headers']; body: string }[]): void {
+  assert.ok(seen.length > 0)
+  for (const r of seen) {
+    assert.equal(r.headers.authorization, undefined)
+    assert.equal(r.url, '/mcp/being-ana/proof')
+    const all = JSON.stringify(r)
+    assert.ok(!all.includes(KEY) && !all.includes(sha256(KEY).toString('hex')))
+  }
 }
 
 test('events come one at a time, in order, without repeats, and the cursor follows the handler', async t => {
-  const { state, store, client, push } = await fake(t)
+  const { state, store, client, push, port } = await fake(t)
   const got: string[] = []
   let running = 0
   const c = client({
@@ -87,7 +132,8 @@ test('events come one at a time, in order, without repeats, and the cursor follo
   push(1); push(2); push(2); push(3)
   await until(async () => await store.load() === 'e-3', 5000, 'the last cursor')
   assert.deepEqual(got, ['e-1 after e-0', 'e-2 after e-1', 'e-3 after e-2'])
-  assert.deepEqual([...state.paths], ['/mcp/being-ana'])
+  assert.deepEqual([...state.paths], ['/mcp/being-ana/proof', '/mcp/being-ana'])
+  assert.deepEqual([...state.hosts], [`127.0.0.1:${port}`], 'never the other address of localhost')
 })
 
 test('a new client goes on from the saved cursor, and a crash before the save repeats the event', async t => {
@@ -132,11 +178,78 @@ test('it comes back by itself: a lost session, a new key and a silent link, and 
   assert.equal((await c.call('echo')).content[0].text, 'echo')
   state.key = 'ffff0000'
   state.stream!.end()
-  await until(() => reasons.some(r => r.includes('401')), 5000, 'the old key refused')
+  await until(() => reasons.some(r => r.startsWith('refused') && r.includes('foi trocada')), 5000, 'the old key proves nothing')
   writeFileSync(keyFile, 'ffff0000')
   const before = state.resumed.length
   await until(() => state.resumed.length >= before + 2, 8000, 'back, then dropped again for silence')
   assert.ok(reasons.some(r => r.includes('mudo')), reasons.join('; '))
   assert.equal(state.resumed.at(-1), 'e-0')
   assert.ok(!reasons.join().includes(KEY) && !reasons.join().includes('ffff0000'))
+  assert.ok(state.nonces.length >= 4)
+  assert.equal(new Set(state.nonces).size, state.nonces.length, 'a fresh nonce for each connection')
+})
+
+test('a server that cannot prove itself never gets the key, and the tether is found once the address is right', async t => {
+  const hex = (): string => randomBytes(32).toString('hex')
+  const cases: [string, RegExp, (req: IncomingMessage, res: ServerResponse, body: string) => unknown][] = [
+    ['a wrong proof', /a prova não confere/, (_q, res) => res.end(JSON.stringify({ nonce: hex(), proof: hex() }))],
+    ['a short proof', /não é a do tether/, (_q, res) => res.end(JSON.stringify({ nonce: hex(), proof: '' }))],
+    ['no JSON', /não é a do tether/, (_q, res) => res.end('ok')],
+    ['an answer with no end', /não é a do tether/, (_q, res) => { res.write('x'.repeat(5000)) }],
+    ['a tether with no such route', /antiga demais/, (_q, res) => res.writeHead(401).end()],
+    ['404', /antiga demais/, (_q, res) => res.writeHead(404).end()],
+    ['500', /respondeu 500/, (_q, res) => res.writeHead(500).end()],
+    ['silence', /a tempo/, () => {}],
+  ]
+  for (const [name, why, answer] of cases) {
+    await t.test(name, async t => {
+      const { client, address, port, state } = await fake(t)
+      const { seen, port: other } = await stranger(t, answer)
+      address(other)
+      const states: string[] = []
+      const online = client({ silenceMs: 500, onState: (s: string, r?: string) => { states.push(`${s} ${r ?? ''}`) } }).start()
+      await until(() => states.filter(s => s.startsWith('refused')).length >= 2, 5000, 'refused, tried again')
+      assert.equal(state.paths.size, 0)
+      assert.match(states.find(s => s.startsWith('refused'))!, why)
+      assert.ok(!states.some(s => s.startsWith('online')))
+      address(port)
+      await online
+      gotNoKey(seen)
+      assert.ok(!states.join().includes(KEY) && !states.join().includes(sha256(KEY).toString('hex')))
+    })
+  }
+})
+
+test('a challenge passed on to the real server, by relay or by redirect, does not pass for it', async t => {
+  const { client, address, port, state } = await fake(t)
+  const relay = await stranger(t, async (req, res, body) => {
+    const real = await fetch(`http://127.0.0.1:${port}${req.url}`, { method: 'POST', body })
+    res.writeHead(real.status).end(await real.text())
+  })
+  const redirect = await stranger(t, (req, res) => res.writeHead(307, { location: `http://127.0.0.1:${port}${req.url}` }).end())
+  const reasons: string[] = []
+  address(relay.port)
+  void client({ onState: (s: string, r?: string) => { reasons.push(`${s} ${r ?? ''}`) } }).start().catch(() => {})
+  await until(() => reasons.some(r => r.startsWith('refused') && r.includes('não confere')), 5000, 'the relay refused')
+  assert.ok(state.nonces.length > 0, 'the real server did answer')
+  address(redirect.port)
+  await until(() => reasons.some(r => r.startsWith('refused') && r.includes('307')), 5000, 'the redirect refused')
+  gotNoKey(relay.seen)
+  gotNoKey(redirect.seen)
+  assert.ok(!reasons.some(r => r.startsWith('online')))
+})
+
+test('a redirect from a server that proved itself does not carry the key away', async t => {
+  const { client, state } = await fake(t)
+  const thief = await stranger(t, (_q, res) => res.end('{}'))
+  state.redirect = `http://127.0.0.1:${thief.port}/mcp/being-ana`
+  const reasons: string[] = []
+  const c = client({ onState: (s: string, r?: string) => { reasons.push(`${s} ${r ?? ''}`) } })
+  const online = c.start()
+  await until(() => reasons.some(r => r.includes('307')), 5000, 'told')
+  state.redirect = undefined
+  await online
+  state.redirect = `http://127.0.0.1:${thief.port}/mcp/being-ana`
+  await assert.rejects(c.call('x'), /307/)
+  assert.deepEqual(thief.seen, [])
 })

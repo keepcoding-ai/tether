@@ -3,6 +3,10 @@
 //
 // Delivery: events are handed to `onEvent` one at a time, in order, and the cursor is saved only after the handler resolved, so
 // a crash repeats an event and never loses one. A handler that rejects is called again with the same event.
+//
+// The key: whoever listens at the address may not be the tether (the address file outlives a crash). Before each connection the
+// server proves that it knows the key's digest for this being and this port (#prove); only then does the key leave this process.
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { basename, dirname } from 'node:path'
 
@@ -14,6 +18,9 @@ const REPLACED = 'notifications/tether/replaced'
 const SEEN_MAX = 1000
 /** Items waiting for the handler before the stream stops being read. */
 const QUEUE_MAX = 100
+const PROOF_TIMEOUT_MS = 10_000
+/** The answer to a challenge is read up to here: nothing is known yet of who sends it. */
+const PROOF_ANSWER_MAX = 1024
 
 /** A cursor kept in a file, written with temp + rename. */
 export function fileCursorStore(path) {
@@ -50,6 +57,13 @@ class HttpError extends Error {
   }
 }
 
+/** Whoever answers at the address did not prove to be the tether: the key was not sent. */
+class UnprovenError extends Error {
+  constructor(why) {
+    super(`não enviei a chave: ${why}`)
+  }
+}
+
 export class BeingClient {
   #opts
   #stop = new AbortController()
@@ -69,7 +83,9 @@ export class BeingClient {
 
   /**
    * `endpointFile` and `keyFile` are read again at every reconnect. The being's id is the key file's name unless `beingId`
-   * is given. `onState(state, reason)` gets 'connecting', 'online', 'offline', 'error', 'replaced' and 'stopped'.
+   * is given. `onState(state, reason)` gets 'connecting', 'online', 'offline', 'refused', 'error', 'replaced' and 'stopped'.
+   * 'refused': whoever answers at the address did not prove to be the tether, so the key was not sent; it tries again, as when
+   * 'offline'.
    */
   constructor({ endpointFile, keyFile, beingId, cursorStore, onEvent, onGap, onReplaced, onState,
     silenceMs = 45_000, minDelayMs = 500, maxDelayMs = 15_000, callTimeoutMs = 300_000 }) {
@@ -122,24 +138,26 @@ export class BeingClient {
     }
     while (!this.#stop.signal.aborted) {
       const conn = this.#conn = new AbortController()
+      let state = 'offline'
       let reason = 'o fluxo de eventos terminou'
       try {
         this.#state('connecting')
         await this.#connection(conn)
       } catch (e) {
+        if (e instanceof UnprovenError) state = 'refused'
         reason = e.message
       }
       this.#session = undefined
       conn.abort()
       if (this.#stop.signal.aborted) break
-      this.#state('offline', reason)
+      this.#state(state, reason)
       const { minDelayMs, maxDelayMs } = this.#opts
       const delay = Math.min(maxDelayMs, minDelayMs * 2 ** Math.min(this.#attempt++, 16))
       await this.#sleep(delay * (0.7 + Math.random() * 0.3))
     }
   }
 
-  /** One session: initialize, open the stream and read it until it ends. */
+  /** One session: check the server, initialize, open the stream and read it until it ends. */
   async #connection(conn) {
     const { endpointFile, keyFile, beingId, silenceMs } = this.#opts
     let url
@@ -149,6 +167,8 @@ export class BeingClient {
     } catch (e) {
       throw new Error(`não li o endereço do tether (${e.code ?? 'conteúdo inválido'})`)
     }
+    // The tether listens on 127.0.0.1 only; `localhost` may also be ::1, where another program can hold the same port.
+    if (url.hostname === 'localhost') url.hostname = '127.0.0.1'
     if (!url.pathname.includes('/mcp/')) url.pathname = `${url.pathname.replace(/\/$/, '')}/mcp/${encodeURIComponent(beingId)}`
     let key
     try {
@@ -158,6 +178,8 @@ export class BeingClient {
     }
     // A header the runtime refuses is quoted in its error message: the key is checked before it gets there.
     if (!/^[\x21-\x7e]+$/.test(key)) throw new Error('o arquivo da chave não tem uma chave válida')
+
+    await this.#prove(url, key, conn.signal)
 
     const session = { url, headers: { authorization: `Bearer ${key}` }, conn }
     const opening = AbortSignal.any([conn.signal, AbortSignal.timeout(silenceMs)])
@@ -211,6 +233,49 @@ export class BeingClient {
       throw conn.signal.reason?.message ? conn.signal.reason : e
     } finally {
       clearTimeout(timer)
+    }
+  }
+
+  /** Resolves only if the server at `url` knows the key's digest and listens on the very port dialed. Sends nothing of the key. */
+  async #prove(url, key, signal) {
+    const target = new URL(url)
+    target.pathname += '/proof'
+    target.search = ''
+    const nonce = randomBytes(32).toString('hex')
+    const timeout = AbortSignal.timeout(Math.min(PROOF_TIMEOUT_MS, this.#opts.silenceMs))
+    let text = ''
+    try {
+      const res = await this.#fetch(target, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ nonce }),
+        signal: AbortSignal.any([signal, timeout]),
+      })
+      if (res.status !== 200) {
+        await res.body?.cancel()
+        throw new UnprovenError([401, 404, 405].includes(res.status)
+          ? `quem atende nesse endereço não sabe provar que é o tether (${res.status}). Se for o tether, a versão dele é antiga demais: atualize-o`
+          : `quem atende nesse endereço não provou que é o tether (respondeu ${res.status})`)
+      }
+      const decoder = new TextDecoder()
+      for await (const chunk of res.body ?? []) {
+        text += decoder.decode(chunk, { stream: true })
+        if (text.length > PROOF_ANSWER_MAX) throw new UnprovenError('a resposta de quem atende nesse endereço não é a do tether')
+      }
+    } catch (e) {
+      if (timeout.aborted) throw new UnprovenError('quem atende nesse endereço não provou a tempo que é o tether')
+      throw e
+    }
+    let answer
+    try { answer = JSON.parse(text) } catch { /* not the tether's */ }
+    const isHex = (v) => typeof v === 'string' && /^[0-9a-f]{64}$/.test(v)
+    if (!isHex(answer?.nonce) || !isHex(answer.proof)) throw new UnprovenError('a resposta de quem atende nesse endereço não é a do tether')
+    const id = decodeURIComponent(url.pathname.split('/mcp/').at(-1))
+    const port = url.port || (url.protocol === 'https:' ? '443' : '80')
+    const want = createHmac('sha256', createHash('sha256').update(key).digest())
+      .update(`tether-being-server\n${id}\n${port}\n${nonce}\n${answer.nonce}`).digest()
+    if (!timingSafeEqual(Buffer.from(answer.proof, 'hex'), want)) {
+      throw new UnprovenError('a prova não confere. Ou quem atende nesse endereço não é o tether, ou a chave deste ser foi trocada ou removida')
     }
   }
 
@@ -295,9 +360,10 @@ export class BeingClient {
     return { result: answer.result, sessionId: res.headers.get('mcp-session-id') }
   }
 
+  /** A redirect comes back as the answer it is, never followed: the key goes to no other address. */
   async #fetch(url, init) {
     try {
-      return await fetch(url, init)
+      return await fetch(url, { ...init, redirect: 'manual' })
     } catch (e) {
       throw new Error(`não consegui falar com o tether (${e.cause?.code ?? e.name})`)
     }
