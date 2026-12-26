@@ -54,6 +54,8 @@ export interface Hand {
    * honored while it is set (with-you-rules.ts).
    */
   keep?: true
+  /** The agent that made the gesture, by a command of the app. Absent: the person. */
+  author?: OwnerId
 }
 
 /** Key 'inventory'. On a desk: only what is OFF (absent = everything on). On a pane: only what DIFFERS from the desk. */
@@ -63,7 +65,11 @@ export type Inventory = Record<CapabilityId, boolean>
 export interface LastAct { by: OwnerId; verb: string; at: string }
 
 /** Key 'frozen' on the OWNER's own pane: the person paused that owner everywhere. */
-export interface Frozen { since: string }
+export interface Frozen {
+  since: string
+  /** As in `Hand`. */
+  author?: OwnerId
+}
 
 /** What `effective()` reads of a pane: its id (slotId or pane id) and its two ownership keys. */
 export interface PaneFacts {
