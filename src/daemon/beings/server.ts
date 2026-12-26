@@ -52,7 +52,7 @@ export interface BeingEvent {
 const INSTRUCTIONS = [
   'Este servidor é a porta do tether, um terminal de agentes, para você, um ser que vive fora dele.',
   'São três ferramentas: `find` procura em poucas palavras o que o tether faz, `describe` mostra uma função por inteiro e `run` a executa. Uma entrada recusada diz qual campo está errado e o que se espera.',
-  'As ferramentas mostram e alcançam só o que a pessoa lhe abriu: as suas mesas e as guias que você abriu ou, se ela decidiu assim, todas as mesas do tether. Só ela muda isso, e a mudança vale já na sua próxima chamada.',
+  'As ferramentas mostram e alcançam só o que a pessoa lhe abriu: as suas mesas e as guias que você abriu ou, se ela decidiu assim, todas as mesas do tether. Só ela ou um ser de alcance total (`being.reach`) muda isso, e a mudança vale já na sua próxima chamada.',
   `O que acontece chega como \`${BEING_EVENT}\`; os campos são gravados pelo tether, nunca por quem escreveu o corpo (\`body\`).`,
   'Quando o evento trata de alguma coisa, `target` diz qual é, e `open` traz a ferramenta que a abre (`tool`) com os argumentos prontos (`args`): chame-a como está.',
   'Com `from.role` igual a `user` ou `moderator`, quem fala é a pessoa dona deste tether; com `member`, outro agente; com `system`, o próprio tether.',
