@@ -1,9 +1,10 @@
 // A home with the old record of the issues, with every kind of thing it may hold, and what the tests of the migration ask of both sides.
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { cp, mkdir, mkdtemp, readdir, readFile, stat, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { afterEach } from 'node:test'
 import { stringifyFrontmatter } from '../../app/shared/records/frontmatter.ts'
 import type { DaemonIo, DaemonSynced } from '../../src/daemon/ext-api.ts'
 import { fsIo } from '../../src/daemon/ext-io.ts'
@@ -16,6 +17,16 @@ import type { WholeIssue } from '../../extensions/issues/parts-rules.ts'
 import { askQuestion } from '../../extensions/issues/item-rules.ts'
 import { ANA, GUGA } from './issues-store-kits.ts'
 import { SAMPLES } from './issues-parts-fixture.ts'
+import { removeHomes } from './synced-machine.ts'
+
+/** What a test opened and made: closed first, so nothing writes in a folder that is going away. */
+const stores: IssuesStore[] = []
+const copies: string[] = []
+afterEach(async () => {
+  await Promise.allSettled(stores.splice(0).map((s) => s.dispose()))
+  for (const dir of copies.splice(0)) await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => undefined)
+  removeHomes()
+})
 
 export const DESKS: Record<string, string> = { desk1: 'tether', 'desk-2': 'Obra' }
 export const NAMES = { desk: (id: string) => DESKS[id], channel: (id: string) => ({ c1: 'sala' })[id] }
@@ -27,6 +38,7 @@ export async function oldStore(home: string, o: { seed?: number; hour?: number }
   let n = o.seed ?? 0
   let tick = 0
   const s = openIssuesStore({ io: fsIo, home, flushMs: 60_000, now: () => new Date(Date.UTC(2026, 11, 12, o.hour ?? 8, tick++)), random: () => (n++).toString(36).padStart(7, '0') })
+  stores.push(s)
   await s.ready
   return s
 }
@@ -105,6 +117,7 @@ export async function printOf(dir: string): Promise<string> {
 export const migrate = (m: Host, o: Partial<MigrateOptions> = {}): Promise<MigrateResult> => migrateIssues({ io: m.io ?? fsIo, synced: m.synced, home: m.home, names: NAMES, now: () => new Date('2026-12-26T00:00:00.000Z'), ...o })
 export const reading = async (home: string): Promise<IssuesStore> => {
   const copy = await mkdtemp(join(tmpdir(), 'tether-original-'))
+  copies.push(copy)
   await cp(join(home, 'issues'), join(copy, 'issues'), { recursive: true, preserveTimestamps: true })
   return oldStore(copy)
 }
@@ -112,6 +125,7 @@ export async function newStore(m: Host): Promise<SyncedIssuesStore> {
   const synced = withOriginal(m.restart(), { io: m.io ?? fsIo, home: m.home })
   let tick = 0
   const s = openSyncedIssuesStore({ io: m.io ?? fsIo, home: m.home, synced, names: NAMES, flushMs: 60_000, now: () => new Date(Date.UTC(2026, 11, 26, 8, tick++)) })
+  stores.push(s)
   await s.ready
   return s
 }

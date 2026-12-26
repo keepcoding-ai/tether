@@ -57,7 +57,11 @@ interface Inside { confirmed: Files; met: Map<Inside, Files> }
 
 const inside = new WeakMap<Machine, Inside>()
 const roots: string[] = []
-process.on('exit', () => { for (const root of roots) rmSync(root, { recursive: true, force: true }) })
+/** Takes away the homes this process made. Windows may hold a file a moment longer: it is tried again, one that stays fails no test and does not keep the others. */
+export function removeHomes(): void {
+  for (const root of roots) { try { rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }) } catch { /* it stays in the temp folder */ } }
+}
+process.on('exit', removeHomes)
 
 let lastStamp = 0
 /** The trash's name for now, never the same twice. */
