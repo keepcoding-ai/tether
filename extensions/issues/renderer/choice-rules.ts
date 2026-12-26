@@ -16,9 +16,14 @@ export function sideLine(key: SideKey, s: ConflictSide, now: number): string {
   return [s.who, ...(s.when === undefined ? [] : [whenText(s.when, now)]), ...(key === 'standing' ? [CHOICE.machine[s.machine]] : [])].join(' · ')
 }
 
-/** What a screen reader hears of a side's button: its words, which side, whether that side has the part removed, and of what. */
-export const buttonName = (key: SideKey, c: Pick<Conflict, 'label' | SideKey>): string =>
-  `${CHOICE.pick}, ${CHOICE.which[key]}${c[key].removed === undefined ? '' : ` (${c[key].removed!.toLowerCase()})`}: ${c.label}`
+/** A side's button says what happens: a part removed there stays removed; one removed in what stands comes back with the side written here. */
+export function pickText(key: SideKey, c: Pick<Conflict, SideKey>): string {
+  const { removed } = c[key]
+  if (removed !== undefined) return CHOICE.leave[removed]
+  return key === 'written' && c.standing.removed !== undefined ? CHOICE.bringBack : CHOICE.pick
+}
+/** What a screen reader hears of it: its words, which side, and of what. */
+export const buttonName = (key: SideKey, c: Pick<Conflict, 'label' | SideKey>): string => `${pickText(key, c)}, ${CHOICE.which[key]}: ${c.label}`
 
 export const moreLine = (n: number): string => (n === 1 ? 'Há mais 1 versão desta parte; ela vem em seguida.' : `Há mais ${n} versões desta parte; elas vêm em seguida.`)
 
@@ -31,9 +36,23 @@ export function doneLine(choice: Choice, c: Pick<Conflict, 'problem'>): string {
 /** The two texts as the editor opens with them: the one that stands first, a blank line between. */
 export const joinText = (j: NonNullable<Conflict['join']>): string => [j.standing, j.written].map((t) => t.trim()).filter((t) => t !== '').join('\n\n')
 
-/** Two folded texts that say the same for as long as the fold shows would look like one: the card says that they part further on. */
-export function sameStart(a: string, b: string): boolean {
+/** How much of the common start a folded passage keeps before the place where the two part: about a line. */
+const LEAD = 60
+
+/**
+ * Two folded texts that say the same for as long as the fold shows would look like one. Then each is folded to the passage where they
+ * first part: from the beginning of that line, or some LEAD characters before at a word. Undefined: their first lines already differ.
+ */
+export function partingOf(a: string, b: string): Record<SideKey, string> | undefined {
   let i = 0
   while (i < a.length && a[i] === b[i]) i++
-  return i >= 140 || a.slice(0, i).split('\n').length > 3
+  if (i < 140 && a.slice(0, i).split('\n').length <= 3) return undefined
+  let from = a.lastIndexOf('\n', i - 1) + 1
+  if (i - from > LEAD) {
+    const word = a.slice(i - LEAD, i).search(/\s\S/)
+    from = i - LEAD + word + 1
+  }
+  // A blank line would take one of the three the fold has.
+  const passage = (t: string): string => `… ${t.slice(from).trimStart().replace(/\n\s*\n/g, '\n')}`
+  return { standing: passage(a), written: passage(b) }
 }

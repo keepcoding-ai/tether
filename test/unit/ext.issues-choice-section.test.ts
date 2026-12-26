@@ -7,7 +7,7 @@ import { doc, FNode, refusal, setupActs, tick, type ActsRig } from './issues-act
 import { conflict, joinable, problem, removed } from './issues-choice-fixture.ts'
 import { Scene } from './issues-screen-fixture.ts'
 import type { Conflict } from '../../extensions/issues/conflict-rules.ts'
-import { joinText, moreLine, sameStart, sideLine, waitingCount } from '../../extensions/issues/renderer/choice-rules.ts'
+import { joinText, moreLine, partingOf, pickText, sideLine, waitingCount } from '../../extensions/issues/renderer/choice-rules.ts'
 import { choicesText } from '../../extensions/issues/renderer/view-rules.ts'
 import type { IssueDocument } from '../../extensions/issues/schema.ts'
 
@@ -77,7 +77,27 @@ describe('the words', () => {
     assert.deepEqual([choicesText({}), choicesText({ choices: 1 }), choicesText({ choices: 2 })], ['', '1 versão para escolher', '2 versões para escolher'])
     assert.deepEqual([moreLine(1), moreLine(2)], ['Há mais 1 versão desta parte; ela vem em seguida.', 'Há mais 2 versões desta parte; elas vêm em seguida.'])
     assert.equal(joinText({ standing: 'a\n', written: '' }), 'a')
-    assert.deepEqual([sameStart('a'.repeat(200), `${'a'.repeat(199)}b`), sameStart('abc', 'abd'), sameStart('1\n2\n3\n4', '1\n2\n3\n5')], [true, false, true])
+  })
+
+  test('two long texts with one start fold to where they part: from that line, or a line before at a word', () => {
+    assert.equal(partingOf('abc', 'abd'), undefined)
+    assert.deepEqual(partingOf('1\n2\n3\nquatro', '1\n2\n3\nquase'), { standing: '… quatro', written: '… quase' })
+    const start = 'palavra '.repeat(30)
+    const p = partingOf(`${start}sim`, `${start}não`)!
+    assert.match(p.standing, /^… palavra (palavra )+sim$/)
+    assert.match(p.written, /^… palavra (palavra )+não$/)
+    assert.ok(p.standing.length < 70)
+    assert.deepEqual(partingOf('x\n'.repeat(5) + 'fim', 'x\n'.repeat(5) + 'fim\n\nmais'), { standing: '… fim', written: '… fim\nmais' }, 'one goes on where the other ends; no line of the fold is blank')
+    assert.ok(partingOf('a'.repeat(200), `${'a'.repeat(199)}b`)!.written.endsWith('b'), 'no word to begin at')
+  })
+
+  test('the button of a side says what happens to a removed part', () => {
+    const c = conflict('a')
+    const out = (removed: 'Removida' | 'Removido') => ({ ...c.standing, removed })
+    assert.deepEqual([pickText('standing', c), pickText('written', c)], ['Ficar com esta', 'Ficar com esta'])
+    const standing = { ...c, standing: out('Removida') }, written = { ...c, written: out('Removido') }
+    assert.deepEqual([pickText('standing', standing), pickText('written', standing)], ['Deixar removida', 'Trazer de volta'])
+    assert.deepEqual([pickText('standing', written), pickText('written', written)], ['Ficar com esta', 'Deixar removido'])
   })
 })
 
@@ -147,8 +167,8 @@ describe('a card', () => {
     const r = await setup(removed('b'), joinable('c'))
     assert.equal(card(r).getAttribute('aria-label'), 'Duas versões: A tarefa y2')
     assert.deepEqual(card(r).querySelectorAll('.is-cx-s').map((s) => [s.getAttribute('role'), s.getAttribute('aria-label')]), [['group', 'Está valendo'], ['group', 'Escrita nesta máquina']])
-    assert.equal(btn(card(r), 'keep')!.getAttribute('aria-label'), 'Ficar com esta, a que está valendo (removida): A tarefa y2')
-    assert.equal(btn(card(r), 'take')!.getAttribute('aria-label'), 'Ficar com esta, a escrita nesta máquina: A tarefa y2')
+    assert.equal(btn(card(r), 'keep')!.getAttribute('aria-label'), 'Deixar removida, a que está valendo: A tarefa y2')
+    assert.equal(btn(card(r), 'take')!.getAttribute('aria-label'), 'Trazer de volta, a escrita nesta máquina: A tarefa y2')
     assert.equal(btn(card(r, 1), 'join')!.getAttribute('aria-label'), 'Juntar num texto só: A descrição')
     assert.equal(card(r, 1).querySelector('[data-more]')!.getAttribute('aria-label'), 'ver tudo: Descrição, a que está valendo')
   })
@@ -157,6 +177,7 @@ describe('a card', () => {
     const r = await setup(removed('b'))
     assert.equal(side(card(r), 'standing').querySelector('.is-cx-rm')!.textContent, 'Removida. Antes dizia:')
     assert.equal(side(card(r), 'written').querySelector('.is-cx-rm'), null)
+    assert.deepEqual(acts(card(r)), ['Deixar removida', 'Trazer de volta'])
   })
 
   test('a note stays in sight; a problem says which side and why, and only what can be chosen is offered', async () => {
@@ -169,14 +190,21 @@ describe('a card', () => {
     assert.ok(btn(side(card(r, 2), 'standing'), 'keep'))
   })
 
-  test('long texts fold as the tab folds them; the two sides open together, and the same start is said', async () => {
+  test('long texts fold as the tab folds them; the two sides open together; with one start, each shows where they part, said once', async () => {
     const r = await setup(joinable('c'))
     const [a, b] = card(r).querySelectorAll('[data-more]') as [FNode, FNode]
     assert.equal(card(r).querySelectorAll('.is-cl').length, 2)
-    assert.match(side(card(r), 'written').textContent, /As duas começam iguais e mudam mais adiante\./)
+    const texts = (): string[] => card(r).querySelectorAll('.is-cl').map((e) => e.textContent)
+    const said = card(r).querySelectorAll('[data-parting]')
+    assert.deepEqual(said.map((l) => [l.textContent, l.hidden]), [['As duas começam iguais; aqui é onde mudam.', false]])
+    assert.deepEqual(texts(), ['… No celular é igual.', '… No celular só se lê.'])
     a.fire('click')
+    const { standing, written } = r.waits.list[0]!.join!
+    assert.deepEqual([texts(), said[0]!.hidden], [[standing, written], true])
     assert.deepEqual([a.textContent, b.textContent, b.getAttribute('aria-label')], ['ver menos', 'ver menos', 'ver menos: Descrição, a escrita nesta máquina'])
     assert.ok(card(r).querySelectorAll('.is-cl').every((e) => e.classList.contains('all')))
+    b.fire('click')
+    assert.deepEqual([texts()[1], said[0]!.hidden, b.textContent], ['… No celular só se lê.', false, 'ver tudo'])
   })
 })
 

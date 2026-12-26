@@ -7,7 +7,7 @@ import { icon } from '../../../app/renderer/icons.ts'
 import type { Choice, Conflict, ConflictField } from '../conflict-rules.ts'
 import type { Summary } from '../schema.ts'
 import { CHOICE } from '../words.ts'
-import { buttonName, CHOICE_OF, doneLine, joinText, moreLine, sameStart, sideLine, waitingCount, type SideKey } from './choice-rules.ts'
+import { buttonName, CHOICE_OF, doneLine, joinText, moreLine, partingOf, pickText, sideLine, waitingCount, type SideKey } from './choice-rules.ts'
 import { CHOICE_REFUSED } from './client.ts'
 import { LongAnswers } from './long-answer.ts'
 import { isLongAnswer } from './view-rules.ts'
@@ -130,7 +130,15 @@ class Card {
     const out = [make('h4', 'is-cx-t', c.label), ...(c.about ? [make('p', 'is-cx-a', linkify(c.about))] : [])]
     if (this.gone) return [...out, this.say('is-cx-n', 'status', CHOICE.gone)]
     if (this.changed) out.push(this.say('is-cx-n', 'status', CHOICE_REFUSED['conflict-changed']!))
-    out.push(this.sides(long, linkify, now))
+    const partings = c.fields.map((f) => partingOf(f.standing, f.written))
+    partings.forEach((p, i) => {
+      if (!p) return
+      const line = make('p', 'is-cx-h', c.fields.length > 1 ? `${c.fields[i]!.label}: ${CHOICE.sameStart}` : CHOICE.sameStart)
+      line.dataset.parting = String(i)
+      line.hidden = long.isOpen(foldKey(c.id, i, 'standing'))
+      out.push(line)
+    })
+    out.push(this.sides(partings, long, linkify, now))
     if (c.note) out.push(this.say('is-cx-n', undefined, c.note))
     if (c.problem) out.push(this.say('is-cx-n', undefined, `${CHOICE.problem[c.problem.side]} ${c.problem.why}.${c.choices.length === 0 ? ` ${CHOICE.waitsProblem}` : ''}`))
     if (this.writing) out.push(make('p', 'is-cx-h', CHOICE.joinHint))
@@ -157,7 +165,7 @@ class Card {
   }
 
   /** The two, each whole in its own element (so one goes under the other when narrow); the rows of both are the same grid lines when wide. */
-  private sides(long: LongAnswers, linkify: (text: string) => Node, now: number): HTMLElement {
+  private sides(partings: readonly ReturnType<typeof partingOf>[], long: LongAnswers, linkify: (text: string) => Node, now: number): HTMLElement {
     const { c } = this
     const box = make('div', 'is-cx-ss')
     box.style.setProperty('--is-cx-n', String(c.fields.length + 2))
@@ -169,24 +177,23 @@ class Card {
       side.setAttribute('aria-label', CHOICE.side[key])
       side.append(make('div', 'is-cx-w', make('b', 'is-cx-st', CHOICE.side[key]), make('span', 'is-cx-by', sideLine(key, s, now)),
         ...(s.removed === undefined ? [] : [make('span', 'is-cx-rm', icon('trash'), c.fields.length > 0 ? `${s.removed}. ${CHOICE.before}` : `${s.removed}.`)])))
-      c.fields.forEach((f, i) => { side.append(this.field1(f, i, key, long, linkify)) })
+      c.fields.forEach((f, i) => { side.append(this.field1(f, i, key, partings[i]?.[key], long, linkify)) })
       // While she writes from both, neither is chosen by a slip: what she wrote would go with it.
-      if (!this.writing && c.choices.includes(CHOICE_OF[key])) side.append(button(CHOICE_OF[key], 'is-ac', buttonName(key, c), CHOICE.pick))
+      if (!this.writing && c.choices.includes(CHOICE_OF[key])) side.append(button(CHOICE_OF[key], 'is-ac', buttonName(key, c), pickText(key, c)))
       box.append(side)
     }
     return box
   }
 
-  private field1(f: ConflictField, i: number, key: SideKey, long: LongAnswers, linkify: (text: string) => Node): HTMLElement {
+  private field1(f: ConflictField, i: number, key: SideKey, folded: string | undefined, long: LongAnswers, linkify: (text: string) => Node): HTMLElement {
     const text = f[key]
     const out = make('div', 'is-cx-f', make('span', 'is-cx-l', f.label))
     if (!isLongAnswer(text)) { out.append(make('div', 'is-cx-v', linkify(text))); return out }
     const id = foldKey(this.c.id, i, key)
     this.folds.add(id)
-    const [body, more] = long.make(id, text, 'is-cx-v', 0) as [HTMLElement, HTMLButtonElement]
+    const [body, more] = long.make(id, text, 'is-cx-v', 0, folded) as [HTMLElement, HTMLButtonElement]
     nameFold(more, f.label, key)
     out.append(body, more)
-    if (isLongAnswer(f.standing) && isLongAnswer(f.written) && sameStart(f.standing, f.written)) out.append(make('span', 'is-cx-h', CHOICE.sameStart))
     return out
   }
 }
@@ -361,6 +368,8 @@ export class ChoiceSection {
         const [, i, side] = m.dataset.more!.split('|') as [string, string, SideKey]
         nameFold(m, card!.c.fields[Number(i)]!.label, side)
       }
+      // Open, the texts are whole: "here" is no more where they part.
+      for (const l of card?.el.querySelectorAll<HTMLElement>('[data-parting]') ?? []) l.hidden = this.long.isOpen(foldKey(card!.c.id, Number(l.dataset.parting), 'standing'))
     }, more)
   }
 

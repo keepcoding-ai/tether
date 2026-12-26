@@ -2,7 +2,7 @@
 // text: links and selection work, and only the button folds. Which answer gets a block of its own is told by its words
 // (view-rules.ts, `isLongAnswer`); whether three lines hold it depends on the width, and the one ResizeObserver says it when the row
 // enters the page or the width changes: the layout is already made then, and every reading comes before the first writing.
-type Part = { text: HTMLElement; more: HTMLButtonElement }
+type Part = { text: HTMLElement; more: HTMLButtonElement; /** Folded, it shows this passage and not its first lines. */ passage?: { folded: string; whole: string } }
 
 export class LongAnswers {
   private readonly linkify: (text: string) => Node
@@ -15,21 +15,24 @@ export class LongAnswers {
 
   constructor(linkify: (text: string) => Node, words = { more: 'ver tudo', less: 'ver menos' }) { this.linkify = linkify; this.words = words }
 
-  /** The block of the item's answer and its button, in the place of the ones it had. */
-  make(id: string, answer: string, className: string, tab: number): HTMLElement[] {
+  isOpen(id: string): boolean { return this.opened.has(id) }
+
+  /** The block of the item's answer and its button, in the place of the ones it had. `folded`: the passage shown while folded. */
+  make(id: string, answer: string, className: string, tab: number, folded?: string): HTMLElement[] {
     this.release(id)
     const text = document.createElement('b')
     text.className = `${className} is-cl`
-    text.append(this.linkify(answer))
+    if (folded === undefined) text.append(this.linkify(answer))
     const more = document.createElement('button')
     more.type = 'button'
     more.className = 'is-vt'
     more.dataset.more = id
     more.tabIndex = tab
-    const part = { text, more }
+    const part: Part = { text, more, ...(folded === undefined ? {} : { passage: { folded, whole: answer } }) }
     this.parts.set(id, part)
     this.draw(id, part)
-    if (typeof ResizeObserver !== 'undefined') {
+    // A passage always leaves something out: its button needs no measuring.
+    if (folded === undefined && typeof ResizeObserver !== 'undefined') {
       more.hidden = !this.opened.has(id)
       this.observer ??= new ResizeObserver((entries) => { this.measured(entries.map((e) => e.target)) })
       this.observer.observe(text)
@@ -58,8 +61,9 @@ export class LongAnswers {
     this.parts.clear()
   }
 
-  private draw(id: string, { text, more }: Part): void {
+  private draw(id: string, { text, more, passage }: Part): void {
     const open = this.opened.has(id)
+    if (passage) text.replaceChildren(this.linkify(open ? passage.whole : passage.folded))
     text.classList.toggle('all', open)
     more.textContent = open ? this.words.less : this.words.more
     more.setAttribute('aria-expanded', String(open))

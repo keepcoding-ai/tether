@@ -172,9 +172,10 @@ export const CHOICE = {
   /** The sides inside a sentence. */
   which: { standing: 'a que está valendo', written: 'a escrita nesta máquina' },
   machine: { this: 'esta máquina', other: 'outra máquina' },
-  pick: 'Ficar com esta', before: 'Antes dizia:',
+  pick: 'Ficar com esta', bringBack: 'Trazer de volta', leave: { Removida: 'Deixar removida', Removido: 'Deixar removido' },
+  before: 'Antes dizia:',
   join: 'Juntar num texto só', joinField: 'O texto juntado', joinHint: 'Os dois textos estão aqui, primeiro o que está valendo. Deixe o que fica e grave.',
-  sameStart: 'As duas começam iguais e mudam mais adiante.',
+  sameStart: 'As duas começam iguais; aqui é onde mudam.',
   problem: { standing: 'A versão que está valendo não pode ser mostrada:', written: 'A versão escrita nesta máquina não pode ser mostrada:' },
   waitsProblem: 'As duas continuam guardadas, e a escolha abre quando isso se resolver.',
   done: 'Pronto. A outra ficou na atividade desta issue.', doneJoin: 'Pronto. As duas de antes ficaram na atividade desta issue.',
