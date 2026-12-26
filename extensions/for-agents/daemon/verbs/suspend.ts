@@ -9,14 +9,14 @@
 import type { VerbCaller } from '../../../../src/daemon/ext-api.ts'
 import { SUSPEND_EVENT, type SuspendAnswer, type SuspendEvent } from '../../sleep-names.ts'
 import { checkAct } from '../guard.ts'
-import { commanded, GUIA_PROP, ok, paneName, refuse, touch, type VerbDef, type VerbDeps } from './common.ts'
+import { commanded, GUIA_PROP, ok, paneName, refuse, refuseNoConductor, touch, type VerbDef, type VerbDeps } from './common.ts'
 import { askApp } from './hibernate.ts'
 import { sleepMarkOf } from './list.ts'
 
 async function suspendPane(deps: VerbDeps, caller: VerbCaller, guia: string) {
-  const { paneId } = commanded(deps, caller, guia, 'open-close')
+  const { paneId, target } = commanded(deps, caller, guia, 'open-close')
   const slot = deps.api.slots.get(paneId)
-  if (!slot) refuse('no-conductor', 'só guias de agente têm processo para suspender')
+  if (!slot) refuseNoConductor(target, caller, 'só guias de agente têm processo para suspender')
   if (paneId === caller.slotId) refuse('bad-request', 'você não suspende a sua própria guia')
   const why = checkAct(deps, paneId, caller.slotId)
   if (why) refuse(why, 'a guia está com a pessoa agora; nada foi feito')

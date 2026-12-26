@@ -289,7 +289,7 @@ export const commandVerb: VerbDef = {
  */
 export async function issueCommand(deps: VerbDeps, caller: VerbCaller, resolved: ReturnType<typeof commanded>, name: string, extra: string | undefined, wantsReturn: boolean): Promise<VerbResult> {
   const { paneId, eff, target } = resolved
-  conductorFor(target, 'command')
+  conductorFor(target, 'command', caller)
   if (paneId === caller.slotId) {
     if (eff.via !== 'self') refuse('not-commanded', 'a sua própria guia não foi dada a você ("de si")')
     deps.pending.add(paneId, caller.slotId, name, extra, wantsReturn)

@@ -9,7 +9,7 @@
 import type { VerbCaller } from '../../../../src/daemon/ext-api.ts'
 import { WAKE_DESK_EVENT, type DeskSleepEvent, type DeskWakeAnswer } from '../../sleep-names.ts'
 import { checkAct } from '../guard.ts'
-import { commanded, ok, paneName, refuse, touch, type VerbDef, type VerbDeps } from './common.ts'
+import { commanded, ok, paneName, refuse, refuseNoConductor, touch, type VerbDef, type VerbDeps } from './common.ts'
 import { askApp, names, ownedDesk, SLEEP_INPUT, sparedOf, targetArg } from './hibernate.ts'
 
 const LIVE = new Set(['running', 'starting', 'queued'])
@@ -18,9 +18,9 @@ const LIVE = new Set(['running', 'starting', 'queued'])
 export const UNCONFIRMED_HINT = 'a sessão desta guia não foi confirmada, então ela não volta sem uma escolha: peça à pessoa que escolha na guia retomar ou começar sessão nova, ou use `agents restart <guia> --fresh` para começar uma sessão nova (a conversa anterior não volta)'
 
 async function wakePane(deps: VerbDeps, caller: VerbCaller, guia: string) {
-  const { paneId } = commanded(deps, caller, guia, 'open-close')
+  const { paneId, target } = commanded(deps, caller, guia, 'open-close')
   const slot = deps.api.slots.get(paneId)
-  if (!slot) refuse('no-conductor', 'só guias de agente ou de terminal têm processo para acordar')
+  if (!slot) refuseNoConductor(target, caller, 'só guias de agente ou de terminal têm processo para acordar')
   const why = checkAct(deps, paneId, caller.slotId)
   if (why) refuse(why, 'a guia está com a pessoa agora; nada foi feito')
   const name = paneName(deps, paneId)

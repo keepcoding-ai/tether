@@ -2,7 +2,7 @@
 // profile's choice). The launch middleware of the computer extension reads it at every start, so it applies at the next start.
 import { EXT_ID as COMPUTER_EXT } from '../../../computer/manifest.ts'
 import { PROFILE_OPTION as COMPUTER_OPTION } from '../../../computer/rules.ts'
-import { commanded, GUIA_PROP, ok, paneName, refuse, touch, wantString, type VerbDef } from './common.ts'
+import { commanded, GUIA_PROP, ok, paneName, refuse, refuseNoConductor, touch, wantString, type VerbDef } from './common.ts'
 
 export const computerVerb: VerbDef = {
   name: 'computer',
@@ -14,9 +14,9 @@ export const computerVerb: VerbDef = {
   async run(deps, caller, args) {
     const on = args.on
     if (typeof on !== 'boolean') refuse('bad-request', 'on: esperava verdadeiro ou falso')
-    const { paneId } = commanded(deps, caller, wantString(args, 'guia'), 'open-close')
+    const { paneId, target } = commanded(deps, caller, wantString(args, 'guia'), 'open-close')
     const kind = deps.api.slots.get(paneId)?.kind
-    if (!kind || kind === 'shell') refuse('no-conductor', 'só uma guia de agente tem computer use')
+    if (!kind || kind === 'shell') refuseNoConductor(target, caller, 'só uma guia de agente tem computer use')
     const slot = await deps.api.slots.setExt(paneId, { [COMPUTER_EXT]: { [COMPUTER_OPTION]: on } })
     touch(deps, paneId, caller.slotId, 'computer')
     const name = paneName(deps, paneId)

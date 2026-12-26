@@ -208,10 +208,29 @@ export async function awakeTarget(deps: VerbDeps, paneId: string, verb: string):
   return targetOf(deps, paneId)
 }
 
+/** What a pane with no agent and no terminal is, by its type in the desk map, and what a being runs on it. */
+const OTHER_PANES: Readonly<Record<string, { is: string; use: (pane: string) => string }>> = {
+  note: { is: 'ela é uma nota', use: (pane) => `leia com command.note.read e escreva com command.note.write, com ${pane}` },
+  web: { is: 'ela é uma guia do navegador', use: (pane) => `command.browser.page-state, com ${pane}, diz o título, o endereço e se a página carregou` },
+}
+
+/**
+ * The `no-conductor` refusal, for a pane already known to be within the caller's reach: `why`, what the pane is, and, for a
+ * being, which function serves it. Only a being has `find` and `run`; an agent in a pane has the verbs alone, so it is told
+ * no function. A terminal, or a pane the map does not show, gets `why` alone.
+ */
+export function refuseNoConductor(target: ConductorTarget, caller: Pick<VerbCaller, 'being'> | undefined, why = 'nenhum condutor sabe comandar esta guia'): never {
+  if (target.type === 'terminal' || target.type === 'unknown') refuse('no-conductor', why)
+  const known = Object.hasOwn(OTHER_PANES, target.type) ? OTHER_PANES[target.type] : undefined
+  const is = known?.is ?? `ela não é de agente nem de terminal, é do tipo ${JSON.stringify(target.type)}`
+  const use = known?.use(`pane: ${JSON.stringify(target.paneId)}`) ?? 'procure com find a função que faz o que você quer'
+  refuse('no-conductor', `${why}; ${is}${caller?.being ? `: ${use}` : ''}`)
+}
+
 /** The conductor that does `act` on the target: none in the chain = `no-conductor`; the chain lacks the act = `unsupported`. */
-export function conductorFor(target: ConductorTarget, act: ConductorAct): Conductor {
+export function conductorFor(target: ConductorTarget, act: ConductorAct, caller?: VerbCaller): Conductor {
   const chain = conductorRegistry.chain(target)
-  if (chain.length === 0) refuse('no-conductor', 'nenhum condutor sabe comandar esta guia')
+  if (chain.length === 0) refuseNoConductor(target, caller)
   const c = conductorRegistry.pick(target, act)
   if (!c) refuse('unsupported', `o condutor desta guia não faz ${act}`)
   return c
@@ -232,7 +251,7 @@ export function me(deps: VerbDeps, caller: VerbCaller): { id: string; name: stri
 }
 
 /** close and restart act on a slot's process, and never on the caller's own pane (that would end the very call). */
-export function mustBeSlot(deps: VerbDeps, paneId: string, ownerId: string): void {
-  if (!deps.api.slots.get(paneId)) refuse('no-conductor', 'só guias de agente ou de terminal têm processo para parar')
-  if (paneId === ownerId) refuse('bad-request', 'você não fecha nem reinicia a sua própria guia')
+export function mustBeSlot(deps: VerbDeps, paneId: string, caller: VerbCaller): void {
+  if (!deps.api.slots.get(paneId)) refuseNoConductor(targetOf(deps, paneId), caller, 'só guias de agente ou de terminal têm processo para parar')
+  if (paneId === caller.slotId) refuse('bad-request', 'você não fecha nem reinicia a sua própria guia')
 }

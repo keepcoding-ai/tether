@@ -5,14 +5,14 @@
 import type { VerbCaller, VerbResult } from '../../../../src/daemon/ext-api.ts'
 import { conductorRegistry } from '../../conductor-api.ts'
 import { buildContext } from '../context.ts'
-import { awakeTarget, capOn, commanded, refuse, touch, wantString, type VerbDeps } from './common.ts'
+import { awakeTarget, capOn, commanded, refuse, refuseNoConductor, touch, wantString, type VerbDeps } from './common.ts'
 
 export async function runConducted(deps: VerbDeps, caller: VerbCaller, name: string, args: Record<string, unknown>): Promise<VerbResult> {
   const guia = wantString(args, 'guia')
   const { paneId, target: before } = commanded(deps, caller, guia, undefined)
-  if (conductorRegistry.chain(before).length === 0) refuse('no-conductor', 'nenhum condutor sabe comandar esta guia')
+  if (conductorRegistry.chain(before).length === 0) refuseNoConductor(before, caller)
   const target = await awakeTarget(deps, paneId, name)
-  if (conductorRegistry.chain(target).length === 0) refuse('no-conductor', 'nenhum condutor sabe comandar esta guia')
+  if (conductorRegistry.chain(target).length === 0) refuseNoConductor(target, caller)
   const hit = conductorRegistry.verbsOf(target).find((v) => v.verb.name === name)
   if (!hit) refuse('unsupported', `nenhum condutor desta guia tem o verbo ${name}`)
   if (!capOn(deps, caller.slotId, hit.verb.capability, paneId)) refuse('off', `${hit.verb.capability} está desligado nesta guia`)

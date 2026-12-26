@@ -17,8 +17,8 @@ export const answerVerb: VerbDef = {
     const choice = String(args.choice ?? '').trim()
     if (!NAMED.includes(choice) && !/^[1-9][0-9]*$/.test(choice)) refuse('bad-request', "choice: 'yes', 'session', 'always', 'no' ou o número da opção")
     const { paneId, target } = commanded(deps, caller, wantString(args, 'guia'), 'answer')
-    const conductor = conductorFor(target, 'answer')
-    const detector = conductorFor(target, 'detect')
+    const conductor = conductorFor(target, 'answer', caller)
+    const detector = conductorFor(target, 'detect', caller)
     // Only this verb declares its typing a card answer: the door then counts it as activity, never as a draft.
     const ctx = buildContext(deps, caller.slotId, target, { answer: true })
     const why = deps.gate.check(paneId, caller.slotId)

@@ -11,7 +11,7 @@ export const restartVerb: VerbDef = {
   async run(deps, caller, args) {
     const fresh = optFlag(args, 'fresh')
     const { paneId } = commanded(deps, caller, wantString(args, 'guia'), 'open-close')
-    mustBeSlot(deps, paneId, caller.slotId)
+    mustBeSlot(deps, paneId, caller)
     if (fresh) await deps.api.slots.stop(paneId)
     const s = fresh ? await deps.api.slots.start(paneId, 'new') : await deps.api.slots.restart(paneId)
     touch(deps, paneId, caller.slotId, 'restart')

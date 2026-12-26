@@ -16,7 +16,7 @@ export const lastAnswerVerb: VerbDef = {
     const paneId = resolveIn(deps, poolOf(deps, caller.slotId), guia)
     if (paneId === undefined || relation(deps, caller.slotId, paneId).rel === undefined) refuse('not-mine', `nenhuma guia sua se chama ${JSON.stringify(guia)}`)
     const target = targetOf(deps, paneId)
-    const c = conductorFor(target, 'lastAnswer')
+    const c = conductorFor(target, 'lastAnswer', caller)
     const r = await c.lastAnswer!(buildContext(deps, caller.slotId, target))
     if (!r) refuse('none', `${paneName(deps, paneId)} ainda não tem resposta`)
     const last = deps.api.objects.get<LastAct>('pane', paneId, OBJECT_KEYS.last)

@@ -15,7 +15,7 @@ import {
   type DeskSleepAnswer, type DeskSleepEvent, type HibernatedArgs, type HibernateEvent, type SleepAnswer,
 } from '../../sleep-names.ts'
 import { checkAct } from '../guard.ts'
-import { commanded, deskCapOn, GUIA_PROP, ok, optString, paneName, refuse, relation, touch, type VerbDef, type VerbDeps } from './common.ts'
+import { commanded, deskCapOn, GUIA_PROP, ok, optString, paneName, refuse, refuseNoConductor, relation, touch, type VerbDef, type VerbDeps } from './common.ts'
 
 export { HIBERNATE_EVENT, HIBERNATED_REQUEST, type HibernatedArgs, type HibernateEvent, type SleepAnswer }
 
@@ -123,8 +123,8 @@ export const SLEEP_INPUT = {
 }
 
 async function hibernatePane(deps: VerbDeps, caller: VerbCaller, guia: string) {
-  const { paneId } = commanded(deps, caller, guia, 'open-close')
-  if (!deps.api.slots.get(paneId)) refuse('no-conductor', 'só guias de agente ou de terminal têm processo para hibernar')
+  const { paneId, target } = commanded(deps, caller, guia, 'open-close')
+  if (!deps.api.slots.get(paneId)) refuseNoConductor(target, caller, 'só guias de agente ou de terminal têm processo para hibernar')
   if (paneId === caller.slotId) refuse('bad-request', 'você não hiberna a sua própria guia')
   const why = checkAct(deps, paneId, caller.slotId)
   if (why) refuse(why, 'a guia está com a pessoa agora; nada foi feito')

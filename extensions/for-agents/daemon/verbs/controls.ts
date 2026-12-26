@@ -5,7 +5,7 @@
 import { checkAct } from '../guard.ts'
 import { buildContext } from '../context.ts'
 import type { DirectControlResult } from '../direct.ts'
-import { commanded, GUIA_PROP, ok, paneName, refuse, refuseWhileOpening, touch, wantString, type VerbDef, type VerbDeps } from './common.ts'
+import { commanded, GUIA_PROP, ok, paneName, refuse, refuseNoConductor, refuseWhileOpening, touch, wantString, type VerbDef, type VerbDeps } from './common.ts'
 import { optSet } from './inventory.ts'
 
 /** How long a change waits for the one before it to settle (the door's settle after something typed is 2 s), and how often it looks. */
@@ -31,8 +31,8 @@ export const controlsVerb: VerbDef = {
     const direct = deps.direct
     if (!direct) refuse('unsupported', 'os controles do agente não estão disponíveis aqui')
     const set = optSet(args)
-    const { paneId } = commanded(deps, caller, wantString(args, 'guia'), 'command')
-    if (!deps.api.slots.get(paneId)) refuse('no-conductor', 'só uma guia de agente tem controles')
+    const { paneId, target } = commanded(deps, caller, wantString(args, 'guia'), 'command')
+    if (!deps.api.slots.get(paneId)) refuseNoConductor(target, caller, 'só uma guia de agente tem controles')
     const limit = set && Object.hasOwn(set, MODE) ? deps.store.modeRefusal(caller.slotId, paneId) : undefined
     if (limit) throw limit
     const name = paneName(deps, paneId)

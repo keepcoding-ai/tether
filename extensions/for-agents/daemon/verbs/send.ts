@@ -63,7 +63,7 @@ export const sendVerb: VerbDef = {
     const raw = optFlag(args, 'raw')
     const { paneId } = commanded(deps, caller, guia, 'send')
     const target = await awakeTarget(deps, paneId, 'send')
-    const conductor = conductorFor(target, 'send')
+    const conductor = conductorFor(target, 'send', caller)
     const ctx = buildContext(deps, caller.slotId, target)
     // The notices read this: a `done` that comes from the core's silence heuristic after a send that left the text in the box
     // is not a finished turn. `busy` and `with-user` say nothing about the box, so they do not count as a failed send.

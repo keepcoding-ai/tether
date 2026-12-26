@@ -15,7 +15,7 @@ export const interruptVerb: VerbDef = {
   positional: ['guia'],
   async run(deps, caller, args) {
     const { paneId, target } = commanded(deps, caller, wantString(args, 'guia'), 'interrupt')
-    const conductor = conductorFor(target, 'interrupt')
+    const conductor = conductorFor(target, 'interrupt', caller)
     const ctx = buildContext(deps, caller.slotId, target)
     const why = deps.gate.check(paneId, caller.slotId)
     if (why) refuse(why, 'a guia está com a pessoa agora; nada foi enviado')
