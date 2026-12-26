@@ -57,7 +57,7 @@ const ACTIVITY_DEFAULT = 50
 const ACTIVITY_MAX = 200
 const ID_TRIES = 50
 /** What an attachment refusal says: the cause and the next step. */
-const ATTACH_WORDS = {
+export const ATTACH_WORDS = {
   'bad-name': 'o nome do arquivo não serve (vazio, escondido ou só separadores); passe name com um nome simples, como notas.md',
   'no-source': 'não há arquivo no path dado; confira o caminho (um arquivo desta máquina, não uma pasta) e repita',
   'no-attachment': 'não há anexo com esse nome nesta issue; veja os nomes com `read`',
@@ -97,6 +97,8 @@ export interface CreateInput {
   /** The rules the issue starts with, and where they come from. */
   workflow?: { rules: string[]; wf: Wf }
 }
+/** Whose an issue is and where it lives: what says who reaches it. */
+export type Ties = Pick<Summary, 'owner' | 'to' | 'openedBy' | 'channel' | 'desk'>
 /** An open issue the clock follows. */
 export interface Watched { summary: Summary; watch: Watch }
 /** An issue as its files are now. */
@@ -114,8 +116,8 @@ export type IssueRule = (cur: { issue: Issue; description: string; doc: ItemsDoc
 
 export interface IssuesStore {
   ready: Promise<void>
-  /** From memory: no issue's file is read. */
-  list(q?: ListQuery): Promise<ListPage>
+  /** From memory: no issue's file is read. With `sees`, the issues it refuses are not there: neither listed nor counted (and then no broken folder is counted). */
+  list(q?: ListQuery, sees?: (s: Summary) => boolean): Promise<ListPage>
   /** Fresh from disk. */
   get(id: string): Promise<IssueRecord>
   create(input: CreateInput, who: Who): Promise<Acted>
@@ -150,6 +152,8 @@ export interface IssuesStore {
   useCounts(): Promise<Map<string, number>>
   /** The number of an issue that exists (open or closed), from memory. */
   numberOf(id: string): number | undefined
+  /** Of an issue open or closed, from memory. */
+  tiesOf(id: string): Ties | undefined
   /** The open issues with something the clock of the impediments follows, from memory. */
   watches(): Watched[]
   /** When a closed issue closed, from memory; undefined while it is open, or when there is none. */
@@ -174,8 +178,8 @@ type File = 'issue' | 'items'
 /** What attachments/.by.json keeps of a file: who put it (nobody known for one put there by hand) its short mark and the id its `attach` gave it. */
 interface FileNote { by?: string; byName?: string; mark?: string; id?: string; /** Only in .removed/: the name its block has in blocks/files/.removed/. */ block?: string }
 interface Entry { summary: Summary; marks: Marks; /** What `text` searches, folded. */ haystack: string; /** What the clock of the impediments follows; none in a closed issue. */ watch?: Watch }
-/** What memory keeps of a closed issue: what `#N` and the channels need, when it closed (an impediment may wait for it), and the hashes an act compares. */
-interface ClosedMark { number: number; channel?: string; closedAt?: string; hashes: Hashes }
+/** What memory keeps of a closed issue: what `#N`, the channels and the reach need, when it closed (an impediment may wait for it), and the hashes an act compares. */
+interface ClosedMark extends Ties { number: number; closedAt?: string; hashes: Hashes }
 interface Loaded extends IssueRecord { marks: Marks; watch?: Watch }
 /** What an act leaves to write: `write` gives the text it put in `file`. */
 interface Step { issue: Issue; description: string; doc: ItemsDoc; changed: ChangedItem[]; removed: string[]; entries: ActivityEntry[]; newBody?: true; /** The attachments folder changed (the event says so). */ files?: true; file: File; write(): Promise<string>; /** The issue as the act leaves it, written to ISSUE.md after `write` put the items in items.json. */ then?: Pick<Step, 'issue' | 'description' | 'entries' | 'newBody'> }
@@ -292,7 +296,7 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
     const number = id === undefined ? undefined : index.get(id)?.summary.number ?? closedIds.get(id)?.number
     return id === undefined || number === undefined ? undefined : { id, number, closed: closedIds.has(id) }
   }
-  const stampOf = (who: Who): Stamp => ({ by: who.id, byName: who.name, at: now().toISOString(), find })
+  const stampOf = (who: Who): Stamp => ({ by: who.id, byName: who.name, at: now().toISOString(), find: who.hides ? (ref) => { const f = find(ref); return f && !who.hides!(f.id) ? f : undefined } : find, ...(who.asPerson ? { asPerson: true } : {}) })
   const emit = (e: IssueEvent): void => {
     const out = e.summary ? { ...e, summary: shown(e.summary) } : e
     for (const listener of listeners) {
@@ -367,10 +371,10 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
 
   /** `saved`: the entry is already in the file it belongs to (boot found it there unchanged), so nothing is to be written. */
   function remember(summary: Summary, marks: Marks, watch: Watch | undefined, saved = false): void {
-    const { id, number, channel, closedAt } = summary
+    const { id, number, channel, closedAt, owner, to, openedBy, desk } = summary
     forget(id)
     if (summary.stage === 'closed') {
-      closedIds.set(id, { number, ...(channel === undefined ? {} : { channel }), ...(closedAt === undefined ? {} : { closedAt }), hashes: marks.hashes })
+      closedIds.set(id, { number, to, openedBy, ...(owner === undefined ? {} : { owner }), ...(desk === undefined ? {} : { desk }), ...(channel === undefined ? {} : { channel }), ...(closedAt === undefined ? {} : { closedAt }), hashes: marks.hashes })
       if (saved) closedUnsaved.delete(id); else closedUnsaved.set(id, entryOf(summary, marks))
     } else {
       index.set(id, entryOf(summary, marks, watch))
@@ -654,7 +658,7 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
   return {
     ready,
 
-    async list(q = {}) {
+    async list(q = {}, sees) {
       await ready
       const words = fold(q.text ?? '').split(/\s+/).filter((w) => w !== '')
       const tag = q.tag === undefined ? undefined : fold(q.tag)
@@ -667,6 +671,7 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
       const at = now().getTime()
       const hits: Summary[] = []
       const take = (s: Summary, haystack: string): void => {
+        if (sees && !sees(s)) return
         if (q.owner !== undefined && s.owner !== q.owner) return
         if (q.to !== undefined && s.to !== q.to) return
         if (q.channel !== undefined && s.channel !== q.channel) return
@@ -684,7 +689,7 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
         if (wanted(s.stage)) hits.push(s)
       }
       // The closed ones are read from disk only when they are listed, or when a filter decides how many of them count.
-      const filtered = q.owner !== undefined || q.to !== undefined || q.channel !== undefined || q.desk !== undefined || q.workflow !== undefined || q.with_you === true || tag !== undefined || words.length > 0 || asked
+      const filtered = sees !== undefined || q.owner !== undefined || q.to !== undefined || q.channel !== undefined || q.desk !== undefined || q.workflow !== undefined || q.with_you === true || tag !== undefined || words.length > 0 || asked
       // `open_only` never reads them, filtered or not, and answers no count of them.
       const read = !openOnly && (wanted('closed') || filtered) ? await closedSummaries() : undefined
       // From here on nothing awaits: the open and the closed are taken in the same instant, whatever an act did meanwhile.
@@ -700,7 +705,7 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
       const rest = from === undefined ? hits : hits.filter((s) => byNewest(from, s) < 0)
       const issues = rest.slice(0, Math.min(Math.max(1, q.limit ?? LIST_DEFAULT), LIST_MAX)).map(shown)
       const last = issues.at(-1)
-      return { issues, total: hits.length, counts, ...(last && rest.length > issues.length ? { next: `${last.updated}|${last.id}` } : {}), hibernated, broken: brokenFolders.size }
+      return { issues, total: hits.length, counts, ...(last && rest.length > issues.length ? { next: `${last.updated}|${last.id}` } : {}), hibernated, broken: sees ? 0 : brokenFolders.size }
     },
 
     get: (id) => queue(id, async () => {
@@ -895,6 +900,7 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
       return counts
     },
     idOfNumber: (number) => byNumber.get(number),
+    tiesOf: (id) => index.get(id)?.summary ?? closedIds.get(id),
     numberOf: (id) => index.get(id)?.summary.number ?? closedIds.get(id)?.number,
     watches: () => {
       const out: Watched[] = []

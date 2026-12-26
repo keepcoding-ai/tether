@@ -30,6 +30,9 @@ export interface Workflows {
   remove(ref: string): Promise<SharedWorkflow>
 }
 
+/** The refusal of a shared workflow that does not exist. */
+export const noWorkflow = (ref: string): IssueError => new IssueError('no-workflow', `não existe workflow compartilhado com o nome ou id ${JSON.stringify(ref)}; veja os que existem com workflow op list`)
+
 /** `onChange` hears each write of this module: one call per save or remove (the daemon turns it into the event `workflow`). */
 export function openWorkflows(opts: { io: DaemonIo; home: string; now?: () => Date; random?: () => string; onChange?: (e: WorkflowEvent) => void }): Workflows {
   const { io } = opts
@@ -70,7 +73,7 @@ export function openWorkflows(opts: { io: DaemonIo; home: string; now?: () => Da
     return id === undefined ? undefined : readFile(id)
   }
 
-  const missing = (ref: string): IssueError => new IssueError('no-workflow', `não existe workflow compartilhado com o nome ou id ${JSON.stringify(ref)}; veja os que existem com workflow op list`)
+  const missing = noWorkflow
 
   return {
     list: all,

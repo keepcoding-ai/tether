@@ -9,7 +9,7 @@ import {
 import { holdForQuestion, holdStep, refuseBornBlocked } from './hold-rules.ts'
 import { stepsByQuestion, stepsWords } from './hold-view.ts'
 import { PLAN_STATE_NAME } from './plan-walk.ts'
-import { CHECK_ID_RE, cut, IssueError, LIMITS, listOf, longText, quoted, SECTION_NAME, sectionOf, touched, USER, wantLine, type Stamp } from './rules.ts'
+import { CHECK_ID_RE, cut, IssueError, LIMITS, listOf, longText, quoted, SECTION_NAME, personsPower, sectionOf, touched, USER, wantLine, type Stamp } from './rules.ts'
 import { linkWhy, whyEdits } from './vision-acts.ts'
 import type { Check, Deliverable, DeliverableState, ItemArgs, ItemsDoc, NewItem, PlanState, Section } from './schema.ts'
 
@@ -62,7 +62,7 @@ export function resolveQuestion(doc: ItemsDoc, args: { item: string; answer?: st
   const q = itemAt(d, 'questions', args.item)
   const answer = longText(args.answer, 'answer')
   if (args.reopen) {
-    if (args.answer !== undefined && stamp.by !== USER) throw new IssueError('bad-arg', `${q.id}: answer e reopen juntos se contradizem; reabra primeiro e responda depois`)
+    if (args.answer !== undefined && !personsPower(stamp)) throw new IssueError('bad-arg', `${q.id}: answer e reopen juntos se contradizem; reabra primeiro e responda depois`)
     if (q.state === 'open') throw new IssueError('bad-state', `${q.id} ${quoted(q.text)} já está em aberto, de ${q.byName}; para respondê-la use \`resolve\` com answer`)
     if (args.answer === undefined) {
       patchItem(d, 'questions', q.id, { state: 'open', answer: undefined, resolvedAt: undefined, resolvedBy: undefined, resolvedByName: undefined })
@@ -263,7 +263,7 @@ export function dropDeliveryFile(doc: ItemsDoc, name: string, stamp: Stamp, said
 /** Who may approve or return: the person, the agent the issue is for, and another agent that says who decided and where. Gives those words back. */
 function wantDecider(stamp: Stamp, to: string, said: string | undefined, verb: string): string {
   const words = longText(said, 'said')
-  if (stamp.by !== USER && stamp.by !== to && !words) {
+  if (!personsPower(stamp) && stamp.by !== to && !words) {
     throw new IssueError('not-to', `${verb}: quem decide é para quem a issue é, e não é você; se alguém já decidiu, diga em said quem foi e onde`)
   }
   return words ? ` (${words})` : ''
@@ -288,7 +288,7 @@ const REDO = 'Refazer: '
 export function returnDeliverable(doc: ItemsDoc, args: { item: string; note?: string; said?: string }, stamp: Stamp, to: string): ActResult {
   const said = wantDecider(stamp, to, args.said, 'return')
   const note = longText(args.note, 'note')
-  if (stamp.by !== USER && !note) throw new IssueError('no-note', `return: falta note; diga o que precisa mudar em ${args.item} para ser aceito`)
+  if (!personsPower(stamp) && !note) throw new IssueError('no-note', `return: falta note; diga o que precisa mudar em ${args.item} para ser aceito`)
   const d = openDraft(doc, stamp)
   const was = itemAt(d, 'deliverables', args.item)
   if (was.state !== 'delivered' && was.state !== 'approved') throw wrongState(was)

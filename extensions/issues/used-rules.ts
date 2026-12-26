@@ -7,7 +7,7 @@ import { oneLine } from '../../app/shared/records/ids.ts'
 import { isSecretName } from '../channels/attachments.ts'
 import { commit, openDraft, record, type ActResult, type Draft } from './plan-rules.ts'
 import { derivePlan, type PlanView } from './plan-walk.ts'
-import { cut, IssueError, LIMITS, longText, quoted, touched, USER, wantLine, type Stamp } from './rules.ts'
+import { cut, IssueError, LIMITS, longText, personsPower, quoted, touched, USER, wantLine, type Stamp } from './rules.ts'
 import type { ArgsOf, Issue, ItemsDoc, Used } from './schema.ts'
 import { issueNo, usedKind, usedState } from './words.ts'
 
@@ -315,7 +315,7 @@ export const NO_AGENT_LEFT = 'sem agente para limpar'
 export function closeUsed(doc: ItemsDoc, issue: Pick<Issue, 'number' | 'owner' | 'ownerName'>, stamp: Stamp, ownerThere: boolean): ActResult | undefined {
   const used = inUse(doc)
   if (used.length === 0) return undefined
-  if (stamp.by === USER && !ownerThere) return endUsed(doc, stamp, used.map((u) => ({ id: u.id, state: 'left', left: NO_AGENT_LEFT })))
+  if (personsPower(stamp) && !ownerThere) return endUsed(doc, stamp, used.map((u) => ({ id: u.id, state: 'left', left: NO_AGENT_LEFT })))
   const owner = issue.ownerName || issue.owner
   const next = stamp.by === issue.owner ? `Antes de fechar, devolva: ${cleanWords(used)}`
     : ownerThere ? `Quem limpa é o dono, ${owner}; fale com ele e feche depois`

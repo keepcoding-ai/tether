@@ -70,7 +70,10 @@ export class IssueError extends Error {
 export type IssueFinder = (ref: string | number) => { id: string; number: number; closed: boolean } | undefined
 
 /** Who acted (the daemon proves it) and when. `find`: how the act's rules look at the other issues, given by the store. */
-export interface Stamp { by: string; byName: string; at: string; find?: IssueFinder }
+export interface Stamp { by: string; byName: string; at: string; find?: IssueFinder; /** As in `Who`. */ asPerson?: true }
+
+/** The act has the person's power: hers, or of who acts with it under its own name. What the rules ask only of an agent is not asked. */
+export const personsPower = (stamp: Pick<Stamp, 'by' | 'asPerson'>): boolean => stamp.by === USER || stamp.asPerson === true
 
 /** The issue's own mark of an act: when it changed and who changed it. Every issue-level write spreads this. */
 export const touched = (stamp: Stamp): Pick<Issue, 'updated' | 'updatedBy' | 'updatedByName'> => ({ updated: stamp.at, updatedBy: stamp.by, updatedByName: stamp.byName })
@@ -174,7 +177,8 @@ export const entryOf = (stamp: Stamp, act: Act, text: string, item?: string): Ac
 /** The same, marked for the person: the screen shows her what an agent did that she must know of. */
 const forPersonEntry = (stamp: Stamp, act: Act, text: string): ActivityEntry => ({ ...entryOf(stamp, act, text), forPerson: true })
 
-export interface Who { id: string; name: string }
+/** `asPerson`: an agent that acts with the person's power and signs with its own name. `hides`: the issues that do not exist for who acts. */
+export interface Who { id: string; name: string; asPerson?: true; hides?(issueId: string): boolean }
 export interface IssueResult { issue: Issue; entries: ActivityEntry[] }
 
 const tagsOf = (tags: readonly string[]): string[] => [...new Set(tags.map((t) => wantLine(t, 'tags', LIMITS.title)))]
@@ -320,7 +324,7 @@ export function pauseIssue(issue: Issue, kind: PauseKind, o: { reason?: string; 
   if (issue.closedAt !== undefined) throw new IssueError('bad-state', `${issueNo(issue.number)} está fechada e não se pausa; abra-a de novo com \`reopen\` se ainda há o que fazer`)
   const reason = o.reason === undefined || o.reason.trim() === '' ? undefined : wantLine(o.reason, 'reason')
   const byAgent = stamp.by !== USER
-  if (byAgent && reason === undefined) throw new IssueError('no-reason', `${verb}: um agente diz por que pausa; repita com reason (uma linha: o impedimento, a urgência ou o que falta) para ${issueNo(issue.number)}`)
+  if (!personsPower(stamp) && reason === undefined) throw new IssueError('no-reason', `${verb}: um agente diz por que pausa; repita com reason (uma linha: o impedimento, a urgência ou o que falta) para ${issueNo(issue.number)}`)
   const phrase = o.back?.phrase === undefined || o.back.phrase.trim() === '' ? undefined : wantLine(o.back.phrase, 'back.phrase')
   const date = o.back?.date === undefined || o.back.date.trim() === '' ? undefined : wantBackDate(o.back.date)
   if (o.back?.issue !== undefined && o.back.issue.id === issue.id) throw new IssueError('bad-arg', `back.issue: ${issueNo(issue.number)} não pode esperar por ela mesma; diga outra issue, uma data ou uma frase`)

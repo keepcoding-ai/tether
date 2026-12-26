@@ -278,6 +278,9 @@ export async function cleanMachine(ctx: IssuesCtx, by: Who, a: CleanArgs): Promi
 
 export const CLEAN_VERB: IssueVerbDef<'clean'> = {
   name: 'clean',
+  beings: 'total',
+  houseEffect: 'Folders and files leave the disk of this machine.',
+  houseTargets: ['issue', 'ids', 'milestone', 'all'],
   needsProof: true,
   description: 'Give the machine back: tether removes the folders and files linked to the issue with `issues_resource`. Only the issue\'s owner does it, at the end of each milestone and before closing. Say what with exactly one of `ids`, `milestone` (what is in use until that plan item) or `all: true`. `keep` names files, inside what is being cleaned, that belong to the issue: each becomes an attachment before anything is removed, and what holds one that cannot be attached is not removed. Links inside a folder are undone first, so nothing outside it is touched; an error in one never stops the others. It never ends a process: when one holds a folder the answer says which and whose; if it is yours, end it and clean again; what another agent holds is left behind with the reason. Work git has not saved, folders older than the issue and the folders of live panes are refused, with the way out. Kinds other than folder and file are not touched: the answer lists them with how to undo each. A long removal answers that it goes on, and the outcome comes to you as a notice.',
   help: 'Remove da máquina as pastas e os arquivos que a issue usa: <issue> <ids...>, ou <issue> --milestone p3, ou <issue> --all (--keep <arquivo> guarda antes como anexo; pode repetir).',

@@ -10,6 +10,7 @@ import { oneLine } from '../../../app/shared/records/ids.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import type { TetherDaemon, VerbCaller, VerbResult } from '../../../src/daemon/ext-api.ts'
 import { fail, failOf, ok } from '../../channels/daemon/verbs/common.ts'
+import { actsAsPerson, seenBy, sightOf, unscoped, type SightApi } from '../../channels/daemon/sight.ts'
 import { VERB_NS } from '../manifest.ts'
 import { OUTLINE_HELP } from '../outline-rules.ts'
 import { STAGE_MANY, STAGE_NAME, issueNo } from '../words.ts'
@@ -35,6 +36,10 @@ export interface IssueVerbDef<N extends VerbName = VerbName> {
   /** A sentence for the arguments that need one, by name. */
   docs: Readonly<Record<string, string>>
   positional?: readonly string[]
+  /** Offered to beings, or only to one with the person's power; and what the act does beyond the caller's panes, with the arguments that name what it is on (VerbContribution). */
+  beings: true | 'total'
+  houseEffect?: string
+  houseTargets?: readonly (keyof ArgsOf<N> & string)[]
   /** The text carries everything the agent needs: the MCP door omits the data block (the CLI `--json` keeps it). Only `list` and `read`. */
   textComplete?: boolean
   /**
@@ -175,6 +180,9 @@ const verb = <N extends VerbName>(def: IssueVerbDef<N>): IssueVerbDef => def as 
 export const ISSUE_VERBS: readonly IssueVerbDef[] = [
   verb({
     name: 'create',
+    beings: true,
+    houseEffect: 'It is a new issue on the person\'s screen; the owner and the room named are told.',
+    houseTargets: ['title', 'owner', 'to', 'channel', 'desk'],
     needsProof: true,
     description: `Open an issue: a subject the person and agents settle together, with an owner agent (you, by default), questions, your plan, what is left for the person and the deliverables, which she approves or gives back. Open one only when the person asks; check \`issues_list\` first for one that already covers it. \`vision\` is the vision of whom the issue is for (\`to\`), in that person's own words: whoever receives the issue knows only what is written, and the deliverables are the pieces that make it material. \`plan\` is the way to build them, an outline: ${OUTLINE_HELP}. Answers its number and id.`,
     help: 'Abre uma issue: <título> (--vision, --description, --owner, --to, --tags, --channel, --desk, --plan, --deliverables em JSON).',
@@ -192,6 +200,7 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
   }),
   verb({
     name: 'list',
+    beings: true,
     needsProof: false,
     description: 'List issues, newest change first: the open ones by default (`closed: true` adds the closed ones, `stage` picks stages). `text` searches title, tags, owner and number. Answers the total, the count by stage (with the same filters) and a page; `cursor` is the `next` of the previous answer.',
     help: 'Lista issues: [texto] (--stage, --owner, --to, --tag, --with-you, --channel, --desk, --workflow, --pause, --batch, --can-return, --closed, --limit, --cursor).',
@@ -208,6 +217,7 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
   }),
   verb({
     name: 'read',
+    beings: true,
     needsProof: false,
     description: 'Read an issue. The default is short and does not grow with the plan: properties, what waits for the person, what was returned, the milestones in progress with the lines still to do, and the rest counted. For more: `item` (one item; a plan item brings its branch), `section` (one whole list), `activity` (the last entries) or `all` (everything). A blocked step says why, the way out and what makes the tether call the owner to review it.',
     help: 'Lê uma issue: <issue> [item] (--section, --activity, --all).',
@@ -221,6 +231,9 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
   }),
   verb({
     name: 'set',
+    beings: true,
+    houseEffect: 'Everyone in the issue sees the change, and a new owner is told.',
+    houseTargets: ['issue', 'owner', 'to'],
     needsProof: true,
     description: 'Change the issue itself: title, vision, description, owner, who it is for, tags. What you leave out stays. A new owner is told. The vision belongs to whom the issue is for, written in that person\'s own words; if the issue has none, find it with whoever asked and write it before the deliverables. Changing a vision that is not yours needs `why`: its owner sees who changed it and may put it back. An issue that started stays started; only `started: false` takes it back to planning.',
     help: 'Muda a issue: <issue> (--title, --vision, --description, --why, --owner, --to, --tags; voltar a planejar: --json \'{"started":false}\').',
@@ -238,6 +251,9 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
   }),
   verb({
     name: 'channel',
+    beings: true,
+    houseEffect: 'The room is told, and the owner joins it.',
+    houseTargets: ['issue', 'channel'],
     needsProof: true,
     description: 'Tie the issue to a channel (the room where it is talked about), move it to another, or untie it with "". One issue is in one channel at a time; a channel may hold many. The issue\'s owner joins the channel, and one line of the tether in it names the issue.',
     help: 'Liga a issue a um canal: <issue> <canal> (o nome da sala ou o id; "" desliga).',
@@ -250,6 +266,9 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
   }),
   verb({
     name: 'desk',
+    beings: true,
+    houseEffect: 'The issue moves to another desk on the person\'s screen.',
+    houseTargets: ['issue', 'desk'],
     needsProof: true,
     description: 'Put the issue in a desk (the one the person looks at it from), move it to another, or take it out of every desk with "". An issue is in one desk at a time. Changing the owner never changes the desk.',
     help: 'Leva a issue para uma mesa: <issue> <mesa> (o id da mesa; "" tira de todas).',
@@ -262,6 +281,9 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
   }),
   verb({
     name: 'plan',
+    beings: true,
+    houseEffect: 'The plan of the issue changes for everyone in it.',
+    houseTargets: ['issue'],
     needsProof: true,
     description: `Add items to the plan in one write: your work, as milestones (first level) with steps inside. ${PLAN_ORDER} Outline: ${OUTLINE_HELP}. The lines go to the end of the plan, or inside \`under\`. One bad line refuses all, naming it. Answers the new ids.`,
     help: 'Acrescenta ao plano: <issue> <esboço com recuo de 2 espaços> (--under <id>).',
@@ -271,6 +293,9 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
   }),
   verb({
     name: 'item',
+    beings: true,
+    houseEffect: 'The issue changes for everyone in it, and who it concerns is told.',
+    houseTargets: ['issue', 'ids'],
     needsProof: true,
     description: `Change items, or add or remove one, in one write. \`ids\` plus what to change: plan item \`state\` (planned|doing|blocked|done|parked; a group's own state comes from its children, so only planned or parked is written on it), \`hold\` (required with \`state: "blocked"\`, one step at a time: why, the way out and when to review it), \`text\`, \`why\`; deliverable \`description\`, \`milestone\`, \`topics\`, \`state\` (planned or parked); the person's item \`done\`; \`move\` {under, before, after} for plan items. A check of a passlist changes by \`ids: ["c7"]\` with \`text\`, or goes with \`remove: true\`; \`add\` {section: "passlist", under: "d1", text} adds one, and the checks a new deliverable is born with come in \`passlist\`. \`add\` {section, text, ...} makes a new one (section: questions|plan|yours|deliverables; plan also takes state, under, before, after; question also detail, suggestion, options; deliverable also description, passlist, milestone, topics), alone. \`remove: true\` takes ids out (refused for a group with children, and for what is resolved or approved). ${PLAN_ORDER} Ask with \`issues_ask\`, answer with \`issues_resolve\`, deliver with \`issues_deliver\`.`,
     help: 'Muda itens: <issue> <ids...> (--state, --hold JSON, --text, --why, --description, --milestone, --topics, --done, --move JSON, --add JSON, --remove).',
@@ -290,6 +315,9 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
   }),
   verb({
     name: 'ask',
+    beings: true,
+    houseEffect: 'The question waits for the person or for whom the issue is for.',
+    houseTargets: ['issue'],
     needsProof: true,
     description: 'Ask a question in the issue, for the person (or whoever knows): one question, short, that can be answered without reading the conversation. Give your `suggestion` and `options` when it is a choice. Whoever answers does it with `issues_resolve`; you are told when the person does. When a step of your plan cannot go on without the answer, name it in `holds`: the same write blocks it, waiting for this question, and whom the issue is for is told when it is an agent. Once answered, or at the deadline, the tether wakes the owner, and putting the step to go is the owner\'s.',
     help: 'Pergunta na issue: <issue> <pergunta> (--detail, --suggestion, --options A --options B; --holds p3 impede o passo até a resposta, com --reason e --review).',
@@ -309,6 +337,9 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
   }),
   verb({
     name: 'resolve',
+    beings: true,
+    houseEffect: 'The question ends for everyone, and the owner is told.',
+    houseTargets: ['issue', 'item'],
     needsProof: true,
     description: 'Resolve a question (`item`: q…), with its `answer`; or open it again with `reopen: true` (the old answer stays in the activity). The owner is told when someone else resolves it. A step the question holds stays blocked: the owner puts it to go.',
     help: 'Resolve uma pergunta: <issue> <q> [resposta] (--reopen).',
@@ -318,6 +349,9 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
   }),
   verb({
     name: 'deliver',
+    beings: true,
+    houseEffect: 'Whom the issue is for is asked to check the piece.',
+    houseTargets: ['issue', 'item'],
     needsProof: true,
     description: 'Deliver a finished piece: a deliverable of the issue (`item`: d…, planned or returned) whose passlist has every check passed (`issues_pass`); while one is missing it is refused, naming each. Whom the issue is for then approves it or gives it back. When what you deliver is a file, attach it first (`issues_attach`) and name it in `file`: the person looks at it from the list before approving. When a returned one is delivered again, its rework in the plan is done.',
     help: 'Entrega: <issue> --item d3 (--file relatorio.pdf, um anexo da issue; --milestone, --topics).',
@@ -331,6 +365,9 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
   }),
   verb({
     name: 'pass',
+    beings: true,
+    houseEffect: 'The check counts for everyone in the issue.',
+    houseTargets: ['issue', 'check'],
     needsProof: true,
     description: 'Record that the finished piece passed one check of a deliverable\'s passlist (`check`: c…), one call per check, right after running it on the piece. `passed: false` takes the mark off. `issues_deliver` accepts a deliverable once every check has passed.',
     help: 'Passa uma verificação da passlist: <issue> --check c7 (--json \'{"passed":false}\' tira a marca).',
@@ -340,6 +377,9 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
   }),
   verb({
     name: 'approve',
+    beings: true,
+    houseEffect: 'The deliverable counts as accepted, and the owner is told.',
+    houseTargets: ['issue', 'items'],
     needsProof: true,
     description: 'Approve delivered deliverables. Whom the issue is for decides (the person, by default): any other agent must say in `said` who approved and where, which goes to the activity.',
     help: 'Aprova entregáveis: <issue> <d...> (--said "quem aprovou e onde").',
@@ -349,6 +389,9 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
   }),
   verb({
     name: 'return',
+    beings: true,
+    houseEffect: 'The owner is told to redo the piece, and its plan grows.',
+    houseTargets: ['issue', 'item'],
     needsProof: true,
     description: 'Give back a delivered (or approved) deliverable: `note` says what must change. A plan item "Refazer: …" is added, in progress, under its milestone, and the owner is told. Whom the issue is for decides; any other agent says in `said` who decided and where.',
     help: 'Devolve um entregável: <issue> <d> <nota> (--said).',
@@ -358,6 +401,9 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
   }),
   verb({
     name: 'close',
+    beings: true,
+    houseEffect: 'The issue leaves the open ones for everyone.',
+    houseTargets: ['issue'],
     needsProof: true,
     description: 'Close the issue. It is never refused for what is still open: the answer says what stays open (questions, plan items, deliverables not approved) and what was left on the machine. It is refused (`in-use`) while the issue uses something on the machine: its owner cleans first, or says with `issues_resource` how each one ended. `issues_reopen` brings it back.',
     help: 'Fecha a issue: <issue> [nota].',
@@ -372,6 +418,9 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
   }),
   verb({
     name: 'reopen',
+    beings: true,
+    houseEffect: 'The issue is open again for everyone.',
+    houseTargets: ['issue'],
     needsProof: true,
     description: 'Open a closed issue again.',
     help: 'Reabre a issue: <issue> [nota].',
@@ -381,6 +430,9 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
   }),
   verb({
     name: 'suspend',
+    beings: true,
+    houseEffect: 'The issue stops for everyone in it; with a filter, every one it matches.',
+    houseTargets: ['issue', 'filter'],
     needsProof: true,
     description: 'Suspend an issue: it waits, stays in sight (marked, counted as open) and nothing is asked of the person about it. Use it for an impediment, an urgency that came first, or when there is nothing to do now. Give `reason` (required from an agent; the person is told you did it) and, when you know it, `back`: the issue it waits for, a date, or words. Takes one `issue` or a `filter` (the same as `issues_list`); a filter pauses all it matches under one new `batch`, which `issues_resume` takes back. The owner is told, never stopped; nothing resumes by itself.',
     help: 'Suspende a issue: <issue> (--reason, --back JSON {issue,date,phrase}) ou --filter JSON; devolve o lote.',
@@ -390,6 +442,9 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
   }),
   verb({
     name: 'hibernate',
+    beings: true,
+    houseEffect: 'The issue leaves everyone\'s sight; with a filter, every one it matches.',
+    houseTargets: ['issue', 'filter'],
     needsProof: true,
     description: 'Hibernate an issue: it leaves sight (out of the default list and counts; `issues_list` with `pause: "hibernated"` shows it). Use it when there is no real demand now, or a part was delivered and the rest is not wanted yet. Replaces a suspension. Same arguments as `issues_suspend`: `reason` (required from an agent; the person is told), `back`, one `issue` or a `filter` with its `batch`. The owner is told; nothing resumes by itself.',
     help: 'Hiberna a issue: <issue> (--reason, --back JSON {issue,date,phrase}) ou --filter JSON; devolve o lote.',
@@ -399,6 +454,9 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
   }),
   verb({
     name: 'resume',
+    beings: true,
+    houseEffect: 'The issue is on again for everyone in it, and the owner is told; with a filter or a batch, every one it matches.',
+    houseTargets: ['issue', 'batch', 'filter'],
     needsProof: true,
     description: 'Take the pause off (suspended or hibernated): one `issue`, a `filter` (the same as `issues_list`) or a `batch` id. A batch brings back only what is still paused in it: an issue paused again later for another reason keeps that pause. The owner is told. A closed or not paused issue is refused, saying what to do.',
     help: 'Retoma a issue pausada: <issue> [nota] ou --filter JSON ou --batch <lote>.',
@@ -408,6 +466,9 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
   }),
   verb({
     name: 'block',
+    beings: true,
+    houseEffect: 'The text of the issue changes for everyone in it.',
+    houseTargets: ['issue', 'item'],
     needsProof: true,
     description: 'Give an item, or an attachment (`item: "file:<name>"`), a markdown block: the details that are too long for its one-line text (a design, a table, steps, a long report). It is written once and read only when someone asks: `issues_read` marks the item or the attachment `[bloco]`, and `read` with that `item` brings the text. Writing again replaces it; `text: ""` takes it out (the file is kept apart, never deleted). Never put a secret in it.',
     help: 'Dá um bloco de markdown a um item ou a um anexo (file:<nome>): <issue> <item> <texto> ("" tira o bloco).',
@@ -417,6 +478,9 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
   }),
   verb({
     name: 'workflow',
+    beings: 'total',
+    houseEffect: 'The rules of an issue, or a workflow the whole house copies from, change.',
+    houseTargets: ['op', 'issue', 'shared'],
     // Looking at the shared workflows changes nothing; every other op writes.
     needsProof: (args) => args.op !== 'list' && args.op !== 'read' && args.op !== 'uses',
     description: 'The workflow of an issue: the rules the owner follows (r1, r2…), and the shared workflows they are copied from. `op`: `set` (rules of an `issue`, from `text`, one per line), `apply` (copy the shared `shared` into an `issue`, replacing its rules; the answer says it replaced; with `merge: true` it only adds the missing rules of the model and keeps the ones the issue has, and says how many it added), `deviate` (the owner records having done differently: `text`, always with `why`, optionally the `rule`), `save` (a shared workflow from `text` "# name / what it is for / - rule", or from the rules of an `issue` with `name`: the issue then follows it), `list`, `read` (the text of `shared`), `remove` (`shared`: the file is kept in workflows/.removed), `uses` (`shared`: the open issues that copied it, with what each copy added and took against the model, and how many closed ones did), `bring` (`issue`: the issue follows exactly one model and its copy differs from it; what the copy added and took is done to the model, which is saved, and the copy then counts as equal), `rename` (`shared`, `name`: same id), `duplicate` (`shared`, optional `name`; default "<name> (cópia)"). A shared workflow is a model: changing it never changes an issue that copied it. Say the link of a shared one in the channel as `tether://workflow/<id>`. The owner is told when someone else changes the rules.',
@@ -440,6 +504,9 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
   }),
   verb({
     name: 'resource',
+    beings: 'total',
+    houseEffect: 'The list of what the issue uses on the machine changes for everyone in it.',
+    houseTargets: ['issue', 'ids'],
     needsProof: true,
     description: 'Link to the issue what you raised on this machine for it, of any kind: a folder, a file, a process, a container, a port, a database, a browser tab. Only the issue\'s owner does it, and what is linked is what you will have to give back: the machine goes back clean to your peers. Link it when you raise it, not at the end. Prefer one folder of your own with everything inside, and link only the folder: it covers all that is in it, so a file enters by itself only when it is outside the linked folders. `add` {what, kind, where, until, undo?, why?} links one, or a list of them in one write (one bad one refuses all, naming it); linking a folder takes in the entries already linked inside it, and the answer says which. `ids` plus `what`, `where`, `undo` or `until` changes; `ids` with `remove: true` unlinks what was linked by mistake, and removes nothing from the machine. At the end of each milestone, and before closing, say how each one ended: `issues_clean` removes folders and files; anything else you undo yourself and then say `ids` with `state: "clean"`; what cannot be removed gets `state: "left"` with the reason in `left`, and never blocks the rest. `issues_read` with `section: "used"` shows the list.',
     help: 'O que a issue usa na máquina: <issue> --add JSON {what,kind,where,until,undo,why} (pode repetir), ou <issue> <ids...> (--what, --where, --undo, --until, --remove, --state clean|left|in-use, --left "por quê").',
@@ -464,6 +531,9 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
   verb(CLEAN_VERB),
   verb({
     name: 'attach',
+    beings: true,
+    houseEffect: 'The file is copied into the issue, for everyone in it.',
+    houseTargets: ['issue', 'name'],
     needsProof: true,
     description: 'Attach a file to the issue: a `path` of a file on this machine (copied in, the original stays) or `content` in base64 with its `name`. A repeated name is numbered, never overwritten. A file with a secret\'s name (.env, keys, certificates, credentials) is refused. `mark` is a short mark shown beside the name ("pronto", "6 decisões"); with `name` and no `path` or `content` it marks an attachment that is already there. `issues_read` lists the attachments; `issues_detach` takes one out.',
     help: 'Anexa um arquivo à issue: <issue> <caminho> (--name; ou --content em base64 com --name; --mark "pronto" marca, e com --name sozinho marca um que já existe).',
@@ -476,6 +546,9 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
   }),
   verb({
     name: 'detach',
+    beings: true,
+    houseEffect: 'The file leaves the issue for everyone in it.',
+    houseTargets: ['issue', 'name'],
     needsProof: true,
     description: 'Take an attachment out of the issue (`name`, as `issues_read` lists it). The file is moved to attachments/.removed/, with its block and its mark kept apart too, never deleted.',
     help: 'Tira um anexo da issue: <issue> <nome>.',
@@ -485,6 +558,7 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
   }),
   verb({
     name: 'link',
+    beings: true,
     needsProof: false,
     description: 'The address of an issue, or of one of its items (checked to exist): `tether://issue/<id>?item=<item>`, which any agent reads with `issues_read` and the person opens on her screen.',
     help: 'Dá o endereço de uma issue ou item: <issue> [item].',
@@ -537,11 +611,12 @@ function mark(r: VerbResult, caller: VerbCaller, name: string, log: (m: string) 
 export const inputOf = (def: IssueVerbDef): Record<string, unknown> => inputSchemaOf(ARGS[def.name], def.docs)
 
 /** Registers at once (the tools exist from the first `initialize`); a call waits for the record, which `ready` says. */
-export function registerIssueVerbs(api: Pick<TetherDaemon, 'verbs' | 'log'>, ready: Promise<ops.IssuesCtx>): IDisposable[] {
+export function registerIssueVerbs(api: Pick<TetherDaemon, 'verbs' | 'log'> & SightApi, ready: Promise<ops.IssuesCtx>): IDisposable[] {
   const out: IDisposable[] = []
   for (const def of ISSUE_VERBS) {
     out.push(api.verbs.register({
-      ns: VERB_NS, name: def.name, description: def.description, help: def.help, input: inputOf(def), ...def.textComplete ? { textComplete: true } : {}, ...def.positional ? { positional: def.positional } : {},
+      ns: VERB_NS, name: def.name, description: def.description, help: def.help, input: inputOf(def), beings: def.beings,
+      ...def.houseEffect ? { houseEffect: def.houseEffect, houseTargets: def.houseTargets ?? [] } : {}, ...def.textComplete ? { textComplete: true } : {}, ...def.positional ? { positional: def.positional } : {},
       run: async (caller, raw) => {
         if (!caller.proven && provingNeeded(def.needsProof, raw)) {
           api.log(`issues ${def.name} recusado a ${caller.slotId}: sem prova de identidade (${caller.via})`)
@@ -550,7 +625,9 @@ export function registerIssueVerbs(api: Pick<TetherDaemon, 'verbs' | 'log'>, rea
         let r: VerbResult
         try {
           const ctx = await ready
-          r = await (def as IssueVerbDef).run(ctx, authorOfCaller(caller), readArgs(def.name, raw))
+          const sight = sightOf(api, caller)
+          const by: Who = { ...authorOfCaller(caller), ...(actsAsPerson(api, caller) ? { asPerson: true } : {}), ...(sight ? { hides: (id) => !sight.sees('issue', id) } : {}) }
+          r = await unscoped(api, () => (def as IssueVerbDef).run({ ...seenBy(ctx, sight), everySlot: ctx.slots }, by, readArgs(def.name, raw)))
         } catch (e) {
           r = failOf(e)
           if ((r.data as { error?: string }).error === 'internal') api.log(`issues ${def.name}: ${(e as Error).stack ?? (e as Error).message}`)

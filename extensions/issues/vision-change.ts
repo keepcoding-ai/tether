@@ -2,7 +2,7 @@
 // matter until the vision's owner (the person always, or the agent in `to`) has seen it, changes the vision or puts it back. Pure:
 // a refusal throws and nothing is written.
 import { oneLine } from '../../app/shared/records/ids.ts'
-import { cut, entryOf, IssueError, longText, touched, USER, type IssueResult, type Stamp } from './rules.ts'
+import { cut, entryOf, IssueError, longText, personsPower, touched, USER, type IssueResult, type Stamp } from './rules.ts'
 import type { Issue, VisionChange } from './schema.ts'
 import { isBlankVision, same } from './vision-acts.ts'
 import { readVision, swapVisionText, visionText, type Vision } from './vision-rules.ts'
@@ -14,7 +14,7 @@ function sameVision(a: Vision | undefined, b: Vision | undefined): boolean {
   return a.phrase === b.phrase && same(a.rest, b.rest) && a.topics.length === b.topics.length && a.topics.every((t, i) => t.id === b.topics[i]!.id && same(t.text, b.topics[i]!.text))
 }
 
-const ownsVision = (issue: Pick<Issue, 'to'>, by: string): boolean => by === USER || by === issue.to
+const ownsVision = (issue: Pick<Issue, 'to'>, stamp: Stamp): boolean => personsPower(stamp) || stamp.by === issue.to
 
 /** The issue with that mark, or without one. */
 export function withVisionChange(issue: Issue, change: VisionChange | undefined): Issue {
@@ -30,7 +30,7 @@ export function withVisionChange(issue: Issue, change: VisionChange | undefined)
 export function visionChangeAfter(issue: Issue, before: string, after: string, why: string | undefined, stamp: Stamp): VisionChange | undefined {
   const [was, now, old] = [readVision(before), readVision(after), issue.visionChange]
   if (sameVision(was, now)) return old
-  if (ownsVision(issue, stamp.by)) return undefined
+  if (ownsVision(issue, stamp)) return undefined
   // Writing the first vision changes nobody's; one written over a removal still to be seen does.
   if (old === undefined && isBlankVision(was)) return undefined
   const reason = longText(why, 'why')
@@ -40,7 +40,7 @@ export function visionChangeAfter(issue: Issue, before: string, after: string, w
 }
 
 function wantOwner(issue: Issue, stamp: Stamp): void {
-  if (!ownsVision(issue, stamp.by)) throw new IssueError('not-to', `a visão da ${issueNo(issue.number)} é de ${issue.toName}: só ${issue.to === USER ? 'a pessoa' : 'a pessoa ou esse agente'} diz que viu a mudança ou a volta como estava. Nada foi gravado.`)
+  if (!ownsVision(issue, stamp)) throw new IssueError('not-to', `a visão da ${issueNo(issue.number)} é de ${issue.toName}: só ${issue.to === USER ? 'a pessoa' : 'a pessoa ou esse agente'} diz que viu a mudança ou a volta como estava. Nada foi gravado.`)
 }
 
 /** The act is about the change its author was looking at (`at`): one made since then is not settled unseen. */

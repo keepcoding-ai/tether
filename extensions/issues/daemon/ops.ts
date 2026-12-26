@@ -11,19 +11,22 @@ import type { TetherDaemon } from '../../../src/daemon/ext-api.ts'
 import type { DeskMap, SlotState } from '../../../src/daemon/protocol.ts'
 import type { Channels } from '../../channels/daemon/fanout.ts'
 import type { Channel } from '../../channels/rules.ts'
+import { beingRef, ownFile, type Sight } from '../../channels/daemon/sight.ts'
+import { resolvedSources } from '../../channels/daemon/files.ts'
 import { ATTACH_MAX_BYTES, contentRefusal } from '../../efforts/paste-rules.ts'
 import { isSecretName, sizeLabel } from '../../channels/attachments.ts'
 import { applyItem, approve, askQuestion, BLOCK_MAX, deliver, passCheck, resolveQuestion, returnDeliverable } from '../item-rules.ts'
 import { endHolds } from '../hold-rules.ts'
 import { applyOutline } from '../outline-rules.ts'
 import { derivePlan } from '../plan-walk.ts'
-import { approvalFacts, closeIssue, cut, entryOf, IssueError, issueUrl, isTopicId, openWork, parseIssueRef, pauseIssue, quoted, reopenIssue, resumeIssue, seePause, setChannel, setDesk, setIssue, takeBackToPlanning, touched, USER, wantLine, workflowUrl, type BackIn, type OpenWork, type Who } from '../rules.ts'
+import { approvalFacts, closeIssue, cut, entryOf, IssueError, issueUrl, isTopicId, openWork, parseIssueRef, pauseIssue, quoted, reopenIssue, resumeIssue, seePause, setChannel, setDesk, setIssue, takeBackToPlanning, touched, USER, personsPower, wantLine, workflowUrl, type BackIn, type OpenWork, type Who } from '../rules.ts'
 import { LISTS, type ActivityEntry, type AppListArgs, type ArgsOf, type ChangedItem, type IssueDocument, type ListFilter, type PauseKind, type Summary, type Wf } from '../schema.ts'
 import { approvedMany, channelIssues, issueNo, lineQuote, PERSON_DID } from '../words.ts'
 import { readVision } from '../vision-rules.ts'
 import { bornDescription, changeBody, wantTopics } from '../vision-acts.ts'
 import { restoreVision, seeVisionChange, visionChangeAfter, withVisionChange } from '../vision-change.ts'
 import { stepsByQuestion } from '../hold-view.ts'
+import { seenSummary, seesRoom } from './beings.ts'
 import type { HoldClock } from './hold-clock.ts'
 import type { Notifier } from './notify.ts'
 import { asList, deviate, joinWf, modelWords, parseRules, parseWf, setRules, wfText } from '../workflow-rules.ts'
@@ -31,8 +34,8 @@ import { ruleChanges } from '../wf-origin.ts'
 import { applyUsed, closeUsed, endedMilestones, endedWords, type EndedMilestone, type UsedResult } from '../used-rules.ts'
 import type { Cleaner } from './clean-run.ts'
 import { pauseLine, type ReadExtras } from './read-view.ts'
-import type { SharedWorkflow, Workflows } from './workflows.ts'
-import type { Acted, ActivityRead, IssuesStore, ItemsRule, ListPage } from './store.ts'
+import { noWorkflow, type SharedWorkflow, type Workflows } from './workflows.ts'
+import { ATTACH_WORDS, type Acted, type ActivityRead, type IssuesStore, type ItemsRule, type ListPage } from './store.ts'
 
 /** What the issues use of the channels: the names, one lookup in memory, the owner's own join and the tether's line. */
 export type ChannelsPort = Pick<Channels, 'nameOf' | 'join' | 'system'> & { store: Pick<Channels['store'], 'get' | 'findOpen'> }
@@ -44,7 +47,7 @@ export interface IssuesCtx {
   channels(): Promise<ChannelsPort> | undefined
   notifier: Pick<Notifier, 'tell'>
   /** The way to an agent's pane for the person's own word (talk.ts); absent in a ctx that delivers none. */
-  delivery?: Pick<DoorDelivery, 'deliver' | 'hasTools'>
+  delivery?: Pick<DoorDelivery, 'deliver' | 'hasTools'> & Partial<Pick<DoorDelivery, 'routeOf'>>
   /** The desk map the app last told the daemon (`api.desks`); absent or without a map, a desk id cannot be checked and is taken as given. */
   desks?: { map(): DeskMap | undefined }
   /** The clock of a read's words ("há 3 dias"); the store keeps its own. Default: the system's. */
@@ -55,6 +58,10 @@ export interface IssuesCtx {
   workflows?: Workflows
   /** The clock of the impediments; absent in a ctx that has none. */
   clock?: Pick<HoldClock, 'wake' | 'lastCheck'>
+  /** What the caller of this act sees: absent, everything. With it, `slots` and `desks` have only what it reaches, and an issue, a room or a desk it does not reach answers as one that does not exist. */
+  sight?: Sight
+  /** The panes whatever the sight: whether an owner is there does not depend on who asks. */
+  everySlot?: Pick<TetherDaemon['slots'], 'get'>
 }
 
 // ---- who ---------------------------------------------------------------------------------------
@@ -77,6 +84,8 @@ export function resolveAgent(ctx: IssuesCtx, ref: string): Who {
   if (byId && isAgentSlot(byId)) return whoOf(byId)
   const named = ctx.slots.list().filter((s) => isAgentSlot(s) && slotIsLive(s) && slotTitle(s) === ref)
   if (named.length > 1) throw new IssueError('ambiguous', `${named.length} agentes vivos se chamam "${ref}"; diga qual pelo id do painel: ${named.map((s) => s.slotId).join(', ')}`)
+  const being = named.length === 0 && ctx.delivery?.routeOf ? ctx.slots.get(beingRef({ delivery: ctx.delivery as DoorDelivery })(ref) ?? '') : undefined
+  if (being) return whoOf(being)
   if (named.length === 0) throw new IssueError('unknown-agent', `nenhum agente vivo se chama "${ref}" nem tem esse id de painel; confira o nome na guia dele`)
   return whoOf(named[0]!)
 }
@@ -102,6 +111,7 @@ export async function resolveIssue(ctx: IssuesCtx, ref: Ref): Promise<{ id: stri
   const r = parseIssueRef(ref)
   await ctx.store.ready
   const id = r.id ?? ctx.store.idOfNumber(r.number!)
+  if (ctx.sight && (id === undefined || !ctx.sight.sees('issue', id))) throw new IssueError('no-issue', `não existe a issue ${r.id ?? issueNo(r.number!)}; veja as que existem com \`list\` (com closed, também as fechadas)`)
   if (id === undefined) throw new IssueError('no-issue', `não existe a issue ${issueNo(r.number!)}; veja as que existem com \`list\` (com closed, também as fechadas)`)
   return { id, ...(r.item === undefined ? {} : { item: r.item }) }
 }
@@ -109,23 +119,31 @@ export async function resolveIssue(ctx: IssuesCtx, ref: Ref): Promise<{ id: stri
 // ---- reading -----------------------------------------------------------------------------------
 
 export async function listIssues(ctx: IssuesCtx, a: AppListArgs): Promise<ListPage> {
+  const { sight } = ctx
   return ctx.store.list({
     ...a, ...(a.owner === undefined ? {} : { owner: agentFilter(ctx, a.owner) }), ...(a.to === undefined ? {} : { to: agentFilter(ctx, a.to) }),
     ...(a.channel === undefined ? {} : { channel: await channelFilter(ctx, a.channel) }),
-  })
+    ...(sight && a.desk !== undefined && !sight.sees('desk', a.desk) ? { desk: NOWHERE } : {}),
+  }, sight && ((s) => sight.sees('issue', s.id)))
 }
+
+/** The filter by a desk or a room the caller does not reach: no issue is in it. */
+const NOWHERE = '\0'
 
 /** The id a channel filter means: a room name or an id; what names nobody is taken as the id it had (a closed channel keeps its issues). */
 async function channelFilter(ctx: IssuesCtx, ref: string): Promise<string> {
   const name = ref.replace(/^#/, '')
   const channels = await ctx.channels()
-  return channels?.store.get(name)?.id ?? channels?.store.findOpen(name)?.id ?? name
+  const ch = channels?.store.get(name) ?? channels?.store.findOpen(name)
+  if (ctx.sight && (!ch || !seesRoom(ctx.sight, ch))) return NOWHERE
+  return ch?.id ?? name
 }
 
 /** The line `read` shows for the issue's channel, read live (never stored): the room, and "(fechado)" when it is closed. */
 export async function channelLine(ctx: IssuesCtx, channel: string | undefined): Promise<string | undefined> {
   if (!channel) return undefined
   const ch = (await ctx.channels())?.store.get(channel)
+  if (ctx.sight && (!ch || !seesRoom(ctx.sight, ch))) return undefined
   return ch ? `canal #${ch.name}${ch.closed ? ' (fechado)' : ''}` : `canal ${channel} (não encontrado; os canais podem estar desligados)`
 }
 
@@ -143,7 +161,8 @@ export async function readDocument(ctx: IssuesCtx, ref: Ref): Promise<IssueDocum
   const waited = new Set(plan.flatMap((i) => i.hold?.wait.resource ?? []))
   const checks = [...waited].flatMap((r) => ctx.clock?.lastCheck(summary, r) ?? [])
   const { ask } = summary
-  return { summary, description, ...(visionChange ? { visionChange } : {}), rev, questions, plan, yours, deliverables, workflow, dev, used, ...(wf === undefined ? {} : { wf }), ...(gone ? { modelGone: true as const } : {}), attachments, ...(checks.length > 0 ? { checks } : {}), ...(ask ? { ask: { rev, at: ask.at, calls: ask.calls ?? 0 } } : {}), ...(item === undefined ? {} : { item }) }
+  const room = ctx.sight && summary.channel !== undefined ? (await ctx.channels())?.store.get(summary.channel) : undefined
+  return { summary: seenSummary(ctx.sight, summary, room), description, ...(visionChange ? { visionChange } : {}), rev, questions, plan, yours, deliverables, workflow, dev, used, ...(wf === undefined ? {} : { wf }), ...(gone ? { modelGone: true as const } : {}), attachments, ...(checks.length > 0 ? { checks } : {}), ...(ask ? { ask: { rev, at: ask.at, calls: ask.calls ?? 0 } } : {}), ...(item === undefined ? {} : { item }) }
 }
 
 export async function readActivity(ctx: IssuesCtx, a: ArgsOf<'activity'>): Promise<ActivityRead[]> {
@@ -191,7 +210,7 @@ export async function actOnItems(ctx: IssuesCtx, by: Who, ref: Ref, rule: ItemsR
 // ---- the desk ----------------------------------------------------------------------------------
 
 /** The name of a desk for the activity: the one the map gives, else the id it had (a removed desk keeps its issues). */
-export const deskName = (ctx: IssuesCtx, id: string): string => ctx.desks?.map()?.desks.find((d) => d.id === id)?.name ?? DRAWER_NAMES.get(id) ?? id
+export const deskName = (ctx: IssuesCtx, id: string): string => ctx.sight && !ctx.sight.sees('desk', id) ? 'uma mesa fora do seu alcance' : ctx.desks?.map()?.desks.find((d) => d.id === id)?.name ?? DRAWER_NAMES.get(id) ?? id
 
 /** The four drawers are desks of their own, outside the map's `desks`: the ids the app's `deskOf` answers for them, and their names. */
 export const DRAWER_NAMES: ReadonlyMap<string, string> = new Map([['drawer', 'Gaveta'], ['drawer-2', 'Gaveta 2'], ['drawer-3', 'Gaveta 3'], ['drawer-4', 'Gaveta 4']])
@@ -201,7 +220,7 @@ function deskOfRef(ctx: IssuesCtx, ref: string): string | undefined {
   const id = ref.trim()
   if (id === '') return undefined
   const map = ctx.desks?.map()
-  if (map && !map.desks.some((d) => d.id === id) && !DRAWER_NAMES.has(id)) {
+  if (map && !map.desks.some((d) => d.id === id) && (ctx.sight || !DRAWER_NAMES.has(id))) {
     throw new IssueError('no-desk', `nenhuma mesa tem o id ${JSON.stringify(id)}; veja as mesas com agents_list (ou na barra de mesas do app) e repita com o id de uma delas`)
   }
   return id
@@ -242,6 +261,8 @@ export async function createIssue(ctx: IssuesCtx, by: Who, { owner, to, channel,
   const description = bornDescription(rest.description, vision)
   wantTopics(description, rest.deliverables?.flatMap((d) => d.topics ?? []))
   // The shared workflow is read before anything is written: a name that is none refuses the creation, with no issue left behind.
+  // The shared workflows are the house's: none is there for who does not reach them all.
+  if (ctx.sight && workflow?.trim()) throw noWorkflow(workflow)
   const shared = workflow === undefined || workflow.trim() === '' ? undefined : await sharedOf(ctx).get(workflow)
   // The channel is checked before anything is written: a refusal leaves no issue behind.
   const tied = channel ? await channelOfRef(ctx, channel) : undefined
@@ -266,7 +287,7 @@ async function channelOfRef(ctx: IssuesCtx, ref: string): Promise<Channel> {
   if (!channels) throw new IssueError('channels-off', `os canais estão desligados neste tether; a issue só se liga a um canal com eles ligados. Ligue a extensão de canais ou deixe o canal de fora (${JSON.stringify(ref)})`)
   const name = ref.trim().replace(/^#/, '')
   const ch = channels.store.get(name) ?? channels.store.findOpen(name)
-  if (!ch) throw new IssueError('no-channel', `nenhum canal aberto tem o nome ou o id ${JSON.stringify(ref)}; veja os canais com channels_list e repita com um deles`)
+  if (!ch || (ctx.sight && !seesRoom(ctx.sight, ch))) throw new IssueError('no-channel', `nenhum canal aberto tem o nome ou o id ${JSON.stringify(ref)}; veja os canais com channels_list e repita com um deles`)
   if (ch.closed) throw new IssueError('closed-channel', `o canal #${ch.name} está encerrado e não recebe issue; reabra-o (channels_reopen) ou escolha outro canal`)
   return ch
 }
@@ -345,7 +366,7 @@ function verbLine(name: string, act: VerbAct, numbers: readonly number[], note?:
 /** The line of what the person did in `r`, from its entries; nothing for an agent's act, an act that changed nothing or one with no line. */
 function personLine(by: Who, r: Acted, d: Detail = {}): string | undefined {
   const first = r.entries[0]
-  if (by.id !== USER || first === undefined) return undefined
+  if (!personsPower({ by: by.id, asPerson: by.asPerson }) || first === undefined) return undefined
   const no = issueNo(r.summary.number)
   switch (first.act) {
     case 'close': case 'reopen': case 'suspend': case 'hibernate': case 'resume': return verbLine(by.name, first.act, [r.summary.number], d.note)
@@ -392,7 +413,7 @@ const personSays = (ctx: IssuesCtx, by: Who, r: Acted, d?: Detail): Promise<void
 
 /** A pause or a resume over many issues: one line per channel, naming the issues it took there. */
 async function personSaysPause(ctx: IssuesCtx, by: Who, act: VerbAct, taken: readonly Acted[], note?: string): Promise<void> {
-  if (by.id !== USER) return
+  if (!personsPower({ by: by.id, asPerson: by.asPerson })) return
   const byChannel = new Map<string, Acted[]>()
   for (const r of taken) if (r.summary.channel !== undefined) byChannel.set(r.summary.channel, [...byChannel.get(r.summary.channel) ?? [], r])
   for (const group of byChannel.values()) await tellChannel(ctx, by, group[0]!.summary, verbLine(by.name, act, group.map((r) => r.summary.number), note))
@@ -403,7 +424,7 @@ export async function linkChannel(ctx: IssuesCtx, by: Who, a: ArgsOf<'channel'>)
   const { id } = await resolveIssue(ctx, a.issue)
   const target = a.channel.trim() === '' ? undefined : await channelOfRef(ctx, a.channel)
   const channels = await ctx.channels()
-  const names = (cid: string): string => channels?.store.get(cid)?.name ?? cid
+  const names = (cid: string): string => { const ch = channels?.store.get(cid); return ctx.sight && (!ch || !seesRoom(ctx.sight, ch)) ? 'fora do seu alcance' : ch?.name ?? cid }
   let was: string | undefined
   const r = await ctx.store.actOnIssue(id, by, ({ issue }, stamp) => { was = issue.channel; return setChannel(issue, target?.id, names, stamp) })
   if (r.entries.length > 0) {
@@ -422,7 +443,7 @@ export async function setProperties(ctx: IssuesCtx, by: Who, a: ArgsOf<'set'>): 
   const to = a.to === undefined ? undefined : await resolveTo(ctx, a.to)
   let notes: string[] = []
   const r = await ctx.store.actOnIssue(id, by, (cur, stamp) => {
-    const body = changeBody(cur.description, a, cur.doc.deliverables, by.id === USER)
+    const body = changeBody(cur.description, a, cur.doc.deliverables, by.id === USER || by.asPerson === true)
     notes = body.notes
     const change = visionChangeAfter(cur.issue, cur.description, body.description, a.why, stamp)
     const r = setIssue(cur.issue, { title, owner, to, tags, description: body.words }, stamp)
@@ -486,7 +507,7 @@ export async function close(ctx: IssuesCtx, by: Who, a: ArgsOf<'close'>): Promis
   const r = await ctx.store.actOnIssue(id, by, ({ issue, doc }, stamp) => {
     const closed = closeIssue(issue, a.note, stamp)
     // A pane asleep or suspended still has its slot: its agent can be woken to clean.
-    const items = closeUsed(doc, issue, stamp, issue.owner !== undefined && ctx.slots.get(issue.owner) !== undefined)
+    const items = closeUsed(doc, issue, stamp, issue.owner !== undefined && (ctx.everySlot ?? ctx.slots).get(issue.owner) !== undefined)
     return { ...closed, ...(items ? { items } : {}) }
   })
   await personSays(ctx, by, r, { ...(a.note === undefined ? {} : { note: a.note }) })
@@ -566,7 +587,7 @@ async function pausing(ctx: IssuesCtx, by: Who, verb: { act: VerbAct; note?: str
 export async function pauseIssues(ctx: IssuesCtx, by: Who, kind: PauseKind, a: ArgsOf<'suspend'>): Promise<PauseOutcome> {
   const verb = kind === 'suspended' ? 'suspend' : 'hibernate'
   // The agent's reason is checked before the first issue: a refusal for it leaves nothing half done.
-  if (by.id !== USER && (a.reason === undefined || a.reason.trim() === '')) throw new IssueError('no-reason', `${verb}: um agente diz por que pausa; repita com reason (uma linha: o impedimento, a urgência ou o que falta)`)
+  if (by.id !== USER && !by.asPerson && (a.reason === undefined || a.reason.trim() === '')) throw new IssueError('no-reason', `${verb}: um agente diz por que pausa; repita com reason (uma linha: o impedimento, a urgência ou o que falta)`)
   const targets = await pauseTargets(ctx, verb, a, false)
   const back = await backOf(ctx, a.back)
   const batch = targets.viaFilter ? `b_${randomBytes(4).toString('hex')}` : undefined
@@ -594,7 +615,7 @@ export async function readExtras(ctx: IssuesCtx, s: Summary, flow?: { wf?: Wf; w
   return {
     numberOf: (id) => ctx.store.numberOf(id),
     ...(model ? { model } : {}),
-    ...(s.desk ? { desk: deskName(ctx, s.desk) } : {}),
+    ...(s.desk && (!ctx.sight || ctx.sight.sees('desk', s.desk)) ? { desk: deskName(ctx, s.desk) } : {}),
     ...(s.pause ? { pause: pauseLine(s.pause, s.pause.back?.issue === undefined ? undefined : backIssueNumber(ctx, s.pause.back.issue), (ctx.now ?? Date.now)()) } : {}),
   }
 }
@@ -643,6 +664,14 @@ export async function setBlock(ctx: IssuesCtx, by: Who, a: ArgsOf<'block'>): Pro
 }
 
 
+/** The file a `path` means for who hands it over: a being's has its links resolved, and one without the person's power hands over only what is in a folder of its panes (anything else is as a file that is not there). */
+async function sourceFor(ctx: IssuesCtx, by: Who, path: string): Promise<string> {
+  const real = ctx.sight ? await ownFile(ctx.sight, path) : by.asPerson ? (await resolvedSources([{ path }]))[0]!.path : path
+  if (real === undefined) throw new IssueError('no-source', ATTACH_WORDS['no-source'])
+  if (isSecretName(baseName(real))) throw new IssueError('secret-file', SECRET_NAME)
+  return real
+}
+
 /** The one door of `attach` (verb and request): a `path` is copied in, a `content` (base64, with its `name`) is written in. A secret's name is refused. A `mark` with only the `name` marks an attachment that is there, and says nothing in the channel. */
 export async function attachAny(ctx: IssuesCtx, by: Who, a: ArgsOf<'attach'>): Promise<ActOutcome & { name: string }> {
   if (a.content !== undefined && a.path !== undefined) throw new IssueError('bad-arg', 'attach: passe path ou content, não os dois')
@@ -653,6 +682,7 @@ export async function attachAny(ctx: IssuesCtx, by: Who, a: ArgsOf<'attach'>): P
     return { ...finish(ctx, r), name: r.name }
   }
   if ((a.path !== undefined && isSecretName(baseName(a.path))) || (a.name !== undefined && isSecretName(a.name))) throw new IssueError('secret-file', SECRET_NAME)
+  const path = a.path === undefined ? undefined : await sourceFor(ctx, by, a.path)
   let bytes: Buffer | undefined
   if (a.content !== undefined) {
     if (a.name === undefined) throw new IssueError('bad-arg', 'attach: content pede name (o nome do arquivo)')
@@ -663,7 +693,7 @@ export async function attachAny(ctx: IssuesCtx, by: Who, a: ArgsOf<'attach'>): P
     bytes = Buffer.from(a.content, 'base64')
   }
   const { id } = await resolveIssue(ctx, a.issue)
-  const r = await ctx.store.attach(id, by, { ...a.name !== undefined ? { name: a.name } : {}, ...a.path !== undefined ? { sourcePath: a.path } : {}, ...bytes ? { bytes } : {}, ...mark ? { mark } : {} })
+  const r = await ctx.store.attach(id, by, { ...a.name !== undefined ? { name: a.name } : {}, ...path !== undefined ? { sourcePath: path, ...(a.name === undefined && path !== a.path ? { name: baseName(a.path!) } : {}) } : {}, ...bytes ? { bytes } : {}, ...mark ? { mark } : {} })
   await personSays(ctx, by, r, { attached: r.name })
   return { ...finish(ctx, r), name: r.name }
 }
