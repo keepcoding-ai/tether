@@ -97,7 +97,7 @@ const COMMANDS = listed([
   ['gap: the path it takes as `arg` is not declared', 'explorer.reveal'],
   ['deliberate: it fills the person\'s clipboard with the row she selected', 'explorer.copy-path explorer.copy-relative-path'],
   ['gap: the pane or desk it takes as `arg` ({ kind, id }) is not declared', `
-    for-agents.take for-agents.return for-agents.keep for-agents.pause for-agents.resume for-agents.go-to-owner for-agents.inventory for-agents.direct`],
+    for-agents.take for-agents.return for-agents.keep for-agents.pause for-agents.resume for-agents.inventory for-agents.direct`],
   ['covered: agents.revoke', 'for-agents.revoke'],
   ['deliberate: it takes every pane the person holds; there is nothing to choose', 'for-agents.return-all'],
   ['gap: only the active note opens its preview or its source', 'markdown.preview markdown.preview.side markdown.source'],
@@ -216,7 +216,6 @@ const FIELDS = listed([
   ['deliberate: how far a being reaches, not a desk', 'being.add#desks being.reach#desks'],
   ['deliberate: a name written on the card of a process, which gives no access to who bears it', 'proc.list#owner proc.start#note.owner proc.note#note.owner proc.adopt#note.owner'],
   ['deliberate: a path on the disk, and the pill of the workbench: nothing the reach knows', 'command.explorer.reveal#arg command.efforts.open-workbench#arg'],
-  ['gap: a hole in the reach: a being with the house and only its own desks names a pane of others here', 'command.for-agents.go-to-owner#arg'],
 ])
 
 /** Where a verb asks the reach about a field: by `<ns>#<field>`, the file and a piece of it. */

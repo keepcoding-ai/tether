@@ -275,6 +275,17 @@ export function gestures(ui: TetherUi): IDisposable[] {
   const gesture = (name: Gesture, hers: (t: Target, all: boolean) => Promise<void>): IDisposable =>
     command(`for-agents.${name}`, (t, { scope }, ctx) => (ctx ? askGesture(ui, name, t, ctx, scope === 'all') : hers(t, scope === 'all')))
 
+  /** An agent's "go to the owner" of the pane it names. */
+  function showOwnerNamed(input: AgentInput): { shown: true; pane: string } {
+    const pane = textOf(input, 'pane')
+    const f = readFacts(ui)
+    if (!f.panes.some(p => p.id === pane)) throw new Error(`there is no pane "${pane}"`)
+    const owner = ownerOfTarget(f, { kind: 'pane', id: pane })
+    if (owner === undefined) throw new Error(`the pane "${pane}" has no owner`)
+    ui.agents.focus(owner)
+    return { shown: true, pane }
+  }
+
   const commands: IDisposable[] = [
     ui.commands.registerCommand('for-agents.give', withInput(giveNamed, async (_source, arg, ctx) => {
       const t = targetOf(arg)
@@ -288,10 +299,11 @@ export function gestures(ui: TetherUi): IDisposable[] {
     gesture('revoke', t => w.revoke(t)),
     gesture('pause', (t, all) => (all ? w.freeze(t.id) : w.hand(t, 'paused'))),
     gesture('resume', (t, all) => (all ? w.unfreeze(t.id) : w.handBack(t))),
-    command('for-agents.go-to-owner', t => {
-      const owner = ownerOfTarget(readFacts(ui), t)
+    ui.commands.registerCommand('for-agents.go-to-owner', withInput(showOwnerNamed, (_source, arg) => {
+      const t = targetOf(arg)
+      const owner = t && ownerOfTarget(readFacts(ui), t)
       if (owner !== undefined) ui.agents.focus(owner)
-    }),
+    })),
   ]
   // The e2e drives the commands with an argument (a palette run has none); the same entry the menus' `ui.commands.run` has.
   ui.test.expose('forAgentsRun', (id: string, arg?: unknown) => ui.commands.run(id, arg))
