@@ -15,7 +15,9 @@ export const MARKS_MAX = 5
 export const MARK_MAX = 40
 /** The most a declaration file may have (what one `readRange` brings); the ones the tether writes are far smaller. */
 const FILE_MAX = 1024 * 1024
-const PIECE_BYTES = 1024 * 1024
+export const PIECE_BYTES = 1024 * 1024
+/** The least `readRange` takes. */
+const READ_MIN = 4
 /** Pieces of one read of the count: 8 MiB. */
 const PIECES_MAX = 8
 /** Counts kept in memory; the one unused for longest leaves, and is made again from the beginning if asked for. */
@@ -168,7 +170,9 @@ class LineCounter {
   }
 }
 
-interface Count { from: number; lines: LineCounter; running?: Promise<StepCount> }
+interface Count { from: number; lines: LineCounter; running?: { limit: number; result: Promise<StepCount> } }
+
+type CountIo = Pick<PlanApi['io'], 'readRange'>
 
 export class StepCounts {
   private readonly max: number
@@ -176,22 +180,28 @@ export class StepCounts {
 
   constructor(max = COUNTS_MAX) { this.max = max }
 
-  /** Brings the count of a command up to the end of its output, or as far as one read may go. `path` was already checked. */
-  count(io: PlanApi['io'], paneId: string, id: string, path: string, plan: WorkPlan): Promise<StepCount> {
+  /** Brings the count of a command up to the end of its output, or as far as `limit` bytes go. `path` was already checked. */
+  count(io: CountIo, paneId: string, id: string, path: string, plan: WorkPlan, limit = PIECES_MAX * PIECE_BYTES): Promise<StepCount> {
     const key = JSON.stringify([paneId, id, path, plan.at, plan.total, plan.marks])
     const c: Count = this.counts.get(key) ?? { from: 0, lines: new LineCounter(plan.marks) }
     this.counts.delete(key) // set again below, as the newest
     this.counts.set(key, c)
     if (this.counts.size > this.max) this.counts.delete(this.counts.keys().next().value!)
-    // Whoever asks while it is being counted waits for the same count.
-    c.running ??= this.advance(io, path, plan, c).finally(() => { c.running = undefined })
-    return c.running
+    // Whoever asks while it is being counted waits for the same count, and goes on from it when it was a shorter one.
+    if (c.running) {
+      const { limit: theirs, result } = c.running
+      return theirs >= limit ? result : result.then((r) => (r.whole ? r : this.count(io, paneId, id, path, plan, limit)))
+    }
+    const result = this.advance(io, path, plan, c, limit).finally(() => { c.running = undefined })
+    c.running = { limit, result }
+    return result
   }
 
-  private async advance(io: PlanApi['io'], path: string, plan: WorkPlan, c: Count): Promise<StepCount> {
+  private async advance(io: CountIo, path: string, plan: WorkPlan, c: Count, limit: number): Promise<StepCount> {
     let size = 0
-    for (let piece = 0; piece < PIECES_MAX; piece++) {
-      const r = await io.readRange(path, c.from, PIECE_BYTES)
+    let left = limit
+    for (let piece = 0; piece < PIECES_MAX && left >= READ_MIN; piece++) {
+      const r = await io.readRange(path, c.from, Math.min(left, PIECE_BYTES))
       size = r.size
       if (size < c.from) { // it shrank: another output, from its beginning
         c.from = 0
@@ -201,6 +211,7 @@ export class StepCounts {
       c.lines.add(r.text)
       // No progress before the end is a character still being written: there is nothing more to count yet.
       const stuck = r.next === c.from
+      left -= r.next - c.from
       c.from = r.next
       if (stuck || c.from >= size) return { done: c.lines.done, read: c.from, size, whole: true }
     }

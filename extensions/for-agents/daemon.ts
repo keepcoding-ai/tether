@@ -20,8 +20,10 @@ import { registerDirect } from './daemon/direct.ts'
 import { registerGestures, registerGive } from './daemon/give-by-command.ts'
 import { registerNotices } from './daemon/notices.ts'
 import { registerVerbs } from './daemon/verbs.ts'
+import { StepCounts } from './daemon/verbs/work-steps.ts'
 import { registerWatch } from './daemon/watch.ts'
 import { WithYou, registerWithYou } from './daemon/with-you.ts'
+import { registerWorkClock } from './daemon/work-clock.ts'
 
 export { manifest } from './manifest.ts'
 /** The same pure rules the renderer draws from. */
@@ -61,6 +63,8 @@ export function wire(api: TetherDaemon, opts: { openingClock?: OpeningClock } = 
   }
   // The Direto of each agent (the person's chat over its transcript): requests of the app, a watcher per open Direto only.
   const direct = registerDirect(api)
+  // One count of the steps for the verb and the clock: what one read the other does not read again.
+  const counts = new StepCounts()
   const disposables: IDisposable[] = [
     ...bindDeskOwners(api.objects),
     api.desks.useAgentDesks(agentDesks(store, api.objects, gate)),
@@ -75,7 +79,8 @@ export function wire(api: TetherDaemon, opts: { openingClock?: OpeningClock } = 
     api.onSlot((ev) => { if (ev.kind === 'removed') forgotten(ev.slot.slotId, slotTitle(ev.slot)) }),
     // Before the notices: a hand given back by a request leaves its reason for the hand notice in the same change event.
     ...registerWithYou(api, withYou),
-    ...registerVerbs(api, { store, gate, withYou, direct: direct.service, ...opts }),
+    ...registerVerbs(api, { store, gate, withYou, direct: direct.service, counts, ...opts }),
+    ...registerWorkClock(api, counts),
     ...registerNotices(api, { store, gate, handReason: (id) => withYou.takeReason(id) }),
     ...registerDenyOnScreen(api, { store }),
     ...registerWatch(api, { store, gate, reconciler }),

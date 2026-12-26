@@ -51,11 +51,11 @@ import { revokeVerb } from './verbs/revoke.ts'
 import { sendVerb } from './verbs/send.ts'
 import { typeVerb } from './verbs/type.ts'
 import { wakeVerb } from './verbs/wake.ts'
-import { workVerb } from './verbs/work.ts'
-import { dropPlans } from './verbs/work-steps.ts'
+import { createWorkVerb, workVerb } from './verbs/work.ts'
+import { dropPlans, type StepCounts } from './verbs/work-steps.ts'
 
-/** What the verbs need of the extension's wiring (the `store` and `gate` of `wire`). */
-export interface VerbsWiring { store: OwnershipStore; gate: WriteGate; withYou?: WithYou; direct?: VerbDeps['direct']; openingClock?: OpeningClock }
+/** What the verbs need of the extension's wiring (the `store` and `gate` of `wire`). `counts`: shared with the clock of the steps (work-clock.ts). */
+export interface VerbsWiring { store: OwnershipStore; gate: WriteGate; withYou?: WithYou; direct?: VerbDeps['direct']; openingClock?: OpeningClock; counts?: StepCounts }
 
 /** The contract's table 3.1, in order; computer after restart; hibernate, suspend, wake and move after it; give-desk after give; hand, inventory and controls after revoke; compact after context; label and labels last. */
 export const AGENT_VERBS: readonly VerbDef[] = [
@@ -117,7 +117,8 @@ export function registerVerbs(api: VerbApi & Pick<TetherDaemon, 'verbs' | 'onSlo
     openings.dispose(),
     toDisposable(() => readers.dispose()),
   ]
-  const all = [...AGENT_VERBS.map((def) => ({ ns: VERB_NS, def })), ...DESK_VERBS.map((def) => ({ ns: DESK_VERB_NS, def }))]
+  const work = wiring.counts ? createWorkVerb({ counts: wiring.counts }) : workVerb
+  const all = [...AGENT_VERBS.map((def) => ({ ns: VERB_NS, def: def === workVerb ? work : def })), ...DESK_VERBS.map((def) => ({ ns: DESK_VERB_NS, def }))]
   for (const { ns, def } of all) {
     out.push(api.verbs.register({
       // Every verb is offered to beings: what one may touch is the reach's (door/reach.ts) and the ownership's to say.

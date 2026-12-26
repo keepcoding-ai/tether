@@ -173,6 +173,7 @@ const REQUESTS = listed([
   ['deliberate: plumbing, the app\'s answers and the desk panes that come back', 'for-agents/hibernated for-agents/resume-panes for-agents/touch'],
   ['covered: agents.hand, agents.revoke', 'for-agents/gesture'],
   ['deliberate: plumbing, the feed of the Direto to the view that shows it', 'for-agents/direct.open for-agents/direct.close'],
+  ['covered: agents.work', 'for-agents/work-watch for-agents/work-signs'],
   ['covered: agents.last-answer', 'for-agents/last-answer'],
   ['covered: agents.last-answer, agents.read-screen', 'for-agents/direct.read'],
   ['covered: agents.request', 'for-agents/direct.card'],

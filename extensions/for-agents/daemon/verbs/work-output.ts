@@ -4,7 +4,8 @@
 // credentials) and again on what it resolves to; only then is the file looked at. The order is the protection: keep it.
 import type { VerbApi } from './common.ts'
 
-const BAD_PATH = 'o caminho não é de uma saída do agente'
+/** The only refusal that never changes with time. */
+export const BAD_PATH = 'o caminho não é de uma saída do agente'
 const GONE = 'a saída não existe mais'
 const UNREADABLE = 'não consegui ler a saída'
 
