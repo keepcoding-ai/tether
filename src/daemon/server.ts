@@ -69,6 +69,7 @@ import { PROBE_NAME, runProbe } from './probe.ts'
 import { commandLineLength, killTree, spawnPty, type PtyExit, type PtyHandle } from './pty.ts'
 import { describePlanFailure, errorText, explainSpawnFailure } from './spawn-failure.ts'
 import { Scrollback } from './scrollback.ts'
+import { SlotWork, workFileSlot } from './slot-work.ts'
 import { HostClient } from '../procd/client.ts'
 import { PanelHost, type PanelCallbacks, type PtySize } from './panel-host.ts'
 import { PTYD_TARGET, ptydKeyHome, ptydPipePath } from '../ptyd/paths.ts'
@@ -574,6 +575,8 @@ class DaemonImpl implements Daemon {
   /** Marker files the watcher reported since the slot's last debounce. */
   private readonly bgTouched = new Map<string, Set<string>>()
   private readonly bgListing = new Map<string, Promise<Map<string, number>>>()
+  /** The agents' background commands (`<slot>.work.<id>.json`): `SlotState.work`. */
+  private readonly work: SlotWork
   private readonly fsProbe: ((op: FsProbeOp, slotId?: string) => void) | undefined
   /** The door to the disk: every file this daemon writes by itself goes through the store (memory first, the io lane behind). */
   private readonly executor: Executor
@@ -668,6 +671,15 @@ class DaemonImpl implements Daemon {
     this.executor = opts.executor ?? createExecutor({ mode: process.env.TETHER_EXECUTOR === 'worker' ? 'worker' : 'inline', log: this.log })
     setAgentExecutor(this.executor) // the launch middlewares (skills) and the doctor's resolvers reach the adapters' operations through it
     this.store = new SlotStore(this.executor, { log: this.log })
+    this.work = new SlotWork({
+      home: this.home,
+      executor: this.executor,
+      debounceMs: WATCH_DEBOUNCE_MS,
+      known: (id) => this.slotMap.has(id),
+      liveSince: (id) => { const s = this.slotMap.get(id); return s && isAlive(s) ? (s.spawnedAt ? Date.parse(s.spawnedAt) : 0) : undefined },
+      changed: (id) => { const s = this.slotMap.get(id); if (s) this.broadcastState(s) },
+      log: this.log,
+    })
     this.readyFallbackMs = opts.readyFallbackMs ?? READY_FALLBACK_MS
     this.helloTimeoutMs = opts.helloTimeoutMs ?? HELLO_TIMEOUT_MS
     this.afarBurstGapMs = opts.afarBurstGapMs ?? AFAR_BURST_GAP_MS
@@ -928,6 +940,7 @@ class DaemonImpl implements Daemon {
     await this.store.flush()
     perf.start()
     this.startWatching()
+    await this.work.load() // after the watch starts: a command that ends between the two is still seen
     // Unix: the socket lives in the home; only the user may enter it (the socket itself is made 0600 below).
     if (process.platform !== 'win32') await chmod(this.home, 0o700).catch((e: Error) => this.log(`home: could not make it private (${e.message})`))
     try {
@@ -1093,6 +1106,8 @@ class DaemonImpl implements Daemon {
     const hue = chosenHue(slot.meta.hue)
     if (hue !== undefined) s.hue = hue
     if (slot.meta.labels?.length) s.labels = slot.meta.labels
+    const work = this.work.list(slot.meta.slotId)
+    if (work) s.work = work
     this.door.decorate(slot.meta, s)
     return s
   }
@@ -1522,6 +1537,7 @@ class DaemonImpl implements Daemon {
     this.userSettings.stop()
     this.eventsDirty.clear()
     for (const t of this.pending.values()) clearTimeout(t)
+    this.work.stop()
     await this.rondaChannel.close({ keep: !stopSlots })
     await settleMcpState() // the revokes of the agents stopped above
     this.panelHost?.close() // the host outlives tetherd: only the connection closes
@@ -3500,6 +3516,7 @@ class DaemonImpl implements Daemon {
     this.sessionStates.delete(slot.meta.slotId)
     this.noteSessionsChanged()
     this.bgMarkers.delete(slot.meta.slotId)
+    this.work.forget(slot.meta.slotId)
     this.dropInput(slot)
     this.rondaChannel.revoke(slot.meta.slotId)
     const gone = this.door.forgotten(slot.meta.slotId)
@@ -3657,6 +3674,8 @@ class DaemonImpl implements Daemon {
         if (pr && SLOT_ID_RE.test(pr[1]!)) { this.schedulePauseReport(pr[1]!); return }
         const bg = /^([^.]+)\.bg\./.exec(filename)
         if (bg && SLOT_ID_RE.test(bg[1]!)) { this.scheduleBackground(bg[1]!, filename); return }
+        const work = workFileSlot(filename)
+        if (work) { this.work.touch(work, filename); return }
         const a = /^([^.]+)\.attention$/.exec(filename)
         if (a && SLOT_ID_RE.test(a[1]!)) { this.scheduleAttentionReport(a[1]!); return }
         const m = /^([^.]+)\.(jsonl|json)$/.exec(filename)
@@ -3671,6 +3690,7 @@ class DaemonImpl implements Daemon {
         this.log(`watch error: ${e.message}`)
         this.watchGone()
         this.bgMarkers.clear() // events may have been lost: the markers are listed again on next use
+        void this.work.load()
       })
     } catch (e) {
       this.log(`cannot watch ${slotsDir(this.home)}: ${(e as Error).message}`)

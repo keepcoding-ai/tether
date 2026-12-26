@@ -207,6 +207,7 @@ export interface SlotState {
   hue?: number
   /** The label ids on the pane (SlotMeta.labels). Absent: none. */
   labels?: string[]
+  /** Background commands of the live run (SlotWorkItem), oldest first; they do not keep `turn` busy. Absent: none. */ work?: SlotWorkItem[]
 }
 
 /** Who holds a pane given to an agent: the extension that says so and the holder (an agent's slotId). */
@@ -759,3 +760,24 @@ export type Event =
   | ({ t: 'function-call' } & FunctionCall)
 
 export type DaemonMessage = Reply | Event
+
+// ---- background work (SlotState.work) ---------------------------------------------------------------
+
+/** How a background work ended. `unknown`: it is no longer running and nothing said how it went. */
+export interface SlotWorkEnd { at: string; how: 'completed' | 'failed' | 'killed' | 'unknown'; code?: number }
+
+/**
+ * Something the slot's agent left running in the background, from the marker its hook writes (slot-work.ts). The texts were
+ * written by an agent: one line, cut (`title` 120, `output` 1024 characters), secret-looking words of the title masked.
+ */
+export interface SlotWorkItem {
+  id: string
+  kind: 'command'
+  title: string
+  /** When it started (ISO). */
+  since: string
+  /** The file its output goes to, on the machine of the tetherd. */
+  output?: string
+  /** Present once it ended. */
+  end?: SlotWorkEnd
+}
