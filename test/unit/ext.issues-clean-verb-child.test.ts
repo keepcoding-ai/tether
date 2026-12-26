@@ -1,11 +1,11 @@
-// The removal's process, seen by the verb: one that dies midway, one that answers rubbish or nothing, two calls at once, a slow one that ends
+// The removal's process, seen by the verb: one that dies midway, one that answers rubbish, one that goes silent, two calls at once, a slow one that ends
 // in a notice; and that the packaged app carries it.
 import assert from 'node:assert/strict'
 import { existsSync, promises as fs, readFileSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { createCleaner } from '../../extensions/issues/daemon/clean-run.ts'
+import { createCleaner, quietTeller } from '../../extensions/issues/daemon/clean-run.ts'
 import { bench, box, data, there, wrapped } from './issues-clean-rig.ts'
 
 test('the child dies in the middle of the second: the first is clean, the others are not known, and asked again they go', async () => {
@@ -26,15 +26,35 @@ test('the child dies in the middle of the second: the first is clean, the others
   assert.deepEqual([there(`${two.path}.tether-removing`), there(three.path)], [false, false])
 })
 
-test('rubbish, results of nobody and silence are no answer', async () => {
+test('rubbish and results of nobody are no answer', async () => {
   const script = join(box, 'rubbish.mjs')
-  await fs.writeFile(script, `console.log('olá'); console.log('null'); console.log('{"result":{"id":"u4","path":"C:/outra","result":"removed"}}'); console.log('{"result":{"id":"u4","result":"sumiu"}}'); setInterval(() => {}, 1000)`)
-  const b = await bench({ script, quietMs: 300 })
+  await fs.writeFile(script, `console.log('olá'); console.log('null'); console.log('{"result":{"id":"u4","path":"C:/outra","result":"removed"}}'); console.log('{"result":{"id":"u4","result":"sumiu"}}')`)
+  const b = await bench({ script })
   const f = await b.folder('fica')
   const r = await b.ana('clean', { all: true })
   assert.equal(data(r).results[f.id].result, 'not-known')
   assert.equal(there(f.path), true)
-  assert.ok(b.logs.some((l) => l.includes('sem dar sinal')), b.logs.join('\n'))
+})
+
+test('a child silent past the limit, twice, is told each time and waited for: what it does afterwards counts', async () => {
+  const silence = 'await new Promise((r) => setTimeout(r, 1600))'
+  const script = await wrapped('silent', `${silence}\nconsole.log('')\n${silence}`)
+  const b = await bench({ script, quietMs: 300 })
+  const [one, two] = [await b.folder('um'), await b.folder('dois')]
+  const r = await b.ana('clean', { all: true })
+  assert.match(r.text, /limpou 2 de 2/)
+  assert.deepEqual([one, two].map((f) => data(r).results[f.id].result), ['removed', 'removed'])
+  assert.deepEqual([there(one.path), there(two.path)], [false, false])
+  assert.ok(b.logs.filter((l) => l.includes('sem dar sinal; a espera continua')).length >= 2, b.logs.join('\n'))
+})
+
+test('a silence is told once it lasts, then sparsely, and anew after a word', () => {
+  const told: number[] = []
+  const heard = quietTeller((ms) => told.push(ms), 100, 1000)
+  for (const ms of [50, 99, 120, 500, 1119, 1120, 1500]) heard(ms)
+  assert.deepEqual(told, [120, 1120])
+  for (const ms of [10, 90, 130, 900]) heard(ms)
+  assert.deepEqual(told, [120, 1120, 130])
 })
 
 test('slow: the verb answers that it goes on, the same entry is refused meanwhile, another waits its turn, and the outcome is a notice', async () => {

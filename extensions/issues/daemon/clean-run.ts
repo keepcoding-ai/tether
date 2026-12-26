@@ -12,8 +12,9 @@ import { IssueError } from '../rules.ts'
 export const LINE_MAX = 8
 /** How long the verb waits before it answers that the work goes on. */
 export const ANSWER_MS = 40_000
-/** A child that says nothing for this long is taken for dead. It speaks at every disk call, and a question to git takes at most 60 s. */
+/** A child that says nothing for this long is told in the log, and again every QUIET_EVERY_MS of the same silence. It is never ended for it. */
 export const QUIET_MS = 180_000
+export const QUIET_EVERY_MS = 300_000
 const READ_MS = 1000
 
 export interface CleanerOptions {
@@ -48,6 +49,19 @@ function resultOf(line: string, job: CleanJob): Result | undefined {
   return job.targets.some((t) => t.id === r.id && t.path === r.path) ? r as Result : undefined
 }
 
+/** Tells a silence that lasts, from how long the child has been quiet at each reading; once it speaks, the next silence counts anew. */
+export function quietTeller(say: (quietMs: number) => void, quietMs = QUIET_MS, everyMs = QUIET_EVERY_MS): (nowQuietMs: number) => void {
+  let last = 0
+  let due = quietMs
+  return (now) => {
+    if (now < last) due = quietMs
+    last = now
+    if (now < due) return
+    due = now + everyMs
+    say(now)
+  }
+}
+
 export function createCleaner(o: CleanerOptions): Cleaner {
   const held = new Set<string>()
   let waiting = 0
@@ -76,6 +90,7 @@ export function createCleaner(o: CleanerOptions): Cleaner {
       const found = new Map<string, Result>()
       if (job.targets.length === 0) return found
       const ex = agentExecutor()
+      const heard = quietTeller((ms) => o.log(`limpeza: o processo está há ${Math.round(ms / 1000)} s sem dar sinal; a espera continua`), o.quietMs)
       let task: number | undefined
       try {
         task = await ex.run('nodeTaskStart', [script(), JSON.stringify(job)])
@@ -88,7 +103,7 @@ export function createCleaner(o: CleanerOptions): Cleaner {
             if (said.end.code !== 0) o.log(`limpeza: o processo terminou com ${String(said.end.code)}: ${said.end.why}`)
             break
           }
-          if (said.quietMs > (o.quietMs ?? QUIET_MS)) { o.log(`limpeza: o processo ficou ${said.quietMs} ms sem dar sinal e foi encerrado`); break }
+          heard(said.quietMs)
         }
       } catch (e) { o.log(`limpeza: ${(e as Error).message}`) } finally {
         if (task !== undefined) await ex.run('nodeTaskEnd', [task]).catch(() => undefined)
