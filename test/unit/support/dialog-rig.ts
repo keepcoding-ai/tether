@@ -184,7 +184,7 @@ Object.assign(globalThis, {
 
 const source = (code: string): string => `data:text/javascript,${encodeURIComponent(code)}`
 const STUBS: Record<string, string> = {
-  './icons.ts': source('export const icon = () => ({}); export const ICON_NAMES = []'),
+  './icons.ts': source('export const icon = () => ({}); export const iconByName = icon; export const ICON_NAMES = []'),
   './agent-identity.ts': source('export const markOf = () => ({})'),
 }
 registerHooks({
