@@ -27,7 +27,7 @@ type Json = Record<string, any>
 declare const window: {
   __tether: {
     desks(): { id: string; panes: string[] }[]; slots(): { slotId: string }[]; openSlot(slotId: string): Promise<void>; switchDesk(id: string): void; activeDesk(): string
-    activeId(): string | undefined; text(slotId: string): string; deskOf(id: string): string | undefined; groupOf(id: string): string | undefined; openFile(path: string): Promise<void>
+    activeId(): string | undefined; text(slotId: string): string; deskOf(id: string): string | undefined; frameOf(id: string): string | undefined; groupOf(id: string): string | undefined; openFile(path: string): Promise<void>
     notes(): { id: string; path: string }[]; note(id: string): { text: string; focused: boolean } | undefined
     palette(): { open: boolean; shown: string[]; input: string }; sidebars(): { placement: Record<string, string> } | undefined
   }
@@ -847,6 +847,11 @@ async function flight(): Promise<void> {
     const out = r.data.output
     return fn.id.startsWith('command.') ? out.result ?? out : out.data ?? out
   }
+  /** Where a pane is, for comparing: the ids of the groups are of their frame, so a group is named with it. */
+  const placeOf = (pane: string): Promise<{ frame: string | undefined; group: string }> => page!.evaluate(id => {
+    const frame = window.__tether.frameOf(id)
+    return { frame, group: `${frame}/${window.__tether.groupOf(id)}` }
+  }, pane)
   const panesOn = (desk: string): Promise<string[]> => page!.evaluate(id => window.__tether.desks().find(d => d.id === id)?.panes ?? [], desk)
   /** Runs what opens a pane on a desk: the pane the window has there now and had not, whatever was answered. */
   async function opened(fn: Json, input: Json, desk: string, who = bench): Promise<string> {
@@ -921,9 +926,13 @@ async function flight(): Promise<void> {
     need(made.issue, `create: ${short(made)}`)
     need(JSON.stringify(await ran(await named('issues.list'), {}, guest)).includes(made.issue), 'guest does not see its own')
     need(JSON.stringify(await ran(await named('issues.list'))).includes(made.issue), 'bench does not see it in its list')
-    const { summary } = await ran(await named('issues.read'), { issue: made.issue })
-    need(summary?.openedBy === guest.id, `bench reads it as opened by ${short(summary?.openedBy)}`)
-    return `${made.issue} is in both lists; bench reads it as opened by ${summary.openedByName} (${summary.openedBy})`
+    // The text of this verb says everything, so a being gets it alone: the author is in its line of properties, by name.
+    const { text } = await ran(await named('issues.read'), { issue: made.issue })
+    const author = /· aberta por (.+?) em /.exec(String(text))?.[1]
+    need(author === 'guest', `bench reads it as opened by ${short(author)}: ${short(text)}`)
+    const signed = /^opened_by: *"?([^"\r\n]*)/m.exec(readFileSync(join(home, 'issues', made.issue, 'ISSUE.md'), 'utf8'))?.[1]
+    need(signed === guest.id, `the disk has it opened by ${short(signed)}`)
+    return `${made.issue} is in both lists; bench reads it as opened by ${author}, and the disk has ${signed}`
   })
 
   await step('s4. the house effect of the records is in the log, with the name and no content', 10_000, async () => {
@@ -1205,8 +1214,8 @@ async function flight(): Promise<void> {
     const a = await openShell(desk, run)
     const b = await opened(await named('command.pane.new'), { ...shell, beside: a }, desk)
     const c = await opened(await named('command.frame.new'), { ...shell, side: 'right' }, desk)
-    const [ga, gb, gc] = await page!.evaluate(ids => ids.map(id => window.__tether.groupOf(id)), [a, b, c])
-    need(ga === gb && ga !== gc, `the groups are ${short([ga, gb, gc])}`)
+    const [pa, pb, pc] = [await placeOf(a), await placeOf(b), await placeOf(c)]
+    need(pa.frame && pc.frame && pa.group === pb.group && pa.frame !== pc.frame, `the places are ${short([pa, pb, pc])}`)
     need(await page!.evaluate(() => window.__tether.activeDesk()) !== desk, 'the desk came to the front')
     behind = { desk, a, b, c }
     return `${desk}: ${a} and ${b} in one group, ${c} in a frame at the right`
@@ -1261,7 +1270,7 @@ async function flight(): Promise<void> {
 
   // y. the palette in the window
 
-  await step('y1. a channel, a broadcast and an agent to look for', 20_000, async () => {
+  await step('y1. a channel, a broadcast and an agent to look for', 35_000, async () => {
     await ensureHers()
     const create = await named('channels.create')
     await ran(create, { name: 'bench-find-me' })
@@ -1271,7 +1280,8 @@ async function flight(): Promise<void> {
     await settled('the window knows the agent', () => page!.evaluate(id => window.__tether.slots().some(s => s.slotId === id), agent))
     await page!.evaluate(id => window.__tether.switchDesk(id), hers.desk)
     await page!.evaluate(id => window.__tether.openSlot(id), agent)
-    await settled('the agent runs', async () => (await stateOf(agent))?.status === 'running', 8_000)
+    // It never says it started, as a real agent does: tetherd counts it as running after READY_FALLBACK_MS (server.ts), 15 s.
+    await settled('the agent runs', async () => (await stateOf(agent))?.status === 'running', 20_000)
     return `channel bench-find-me, broadcast bench-cast, agent ${agent} on the desk of the person`
   })
 
@@ -1319,15 +1329,17 @@ async function flight(): Promise<void> {
   await step('z. the preview of a note opens beside it on a desk behind', 20_000, async () => {
     await ensureHers()
     const desk = await makeDesk('Mesa da prévia')
-    const [born, side, right] = [await named('command.note.new'), await named('command.markdown.preview.side'), await named('command.frame.focus.right')]
+    const [born, side, left, right] = [await named('command.note.new'), await named('command.markdown.preview.side'), await named('command.frame.focus.left'), await named('command.frame.focus.right')]
     const { out, still } = await whileSheTypes(async () => {
       const note = await opened(born, { desk, title: 'Nota da bancada', text: '# Bench\n\nA note with a preview.' }, desk)
       const preview = await opened(side, { pane: note, desk }, desk)
-      const [gn, gp] = await page!.evaluate(ids => ids.map(id => window.__tether.groupOf(id)), [note, preview])
-      need(gn && gp && gn !== gp, `the preview is in the group of the note (${short([gn, gp])}), not beside it`)
+      const [pn, pp] = [await placeOf(note), await placeOf(preview)]
+      need(pn.frame && pp.frame && pn.group !== pp.group, `the preview is in the group of the note (${short([pn, pp])}), not beside it`)
       const again = await ran(side, { pane: note, desk })
       need(again.opened === false && again.pane === preview, `asked again: ${short(again)}`)
-      // The tether's own measure of what is at the right of the note, the active pane of that desk.
+      // The tether's own measure of the sides. The preview, opened last, is the active pane of that desk: from it to the note, and back.
+      const back = await ran(left, { desk })
+      need(back.was === preview && back.pane === note, `at the left of the preview there is ${short(back)}`)
       const next = await ran(right, { desk })
       need(next.was === note && next.pane === preview, `at the right of the note there is ${short(next)}`)
       return `${preview} is at the right of ${note} on ${desk}; asked again it answers the same one`
