@@ -1,14 +1,14 @@
-// Bench flight of tether's function registry: `node test/bench/functions-flight.ts [letters of the steps]`; no letter flies all
-// of them, `s t` only those and the ones they need.
+// Bench flight of tether's function registry: `node test/bench/functions-flight.ts [letters or digits of the steps]`; none flies all
+// of them, `s t 1` only those and the ones they need.
 // A tetherd and an app of this worktree, hidden, on a home, a user folder and a pipe of their own, and an MCP client over
-// http://localhost that knows only `find`, `describe` and `run`: each function is reached by words. The steps s to z,
-// which prove one function each, use the words of its id.
+// http://localhost that knows only `find`, `describe` and `run`: each function is reached by words. The steps s to z
+// and 1 to 4, which prove one function each, use the words of its id.
 // It flies as two registered beings: `bench`, of total reach (every desk and the house), and `guest`, isolated. Their keys go from their private
 // files straight into the header, and are never printed.
 // It ends only the processes it started, by identity, and leaves its folder (C:/atrium/.tmp/functions-bench/<time>) in place.
 import { spawn, execFile, type ChildProcess } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { existsSync, mkdirSync, openSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, rmdirSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { createServer } from 'node:net'
 import { homedir, userInfo } from 'node:os'
@@ -72,7 +72,7 @@ const EXTENSIONS_ON = ['issues', 'boards', 'efforts', 'soul']
 /** The steps whose work another one starts from, by letter. */
 const NEEDS: Record<string, string> = { g: 'f', h: 'f', i: 'g', j: 'f', k: 'd', l: 'a', m: 'fg', n: 'fgm', o: 'a', p: 'fgm', r: 'm' }
 const asked = process.argv.slice(2).flatMap(a => a.toLowerCase().split(',')).filter(Boolean)
-for (const a of asked) if (!/^[a-z]$/.test(a)) throw new Error(`a step is one letter, a to z: ${a}`)
+for (const a of asked) if (!/^[a-z1-4]$/.test(a)) throw new Error(`a step is one letter, a to z, or one digit, 1 to 4: ${a}`)
 const flown = new Set(asked)
 for (const letter of flown) for (const n of NEEDS[letter] ?? '') flown.add(n) // a set grows while it is walked
 const flies = (name: string): boolean => flown.size === 0 || flown.has(name[0]!)
@@ -148,9 +148,9 @@ async function rpc(method: string, params: Json, as = bench): Promise<Json> {
   need(!body.error, `${method}: ${body.error?.message}`)
   return body.result as Json
 }
-async function tool(name: 'find' | 'describe' | 'run', args: Json, as = bench): Promise<{ error: boolean; data: Json; text: string }> {
+async function tool(name: 'find' | 'describe' | 'run', args: Json, as = bench): Promise<{ error: boolean; data: Json; text: string; content: Json[] }> {
   const r = await rpc('tools/call', { name, arguments: args }, as)
-  return { error: r.isError === true, data: r.structuredContent as Json, text: String(r.content?.[0]?.text ?? '') }
+  return { error: r.isError === true, data: r.structuredContent as Json, text: String(r.content?.[0]?.text ?? ''), content: r.content ?? [] }
 }
 
 const described = new Map<string, Json>()
@@ -839,7 +839,7 @@ async function flight(): Promise<void> {
     return houseProof(change, () => call(change, { key: current.key, value: current.value }))
   })
 
-  // ---- what beings gained since the live version: s to z ----
+  // ---- what beings gained since the live version: s to z, and 1 to 4 ----
   // These steps prove one function each, so they name it; it is still reached by `find`, by the words of its id.
 
   const named = (id: string): Promise<Json> => reach(id.split(/[.-]/).join(' '), i => i.id === id)
@@ -1349,6 +1349,177 @@ async function flight(): Promise<void> {
     })
     return `${out}; ${still}`
   })
+
+  // 1 to 4. the files of a line, and the home of a being
+
+  const attachBase = join(run, 'attach')
+  const attachFile = (folder: string, name: string, body: string | Buffer): string => { const dir = join(attachBase, folder); mkdirSync(dir, { recursive: true }); const path = join(dir, name); writeFileSync(path, body); return path }
+  /** Runs an act of the beings that has nothing to show the person: her desk, active pane and focus have to stay. */
+  async function offScreen<T>(what: string, act: () => Promise<T>): Promise<T> {
+    const already = moved.length
+    const r = await watching(what, act)
+    need(moved.length === already, `the screen of the person moved: ${moved.slice(already).join('; ')}`)
+    return r
+  }
+  /** A channel of bench with guest in it. */
+  async function channelWithGuest(name: string): Promise<{ id: string; name: string }> {
+    const made = await ran(await named('channels.create'), { name: `${name}-${randomBytes(3).toString('hex')}`, members: [guest.id] })
+    need(made.channel?.id && (made.joined as Json[]).some(j => j.id === guest.id), `create: ${short(made)}`)
+    return made.channel
+  }
+  /** A text of a line, page by page, as `who` gets it. */
+  async function pagesOf(who: Being, canal: string, seq: number, file: string | number): Promise<string[]> {
+    const pages: string[] = []
+    let from: number | undefined
+    do {
+      const r = await tool('run', { id: 'channels.attachment', input: { canal, seq, file, ...(from !== undefined ? { from } : {}) } }, who)
+      need(!r.error, `channels.attachment by ${who.id}, from ${from}: ${short(r.data)}`)
+      const { text, data } = r.data.output as { text: string; data: Json }
+      need(data.kind === 'text' && data.cut === (data.next !== undefined), `not a page of text: ${short(data)}`)
+      need(data.next === undefined || data.next > (from ?? 0), `the next page does not go on: ${short(data)}`)
+      const head = text.indexOf(':\n\n') // one line about the file, then the page
+      need(head > 0, `the page has no line about the file: ${short(text)}`)
+      pages.push(text.slice(head + 3))
+      from = data.next
+    } while (from !== undefined && pages.length < 20)
+    need(from === undefined, 'the text did not end in 20 pages')
+    return pages
+  }
+
+  interface SharedLine { channel: { id: string; name: string }; seq: number; image: Buffer; text: string; marker: string; chunk: string }
+  let shared: SharedLine | undefined
+  /** The line of bench that steps 1 and 2 read: a PNG and a text of more than two pages. */
+  async function sharedLine(): Promise<SharedLine> {
+    if (shared) return shared
+    const marker = `inside-${randomBytes(8).toString('hex')}`
+    const image = readFileSync(join(root, 'brand', 'assets', 'bridge', 'icon-16.png'))
+    const base64 = image.toString('base64')
+    need(base64.length >= 120, 'the image is too small to look for its base64')
+    const text = Array.from({ length: 1_800 }, (_, i) => `${i} ${marker}: ação, coração, português, às três, pão e maçã\n`).join('')
+    need(text.length > 100_000, `the text has only ${text.length} characters`)
+    const files = [attachFile('shared', 'picture.png', image), attachFile('shared', 'long.txt', text)]
+    const channel = await channelWithGuest('bench-files')
+    const said = await ran(await named('channels.say'), { canal: channel.id, text: '[imagem 1] [anexo 2]', files })
+    need(said.seq && said.files?.length === 2, `say: ${short(said)}`)
+    // Past the header of the PNG, which every image of its size has.
+    return shared = { channel, seq: said.seq, image, text, marker, chunk: base64.slice(48, 108) }
+  }
+
+  await step('1. guest reads the image and the long text of a line of bench', 40_000, () => offScreen('channels.attachment', async () => {
+    const { channel, seq, image, text, chunk } = await sharedLine()
+    await named('channels.attachment')
+    const r = await tool('run', { id: 'channels.attachment', input: { canal: channel.id, seq, file: 1 } }, guest)
+    need(!r.error, `the image: ${short(r.data)}`)
+    const blocks = r.content.filter(b => b.type === 'image')
+    need(blocks.length === 1 && blocks[0]!.mimeType === 'image/png', `the blocks: ${short(r.content.map(b => [b.type, b.mimeType]))}`)
+    need(Buffer.from(String(blocks[0]!.data), 'base64').equals(image), `the image that came is not the file of ${image.length} bytes`)
+    need(!JSON.stringify(r.data).includes(chunk) && !r.content.some(b => b.type !== 'image' && JSON.stringify(b).includes(chunk)), 'the base64 is in the structured answer or in a text block')
+    const pages = await pagesOf(guest, channel.id, seq, 'long.txt')
+    need(pages.length > 1 && pages.every(p => p.length <= 50_000), `pages of ${short(pages.map(p => p.length))} characters`)
+    need(pages.join('') === text, `the ${pages.length} pages joined (${pages.join('').length} characters) are not the file (${text.length})`)
+    // Reading leaves no line of its own; the line of the say shows that the log looked at is the one of this act.
+    need(logLines().some(l => l.includes(`(${bench.id}): channels.say `) && l.includes(channel.id) && l.includes('ended ok')), 'the say of bench is not in the log')
+    need(logsWith(chunk).length === 0, `the base64 is in ${logsWith(chunk).join(', ')}`)
+    return `image/png of ${image.length} bytes in a block of its own, equal to the file; ${text.length} characters in pages of ${pages.map(p => p.length).join(', ')}, equal to the file; the base64 is in no structured answer and in no log`
+  }))
+
+  await step('2. an isolated being outside the channel asks for the same line', 40_000, () => offScreen('channels.attachment by a stranger', async () => {
+    const { channel, seq, marker, chunk } = await sharedLine()
+    const { being } = await ran(await named('being.add'), { name: `stranger ${randomBytes(3).toString('hex')}`, desks: 'own', house: 'no' }) as { being: Json }
+    need(being?.reach?.desks === 'own' && being.reach.house === 'no', `add: ${short(being)}`)
+    const stranger: Being = { id: being.id, keyPath: being.keyPath }
+    await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'functions-flight', version: '1' } }, stranger)
+    // The same question has an answer for who is in the channel.
+    for (const file of [1, 2]) {
+      const r = await tool('run', { id: 'channels.attachment', input: { canal: channel.id, seq, file } }, guest)
+      need(!r.error, `file ${file} for guest: ${short(r.data)}`)
+    }
+    const from = answers.length
+    const seen: string[] = []
+    const wrong: string[] = []
+    for (const [how, ref, none] of [['id', channel.id, invented], ['name', channel.name, 'no-such-channel']] as const) {
+      const ask = (fn: string, canal: string, more: Json = {}): ReturnType<typeof tool> => tool('run', { id: fn, input: { canal, ...more } }, stranger)
+      const plain = (r: { data: Json }, of: string): string => JSON.stringify(r.data).replaceAll(of, '<channel>')
+      const read = await ask('channels.read', ref)
+      const noRead = await ask('channels.read', none)
+      need(noRead.error, `channels.read of an invented ${how}: ${short(noRead.data)}`)
+      seen.push(read.error
+        ? `by ${how}, read: ${short(plain(read, ref))}${plain(read, ref) === plain(noRead, none) ? ', as an invented channel' : `, UNLIKE an invented channel: ${short(plain(noRead, none))}`}`
+        : `by ${how}, THE STRANGER READS THE CHANNEL: ${short(read.data.output)}`)
+      for (const file of [1, 2]) {
+        const got = await ask('channels.attachment', ref, { seq, file })
+        const noneGot = await ask('channels.attachment', none, { seq, file })
+        const [mine, theirs] = [plain(got, ref), plain(noneGot, none)]
+        seen.push(`file ${file}: ${mine === plain(read, ref) ? 'the answer of read' : short(mine)}${mine === theirs ? ', as an invented channel' : `, UNLIKE an invented channel: ${short(theirs)}`}`)
+        if (!got.error || got.content.some(b => b.type === 'image')) wrong.push(`the stranger got file ${file} by ${how}`)
+        else if (read.error && mine !== theirs) wrong.push(`the refusal of file ${file} by ${how} tells that the channel exists`)
+      }
+    }
+    const leaked = answers.slice(from).filter(a => a.includes(marker) || a.includes(chunk)).length
+    if (leaked > 0) wrong.push(`${leaked} answers carry the content of a file`)
+    need(wrong.length === 0, `${wrong.join('; ')}; seen: ${seen.join('; ')}`)
+    return `${stranger.id}: ${seen.join('; ')}; the content is in 0 of ${answers.length - from} answers`
+  }))
+
+  const guestHome = join(attachBase, 'home')
+  /** Sets the home of guest, or takes it away with none. */
+  async function setHome(folder?: string): Promise<void> {
+    const { being } = await ran(await named('being.home'), { being: guest.id, ...(folder === undefined ? { clear: true } : { home: folder }) }) as { being: Json }
+    need(folder === undefined ? being.home === undefined : typeof being.home === 'string' && samePath(being.home, realpathSync(folder)), `being.home answered ${short(being)}`)
+  }
+  /** Guest says a line with one file. */
+  const attach = (canal: string, path: string): ReturnType<typeof tool> => tool('run', { id: 'channels.say', input: { canal, text: 'a file', files: [path] } }, guest)
+  async function attachRefused(what: string, code: string, canal: string, path: string): Promise<void> {
+    const r = await attach(canal, path)
+    need(r.error && r.data.code === code, `${what}: expected ${code}, got ${short(r.data)}`)
+  }
+
+  await step('3. bench sets a home for guest, and guest attaches from it', 30_000, () => offScreen('being.home', async () => {
+    const body = `do lar do ser: ação ${randomBytes(6).toString('hex')}\n`
+    const path = attachFile('home', 'from-home.txt', body)
+    const channel = await channelWithGuest('bench-home')
+    await setHome()
+    const panes = ((await client!.request({ t: 'list' })).slots ?? []).filter(s => s.cwd && samePath(s.cwd, guestHome)).map(s => s.slotId)
+    need(panes.length === 0, `the folder is open in ${panes.join(', ')}`)
+    await noFunction('being.home')
+    const own = await tool('run', { id: 'being.home', input: { being: guest.id, home: guestHome } }, guest)
+    need(own.error && own.data.code === 'unknown-function', `guest sets its own home: ${short(own.data)}`)
+    await attachRefused('before the home', 'out-of-reach', channel.id, path)
+    await setHome(guestHome)
+    const said = await attach(channel.id, path)
+    need(!said.error, `with the home: ${short(said.data)}`)
+    const { seq } = said.data.output.data as Json
+    const back = (await pagesOf(bench, channel.id, seq, 1)).join('')
+    need(back === body, `bench read ${short(back)}`)
+    return `being.home is unknown-function for guest; the same say: out-of-reach before the home, line ${seq} after it; bench read the ${Buffer.byteLength(body)} bytes back equal`
+  }))
+
+  await step('4. what guest cannot attach with a home, and without it again', 40_000, () => offScreen('channels.say with files', async () => {
+    const inside = attachFile('home', 'plain.txt', 'plain\n')
+    const secret = attachFile('home', 'credentials-bench.txt', 'only the name is of a secret\n')
+    const away = attachFile('away', 'there.txt', 'outside\n')
+    const link = join(guestHome, 'way')
+    const channel = await channelWithGuest('bench-reach')
+    await setHome(guestHome)
+    const good = await attach(channel.id, inside)
+    need(!good.error, `a file of the home: ${short(good.data)}`)
+    const outOfReach = async (what: string, folder: string): Promise<void> => {
+      const same = await sameAsInvented(what, name => attach(channel.id, join(folder, name)), 'there.txt', 'none.txt')
+      need(same.endsWith(': out-of-reach'), same)
+    }
+    await outOfReach('outside the home', join(attachBase, 'away'))
+    await attachRefused('missing inside the home', 'not-found', channel.id, join(guestHome, 'none.txt'))
+    await attachRefused("a secret's name inside the home", 'secret-file', channel.id, secret)
+    symlinkSync(join(attachBase, 'away'), link, 'junction') // both ends are in the folder of this run
+    try {
+      need(readFileSync(join(link, 'there.txt'), 'utf8') === 'outside\n', 'the junction does not lead outside')
+      await outOfReach('by a junction of the home', link)
+    } finally { rmdirSync(link) } // takes the junction itself and never what it leads to
+    need(lstatSync(link, { throwIfNoEntry: false }) === undefined && existsSync(away), 'the junction is still there, or what it led to is gone')
+    await setHome()
+    await attachRefused('after the home was taken away', 'out-of-reach', channel.id, inside)
+    return 'outside, and by a junction: out-of-reach, the same words for a file there is and an invented one; missing inside: not-found; a secret\'s name: secret-file; the same file of the home: attached, and out-of-reach after clear'
+  }))
 
   await step('j. app closed', 25_000, async () => {
     need(newDesk, 'the command of f was not reached')
