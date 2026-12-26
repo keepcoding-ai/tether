@@ -6,7 +6,7 @@ import { commit, guardPlan, itemAt, namesOf, openDraft, patchItem, record, setPl
 import { PLAN_STATE_NAME } from './plan-walk.ts'
 import { cut, IssueError, longText, quoted, wantLine, type IssueFinder, type Stamp } from './rules.ts'
 import type { Hold, HoldArgs, ItemsDoc, PlanState, Question } from './schema.ts'
-import { issueNo } from './words.ts'
+import { issueNo, issueRef, issueThe } from './words.ts'
 
 const HOUR = 60
 const DAY = 24 * HOUR
@@ -53,8 +53,8 @@ function readWait(a: NonNullable<HoldArgs['wait']>, world: HoldWorld, faults: Fa
     const found = kept(faults, () => world.find?.(ref))
     if (faults.wrong.length > errors) return undefined
     if (!found) return wrong(`wait.issue: não existe a issue ${typeof ref === 'number' ? issueNo(ref) : ref}`)
-    if (found.id === world.self) return wrong(`wait.issue: ${issueNo(found.number)} é esta mesma issue; diga outra`)
-    if (found.closed) return wrong(`wait.issue: ${issueNo(found.number)} já está encerrada, não há o que esperar dela`)
+    if (found.id === world.self) return wrong(`wait.issue: ${issueThe(found)} é esta mesma issue; diga outra`)
+    if (found.closed) return wrong(`wait.issue: ${issueThe(found)} já está encerrada, não há o que esperar dela`)
     return { issue: found.id, number: found.number }
   }
   if (a.question !== undefined && a.question !== '') {
@@ -142,7 +142,7 @@ export function holdStep(d: Draft, id: string, args: HoldArgs | undefined, block
   if ('missing' in hold) {
     const number = self === undefined ? undefined : stamp.find?.(self)?.number
     const head = was ? `o impedimento de ${id} ${quoted(item.text)} não mudou.` : `${id} ${quoted(item.text)} não foi impedido: impedir um passo pede motivo, saída e prazo para rever.`
-    throw new IssueError('bad-hold', `${head} ${faultWords(hold)} Exemplo: ${example(id, number === undefined ? undefined : issueNo(number))}. Nada foi gravado.`)
+    throw new IssueError('bad-hold', `${head} ${faultWords(hold)} Exemplo: ${example(id, number === undefined ? undefined : issueRef({ number, ...(self === undefined ? {} : { id: self }) }))}. Nada foi gravado.`)
   }
   const changed = was === undefined ? [] : [
     ...(hold.reason === was.reason ? [] : ['motivo']), ...(hold.plan === was.plan ? [] : ['saída']),

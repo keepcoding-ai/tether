@@ -2,7 +2,7 @@
 // rule is the issues' (`impededBy`); here is only how it is drawn. Pure of requests: the link to the awaited issue is the pane's click.
 import { dueWords, impededBy, NO_REASON, reviewOf, type Impeded, type ImpededTurn } from '../../issues/hold-view.ts'
 import type { Summary } from '../../issues/schema.ts'
-import { issueNo, planStateCount } from '../../issues/words.ts'
+import { issueNo, issueSaid, issueThe, planStateCount } from '../../issues/words.ts'
 import { el } from './dom.ts'
 import { glyph, type GlyphName } from './glyphs.ts'
 
@@ -43,8 +43,8 @@ function issueLink({ id, number }: { id: string; number: number }): HTMLButtonEl
   b.type = 'button'
   b.dataset.act = 'issue'
   b.dataset.issue = id
-  b.title = `Abrir a ${issueNo(number)}`
-  b.setAttribute('aria-label', `abrir a issue ${number}`)
+  b.title = `Abrir a ${issueThe({ number })}`
+  b.setAttribute('aria-label', `abrir a issue ${issueSaid(number)}`)
   return b
 }
 

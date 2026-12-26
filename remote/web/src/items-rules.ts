@@ -85,6 +85,9 @@ export function touches(open: { kind: ThingKind; id: string }, c: ItemChanged): 
 export const ISSUE_STAGES = ['planning', 'impeded', 'doing', 'presenting', 'closed'] as const
 export type Stage = (typeof ISSUE_STAGES)[number]
 
+/** The number as it is read; an issue may have none yet (0). */
+export const issueNo = (n: number): string => (n > 0 ? `#${n}` : 'sem número ainda')
+
 export interface IssueRow {
   id: string; number: number; title: string; stage: Stage; tags: string[]
   withYou: number; questions: number; delivered: number; approved: number; deliverables: number
@@ -96,10 +99,10 @@ export function issueRowOf(v: unknown): IssueRow | undefined {
   const i = id(s.id)
   // A stage an older app does not know comes as `moment`, beside the one it does (src/remote/projection.ts).
   const stage = oneOf(s.moment, ISSUE_STAGES) ?? oneOf(s.stage, ISSUE_STAGES)
-  const number = typeof s.number === 'number' && Number.isInteger(s.number) && s.number > 0 ? s.number : undefined
+  const number = typeof s.number === 'number' && Number.isInteger(s.number) && s.number >= 0 ? s.number : undefined
   if (!i || !stage || number === undefined) return undefined
   const out: IssueRow = {
-    id: i, number, title: str(s.title, LINE) || `#${number}`, stage, tags: arr(s.tags, 40).map((t) => str(t, 64)).filter(Boolean),
+    id: i, number, title: str(s.title, LINE) || issueNo(number), stage, tags: arr(s.tags, 40).map((t) => str(t, 64)).filter(Boolean),
     withYou: count(s.withYou), questions: count(s.questions), delivered: count(s.delivered), approved: count(s.approved), deliverables: count(s.deliverables),
   }
   const more: Partial<IssueRow> = {
@@ -391,7 +394,7 @@ export function shortWhen(iso: string | undefined): string {
 
 /** The second line of an issue's row: its number, its stage, what waits for the person. */
 export function issueSub(r: IssueRow): string {
-  const parts = [`#${r.number}`, STAGE_NAMES[r.stage]]
+  const parts = [issueNo(r.number), STAGE_NAMES[r.stage]]
   if (r.withYou > 0) parts.push(r.withYou === 1 ? '1 com você' : `${r.withYou} com você`)
   else if (r.now) parts.push(r.now)
   return parts.join(' · ')

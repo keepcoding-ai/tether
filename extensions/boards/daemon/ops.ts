@@ -11,6 +11,7 @@ import { ASK_ABOVE } from '../many-rules.ts'
 import { fullOrder, orderItems, trimOrder } from '../order-rules.ts'
 import { BoardError, readArgs, type BoardRecord } from '../schema.ts'
 import type { Summary } from '../../issues/schema.ts'
+import { issueNo, issueRef, STAGE_NAME } from '../../issues/words.ts'
 import type { Focus } from './focus.ts'
 import { firstPage, scanSummaries } from './listing.ts'
 import { listInSight, type OrderNotices } from './order-notice.ts'
@@ -198,13 +199,15 @@ export function lastBoardId(c: Pick<BoardsCtx, 'focus'>): string {
   return last
 }
 
-/** "#12", "12", "issue#12" or the id, among the list's rows. */
+/** "#12", "12", "issue#12" or the id, among the list's rows. A number that two of them have is refused: which one is for whoever asks to say. */
 function rowOf(rows: readonly Summary[], ref: string): Summary | undefined {
   const t = ref.trim()
   const byId = rows.find((s) => s.id === t)
   if (byId) return byId
-  const n = /^(?:issue)?#?(\d+)$/i.exec(t)
-  return n ? rows.find((s) => s.number === Number(n[1])) : undefined
+  const n = Number(/^(?:issue)?#?(\d+)$/i.exec(t)?.[1] ?? 0)
+  const found = n > 0 ? rows.filter((s) => s.number === n) : []
+  if (found.length > 1) throw new BoardError('ambiguous', `${issueNo(n)} é o número de ${found.length} issues desta lista: ${found.map((s) => `${s.id} "${s.title}" (${STAGE_NAME[s.stage]}, criada em ${s.created.slice(0, 10)})`).join('; ')}. Repita com o id da que você quer`)
+  return found[0]
 }
 
 export interface OrderAnswer { board: BoardRecord; changed: boolean; placed: Summary[]; missing: string[] }
@@ -282,6 +285,6 @@ export async function handCount(c: BoardsCtx, b: BoardRecord): Promise<{ text: s
 /** The chosen issues as an agent names them ("#12, #7"), in the order of the list: one read of each (20 at most). */
 export async function chosenNumbers(c: Pick<BoardsCtx, 'door'>, ids: readonly string[]): Promise<string> {
   const d = c.door.read
-  const out = await Promise.all(ids.map(async (id) => { try { return d ? `#${(await d(id)).summary.number}` : id } catch { return id } }))
+  const out = await Promise.all(ids.map(async (id) => { try { return d ? issueRef((await d(id)).summary) : id } catch { return id } }))
   return out.join(', ')
 }

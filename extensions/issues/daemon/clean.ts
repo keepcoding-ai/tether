@@ -11,7 +11,7 @@ import type { Result } from '../clean/remove.ts'
 import { cut, IssueError, quoted, USER, type Who } from '../rules.ts'
 import type { ArgsOf, Issue, ItemsDoc, Summary, Used } from '../schema.ts'
 import { covers, endUsed, isPathKind, localPath, type UsedEnd } from '../used-rules.ts'
-import { issueNo, usedKind, usedState } from '../words.ts'
+import { issueNo, issueRef, issueThe, usedKind, usedState } from '../words.ts'
 import { ownersOf } from './clean-holders.ts'
 import type { Cleaner } from './clean-run.ts'
 import { failureWords, heldWords, NOT_KNOWN, recordWords, refusalWords, type Reason } from './clean-words.ts'
@@ -25,7 +25,7 @@ const things = (n: number): string => `${n} ${n === 1 ? 'coisa' : 'coisas'}`
 // ---- what is asked ---------------------------------------------------------------------------
 
 function guardOwner(issue: Issue, by: Who): void {
-  const no = issueNo(issue.number)
+  const no = issueThe(issue)
   if (by.id === USER || issue.owner === undefined || by.id !== issue.owner) throw new IssueError('not-owner', `só o dono limpa o que a ${no} usa na máquina${issue.owner === undefined ? ', e ela está sem dono; dê-a a um agente com `set` e owner' : `, e é ${issue.ownerName ?? issue.owner}; fale com ele`}`)
   if (issue.closedAt !== undefined) throw new IssueError('bad-state', `${no} está fechada e não tem mais nada em uso; reabra com \`reopen\` se ainda há o que devolver`)
 }
@@ -88,7 +88,7 @@ async function othersOf(ctx: IssuesCtx, mine: string): Promise<Others[]> {
   const out: Others[] = []
   for (const s of found.values()) {
     const { doc } = await ctx.store.get(s.id)
-    const whose = `${issueNo(s.number)}${s.ownerName ? `, de ${s.ownerName}` : ''}`
+    const whose = `${issueThe(s)}${s.ownerName ? `, de ${s.ownerName}` : ''}`
     out.push(...doc.used.filter((u) => u.state === 'in-use' && isPathKind(u.kind)).map((u) => ({ path: u.where, whose })))
   }
   return out
@@ -222,7 +222,7 @@ function answer(o: Outcome, rest: readonly Used[]): VerbResult {
   return ok([
     `${no} (${o.issue.id}) · rev ${o.rev}: ${countWords(o.done)}.`,
     ...(o.unsaved === undefined ? [] : [`Atenção: a máquina ficou como está dito abaixo, mas a issue não guardou: ${o.unsaved} Limpe de novo depois: o que já saiu conta como limpo.`]),
-    ...o.done.map(line), ...restLines(no, rest),
+    ...o.done.map(line), ...restLines(issueRef(o.issue), rest),
   ].join('\n'), {
     issue: o.issue.id, number: o.issue.number, rev: o.rev, acted: o.acted, cleaned: cleaned(o.done), total: o.done.length,
     results: Object.fromEntries(o.done.map((d) => [d.used.id, resultData(d)])), ...(rest.length > 0 ? { notTouched: restData(rest) } : {}), ...(o.unsaved === undefined ? {} : { unsaved: true }),
@@ -252,7 +252,7 @@ export async function cleanMachine(ctx: IssuesCtx, by: Who, a: CleanArgs): Promi
   const keeps = keepsOf(targets, a.keep ?? [])
   const no = issueNo(issue.number)
   if (targets.length === 0) {
-    return ok([`${no} (${issue.id}) · rev ${doc.rev}: nenhuma pasta nem arquivo a limpar aqui.`, ...restLines(no, rest)].join('\n'),
+    return ok([`${no} (${issue.id}) · rev ${doc.rev}: nenhuma pasta nem arquivo a limpar aqui.`, ...restLines(issueRef(issue), rest)].join('\n'),
       { issue: issue.id, number: issue.number, rev: doc.rev, acted: false, cleaned: 0, total: 0, results: {}, ...(rest.length > 0 ? { notTouched: restData(rest) } : {}) })
   }
   const { cleaner } = ctx
@@ -265,14 +265,14 @@ export async function cleanMachine(ctx: IssuesCtx, by: Who, a: CleanArgs): Promi
   let timer: NodeJS.Timeout | undefined
   const waited = new Promise<undefined>((r) => { timer = setTimeout(() => { late = true; r(undefined) }, cleaner.answerMs) })
   job.then((o) => (late ? tellLate(ctx, id, lateWords(o)) : undefined), (e: unknown) => (late ? tellLate(ctx, id, `não fez a limpeza que você pediu: ${(e as Error).message}`) : undefined))
-    .catch((e: unknown) => cleaner.log(`limpeza da ${no}: o aviso do resultado falhou: ${(e as Error).message}`))
+    .catch((e: unknown) => cleaner.log(`limpeza da ${issueThe(issue)}: o aviso do resultado falhou: ${(e as Error).message}`))
   try {
     const o = await Promise.race([job, waited])
     if (o) return answer(o, rest)
   } finally { clearTimeout(timer) }
   return ok([
     `${no} (${issue.id}): limpeza em andamento, ${targets.length === 1 ? '1 alvo' : `${targets.length} alvos`}: ${targets.slice(0, 8).map(named).join(', ')}${targets.length > 8 ? ` e mais ${targets.length - 8}` : ''}. O resultado chega a você por um aviso; siga com outra coisa e não peça estes de novo até lá.`,
-    ...restLines(no, rest),
+    ...restLines(issueRef(issue), rest),
   ].join('\n'), { issue: issue.id, number: issue.number, rev: doc.rev, acted: false, running: targets.map((u) => u.id), ...(rest.length > 0 ? { notTouched: restData(rest) } : {}) })
 }
 

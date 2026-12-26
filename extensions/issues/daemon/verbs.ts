@@ -12,7 +12,7 @@ import type { TetherDaemon, VerbCaller, VerbResult } from '../../../src/daemon/e
 import { fail, failOf, ok } from '../../channels/daemon/verbs/common.ts'
 import { VERB_NS } from '../manifest.ts'
 import { OUTLINE_HELP } from '../outline-rules.ts'
-import { STAGE_MANY, STAGE_NAME, issueNo } from '../words.ts'
+import { issueNo, issueThe, STAGE_MANY, STAGE_NAME } from '../words.ts'
 import { cut, issueUrl, openWorkLines, PAUSE_NAME, type Who } from '../rules.ts'
 import { everyWords, whenWords } from '../hold-view.ts'
 import { ARGS, readArgs, STAGES, type ArgsName, type ArgsOf, type Hold, type Summary } from '../schema.ts'
@@ -95,11 +95,11 @@ const reviewLine = (hold: Hold, suggested: boolean): string =>
 function pauseAnswer(o: ops.PauseOutcome, done: string): VerbResult {
   const only = o.outcomes.length === 1 && o.batch === undefined && o.refused.length === 0 ? o.outcomes[0]! : undefined
   if (only) return answer(only, { took: o.took })
-  const taken = o.outcomes.filter((x) => x.acted).map((x) => `${issueNo(x.summary.number)}`)
+  const taken = o.outcomes.filter((x) => x.acted).map((x) => issueThe(x.summary))
   const lines = [
     `${o.took} ${o.took === 1 ? 'issue' : 'issues'} ${done}${o.batch ? ` no lote ${o.batch}` : ''}${taken.length > 0 ? `: ${taken.slice(0, IDS_IN_TEXT).join(', ')}${taken.length > IDS_IN_TEXT ? ` e mais ${taken.length - IDS_IN_TEXT}` : ''}` : ''}.`,
     ...o.skipped > 0 ? [`${o.skipped} já estavam assim e ficaram como estavam.`] : [],
-    ...o.refused.length > 0 ? [`${o.refused.length} recusadas: ${o.refused.slice(0, 3).map((r) => `${issueNo(r.number)}: ${cut(oneLine(r.why), 160)}`).join('; ')}.`] : [],
+    ...o.refused.length > 0 ? [`${o.refused.length} recusadas: ${o.refused.slice(0, 3).map((r) => `${issueThe(r)}: ${cut(oneLine(r.why), 160)}`).join('; ')}.`] : [],
     ...o.batch ? [`Para desfazer o lote: issues_resume ${JSON.stringify({ batch: o.batch })}.`] : [],
   ]
   return ok(lines.join('\n'), {

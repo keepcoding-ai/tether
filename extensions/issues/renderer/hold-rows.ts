@@ -5,7 +5,7 @@ import { cameWords, CHECK_MINUTES, dueWords, gb, hearsEvent, holdOf, holdsOf, im
 import type { PlanView } from '../plan-walk.ts'
 import { USER } from '../rules.ts'
 import type { Hold, IssueDocument, Question, ResourceCheck, Stage, Summary } from '../schema.ts'
-import { IMPEDE, issueNo } from '../words.ts'
+import { IMPEDE, issueThe } from '../words.ts'
 import { nameOf, whenText } from './view-rules.ts'
 
 /** The key of the block of an issue that stopped with no impediment on the record. */
@@ -73,7 +73,7 @@ export function awaitedWords(s: Summary): string {
 
 /** "houver 6 GB livres": what a wait needs, after "Destrava quando". */
 function untilOf(wait: Hold['wait'], to: string): Pick<Extract<HoldLine, { key: 'until' }>, 'before' | 'issue' | 'after'> {
-  if (wait.issue !== undefined && wait.number !== undefined) return { before: 'a ', issue: { id: wait.issue, number: wait.number }, after: ' fechar' }
+  if (wait.issue !== undefined && wait.number !== undefined) return { before: wait.number > 0 ? 'a ' : 'a issue ', issue: { id: wait.issue, number: wait.number }, after: ' fechar' }
   if (wait.question !== undefined) return { before: `${to} responder` }
   if (wait.resource === 'internet') return { before: 'a internet voltar' }
   if (wait.resource !== undefined) return { before: `houver ${wait.free} GB livres${wait.resource === 'disk' ? ' no disco' : ''}` }
@@ -84,7 +84,7 @@ function markOf(wait: Hold['wait'] | undefined, reason: string, q: Question | un
   if (!wait) return { text: reason === NO_REASON ? 'sem motivo escrito' : IMPEDE.see.toLowerCase() }
   if (q?.state === 'open') return { text: s.to === USER ? 'espera a sua resposta' : `espera a resposta de ${nameOf(s.to, s.toName)}` }
   if (q) return { text: `${nameOf(q.resolvedBy, q.resolvedByName) || 'alguém'} respondeu` }
-  if (wait.number !== undefined) return { text: `espera a ${issueNo(wait.number)}` }
+  if (wait.number !== undefined) return { text: `espera a ${issueThe({ number: wait.number })}` }
   return { text: wait.resource !== undefined ? 'espera a máquina' : wait.date ? 'espera a data marcada' : IMPEDE.see.toLowerCase() }
 }
 

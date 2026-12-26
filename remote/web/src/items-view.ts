@@ -14,7 +14,7 @@
 import { opByName, randomBytes, RES_STATUS, type Bytes } from '../../../src/remote/index.ts'
 import { markdownNodes } from '../../../extensions/channels/renderer/speech-markdown.ts'
 import {
-  activityOf, boardIssuesOf, boardMoreOf, boardOf, cardActsOf, DELIVERABLE_NAMES, effortDocOf, issueActsOf, issueDocOf, issueEditOf,
+  activityOf, boardIssuesOf, boardMoreOf, boardOf, cardActsOf, DELIVERABLE_NAMES, effortDocOf, issueActsOf, issueDocOf, issueEditOf, issueNo,
   ITEMS_TEXT as T, joinPage, refusalOf, shortWhen, STAGE_NAMES, STATUS_NAMES, STEP_NAMES, tagsOf, touches,
   type ActivityLine, type BoardRow, type CardAct, type EffortDoc, type IssueDoc, type IssueRow, type ItemChanged, type StagePage, type ThingKind,
   type Deliverable,
@@ -426,7 +426,7 @@ export function mountIssue(place: HTMLElement, issueId: string, d: ThingDeps): T
   return {
     kind: 'issue', id: issueId,
     title: () => doc?.summary.title ?? '',
-    sub: () => (doc ? `#${doc.summary.number} · ${STAGE_NAMES[doc.summary.stage]}` : ''),
+    sub: () => (doc ? `${issueNo(doc.summary.number)} · ${STAGE_NAMES[doc.summary.stage]}` : ''),
     changed: c => { if (touches({ kind: 'issue', id: issueId }, c)) b.reload() },
     caps: () => { b.root.querySelector<HTMLElement>('.it-ro')!.hidden = d.canWrite(); paint() },
     probe: () => ({ reads: b.counts.reads, acts: { ...b.counts.acts } }),
@@ -528,7 +528,7 @@ export function mountBoard(place: HTMLElement, boardId: string, d: ThingDeps): T
     head.dataset.issue = row.id
     if (row.withYou > 0) head.dataset.calls = ''
     head.setAttribute('aria-expanded', String(opened === row.id))
-    head.append(el('span', 'it-card-t', row.title), el('span', 'it-card-s', `#${row.number}${row.withYou > 0 ? ` · ${row.withYou} com você` : ''}${row.tags.length ? ` · ${row.tags.join(', ')}` : ''}`))
+    head.append(el('span', 'it-card-t', row.title), el('span', 'it-card-s', `${issueNo(row.number)}${row.withYou > 0 ? ` · ${row.withYou} com você` : ''}${row.tags.length ? ` · ${row.tags.join(', ')}` : ''}`))
     head.addEventListener('click', () => {
       opened = opened === row.id ? undefined : row.id
       openedDoc = undefined

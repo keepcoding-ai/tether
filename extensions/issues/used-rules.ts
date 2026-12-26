@@ -9,7 +9,7 @@ import { commit, openDraft, record, type ActResult, type Draft } from './plan-ru
 import { derivePlan, type PlanView } from './plan-walk.ts'
 import { cut, IssueError, ITEM_MARK, itemId, LIMITS, longText, quoted, touched, USER, wantLine, type Stamp } from './rules.ts'
 import type { ArgsOf, Issue, ItemsDoc, Used } from './schema.ts'
-import { issueNo, usedKind, usedState } from './words.ts'
+import { issueThe, usedKind, usedState } from './words.ts'
 
 export const USED_LIMITS = { /** Characters of the kind: a word or two. */ kind: 40, where: 500, /** Entries in use at once. */ inUse: 100 } as const
 
@@ -322,14 +322,14 @@ export function closeUsed(doc: ItemsDoc, issue: Pick<Issue, 'number' | 'owner' |
   const next = stamp.by === issue.owner ? `Antes de fechar, devolva: ${cleanWords(used)}`
     : ownerThere ? `Quem limpa é o dono, ${owner}; fale com ele e feche depois`
       : `${owner === undefined ? 'A issue está sem dono' : `O dono, ${owner}, não existe mais`}: fique com ela antes, com \`set\` e owner, limpe e então feche`
-  throw new IssueError('in-use', `${issueNo(issue.number)} não fecha com ${used.length} ${used.length === 1 ? 'coisa' : 'coisas'} em uso na máquina: ${some(used.map(placed))}. ${next}`)
+  throw new IssueError('in-use', `${issueThe(issue)} não fecha com ${used.length} ${used.length === 1 ? 'coisa' : 'coisas'} em uso na máquina: ${some(used.map(placed))}. ${next}`)
 }
 
 // ---- the verb --------------------------------------------------------------------------------
 
 /** Only the owner writes what the issue uses, and only while it is open. */
-function guardOwner(issue: Pick<Issue, 'number' | 'owner' | 'ownerName' | 'closedAt'>, stamp: Stamp): void {
-  const no = issueNo(issue.number)
+function guardOwner(issue: Pick<Issue, 'id' | 'number' | 'owner' | 'ownerName' | 'closedAt'>, stamp: Stamp): void {
+  const no = issueThe(issue)
   if (issue.owner === undefined) throw new IssueError('not-owner', `a ${no} está sem dono, e só o dono vincula o que ela usa; dê a issue a um agente com \`set\` e owner`)
   if (stamp.by === USER || stamp.by !== issue.owner) throw new IssueError('not-owner', `só o dono da ${no}, ${issue.ownerName ?? issue.owner}, vincula, muda ou tira o que ela usa; fale com ele`)
   if (issue.closedAt !== undefined) throw new IssueError('bad-state', `${no} está fechada e o que ela usa não muda; reabra com \`reopen\` se ainda há o que fazer`)

@@ -8,7 +8,7 @@ import { commit, itemAt, openDraft, record, type ActResult } from './plan-rules.
 import { derivePlan, type PlanView } from './plan-walk.ts'
 import { quoted, stageOf, USER, type Stamp } from './rules.ts'
 import type { Hold, Issue, ItemsDoc, PlanItem, Resource, Watch, Woke } from './schema.ts'
-import { issueNo } from './words.ts'
+import { issueRef, issueThe } from './words.ts'
 
 const MINUTE_MS = 60_000
 export const DAY_MS = 24 * 60 * MINUTE_MS
@@ -117,7 +117,7 @@ function factWords(m: MadeCall): string {
   if (m.step === undefined) return m.again ? 'a issue continua parada, sem nada registrado que a faça voltar' : 'a issue está parada há um dia ou mais, sem nada registrado que a faça voltar'
   if (m.again) return 'o impedimento continua como estava desde a última chamada'
   const { wait, review } = m.step.hold
-  if (m.why === 'issue') return `a ${issueNo(wait.number!)}, que este passo esperava, fechou`
+  if (m.why === 'issue') return `a ${issueThe({ number: wait.number!, ...(wait.issue === undefined ? {} : { id: wait.issue }) })}, que este passo esperava, fechou`
   if (m.why === 'resource') return wait.resource === 'internet' ? 'a internet voltou' : `${RESOURCE_NAME[wait.resource as 'memory' | 'disk']} chegou a ${gb(m.free ?? 0)} GB, e este passo esperava ${wait.free}`
   return `o prazo para rever venceu em ${whenWords(review)}`
 }
@@ -138,7 +138,10 @@ export function writeCalls(doc: ItemsDoc, calls: readonly Call[], people: CallPe
     if (step?.hold) {
       d.doc.plan[d.at.get(step.id)!] = { ...step, hold: { ...step.hold, woke } }
       d.touched.add(step.id)
-      m.step = step as MadeCall['step']
+      // The number the wait keeps is of when it was written: the other issue may have got its own since.
+      const { wait } = step.hold
+      const number = wait.issue === undefined ? undefined : stamp.find?.(wait.issue)?.number
+      m.step = { ...step, hold: number === undefined ? step.hold : { ...step.hold, wait: { ...wait, number } } }
     } else {
       d.doc.stopped = woke
       const bare = bareSteps(d.view)[0]
@@ -157,8 +160,8 @@ export function writeCalls(doc: ItemsDoc, calls: readonly Call[], people: CallPe
   return { result: commit(d, true), made }
 }
 
-type Named = Pick<Issue, 'number' | 'title'>
-const headOf = (issue: Named, m: MadeCall): string => `${issueNo(issue.number)} ${quoted(issue.title)}${m.step ? ` ${m.step.id}` : ''}: `
+type Named = Pick<Issue, 'number' | 'title'> & { id?: string }
+const headOf = (issue: Named, m: MadeCall): string => `${issueThe(issue)} ${quoted(issue.title)}${m.step ? ` ${m.step.id}` : ''}: `
 const asClause = (s: string): string => s.replace(/[.;\s]+$/, '')
 
 /** An interval as `review` takes it. */
@@ -166,7 +169,7 @@ const spanArg = (minutes: number): string => (minutes % DAY_MINUTES === 0 ? `${m
 
 /** What the owner reads: the issue and the step, what happened, why the step is blocked, and the call that puts it to go or changes the impediment. */
 export function ownerLine(issue: Named, m: MadeCall): string {
-  const no = issueNo(issue.number)
+  const no = issueRef(issue)
   const act = (args: object): string => `issues_item ${JSON.stringify({ issue: no, ...args })}`
   const head = `${headOf(issue, m)}${m.n > 1 ? `chamada ${m.n}: ` : ''}${factWords(m)}.`
   if (m.step) {
@@ -182,5 +185,5 @@ export function ownerLine(issue: Named, m: MadeCall): string {
 export function toLine(issue: Named, m: MadeCall, owner: string | undefined): string {
   const why = m.step ? ` O passo ${quoted(m.step.text)} está impedido por este motivo: ${asClause(m.step.hold.reason)}.` : ''
   const who = owner === undefined ? 'a issue não tem dono que o tether possa chamar' : `${owner}, o dono, não respondeu à chamada anterior e foi chamado de novo`
-  return `${headOf(issue, m)}${factWords(m)}, e ${who}.${why} A issue é para você: decida com quem a toca. → issues_read ${JSON.stringify({ issue: issueNo(issue.number), ...(m.step ? { item: m.step.id } : {}) })}`
+  return `${headOf(issue, m)}${factWords(m)}, e ${who}.${why} A issue é para você: decida com quem a toca. → issues_read ${JSON.stringify({ issue: issueRef(issue), ...(m.step ? { item: m.step.id } : {}) })}`
 }

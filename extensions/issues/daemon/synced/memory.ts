@@ -6,7 +6,7 @@ import type { IssueLocal } from './local.ts'
 import type { View } from './view.ts'
 import type { PartProblem } from '../../parts-rules.ts'
 import { canReturn, IssueError, parseIssueRef, quoted, type IssueFinder } from '../../rules.ts'
-import type { Stage, Summary, Watch } from '../../schema.ts'
+import type { PlanItem, Stage, Summary, Watch } from '../../schema.ts'
 import { issueNo, STAGE_NAME } from '../../words.ts'
 import { byNewest, haystackOf, pick } from '../list-query.ts'
 import type { ListPage, ListQuery, StoreOptions, Watched } from '../store.ts'
@@ -174,8 +174,22 @@ export class IssueMemory {
     return id === undefined || number === undefined ? undefined : { id, number, closed: this.isClosed(id) }
   }
 
+  /** What waits for an issue, with the number that issue has now: the one written down is of then, when it may have had none. */
+  private waitNow<T extends { issue?: string | undefined; number?: number | undefined }>(wait: T): T {
+    const number = wait.issue === undefined ? undefined : this.entries.get(wait.issue)?.number
+    return number === undefined || number === wait.number ? wait : { ...wait, number }
+  }
+
+  /** The items as they leave the store. */
+  readonly itemsNow = <T extends object>(items: readonly T[]): T[] => items.map((item) => {
+    const hold = (item as Partial<PlanItem>).hold
+    const wait = hold && this.waitNow(hold.wait)
+    return wait === hold?.wait ? item : { ...item, hold: { ...hold, wait } }
+  })
+
   /** The summary as it leaves the store: a paused issue says whether it may come back now, and one stopped with nothing on the record when its owner is asked. Never stored. */
-  readonly shown = (s: Summary): Summary => {
+  readonly shown = (stored: Summary): Summary => {
+    const s = stored.hold?.issue === undefined ? stored : { ...stored, hold: this.waitNow(stored.hold) }
     if (s.pause) return { ...s, pause: { ...s.pause, canReturn: canReturn(s.pause, this.isClosed, this.o.now().getTime()) } }
     const stopped = this.entries.get(s.id)?.open?.watch?.stopped
     const ask = stopped && this.o.ask?.(s, stopped)

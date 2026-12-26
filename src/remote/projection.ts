@@ -1323,7 +1323,7 @@ export interface IssueSummaryBody {
 function issueSummary(v: unknown, home: string | undefined): IssueSummaryBody | undefined {
   const s = rec(v)
   const id = itemId(s.id)
-  const number = int(s.number, 1)
+  const number = int(s.number) // 0: it has none yet
   const at = afarStage(s.stage)
   if (!id || number === undefined || !at) return undefined
   const p = rec(s.pause)

@@ -2,7 +2,7 @@
 // carries. The rules that write it are in hold-rules.ts. The screen may load this: no zod, from the schema types only.
 import type { PlanView } from './plan-walk.ts'
 import type { Hold, PlanItem, Question, ResourceCheck, Summary } from './schema.ts'
-import { issueNo, PAUSE_NAME, toCheckCount } from './words.ts'
+import { issueThe, PAUSE_NAME, toCheckCount } from './words.ts'
 
 /** What a blocked step with no impediment on the record says (a file older than the impediments). */
 export const NO_REASON = 'sem motivo registrado'
@@ -105,7 +105,7 @@ export function stepsWords(steps: readonly HeldStep[]): string {
 export function waitWords(wait: Hold['wait'], names: HoldNames): string {
   if (wait.issue !== undefined) {
     const n = names.issue(wait.issue)
-    return `a ${n === undefined ? wait.issue : issueNo(n)} fechar`
+    return `a ${n === undefined ? wait.issue : issueThe({ number: n, id: wait.issue })} fechar`
   }
   if (wait.question !== undefined) {
     const text = names.question(wait.question)
@@ -221,7 +221,7 @@ export function impededBy(s: Summary, now: number): Impeded | undefined {
     if (turn === 'machine' && resource) return { turn, from: 'hold', ...turnWords(turn), reason: `${LACKS[resource]}: confere a cada ${CHECK_MINUTES} min`, short: LACKS[resource] }
     const { reason } = s.hold
     if (turn !== 'issue') return { turn, from: 'hold', ...turnWords(turn), ...(reason === NO_REASON ? noReason() : { reason }) }
-    return { turn, from: 'hold', ...(issue === undefined || number === undefined ? { words: 'espera outra issue' } : { words: `espera a ${issueNo(number)}`, issue: { id: issue, number } }), reason }
+    return { turn, from: 'hold', ...(issue === undefined || number === undefined ? { words: 'espera outra issue' } : { words: `espera a ${issueThe({ number })}`, issue: { id: issue, number } }), reason }
   }
   if (s.questions > 0) return { turn: whoFor, from: 'question', ...turnWords(whoFor), reason: s.question ?? 'uma pergunta em aberto' }
   if (s.delivered > 0) return { turn: whoFor, from: 'delivery', ...turnWords(whoFor), reason: toCheckCount(s.delivered) }
@@ -232,7 +232,7 @@ export function impededBy(s: Summary, now: number): Impeded | undefined {
 export function cameWords(h: Pick<SummaryHold, 'number' | 'resource' | 'free'>): string {
   if (h.resource === 'internet') return 'A internet voltou'
   if (h.resource !== undefined) return h.free === undefined ? 'Coube' : `Coube: ${gb(h.free)} GB livres`
-  return h.number === undefined ? 'A outra issue fechou' : `A ${issueNo(h.number)} fechou`
+  return h.number === undefined ? 'A outra issue fechou' : `A ${issueThe({ number: h.number })} fechou`
 }
 
 // ---- the impediment the summary carries ------------------------------------------------------
@@ -256,7 +256,7 @@ export function holdsOf(view: PlanView, questions: readonly Question[], toPerson
     const woke = held.hold?.woke, calls = !held.hold ? asked : woke?.nobody ? 0 : woke?.n
     out.push({
       item: item.id, text: item.text, reason: held.reason, turn: turnOf(held.hold?.wait, open, toPerson),
-      ...(issue && number ? { issue, number } : {}), ...(question ? { question } : {}), ...(resource ? { resource } : {}), ...(held.hold ? { review: held.hold.review } : {}),
+      ...(issue && number !== undefined ? { issue, number } : {}), ...(question ? { question } : {}), ...(resource ? { resource } : {}), ...(held.hold ? { review: held.hold.review } : {}),
       ...(calls ? { calls } : {}), ...(woke && woke.why !== 'due' ? { came: true as const } : {}), ...(woke?.free === undefined ? {} : { free: woke.free }),
     })
   }

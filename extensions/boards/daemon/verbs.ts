@@ -9,7 +9,7 @@ import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import type { TetherDaemon, VerbCaller, VerbResult } from '../../../src/daemon/ext-api.ts'
 import { fail, failOf, ok } from '../../channels/daemon/verbs/common.ts'
 import { inputSchemaOf } from '../../issues/daemon/json-schema.ts'
-import { STAGE_MANY } from '../../issues/words.ts'
+import { issueRef, STAGE_MANY } from '../../issues/words.ts'
 import { lineOf, newBoardFilter, STAGES, type Filter } from '../filter-rules.ts'
 import { VERB_NS } from '../manifest.ts'
 import { readVerbArgs, VERB_ARGS, type BoardRecord, type VerbArgsName, type VerbArgsOf } from '../schema.ts'
@@ -149,7 +149,7 @@ export const BOARD_VERBS: readonly BoardVerbDef[] = [
     async run(c, a) {
       const b = boardOf(c, a.board)
       const r = await ops.orderList(c, b, a.ids)
-      const names = r.placed.map((s) => `#${s.number}`).join(', ')
+      const names = r.placed.map(issueRef).join(', ')
       const lost = r.missing.length > 0 ? ` Não achei na lista: ${r.missing.join(', ')}.` : ''
       const told = r.changed && (r.board.hands?.length ?? 0) > 0 ? ' Quem tem a lista entregue é avisado da nova ordem em 2 s.' : ''
       if (r.placed.length === 0) return ok(`Nada mudou no quadro “${b.name}” (${b.id}): nenhuma dessas está na lista.${lost}`, { board: b.id, acted: false, missing: r.missing })

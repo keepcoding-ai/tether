@@ -3,7 +3,7 @@
 import type { ContextMenuRow, PaneInfo, PickItem, PickSpec } from '../../../app/renderer/ext-api.ts'
 import { CHANNEL_PANE_PREFIX } from '../../channels/manifest.ts'
 import type { Summary } from '../schema.ts'
-import { issueNo, issueTitled } from '../words.ts'
+import { issueThe, issueTitled } from '../words.ts'
 import { isOpenIssue } from './channel-rules.ts'
 import type { IssueListPage, ListArgs } from './client.ts'
 import { newIssueRows, type NewIssueMenuHost } from './new-issue-menu.ts'
@@ -14,8 +14,8 @@ export const CHANNEL_MENU = {
   pickTitle: (channel: string): string => `Trazer uma issue para #${channel}`,
   empty: 'Nenhuma outra issue aberta.',
   noChannel: 'sem canal',
-  gone: (s: Pick<Summary, 'number'>): string => `A ${issueNo(s.number)} já não está neste canal.`,
-  taken: (s: Pick<Summary, 'number'>): string => `A ${issueNo(s.number)} continua, sem canal.`,
+  gone: (s: Pick<Summary, 'number'>): string => `A ${issueThe({ number: s.number })} já não está neste canal.`,
+  taken: (s: Pick<Summary, 'number'>): string => `A ${issueThe({ number: s.number })} continua, sem canal.`,
 } as const
 
 /** The most issues read for the picker. */

@@ -5,7 +5,7 @@
 import { oneLine } from '../../../app/shared/records/ids.ts'
 import { attachmentName } from '../../../app/shared/tether-url.ts'
 import { sizeLabel } from '../../channels/attachments.ts'
-import { DELIVERABLE_STATE_NAME, STAGE_NAME, checkState, deliveryState, issueNo, planStateCount, usedKind, usedState } from '../words.ts'
+import { checkState, DELIVERABLE_STATE_NAME, deliveryState, issueNo, issueRef, planStateCount, STAGE_NAME, usedKind, usedState } from '../words.ts'
 import { holdOf, holdWords, reviewedBy, stepsByQuestion, stepsWords, type HoldNames } from '../hold-view.ts'
 import { PLAN_STATE_NAME, derivePlan, type PlanNode, type PlanView } from '../plan-walk.ts'
 import { backWords, cut, isTopicId, PAUSE_NAME, quoted } from '../rules.ts'
@@ -205,7 +205,7 @@ export function itemText(doc: IssueDocument, id: string, extras: ReadExtras = {}
   const file = attachmentName(id)
   if (file !== undefined) {
     const a = doc.attachments?.find((x) => x.name === file)
-    return a ? `Anexo ${attachmentLine(a)}` : `${id}: não há anexo com esse nome na issue ${issueNo(doc.summary.number)}; veja os nomes com \`read\``
+    return a ? `Anexo ${attachmentLine(a)}` : `${id}: não há anexo com esse nome na issue ${issueRef(doc.summary)}; veja os nomes com \`read\``
   }
   if (isTopicId(id)) return topicText(doc, id, (d) => deliverableLine(d, true))
   const q = doc.questions.find((i) => i.id === id)
@@ -220,7 +220,7 @@ export function itemText(doc: IssueDocument, id: string, extras: ReadExtras = {}
   if (v) return `${devLine(v)}\npor ${v.byName} em ${day(v.at)}`
   const view = derivePlan(doc.plan)
   const at = view.at.get(id)
-  if (at === undefined) return `${id}: não existe na issue ${issueNo(doc.summary.number)}; veja os ids com \`read\``
+  if (at === undefined) return `${id}: não existe na issue ${issueRef(doc.summary)}; veja os ids com \`read\``
   const n = view.nodes[at]!
   const where = n.item.parent ? ` · dentro de ${n.item.parent}` : ''
   return `${planBranch(doc, view, at, n.end, n.depth, SECTION_LINES, extras).join('\n')}\n(${PLAN_STATE_NAME[n.state]}${where}; por ${n.item.byName} em ${day(n.item.at)})`
@@ -352,7 +352,7 @@ export function fullRead(doc: IssueDocument, channel?: string, extras: ReadExtra
     ...doc.plan.length > 0 ? [PLAN_LEGEND] : [],
     ...(doc.used ?? []).length > 0 ? [`Usado na máquina (${doc.used!.length}):\n${sectionText(doc, 'used', true)}`] : [],
     ...attachmentLines(doc.attachments),
-    `(${issueNo(s.number)}, rev ${doc.rev})`,
+    `(${issueRef(s)}, rev ${doc.rev})`,
   ].join('\n')
 }
 

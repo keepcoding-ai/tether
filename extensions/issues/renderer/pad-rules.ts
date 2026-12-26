@@ -109,7 +109,7 @@ export const daemonWords = (terms: readonly Term[]): string[] => terms.flatMap((
 /** The number of the one issue the search names with `#16`; undefined when it names none. */
 export function numberAsked(terms: readonly Term[]): number | undefined {
   const t = terms.find((x) => x.k === 'no')
-  return t && Number(t.w)
+  return t && (Number(t.w) || undefined)
 }
 
 /** What the rules need to know of the world: the name of a desk (`''` or absent: out of every desk). */
@@ -122,8 +122,8 @@ export function hit(s: Summary, t: Term, names: Names): boolean {
   if (t.k === 'tag') return g.some((x) => x.startsWith(t.w))
   if (t.k === 'owner') return o.includes(t.w)
   if (t.k === 'desk') return d.startsWith(t.w)
-  if (t.k === 'no') return s.number === Number(t.w)
-  return String(s.number) === t.w || fold(s.title).includes(t.w) || o.includes(t.w) || g.some((x) => x.startsWith(t.w)) || d.startsWith(t.w)
+  if (t.k === 'no') return s.number > 0 && s.number === Number(t.w)
+  return (s.number > 0 && String(s.number) === t.w) || fold(s.title).includes(t.w) || o.includes(t.w) || g.some((x) => x.startsWith(t.w)) || d.startsWith(t.w)
 }
 
 export type FilterKind = TermKind | 'ask' | 'blocked'
@@ -290,7 +290,7 @@ export function sortGroup(by: By, key: string, items: Summary[], order: Order): 
 export function numberFirst(groups: readonly Group[], terms: readonly Term[]): readonly Group[] {
   const w = terms.length === 1 && !terms[0]!.k ? terms[0]!.w : ''
   if (!/^\d+$/.test(w)) return groups
-  const named = (s: Summary): boolean => String(s.number) === w
+  const named = (s: Summary): boolean => s.number > 0 && String(s.number) === w
   const first = <T>(list: readonly T[], is: (x: T) => boolean): T[] => [...list.filter(is), ...list.filter((x) => !is(x))]
   return first(groups.map((g) => ({ ...g, items: first(g.items, named) })), (g) => g.items[0] !== undefined && named(g.items[0]))
 }

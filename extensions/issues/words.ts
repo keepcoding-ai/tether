@@ -14,12 +14,20 @@ export const ISSUE_WORD = { one: 'issue', many: 'issues', gender: 'f' } as const
 /** "1 issue" / "3 issues". */
 export const issueCount = (n: number): string => `${n} ${n === 1 ? ISSUE_WORD.one : ISSUE_WORD.many}`
 
-/** The issue's number as the person reads it: "#16". The one place that writes it. */
-export const issueNo = (n: number): string => `#${n}`
+/** What stands in the place of the number of an issue that has none yet (0): one born with the sync on and no block of numbers confirmed. */
+export const NO_NUMBER = 'sem número ainda'
+/** The issue's number as the person reads it, in a place of its own: "#16", or "sem número ainda". The one place that writes it. */
+export const issueNo = (n: number): string => (n > 0 ? `#${n}` : NO_NUMBER)
+/** The issue inside a sentence, after "a", "da", "na" or at its start: "#16"; with no number, "issue i_ab12cd3 (sem número ainda)", or "issue sem número ainda" where the id is no use. */
+export const issueThe = (s: { number: number; id?: string }): string => (s.number > 0 ? issueNo(s.number) : s.id === undefined ? `${ISSUE_WORD.one} ${NO_NUMBER}` : `${ISSUE_WORD.one} ${s.id} (${NO_NUMBER})`)
+/** What names the issue in a call an agent makes, and after the word "issue": "#16", or its id. */
+export const issueRef = (s: { number: number; id?: string }): string => (s.number > 0 ? issueNo(s.number) : s.id ?? NO_NUMBER)
 /** The number and the title in one plain text ("#16 Título"), where the number cannot have a look of its own (a tab, a menu, a picker, a notice). */
-export const issueTitled = (s: { number: number; title: string }): string => `${issueNo(s.number)} ${s.title}`
-/** The same for a screen reader, where "#16" is drawn apart from the title: "issue 16: Título". */
-export const issueSpoken = (s: { number: number; title: string }): string => `${ISSUE_WORD.one} ${s.number}: ${s.title}`
+export const issueTitled = (s: { number: number; title: string }): string => (s.number > 0 ? `${issueNo(s.number)} ${s.title}` : `${s.title} (${NO_NUMBER})`)
+/** The number after the word "issue", for a screen reader: "16". */
+export const issueSaid = (n: number): string => (n > 0 ? String(n) : NO_NUMBER)
+/** The number and the title for a screen reader, where "#16" is drawn apart from the title: "issue 16: Título". */
+export const issueSpoken = (s: { number: number; title: string }): string => `${ISSUE_WORD.one} ${issueSaid(s.number)}: ${s.title}`
 
 /** The group and the noun of the issues in the top bar's search box. */
 export const TOP_SEARCH = { label: 'Issues', noun: ISSUE_WORD.one } as const

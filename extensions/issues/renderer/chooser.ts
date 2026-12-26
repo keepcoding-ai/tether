@@ -66,6 +66,9 @@ export function createRow(typed: string): ChooserSourceItem {
   return { ...base, id: `${NEW_ID}:${typed}`, name: NEW_ISSUE.rowTitled(typed), hint: NEW_ISSUE.rowTitledHint, primary: true, button: { verb: 'create', name: `issue: ${typed}` } }
 }
 
+/** The number as it is typed; one that has none yet is found by its title. */
+const numbered = (s: Pick<Summary, 'number'>): string[] => (s.number > 0 ? [issueNo(s.number), String(s.number)] : [])
+
 /** One open issue: its number and title, who owns it and in which state (the screen's English names), and how many things wait for the person. */
 export function issueRow(s: Summary, typed: string, now: number = Date.now()): ChooserSourceItem {
   const pause = s.pause ? pauseView(s.pause, now) : undefined
@@ -75,8 +78,8 @@ export function issueRow(s: Summary, typed: string, now: number = Date.now()): C
     id: s.id, name: issueTitled(s), icon: 'flag', section: SECTION,
     // A paused issue says so in its hint: what the person waits for is the pause an agent made and she has not seen.
     hint: pause ? `${hint} · ${waitingPause(s) ?? pause.text}${pause.canReturn ? ' · pode voltar' : ''}` : hint,
-    keywords: [issueNo(s.number), String(s.number), ...s.tags, ...(s.ownerName ? [s.ownerName] : []), ...words(typed)],
-    exact: [issueNo(s.number), String(s.number)],
+    keywords: [...numbered(s), ...s.tags, ...(s.ownerName ? [s.ownerName] : []), ...words(typed)],
+    exact: numbered(s),
     ...(s.withYou > 0 ? { badge: String(s.withYou) } : {}),
     button: { verb: 'open', name: issueTitled(s) },
   }

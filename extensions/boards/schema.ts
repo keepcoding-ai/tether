@@ -21,7 +21,7 @@ export const NAME_MAX = 120
 export const PER_DEFAULT = 20
 export const PER_MAX = 200
 
-export type BoardErrorCode = 'bad-arg' | 'no-board' | 'broken-file'
+export type BoardErrorCode = 'bad-arg' | 'no-board' | 'broken-file' | /** A number that two issues have. */ 'ambiguous'
 export class BoardError extends Error {
   readonly code: BoardErrorCode
   constructor(code: BoardErrorCode, message: string) {
@@ -117,7 +117,7 @@ export const ARGS = {
   /** A list handed to an agent: the record of it and the one notice (the owners change by `act`, before). `items` are the open issues in the order of the list. */
   hand: z.object({
     id: Id, agent: Slot, name: z.string().max(NAME_MAX),
-    items: z.array(z.object({ id: z.string().min(1).max(200), number: z.number().int().min(1), title: z.string().max(400) })).min(1).max(HAND_IDS_MAX),
+    items: z.array(z.object({ id: z.string().min(1).max(200), /** 0: it has none yet. */ number: z.number().int().min(0), title: z.string().max(400) })).min(1).max(HAND_IDS_MAX),
     had: z.array(z.string().min(1).max(200)).max(HAND_IDS_MAX),
     moved: z.array(z.object({ id: z.string().min(1).max(200), from: z.string().optional() })).max(HAND_IDS_MAX),
   }).strict(),

@@ -210,7 +210,7 @@ export class SpeechQuotes implements LinkBitProvider {
   }
 
   private index(s: Summary, key: string): void {
-    for (const k of new Set([key, s.id, `#${s.number}`])) {
+    for (const k of new Set([key, s.id, ...(s.number > 0 ? [`#${s.number}`] : [])])) {
       let set = this.keysOf.get(s.id)
       if (!set) this.keysOf.set(s.id, (set = new Set()))
       set.add(k)
@@ -233,7 +233,7 @@ export class SpeechQuotes implements LinkBitProvider {
   private seen(id: string, summary: Summary | undefined): void {
     const keys = new Set(this.keysOf.get(id))
     // An issue that was "not found" may have been born; a reading still out may predate the event.
-    if (summary) keys.add(`#${summary.number}`)
+    if (summary && summary.number > 0) keys.add(`#${summary.number}`)
     keys.add(id)
     for (const key of keys) {
       const entry = this.cache.get(key)

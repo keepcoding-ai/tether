@@ -19,7 +19,7 @@ import { applyOutline } from '../outline-rules.ts'
 import { derivePlan } from '../plan-walk.ts'
 import { approvalFacts, closeIssue, cut, entryOf, IssueError, issueUrl, isTopicId, openWork, parseIssueRef, pauseIssue, quoted, reopenIssue, resumeIssue, seePause, setChannel, setDesk, setIssue, takeBackToPlanning, touched, USER, wantLine, workflowUrl, type BackIn, type OpenWork, type Who } from '../rules.ts'
 import { LISTS, type ActivityEntry, type AppListArgs, type ArgsOf, type ChangedItem, type IssueDocument, type ListFilter, type PauseKind, type Summary, type Wf } from '../schema.ts'
-import { approvedMany, channelIssues, issueNo, lineQuote, PERSON_DID } from '../words.ts'
+import { approvedMany, channelIssues, issueNo, issueRef, issueThe, lineQuote, PERSON_DID } from '../words.ts'
 import { readVision } from '../vision-rules.ts'
 import { bornDescription, changeBody, wantTopics } from '../vision-acts.ts'
 import { restoreVision, seeVisionChange, visionChangeAfter, withVisionChange } from '../vision-change.ts'
@@ -156,8 +156,8 @@ export async function linkTo(ctx: IssuesCtx, a: ArgsOf<'link'>): Promise<{ id: s
   const item = a.item ?? ref.item
   const { issue, doc, description } = await ctx.store.get(ref.id)
   if (item !== undefined && isTopicId(item)) {
-    if (!readVision(description)?.topics.some((t) => t.id === item)) throw new IssueError('no-item', `${item} não existe na visão da issue ${issueNo(issue.number)}; veja os tópicos com \`read\``)
-  } else if (item !== undefined && !LISTS.some((s) => doc[s].some((i) => i.id === item))) throw new IssueError('no-item', `${item} não existe na issue ${issueNo(issue.number)}; veja os ids com \`read\``)
+    if (!readVision(description)?.topics.some((t) => t.id === item)) throw new IssueError('no-item', `${item} não existe na visão da issue ${issueRef(issue)}; veja os tópicos com \`read\``)
+  } else if (item !== undefined && !LISTS.some((s) => doc[s].some((i) => i.id === item))) throw new IssueError('no-item', `${item} não existe na issue ${issueRef(issue)}; veja os ids com \`read\``)
   return { id: issue.id, number: issue.number, ...(item === undefined ? {} : { item }), url: issueUrl(issue.id, item) }
 }
 
@@ -307,7 +307,7 @@ async function tieChannel(ctx: IssuesCtx, by: Who, s: Summary, channelId: string
     const joined = await ownerJoins(ctx, channels, s, channelId)
     const owner = agentOwnerOf(s)
     const to = joined && owner !== undefined && owner !== by.id ? owner : undefined
-    const body = `${issueNo(s.number)} ligada a este canal por ${by.name}.`
+    const body = `${issueThe(s)} ligada a este canal por ${by.name}.`
     const said = await channels.system.say(channelId, { body, ...(to === undefined ? {} : { to, forAgent: 'Leia com issues_read.' }), by: by.id })
     // An owner that cannot hear now (muted, deaf): the line stays in the record.
     if (!said.ok && to !== undefined) await channels.system.say(channelId, { body, by: by.id })
@@ -319,7 +319,7 @@ async function tieChannel(ctx: IssuesCtx, by: Who, s: Summary, channelId: string
 /** The issue left `channelId`: one line there, delivered to nobody. A channel that is gone or closed has nobody to tell. */
 async function leaveChannel(ctx: IssuesCtx, by: Who, s: Summary, channelId: string): Promise<void> {
   try {
-    await (await ctx.channels())?.system.say(channelId, { body: `${issueNo(s.number)} saiu deste canal.`, by: by.id })
+    await (await ctx.channels())?.system.say(channelId, { body: `${issueThe(s)} saiu deste canal.`, by: by.id })
   } catch (e) {
     await noteFailure(ctx, s.id, `a linha da saída não foi dita no canal: ${reasonOf(e)}`)
   }
@@ -336,8 +336,8 @@ const lineText = (s: string): string => cut(oneLine(s), 120)
 const tail = (note?: string): string => (note !== undefined && oneLine(note) !== '' ? `: ${lineText(note)}` : '')
 
 /** "Guga fechou a #12", "Guga suspendeu #12, #14 e #15", "Guga suspendeu 8 issues deste canal": one verb over the issues of one channel. */
-function verbLine(name: string, act: VerbAct, numbers: readonly number[], note?: string): string {
-  const nos = [...numbers].sort((a, b) => a - b).map(issueNo)
+function verbLine(name: string, act: VerbAct, issues: readonly Pick<Summary, 'id' | 'number'>[], note?: string): string {
+  const nos = [...issues].sort((a, b) => a.number - b.number).map(issueThe)
   const what = nos.length === 1 ? `a ${nos[0]}` : nos.length <= 5 ? `${nos.slice(0, -1).join(', ')} e ${nos.at(-1)}` : channelIssues(nos.length)
   return `${name} ${PERSON_DID[act]} ${what}${tail(note)}`
 }
@@ -346,9 +346,9 @@ function verbLine(name: string, act: VerbAct, numbers: readonly number[], note?:
 function personLine(by: Who, r: Acted, d: Detail = {}): string | undefined {
   const first = r.entries[0]
   if (by.id !== USER || first === undefined) return undefined
-  const no = issueNo(r.summary.number)
+  const no = issueThe(r.summary)
   switch (first.act) {
-    case 'close': case 'reopen': case 'suspend': case 'hibernate': case 'resume': return verbLine(by.name, first.act, [r.summary.number], d.note)
+    case 'close': case 'reopen': case 'suspend': case 'hibernate': case 'resume': return verbLine(by.name, first.act, [r.summary], d.note)
     case 'approve': {
       const n = r.entries.filter((e) => e.act === 'approve').length
       const text = r.doc.deliverables.find((i) => i.id === first.item)?.text
@@ -395,7 +395,7 @@ async function personSaysPause(ctx: IssuesCtx, by: Who, act: VerbAct, taken: rea
   if (by.id !== USER) return
   const byChannel = new Map<string, Acted[]>()
   for (const r of taken) if (r.summary.channel !== undefined) byChannel.set(r.summary.channel, [...byChannel.get(r.summary.channel) ?? [], r])
-  for (const group of byChannel.values()) await tellChannel(ctx, by, group[0]!.summary, verbLine(by.name, act, group.map((r) => r.summary.number), note))
+  for (const group of byChannel.values()) await tellChannel(ctx, by, group[0]!.summary, verbLine(by.name, act, group.map((r) => r.summary), note))
 }
 
 /** Ties the issue to a channel, moves it to another, or unties it (`channel: ""`). One issue is in one channel at a time. */
@@ -506,7 +506,7 @@ export async function reopen(ctx: IssuesCtx, by: Who, a: ArgsOf<'reopen'>): Prom
 export const PAUSE_BATCH_MAX = 500
 
 /** What a pause or a resume did: how many issues it took, the batch they share (a filter's pause) and what each act did. */
-export interface PauseOutcome { took: number; batch?: string; skipped: number; refused: { number: number; why: string }[]; outcomes: ActOutcome[] }
+export interface PauseOutcome { took: number; batch?: string; skipped: number; refused: { number: number; /** Of one with no number yet. */ id?: string; why: string }[]; outcomes: ActOutcome[] }
 
 /** The issues an act means: one issue, or every one a filter matches (all of them, paged; refused when too many). */
 async function pauseTargets(ctx: IssuesCtx, verb: string, a: { issue?: Ref; filter?: ListFilter; batch?: string }, resuming: boolean): Promise<{ ids: string[]; viaFilter: boolean }> {
@@ -554,7 +554,8 @@ async function pausing(ctx: IssuesCtx, by: Who, verb: { act: VerbAct; note?: str
       outcomes.push(finish(ctx, r))
     } catch (e) {
       if (!targets.viaFilter || !(e instanceof IssueError)) throw e
-      refused.push({ number: ctx.store.numberOf(id) ?? 0, why: e.message })
+      const number = ctx.store.numberOf(id) ?? 0
+      refused.push({ number, ...(number > 0 ? {} : { id }), why: e.message })
     }
   }
   await personSaysPause(ctx, by, verb.act, taken, verb.note)
@@ -582,8 +583,8 @@ export async function resumeIssues(ctx: IssuesCtx, by: Who, a: ArgsOf<'resume'>)
   return pausing(ctx, by, { act: 'resume', ...(a.note === undefined ? {} : { note: a.note }) }, targets, (id) => ctx.store.actOnIssue(id, by, ({ issue }, stamp) => (targets.viaFilter && issue.pause === undefined ? { issue, entries: [] } : resumeIssue(issue, a.note, stamp))))
 }
 
-/** The number of the issue a pause waits for, for the words of a read; the id when it is not known any more. */
-export const backIssueNumber = (ctx: IssuesCtx, id: string): string => String(ctx.store.numberOf(id) ?? id)
+/** The number of the issue a pause waits for, for the words of a read; the id when it has none yet, or is not known any more. */
+export const backIssueNumber = (ctx: IssuesCtx, id: string): string => String(ctx.store.numberOf(id) || id)
 
 /** What a read says besides the document, from the daemon's side: the desk by its name (from the desk map; the id when the map does not know it) and the pause in words. */
 export async function readExtras(ctx: IssuesCtx, s: Summary, flow?: { wf?: Wf; workflow?: { text: string }[] }): Promise<ReadExtras> {
@@ -736,7 +737,7 @@ export async function workflowOp(ctx: IssuesCtx, by: Who, a: ArgsOf<'workflow'>)
         return { id: s.id, number: s.number, title: s.title, ...(s.owner === undefined ? {} : { owner: s.owner, ownerName: s.ownerName ?? '' }), stage: s.stage, add, cut: cuts, froms: asList(doc.wf?.from).length, ...(doc.wf?.by === undefined ? {} : { by: doc.wf.by }) }
       }))
       const closed = found.closed ?? 0
-      const lines = open.map((u) => `${issueNo(u.number)} ${quoted(u.title)}${u.ownerName ? ` (${u.ownerName})` : ''}: ${u.add.length} a mais, ${u.cut.length} a menos`)
+      const lines = open.map((u) => `${issueThe(u)} ${quoted(u.title)}${u.ownerName ? ` (${u.ownerName})` : ''}: ${u.add.length} a mais, ${u.cut.length} a menos`)
       return { text: `${w.name} (${w.id}): ${open.length} ${open.length === 1 ? 'issue aberta usa' : 'issues abertas usam'}, ${closed} ${closed === 1 ? 'fechada usou' : 'fechadas usaram'}${lines.length > 0 ? `\n${lines.join('\n')}` : ''}`, data: { workflow: w.id, open, closed } }
     }
     case 'rename': {
@@ -834,7 +835,7 @@ async function bringToModel(ctx: IssuesCtx, by: Who, a: ArgsOf<'workflow'>): Pro
   }
   const { id } = await resolveIssue(ctx, a.issue!)
   const { issue, doc } = await ctx.store.get(id)
-  const refuse = (cause: string, next: string): IssueError => new IssueError('bad-workflow', `workflow bring: ${issueNo(issue.number)} ${cause}; ${next}`)
+  const refuse = (cause: string, next: string): IssueError => new IssueError('bad-workflow', `workflow bring: ${issueThe(issue)} ${cause}; ${next}`)
   if (issue.closedAt !== undefined) throw refuse('está fechada', 'só uma issue aberta traz mudanças ao modelo; reabra-a com `reopen` ou salve as regras dela com workflow op save')
   const from = asList(doc.wf?.from)
   if (from.length !== 1) throw refuse(from.length === 0 ? 'não segue nenhum modelo compartilhado' : `segue ${from.length} modelos (${from.join(', ')}) e não há um só para receber a mudança`, 'salve as regras dela como modelo com workflow op save (issue e name)')

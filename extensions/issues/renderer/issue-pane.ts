@@ -26,7 +26,7 @@ import { gathered, headingOf } from './menu-groups.ts'
 import { signVars } from './marks.ts'
 import type { ActivityLine, DocChange, DocRef, DocState, IssuesClient } from './client.ts'
 import { effectiveView, FLIP_WORD, flipChannel, flipRow, flipTips, headTabRows, otherView, viewOf, wishAfter, type PaneView } from './flip-rules.ts'
-import { issueNo, issueSpoken } from '../words.ts'
+import { issueNo, issueSaid, issueSpoken, issueThe } from '../words.ts'
 import { putRows } from './own-pad-rules.ts'
 import { foldsOf, issueParams, noticeOf, paneTitle, type Notice } from './pane-rules.ts'
 import type { PlanFolds } from './plan-rows.ts'
@@ -1050,11 +1050,11 @@ export class IssuePane {
     if (ids.size === 0) { this.awaiting?.dispose(); this.awaiting = undefined; return }
     const { client } = this.host
     this.awaiting ??= client.onSeen((id, s) => { if (s && awaitedIn(this.hold).some((x) => x.id === id)) this.awaitedMoved(id, s) })
-    for (const { id, number } of awaitedIn(this.hold)) {
+    for (const { id } of awaitedIn(this.hold)) {
       if (client.summary(id) || this.awaited.has(id) || this.awaitAsked.has(id)) continue
       this.awaitAsked.add(id)
       // With no answer the block goes on without that line.
-      client.readNumber(number).then((s) => { if (s?.id === id) this.awaitedMoved(id, s) }).catch(() => {})
+      client.readOnce(id).then(({ summary }) => { this.awaitedMoved(id, summary) }).catch(() => {})
     }
   }
 
@@ -1750,8 +1750,8 @@ export class IssuePane {
       const go = make('button', 'is-go', no)
       go.type = 'button'
       go.dataset.turnIssue = t.issue.id
-      go.title = `Abrir a ${no}`
-      go.setAttribute('aria-label', `abrir a issue ${t.issue.number}`)
+      go.title = `Abrir a ${issueThe({ number: t.issue.number })}`
+      go.setAttribute('aria-label', `abrir a issue ${issueSaid(t.issue.number)}`)
       words.append(go)
     }
     e.append(TURN_MARK[t.icon](), words)

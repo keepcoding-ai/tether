@@ -116,7 +116,7 @@ const midnight = (d: Date): number => new Date(d.getFullYear(), d.getMonth(), d.
 /** Whole calendar days from `at` to `now`, on the local calendar. */
 export const daysAgo = (at: string, now: number): number => Math.round((midnight(new Date(now)) - midnight(new Date(at))) / 86_400_000)
 
-const haystack = (s: Summary): string => fold([`issue#${s.number}`, s.title, s.now ?? '', s.ownerName ?? '', ...s.tags].join('\n'))
+const haystack = (s: Summary): string => fold([s.number > 0 ? `issue#${s.number}` : '', s.title, s.now ?? '', s.ownerName ?? '', ...s.tags].join('\n'))
 
 type Test<K extends Cond> = (s: Summary, v: NonNullable<Filter[K]>, now: number, env: Env | undefined) => boolean
 const TEST: { [K in Cond]: Test<K> } = {

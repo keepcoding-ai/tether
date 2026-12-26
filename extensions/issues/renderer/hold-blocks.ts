@@ -6,7 +6,7 @@
 // changes here; the rest are ways to the step, to the awaited issue and to who must act.
 import { icon } from '../../../app/renderer/icons.ts'
 import { dueWords } from '../hold-view.ts'
-import { IMPEDE, issueNo } from '../words.ts'
+import { IMPEDE, issueNo, issueSaid, issueThe } from '../words.ts'
 import type { ActMenuEntry } from './acts.ts'
 import { dueChoices, localField, readField, DUE_MAX_DAYS, STOPPED, type HoldBlock, type HoldLine, type HoldView, type Named } from './hold-rows.ts'
 import type { ItemStrips } from './item-strip.ts'
@@ -202,8 +202,8 @@ export class HoldBlocks {
           if (this.o.port.openIssue) {
             const go = button('is-go', 'issue', no)
             go.dataset.issue = line.issue.id
-            go.title = `Abrir a ${no}`
-            go.setAttribute('aria-label', `abrir a issue ${line.issue.number}`)
+            go.title = `Abrir a ${issueThe({ number: line.issue.number })}`
+            go.setAttribute('aria-label', `abrir a issue ${issueSaid(line.issue.number)}`)
             words.append(go)
           } else words.append(no)
           words.append(line.after ?? '')

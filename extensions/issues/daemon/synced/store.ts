@@ -115,7 +115,7 @@ export function openSyncedIssuesStore(opts: SyncedStoreOptions): SyncedIssuesSto
   let creating: string | undefined
 
   const emit = (e: IssueEvent): void => {
-    const out = e.summary ? { ...e, summary: memory.shown(e.summary) } : e
+    const out = { ...e, ...(e.summary ? { summary: memory.shown(e.summary) } : {}), ...(e.items ? { items: memory.itemsNow(e.items) } : {}) }
     for (const listener of listeners) {
       try { listener(out) } catch (error) { log(`issues: um ouvinte do evento de ${e.id} falhou: ${reasonOf(error)}`) }
     }
@@ -381,8 +381,9 @@ export function openSyncedIssuesStore(opts: SyncedStoreOptions): SyncedIssuesSto
   const hereIn = ({ files, view }: Loaded): Here => ({ machine, mark: view.local.mark ?? machineMark(machine, marksIn(files.texts, [...files.machines, ...(view.parts.machine === undefined ? [] : [view.parts.machine])], machine)) })
   const stampIn = (cur: Loaded, who: Who): Stamp => stampOf(who, idMark(cur.view.parts.machine, machine, hereIn(cur).mark))
 
+  const docNow = (doc: ItemsDoc): ItemsDoc => ({ ...doc, plan: memory.itemsNow(doc.plan) })
   const answer = ({ issue, description, doc, summary }: View, did: Pick<Acted, 'changed' | 'removed' | 'entries'>): Acted =>
-    ({ issue, description, doc, summary: memory.shown(summary), changed: did.changed, removed: did.removed, entries: did.entries })
+    ({ issue, description, doc: docNow(doc), summary: memory.shown(summary), changed: memory.itemsNow(did.changed), removed: did.removed, entries: did.entries })
 
   /** The view after a write, dated by the act also when no part says so. */
   function viewAfter(id: string, files: FolderFiles, after: Pick<After, 'issue' | 'doc'>, kept: IssueLocal): View {
@@ -507,7 +508,7 @@ export function openSyncedIssuesStore(opts: SyncedStoreOptions): SyncedIssuesSto
       return { ...await memory.list(q, closedOnes), broken: unread.size }
     },
 
-    get: (id) => reading(id, ({ view }) => ({ issue: view.issue, description: view.description, doc: view.doc, summary: memory.shown(view.summary) })),
+    get: (id) => reading(id, ({ view }) => ({ issue: view.issue, description: view.description, doc: docNow(view.doc), summary: memory.shown(view.summary) })),
 
     // One creation at a time: the number and the id are taken here, and the others only see the issue when it is whole.
     create: (input, who) => queue('\0create', async () => {

@@ -7,7 +7,7 @@ import { linkify } from '../../../app/shared/linkify.ts'
 import { attachmentName } from '../../../app/shared/tether-url.ts'
 import { IssueError, isTopicId, issueUrl, ITEM_ID_RE, listOf, USER, type Who } from '../rules.ts'
 import type { ArgsOf } from '../schema.ts'
-import { issueNo } from '../words.ts'
+import { issueNo, issueRef } from '../words.ts'
 import { linkTo, resolveAgent, resolveIssue, type IssuesCtx } from './ops.ts'
 
 /** The questions a line links to, as a citation carries them. */
@@ -17,10 +17,10 @@ const questionsIn = (line: string): { id: string; item: string }[] =>
 /** The most questions of one speech that get their note. */
 const MOST_NOTED = 3
 
-/** The line for the owner: which question, and that closing it with what is agreed is its own act. `tools` false: it may have only the CLI. */
-export function settleNote(number: number, item: string, tools: boolean): string {
-  const cli = tools ? '' : ` ou node "$TETHER_CLI" issues resolve ${number} ${item} "<o combinado>"`
-  return `(do tether: é a pergunta aberta ${item} da sua issue ${issueNo(number)}. Quando vocês combinarem, resolva você com issues_resolve (issue ${number}, item "${item}", answer: o combinado)${cli}; não peça para a pessoa preencher a caixa.)`
+/** The line for the owner (`issue`: its number, or its id while it has none): which question, and that closing it with what is agreed is its own act. `tools` false: it may have only the CLI. */
+export function settleNote(issue: number | string, item: string, tools: boolean): string {
+  const cli = tools ? '' : ` ou node "$TETHER_CLI" issues resolve ${issue} ${item} "<o combinado>"`
+  return `(do tether: é a pergunta aberta ${item} da sua issue ${typeof issue === 'number' ? issueNo(issue) : issue}. Quando vocês combinarem, resolva você com issues_resolve (issue ${issue}, item "${item}", answer: o combinado)${cli}; não peça para a pessoa preencher a caixa.)`
 }
 
 /** The links of the questions a speech cites (what the channel keeps of it until the aggregate goes out), in the order cited, once each. */
@@ -34,14 +34,14 @@ export async function digestNote(ctx: IssuesCtx, agent: string, cites: readonly 
   const cited = new Map(cites.flatMap((url) => questionsIn(url)).map((q) => [issueUrl(q.id, q.item), q]))
   if (cited.size === 0) return undefined
   const mine = new Set((await ctx.store.list({ owner: agent, limit: 200 })).issues.map((s) => s.id))
-  const open: { number: number; item: string }[] = []
+  const open: { id: string; number: number; item: string }[] = []
   for (const { id, item } of cited.values()) {
     if (!mine.has(id)) continue
     const { issue, doc } = await ctx.store.get(id)
-    if (doc.questions.some((q) => q.id === item && q.state === 'open')) open.push({ number: issue.number, item })
+    if (doc.questions.some((q) => q.id === item && q.state === 'open')) open.push({ id, number: issue.number, item })
   }
   if (open.length === 0) return undefined
-  const named = open.slice(0, MOST_NOTED).map((q) => `${issueNo(q.number)} ${q.item}`).join(', ')
+  const named = open.slice(0, MOST_NOTED).map((q) => `${issueRef(q)} ${q.item}`).join(', ')
   const more = open.length > MOST_NOTED ? ` e +${open.length - MOST_NOTED}` : ''
   const cli = tools ? '' : ` (ou node "$TETHER_CLI" issues resolve <issue> <item> "<o combinado>")`
   return `Nelas há pergunta aberta da sua issue: ${named}${more}. Quando combinarem, resolva você com issues_resolve${cli}; não peça para a pessoa preencher a caixa.`
@@ -60,7 +60,7 @@ export async function withQuestionNotes(ctx: IssuesCtx, agent: string, body: str
   for (const [url, { id, item }] of [...cited].slice(0, MOST_NOTED)) {
     if (!mine.has(id)) continue
     const { issue, doc } = await ctx.store.get(id)
-    if (doc.questions.some((q) => q.id === item && q.state === 'open')) notes.set(url, settleNote(issue.number, item, tools))
+    if (doc.questions.some((q) => q.id === item && q.state === 'open')) notes.set(url, settleNote(issue.number || id, item, tools))
   }
   if (notes.size === 0) return body
   return lines.flatMap(({ line, cited: here }) => [line, ...here.flatMap((q) => {
