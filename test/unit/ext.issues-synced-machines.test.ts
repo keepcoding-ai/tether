@@ -7,7 +7,7 @@ import { applyOutline } from '../../extensions/issues/outline-rules.ts'
 import { setDesk, setIssue } from '../../extensions/issues/rules.ts'
 import { applyUsed } from '../../extensions/issues/used-rules.ts'
 import type { SyncedIssuesStore } from '../../extensions/issues/daemon/synced/store.ts'
-import { ANA, askIn, BIA, create, GUGA, openOn } from './issues-store-kits.ts'
+import { ANA, askIn, awayOnEach, BIA, create, GUGA, openOn } from './issues-store-kits.ts'
 import { machine, type Machine } from './synced-machine.ts'
 import { memoryMachine, type MemoryMachine } from './synced-memory.ts'
 
@@ -33,7 +33,7 @@ const outline = (s: S, id: string, text: string, under?: string) => s.actOnItems
 /** What travels of an issue: `away` is each machine's own reading of it. */
 const seen = async (s: S, id: string) => {
   const { issue: { desk: _, away: _away, ...issue }, description, doc: { rev: _r, ...doc } } = await s.get(id)
-  return { issue, description, doc, attachments: await s.attachments(id), activity: (await s.activity(id)).map(({ n: _n, ...e }) => e) }
+  return { issue, description, doc, attachments: await s.attachments(id), activity: (await s.activity(id)).map(({ n: _n, away: _far, ...e }) => e) }
 }
 
 describe('two machines', () => {
@@ -50,6 +50,7 @@ describe('two machines', () => {
     await meet()
     const [here, there] = [await seen(a.s, id), await seen(b.s, id)]
     assert.deepEqual(here, there)
+    await awayOnEach(id, [ma, a.s], [mb, b.s])
     assert.deepEqual([here.issue.title, here.issue.tags, here.description], ['Título de cá', ['la'], 'corpo de lá'])
     assert.deepEqual(here.doc.plan.map((p) => [p.id, p.text, p.state, p.block]), [['p1', 'A', 'planned', undefined], ['p2', 'a1', 'doing', true], ['p3', 'a2, de lá', 'planned', undefined], ['p4', 'B', 'planned', undefined]])
     assert.equal(await b.s.readBlock(id, 'p2'), '# de cá')

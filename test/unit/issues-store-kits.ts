@@ -1,6 +1,7 @@
 // The two records of the issues behind one door, for the suites that say how a record behaves whatever it keeps on disk: today's
 // (extensions/issues/daemon/store.ts, over node's io) and the one that travels (daemon/synced/store.ts, over the real api.synced
 // with its folder in memory, synced-memory.ts: a file for each item makes a real disk slow to test on). A home outlives the stores opened on it. A test that reads files belongs to the tests of one of them.
+import assert from 'node:assert/strict'
 import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
@@ -112,3 +113,17 @@ export const travels: Kit = {
 }
 
 export const KITS: readonly Kit[] = [today, travels]
+
+/** In the activity each machine reads, the lines the agents of the other wrote are away, the person's never; and no file says so. */
+export async function awayOnEach(id: string, ...both: [m: { id: string; synced: DaemonSynced }, s: SyncedIssuesStore][]): Promise<void> {
+  for (const [m, s] of both) {
+    const others: string[] = []
+    for (const [{ id: writer }] of both) {
+      const lines = ((await m.synced.tryReadText(`registros/${id}/atividade/${writer}.jsonl`)) ?? '').split('\n').filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>)
+      assert.ok(lines.every((l) => !('away' in l) && !('n' in l)), 'what is only read reached the disk')
+      if (writer !== m.id) others.push(...lines.filter((l) => l.by !== 'user').map((l) => `${l.em} ${l.by} ${l.text}`))
+    }
+    const away = (await s.activity(id, { limit: 200 })).filter((e) => e.away).map((e) => `${e.at} ${e.by} ${e.text}`)
+    assert.deepEqual(away.sort(), others.sort(), `away on ${m.id}`)
+  }
+}

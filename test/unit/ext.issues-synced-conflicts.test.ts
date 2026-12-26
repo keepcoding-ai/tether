@@ -19,7 +19,7 @@ import type { IssuesCtx } from '../../extensions/issues/daemon/ops.ts'
 import { registerIssueRequests } from '../../extensions/issues/daemon/requests.ts'
 import { ISSUE_VERBS, registerIssueVerbs } from '../../extensions/issues/daemon/verbs.ts'
 import type { SyncedIssuesStore } from '../../extensions/issues/daemon/synced/store.ts'
-import { ANA, askIn, BIA, create, GUGA, openOn } from './issues-store-kits.ts'
+import { ANA, askIn, awayOnEach, BIA, create, GUGA, openOn } from './issues-store-kits.ts'
 import { machine, type Write } from './synced-machine.ts'
 
 type S = SyncedIssuesStore
@@ -53,9 +53,10 @@ type Rig = Awaited<ReturnType<typeof two>>
 const item = (s: S, id: string, who: typeof ANA, args: Parameters<typeof applyItem>[1]) => s.actOnItems(id, who, (doc, stamp) => applyItem(doc, args, stamp))
 const answer = (s: S, id: string, q: string, text: string, who = GUGA) => s.actOnItems(id, who, (doc, stamp) => resolveQuestion(doc, { item: q, answer: text }, stamp))
 const body = (s: S, id: string, description: string, who = GUGA) => s.actOnIssue(id, who, ({ issue }, stamp) => ({ ...setIssue(issue, { description: true }, stamp), description }))
+/** What travels of an issue: `away` is each machine's own reading (`awayOnEach`). */
 const seen = async (s: S, id: string) => {
   const { issue: { desk: _, away: _away, ...issue }, description, doc: { rev: _r, next: _n, ...doc } } = await s.get(id)
-  return { issue, description, doc, attachments: await s.attachments(id), activity: (await s.activity(id, { limit: 200 })).map(({ n: _l, ...e }) => e) }
+  return { issue, description, doc, attachments: await s.attachments(id), activity: (await s.activity(id, { limit: 200 })).map(({ n: _l, away: _far, ...e }) => e) }
 }
 const only = async (s: S, id: string): Promise<Conflict> => { const all = await s.conflicts!(id); assert.equal(all.length, 1, JSON.stringify(all)); return all[0]! }
 const choose = (s: S, id: string, c: Conflict, choice: 'keep' | 'take' | 'join', text?: string) => s.choose!(id, GUGA, { conflict: c.id, choice, shown: c.shown, ...(text === undefined ? {} : { text }) })
@@ -64,6 +65,7 @@ const said = (c: Conflict) => c.fields.map((f) => [f.label, f.standing, f.writte
 async function even({ ma, mb, a, b, id, meet }: Rig): Promise<void> {
   await meet()
   assert.deepEqual(await seen(a.s, id), await seen(b.s, id))
+  await awayOnEach(id, [ma, a.s], [mb, b.s])
   for (const [m, s] of [[ma, a.s], [mb, b.s]] as const) {
     assert.deepEqual([await m.synced.conflicts(), await s.conflicts!(id), (await s.get(id)).summary.choices], [[], [], undefined])
   }
