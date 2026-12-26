@@ -74,9 +74,10 @@ export interface Command {
   input?: JsonSchema
   /**
    * What it acts on: `house`, nothing of a desk (a theme, a settings screen, a side bar); `desk`, the default, its target or what is
-   * on the screen. A being runs one of `desk` only on what is its own, and has the ones of `house` only when it has the house.
+   * on the screen; `person`, what is hers to decide. A being runs one of `desk` only on what is its own, has the ones of `house`
+   * only when it has the house, and the ones of `person` only with total reach.
    */
-  scope?: 'desk' | 'house'
+  scope?: 'desk' | 'house' | 'person'
   /** The fields of `input` (or `arg`) that name a pane, a desk or another owned thing, and its kind: `{ pane: 'pane' }`. Declare every one. */
   targets?: Readonly<Record<string, string>>
   /** What running it changes for the whole house and who is affected (English): an agent is warned, and each of its runs is logged. */
@@ -99,8 +100,8 @@ export interface Command {
 export interface RunContext {
   /**
    * The call it answers. Handed back with the requests the act makes (`ui.daemon.request(name, args, { call })`), it has them
-   * recorded as the agent's; without it they are recorded as the person's. It is good only until the command settles or is
-   * answered `waiting`: a request with it after that is refused.
+   * recorded as the agent's; without it they are recorded as the person's. It is good until the command settles, so the promise
+   * a handler answers ends with its last act, the box it opened included: a request with it after that is refused.
    */
   call: string
 }
@@ -230,14 +231,14 @@ export class CommandRegistry {
 
   /**
    * Runs a command by id: 'ran' once it started, whatever it opened being still on screen (a handler answers the promise of its
-   * act; who needs its end calls the handler, as window-functions.ts does). A later rejection goes to `failed`. Only a run from the palette counts as "recently used" (a chord held all day would flood it).
+   * act; who needs its end calls the handler, as window-functions.ts does). `ctx`: the run is a step of a command an agent ran. A later rejection goes to `failed`. Only a run from the palette counts as "recently used" (a chord held all day would flood it).
    */
-  async run(id: string, source: RunSource = 'test', arg?: unknown): Promise<RunOutcome> {
+  async run(id: string, source: RunSource = 'test', arg?: unknown, ctx?: RunContext): Promise<RunOutcome> {
     const c = this.get(id)
     if (!c) return 'unknown'
     if (!this.isAvailable(c)) return 'unavailable'
     if (source === 'palette') this.markUsed(c.id)
-    const act: unknown = arg === undefined ? c.run(source) : c.run(source, arg)
+    const act: unknown = ctx ? c.run(source, arg, ctx) : arg === undefined ? c.run(source) : c.run(source, arg)
     Promise.resolve(act).catch((e: unknown) => { this.failed(c, e) })
     return 'ran'
   }

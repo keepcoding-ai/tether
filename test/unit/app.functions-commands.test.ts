@@ -113,6 +113,29 @@ test('one that waits for the person is answered `waiting`', async () => {
   assert.ok(r.ok && (r.output as { outcome: string }).outcome === 'waiting')
 })
 
+test('one answered `waiting` is told settled once, when it ends, done or failed; one that ended in time is not', async () => {
+  const { registry } = setup()
+  let end: { done(): void; fail(e: Error): void } | undefined
+  registry.register(cmd('t.slow', { run: () => new Promise<void>((done, fail) => { end = { done, fail } }) }), cmd('t.fast', { run: () => 1 }))
+  const told: unknown[] = []
+  const go = (id: string) => runCommandFunction(registry, { call: 'c', id: `command.${id}`, input: {} }, 5, undefined, r => told.push(r))
+  const logged = mock.method(console, 'error', () => {})
+  try {
+    assert.equal((await go('t.slow')).pending, true)
+    assert.deepEqual(told, [])
+    end!.done()
+    await new Promise(r => setImmediate(r))
+    assert.deepEqual(told.splice(0), [{ call: 'c', ok: true, output: null }])
+    await go('t.slow')
+    end!.fail(new Error('why'))
+    await new Promise(r => setImmediate(r))
+    assert.deepEqual(told.splice(0), [{ call: 'c', ok: false, code: 'failed', message: '' }])
+    assert.equal((await go('t.fast')).pending, undefined)
+    await new Promise(r => setTimeout(r, 15))
+    assert.deepEqual(told, [])
+  } finally { logged.mock.restore() }
+})
+
 test('a secret command: marked in the offer, and what it was given comes out of no answer and no log', async () => {
   const secret = (sync.contributes?.commands ?? []).filter(c => commandFunction(commandFromContribution(c, () => {})).secret)
   assert.deepEqual(secret.map(c => c.command), ['sync.connect', 'sync.passphrase'])

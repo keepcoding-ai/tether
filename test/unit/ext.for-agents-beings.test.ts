@@ -10,7 +10,7 @@ import { DisposableStore } from '../../app/shared/vscode-lifecycle.ts'
 import { terminalConductor } from '../../extensions/conductor-terminal/conductor.ts'
 import { conductorRegistry } from '../../extensions/for-agents/conductor-api.ts'
 import { wire, type ForAgentsDaemon } from '../../extensions/for-agents/daemon.ts'
-import type { LastAct, Ownership } from '../../extensions/for-agents/rules.ts'
+import type { Frozen, LastAct, Ownership } from '../../extensions/for-agents/rules.ts'
 import { CLOSE_DESK_EVENT, CREATE_AGENT_DESK_EVENT, HIBERNATED_REQUEST, HIBERNATE_EVENT, MOVE_PANE_EVENT, RENAME_DESK_EVENT, SUSPEND_EVENT, type CreateAgentDeskEvent, type RenameDeskEvent } from '../../extensions/for-agents/sleep-names.ts'
 import { ASK_ANSWER_REQUEST } from '../../app/shared/ask-rules.ts'
 import { ASK_OWNER } from '../../src/daemon/ask.ts'
@@ -196,6 +196,55 @@ describe('for-agents: a being owns desks and opens panes in them', () => {
     assert.deepEqual([forAgents.store.paneFacts('pp1').owner?.owner, forAgents.store.paneFacts('pp1').owner?.givenBy], [ana.slotId, 'user'])
     await until('her gift is told', () => toldTo(ana).length > 1)
     assert.equal(/, por /.test(toldTo(ana).at(-1)!.body ?? ''), false)
+  })
+
+  test('a box a being opened: what the person confirms after the `waiting` is signed by the being, and the same call is refused once it settled', async () => {
+    const app = appSideOn(door, 8)
+    const caio = await beingInApp(door, app, 'Caio')
+    await addSlot('pp1', 'shell', 'p1')
+    const box = await caio.opensBox()
+    const give = () => app.request({ t: 'ext-request', ext: 'for-agents', name: 'give', args: { kind: 'pane', id: 'pp1', to: bia.slotId }, call: box.call })
+    await give()
+    assert.equal(forAgents.store.paneFacts('pp1').owner?.givenBy, caio.id)
+    await box.settle()
+    await assert.rejects(give(), { code: 'door-denied' })
+    const other = appSideOn(door, 9)
+    const again = await caio.opensBox()
+    await assert.rejects(other.request({ t: 'ext-request', ext: 'for-agents', name: 'give', args: { kind: 'pane', id: 'pp1', to: bia.slotId }, call: again.call }), { code: 'door-denied' })
+  })
+
+  test('take, keep, return, pause, resume and revoke by a being, as commands of the app: signed by it; refused to one that lost the person\'s reach', async () => {
+    const app = appSideOn(door, 7)
+    const caio = await beingInApp(door, app, 'Caio')
+    const act = (what: string, over: object = {}) => caio.run((call) => app.request({ t: 'ext-request', ext: 'for-agents', name: 'gesture', args: { do: what, kind: 'pane', id: 'pp1', ...over }, call }))
+    const facts = () => forAgents.store.paneFacts('pp1')
+    const frozen = () => new Map(door.objects.apiFor('for-agents', new DisposableStore()).entries<Frozen>('pane', 'frozen')).get(bia.slotId)
+    await addSlot('pp1', 'shell', 'p1')
+    await forAgents.store.givePane('pp1', bia.slotId)
+    await act('take')
+    assert.deepEqual([facts().hand?.why, facts().hand?.author], ['taken', caio.id])
+    await act('keep')
+    assert.deepEqual([facts().hand?.keep, facts().hand?.author], [true, caio.id])
+    await act('return')
+    assert.equal(facts().hand, undefined)
+    await act('pause')
+    assert.deepEqual([facts().hand?.why, facts().hand?.author], ['paused', caio.id])
+    await act('resume')
+    assert.equal(facts().hand, undefined)
+    await act('pause', { id: bia.slotId, all: true })
+    assert.equal(frozen()?.author, caio.id)
+    await act('resume', { id: bia.slotId, all: true })
+    assert.equal(frozen(), undefined)
+    await act('revoke')
+    assert.equal(facts().owner, undefined)
+    await until('the owner is told who took it', () => toldTo(bia).some((n) => /, por Caio/.test(n.body ?? '')))
+    await assert.rejects(act('explode'), /pede do, kind e id/)
+
+    await forAgents.store.take({ pane: 'pp1' }, 'taken')
+    assert.equal(facts().hand?.author, undefined, 'the person\'s own hand names nobody')
+    await door.beings!.registry.setReach(caio.id, { desks: 'own', house: 'yes' })
+    for (const what of ['take', 'keep', 'return', 'revoke', 'resume']) await assert.rejects(act(what), /só a pessoa/, what)
+    assert.equal(facts().hand?.why, 'taken')
   })
 
   test('rename and close act on its own desk only', async () => {

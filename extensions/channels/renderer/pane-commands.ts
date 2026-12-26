@@ -9,10 +9,10 @@ import { POLL_OPTION_MAX, POLL_OPTIONS_MAX, POLL_OPTIONS_MIN, POLL_QUESTION_MAX 
 import { pollAct, reactLastAct } from './agent-acts.ts'
 import { FIVE } from './reactions.ts'
 
-/** What the rows ask of the active channel pane. */
+/** What the rows ask of the active channel pane. Each answers when its box closed and what it asked for was done; `call`: of the command an agent ran. */
 export interface PaneActs {
-  openPollForm(): void
-  reactFocused(emoji: string | undefined, last?: boolean): void
+  openPollForm(call?: string): unknown
+  reactFocused(emoji: string | undefined, last?: boolean, call?: string): unknown
 }
 
 const CHANNEL = { type: 'string', minLength: 1, description: 'The id of the channel (not its name).' }
@@ -33,9 +33,9 @@ export function paneCommands(ui: TetherUi, active: () => PaneActs | undefined, c
         minutes: { type: 'integer', minimum: 1, maximum: 24 * 60, description: 'How long it stays open; 10 when left out.' },
       }),
       targets: { channel: 'channel', voters: 'pane' },
-      run: withInput(pollAct(ui, channelList), () => { active()?.openPollForm() }),
+      run: withInput(pollAct(ui, channelList), (_source, _arg, ctx) => active()?.openPollForm(ctx?.call)),
     },
-    { ...react, id: REACT_COMMAND, title: 'Reagir à fala focada…', description: 'It opens the choice of a reaction for the person. To react yourself, run command.channels.react.last.', run: () => { active()?.reactFocused(undefined) } },
+    { ...react, id: REACT_COMMAND, title: 'Reagir à fala focada…', description: 'It opens the choice of a reaction for the person. To react yourself, run command.channels.react.last.', run: (_source, _arg, ctx) => active()?.reactFocused(undefined, undefined, ctx?.call) },
     {
       ...react, id: `${REACT_COMMAND}.last`, title: 'Reagir à última fala…',
       description: `Use it to put a reaction on the newest speech of a channel. ${PERSONS_POWER} any channel.`,
@@ -43,11 +43,11 @@ export function paneCommands(ui: TetherUi, active: () => PaneActs | undefined, c
         channel: CHANNEL, reaction: { type: 'string', minLength: 1, description: `An emoji, or one of: ${FIVE.map(f => f.name).join(', ')}.` },
       }),
       targets: { channel: 'channel' },
-      run: withInput(reactLastAct(ui), () => { active()?.reactFocused(undefined, true) }),
+      run: withInput(reactLastAct(ui), (_source, _arg, ctx) => active()?.reactFocused(undefined, true, ctx?.call)),
     },
     ...FIVE.map((f): Command => ({
       ...react, id: `${REACT_COMMAND}.${f.name}`, title: `Reagir à fala focada: ${f.emoji} ${f.label}`,
-      run: () => { active()?.reactFocused(f.emoji) },
+      run: (_source, _arg, ctx) => active()?.reactFocused(f.emoji, undefined, ctx?.call),
     })),
   ]
 }

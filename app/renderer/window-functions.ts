@@ -57,10 +57,11 @@ const SECRET_FAILED = 'the command failed; the reason is on the person\'s screen
 const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 
 /**
- * Runs the command of a call and answers it. Never rejects. `deskInHand`: the desk the commands act on now; a call allowed for
+ * Runs the command of a call and answers it. Never rejects. One that takes longer than `settleMs` is answered `waiting`, with
+ * `pending`, and `settled` is called once when it ends, whatever its end: until then the call says who acts. `deskInHand`: the desk the commands act on now; a call allowed for
  * one desk (`desk`) is refused when it is another, for the person may have changed desks since tetherd last heard.
  */
-export async function runCommandFunction(registry: CommandRegistry, { call, proof, id, input, desk }: FunctionCall, settleMs = SETTLE_MS, deskInHand: () => string | undefined = () => undefined): Promise<FunctionResult> {
+export async function runCommandFunction(registry: CommandRegistry, { call, proof, id, input, desk }: FunctionCall, settleMs = SETTLE_MS, deskInHand: () => string | undefined = () => undefined, settled: (last: FunctionResult) => void = () => {}): Promise<FunctionResult> {
   const c = id.startsWith(COMMAND_FUNCTION) ? registry.get(id.slice(COMMAND_FUNCTION.length)) : undefined
   if (!c) return { call, ok: false, code: 'unknown-function', message: `the tether window has no command for "${id}" now: it may belong to a pane that lost the focus or to an extension that is off` }
   if (desk !== undefined && deskInHand() !== desk) return { call, ...otherDesk(id) }
@@ -76,9 +77,13 @@ export async function runCommandFunction(registry: CommandRegistry, { call, proo
     const run = Promise.resolve(c.run('agent', arg, { call: proof ?? call })).then((result): FunctionResult => (
       { call, ok: true, output: { outcome: 'ran', ...(!c.secret && result !== undefined && isJson(result) ? { result } : {}) } }))
     let waited = false
-    run.catch((e: unknown) => { if (waited) console.error(`${id}, run by an agent, failed after its answer`, ...(c.secret ? [] : [e])) })
+    run.then(() => { if (waited) settled({ call, ok: true, output: null }) }, (e: unknown) => {
+      if (!waited) return
+      console.error(`${id}, run by an agent, failed after its answer`, ...(c.secret ? [] : [e]))
+      settled({ call, ok: false, code: 'failed', message: '' })
+    })
     const late = new Promise<FunctionResult>(resolve => {
-      timer = setTimeout(() => { waited = true; resolve({ call, ok: true, output: { outcome: 'waiting', note: WAITING_NOTE } }) }, settleMs)
+      timer = setTimeout(() => { waited = true; resolve({ call, pending: true, ok: true, output: { outcome: 'waiting', note: WAITING_NOTE } }) }, settleMs)
     })
     return await Promise.race([run, late])
   } catch (e) {
@@ -104,7 +109,7 @@ export function offerCommands(registry: CommandRegistry, api: WindowFunctionsApi
     offered = text
     api.offerFunctions(functions)
   }
-  const offCalls = api.onFunctionCall(call => { void runCommandFunction(registry, call, opts.settleMs, deskInHand).then(r => api.functionResult(r)) })
+  const offCalls = api.onFunctionCall(call => { void runCommandFunction(registry, call, opts.settleMs, deskInHand, r => api.functionResult(r)).then(r => api.functionResult(r)) })
   const offChange = registry.onDidChange(() => { timer ??= setTimeout(offer, opts.delayMs ?? OFFER_DELAY_MS) })
   offer()
   return () => { offCalls(); offChange(); clearTimeout(timer) }

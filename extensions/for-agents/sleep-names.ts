@@ -33,6 +33,11 @@ export interface ResumePanesArgs { panes: string[] }
 /** A pane or a desk given by an agent that ran the app's command (renderer/gestures.ts asks, daemon/give-by-command.ts does it): only with a call under way. */
 export const GIVE_REQUEST = 'give'
 export interface GiveArgs { kind: 'pane' | 'desk'; id: string; to: string }
+/** The other gestures of an agent that ran the app's command, asked and done in the same places. `all`: pause and resume, of the owner `id` everywhere. */
+export const GESTURE_REQUEST = 'gesture'
+export const GESTURES = ['take', 'return', 'revoke', 'keep', 'pause', 'resume'] as const
+export type Gesture = (typeof GESTURES)[number]
+export interface GestureArgs { do: Gesture; kind: 'pane' | 'desk'; id: string; all?: true }
 
 /** A pane: put to sleep, asleep already, or no pane of that slot in the window. */
 export type SleepAnswer = 'asleep' | 'already' | 'no-pane'

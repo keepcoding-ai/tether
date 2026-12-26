@@ -15,12 +15,13 @@ interface View {
   attach(frame: unknown, channelId: string): void
   dispose(): void
   replyTo(seq: number): void
-  openPollForm(): void
+  openPollForm(call?: string): Promise<void>
+  reactFocused(emoji: string | undefined, last?: boolean, call?: string): Promise<void>
 }
 interface Embedded { readonly element: FakeElement; readonly work: PaneWork; quote(q: OutsideQuote): boolean; dispose(): void }
 interface Views { View: new () => View; mountEmbed(place: FakeElement, channelId: string): Embedded }
 interface File { path: string; name: string; size: number; isDirectory: boolean; missing: boolean; staged?: true }
-interface Asked { name: string; args: Record<string, unknown>; resolve(v: unknown): void; reject(e: Error): void }
+interface Asked { name: string; args: Record<string, unknown>; call?: string | undefined; resolve(v: unknown): void; reject(e: Error): void }
 
 const SECRET = 'segredo-do-texto'
 const CHANNEL = 'c_1'
@@ -63,10 +64,10 @@ const answers: Record<string, () => unknown> = {
 }
 
 const host = {
-  request: (name: string, args: Record<string, unknown>) => {
+  request: (name: string, args: Record<string, unknown>, opts?: { call?: string }) => {
     const answer = answers[name]
     if (answer && !loading) return Promise.resolve(answer())
-    return new Promise((resolve, reject) => { asked.push({ name, args, resolve: v => resolve(v ?? answer?.()), reject }) })
+    return new Promise((resolve, reject) => { asked.push({ name, args, call: opts?.call, resolve: v => resolve(v ?? answer?.()), reject }) })
   },
   onEvent: (name: string, listener: (ev: unknown) => void) => { events.set(name, listener); return { dispose() {} } },
   marks: {
@@ -361,6 +362,50 @@ describe('channel work: what the page itself keeps', () => {
       await tick()
     }
     assert.deepEqual([formOpen(view), at(view, '.ch-pf-q').value, at(view, '.ch-reply').hidden], [true, 'Vai?', false])
+  })
+})
+
+describe('channel work: a box an agent opened', () => {
+  /** Whether a promise ended, asked after everything already answered ran. */
+  const over = async (p: Promise<void>): Promise<boolean> => { let ended = false; void p.then(() => { ended = true }); await tick(); return ended }
+
+  test('its poll carries the call, and the command settles when the form closes; the next one is the person\'s', async () => {
+    const view = await open()
+    const command = view.openPollForm('c')
+    typeAt(view, '.ch-pf-q', 'Vai?')
+    assert.equal(await over(command), false)
+    at(view, '.ch-pf-go').click()
+    const poll = asked.find(a => a.name === 'poll')!
+    assert.equal(poll.call, 'c')
+    assert.equal(await over(command), false, 'the act is under way')
+    poll.resolve({})
+    await tick()
+    assert.equal(await over(command), true)
+
+    void view.openPollForm()
+    typeAt(view, '.ch-pf-q', 'E agora?')
+    assert.equal(await over(view.openPollForm('d')), true, 'a form the person has open is her own')
+    at(view, '.ch-pf-go').click()
+    assert.equal(asked.findLast(a => a.name === 'poll')!.call, undefined)
+  })
+
+  test('the view that goes settles it', async () => {
+    const view = await open()
+    const command = view.openPollForm('c')
+    gone(view)
+    assert.equal(await over(command), true)
+  })
+
+  test('a reaction carries it too, and is never taken for the person\'s', async () => {
+    const view = await open()
+    const command = view.reactFocused('👍', true, 'c')
+    const [react] = asked.filter(a => a.name === 'react')
+    assert.deepEqual([react!.call, react!.args], ['c', { channel: CHANNEL, seq: 1, reaction: '👍' }])
+    assert.equal(await over(command), false)
+    react!.resolve({ changed: true })
+    assert.equal(await over(command), true)
+    void view.reactFocused('👍', true)
+    assert.equal(asked.findLast(a => a.name === 'react')!.call, undefined)
   })
 })
 

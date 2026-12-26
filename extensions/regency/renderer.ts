@@ -526,7 +526,7 @@ export function activate(ui: TetherUi): Disposable[] {
     },
     give: async (kind, id, to) => {
       if (!ownerBoard.active) return 'a posse dos agentes está desligada'
-      const r = await ui.commands.run('for-agents.give', { kind, id, to })
+      const r = await ui.commands.run('for-agents.give', { kind, id, to }, call !== undefined ? { call } : undefined)
       if (r !== 'ran') return 'a posse dos agentes está desligada'
       return (await waitGiven(kind, id, to)) ? undefined : 'o tether não confirmou a posse'
     },
@@ -538,10 +538,10 @@ export function activate(ui: TetherUi): Disposable[] {
   const createCtx = () => ({ desks: ui.desks.tree(), channels: [...channelEmbeds.list()] })
 
   /** Runs a ready draft: the plan in order; then the new row glows and takes the keyboard (a new channel: the centre). */
-  const runCreate = async (state: CreateState): Promise<CreateRunEnd> => {
+  const runCreate = async (state: CreateState, call?: string): Promise<CreateRunEnd> => {
     const acts = planOf(state, createCtx())
     if (acts.length === 0) return { ok: false, text: 'Nada a criar: falta escolher algo no cartão.', after: () => {} }
-    const runner = createRunner(acts, seams)
+    const runner = createRunner(acts, seamsOf(call))
     const run = await runPlan(acts, runner.exec)
     lastRun = { acts: acts.map(a => a.act), ok: run.ok, done: run.done, ...(run.text !== undefined ? { text: run.text } : {}), made: { ...runner.made } }
     const after = (): void => {
@@ -596,9 +596,9 @@ export function activate(ui: TetherUi): Disposable[] {
   const card = new CreateCard(cardHost)
 
   /** Opens the card; an open quick view closes first (one card over the conversation at a time). */
-  const openCreate = (fixed: CreateFixed, restore: () => void, what?: 'agent' | 'terminal' | 'channel'): void => {
-    if (peekOpen()) { void ui.commands.run('peek.close').then(() => card.open(fixed, restore, what)); return }
-    card.open(fixed, restore, what)
+  const openCreate = async (fixed: CreateFixed, restore: () => void, what?: 'agent' | 'terminal' | 'channel', call?: string): Promise<void> => {
+    if (peekOpen()) await ui.commands.run('peek.close')
+    await card.open(fixed, restore, what, call)
   }
 
   // ---------------------------------------------------------------- "Sistema"
@@ -896,14 +896,14 @@ export function activate(ui: TetherUi): Disposable[] {
     ui.commands.registerCommand(CMD.unfoldAll, () => { if (visible()) livePane()?.unfoldAllGroups() }),
     ui.commands.registerCommand(CMD.oneOpen, () => { if (visible()) livePane()?.toggleOneOpen() }),
     // "Regência: Novo…" from the palette: the person asked for the Regency's card, so it comes to view first.
-    ui.commands.registerCommand(CMD.create, withInput(createAct(seamsOf, createCtx), () => {
+    ui.commands.registerCommand(CMD.create, withInput(createAct(seamsOf, createCtx), (_source, _arg, ctx) => {
       const opener = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : undefined
       if (!visible()) ui.desks.reveal(DESK_ID)
-      requestAnimationFrame(() => {
+      return new Promise<void>(done => requestAnimationFrame(() => {
         const pane = livePane()
-        if (pane && opener && pane.element.contains(opener)) pane.openCreate({})
-        else openCreate({}, () => { if (opener?.isConnected) opener.focus({ preventScroll: true }); else livePane()?.focus() })
-      })
+        done(pane && opener && pane.element.contains(opener) ? pane.openCreate({}, undefined, ctx?.call)
+          : openCreate({}, () => { if (opener?.isConnected) opener.focus({ preventScroll: true }); else livePane()?.focus() }, undefined, ctx?.call))
+      }))
     })),
     { dispose: () => card.close(false) },
     { dispose: () => newProcCard.close(false) },

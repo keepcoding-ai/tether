@@ -14,8 +14,10 @@
 // (the kind `person`) has the person's power: nothing it asks is refused for its reach, and an id that does not exist is
 // answered by the act itself.
 //
-// While a call to the app is under way, it is also the proof of who acts: the app hands its name back with the requests the act
-// makes, and `authorOf` answers who called. A call that ended, or one of another connection, has no author.
+// A call to the app is also the proof of who acts: the app hands its name back with the requests the act makes, and `authorOf`
+// answers who called. That lasts until the command settles, which may be long after the caller had its answer: a command that
+// opened a box answers `pending`, and one that took too long was answered here. The app says when it settled, with a last
+// result. A call that settled, or one of another connection, has no author; a connection that closes takes its calls along.
 //
 // A function with a `houseEffect` leaves a trace in tetherd's log: who ran it, with what, and how it ended.
 //
@@ -41,7 +43,7 @@ const LOG_INPUT_MAX = 400
 export const HOUSE_MARK = ' [affects the whole house]'
 /** What a being must reach for the functions of scope `house` to exist for it. */
 const HOUSE = { kind: 'house', id: 'house' }
-/** What a being reaches when it has all the power the person has. */
+/** What a being reaches when it has all the power the person has; what the functions of scope `person` ask for. */
 const PERSON = { kind: 'person', id: 'person' }
 const HOSTS: readonly AppFunctionHost[] = ['main', 'window']
 
@@ -105,8 +107,9 @@ type Entry = Indexed & ({ from: 'core'; fn: CoreFunction } | { from: 'verb'; ver
 
 /** One side's last offer. `conn` is absent while that side is away: it said so, or its connection closed. */
 interface Offer { list: readonly Indexed[]; ids: ReadonlySet<string>; conn?: Conn }
-interface CallUnderWay { end(r: FunctionOutcome): void; author: ActAuthor }
-/** A connection of the app that offered something, with the calls it owes an answer to. */
+/** `answer`: what the caller hears; only the first counts. */
+interface CallUnderWay { answer(r: FunctionOutcome): void; author: ActAuthor }
+/** A connection of the app that offered something, with the calls whose command did not settle, answered or not. */
 interface Conn { id: number; send(call: FunctionCall): void; calls: Map<string, CallUnderWay> }
 
 export interface FoundFunction { id: string; title: string; line: string }
@@ -242,7 +245,7 @@ export class FunctionRegistry {
     const being = verb.being?.id
     if (being === undefined) return true
     if (e.from === 'verb') return e.verb.verb.beings === true
-    return e.info.scope !== 'house' || this.reach.sees(being, HOUSE)
+    return e.info.scope === 'desk' || this.reach.sees(being, e.info.scope === 'person' ? PERSON : HOUSE)
   }
 
   /**
@@ -312,17 +315,20 @@ export class FunctionRegistry {
     return refused.length > 0 ? { refused } : {}
   }
 
-  /** `function-result`: only from the connection the call went to; one for a call already over is ignored. */
+  /** `function-result`: only from the connection the call went to; one for a call that settled is ignored. With `pending` the caller is answered and the command goes on. */
   readonly handleResult: DoorRequestHandler = (req, ctx): DoorReplyBody => {
     const { conn } = appOf(ctx)
     if (typeof req.call !== 'string' || typeof req.ok !== 'boolean') throw new DoorError('bad-request', 'function-result pede call e ok')
-    this.conns.get(conn)?.calls.get(req.call)?.end(req.ok
+    if (req.pending !== undefined && req.pending !== true) throw new DoorError('bad-request', 'function-result aceita pending só como true')
+    const calls = this.conns.get(conn)?.calls
+    calls?.get(req.call)?.answer(req.ok
       ? { ok: true, output: req.output ?? null }
       : { ok: false, code: typeof req.code === 'string' && req.code ? req.code : 'failed', message: typeof req.message === 'string' ? req.message : '' })
+    if (req.pending !== true) calls?.delete(req.call)
     return {}
   }
 
-  /** Who made the call named `call`, while it is under way on the connection `conn`; undefined otherwise. */
+  /** Who made the call named `call` of the connection `conn`, while its command did not settle; undefined otherwise. */
   authorOf(conn: number | undefined, call: unknown): ActAuthor | undefined {
     return conn === undefined || typeof call !== 'string' ? undefined : this.conns.get(conn)?.calls.get(call)?.author
   }
@@ -332,7 +338,7 @@ export class FunctionRegistry {
     if (!c) return
     this.conns.delete(conn)
     for (const offer of this.offers.values()) if (offer.conn === c) delete offer.conn
-    for (const { end } of [...c.calls.values()]) end({ ok: false, code: 'app-gone', message: 'The tether app closed or restarted during the call: it may or may not have been done. Check before repeating it.' })
+    for (const { answer } of c.calls.values()) answer({ ok: false, code: 'app-gone', message: 'The tether app closed or restarted during the call: it may or may not have been done. Check before repeating it.' })
   }
 
   // ---- inside ----------------------------------------------------------------------------------
@@ -343,9 +349,9 @@ export class FunctionRegistry {
     const call = `${this.callPrefix}${++this.callSeq}`
     const ms = this.opts.appCallMs ?? APP_CALL_MS
     return new Promise((resolve) => {
-      const end = (r: FunctionOutcome): void => { clearTimeout(timer); conn.calls.delete(call); resolve(r) }
-      const timer = setTimeout(() => end({ ok: false, code: 'timeout', message: `The tether app did not answer ${info.id} in ${Math.round(ms / 1000)} s: it may or may not have been done. Check before repeating it.` }), ms)
-      conn.calls.set(call, { end, author: authorOf(caller) })
+      const answer = (r: FunctionOutcome): void => { clearTimeout(timer); resolve(r) }
+      const timer = setTimeout(() => answer({ ok: false, code: 'timeout', message: `The tether app did not answer ${info.id} in ${Math.round(ms / 1000)} s: it may or may not have been done. Check before repeating it.` }), ms)
+      conn.calls.set(call, { answer, author: authorOf(caller) })
       conn.send({ call, id: info.id, input, ...(desk !== undefined ? { desk } : {}) })
     })
   }
@@ -420,7 +426,7 @@ function readInfo(raw: unknown, host: AppFunctionHost): FunctionInfo | string {
   if (typeof f.title !== 'string' || !f.title.trim()) return 'no title'
   if (typeof f.description !== 'string' || !f.description.trim()) return 'no description'
   if (f.host !== host) return `host is not ${host}`
-  if (f.scope !== 'desk' && f.scope !== 'house') return 'scope is not desk or house'
+  if (f.scope !== 'desk' && f.scope !== 'house' && f.scope !== 'person') return 'scope is not desk, house or person'
   if (f.secret !== undefined && f.secret !== true) return 'secret is not true'
   if (f.houseEffect !== undefined && (typeof f.houseEffect !== 'string' || !f.houseEffect.trim())) return 'houseEffect is not a text'
   const bad = unknownShape(f.input)

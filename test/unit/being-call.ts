@@ -36,9 +36,12 @@ export async function beingInApp(door: DoorHost, app: AppSide, name: string) {
   await app.request({ t: 'functions-offer', host: 'window', functions: [COMMAND] })
   let act: (call: string) => Promise<unknown> = async () => undefined
   let end: (r: { call: string; value?: unknown; error?: unknown }) => void = () => {}
+  let box = false
+  const result = (call: string, pending?: true) => app.request({ t: 'function-result', call, ok: true, output: null, ...(pending ? { pending } : {}) })
   app.onCall(({ call }) => {
+    if (box) { void result(call, true).then(() => { end({ call }) }); return }
     void act(call).then((value) => ({ call, value }), (error: unknown) => ({ call, error })).then(async (r) => {
-      await app.request({ t: 'function-result', call, ok: true, output: null })
+      await result(call)
       end(r)
     })
   })
@@ -52,6 +55,16 @@ export async function beingInApp(door: DoorHost, app: AppSide, name: string) {
       const { call, value, error } = await done
       if (error) throw error
       return { call, value: value as T }
+    },
+    /** It runs the command, which opens a box: the being was answered, and the box stays on the screen until `settle`. */
+    async opensBox(): Promise<{ call: string; settle(): Promise<unknown> }> {
+      box = true
+      const open = new Promise<{ call: string }>((resolve) => { end = resolve })
+      const r = await door.functions.run(beingFunctionCaller(being), COMMAND.id)
+      box = false
+      if (!r.ok) throw new Error(`${r.code}: ${r.message}`)
+      const { call } = await open
+      return { call, settle: () => result(call) }
     },
   }
 }

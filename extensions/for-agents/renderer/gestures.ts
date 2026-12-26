@@ -3,8 +3,8 @@
 // owner. Each gesture is one write to `objects` (this extension's space), the very value `store.*` of the daemon writes
 // (daemon/ownership.ts): the daemon's reconciler is what acts on the door, from the change event, so a gesture made with the
 // daemon busy is not lost and both sides never decide differently. Nothing here activates a pane or switches a desk, but
-// "Ir para", which is a request to go. The gift of an agent that runs the command is no write of the app, whose writes are the
-// person's: the daemon is asked for it, with the call that says who gives (daemon/give-by-command.ts). The commands (`for-agents.give`, `.take`...) take `{ kind, id }`: with it they act
+// "Ir para", which is a request to go. What an agent that runs a command does is no write of the app, whose writes are the
+// person's: the daemon is asked for it, with the call that says who acts (daemon/give-by-command.ts). The commands (`for-agents.give`, `.take`...) take `{ kind, id }`: with it they act
 // there, with no picker for a given `to`; without it they act on the active pane.
 import type { AgentPane } from '../../../app/renderer/agent-panes.ts'
 import type { RunContext } from '../../../app/renderer/commands.ts'
@@ -15,7 +15,7 @@ import { identityOf } from '../../../app/renderer/agent-identity-rules.ts'
 import { OBJECT_KEYS, refusesAgentDesk, type Frozen, type Hand, type OwnerId, type Ownership } from '../rules.ts'
 import { effOf, menus, openedPanes, readFacts, type Action, type MenuFacts, type Target } from './menus.ts'
 import { optionalText, textOf, withInput, type AgentInput } from '../../command-input.ts'
-import { GIVE_REQUEST, type GiveArgs } from '../sleep-names.ts'
+import { GESTURE_REQUEST, GIVE_REQUEST, type Gesture, type GestureArgs, type GiveArgs } from '../sleep-names.ts'
 import { ownsCount } from './holds.ts'
 import { PICK, closeOpenedDialog, giveDeskDialog, givePaneDialog, revokeDeskDialog, waitingWhat } from './texts.ts'
 import { clockOf, initialOf } from './view-model.ts'
@@ -81,6 +81,10 @@ export function writes(ui: TetherUi, now: () => string = () => new Date().toISOS
     unfreeze: (owner: OwnerId): Promise<void> => set('pane', owner, OBJECT_KEYS.frozen, undefined),
   }
 }
+
+/** A gesture of an agent, by a command it ran: the daemon does it and signs it. `all`: of the owner `t` everywhere. */
+export const askGesture = (ui: TetherUi, gesture: Gesture, t: Target, ctx: RunContext, all = false): Promise<unknown> =>
+  ui.daemon.request(GESTURE_REQUEST, { do: gesture, kind: t.kind, id: t.id, ...(all ? { all: true } : {}) } satisfies GestureArgs, { call: ctx.call })
 
 const isTarget = (v: unknown): v is Target => {
   const o = v as Partial<Target> | null
@@ -155,7 +159,7 @@ export function gestures(ui: TetherUi): IDisposable[] {
   }
 
   /** Step 1 (the picker) and step 2 (the dialog); "Voltar" goes back to step 1; the write is the last thing. */
-  async function giveFlow(t: Target): Promise<void> {
+  async function giveFlow(t: Target, ctx?: RunContext): Promise<void> {
     for (;;) {
       const f = readFacts(ui)
       const current = ownerOfTarget(f, t)
@@ -171,7 +175,7 @@ export function gestures(ui: TetherUi): IDisposable[] {
       if (answer.choice === 'back') continue
       if (answer.choice !== 'give') return
       remember(to)
-      await give(t, to)
+      await give(t, to, ctx)
       return
     }
   }
@@ -262,25 +266,28 @@ export function gestures(ui: TetherUi): IDisposable[] {
     const id = ui.panes.activeId()
     return id ? { kind: 'pane', id } : undefined
   }
-  const command = (id: string, body: (t: Target, arg: CommandArg) => Promise<void> | void): IDisposable =>
-    ui.commands.registerCommand(id, (_source, arg) => {
+  const command = (id: string, body: (t: Target, arg: CommandArg, ctx?: RunContext) => unknown): IDisposable =>
+    ui.commands.registerCommand(id, (_source, arg, ctx) => {
       const t = targetOf(arg)
-      return t && body(t, (arg ?? {}) as CommandArg)
+      return t && body(t, (arg ?? {}) as CommandArg, ctx)
     })
+  /** `hers`: the person's own write. */
+  const gesture = (name: Gesture, hers: (t: Target, all: boolean) => Promise<void>): IDisposable =>
+    command(`for-agents.${name}`, (t, { scope }, ctx) => (ctx ? askGesture(ui, name, t, ctx, scope === 'all') : hers(t, scope === 'all')))
 
   const commands: IDisposable[] = [
-    ui.commands.registerCommand('for-agents.give', withInput(giveNamed, async (_source, arg) => {
+    ui.commands.registerCommand('for-agents.give', withInput(giveNamed, async (_source, arg, ctx) => {
       const t = targetOf(arg)
       if (!t) return
       const to = (arg as CommandArg | undefined)?.to
-      if (typeof to === 'string' && to) { remember(to); await give(t, to); return }
-      await giveFlow(t)
+      if (typeof to === 'string' && to) { remember(to); await give(t, to, ctx); return }
+      await giveFlow(t, ctx)
     })),
-    command('for-agents.take', t => w.hand(t, 'taken')),
-    command('for-agents.return', t => w.handBack(t)),
-    command('for-agents.revoke', t => w.revoke(t)),
-    command('for-agents.pause', (t, a) => (a.scope === 'all' ? w.freeze(t.id) : w.hand(t, 'paused'))),
-    command('for-agents.resume', (t, a) => (a.scope === 'all' ? w.unfreeze(t.id) : w.handBack(t))),
+    gesture('take', t => w.hand(t, 'taken')),
+    gesture('return', t => w.handBack(t)),
+    gesture('revoke', t => w.revoke(t)),
+    gesture('pause', (t, all) => (all ? w.freeze(t.id) : w.hand(t, 'paused'))),
+    gesture('resume', (t, all) => (all ? w.unfreeze(t.id) : w.handBack(t))),
     command('for-agents.go-to-owner', t => {
       const owner = ownerOfTarget(readFacts(ui), t)
       if (owner !== undefined) ui.agents.focus(owner)

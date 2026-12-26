@@ -103,6 +103,34 @@ describe('the registry of functions', () => {
     assert.equal(whole.functions.authorOf(1, whole.calls[0]!.call), undefined)
   })
 
+  test('the author lasts until the command settles, long after the caller was answered: `pending`, or the deadline; then the call says nobody', async () => {
+    const { functions, calls, offer, answer } = bench(20)
+    offer([info('command.a')], 1)
+    const boxed = functions.run(caller, 'command.a')
+    const call = calls[0]!.call
+    answer({ call, pending: true, ok: true, output: 'waiting' })
+    assert.deepEqual(await boxed, { ok: true, output: 'waiting' })
+    answer({ call, ok: true }, 2)
+    assert.equal(functions.authorOf(1, call)?.id, 's1', 'the box is still on the screen, and another connection does not settle it')
+    assert.equal(functions.authorOf(2, call), undefined)
+    assert.throws(() => answer({ call, pending: 'yes', ok: true }), { code: 'bad-request' })
+    answer({ call, ok: true })
+    assert.equal(functions.authorOf(1, call), undefined)
+
+    const slow = functions.run(caller, 'command.a')
+    assert.equal(failed(await slow).code, 'timeout')
+    assert.equal(functions.authorOf(1, calls[1]!.call)?.id, 's1', 'the command goes on')
+    answer({ call: calls[1]!.call, pending: true, ok: true })
+    assert.equal(functions.authorOf(1, calls[1]!.call)?.id, 's1')
+    answer({ call: calls[1]!.call, ok: false, code: 'failed' })
+    assert.equal(functions.authorOf(1, calls[1]!.call), undefined)
+
+    void functions.run(caller, 'command.a')
+    answer({ call: calls[2]!.call, pending: true, ok: true })
+    functions.connClosed(1)
+    assert.equal(functions.authorOf(1, calls[2]!.call), undefined, 'the calls go with the connection')
+  })
+
   test('the offer ends with its connection: still findable, `no-app` when run, a call under way ends at once; a new connection is not undone by the old one closing', async () => {
     const { functions, offer } = bench()
     offer([info('command.a'), info('command.old')], 1)
@@ -317,8 +345,17 @@ describe('what a being reaches', () => {
       info('command.channel', { scope: 'desk', input: { type: 'object', properties: { channel: { type: 'string' } } }, targets: { channel: 'channel' }, houseEffect: 'It closes.' }),
       info('command.rename', { scope: 'desk', input, targets: { pane: 'pane', panes: 'pane' } }),
       info('command.here', { scope: 'desk' }),
+      info('command.hers', { scope: 'person' }),
     ])
     const who = (id: string) => beingFunctionCaller({ id: `being-${id}`, name: id })
+    for (const being of ['desks', 'house', 'alone']) {
+      assert.equal(failed(await functions.run(who(being), 'command.hers')).code, 'unknown-function', being)
+      assert.equal(functions.describe(who(being), 'command.hers'), undefined)
+    }
+    assert.ok(functions.describe(who('total'), 'command.hers'))
+    void functions.run(who('total'), 'command.hers')
+    void functions.run(caller, 'command.hers')
+    assert.deepEqual(calls.splice(0).map((c) => c.id), ['command.hers', 'command.hers'])
     const asks: [string, Record<string, unknown>, string][] = [
       ['command.loose', { arg: 'x' }, 'undeclared-input'],
       ['command.channel', { channel: 'c1' }, 'unknown-target'],

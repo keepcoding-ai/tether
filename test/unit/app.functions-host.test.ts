@@ -90,6 +90,33 @@ test('a call goes to the window and back once; the window that goes ends its cal
   assert.deepEqual(next.offers.at(-1), { host: 'window', functions: [ofWindow('command.x.y')] })
 })
 
+test('a call answered `pending` stays until the window says it settled, or goes: tetherd hears it by the name it knows', async () => {
+  const { app, calls } = setup()
+  const l = link()
+  app.connected(l.connection)
+  app.windowOffers([ofWindow('command.x.y')])
+  const runs = ['c1', 'c2', 'c3'].map(call => app.call(l.connection, { call, id: 'command.x.y', input: {} }))
+  const [w1, w2, w3] = calls.map(c => c.call)
+  for (const call of [w1!, w2!]) app.windowAnswers({ call, pending: true, ok: true, output: 'waiting' })
+  await Promise.all(runs.slice(0, 2))
+  assert.deepEqual(l.results.splice(0), ['c1', 'c2'].map(call => ({ call, pending: true, ok: true, output: 'waiting' })))
+  app.windowAnswers({ call: w1!, ok: true, output: null })
+  app.windowAnswers({ call: w1!, ok: true, output: null })
+  assert.deepEqual(l.results.splice(0), [{ call: 'c1', ok: true, output: null }], 'settled is said once')
+  app.windowGone()
+  await runs[2]
+  assert.deepEqual(l.results.splice(0).map(r => [r.call, r.pending, !r.ok && r.code]).sort(), [['c2', undefined, 'app-gone'], ['c3', undefined, 'app-gone']])
+  app.windowAnswers({ call: w3!, ok: true, output: null })
+
+  const open = app.call(l.connection, { call: 'c4', id: 'command.x.y', input: {} })
+  app.windowAnswers({ call: calls[3]!.call, pending: true, ok: true, output: 'waiting' })
+  await open
+  l.results.length = 0
+  app.lost(l.connection)
+  app.windowAnswers({ call: calls[3]!.call, ok: true, output: null })
+  assert.deepEqual(l.results, [], 'the connection took its calls along')
+})
+
 test('before the window offers, nothing is said of it: the list of the last run stands', () => {
   const { app } = setup()
   const l = link()

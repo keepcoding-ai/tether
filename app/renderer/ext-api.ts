@@ -1302,9 +1302,10 @@ export interface TetherUi {
     /**
      * Runs a command by id (a menu item calling another extension's command); 'unknown' when none is registered. 'ran' says it
      * started: a box it opened may still be on screen, and a later failure goes to the console. `arg` reaches
-     * the handler as is (a command run without one, from the palette or a chord, asks for what it needs itself).
+     * the handler as is (a command run without one, from the palette or a chord, asks for what it needs itself). `ctx`: the one
+     * of the command an agent ran, when this run is a step of it.
      */
-    run(id: string, arg?: unknown): Promise<'ran' | 'unknown' | 'unavailable'>
+    run(id: string, arg?: unknown, ctx?: RunContext): Promise<'ran' | 'unknown' | 'unavailable'>
   }
   /** The extension's channels to its main side (`ext:<id>:<channel>`), typed by its channel map. */
   ipc<C extends ChannelMap>(): UiIpc<C>
