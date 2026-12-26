@@ -30,6 +30,9 @@ import { everyDesk, type DeskSource } from './desk-names.ts'
 import { dragHold, dragIssue } from './drag-hold.ts'
 import { WorkflowSide } from './pad-wf.ts'
 import { closedChip } from './pad-wf-rules.ts'
+import { bandOf, emptyOf, hasView, MOVING, TRAVEL } from './travel-rules.ts'
+import { bandEl, farEl, TravelView } from './travel-view.ts'
+import type { TravelWatch } from './travel-watch.ts'
 import { WorkflowUses } from './workflow-uses.ts'
 import { cutWords, headCount, hiddenOf, MAX_PAGES, movedBy, PAGE, searchArgs } from './pad-cut-rules.ts'
 import { bindRow, createRow, fileGesture, heightOf, type BoxItem, type BoxView, type GroupItem, type IssueItem, type MoreItem, type PadItem, type RowEnv } from './pad-rows.ts'
@@ -82,6 +85,8 @@ export interface PadDeps {
     apply(w: { id: string; name: string }): void
     confirmRemove(name: string): Promise<boolean>
   }
+  /** How the going of the issues to the folder that travels is; absent, the pad says nothing of it. */
+  travel?: TravelWatch
   say(text: string): void
   /** The app's `ui.links.linkify`. */
   linkify(text: string): Node
@@ -98,8 +103,8 @@ const TYPE_PAUSE_MS = 250
 
 type Mode = 'list' | 'closed' | 'detail'
 type Side = 'issues' | 'workflows'
-interface Back { mode: Mode; scroll: number; focus: string | undefined; id: string | undefined; /** The workflow open as the detail when the view was left (it is made again on the way back). */ wf: string | undefined }
-interface Saved { by: By; order: Order; folds: Record<string, boolean>; side: Side }
+interface Back { mode: Mode; scroll: number; focus: string | undefined; id: string | undefined; /** The workflow open as the detail when the view was left (it is made again on the way back). */ wf: string | undefined; /** The view of the travel was the detail. */ travel?: true }
+interface Saved { by: By; order: Order; folds: Record<string, boolean>; side: Side; /** She saw that the issues travel now. */ travelSeen?: true }
 /** The box under a row of "Esperam você": reading, ready, writing, or done (the note stays until the list is left). */
 interface Resolve {
   kind: 'q' | 'd'
@@ -292,7 +297,13 @@ export class IssuesPad implements PadView {
   private detail: PadDetail | undefined
   private detailId: string | undefined
   /** What the detail holds: an issue, or a shared workflow (with its "Em uso" under the text). */
-  private detailKind: 'issue' | 'workflow' = 'issue'
+  private detailKind: 'issue' | 'workflow' | 'travel' = 'issue'
+  private travelView: TravelView | undefined
+  /** The band over the list: made the first time it has something to say. */
+  private band: HTMLElement | undefined
+  private bandSig = ''
+  private travelSeen: boolean
+  private travelRow = false
   private detailTitle = ''
   private uses: WorkflowUses | undefined
   /** The closed view lists only the issues that followed this workflow (its id and name), until it is left. */
@@ -369,6 +380,7 @@ export class IssuesPad implements PadView {
     this.order = saved.order
     this.folds = saved.folds
     this.side = saved.side
+    this.travelSeen = saved.travelSeen === true
     this.menuWf = saved.side === 'workflows'
     this.env = {
       summary: (id) => {
@@ -403,6 +415,7 @@ export class IssuesPad implements PadView {
       { dispose: deps.openTabs.onDidChange((ids) => { this.tabsChanged(ids) }) },
     )
     if (deps.onConnected) this.subs.push(deps.onConnected(() => { if (this.loaded || this.loading) { this.loaded = false; if (this.visible) void this.load() } }))
+    if (deps.travel) this.subs.push(deps.travel.onDidChange(() => { this.travelChanged() }), deps.travel.onOpened(() => { this.openedAgain() }))
     this.paintMode()
   }
 
@@ -506,8 +519,10 @@ export class IssuesPad implements PadView {
 
   /** The open issues, a page of 200 at a time (the first show, and a new connection to tetherd). */
   private async load(): Promise<void> {
-    if (this.loading || this.disposed) return
+    if (this.disposed) return
+    if (this.loading) { this.reload = true; return }
     this.loading = true
+    this.reload = false
     try {
       const got: Summary[] = []
       let cursor: string | undefined
@@ -547,11 +562,62 @@ export class IssuesPad implements PadView {
       this.chromeDirty = true
       this.schedule()
     } catch (e) {
-      this.deps.say(e instanceof Error ? e.message : String(e))
+      // While the issues are being carried the pad says so in the place of the list, and reads it when they open.
+      if ((e as { code?: unknown } | null)?.code !== MOVING || !this.deps.travel) this.deps.say(e instanceof Error ? e.message : String(e))
       // Not loaded: the next show asks again.
+      this.loaded = false
+      this.chromeDirty = true
+      this.schedule()
     } finally {
       this.loading = false
+      if (this.reload && this.visible) void this.load()
     }
+  }
+  /** Asked again while a reading was out: that one may have been refused, or be of what was there before. */
+  private reload = false
+
+  /** The issues opened, maybe from another record: the lists are read again. What she typed, chose or folded is not of the lists, and stays. */
+  private openedAgain(): void {
+    if (this.disposed) return
+    // What is on screen stays while the new reading is out; hidden, the next show reads.
+    if (this.visible) void this.load(); else this.loaded = false
+    if (this.mode === 'closed') this.askClosed(true)
+  }
+
+  private travelChanged(): void {
+    if (this.disposed) return
+    const row = hasView(this.deps.travel?.brief())
+    if (row !== this.travelRow) { this.travelRow = row; this.host.menuChanged() }
+    this.chromeDirty = true
+    this.schedule()
+  }
+
+  /** The band, or none: nothing is made while there is nothing to say. */
+  private paintBand(): void {
+    const e = this.deps.travel?.brief()
+    const now = this.deps.now()
+    const b = this.mode === 'detail' ? undefined : bandOf(e, { now, seen: this.travelSeen })
+    // With no list on screen the same words stand in its place.
+    const said = b && (b.kind === 'moving' || b.kind === 'stopped') && this.emptyNow(now) !== undefined ? undefined : b
+    const sig = said ? JSON.stringify(said) : ''
+    if (sig === this.bandSig) return
+    this.bandSig = sig
+    const held = this.band?.contains(document.activeElement)
+    const old = this.band
+    this.band = said && bandEl(said)
+    if (this.band) this.element.insertBefore(this.band, old ?? this.strip)
+    old?.remove()
+    if (held) (this.band?.querySelector<HTMLElement>('[data-a]') ?? this.view.scroller).focus({ preventScroll: true })
+  }
+  private emptyNow(now: number): ReturnType<typeof emptyOf> {
+    return this.loaded || this.list.items.length > 0 || this.mode !== 'list' || this.side !== 'issues' ? undefined : emptyOf(this.deps.travel?.brief(), now)
+  }
+
+  /** She saw that the issues travel: the band does not come back. */
+  private sawTravel(): void {
+    if (this.travelSeen || this.deps.travel?.brief()?.record !== 'new') return
+    this.travelSeen = true
+    this.host.persist()
   }
 
   private retally(): void {
@@ -875,6 +941,7 @@ export class IssuesPad implements PadView {
 
   private paintChrome(): void {
     this.host.setContext(contextOf(this.tally.n))
+    this.paintBand()
     if (this.mode === 'list') this.paintList(stripWords(this.tally.n, this.tally.q, this.tally.d, this.tally.c), this.tally.n)
     else if (this.mode === 'closed') this.paintClosed()
     else { this.strip.hidden = true }
@@ -907,9 +974,11 @@ export class IssuesPad implements PadView {
     }
     if (this.clear.hidden === (this.q !== '')) { this.clear.hidden = this.q === ''; this.kbd.hidden = this.q !== '' }
     this.paintChips(filt)
-    const none = this.list.items.length === 0 && this.loaded
+    const gone = this.emptyNow(this.deps.now())
+    const none = gone !== undefined || (this.list.items.length === 0 && this.loaded)
     if (this.nil.hidden === none) this.nil.hidden = !none
-    if (none) this.paintNil(filt)
+    if (gone) this.nil.replaceChildren(icon('arrows-left-right'), el('h4', '', gone.title), ...gone.lines.map((l) => el('p', '', l)), ...(gone.far ? [farEl(gone.far)] : []))
+    else if (none) this.paintNil(filt)
     // The cut: one line at the end of the list says how many are shown of how many there are.
     const words = this.loaded ? cutWords({ held: this.hitsMode ? this.hits.size : this.openHeld, total: this.openHeld + this.beyond, searching: this.hitsMode, matches: this.hitsTotal }) : ''
     if (this.cutLine.textContent !== words) this.cutLine.textContent = words
@@ -1062,6 +1131,8 @@ export class IssuesPad implements PadView {
       case 'cmore': void this.loadClosed(true); break
       case 'cwf-off': this.cwf = undefined; this.askClosed(true); break
       case 'strip': this.goToYou(); break
+      case 'travel': this.openTravel(); break
+      case 'travel-x': this.sawTravel(); this.chromeDirty = true; this.schedule(); break
       case 'closed': this.openClosed(); break
       case 'new': { const title = t.dataset.v; void this.newIssue(title); break }
       default:
@@ -1827,7 +1898,7 @@ export class IssuesPad implements PadView {
     this.dropWork()
     const view = this.mode === 'closed' ? this.clist : this.list
     const focus = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>('[data-key]')?.dataset.key
-    this.stack.push({ mode: this.mode, scroll: this.mode === 'detail' ? 0 : view.rows.scrollTop, focus, id: this.detailId, wf: this.mode === 'detail' && this.detailKind === 'workflow' ? this.detailId : undefined })
+    this.stack.push({ mode: this.mode, scroll: this.mode === 'detail' ? 0 : view.rows.scrollTop, focus, id: this.detailId, wf: this.mode === 'detail' && this.detailKind === 'workflow' ? this.detailId : undefined, ...(this.mode === 'detail' && this.detailKind === 'travel' ? { travel: true as const } : {}) })
   }
 
   openIssue(id: string): void {
@@ -1850,9 +1921,39 @@ export class IssuesPad implements PadView {
   /** A shared workflow as the detail: its text (the tab's own pane) and, under it, who uses it. */
   openWorkflow(id: string): void {
     if (this.mode === 'detail' && this.detailKind === 'workflow' && this.detailId === id) return
-    if (this.mode !== 'detail') this.push()
-    else this.disposeDetail()
+    if (this.mode !== 'detail' || this.detailKind === 'travel') this.push()
+    if (this.mode === 'detail') this.disposeDetail()
     this.mountWorkflow(id)
+  }
+
+  /** How the issues travel, as the detail: what waits for an answer, how far it is, the summary. */
+  openTravel(): void {
+    if (!this.deps.travel || (this.mode === 'detail' && this.detailKind === 'travel')) return
+    this.push()
+    if (this.mode === 'detail') this.disposeDetail()
+    this.mountTravel()
+  }
+
+  private mountTravel(): void {
+    const watch = this.deps.travel!
+    this.mode = 'detail'
+    this.detailKind = 'travel'
+    this.detailId = undefined
+    this.detailTitle = TRAVEL.crumb
+    const view = this.travelView = new TravelView({
+      watch, now: () => this.deps.now(),
+      title: async (kind, id) => (kind === 'workflow' ? (await this.deps.client.workflowList()).find((w) => w.id === id)?.name : (this.env.summary(id) ?? this.deps.client.summary(id) ?? (await this.deps.client.readOnce(id)).summary).title),
+      // The issue as a tab, so the list of what to answer stays; the workflow in the pad, with the way back to it.
+      open: (kind, id, item) => { if (kind === 'workflow') this.openWorkflow(id); else if (item !== undefined && this.deps.openItem) this.deps.openItem(id, item, 'open'); else this.deps.openTab(id) },
+    })
+    this.detailBox.append(view.element)
+    this.detail = view
+    view.setVisible(this.visible)
+    this.sawTravel()
+    this.paintMode()
+    this.paintCrumb()
+    this.schedule()
+    if (this.visible) this.focus()
   }
 
   private mountWorkflow(id: string): void {
@@ -1908,6 +2009,7 @@ export class IssuesPad implements PadView {
     if (from === 'closed' && z.mode !== 'closed') this.dropClosed()
     // The workflow that was open (its text, its uses) is made again: nothing of it was kept while the view was elsewhere.
     if (z.wf !== undefined) { this.mountWorkflow(z.wf); return }
+    if (z.travel) { this.mountTravel(); return }
     this.mode = z.mode
     this.paintMode()
     this.paintCrumb()
@@ -1929,6 +2031,7 @@ export class IssuesPad implements PadView {
   private disposeDetail(): void {
     this.uses?.dispose()
     this.uses = undefined
+    this.travelView = undefined
     this.detail?.dispose()
     this.detail = undefined
     this.detailId = undefined
@@ -2059,14 +2162,15 @@ export class IssuesPad implements PadView {
   // ---- PadView ------------------------------------------------------------------------------
 
   focus(): void {
-    if (this.mode === 'detail') this.detailBox.querySelector<HTMLElement>('.is-pane')?.focus({ preventScroll: true })
+    if (this.travelView) this.travelView.focus()
+    else if (this.mode === 'detail') this.detailBox.querySelector<HTMLElement>('.is-pane')?.focus({ preventScroll: true })
     else if (this.mode === 'closed') this.clist.scroller.focus({ preventScroll: true })
     else if (this.side === 'workflows') this.wf.focus()
     else this.list.scroller.focus({ preventScroll: true })
   }
 
   serialize(): unknown {
-    const s: Saved = { by: this.by, order: this.order, folds: this.folds, side: this.side }
+    const s: Saved = { by: this.by, order: this.order, folds: this.folds, side: this.side, ...(this.travelSeen ? { travelSeen: true } : {}) }
     return s
   }
 
@@ -2076,6 +2180,7 @@ export class IssuesPad implements PadView {
       return [
         { id: 'issues.pad-wf-new', icon: 'plus', label: 'Novo workflow', tip: 'Escrever um workflow compartilhado', pin: 'primary', run: () => { this.wf.startCreate() } },
         { id: 'issues.pad-new', icon: 'plus', label: 'Nova issue', tip: 'Criar uma issue', run: () => { this.create() } },
+        ...this.travelRows(),
       ]
     }
     const rows: ContextMenuEntry[] = [{ id: 'issues.pad-new', icon: 'plus', label: 'Nova issue', tip: 'Criar uma issue', pin: 'primary', run: () => { this.create() } }, 'sep']
@@ -2087,7 +2192,12 @@ export class IssuesPad implements PadView {
       const all = foldAllTo(groups.map((g) => g.open))
       rows.push('sep', { id: 'issues.pad-fold-all', icon: all.open ? 'caret-down' : 'caret-right', label: all.label, run: () => { this.foldAll(all.open) } })
     }
-    return rows
+    return [...rows, ...this.travelRows()]
+  }
+
+  /** The summary again, once the issues travel (or what waits for an answer). */
+  private travelRows(): ContextMenuEntry[] {
+    return hasView(this.deps.travel?.brief()) ? ['sep', { id: 'issues.pad-travel', icon: 'arrows-left-right', label: TRAVEL.menu, run: () => { this.openTravel() } }] : []
   }
 
   /** The "Filtrar" block of the ⋯: the two quick filters and a submenu each for tag, owner and desk, all kept as chips like the typed ones. */
@@ -2128,6 +2238,7 @@ export class IssuesPad implements PadView {
       this.syncWf()
       return
     }
+    this.deps.travel?.look()
     if (!this.loaded) void this.load()
     // A scroller that was out of the layout forgets its position: it goes back to the one the list kept (a write only).
     if (this.mode === 'list') this.list.rows.setScrollTop(this.list.rows.scrollTop)
@@ -2145,7 +2256,7 @@ export class IssuesPad implements PadView {
   }
 
   /** What the tests read. */
-  testView(): { picked: string[]; note: string | undefined; resolving: string[]; mode: Mode; side: Side; by: By; order: Order; q: string; filters: Filter[]; open: number; closedHeld: number; foundHeld: number; closedTotal: number; cut: string; hitsHeld: number; groupCounts: string[]; rows: string[]; items: string[]; strip: string; crumb: string | undefined; stats: ResourcePadStats; wf: ReturnType<WorkflowSide['view']>; uses: ReturnType<WorkflowUses['view']> | undefined; detail: { kind: 'issue' | 'workflow'; id: string | undefined } | undefined; closedWf: string | undefined } {
+  testView(): { picked: string[]; note: string | undefined; resolving: string[]; mode: Mode; side: Side; by: By; order: Order; q: string; filters: Filter[]; open: number; closedHeld: number; foundHeld: number; closedTotal: number; cut: string; hitsHeld: number; groupCounts: string[]; rows: string[]; items: string[]; strip: string; crumb: string | undefined; stats: ResourcePadStats; wf: ReturnType<WorkflowSide['view']>; uses: ReturnType<WorkflowUses['view']> | undefined; detail: { kind: 'issue' | 'workflow' | 'travel'; id: string | undefined } | undefined; closedWf: string | undefined } {
     return {
       picked: [...this.sel], note: this.note?.text, resolving: [...this.resolving.keys()],
       closedTotal: this.closedTotal, cut: this.cutLine.hidden ? '' : this.cutLine.textContent ?? '', hitsHeld: this.hits.size,
@@ -2202,6 +2313,6 @@ function savedOf(raw: unknown): Saved {
   return {
     by: BYS.some((b) => b[0] === o.by) ? o.by as By : 'moment',
     order: ORDERS.some((x) => x[0] === o.order) ? o.order as Order : 'ask',
-    folds, side: o.side === 'workflows' ? 'workflows' : 'issues',
+    folds, side: o.side === 'workflows' ? 'workflows' : 'issues', ...(o.travelSeen === true ? { travelSeen: true } : {}),
   }
 }

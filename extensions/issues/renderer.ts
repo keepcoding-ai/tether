@@ -34,6 +34,7 @@ import type { ActMenuEntry, ActMenuRow } from './renderer/acts.ts'
 import { gathered } from './renderer/menu-groups.ts'
 import type { BatchAct } from './renderer/pad-batch-rules.ts'
 import { tabRows } from './renderer/tab-rows.ts'
+import { TravelWatch } from './renderer/travel-watch.ts'
 import { askPause } from './renderer/pause-flow.ts'
 import { OpenTabs } from './renderer/open-tabs.ts'
 import { IssuesPad, type OwnerChip, type PadDeps, type PadDetail, type PadVia } from './renderer/pad.ts'
@@ -187,6 +188,8 @@ export function activate(ui: TetherUi): Disposable[] {
   const live = new Map<string, IssuePane>()
   const asked = new Map<string, string | undefined>()
   client.start()
+  // The issues going to the folder that travels: once they open again, whoever shows them reads them again (nothing here runs with the setting off).
+  const travel = new TravelWatch(ui.daemon)
   const directory = new ChannelDirectory(channelEmbeds)
   // The one live editor of the whole window, whichever issue's tab holds it.
   const slot = new EditorSlot()
@@ -398,6 +401,12 @@ export function activate(ui: TetherUi): Disposable[] {
   }
   seals.start(sharedRead, ui.daemon.retrier(() => { void seals.reading((args) => client.list(args)) }))
   railBadge.start(sharedRead, ui.daemon.retrier(() => { void railBadge.reading((args) => client.list(args)) }))
+
+  const reopened = travel.onOpened(() => {
+    client.reread()
+    void seals.reading(sharedRead)
+    void railBadge.reading(sharedRead)
+  })
 
   // The strip in the header of a channel the issue is tied to (renderer/channel-strip.ts): read when a channel's view asks, kept by events.
   const strips = new ChannelStrips(client, {
@@ -637,7 +646,7 @@ export function activate(ui: TetherUi): Disposable[] {
   // OpenTabs calls `later` as a method of its deps: called as `this.deps.later`, the browser refuses the native queueMicrotask ("Illegal invocation"), so it gets a plain arrow.
   const openTabs = new OpenTabs({ hasTab: (id) => ui.panes.find(issuePaneId(id)) !== undefined, later: (fn) => queueMicrotask(fn) })
   const padDeps: PadDeps = {
-    client,
+    client, travel,
     openTabs: { isOpen: (id) => openTabs.isOpen(id), onDidChange: (l) => openTabs.onDidChange(l) },
     linkify,
     desks: host.desks,
@@ -692,7 +701,11 @@ export function activate(ui: TetherUi): Disposable[] {
 
   const ownDeps: OwnPadDeps = {
     client,
-    ...(ui.daemon.onConnected ? { onConnected: (l: () => void) => ui.daemon.onConnected!(l) } : {}),
+    // Read again on a new connection, and when the issues open again.
+    onConnected: (l) => {
+      const subs = [travel.onOpened(l), ...(ui.daemon.onConnected ? [ui.daemon.onConnected(l)] : [])]
+      return { dispose: () => { for (const s of subs) s.dispose() } }
+    },
     agentOf: (paneId) => chooserHost.agentOf(paneId),
     activePanel: () => ui.panes.deskActiveId(),
     activeDesk: () => ui.desks.activeId(),
@@ -727,7 +740,8 @@ export function activate(ui: TetherUi): Disposable[] {
     summaries, heard, closedHeard, presence, placed, chooser, search, newIssueMenu, stripHandle, quotesHandle,
     { dispose: () => { quotes.dispose() } },
     { dispose: () => { strips.dispose(); directory.dispose() } },
-    railHeard,
+    railHeard, reopened,
+    { dispose: () => { travel.dispose() } },
     { dispose: () => { seals.dispose(); railBadge.dispose(); startReads.clear() } },
     { dispose: () => { client.dispose() } },
     wfWrites, wfSeen, chipsHandle,

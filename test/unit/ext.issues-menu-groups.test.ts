@@ -35,7 +35,7 @@ const TODAYS_IDS = [
   'issues.channel-go', 'issues.channel-tie:c1', 'issues.discuss-in:c1', 'issues.discuss-agent:a1', 'issues.discuss-none', 'issues.discuss-more', 'issues.discuss-agents',
   'issues.resolve', 'issues.approve', 'issues.return', 'issues.mark', 'issues.edit', 'issues.remove', 'issues.attach-peek', 'issues.attach-open', 'issues.attach-view', 'issues.attach-external', 'issues.attach-folder', 'issues.attach-out',
   'issues.block-write', 'issues.block-toggle', 'issues.block-edit', 'issues.talk-create', 'issues.talk-more', 'issues.talk-in:c1',
-  'issues.pad-answer', 'issues.pad-reopen', 'issues.pad-open-tab', 'issues.pad-new', 'issues.pad-wf-new', 'issues.pad-wf-rename', 'issues.pad-wf-duplicate', 'issues.pad-wf-remove',
+  'issues.pad-answer', 'issues.pad-reopen', 'issues.pad-open-tab', 'issues.pad-new', 'issues.pad-wf-new', 'issues.pad-travel', 'issues.pad-wf-rename', 'issues.pad-wf-duplicate', 'issues.pad-wf-remove',
   'issues.wf-row-apply', 'issues.batch-desk-none', 'issues.batch-desk-d1', 'issues.list', 'issues.pad-by-x', 'issues.pad-order-x',
   'issues.wf-edit', 'issues.wf-apply-shared', 'issues.wf-save',
   'issues.swf-edit', 'issues.swf-apply', 'issues.swf-discuss', 'issues.swf-copy', 'issues.swf-remove', 'issues.swf-new', 'issues.swf-save', 'issues.swf-cancel',

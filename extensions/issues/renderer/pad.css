@@ -227,3 +227,56 @@
 .op-choose { height: 28px; padding: 0 12px; border: 1px solid var(--border); border-radius: 7px; background: var(--bg-2); color: var(--fg); font: inherit; font-size: 12.5px; cursor: pointer; }
 .op-choose:hover { background: var(--bg-hover); }
 .op-choose:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* The issues going to the folder that travels between the person's machines (travel-view.ts): one calm band over the list, and the view
+   with what waits for an answer, how far it is and the summary. The band is not in the page while there is nothing to say. */
+.ip-tb { flex: none; display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px 9px; padding: 9px 10px 9px 12px; border-bottom: 1px solid var(--border); background: var(--bg-2); font-size: 12.5px; line-height: 1.45; }
+.ip-tb > svg.ph { width: 15px; height: 15px; margin-top: 1px; color: var(--fg-dim); }
+.ip-tb[data-kind="findings"] { border-bottom-color: color-mix(in srgb, var(--x-alert) 35%, transparent); background: color-mix(in srgb, var(--x-alert) 13%, transparent); }
+.ip-tb[data-kind="findings"] > svg.ph { color: color-mix(in srgb, var(--x-alert) 72%, var(--fg)); }
+.ip-tb-m { flex: 1 1 180px; min-width: 0; display: grid; gap: 2px; }
+.ip-tb p { margin: 0; overflow-wrap: anywhere; }
+.ip-tb-t { font-weight: 600; }
+.ip-tb-l { color: var(--fg-dim); }
+.ip-tb > .ip-btn { flex: none; height: 26px; }
+.ip-tp { display: grid; gap: 4px; margin-top: 4px; font-size: 12px; color: var(--fg-dim); font-variant-numeric: tabular-nums; }
+.ip-tp-b { height: 4px; border-radius: 2px; overflow: hidden; background: var(--bg-hover-2); }
+.ip-tp-b i { display: block; height: 100%; border-radius: 2px; background: var(--accent); transition: width var(--motion-fast, 160ms); }
+.ip-nil .ip-tp { width: min(100%, 240px); }
+@media (prefers-reduced-motion: reduce) { .ip-tp-b i { transition: none; } }
+
+.ip-tv { box-sizing: border-box; height: 100%; overflow-y: auto; overflow-x: hidden; padding: 12px 12px 24px; outline: none; font-size: 12.5px; line-height: 1.5; scrollbar-width: thin; scrollbar-color: var(--bg-hover-2) transparent; }
+.ip-tv-h, .ip-tv-l, .ip-tv-e { max-width: 720px; }
+.ip-tv h3 { margin: 0 0 6px; font-size: 14px; font-weight: 600; text-wrap: balance; }
+.ip-tv h4 { margin: 16px 0 3px; font-size: 12.5px; font-weight: 600; }
+.ip-tv p { margin: 0 0 6px; overflow-wrap: anywhere; text-wrap: pretty; }
+.ip-tv-h p { color: var(--fg-dim); }
+.ip-tv-h .ip-tv-w { margin: 10px 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: 7px; background: var(--bg-2); color: var(--fg); }
+.ip-tv-h .ip-tv-s { color: var(--fg); font-weight: 600; }
+.ip-tv-l { display: grid; gap: 8px; }
+.ip-tv-l:empty { display: none; }
+.ip-tv > .ip-cmore { margin: 8px 0; padding: 0 12px; }
+.ip-tg { min-width: 0; padding-bottom: 6px; border: 1px solid var(--border); border-radius: 8px; }
+.ip-tg > .ip-g { height: auto; min-height: 34px; }
+.ip-tg > .ip-g .ip-gt { flex: 1 1 auto; }
+.ip-ta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.ip-tg > .ip-ta { padding: 0 10px 6px 28px; }
+.ip-ta .ip-btn { height: auto; min-height: 26px; padding: 3px 10px; font-size: 12px; text-align: left; }
+.ip-ta .ip-btn.on { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); background: color-mix(in srgb, var(--accent) 16%, var(--bg-2)); font-weight: 600; }
+.ip-ts { font-size: 12px; color: var(--fg-dim); }
+.ip-te { padding: 0 10px 0 28px; color: var(--warn-text, var(--warn)); }
+.ip-tl { list-style: none; margin: 0; padding: 0; }
+.ip-tf { display: grid; gap: 6px; padding: 8px 10px 8px 28px; border-top: 1px solid var(--border); }
+.ip-tw { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; min-width: 0; }
+.ip-tw b { font-weight: 600; overflow-wrap: anywhere; }
+.ip-tf.said .ip-tw b { font-weight: 500; }
+.ip-tk { color: var(--fg-dim); }
+.ip-tg > .ip-lnk { margin: 4px 0 2px 26px; }
+.ip-tt { border-collapse: collapse; margin: 8px 0; font-variant-numeric: tabular-nums; }
+.ip-tt th, .ip-tt td { padding: 4px 0 4px 18px; border-bottom: 1px solid var(--border); text-align: right; font-weight: 400; }
+.ip-tt thead th { color: var(--fg-dim); font-size: 12px; }
+.ip-tt th[scope="row"] { padding-left: 0; text-align: left; }
+.ip-tr { margin: 0 0 4px; }
+.ip-tr summary { cursor: pointer; overflow-wrap: anywhere; }
+.ip-tr ul { margin: 4px 0 6px; padding-left: 28px; color: var(--fg-dim); overflow-wrap: anywhere; }
+.ip-tr .ip-lnk { margin-left: 26px; }

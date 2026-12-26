@@ -367,6 +367,15 @@ export class IssuesClient {
     return entry.reading
   }
 
+  /** The issues opened again, maybe from another record: every document held is read again (over what is on screen, which stays) and the workflows are old. */
+  reread(): void {
+    for (const [id, entry] of [...this.docs]) {
+      // A reading that is out may be of what was there before, or be about to be refused.
+      if (entry.reading) void entry.reading.then(() => this.reload(id)); else void this.reload(id)
+    }
+    this.workflowsChanged()
+  }
+
   private async read(id: string, entry: Entry): Promise<void> {
     for (;;) {
       entry.again = false

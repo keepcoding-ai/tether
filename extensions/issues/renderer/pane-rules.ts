@@ -2,6 +2,7 @@
 // issue to show (reading, gone, broken file, tetherd away). No DOM, no clock, no requests; the shell draws what these say.
 import { ISSUE_PREFIX } from '../manifest.ts'
 import { issueTitled } from '../words.ts'
+import { MOVING, TRAVEL } from './travel-rules.ts'
 import type { DocState } from './client.ts'
 
 /** What a tab saves of itself: the issue, the folded sections and the plan's open milestones. Nothing else: the issue is read again. */
@@ -30,7 +31,7 @@ export function foldsOf(raw: unknown): SavedFolds {
   return Object.fromEntries(Object.entries(raw).filter(([, v]) => typeof v === 'boolean')) as SavedFolds
 }
 
-export type NoticeKind = 'loading' | 'gone' | 'broken' | 'failed' | 'offline'
+export type NoticeKind = 'loading' | 'moving' | 'gone' | 'broken' | 'failed' | 'offline'
 
 /** What the tab says about the state of its reading: the cause, the next step, and whether it stands in the place of the issue. */
 export interface Notice {
@@ -56,6 +57,8 @@ export function noticeOf(issue: string, state: DocState): Notice | undefined {
       next: 'A leitura volta sozinha quando ele voltar; se quiser, tente de novo agora.',
     }
   }
+  // Read again by itself when the issues open (travel-watch.ts): nothing failed, and there is nothing for her to do.
+  if (state.status === 'failed' && state.error?.code === MOVING) return { kind: 'moving', blocks: !has, retry: false, text: TRAVEL.tab, next: TRAVEL.tabNext }
   if (state.status === 'failed') {
     const broken = state.error?.code === 'broken-file'
     return {

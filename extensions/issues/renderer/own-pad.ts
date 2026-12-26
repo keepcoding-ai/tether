@@ -62,6 +62,7 @@ export class OwnPads {
   private loaded = false
   /** Counts starts: a reading that comes after a stop is dropped. */
   private epoch = 0
+  private again = false
   private readonly badged: Record<OwnKind, number | undefined> = { panel: undefined, desk: undefined }
   private readonly deps: OwnPadDeps
 
@@ -161,8 +162,9 @@ export class OwnPads {
 
   /** The open issues, a page of 200 at a time (as the Issues pad reads them). */
   private async load(): Promise<void> {
-    if (this.loading) return
+    if (this.loading) { this.again = true; return }
     this.loading = true
+    this.again = false
     const epoch = this.epoch
     try {
       const got: Summary[] = []
@@ -184,7 +186,11 @@ export class OwnPads {
       // No answer: the views stay blank until the daemon connects again.
       return
     } finally {
-      if (epoch === this.epoch) this.loading = false
+      if (epoch === this.epoch) {
+        this.loading = false
+        // Asked while this one was out, which may have been refused, or be of what was there before.
+        if (this.again) void this.load()
+      }
     }
     this.changed()
   }

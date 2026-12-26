@@ -12,6 +12,7 @@ import type { IssuesClient } from './client.ts'
 import { highlight, parseTerms } from './pad-rules.ts'
 import { foundWords, nameOk, NO_LINE, useLine, wfHits, type WfCard } from './pad-wf-rules.ts'
 import { NEW_TEXT, readEdit } from './swf-rules.ts'
+import { MOVING, TRAVEL } from './travel-rules.ts'
 import { TextEdit } from './workflow-pane.ts'
 
 /** What the side asks of the pad. */
@@ -64,6 +65,8 @@ export class WorkflowSide {
   private old = true
   private active = false
   private failed: string | undefined
+  /** The failure is only that the issues are being carried: the list comes by itself when they open. */
+  private moving = false
   private q = ''
   /** The rules of each workflow, read once a word is typed; dropped by any event of a shared workflow. */
   private readonly rules = new Map<string, string[]>()
@@ -145,6 +148,7 @@ export class WorkflowSide {
     } catch (e) {
       if (this.disposed) return
       this.failed = said(e)
+      this.moving = (e as { code?: unknown } | null)?.code === MOVING
       this.old = true
     } finally {
       this.loading = false
@@ -195,7 +199,7 @@ export class WorkflowSide {
     const out: Node[] = []
     if (this.creating) out.push(this.creating.box)
     if (!this.loaded) {
-      out.push(el('p', 'ip-empty', this.failed ? `Não consegui ler os workflows: ${this.failed}` : 'Lendo os workflows…'))
+      out.push(el('p', 'ip-empty', this.failed ? (this.moving ? `${TRAVEL.tab} ${TRAVEL.tabNext}` : `Não consegui ler os workflows: ${this.failed}`) : 'Lendo os workflows…'))
       this.dropRows()
     } else if (this.cards.length === 0) {
       this.dropRows()

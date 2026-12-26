@@ -101,6 +101,7 @@ export const ROW_GROUPS: Readonly<Record<string, string>> = {
   'issues.pad-new': 'pad',
   'issues.pad-wf-new': 'pad',
   'issues.pad-fold-all': 'pad-fold',
+  'issues.pad-travel': 'pad',
   'issues.pad-wf-rename': 'pad-wf',
   'issues.pad-wf-duplicate': 'pad-wf',
   'issues.pad-wf-remove': 'pad-wf',
