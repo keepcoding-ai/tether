@@ -11,11 +11,13 @@ import { FAULT_HAND_REQUEST } from '../../../app/shared/fault-hand.ts'
 import { createFaultHand } from '../fault-hand.ts'
 import type { LaunchPlan } from '../../agents/types.ts'
 import type { SlotMeta } from '../../core/event.ts'
-import type { SlotState } from '../protocol.ts'
+import type { DeskMap, SlotState } from '../protocol.ts'
 import type { PaneAct, PaneVerdict } from '../asker-guard.ts'
 import { DoorError, type DoorRequestHandler, type DoorSeams, type InputMark, type InputOrigin, type LaunchContext, type LaunchGrant, type SlotPort } from './port.ts'
 import { DecisionHolds } from './decision.ts'
 import { BeingRegistry, ISOLATED } from '../beings/registry.ts'
+import { isBeingId } from '../beings/id.ts'
+import { originOf } from '../beings/origin.ts'
 import { beingRequests } from '../beings/requests.ts'
 import { BeingServer } from '../beings/server.ts'
 import { DeliveryService, type DeliveryBeings } from './delivery.ts'
@@ -89,7 +91,7 @@ export class DoorHost implements DoorSeams {
   constructor(opts: DoorHostOptions) {
     this.opts = opts
     this.suspend = new SuspendWaker({ port: () => this.portRef, panes: () => this.desks, log: (msg) => this.opts.log(msg) })
-    this.verbs = new VerbRegistry({ keys: this.slotKeys, stateOf: (slotId) => this.portRef?.stateOf(slotId), reach: this.reach })
+    this.verbs = new VerbRegistry({ keys: this.slotKeys, stateOf: (slotId) => this.portRef?.stateOf(slotId), reach: this.reach, isolatedIn: (slotId) => this.isolatedIn(slotId) })
     this.coreReach()
     this.functions = new FunctionRegistry({ verbs: this.verbs, log: (msg) => this.log(msg), reach: this.reach, inFront: () => this.desks.inFront(), ...(opts.appCallMs !== undefined ? { appCallMs: opts.appCallMs } : {}) })
     this.requests.register('functions-offer', this.functions.handleOffer)
@@ -99,7 +101,7 @@ export class DoorHost implements DoorSeams {
     this.desks = new DeskService({ log: (msg) => this.log(msg), reach: this.reach })
     this.requests.register('desk-map', this.desks.handleMap)
     this.requests.register('place-for-agent', this.desks.handlePlace)
-    this.requests.register('habits', this.desks.habits.handleHabits)
+    this.requests.register('habits', this.desks.handleHabits)
     this.requests.register('habit', this.desks.habits.handleHabit)
     this.requests.register('habits-apply', this.desks.habits.handleHabitsApply)
     this.requests.register('agent-opened', this.desks.handleOpened)
@@ -131,6 +133,7 @@ export class DoorHost implements DoorSeams {
     const registry = new BeingRegistry(home, (msg) => this.opts.log(msg))
     this.beings = { registry, server: new BeingServer({ home, registry, functions: this.functions, log: (msg) => this.opts.log(msg) }) }
     registry.onDidChange(({ type, being }) => {
+      if (type === 'reach' || type === 'removed') this.mcp.toolsChanged((slotId) => originOf(this.portRef?.meta(slotId)) === being.id)
       if (type !== 'removed') return
       this.ask?.forgotten(being.id)
       this.objects.dropPane(being.id).catch((e: unknown) => this.log(`objects: ${(e as Error).message}`))
@@ -138,13 +141,16 @@ export class DoorHost implements DoorSeams {
   }
 
   private coreReach(): void {
+    // A removed being owns nothing, whatever is still written: what is left to its panes are those panes.
+    const live = (owner: string | undefined): string | undefined => (owner !== undefined && isBeingId(owner) && this.beings?.registry.has(owner) === false ? undefined : owner)
     teachCore(this.reach, {
       recordOf: (beingId) => this.beings?.registry.reachOf(beingId) ?? ISOLATED,
       deskExists: (deskId) => this.desks.hasDesk(deskId),
-      ownerOf: (deskId) => this.desks.ownerOf(deskId),
+      ownerOf: (deskId) => live(this.desks.ownerOf(deskId)),
+      paneOwnerOf: (paneId) => live(this.desks.paneOwnerOf(paneId)),
       paneExists: (paneId) => this.desks.hasPane(paneId) || this.portRef?.meta(paneId) !== undefined,
       deskOf: (paneId) => this.desks.deskOf(paneId)?.id,
-      openerOf: (paneId) => this.portRef?.meta(paneId)?.createdBy?.slotId,
+      openerOf: (paneId) => originOf(this.portRef?.meta(paneId)),
     })
   }
 
@@ -271,7 +277,39 @@ export class DoorHost implements DoorSeams {
     return this.desks.requestForTarget(ref, agentSlot, auto)
   }
 
-  async keysReady(): Promise<void> { await Promise.all([this.slotKeys.ready, this.objects.ready.catch(() => {}), this.desks.ready]) }
+  async keysReady(): Promise<void> { await Promise.all([this.beings?.registry.ready, this.slotKeys.ready, this.objects.ready.catch(() => {}), this.desks.ready]) }
+
+  isolated(beingId: string): boolean { return !this.reach.sees(beingId, { kind: 'person', id: 'person' }) }
+
+  sees(beingId: string, kind: string, id: string): boolean { return this.reach.sees(beingId, { kind, id }) }
+
+  within<T>(beingId: string, fn: () => T): T { return this.reach.within(beingId, fn) }
+
+  asSeen(beingId: string, state: SlotState): SlotState { return this.reach.within(beingId, () => this.slotsService.seen(state)) }
+
+  mapSeen(beingId: string): DeskMap | undefined { return this.reach.within(beingId, () => this.desks.map()) }
+
+  beingName(beingId: string): string { return this.beings?.registry.get(beingId)?.name ?? beingId }
+
+  /** The being with whose power, the person's, this slot acts now. */
+  actingBeing(slotId: string): { id: string; name: string } | undefined {
+    const id = (this.beings?.registry.size ?? 0) > 0 ? this.portRef?.actingBeing?.(slotId) : undefined
+    return id === undefined ? undefined : { id, name: this.beingName(id) }
+  }
+
+  /** A few lookups; with no being registered, the slot's own meta alone. */
+  isolatedIn(slotId: string): string | undefined {
+    const port = this.portRef
+    const meta = port?.meta(slotId)
+    if (!port || !meta) return undefined
+    const isolated = (id: string | undefined): id is string => id !== undefined && this.isolated(id)
+    const origin = originOf(meta)
+    if (isolated(origin)) return origin
+    if (meta.agent !== 'shell') return undefined
+    const commander = (this.beings?.registry.size ?? 0) > 0 ? this.reach.outside(() => this.commanderOf(slotId)) : undefined
+    return [...(meta.usedByAgents ?? []), ...(commander !== undefined ? [commander] : [])]
+      .map((id) => (isBeingId(id) ? id : originOf(port.meta(id)))).find(isolated)
+  }
 
   proves(slotId: string, key: string | undefined): boolean { return this.slotKeys.verify(slotId, key) }
 
@@ -370,7 +408,9 @@ export class DoorHost implements DoorSeams {
       deciding: () => this.decisions.open,
       onDeciding: (settle) => own.add(this.decisions.guard(ext, settle)),
     }
-    const reach: DoorReach = {
+    // `actingBeing` is for the tether's own extension: outside the versioned API.
+    const reach: DoorReach & Pick<DoorHost, 'actingBeing'> = {
+      actingBeing: (slotId) => this.actingBeing(slotId),
       teach: (kind, resolver) => own.add(this.reach.teach(kind, resolver)),
       sees: (beingId, target) => this.reach.sees(beingId, target),
       current: () => this.reach.current(),

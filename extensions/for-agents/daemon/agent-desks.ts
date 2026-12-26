@@ -11,7 +11,7 @@ import type { WriteGate } from './guard.ts'
 import type { OwnershipStore } from './ownership.ts'
 import { capOn } from './verbs/common.ts'
 
-export function agentDesks(store: OwnershipStore, objects: DoorObjects, gate: WriteGate): DoorAgentDesks {
+export function agentDesks(store: OwnershipStore, objects: DoorObjects, gate: WriteGate): DoorAgentDesks & { paneOwnerOf(paneId: string): string | undefined } {
   return {
     // The desks given to the agent that is still alive (an effort's desk is given to its owner for real, so it is here too).
     commands: (slotId) => store.ownedDesks().filter(([, o]) => o.owner === slotId && !o.ended).map(([id]) => id),
@@ -22,6 +22,8 @@ export function agentDesks(store: OwnershipStore, objects: DoorObjects, gate: Wr
     // The person's typing silence is the gate's rule for a raw write of the door; here only who commands and who has the hand count.
     actOn: (slotId, paneId, act) => gate.check(paneId, slotId, { presence: false }) ?? (act === 'open-close' && !capOn({ store }, slotId, 'open-close', paneId) ? 'off' : 'ok'),
     ownerOf: (deskId) => { const o = store.deskOwnership(deskId); return o && !o.ended ? o.owner : undefined },
+    // The pane's own owner, wherever the hand is: what being given a pane lets a being see (src/daemon/door/reach.ts).
+    paneOwnerOf: (paneId) => { const { owner } = store.paneFacts(paneId); return owner && !owner.ended ? owner.owner : undefined },
     commanderOf: (paneId) => { const e = store.effectiveOf(paneId); return e.hand === 'owner' && e.via !== 'self' ? e.commander : gate.typistOf(paneId) },
   }
 }

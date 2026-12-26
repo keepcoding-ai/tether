@@ -11,12 +11,13 @@ import { terminalText } from '../../../../src/daemon/door/terminal-text.ts'
 import type { VerbCaller, VerbResult } from '../../../../src/daemon/ext-api.ts'
 import { EXT_ID } from '../../manifest.ts'
 import { buildContext } from '../context.ts'
+import { signature } from '../owner.ts'
 import { conductorRegistry, type Conductor, type ConductorContext, type ConductorTarget } from '../../conductor-api.ts'
 import { awakeTarget, commanded, conductorFor, GUIA_PROP, ok, optFlag, paneName, refuse, touch, wantString, type VerbDef, type VerbDeps } from './common.ts'
 
 /** Delivers `body` to a pane in the owner's envelope; the receipt as the verb's data. */
 export async function deliverAsOwner(deps: VerbDeps, caller: VerbCaller, paneId: string, body: string): Promise<Record<string, unknown>> {
-  const receipt = await deps.api.delivery.deliver(paneId, { kind: 'message', from: { name: paneName(deps, caller.slotId), id: caller.slotId, role: 'owner' }, body, about: { kind: isBeingId(caller.slotId) ? 'being' : 'pane', id: caller.slotId } })
+  const receipt = await deps.api.delivery.deliver(paneId, { kind: 'message', from: { name: signature(deps.api, deps.store, caller.slotId), id: caller.slotId, role: 'owner' }, body, about: { kind: isBeingId(caller.slotId) ? 'being' : 'pane', id: caller.slotId } })
   const withUser = receipt.state === 'queued' && deps.store.effectiveFor(caller.slotId, paneId).hand === 'user'
   return { id: receipt.id, state: receipt.state, ...(withUser ? { why: 'with-user' } : {}), ...(receipt.unsent ? { unsent: true } : {}) }
 }
@@ -35,7 +36,7 @@ async function idleOnScreen(target: ConductorTarget, ctx: ConductorContext): Pro
  */
 async function typeThroughConductor(deps: VerbDeps, caller: VerbCaller, paneId: string, conductor: Conductor, ctx: ConductorContext, body: string): Promise<VerbResult | undefined> {
   const id = `m_${Date.now().toString(36)}${randomBytes(5).toString('hex')}`
-  const text = terminalText({ kind: 'message', from: { name: paneName(deps, caller.slotId), id: caller.slotId, role: 'owner' }, body }, EXT_ID, id)
+  const text = terminalText({ kind: 'message', from: { name: signature(deps.api, deps.store, caller.slotId), id: caller.slotId, role: 'owner' }, body }, EXT_ID, id)
   try {
     const r = await conductor.send!(ctx, text)
     touch(deps, paneId, caller.slotId, 'send')

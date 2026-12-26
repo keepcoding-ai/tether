@@ -7,7 +7,7 @@
 // whoever has the person's power: the person, through the pipe's `being-*` requests (requests.ts, class `person` in
 // asker-guard.ts), and a being of total reach (the kind `person` of reach.ts). An isolated being changes no record, not even its
 // own. `add` defaults to the isolated reach: a caller that means more says so.
-import { createHash, timingSafeEqual } from 'node:crypto'
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { toDisposable, type IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
@@ -116,6 +116,8 @@ export class BeingRegistry {
   /** Ids with a removal under way: their keys are already refused. */
   private readonly removing = new Set<string>()
   private queue: Promise<unknown>
+  /** Stands for the digest of a being that does not exist (`serverProof`). */
+  private readonly nobody = randomBytes(32).toString('hex')
 
   /** Resolves once the file on disk was read; before that, nobody verifies. */
   readonly ready: Promise<void>
@@ -128,9 +130,14 @@ export class BeingRegistry {
     this.queue = this.ready
   }
 
+  /** How many are registered. */
+  get size(): number { return this.beings.size }
+
   list(): Being[] {
     return [...this.beings.values()].map(copyOf)
   }
+
+  has(id: string): boolean { return this.beings.has(id) }
 
   get(id: string): Being | undefined {
     const being = this.beings.get(id)
@@ -147,6 +154,16 @@ export class BeingRegistry {
     const being = this.beings.get(id)
     if (!being || this.removing.has(id) || typeof key !== 'string' || key === '') return false
     return timingSafeEqual(Buffer.from(being.sha256, 'hex'), digest(key))
+  }
+
+  /**
+   * What the server answers to a client's challenge (server.ts): an HMAC whose key is the raw digest of the being's key. For an
+   * id that is not registered, or is being removed, the same work over a random secret: the answer does not tell who exists.
+   */
+  serverProof(id: string, port: number, clientNonce: string, serverNonce: string): string {
+    const sha256 = (this.removing.has(id) ? undefined : this.beings.get(id)?.sha256) ?? this.nobody
+    return createHmac('sha256', Buffer.from(sha256, 'hex'))
+      .update(`tether-being-server\n${id}\n${port}\n${clientNonce}\n${serverNonce}`).digest('hex')
   }
 
   /** The MCP port to ask for again. */

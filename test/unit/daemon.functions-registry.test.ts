@@ -307,7 +307,7 @@ describe('what a being reaches', () => {
     const reach = new Reach()
     teachCore(reach, {
       recordOf: (id) => records[id as keyof typeof records], deskExists: (id) => id === 'd1', ownerOf: () => undefined,
-      paneExists: (id) => id === 'p1', deskOf: () => 'd1', openerOf: () => undefined,
+      paneExists: (id) => id === 'p1', deskOf: () => 'd1', openerOf: () => undefined, paneOwnerOf: () => undefined,
     })
     const screen = { desk: 'd1' as string | undefined }
     const logs: string[] = []

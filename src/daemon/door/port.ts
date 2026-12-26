@@ -5,7 +5,7 @@ import type { AgentContribution } from '../../agents/registry.ts'
 import type { LaunchPlan } from '../../agents/types.ts'
 import type { SlotMeta } from '../../core/event.ts'
 import type { RondaChannelAgent } from '../ronda-channel.ts'
-import type { ErrorCode, Event, Reply, ScreenRead, SlotKind, SlotState } from '../protocol.ts'
+import type { DeskMap, ErrorCode, Event, Reply, ScreenRead, SlotKind, SlotState } from '../protocol.ts'
 import type { PaneAct, PaneVerdict } from '../asker-guard.ts'
 import type { FunctionRegistry } from '../functions/registry.ts'
 import type { DeliveryClaim } from './types.ts'
@@ -70,6 +70,8 @@ export interface SlotPort {
   isAlive(slotId: string): boolean
   /** The slot's live meta (mutate it, then `saveMeta`); undefined for an unknown slot. */
   meta(slotId: string): SlotMeta | undefined
+  /** The being with whose power, the person's, the slot acts now (asker-guard.ts); undefined: it has only its own. A few lookups. */
+  actingBeing?(slotId: string): string | undefined
   /** Writes the slot's meta as it is in memory and waits until it is on disk. */
   saveMeta(slotId: string): Promise<void>
   /** The slot's attention was seen: clears the core's `done`/`waiting` (what the pipe's `seen` does) and sends the state. */
@@ -97,6 +99,8 @@ export interface DoorRequestContext {
   conn?: number
   /** An event to the asking connection alone, for as long as it lives (absent outside the pipe). */
   send?(event: Event): void
+  /** The being whose power, the person's, the connection acts with, and the pane that acts. Absent: whoever `client` is. */
+  as?: { id: string; pane: string }
 }
 
 /** The `ok` reply's fields, without `t` and `id` (the server adds them). */
@@ -178,6 +182,23 @@ export interface DoorSeams {
   claim?(slotId: string, why: string): DeliveryClaim
   /** The polite pause let go of these slots (`SlotPort.paused` turned false); without a list, of any slot: their queues are looked at again. */
   pauseReleased?(slotIds?: readonly string[]): void
+  /**
+   * The isolated being (one that has not the person's power) whose sight is all a connection of this pane has: the pane comes
+   * from it, or is a shell the being, or a pane that comes from it, acts through. Asked at each message. Undefined: no limit.
+   */
+  isolatedIn?(slotId: string): string | undefined
+  /** Whether the being lacks the person's power now; true for one that is not registered. */
+  isolated?(beingId: string): boolean
+  /** Whether the being reaches it now (door/reach.ts). */
+  sees?(beingId: string, kind: string, id: string): boolean
+  /** Runs `fn` with the sight of the being. */
+  within?<T>(beingId: string, fn: () => T): T
+  /** The state with no desk the being does not reach. */
+  asSeen?(beingId: string, state: SlotState): SlotState
+  /** The desk map as the being sees it. */
+  mapSeen?(beingId: string): DeskMap | undefined
+  /** A being's name; its id when it is not registered. */
+  beingName?(beingId: string): string
   /** The person is not typing in the slot now (the delivery's user interlock, the same `slots.userFree` the extensions read). Absent: free. */
   userFree?(slotId: string): boolean
 }

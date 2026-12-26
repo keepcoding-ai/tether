@@ -5,6 +5,7 @@ import { slotIsLive, slotTitle } from '../../../app/shared/agent-info.ts'
 import { isBeingId } from '../../../src/daemon/beings/id.ts'
 import type { TetherDaemon } from '../../../src/daemon/ext-api.ts'
 import { OBJECT_KEYS, type BeingMark, type OwnerId } from '../rules.ts'
+import type { OwnershipStore } from './ownership.ts'
 
 /** Whether a notice to the owner reaches it now. */
 export function ownerIsThere(api: Pick<TetherDaemon, 'slots' | 'delivery'>, owner: OwnerId): boolean {
@@ -18,6 +19,12 @@ export function ownerName(api: Pick<TetherDaemon, 'slots' | 'objects'>, id: Owne
   if (isBeingId(id)) return api.objects.get<BeingMark>('pane', id, OBJECT_KEYS.being)?.name ?? id
   const slot = api.slots.get(id)
   return slot ? slotTitle(slot) : id
+}
+
+/** The name an act is signed with: a pane that acts with the power of a being says both. */
+export function signature(api: Pick<TetherDaemon, 'slots' | 'objects'>, store: Pick<OwnershipStore, 'powerOf'>, id: OwnerId): string {
+  const being = store.powerOf(id)
+  return being ? `${being.name}, na guia ${ownerName(api, id)}` : ownerName(api, id)
 }
 
 /** Keeps the being's mark. With no `name`, only makes sure there is one, so the being's end is heard for every owner. */

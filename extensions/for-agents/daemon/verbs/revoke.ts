@@ -24,7 +24,7 @@ export const revokeVerb: VerbDef = {
     await deps.store.revokePane(paneId, caller.slotId)
     touch(deps, paneId, caller.slotId, 'revoke')
     const heir = deps.store.effectiveOf(paneId).commander
-    const back = !caller.being || heir === caller.slotId ? 'ao seu comando' : heir === undefined ? 'à pessoa' : `a ${outside(deps, () => paneName(deps, heir))}`
+    const back = (!caller.being && !deps.store.asPerson(caller.slotId)) || heir === caller.slotId ? 'ao seu comando' : heir === undefined ? 'à pessoa' : `a ${outside(deps, () => paneName(deps, heir))}`
     return ok(`Guia ${paneName(deps, paneId)} de volta ${back}.`, { ownership: null })
   },
 }

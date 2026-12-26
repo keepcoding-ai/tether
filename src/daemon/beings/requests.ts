@@ -46,32 +46,33 @@ export function beingRequests(deps: BeingRequestsDeps): [string, DoorRequestHand
     const named = reachIn(req)
     return Object.keys(named).length > 0 ? named : TOTAL
   }
+  const who = ({ as }: Ctx): string => as ? `o ser ${as.id}, na guia ${as.pane},` : 'a pessoa'
   const said = ({ desks, house }: BeingReach): string => `mesas=${desks} casa=${house}`
 
   return [
     ['being-list', handler((registry, _req, info) => ({ beings: registry.list().map(info) }))],
     ['being-add', handler(async (registry, req, info, ctx) => {
       const { being } = await registry.add(text(req, 'name'), bornWith(req, ctx))
-      deps.log(`beings: a pessoa registrou ${being.id} (${said(being.reach)})`)
+      deps.log(`beings: ${who(ctx)} registrou ${being.id} (${said(being.reach)})`)
       return { being: info(being) }
     })],
-    ['being-remove', handler(async (registry, req, info) => {
+    ['being-remove', handler(async (registry, req, info, ctx) => {
       const id = text(req, 'being')
       const being = registry.get(id)
       if (!being || !(await registry.remove(id))) throw new DoorError('bad-request', 'não existe um ser com esse id')
-      deps.log(`beings: a pessoa removeu ${being.id}`)
+      deps.log(`beings: ${who(ctx)} removeu ${being.id}`)
       return { being: info(being) }
     })],
-    ['being-renew', handler(async (registry, req, info) => {
+    ['being-renew', handler(async (registry, req, info, ctx) => {
       const { being } = await registry.renew(text(req, 'being'))
-      deps.log(`beings: a pessoa renovou a chave de ${being.id}`)
+      deps.log(`beings: ${who(ctx)} renovou a chave de ${being.id}`)
       return { being: info(being) }
     })],
-    ['being-reach', handler(async (registry, req, info) => {
+    ['being-reach', handler(async (registry, req, info, ctx) => {
       const reach = reachIn(req)
       if (reach.desks === undefined && reach.house === undefined) throw new DoorError('bad-request', 'being-reach precisa de desks ou house')
       const being = await registry.setReach(text(req, 'being'), reach)
-      deps.log(`beings: a pessoa mudou o alcance de ${being.id}: ${said(being.reach)}`)
+      deps.log(`beings: ${who(ctx)} mudou o alcance de ${being.id}: ${said(being.reach)}`)
       return { being: info(being) }
     })],
   ]

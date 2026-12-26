@@ -332,9 +332,10 @@ export type Request =
    *
    * `asker`: the pane the client runs in (TETHER_SLOT_ID, TETHER_SLOT_KEY), sent by the CLI. A connection with one is limited
    * to what that pane may do (asker-guard.ts): refusals answer `door-denied`. A wrong key does not refuse the hello.
-   * `agentProcess`: the client runs in a background process of an agent (TETHER_AGENT_PROCESS): it only reads.
+   * `agentProcess`: the client runs in a background process of an agent (TETHER_AGENT_PROCESS): it only reads. `being`: the being that process comes from
+   * (TETHER_AGENT_BEING): it reads what that being reaches.
    */
-  | { t: 'hello'; id: number; v: number; client: 'app' | 'cli' | 'test' | 'remote'; direct?: boolean; proof?: string; cred?: string; asker?: { slotId: string; key?: string } | { agentProcess: true } }
+  | { t: 'hello'; id: number; v: number; client: 'app' | 'cli' | 'test' | 'remote'; direct?: boolean; proof?: string; cred?: string; asker?: { slotId: string; key?: string } | { agentProcess: true; being?: string } }
   | { t: 'list'; id: number }
   /** The update's health proof (update/health.ts): a shell that is no slot writes and is read back (probe.ts). Plain `ok`; an error says why it did not. */
   | { t: 'probe'; id: number }

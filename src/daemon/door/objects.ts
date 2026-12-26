@@ -124,8 +124,13 @@ export class ObjectService {
     return out
   }
 
-  /** Everything one extension holds, in the shape of the `object-get` reply. */
-  snapshot(ext: string): Snapshot { return snapshotOf(this.spaces.get(ext)) }
+  /** What one extension holds, in the shape of the `object-get` reply; in a being's sight, only of what it reaches. */
+  snapshot(ext: string): Snapshot {
+    const all = snapshotOf(this.spaces.get(ext))
+    if (this.reach?.current() === undefined) return all
+    const reached = (kind: ObjectKind): Snapshot[ObjectKind] => Object.fromEntries(Object.entries(all[kind]).filter(([id]) => !this.hides(kind, id)))
+    return { desk: reached('desk'), pane: reached('pane') }
+  }
 
   // ---- writes -----------------------------------------------------------------------------------
 

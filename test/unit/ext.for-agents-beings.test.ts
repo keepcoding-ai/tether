@@ -15,6 +15,7 @@ import { CLOSE_DESK_EVENT, CREATE_AGENT_DESK_EVENT, HIBERNATED_REQUEST, HIBERNAT
 import { ASK_ANSWER_REQUEST } from '../../app/shared/ask-rules.ts'
 import { ASK_OWNER } from '../../src/daemon/ask.ts'
 import { beingCaller } from '../../src/daemon/beings/caller.ts'
+import { originOf } from '../../src/daemon/beings/origin.ts'
 import { beingEndpointPath, type BeingEvent } from '../../src/daemon/beings/server.ts'
 import { DoorHost } from '../../src/daemon/door/host.ts'
 import type { SlotCreateInput, SlotPort } from '../../src/daemon/door/port.ts'
@@ -112,6 +113,7 @@ describe('for-agents: a being owns desks and opens panes in them', () => {
       home, stateOf,
       list: () => [...metas.keys()].map((id) => stateOf(id)!),
       meta: (id: string) => metas.get(id),
+      actingBeing: (id: string) => { const being = originOf(metas.get(id)); return being !== undefined && door.isolated(being) === false ? being : undefined },
       saveMeta: async () => {},
       isAlive: (id: string) => metas.has(id),
       paintedAt: () => 0,
@@ -531,6 +533,56 @@ describe('for-agents: a being owns desks and opens panes in them', () => {
       assert.equal((await run(ana, 'agents', 'hibernate', { guia: id })).isError, undefined)
     }
     assert.deepEqual(typed, [])
+  })
+
+  test('a pane that comes from a being of total reach: the same power, both names on what it does, and the person typing still holds its writes', async () => {
+    const { registry } = door.beings!
+    const objects = door.apiFor('for-agents', own).objects
+    const hers = paneOf(await run(bia, 'agents', 'open', { kind: 'claude', cwd: home, name: 'da-bia' }))
+    await addSlot('pp1', 'shell', 'p1')
+    await addSlot('ag', 'claude', 'p1', { creator: { kind: 'agent', ext: 'for-agents', slotId: ana.slotId } } as Partial<SlotMeta>)
+    await addSlot('deep', 'shell', 'p1', { creator: { kind: 'agent', ext: 'cli', slotId: 'ag' }, ofBeing: ana.slotId } as Partial<SlotMeta>)
+    await addSlot('plain', 'claude', 'p1')
+    await forAgents.idle()
+    await forAgents.store.take({ pane: 'pp1' }, 'taken')
+    await objects.set('desk', 'p1', 'inventory', { type: false })
+    const as = (slotId: string, proven = true): VerbCaller => ({ slotId, state: stateOf(slotId)!, via: 'mcp', proven })
+    const refused = async (slotId: string): Promise<void> => {
+      for (const [verb, args] of [['type', { guia: 'pp1', text: 'x' }], ['give', { guia: 'pp1', to: 'plain' }], ['revoke', { desk: 'm1' }], ['give-desk', { to: 'plain', desk: 'p1' }], ['hibernate', { guia: hers }]] as const) {
+        assert.equal((await run(as(slotId), 'agents', verb, args)).isError, true, `${slotId} ${verb}`)
+      }
+    }
+    await registry.setReach(ana.slotId, { desks: 'own', house: 'no' })
+    for (const id of ['ag', 'deep', 'plain']) await refused(id)
+    await registry.setReach(ana.slotId, TOTAL)
+    await refused('plain')
+    assert.deepEqual([(await run(as('ag', false), 'agents', 'list')).data as { desks: unknown[] }].map((d) => d.desks), [[]], 'unproven: only its own')
+
+    for (const id of ['ag', 'deep']) {
+      const done = async (verb: string, args: Record<string, unknown>): Promise<VerbResult> => { const r = await run(as(id), 'agents', verb, args); assert.equal(r.isError, undefined, `${id} ${verb}: ${r.text}`); return r }
+      const told = toldTo(bia).length
+      await done('type', { guia: 'pp1', text: 'oi' })
+      assert.deepEqual([lastOf('pp1')?.by, lastOf('pp1')?.being], [id, ana.slotId])
+      await done('give', { guia: 'pp1', to: bia.slotId })
+      const given = forAgents.store.paneFacts('pp1').owner
+      assert.deepEqual([given?.owner, given?.givenBy, given?.being], [bia.slotId, id, ana.slotId])
+      assert.match((await done('revoke', { guia: 'pp1' })).text, /de volta à pessoa/)
+      await done('give-desk', { to: bia.slotId, desk: 'p1' })
+      assert.deepEqual([ownerOf('p1')?.givenBy, ownerOf('p1')?.being], [id, ana.slotId])
+      await done('revoke', { desk: 'p1' })
+      await until('the four notices', () => toldTo(bia).length >= told + 4)
+      for (const e of toldTo(bia).slice(told, told + 4)) assert.ok(e.body?.includes(`, por Ana, na guia ${id}`), e.body)
+      typed.length = 0
+      await done('send', { guia: hers, text: 'vai' })
+      assert.ok(typed.join('').includes(`Ana, na guia ${id}`), typed.join(''))
+    }
+    door.input('pp1', 'rasc', 'user')
+    typed.length = 0
+    assert.equal(codeOf(await run(as('ag'), 'agents', 'type', { guia: 'pp1', text: 'x' })), 'with-user')
+    assert.equal((await run(as('ag'), 'agents', 'hibernate', { guia: 'pp1' })).isError, undefined)
+    assert.deepEqual(typed, [])
+    await registry.setReach(ana.slotId, { desks: 'own', house: 'no' })
+    for (const id of ['ag', 'deep']) await refused(id)
   })
 
   test('the same acts by an isolated being answer as for an invented id, before the total reach and at the first call after it is taken back', async () => {
