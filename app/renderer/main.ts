@@ -2696,19 +2696,26 @@ function setDrawerOpen(open: boolean): void {
  * An empty drawer opens a shell (it is a quick desk: Ctrl+` and you are typing), in the folder of the pane you
  * came from. Without a shell profile or a folder, or if the daemon refuses, the chooser opens instead.
  */
-async function quickShell(): Promise<void> {
+async function quickShell(call?: string): Promise<void> {
   if (quickShellBusy) return
+  const ask = await shellInDrawer(call)
+  if (ask) await askNewPanel({ ...ask, ...(call !== undefined ? { call } : {}) })
+}
+
+/** The shell of an empty drawer; what the chooser starts from, when it has to ask. */
+async function shellInDrawer(call: string | undefined): Promise<NewPanelOptions | undefined> {
   quickShellBusy = true
   try {
     if (profiles.length === 0) await loadProfiles()
     const profile = defaultOf(profiles, 'shell')
     const paneCwd = slots.get(drawerFrom ?? '')?.cwd
     const cwd = quickCwd({ ...(paneCwd ? { paneCwd } : {}), ...(profile?.cwd ? { profileCwd: profile.cwd } : {}), habits: await habitsFor() })
-    if (!drawer.isOpen || drawer.desk.panels.length > 0) return // left or filled meanwhile
-    if (!profile || !cwd) { void openNewDialog({ kind: 'shell' }); return }
-    const reply = await window.tether.request({ t: 'create', kind: 'shell', cwd, start: true, profileId: profile.id, ...gridFields(gridOnDesk(drawer.desk)) })
-    if (reply.t === 'error' || !reply.slot) { void openNewDialog({ kind: 'shell', cwd }); return }
+    if (!drawer.isOpen || drawer.desk.panels.length > 0) return undefined // left or filled meanwhile
+    if (!profile || !cwd) return { kind: 'shell' }
+    const reply = await window.tether.request({ t: 'create', kind: 'shell', cwd, start: true, profileId: profile.id, ...gridFields(gridOnDesk(drawer.desk)), ...(call !== undefined ? { call } : {}) })
+    if (reply.t === 'error' || !reply.slot) return { kind: 'shell', cwd }
     addPanel(reply.slot, undefined, undefined, 'drawer')
+    return undefined
   } finally {
     quickShellBusy = false
     renderDrawerButtons()
@@ -6014,7 +6021,7 @@ async function resolveChoice(choice: Choice, cwd: string, destination?: ChooserD
   if (choice.kind === ACCOUNT_KIND) {
     const agent = await yourAgents.launch(choice.ref, choice.allowed)
     if ('error' in agent) return agent
-    const reply = await window.tether.request({ t: 'create', kind: agent.kind, cwd, start: true, name: agent.name, args: agent.args, ...(ext ? { ext } : {}), ...gridFields(grid) })
+    const reply = await window.tether.request({ t: 'create', kind: agent.kind, cwd, start: true, name: agent.name, args: agent.args, ...(ext ? { ext } : {}), ...gridFields(grid), ...(call !== undefined ? { call } : {}) })
     if (reply.t === 'error' || !reply.slot) return { error: reply.t === 'error' ? reply.message : 'o daemon não devolveu o slot' }
     await noteHabit(deskId, cwd)
     slots.set(reply.slot.slotId, reply.slot)
@@ -6735,9 +6742,10 @@ function openProfiles(id?: string, opts?: { duplicate?: boolean }): void {
  * `reference`: the pane the "Onde" row is relative to (the active one when absent); `target`: what the row starts
  * on (a tab in the reference's group by default). Without any pane there is nothing to be relative to: no row, and
  * the new pane is simply the first. `context`: opened from an empty pane's ⤢; the popup shows the pane as a chip,
- * has no "Onde" (the pane IS the place), and hands the pick, or the state on cancel, back to that pane.
+ * has no "Onde" (the pane IS the place), and hands the pick, or the state on cancel, back to that pane. `call`: of the
+ * command an agent ran: what is picked is recorded as made by it.
  */
-interface NewPanelOptions { kind?: SlotKind; profileId?: string; cwd?: string; reference?: string; target?: Target; context?: { panel: EmptyPanel; state: ChooserState } }
+interface NewPanelOptions { kind?: SlotKind; profileId?: string; cwd?: string; reference?: string; target?: Target; context?: { panel: EmptyPanel; state: ChooserState }; call?: string }
 
 let popupChooser: Chooser | undefined
 let popupCancel: (() => void) | undefined
@@ -6794,7 +6802,7 @@ async function openNewDialog(opts: NewPanelOptions = {}): Promise<void> {
       const deskId = reference ? desks.deskOf(reference) : desks.activeDeskId
       const r = isRailChoice(choice)
         ? await resolveRail(choice, { ...(deskId ? { deskId } : {}), ...(reference ? { reference, ...(where ? { target: where } : {}) } : {}), cwd })
-        : await resolveChoice(choice, cwd, destination, undefined, undefined, deskId, reference ? gridBeside(reference, where) : gridOfNoReference())
+        : await resolveChoice(choice, cwd, destination, undefined, undefined, deskId, reference ? gridBeside(reference, where) : gridOfNoReference(), opts.call)
       if (!r) return undefined // a file dialog cancelled (the chooser stays), or a note already open (now focused)
       if ('error' in r) return r.error
       closeNewDialog()
@@ -6842,12 +6850,12 @@ async function openNewDialog(opts: NewPanelOptions = {}): Promise<void> {
  * the same profile. When the daemon refuses (folder gone, profile gone…), the chooser opens prefilled in
  * the same place so the user can still get a panel there.
  */
-async function duplicatePanel(slotId: string, target: Target): Promise<void> {
+async function duplicatePanel(slotId: string, target: Target, call?: string): Promise<void> {
   const slot = slots.get(slotId)
   if (!slot || !findPanel(slotId)) return
-  const reply = await window.tether.request({ ...duplicateRequest(slot, profiles), ...gridFields(gridBeside(slotId, target)) })
+  const reply = await window.tether.request({ ...duplicateRequest(slot, profiles), ...gridFields(gridBeside(slotId, target)), ...(call !== undefined ? { call } : {}) })
   if (reply.t === 'error' || !reply.slot) {
-    void openNewDialog({ kind: slot.kind, profileId: slot.profileId, cwd: slot.cwd, reference: slotId, target })
+    await askNewPanel({ kind: slot.kind, profileId: slot.profileId, cwd: slot.cwd, reference: slotId, target, ...(call !== undefined ? { call } : {}) })
     return
   }
   if (!findPanel(slotId)) { addPanel(reply.slot).api.setActive(); return } // the source went away meanwhile
@@ -6855,10 +6863,10 @@ async function duplicatePanel(slotId: string, target: Target): Promise<void> {
 }
 
 /** The keyboard/toolbar form: duplicates the focused panel; with no panel there is nothing to duplicate, so the chooser opens. */
-async function duplicateActive(target: Target): Promise<void> {
+async function duplicateActive(target: Target, call?: string): Promise<void> {
   const active = currentDesk().activePanel
-  if (!active || !slots.has(active.id)) { void openNewDialog({ target }); return }
-  await duplicatePanel(active.id, target)
+  if (!active || !slots.has(active.id)) { await askNewPanel({ target, ...(call !== undefined ? { call } : {}) }); return }
+  await duplicatePanel(active.id, target, call)
 }
 
 // ---------- builder mode ----------
@@ -7019,6 +7027,12 @@ const dialogEnd = (dlg: HTMLDialogElement | null): Promise<void> => new Promise(
   else resolve()
 })
 
+/** The chooser in its popup, until it closes: what was picked is made by then. */
+async function askNewPanel(opts?: NewPanelOptions): Promise<void> {
+  await openNewDialog(opts)
+  await dialogEnd($<HTMLDialogElement>('dlg-new'))
+}
+
 /** One step along the queue, or to an end; at the edge it does nothing. */
 function placeDesk(id: string, where: DeskPlace): void {
   const last = desks.commonDesks.length - 1
@@ -7108,9 +7122,9 @@ const commandActs = createCommandActs({
 
 const commandHost: CommandHost = {
   acts: commandActs,
-  newPanel: async opts => { await openNewDialog(opts); await dialogEnd($<HTMLDialogElement>('dlg-new')) },
+  newPanel: opts => askNewPanel(opts),
   newTab: () => newTab(),
-  duplicateActive: target => duplicateActive(target),
+  duplicateActive: (target, call) => duplicateActive(target, call),
   splitEmpty: (target, origin) => splitEmpty(target, origin),
   newEmptyDesk: () => newEmptyDesk(),
   activePane: scope => { const id = scope === 'desk' ? currentDesk().activePanel?.id : commandPaneId(); return id && (slots.has(id) || liveTypeOf(paneTypes, id)) ? id : undefined },
@@ -7157,7 +7171,7 @@ const commandHost: CommandHost = {
   // With the card open the key closes the card and nothing else: the drawer under it stays as it is (a second press toggles it).
   toggleDrawer: () => { if (peekCard?.isOpen) peekCard.dismiss(); else toggleTarget(drawerIdOf(drawerPrefs.get().default)) },
   toggleDrawerNumber: n => { if (peekCard?.isOpen) peekCard.dismiss(); else toggleTarget(drawerIdOf(n)) },
-  quickShell: () => quickShell(),
+  quickShell: call => quickShell(call),
   convertDrawer: () => convertDrawerGesture(drawer.id),
   closePeek,
   pickPeek,
@@ -8648,7 +8662,7 @@ function activateRendererExtensions(): void {
           return add(toDisposable(commands.register(commandFromContribution(declared, run))))
         },
         ids: () => commands.all().map(c => c.id),
-        run: (commandId, arg) => commands.run(commandId, 'menu', arg),
+        run: (commandId, arg, ctx) => commands.run(commandId, 'menu', arg, ctx),
       },
       ipc: () => uiIpc(id, window.tether.ext),
       extensions: { on: () => extensionCatalog().filter(m => runsHere(m.id)) },

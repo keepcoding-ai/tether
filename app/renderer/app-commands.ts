@@ -22,15 +22,18 @@ export const UNREAD_LABEL = 'Marcar como não lido'
 export const READ_LABEL = 'Marcar como lido'
 export const unreadLabel = (held: boolean): string => held ? READ_LABEL : UNREAD_LABEL
 
-/** What starts something that ends later answers its promise: an agent's call waits for that end (window-functions.ts). */
+/**
+ * What starts something that ends later answers its promise: an agent's call waits for that end (window-functions.ts). `call`:
+ * of the command an agent ran (RunContext), for what its box creates.
+ */
 export interface CommandHost {
   /** What the commands do when the caller already gave the answer: by id, with no box and nothing brought forward. */
   acts: CommandActs
   /** The contextless popup ("Novo painel…"): the chooser with the "Onde" row. */
-  newPanel(opts?: { target?: Target }): unknown
+  newPanel(opts?: { target?: Target; call?: string }): unknown
   /** Ctrl+Shift+T: an empty pane as a new tab of the active group (origin `add`: Esc closes it), the chooser inside. */
   newTab(): void
-  duplicateActive(target: Target): unknown
+  duplicateActive(target: Target, call?: string): unknown
   /**
    * An empty pane (app/shared/empty.ts) relative to the active pane: beside it, at its frame's edge, or in a new frame at the
    * desk's edge. `origin`: from the chord it is a request (`add`: Esc closes it); from the palette it is layout (Esc only leaves).
@@ -85,7 +88,7 @@ export interface CommandHost {
   toggleDrawer(): void
   /** Opens or closes drawer `n` (1…4), the same toggle as its ⚡. */
   toggleDrawerNumber(n: number): void
-  quickShell(): unknown
+  quickShell(call?: string): unknown
   /** "Converter gaveta em mesa": asks the new desk's name, then everything in the active drawer becomes that desk. */
   convertDrawer(): unknown
   /** Closes the peek card (peek.ts); the session it shows keeps running. */
@@ -163,11 +166,12 @@ const renameAsked = (arg: unknown): { pane: string; name: string } | undefined =
 function given<T>(arg: unknown): T | undefined {
   return typeof arg === 'object' && arg !== null && !Array.isArray(arg) && Object.keys(arg).length > 0 ? arg as T : undefined
 }
-/** With input, the act, with the call it answers when an agent runs it; without, the box. */
-const withInput = <T>(act: (ask: T, call?: string) => unknown, box: () => unknown) => (_source: RunSource, arg?: unknown, ctx?: RunContext): unknown => {
+/** With input, the act; without, the box; each with the call it answers when an agent runs it. */
+const withInput = <T>(act: (ask: T, call?: string) => unknown, box: (call?: string) => unknown) => (_source: RunSource, arg?: unknown, ctx?: RunContext): unknown => {
   const ask = given<T>(arg)
-  return ask ? act(ask, ctx?.call) : box()
+  return ask ? act(ask, ctx?.call) : box(ctx?.call)
 }
+const calledIn = (call: string | undefined): { call?: string } => (call === undefined ? {} : { call })
 const PANE_AND_DESK = { pane: 'pane', desk: 'desk' }
 const OPENED = 'The result has the ids of the new pane and of its desk.'
 
@@ -184,7 +188,7 @@ export function appCommands(host: CommandHost): Command[] {
     ...pane,
     description: `Use it to open a second agent or terminal like one that is open (same agent, profile and folder, a new conversation), ${level === 'pane' ? 'splitting its place' : level === 'frame' ? 'at the edge of its frame' : 'in a new frame of the desk'}. ${OPENED}`,
     input: inputs.DUPLICATE_INPUT, targets: PANE_AND_DESK,
-    run: withInput<{ pane?: string; desk?: string }>((ask, call) => host.acts.duplicate(ask, { level, placement: direction }, call), () => host.duplicateActive({ level, placement: direction })),
+    run: withInput<{ pane?: string; desk?: string }>((ask, call) => host.acts.duplicate(ask, { level, placement: direction }, call), call => host.duplicateActive({ level, placement: direction }, call)),
   })))
   // The empty pane: "Dividir à direita (vazio)" beside the pane (no default chord), "Dividir na borda do quadro, à direita (vazio)"
   // (no chord either), "Novo quadro vazio à direita" (a frame at the desk's edge).
@@ -206,7 +210,7 @@ export function appCommands(host: CommandHost): Command[] {
     { id: 'pane.new', title: NEW_PANEL_LABEL, group: GROUP.pane, icon: 'plus',
       description: `Use it to open an agent or a terminal as a new tab in a desk, by profile and folder. ${OPENED}`,
       input: inputs.OPEN_INPUT, targets: { desk: 'desk', beside: 'pane' },
-      run: withInput<OpenAsk>((ask, call) => host.acts.open(ask, 'pane', call), () => host.newPanel()) },
+      run: withInput<OpenAsk>((ask, call) => host.acts.open(ask, 'pane', call), call => host.newPanel(calledIn(call))) },
     { id: 'pane.reopen-closed', title: 'Reabrir o último painel fechado', group: GROUP.pane, icon: 'arrow-counter-clockwise', scope: 'house', run: () => host.reopenClosed() },
     { id: 'pane.next-tab', title: 'Próxima aba do quadro', group: GROUP.pane, icon: 'arrow-right', ...pane, run: () => host.cycleTab(1) },
     { id: 'pane.previous-tab', title: 'Aba anterior do quadro', group: GROUP.pane, icon: 'arrow-left', ...pane, run: () => host.cycleTab(-1) },
@@ -217,11 +221,11 @@ export function appCommands(host: CommandHost): Command[] {
     { id: 'pane.new-at-frame-edge', title: 'Novo painel na borda do quadro…', group: GROUP.pane, icon: 'square-half',
       description: `Use it to open an agent or a terminal along a whole side of the frame a pane is in. ${OPENED}`,
       input: inputs.OPEN_AT_EDGE_INPUT, targets: { desk: 'desk', beside: 'pane' },
-      run: withInput<OpenAsk>((ask, call) => host.acts.open(ask, 'frame', call), () => host.newPanel({ target: { level: 'frame', placement: 'right' } })) },
+      run: withInput<OpenAsk>((ask, call) => host.acts.open(ask, 'frame', call), call => host.newPanel({ target: { level: 'frame', placement: 'right' }, ...calledIn(call) })) },
     { id: 'frame.new', title: `${NEW_FRAME_LABEL}…`, group: GROUP.frame, icon: 'columns',
       description: `Use it to open an agent or a terminal in a new frame, at a side of a desk. ${OPENED}`,
       input: inputs.OPEN_FRAME_INPUT, targets: { desk: 'desk' },
-      run: withInput<OpenAsk>((ask, call) => host.acts.open(ask, 'desk', call), () => host.newPanel({ target: { level: 'desk', placement: 'right' } })) },
+      run: withInput<OpenAsk>((ask, call) => host.acts.open(ask, 'desk', call), call => host.newPanel({ target: { level: 'desk', placement: 'right' }, ...calledIn(call) })) },
     ...emptyFrames,
     ...DIRECTIONS.map((direction: Direction): Command => ({ id: `frame.focus.${direction}`, title: `Focar o painel vizinho ${PLACEMENT_LABEL[direction]}`, group: GROUP.frame, icon: 'arrow-square-out', ...pane, run: () => host.focusNeighbour(direction) })),
     { id: 'frame.close-tabs', title: 'Fechar todas as abas do quadro…', group: GROUP.frame, icon: 'x', ...pane,
@@ -305,7 +309,7 @@ export function appCommands(host: CommandHost): Command[] {
     // ----- drawer -----
     { id: 'drawer.toggle', title: 'Abrir ou fechar a gaveta padrão', group: GROUP.drawer, icon: 'lightning', scope: 'house', ignoreRepeat: true, run: () => host.toggleDrawer() },
     ...DRAWER_NUMBERS.map((n): Command => ({ id: `drawer.toggle.${n}`, title: `Gaveta ${n}: abrir/fechar`, group: GROUP.drawer, icon: 'lightning', scope: 'house', ignoreRepeat: true, run: () => host.toggleDrawerNumber(n) })),
-    { id: 'drawer.quick-terminal', title: 'Terminal rápido na gaveta', group: GROUP.drawer, icon: 'terminal-window', scope: 'house', run: () => host.quickShell() },
+    { id: 'drawer.quick-terminal', title: 'Terminal rápido na gaveta', group: GROUP.drawer, icon: 'terminal-window', scope: 'house', run: (_source, _arg, ctx) => host.quickShell(ctx?.call) },
     { id: CONVERT_DRAWER_COMMAND, title: CONVERT_DRAWER_TITLE, group: GROUP.drawer, icon: 'cards', scope: 'house', when: ctx => ctx.drawerFull === true,
       description: 'Use it to turn everything a drawer holds into a new desk of the queue; what runs goes on, and the drawer is left empty. The result has the id of the new desk.',
       input: inputs.CONVERT_DRAWER_INPUT, targets: { drawer: 'desk' },

@@ -15,11 +15,12 @@ const sum = (over: Partial<ChannelSummary> & { id: string; name: string }): Chan
   title: over.name, owner: { kind: 'user' }, members: 1, seenByUser: 0, createdAt: '2026-12-01T10:00:00Z', ...over,
 })
 
-function setup(o: { choice?: string; lines?: object[]; pages?: { lines: object[]; more: boolean }[] } = {}) {
+function setup(o: { choice?: string; many?: string[]; pick?: string; lines?: object[]; pages?: { lines: object[]; more: boolean }[] } = {}) {
   const asked: [string, Record<string, unknown>][] = []
   /** The call each act was asked with. */
   const calls: unknown[] = []
   const boxes: string[] = []
+  const toasts: { action?: { run(): void } }[] = []
   const opened: string[][] = []
   const list = [sum({ id: 'c1', name: 'obra' }), sum({ id: 'c2', name: 'velho', closed: { at: '2026-12-02T10:00:00Z', by: 'user' } as ChannelSummary['closed'] }), sum({ id: 'b1', name: 'todos', kind: 'broadcast' })]
   const pages = [...(o.pages ?? [{ lines: o.lines ?? [], more: false }])]
@@ -39,9 +40,9 @@ function setup(o: { choice?: string; lines?: object[]; pages?: { lines: object[]
   }
   const box = (what: string) => async (): Promise<undefined> => { boxes.push(what); return undefined }
   const ui = {
-    commands: w.commands, daemon: { request }, test: { expose() {} }, toast: { show() {} },
+    commands: w.commands, daemon: { request }, test: { expose() {} }, toast: { show: (t: { action?: { run(): void } }) => { toasts.push(t) } },
     dialogs: { ask: async (d: { situation: string }) => { boxes.push(d.situation); return { choice: o.choice ?? 'cancel' } } },
-    pick: { list: box('list'), many: box('many'), steps: box('steps') },
+    pick: { list: async () => { boxes.push('list'); return o.pick }, many: async () => { boxes.push('many'); return o.many }, steps: box('steps') },
     panes: { activeId: () => undefined, find: (id: string) => (id === 'channel:c2' ? {} : undefined), personEmblem: () => undefined },
     desks: { activeId: () => 'd1', list: () => [], tree: () => ({ desks: [] }) },
     agents: { list: () => [], get: () => undefined, nameOf: (id: string) => id },
@@ -52,8 +53,11 @@ function setup(o: { choice?: string; lines?: object[]; pages?: { lines: object[]
     directory: { list: () => list, refresh: async () => list, memberIds: () => new Map(), disposables: [] },
   })
   const pane: string[] = []
-  w.commands.register(...paneCommands(ui, () => ({ openPollForm: () => { pane.push('poll') }, reactFocused: (emoji, last) => { pane.push(`react ${emoji} ${last}`) } }), () => list))
-  return { ...w, asked, calls, boxes, opened, pane }
+  const paneCalls: unknown[] = []
+  w.commands.register(...paneCommands(ui, () => ({ openPollForm: call => { pane.push('poll'); paneCalls.push(call) }, reactFocused: (emoji, last, call) => { pane.push(`react ${emoji} ${last}`); paneCalls.push(call) } }), () => list))
+  /** The command with no input, run by an agent in the call `c`: its box. */
+  const boxOf = (id: string, arg?: unknown): unknown => w.registry.get(id)!.run('agent', arg, { call: 'c' })
+  return { ...w, asked, calls, boxes, opened, pane, paneCalls, toasts, boxOf }
 }
 
 const ON_AGENT = { channel: 'channel', agent: 'pane' }
@@ -160,6 +164,50 @@ test('channels.react.last: on the newest speech, pages back; without an input, t
   assert.deepEqual(s.pane, ['react undefined true'])
   assert.match(failureOf(await setup().agent('channels.react.last', { channel: 'c1', reaction: '👍' })), /no recent speech/)
   assert.match(failureOf(await setup({ lines: [{ seq: 1, kind: 'message' }] }).agent('channels.react.last', { channel: 'nope', reaction: '👍' })), /unknown-channel/)
+})
+
+test('the box an agent opened: every act the person ends it with carries the call; the box she opened carries none', async () => {
+  const cases: [string, Parameters<typeof setup>[0], unknown, [string, Record<string, unknown>][]][] = [
+    [CMD.create, { pick: 'nova' }, undefined, [['create', { name: 'nova' }]]],
+    [CMD.createBroadcast, { pick: '!nova' }, undefined, [['create', { name: '!nova', kind: 'broadcast' }]]],
+    [CMD.join, { pick: 'c1', many: ['a2', 'a3'] }, undefined, [['join', { channel: 'c1', agent: 'a2' }], ['join', { channel: 'c1', agent: 'a3' }]]],
+    [CMD.members, { pick: 'c1', many: ['a2'] }, undefined, [['join', { channel: 'c1', agent: 'a2' }]]],
+    [CMD.remove, { pick: 'c1', many: ['a1'], choice: 'remove' }, undefined, [['remove', { channel: 'c1', agent: 'a1' }]]],
+    [CMD.mute, { pick: 'c1', many: ['a1'] }, undefined, [['mute', { channel: 'c1', agent: 'a1' }]]],
+    [CMD.deafen, { pick: 'c1', many: ['a1'] }, undefined, [['deafen', { channel: 'c1', agent: 'a1' }]]],
+    [CMD.unmute, { pick: 'c1' }, { agent: 'a1' }, [['unmute', { channel: 'c1', agent: 'a1' }]]],
+    [CMD.undeafen, { pick: 'c1' }, { agent: 'a1' }, [['undeafen', { channel: 'c1', agent: 'a1' }]]],
+    [CMD.close, { pick: 'c1', choice: 'close' }, undefined, [['close', { channel: 'c1' }]]],
+    [CMD.reopen, { pick: 'c2', choice: 'reopen' }, undefined, [['reopen', { channel: 'c2' }]]],
+    [CMD.rename, { pick: 'c1' }, { name: 'outra' }, [['rename', { channel: 'c1', name: 'outra' }]]],
+    [CMD.give, { pick: 'c1' }, { agent: 'a1' }, [['give', { channel: 'c1', to: 'a1' }]]],
+  ]
+  for (const [id, answers, arg, asks] of cases) {
+    // What the box starts from never comes from an agent's input, which acts with no box: here the menu's argument stands for it.
+    const box = (s: ReturnType<typeof setup>): unknown => (arg === undefined ? s.boxOf(id) : s.registry.get(id)!.run('menu', arg, { call: 'c' }))
+    const s = setup(answers)
+    await box(s)
+    assert.deepEqual([s.asked, s.calls], [asks, asks.map(() => 'c')], id)
+    const hers = setup(answers)
+    await hers.person(id, arg)
+    assert.deepEqual([hers.asked, hers.calls], [asks, asks.map(() => undefined)], id)
+  }
+})
+
+test('"Desfazer" on the notice of a box an agent opened is the person\'s own click', async () => {
+  const s = setup({ pick: 'c1', many: ['a1'] })
+  await s.boxOf(CMD.mute)
+  s.toasts[0]!.action!.run()
+  assert.deepEqual([s.asked.map(a => a[0]), s.calls], [['mute', 'unmute'], ['c', undefined]])
+})
+
+test('the poll form and the reactions of the pane are told the call of the agent that asked', () => {
+  const s = setup()
+  for (const id of ['channels.poll', 'channels.react', 'channels.react.last', 'channels.react.agree']) {
+    s.boxOf(id)
+    s.person(id)
+  }
+  assert.deepEqual(s.paneCalls, ['c', undefined, 'c', undefined, 'c', undefined, 'c', undefined])
 })
 
 test('the reactions to the focused speech take no input: the screen\'s channel may be anyone\'s, so they are of the house', () => {

@@ -61,9 +61,9 @@ describe('channels requests: the person talks from afar', () => {
     assert.equal(seq, 4, 'say, react, vote and poll reach the fan-out (seen only marks)')
     for (let i = 0; i < b.calls.length; i += 2) {
       assert.equal(b.calls[i]!.who, USER)
-      // From afar the speech and the poll carry the mark of origin, written by the tether from the pipe's client; the rest is the app's.
+      // From afar the speech, the reaction and the poll carry the mark of origin, written by the tether from the pipe's client; the rest is the app's.
       const remote = b.calls[i + 1]!
-      const marked = remote.verb === 'say' || remote.verb === 'poll'
+      const marked = remote.verb !== 'vote'
       const args = remote.args.map((a) => {
         if (!marked || typeof a !== 'object' || a === null || !('fromAfar' in a)) return a
         assert.equal((a as { fromAfar: unknown }).fromAfar, true, remote.verb)
@@ -109,7 +109,7 @@ describe('channels requests: the person talks from afar', () => {
       for (const client of ['remote', 'cli', 'test']) await assert.rejects(b.handlers.get(name)!({ channel: 'c1', agent: 'a1' }, { client }), code('not-moderator'), `${name} ${client}`)
       assert.equal(Object.values(EXT_WRITES).some((p) => p.ext === 'channels' && (p.name as string) === name), false)
     }
-    assert.deepEqual(b.calls, [{ verb: 'deafen', who: USER, args: ['c1', 'a1'] }, { verb: 'undeafen', who: USER, args: ['c1', 'a1'] }])
+    assert.deepEqual(b.calls, [{ verb: 'deafen', who: USER, args: ['c1', 'a1', {}] }, { verb: 'undeafen', who: USER, args: ['c1', 'a1', {}] }])
     b.done()
   })
 

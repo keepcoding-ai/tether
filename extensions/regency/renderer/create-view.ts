@@ -45,7 +45,8 @@ export interface CreateViewHost {
   tier(): string
   /** A profile's extensions' options (`profile.extensions`), for the boxes that start at them ("Computer use"). */
   profileExtensions?(profileId: string): Record<string, unknown> | undefined
-  run(state: CreateState): Promise<CreateRunEnd>
+  /** `call`: of the command an agent ran to open the card. */
+  run(state: CreateState, call?: string): Promise<CreateRunEnd>
   /** The card asked from afar (the remote web client): what it may make and from what. Absent: the app's card, whole. */
   afar?: CreateAfar
 }
@@ -120,6 +121,8 @@ export class CreateCard {
   private phase: 'edit' | 'running' | 'told' = 'edit'
   private told: CreateRunEnd | undefined
   private restore: (() => void) | undefined
+  /** The opening under way; `settle` ends what `open` answered. */
+  private asked: { call: string | undefined; settle(): void } | undefined
   /** A picker of the card is up: the card's keys wait (the picker is its own dialog). */
   private picking = false
 
@@ -129,9 +132,10 @@ export class CreateCard {
 
   get isOpen(): boolean { return this.dialog !== undefined }
 
-  /** Opens the card (one at a time: a second open replaces the first). `restore` gives the keyboard back when it closes. */
-  open(fixed: CreateFixed, restore: () => void, what?: CreateWhat): void {
+  /** Opens the card (one at a time: a second open replaces the first). `restore` gives the keyboard back when it closes. Answers when the plan ran, or the card closed with none. */
+  open(fixed: CreateFixed, restore: () => void, what?: CreateWhat, call?: string): Promise<void> {
     if (this.dialog) this.close(false)
+    const ended = new Promise<void>(settle => { this.asked = { call, settle } })
     this.state = startCreate(fixed, what)
     if (this.state.draft.what === 'desk-for') this.state = patchDraft(this.state, { newDesk: { name: fixed.forName ? `Mesa de ${fixed.forName}` : '', color: 'purple' } })
     this.phase = 'edit'
@@ -154,6 +158,7 @@ export class CreateCard {
     if (fixed.cwd !== undefined && (what === 'agent' || what === 'terminal')) void this.pickTile(what)
     // The empty centre's "Criar canal": straight to the channel's details.
     else if (what === 'channel') void this.pickTile(what)
+    return ended
   }
 
   /** Closes the card; the keyboard goes back to where it came from (`restore`). */
@@ -161,6 +166,7 @@ export class CreateCard {
     const d = this.dialog
     if (!d) return
     this.dialog = undefined
+    if (this.phase !== 'running') this.asked?.settle()
     if (d.open) d.close()
     d.remove()
     const back = this.restore
@@ -239,7 +245,9 @@ export class CreateCard {
     this.phase = 'running'
     this.render()
     let end: CreateRunEnd
-    try { end = await this.host.run(this.state) } catch (e) { end = { ok: false, text: `Não consegui criar: ${e instanceof Error ? e.message : String(e)}.`, after: () => {} } }
+    const asked = this.asked
+    try { end = await this.host.run(this.state, asked?.call) } catch (e) { end = { ok: false, text: `Não consegui criar: ${e instanceof Error ? e.message : String(e)}.`, after: () => {} } }
+    asked?.settle()
     if (!this.dialog) { end.after(); return }
     if (end.ok && end.text === undefined) { this.close(); end.after(); return }
     this.phase = 'told'

@@ -144,9 +144,11 @@ export interface CommandDeps {
 export function createCommands(ui: TetherUi, deps: CommandDeps): Disposable[] {
   const dir = deps.directory
 
+  // `call`, all through: of the command an agent ran (RunContext), for the acts its box ends in.
+
   /** A request of the moderator; a refusal is told to the person and the answer is undefined. */
-  const act = async <T>(what: string, name: string, args: object): Promise<T | undefined> => {
-    try { return await ui.daemon.request<T>(name, args) } catch (e) {
+  const act = async <T>(what: string, name: string, args: object, call?: string): Promise<T | undefined> => {
+    try { return await ui.daemon.request<T>(name, args, { call }) } catch (e) {
       await ui.dialogs.ask(failedDialog(what, codeOf(e), e instanceof Error ? e.message : undefined)).catch(() => undefined)
       return undefined
     }
@@ -189,20 +191,20 @@ export function createCommands(ui: TetherUi, deps: CommandDeps): Disposable[] {
     if (ch) deps.open(ch.id, ch.name)
   }
 
-  const create = async (arg: ChannelArg): Promise<void> => {
+  const create = async (arg: ChannelArg, call?: string): Promise<void> => {
     // Without a name the picker asks for it: the typed text makes the row "Criar #nome".
     const name = arg.name ?? await ui.pick.list<string>({ title: NAME_PICK.title, placeholder: NAME_PICK.placeholder, emptyText: NAME_PICK.empty, items: [], create: createRow })
     if (name === undefined) return
-    const r = await createChannel(ui, name, arg.title)
+    const r = await createChannel(ui, name, arg.title, undefined, call)
     if ('channel' in r) { await dir.refresh().catch(() => {}); deps.open(r.channel.id, r.channel.name) }
     else await ui.dialogs.ask(failedDialog('Criar canal', r.code, r.reason)).catch(() => undefined)
   }
 
   /** "Criar broadcast…": the name with the `!` and the room's rules under the field; then the room opens. */
-  const createBroadcast = async (arg: ChannelArg): Promise<void> => {
+  const createBroadcast = async (arg: ChannelArg, call?: string): Promise<void> => {
     const name = arg.name ?? await ui.pick.list<string>({ title: BROADCAST_NAME_PICK.title, placeholder: BROADCAST_NAME_PICK.placeholder, emptyText: BROADCAST_NAME_PICK.empty, items: [], create: broadcastCreateRow })
     if (name === undefined) return
-    const r = await createChannel(ui, name, arg.title, 'broadcast')
+    const r = await createChannel(ui, name, arg.title, 'broadcast', call)
     if ('channel' in r) { await dir.refresh().catch(() => {}); deps.open(r.channel.id, r.channel.name) }
     else await ui.dialogs.ask(failedDialog('Criar broadcast', r.code, r.reason)).catch(() => undefined)
   }
@@ -290,21 +292,21 @@ export function createCommands(ui: TetherUi, deps: CommandDeps): Disposable[] {
   }
 
   /** "Membros de #canal": the box over the conversation with the members' pack on; marking agents outside and confirming calls them. */
-  async function members(arg: ChannelArg): Promise<void> {
+  async function members(arg: ChannelArg, call?: string): Promise<void> {
     const ch = await channelFor(arg, 'joinable', PICK.members, 'Membros do canal', activeChannel())
     if (!ch) return
     await dir.refresh().catch(() => {})
     // The box's empty words show only with no chip on, that is, on the list of the agents outside.
     const text = { ...PICK.agentMembers(ch.name), empty: PICK.agentJoin(ch.name, ui.agents.list().length === 0).empty }
     const chosen = await membersBox(ch, { ...text, confirmLabel: 'Chamar', confirmHint: 'chama', pack: { on: true } })
-    if (chosen && chosen.length > 0) await joinAll(ch, chosen)
+    if (chosen && chosen.length > 0) await joinAll(ch, chosen, call)
   }
 
   /**
    * A gesture on several members at once (Calar, Ensurdecer, Tirar): the box of the members, then one request per member, in order,
    * each the same request as for one (no new protocol). Tirar asks first, as for one; the notice offers "Desfazer" (batch-rules).
    */
-  async function manyAct(kind: 'mute' | 'deafen' | 'remove', channel: ChannelSummary): Promise<'done' | 'back'> {
+  async function manyAct(kind: 'mute' | 'deafen' | 'remove', channel: ChannelSummary, call?: string): Promise<'done' | 'back'> {
     const text = AGENT_TEXT[kind](channel.name)
     const seen = new Map<string, MemberInfo & MemberFacts>()
     const chosen = await membersBox(channel, { ...text, confirmLabel: BOX_VERB[kind], confirmHint: BOX_VERB[kind].toLowerCase(), seen })
@@ -328,7 +330,7 @@ export function createCommands(ui: TetherUi, deps: CommandDeps): Disposable[] {
       }
     }
     if (ids.length === 0) return 'done'
-    const res = await askEach(channel.id, kind, ids, nameOf)
+    const res = await askEach(channel.id, kind, ids, nameOf, call)
     await dir.refresh().catch(() => {})
     if (ids.length === 1 && res.failed.length === 1) {
       await ui.dialogs.ask(failedDialog(WHAT[kind], res.failed[0]!.code, res.failed[0]!.reason)).catch(() => undefined)
@@ -347,11 +349,11 @@ export function createCommands(ui: TetherUi, deps: CommandDeps): Disposable[] {
   }
 
   /** One request per member, in order; the refusals are told one by one by the caller. */
-  async function askEach(channel: string, act: BatchAct | 'join', ids: readonly string[], nameOf: (id: string) => string): Promise<{ ok: string[]; failed: BatchFailure[] }> {
+  async function askEach(channel: string, act: BatchAct | 'join', ids: readonly string[], nameOf: (id: string) => string, call?: string): Promise<{ ok: string[]; failed: BatchFailure[] }> {
     const ok: string[] = []
     const failed: BatchFailure[] = []
     for (const agent of ids) {
-      try { await ui.daemon.request(act, { channel, agent }); ok.push(agent) } catch (e) {
+      try { await ui.daemon.request(act, { channel, agent }, { call }); ok.push(agent) } catch (e) {
         failed.push({ name: nameOf(agent), code: codeOf(e), ...(e instanceof Error && e.message ? { reason: e.message } : {}) })
       }
     }
@@ -388,7 +390,7 @@ export function createCommands(ui: TetherUi, deps: CommandDeps): Disposable[] {
     }
   }
 
-  async function gesture(kind: keyof typeof AGENT_TEXT, arg: ChannelArg): Promise<void> {
+  async function gesture(kind: keyof typeof AGENT_TEXT, arg: ChannelArg, call?: string): Promise<void> {
     const what = WHAT[kind]
     const list = await dir.refresh().catch(() => dir.list())
     let channel = arg.channel !== undefined ? findChannel(list, arg.channel) : undefined
@@ -406,7 +408,7 @@ export function createCommands(ui: TetherUi, deps: CommandDeps): Disposable[] {
         }
         await dir.refresh().catch(() => {})
         const chosen = await membersBox(channel, { ...PICK.agentJoin(channel.name, ui.agents.list().length === 0), confirmLabel: 'Chamar', confirmHint: 'chama', pack: { on: false } })
-        if (chosen) { if (chosen.length > 0) await joinAll(channel, chosen); return }
+        if (chosen) { if (chosen.length > 0) await joinAll(channel, chosen, call); return }
         if (!asked) return
         channel = undefined
       }
@@ -421,7 +423,7 @@ export function createCommands(ui: TetherUi, deps: CommandDeps): Disposable[] {
           channel = list.find(c => c.id === id)
           if (!channel) return
         }
-        if (await manyAct(kind, channel) === 'done' || !asked) return
+        if (await manyAct(kind, channel, call) === 'done' || !asked) return
         channel = undefined
       }
     }
@@ -447,16 +449,16 @@ export function createCommands(ui: TetherUi, deps: CommandDeps): Disposable[] {
       const a = await ui.dialogs.ask(dialog).catch(() => undefined)
       if (a?.choice !== kind) return
     }
-    await act(what, kind, { channel: channel.id, agent })
+    await act(what, kind, { channel: channel.id, agent }, call)
     await dir.refresh().catch(() => {})
   }
 
   /** One `join` request per agent, in order. All in: no dialog. One alone that fails: the usual dialog. Some fail: one result dialog. */
-  async function joinAll(channel: ChannelSummary, agentIds: readonly string[]): Promise<void> {
+  async function joinAll(channel: ChannelSummary, agentIds: readonly string[], call?: string): Promise<void> {
     const outcomes: JoinOutcome[] = []
     for (const id of agentIds) {
       const name = ui.agents.nameOf(id)
-      const r = await joinAgent(ui, channel.id, id)
+      const r = await joinAgent(ui, channel.id, id, call)
       outcomes.push('ok' in r ? { name } : { name, code: r.code, ...(r.reason !== undefined ? { reason: r.reason } : {}) })
     }
     const failed = outcomes.filter(o => o.code !== undefined)
@@ -485,31 +487,31 @@ export function createCommands(ui: TetherUi, deps: CommandDeps): Disposable[] {
 
   // ---------- close and reopen ----------
 
-  async function close(arg: ChannelArg): Promise<void> {
+  async function close(arg: ChannelArg, call?: string): Promise<void> {
     const ch = await channelFor(arg, 'common-open', PICK.close, 'Encerrar canal')
     if (!ch) return
     if (arg.confirmed !== true) {
       const a = await ui.dialogs.ask(closeDialog({ channel: ch.name, members: ch.members })).catch(() => undefined)
       if (a?.choice !== 'close') return
     }
-    await act('Encerrar canal', 'close', { channel: ch.id })
+    await act('Encerrar canal', 'close', { channel: ch.id }, call)
     await dir.refresh().catch(() => {})
   }
 
-  async function reopen(arg: ChannelArg): Promise<void> {
+  async function reopen(arg: ChannelArg, call?: string): Promise<void> {
     const ch = await channelFor(arg, 'closed', PICK.reopen, 'Reabrir canal')
     if (!ch) return
     if (arg.confirmed !== true) {
       const a = await ui.dialogs.ask(reopenDialog({ channel: ch.name, members: ch.members })).catch(() => undefined)
       if (a?.choice !== 'reopen') return
     }
-    await act('Reabrir canal', 'reopen', { channel: ch.id })
+    await act('Reabrir canal', 'reopen', { channel: ch.id }, call)
     await dir.refresh().catch(() => {})
   }
 
   // ---------- give ----------
 
-  async function give(arg: ChannelArg): Promise<void> {
+  async function give(arg: ChannelArg, call?: string): Promise<void> {
     const ch = await channelFor(arg, 'common-open', PICK.give, 'Dar canal', activeChannel())
     if (!ch) return
     let to = arg.agent !== undefined ? (arg.agent === GIVE_SELF ? GIVE_SELF : agentId(arg.agent)) : undefined
@@ -528,28 +530,28 @@ export function createCommands(ui: TetherUi, deps: CommandDeps): Disposable[] {
       })
     }
     if (to === undefined) return
-    await act('Dar canal', 'give', { channel: ch.id, to })
+    await act('Dar canal', 'give', { channel: ch.id, to }, call)
     await dir.refresh().catch(() => {})
   }
 
   // ---------- rename ----------
 
-  async function rename(arg: ChannelArg): Promise<void> {
+  async function rename(arg: ChannelArg, call?: string): Promise<void> {
     // From the palette, inside a channel's pane: the list opens with that channel featured (one Enter more); the pane's own menu names it.
     const ch = await channelFor(arg, 'open', PICK.rename, 'Renomear canal', activeChannel())
     if (!ch) return
     const text = RENAME_NAME_PICK(ch.name)
     const name = arg.name ?? await ui.pick.list<string>({ title: text.title, placeholder: text.placeholder, emptyText: text.empty, items: [], create: renameRow })
     if (name === undefined) return
-    await act('Renomear canal', 'rename', { channel: ch.id, name })
+    await act('Renomear canal', 'rename', { channel: ch.id, name }, call)
     await dir.refresh().catch(() => {})
   }
 
-  const handlers: Array<[string, (arg: ChannelArg) => Promise<void>]> = [
+  const handlers: Array<[string, (arg: ChannelArg, call?: string) => Promise<void>]> = [
     [CMD.open, open], [CMD.create, create], [CMD.createBroadcast, createBroadcast],
-    [CMD.join, a => gesture('join', a)], [CMD.remove, a => gesture('remove', a)],
-    [CMD.mute, a => gesture('mute', a)], [CMD.unmute, a => gesture('unmute', a)],
-    [CMD.deafen, a => gesture('deafen', a)], [CMD.undeafen, a => gesture('undeafen', a)], [CMD.members, members],
+    [CMD.join, (a, call) => gesture('join', a, call)], [CMD.remove, (a, call) => gesture('remove', a, call)],
+    [CMD.mute, (a, call) => gesture('mute', a, call)], [CMD.unmute, (a, call) => gesture('unmute', a, call)],
+    [CMD.deafen, (a, call) => gesture('deafen', a, call)], [CMD.undeafen, (a, call) => gesture('undeafen', a, call)], [CMD.members, members],
     [CMD.close, close], [CMD.reopen, reopen], [CMD.rename, rename], [CMD.give, give],
   ]
   // Run inside a channel's pane, a command without `channel` acts on that channel (no "which channel?" step).
@@ -560,10 +562,10 @@ export function createCommands(ui: TetherUi, deps: CommandDeps): Disposable[] {
   const ASKS_CHANNEL = new Set<string>([CMD.join, CMD.remove, CMD.mute, CMD.unmute, CMD.deafen, CMD.undeafen, CMD.members, CMD.close, CMD.reopen])
   const acts = agentActs(ui, { directory: dir, openOn: deps.openOn, memberText })
   const disposables: Disposable[] = handlers.map(([id, fn]) =>
-    ui.commands.registerCommand(id, withInput(acts[id]!, (_source, raw) => {
+    ui.commands.registerCommand(id, withInput(acts[id]!, (_source, raw, ctx) => {
       const arg = argOf(raw)
       const here = arg.channel === undefined && ASKS_CHANNEL.has(id) ? activeChannel() : undefined
-      return fn(here !== undefined ? { ...arg, channel: here } : arg)
+      return fn(here !== undefined ? { ...arg, channel: here } : arg, ctx?.call)
     })))
 
   // Test hook: fires a command as a menu does (a picker waits for the person, so it never resolves with the flow).

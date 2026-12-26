@@ -57,7 +57,7 @@ function house(opts: { unsaved?: string[]; cancel?: boolean; desks?: number; por
   const host = new Proxy({}, { get: (_t, name) => {
     if (name === 'acts') return commandActs
     if (name === 'activePane') return () => 'a'
-    return (...args: unknown[]) => { boxes.push([name, ...args]) }
+    return (...args: unknown[]) => { boxes.push([name, ...args.filter(a => a !== undefined)]) }
   } }) as CommandHost
   const registry = new CommandRegistry(() => ({ pane: true, desks: 3, drawerOpen: false, drawerFull: true, focus: 'none' }))
   registry.register(...appCommands(host), ...workspaceCommands({
@@ -86,7 +86,7 @@ interface Row { id: string; input: Json; act: unknown[]; result: unknown; box: u
 const OPEN = { desk: 'd2', folder: 'C:/dir', profile: 'fast' }
 const BORN = { deskId: 'd2', cwd: 'C:/dir', profileId: 'fast', call: 'c' }
 const rows: Row[] = [
-  { id: 'pane.new', input: { ...OPEN, name: 'x' }, act: ['open', { ...BORN, name: 'x' }], result: { pane: 'new', desk: 'd2' }, box: ['newPanel'], unknown: [{ ...OPEN, desk: 'no' }, { ...OPEN, beside: 'no' }] },
+  { id: 'pane.new', input: { ...OPEN, name: 'x' }, act: ['open', { ...BORN, name: 'x' }], result: { pane: 'new', desk: 'd2' }, box: ['newPanel', {}], unknown: [{ ...OPEN, desk: 'no' }, { ...OPEN, beside: 'no' }] },
   { id: 'pane.new-at-frame-edge', input: { ...OPEN, beside: 'c', side: 'left' }, act: ['open', { ...BORN, reference: 'c', target: { level: 'frame', placement: 'left' } }], result: { pane: 'new', desk: 'd2' },
     box: ['newPanel', { target: { level: 'frame', placement: 'right' } }], unknown: [{ ...OPEN, beside: 'no' }] },
   { id: 'frame.new', input: OPEN, act: ['open', { ...BORN, target: { level: 'desk', placement: 'right' } }], result: { pane: 'new', desk: 'd2' }, box: ['newPanel', { target: { level: 'desk', placement: 'right' } }], unknown: [{ ...OPEN, desk: 'no' }] },
@@ -113,6 +113,10 @@ const rows: Row[] = [
   }))),
 ]
 
+/** The box as an agent opens it: one that makes a pane is told the call, and the person's run is not. */
+const boxOfAgent = ([name, ...args]: unknown[]): unknown[] =>
+  name === 'newPanel' ? [name, { ...(args[0] as object | undefined), call: 'c' }] : name === 'duplicateActive' ? [name, ...args, 'c'] : [name, ...args]
+
 for (const row of rows) {
   test(`${row.id}: the act with input, the box without, nothing for a target that does not exist`, async () => {
     const act = house()
@@ -120,9 +124,9 @@ for (const row of rows) {
     assert.deepEqual([act.acts, act.boxes], [[row.act], []])
     const box = house()
     assert.ok((await box.run(row.id)).ok)
-    assert.deepEqual([box.acts, box.boxes], [[], [row.box]])
+    assert.deepEqual([box.acts, box.boxes], [[], [boxOfAgent(row.box)]])
     for (const source of ['palette', 'key', 'menu'] as const) assert.equal(await box.registry.run(row.id, source), 'ran')
-    assert.deepEqual([box.acts, box.boxes], [[], [row.box, row.box, row.box, row.box]])
+    assert.deepEqual([box.acts, box.boxes], [[], [boxOfAgent(row.box), row.box, row.box, row.box]])
     for (const input of row.unknown ?? []) await house().refused(row.id, input, /there is no (pane|desk) "no"/)
     const { targets } = commandFunction(act.registry.get(row.id)!)
     assert.equal(targets !== undefined, row.unknown !== undefined)

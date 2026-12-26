@@ -149,7 +149,7 @@ export interface RegencyHost {
    * when the card closes with nothing made.
    */
   /** `what`: a tile already chosen (the empty centre's "Criar canal" opens the card on the channel). */
-  create(fixed: CreateFixed, restore: () => void, what?: 'channel'): void
+  create(fixed: CreateFixed, restore: () => void, what?: 'channel', call?: string): Promise<void> | void
   /** "Sistema": its model and its acts. */
   system: SystemViewHost
   /** The efforts' acts (the "Efforts" section, the decisions and "Conferir" of "Esperam você"). */
@@ -2057,14 +2057,14 @@ export class RegencyPane implements PaneWork {
    * The card of "+ Novo". Closed with nothing made, the keyboard goes back: to the button, or to the desk's row (by its key:
    * the row a repaint replaced is found again, or the one now in its place).
    */
-  openCreate(fixed: CreateFixed, rowKey?: string): void {
+  openCreate(fixed: CreateFixed, rowKey?: string, call?: string): Promise<void> | void {
     this.clicks.cancel()
     const at = rowKey ? this.rows.findIndex(r => r.key === rowKey) : -1
-    this.host.create(fixed, () => {
+    return this.host.create(fixed, () => {
       if (this.disposed) return
       if (rowKey) this.focusRowNear(rowKey, at)
       else if (this.newBtn.isConnected) this.newBtn.focus({ preventScroll: true })
-    })
+    }, undefined, call)
   }
 
   /** A button of a decision card or of "Conferir": answers by option or by text, or accepts the effort. */
