@@ -6,14 +6,16 @@ import { forgetAct, reopenAct, type ClosedSessionsUi } from '../../extensions/re
 import { CMD, manifest } from '../../extensions/regency/manifest.ts'
 import { assertDeclared, failureOf, resultOf, windowOf } from './window-commands.ts'
 
-function setup() {
+/** `exited`: what the tree says of the reopened pane, true only for a session the app starts by itself. */
+function setup(exited = true) {
   const w = windowOf(manifest)
   const calls: unknown[] = []
+  const panes: { id: string; exited?: true }[] = []
   const ui = {
-    desks: { list: () => [{ id: 'd1', name: 'Um' }] },
+    desks: { list: () => [{ id: 'd1', name: 'Um' }], tree: () => ({ desks: [{ id: 'd1', panes }] }) },
     sessions: {
       closed: () => [{ slotId: 's9', name: 'antiga' }],
-      reopen: (s: string, d: string) => { if (s !== 's9') return false; calls.push(['reopen', s, d]); return true },
+      reopen: (s: string, d: string) => { if (s !== 's9') return false; calls.push(['reopen', s, d]); panes.push({ id: s, ...(exited ? { exited } : {}) }); return true },
       forget: async (s: string) => { if (s !== 's9') return 'A sessão não está encerrada ou ainda tem guia.'; calls.push(['forget', s]); return undefined },
     },
   } as unknown as ClosedSessionsUi
@@ -33,9 +35,17 @@ test('both are the person\'s, name their targets and leave a trace; without an i
 
 test('reopen: on the desk named; an unknown desk or a session that is not closed is refused', async () => {
   const s = setup()
-  assert.deepEqual(resultOf(await s.agent(CMD.reopenSession, { session: 's9', desk: 'd1' })), { session: 's9', desk: 'd1' })
+  assert.deepEqual(resultOf(await s.agent(CMD.reopenSession, { session: 's9', desk: 'd1' })), { session: 's9', desk: 'd1', started: true })
   assert.match(failureOf(await s.agent(CMD.reopenSession, { session: 's9', desk: 'dx' })), /no desk "dx"/)
   assert.match(failureOf(await s.agent(CMD.reopenSession, { session: 's1', desk: 'd1' })), /no closed session/)
+  assert.deepEqual(s.calls, [['reopen', 's9', 'd1']])
+})
+
+test('reopen: a session the app does not start by itself gets its pane, and the answer says it is stopped and what to do', async () => {
+  const s = setup(false)
+  const { note, ...rest } = resultOf(await s.agent(CMD.reopenSession, { session: 's9', desk: 'd1' })) as { note: string }
+  assert.deepEqual(rest, { session: 's9', desk: 'd1', started: false })
+  assert.match(note, /stopped.*agents\.restart \(guia: this session, fresh: true\).*agents\.wake/)
   assert.deepEqual(s.calls, [['reopen', 's9', 'd1']])
 })
 
