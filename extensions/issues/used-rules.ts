@@ -15,6 +15,8 @@ export const USED_LIMITS = { /** Characters of the kind: a word or two. */ kind:
 
 type NewUsed = Extract<NonNullable<ArgsOf<'resource'>['add']>, readonly unknown[]>[number]
 type UsedArgs = Omit<ArgsOf<'resource'>, 'issue'>
+/** The issue as a refusal names it and its owner; by its id while it has no number. */
+type Named = Pick<Issue, 'number' | 'owner' | 'ownerName'> & { id?: string }
 /** What a call did, with the entries a newly linked folder took in (they left the list). */
 export interface UsedResult extends ActResult { tookIn: { id: string; text: string; into: string }[] }
 
@@ -314,7 +316,7 @@ export const NO_AGENT_LEFT = 'sem agente para limpar'
  * Closing gives the machine back first: refused while something is in use. Only the person closes over it, and only when no agent is
  * left to clean (`ownerThere` false): what was in use then ends as `left`, and that is what comes back. Undefined: nothing was in use.
  */
-export function closeUsed(doc: ItemsDoc, issue: Pick<Issue, 'number' | 'owner' | 'ownerName'>, stamp: Stamp, ownerThere: boolean): ActResult | undefined {
+export function closeUsed(doc: ItemsDoc, issue: Named, stamp: Stamp, ownerThere: boolean): ActResult | undefined {
   const used = inUse(doc)
   if (used.length === 0) return undefined
   if (stamp.by === USER && !ownerThere) return endUsed(doc, stamp, used.map((u) => ({ id: u.id, state: 'left', left: NO_AGENT_LEFT })))
@@ -328,7 +330,7 @@ export function closeUsed(doc: ItemsDoc, issue: Pick<Issue, 'number' | 'owner' |
 // ---- the verb --------------------------------------------------------------------------------
 
 /** Only the owner writes what the issue uses, and only while it is open. */
-function guardOwner(issue: Pick<Issue, 'id' | 'number' | 'owner' | 'ownerName' | 'closedAt'>, stamp: Stamp): void {
+function guardOwner(issue: Named & Pick<Issue, 'closedAt'>, stamp: Stamp): void {
   const no = issueThe(issue)
   if (issue.owner === undefined) throw new IssueError('not-owner', `a ${no} está sem dono, e só o dono vincula o que ela usa; dê a issue a um agente com \`set\` e owner`)
   if (stamp.by === USER || stamp.by !== issue.owner) throw new IssueError('not-owner', `só o dono da ${no}, ${issue.ownerName ?? issue.owner}, vincula, muda ou tira o que ela usa; fale com ele`)
@@ -340,7 +342,7 @@ const some = (words: readonly string[]): string => `${words.slice(0, LISTED).joi
 const tookWords = (taken: UsedResult['tookIn']): string => (taken.length === 0 ? '' : `; já estão na pasta e saíram da lista: ${some(taken.map((t) => `${t.id} ${quoted(t.text)}`))}`)
 
 /** One call of the verb `resource`: link one or several, change some, say how some ended, or unlink some. Whole or nothing. */
-export function applyUsed(doc: ItemsDoc, args: UsedArgs, stamp: Stamp, issue: Pick<Issue, 'number' | 'owner' | 'ownerName' | 'closedAt'>): UsedResult {
+export function applyUsed(doc: ItemsDoc, args: UsedArgs, stamp: Stamp, issue: Named & Pick<Issue, 'closedAt'>): UsedResult {
   guardOwner(issue, stamp)
   const { add, ids, remove, ...fields } = args
   const given = Object.entries(fields).filter(([, v]) => v !== undefined).map(([k]) => k)
