@@ -90,7 +90,7 @@ test('hostile text costs in proportion to its size, up to 1 MB', () => {
     const time = (text: string): number => { const t = performance.now(); secretsIn(text); return performance.now() - t }
     let [a, b] = [Infinity, Infinity]
     const fine = (): boolean => b < FLOOR_MS || (b < LIMIT_MS && b / a < MOST_GROWTH)
-    for (let i = 0; i < 5 && !fine(); i++) {
+    for (let i = 0; i < 5 && !fine() && !(b >= LIMIT_MS && b < Infinity); i++) {
       a = Math.min(a, time(small))
       assert.ok(a < LIMIT_MS, `${JSON.stringify(unit)}: ${Math.round(a)} ms for ${SMALL} characters`) // the large one could take minutes
       b = Math.min(b, time(large))
