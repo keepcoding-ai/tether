@@ -7,6 +7,7 @@ import { base36, oneLine } from '../../app/shared/records/ids.ts'
 import { ISSUE_ID_RE, ITEM_ID_RE, ITEM_MARK, issueUrl } from '../../app/shared/tether-url.ts'
 import { firstHold, stepsByQuestion, stepsWords, whenWords } from './hold-view.ts'
 import { derivePlan, milestoneCounts, type PlanView } from './plan-walk.ts'
+import { ownerHere, toHere } from './away-rules.ts'
 import { asList } from './wf-origin.ts'
 import { issueNo, issueRef, issueThe, PAUSE_NAME } from './words.ts'
 import type { ActivityEntry, Deliverable, DeliverableState, Issue, ItemsDoc, Pause, PauseKind, PlanItem, PlanState, Question, List, Section, Stage, Summary, Used } from './schema.ts'
@@ -239,11 +240,16 @@ export function setIssue(issue: Issue, patch: IssuePatch, stamp: Stamp): IssueRe
     const title = wantLine(patch.title, 'title', LIMITS.title)
     if (title !== issue.title) { next.title = title; entries.push(entryOf(stamp, 'set', `mudou o título de ${quoted(issue.title)} para ${quoted(title)}`)) }
   }
-  if (patch.owner !== undefined && patch.owner?.id !== issue.owner) {
+  /** The agent named now is of this machine. */
+  const isHere = (who: 'owner' | 'to'): void => { if (next.away?.[who]) { const { [who]: _, ...away } = next.away; next.away = away } }
+  // The same id again, when the owner is of another machine, is another pane: it is taken here.
+  if (patch.owner !== undefined && (patch.owner?.id !== issue.owner || issue.away?.owner)) {
+    isHere('owner')
     if (patch.owner) { next.owner = patch.owner.id; next.ownerName = patch.owner.name } else { delete next.owner; delete next.ownerName }
     entries.push(entryOf(stamp, 'owner', patch.owner ? `deu a issue para ${patch.owner.name}` : 'deixou a issue sem dono'))
   }
-  if (patch.to !== undefined && patch.to.id !== issue.to) {
+  if (patch.to !== undefined && (patch.to.id !== issue.to || issue.away?.to)) {
+    isHere('to')
     next.to = patch.to.id; next.toName = patch.to.name
     entries.push(entryOf(stamp, 'set', `mudou para quem é a issue: de ${issue.toName} para ${patch.to.name}`))
   }
@@ -265,7 +271,8 @@ export function setChannel(issue: Issue, channel: string | undefined, names: (id
   const { channel: _was, channelAt: _tied, ...rest } = issue
   const next: Issue = { ...rest, ...(channel ? { channel, channelAt: stamp.at } : {}), ...touched(stamp) }
   const to = channel ? `#${names(channel)}` : ''
-  const from = issue.channel ? `#${names(issue.channel)}` : ''
+  const was = (id: string): string => { const name = names(id); return name === id ? issue.away?.channel ?? id : name }
+  const from = issue.channel ? `#${was(issue.channel)}` : ''
   const text = !issue.channel ? `ligou a issue ao canal ${to}` : !channel ? `desligou a issue do canal ${from}` : `trocou a issue do canal ${from} para ${to}`
   return { issue: next, entries: [entryOf(stamp, 'channel', text)] }
 }
@@ -280,7 +287,7 @@ export function setDesk(issue: Issue, desk: string | undefined, names: (id: stri
   if (desk === issue.desk && away === undefined) return { issue, entries: [] }
   const { desk: _was, deskName: _name, ...rest } = issue
   const next: Issue = { ...rest, ...(desk ? { desk } : {}), ...touched(stamp) }
-  const text = !issue.desk && desk ? `levou a issue para a mesa ${names(desk)}` : !desk ? `tirou a issue da mesa ${away ?? names(issue.desk!)}` : `trocou a issue da mesa ${names(issue.desk!)} para ${names(desk)}`
+  const text = !issue.desk && desk ? (away === undefined ? `levou a issue para a mesa ${names(desk)}` : `trocou a issue da mesa ${away} para ${names(desk)}`) : !desk ? `tirou a issue da mesa ${away ?? names(issue.desk!)}` : `trocou a issue da mesa ${names(issue.desk!)} para ${names(desk)}`
   return { issue: next, entries: [entryOf(stamp, 'desk', text)] }
 }
 
@@ -532,6 +539,7 @@ export function summaryOf(issue: Issue, doc: ItemsDoc, view: PlanView): Summary 
     started: startedOf(issue, doc, view) !== false,
     ...(hold ? { hold } : {}),
     ...(asked !== undefined && issue.closedAt === undefined ? { stopped: { calls: asked } } : {}),
+    ...(issue.away ? { away: issue.away } : {}),
   }
 }
 
@@ -610,14 +618,16 @@ function answeredWords(no: string, question: string | undefined, doc: NoticeFact
 }
 
 /** Who must know of what an act recorded, and the line each gets. `issue` is as the act left it. Never the one who acted, never the person. */
-export function noticesOf(issue: Pick<Issue, 'number' | 'title' | 'owner' | 'to'> & { id?: string }, entries: readonly ActivityEntry[], facts?: NoticeFacts): Notice[] {
+export function noticesOf(issue: Pick<Issue, 'number' | 'title' | 'owner' | 'to' | 'away'> & { id?: string }, entries: readonly ActivityEntry[], facts?: NoticeFacts): Notice[] {
   const out: Notice[] = []
+  // One of another machine hears of it there.
+  const [owner, to] = [ownerHere(issue), toHere(issue)]
   // The act that hands the issue over already sends the new owner to read it, description included: one line only.
   let lastApprove = -1
   const handed = entries.some((e) => e.act === 'owner')
   for (const e of entries) {
     if (e.act === 'describe' && handed) continue
-    const slot = OWNER_ACTS.has(e.act) || movedDeadline(e) || backToPlanning(e) ? issue.owner : TO_ACTS.has(e.act) || e.waits !== undefined ? issue.to : undefined
+    const slot = OWNER_ACTS.has(e.act) || movedDeadline(e) || backToPlanning(e) ? owner : TO_ACTS.has(e.act) || e.waits !== undefined ? to : undefined
     if (slot === undefined || slot === USER || slot === e.by) continue
     if (e.waits !== undefined) {
       const asked = askedWords(issueRef(issue), e, facts?.doc)
@@ -636,8 +646,8 @@ export function noticesOf(issue: Pick<Issue, 'number' | 'title' | 'owner' | 'to'
     out[lastApprove] = { ...n, line: `${n.line}${facts.planLeft === 0 ? `; tudo aprovado: feche com issues_close ${JSON.stringify({ issue: issueRef(issue) })}` : `; entregas aprovadas; o plano ainda ${facts.planLeft === 1 ? 'tem 1 item' : `tem ${facts.planLeft} itens`}: siga, ou marque o que já fez`}` }
   }
   const first = entries[0]
-  if (facts?.ended && first && issue.owner !== undefined && issue.owner !== USER && issue.owner !== first.by) {
-    out.push({ slot: issue.owner, line: `${issueThe(issue)} ${quoted(issue.title)}: ${first.byName} mexeu no plano; ${facts.ended} → issues_read ${JSON.stringify({ issue: issueRef(issue), section: 'used' })}` })
+  if (facts?.ended && first && owner !== undefined && owner !== USER && owner !== first.by) {
+    out.push({ slot: owner, line: `${issueThe(issue)} ${quoted(issue.title)}: ${first.byName} mexeu no plano; ${facts.ended} → issues_read ${JSON.stringify({ issue: issueRef(issue), section: 'used' })}` })
   }
   return out
 }

@@ -24,6 +24,8 @@ export interface Entry {
 /** Gives the summaries of the closed issues, from the index file. */
 export type ReadClosed = () => Promise<ReadonlyMap<string, Summary>>
 
+interface MemoryOptions { now: () => Date; log: (m: string) => void; ask?: StoreOptions['ask']; /** Whether a channel exists on this machine; absent, all are taken as here. */ hasChannel?: (id: string) => boolean }
+
 export class IssueMemory {
   private readonly entries = new Map<string, Entry>()
   /** An issue with no number yet is not here. Two machines that numbered alone before they met may have given one number twice. */
@@ -35,9 +37,9 @@ export class IssueMemory {
   readonly waiting = new Map<string, Waiting>()
   /** Which of the two files does not say what is here. */
   readonly unsaved = new Set<Which>()
-  private readonly o: { now: () => Date; log: (m: string) => void; ask?: StoreOptions['ask'] }
+  private readonly o: MemoryOptions
 
-  constructor(o: { now: () => Date; log: (m: string) => void; ask?: StoreOptions['ask'] }) { this.o = o }
+  constructor(o: MemoryOptions) { this.o = o }
 
   /** Summaries in memory. */
   get size(): number { return this.entries.size - this.closed + this.late.size }
@@ -200,8 +202,17 @@ export class IssueMemory {
     return w ? { ...s, withYou: s.withYou + w.count, choices: w.count, askSince: s.askSince !== undefined && s.askSince < w.since ? s.askSince : w.since } : s
   }
 
+  /** Without the channel among what is away, when it is here. */
+  private placed(s: Summary): Summary {
+    if (s.away?.channel === undefined || (this.o.hasChannel && !this.o.hasChannel(s.channel!))) return s
+    const { away, ...rest } = s
+    const { channel: _, ...others } = away!
+    return Object.keys(others).length > 0 ? { ...rest, away: others } : rest
+  }
+
   private readonly dressed = (stored: Summary): Summary => {
-    const s = stored.hold?.issue === undefined ? stored : { ...stored, hold: this.waitNow(stored.hold) }
+    const here = this.placed(stored)
+    const s = here.hold?.issue === undefined ? here : { ...here, hold: this.waitNow(here.hold) }
     if (s.pause) return { ...s, pause: { ...s.pause, canReturn: canReturn(s.pause, this.isClosed, this.o.now().getTime()) } }
     const stopped = this.entries.get(s.id)?.open?.watch?.stopped
     const ask = stopped && this.o.ask?.(s, stopped)
@@ -222,7 +233,7 @@ export class IssueMemory {
   }
 
   followersOpen(workflow: string): Summary[] {
-    return this.openSummaries().filter((s) => s.wfFrom?.includes(workflow)).map(this.counted).sort(byNewest)
+    return this.openSummaries().filter((s) => s.wfFrom?.includes(workflow)).map(this.shown).sort(byNewest)
   }
   async followersClosed(workflow: string, readClosed: ReadClosed): Promise<number> {
     const read = await readClosed()

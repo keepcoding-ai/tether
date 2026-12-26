@@ -378,7 +378,15 @@ export const Summary = z.object({
   ask: z.object({ at: At, calls: z.number().int().min(1).optional() }).optional(),
   /** How many versions written on this machine lost to another one's and wait for the person to choose; they are in `withYou` too, and in `askSince`. Put in as the summary leaves the store, never stored: only this machine has them. */
   choices: z.number().int().min(1).optional(),
+  /**
+   * What the issue names and this machine does not have (away-rules.ts): the owner and whom it is for, when they are agents of
+   * another machine; the channel and the desk, by the name they have there; how many things are in use on other machines. Absent
+   * when all of it is here.
+   */
+  away: z.object({ owner: z.literal(true).optional(), to: z.literal(true).optional(), channel: z.string().optional(), desk: z.string().optional(), used: z.number().int().min(1).optional() }).optional(),
 })
+/** Something of the issue in use on another machine, or on this one at a place it no longer knows (`lost`): what can be said of it, with no address. */
+export const UsedAway = z.object({ id: Used.shape.id, text: z.string(), kind: Used.shape.kind, lost: z.literal(true).optional() })
 
 /**
  * What the clock of the impediments keeps of an open issue, so that it reads no items.json to know when to call. `since` of a hold:
@@ -446,6 +454,8 @@ export const IssueDocument = z.object({
   workflow: z.array(WfRule).optional(), dev: z.array(Deviation).optional(), wf: Wf.optional(),
   /** What the issue uses on the machine; absent when a document has none. */
   used: z.array(Used).optional(),
+  /** What it has in use and cannot be cleaned from here; absent when nothing. */
+  usedAway: z.array(UsedAway).optional(),
   /** True when a model the rules were copied from (`wf.from`) is no shared workflow any more: the screen says "já apagado". Looked at (one stat per model) only when a read is made of an issue that follows one. */
   modelGone: z.literal(true).optional(),
   /** The attachments folder at read time; absent when a read did not look. */
@@ -695,8 +705,9 @@ export type Yours = z.infer<typeof Yours>
 export type Deliverable = z.infer<typeof Deliverable>
 export type Check = z.infer<typeof Check>
 export type ItemsDoc = z.infer<typeof ItemsDoc>
-/** `deskName`: the desk it is in, by name, when that desk is of another machine; there is no `desk` then. No file keeps it as such. */
-export type Issue = z.infer<typeof Issue> & { deskName?: string }
+/** `deskName`: the desk it is in, by name, when that desk is of another machine; there is no `desk` then. `away`: as in `Summary`. No file keeps them as such. */
+export type Issue = z.infer<typeof Issue> & { deskName?: string; away?: Summary['away'] }
+export type UsedAway = z.infer<typeof UsedAway>
 export type SummaryPause = z.infer<typeof SummaryPause>
 export type Pause = z.infer<typeof Pause>
 export type VisionChange = z.infer<typeof VisionChange>

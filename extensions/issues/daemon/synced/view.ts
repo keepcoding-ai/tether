@@ -6,10 +6,11 @@ import { machineMark, summaryOf } from '../../rules.ts'
 import { derivePlan } from '../../plan-walk.ts'
 import { watchOf } from '../../hold-watch.ts'
 import type { Issue, ItemsDoc, Summary, Watch } from '../../schema.ts'
+import { awayOf } from '../../away-rules.ts'
 import { filesOf, type FilePart } from './files.ts'
 import type { Dated, IssueLocal } from './local.ts'
 
-/** The names a channel and a desk go by, for the machine that has neither. */
+/** The names a channel and a desk go by, for the machine that has neither. A channel with no name here does not exist here. */
 export interface PlaceNames { channel?(id: string): string | undefined; desk?(id: string): string | undefined }
 
 export interface View {
@@ -46,16 +47,24 @@ type Filed = { id: string; file?: string | undefined }
 const refiled = <T extends Filed>(items: readonly T[], name: (item: T) => string | undefined): T[] =>
   items.map((i) => { const file = i.file === undefined ? undefined : name(i); return file === undefined || file === i.file ? i : { ...i, file } })
 
-/** The issue its files make here; undefined when it has no `registro.json`: it is still arriving. */
-export function openView(id: string, texts: ReadonlyMap<string, string>, local: IssueLocal): View | undefined {
+/** The issue its files make here; undefined when it has no `registro.json`: it is still arriving. `self`: this machine. */
+export function openView(id: string, texts: ReadonlyMap<string, string>, local: IssueLocal, self: string): View | undefined {
   const place = texts.get(PLACE)
-  const mounted = mount(id, place === undefined ? texts : new Map([...texts, [PLACE, deskIn(place, true)]]), local)
+  const mounted = mount(id, place === undefined ? texts : new Map([...texts, [PLACE, deskIn(place, true)]]), local, self)
   if (!mounted) return undefined
   const parts: MountedIssue = { ...mounted, issue: later(mounted.issue, local.issueStamp), doc: later(mounted.doc, local.docStamp) }
   const { files, problems } = filesOf(parts)
   const names = new Map(files.map((f) => [f.id, f.name]))
   const { desk, ...bare } = parts.issue
-  const issue: Issue = desk === undefined ? bare : local.desk?.name === desk ? { ...bare, desk: local.desk.id } : { ...bare, deskName: desk }
+  const deskHere = desk !== undefined && local.desk?.name === desk
+  const other = (machine: string | undefined): true | undefined => (machine !== undefined && machine !== self ? true : undefined)
+  const away = awayOf({
+    owner: other(parts.panes.owner), to: other(parts.panes.to), desk: deskHere ? undefined : desk,
+    // Whether the channel is here changes with no change in the issue: memory.ts takes this out as the summary leaves, when it is.
+    channel: bare.channel === undefined ? undefined : parts.names[bare.channel] ?? bare.channel,
+    used: parts.elsewhere.filter((u) => u.state === 'in-use' && u.machine !== self).length,
+  })
+  const issue: Issue = { ...bare, ...(desk === undefined ? {} : deskHere ? { desk: local.desk!.id } : { deskName: desk }), ...(away ? { away } : {}) }
   const nameOf = (i: Filed): string | undefined => names.get(i.file!)
   const doc: ItemsDoc = { ...parts.doc, deliverables: refiled(parts.doc.deliverables, nameOf), used: refiled(parts.doc.used, nameOf) }
   const plan = derivePlan(doc.plan)
@@ -68,7 +77,9 @@ export function changesOf(view: View, after: After, here: Here, names: PlaceName
   const { parts, local } = view
   const kept = after.issue.desk === view.issue.desk && after.issue.deskName === view.issue.deskName
   const deskName = kept ? parts.issue.desk : after.issue.desk === undefined ? undefined : names.desk?.(after.issue.desk) || after.issue.desk
-  const { desk: _, deskName: _away, ...bare } = after.issue
+  const { desk: _, deskName: _name, away, ...bare } = after.issue
+  // An agent that was away and is not any more was named again here, even by the same id.
+  const paneOf = (key: 'owner' | 'to'): string | undefined => (after.issue[key] === view.issue[key] && away?.[key] === view.issue.away?.[key] ? parts.panes[key] : here.machine)
   const channel = after.issue.channel
   const channelName = channel === undefined || channel === view.issue.channel ? undefined : names.channel?.(channel)
   /** What an item pointed to stays as the part says it; a new one is the attachment of that name. */
@@ -80,6 +91,7 @@ export function changesOf(view: View, after: After, here: Here, names: PlaceName
     issue: { ...bare, ...(deskName === undefined ? {} : { desk: deskName }) }, description: after.description,
     doc: { ...after.doc, deliverables: refiled(after.doc.deliverables, backOf(parts.doc.deliverables, view.doc.deliverables)), used: refiled(after.doc.used, backOf(parts.doc.used, view.doc.used)) },
     ...(after.blocks ? { blocks: after.blocks } : {}),
+    panes: { owner: paneOf('owner'), to: paneOf('to') },
     names: { ...(channelName ? { [channel!]: channelName } : {}), ...(deskName === undefined || kept ? {} : { [deskName]: deskName }) },
   }, here)
   const place = write.get(PLACE)

@@ -34,7 +34,7 @@ import { applyOutline } from '../../outline-rules.ts'
 import { idOfPath, isIssuePart, NUMBER, PLACE, RECORD, split, type Here, type PartProblem } from '../../parts-rules.ts'
 import type { ActResult } from '../../plan-rules.ts'
 import { entryOf, idMark, ISSUE_ID_RE, IssueError, ITEM_ID_RE, machineMark, markStarted, newIssueId, openIssue, touched, USER, type Stamp, type Who } from '../../rules.ts'
-import { emptyItems, type ActivityEntry, type Issue, type IssueEvent, type ItemsDoc, type Summary } from '../../schema.ts'
+import { emptyItems, type ActivityEntry, type Issue, type IssueEvent, type ItemsDoc, type Summary, type UsedAway } from '../../schema.ts'
 import { setRules } from '../../workflow-rules.ts'
 import { attachFail, wantPlainName } from '../list-query.ts'
 import { INDEX_FLUSH_MS, type Acted, type IssuesStore, type StoreOptions } from '../store.ts'
@@ -107,7 +107,7 @@ export function openSyncedIssuesStore(opts: SyncedStoreOptions): SyncedIssuesSto
   const log = opts.log ?? ((): void => {})
   const names = opts.names ?? {}
   const local = openLocalArea({ io, home: opts.home, now, log })
-  const memory = new IssueMemory({ now, log, ...(opts.ask ? { ask: opts.ask } : {}) })
+  const memory = new IssueMemory({ now, log, ...(opts.ask ? { ask: opts.ask } : {}), ...(names.channel ? { hasChannel: (id: string) => names.channel!(id) !== undefined } : {}) })
   const listeners = new Set<(e: IssueEvent) => void>()
   const queue = createKeyedQueue()
   /** The issues in use, the last used at the end. */
@@ -167,7 +167,7 @@ export function openSyncedIssuesStore(opts: SyncedStoreOptions): SyncedIssuesSto
     if (!isWhole(files)) return undefined
     const print = printOf(files)
     if (last?.print === print) return { ...last, files }
-    const view = openView(id, files.texts, held.get(id)?.view.local ?? memory.get(id)?.open?.local ?? await local.read(id))
+    const view = openView(id, files.texts, held.get(id)?.view.local ?? memory.get(id)?.open?.local ?? await local.read(id), machine)
     return view && { files, print, view }
   }
 
@@ -192,7 +192,7 @@ export function openSyncedIssuesStore(opts: SyncedStoreOptions): SyncedIssuesSto
     if (!news && (same || (starting && floor === found.view.local.floor)) && print === found.print) { remember(id, found, { hold }); return found }
     const was = found.view.local
     const next: IssueLocal = { ...was, rev: was.rev + 1, ...(floor === undefined ? {} : { floor }) }
-    const view = openView(id, files.texts, next)!
+    const view = openView(id, files.texts, next, machine)!
     const loaded = { files, print, view }
     remember(id, loaded, { hold })
     tellProblems(id, view.problems, known?.problems)
@@ -260,7 +260,7 @@ export function openSyncedIssuesStore(opts: SyncedStoreOptions): SyncedIssuesSto
         // A window may still have it as it was: what changed with nobody here to tell it counts as an arrival.
         const missed = known !== undefined && known.every((r) => r.print !== found.print)
         const next = { ...found.view.local, rev: found.view.local.rev + 1 }
-        remember(id, missed ? { ...found, view: openView(id, found.files.texts, next)! } : found, { hold: false, own })
+        remember(id, missed ? { ...found, view: openView(id, found.files.texts, next, machine)! } : found, { hold: false, own })
         tellProblems(id, found.view.problems)
         if (missed) { await keepLocal(id, next, found.view.local); await settled(id, found) }
       } catch (e) {
@@ -430,9 +430,9 @@ export function openSyncedIssuesStore(opts: SyncedStoreOptions): SyncedIssuesSto
 
   /** The view after a write, dated by the act also when no part says so. */
   function viewAfter(id: string, files: FolderFiles, after: Pick<After, 'issue' | 'doc'>, kept: IssueLocal): View {
-    const view = openView(id, files.texts, kept)!
+    const view = openView(id, files.texts, kept, machine)!
     const [issueLate, docLate] = [after.issue.updated > view.issue.updated, after.doc.updated > view.doc.updated]
-    return !issueLate && !docLate ? view : openView(id, files.texts, { ...kept, ...(issueLate ? { issueStamp: datedBy(after.issue) } : {}), ...(docLate ? { docStamp: datedBy(after.doc) } : {}) })!
+    return !issueLate && !docLate ? view : openView(id, files.texts, { ...kept, ...(issueLate ? { issueStamp: datedBy(after.issue) } : {}), ...(docLate ? { docStamp: datedBy(after.doc) } : {}) }, machine)!
   }
 
   /** One act: `apply` gives what it leaves to write, or undefined when it changes nothing. It runs again when the issue changed under it. */
@@ -491,7 +491,7 @@ export function openSyncedIssuesStore(opts: SyncedStoreOptions): SyncedIssuesSto
       const place = left.includes(PLACE) ? cur.view.local.desk : kept.desk
       const next: IssueLocal = { ...rest, rev: cur.view.local.rev + 1, ...(place ? { desk: place } : {}) }
       const files = await folders.read(id)
-      const view = openView(id, files.texts, next)
+      const view = openView(id, files.texts, next, machine)
       if (view) {
         remember(id, { files, print: printOf(files), view })
         await keepLocal(id, next, undefined)
@@ -537,7 +537,7 @@ export function openSyncedIssuesStore(opts: SyncedStoreOptions): SyncedIssuesSto
     }
     await conflicts.note(id, { lost: p.same, path: p.path, was: p.standing ?? null, text: write.get(p.path) ?? null, entry })
     // The issue is dated by its parts, and the one that goes may have been the latest of them.
-    const dated = write.size === 0 ? cur.view : openView(id, new Map([...cur.files.texts, ...write]), cur.view.local)!
+    const dated = write.size === 0 ? cur.view : openView(id, new Map([...cur.files.texts, ...write]), cur.view.local, machine)!
     return {
       issue: { ...issue, ...datedBy(dated.issue) }, description, doc: { ...doc, ...datedBy(dated.doc), rev: doc.rev + 1 }, ...NOTHING, entries: [entry], itemEntries: [], files: true, body: true, more: write, others,
       undo: () => conflicts.drop(id),
@@ -548,7 +548,7 @@ export function openSyncedIssuesStore(opts: SyncedStoreOptions): SyncedIssuesSto
         await conflicts.drop(id).catch((e: unknown) => log(`issues: a anotação da escolha feita em ${id} ficou: ${reasonOf(e)}`))
         const now = held.get(id)!
         const { files } = await sift(id, now)
-        if (files !== now.files) remember(id, { files, print: printOf(files), view: openView(id, files.texts, now.view.local)! })
+        if (files !== now.files) remember(id, { files, print: printOf(files), view: openView(id, files.texts, now.view.local, machine)! })
       },
     }
   })
@@ -598,7 +598,10 @@ export function openSyncedIssuesStore(opts: SyncedStoreOptions): SyncedIssuesSto
       return { ...await memory.list(q, closedOnes), broken: unread.size }
     },
 
-    get: (id) => reading(id, ({ view }) => ({ issue: view.issue, description: view.description, doc: docNow(view.doc), summary: memory.shown(view.summary) })),
+    get: (id) => reading(id, ({ view }) => {
+      const usedAway = view.parts.elsewhere.filter((u) => u.state === 'in-use').map(({ id: u, text, kind, machine: at }): UsedAway => ({ id: u, text, kind, ...(at === machine ? { lost: true as const } : {}) }))
+      return { issue: view.issue, description: view.description, doc: docNow(view.doc), summary: memory.shown(view.summary), ...(usedAway.length > 0 ? { usedAway } : {}) }
+    }),
 
     // One creation at a time: the number and the id are taken here, and the others only see the issue when it is whole.
     create: (input, who) => queue('\0create', async () => {
@@ -629,7 +632,7 @@ export function openSyncedIssuesStore(opts: SyncedStoreOptions): SyncedIssuesSto
       const at = (path: string): [string, string] => [folders.path(id, path), parts.get(path)!]
       await synced.writeNew([...[...parts.keys()].filter((p) => p !== RECORD).map(at), newActivity(activityDir(id), machine, entries), at(RECORD)])
       const files: FolderFiles = { texts: parts, seen: new Map(), others: new Map(), machines: new Set([machine]) }
-      const view = openView(id, parts, kept)!
+      const view = openView(id, parts, kept, machine)!
       remember(id, { files, print: printOf(files), view })
       creating = undefined
       // Nobody has it open yet: the items are not worth sending.

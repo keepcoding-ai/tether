@@ -11,7 +11,7 @@ import type { Result } from '../clean/remove.ts'
 import { cut, IssueError, quoted, USER, type Who } from '../rules.ts'
 import type { ArgsOf, Issue, ItemsDoc, Summary, Used } from '../schema.ts'
 import { covers, endUsed, isPathKind, localPath, type UsedEnd } from '../used-rules.ts'
-import { issueNo, issueRef, issueThe, usedKind, usedState } from '../words.ts'
+import { AWAY, issueNo, issueRef, issueThe, usedKind, usedState } from '../words.ts'
 import { ownersOf } from './clean-holders.ts'
 import type { Cleaner } from './clean-run.ts'
 import { failureWords, heldWords, NOT_KNOWN, recordWords, refusalWords, type Reason } from './clean-words.ts'
@@ -24,10 +24,12 @@ const things = (n: number): string => `${n} ${n === 1 ? 'coisa' : 'coisas'}`
 
 // ---- what is asked ---------------------------------------------------------------------------
 
-function guardOwner(issue: Issue, by: Who): void {
+/** A closed issue with something in use here was closed on another machine, and it is still cleaned on this one. */
+function guardOwner(issue: Issue, doc: ItemsDoc, by: Who): void {
   const no = issueThe(issue)
+  if (issue.away?.owner) throw new IssueError('not-owner', `o dono da ${no}, ${issue.ownerName ?? issue.owner}, ${AWAY.agent}; para limpar o que ela usa aqui, fique com ela antes, com \`set\` e owner`)
   if (by.id === USER || issue.owner === undefined || by.id !== issue.owner) throw new IssueError('not-owner', `só o dono limpa o que a ${no} usa na máquina${issue.owner === undefined ? ', e ela está sem dono; dê-a a um agente com `set` e owner' : `, e é ${issue.ownerName ?? issue.owner}; fale com ele`}`)
-  if (issue.closedAt !== undefined) throw new IssueError('bad-state', `${no} está fechada e não tem mais nada em uso; reabra com \`reopen\` se ainda há o que devolver`)
+  if (issue.closedAt !== undefined && !doc.used.some((u) => u.state === 'in-use')) throw new IssueError('bad-state', `${no} está fechada e não tem mais nada em uso; reabra com \`reopen\` se ainda há o que devolver`)
 }
 
 /** The entries in use a call means. */
@@ -74,13 +76,13 @@ function panesPlaces(ctx: IssuesCtx): string[] {
   return [...new Set(all.filter((p): p is string => typeof p === 'string' && isAbsolute(p)).map((p) => resolve(p)))].filter((p) => !['relative', 'bad-name'].includes(addressRefusal(p)?.code ?? ''))
 }
 
-/** What the other open issues have in use, the paused ones included. */
+/** What the other issues have in use here, the paused ones included, and the closed ones: closed on another machine, one may still use things here. */
 async function othersOf(ctx: IssuesCtx, mine: string): Promise<Others[]> {
   const found = new Map<string, Summary>()
   for (const pause of [undefined, 'any' as const]) {
     let cursor: string | undefined
     do {
-      const page = await ctx.store.list({ limit: 200, ...(pause ? { pause } : {}), ...(cursor ? { cursor } : {}) })
+      const page = await ctx.store.list({ limit: 200, closed: true, ...(pause ? { pause } : {}), ...(cursor ? { cursor } : {}) })
       for (const s of page.issues) if (s.used !== undefined && s.id !== mine) found.set(s.id, s)
       cursor = page.next
     } while (cursor)
@@ -152,7 +154,7 @@ function conclude(d: Done, r: Result | undefined, held: ReturnType<typeof heldWo
 async function work(ctx: IssuesCtx, cleaner: Cleaner, by: Who, id: string, asked: readonly Used[], keeps: ReadonlyMap<string, string[]>): Promise<Outcome> {
   // The line may have taken long: what is true now is what counts.
   const { issue, doc } = await ctx.store.get(id)
-  guardOwner(issue, by)
+  guardOwner(issue, doc, by)
   const done = asked.map((used): Done => ({ used, notes: [], kept: [] }))
   const ready: Done[] = []
   for (const d of done) {
@@ -245,7 +247,7 @@ function lateWords(o: Outcome): string {
 export async function cleanMachine(ctx: IssuesCtx, by: Who, a: CleanArgs): Promise<VerbResult> {
   const { id } = await resolveIssue(ctx, a.issue)
   const { issue, doc } = await ctx.store.get(id)
-  guardOwner(issue, by)
+  guardOwner(issue, doc, by)
   const picked = chosen(doc, a)
   const targets = picked.filter((u) => isPathKind(u.kind))
   const rest = picked.filter((u) => !isPathKind(u.kind))

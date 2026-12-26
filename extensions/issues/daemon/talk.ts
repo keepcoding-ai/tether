@@ -8,6 +8,7 @@ import { attachmentName } from '../../../app/shared/tether-url.ts'
 import { IssueError, isTopicId, issueUrl, ITEM_ID_RE, listOf, USER, type Who } from '../rules.ts'
 import type { ArgsOf } from '../schema.ts'
 import { issueNo, issueRef } from '../words.ts'
+import { ownerHere } from '../away-rules.ts'
 import { aboutIssue } from './notify.ts'
 import { linkTo, resolveAgent, resolveIssue, type IssuesCtx } from './ops.ts'
 
@@ -34,7 +35,7 @@ export const citedQuestions = (body: string): string[] => [...new Set(questionsI
 export async function digestNote(ctx: IssuesCtx, agent: string, cites: readonly string[], tools: boolean): Promise<string | undefined> {
   const cited = new Map(cites.flatMap((url) => questionsIn(url)).map((q) => [issueUrl(q.id, q.item), q]))
   if (cited.size === 0) return undefined
-  const mine = new Set((await ctx.store.list({ owner: agent, limit: 200 })).issues.map((s) => s.id))
+  const mine = new Set((await ctx.store.list({ owner: agent, limit: 200 })).issues.flatMap((s) => (ownerHere(s) === undefined ? [] : [s.id])))
   const open: { id: string; number: number; item: string }[] = []
   for (const { id, item } of cited.values()) {
     if (!mine.has(id)) continue
@@ -56,7 +57,7 @@ export async function withQuestionNotes(ctx: IssuesCtx, agent: string, body: str
   const lines = body.split('\n').map((line) => ({ line, cited: questionsIn(line) }))
   const cited = new Map(lines.flatMap((l) => l.cited).map((q) => [issueUrl(q.id, q.item), q]))
   if (cited.size === 0) return body
-  const mine = new Set((await ctx.store.list({ owner: agent, limit: 200 })).issues.map((s) => s.id))
+  const mine = new Set((await ctx.store.list({ owner: agent, limit: 200 })).issues.flatMap((s) => (ownerHere(s) === undefined ? [] : [s.id])))
   const notes = new Map<string, string>()
   for (const [url, { id, item }] of [...cited].slice(0, MOST_NOTED)) {
     if (!mine.has(id)) continue

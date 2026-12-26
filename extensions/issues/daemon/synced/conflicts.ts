@@ -108,7 +108,7 @@ export function openConflicts(o: {
     const here = of('standing', view.problems.find((p) => p.path === path))
     if (here) return here
     if (written === undefined) return { side: 'written', kind: 'unreadable', why: `${path} não é um texto` }
-    return of('written', openView(view.issue.id, new Map([...files.texts, [path, written]]), view.local)?.problems.find((p) => p.path === path))
+    return of('written', openView(view.issue.id, new Map([...files.texts, [path, written]]), view.local, machine)?.problems.find((p) => p.path === path))
   }
 
   /** The attachment the lost bytes become; made again after a cut, it is the same one. */
@@ -197,7 +197,7 @@ export function openConflicts(o: {
         try {
           if (BYTES.test(one.path)) {
             files = await keepBytes(view, files, one, stamp)
-            view = openView(id, files.texts, view.local)!
+            view = openView(id, files.texts, view.local, machine)!
             await synced.settle(one.id)
             continue
           }
@@ -214,7 +214,7 @@ export function openConflicts(o: {
             if (wrote.moved !== undefined) throw new Error('a parte mudou nesse instante')
             if (wrote.failed !== undefined) throw wrote.failed
             files = withWritten(files, parts)
-            view = openView(id, files.texts, view.local)!
+            view = openView(id, files.texts, view.local, machine)!
           }
           if (rule.ask) { left.push({ lost: one, text }); continue }
           if (rule.said) {

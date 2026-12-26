@@ -12,7 +12,8 @@ import type { TetherDaemon, VerbCaller, VerbResult } from '../../../src/daemon/e
 import { fail, failOf, ok } from '../../channels/daemon/verbs/common.ts'
 import { VERB_NS } from '../manifest.ts'
 import { OUTLINE_HELP } from '../outline-rules.ts'
-import { issueNo, issueThe, STAGE_MANY, STAGE_NAME } from '../words.ts'
+import { ownerHere } from '../away-rules.ts'
+import { issueNo, issueThe, STAGE_MANY, STAGE_NAME, usedAwayWords } from '../words.ts'
 import { cut, issueUrl, openWorkLines, PAUSE_NAME, type Who } from '../rules.ts'
 import { everyWords, whenWords } from '../hold-view.ts'
 import { ARGS, readArgs, STAGES, type ArgsName, type ArgsOf, type Hold, type Summary } from '../schema.ts'
@@ -20,7 +21,7 @@ import { endedWords } from '../used-rules.ts'
 import { CLEAN_VERB } from './clean.ts'
 import { inputSchemaOf } from '../../../src/core/json-schema.ts'
 import * as ops from './ops.ts'
-import { ACTIVITY_LINES, activityText, agentText, defaultRead, fullRead, hasPlanLines, itemText, PLAN_LEGEND, sectionText, toText } from './read-view.ts'
+import { ACTIVITY_LINES, activityText, defaultRead, fullRead, hasPlanLines, itemText, ownerText, PLAN_LEGEND, sectionText, toText } from './read-view.ts'
 import type { ListPage } from './store.ts'
 
 /** The verbs of the agents: `activity` of ARGS is the screen's, and `read` covers it for them. */
@@ -116,7 +117,7 @@ const rowOf = (s: Summary): Record<string, unknown> => ({
 })
 
 function listLine(s: Summary): string {
-  const bits = [STAGE_NAME[s.stage], `dono ${agentText(s.owner, s.ownerName)}`, `para ${toText(s)}`, ...s.pause ? [`${PAUSE_NAME[s.pause.kind]}${s.pause.canReturn ? ' (pode voltar)' : ''}`] : [], ...s.withYou > 0 ? [`espera a pessoa: ${s.withYou}`] : [], ...s.tags.length > 0 ? [s.tags.join(', ')] : []]
+  const bits = [STAGE_NAME[s.stage], `dono ${ownerText(s)}`, `para ${toText(s)}`, ...s.pause ? [`${PAUSE_NAME[s.pause.kind]}${s.pause.canReturn ? ' (pode voltar)' : ''}`] : [], ...s.withYou > 0 ? [`espera a pessoa: ${s.withYou}`] : [], ...s.tags.length > 0 ? [s.tags.join(', ')] : []]
   return `${issueNo(s.number)} (${s.id}) ${JSON.stringify(s.title)} · ${bits.join(' · ')}${s.now ? ` · agora: ${cut(s.now, 80)}` : ''}`
 }
 
@@ -133,13 +134,13 @@ function listAnswer(page: ListPage): VerbResult {
 }
 
 /** The line that brings the role back, for the owner of an open issue, at the end of the plain read and of the whole-issue read only. */
-const conductorTail = (s: Pick<Summary, 'owner' | 'stage'>, by: Who): string => (s.owner === by.id && s.stage !== 'closed' ? `\n${CONDUCTOR_LINE}` : '')
+const conductorTail = (s: Pick<Summary, 'owner' | 'stage' | 'away'>, by: Who): string => (ownerHere(s) === by.id && s.stage !== 'closed' ? `\n${CONDUCTOR_LINE}` : '')
 
 async function readVerb(ctx: ops.IssuesCtx, by: Who, a: ArgsOf<'read'>): Promise<VerbResult> {
   const doc = await ops.readDocument(ctx, a.issue)
   const item = a.item ?? doc.item
   const extras = await ops.readExtras(ctx, doc.summary, doc)
-  const channel = await ops.channelLine(ctx, doc.summary.channel)
+  const channel = await ops.channelLine(ctx, doc.summary)
   if (a.all) {
     return ok(`${fullRead(doc, channel, extras)}${conductorTail(doc.summary, by)}`, { issue: doc.summary.id, number: doc.summary.number, rev: doc.rev, summary: doc.summary, questions: doc.questions, plan: doc.plan, yours: doc.yours, deliverables: doc.deliverables, workflow: doc.workflow, dev: doc.dev, used: doc.used ?? [], ...doc.wf ? { wf: doc.wf } : {}, ...doc.attachments?.length ? { attachments: doc.attachments } : {} })
   }
@@ -365,9 +366,10 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
     positional: ['issue', 'note'],
     async run(ctx, by, a) {
       const o = await ops.close(ctx, by, a)
+      const { used: there } = o.summary.away ?? {}
       const lines = openWorkLines(o.open)
       const r = answer(o)
-      return { ...r, text: lines.length > 0 ? `${r.text}\nFica em aberto: ${lines.join('; ')}.` : r.text, data: { ...r.data as object, open: { questions: o.open.questions.length, plan: o.open.plan.length, deliverables: o.open.deliverables.length, left: o.open.left.length } } }
+      return { ...r, text: `${lines.length > 0 ? `${r.text}\nFica em aberto: ${lines.join('; ')}.` : r.text}${there ? `\n${usedAwayWords(there)}; lá, a lista do que limpar continua.` : ''}`, data: { ...r.data as object, open: { questions: o.open.questions.length, plan: o.open.plan.length, deliverables: o.open.deliverables.length, left: o.open.left.length } } }
     },
   }),
   verb({

@@ -54,7 +54,7 @@ const item = (s: S, id: string, who: typeof ANA, args: Parameters<typeof applyIt
 const answer = (s: S, id: string, q: string, text: string, who = GUGA) => s.actOnItems(id, who, (doc, stamp) => resolveQuestion(doc, { item: q, answer: text }, stamp))
 const body = (s: S, id: string, description: string, who = GUGA) => s.actOnIssue(id, who, ({ issue }, stamp) => ({ ...setIssue(issue, { description: true }, stamp), description }))
 const seen = async (s: S, id: string) => {
-  const { issue: { desk: _, ...issue }, description, doc: { rev: _r, next: _n, ...doc } } = await s.get(id)
+  const { issue: { desk: _, away: _away, ...issue }, description, doc: { rev: _r, next: _n, ...doc } } = await s.get(id)
   return { issue, description, doc, attachments: await s.attachments(id), activity: (await s.activity(id, { limit: 200 })).map(({ n: _l, ...e }) => e) }
 }
 const only = async (s: S, id: string): Promise<Conflict> => { const all = await s.conflicts!(id); assert.equal(all.length, 1, JSON.stringify(all)); return all[0]! }

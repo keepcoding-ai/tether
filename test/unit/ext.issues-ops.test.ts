@@ -391,9 +391,9 @@ describe('the issue and the channel', () => {
     await ops.createIssue(ctx, ANA, { title: 'Deploy', channel: 'obra' })
     await ops.setProperties(ctx, GUGA, { issue: 1, owner: 'bia' })
     assert.deepEqual(fc.joins, ['a1@c_obra', 'b1@c_obra'])
-    assert.equal(await ops.channelLine(ctx, 'c_obra'), 'canal #obra')
+    assert.equal(await ops.channelLine(ctx, { channel: 'c_obra' }), 'canal #obra')
     rooms.c_obra!.closed = true
-    assert.equal(await ops.channelLine(ctx, 'c_obra'), 'canal #obra (fechado)')
-    assert.equal(await ops.channelLine(ctx, undefined), undefined)
+    assert.equal(await ops.channelLine(ctx, { channel: 'c_obra' }), 'canal #obra (fechado)')
+    assert.equal(await ops.channelLine(ctx, {}), undefined)
   })
 })

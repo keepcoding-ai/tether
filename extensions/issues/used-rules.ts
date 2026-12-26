@@ -9,14 +9,15 @@ import { commit, openDraft, record, type ActResult, type Draft } from './plan-ru
 import { derivePlan, type PlanView } from './plan-walk.ts'
 import { cut, IssueError, ITEM_MARK, itemId, LIMITS, longText, quoted, touched, USER, wantLine, type Stamp } from './rules.ts'
 import type { ArgsOf, Issue, ItemsDoc, Used } from './schema.ts'
-import { issueThe, usedKind, usedState } from './words.ts'
+import { ownerHere } from './away-rules.ts'
+import { AWAY, issueThe, usedKind, usedState } from './words.ts'
 
 export const USED_LIMITS = { /** Characters of the kind: a word or two. */ kind: 40, where: 500, /** Entries in use at once. */ inUse: 100 } as const
 
 type NewUsed = Extract<NonNullable<ArgsOf<'resource'>['add']>, readonly unknown[]>[number]
 type UsedArgs = Omit<ArgsOf<'resource'>, 'issue'>
 /** The issue as a refusal names it and its owner; by its id while it has no number. */
-type Named = Pick<Issue, 'number' | 'owner' | 'ownerName'> & { id?: string }
+type Named = Pick<Issue, 'number' | 'owner' | 'ownerName' | 'away'> & { id?: string }
 /** What a call did, with the entries a newly linked folder took in (they left the list). */
 export interface UsedResult extends ActResult { tookIn: { id: string; text: string; into: string }[] }
 
@@ -321,20 +322,24 @@ export function closeUsed(doc: ItemsDoc, issue: Named, stamp: Stamp, ownerThere:
   if (used.length === 0) return undefined
   if (stamp.by === USER && !ownerThere) return endUsed(doc, stamp, used.map((u) => ({ id: u.id, state: 'left', left: NO_AGENT_LEFT })))
   const owner = issue.ownerName || issue.owner
-  const next = stamp.by === issue.owner ? `Antes de fechar, devolva: ${cleanWords(used)}`
+  const next = stamp.by === ownerHere(issue) ? `Antes de fechar, devolva: ${cleanWords(used)}`
     : ownerThere ? `Quem limpa é o dono, ${owner}; fale com ele e feche depois`
-      : `${owner === undefined ? 'A issue está sem dono' : `O dono, ${owner}, não existe mais`}: fique com ela antes, com \`set\` e owner, limpe e então feche`
+      : `${owner === undefined ? 'A issue está sem dono' : `O dono, ${owner}, ${issue.away?.owner ? AWAY.agent : 'não existe mais'}`}: fique com ela antes, com \`set\` e owner, limpe e então feche`
   throw new IssueError('in-use', `${issueThe(issue)} não fecha com ${used.length} ${used.length === 1 ? 'coisa' : 'coisas'} em uso na máquina: ${some(used.map(placed))}. ${next}`)
 }
 
 // ---- the verb --------------------------------------------------------------------------------
 
-/** Only the owner writes what the issue uses, and only while it is open. */
-function guardOwner(issue: Named & Pick<Issue, 'closedAt'>, stamp: Stamp): void {
+/**
+ * Only the owner writes what the issue uses, and only while it is open. `ending`: it says how something ended,
+ * which a closed issue still takes: closed on another machine, it may have things in use on this one.
+ */
+function guardOwner(issue: Named & Pick<Issue, 'closedAt'>, stamp: Stamp, ending: boolean): void {
   const no = issueThe(issue)
   if (issue.owner === undefined) throw new IssueError('not-owner', `a ${no} está sem dono, e só o dono vincula o que ela usa; dê a issue a um agente com \`set\` e owner`)
+  if (issue.away?.owner) throw new IssueError('not-owner', `o dono da ${no}, ${issue.ownerName ?? issue.owner}, ${AWAY.agent}; para cuidar do que ela usa aqui, fique com ela antes, com \`set\` e owner`)
   if (stamp.by === USER || stamp.by !== issue.owner) throw new IssueError('not-owner', `só o dono da ${no}, ${issue.ownerName ?? issue.owner}, vincula, muda ou tira o que ela usa; fale com ele`)
-  if (issue.closedAt !== undefined) throw new IssueError('bad-state', `${no} está fechada e o que ela usa não muda; reabra com \`reopen\` se ainda há o que fazer`)
+  if (issue.closedAt !== undefined && !ending) throw new IssueError('bad-state', `${no} está fechada e o que ela usa não muda; reabra com \`reopen\` se ainda há o que fazer`)
 }
 
 const LISTED = 5
@@ -343,7 +348,7 @@ const tookWords = (taken: UsedResult['tookIn']): string => (taken.length === 0 ?
 
 /** One call of the verb `resource`: link one or several, change some, say how some ended, or unlink some. Whole or nothing. */
 export function applyUsed(doc: ItemsDoc, args: UsedArgs, stamp: Stamp, issue: Named & Pick<Issue, 'closedAt'>): UsedResult {
-  guardOwner(issue, stamp)
+  guardOwner(issue, stamp, args.state !== undefined && args.state !== 'in-use')
   const { add, ids, remove, ...fields } = args
   const given = Object.entries(fields).filter(([, v]) => v !== undefined).map(([k]) => k)
   const d = openDraft(doc, stamp)

@@ -30,9 +30,9 @@ async function two<M extends Machine | MemoryMachine>(make: (id: string) => M) {
 }
 const item = (s: S, id: string, who: typeof ANA, args: Parameters<typeof applyItem>[1]) => s.actOnItems(id, who, (doc, stamp) => applyItem(doc, args, stamp))
 const outline = (s: S, id: string, text: string, under?: string) => s.actOnItems(id, ANA, (doc, stamp) => applyOutline(doc, { outline: text, ...(under ? { under } : {}) }, stamp))
-/** What travels of an issue. */
+/** What travels of an issue: `away` is each machine's own reading of it. */
 const seen = async (s: S, id: string) => {
-  const { issue: { desk: _, ...issue }, description, doc: { rev: _r, ...doc } } = await s.get(id)
+  const { issue: { desk: _, away: _away, ...issue }, description, doc: { rev: _r, ...doc } } = await s.get(id)
   return { issue, description, doc, attachments: await s.attachments(id), activity: (await s.activity(id)).map(({ n: _n, ...e }) => e) }
 }
 

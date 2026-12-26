@@ -33,7 +33,7 @@ const STAMP_KEYS = ['updated', 'updatedBy', 'updatedByName'] as const
 type StampKey = (typeof STAMP_KEYS)[number]
 const isStampKey = (key: string): boolean => (STAMP_KEYS as readonly string[]).includes(key)
 /** Where each property of the issue lives. Its stamp is not here: every part has one, and the issue's is the newest. Nor `deskName`: here the desk goes by `desk` and `names`. */
-const PROP_PART: Record<Exclude<keyof Issue, StampKey | 'deskName'>, string> = {
+const PROP_PART: Record<Exclude<keyof Issue, StampKey | 'deskName' | 'away'>, string> = {
   id: RECORD, title: RECORD, created: RECORD, openedBy: RECORD, openedByName: RECORD, extra: RECORD,
   number: NUMBER,
   started: STATE, pause: STATE, closedAt: STATE, closedBy: STATE, closedByName: STATE, closedNote: STATE,
@@ -78,7 +78,10 @@ export interface WholeIssue {
   blocks?: ReadonlyMap<string, string>
   /** The names of the channel and of the desk, by their ids, for the machine that has neither. */
   names?: Readonly<Record<string, string>>
+  /** The machine of the owner's pane and of the one it is for, when they are agents: an id of a pane means something only there. */
+  panes?: Panes
 }
+export interface Panes { owner?: string | undefined; to?: string | undefined }
 /** The machine that writes: its id, and the mark its order keys end with. */
 export interface Here { machine: string; mark: string }
 
@@ -91,6 +94,7 @@ type Raw = Record<string, unknown>
 export interface MountedIssue extends WholeIssue {
   blocks: ReadonlyMap<string, string>
   names: Readonly<Record<string, string>>
+  panes: Panes
   /** The machine the issue was born on. */
   machine?: string
   elsewhere: UsedElsewhere[]
@@ -164,7 +168,7 @@ function itemPart(item: AnyItem | WfRule, blocks: ReadonlyMap<string, string>): 
  * What each part of the issue says, by path, in the order to write them; without what only the parts know (the order, the machine,
  * what is gone) and without the stamp of those that have none of their own.
  */
-function contents({ issue, doc, blocks = new Map(), names = {} }: WholeIssue, pieces: Pieces): Map<string, Raw> {
+function contents({ issue, doc, blocks = new Map(), names = {}, panes = {} }: WholeIssue, pieces: Pieces, born?: string): Map<string, Raw> {
   for (const key of Object.keys(issue)) if (!Object.hasOwn(PROP_PART, key) && !isStampKey(key)) throw new Error(`issue parts: no part keeps the property "${key}" of the issue`)
   for (const key of Object.keys(doc)) if (!Object.hasOwn(DOC_KEYS, key)) throw new Error(`issue parts: no part keeps "${key}" of the items`)
   const out = new Map<string, Raw>()
@@ -181,6 +185,9 @@ function contents({ issue, doc, blocks = new Map(), names = {} }: WholeIssue, pi
   for (const prop of PROPS) if (issue[prop] !== undefined) props.get(PROP_PART[prop])![prop] = issue[prop]
   const nameOf = (id: string | undefined): string | undefined => (id === undefined ? undefined : own(names, id) as string | undefined)
   Object.assign(props.get(PLACE)!, present({ channelName: nameOf(issue.channel), deskName: nameOf(issue.desk) }))
+  // A pane with no machine said is of the one the issue was born on.
+  const paneOf = (id: string | undefined, machine: string | undefined): string | undefined => (id === undefined || id === USER || machine === born ? undefined : machine)
+  Object.assign(props.get(PEOPLE)!, present({ ownerMaquina: paneOf(issue.owner, panes.owner), toMaquina: paneOf(issue.to, panes.to) }))
   Object.assign(props.get(VISION)!, { text: pieces.vision })
   Object.assign(props.get(TEXT)!, { before: pieces.before, after: pieces.after })
   // An issue with no number yet (0) has no part for it.
@@ -292,9 +299,9 @@ export function highestIn(path: string, text: string): number {
 
 /**
  * The issue the parts make, in today's structures; undefined when `registro.json`, the last to be written, is not there. Tolerant:
- * what it cannot take is in `problems` and hides nothing else. `id` is the name of the issue's folder.
+ * what it cannot take is in `problems` and hides nothing else. `id` is the name of the issue's folder; `here`, this machine.
  */
-export function mount(id: string, parts: ReadonlyMap<string, string>, local: LocalState = emptyLocal()): MountedIssue | undefined {
+export function mount(id: string, parts: ReadonlyMap<string, string>, local: LocalState = emptyLocal(), self?: string): MountedIssue | undefined {
   if (!parts.has(RECORD)) return undefined
   const problems = new Map<string, PartProblem>()
   const report = (path: string, why: string): void => { if (!problems.has(path)) problems.set(path, { path, kind: 'unreadable', why }) }
@@ -354,7 +361,9 @@ export function mount(id: string, parts: ReadonlyMap<string, string>, local: Loc
       const step = readItem(PlanItem, isObject(part.hold) ? { ...part, hold: { ...hold, ...(called && called.hold === hold.at ? { woke: called.woke } : {}) } } : part, path)
       if (step) steps.set(item, step)
     } else if (kind === 'u') {
-      const here = own(local.used, item) as LocalState['used'][string] | undefined
+      const known = own(local.used, item) as LocalState['used'][string] | undefined
+      // Where the thing of another machine is cannot be known here, whatever this one has under the same id.
+      const here = self !== undefined && typeof part.maquina === 'string' && part.maquina !== self ? undefined : known
       const used = readItem(Used, part, path, here ? { ...here } : { where: '-' })
       if (used && here) lists.used.push(used)
       else if (used) { const { where: _, ...rest } = used; elsewhere.push({ ...rest, ...(typeof part.maquina === 'string' ? { machine: part.maquina } : {}) }) }
@@ -418,6 +427,12 @@ export function mount(id: string, parts: ReadonlyMap<string, string>, local: Loc
     if (of !== undefined && typeof name === 'string') names[of] = name
   }
   const record = raw.get(RECORD)
+  const born = typeof record?.maquina === 'string' ? record.maquina : undefined
+  const paneOf = (who: string | undefined, key: string): string | undefined => {
+    const machine = own(raw.get(PEOPLE), key)
+    return who === undefined || who === USER ? undefined : typeof machine === 'string' ? machine : born
+  }
+  const panes: Panes = { owner: paneOf(issue.owner, 'ownerMaquina'), to: paneOf(issue.to, 'toMaquina') }
   const floor = Number.isInteger(record?.piso) ? record!.piso as number : 1
   const by = docStamp?.updatedBy ?? issue.openedBy
   const doc: ItemsDoc = {
@@ -425,8 +440,8 @@ export function mount(id: string, parts: ReadonlyMap<string, string>, local: Loc
     ...lists, workflow, ...(wf ? { wf } : {}), rev: local.rev, next: Math.max(floor, local.floor ?? 1, highestNumber(parts, raw) + 1), ...(local.stopped ? { stopped: local.stopped } : {}),
   }
   return {
-    issue, description, doc, blocks, names, elsewhere, raw, local, problems: [...problems.values()].sort((a, b) => compare(a.path, b.path)),
-    ...(typeof record?.maquina === 'string' ? { machine: record.maquina } : {}),
+    issue, description, doc, blocks, names, panes, elsewhere, raw, local, problems: [...problems.values()].sort((a, b) => compare(a.path, b.path)),
+    ...(born === undefined ? {} : { machine: born }),
   }
 }
 
@@ -520,8 +535,10 @@ export function diff(before: MountedIssue, after: WholeIssue, here: Here): PartC
   // The rules say on the item that its block is gone.
   const bare = new Set(items.filter((i) => i.block !== true).map((i) => i.id))
   const blocks = new Map([...after.blocks ?? before.blocks].filter(([id]) => !bare.has(id)))
-  const was = contents(before, kept)
-  const now = contents({ ...after, blocks, names: { ...before.names, ...after.names } }, after.description === before.description ? kept : visionPieces(after.description))
+  // Whoever is named by this act was looked for here.
+  const panes: Panes = after.panes ?? { owner: after.issue.owner === before.issue.owner ? before.panes.owner : here.machine, to: after.issue.to === before.issue.to ? before.panes.to : here.machine }
+  const was = contents(before, kept, before.machine)
+  const now = contents({ ...after, blocks, panes, names: { ...before.names, ...after.names } }, after.description === before.description ? kept : visionPieces(after.description), before.machine)
 
   const problems = new Map(before.problems.map((p) => [p.path, p]))
   const guard = (path: string): void => {

@@ -18,6 +18,7 @@ import type { TetherDaemon } from '../../../src/daemon/ext-api.ts'
 import type { PollClock } from '../../channels/daemon/fanout.ts'
 import { CHECK_MINUTES, hearsEvent } from '../hold-view.ts'
 import { dueCalls, nextCallAt, ownerLine, stoppedAt, tellsTo, toLine, watchOf, writeCalls, type Call, type CallWorld, type MadeCall } from '../hold-watch.ts'
+import { ownerHere } from '../away-rules.ts'
 import { derivePlan } from '../plan-walk.ts'
 import { USER, type Who } from '../rules.ts'
 import type { Issue, IssueEvent, Resource, ResourceCheck, Summary, Watch } from '../schema.ts'
@@ -90,9 +91,9 @@ export interface HoldClock {
   /** The owner was told something of a held step by another way: if its pane is hibernated it is started, at the clock's pace. */
   wake(slotId: string): void
   /** The last check, since the tether started, of a resource as this issue waits for it: of the disk, the one of its owner's folder. An issue has one owner, so one reading per resource says it all. */
-  lastCheck(issue: Pick<Issue, 'owner'>, resource: Resource): ResourceCheck | undefined
+  lastCheck(issue: Pick<Issue, 'owner' | 'away'>, resource: Resource): ResourceCheck | undefined
   /** When the owner of an issue that stopped with nothing on the record will be asked (no `calls`), or last was; undefined when there is nothing to ask or nobody. From memory: complete once `ready`. */
-  ask(issue: Pick<Summary, 'owner' | 'pause'>, stopped: Watch['stopped']): Summary['ask']
+  ask(issue: Pick<Summary, 'owner' | 'pause' | 'away'>, stopped: Watch['stopped']): Summary['ask']
   /** Resolves when `ask` can answer: one small file read, started with the clock. Never rejects. */
   ready: Promise<void>
   /** For tests: resolves when nothing is being done. */
@@ -136,9 +137,10 @@ export function createHoldClock(o: HoldClockOptions): HoldClock {
 
   // ---- the panes -----------------------------------------------------------------------------
 
-  /** The owner, when it is an agent with a pane. */
-  const ownerOf = (issue: Pick<Issue, 'owner'>): string | undefined => {
-    const s = issue.owner === undefined || issue.owner === USER ? undefined : slots.get(issue.owner)
+  /** The owner, when it is an agent with a pane on this machine. */
+  const ownerOf = (issue: Pick<Issue, 'owner' | 'away'>): string | undefined => {
+    const id = ownerHere(issue)
+    const s = id === undefined || id === USER ? undefined : slots.get(id)
     return s && s.kind !== 'shell' ? s.slotId : undefined
   }
   /**
@@ -201,9 +203,9 @@ export function createHoldClock(o: HoldClockOptions): HoldClock {
   }
 
   /** The disk an issue's agent works in: the one of its owner's folder, the tether's home with no owner or no folder. */
-  const diskFor = (issue: Pick<Issue, 'owner'>): string => { const owner = ownerOf(issue); return diskOf((owner === undefined ? undefined : slots.get(owner)?.cwd) || o.home) }
+  const diskFor = (issue: Pick<Issue, 'owner' | 'away'>): string => { const owner = ownerOf(issue); return diskOf((owner === undefined ? undefined : slots.get(owner)?.cwd) || o.home) }
   /** What one check looks at: a resource of the machine, or one of its disks. */
-  const placeOf = (issue: Pick<Issue, 'owner'>, resource: Resource): string => (resource === 'disk' ? `disk ${diskFor(issue)}` : resource)
+  const placeOf = (issue: Pick<Issue, 'owner' | 'away'>, resource: Resource): string => (resource === 'disk' ? `disk ${diskFor(issue)}` : resource)
 
   async function look(resource: Resource, place: string): Promise<ResourceCheck | undefined> {
     try {
@@ -293,7 +295,7 @@ export function createHoldClock(o: HoldClockOptions): HoldClock {
     const ref = { id, number }
     if (owner !== undefined) await tell(owner, made.map((m) => ownerLine(after, m)), ref)
     const told = made.filter((m) => tellsTo(m, owner !== undefined))
-    if (told.length > 0 && after.to !== USER && after.to !== after.owner && slots.get(after.to)) {
+    if (told.length > 0 && !after.away?.to && after.to !== USER && after.to !== ownerHere(after) && slots.get(after.to)) {
       const name = owner === undefined ? undefined : after.ownerName || owner
       await tellTo(after.to, told.map((m) => toLine(after, m, name)), ref)
     }

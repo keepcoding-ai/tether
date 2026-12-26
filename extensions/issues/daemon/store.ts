@@ -45,7 +45,7 @@ import { canReturn, entryOf as activityEntry, ISSUE_ID_RE, IssueError, ITEM_ID_R
 import { issueNo } from '../words.ts'
 import {
   ActivityEntry, ClosedFile, emptyItems, IndexFile, issueFrontMatter, ItemsDoc, readIssue, readStoredJson,
-  type AppListArgs, type ArgsOf, type ChangedItem, type IndexEntry, type Issue, type IssueAttachment, type IssueEvent, type Stage, type Summary, type Watch, type Wf,
+  type AppListArgs, type ArgsOf, type ChangedItem, type IndexEntry, type Issue, type IssueAttachment, type IssueEvent, type Stage, type Summary, type UsedAway, type Watch, type Wf,
 } from '../schema.ts'
 import { attachFail, byNewest, haystackOf, pick, wantPlainName } from './list-query.ts'
 
@@ -95,7 +95,7 @@ export interface CreateInput {
 /** An open issue the clock follows. */
 export interface Watched { summary: Summary; watch: Watch }
 /** An issue as its files are now. */
-export interface IssueRecord { issue: Issue; description: string; doc: ItemsDoc; summary: Summary }
+export interface IssueRecord { issue: Issue; description: string; doc: ItemsDoc; summary: Summary; /** What it has in use where this machine cannot reach; absent when nothing. */ usedAway?: UsedAway[] }
 /** The same after an act. An act that changed nothing has no entries, nothing changed and nothing removed. */
 export interface Acted extends IssueRecord { changed: ChangedItem[]; removed: string[]; entries: ActivityEntry[] }
 /** An entry as read back; `n` is its line in the file (1-based), the cursor of `before`. */

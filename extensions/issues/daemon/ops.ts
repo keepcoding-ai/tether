@@ -29,6 +29,7 @@ import type { HoldClock } from './hold-clock.ts'
 import type { Notifier } from './notify.ts'
 import { asList, deviate, joinWf, modelWords, parseRules, parseWf, setRules, wfText } from '../workflow-rules.ts'
 import { ruleChanges } from '../wf-origin.ts'
+import { channelAway, channelHere, deskAway, ownerHere } from '../away-rules.ts'
 import { applyUsed, closeUsed, endedMilestones, endedWords, type EndedMilestone, type UsedResult } from '../used-rules.ts'
 import type { Cleaner } from './clean-run.ts'
 import { pauseLine, type ReadExtras } from './read-view.ts'
@@ -124,8 +125,10 @@ async function channelFilter(ctx: IssuesCtx, ref: string): Promise<string> {
 }
 
 /** The line `read` shows for the issue's channel, read live (never stored): the room, and "(fechado)" when it is closed. */
-export async function channelLine(ctx: IssuesCtx, channel: string | undefined): Promise<string | undefined> {
+export async function channelLine(ctx: IssuesCtx, { channel, away }: Pick<Summary, 'channel' | 'away'>): Promise<string | undefined> {
   if (!channel) return undefined
+  const gone = channelAway({ away })
+  if (gone) return `canal ${gone}`
   const ch = (await ctx.channels())?.store.get(channel)
   return ch ? `canal #${ch.name}${ch.closed ? ' (fechado)' : ''}` : `canal ${channel} (não encontrado; os canais podem estar desligados)`
 }
@@ -135,7 +138,7 @@ type SectionKey = (typeof LISTS)[number]
 
 export async function readDocument(ctx: IssuesCtx, ref: Ref): Promise<IssueDocument & { item?: string }> {
   const { id, item } = await resolveIssue(ctx, ref)
-  const { issue, summary, description, doc } = await ctx.store.get(id)
+  const { issue, summary, description, doc, usedAway } = await ctx.store.get(id)
   const { visionChange } = issue
   const { rev, questions, plan, yours, deliverables, workflow, dev, wf, used } = doc
   const attachments = await ctx.store.attachments(id)
@@ -144,7 +147,7 @@ export async function readDocument(ctx: IssuesCtx, ref: Ref): Promise<IssueDocum
   const waited = new Set(plan.flatMap((i) => i.hold?.wait.resource ?? []))
   const checks = [...waited].flatMap((r) => ctx.clock?.lastCheck(summary, r) ?? [])
   const { ask } = summary
-  return { summary, description, ...(visionChange ? { visionChange } : {}), rev, questions, plan, yours, deliverables, workflow, dev, used, ...(wf === undefined ? {} : { wf }), ...(gone ? { modelGone: true as const } : {}), attachments, ...(checks.length > 0 ? { checks } : {}), ...(ask ? { ask: { rev, at: ask.at, calls: ask.calls ?? 0 } } : {}), ...(item === undefined ? {} : { item }) }
+  return { summary, description, ...(visionChange ? { visionChange } : {}), rev, questions, plan, yours, deliverables, workflow, dev, used, ...(usedAway ? { usedAway } : {}), ...(wf === undefined ? {} : { wf }), ...(gone ? { modelGone: true as const } : {}), attachments, ...(checks.length > 0 ? { checks } : {}), ...(ask ? { ask: { rev, at: ask.at, calls: ask.calls ?? 0 } } : {}), ...(item === undefined ? {} : { item }) }
 }
 
 export async function readActivity(ctx: IssuesCtx, a: ArgsOf<'activity'>): Promise<ActivityRead[]> {
@@ -172,7 +175,8 @@ function finish(ctx: IssuesCtx, r: Acted, ended: EndedMilestone[] = []): ActOutc
   const words = endedWords(ended)
   ctx.notifier.tell(r.issue, r.entries, { ...approvalFacts(r.issue, r.doc, derivePlan(r.doc.plan)), ...(words ? { ended: words } : {}) })
   // The answer a step was waiting for: a hibernated owner comes back to it, as for any review of an impediment.
-  const { owner, pause } = r.issue
+  const { pause } = r.issue
+  const owner = ownerHere(r.issue)
   if (owner !== undefined && owner !== USER && !pause && r.entries.some((e) => e.act === 'resolve' && e.by !== owner && e.item !== undefined && stepsByQuestion(r.doc.plan).has(e.item))) ctx.clock?.wake(owner)
   return { acted: r.entries.length > 0, summary: r.summary, rev: r.doc.rev, items: r.changed, removed: r.removed, entries: r.entries, ...(ended.length > 0 ? { ended } : {}) }
 }
@@ -279,8 +283,8 @@ async function noteFailure(ctx: IssuesCtx, id: string, text: string): Promise<vo
   await ctx.store.actOnIssue(id, TETHER_AUTHOR, ({ issue }, stamp) => ({ issue: { ...issue, ...touched(stamp) }, entries: [entryOf(stamp, 'channel', text)] })).catch(() => undefined)
 }
 
-/** The agent that carries the issue, when there is one (the person is no member of a channel by joining). */
-const agentOwnerOf = (s: Pick<Summary, 'owner'>): string | undefined => (s.owner && s.owner !== USER ? s.owner : undefined)
+/** The agent of this machine that carries the issue, when there is one (the person is no member of a channel by joining). */
+const agentOwnerOf = (s: Pick<Summary, 'owner' | 'away'>): string | undefined => { const owner = ownerHere(s); return owner && owner !== USER ? owner : undefined }
 
 /** The owner joins the channel by its own join (the channel's owner never changes); a refusal goes to the activity. */
 async function ownerJoins(ctx: IssuesCtx, channels: ChannelsPort, s: Summary, channelId: string): Promise<boolean> {
@@ -377,8 +381,8 @@ function personLine(by: Who, r: Acted, d: Detail = {}): string | undefined {
  * wakes no one: channels/daemon/fanout.ts, system.say). A closed channel or no channels: silence. Never undoes the act: a thrown
  * failure goes to the activity.
  */
-async function tellChannel(ctx: IssuesCtx, by: Who, s: Pick<Summary, 'id' | 'channel'>, body: string | undefined): Promise<void> {
-  if (body === undefined || s.channel === undefined) return
+async function tellChannel(ctx: IssuesCtx, by: Who, s: Pick<Summary, 'id' | 'channel' | 'away'>, body: string | undefined): Promise<void> {
+  if (body === undefined || s.channel === undefined || channelHere(s) === undefined) return
   try {
     const channels = await ctx.channels()
     if (!channels || channels.store.get(s.channel)?.closed) return
@@ -406,9 +410,11 @@ export async function linkChannel(ctx: IssuesCtx, by: Who, a: ArgsOf<'channel'>)
   const channels = await ctx.channels()
   const names = (cid: string): string => channels?.store.get(cid)?.name ?? cid
   let was: string | undefined
+  // One of another machine has nobody here to tell.
+  const away = (await ctx.store.get(id)).summary.away?.channel !== undefined
   const r = await ctx.store.actOnIssue(id, by, ({ issue }, stamp) => { was = issue.channel; return setChannel(issue, target?.id, names, stamp) })
   if (r.entries.length > 0) {
-    if (was !== undefined) await leaveChannel(ctx, by, r.summary, was)
+    if (was !== undefined && !away) await leaveChannel(ctx, by, r.summary, was)
     if (target) await tieChannel(ctx, by, r.summary, target.id)
   }
   return finish(ctx, r)
@@ -487,7 +493,7 @@ export async function close(ctx: IssuesCtx, by: Who, a: ArgsOf<'close'>): Promis
   const r = await ctx.store.actOnIssue(id, by, ({ issue, doc }, stamp) => {
     const closed = closeIssue(issue, a.note, stamp)
     // A pane asleep or suspended still has its slot: its agent can be woken to clean.
-    const items = closeUsed(doc, issue, stamp, issue.owner !== undefined && ctx.slots.get(issue.owner) !== undefined)
+    const items = closeUsed(doc, issue, stamp, ownerHere(issue) !== undefined && ctx.slots.get(ownerHere(issue)!) !== undefined)
     return { ...closed, ...(items ? { items } : {}) }
   })
   await personSays(ctx, by, r, { ...(a.note === undefined ? {} : { note: a.note }) })
@@ -596,7 +602,7 @@ export async function readExtras(ctx: IssuesCtx, s: Summary, flow?: { wf?: Wf; w
   return {
     numberOf: (id) => ctx.store.numberOf(id),
     ...(model ? { model } : {}),
-    ...(s.desk ? { desk: deskName(ctx, s.desk) } : {}),
+    ...(s.desk ? { desk: deskName(ctx, s.desk) } : deskAway(s) ? { desk: deskAway(s)! } : {}),
     ...(s.pause ? { pause: pauseLine(s.pause, s.pause.back?.issue === undefined ? undefined : backIssueNumber(ctx, s.pause.back.issue), (ctx.now ?? Date.now)()) } : {}),
   }
 }

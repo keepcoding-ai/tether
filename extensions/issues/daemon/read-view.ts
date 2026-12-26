@@ -5,7 +5,7 @@
 import { oneLine } from '../../../app/shared/records/ids.ts'
 import { attachmentName } from '../../../app/shared/tether-url.ts'
 import { sizeLabel } from '../../channels/attachments.ts'
-import { checkState, DELIVERABLE_STATE_NAME, deliveryState, issueNo, issueRef, planStateCount, STAGE_NAME, usedKind, usedState } from '../words.ts'
+import { AWAY, checkState, DELIVERABLE_STATE_NAME, deliveryState, issueNo, issueRef, planStateCount, STAGE_NAME, usedKind, usedState } from '../words.ts'
 import { holdOf, holdWords, reviewedBy, stepsByQuestion, stepsWords, type HoldNames } from '../hold-view.ts'
 import { PLAN_STATE_NAME, derivePlan, type PlanNode, type PlanView } from '../plan-walk.ts'
 import { backWords, cut, isTopicId, PAUSE_NAME, quoted } from '../rules.ts'
@@ -33,8 +33,11 @@ const MARK: Record<PlanState, string> = { done: 'x', doing: '>', blocked: '!', p
 
 /** An agent as `Name (slotId)`; with no name, only the id. Nobody: `ninguém`. */
 export const agentText = (id: string | undefined, name: string | undefined): string => !id ? 'ninguém' : name && name !== id ? `${name} (${id})` : id
+const elsewhere = (away: true | undefined): string => (away ? `, ${AWAY.agent}` : '')
+/** The owner, saying so when it is an agent of another machine: nothing sent from here reaches it. */
+export const ownerText = (s: Pick<Summary, 'owner' | 'ownerName' | 'away'>): string => `${agentText(s.owner, s.ownerName)}${elsewhere(s.away?.owner)}`
 /** Whom an issue is for: the person by her name, an agent with its id. */
-export const toText = (s: Pick<Summary, 'to' | 'toName'>): string => s.to === 'user' ? s.toName : agentText(s.to, s.toName)
+export const toText = (s: Pick<Summary, 'to' | 'toName' | 'away'>): string => s.to === 'user' ? s.toName : `${agentText(s.to, s.toName)}${elsewhere(s.away?.to)}`
 
 /** The plan's marks, one line, from MARK and PLAN_STATE_NAME. */
 export const PLAN_LEGEND = `marcas: ${(['done', 'doing', 'blocked', 'planned', 'parked'] as const).map((k) => `${MARK[k]} ${PLAN_STATE_NAME[k]}`).join(', ')}`
@@ -118,10 +121,24 @@ const usedLine = (doc: IssueDocument, u: Used, full: boolean, over: boolean): st
 }
 
 /** Who gives the machine back clean. */
-const cleanerLine = (doc: IssueDocument): string => `Quem limpa: ${doc.summary.owner ? `${agentText(doc.summary.owner, doc.summary.ownerName)}, dono da issue` : 'o dono da issue, que está sem dono agora'}`
+const cleanerLine = (doc: IssueDocument): string => `Quem limpa: ${doc.summary.owner ? `${ownerText(doc.summary)}, dono da issue` : 'o dono da issue, que está sem dono agora'}`
+
+/** What is in use out of this machine's reach: nothing here cleans it, so no address and no gesture. */
+const usedAwayLines = (doc: IssueDocument, cap: number): string[] => {
+  const all = doc.usedAway ?? []
+  const other = all.filter((u) => !u.lost), lost = all.filter((u) => u.lost)
+  const block = (title: string, list: typeof all): string[] => (list.length === 0 ? [] : [
+    `${title} (${list.length}):`, ...list.slice(0, cap).map((u) => `  ${u.id} [${usedKind(u.kind)}] ${cut(u.text, TEXT_MAX)}`), ...list.length > cap ? [`  … e mais ${list.length - cap}`] : [],
+  ])
+  return [...block(`${AWAY.used[0]!.toUpperCase()}${AWAY.used.slice(1)}, e só lá se limpa`, other), ...block(`${AWAY.lost[0]!.toUpperCase()}${AWAY.lost.slice(1)}`, lost)]
+}
 
 /** What is in use, short; nothing when the issue never linked anything. */
 function usedLines(doc: IssueDocument): string[] {
+  return [...usedHere(doc), ...usedAwayLines(doc, DEFAULT_LISTED)]
+}
+
+function usedHere(doc: IssueDocument): string[] {
   const all = doc.used ?? []
   if (all.length === 0) return []
   const now = all.filter((u) => u.state === 'in-use')
@@ -188,9 +205,10 @@ export function sectionText(doc: IssueDocument, section: ReadSection, all = fals
     case 'dev': return (doc.dev ?? []).length === 0 ? none('desvios do workflow') : capped(doc.dev ?? [], cap, (v) => [devLine(v)], 'desvios')
     case 'used': {
       const list = doc.used ?? []
-      if (list.length === 0) return '(nada vinculado na máquina)'
+      const there = usedAwayLines(doc, cap)
+      if (list.length === 0) return there.length > 0 ? there.join('\n') : '(nada vinculado na máquina)'
       const view = derivePlan(doc.plan)
-      return [cleanerLine(doc), ...list.slice(0, cap).flatMap((u) => usedLine(doc, u, true, outlived(u, view))), ...list.length > cap ? [`… e mais ${list.length - cap}; \`all\` traz a lista inteira`] : []].join('\n')
+      return [cleanerLine(doc), ...list.slice(0, cap).flatMap((u) => usedLine(doc, u, true, outlived(u, view))), ...list.length > cap ? [`… e mais ${list.length - cap}; \`all\` traz a lista inteira`] : [], ...there].join('\n')
     }
     case 'plan': {
       if (doc.plan.length === 0) return none('plano')
@@ -253,7 +271,7 @@ function header(doc: IssueDocument, extras: ReadExtras = {}): string[] {
   const s = doc.summary
   const lines = [
     `${issueNo(s.number)} ${quoted(s.title)} (${s.id}) · ${STAGE_NAME[s.stage]} · rev ${doc.rev}`,
-    `dono: ${agentText(s.owner, s.ownerName)} · para: ${toText(s)} · aberta por ${s.openedByName} em ${day(s.created)}${s.tags.length > 0 ? ` · etiquetas: ${s.tags.join(', ')}` : ''}${extras.desk ? ` · mesa: ${extras.desk}` : s.desk ? ` · mesa: ${s.desk}` : ''}${s.closedAt ? ` · encerrada em ${day(s.closedAt)}` : ''}${s.pause ? ` · ${PAUSE_NAME[s.pause.kind]}` : ''}`,
+    `dono: ${ownerText(s)} · para: ${toText(s)} · aberta por ${s.openedByName} em ${day(s.created)}${s.tags.length > 0 ? ` · etiquetas: ${s.tags.join(', ')}` : ''}${extras.desk ? ` · mesa: ${extras.desk}` : s.desk ? ` · mesa: ${s.desk}` : ''}${s.closedAt ? ` · encerrada em ${day(s.closedAt)}` : ''}${s.pause ? ` · ${PAUSE_NAME[s.pause.kind]}` : ''}`,
     ...extras.pause ? [`Pausa: ${extras.pause}`] : [],
   ]
   lines.push(...visionLines(doc), ...visionChangeLines(doc.visionChange, s.toName))
@@ -356,7 +374,7 @@ export function fullRead(doc: IssueDocument, channel?: string, extras: ReadExtra
     part(`Itens da pessoa (${doc.yours.length})`, 'yours'), part(`Entregáveis (${doc.deliverables.length})`, 'deliverables'),
     ...workflowLines(doc, extras, true),
     ...doc.plan.length > 0 ? [PLAN_LEGEND] : [],
-    ...(doc.used ?? []).length > 0 ? [`Usado na máquina (${doc.used!.length}):\n${sectionText(doc, 'used', true)}`] : [],
+    ...(doc.used ?? []).length > 0 || doc.usedAway ? [`Usado na máquina (${doc.used?.length ?? 0}):\n${sectionText(doc, 'used', true)}`] : [],
     ...attachmentLines(doc.attachments),
     `(${issueRef(s)}, rev ${doc.rev})`,
   ].join('\n')

@@ -87,7 +87,11 @@ function pauseWords(p: Pause, around: Around, fine: boolean): string {
 }
 
 const state = <S extends string>(words: Readonly<Record<S, string>>): Line => ({ label: 'Situação', keys: ['state'], say: (p) => words[p.state as S] ?? str(p.state) })
-const PERSON = (label: string, id: string, shown: string, none: string): Line => ({ label, keys: [id, shown], none, say: (p, _a, fine) => (p[id] === undefined ? undefined : name(p[shown], p[id], fine)) })
+const PERSON = (label: string, id: string, shown: string, none: string): Line => ({
+  label, keys: [id, shown, `${id}Maquina`], none,
+  // The same agent on two machines is two panes: which machine is a detail, said when it is all that differs.
+  say: (p, _a, fine) => (p[id] === undefined ? undefined : `${name(p[shown], p[id], fine)}${fine && p[`${id}Maquina`] !== undefined ? `, na máquina ${String(p[`${id}Maquina`])}` : ''}`),
+})
 
 const ITEM_LINES = {
   question: [

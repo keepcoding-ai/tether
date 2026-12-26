@@ -29,6 +29,13 @@ export const issueSaid = (n: number): string => (n > 0 ? String(n) : NO_NUMBER)
 /** The number and the title for a screen reader, where "#16" is drawn apart from the title: "issue 16: Título". */
 export const issueSpoken = (s: { number: number; title: string }): string => `${ISSUE_WORD.one} ${issueSaid(s.number)}: ${s.title}`
 
+/** What an issue that came from another machine names and this one does not have: said after its name (away-rules.ts). */
+export const AWAY = { agent: 'não está nesta máquina', place: 'não existe nesta máquina', used: 'em uso em outra máquina', lost: 'em uso, e esta máquina não sabe mais onde' } as const
+/** "2 coisas em uso em outra máquina". */
+export const usedAwayCount = (n: number): string => `${n} ${n === 1 ? 'coisa' : 'coisas'} ${AWAY.used}`
+/** "2 coisas ficaram em uso em outra máquina": what closing an issue says of what only the other machine can clean. */
+export const usedAwayWords = (n: number): string => `${n} ${n === 1 ? 'coisa ficou' : 'coisas ficaram'} ${AWAY.used}`
+
 /** The group and the noun of the issues in the top bar's search box. */
 export const TOP_SEARCH = { label: 'Issues', noun: ISSUE_WORD.one } as const
 
@@ -215,7 +222,7 @@ export const NEW_ISSUE = {
 /** The names of the issue's properties (the model's keys on the left; `openedBy` is `opened-by` in the file). */
 export const PROP_LABEL = {
   state: 'momento', owner: 'dono', to: 'para', channel: 'canal', openedBy: 'aberta por', tags: 'etiquetas', opened: 'aberta em', changed: 'mudou em',
-  priority: 'prioridade', desk: 'mesa', dependsOn: 'depende de', workflow: 'workflow',
+  priority: 'prioridade', desk: 'mesa', dependsOn: 'depende de', workflow: 'workflow', used: 'em uso',
 } as const
 
 /** The word "tag" ("etiqueta"): [one, many]. */
