@@ -26,13 +26,16 @@ export function bandView(band: NoteBand | undefined, acts: BandActs): NoteBandVi
     }
   }
   const { note, canGo } = band
+  const inName = note.findings.some((f) => f.kind === 'nome-de-segredo')
+  const inText = note.findings.some((f) => f.kind !== 'nome-de-segredo')
+  const without = [...(inName ? ['com outro nome'] : []), ...(inText ? ['sem o segredo no texto'] : [])].join(' e ')
   const stay = { label: 'Fica só aqui', run: () => acts.held(note.id, 'stay') }
   return {
     key: `held ${note.id} ${note.findings.map((f) => f.id).join(' ')}`,
     title: 'Esta nota não foi para as suas outras máquinas',
     text: canGo
       ? `Ela ${note.why}, e o repositório guarda tudo o que recebe. As outras notas viajam.`
-      : `Ela ${note.why}, e por isso fica nesta máquina. ${note.findings.some((f) => f.kind === 'nome-de-segredo') ? 'Com outro nome' : 'Sem o segredo no texto'}, ela viaja. As outras notas viajam.`,
+      : `Ela ${note.why}, e por isso fica nesta máquina. ${without[0]?.toUpperCase()}${without.slice(1)}, ela viaja. As outras notas viajam.`,
     buttons: canGo ? [{ label: 'Não é segredo, levar', run: () => acts.held(note.id, 'carry') }, stay] : [stay],
   }
 }

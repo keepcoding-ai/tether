@@ -301,7 +301,7 @@ export function openNotesTravel(d: TravelDeps): NotesTravelling {
       const ref = w.ref(id)
       if (!ref) return []
       if (typeof found === 'string') return [{ ...ref, why: found, findings: [], asks: false }]
-      return [{ ...ref, why: [...new Set(found.map((f) => heldWords(f.kind)))].join('; '), findings: found, asks: found.some((f) => !answers?.stay.has(f.id)) }]
+      return [{ ...ref, why: heldWords(found), findings: found, asks: found.some((f) => !answers?.stay.has(f.id)) }]
     }).sort((a, b) => Number(b.asks) - Number(a.asks) || a.name.localeCompare(b.name, 'pt'))
     const conflicts = w.pairs()
     const gone = w.gone()

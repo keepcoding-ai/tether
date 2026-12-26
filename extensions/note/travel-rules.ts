@@ -53,7 +53,7 @@ export interface NoteRef { id: string; /** Its path inside the folder, as it is 
 export type HeldKind = SecretKind | 'nome-de-segredo'
 export interface HeldFinding { id: string; kind: HeldKind; /** A sure one always stays: nothing she says makes it go. */ sure: boolean }
 export interface HeldNote extends NoteRef {
-  /** Why, for her to read; never what was found. */
+  /** Why, for her to read after "ela"; never what was found. */
   why: string
   findings: HeldFinding[]
   /** She was not asked yet, or something new was found since. False: it stays because she said so. */

@@ -4,7 +4,8 @@ import assert from 'node:assert/strict'
 import { mkdir, readdir, rename, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
-import { bandOf } from '../../extensions/note/travel-rules.ts'
+import { bandOf, type HeldKind } from '../../extensions/note/travel-rules.ts'
+import { heldWords } from '../../extensions/note/daemon/held.ts'
 import { travelSetting } from '../../extensions/note/daemon.ts'
 import { filesIn, Notas, QUIET, rest, sleep } from './note-travel-rig.ts'
 
@@ -275,6 +276,12 @@ describe('changed on both', () => {
 })
 
 describe('secrets', () => {
+  test('why it stays, in words of what the note has', () => {
+    const words = (...kinds: HeldKind[]): string => heldWords(kinds.map((kind) => ({ id: kind, kind, sure: false })))
+    assert.equal(words('chave-privada'), 'tem o que parece uma chave privada')
+    assert.equal(words('senha-em-endereco', 'senha-em-endereco'), 'tem o que parece uma senha dentro de um endereço')
+    assert.equal(words('token', 'nome-de-segredo', 'senha-escrita'), 'tem nome de arquivo de segredo e o que parece um token de acesso e uma senha escrita por extenso')
+  })
   test('a note with one stays and the others go; a sure one never goes, a doubtful one after she says', async () => {
     const [a, b] = await two()
     await a.write('Acesso.md', `o acesso é ${TOKEN}`)
@@ -286,6 +293,7 @@ describe('secrets', () => {
     const s = await a.t.state()
     assert.deepEqual(s.held.map((h) => [h.name, h.asks, h.findings.map((f) => f.sure)]), [['Acesso.md', true, [true]], ['Casa.md', true, [false]], ['id_rsa.txt', true, [true]]])
     assert.equal(JSON.stringify([s, a.logs]).includes('abacate42') || JSON.stringify(s).includes(TOKEN), false)
+    assert.deepEqual(s.held.map((h) => h.why), ['tem o que parece um token de acesso', 'tem o que parece uma senha escrita por extenso', 'tem nome de arquivo de segredo'])
     const [sure, maybe] = s.held
     await assert.rejects(a.t.held(sure!.id, 'carry'), { code: 'sure' })
     assert.deepEqual((await a.t.held(sure!.id, 'stay')).held.find((h) => h.id === sure!.id)?.asks, false)

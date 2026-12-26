@@ -83,10 +83,10 @@ describe('the band', () => {
   test('held: a doubtful one may go or stay; a sure one can only stay; answered, or with nothing travelling, no band', async () => {
     rig.disk.set(rig.path, 'um')
     const n = await rig.note()
-    const held = (sure: boolean, asks = true) => state({ held: [{ ...at('a.md'), why: 'parece uma senha escrita por extenso', findings: [{ id: 'f1', kind: sure ? 'token' : 'senha-escrita', sure }], asks }] })
+    const held = (sure: boolean, asks = true) => state({ held: [{ ...at('a.md'), why: 'tem o que parece uma senha escrita por extenso', findings: [{ id: 'f1', kind: sure ? 'token' : 'senha-escrita', sure }], asks }] })
     const w = client(held(false), [n])
     await drain()
-    assert.ok(shownTexts(n).some((t) => t.startsWith('Ela parece uma senha escrita por extenso')))
+    assert.ok(shownTexts(n).some((t) => t.startsWith('Ela tem o que parece uma senha escrita por extenso, e o repositório')))
     shownButton(n, 'Não é segredo, levar')!.click()
     await drain()
     assert.deepEqual(w.asked.at(-1), { name: 'travel-held', args: { id: 'id-a.md', say: 'carry' } })

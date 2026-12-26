@@ -1,6 +1,6 @@
 // What keeps a note on this machine (#84): a secret in its text or in its name. A finding is known by the piece itself, not by the
 // whole text, so that what she answered holds while she goes on writing the note; the piece is never told, only its kind.
-import { KIND_WORDS, secretsIn, SURE_KIND } from '../../../app/shared/records/secret-rules.ts'
+import { secretsIn, SURE_KIND } from '../../../app/shared/records/secret-rules.ts'
 import { findingId, textIn } from '../../../src/daemon/records/scan.ts'
 import { isSecretName } from '../../channels/attachments.ts'
 import { baseOf, type HeldFinding, type HeldKind } from '../travel-rules.ts'
@@ -9,7 +9,16 @@ import { baseOf, type HeldFinding, type HeldKind } from '../travel-rules.ts'
 const PIECE = 256 * 1024
 const OVER = 16 * 1024
 
-export const heldWords = (kind: HeldKind): string => (kind === 'nome-de-segredo' ? 'tem nome de arquivo de segredo' : KIND_WORDS[kind])
+const HAS: Record<Exclude<HeldKind, 'nome-de-segredo'>, string> = {
+  'chave-privada': 'uma chave privada', token: 'um token de acesso', 'senha-em-endereco': 'uma senha dentro de um endereço', 'senha-escrita': 'uma senha escrita por extenso',
+}
+/** What the note has, to be read after "ela": the whole note is never what looks like a secret. */
+export function heldWords(found: readonly HeldFinding[]): string {
+  const kinds = new Set(found.map((f) => f.kind))
+  const has = [...kinds].flatMap((k) => (k === 'nome-de-segredo' ? [] : [HAS[k]]))
+  const looks = has.length === 0 ? [] : [`o que parece ${has.length === 1 ? has[0] : `${has.slice(0, -1).join(', ')} e ${has.at(-1)}`}`]
+  return `tem ${[...(kinds.has('nome-de-segredo') ? ['nome de arquivo de segredo'] : []), ...looks].join(' e ')}`
+}
 
 /** Every finding of a note, each kind and piece once. */
 export async function findIn(note: string, name: string, bytes: Uint8Array): Promise<HeldFinding[]> {
