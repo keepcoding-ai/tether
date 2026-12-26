@@ -85,6 +85,8 @@ export interface OutsideView {
   source: string
   /** Its folder may be somewhere besides this computer (app/main/kept-folder.ts); absent: as far as the disk tells, it is not. */
   mayBeElsewhere?: true
+  /** Its folder is gone from this computer: the folder of the installed copy. Absent for a linked one, which has no copy. */
+  onlyCopy?: string
   /** The version "Voltar à versão anterior" goes back to. */
   previous?: string
   /** `same`: the build this app started with. `changed`: another one, for the next start. `new`: the app started without it. */

@@ -7354,6 +7354,7 @@ const extensionsHost: ExtensionsHost = {
     if (on && uiExtensions.some(e => e.manifest.id === id && e.manifest.live) && !(await turnOnHere(id))) return {}
     return window.tether.setExtensionEnabled(id, on)
   },
+  openFolder: path => window.tether.openPath(path),
   relaunch: () => window.tether.command('relaunch-app'),
   install: { api: window.tether.outsideExtensions, pickFolder: initial => window.tether.pickFolder(initial), ask: spec => askDialog(spec) },
   menu: (x, y, rows, opener, strip) => { showContextMenu(x, y, fromExtMenu(rows), opener, undefined, { ...OUTSIDE_SURFACE, strip, preset: true }) },

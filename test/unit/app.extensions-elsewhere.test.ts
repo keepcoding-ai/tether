@@ -95,14 +95,19 @@ test('the card says which version was there, as information; a folder of another
 })
 
 test('"only on this computer" only when the other machines are known, none has it, and its folder is in no other place', () => {
-  const at = (e: Elsewhere, more: Partial<OutsideView> = {}): boolean => {
+  const acts = (e: Elsewhere, more: Partial<OutsideView> = {}) => {
     const m = { id: 'minha', version: '1.0.0', displayName: 'Minha', hosts: ['main' as const] }
     const states = resolveExtensions([m], { enabled: ['minha'], disabled: [] }, { builtin: [], default: [], companions: {} })
-    return extensionRows([m], [], states, states, states, undefined, { installed: [view('minha', more)], removed: [], apart: [] }, e)[0]!.outside!.onlyHere === true
+    return extensionRows([m], [], states, states, states, undefined, { installed: [view('minha', more)], removed: [], apart: [] }, e)[0]!.outside!
   }
+  const at = (e: Elsewhere, more?: Partial<OutsideView>): boolean => acts(e, more).onlyHere === true
   assert.equal(at(there()), true)
   assert.equal(at(there(item('outra'))), true)
   assert.equal(at(there(item('minha'))), false)
   assert.equal(at(NOWHERE_ELSE), false)
   assert.equal(at(there(), { mayBeElsewhere: true }), false)
+  // The folder it came from is gone: the copy, in its own words and place.
+  const copy = 'C:\\casa\\extensions\\minha\\abc'
+  assert.deepEqual([acts(there(), { onlyCopy: copy }).onlyCopy, at(there(), { onlyCopy: copy })], [copy, false])
+  assert.equal(acts(there(item('minha')), { onlyCopy: copy }).onlyCopy, undefined)
 })

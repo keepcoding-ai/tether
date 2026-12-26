@@ -1,11 +1,11 @@
 // The list of the extensions installed from outside between her machines (#84, extensions/sync/outside-*.ts), over two real homes and
 // the real api.synced. The rule: nothing that arrives installs, turns on, fetches or runs anything.
 import assert from 'node:assert/strict'
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
-import { mayBeElsewhere } from '../../app/main/kept-folder.ts'
+import { placeOf } from '../../app/main/kept-folder.ts'
 import type { Elsewhere } from '../../app/shared/extension-install.ts'
 import { activate } from '../../extensions/sync/daemon.ts'
 import { manifest, TRAVEL_KEY } from '../../extensions/sync/manifest.ts'
@@ -163,6 +163,8 @@ test('a hostile list says only what holds, in short plain words, and never of th
   const one = (e: object) => readList(JSON.stringify({ v: 1, extensions: [e] }), own)[0]
   assert.equal(one({ id: 'note', name: 'x' }), undefined, 'an id of the tether')
   for (const name of ['Nota', ' canais ', 'TETHER', 'T\u200Bether', '\uFF34ether', '\u202ENota']) assert.equal(one({ id: 'falsa', name })!.name, 'falsa', name)
+  for (const name of ['https://mal', 'Abra WWW.mal.example', '<b>Oi', 'a > b', 'x\uFF1A//mal', '\uFF1Cb']) assert.equal(one({ id: 'falsa', name })!.name, 'falsa', name)
+  assert.equal(one({ id: 'falsa', name: 'Notas: ida/volta' })!.name, 'Notas: ida/volta')
   assert.equal(one({ id: 'falsa', name: 'a\u202Eb\n\u0000c\u2066' })!.name, 'a b c')
   assert.equal([...one({ id: 'falsa', name: 'n'.repeat(100_000) })!.name].length, 60)
   for (const version of ['1.0, ligada. Abra http://mal', 'https://mal', '1\n2', '9'.repeat(31), 'v1', '']) assert.equal(one({ id: 'falsa', name: 'x', version })!.version, undefined, version)
@@ -178,21 +180,28 @@ test('a file that is not a machine\'s list is not read, nor is this machine\'s o
   assert.equal((await b.elsewhere()).items.length, 1)
 })
 
-test('a folder is only here unless the disk tells of another place: the network, a repository with a remote, or it is gone', async () => {
+test('a folder is here, gone from a disk that is here, or maybe elsewhere: the network, a repository with a remote, a drive or a link that is away', async () => {
   const at = (name: string, config?: string): string => {
     const dir = join(root, name)
     mkdirSync(join(dir, 'ext'), { recursive: true })
     if (config !== undefined) { mkdirSync(join(dir, '.git')); writeFileSync(join(dir, '.git', 'config'), config) }
     return join(dir, 'ext')
   }
-  assert.equal(await mayBeElsewhere(at('solta')), false)
-  assert.equal(await mayBeElsewhere(at('sem-remoto', '[core]\n\tbare = false\n')), false)
-  assert.equal(await mayBeElsewhere(at('com-remoto', '[core]\n[remote "origin"]\n\turl = x\n')), true)
-  assert.equal(await mayBeElsewhere(join(root, 'nao-existe')), true)
-  assert.equal(await mayBeElsewhere('\\\\servidor\\pasta'), true)
+  assert.equal(await placeOf(at('solta')), 'here')
+  assert.equal(await placeOf(at('sem-remoto', '[core]\n\tbare = false\n')), 'here')
+  assert.equal(await placeOf(at('com-remoto', '[core]\n[remote "origin"]\n\turl = x\n')), 'elsewhere')
+  assert.equal(await placeOf(join(root, 'nao-existe', 'ext')), 'gone')
+  const target = join(root, 'alvo')
+  mkdirSync(target)
+  symlinkSync(target, join(root, 'atalho'), 'junction')
+  renameSync(target, join(root, 'alvo-foi'))
+  assert.equal(await placeOf(join(root, 'atalho', 'ext')), 'elsewhere')
+  const away = [...'QRSTUVWXYZ'].find((d) => !existsSync(`${d}:\\`))
+  if (process.platform === 'win32' && away) assert.equal(await placeOf(`${away}:\\feitas\\sonda`), 'elsewhere')
+  assert.equal(await placeOf('\\\\servidor\\pasta'), 'elsewhere')
   const worktree = at('worktree')
   writeFileSync(join(root, 'worktree', '.git'), 'gitdir: x')
-  assert.equal(await mayBeElsewhere(worktree), true)
+  assert.equal(await placeOf(worktree), 'elsewhere')
 })
 
 test('the one setting says that the list goes and the code does not, and that who commands is shown, never obeyed', () => {

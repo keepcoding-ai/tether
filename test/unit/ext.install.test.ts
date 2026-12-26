@@ -738,3 +738,15 @@ describe('a registry that is not understood', () => {
     assert.deepEqual([kept(home).length, registry(home).extensions.map(e => e.id)], [1, ['probe']])
   })
 })
+
+test('the list tells a folder that is gone, with where the installed copy is, from one that is there', async () => {
+  const [home, from] = [newHome(), source(newDir())]
+  const app = await start(home)
+  await app.put({ folder: from })
+  const seen = async () => { const [v] = (await app.list()).installed; return [v!.onlyCopy, v!.mayBeElsewhere] }
+  assert.deepEqual(await seen(), [undefined, undefined])
+  renameSync(from, `${from}-foi`)
+  assert.deepEqual(await seen(), [at(home, 'probe', entryOf(home).digest), undefined])
+  renameSync(at(home, 'probe', entryOf(home).digest), join(newDir(), 'x'))
+  assert.deepEqual(await seen(), [undefined, true], 'with no copy there is nothing to keep')
+})

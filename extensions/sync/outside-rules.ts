@@ -37,6 +37,9 @@ const looks = (name: string): string => name.normalize('NFKC').toLowerCase().rep
 export const ownOf = (manifests: readonly { id: string; displayName: string }[], brand: string): Own =>
   ({ ids: new Set(manifests.map((m) => m.id)), names: new Set([brand, ...manifests.map((m) => m.displayName)].map(looks)) })
 
+/** An address or markup: no name has them. */
+const NOT_A_NAME = /:\/\/|www\.|[<>]/i
+
 /** Letters, digits and what joins them: no word of a sentence, no address. */
 const VERSION = new RegExp(`^[0-9][0-9A-Za-z.+-]{0,${VERSION_MAX - 1}}$`)
 const FILE = /^extensoes\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\.json$/
@@ -70,7 +73,7 @@ export function readList(text: string, own: Own): OutsideEntry[] {
     const { id } = raw
     const said = typeof raw.name === 'string' ? plainName(raw.name.slice(0, RAW_NAME_MAX), id) : plainName(id, id)
     out.set(id, {
-      id, name: own.names.has(looks(said)) ? plainName(id, id) : said, on: raw.on === true, linked: raw.linked === true,
+      id, name: own.names.has(looks(said)) || NOT_A_NAME.test(said.normalize('NFKC')) ? plainName(id, id) : said, on: raw.on === true, linked: raw.linked === true,
       ...(typeof raw.version === 'string' && VERSION.test(raw.version) ? { version: raw.version } : {}),
     })
   }

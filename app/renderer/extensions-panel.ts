@@ -9,7 +9,7 @@ import { createActionBar, type ActionBar } from './action-bar.ts'
 import type { ContextMenuItem } from './ext-api.ts'
 import { InstallFlow, type FlowEnd, type InstallFlowHost } from './extension-install-flow.ts'
 import { showElsewhere } from './extensions-elsewhere.ts'
-import { ONLY_HERE, stateText, type ExtensionRow, type MissingList } from './extensions-list.ts'
+import { ONLY_COPY, ONLY_HERE, stateText, type ExtensionRow, type MissingList } from './extensions-list.ts'
 import { icon } from './icons.ts'
 import type { PaneTabSpec } from './pane-tab-rules.ts'
 import { plainText, REASON_MAX } from '../shared/extension-install.ts'
@@ -20,6 +20,8 @@ export interface ExtensionsHost {
   rows(): Promise<{ rows: ExtensionRow[]; missing?: MissingList }>
   /** The switch: on or off at the next start. One from outside is only turned off by it. `asks`: nothing changed, it goes on by the question. */
   setEnabled(id: string, on: boolean): Promise<{ asks?: true }>
+  /** Opens a folder in the system's file manager; answers why not. */
+  openFolder(path: string): Promise<{ ok: true } | { ok: false; message: string }>
   /** "Reiniciar o app" (the agents keep running). */
   relaunch(): void
   /** What the acts on the ones from outside need; the panel says itself that a folder is being checked. */
@@ -74,6 +76,12 @@ export class ExtensionsPanel implements IContentRenderer {
       host.menu(at.x, at.y, this.acts(row), opener, true)
     })
     this.list.addEventListener('click', ev => {
+      const copy = (ev.target as HTMLElement).closest('.ext-copy')
+      if (copy) {
+        const path = this.last.find(r => r.key === copy.closest<HTMLElement>('.ext-row')?.dataset.ext)?.outside?.onlyCopy
+        if (path !== undefined) void host.openFolder(path).then(r => { this.say(r.ok ? undefined : { tone: 'error', text: `A pasta não abriu: ${r.message}` }) })
+        return
+      }
       const sw = (ev.target as HTMLElement).closest<HTMLButtonElement>('button.ext-toggle')
       if (!sw?.dataset.ext) return
       const ext = sw.dataset.ext
@@ -160,6 +168,7 @@ export class ExtensionsPanel implements IContentRenderer {
   ${r.hosts.length ? `<div class="ext-meta dim">Roda em: ${r.hosts.map(h => HOST_LABEL[h] ?? h).join(', ')}</div>` : ''}
   ${r.outside?.source ? `<div class="ext-source dim">Pasta de origem: ${esc(r.outside.source)}</div>` : ''}
   ${r.outside?.onlyHere ? `<div class="ext-only-here">${ONLY_HERE}</div>` : ''}
+  ${r.outside?.onlyCopy !== undefined ? `<div class="ext-only-here">${ONLY_COPY}</div><button type="button" class="ext-pick ext-copy" aria-label="Mostrar a pasta da cópia de ${esc(r.displayName)}">Mostrar a pasta da cópia</button>` : ''}
   ${state ? `<span class="ext-state" id="${esc(this.textId(r, 'state'))}">${esc(state)}</span>` : ''}
   ${r.choosable ? `<button type="button" class="ext-toggle" role="switch" data-ext="${esc(r.id)}" aria-checked="${r.wanted}" aria-label="${esc(r.displayName)}"${describedBy ? ` aria-describedby="${esc(describedBy)}"` : ''}>${r.wanted ? 'Ligada' : 'Desligada'}</button>` : ''}
   ${r.reason ? `<div class="ext-reason" id="${esc(this.textId(r, 'reason'))}">${esc(r.reason)}</div>` : ''}
@@ -167,6 +176,7 @@ export class ExtensionsPanel implements IContentRenderer {
 </div>`
       }).join('')
     for (const r of this.last) if (r.outside) this.addBar(r)
+    for (const b of this.list.querySelectorAll('.ext-copy')) b.prepend(icon('folder-open'))
     if (refocus) this.list.querySelector<HTMLElement>(`.ext-toggle[data-ext="${CSS.escape(switched)}"]`)?.focus()
     this.restart.hidden = !this.last.some(r => r.pending)
   }

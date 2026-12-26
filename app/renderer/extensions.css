@@ -26,6 +26,7 @@
 .ext-pane .ext-there { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; }
 .ext-pane .ext-there-text { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
 .ext-pane .ext-pick { display: inline-flex; align-items: center; gap: 6px; font: 12px var(--ui); color: var(--fg); background: var(--bg-2); border: 1px solid var(--border); border-radius: 6px; padding: 4px 10px; cursor: pointer; white-space: nowrap; }
+.ext-pane .ext-copy { align-self: flex-start; margin-top: 2px; }
 .ext-pane .ext-pick:hover { background: var(--bg-hover); }
 .ext-pane .ext-pick svg { width: 14px; height: 14px; }
 .ext-pane :is(.ext-there-note, .ext-there-more) { font-size: 12px; }

@@ -42,6 +42,8 @@ export interface OutsideActs {
   update: boolean
   /** As far as the tether knows, its code is on this computer alone. */
   onlyHere?: true
+  /** The same, and the folder it came from is gone: where the installed copy is, as it is on the disk. */
+  onlyCopy?: string
   /** The version "Voltar à versão anterior" goes back to. */
   previous?: string
   remove: boolean
@@ -83,11 +85,12 @@ const summaryOfView = (o: OutsideView): ExtensionSummary & Pick<ExtensionManifes
 })
 
 export const ONLY_HERE = 'O código desta extensão só existe neste computador. Guarde a pasta em um repositório seu.'
+export const ONLY_COPY = 'A pasta de origem não está mais aqui: a cópia instalada é a única que o tether conhece. Guarde-a em um repositório seu.'
 
 /** Only when her other machines are known, none of them has it, and its folder is in no other place the disk tells of. */
 const isOnlyHere = (o: OutsideView, elsewhere: Elsewhere): boolean => elsewhere.known && !o.mayBeElsewhere && !elsewhere.items.some(x => x.id === o.id)
 
-const actsOf = (o: OutsideView, elsewhere: Elsewhere): OutsideActs => ({ source: o.source, update: true, remove: true, ...(isOnlyHere(o, elsewhere) ? { onlyHere: true } : {}), ...(o.previous !== undefined ? { previous: o.previous } : {}) })
+const actsOf = (o: OutsideView, elsewhere: Elsewhere): OutsideActs => ({ source: o.source, update: true, remove: true, ...(!isOnlyHere(o, elsewhere) ? {} : o.onlyCopy !== undefined ? { onlyCopy: o.onlyCopy } : { onlyHere: true }), ...(o.previous !== undefined ? { previous: o.previous } : {}) })
 
 /** The author's texts of one from outside, as they are shown everywhere in this screen. */
 const plainSummary = <T extends Pick<ExtensionSummary, 'id' | 'displayName' | 'version' | 'description'>>(m: T): T => ({
