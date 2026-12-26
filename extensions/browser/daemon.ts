@@ -9,6 +9,8 @@ import { normalizeSetting, readExtensionsSettings, type SettingReader, settingRe
 import type { DaemonCheck } from '../../src/daemon/ext-api.ts'
 import type { IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import type { TetherDaemon } from '../../src/daemon/ext-api.ts'
+import type { ActAuthor } from '../../src/daemon/door/types.ts'
+import { FILE_REACH_REQUEST, type FileReach } from './agent-acts.ts'
 import type { SlotMeta } from '../../src/core/event.ts'
 import { profileOption } from '../../src/core/profile.ts'
 import { findNodeAsync } from '../web-bridge/warmup.ts'
@@ -147,6 +149,19 @@ function bound(target: object, prop: PropertyKey): unknown {
   return typeof v === 'function' ? (v as (...a: unknown[]) => unknown).bind(target) : v
 }
 
+/**
+ * How far the being that is acting goes among the files of this computer (being-files.ts): all of them with total reach, else the
+ * folders its own panes were created in, fixed for the life of each pane. null for whoever is not a being: an agent of a pane
+ * opens a file with its browser tools, which ask the person.
+ */
+export function fileReachOf(api: Pick<TetherDaemon, 'reach' | 'slots'>, by: ActAuthor | undefined): FileReach | null {
+  if (!by?.being) return null
+  const { id, name } = by
+  if (api.reach.sees(id, { kind: 'person', id: 'person' })) return { id, name, reach: { total: true } }
+  const own = api.slots.list().filter(s => api.reach.sees(id, { kind: 'pane', id: s.slotId }))
+  return { id, name, reach: { folders: [...new Set(own.map(s => s.folder ?? s.cwd))] } }
+}
+
 export function activate(api: TetherDaemon): IDisposable[] {
   // The server over HTTP for agents with `mcp.http` (agents.ts). It listens only in the tetherd that owns the pipe (onStarted):
   // elsewhere urlOf is undefined and the stdio path applies.
@@ -187,6 +202,7 @@ export function activate(api: TetherDaemon): IDisposable[] {
     log: msg => api.log(scrubLogLine(msg)),
   })
   return [
+    api.requests.handle(FILE_REACH_REQUEST, (_args, { by }) => fileReachOf(api, by)),
     api.onStarted(() => {
       // First, the adopted agents' way back: they try to reconnect for about 30 s.
       const adopted = api.mcpSwap.adopted()

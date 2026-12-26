@@ -14,7 +14,7 @@
 import { isExpired } from '../../app/shared/resource-life.ts'
 import { CLOSE_REASON_TEXT } from '../../app/shared/resource-lease.ts'
 import { PERSON_NAME } from './rules.ts'
-import { cleanTitle, isId, isPersonOwned, storableUrl } from './tab-rules.ts'
+import { cleanTitle, isBeingOwned, isId, isPersonOwned, storableUrl } from './tab-rules.ts'
 
 /** The ceiling of kept entries, whatever the expiry. */
 export const CLOSED_HISTORY_MAX = 500
@@ -50,10 +50,11 @@ export const isReserved = (it: Pick<ClosedTab, 'deletedAt'>): boolean => it.dele
 
 /**
  * The entry for a tab that closed, or undefined when it is not kept: an address that is not a web address (the blank page, a
- * tab that never loaded) or that carried a credential, or ids that are not ids.
+ * tab that never loaded) or that carried a credential, ids that are not ids, or a being's tab (its file opens again only by an
+ * act of that being, with the reach it has then).
  */
 export function closedEntryOf(f: { tabId: unknown; ownerSlotId: unknown; ownerName?: unknown; title?: unknown; url: unknown; closedAt: number; by: ClosedBy }): ClosedTab | undefined {
-  if (!isId(f.tabId) || !isId(f.ownerSlotId) || !storableUrl(f.url) || !Number.isFinite(f.closedAt)) return undefined
+  if (!isId(f.tabId) || !isId(f.ownerSlotId) || isBeingOwned(f.ownerSlotId) || !storableUrl(f.url) || !Number.isFinite(f.closedAt)) return undefined
   // The person's own tab has no agent name to keep: it is hers, "Você".
   const ownerName = isPersonOwned(f.ownerSlotId) ? PERSON_NAME : cleanTitle(f.ownerName).slice(0, 120)
   return { id: f.tabId, ownerSlotId: f.ownerSlotId, ownerName, title: cleanTitle(f.title), url: f.url, closedAt: f.closedAt, by: f.by }

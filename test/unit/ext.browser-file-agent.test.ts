@@ -158,6 +158,7 @@ function fakeFiles(real: string, opts: { refuse?: Refused; missing?: boolean } =
         pathOf: () => undefined,
         check: async () => (opts.missing ? 'not-found' : undefined),
         onRefused: () => () => {},
+        showing: () => {},
         release() { if (!released) { released = true; state.released++ } },
       }
     },

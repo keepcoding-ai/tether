@@ -37,7 +37,8 @@ import { type ActionKind, hostOf } from './pad-rules.ts'
 import { cookieEncryptionInForce, createTabSession, type TabSession } from './session.ts'
 import { prepareDiskPartition } from './disk-partition.ts'
 import { scrubLogLine } from './log-scrub.ts'
-import { bornForAgentVerdict, giveVerdict, isId, isNavigable, isPersonOwned, isWebUrl, personTabRoom, PERSON_OWNER, type SavedTab, savedTabOf, shotScopeAllowed, typedUrl } from './tab-rules.ts'
+import { addressAsked, BeingFileRefused, isShown } from './being-files.ts'
+import { bornForAgentVerdict, giveVerdict, isBeingOwned, isId, isNavigable, isPersonOwned, isWebUrl, personTabRoom, PERSON_OWNER, type SavedTab, savedTabOf, shotScopeAllowed, TABS_PER_OWNER, typedUrl } from './tab-rules.ts'
 import { type TabBlocked, TabRegistry } from './tabs.ts'
 import { FileSessions } from './file-session.ts'
 import { PersonPage } from './person-page.ts'
@@ -259,7 +260,8 @@ export function activateLocal(main: TetherMain): IDisposable[] {
     registry.watch({
       added: info => {
         control.added(info.tabId, registry.opener(info.tabId), info.ownerSlotId); shieldOf(info.tabId); personPage.added(info.tabId)
-        if (!isPersonOwned(info.ownerSlotId)) putLease(info.tabId, newLease('tab', Date.now()))
+        // A being has no tool to renew a lease with: its tab stays until it, or the person, closes the pane.
+        if (!isPersonOwned(info.ownerSlotId) && !isBeingOwned(info.ownerSlotId)) putLease(info.tabId, newLease('tab', Date.now()))
       },
       closed: tabId => { leases.delete(tabId); personPage.closed(tabId); uploads.cancelTab(tabId, 'guia fechada'); control.closed(tabId); lastPulse.delete(tabId); notices.get(tabId)?.resolve(); notices.delete(tabId) },
     }),
@@ -449,6 +451,21 @@ export function activateLocal(main: TetherMain): IDisposable[] {
       close: (tabId, removal) => { recordClose(tabId, 'ended', undefined, removal.name); agentTabs.forget(tabId); registry.close(tabId); control.closed(tabId) },
     }),
     ipc.handle('list', () => registry.list()),
+    ipc.handle('pageState', tabId => (typeof tabId === 'string' ? registry.pageState(tabId) ?? null : null)),
+    ipc.handle('openFile', async (owner, newTabId, path, reach) => {
+      if (typeof owner !== 'string' || !isBeingOwned(owner) || !isId(newTabId) || registry.get(newTabId)) return 'failed'
+      if (typeof path !== 'string' || !isShown(path)) return 'not-shown'
+      if (registry.countOf(owner) >= TABS_PER_OWNER) return 'full'
+      const url = addressAsked(path, reach)
+      if (url === undefined) return 'no-file'
+      try { await registry.create(owner, url, { tabId: newTabId, permit: reach }) } catch (e) {
+        if (e instanceof BeingFileRefused) return 'no-file'
+        log(`guia de arquivo de um ser não abriu (${(e as Error).message})`)
+        return 'failed'
+      }
+      log(`guia ${newTabId}: arquivo aberto por ${owner}`)
+      return 'ok'
+    }),
     ipc.handle('get', tabId => (typeof tabId === 'string' ? registry.get(tabId) ?? null : null)),
     ipc.handle('restore', async raw => {
       const saved = savedTabOf(raw)

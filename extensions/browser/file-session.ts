@@ -16,13 +16,15 @@
 // Internet per folder is NOT offered: WebRTC and dns-prefetch are not proven in that mode.
 import { createServer, type Server } from 'node:net'
 import { createHash } from 'node:crypto'
-import electron, { type Session } from 'electron'
+import electron, { type OnBeforeRequestListenerDetails, type Session } from 'electron'
+import { decidePdfViewer } from '../../app/main/html-preview-policy.ts'
 import { addressOfPath, LOCAL_PAGE_SCHEME, parseAddress } from '../../app/main/local-page/address.ts'
-import { openLocalFile, openLocalRoot, type LocalFileDeps, type LocalRoot } from '../../app/main/local-page/files.ts'
+import { openLocalFile, openLocalRoot, openLoneFile, type LocalFileDeps, type LocalRoot } from '../../app/main/local-page/files.ts'
 import { createLocalPageHandler, type LocalPageHandler } from '../../app/main/local-page/handler.ts'
 import { pathsOf } from '../../app/main/local-page/path-rules.ts'
 import { Refused, type Refusal } from '../../app/main/local-page/refusal.ts'
-import { fileRequestAllowed } from './file-rules.ts'
+import { fileRequestAllowed, isOwnAddress } from './file-rules.ts'
+import { isBeingOwned } from './tab-rules.ts'
 
 /** The partition of a tab with no folder (a refused one, a missing file): it loads nothing, and would let nothing through. */
 export const NO_FOLDER_PARTITION = 'tether-file-none'
@@ -36,6 +38,8 @@ export interface FileFolder {
   readonly revoked: boolean
   /** The real folder (links resolved): what the agents' folder question names (file-folder.ts). */
   readonly realPath: string
+  /** One file served alone: `realPath` is the file, and nothing beside it is served. */
+  readonly alone?: true
   /**
    * An agent's folder: whether the person's yes (or her earlier "always") is in force while this (folder, owner) stays open. A
    * second tab of the same pair (a popup of the folder) needs no new question; a folder opened again (its tabs all closed) asks.
@@ -52,6 +56,8 @@ export interface FileFolder {
   check(url: string): Promise<Refusal | undefined>
   /** Follows what the handler refused (the address cut short and why). */
   onRefused(listener: (url: string, reason: Refusal) => void): () => void
+  /** The page `webContentsId` shows `url` now (undefined: none): what lets the browser's own PDF viewer in, for a being's PDF. */
+  showing(webContentsId: number, url: string | undefined): void
   release(): void
 }
 
@@ -68,9 +74,12 @@ class Folder {
   ready: Promise<void> = Promise.resolve()
   session: Session | undefined
   handler: LocalPageHandler | undefined
+  /** The document each page of a being's folder last loaded; undefined for anybody else's, whose pages are never a PDF. */
+  readonly documents: Map<number, string> | undefined
   readonly listeners = new Set<(url: string, reason: Refusal) => void>()
 
-  constructor(root: LocalRoot, key: string) {
+  constructor(root: LocalRoot, key: string, viewer: boolean) {
+    this.documents = viewer ? new Map() : undefined
     this.root = root
     this.key = key
     this.partition = `tether-file-${createHash('sha256').update(key).digest('hex').slice(0, 24)}`
@@ -119,14 +128,23 @@ export class FileSessions {
    */
   async acquire(dir: string, owner: string, slot = ''): Promise<FileFolder> {
     if (this.disposed) throw new Refused('revoked')
-    const root = await openLocalRoot(dir, this.opts.deps)
+    return this.hold(await openLocalRoot(dir, this.opts.deps), owner, slot)
+  }
+
+  /** The same for one file served alone (local-page/files.ts `openLoneFile`): nothing beside it is served. Throws Refused. */
+  async acquireAlone(path: string, owner: string, slot = ''): Promise<FileFolder> {
+    if (this.disposed) throw new Refused('revoked')
+    return this.hold(await openLoneFile(path, this.opts.deps), owner, slot)
+  }
+
+  private hold(root: LocalRoot, owner: string, slot: string): FileFolder {
     if (this.disposed) { root.revoke(); throw new Refused('revoked') }
-    const key = `${owner}\n${slot}\n${fold(root.path)}`
+    const key = `${owner}\n${slot}\n${fold(root.path)}${root.only === undefined ? '' : '\nalone'}`
     let folder = this.folders.get(key)
     if (folder && !folder.root.revoked) {
       root.revoke() // the open one serves it
     } else {
-      folder = new Folder(root, key)
+      folder = new Folder(root, key, isBeingOwned(slot))
       this.folders.set(key, folder)
     }
     folder.refs++
@@ -177,8 +195,10 @@ export class FileSessions {
         try { await folder.ready } catch (err) { throw err instanceof Refused ? err : new Refused('error') }
         if (folder.root.revoked) throw new Refused('revoked')
       },
-      addressOf: path => addressOfPath(root, path),
+      ...(root.only === undefined ? {} : { alone: true as const }),
+      addressOf: path => (root.only === undefined ? addressOfPath(root, path) : `${LOCAL_PAGE_SCHEME}://${root.id}/${root.only}`),
       pathOf: url => {
+        if (root.only !== undefined) return isOwnAddress(url, root.id) ? root.askedPath : undefined
         try { return pathsOf(process.platform).join(root.askedPath, ...parseAddress(url, root.id)) } catch { return undefined }
       },
       check: async url => {
@@ -194,6 +214,7 @@ export class FileSessions {
         folder.listeners.add(listener)
         return () => { folder.listeners.delete(listener) }
       },
+      showing: (page, url) => { if (url === undefined) folder.documents?.delete(page); else folder.documents?.set(page, url) },
       release: () => {
         if (released) return
         released = true
@@ -214,6 +235,7 @@ export class FileSessions {
     const { root } = folder
     ses.webRequest.onBeforeRequest((details, callback) => {
       if (!root.revoked && fileRequestAllowed(details.url, root.id)) { callback({}); return }
+      if (!root.revoked && isPdfViewer(folder, details)) { callback({}); return }
       this.blocked++
       callback({ cancel: true })
     })
@@ -275,6 +297,15 @@ export class FileSessions {
     })
     return this.sink
   }
+}
+
+/** Whether a request is the browser's own PDF viewer at work in a page that is itself a PDF of the folder (html-preview-policy.ts). */
+function isPdfViewer(folder: Folder, r: OnBeforeRequestListenerDetails): boolean {
+  const page = r.webContentsId === undefined ? undefined : folder.documents?.get(r.webContentsId)
+  if (page === undefined) return false
+  let frame: string | undefined
+  try { frame = r.frame?.url } catch { /* the frame is gone */ }
+  return decidePdfViewer({ url: r.url, resourceType: r.resourceType, page, frame }, folder.root.id)
 }
 
 /** Once per session: every permission refused, downloads cancelled, no spell checking. */

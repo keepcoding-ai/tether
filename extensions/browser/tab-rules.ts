@@ -2,6 +2,8 @@
 // written to layout.json and reloaded after a restart, where a new tab goes among the others (grouped by owner), and how
 // the cookie-encryption fuse is read from the Electron executable (design §4.2, §5.2, §7.3, §12b rule 19).
 
+import { BEING_ID_PREFIX, isBeingId } from '../../src/daemon/beings/id.ts'
+
 /** A tab: the agent's page. `ownerSlotId` is the daemon's slot id of the agent that owns it; `surfaceId` is the core's view. */
 export interface Tab {
   tabId: string
@@ -31,6 +33,8 @@ export interface TabInfo extends Tab {
   crashed?: TabCrash
   /** A page of a folder of this computer (the person's): absent on a web tab. */
   kind?: 'file'
+  /** A being's file tab: what it was born with (being-files.ts). */
+  folder?: SavedFolder
   /** Why a file tab shows no page (a missing file, a refused folder or name): the pane says it in place of the page. */
   problem?: TabProblem
 }
@@ -65,6 +69,12 @@ export function popupVerdict(recent: number[], now: number, ownerTabs: number): 
   return 'ok'
 }
 
+/** The real folder a being's file tab reads from, or the one file it was given alone: a tab that comes back gets this or nothing. */
+export interface SavedFolder {
+  root: string
+  alone?: true
+}
+
 /** What layout.json keeps of a `web:` pane (its params): enough to bring the tab back, never loaded on its own. */
 export interface SavedTab {
   tabId: string
@@ -72,6 +82,8 @@ export interface SavedTab {
   /** Absent when the address carried a credential (never written, never reloaded). */
   url?: string
   title: string
+  /** A being's file tab. */
+  folder?: SavedFolder
 }
 
 const ID = /^[\w.:-]{1,80}$/
@@ -88,6 +100,15 @@ export function isId(v: unknown): v is string {
 export const PERSON_OWNER = 'person'
 
 export const isPersonOwned = (ownerSlotId: string | undefined): boolean => ownerSlotId === PERSON_OWNER
+
+/**
+ * A tab a being opened (an agent living outside the tether): always a file page, in a session of its own. It has no slot, so no
+ * agent's tool drives the tab and no lease closes it.
+ */
+export const isBeingOwned = (ownerSlotId: string | undefined): boolean => ownerSlotId !== undefined && isBeingId(ownerSlotId)
+
+/** A being's name when only its id is at hand (a tab back from the last run). */
+export const beingNameOf = (ownerSlotId: string): string => ownerSlotId.slice(BEING_ID_PREFIX.length)
 
 /**
  * May a photo from afar be taken of this tab? An agent's tab: yes, with or without `person`. The person's own tab ("Você"):
@@ -290,8 +311,8 @@ export function cleanTitle(v: unknown): string {
 }
 
 /** What a `web:` pane keeps in layout.json for a tab: the address only when storable. */
-export function savedOf(t: { tabId: string; ownerSlotId: string; url: string; title: string }): SavedTab {
-  return storableUrl(t.url) ? { tabId: t.tabId, ownerSlotId: t.ownerSlotId, url: t.url, title: t.title } : { tabId: t.tabId, ownerSlotId: t.ownerSlotId, title: t.title }
+export function savedOf(t: { tabId: string; ownerSlotId: string; url: string; title: string; folder?: SavedFolder }): SavedTab {
+  return storableUrl(t.url) ? { tabId: t.tabId, ownerSlotId: t.ownerSlotId, url: t.url, title: t.title, ...(t.folder ? { folder: { ...t.folder } } : {}) } : { tabId: t.tabId, ownerSlotId: t.ownerSlotId, title: t.title }
 }
 
 /** A pane's params read back from layout.json (anything may be there): the saved tab, or undefined. A credential address is dropped. */
@@ -301,6 +322,8 @@ export function savedTabOf(params: unknown): SavedTab | undefined {
   if (!isId(p.tabId) || !isId(p.ownerSlotId)) return undefined
   const out: SavedTab = { tabId: p.tabId, ownerSlotId: p.ownerSlotId, title: cleanTitle(p.title) }
   if (storableUrl(p.url)) out.url = p.url
+  const f = p.folder as { root?: unknown; alone?: unknown } | null | undefined
+  if (f && typeof f === 'object' && typeof f.root === 'string' && f.root !== '') out.folder = { root: f.root, ...(f.alone === true ? { alone: true as const } : {}) }
   return out
 }
 

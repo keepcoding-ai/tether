@@ -38,13 +38,15 @@ import { scrubLogLine } from './log-scrub.ts'
 import { throttlesInBackground } from './page-rules.ts'
 import { PERSON_NAME } from './rules.ts'
 import {
-  cleanTitle, faviconPlan, FAVICON_MAX, filePathOfUrl, fileUrlOf, isFileUrl, isId, isNavigable, isPagePath, isPersonOwned, isTabUrl, isWebUrl, makeTab, POPUP_WINDOW_MS, POPUPS_PER_WINDOW, popupVerdict, type SavedTab,
+  cleanTitle, isBeingOwned, faviconPlan, FAVICON_MAX, filePathOfUrl, fileUrlOf, isFileUrl, isId, isNavigable, isPagePath, isPersonOwned, isTabUrl, isWebUrl, makeTab, POPUP_WINDOW_MS, POPUPS_PER_WINDOW, popupVerdict, type SavedFolder, type SavedTab,
   storableUrl, type Tab, type TabCrash, type TabInfo, type TabKind, type TabProblem, TABS_PER_OWNER, typedAddress,
 } from './tab-rules.ts'
 import type { GoOutcome } from './ipc.ts'
 import { nameRefusal, pathsOf } from '../../app/main/local-page/path-rules.ts'
 import { Refused, type Refusal } from '../../app/main/local-page/refusal.ts'
 import type { FileFolder, FileSessions } from './file-session.ts'
+import { BeingFileRefused, type FilePermit, openForBeing } from './being-files.ts'
+import { LoadWatch, type PageState, pageStateOf } from './page-state.ts'
 import { failedProblem, fileNavigation, filePopup, folderProblem, ownerKeyOf, pageProblem } from './file-rules.ts'
 
 /** The page's size before the tab is first on screen (afterwards the visible tab defines it: SurfaceOptions.autoSize). */
@@ -81,6 +83,9 @@ interface Entry {
   /** A web tab (the tabs' session) or a file tab (its folder's session, file-session.ts). */
   kind: TabKind
   file?: FileState
+  load: LoadWatch
+  /** A being's tab that came back and found nothing: what it was born with. */
+  lost?: SavedFolder
   /** A file tab with no page to show, and why (the pane says it). */
   problem?: TabProblem
 }
@@ -389,6 +394,11 @@ export class TabRegistry {
   }
 
   list(): TabInfo[] { return [...this.entries.values()].map(infoOf) }
+  /** How the load of the tab's page went, as an agent reads it. */
+  pageState(tabId: string): PageState | undefined {
+    const e = this.entries.get(tabId)
+    return e && pageStateOf({ title: e.tab.title, url: e.tab.url, kind: e.kind === 'file' ? 'file' : undefined, crashed: e.crashed, problem: e.problem }, e.load)
+  }
   get(tabId: string): TabInfo | undefined { const e = this.entries.get(tabId); return e ? infoOf(e) : undefined }
   /** The tab's page (test hooks and, later, the gatekeeper). */
   webContents(tabId: string): WebContents | undefined { return this.entries.get(tabId)?.surface.webContents }
@@ -398,16 +408,19 @@ export class TabRegistry {
   surface(tabId: string): Surface | undefined { return this.entries.get(tabId)?.surface }
 
   /** A new tab for `owner` opening `url` (http/https, or the blank page the gatekeeper's `Target.createTarget` asks for), hidden; `tabId` keeps a saved tab's id. Same id twice: the same tab. */
-  create(owner: string, url: string, opts: { tabId?: string; title?: string; ticket?: FirstTicket; openerTabId?: string; questionKey?: string } = {}): Promise<TabInfo> {
+  create(owner: string, url: string, opts: { tabId?: string; title?: string; ticket?: FirstTicket; openerTabId?: string; questionKey?: string; permit?: FilePermit } = {}): Promise<TabInfo> {
     if (this.disposed) return Promise.reject(new Error('guia: extensão desligada'))
     if (!isId(owner)) return Promise.reject(new Error('guia: dono inválido'))
     if (!dialogsProven(process.versions.electron)) return Promise.reject(new Error('guia: diálogos não provados nesta versão do Electron'))
     // A file page: the person's own, or an agent's through the folder question (placeFile).
     const file = isFileUrl(url)
+    // A being's tab is a file page with what allows it, and nothing else: a web page would have the person's session.
+    const being = isBeingOwned(owner)
+    if (being && (!file || !this.files || !opts.permit)) return Promise.reject(new Error('guia: um ser só abre um arquivo que ele alcança'))
     if (!isNavigable(url) && !file) return Promise.reject(new Error('guia: só endereços http e https'))
-    if (file && (!this.files || (!isPersonOwned(owner) && !this.local.folders))) return Promise.reject(new Error('guia: páginas de arquivo indisponíveis'))
+    if (file && !being && (!this.files || (!isPersonOwned(owner) && !this.local.folders))) return Promise.reject(new Error('guia: páginas de arquivo indisponíveis'))
     // An agent opens pages only (what the bar opens for her): never a folder's other files as a document.
-    if (file && !isPersonOwned(owner) && !isPagePath(filePathOfUrl(url)!)) return Promise.reject(new FileOpenRefused(FILE_NOT_A_PAGE, filePathOfUrl(url)!))
+    if (file && !being && !isPersonOwned(owner) && !isPagePath(filePathOfUrl(url)!)) return Promise.reject(new FileOpenRefused(FILE_NOT_A_PAGE, filePathOfUrl(url)!))
     if (opts.tabId !== undefined && !isId(opts.tabId)) return Promise.reject(new Error('guia: id inválido'))
     const tabId = opts.tabId ?? randomUUID()
     if (opts.openerTabId !== undefined) this.openers.set(tabId, opts.openerTabId)
@@ -417,7 +430,7 @@ export class TabRegistry {
     if (inFlight) return inFlight
     // H3: a new tab (not a saved one coming back) counts against its owner's ceiling.
     if (opts.tabId === undefined && this.tabsOf(owner) >= TABS_PER_OWNER) return Promise.reject(new Error(`guia: no máximo ${TABS_PER_OWNER} guias por agente`))
-    const p = this.open(tabId, owner, url, opts.title, opts.ticket ?? false, opts.questionKey ?? tabId).finally(() => { this.pending.delete(tabId); this.pendingOwner.delete(tabId) })
+    const p = this.open(tabId, owner, url, opts.title, opts.ticket ?? false, opts.questionKey ?? tabId, opts.permit).finally(() => { this.pending.delete(tabId); this.pendingOwner.delete(tabId) })
     this.pending.set(tabId, p)
     this.pendingOwner.set(tabId, owner)
     return p
@@ -427,7 +440,7 @@ export class TabRegistry {
   async restore(saved: SavedTab): Promise<TabInfo | undefined> {
     if (!storableUrl(saved.url)) return undefined
     // The person showed the pane: its saved address opens once, even on the local network.
-    return this.create(saved.ownerSlotId, saved.url, { tabId: saved.tabId, title: saved.title, ticket: 'granted' })
+    return this.create(saved.ownerSlotId, saved.url, { tabId: saved.tabId, title: saved.title, ticket: 'granted', ...(saved.folder ? { permit: saved.folder } : {}) })
   }
 
   /**
@@ -470,6 +483,8 @@ export class TabRegistry {
       if (!url) return 'bad-url'
       return this.replace(e, url)
     }
+    // A being's tab never becomes a web page: that one would have the person's session.
+    if (isBeingOwned(e.tab.ownerSlotId)) return 'bad-url'
     // A web address in a file tab: never in its folder's session.
     if (e.kind !== 'web') return this.replace(e, typed.url)
     await this.grantLocal(tabId, typed.url)
@@ -510,10 +525,11 @@ export class TabRegistry {
     if (!e) return undefined
     if (!e.crashed) return infoOf(e)
     const { ownerSlotId, url, title } = e.tab
+    const { folder } = infoOf(e)
     this.reopening.add(tabId)
     try { this.letGo(e) } finally { this.reopening.delete(tabId) }
     this.scrubbedLog(`guia ${tabId}: reaberta`)
-    return this.create(ownerSlotId, isTabUrl(url) ? url : 'about:blank', { tabId, ...(title ? { title } : {}), ticket: 'granted' })
+    return this.create(ownerSlotId, isTabUrl(url) ? url : 'about:blank', { tabId, ...(title ? { title } : {}), ticket: 'granted', ...(folder ? { permit: folder } : {}) })
   }
 
   /**
@@ -553,9 +569,9 @@ export class TabRegistry {
     for (const e of [...this.entries.values()]) e.surface.destroy()
   }
 
-  private async open(tabId: string, owner: string, url: string, title: string | undefined, ticket: FirstTicket, questionKey: string): Promise<TabInfo> {
+  private async open(tabId: string, owner: string, url: string, title: string | undefined, ticket: FirstTicket, questionKey: string, permit?: FilePermit): Promise<TabInfo> {
     const ses = await this.session
-    const place: Place = isFileUrl(url) ? await this.placeFile(owner, url, ticket, questionKey) : { partition: ses.partition, url }
+    const place: Place = isFileUrl(url) ? await (permit ? this.placeBeing(owner, url, permit) : this.placeFile(owner, url, ticket, questionKey)) : { partition: ses.partition, url }
     const drop = (): void => place.folder?.release()
     if (this.disposed) { drop(); throw new Error('guia: não criada') }
     // Her own tab slows down out of view like any browser's; an agent's never does (the agent works on it unseen).
@@ -575,9 +591,10 @@ export class TabRegistry {
     if (this.disposed) { surface.destroy(); drop(); throw new Error('guia: não criada') }
     const kind: TabKind = isFileUrl(url) ? 'file' : 'web'
     const entry: Entry = {
-      tab, surface, loading: false, cookies: 0, popups: [], popupsRefused: 0, popupLoggedAt: 0, kind,
+      tab, surface, loading: false, cookies: 0, popups: [], popupsRefused: 0, popupLoggedAt: 0, kind, load: new LoadWatch(),
       ...(kind === 'file' ? { file: { folder: place.folder, loading: { url: place.address ?? '', refusal: undefined } } } : {}),
       ...(place.problem ? { problem: place.problem } : {}),
+      ...(permit && 'root' in permit && !place.folder ? { lost: permit } : {}),
     }
     this.entries.set(tabId, entry)
     const subs = this.guard(entry, ses)
@@ -600,6 +617,7 @@ export class TabRegistry {
     // A file tab loads its page's internal address (no ticket: its session reaches nothing else); one with a problem, nothing.
     if (kind === 'file') {
       if (place.address) surface.webContents.loadURL(place.address).catch(() => {})
+      else entry.load.stopped()
       return infoOf(entry)
     }
     // The first load is not awaited: a slow or failing site still gives the tab (its frame shows the state). An agent's local
@@ -652,6 +670,21 @@ export class TabRegistry {
     return { partition: folder.partition, url: (shown && fileUrlOf(shown)) ?? url, folder, address }
   }
 
+  /**
+   * The same for a being (being-files.ts). At its act a refusal makes no tab, and says nothing of why; a tab that comes back and
+   * no longer finds its folder or its file tells the person so in its pane, as hers does.
+   */
+  private async placeBeing(owner: string, url: string, permit: FilePermit): Promise<Place> {
+    const path = filePathOfUrl(url)!
+    try {
+      const { folder, address } = await openForBeing(this.files!, owner, path, permit)
+      return { partition: folder.partition, url: fileUrlOf(folder.pathOf(address) ?? path) ?? url, folder, address }
+    } catch (e) {
+      if (!(e instanceof BeingFileRefused) || !('root' in permit)) throw e
+      return { partition: this.files!.noFolderPartition(), url, problem: folderProblem('not-found', path) }
+    }
+  }
+
   /** A file tab's page (its own folder, nothing else: no web, no popup out of it) and how it tells where it is. */
   private guardFile(entry: Entry, file: FileState): IDisposable[] {
     const wc = entry.surface.webContents
@@ -660,7 +693,8 @@ export class TabRegistry {
     const changed = (): void => this.events.changed(infoOf(entry))
     wc.setWebRTCIPHandlingPolicy('disable_non_proxied_udp')
     wc.setWindowOpenHandler(details => {
-      if (folder && filePopup(details.url, folder.id) === 'file-tab' && POPUP_DISPOSITIONS.has(details.disposition)) {
+      // A being's page opens no tab: it would be born wherever the person is.
+      if (folder && !isBeingOwned(entry.tab.ownerSlotId) && filePopup(details.url, folder.id) === 'file-tab' && POPUP_DISPOSITIONS.has(details.disposition)) {
         const path = folder.pathOf(details.url)
         const target = path === undefined ? undefined : fileUrlOf(path)
         const verdict = popupVerdict(entry.popups, Date.now(), this.tabsOf(entry.tab.ownerSlotId))
@@ -691,7 +725,9 @@ export class TabRegistry {
       const shown = path === undefined ? undefined : fileUrlOf(path)
       if (shown) entry.tab.url = shown
     }
+    const pageId = wc.id
     const onNav = (_e: ElectronEvent, url: string, status: number): void => {
+      folder?.showing(pageId, status < 400 ? url : undefined)
       show(url)
       if (status >= 400) {
         const refusal = file.loading.url === withoutHash(url) ? file.loading.refusal : undefined
@@ -712,6 +748,7 @@ export class TabRegistry {
     wc.on('did-fail-load', onFail as never)
     return [toDisposable(() => {
       forgetRefusals?.()
+      folder?.showing(pageId, undefined)
       unguard()
       if (wc.isDestroyed()) return
       wc.off('did-start-navigation', onStartNav as never); wc.off('did-navigate', onNav as never); wc.off('did-navigate-in-page', onInPage)
@@ -796,7 +833,11 @@ export class TabRegistry {
     }
     const onInPage = (e: ElectronEvent, url: string, isMainFrame: boolean): void => { if (isMainFrame) onUrl(e, url) }
     const onStart = (): void => { entry.loading = true; changed() }
-    const onStop = (): void => { entry.loading = false; changed(); if (entry.kind === 'web') ses.flush(); void countCookies() }
+    const { load } = entry
+    const onLoadStart = (d: { url: string; isMainFrame: boolean; isSameDocument: boolean }): void => { if (d.isMainFrame && !d.isSameDocument) load.started(d.url) }
+    const onLoadPage = (): void => load.committed()
+    const onLoadFail = (_e: ElectronEvent, code: number, text: string, url: string, isMainFrame: boolean): void => { if (isMainFrame) load.failed(code, text, url) }
+    const onStop = (): void => { entry.loading = false; load.stopped(); changed(); if (entry.kind === 'web') ses.flush(); void countCookies() }
     // E9: the cookie count of the page's address (a sign, never the cookies), and the icon fetched by main.
     const countCookies = async (): Promise<void> => {
       const url = entry.tab.url
@@ -855,6 +896,9 @@ export class TabRegistry {
     }
     wc.on('will-attach-webview', onAttach)
     wc.on('page-title-updated', onTitle)
+    wc.on('did-start-navigation', onLoadStart as never)
+    wc.on('did-navigate', onLoadPage)
+    wc.on('did-fail-load', onLoadFail as never)
     wc.on('did-start-loading', onStart)
     wc.on('did-stop-loading', onStop)
     return [...fileSubs, toDisposable(() => {
@@ -862,6 +906,7 @@ export class TabRegistry {
       if (wc.isDestroyed()) return
       wc.off('will-navigate', onNavigate); wc.off('will-redirect', onRedirect); wc.off('will-attach-webview', onAttach)
       wc.off('page-title-updated', onTitle); wc.off('did-navigate', onUrl); wc.off('did-navigate-in-page', onInPage)
+      wc.off('did-start-navigation', onLoadStart as never); wc.off('did-navigate', onLoadPage); wc.off('did-fail-load', onLoadFail as never)
       wc.off('did-start-loading', onStart); wc.off('did-stop-loading', onStop); wc.off('page-favicon-updated', onIcon as never)
       wc.off('login', onLogin as never); wc.off('select-client-certificate', onCert as never); wc.off('will-prevent-unload', onUnload)
       wc.off('render-process-gone', onGone as never); wc.off('unresponsive', onHung); wc.off('responsive', onAlive)
@@ -883,6 +928,14 @@ async function holdNativeSurfaces(surface: Surface): Promise<void> {
 
 const originOf = (url: string): string => { try { return new URL(url).origin } catch { return '' } }
 
+/** What a being's file tab keeps of its birth, for when it comes back; one that found nothing keeps what it was asked with. */
+function beingFolderOf(e: Entry): Pick<TabInfo, 'folder'> {
+  if (!isBeingOwned(e.tab.ownerSlotId)) return {}
+  const f = e.file?.folder
+  if (f) return { folder: { root: f.realPath, ...(f.alone ? { alone: true as const } : {}) } }
+  return e.lost ? { folder: e.lost } : {}
+}
+
 function infoOf(e: Entry): TabInfo {
   const wc = e.surface.webContents
   const live = !wc.isDestroyed()
@@ -891,6 +944,6 @@ function infoOf(e: Entry): TabInfo {
     canGoBack: live && wc.navigationHistory.canGoBack(), canGoForward: live && wc.navigationHistory.canGoForward(),
     ...(e.favicon ? { favicon: e.favicon } : {}), cookies: e.cookies, ...(e.popupsRefused > 0 ? { popupsRefused: e.popupsRefused } : {}),
     ...(e.crashed ? { crashed: e.crashed } : {}),
-    ...(e.kind === 'file' ? { kind: 'file' as const } : {}), ...(e.problem ? { problem: { ...e.problem } } : {}),
+    ...(e.kind === 'file' ? { kind: 'file' as const } : {}), ...beingFolderOf(e), ...(e.problem ? { problem: { ...e.problem } } : {}),
   }
 }

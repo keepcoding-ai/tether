@@ -1,4 +1,6 @@
 // The browser extension's channels between its renderer and main sides (E2: the tab registry; E4: the local-network question).
+import type { BeingReach } from './being-files.ts'
+import type { PageState } from './page-state.ts'
 import type { ClosedTab } from './closed-rules.ts'
 import type { ResourceCounts } from '../../app/shared/resource-life.ts'
 import type { LeaseShow, PersonLeaseOp } from '../../app/shared/resource-lease.ts'
@@ -30,9 +32,19 @@ export type GiveOutcome ='ok' | 'no-tab' | 'not-hers' | 'no-agent' | 'full' | 'f
  */
 export type ShotOutcome = { ok: true; jpeg: string } | { ok: false; why: 'not-shown' | 'cannot' | 'too-large' | 'no-scope' }
 
+/** What `openFile` did: 'no-file' is every refusal for the file itself, whatever its reason. */
+export type FileTabOutcome = 'ok' | 'no-file' | 'not-shown' | 'full' | 'failed'
+
 export interface BrowserChannels {
   invoke: {
     list: () => TabInfo[]
+    /** How the load of the tab's page went; null when the tab is not loaded. */
+    pageState: (tabId: string) => PageState | null
+    /**
+     * A local file as a page in a tab of the being `owner`, `newTabId` (named by the interface, so its pane is drawn where it was
+     * asked for), born hidden. `reach` is what tetherd says of the being. Nothing is left open when it did not open.
+     */
+    openFile: (owner: string, newTabId: string, path: string, reach: BeingReach) => FileTabOutcome
     get: (tabId: string) => TabInfo | null
     /** Brings back a tab saved in layout.json (the person showed it): created again with its id and owner, its address loaded. */
     restore: (saved: SavedTab) => TabInfo | null
@@ -178,7 +190,7 @@ export interface BrowserChannels {
  * the renderer's first calls wait for it instead of finding no handler. The type keeps the list whole.
  */
 export const BROWSER_INVOKES = [
-  'list', 'get', 'restore', 'close', 'reopen', 'status', 'localNetworkOpen', 'localNetworkAnswer', 'fileFolderOpen', 'fileFolderAnswer', 'controls', 'take', 'giveBack', 'decline',
+  'list', 'pageState', 'openFile', 'get', 'restore', 'close', 'reopen', 'status', 'localNetworkOpen', 'localNetworkAnswer', 'fileFolderOpen', 'fileFolderAnswer', 'controls', 'take', 'giveBack', 'decline',
   'cleanReload', 'pause', 'resume', 'back', 'forward', 'reload', 'pauseTabs', 'resumeTabs', 'agents', 'logoutAll', 'downloads',
   'showDownload', 'uploadOpen', 'uploadAnswer', 'closedList', 'reservedList', 'resourceCounts', 'restoreReserved', 'emptyReserved', 'reopenClosed', 'releaseClosed', 'releaseAllClosed', 'openForPerson', 'openForAgent', 'go', 'give',
   'pageDialogOpen', 'pageDialogAnswer', 'shot', 'leases', 'setLease',

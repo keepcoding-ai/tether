@@ -53,18 +53,21 @@ function knownHomes(): string[] {
 const READ = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)
 const MAX_LINKS = 16
 
-/** A folder a page may read from, until it is revoked. Made by openLocalRoot only. */
+/** A folder a page may read from, until it is revoked. Made by openLocalRoot, or by openLoneFile for one file. */
 export class LocalRoot implements AddressRoot {
   readonly id: string = newLocalPageId()
   /** The real path, fixed when the folder was opened. */
   readonly path: string
   readonly askedPath: string
+  /** Only one file is served, `path` itself, by this name: nothing beside it exists for the page. */
+  readonly only: string | undefined
   #revoked = false
   readonly #onRevoke = new Set<() => void>()
 
-  constructor(path: string, askedPath: string) {
+  constructor(path: string, askedPath: string, only?: string) {
     this.path = path
     this.askedPath = askedPath
+    this.only = only
   }
 
   get revoked(): boolean { return this.#revoked }
@@ -146,6 +149,43 @@ async function withRealHomes(deps: LocalFileDeps): Promise<string[]> {
   return homes
 }
 
+/** The real path of a local folder, any but a network one: what other real paths are compared with. Throws Refused. */
+export async function openRealFolder(dir: string, deps: Partial<LocalFileDeps> = {}): Promise<string> {
+  const all = withDefaults({ homes: [], ...deps })
+  const why = pathRefusal(dir, all.platform)
+  if (why) throw new Refused(why)
+  const asked = pathsOf(all.platform).resolve(dir)
+  const drive = pathsOf(all.platform).parse(asked).root
+  return realFolder(await walk(drive, namesUnder(drive, asked, all.platform) ?? [], false, all), all)
+}
+
+/** The system opens it as it opens anything for this account: links followed, whatever its folder. A pipe is not waited for. */
+const READ_ALONE = constants.O_RDONLY | (constants.O_NONBLOCK ?? 0)
+
+/** The file `path` (path-rules.ts `plainPath`) as the only one its page may read. Throws Refused. */
+export async function openLoneFile(path: string, deps: Partial<LocalFileDeps> = {}): Promise<LocalRoot> {
+  const all = withDefaults({ homes: [], ...deps })
+  const handle = await openForReading(path, all, READ_ALONE)
+  try {
+    if (!(await handle.stat()).isFile()) throw new Refused('not-file')
+  } finally { await handle.close() }
+  return new LocalRoot(path, path, `page${/\.[A-Za-z0-9]{1,8}$/.exec(path)?.[0] ?? ''}`)
+}
+
+async function openOnly(root: LocalRoot, names: readonly string[], all: LocalFileDeps): Promise<LocalFile> {
+  if (names.length !== 1 || names[0] !== root.only) throw new Refused('outside')
+  const handle = await openForReading(root.path, all, READ_ALONE)
+  try {
+    const st = await handle.stat()
+    if (!st.isFile()) throw new Refused('not-file')
+    if (root.revoked) throw new Refused('revoked')
+    return { handle, size: st.size, path: root.path, name: names[0]! }
+  } catch (err) {
+    await handle.close().catch(() => { /* already closed */ })
+    throw err
+  }
+}
+
 /** Opens `dir` as a page's folder: the rules hold for the path as given and for the real one. Throws Refused. */
 export async function openLocalRoot(dir: string, deps: Partial<LocalFileDeps> = {}): Promise<LocalRoot> {
   const all = withDefaults(deps)
@@ -179,6 +219,7 @@ export async function openLocalFile(root: LocalRoot, url: string, deps: Partial<
   const all = withDefaults({ homes: [], ...deps })
   if (root.revoked) throw new Refused('revoked')
   const names = parseAddress(url, root.id)
+  if (root.only !== undefined) return openOnly(root, names, all)
   const handle = await openForReading(await walk(root.path, names, true, all), all)
   try {
     const path = await all.finalPath(handle.fd)
