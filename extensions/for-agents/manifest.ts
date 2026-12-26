@@ -43,8 +43,8 @@ export const manifest: ExtensionManifest = {
       { command: 'for-agents.resume', title: 'Retomar o agente na guia ativa', category: CATEGORY, icon: 'play' },
       {
         command: 'for-agents.go-to-owner', title: 'Ir para o dono da guia ativa', category: CATEGORY, icon: 'arrow-square-out', scope: 'house',
-        description: 'Use it to bring to the screen the agent that owns a pane. Without "pane", the active one.',
-        input: inputOf([], { pane: { type: 'string', minLength: 1, description: 'The id of the pane whose owner is shown.' } }),
+        description: 'Use it to bring to the screen the agent that owns a pane.',
+        input: inputOf(['pane'], { pane: { type: 'string', minLength: 1, description: 'The id of the pane whose owner is shown.' } }),
         targets: { pane: 'pane' },
       },
       { command: 'for-agents.inventory', title: 'Abrir o que o agente pode (inventário)', category: CATEGORY, icon: 'sliders-horizontal' },

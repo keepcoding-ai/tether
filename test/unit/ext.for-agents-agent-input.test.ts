@@ -121,7 +121,7 @@ test('for-agents.go-to-owner: with a pane its owner is shown; no owner or no pan
 
 test('for-agents.go-to-owner: a being with the house and its own desks names only its own panes', async () => {
   const s = setup('cancel', undefined, OWNED)
-  const reachOf = async (mine: string, pane: string) => {
+  const reachOf = async (mine: string, pane?: string, input: unknown = { pane }) => {
     const reach = new Reach()
     reach.teach('house', () => true)
     reach.teach('pane', (_being, id) => id === mine)
@@ -134,12 +134,17 @@ test('for-agents.go-to-owner: a being with the house and its own desks names onl
       },
     }
     functions.handleOffer({ t: 'functions-offer', id: 1, host: 'window', functions: [s.info(GO)] }, ctx)
-    return functions.run(beingFunctionCaller({ id: 'being-casa', name: 'Casa' }), `command.${GO}`, { pane })
+    return functions.run(beingFunctionCaller({ id: 'being-casa', name: 'Casa' }), `command.${GO}`, input)
   }
   const others = await reachOf('mine', 'p1')
   const invented = await reachOf('mine', 'nope')
   assert.equal(!others.ok && others.code, 'unknown-target')
   assert.deepEqual(others, JSON.parse(JSON.stringify(invented).replace('nope', 'p1')))
+  // An agent has no active pane: with none named the schema refuses, and the person's way is not taken.
+  for (const input of [{}, undefined]) {
+    const none = await reachOf('p1', undefined, input)
+    assert.equal(!none.ok && none.code, 'invalid-input', JSON.stringify(input))
+  }
   assert.deepEqual(s.shown, [])
   assert.equal((await reachOf('p1', 'p1')).ok, true)
   assert.deepEqual(s.shown, ['a1'])
