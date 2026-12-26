@@ -8,6 +8,7 @@ import { NO_DAEMON } from '../../../app/shared/api.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import type { Summary } from '../schema.ts'
 import type { IssueListPage, ListArgs } from './client.ts'
+import { ownerHere } from '../away-rules.ts'
 import { issueTitled } from '../words.ts'
 import { plural, waitingPause } from './view-rules.ts'
 
@@ -29,7 +30,7 @@ export function waitingOf(s: Summary): Waiting | undefined {
   if (s.withYou <= 0 || s.stage === 'closed') return undefined
   const text = waitingPause(s)
   // A pause with no owner to warn goes to the agent that paused.
-  const owner = s.owner ?? (text === undefined ? undefined : s.pause!.by)
+  const owner = ownerHere(s) ?? (text === undefined ? undefined : s.pause!.by)
   if (owner === undefined) return undefined
   return { owner, title: issueTitled(s), count: s.withYou, ...(text === undefined ? {} : { text }) }
 }

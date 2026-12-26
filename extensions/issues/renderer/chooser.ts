@@ -6,6 +6,7 @@ import type { ChooserSourceItem } from '../../../app/renderer/chooser-types.ts'
 import type { Summary } from '../schema.ts'
 import type { IssueListPage, ListArgs } from './client.ts'
 import { issueNo, issueTitled, NEW_ISSUE } from '../words.ts'
+import { ownerAway } from '../away-rules.ts'
 import { fold } from './pad-rules.ts'
 import { issueParams, issuePaneId, paneTitle } from './pane-rules.ts'
 import { createdText, pauseView, STAGE_NAME, waitingPause } from './view-rules.ts'
@@ -72,7 +73,7 @@ const numbered = (s: Pick<Summary, 'number'>): string[] => (s.number > 0 ? [issu
 /** One open issue: its number and title, who owns it and in which state (the screen's English names), and how many things wait for the person. */
 export function issueRow(s: Summary, typed: string, now: number = Date.now()): ChooserSourceItem {
   const pause = s.pause ? pauseView(s.pause, now) : undefined
-  const hint = `${s.ownerName ?? 'sem dono'} · ${STAGE_NAME[s.stage]}`
+  const hint = `${ownerAway(s) ?? s.ownerName ?? 'sem dono'} · ${STAGE_NAME[s.stage]}`
   // The daemon decided that this issue answers the text (it also reads tags, owner and body): the words stay as keywords so the chooser's own filter keeps it.
   return {
     id: s.id, name: issueTitled(s), icon: 'flag', section: SECTION,

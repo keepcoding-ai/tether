@@ -334,8 +334,8 @@ export function mountIssue(place: HTMLElement, issueId: string, d: ThingDeps): T
       r.append(...out)
       return [r]
     })
-    b.part(facts, JSON.stringify([s.ownerName, s.toName, s.now, s.updated, s.outcome, doc.attachments]), () => [fields([
-      [T.owner, s.ownerName], [T.to, s.toName], [T.now, s.now ?? s.outcome], [T.updated, shortWhen(s.updated)],
+    b.part(facts, JSON.stringify([s.ownerName, s.toName, s.channelAway, s.deskAway, s.usedAway, s.now, s.updated, s.outcome, doc.attachments]), () => [fields([
+      [T.owner, s.ownerName], [T.to, s.toName], [T.channel, s.channelAway], [T.desk, s.deskAway], [T.used, s.usedAway], [T.now, s.now ?? s.outcome], [T.updated, shortWhen(s.updated)],
       [T.attachments, doc!.attachments.map(a => a.name).join(', ') || undefined],
     ])])
     b.part(questions, JSON.stringify([doc.questions, can.answer]), () => {

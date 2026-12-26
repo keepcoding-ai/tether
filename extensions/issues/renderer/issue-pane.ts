@@ -26,7 +26,8 @@ import { gathered, headingOf } from './menu-groups.ts'
 import { signVars } from './marks.ts'
 import type { ActivityLine, DocChange, DocRef, DocState, IssuesClient } from './client.ts'
 import { effectiveView, FLIP_WORD, flipChannel, flipRow, flipTips, headTabRows, otherView, viewOf, wishAfter, type PaneView } from './flip-rules.ts'
-import { issueNo, issueSaid, issueSpoken, issueThe } from '../words.ts'
+import { AWAY, issueNo, issueSaid, issueSpoken, issueThe } from '../words.ts'
+import { channelHere } from '../away-rules.ts'
 import { putRows } from './own-pad-rules.ts'
 import { foldsOf, issueParams, noticeOf, paneTitle, type Notice } from './pane-rules.ts'
 import type { PlanFolds } from './plan-rows.ts'
@@ -161,7 +162,7 @@ const descriptionOf = (doc: IssueDocument): string => visionOf(doc.description).
 
 const ACTIVITY_PAGE = 30
 /** The items and the owner a reading of the clock was made for: with another of either, whom it asks and when may be another. */
-const lookKey = (doc: IssueDocument): string => `${doc.rev} ${doc.summary.owner ?? ''}`
+const lookKey = (doc: IssueDocument): string => `${doc.rev} ${doc.summary.owner ?? ''} ${doc.summary.away?.owner ?? ''}`
 /** The pin of the submenu "Discutir com outro canal ou agente" (a submenu is pinned by its label). */
 const OTHER_PIN = groupId(TALK_TEXT.other)
 /**
@@ -901,9 +902,9 @@ export class IssuePane {
     this.head.classList.toggle('light', head.light)
     this.head.classList.toggle('turned', head.turn !== undefined)
     // The rows the ⋯ holds follow the state: a bar with one of them pinned is redone only when that moved.
-    const rows = [s.closedAt !== undefined, s.started === true && s.stage !== 'planning' && s.counts.doing === 0, s.pause?.kind, s.channel, s.channel && this.host.channels.list().find((c) => c.id === s.channel)?.name, s.desk !== undefined, head.hasDescription, this.descOpen].join('|')
+    const rows = [s.closedAt !== undefined, s.started === true && s.stage !== 'planning' && s.counts.doing === 0, s.pause?.kind, s.channel, s.channel && this.host.channels.list().find((c) => c.id === s.channel)?.name, s.desk !== undefined || s.away?.desk !== undefined, s.away?.channel, head.hasDescription, this.descOpen].join('|')
     if (rows !== this.barSig) { this.barSig = rows; this.bar?.changed?.() }
-    this.watchChannel(s.channel)
+    this.watchChannel(channelHere(s))
     this.watchDesk(s.desk)
     this.watchBack(s.pause?.canReturn === true ? undefined : s.pause?.back?.issue)
   }
@@ -1167,12 +1168,13 @@ export class IssuePane {
     if (this.disposed) return
     const s = this.ref?.state().doc?.summary
     if (!s) return
-    const wish = wishAfter(this.want, this.tiedKnown, this.tied, s.channel)
+    const channel = channelHere(s)
+    const wish = wishAfter(this.want, this.tiedKnown, this.tied, channel)
     this.tiedKnown = true
-    this.tied = s.channel
-    const room = this.host.mountChannel ? flipChannel(s.channel, this.host.channels.list()) : undefined
+    this.tied = channel
+    const room = this.host.mountChannel ? flipChannel(channel, this.host.channels.list()) : undefined
     this.flipRoom = room
-    if (this.embed && (room === undefined || this.embedFor !== s.channel)) this.dropEmbed()
+    if (this.embed && (room === undefined || this.embedFor !== channel)) this.dropEmbed()
     const changed = wish !== this.want
     this.want = wish
     this.setView(effectiveView(this.want, room !== undefined))
@@ -1373,7 +1375,7 @@ export class IssuePane {
     if (!f) return
     this.attach = new AttachSection({
       issue: this.issueId, client: h.client, pickFile: () => f.pickFile(), pathOf: (file) => f.pathOf(file), open: (path, how) => { f.open(path, how) }, mac: f.mac === true,
-      mark: (id, name) => (id === USER ? personMark(name) : this.chip(id, name)), markKey: (id, name) => (id === USER ? '' : this.host.chipKey?.(id, name) ?? name),
+      mark: (id, name) => (id === USER ? personMark(name) : this.chip(id, name)), markKey: (id, name) => (id === USER ? '' : this.chipKey(id, name)),
       openFolder: (path) => f.openFolder(path), strips: this.strips, ...(this.blocks ? { blocks: this.blocks } : {}), onMenu: (item, at) => { this.acts?.itemMenu(item, at) }, say: (text) => { this.paintHeadNote(text) }, now: () => h.now(),
       folded: () => this.folds['s:files'] ?? false,
       toggle: () => { this.folds = { ...this.folds, 's:files': !(this.folds['s:files'] ?? false) }; this.keep(); this.attach?.refold(); this.seeShown() },
@@ -1391,7 +1393,7 @@ export class IssuePane {
     const andRead = async (act: Promise<unknown>): Promise<void> => { try { await act } finally { await this.ref?.reload() } }
     return new VisionSection({
       linkify: (t) => this.host.linkify(t), strips: this.strips,
-      who: (id, name) => (id === USER ? { key: '', build: () => personMark(name) } : { key: this.host.chipKey?.(id, name) ?? name, build: () => this.chip(id, name) }),
+      who: (id, name) => (id === USER ? { key: '', build: () => personMark(name) } : { key: this.chipKey(id, name), build: () => this.chip(id, name) }),
       // The answer may come before the event: what was written is read before its fields go, so the old words are never on the screen again.
       save: async (vision) => { await client.set(this.issueId, { vision }); await this.ref?.reload() },
       changedBy: async () => takerOf(await client.activity(this.issueId, { limit: ACTIVITY_PAGE })),
@@ -1433,7 +1435,7 @@ export class IssuePane {
       strips: this.strips,
       onMenu: (id, at) => { this.acts?.itemMenu(id, at) },
       onRow: (row) => { this.blocks?.decorate(row) },
-      who: (id, name) => ({ key: h.chipKey?.(id, name) ?? name, build: () => this.chip(id, name) }),
+      who: (id, name) => ({ key: this.chipKey(id, name), build: () => this.chip(id, name) }),
       bar: () => h.bar({ label: 'Ações do workflow', entries: () => this.wfActs?.sectionRows() ?? [], openMenu: (x, y, opener, rows) => { h.menu(x, y, rows ?? this.wfActs?.sectionRows() ?? [], opener) } }),
       now: () => h.now(),
       folded: () => this.folds['s:workflow'] ?? false,
@@ -1816,8 +1818,21 @@ export class IssuePane {
     }
   }
 
-  /** The identity badge the app draws for an agent (the host's), or the name alone. */
+  /** The owner, or whom the issue is for, when it is an agent of another machine: whatever pane has its id here is not it. */
+  private isAway(id: string): boolean {
+    const s = this.ref?.state().doc?.summary
+    return s !== undefined && ((s.away?.owner === true && s.owner === id) || (s.away?.to === true && s.to === id))
+  }
+
+  private chipKey(id: string, name: string): string { return this.isAway(id) ? `away|${name}` : this.host.chipKey?.(id, name) ?? name }
+
+  /** The identity badge the app draws for an agent (the host's), or the name alone; one of another machine is its name and where it is not. */
   private chip(id: string, name: string): HTMLElement {
+    if (this.isAway(id)) {
+      const away = make('span', 'is-pr is-away', `${name}, ${AWAY.agent}`)
+      away.title = away.textContent!
+      return away
+    }
     this.badged.add(id)
     const c = this.host.chip?.(id, name)
     if (c) return c
@@ -1825,6 +1840,7 @@ export class IssuePane {
   }
 
   private identity(id: string, name: string): HTMLElement {
+    if (this.isAway(id)) return this.chip(id, name)
     this.badged.add(id)
     return this.host.identity?.(id, name) ?? this.chip(id, name)
   }

@@ -3,6 +3,7 @@
 // the cut held then (so "new" is what entered later), when, and which owners changed and from what. Nothing here touches an issue:
 // the owner changes are the person's acts through the board's `act` request, and the notice to the agent is the daemon's.
 import type { Summary } from '../issues/schema.ts'
+import { ownerAway, ownerHere } from '../issues/away-rules.ts'
 import { issueThe } from '../issues/words.ts'
 import type { ActPlan, Step } from './many-rules.ts'
 
@@ -26,8 +27,8 @@ const plural = (n: number, one: string, many: string): string => `${n} ${n === 1
 /** What the screen knows of a delivered issue now: in the cut, or as the daemon told it (`handstate`) when it left. */
 export interface HandLook { number: number; title: string; stage: Summary['stage']; owner?: string; withYou: number; paused: boolean }
 
-export const lookOf = (s: Pick<Summary, 'number' | 'title' | 'stage' | 'owner' | 'withYou' | 'pause'>): HandLook =>
-  ({ number: s.number, title: s.title, stage: s.stage, ...(s.owner ? { owner: s.owner } : {}), withYou: s.withYou, paused: s.pause !== undefined })
+export const lookOf = (s: Pick<Summary, 'number' | 'title' | 'stage' | 'owner' | 'away' | 'withYou' | 'pause'>): HandLook =>
+  ({ number: s.number, title: s.title, stage: s.stage, ...(ownerHere(s) ? { owner: s.owner! } : {}), withYou: s.withYou, paused: s.pause !== undefined })
 
 // ---- what handing over does to each issue ---------------------------------------------------------
 
@@ -45,7 +46,7 @@ export function splitHand(xs: readonly Summary[], agent: string, all: boolean): 
   const out: HandSplit = { pass: [], stay: [], mine: [] }
   for (const s of xs) {
     if (!isOpen(s)) continue
-    if (s.owner === agent) out.mine.push(s)
+    if (ownerHere(s) === agent) out.mine.push(s)
     else if (all || !s.owner || s.stage === 'planning') out.pass.push(s)
     else out.stay.push(s)
   }
@@ -61,10 +62,10 @@ function listWords(xs: readonly string[]): string {
 /** The confirmation in words: "5 passam para o knot; 2 estão andando com o rivet e ficam com ele; 1 já é dele". */
 export function handSay(s: HandSplit, agentName: string, nameOf: (slot: string) => string): string {
   const p = s.pass.length, n = s.stay.length, m = s.mine.length
-  const owners = [...new Set(s.stay.map((x) => x.owner ?? ''))]
+  const owners = [...new Set(s.stay.map((x) => ownerAway(x) ?? nameOf(x.owner ?? '')))]
   return [
     p > 0 && `${p} ${p === 1 ? 'passa' : 'passam'} para o ${agentName}`,
-    n > 0 && `${n} ${n === 1 ? 'está andando' : 'estão andando'} com ${listWords(owners.map((o) => `o ${nameOf(o)}`))} e ${n === 1 ? 'fica' : 'ficam'} com ${owners.length === 1 ? 'ele' : 'eles'}`,
+    n > 0 && `${n} ${n === 1 ? 'está andando' : 'estão andando'} com ${listWords(owners.map((o) => `o ${o}`))} e ${n === 1 ? 'fica' : 'ficam'} com ${owners.length === 1 ? 'ele' : 'eles'}`,
     m > 0 && `${m} já ${m === 1 ? 'é dele' : 'são dele'}`,
   ].filter((x): x is string => x !== false).join('; ')
 }

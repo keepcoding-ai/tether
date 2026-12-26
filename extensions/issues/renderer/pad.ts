@@ -20,6 +20,7 @@ import { VirtualRows, type ResourcePadStats } from '../../../app/renderer/resour
 import type { RowLayout } from '../../../app/renderer/resource-pad-rules.ts'
 import type { PauseKind, Summary } from '../schema.ts'
 import { issueTitled } from '../words.ts'
+import { ownerHere } from '../away-rules.ts'
 import { newerSummary } from './doc-rules.ts'
 import { paneTitle } from './pane-rules.ts'
 import type { IssueListPage, IssuesClient, ListArgs, PauseAsk } from './client.ts'
@@ -565,7 +566,7 @@ export class IssuesPad implements PadView {
   private sigOf(s: Summary): string {
     const sort = this.order === 'name' ? s.title : String(touchedAt(s))
     const shown = this.filtering ? passes(s, this.terms, this.filters, this.names) : true
-    return [momentOf(s, this.deps.now()), s.owner ?? '', s.desk ?? '', s.tags.join('\u0002'), s.withYou > 0, s.pause?.kind ?? '', isBlocked(s), sort, this.by === 'moment' && s.withYou > 0 ? waitAt(s) : '', shown].join('\u0001')
+    return [momentOf(s, this.deps.now()), s.owner ?? '', deskKey(s), JSON.stringify(s.away ?? ''), s.tags.join('\u0002'), s.withYou > 0, s.pause?.kind ?? '', isBlocked(s), sort, this.by === 'moment' && s.withYou > 0 ? waitAt(s) : '', shown].join('\u0001')
   }
 
   /** An event of the daemon: the summary of an issue (undefined: it is gone). */
@@ -720,7 +721,7 @@ export class IssuesPad implements PadView {
       const note = you ? askWords({ q, d, c }) || 'tudo resolvido' : this.by === 'moment' && g.key === 'stale' ? 'sem mudança há 5 dias ou mais' : ''
       const head: GroupItem = {
         kind: 'group', key: gkey, gkey, title: g.title, count: g.items.length, open: isOpened, you, asks: q + d + c, blocked, note, more: this.listCut,
-        owner: this.by === 'owner' && g.key ? { slot: g.key, name: g.items[0]!.ownerName ?? g.key } : undefined,
+        owner: this.by === 'owner' && g.key && ownerHere(g.items[0]!) !== undefined ? { slot: g.key, name: g.items[0]!.ownerName ?? g.key } : undefined,
       }
       items.push(head)
       if (!isOpened) continue
@@ -1436,8 +1437,8 @@ export class IssuesPad implements PadView {
     this.anchor = undefined
     const first = done[0]!
     const text = one
-      ? oneWords(act, first.title, { lost: first.withYou, desk: target ? this.deps.desks.nameOf(target) ?? target : '', drawer: everyDesk(this.deps.desks).some((d) => d.drawer && d.id === target) })
-      : doneWords(act, done.length)
+      ? oneWords(act, first.title, { lost: first.withYou, ...(first.away?.used ? { usedAway: first.away.used } : {}), desk: target ? this.deps.desks.nameOf(target) ?? target : '', drawer: everyDesk(this.deps.desks).some((d) => d.drawer && d.id === target) })
+      : doneWords(act, done.length, act === 'close' ? done.reduce((n, s) => n + (s.away?.used ?? 0), 0) : 0)
     this.note = { text, plan, busy: false, ...(one && act === 'reopen' ? { go: first.id } : {}) }
     this.pickChanged(ids)
     this.barDirty = true

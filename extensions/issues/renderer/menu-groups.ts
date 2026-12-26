@@ -15,6 +15,7 @@ import type { ContextMenuRow, ContextMenuItem } from '../../../app/renderer/ext-
 import { groupedPaneMenu, type PaneMenuOps, type TabMenuGroup } from '../../../app/renderer/tab-menu-groups.ts'
 import { groupId } from '../../../app/shared/actions/types.ts'
 import type { Summary } from '../schema.ts'
+import { ownerAway, toAway } from '../away-rules.ts'
 import { nameOf } from './view-rules.ts'
 
 /** The most loose rows (items with no group around them) a block of a menu may have before it must be split. */
@@ -191,10 +192,11 @@ export function widestBlock(rows: readonly ContextMenuRow[]): number {
 }
 
 /** The line over the issue's menu: who runs it and for whom, in the names its properties show; "no owner" said plainly. */
-export function headingOf(s: Pick<Summary, 'owner' | 'ownerName' | 'to' | 'toName'>): string {
-  const to = s.to === undefined || s.to === '' ? undefined : nameOf(s.to, s.toName)
+export function headingOf(s: Pick<Summary, 'owner' | 'ownerName' | 'to' | 'toName' | 'away'>): string {
+  const to = s.to === undefined || s.to === '' ? undefined : toAway(s) ?? nameOf(s.to, s.toName)
   if (s.owner === undefined || s.owner === '') return to === undefined ? 'Sem dono ainda' : `Sem dono · para ${to}`
-  return to === undefined ? `Dono: ${nameOf(s.owner, s.ownerName)}` : `Dono: ${nameOf(s.owner, s.ownerName)} · para ${to}`
+  const owner = ownerAway(s) ?? nameOf(s.owner, s.ownerName)
+  return to === undefined ? `Dono: ${owner}` : `Dono: ${owner} · para ${to}`
 }
 
 // ---- a menu with no tab around it (the issue's row in the pad) ---------------------------------

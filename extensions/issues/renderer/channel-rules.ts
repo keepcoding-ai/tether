@@ -4,6 +4,7 @@
 import type { OutsideQuote } from '../../channels/renderer/embed.ts'
 import { issueUrl, USER } from '../rules.ts'
 import type { IssueDocument, Summary } from '../schema.ts'
+import { ownerHere } from '../away-rules.ts'
 import { issueThe, issueTitled } from '../words.ts'
 import { itemFacts } from './quote-rules.ts'
 
@@ -83,10 +84,10 @@ export function channelNameFor(s: Pick<Summary, 'number' | 'title'>): string {
 const shorten = (t: string): string => { const one = t.replace(/\s+/g, ' ').trim(); return one.length > LABEL_TEXT_MAX ? `${one.slice(0, LABEL_TEXT_MAX - 1)}…` : one }
 
 /** Whom a citation speaks to by itself: the agent that runs the issue (the person's own has nobody to address). */
-const addressee = (s: Pick<Summary, 'owner'>): { to: string } | Record<string, never> => (s.owner !== undefined && s.owner !== USER ? { to: s.owner } : {})
+const addressee = (s: Pick<Summary, 'owner' | 'away'>): { to: string } | Record<string, never> => { const owner = ownerHere(s); return owner !== undefined && owner !== USER ? { to: owner } : {} }
 
 /** The issue itself, quoted: `issue#12`, the address "Copiar link" gives and the title. */
-export const issueQuote = (s: Pick<Summary, 'id' | 'number' | 'title' | 'owner'>, state?: { state: string; tone?: 'good' | 'warn' }): OutsideQuote =>
+export const issueQuote = (s: Pick<Summary, 'id' | 'number' | 'title' | 'owner' | 'away'>, state?: { state: string; tone?: 'good' | 'warn' }): OutsideQuote =>
   ({ label: issueThe({ number: s.number }), link: issueUrl(s.id), text: s.title, card: { title: issueTitled(s), part: '', ...state, ...addressee(s) } })
 
 /** What "Discutir esse assunto" puts in the channel's box: the issue or one of its items, as the document has it now, with the address "Copiar link" gives. */

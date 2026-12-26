@@ -11,6 +11,7 @@ import {
   GROUP_LABEL, LIST_FIRST, MORE_STEP, SORT_KEYS, daysStill, foldKey, groupsOf, nextSort, sortItems, tokenName, tokenOf,
   type Grouping, type SortKey, type SortState, type Token,
 } from '../view-rules.ts'
+import { deskAway } from '../../issues/away-rules.ts'
 import { orderItems, unknownIds, type Place } from '../order-rules.ts'
 import { gapOf, type BatchView } from '../many-rules.ts'
 import { answerSig, buildAnswer, type AnswerView } from './answer-view.ts'
@@ -36,7 +37,7 @@ export interface RowView extends CardView {
 
 /** What a row says of an issue: the card's words plus the moment and, in the group "paradas", the days still. */
 export function rowView(s: Summary, now: number, inStale: boolean, gap: 'tag' | 'owner' | undefined = undefined, deskName: (id: string) => string = (id) => id, links?: Pick<OwnerLinks, 'get' | 'identity' | 'drew'>, peeks = false): RowView {
-  return { ...cardView(s, now, links, peeks), token: tokenOf(s), stale: inStale ? daysStill(s, now) : undefined, gap, desk: s.desk ? deskName(s.desk) : '' }
+  return { ...cardView(s, now, links, peeks), token: tokenOf(s), stale: inStale ? daysStill(s, now) : undefined, gap, desk: s.desk ? deskName(s.desk) : deskAway(s) ?? '' }
 }
 export const rowSig = (v: RowView): string => JSON.stringify(v)
 

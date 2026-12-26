@@ -3,6 +3,7 @@
 import type { ContextMenuRow, PaneInfo, PickItem, PickSpec } from '../../../app/renderer/ext-api.ts'
 import { CHANNEL_PANE_PREFIX } from '../../channels/manifest.ts'
 import type { Summary } from '../schema.ts'
+import { channelAway } from '../away-rules.ts'
 import { issueThe, issueTitled } from '../words.ts'
 import { isOpenIssue } from './channel-rules.ts'
 import type { IssueListPage, ListArgs } from './client.ts'
@@ -66,7 +67,7 @@ export function channelMenuRows(pane: Pick<PaneInfo, 'id'>, host: ChannelMenuHos
             const c = host.channels().find((x) => x.id === id)
             return c ? `#${c.name}` : `#${id}`
           }
-          const items: PickItem<Summary>[] = others.map((s) => ({ value: s, label: issueTitled(s), detail: nameOf(s.channel) }))
+          const items: PickItem<Summary>[] = others.map((s) => ({ value: s, label: issueTitled(s), detail: channelAway(s) ?? nameOf(s.channel) }))
           const chosen = await host.pick({ title: CHANNEL_MENU.pickTitle(channel.name), items, emptyText: CHANNEL_MENU.empty })
           if (chosen) await host.setChannel(chosen.id, channel.id)
         } catch (e) { host.say(words(e)) }

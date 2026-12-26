@@ -1,10 +1,11 @@
 // The pure rule of the two own pads ("Issue da guia", "Issue da mesa"): which issue a view shows, what the person's pick keeps per view
 // (it goes in layout.json). No DOM, no ui, no zod: the caller hands in the summaries and the facts.
 import type { Summary } from '../schema.ts'
+import { ownerHere } from '../away-rules.ts'
 import { issueTitled, OWN_PAD } from '../words.ts'
 
 /** The part of a summary the rule reads. */
-export type PadIssue = Pick<Summary, 'id' | 'number' | 'stage' | 'owner' | 'desk' | 'updated' | 'pause'>
+export type PadIssue = Pick<Summary, 'id' | 'number' | 'stage' | 'owner' | 'away' | 'desk' | 'updated' | 'pause'>
 
 /** What a view saved: nothing (follow the rule), a chosen issue id, or emptied (the person took it out; stays empty until a pick). */
 export type OwnPick = { kind: 'chosen'; id: string } | { kind: 'emptied' } | undefined
@@ -35,7 +36,7 @@ function movedLast(list: readonly PadIssue[]): PadIssue | undefined {
 /** "Issue da guia": among the agent's open issues, the one doing (several: the moved last), else the one impeded and not at rest, else the moved last. No agent: none. */
 export function ruleForPanel(issues: readonly PadIssue[], agent: string | undefined): PadIssue | undefined {
   if (!agent) return undefined
-  const mine = issues.filter((s) => s.owner === agent && isOpenForPad(s))
+  const mine = issues.filter((s) => ownerHere(s) === agent && isOpenForPad(s))
   const doing = mine.filter((s) => s.stage === 'doing')
   if (doing.length > 0) return movedLast(doing)
   const impeded = mine.filter((s) => s.stage === 'impeded' && s.pause === undefined)
@@ -49,7 +50,7 @@ export function ruleForPanel(issues: readonly PadIssue[], agent: string | undefi
 export function ruleForDesk(issues: readonly PadIssue[], desk: string | undefined, deskOwner: string | undefined): PadIssue | undefined {
   if (!desk) return undefined
   const here = issues.filter((s) => s.desk === desk && isOpenForPad(s))
-  const owned = deskOwner ? here.filter((s) => s.owner === deskOwner) : []
+  const owned = deskOwner ? here.filter((s) => ownerHere(s) === deskOwner) : []
   if (owned.length > 0) return movedLast(owned)
   return here.length === 1 ? here[0] : undefined
 }

@@ -3,6 +3,7 @@
 // the node as it is. No requests: the pane gives the click.
 import { icon } from '../../../app/renderer/icons.ts'
 import type { Summary } from '../../issues/schema.ts'
+import { ownerAway, ownerHere } from '../../issues/away-rules.ts'
 import { issueNo, issueSpoken, issueTitled, milestoneCount, planStateCount } from '../../issues/words.ts'
 import { agentPiece, whoOf, type OwnerLinks, type Who } from './agent-piece.ts'
 import { el } from './dom.ts'
@@ -86,7 +87,7 @@ export function cardView(s: Summary, now: number, links?: Pick<OwnerLinks, 'get'
   const w = whenWord(s.updated, now)
   return {
     id: s.id, number: s.number, title: s.title, waits: waits || undefined, now: doing, turn, side: doing?.kind === 'doing' ? sideView(s, plan.blocked) : undefined, plan, peeks, compact,
-    ...whoOf(s.owner, s.ownerName || 'sem dono', links),
+    ...whoOf(ownerHere(s), ownerAway(s) ?? (s.ownerName || 'sem dono'), links),
     tags: s.tags.slice(0, TAGS_SHOWN), moreTags: Math.max(0, s.tags.length - TAGS_SHOWN), when: w.text, whenTitle: w.title,
   }
 }
@@ -138,6 +139,7 @@ export function buildWho(v: Who, links: OwnerLinks | undefined): HTMLElement {
   const who = el('span', 'bd-who')
   if (v.ownerLink === 'person') who.append(icon('robot'))
   who.append(el('span', '', v.owner))
+  who.title = v.owner
   return who
 }
 

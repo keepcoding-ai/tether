@@ -6,6 +6,7 @@
 import { impededBy, reviewOf } from '../issues/hold-view.ts'
 import type { Summary } from '../issues/schema.ts'
 import { daysAgo, fold, type Stage } from './filter-rules.ts'
+import { deskAway, ownerAway } from '../issues/away-rules.ts'
 import { PAUSE_NAME, STAGE_NAME } from '../issues/words.ts'
 
 /** An open issue untouched for this many days or more is "parada" (the list's tidy group and the panel's number). */
@@ -54,7 +55,7 @@ export const tokenOf = (s: Pick<Summary, 'stage' | 'rest'>): Token => (s.stage !
 
 export type NumberKey = 'me' | 'stop' | 'blk' | 'sus' | Stage
 
-export interface OwnerCount { slot: string; name: string; n: number; by: Partial<Record<Stage, number>> }
+export interface OwnerCount { slot: string; name: string; /** It is of another machine. */ away?: true; n: number; by: Partial<Record<Stage, number>> }
 
 export interface Panel {
   /** Awake issues that wait for the person: something is hers to answer or check (`withYou`), or the turn is hers (`impededBy`). */
@@ -100,7 +101,7 @@ export function panelOf(items: readonly Summary[], stages: readonly Stage[], now
     if (live) {
       const slot = s.owner ?? ''
       let o = own.get(slot)
-      if (!o) own.set(slot, (o = { slot, name: s.ownerName || (slot === '' ? NO_OWNER : slot), n: 0, by: {} }))
+      if (!o) own.set(slot, (o = { slot, name: ownerAway(s) ?? (s.ownerName || (slot === '' ? NO_OWNER : slot)), ...(s.away?.owner ? { away: true as const } : {}), n: 0, by: {} }))
       o.n++
       o.by[s.stage] = (o.by[s.stage] ?? 0) + 1
     }
@@ -178,15 +179,18 @@ export interface Group { key: string; label: string; items: Summary[] }
 
 const COLLATOR = new Intl.Collator()
 
+/** What the key of a desk of another machine starts with: it goes by its name, apart from every id. */
+const AWAY_DESK = '\0'
+
 /** The groups of an ordered list: an issue is in every group it belongs to (two tags, two groups); the order inside a group is kept. */
 export function groupsOf(items: readonly Summary[], by: Exclude<Grouping, 'none'>, now: number, deskName: (id: string) => string = (id) => id): Group[] {
-  const keysOf = (s: Summary): string[] => by === 'agent' ? [s.owner ?? ''] : by === 'tag' ? (s.tags.length > 0 ? s.tags : ['']) : by === 'desk' ? [s.desk ?? ''] : tidyOf(s, now)
-  const labelOf = (k: string): string => by === 'tidy' ? TIDY_LABEL[k as TidyKey] : by === 'agent' ? (k === '' ? NO_OWNER : k) : by === 'desk' ? (k === '' ? 'sem mesa' : deskName(k)) : (k === '' ? 'sem etiqueta' : k)
+  const keysOf = (s: Summary): string[] => by === 'agent' ? [s.owner ?? ''] : by === 'tag' ? (s.tags.length > 0 ? s.tags : ['']) : by === 'desk' ? [s.desk ?? (deskAway(s) ? AWAY_DESK + s.away!.desk! : '')] : tidyOf(s, now)
+  const labelOf = (k: string): string => by === 'tidy' ? TIDY_LABEL[k as TidyKey] : by === 'agent' ? (k === '' ? NO_OWNER : k) : by === 'desk' ? (k === '' ? 'sem mesa' : k.startsWith(AWAY_DESK) ? deskAway({ away: { desk: k.slice(1) } })! : deskName(k)) : (k === '' ? 'sem etiqueta' : k)
   const groups = new Map<string, Group>()
   for (const s of items) {
     for (const k of keysOf(s)) {
       let g = groups.get(k)
-      if (!g) groups.set(k, (g = { key: k, label: by === 'agent' ? s.ownerName || labelOf(k) : labelOf(k), items: [] }))
+      if (!g) groups.set(k, (g = { key: k, label: by === 'agent' ? ownerAway(s) ?? (s.ownerName || labelOf(k)) : labelOf(k), items: [] }))
       g.items.push(s)
     }
   }

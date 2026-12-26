@@ -26,5 +26,5 @@ export const deskAway = (s: Pick<Summary, 'away'>): string | undefined => (s.awa
 /** The fields without what is absent; nothing when all of it is here. */
 export const awayOf = (away: NonNullable<Summary['away']>): Summary['away'] => {
   const kept = Object.entries(away).filter(([, v]) => v !== undefined && v !== 0)
-  return kept.length > 0 ? Object.fromEntries(kept) : undefined
+  return kept.length > 0 ? Object.fromEntries(kept) as Summary['away'] : undefined
 }

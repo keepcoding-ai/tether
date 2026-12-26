@@ -3,6 +3,8 @@
 // No DOM, no clock, no requests: the tab draws and mounts what these say.
 import type { ContextMenuEntry } from '../../../app/renderer/ext-api.ts'
 import { PEEK_ID } from '../../../app/renderer/tab-menu-basics.ts'
+import { channelHere } from '../away-rules.ts'
+import type { Summary } from '../schema.ts'
 import type { ChannelInfo } from './channel-rules.ts'
 
 /** What the tab shows in its body: the issue's own sections or the channel's view. */
@@ -36,8 +38,8 @@ export const flipTips = (channelName: string): { issue: string; channel: string 
  * The view a tab's chip stands for, before or without its content: the saved wish, while the issue's channel still takes the flip.
  * `summary` undefined or an empty `list`: the issue or the channels were not read yet, so the wish is believed.
  */
-export const chipView = (params: unknown, summary: { channel?: string | undefined } | undefined, list: readonly ChannelInfo[]): PaneView =>
-  effectiveView(viewOf(params), summary === undefined || (list.length === 0 && summary.channel !== undefined) || flipChannel(summary.channel, list) !== undefined)
+export const chipView = (params: unknown, summary: { channel?: string | undefined; away?: Summary['away'] } | undefined, list: readonly ChannelInfo[]): PaneView =>
+  effectiveView(viewOf(params), summary === undefined || (list.length === 0 && channelHere(summary) !== undefined) || flipChannel(channelHere(summary), list) !== undefined)
 
 /** The ⋯ row for the flip: it names where it goes, with a stable id. */
 export function flipRow(view: PaneView): { id: string; icon: string; label: string } {

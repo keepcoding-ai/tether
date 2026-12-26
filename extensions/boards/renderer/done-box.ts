@@ -3,6 +3,7 @@
 // the acts (`data-act`, and `data-open` on the row).
 import { icon } from '../../../app/renderer/icons.ts'
 import type { Summary } from '../../issues/schema.ts'
+import { ownerAway } from '../../issues/away-rules.ts'
 import { closedAtOf, type ClosedView } from '../closed-rules.ts'
 import { titleButton, whenWord } from './card.ts'
 import { el, reconcile, setHidden } from './dom.ts'
@@ -35,7 +36,7 @@ export function createDoneBox(): DoneBox {
     const main = titleButton('bd-dr-t', s)
     main.dataset.open = s.id
     const text = el('div', 'bd-dr-main')
-    text.append(main, el('span', 'bd-dim', `${s.ownerName || 'sem dono'}, ${when}`))
+    text.append(main, el('span', 'bd-dim', `${ownerAway(s) ?? (s.ownerName || 'sem dono')}, ${when}`))
     const re = button('bd-btn', 'done-reopen')
     re.dataset.id = s.id
     re.textContent = 'Reabrir'
@@ -59,7 +60,7 @@ export function createDoneBox(): DoneBox {
       setHidden(oldHead, !open || !(v.older.length > 0 || v.hasOlder))
       head(oldHead, 'Arquivo', v.archivedTotal === undefined ? '' : `${v.archivedTotal} com mais de 7 dias`)
       const when = (s: Summary): string => whenWord(closedAtOf(s), now).text
-      const sig = (s: Summary): string => JSON.stringify([s.number, s.title, s.ownerName, when(s)])
+      const sig = (s: Summary): string => JSON.stringify([s.number, s.title, ownerAway(s) ?? s.ownerName, when(s)])
       reconcile<Summary>(recent, open ? v.recent : [], (s) => s.id, sig, (s) => row(s, when(s)))
       reconcile<Summary>(old, v.older, (s) => s.id, sig, (s) => row(s, when(s)))
       setHidden(older, !v.hasOlder)

@@ -9,8 +9,9 @@ import { pauseWaits, USER } from '../rules.ts'
 import type { HoldView } from './hold-rows.ts'
 import { impededBy, type ImpededTurn } from '../hold-view.ts'
 import { derivePlan, milestoneCounts, type PlanView } from '../plan-walk.ts'
+import { channelAway, deskAway, ownerAway } from '../away-rules.ts'
 import { channelWord, type ChannelInfo } from './channel-rules.ts'
-import { checkCount, CHOICE, DELIVERABLE_STATE_NAME, IMPEDE, PAUSE_NAME, planStateCount, PROP_LABEL, SECTION_TITLE, STAGE_NAME, STATE_WORD, deliveryState, milestoneCount, type SectionKey } from '../words.ts'
+import { checkCount, CHOICE, DELIVERABLE_STATE_NAME, IMPEDE, PAUSE_NAME, planStateCount, usedAwayCount, PROP_LABEL, SECTION_TITLE, STAGE_NAME, STATE_WORD, deliveryState, milestoneCount, type SectionKey } from '../words.ts'
 import { servesOf, visionOf, withOutside, type ServesView } from './vision-view-rules.ts'
 import type { Deliverable, DeliverableState, IssueDocument, PauseKind, PlanCounts, PlanItem, PlanState, Question, Stage, Summary, SummaryPause, Yours } from '../schema.ts'
 
@@ -188,14 +189,15 @@ export type PropValue =
   | { kind: 'tags'; tags: string[] }
   | { kind: 'date'; iso: string }
   /** The channel the issue is tied to: `word` is `#name` or `#name (fechado)`; no `id`: tied to none (the bar offers to tie one). */
-  | { kind: 'channel'; id?: string; word: string }
+  | { kind: 'channel'; id?: string; word: string; /** It is of another machine: there is no room here to go to. */ away?: true }
   /** The desk the issue lives in: `word` is its name or "mesa removida" (the id no longer exists). */
-  | { kind: 'desk'; id: string; word: string }
+  | { kind: 'desk'; id?: string; word: string }
+  | { kind: 'used'; word: string }
   /** The issue's rules, counted ("3 regras, 1 desvio"). */
   | { kind: 'workflow'; text: string }
 
 export interface PropView {
-  key: 'state' | 'owner' | 'to' | 'channel' | 'desk' | 'openedBy' | 'tags' | 'opened' | 'changed' | 'workflow'
+  key: 'state' | 'owner' | 'to' | 'channel' | 'desk' | 'openedBy' | 'tags' | 'opened' | 'changed' | 'workflow' | 'used'
   /** The name the table gives it (words.ts). */
   label: string
   tip?: string
@@ -221,7 +223,10 @@ export function propsOf(summary: Summary, channelOf?: (id: string) => ChannelInf
   const out: PropView[] = [{ key: 'state', label: PROP_LABEL.state, /* impeded, the line under the title says it, with the turn; the bar keeps the pause */ main: summary.stage !== 'impeded' || summary.pause !== undefined, value: { kind: 'state', stage: summary.stage, word: STAGE_NAME[summary.stage], tip: `${STAGE_NAME[summary.stage]}: ${STAGE_TIP[summary.stage]}` } }]
   if (summary.owner) out.push({ key: 'owner', label: PROP_LABEL.owner, tip: 'quem dirige', main: true, value: { kind: 'agent', id: summary.owner, name: nameOf(summary.owner, summary.ownerName) } })
   out.push({ key: 'to', label: PROP_LABEL.to, tip: 'quem recebe e dá o aval', main: true, value: { kind: 'agent', id: summary.to, name: nameOf(summary.to, summary.toName) } })
-  out.push(summary.channel
+  const roomAway = channelAway(summary), deskGone = deskAway(summary)
+  out.push(roomAway !== undefined
+    ? { key: 'channel', label: PROP_LABEL.channel, tip: 'o canal fica na máquina em que foi criado', main: true, value: { kind: 'channel', id: summary.channel!, word: roomAway, away: true } }
+    : summary.channel
     ? { key: 'channel', label: PROP_LABEL.channel, tip: 'o canal em que se conversa sobre a issue', main: true, value: { kind: 'channel', id: summary.channel, word: channelWord(summary.channel, channelOf?.(summary.channel)) } }
     : { key: 'channel', label: PROP_LABEL.channel, tip: 'a issue não está em nenhum canal', main: true, value: { kind: 'channel', word: NO_CHANNEL_WORD } })
   out.push({ key: 'openedBy', label: PROP_LABEL.openedBy, main: false, value: { kind: 'agent', id: summary.openedBy, name: nameOf(summary.openedBy, summary.openedByName) } })
@@ -230,6 +235,8 @@ export function propsOf(summary: Summary, channelOf?: (id: string) => ChannelInf
   out.push({ key: 'changed', label: PROP_LABEL.changed, main: false, value: { kind: 'date', iso: summary.updated } })
   if (workflow) out.push({ key: 'workflow', label: PROP_LABEL.workflow, tip: 'as regras de como esta issue deve ser feita', main: false, value: { kind: 'workflow', text: workflow } })
   if (summary.desk) out.push({ key: 'desk', label: PROP_LABEL.desk, tip: 'a mesa em que a issue vive', main: false, value: { kind: 'desk', id: summary.desk, word: deskWord(summary.desk, deskNameOf?.(summary.desk)) } })
+  else if (deskGone !== undefined) out.push({ key: 'desk', label: PROP_LABEL.desk, tip: 'a mesa fica na máquina em que foi criada', main: false, value: { kind: 'desk', word: deskGone } })
+  if (summary.away?.used) out.push({ key: 'used', label: PROP_LABEL.used, tip: 'só se limpa na máquina em que está', main: false, value: { kind: 'used', word: usedAwayCount(summary.away.used) } })
   return out
 }
 
@@ -521,10 +528,12 @@ export function layoutOf(doc: IssueDocument, walk: PlanView = derivePlan(doc.pla
 }
 
 /** The line over an issue with nothing in it yet. What the person wants is asked by the vision's own section, above it. */
-export function emptyOf(s: Pick<Summary, 'owner' | 'ownerName' | 'closedAt'>): EmptyView {
+export function emptyOf(s: Pick<Summary, 'owner' | 'ownerName' | 'closedAt' | 'away'>): EmptyView {
   if (s.closedAt !== undefined) return { line: 'Issue encerrada, sem perguntas, plano nem entregas.', choose: false }
   if (!s.owner) return { line: 'Acabou de nascer. Escolha quem vai dirigir.', choose: true }
   const who = nameOf(s.owner, s.ownerName)
+  const away = ownerAway(s)
+  if (away !== undefined) return { line: `Quem dirige: ${away}.`, choose: true }
   return { line: `${who} dirige. Perguntas, plano e entregas aparecem aqui assim que chegarem.`, choose: false, owner: who }
 }
 

@@ -10,6 +10,7 @@ import { blockedIssuesCount, issueNo, issueSpoken, TAB_OPEN_TIP } from '../words
 import { attachGesture, attachTip, openAttachment } from './block-rules.ts'
 import { packageMark } from './marks.ts'
 import { headCount } from './pad-cut-rules.ts'
+import { ownerAway } from '../away-rules.ts'
 import { createdText } from './view-rules.ts'
 import { askWords, asksOf, deliveryHow, deliveryTip, highlight, isBlocked, momentOf, outcomeOf, sayOf, stateOf, stateWord, valueOf, waitedFor, type Say, type Term } from './pad-rules.ts'
 
@@ -346,7 +347,8 @@ function bindIssue(r: Row, item: IssueItem, env: RowEnv): void {
   const say = sayOf(s, now)
   const value = item.closed ? valueOf(s, now) : item.you ? { text: waitedFor(s, now), tip: `Espera você ${waitedFor(s, now)}` } : valueOf(s, now)
   const state = stateOf(s)
-  const owner = env.chip(s.owner, s.ownerName, true)
+  const away = ownerAway(s)
+  const owner = away === undefined ? env.chip(s.owner, s.ownerName, true) : { key: `away|${away}`, build: () => { const e = el('span', 'aid-name', away); e.title = away; return e } }
   // The state word shows for a blocked issue, and for every row when the list is not grouped by moment (the group no longer says it) or the search names an issue.
   const showState = item.closed ? false : isBlocked(s) || env.loose()
   const picked = env.picked(item.id)

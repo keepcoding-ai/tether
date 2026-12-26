@@ -136,7 +136,8 @@ export function holdViewOf(doc: IssueDocument, walk: PlanView, now: number, awai
   /** The agent the tether calls: a paused issue calls nobody. */
   const called = owner !== undefined && owner.id !== USER && !s.pause
   const ask = called && doc.ask?.rev === doc.rev ? doc.ask : undefined
-  const asking: Pick<HoldView, 'unasked'> = called && !ask ? { unasked: true } : {}
+  // Only the machine of the owner's pane asks it.
+  const asking: Pick<HoldView, 'unasked'> = called && !s.away?.owner && !ask ? { unasked: true } : {}
   const askAt = ask?.calls === 0 ? Date.parse(ask.at) : 0
   /** How a block with no reason is solved, and what the tether does for it: until the hour to ask comes, that hour has a line of its own. */
   const solved: HoldLine[] = [
@@ -207,7 +208,7 @@ export function holdViewOf(doc: IssueDocument, walk: PlanView, now: number, awai
     if (own) drawn.add(q.id)
     return {
       key: item.id, step: item.id, mine, ...(own ? { question: q.id } : {}), title: own ? q.text : h.reason, ...(own && h.reason !== q.text ? { text: h.reason } : {}),
-      ...(late || calls >= SILENT_AT ? { late: { text: lateWords(hold.review, late, calls, who, now), ...(owner && owner.id !== USER ? { owner } : {}) } } : {}),
+      ...(late || calls >= SILENT_AT ? { late: { text: lateWords(hold.review, late, calls, who, now), ...(owner && owner.id !== USER && !s.away?.owner ? { owner } : {}) } } : {}),
       lines: [
         step, whoLine,
         ...(said === undefined ? [{ key: 'until' as const, label: IMPEDE.until, ...untilOf(hold.wait, mine ? 'você' : nameOf(s.to, s.toName)), ...(untilNote ? { note: untilNote } : {}) }] : []),

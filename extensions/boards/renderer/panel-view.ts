@@ -86,7 +86,7 @@ const buildLine = (v: LineView): HTMLElement => {
 }
 
 /** One row of "Quem dirige": an agent owner is its identity, the same piece as on a card. */
-export function ownerRow(o: { slot: string; name: string; by: Partial<Record<Stage, number>> }, links?: OwnerLinks, who: Who = whoOf(o.slot, o.name, links)): HTMLElement {
+export function ownerRow(o: { slot: string; name: string; away?: true; by: Partial<Record<Stage, number>> }, links?: OwnerLinks, who: Who = whoOf(o.away ? undefined : o.slot, o.name, links)): HTMLElement {
   const row = el('div', 'bd-po')
   const by = [...OPEN_STAGES].reverse().filter((m) => o.by[m]).map((m) => `${o.by[m]} ${stageWord(m, o.by[m]!)}`).join(', ')
   row.append(buildWho(who, links), el('span', 'bd-dim', by))
@@ -178,7 +178,7 @@ export class PanelView {
       if (left > 0) ui.more.replaceChildren(icon('caret-down'), el('span', '', left > MORE_STEP ? `mais ${MORE_STEP} de ${left}` : `mais ${left}`))
     }
     setHidden(this.ownerNone, p.owners.length > 0)
-    const owners = p.owners.map((o) => ({ o, who: whoOf(o.slot, o.name, links) }))
+    const owners = p.owners.map((o) => ({ o, who: whoOf(o.away ? undefined : o.slot, o.name, links) }))
     reconcile(this.ownerRows, owners, (x) => x.o.slot, (x) => JSON.stringify([x.o, x.who]), (x) => ownerRow(x.o, links, x.who))
   }
 }

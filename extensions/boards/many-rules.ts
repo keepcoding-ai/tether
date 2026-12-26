@@ -5,7 +5,8 @@
 // The suspend is the person's too (one request per issue: the filter of the issues cannot name chosen ids); hand-over is hand-rules.ts.
 // The mesa is one: the issue carries its desk.
 import type { Summary } from '../issues/schema.ts'
-import { issueTitled } from '../issues/words.ts'
+import { ownerHere } from '../issues/away-rules.ts'
+import { issueTitled, usedAwayWords } from '../issues/words.ts'
 import { fold } from './filter-rules.ts'
 import type { Place } from './order-rules.ts'
 import { TIDY_LABEL, isLive, tidyOf, type TidyKey } from './view-rules.ts'
@@ -162,7 +163,7 @@ export function planTag(xs: readonly Summary[], tag: string, add: boolean): ActP
 
 /** Who directs: the open issues that are not directed by this one yet; each goes back to its own owner (or to none). */
 export function planOwner(xs: readonly Summary[], slot: string, name: string): ActPlan | undefined {
-  const ys = xs.filter((s) => isOpen(s) && s.owner !== slot)
+  const ys = xs.filter((s) => isOpen(s) && ownerHere(s) !== slot)
   if (ys.length === 0) return undefined
   const who = whoOf(ys, xs.length)
   return {
@@ -176,10 +177,11 @@ export function planClose(xs: readonly Summary[]): ActPlan | undefined {
   const ys = xs.filter(isOpen)
   if (ys.length === 0) return undefined
   const w = ys.reduce((n, s) => n + s.withYou, 0)
+  const away = ys.reduce((n, s) => n + (s.away?.used ?? 0), 0)
   const who = whoOf(ys, xs.length)
   const done = ys.length === 1 ? `${who} fechada` : ys.length < xs.length ? `${ys.length} de ${xs.length} fechadas` : `${ys.length} fechadas`
   return {
-    text: `${done}${w > 0 ? `; ${plural(w, 'pedido sai', 'pedidos saem')} da fila` : ''}`, who, of: xs.length,
+    text: `${done}${w > 0 ? `; ${plural(w, 'pedido sai', 'pedidos saem')} da fila` : ''}${away > 0 ? `; ${usedAwayWords(away)}` : ''}`, who, of: xs.length,
     steps: ys.map((s) => ({ issue: s.id, fwd: { issue: s.id, do: 'close' }, back: { issue: s.id, do: 'reopen' } })),
   }
 }
@@ -247,7 +249,7 @@ export function tagRows(xs: readonly Summary[], query: string, known: readonly s
 export function ownerRows(xs: readonly Summary[], query: string, agents: readonly { slot: string; name: string }[]): PickRow[] {
   const q = fold(query.trim())
   return agents.filter((a) => a.slot !== 'user' && (q === '' || fold(a.name).includes(q)))
-    .map((a) => ({ v: a.slot, t: a.name, on: hasOf(xs.filter((s) => s.owner === a.slot).length, xs.length) }))
+    .map((a) => ({ v: a.slot, t: a.name, on: hasOf(xs.filter((s) => ownerHere(s) === a.slot).length, xs.length) }))
 }
 
 /** The rows of the desk chooser: "sem mesa" first, then the desks, each with how many of the issues are in it. */

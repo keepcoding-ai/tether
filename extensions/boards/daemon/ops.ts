@@ -10,6 +10,7 @@ import { HAND_MAX, handLine, handSay, lateOf, lookOf, mergeHands, noticeOf, plan
 import { ASK_ABOVE } from '../many-rules.ts'
 import { fullOrder, orderItems, trimOrder } from '../order-rules.ts'
 import { BoardError, readArgs, type BoardRecord } from '../schema.ts'
+import { ownerHere } from '../../issues/away-rules.ts'
 import type { Summary } from '../../issues/schema.ts'
 import { issueNo, issueRef, STAGE_NAME } from '../../issues/words.ts'
 import type { Focus } from './focus.ts'
@@ -179,7 +180,7 @@ export async function handState(c: Pick<BoardsCtx, 'door'>, raw: unknown): Promi
   const out = await Promise.all(ids.map(async (id) => {
     try {
       const s = (await d(id)).summary
-      return [{ id, number: s.number, title: s.title, stage: s.stage, ...(s.owner ? { owner: s.owner } : {}), withYou: s.withYou, paused: s.pause !== undefined }]
+      return [{ id, number: s.number, title: s.title, stage: s.stage, ...(ownerHere(s) ? { owner: s.owner! } : {}), withYou: s.withYou, paused: s.pause !== undefined }]
     } catch { return [] }
   }))
   return { issues: out.flat() }

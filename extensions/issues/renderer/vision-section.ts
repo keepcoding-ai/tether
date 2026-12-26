@@ -11,6 +11,7 @@ import { SECTION_TITLE, VISION_ACT, VISION_CHANGE, VISION_STATE } from '../words
 import type { ItemStrips } from './item-strip.ts'
 import { LongAnswers } from './long-answer.ts'
 import { packageMark, STATE_ICON } from './marks.ts'
+import { ownerHere } from '../away-rules.ts'
 import { deliverableState, nameOf } from './view-rules.ts'
 import { VisionChangeView, type VisionChangePorts } from './vision-change-view.ts'
 import { VisionEdit, type VisionEditPorts, type VisionNow } from './vision-edit.ts'
@@ -317,7 +318,7 @@ export class VisionSection {
   /** The line that offers to write it, with the owner to ask only while that agent runs. */
   private paintOffer(doc: IssueDocument): void {
     const { to, toName, owner, ownerName } = doc.summary
-    const asks = owner !== undefined && this.p.alive(owner) ? nameOf(owner, ownerName) : undefined
+    const asks = owner !== undefined && ownerHere(doc.summary) !== undefined && this.p.alive(owner) ? nameOf(owner, ownerName) : undefined
     const want = wantLine(to, nameOf(to, toName))
     const sig = JSON.stringify([want, asks])
     if (sig === this.offerSig) return

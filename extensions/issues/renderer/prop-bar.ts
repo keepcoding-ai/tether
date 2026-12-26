@@ -272,10 +272,10 @@ export class PropBar {
           b.append(icon('link'), v.word)
           return [b]
         }
-        const b = button('is-pr is-lnk is-chan', `Ir para ${v.word}. Botão direito: trocar de canal ou desligar dele`)
-        b.dataset.pvChan = '1'
+        const b = button('is-pr is-lnk is-chan', v.away ? `${v.word}. Clique: trocar de canal ou desligar dele` : `Ir para ${v.word}. Botão direito: trocar de canal ou desligar dele`)
+        if (v.away) { b.dataset.pvMenu = '1'; b.setAttribute('aria-haspopup', 'menu') } else b.dataset.pvChan = '1'
         b.append(icon('chats-circle'), v.word)
-        if (!full) return [b]
+        if (!full || v.away) return [b]
         const m = button('is-pv-menu', 'O que fazer com o canal')
         m.dataset.pvMenu = '1'
         m.setAttribute('aria-label', 'O que fazer com o canal')
@@ -286,6 +286,7 @@ export class PropBar {
       case 'tags': return v.tags.map((t) => { const b = button('is-pr is-tag', 'Ver as issues com esta tag', t); b.dataset.pvTag = t; return b })
       case 'date': { const e = make('time', 'is-pr is-when', whenText(v.iso, this.host.now())); e.dateTime = v.iso; return [e] }
       case 'desk': return [make('span', 'is-pr is-desk', v.word)]
+      case 'used': return [make('span', 'is-pr', v.word)]
       case 'workflow': { const b = button('is-pr is-lnk is-wfp', 'Ir para workflow', v.text); b.dataset.pvSec = 'workflow'; return [b] }
     }
   }

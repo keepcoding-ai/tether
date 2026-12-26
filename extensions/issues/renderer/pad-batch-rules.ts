@@ -1,6 +1,7 @@
 // The pure rules of the pad's multi-select and batch acts (renderer/pad.ts): the range a Shift+click takes, which acts apply to which
 // issue, the counts the bar shows ("c/n"), the words of the note and the plan that undoes exactly one batch. No DOM, no requests: a
 // rule that looks at an issue reads its Summary only.
+import { usedAwayWords } from '../words.ts'
 import type { Summary } from '../schema.ts'
 import type { PauseAsk } from './client.ts'
 
@@ -24,7 +25,7 @@ export function rangeIds(order: readonly string[], a: string | undefined, b: str
 }
 
 /** Whether the act means something for this issue (what does not stays as it is). `desk`: the one the issues would go to, when known. */
-export function applies(act: BatchAct, s: Pick<Summary, 'stage' | 'pause' | 'desk'>, target?: string): boolean {
+export function applies(act: BatchAct, s: Pick<Summary, 'stage' | 'pause' | 'desk' | 'away'>, target?: string): boolean {
   const closed = s.stage === 'closed'
   switch (act) {
     case 'resume': return !closed && s.pause !== undefined
@@ -32,13 +33,13 @@ export function applies(act: BatchAct, s: Pick<Summary, 'stage' | 'pause' | 'des
     case 'hibernate': return !closed && s.pause?.kind !== 'hibernated'
     case 'close': return !closed
     case 'reopen': return closed
-    case 'desk': return !closed && (target === undefined || (s.desk ?? '') !== target)
+    case 'desk': return !closed && (target === undefined || (s.desk ?? '') !== target || s.away?.desk !== undefined)
   }
 }
 
 export interface Reach { c: number; n: number }
 /** How many of the chosen the act reaches. */
-export function reachOf(act: BatchAct, chosen: readonly Pick<Summary, 'stage' | 'pause' | 'desk'>[], target?: string): Reach {
+export function reachOf(act: BatchAct, chosen: readonly Pick<Summary, 'stage' | 'pause' | 'desk' | 'away'>[], target?: string): Reach {
   let c = 0
   for (const s of chosen) if (applies(act, s, target)) c++
   return { c, n: chosen.length }
@@ -71,7 +72,7 @@ const askOf = (p: NonNullable<Summary['pause']>): PauseAsk => ({
 })
 
 /** What puts the issue back where it was before `act` took it: only the issues the act reached (the others were not touched). */
-export function undoPlan(act: BatchAct, before: readonly Pick<Summary, 'id' | 'stage' | 'pause' | 'desk'>[], target?: string): UndoStep[] {
+export function undoPlan(act: BatchAct, before: readonly Pick<Summary, 'id' | 'stage' | 'pause' | 'desk' | 'away'>[], target?: string): UndoStep[] {
   const out: UndoStep[] = []
   for (const s of before) {
     if (!applies(act, s, target)) continue
@@ -84,17 +85,17 @@ export function undoPlan(act: BatchAct, before: readonly Pick<Summary, 'id' | 's
   return out
 }
 
-/** "3 suspensas" (what was done, by count). */
-export const doneWords = (act: BatchAct, n: number): string => `${n} ${DONE[act][n === 1 ? 0 : 1]}`
+/** "3 suspensas" (what was done, by count), and what the closed ones leave in use on another machine. */
+export const doneWords = (act: BatchAct, n: number, usedAway = 0): string => `${n} ${DONE[act][n === 1 ? 0 : 1]}${usedAway > 0 ? `; ${usedAwayWords(usedAway)}` : ''}`
 
 /**
  * The note of an act on ONE row, as the drawing words it: "“título” fechada; 2 pedidos saem da fila" (`lost`: what waited for the person
  * in an issue just closed), "“título” em ※Mesa" / "“título” fora de mesa" (`desk`: the desk's name, '' for none; a `drawer` goes without the ※).
  */
-export function oneWords(act: BatchAct, title: string, o: { lost?: number; desk?: string; drawer?: boolean } = {}): string {
+export function oneWords(act: BatchAct, title: string, o: { lost?: number; usedAway?: number; desk?: string; drawer?: boolean } = {}): string {
   if (act === 'desk') return `“${title}” ${o.desk ? `em ${o.drawer ? '' : '※'}${o.desk}` : 'fora de mesa'}`
   const lost = act === 'close' ? o.lost ?? 0 : 0
-  return `“${title}” ${DONE[act][0]}${lost > 0 ? `; ${lost} ${lost === 1 ? 'pedido sai' : 'pedidos saem'} da fila` : ''}`
+  return `“${title}” ${DONE[act][0]}${lost > 0 ? `; ${lost} ${lost === 1 ? 'pedido sai' : 'pedidos saem'} da fila` : ''}${act === 'close' && o.usedAway ? `; ${usedAwayWords(o.usedAway)}` : ''}`
 }
 
 /** The inline answer's words. */

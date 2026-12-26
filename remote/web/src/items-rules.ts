@@ -92,6 +92,21 @@ export interface IssueRow {
   id: string; number: number; title: string; stage: Stage; tags: string[]
   withYou: number; questions: number; delivered: number; approved: number; deliverables: number
   ownerName?: string; toName?: string; now?: string; question?: string; outcome?: string; updated?: string; paused?: string
+  /** What is not on the computer, already in words (awayWords). */
+  channelAway?: string; deskAway?: string; usedAway?: string
+}
+
+/** What the issue names and the computer does not have, in the words the computer itself uses (extensions/issues/words.ts). */
+function awayWords(v: unknown, ownerName: string | undefined, toName: string | undefined): Partial<IssueRow> {
+  const a = rec(v)
+  const channel = opt(a.channel, 64), desk = opt(a.desk, 64), used = count(a.used)
+  return {
+    ...(a.owner === true && ownerName ? { ownerName: `${ownerName}, não está nesta máquina` } : {}),
+    ...(a.to === true && toName ? { toName: `${toName}, não está nesta máquina` } : {}),
+    ...(channel ? { channelAway: `#${channel}, não existe nesta máquina` } : {}),
+    ...(desk ? { deskAway: `${desk}, não existe nesta máquina` } : {}),
+    ...(used > 0 ? { usedAway: `${used} ${used === 1 ? 'coisa' : 'coisas'} em uso em outra máquina` } : {}),
+  }
 }
 
 export function issueRowOf(v: unknown): IssueRow | undefined {
@@ -109,6 +124,7 @@ export function issueRowOf(v: unknown): IssueRow | undefined {
     ownerName: opt(s.ownerName, 64), toName: opt(s.toName, 64), now: opt(s.now, LINE), question: opt(s.question, LINE),
     outcome: opt(s.outcome, LINE), updated: opt(s.updated, 40), paused: oneOf(rec(s.pause).kind, ['suspended', 'hibernated'] as const),
   }
+  Object.assign(more, awayWords(s.away, more.ownerName, more.toName))
   for (const [k, x] of Object.entries(more)) if (x !== undefined) (out as unknown as Record<string, unknown>)[k] = x
   return out
 }
@@ -373,6 +389,8 @@ export const ITEMS_TEXT = {
   owner: 'Dono',
   to: 'Para',
   desk: 'Mesa',
+  channel: 'Canal',
+  used: 'Em uso',
   now: 'Agora',
   next: 'Próximo',
   updated: 'Atualizada',

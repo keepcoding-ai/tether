@@ -4,6 +4,7 @@
 // A rule that looks at an issue reads its Summary only: the pad never holds a document.
 import { EXTERNAL_HINT, openHint, type LinkHow } from '../../../app/renderer/link-gesture-rules.ts'
 import type { Summary } from '../schema.ts'
+import { deskAway, ownerAway } from '../away-rules.ts'
 import { newerSummary } from './doc-rules.ts'
 import { choicesText, waitingPause } from './view-rules.ts'
 import { BLOCKED_ISSUES, PAUSE_MANY, PROP_LABEL, STAGE_MANY, TAG_WORD, STAGE_NAME, PAUSE_NAME, WITH_BLOCKED_STEP } from '../words.ts'
@@ -118,7 +119,7 @@ const ownerName = (s: Summary): string => s.ownerName ?? ''
 
 /** Does the term hold for the issue? A term with no field looks at the number (whole), title, owner, tags and desk. */
 export function hit(s: Summary, t: Term, names: Names): boolean {
-  const o = fold(ownerName(s)), d = fold(names.desk(s.desk)), g = s.tags.map(fold)
+  const o = fold(ownerName(s)), d = fold(s.away?.desk ?? names.desk(s.desk)), g = s.tags.map(fold)
   if (t.k === 'tag') return g.some((x) => x.startsWith(t.w))
   if (t.k === 'owner') return o.includes(t.w)
   if (t.k === 'desk') return d.startsWith(t.w)
@@ -133,7 +134,7 @@ export const FILTER_WORD: Record<FilterKind, string> = { tag: TAG_WORD.one, owne
 export function filterHolds(s: Summary, f: Filter): boolean {
   if (f.k === 'tag') return s.tags.includes(f.v)
   if (f.k === 'owner') return s.owner === f.v
-  if (f.k === 'desk') return (s.desk ?? '') === f.v
+  if (f.k === 'desk') return deskKey(s) === f.v
   if (f.k === 'ask') return s.withYou > 0
   return isBlocked(s)
 }
@@ -175,7 +176,7 @@ export const isFiltering = (q: string, filters: readonly Filter[]): boolean => q
 /** The words on a chip. */
 export function chipName(f: Filter, names: Names & { owner(id: string): string }): string {
   if (f.k === 'owner') return names.owner(f.v)
-  if (f.k === 'desk') return names.desk(f.v) || 'fora de mesa'
+  if (f.k === 'desk') return deskTitle(f.v, names)
   if (f.k === 'ask') return 'espera você'
   if (f.k === 'blocked') return BLOCKED_ISSUES[1]
   return f.v
@@ -259,6 +260,11 @@ export const BYS: readonly (readonly [By, string])[] = [['moment', PROP_LABEL.st
 export type Order = 'ask' | 'recent' | 'old' | 'name'
 export const ORDERS: readonly (readonly [Order, string])[] = [['ask', 'O que espera você primeiro'], ['recent', 'Mexidas há pouco'], ['old', 'Paradas há mais tempo'], ['name', 'Nome']]
 
+const AWAY_DESK = '\0'
+/** The desk an issue is under: its id, "" when in none; one of another machine goes by its name, apart from every id. */
+export const deskKey = (s: Pick<Summary, 'desk' | 'away'>): string => s.desk ?? (s.away?.desk === undefined ? '' : `${AWAY_DESK}${s.away.desk}`)
+const deskTitle = (key: string, names: Names): string => (key.startsWith(AWAY_DESK) ? deskAway({ away: { desk: key.slice(1) } })! : names.desk(key || undefined) || 'fora de mesa')
+
 export interface Group { key: string; title: string; items: Summary[] }
 
 /** "momento" keeps every group in the page's order (empty ones included: the pad drops them); the others order by size, the nameless last. */
@@ -268,9 +274,9 @@ export function groupsOf(by: By, items: readonly Summary[], now: number, names: 
   const put = (k: string, s: Summary): void => { const l = m.get(k); if (l) l.push(s); else m.set(k, [s]) }
   for (const s of items) {
     if (by === 'tag') { if (s.tags.length > 0) for (const t of s.tags) put(t, s); else put('', s) }
-    else put(by === 'desk' ? s.desk ?? '' : s.owner ?? '', s)
+    else put(by === 'desk' ? deskKey(s) : s.owner ?? '', s)
   }
-  const title = (k: string, list: Summary[]): string => (by === 'tag' ? k || `sem ${TAG_WORD.one}` : by === 'desk' ? names.desk(k || undefined) || 'fora de mesa' : k === '' ? 'sem dono' : ownerName(list[0]!) || k)
+  const title = (k: string, list: Summary[]): string => (by === 'tag' ? k || `sem ${TAG_WORD.one}` : by === 'desk' ? deskTitle(k, names) : k === '' ? 'sem dono' : ownerAway(list[0]!) ?? (ownerName(list[0]!) || k))
   return [...m].map(([key, list]) => ({ key, title: title(key, list), items: list }))
     .sort((a, b) => Number(a.key === '') - Number(b.key === '') || b.items.length - a.items.length || a.title.localeCompare(b.title, 'pt'))
 }

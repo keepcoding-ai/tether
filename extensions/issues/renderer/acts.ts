@@ -27,7 +27,11 @@ import type { Deliverable, IssueDocument, PauseKind, Question, Summary, Yours } 
 import { askPause } from './pause-flow.ts'
 import type { CloseResult, IssuesClient } from './client.ts'
 import type { RowActs, SectionsPort } from './sections.ts'
-import { issueTitled, VISION_ACT } from '../words.ts'
+import { channelAway, channelHere, ownerHere, toHere } from '../away-rules.ts'
+import { AWAY, issueTitled, usedAwayWords, VISION_ACT } from '../words.ts'
+
+/** The row of the agent the issue names when it is of another machine: picking it changes nothing. */
+const AWAY_PICK = '\0away'
 import { everyDesk, type DeskSource } from './desk-names.ts'
 import { nameOf, plural, takenOf, type EmptyView, type HeldView, type RowView } from './view-rules.ts'
 
@@ -860,9 +864,12 @@ export class Acts implements RowActs {
 
   // ---- to discuss --------------------------------------------------------------------------------
 
+  /** The issue's channel, when it is of this machine: nothing is said in one that is not here. */
+  private channelNow(): string | undefined { const s = this.host.doc()?.summary; return s && channelHere(s) }
+
   /** "Discutir esse assunto" (in the issue's channel) and "Discutir com outro canal ou agente", of an item or (none given) of the issue. */
   talkRows(item?: string): ActMenuRow[] {
-    const channel = this.host.doc()?.summary.channel
+    const channel = this.channelNow()
     const name = channel === undefined ? undefined : this.host.channels.list().find((c) => c.id === channel)?.name
     return [
       { id: DISCUSS_ROW, icon: 'chat-circle-dots', label: TALK_TEXT.discuss, hint: channel === undefined ? 'escolher o canal' : `#${name ?? channel}`, pin: 'icon', run: () => { void this.discuss(item) } },
@@ -892,7 +899,8 @@ export class Acts implements RowActs {
   /** The agents the person can talk to now, the owner and "para" first. */
   private talkers(): { id: string; name: string; kind: string; mark?: string }[] {
     const s = this.host.doc()?.summary
-    const rank = (id: string): number => (id === s?.owner ? 0 : id === s?.to ? 1 : 2)
+    const [owner, to] = s ? [ownerHere(s), toHere(s)] : []
+    const rank = (id: string): number => (id === owner ? 0 : id === to ? 1 : 2)
     return this.host.agents().filter((a) => a.kind !== 'shell' && a.alive !== false).map((a) => ({ ...a, ...(rank(a.id) < 2 ? { mark: rank(a.id) === 0 ? 'dono' : 'para quem' } : {}) }))
       .sort((a, b) => rank(a.id) - rank(b.id))
   }
@@ -998,7 +1006,7 @@ export class Acts implements RowActs {
         { id: 'issues.to', icon: 'arrow-right', label: 'Para quem…', run: () => { void this.choose('to') } },
       ]),
       ...submenu('issues.channel', 'chats-circle', 'Canal', this.channelRows(doc.summary.channel !== undefined)),
-      ...this.deskRows(doc.summary.desk),
+      ...this.deskRows(doc.summary.desk, doc.summary.away?.desk !== undefined),
       ...submenu('issues.workflow', 'checks', 'Workflow', flow),
       ...this.replanRows(doc.summary),
       ...(closed ? [] : [grouped<ActMenuRow>({ id: 'issues.mine', icon: 'plus', label: 'Nova tarefa minha', run: () => { this.open('n', '') } })]),
@@ -1021,8 +1029,9 @@ export class Acts implements RowActs {
     const doc = this.host.doc()
     if (!doc) return
     if (doc.summary.channel !== undefined) {
-      const go = this.host.goChannel?.()
-      const beside = this.host.besideChannel?.()
+      const here = this.channelNow() !== undefined
+      const go = here ? this.host.goChannel?.() : undefined
+      const beside = here ? this.host.besideChannel?.() : undefined
       this.host.menu(x, y, [
         ...(go ? [{ id: 'issues.channel-go', icon: 'arrow-square-out', label: 'Ir para o canal', hint: 'Clique', run: go }] : []),
         ...(beside ? [{ id: 'issues.channel-beside', icon: 'chats-circle', label: 'Abrir ao lado', run: beside }] : []),
@@ -1085,10 +1094,10 @@ export class Acts implements RowActs {
     return id
   }
 
-  /** The owner as the person reads it ("você" when it is her); empty when the issue has none. */
+  /** The owner as the person reads it ("você" when it is her), for what an act here did to it; empty when the issue has none on this machine. */
   private ownerWord(): string {
     const s = this.host.doc()?.summary
-    return s?.owner ? nameOf(s.owner, s.ownerName) : ''
+    return s?.owner && ownerHere(s) ? nameOf(s.owner, s.ownerName) : ''
   }
 
   /** The rows about the channel: tied, to swap or untie; not tied, to tie or create one (made from the issue's title). */
@@ -1104,7 +1113,7 @@ export class Acts implements RowActs {
   }
 
   /** "Levar para": a submenu with each desk, then the drawers (the current one says so and asks nothing), then, only while the issue is in one, "Fora de mesa". */
-  private deskRows(current: string | undefined): ActMenuRow[] {
+  private deskRows(current: string | undefined, away = false): ActMenuRow[] {
     const busy = this.running('desk')
     const kids: ActMenuEntry[] = []
     for (const d of everyDesk(this.host.desks)) {
@@ -1115,7 +1124,7 @@ export class Acts implements RowActs {
         ? { ...row, hint: 'está aqui', run: () => {}, disabled: true }
         : { ...row, run: () => { void this.moveToDesk(d.id) }, disabled: busy })
     }
-    if (current !== undefined) {
+    if (current !== undefined || away) {
       if (kids.length > 0) kids.push('sep')
       kids.push({ id: 'issues.desk-out', icon: 'sign-out', label: 'Fora de mesa', run: () => { void this.takeOutOfDesk() }, disabled: busy })
     }
@@ -1193,15 +1202,18 @@ export class Acts implements RowActs {
 
   async choose(which: 'owner' | 'to'): Promise<void> {
     const chosen = await this.pickAgent(which)
-    const current = which === 'owner' ? this.host.doc()?.summary.owner : this.host.doc()?.summary.to
-    if (chosen === undefined || this.disposed || chosen === current) return
+    const s = this.host.doc()?.summary
+    // An agent here with the id of one that is away is another one: naming it is a change.
+    const current = s && (which === 'owner' ? ownerHere(s) : toHere(s))
+    if (chosen === AWAY_PICK || chosen === undefined || this.disposed || chosen === current) return
     await this.issueAct(which, () => (which === 'owner' ? this.host.client.setOwner(this.host.issue, chosen) : this.host.client.setTo(this.host.issue, chosen)))
   }
 
   /** The list of agents the person can name; the one picked, or undefined when she leaves it. */
   private async pickAgent(which: 'owner' | 'to'): Promise<string | undefined> {
     const s = this.host.doc()?.summary
-    const current = which === 'owner' ? s?.owner : s?.to
+    const current = s && (which === 'owner' ? ownerHere(s) : toHere(s))
+    const gone = !s ? undefined : which === 'owner' ? s.away?.owner && nameOf(s.owner, s.ownerName) : s.away?.to && nameOf(s.to, s.toName)
     const agents = this.host.agents()
     const known = new Set(agents.map((a) => a.id))
     const items = [
@@ -1209,6 +1221,7 @@ export class Acts implements RowActs {
       ...agents.map((a) => ({ value: a.id, label: a.name, engine: a.kind, letter: a.name.charAt(0).toUpperCase() || '?', ...(current === a.id ? { detail: 'atual' } : {}) })),
       // The agent the issue names may have no pane now: it stays in the list, so the person sees who it is.
       ...(current && current !== USER && !known.has(current) ? [{ value: current, label: nameOf(current, which === 'owner' ? s?.ownerName : s?.toName), detail: 'atual' }] : []),
+      ...(gone ? [{ value: AWAY_PICK, label: gone, detail: `atual, ${AWAY.agent}` }] : []),
     ]
     return this.host.pick<string>({
       title: which === 'owner' ? 'Dono da issue: quem dirige' : 'Para quem: quem recebe e dá o aval',
@@ -1270,7 +1283,7 @@ export class Acts implements RowActs {
   async discuss(item?: string, ask?: TalkDraft): Promise<void> {
     const doc = this.host.doc()
     if (!doc || this.disposed) return
-    const channel = doc.summary.channel
+    const channel = this.channelNow()
     const quote = this.quoted(item, ask)
     if (!quote) return
     if (channel === undefined) { await this.whereToTalk(item, ask); return }
@@ -1285,6 +1298,7 @@ export class Acts implements RowActs {
   private async talk(item: string): Promise<void> {
     const doc = this.host.doc()
     if (!doc || this.disposed) return
+    // One of another machine is not left behind by a click that does not say so: the menu asks where to talk.
     if (doc.summary.channel !== undefined) { await this.discuss(item); return }
     // No channel is made for an item that already left the issue (`quoted` says so).
     if (!this.quoted(item)) return
@@ -1305,10 +1319,12 @@ export class Acts implements RowActs {
     const box = at?.getBoundingClientRect()
     const words = await this.channelWords(this.host.channels.list().filter((c) => !c.closed).slice(0, CHANNELS_IN_MENU))
     if (this.disposed || !this.host.doc()) return
-    if (this.host.doc()!.summary.channel !== undefined) { await this.discuss(item, ask); return }
+    if (this.channelNow() !== undefined) { await this.discuss(item, ask); return }
+    const away = channelAway(this.host.doc()!.summary)
     const open = this.host.channels.list().filter((c) => !c.closed)
     const busy = this.running('channel')
     this.host.menu(box?.left ?? 0, (box?.bottom ?? 0) + 4, [
+      ...(away === undefined ? [] : [{ heading: away }]),
       { heading: TALK_TEXT.where },
       { id: 'issues.talk-create', icon: 'plus', label: 'Criar um canal', run: () => { void this.goOn(item, () => this.createChannel(), ask) }, disabled: busy },
       ...(open.length > 0 ? ['sep' as const] : []),
@@ -1349,7 +1365,8 @@ export class Acts implements RowActs {
       r.open.plan.length > 0 ? plural(r.open.plan.length, 'item do plano', 'itens do plano') : '',
       r.open.deliverables.length > 0 ? plural(r.open.deliverables.length, 'entrega', 'entregas') : '',
     ].filter(Boolean)
-    this.host.say(open.length > 0 ? `Issue fechada. Ficou em aberto: ${open.join(', ')}.` : 'Issue fechada.')
+    const away = r.summary?.away?.used
+    this.host.say([open.length > 0 ? `Issue fechada. Ficou em aberto: ${open.join(', ')}.` : 'Issue fechada.', ...(away ? [`${usedAwayWords(away)}.`] : [])].join(' '))
   }
 
   async reopen(): Promise<void> {

@@ -1318,6 +1318,18 @@ export interface IssueSummaryBody {
   withYou: number; questions: number; delivered: number; approved: number; deliverables: number
   counts: Record<(typeof PLAN_STATE_NAMES)[number], number>
   now?: string; question?: string; askSince?: string; outcome?: string
+  away?: AwayBody
+}
+
+/** What the issue names and the computer does not have (extensions/issues/away-rules.ts): the names go as text, never an id. */
+export interface AwayBody { owner?: true; to?: true; channel?: string; desk?: string; used?: number }
+function awayBody(v: unknown, home: string | undefined): AwayBody | undefined {
+  const a = rec(v)
+  const out = opt<AwayBody>({}, {
+    owner: a.owner === true || undefined, to: a.to === true || undefined,
+    channel: tline(a.channel, NAME_MAX, home), desk: tline(a.desk, NAME_MAX, home), used: int(a.used) || undefined,
+  })
+  return Object.keys(out).length > 0 ? out : undefined
 }
 
 function issueSummary(v: unknown, home: string | undefined): IssueSummaryBody | undefined {
@@ -1338,6 +1350,7 @@ function issueSummary(v: unknown, home: string | undefined): IssueSummaryBody | 
     owner: itemId(s.owner), ownerName: tline(s.ownerName, NAME_MAX, home), to: itemId(s.to), toName: tline(s.toName, NAME_MAX, home), openedByName: tline(s.openedByName, NAME_MAX, home),
     channel: itemId(s.channel), desk: itemId(s.desk), created: when(s.created), updated: when(s.updated), closedAt: when(s.closedAt),
     now: tline(s.now, ITEM_TITLE_MAX, home), question: tline(s.question, ITEM_TITLE_MAX, home), askSince: when(s.askSince), outcome: tline(s.outcome, ITEM_TITLE_MAX, home),
+    away: awayBody(s.away, home),
   })
 }
 const issueSummaries = (v: unknown, max: number, home: string | undefined): IssueSummaryBody[] =>
