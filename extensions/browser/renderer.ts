@@ -72,12 +72,14 @@ import { DESK_ID, DESK_TITLE, NEW_TAB_COMMAND_ID, PAD_ID, REOPEN_LAST_COMMAND_ID
 import { EMPTY_DESK_ADDRESS_HINT, EMPTY_DESK_ADDRESS_LABEL, EMPTY_DESK_NEW_TAB, EMPTY_DESK_SUBMIT, EMPTY_DESK_SUBTITLE, EMPTY_DESK_TITLE, emptyDeskNote, type EmptyDeskResult, submitFromEmptyDesk } from './empty-rules.ts'
 import { BAD_ADDRESS, EDIT_ADDRESS, EDIT_ADDRESS_HINT, NEW_TAB, PERSON_TITLE } from './rules.ts'
 import { BACK, CRASH_BROWSER, CRASH_GONE, CRASH_HUNG, CRASH_PAUSED, CRED_NOT_KEPT, debugOn, displayUrl, EMPTY_HELP, EMPTY_TITLE, FORWARD, LOADING, NOT_LOADED, OFF_ACTION, offHelpFor, ownerChip, ownerHue, PROFILE_ACTION, PROFILE_OPEN, SETTINGS_ENTRY, PROFILE_OPTION, PROFILE_OPTION_HINT, PROFILE_OPTION_LABEL, READ_ONLY_ADDRESS, RELOAD, REOPEN, serveModeOf, shortName, type ServeMode, TAB_FACTS, TAB_INFO_BUTTON, TAB_INFO_NONE, TAB_INFO_TITLE, type TabFactId } from './rules.ts'
+import { withInput } from '../command-input.ts'
+import { newTabAct, type OpenedTab } from './agent-acts.ts'
 import { browserEmbeds, type NewTabOutcome } from './renderer/embed.ts'
 import { ownerLabelOf, webTab } from './renderer/web-tab.ts'
 import { AddressDraft, addressTyped, fieldText, joinNotes, NoteDraft } from './renderer/web-work.ts'
 import { type PaneWork, type Pending, type PendingItem, sumWork } from '../../app/renderer/pane-work.ts'
 import { textLeft, WorkLog } from '../channels/renderer/channel-work.ts'
-import { addressText, insertIndex, isPersonOwned, PERSON_OWNER, savedOf, savedTabOf, tabPlaceBesideOwner, type SavedTab, type TabGroup, type TabInfo } from './tab-rules.ts'
+import { addressText, insertIndex, isPersonOwned, PERSON_OWNER, savedOf, savedTabOf, tabPlaceBesideOwner, TABS_PER_OWNER, type SavedTab, type TabGroup, type TabInfo } from './tab-rules.ts'
 import { browserTabDesk } from '../../app/renderer/door/agent-birth-rules.ts'
 import { PAGE_DIALOG_CANCEL, PAGE_DIALOG_FIELD, PAGE_DIALOG_OK, type PageDialogAsk, pageDialogHead } from './page-rules.ts'
 import {
@@ -1788,6 +1790,12 @@ export function activate(ui: TetherUi): IDisposable[] {
     return true
   }
 
+  /** The tab's pane to the front once it is drawn and bound, then `then`. */
+  const frontOnceDrawn = (paneId: string, then?: (p: Panel) => void, tries = 60): void => {
+    const p = panels.get(paneId)
+    if (p && p.loaded() && ui.panes.find(paneId)) { ui.panes.reveal(paneId); then?.(p) }
+    else if (tries > 0) setTimeout(() => frontOnceDrawn(paneId, then, tries - 1), 50)
+  }
   /**
    * A tab of the person's own (the palette's "Navegador: nova guia", the pad's "+", Ctrl+T in the Browser desk): main opens it,
    * the tab event draws its pane, and here it comes to the front with the address field in focus.
@@ -1796,13 +1804,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     const info = await ipc.invoke('openForPerson', url).catch(() => null)
     sideOrigin = undefined
     if (!info) return undefined
-    const paneId = paneIdOf(info.tabId)
-    const show = (tries: number): void => {
-      const p = panels.get(paneId)
-      if (p && p.loaded() && ui.panes.find(paneId)) { ui.panes.reveal(paneId); if (then) then(p); else if (!url) p.startEdit() }
-      else if (tries > 0) setTimeout(() => show(tries - 1), 50)
-    }
-    show(60)
+    frontOnceDrawn(paneIdOf(info.tabId), p => { if (then) then(p); else if (!url) p.startEdit() })
     return info.tabId
   }
   /**
@@ -1912,6 +1914,27 @@ export function activate(ui: TetherUi): IDisposable[] {
       if (!info) return { ok: false, why: 'failed' }
       return await settleOnDesk(info.tabId)
     } finally { wantDesk.delete(paneIdOf(tabId)); wantFront.delete(paneIdOf(tabId)) }
+  }
+  /** The person's tab an agent asked for: on `desk`, behind, or in front of her in the Browser desk. */
+  const openAsked = async (url: string, desk: string | undefined): Promise<OpenedTab> => {
+    const tabId = newTabId()
+    const paneId = paneIdOf(tabId)
+    if (desk === undefined) sideOrigin = undefined
+    else wantDesk.set(paneId, desk)
+    try {
+      // Main answers null when it refused; no answer at all is a browser that is not running.
+      const info = await ipc.invoke('openForPerson', url, tabId).catch(() => undefined)
+      if (info === undefined) return { why: 'off' }
+      if (info === null) {
+        const open = await ipc.invoke('list').catch(() => [])
+        return { why: open.filter(t => isPersonOwned(t.ownerSlotId)).length >= TABS_PER_OWNER ? 'full' : 'failed' }
+      }
+      for (let tries = 20; tries > 0 && !ui.panes.find(paneId); tries--) await new Promise(r => setTimeout(r, 50))
+      const settled = await settleOnDesk(tabId)
+      if (!settled.ok) return { why: 'no-desk' }
+      if (desk === undefined) frontOnceDrawn(paneId)
+      return { tab: tabId, pane: paneId }
+    } finally { wantDesk.delete(paneId) }
   }
   const newTabForAgent = async (slotId: string, deskId: string): Promise<NewTabOutcome> => {
     const tabId = newTabId()
@@ -2280,12 +2303,16 @@ export function activate(ui: TetherUi): IDisposable[] {
     ui.panes.onDidChangeActive(info => { activeWebPane = info && panels.has(info.id) ? info.id : undefined; if (activeWebPane) frontWebPane = activeWebPane; refreshPad() }),
     ipc.on('lease', (tabId, s) => { leaseShows.set(tabId, s); refreshPad() }),
     ui.commands.registerCommand(REOPEN_LAST_COMMAND_ID, () => reopenLastOwn()),
-    // Run with no argument (palette, chord): the tab of hers that comes to the front. With `{ url?, deskId? }`: on that desk, behind.
-    ui.commands.registerCommand(NEW_TAB_COMMAND_ID, (_source, arg) => {
+    // An agent gives its input (agent-acts.ts). Run with no argument (palette, chord): the tab of hers that comes to the front.
+    // With `{ url?, deskId? }`: on that desk, behind.
+    ui.commands.registerCommand(NEW_TAB_COMMAND_ID, withInput(newTabAct({
+      hasDesk: id => id === DESK_ID || ui.desks.list().some(d => d.id === id),
+      open: openAsked,
+    }), (_source, arg) => {
       const a = (arg && typeof arg === 'object' ? arg : {}) as { url?: unknown; deskId?: unknown }
       const url = typeof a.url === 'string' && a.url !== '' ? a.url : undefined
       return typeof a.deskId === 'string' ? newTabOnDesk(url, a.deskId) : newTab(url)
-    }),
+    })),
     ui.systemDesks.setEmptyState(DESK_ID, drawEmptyDesk),
     ui.systemDesks.setNewTab(DESK_ID, () => { void newTab() }),
     browserEmbeds.publish({
