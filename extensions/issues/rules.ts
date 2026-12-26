@@ -129,18 +129,6 @@ export const byId = (a: string, b: string): number => numberOfId(a) - numberOfId
 /** The mark the ids made on the machine `here` carry, in an issue born on `born`: none at home, `mark` (its own) anywhere else. */
 export const idMark = (born: string | undefined, here: string, mark: string): string | undefined => (born === here ? undefined : mark)
 
-const MARKS = 36 ** 3
-/** The mark of a machine for one issue: 3 characters that come from its id, and others while they are in `taken`, the marks other machines have there. */
-export function machineMark(machine: string, taken: ReadonlySet<string> = new Set()): string {
-  for (let round = 0; ; round++) {
-    // FNV-1a, 32 bits.
-    let hash = 0x811c9dc5
-    for (const c of `${round}:${machine}`) hash = Math.imul(hash ^ c.codePointAt(0)!, 0x01000193) >>> 0
-    const mark = (hash % MARKS).toString(36).padStart(3, '0')
-    if (!taken.has(mark)) return mark
-  }
-}
-
 /** A topic of the vision (v1, v2…): it has an address like an item, but it lives in the description and is in no list. */
 export const isTopicId = (id: string): boolean => /^v[1-9]\d*$/.test(id)
 

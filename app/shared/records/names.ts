@@ -15,3 +15,17 @@ export function numberedName(name: string, n: number): string {
   const dot = name.lastIndexOf('.')
   return dot > 0 ? `${name.slice(0, dot)} (${n})${name.slice(dot)}` : `${name} (${n})`
 }
+/** "Notas.pdf" -> "Notas (outra versão).pdf". */
+export function otherVersionName(name: string): string {
+  const dot = name.lastIndexOf('.')
+  return dot > 0 ? `${name.slice(0, dot)} (outra versão)${name.slice(dot)}` : `${name} (outra versão)`
+}
+/** The name of the bytes in `anexos/`: the id, and enough of the name for a person who looks at the folder, in letters every disk takes. */
+export function diskName(id: string, name: string): string {
+  const plain = (s: string): string => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
+  const dot = name.lastIndexOf('.')
+  const base = plain(dot > 0 ? name.slice(0, dot) : name).slice(0, 60).replace(/-+$/, '')
+  const ext = dot > 0 ? plain(name.slice(dot + 1)).slice(0, 12).replace(/-+$/, '') : ''
+  // `.tmp` is a write in flight: the synced folder refuses it.
+  return `${id}${base ? `-${base}` : ''}${ext ? `${ext === 'tmp' ? '-' : '.'}${ext}` : ''}`
+}

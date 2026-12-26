@@ -4,10 +4,13 @@
 // The same original gives the same bundle, letter by letter, however many times it is made: the ids of the attachments and of the lines
 // of the activity come from what they are. That is what lets a migration that was cut go on, and two copies of one home meet as equals.
 import { z } from 'zod'
-import { blockPath, emptyLocal, keptPath, PEOPLE, RECORD, render, same, split } from '../../parts-rules.ts'
-import { machineMark, USER } from '../../rules.ts'
+import { machineMark } from '../../../../app/shared/records/ids.ts'
+import { render, same } from '../../../../app/shared/records/json.ts'
+import { diskName } from '../../../../app/shared/records/names.ts'
+import { blockPath, emptyLocal, keptPath, PEOPLE, RECORD, split } from '../../parts-rules.ts'
+import { USER } from '../../rules.ts'
 import { ActivityEntry, type Issue, type ItemsDoc } from '../../schema.ts'
-import { diskName, fileBlock, filePart } from './files.ts'
+import { fileBlock, filePart } from './files.ts'
 import { IssueLocal } from './local.ts'
 import { sha256, type Left, type OldIssue } from './migrate-read.ts'
 import { openView, placed, placeOut, type PlaceNames, type View } from './view.ts'

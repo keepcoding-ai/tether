@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { HIDDEN, hideSecrets, KIND_WORDS, secretsIn, type SecretKind } from '../../extensions/issues/secret-rules.ts'
+import { HIDDEN, hideSecrets, KIND_WORDS, secretsIn, type SecretKind } from '../../app/shared/records/secret-rules.ts'
 
 // Every sample is built from pieces at run time and is plainly false.
 const x = (n: number, c = 'x') => c.repeat(n)

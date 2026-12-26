@@ -1,7 +1,8 @@
 // What a part of an issue says, in the person's words, field by field: what the choice between two versions of it shows her. A table
 // for each kind of part; each line takes the keys it speaks for, so a key no line speaks for still shows (`rest`), by its own name,
 // and no difference is ever left out. Pure.
-import { idOfPath, inOrder, PEOPLE, PLACE, RECORD, RULES, same, STATE, TAGS, TEXT, VISION, NUMBER } from './parts-rules.ts'
+import { same } from '../../app/shared/records/json.ts'
+import { idOfPath, inOrder, PEOPLE, PLACE, RECORD, RULES, STATE, TAGS, TEXT, VISION, NUMBER } from './parts-rules.ts'
 import { holdWords, whenWords } from './hold-view.ts'
 import { isDeskRoom, roomWord } from './room-ref.ts'
 import { backWords } from './rules.ts'

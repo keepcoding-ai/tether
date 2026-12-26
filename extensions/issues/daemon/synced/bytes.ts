@@ -11,7 +11,8 @@ import { moveToRemoved, putAttachment } from '../../../../src/daemon/attachment-
 import type { DaemonIo, DaemonSynced } from '../../../../src/daemon/ext-api.ts'
 import { IssueError } from '../../rules.ts'
 import { attachFail } from '../list-query.ts'
-import { diskName, type FilePart } from './files.ts'
+import { diskName } from '../../../../app/shared/records/names.ts'
+import type { FilePart } from './files.ts'
 
 export interface NewFile { name?: string; sourcePath?: string; bytes?: Uint8Array; mark?: string }
 /** What the part of a new attachment says of its bytes. */

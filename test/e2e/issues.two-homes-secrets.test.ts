@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { before, describe, test } from 'node:test'
-import { HIDDEN } from '../../extensions/issues/secret-rules.ts'
+import { HIDDEN } from '../../app/shared/records/secret-rules.ts'
 import { type IssuesHome, objectsOf, pathsOf, place, SLOW, until } from './issues-homes.ts'
 import { bareRemote } from './sync-homes.ts'
 

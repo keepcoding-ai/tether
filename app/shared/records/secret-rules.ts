@@ -1,4 +1,4 @@
-// What a text of an issue may carry by accident before it leaves the machine: private keys, service tokens, passwords inside
+// What a text may carry by accident before it leaves the machine: private keys, service tokens, passwords inside
 // an address and passwords written out. Pure and linear: every repetition is bounded or anchored at the start of a word. A
 // finding says where and what kind, never the text. Unlike `core/faults-redact.ts`, which masks generously, these rules
 // refuse acts and ask the person, so ordinary prose has to pass.

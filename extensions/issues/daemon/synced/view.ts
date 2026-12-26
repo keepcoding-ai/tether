@@ -1,8 +1,10 @@
 // The issue between its parts and the rules. The parts (parts-rules.ts) name an attachment by its id and a desk by its name, as
 // that is what holds on any machine; the rules and whoever reads speak of the attachment's name and of the desk of this machine.
 // This is where one becomes the other, both ways, with what only this machine knows (local.ts). Pure.
-import { diff, idOfPath, mount, PLACE, RECORD, render, type Here, type MountedIssue, type PartProblem } from '../../parts-rules.ts'
-import { machineMark, summaryOf, USER } from '../../rules.ts'
+import { machineMark } from '../../../../app/shared/records/ids.ts'
+import { render } from '../../../../app/shared/records/json.ts'
+import { diff, idOfPath, mount, PLACE, RECORD, type Here, type MountedIssue, type PartProblem } from '../../parts-rules.ts'
+import { summaryOf, USER } from '../../rules.ts'
 import { derivePlan } from '../../plan-walk.ts'
 import { watchOf } from '../../hold-watch.ts'
 import type { Issue, ItemsDoc, Summary, Watch } from '../../schema.ts'

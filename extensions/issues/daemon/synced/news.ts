@@ -14,6 +14,7 @@ import { z } from 'zod'
 import { createKeyedQueue } from '../../../../app/shared/records/keyed-queue.ts'
 import { mapLimit } from '../../../../src/core/limit.ts'
 import type { DaemonIo, DaemonSynced, SyncedFile } from '../../../../src/daemon/ext-api.ts'
+import { linesFrom } from '../../../../src/daemon/records/positions.ts'
 import { ActivityEntry, type Issue, type ItemsDoc } from '../../schema.ts'
 
 /** What others did in one issue since this machine last told it, the oldest first; the issue is as it is now. */
@@ -49,6 +50,10 @@ export interface News {
   flush(): Promise<void>
 }
 
+const entryIn = (line: string): ActivityEntry => {
+  const { em, ...entry } = JSON.parse(line) as { em?: unknown }
+  return ActivityEntry.parse({ ...entry, at: em })
+}
 const reasonOf = (e: unknown): string => (e as Error | null)?.message ?? String(e)
 
 export function openNews(o: NewsOptions): News {
@@ -79,24 +84,6 @@ export function openNews(o: NewsOptions): News {
   })
   const wholeOf = (others: readonly [string, SyncedFile][]): Places => Object.fromEntries(others.map(([m, f]) => [m, f.size]))
 
-  /** The whole lines after `from`, and where they end. */
-  async function linesFrom(file: string, from: number): Promise<{ entries: ActivityEntry[]; end: number }> {
-    const bytes = Buffer.from(await o.synced.readBytes(file))
-    const end = bytes.lastIndexOf(0x0a) + 1
-    if (end < from) {
-      o.log(`issues: ${file} ficou menor do que era; o que há nele conta como já avisado`)
-      return { entries: [], end }
-    }
-    const entries = bytes.subarray(from, end).toString('utf8').split('\n').flatMap((raw): ActivityEntry[] => {
-      if (raw === '') return []
-      try {
-        const { em, ...entry } = JSON.parse(raw) as { em?: unknown }
-        return [ActivityEntry.parse({ ...entry, at: em })]
-      } catch { return [] }
-    })
-    return { entries, end }
-  }
-
   async function factsOf(id: string, files: readonly SyncedFile[]): Promise<{ facts: ArrivedFacts; next: Places } | undefined> {
     const others = othersOf(files)
     const known = places.get(id)
@@ -108,7 +95,8 @@ export function openNews(o: NewsOptions): News {
     const found: ActivityEntry[] = []
     for (const [m, f] of others) {
       if (known?.[m] === f.size) continue
-      const { entries, end } = await linesFrom(f.path, known?.[m] ?? 0)
+      const { lines: entries, end, shrank } = await linesFrom(o.synced, f.path, known?.[m] ?? 0, entryIn)
+      if (shrank) o.log(`issues: ${f.path} ficou menor do que era; o que há nele conta como já avisado`)
       next[m] = end
       // An id is of a pane of the machine that wrote it: the same one here is another agent. The person is the same everywhere.
       found.push(...entries.map((e) => (e.by === 'user' ? e : { ...e, by: `${e.by}@${m}` })))

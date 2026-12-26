@@ -9,6 +9,7 @@
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { z } from 'zod'
+import { diskName, otherVersionName } from '../../../../app/shared/records/names.ts'
 import { SYNCED_FILE_MAX } from '../../../../src/core/storage/areas.ts'
 import type { DaemonIo, DaemonSynced } from '../../../../src/daemon/ext-api.ts'
 import { alike, conflictOf, keptByRule, reconciled, ruled, type Conflict } from '../../conflict-rules.ts'
@@ -18,7 +19,7 @@ import { entryOf, type Stamp } from '../../rules.ts'
 import { ActivityEntry } from '../../schema.ts'
 import { appendActivity, hasLine, machineOf } from './activity.ts'
 import type { AttachmentBytes } from './bytes.ts'
-import { changed, diskName, filePart, nameFor } from './files.ts'
+import { changed, filePart, nameFor } from './files.ts'
 import { issueOfPath, withWritten, type FolderFiles, type IssueFolders } from './folder.ts'
 import { NUMBERS } from './numbers.ts'
 import { openView, type View } from './view.ts'
@@ -45,12 +46,6 @@ const isMissing = (e: unknown): boolean => (e as { code?: string } | null)?.code
 const shownOf = (text: string | undefined): string => (text === undefined ? 'nada' : createHash('sha1').update(text).digest('base64url').slice(0, 16))
 /** The id of the attachment a lost version becomes: the same one however many times it is made. */
 const uuidOf = (lost: string): string => createHash('sha1').update(lost).digest('hex').slice(0, 32).replace(/^(.{8})(.{4})(.{4})(.{4})/, '$1-$2-$3-$4-')
-
-/** "Notas.pdf" -> "Notas (outra versão).pdf". */
-export function otherVersionName(name: string): string {
-  const dot = name.lastIndexOf('.')
-  return dot > 0 ? `${name.slice(0, dot)} (outra versão)${name.slice(dot)}` : `${name} (outra versão)`
-}
 
 export interface Conflicts {
   /** What lost, of every issue, the oldest first; an issue with a choice half written is there too. The claims of numbers are settled on the way. Asked by many at once, it looks once. */

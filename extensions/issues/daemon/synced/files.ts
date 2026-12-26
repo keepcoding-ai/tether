@@ -1,7 +1,8 @@
 // The attachments of an issue as its parts say them, one part each (`partes/f-<id>.json`), and the block of one (`blocos/f-<id>.json`; the ones taken out before it, `keptBlock`).
 // Pure. The bytes are in `anexos/`, named by the id: the name the person gave is in the part, and two machines may give the same.
+import { render } from '../../../../app/shared/records/json.ts'
 import { numberedName, safeAttachmentName } from '../../../../app/shared/records/names.ts'
-import { blockPath, partPath, render, type MountedIssue, type PartProblem } from '../../parts-rules.ts'
+import { blockPath, partPath, type MountedIssue, type PartProblem } from '../../parts-rules.ts'
 import { IssueError, touched, type Stamp } from '../../rules.ts'
 
 export interface FilePart {
@@ -82,16 +83,6 @@ export function fileNamed(files: readonly FilePart[], name: string): FilePart | 
   const here = live(files)
   const like = here.filter((f) => keyOf(f.name) === keyOf(name))
   return here.find((f) => f.name === name) ?? (like.length === 1 ? like[0] : undefined)
-}
-
-/** The name of the bytes in `anexos/`: the id, and enough of the name for a person who looks at the folder, in letters every disk takes. */
-export function diskName(id: string, name: string): string {
-  const plain = (s: string): string => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
-  const dot = name.lastIndexOf('.')
-  const base = plain(dot > 0 ? name.slice(0, dot) : name).slice(0, 60).replace(/-+$/, '')
-  const ext = dot > 0 ? plain(name.slice(dot + 1)).slice(0, 12).replace(/-+$/, '') : ''
-  // `.tmp` is a write in flight: the synced folder refuses it.
-  return `${id}${base ? `-${base}` : ''}${ext ? `${ext === 'tmp' ? '-' : '.'}${ext}` : ''}`
 }
 
 /** The text of a part with a change over what it says: what this tether does not know in it stays. A part it could not take whole is refused. */

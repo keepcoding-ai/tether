@@ -9,6 +9,7 @@
 // taken out leaves that one beside it, in a file of its own (`keptBlock`).
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
+import { render, same } from '../../app/shared/records/json.ts'
 import { isOrderKey, keysBetween, spacedKeys } from './order-rules.ts'
 import { byId, IssueError, numberOfId, USER } from './rules.ts'
 import { Deliverable, Deviation, emptyItems, Issue, PlanItem, Question, readStored, Used, Wf, WfRule, Woke, Yours, type ItemsDoc } from './schema.ts'
@@ -133,14 +134,6 @@ const own = (o: Raw | undefined, key: string): unknown => (o !== undefined && Ob
 /** Without the absent values, which JSON has no way to write. */
 const present = (o: object): Raw => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined))
 const without = (o: object, ...keys: string[]): Raw => Object.fromEntries(Object.entries(o).filter(([k, v]) => v !== undefined && !keys.includes(k)))
-
-function sorted(v: unknown): unknown {
-  if (Array.isArray(v)) return v.map(sorted)
-  return isObject(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => compare(a, b)).map(([k, x]) => [k, sorted(x)])) : v
-}
-/** The text of a part: the same value gives the same text. */
-export const render = (part: Raw): string => `${JSON.stringify(sorted(part), null, 2)}\n`
-export const same = (a: unknown, b: unknown): boolean => a === b || JSON.stringify(sorted(a)) === JSON.stringify(sorted(b))
 
 const kindOf = (id: string): Kind | undefined => {
   const letters = /^([a-z]+)\d/.exec(id)?.[1]

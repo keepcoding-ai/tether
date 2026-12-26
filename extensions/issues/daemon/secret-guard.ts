@@ -6,9 +6,10 @@ import { readFile, stat } from 'node:fs/promises'
 import { basename } from 'node:path'
 import { SYNCED_FILE_MAX } from '../../../src/core/storage/areas.ts'
 import { IssueError } from '../rules.ts'
-import { KIND_WORDS, secretsIn, SURE_KIND, type SecretKind } from '../secret-rules.ts'
+import { KIND_WORDS, secretsIn, SURE_KIND, type SecretKind } from '../../../app/shared/records/secret-rules.ts'
 import type { IssuesStore } from './store.ts'
-import { openScan, textIn } from './synced/migrate-scan.ts'
+import { textIn } from '../../../src/daemon/records/scan.ts'
+import { openScan } from './synced/migrate-scan.ts'
 
 /** Acts that write nothing in an issue. `discuss` goes to an agent's pane and is kept nowhere. */
 const READS: ReadonlySet<string> = new Set(['list', 'read', 'activity', 'link', 'path', 'conflicts', 'discuss', 'seen', 'vision-seen', 'vision-restore'])

@@ -1,11 +1,14 @@
 // The secrets in what is about to travel, found before anything is carried. What finds them is a port (`Scan`), by default the rules
-// of ../../secret-rules.ts. A finding says where and what kind, never the text: it goes to a screen and may go to a log.
+// of app/shared/records/secret-rules.ts. A finding says where and what kind, never the text: it goes to a screen and may go to a log.
 import { createHash } from 'node:crypto'
+import { render } from '../../../../app/shared/records/json.ts'
+import { diskName } from '../../../../app/shared/records/names.ts'
+import { HIDDEN, hideSecrets, secretsIn } from '../../../../app/shared/records/secret-rules.ts'
+import { findingId, mapTexts, textIn } from '../../../../src/daemon/records/scan.ts'
 import { isSecretName } from '../../../channels/attachments.ts'
-import { idOfPath, keptOf, keptPath, render } from '../../parts-rules.ts'
-import { HIDDEN, hideSecrets, secretsIn } from '../../secret-rules.ts'
+import { idOfPath, keptOf, keptPath } from '../../parts-rules.ts'
 import type { Bundle } from './migrate-bundle.ts'
-import { diskName, filePart } from './files.ts'
+import { filePart } from './files.ts'
 import type { Left } from './migrate-read.ts'
 
 /** `item`: of an attachment, `f-<its id>`. `field`: as the file that travels names it, `answer`, `passlist[0].text`, `visao.text`, `atividade[12].text`; `arquivo` is the content of an attachment. A shared workflow stands where the issue is. */
@@ -30,22 +33,7 @@ const PIECE = 256 * 1024
 const OVER = 16 * 1024
 const breathe = (): Promise<void> => new Promise((r) => { setImmediate(r) })
 
-/** Every text of a value, with where it is, changed by `by`. */
-function mapTexts(value: unknown, by: (text: string, field: string) => string, field = ''): unknown {
-  if (typeof value === 'string') return by(value, field)
-  if (Array.isArray(value)) return value.map((v, i) => mapTexts(v, by, `${field}[${i}]`))
-  return value === null || typeof value !== 'object' ? value : Object.fromEntries(Object.entries(value).map(([k, v]) => [k, mapTexts(v, by, field === '' ? k : `${field}.${k}`)]))
-}
-
 const nameOf = ({ issue, item, field }: Where): string => [issue, item ?? '', field].join('\0')
-const findingId = (where: Where, kind: string, order: number, text: string): string => createHash('sha256').update([nameOf(where), kind, order, text].join('\0')).digest('hex').slice(0, 16)
-
-/** The text of an attachment, when it is one, and how it is written back. */
-export function textIn(bytes: Uint8Array): { text: string; back: (t: string) => Buffer } | undefined {
-  const wide = bytes[0] === 0xff && bytes[1] === 0xfe
-  if (!wide && bytes.subarray(0, 8000).includes(0)) return undefined
-  try { return { text: new TextDecoder(wide ? 'utf-16le' : 'utf-8', { fatal: true, ignoreBOM: true }).decode(bytes), back: (t) => Buffer.from(t, wide ? 'utf16le' : 'utf8') } } catch { return undefined }
-}
 
 export interface Looked<T> { findings: Finding[]; /** What travels, with what she said to hide out of it. */ out: T }
 
@@ -94,7 +82,7 @@ export function openScan(o: { scan?: Scan; answers: () => Answers }): {
       for (const f of list) {
         const order = orders.get(f.kind) ?? 0
         orders.set(f.kind, order + 1)
-        const id = findingId(t.where, f.kind, order, t.text)
+        const id = findingId(name, f.kind, order, t.text)
         // Said both ways, it stays: that can be undone.
         if (hide.has(id)) pieces.push({ start: f.start ?? 0, end: f.end ?? t.text.length })
         else if (!allow.has(id)) findings.push({ id, where: t.where, kind: f.kind })
