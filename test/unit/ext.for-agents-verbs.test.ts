@@ -4,7 +4,7 @@
 // (`object-set` on the pipe); the agents' verbs run through the door's registry (the MCP exit) and through the pipe's `verb`
 // request (the CLI exit). The user's home, pipe and tetherd are never touched.
 import assert from 'node:assert/strict'
-import { writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import { isDeepStrictEqual } from 'node:util'
