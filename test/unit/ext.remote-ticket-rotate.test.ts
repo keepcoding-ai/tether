@@ -11,6 +11,7 @@ import { dirname, join } from 'node:path'
 import { after, describe, test } from 'node:test'
 import { agentExecutor } from '../../src/agents/agent-exec.ts'
 import type { DaemonIo } from '../../src/daemon/ext-api.ts'
+import { fsIo } from '../../src/daemon/ext-io.ts'
 import { buildHouseAuth, decodeOuter, toHex, verifyHouseAuth } from '../../src/remote/index.ts'
 import type { FromPortal, ToPortal } from '../../src/remoted/ipc.ts'
 import { KEY_FILES, loadKeys } from '../../src/remoted/keyfiles.ts'
@@ -23,6 +24,7 @@ import { benchHome, until } from './remoted.helpers.ts'
 const nodeIo: DaemonIo = {
   readText: (p) => readFile(p, 'utf8'),
   tryReadText: (p) => readFile(p, 'utf8').catch(() => undefined),
+  readBytes: fsIo.readBytes, writeBytes: fsIo.writeBytes,
   writeTextAtomic: async (p, t) => { await mkdir(dirname(p), { recursive: true }); await writeFile(`${p}.tmp`, t); await rename(`${p}.tmp`, p) },
   appendText: (p, t) => appendFile(p, t),
   rename: (a, b) => rename(a, b),

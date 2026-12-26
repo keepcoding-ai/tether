@@ -11,6 +11,7 @@ import { DaemonClient, DaemonError } from '../../src/daemon/client.ts'
 import { DoorHost } from '../../src/daemon/door/host.ts'
 import { DoorError } from '../../src/daemon/door/port.ts'
 import type { DaemonIo } from '../../src/daemon/ext-api.ts'
+import { fsIo } from '../../src/daemon/ext-io.ts'
 import { DaemonExtensionHost } from '../../src/daemon/ext-host.ts'
 import { startDaemon, type Daemon } from '../../src/daemon/server.ts'
 import { manifest } from '../../extensions/remote/manifest.ts'
@@ -27,6 +28,7 @@ import { benchHome, until } from './remoted.helpers.ts'
 const nodeIo: DaemonIo = {
   readText: (p) => readFile(p, 'utf8'),
   tryReadText: (p) => readFile(p, 'utf8').catch(() => undefined),
+  readBytes: fsIo.readBytes, writeBytes: fsIo.writeBytes,
   writeTextAtomic: async (p, t) => { await mkdir(dirname(p), { recursive: true }); await writeFile(`${p}.tmp`, t); await rename(`${p}.tmp`, p) },
   appendText: (p, t) => appendFile(p, t),
   rename: (a, b) => rename(a, b),

@@ -20,7 +20,7 @@ Leia antes de guardar qualquer dado que a pessoa perderia se formatasse o comput
 ## 2. O formato da pasta
 Cada extensão tem uma pasta só dela na área sincronizada e nunca escreve fora dela. Quem a alcança é `api.synced`, na metade do tetherd (`daemon.js`); a janela e o app pedem a ela (`api.requests.handle`). Os caminhos são relativos à pasta, com `/`: `api.synced.readText('numeros/0001.json')`; `readdir('')` lista a raiz. Funciona igual sem a sincronização ligada: a pasta é só local até a pessoa ligar.
 
-**A área local** da extensão é `<api.home>/<id da extensão>/`, na metade do tetherd: `api.home` é a pasta de estado do tether nesta máquina, e `api.io` lê e grava texto nela. Nenhuma chamada dá essa pasta pronta; é o costume das extensões da casa. Ela nunca viaja.
+**A área local** da extensão é `<api.home>/<id da extensão>/`, na metade do tetherd: `api.home` é a pasta de estado do tether nesta máquina, e `api.io` lê e grava texto e bytes nela (bytes desde a versão 1.22). Nenhuma chamada dá essa pasta pronta; é o costume das extensões da casa. Ela nunca viaja.
 
 Dentro da pasta que viaja:
 
@@ -46,7 +46,7 @@ Dentro da pasta que viaja:
 
   Uma coisa que já existia e mudou pode ser vista pela metade até o ciclo seguinte.
 - **Anexo não muda.** Versão nova é anexo novo, com id novo.
-- **Abrir um anexo num programa:** copie os bytes para a área local, com o nome original (`readBytes`, e `node:fs` para gravar), e abra a cópia com `ui.shell.openPath`. Editar a cópia não muda o anexo: diga isso à pessoa.
+- **Abrir um anexo num programa:** copie os bytes para a área local, com o nome original (`api.synced.readBytes`, e `api.io.writeBytes` para gravar), e abra a cópia com `ui.shell.openPath`. Editar a cópia não muda o anexo: diga isso à pessoa.
 - **Identidade:** um id aleatório (UUID), dado uma vez. Título, número, data e nome da máquina não são identidade.
 - **Id da máquina:** `await api.synced.machine()`, aleatório e sempre o mesmo nesta máquina. Não crie outro. O nome do computador não serve: dois podem ter o mesmo.
 
@@ -187,7 +187,7 @@ O original fica intocado até a prova. Cada passo só começa com o anterior con
 
 **Para extensões já existem** a pasta, a lista dos arquivos, o aviso nos dois sentidos, o id da máquina, a confirmação do envio e as versões que perderam um conflito: tudo em `api.synced`, desde a versão 1.21 da API das extensões.
 
-- **Como saber se a sua tem:** a versão está no alto de `references/api/tether-ext.d.ts` ("Extension API 1.21"), e `DaemonSynced`, no mesmo arquivo, traz cada chamada. Não achou: guarde na área local, já no formato da seção 2, e diga à pessoa que esses dados ainda moram só nesta máquina.
+- **Como saber se a sua tem:** a versão está no alto de `references/api/tether-ext.d.ts` ("Extension API 1.21" ou maior), e `DaemonSynced`, no mesmo arquivo, traz cada chamada. Não achou: guarde na área local, já no formato da seção 2, e diga à pessoa que esses dados ainda moram só nesta máquina.
 - **No manifesto:** `"engines": { "tether": "^1.21" }`. Um tether mais antigo recusa a extensão com o motivo, em vez de quebrar ao chamar o que não tem.
 - **A pasta da pessoa (`userDir`) não é essa porta.** Grave só por `api.synced`: arquivo posto à mão viaja, mas não pede a sincronização nem passa pela conferência de nomes.
 

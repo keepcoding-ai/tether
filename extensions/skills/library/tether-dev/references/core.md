@@ -166,7 +166,7 @@ O que o núcleo precisa saber antes de ativar a extensão vai como dado no manif
 
 - **Área de transferência e shell do sistema:** `ui.shell.writeClipboard/openPath/openExternal`, `main.shell.trash`.
 - **Arquivos renomeados:** `ui.files.didRename/onDidRename`.
-- **Disco no daemon:** `daemon.io` (a única porta de leitura e escrita de arquivo de uma extensão no daemon), `daemon.log`.
+- **Disco no daemon:** `daemon.io` (a única porta de leitura e escrita de arquivo de uma extensão no daemon: texto e bytes; `writeBytes` com `was` não grava por cima do que outro programa mudou), `daemon.log`.
 - **Contexto dos agentes:** `daemon.context` (quão cheia está a janela de cada slot).
 - **Gancho de testes:** `ui.test.expose(name, value)`.
 

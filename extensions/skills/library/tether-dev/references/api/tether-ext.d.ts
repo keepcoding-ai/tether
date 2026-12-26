@@ -1,6 +1,6 @@
 // Generated from the tether: never edit it. What an extension from outside gets: `ExtensionManifest` (manifest.json),
 // `TetherUi` (the `activate` of renderer.js), `TetherMain` (main.js) and `TetherDaemon` (daemon.js), with every type they reach.
-// Extension API 1.21 (manifest.json: "engines": { "tether": "^1.21" }), surface 624bcac40ed9231f.
+// Extension API 1.22 (manifest.json: "engines": { "tether": "^1.22" }), surface 49f45408e3fa4b99.
 // In a .js that starts with `// @ts-check`: `/** @param {import('./tether-ext').TetherUi} ui */`.
 
 // ---------- of the package dockview-core: only what an extension meets of it ----------
@@ -2260,6 +2260,13 @@ export interface DaemonIo {
   readText(path: string): Promise<string>
   tryReadText(path: string): Promise<string | undefined>
   writeTextAtomic(path: string, text: string): Promise<void>
+  readBytes(path: string): Promise<Uint8Array>
+  /**
+   * `writeTextAtomic` for bytes; a file that already holds them is left alone, and it answers false. For a file that others write too,
+   * `options.was` is what you last read from it (`null`: there was none): if it holds anything else, looked at again right before
+   * the change, nothing is written and it rejects with `code: 'changed'`. Without `options` the file is replaced whatever it holds.
+   */
+  writeBytes(path: string, bytes: Uint8Array, options?: { was: Uint8Array | null }): Promise<boolean>
   appendText(path: string, text: string): Promise<void>
   rename(from: string, to: string): Promise<void>
   /** Recursive and forgiving: a missing path is not an error. */

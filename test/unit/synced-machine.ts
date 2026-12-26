@@ -104,7 +104,7 @@ export function machine(id: string, options: { connected?: boolean } = {}): Mach
   }
   const disk: SyncedDisk = {
     ...fsSyncedDisk,
-    writeBytes: async (path, bytes, was) => { await writing('write', path); return fsSyncedDisk.writeBytes(path, bytes, was) },
+    writeBytes: async (path, bytes, options) => { await writing('write', path); return fsSyncedDisk.writeBytes(path, bytes, options) },
     appendLine: async (path, line, max) => { await writing('appendLine', path); await fsSyncedDisk.appendLine(path, line, max) },
     // One after another, so that the nth write is always the same file.
     createNew: async (files, write) => {

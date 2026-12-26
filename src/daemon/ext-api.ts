@@ -40,6 +40,13 @@ export interface DaemonIo {
   readText(path: string): Promise<string>
   tryReadText(path: string): Promise<string | undefined>
   writeTextAtomic(path: string, text: string): Promise<void>
+  readBytes(path: string): Promise<Uint8Array>
+  /**
+   * `writeTextAtomic` for bytes; a file that already holds them is left alone, and it answers false. For a file that others write too,
+   * `options.was` is what you last read from it (`null`: there was none): if it holds anything else, looked at again right before
+   * the change, nothing is written and it rejects with `code: 'changed'`. Without `options` the file is replaced whatever it holds.
+   */
+  writeBytes(path: string, bytes: Uint8Array, options?: { was: Uint8Array | null }): Promise<boolean>
   appendText(path: string, text: string): Promise<void>
   rename(from: string, to: string): Promise<void>
   /** Recursive and forgiving: a missing path is not an error. */

@@ -253,7 +253,7 @@ export function createSynced({ id, disk, folder, trash, changes, machine, connec
         // `{ was: undefined }` is what a missing file reads as (tryReadText): taken as "no check" it would write over another machine's.
         if (options !== undefined && expected === undefined) throw new TypeError('write recebe em `was` o texto ou os bytes lidos por último, ou null quando o arquivo não existia')
         if (tooBig) throw tooBigError(SYNCED_FILE_MAX)
-        const changed = await disk.writeBytes(file, bytes, expected)
+        const changed = await disk.writeBytes(file, bytes, expected === undefined ? undefined : { was: expected })
         if (changed) changes?.written()
         return { changed }
       })

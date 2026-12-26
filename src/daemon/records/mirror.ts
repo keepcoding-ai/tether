@@ -13,8 +13,7 @@ import { extname, join } from 'node:path'
 import { mapLimit } from '../../core/limit.ts'
 import { SYNCED_FILE_MAX } from '../../core/storage/areas.ts'
 import { changedError, errorCode, tooBigError } from '../../exec/atomic-write-async.ts'
-import type { DaemonSynced, SyncedConflict, SyncedFile } from '../ext-api.ts'
-import type { SyncedDisk } from '../ext-io.ts'
+import type { DaemonIo, DaemonSynced, SyncedConflict, SyncedFile } from '../ext-api.ts'
 
 /** A working copy, whole. `name`: what it is called on the disk, for things whose name travels too. */
 export interface Working { bytes: Uint8Array; name?: string }
@@ -80,11 +79,11 @@ export interface MirrorReport {
   stopped: { id: string; held: boolean; why: string }[]
 }
 
-/** The disk of the host, not `api.io`: a text kept is bytes. */
-export type MirrorDisk = Pick<SyncedDisk, 'readdir' | 'tryReadText' | 'writeTextAtomic' | 'writeBytes'>
+/** What it needs of `api.io`. */
+export type MirrorDisk = Pick<DaemonIo, 'readdir' | 'tryReadText' | 'writeTextAtomic' | 'writeBytes'>
 export interface MirrorOptions {
   synced: DaemonSynced
-  disk: MirrorDisk
+  io: MirrorDisk
   /** `<home>/<ext>-local`. */
   local: string
   /** The folder of the things in the synced area. Default: `registros`. */
@@ -128,16 +127,16 @@ function halfOfOurs(sending: Base['sending'], files: Files): boolean {
     && Object.entries(sending).every(([p, [was, to]]) => { const f = files.get(p); return f ? [was, to].includes(sha(f)) : was === null })
 }
 
-export function openMirror({ synced, disk, local, root = 'registros', things }: MirrorOptions): Mirror {
+export function openMirror({ synced, io, local, root = 'registros', things }: MirrorOptions): Mirror {
   const baseOf = (id: string): string => join(local, 'base', `${id}.json`)
   let bases: Map<string, Base> | undefined
 
   async function loadBases(): Promise<Map<string, Base>> {
-    const found = await disk.readdir(join(local, 'base')).catch((e: unknown) => { if (isMissing(e)) return []; throw e })
+    const found = await io.readdir(join(local, 'base')).catch((e: unknown) => { if (isMissing(e)) return []; throw e })
     const ids = found.flatMap((f) => (f.isFile && f.name.endsWith('.json') ? [f.name.slice(0, -5)] : []))
     const out = new Map<string, Base>()
     await mapLimit(ids, READS, async (id) => {
-      const text = await disk.tryReadText(baseOf(id))
+      const text = await io.tryReadText(baseOf(id))
       // One that cannot be read is none: sides that differ are then a conflict, and nothing is written over unasked.
       try { const b = JSON.parse(text ?? 'null') as Base | null; if (b?.v === 1) out.set(id, b) } catch { /* none */ }
     })
@@ -152,7 +151,7 @@ export function openMirror({ synced, disk, local, root = 'registros', things }: 
   async function keep(id: string, s: State | undefined): Promise<void> {
     if (s === undefined || s === 'removed') return
     const ext = extname(s.name ?? '')
-    await disk.writeBytes(join(local, 'antes', id, sha(s.bytes).slice(0, 22) + (/^\.[A-Za-z0-9]{1,12}$/.test(ext) ? ext : '')), s.bytes)
+    await io.writeBytes(join(local, 'antes', id, sha(s.bytes).slice(0, 22) + (/^\.[A-Za-z0-9]{1,12}$/.test(ext) ? ext : '')), s.bytes)
   }
 
   async function filesOf(id: string, listed?: readonly SyncedFile[]): Promise<Files> {
@@ -187,7 +186,7 @@ export function openMirror({ synced, disk, local, root = 'registros', things }: 
 
     const put = async (id: string, base: Omit<Base, 'v'>): Promise<void> => {
       const next: Base = { v: 1, ...base }
-      await disk.writeTextAtomic(baseOf(id), `${JSON.stringify(next)}\n`)
+      await io.writeTextAtomic(baseOf(id), `${JSON.stringify(next)}\n`)
       known.set(id, next)
     }
 

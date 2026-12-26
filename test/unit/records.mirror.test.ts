@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import test from 'node:test'
-import { fsSyncedDisk } from '../../src/daemon/ext-io.ts'
+import { fsIo, fsSyncedDisk } from '../../src/daemon/ext-io.ts'
 import { Held, openMirror, type Answer, type Conflict, type Files, type Mirror, type MirrorReport, type MirrorThings, type State } from '../../src/daemon/records/mirror.ts'
 import { machine, type Machine } from './synced-machine.ts'
 
@@ -31,7 +31,7 @@ function folderThings(m: Machine, hit: Hit): Pick<MirrorThings, 'list' | 'read' 
     },
     write: async (id, to, was) => {
       await hit(`work ${id}`)
-      if (to !== 'removed') { await fsSyncedDisk.writeBytes(file(id), to.bytes, was === 'removed' || was === null ? null : was.bytes); return }
+      if (to !== 'removed') { await fsIo.writeBytes(file(id), to.bytes, { was: was === 'removed' || was === null ? null : was.bytes }); return }
       if (was === null || was === 'removed' || !(await readFile(file(id))).equals(was.bytes)) throw Object.assign(new Error('mudou'), { code: 'changed' })
       await mkdir(join(m.home, 'removed'), { recursive: true })
       await rename(file(id), gone(id))
@@ -88,10 +88,10 @@ const none: Hit = () => {}
 function mirror(m: Machine, kind: Kind = notes, decide: Decide = both, hit: Hit = none, change: Partial<MirrorThings> = {}): Mirror {
   return openMirror({
     synced: m.synced, local: join(m.home, 'note-local'), things: { ...kind(m, hit, decide), ...change },
-    disk: {
-      ...fsSyncedDisk,
-      writeTextAtomic: async (p, t) => { await hit(`local ${p}`); await fsSyncedDisk.writeTextAtomic(p, t) },
-      writeBytes: async (p, b, was) => { await hit(`antes ${p}`); return fsSyncedDisk.writeBytes(p, b, was) },
+    io: {
+      ...fsIo,
+      writeTextAtomic: async (p, t) => { await hit(`local ${p}`); await fsIo.writeTextAtomic(p, t) },
+      writeBytes: async (p, b, options) => { await hit(`antes ${p}`); return fsIo.writeBytes(p, b, options) },
     },
   })
 }

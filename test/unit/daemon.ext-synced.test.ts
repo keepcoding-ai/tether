@@ -9,7 +9,7 @@ import { after, before, describe, test } from 'node:test'
 import { SYNCED_FILE_MAX } from '../../src/core/storage/areas.ts'
 import type { DaemonSynced, TetherDaemon } from '../../src/daemon/ext-api.ts'
 import { DaemonExtensionHost } from '../../src/daemon/ext-host.ts'
-import { createExecutorSyncedDisk, fsSyncedDisk } from '../../src/daemon/ext-io.ts'
+import { createExecutorIo, createExecutorSyncedDisk, fsIo, fsSyncedDisk } from '../../src/daemon/ext-io.ts'
 import { DoorHost } from '../../src/daemon/door/host.ts'
 import { createSynced, syncFolder, syncLink, SyncedChanges, WRITTEN_WINDOW_MS } from '../../src/daemon/ext-synced.ts'
 import { machineId, machineIdPath } from '../../src/core/machine-id.ts'
@@ -29,6 +29,24 @@ const newDir = (name: string): string => join(root, `${name}-${++seq}`)
 const refused = { code: 'invalid-path' }
 const executor = createExecutor({ mode: 'inline' })
 const disks = { executor: createExecutorSyncedDisk(executor), node: fsSyncedDisk }
+
+for (const [name, io] of Object.entries({ executor: createExecutorIo(executor), node: fsIo })) {
+  test(`api.io over the ${name}: bytes are written whole, and never over what was not read`, async () => {
+    const file = join(newDir('io'), 'a', 'b.png')
+    const [one, two] = [Uint8Array.of(0, 255, 1), Uint8Array.of(9)]
+    await assert.rejects(io.readBytes(file), { code: 'ENOENT' })
+    await assert.rejects(io.writeBytes(file, one, { was: two }), { code: 'changed' })
+    assert.equal(existsSync(dirname(file)), false)
+    assert.equal(await io.writeBytes(file, one, { was: null }), true)
+    assert.deepEqual([...await io.readBytes(file)], [...one])
+    await assert.rejects(io.writeBytes(file, two, { was: null }), { code: 'changed' })
+    await assert.rejects(io.writeBytes(file, two, { was: undefined } as never), TypeError)
+    assert.equal(await io.writeBytes(file, one), false)
+    assert.equal(await io.writeBytes(file, two, { was: one }), true)
+    assert.equal(await io.writeBytes(file, one), true)
+    assert.deepEqual([[...await io.readBytes(file)], readdirSync(dirname(file))], [[...one], ['b.png']])
+  })
+}
 
 for (const [name, disk] of Object.entries(disks)) {
   describe(`api.synced over the ${name} disk`, () => {

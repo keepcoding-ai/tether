@@ -14,14 +14,14 @@ import { syncedNew, type NewFile, type NewFileEnd } from '../exec/synced-new.ts'
 const missing = (e: unknown): boolean => (e as { code?: string } | undefined)?.code === 'ENOENT'
 let seq = 0
 
+/** `{ was: undefined }`, from who does not have the types, would be taken as "no check" and write over what was not read. */
+function wasOf(options: { was: Uint8Array | null } | undefined): Uint8Array | null | undefined {
+  if (options !== undefined && options.was === undefined) throw new TypeError('writeBytes recebe em `was` os bytes lidos por último, ou null quando o arquivo não existia')
+  return options?.was
+}
+
 /** What the synced folder (ext-synced.ts) needs of the disk beyond `api.io`; the extensions never get it. */
 export interface SyncedDisk extends DaemonIo {
-  readBytes(path: string): Promise<Uint8Array>
-  /**
-   * Temp + rename, creating the folders, unless the file already holds these bytes. Answers whether it wrote. With `was`, a file
-   * that does not hold those bytes (null: that exists) is left alone and it rejects with `code: 'changed'`.
-   */
-  writeBytes(path: string, bytes: Uint8Array, was?: Uint8Array | null): Promise<boolean>
   /**
    * Adds the line and its line feed at the end, creating the file and its folders; a last line cut short is closed first. A file
    * that would pass `max` bytes is left as it is and it rejects with `code: 'too-big'`.
@@ -43,8 +43,6 @@ export interface SyncedDisk extends DaemonIo {
 export function createExecutorSyncedDisk(executor: Executor): SyncedDisk {
   return {
     ...createExecutorIo(executor),
-    readBytes: (path) => executor.run('readBytes', [path]),
-    writeBytes: (path, bytes, was) => executor.run('writeBytesDir', was === undefined ? [path, bytes] : [path, bytes, was]),
     appendLine: async (path, line, max) => { await executor.run('appendLineDir', [path, line, max]) },
     createNew: (files, write) => executor.run('syncedNew', [files, write]),
     list: (dir) => executor.run('syncedList', [dir]),
@@ -60,6 +58,8 @@ export function createExecutorIo(executor: Executor): DaemonIo {
     readText,
     tryReadText: (path) => readText(path).catch((e) => { if (missing(e)) return undefined; throw e }),
     writeTextAtomic: async (path, text) => { await executor.run('writeTextAtomicDir', [path, text]) },
+    readBytes: (path) => executor.run('readBytes', [path]),
+    writeBytes: async (path, bytes, options) => { const was = wasOf(options); return await executor.run('writeBytesDir', was === undefined ? [path, bytes] : [path, bytes, was]) },
     appendText: async (path, text) => { await executor.run('appendText', [path, text]) },
     rename: async (from, to) => { await executor.run('rename', [from, to]) },
     rm: async (path) => { await executor.run('rm', [path]) },
@@ -85,20 +85,9 @@ export const fsIo: DaemonIo = {
       throw e
     }
   },
-  appendText: (path, text) => appendFile(path, text),
-  rename: (from, to) => rename(from, to),
-  rm: (path) => rm(path, { recursive: true, force: true }),
-  mkdirp: async (path) => { await mkdir(path, { recursive: true }) },
-  stat: async (path) => { const s = await stat(path); return { size: s.size, mtimeMs: s.mtimeMs, isFile: s.isFile(), isDirectory: s.isDirectory() } },
-  readdir: async (path) => (await readdir(path, { withFileTypes: true })).map((d) => ({ name: d.name, isFile: d.isFile(), isDirectory: d.isDirectory() })),
-  exists: (path) => access(path).then(() => true, () => false),
-}
-
-/** `SyncedDisk` for processes without an executor. */
-export const fsSyncedDisk: SyncedDisk = {
-  ...fsIo,
   readBytes: (path) => readFile(path),
-  writeBytes: async (path, bytes, was) => {
+  writeBytes: async (path, bytes, options) => {
+    const was = wasOf(options)
     const check = async (): Promise<void> => {
       if (was === undefined) return
       const now = await readFile(path).catch((e) => { if (missing(e)) return null; throw e })
@@ -118,6 +107,18 @@ export const fsSyncedDisk: SyncedDisk = {
     }
     return true
   },
+  appendText: (path, text) => appendFile(path, text),
+  rename: (from, to) => rename(from, to),
+  rm: (path) => rm(path, { recursive: true, force: true }),
+  mkdirp: async (path) => { await mkdir(path, { recursive: true }) },
+  stat: async (path) => { const s = await stat(path); return { size: s.size, mtimeMs: s.mtimeMs, isFile: s.isFile(), isDirectory: s.isDirectory() } },
+  readdir: async (path) => (await readdir(path, { withFileTypes: true })).map((d) => ({ name: d.name, isFile: d.isFile(), isDirectory: d.isDirectory() })),
+  exists: (path) => access(path).then(() => true, () => false),
+}
+
+/** `SyncedDisk` for processes without an executor. */
+export const fsSyncedDisk: SyncedDisk = {
+  ...fsIo,
   appendLine: async (path, line, max) => {
     if (Buffer.byteLength(line) + 1 > max) throw tooBigError(max) // before the file is created
     await mkdir(dirname(path), { recursive: true })

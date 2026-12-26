@@ -105,7 +105,7 @@ export function openOriginal(o: { io: DaemonIo; home: string; only?: ReadonlySet
   const root = join(o.home, 'issues')
   const { only } = o
   const io: DaemonIo = {
-    ...o.io, writeTextAtomic: refuse, appendText: refuse, rename: refuse, rm: refuse, mkdirp: refuse,
+    ...o.io, writeTextAtomic: refuse, writeBytes: refuse, appendText: refuse, rename: refuse, rm: refuse, mkdirp: refuse,
     // Its caches are not believed: every folder is read.
     tryReadText: async (path) => (ROOT_FILES.some((f) => path === join(root, f)) ? undefined : o.io.tryReadText(path)),
     readdir: async (path) => (await o.io.readdir(path)).filter((e) => path !== root || !only || only.has(e.name)),

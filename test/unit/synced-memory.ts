@@ -68,7 +68,8 @@ export function memoryMachine(id: string): MemoryMachine {
       const root = inside(dir) === '' ? '' : `${inside(dir)}/`
       return [...mine].filter(([p]) => p.startsWith(root)).map(([p, b]) => ({ path: p.slice(root.length), size: b.byteLength, mtimeMs: times.get(p)! }))
     },
-    writeBytes: async (path, bytes, was) => {
+    writeBytes: async (path, bytes, options) => {
+      const was = options?.was
       await writing()
       const there = mine.get(inside(path))
       if (was !== undefined && !same(there, was === null ? undefined : Buffer.from(was))) throw Object.assign(new Error(`${inside(path)} changed`), { code: 'changed' })

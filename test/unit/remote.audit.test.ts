@@ -16,6 +16,7 @@ import {
 import { READ_REQUESTS, RemoteService } from '../../extensions/remote/daemon/service.ts'
 import type { RemoteRequest } from '../../extensions/remote/rules.ts'
 import type { DaemonIo } from '../../src/daemon/ext-api.ts'
+import { fsIo } from '../../src/daemon/ext-io.ts'
 import { removeHome } from './daemon.helpers.ts'
 import { startHouseBench, type HouseBench } from './remoted.house-bench.ts'
 import { benchHome } from './remoted.helpers.ts'
@@ -237,6 +238,7 @@ describe('the requests of the pipe: the person-facing ones leave a line when ref
     try {
       const io: DaemonIo = {
         readText: (p) => readFile(p, 'utf8'), tryReadText: (p) => readFile(p, 'utf8').catch(() => undefined),
+        readBytes: fsIo.readBytes, writeBytes: fsIo.writeBytes,
         writeTextAtomic: async (p, t) => { await mkdir(dirname(p), { recursive: true }); await writeFile(`${p}.tmp`, t); await rename(`${p}.tmp`, p) },
         appendText: (p, t) => appendFile(p, t), rename: (a, b) => rename(a, b), rm: (p) => rm(p, { recursive: true, force: true }),
         mkdirp: async (p) => { await mkdir(p, { recursive: true }) },
