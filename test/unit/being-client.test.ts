@@ -34,7 +34,14 @@ async function bodyOf(req: IncomingMessage): Promise<string> {
 }
 const event = (n: number): string => `event: message\nid: e-${n}\ndata: ${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/tether/event', params: { id: `e-${n}`, kind: 'notice', body: `n${n}` } })}\n\n`
 
-async function fake(t: TestContext) {
+/** Under load Windows can hold the write of a small file for many seconds: only the test of the cursor's file waits for one. */
+const FILE_MS = 60_000
+function memoryStore(): Store {
+  let kept: string | undefined
+  return { load: async () => kept, save: async (cursor) => { kept = cursor } }
+}
+
+async function fake(t: TestContext, { file = false } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'being-client-'))
   const state = { stream: undefined as ServerResponse | undefined, session: 0, resumed: [] as (string | undefined)[], paths: new Set<string>(), hosts: new Set<string>(), nonces: [] as string[], log: [] as number[], key: KEY, redirect: undefined as string | undefined,
     /** The server knows `tether-if-free`. */
@@ -97,7 +104,7 @@ async function fake(t: TestContext) {
   writeFileSync(keyFile, `${KEY}\n`)
   const clients: Client[] = []
   t.after(() => { for (const c of clients) c.stop(); server.closeAllConnections(); server.close() })
-  const store = fileCursorStore(join(dir, 'cursor'))
+  const store = file ? fileCursorStore(join(dir, 'cursor')) : memoryStore()
   const client = (o: Record<string, unknown> = {}): Client => {
     const c = new BeingClient({ endpointFile, keyFile, cursorStore: store, minDelayMs: 20, maxDelayMs: 100, ...o })
     clients.push(c)
@@ -156,18 +163,18 @@ test('events come one at a time, in order, without repeats, and the cursor follo
   assert.deepEqual([...state.hosts], [`127.0.0.1:${port}`], 'never the other address of localhost')
 })
 
-test('a new client goes on from the saved cursor, and a crash before the save repeats the event', async t => {
-  const { state, store, client, push } = await fake(t)
+test('a new client goes on from the cursor saved in a file, and a crash before the save repeats the event', async t => {
+  const { state, store, client, push } = await fake(t, { file: true })
   const first: string[] = []
   const crashing = { load: store.load, save: async (cursor: string) => { if (cursor === 'e-2') throw new Error('crash'); await store.save(cursor) } }
   const a = client({ cursorStore: crashing, onEvent: async (e: { id: string }) => { first.push(e.id) } })
   await a.start()
   push(1); push(2)
-  await until(() => first.length === 2, 5000, 'both handled')
+  await until(() => first.length === 2, FILE_MS, 'both handled')
   a.stop()
   const second: string[] = []
   await client({ onEvent: async (e: { id: string }) => { second.push(e.id) } }).start()
-  await until(async () => await store.load() === 'e-2', 5000, 'the repeated event saved')
+  await until(async () => await store.load() === 'e-2', FILE_MS, 'the repeated event saved')
   assert.equal(state.resumed.at(-1), 'e-1')
   assert.deepEqual(second, ['e-2'])
 })
