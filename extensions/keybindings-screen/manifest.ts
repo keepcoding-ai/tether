@@ -16,7 +16,8 @@ export const manifest: ExtensionManifest = {
     paneTypes: [KEYBINDINGS_SCREEN_LAYOUT],
     commands: [
       { command: 'keybindings.show', title: 'Atalhos de teclado', category: 'App', icon: 'keyboard', scope: 'house' },
-      { command: 'keybindings.record', title: 'Atalhos de teclado: gravar o atalho da linha selecionada', category: 'App', icon: 'keyboard', when: 'keybindings.screen' },
+      { command: 'keybindings.record', title: 'Atalhos de teclado: gravar o atalho da linha selecionada', category: 'App', icon: 'keyboard', when: 'keybindings.screen', scope: 'house',
+        description: 'Of the person alone: it waits for her to press the keys of the row selected in the screen of command.keybindings.show. No function changes a shortcut.' },
     ],
     keybindings: [
       { key: 'ctrl+k ctrl+s', command: 'keybindings.show' },                               // "keyboard shortcuts"

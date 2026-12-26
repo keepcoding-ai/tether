@@ -13,7 +13,8 @@ export const manifest: ExtensionManifest = {
   hosts: ['renderer', 'main'],
   contributes: {
     commands: [
-      { command: 'palette.quick-open', title: 'Ir para…', category: 'App', icon: 'magnifying-glass', scope: 'house' },
+      { command: 'palette.quick-open', title: 'Ir para…', category: 'App', icon: 'magnifying-glass', scope: 'house',
+        description: 'Of the person alone: it is the box where she types to find a file, a pane or a command. To open a file use command.note.open; to find a function, search the functions.' },
     ],
     keybindings: [
       { key: 'ctrl+p', command: 'palette.quick-open' },
