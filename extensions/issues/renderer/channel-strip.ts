@@ -6,6 +6,8 @@
 //    left it (CLOSED_PAGE a page);
 //  - an event of the daemon changes the index in memory (the issue in, out, or replaced) and tells the views of THAT channel only;
 //    there is no polling;
+//  - when the issues open again after a while with none readable (`again`), the views are told and each channel one asks about is read
+//    once more, with what was held on screen until the new reading is in;
 //  - an issue that moved from a channel to another leaves the first (`home` says where each held issue is, so no collection is swept).
 // Each channel has a focus that stays put while the person reads: it starts as the open issue tied to the channel last (with none,
 // the one closed last) and changes only when the person picks another in "+N" (`switchTo`), when another open issue is tied to the
@@ -61,6 +63,8 @@ export class ChannelStrips implements ChannelStripProvider {
   /** The channels whose closed issues were read: the one closed last, if there is one, is held. */
   private readonly closedKnown = new Set<string>()
   private readonly reading = new Set<string>()
+  /** The channels held, or being read, from before the issues opened again: read once more when asked about. */
+  private readonly stale = new Set<string>()
   /** The events that came while some reading was out: the page may predate them. */
   private readonly meanwhile = new Map<string, Summary | undefined>()
   private readonly listeners = new Set<(ids?: readonly string[]) => void>()
@@ -83,8 +87,15 @@ export class ChannelStrips implements ChannelStripProvider {
     this.closedKnown.clear()
     this.since.clear()
     this.reading.clear()
+    this.stale.clear()
     this.meanwhile.clear()
     this.listeners.clear()
+  }
+
+  /** The issues opened again: what was refused, or read before, is read when a view asks, and every view is told to ask. */
+  again(): void {
+    for (const id of [...this.held.keys(), ...this.reading]) this.stale.add(id)
+    this.tell(undefined)
   }
 
   onDidChange(listener: (channelIds?: readonly string[]) => void): IDisposable {
@@ -98,6 +109,7 @@ export class ChannelStrips implements ChannelStripProvider {
   stripOf(channelId: string, within?: string): ChannelStrip | undefined {
     const issues = this.held.get(channelId)
     if (!issues) { this.read(channelId); return undefined }
+    if (this.stale.has(channelId)) this.read(channelId)
     this.held.delete(channelId)
     this.held.set(channelId, issues)
     if (this.settle(channelId)) { this.readClosed(channelId); return undefined }
@@ -171,6 +183,10 @@ export class ChannelStrips implements ChannelStripProvider {
       }
       if (this.disposed) return
       if (none) this.closedKnown.add(channel)
+      else this.closedKnown.delete(channel)
+      // Read once more, an issue that closed while in focus is still what the person reads.
+      const at = this.focusOf(channel)
+      if (at && !isOpenIssue(at) && this.home.get(at.id) === channel && !issues.has(at.id)) issues.set(at.id, at)
       this.since.set(channel, since)
       this.keep(channel, issues)
     })
@@ -217,6 +233,7 @@ export class ChannelStrips implements ChannelStripProvider {
   /** One reading of a channel at a time; its views are told when it is in. `meanwhile` holds what comes from the start of it on. */
   private reads(channel: string, reading: () => Promise<void>): void {
     if (this.reading.has(channel) || this.disposed) return
+    this.stale.delete(channel)
     this.reading.add(channel)
     void reading().then(() => {
       if (!this.disposed) this.tell([channel])
@@ -226,6 +243,8 @@ export class ChannelStrips implements ChannelStripProvider {
     }).finally(() => {
       this.reading.delete(channel)
       if (this.reading.size === 0) this.meanwhile.clear()
+      // The issues opened while it was out: it may have been refused, or be of before.
+      if (this.stale.has(channel)) this.tell([channel])
     })
   }
 
@@ -243,6 +262,7 @@ export class ChannelStrips implements ChannelStripProvider {
       this.focus.delete(first)
       this.closedKnown.delete(first)
       this.since.delete(first)
+      this.stale.delete(first)
     }
   }
 
@@ -276,7 +296,7 @@ export class ChannelStrips implements ChannelStripProvider {
     if (changed.length > 0) this.tell(changed)
   }
 
-  private tell(ids: readonly string[]): void {
+  private tell(ids: readonly string[] | undefined): void {
     for (const l of [...this.listeners]) { try { l(ids) } catch (e) { console.error('issues: a strip listener failed', e) } }
   }
 }

@@ -263,6 +263,45 @@ describe('the strip provider', () => {
   })
 })
 
+describe('the issues open again after a while with none readable', () => {
+  test('a refused channel comes back with nobody touching it, and a held one keeps its strip while it is read once more', async () => {
+    let shut = false
+    let title = 'Antes'
+    let asked = 0
+    const strips = new ChannelStrips({
+      list: (args) => { asked++; return shut ? Promise.reject(new Error('sendo levadas')) : Promise.resolve({ issues: args.pause || args.stage ? [] : [sum('a', { channel: args.channel!, title })] }) },
+      onSeen: () => ({ dispose: () => {} }),
+    }, { open: () => {}, discuss: () => {} })
+    // A view as the channel's header is: told of its channel, or of all, it asks.
+    const shown = new Map<string, string | undefined>()
+    const paint = (c: string): void => { shown.set(c, strips.stripOf(c)?.title) }
+    strips.onDidChange((ids) => { for (const c of shown.keys()) if (!ids || ids.includes(c)) paint(c) })
+    const warn = console.warn
+    console.warn = () => {}
+    try {
+      paint('c1'); await tick()
+      assert.equal(shown.get('c1'), '#1 Antes')
+      shut = true
+      paint('c2'); await tick()
+      assert.equal(shown.get('c2'), undefined)
+      const before = asked
+      await tick(); await tick()
+      assert.equal(asked, before, 'refused, it is not asked again by itself')
+      // Another is still being read when they open, and is refused after.
+      paint('c3')
+      shut = false
+      title = 'Depois'
+      strips.again()
+      assert.equal(shown.get('c1'), '#1 Antes')
+      await tick(); await tick()
+      assert.deepEqual([...shown], [['c1', '#1 Depois'], ['c2', '#1 Depois'], ['c3', '#1 Depois']])
+      const after = asked
+      await tick()
+      assert.equal(asked, after)
+    } finally { console.warn = warn; strips.dispose() }
+  })
+})
+
 describe('the focus of a channel', () => {
   const open = (id: string, tied: number, o: Partial<Summary> = {}): Summary => sum(id, { channel: 'c1', channelAt: at(tied), updated: at(tied), ...o })
   const closed = (id: string, tied: number, when: number, o: Partial<Summary> = {}): Summary => open(id, tied, { stage: 'closed', closedAt: at(when), updated: at(when), ...o })

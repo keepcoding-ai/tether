@@ -416,6 +416,7 @@ export function activate(ui: TetherUi): Disposable[] {
     },
   })
   const stripHandle = channelEmbeds.provideStrip(strips)
+  const stripsAgain = travel.onOpened(() => { strips.again() })
 
   // `#12`, `issue#12` and the issue or item links in a channel's speeches, as a quote with the current state (renderer/speech-quote.ts). The click
   // is the person's own press: it alone turns a tab shown on its channel back to the issue (`pressedCard`); then the app's own link, where
@@ -740,7 +741,7 @@ export function activate(ui: TetherUi): Disposable[] {
     summaries, heard, closedHeard, presence, placed, chooser, search, newIssueMenu, stripHandle, quotesHandle,
     { dispose: () => { quotes.dispose() } },
     { dispose: () => { strips.dispose(); directory.dispose() } },
-    railHeard, reopened,
+    railHeard, reopened, stripsAgain,
     { dispose: () => { travel.dispose() } },
     { dispose: () => { seals.dispose(); railBadge.dispose(); startReads.clear() } },
     { dispose: () => { client.dispose() } },
