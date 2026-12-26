@@ -13,13 +13,14 @@ import type { Channel } from '../../extensions/channels/rules.ts'
 import type { Workflows } from '../../extensions/issues/daemon/workflows.ts'
 import { addAndDeliver } from './issues-pass-rig.ts'
 import { openIssuesStore } from './issues-record.ts'
+import { removeAll } from './temp-homes.ts'
 
 const homes: string[] = []
 const stores: ReturnType<typeof openIssuesStore>[] = []
 // Dispose every store first: its delayed index write must not land in a folder being removed.
 after(async () => {
   for (const s of stores) await s.dispose()
-  for (const h of homes) await fsIo.rm(h)
+  await removeAll(homes)
 })
 
 const slot = (slotId: string, name: string): SlotState => ({ slotId, name, kind: 'claude', cwd: 'C:/x', status: 'running' }) as unknown as SlotState

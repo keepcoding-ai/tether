@@ -14,9 +14,10 @@ import { createNotifier } from '../../extensions/issues/daemon/notify.ts'
 import * as ops from '../../extensions/issues/daemon/ops.ts'
 import { openIssuesStore, TRAVELS } from './issues-record.ts'
 import type { HoldArgs, IssueEvent, PlanItem, Summary } from '../../extensions/issues/schema.ts'
+import { removeAll } from './temp-homes.ts'
 
 const homes: string[] = []
-after(async () => { for (const h of homes) await fsIo.rm(h) })
+after(() => removeAll(homes))
 
 const T0 = Date.parse('2026-12-12T10:00:00.000Z')
 const MIN = 60_000

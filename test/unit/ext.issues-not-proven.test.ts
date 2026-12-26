@@ -11,6 +11,7 @@ import { createNotifier } from '../../extensions/issues/daemon/notify.ts'
 import { ISSUE_VERBS, registerIssueVerbs } from '../../extensions/issues/daemon/verbs.ts'
 import { assertRefused, codeOf, data, doorFor, failsClosed, sweep, type Gated } from './not-proven-rig.ts'
 import { openIssuesStore, openWorkflows } from './issues-record.ts'
+import { removeAll } from './temp-homes.ts'
 
 const A = 'a1', B = 'b1'
 const NAMES: Record<string, string> = { a1: 'ana', b1: 'bia' }
@@ -27,7 +28,7 @@ const ARGS: Record<string, Record<string, unknown>> = {
 }
 
 const homes: string[] = []
-after(async () => { for (const h of homes) await fsIo.rm(h) })
+after(() => removeAll(homes))
 
 describe('issues: without the proof of identity only reading runs', () => {
   let door: ReturnType<typeof doorFor>

@@ -9,9 +9,10 @@ import { BOARD_ID_RE } from '../../app/shared/tether-url.ts'
 import { openBoardsStore } from '../../extensions/boards/daemon/store.ts'
 import { defaultFilter } from '../../extensions/boards/filter-rules.ts'
 import { ARGS, BoardError, readBoard, VERB_ARGS }from '../../extensions/boards/schema.ts'
+import { removeAll } from './temp-homes.ts'
 
 const homes: string[] = []
-after(async () => { for (const h of homes) await fsIo.rm(h) })
+after(() => removeAll(homes))
 const home = async (): Promise<string> => { const h = await mkdtemp(join(tmpdir(), 'tether-boards-store-')); homes.push(h); return h }
 const open = (h: string, io = fsIo) => openBoardsStore({ io, home: h })
 

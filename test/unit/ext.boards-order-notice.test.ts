@@ -15,9 +15,10 @@ import type { BoardDoor, BoardsCtx } from '../../extensions/boards/daemon/ops.ts
 import { openBoardsStore } from '../../extensions/boards/daemon/store.ts'
 import { registerBoardVerbs } from '../../extensions/boards/daemon/verbs.ts'
 import { ORDER_NOTICE_MS, orderNoticeOf } from '../../extensions/boards/hand-rules.ts'
+import { removeAll } from './temp-homes.ts'
 
 const homes: string[] = []
-after(async () => { for (const h of homes) await fsIo.rm(h) })
+after(() => removeAll(homes))
 afterEach(() => { mock.timers.reset() })
 
 const NOW = new Date(2026, 11, 12, 15).getTime()

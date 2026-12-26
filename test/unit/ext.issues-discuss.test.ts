@@ -14,9 +14,10 @@ import { ISSUE_REQUESTS } from '../../extensions/issues/daemon/requests.ts'
 import { citedQuestions, digestNote, settleNote, withQuestionNotes } from '../../extensions/issues/daemon/talk.ts'
 import { IssueError, issueUrl } from '../../extensions/issues/rules.ts'
 import { openIssuesStore } from './issues-record.ts'
+import { removeAll } from './temp-homes.ts'
 
 const homes: string[] = []
-after(async () => { for (const h of homes) await fsIo.rm(h) })
+after(() => removeAll(homes))
 const slot = (slotId: string, name: string, over: object = {}): SlotState => ({ slotId, name, kind: 'claude', cwd: 'C:/x', status: 'running', ...over }) as unknown as SlotState
 const SLOTS = [slot('a1', 'ana'), slot('b1', 'bia'), slot('d1', 'morta', { status: 'exited' }), slot('s1', 'shell', { kind: 'shell' })]
 const ANA = { id: 'a1', name: 'ana' }

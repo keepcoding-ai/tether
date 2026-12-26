@@ -9,9 +9,10 @@ import { fsIo } from '../../src/daemon/ext-io.ts'
 import type { TetherDaemon } from '../../src/daemon/ext-api.ts'
 import { activate, issuesReady } from '../../extensions/issues/daemon.ts'
 import type { IssueEvent } from '../../extensions/issues/schema.ts'
+import { removeAll } from './temp-homes.ts'
 
 const homes: string[] = []
-after(async () => { await new Promise((r) => setTimeout(r, 300)); for (const h of homes) await fsIo.rm(h) })
+after(async () => { await new Promise((r) => setTimeout(r, 300)); await removeAll(homes) })
 
 describe('issuesReady: the read-only door', () => {
   test('undefined before start, resolves after, lists with a filter, hears a create until unsubscribed, undefined after dispose', async () => {

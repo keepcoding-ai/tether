@@ -13,6 +13,7 @@ import {
   ORDER_KEEP, RUN_MS, adoptSort, fullOrder, joinsRun, moveInOrder, orderItems, positionText, sameOrder, stepOf, trimOrder, unknownIds,
 } from '../../extensions/boards/order-rules.ts'
 import { ARGS, BoardError, readArgs, readBoard } from '../../extensions/boards/schema.ts'
+import { removeAll } from './temp-homes.ts'
 
 const s = (id: string, updated: string): { id: string; updated: string } => ({ id, updated })
 const ids = (xs: readonly { id: string }[]): string[] => xs.map((x) => x.id)
@@ -129,7 +130,7 @@ describe('order rules: sort kept, trim, undo grouping, words', () => {
 
 describe('the record keeps the order', () => {
   const homes: string[] = []
-  after(async () => { for (const h of homes) await fsIo.rm(h) })
+  after(() => removeAll(homes))
 
   test('a record from before has no order and loads; set keeps it whole, once, and the same one writes nothing', async () => {
     const h = await mkdtemp(join(tmpdir(), 'tether-boards-order-'))

@@ -17,9 +17,10 @@ import { IssueError } from '../../extensions/issues/rules.ts'
 import { ARGS, ItemsDoc, Wf } from '../../extensions/issues/schema.ts'
 import { diffFromBase, parseRules, parseWf, wfText } from '../../extensions/issues/workflow-rules.ts'
 import { openIssuesStore, openWorkflows, TRAVELS } from './issues-record.ts'
+import { removeAll } from './temp-homes.ts'
 
 const homes: string[] = []
-after(async () => { for (const h of homes) await fsIo.rm(h) })
+after(() => removeAll(homes))
 
 const code = (c: string, words?: RegExp) => (e: unknown): boolean => e instanceof IssueError && e.code === c && (words === undefined || words.test(e.message))
 const slot = (slotId: string, name: string): SlotState => ({ slotId, name, kind: 'claude', cwd: 'C:/x', status: 'running' }) as unknown as SlotState

@@ -11,9 +11,10 @@ import { fsIo } from '../../src/daemon/ext-io.ts'
 import type { TetherDaemon } from '../../src/daemon/ext-api.ts'
 import { wire } from '../../extensions/boards/daemon.ts'
 import type { BoardDoor } from '../../extensions/boards/daemon/ops.ts'
+import { removeAll } from './temp-homes.ts'
 
 const homes: string[] = []
-after(async () => { for (const h of homes) await fsIo.rm(h) })
+after(() => removeAll(homes))
 
 type Handler = (args: unknown, ctx: { client?: string; conn?: number }) => Promise<unknown>
 const summary = { stage: 'doing', withYou: 1 }

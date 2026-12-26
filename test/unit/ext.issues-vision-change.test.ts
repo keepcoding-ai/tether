@@ -18,9 +18,10 @@ import { issueFrontMatter, readIssue, type Issue, type IssueDocument, type Issue
 import { IssuesClient } from '../../extensions/issues/renderer/client.ts'
 import { readVision, visionText } from '../../extensions/issues/vision-rules.ts'
 import { openIssuesStore, textOnDisk } from './issues-record.ts'
+import { removeAll } from './temp-homes.ts'
 
 const homes: string[] = []
-after(async () => { for (const h of homes) await fsIo.rm(h) })
+after(() => removeAll(homes))
 
 const slot = (slotId: string, name: string): SlotState => ({ slotId, name, kind: 'claude', cwd: 'C:/x', status: 'running' }) as unknown as SlotState
 const SLOTS = [slot('a1', 'ana'), slot('b1', 'bia'), slot('c1', 'caio')]

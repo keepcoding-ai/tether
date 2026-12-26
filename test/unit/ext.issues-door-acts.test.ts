@@ -16,9 +16,10 @@ import * as ops from '../../extensions/issues/daemon/ops.ts'
 import { IssueError } from '../../extensions/issues/rules.ts'
 import { addAndDeliver, ready } from './issues-pass-rig.ts'
 import { openIssuesStore } from './issues-record.ts'
+import { removeAll } from './temp-homes.ts'
 
 const homes: string[] = []
-after(async () => { for (const h of homes) await fsIo.rm(h) })
+after(() => removeAll(homes))
 
 const slot = (slotId: string, name: string): SlotState => ({ slotId, name, kind: 'claude', cwd: 'C:/x', status: 'running' }) as unknown as SlotState
 const SLOTS = [slot('a1', 'ana'), slot('b1', 'bia')]

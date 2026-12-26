@@ -12,9 +12,10 @@ import * as ops from '../../extensions/issues/daemon/ops.ts'
 import { inputOf, ISSUE_VERBS, registerIssueVerbs } from '../../extensions/issues/daemon/verbs.ts'
 import { IssueDocument, IssueEvent } from '../../extensions/issues/schema.ts'
 import { openIssuesStore, TRAVELS } from './issues-record.ts'
+import { removeAll } from './temp-homes.ts'
 
 const homes: string[] = []
-after(async () => { for (const h of homes) await fsIo.rm(h) })
+after(() => removeAll(homes))
 
 const slot = (slotId: string, name: string): SlotState => ({ slotId, name, kind: 'claude', cwd: 'C:/x', status: 'running' }) as unknown as SlotState
 const SLOTS = [slot('a1', 'ana'), slot('b1', 'bia')]

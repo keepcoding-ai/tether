@@ -14,10 +14,11 @@ import { ISSUE_VERBS } from '../../extensions/issues/daemon/verbs.ts'
 import { IssueError } from '../../extensions/issues/rules.ts'
 import { IssueAttachment, readArgs, type IssueEvent } from '../../extensions/issues/schema.ts'
 import { openIssuesStore, partOf, pathsOf, todayOnly, TRAVELS } from './issues-record.ts'
+import { removeAll } from './temp-homes.ts'
 
 const homes: string[] = []
 const stores: Array<ops.IssuesCtx['store']> = []
-after(async () => { for (const s of stores) await s.dispose(); for (const h of homes) await fsIo.rm(h) })
+after(async () => { for (const s of stores) await s.dispose(); await removeAll(homes) })
 
 const code = (c: string, words?: RegExp) => (e: unknown): boolean => e instanceof IssueError && e.code === c && (words === undefined || words.test(e.message))
 const ANA = { id: 'a1', name: 'ana' }

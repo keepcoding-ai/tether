@@ -1,7 +1,7 @@
 // Which record is open while and after the issues are carried (extensions/issues/daemon/travel.ts), with the carrying and the records
 // given by the test: who waits, for how long, the tries with growing waits, and what the event and the state say.
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
@@ -10,9 +10,10 @@ import { fsIo } from '../../src/daemon/ext-io.ts'
 import type { IssuesCtx } from '../../extensions/issues/daemon/ops.ts'
 import type { MigrateOptions, MigrateResult } from '../../extensions/issues/daemon/synced/migrate.ts'
 import { openTravel, type MigrationEvent, type TravelOptions } from '../../extensions/issues/daemon/travel.ts'
+import { removeAll } from './temp-homes.ts'
 
 const homes: string[] = []
-after(() => { for (const h of homes) rmSync(h, { recursive: true, force: true }) })
+after(() => removeAll(homes))
 const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
 /** Waits on what is seen, however slow the machine is. */
 const until = async (seen: () => boolean): Promise<void> => { for (const end = Date.now() + 30_000; !seen();) { assert.ok(Date.now() < end, 'it never came'); await wait(1) } }

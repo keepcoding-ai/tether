@@ -23,9 +23,10 @@ import { PlanAccordion } from '../../extensions/issues/renderer/plan-view.ts'
 import { doc as page, FNode } from './issues-pane-rig.ts'
 import { ISSUE_ID, PERSON, Scene } from './issues-screen-fixture.ts'
 import { openIssuesStore, partOf, pathsOf, todayOnly, TRAVELS } from './issues-record.ts'
+import { removeAll } from './temp-homes.ts'
 
 const homes: string[] = []
-after(async () => { for (const h of homes) await fsIo.rm(h) })
+after(() => removeAll(homes))
 
 const code = (c: string, words?: RegExp) => (e: unknown): boolean => e instanceof IssueError && e.code === c && (words === undefined || words.test(e.message))
 const ANA = { id: 'a1', name: 'ana' }
