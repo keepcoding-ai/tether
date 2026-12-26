@@ -32,7 +32,7 @@ export const AGENT_PROP = { type: 'string', description: "The agent: its slot id
 export const LABELS_PROP = { type: 'array', items: { type: 'string' }, description: 'Labels of the catalog, by id or by text.' }
 
 /** The caller as the author of the act: an agent by its tab's name. */
-export const authorOfCaller = (ctx: Pick<EffortsCtx, 'asPerson'>, caller: VerbCaller): Author => ({ id: caller.slotId, name: slotTitle(caller.state), ...(ctx.asPerson ? { asPerson: true } : {}) })
+export const authorOfCaller = (ctx: Pick<EffortsCtx, 'asPerson'>, caller: VerbCaller): Author => ({ id: caller.slotId, name: slotTitle(caller.state), ...(ctx.asPerson ? { asPerson: true as const } : {}) })
 
 /** A text the verb may clear: absent is undefined, "" is null. */
 export function clearable(args: Record<string, unknown>, key: string): string | null | undefined {

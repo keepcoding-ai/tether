@@ -296,7 +296,7 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
     const number = id === undefined ? undefined : index.get(id)?.summary.number ?? closedIds.get(id)?.number
     return id === undefined || number === undefined ? undefined : { id, number, closed: closedIds.has(id) }
   }
-  const stampOf = (who: Who): Stamp => ({ by: who.id, byName: who.name, at: now().toISOString(), find: who.hides ? (ref) => { const f = find(ref); return f && !who.hides!(f.id) ? f : undefined } : find, ...(who.asPerson ? { asPerson: true } : {}) })
+  const stampOf = (who: Who): Stamp => ({ by: who.id, byName: who.name, at: now().toISOString(), find: who.hides ? (ref) => { const f = find(ref); return f && !who.hides!(f.id) ? f : undefined } : find, ...(who.asPerson ? { asPerson: true as const } : {}) })
   const emit = (e: IssueEvent): void => {
     const out = e.summary ? { ...e, summary: shown(e.summary) } : e
     for (const listener of listeners) {

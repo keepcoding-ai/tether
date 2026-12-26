@@ -64,7 +64,7 @@ export function registerEffortVerbs(api: Pick<TetherDaemon, 'verbs' | 'log'> & S
         try {
           const whole = await ready
           const sight = sightOf(api, caller)
-          const ctx: EffortsCtx = { ...(sight ? effortsSeenBy(whole, sight) : whole), ...(actsAsPerson(api, caller) ? { asPerson: true } : {}) }
+          const ctx: EffortsCtx = { ...(sight ? effortsSeenBy(whole, sight) : whole), ...(actsAsPerson(api, caller) ? { asPerson: true as const } : {}) }
           r = await unscoped(api, () => def.run(ctx, caller, args))
         } catch (e) { r = failOf(e); if ((r.data as { error?: string }).error === 'internal') api.log(`efforts ${def.name}: ${(e as Error).stack ?? (e as Error).message}`) }
         return mark(r, caller, def.name, (m) => api.log(m))

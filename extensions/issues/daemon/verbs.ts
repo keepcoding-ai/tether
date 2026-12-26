@@ -626,7 +626,7 @@ export function registerIssueVerbs(api: Pick<TetherDaemon, 'verbs' | 'log'> & Si
         try {
           const ctx = await ready
           const sight = sightOf(api, caller)
-          const by: Who = { ...authorOfCaller(caller), ...(actsAsPerson(api, caller) ? { asPerson: true } : {}), ...(sight ? { hides: (id) => !sight.sees('issue', id) } : {}) }
+          const by: Who = { ...authorOfCaller(caller), ...(actsAsPerson(api, caller) ? { asPerson: true as const } : {}), ...(sight ? { hides: (id: string) => !sight.sees('issue', id) } : {}) }
           r = await unscoped(api, () => (def as IssueVerbDef).run({ ...seenBy(ctx, sight), everySlot: ctx.slots }, by, readArgs(def.name, raw)))
         } catch (e) {
           r = failOf(e)
