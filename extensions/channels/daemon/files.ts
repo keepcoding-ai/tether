@@ -4,7 +4,7 @@
 // exclusive flag makes the unique name race-free. Nothing here opens a file to read its content.
 import { constants } from 'node:fs'
 import { copyFile, lstat, mkdir, realpath, rm, stat, writeFile } from 'node:fs/promises'
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { ATTACH_MAX_PER_SAY, baseName, fileRefusal, mimeOf, numberedName, safeFileName, type FileRefusal, type FileSource, type LineFile } from '../attachments.ts'
 
 export type { FileSource }
@@ -97,6 +97,28 @@ export async function onlyRemoteUploads(filesDir: string, sources: readonly File
   }
   return true
 }
+
+/**
+ * The sources of a being without the person's power: each must be, links resolved, inside one of `folders`. The answer names the
+ * resolved file, so what was checked is what is copied, by the name it was given with. The first that is outside, or is not
+ * there, comes back alone: the two are told apart to nobody.
+ */
+export async function sourcesInside(folders: readonly string[], sources: readonly FileSource[]): Promise<{ ok: true; files: FileSource[] } | { ok: false; file: string }> {
+  const roots = (await Promise.all([...new Set(folders)].map((f) => realpath(f).catch(() => undefined)))).filter((f) => f !== undefined)
+  const files: FileSource[] = []
+  for (const s of sources) {
+    const name = s.name ?? baseName(s.path)
+    const real = await realpath(s.path).catch(() => undefined)
+    const inside = real !== undefined && roots.some((root) => { const rel = relative(root, real); return rel !== '' && !isAbsolute(rel) && rel.split(/[\\/]/)[0] !== '..' })
+    if (!inside) return { ok: false, file: name }
+    files.push({ path: real, name })
+  }
+  return { ok: true, files }
+}
+
+/** The sources with links resolved: the checks on a name also see the name of what a link points at. One that is not there stays as given. */
+export const resolvedSources = (sources: readonly FileSource[]): Promise<FileSource[]> =>
+  Promise.all(sources.map(async (s) => ({ path: await realpath(s.path).catch(() => s.path), name: s.name ?? baseName(s.path) })))
 
 /**
  * Checks every source (gone, a folder, a secret's name by the source's name AND the name it goes by, too large) and only then

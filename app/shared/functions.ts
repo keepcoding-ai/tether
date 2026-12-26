@@ -5,7 +5,7 @@
 // The app offers its functions over the pipe (src/daemon/protocol.ts carries these shapes):
 //   app -> tetherd   request `functions-offer`   { host, functions }                 replaces the previous list of that host
 //   tetherd -> app   event   `function-call`     { call, id, input }                 only to the connection that offered it
-//   app -> tetherd   request `function-result`   { call, ok, output | code+message } once per call
+//   app -> tetherd   request `function-result`   { call, ok, output | code+message } once per call; with `pending`, twice
 // A side that leaves stays known: its functions are found and running one answers `no-app`. It leaves when its connection
 // closes, or when the app offers its list with `away` (the window closed, the app is still there). The input of a call was already validated against the schema the app offered.
 
@@ -15,9 +15,10 @@ export type FunctionHost = 'daemon' | 'main' | 'window'
 export type AppFunctionHost = Exclude<FunctionHost, 'daemon'>
 /**
  * What a function acts on: `desk`, the target it is given or, with none, what is on the person's screen; `house`, nothing of a
- * desk. A being runs one of `desk` only on what is its own, and one of `house` exists only for a being that has the house.
+ * desk; `person`, what is hers to decide (who owns a pane). A being runs one of `desk` only on what is its own; one of `house`
+ * exists only for a being that has the house, and one of `person` only for a being of total reach.
  */
-export type FunctionScope = 'desk' | 'house'
+export type FunctionScope = 'desk' | 'house' | 'person'
 
 /** A JSON Schema, as it travels. It may use the shapes the validation of a call knows (src/daemon/functions/validate.ts). */
 export type JsonSchema = Record<string, unknown>
@@ -101,8 +102,14 @@ export interface FunctionRefused {
 
 /** Body of the event `function-call`. */
 export interface FunctionCall {
-  /** Names this call in its `function-result`; never reused in one tetherd. */
+  /** Names this call in its `function-result`; never reused, by this tetherd or another. */
   call: string
+  /**
+   * On the way from main to the window, which names the calls again: the name tetherd knows it by. The window hands it back in
+   * `call` of the requests the act makes, so that tetherd records them as the caller's. It proves who acts until the command
+   * settles: until a `function-result` with no `pending`.
+   */
+  proof?: string
   /** The function to run. */
   id: string
   input: Record<string, unknown>
@@ -114,7 +121,11 @@ export interface FunctionCall {
 export const otherDesk = (id: string): { ok: false; code: 'other-desk'; message: string } => (
   { ok: false, code: 'other-desk', message: `Nothing was run: ${id} acts on the desk on the person's screen, and that desk is not yours.` })
 
-/** Body of `function-result`. One for a call that already ended (deadline) is accepted and ignored. */
-export type FunctionResult =
-  | { call: string; ok: true; output: unknown }
-  | { call: string; ok: false; code: string; message: string }
+/**
+ * Body of `function-result`. `pending`: the caller has its answer and the command goes on (a box is open on the screen); a second
+ * result, with no `pending`, says it settled, done or failed, and nobody hears what it says. For a call that already had its
+ * answer (deadline) only the settling counts.
+ */
+export type FunctionResult = { call: string; pending?: true } & (
+  | { ok: true; output: unknown }
+  | { ok: false; code: string; message: string })

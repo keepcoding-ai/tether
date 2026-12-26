@@ -11,6 +11,7 @@ import { toDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import { WITH_YOU_STATUS } from '../manifest.ts'
 import { OBJECT_KEYS, effective, type DeskFacts, type Frozen, type Hand, type Ownership } from '../rules.ts'
 import { beingName } from './owner-name.ts'
+import { askGesture } from './gestures.ts'
 import { titleOf } from './menus.ts'
 import { NUDGE_KEY, asAsk, askText, configOf, heldRows, type Ask, type HeldRow } from '../with-you-rules.ts'
 import type { HeldMark } from './view-model.ts'
@@ -47,8 +48,8 @@ const asksOn = (ui: TetherUi): boolean => configOf(ui.settings.get(NUDGE_KEY), u
 const giveBackPane = (ui: TetherUi, id: string): Promise<unknown> => ui.objects.set('pane', id, OBJECT_KEYS.hand, undefined)
 /** "Pegar para mim": the hand she has gets the lock; a pane still with its owner is taken with it. */
 function keepPane(ui: TetherUi, id: string): Promise<unknown> {
-  const h = ui.objects.get<Hand>('pane', id, OBJECT_KEYS.hand)
-  return ui.objects.set('pane', id, OBJECT_KEYS.hand, (h ? { ...h, keep: true } : { with: 'user', why: 'taken', by: 'gesture', since: new Date().toISOString(), keep: true }) satisfies Hand)
+  const { author: _, ...h }: Hand = ui.objects.get<Hand>('pane', id, OBJECT_KEYS.hand) ?? { with: 'user', why: 'taken', by: 'gesture', since: new Date().toISOString() }
+  return ui.objects.set('pane', id, OBJECT_KEYS.hand, { ...h, keep: true } satisfies Hand)
 }
 
 /** The menu of the "Com você" seal: give it back, keep it from being asked for (where it still can be), and since when it is hers. */
@@ -206,8 +207,14 @@ export function withYou(ui: TetherUi): Disposable[] {
     ui.desks.onDidChange(schedule),
     ui.agents.onDidChange(schedule),
     ui.settings.onChange(NUDGE_KEY, schedule),
-    ui.commands.registerCommand('for-agents.keep', (_s, arg) => { const id = activeTarget(arg); return id ? keepPane(ui, id) : undefined }),
-    ui.commands.registerCommand('for-agents.return-all', async () => { await Promise.all(rows.map(r => giveBackPane(ui, r.paneId))) }),
+    ui.commands.registerCommand('for-agents.keep', (_s, arg, ctx) => {
+      const id = activeTarget(arg)
+      if (!id) return undefined
+      return ctx ? askGesture(ui, 'keep', { kind: 'pane', id }, ctx) : keepPane(ui, id)
+    }),
+    ui.commands.registerCommand('for-agents.return-all', async (_s, _arg, ctx) => {
+      await Promise.all(rows.map(r => (ctx ? askGesture(ui, 'return', { kind: 'pane', id: r.paneId }, ctx) : giveBackPane(ui, r.paneId))))
+    }),
     toDisposable(() => {
       disposed = true
       for (const id of shown.keys()) ui.panes.setRequests(id, undefined)

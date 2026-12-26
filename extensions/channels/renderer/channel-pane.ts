@@ -562,7 +562,9 @@ export function createChannelViews(host: ChannelHost) {
     private readonly announceEl = el('div', 'ch-announce')
     private announced = ''
     /** The reaction picker (one at a time), and the speech that had the keyboard when it opened (the focus goes back there). */
-    private picker: { box: HTMLElement; seq: number; input: HTMLInputElement; error: HTMLElement; off: () => void } | undefined
+    private picker: { box: HTMLElement; seq: number; input: HTMLInputElement; error: HTMLElement; off: () => void; closed: () => void } | undefined
+    /** The agent's command the open poll form answers: its poll carries `call`; `done` settles the command. */
+    private pollAsker: { call: string; done(): void } | undefined
     /** The last speech that held the focus: the palette's commands act on it when the focus is on the palette itself. */
     private lastFocusSeq = 0
     /** Where the focus returns to after a menu of a speech or of a pill closes (by the key table's hand or the mouse's). */
@@ -630,10 +632,10 @@ export function createChannelViews(host: ChannelHost) {
       ...(has('polls') ? {
         poll: {
           members: () => (this.answer?.members ?? []).map(m => ({ id: m.id, name: m.name, muted: m.muted, path: m.path })),
-          open: async (args: PollArgs) => { await this.ask('poll', this.isBroadcast() ? { ...args, target: this.targetSpec(), mode: this.bcMode } : { ...args }) },
+          open: async (args: PollArgs) => { await this.ask('poll', this.isBroadcast() ? { ...args, target: this.targetSpec(), mode: this.bcMode } : { ...args }, this.pollAsker?.call) },
         },
       } : {}),
-      pollClosed: () => { if (this.isBroadcast()) this.paintTarget() },
+      pollClosed: () => { this.endPollAsker(); if (this.isBroadcast()) this.paintTarget() },
       ...(has('channelRefs') ? { channels: () => channelChoices(openChannels(), this.channelId) } : {}),
       memberName: id => this.answer?.members.find(m => m.id === id)?.name,
       ownerName: () => { const o = this.answer?.channel.owner; return o?.kind === 'agent' ? this.answer?.members.find(m => m.id === o.id)?.name : undefined },
@@ -1041,6 +1043,7 @@ export function createChannelViews(host: ChannelHost) {
       this.pairCard?.dispose()
       clearInterval(this.toolClock)
       this.composer.dispose()
+      this.endPollAsker()
       this.find.dispose()
       this.speechBar?.dispose()
       this.tabBar?.dispose()
@@ -1087,8 +1090,9 @@ export function createChannelViews(host: ChannelHost) {
 
     // ---------- data ----------
 
-    private ask<T>(name: string, args: Record<string, unknown> = {}): Promise<T> {
-      return host.request<T>(name, { channel: this.channelId, ...args })
+    private ask<T>(name: string, args: Record<string, unknown> = {}, call?: string): Promise<T> {
+      const about = { channel: this.channelId, ...args }
+      return call === undefined ? host.request<T>(name, about) : host.request<T>(name, about, { call })
     }
 
     private async load(): Promise<void> {
@@ -3460,7 +3464,19 @@ export function createChannelViews(host: ChannelHost) {
     }
 
     /** Opens the poll form above the speaking box (the box's button, `/enquete`, the palette and the "⋯" menu land here). */
-    openPollForm(): void { this.composer.openPoll() }
+    openPollForm(call?: string): Promise<void> {
+      const before = this.composer.pollOpen()
+      this.composer.openPoll()
+      // A form that was open already is the person's own.
+      if (call === undefined || before || !this.composer.pollOpen()) return Promise.resolve()
+      return new Promise(done => { this.pollAsker = { call, done } })
+    }
+
+    private endPollAsker(): void {
+      const asker = this.pollAsker
+      this.pollAsker = undefined
+      asker?.done()
+    }
 
     private toggleMembers(): void { this.membersTouched = true; this.membersOpen = !this.membersOpen; this.paintSide() }
 
@@ -4239,17 +4255,30 @@ export function createChannelViews(host: ChannelHost) {
     private pendingOf(seq: number): Pending | undefined { return this.reacting.get(seq) }
 
     /** Puts the person's reaction on a message or takes it back, whichever the pill, the bar or the menu is for. */
-    private reactTo(seq: number, emoji: string): void {
+    private reactTo(seq: number, emoji: string, call?: string): Promise<void> {
+      if (call !== undefined) return this.reactFor(call, seq, emoji)
       const mine = minesOf(this.tallies.get(seq), this.pendingOf(seq)).has(reactionKey(emoji))
-      void this.react(seq, emoji, mine)
+      return this.react(seq, emoji, mine)
+    }
+
+    /** The reaction of an agent, by a command it ran: always put on, and drawn when the daemon tells it, for it is not the person's. */
+    private async reactFor(call: string, seq: number, emoji: string): Promise<void> {
+      if (this.inert() || this.disposed) return
+      try { await this.ask('react', { seq, reaction: emoji }, call) } catch (e) {
+        this.toast(refusalText((e as { code?: string }).code, this.reactLimit(seq)))
+      }
+    }
+
+    private reactLimit(seq: number): { mine: number; kinds: number } {
+      const held = this.tallies.get(seq) ?? []
+      return { mine: held.filter(t => t.by.some(b => b.id === USER)).length, kinds: held.length }
     }
 
     /** The gesture shows at once (pending) and is undone with a short notice if the daemon refuses. */
     private async react(seq: number, emoji: string, remove: boolean): Promise<void> {
       if (this.inert() || this.disposed) return
       const key = reactionKey(emoji)
-      const held = this.tallies.get(seq) ?? []
-      const limit = { mine: held.filter(t => t.by.some(b => b.id === USER)).length, kinds: held.length }
+      const limit = this.reactLimit(seq)
       let per = this.reacting.get(seq)
       if (!per) this.reacting.set(seq, (per = new Map()))
       per.set(key, remove ? 'remove' : 'add')
@@ -4633,28 +4662,32 @@ export function createChannelViews(host: ChannelHost) {
       return all.find(m => Number(m.dataset.seq) === this.lastFocusSeq) ?? all[all.length - 1]
     }
 
-    /** A palette command: react to the focused speech with `emoji`, or open the picker on it (`undefined`). `last`: the newest speech. */
-    reactFocused(emoji: string | undefined, last = false): void {
+    /** A palette command: react to the focused speech with `emoji`, or open the picker on it (`undefined`). `last`: the newest speech. Answers when it was done, or the picker closed with nothing chosen. */
+    async reactFocused(emoji: string | undefined, last = false, call?: string): Promise<void> {
       if (this.inert()) return
       const all = this.sayLines()
       const msg = last ? all[all.length - 1] : this.focusedMsg()
       if (!msg) return
       const seq = Number(msg.dataset.seq)
-      if (emoji === undefined) { this.openPicker(seq); return }
-      this.reactTo(seq, emoji)
+      if (emoji === undefined) return this.openPicker(seq, call)
+      const reacted = this.reactTo(seq, emoji, call)
       // The palette closes after the row runs: the keyboard goes back to the speech it acted on unless the person already went elsewhere.
       setTimeout(() => {
         const a = document.activeElement
         if (!this.disposed && (a === null || a === document.body || a.closest('#palette'))) this.msgs.querySelector<HTMLElement>(`.ch-msg[data-seq="${seq}"]`)?.focus({ preventScroll: true })
       }, 80)
+      return reacted
     }
 
     // ---------- the picker ----------
 
     /** Opens the reaction picker on a speech: the five with their meaning, the recent ones and the field for any other emoji. */
-    openPicker(seq: number): void {
-      if (this.inert() || this.disposed || !has('reactions')) return
+    openPicker(seq: number, call?: string): Promise<void> {
+      if (this.inert() || this.disposed || !has('reactions')) return Promise.resolve()
       this.closePicker(false)
+      let chosen: string | undefined
+      let settle: (acted?: Promise<void>) => void = () => {}
+      const ended = new Promise<void>(resolve => { settle = resolve })
       try { this.recents = readRecents(localStorage.getItem(RECENTS_KEY)) } catch { /* keep the held ones */ }
       this.menuReturn = undefined
       const mine = minesOf(this.tallies.get(seq), this.pendingOf(seq))
@@ -4664,7 +4697,7 @@ export function createChannelViews(host: ChannelHost) {
       // Open, it freezes the native pages (app/renderer/overlay-freeze.ts FREEZES_ATTR): over the docked card it would sit under one.
       box.dataset.freezes = ''
       box.dataset.seq = String(seq)
-      const choose = (emoji: string): void => { this.closePicker(true); this.reactTo(seq, emoji) }
+      const choose = (emoji: string): void => { chosen = emoji; this.closePicker(true) }
 
       box.append(el('h4', '', 'Com sentido combinado'))
       const five = el('div', 'ch-pk-five')
@@ -4750,11 +4783,12 @@ export function createChannelViews(host: ChannelHost) {
       const onDown = (ev: Event): void => { if (ev.target instanceof Node && !box.contains(ev.target)) this.closePicker(false) }
       document.addEventListener('pointerdown', onDown, true)
       this.msgs.parentElement?.append(box)
-      this.picker = { box, seq, input, error, off: () => document.removeEventListener('pointerdown', onDown, true) }
+      this.picker = { box, seq, input, error, off: () => document.removeEventListener('pointerdown', onDown, true), closed: () => settle(chosen === undefined ? undefined : this.reactTo(seq, chosen, call)) }
       // A menu that opened the picker gives the focus back to its own opener as it closes: the picker takes it again.
       const first = box.querySelector<HTMLElement>('.ch-pk-b')
       first?.focus()
       for (const ms of [0, 80]) setTimeout(() => { if (this.picker?.box === box && !box.contains(document.activeElement)) first?.focus() }, ms)
+      return ended
     }
 
     /** Closes the picker; `back`: the focus goes to the speech it was opened on. */
@@ -4766,6 +4800,7 @@ export function createChannelViews(host: ChannelHost) {
       const had = p.box.contains(document.activeElement)
       p.box.remove()
       if (back || had) this.msgs.querySelector<HTMLElement>(`.ch-msg[data-seq="${p.seq}"]`)?.focus({ preventScroll: true })
+      p.closed()
     }
 
     /**

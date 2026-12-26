@@ -37,6 +37,8 @@ export interface Ownership {
   since: string
   /** Who gave it: the person, or the desk's owner (its slotId). */
   givenBy: 'user' | OwnerId
+  /** The being with whose power the pane in `givenBy` gave it. */
+  being?: OwnerId
   /** The owner was forgotten (its pane closed for good): it commands nothing; the struck mark stays until the person chooses. */
   ended?: { at: string; name: string }
 }
@@ -54,16 +56,22 @@ export interface Hand {
    * honored while it is set (with-you-rules.ts).
    */
   keep?: true
+  /** The agent that made the gesture, by a command of the app. Absent: the person. */
+  author?: OwnerId
 }
 
 /** Key 'inventory'. On a desk: only what is OFF (absent = everything on). On a pane: only what DIFFERS from the desk. */
 export type Inventory = Record<CapabilityId, boolean>
 
 /** Key 'last' on a pane: the last thing an owner did there. */
-export interface LastAct { by: OwnerId; verb: string; at: string }
+export interface LastAct { by: OwnerId; verb: string; at: string; /** The being with whose power the pane in `by` did it. */ being?: OwnerId }
 
 /** Key 'frozen' on the OWNER's own pane: the person paused that owner everywhere. */
-export interface Frozen { since: string }
+export interface Frozen {
+  since: string
+  /** As in `Hand`. */
+  author?: OwnerId
+}
 
 /** What `effective()` reads of a pane: its id (slotId or pane id) and its two ownership keys. */
 export interface PaneFacts {

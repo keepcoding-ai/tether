@@ -1,6 +1,7 @@
 // The explorer's commands as an agent runs them (window functions): the file or folder is named by its path, the pad does not
 // open and the tree's selection stays. Main keeps the guards it has for the tree: only inside the open projects, never over
 // what exists, and a delete is the system's trash.
+import type { RunContext } from '../../app/renderer/commands.ts'
 import type { TetherUi } from '../../app/renderer/ext-api.ts'
 import type { UiIpc } from '../../app/shared/ext-ipc.ts'
 import { optionalText, pathOf, textOf, type AgentInput } from '../command-input.ts'
@@ -71,11 +72,11 @@ export function explorerActs(ui: Pick<TetherUi, 'workspace' | 'folders' | 'files
       await done(ipc.invoke('trash', path))
       return { path, trashed: true }
     },
-    'new-pane': async (input: AgentInput): Promise<unknown> => {
+    'new-pane': async (input: AgentInput, ctx?: RunContext): Promise<unknown> => {
       const cwd = await folderOf(input, 'folder')
       const profileId = optionalText(input, 'profile')
       const name = optionalText(input, 'name')
-      const r = await ui.create.slot({ deskId: textOf(input, 'desk'), kind: textOf(input, 'kind'), cwd, ...(profileId !== undefined ? { profileId } : {}), ...(name !== undefined ? { name } : {}) })
+      const r = await ui.create.slot({ deskId: textOf(input, 'desk'), kind: textOf(input, 'kind'), cwd, ...(profileId !== undefined ? { profileId } : {}), ...(name !== undefined ? { name } : {}), ...(ctx ? { call: ctx.call } : {}) })
       if ('error' in r) throw new Error(r.error)
       return { pane: r.paneId, desk: r.deskId, folder: cwd }
     },

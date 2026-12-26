@@ -11,6 +11,8 @@ export interface NoteChannels {
      * Remembering it is the renderer's (the habits of the desk where the note is born).
      */
     prepare: (paneCwd?: string, destination?: 'project' | 'home' | 'other') => NotePrepared
+    /** Creates a note in the person's own notes folder ("Minhas notas"), named by the title (absent: the date), with its text; answers its path. */
+    create: (note: { title?: string; text?: string }) => string
     /** The destination the chooser starts on: `last` (the habits' answer; absent: the project's) checked here, with a warning when its folder is gone. */
     destination: (last?: { id: 'project' | 'home' | 'other'; folder?: string }) => { id: 'project' | 'home' | 'other'; folder?: string; warning?: string }
     /** What this extension kept as its own "last destination" before the habits did (null when nothing); the renderer hands it over once. */

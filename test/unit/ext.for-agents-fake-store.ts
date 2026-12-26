@@ -9,6 +9,8 @@ export function ownersOnly<T extends object>(fake: T): T {
   const store: T = Object.assign(fake, {
     commandsAll: () => false,
     asPerson: () => false,
+    powerOf: () => undefined,
+    unproven: () => store,
     effectiveFor: (_who: string, id: string) => (store as unknown as Fake).effectiveOf(id),
     commandsDesk: (who: string, deskId: string) => (store as unknown as Fake).ownedDesks?.().some(([id, o]) => id === deskId && o.owner === who && !o.ended) === true,
   })

@@ -22,14 +22,16 @@ export interface CoreFacts {
   /** The desk's live owner; with no extension that gives desks, none. */
   ownerOf(deskId: string): string | undefined
   paneExists(paneId: string): boolean
+  /** The live owner of the pane itself, whatever desk it sits in. */
+  paneOwnerOf(paneId: string): string | undefined
   /** The desk the pane sits in, by id. */
   deskOf(paneId: string): string | undefined
-  /** Who asked for the pane to be made. */
+  /** The being the pane comes from, whatever the panes in between (beings/origin.ts). */
   openerOf(paneId: string): string | undefined
 }
 
 /**
- * The core's kinds. `desk`: the being owns it; `pane`: its desk is the being's, or the being opened it; with `desks: 'all'`,
+ * The core's kinds. `desk`: the being owns it; `pane`: its desk is the being's, or it was given to the being (the desk around it stays out), or it comes from the being; with `desks: 'all'`,
  * every one that exists. `desks` (one id, `all`): whether it is that, which is what commanding what another owns asks.
  * `house` (one id, `house`): the tether itself. `person` (one id, `person`): total reach, both of the above, which is all the
  * power the person has in the tether.
@@ -40,7 +42,7 @@ export function teachCore(reach: Reach, facts: CoreFacts): void {
   reach.teach('pane', (beingId, paneId) => {
     if (all(beingId)) return facts.paneExists(paneId)
     const desk = facts.deskOf(paneId)
-    return (desk !== undefined && facts.ownerOf(desk) === beingId) || facts.openerOf(paneId) === beingId
+    return (desk !== undefined && facts.ownerOf(desk) === beingId) || facts.paneOwnerOf(paneId) === beingId || facts.openerOf(paneId) === beingId
   })
   reach.teach('desks', (beingId, id) => id === 'all' && all(beingId))
   reach.teach('house', (beingId, id) => id === 'house' && facts.recordOf(beingId).house === 'yes')
@@ -83,6 +85,9 @@ export class Reach implements DoorReach {
     over()
     return out
   }
+
+  /** Runs `fn` with the sight of the being, for a pane that comes from it: the pane is the one that acts (`acting` names nobody). */
+  within<T>(beingId: string, fn: () => T): T { return this.scope.run({ call: { being: beingId, live: false }, on: true }, fn) }
 
   /** The being whose scope this code runs in. */
   current(): string | undefined {

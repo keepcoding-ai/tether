@@ -13,7 +13,7 @@ import { keysLabel, PREFIX_COMMAND, resolvedDefaults, shortcutHint } from '../..
 const CTX: CommandContext = { pane: true, desks: 3, drawerOpen: false, focus: 'terminal' }
 
 function stubHost(calls: string[]): CommandHost {
-  const log = (name: string) => (...args: unknown[]): void => { calls.push([name, ...args.map(a => JSON.stringify(a))].join(' ')) }
+  const log = (name: string) => (...args: unknown[]): void => { calls.push([name, ...args.filter(a => a !== undefined).map(a => JSON.stringify(a))].join(' ')) }
   return {
     acts: {} as CommandHost['acts'], newPanel: log('newPanel'), newTab: log('newTab'), duplicateActive: log('duplicateActive'), activePane: () => 'slot-1',
     renamePane: log('renamePane'), renamePaneAs: async (id, name) => { log('renamePaneAs')(id, name); return id === 'slot-1' ? true : undefined }, switchProfile: log('switchProfile'), restartAgent: log('restartAgent'), suspendPane: log('suspendPane'), toggleNoSuspend: log('toggleNoSuspend'), hibernatePane: log('hibernatePane'), toggleUnread: log('toggleUnread'), toggleDetails: log('toggleDetails'), openRequest: log('openRequest'),

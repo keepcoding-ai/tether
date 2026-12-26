@@ -73,7 +73,7 @@ describe('channels: the `interrupt` request', () => {
     const r = await b.ask({})
     assert.deepEqual(b.asked, ['a1', 'b2'])
     assert.deepEqual(r, { interrupted: [{ id: 'a1', name: 'alfa', state: 'stopped' }, { id: 'b2', name: 'beta', state: 'stopped' }], skipped: [], seq: 42 })
-    assert.deepEqual(b.lines, [{ who: 'user', id: 'c1', agents: ['a1', 'b2'], afar: undefined }])
+    assert.deepEqual(b.lines, [{ who: 'user', id: 'c1', agents: ['a1', 'b2'], afar: {} }])
   })
 
   test('only the person in the app asks it: an agent\'s shell (cli), a test client and the device (v1, no pair of EXT_WRITES) are refused, and nobody is touched', async () => {

@@ -11,7 +11,7 @@ import { type FSWatcher, watch } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { isNotFound, mainExecutor } from './main-executor.ts'
 import { PERSONAL_FOLDER_DEFAULT, personalNotesDir, userNotesDir } from '../../src/core/notes-folder.ts'
-import { gitignoreCovers, gitignoreWithTether, noteFileName, NOTES_SUBDIR, uniqueFileName } from '../shared/notes.ts'
+import { gitignoreCovers, gitignoreWithTether, noteFileName, NOTES_SUBDIR, titledNoteName, uniqueFileName } from '../shared/notes.ts'
 
 export { PERSONAL_FOLDER_DEFAULT, personalNotesDir, userNotesDir }
 
@@ -101,17 +101,18 @@ export interface PreparedNote {
 /**
  * A new note file for a pane's folder (or none): the folder is created, the name is `AAAA-MM-DD-HHmm.md` made
  * unique, the empty file is written (the tab has a name and the watcher a file from the first moment). In a
- * repository without `.tether/` in `.gitignore`, says which repository, unless `declined` has it.
+ * repository without `.tether/` in `.gitignore`, says which repository, unless `declined` has it. `title` names the
+ * file instead of the date, and `text` is what it is born with.
  */
-export async function prepareNote(paneCwd: string | undefined, opts: { env?: NodeJS.ProcessEnv; now?: Date; declined?: readonly string[]; dir?: string } = {}): Promise<PreparedNote> {
+export async function prepareNote(paneCwd: string | undefined, opts: { env?: NodeJS.ProcessEnv; now?: Date; declined?: readonly string[]; dir?: string; title?: string; text?: string } = {}): Promise<PreparedNote> {
   const ex = mainExecutor()
   // `dir`: the folder exactly ("Minhas notas", "Outro"); the `.gitignore` question is only for a project's own `.tether/`.
   const dir = opts.dir ?? notesDirFor(paneCwd, opts.env)
   await ex.run('mkdirp', [dir])
   const taken = new Set((await ex.run('readdir', [dir])).map(e => e.name.toLowerCase())) // case-insensitive, like the volume
-  const name = uniqueFileName(noteFileName(opts.now), candidate => taken.has(candidate.toLowerCase()))
+  const name = uniqueFileName((opts.title !== undefined ? titledNoteName(opts.title) : undefined) ?? noteFileName(opts.now), candidate => taken.has(candidate.toLowerCase()))
   const path = join(dir, name)
-  await writeTextAtomic(path, '')
+  await writeTextAtomic(path, opts.text ?? '')
   const out: PreparedNote = { path }
   if (paneCwd && !opts.dir) {
     const root = await findGitRoot(paneCwd)

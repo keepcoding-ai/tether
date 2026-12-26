@@ -18,9 +18,11 @@ import { noticeLine, quoted } from './notices.ts'
 import { askLease, CLOSE_REASON_TEXT, LEASE_SWEEP_MS, LeaseClock, newLease, nudgeText, ownerGone, parseSpan, type Lease } from '../../app/shared/resource-lease.ts'
 import { AfarCaps, afarDevice, type Release } from './afar-caps.ts'
 
+const unknownProc = (name: string): ProcError => new ProcError('unknown-proc', `não há processo ${name} (veja: tether proc ls)`)
 const tooMany = (message: string): never => { throw new ProcError('too-many', message) }
 import { buildPortRows, listListeners, ownerText, probePort, treeOwners, type PortRow } from './ports.ts'
 import { markAgentProcess } from './asker.ts'
+import type { OfBeing } from './beings/origin.ts'
 import { LaunchError, planForAsync } from './proc-launch.ts'
 import {
   actionText,
@@ -68,7 +70,7 @@ import {
   type UseView,
 } from './procs.ts'
 import { flatText, formatInterval, parseInterval, RondaError } from './ronda.ts'
-import type { DaemonMessage } from './protocol.ts'
+import type { Event } from './protocol.ts'
 import { killTree } from './pty.ts'
 import { ExpiryQueue, PURGE_EVERY_MS, RETENTION_DEFAULT_DAYS, retentionMsOf, type ResourceCounts } from '../../app/shared/resource-life.ts'
 
@@ -83,6 +85,12 @@ const EXTERNAL_GONE_MS = 8_000
 const NOTICE_PREFIX = '[tether] processes: '
 
 /** The recipe is an agent's; one from before `recipeBy` is as its author was recorded, the person's when unknown. */
+/** Who gives a recipe, when it comes from a being. `isolated`: the being lacks the person's power, and learns nothing of the processes of others. */
+export interface ProcBeing { id: string; isolated: boolean }
+
+/** The being the card's recipe comes from. */
+const beingOf = (card: OfBeing<ProcCard>): string | undefined => card.ofBeing
+
 const agentRecipe = (card: ProcCard): boolean => (card.recipeBy ?? (card.registeredBy?.kind === 'agent' ? 'agent' : 'person')) === 'agent'
 
 /** How an act meets the uses of others: refuse (default), wait up to `waitMs`, or go ahead with a reason. */
@@ -99,7 +107,7 @@ export interface ProcManagerOptions {
   exec: Executor
   store: SlotStore
   log: (msg: string) => void
-  broadcast: (msg: DaemonMessage) => void
+  broadcast: (msg: Event) => void
   /** Pids tetherd must never adopt: every panel's agent or shell (its own pid and the host's are known here). */
   protectedPids?: () => number[]
   /** The ceilings on processes registered from afar (RR5 M-2); absent, tetherd's own (AFAR_CAPS). */
@@ -168,7 +176,7 @@ export class ProcManager {
   private readonly store: SlotStore
   private readonly files: ProcFiles
   private readonly log: (msg: string) => void
-  private readonly broadcast: (msg: DaemonMessage) => void
+  private readonly broadcast: (msg: Event) => void
   private readonly author: ProcManagerOptions['author']
   private readonly connectHost: ProcManagerOptions['connectHost']
   private readonly openLegacyHost: ProcManagerOptions['openLegacyHost']
@@ -299,15 +307,22 @@ export class ProcManager {
     this.host = undefined
   }
 
-  /** `owner`: only the processes that owner looks after (names compare without case). */
-  async list(filter: { owner?: string } = {}): Promise<ProcState[]> {
+  /** `owner`: only the processes that owner looks after (names compare without case). `being`: only those that come from it. */
+  async list(filter: { owner?: string; being?: string } = {}): Promise<ProcState[]> {
     const owner = filter.owner?.trim().toLowerCase()
     const all = [...this.entries.values()]
-      .filter((e) => owner === undefined || e.card.owner?.toLowerCase() === owner)
+      .filter((e) => (owner === undefined || e.card.owner?.toLowerCase() === owner) && (filter.being === undefined || beingOf(e.card) === filter.being))
       .sort((a, b) => a.card.name.localeCompare(b.card.name))
     await Promise.all(all.map((e) => this.checkExternal(e)))
     await Promise.all(all.map((e) => this.probe(e)))
     return all.map((e) => this.state(e))
+  }
+
+  comesFrom(being: string, name: string): boolean { const e = this.entries.get(name); return e !== undefined && beingOf(e.card) === being }
+
+  /** Refuses a process that does not come from the being as one that does not exist. */
+  assertOf(being: string, name: string): void {
+    if (!this.comesFrom(being, name)) throw unknownProc(name)
   }
 
   /** Live processes (the CLI says how many keep running when tetherd restarts). */
@@ -414,13 +429,17 @@ export class ProcManager {
    * `device`: the remote portal's device that asks for a new process (RR5 M-2). A process registered by the `remote` client
    * is marked `fromAfar` on its card and counts against the ceilings of src/daemon/afar-caps.ts.
    * `byAgent` (here, in `restart` and in `adoptExternal`): the connection that asks is an agent's, or proves nothing.
+   * `being` (with `byAgent`): it comes from a being; to an isolated one a taken name and a busy port do not say whose they are.
    */
-  start(name: string, recipe: ProcRecipe | undefined, by: ProcBy | undefined, client: string | undefined, force = false, device?: string, note?: ProcNoteInput, lease?: { duration: string; reason: string }, byAgent = false): Promise<ProcState> {
+  start(name: string, recipe: ProcRecipe | undefined, by: ProcBy | undefined, client: string | undefined, force = false, device?: string, note?: ProcNoteInput, lease?: { duration: string; reason: string }, byAgent = false, being?: ProcBeing): Promise<ProcState> {
     checkName(name)
     const ficha = normalizeNoteInput(note)
     const leaseMs = lease ? leaseSpan(lease.duration) : undefined
     return this.locked(name, async () => {
       const author = this.author(by, client)
+      const known = this.entries.get(name) ?? this.reserved.get(name)
+      const foreign = being?.isolated === true && known !== undefined && beingOf(known.card) !== being.id
+      if (foreign && recipe) throw new ProcError('proc-exists', `o nome ${name} não está livre: nada foi iniciado. Escolha outro nome`)
       // A name in the reserve is free for a new registration: the reserved one goes for good first (no recipe: unknown).
       if (recipe && this.reserved.has(name) && !this.entries.has(name)) {
         this.reserved.delete(name)
@@ -429,7 +448,7 @@ export class ProcManager {
         await this.files.flush(name)
         this.log(`proc ${name}: the reserved one purged by a new registration`)
       }
-      let e = this.entries.get(name)
+      let e = foreign ? undefined : this.entries.get(name)
       // RR5 B-3: from afar a recipe only registers a new name; it never replaces another's (whose `recipe-changed` would keep
       // both recipes, env values included, in a history every pipe client reads). Here, in the name's lock: no race.
       if (e && recipe && client === 'remote') throw new ProcError('proc-exists', `já existe um processo ${name}`)
@@ -439,6 +458,7 @@ export class ProcManager {
       if (!force) {
         const busy = await this.portConflict(name, fields?.ports ?? e!.card.ports)
         if (busy && e) this.noteRefusal(name, fields?.ports ?? e.card.ports)
+        if (busy && being?.isolated) throw new ProcError('port-busy', `não iniciei ${name}: uma porta declarada já está em uso. Escolha outra porta, ou inicie mesmo assim com --force`)
         if (busy) throw new ProcError('port-busy', `não iniciei ${name}: ${busy}. Escolha outra porta (tether proc ports mostra quem ouve onde), pare quem ocupa, ou inicie mesmo assim com --force`)
       }
       const afar = client === 'remote'
@@ -451,7 +471,7 @@ export class ProcManager {
       try {
         if (fields) {
           if (!e) {
-            const card: ProcCard = { v: 1, name, ...fields, registeredBy: author, ...(byAgent ? { recipeBy: 'agent' as const } : {}), createdAt: new Date().toISOString(), ...(afar ? { fromAfar: true as const } : {}) }
+            const card: OfBeing<ProcCard> = { v: 1, name, ...fields, registeredBy: author, ...(byAgent ? { recipeBy: 'agent' as const } : {}), ...(being ? { ofBeing: being.id } : {}), createdAt: new Date().toISOString(), ...(afar ? { fromAfar: true as const } : {}) }
             this.files.writeCard(card)
             e = newEntry(card, [])
             this.entries.set(name, e)
@@ -461,7 +481,9 @@ export class ProcManager {
             // A recipe the person sends becomes hers; an agent's makes it the agent's only when it changes something.
             const passes = agentRecipe(e.card) !== byAgent && (diff !== undefined || !byAgent)
             if (diff || passes) {
-              const card: ProcCard = { ...e.card, ...fields, ...(passes ? { recipeBy: byAgent ? 'agent' as const : 'person' as const } : {}) }
+              const card: OfBeing<ProcCard> = { ...e.card, ...fields, ...(passes ? { recipeBy: byAgent ? 'agent' as const : 'person' as const } : {}) }
+              if (being) card.ofBeing = being.id
+              else delete card.ofBeing
               if (fields.description === undefined) delete card.description
               this.files.writeCard(card)
               e.card = card
@@ -1059,7 +1081,7 @@ export class ProcManager {
 
   private require(name: string): Entry {
     const e = this.entries.get(name)
-    if (!e) throw new ProcError('unknown-proc', `não há processo ${name} (veja: tether proc ls)`)
+    if (!e) throw unknownProc(name)
     return e
   }
 
@@ -1301,7 +1323,7 @@ export class ProcManager {
     let plan
     try {
       plan = await planForAsync(e.card, this.env)
-      plan = { ...plan, env: markAgentProcess(plan.env, byAgent || agentRecipe(e.card) ? this.home : undefined) }
+      plan = { ...plan, env: markAgentProcess(plan.env, byAgent || agentRecipe(e.card) ? this.home : undefined, beingOf(e.card)) }
     } catch (err) {
       if (!(err instanceof LaunchError)) throw err
       this.append(e, { kind: 'start-failed', by: author, run, message: err.message })

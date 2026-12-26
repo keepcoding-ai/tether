@@ -90,7 +90,7 @@ describe('no record', () => {
     const r = rig([() => cut(), () => cut(), () => done()])
     r.travel.start()
     await assert.rejects(r.which(), (e: Error) => /parou no meio: uma leitura ou gravação falhou \(EBUSY\).*tenta de novo sozinho em \d/.test(e.message))
-    for (let i = 0; i < 200 && r.travel.state().record === 'none'; i++) await wait(5)
+    await until(() => r.travel.state().record !== 'none')
     assert.equal(await r.which(), 'new')
     assert.equal(r.travel.state().stopped, undefined)
     assert.deepEqual(r.did, ['carry', 'carry', 'carry', 'open new'])
@@ -100,7 +100,8 @@ describe('no record', () => {
   test('after the last wait it stops trying, and says it is for the next start', async () => {
     const r = rig([() => cut()])
     r.travel.start()
-    await wait(200)
+    await until(() => r.did.length >= 3 && !r.travel.state().moving)
+    await wait(100) // more than its longest wait: a fourth try would be here
     assert.deepEqual(r.did, ['carry', 'carry', 'carry'])
     assert.equal(r.travel.state().stopped!.next, undefined)
     await assert.rejects(r.which(), (e: Error) => /tenta de novo sozinho no próximo início/.test(e.message))
@@ -111,7 +112,7 @@ describe('no record', () => {
     const r = rig([() => done()], { broken: 1 })
     r.travel.start()
     await assert.rejects(r.which(), (e: Error) => /o registro não abriu: disco cheio/.test(e.message))
-    for (let i = 0; i < 200 && r.travel.state().record === 'none'; i++) await wait(5)
+    await until(() => r.travel.state().record !== 'none')
     assert.deepEqual(r.did, ['carry', 'open new', 'close new', 'carry', 'open new'])
     await r.travel.dispose()
   })
@@ -131,18 +132,19 @@ test('the record is not closed under who is at work on it, and the answers reach
   let got: unknown
   const r = rig([() => done({ use: 'old', phase: 'scan', stopped: { code: 'findings' }, findings: [finding, { ...finding, id: 'f2', where: { issue: 'w_ab12cd3', field: 'rules[0]' } }] }), (o) => { got = o.answers; return done() }])
   r.travel.start()
-  let end!: () => void
+  let end: (() => void) | undefined
   const long = r.travel.use(async () => { await new Promise<void>((y) => { end = y }); r.did.push('worked') })
-  await wait(20)
+  await until(() => end !== undefined && r.travel.state().findings.length > 0)
   assert.deepEqual(r.travel.state().findings, [
     { id: 'f1', issue: 'i_ab12cd3', number: 7, item: 'q4', field: 'answer', kind: 'token', words: 'parece um token de acesso' },
     { id: 'f2', workflow: 'w_ab12cd3', field: 'rules[0]', kind: 'token', words: 'parece um token de acesso' },
   ])
+  const told = r.events.length
   assert.equal((await r.travel.answer({ allow: ['f1'], hide: ['f1', 'f2'], go: true })).moving, true)
   await assert.rejects(r.travel.answer({ allow: ['f1'] }), { code: 'moving' })
-  await wait(20)
+  await until(() => r.events.length > told) // the go is under way by then, and waits
   assert.deepEqual(r.did, ['carry', 'open today'])
-  end(); await long
+  end!(); await long
   assert.equal(await r.which(), 'new')
   assert.deepEqual(r.did, ['carry', 'open today', 'worked', 'close today', 'carry', 'open new'])
   assert.deepEqual(got, { allow: [], hide: ['f1', 'f2'] })
@@ -153,7 +155,7 @@ test('cut after the go, the next start goes on by itself: what she said is with 
   const finding = { id: 'f1', where: { issue: 'i_ab12cd3', field: 'answer' }, kind: 'token' }
   const r = rig([() => done({ use: 'old', phase: 'scan', stopped: { code: 'findings' }, findings: [finding] }), async () => { await wait(30); return done() }])
   r.travel.start()
-  await wait(20)
+  await until(() => !r.travel.state().moving && r.travel.state().findings.length > 0)
   await assert.rejects(r.travel.answer({ go: true }), { code: 'bad-state' })
   await r.travel.answer({ allow: ['f1'] })
   assert.equal(await fsIo.tryReadText(join(r.home, 'issues-local', 'migracao', 'respostas.json')), undefined, 'the carrying knows nothing before the go')
@@ -168,7 +170,7 @@ test('the event says how far it is a few times a second at most, and the end alw
   const from = Date.now()
   r.travel.start()
   await r.which()
-  await wait(450)
+  await until(() => r.events.at(-1)?.record === 'new')
   const most = Math.ceil((Date.now() - from) / 400) + 1
   assert.ok(r.events.length >= 2 && r.events.length <= most, `${r.events.length} events, at most ${most}`)
   assert.deepEqual(r.events.at(-1), { record: 'new', moving: false, phase: 'done', waiting: 0 })

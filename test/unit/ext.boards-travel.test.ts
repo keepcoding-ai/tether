@@ -417,13 +417,23 @@ test('the extension: the setting is read at each act, the request `travel` start
   const { TRAVEL_KIND_KEYS } = await import('../../extensions/sync/manifest.ts')
   settings = { sync: { travel: true, [TRAVEL_KIND_KEYS.boards]: true } }
   assert.equal((await ask('travel')).kind, 'on')
-  for (let i = 0; i < 200 && !events.some((e) => e.name === 'travel'); i++) await new Promise((r) => { setTimeout(r, 10) })
+  /** No pass runs, and the last state told is the state there is: nothing is left to be said. */
+  const rest = async (): Promise<void> => {
+    for (const end = Date.now() + 30_000; ;) {
+      const now = await ask('travel')
+      const last = events.findLast((e) => e.name === 'travel')?.payload
+      if (!now.running && JSON.stringify(last) === JSON.stringify(now)) return
+      assert.ok(Date.now() < end, `it never rests: told ${JSON.stringify(last)}, is ${JSON.stringify(now)}`)
+      await new Promise((r) => { setTimeout(r, 5) })
+    }
+  }
+  await rest()
   const told = events.find((e) => e.name === 'travel')!
   assert.deepEqual([told.payload.sending, told.to], [[board.id], 'person'])
 
   // Changed by anybody, with no request: each transition, and another setting that costs nothing.
   const sent = async (): Promise<number> => (await m.synced.list('registros')).filter((f) => f.path.endsWith('/registro.json')).length
-  const say = async (sync: unknown): Promise<void> => { settings = { sync }; for (const l of [...heard]) l(); await new Promise((r) => { setTimeout(r, 60) }) }
+  const say = async (sync: unknown): Promise<void> => { settings = { sync }; for (const l of [...heard]) l(); await rest() }
   const kinds = (): string[] => events.filter((e) => e.name === 'travel').map((e) => e.payload.kind)
   await say({ travel: false, [TRAVEL_KIND_KEYS.boards]: true })
   assert.equal(kinds().at(-1), 'off')
@@ -431,9 +441,7 @@ test('the extension: the setting is read at each act, the request `travel` start
   await say({ travel: true })
   assert.deepEqual([kinds().at(-1), await sent()], ['ask', 1])
   await say({ travel: true, [TRAVEL_KIND_KEYS.boards]: true })
-  for (let i = 0; i < 200 && await sent() < 2; i++) await new Promise((r) => { setTimeout(r, 10) })
   assert.equal(await sent(), 2)
-  for (let n = -1; n !== events.length;) { n = events.length; await new Promise((r) => { setTimeout(r, 100) }) }
   const before = events.length
   await say({ travel: true, [TRAVEL_KIND_KEYS.boards]: true, other: 1 })
   assert.equal(events.length, before)

@@ -79,7 +79,7 @@ export const fsIo: DaemonIo = {
     const tmp = `${path}.${process.pid}.${seq++}.tmp`
     try {
       await writeFile(tmp, text, { mode: 0o600 })
-      await rename(tmp, path)
+      await retryBusy(() => rename(tmp, path))
     } catch (e) {
       await rm(tmp, { force: true }).catch(() => {})
       throw e

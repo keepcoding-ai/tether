@@ -27,6 +27,7 @@ const MAP: DeskMap = {
   onScreen: 'p1',
 }
 const OWNERS: Record<string, string> = { a1: ANA, a2: ANA, b1: BIA }
+const PANE_OWNERS: Record<string, string> = {}
 
 describe('what a being reaches', () => {
   let home: string
@@ -51,7 +52,8 @@ describe('what a being reaches', () => {
       broadcast: () => {}, broadcastState: (id: string) => door.stateChanged(stateOf(id)!), write: (id: string) => { typed.push(id) },
     } as unknown as SlotPort)
     api = door.apiFor('probe', new DisposableStore())
-    api.desks.useAgentDesks({ commands: (id) => Object.keys(OWNERS).filter((d) => OWNERS[d] === id), lastUsed: () => undefined, opened: () => {}, mayOpen: () => true, ownerOf: (d) => OWNERS[d] })
+    const agents = { commands: (id: string) => Object.keys(OWNERS).filter((d) => OWNERS[d] === id), lastUsed: () => undefined, opened: () => {}, mayOpen: () => true, ownerOf: (d: string) => OWNERS[d], paneOwnerOf: (p: string) => PANE_OWNERS[p] }
+    api.desks.useAgentDesks(agents)
     await door.desks.handleMap({ t: 'desk-map', id: 1, map: MAP }, { client: 'app' })
     for (const d of MAP.desks) await api.objects.set('desk', d.id, 'k', d.id)
   })
@@ -75,6 +77,18 @@ describe('what a being reaches', () => {
     const off = door.reach.teach('channel', (being, id) => being === ANA && id === 'x')
     assert.deepEqual([api.reach.sees(ANA, { kind: 'channel', id: 'x' }), api.reach.sees(BIA, { kind: 'channel', id: 'x' })], [true, false])
     off.dispose()
+  })
+
+  test('a pane given to it is seen while it owns it, not the desk around it nor its other panes; one of its desk given to another stays', () => {
+    const look = (being: string) => as(being, () => ({ slots: api.slots.list().map((s) => s.slotId), desks: api.desks.map()?.desks.map((d) => d.id), desk: api.slots.get('pb1')?.desk?.id, deskOf: api.desks.deskOf('pb1')?.id }))
+    const before = look(ANA)
+    assert.deepEqual(before, { slots: ['pa1', 'pa2', 'born'], desks: ['a1', 'a2'], desk: undefined, deskOf: undefined })
+    PANE_OWNERS.pb1 = ANA
+    assert.deepEqual(look(ANA), { ...before, slots: ['pa1', 'pa2', 'pb1', 'born'] })
+    assert.deepEqual(look(BIA), { slots: ['pb1', 'born'], desks: ['b1'], desk: 'b1', deskOf: 'b1' }, 'the desk is still hers')
+    delete PANE_OWNERS.pb1
+    assert.deepEqual(look(ANA), before)
+    assert.equal(api.reach.sees(ANA, { kind: 'pane', id: 'pb1' }), false)
   })
 
   test('in its call the services show only that; outside, everything', async () => {
@@ -137,7 +151,7 @@ describe('the kind person', () => {
       const reach = new Reach()
       teachCore(reach, {
         recordOf: (id) => registry.reachOf(id), deskExists: () => true, ownerOf: () => undefined,
-        paneExists: () => true, deskOf: () => undefined, openerOf: () => undefined,
+        paneExists: () => true, deskOf: () => undefined, openerOf: () => undefined, paneOwnerOf: () => undefined,
       })
       const is = (id: string, what = 'person'): boolean => reach.sees(id, { kind: 'person', id: what })
       await registry.add('Total', { desks: 'all', house: 'yes' })

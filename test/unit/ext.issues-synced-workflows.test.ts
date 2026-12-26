@@ -294,10 +294,15 @@ test('importWorkflows: today\'s files and the removed ones, once; the original i
 })
 
 describe('the tab of the workflow', () => {
-  const settle = async (): Promise<void> => { for (let i = 0; i < 6; i++) await new Promise((r) => setTimeout(r, 20)) }
   async function tab(s: Side, id: string) {
     const ctx = { workflows: s.w, slots: { get: () => undefined, list: () => [] }, channels: async () => ({ nameOf: () => 'Guga' }), store: { useCounts: async () => new Map() } } as unknown as IssuesCtx
-    const ask = (name: string, a: object) => ISSUE_REQUESTS.find(([n]) => n === name)![1](ctx, GUGA, a)
+    let asking = 0
+    const ask = async (name: string, a: object): Promise<unknown> => {
+      asking++
+      try { return await ISSUE_REQUESTS.find(([n]) => n === name)![1](ctx, GUGA, a) } finally { asking-- }
+    }
+    /** Every request of the tab was answered, and what it did with the answers asked for nothing more. */
+    const settle = async (): Promise<void> => { do await new Promise((r) => { setImmediate(r) }); while (asking > 0) }
     const client = {
       workflowRead: (shared: string) => ask('workflow', { op: 'read', shared }), conflicts: async (issue: string) => (await ask('conflicts', { issue }) as { conflicts: Conflict[] }).conflicts,
       choose: (issue: string, c: Conflict, choice: string) => ask('choose', { issue, conflict: c.id, shown: c.shown, choice }), onWorkflowsChanged: () => ({ dispose: () => {} }),

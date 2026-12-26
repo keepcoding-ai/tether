@@ -13,7 +13,7 @@ const client = new BeingClient({
   onEvent: async (event) => {},  // { id, at, kind, origin, target?, open?, from?, body?, data? }
   onGap: async (gap) => {},      // { asked, oldest, reason }: events were lost on the server
   onReplaced: () => {},          // another client took this being: this one stopped
-  onState: (state, reason) => {},
+  onState: (state, reason) => {}, // 'refused': who answers did not prove to be the tether; the key was not sent
 })
 await client.start()             // resolves when online
 const found = await client.call('find', { query: 'create desk' })      // what the tether can do, by words
@@ -31,10 +31,29 @@ The tools are always these three. `structuredContent` of `run` is `{ ok: true, o
 
 - `endpoint.json` `{ v: 1, url }` and the key file are read again at every reconnect. Route: `<url>/mcp/<beingId>`.
 - Every request carries `Authorization: Bearer <key>`. The key is a secret: never log it.
+- Before each connection, prove the server (next section); never follow a redirect.
 - MCP Streamable HTTP, 2025-06-18: `initialize`, `mcp-session-id`, `notifications/initialized`, `tools/*`.
 - GET `accept: text/event-stream` with `Last-Event-ID`; each SSE `id:` is the cursor, also on frames without data.
 - Notifications: `notifications/tether/event`, `.../gap`, `.../replaced` (do not reconnect).
 - A server comment every 20 s; 45 s of silence drops the link. 404: new session. 401: retried.
+
+## Proof of the server
+
+`endpoint.json` outlives a crash, and another program may then hold the port. So before every connection (the first and each
+reconnect, after reading the address again), with no key in the request:
+
+1. `POST <url>/mcp/<beingId>/proof`, `content-type: application/json`, body `{ "nonce": cn }`: 32 fresh random bytes in lowercase hex.
+2. The answer is 200 `{ "nonce": sn, "proof": p }`, both 64 lowercase hex digits.
+3. Expect `p = hex(HMAC-SHA256(k, m))`, where `k` is the raw 32 bytes of `sha256(key text, trimmed)` and `m` is
+   `"tether-being-server\n" + beingId + "\n" + port + "\n" + cn + "\n" + sn`; `port` is the one you dialed, in decimal.
+4. Compare in constant time. Only if equal send the key, to that same origin. Anything else (another status, a redirect, a
+   timeout): do not send it, wait, read the address again. A 401 or 404 here is a tether too old to prove itself.
+
+Dial `127.0.0.1` when the address says `localhost`: the tether does not listen on `::1`, and another program could, on the same
+port.
+
+Limits. Who can read `beings.json` has the digest and can pass for the server. The proof is of the moment it is made and
+it does not encrypt.
 
 ## Reach
 
@@ -43,7 +62,7 @@ desk and the tether itself, which is all the power the person has in it. `--isol
 desks and the panes in them.
 
 The record isolates a well-behaved being. It is no fence against one that wants to get around it: a program of the same account
-can do whatever that account can. Real isolation asks for another operating system account or a container.
+can do whatever that account can. Real isolation asks for another operating system account.
 
 ## Lab bench
 `node clients/being/bench.mjs --root <dir> --being "Lab One"` (from a tether tree with `app/dist` built) runs the app,

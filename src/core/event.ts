@@ -37,14 +37,14 @@ export interface TetherEvent {
   raw?: unknown
 }
 
-/** Who created a slot. `person`: the user (the app, the CLI, the portal). `agent`: through the agent door, or a CLI call that names a known agent slot. */
+/** Who created a slot. `person`: the user (the app, the CLI, the portal). `agent`: through the agent door, by a command it ran in the app, or a CLI call that names a known agent slot. */
 export interface SlotCreator {
   kind: 'person' | 'agent'
-  /** Agent: the extension that created it (door) or 'cli'. */
+  /** Agent: the extension that created it (door), 'cli', or 'app' (a command of the app). */
   ext?: string
-  /** Agent: the slot the agent runs in, when known. */
+  /** Agent: the slot the agent runs in, when known; a being's id. */
   slotId?: string
-  /** Agent: that slot's name when it was created. */
+  /** Agent: its name when it was created. */
   name?: string
 }
 

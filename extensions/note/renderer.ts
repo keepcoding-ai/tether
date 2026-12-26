@@ -605,6 +605,8 @@ export function activate(ui: TetherUi): IDisposable[] {
     note: pane => notes.get(pane),
     noteByPath,
     read: path => ipc.invoke('read', path),
+    hasDesk: deskId => ui.desks.list().some(d => d.id === deskId),
+    create: note => ipc.invoke('create', note),
     openOnDesk: (path, deskId) => {
       const born = ui.panes.openOnDesk(notePanelOptions(path), deskId)
       if (born) ui.layout.scheduleSave()
@@ -621,7 +623,9 @@ export function activate(ui: TetherUi): IDisposable[] {
     languages: () => languageChoices(monaco.languages.getLanguages().map(l => l.id)),
   })
   subs.push(
-    ui.commands.registerCommand('note.new', () => newNote()),
+    ui.commands.registerCommand('note.new', withInput(acts.create, () => newNote())),
+    ui.commands.registerCommand('note.write', withInput(acts.write, () => {})),
+    ui.commands.registerCommand('note.read', withInput(acts.read, () => {})),
     ui.commands.registerCommand('note.open', withInput(acts.open, () => openNote())),
     ui.commands.registerCommand('markdown.preview', () => { openPreview({ side: false }) }),
     ui.commands.registerCommand('markdown.preview.side', () => { openPreview({ side: true }) }),

@@ -1,7 +1,7 @@
 // A window with only the commands an extension registers, for the tests of what an agent runs: the manifest's commands and the
 // ones registered in code reach the app's own registry, and run through the app's own door (app/renderer/window-functions.ts).
 import assert from 'node:assert/strict'
-import { commandFromContribution, CommandRegistry, type Command, type RunSource } from '../../app/renderer/commands.ts'
+import { commandFromContribution, CommandRegistry, type Command, type RunContext, type RunSource } from '../../app/renderer/commands.ts'
 import { commandFunction, runCommandFunction } from '../../app/renderer/window-functions.ts'
 import type { FunctionInfo, FunctionResult } from '../../app/shared/functions.ts'
 import { PERSONS_POWER } from '../../extensions/command-input.ts'
@@ -16,7 +16,7 @@ export function windowOf(manifest: ExtensionManifest) {
   const declared = new Map((manifest.contributes?.commands ?? []).map(c => [c.command, c]))
   const dispose = (): void => {}
   const commands = {
-    registerCommand: (id: string, run: (source?: RunSource, arg?: unknown) => unknown) => {
+    registerCommand: (id: string, run: (source?: RunSource, arg?: unknown, ctx?: RunContext) => unknown) => {
       const c = declared.get(id)
       assert.ok(c, `${id} is in the manifest`)
       registry.register(commandFromContribution(c, run))
@@ -24,12 +24,12 @@ export function windowOf(manifest: ExtensionManifest) {
     },
     register: (...list: Command[]) => { registry.register(...list); return { dispose } },
     ids: () => registry.all().map(c => c.id),
-    run: (id: string, arg?: unknown) => registry.get(id)?.run('menu', arg),
+    run: (id: string, arg?: unknown, ctx?: RunContext) => registry.get(id)?.run('menu', arg, ctx),
   }
   return {
     commands, registry,
     info: (id: string): FunctionInfo => commandFunction(registry.get(id)!),
-    /** An agent runs it: the input is checked as tetherd does, then the window runs the command. */
+    /** An agent runs it, in the call `c`: the input is checked as tetherd does, then the window runs the command. */
     agent: async (id: string, input: Record<string, unknown>, settleMs = 5_000): Promise<FunctionResult> => {
       const c = registry.get(id)
       assert.ok(c, `${id} is registered`)

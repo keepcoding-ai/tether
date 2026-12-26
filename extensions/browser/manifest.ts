@@ -4,6 +4,7 @@
 // The vendored server (vendor/tether-browser/) and the gatekeeper, the network and the real tab come in later slices.
 // Ids (desk, pad, pane type, settings) are saved in layout.json and settings.json and never change.
 import type { ExtensionManifest } from '../types.ts'
+import { NEW_TAB_INPUT } from './agent-acts.ts'
 
 export const DESK_ID = 'browser.desk'
 /** What the person reads on the desk's pill; `ui.panes.describe(..).place` of a tab in it is this text, so the renderer compares with it. */
@@ -26,7 +27,13 @@ export const manifest: ExtensionManifest = {
   hosts: ['renderer', 'main', 'daemon'],
   contributes: {
     commands: [
-      { command: NEW_TAB_COMMAND_ID, title: 'Navegador: nova guia', category: 'Navegador', icon: 'plus', secret: true, scope: 'house' },
+      // Not `secret`: that would keep the answer and the reason from the caller. The address stays out of tetherd's log because
+      // only a function with a `houseEffect` has its input logged: this one declares none.
+      {
+        command: NEW_TAB_COMMAND_ID, title: 'Navegador: nova guia', category: 'Navegador', icon: 'plus', scope: 'house',
+        description: 'Use it to show the person a web page in a tab of her own, with the accounts she is logged in to there. It answers once the tab is there, before the page has loaded; the tab is hers, and an agent does not drive it.',
+        input: NEW_TAB_INPUT, targets: { desk: 'desk' },
+      },
       { command: REOPEN_LAST_COMMAND_ID, title: 'Navegador: reabrir a última guia sua', category: 'Navegador', icon: 'arrow-counter-clockwise', scope: 'house' },
     ],
     paneTypes: [{

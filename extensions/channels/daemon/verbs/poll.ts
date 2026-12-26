@@ -3,10 +3,11 @@
 // everyone called voted or the deadline passed. Each agent called gets the request once; the result reaches me when it closes.
 import { MISSING_TEXT, parsePollTimeout, POLL_TIMEOUT_DEFAULT_MS } from '../../rules.ts'
 import { isBroadcast } from '../../rules.ts'
-import { CANAL_PROP, clockText, ok, optStrings, refOf, refuse, resolveChannel, settle, TARGET_PROP, wantString, whoByRef, type VerbDef } from './common.ts'
+import { actorOf, CANAL_PROP, clockText, ok, optStrings, refOf, refuse, resolveChannel, settle, TARGET_PROP, wantString, whoByRef, type VerbDef } from './common.ts'
 
 export const pollVerb: VerbDef = {
   name: 'poll',
+  beings: true,
   description: 'Open a poll to get an answer from each member by a deadline, instead of asking in a message. Without `options` it is ok / não ok; with 2 to 6 `options`, a single choice. `to` names who is called (default: every agent member but you; the person only when named, as `usuário`). `timeout`: 1m to 24h, default 10m. One open poll per author per channel, 3 per channel; who owes a vote there votes first. In a broadcast (`!`) only its owner opens one, with `target` in place of `to`.',
   help: 'Abre uma enquete (--options A --options B, --to nome, --timeout 10m).',
   input: {
@@ -24,7 +25,7 @@ export const pollVerb: VerbDef = {
   },
   positional: ['canal', 'question'],
   async run(deps, caller, args) {
-    const ch = resolveChannel(deps, wantString(args, 'canal'))
+    const ch = resolveChannel(deps, caller, wantString(args, 'canal'))
     const question = wantString(args, 'question')
     const options = optStrings(args, 'options')
     const raw = args.timeout
@@ -41,7 +42,8 @@ export const pollVerb: VerbDef = {
     const mode = args.mode === undefined || args.mode === null || args.mode === '' ? undefined : args.mode
     if (mode !== undefined && mode !== 'closed' && mode !== 'open') refuse('bad-request', 'mode: closed ou open')
     if (mode !== undefined && !isBroadcast(ch)) refuse('bad-request', 'mode é só de um broadcast')
-    const done = settle(await deps.channels.poll(caller.slotId, ch.id, { question, ...(options ? { options } : {}), ...(to ? { to } : {}), ...(target !== undefined ? { target: target as never } : {}), ...(mode !== undefined ? { mode: mode as 'closed' | 'open' } : {}), timeoutMs }), {
+    const as = actorOf(deps, caller, ch)
+    const done = settle(await deps.channels.poll(as.who, ch.id, { ...as.via, question, ...(options ? { options } : {}), ...(to ? { to } : {}), ...(target !== undefined ? { target: target as never } : {}), ...(mode !== undefined ? { mode: mode as 'closed' | 'open' } : {}), timeoutMs }), {
       limit: 'enquetes abertas demais: 1 por autor e 3 por canal; espere uma fechar',
       'slow-down': 'enquetes demais em pouco tempo: 5 por hora neste canal',
       'bad-request': 'pergunta vazia, opções fora de 2 a 6 (vazias ou repetidas) ou prazo fora de 1m a 24h',
