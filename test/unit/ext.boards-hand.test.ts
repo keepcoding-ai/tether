@@ -14,6 +14,7 @@ import { readBoard } from '../../extensions/boards/schema.ts'
 import { ManyFlow } from '../../extensions/boards/renderer/many-flow.ts'
 import { fsIo } from '../../src/daemon/ext-io.ts'
 import type { TetherDaemon } from '../../src/daemon/ext-api.ts'
+import { removeAll } from './temp-homes.ts'
 
 const mk = (id: string, o: Partial<Summary> = {}): Summary => ({
   id, number: Number(id.replace(/\D/g, '')) || 1, title: `T ${id}`, stage: 'doing', to: 'user', toName: 'você', openedBy: 'user', openedByName: 'você', tags: [], created: '2026-12-01T10:00:00.000Z', updated: '2026-12-12T10:00:00.000Z',
@@ -144,7 +145,7 @@ describe('undo takes the hand-over all back', () => {
 
 describe('the daemon: the record and the one notice', () => {
   const homes: string[] = []
-  after(async () => { for (const h of homes) await fsIo.rm(h) })
+  after(() => removeAll(homes))
   type Handler = (args: unknown, ctx: { client?: string; conn?: number }) => Promise<any>
   async function setup() {
     const home = await mkdtemp(join(tmpdir(), 'tether-boards-hand-'))

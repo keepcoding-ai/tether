@@ -19,9 +19,10 @@ import { openWorkflows } from '../../extensions/issues/daemon/workflows.ts'
 import type { Conflict } from '../../extensions/issues/conflict-rules.ts'
 import { ARGS } from '../../extensions/issues/schema.ts'
 import { WorkflowPane, type WorkflowHost } from '../../extensions/issues/renderer/workflow-pane.ts'
+import { removeAll } from './temp-homes.ts'
 
 const dirs: string[] = []
-after(async () => { for (const d of dirs) await fsIo.rm(d) })
+after(() => removeAll(dirs))
 const temp = async (): Promise<string> => { const d = await mkdtemp(join(tmpdir(), 'tether-synced-wf-')); dirs.push(d); return d }
 
 interface Side { m: Machine; w: SyncedWorkflows; events: object[]; logs: string[]; restart(): void }

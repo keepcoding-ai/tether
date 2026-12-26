@@ -17,6 +17,7 @@ import { openIssuesStore } from '../../extensions/issues/daemon/store.ts'
 import { registerIssueVerbs } from '../../extensions/issues/daemon/verbs.ts'
 import { openWorkflows } from '../../extensions/issues/daemon/workflows.ts'
 import { assertRefused, codeOf, data, doorFor, failsClosed, sweep, type Gated } from './not-proven-rig.ts'
+import { removeAll } from './temp-homes.ts'
 
 const A = 'a1', B = 'b1'
 const NAMES: Record<string, string> = { a1: 'ana', b1: 'bia' }
@@ -27,7 +28,7 @@ const PROOF = ['create', 'set', 'order', 'hand']
 const ARGS: Record<string, Record<string, unknown>> = { create: { name: 'x' }, order: { ids: ['#1'] }, hand: { agent: 'bia' } }
 
 const homes: string[] = []
-after(async () => { for (const h of homes) await fsIo.rm(h) })
+after(() => removeAll(homes))
 
 describe('boards: without the proof of identity only reading runs', () => {
   let door: ReturnType<typeof doorFor>

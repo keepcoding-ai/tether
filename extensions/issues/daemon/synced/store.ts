@@ -809,6 +809,8 @@ export function openSyncedIssuesStore(opts: SyncedStoreOptions): SyncedIssuesSto
       listening.dispose()
       sending.dispose()
       if (!await ready.then(() => true, () => false)) return
+      // The number it is giving is given before another store opens over this home: each one goes on from what the last left on the disk.
+      await queue('\0numbers', async () => {})
       await news?.flush()
       await writeIndex(true)
     },

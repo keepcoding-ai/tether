@@ -12,9 +12,10 @@ import * as ops from '../../extensions/issues/daemon/ops.ts'
 import { registerIssueVerbs } from '../../extensions/issues/daemon/verbs.ts'
 import { noticesOf } from '../../extensions/issues/rules.ts'
 import { openIssuesStore } from './issues-record.ts'
+import { removeAll } from './temp-homes.ts'
 
 const homes: string[] = []
-after(async () => { for (const h of homes) await fsIo.rm(h) })
+after(() => removeAll(homes))
 const slot = (slotId: string, name: string): SlotState => ({ slotId, name, kind: 'claude', cwd: 'C:/x', status: 'running' }) as unknown as SlotState
 const data = (r: VerbResult): Record<string, any> => r.data as Record<string, any>
 

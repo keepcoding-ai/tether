@@ -36,7 +36,7 @@ const gone = (path: string): Error => Object.assign(new Error(`ENOENT: ${path}`)
 
 export function memoryMachine(id: string): MemoryMachine {
   const home = mkdtempSync(join(tmpdir(), 'tether-memory-'))
-  process.on('exit', () => rmSync(home, { recursive: true, force: true }))
+  process.on('exit', () => rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }))
   const folder = join(home, 'sync', 'extensions', 'issues')
   const [mine, own] = [new Map<string, Buffer>(), new Map<string, { text: string; mtimeMs: number }>()]
   const bases = new WeakMap<MemoryMachine, Map<string, Buffer>>()

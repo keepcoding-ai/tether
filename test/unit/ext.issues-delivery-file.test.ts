@@ -15,10 +15,11 @@ import { IssueError } from '../../extensions/issues/rules.ts'
 import { ready } from './issues-pass-rig.ts'
 import { IssueEvent, readArgs, type ArgsOf } from '../../extensions/issues/schema.ts'
 import { openIssuesStore, todayOnly } from './issues-record.ts'
+import { removeAll } from './temp-homes.ts'
 
 const homes: string[] = []
 const stores: Array<ops.IssuesCtx['store']> = []
-after(async () => { for (const s of stores) await s.dispose(); for (const h of homes) await fsIo.rm(h) })
+after(async () => { for (const s of stores) await s.dispose(); await removeAll(homes) })
 
 const ANA = { id: 'a1', name: 'ana' }
 const GUGA = { id: 'user', name: 'Guga' }

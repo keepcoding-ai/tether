@@ -15,6 +15,7 @@ import { IssueError } from '../../extensions/issues/rules.ts'
 import { IssueEvent } from '../../extensions/issues/schema.ts'
 import type { Machine } from './synced-machine.ts'
 import { memoryMachine } from './synced-memory.ts'
+import { removeAll } from './temp-homes.ts'
 
 export const GUGA = { id: 'user', name: 'Guga' }
 export const ANA = { id: 'a1', name: 'Ana Júlia' }
@@ -42,7 +43,7 @@ export interface StoreHome {
 export interface Kit { name: string; home(): Promise<StoreHome> }
 
 const homes: string[] = []
-after(async () => { for (const h of homes) await fsIo.rm(h) })
+after(() => removeAll(homes))
 
 export function wired<S extends IssuesStore>(o: OpenOptions, make: (common: Pick<StoreOptions, 'now' | 'random' | 'log' | 'ask'>) => S, writes: string[]): Opened<S> {
   const logs: string[] = []

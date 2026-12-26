@@ -21,9 +21,10 @@ import type { IssueDocument } from '../../extensions/issues/schema.ts'
 import { bornDescription, changeBody, linkWhy } from '../../extensions/issues/vision-acts.ts'
 import { readVision } from '../../extensions/issues/vision-rules.ts'
 import { openIssuesStore, TRAVELS, writeDescription } from './issues-record.ts'
+import { removeAll } from './temp-homes.ts'
 
 const homes: string[] = []
-after(async () => { for (const h of homes) await fsIo.rm(h) })
+after(() => removeAll(homes))
 
 const slot = (slotId: string, name: string): SlotState => ({ slotId, name, kind: 'claude', cwd: 'C:/x', status: 'running' }) as unknown as SlotState
 const SLOTS = [slot('a1', 'ana'), slot('b1', 'bia')]

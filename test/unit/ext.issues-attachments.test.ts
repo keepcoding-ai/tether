@@ -16,9 +16,10 @@ import { MAX_LOOSE, widestBlock } from '../../extensions/issues/renderer/menu-gr
 import type { IssueAttachment, IssueDocument } from '../../extensions/issues/schema.ts'
 import { FNode } from './issues-pane-rig.ts'
 import { openIssuesStore, pathsOf, TRAVELS } from './issues-record.ts'
+import { removeAll } from './temp-homes.ts'
 
 const homes: string[] = []
-after(async () => { for (const h of homes) await fsIo.rm(h) })
+after(() => removeAll(homes))
 
 const code = (c: string, words?: RegExp) => (e: unknown): boolean => e instanceof IssueError && e.code === c && (words === undefined || words.test(e.message))
 const ANA = { id: 'a1', name: 'ana' }

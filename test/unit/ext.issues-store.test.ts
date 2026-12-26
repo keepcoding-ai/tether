@@ -15,9 +15,10 @@ import { applyItem, askQuestion } from '../../extensions/issues/item-rules.ts'
 import { endHolds } from '../../extensions/issues/hold-rules.ts'
 import { closeIssue, IssueError, pauseIssue, reopenIssue, resumeIssue, setIssue, takeBackToPlanning } from '../../extensions/issues/rules.ts'
 import { IssueEvent, type Stage, type Summary } from '../../extensions/issues/schema.ts'
+import { removeAll } from './temp-homes.ts'
 
 const homes: string[] = []
-after(async () => { for (const h of homes) await fsIo.rm(h) })
+after(() => removeAll(homes))
 
 const GUGA = { id: 'user', name: 'Guga' }
 const ANA = { id: 'a1', name: 'Ana Júlia' }

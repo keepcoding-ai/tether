@@ -26,7 +26,7 @@ import { paneTitle } from '../../extensions/issues/renderer/pane-rules.ts'
 import { closeIssue, noticesOf, resumeIssue, setIssue } from '../../extensions/issues/rules.ts'
 import { applyUsed } from '../../extensions/issues/used-rules.ts'
 import { issueNamed, issueNo, issueRef, issueSpoken, issueThe, issueTitled } from '../../extensions/issues/words.ts'
-import type { DaemonIo } from '../../src/daemon/ext-api.ts'
+import type { DaemonIo, DaemonSynced } from '../../src/daemon/ext-api.ts'
 import { fsIo } from '../../src/daemon/ext-io.ts'
 import { ANA, BIA, code, create, GUGA, openOn, sorted } from './issues-store-kits.ts'
 import { machine, type Machine } from './synced-machine.ts'
@@ -189,9 +189,31 @@ describe('the numbers that come from before', () => {
 
 describe('an issue born without a number', () => {
   /** A store with its own numbers; opened again it is after a restart. */
-  const openWith = (m: Machine, o: { hour?: number; seed?: number } = {}) => {
-    const synced = m.restart()
-    return openOn(m, { last: 0 }, { ...o, synced, numbers: openBlockNumbers({ io: fsIo, synced, home: m.home }) })
+  const openWith = (m: Machine, o: { hour?: number; seed?: number; io?: DaemonIo; over?: (s: DaemonSynced) => DaemonSynced } = {}) => {
+    const { io = fsIo, over = (s: DaemonSynced) => s, ...rest } = o
+    const synced = over(m.restart())
+    return openOn({ home: m.home, restart: () => m.restart(), io }, { last: 0 }, { ...rest, synced, numbers: openBlockNumbers({ io, synced, home: m.home }) })
+  }
+
+  /** The disk of a tether that dies as it goes to write in the folder that travels: neither that nor anything it asks after is done or answered. */
+  function mortal() {
+    let dead = false
+    let died!: (path: string) => void
+    const cut = new Promise<string>((r) => { died = r })
+    const never = new Promise<never>(() => {})
+    const going = new Set<Promise<unknown>>()
+    const over = <T extends object>(on: T, writes: readonly string[] = []): T => Object.fromEntries(Object.entries(on).map(([key, f]) => [key, typeof f !== 'function' ? f : (...a: unknown[]) => {
+      if (!dead && writes.includes(key)) { dead = true; died(String(key === 'writeNew' ? [...a[0] as Iterable<[string]>][0]![0] : a[0])) }
+      if (dead) return never
+      const r: unknown = f(...a)
+      if (r instanceof Promise) { const p = r.catch(() => undefined).finally(() => going.delete(p)); going.add(p) }
+      return r
+    }])) as T
+    return {
+      io: over(fsIo), over: (s: DaemonSynced) => over(s, ['write', 'writeNew', 'appendLine']),
+      /** The path it was going to write, once what was on its way to the disk is there. */
+      dead: async (): Promise<string> => { const path = await cut; await Promise.all(going); return path },
+    }
   }
 
   test('gets it when everything was sent, once and with one event, and only where it was born; it then arrives on the other machine', async () => {
@@ -229,11 +251,9 @@ describe('an issue born without a number', () => {
     await a.s.dispose()
     m.restart()
     await m.sent()
-    const b = openWith(m, { hour: 9, seed: 50 })
-    let cut = ''
-    m.beforeWrite(({ path }) => { cut = path; throw new Error('caiu') })
-    await b.s.sent()
-    assert.match(cut, /numero\.json$/, 'the first write of the start is the number of the one that waits')
+    const { io, over, dead } = mortal()
+    openWith(m, { hour: 9, seed: 50, io, over })
+    assert.match(await dead(), /numero\.json$/, 'the first write of the start is the number of the one that waits')
     const c = openWith(m, { hour: 10, seed: 90 })
     await c.s.sent()
     const number = c.s.numberOf(id)!
@@ -242,6 +262,39 @@ describe('an issue born without a number', () => {
     await c.s.sent()
     assert.equal(await readFile(join(m.folder, 'registros', id, 'partes', 'numero.json'), 'utf8'), text)
     assert.ok((await create(c.s, 'a seguinte')).issue.number > number)
+  })
+
+  test('closed while it gives one, it is closed only when that one is given: who opens after, in the same tether, never gives it again', async () => {
+    const m = machine('machine-a')
+    const first = openWith(m)
+    const { issue: { id } } = await create(first.s, 'espera')
+    await first.s.sent()
+    await first.s.dispose()
+    m.restart()
+    await m.sent()
+    let go!: () => void
+    let asked!: () => void
+    const [held, reached] = [new Promise<void>((r) => { go = r }), new Promise<void>((r) => { asked = r })]
+    const a = openWith(m, { hour: 9, seed: 50, io: { ...fsIo, writeTextAtomic: async (path, text) => { if (path.endsWith('numeros.json')) { asked(); await held } await fsIo.writeTextAtomic(path, text) } } })
+    await reached
+    let closed = false
+    const closing = a.s.dispose().then(() => { closed = true })
+    await new Promise((r) => setTimeout(r, 100))
+    const early = closed
+    // The one that opens is slow to give the waiting issue a number itself.
+    let slow!: () => void
+    const wait = new Promise<void>((r) => { slow = r })
+    const over = (s: DaemonSynced): DaemonSynced => ({ ...s, write: async (path, ...more) => { if (path.endsWith('/numero.json')) await wait; return s.write(path, ...more) } })
+    const opened = async () => { const c = openWith(m, { hour: 10, seed: 90, over }); return (await create(c.s, 'a seguinte')).issue.number }
+    const next = early ? await opened() : undefined
+    go()
+    await closing
+    const number = next ?? await opened()
+    await a.s.sent()
+    const given = JSON.parse(await readFile(join(m.folder, 'registros', id, 'partes', 'numero.json'), 'utf8')) as { number: number }
+    slow()
+    assert.notEqual(number, given.number, 'one number for two issues')
+    assert.deepEqual([early, given.number, number], [false, 1, 2])
   })
 
   test('a step that waits for it says its number as soon as it has one', async () => {

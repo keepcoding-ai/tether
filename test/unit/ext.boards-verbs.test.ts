@@ -17,9 +17,10 @@ import { VERB_ARGS } from '../../extensions/boards/schema.ts'
 import type { IssuesDoor } from '../../extensions/issues/daemon.ts'
 import type { ListPage, ListQuery } from '../../extensions/issues/daemon/store.ts'
 import type { Summary } from '../../extensions/issues/schema.ts'
+import { removeAll } from './temp-homes.ts'
 
 const homes: string[] = []
-after(async () => { for (const h of homes) await fsIo.rm(h) })
+after(() => removeAll(homes))
 
 const NOW = new Date(2026, 11, 12, 15).getTime()
 const sum = (n: number, stage: Summary['stage'], o: Partial<Summary> = {}): Summary => ({
