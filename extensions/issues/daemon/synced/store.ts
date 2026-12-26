@@ -48,7 +48,7 @@ import { openLocalArea, type Dated, type IssueLocal } from './local.ts'
 import { IssueMemory } from './memory.ts'
 import { openNews, type News, type TellNews } from './news.ts'
 import { NUMBERS, type InUse, type IssueNumbers } from './numbers.ts'
-import { changesOf, marksIn, openView, partName, placed, type After, type PlaceNames, type View } from './view.ts'
+import { changesOf, marksIn, openView, partName, placed, placeOut, type After, type PlaceNames, type View } from './view.ts'
 
 /** Issues read together at start; the files of all of them share the lane of folder.ts. */
 const BOOT_CONCURRENCY = 16
@@ -639,15 +639,14 @@ export function openSyncedIssuesStore(opts: SyncedStoreOptions): SyncedIssuesSto
       // Nothing refuses it any more: a number is taken only now.
       const issue: Issue = { ...markStarted(born, empty, doc, stamp.at), number: (await opts.numbers?.next(inUse)) ?? 0 }
       const { desk, channel, ...bare } = issue
-      const deskName = desk === undefined ? undefined : names.desk?.(desk) || desk
-      const channelName = channel === undefined ? undefined : names.channel?.(channel)
+      const where = placeOut({ channel, desk }, names, machine)
       const here: Here = { machine, mark: machineMark(machine) }
       const made = split({
-        issue: { ...bare, ...(channel === undefined ? {} : { channel }), ...(deskName === undefined ? {} : { desk: deskName }) }, description: input.description ?? '', doc,
-        names: { ...(channelName ? { [channel!]: channelName } : {}), ...(deskName === undefined ? {} : { [deskName]: deskName }) },
+        issue: { ...bare, ...where.issue }, description: input.description ?? '', doc,
+        names: where.names,
       }, here)
       const parts = placed(made.parts)
-      const kept: IssueLocal = { v: 1, ...made.local, mark: here.mark, ...(desk === undefined ? {} : { desk: { id: desk, name: deskName! } }) }
+      const kept: IssueLocal = { v: 1, ...made.local, mark: here.mark, ...(desk === undefined ? {} : { desk: { id: desk, name: where.deskName! } }) }
       await local.write(id, kept)
       // The record goes last and tells the issue is whole: before it, what is written is nobody's issue.
       const at = (path: string): [string, string] => [folders.path(id, path), parts.get(path)!]

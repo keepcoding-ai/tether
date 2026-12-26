@@ -9,6 +9,7 @@ import { firstHold, stepsByQuestion, stepsWords, whenWords } from './hold-view.t
 import { derivePlan, milestoneCounts, type PlanView } from './plan-walk.ts'
 import { ownerHere, toHere } from './away-rules.ts'
 import { asList } from './wf-origin.ts'
+import { roomWord } from './room-ref.ts'
 import { issueNamed, issueNo, issueRef, issueThe, PAUSE_NAME } from './words.ts'
 import type { ActivityEntry, Deliverable, DeliverableState, Issue, ItemsDoc, Pause, PauseKind, PlanItem, PlanState, Question, List, Section, Stage, Summary, Used } from './schema.ts'
 
@@ -273,9 +274,10 @@ export function setChannel(issue: Issue, channel: string | undefined, names: (id
   const { channel: _was, channelAt: _tied, ...rest } = issue
   const next: Issue = { ...rest, ...(channel ? { channel, channelAt: stamp.at } : {}), ...touched(stamp) }
   const to = channel ? `#${names(channel)}` : ''
-  const was = (id: string): string => { const name = names(id); return name === id ? issue.away?.channel ?? id : name }
-  const from = issue.channel ? `#${was(issue.channel)}` : ''
-  const text = !issue.channel ? `ligou a issue ao canal ${to}` : !channel ? `desligou a issue do canal ${from}` : `trocou a issue do canal ${from} para ${to}`
+  const was = (id: string): string => { const name = names(id); return name === id && issue.away?.channel !== undefined ? roomWord(id, issue.away.channel) : `#${name}` }
+  // "canal da mesa Site" says the word already.
+  const from = issue.channel ? was(issue.channel).replace(/^(?=#)/, 'canal ') : ''
+  const text = !issue.channel ? `ligou a issue ao canal ${to}` : !channel ? `desligou a issue do ${from}` : `trocou a issue do ${from} para ${to}`
   return { issue: next, entries: [entryOf(stamp, 'channel', text)] }
 }
 

@@ -10,7 +10,7 @@ import { ActivityEntry, type Issue, type ItemsDoc } from '../../schema.ts'
 import { diskName, fileBlock, filePart } from './files.ts'
 import { IssueLocal } from './local.ts'
 import { sha256, type Left, type OldIssue } from './migrate-read.ts'
-import { openView, placed, type PlaceNames, type View } from './view.ts'
+import { openView, placed, placeOut, type PlaceNames, type View } from './view.ts'
 
 /** The bytes of an attachment. `was`: the hash they have in the original, when what travels is not all of them. `only`: they stay on this machine. `hidden`: because she said they are a secret. */
 const BundleFile = z.object({ id: z.string(), disk: z.string(), size: z.number(), sha256: z.string(), was: z.string(), name: z.string(), only: z.literal(true).optional(), hidden: z.literal(true).optional() })
@@ -80,16 +80,15 @@ export function buildBundle(old: OldIssue, o: BuildOptions): { bundle: Bundle; l
   const filed = <T extends { file?: string | undefined }>(items: readonly T[]): T[] => items.map((i) => { const id = i.file === undefined ? undefined : idOf(i.file); return id === undefined ? i : { ...i, file: id } })
 
   const { desk, channel, ...bare } = issue
-  const deskName = desk === undefined ? undefined : names.desk?.(desk) || desk
-  const channelName = channel === undefined ? undefined : names.channel?.(channel)
+  const where = placeOut({ channel, desk }, names, machine)
   const mark = machineMark(machine)
   const items = new Set([...doc.questions, ...doc.plan, ...doc.yours, ...doc.deliverables, ...doc.workflow, ...doc.dev, ...doc.used].filter((i) => i.block !== true).map((i) => i.id))
   const made = split({
-    issue: { ...bare, ...(channel === undefined ? {} : { channel }), ...(deskName === undefined ? {} : { desk: deskName }) }, description,
+    issue: { ...bare, ...where.issue }, description,
     doc: { ...doc, deliverables: filed(doc.deliverables), used: filed(doc.used) },
     // The last text of a block that was taken out: split marks it so.
     blocks: new Map([...old.blocks, ...[...old.outBlocks].filter(([id]) => items.has(id))]),
-    names: { ...(channelName ? { [channel!]: channelName } : {}), ...(deskName === undefined ? {} : { [deskName]: deskName }) },
+    names: where.names,
   }, { machine, mark })
   const parts = placed(made.parts)
   const docStamp = { updated: doc.updated, updatedBy: doc.updatedBy, updatedByName: doc.updatedByName }
@@ -118,7 +117,7 @@ export function buildBundle(old: OldIssue, o: BuildOptions): { bundle: Bundle; l
 
   let activity = old.lines.map((l, n) => lineOf(old.id, machine, l, n))
   if (activity.reduce((sum, l) => sum + Buffer.byteLength(l) + 1, 0) > o.max) { activity = []; left.push({ issue: old.id, name: 'activity.jsonl', reason: 'too-big' }) }
-  const local: IssueLocal = { v: 1, ...emptyLocal(), ...made.local, mark, ...(desk === undefined ? {} : { desk: { id: desk, name: deskName! } }) }
+  const local: IssueLocal = { v: 1, ...emptyLocal(), ...made.local, mark, ...(desk === undefined ? {} : { desk: { id: desk, name: where.deskName! } }) }
   return { bundle: { v: 1, id: old.id, number: issue.number, parts: [...parts].sort(([a], [b]) => compare(a, b)), activity, local, files }, left }
 }
 

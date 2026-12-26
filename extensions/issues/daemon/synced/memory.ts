@@ -6,6 +6,7 @@ import type { IssueLocal } from './local.ts'
 import type { Waiting } from './conflicts.ts'
 import type { View } from './view.ts'
 import type { PartProblem } from '../../parts-rules.ts'
+import { isRoomElsewhere } from '../../room-ref.ts'
 import { canReturn, IssueError, parseIssueRef, quoted, type IssueFinder } from '../../rules.ts'
 import type { PlanItem, Stage, Summary, Watch } from '../../schema.ts'
 import { issueNo, STAGE_NAME } from '../../words.ts'
@@ -209,7 +210,7 @@ export class IssueMemory {
 
   /** Without the channel among what is away, when it is here. */
   private placed(s: Summary): Summary {
-    if (s.away?.channel === undefined || (this.o.hasChannel && !this.o.hasChannel(s.channel!))) return s
+    if (s.away?.channel === undefined || isRoomElsewhere(s.channel!) || (this.o.hasChannel && !this.o.hasChannel(s.channel!))) return s
     const { away, ...rest } = s
     const { channel: _, ...others } = away!
     return Object.keys(others).length > 0 ? { ...rest, away: others } : rest

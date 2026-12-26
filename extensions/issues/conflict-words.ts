@@ -3,6 +3,7 @@
 // and no difference is ever left out. Pure.
 import { idOfPath, inOrder, PEOPLE, PLACE, RECORD, RULES, same, STATE, TAGS, TEXT, VISION, NUMBER } from './parts-rules.ts'
 import { holdWords, whenWords } from './hold-view.ts'
+import { isDeskRoom, roomWord } from './room-ref.ts'
 import { backWords } from './rules.ts'
 import type { DeliverableState, Hold, Pause, PauseKind, PlanState, UsedState } from './schema.ts'
 import { asList } from './wf-origin.ts'
@@ -147,7 +148,7 @@ const ISSUE_LINES: Readonly<Record<string, readonly Line[]>> = {
   ],
   [PEOPLE]: [PERSON('Dono', 'owner', 'ownerName', 'ninguém'), PERSON('Para quem é', 'to', 'toName', 'ninguém')],
   [PLACE]: [
-    { label: 'Canal', keys: ['channel', 'channelName'], none: 'nenhum', say: (p, _a, fine) => (p.channel === undefined ? undefined : `#${name(p.channelName, p.channel, fine)}`) },
+    { label: 'Canal', keys: ['channel', 'channelName'], none: 'nenhum', say: (p, _a, fine) => (p.channel === undefined ? undefined : isDeskRoom(String(p.channel)) ? roomWord(String(p.channel), str(p.channelName)) : `#${name(p.channelName, p.channel, fine)}`) },
     { label: 'Mesa', keys: ['deskName', 'desk'], none: 'nenhuma', say: (p) => str(p.deskName) },
     { label: 'No canal desde', keys: ['channelAt'], quiet: true, none: 'sem data', say: (p, _a, fine) => (p.channelAt === undefined ? undefined : when(p.channelAt, fine)) },
   ],

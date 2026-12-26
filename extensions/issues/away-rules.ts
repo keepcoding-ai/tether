@@ -1,6 +1,7 @@
 // What an issue names and this machine does not have: an issue travels between machines, and its agents, its channel, its desk and
 // what it uses stay where they are. `Summary.away` says which of them are elsewhere; here is how every place reads it, in words and
 // in acts. Nothing is erased for being elsewhere: only a new choice made here takes its place. Pure.
+import { isRoomElsewhere, roomWord } from './room-ref.ts'
 import type { Summary } from './schema.ts'
 import { AWAY } from './words.ts'
 
@@ -18,8 +19,9 @@ const named = (name: string | undefined, id: string | undefined, why: string): s
 /** "Codex, não está nesta máquina"; undefined when it is here. */
 export const ownerAway = (s: Owned & { ownerName?: string | undefined }): string | undefined => (s.away?.owner ? named(s.ownerName, s.owner, AWAY.agent) : undefined)
 export const toAway = (s: Meant & { toName?: string | undefined }): string | undefined => (s.away?.to ? named(s.toName, s.to, AWAY.agent) : undefined)
-/** "#obra, não existe nesta máquina". */
-export const channelAway = (s: Pick<Summary, 'away'>): string | undefined => (s.away?.channel === undefined ? undefined : `#${s.away.channel}, ${AWAY.place}`)
+/** "#obra, não existe nesta máquina"; "canal da mesa Site, de outra máquina". */
+export const channelAway = (s: Pick<Summary, 'channel' | 'away'>): string | undefined =>
+  (s.away?.channel === undefined ? undefined : `${roomWord(s.channel ?? '', s.away.channel)}, ${isRoomElsewhere(s.channel ?? '') ? AWAY.room : AWAY.place}`)
 /** "Site, não existe nesta máquina". */
 export const deskAway = (s: Pick<Summary, 'away'>): string | undefined => (s.away?.desk === undefined ? undefined : `${s.away.desk}, ${AWAY.place}`)
 

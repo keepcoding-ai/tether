@@ -38,6 +38,8 @@ describe('the issues of two machines', () => {
     remote = bareRemote(root())
     a = home('a')
     b = home('b')
+    a.withDeskOwners()
+    b.withDeskOwners()
     await Promise.all([a.start(), b.start()])
     ;[{ ana, big }] = await Promise.all([fillEveryKind(a, root()), fillB()])
     ;[hadA, hadB] = [await a.whole(), await b.whole()]
@@ -138,5 +140,37 @@ describe('the issues of two machines', () => {
     const { [big]: now } = await same('the choice on both')
     assert.ok(now!.activity.some((e) => String(e.text).includes('dito em A')), 'the one not chosen is told in the activity')
     for (const m of [a, b]) assert.deepEqual([await m.choices(big), (await m.person('read', { issue: big })).summary.choices], [[], undefined])
+  })
+
+  test('both have a desk-1 with a channel of its own: an issue tied to one never opens the other, on either side', SLOW, async () => {
+    const room = 'desk_desk-1'
+    const sides = [{ m: a, slot: ana, desk: 'Obra de A', title: 'Da mesa de A' }, { m: b, slot: bia, desk: 'Casa de B', title: 'Da mesa de B' }]
+    const tied: { id: string; name: string }[] = []
+    for (const { m, slot, title } of sides) {
+      const name = await m.give('desk-1', slot)
+      tied.push({ id: (await m.verb(slot, 'create', { title, plan: 'Um', channel: room })).issue, name })
+    }
+    assert.notEqual(tied[0]!.name, tied[1]!.name)
+    await both()
+    const said = async (m: IssuesHome, slot: string): Promise<string> => (await m.tool(slot, 'channels_read', { canal: room })).text
+    for (const [i, { m, slot }] of sides.entries()) {
+      const [own, far, there] = [tied[i]!, tied[1 - i]!, sides[1 - i]!]
+      await byTitle(m, there.title)
+      const [mine, theirs] = [(await m.person('read', { issue: own.id })).summary, (await m.person('read', { issue: far.id })).summary]
+      assert.deepEqual([mine.channel, mine.away], [room, undefined])
+      assert.notEqual(theirs.channel, room)
+      assert.equal(theirs.away.channel, there.desk)
+      assert.ok((await m.tool(slot, 'issues_read', { issue: own.id })).text.includes(`canal #${own.name}`))
+      assert.ok((await m.tool(slot, 'issues_read', { issue: far.id })).text.includes(`canal da mesa ${there.desk}, de outra máquina`))
+      assert.deepEqual((await m.person('list', { channel: room })).issues.map((s: Json) => s.id), [own.id])
+      // What is done here to the issue of the other room is said in none here.
+      await m.person('suspend', { issue: far.id, reason: 'espera' })
+      await m.person('resume', { issue: far.id })
+      const heard = await said(m, slot)
+      assert.match(heard, /ligada a este canal/)
+      assert.deepEqual([there.title, far.id, 'suspen'].filter((x) => heard.includes(x)), [], heard)
+    }
+    await both()
+    for (const [i, { m }] of sides.entries()) assert.equal((await m.person('read', { issue: tied[i]!.id })).summary.channel, room, 'and it is still its own')
   })
 })

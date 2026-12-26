@@ -35,7 +35,7 @@ export const issueSaid = (n: number): string => (n > 0 ? String(n) : NO_NUMBER)
 export const issueSpoken = (s: { number: number; title: string }): string => `${ISSUE_WORD.one} ${issueSaid(s.number)}: ${s.title}`
 
 /** What an issue that came from another machine names and this one does not have: said after its name (away-rules.ts). */
-export const AWAY = { agent: 'não está nesta máquina', place: 'não existe nesta máquina', used: 'em uso em outra máquina', lost: 'em uso, e esta máquina não sabe mais onde' } as const
+export const AWAY = { agent: 'não está nesta máquina', place: 'não existe nesta máquina', room: 'de outra máquina', used: 'em uso em outra máquina', lost: 'em uso, e esta máquina não sabe mais onde' } as const
 /** "2 coisas em uso em outra máquina". */
 export const usedAwayCount = (n: number): string => `${n} ${n === 1 ? 'coisa' : 'coisas'} ${AWAY.used}`
 /** "2 coisas ficaram em uso em outra máquina": what closing an issue says of what only the other machine can clean. */

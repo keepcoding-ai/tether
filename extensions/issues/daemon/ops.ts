@@ -133,8 +133,8 @@ async function channelFilter(ctx: IssuesCtx, ref: string): Promise<string> {
 /** The line `read` shows for the issue's channel, read live (never stored): the room, and "(fechado)" when it is closed. */
 export async function channelLine(ctx: IssuesCtx, { channel, away }: Pick<Summary, 'channel' | 'away'>): Promise<string | undefined> {
   if (!channel) return undefined
-  const gone = channelAway({ away })
-  if (gone) return `canal ${gone}`
+  const gone = channelAway({ channel, away })
+  if (gone) return gone.startsWith('#') ? `canal ${gone}` : gone
   const ch = (await ctx.channels())?.store.get(channel)
   return ch ? `canal #${ch.name}${ch.closed ? ' (fechado)' : ''}` : `canal ${channel} (não encontrado; os canais podem estar desligados)`
 }
