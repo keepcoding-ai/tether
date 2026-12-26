@@ -59,6 +59,21 @@ export function pathRefusal(path: string, platform: Platform): Refusal | undefin
 }
 
 /**
+ * The path of one file that is served alone, or undefined when it is not one: a drive's path (`\\?\C:\…` read as it) or a
+ * network share's, `..` resolved, with no device and no stream in its names.
+ */
+export function plainPath(path: string, platform: Platform): string | undefined {
+  if (path.includes('\0')) return undefined
+  if (platform !== 'win32') return pathRefusal(path, platform) === undefined ? posix.resolve(path) : undefined
+  let local = path.replace(/\//g, '\\')
+  if (/^\\\\\?\\[A-Za-z]:\\/.test(local)) local = local.slice(4)
+  if (!LOCAL_WIN32.test(local) && !/^\\\\[A-Za-z0-9._-]*[A-Za-z0-9_-]\\[^\\]/.test(local)) return undefined
+  const full = win32.resolve(local)
+  const names = full.slice(win32.parse(full).root.length).split('\\')
+  return names.some(name => unsafeName(name) !== undefined) ? undefined : full
+}
+
+/**
  * Why a folder may not be opened, or undefined. Its own names may be hidden (worktrees and folders such as `.tmp` are normal
  * places for a page); below it they may not. `homes`: every known path of the person's folder.
  */
