@@ -13,7 +13,7 @@ async function closeSlotless(deps: VerbDeps, caller: VerbCaller, paneId: string,
   if (mode === 'stop') refuseNoConductor(targetOf(deps, paneId), caller, 'esta guia não tem processo para parar; para fechá-la, use mode: forget')
   const why = checkAct(deps, paneId, caller.slotId)
   if (why) refuse(why, 'a guia está com a pessoa agora; nada foi feito')
-  const answer = (await askApp(deps, CLOSE_PANE_EVENT, { pane: paneId } satisfies Omit<ClosePaneEvent, 'ask'>)).state as CloseAnswer
+  const answer = (await askApp(deps, caller, CLOSE_PANE_EVENT, { pane: paneId } satisfies Omit<ClosePaneEvent, 'ask'>)).state as CloseAnswer
   if (answer === 'no-pane') refuse('no-pane', `a guia ${paneId} não está no app`)
   if (answer === 'unsaved') refuse('unsaved', `a guia ${paneId} tem conteúdo que ainda não foi gravado; ela continua aberta`)
   return ok(`Guia ${paneId} fechada.`, { state: 'forgotten' })

@@ -29,7 +29,7 @@ async function suspendPane(deps: VerbDeps, caller: VerbCaller, guia: string) {
   if (slot.status === 'unconfirmed') refuse('unconfirmed', `a sessão da guia ${name} não foi confirmada: sem ela a guia não retoma sozinha, então não suspende; use hibernate`)
   if (slot.status !== 'running') refuse('not-running', `a guia ${name} não está rodando (${slot.status}); não há o que suspender`)
   if (slot.canRestart !== true) refuse('unconfirmed', `a guia ${name} ainda não pode retomar a sessão no lugar (sessão não confirmada, ou reiniciando); tente depois, ou use hibernate`)
-  const answer = (await askApp(deps, SUSPEND_EVENT, { pane: paneId } satisfies Omit<SuspendEvent, 'ask'>)).state as SuspendAnswer | string
+  const answer = (await askApp(deps, caller, SUSPEND_EVENT, { pane: paneId } satisfies Omit<SuspendEvent, 'ask'>)).state as SuspendAnswer | string
   if (answer === 'no-pane') refuse('no-pane', `a guia ${name} não está no app`)
   if (answer === 'cannot') refuse('cannot-suspend', `a guia ${name} não pode ser suspensa agora (terminal, hibernada ou sem sessão para retomar)`)
   const already = answer === 'already'

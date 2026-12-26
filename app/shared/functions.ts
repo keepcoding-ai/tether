@@ -74,7 +74,6 @@ export type FunctionErrorCode =
   | 'invalid-input'    // refused before it ran: `fields` says each problem
   | 'no-app'           // its side of the app is not connected
   | 'app-gone'         // the app left with the call under way: it may or may not have been done
-  | 'timeout'          // the app did not answer in time: it may or may not have been done
   | 'unknown-target'   // refused before it ran: what a field of `targets` names does not exist for this caller
   | 'undeclared-input' // refused before it ran: a field was given to a function that does not declare what it accepts
   | 'other-desk'       // refused before it ran: it acts on the desk on the screen, which is not the caller's
@@ -126,8 +125,7 @@ export const otherDesk = (id: string): { ok: false; code: 'other-desk'; message:
 
 /**
  * Body of `function-result`. `pending`: the caller has its answer and the command goes on (a box is open on the screen); a second
- * result, with no `pending`, says it settled, done or failed, and nobody hears what it says. For a call that already had its
- * answer (deadline) only the settling counts.
+ * result, with no `pending`, says it settled, done or failed, and nobody hears what it says.
  */
 export type FunctionResult = { call: string; pending?: true } & (
   | { ok: true; output: unknown }

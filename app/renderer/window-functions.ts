@@ -7,16 +7,10 @@ import type { Command, CommandRegistry } from './commands.ts'
 export const COMMAND_FUNCTION = 'command.'
 /** How long a command run with no input, or one that opened a box, may take before the call is answered `waiting`: it settles only when the person answers. */
 export const SETTLE_MS = 3_000
-/**
- * How long a command given the input it declares may take: it asks nobody, so its end is worth the wait, for the caller needs
- * what it made. Long enough for a slow machine; under tetherd's own deadline for the app (APP_CALL_MS, src/daemon/functions/registry.ts).
- */
-export const INPUT_SETTLE_MS = 20_000
 /** Registrations closer than this are one offer (an editor that takes the focus registers dozens). */
 export const OFFER_DELAY_MS = 100
 
 const WAITING_NOTE = 'It has not finished: it is open on the person\'s screen, or still working. Nothing more is told about it here.'
-const SLOW_NOTE = 'It is still going on and may yet finish; its result will not be told here. Do not repeat it at once: a repeat may do it a second time. Look first at whether it was done.'
 
 const ANY_ARG: JsonSchema = {
   type: 'object', additionalProperties: false,
@@ -25,7 +19,7 @@ const ANY_ARG: JsonSchema = {
 const OUTPUT: JsonSchema = {
   type: 'object', required: ['outcome'],
   properties: {
-    outcome: { type: 'string', enum: ['ran', 'waiting'], description: 'waiting: it has not finished, and may yet; `note` says more. Do not repeat it at once.' },
+    outcome: { type: 'string', enum: ['ran', 'waiting'], description: 'waiting: it opened a box for the person, or was run with no input and did not end in 3 s. It may yet finish; `note` says more. Do not repeat it at once.' },
     result: { description: 'What the command answered, when it answers something.' },
     note: { type: 'string' },
   },
@@ -65,13 +59,12 @@ const messageOf = (e: unknown): string => (e instanceof Error ? e.message : Stri
 export interface InputWait {
   /** The boxes open on the screen now, each the same object while it stays open. */
   boxes?: (() => readonly unknown[]) | undefined
-  /** Default INPUT_SETTLE_MS. */
-  inputMs?: number | undefined
 }
 
 /**
  * Runs the command of a call and answers it. Never rejects. One that takes longer than `settleMs` is answered `waiting`, with
- * `pending`; given an input it declares, only if a box opened meanwhile (`wait.boxes`: the ones open now), or after `wait.inputMs`.
+ * `pending`; given an input it declares it asks nobody, so its end is waited for, whatever it takes, unless a box opened
+ * meanwhile (`wait.boxes`: the ones open now, looked at every `settleMs`).
  * Then `settled` is called once when it ends, whatever its end: until then the call says who acts. `deskInHand`: the desk the commands act on now; a call allowed for
  * one desk (`desk`) is refused when it is another, for the person may have changed desks since tetherd last heard.
  */
@@ -79,7 +72,8 @@ export async function runCommandFunction(registry: CommandRegistry, { call, proo
   const c = id.startsWith(COMMAND_FUNCTION) ? registry.get(id.slice(COMMAND_FUNCTION.length)) : undefined
   if (!c) return { call, ok: false, code: 'unknown-function', message: `the tether window has no command for "${id}" now: it may belong to a pane that lost the focus or to an extension that is off` }
   if (desk !== undefined && deskInHand() !== desk) return { call, ...otherDesk(id) }
-  const timers: ReturnType<typeof setTimeout>[] = []
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let looks: ReturnType<typeof setInterval> | undefined
   try {
     // An input that a command declares names its target: `when` speaks of the active pane. With an empty one, the run is the
     // person's gesture, on what is active.
@@ -98,18 +92,16 @@ export async function runCommandFunction(registry: CommandRegistry, { call, proo
       settled({ call, ok: false, code: 'failed', message: '' })
     })
     const late = new Promise<FunctionResult>(resolve => {
-      const answer = (note: string): void => { waited = true; resolve({ call, pending: true, ok: true, output: { outcome: 'waiting', note } }) }
-      if (!named) { timers.push(setTimeout(() => answer(WAITING_NOTE), settleMs)); return }
-      const inputMs = wait.inputMs ?? INPUT_SETTLE_MS
-      // Looked at again: on a slow machine the box may open late. All set now, for a hidden page slows a chain of timers down.
-      const look = (): void => { if (wait.boxes?.().some(b => !openBefore.has(b))) answer(WAITING_NOTE) }
-      for (let at = settleMs; at < inputMs; at += settleMs) timers.push(setTimeout(look, at))
-      timers.push(setTimeout(() => answer(SLOW_NOTE), inputMs))
+      const answer = (): void => { waited = true; resolve({ call, pending: true, ok: true, output: { outcome: 'waiting', note: WAITING_NOTE } }) }
+      const { boxes } = wait
+      if (!named) timer = setTimeout(answer, settleMs)
+      // For as long as the command goes on: a box may open late.
+      else if (boxes) looks = setInterval(() => { if (boxes().some(b => !openBefore.has(b))) answer() }, settleMs)
     })
     return await Promise.race([run, late])
   } catch (e) {
     return { call, ok: false, code: 'failed', message: c.secret ? SECRET_FAILED : messageOf(e) || 'the command failed' }
-  } finally { for (const t of timers) clearTimeout(t) }
+  } finally { clearTimeout(timer); clearInterval(looks) }
 }
 
 export interface WindowFunctionsApi {

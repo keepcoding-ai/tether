@@ -6,13 +6,13 @@ import assert from 'node:assert/strict'
 import { beforeEach, describe, test } from 'node:test'
 import type { VerbCaller, VerbResult } from '../../src/daemon/ext-api.ts'
 import type { DeskMap } from '../../src/daemon/protocol.ts'
-import type { ExtRequestHandler } from '../../src/daemon/door/types.ts'
 import { OwnershipStore } from '../../extensions/for-agents/daemon/ownership.ts'
 import { failOf, type VerbDeps } from '../../extensions/for-agents/daemon/verbs/common.ts'
 import { giveDeskVerb } from '../../extensions/for-agents/daemon/verbs/give-desk.ts'
-import { HIBERNATED_REQUEST, SleepBridge } from '../../extensions/for-agents/daemon/verbs/hibernate.ts'
+import { SleepBridge } from '../../extensions/for-agents/daemon/verbs/hibernate.ts'
 import { CREATE_AGENT_DESK_EVENT, type CreateAgentDeskEvent } from '../../extensions/for-agents/sleep-names.ts'
 import type { Ownership } from '../../extensions/for-agents/rules.ts'
+import { fakeAppSide } from './ext.for-agents-app-side.ts'
 
 // A owns desk "obra", where B's own pane sits; B owns desk "casa", where C's sits; D sits in a desk nobody owns.
 const A = 'a', B = 'b', C = 'c', D = 'd'
@@ -21,12 +21,11 @@ const desk = (id: string, panes: string[], agent = false) => ({ id, name: id, ki
 const given = (owner: string): Ownership => ({ owner, since: 't0', givenBy: 'user' })
 
 describe('for-agents: agents give-desk', () => {
+  let side: ReturnType<typeof fakeAppSide>
   let map: DeskMap
   let objects: Map<string, unknown>
   let mapListeners: Set<(m: DeskMap) => void>
   let emitted: CreateAgentDeskEvent[]
-  let app: 'answers' | 'silent'
-  let handler: ExtRequestHandler<unknown> | undefined
   let deps: VerbDeps
   let store: OwnershipStore
 
@@ -37,7 +36,7 @@ describe('for-agents: agents give-desk', () => {
   beforeEach(() => {
     map = { desks: [desk('obra', [A, B]), desk('casa', [C]), desk('rua', [D])], drawer: [] }
     objects = new Map([['desk:obra:owner', given(A)], ['desk:casa:owner', given(B)]])
-    mapListeners = new Set(); emitted = []; app = 'answers'; handler = undefined
+    mapListeners = new Set(); emitted = []
     const desks = {
       map: () => map,
       deskOf: (p: string) => map.desks.find((d) => d.panes.some((x) => x.id === p)),
@@ -50,23 +49,24 @@ describe('for-agents: agents give-desk', () => {
       entries: (kind: string, key: string) => [...objects].filter(([k]) => k.startsWith(`${kind}:`) && k.endsWith(`:${key}`)).map(([k, v]) => [k.split(':')[1], v]),
       ready: Promise.resolve(),
     }
+    side = fakeAppSide()
     const api = {
       events: {
         emit: (name: string, payload: unknown) => {
           assert.equal(name, CREATE_AGENT_DESK_EVENT)
           const ev = payload as CreateAgentDeskEvent
           emitted.push(ev)
-          if (app === 'silent') return
           // The app makes the desk, answers, and its map reaches the daemon a moment later (the layout's save).
           const id = `m${emitted.length}`
-          queueMicrotask(() => { void handler!({ ask: ev.ask, state: 'created', desk: id }, { client: 'app' }) })
+          queueMicrotask(() => { void side.answer({ ask: ev.ask, state: 'created', desk: id }) })
           setTimeout(() => {
             map = { ...map, desks: [...map.desks, { ...desk(id, [], true), name: `Mesa de ${NAMES[ev.agent]}` }] }
             for (const l of mapListeners) l(map)
           }, 5)
         },
       },
-      requests: { handle: (name: string, h: ExtRequestHandler<unknown>) => { assert.equal(name, HIBERNATED_REQUEST); handler = h; return { dispose() { handler = undefined } } } },
+      requests: side.requests,
+      log: () => {},
       desks,
       objects: objs,
       slots: {
@@ -74,8 +74,9 @@ describe('for-agents: agents give-desk', () => {
         list: () => Object.keys(NAMES).map((id) => ({ slotId: id, kind: 'soul', name: NAMES[id], cwd: '/x', status: 'running' })),
       },
     }
-    const sleep = new SleepBridge(api as never, 50)
+    const sleep = new SleepBridge(api as never)
     sleep.listen()
+    side.ready()
     store = new OwnershipStore(objs as never, desks as never, () => 't1')
     deps = { api, store, sleep } as unknown as VerbDeps
   })
@@ -111,9 +112,9 @@ describe('for-agents: agents give-desk', () => {
     assert.equal(emitted.length, 1)
   })
 
-  test('unknown agent: unknown-agent; the app silent: no-app and no owner written', async () => {
+  test('unknown agent: unknown-agent; the app closed: no-app and no owner written', async () => {
     assert.equal(codeOf(await give(A, 'ninguém')), 'unknown-agent')
-    app = 'silent'
+    side.connClosed()
     assert.equal(codeOf(await give(A, B)), 'no-app')
     assert.equal(store.agentDeskOf(B), undefined)
   })

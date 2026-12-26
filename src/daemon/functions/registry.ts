@@ -7,8 +7,8 @@
 // An id has one owner: tetherd's own first, then the side of the app that offered it first; the rest of an offer stands.
 //
 // The functions of a side that left stay findable: running one answers `no-app` with what has to be open. A call to the app
-// goes only to the connection that offered the function, has its own deadline (no timer stands while nothing is called), and
-// ends at once when that connection closes.
+// goes only to the connection that offered the function and lasts as long as the function does: what ends it is the answer, or
+// that connection closing (a window that goes is answered for by the app). One that lasts is told in the log (../slow-wait.ts).
 //
 // What a being reaches is decided here and nowhere else, by asking door/reach.ts and never by a rule of its own: what exists for
 // it (`exists`: in the search, in `describe` and in `run` alike) and what it may act on (`refusalFor`). A being of total reach
@@ -17,7 +17,7 @@
 //
 // A call to the app is also the proof of who acts: the app hands its name back with the requests the act makes, and `authorOf`
 // answers who called. That lasts until the command settles, which may be long after the caller had its answer: a command that
-// opened a box answers `pending`, and one that took too long was answered here. The app says when it settled, with a last
+// opened a box, or was run with no input and did not end at once, answers `pending`. The app says when it settled, with a last
 // result. A call that settled, or one of another connection, has no author; a connection that closes takes its calls along.
 //
 // A function with a `houseEffect` leaves a trace in tetherd's log: who ran it, with what, and how it ended. Of a verb, only a
@@ -35,10 +35,9 @@ import { Reach } from '../door/reach.ts'
 import { offeredTo, type RegisteredVerb, type VerbRegistry } from '../door/verbs.ts'
 import type { ActAuthor, VerbCaller, VerbContribution } from '../door/types.ts'
 import type { ProcBy } from '../procs.ts'
+import { tellSlow, type WaitClock } from '../slow-wait.ts'
 import { invalidInputText, unknownShape, validateInput } from './validate.ts'
 
-/** Longer than the 20 s after which the window answers `waiting` at the latest (INPUT_SETTLE_MS, app/renderer/window-functions.ts), with room for a slow machine. */
-export const APP_CALL_MS = 30_000
 const LINE_MAX = 160
 const LOG_INPUT_MAX = 400
 /** How much of each target the line of a verb shows, and of how many. */
@@ -152,8 +151,10 @@ export interface FunctionRegistryOptions {
   reach?: Reach
   /** The desk the commands act on, the one in front of the person; undefined when it is not known. */
   inFront?(): string | undefined
-  /** The deadline of a call to the app (tests). Default APP_CALL_MS. */
-  appCallMs?: number
+  /** The window of the app on this connection closed, or its page is going away; the connection stands. */
+  windowGone?(conn: number): void
+  /** What the log of a call that lasts goes by (tests). */
+  clock?: WaitClock
 }
 
 export class FunctionRegistry {
@@ -317,6 +318,7 @@ export class FunctionRegistry {
     if (!c && !away) this.conns.set(conn, c = { id: conn, send: (call) => send({ t: 'function-call', ...call }), calls: new Map() })
     this.offers.set(host, { list, ids: new Set(list.map((e) => e.info.id)), ...(away || !c ? {} : { conn: c }) })
     this.merged = undefined
+    if (away && host === 'window') this.opts.windowGone?.(conn)
     this.opts.log(`functions: ${host} ${away ? 'is away, with' : 'offers'} ${list.length}${refused.length > 0 ? `; left out: ${refused.slice(0, 10).map((r) => `${r.id} (${r.why})`).join(', ')}${refused.length > 10 ? ', …' : ''}` : ''}`)
     return refused.length > 0 ? { refused } : {}
   }
@@ -353,10 +355,9 @@ export class FunctionRegistry {
     const conn = this.offers.get(host)?.conn
     if (!conn) return Promise.resolve({ ok: false, code: 'no-app', message: `Nothing was run: ${info.id} runs in ${host === 'window' ? 'the window of the tether app' : 'the tether app'}, which is not open. Ask the person to open it, then try again.` })
     const call = `${this.callPrefix}${++this.callSeq}`
-    const ms = this.opts.appCallMs ?? APP_CALL_MS
     return new Promise((resolve) => {
-      const answer = (r: FunctionOutcome): void => { clearTimeout(timer); resolve(r) }
-      const timer = setTimeout(() => answer({ ok: false, code: 'timeout', message: `The tether app did not answer ${info.id} in ${Math.round(ms / 1000)} s: it may or may not have been done. Check before repeating it.` }), ms)
+      const heard = tellSlow((text) => this.opts.log(`functions: (${caller.verb.slotId}): ${info.id} ${text}`), this.opts.clock)
+      const answer = (r: FunctionOutcome): void => { heard(); resolve(r) }
       conn.calls.set(call, { answer, author: authorOf(caller) })
       conn.send({ call, id: info.id, input, ...(desk !== undefined ? { desk } : {}) })
     })

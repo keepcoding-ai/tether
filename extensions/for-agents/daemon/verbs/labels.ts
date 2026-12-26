@@ -72,7 +72,7 @@ export const labelVerb: VerbDef = {
     const paneId = movable(deps, caller, guia, null)
     const name = paneName(deps, paneId)
     const event: Omit<LabelPaneEvent, 'ask'> = { pane: paneId, add, remove, ...(color ? { color } : {}), ...(icon ? { icon } : {}) }
-    const answer = (await askApp(deps, LABEL_PANE_EVENT, event, 'o app não respondeu: sem o app aberto não há quem grave etiquetas; confira com agents list')).state as LabelAnswer
+    const answer = (await askApp(deps, caller, LABEL_PANE_EVENT, event, 'sem o app aberto não há quem grave etiquetas; nada foi feito')).state as LabelAnswer
     if (answer === 'no-pane') refuse('no-pane', `a guia ${name} não está no app; nada foi feito`)
     if (answer === 'bad-icon') refuse('bad-request', `icon: ${JSON.stringify(icon)} não está na biblioteca de ícones; nada foi feito`)
     if (answer === 'too-many') refuse('bad-request', 'etiquetas demais nesta guia; nada foi feito')

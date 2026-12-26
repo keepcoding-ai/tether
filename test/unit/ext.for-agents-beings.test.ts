@@ -11,7 +11,7 @@ import { terminalConductor } from '../../extensions/conductor-terminal/conductor
 import { conductorRegistry } from '../../extensions/for-agents/conductor-api.ts'
 import { wire, type ForAgentsDaemon } from '../../extensions/for-agents/daemon.ts'
 import type { Frozen, LastAct, Ownership } from '../../extensions/for-agents/rules.ts'
-import { CLOSE_DESK_EVENT, CREATE_AGENT_DESK_EVENT, HIBERNATED_REQUEST, HIBERNATE_EVENT, MOVE_PANE_EVENT, RENAME_DESK_EVENT, SUSPEND_EVENT, type CreateAgentDeskEvent, type RenameDeskEvent } from '../../extensions/for-agents/sleep-names.ts'
+import { CLOSE_DESK_EVENT, CREATE_AGENT_DESK_EVENT, HIBERNATED_REQUEST, HIBERNATE_EVENT, MOVE_PANE_EVENT, READY_REQUEST, RENAME_DESK_EVENT, SUSPEND_EVENT, type CreateAgentDeskEvent, type RenameDeskEvent } from '../../extensions/for-agents/sleep-names.ts'
 import { ASK_ANSWER_REQUEST } from '../../app/shared/ask-rules.ts'
 import { ASK_OWNER } from '../../src/daemon/ask.ts'
 import { beingCaller } from '../../src/daemon/beings/caller.ts'
@@ -73,7 +73,7 @@ describe('for-agents: a being owns desks and opens panes in them', () => {
   /** The app's half of the bridge: the answer first, the map a moment later, as the layout's save does. */
   const app = (name: string, payload: unknown): void => {
     const { ask } = payload as { ask: string }
-    const answer = (a: object): void => { void door.requestHandler('ext-request')!({ t: 'ext-request', id: 1, ext: 'for-agents', name: HIBERNATED_REQUEST, args: { ask, ...a } }, { client: 'app' }) }
+    const answer = (a: object): void => { void door.requestHandler('ext-request')!({ t: 'ext-request', id: 1, ext: 'for-agents', name: HIBERNATED_REQUEST, args: { ask, ...a } }, { client: 'app', conn: 1 }) }
     if (name === CREATE_AGENT_DESK_EVENT) {
       const ev = payload as CreateAgentDeskEvent
       created.push(ev)
@@ -148,6 +148,7 @@ describe('for-agents: a being owns desks and opens panes in them', () => {
     const wired = wire(api)
     forAgents = wired.forAgents
     for (const d of wired.disposables) own.add(d)
+    await door.requestHandler('ext-request')!({ t: 'ext-request', id: 1, ext: 'for-agents', name: READY_REQUEST, args: { page: 'page-1' } }, { client: 'app', conn: 1 })
     await setMap({ desks: [{ id: 'p1', name: 'Pessoa', kind: 'queue', panes: [] }], drawer: [], onScreen: 'p1' })
     own.add(conductorRegistry.register(terminalConductor))
     ana = await register('Ana')
@@ -159,6 +160,19 @@ describe('for-agents: a being owns desks and opens panes in them', () => {
     await door.desks.flush()
     await door.objects.flush()
     await removeHome(home)
+  })
+
+  test('the app that closes its window with a desk being made: the being hears that it may be there, and which', async () => {
+    const window = (away?: true) => door.requestHandler('functions-offer')!({ t: 'functions-offer', id: 1, host: 'window', functions: [], ...(away ? { away } : {}) }, { client: 'app', conn: 1, send: () => {} })
+    await window()
+    const making = run(ana, 'desks', 'create')
+    await until('o app respondeu', () => created.length === 1)
+    await sleep(0)
+    await window(true)
+    const r = await making
+    assert.equal(codeOf(r), 'no-map')
+    assert.deepEqual((r.data as DeskAnswer).desk, { id: 'm1' })
+    assert.equal(codeOf(await run(ana, 'desks', 'create')), 'no-app')
   })
 
   test('two desks made together: each its own, owned at once, with the name given; neither is told as a desk received', async () => {

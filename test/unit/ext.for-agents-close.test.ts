@@ -2,13 +2,13 @@
 // of hibernate; a pane with a slot goes through `slots.forget` and never reaches the app. Fake deps, no tetherd.
 import assert from 'node:assert/strict'
 import { beforeEach, describe, test } from 'node:test'
-import type { ExtRequestHandler } from '../../src/daemon/door/types.ts'
 import type { VerbCaller, VerbResult } from '../../src/daemon/ext-api.ts'
 import { closeVerb } from '../../extensions/for-agents/daemon/verbs/close.ts'
 import { failOf, type VerbDeps } from '../../extensions/for-agents/daemon/verbs/common.ts'
 import { HIBERNATED_REQUEST, SleepBridge } from '../../extensions/for-agents/daemon/verbs/hibernate.ts'
 import { sleepBridge } from '../../extensions/for-agents/renderer/sleep.ts'
 import { ownersOnly } from './ext.for-agents-fake-store.ts'
+import { fakeAppSide } from './ext.for-agents-app-side.ts'
 
 const OWNER = 'owner-1'
 const SLOT = 'slot-1'
@@ -19,12 +19,12 @@ const GIVEN = 'note:given'
 const SEEN = 'note:seen'
 
 describe('for-agents: close', () => {
+  let side: ReturnType<typeof fakeAppSide>
   let answer: string
   let withUser: boolean
   let slotIds: Set<string>
   let emitted: { name: string; pane: string }[]
   let calls: string[]
-  let handler: ExtRequestHandler<unknown>
   let deps: VerbDeps
   const caller = { slotId: OWNER, proven: true } as VerbCaller
   const codeOf = (r: VerbResult): unknown => (r.data as { error?: string } | undefined)?.error
@@ -32,18 +32,22 @@ describe('for-agents: close', () => {
 
   beforeEach(() => {
     answer = 'closed'; withUser = false; slotIds = new Set([OWNER, SLOT]); emitted = []; calls = []
+    side = fakeAppSide()
     const api = {
       events: {
         emit: (name: string, payload: unknown) => {
           const ev = payload as { ask: string; pane: string }
           emitted.push({ name, pane: ev.pane })
-          if (answer !== 'silent') { const state = answer; queueMicrotask(() => { void handler({ ask: ev.ask, state }, { client: 'app' }) }) }
+          const state = answer
+          queueMicrotask(() => { void side.answer({ ask: ev.ask, state }) })
         },
       },
-      requests: { handle: (_n: string, h: ExtRequestHandler<unknown>) => { handler = h; return { dispose() {} } } },
+      requests: side.requests,
+      log: () => {},
     }
-    const bridge = new SleepBridge(api as never, 50)
+    const bridge = new SleepBridge(api as never)
     bridge.listen()
+    side.ready()
     deps = {
       api: {
         ...api,
@@ -78,8 +82,8 @@ describe('for-agents: close', () => {
     assert.deepEqual(calls, [])
   })
 
-  test('the app silent: no-app, and the text speaks of closing', async () => {
-    answer = 'silent'
+  test('the app closed: no-app, and the text speaks of closing', async () => {
+    side.connClosed()
     const r = await close(NOTE)
     assert.equal(codeOf(r), 'no-app')
     assert.match(r.text, /fechar/)
@@ -127,7 +131,7 @@ describe('for-agents: close', () => {
   })
 
   test('only the app answers', async () => {
-    await assert.rejects(async () => handler({ ask: 's1', state: 'closed' }, { client: 'cli' }), (e: { code?: string }) => e.code === 'not-app')
+    await assert.rejects(async () => side.answer({ ask: 's1', state: 'closed' }, 1, 'cli'), (e: { code?: string }) => e.code === 'not-app')
   })
 
   test('the app half closes through ui.panes.closeSlotless and answers with the same ask', async () => {
@@ -143,6 +147,6 @@ describe('for-agents: close', () => {
     listeners.get('close-pane')!({ ask: 's1', pane: NOTE })
     listeners.get('close-pane')!({ nonsense: true })
     await new Promise((r) => setTimeout(r, 5))
-    assert.deepEqual(asked, [{ name: HIBERNATED_REQUEST, args: { ask: 's1', state: 'closed' } }])
+    assert.deepEqual(asked.filter((a) => (a as { name: string }).name === HIBERNATED_REQUEST), [{ name: HIBERNATED_REQUEST, args: { ask: 's1', state: 'closed' } }])
   })
 })

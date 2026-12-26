@@ -102,7 +102,11 @@ export class AppFunctions {
   // ---------- inside ----------
 
   private async tell(connection: FunctionConnection, call: string, id: string, outcome: Outcome): Promise<void> {
-    try { await connection.result({ call, ...outcome }) } catch (e) { this.deps.log(`funções: a resposta de ${id} não chegou ao tetherd: ${messageOf(e)}`) }
+    try { await connection.result({ call, ...outcome }) } catch (e) {
+      this.deps.log(`funções: a resposta de ${id} não chegou ao tetherd: ${messageOf(e)}`)
+      // While the connection stands tetherd waits for this call: an answer that cannot travel is told as such.
+      await connection.result({ call, ok: false, code: 'failed', message: 'it ran, and its answer could not be delivered: check whether it was done before repeating it' }).catch(() => {})
+    }
   }
 
   /** What the window says of a call: its answer, or, for one already answered, that its command settled. */
@@ -131,7 +135,8 @@ export class AppFunctions {
     const call = `w${++this.seq}`
     return new Promise(resolve => {
       this.atWindow.set(call, { connection, proof, id, answer: resolve })
-      if (!this.deps.toWindow({ call, proof, id, input, ...(desk !== undefined ? { desk } : {}) })) this.heard(call, { ok: false, code: 'no-app', message: 'the tether window is closed: the person opens it from the tray' })
+      // A page that is still loading would not hear it, and nobody would answer.
+      if (this.windowAway || !this.deps.toWindow({ call, proof, id, input, ...(desk !== undefined ? { desk } : {}) })) this.heard(call, { ok: false, code: 'no-app', message: 'nothing was run: the tether window is closed or still loading. If it stays so, the person opens it from the tray' })
     })
   }
 

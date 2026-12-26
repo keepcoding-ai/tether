@@ -38,7 +38,7 @@ async function wakeDesk(deps: VerbDeps, caller: VerbCaller, ref: string) {
   const desk = ownedDesk(deps, caller, ref)
   const spared = sparedOf(deps, caller, desk.panes)
   const spare = [...spared.withUser, ...spared.others]
-  const r = await askApp(deps, WAKE_DESK_EVENT, { desk: desk.id, spare } satisfies Omit<DeskSleepEvent, 'ask'>)
+  const r = await askApp(deps, caller, WAKE_DESK_EVENT, { desk: desk.id, spare } satisfies Omit<DeskSleepEvent, 'ask'>)
   const state = r.state as DeskWakeAnswer
   if (state === 'no-desk') refuse('unknown-desk', `a mesa ${desk.name} não está no app`)
   for (const p of r.panes) touch(deps, p, caller.slotId, 'wake')

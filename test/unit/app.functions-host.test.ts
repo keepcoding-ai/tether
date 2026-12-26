@@ -108,6 +108,7 @@ test('a call answered `pending` stays until the window says it settled, or goes:
   assert.deepEqual(l.results.splice(0).map(r => [r.call, r.pending, !r.ok && r.code]).sort(), [['c2', undefined, 'app-gone'], ['c3', undefined, 'app-gone']])
   app.windowAnswers({ call: w3!, ok: true, output: null })
 
+  app.windowOffers([ofWindow('command.x.y')])
   const open = app.call(l.connection, { call: 'c4', id: 'command.x.y', input: {} })
   app.windowAnswers({ call: calls[3]!.call, pending: true, ok: true, output: 'waiting' })
   await open
@@ -146,4 +147,28 @@ test('a window that cannot be reached is told', async () => {
   app.windowOffers([ofWindow('command.x.y')])
   await app.call(l.connection, { call: 'c', id: 'command.x.y', input: {} })
   assert.ok(!l.results[0]!.ok && l.results[0]!.code === 'no-app')
+})
+
+test('a page that is still loading is asked nothing: nobody there would answer', async () => {
+  const { app, calls } = setup()
+  const l = link()
+  app.connected(l.connection)
+  app.windowOffers([ofWindow('command.x.y')])
+  app.windowGone()
+  await app.call(l.connection, { call: 'c1', id: 'command.x.y', input: {} })
+  assert.ok(!l.results[0]!.ok && l.results[0]!.code === 'no-app')
+  assert.equal(calls.length, 0)
+  app.windowOffers([ofWindow('command.x.y')])
+  void app.call(l.connection, { call: 'c2', id: 'command.x.y', input: {} })
+  assert.equal(calls.length, 1)
+})
+
+test('an answer that cannot travel is told as a failure, for tetherd waits for one', async () => {
+  const { app } = setup()
+  const l = link()
+  const told: FunctionResult[] = []
+  const connection: FunctionConnection = { offer: l.connection.offer, result: async r => { if (r.ok) throw new Error('not JSON'); told.push(r) } }
+  await app.call(connection, { call: 'c1', id: 'a.ok', input: {} })
+  assert.equal(told.length, 1)
+  assert.ok(!told[0]!.ok && told[0]!.call === 'c1' && told[0]!.code === 'failed' && /before repeating/.test(told[0]!.message))
 })

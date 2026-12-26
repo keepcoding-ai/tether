@@ -6653,7 +6653,7 @@ function closeSlotless(id: string): void {
   if (panel) { closedByPerson.add(id); removeAnyPanel(panel) }
 }
 
-/** How long a pane's content has to be saved; shorter than the daemon's wait (SLEEP_ANSWER_MS), so no pane closes after 'no-app'. */
+/** How long a pane's content has to be saved; past it the pane stays open and the answer is `unsaved`. */
 const SETTLE_MS = 5_000
 
 /** Whether what is typed in a pane is safe now (saved in time, or nothing to lose), as its type's `work` says (pane-work.ts). */
