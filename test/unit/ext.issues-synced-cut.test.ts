@@ -32,6 +32,12 @@ const step = async (s: S, id: string, p: string) => (await plan(s, id)).find((x)
 
 const CASES: Case[] = [
   {
+    name: 'a block written over one that was taken out',
+    before: async (s) => { const id = await planned(s); for (const t of ['antigo', '']) await s.setBlock(id, ANA, 'p2', t); return id },
+    run: (s, id) => s.setBlock(id, ANA, 'p2', 'novo'),
+    done: async (s, id) => (await s.readBlock(id, 'p2')) === 'novo',
+  },
+  {
     name: 'several steps in one outline', before: planned,
     run: (s, id) => s.actOnItems(id, ANA, (doc, stamp) => applyOutline(doc, { outline: 'C\n  c1\nD' }, stamp)),
     done: async (s, id) => (await plan(s, id)).filter((p) => ['C', 'c1', 'D'].includes(p.text)).length >= 3,
