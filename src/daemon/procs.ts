@@ -376,7 +376,7 @@ export function deriveState(card: ProcCard, events: ProcEvent[], live: { runFile
 
 // ---- texts (Portuguese): in proc-texts.ts, free of node imports so the app's renderer shows the same phrases ----------
 
-export { actionText, activeWait, authorText, clockTime, eventText, historyLine, needText, statusText, useText, waitText } from './proc-texts.ts'
+export { actionText, activeWait, authorText, clockTime, eventText, historyLine, needText, starterText, statusText, useText, waitText } from './proc-texts.ts'
 
 // ---- uses ---------------------------------------------------------------------------------------
 

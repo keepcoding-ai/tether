@@ -140,6 +140,11 @@ export interface DoorSeams {
   originFor(deskId: string | undefined): Pick<SlotMeta, 'originDesk' | 'originPending'>
   /** A pipe connection closed (the number `ExtRequestContext.conn` carried): the extensions' listeners hear it. */
   connClosed(conn: number): void
+  /**
+   * A notice of the tether's own to the slot's agent, by the delivery (an idle agent is reached; one not up yet gets it from its
+   * queue). Undefined: this slot has no such way, nothing was sent. `cancel` takes it back while it waits.
+   */
+  tellSlot?(slotId: string, text: string): Promise<{ cancel(): void } | undefined>
   /** A slot's state went to the clients. */
   stateChanged(state: SlotState): void
   /** Output reached the slot's screen (no data: who cares reads the screen). Absent: nobody can listen. */

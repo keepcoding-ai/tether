@@ -176,7 +176,7 @@ export class DoorHost implements DoorSeams {
       faultLines: async (sig) => this.portRef ? createFaultStore({ dir: faultsDir(this.portRef.home) }).lines(sig) : [],
       slots: this.slotsService.apiFor(ASK_OWNER, own),
       delivery: this.delivery.apiFor(ASK_OWNER, own),
-      takesChannel: (kind) => { const a = agentRegistry.get(kind); return !!a?.mcp?.http && !!(a.channel || a.channelPlan) },
+      takesChannel: (kind) => this.takesChannel(kind),
       channelOpen: (slotId, ms) => new Promise((resolve) => {
         const done = (): void => { clearTimeout(timer); sub.dispose(); resolve() }
         const sub = this.mcp.onDidStream((id, open) => { if (id === slotId && open) done() })
@@ -193,6 +193,19 @@ export class DoorHost implements DoorSeams {
       if (ctx.client !== 'app') throw new DoorError('door-denied', 'só o app entrega uma falha a um agente')
       return hand(args)
     })
+  }
+
+  private takesChannel(kind: string): boolean { const a = agentRegistry.get(kind); return !!a?.mcp?.http && !!(a.channel || a.channelPlan) }
+
+  /** Only where the delivery can come to have a way in: a shell has none, nor does an agent that takes no channel and nobody holds. */
+  async tellSlot(slotId: string, text: string): Promise<{ cancel(): void } | undefined> {
+    const meta = this.portRef?.meta(slotId)
+    if (!meta || meta.agent === 'shell') return undefined
+    const inside = this.mcp.wanted && this.takesChannel(meta.agent) && !this.lostMcp.get(slotId)?.has(DOOR_MCP_SERVER)
+    if (!inside && !meta.held) return undefined
+    const delivery = this.delivery.apiFor(ASK_OWNER, this.coreOwn)
+    const r = await this.reach.outside(() => delivery.deliver(slotId, { kind: 'notice', from: { name: 'tether', id: 'tether', role: 'system' }, body: text }))
+    return { cancel: () => { delivery.cancel(r.id) } }
   }
 
   /** Tells the person's clients something of the core's own: an `ext-event` under `core`. */

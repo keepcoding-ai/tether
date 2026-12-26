@@ -1,6 +1,7 @@
 // The Portuguese texts of background processes (tether proc): status, author, event and use phrases, the history line
 // and a port's owner. Pure and free of node imports: the CLI, tetherd and the app's renderer (the Processes pad) all show
 // these same phrases.
+import { spanText } from '../../app/shared/resource-lease.ts'
 import { localTime } from '../cli/format.ts'
 import type { PortRow } from './ports.ts'
 import type { GuardedAction, ProcAuthor, ProcEvent, ProcState, ProcWait, UseView } from './procs.ts'
@@ -15,6 +16,34 @@ export function statusText(s: Pick<ProcState, 'status' | 'exit'> & { external?: 
     case 'host-lost': return 'caiu com o anfitrião'
     case 'failed': return 'não subiu'
   }
+}
+
+/** How long a run lasted, in seconds under a minute. */
+function ranText(started: ProcEvent, ended: ProcEvent): string {
+  const ms = Math.max(0, Date.parse(ended.at ?? ended.ts) - Date.parse(started.ts))
+  return ms < 60_000 ? `${Math.round(ms / 1000)} s` : spanText(ms)
+}
+
+/** Who asked, as told to an agent: the person is never "você" there, and the tether is itself (its author carries no user). */
+function askedByText(by: ProcAuthor | undefined): string {
+  if (by?.kind === 'app') return 'pela pessoa'
+  return by?.label === 'tether' && !by.user ? 'pelo tether' : `por ${authorText(by)}`
+}
+
+/**
+ * What the panel that started a run is told when it ends (or was restarted) without having asked for it. `reason` comes quoted.
+ * Never a line of the log nor the command.
+ */
+export function starterText(name: string, x: { started: ProcEvent; ended: ProcEvent; request?: ProcEvent; reason?: string; restarted?: boolean }): string {
+  const { started, ended, request } = x
+  let how: string
+  if (request) {
+    const asked = askedByText(request.by)
+    how = x.restarted ? `foi reiniciado ${asked}` : request.kind === 'restart-requested' ? `foi parado ${asked} para reiniciar e não subiu de novo` : `foi parado ${asked}`
+    if (x.reason) how += `, motivo: ${x.reason}`
+  } else if (ended.cause === 'host') how = 'caiu com o anfitrião de processos'
+  else how = ended.code === 0 ? 'terminou bem (código 0)' : typeof ended.code === 'number' ? `terminou com erro (código ${ended.code})` : 'terminou, código desconhecido'
+  return `[tether] processes: ${name}, que você iniciou, ${how}. Rodou ${ranText(started, ended)}. Para ler: tether proc logs ${name}`
 }
 
 export function authorText(by: ProcAuthor | undefined): string {

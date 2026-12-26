@@ -49,6 +49,7 @@ import {
   recipeDiff,
   recipeOf,
   replay,
+  starterText,
   statusText,
   waitRefusalText,
   USE_DEFAULT,
@@ -127,6 +128,11 @@ export interface ProcManagerOptions {
   slotsNamed?: (name: string) => string[]
   /** Is this one of tetherd's slots? (a use of a panel forgotten while tetherd was down ends at boot). */
   slotExists?: (slotId: string) => boolean
+  /**
+   * Says it to the panel's agent by the way that reaches an idle one; undefined when the panel has no such way. `cancel` takes it
+   * back while it still waits. Absent, undefined or rejected: the text goes to the panel's notices file.
+   */
+  tellSlot?: (slotId: string, text: string) => Promise<{ cancel(): void } | undefined>
   /** A process started: a memory sample soon would show it. */
   sampleSoon?: () => void
   /** Output of a process whose output someone watches (attachOutput). */
@@ -151,6 +157,8 @@ interface Entry {
   adopt?: AdoptFile
   events: ProcEvent[]
   stopping?: boolean
+  /** The run a restart is taking down: its end is told by the restart, not on its own. */
+  restarting?: number
   /** The run someone looked at (clears attention). */
   seenRun?: number
   /** An exit the host announced before the spawn reply came back (a process that ends at once). */
@@ -185,6 +193,7 @@ export class ProcManager {
   private readonly allowSeconds: boolean
   private readonly slotExists: ((slotId: string) => boolean) | undefined
   private readonly slotsNamed: (name: string) => string[]
+  private readonly tellSlot: ProcManagerOptions['tellSlot']
   private readonly sampleSoon: (() => void) | undefined
   private readonly onData: ((name: string, data: string) => void) | undefined
   private readonly protectedPids: (() => number[]) | undefined
@@ -201,6 +210,8 @@ export class ProcManager {
    */
   private readonly leases = new LeaseClock<string>()
   private readonly leaseOwner = new Map<string, string>()
+  /** Per live run, its last call to investigate: taken back, if it still waits, once the run ends or has another lease. */
+  private readonly calls = new Map<string, Promise<(() => void) | undefined>>()
   private leaseTimer: NodeJS.Timeout | undefined
   private readonly leaseSweepMs: number
   /**
@@ -243,6 +254,7 @@ export class ProcManager {
     this.allowSeconds = opts.allowSeconds ?? false
     this.slotExists = opts.slotExists
     this.slotsNamed = opts.slotsNamed ?? (() => [])
+    this.tellSlot = opts.tellSlot
     this.sampleSoon = opts.sampleSoon
     this.onData = opts.onData
     this.protectedPids = opts.protectedPids
@@ -530,7 +542,7 @@ export class ProcManager {
       this.append(e, { kind: 'stop-requested', by: author, run, ...(why ? { reason: why } : {}) })
       if (e.adopt) await this.stopExternal(e, run)
       else await this.stopRun(e, run)
-      this.tellUsers(e, author, `${e.card.name} foi parado por ${authorText(author)}${over ? ', à força sobre o seu uso' : ''}${why ? `, motivo: ${quoted(why)}` : ''}. O tether não o sobe de novo sozinho`)
+      this.tellUsers(e, author, `${e.card.name} foi parado por ${authorText(author)}${over ? ', à força sobre o seu uso' : ''}${why ? `, motivo: ${quoted(why)}` : ''}. O tether não o sobe de novo sozinho`, this.starterToTell(e))
       return this.state(e)
     })
   }
@@ -544,18 +556,37 @@ export class ProcManager {
       const why = reason ?? guard.force
       // A restart of a stopped process is its start: the same live ceiling from afar.
       const held = this.holdToWake(e, client)
+      let starter: string | undefined
+      let tellStarter = (): void => {}
       try {
         if (isLive(e)) {
           const run = replay(e.events).started!.run!
           this.append(e, { kind: 'restart-requested', by: author, run, ...(why ? { reason: why } : {}) })
+          starter = this.starterToTell(e)
+          if (starter) {
+            const { started, request } = replay(e.events)
+            e.restarting = run
+            tellStarter = () => {
+              const ended = e.events.find((ev) => ev.kind === 'ended' && ev.run === run)
+              if (ended) void this.say(starter!, starterText(name, { started: started!, ended, request, ...(why ? { reason: quoted(why) } : {}), restarted: replay(e.events).started!.run !== run }))
+            }
+          }
           if (e.adopt) {
             await this.stopExternal(e, run)
             await this.waitPortsFree(e.card.ports)
           } else await this.stopRun(e, run)
         }
         await this.launch(e, author, byAgent)
-      } finally { held() }
+      } catch (err) {
+        tellStarter()
+        throw err
+      } finally {
+        e.restarting = undefined
+        held()
+      }
       const s = this.state(e)
+      // One who also declared a use hears it as a user, below.
+      if (!liveUses(e.uses).some((u) => u.by.slotId === starter)) tellStarter()
       this.tellUsers(e, author, `${e.card.name} foi reiniciado por ${authorText(author)}${over ? ', à força sobre o seu uso' : ''}${why ? `, motivo: ${quoted(why)}` : ''}; ${s.status === 'running' ? `execução nova: pid ${s.pid}` : `não subiu: ${s.error ?? statusText(s)}`}. Seu uso continua valendo`)
       return s
     })
@@ -830,17 +861,17 @@ export class ProcManager {
       this.leases.set(x.key, x.lease)
       this.askLeaseOn(e, LEASE_POLICY.process.defaultMs!, RAN_OUT_REASON, TETHER_AUTHOR)
       this.log(`proc ${x.key}: its lease ran out; still running`)
-      if (owner && (!this.slotExists || this.slotExists(owner))) void this.callToInvestigate(e, owner, now)
+      if (owner && (!this.slotExists || this.slotExists(owner))) this.calls.set(x.key, this.callToInvestigate(e, owner, now))
     }
   }
 
-  /** One notice to the panel that started a run whose lease ran out, with what is known of it (never a line of its log). */
-  private async callToInvestigate(e: Entry, slotId: string, now: number): Promise<void> {
+  /** One notice to the panel that started a run whose lease ran out, with what is known of it (never a line of its log). Resolves with how to take it back. */
+  private async callToInvestigate(e: Entry, slotId: string, now: number): Promise<(() => void) | undefined> {
     const name = e.card.name
     const started = replay(e.events).started!
     const last = await this.files.lastLogAt(name, started.run!)
-    if (!isLive(e) || replay(e.events).started?.run !== started.run) return
-    this.notifySlot(slotId, investigateText(name, {
+    if (!isLive(e) || replay(e.events).started?.run !== started.run) return undefined
+    return this.say(slotId, investigateText(name, {
       runningMs: now - Date.parse(started.ts), ownUse: liveUses(e.uses).length > 0,
       ...(last !== undefined ? { quietMs: last === 'empty' ? last : Math.max(0, now - last) } : {}),
     }))
@@ -965,6 +996,31 @@ export class ProcManager {
   }
 
   /**
+   * Says it to a panel, idle or not: by `tellSlot`, else in its notices file; never both. A panel that is gone hears nothing.
+   * Resolves with how to take it back while it waits, when there is one. Never rejects.
+   */
+  private async say(slotId: string, text: string): Promise<(() => void) | undefined> {
+    try {
+      const said = await this.tellSlot?.(slotId, text)
+      if (said) return () => said.cancel()
+    } catch (err) { this.log(`telling ${slotId} failed: ${(err as Error).message}`) }
+    if (!this.slotExists || this.slotExists(slotId)) this.notifySlot(slotId, text)
+    return undefined
+  }
+
+  /**
+   * The panel that started the last run, when the run's end is news to it: not when it asked for the stop or restart itself, the
+   * run is the person's or adopted, or the panel is gone.
+   */
+  private starterToTell(e: Entry): string | undefined {
+    const { started, request } = replay(e.events)
+    if (started?.kind !== 'started' || !started.by || started.by.kind === 'app') return undefined
+    const slotId = started.by.slotId
+    if (!slotId || request?.by?.slotId === slotId || (this.slotExists && !this.slotExists(slotId))) return undefined
+    return slotId
+  }
+
+  /**
    * The person answered a problem: an option applied (its stops and starts carried out as hers, the agents told) or "Adiar 1 h".
    * Answers with the problems after a sweep.
    */
@@ -975,7 +1031,10 @@ export class ProcManager {
     } else {
       const plan = this.problems.apply(id, String(act.option) as ProblemOptionId, this.problemFacts(), now)
       if (!plan) throw new ProcError('bad-request', `opção inválida para ${id}: ${String(act.option)}`)
-      for (const n of plan.notices) this.notifySlot(n.slotId, n.text)
+      // Who started the process stopped here is told of its end, with this reason: not twice.
+      const stops = plan.stop && this.entries.get(plan.stop.name)
+      const told = stops && isLive(stops) ? this.starterToTell(stops) : undefined
+      for (const n of plan.notices) if (n.slotId !== told) this.notifySlot(n.slotId, n.text)
       if (plan.stop) await this.stop(plan.stop.name, plan.stop.reason, undefined, client, { force: plan.stop.reason })
       if (plan.start) await this.start(plan.start, undefined, undefined, client)
     }
@@ -992,7 +1051,7 @@ export class ProcManager {
       this.append(e, { kind: 'stop-requested', by: TETHER_AUTHOR, run, reason })
       if (e.adopt) await this.stopExternal(e, run)
       else await this.stopRun(e, run)
-      this.tellUsers(e, undefined, `${name} foi parado pelo tether, motivo: ${reason}. O tether não o sobe de novo sozinho`)
+      this.tellUsers(e, undefined, `${name} foi parado pelo tether, motivo: ${reason}. O tether não o sobe de novo sozinho`, this.starterToTell(e))
       this.log(`proc ${name}: stopped by the tether (${reason})`)
     }).catch((err) => this.log(`proc ${name}: stop by the tether failed (${(err as Error).message})`))
   }
@@ -1146,28 +1205,38 @@ export class ProcManager {
       if (full.kind === 'started') this.armLease(e)
       else if (!isLive(e)) { this.leases.delete(e.card.name); this.leaseOwner.delete(e.card.name) }
     }
+    if (full.kind === 'ended' || full.kind === 'lease-set') {
+      void this.calls.get(e.card.name)?.then((takeBack) => takeBack?.())
+      this.calls.delete(e.card.name)
+    }
+    const starter = full.kind === 'ended' ? this.starterToTell(e) : undefined
+    if (starter && e.restarting !== full.run) {
+      const { started, request } = replay(e.events)
+      void this.say(starter, starterText(e.card.name, { started: started!, ended: full, ...(request ? { request } : {}), ...(request?.reason ? { reason: quoted(request.reason) } : {}) }))
+    }
     this.emit(e)
     if (full.kind === 'started') this.portRefused.delete(e.card.name)
     if (full.kind === 'started' || full.kind === 'ended' || full.kind === 'start-failed') this.problemsSoon()
     if (full.kind === 'ended' && full.cause === 'own') {
-      this.tellUsers(e, undefined, `${e.card.name} encerrou sozinho às ${clockTime(full.at ?? full.ts)}${typeof full.code === 'number' ? ` com código ${full.code}` : ''}; o tether não o sobe de novo sozinho. Veja: tether proc logs ${e.card.name}`)
+      this.tellUsers(e, undefined, `${e.card.name} encerrou sozinho às ${clockTime(full.at ?? full.ts)}${typeof full.code === 'number' ? ` com código ${full.code}` : ''}; o tether não o sobe de novo sozinho. Veja: tether proc logs ${e.card.name}`, starter)
     } else if (full.kind === 'ended' && full.cause === 'external') {
       this.tellUsers(e, undefined, `${e.card.name}: o processo externo adotado (pid ${full.pid}) não existe mais; código de saída desconhecido; o tether não o sobe de novo sozinho (tether proc restart ${e.card.name} sobe a receita)`)
     } else if (full.kind === 'ended' && full.cause === 'host') {
-      this.tellUsers(e, undefined, `${e.card.name} caiu com o anfitrião de processos às ${clockTime(full.at ?? full.ts)}; o tether não o sobe de novo sozinho. Veja: tether proc logs ${e.card.name}`)
+      this.tellUsers(e, undefined, `${e.card.name} caiu com o anfitrião de processos às ${clockTime(full.at ?? full.ts)}; o tether não o sobe de novo sozinho. Veja: tether proc logs ${e.card.name}`, starter)
     }
   }
 
   // ---- uses and notices ----------------------------------------------------------------------
 
   /**
-   * Leaves a notice to every panel with a use in force on the process, except `except`'s own. Panels of soul get the
+   * Leaves a notice to every panel with a use in force on the process, except `except`'s own and `told` (it hears the same as who
+   * started the run). Panels of soul get the
    * line in the file too, but nobody reads it yet: soul's client lives in another repository (soul-cli).
    */
-  private tellUsers(e: Entry, except: ProcAuthor | undefined, text: string): void {
+  private tellUsers(e: Entry, except: ProcAuthor | undefined, text: string, told?: string): void {
     const skip = except ? useKey(except) : undefined
     for (const u of liveUses(e.uses)) {
-      if (u.key === skip || !u.key.startsWith('slot:') || !u.by.slotId) continue
+      if (u.key === skip || !u.key.startsWith('slot:') || !u.by.slotId || u.by.slotId === told) continue
       this.notice(u.by.slotId, text)
     }
   }

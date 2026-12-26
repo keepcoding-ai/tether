@@ -648,6 +648,9 @@ class DaemonImpl implements Daemon {
   private panelHostPid: number | undefined
   /** The agent door's hooks (door/port.ts); no-ops while no door service is on. */
   private readonly door: DoorSeams
+  private ownsPipe!: (won: boolean) => void
+  /** Whether this tetherd won the pipe: until then nothing is delivered to a panel (a delivery may resume one). */
+  private readonly pipeOwned = new Promise<boolean>((resolve) => { this.ownsPipe = resolve })
   private readonly context: ContextService
   private readonly ownContext: boolean
   /** The ceilings on what is made from afar: here, the live one on a `remote` client's start of a slot made from afar. */
@@ -752,6 +755,7 @@ class DaemonImpl implements Daemon {
         if (this.panelHost?.connected && this.panelHostPid !== undefined) pids.push(this.panelHostPid)
         return pids
       },
+      tellSlot: async (slotId, text) => ((await this.pipeOwned) ? this.door.tellSlot?.(slotId, text) : undefined),
       sampleSoon: () => this.kickMemory(),
       onData: (name, data) => { for (const c of this.procWatchers.get(name) ?? []) this.tell(c, { t: 'proc-data', name, data }) },
       watchedFromAfar: (name) => this.procWatchedFromAfar(name),
@@ -957,6 +961,7 @@ class DaemonImpl implements Daemon {
       const key = await this.pipeKey
       this.onKey?.(key.toString('hex'))
       servePipeHome(this.pipe, this.home)
+      this.ownsPipe(true)
       // The pause deadlines run only in the tetherd that won the pipe: a loser never interrupts anyone.
       this.armPause()
       // An open home is not refused (the key file carries its own checked ACL), but what else it holds (profiles.json with
@@ -964,6 +969,7 @@ class DaemonImpl implements Daemon {
       // with its own last line), off the boot's path.
       void folderIsPrivate(this.home).then((p) => { if (!p) this.log(`home: ${this.home} is not private to the user; other accounts of the machine may read what it holds (profiles, recipes)`) })
     } catch (e) {
+      this.ownsPipe(false)
       for (const a of adoptions) a.release()
       if (this.server.listening) this.server.close()
       throw e
