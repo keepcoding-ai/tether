@@ -366,8 +366,9 @@ export class FunctionRegistry {
     const r = await this.opts.verbs.run(entry, caller.verb, args)
     const data = typeof r.data === 'object' && r.data !== null && !Array.isArray(r.data) ? r.data as Record<string, unknown> : undefined
     if (r.isError) return { ok: false, code: typeof data?.error === 'string' ? data.error : 'failed', message: r.text }
-    if (entry.verb.outputSchema && data) return { ok: true, output: data }
-    return { ok: true, output: { text: r.text, ...(data && !entry.verb.textComplete ? { data } : {}) } }
+    const image = r.image ? { image: r.image } : {}
+    if (entry.verb.outputSchema && data) return { ok: true, output: data, ...image }
+    return { ok: true, output: { text: r.text, ...(data && !entry.verb.textComplete ? { data } : {}) }, ...image }
   }
 
   /** The verbs that are functions: the ones on MCP, then those offered to beings and shown on no exit. */

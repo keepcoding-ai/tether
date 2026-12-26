@@ -3,6 +3,7 @@
 // DoorHost (host.ts), which in a satellite (CLI, Electron main) and before a slice turns a service on rejects every act
 // with `door-unavailable` while registrations still work.
 import type { AskAnswer, AskWireItem } from '../../../app/shared/ask-rules.ts'
+import type { AnswerImage } from '../../../app/shared/functions.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import type { Placement } from '../../core/desk-affinity.ts'
 import type { DeskMap, DeskMapDesk, ObjectKind, ScreenRead, SlotHold, SlotKind, SlotState } from '../protocol.ts'
@@ -168,6 +169,8 @@ export interface VerbResult {
   text: string
   /** Structured, for `--json` on the CLI and `structuredContent` on the tool. */
   data?: unknown
+  /** A picture for the agent, on the tool and on the function; a verb gives none to a call by the CLI. */
+  image?: AnswerImage
   isError?: boolean
 }
 

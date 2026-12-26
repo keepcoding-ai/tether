@@ -70,9 +70,10 @@ function find(registry: FunctionRegistry, caller: FunctionCaller, query: string,
   return { ok: true, output: { functions: page.found, total: page.total, ...(page.next !== undefined ? { next: page.next } : {}) } }
 }
 
-/** The result of a tool: structured for whoever reads it so, and the same as text for the other clients. */
+/** The result of a tool: structured for whoever reads it so, and the same as text for the other clients. An image is a block of its own, in neither. */
 function resultOf(name: string, r: FunctionOutcome): Json {
   if (!r.ok) return { content: [{ type: 'text', text: r.message }], structuredContent: r, isError: true }
-  const structured = name === 'run' ? r : r.output as Json
-  return { content: [{ type: 'text', text: JSON.stringify(structured) }], structuredContent: structured }
+  const { image, ...rest } = r
+  const structured = name === 'run' ? rest : r.output as Json
+  return { content: [{ type: 'text', text: JSON.stringify(structured) }, ...(image ? [{ type: 'image', ...image }] : [])], structuredContent: structured }
 }

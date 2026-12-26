@@ -80,8 +80,11 @@ export type FunctionErrorCode =
   | 'other-desk'       // refused before it ran: it acts on the desk on the screen, which is not the caller's
   | 'failed'           // the function failed without a code of its own
 
+/** A picture beside an answer: `data` is base64. It goes to an agent as an image block of MCP, never inside the output. */
+export interface AnswerImage { data: string; mimeType: string }
+
 export type FunctionOutcome =
-  | { ok: true; output: unknown }
+  | { ok: true; output: unknown; image?: AnswerImage }
   | { ok: false; code: FunctionErrorCode | (string & {}); message: string; fields?: FunctionFieldError[] }
 
 // ---- the pipe --------------------------------------------------------------------------------

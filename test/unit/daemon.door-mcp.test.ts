@@ -637,5 +637,7 @@ test('toolResultOf: text first, data as compact JSON, structuredContent only wit
   assert.deepEqual(toolResultOf({ text: 'oi', data: { a: 1 } }, false, true), { content: [{ type: 'text', text: 'oi' }] })
   assert.equal((toolResultOf({ text: 'oi', data: { a: 1 } }, false, false).content as unknown[]).length, 2)
   assert.deepEqual(toolResultOf({ text: 'oi', data: { a: 1 } }, true, true), { content: [{ type: 'text', text: 'oi' }], structuredContent: { a: 1 } })
+  const image = { data: 'QUJD', mimeType: 'image/png' }
+  assert.deepEqual(toolResultOf({ text: 'oi', data: { a: 1 }, image }, true), { content: [{ type: 'text', text: 'oi' }, { type: 'image', ...image }], structuredContent: { a: 1 } })
   assert.deepEqual(toolResultOf({ text: 'x', isError: true }, false), { content: [{ type: 'text', text: 'x' }], isError: true })
 })

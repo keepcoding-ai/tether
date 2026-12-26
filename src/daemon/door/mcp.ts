@@ -36,7 +36,7 @@ import type { LaunchPlan } from '../../agents/types.ts'
 import { McpHttpHost, type McpBackend, type McpBackendSpec, type McpTransport } from '../mcp-http.ts'
 import { LEGACY_REVISIONS, RONDA_MCP_SERVER } from '../ronda-channel.ts'
 import type { LaunchContext, SlotPort } from './port.ts'
-import { DOOR_MCP_SERVER, ENV_DOOR_MCP_KEY, type VerbCaller } from './types.ts'
+import { DOOR_MCP_SERVER, ENV_DOOR_MCP_KEY, type VerbCaller, type VerbResult } from './types.ts'
 import type { RegisteredVerb, VerbRegistry } from './verbs.ts'
 
 /** What makes the channel's text legitimate to the agent (contract 4.5); the extensions' paragraphs follow it. */
@@ -65,12 +65,13 @@ export function toolNameOf(verb: { ns: string; name: string }): string {
 /**
  * The `tools/call` result of a verb. Claude Code shows the model only `structuredContent` when it is present, so
  * it goes only with a declared outputSchema; otherwise the text comes first and the data, when it adds anything,
- * follows as compact JSON in a second text block.
+ * follows as compact JSON in a second text block. An image is a block of its own, the last.
  */
-export function toolResultOf(r: { text: string; data?: unknown; isError?: boolean }, hasOutputSchema: boolean, textComplete = false): Json {
+export function toolResultOf(r: Pick<VerbResult, 'text' | 'data' | 'image' | 'isError'>, hasOutputSchema: boolean, textComplete = false): Json {
   const data = isPlainObject(r.data) && Object.keys(r.data).length > 0 ? r.data : undefined
-  const content: { type: 'text'; text: string }[] = [{ type: 'text', text: r.text }]
+  const content: Json[] = [{ type: 'text', text: r.text }]
   if (data && !hasOutputSchema && !textComplete) content.push({ type: 'text', text: JSON.stringify(data) })
+  if (r.image) content.push({ type: 'image', ...r.image })
   return {
     content,
     ...(data && hasOutputSchema ? { structuredContent: data } : {}),

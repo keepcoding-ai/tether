@@ -14,6 +14,7 @@ import type { Channels } from './fanout.ts'
 import { claudeToolName } from './notices.ts'
 import { markBeing, outside } from './beings.ts'
 import { deleteVerb, editVerb } from './verbs/amend.ts'
+import { attachmentVerb } from './verbs/attachment.ts'
 import { reserveVerb, shareVerb, unreserveVerb } from './verbs/audience.ts'
 import { closeVerb } from './verbs/close.ts'
 import { failOf, type VerbApi, type VerbDef, type VerbDeps } from './verbs/common.ts'
@@ -39,10 +40,10 @@ import { roundVerb } from './verbs/round.ts'
 import { sayVerb } from './verbs/say.ts'
 import { unmuteVerb } from './verbs/unmute.ts'
 
-/** The verbs: those of the contract's table 3.1, then `reopen` (C7), `react`, the poll's three, `rename`, `give` and the broadcast's `round`. */
+/** The verbs: those of the contract's table 3.1, then `reopen` (C7), `react`, the poll's three, `rename`, `give`, the broadcast's `round` and `attachment`. */
 export const CHANNEL_VERBS: readonly VerbDef[] = [
   listVerb, createVerb, membersVerb, readVerb, closeVerb, reopenVerb,
-  joinVerb, leaveVerb, removeVerb, muteVerb, unmuteVerb, quietVerb, sayVerb, reactVerb, pollVerb, voteVerb, pollCloseVerb, renameVerb, giveVerb, roundVerb,
+  joinVerb, leaveVerb, removeVerb, muteVerb, unmuteVerb, quietVerb, sayVerb, reactVerb, pollVerb, voteVerb, pollCloseVerb, renameVerb, giveVerb, roundVerb, attachmentVerb,
 ]
 
 /** What only beings are offered, as functions: a pane gets none of these, neither as a tool nor on the command line. */
