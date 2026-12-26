@@ -1,6 +1,6 @@
 // A pane that comes from a being, through the pipe and the MCP door: a shell the isolated being opened, and a shell that one
-// opened, see what the being reaches and nothing else, and what is outside answers as an invented id does; a shell of the total
-// being has the person's power and signs as the being; a pane of the person is as it was. A real tetherd on a test home and
+// opened, see what the being reaches and nothing else, and what is outside answers as an invented id does; a pane of the total
+// being, of any kind, has the person's power and signs with its name beside the being's; a pane of the person is as it was. A real tetherd on a test home and
 // pipe, with for-agents, the desks of two beings and one of the person.
 // Run: node --test test/unit/daemon.being-panes.test.ts
 import assert from 'node:assert/strict'
@@ -326,35 +326,109 @@ describe('a pane that comes from a being', () => {
     await person.request({ t: 'forget', slotId: last })
   })
 
-  test("a shell of the total being lists all, commands the person's pane and signs as the being", async () => {
+  test("a shell of the total being lists all, commands the person's pane and signs with both names", async () => {
     const c = await open(identity(total))
     assert.deepEqual(ids(await c.request({ t: 'list' })), ids(await person.request({ t: 'list' })))
     assert.equal((await c.request({ t: 'rename-slot', slotId: hers, name: 'dela' })).slot!.name, 'dela')
     assert.equal(await code(c, { t: 'being-list' }), 'ok')
     const born = (await c.request({ t: 'create', kind: 'shell', cwd: home, desk: 'desk-1' })).slot!
-    assert.deepEqual(born.creator, { kind: 'agent', ext: 'cli', slotId: SOL, name: 'Sol' })
-    assert.equal(JSON.parse(readFileSync(slotMetaPath(home, born.slotId), 'utf8')).creator.slotId, SOL)
+    assert.deepEqual([born.creator?.slotId, born.creator?.name?.startsWith('Sol, na guia ')], [total, true])
+    assert.deepEqual(JSON.parse(readFileSync(slotMetaPath(home, born.slotId), 'utf8')).creator, born.creator)
     assert.equal(await code(await open(identity(born.slotId)), { t: 'being-list' }), 'ok', 'and so does the shell it opened')
     await c.request({ t: 'forget', slotId: born.slotId })
     const typed = await c.request(verb(total, 'agents', 'label', { guia: hers, add: [] }))
     assert.doesNotMatch(typed.verb!.text, /not-commanded/)
     await c.request({ t: 'being-add', name: 'Nova', desks: 'own', house: 'no' })
     await c.request({ t: 'being-remove', being: 'being-nova' })
-    assert.ok(logs.some((l) => l.includes(`o ser ${SOL} registrou being-nova`)) && !logs.some((l) => l.includes('a pessoa registrou being-nova')))
+    assert.ok(logs.some((l) => l.includes(`o ser ${SOL}, na guia ${total}, registrou being-nova`)) && !logs.some((l) => l.includes('a pessoa registrou being-nova')))
     const r = await c.request({ t: 'proc-start', name: 'sol-proc', recipe: { command: process.execPath, args: [join(home, 'echo.cjs')], cwd: home } })
-    assert.equal(r.proc!.startedBy?.label, 'Sol')
+    assert.match(r.proc!.startedBy?.label ?? '', /^Sol, na guia /)
     await c.request({ t: 'proc-stop', name: 'sol-proc' })
   })
 
-  test('an agent of the total being keeps the rules of an agent, and so does the shell it opens', async () => {
+  test('an agent pane of the total being has the power of the person, signs with both names, and so does the shell it opens', async () => {
     const soul = await openedBy(SOL, 'desk-1', 'soul')
+    await person.request({ t: 'rename-slot', slotId: soul, name: 'regente' })
     const c = await open(identity(soul))
+    assert.equal(c.hello.acts, 'agent')
     assert.ok(ids(await c.request({ t: 'list' })).includes(hers))
-    assert.equal(await code(c, { t: 'being-list' }), 'door-denied')
-    assert.equal(await code(c, { t: 'stop', slotId: hers }), 'door-denied')
-    const shell = (await c.request({ t: 'create', kind: 'shell', cwd: home })).slot!.slotId
-    assert.equal(await code(await open(identity(shell)), { t: 'being-list' }), 'door-denied')
-    for (const id of [shell, soul]) await person.request({ t: 'forget', slotId: id })
+    assert.ok((await c.request({ t: 'being-list' })).beings!.some((b) => b.id === ANA))
+    const { being } = await c.request({ t: 'being-add', name: 'Lia' }) as { being?: { id: string } }
+    assert.equal(being!.id, 'being-lia')
+    await c.request({ t: 'being-reach', being: 'being-lia', desks: 'own', house: 'no' })
+    await c.request({ t: 'being-remove', being: 'being-lia' })
+    for (const did of ['registrou being-lia', 'mudou o alcance de being-lia', 'removeu being-lia']) {
+      assert.ok(logs.some((l) => l.includes(`o ser ${SOL}, na guia ${soul}, ${did}`)), did)
+      assert.equal(logs.some((l) => l.includes(`a pessoa ${did}`)), false, did)
+    }
+    assert.equal((await c.request({ t: 'rename-slot', slotId: hers, name: 'dela' })).slot!.name, 'dela')
+    assert.ok(logs.some((l) => l.includes(`rename-slot on slot ${hers} by ${SOL} in slot ${soul}`)))
+
+    // for-agents, on the CLI and as tools: a pane of the person commanded, given and taken back.
+    const pad = await running((await person.request({ t: 'create', kind: 'soul', cwd: home, name: 'caderno', start: true })).slot!.slotId)
+    const cli = async (name: string, args: Record<string, unknown>): Promise<unknown> => { const { verb: r } = await c.request(verb(soul, 'agents', name, args)); assert.equal(r!.isError, undefined, `${name}: ${r!.text}`); return r }
+    const mcp = async (name: string, args: Record<string, unknown>): Promise<void> => { const r = await door.mcp.call(soul, { name: `agents_${name}`, arguments: args }) as { isError?: boolean }; assert.notEqual(r.isError, true, JSON.stringify(r)) }
+    const ownerOfPad = (): Record<string, unknown> | undefined => { const o = api.objects.get<Record<string, unknown>>('pane', pad, 'owner'); return o && { owner: o.owner, givenBy: o.givenBy, being: o.being } }
+    const heard = await open(undefined, 'app')
+    let echoed = ''
+    heard.on('data', (id, data) => { if (id === pad) echoed += data })
+    await heard.request({ t: 'attach', slotId: pad })
+    for (const [how, act] of [['cli', cli], ['mcp', mcp]] as const) {
+      await act('type', { guia: pad, text: `por-${how}` })
+      for (let i = 0; i < 100 && !echoed.includes(`por-${how}`); i++) await sleep(50)
+      assert.ok(echoed.includes(`por-${how}`), how)
+      await act('give', { guia: pad, to: agent })
+      assert.deepEqual(ownerOfPad(), { owner: agent, givenBy: soul, being: SOL }, how)
+      await act('revoke', { guia: pad })
+      assert.equal(ownerOfPad(), undefined, how)
+    }
+    assert.ok(logs.some((l) => l.includes(`deu a guia ${pad} a ${agent}`) && l.includes(`${SOL} na guia ${soul}`)), 'the log of the ownership')
+
+    // Unproven: what it had before.
+    const wrong = await open({ slotId: soul, key: 'errada' })
+    assert.equal(await code(wrong, { t: 'being-list' }), 'door-denied')
+    const told = (await wrong.request({ t: 'verb', ns: 'agents', name: 'list', args: {}, slotId: soul, key: 'errada' })).verb!
+    assert.equal(JSON.stringify(told).includes(hers), false, told.text)
+
+    const shell = (await c.request({ t: 'create', kind: 'shell', cwd: home, args: shellArgs(), start: true })).slot!
+    assert.deepEqual(shell.creator, { kind: 'agent', ext: 'cli', slotId: soul, name: 'Sol, na guia regente' })
+    const inside = await open(identity(await running(shell.slotId)))
+    assert.equal(await code(inside, { t: 'being-list' }), 'ok')
+    assert.equal((await inside.request(verb(shell.slotId, 'agents', 'give', { guia: pad, to: agent }))).verb!.isError, undefined)
+    assert.deepEqual(ownerOfPad(), { owner: agent, givenBy: shell.slotId, being: SOL })
+    assert.equal((await inside.request(verb(shell.slotId, 'agents', 'revoke', { guia: pad }))).verb!.isError, undefined)
+
+    // A shell of the person it types in acts as that pane, until she types there.
+    const typedIn = await running((await person.request({ t: 'create', kind: 'shell', cwd: home, args: shellArgs(), start: true })).slot!.slotId)
+    await cli('type', { guia: typedIn, text: 'x' })
+    const hersNow = await open(identity(typedIn))
+    assert.equal(hersNow.hello.acts, 'agent')
+    const made = (await hersNow.request({ t: 'create', kind: 'shell', cwd: home })).slot!
+    assert.deepEqual([made.creator?.slotId, made.creator?.name], [soul, 'Sol, na guia regente'])
+
+    // Taken back between two messages of the same connections.
+    await person.request({ t: 'being-reach', being: SOL, desks: 'own', house: 'no' })
+    for (const x of [c, inside]) {
+      assert.equal(await code(x, { t: 'being-list' }), 'door-denied')
+      assert.equal(ids(await x.request({ t: 'list' })).includes(hers), false)
+      assert.equal(await said(x, hers, { t: 'read-screen', slotId: hers }), await said(x, NOPE, { t: 'read-screen', slotId: NOPE }))
+      assert.equal(await said(x, hers, { t: 'stop', slotId: hers }), await said(x, NOPE, { t: 'stop', slotId: NOPE }))
+    }
+    const refused = async (guia: string): Promise<string> => JSON.stringify((await c.request(verb(soul, 'agents', 'type', { guia, text: 'x' }))).verb).replaceAll(guia, '<id>')
+    assert.equal(await refused(hers), await refused(NOPE))
+    await person.request({ t: 'being-reach', being: SOL, desks: 'all', house: 'yes' })
+    assert.equal(await code(c, { t: 'being-list' }), 'ok')
+    for (const id of [made.slotId, typedIn, shell.slotId, soul, pad]) await person.request({ t: 'forget', slotId: id })
+  })
+
+  test('an agent pane with no being, and one of the isolated being, are refused as before', async () => {
+    for (const id of [hers, agent]) {
+      const c = await open(identity(id))
+      for (const body of [{ t: 'being-list' }, { t: 'being-add', name: 'X' }, { t: 'being-reach', being: ANA, desks: 'all', house: 'yes' }, { t: 'shutdown' }, { t: 'stop', slotId: bias }] as RequestBody[]) assert.equal(await code(c, body), 'door-denied', `${id} ${body.t}`)
+      for (const [name, args] of [['type', { guia: bias, text: 'x' }], ['give', { guia: bias, to: agent }], ['revoke', { guia: bias }], ['revoke', { desk: 'desk-b' }]] as const) {
+        assert.equal((await c.request(verb(id, 'agents', name, args))).verb!.isError, true, `${id} ${name}`)
+      }
+    }
   })
 
   test('a shell of the person the isolated being types in has its sight until she types again', async () => {

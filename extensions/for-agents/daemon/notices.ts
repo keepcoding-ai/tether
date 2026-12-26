@@ -26,7 +26,7 @@ import { createScreenReaders, screenString, type ScreenReaders } from '../screen
 import { aboutDesk, aboutPane, aboutPanes } from './about.ts'
 import { buildContext } from './context.ts'
 import type { WriteGate } from './guard.ts'
-import { ownerIsThere, ownerName } from './owner.ts'
+import { ownerIsThere, ownerName, signature } from './owner.ts'
 import type { OwnershipStore } from './ownership.ts'
 import { detectOn, panesAffected, targetFor, type WatchApi } from './watch.ts'
 
@@ -412,9 +412,9 @@ export class Notices {
     if (next !== undefined) this.owners.set(key, next)
     else this.owners.delete(key)
     if (prev === next) return
-    // What a being did is told in its name.
+    // What a being did is told in its name, and what a pane did with a being's power in both.
     const author = this.wiring.store.authorOf(e.kind, e.id)
-    const by = author !== undefined && isBeingId(author) ? `, por ${ownerName(this.api, author)}` : ''
+    const by = author !== undefined && (isBeingId(author) || this.wiring.store.powerOf(author)) ? `, por ${signature(this.api, this.wiring.store, author)}` : ''
     const told = (to: string, text: string, about: DeliveryAbout, panes?: string[]): void => {
       void this.send(to, { kind: 'notice', from: SYSTEM_FROM, body: text, about }, panes).catch((err: unknown) => this.api.log(`aviso da posse falhou: ${(err as Error).message}`))
     }

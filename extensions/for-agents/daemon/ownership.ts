@@ -8,8 +8,9 @@
 // `effectiveFor`, `commandsDesk` and `mayGive` are where it counts. What is about the owner (the hold, the route, the notices)
 // reads `effectiveOf`, which knows owners only.
 //
-// `asPerson` is the one question "does this one have the person's power?": the person, and a being of total reach. The hand, the
-// inventory and the giving of desks ask it here; no verb has a rule of its own. Only authorship differs: `by` stays the being.
+// `asPerson` is the one question "does this one have the person's power?": the person, a being of total reach, and a pane that comes
+// from one (`powerOf`). The hand, the inventory and the giving of desks ask it here; no verb has a rule of its own. Only authorship
+// differs: `by` stays the being, or the pane with its being beside it.
 import { isBeingId } from '../../../src/daemon/beings/id.ts'
 import type { DoorDesks, DoorObjects, DoorReach } from '../../../src/daemon/ext-api.ts'
 import {
@@ -19,6 +20,9 @@ import {
 
 /** Who makes a gesture: the person (a menu of the app, a command) or an agent (its slotId, through a verb). */
 export type Who = 'user' | OwnerId
+
+/** The door's reach as the store asks it. `actingBeing`: the being with whose power a pane acts now, outside the versioned API. */
+type StoreReach = Pick<DoorReach, 'sees'> & { actingBeing?(slotId: string): { id: string; name: string } | undefined }
 
 /** Why a gesture was refused. The verbs map these to their own error table. */
 export type OwnershipRefusalCode = 'not-owner' | 'not-given' | 'system-desk' | 'unknown-desk' | 'one-agent-desk' | 'self' | 'not-governed'
@@ -81,11 +85,11 @@ export class OwnershipStore {
   private readonly frozenSet = new Set<OwnerId>()
 
   private readonly log: (msg: string) => void
-  private readonly reach: Pick<DoorReach, 'sees'> | undefined
+  private readonly reach: StoreReach | undefined
   /** The 'owner' keys (`kind:id`) this store is writing now, and for whom: their change event is its own, already logged. */
   private readonly ownWrites = new Map<string, string>()
 
-  constructor(objects: DoorObjects, desks: DoorDesks, now: () => string = () => new Date().toISOString(), log: (msg: string) => void = () => {}, reach?: Pick<DoorReach, 'sees'>) {
+  constructor(objects: DoorObjects, desks: DoorDesks, now: () => string = () => new Date().toISOString(), log: (msg: string) => void = () => {}, reach?: StoreReach) {
     this.reach = reach
     this.objects = objects
     this.desks = desks
@@ -99,6 +103,8 @@ export class OwnershipStore {
 
   private traceOwner(verb: 'deu' | 'tirou', kind: 'desk' | 'pane', id: string, owner: OwnerId | undefined, by: string, via: string): void {
     const target = `${kind === 'desk' ? 'a mesa' : 'a guia'} ${id}`
+    const being = this.powerOf(by)?.id
+    if (being !== undefined) by = `${being} na guia ${by}`
     const rel = owner === undefined ? '' : ` (relação ${owner === id ? 'self' : 'agente'}, por ${by}, via ${via})`
     const who = owner === undefined ? ` (por ${by}, via ${via})` : rel
     this.say(`posse: ${verb} ${target}${verb === 'deu' ? ` a ${owner}` : owner === undefined ? '' : ` de ${owner}`}${who}`)
@@ -175,14 +181,28 @@ export class OwnershipStore {
     return effective(this.paneFacts(paneId), this.deskOfPane(paneId), this.frozenSet)
   }
 
-  /** Whether `who` has all the power of the person: she, or a being of total reach. Asked of the reach anew each time. */
-  asPerson(who: Who): boolean {
-    return who === 'user' || (isBeingId(who) && this.reach?.sees(who, { kind: 'person', id: 'person' }) === true)
+  /** The being of total reach with whose power this pane acts; undefined for a pane with only its own, for a being and for the person. */
+  powerOf(who: Who): { id: string; name: string } | undefined {
+    return who === 'user' || isBeingId(who) ? undefined : this.reach?.actingBeing?.(who)
   }
 
-  /** The person let this being reach every desk: it commands what others own, and what nobody does. Asked anew each time. */
+  /** This store as a caller that did not prove itself is answered from: no pane has more than its own. */
+  unproven(): OwnershipStore { return Object.create(this, { powerOf: { value: () => undefined } }) as OwnershipStore }
+
+  /** The being whose reach answers for `who`: itself, or the one its pane acts with the power of. */
+  private beingOf(who: OwnerId): string | undefined { return isBeingId(who) ? who : this.powerOf(who)?.id }
+
+  private reaches(who: OwnerId, kind: string, id: string): boolean {
+    const being = this.beingOf(who)
+    return being !== undefined && this.reach?.sees(being, { kind, id }) === true
+  }
+
+  /** Whether `who` has all the power of the person: she, a being of total reach, or a pane that comes from one. Asked of the reach anew each time. */
+  asPerson(who: Who): boolean { return who === 'user' || this.reaches(who, 'person', 'person') }
+
+  /** The person let this being (or the one this pane comes from) reach every desk: it commands what others own, and what nobody does. Asked anew each time. */
   commandsAll(who: OwnerId): boolean {
-    return isBeingId(who) && this.reach?.sees(who, { kind: 'desks', id: 'all' }) === true
+    return this.reaches(who, 'desks', 'all')
   }
 
   /**
@@ -198,7 +218,7 @@ export class OwnershipStore {
 
   private effectiveFrom(who: OwnerId, paneId: string): Effective {
     const eff = this.effectiveOf(paneId)
-    if (eff.commander === who || !this.commandsAll(who) || !this.reach!.sees(who, { kind: 'pane', id: paneId })) return eff
+    if (eff.commander === who || !this.commandsAll(who) || !this.reaches(who, 'pane', paneId)) return eff
     const { viewer: _, ...rest } = eff
     // On a pane somebody owns the hand is already told by `effectiveOf`.
     const hand = eff.commander === undefined ? this.paneFacts(paneId).hand ?? this.deskOfPane(paneId)?.hand : undefined
@@ -206,14 +226,17 @@ export class OwnershipStore {
     return { ...rest, commander: who, ...(why ? { hand: 'user', handWhy: why } : { hand: 'owner' }) }
   }
 
+  /** The being kept beside the pane that acted with its power. */
+  private beside(by: Who): { being?: OwnerId } { const being = this.powerOf(by)?.id; return being === undefined ? {} : { being } }
+
   /** Whether `who` rules the desk: its live owner, or a being that reaches every desk. */
   commandsDesk(who: OwnerId, deskId: string): boolean {
-    return ownsDesk(this, who, deskId) || (this.commandsAll(who) && this.reach!.sees(who, { kind: 'desk', id: deskId }))
+    return ownsDesk(this, who, deskId) || (this.commandsAll(who) && this.reaches(who, 'desk', deskId))
   }
 
   /** Whether `who` gives and revokes the pane (rules.ts `mayGiveOrRevoke`), or reaches every desk. */
   mayGive(who: Who, paneId: string): boolean {
-    return mayGiveOrRevoke(who, this.deskOfPane(paneId)) || (this.commandsAll(who) && this.reach!.sees(who, { kind: 'pane', id: paneId }))
+    return mayGiveOrRevoke(who, this.deskOfPane(paneId)) || (who !== 'user' && this.commandsAll(who) && this.reaches(who, 'pane', paneId))
   }
 
   /** The two inventories a pane's capability is read from (rules.ts `capabilityOn`). */
@@ -268,7 +291,7 @@ export class OwnershipStore {
       this.refuseAgentGift(by, owner)
     }
     this.deskThatAccepts(deskId, owner)
-    const value: Ownership = { owner, since: this.now(), givenBy: by }
+    const value: Ownership = { owner, since: this.now(), givenBy: by, ...this.beside(by) }
     await this.writeOwner('desk', deskId, value, by)
     this.traceOwner('deu', 'desk', deskId, owner, by, this.route(by))
     return value
@@ -378,7 +401,7 @@ export class OwnershipStore {
    */
   async givePane(paneId: string, to: OwnerId, by: Who = 'user'): Promise<Ownership> {
     if (!this.mayGive(by, paneId)) throw new OwnershipRefusal('not-owner', `só a pessoa ou o dono da mesa dá a guia ${paneId}`)
-    const value: Ownership = { owner: to, since: this.now(), givenBy: by }
+    const value: Ownership = { owner: to, since: this.now(), givenBy: by, ...this.beside(by) }
     await this.writeOwner('pane', paneId, value, by)
     this.traceOwner('deu', 'pane', paneId, to, by, this.route(by))
     return value
@@ -433,7 +456,7 @@ export class OwnershipStore {
 
   /** The last thing an owner did on a pane (the line "Atrium pela mesa · enviou pedido 14:02"). */
   async recordLast(paneId: string, by: OwnerId, verb: string): Promise<LastAct> {
-    const value: LastAct = { by, verb, at: this.now() }
+    const value: LastAct = { by, verb, at: this.now(), ...this.beside(by) }
     await this.objects.set('pane', paneId, OBJECT_KEYS.last, value)
     return value
   }

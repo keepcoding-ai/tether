@@ -37,6 +37,8 @@ export interface Ownership {
   since: string
   /** Who gave it: the person, or the desk's owner (its slotId). */
   givenBy: 'user' | OwnerId
+  /** The being with whose power the pane in `givenBy` gave it. */
+  being?: OwnerId
   /** The owner was forgotten (its pane closed for good): it commands nothing; the struck mark stays until the person chooses. */
   ended?: { at: string; name: string }
 }
@@ -60,7 +62,7 @@ export interface Hand {
 export type Inventory = Record<CapabilityId, boolean>
 
 /** Key 'last' on a pane: the last thing an owner did there. */
-export interface LastAct { by: OwnerId; verb: string; at: string }
+export interface LastAct { by: OwnerId; verb: string; at: string; /** The being with whose power the pane in `by` did it. */ being?: OwnerId }
 
 /** Key 'frozen' on the OWNER's own pane: the person paused that owner everywhere. */
 export interface Frozen { since: string }
