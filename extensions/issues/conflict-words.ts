@@ -164,7 +164,7 @@ const ISSUE_LINES: Readonly<Record<string, readonly Line[]>> = {
 }
 const BLOCK_LINES: readonly Line[] = [text('Bloco', 'text')]
 const FILE_LINES: readonly Line[] = [
-  text('Nome', 'name'), text('Marca', 'mark', 'nenhuma'), { label: 'Arquivo', keys: ['file', 'sha256', 'size', 'only'], say: (p) => (p.size === undefined ? str(p.file) : `${String(p.file)}, ${String(p.size)} bytes${p.only === undefined ? '' : ', só na máquina onde foi anexado'}`) },
+  text('Nome', 'name'), text('Marca', 'mark', 'nenhuma'), { label: 'Arquivo', keys: ['file', 'sha256', 'size', 'only', 'hidden'], say: (p) => (p.size === undefined ? str(p.file) : `${String(p.file)}, ${String(p.size)} bytes${p.only === undefined ? '' : p.hidden === true ? ', só na máquina onde estava, porque parecia ter um segredo' : ', só na máquina onde foi anexado'}`) },
   { ...WRITTEN, label: 'Anexado por' },
 ]
 

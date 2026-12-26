@@ -104,7 +104,16 @@ test('a secret stops all of it before anything is carried, told with no word of 
   await older.actOnItems(IDS.files, ANA, (doc) => ({ doc: { ...doc, questions: doc.questions.map((q) => ({ ...q, text: 'Pode mesmo?' })) }, entries: [], changed: [], removed: [] }) as never)
   await older.dispose()
   const again = await migrate(m)
-  assert.deepEqual([again.findings, again.late], [[], { entered: [], changed: [IDS.files], choices: 1 }])
+  assert.deepEqual([again.findings, again.late], [[], { entered: [], changed: [IDS.files], choices: 0 }])
+  const last = await newStore(m)
+  assert.deepEqual((await last.get(IDS.files)).doc.questions.map((q) => q.text), ['Pode mesmo?'])
+  await last.dispose()
+  // On another machine the hidden attachment says why it is not there.
+  const b = machine('machine-b')
+  await b.arrive(m)
+  const far = await newStore(b)
+  await assert.rejects(far.attachmentPath(IDS.files, HIDDEN), { message: 'este anexo está guardado só na outra máquina, porque parecia ter um segredo' })
+  await far.dispose()
 })
 
 test('a text that changed after her answer is asked again', async () => {

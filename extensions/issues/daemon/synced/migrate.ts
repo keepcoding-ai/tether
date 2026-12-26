@@ -13,7 +13,8 @@
 // copy, writes nothing over what it finds, and until it ends neither record may take an act.
 //
 // Over, each start compares the original with the mark: an older tether may have opened this home and written there. Only the issues it
-// touched are read: a new one enters, what is new in one enters, and a part that differs is a version that lost (migrate-lost.ts).
+// touched are read: a new one enters, what is new in one enters, and a part that changed only there is written, by who changed it there.
+// Changed on both sides, it is a version that lost (migrate-lost.ts).
 import { constants } from 'node:fs'
 import { copyFile, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
@@ -26,7 +27,7 @@ import { idOfPath, RECORD, render } from '../../parts-rules.ts'
 import { heavyFolder } from './bytes.ts'
 import { issueOfPath, RECORDS } from './folder.ts'
 import { openLocalArea } from './local.ts'
-import { besides, buildBundle, Bundle, compareBundle, countPaths, rebased, viewOf } from './migrate-bundle.ts'
+import { besides, buildBundle, Bundle, compareBundle, countPaths, rebased, untouched, viewOf } from './migrate-bundle.ts'
 import { keepLost } from './migrate-lost.ts'
 import { hashFile, openOriginal, sha256, type Left, type OldIssue, type Original, type Stats } from './migrate-read.ts'
 import { openScan, type Answers, type Finding, type Scan } from './migrate-scan.ts'
@@ -53,7 +54,7 @@ export interface MigrateResult {
   unread: number
   /** The blocks of numbers another machine already had: two issues may have the same number. */
   taken: number[]
-  /** What an older tether wrote in the original after the end, found at this start. `choices`: the versions that wait for her. */
+  /** What an older tether wrote in the original after the end, found at this start. `changed`: issues where something entered or was written; `choices`: what changed on both sides and waits for her. */
   late?: { entered: string[]; changed: string[]; choices: number }
 }
 
@@ -236,20 +237,31 @@ export async function migrateIssues(opts: MigrateOptions): Promise<MigrateResult
     for (const line of b.activity) if (!there.has((JSON.parse(line) as { id: string }).id)) await synced.appendLine(`${dir}/${machine}.jsonl`, line)
   }
 
-  /** Beside what the folder has: a part it does not have enters, one that differs is a version that lost. Answers how many of those are new. */
+  /**
+   * One file beside what the folder has. Not there, it enters; there as `base`, what was carried, it changed only in the original and is
+   * written over it; else it is a version that lost. Written by somebody else at that very moment, it is looked at again.
+   */
+  async function beside(path: string, inside: string, mine: string, base: string | undefined, born: unknown): Promise<'enter' | 'lost' | 'done'> {
+    for (;;) {
+      const standing = await synced.tryReadText(path)
+      if (standing === undefined) return 'enter'
+      const text = besides(inside, mine, standing, machine, born)
+      // One that cannot be read is hers to see all the same.
+      try { if (text === standing || alike(standing, text)) return 'done' } catch { /* not the same */ }
+      if (!untouched(inside, standing, base, machine, born)) return await keepLost(io, home, { path, text, base, at: now().toISOString() }) ? 'lost' : 'done'
+      try { await synced.write(path, text, { was: standing }); return 'done' } catch (e) { if (!isChanged(e)) throw e }
+    }
+  }
+  /** Puts the parts beside what the folder has. Answers how many new versions lost. */
   async function joinParts(b: Bundle, parts: Iterable<readonly [string, string]>, base: ReadonlyMap<string, string> = new Map()): Promise<number> {
     const born = viewOf({ ...b, parts: [[RECORD, await synced.readText(inFolder(b.id, RECORD))]] }, machine)?.parts.machine
     const enter: Data[] = []
     let choices = 0
     for (const [inside, mine] of parts) {
       const path = inFolder(b.id, inside)
-      const standing = await synced.tryReadText(path)
-      if (standing === undefined) { enter.push([path, mine]); continue }
-      const text = besides(inside, mine, standing, machine, born)
-      let same = text === standing
-      // One that cannot be read is hers to see all the same.
-      try { same ||= alike(standing, text) } catch { /* not the same */ }
-      if (!same && await keepLost(io, home, { path, text, base: base.get(inside), at: now().toISOString() })) choices++
+      const end = await beside(path, inside, mine, base.get(inside), born)
+      if (end === 'enter') enter.push([path, mine])
+      else if (end === 'lost') choices++
     }
     await putMany(enter, false)
     return choices
@@ -420,10 +432,9 @@ export async function migrateIssues(opts: MigrateOptions): Promise<MigrateResult
     let choices = 0
     const enter: Data[] = []
     for (const [path, mine] of flows) {
-      const standing = await synced.tryReadText(path)
-      if (standing === undefined) { enter.push([path, mine]); continue }
-      const text = besides(path, mine, standing, machine, undefined)
-      if (standing !== text && !alike(standing, text) && await keepLost(io, home, { path, text, base: base.get(path), at: now().toISOString() })) choices++
+      const end = await beside(path, path, mine, base.get(path), undefined)
+      if (end === 'enter') enter.push([path, mine])
+      else if (end === 'lost') choices++
     }
     await putMany(enter, false)
     return choices

@@ -12,8 +12,8 @@ import { IssueLocal } from './local.ts'
 import { sha256, type Left, type OldIssue } from './migrate-read.ts'
 import { openView, placed, type PlaceNames, type View } from './view.ts'
 
-/** The bytes of an attachment. `was`: the hash they have in the original, when what travels is not all of them. `only`: they stay on this machine. */
-const BundleFile = z.object({ id: z.string(), disk: z.string(), size: z.number(), sha256: z.string(), was: z.string(), name: z.string(), only: z.literal(true).optional() })
+/** The bytes of an attachment. `was`: the hash they have in the original, when what travels is not all of them. `only`: they stay on this machine. `hidden`: because she said they are a secret. */
+const BundleFile = z.object({ id: z.string(), disk: z.string(), size: z.number(), sha256: z.string(), was: z.string(), name: z.string(), only: z.literal(true).optional(), hidden: z.literal(true).optional() })
 export type BundleFile = z.infer<typeof BundleFile>
 export const Bundle = z.object({
   v: z.literal(1), id: z.string(), number: z.number(),
@@ -196,9 +196,17 @@ export function rebased(b: Bundle, base: Bundle): Bundle {
   const [parts, had] = [new Map(b.parts), new Map(base.parts)]
   for (const f of b.files) {
     const was = known.get(f.id)
-    if (was) parts.set(filePart(f.id), render({ ...parse(parts.get(filePart(f.id))!), name: was.name, file: was.disk, size: was.size, sha256: was.sha256, only: parse(had.get(filePart(f.id))!).only }))
+    if (was) parts.set(filePart(f.id), render({ ...parse(parts.get(filePart(f.id))!), name: was.name, file: was.disk, size: was.size, sha256: was.sha256, only: parse(had.get(filePart(f.id))!).only, hidden: was.hidden }))
   }
   return { ...b, parts: [...parts], files: b.files.map((f) => known.get(f.id) ?? f) }
+}
+
+const STAMPS: ReadonlySet<string> = new Set(['updated', 'updatedBy', 'updatedByName', 'updatedIn'])
+const unstamped = (text: string): Raw => Object.fromEntries(Object.entries(parse(text)).filter(([k]) => !STAMPS.has(k)))
+/** Whether the folder still has what was carried, all of it but who wrote it last and when. One that cannot be read is not known to be. */
+export function untouched(path: string, standing: string, base: string | undefined, machine: string, born: unknown): boolean {
+  if (base === undefined) return false
+  try { return standing === base || same(unstamped(standing), unstamped(besides(path, base, standing, machine, born))) } catch { return false }
 }
 
 /** How many items, attachments and blocks the paths of an issue tell of. */

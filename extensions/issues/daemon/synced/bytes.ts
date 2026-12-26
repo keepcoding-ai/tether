@@ -1,5 +1,6 @@
 // The bytes of an attachment: into the synced folder when it is attached, and out of it as a copy in the local area, under the name
-// the person gave, for a program to open. One that is too big to travel stays on this machine, whole, and its part says so.
+// the person gave, for a program to open. One that is too big to travel stays on this machine, whole, and its part says so; so does one
+// she said is a secret when the issues were carried here (migrate.ts).
 import { createHash } from 'node:crypto'
 import { constants } from 'node:fs'
 import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises'
@@ -68,6 +69,8 @@ export function openBytes(o: { io: DaemonIo; synced: DaemonSynced; root: string;
       if (f.only !== undefined) {
         const [here] = f.only === o.machine ? await io.readdir(heavy(issue, f.disk)).catch(() => []) : []
         if (here) return join(heavy(issue, f.disk), here.name)
+        // Its name was hidden with it and says nothing.
+        if (f.hidden) throw new IssueError('no-attachment', f.only === o.machine ? 'este anexo ficou guardado só nesta máquina, porque parecia ter um segredo, e o arquivo não está mais aqui' : 'este anexo está guardado só na outra máquina, porque parecia ter um segredo')
         throw new IssueError('no-attachment', `o anexo ${f.name} é grande demais para viajar entre máquinas e ficou só na máquina onde foi anexado`)
       }
       const bytes = await synced.readBytes(o.path(issue, `anexos/${f.disk}`)).catch((e: unknown) => {

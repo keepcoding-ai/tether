@@ -144,7 +144,7 @@ export function openScan(o: { scan?: Scan; answers: () => Answers }): {
         const item = `f-${f.id}`
         if (hidden.has(nameOf({ issue: b.id, item, field: 'name' }))) {
           // A name that gives away a secret is of a file that is one: its bytes stay here with it.
-          next = { ...f, name: HIDDEN, disk: diskName(f.id, HIDDEN), only: true }
+          next = { ...f, name: HIDDEN, disk: diskName(f.id, HIDDEN), only: true, hidden: true }
           await put(next.disk, await bytesOf(f.disk))
         } else if (!f.only) {
           const bytes = await bytesOf(f.disk)
@@ -166,7 +166,7 @@ export function openScan(o: { scan?: Scan; answers: () => Answers }): {
         }
         if (next !== f) {
           const path = filePart(f.id)
-          parts.set(path, render({ ...JSON.parse(parts.get(path)!) as Record<string, unknown>, name: next.name, file: next.disk, size: next.size, sha256: next.sha256, ...(next.only ? { only: machine } : {}) }))
+          parts.set(path, render({ ...JSON.parse(parts.get(path)!) as Record<string, unknown>, name: next.name, file: next.disk, size: next.size, sha256: next.sha256, ...(next.only ? { only: machine } : {}), hidden: next.hidden }))
         }
         files.push(next)
       }

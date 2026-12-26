@@ -15,8 +15,9 @@ export interface FilePart {
   by?: string
   byName?: string
   mark?: string
-  /** The only machine that has the bytes: they are too big to travel. */
+  /** The only machine that has the bytes: they are too big to travel, or, `hidden`, she said they are a secret. */
   only?: string
+  hidden?: true
   removed: boolean
   /** The text of its block, when it has one. */
   block?: string
@@ -48,7 +49,7 @@ export function filesOf({ raw }: Pick<MountedIssue, 'raw'>): { files: FilePart[]
     const [by, byName, mark, only] = [text(part.by), text(part.byName), text(part.mark), text(part.only)]
     files.push({
       id, disk, name: safeAttachmentName(name) === name ? name : id, size: typeof part.size === 'number' ? part.size : 0, at: text(part.at) ?? text(part.updated) ?? new Date(0).toISOString(),
-      ...(by ? { by } : {}), ...(byName ? { byName } : {}), ...(mark ? { mark } : {}), ...(only ? { only } : {}), removed: part.removed !== undefined,
+      ...(by ? { by } : {}), ...(byName ? { byName } : {}), ...(mark ? { mark } : {}), ...(only ? { only } : {}), ...(only && part.hidden === true ? { hidden: true as const } : {}), removed: part.removed !== undefined,
       ...(block && block.removed === undefined && typeof block.text === 'string' ? { block: block.text } : {}),
     })
   }

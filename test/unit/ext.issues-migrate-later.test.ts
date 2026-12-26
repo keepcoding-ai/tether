@@ -1,13 +1,14 @@
 // The migration of the issues on a second machine, and an older tether that writes in the original after it (#84).
 import assert from 'node:assert/strict'
-import { cp, utimes } from 'node:fs/promises'
+import { cp, mkdir, utimes, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import test from 'node:test'
 import type { DaemonIo } from '../../src/daemon/ext-api.ts'
 import { fsIo } from '../../src/daemon/ext-io.ts'
 import { withOriginal } from '../../extensions/issues/daemon/synced/migrate-lost.ts'
-import { askQuestion } from '../../extensions/issues/item-rules.ts'
+import { applyItem, askQuestion } from '../../extensions/issues/item-rules.ts'
 import { assertSame, folderOf, migrate, newStore, oldStore, printOf, reading } from './issues-migrate-rig.ts'
+import type { IssueRule } from '../../extensions/issues/daemon/store.ts'
 import { ANA, BIA, GUGA } from './issues-store-kits.ts'
 import { machine, type Machine } from './synced-machine.ts'
 
@@ -78,6 +79,8 @@ test('the same home copied to the other machine: one issue, not two; what differ
   for (const [path, text] of await folderOf(b)) if (before.has(path)) assert.equal(text, before.get(path), path)
 })
 
+const titled = (title: string): IssueRule => (cur, stamp) => ({ issue: { ...cur.issue, title, updated: stamp.at, updatedBy: stamp.by, updatedByName: stamp.byName }, entries: [{ at: stamp.at, by: stamp.by, byName: stamp.byName, act: 'edit', text: title }] }) as never
+
 /** What an older tether does in the original after the migration. */
 async function olderWrites(m: Machine, id: string): Promise<string> {
   const s = await oldStore(m.home, { seed: 700, hour: 20 })
@@ -95,7 +98,7 @@ test('an older tether wrote in the original: the new enters, what differs is a c
   await migrate(m)
   // Here the title changed too.
   const s = await newStore(m)
-  await s.actOnIssue(id!, GUGA, (cur, stamp) => ({ issue: { ...cur.issue, title: 'Daqui', updated: stamp.at, updatedBy: 'user', updatedByName: 'Guga' }, entries: [{ at: stamp.at, by: 'user', byName: 'Guga', act: 'edit', text: 'daqui' }] }) as never)
+  await s.actOnIssue(id!, GUGA, titled('Daqui'))
   await s.dispose()
   const born = await olderWrites(m, id!)
   const before = await printOf(join(m.home, 'issues'))
@@ -103,13 +106,15 @@ test('an older tether wrote in the original: the new enters, what differs is a c
   const io: DaemonIo = { ...fsIo, readText: async (p) => { reads.push(p); return fsIo.readText(p) }, tryReadText: async (p) => { reads.push(p); return fsIo.tryReadText(p) } }
   const r = await migrate({ ...m, home: m.home, synced: m.synced, io })
   assert.deepEqual([r.stopped, r.use, r.late?.entered, r.late?.changed], [undefined, 'new', [born], [id]])
-  assert.ok(r.late!.choices > 0)
+  // The title changed on both sides; the text only there.
+  assert.equal(r.late!.choices, 1)
   assert.ok(!reads.some((p) => p.includes(join('issues', quiet!, ''))), 'the quiet one is not read')
   assert.equal(await printOf(join(m.home, 'issues')), before)
 
   const now = await newStore(m)
   const got = await now.get(id!)
   assert.equal(got.issue.title, 'Daqui')
+  assert.equal(got.description, '# Um\noutro texto\n')
   assert.deepEqual(got.doc.questions.map((q) => q.text), ['Pode?', 'Nova?'])
   assert.deepEqual((await now.attachments(id!)).map((f) => f.name), ['a.txt', 'b.txt'])
   assert.equal((await now.get(born)).issue.title, 'Nascida no antigo')
@@ -127,6 +132,37 @@ test('an older tether wrote in the original: the new enters, what differs is a c
   assert.deepEqual([(await migrate(m)).late, await wrapped.conflicts()], [undefined, []])
 })
 
+test('changed only by the older tether: it is written, removals too, by who did it there, with nothing to choose', async () => {
+  const m = machine('machine-a')
+  const [id] = await home(m, 0, 'casa')
+  const flow = join(m.home, 'issues', 'workflows', 'w_ab12cd3.json')
+  const say = async (line: string, by: string): Promise<void> => writeFile(flow, JSON.stringify({ id: 'w_ab12cd3', name: 'Obra', line, rules: ['provar'], by, at: '2026-12-12T20:00:00.000Z' }))
+  await mkdir(join(flow, '..'), { recursive: true })
+  await say('l', 'ana')
+  await migrate(m)
+  const s = await oldStore(m.home, { seed: 700, hour: 20 })
+  const { doc } = await s.get(id!)
+  await s.actOnIssue(id!, BIA, titled('Do antigo'))
+  await s.actOnItems(id!, BIA, (d, stamp) => applyItem(d, { ids: [doc.plan[1]!.id], remove: true }, stamp, id!))
+  await s.detach(id!, BIA, 'a.txt')
+  await s.dispose()
+  await say('outra linha', 'Bia')
+  const r = await migrate(m)
+  assert.deepEqual([r.stopped, r.late], [undefined, { entered: [], changed: [id], choices: 0 }])
+  assert.deepEqual(await withOriginal(m.synced, { io: fsIo, home: m.home }).conflicts(), [])
+  const now = await newStore(m)
+  const got = await now.get(id!)
+  assert.deepEqual([got.issue.title, got.doc.plan.map((p) => p.text), await now.attachments(id!)], ['Do antigo', ['A'], []])
+  // `rev` is of this machine's record: it counts what the open screens saw.
+  const { rev: _, ...want } = (await (await reading(m.home)).get(id!)).doc
+  const { rev: _rev, ...has } = got.doc
+  assert.deepEqual(has, want)
+  await now.dispose()
+  const step = JSON.parse(await m.synced.readText(`registros/${id!}/partes/${doc.plan[1]!.id}.json`))
+  assert.deepEqual([step.removed.byName, step.text], [BIA.name, 'B'])
+  assert.equal(JSON.parse(await m.synced.readText('workflows/w_ab12cd3.json')).line, 'outra linha')
+})
+
 test('an older tether wrote, and the look at it is cut at each write: the next one ends the same', async () => {
   let want: Map<string, string> | undefined
   let choices = 0
@@ -135,6 +171,9 @@ test('an older tether wrote, and the look at it is cut at each write: the next o
     const m = machine('machine-a')
     const [id] = await home(m, 0, 'casa')
     await migrate(m)
+    const s = await newStore(m)
+    await s.actOnIssue(id!, GUGA, titled('Daqui'))
+    await s.dispose()
     await olderWrites(m, id!)
     let n = 0
     const hit = (): void => { if (++n >= at) throw new Error('cut') }
@@ -144,9 +183,9 @@ test('an older tether wrote, and the look at it is cut at each write: the next o
     if (at > 0 && !r.stopped) break
     if (at > 0) { cuts++; assert.equal(r.use, 'new'); m.restart(); assert.equal((await migrate(m)).stopped, undefined, String(at)) }
     const waiting = (await withOriginal(m.synced, { io: fsIo, home: m.home }).conflicts()).length
-    // The dates of the attachments are of the run.
-    const now = new Map([...await folderOf(m)].map(([p, t]) => [p, p.includes('/partes/f-') ? '' : t]))
+    // The dates of the attachments are of the run, and so is the id of the line of the act made here.
+    const now = new Map([...await folderOf(m)].map(([p, t]) => [p, p.includes('/partes/f-') ? '' : p.endsWith('.jsonl') ? Buffer.from(t, 'base64').toString().replace(/"id":"[^"]*"/g, '') : t]))
     if (want === undefined) { want = now; choices = waiting } else assert.deepEqual([now, waiting], [want, choices], String(at))
   }
-  assert.ok(cuts > 10, String(cuts))
+  assert.deepEqual([cuts > 10, choices], [true, 1], String(cuts))
 })
