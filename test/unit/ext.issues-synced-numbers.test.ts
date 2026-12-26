@@ -5,7 +5,9 @@ import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { orderList, type BoardsCtx } from '../../extensions/boards/daemon/ops.ts'
 import { noticeOf, orderNoticeOf } from '../../extensions/boards/hand-rules.ts'
+import type { BoardRecord } from '../../extensions/boards/schema.ts'
 import { resolveIssue, type IssuesCtx } from '../../extensions/issues/daemon/ops.ts'
 import { fullRead, itemText } from '../../extensions/issues/daemon/read-view.ts'
 import { openBlockNumbers } from '../../extensions/issues/daemon/synced/numbers.ts'
@@ -269,6 +271,16 @@ describe('a number that two issues have', () => {
     const again = openOn(ma, { last: 16 }, { hour: 14, seed: 600 })
     await again.s.ready
     assert.throws(() => again.s.idOfNumber(16), code('ambiguous', /"segue".*"de lá"/), 'also from the index')
+  })
+})
+
+describe('a number that two issues of a board have', () => {
+  test('puts none of them first: it is refused with both', async () => {
+    const { s } = openOn(memoryMachine('machine-a'), { last: 0 }, { numbers: { next: () => 16 } })
+    const ids = [(await create(s, 'uma')).issue.id, (await create(s, 'outra')).issue.id]
+    const c = { door: { list: (q: object) => s.list(q) }, now: () => Date.now() } as unknown as BoardsCtx
+    const board = { id: 'b_0000001', name: 'Q', filter: { mom: ['planning'] }, rev: 1 } as unknown as BoardRecord
+    await assert.rejects(orderList(c, board, ['#16']), (e: Error & { code?: string }) => e.code === 'ambiguous' && ids.every((id) => e.message.includes(id)))
   })
 })
 

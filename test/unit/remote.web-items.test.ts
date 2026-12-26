@@ -199,6 +199,8 @@ describe('items: what the person may do', () => {
   test('the second line of an issue\'s row', () => {
     assert.equal(issueSub(row({ number: 3, stage: 'presenting', withYou: 2 })), '#3 · Apresentando · 2 com você')
     assert.equal(issueSub(row({ number: 3, now: 'medindo' })), '#3 · Fazendo · medindo')
+    assert.equal(issueSub(row({ number: 0, now: 'medindo' })), 'sem número ainda · Fazendo · medindo')
+    assert.deepEqual(issuePageOf(projected('issues.list', { issues: [summary({ number: 0 })], total: 1 }))!.rows.map((r) => r.number), [0], 'one with no number yet is not left out')
   })
 })
 
