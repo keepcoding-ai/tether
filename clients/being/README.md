@@ -46,11 +46,10 @@ reconnect, after reading the address again), with no key in the request:
    timeout): do not send it, wait, read the address again. A 401 or 404 here is a tether too old to prove itself.
 
 Dial `127.0.0.1` when the address says `localhost`: the tether does not listen on `::1`, and another program could, on the same
-port. From a container, use a name that leads only to the host, with the same port number on both sides.
+port.
 
-Limits. Who can read `beings.json` has the digest and can pass for the server. The port is in the proof, the host name is not: a
-program at the same port of another address of that name can relay it. The proof is of the moment it is made and it does not
-encrypt: beyond this machine, the link itself needs a cipher (TLS, SSH or a VPN).
+Limits. Who can read `beings.json` has the digest and can pass for the server. The proof is of the moment it is made and
+it does not encrypt.
 
 ## Reach
 
@@ -59,7 +58,7 @@ desk and the tether itself, which is all the power the person has in it. `--isol
 desks and the panes in them.
 
 The record isolates a well-behaved being. It is no fence against one that wants to get around it: a program of the same account
-can do whatever that account can. Real isolation asks for another operating system account or a container.
+can do whatever that account can. Real isolation asks for another operating system account.
 
 ## Lab bench
 `node clients/being/bench.mjs --root <dir> --being "Lab One"` (from a tether tree with `app/dist` built) runs the app,
