@@ -8,7 +8,7 @@ import { slotTitle } from '../../app/shared/agent-info.ts'
 import { isBeingId } from '../../src/daemon/beings/id.ts'
 import type { TetherDaemon } from '../../src/daemon/ext-api.ts'
 import { agentDesks, registerResumePanes } from './daemon/agent-desks.ts'
-import { markBeing } from './daemon/owner.ts'
+import { markBeing, ownerIsThere } from './daemon/owner.ts'
 import { OwnershipStore, takesByTyping } from './daemon/ownership.ts'
 import { Reconciler } from './daemon/reconcile.ts'
 import { WriteGate } from './daemon/guard.ts'
@@ -24,6 +24,7 @@ import { StepCounts } from './daemon/verbs/work-steps.ts'
 import { registerWatch } from './daemon/watch.ts'
 import { WithYou, registerWithYou } from './daemon/with-you.ts'
 import { registerWorkClock } from './daemon/work-clock.ts'
+import { registerSilenceFollow, SilenceFollow } from './daemon/work-silence-follow.ts'
 
 export { manifest } from './manifest.ts'
 /** The same pure rules the renderer draws from. */
@@ -65,6 +66,8 @@ export function wire(api: TetherDaemon, opts: { openingClock?: OpeningClock } = 
   const direct = registerDirect(api)
   // One count of the steps for the verb and the clock: what one read the other does not read again.
   const counts = new StepCounts()
+  // The silence of the background commands: the notices tell the owner. It only looks.
+  const silence = new SilenceFollow({ io: api.io, slots: api.slots, effectiveOf: (id) => store.effectiveOf(id), isThere: (owner) => ownerIsThere(api, owner), log: (m) => api.log(m) })
   const disposables: IDisposable[] = [
     ...bindDeskOwners(api.objects),
     api.desks.useAgentDesks(agentDesks(store, api.objects, gate)),
@@ -81,7 +84,8 @@ export function wire(api: TetherDaemon, opts: { openingClock?: OpeningClock } = 
     ...registerWithYou(api, withYou),
     ...registerVerbs(api, { store, gate, withYou, direct: direct.service, counts, ...opts }),
     ...registerWorkClock(api, counts),
-    ...registerNotices(api, { store, gate, handReason: (id) => withYou.takeReason(id) }),
+    ...registerNotices(api, { store, gate, handReason: (id) => withYou.takeReason(id), silence }),
+    ...registerSilenceFollow(api, silence),
     ...registerDenyOnScreen(api, { store }),
     ...registerWatch(api, { store, gate, reconciler }),
     ...direct.disposables,

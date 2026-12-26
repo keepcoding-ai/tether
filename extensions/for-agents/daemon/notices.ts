@@ -28,6 +28,8 @@ import { buildContext } from './context.ts'
 import type { WriteGate } from './guard.ts'
 import { ownerIsThere, ownerName, signature } from './owner.ts'
 import type { OwnershipStore } from './ownership.ts'
+import type { SilenceEdge } from './work-silence.ts'
+import type { SilenceFollow } from './work-silence-follow.ts'
 import { detectOn, panesAffected, targetFor, type WatchApi } from './watch.ts'
 
 export type NoticesApi = WatchApi & Pick<TetherDaemon, 'delivery'>
@@ -37,6 +39,8 @@ export interface NoticesWiring {
   gate: WriteGate
   /** The line that explains a hand given back by an owner's request (with-you.ts), said instead of "o usuário devolveu". */
   handReason?: (paneId: string) => string | undefined
+  /** What tells that a background command went quiet with no explanation, or asks for input (work-silence-follow.ts). */
+  silence?: Pick<SilenceFollow, 'listen'>
 }
 
 /** A desk just given is told by its name: the notice waits this long for the desk map to bring the desk, then goes with the id. */
@@ -143,6 +147,30 @@ export function handLine(prev: HandState, now: HandState, name: string, by?: str
   if (now === 'paused') return `${name} foi pausada para você${after}`
   return prev === 'paused' ? `${name} foi retomada${after}` : `${by ?? 'o usuário'} devolveu a guia ${name}`
 }
+
+const TITLE_CHARS = 120
+
+/** A silent background command. The title was written by an agent: one line, cut. Nothing of the output, the command or a path. */
+export function silenceBody(paneId: string, desk: string, title: string | undefined, { id, state }: SilenceEdge): string {
+  // At an edge the last look has just answered: its hour is now.
+  const min = Math.floor((Date.parse(state.lookedAt ?? '') - Date.parse(state.quietSince ?? '')) / 60_000)
+  const quiet = min >= 60 ? `${Math.floor(min / 60)} h ${min % 60} min` : min >= 1 ? `${min} min` : 'menos de 1 min'
+  const looks = state.still === 1 ? '1 olhada seguida' : `${state.still} olhadas seguidas`
+  const alive = state.processes === 1 ? '1 processo vivo' : `${state.processes ?? 0} processos vivos`
+  const name = (title ?? '').replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ').trim().slice(0, TITLE_CHARS)
+  // An id with anything else in it is not one to be typed in a command.
+  const plain = /^[A-Za-z0-9_][A-Za-z0-9_-]*$/.test(id)
+  return [
+    firstLine(state.verdict === 'waiting-input' ? 'comando espera entrada' : 'comando parado sem explicação', paneId, desk),
+    `Comando: ${name || 'sem título'}${plain ? ` [${id}]` : ''}`,
+    `Calado há ${quiet}; ${looks} sem avanço; ${alive}.`,
+    `Investigue: agents work ${paneId}${plain ? ` --id ${id}` : ''} --lines 20`,
+    'O tether não encerrou nada.',
+  ].join('\n')
+}
+
+/** Where a silence that waits is indexed: apart from its pane, so neither its notices nor those of the other commands replace it. */
+const silenceKey = (paneId: string, id: string): string => `${paneId} work ${id}`
 
 // ---- the notices --------------------------------------------------------------------------------
 
@@ -345,6 +373,19 @@ export class Notices {
       await this.send(owner, { kind: 'notice', from: SYSTEM_FROM, body: returnedBody(lines), ...aboutPanes(this.api.desks, told) })
     }
   }
+
+  // ---- the silence of a background command ------------------------------------------------------
+
+  commandSilent(owner: string, edge: SilenceEdge): void {
+    if (this.disposed) return
+    const { slotId, id } = edge
+    const title = this.api.slots.get(slotId)?.work?.find((w) => w.id === id)?.title
+    const body = silenceBody(slotId, this.deskName(slotId), title, edge)
+    void this.send(owner, { kind: 'notice', from: SYSTEM_FROM, body, about: aboutPane(slotId) }, [silenceKey(slotId, id)])
+  }
+
+  /** The command ended, moved, or its pane has another owner: what still waits about its silence is old news. */
+  commandSilenceOver(slotId: string, id: string): void { this.cancelPending(silenceKey(slotId, id)) }
 
   // ---- the hand ---------------------------------------------------------------------------------
 
@@ -593,6 +634,7 @@ export class Notices {
 export function registerNotices(api: NoticesApi, wiring: NoticesWiring): IDisposable[] {
   const notices = new Notices(api, wiring)
   Promise.all([api.objects.ready, api.desks.ready]).then(() => notices.seed()).catch(() => {})
+  wiring.silence?.listen({ silent: (owner, edge) => notices.commandSilent(owner, edge), over: (slotId, id) => notices.commandSilenceOver(slotId, id) })
   return [
     api.slots.onState((s) => notices.stateChanged(s)),
     api.objects.onDidChange((e) => notices.objectChanged(e)),
