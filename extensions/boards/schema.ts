@@ -65,6 +65,9 @@ export const HandSchema = z.object({
 })
 const Hands = z.array(HandSchema).max(HAND_MAX)
 
+const Maker = z.object({ id: Slot, name: z.string() })
+export type Maker = z.output<typeof Maker>
+
 export const Board = z.object({
   version: z.literal(1),
   id: z.string().regex(BOARD_ID_RE, 'id de quadro, como b_ab12cd3'),
@@ -87,6 +90,9 @@ export const Board = z.object({
   look: z.literal('compact').optional(),
   /** Which moments the filter was written knowing: 2 is with `impeded`. Absent: a record from before it, which takes `impeded` in when read if it showed both `planning` and `doing` (`readBoard`). */
   moments: z.number().int().min(2).optional(),
+  /** The being (or the pane that comes from one) that made the board, and the one that changed it last; absent: the person, or an agent of the house. */
+  madeBy: Maker.optional(),
+  editedBy: Maker.optional(),
   created: At,
   updated: At,
   rev: z.number().int().min(1),

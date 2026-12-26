@@ -5,16 +5,17 @@
 // acts on a request (daemon/ops.ts `actOnIssue`), for a gesture of hers in the list, never on its own.
 // Nothing here runs when the module loads, nothing when no board is watched, and nothing on a clock but the 2 s of the order notice
 // (daemon/order-notice.ts), which exists only between someone moving the order of a delivered list and the notice.
-import { slotIsLive, slotTitle } from '../../app/shared/agent-info.ts'
 import { toDisposable, type IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import type { TetherDaemon } from '../../src/daemon/ext-api.ts'
+import { channelsReady } from '../channels/daemon.ts'
+import { beingRef, slotsWithBeings } from '../channels/daemon/sight.ts'
 import { issuesReady } from '../issues/daemon.ts'
-import type { Env } from './filter-rules.ts'
+import { lookupsOf, teachBoards } from './daemon/beings.ts'
 import type { BoardDoor, BoardsCtx } from './daemon/ops.ts'
 import { Focus } from './daemon/focus.ts'
 import { createOrderNotices, type OrderNotices } from './daemon/order-notice.ts'
 import { registerBoardRequests } from './daemon/requests.ts'
-import { openBoardsStore } from './daemon/store.ts'
+import { openBoardsStore, type BoardsStore } from './daemon/store.ts'
 import { registerBoardVerbs } from './daemon/verbs.ts'
 import { Watches } from './daemon/watching.ts'
 
@@ -32,25 +33,18 @@ export function wire(api: TetherDaemon, doorOf: DoorOf, now: () => number = Date
   let stop: (() => void) | undefined
   let watches: Watches | undefined
   let orders: OrderNotices | undefined
+  let record: BoardsStore | undefined
+  let rooms: Awaited<ReturnType<typeof channelsReady>>
   const focus = new Focus()
   return [
     api.onStarted(() => {
       if (disposed) return
       const doorReady = doorOf()
       if (!doorReady) { reject(new Error('o registro das issues não está ativo: ligue as Issues para usar os Quadros')); return }
-      const store = openBoardsStore({ io: api.io, home: api.home, log: (m) => api.log(m) })
-      // The project of an issue is the folder of its owner's slot: the daemon's slots know it (fixed for the slot's life).
-      const env: Env = { folderOf: (slot) => { try { const s = api.slots.get(slot); return s ? (s.folder ?? s.cwd) : undefined } catch { return undefined } } }
-      const names = (slot: string): string => { try { const s = api.slots.get(slot); return s ? slotTitle(s) : slot } catch { return slot } }
-      // An agent by slot id, else by a name only one live agent has: what the verbs mean by "knot".
-      const agents = (ref: string): { id: string; name: string } | undefined => {
-        try {
-          const byId = api.slots.get(ref)
-          if (byId && byId.kind !== 'shell') return { id: byId.slotId, name: slotTitle(byId) }
-          const named = api.slots.list().filter((s) => s.kind !== 'shell' && slotIsLive(s) && slotTitle(s) === ref)
-          return named.length === 1 ? { id: named[0]!.slotId, name: slotTitle(named[0]!) } : undefined
-        } catch { return undefined }
-      }
+      const store = record = openBoardsStore({ io: api.io, home: api.home, log: (m) => api.log(m) })
+      const slots = slotsWithBeings(api.slots, api, (id) => rooms?.nameOf(id))
+      const { env, names, agents } = lookupsOf(slots, beingRef(api))
+      void channelsReady()?.then((c) => { rooms = c }, () => undefined)
       Promise.all([store.ready, doorReady]).then(([, door]) => {
         if (disposed) return
         const w = watches = new Watches({ door, board: (id) => store.get(id), emit: (n, p) => { api.events.emit(n, p, { to: 'person' }) }, now, log: (m) => api.log(m), env })
@@ -60,11 +54,12 @@ export function wire(api: TetherDaemon, doorOf: DoorOf, now: () => number = Date
           w.boardChanged(id, board)
           if (!board) { orders?.forget(id); focus.forget(id) }
         })
-        resolve({ store, door, watches: w, now, env, names, agents, focus, orders, ...(api.delivery ? { delivery: api.delivery } : {}) })
+        resolve({ store, door, watches: w, now, env, names, agents, slots, focus, orders, ...(api.delivery ? { delivery: api.delivery } : {}) })
       }, (e: unknown) => { api.log(`o registro dos quadros não abriu: ${(e as Error).message}`); reject(e as Error) })
     }),
     ...registerBoardRequests(api, ready),
     ...registerBoardVerbs(api, ready),
+    ...teachBoards(api, () => record),
     api.requests.onConnClosed((conn) => { watches?.dropConn(conn); focus.dropConn(conn) }),
     toDisposable(() => { disposed = true; stop?.(); watches?.dispose(); orders?.dispose() }),
   ]

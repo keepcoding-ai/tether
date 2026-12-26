@@ -11,6 +11,9 @@ import { ASK_ABOVE } from '../many-rules.ts'
 import { fullOrder, orderItems, trimOrder } from '../order-rules.ts'
 import { BoardError, readArgs, type BoardRecord } from '../schema.ts'
 import type { Summary } from '../../issues/schema.ts'
+import type { TetherDaemon } from '../../../src/daemon/ext-api.ts'
+import type { Sight } from '../../channels/daemon/sight.ts'
+import type { Author } from './beings.ts'
 import type { Focus } from './focus.ts'
 import { firstPage, scanSummaries } from './listing.ts'
 import { listInSight, type OrderNotices } from './order-notice.ts'
@@ -28,8 +31,15 @@ export interface BoardsCtx { store: BoardsStore; door: BoardDoor; watches: Watch
   names?: (slot: string) => string
   /** An agent by slot id, else by a name only one live agent has (the verbs say "knot"); undefined when there is none. */
   agents?: (ref: string) => { id: string; name: string } | undefined
+  /** The panes and the beings of the tether: what a caller's sight is a part of (beings.ts). */
+  slots?: Pick<TetherDaemon['slots'], 'get' | 'list'>
   /** What the screen told: the board touched last and what is chosen in each list. Memory only. */
-  focus?: Focus
+  focus?: Pick<Focus, 'last' | 'chosenIn' | 'choose' | 'touch'>
+  /** Who signs what this call does; absent, nobody is named in the record and the acts on the issues are the person's. */
+  author?: Author
+  /** What the caller sees (beings.ts): `store`, `door`, `focus` and the lookups have only that; `whole` is the ctx without it. */
+  sight?: Sight
+  whole?: BoardsCtx
   /** The notice of a changed order of a delivered list (2 s after the last move). */
   orders?: OrderNotices }
 
@@ -42,16 +52,16 @@ export function mustBoard(c: Pick<BoardsCtx, 'store'>, id: string): BoardRecord 
   return b
 }
 
-export const createBoard = async (c: Pick<BoardsCtx, 'store'>, raw: unknown): Promise<BoardRecord> => c.store.create(readArgs('create', raw))
+export const createBoard = async (c: Pick<BoardsCtx, 'store' | 'author'>, raw: unknown): Promise<BoardRecord> => c.store.create(readArgs('create', raw), c.author)
 export const listBoards = (c: Pick<BoardsCtx, 'store'>, raw: unknown): { boards: BoardRecord[]; broken: { id: string; reason: string }[] } => {
   readArgs('list', raw)
   return { boards: c.store.list(), broken: c.store.broken().map((b) => ({ id: b.id, reason: b.reason })) }
 }
 export const readBoardRecord = (c: Pick<BoardsCtx, 'store'>, raw: unknown): BoardRecord => mustBoard(c, readArgs('read', raw).id)
-export async function setBoard(c: Pick<BoardsCtx, 'store' | 'orders'>, raw: unknown): Promise<BoardRecord> {
+export async function setBoard(c: Pick<BoardsCtx, 'store' | 'orders' | 'author'>, raw: unknown): Promise<BoardRecord> {
   const { id, ...patch } = readArgs('set', raw)
   const before = c.store.get(id)
-  const after = await c.store.set(id, patch)
+  const after = await c.store.set(id, patch, c.author)
   c.orders?.touch(before, after)
   return after
 }
@@ -80,7 +90,7 @@ export async function peekIssue(c: Pick<BoardsCtx, 'door'>, raw: unknown): Promi
  * The board decides nothing: this runs only for a gesture of hers, and a stage changes only as the issue's rules say of the act
  * (a close she asked for, and the reopen that takes it back). One request is one act on one issue.
  */
-export async function actOnIssue(c: Pick<BoardsCtx, 'door'>, raw: unknown): Promise<{ stage: string; withYou: number }> {
+export async function actOnIssue(c: Pick<BoardsCtx, 'door' | 'author'>, raw: unknown): Promise<{ stage: string; withYou: number }> {
   const a = readArgs('act', raw)
   const d = c.door
   if (a.do === 'desk') {
@@ -102,7 +112,7 @@ export async function actOnIssue(c: Pick<BoardsCtx, 'door'>, raw: unknown): Prom
     if (a.do === 'tags' && a.tags === undefined) throw new BoardError('bad-arg', 'act tags: diga as etiquetas que a issue deve ficar tendo')
     if (a.do === 'owner' && a.owner === undefined) throw new BoardError('bad-arg', 'act owner: diga quem dirige (o id do painel do agente)')
     const r = a.do === 'tags' ? await d.set({ issue: a.issue, tags: a.tags ?? [] })
-      : a.do === 'owner' ? await d.set({ issue: a.issue, owner: a.owner ?? '' })
+      : a.do === 'owner' ? await d.set({ issue: a.issue, owner: a.owner ?? '' }, c.author)
         : a.do === 'close' ? await d.close({ issue: a.issue })
           : await d.reopen({ issue: a.issue })
     return { stage: r.summary.stage, withYou: r.summary.withYou }
@@ -135,15 +145,15 @@ export interface HandAnswer { hand: Hand; was: Hand[]; board: BoardRecord; told:
 /** What a notice of a board is about, and the verb that reads it. */
 export const aboutBoard = (id: string): DeliveryAbout => ({ kind: 'board', id, open: { ns: 'boards', verb: 'read', args: { board: id } } })
 
-export async function handOver(c: Pick<BoardsCtx, 'store' | 'now' | 'delivery' | 'orders'>, raw: unknown): Promise<HandAnswer> {
+export async function handOver(c: Pick<BoardsCtx, 'store' | 'now' | 'delivery' | 'orders' | 'author' | 'whole'>, raw: unknown): Promise<HandAnswer> {
   const a = readArgs('hand', raw)
   const b = mustBoard(c, a.id)
   c.orders?.forget(a.id, a.agent) // the hand-over's own notice carries the whole list: an order notice still due would only repeat it
-  const was = b.hands ?? []
+  const was = (c.whole?.store.get(a.id) ?? b).hands ?? []
   const ids = a.items.map((x) => x.id)
   const hand: Hand = { id: `h_${base36(defaultRandom, 7)}`, agent: a.agent, name: a.name, ids, had: [...new Set([...a.had, ...ids])], at: new Date(c.now()).toISOString(), moved: a.moved.filter((m) => ids.includes(m.id)) }
   const hands = mergeHands(was, hand).slice(-HAND_MAX)
-  const board = await c.store.setHands(a.id, hands)
+  const board = await c.store.setHands(a.id, hands, c.author)
   let told: HandAnswer['told'] = 'none'
   if (c.delivery) {
     try {
@@ -214,14 +224,18 @@ export interface OrderAnswer { board: BoardRecord; changed: boolean; placed: Sum
 
 /** The board's list in the order given: those named first in that order, the rest after in the order they had; the same code as a drag, over `set`. */
 export async function orderList(c: BoardsCtx, b: BoardRecord, refs: readonly string[]): Promise<OrderAnswer> {
-  const rows = orderItems(b.order, (await scanSummaries(c.door, b.filter, c.now(), c.env)))
+  // The order is of the whole list; the issues that may be named are the ones the caller sees.
+  const { door, env, store } = c.whole ?? c
+  const order = store.get(b.id)?.order
+  const rows = orderItems(order, (await scanSummaries(door, b.filter, c.now(), env)))
+  const named = c.sight ? rows.filter((s) => c.sight!.sees('issue', s.id)) : rows
   const placed: Summary[] = []
   const missing: string[] = []
-  for (const r of refs) { const s = rowOf(rows, r); if (!s) missing.push(r); else if (!placed.includes(s)) placed.push(s) }
+  for (const r of refs) { const s = rowOf(named, r); if (!s) missing.push(r); else if (!placed.includes(s)) placed.push(s) }
   if (placed.length === 0) return { board: b, changed: false, placed, missing }
-  const full = fullOrder(b.order, rows.map((s) => s.id))
-  const named = new Set(placed.map((s) => s.id))
-  const next = trimOrder([...placed.map((s) => s.id), ...full.filter((id) => !named.has(id))], new Set(rows.map((s) => s.id)))
+  const full = fullOrder(order, rows.map((s) => s.id))
+  const first = new Set(placed.map((s) => s.id))
+  const next = trimOrder([...placed.map((s) => s.id), ...full.filter((id) => !first.has(id))], new Set(rows.map((s) => s.id)))
   const same = next.length === full.length && next.every((x, i) => x === full[i])
   if (same) return { board: b, changed: false, placed, missing }
   return { board: await setBoard(c, { id: b.id, order: next }), changed: true, placed, missing }
@@ -265,7 +279,8 @@ export async function handByVerb(c: BoardsCtx, b: BoardRecord, a: { agent: strin
       try { await actOnIssue(c, st.fwd); moved.push({ id: st.issue, ...(st.back.owner ? { from: st.back.owner } : {}) }) } catch { failed++ }
     }))
   }
-  const r = await handOver(c, { id: b.id, agent: who.id, name: who.name, items: plan.items, had: list.map((s) => s.id), moved })
+  const had = c.whole ? await listInSight(c.whole, b) : list
+  const r = await handOver(c, { id: b.id, agent: who.id, name: who.name, items: plan.items, had: had.map((s) => s.id), moved })
   const said = handSay(plan.split, who.name, (slot) => c.names?.(slot) ?? slot)
   return { board: r.board, said, handed: plan.items.length, failed, told: r.told, agent: who }
 }

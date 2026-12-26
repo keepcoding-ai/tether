@@ -8,11 +8,14 @@ import { boardUrl, parseTetherUrl } from '../../../app/shared/tether-url.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import type { TetherDaemon, VerbCaller, VerbResult } from '../../../src/daemon/ext-api.ts'
 import { fail, failOf, ok } from '../../channels/daemon/verbs/common.ts'
+import { actsAsPerson, sightOf, unscoped, type SightApi } from '../../channels/daemon/sight.ts'
+import { authorOfCaller } from '../../issues/daemon/verbs.ts'
 import { inputSchemaOf } from '../../../src/core/json-schema.ts'
 import { STAGE_MANY } from '../../issues/words.ts'
 import { lineOf, newBoardFilter, STAGES, type Filter } from '../filter-rules.ts'
 import { VERB_NS } from '../manifest.ts'
 import { readVerbArgs, VERB_ARGS, type BoardRecord, type VerbArgsName, type VerbArgsOf } from '../schema.ts'
+import { boardsSeenBy } from './beings.ts'
 import * as ops from './ops.ts'
 
 export interface BoardVerbDef<N extends VerbArgsName = VerbArgsName> {
@@ -23,6 +26,9 @@ export interface BoardVerbDef<N extends VerbArgsName = VerbArgsName> {
   help: string
   docs: Readonly<Record<string, string>>
   positional?: readonly string[]
+  /** What the act does beyond the caller's own panes, and the arguments that name what it is on (VerbContribution). */
+  houseEffect?: string
+  houseTargets?: readonly (keyof VerbArgsOf<N> & string)[]
   /** The text carries everything the agent needs: the MCP door omits the data block. */
   textComplete?: boolean
   /**
@@ -64,6 +70,8 @@ const verb = <N extends VerbArgsName>(def: BoardVerbDef<N>): BoardVerbDef => def
 export const BOARD_VERBS: readonly BoardVerbDef[] = [
   verb({
     name: 'create',
+    houseEffect: 'It is a new board among the person\'s.',
+    houseTargets: ['name', 'desk'],
     needsProof: true,
     description: `Make a board: a saved cut of the issues (a name, a filter, a way of looking) the person opens on her screen, in a tab or in a pad. Make one only when she asks, and check \`boards_list\` first for one that already does it. Answers the id and the link; open it with \`tether focus <link> --pad desk|panel|global\`. The board only reads the issues. Sorting the columns is the screen's, not a field. ${BORN}`,
     help: 'Cria um quadro: <nome> (--filter JSON, --view kanban|list|panel, --desk <mesa>).',
@@ -123,6 +131,8 @@ export const BOARD_VERBS: readonly BoardVerbDef[] = [
   }),
   verb({
     name: 'set',
+    houseEffect: 'The board changes for the person and for everyone who opens it.',
+    houseTargets: ['board', 'desk'],
     needsProof: true,
     description: 'Change a board: name, view, filter, grouping of the list, how a narrow kanban shows its columns, desk pin. What you leave out stays. A `filter` replaces the whole filter (read the board first to change one condition). Sorting the columns is the screen\'s, not a field.',
     help: 'Muda um quadro: <quadro> (--name, --view, --filter JSON, --group none|agent|tag|tidy, --narrow tabs|vertical|horizontal, --desk <mesa> ou "" para soltar).',
@@ -140,6 +150,8 @@ export const BOARD_VERBS: readonly BoardVerbDef[] = [
   }),
   verb({
     name: 'order',
+    houseEffect: 'The list changes for everyone who opens it, and who has it is told the new order.',
+    houseTargets: ['board', 'ids'],
     needsProof: true,
     description: 'Put the board\'s list in this order: the issues you name come first, in the order you name them, and the rest follow in the order they had. It is the same as the person dragging them. If the list was handed to an agent, he is told the new order once, 2 s after the last change. `ids` are issue ids or numbers (`#12`).',
     help: 'Põe a lista do quadro nesta ordem: [quadro] <ids…> (as issues citadas primeiro, na ordem dita; as outras depois, como estavam).',
@@ -158,6 +170,8 @@ export const BOARD_VERBS: readonly BoardVerbDef[] = [
   }),
   verb({
     name: 'hand',
+    houseEffect: 'The issues change owner, and the agent is told to take them.',
+    houseTargets: ['board', 'agent', 'ids', 'all'],
     needsProof: true,
     description: 'Hand the board\'s list to an agent, as the person\'s "Entregar a…" does: the issues with no owner, or still planning, pass to him; those under way, impeded or presenting with another agent stay with that agent (and are in the delivery all the same). He is told once, with the list in order. What to hand: `all` (the whole open list), `ids` (issues named), or neither: what the person has chosen on her screen ("essas"). With nothing chosen, or more than 20, it refuses and says to ask her.',
     help: 'Entrega a lista a um agente: <agente> [quadro] (--all a lista toda, --ids as citadas; sem nenhum, as que a pessoa escolheu na tela).',
@@ -205,11 +219,12 @@ function mark(r: VerbResult, caller: VerbCaller, name: string, log: (m: string) 
 export const inputOf = (def: BoardVerbDef): Record<string, unknown> => inputSchemaOf(VERB_ARGS[def.name], def.docs)
 
 /** Registers at once (the tools exist from the first `initialize`); a call waits for the record, which `ready` says. */
-export function registerBoardVerbs(api: Pick<TetherDaemon, 'verbs' | 'log'>, ready: Promise<ops.BoardsCtx>): IDisposable[] {
+export function registerBoardVerbs(api: Pick<TetherDaemon, 'verbs' | 'log'> & SightApi & Partial<Pick<TetherDaemon, 'delivery'>>, ready: Promise<ops.BoardsCtx>): IDisposable[] {
   const out: IDisposable[] = []
   for (const def of BOARD_VERBS) {
     out.push(api.verbs.register({
-      ns: VERB_NS, name: def.name, description: def.description, help: def.help, input: inputOf(def), ...def.textComplete ? { textComplete: true } : {}, ...def.positional ? { positional: def.positional } : {},
+      ns: VERB_NS, name: def.name, description: def.description, help: def.help, input: inputOf(def), beings: true,
+      ...def.houseEffect ? { houseEffect: def.houseEffect, houseTargets: def.houseTargets ?? [] } : {}, ...def.textComplete ? { textComplete: true } : {}, ...def.positional ? { positional: def.positional } : {},
       run: async (caller, raw) => {
         if (!caller.proven && provingNeeded(def.needsProof, raw)) {
           api.log(`boards ${def.name} recusado a ${caller.slotId}: sem prova de identidade (${caller.via})`)
@@ -217,8 +232,13 @@ export function registerBoardVerbs(api: Pick<TetherDaemon, 'verbs' | 'log'>, rea
         }
         let r: VerbResult
         try {
-          const ctx = await ready
-          r = await def.run(ctx, readVerbArgs(def.name, raw), caller.state.desk?.id)
+          const whole = await ready
+          const sight = sightOf(api, caller)
+          const author = caller.being || sight ? { ...authorOfCaller(caller), ...(actsAsPerson(api, caller) ? { asPerson: true as const } : {}) } : undefined
+          // A sight that cannot be applied shows nothing: the call is refused, never answered whole.
+          if (sight && !(whole.slots && api.delivery)) throw new Error('boards: no slots or delivery to see through')
+          const ctx = { ...(sight ? boardsSeenBy(whole, whole.slots!, api.delivery!, sight) : whole), ...(author ? { author } : {}) }
+          r = await unscoped(api, () => def.run(ctx, readVerbArgs(def.name, raw), caller.state.desk?.id))
         } catch (e) {
           r = failOf(e)
           if ((r.data as { error?: string }).error === 'internal') api.log(`boards ${def.name}: ${(e as Error).stack ?? (e as Error).message}`)

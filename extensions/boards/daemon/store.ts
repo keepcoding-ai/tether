@@ -12,7 +12,7 @@ import { createKeyedQueue } from '../../../app/shared/records/keyed-queue.ts'
 import { BOARD_ID_RE } from '../../../app/shared/tether-url.ts'
 import type { DaemonIo } from '../../../src/daemon/ext-api.ts'
 import { defaultFilter, type Filter } from '../filter-rules.ts'
-import { BoardError, MOMENTS_NOW, readBoard, type BoardRecord } from '../schema.ts'
+import { BoardError, MOMENTS_NOW, readBoard, type BoardRecord, type Maker } from '../schema.ts'
 
 const ID_TRIES = 50
 
@@ -37,11 +37,12 @@ export interface BoardsStore {
   /** From memory. */
   list(): BoardRecord[]
   get(id: string): BoardRecord | undefined
-  create(input: CreateInput): Promise<BoardRecord>
+  /** `by`: the being that signs it (`Board.madeBy`), here and in a change (`Board.editedBy`). */
+  create(input: CreateInput, by?: Maker): Promise<BoardRecord>
   /** A change that changes nothing writes nothing and keeps `rev`. */
-  set(id: string, patch: SetInput): Promise<BoardRecord>
+  set(id: string, patch: SetInput, by?: Maker): Promise<BoardRecord>
   /** The deliveries of the list put as given (an empty list takes the field away); the rest of the record is as it was. */
-  setHands(id: string, hands: NonNullable<BoardRecord['hands']>): Promise<BoardRecord>
+  setHands(id: string, hands: NonNullable<BoardRecord['hands']>, by?: Maker): Promise<BoardRecord>
   /** Moves the file to `.removed/`. */
   remove(id: string): Promise<void>
   broken(): BrokenBoard[]
@@ -98,6 +99,10 @@ export function openBoardsStore(opts: StoreOptions): BoardsStore {
   }
   const missing = (id: string): BoardError => new BoardError('no-board', `não há quadro ${id}; use a lista de quadros para ver os que existem`)
 
+  /** The record as it is saved after a change: signed by who made it, or by nobody. */
+  const changed = ({ editedBy: _was, ...next }: BoardRecord, rev: number, by?: Maker): BoardRecord =>
+    ({ ...next, ...(by ? { editedBy: { id: by.id, name: by.name } } : {}), updated: now().toISOString(), rev: rev + 1 })
+
   function freeId(): string {
     for (let i = 0; i < ID_TRIES; i++) {
       const id = `b_${base36(random, 7)}`
@@ -112,18 +117,18 @@ export function openBoardsStore(opts: StoreOptions): BoardsStore {
     get: (id) => boards.get(id),
 
     // One creation at a time: the id is taken and the board is whole before anyone sees it.
-    create: (input) => queue('\0create', async () => {
+    create: (input, by) => queue('\0create', async () => {
       await ready
       const id = freeId()
       const at = now().toISOString()
-      const board: BoardRecord = { version: 1, id, name: input.name, view: input.view ?? 'kanban', filter: input.filter ?? defaultFilter(), ...(input.pinDesk ? { pinDesk: input.pinDesk } : {}), moments: MOMENTS_NOW, created: at, updated: at, rev: 1 }
+      const board: BoardRecord = { version: 1, id, name: input.name, view: input.view ?? 'kanban', filter: input.filter ?? defaultFilter(), ...(input.pinDesk ? { pinDesk: input.pinDesk } : {}), moments: MOMENTS_NOW, ...(by ? { madeBy: { id: by.id, name: by.name } } : {}), created: at, updated: at, rev: 1 }
       await write(board)
       boards.set(id, board)
       tell(id, board)
       return board
     }),
 
-    set: (id, patch) => queue(id, async () => {
+    set: (id, patch, by) => queue(id, async () => {
       await ready
       refuseBroken(id)
       const cur = boards.get(id)
@@ -144,14 +149,14 @@ export function openBoardsStore(opts: StoreOptions): BoardsStore {
       if (patch.look === 'expanded') delete next.look
       else if (patch.look !== undefined) next.look = patch.look
       if (JSON.stringify(next) === JSON.stringify(cur)) return cur
-      const saved: BoardRecord = { ...next, updated: now().toISOString(), rev: cur.rev + 1 }
+      const saved = changed(next, cur.rev, by)
       await write(saved)
       boards.set(id, saved)
       tell(id, saved)
       return saved
     }),
 
-    setHands: (id, hands) => queue(id, async () => {
+    setHands: (id, hands, by) => queue(id, async () => {
       await ready
       refuseBroken(id)
       const cur = boards.get(id)
@@ -159,7 +164,7 @@ export function openBoardsStore(opts: StoreOptions): BoardsStore {
       const next: BoardRecord = { ...cur, ...(hands.length > 0 ? { hands } : {}) }
       if (hands.length === 0) delete next.hands
       if (JSON.stringify(next) === JSON.stringify(cur)) return cur
-      const saved: BoardRecord = { ...next, updated: now().toISOString(), rev: cur.rev + 1 }
+      const saved = changed(next, cur.rev, by)
       await write(saved)
       boards.set(id, saved)
       tell(id, saved)

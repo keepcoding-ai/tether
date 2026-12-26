@@ -55,6 +55,7 @@ export function seenBy<C extends Reads>(ctx: C, sight: Sight | undefined): C & {
 export function slotsWithBeings<S extends Pick<TetherDaemon['slots'], 'get'>>(slots: S, api: Pick<TetherDaemon, 'delivery'>, nameOf: (id: string) => string | undefined): S {
   const get = (id: string): SlotState | undefined => slots.get(id)
     ?? (isBeingId(id) && beingIsThere(api, id) ? { slotId: id, kind: 'being', name: nameOf(id) || readableBeingId(id), cwd: '', status: 'running' } as SlotState : undefined)
+  if (!slots) return slots
   return new Proxy(slots, { get: (t, key) => { if (key === 'get') return get; const v = Reflect.get(t, key) as unknown; return typeof v === 'function' ? v.bind(t) : v } })
 }
 

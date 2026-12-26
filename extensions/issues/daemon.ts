@@ -19,7 +19,7 @@ import { openIssuesStore, type IssuesStore, type ListPage, type ListQuery } from
 import { citedQuestions, digestNote, withQuestionNotes } from './daemon/talk.ts'
 import { registerIssueVerbs } from './daemon/verbs.ts'
 import { openWorkflows } from './daemon/workflows.ts'
-import { USER } from './rules.ts'
+import { USER, type Who } from './rules.ts'
 import { readArgs, type ArgsOf, type IssueEvent } from './schema.ts'
 
 export { manifest } from './manifest.ts'
@@ -36,7 +36,7 @@ export function emitChanges(api: Pick<TetherDaemon, 'events'>, store: Pick<Issue
  */
 export interface IssuesDoor {
   /** The store's list: the same filters, paging and summaries as the screen and the verb `list`. */
-  list(q?: ListQuery): Promise<ListPage>
+  list(q?: ListQuery, sees?: Parameters<IssuesStore['list']>[1]): Promise<ListPage>
   /** The store's change, in the shape of the event `issue`; returns the unsubscribe. */
   onChange(listener: (e: IssueEvent) => void): () => void
   /** The whole issue (questions, deliverables...), as the screen's `read`; an issue by number, id or link. */
@@ -47,8 +47,8 @@ export interface IssuesDoor {
   approve(a: ArgsOf<'approve'>): Promise<ops.ActOutcome>
   /** Gives a deliverable back, with the note of what is missing. */
   returnItem(a: ArgsOf<'return'>): Promise<ops.ActOutcome>
-  /** The issue's own properties: who directs (`owner`) and the tags. */
-  set(a: ArgsOf<'set'>): Promise<ops.ActOutcome>
+  /** The issue's own properties: who directs (`owner`) and the tags. `by`: a being that does it, which signs it. */
+  set(a: ArgsOf<'set'>, by?: Who): Promise<ops.ActOutcome>
   close(a: ArgsOf<'close'>): ReturnType<typeof ops.close>
   /** Puts the issue in a desk, moves it, or takes it out (`desk: ""`); an id no desk has is refused with `no-desk`. */
   desk(ref: string, desk: string): Promise<ops.ActOutcome>
@@ -63,13 +63,13 @@ export interface IssuesDoor {
 export function doorOver(ctx: IssuesCtx): IssuesDoor {
   const by = (): ReturnType<typeof ops.authorOf> => ops.authorOf(ctx, USER)
   return {
-    list: (q) => ctx.store.list(q),
+    list: (q, sees) => ctx.store.list(q, sees),
     onChange: (l) => ctx.store.onChange(l),
     read: (issue) => ops.readDocument(ctx, issue),
     resolve: async (a) => ops.resolve(ctx, await by(), readArgs('resolve', a)),
     approve: async (a) => ops.approveItems(ctx, await by(), readArgs('approve', a)),
     returnItem: async (a) => ops.returnItem(ctx, await by(), readArgs('return', a)),
-    set: async (a) => ops.setProperties(ctx, await by(), readArgs('set', a)),
+    set: async (a, who) => ops.setProperties(ctx, who ?? await by(), readArgs('set', a)),
     close: async (a) => ops.close(ctx, await by(), readArgs('close', a)),
     reopen: async (a) => ops.reopen(ctx, await by(), readArgs('reopen', a)),
     desk: async (ref, desk) => ops.linkDesk(ctx, await by(), readArgs('desk', { issue: ref, desk })),
