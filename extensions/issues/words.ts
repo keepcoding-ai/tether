@@ -18,10 +18,15 @@ export const issueCount = (n: number): string => `${n} ${n === 1 ? ISSUE_WORD.on
 export const NO_NUMBER = 'sem número ainda'
 /** The issue's number as the person reads it, in a place of its own: "#16", or "sem número ainda". The one place that writes it. */
 export const issueNo = (n: number): string => (n > 0 ? `#${n}` : NO_NUMBER)
-/** The issue inside a sentence, after "a", "da", "na" or at its start: "#16"; with no number, "issue i_ab12cd3 (sem número ainda)", or "issue sem número ainda" where the id is no use. */
-export const issueThe = (s: { number: number; id?: string }): string => (s.number > 0 ? issueNo(s.number) : s.id === undefined ? `${ISSUE_WORD.one} ${NO_NUMBER}` : `${ISSUE_WORD.one} ${s.id} (${NO_NUMBER})`)
-/** What names the issue in a call an agent makes, and after the word "issue": "#16", or its id. */
-export const issueRef = (s: { number: number; id?: string }): string => (s.number > 0 ? issueNo(s.number) : s.id ?? NO_NUMBER)
+/** `twin`: another issue has the same number, so only the id names this one. */
+interface Numbered { number: number; id?: string | undefined; twin?: true | undefined }
+const withId = (s: Numbered): string => (s.twin && s.id !== undefined ? `${issueNo(s.number)} (${s.id})` : issueNo(s.number))
+/** The issue inside a sentence, after "a", "da", "na" or at its start: "#16"; with no number, "issue i_ab12cd3 (sem número ainda)", or "issue sem número ainda" where the id is no use. With a twin, "#16 (i_ab12cd3)". */
+export const issueThe = (s: Numbered): string => (s.number > 0 ? withId(s) : s.id === undefined ? `${ISSUE_WORD.one} ${NO_NUMBER}` : `${ISSUE_WORD.one} ${s.id} (${NO_NUMBER})`)
+/** What names the issue in a call an agent makes: "#16", or its id when it has no number or a twin has it too. */
+export const issueRef = (s: Numbered): string => (s.number > 0 && !(s.twin && s.id !== undefined) ? issueNo(s.number) : s.id ?? NO_NUMBER)
+/** The issue after the word "issue", or in a list an agent takes the names from: as in a call, and with a twin the number too, "#16 (i_ab12cd3)". */
+export const issueNamed = (s: Numbered): string => (s.number > 0 ? withId(s) : issueRef(s))
 /** The number and the title in one plain text ("#16 Título"), where the number cannot have a look of its own (a tab, a menu, a picker, a notice). */
 export const issueTitled = (s: { number: number; title: string }): string => (s.number > 0 ? `${issueNo(s.number)} ${s.title}` : `${s.title} (${NO_NUMBER})`)
 /** The number after the word "issue", for a screen reader: "16". */

@@ -20,7 +20,7 @@ import { applyOutline } from '../outline-rules.ts'
 import { derivePlan } from '../plan-walk.ts'
 import { approvalFacts, closeIssue, cut, entryOf, IssueError, issueUrl, isTopicId, openWork, parseIssueRef, pauseIssue, quoted, reopenIssue, resumeIssue, seePause, setChannel, setDesk, setIssue, takeBackToPlanning, touched, USER, wantLine, workflowUrl, type BackIn, type OpenWork, type Who } from '../rules.ts'
 import { LISTS, type ActivityEntry, type AppListArgs, type ArgsOf, type ChangedItem, type Issue, type IssueDocument, type ItemsDoc, type ListFilter, type PauseKind, type Summary, type Wf } from '../schema.ts'
-import { approvedMany, channelIssues, CHOICE, issueNo, issueRef, issueThe, lineQuote, PERSON_DID } from '../words.ts'
+import { approvedMany, channelIssues, CHOICE, issueNamed, issueNo, issueThe, lineQuote, PERSON_DID } from '../words.ts'
 import { readVision } from '../vision-rules.ts'
 import { bornDescription, changeBody, wantTopics } from '../vision-acts.ts'
 import { restoreVision, seeVisionChange, visionChangeAfter, withVisionChange } from '../vision-change.ts'
@@ -165,8 +165,8 @@ export async function linkTo(ctx: IssuesCtx, a: ArgsOf<'link'>): Promise<{ id: s
   const item = a.item ?? ref.item
   const { issue, doc, description } = await ctx.store.get(ref.id)
   if (item !== undefined && isTopicId(item)) {
-    if (!readVision(description)?.topics.some((t) => t.id === item)) throw new IssueError('no-item', `${item} não existe na visão da issue ${issueRef(issue)}; veja os tópicos com \`read\``)
-  } else if (item !== undefined && !LISTS.some((s) => doc[s].some((i) => i.id === item))) throw new IssueError('no-item', `${item} não existe na issue ${issueRef(issue)}; veja os ids com \`read\``)
+    if (!readVision(description)?.topics.some((t) => t.id === item)) throw new IssueError('no-item', `${item} não existe na visão da issue ${issueNamed(issue)}; veja os tópicos com \`read\``)
+  } else if (item !== undefined && !LISTS.some((s) => doc[s].some((i) => i.id === item))) throw new IssueError('no-item', `${item} não existe na issue ${issueNamed(issue)}; veja os ids com \`read\``)
   return { id: issue.id, number: issue.number, ...(item === undefined ? {} : { item }), url: issueUrl(issue.id, item) }
 }
 
@@ -349,7 +349,7 @@ const lineText = (s: string): string => cut(oneLine(s), 120)
 const tail = (note?: string): string => (note !== undefined && oneLine(note) !== '' ? `: ${lineText(note)}` : '')
 
 /** "Guga fechou a #12", "Guga suspendeu #12, #14 e #15", "Guga suspendeu 8 issues deste canal": one verb over the issues of one channel. */
-function verbLine(name: string, act: VerbAct, issues: readonly Pick<Summary, 'id' | 'number'>[], note?: string): string {
+function verbLine(name: string, act: VerbAct, issues: readonly Pick<Summary, 'id' | 'number' | 'twin'>[], note?: string): string {
   const nos = [...issues].sort((a, b) => a.number - b.number).map(issueThe)
   const what = nos.length === 1 ? `a ${nos[0]}` : nos.length <= 5 ? `${nos.slice(0, -1).join(', ')} e ${nos.at(-1)}` : channelIssues(nos.length)
   return `${name} ${PERSON_DID[act]} ${what}${tail(note)}`
@@ -521,7 +521,7 @@ export async function reopen(ctx: IssuesCtx, by: Who, a: ArgsOf<'reopen'>): Prom
 export const PAUSE_BATCH_MAX = 500
 
 /** What a pause or a resume did: how many issues it took, the batch they share (a filter's pause) and what each act did. */
-export interface PauseOutcome { took: number; batch?: string; skipped: number; refused: { number: number; /** Of one with no number yet. */ id?: string; why: string }[]; outcomes: ActOutcome[] }
+export interface PauseOutcome { took: number; batch?: string; skipped: number; refused: { number: number; /** Of one its number does not name: it has none yet, or a twin has it too. */ id?: string; twin?: true; why: string }[]; outcomes: ActOutcome[] }
 
 /** The issues an act means: one issue, or every one a filter matches (all of them, paged; refused when too many). */
 async function pauseTargets(ctx: IssuesCtx, verb: string, a: { issue?: Ref; filter?: ListFilter; batch?: string }, resuming: boolean): Promise<{ ids: string[]; viaFilter: boolean }> {
@@ -570,7 +570,8 @@ async function pausing(ctx: IssuesCtx, by: Who, verb: { act: VerbAct; note?: str
     } catch (e) {
       if (!targets.viaFilter || !(e instanceof IssueError)) throw e
       const number = ctx.store.numberOf(id) ?? 0
-      refused.push({ number, ...(number > 0 ? {} : { id }), why: e.message })
+      const twin = isTwin(ctx, id)
+      refused.push({ number, ...(number > 0 && !twin ? {} : { id }), ...(twin ? { twin: true as const } : {}), why: e.message })
     }
   }
   await personSaysPause(ctx, by, verb.act, taken, verb.note)
@@ -598,8 +599,21 @@ export async function resumeIssues(ctx: IssuesCtx, by: Who, a: ArgsOf<'resume'>)
   return pausing(ctx, by, { act: 'resume', ...(a.note === undefined ? {} : { note: a.note }) }, targets, (id) => ctx.store.actOnIssue(id, by, ({ issue }, stamp) => (targets.viaFilter && issue.pause === undefined ? { issue, entries: [] } : resumeIssue(issue, a.note, stamp))))
 }
 
-/** The number of the issue a pause waits for, for the words of a read; the id when it has none yet, or is not known any more. */
-export const backIssueNumber = (ctx: IssuesCtx, id: string): string => String(ctx.store.numberOf(id) || id)
+/** Whether the number of the issue is of another one too, so that only the id names it. */
+function isTwin(ctx: IssuesCtx, id: string): boolean {
+  const number = ctx.store.numberOf(id)
+  if (!number) return false
+  try { return ctx.store.idOfNumber(number) !== id } catch (e) {
+    if (e instanceof IssueError && e.code === 'ambiguous') return true
+    throw e
+  }
+}
+
+/** The number of the issue a pause waits for, for the words of a read; the id when it has none yet, or is not known any more; both when another issue has the number. */
+export const backIssueNumber = (ctx: IssuesCtx, id: string): string => {
+  const number = ctx.store.numberOf(id)
+  return !number ? id : isTwin(ctx, id) ? issueNamed({ number, id, twin: true }) : String(number)
+}
 
 /**
  * Where an issue's rules came from, for a read. The models are looked at (one file each) only when it follows some: `gone` when one was
@@ -807,7 +821,7 @@ export async function workflowOp(ctx: IssuesCtx, by: Who, a: ArgsOf<'workflow'>)
         const doc = (await ctx.store.get(s.id)).doc
         const { add, cut: cuts } = ruleChanges(doc.wf?.base ?? [], doc.workflow.map((r) => r.text))
         // `by` is who made the copy as it stands now (the one who applied it) and `froms` how many models it follows: what the screen needs to say who changed it and whether "Trazer" can act (bring takes exactly one model).
-        return { id: s.id, number: s.number, title: s.title, ...(s.owner === undefined ? {} : { owner: s.owner, ownerName: s.ownerName ?? '' }), stage: s.stage, add, cut: cuts, froms: asList(doc.wf?.from).length, ...(doc.wf?.by === undefined ? {} : { by: doc.wf.by }) }
+        return { id: s.id, number: s.number, ...(s.twin ? { twin: s.twin } : {}), title: s.title, ...(s.owner === undefined ? {} : { owner: s.owner, ownerName: s.ownerName ?? '' }), stage: s.stage, add, cut: cuts, froms: asList(doc.wf?.from).length, ...(doc.wf?.by === undefined ? {} : { by: doc.wf.by }) }
       }))
       const closed = found.closed ?? 0
       const lines = open.map((u) => `${issueThe(u)} ${quoted(u.title)}${u.ownerName ? ` (${u.ownerName})` : ''}: ${u.add.length} a mais, ${u.cut.length} a menos`)

@@ -140,9 +140,9 @@ export function holdStep(d: Draft, id: string, args: HoldArgs | undefined, block
   const { stamp } = d
   const hold = makeHold(was, args ?? {}, stamp, { at: stamp.at, questions: d.doc.questions, ...(self ? { self } : {}), ...(stamp.find ? { find: stamp.find } : {}) })
   if ('missing' in hold) {
-    const number = self === undefined ? undefined : stamp.find?.(self)?.number
+    const own = self === undefined ? undefined : stamp.find?.(self)
     const head = was ? `o impedimento de ${id} ${quoted(item.text)} não mudou.` : `${id} ${quoted(item.text)} não foi impedido: impedir um passo pede motivo, saída e prazo para rever.`
-    throw new IssueError('bad-hold', `${head} ${faultWords(hold)} Exemplo: ${example(id, number === undefined ? undefined : issueRef({ number, ...(self === undefined ? {} : { id: self }) }))}. Nada foi gravado.`)
+    throw new IssueError('bad-hold', `${head} ${faultWords(hold)} Exemplo: ${example(id, own && issueRef(own))}. Nada foi gravado.`)
   }
   const changed = was === undefined ? [] : [
     ...(hold.reason === was.reason ? [] : ['motivo']), ...(hold.plan === was.plan ? [] : ['saída']),

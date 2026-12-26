@@ -32,7 +32,7 @@ export async function toldOrders(c: Reader, b: BoardRecord): Promise<Map<string,
   const list = await listInSight(c, b)
   for (const h of hands) {
     const mine = new Set(h.ids)
-    out.set(h.agent, list.filter((s) => mine.has(s.id)).map((s) => ({ id: s.id, number: s.number, title: s.title })))
+    out.set(h.agent, list.filter((s) => mine.has(s.id)).map((s) => ({ id: s.id, number: s.number, title: s.title, ...(s.twin ? { twin: s.twin } : {}) })))
   }
   return out
 }

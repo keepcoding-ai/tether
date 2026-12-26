@@ -9,7 +9,7 @@ import { firstHold, stepsByQuestion, stepsWords, whenWords } from './hold-view.t
 import { derivePlan, milestoneCounts, type PlanView } from './plan-walk.ts'
 import { ownerHere, toHere } from './away-rules.ts'
 import { asList } from './wf-origin.ts'
-import { issueNo, issueRef, issueThe, PAUSE_NAME } from './words.ts'
+import { issueNamed, issueNo, issueRef, issueThe, PAUSE_NAME } from './words.ts'
 import type { ActivityEntry, Deliverable, DeliverableState, Issue, ItemsDoc, Pause, PauseKind, PlanItem, PlanState, Question, List, Section, Stage, Summary, Used } from './schema.ts'
 
 /** The author id of the person; any other author is an agent's slot id. */
@@ -72,7 +72,7 @@ export class IssueError extends Error {
 }
 
 /** Another issue by any of its references, from the record's memory; undefined when there is none. A text that is no reference throws `bad-ref`. */
-export type IssueFinder = (ref: string | number) => { id: string; number: number; closed: boolean } | undefined
+export type IssueFinder = (ref: string | number) => { id: string; number: number; closed: boolean; twin?: true } | undefined
 
 /** Who acted (the daemon proves it) and when. `find`: how the act's rules look at the other issues, given by the store. `mark`: what the ids this act makes end with (`idMark`); absent, they are plain. */
 export interface Stamp { by: string; byName: string; at: string; find?: IssueFinder; mark?: string }
@@ -358,7 +358,7 @@ export function pauseIssue(issue: Issue, kind: PauseKind, o: { reason?: string; 
   if (issue.closedAt !== undefined) throw new IssueError('bad-state', `${issueThe(issue)} está fechada e não se pausa; abra-a de novo com \`reopen\` se ainda há o que fazer`)
   const reason = o.reason === undefined || o.reason.trim() === '' ? undefined : wantLine(o.reason, 'reason')
   const byAgent = stamp.by !== USER
-  if (byAgent && reason === undefined) throw new IssueError('no-reason', `${verb}: um agente diz por que pausa; repita com reason (uma linha: o impedimento, a urgência ou o que falta) para ${issueRef(issue)}`)
+  if (byAgent && reason === undefined) throw new IssueError('no-reason', `${verb}: um agente diz por que pausa; repita com reason (uma linha: o impedimento, a urgência ou o que falta) para ${issueNamed(issue)}`)
   const phrase = o.back?.phrase === undefined || o.back.phrase.trim() === '' ? undefined : wantLine(o.back.phrase, 'back.phrase')
   const date = o.back?.date === undefined || o.back.date.trim() === '' ? undefined : wantBackDate(o.back.date)
   if (o.back?.issue !== undefined && o.back.issue.id === issue.id) throw new IssueError('bad-arg', `back.issue: ${issueThe(issue)} não pode esperar por ela mesma; diga outra issue, uma data ou uma frase`)
@@ -620,7 +620,7 @@ function answeredWords(no: string, question: string | undefined, doc: NoticeFact
 }
 
 /** Who must know of what an act recorded, and the line each gets. `issue` is as the act left it. Never the one who acted, never the person. */
-export function noticesOf(issue: Pick<Issue, 'number' | 'title' | 'owner' | 'to' | 'away'> & { id?: string }, entries: readonly ActivityEntry[], facts?: NoticeFacts): Notice[] {
+export function noticesOf(issue: Pick<Issue, 'number' | 'title' | 'owner' | 'to' | 'away' | 'twin'> & { id?: string }, entries: readonly ActivityEntry[], facts?: NoticeFacts): Notice[] {
   const out: Notice[] = []
   // One of another machine hears of it there.
   const [owner, to] = [ownerHere(issue), toHere(issue)]

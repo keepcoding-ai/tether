@@ -5,22 +5,27 @@ import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { orderList, type BoardsCtx } from '../../extensions/boards/daemon/ops.ts'
+import { chosenNumbers, handOver, orderList, type BoardsCtx } from '../../extensions/boards/daemon/ops.ts'
 import { noticeOf, orderNoticeOf } from '../../extensions/boards/hand-rules.ts'
 import type { BoardRecord } from '../../extensions/boards/schema.ts'
-import { resolveIssue, type IssuesCtx } from '../../extensions/issues/daemon/ops.ts'
+import { toldOrders } from '../../extensions/boards/daemon/order-notice.ts'
+import { tellArrived } from '../../extensions/issues/daemon/arrived.ts'
+import { cleanMachine } from '../../extensions/issues/daemon/clean.ts'
+import { backIssueNumber, linkChannel, linkTo, resolveIssue, type IssuesCtx } from '../../extensions/issues/daemon/ops.ts'
 import { fullRead, itemText } from '../../extensions/issues/daemon/read-view.ts'
 import { openBlockNumbers } from '../../extensions/issues/daemon/synced/numbers.ts'
 import type { SyncedIssuesStore } from '../../extensions/issues/daemon/synced/store.ts'
-import { settleNote } from '../../extensions/issues/daemon/talk.ts'
+import { digestNote, settleNote, tellAgent, withQuestionNotes } from '../../extensions/issues/daemon/talk.ts'
+import { ISSUE_VERBS } from '../../extensions/issues/daemon/verbs.ts'
 import { ownerLine, toLine, writeCalls } from '../../extensions/issues/hold-watch.ts'
-import { applyItem } from '../../extensions/issues/item-rules.ts'
+import { applyItem, askQuestion } from '../../extensions/issues/item-rules.ts'
 import { channelNameFor, issueQuote } from '../../extensions/issues/renderer/channel-rules.ts'
 import { issueRow } from '../../extensions/issues/renderer/chooser.ts'
 import { hit, numberAsked, numberFirst, parseTerms } from '../../extensions/issues/renderer/pad-rules.ts'
 import { paneTitle } from '../../extensions/issues/renderer/pane-rules.ts'
 import { closeIssue, noticesOf, resumeIssue, setIssue } from '../../extensions/issues/rules.ts'
-import { issueNo, issueRef, issueSpoken, issueThe, issueTitled } from '../../extensions/issues/words.ts'
+import { applyUsed } from '../../extensions/issues/used-rules.ts'
+import { issueNamed, issueNo, issueRef, issueSpoken, issueThe, issueTitled } from '../../extensions/issues/words.ts'
 import type { DaemonIo } from '../../src/daemon/ext-api.ts'
 import { fsIo } from '../../src/daemon/ext-io.ts'
 import { ANA, BIA, code, create, GUGA, openOn, sorted } from './issues-store-kits.ts'
@@ -286,6 +291,115 @@ describe('a number that two issues of a board have', () => {
   })
 })
 
+describe('what is made to be called or clicked, of an issue whose number another one has', () => {
+  /** Two issues of number 16, and one alone with 17. */
+  async function twins() {
+    const given = [16, 16, 17]
+    const { s } = openOn(memoryMachine('machine-a'), { last: 0 }, { numbers: { next: () => given.shift() } })
+    const born = async (title: string) => (await create(s, title, { owner: ANA, to: BIA, plan: 'um\ndois' })).issue.id
+    const [id, other, alone] = [await born('Uma'), await born('Outra'), await born('Só')]
+    const said: string[] = []
+    const sent: string[] = []
+    const slots = ['a1', 'b1'].map((slotId) => ({ slotId, name: slotId, kind: 'claude', status: 'running' }))
+    const ctx = {
+      store: s, slots: { get: (x: string) => slots.find((t) => t.slotId === x), list: () => slots }, notifier: { tell: () => undefined },
+      delivery: { deliver: async (slotId: string, m: { body: string }) => { sent.push(m.body); return { id: 'r1', slotId, state: 'inside', at: '' } }, hasTools: () => true, pending: () => [], cancel: () => false },
+      channels: async () => ({
+        nameOf: (x: string) => x, join: async () => ({ ok: true }), store: { get: (x: string) => (x === 'c1' ? { id: 'c1', name: 'obra' } : undefined), findOpen: () => undefined },
+        system: { say: async (_c: string, m: { body: string }) => { said.push(m.body); return { ok: true } } },
+      }),
+    } as unknown as IssuesCtx
+    /** Every call in the text names the issue so that it is found, and is the one meant. */
+    const calls = async (text: string, want: string): Promise<void> => {
+      const refs = [...text.matchAll(/"issue":"([^"]+)"/g)].map((m) => m[1]!).filter((ref) => ref !== '#64') // the number of the examples
+      assert.ok(refs.length > 0, text)
+      for (const ref of refs) assert.equal((await resolveIssue(ctx, ref)).id, want, text)
+    }
+    return { s, id, other, alone, ctx, said, sent, calls }
+  }
+  const at = '2026-12-12T12:00:00.000Z'
+
+  test('the notices of an act, here or on another machine: the calls by the id, the words with the number and the title', async () => {
+    const { s, id, alone, calls } = await twins()
+    for (const [x, no] of [[id, `#16 (${id}) "Uma"`], [alone, '#17 "Só"']] as const) {
+      const r = await s.actOnItems(x, BIA, (doc, stamp) => askQuestion(doc, { question: 'Pode?' }, stamp))
+      const q = r.doc.questions[0]!.id
+      const held = await s.actOnItems(x, ANA, (doc, stamp) => applyItem(doc, { ids: [doc.plan[0]!.id], state: 'blocked', hold: { reason: 'depende', plan: 'sigo', wait: { question: q }, review: '1d' } }, stamp))
+      const done = await s.actOnIssue(x, GUGA, ({ issue }, stamp) => closeIssue(issue, undefined, stamp))
+      const far: string[] = []
+      await tellArrived({ notifier: { say: async (_slot, lines) => { far.push(...lines) }, owes: () => false } })([{ issue: done.issue, doc: done.doc, entries: done.entries }])
+      const lines = [...noticesOf(held.issue, held.entries, { allApproved: false, planLeft: 1, doc: held.doc }), ...noticesOf(done.issue, done.entries)].map((n) => n.line)
+      assert.ok(lines.length > 1 && far.length > 0)
+      for (const line of [...lines, ...far]) { assert.ok(line.startsWith(no), line); await calls(line, x) }
+      assert.equal(lines[0]!.includes(`{"issue":"${x === alone ? '#17' : id}"`), true, lines[0])
+    }
+  })
+
+  test('the calls of the clock of the impediments, and the example of a refusal', async () => {
+    const { s, id, other, calls } = await twins()
+    const { doc, issue } = await s.actOnItems(id, ANA, (d, stamp) => applyItem(d, { ids: ['p1'], state: 'blocked', hold: { reason: 'depende', plan: 'sigo', wait: { date: true }, review: '1d' } }, stamp))
+    const call = writeCalls(doc, [{ id: 'p1', why: 'due' }], { owner: 'bia', to: issue }, { by: 'user', byName: 'tether', at }).made[0]!
+    for (const line of [ownerLine(issue, call), toLine(issue, call, 'bia')]) { assert.ok(line.startsWith(`#16 (${id}) "Uma"`), line); await calls(line, id) }
+    const waits = await s.actOnItems(id, ANA, (d, stamp) => applyItem(d, { ids: ['p2'], state: 'blocked', hold: { reason: 'depende', plan: 'sigo', wait: { issue: other }, review: '1d' } }, stamp, id))
+    await s.actOnIssue(other, GUGA, ({ issue: i }, stamp) => closeIssue(i, undefined, stamp))
+    let fact = ''
+    await s.actOnItems(id, GUGA, (d, stamp) => {
+      const { result, made } = writeCalls(d, [{ id: 'p2', why: 'issue' }], { owner: 'bia', to: issue }, stamp)
+      fact = ownerLine(waits.issue, made[0]!)
+      return result
+    })
+    assert.ok(fact.includes(`a #16 (${other}), que este passo esperava, fechou`), fact)
+    await s.actOnItems(id, ANA, (d, stamp) => applyItem(d, { ids: ['p2'], state: 'doing' }, stamp))
+    const refused = await s.actOnItems(id, ANA, (d, stamp) => applyItem(d, { ids: ['p2'], state: 'blocked' }, stamp, id)).then(() => '', (e: Error) => e.message)
+    await calls(refused, id)
+  })
+
+  test('the notes on a question cited in a channel, the link and the person\'s word to an agent', async () => {
+    const { s, id, alone, ctx, sent } = await twins()
+    for (const [x, call, named] of [[id, id, `#16 (${id})`], [alone, '17', '#17']] as const) {
+      const q = (await s.actOnItems(x, ANA, (doc, stamp) => askQuestion(doc, { question: 'Pode?' }, stamp))).doc.questions[0]!.id
+      const { url } = await linkTo(ctx, { issue: x, item: q })
+      assert.ok(url.startsWith(`tether://issue/${x}?`))
+      const note = await withQuestionNotes(ctx, 'a1', url, false)
+      assert.ok(note.includes(`da sua issue ${named}.`) && note.includes(`issues_resolve (issue ${call}, `) && note.includes(`issues resolve ${call} ${q} `), note)
+      assert.match((await digestNote(ctx, 'a1', [url], true))!, new RegExp(`da sua issue: ${named.replace(/[()]/g, '\\$&')} ${q}\\.`))
+      await tellAgent(ctx, GUGA, { issue: x, agent: 'b1' })
+      assert.ok(sent.at(-1)!.includes(`tether://issue/${x}`))
+    }
+  })
+
+  test('the line of a tie in the channel, and the answers of the verbs', async () => {
+    const { s, id, other, alone, ctx, said, calls } = await twins()
+    await linkChannel(ctx, GUGA, { issue: id, channel: 'c1' })
+    assert.ok(said.some((l) => l.startsWith(`#16 (${id}) ligada`)), said.join('\n'))
+    await s.actOnItems(id, ANA, (doc, stamp, issue) => applyUsed(doc, { add: { what: 'a porta', kind: 'port', where: '7070', undo: 'fechar', until: 'p1' } }, stamp, issue))
+    await calls((await cleanMachine(ctx, ANA, { issue: id, all: true })).text, id)
+    const verb = (name: string, args: object) => ISSUE_VERBS.find((v) => v.name === name)!.run(ctx, ANA, args as never)
+    assert.equal(backIssueNumber(ctx, other), `#16 (${other})`)
+    assert.equal(backIssueNumber(ctx, alone), '17')
+    const taken = await verb('suspend', { filter: { text: '#16' }, reason: 'espera' })
+    for (const x of [id, other]) assert.ok(taken.text.includes(`#16 (${x})`), taken.text)
+    assert.match((await verb('read', { issue: id, item: 'p99' })).text, new RegExp(`na issue #16 \\(${id}\\)`))
+  })
+
+  test('the lists of a board: handed over, in another order, chosen and put first', async () => {
+    const { s, id, other, alone, sent } = await twins()
+    const door = { list: (q: object) => s.list(q), read: (x: string) => s.get(x) }
+    const board = { id: 'b_0000001', name: 'Q', filter: { mom: ['planning'] }, rev: 1, hands: [{ agent: 'a1', ids: [id, other, alone], had: [], moved: [] }] } as unknown as BoardRecord
+    const c = {
+      door, now: () => Date.now(), store: { get: () => board, setHands: async () => board, setOrder: async () => board, set: async () => board },
+      delivery: { deliver: async (_slot: string, m: { body: string }) => { sent.push(m.body); return { id: 'r1', state: 'inside' } }, pending: () => [], cancel: () => false },
+    } as unknown as BoardsCtx
+    // The screen read its list before the other one came: it does not say that they are two.
+    await handOver(c, { id: board.id, agent: 'a1', name: 'ana', items: [{ id, number: 16, title: 'Uma' }, { id: alone, number: 17, title: 'Só' }], had: [], moved: [] })
+    assert.deepEqual(sent.at(-1)!.split('\n').slice(1), [`1. #16 (${id}) Uma`, '2. #17 Só'])
+    const order = orderNoticeOf('Q', (await toldOrders(c, board)).get('a1')!)
+    for (const line of [`#16 (${id}) Uma`, `#16 (${other}) Outra`, '#17 Só']) assert.ok(order.includes(line), order)
+    assert.equal(await chosenNumbers(c, [id, alone]), `#16 (${id}), #17`)
+    assert.deepEqual((await orderList(c, board, [id, '#17'])).placed.map(issueNamed), [`#16 (${id})`, '#17'])
+  })
+})
+
 describe('no number is never "#0"', () => {
   const ZERO = /#0|issue 0\b|issue-0/
   const born = async (s: SyncedIssuesStore) => create(s, 'Sem nada', { owner: BIA, to: BIA, plan: 'um\ndois' })
@@ -297,6 +411,8 @@ describe('no number is never "#0"', () => {
     ])
     const n = { ...s, number: 16 }
     assert.deepEqual([issueNo(16), issueThe(n), issueRef(n), issueTitled(n), issueSpoken(n)], ['#16', '#16', '#16', '#16 Título', 'issue 16: Título'])
+    const twin = { ...n, twin: true as const }
+    assert.deepEqual([issueThe(twin), issueRef(twin), issueNamed(twin), issueNamed(n), issueNamed(s), issueTitled(twin)], ['#16 (i_ab12cd3)', 'i_ab12cd3', '#16 (i_ab12cd3)', '#16', 'i_ab12cd3', '#16 Título'])
   })
 
   test('what an agent and the person read of one, and the calls it is told to make go by the id', async () => {

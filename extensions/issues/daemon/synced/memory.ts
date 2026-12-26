@@ -171,13 +171,18 @@ export class IssueMemory {
     throw new IssueError('ambiguous', `${issueNo(number)} é o número de ${ids.length} issues, numeradas em máquinas diferentes antes de se juntarem: ${each.join('; ')}. Repita com o id da que você quer`)
   }
 
+  /** Whether another issue has its number too. */
+  isTwin(id: string): boolean { return (this.byNumber.get(this.entries.get(id)?.number ?? 0)?.size ?? 0) > 1 }
+  /** An issue as it leaves the store. */
+  readonly issueNow = <T extends { id: string }>(issue: T): T & { twin?: true } => (this.isTwin(issue.id) ? { ...issue, twin: true as const } : issue)
+
   issuesOfChannel(channel: string): string[] { return [...this.byChannel.get(channel) ?? []] }
 
   readonly find: IssueFinder = (ref) => {
     const r = parseIssueRef(ref)
     const id = r.id ?? this.idOfNumber(r.number!)
     const number = id === undefined ? undefined : this.entries.get(id)?.number
-    return id === undefined || number === undefined ? undefined : { id, number, closed: this.isClosed(id) }
+    return id === undefined || number === undefined ? undefined : this.issueNow({ id, number, closed: this.isClosed(id) })
   }
 
   /** What waits for an issue, with the number that issue has now: the one written down is of then, when it may have had none. */
@@ -211,7 +216,7 @@ export class IssueMemory {
   }
 
   private readonly dressed = (stored: Summary): Summary => {
-    const here = this.placed(stored)
+    const here = this.issueNow(this.placed(stored))
     const s = here.hold?.issue === undefined ? here : { ...here, hold: this.waitNow(here.hold) }
     if (s.pause) return { ...s, pause: { ...s.pause, canReturn: canReturn(s.pause, this.isClosed, this.o.now().getTime()) } }
     const stopped = this.entries.get(s.id)?.open?.watch?.stopped

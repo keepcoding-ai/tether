@@ -144,7 +144,7 @@ async function lines(s: IssuesStore, id: string): Promise<unknown[]> {
 export async function assertSame(old: IssuesStore, now: IssuesStore, ids: readonly string[]): Promise<void> {
   for (const id of ids) {
     const [a, b] = [await old.get(id), await now.get(id)]
-    const { away: _, ...issue } = b.issue
+    const { away: _, twin: _twin, ...issue } = b.issue
     assert.deepEqual(issue, a.issue, id)
     assert.equal(b.description, a.description, id)
     assert.deepEqual(b.doc, a.doc, id)

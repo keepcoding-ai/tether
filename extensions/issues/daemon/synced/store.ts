@@ -288,7 +288,7 @@ export function openSyncedIssuesStore(opts: SyncedStoreOptions): SyncedIssuesSto
   /** An issue as it is now, for who tells its news; undefined while it is still arriving. */
   const openForNews = (id: string): ReturnType<Parameters<typeof openNews>[0]['open']> => queue(id, async () => {
     const { view } = await current(id, { passing: true })
-    return { issue: view.issue, doc: docNow(view.doc), born: view.parts.machine }
+    return { issue: memory.issueNow(view.issue), doc: docNow(view.doc), born: view.parts.machine }
   }).catch((e: unknown) => { if (isNoIssue(e)) return undefined; throw e })
 
   function byIssue(files: readonly SyncedFile[]): Map<string, SyncedFile[]> {
@@ -444,7 +444,7 @@ export function openSyncedIssuesStore(opts: SyncedStoreOptions): SyncedIssuesSto
 
   const docNow = (doc: ItemsDoc): ItemsDoc => ({ ...doc, plan: memory.itemsNow(doc.plan) })
   const answer = ({ issue, description, doc, summary }: View, did: Pick<Acted, 'changed' | 'removed' | 'entries'>): Acted =>
-    ({ issue, description, doc: docNow(doc), summary: memory.shown(summary), changed: memory.itemsNow(did.changed), removed: did.removed, entries: did.entries })
+    ({ issue: memory.issueNow(issue), description, doc: docNow(doc), summary: memory.shown(summary), changed: memory.itemsNow(did.changed), removed: did.removed, entries: did.entries })
 
   /** The view after a write, dated by the act also when no part says so. */
   function viewAfter(id: string, files: FolderFiles, after: Pick<After, 'issue' | 'doc'>, kept: IssueLocal): View {
@@ -621,7 +621,7 @@ export function openSyncedIssuesStore(opts: SyncedStoreOptions): SyncedIssuesSto
 
     get: (id) => reading(id, ({ view }) => {
       const usedAway = view.parts.elsewhere.filter((u) => u.state === 'in-use').map(({ id: u, text, kind, machine: at }): UsedAway => ({ id: u, text, kind, ...(at === machine ? { lost: true as const } : {}) }))
-      return { issue: view.issue, description: view.description, doc: docNow(view.doc), summary: memory.shown(view.summary), ...(usedAway.length > 0 ? { usedAway } : {}) }
+      return { issue: memory.issueNow(view.issue), description: view.description, doc: docNow(view.doc), summary: memory.shown(view.summary), ...(usedAway.length > 0 ? { usedAway } : {}) }
     }),
 
     // One creation at a time: the number and the id are taken here, and the others only see the issue when it is whole.
@@ -668,13 +668,13 @@ export function openSyncedIssuesStore(opts: SyncedStoreOptions): SyncedIssuesSto
           throw e instanceof IssueError && e.code === 'no-attachment' ? new IssueError(e.code, `${e.message}, ou anexe antes com \`attach\``) : e
         }
       }
-      const r = rule(cur.view.doc, stampIn(cur, who), cur.view.issue, cur.view.description, name)
+      const r = rule(cur.view.doc, stampIn(cur, who), memory.issueNow(cur.view.issue), cur.view.description, name)
       return r.doc === cur.view.doc ? undefined : withItems(cur, r)
     }),
 
     actOnIssue: (id, who, rule) => act(id, (cur) => {
       const { issue, description, doc } = cur.view
-      const r = rule({ issue, description, doc }, stampIn(cur, who))
+      const r = rule({ issue: memory.issueNow(issue), description, doc }, stampIn(cur, who))
       if (r.entries.length === 0) return undefined
       const items = r.items && r.items.doc !== doc ? r.items : undefined
       return {

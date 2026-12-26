@@ -19,7 +19,7 @@ export interface HandMove { id: string; from?: string }
 export interface Hand { id: string; agent: string; name: string; ids: string[]; had: string[]; at: string; moved: HandMove[] }
 
 /** An issue as the notice to the agent says it: one line, the number and the title. */
-export interface HandItem { id: string; number: number; title: string }
+export interface HandItem { id: string; number: number; title: string; /** Another issue has the same number. */ twin?: true | undefined }
 
 const isOpen = (s: Pick<Summary, 'stage'>): boolean => s.stage !== 'closed'
 const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`

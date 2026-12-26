@@ -102,7 +102,7 @@ export function dueCalls(watch: Watch, w: CallWorld, fits: ReadonlyMap<string, n
 }
 
 /** A call as it was written: what the lines are made of. */
-export interface MadeCall extends Call { n: number; /** The step with its impediment. */ step?: PlanItem & { hold: Hold }; /** Of a stopped issue: a step to put to go or to explain, and whether it is blocked. */ first?: { id: string; text: string; bare: boolean } }
+export interface MadeCall extends Call { n: number; /** The issue the step waits for has a number that another one has too. */ waitTwin?: true; /** The step with its impediment. */ step?: PlanItem & { hold: Hold }; /** Of a stopped issue: a step to put to go or to explain, and whether it is blocked. */ first?: { id: string; text: string; bare: boolean } }
 
 /** Who the calls are for. `owner`: only when there is one to call. */
 export interface CallPeople { owner?: string; to: Pick<Issue, 'to' | 'toName'> }
@@ -117,7 +117,7 @@ function factWords(m: MadeCall): string {
   if (m.step === undefined) return m.again ? 'a issue continua parada, sem nada registrado que a faça voltar' : 'a issue está parada há um dia ou mais, sem nada registrado que a faça voltar'
   if (m.again) return 'o impedimento continua como estava desde a última chamada'
   const { wait, review } = m.step.hold
-  if (m.why === 'issue') return `a ${issueThe({ number: wait.number!, ...(wait.issue === undefined ? {} : { id: wait.issue }) })}, que este passo esperava, fechou`
+  if (m.why === 'issue') return `a ${issueThe({ number: wait.number!, ...(wait.issue === undefined ? {} : { id: wait.issue }), twin: m.waitTwin })}, que este passo esperava, fechou`
   if (m.why === 'resource') return wait.resource === 'internet' ? 'a internet voltou' : `${RESOURCE_NAME[wait.resource as 'memory' | 'disk']} chegou a ${gb(m.free ?? 0)} GB, e este passo esperava ${wait.free}`
   return `o prazo para rever venceu em ${whenWords(review)}`
 }
@@ -140,7 +140,9 @@ export function writeCalls(doc: ItemsDoc, calls: readonly Call[], people: CallPe
       d.touched.add(step.id)
       // The number the wait keeps is of when it was written: the other issue may have got its own since.
       const { wait } = step.hold
-      const number = wait.issue === undefined ? undefined : stamp.find?.(wait.issue)?.number
+      const awaited = wait.issue === undefined ? undefined : stamp.find?.(wait.issue)
+      const number = awaited?.number
+      if (awaited?.twin) m.waitTwin = true
       m.step = { ...step, hold: number === undefined ? step.hold : { ...step.hold, wait: { ...wait, number } } }
     } else {
       d.doc.stopped = woke
@@ -160,7 +162,7 @@ export function writeCalls(doc: ItemsDoc, calls: readonly Call[], people: CallPe
   return { result: commit(d, true), made }
 }
 
-type Named = Pick<Issue, 'number' | 'title'> & { id?: string }
+type Named = Pick<Issue, 'number' | 'title' | 'twin'> & { id?: string }
 const headOf = (issue: Named, m: MadeCall): string => `${issueThe(issue)} ${quoted(issue.title)}${m.step ? ` ${m.step.id}` : ''}: `
 const asClause = (s: string): string => s.replace(/[.;\s]+$/, '')
 

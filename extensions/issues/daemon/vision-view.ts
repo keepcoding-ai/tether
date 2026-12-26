@@ -2,7 +2,7 @@
 // have no deliverable and which deliverables are outside it. It informs, it does not push. Pure.
 import { oneLine } from '../../../app/shared/records/ids.ts'
 import { cut } from '../rules.ts'
-import { issueRef } from '../words.ts'
+import { issueNamed } from '../words.ts'
 import type { Deliverable, IssueDocument } from '../schema.ts'
 import { isBlankVision } from '../vision-acts.ts'
 import { coverVision, readVision, readWhy } from '../vision-rules.ts'
@@ -42,7 +42,7 @@ export function servesLines(d: Pick<Deliverable, 'why'>, full: boolean): string[
 export function topicText(doc: Pick<IssueDocument, 'summary' | 'description' | 'deliverables'>, id: string, line: (d: Deliverable) => string[]): string {
   const vision = readVision(doc.description)
   const topic = vision?.topics.find((t) => t.id === id)
-  if (!topic) return `${id}: não existe na visão da issue ${issueRef(doc.summary)}; ${vision && vision.topics.length > 0 ? `ela tem ${vision.topics.map((t) => t.id).join(', ')}` : 'ela ainda não tem tópicos'}`
+  if (!topic) return `${id}: não existe na visão da issue ${issueNamed(doc.summary)}; ${vision && vision.topics.length > 0 ? `ela tem ${vision.topics.map((t) => t.id).join(', ')}` : 'ela ainda não tem tópicos'}`
   const by = doc.deliverables.filter((d) => readWhy(d.why).topics.includes(id))
   return [...topicLines(topic, ''), ...by.length > 0 ? ['Entregas que servem a ele:', ...by.flatMap(line).map((l) => `  ${l}`)] : ['Ainda sem entregável.']].join('\n')
 }

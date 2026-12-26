@@ -12,7 +12,7 @@ import { fullOrder, orderItems, trimOrder } from '../order-rules.ts'
 import { BoardError, readArgs, type BoardRecord } from '../schema.ts'
 import { ownerHere } from '../../issues/away-rules.ts'
 import type { Summary } from '../../issues/schema.ts'
-import { issueNo, issueRef, STAGE_NAME } from '../../issues/words.ts'
+import { issueNamed, issueNo, STAGE_NAME } from '../../issues/words.ts'
 import type { Focus } from './focus.ts'
 import { firstPage, scanSummaries } from './listing.ts'
 import { listInSight, type OrderNotices } from './order-notice.ts'
@@ -140,7 +140,7 @@ export interface HandAnswer { hand: Hand; was: Hand[]; board: BoardRecord; told:
 /** What a notice of a board is about, and the verb that reads it. */
 export const aboutBoard = (id: string): DeliveryAbout => ({ kind: 'board', id, open: { ns: 'boards', verb: 'read', args: { board: id } } })
 
-export async function handOver(c: Pick<BoardsCtx, 'store' | 'now' | 'delivery' | 'orders'>, raw: unknown): Promise<HandAnswer> {
+export async function handOver(c: Pick<BoardsCtx, 'store' | 'now' | 'delivery' | 'orders'> & Partial<Pick<BoardsCtx, 'door' | 'env'>>, raw: unknown): Promise<HandAnswer> {
   const a = readArgs('hand', raw)
   const b = mustBoard(c, a.id)
   c.orders?.forget(a.id, a.agent) // the hand-over's own notice carries the whole list: an order notice still due would only repeat it
@@ -152,7 +152,10 @@ export async function handOver(c: Pick<BoardsCtx, 'store' | 'now' | 'delivery' |
   let told: HandAnswer['told'] = 'none'
   if (c.delivery) {
     try {
-      const r = await c.delivery.deliver(a.agent, { kind: 'notice', from: { name: 'tether', id: 'tether', role: 'system' }, body: noticeOf(b.name, a.items), about: aboutBoard(a.id) })
+      // Which numbers two issues have is asked now: the screen may have read its list before the other one came.
+      const twins = new Set(c.door ? (await scanSummaries(c.door, b.filter, c.now(), c.env).catch(() => [])).flatMap((s) => (s.twin ? [s.id] : [])) : [])
+      const items = a.items.map((x) => (twins.has(x.id) ? { ...x, twin: true as const } : x))
+      const r = await c.delivery.deliver(a.agent, { kind: 'notice', from: { name: 'tether', id: 'tether', role: 'system' }, body: noticeOf(b.name, items), about: aboutBoard(a.id) })
       told = r.state === 'queued' ? 'queued' : r.state === 'dropped' ? 'dropped' : 'sent'
       if (r.state === 'queued') remember(hand.id, a.agent, r.id)
     } catch { told = 'dropped' }
@@ -295,6 +298,6 @@ export async function handCount(c: BoardsCtx, b: BoardRecord): Promise<{ text: s
 /** The chosen issues as an agent names them ("#12, #7"), in the order of the list: one read of each (20 at most). */
 export async function chosenNumbers(c: Pick<BoardsCtx, 'door'>, ids: readonly string[]): Promise<string> {
   const d = c.door.read
-  const out = await Promise.all(ids.map(async (id) => { try { return d ? issueRef((await d(id)).summary) : id } catch { return id } }))
+  const out = await Promise.all(ids.map(async (id) => { try { return d ? issueNamed((await d(id)).summary) : id } catch { return id } }))
   return out.join(', ')
 }

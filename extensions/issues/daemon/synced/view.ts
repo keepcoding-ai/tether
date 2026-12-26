@@ -80,7 +80,7 @@ export function changesOf(view: View, after: After, here: Here, names: PlaceName
   const { parts, local } = view
   const kept = after.issue.desk === view.issue.desk && after.issue.deskName === view.issue.deskName
   const deskName = kept ? parts.issue.desk : after.issue.desk === undefined ? undefined : names.desk?.(after.issue.desk) || after.issue.desk
-  const { desk: _, deskName: _name, away, ...bare } = after.issue
+  const { desk: _, deskName: _name, away, twin: _twin, ...bare } = after.issue
   // An agent that was away and is not any more was named again here, even by the same id.
   const paneOf = (key: 'owner' | 'to'): string | undefined => (after.issue[key] === view.issue[key] && away?.[key] === view.issue.away?.[key] ? parts.panes[key] : here.machine)
   const channel = after.issue.channel

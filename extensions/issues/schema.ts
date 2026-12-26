@@ -239,7 +239,7 @@ export const Issue = z.object({
 export type FrontMatter = Record<string, string | string[]>
 
 /** The front matter's key of each property, in the order they are written. What is away is each machine's own reading of the issue, never written. */
-const KEY: Record<Exclude<keyof Issue, 'extra' | 'pause' | 'visionChange' | 'deskName' | 'away'>, string> = {
+const KEY: Record<Exclude<keyof Issue, 'extra' | 'pause' | 'visionChange' | 'deskName' | 'away' | 'twin'>, string> = {
   id: 'id', number: 'number', title: 'title', owner: 'owner', ownerName: 'owner_name', to: 'to', toName: 'to_name',
   openedBy: 'opened_by', openedByName: 'opened_by_name', tags: 'tags', channel: 'channel', channelAt: 'channel_at', desk: 'desk', created: 'created', updated: 'updated', updatedBy: 'updated_by', updatedByName: 'updated_by_name',
   closedAt: 'closed', closedBy: 'closed_by', closedByName: 'closed_by_name', closedNote: 'closed_note', started: 'started',
@@ -378,6 +378,8 @@ export const Summary = z.object({
   ask: z.object({ at: At, calls: z.number().int().min(1).optional() }).optional(),
   /** How many versions written on this machine lost to another one's and wait for the person to choose; they are in `withYou` too, and in `askSince`. Put in as the summary leaves the store, never stored: only this machine has them. */
   choices: z.number().int().min(1).optional(),
+  /** Another issue has the same number, given on another machine before the two met: a call names this one by its id. Put in as the summary leaves the store, never stored. */
+  twin: z.literal(true).optional(),
   /**
    * What the issue names and this machine does not have (away-rules.ts): the owner and whom it is for, when they are agents of
    * another machine; the channel and the desk, by the name they have there; how many things are in use on other machines. Absent
@@ -705,8 +707,8 @@ export type Yours = z.infer<typeof Yours>
 export type Deliverable = z.infer<typeof Deliverable>
 export type Check = z.infer<typeof Check>
 export type ItemsDoc = z.infer<typeof ItemsDoc>
-/** `deskName`: the desk it is in, by name, when that desk is of another machine; there is no `desk` then. `away`: as in `Summary`. No file keeps them as such. */
-export type Issue = z.infer<typeof Issue> & { deskName?: string; away?: Summary['away'] }
+/** `deskName`: the desk it is in, by name, when that desk is of another machine; there is no `desk` then. `away`, `twin`: as in `Summary`. No file keeps them as such. */
+export type Issue = z.infer<typeof Issue> & { deskName?: string; away?: Summary['away']; twin?: true }
 export type UsedAway = z.infer<typeof UsedAway>
 export type SummaryPause = z.infer<typeof SummaryPause>
 export type Pause = z.infer<typeof Pause>
