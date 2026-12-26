@@ -104,6 +104,19 @@ export interface DaemonSynced {
    */
   write(path: string, data: string | Uint8Array, options?: SyncedWriteOptions): Promise<{ changed: boolean }>
   /**
+   * Creates many files in one call, faster than one `write` each: a new thing with its parts, or a migration. All but the last are
+   * written several at a time, in no order; the last of the order you give only after every other one is in its place. So put last
+   * the file that says the thing is whole (`registro.json`), and nobody sees it without its parts.
+   *
+   * It only creates. A file that already holds the same bytes is left alone and comes in `there`; one that holds anything else
+   * rejects with `code: 'changed'` and `paths`, the files it is about. Every path, content and size (95 MB, `too-big`) is checked,
+   * and what exists compared, before anything is written; a path given twice is a `TypeError`.
+   *
+   * A failure midway (the disk, or a file that came meanwhile) leaves whole files only, never the last one: the error has `written`,
+   * the files made until then, and `paths`, where it stopped. Calling again with the same files finishes it.
+   */
+  writeNew(files: Iterable<readonly [path: string, data: string | Uint8Array]>): Promise<SyncedNewFiles>
+  /**
    * Adds one line to a file that only grows (one file per machine). `line` is one complete line without its line break. A line
    * an earlier crash cut short stays in the file, closed, above the new one: a reader skips a line it cannot parse. A file that would
    * pass 95 MB is left as it is, and it rejects with `code: 'too-big'`.
@@ -161,6 +174,13 @@ export interface SyncedFile {
    * the date you kept says "read it again", and nothing more.
    */
   mtimeMs: number
+}
+
+/** What `writeNew` did, each in the order given. */
+export interface SyncedNewFiles {
+  written: string[]
+  /** The ones that were already there, with the same bytes. */
+  there: string[]
 }
 
 /** A version of a file that lost to another machine's. */

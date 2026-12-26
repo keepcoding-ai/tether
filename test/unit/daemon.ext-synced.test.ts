@@ -212,6 +212,108 @@ for (const [name, disk] of Object.entries(disks)) {
       assert.equal(statSync(file).size, SYNCED_FILE_MAX)
     })
 
+    test('writeNew creates many files, the last of the order only after every other is in its place', async () => {
+      const sync = newDir('sync')
+      const own = join(sync, 'extensions', 'issues')
+      const files = Array.from({ length: 600 }, (_, i): [string, string | Uint8Array] => [`r/1/partes/${i}.json`, i % 2 ? `é${i}` : new TextEncoder().encode(`b${i}`)])
+      files.splice(3, 0, ['r/1/anexos/a.bin', new Uint8Array(9 * 1024 * 1024)], ['r/1/anexos/empty', ''])
+      files.push(['r/1/registro.json', '{}'])
+      const calls: { files: number; write: boolean }[] = []
+      const watched = { ...disk, createNew: async (chunk: Parameters<typeof disk.createNew>[0], write: boolean) => {
+        calls.push({ files: chunk.length, write })
+        if (write && chunk.some(([file]) => file.endsWith('registro.json'))) {
+          assert.equal(chunk.length, 1)
+          for (const [path] of files.slice(0, -1)) assert.ok(existsSync(join(own, ...path.split('/'))), path)
+        }
+        return await disk.createNew(chunk, write)
+      } }
+      const synced = createSynced({ id: 'issues', disk: watched, folder: async () => sync, trash: join(sync, '..', 'none'), machine: async () => 'm', connected: async () => false })
+      const paths = files.map(([path]) => path)
+      assert.deepEqual(await synced.writeNew(new Map(files)), { written: paths, there: [] })
+      assert.ok(calls.every((c) => c.files <= 250))
+      assert.equal(calls.filter((c) => c.write).at(-1)!.files, 1)
+      for (const [path, data] of files) assert.deepEqual(readFileSync(join(own, ...path.split('/'))), Buffer.from(data as string), path)
+      assert.equal((await synced.list()).length, files.length)
+      assert.deepEqual(readdirSync(join(own, 'r', '1')).sort(), ['anexos', 'partes', 'registro.json'])
+      assert.equal(readdirSync(join(own, 'r', '1', 'partes')).length, 600, 'no temp')
+      calls.length = 0
+      assert.deepEqual(await synced.writeNew(files), { written: [], there: paths })
+      assert.ok(calls.every((c) => !c.write), 'nothing to write')
+      assert.deepEqual(await synced.writeNew([]), { written: [], there: [] })
+    })
+
+    test('writeNew never writes over a file: the same bytes are "there", other bytes refuse the whole call', async () => {
+      const { synced, own } = door()
+      await synced.write('r/a.json', 'á')
+      await synced.write('r/b.json', 'old')
+      const { mtimeMs } = statSync(join(own, 'r', 'a.json'))
+      for (const other of ['new', 'longer than it was']) { // the same size, and another
+        await assert.rejects(synced.writeNew([['r/a.json', 'á'], ['r/0.json', '0'], ['r/b.json', other]]), { code: 'changed', paths: ['r/b.json'], written: [], message: /r\/b\.json/ })
+      }
+      assert.deepEqual(readdirSync(join(own, 'r')).sort(), ['a.json', 'b.json'])
+      assert.equal(await synced.readText('r/b.json'), 'old')
+      assert.deepEqual(await synced.writeNew([['r/a.json', 'á'], ['r/0.json', '0']]), { written: ['r/0.json'], there: ['r/a.json'] })
+      assert.equal(statSync(join(own, 'r', 'a.json')).mtimeMs, mtimeMs)
+    })
+
+    test('writeNew: a file that comes between the look and the write is left alone, and the last one is not written', async () => {
+      const sync = newDir('sync')
+      const own = join(sync, 'extensions', 'issues')
+      const late = { ...disk, createNew: async (chunk: Parameters<typeof disk.createNew>[0], write: boolean) => {
+        if (write) { mkdirSync(join(own, 'r'), { recursive: true }); writeFileSync(join(own, 'r', 'a.json'), 'from the other machine') }
+        return await disk.createNew(chunk, write)
+      } }
+      const synced = createSynced({ id: 'issues', disk: late, folder: async () => sync, trash: join(sync, '..', 'none'), machine: async () => 'm', connected: async () => false })
+      await assert.rejects(synced.writeNew([['r/a.json', 'mine'], ['r/registro.json', '{}']]), { code: 'changed', paths: ['r/a.json'], written: [] })
+      assert.equal(await synced.readText('r/a.json'), 'from the other machine')
+      assert.deepEqual(readdirSync(join(own, 'r')), ['a.json'])
+    })
+
+    test('writeNew that fails midway leaves whole files and not the last, says which, and calling again finishes it', async () => {
+      const { synced, own } = door()
+      await synced.write('blocked', 'a file where a folder should be')
+      const files: [string, string][] = [...Array.from({ length: 300 }, (_, i): [string, string] => [`r/${i}.json`, `part ${i}`]), ['blocked/x.json', 'x'], ['r/registro.json', '{}']]
+      const failed = await synced.writeNew(files).then(() => assert.fail('it was written'), (e: Error & { code?: string; paths: string[]; written: string[] }) => e)
+      assert.notEqual(failed.code, 'changed')
+      assert.ok(failed.code)
+      assert.deepEqual(failed.paths, ['blocked/x.json'])
+      assert.ok(failed.written.length >= 250, 'the first operation, at least')
+      const texts = new Map(files)
+      const left = readdirSync(join(own, 'r')).map((name) => `r/${name}`)
+      assert.deepEqual(left.sort(), [...failed.written].sort())
+      for (const path of left) assert.equal(await synced.readText(path), texts.get(path))
+      await synced.rm('blocked')
+      const again = await synced.writeNew(files)
+      assert.deepEqual(again.there, failed.written)
+      assert.equal(again.written.length + again.there.length, files.length)
+      assert.equal(again.written.at(-1), 'r/registro.json')
+    })
+
+    test('writeNew checks every path, content and size before it writes anything', async () => {
+      const { synced, own } = door()
+      const ok: [string, string] = ['a.json', '1']
+      await assert.rejects(synced.writeNew([ok, ['../x', '2']]), refused)
+      await assert.rejects(synced.writeNew([ok, ['b.json', undefined as unknown as string]]), TypeError)
+      await assert.rejects(synced.writeNew([ok, ok]), TypeError)
+      await assert.rejects(synced.writeNew([ok, ['b.bin', new Uint8Array(SYNCED_FILE_MAX + 1)]]), { code: 'too-big', paths: ['b.bin'] })
+      assert.equal(existsSync(own), false)
+    })
+
+    test('writeNew takes its place among the other writes, with the bytes of the moment of the call', async () => {
+      const { synced } = door()
+      const bytes = Uint8Array.of(1, 2, 3)
+      const before = synced.write('log.jsonl', '0\n')
+      const created = synced.writeNew([['log.jsonl', '0\n'], ['b.bin', bytes], ['gone.json', 'x']])
+      const line = synced.appendLine('log.jsonl', '1')
+      const removed = synced.rm('gone.json')
+      bytes.fill(0)
+      await Promise.all([before, line, removed])
+      assert.deepEqual(await created, { written: ['b.bin', 'gone.json'], there: ['log.jsonl'] })
+      assert.equal(await synced.readText('log.jsonl'), '0\n1\n')
+      assert.deepEqual(await synced.readBytes('b.bin'), Uint8Array.of(1, 2, 3))
+      assert.equal(await synced.exists('gone.json'), false)
+    })
+
     test('lists only what a path can name, and removes a file or a whole thing', async () => {
       const { synced, own } = door()
       await synced.write('b/partes/p.json', '1')
@@ -263,6 +365,32 @@ test('what really changed asks for a sync, once at the start of the window and o
   assert.equal(asked, 3)
   changes.dispose()
   assert.equal(t.pending, 0)
+})
+
+test('writeNew tells the change once, also when it fails after writing something, and not when it wrote nothing', async () => {
+  let told = 0
+  const changes = new SyncedChanges({ ask: () => {}, log: () => {} })
+  Object.defineProperty(changes, 'written', { value: () => { told++ } })
+  const sync = newDir('sync')
+  let down = false
+  const disk = { ...fsSyncedDisk, createNew: async (...a: Parameters<typeof fsSyncedDisk.createNew>) => {
+    if (down && a[1]) throw new Error('executor worker died')
+    return await fsSyncedDisk.createNew(...a)
+  } }
+  const synced = createSynced({ id: 'issues', disk, folder: async () => sync, trash: join(sync, '..', 'none'), changes, machine: async () => 'm', connected: async () => false })
+  const files = Array.from({ length: 20 }, (_, i): [string, string] => [`${i}.json`, 'x'])
+  await synced.writeNew(files)
+  assert.equal(told, 1)
+  await synced.writeNew(files)
+  await assert.rejects(synced.writeNew([['new.json', 'x'], ['0.json', 'y']]), { code: 'changed' })
+  await assert.rejects(synced.writeNew([['new.json', 'x'], ['A', 'y']]), refused)
+  assert.equal(told, 1, 'nothing was written')
+  await assert.rejects(synced.writeNew([['new.json', 'x'], ['0.json/under', 'y']]))
+  assert.equal(told, 2)
+  down = true
+  await assert.rejects(synced.writeNew([['other.json', 'x']]), { message: /died/, written: [] })
+  assert.equal(told, 3, 'it may have written before it died')
+  changes.dispose()
 })
 
 test('the sync folder is the one of the connection, else the default of the home', async () => {

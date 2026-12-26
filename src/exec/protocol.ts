@@ -9,6 +9,7 @@ import type { ProcPlan } from '../procd/protocol.ts'
 import type { ContextCursor, ContextReadReply } from '../context/gauge.ts'
 import type { ContextComposition } from '../context/composition.ts'
 import type { ListedFile } from './synced-list.ts'
+import type { NewFile, NewFileEnd } from './synced-new.ts'
 
 /**
  * `io`: short, ordered operations (state, log, config), strictly FIFO. `work`: long ones (hashing, scans, agent launches), no
@@ -106,6 +107,8 @@ export interface OpTypes {
   gitRun: { args: [cwd: string, args: string[]]; value: { code: number | null; out: string } }
   /** Every file under a folder, with its size and date (synced-list.ts). */
   syncedList: { args: [dir: string]; value: ListedFile[] }
+  /** Creates many files of the synced folder, or (`write` false) only looks at what is there; never over one that exists (synced-new.ts). */
+  syncedNew: { args: [files: readonly NewFile[], write: boolean]; value: NewFileEnd[] }
   /** The versions of an extension's files that lost a conflict and wait for a decision (synced-lost.ts). */
   syncedLost: { args: [trash: string, sub: string, folder: string, settled: readonly string[]]; value: string[] }
   /** Whether the remote of a sync folder, as last seen here, holds the bytes a file of it has now. */
@@ -171,6 +174,7 @@ export const OP_META = {
   runBuild: { lane: 'work', idempotent: true },
   gitRun: { lane: 'work', idempotent: true },
   syncedList: { lane: 'work', idempotent: true },
+  syncedNew: { lane: 'work', idempotent: false }, // like writeBytesDir
   syncedLost: { lane: 'work', idempotent: true },
   syncedIsSent: { lane: 'work', idempotent: true },
   contextRead: { lane: 'context', idempotent: true },
