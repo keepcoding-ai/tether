@@ -2,7 +2,7 @@
 // of ../../secret-rules.ts. A finding says where and what kind, never the text: it goes to a screen and may go to a log.
 import { createHash } from 'node:crypto'
 import { isSecretName } from '../../../channels/attachments.ts'
-import { idOfPath, render } from '../../parts-rules.ts'
+import { idOfPath, keptOf, keptPath, render } from '../../parts-rules.ts'
 import { HIDDEN, hideSecrets, secretsIn } from '../../secret-rules.ts'
 import type { Bundle } from './migrate-bundle.ts'
 import { diskName, filePart } from './files.ts'
@@ -115,6 +115,9 @@ export function openScan(o: { scan?: Scan; answers: () => Answers }): {
   /** An item is named; what is of the issue itself says its part first. */
   const placeOf = (path: string): [item: string | undefined, prefix: string] => {
     const id = idOfPath(path)
+    // One of the blocks taken out before: its place is its own, and not the one of the block that is there.
+    const kept = keptOf(path)
+    if (kept) return [kept.id, `bloco.${kept.print}.`]
     if (id !== undefined && /^(?:[a-z]+\d|f-)/.test(id)) return [id, path.startsWith('blocos/') ? 'bloco.' : '']
     return [undefined, `${id ?? 'registro'}.`]
   }
@@ -134,6 +137,15 @@ export function openScan(o: { scan?: Scan; answers: () => Answers }): {
       const { findings, hidden } = await texts(written)
       const parts = new Map(b.parts)
       if (hidden.size > 0) for (const [path, text] of b.parts) { const [item, prefix] = placeOf(path); const next = render(putBack(hidden, b.id, item, prefix, text) as Record<string, unknown>); if (next !== text) parts.set(path, next) }
+      // Named by what it says now: the name of a text with a secret in it would tell of the secret.
+      for (const [path, text] of b.parts) if (keptOf(path) && parts.get(path) !== text) {
+        const next = parts.get(path)!
+        const said = (JSON.parse(next) as { text: string }).text
+        parts.delete(path)
+        let to = keptPath(path, said)
+        for (let n = 2; parts.has(to); n++) to = keptPath(path, `${said}\0${n}`)
+        parts.set(to, next)
+      }
       const activity = hidden.size === 0 ? b.activity : b.activity.map((line, n) => JSON.stringify(putBack(hidden, b.id, undefined, `atividade[${n + 1}].`, line)))
       let unread = 0
       const places = [...hidden.keys()]

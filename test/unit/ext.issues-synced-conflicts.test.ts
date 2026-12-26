@@ -174,6 +174,46 @@ describe('by rule, with nothing asked', () => {
     await even(r)
   })
 
+  /** What the folder of a machine has of the block of p2: each text, and whether it is out. */
+  const blocksOf = async (m: Rig['ma'], id: string): Promise<string[]> => {
+    const files = (await m.synced.list(`registros/${id}/blocos`)).map((f) => f.path)
+    return (await Promise.all(files.map(async (p) => JSON.parse(await m.synced.readText(p)) as { text: string; removed?: object }))).map((p) => `${p.text}${p.removed ? ' (out)' : ''}`).sort()
+  }
+
+  test('a block changed and taken out on both: nothing is asked, and both texts are kept on both machines, once', async () => {
+    const r = await two()
+    for (const [s, who, text] of [[r.a.s, ANA, 'de cá'], [r.b.s, BIA, 'de lá']] as const) for (const t of [text, '']) await s.setBlock(r.id, who, 'p2', t)
+    await r.meet()
+    await even(r)
+    for (const m of [r.ma, r.mb]) assert.deepEqual(await blocksOf(m, r.id), ['de cá (out)', 'de lá (out)'])
+    await even(r)
+    assert.deepEqual(await blocksOf(r.ma, r.id), ['de cá (out)', 'de lá (out)'])
+  })
+
+  test('a block that was out is written again on both: it is kept once, and she chooses between the new ones', async () => {
+    const r = await two()
+    for (const t of ['antigo', '']) await r.a.s.setBlock(r.id, ANA, 'p2', t)
+    await r.b.s.arrived(await r.mb.arrive(r.ma))
+    await r.a.s.setBlock(r.id, ANA, 'p2', 'de cá')
+    await r.b.s.setBlock(r.id, BIA, 'p2', 'de lá')
+    await r.meet()
+    await choose(r.a.s, r.id, await only(r.a.s, r.id), 'keep')
+    await even(r)
+    for (const m of [r.ma, r.mb]) assert.deepEqual(await blocksOf(m, r.id), ['antigo (out)', 'de lá'])
+  })
+
+  test('a block taken out there and changed here, the one here chosen: the one that was out is kept', async () => {
+    const r = await two()
+    await r.a.s.setBlock(r.id, ANA, 'p2', 'antes')
+    await r.b.s.arrived(await r.mb.arrive(r.ma))
+    await r.a.s.setBlock(r.id, ANA, 'p2', 'de cá')
+    for (const t of ['de lá', '']) await r.b.s.setBlock(r.id, BIA, 'p2', t)
+    await r.meet()
+    await choose(r.a.s, r.id, await only(r.a.s, r.id), 'take')
+    await even(r)
+    for (const m of [r.ma, r.mb]) assert.deepEqual(await blocksOf(m, r.id), ['de cá', 'de lá (out)'])
+  })
+
   test('a step put in two places: the folder\'s stands, and the activity says where the other was', async () => {
     const r = await two()
     await item(r.a.s, r.id, ANA, { ids: ['p3'], move: { under: '', after: 'p4' } })

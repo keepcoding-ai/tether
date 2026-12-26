@@ -11,7 +11,7 @@ import { join } from 'node:path'
 import { z } from 'zod'
 import { SYNCED_FILE_MAX } from '../../../../src/core/storage/areas.ts'
 import type { DaemonIo, DaemonSynced } from '../../../../src/daemon/ext-api.ts'
-import { alike, conflictOf, reconciled, ruled, type Conflict } from '../../conflict-rules.ts'
+import { alike, conflictOf, keptByRule, reconciled, ruled, type Conflict } from '../../conflict-rules.ts'
 import type { Around } from '../../conflict-words.ts'
 import { highestIn, type PartProblem } from '../../parts-rules.ts'
 import { entryOf, type Stamp } from '../../rules.ts'
@@ -219,6 +219,15 @@ export function openConflicts(o: {
             view = openView(id, files.texts, view.local, machine)!
           }
           if (rule.ask) { left.push({ lost: one, text }); continue }
+          const kept = keptByRule(one.path, files.texts.get(one.path), text)
+          if (kept && !files.texts.has(kept[0])) {
+            const parts = new Map([kept])
+            const wrote = await folders.write(id, parts, files.texts)
+            if (wrote.moved !== undefined) throw new Error('a parte mudou nesse instante')
+            if (wrote.failed !== undefined) throw wrote.failed
+            files = withWritten(files, parts)
+            view = openView(id, files.texts, view.local, machine)!
+          }
           if (rule.said) {
             const entry = entryOf(stamp, 'move', rule.said.text, rule.said.item)
             const { at: _, ...words } = entry

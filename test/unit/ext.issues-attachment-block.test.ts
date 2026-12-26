@@ -214,6 +214,15 @@ describe('the file and what goes with it', () => {
     assert.equal(await readFile(join(b.blocks, '.removed', both['r (2).pdf']!.block), 'utf8'), 'novo')
   })
 
+  test('each block taken out of an attachment stays, the ones before it too', async () => {
+    const b = await bench()
+    await b.put('r.pdf')
+    for (const text of ['um', '', 'dois', '', 'três']) await b.block('r.pdf', text)
+    assert.equal(await b.textOf('r.pdf'), 'três')
+    const out = TRAVELS ? (await b.parts()).filter((p) => p.removed).map((p) => p.text as string) : await Promise.all((await readdir(join(b.blocks, '.removed'))).map((f) => readFile(join(b.blocks, '.removed', f), 'utf8')))
+    assert.deepEqual(out.sort(), ['dois', 'um'])
+  })
+
   test('a file taken away by hand leaves nothing to the next one of its name', todayOnly, async () => {
     const b = await bench()
     await b.put('r.pdf', 'pronto')

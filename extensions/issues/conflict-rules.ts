@@ -7,7 +7,7 @@
 import { differences, descriptionTexts, kindOfPart, knownKeys, placeWords, visionBody, type Around, type ConflictField, type ConflictKind, type Part } from './conflict-words.ts'
 import { whenWords } from './hold-view.ts'
 import { BLOCK_MAX } from './item-rules.ts'
-import { idOfPath, RECORD, render, RULES, same, STATE, TEXT, VISION, type PartProblem } from './parts-rules.ts'
+import { idOfPath, keptBlock, RECORD, render, RULES, same, STATE, TEXT, VISION, type PartProblem } from './parts-rules.ts'
 import { byId, entryOf, IssueError, ITEM_ID_RE, touched, type Stamp } from './rules.ts'
 import type { ActivityEntry, CHOICES } from './schema.ts'
 import { swapDescription, swapVisionText, visionPieces, visionText } from './vision-rules.ts'
@@ -102,6 +102,13 @@ export function ruled(path: string, standing: string | undefined, written: strin
     return { ask: false, said: { text: `o passo ${id} "${String(a.text)}" foi posto em dois lugares do plano, um em cada máquina: ficou ${placeWords(id!, a, around)}; o outro lugar, dado por ${author(lost)}, era ${placeWords(id!, lost, around)}`, item: id! } }
   }
   return { ask: true, ...write }
+}
+
+/** What a rule that settles a block would drop: the text of the version that lost, taken out on both sides after it was changed on each. */
+export function keptByRule(path: string, standing: string | undefined, written: string): [path: string, text: string] | undefined {
+  if (!path.startsWith('blocos/')) return undefined
+  const lost = parse(written)
+  return standing !== undefined && parse(standing).text === lost.text ? undefined : keptBlock(path, lost)
 }
 
 /** The version that lost as it is shown and taken: with what the folder's settles in it. Both can be read. */
@@ -238,6 +245,8 @@ export function chosen(o: { path: string; choice: Choice; text?: string; standin
     const after = below(vision, String(under.after ?? ''))
     if (after !== String(under.after ?? '')) write.set(TEXT, render({ ...under, after, ...touched(stamp) }))
   }
+  const kept = keptBlock(path, a)
+  if (kept && !o.texts.has(kept[0])) write.set(...kept)
   write.set(path, render({ ...next }))
   return { write, entry: line(choice === 'take'
     ? `escolheu entre duas versões ${ofIt}: ficou a de ${byB}, no lugar da que estava valendo, de ${byA}, que dizia:\n${recall('standing')}`

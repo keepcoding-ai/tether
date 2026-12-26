@@ -1,4 +1,4 @@
-// The attachments of an issue as its parts say them, one part each (`partes/f-<id>.json`), and the block of one (`blocos/f-<id>.json`).
+// The attachments of an issue as its parts say them, one part each (`partes/f-<id>.json`), and the block of one (`blocos/f-<id>.json`; the ones taken out before it, `keptBlock`).
 // Pure. The bytes are in `anexos/`, named by the id: the name the person gave is in the part, and two machines may give the same.
 import { numberedName, safeAttachmentName } from '../../../../app/shared/records/names.ts'
 import { blockPath, partPath, render, type MountedIssue, type PartProblem } from '../../parts-rules.ts'

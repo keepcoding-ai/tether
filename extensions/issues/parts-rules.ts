@@ -5,7 +5,9 @@
 //
 // Nothing is dropped. What `mount` cannot show (a part it cannot read, one of a newer tether, a key it does not know, a step whose
 // parent is gone) stays as it is in the part: `mount` says what it found and writes nothing, and `diff` touches only the fields an
-// act changed, on top of the part as it was read. A part is never deleted: it is marked `removed`.
+// act changed, on top of the part as it was read. A part is never deleted: it is marked `removed`. A block written again over one that was
+// taken out leaves that one beside it, in a file of its own (`keptBlock`).
+import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import { isOrderKey, keysBetween, spacedKeys } from './order-rules.ts'
 import { byId, IssueError, numberOfId, USER } from './rules.ts'
@@ -26,6 +28,16 @@ export const TEXT = 'partes/descricao.json'
 export const RULES = 'partes/regras.json'
 export const partPath = (id: string): string => `partes/${id}.json`
 export const blockPath = (id: string): string => `blocos/${id}.json`
+const KEPT = /^blocos\/([^/.]+)\.([0-9a-f]{16})\.json$/
+/** Whose text a file `keptBlock` gave holds, and what tells it from the others of the same block. */
+export const keptOf = (path: string): { id: string; print: string } | undefined => { const m = KEPT.exec(path); return m ? { id: m[1]!, print: m[2]! } : undefined }
+/** Where the text of a block that was taken out stays once another takes its place. It is named by the text: two machines that keep the same one write the same file, and two texts never meet. */
+export const keptPath = (path: string, text: string): string => `blocos/${keptOf(path)?.id ?? idOfPath(path)}.${createHash('sha256').update(text).digest('hex').slice(0, 16)}.json`
+/** The part of a block that was taken out as the file it stays in when something is written over it; undefined when it is no such part. */
+export function keptBlock(path: string, part: Readonly<Record<string, unknown>> | undefined): [path: string, text: string] | undefined {
+  if (!path.startsWith('blocos/') || part?.removed === undefined || typeof part.text !== 'string' || part.text === '') return undefined
+  return [keptPath(path, part.text), render(part)]
+}
 /** The id a part or a block is named by. */
 export const idOfPath = (path: string): string | undefined => /^(?:partes|blocos)\/([^/]+)\.json$/.exec(path)?.[1]
 
@@ -583,6 +595,9 @@ export function diff(before: MountedIssue, after: WholeIssue, here: Here): PartC
     const live = new Set(idsIn(part))
     const left = idsIn(was.get(path)).filter((i) => !live.has(i))
     if (left.length > 0) next.gone = [...new Set([...Array.isArray(next.gone) ? next.gone as string[] : [], ...left])].sort(byId)
+    // Before what goes over it.
+    const kept = keptBlock(path, old)
+    if (kept && !raw.has(kept[0])) write.set(...kept)
     write.set(path, render({ ...next, v: old?.v ?? V }))
   }
 

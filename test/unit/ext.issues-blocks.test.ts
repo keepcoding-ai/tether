@@ -22,7 +22,7 @@ import { IssuePane, type IssueHost } from '../../extensions/issues/renderer/issu
 import { PlanAccordion } from '../../extensions/issues/renderer/plan-view.ts'
 import { doc as page, FNode } from './issues-pane-rig.ts'
 import { ISSUE_ID, PERSON, Scene } from './issues-screen-fixture.ts'
-import { openIssuesStore, partOf, todayOnly, TRAVELS } from './issues-record.ts'
+import { openIssuesStore, partOf, pathsOf, todayOnly, TRAVELS } from './issues-record.ts'
 
 const homes: string[] = []
 after(async () => { for (const h of homes) await fsIo.rm(h) })
@@ -75,16 +75,25 @@ describe('the block of an item', () => {
     if (TRAVELS) {
       const part = await partOf(home, id, 'blocos/p2.json')
       assert.deepEqual([part.text, part.removed.by], ['novo', 'a1'], 'kept, marked')
-      assert.equal((await ops.readDocument(ctx, id)).plan[1]!.block, undefined)
-      return
+    } else {
+      assert.deepEqual((await readdir(join(dir, 'blocks'))).sort(), ['.removed'])
+      assert.equal(await readFile(join(dir, 'blocks', '.removed', 'p2.md'), 'utf8'), 'novo')
     }
-    assert.deepEqual((await readdir(join(dir, 'blocks'))).sort(), ['.removed'])
-    assert.equal(await readFile(join(dir, 'blocks', '.removed', 'p2.md'), 'utf8'), 'novo')
     assert.equal((await ops.readDocument(ctx, id)).plan[1]!.block, undefined)
 
-    // Another block on the same item, taken out again: the name in .removed/ is numbered, nothing is overwritten.
+    // Another block on the same item, taken out again: it has a file of its own, nothing is overwritten.
     await ops.setBlock(ctx, ANA, { issue: id, item: 'p2', text: 'terceiro' })
+    assert.equal(await ctx.store.readBlock(id, 'p2'), 'terceiro')
     await ops.setBlock(ctx, ANA, { issue: id, item: 'p2', text: '' })
+    if (TRAVELS) {
+      const out = async (): Promise<string[]> => (await Promise.all((await pathsOf(home, id, 'blocos')).map((p) => partOf(home, id, p)))).map((p) => { assert.equal(p.removed.by, 'a1'); return p.text as string }).sort()
+      assert.deepEqual(await out(), ['novo', 'terceiro'])
+      // The same text written and taken out again is no other version.
+      for (const text of ['novo', '', 'quarto']) await ops.setBlock(ctx, ANA, { issue: id, item: 'p2', text })
+      await ops.setBlock(ctx, ANA, { issue: id, item: 'p2', text: '' })
+      assert.deepEqual(await out(), ['novo', 'quarto', 'terceiro'])
+      return
+    }
     assert.deepEqual((await readdir(join(dir, 'blocks', '.removed'))).sort(), ['p2 (2).md', 'p2.md'])
     assert.equal(await readFile(join(dir, 'blocks', '.removed', 'p2.md'), 'utf8'), 'novo')
   })

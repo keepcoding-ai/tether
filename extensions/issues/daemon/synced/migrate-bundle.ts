@@ -4,7 +4,7 @@
 // The same original gives the same bundle, letter by letter, however many times it is made: the ids of the attachments and of the lines
 // of the activity come from what they are. That is what lets a migration that was cut go on, and two copies of one home meet as equals.
 import { z } from 'zod'
-import { blockPath, emptyLocal, PEOPLE, RECORD, render, same, split } from '../../parts-rules.ts'
+import { blockPath, emptyLocal, keptPath, PEOPLE, RECORD, render, same, split } from '../../parts-rules.ts'
 import { machineMark, USER } from '../../rules.ts'
 import { ActivityEntry, type Issue, type ItemsDoc } from '../../schema.ts'
 import { diskName, fileBlock, filePart } from './files.ts'
@@ -93,7 +93,9 @@ export function buildBundle(old: OldIssue, o: BuildOptions): { bundle: Bundle; l
   }, { machine, mark })
   const parts = placed(made.parts)
   const docStamp = { updated: doc.updated, updatedBy: doc.updatedBy, updatedByName: doc.updatedByName }
-  for (const [id, text] of old.outBlocks) if (!parts.has(blockPath(id))) parts.set(blockPath(id), render({ ...docStamp, removed: { at: doc.updated, by: doc.updatedBy, byName: doc.updatedByName }, text, v: 1 }))
+  const docGone = { ...docStamp, removed: { at: doc.updated, by: doc.updatedBy, byName: doc.updatedByName }, v: 1 }
+  for (const [id, text] of old.outBlocks) if (!parts.has(blockPath(id))) parts.set(blockPath(id), render({ ...docGone, text }))
+  for (const [id, texts] of old.keptBlocks) for (const text of texts) parts.set(keptPath(blockPath(id), text), render({ ...docGone, text }))
 
   // An attachment never dates the issue: one put there by hand may be newer than the last act.
   const issueStamp = { updated: issue.updated, updatedBy: issue.updatedBy, updatedByName: issue.updatedByName }
@@ -102,12 +104,14 @@ export function buildBundle(old: OldIssue, o: BuildOptions): { bundle: Bundle; l
     const { by, byName, mark: said } = f.note
     const stamp = f.removed || f.at >= issue.updated ? issueStamp : { updated: f.at, updatedBy: by, updatedByName: byName }
     const only = f.size > o.max
+    const gone = { at: issue.updated, by: issue.updatedBy ?? issue.openedBy, byName: issue.updatedByName ?? issue.openedByName }
     const disk = diskName(id, f.name)
     parts.set(filePart(id), render({
       ...stamp, v: 1, file: disk, name: f.name, size: f.size, sha256: f.sha256, at: f.at, by, byName, mark: said, only: only ? machine : undefined,
-      removed: f.removed ? { at: issue.updated, by: issue.updatedBy ?? issue.openedBy, byName: issue.updatedByName ?? issue.openedByName } : undefined,
+      removed: f.removed ? gone : undefined,
     }))
     if (f.block !== undefined) parts.set(fileBlock(id), render({ ...stamp, text: f.block, v: 1 }))
+    for (const text of f.kept) parts.set(keptPath(fileBlock(id), text), render({ ...issueStamp, removed: gone, text, v: 1 }))
     if (only) left.push({ issue: old.id, name: f.name, reason: 'too-big' })
     return { id, disk, size: f.size, sha256: f.sha256, was: f.sha256, name: f.name, ...(only ? { only: true as const } : {}) }
   })
@@ -140,6 +144,9 @@ export function compareBundle(old: OldIssue, b: Bundle, machine: string, left: r
   fields(issue, view.issue, 'issue')
   if (!same(stamped(issue), stamped(view.issue)) && !(view.issue.updated > issue.updated)) wrong('issue.updated')
 
+  /** Taken out before the block that is there: still there, and out. */
+  const kept = (block: string, text: string, field: string): void => { const raw = view.parts.raw.get(keptPath(block, text)); if (raw?.text !== text || raw.removed === undefined) wrong(field) }
+
   // ---- the attachments, and the items that point to them
   if (view.files.length !== old.files.length || b.files.length !== old.files.length) wrong('attachments')
   const shown = new Map<string, string>()
@@ -150,6 +157,7 @@ export function compareBundle(old: OldIssue, b: Bundle, machine: string, left: r
     if (!v || !raw || raw.name !== f.name || raw.sha256 !== f.sha256 || raw.size !== f.size || file.was !== f.sha256) return wrong(`attachments[${i}]`)
     if (v.removed !== f.removed || v.at !== f.at || v.by !== f.note.by || v.byName !== f.note.byName || v.mark !== f.note.mark || v.disk !== file.disk) wrong(`attachments[${i}]`)
     if (raw.removed === undefined || f.block !== undefined) if (v.block !== f.block) wrong(`attachments[${i}].block`)
+    f.kept.forEach((text) => kept(fileBlock(file.id), text, `attachments[${i}].kept`))
     if (!f.removed) shown.set(keyOf(f.name), v.name)
   })
   const named = <T extends { file?: string | undefined }>(items: readonly T[]): T[] => items.map((i) => (i.file === undefined ? i : { ...i, file: shown.get(keyOf(i.file)) ?? i.file }))
@@ -161,6 +169,7 @@ export function compareBundle(old: OldIssue, b: Bundle, machine: string, left: r
   if (view.parts.blocks.size !== old.blocks.size) wrong('blocks')
   for (const [id, text] of old.blocks) if (view.parts.blocks.get(id) !== text) wrong(`blocks.${id}`)
   for (const [id, text] of old.outBlocks) { const raw = view.parts.raw.get(blockPath(id)); if (raw?.text !== text || raw.removed === undefined) wrong(`blocks.${id}`) }
+  for (const [id, texts] of old.keptBlocks) for (const text of texts) kept(blockPath(id), text, `blocks.${id}.kept`)
 
   // ---- the activity, line by line
   if (left.some((l) => l.issue === old.id && l.name === 'activity.jsonl' && l.reason === 'too-big')) return

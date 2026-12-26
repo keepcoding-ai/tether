@@ -22,8 +22,8 @@ import { z } from 'zod'
 import { SYNCED_FILE_MAX } from '../../../../src/core/storage/areas.ts'
 import { mapLimit } from '../../../../src/core/limit.ts'
 import type { DaemonIo, DaemonSynced } from '../../../../src/daemon/ext-api.ts'
-import { alike } from '../../conflict-rules.ts'
-import { idOfPath, RECORD, render } from '../../parts-rules.ts'
+import { alike, keptByRule } from '../../conflict-rules.ts'
+import { blockPath, idOfPath, keptOf, keptPath, RECORD, render } from '../../parts-rules.ts'
 import { heavyFolder } from './bytes.ts'
 import { issueOfPath, RECORDS } from './folder.ts'
 import { openLocalArea } from './local.ts'
@@ -256,12 +256,22 @@ export async function migrateIssues(opts: MigrateOptions): Promise<MigrateResult
    * written over it; else it is a version that lost. Written by somebody else at that very moment, it is looked at again.
    */
   async function beside(path: string, inside: string, mine: string, base: string | undefined, born: unknown): Promise<'enter' | 'lost' | 'done'> {
+    const own = keptOf(inside)
+    if (own && saysItOut(await synced.tryReadText(path.slice(0, -inside.length) + blockPath(own.id)), mine)) return 'done'
     for (;;) {
       const standing = await synced.tryReadText(path)
       if (standing === undefined) return 'enter'
       const text = besides(inside, mine, standing, machine, born)
       // One that cannot be read is hers to see all the same.
-      try { if (text === standing || alike(standing, text)) return 'done' } catch { /* not the same */ }
+      let settled = false
+      try { settled = text === standing || alike(standing, text) } catch { /* not the same */ }
+      if (settled) {
+        // A block out on both sides, with another text here.
+        const kept = text === standing ? undefined : keptByRule(inside, standing, text)
+        const to = kept && path.slice(0, -inside.length) + kept[0]
+        if (to !== undefined && !await synced.exists(to)) await synced.write(to, kept![1], { was: null }).catch((e: unknown) => { if (!isChanged(e)) throw e })
+        return 'done'
+      }
       if (!untouched(inside, standing, base, machine, born)) return await keepLost(io, home, { path, text, base, at: now().toISOString() }) ? 'lost' : 'done'
       try { await synced.write(path, text, { was: standing }); return 'done' } catch (e) { if (!isChanged(e)) throw e }
     }
@@ -594,6 +604,17 @@ export async function migrateIssues(opts: MigrateOptions): Promise<MigrateResult
       const gone = JSON.parse(text) as Record<string, unknown>
       if (gone.removed === undefined) write.set(path, render({ ...gone, updated: at, updatedBy, updatedByName, removed: { at, by: updatedBy ?? openedBy, byName: updatedByName ?? openedByName } }))
     }
+    // A block taken out has no place in what an act changes: its last text, and the ones before it, go by themselves.
+    for (const [path, text] of has) {
+      const kept = keptOf(path)
+      if (kept) {
+        const block = blockPath(kept.id)
+        if (!had.has(path) && !write.has(path) && !saysItOut(write.get(block) ?? had.get(block), text)) write.set(path, text)
+      } else if (path.startsWith('blocos/') && !isOfFile(path)) {
+        const { removed, text: last } = JSON.parse(text) as Record<string, unknown>
+        if (removed !== undefined && !saysItOut(write.get(path) ?? had.get(path), text)) write.set(keptPath(path, String(last)), text)
+      }
+    }
     await keepHeavy(b, known)
     await putMany(bytesOf(b, known), false)
     const choices = await joinParts(b, write, had)
@@ -602,6 +623,11 @@ export async function migrateIssues(opts: MigrateOptions): Promise<MigrateResult
     const gained = Object.entries(used.used).filter(([u]) => mine.used[u] === undefined)
     if (gained.length > 0) await local.write(b.id, { ...mine, used: { ...mine.used, ...Object.fromEntries(gained) } })
     return { choices, kept: { ...b, parts: [...new Map([...had, ...write])], files: [...base.files.filter((f) => !b.files.some((x) => x.id === f.id)), ...b.files] } }
+  }
+  /** Whether the part of a block is out with the very text of `kept`: it needs no file of its own yet. */
+  function saysItOut(block: string | undefined, kept: string): boolean {
+    if (block === undefined) return false
+    try { const part = JSON.parse(block) as Record<string, unknown>; return part.removed !== undefined && part.text === (JSON.parse(kept) as Record<string, unknown>).text } catch { return false }
   }
   const isOfFile = (path: string): boolean => idOfPath(path)?.startsWith('f-') === true
 

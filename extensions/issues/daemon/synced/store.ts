@@ -31,7 +31,7 @@ import type { DaemonSynced, SyncedFile } from '../../../../src/daemon/ext-api.ts
 import { chosen } from '../../conflict-rules.ts'
 import { addDeliverables, applyBlock, dropDeliveryFile } from '../../item-rules.ts'
 import { applyOutline } from '../../outline-rules.ts'
-import { idOfPath, isIssuePart, NUMBER, PLACE, RECORD, split, type Here, type PartProblem } from '../../parts-rules.ts'
+import { idOfPath, isIssuePart, keptBlock, NUMBER, PLACE, RECORD, split, type Here, type PartProblem } from '../../parts-rules.ts'
 import type { ActResult } from '../../plan-rules.ts'
 import { entryOf, idMark, ISSUE_ID_RE, IssueError, ITEM_ID_RE, machineMark, markStarted, newIssueId, openIssue, touched, USER, type Stamp, type Who } from '../../rules.ts'
 import { emptyItems, type ActivityEntry, type Issue, type IssueEvent, type ItemsDoc, type Summary, type UsedAway } from '../../schema.ts'
@@ -592,7 +592,10 @@ export function openSyncedIssuesStore(opts: SyncedStoreOptions): SyncedIssuesSto
     if (fileId !== undefined && f.id !== fileId) throw attachFail('other-file')
     const stamp = stampIn(cur, who)
     if (text.trim() === '') return f.block === undefined ? undefined : fileStep(cur, stamp, 'block', `tirou o bloco do anexo ${f.name}`, fileBlock(f.id), removedBy(stamp))
-    return fileStep(cur, stamp, 'block', `${f.block === undefined ? 'escreveu' : 'trocou'} o bloco do anexo ${f.name} (${text.length} caracteres)`, fileBlock(f.id), { text, removed: undefined })
+    const step = fileStep(cur, stamp, 'block', `${f.block === undefined ? 'escreveu' : 'trocou'} o bloco do anexo ${f.name} (${text.length} caracteres)`, fileBlock(f.id), { text, removed: undefined })
+    const { raw } = cur.view.parts
+    const kept = keptBlock(fileBlock(f.id), raw.get(fileBlock(f.id)))
+    return kept && !raw.has(kept[0]) ? { ...step, more: new Map([kept, ...step.more!]) } : step
   })
 
   // --------------------------------------------------------------------------------------------

@@ -18,7 +18,7 @@ export interface Left {
   name?: string
   /**
    * `broken`: the folder does not open today either. `too-big`: over what the sync takes; the attachment opens on this machine. `old-block`:
-   * a block replaced or taken out, of which a newer text is carried. `not-utf8`: carried as it is shown today, with the bytes that are
+   * a block of an attachment that is not there any more, nor among the removed ones. `not-utf8`: carried as it is shown today, with the bytes that are
    * no text replaced. `unknown`: no file of the record. `arriving`: the same issue is coming from another machine; the next start takes it up.
    * `hidden`: she said it is a secret; `name` is the place, as in the finding.
    */
@@ -37,6 +37,8 @@ export interface OldFile {
   removed: boolean
   note: { by?: string; byName?: string; mark?: string; id?: string }
   block?: string
+  /** The blocks it had before, taken out. */
+  kept: string[]
 }
 export interface OldIssue {
   id: string
@@ -45,6 +47,8 @@ export interface OldIssue {
   blocks: Map<string, string>
   /** The last text of the blocks that were taken out, or whose item is gone. */
   outBlocks: Map<string, string>
+  /** The ones taken out before the block an item has, or before the last it had. */
+  keptBlocks: Map<string, string[]>
   files: OldFile[]
   /** The lines of the activity, the ones that cannot be read too. */
   lines: string[]
@@ -166,6 +170,7 @@ export function openOriginal(o: { io: DaemonIo; home: string; only?: ReadonlySet
     const items = new Map([...doc.questions, ...doc.plan, ...doc.yours, ...doc.deliverables, ...doc.workflow, ...doc.dev, ...doc.used].map((i) => [i.id, i]))
     const blocks = new Map<string, string>()
     const outBlocks = new Map<string, string>()
+    const keptBlocks = new Map<string, string[]>()
     /** The files that may hold the last text of a block that is out, the newest last. */
     const old = new Map<string, string[]>()
     for (const name of names) {
@@ -181,11 +186,14 @@ export function openOriginal(o: { io: DaemonIo; home: string; only?: ReadonlySet
       const byAge = all.sort((a, b) => Number(!a.includes(REMOVED_DIR)) - Number(!b.includes(REMOVED_DIR)) || hashes.get(a)!.mtime - hashes.get(b)!.mtime || compare(a, b))
       const last = blocks.has(item) ? undefined : byAge.pop()
       if (last !== undefined) outBlocks.set(item, await textOf(last))
-      for (const name of byAge) left.push({ issue: id, name, reason: 'old-block' })
+      for (const name of byAge) keptBlocks.set(item, [...keptBlocks.get(item) ?? [], await textOf(name)])
     }
 
     // ---- the attachments
     const files: OldFile[] = []
+    const hashOf = (name: string): string => sha256(name).slice(0, 40)
+    /** By the hash their blocks are named by, the attachments that may own one: the ones that are there first, the removed ones by the block they took along, then by their names. */
+    const owners: Map<string, OldFile>[] = [new Map(), new Map(), new Map()]
     for (const removed of [false, true]) {
       const folder = removed ? `attachments/${REMOVED_DIR}/` : 'attachments/'
       const notes = await notesOf(join(dir, folder))
@@ -198,17 +206,31 @@ export function openOriginal(o: { io: DaemonIo; home: string; only?: ReadonlySet
         const { sha, size, mtime } = hashes.get(name)!
         let block: string | undefined
         if (!removed) {
-          const path = `blocks/files/${sha256(own).slice(0, 40)}.md`
+          const path = `blocks/files/${hashOf(own)}.md`
           if (names.includes(path)) { taken.add(path); block = await textOf(path) }
         } else if (kept !== undefined && names.includes(`blocks/files/${REMOVED_DIR}/${kept}`)) {
           taken.add(`blocks/files/${REMOVED_DIR}/${kept}`)
           block = await textOf(`blocks/files/${REMOVED_DIR}/${kept}`)
         }
-        files.push({ path: join(dir, name), name: own, size, at: new Date(mtime).toISOString(), sha256: sha, removed, note, ...(block === undefined ? {} : { block }) })
+        const file: OldFile = { path: join(dir, name), name: own, size, at: new Date(mtime).toISOString(), sha256: sha, removed, note, kept: [], ...(block === undefined ? {} : { block }) }
+        files.push(file)
+        if (!removed) owners[0]!.set(hashOf(own), file)
+        else {
+          if (kept !== undefined) owners[1]!.set(kept.slice(0, 40), file)
+          // Among the removed ones a name that was taken is numbered.
+          for (const n of [own.replace(/ \(\d+\)(?=\.[^.]*$|$)/, ''), own]) owners[2]!.set(hashOf(n), file)
+        }
       }
     }
+    for (const name of names) {
+      const hash = /^blocks\/files\/(?:\.removed\/)?([0-9a-f]{40})(?: \(\d+\))?\.md$/.exec(name)?.[1]
+      const owner = hash === undefined || taken.has(name) ? undefined : owners.map((m) => m.get(hash)).find((f) => f !== undefined)
+      if (!owner) continue
+      taken.add(name)
+      owner.kept.push(await textOf(name))
+    }
     for (const name of names) if (!taken.has(name)) left.push({ issue: id, name, reason: name.startsWith('blocks/files/') ? 'old-block' : 'unknown' })
-    return { id, record, blocks, outBlocks, files, lines, left, stats: at, hash: sha256([...hashes].map(([name, h]) => `${name}\0${h.sha}\0`).join('')) }
+    return { id, record, blocks, outBlocks, keptBlocks, files, lines, left, stats: at, hash: sha256([...hashes].map(([name, h]) => `${name}\0${h.sha}\0`).join('')) }
   }
 
   const workflowFiles = async (): Promise<string[]> => (await walk(join(root, 'workflows'))).files

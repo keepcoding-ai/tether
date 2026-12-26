@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import test from 'node:test'
+import { keptPath } from '../../extensions/issues/parts-rules.ts'
 import { HIDDEN } from '../../extensions/issues/secret-rules.ts'
 import { assertSame, fillHome, folderOf, IDS, migrate, newStore, oldStore, printOf, reading } from './issues-migrate-rig.ts'
 import { ANA, GUGA } from './issues-store-kits.ts'
@@ -10,6 +11,52 @@ import { machine } from './synced-machine.ts'
 
 const CARRIED = [IDS.full, IDS.bare, IDS.marked, IDS.files, IDS.closed, IDS.old, IDS.hiber]
 const secret = 'sk' + '-ant-api03-' + 'x'.repeat(40)
+
+/** The texts of the blocks taken out, of the files whose name starts so. */
+async function outOf(m: ReturnType<typeof machine>, id: string, name: string): Promise<string[]> {
+  const paths = (await m.synced.list(`registros/${id}/blocos`)).map((f) => f.path).filter((p) => p.startsWith(`registros/${id}/blocos/${name}`))
+  return (await Promise.all(paths.map(async (p) => JSON.parse(await m.synced.readText(p)) as { text: string; removed?: object }))).filter((p) => p.removed).map((p) => p.text).sort()
+}
+
+test('every block taken out is carried, of the items and of the attachments, and what an older tether takes out later', async () => {
+  const m = machine('machine-a')
+  await fillHome(m.home)
+  const s = await oldStore(m.home, { seed: 500 })
+  for (const [item, texts] of [['p2', ['b', '', 'c', '']], ['file:foto.png', ['f1', '', 'f2']]] as const) for (const t of ['', ...texts]) await s.setBlock(IDS.files, ANA, item, t)
+  await s.dispose()
+  assert.deepEqual((await migrate(m)).left.filter((l) => l.reason === 'old-block'), [])
+  assert.deepEqual([await outOf(m, IDS.files, 'p2.'), await outOf(m, IDS.files, 'f-')], [['# sai', 'b', 'c'], ['# da foto', 'f1']])
+  const older = await oldStore(m.home, { seed: 900, hour: 20 })
+  for (const [item, texts] of [['p1', ['', 'x', '']], ['p2', ['d', '', 'e', '']], ['p3', ['g', '']], ['file:foto.png', ['', 'f3', '']]] as const) for (const t of texts) await older.setBlock(IDS.files, ANA, item, t)
+  await older.dispose()
+  const r = await migrate(m)
+  assert.deepEqual([r.late, r.left.filter((l) => l.reason === 'old-block')], [{ entered: [], changed: [IDS.files], choices: 0 }, []])
+  assert.deepEqual(await outOf(m, IDS.files, 'p1.'), ['# passo', '# passo de novo', 'x'])
+  assert.deepEqual(await outOf(m, IDS.files, 'p2.'), ['# sai', 'b', 'c', 'd', 'e'])
+  assert.deepEqual(await outOf(m, IDS.files, 'p3.'), ['g'])
+  assert.deepEqual([...new Set(await outOf(m, IDS.files, 'f-'))], ['# da foto', 'f1', 'f2', 'f3'])
+  const there = await folderOf(m)
+  assert.deepEqual([(await migrate(m)).late, await folderOf(m)], [undefined, there])
+  const now = await newStore(m)
+  assert.deepEqual((await now.get(IDS.files)).doc.plan.filter((p) => p.block), [])
+  assert.equal(await now.readBlock(IDS.files, 'file:foto.png'), undefined)
+  assert.deepEqual(now.problems(), [])
+  await now.dispose()
+})
+
+test('a secret in a block taken out before is found and hidden, and the name of its file does not come from it', async () => {
+  const m = machine('machine-a')
+  await fillHome(m.home)
+  const s = await oldStore(m.home, { seed: 500 })
+  for (const t of [`use ${secret}`, '', `use ${secret}y`, '', 'limpo']) await s.setBlock(IDS.files, ANA, 'p2', t)
+  await s.dispose()
+  const { findings } = await migrate(m)
+  assert.deepEqual(findings.map((f) => f.where.item), ['p2', 'p2'])
+  assert.equal((await migrate(m, { answers: { hide: findings.map((f) => f.id) } })).use, 'new')
+  assert.deepEqual(await outOf(m, IDS.files, 'p2.'), ['# sai', `use ${HIDDEN}`, `use ${HIDDEN}`])
+  const names = [...(await folderOf(m)).keys()]
+  for (const text of [`use ${secret}`, `use ${secret}y`]) assert.ok(!names.some((p) => p.endsWith(keptPath('blocos/p2.json', text))))
+})
 
 test('every kind of thing is carried and reads the same; the original is as it was; a second start does nothing', async () => {
   const m = machine('machine-a')
@@ -24,7 +71,7 @@ test('every kind of thing is carried and reads the same; the original is as it w
   assert.equal(r.counts!.old.lines > 3000, true)
   assert.deepEqual(phases.slice(0, 5), ['build', 'compare', 'scan', 'carry', 'records'])
   const said = r.left.map((l) => [l.issue ?? '', l.name ?? '', l.reason].join('|'))
-  assert.deepEqual(said.sort(), ['|leia.txt|unknown', `${IDS.broken}||broken`, `${IDS.half}||broken`, `${IDS.files}|blocks/.removed/p1.md|old-block`].sort())
+  assert.deepEqual(said.sort(), ['|leia.txt|unknown', `${IDS.broken}||broken`, `${IDS.half}||broken`].sort())
   assert.equal(r.unread, 2)
   assert.equal(await printOf(join(m.home, 'issues')), before)
 
@@ -37,6 +84,7 @@ test('every kind of thing is carried and reads the same; the original is as it w
   // The desk by its name, and what was taken away still there, marked.
   assert.match(await m.synced.readText(`registros/${IDS.files}/partes/lugar.json`), /"deskName": "Obra"/)
   assert.equal(JSON.parse(await m.synced.readText(`registros/${IDS.files}/blocos/p2.json`)).removed.byName, ANA.name)
+  assert.deepEqual(await outOf(m, IDS.files, 'p1.'), ['# passo'])
   for (const [path, text] of await folderOf(m)) if (path.endsWith('.json')) assert.doesNotMatch(Buffer.from(text, 'base64').toString(), /"(?:where|undo|desk)":/, path)
   await now.dispose()
 

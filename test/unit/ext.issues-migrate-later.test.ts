@@ -59,10 +59,14 @@ test('two machines that migrate before they meet', async () => {
 test('the same home copied to the other machine: one issue, not two; what differs waits for her', async () => {
   const [a, b] = [machine('machine-a'), machine('machine-b')]
   const [id] = await home(a, 0, 'casa')
+  const had = await oldStore(a.home, { seed: 50, hour: 10 })
+  for (const t of ['um', '', 'dois', '']) await had.setBlock(id!, ANA, 'p1', t)
+  await had.dispose()
   await cp(join(a.home, 'issues'), join(b.home, 'issues'), { recursive: true, preserveTimestamps: true })
   // The copy gave the attachment another date: it is still the same one.
   await utimes(join(b.home, 'issues', id!, 'attachments', 'a.txt'), 1_760_000_000, 1_760_000_000)
   const s = await oldStore(b.home, { hour: 12 })
+  for (const t of ['três', '']) await s.setBlock(id!, BIA, 'p1', t)
   await s.actOnItems(id!, BIA, (doc, stamp) => askQuestion(doc, { question: 'Outra?' }, stamp))
   await s.dispose()
   await migrate(a)
@@ -75,6 +79,9 @@ test('the same home copied to the other machine: one issue, not two; what differ
   assert.deepEqual(doc.questions.map((q) => q.text), ['Pode?', 'Outra?'])
   assert.equal((await now.attachments(id!)).length, 1)
   await now.dispose()
+  // Each block that was taken out, once.
+  const blocks = (await b.synced.list(`registros/${id!}/blocos`)).map((f) => f.path)
+  assert.deepEqual((await Promise.all(blocks.map(async (p) => JSON.parse(await b.synced.readText(p)).text as string))).sort(), ['dois', 'três', 'um'])
   // Nothing that was there was written over; what is new is a file of its own.
   for (const [path, text] of await folderOf(b)) if (before.has(path)) assert.equal(text, before.get(path), path)
 })
