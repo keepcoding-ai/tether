@@ -194,12 +194,12 @@ export const objectsOf = (remote: string): Buffer => execFileSync('git', ['-C', 
 export const pathsOf = (remote: string): string[] => execFileSync('git', ['-C', remote, 'ls-tree', '-r', '--name-only', 'main'], { windowsHide: true, encoding: 'utf8' }).split('\n').filter(Boolean)
 
 /**
- * What must be the same on every machine. Out go the readings each one makes for itself (the revision, who is away, the clock's next
- * call, the line number in the joined activity, whether another issue here has the number) and what never leaves: the desk's id, the address of what is in use.
+ * What must be the same on every machine. Out go the readings each one makes for itself (the revision, who is away and on
+ * which machine, `away` and `awayOn`, the clock's next call, the line number in the joined activity, whether another issue here has the number) and what never leaves: the desk's id, the address of what is in use.
  */
 export function shared(said: Said): Json {
   const { rev: _r, summary, used: _u, usedAway: _ua, ask: _k, checks: _c, attachments, ...doc } = said.doc
-  const { away: _a, desk: _d, used: _n, ask: _q, twin: _t, ...sum } = summary
+  const { away: _a, awayOn: _on, desk: _d, used: _n, ask: _q, twin: _t, ...sum } = summary
   const { files, blocks } = said
   return { ...doc, summary: sum, attachments: (attachments ?? []).map(({ id: _i, ...f }: Json) => f), activity: said.activity.map(({ n: _l, away: _w, ...e }) => e), files, blocks }
 }

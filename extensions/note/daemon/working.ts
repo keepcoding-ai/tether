@@ -9,7 +9,7 @@
 // An entry goes to the map before its file is written: cut in between, the next look finds which of the two is on the disk and never
 // takes the file that is not there yet for one she removed.
 import { createHash, randomUUID } from 'node:crypto'
-import { join } from 'node:path'
+import { extname, join } from 'node:path'
 import { mapLimit } from '../../../src/core/limit.ts'
 import { SYNCED_FILE_MAX } from '../../../src/core/storage/areas.ts'
 import type { DaemonIo } from '../../../src/daemon/ext-api.ts'
@@ -33,6 +33,11 @@ interface Entry {
   went?: true
   /** The note this one is another version of. */
   twin?: string
+  /**
+   * Put beside its note, which has not been written yet with the version that travels: the text it was given, and the hash of that
+   * version. When she saves the note in between, the next try gives this one her newer text, instead of making one more.
+   */
+  beside?: { hash: string; theirs: string }
   /** A write of ours on its way. */
   coming?: Coming
   /** She joined the two in this one, and it is taking the place of the note it is a version of, whose text was `was`. */
@@ -176,6 +181,31 @@ export class WorkingNotes {
   isFresh(id: string): boolean { const e = this.#map.get(id); return e !== undefined && !e.went }
   went(id: string): void { const e = this.#map.get(id); if (e && !e.went) { e.went = true; this.#dirty = true } }
   async setTwin(id: string, twin: string): Promise<void> { const e = this.#map.get(id); if (e && e.twin !== twin) await this.#put(id, { ...e, twin }) }
+
+  /** `id` was put beside its note, which is about to be written with the version of hash `theirs`. */
+  async setBeside(id: string, theirs: string): Promise<void> { const e = this.#map.get(id); if (e?.hash !== undefined) await this.#put(id, { ...e, beside: { hash: e.hash, theirs } }) }
+  /** The note was written: what is beside it is a note like any other. */
+  async endBeside(note: string): Promise<void> { for (const [id, e] of this.#map) if (e.beside && e.twin === note) await this.#put(id, { ...e, beside: undefined }) }
+  /**
+   * The one put beside `note` by a try that did not end, over the same version, gets `bytes`; only while nobody wrote in it. The text
+   * it had is kept in `antes/`, by its content as the mirror keeps the others. Answers which, if there is one.
+   */
+  async besideAgain(note: string, theirs: string, bytes: Uint8Array): Promise<string | undefined> {
+    const { io, local } = this.#d
+    for (const [id, e] of this.#map) {
+      if (e.twin !== note || e.beside?.theirs !== theirs || e.removed || e.gone || e.coming) continue
+      const disk = e.disk ?? e.name
+      const was = await io.readBytes(this.#path(disk)).catch((err: unknown) => { if (absent(err)) return undefined; throw err })
+      if (!was || sha(was) !== e.beside.hash) continue
+      if (equal(was, bytes)) return id
+      await io.writeBytes(join(local, 'antes', id, sha(was).slice(0, 22) + extname(disk)), was)
+      await io.writeBytes(this.#path(disk), bytes, { was })
+      await this.#seen(id, { ...e, hash: sha(bytes), beside: { hash: sha(bytes), theirs } }, disk)
+      this.#d.wrote(this.#path(disk))
+      return id
+    }
+    return undefined
+  }
 
   // ---- the folder ----
 

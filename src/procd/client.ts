@@ -113,8 +113,8 @@ export class HostClient extends EventEmitter<Events> {
     const home = how.home ?? servedHome(pipe) ?? tetherHome()
     const socket = await new Promise<Socket>((resolve, reject) => {
       const s = connect(pipe)
-      s.once('connect', () => { s.off('error', reject); resolve(s) })
-      s.once('error', reject)
+      s.once('connect', () => { resolve(s) })
+      s.on('error', reject) // for its whole life, as in daemon/client.ts
     })
     const replies = new HandshakeReader<HostReply>(socket, (why) => new Error(why === 'closed' ? 'conexão com o anfitrião fechada antes do hello' : 'o anfitrião não respondeu ao hello'))
     try {

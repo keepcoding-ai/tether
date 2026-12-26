@@ -1,12 +1,13 @@
 // "Minhas notas" on two machines (#84): what goes and comes, names, removals and their lock, conflicts that become two notes, secrets
 // that hold only their note, and what does not change while she did not say "levar". Over the real mirror and api.synced.
 import assert from 'node:assert/strict'
-import { mkdir, readdir, rename, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, rename, stat, utimes, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { describe, test } from 'node:test'
+import { describe, mock, test } from 'node:test'
 import { bandOf, type HeldKind } from '../../extensions/note/travel-rules.ts'
 import { heldWords } from '../../extensions/note/daemon/held.ts'
 import { travelSetting } from '../../extensions/note/daemon.ts'
+import { QUIET_MS } from '../../extensions/note/daemon/travel.ts'
 import { filesIn, Notas, QUIET, rest, sleep } from './note-travel-rig.ts'
 
 const TOKEN = `ghp_${'a1B2'.repeat(9)}`
@@ -371,19 +372,79 @@ describe('changed on both', () => {
     await b.write('Roteiro.md', 'de b')
     await b.rest()
     let text = 'um'
-    // The rig's quiet is 25 ms where the real one is 5 s: the editor's 300 ms are 2 here.
-    for (let i = 0; i < 60; i++) {
-      text += ` ${i}`
-      await a.write('Roteiro.md', text)
-      a.t.touched()
-      if (i === 10) await a.m.arrive(b.m)
-      await sleep(2)
-    }
-    assert.deepEqual(Object.keys(await a.all()), ['Roteiro.md'], 'nothing is touched while she writes')
+    // The clock and the timers are the test's: a gap of the machine is no pause of hers. The real quiet, and 18 s of writing.
+    mock.timers.enable({ apis: ['setTimeout'] })
+    try {
+      a.start(QUIET_MS)
+      a.clock = Date.now()
+      const pass = async (ms: number): Promise<void> => { a.clock! += ms; mock.timers.tick(ms); await sleep(1) }
+      for (let i = 0; i < 60; i++) {
+        text += ` ${i}`
+        await a.write('Roteiro.md', text)
+        a.t.touched()
+        if (i === 10) await a.m.arrive(b.m)
+        await pass(300)
+      }
+      await pass(QUIET_MS - 301)
+      assert.deepEqual(await a.all(), { 'Roteiro.md': text }, 'nothing is touched while she writes')
+      await pass(1)
+      let ended = false
+      void a.t.settled().then(() => { ended = true })
+      for (let i = 0; i < 5000 && !ended; i++) await pass(10)
+    } finally { mock.timers.reset(); a.clock = undefined }
+    assert.deepEqual(Object.values(await a.all()).sort(), ['de b', text].sort(), 'after the quiet')
+    a.start()
     await rest(a, b)
     const all = await a.all()
     assert.deepEqual(await b.all(), all)
     assert.deepEqual(Object.values(all).sort(), ['de b', text].sort())
+  })
+
+  for (const when of ['the same pass', 'the next one'] as const) test(`saved twice between the other version and the write of the note (${when} tries again): one other version, with the last text`, async () => {
+    const [a, b] = await two({ 'Roteiro.md': 'um' })
+    await b.write('Roteiro.md', 'de b')
+    await b.rest()
+    await a.write('Roteiro.md', 'a, 1')
+    await sleep(QUIET + 5)
+    await a.m.arrive(b.m)
+    const file = join(a.folder, 'Roteiro.md')
+    let saves = 0
+    a.onWrite = async (op, path) => {
+      if (op !== 'writeBytes' || path !== file.replaceAll('\\', '/') || saves === 2) return
+      await writeFile(file, `a, ${++saves + 1}`)
+      // One written a moment ago is left for the next pass.
+      const at = new Date(Date.now() + (when === 'the same pass' ? -60_000 : 0) + saves)
+      await utimes(file, at, at)
+    }
+    await rest(a, b)
+    assert.equal(saves, 2)
+    const all = await a.all()
+    assert.deepEqual(await b.all(), all)
+    assert.deepEqual(Object.values(all).sort(), ['a, 3', 'de b'])
+    assert.equal(all['Roteiro.md'], 'de b')
+    const kept = Object.values(await filesIn(join(a.m.home, 'note-local', 'antes')))
+    for (const text of ['a, 1', 'a, 2']) assert.ok(kept.includes(text), text)
+  })
+
+  test('written in by her, the other version of a try is hers: the next try makes another', async () => {
+    const [a, b] = await two({ 'Roteiro.md': 'um' })
+    await b.write('Roteiro.md', 'de b')
+    await b.rest()
+    await a.write('Roteiro.md', 'a, 1')
+    await sleep(QUIET + 5)
+    await a.m.arrive(b.m)
+    const file = join(a.folder, 'Roteiro.md')
+    let done = false
+    a.onWrite = async (op, path) => {
+      if (op !== 'writeBytes' || path !== file.replaceAll('\\', '/') || done) return
+      done = true
+      await writeFile(file, 'a, 2')
+      const copy = Object.keys(await a.all()).find((n) => n !== 'Roteiro.md')!
+      await writeFile(join(a.folder, copy), 'a, 1 e o que ela pôs')
+    }
+    await rest(a, b)
+    assert.deepEqual(Object.values(await a.all()).sort(), ['a, 1 e o que ela pôs', 'a, 2', 'de b'])
+    assert.deepEqual(await b.all(), await a.all())
   })
 
   test('somebody who never stops writing one file does not keep the others here', async () => {

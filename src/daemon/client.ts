@@ -351,8 +351,10 @@ function outdatedMessage(h: Hello): string {
 function connectSocket(pipe: string): Promise<Socket> {
   return new Promise((resolve, reject) => {
     const socket = connect(pipe)
-    socket.once('connect', () => { socket.off('error', reject); resolve(socket) })
-    socket.once('error', reject)
+    socket.once('connect', () => { resolve(socket) })
+    // For the socket's whole life: a write to a pipe whose other end is gone fails as an event, which nobody hearing it would make an
+    // uncaught exception. Past the connection it rejects nothing; the close that follows tells.
+    socket.on('error', reject)
   })
 }
 

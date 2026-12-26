@@ -14,7 +14,7 @@
 // not run the engine: it hands `tether://sync/now` to the app and waits for the report the app's own run leaves in
 // <home>/sync-last.json. The app calls `tether sync now --from-app --json` itself, after making sure the renderer will not
 // overwrite the arrangement, and reloads the window afterwards.
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readlinkSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs'
 import { hostname } from 'node:os'
 import { join } from 'node:path'
 import { SYNC_SIGN, SYNC_SIGN_EVERY_MS } from '../../app/shared/sync-sign.ts'
@@ -32,6 +32,8 @@ import { SyncError, type SyncProvider } from '../core/sync/provider.ts'
 import { createGitProvider, maskUrl, type GitProviderOpts } from '../core/sync/providers/git.ts'
 import { askerFrom } from '../daemon/asker.ts'
 import type { DaemonClient } from '../daemon/client.ts'
+import { writeAtomicSync } from '../exec/atomic-write.ts'
+import { removeBusy } from '../exec/atomic-write-async.ts'
 import { parseArgs, UsageError } from './args.ts'
 import { openTetherUrl } from './focus.ts'
 import { actsAsPerson } from './own-slot.ts'
@@ -106,9 +108,8 @@ function readJson(file: string): unknown {
 
 function writeJsonAtomic(file: string, value: unknown): void {
   mkdirSync(join(file, '..'), { recursive: true })
-  const tmp = `${file}.${process.pid}.tmp`
-  writeFileSync(tmp, JSON.stringify(value, null, 2) + '\n')
-  renameSync(tmp, file)
+  // tetherd, the app and an antivirus read these files too, and Windows refuses the rename meanwhile.
+  writeAtomicSync(`${file}.${process.pid}.tmp`, file, JSON.stringify(value, null, 2) + '\n')
 }
 
 export function readSyncConfig(home: string): SyncConfig | undefined {
@@ -413,7 +414,7 @@ async function runNow(io: SyncIo, home: string, json: boolean, fromApp: boolean)
       if (cfg.pending && !(e instanceof SyncError && e.resumable)) {
         // A first connection that failed leaves no link: drop origin (the files stay) and sync.json.
         try { await engine.disconnect() } catch { /* nothing to unlink */ }
-        rmSync(configPath(home), { force: true })
+        await removeBusy(configPath(home))
         error.message = `${error.message.replace(/[.\s]+$/, "")}. Nada ficou conectado.`
       }
       last = { at: new Date(now()).toISOString(), ok: false, error, report: null }
@@ -497,7 +498,7 @@ async function cmdDisconnect(io: SyncIo, home: string): Promise<number> {
       ports: createDiskPorts({ home, userDir: userDir(io.env) }),
     })
     await engine.disconnect()
-    rmSync(configPath(home), { force: true })
+    await removeBusy(configPath(home))
     io.out('Desconectado. Os seus arquivos e a pasta de sincronização ficaram como estão.\n')
     return 0
   } catch (e) {

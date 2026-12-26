@@ -116,6 +116,9 @@ export function openNotesTravel(d: TravelDeps): NotesTravelling {
   let halted = false
   /** `outraVersaoDe` of the records read in this pass. */
   const twins = new Map<string, string>()
+  /** The other version each conflict of this pass makes, and the notes that wait for it to be written: see `beside` (working.ts). */
+  const besides = new Map<string, string>()
+  const waitingFor = new Set<string>()
 
   /** Before each step that writes. */
   function goOn(): void {
@@ -174,8 +177,16 @@ export function openNotesTravel(d: TravelDeps): NotesTravelling {
     if (ours === 'removed') return { stays: 'theirs' }
     if (sha(ours.bytes) === sha(theirs.bytes) || ours.bytes.byteLength === 0) return { stays: 'theirs' }
     if (theirs.bytes.byteLength === 0) return { stays: 'ours' }
+    // A version that lost in a sync is one of its own; hers is still being written.
+    const over = c.lost ? undefined : sha(theirs.bytes)
+    if (over !== undefined) {
+      waitingFor.add(c.id)
+      const again = await w.besideAgain(c.id, over, ours.bytes)
+      if (again !== undefined) return { stays: 'theirs', beside: { id: again, copy: { name: w.name(again)!, bytes: ours.bytes } } }
+    }
     const id = idFrom('outra versão', c.key)
     twins.set(id, c.id)
+    if (over !== undefined) besides.set(id, over)
     // Made by a pass that was cut: it only has to know whose version it is.
     if (w.has(id)) await w.setTwin(id, c.id)
     return { stays: 'theirs', beside: { id, copy: { name: otherVersionOf(theirs.name!, new Date(c.lost?.at ?? now())), bytes: ours.bytes } } }
@@ -283,6 +294,9 @@ export function openNotesTravel(d: TravelDeps): NotesTravelling {
           goOn()
           const twin = twins.get(id)
           await w.write(id, to, was, twin === id ? undefined : twin)
+          const over = was === null ? besides.get(id) : undefined
+          if (over !== undefined) await w.setBeside(id, over)
+          else if (waitingFor.delete(id)) await w.endBeside(id)
         },
         toFiles: (id, state, there) => toFiles(w, id, state, there),
         fromFiles: (id, files) => {
@@ -305,6 +319,8 @@ export function openNotesTravel(d: TravelDeps): NotesTravelling {
     if (again) { clearTimeout(again); again = undefined }
     holding = new Map()
     twins.clear()
+    besides.clear()
+    waitingFor.clear()
     halted = false
     let report: MirrorReport | undefined
     try {
