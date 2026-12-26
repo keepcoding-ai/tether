@@ -1,19 +1,10 @@
 // `keybindings.record` as an agent runs it (window functions): the keys come written in the input, and no key is captured.
 import type { TetherUi } from '../../app/renderer/ext-api.ts'
 import { prefixIssue } from '../../app/renderer/keybindings-rules.ts'
-import { bareKeyIssue, concrete, defaultWhere, formatKeys, holdsPlainEscape, parseKeys, resolvedDefaults, sameKeys, WHERE_ALL, type Chord, type Keybinding, type Where } from '../../app/renderer/shortcuts.ts'
-import { inputOf, optionalText, textOf, textsOf, type AgentInput } from '../command-input.ts'
+import { bareKeyIssue, concrete, defaultWhere, formatKeys, holdsPlainEscape, parseKeys, resolvedDefaults, sameKeys, type Chord, type Keybinding, type Where } from '../../app/renderer/shortcuts.ts'
+import { optionalText, textOf, textsOf, type AgentInput } from '../command-input.ts'
 import { assigned } from './assign.ts'
-
-const KEYS = 'one key or a chord of two, as in "ctrl+shift+t" or "ctrl+k ctrl+s"'
-
-export const RECORD_INPUT = inputOf(['command', 'keys'], {
-  command: { type: 'string', minLength: 1, description: 'The id of the command, such as "pane.rename" (the id of its function without "command.").' },
-  keys: { type: 'string', minLength: 1, description: `The shortcut: ${KEYS}.` },
-  where: { type: 'array', minItems: 1, items: { type: 'string', enum: [...WHERE_ALL] }, description: 'Where it holds. Left out: everywhere, but Ctrl and a letter alone stay with the terminal.' },
-  replaces: { type: 'string', minLength: 1, description: 'The shortcut of this command that the new one replaces, written the same way. Left out, the new one is added to those it has.' },
-  takeOver: { type: 'boolean', description: 'true takes the keys from the command that has them now, which loses that shortcut. Without it, keys in use are refused and the command is named.' },
-})
+import { KEYS } from './record-input.ts'
 
 export interface RecordDeps {
   keybindings: Pick<TetherUi['keybindings'], 'commands' | 'table' | 'file'>

@@ -1,10 +1,11 @@
 // keybindings.record with an input (an agent's) and without one: the shortcut is written as the recording dialog writes it.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { formatKeys, KeyTable, parseKeys, type Keybinding } from '../../app/renderer/shortcuts.ts'
+import { formatKeys, KeyTable, parseKeys, WHERE_ALL, type Keybinding } from '../../app/renderer/shortcuts.ts'
 import { withInput } from '../../extensions/command-input.ts'
 import { recordAct } from '../../extensions/keybindings-screen/agent-acts.ts'
 import { manifest } from '../../extensions/keybindings-screen/manifest.ts'
+import { RECORD_WHERE } from '../../extensions/keybindings-screen/record-input.ts'
 import { manifest as quickOpen } from '../../extensions/quick-open/manifest.ts'
 import { assertDeclared, assertPersonsActsAreOfTheHouse, failureOf, resultOf, windowOf } from './window-commands.ts'
 
@@ -32,6 +33,7 @@ test('keybindings.record: declared, of the house; without an input, the box that
   const s = setup()
   assertDeclared(s.info(ID), undefined, 'house')
   assertPersonsActsAreOfTheHouse([s.info(ID)])
+  assert.deepEqual([...RECORD_WHERE], [...WHERE_ALL])
   s.person(ID)
   assert.deepEqual([s.written.length, s.boxes], [0, ['capture']])
 })
