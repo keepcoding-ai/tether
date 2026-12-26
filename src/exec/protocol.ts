@@ -104,6 +104,10 @@ export interface OpTypes {
   contextRead: { args: [engine: string, slotId: string, home: string, cursor: ContextCursor | null, budgetBytes: number]; value: ContextReadReply }
   /** The composition a soul/hands slot measured: the bytes of its last `context` line, at the place the read left in the cursor. */
   contextComposition: { args: [engine: string, slotId: string, home: string, line: { offset: number; length: number }]; value: ContextComposition | null }
+  /** The last `maxBytes` of a regular file, as text; see `DaemonIo.readTail`. */
+  readTail: { args: [path: string, maxBytes: number]; value: { text: string; size: number; truncated: boolean } }
+  /** The path with every link and junction resolved. */
+  realpath: { args: [path: string]; value: string }
 }
 
 export type OpName = keyof OpTypes
@@ -159,6 +163,8 @@ export const OP_META = {
   gitRun: { lane: 'work', idempotent: true },
   contextRead: { lane: 'context', idempotent: true },
   contextComposition: { lane: 'context', idempotent: true },
+  readTail: { lane: 'io', idempotent: true },
+  realpath: { lane: 'io', idempotent: true },
 } as const satisfies Record<OpName, { lane: Lane; idempotent: boolean }>
 
 export interface ExecRequest { id: number; op: string; args: unknown[] }

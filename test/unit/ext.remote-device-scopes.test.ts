@@ -11,6 +11,7 @@ import { DaemonClient, DaemonError } from '../../src/daemon/client.ts'
 import { DoorHost } from '../../src/daemon/door/host.ts'
 import { DoorError } from '../../src/daemon/door/port.ts'
 import type { DaemonIo } from '../../src/daemon/ext-api.ts'
+import { fsIo } from '../../src/daemon/ext-io.ts'
 import { DaemonExtensionHost } from '../../src/daemon/ext-host.ts'
 import { startDaemon, type Daemon } from '../../src/daemon/server.ts'
 import { manifest } from '../../extensions/remote/manifest.ts'
@@ -35,6 +36,8 @@ const nodeIo: DaemonIo = {
   stat: async (p) => { const s = await stat(p); return { size: s.size, mtimeMs: s.mtimeMs, isFile: s.isFile(), isDirectory: s.isDirectory() } },
   readdir: async (p) => (await readdir(p, { withFileTypes: true })).map((d) => ({ name: d.name, isFile: d.isFile(), isDirectory: d.isDirectory() })),
   exists: (p) => stat(p).then(() => true, () => false),
+  readTail: fsIo.readTail,
+  realpath: fsIo.realpath,
 }
 
 const OLD = ['attention', 'channels', 'regency:read', 'peek:terminal:read', 'peek:browser']

@@ -48,6 +48,15 @@ export interface DaemonIo {
   stat(path: string): Promise<{ size: number; mtimeMs: number; isFile: boolean; isDirectory: boolean }>
   readdir(path: string): Promise<Array<{ name: string; isFile: boolean; isDirectory: boolean }>>
   exists(path: string): Promise<boolean>
+  /**
+   * The end of a regular file, never reading nor allocating more than `maxBytes` (a positive integer, at most 1 MiB;
+   * otherwise `code: 'EINVAL'`). `size` is the file's size when it was opened; `truncated` says there was more before
+   * `text`. A UTF-8 character split by the cut is dropped. A folder rejects with `EISDIR`, any other non-file with `EINVAL`.
+   * A file that grows or shrinks during the read answers what was read.
+   */
+  readTail(path: string, maxBytes: number): Promise<{ text: string; size: number; truncated: boolean }>
+  /** The path with every link and junction resolved. */
+  realpath(path: string): Promise<string>
 }
 
 /**

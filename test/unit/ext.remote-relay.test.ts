@@ -10,6 +10,7 @@ import { dirname, join } from 'node:path'
 import { after, describe, test } from 'node:test'
 import { agentExecutor } from '../../src/agents/agent-exec.ts'
 import type { DaemonIo } from '../../src/daemon/ext-api.ts'
+import { fsIo } from '../../src/daemon/ext-io.ts'
 import type { FromPortal, ToPortal } from '../../src/remoted/ipc.ts'
 import type { PortalChild } from '../../extensions/remote/daemon/portal.ts'
 import { RemoteService } from '../../extensions/remote/daemon/service.ts'
@@ -29,6 +30,8 @@ const nodeIo: DaemonIo = {
   stat: async (p) => { const s = await stat(p); return { size: s.size, mtimeMs: s.mtimeMs, isFile: s.isFile(), isDirectory: s.isDirectory() } },
   readdir: async (p) => (await readdir(p, { withFileTypes: true })).map((d) => ({ name: d.name, isFile: d.isFile(), isDirectory: d.isDirectory() })),
   exists: (p) => stat(p).then(() => true, () => false),
+  readTail: fsIo.readTail,
+  realpath: fsIo.realpath,
 }
 
 const OWN = 'ws://localhost:9/v1/house'

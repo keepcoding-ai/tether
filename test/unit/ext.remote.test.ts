@@ -15,6 +15,7 @@ import { cmdRemote } from '../../src/cli/remote.ts'
 import { DaemonClient, DaemonError } from '../../src/daemon/client.ts'
 import { DoorHost } from '../../src/daemon/door/host.ts'
 import type { DaemonIo } from '../../src/daemon/ext-api.ts'
+import { fsIo } from '../../src/daemon/ext-io.ts'
 import { DaemonExtensionHost } from '../../src/daemon/ext-host.ts'
 import { startDaemon, type Daemon } from '../../src/daemon/server.ts'
 import { PORTAL_EXIT, type FromPortal, type ToPortal } from '../../src/remoted/ipc.ts'
@@ -40,6 +41,8 @@ const nodeIo: DaemonIo = {
   stat: async (p) => { const s = await stat(p); return { size: s.size, mtimeMs: s.mtimeMs, isFile: s.isFile(), isDirectory: s.isDirectory() } },
   readdir: async (p) => (await readdir(p, { withFileTypes: true })).map((d) => ({ name: d.name, isFile: d.isFile(), isDirectory: d.isDirectory() })),
   exists: (p) => stat(p).then(() => true, () => false),
+  readTail: fsIo.readTail,
+  realpath: fsIo.realpath,
 }
 
 /** Opens <dir> to Everyone (read), as a home outside the profile would inherit. */

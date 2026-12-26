@@ -16,6 +16,7 @@ import {
 import { READ_REQUESTS, RemoteService } from '../../extensions/remote/daemon/service.ts'
 import type { RemoteRequest } from '../../extensions/remote/rules.ts'
 import type { DaemonIo } from '../../src/daemon/ext-api.ts'
+import { fsIo } from '../../src/daemon/ext-io.ts'
 import { removeHome } from './daemon.helpers.ts'
 import { startHouseBench, type HouseBench } from './remoted.house-bench.ts'
 import { benchHome } from './remoted.helpers.ts'
@@ -243,6 +244,7 @@ describe('the requests of the pipe: the person-facing ones leave a line when ref
         stat: async (p) => { const x = await stat(p); return { size: x.size, mtimeMs: x.mtimeMs, isFile: x.isFile(), isDirectory: x.isDirectory() } },
         readdir: async (p) => (await readdir(p, { withFileTypes: true })).map((d) => ({ name: d.name, isFile: d.isFile(), isDirectory: d.isDirectory() })),
         exists: (p) => stat(p).then(() => true, () => false),
+        readTail: fsIo.readTail, realpath: fsIo.realpath,
       }
       const svc = new RemoteService({ home, io, log: () => {}, env: {}, executor: agentExecutor() })
       const args = { relayUrl: 'wss://x.example/API_TOKEN=s3cr3t', digits: '123456', pairId: 'ab'.repeat(16), device: 'zz-s3cr3t' }
