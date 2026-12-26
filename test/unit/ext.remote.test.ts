@@ -43,6 +43,7 @@ const nodeIo: DaemonIo = {
   exists: (p) => stat(p).then(() => true, () => false),
   readTail: fsIo.readTail,
   realpath: fsIo.realpath,
+  readRange: fsIo.readRange,
 }
 
 /** Opens <dir> to Everyone (read), as a home outside the profile would inherit. */

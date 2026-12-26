@@ -57,6 +57,15 @@ export interface DaemonIo {
   readTail(path: string, maxBytes: number): Promise<{ text: string; size: number; truncated: boolean }>
   /** The path with every link and junction resolved. */
   realpath(path: string): Promise<string>
+  /**
+   * At most `maxBytes` (an integer from 4 to 1 MiB) of a regular file starting at byte `from` (a safe integer, zero or
+   * more); otherwise `code: 'EINVAL'`. `next` is the first byte not delivered: reading again with `from = next` neither
+   * loses nor repeats anything. A UTF-8 character still unfinished at the end of the range, the end of the file included,
+   * is left for the next read; invalid bytes become U+FFFD and are consumed. `size` is the file's size when it was
+   * opened; `from` at or beyond it answers empty text with `next = from` (`from > size`: the file shrank).
+   * A folder rejects with `EISDIR`, any other non-file with `EINVAL`.
+   */
+  readRange(path: string, from: number, maxBytes: number): Promise<{ text: string; next: number; size: number }>
 }
 
 /**

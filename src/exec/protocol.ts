@@ -108,6 +108,8 @@ export interface OpTypes {
   readTail: { args: [path: string, maxBytes: number]; value: { text: string; size: number; truncated: boolean } }
   /** The path with every link and junction resolved. */
   realpath: { args: [path: string]; value: string }
+  /** A piece of a regular file from a byte position, as text; see `DaemonIo.readRange`. */
+  readRange: { args: [path: string, from: number, maxBytes: number]; value: { text: string; next: number; size: number } }
 }
 
 export type OpName = keyof OpTypes
@@ -165,6 +167,7 @@ export const OP_META = {
   contextComposition: { lane: 'context', idempotent: true },
   readTail: { lane: 'io', idempotent: true },
   realpath: { lane: 'io', idempotent: true },
+  readRange: { lane: 'io', idempotent: true },
 } as const satisfies Record<OpName, { lane: Lane; idempotent: boolean }>
 
 export interface ExecRequest { id: number; op: string; args: unknown[] }

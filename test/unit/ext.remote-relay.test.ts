@@ -32,6 +32,7 @@ const nodeIo: DaemonIo = {
   exists: (p) => stat(p).then(() => true, () => false),
   readTail: fsIo.readTail,
   realpath: fsIo.realpath,
+  readRange: fsIo.readRange,
 }
 
 const OWN = 'ws://localhost:9/v1/house'

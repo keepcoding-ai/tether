@@ -38,6 +38,7 @@ const nodeIo: DaemonIo = {
   exists: (p) => stat(p).then(() => true, () => false),
   readTail: fsIo.readTail,
   realpath: fsIo.realpath,
+  readRange: fsIo.readRange,
 }
 
 const OLD = ['attention', 'channels', 'regency:read', 'peek:terminal:read', 'peek:browser']
