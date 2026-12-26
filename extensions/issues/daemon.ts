@@ -4,21 +4,32 @@
 // change, in the contract's shape) at each act. Nothing here runs when the module loads.
 import { homedir } from 'node:os'
 import { toDisposable, type IDisposable } from '../../app/shared/vscode-lifecycle.ts'
-import type { TetherDaemon } from '../../src/daemon/ext-api.ts'
+import { readExtensionsSettings, settingReaderOf } from '../../app/shared/vscode-configuration-registry.ts'
+import type { DaemonSynced, TetherDaemon } from '../../src/daemon/ext-api.ts'
 import { channelsReady } from '../channels/daemon.ts'
+import { tellArrived } from './daemon/arrived.ts'
 import { createCleaner } from './daemon/clean-run.ts'
 import { wireDeskOwners } from './daemon/desk-owners.ts'
 import { createHoldClock, type HoldClock } from './daemon/hold-clock.ts'
 import { createNotifier, type Notifier } from './daemon/notify.ts'
 import * as ops from './daemon/ops.ts'
-import type { IssuesCtx } from './daemon/ops.ts'
+import { wireMigration } from './daemon/migration-requests.ts'
+import type { IssuesCtx, RecordUse } from './daemon/ops.ts'
 import { registerIssueRequests } from './daemon/requests.ts'
+import { guarded, refuseSecrets } from './daemon/secret-guard.ts'
 import { openIssuesStore, type IssuesStore, type ListPage, type ListQuery } from './daemon/store.ts'
+import { withOriginal } from './daemon/synced/migrate-lost.ts'
+import { openBlockNumbers } from './daemon/synced/numbers.ts'
+import { openSyncedIssuesStore } from './daemon/synced/store.ts'
+import type { PlaceNames } from './daemon/synced/view.ts'
+import { openSyncedWorkflows } from './daemon/synced/workflows.ts'
 import { citedQuestions, digestNote, withQuestionNotes } from './daemon/talk.ts'
+import { carriedBefore, clockPath, inTime, openTravel, type OpenRecord, type Travel } from './daemon/travel.ts'
 import { registerIssueVerbs } from './daemon/verbs.ts'
 import { openWorkflows } from './daemon/workflows.ts'
+import { manifest, TRAVEL_KEY } from './manifest.ts'
 import { USER } from './rules.ts'
-import { readArgs, type ArgsOf, type IssueEvent } from './schema.ts'
+import { readArgs, type ArgsName, type ArgsOf, type IssueEvent, type WorkflowEvent } from './schema.ts'
 
 export { manifest } from './manifest.ts'
 
@@ -60,19 +71,20 @@ export interface IssuesDoor {
 /** The door over an open record: each act is the screen's own, with the person as the author (`authorOf(ctx, USER)`, as requests.ts does). */
 export function doorOver(ctx: IssuesCtx): IssuesDoor {
   const by = (): ReturnType<typeof ops.authorOf> => ops.authorOf(ctx, USER)
+  const read = <N extends ArgsName>(act: N, a: unknown): ArgsOf<N> => { const args = readArgs(act, a); ctx.refuse?.(act, args); return args }
   return {
     list: (q) => ctx.store.list(q),
     onChange: (l) => ctx.store.onChange(l),
     read: (issue) => ops.readDocument(ctx, issue),
-    resolve: async (a) => ops.resolve(ctx, await by(), readArgs('resolve', a)),
-    approve: async (a) => ops.approveItems(ctx, await by(), readArgs('approve', a)),
-    returnItem: async (a) => ops.returnItem(ctx, await by(), readArgs('return', a)),
-    set: async (a) => ops.setProperties(ctx, await by(), readArgs('set', a)),
-    close: async (a) => ops.close(ctx, await by(), readArgs('close', a)),
-    reopen: async (a) => ops.reopen(ctx, await by(), readArgs('reopen', a)),
-    desk: async (ref, desk) => ops.linkDesk(ctx, await by(), readArgs('desk', { issue: ref, desk })),
-    suspend: async (a) => ops.pauseIssues(ctx, await by(), 'suspended', readArgs('suspend', a)),
-    resume: async (a) => ops.resumeIssues(ctx, await by(), readArgs('resume', a)),
+    resolve: async (a) => ops.resolve(ctx, await by(), read('resolve', a)),
+    approve: async (a) => ops.approveItems(ctx, await by(), read('approve', a)),
+    returnItem: async (a) => ops.returnItem(ctx, await by(), read('return', a)),
+    set: async (a) => ops.setProperties(ctx, await by(), read('set', a)),
+    close: async (a) => ops.close(ctx, await by(), read('close', a)),
+    reopen: async (a) => ops.reopen(ctx, await by(), read('reopen', a)),
+    desk: async (ref, desk) => ops.linkDesk(ctx, await by(), read('desk', { issue: ref, desk })),
+    suspend: async (a) => ops.pauseIssues(ctx, await by(), 'suspended', read('suspend', a)),
+    resume: async (a) => ops.resumeIssues(ctx, await by(), read('resume', a)),
   }
 }
 
@@ -94,42 +106,122 @@ function hookSpeech(c: Awaited<ReturnType<typeof channelsReady>>, ctx: IssuesCtx
   return () => { offOut(); offDigest() }
 }
 
+/** The record that is open, with what lives on it: the notices, the clock of the impediments, the channels' speech. `synced`: the one that travels; without it, today's. */
+function openRecord(api: TetherDaemon, synced?: { api: DaemonSynced; names: PlaceNames }): OpenRecord {
+  const log = (m: string): void => api.log(m)
+  const { io, home } = api
+  let closed = false
+  let unhook: (() => void) | undefined
+  const ask = (...a: Parameters<HoldClock['ask']>): ReturnType<HoldClock['ask']> => clock.ask(...a)
+  const onChange = (e: WorkflowEvent): void => { api.events.emit('workflow', e) }
+  const store: IssuesStore = synced
+    ? guarded(openSyncedIssuesStore({ io, home, log, ask, synced: synced.api, names: synced.names, numbers: openBlockNumbers({ io, synced: synced.api, home, log }), tell: (facts) => tellArrived({ notifier, clock })(facts) }))
+    : openIssuesStore({ io, home, log, ask })
+  const notifier: Notifier = createNotifier(api.delivery, log)
+  // What makes every impediment be reviewed: it starts by itself once the record opened, and catches up with what is overdue.
+  const clock: HoldClock = createHoldClock({ store, slots: api.slots, desks: api.desks, notifier, io, home, log, author: ops.TETHER_AUTHOR, ...(synced ? { bornPath: clockPath(home) } : {}) })
+  const travelling = synced && openSyncedWorkflows({ synced: synced.api, io, log, onChange })
+  const ctx: IssuesCtx = {
+    store, slots: api.slots, channels: channelsReady, notifier, clock, delivery: api.delivery, desks: api.desks, cleaner: createCleaner({ home: homedir(), tetherHome: home, log }),
+    workflows: travelling ?? openWorkflows({ io, home, onChange }), ...(synced ? { refuse: refuseSecrets } : {}),
+  }
+  const stop = emitChanges(api, store)
+  // A channel's speech that cites an open question tells the issue's owner, on its way, that closing it is its own act.
+  store.ready.then(() => channelsReady()).then((c) => { if (!closed) unhook = hookSpeech(c, ctx) }, () => undefined)
+  return {
+    ctx,
+    // The clock reads its one small file while the record opens: the first list already says when each owner is asked.
+    ready: Promise.all([store.ready, clock.ready]).then(() => undefined),
+    // What is pending is told, then the index is written: the next start reads only what differs from it.
+    async close() {
+      closed = true
+      stop()
+      unhook?.()
+      travelling?.dispose()
+      await clock.dispose()
+      await notifier.settled()
+      await store.dispose()
+    },
+  }
+}
+
+/** What the rooms and the desks of this machine are called: their names go with an issue to the machines that do not have them. */
+async function placeNames(api: TetherDaemon): Promise<PlaceNames> {
+  const channels = await inTime(channelsReady())
+  // The last map is read from the disk while tetherd starts.
+  for (let i = 0; i < 30 && api.desks.map() === undefined; i++) await new Promise((r) => { setTimeout(r, 100).unref() })
+  return {
+    // Without the channels nobody can say that a room is of another machine.
+    ...(channels ? { channel: (id: string) => channels.store.get(id)?.name } : {}),
+    desk: (id) => api.desks.map()?.desks.find((d) => d.id === id)?.name ?? ops.DRAWER_NAMES.get(id),
+  }
+}
+
+/** The setting that makes the issues travel, as settings.json has it now (the daemon hears no change of it). */
+const travelOn = (api: TetherDaemon): boolean =>
+  settingReaderOf(manifest.contributes!.settings!, readExtensionsSettings((api as Partial<TetherDaemon>).settings?.get<unknown>('extensions')).values[manifest.id]).get(TRAVEL_KEY) === true
+
+/** The door when the open record may change under it: each call goes to the one there is, waits for it, or is refused in words. */
+function doorThrough({ use, onChange }: Pick<Travel, 'use' | 'onChange'>): IssuesDoor {
+  return {
+    onChange,
+    list: (q) => use((c) => doorOver(c).list(q)), read: (issue) => use((c) => doorOver(c).read(issue)), resolve: (a) => use((c) => doorOver(c).resolve(a)),
+    approve: (a) => use((c) => doorOver(c).approve(a)), returnItem: (a) => use((c) => doorOver(c).returnItem(a)), set: (a) => use((c) => doorOver(c).set(a)),
+    close: (a) => use((c) => doorOver(c).close(a)), desk: (ref, desk) => use((c) => doorOver(c).desk(ref, desk)), reopen: (a) => use((c) => doorOver(c).reopen(a)),
+    suspend: (a) => use((c) => doorOver(c).suspend(a)), resume: (a) => use((c) => doorOver(c).resume(a)),
+  }
+}
+
 export function activate(api: TetherDaemon): IDisposable[] {
-  let resolve!: (c: IssuesCtx) => void
+  let resolveUse!: (u: RecordUse) => void
   let resolveDoor!: (d: IssuesDoor) => void
-  const ctxReady = new Promise<IssuesCtx>((r) => { resolve = r })
+  const useReady = new Promise<RecordUse>((r) => { resolveUse = r })
   const door = new Promise<IssuesDoor>((r) => { resolveDoor = r })
   ready = door
-  let stop: (() => void) | undefined
-  let closing: (() => Promise<void>) | undefined
-  let unhook: (() => void) | undefined
+  const use: RecordUse = (run) => useReady.then((u) => u(run))
+  let travel: Travel | undefined
+  let close: (() => Promise<void>) | undefined
   let disposed = false
+
+  function openToday(): void {
+    const { ctx, ready: opened, close: end } = openRecord(api)
+    close = end
+    opened.then(() => { resolveUse((run) => run(ctx)); resolveDoor(doorOver(ctx)) }, (e: unknown) => api.log(`o registro das issues não abriu: ${(e as Error).message}`))
+  }
+  function openTravelling(own: DaemonSynced): void {
+    const synced = withOriginal(own, api)
+    travel = openTravel({
+      api, synced: own, on: () => travelOn(api), names: () => placeNames(api),
+      open: (which, names) => openRecord(api, which === 'new' ? { api: synced, names } : undefined),
+    })
+    close = travel.dispose
+    resolveUse(travel.use)
+    resolveDoor(doorThrough(travel))
+    travel.start()
+  }
+
   return [
     api.onStarted(() => {
       if (disposed) return
-      const store = openIssuesStore({ io: api.io, home: api.home, log: (m) => api.log(m), ask: (issue, stopped) => clock.ask(issue, stopped) })
-      const notifier: Notifier = createNotifier(api.delivery, (m) => api.log(m))
-      // What makes every impediment be reviewed: it starts by itself once the record opened, and catches up with what is overdue.
-      const clock: HoldClock = createHoldClock({ store, slots: api.slots, desks: api.desks, notifier, io: api.io, home: api.home, log: (m) => api.log(m), author: ops.TETHER_AUTHOR })
-      const ctx: IssuesCtx = { store, slots: api.slots, channels: channelsReady, notifier, clock, delivery: api.delivery, desks: api.desks, cleaner: createCleaner({ home: homedir(), tetherHome: api.home, log: (m) => api.log(m) }), workflows: openWorkflows({ io: api.io, home: api.home, onChange: (e) => { api.events.emit('workflow', e) } }) }
-      stop = emitChanges(api, store)
-      // What is pending is told, then the index is written: the next start reads only what differs from it.
-      closing = async () => { await clock.dispose(); await notifier.settled(); await store.dispose() }
-      // A channel's speech that cites an open question tells the issue's owner, on its way, that closing it is its own act.
-      store.ready.then(() => channelsReady()).then((c) => { if (!disposed) unhook = hookSpeech(c, ctx) }, () => undefined)
-      // The clock reads its one small file while the record opens: the first list already says when each owner is asked.
-      Promise.all([store.ready, clock.ready]).then(() => { resolve(ctx); resolveDoor(doorOver(ctx)) }, (e: unknown) => api.log(`o registro das issues não abriu: ${(e as Error).message}`))
+      const synced = (api as Partial<TetherDaemon>).synced
+      const on = travelOn(api)
+      if (!synced) {
+        if (on) api.log('as issues não viajam: este tether não tem a pasta sincronizada das extensões; segue o registro de hoje')
+        openToday()
+      } else if (on) openTravelling(synced)
+      // Turned off after they left, the record they are in stays the one in use: what was done since is only there.
+      else carriedBefore(api.io, api.home).catch((e: unknown) => { api.log(`issues: não deu para ver se elas já viajam (${(e as Error).message}); abre o registro de hoje`); return false })
+        .then((carried) => { if (!disposed) { if (carried) openTravelling(synced); else openToday() } })
     }),
-    ...registerIssueVerbs(api, ctxReady),
-    ...registerIssueRequests(api, ctxReady),
+    ...registerIssueVerbs(api, use),
+    ...registerIssueRequests(api, use),
+    ...wireMigration(api, () => travel, () => travelOn(api)),
     ...wireDeskOwners(api),
     toDisposable(() => {
       disposed = true
       if (ready === door) ready = undefined
-      stop?.()
-      unhook?.()
       // The disposal is synchronous: the flush starts here and is left to finish; a cut one costs one reread at the next start.
-      closing?.().catch((e: unknown) => api.log(`issues: o fim da gravação falhou: ${(e as Error).message}`))
+      close?.().catch((e: unknown) => api.log(`issues: o fim da gravação falhou: ${(e as Error).message}`))
     }),
   ]
 }

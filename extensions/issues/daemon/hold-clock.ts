@@ -80,6 +80,8 @@ export interface HoldClockOptions {
   notifier: Pick<Notifier, 'say'>
   io: Pick<TetherDaemon['io'], 'tryReadText' | 'writeTextAtomic'>
   home: string
+  /** Where it keeps when it first ran in this home. Default: `<home>/issues/clock.json`. */
+  bornPath?: string
   log(msg: string): void
   /** Who signs what the tether writes in an issue. */
   author: Who
@@ -108,7 +110,7 @@ export function createHoldClock(o: HoldClockOptions): HoldClock {
   const { store, slots } = o
   const clock = o.clock ?? PROCESS_CLOCK
   const machine = o.machine ?? THIS_MACHINE
-  const bornPath = join(o.home, 'issues', 'clock.json')
+  const bornPath = o.bornPath ?? join(o.home, 'issues', 'clock.json')
   let timer: unknown
   let disposed = false
   let running: Promise<void> | undefined

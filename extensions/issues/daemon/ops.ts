@@ -57,7 +57,13 @@ export interface IssuesCtx {
   workflows?: Workflows
   /** The clock of the impediments; absent in a ctx that has none. */
   clock?: Pick<HoldClock, 'wake' | 'lastCheck'>
+  /** Refuses an act by what its arguments say, before it runs (secret-guard.ts); absent while the issues do not travel. */
+  refuse?(act: string, args: unknown): void
 }
+
+/** A record already open, or one whose opening somebody else decides (travel.ts): `run` gets it when there is one, or the call is refused. */
+export type RecordUse = <T>(run: (ctx: IssuesCtx) => Promise<T>) => Promise<T>
+export const useOf = (ready: Promise<IssuesCtx> | RecordUse): RecordUse => (typeof ready === 'function' ? ready : (run) => ready.then(run))
 
 // ---- who ---------------------------------------------------------------------------------------
 

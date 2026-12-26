@@ -69,15 +69,18 @@ export const ISSUE_REQUESTS: ReadonlyArray<readonly [ArgsName | 'desk-rehome', H
 ]
 
 /** Registers the requests; each waits for `ready` (the record opens once tetherd owns its pipe). */
-export function registerIssueRequests(api: Pick<TetherDaemon, 'requests'>, ready: Promise<ops.IssuesCtx>): IDisposable[] {
+export function registerIssueRequests(api: Pick<TetherDaemon, 'requests'>, ready: Promise<ops.IssuesCtx> | ops.RecordUse): IDisposable[] {
+  const use = ops.useOf(ready)
   const person = (ctx: ExtRequestContext): void => {
     if (ctx.client !== 'app' && ctx.client !== 'remote') throw new DoorError('not-moderator' as ErrorCode, 'só a pessoa (no app ou de longe) faz pedidos de issues; os agentes usam as ferramentas issues_*')
   }
   return ISSUE_REQUESTS.map(([name, fn]) => api.requests.handle<unknown>(name, async (args, rctx) => {
     person(rctx)
-    const c = await ready
     try {
-      return await fn(c, await ops.authorOf(c, USER), args ?? {})
+      return await use(async (c) => {
+        c.refuse?.(name, args)
+        return fn(c, await ops.authorOf(c, USER), args ?? {})
+      })
     } catch (e) {
       const code = (e as { code?: unknown } | null)?.code
       if (e instanceof DoorError || typeof code !== 'string') throw e

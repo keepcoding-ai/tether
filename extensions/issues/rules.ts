@@ -29,6 +29,8 @@ export const LIMITS = {
 } as const
 
 export type IssueErrorCode =
+  /** The record is being carried to the folder that travels: nothing is read or written meanwhile. */
+  | 'moving'
   | 'no-issue' | 'bad-ref' | 'bad-arg' | 'broken-file'
   | 'no-item' | 'bad-state' | 'group-state' | 'into-itself' | 'has-children' | 'settled' | 'too-deep' | 'too-many' | 'bad-line'
   | 'empty-text' | 'long-text' | 'no-note'
@@ -49,7 +51,7 @@ export type IssueErrorCode =
   /** Two versions of one part: the one in the folder changed after it was shown; the choice is made, or never was. */
   | 'conflict-changed' | 'no-conflict'
   /** Attachments and blocks: a secret's name, a name that is no file name, nothing at the path, a file that is not there, content that does not fit. */
-  | 'secret-file' | 'bad-name' | 'no-source' | 'no-attachment' | 'other-file' | 'bad-content' | 'empty-content' | 'too-large'
+  | 'secret-file' | 'secret-text' | 'bad-name' | 'no-source' | 'no-attachment' | 'other-file' | 'bad-content' | 'empty-content' | 'too-large'
   /** Workflows: no shared one with that name or id, a name already taken, a text that does not read as a workflow, workflows off the record, a deviation by who is not the owner. */
   | 'no-workflow' | 'name-taken' | 'bad-workflow' | 'not-owner'
   /** What the issue uses on the machine: a path that is not an absolute one of this machine; an address already linked, by itself or by a folder. */

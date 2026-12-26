@@ -45,6 +45,9 @@ export const PAD_OPEN_COMMAND = 'issues.pad-open'
 export const TAB_ISSUE_PAD_ID = 'issues.tab-issue'
 export const DESK_ISSUE_PAD_ID = 'issues.desk-issue'
 
+/** The setting that makes the issues travel (`extensions.issues.travel`): saved in settings.json, never renamed. */
+export const TRAVEL_KEY = 'travel'
+
 export const manifest: ExtensionManifest = {
   id: EXT_ID,
   version: '0.1.0',
@@ -54,6 +57,14 @@ export const manifest: ExtensionManifest = {
   hosts: ['daemon', 'renderer'],
   requires: ['channels'],
   contributes: {
+    settings: {
+      [TRAVEL_KEY]: {
+        type: 'boolean', default: false, order: 1,
+        title: 'As issues viajam entre as minhas máquinas',
+        description: 'As issues e os workflows vão para o repositório da sincronização e aparecem nas suas outras máquinas. O registro de hoje fica inteiro nesta máquina, sem mudança. Vale a partir do próximo início do tether: antes de levar qualquer coisa, ele procura segredos nos textos e pergunta a você sobre cada um. Depois de levadas, desligar não traz as issues de volta: o registro novo continua em uso, porque o que foi feito desde então só está nele.',
+        houseEffect: 'From the next start of the tether, every issue and shared workflow of the house is carried to the repository of the sync, and every agent reads and writes them there; turning it off afterwards does not bring them back.',
+      },
+    },
     paneTypes: [ISSUE_LAYOUT, WORKFLOW_LAYOUT],
     commands: [{ command: PAD_OPEN_COMMAND, title: 'Issues: abrir a prancheta', category: 'Issues', icon: 'flag', scope: 'house' }],
     // Default order only (a dragged order is saved and wins). Left: files (10), Issues (12), Issue da guia (14), browser (20).

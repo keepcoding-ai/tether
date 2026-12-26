@@ -539,7 +539,8 @@ function mark(r: VerbResult, caller: VerbCaller, name: string, log: (m: string) 
 export const inputOf = (def: IssueVerbDef): Record<string, unknown> => inputSchemaOf(ARGS[def.name], def.docs)
 
 /** Registers at once (the tools exist from the first `initialize`); a call waits for the record, which `ready` says. */
-export function registerIssueVerbs(api: Pick<TetherDaemon, 'verbs' | 'log'>, ready: Promise<ops.IssuesCtx>): IDisposable[] {
+export function registerIssueVerbs(api: Pick<TetherDaemon, 'verbs' | 'log'>, ready: Promise<ops.IssuesCtx> | ops.RecordUse): IDisposable[] {
+  const use = ops.useOf(ready)
   const out: IDisposable[] = []
   for (const def of ISSUE_VERBS) {
     out.push(api.verbs.register({
@@ -551,8 +552,11 @@ export function registerIssueVerbs(api: Pick<TetherDaemon, 'verbs' | 'log'>, rea
         }
         let r: VerbResult
         try {
-          const ctx = await ready
-          r = await (def as IssueVerbDef).run(ctx, authorOfCaller(caller), readArgs(def.name, raw))
+          r = await use(async (ctx) => {
+            const args = readArgs(def.name, raw)
+            ctx.refuse?.(def.name, args)
+            return (def as IssueVerbDef).run(ctx, authorOfCaller(caller), args)
+          })
         } catch (e) {
           r = failOf(e)
           if ((r.data as { error?: string }).error === 'internal') api.log(`issues ${def.name}: ${(e as Error).stack ?? (e as Error).message}`)
