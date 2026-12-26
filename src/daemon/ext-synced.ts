@@ -11,6 +11,7 @@ import type { SyncedArrivals } from '../core/synced-arrivals.ts'
 import { retryBusy, tooBigError } from '../exec/atomic-write-async.ts'
 import { LOST_STAMP } from '../exec/synced-lost.ts'
 import type { DaemonIo, DaemonSynced, SyncedChange } from './ext-api.ts'
+import type { NewFile, NewFileEnd } from '../exec/synced-new.ts'
 import type { SyncedDisk } from './ext-io.ts'
 
 const NAME = /^[a-z0-9_-](?:[a-z0-9._-]*[a-z0-9_-])?$/
@@ -28,6 +29,21 @@ export class SyncedPathError extends Error {
     super(`caminho recusado na pasta sincronizada: ${JSON.stringify(path)}; use nomes com letras minúsculas sem acento, dígitos, "-", "_" e ".", separados por "/", sem ponto no começo ou no fim, sem final ".tmp" e sem nome reservado do Windows`)
     this.name = 'SyncedPathError'
   }
+}
+
+/** What one operation of `writeNew` carries at most, in files and in bytes (one bigger file goes alone). */
+const NEW_FILES = 250
+const NEW_BYTES = 8 * 1024 * 1024
+
+function chunksOf(files: readonly NewFile[]): NewFile[][] {
+  const chunks: NewFile[][] = []
+  let bytes = 0
+  for (const file of files) {
+    const size = file[1].byteLength
+    const open = chunks.at(-1)
+    if (open && open.length < NEW_FILES && bytes + size <= NEW_BYTES) { open.push(file); bytes += size } else { chunks.push([file]); bytes = size }
+  }
+  return chunks
 }
 
 /** The record, inside the trash, of the lost versions an extension settled: `settled/<id>.json`, a list of ids. */
@@ -168,10 +184,15 @@ export interface SyncedOptions {
 }
 
 export function createSynced({ id, disk, folder, trash, changes, machine, connected }: SyncedOptions): DaemonSynced {
-  /** The absolute path; rejects one that is not allowed before touching the disk. `''` (the extension's folder) only where `root` says so. */
-  const at = async (path: string, root = false): Promise<string> => {
+  /** The names of the path; throws for one that is not allowed. `''` (the extension's folder) only where `root` says so. */
+  const partsOf = (path: string, root = false): string[] => {
     const parts = root && path === '' ? [] : typeof path === 'string' && path.length <= PATH_MAX ? path.split('/') : ['']
     if (!isName(id) || !parts.every(isName)) throw new SyncedPathError(path)
+    return parts
+  }
+  /** The absolute path; rejects one that is not allowed before touching the disk. */
+  const at = async (path: string, root = false): Promise<string> => {
+    const parts = partsOf(path, root)
     return join(await folder(), SYNC_EXTENSIONS_DIR, id, ...parts)
   }
   /** A copy: the caller may reuse its buffer. */
@@ -235,6 +256,59 @@ export function createSynced({ id, disk, folder, trash, changes, machine, connec
         const changed = await disk.writeBytes(file, bytes, expected)
         if (changed) changes?.written()
         return { changed }
+      })
+    },
+    writeNew: async (files) => {
+      // Up to `inOrder` nothing waits: the call takes its place among the writes, and its copy of the bytes, before it returns.
+      const given = new Map<string, Uint8Array>()
+      for (const [path, data] of files) {
+        partsOf(path)
+        if (typeof data !== 'string' && !(data instanceof Uint8Array)) throw new TypeError(`writeNew recebe texto ou bytes: ${path}`)
+        if (given.has(path)) throw new TypeError(`writeNew recebeu o mesmo caminho duas vezes: ${path}`)
+        if ((typeof data === 'string' ? Buffer.byteLength(data) : data.byteLength) > SYNCED_FILE_MAX) throw Object.assign(tooBigError(SYNCED_FILE_MAX), { paths: [path] })
+        given.set(path, bytesOf(data))
+      }
+      return await inOrder(async () => {
+        const own = join(await folder(), SYNC_EXTENSIONS_DIR, id)
+        const pathOf = new Map<string, string>()
+        const all = [...given].map(([path, bytes]): NewFile => {
+          const file = join(own, ...path.split('/'))
+          pathOf.set(file, path)
+          return [file, bytes]
+        })
+        const ends = new Map<string, NewFileEnd>()
+        const pathsOf = (...which: NewFileEnd[]): string[] => all.filter(([file]) => which.includes(ends.get(file)!)).map(([file]) => pathOf.get(file)!)
+        const run = async (chunk: NewFile[], write: boolean): Promise<void> => {
+          for (const [i, end] of (await disk.createNew(chunk, write)).entries()) ends.set(chunk[i]![0], end)
+        }
+        /** Throws when a file holds other bytes or could not be read or written. */
+        const check = (): void => {
+          const written = pathsOf('written')
+          const others = pathsOf('other')
+          if (others.length > 0) {
+            const some = `${others.slice(0, 3).join(', ')}${others.length > 3 ? ` e mais ${others.length - 3}` : ''}`
+            throw Object.assign(new Error(`já existe com outro conteúdo: ${some}; nenhum arquivo que existe foi mudado, e ${written.length} foram criados`), { code: 'changed', paths: others, written })
+          }
+          for (const [file, end] of ends) {
+            if (typeof end === 'object') throw Object.assign(new Error(end.error.message), { name: end.error.name, code: end.error.code, paths: [pathOf.get(file)!], written })
+          }
+        }
+        for (const chunk of chunksOf(all)) await run(chunk, false)
+        check()
+        const missing = all.filter(([file]) => ends.get(file) === 'none')
+        const last = missing.at(-1) === all.at(-1) ? missing.splice(-1) : []
+        let unknown = false // an operation that did not answer may have written
+        try {
+          for (const chunk of [...chunksOf(missing), ...chunksOf(last)]) {
+            unknown = true
+            await run(chunk, true)
+            unknown = false
+            check()
+          }
+        } catch (e) {
+          throw unknown ? Object.assign(e as Error, { paths: [], written: pathsOf('written') }) : e
+        } finally { if (unknown || pathsOf('written').length > 0) changes?.written() }
+        return { written: pathsOf('written'), there: pathsOf('there') }
       })
     },
     appendLine: (path, line) => inOrder(async () => {

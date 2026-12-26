@@ -9,6 +9,7 @@ import type { Executor } from '../exec/executor.ts'
 import { changedError, retryBusy, tooBigError } from '../exec/atomic-write-async.ts'
 import { syncedList, type ListedFile } from '../exec/synced-list.ts'
 import { syncedLost } from '../exec/synced-lost.ts'
+import { syncedNew, type NewFile, type NewFileEnd } from '../exec/synced-new.ts'
 
 const missing = (e: unknown): boolean => (e as { code?: string } | undefined)?.code === 'ENOENT'
 let seq = 0
@@ -26,6 +27,8 @@ export interface SyncedDisk extends DaemonIo {
    * that would pass `max` bytes is left as it is and it rejects with `code: 'too-big'`.
    */
   appendLine(path: string, line: string, max: number): Promise<void>
+  /** Creates the files, several at a time and in no order, or (`write` false) only looks; what exists is never written over. One end per file. */
+  createNew(files: readonly NewFile[], write: boolean): Promise<NewFileEnd[]>
   /** Every file under `dir`, by path relative to it; empty when there is no such folder. */
   list(dir: string): Promise<ListedFile[]>
   /** Whether the remote of the sync folder `dir`, as last seen here, holds the bytes its file `path` ('/' separators) has now. */
@@ -43,6 +46,7 @@ export function createExecutorSyncedDisk(executor: Executor): SyncedDisk {
     readBytes: (path) => executor.run('readBytes', [path]),
     writeBytes: (path, bytes, was) => executor.run('writeBytesDir', was === undefined ? [path, bytes] : [path, bytes, was]),
     appendLine: async (path, line, max) => { await executor.run('appendLineDir', [path, line, max]) },
+    createNew: (files, write) => executor.run('syncedNew', [files, write]),
     list: (dir) => executor.run('syncedList', [dir]),
     isSent: (dir, path) => executor.run('syncedIsSent', [dir, path]),
     lost: (trash, sub, folder, settled) => executor.run('syncedLost', [trash, sub, folder, settled]),
@@ -130,4 +134,5 @@ export const fsSyncedDisk: SyncedDisk = {
   isSent: async () => false, // the question runs git, in the executor alone; the processes without one never act for an extension
   lost: syncedLost,
   list: syncedList,
+  createNew: syncedNew,
 }
