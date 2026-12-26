@@ -87,8 +87,7 @@ import { retentionDaysIn, retentionMsOf } from '../../app/shared/resource-life.t
 import { typingOf } from './door/typing.ts'
 import { countsAsTyping } from './door/user-presence.ts'
 import { isPaneAsker, parseAsker, type Asker } from './asker.ts'
-import { askerRefusal, askerRefusalMessage, BEING_PANE_EVENTS, BEING_PANE_RULES, madeByAgent, type AskerIdentity } from './asker-guard.ts'
-import { isBeingId } from './beings/id.ts'
+import { askerClassOf, askerRefusal, askerRefusalMessage, BEING_PANE_EVENTS, BEING_PANE_RULES, madeByAgent, type AskerIdentity } from './asker-guard.ts'
 import { bornOf, originOf, type OfBeing } from './beings/origin.ts'
 import { DoorError, type DoorSeams, type InputMark, type InputOrigin, type SlotCreateInput, type SlotPort } from './door/port.ts'
 
@@ -532,8 +531,8 @@ export async function startDaemon(opts: DaemonOptions): Promise<Daemon> {
   return d
 }
 
-/** The agent, or the being, that acts: undefined for the person and for one that proved nothing. */
-const agentIn = (who: AskerIdentity | undefined): string | undefined => who?.who === 'agent' ? who.slotId : who?.who === 'being' ? who.being : undefined
+/** The pane that acts, an agent's or a being's: undefined for the person and for one that proved nothing. */
+const agentIn = (who: AskerIdentity | undefined): string | undefined => who?.who === 'agent' ? who.slotId : who?.who === 'being' ? who.pane : undefined
 
 /** As the hello says it: for the client, a being is an agent. */
 const actsAs = ({ who }: AskerIdentity): 'person' | 'agent' | 'unproven' => who === 'being' ? 'agent' : who
@@ -782,6 +781,7 @@ class DaemonImpl implements Daemon {
         const slot = this.slotMap.get(slotId)
         return slot ? this.stateOf(slot) : undefined
       },
+      actingBeing: (slotId) => this.beingActing(slotId),
       paintedAt: (slotId) => this.slotMap.get(slotId)?.attention.lastPaintAt,
       list: () => this.slots(),
       isAlive: (slotId) => {
@@ -2739,6 +2739,12 @@ class DaemonImpl implements Daemon {
     const sight = client.asker && this.sightOf(client)
     if (client.asker && asker && !this.withinAskerReach(client, client.asker, asker, msg, sight)) return
     const byAgent = agentIn(asker) !== undefined
+    if (asker?.who === 'being' && typeof (msg as { id?: unknown }).id === 'number') {
+      // What only the person's power lets it do leaves its author in the log.
+      const cls = askerClassOf(msg as Record<string, unknown>)
+      const on = (msg as { slotId?: unknown }).slotId
+      if (cls === 'person' || ((cls === 'pane' || cls === 'pane-open-close') && on !== asker.pane)) this.log(`${msg.t}${typeof on === 'string' ? ` on slot ${on.slice(0, 64)}` : ''} by ${asker.being} in slot ${asker.pane}`)
+    }
     if (msg.t === 'input') {
       const arrive = msg.probe ? stamp() : 0 // line received: the first daemon stamp
       const slot = typeof msg.slotId === 'string' ? this.slotMap.get(msg.slotId) : undefined
@@ -2799,29 +2805,51 @@ class DaemonImpl implements Daemon {
    * Whose acts are those of a pane that proved itself: an agent's pane is that agent; a shell is the person, unless an agent
    * created it (whoever types there), used it since the person last did, or commands it now with the hand: then it is that agent.
    * Nobody, once that agent's pane is gone, or when they are more than one (each would borrow the other's panes).
-   * A shell that comes from a being: opened by an agent, it is that agent; else it is the being, when the being has the person's
-   * power and no one else used the shell, and the pane alone when it has not.
+   * A pane that comes from a being with the person's power acts with it, whatever its kind, unless someone who does not come
+   * from that being used the shell; `pane` is the agent that opened the shell, else the pane itself. Of a being without that power,
+   * a shell no agent opened is itself alone.
    */
   private actorOf(slot: Slot, depth = 0): AskerIdentity {
     const { slotId, agent, creator } = slot.meta
-    if (agent !== 'shell') return { who: 'agent', slotId }
     const origin = originOf(slot.meta)
+    const total = origin !== undefined && this.door.isolated?.(origin) === false
+    if (agent !== 'shell') return total ? { who: 'being', being: origin, pane: slotId } : { who: 'agent', slotId }
     const maker = creator?.slotId !== undefined ? this.slotMap.get(creator.slotId) : undefined
-    if (origin !== undefined && this.door.isolated?.(origin) !== false && (!maker || maker.meta.agent === 'shell')) return { who: 'agent', slotId }
-    const agentOf = (id: string | undefined): string | undefined => {
-      if (id !== undefined && id === origin) return id // its creator: a being with the person's power
-      const from = id !== undefined && depth < 8 ? this.slotMap.get(id) : undefined
-      const by = from ? this.actorOf(from, depth + 1) : undefined
-      return agentIn(by)
-    }
     const commander = this.door.commanderOf?.(slotId)
     const users = [...(slot.meta.usedByAgents ?? []), ...(commander !== undefined ? [commander] : [])]
+    const byAgent = maker !== undefined && maker.meta.agent !== 'shell'
+    if (total) {
+      const foreign = users.some((id) => id !== origin && id !== slotId && originOf(this.slotMap.get(id)?.meta) !== origin)
+      return foreign ? { who: 'unproven', why: 'two-agents' } : { who: 'being', being: origin, pane: byAgent ? maker.meta.slotId : slotId }
+    }
+    if (origin !== undefined && !byAgent) return { who: 'agent', slotId }
+    const actors = new Map<string | undefined, AskerIdentity>()
+    const agentOf = (id: string | undefined): string | undefined => {
+      const from = id !== undefined && depth < 8 ? this.slotMap.get(id) : undefined
+      const by = from ? this.actorOf(from, depth + 1) : undefined
+      if (by) actors.set(agentIn(by), by)
+      return agentIn(by)
+    }
     const ids = [...(madeByAgent(creator) ? [creator.slotId] : []), ...(origin === undefined ? users : users.filter((id) => id !== origin && id !== slotId))]
     if (ids.length === 0) return { who: 'person' }
     const by = [...new Set(ids.map(agentOf))]
     if (by.includes(undefined)) return { who: 'unproven', why: 'agent-gone' }
-    if (by.length === 1 && isBeingId(by[0]!)) return { who: 'being', being: by[0]!, shell: slotId }
+    const only = by.length === 1 ? actors.get(by[0]) : undefined
+    if (only?.who === 'being') return only
     return by.length === 1 ? { who: 'agent', slotId: by[0]!, shell: slotId } : { who: 'unproven', why: 'two-agents' }
+  }
+
+  private beingActing(slotId: string): string | undefined {
+    const slot = this.slotMap.get(slotId)
+    const who = slot && this.actorOf(slot)
+    return who?.who === 'being' ? who.being : undefined
+  }
+
+  /** The name what the pane makes is signed with: its own, after the being's when it acts with the power of one. */
+  private signatureOf(slotId: string): string | undefined {
+    const own = this.slotMap.get(slotId)?.meta.name
+    const being = this.beingActing(slotId)
+    return being === undefined ? own : `${this.door.beingName?.(being) ?? being}, na guia ${own ?? slotId}`
   }
 
   /** The one guard of what a pane asks through the pipe: a refusal answers `door-denied` to a request and drops a keystroke. Logs the type and the slot alone. */
@@ -2985,7 +3013,7 @@ class DaemonImpl implements Daemon {
         if (req.desk !== undefined && (typeof req.desk !== 'string' || !req.desk)) throw new RequestError('bad-request', 'desk inválido')
         if (req.slotId !== undefined && (typeof req.slotId !== 'string' || !req.slotId || (req.key !== undefined && typeof req.key !== 'string'))) throw new RequestError('bad-request', 'identidade inválida')
         const asker = isPaneAsker(client.asker) ? client.asker : (req.slotId !== undefined ? { slotId: req.slotId, ...(req.key !== undefined ? { key: req.key } : {}) } : undefined)
-        const request = () => this.door.deskRequest!(req.desk as string | undefined, asker, auto, who?.who === 'agent' ? who.slotId : undefined)
+        const request = () => this.door.deskRequest!(req.desk as string | undefined, asker, auto, who?.who === 'agent' ? who.slotId : who?.who === 'being' && this.slotMap.get(who.pane)?.meta.agent !== 'shell' ? who.pane : undefined)
         const placed = this.door.deskRequest ? (sight !== undefined && this.door.within ? this.door.within(sight, request) : request()) : req.desk !== undefined ? { paneRequest: { deskId: req.desk } } : undefined
         const slot = await this.createSlot(req, placed ? { paneRequest: placed.paneRequest } : undefined, who)
         placed?.opened?.()
@@ -3277,7 +3305,7 @@ class DaemonImpl implements Daemon {
         const handler = this.door.requestHandler(t)
         if (!handler) throw new RequestError('bad-request', `mensagem desconhecida: ${t}`)
         const who = client.asker ? this.identityOf(client.asker) : undefined
-        const as = who?.who === 'being' ? { as: { id: who.being, name: this.door.beingName?.(who.being) ?? who.being, shell: who.shell } } : {}
+        const as = who?.who === 'being' ? { as: { id: who.being, pane: who.pane } } : {}
         const answer = () => handler(req as unknown as { t: string; id: number } & Record<string, unknown>, { client: client.kind, conn: client.conn, ...as })
         const body = await (sight !== undefined && this.door.within ? this.door.within(sight, answer) : answer())
         return { ...body, t: 'ok', id }
@@ -3299,12 +3327,12 @@ class DaemonImpl implements Daemon {
     return client.asker && client.ofBeing !== undefined ? { id: client.ofBeing, isolated: false } : undefined
   }
 
-  /** Who signs a process act: a pane that comes from a being is itself, whatever the message says; one that acts as the being, the being. */
+  /** Who signs a process act: a pane that comes from a being is itself, whatever the message says; one that acts with the power of a being says both. */
   private byOf(client: Client, sight: string | undefined, said: ProcBy | undefined): ProcBy | undefined {
     const { asker } = client
     const who = asker && this.identityOf(asker)
     if (sight === undefined && who?.who !== 'being') return said
-    const label = who?.who === 'being' ? this.door.beingName?.(who.being) ?? who.being : isPaneAsker(asker) ? said?.as : sight
+    const label = who?.who === 'being' ? this.signatureOf(who.pane) : isPaneAsker(asker) ? said?.as : sight
     return { ...(isPaneAsker(asker) ? { slotId: asker.slotId } : {}), ...(label !== undefined ? { as: label } : {}) }
   }
 
@@ -3368,10 +3396,11 @@ class DaemonImpl implements Daemon {
     const acting = door?.createdBy
     const id = acting ? acting.slotId : typeof askerId === 'string' ? askerId : undefined
     const asker = id ? this.slotMap.get(id) : undefined
-    if (acting) return { kind: 'agent', ext: acting.ext, ...(id ? { slotId: id } : {}), ...(asker?.meta.name ? { name: asker.meta.name } : {}) }
+    const named = (slotId: string | undefined): { name?: string } => { const name = slotId === undefined ? undefined : this.signatureOf(slotId); return name ? { name } : {} }
+    if (acting) return { kind: 'agent', ext: acting.ext, ...(id ? { slotId: id } : {}), ...named(id) }
     const by = who ?? (asker ? this.actorOf(asker) : undefined)
     if (!by || by.who === 'person') return { kind: 'person' }
-    if (by.who === 'being') return { kind: 'agent', ext: 'cli', slotId: by.being, name: this.door.beingName?.(by.being) ?? by.being }
+    if (by.who === 'being') return { kind: 'agent', ext: 'cli', slotId: by.pane, ...named(by.pane) }
     const agent = by.who === 'agent' ? this.slotMap.get(by.slotId) : undefined
     return { kind: 'agent', ext: 'cli', ...(agent ? { slotId: agent.meta.slotId, ...(agent.meta.name ? { name: agent.meta.name } : {}) } : {}) }
   }

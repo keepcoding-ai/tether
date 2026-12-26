@@ -283,6 +283,12 @@ export class DoorHost implements DoorSeams {
 
   beingName(beingId: string): string { return this.beings?.registry.get(beingId)?.name ?? beingId }
 
+  /** The being with whose power, the person's, this slot acts now. */
+  actingBeing(slotId: string): { id: string; name: string } | undefined {
+    const id = (this.beings?.registry.size ?? 0) > 0 ? this.portRef?.actingBeing?.(slotId) : undefined
+    return id === undefined ? undefined : { id, name: this.beingName(id) }
+  }
+
   /** A few lookups; with no being registered, the slot's own meta alone. */
   isolatedIn(slotId: string): string | undefined {
     const port = this.portRef
@@ -394,7 +400,9 @@ export class DoorHost implements DoorSeams {
       deciding: () => this.decisions.open,
       onDeciding: (settle) => own.add(this.decisions.guard(ext, settle)),
     }
-    const reach: DoorReach = {
+    // `actingBeing` is for the tether's own extension: outside the versioned API.
+    const reach: DoorReach & Pick<DoorHost, 'actingBeing'> = {
+      actingBeing: (slotId) => this.actingBeing(slotId),
       teach: (kind, resolver) => own.add(this.reach.teach(kind, resolver)),
       sees: (beingId, target) => this.reach.sees(beingId, target),
       current: () => this.reach.current(),

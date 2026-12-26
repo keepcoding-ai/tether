@@ -2,7 +2,6 @@
 // the two request handlers below) and, in slice D5, as a tool of the `tether` MCP server (which reads this same registry).
 // The handler always runs inside tetherd and learns who called through `VerbCaller`.
 import { toDisposable, type IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
-import { beingCaller } from '../beings/caller.ts'
 import type { SlotState } from '../protocol.ts'
 import { DoorError, type DoorReplyBody, type DoorRequestHandler } from './port.ts'
 import { Reach } from './reach.ts'
@@ -131,11 +130,8 @@ export class VerbRegistry {
     })),
   })
 
-  /**
-   * `verb`: runs one in the name of a slot. No key, or a wrong one, still runs it, with `proven: false`. A shell that acts as a
-   * being (`ctx.as`) calls what is offered to beings as that being, and the rest as the pane it is.
-   */
-  readonly handleRun: DoorRequestHandler = async (req, ctx): Promise<DoorReplyBody> => {
+  /** `verb`: runs one in the name of a slot. No key, or a wrong one, still runs it, with `proven: false`. */
+  readonly handleRun: DoorRequestHandler = async (req): Promise<DoorReplyBody> => {
     const { ns, name, slotId, key, args } = req as { ns?: unknown; name?: unknown; slotId?: unknown; key?: unknown; args?: unknown }
     if (typeof ns !== 'string' || typeof name !== 'string') throw new DoorError('bad-request', 'verb precisa de ns e name')
     if (typeof slotId !== 'string' || slotId === '') throw new DoorError('bad-request', 'verb precisa de slotId')
@@ -145,7 +141,6 @@ export class VerbRegistry {
     if (entry.verb.beings !== true && this.within(slotId) !== undefined) throw unknownVerb(ns, name)
     const state = this.reach.hides('pane', slotId) ? undefined : this.opts.stateOf(slotId)
     if (!state) throw new DoorError('unknown-slot', `slot desconhecido: ${slotId}`)
-    if (ctx.as?.shell === slotId && entry.verb.beings === true) return { verb: await this.run(entry, { ...beingCaller(ctx.as), via: 'cli' }, (args ?? {}) as Record<string, unknown>) }
     const proven = this.opts.keys.verify(slotId, typeof key === 'string' ? key : undefined)
     return { verb: await this.run(entry, { slotId, state, via: 'cli', proven }, (args ?? {}) as Record<string, unknown>) }
   }

@@ -46,7 +46,7 @@ export function beingRequests(deps: BeingRequestsDeps): [string, DoorRequestHand
     const named = reachIn(req)
     return Object.keys(named).length > 0 ? named : TOTAL
   }
-  const who = ({ as }: Ctx): string => as ? `o ser ${as.id}` : 'a pessoa'
+  const who = ({ as }: Ctx): string => as ? `o ser ${as.id}, na guia ${as.pane},` : 'a pessoa'
   const said = ({ desks, house }: BeingReach): string => `mesas=${desks} casa=${house}`
 
   return [

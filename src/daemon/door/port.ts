@@ -69,6 +69,8 @@ export interface SlotPort {
   isAlive(slotId: string): boolean
   /** The slot's live meta (mutate it, then `saveMeta`); undefined for an unknown slot. */
   meta(slotId: string): SlotMeta | undefined
+  /** The being with whose power, the person's, the slot acts now (asker-guard.ts); undefined: it has only its own. A few lookups. */
+  actingBeing?(slotId: string): string | undefined
   /** Writes the slot's meta as it is in memory and waits until it is on disk. */
   saveMeta(slotId: string): Promise<void>
   /** The slot's attention was seen: clears the core's `done`/`waiting` (what the pipe's `seen` does) and sends the state. */
@@ -94,8 +96,8 @@ export interface DoorRequestContext {
   client: string | undefined
   /** The asking connection's number in this tetherd (absent outside the pipe). */
   conn?: number
-  /** The being the connection acts as, with the person's power (a shell of a being of total reach). Absent: whoever `client` is. */
-  as?: { id: string; name: string; shell: string }
+  /** The being whose power, the person's, the connection acts with, and the pane that acts. Absent: whoever `client` is. */
+  as?: { id: string; pane: string }
 }
 
 /** The `ok` reply's fields, without `t` and `id` (the server adds them). */

@@ -10,8 +10,8 @@
 //
 // A pane that comes from a being (beings/origin.ts), at any depth, has the sight of that being while the being lacks the person's
 // power: BEING_PANE_RULES says, for every message, how it is answered then. That holds also for a pane whose key proves
-// nothing and for a process it registered. A shell of a being that has the person's power acts as that being; an agent's pane
-// keeps the rules of an agent, and so does a shell an agent opened.
+// nothing and for a process it registered. While the being has the person's power, a pane of any kind that comes from it has it too,
+// once its key proves it.
 //
 // Naming this same home by another path in a recipe or an environment is deliberate forging, as clearing it is. Launch profiles are
 // free to agents: what a profile runs in a pane the person starts counts as hers.
@@ -119,9 +119,10 @@ export function askerClassOf(msg: Record<string, unknown>): AskerClass | undefin
 /**
  * Who the connection is right now: asked again at every message, since a key can be revoked and a pane given in between.
  * `shell`: the shell pane the agent acts through (it created the shell, used it, or commands it with the hand). `why`: what an unproven one lacks, for its message.
- * `being`: a shell of a being that has the person's power; what it does is signed by the being.
+ * `being`: a pane that comes from a being with the person's power, or a shell that acts as one. `pane` is the one that acts (the
+ * agent's, for a shell an agent opened or uses) and stays the author of what it makes, with the being's name beside its own.
  */
-export type AskerIdentity = { who: 'person' } | { who: 'being'; being: string; shell: string } | { who: 'agent'; slotId: string; shell?: string } | { who: 'unproven'; why?: UnprovenWhy }
+export type AskerIdentity = { who: 'person' } | { who: 'being'; being: string; pane: string } | { who: 'agent'; slotId: string; shell?: string } | { who: 'unproven'; why?: UnprovenWhy }
 export type UnprovenWhy = 'shell-ended' | 'agent-gone' | 'two-agents' | 'agent-process'
 
 /** Whether an agent may act on a pane that is not its own: `ok`, or why not. */
