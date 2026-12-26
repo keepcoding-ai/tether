@@ -16,7 +16,7 @@ export const KIND_WORDS: Record<SecretKind, string> = {
   'senha-escrita': 'parece uma senha escrita por extenso',
 }
 
-export const HIDDEN = '[segredo guardado só nesta máquina]'
+export const HIDDEN = '[segredo guardado só na máquina de origem]'
 
 export interface SecretFinding { kind: SecretKind; start: number; end: number; sure: boolean }
 

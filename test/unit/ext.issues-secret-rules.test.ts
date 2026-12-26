@@ -67,6 +67,10 @@ test('hiding replaces each finding and leaves nothing to find', () => {
   assert.equal(hideSecrets(text, secretsIn(text).filter(f => f.sure)), `um ${HIDDEN} e senha=${fake} fim`)
 })
 
+test('what is put in the place of a secret is never found, wherever it stands', () => {
+  for (const before of ['senha=', 'senha: ', 'password="', '{"token":"', 'https://u:', 'Bearer ', "secret = '"]) for (const end of ['', ' fim', '"', "'", '@h.com/x']) assert.deepEqual(secretsIn(before + HIDDEN + end), [], before)
+})
+
 test('a finding never carries the text, and every kind has words', () => {
   assert.deepEqual(Object.keys(secretsIn(`senha=${fake}`)[0]!).sort(), ['end', 'kind', 'start', 'sure'])
   for (const kind of ['chave-privada', 'token', 'senha-em-endereco', 'senha-escrita'] satisfies SecretKind[]) assert.match(KIND_WORDS[kind], /^parece /)
