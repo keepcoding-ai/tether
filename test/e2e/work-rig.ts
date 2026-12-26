@@ -15,6 +15,7 @@ import { DaemonClient } from '../../src/daemon/client.ts'
 import type { SlotState, SlotWorkItem } from '../../src/daemon/protocol.ts'
 import { resolveClaudeCommand } from '../../src/exec/ops-agents.ts'
 import { HostClient } from '../../src/procd/client.ts'
+import { procdPipePath } from '../../src/procd/protocol.ts'
 import { claim, killOwned } from '../kill.ts'
 import { openSlot, pidAlive } from './daemon-driver.ts'
 import type { Terminal } from './harness.ts'
@@ -187,9 +188,13 @@ export class Rig {
     } catch { /* daemon gone */ }
     const host = await HostClient.ping(this.ptydPipe, this.home).catch(() => undefined)
     if (host) this.seen.add(host.pid)
+    // The process host exists only once a process was started through this tetherd, and outlives it too. Its pipe comes from this
+    // daemon's alone (no environment: this test may run inside a tether whose own host is named there).
+    const procd = await HostClient.ping(procdPipePath(this.pipe, this.home, {}), this.home).catch(() => undefined)
+    if (procd) this.seen.add(procd.pid)
     try { await this.client.request({ t: 'shutdown' }) } catch { /* gone */ }
     try { this.client.close() } catch { /* gone */ }
-    // The pane host outlives its daemon by design: only the daemon is waited for.
+    // The hosts outlive their daemon by design: only the daemon is waited for.
     const daemon = this.client?.hello.pid
     for (const end = Date.now() + 15_000; daemon && pidAlive(daemon) && Date.now() < end; await sleep(100));
     for (const pid of [...this.seen].reverse()) {
