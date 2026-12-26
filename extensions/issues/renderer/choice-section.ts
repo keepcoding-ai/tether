@@ -463,7 +463,7 @@ export class ChoiceSection {
     this.count.hidden = n === '0'
     this.count.setAttribute('aria-label', `${n} para escolher`)
     this.paintLine()
-    const els = this.cards.map((c) => c.el)
+    const els: HTMLElement[] = this.cards.map((c) => c.el)
     for (const e of [...this.list.children]) if (!els.includes(e as HTMLElement)) e.remove()
     // Only what is out of place moves: the card with the keyboard in it stays in the page.
     els.forEach((e, i) => { if (this.list.children[i] !== e) this.list.insertBefore(e, this.list.children[i] ?? null) })
