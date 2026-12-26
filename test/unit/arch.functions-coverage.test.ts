@@ -26,6 +26,7 @@ import { registerBoardVerbs } from '../../extensions/boards/daemon/verbs.ts'
 import { registerChannelRequests } from '../../extensions/channels/daemon/requests.ts'
 import { registerVerbs as registerChannelVerbs } from '../../extensions/channels/daemon/verbs.ts'
 import { paneCommands } from '../../extensions/channels/renderer/pane-commands.ts'
+import { registerContextVerb } from '../../extensions/context/daemon.ts'
 import { registerEffortRequests } from '../../extensions/efforts/daemon/requests.ts'
 import { registerEffortVerbs } from '../../extensions/efforts/daemon/verbs.ts'
 import { registerVerbs as registerAgentVerbs } from '../../extensions/for-agents/daemon/verbs.ts'
@@ -44,7 +45,9 @@ import { SlotKeys } from '../../src/daemon/door/slot-key.ts'
 import type { VerbContribution } from '../../src/daemon/door/types.ts'
 import { VerbRegistry } from '../../src/daemon/door/verbs.ts'
 import { beingFunctions } from '../../src/daemon/functions/beings.ts'
+import { paneFunctions } from '../../src/daemon/functions/panes.ts'
 import { processFunctions } from '../../src/daemon/functions/processes.ts'
+import { profileFunctions } from '../../src/daemon/functions/profiles.ts'
 import { FunctionRegistry } from '../../src/daemon/functions/registry.ts'
 
 const ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '..', '..')
@@ -75,7 +78,7 @@ const COMMANDS = listed([
     frame.focus.left frame.focus.right frame.focus.above frame.focus.below pane.request`],
   ['covered: agents.restart', 'pane.restart'],
   ['gap: only the active pane is kept from being suspended, or allowed again', 'pane.no-suspend pane.allow-suspend'],
-  ['gap: only the active pane is marked unread or read', 'pane.mark-unread pane.mark-read'],
+  ['covered: pane.unread', 'pane.mark-unread pane.mark-read'],
   ['gap: the way a pane or a frame shows itself changes only for the active one', `
     pane.details frame.toggle-collapse frame.toggle-maximize group.view-tabs group.view-vertical group.view-horizontal`],
   ['deliberate: it fills the person\'s clipboard; the id and the folder of a pane are in agents.list', 'pane.copy-link pane.copy-folder'],
@@ -87,7 +90,7 @@ const COMMANDS = listed([
   ['deliberate: there is one of it, and its `when` only asks whether it is there', 'peek.close sidebar.left.toggle sidebar.right.toggle'],
   ['gap: only the current pad is moved or put back', 'pad.move-to-other-side pad.reset-location'],
   ['gap: only the project of the active pane is unpinned', 'workspace.toggle-pin'],
-  ['gap: no function creates, edits or deletes a launch profile', 'profiles.manage'],
+  ['covered: profile.list, profile.save, profile.delete', 'profiles.manage'],
   ['covered: command.sessions.search, command.pane.close, command.pane.hibernate, command.pane.asleep, command.pause.start', 'sessions.menu sessions.manage'],
   // ----- extensions -----
   ['deliberate: its argument is the pill\'s own, for opening without closing', 'efforts.open-workbench'],
@@ -152,12 +155,10 @@ const REQUESTS = listed([
   ['covered: agents.label', 'set-slot-labels'],
   ['covered: command.pane.switch-profile', 'set-profile'],
   ['covered: command.daemon.restart, command.app.quit-all', 'shutdown'],
-  ['gap: the emblem and the color of a pane', 'set-slot-identity'],
-  ['gap: marking a pane unread, by its id', 'unseen'],
+  ['covered: pane.identity', 'set-slot-identity'],
+  ['covered: pane.unread', 'unseen'],
   // ----- the house -----
-  ['gap: the launch profiles are neither listed nor changed', 'profiles-list profile-save profile-delete'],
-  ['gap: a pause under way is not read, left by one pane, cancelled, resumed nor given more time', 'pause-get pause-remove pause-cancel pause-resume pause-more-answer'],
-  ['gap: the patrol of a pane is not read, set nor turned off', 'ronda-get ronda-set ronda-off'],
+  ['covered: profile.list', 'profiles-list'],
   ['gap: the numbers of the performance ruler; command.perf.show only opens the screen', 'perf'],
   ['gap: the output of a process is not read', 'proc-attach'],
   ['gap: the problems of the processes, and the answer to one', 'proc-problems proc-problem'],
@@ -167,19 +168,10 @@ const REQUESTS = listed([
   ['deliberate: the person\'s answer to what was asked of her; given by an agent it would mean nothing', 'core/ask:items core/ask:answer'],
   ['covered: channels.read', 'channels/history'],
   ['covered: agents.interrupt', 'channels/interrupt'],
-  ['gap: the star of a channel', 'channels/star'],
-  ['gap: the reserved conversation of a channel', 'channels/reserve channels/unreserve'],
-  ['gap: sharing speeches of a channel with another', 'channels/share'],
-  ['gap: editing and deleting a speech', 'channels/edit channels/delete'],
-  ['gap: the pinned speeches of a channel', 'channels/pin channels/unpin channels/pins'],
   ['deliberate: what the person has seen, and what waits for her eyes', 'channels/asks channels/marks channels/seen issues/seen issues/vision-seen'],
   ['deliberate: plumbing, what follows a desk that changed its id, and whose each desk is', 'issues/desk-rehome issues/desk-owners'],
   ['covered: issues.read', 'issues/activity'],
-  ['gap: the path of an attachment of an issue on the disk', 'issues/path'],
-  ['gap: putting back the vision of an issue as it was', 'issues/vision-restore'],
   ['covered: agents.send', 'issues/discuss'],
-  ['gap: deleting a board', 'boards/remove'],
-  ['gap: ending or taking back the delivery of a board to an agent', 'boards/hands'],
   ['covered: boards.read, issues.list', 'boards/issues boards/more boards/handstate boards/folders'],
   ['covered: issues.read', 'boards/peek'],
   ['covered: issues.set, issues.close, issues.reopen, issues.resolve, issues.approve, issues.return', 'boards/act'],
@@ -189,7 +181,6 @@ const REQUESTS = listed([
   ['gap: the control of the computer is not read, paused, resumed nor taken from an agent', 'computer/status computer/pause computer/resume computer/stopTurn'],
   ['gap: the sessions of computer use are not read, closed, reopened, deleted nor given back', `
     computer/log computer/shot computer/export computer/resources computer/sessions computer/restore computer/empty computer/release computer/close computer/reopen`],
-  ['gap: what fills the context of an agent; agents.context gives only the measure', 'context/head'],
   ['deliberate: plumbing, the app\'s answers and the desk panes that come back', 'for-agents/hibernated for-agents/resume-panes for-agents/touch'],
   ['covered: command.for-agents.take, command.for-agents.return, command.for-agents.keep, agents.revoke; the commands carry their own gap', 'for-agents/gesture'],
   ['deliberate: plumbing, the feed of the Direto to the view that shows it', 'for-agents/direct.open for-agents/direct.close'],
@@ -209,7 +200,7 @@ const REQUESTS = listed([
     regency/tree.publish regency/act.take regency/act.done regency/shot`],
   ['covered: agents.list', 'regency/tree.read'],
   ['gap: reopening and forgetting a closed session by its id; the other acts have functions', 'regency/act'],
-  ['gap: the profiles there are to create with', 'regency/create.options'],
+  ['covered: profile.list', 'regency/create.options'],
   ['gap: the access from afar and its devices; command.remote.devices.show only opens the screen', `
     remote/remote.status remote/remote.on remote/remote.off remote/device.list remote/device.revoke remote/device.scopes remote/session.end`],
   ['deliberate: a device is paired by the person, who compares the code on both screens', 'remote/pair.begin remote/pair.sas remote/pair.cancel remote/pair.state'],
@@ -221,6 +212,7 @@ const REQUESTS = listed([
 const FIELDS = listed([
   ['deliberate: the name of a desk that does not exist yet', 'command.regency.create#newDesk'],
   ['deliberate: how hard the model thinks, not a unit of work', 'agents.open#effort'],
+  ['deliberate: the engine a profile starts, not an agent that is there', 'profile.save#agent'],
   ['deliberate: how far a being reaches, not a desk', 'being.add#desks being.reach#desks'],
   ['deliberate: a name written on the card of a process, which gives no access to who bears it', 'proc.list#owner proc.start#note.owner proc.note#note.owner proc.adopt#note.owner'],
   ['deliberate: a path on the disk, and the pill of the workbench: nothing the reach knows', 'command.explorer.reveal#arg command.efforts.open-workbench#arg'],
@@ -258,6 +250,7 @@ const VERB_CHECKS: Readonly<Record<string, readonly [file: string, piece: string
   'agents#from': ['extensions/for-agents/daemon/verbs/open.ts', 'deps.store.commandsDesk(caller.slotId, cameFrom)'],
   'agents#desk': DESK_OF_DOOR,
   'desks#desk': ['extensions/for-agents/daemon/verbs/hibernate.ts', 'deps.store.commandsDesk(caller.slotId, d.id)'],
+  'context#pane': ['extensions/context/daemon.ts', "api.reach.sees(caller.being.id, { kind: 'pane', id: pane })"],
   'pause#pane': ['extensions/pause/daemon.ts', "sees(caller.being.id, { kind: 'pane', id: pane })"],
 }
 
@@ -289,11 +282,12 @@ registerBoardVerbs(doorOf('boards'), never)
 registerBoardRequests(doorOf('boards'), never)
 registerAgentVerbs(doorOf('for-agents'), { store: standIn(), gate: standIn() })
 activatePause(doorOf('pause'))
+registerContextVerb(doorOf('context'))
 new AskQueue(doorOf('core')).register({ add: (d: unknown) => d } as never)
 
 /** The files that register verbs: each one was called above. */
 const VERB_SITES = [
-  'extensions/boards/daemon/verbs.ts', 'extensions/channels/daemon/verbs.ts', 'extensions/efforts/daemon/verbs.ts', 'extensions/for-agents/daemon/verbs.ts',
+  'extensions/boards/daemon/verbs.ts', 'extensions/channels/daemon/verbs.ts', 'extensions/context/daemon.ts', 'extensions/efforts/daemon/verbs.ts', 'extensions/for-agents/daemon/verbs.ts',
   'extensions/issues/daemon/verbs.ts', 'extensions/pause/daemon.ts', 'src/daemon/ask.ts',
 ]
 /** The files that register requests by a name kept in a variable: called above, or the names they go through. */
@@ -384,7 +378,7 @@ teachCore(reach, {
 const verbRegistry = new VerbRegistry({ keys: new SlotKeys(), stateOf: () => undefined, reach })
 for (const { ext, verb } of verbs) verbRegistry.register(ext, verb)
 const registry = new FunctionRegistry({ verbs: verbRegistry, reach, log: () => {} })
-const coreFunctions = [...processFunctions(async () => ({})), ...beingFunctions({ registry: () => undefined, home: ROOT, total: () => true, log: () => {} })]
+const coreFunctions = [...processFunctions(async () => ({})), ...beingFunctions({ registry: () => undefined, home: ROOT, total: () => true, log: () => {} }), ...profileFunctions(standIn()), ...paneFunctions(standIn())]
 registry.declare(coreFunctions)
 const refused = (['main', 'window'] as const).flatMap((host) => {
   const functions: FunctionInfo[] = host === 'window' ? commands.map(commandFunction) : mainFunctions.map(({ run: _run, ...f }) => ({ ...f, host }))
