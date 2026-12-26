@@ -11,6 +11,7 @@ import { fsIo } from '../../src/daemon/ext-io.ts'
 import type { SlotWorkItem } from '../../src/daemon/protocol.ts'
 import { failOf, type VerbDef, type VerbDeps } from '../../extensions/for-agents/daemon/verbs/common.ts'
 import { createWorkVerb, workVerb } from '../../extensions/for-agents/daemon/verbs/work.ts'
+import { openOutput } from '../../extensions/for-agents/daemon/verbs/work-output.ts'
 import { ownersOnly } from './ext.for-agents-fake-store.ts'
 import { tempDirs } from './tmp.helpers.ts'
 
@@ -222,6 +223,24 @@ describe('for-agents: work', () => {
       assert.equal(data(await run()).unread[0]!.why, NO_PATH, output)
     }
     assert.deepEqual(disk, [])
+  })
+
+  test('openOutput: the path, then what it resolves to, then the file, in this order; a refusal stops there', async () => {
+    const calls: string[] = []
+    const good = join(tasks, 'b1.output')
+    const io = (real: string, isFile = true) => ({
+      realpath: async (p: string) => { calls.push(`realpath:${p}`); return real },
+      stat: async (p: string) => { calls.push(`stat:${p}`); return { size: 7, mtimeMs: now, isFile } },
+    }) as unknown as Parameters<typeof openOutput>[0]
+    assert.deepEqual(await openOutput(io(good), '//servidor.invalid/s/tasks/b1.output', 'b1'), { why: NO_PATH })
+    assert.ok((await openOutput(io(good), undefined, 'b1')).why)
+    assert.deepEqual(calls, [])
+    assert.deepEqual(await openOutput(io(join(home, 'fora', 'b1.output')), good, 'b1'), { why: NO_PATH })
+    assert.deepEqual(calls.splice(0), [`realpath:${good}`])
+    const real = join(home, 'outro', 'tasks', 'b1.output')
+    assert.deepEqual(await openOutput(io(real), good, 'b1'), { path: real, size: 7, lastSign: new Date(now).toISOString() })
+    assert.deepEqual(calls, [`realpath:${good}`, `stat:${real}`])
+    assert.deepEqual(await openOutput(io(good, false), good, 'b1'), { why: 'não consegui ler a saída' })
   })
 
   test('a junction that leads elsewhere is not read', async () => {

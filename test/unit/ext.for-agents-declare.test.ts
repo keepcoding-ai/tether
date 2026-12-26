@@ -14,7 +14,8 @@ import { registerVerbs } from '../../extensions/for-agents/daemon/verbs.ts'
 import { failOf, type VerbDef, type VerbDeps } from '../../extensions/for-agents/daemon/verbs/common.ts'
 import { declareVerb } from '../../extensions/for-agents/daemon/verbs/declare.ts'
 import { createWorkVerb } from '../../extensions/for-agents/daemon/verbs/work.ts'
-import { StepCounts, type StepCount } from '../../extensions/for-agents/daemon/verbs/work-steps.ts'
+import { openOutput } from '../../extensions/for-agents/daemon/verbs/work-output.ts'
+import { dropPlans, onPlansChanged, readPlans, StepCounts, type StepCount } from '../../extensions/for-agents/daemon/verbs/work-steps.ts'
 import { ownersOnly } from './ext.for-agents-fake-store.ts'
 import { doorFor } from './not-proven-rig.ts'
 import { tempDirs } from './tmp.helpers.ts'
@@ -189,6 +190,71 @@ describe('for-agents: declare', () => {
     const count = (): Promise<StepCount> => counts.count(io, PANE, 'b1', out, { total: 5, marks: ['ok '], at: 't' })
     assert.deepEqual((await Promise.all([count(), count()])).map((c) => c.done), [2, 2])
     assert.deepEqual(reads, [{ from: 0, bytes: 10 }])
+  })
+
+  test('another reader with the same counts: at the same time the bytes are read once, and later each reads only what is new', async () => {
+    await declared(5, 'ok ')
+    writeFileSync(out, 'ok 1\nok 2\n')
+    const counts = new StepCounts()
+    reader = createWorkVerb({ now: () => now, counts })
+    // As the clock does it: the same declarations, the same door to the output, the same counts.
+    const clock = async (): Promise<number> => {
+      const p = (await readPlans(deps.api, PANE)).get('b1')!
+      const { path } = await openOutput(io, out, 'b1')
+      return (await counts.count(io, PANE, 'b1', path!, p)).done
+    }
+    // The first read is held until both have asked for the count.
+    const real = { readRange: io.readRange, count: counts.count.bind(counts) }
+    let asked = 0
+    const both = Promise.withResolvers<void>()
+    counts.count = (...a) => { if (++asked === 2) both.resolve(); return real.count(...a) }
+    io.readRange = async (path, from, max) => { if (path.endsWith('.output')) await both.promise; return real.readRange(path, from, max) }
+    assert.deepEqual(await Promise.all([done(), clock()]), [2, 2])
+    assert.deepEqual(reads.splice(0), [{ from: 0, bytes: 10 }])
+    appendFileSync(out, 'ok 3\n')
+    assert.equal(await clock(), 3)
+    assert.equal(await done(), 3)
+    assert.deepEqual(reads, [{ from: 10, bytes: 5 }, { from: 15, bytes: 0 }])
+  })
+
+  test('who listens hears of each declaration written and of its removal, already on the disk, until disposed', async () => {
+    const heard: [string, number | undefined][] = []
+    const sub = onPlansChanged(deps.api, (slotId) => heard.push([slotId, existsSync(plan) ? plans().b1!.total : undefined]))
+    const elsewhere = onPlansChanged({ home: join(home, 'outro') }, () => assert.fail('another home'))
+    await declared(5, 'ok ')
+    await declared(6, 'ok ')
+    await dropPlans(deps.api, PANE)
+    assert.deepEqual(heard.splice(0), [[PANE, 5], [PANE, 6], [PANE, undefined]])
+    sub.dispose()
+    await declared(7, 'ok ')
+    await dropPlans(deps.api, PANE)
+    assert.deepEqual(heard, [])
+    elsewhere.dispose()
+  })
+
+  test('nobody hears of a write or a removal that failed, nor of a refused declaration', async () => {
+    let heard = 0
+    const sub = onPlansChanged(deps.api, () => heard++)
+    assert.equal(codeOf(await declare({ total: 5, mark: ['ok '], id: 'b9' })), 'unknown-work')
+    const broken = async (): Promise<never> => { throw Object.assign(new Error('EACCES'), { code: 'EACCES' }) }
+    io.writeTextAtomic = broken
+    io.rm = broken
+    assert.equal(codeOf(await declare({ total: 5, mark: ['ok '] })), 'cannot')
+    await assert.rejects(dropPlans(deps.api, PANE))
+    assert.equal(heard, 0)
+    sub.dispose()
+  })
+
+  test('a listener that throws stops neither the write nor the next listener', async () => {
+    let heard = 0
+    const subs = [onPlansChanged(deps.api, () => { throw new Error('quebrou') }), onPlansChanged(deps.api, () => heard++)]
+    await declared(5, 'ok ')
+    assert.equal(plans().b1!.total, 5)
+    await dropPlans(deps.api, PANE)
+    assert.equal(heard, 2)
+    assert.equal(logs.length, 2)
+    assert.match(logs[0]!, /pane-1.*quebrou/)
+    for (const s of subs) s.dispose()
   })
 
   test('over 8 MiB: a read stops there and says `at least`; the next goes on from there and rereads nothing', async () => {

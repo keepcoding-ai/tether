@@ -2,9 +2,8 @@
 // sign of each output. A pure read: the pane is not woken, written to nor marked as seen. Whether a quiet command is stuck is not
 // something its output tells, so the verb never says it; a fact it could not read goes to `unread`, never out as zero or empty.
 //
-// The path of an output and what is in it were written by an agent. The path is read only when it has the shape of an output of
-// the agent's (`…/tasks/<id>.output` on a local disk), checked before the first access (touching a network path already sends the
-// machine's credentials) and again on what it resolves to. The content is masked before it is cut into lines.
+// The path of an output and what is in it were written by an agent. The path goes through `openOutput` (work-output.ts) before
+// anything touches it. The content is masked before it is cut into lines.
 //
 // The step a command is in is counted only when the pane declared how (`agents declare`, work-steps.ts).
 import { redactText } from '../../../../src/core/faults-redact.ts'
@@ -13,6 +12,7 @@ import { clockOf } from '../../../../src/daemon/pause.ts'
 import type { SlotWorkEnd, SlotWorkItem } from '../../../../src/daemon/protocol.ts'
 import { GUIA_PROP, ok, optNumber, optString, paneName, poolOf, refuse, relation, resolveIn, wantString, type VerbDef, type VerbDeps } from './common.ts'
 import { sleepMarkOf } from './list.ts'
+import { openOutput, whyUnread } from './work-output.ts'
 import { readPlans, StepCounts, type WorkPlan } from './work-steps.ts'
 
 const LINES_MAX = 100
@@ -20,10 +20,6 @@ const TAIL_BYTES = 16 * 1024
 const LINE_MAX = 500
 /** Readings kept to compare the next one with (caller + pane + command); the oldest leaves. */
 const READINGS_MAX = 2000
-
-const BAD_PATH = 'o caminho não é de uma saída do agente'
-const GONE = 'a saída não existe mais'
-const UNREADABLE = 'não consegui ler a saída'
 
 /** The words of `agents list` (list.ts). */
 const ENDED: Record<SlotWorkEnd['how'], string> = { completed: 'bem', failed: 'com falha', killed: 'parado', unknown: 'sem saber como' }
@@ -41,15 +37,6 @@ interface WorkEntry {
   step?: { done: number; total: number; marks: string[] }
 }
 interface Unread { fact: string; why: string }
-
-/** Whether `path` is the output of command `id` on a local disk, by its text alone. */
-function isOutputPath(path: string, id: string): boolean {
-  const win = process.platform === 'win32'
-  // With a drive at the start there is no server and no device namespace; a second colon would name a stream of the file.
-  if (win ? !/^[A-Za-z]:[\\/][^:]*$/.test(path) : !/^\/(?![\\/])/.test(path)) return false
-  const parts = path.split(win ? /[\\/]+/ : /\/+/)
-  return !parts.includes('..') && parts.at(-1) === `${id}.output` && parts.at(-2) === 'tasks'
-}
 
 const ORPHAN_KEY_END = /^[\s\S]*-----END [A-Z0-9 ]*PRIVATE KEY[A-Z0-9 ]*-----/
 
@@ -94,29 +81,21 @@ function endText({ how, code, at }: SlotWorkEnd): string {
   return `acabou ${ENDED[how]}${how === 'failed' && code !== undefined ? ` (código ${code})` : ''} às ${clockOf(at)}`
 }
 
-const whyOf = (e: unknown): string => ((e as { code?: string } | null)?.code === 'ENOENT' ? GONE : UNREADABLE)
-
 /** Fills in what the output says; what could not be read is pushed to `unread`. Returns the checked path, when it is one to read. */
 async function readOutput(deps: VerbDeps, entry: WorkEntry, lines: number, unread: Unread[]): Promise<string | undefined> {
   const miss = (why: string): undefined => { unread.push({ fact: `output:${entry.id}`, why }) }
-  if (entry.output === undefined) return miss('o agente não disse onde a saída está')
-  if (!isOutputPath(entry.output, entry.id)) return miss(BAD_PATH)
-  let real: string
-  try {
-    real = await deps.api.io.realpath(entry.output)
-    if (!isOutputPath(real, entry.id)) return miss(BAD_PATH)
-    const st = await deps.api.io.stat(real)
-    if (!st.isFile) return miss(UNREADABLE)
-    entry.size = st.size
-    entry.lastSign = new Date(st.mtimeMs).toISOString()
-  } catch (e) { return miss(whyOf(e)) }
+  const opened = await openOutput(deps.api.io, entry.output, entry.id)
+  if (opened.path === undefined) return miss(opened.why)
+  const real = opened.path
+  entry.size = opened.size
+  entry.lastSign = opened.lastSign
   if (lines === 0) return real
   const missTail = (text: string): void => { unread.push({ fact: `tail:${entry.id}`, why: text }) }
   try {
     const tail = tailLines(await deps.api.io.readTail(real, TAIL_BYTES), lines)
     if (tail) entry.tail = tail
     else missTail('a última linha é maior que o trecho que o tether lê')
-  } catch (e) { missTail(whyOf(e)) }
+  } catch (e) { missTail(whyUnread(e)) }
   return real
 }
 
@@ -128,14 +107,15 @@ async function readStep(deps: VerbDeps, counts: StepCounts, paneId: string, entr
     const c = await counts.count(deps.api.io, paneId, entry.id, path, plan)
     if (c.whole) entry.step = { done: c.done, total: plan.total, marks: plan.marks }
     else miss(`pelo menos ${c.done} de ${plan.total} (contado pela marca em ${sizeText(c.read)} de ${sizeText(c.size)}; a próxima leitura continua daí)`)
-  } catch (e) { miss(`não sei o passo (são ${plan.total}): ${whyOf(e)}`) }
+  } catch (e) { miss(`não sei o passo (são ${plan.total}): ${whyUnread(e)}`) }
 }
 
-export function createWorkVerb(o: { now?: () => number; max?: number } = {}): VerbDef {
+/** `counts`: the count shared with another reader of the same outputs; without it the verb keeps its own, of up to `max`. */
+export function createWorkVerb(o: { now?: () => number; max?: number; counts?: StepCounts } = {}): VerbDef {
   const clock = o.now ?? Date.now
   const max = o.max ?? READINGS_MAX
   const readings = new Map<string, Reading>()
-  const counts = new StepCounts(o.max)
+  const counts = o.counts ?? new StepCounts(o.max)
 
   /** Compares with the caller's previous reading of the same file, and leaves this one in its place. */
   const compare = (who: string, paneId: string, entry: WorkEntry, at: string): void => {

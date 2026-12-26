@@ -6,6 +6,7 @@
 // - The count has no clock: it advances when someone reads, over the bytes that are new, and every reader shares it. What is kept
 //   between reads is a position, a number and how far the current line matches; never the text of a line.
 import { join } from 'node:path'
+import { toDisposable, type IDisposable } from '../../../../app/shared/vscode-lifecycle.ts'
 import { slotsDir } from '../../../../src/core/paths.ts'
 import type { VerbApi } from './common.ts'
 
@@ -24,7 +25,7 @@ const CONTROL_RE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/
 
 export interface WorkPlan { total: number; marks: string[]; at: string }
 
-type PlanApi = Pick<VerbApi, 'io' | 'home'>
+type PlanApi = Pick<VerbApi, 'io' | 'home' | 'log'>
 
 export const isTotal = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 1 && (v as number) <= TOTAL_MAX
 
@@ -46,6 +47,30 @@ function inTurn<T>(path: string, op: () => Promise<T>): Promise<T> {
   const settled = mine.then(() => {}, () => {}).then(() => { if (queues.get(path) === settled) queues.delete(path) })
   queues.set(path, settled)
   return mine
+}
+
+type PlansListener = (slotId: string) => void
+
+/** By home, as the files are: two services in one process (or two tests) do not hear each other. */
+const listeners = new Map<string, Set<PlansListener>>()
+
+/** Calls `listener` with the pane after each write of its declarations that worked, their removal included. */
+export function onPlansChanged(api: Pick<PlanApi, 'home'>, listener: PlansListener): IDisposable {
+  const { home } = api
+  const own: PlansListener = (slotId) => listener(slotId) // the same function registered twice is two registrations
+  const heard = listeners.get(home) ?? new Set()
+  listeners.set(home, heard.add(own))
+  return toDisposable(() => {
+    heard.delete(own)
+    if (heard.size === 0 && listeners.get(home) === heard) listeners.delete(home)
+  })
+}
+
+/** The write is done by now: a listener that throws is logged and changes nothing of it. */
+function plansChanged(api: PlanApi, slotId: string): void {
+  for (const listener of [...(listeners.get(api.home) ?? [])]) {
+    try { listener(slotId) } catch (e) { api.log(`avisar que os passos declarados de ${slotId} mudaram falhou: ${(e as Error | null)?.message}`) }
+  }
 }
 
 function parsePlans(text: string): Map<string, WorkPlan> {
@@ -91,6 +116,7 @@ export function changePlans<T>(api: PlanApi, slotId: string, change: (plans: Map
     })
     const result = change(plans)
     await api.io.writeTextAtomic(path, JSON.stringify({ v: 1, plans: Object.fromEntries(plans) }) + '\n')
+    plansChanged(api, slotId)
     return { result, lost }
   })
 }
@@ -98,7 +124,10 @@ export function changePlans<T>(api: PlanApi, slotId: string, change: (plans: Map
 /** The pane was forgotten: its file goes, behind any write already asked for. */
 export function dropPlans(api: PlanApi, slotId: string): Promise<void> {
   const path = planPath(api.home, slotId)
-  return inTurn(path, () => api.io.rm(path))
+  return inTurn(path, async () => {
+    await api.io.rm(path)
+    plansChanged(api, slotId)
+  })
 }
 
 // ---- the count ---------------------------------------------------------------------------------
