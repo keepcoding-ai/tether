@@ -8,10 +8,15 @@
 // forgotten names a slot unknown here when it connects, as a pane of another tether does, and counts as the person's client.
 // An agent run in the person's own terminal by `open --here` was given no key: its slot is unproven, and it only reads.
 //
+// A pane that comes from a being (beings/origin.ts), at any depth, has the sight of that being while the being lacks the person's
+// power: BEING_PANE_RULES says, for every message, how it is answered then. That holds also for a pane whose key proves
+// nothing and for a process it registered. While the being has the person's power, a pane of any kind that comes from it has it too,
+// once its key proves it.
+//
 // Naming this same home by another path in a recipe or an environment is deliberate forging, as clearing it is. Launch profiles are
 // free to agents: what a profile runs in a pane the person starts counts as hers.
 import type { SlotCreator } from '../core/event.ts'
-import type { ClientMessage } from './protocol.ts'
+import type { ClientMessage, Event } from './protocol.ts'
 
 /**
  * An agent made the pane. An extension that names no agent acted by itself for the person who installed it (the portal does);
@@ -60,6 +65,50 @@ export const ASKER_RULES: Readonly<Record<ClientMessage['t'], Rule>> = {
   'proc-host-stop': (msg) => (msg.force ? 'person' : 'free'),
 }
 
+/**
+ * How a message is answered to a pane that has only the sight of an isolated being, once ASKER_RULES let it through:
+ * guarded: it shows nothing of others, or names a pane, which the guard then refuses as it refuses one that does not exist.
+ * seen: the answer holds only what the being reaches, and what is outside is as what does not exist.
+ * slot: names a pane in `slotId`: one outside is an unknown slot. proc: names a process: one of others is an unknown process.
+ * denied: it shows or changes something of others or of the house, with no target to ask the reach about.
+ */
+export type BeingPaneRule = 'guarded' | 'seen' | 'slot' | 'proc' | 'denied'
+
+/** Total, as ASKER_RULES: a new type of protocol.ts does not compile until it has its line here too. */
+export const BEING_PANE_RULES: Readonly<Record<ClientMessage['t'], BeingPaneRule>> = {
+  'auth': 'guarded', 'hello': 'guarded',
+  'list': 'seen', 'sessions-summary': 'seen', 'sessions-query': 'seen', 'context': 'seen', 'agent-names': 'seen', 'object-get': 'seen',
+  'habits': 'seen', 'place-for-agent': 'seen', 'pause-get': 'seen', 'profiles-list': 'seen', 'verb': 'seen', 'verb-list': 'seen', 'create': 'seen',
+  'read-screen': 'slot', 'detach': 'slot', 'ronda-get': 'slot',
+  'perf': 'denied', 'ext-request': 'denied', 'profile-save': 'denied', 'profile-delete': 'denied', 'agents-reload': 'denied',
+
+  'attach': 'guarded', 'resize': 'guarded', 'input': 'guarded', 'typed': 'guarded',
+  'rename-slot': 'guarded', 'set-slot-identity': 'guarded', 'set-slot-labels': 'guarded', 'seen': 'guarded', 'unseen': 'guarded', 'ronda-set': 'guarded', 'ronda-off': 'guarded',
+  'start': 'guarded', 'stop': 'guarded', 'forget': 'guarded', 'restart': 'guarded', 'set-want': 'guarded', 'set-profile': 'guarded',
+
+  'shutdown': 'denied', 'debug-block': 'denied', 'handoff': 'denied', 'probe': 'denied',
+  'pause-start': 'denied', 'pause-remove': 'denied', 'pause-cancel': 'denied', 'pause-resume': 'denied', 'pause-more-answer': 'denied',
+  'desk-map': 'denied', 'object-set': 'denied', 'habit': 'denied', 'habits-apply': 'denied', 'synced-arrived': 'denied', 'synced-sent': 'denied', 'agent-opened': 'denied',
+  'decision-hold': 'denied', 'decision-release': 'denied', 'functions-offer': 'denied', 'function-result': 'denied',
+  'being-list': 'denied', 'being-add': 'denied', 'being-remove': 'denied', 'being-renew': 'denied', 'being-reach': 'denied',
+
+  // A process is the being's when a pane or a process that comes from it gave the recipe. Names are one for the whole house: to
+  // register one that is taken is refused without saying whose it is.
+  'proc-list': 'seen', 'proc-start': 'seen',
+  'proc-info': 'proc', 'proc-stop': 'proc', 'proc-restart': 'proc', 'proc-note': 'proc', 'proc-forget': 'proc', 'proc-wait': 'proc', 'proc-unwait': 'proc',
+  'proc-use': 'proc', 'proc-release': 'proc', 'proc-lease': 'proc', 'proc-seen': 'proc', 'proc-attach': 'proc', 'proc-detach': 'proc',
+  // Adopting takes hold of any process of the machine; the ports, the memory and the process host are the house's.
+  'proc-adopt': 'denied', 'proc-ports': 'denied', 'proc-memory': 'denied', 'proc-host': 'denied', 'proc-host-stop': 'denied',
+  'proc-resources': 'denied', 'proc-reserved': 'denied', 'proc-restore': 'denied', 'proc-empty': 'denied', 'proc-problems': 'denied', 'proc-problem': 'denied',
+}
+
+/** What each event sent to every client becomes for such a pane: only what the being reaches (`seen`), or nothing. */
+export const BEING_PANE_EVENTS: Readonly<Record<Event['t'], 'seen' | 'never'>> = {
+  'data': 'seen', 'resized': 'seen', 'state': 'seen', 'removed': 'seen', 'pause': 'seen', 'desks': 'seen', 'object': 'seen', 'proc': 'seen', 'proc-data': 'seen',
+  // Of a process already gone nobody says whose it was; the other ones tell of the house, or name no target.
+  'proc-removed': 'never', 'sessions-changed': 'never', 'profiles': 'never', 'proc-problems': 'never', 'ext-event': 'never', 'function-call': 'never', 'synced-written': 'never',
+}
+
 /** The class of a message; undefined for a type the pipe does not know. */
 export function askerClassOf(msg: Record<string, unknown>): AskerClass | undefined {
   const t = msg.t
@@ -71,8 +120,10 @@ export function askerClassOf(msg: Record<string, unknown>): AskerClass | undefin
 /**
  * Who the connection is right now: asked again at every message, since a key can be revoked and a pane given in between.
  * `shell`: the shell pane the agent acts through (it created the shell, used it, or commands it with the hand). `why`: what an unproven one lacks, for its message.
+ * `being`: a pane that comes from a being with the person's power, or a shell that acts as one. `pane` is the one that acts (the
+ * agent's, for a shell an agent opened or uses) and stays the author of what it makes, with the being's name beside its own.
  */
-export type AskerIdentity = { who: 'person' } | { who: 'agent'; slotId: string; shell?: string } | { who: 'unproven'; why?: UnprovenWhy }
+export type AskerIdentity = { who: 'person' } | { who: 'being'; being: string; pane: string } | { who: 'agent'; slotId: string; shell?: string } | { who: 'unproven'; why?: UnprovenWhy }
 export type UnprovenWhy = 'shell-ended' | 'agent-gone' | 'two-agents' | 'agent-process'
 
 /** Whether an agent may act on a pane that is not its own: `ok`, or why not. */
@@ -81,13 +132,15 @@ export type PaneVerdict = 'ok' | 'not-commanded' | 'with-user' | 'off'
 
 export type AskerRefusal = 'unknown-type' | 'unproven' | UnprovenWhy | 'person-only' | Exclude<PaneVerdict, 'ok'>
 
-/** Why this identity may not send this message; undefined when it may. */
-export function askerRefusal(id: AskerIdentity, msg: Record<string, unknown>, actOn: (slotId: string, paneId: string, act: PaneAct) => PaneVerdict): AskerRefusal | undefined {
-  if (id.who === 'person') return undefined
+/** Why this identity may not send this message; undefined when it may. `isolated`: it has only the sight of an isolated being. */
+export function askerRefusal(id: AskerIdentity, msg: Record<string, unknown>, actOn: (slotId: string, paneId: string, act: PaneAct) => PaneVerdict, isolated = false): AskerRefusal | undefined {
+  if (!isolated && (id.who === 'person' || id.who === 'being')) return undefined
   const cls = askerClassOf(msg)
   if (cls === undefined) return 'unknown-type'
+  if (isolated && BEING_PANE_RULES[msg.t as ClientMessage['t']] === 'denied') return 'person-only'
   if (cls === 'free') return undefined
   if (id.who === 'unproven') return id.why ?? 'unproven'
+  if (id.who !== 'agent') return 'person-only'
   if (cls === 'proven') return undefined
   if (cls === 'person') return 'person-only'
   const pane = msg.slotId

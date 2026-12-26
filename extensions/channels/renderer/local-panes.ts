@@ -139,7 +139,7 @@ export function localChannelHost(ui: TetherUi, marks: Marks, channelList: () => 
   return {
     ...place,
     broadcast: broadcastHost(ui),
-    request: (name, args) => ui.daemon.request(name, args),
+    request: (name, args, opts) => ui.daemon.request(name, args, opts),
     retrier: again => ui.daemon.retrier(again),
     onEvent: (name, listener) => ui.daemon.onEvent(name, listener),
     marks,

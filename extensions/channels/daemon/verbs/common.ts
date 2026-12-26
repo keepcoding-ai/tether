@@ -6,8 +6,9 @@
 import { slotIsLive, slotTitle } from '../../../../app/shared/agent-info.ts'
 import type { VerbCaller, VerbResult } from '../../../../src/daemon/ext-api.ts'
 import type { SlotState } from '../../../../src/daemon/protocol.ts'
-import { isMember, isNumberName, NUMBER_NAME_TEXT, ownerOf, USER, type AgentId, type Channel, type Who } from '../../rules.ts'
-import type { Channels, ChannelsApi, Refusal } from '../fanout.ts'
+import { agentOwnerOf, isMember, isNumberName, NUMBER_NAME_TEXT, ownerOf, USER, type AgentId, type Channel, type Who } from '../../rules.ts'
+import { beingByRef, hasPersonsPower } from '../beings.ts'
+import type { ActVia, Channels, ChannelsApi, Refusal } from '../fanout.ts'
 import { clockText } from '../notices.ts'
 import type { TetherDaemon } from '../../../../src/daemon/ext-api.ts'
 
@@ -25,6 +26,8 @@ export interface VerbDef {
   help: string
   input: Record<string, unknown>
   positional?: readonly string[]
+  /** Offered to beings too. */
+  beings?: true
   run(deps: VerbDeps, caller: VerbCaller, args: Record<string, unknown>): Promise<VerbResult>
 }
 
@@ -47,7 +50,7 @@ export const TARGET_PROP = {
     plus: { type: 'array', items: { type: 'string' } },
   },
 }
-export const AGENT_PROP = { type: 'string', description: "The agent: its slot id, or its pane's name when it is unique among the live agent panes." }
+export const AGENT_PROP = { type: 'string', description: "The agent: its slot id, or its pane's name when it is unique among the live agent panes; a being by its id or name." }
 
 // ---- results ----------------------------------------------------------------------------------
 
@@ -132,33 +135,64 @@ export function me(deps: VerbDeps, caller: VerbCaller): { id: string; name: stri
   return { id: caller.slotId, name: nameOfAgent(deps, caller.slotId) }
 }
 
+/** Whether the caller reaches the thing: an agent of a pane reaches what the verb's own rules say, a being what its reach answers. */
+const reached = (deps: VerbDeps, caller: VerbCaller, kind: string, id: string): boolean => !caller.being || deps.api.reach?.sees(caller.slotId, { kind, id }) === true
+
+export const reachesChannel = (deps: VerbDeps, caller: VerbCaller, ch: Channel): boolean => reached(deps, caller, 'channel', ch.id)
+
+/** The folders of the panes the caller reaches. */
+export const paneFolders = (deps: VerbDeps, caller: VerbCaller): string[] =>
+  deps.api.slots.list().filter((s) => reached(deps, caller, 'pane', s.slotId)).flatMap((s) => (s.cwd ? [s.cwd] : []))
+
+/** A being with the person's power. */
+export const isTotal = (deps: VerbDeps, caller: VerbCaller): boolean => hasPersonsPower(deps.api, caller.slotId)
+
+/**
+ * Who a gesture on the channel is allowed as, and whom it is recorded as: a being with the person's power, in a channel that is
+ * not its own, acts as the moderator and signs with its own name; anyone else acts as itself.
+ */
+export function actorOf(deps: VerbDeps, caller: VerbCaller, ch: Channel): { who: Who; via?: ActVia } {
+  return agentOwnerOf(ch) !== caller.slotId && isTotal(deps, caller) ? { who: USER, via: { by: me(deps, caller) } } : { who: caller.slotId }
+}
+
 const isAgentSlot = (s: SlotState): boolean => s.kind !== 'shell'
 
 /**
  * An agent by `ref`: a slot id, else a pane's name unique among the live agent panes. `unknown-agent` when nothing matches,
- * `ambiguous` (with the options) when a name repeats.
+ * `ambiguous` (with the options) when a name repeats. A registered being by its id or name; a pane the caller does not reach is not there.
  */
-export function resolveAgent(deps: VerbDeps, ref: string): AgentId {
+export function resolveAgent(deps: VerbDeps, caller: VerbCaller, ref: string): AgentId {
   const byId = deps.api.slots.get(ref)
-  if (byId && isAgentSlot(byId)) return byId.slotId
-  const named = deps.api.slots.list().filter((s) => isAgentSlot(s) && slotIsLive(s) && slotTitle(s) === ref)
+  if (byId && isAgentSlot(byId) && reached(deps, caller, 'pane', byId.slotId)) return byId.slotId
+  const named = deps.api.slots.list().filter((s) => isAgentSlot(s) && slotIsLive(s) && slotTitle(s) === ref && reached(deps, caller, 'pane', s.slotId))
+  const being = beingByRef(deps.api, ref)
+  if (being && named.length > 0) refuse('ambiguous', `mais de um agente se chama ${JSON.stringify(ref)}`, { options: [...named.map((s) => ({ id: s.slotId, name: slotTitle(s) })), { id: being, name: nameOfAgent(deps, being) }] })
+  if (being) return being
   if (named.length > 1) refuse('ambiguous', `mais de um agente se chama ${JSON.stringify(ref)}`, { options: named.map((s) => ({ id: s.slotId, name: slotTitle(s) })) })
   if (named.length === 0) refuse('unknown-agent', `nenhum agente vivo se chama ${JSON.stringify(ref)}`)
   return named[0]!.slotId
 }
 
+/** An agent as `resolveAgent`, for a gesture on who is in the channel: to a being that reaches the channel a member is there, its pane reached or not. */
+export function resolveMember(deps: VerbDeps, caller: VerbCaller, ch: Channel, ref: string): AgentId {
+  if (!caller.being) return resolveAgent(deps, caller, ref)
+  if (isMember(ch, ref)) return ref
+  const named = Object.keys(ch.members).filter((id) => deps.channels.nameOf(id) === ref)
+  return named.length === 1 ? named[0]! : resolveAgent(deps, caller, ref)
+}
+
 /**
  * A channel by `ref`: an id (open or closed), else the name of an open channel; with `closed`, else the name of a closed one
- * (`ambiguous` with the options when more than one has it).
+ * (`ambiguous` with the options when more than one has it). One the caller does not reach answers as one that does not exist.
  */
-export function resolveChannel(deps: VerbDeps, ref: string, opts: { closed?: boolean } = {}): Channel {
+export function resolveChannel(deps: VerbDeps, caller: VerbCaller, ref: string, opts: { closed?: boolean } = {}): Channel {
   const store = deps.channels.store
   const byId = store.get(ref)
-  if (byId) return byId
+  if (byId && reached(deps, caller, 'channel', byId.id)) return byId
   const open = store.findOpen(ref)
-  if (open) return open
+  if (open && reached(deps, caller, 'channel', open.id)) return open
   if (opts.closed) {
-    const shut = store.channels().filter((c) => c.closed && c.name === ref)
+    const shut = store.channels().filter((c) => c.closed && c.name === ref && reached(deps, caller, 'channel', c.id))
     if (shut.length > 1) refuse('ambiguous', `mais de um canal encerrado se chama ${JSON.stringify(ref)}`, { options: shut.map((c) => ({ id: c.id, name: c.name, closed: c.closed!.at })) })
     if (shut.length === 1) return shut[0]!
   }

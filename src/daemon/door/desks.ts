@@ -87,6 +87,9 @@ export function findDesk(map: DeskMap | undefined, ref: string): DeskLookup {
   return byName.length > 1 ? { error: 'ambiguous', ids: byName.map((d) => d.id) } : { error: 'unknown', ids: [] }
 }
 
+/** `DoorAgentDesks` with what only the tether's own extension answers: outside the versioned API. One lookup: asked once per pane listed. */
+type AgentDesks = DoorAgentDesks & { paneOwnerOf?(paneId: string): string | undefined }
+
 export class DeskService implements DoorDesks {
   private readonly log: (msg: string) => void
   private readonly reach: Reach | undefined
@@ -182,6 +185,9 @@ export class DeskService implements DoorDesks {
 
   /** The desk's live owner, as the agent extension says. */
   ownerOf(deskId: string): string | undefined { return this.agents?.ownerOf?.(deskId) }
+
+  /** The live owner of the pane itself, as the agent extension says. */
+  paneOwnerOf(paneId: string): string | undefined { return this.agents?.paneOwnerOf?.(paneId) }
 
   /** The app suspended this pane to save resources (map `suspended`): anything that needs it resumes it first. */
   isSuspended(paneId: string): boolean { return this.suspendedPanes.has(paneId) }
@@ -286,14 +292,31 @@ export class DeskService implements DoorDesks {
 
   /** The habits of the desk and the overall ones; empty (and logged) when they cannot be read. */
   async habitsOf(deskId?: string): Promise<Habits> {
-    try { return await this.habits.habits(deskId) } catch (e) {
+    try { return await this.seenHabits(deskId) } catch (e) {
       this.log(`door: hábitos não lidos: ${(e as Error).message}`)
       return { desk: { folders: [], profiles: [] }, global: { folders: [], profiles: [] } }
     }
   }
 
+  /** What was opened overall is the house's: one that does not reach the house gets the desk's part alone, of a desk it reaches. */
+  private async seenHabits(deskId?: string): Promise<Habits> {
+    const reach = this.reach
+    const known = deskId !== undefined && reach?.hides('desk', deskId) === true ? undefined : deskId
+    const all = await this.habits.habits(known)
+    return reach?.hides('house', 'house') ? { desk: all.desk, global: { folders: [], profiles: [] } } : all
+  }
+
+  /** The pipe's `habits`. */
+  readonly handleHabits: DoorRequestHandler = async (req, ctx): Promise<DoorReplyBody> => {
+    if (this.reach?.current() === undefined) return this.habits.handleHabits(req, ctx)
+    const { deskId } = req
+    if (deskId !== undefined && typeof deskId !== 'string') throw new DoorError('bad-request', 'habits: deskId precisa ser texto')
+    this.live()
+    return { habits: await this.seenHabits(deskId) }
+  }
+
   /** What the agent extension registered (`DoorDesks.useAgentDesks`). */
-  private agents: DoorAgentDesks | undefined
+  private agents: AgentDesks | undefined
 
   /** Whether the agent may act on another's pane: the extension's answer; without one no agent commands anything. */
   actOn(slotId: string, paneId: string, act: PaneAct): PaneVerdict { return this.agents?.actOn?.(slotId, paneId, act) ?? 'not-commanded' }
@@ -336,7 +359,7 @@ export class DeskService implements DoorDesks {
     if (typeof slotId !== 'string' || !slotId) throw new DoorError('bad-request', 'place-for-agent precisa de slotId')
     const port = this.live()
     await this.ready
-    const placed = port.stateOf(slotId) ? this.placeForAgent(slotId) : undefined
+    const placed = port.stateOf(slotId) && !this.reach?.hides('pane', slotId) ? this.placeForAgent(slotId) : undefined
     return { placement: placed ? { deskId: placed.deskId, why: placed.why } : null }
   }
 

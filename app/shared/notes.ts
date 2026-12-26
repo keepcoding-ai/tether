@@ -307,6 +307,12 @@ export function cleanNoteName(typed: string): string | undefined {
   return name
 }
 
+/** The file name of a note born with a title: as a typed name, and always markdown (a title that ends in `.bat` names no program). */
+export function titledNoteName(title: string): string | undefined {
+  const name = cleanNoteName(title)
+  return name === undefined || name.toLowerCase().endsWith(NOTE_EXTENSION) ? name : `${name}${NOTE_EXTENSION}`
+}
+
 /**
  * Whether a `.gitignore` already keeps `.tether/` out: a line of `.tether`, `.tether/`, `/.tether`, `/.tether/`
  * or `**​/.tether/`, with or without surrounding spaces; a negation (`!.tether/`) does not count.

@@ -472,11 +472,19 @@ export interface DoorReach {
 
 // ---- 8. extension requests and events (the pipe between an extension's two halves) -----------
 
+/** The agent that acts through a command of the app: a being, or the agent of a pane (then `id` is its slot). */
+export interface ActAuthor { id: string; name: string; being?: true }
+
 /** Who asked, as the handler sees it: the asking client's kind from its hello ('app' | 'cli' | 'test' | 'remote'). */
 export interface ExtRequestContext {
   client: string | undefined
   /** The asking connection's number in this tetherd: what answers only the connection that asked keys on. */
   conn?: number
+  /**
+   * An agent is doing it, by a command it ran in the person's app: what the act records and tells carries this name. Whether the
+   * act is allowed is still decided as for `client`. Set by tetherd from the call under way, never by what the app says.
+   */
+  by?: ActAuthor
 }
 
 /** The answer of `ext-request`: any JSON (it goes back as the reply's `result`); `undefined` sends no `result`. */

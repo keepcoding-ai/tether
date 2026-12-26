@@ -69,6 +69,10 @@ export interface Note {
   save(): Promise<void>
   saveAs(path: string): Promise<boolean>
   settle(): Promise<boolean>
+  whenRead(): Promise<void>
+  insertText(text: string, where: 'end' | 'all'): void
+  readonly conflictOpen: boolean
+  readonly lastError: string | undefined
   flush(): void
   focus(): void
   setPath(path: string): void
@@ -249,7 +253,7 @@ export class FakeEditor {
   }
   /** The person types: nothing happens in a read-only editor, as in Monaco. */
   type(text: string): void { if (this.options.readOnly !== true) this.model.setValue(text) }
-  executeEdits(_source: string, edits: { text: string }[]): void { for (const e of edits) this.model.setValue(e.text) }
+  executeEdits(_source: string, edits: { range: Range; text: string }[]): void { this.model.applyEdits(edits) }
   getModel(): FakeModel { return this.model }
   setModel(model: FakeModel): void { this.model.listeners.delete(this.changed); this.model = model; model.listeners.add(this.changed) }
   updateOptions(o: Record<string, unknown>): void { Object.assign(this.options, o) }

@@ -4,10 +4,13 @@
 // only tetherd gets requests from a pipe, and only tetherd has clients to emit to.
 import { toDisposable, type DisposableStore, type IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import { DoorError, type DoorReplyBody, type DoorRequestContext, type SlotPort } from './port.ts'
-import type { DoorEvents, DoorRequests, ExtRequestHandler } from './types.ts'
+import type { ActAuthor, DoorEvents, DoorRequests, ExtRequestHandler } from './types.ts'
 
 /** The clients the person uses: the app and the remote portal (a `remote` hello without the portal credential is a `cli`). */
 const PERSON_CLIENTS: readonly string[] = ['app', 'remote']
+
+/** The refusal of an act whose proof of who acts is a call that is not under way on that connection. */
+export const callOver = (): DoorError => new DoorError('door-denied', 'nada foi feito: o comando que pediu isto já terminou, e não há como saber em nome de quem')
 
 export class ExtRequestService {
   /** ext → name → handler. Grows with what the extensions register, not with clients or calls. */
@@ -19,9 +22,13 @@ export class ExtRequestService {
   private readonly closeListeners = new Set<(conn: number) => void>()
   private readonly log: ((msg: string) => void) | undefined
 
-  constructor(port: () => SlotPort | undefined, log?: (msg: string) => void) {
+  /** Who made a call of a function that is under way on a connection (functions/registry.ts). */
+  private readonly authorOf: (conn: number | undefined, call: unknown) => ActAuthor | undefined
+
+  constructor(port: () => SlotPort | undefined, log?: (msg: string) => void, authorOf: (conn: number | undefined, call: unknown) => ActAuthor | undefined = () => undefined) {
     this.port = port
     this.log = log
+    this.authorOf = authorOf
   }
 
   register(ext: string, name: string, handler: ExtRequestHandler): IDisposable {
@@ -44,7 +51,10 @@ export class ExtRequestService {
     if (typeof ext !== 'string' || !ext || typeof name !== 'string' || !name) throw new DoorError('bad-request', 'ext-request pede ext e name')
     const handler = this.handlers.get(ext)?.get(name)
     if (!handler) throw new DoorError('unknown-request', `a extensão ${ext} não responde ao pedido ${name}`)
-    const result = await handler(req.args, ctx.conn === undefined ? { client: ctx.client } : { client: ctx.client, conn: ctx.conn })
+    // A `call` that proves nobody is refused: the act would otherwise be recorded as the person's.
+    const by = req.call === undefined ? undefined : this.authorOf(ctx.conn, req.call)
+    if (req.call !== undefined && !by) throw callOver()
+    const result = await handler(req.args, { client: ctx.client, ...(ctx.conn === undefined ? {} : { conn: ctx.conn }), ...(by ? { by } : {}) })
     if (result === undefined) return {}
     // The reply is encoded after the request settles, outside any catch: what cannot become JSON must fail here, as the
     // request's error, not as a throw in the daemon's loop.

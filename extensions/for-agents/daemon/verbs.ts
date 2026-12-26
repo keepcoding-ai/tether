@@ -118,7 +118,7 @@ export function registerVerbs(api: VerbApi & Pick<TetherDaemon, 'verbs' | 'onSlo
         let r: VerbResult
         try {
           if (caller.being) await markBeing(api, caller.being.id, caller.being.name)
-          r = await def.run(deps, caller, args)
+          r = await def.run(caller.proven ? deps : { ...deps, store: deps.store.unproven() }, caller, args)
         } catch (e) { r = failOf(e); if (r.data && (r.data as { error?: string }).error === 'internal') api.log(`${ns} ${def.name}: ${(e as Error).stack ?? (e as Error).message}`) }
         return mark(r, caller, `${ns} ${def.name}`, (m) => api.log(m))
       },

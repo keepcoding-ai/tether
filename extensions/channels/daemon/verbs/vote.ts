@@ -6,6 +6,7 @@ import { CANAL_PROP, hhmm, ok, optInt, optString, refOf, refuse, resolveChannel,
 
 export const voteVerb: VerbDef = {
   name: 'vote',
+  beings: true,
   description: 'Vote on a poll that calls you: `poll` is its seq, `vote` the option\'s number (or its text), `reason` an optional short why (one line, up to 1000 characters; a "não ok" usually deserves one). It opens no turn in anyone: do not also speak to say how you voted. Voting again changes your vote until the poll closes.',
   help: 'Vota numa enquete pelo número da opção (--reason "...").',
   input: {
@@ -20,7 +21,7 @@ export const voteVerb: VerbDef = {
   },
   positional: ['canal', 'poll', 'vote'],
   async run(deps, caller, args) {
-    const ch = resolveChannel(deps, wantString(args, 'canal'))
+    const ch = resolveChannel(deps, caller, wantString(args, 'canal'))
     const seq = optInt(args, 'poll')
     if (seq === undefined) refuse('bad-request', 'poll: número obrigatório')
     const raw = args.vote

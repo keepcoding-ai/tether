@@ -4,6 +4,9 @@ import assert from 'node:assert/strict'
 import { mkdir, readdir, rename, stat, utimes, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { describe, mock, test } from 'node:test'
+import { setMainExecutor } from '../../app/main/main-executor.ts'
+import { prepareNote, writeNote } from '../../app/main/note-files.ts'
+import { Executor } from '../../src/exec/executor.ts'
 import { bandOf, type HeldKind } from '../../extensions/note/travel-rules.ts'
 import { heldWords } from '../../extensions/note/daemon/held.ts'
 import { travelSetting } from '../../extensions/note/daemon.ts'
@@ -72,6 +75,29 @@ describe('while she did not say levar', () => {
 })
 
 describe('what goes and comes', () => {
+  test('a note an agent creates and writes with the tether goes as hers do: its name, its numbering, and a secret that holds it', async () => {
+    const ex = new Executor({ mode: 'inline' })
+    setMainExecutor(ex)
+    try {
+      const [a, b] = await two()
+      const born = (n: Notas, title: string, text: string): Promise<{ path: string }> => prepareNote(undefined, { dir: n.folder, title, text })
+      await born(a, 'Plano', 'de a')
+      await born(a, 'Acesso', `o acesso é ${TOKEN}`)
+      await born(b, 'Plano', 'de b')
+      await rest(a, b)
+      assert.deepEqual(Object.entries(await b.all()).sort(), [['Plano (2).md', 'de a'], ['Plano.md', 'de b']])
+      assert.deepEqual((await a.t.state()).held.map((h) => [h.name, h.asks]), [['Acesso.md', true]])
+      assert.equal(await a.read('Plano.md'), 'de a')
+      assert.equal((await writeNote(join(a.folder, 'Plano.md'), 'de a, mais')).ok, true)
+      await rest(a, b)
+      assert.equal(await b.read('Plano (2).md'), 'de a, mais')
+      // One more of that title takes a name that is free here, the arrived one's numbering included.
+      const third = await born(a, 'Plano', 'outra')
+      await rest(a, b)
+      assert.equal(Object.values(await b.all()).filter((t) => t === 'outra').length, 1, third.path)
+    } finally { setMainExecutor(undefined); await ex.close() }
+  })
+
   test('texts in subfolders and pictures arrive byte for byte; what is hidden, temporary or litter does not go', async () => {
     const a = new Notas('machine-a')
     const b = new Notas('machine-b')

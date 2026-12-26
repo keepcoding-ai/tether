@@ -4,6 +4,7 @@ import { badNameWords, refOf, ok, optString, optStrings, refuse, resolveAgent, s
 
 export const createVerb: VerbDef = {
   name: 'create',
+  beings: true,
   description: 'Create a channel you own and join it. `name`: lowercase letters, digits and hyphens (1 to 40), not digits alone (`#16` is issue 16), unique among the open channels. `members`: agents to join at once (slot ids or pane names); one that fails is reported in `failed` and the channel is created anyway. `kind: "broadcast"` makes a broadcast (`!`): no fixed members (no `members`); each of your messages names its `target` and the agents reply only to you.',
   help: 'Cria um canal de que você é dono (--title, --members A --members B).',
   input: {
@@ -24,7 +25,7 @@ export const createVerb: VerbDef = {
     const failed: { agent: string; error: string }[] = []
     for (const ref of members) {
       try {
-        const id = resolveAgent(deps, ref)
+        const id = resolveAgent(deps, caller, ref)
         const r = await deps.channels.join(caller.slotId, made.channel.id, id)
         if (!r.ok) { failed.push({ agent: ref, error: r.error }); continue }
         joined.push({ id, name: deps.channels.nameOf(id) })

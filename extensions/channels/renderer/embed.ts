@@ -54,9 +54,9 @@ export type EmbedAct<T = object> = ({ ok: true } & T) | { refusal: string }
 /** The acts the Regency's "+ Novo" asks of the channels; the same rules and requests as the channel commands. */
 export interface ChannelEmbedActs {
   /** Creates a channel with this name (the rule of names is the daemon's); the id, or the refusal (name taken, invalid...). */
-  create(name: string): Promise<EmbedAct<{ id: string }>>
+  create(name: string, call?: string): Promise<EmbedAct<{ id: string }>>
   /** Joins an agent (slot id) to a channel. */
-  join(channelId: string, agent: string): Promise<EmbedAct>
+  join(channelId: string, agent: string, call?: string): Promise<EmbedAct>
   /** Puts the person's star on a channel (`on`) or takes it off; the list is up to date when it answers. Idempotent. */
   star(channelId: string, on: boolean): Promise<EmbedAct>
   /** Opens the channel as a tab on a desk, without taking the person there; refused when the desk is unknown or the channel already has a tab. */
@@ -262,8 +262,8 @@ export function createChannelEmbeds(): ChannelEmbedPublisher {
     openSpeech: (channel, seq) => source?.openSpeech?.(channel, seq) ?? false,
     openWithQuote: (channel, quote) => source?.openWithQuote?.(channel, quote) ?? false,
     peek: (channel, quote) => source?.peek?.(channel, quote) ?? false,
-    create: async name => source ? source.create(name) : OFF,
-    join: async (channelId, agent) => source ? source.join(channelId, agent) : OFF,
+    create: async (name, call) => source ? source.create(name, call) : OFF,
+    join: async (channelId, agent, call) => source ? source.join(channelId, agent, call) : OFF,
     star: async (channelId, on) => source ? source.star(channelId, on) : OFF,
     openOn: (channelId, deskId) => source ? source.openOn(channelId, deskId) : OFF,
     publish(next) {

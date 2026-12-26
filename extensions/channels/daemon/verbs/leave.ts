@@ -3,12 +3,13 @@ import { CANAL_PROP, ok, refOf, resolveChannel, settle, wantString, type VerbDef
 
 export const leaveVerb: VerbDef = {
   name: 'leave',
+  beings: true,
   description: 'Leave a channel you are in. If you own it, you stop owning it and it passes to the person.',
   help: 'Sai de um canal em que você está.',
   input: { type: 'object', properties: { canal: CANAL_PROP }, required: ['canal'] },
   positional: ['canal'],
   async run(deps, caller, args) {
-    const ch = resolveChannel(deps, wantString(args, 'canal'))
+    const ch = resolveChannel(deps, caller, wantString(args, 'canal'))
     const done = settle(await deps.channels.leave(caller.slotId, ch.id))
     return ok(`Você saiu de #${ch.name}.`, { channel: refOf(done.channel), left: true })
   },

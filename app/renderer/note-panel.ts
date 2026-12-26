@@ -386,7 +386,7 @@ export class NotePanel implements IContentRenderer, PaneWork {
     const text = document.createElement('p')
     const retry = document.createElement('button'); retry.type = 'button'; retry.hidden = true
     retry.textContent = 'Tentar de novo'
-    retry.addEventListener('click', () => { void this.load() })
+    retry.addEventListener('click', () => { void this.whenRead() })
     const begin = document.createElement('button'); begin.type = 'button'; begin.hidden = true
     begin.textContent = 'Começar uma nota aqui'
     begin.addEventListener('click', () => { this.began = true; void this.awaitedChanged() })
@@ -462,7 +462,7 @@ export class NotePanel implements IContentRenderer, PaneWork {
     this.strip.setFile(this.path)
     this.createEditor()
     this.disposers.push(followActive(params.api, () => this.focus()))
-    void this.load()
+    void this.whenRead()
   }
 
   private createEditor(): void {
@@ -1080,6 +1080,14 @@ export class NotePanel implements IContentRenderer, PaneWork {
 
   // ---------- the file ----------
 
+  private reading: Promise<void> | undefined
+
+  /** Resolves when the file was read or could not be, or is not there and is waited for (`isReady` says which); then it is tried again. */
+  whenRead(): Promise<void> {
+    if (!this.loading && !this.loaded) this.reading = this.load()
+    return this.reading ?? Promise.resolve()
+  }
+
   private async load(): Promise<void> {
     if (this.loading || this.loaded || this.disposed) return
     this.loading = true
@@ -1144,7 +1152,7 @@ export class NotePanel implements IContentRenderer, PaneWork {
   /** What the host awaits may have changed, or arrived. */
   async awaitedChanged(): Promise<void> {
     if (this.loading) { this.lookAgain = true; return }
-    if (this.awaiting) return this.load()
+    if (this.awaiting) return this.whenRead()
     // Opened before the host knew: still empty and untouched, it becomes one that waits.
     const file = this.file
     const untouched = (): boolean => this.loaded && !this.disposed && this.fromNothing && this.file === file && file.panels.size === 1 && this.text === '' && !this.dirty && !file.saving && !file.conflict
@@ -1158,7 +1166,7 @@ export class NotePanel implements IContentRenderer, PaneWork {
     this.unwatch()
     // The markdown editor is built over the text read, where its undo history starts.
     if (this.md) this.disposeView()
-    await this.load()
+    await this.whenRead()
   }
 
   private pendingReveal: LineColumn | undefined
@@ -1268,8 +1276,10 @@ export class NotePanel implements IContentRenderer, PaneWork {
 
   private get savedText(): string { return this.file.savedText }
   private get saving(): Promise<void> | undefined { return this.file.saving }
-  private get lastError(): string | undefined { return this.file.failed?.message }
-  private get conflictOpen(): boolean { return this.file.conflict !== undefined }
+  /** Why the last read or write of the file failed, until one works. */
+  get lastError(): string | undefined { return this.file.failed?.message }
+  /** The file changed outside while text was pending, and the person has not chosen a version: nothing is written. */
+  get conflictOpen(): boolean { return this.file.conflict !== undefined }
 
   /** A tab that holds the text of `file` (its editor can act for all of them), if any is left. */
   private loadedPanel(file = this.file): NotePanel | undefined {
@@ -1701,6 +1711,23 @@ export class NotePanel implements IContentRenderer, PaneWork {
     this.file.unconfirmed = [] // someone else wrote after us
     this.markSaved(this.file, text)
     this.scheduleView()
+  }
+
+  /**
+   * Text put in by an agent, as one undoable edit: at the end, or in place of everything. The person's cursor, her scroll and the
+   * keyboard stay, and what she typed is part of the text it lands on. Saving it is the caller's (`settle`).
+   */
+  insertText(text: string, where: 'end' | 'all'): void {
+    const model = this.model
+    if (!model || !this.loaded || this.disposed) return
+    const all = model.getFullModelRange()
+    const range = where === 'all' ? all : { ...all, startLineNumber: all.endLineNumber, startColumn: all.endColumn }
+    if (!this.editor) { model.applyEdits([{ range, text }]); return } // each markdown tab on the file takes it as an edit of its own history
+    const view = this.editor.saveViewState()
+    this.editor.pushUndoStop()
+    this.editor.executeEdits('agent', [{ range, text }])
+    this.editor.pushUndoStop()
+    if (view) this.editor.restoreViewState(view)
   }
 
   /** The note now lives at `path` (renamed or saved as): the watcher, the title and the params follow. */

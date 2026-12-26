@@ -76,7 +76,9 @@ test('a command runs with and without arg, as an agent, answers only JSON, and i
   registry.register(cmd('t.arg', { run: (...a) => { seen.push(a); return { n: a[1] } } }), cmd('t.void'), cmd('t.object', { run: () => new Map() }))
   assert.deepEqual(await run('t.arg', { arg: [1] }), { call: 'c', ok: true, output: { outcome: 'ran', result: { n: [1] } } })
   await run('t.arg')
-  assert.deepEqual(seen, [['agent', [1]], ['agent']])
+  assert.deepEqual(seen, [['agent', [1], { call: 'c' }], ['agent', undefined, { call: 'c' }]])
+  await runCommandFunction(registry, { call: 'w1', proof: 'f1', id: 'command.t.arg', input: {} })
+  assert.deepEqual(seen.at(-1)![2], { call: 'f1' }, 'the name tetherd knows, when main gave the call another')
   for (const id of ['t.void', 't.object']) assert.deepEqual(await run(id), { call: 'c', ok: true, output: { outcome: 'ran' } })
   assert.deepEqual(saved, [])
 })
@@ -101,7 +103,7 @@ test('a declared input that comes empty is the gesture of the person: it asks `w
   assert.equal((await off.run('t.in') as { code?: string }).code, 'unavailable')
   await off.run('t.in', { x: 1 })
   await on.run('t.in')
-  assert.deepEqual(seen, [['agent', { x: 1 }], ['agent']])
+  assert.deepEqual(seen, [['agent', { x: 1 }, { call: 'c' }], ['agent', undefined, { call: 'c' }]])
 })
 
 test('one that waits for the person is answered `waiting`', async () => {
@@ -109,6 +111,29 @@ test('one that waits for the person is answered `waiting`', async () => {
   registry.register(cmd('t.box', { run: () => new Promise(() => {}) }))
   const r = await run('t.box')
   assert.ok(r.ok && (r.output as { outcome: string }).outcome === 'waiting')
+})
+
+test('one answered `waiting` is told settled once, when it ends, done or failed; one that ended in time is not', async () => {
+  const { registry } = setup()
+  let end: { done(): void; fail(e: Error): void } | undefined
+  registry.register(cmd('t.slow', { run: () => new Promise<void>((done, fail) => { end = { done, fail } }) }), cmd('t.fast', { run: () => 1 }))
+  const told: unknown[] = []
+  const go = (id: string) => runCommandFunction(registry, { call: 'c', id: `command.${id}`, input: {} }, 5, undefined, r => told.push(r))
+  const logged = mock.method(console, 'error', () => {})
+  try {
+    assert.equal((await go('t.slow')).pending, true)
+    assert.deepEqual(told, [])
+    end!.done()
+    await new Promise(r => setImmediate(r))
+    assert.deepEqual(told.splice(0), [{ call: 'c', ok: true, output: null }])
+    await go('t.slow')
+    end!.fail(new Error('why'))
+    await new Promise(r => setImmediate(r))
+    assert.deepEqual(told.splice(0), [{ call: 'c', ok: false, code: 'failed', message: '' }])
+    assert.equal((await go('t.fast')).pending, undefined)
+    await new Promise(r => setTimeout(r, 15))
+    assert.deepEqual(told, [])
+  } finally { logged.mock.restore() }
 })
 
 test('a secret command: marked in the offer, and what it was given comes out of no answer and no log', async () => {

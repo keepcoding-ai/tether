@@ -5,7 +5,7 @@
 // Every id below (commands, pane components, prefixes, setting) is already in people's files and never changes.
 import { inputOf, PATH_INPUT } from '../command-input.ts'
 import type { ExtensionManifest } from '../types.ts'
-import { LANGUAGE_INPUT, PREFS_INPUT } from './agent-acts.ts'
+import { LANGUAGE_INPUT, NEW_INPUT, PREFS_INPUT, READ_INPUT, WRITE_INPUT } from './agent-acts.ts'
 import { NOTE_PANE_LAYOUTS } from './layouts.ts'
 import { NOTE_PREF_DEFAULTS, NOTE_PREF_GROUP_TITLES, notePrefChoices } from '../../app/shared/note-prefs.ts'
 
@@ -43,7 +43,22 @@ export const manifest: ExtensionManifest = {
       collapseFrontmatter: { type: 'boolean', default: NOTE_PREF_DEFAULTS.collapseFrontmatter, title: 'Recolher propriedades', description: 'No modo Rico, o bloco de propriedades do topo da nota aparece recolhido numa linha; um clique na seta expande ou recolhe naquela guia.', section: RICH, order: 33 },
     },
     commands: [
-      { command: 'note.new', title: 'Nova nota', category: NOTE, icon: 'note-pencil' },
+      {
+        command: 'note.new', title: 'Nova nota', category: NOTE, icon: 'note-pencil', scope: 'desk',
+        description: 'Use it to write something down for the person or for later: a new note in her notes folder, open on a desk behind the tabs, and nobody is taken to it. Give the first `text` here: for about a second its `pane` may still be unknown to the other functions. It answers `pane` and `path`.',
+        input: NEW_INPUT, targets: { desk: 'desk' },
+      },
+      // Of an agent alone: no context has `agent.input`, so the palette does not list them, and a run with an input does not ask it.
+      {
+        command: 'note.write', title: 'Escrever na nota', category: NOTE, icon: 'note-pencil', when: 'agent.input', scope: 'desk',
+        description: 'Use it to add text to an open note, or to replace all of it: it goes through the editor and is saved, and the person can undo it. `replace` is refused while the note holds changes not saved. It answers how many characters the note has.',
+        input: WRITE_INPUT, targets: { pane: 'pane' },
+      },
+      {
+        command: 'note.read', title: 'Ler a nota', category: NOTE, icon: 'note-pencil', when: 'agent.input', scope: 'desk',
+        description: 'Use it to read an open note as it is in the editor, saved or not. A long one comes cut (`cut`): go on with `from` at `next`.',
+        input: READ_INPUT, targets: { pane: 'pane' },
+      },
       {
         command: 'note.open', title: 'Abrir nota…', category: NOTE, icon: 'folder-open', scope: 'house',
         description: 'Use it to have a text file at hand on a desk, in the note editor: it opens there behind the tabs, and nobody is taken to it. It answers `opened: false` when a note already shows the file.',

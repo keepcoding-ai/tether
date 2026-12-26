@@ -16,6 +16,7 @@ import { bindDeskOwners } from './desk-owners.ts'
 import { OBJECT_KEYS, type BeingMark, type Ownership } from './rules.ts'
 import { registerDenyOnScreen } from './daemon/deny-on-screen.ts'
 import { registerDirect } from './daemon/direct.ts'
+import { registerGestures, registerGive } from './daemon/give-by-command.ts'
 import { registerNotices } from './daemon/notices.ts'
 import { registerVerbs } from './daemon/verbs.ts'
 import { registerWatch } from './daemon/watch.ts'
@@ -61,6 +62,8 @@ export function wire(api: TetherDaemon): { forAgents: ForAgentsDaemon; disposabl
     ...bindDeskOwners(api.objects),
     api.desks.useAgentDesks(agentDesks(store, api.objects, gate)),
     registerResumePanes(api),
+    registerGive(api, store),
+    registerGestures(api, store),
     api.objects.onDidChange((e) => { store.ownerChanged(e); beingOwns(e); reconciler.objectChanged(e) }),
     api.objects.onDidDrop((e) => { store.ownerDropped(e); if (e.kind === 'pane') { reconciler.paneDropped(e.id); if (isBeingId(e.id)) forgotten(e.id, (e.data[OBJECT_KEYS.being] as BeingMark | undefined)?.name ?? e.id) } }),
     api.desks.onDidChange((map) => reconciler.deskMapChanged(map)),

@@ -74,6 +74,8 @@ export function activate(main: TetherMain): IDisposable[] {
     try { exists = !!folder && (await mainExecutor().run('stat', [folder])).isDirectory } catch { /* missing folder or unreachable drive */ }
     return exists ? { id, folder } : { id: 'project', warning: 'A pasta usada da última vez não foi encontrada.' }
   }
+  /** One at a time: a free name is looked for and then written, and two notes of one title must not take the same. */
+  let creating: Promise<unknown> = Promise.resolve()
   return [
     // A new note's file. The destination is remembered by the renderer once the file exists (the habits of the desk).
     ipc.handle('prepare', async (paneCwd, destination) => {
@@ -83,6 +85,13 @@ export function activate(main: TetherMain): IDisposable[] {
         : destination === 'other' ? await prepareNote(undefined, { dir: cwd ?? personal() })
         : await prepareNote(cwd, { declined: declined() })
       return prepared
+    }),
+    ipc.handle('create', async note => {
+      const text = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined)
+      const [title, body] = [text(note?.title), text(note?.text)]
+      const mine = creating.then(() => prepareNote(undefined, { dir: personal(), ...(title !== undefined ? { title } : {}), ...(body !== undefined ? { text: body } : {}) }))
+      creating = mine.catch(() => undefined)
+      return (await mine).path
     }),
     ipc.handle('destination', last => lastDestination(typeof last === 'object' && last !== null ? last : undefined)),
     // The destination this extension kept before the habits did (once handed over, dropped).

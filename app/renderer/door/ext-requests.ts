@@ -40,10 +40,15 @@ export interface OfflineRetry {
   dispose(): void
 }
 
+export interface ExtRequestOptions {
+  /** The `ctx.call` of the command that asks: tetherd tells the handler which agent acts, and refuses it once that call is over. */
+  call?: string | undefined
+}
+
 /** One extension's way to its daemon half (the `daemon` block of the TetherUi). */
 export interface ExtDaemon {
   /** Asks the handler the extension's daemon half registered under `name`; resolves with its result (undefined when none). */
-  request<T = unknown>(name: string, args?: unknown): Promise<T>
+  request<T = unknown>(name: string, args?: unknown, opts?: ExtRequestOptions): Promise<T>
   /** Hears every `events.emit(name, payload)` of the extension's daemon half, across reconnections. */
   onEvent<T = unknown>(name: string, listener: (payload: T) => void): IDisposable
   /**
@@ -112,8 +117,8 @@ export class ExtRequests {
 
   apiFor(ext: string): ExtDaemon {
     return {
-      request: async <T>(name: string, args?: unknown): Promise<T> => {
-        const reply = await this.ask({ t: 'ext-request', ext, name, ...(args === undefined ? {} : { args }) })
+      request: async <T>(name: string, args?: unknown, opts?: ExtRequestOptions): Promise<T> => {
+        const reply = await this.ask({ t: 'ext-request', ext, name, ...(args === undefined ? {} : { args }), ...(opts?.call === undefined ? {} : { call: opts.call }) })
         if (reply.t === 'error') throw new ExtRequestError(reply.code, reply.message)
         return (reply as { result?: unknown }).result as T
       },

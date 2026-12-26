@@ -12,7 +12,7 @@ import { homedir, userInfo } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parse as parseJsonc } from 'jsonc-parser'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
-import { beingEndpointPath } from '../../src/daemon/beings/server.ts'
+import { beingEndpointPath, BEING_EVENT } from '../../src/daemon/beings/server.ts'
 import { BeingRegistry, type BeingReach } from '../../src/daemon/beings/registry.ts'
 import { defaultTetherHome, samePath } from '../../src/core/paths.ts'
 import { DaemonClient } from '../../src/daemon/client.ts'
@@ -579,6 +579,8 @@ async function flight(): Promise<void> {
     need(!(await record())?.closed, 'guest closed it')
     const out = await watching(close.id, () => call(close, { channel: id, confirmed: true }))
     await settled('the record of the channel is closed', async () => Boolean((await record())?.closed))
+    const by = ((await record())!.closed as Json).by
+    need(by === bench.id, `the record says it was closed by ${short(by)}, not by bench`)
     return `${close.id} answered ${short(out)}; owner ${short(open.owner)}; record closed ${short((await record())!.closed)}; ${same}`
   })
 
@@ -633,6 +635,40 @@ async function flight(): Promise<void> {
     return `desk, active pane and focus stayed through ${watched.join(', ')}`
   })
 
+  await step('r. an isolated being creates a note and writes in it', 38_000, async () => {
+    await personOnHers()
+    const already = moved.length
+    const mine = async (fn: Json, input: Json): Promise<Json> => {
+      const r = await tool('run', { id: fn.id, input }, guest)
+      need(!r.error, `${fn.id} by guest: ${short(r.data)}`)
+      return r.data.output as Json
+    }
+    const command = (words: string, title: string): Promise<Json> => reach(words, (i, t) => i.id.startsWith('command.') && t.endsWith(title))
+    const create = await reach('create new empty desk', i => i.host === 'daemon')
+    const [born, write, read] = [await command('nova nota', ': Nova nota'), await command('escrever na nota', ': Escrever na nota'), await command('ler a nota', ': Ler a nota')]
+    const desk = (await watching(create.id, () => mine(create, { name: 'Mesa do guest' }))).data?.desk?.id as string
+    need(desk, 'guest got no desk')
+    const note = (await watching(born.id, () => mine(born, { desk, title: 'Nota do guest' }))).result as Json
+    need(note?.pane && note.path, `${born.id} answered ${short(note)}`)
+    need(await page!.evaluate(id => window.__tether.deskOf(id), note.pane) === desk, 'the note is not on the desk of guest')
+    // tetherd knows whose the pane is once the map of the desks reaches it, with the layout's save.
+    let wrote = await tool('run', { id: write.id, input: { pane: note.pane, text: 'Hello', mode: 'append' } }, guest)
+    const at = Date.now()
+    while (wrote.error && wrote.data.code === 'unknown-target' && Date.now() - at < 6_000) {
+      await sleep(200)
+      wrote = await tool('run', { id: write.id, input: { pane: note.pane, text: 'Hello', mode: 'append' } }, guest)
+    }
+    const waited = Date.now() - at
+    need(!wrote.error, `${write.id} by guest, after ${waited} ms: ${short(wrote.data)}`)
+    const seen = (await watching(read.id, () => mine(read, { pane: note.pane }))).result as Json
+    need(seen?.text === 'Hello', `${read.id} answered ${short(seen)}`)
+    need(readFileSync(note.path, 'utf8') === 'Hello', `the file holds ${short(readFileSync(note.path, 'utf8'))}`)
+    const others = await sameAsInvented(`${born.id} on a desk of the person`, x => tool('run', { id: born.id, input: { desk: x } }, guest), hers.desk, invented)
+    const now = await screen()
+    need(moved.length === already && now.desk === hers.desk && now.pane === hers.pane, `the screen of the person moved: ${[...moved.slice(already), short(now)].join('; ')}`)
+    return `${note.path} on ${desk} holds "Hello", written ${waited} ms after it was born; the person stayed; ${others}`
+  })
+
   await step('h. command that opens a box', 20_000, async () => {
     // The commands act on the screen: the person goes to the desk of the being.
     await page!.evaluate(id => window.__tether.switchDesk(id), ownDesk)
@@ -654,6 +690,75 @@ async function flight(): Promise<void> {
     }
     need(waited, `expected "waiting" at about 3 s: ${seen.join('; ')}`)
     return seen.join('; ')
+  })
+
+  await step('q. two beings in a channel', 60_000, async () => {
+    const verb = (words: string, ...fields: string[]): Promise<Json> =>
+      reach(words, i => i.id.startsWith('channels.') && fields.every(f => i.input?.properties?.[f] !== undefined))
+    const create = await verb('create a channel you own', 'name', 'members')
+    const bringIn = await verb('join an open channel', 'canal', 'agent')
+    const say = await verb('speak in a channel', 'text', 'reply', 'files')
+    const read = await verb('read the lines of a channel', 'since', 'before')
+    const react = await verb('react to a line of a channel', 'seq', 'reaction')
+    const as = async (who: Being, info: Json, input: Json): Promise<Json> => {
+      const r = await tool('run', { id: info.id, input }, who)
+      need(!r.error, `run ${info.id} by ${who.id}: ${r.data.code}: ${r.data.message}`)
+      return r.data.output.data as Json
+    }
+    const heard = new Map<string, Json[]>()
+    const over = new AbortController()
+    /** The events of the being, on the stream of the session it already has: a session of another client would replace this one. */
+    const listen = async (who: Being): Promise<void> => {
+      const got: Json[] = []
+      heard.set(who.id, got)
+      const r = await fetch(`${url}/mcp/${who.id}`, {
+        signal: over.signal,
+        headers: { accept: 'text/event-stream', authorization: `Bearer ${readFileSync(who.keyPath, 'utf8').trim()}`, 'mcp-session-id': who.session! },
+      })
+      need(r.ok && r.body, `the events of ${who.id}: HTTP ${r.status}`)
+      void (async () => {
+        const text = new TextDecoder()
+        let rest = ''
+        for await (const part of r.body!) {
+          const lines = (rest + text.decode(part, { stream: true })).split('\n')
+          rest = lines.pop()!
+          for (const l of lines) if (l.startsWith('data:')) {
+            const m = JSON.parse(l.slice(5)) as Json
+            if (m.method === BEING_EVENT) got.push(m.params as Json)
+          }
+        }
+      })().catch(() => undefined) // the end of the step aborts it
+    }
+    try {
+      for (const who of [bench, guest]) await listen(who)
+      const event = async (who: Being, what: string, fits: (e: Json) => boolean): Promise<Json> => {
+        await settled(`${who.id} receives ${what}; it heard ${short(heard.get(who.id))}`, () => heard.get(who.id)!.some(fits), 10_000)
+        return heard.get(who.id)!.find(fits)!
+      }
+      const { channel } = await as(bench, create, { name: 'bench-night' })
+      await sameAsInvented('guest, before it is in', x => tool('run', { id: read.id, input: { canal: x } }, guest), channel.id, invented)
+      await as(bench, bringIn, { canal: channel.id, agent: guest.id })
+      const image = join(root, 'brand', 'assets', 'bridge', 'icon-16.png')
+      const link = 'https://example.com/a/b?x=1&y=%20z#frag'
+      const said = await as(bench, say, { canal: channel.id, text: `[imagem 1] ${link}`, files: [image], to: [guest.id] })
+      const line = await event(guest, 'the line', e => e.kind === 'message' && String(e.body).includes(link))
+      const path = said.files?.[0] as string
+      need(path && String(line.body).includes(path) && existsSync(path), `the path of the image: ${short(line)}`)
+      need(line.from?.id === bench.id && line.data?.ref === `bench-night#${said.seq}` && line.data?.to, `who, which line, to whom: ${short(line)}`)
+      need(line.open?.args?.id === read.id, `the event does not say how to read it: ${short(line.open)}`)
+      const lines = (await as(guest, read, line.open.args.input)).lines as Json[]
+      need(lines.some(l => l.seq === said.seq && String(l.body).includes(link)), `guest read ${short(lines)}`)
+      const reply = await as(guest, say, { canal: channel.id, text: 'got it', reply: said.seq })
+      await as(guest, react, { canal: channel.id, seq: said.seq, reaction: 'agree' })
+      const answer = await event(bench, 'the reply', e => e.kind === 'message' && e.from?.id === guest.id)
+      need(answer.data?.reply_to === `bench-night#${said.seq}` && answer.data?.ref === `bench-night#${reply.seq}`, `the reply: ${short(answer)}`)
+      await event(bench, 'the reaction', e => e.kind === 'notice' && String(e.body).includes('👍'))
+      const hers = await call(await reach('criar canal', (i, t) => i.id.startsWith('command.') && t.endsWith(': Criar canal…')), { name: 'bench-private' })
+      const secret = hers.result?.channel as string
+      need(secret, `the channel of the person: ${short(hers)}`)
+      const closed = await sameAsInvented('a channel of the person, for guest', x => tool('run', { id: read.id, input: { canal: x } }, guest), secret, invented)
+      return `line ${said.seq} with image and link heard and read by guest; reply ${reply.seq} and 👍 heard by bench; ${closed}`
+    } finally { over.abort() }
   })
 
   await step('i. wrong input', 15_000, async () => {

@@ -83,12 +83,13 @@ import {
   deafenedNotice, gapText, reactionNotice, undeafenedNotice, reservedLine, unreservedLine, sharedLine, sharedMoreNotice,
   roundSummaryText, withBroadcastHint,
 } from './notices.ts'
+import { beingIsThere, hasPersonsPower, isBeingId, knownBeingName, markBeing, readableBeingId } from './beings.ts'
 
 /** What the fan-out uses of the daemon API (`desks` tells a sleeping desk from a stopped process; without it, "parado"). */
 /** The channels' events go only to the person's clients (app, remote): what was said is hers, never every pipe's (a cli, a test). */
 export const TO_PERSON = { to: 'person' } as const
 
-export type ChannelsApi = Pick<TetherDaemon, 'slots' | 'delivery' | 'attention' | 'events' | 'log'> & { settings: Pick<TetherDaemon['settings'], 'get'> } & Partial<Pick<TetherDaemon, 'desks'>>
+export type ChannelsApi = Pick<TetherDaemon, 'slots' | 'delivery' | 'attention' | 'events' | 'log'> & { settings: Pick<TetherDaemon['settings'], 'get'> } & Partial<Pick<TetherDaemon, 'desks' | 'objects' | 'reach'>>
 
 /** At most this many broadcast targets of the whole tether woken by the waves and not put back to sleep yet. */
 export const WAKE_CAP = 8
@@ -128,6 +129,8 @@ export interface PollInput {
   timeoutMs?: number
   /** The poll was opened from a device (the pipe's client is `remote`). */
   fromAfar?: boolean
+  /** As in `ActVia`. */
+  by?: ActVia['by']
   /** Only in a broadcast, and required there: whom it calls (rules.ts `BroadcastTarget`), in place of `to`. */
   target?: BroadcastTarget
   /** Only in a broadcast: `open` sends each target the others' votes in one summary when the poll closes. Default closed. */
@@ -191,7 +194,7 @@ export interface SayInput {
 }
 
 /** `channels round`: a page of the targets of the round `seq` with their state, and its counters; `close` closes it first. */
-export interface RoundInput { seq: number; state?: RoundFilter; cursor?: string; limit?: number; close?: boolean }
+export interface RoundInput { seq: number; state?: RoundFilter; cursor?: string; limit?: number; close?: boolean; by?: ActVia['by'] }
 /** A round as its owner sees it: everything but the targets, which come in `page`. */
 export interface RoundView { round: Omit<Round, 'members'>; open: boolean; page: RoundPage }
 /** Event `round`: a round opened, moved (batched: one timer for the whole tether) or closed. Counters only, never who. */
@@ -203,6 +206,8 @@ export interface ReactInput {
   /** One of the five names (`seen`, `agree`, `done`, `disagree`, `question`) or one emoji. */
   reaction: string
   remove?: boolean
+  /** As in `ActVia`. */
+  by?: ActVia['by']
 }
 
 /**
@@ -210,6 +215,11 @@ export interface ReactInput {
  * carries the mark (`afar`, and "(de longe)" in its text). Written by the tether from the pipe's client, never from a body.
  */
 export interface FromAfar { fromAfar?: boolean }
+/**
+ * How an act of the person reached the tether. `by`: the agent that did it, by a command it ran in the person's app. The act is
+ * allowed as `who` (the person); the record, the lines and the notices carry the agent. Set by requests.ts from the pipe.
+ */
+export interface ActVia extends FromAfar { by?: PollPerson | undefined }
 /** What a system line of the person's management from a device says after who did it (one source with the agents' notices). */
 export { AFAR_MARK }
 
@@ -240,7 +250,7 @@ export interface Channels {
    */
   noteRead(id: ChannelId, agent: AgentId, seq: number): void
   /** A common channel. An agent creator joins as its member and owner; the person creates a channel she owns. */
-  create(who: Who, input: { name: string; title?: string; kind?: Channel['kind'] } & FromAfar): Promise<Outcome<{ channel: Channel; line: Line }>>
+  create(who: Who, input: { name: string; title?: string; kind?: Channel['kind'] } & ActVia): Promise<Outcome<{ channel: Channel; line: Line }>>
   /** A line from a member (role `member`, the owner too) or the moderator (`who: 'user'`). Delivered to every member but the speaker. */
   say(who: Who, id: ChannelId, input: SayInput): Promise<Outcome<{ line: Line; receipts: Record<AgentId, LineReceipt> }> & { file?: string }>
   /**
@@ -276,36 +286,36 @@ export interface Channels {
    */
   vote(who: Who, id: ChannelId, input: VoteInput): Promise<Outcome<{ changed: boolean; option: number; poll: OpenPoll; line?: Line; closed?: PollClosed }>>
   /** Its author or the person closes an open poll before its time. */
-  pollClose(who: Who, id: ChannelId, poll: number, opts?: FromAfar): Promise<Outcome<PollClosed>>
+  pollClose(who: Who, id: ChannelId, poll: number, opts?: ActVia): Promise<Outcome<PollClosed>>
   /** The one clock of the polls: armed or not, and for when (ms since the epoch). For tests and diagnosis. */
   pollClock(): { armed: boolean; at?: number }
   /** A round of a broadcast, for its owner or the person: its counters and a page of its targets; `close` closes an open one. */
   round(who: Who, id: ChannelId, input: RoundInput): Promise<Outcome<RoundView>>
   /** `agent` absent: `who` joins itself. `already: true` (and no line) when it was a member. */
-  join(who: Who, id: ChannelId, agent?: AgentId, opts?: FromAfar): Promise<Outcome<{ channel: Channel; already: boolean; line?: Line }>>
+  join(who: Who, id: ChannelId, agent?: AgentId, opts?: ActVia): Promise<Outcome<{ channel: Channel; already: boolean; line?: Line }>>
   leave(agent: AgentId, id: ChannelId): Promise<Outcome<{ channel: Channel; line: Line }>>
-  remove(who: Who, id: ChannelId, agent: AgentId, opts?: FromAfar): Promise<Outcome<{ channel: Channel; line: Line }>>
+  remove(who: Who, id: ChannelId, agent: AgentId, opts?: ActVia): Promise<Outcome<{ channel: Channel; line: Line }>>
   /** `changed: false` (and no line) when it was muted already. */
-  mute(who: Who, id: ChannelId, agent: AgentId, opts?: FromAfar): Promise<Outcome<{ channel: Channel; changed: boolean; line?: Line }>>
-  unmute(who: Who, id: ChannelId, agent: AgentId, opts?: FromAfar): Promise<Outcome<{ channel: Channel; changed: boolean; line?: Line }>>
+  mute(who: Who, id: ChannelId, agent: AgentId, opts?: ActVia): Promise<Outcome<{ channel: Channel; changed: boolean; line?: Line }>>
+  unmute(who: Who, id: ChannelId, agent: AgentId, opts?: ActVia): Promise<Outcome<{ channel: Channel; changed: boolean; line?: Line }>>
   /** Quiet (or not) the whole channel: only the moderator speaks while it is. The owner or the moderator; one system line per change, `changed: false` (no line) when it already was. */
-  quiet(who: Who, id: ChannelId, on: boolean, opts?: FromAfar): Promise<Outcome<{ channel: Channel; changed: boolean; line?: Line }>>
+  quiet(who: Who, id: ChannelId, on: boolean, opts?: ActVia): Promise<Outcome<{ channel: Channel; changed: boolean; line?: Line }>>
   /**
    * The person interrupted these members' turns (requests.ts `interrupt`; the act is for-agents' interrupt-act.ts): one system
    * line that names them, in the record for every member to read and delivered to none (they stopped and wait for her).
    */
-  interrupted(who: Who, id: ChannelId, agents: readonly AgentId[], opts?: FromAfar): Promise<Outcome<{ line: Line }>>
+  interrupted(who: Who, id: ChannelId, agents: readonly AgentId[], opts?: ActVia): Promise<Outcome<{ line: Line }>>
   /**
    * The person puts a member out of the conversation (only `USER`, v1): its window closes, what waited in the queue for it in the
    * channel is taken out, a poll it held may close without it, and it gets one notice. No line in the record: the `channel`
    * event carries the mark. `muted` is left as it is. `changed: false` when it already was.
    */
-  deafen(who: Who, id: ChannelId, agent: AgentId, opts?: FromAfar): Promise<Outcome<{ channel: Channel; changed: boolean }>>
+  deafen(who: Who, id: ChannelId, agent: AgentId, opts?: ActVia): Promise<Outcome<{ channel: Channel; changed: boolean }>>
   /**
    * The person calls it back: a new window from the next line, one notice with the gap (`gap`, never what was said in it), then
    * the results of its polls that closed meanwhile and the requests of the open polls that call it. `changed: false` when it was not out.
    */
-  undeafen(who: Who, id: ChannelId, agent: AgentId, opts?: FromAfar): Promise<Outcome<{ channel: Channel; changed: boolean; gap?: string }>>
+  undeafen(who: Who, id: ChannelId, agent: AgentId, opts?: ActVia): Promise<Outcome<{ channel: Channel; changed: boolean; gap?: string }>>
   /**
    * The person starts a reserved conversation (only `USER`, v1): only she and `heard` hear the channel until it ends. The windows of
    * who is left out close, one line in the record that only who hears sees, and NOTHING delivered (the others learn it when they
@@ -324,8 +334,8 @@ export interface Channels {
    * runs again, the gap riding on the first. `delivered`: how many went now.
    */
   share(who: Who, id: ChannelId, agent: AgentId, lo: number, hi: number): Promise<Outcome<{ channel: Channel; line: Line; delivered: number }>>
-  close(who: Who, id: ChannelId, opts?: FromAfar): Promise<Outcome<{ channel: Channel; line: Line }>>
-  reopen(who: Who, id: ChannelId, opts?: FromAfar): Promise<Outcome<{ channel: Channel; line: Line }>>
+  close(who: Who, id: ChannelId, opts?: ActVia): Promise<Outcome<{ channel: Channel; line: Line }>>
+  reopen(who: Who, id: ChannelId, opts?: ActVia): Promise<Outcome<{ channel: Channel; line: Line }>>
   /**
    * The person's star on a channel (open or closed). Only the person (`USER`); no line, no delivery, no turn: the `channel` event
    * (so every window refreshes its list) and only when it changed.
@@ -336,13 +346,13 @@ export interface Channels {
    * every member but the one who did it, and the `channel` event. `changed: false` (no line, no event) when it is the same
    * name. `was` is the name it had.
    */
-  rename(who: Who, id: ChannelId, name: string, opts?: FromAfar): Promise<Outcome<{ channel: Channel; changed: boolean; was: string; line?: Line }>>
+  rename(who: Who, id: ChannelId, name: string, opts?: ActVia): Promise<Outcome<{ channel: Channel; changed: boolean; was: string; line?: Line }>>
   /**
    * The owner or the person gives an open channel (not a desk's) to `to`: an agent (it joins in the same act when not a member,
    * out of `removed`; the old owner stays a member) or `USER` (the person takes it back). One `owner-changed` line to every
    * member but the one who did it. `changed: false` (no line) when `to` owns it already.
    */
-  give(who: Who, id: ChannelId, to: Who, opts?: FromAfar): Promise<Outcome<{ channel: Channel; changed: boolean; line?: Line }>>
+  give(who: Who, id: ChannelId, to: Who, opts?: ActVia): Promise<Outcome<{ channel: Channel; changed: boolean; line?: Line }>>
   /** The pane was forgotten: it leaves every channel (the reverse index). Wired to `onSlot('removed')`. */
   forgotten(agent: AgentId, name?: string): Promise<void>
   /** The process runs again: one notice per channel with what it missed. Wired to `onSlot('spawned')`. */
@@ -501,8 +511,10 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
     if (who === USER) return moderatorName()
     const s = slotOf(who)
     if (s) return slotTitle(s)
+    const known = isBeingId(who) ? knownBeingName(api, who) : undefined
+    if (known) return known
     for (const ch of store.channelsOf(who)) { const m = ch.members[who]; if (m) return m.name }
-    return who
+    return isBeingId(who) ? readableBeingId(who) : who
   }
 
   // ---- memory (see the header) ----
@@ -614,16 +626,18 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
     if (w) api.delivery.cancel(w.receipt)
   }
 
+  /** A being is never away: what is delivered to it is kept for it. */
   const isAway = (agent: AgentId): boolean => {
+    if (isBeingId(agent)) return !beingIsThere(api, agent)
     const s = slotOf(agent)
     return !s || !slotIsLive(s)
   }
   /**
-   * Whether `who` sees the line `seq` of the channel (rules.ts `visibleTo`): the person always; an agent in its open window
+   * Whether `who` sees the line `seq` of the channel (rules.ts `visibleTo`): the person (and a being with her power) always; an agent in its open window
    * from memory, else by its closed windows (audience.json, read only then). A line it does not see is, to it, no line at all.
    */
   async function sees(ch: Channel, who: Who, seq: number): Promise<boolean> {
-    if (who === USER || visibleTo(who, seq, ch)) return true
+    if (who === USER || visibleTo(who, seq, ch) || hasPersonsPower(api, who)) return true
     // A broadcast's target sees by the line (rules.ts `broadcastSees`): an open round that asked it, else the line itself.
     if (isBroadcast(ch) && !hears(ch, who)) {
       if (Object.hasOwn(book.get(ch.id, seq)?.members ?? {}, who)) return true
@@ -862,7 +876,13 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
     })
   const ownerEnded = (ch: Channel, agent: AgentId, name: string): Promise<Line> => notice(ch, ownerEndedLine(ch.name, name, moderatorName()), 'owner-ended', agent)
 
-  const isAgent = (id: AgentId): boolean => { const s = slotOf(id); return s !== undefined && s.kind !== 'shell' }
+  /** Puts `agent` in the channel's record; a being gets its mark, so its end is heard. */
+  async function enter(...args: Parameters<ChannelStore['join']>): ReturnType<ChannelStore['join']> {
+    if (isBeingId(args[1])) await markBeing(api, args[1])
+    return store.join(...args)
+  }
+
+  const isAgent = (id: AgentId): boolean => { if (isBeingId(id)) return beingIsThere(api, id); const s = slotOf(id); return s !== undefined && s.kind !== 'shell' }
 
   // ---- the read cursor (see the header): batched, one timer per kind for the whole tether ----
   /** The cursors that rose since the last event, per channel (bounded by the members of the channels touched in READ_EVENT_MS). */
@@ -1240,7 +1260,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
     const from = spec.from ? await fromSet(ch, spec.from) : undefined
     if (typeof from === 'string') return from
     const owner = agentOwnerOf(ch)
-    const ids = resolveTarget(spec, agentFacts(), from).filter((a) => a !== who && a !== owner)
+    const ids = resolveTarget(spec, isBeingId(who) ? agentFacts().filter((a) => api.reach?.sees(who, { kind: 'pane', id: a.id }) === true) : agentFacts(), from).filter((a) => a !== who && a !== owner)
     return ids.length ? { ids, spec } : 'nobody-targeted'
   }
 
@@ -1295,6 +1315,12 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
   let disposed = false
 
   const personOf = (who: Who): PollPerson => ({ id: who, name: nameOf(who) })
+  /** Whom the act is recorded as: the agent that did it with the person's power, else `who`. Who may do it is asked of `who`. */
+  const authorOf = (who: Who, act?: ActVia): PollPerson => act?.by ?? personOf(who)
+  /** Whom the lines of an act leave out: the agent that did it; the person is no member. */
+  const speakerOf = (author: PollPerson): AgentId | undefined => (author.id === USER ? undefined : author.id)
+  /** The `by` of a member that `author` put in. */
+  const joinerOf = (author: PollPerson, agent: AgentId): Who | 'self' | 'user' => (author.id === agent ? 'self' : author.id === USER ? 'user' : author.id)
   const pollEvent = (ch: Channel, line: Line, poll?: OpenPoll): void => {
     api.events.emit('poll', { channelId: ch.id, room: ch.name, line, ...(poll ? { poll } : {}) } satisfies PollEvent, TO_PERSON)
   }
@@ -1458,11 +1484,11 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
     new Map(joined.map((a) => {
       const route = api.delivery.routeOf(a)
       const owner = ch.owner.kind === 'agent' && ch.owner.id === a
-      return [a, !owner && route !== 'inside' ? null : joinedNotice(ch.name, DESK_JOINER, Object.keys(ch.members).filter((m) => m !== a).map(nameOf), route, api.delivery.hasTools(a), nameOf(a))]
+      return [a, !owner && route !== 'inside' ? null : joinedNotice(ch.name, DESK_JOINER, Object.keys(ch.members).filter((m) => m !== a).map(nameOf), route, api.delivery.hasTools(a), nameOf(a), false, isBeingId(a))]
     }))
   /** Joins `agent` by 'desk' in the store; whether it is new. Inside the lane. */
   async function deskJoin(ch: Channel, agent: AgentId): Promise<boolean> {
-    const done = await store.join(ch.id, agent, nameOf(agent), 'desk')
+    const done = await enter(ch.id, agent, nameOf(agent), 'desk')
     if (!done.ok || done.already) return false
     forgetMissed(agent, ch.id)
     return true
@@ -1625,8 +1651,8 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
     return isDeskChannel(ch) ? fail('bad-request') : ch
   }
   /** The join notice of an agent a linked gesture brought in; `by` absent when it did the act itself. */
-  const linkedJoinNotice = (ch: Channel, agent: AgentId, by: Who): string =>
-    joinedNotice(ch.name, by === agent ? undefined : nameOf(by), Object.keys(ch.members).filter((m) => m !== agent).map(nameOf), api.delivery.routeOf(agent), api.delivery.hasTools(agent), nameOf(agent))
+  const linkedJoinNotice = (ch: Channel, agent: AgentId, by: Who, byName = nameOf(by)): string =>
+    joinedNotice(ch.name, by === agent ? undefined : byName, Object.keys(ch.members).filter((m) => m !== agent).map(nameOf), api.delivery.routeOf(agent), api.delivery.hasTools(agent), nameOf(agent), false, isBeingId(agent))
 
   const linked: LinkedGestures = {
     async open(owner, input) {
@@ -1653,7 +1679,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         if (!isAgent(owner)) return fail('unknown-agent')
         if (ch.owner.kind === 'agent' && ch.owner.id === owner && !ch.ownerEnded && isMember(ch, owner)) return { ok: true as const, channel: ch, changed: false }
         await store.setOwner(id, { kind: 'agent', id: owner, name: nameOf(owner) })
-        const joined = await store.join(id, owner, nameOf(owner), by === owner ? 'self' : by)
+        const joined = await enter(id, owner, nameOf(owner), by === owner ? 'self' : by)
         if (!joined.ok) return joined
         if (!joined.already) forgetMissed(owner, id)
         const line = await notice(ch, ownerChangedLine(ch.name, nameOf(owner)), 'owner-changed', owner, by)
@@ -1793,11 +1819,12 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
       if (who !== USER && !isAgent(who)) return fail('unknown-agent')
       if (input.kind !== undefined && input.kind !== 'broadcast') return fail('bad-request')
       const owner = who === USER ? { kind: 'user' as const } : { kind: 'agent' as const, id: who, name: nameOf(who) }
-      const made = await store.create({ name: input.name, ...(input.title !== undefined ? { title: input.title } : {}), owner, createdBy: who, ...(input.kind ? { kind: input.kind } : {}) })
+      const author = authorOf(who, input)
+      const made = await store.create({ name: input.name, ...(input.title !== undefined ? { title: input.title } : {}), owner, createdBy: author.id, ...(input.kind ? { kind: input.kind } : {}) })
       if (!made.ok) return made
       const ch = made.channel
       return lane(ch.id, async () => {
-        const line = await notice(ch, createdLine(ch.name, nameOf(who)), 'create', who === USER ? undefined : who, who, input)
+        const line = await notice(ch, createdLine(ch.name, author.name), 'create', who === USER ? undefined : who, author.id, input)
         emitChannel(ch)
         if (who !== USER) await tell(who, ch, createdNotice(ch.name, nameOf(who)), line)
         return { ok: true as const, channel: ch, line }
@@ -1861,30 +1888,33 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         const target = lines[0]
         if (!target || target.seq !== input.seq) return fail('unknown-line')
         if (target.kind !== 'message') return fail('not-a-message')
+        const by = authorOf(who, input)
         const tallies = sumReactions(lines).get(input.seq) ?? []
         const key = reactionKey(reaction.emoji)
-        const mine = tallies.some((t) => reactionKey(t.emoji) === key && t.by.some((b) => b.id === who))
+        const mine = tallies.some((t) => reactionKey(t.emoji) === key && t.by.some((b) => b.id === by.id))
         const op = input.remove === true ? 'remove' as const : 'add' as const
         if ((op === 'add') === mine) return { ok: true as const, changed: false, reaction }
         if (op === 'add') {
-          const capped = reactionLimit(tallies, who, reaction)
+          const capped = reactionLimit(tallies, by.id, reaction)
           if (capped) return fail(capped)
         }
         const now = Date.now()
-        const rateKey = keyOf(who, id)
+        const rateKey = keyOf(by.id, id)
         const recent = (rates.get(rateKey) ?? []).filter((t) => now - t < 60_000)
         if (recent.length >= REACTIONS_PER_MINUTE) { rates.set(rateKey, recent); return fail('slow-down') }
         recent.push(now)
         rates.set(rateKey, recent)
         // A line of its own: no fan-out, no `line` event. The index changes only to arm the wait of the speech's author.
         const line = await store.append(id, {
-          kind: 'reaction', from: { id: who, name: nameOf(who), role: roleIn(who, ch) ?? 'member' }, body: '',
+          kind: 'reaction', from: { ...by, role: roleIn(by.id, ch) ?? 'member' }, body: '',
           react: { seq: input.seq, emoji: reaction.emoji, op },
         })
         api.events.emit('reaction', { channelId: id, room: ch.name, line } satisfies ReactionEvent, TO_PERSON)
         const delay = op === 'add' ? reactionNoticeDelay(reaction.name) : undefined
         const author = target.from.id
-        if (delay !== undefined && author !== who && isMember(ch, author)) {
+        // A being has no turn to protect: a reaction that asks for a notice is told at once.
+        if (delay !== undefined && author !== by.id && isBeingId(author)) await tellReactions(ch, author)
+        else if (delay !== undefined && author !== by.id && isMember(ch, author)) {
           const at = clock.now() + delay
           if (store.armReaction(id, author, new Date(at).toISOString())) {
             await store.flush()
@@ -1954,7 +1984,8 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         const ch = store.get(id)
         if (!ch) return fail('unknown-channel')
         const now = clock.now()
-        const rateKey = `${keyOf(who, id)} poll`
+        const author = authorOf(who, input)
+        const rateKey = `${keyOf(author.id, id)} poll`
         const recent = (rates.get(rateKey) ?? []).filter((t) => now - t < 3_600_000)
         rates.set(rateKey, recent)
         // A broadcast's poll: only its author opens one, with a target in place of `to` (resolved once, now).
@@ -1967,7 +1998,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         const refusal = pollOpenRefusal(who, ch, recent.length)
         if (refusal) return fail(refusal)
         if (isBroadcast(ch)) {
-          const got = await resolveIds(ch, input.target, who)
+          const got = await resolveIds(ch, input.target, author.id)
           if (typeof got === 'string') return fail(got)
           cast = got
         }
@@ -1983,14 +2014,14 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         const outCalled = input.to?.map((w) => outOf(ch, w)).find((o) => o !== undefined)
         if (outCalled) return fail(outCalled)
         // The author is never called; by default every agent member that hears but the author, the person only when named.
-        const called = cast ? cast.ids : [...new Set(input.to?.length ? input.to : Object.keys(ch.members).filter((m) => hears(ch, m)))].filter((w) => w !== who || w === USER)
+        const called = cast ? cast.ids : [...new Set(input.to?.length ? input.to : Object.keys(ch.members).filter((m) => hears(ch, m)))].filter((w) => w !== author.id || w === USER)
         if (called.length === 0) return fail('nobody-called')
         recent.push(now)
         const spec = { ...kind, question, to: called.map(personOf), closesAt: new Date(now + timeout).toISOString() }
-        const line = await store.append(id, { kind: 'poll', from: { id: who, name: nameOf(who), role: roleIn(who, ch)! }, body: '', poll: spec, ...(input.fromAfar === true ? { afar: true as const } : {}), ...(cast ? { target: cast, ...(input.mode === 'open' ? { mode: 'open' as const } : {}) } : {}) })
-        const poll: OpenPoll = { ...spec, seq: line.seq, author: personOf(who), votes: {}, ...(input.fromAfar === true ? { afar: true as const } : {}) }
+        const line = await store.append(id, { kind: 'poll', from: { ...author, role: roleIn(author.id, ch) ?? 'member' }, body: '', poll: spec, ...(input.fromAfar === true ? { afar: true as const } : {}), ...(cast ? { target: cast, ...(input.mode === 'open' ? { mode: 'open' as const } : {}) } : {}) })
+        const poll: OpenPoll = { ...spec, seq: line.seq, author, votes: {}, ...(input.fromAfar === true ? { afar: true as const } : {}) }
         await store.openPoll(id, poll)
-        if (cast) await book.open(id, newRound({ seq: line.seq, kind: 'poll', author: who, mode: input.mode === 'open' ? 'open' : 'closed', openedAt: isoNow(), closesAt: spec.closesAt, targets: spec.to.filter((t) => t.id !== USER).map((t) => ({ id: t.id, name: t.name })) }))
+        if (cast) await book.open(id, newRound({ seq: line.seq, kind: 'poll', author: author.id, mode: input.mode === 'open' ? 'open' : 'closed', openedAt: isoNow(), closesAt: spec.closesAt, targets: spec.to.filter((t) => t.id !== USER).map((t) => ({ id: t.id, name: t.name })) }))
         pollEvent(ch, line, poll)
         arm()
         const deaf = spec.to.flatMap((t) => { const why = t.id === USER ? undefined : deafWhy(t.id); return why ? [{ ...t, why }] : [] })
@@ -2043,7 +2074,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         if (!p) return notOpen(id, seq, who)
         if (!(await sees(ch, who, p.seq))) return fail('unknown-poll')
         if (!mayClosePoll(who, p)) return fail('not-author')
-        const closed = await closePoll(ch, p, { by: 'author', closer: personOf(who) }, opts)
+        const closed = await closePoll(ch, p, { by: 'author', closer: authorOf(who, opts) }, opts)
         arm()
         return { ok: true as const, ...closed }
       })
@@ -2064,7 +2095,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
           round = (await closeRound(ch, input.seq, 'owner')) ?? round
           // A poll's round: its poll closes with it, by its author's hand.
           const p = ch.polls?.[String(input.seq)]
-          if (p) await closePoll(ch, p, { by: 'author', closer: personOf(who) })
+          if (p) await closePoll(ch, p, { by: 'author', closer: authorOf(who, input) })
           arm()
         }
         const { members: _targets, ...head } = round
@@ -2083,15 +2114,15 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         if (isBroadcast(ch)) return fail('broadcast')
         const refusal = joinRefusal(who, ch, target)
         if (refusal) return fail(refusal)
-        const by = who === target ? 'self' as const : who === USER ? 'user' as const : who
-        const done = await store.join(id, target, nameOf(target), by)
+        const author = authorOf(who, opts)
+        const done = await enter(id, target, nameOf(target), joinerOf(author, target))
         if (!done.ok) return done
         if (done.already) return { ok: true as const, channel: ch, already: true }
         forgetMissed(target, id)
-        const line = await notice(ch, joinedLine(ch.name, nameOf(target)), 'join', target, who, opts)
+        const line = await notice(ch, joinedLine(ch.name, nameOf(target)), 'join', target, author.id, opts)
         emitChannel(ch)
         const members = Object.keys(ch.members).filter((m) => m !== target).map(nameOf)
-        const text = joinedNotice(ch.name, who === target ? undefined : nameOf(who), members, api.delivery.routeOf(target), api.delivery.hasTools(target), nameOf(target), opts?.fromAfar === true)
+        const text = joinedNotice(ch.name, author.id === target ? undefined : author.name, members, api.delivery.routeOf(target), api.delivery.hasTools(target), nameOf(target), opts?.fromAfar === true, isBeingId(target))
         await fanout(ch, line, undefined, new Map([[target, text]]))
         return { ok: true as const, channel: ch, already: false, line }
       })
@@ -2120,16 +2151,17 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         if (!ch) return fail('unknown-channel')
         const may = moderateRefusal(who, ch)
         if (may) return fail(may)
+        const author = authorOf(who, opts)
         const name = nameOf(agent)
         const done = await store.remove(id, agent)
         if (!done.ok) return done
         cancelWaiting(agent, id)
         forgetMissed(agent, id)
-        const line = await notice(ch, removedLine(ch.name, name), 'remove', agent, who, opts)
+        const line = await notice(ch, removedLine(ch.name, name), 'remove', agent, author.id, opts)
         if (done.endedOwner) await ownerEnded(ch, agent, name)
         emitChannel(ch)
         // The removed one is no longer a member: it gets its own notice apart from the fan-out.
-        if (!isAway(agent)) await send(agent, noticeOf(ch, removedNotice(ch.name, nameOf(who), opts?.fromAfar === true), line.seq))
+        if (!isAway(agent)) await send(agent, noticeOf(ch, removedNotice(ch.name, author.name, opts?.fromAfar === true), line.seq))
         await fanout(ch, line)
         await settlePolls(ch)
         return { ok: true as const, channel: ch, line }
@@ -2142,13 +2174,14 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         if (!ch) return fail('unknown-channel')
         const may = moderateRefusal(who, ch)
         if (may) return fail(may)
-        const done = await store.mute(id, agent, who)
+        const author = authorOf(who, opts)
+        const done = await store.mute(id, agent, author.id)
         if (!done.ok) return done
         if (!done.changed) return { ok: true as const, channel: ch, changed: false }
-        const line = await notice(ch, mutedLine(ch.name, nameOf(agent), nameOf(who)), 'mute', agent, who, opts)
+        const line = await notice(ch, mutedLine(ch.name, nameOf(agent), author.name), 'mute', agent, author.id, opts)
         emitChannel(ch)
         // P9: the line is in the conversation for everyone; the notice goes to the one muted.
-        await tell(agent, ch, mutedNotice(ch.name, nameOf(who), opts?.fromAfar === true), line)
+        await tell(agent, ch, mutedNotice(ch.name, author.name, opts?.fromAfar === true), line)
         return { ok: true as const, channel: ch, changed: true, line }
       })
     },
@@ -2159,7 +2192,8 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         if (!ch) return fail('unknown-channel')
         if (ch.closed) return fail('closed')
         if (agents.length === 0) return fail('bad-request')
-        const line = await notice(ch, interruptedLine(nameOf(who), agents.map(nameOf)), 'interrupt', undefined, who, opts)
+        const author = authorOf(who, opts)
+        const line = await notice(ch, interruptedLine(author.name, agents.map(nameOf)), 'interrupt', undefined, author.id, opts)
         return { ok: true as const, line }
       })
     },
@@ -2170,10 +2204,11 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         if (!ch) return fail('unknown-channel')
         const may = moderateRefusal(who, ch)
         if (may) return fail(may)
-        const done = await store.setQuiet(id, on, who)
+        const author = authorOf(who, opts)
+        const done = await store.setQuiet(id, on, author.id)
         if (!done.ok) return done
         if (!done.changed) return { ok: true as const, channel: ch, changed: false }
-        const line = await notice(ch, on ? quietLine(ch.name, nameOf(who)) : unquietLine(ch.name), on ? 'quiet' : 'unquiet', undefined, who, opts)
+        const line = await notice(ch, on ? quietLine(ch.name, author.name) : unquietLine(ch.name), on ? 'quiet' : 'unquiet', undefined, author.id, opts)
         emitChannel(ch)
         return { ok: true as const, channel: ch, changed: true, line }
       })
@@ -2188,7 +2223,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         const done = await store.unmute(id, agent)
         if (!done.ok) return done
         if (!done.changed) return { ok: true as const, channel: ch, changed: false }
-        const line = await notice(ch, unmutedLine(ch.name, nameOf(agent)), 'unmute', agent, who, opts)
+        const line = await notice(ch, unmutedLine(ch.name, nameOf(agent)), 'unmute', agent, authorOf(who, opts).id, opts)
         emitChannel(ch)
         await tell(agent, ch, unmutedNotice(ch.name, opts?.fromAfar === true), line)
         return { ok: true as const, channel: ch, changed: true, line }
@@ -2201,7 +2236,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         if (!ch) return fail('unknown-channel')
         const refusal = deafenRefusal(who, ch, agent)
         if (refusal) return fail(refusal)
-        const done = await store.deafen(id, agent, who)
+        const done = await store.deafen(id, agent, authorOf(who, opts).id)
         if (!done.ok) return done
         if (!done.changed) return { ok: true as const, channel: ch, changed: false }
         // What waited in the queue for it here goes: the line (or merged notice) and the requests of the open polls. A request
@@ -2315,14 +2350,15 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         if (!ch) return fail('unknown-channel')
         const refusal = closeRefusal(who, ch)
         if (refusal) return fail(refusal)
-        const done = await store.close(id, who)
+        const author = authorOf(who, opts)
+        const done = await store.close(id, author.id)
         if (!done.ok) return done
         for (const agent of Object.keys(ch.members)) { cancelWaiting(agent, id); forgetMissed(agent, id) }
         await closeAllPolls(ch)
         for (const r of book.openOf(id)) await closeRound(ch, r.seq, 'channel-closed')
-        const line = await notice(ch, closedLine(ch.name, nameOf(who)), 'close', undefined, who, opts)
+        const line = await notice(ch, closedLine(ch.name, author.name), 'close', undefined, author.id, opts)
         emitChannel(ch)
-        await fanout(ch, line, who === USER ? undefined : who)
+        await fanout(ch, line, speakerOf(author))
         // Closing ended a reserved conversation: what was shared meanwhile with who was out goes now.
         for (const agent of done.back ?? []) if (isAway(agent)) await store.owe(id, agent, { notice: 'unreserve' })
         for (const agent of done.back ?? []) { await deliverOwed(ch, agent); await deliverShares(ch, agent) }
@@ -2338,9 +2374,10 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         if (refusal) return fail(refusal)
         const done = await store.reopen(id)
         if (!done.ok) return done
-        const line = await notice(ch, reopenedLine(ch.name, nameOf(who)), 'reopen', undefined, who, opts)
+        const author = authorOf(who, opts)
+        const line = await notice(ch, reopenedLine(ch.name, author.name), 'reopen', undefined, author.id, opts)
         emitChannel(ch)
-        await fanout(ch, line, who === USER ? undefined : who)
+        await fanout(ch, line, speakerOf(author))
         return { ok: true as const, channel: ch, line }
       })
     },
@@ -2366,9 +2403,10 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         const done = await store.rename(id, name, 'hand')
         if (!done.ok) return done
         if (!done.changed) return { ok: true as const, channel: ch, changed: false, was }
-        const line = await notice(ch, renamedLine(was, ch.name, nameOf(who)), 'rename', undefined, who, opts)
+        const author = authorOf(who, opts)
+        const line = await notice(ch, renamedLine(was, ch.name, author.name), 'rename', undefined, author.id, opts)
         emitChannel(ch)
-        await fanout(ch, line, who === USER ? undefined : who)
+        await fanout(ch, line, speakerOf(author))
         return { ok: true as const, channel: ch, changed: true, was, line }
       })
     },
@@ -2382,17 +2420,18 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         if (to !== USER && !isAgent(to)) return fail('unknown-agent')
         if (agentOwnerOf(ch) === (to === USER ? undefined : to)) return { ok: true as const, channel: ch, changed: false }
         await store.setOwner(id, to === USER ? { kind: 'user' } : { kind: 'agent', id: to, name: nameOf(to) })
+        const author = authorOf(who, opts)
         let joinedNew = false
         if (to !== USER) {
-          const joined = await store.join(id, to, nameOf(to), who === to ? 'self' : who === USER ? 'user' : who)
+          const joined = await enter(id, to, nameOf(to), joinerOf(author, to))
           if (!joined.ok) return joined
           joinedNew = !joined.already
           if (joinedNew) forgetMissed(to, id)
         }
-        const line = await notice(ch, ownerChangedLine(ch.name, nameOf(to)), 'owner-changed', to === USER ? undefined : to, who, opts)
+        const line = await notice(ch, ownerChangedLine(ch.name, nameOf(to)), 'owner-changed', to === USER ? undefined : to, author.id, opts)
         emitChannel(ch)
-        const extra = joinedNew ? new Map([[to, linkedJoinNotice(ch, to, who)]]) : undefined
-        await fanout(ch, line, who === USER ? undefined : who, extra)
+        const extra = joinedNew ? new Map([[to, linkedJoinNotice(ch, to, author.id, author.name)]]) : undefined
+        await fanout(ch, line, speakerOf(author), extra)
         return { ok: true as const, channel: ch, changed: true, line }
       })
     },
@@ -2408,7 +2447,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
       // One index write for every channel; then each channel's line and fan-out in its own lane.
       const gone = await store.forget(agent)
       await Promise.all(gone.map(({ channel: ch, endedOwner }) => lane(ch.id, async () => {
-        const line = await notice(ch, forgottenLine(ch.name, label), 'leave', agent)
+        const line = await notice(ch, (isBeingId(agent) ? leftLine : forgottenLine)(ch.name, label), 'leave', agent)
         if (endedOwner) await ownerEnded(ch, agent, label)
         emitChannel(ch)
         await fanout(ch, line)

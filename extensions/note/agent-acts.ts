@@ -4,7 +4,8 @@ import type { TetherUi } from '../../app/renderer/ext-api.ts'
 import type { JsonSchema } from '../../app/shared/functions.ts'
 import { isNotePrefValue, NOTE_PREFS, notePrefsFor, type NotePrefId, type NotePrefs } from '../../app/shared/note-prefs.ts'
 import type { NoteRead } from '../../app/shared/api.ts'
-import { inputOf, pathOf, textOf, type AgentInput } from '../command-input.ts'
+import { titledNoteName } from '../../app/shared/notes.ts'
+import { inputOf, optionalText, pathOf, textOf, type AgentInput } from '../command-input.ts'
 
 /** What the acts ask of a note's pane (app/renderer/note-panel.ts). */
 export interface ActedNote {
@@ -12,6 +13,21 @@ export interface ActedNote {
   readonly path: string
   readonly isReady: boolean
   readonly isMarkdown: boolean
+  /** The text as it is in the editor, saved or not. */
+  readonly text: string
+  /** There is text not saved yet. */
+  readonly dirty: boolean
+  /** The file changed outside with text pending: nothing is written until the person chooses. */
+  readonly conflictOpen: boolean
+  readonly lastError: string | undefined
+  /** Resolves when the file was read, or could not be. */
+  whenRead(): Promise<void>
+  /** Takes in what changed on the disk. */
+  onExternalChange(): Promise<void>
+  /** One undoable edit through the editor. */
+  insertText(text: string, where: 'end' | 'all'): void
+  /** Saves; false when something is still pending. */
+  settle(): Promise<boolean>
   languageId(): string
   setLanguage(id: string | undefined): void
   setPrefOverride<K extends NotePrefId>(id: K, value: NotePrefs[K] | undefined): void
@@ -22,6 +38,9 @@ export interface NoteActDeps {
   note(pane: string): ActedNote | undefined
   noteByPath(path: string): ActedNote | undefined
   read(path: string): Promise<NoteRead>
+  hasDesk(deskId: string): boolean
+  /** Creates the file of a note in the person's own notes folder; answers its path. */
+  create(note: { title?: string; text?: string }): Promise<string>
   /** Opens the file on a desk, behind; undefined when the desk refuses. */
   openOnDesk(path: string, deskId: string): { id: string } | undefined
   /** Saves the note at `path`, which becomes its file; answers why not. */
@@ -34,6 +53,26 @@ const PANE: JsonSchema = { type: 'string', minLength: 1, description: 'The pane 
 
 export const LANGUAGE_INPUT = inputOf(['pane', 'language'], {
   pane: PANE, language: { type: ['string', 'null'], minLength: 1, description: 'The id of the language ("typescript", "markdown", "plaintext"), or null for the one the file name says.' },
+})
+
+/** The most text one call puts in a note, and the most one answers. */
+const TEXT_MAX = 500_000
+export const READ_MAX = 50_000
+
+export const NEW_INPUT = inputOf(['desk'], {
+  desk: { type: 'string', minLength: 1, description: 'The id of the desk it opens on.' },
+  title: { type: 'string', minLength: 1, maxLength: 120, description: 'What the note is called: it becomes the name of the file, never a path. Without it, the date and time.' },
+  text: { type: 'string', maxLength: TEXT_MAX, description: 'What it is born with, in markdown. Without it, empty.' },
+})
+
+export const WRITE_INPUT = inputOf(['pane', 'text', 'mode'], {
+  pane: PANE,
+  text: { type: 'string', maxLength: TEXT_MAX, description: 'The text, in markdown when the note is markdown.' },
+  mode: { enum: ['append', 'replace'], description: 'append: at the end, starting on a line of its own. replace: in place of everything the note holds.' },
+})
+
+export const READ_INPUT = inputOf(['pane'], {
+  pane: PANE, from: { type: 'integer', minimum: 0, description: 'The character to start at, to go on from a text that came cut. Without it, the start.' },
 })
 
 /** A field per preference of a tab, from the one list of them. */
@@ -54,7 +93,57 @@ export function noteActs(ui: Pick<TetherUi, 'panes'>, deps: NoteActDeps) {
     return n
   }
 
+  /** The note of the input, once read: one born a moment ago, or on a desk nobody looks at, is waited for. */
+  const readNoteOf = async (input: AgentInput): Promise<ActedNote> => {
+    const pane = textOf(input, 'pane')
+    const n = deps.note(pane)
+    if (n && !n.isReady) {
+      await n.whenRead()
+      if (!n.isReady && deps.note(pane) === n) throw new Error(`the file "${n.path}" could not be read, so its note holds no text`)
+    }
+    return noteOf(input)
+  }
+
   return {
+    async create(input: AgentInput): Promise<unknown> {
+      const desk = textOf(input, 'desk')
+      const title = optionalText(input, 'title')
+      if (title !== undefined && titledNoteName(title) === undefined) throw new Error('"title" has no character a file name can hold')
+      if (!deps.hasDesk(desk)) throw new Error(`the desk "${desk}" does not exist or takes no note`)
+      const path = await deps.create({ ...(title !== undefined ? { title } : {}), ...(typeof input.text === 'string' ? { text: input.text } : {}) })
+      const born = deps.openOnDesk(path, desk)
+      if (!born) throw new Error(`the note was created at "${path}", and the desk "${desk}" did not take it`)
+      return { pane: born.id, path }
+    },
+
+    async write(input: AgentInput): Promise<unknown> {
+      const { text, mode } = input
+      if (typeof text !== 'string') throw new Error('"text" is a text and is needed')
+      if (mode !== 'append' && mode !== 'replace') throw new Error('"mode" is "append" or "replace"')
+      const n = await readNoteOf(input)
+      if (!n.dirty) await n.onExternalChange()
+      // From here to the edit nothing is awaited: what is checked is what is written over.
+      if (deps.note(n.id) !== n) throw new Error('the note was closed: nothing was written')
+      if (!n.isReady) throw new Error(`the file "${n.path}" is not there now, so its note holds no text: nothing was written`)
+      if (n.conflictOpen) throw new Error(`"${n.path}" changed outside tether and the person has not chosen a version yet: nothing was written`)
+      if (mode === 'replace' && n.dirty) throw new Error('the note holds changes that are not saved yet, the person may be typing: nothing was written; "append" keeps them')
+      if (mode === 'replace') n.insertText(text, 'all')
+      else if (text !== '') n.insertText(n.text === '' || n.text.endsWith('\n') ? text : `\n${text}`, 'end')
+      const saved = await n.settle()
+      if (!saved && (n.conflictOpen || n.lastError !== undefined)) {
+        throw new Error(`the text is in the note's editor and not in its file, so do not write it again: ${n.conflictOpen ? 'the file changed outside tether, and the person has to choose a version' : n.lastError}`)
+      }
+      return { pane: n.id, path: n.path, characters: n.text.length, saved }
+    },
+
+    async read(input: AgentInput): Promise<unknown> {
+      const n = await readNoteOf(input)
+      const from = typeof input.from === 'number' ? input.from : 0
+      const { text } = n
+      const end = from + READ_MAX
+      return { pane: n.id, path: n.path, text: text.slice(from, end), characters: text.length, saved: !n.dirty, ...(end < text.length ? { cut: true, next: end } : {}) }
+    },
+
     async open(input: AgentInput): Promise<unknown> {
       const path = pathOf(input, 'path')
       const desk = textOf(input, 'desk')
