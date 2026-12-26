@@ -41,6 +41,10 @@ export const TAB_MENU_LABEL = 'Menu do painel'
 const STATUS_NAME: Record<PaneTabStatus, string> = {
   ...STATUS_LABEL, asleep: 'Guia hibernada', suspended: SUSPENDED_TIP, loading: 'Carregando…', acting: 'O agente está agindo',
 }
+/** How a background command ended, on the `work` mark. */
+const WORK_GLYPH: Partial<Record<Extract<TabPlanMark, { kind: 'work' }>['state'], IconName>> = {
+  completed: 'check-circle', failed: 'x-circle', killed: 'stop-circle', unknown: 'question',
+}
 /** The states drawn with an icon of their own instead of the dot. */
 const STATUS_GLYPH: Partial<Record<PaneTabStatus, IconName>> = { asleep: 'eye-closed', suspended: 'leaf' }
 
@@ -111,6 +115,23 @@ function createMark(kind: TabPlanMark['kind']): MarkView {
         el.replaceChildren(...(m.state === 'warn' ? [icon('warning')] : []))
       })
     }
+    case 'work': {
+      const el = sign('tab-work')
+      return view(el, m => {
+        if (m.kind !== 'work') return
+        const glyph = WORK_GLYPH[m.state]
+        // The numbers are an attribute the style writes (`attr()`), in a room for the total's digits: a step is no mutation
+        // the strip observes. It observes `data-mark`, which changes only with the room, and then it measures.
+        const room = m.state === 'steps' ? Math.max(String(m.done).length, String(m.total).length) + 1 + String(m.total).length : 0
+        setAttr(el, 'data-state', m.state)
+        setAttr(el, 'data-steps', m.state === 'steps' ? `${m.done}/${m.total}` : undefined)
+        setVar(el, '--work-room', room ? `${room}ch` : '')
+        setAttr(el, 'data-mark', room ? `work-${room}` : 'work')
+        named(el, m.tip)
+        if (glyph) setIcon(el, glyph)
+        else if (el.firstChild) { el.replaceChildren(); delete el.dataset.icon } // setIcon's "already there"
+      })
+    }
     case 'owner': case 'person': {
       const el = sign('tab-owner')
       return view(el, m => {
@@ -127,6 +148,22 @@ function createMark(kind: TabPlanMark['kind']): MarkView {
       })
     }
   }
+}
+
+/** The tab of each element, for the keyboard: dockview gives the focus to the element around the tab, which changes when the tab moves. */
+const tabOf = new WeakMap<Element, PaneTab>()
+let followsFocus = false
+function followFocus(): void {
+  if (followsFocus) return
+  followsFocus = true
+  const tell = (on: boolean) => (ev: FocusEvent): void => {
+    const t = ev.target
+    if (!(t instanceof Element)) return
+    const el = t.closest('.tether-tab') ?? (t.classList.contains('dv-tab') ? t.querySelector('.tether-tab') : null)
+    if (el) tabOf.get(el)?.lookBy('focus', on && t.matches(':focus-visible'))
+  }
+  document.addEventListener('focusin', tell(true))
+  document.addEventListener('focusout', tell(false))
 }
 
 export class PaneTab implements ITabRenderer {
@@ -148,6 +185,8 @@ export class PaneTab implements ITabRenderer {
   private failedImage: string | undefined
   /** Ends the rename being typed (saving it or not). */
   private endRename: ((save: boolean) => void) | undefined
+  /** What looks at the tab now. */
+  private readonly lookers = new Set<'pointer' | 'focus'>()
 
   constructor(host: PaneTabHost) {
     this.host = host
@@ -163,6 +202,10 @@ export class PaneTab implements ITabRenderer {
       ev.preventDefault(); ev.stopPropagation()
       if (this.id !== undefined) host.showMenu(this.id, ev.clientX, ev.clientY)
     })
+    this.element.addEventListener('pointerenter', () => this.lookBy('pointer', true))
+    this.element.addEventListener('pointerleave', () => this.lookBy('pointer', false))
+    tabOf.set(this.element, this)
+    followFocus()
     // The middle button closes the tab as the menu's "Fechar" does; pressing it must not start the browser's autoscroll.
     this.element.addEventListener('mousedown', ev => { if (middleClosesTab(ev.button, true)) ev.preventDefault() })
     this.element.addEventListener('auxclick', ev => {
@@ -211,6 +254,12 @@ export class PaneTab implements ITabRenderer {
 
   dispose(): void { this.life.dispose() }
 
+  /** The pointer or the keyboard's focus came or left; the tab is looked at while either is on it. */
+  lookBy(by: 'pointer' | 'focus', on: boolean): void {
+    if (on) this.lookers.add(by); else this.lookers.delete(by)
+    this.life.look(this.lookers.size > 0)
+  }
+
   /** Whether `startRename` would have a field to open (or it is open); changes nothing. */
   canRename(): boolean {
     const id = this.id
@@ -258,7 +307,7 @@ export class PaneTab implements ITabRenderer {
     // How the strip (tab-strip.ts) and the painter of the extensions' emblems find the pane of a tab, with a slot or not.
     this.element.dataset.slot = pane.id
     const unmount = mountTabEmblem(this.kind, pane)
-    return () => { this.endRename?.(false); unmount() }
+    return () => { this.endRename?.(false); this.lookers.clear(); unmount() }
   }
 
   private paint(plan: TabPlan): void {

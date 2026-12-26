@@ -31,6 +31,16 @@
 /* Typed text not saved yet. */
 .tether-tab .tab-saving { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--fg-dim); }
 
+/* The commands the agent left in the background: the steps (written here, see pane-tab.ts, in a width that holds while they
+   count), a quiet dot while they run, or how the last one ended. Nothing moves. */
+.tether-tab .tab-work { flex: none; display: inline-flex; align-items: center; justify-content: center; min-width: 12px; height: 12px; color: var(--fg-dim); }
+.tether-tab .tab-work[data-state="steps"] { justify-content: flex-end; min-width: var(--work-room); font: 600 10.5px/12px var(--ui); font-variant-numeric: tabular-nums; }
+.tether-tab .tab-work[data-state="steps"]::before { content: attr(data-steps); }
+.tether-tab .tab-work[data-state="running"]::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--ok); }
+.tether-tab .tab-work[data-state="completed"] { color: var(--ok); }
+.tether-tab .tab-work[data-state="failed"] { color: var(--err); }
+.tether-tab .tab-work .ph { width: 12px; height: 12px; }
+
 /* A process: on (dot), stopped (ring), in trouble (warning). */
 .tether-tab .tab-process { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 12px; height: 12px; }
 .tether-tab .tab-process[data-state="live"]::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }

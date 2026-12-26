@@ -1147,6 +1147,12 @@ export interface TetherUi {
      * drawn in the menu; `tabMenuEntries` leaves the headings out.
      */
     tabMenu(provider: (pane: PaneInfo) => ContextMenuRow[], opts?: TabMenuPlace): IDisposable
+    /**
+     * Says how far the background commands of a terminal pane's agent are (see PaneWorkSource). The core draws it: the steps on
+     * the tab, a line per command in its tooltip. With no source the tab still shows that they run and how they ended. When two
+     * sources know a command, the first registered speaks for it. It goes with the extension.
+     */
+    registerWorkSource(source: PaneWorkSource): IDisposable
   }
   /** The queue desks (system desks are `systemDesks`). */
   desks: {
@@ -1754,4 +1760,25 @@ export interface TetherUi {
   }
   /** Test hooks: `window.__tether.ext.<id>.<name>` (and flat on `window.__tether` when the name is free). */
   test: { expose(name: string, value: unknown): void }
+}
+
+/** What a `PaneWorkSource` knows of one background command. A field that is wrong is left out, never guessed. */
+export interface PaneWorkProgress {
+  /** The command's id, as in the slot's `work`. */
+  id: string
+  /** The steps done (a whole number, 0 or more) of the ones declared (1 or more): both or neither. More done than declared shows as it is. */
+  done?: number
+  total?: number
+  /** When its output last gave a sign (ISO). */
+  signAt?: string
+}
+
+/** Who counts the steps of the background commands (`panes.registerWorkSource`). */
+export interface PaneWorkSource {
+  /** What is known now, one entry per command: a cheap read of memory, run whenever the tab of a slot with commands is read. */
+  read(slotId: string): readonly PaneWorkProgress[]
+  /** The pointer or the keyboard came to the tab of a slot with a command running: a good moment to fetch the last sign and tell it by `onDidChange`. */
+  look?(slotId: string): void
+  /** Calls `listener` with the slot whose answer changed: only its tab is read again, and drawn only if it looks different. */
+  onDidChange(listener: (slotId: string) => void): IDisposable
 }

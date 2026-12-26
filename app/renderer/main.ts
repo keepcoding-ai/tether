@@ -138,6 +138,7 @@ import { leaveNoticeSituation, leaveSituation } from './situations.ts'
 import { PaneTab, type PaneTabHost } from './pane-tab.ts'
 import { hasOwnRename, ownsPress, renameRoute } from './pane-tab-rules.ts'
 import { slotTabLetter, terminalTab } from './terminal-tab.ts'
+import { TabWork } from './tab-work.ts'
 import { tabMark, tabMarkTip } from './turn-rules.ts'
 import { lendRefusal, paneLendPlan, type LendRefusal, type LoanState } from './pane-loan-rules.ts'
 import { lentNoticeElement, PaneShell, type ShellLoan } from './pane-shell.ts'
@@ -245,6 +246,8 @@ const agentNames = new AgentNamesView()
 const panels = new Map<string, TerminalPanel>()
 /** The tab of every pane (pane-tab.ts). */
 const paneTabs = new Map<string, PaneTab>()
+/** The agents' background commands on their tabs (tab-work.ts). */
+const tabWork = new TabWork({ slotOf: id => slots.get(id), refresh: id => { if (id !== undefined) paneTabs.get(id)?.refresh(); else for (const t of paneTabs.values()) t.refresh() } })
 /** Badges the extensions put on their pads' icons and system desks' pills (seal-rules.ts). */
 const badges = new BadgeBoard()
 /** Attention seals the extensions raised on panes. */
@@ -1830,6 +1833,7 @@ function markSeenIfWatched(): void {
   const id = watchedPane()
   if (id && slots.get(id)?.attention) void window.tether.request({ t: 'seen', slotId: id })
   if (id) { seals.seen(id); window.tether.attentionSeen(id) }
+  if (id && tabWork.seen(id)) paneTabs.get(id)?.refresh()
 }
 
 /** The keyboard to a pane, whatever it is: a terminal or a note. */
@@ -3884,6 +3888,7 @@ function applyState(slot: SlotState): void {
   sidebars?.repaintPanel(slot.slotId)
   // Every queued pane's position may have moved.
   for (const id of slots.keys()) if (id !== slot.slotId && slots.get(id)?.status === 'queued') panels.get(id)?.render()
+  if (slot.slotId === watchedPane()) tabWork.seen(slot.slotId)
   renderSlot(slot.slotId)
   if (peekCard?.slotId === slot.slotId) {
     // A lent terminal goes back to its tab when the session ends: the tab shows the end, never a tab without a terminal.
@@ -3921,6 +3926,7 @@ function onDaemonEvent(ev: DaemonEvent): void {
       slots.delete(ev.slotId)
       paneRequests.paneChanged(ev.slotId)
       door.slotRemoved(ev.slotId)
+      tabWork.forget(ev.slotId)
       startErrors.delete(ev.slotId)
       if (peekCard?.slotId === ev.slotId) peekCard.dropSlot(ev.slotId)
       const panel = findPanel(ev.slotId)
@@ -8321,7 +8327,8 @@ function registerCorePaneTypes(): void {
     create: () => { const p: TerminalPanel = peekYieldsTo(tracked(new TerminalPanel(host), panels, () => p.slotId)); return p },
     work: { none: 'what runs in it lives in the daemon, and the terminal asks its own question before it stops' },
     tab: terminalTab({
-      stateOf: id => ({ slot: slots.get(id), daemonReady: daemonIsReady, waiting: waitingTipOf(id), asleep: asleepPanes.has(id), suspended: isSuspendedPane(id), noSuspend: suspended.isNoSuspend(id), pause: pauseTabMark(pauseBatch, id) }),
+      stateOf: id => ({ slot: slots.get(id), daemonReady: daemonIsReady, waiting: waitingTipOf(id), asleep: asleepPanes.has(id), suspended: isSuspendedPane(id), noSuspend: suspended.isNoSuspend(id), pause: pauseTabMark(pauseBatch, id), work: tabWork.viewOf(id) }),
+      look: (id, on) => tabWork.look(id, on),
       close: id => { void closePanel(id) },
       rename: (id, name) => { void renameSlot(id, name) },
     }),
@@ -8659,6 +8666,7 @@ function activateRendererExtensions(): void {
         hibernate: paneId => door.hibernate(paneId),
         suspend: paneId => door.suspend(paneId),
         tabMenu: (provider, opts) => add(door.paneMenu(id, provider, opts, manifest.displayName)),
+        registerWorkSource: source => add(tabWork.register(source)),
       },
       desks: {
         list: () => deskViews(),

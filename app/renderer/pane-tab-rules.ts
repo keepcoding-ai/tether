@@ -40,6 +40,9 @@ export type PaneTabMark =
   | { kind: 'count'; count: number; tip: string }
   /** What is typed is not saved yet. */
   | { kind: 'saving' }
+  /** The commands the agent left in the background (tab-work.ts): the steps of one, a quiet dot while they run, or how the last one ended. */
+  | { kind: 'work'; state: 'steps'; done: number; total: number; tip: string }
+  | { kind: 'work'; state: 'running' | 'completed' | 'failed' | 'killed' | 'unknown'; tip: string }
   /** The state of a process. */
   | { kind: 'process'; state: 'live' | 'idle' | 'warn'; tip: string }
 
@@ -82,6 +85,8 @@ export interface PaneTabSpec {
   describe?(pane: PaneTabPane): PaneTabView
   /** Calls `changed` when what `describe` says of the pane may be different; disposed with the tab. */
   onDidChange?(id: string, changed: () => void): IDisposable
+  /** The pointer or the keyboard's focus came to the tab (`on`) or left it; the tab is read again right after. */
+  look?(id: string, on: boolean): void
   /** The ×: its tooltip (and accessible name, when `aria` is not given) and what it does. Default: "Fechar", closing the pane. */
   close?: { label: string; aria?: string; run(id: string): void }
   /** The double click and F2. `begin` undefined: not now. `commit` gets the trimmed text, only when it changed. */
@@ -158,7 +163,7 @@ export interface TabType {
 }
 
 /** The order of the marks in a tab, whatever order the type gives them in. */
-export const MARK_ORDER: readonly TabPlanMark['kind'][] = ['pause', 'unsafe', 'ronda', 'no-suspend', 'lent', 'owner', 'person', 'afar', 'unread', 'count', 'saving', 'process']
+export const MARK_ORDER: readonly TabPlanMark['kind'][] = ['pause', 'unsafe', 'ronda', 'no-suspend', 'lent', 'owner', 'person', 'afar', 'unread', 'count', 'saving', 'work', 'process']
 
 export const DEFAULT_CLOSE_LABEL = 'Fechar'
 
@@ -262,6 +267,7 @@ export class TabLife {
   private key = ''
   private undo: Array<() => void> = []
   private cancelTimer: (() => void) | undefined
+  private looked = false
 
   constructor(surface: TabSurface, factsOf: (pane: PaneTabPane) => PaneTabFacts, clock: TabClock = REAL_CLOCK) {
     this.surface = surface
@@ -311,6 +317,16 @@ export class TabLife {
     if (wait !== undefined) this.cancelTimer = this.clock.after(wait, () => { this.cancelTimer = undefined; this.refresh() })
   }
 
+  /** Somebody looks at the tab (the pointer or the keyboard is on it), or no longer does: only a type that asked for it is told. */
+  look(on: boolean): void {
+    const { pane, type } = this
+    if (!pane || on === this.looked) return
+    this.looked = on
+    if (!type?.tab?.look) return
+    guarded('look', () => type.tab?.look?.(pane.id, on))
+    this.refresh()
+  }
+
   /** The type's × or, without one, `fallback` (the core's close). */
   close(fallback: (id: string) => void): void {
     const id = this.pane?.id
@@ -321,6 +337,9 @@ export class TabLife {
 
   dispose(): void {
     this.stopTimer()
+    const { pane, type } = this
+    if (pane && this.looked) guarded('look', () => type?.tab?.look?.(pane.id, false))
+    this.looked = false
     const undo = this.undo
     this.undo = []
     this.pane = undefined

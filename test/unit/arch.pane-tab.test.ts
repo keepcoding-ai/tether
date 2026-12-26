@@ -36,7 +36,7 @@ const FIX = `declare \`tab\` in the PaneType; if it can not say something, add a
 const TAB_NAMES = ['tether-tab', 'dv-tab', 'dv-tabs-container', 'dv-tabs-and-actions-container', 'dv-active-tab', 'dv-inactive-tab']
 /** Classes only the tab wears (checked below), so naming one is naming the tab. */
 const TAB_ONLY = [
-  'tab-fixed', 'tab-unread', 'tab-count', 'tab-pause', 'tab-saving', 'tab-process', 'tab-owner', 'ronda-mark', 'pin-mark', 'peek-mark',
+  'tab-fixed', 'tab-unread', 'tab-count', 'tab-pause', 'tab-saving', 'tab-work', 'tab-process', 'tab-owner', 'ronda-mark', 'pin-mark', 'peek-mark',
   'tab-hidden', 'keyboard-tab', 'attention-tab', 'tab-menu', 'lead',
 ]
 /** The emblems' box: the quick view and the panel manager wear it too, so only CSS may not name it. */
@@ -56,7 +56,7 @@ const TAB_VARS = /^--(?:dv-(?:[\w-]*-)?tabs?(?:-[\w-]*)?|group-tabs|tab-underlin
 const TAB_KEYFRAMES = ['tab-pulse', 'afar-pulse', 'attention-tab']
 /** The elements inside the tab, and the attributes they can have. */
 const TAB_TAGS = new Set(['*', 'div', 'span', 'button', 'input', 'img', 'svg', 'use', 'path'])
-const TAB_ATTRS = /^(?:class|title|role|type|hidden|src|alt|style|placeholder|tabindex|draggable|aria-label|data-(?:slot|muted|spied|attention|icon|glyph|mark|state|ended|kind|action))$/
+const TAB_ATTRS = /^(?:class|title|role|type|hidden|src|alt|style|placeholder|tabindex|draggable|aria-label|data-(?:slot|muted|spied|attention|icon|glyph|mark|state|steps|ended|kind|action))$/
 
 const NAMES_IN_CSS = new Set([...TAB_NAMES, ...TAB_ONLY, EMBLEMS_BOX, ...TAB_MODES])
 const NAMES_IN_CODE = [...TAB_NAMES, ...TAB_ONLY, ...TAB_MODES, 'data-pane-type']
