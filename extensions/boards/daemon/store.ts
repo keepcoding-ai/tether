@@ -8,6 +8,7 @@
 // board is not listed, no act writes over it, and `broken()` says which file and why. Acts of one board run one after another.
 import { join } from 'node:path'
 import { base36, defaultRandom } from '../../../app/shared/records/ids.ts'
+import { same } from '../../../app/shared/records/json.ts'
 import { createKeyedQueue } from '../../../app/shared/records/keyed-queue.ts'
 import { BOARD_ID_RE } from '../../../app/shared/tether-url.ts'
 import type { DaemonIo } from '../../../src/daemon/ext-api.ts'
@@ -201,7 +202,7 @@ export function openBoardsStore(opts: StoreOptions): BoardsStore {
       await ready
       const { id } = board
       refuseBroken(id)
-      if (boards.get(id) !== (was ?? undefined) && JSON.stringify(boards.get(id)) !== JSON.stringify(was ?? undefined)) throw changed(id)
+      if (!same(boards.get(id), was ?? undefined)) throw changed(id)
       const back = (await removed()).has(id)
       await write(board)
       boards.set(id, board)
@@ -215,7 +216,7 @@ export function openBoardsStore(opts: StoreOptions): BoardsStore {
     take: (id, was) => queue(id, async () => {
       await ready
       refuseBroken(id)
-      if (JSON.stringify(boards.get(id)) !== JSON.stringify(was)) throw changed(id)
+      if (!same(boards.get(id), was)) throw changed(id)
       await toRemoved(id)
     }),
 

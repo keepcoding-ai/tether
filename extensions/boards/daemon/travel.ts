@@ -135,9 +135,12 @@ export function openBoardTravel(d: TravelDeps): BoardTravel {
   }
 
   /** The board of the version that lost, once: one she removed since is not made again. */
-  const beside = (k: Kept, lost: BoardRecord, here: Place): BoardRecord => {
+  const beside = async (k: Kept, lost: BoardRecord, here: Place): Promise<BoardRecord> => {
     const other = besideOf(lost, here)
-    if (!k.conflicts.some((c) => c.beside === other.id) && !store.get(other.id) && !gone.has(other.id)) k.conflicts.push({ id: lost.id, beside: other.id, at: now() })
+    if (!k.conflicts.some((c) => c.beside === other.id) && !store.get(other.id) && !gone.has(other.id)) {
+      k.conflicts.push({ id: lost.id, beside: other.id, at: now() })
+      await save(k) // before the board is made: a cut in between still tells her of it
+    }
     return other
   }
 
@@ -146,16 +149,16 @@ export function openBoardTravel(d: TravelDeps): BoardTravel {
     const base = k.parts[c.id]
     // Removed here: it stays so, unless the other machine gave the board another name or filter since.
     if (!ours) return { stays: !c.lost && theirs && !keptPartsChanged(theirs, base, here) ? 'ours' : 'theirs' }
-    const other = (): Pick<Answer, 'beside'> => { const b = beside(k, ours, here); return { beside: { id: b.id, copy: { bytes: bytesOf(b) } } } }
-    if (c.lost) return { stays: 'theirs', ...(!theirs || losesTo(ours, theirs, here) ? other() : {}) }
-    if (!theirs) return { stays: 'theirs', ...(keptPartsChanged(ours, base, here) ? other() : {}) }
+    const other = async (): Promise<Pick<Answer, 'beside'>> => { const b = await beside(k, ours, here); return { beside: { id: b.id, copy: { bytes: bytesOf(b) } } } }
+    if (c.lost) return { stays: 'theirs', ...(!theirs || losesTo(ours, theirs, here) ? await other() : {}) }
+    if (!theirs) return { stays: 'theirs', ...(keptPartsChanged(ours, base, here) ? await other() : {}) }
     const merged = mergeBoards(ours, theirs, base, here)
     const said = saidOf(merged.board, here)
-    if (said === saidOf(theirs, here)) return { stays: 'theirs', ...(merged.lost ? other() : {}) }
+    if (said === saidOf(theirs, here)) return { stays: 'theirs', ...(merged.lost ? await other() : {}) }
     if (said === saidOf(ours, here)) return { stays: 'ours' }
     // Neither side as it is: the joined one becomes the working copy, after what it loses is kept, and the mirror looks again.
     if (merged.lost) {
-      const b = beside(k, ours, here)
+      const b = await beside(k, ours, here)
       if (!store.get(b.id) && !gone.has(b.id)) await store.put(b, null)
     }
     await write(c.id, merged.board, ours)
@@ -274,12 +277,12 @@ export function openBoardTravel(d: TravelDeps): BoardTravel {
         d.log(`quadros: a viagem parou: ${error}`)
       }
     }
-    due = false
+    if (d.kind() !== 'on') due = false
   }
   function ask(): void {
     if (disposed || d.kind() !== 'on') return
     due = true
-    running ??= runAll().finally(() => { running = undefined }).then(tell)
+    running ??= runAll().finally(() => { running = undefined; if (due) ask() }).then(tell)
   }
   const idle = async (): Promise<void> => { while (running) await running }
 
@@ -291,7 +294,7 @@ export function openBoardTravel(d: TravelDeps): BoardTravel {
       kind, connected: await synced.connected(), running: running !== undefined, total: store.list().length,
       sending: kind === 'on' ? [...kept?.sending ?? []] : [],
       held: r?.stopped.filter((s) => s.held && store.get(s.id)).map((s) => ({ id: s.id, name: store.get(s.id)!.name, why: s.why, findings: findings.get(s.id) ?? [] })) ?? [],
-      stopped: r?.stopped.filter((s) => !s.held).map((s) => ({ id: s.id, ...nameOf(s.id), why: s.why })) ?? [],
+      stopped: [...r?.stopped.filter((s) => !s.held) ?? [], ...(r?.moving ?? []).map((id) => ({ id, why: 'não parou de mudar enquanto era levado' }))].map((s) => ({ id: s.id, ...nameOf(s.id), why: s.why })),
       conflicts: kind === 'on' ? [...kept?.conflicts ?? []] : [],
       missing: [...r?.missing ?? []], waiting: [...r?.waiting ?? []],
       ...(kind === 'on' && error !== undefined ? { error } : {}),

@@ -13,7 +13,7 @@ import { createHash } from 'node:crypto'
 import { render, same } from '../../app/shared/records/json.ts'
 import { agentRef, awayAgent, far, farName } from './away-refs.ts'
 import { DRAWER_DESKS, HERE, NONE } from './desk-rules.ts'
-import { dirName, type Filter } from './filter-rules.ts'
+import { dirName } from './filter-rules.ts'
 import { handAway, ownHands, type Hand } from './hand-rules.ts'
 import { NAME_MAX, readBoard, type BoardRecord } from './schema.ts'
 
@@ -184,7 +184,7 @@ export function boardOf(id: string, files: Files, mine: BoardRecord | undefined,
       ...(who ? { agent: { ...who, v: Array.isArray(who.v) ? who.v.map((a) => agentIn(a, here)) : who.v } } : {}),
       ...(desk === undefined ? {} : { desk: unique(texts(desk).flatMap((d) => deskIn(d, mine?.filter.desk ?? [], here))) }),
       ...(dir === undefined ? {} : { dir: unique(texts(dir).flatMap((d) => { const own = (mine?.filter.dir ?? []).filter((p) => farName(p) === undefined && dirName(p) === d); return own.length > 0 ? own : [far(d)] })) }),
-    } satisfies Filter,
+    },
     grp, kn, look, moments, order: order.order, fold: mine?.fold,
     ...(hands.length > 0 ? { hands } : {}),
     ...(typeof pin === 'string' ? { pinDesk: deskIn(pin, mine?.pinDesk ? [mine.pinDesk] : [], here)[0] } : {}),
