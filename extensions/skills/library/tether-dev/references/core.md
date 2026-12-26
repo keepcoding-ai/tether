@@ -97,7 +97,7 @@ O que o núcleo precisa saber antes de ativar a extensão vai como dado no manif
 ## 13. Verbos para agentes (VerbContribution) e a porta MCP
 
 - **O que é:** um verbo registrado uma vez sai em dois lugares: na CLI (`tether <ns> <nome>`) e como ferramenta do servidor MCP `tether`, um por slot. O handler roda no tetherd e sabe quem chamou (`VerbCaller`: `slotId`, `via`, `proven`). A mesma porta entrega mensagens ao agente "por dentro" (canal).
-- **Como se usa:** `daemon.verbs.register(verb: VerbContribution)` (`ns`, `name`, `description`, `help`, `input` em JSON Schema, `outputSchema`, `positional`, `exits: ['mcp' | 'cli']`, `run`); instruções do servidor: `daemon.verbs.instructions(text)`. Entregar mensagem: `daemon.delivery.enable()` e `daemon.delivery.deliver(slotId, msg)`.
+- **Como se usa:** `daemon.verbs.register(verb: VerbContribution)` (`ns`, `name`, `description`, `help`, `input` em JSON Schema, `outputSchema`, `positional`, `exits: ['mcp' | 'cli']`, `run`); instruções do servidor: `daemon.verbs.instructions(text)`. Desde a 1.22, a resposta de um verbo pode levar uma imagem para o agente (`image`: `data` em base64 e `mimeType`), ao lado do texto. Entregar mensagem: `daemon.delivery.enable()` e `daemon.delivery.deliver(slotId, msg)`.
 - **Os verbos em si** vêm de extensões; com zero extensões a porta existe e não oferece verbo nenhum além dos `person_*` da seção 5 e 6.
 
 ## 14. Agentes e skills entregues a eles
