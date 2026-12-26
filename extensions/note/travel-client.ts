@@ -42,7 +42,7 @@ export function followTravel(ui: Pick<TetherUi, 'daemon' | 'configuration' | 'op
     note.setBand(bandView(band, actsOf(note), band?.kind === 'versions' ? refusals.get(band.other.id) : undefined))
   }
   const actsOf = (note: OpenNote): BandActs => ({
-    beside: path => ui.openers.open(path, { side: true, source: true }),
+    beside: path => ui.openers.open(path, { side: true, source: true, root: state?.folder ?? '' }),
     merged: async (stays, goes) => {
       // What is still in an editor is not in the file that would be taken away, nor in the one that stays.
       for (const n of [note, d.noteByPath(goes.path)]) if (n && !await n.settle()) throw new Error('Uma das duas ainda tem texto por gravar. Tente de novo.')
@@ -78,7 +78,7 @@ export function followTravel(ui: Pick<TetherUi, 'daemon' | 'configuration' | 'op
   const has = (path: string): boolean => state?.state === 'on' && !state.elsewhere && plain(path).startsWith(`${plain(state.folder).replace(/\/+$/, '')}/`)
   const awaits = (path: string): Promise<'removed' | 'waiting'> | undefined => {
     if (!has(path) || !travels(path.replaceAll('\\', '/').slice(state!.folder.replace(/[\\/]+$/, '').length + 1))) return undefined
-    return ui.daemon.request<{ removed: boolean }>('travel-path', { path }).then((r) => (r.removed ? 'removed' : 'waiting'), () => 'waiting')
+    return ui.daemon.request<{ removed: boolean }>('travel-path', { path }).then((r): 'removed' | 'waiting' => (r.removed ? 'removed' : 'waiting'), (): 'waiting' => 'waiting')
   }
   const tell = (name: string, args: unknown): void => { ui.daemon.request(name, args).catch(() => { /* found by the text at the next look */ }) }
 

@@ -53,7 +53,7 @@ describe('the band', () => {
     assert.ok(shownTexts(n).some((t) => t.includes('"a (outra versão, 26-12 14h02).md"')))
     shownButton(n, 'Ver lado a lado')!.click()
     await drain()
-    assert.deepEqual(w.opened, [[other.path, { side: true, source: true }]])
+    assert.deepEqual(w.opened, [[other.path, { side: true, source: true, root: folder() }]])
     // With text still to be written, it is written before anything is taken away.
     typeIn(n, 'um e dois')
     w.c.answer = () => { assert.equal(rig.onDisk, 'um e dois'); return state() }

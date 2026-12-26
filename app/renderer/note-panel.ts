@@ -1957,7 +1957,7 @@ export class NotePanel implements IContentRenderer, PaneWork {
     this.md?.setAppearance(mdAppearance(appearance))
   }
 
-  private showState(ic: Parameters<typeof icon>[0], title: string, text: string, retry = false): void {
+  private showState(ic: Parameters<typeof setIcon>[1], title: string, text: string, retry = false): void {
     setIcon(this.state.icon, ic)
     this.state.title.textContent = title
     this.state.text.textContent = text
