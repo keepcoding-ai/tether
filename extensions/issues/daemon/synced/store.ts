@@ -2,6 +2,7 @@
 // thing that is changed on its own. Not wired yet: daemon.ts opens ../store.ts.
 //
 //   registros/<id>/registro.json, partes/, blocos/, anexos/, atividade/<machine>.jsonl     travels (parts-rules.ts, files.ts)
+//   numeros/<block>.json                                                                  travels: who gives which numbers (numbers.ts)
 //   <home>/issues-local/issues/<id>.json, abertos/, grandes/                               this machine's (local.ts, bytes.ts)
 //   <home>/issues-local/indice.json, fechadas.json                                         a cache of the summaries (index-file.ts)
 //
@@ -24,20 +25,21 @@ import { limiter, mapLimit } from '../../../../src/core/limit.ts'
 import type { DaemonSynced, SyncedFile } from '../../../../src/daemon/ext-api.ts'
 import { addDeliverables, applyBlock, dropDeliveryFile } from '../../item-rules.ts'
 import { applyOutline } from '../../outline-rules.ts'
-import { idOfPath, isIssuePart, PLACE, RECORD, split, type Here, type PartProblem } from '../../parts-rules.ts'
+import { idOfPath, isIssuePart, NUMBER, PLACE, RECORD, split, type Here, type PartProblem } from '../../parts-rules.ts'
 import type { ActResult } from '../../plan-rules.ts'
 import { entryOf, idMark, ISSUE_ID_RE, IssueError, ITEM_ID_RE, machineMark, markStarted, newIssueId, openIssue, touched, type Stamp, type Who } from '../../rules.ts'
 import { emptyItems, type ActivityEntry, type Issue, type IssueEvent, type ItemsDoc, type Summary } from '../../schema.ts'
 import { setRules } from '../../workflow-rules.ts'
 import { attachFail, wantPlainName } from '../list-query.ts'
 import { INDEX_FLUSH_MS, type Acted, type IssuesStore, type StoreOptions } from '../store.ts'
-import { appendActivity, readActivity } from './activity.ts'
+import { appendActivity, newActivity, readActivity } from './activity.ts'
 import { openBytes, type Put } from './bytes.ts'
 import { changed, fileBlock, fileNamed, filePart, nameFor, removedBy, type FilePart } from './files.ts'
 import { issueOfPath, isWhole, openFolders, printOf, withWritten, type FolderFiles, type IssueFolders, type Wrote } from './folder.ts'
 import { markOf, openIndexFiles, type IndexFiles, type Row } from './index-file.ts'
 import { openLocalArea, type Dated, type IssueLocal } from './local.ts'
 import { IssueMemory } from './memory.ts'
+import { NUMBERS, type InUse, type IssueNumbers } from './numbers.ts'
 import { changesOf, marksIn, openView, partName, placed, type After, type PlaceNames, type View } from './view.ts'
 
 /** Issues read together at start; the files of all of them share the lane of folder.ts. */
@@ -50,12 +52,6 @@ const HELD = 8
 const AGAIN = 3
 const ID_TRIES = 50
 
-/** Who gives the numbers. */
-export interface IssueNumbers {
-  /** The next one, given once and never again; undefined: there is none for now, and the issue is born without. */
-  next(): number | undefined | Promise<number | undefined>
-}
-
 export interface SyncedStoreOptions extends StoreOptions {
   synced: DaemonSynced
   numbers?: IssueNumbers
@@ -66,6 +62,8 @@ export interface SyncedStoreOptions extends StoreOptions {
 export interface SyncedIssuesStore extends IssuesStore {
   /** These files changed under the store (`onDidChange`), or any may have (no paths): what it knew of their issues is dropped and read again. The same news twice tells nobody twice. */
   arrived(paths?: readonly string[]): Promise<void>
+  /** A sync ended with nothing left to send (`onDidSend`): the blocks of numbers are looked at, and the issues born here without a number get theirs. Done at start too. */
+  sent(): Promise<void>
   /** The parts of the issues that could not be taken whole: broken, or made by a newer tether. Everything else of their issues shows, and none is written over. */
   problems(): (PartProblem & { id: string })[]
 }
@@ -315,10 +313,13 @@ export function openSyncedIssuesStore(opts: SyncedStoreOptions): SyncedIssuesSto
   async function arrived(paths?: readonly string[]): Promise<void> {
     await ready
     if (disposed) return
+    // A claim that came may have taken a block of ours.
+    const claims = paths === undefined || paths.some((p) => p.startsWith(`${NUMBERS}/`)) ? sent() : undefined
     if (paths !== undefined) {
       const told = new Map<string, string[]>()
       for (const p of paths) { const id = issueOfPath(p); if (id !== undefined && ISSUE_ID_RE.test(id)) told.set(id, [...told.get(id) ?? [], p]) }
       await Promise.all([...told].map(([id, own]) => look(id, own)))
+      await claims
       return
     }
     // An issue whose files are as they were is not read. One an act just wrote in has no stamps: it is looked at.
@@ -328,14 +329,50 @@ export function openSyncedIssuesStore(opts: SyncedStoreOptions): SyncedIssuesSto
       return files === undefined || memory.get(id)?.stamps?.mark !== markOf(files, machine)
     })
     await Promise.all(ids.map((id) => look(id, [])))
+    await claims
+  }
+
+  // ---- numbers -------------------------------------------------------------------------------
+
+  const inUse: InUse = (number) => memory.has(number)
+  /** Issues with no number that this machine has nothing to do about: born on another one, or with a part for it that cannot be read. */
+  const notOurs = new Set<string>()
+
+  /** One look at a time: asked again meanwhile, it looks once more after. */
+  const sent = (): Promise<void> => queue('\0numbers', async () => {
+    await ready
+    if (disposed || !opts.numbers) return
+    await opts.numbers.check?.(inUse)
+    for (const id of memory.unnumbered()) {
+      if (disposed) return
+      if (id === creating || notOurs.has(id)) continue
+      if (!await giveNumber(id)) return
+    }
+  }).catch((e: unknown) => log(`issues: os números não foram conferidos: ${reasonOf(e)}; o próximo envio confere de novo`))
+
+  /** The number of an issue born without one, in a part of its own (`partes/numero.json`) that only the machine where it was born writes, once. False: there is none to give for now. */
+  async function giveNumber(id: string): Promise<boolean> {
+    let number: number | undefined
+    let none = false
+    await act(id, async ({ view, files }) => {
+      if (view.issue.number > 0) return undefined
+      if (view.parts.machine !== machine || files.texts.has(NUMBER)) { notOurs.add(id); return undefined }
+      number ??= await opts.numbers!.next(inUse)
+      if (number === undefined) { none = true; return undefined }
+      // Nobody acted on the issue: who changed it last, and when, stay.
+      return { issue: { ...view.issue, number }, description: view.description, doc: view.doc, ...NOTHING, entries: [] }
+    }).catch((e: unknown) => { if (!isNoIssue(e)) log(`issues: ${id} segue sem número: ${reasonOf(e)}`) })
+    return !none
   }
 
   // Before the folder is listed: what arrives during the start waits for it and is compared after.
   const listening = synced.onDidChange(({ paths }) => { arrived(paths).catch((e: unknown) => log(`issues: o que chegou de outra máquina não foi lido: ${reasonOf(e)}`)) })
 
+  const sending = synced.onDidSend(() => { void sent() })
+
   const ready = boot()
   // Whoever awaits it gets the failure; with nobody awaiting it must not be an unhandled rejection.
-  ready.catch((e: unknown) => log(`issues: a pasta das issues não abriu: ${reasonOf(e)}`))
+  ready.then(sent, (e: unknown) => log(`issues: a pasta das issues não abriu: ${reasonOf(e)}`))
 
   // ---- acts ----------------------------------------------------------------------------------
 
@@ -485,7 +522,7 @@ export function openSyncedIssuesStore(opts: SyncedStoreOptions): SyncedIssuesSto
       const doc: ItemsDoc = { ...(flowed ?? full ?? planned)?.doc ?? empty, rev: 1 }
       const entries = [...opened, ...planned?.entries ?? [], ...full?.entries ?? [], ...flowed?.entries ?? []]
       // Nothing refuses it any more: a number is taken only now.
-      const issue: Issue = { ...markStarted(born, empty, doc, stamp.at), number: (await opts.numbers?.next()) ?? 0 }
+      const issue: Issue = { ...markStarted(born, empty, doc, stamp.at), number: (await opts.numbers?.next(inUse)) ?? 0 }
       const { desk, channel, ...bare } = issue
       const deskName = desk === undefined ? undefined : names.desk?.(desk) || desk
       const channelName = channel === undefined ? undefined : names.channel?.(channel)
@@ -497,10 +534,9 @@ export function openSyncedIssuesStore(opts: SyncedStoreOptions): SyncedIssuesSto
       const parts = placed(made.parts)
       const kept: IssueLocal = { v: 1, ...made.local, mark: here.mark, ...(desk === undefined ? {} : { desk: { id: desk, name: deskName! } }) }
       await local.write(id, kept)
-      // The record tells the issue is whole: before it, what is written is nobody's issue.
-      for (const [path, text] of parts) if (path !== RECORD) await synced.write(folders.path(id, path), text, { was: null })
-      await appendActivity(synced, activityDir(id), machine, entries)
-      await synced.write(folders.path(id, RECORD), parts.get(RECORD)!, { was: null })
+      // The record goes last and tells the issue is whole: before it, what is written is nobody's issue.
+      const at = (path: string): [string, string] => [folders.path(id, path), parts.get(path)!]
+      await synced.writeNew([...[...parts.keys()].filter((p) => p !== RECORD).map(at), newActivity(activityDir(id), machine, entries), at(RECORD)])
       const files: FolderFiles = { texts: parts, seen: new Map(), others: new Map(), machines: new Set([machine]) }
       const view = openView(id, parts, kept)!
       remember(id, { files, print: printOf(files), view })
@@ -642,6 +678,7 @@ export function openSyncedIssuesStore(opts: SyncedStoreOptions): SyncedIssuesSto
     },
 
     arrived,
+    sent,
     problems: () => memory.ids().flatMap((id) => memory.get(id)!.problems.map((p) => ({ id, ...p }))),
 
     async flush() {
@@ -651,6 +688,7 @@ export function openSyncedIssuesStore(opts: SyncedStoreOptions): SyncedIssuesSto
     async dispose() {
       disposed = true
       listening.dispose()
+      sending.dispose()
       if (!await ready.then(() => true, () => false)) return
       await writeIndex(true)
     },

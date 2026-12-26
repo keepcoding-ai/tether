@@ -17,11 +17,13 @@ import { addArrivals } from '../../src/core/synced-arrivals.ts'
 import type { DaemonSynced } from '../../src/daemon/ext-api.ts'
 import { fsSyncedDisk, type SyncedDisk } from '../../src/daemon/ext-io.ts'
 import { createSynced, SyncedChanges } from '../../src/daemon/ext-synced.ts'
+import { serializeError } from '../../src/exec/protocol.ts'
+import type { NewFileEnd } from '../../src/exec/synced-new.ts'
 
 const ID = 'issues'
 
 /** What is about to be written: `path` is the absolute one. */
-export interface Write { op: 'write' | 'appendLine' | 'rm' | 'settle'; path: string }
+export interface Write { op: 'write' | 'writeNew' | 'appendLine' | 'rm' | 'settle'; path: string }
 
 export interface Machine {
   /** What `synced.machine()` answers. */
@@ -100,6 +102,16 @@ export function machine(id: string, options: { connected?: boolean } = {}): Mach
     ...fsSyncedDisk,
     writeBytes: async (path, bytes, was) => { await writing('write', path); return fsSyncedDisk.writeBytes(path, bytes, was) },
     appendLine: async (path, line, max) => { await writing('appendLine', path); await fsSyncedDisk.appendLine(path, line, max) },
+    // One after another, so that the nth write is always the same file.
+    createNew: async (files, write) => {
+      if (!write) return fsSyncedDisk.createNew(files, false)
+      const ends: NewFileEnd[] = files.map(() => 'none')
+      for (const [i, file] of files.entries()) {
+        try { await writing('writeNew', file[0]); [ends[i]] = await fsSyncedDisk.createNew([file], true) as [NewFileEnd] } catch (e) { ends[i] = { error: serializeError(e) } }
+        if (ends[i] === 'other' || typeof ends[i] === 'object') break
+      }
+      return ends
+    },
     rm: async (path) => { await writing('rm', path); await fsSyncedDisk.rm(path) },
     writeTextAtomic: async (path, text) => { await writing('settle', path); await fsSyncedDisk.writeTextAtomic(path, text) },
     isSent: async (dir, path) => {

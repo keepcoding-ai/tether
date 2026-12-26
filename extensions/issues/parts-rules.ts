@@ -16,7 +16,7 @@ import { visionPieces } from './vision-rules.ts'
 const V = 1
 
 export const RECORD = 'registro.json'
-const NUMBER = 'partes/numero.json'
+export const NUMBER = 'partes/numero.json'
 const STATE = 'partes/estado.json'
 const PEOPLE = 'partes/gente.json'
 export const PLACE = 'partes/lugar.json'

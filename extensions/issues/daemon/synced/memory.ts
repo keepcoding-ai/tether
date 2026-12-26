@@ -1,19 +1,19 @@
 // What the store answers without a disk: the summary of every open issue, by id, number and channel, and what the clock follows. Of
-// a closed one only what `#N`, the channels and the acts need stays here; its summary is in the index file (index-file.ts) and
+// a closed one only what `#N` (with the words that tell two of one number apart), the channels and the acts need stays here; its summary is in the index file (index-file.ts) and
 // passes through memory when a list asks for it, or while that file does not have it yet (`late`).
 import type { Row, Stamps, Which } from './index-file.ts'
 import type { IssueLocal } from './local.ts'
 import type { View } from './view.ts'
 import type { PartProblem } from '../../parts-rules.ts'
-import { canReturn, parseIssueRef, type IssueFinder } from '../../rules.ts'
-import type { Summary, Watch } from '../../schema.ts'
-import { issueNo } from '../../words.ts'
+import { canReturn, IssueError, parseIssueRef, quoted, type IssueFinder } from '../../rules.ts'
+import type { Stage, Summary, Watch } from '../../schema.ts'
+import { issueNo, STAGE_NAME } from '../../words.ts'
 import { byNewest, haystackOf, pick } from '../list-query.ts'
 import type { ListPage, ListQuery, StoreOptions, Watched } from '../store.ts'
 
 /** An issue in memory. `print`: what was read of its folder when this was made. */
 export interface Entry {
-  number: number; created: string; channel?: string; closedAt?: string
+  number: number; title: string; stage: Stage; created: string; channel?: string; closedAt?: string
   problems: readonly PartProblem[]; print: string
   /** Its files as they were when read; none after an act, until they are looked at again. */
   stamps?: Stamps
@@ -68,16 +68,15 @@ export class IssueMemory {
   }
 
   private set(summary: Summary, rest: Pick<Entry, 'problems' | 'print' | 'stamps' | 'open'>): void {
-    const { id, number, channel, created, closedAt } = summary
+    const { id, number, title, stage, channel, created, closedAt } = summary
     const known = this.entries.get(id)?.number === number
     const late = this.late.get(id)
     this.forget(id)
-    this.entries.set(id, { number, created, ...(channel === undefined ? {} : { channel }), ...(closedAt === undefined ? {} : { closedAt }), ...rest })
+    this.entries.set(id, { number, title, stage, created, ...(channel === undefined ? {} : { channel }), ...(closedAt === undefined ? {} : { closedAt }), ...rest })
     if (!rest.open) { this.closed++; if (late) this.late.set(id, late) }
     if (number > 0) {
       this.byNumber.set(number, (this.byNumber.get(number) ?? new Set()).add(id))
-      const first = this.idOfNumber(number)!
-      if (!known && this.byNumber.get(number)!.size > 1) this.o.log(`issues: ${[...this.byNumber.get(number)!].join(' e ')} têm o mesmo número (${number}); ${issueNo(number)} abre ${first}, e a outra abre pelo id`)
+      if (!known && this.byNumber.get(number)!.size > 1) this.o.log(`issues: ${[...this.byNumber.get(number)!].join(' e ')} têm o mesmo número (${number}), dado por duas máquinas antes de se juntarem; cada uma abre pelo id`)
     }
     if (channel !== undefined) this.byChannel.set(channel, (this.byChannel.get(channel) ?? new Set()).add(id))
   }
@@ -145,10 +144,25 @@ export class IssueMemory {
 
   // ---- answers -------------------------------------------------------------------------------
 
-  /** Of two with one number, the one that was born first. */
-  idOfNumber(number: number): string | undefined {
+  has(number: number): boolean { return this.byNumber.has(number) }
+
+  /** The issues with no number yet, the first born first. */
+  unnumbered(): string[] { return this.inBirth([...this.entries].flatMap(([id, { number }]) => (number > 0 ? [] : [id]))) }
+
+  private inBirth(ids: string[]): string[] {
     const born = (id: string): string => `${this.entries.get(id)!.created}|${id}`
-    return [...this.byNumber.get(number) ?? []].sort((a, b) => (born(a) < born(b) ? -1 : 1))[0]
+    return ids.sort((a, b) => (born(a) < born(b) ? -1 : 1))
+  }
+
+  /** Two machines that numbered alone before they met: which of the issues is meant is for whoever asks to say (`ambiguous`). */
+  idOfNumber(number: number): string | undefined {
+    const ids = this.inBirth([...this.byNumber.get(number) ?? []])
+    if (ids.length < 2) return ids[0]
+    const each = ids.map((id) => {
+      const { title, stage, created, closedAt } = this.entries.get(id)!
+      return `${id} ${quoted(title)} (${STAGE_NAME[stage]}, criada em ${created.slice(0, 10)}${closedAt ? `, encerrada em ${closedAt.slice(0, 10)}` : ''})`
+    })
+    throw new IssueError('ambiguous', `${issueNo(number)} é o número de ${ids.length} issues, numeradas em máquinas diferentes antes de se juntarem: ${each.join('; ')}. Repita com o id da que você quer`)
   }
 
   issuesOfChannel(channel: string): string[] { return [...this.byChannel.get(channel) ?? []] }

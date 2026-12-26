@@ -7,6 +7,8 @@ import { join } from 'node:path'
 import type { DaemonIo, DaemonSynced } from '../../src/daemon/ext-api.ts'
 import { fsIo, fsSyncedDisk, type SyncedDisk } from '../../src/daemon/ext-io.ts'
 import { createSynced, SyncedChanges } from '../../src/daemon/ext-synced.ts'
+import { serializeError } from '../../src/exec/protocol.ts'
+import type { NewFileEnd } from '../../src/exec/synced-new.ts'
 
 export interface MemoryMachine {
   readonly home: string
@@ -73,6 +75,17 @@ export function memoryMachine(id: string): MemoryMachine {
       if (same(there, Buffer.from(bytes))) return false
       set(inside(path), Buffer.from(bytes))
       return true
+    },
+    createNew: async (files, write) => {
+      const ends: NewFileEnd[] = files.map(() => 'none')
+      for (const [i, [path, bytes]] of files.entries()) {
+        if (write) try { await writing() } catch (e) { ends[i] = { error: serializeError(e) }; break }
+        const there = mine.get(inside(path))
+        if (there) ends[i] = same(there, Buffer.from(bytes)) ? 'there' : 'other'
+        else if (write) { set(inside(path), Buffer.from(bytes)); ends[i] = 'written' }
+        if (write && ends[i] === 'other') break
+      }
+      return ends
     },
     rm: async (path) => { for (const p of [...mine.keys()]) if (p === inside(path) || p.startsWith(`${inside(path)}/`)) set(p, undefined) },
     appendLine: async (path, line) => { await writing(); set(inside(path), Buffer.concat([mine.get(inside(path)) ?? Buffer.alloc(0), Buffer.from(`${line}\n`)])) },

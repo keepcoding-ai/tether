@@ -82,6 +82,7 @@ const today: Kit = {
 export const watched = (synced: DaemonSynced, on: (path: string) => void): DaemonSynced => ({
   ...synced,
   write: async (path, data, options) => { on(path); return synced.write(path, data, options) },
+  writeNew: async (files) => { const all = [...files]; for (const [path] of all) on(path); return synced.writeNew(all) },
   appendLine: async (path, line) => { on(path); await synced.appendLine(path, line) },
 })
 

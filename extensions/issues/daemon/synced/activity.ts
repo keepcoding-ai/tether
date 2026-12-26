@@ -8,10 +8,15 @@ const DEFAULT = 50
 const MAX = 200
 const compare = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
 
+const lineOf = (machine: string, { at, ...entry }: ActivityEntry): string => JSON.stringify({ id: randomUUID(), em: at, maquina: machine, ...entry })
+
 /** One line per entry, in their order, at the end of this machine's file. */
 export async function appendActivity(synced: DaemonSynced, dir: string, machine: string, entries: readonly ActivityEntry[]): Promise<void> {
-  for (const { at, ...entry } of entries) await synced.appendLine(`${dir}/${machine}.jsonl`, JSON.stringify({ id: randomUUID(), em: at, maquina: machine, ...entry }))
+  for (const entry of entries) await synced.appendLine(`${dir}/${machine}.jsonl`, lineOf(machine, entry))
 }
+
+/** The same as a whole file: the activity of an issue that is being created. */
+export const newActivity = (dir: string, machine: string, entries: readonly ActivityEntry[]): [path: string, text: string] => [`${dir}/${machine}.jsonl`, entries.map((e) => `${lineOf(machine, e)}\n`).join('')]
 
 /** Newest first. `n` counts the lines of all the machines together, the oldest first; one that cannot be read is skipped. */
 export async function readActivity(synced: DaemonSynced, dir: string, q: { limit?: number; before?: number }): Promise<ActivityRead[]> {
