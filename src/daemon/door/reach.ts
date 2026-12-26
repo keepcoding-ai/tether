@@ -30,7 +30,8 @@ export interface CoreFacts {
 /**
  * The core's kinds. `desk`: the being owns it; `pane`: its desk is the being's, or the being opened it; with `desks: 'all'`,
  * every one that exists. `desks` (one id, `all`): whether it is that, which is what commanding what another owns asks.
- * `house` (one id, `house`): the tether itself.
+ * `house` (one id, `house`): the tether itself. `person` (one id, `person`): total reach, both of the above, which is all the
+ * power the person has in the tether.
  */
 export function teachCore(reach: Reach, facts: CoreFacts): void {
   const all = (beingId: string): boolean => facts.recordOf(beingId).desks === 'all'
@@ -42,6 +43,10 @@ export function teachCore(reach: Reach, facts: CoreFacts): void {
   })
   reach.teach('desks', (beingId, id) => id === 'all' && all(beingId))
   reach.teach('house', (beingId, id) => id === 'house' && facts.recordOf(beingId).house === 'yes')
+  reach.teach('person', (beingId, id) => {
+    const { desks, house } = facts.recordOf(beingId)
+    return id === 'person' && desks === 'all' && house === 'yes'
+  })
 }
 
 interface Scope {

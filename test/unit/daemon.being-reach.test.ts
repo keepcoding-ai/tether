@@ -5,7 +5,9 @@ import assert from 'node:assert/strict'
 import { after, before, describe, test } from 'node:test'
 import { DisposableStore } from '../../app/shared/vscode-lifecycle.ts'
 import { beingCaller } from '../../src/daemon/beings/caller.ts'
+import { BeingRegistry } from '../../src/daemon/beings/registry.ts'
 import { DoorHost } from '../../src/daemon/door/host.ts'
+import { Reach, teachCore } from '../../src/daemon/door/reach.ts'
 import type { SlotPort } from '../../src/daemon/door/port.ts'
 import type { DoorApi, VerbContribution } from '../../src/daemon/door/types.ts'
 import type { DeskMap, SlotState } from '../../src/daemon/protocol.ts'
@@ -124,5 +126,34 @@ describe('what a being reaches', () => {
     assert.deepEqual(await door.verbs.run(door.verbs.find('probe', 'open')!, caller, {}), { text: 'Ana 3' })
     assert.equal(heard, 6)
     await assert.rejects(door.verbs.run(door.verbs.find('probe', 'closed')!, caller, {}), { code: 'unknown-verb', message: 'não há o verbo probe closed' })
+  })
+})
+
+describe('the kind person', () => {
+  test('only total reach, both halves, read from the record at each question', async () => {
+    const home = tempHome()
+    try {
+      const registry = new BeingRegistry(home, () => {})
+      const reach = new Reach()
+      teachCore(reach, {
+        recordOf: (id) => registry.reachOf(id), deskExists: () => true, ownerOf: () => undefined,
+        paneExists: () => true, deskOf: () => undefined, openerOf: () => undefined,
+      })
+      const is = (id: string, what = 'person'): boolean => reach.sees(id, { kind: 'person', id: what })
+      await registry.add('Total', { desks: 'all', house: 'yes' })
+      await registry.add('Desks', { desks: 'all' })
+      await registry.add('House', { house: 'yes' })
+      await registry.add('Alone')
+      assert.deepEqual(['being-total', 'being-desks', 'being-house', 'being-alone', 'being-none'].map((id) => is(id)), [true, false, false, false, false])
+      assert.equal(is('being-total', 'other'), false)
+      await registry.setReach('being-total', { house: 'no' })
+      assert.equal(is('being-total'), false)
+      await registry.setReach('being-total', { house: 'yes' })
+      assert.equal(is('being-total'), true)
+      await registry.remove('being-total')
+      assert.equal(is('being-total'), false)
+    } finally {
+      await removeHome(home)
+    }
   })
 })
