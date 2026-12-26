@@ -4,6 +4,7 @@ import { authorOfCaller, ok, optFlag, optString, wantString, type EffortVerbDef 
 
 export const labelsVerb: EffortVerbDef = {
   name: 'labels',
+  beings: 'total',
   needsProof: false,
   description: 'List the catalog of labels (id, text, icon, colors).',
   help: 'Lista o catálogo de labels.',
@@ -16,6 +17,9 @@ export const labelsVerb: EffortVerbDef = {
 
 export const labelVerb: EffortVerbDef = {
   name: 'label',
+  beings: 'total',
+  houseEffect: 'A label is of the whole house: every effort that has it changes.',
+  houseTargets: ['id'],
   needsProof: true,
   description: 'Create a label (no `id`) or edit one (`id`): `text`, `fg` and `bg` (#rrggbb), `icon`, `pinned`. A poor contrast is reported in `warning`, never refused.',
   help: 'Cria ou edita uma label (--fg #rrggbb --bg #rrggbb, --id para editar).',
@@ -28,7 +32,7 @@ export const labelVerb: EffortVerbDef = {
   async run(ctx, caller, args) {
     const id = optString(args, 'id')
     const icon = optString(args, 'icon')
-    const r = await saveLabel(ctx, authorOfCaller(caller), {
+    const r = await saveLabel(ctx, authorOfCaller(ctx, caller), {
       text: wantString(args, 'text'), fg: wantString(args, 'fg'), bg: wantString(args, 'bg'),
       ...(id !== undefined ? { id } : {}), ...(icon !== undefined ? { icon } : {}), ...(optFlag(args, 'pinned') ? { pinned: true } : {}),
     })
@@ -38,13 +42,16 @@ export const labelVerb: EffortVerbDef = {
 
 export const unlabelVerb: EffortVerbDef = {
   name: 'unlabel',
+  beings: 'total',
+  houseEffect: 'A label is of the whole house: every effort that has it changes.',
+  houseTargets: ['id'],
   needsProof: true,
   description: 'Take a label out of the catalog and of every effort that has it (`id`, or its text).',
   help: 'Tira uma label do catálogo e de todos os efforts.',
   input: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] },
   positional: ['id'],
   async run(ctx, caller, args) {
-    const label = await removeLabel(ctx, authorOfCaller(caller), wantString(args, 'id'))
+    const label = await removeLabel(ctx, authorOfCaller(ctx, caller), wantString(args, 'id'))
     return ok(`Label ${label.id} "${label.text}" removida.`, { label })
   },
 }

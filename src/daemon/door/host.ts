@@ -414,6 +414,7 @@ export class DoorHost implements DoorSeams {
       teach: (kind, resolver) => own.add(this.reach.teach(kind, resolver)),
       sees: (beingId, target) => this.reach.sees(beingId, target),
       current: () => this.reach.current(),
+      nameOf: (beingId) => this.beings?.registry.get(beingId)?.name,
       outside: (fn) => this.reach.outside(fn),
     }
     return { slots, desks, verbs, delivery, attention, objects, requests, events, person, reach }

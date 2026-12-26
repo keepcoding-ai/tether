@@ -7,14 +7,16 @@ import { toDisposable, type IDisposable } from '../../app/shared/vscode-lifecycl
 import type { TetherDaemon } from '../../src/daemon/ext-api.ts'
 import { agentExecutor } from '../../src/agents/agent-exec.ts'
 import { channelsReady } from '../channels/daemon.ts'
+import { slotsWithBeings } from '../channels/daemon/sight.ts'
 import { deskPort } from '../for-agents/daemon.ts'
 import { deskOwnerFeed, type DeskOwnerFeed } from '../for-agents/desk-owners.ts'
+import { teachEfforts } from './daemon/beings.ts'
 import { withChannelInfo } from './daemon/channel.ts'
 import { createCodeKit } from './daemon/code.ts'
 import { reconcileDesks, watchDeskOwners, withDesk, type DeskInfo } from './daemon/desk.ts'
 import type { EffortsCtx } from './daemon/ops.ts'
 import { registerEffortRequests } from './daemon/requests.ts'
-import { openEffortsStore, type ChangeEvent } from './daemon/store.ts'
+import { openEffortsStore, type ChangeEvent, type EffortsStore } from './daemon/store.ts'
 import { registerEffortVerbs } from './daemon/verbs.ts'
 import type { Label, ScreenSummary } from './rules.ts'
 
@@ -39,6 +41,7 @@ export function activate(api: TetherDaemon): IDisposable[] {
   const ready = new Promise<EffortsCtx>((r) => { resolve = r })
   let stop: (() => void) | undefined
   let disposed = false
+  let record: EffortsStore | undefined
   /** Once the record is open: the desks are reconciled (now, and each time for-agents turns on) and their owners listened to. */
   const followDesks = async (a: TetherDaemon, ctx: EffortsCtx, feed: DeskOwnerFeed): Promise<void> => {
     await Promise.all([a.desks.ready, feed.ready])
@@ -53,16 +56,17 @@ export function activate(api: TetherDaemon): IDisposable[] {
   return [
     api.onStarted(() => {
       if (disposed) return
-      const store = openEffortsStore({ io: api.io, home: api.home })
+      const store = record = openEffortsStore({ io: api.io, home: api.home })
       // Git runs on the executor's workers (never a process of the loop); the places are read through the daemon's io.
       const code = createCodeKit({ run: (cwd, args) => agentExecutor().run('gitRun', [cwd, args]), io: api.io, home: api.home })
       const ctx: EffortsCtx = {
-        store, slots: api.slots, channels: channelsReady, desks: api.desks, deskPort, log: (m) => api.log(m), nameOf: (id) => api.agents.nameOf(id), code,
+        store, slots: slotsWithBeings(api.slots, api), delivery: api.delivery, channels: channelsReady, desks: api.desks, deskPort, log: (m) => api.log(m), nameOf: (id) => api.agents.nameOf(id), code,
       }
       stop = emitChanges(api, ctx)
       store.ready.then(() => { resolve(ctx); return followDesks(api, ctx, deskOwnerFeed) }, (e: unknown) => api.log(`o registro dos efforts não abriu: ${(e as Error).message}`))
     }),
     ...registerEffortVerbs(api, ready),
+    ...teachEfforts(api, () => record),
     ...registerEffortRequests(api, ready),
     toDisposable(() => { disposed = true; stop?.() }),
   ]

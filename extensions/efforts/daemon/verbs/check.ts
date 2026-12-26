@@ -37,6 +37,9 @@ const DONE_WORD: Record<CheckOp['op'], string> = { add: 'acrescentado', set: 'ma
 
 export const checkVerb: EffortVerbDef = {
   name: 'check',
+  beings: true,
+  houseEffect: 'The steps of the effort change for everyone, the person\'s own list included.',
+  houseTargets: ['effort', 'op', 'item'],
   needsProof: true,
   description: "Change an effort's checklist: `agent` (your milestones) or `user` (left for the person); steps nest. `op`: add (`text`, `list`, `parent`, `position`), set (`item`, `state`: queued|doing|done), rename (`item`, `text`), move (`item`, `list`, `parent` (\"\" = top), `position`), remove (`item`). A step with steps under it is a group: its state comes from them (`set` is refused); progress counts leaves. You never mark `user` (no `set`, no `state` on add): only the person does, and she never marks `agent`. In `user` you add, rename, move and remove. Only a queued step (with all under it queued) changes lists. In `user`, a done step, or a group holding one, is never renamed and only moves among its siblings; a done step takes no steps under it; and no gesture of yours may make a group show as done (like removing its last step to do): add a new queued step instead.",
   help: 'Mexe no checklist da frente: <frente> <op> (add --text --list --parent --position | set --item --state | rename --item --text | move --item --list --parent --position | remove --item). Marcos (agent): só o agente marca. Fica para você (user): só a pessoa marca; o agente acrescenta, renomeia, move e tira. Só troca de lista o passo a fazer. Em user, o agente não renomeia nem muda de pai o que tem algo feito (só reordena), não põe passo dentro de um feito e não deixa um grupo feito ao tirar ou mover o que falta.',
@@ -57,7 +60,7 @@ export const checkVerb: EffortVerbDef = {
   positional: ['effort', 'op'],
   async run(ctx, caller, args) {
     const op = checkOpOf(args)
-    const r = await checkEffort(ctx, authorOfCaller(caller), wantString(args, 'effort'), op)
+    const r = await checkEffort(ctx, authorOfCaller(ctx, caller), wantString(args, 'effort'), op)
     const what = op.op === 'set' ? `${DONE_WORD.set} como ${CHECK_STATE_LABEL[r.item.state]}` : DONE_WORD[op.op]
     const head = r.changed ? `Passo ${r.item.id} ${what}: ${r.item.text}.` : `Nada mudou no passo ${r.item.id}.`
     const tally = `${CHECK_LIST_LABEL.agent} ${r.checklistCount.agent.done}/${r.checklistCount.agent.total} · ${CHECK_LIST_LABEL.user} ${r.checklistCount.user.done}/${r.checklistCount.user.total}`

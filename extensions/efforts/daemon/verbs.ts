@@ -5,7 +5,9 @@
 // verb is a pure read (`EffortVerbDef.needsProof`), which runs and leaves marked `proven: false`.
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import type { TetherDaemon, VerbCaller, VerbResult } from '../../../src/daemon/ext-api.ts'
+import { actsAsPerson, sightOf, unscoped, type SightApi } from '../../channels/daemon/sight.ts'
 import { VERB_NS } from '../manifest.ts'
+import { effortsSeenBy } from './beings.ts'
 import type { EffortsCtx } from './ops.ts'
 import { checkVerb } from './verbs/check.ts'
 import { attachVerb, detachVerb, renameAttachmentVerb } from './verbs/attachments.ts'
@@ -46,11 +48,12 @@ function mark(r: VerbResult, caller: VerbCaller, name: string, log: (m: string) 
 }
 
 /** Registers at once (the tools exist from the first `initialize`); a call waits for the record, which `ready` says. */
-export function registerEffortVerbs(api: Pick<TetherDaemon, 'verbs' | 'log'>, ready: Promise<EffortsCtx>): IDisposable[] {
+export function registerEffortVerbs(api: Pick<TetherDaemon, 'verbs' | 'log'> & SightApi, ready: Promise<EffortsCtx>): IDisposable[] {
   const out: IDisposable[] = []
   for (const def of EFFORT_VERBS) {
     out.push(api.verbs.register({
-      ns: VERB_NS, name: def.name, description: def.description, help: def.help, input: def.input,
+      ns: VERB_NS, name: def.name, description: def.description, help: def.help, input: def.input, beings: def.beings,
+      ...(def.houseEffect ? { houseEffect: def.houseEffect, houseTargets: def.houseTargets ?? [] } : {}),
       ...(def.positional ? { positional: def.positional } : {}),
       run: async (caller, args) => {
         if (!caller.proven && provingNeeded(def.needsProof, args)) {
@@ -59,7 +62,10 @@ export function registerEffortVerbs(api: Pick<TetherDaemon, 'verbs' | 'log'>, re
         }
         let r: VerbResult
         try {
-          r = await def.run(await ready, caller, args)
+          const whole = await ready
+          const sight = sightOf(api, caller)
+          const ctx: EffortsCtx = { ...(sight ? effortsSeenBy(whole, sight) : whole), ...(actsAsPerson(api, caller) ? { asPerson: true } : {}) }
+          r = await unscoped(api, () => def.run(ctx, caller, args))
         } catch (e) { r = failOf(e); if ((r.data as { error?: string }).error === 'internal') api.log(`efforts ${def.name}: ${(e as Error).stack ?? (e as Error).message}`) }
         return mark(r, caller, def.name, (m) => api.log(m))
       },

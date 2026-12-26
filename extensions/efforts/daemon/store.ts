@@ -74,7 +74,10 @@ export interface EffortsStore {
   deskLink(id: string): Promise<DeskLink | undefined>
   /** Replaces the record; undefined clears it. */
   setDeskLink(id: string, link: DeskLink | undefined): Promise<void>
-  list(q?: ListQuery): Promise<{ efforts: Summary[]; next?: string }>
+  /** With `sees`, the efforts it refuses are not there. */
+  list(q?: ListQuery, sees?: (s: Summary) => boolean): Promise<{ efforts: Summary[]; next?: string }>
+  /** The summary of an effort, from memory. */
+  peek(id: string): Summary | undefined
   get(id: string): Promise<{ effort: Effort; body: string; decisions: Decision[]; checklist: Checklist; checklistCount: ChecklistCount } | undefined>
   /** `channelPending`: the caller makes its channel next and says when it ended (`channelSettled`), however it did. */
   create(input: CreateInput, who: Author, opts?: { channelPending?: boolean }): Promise<Effort>
@@ -260,10 +263,13 @@ export function openEffortsStore(opts: StoreOptions): EffortsStore {
   const api: EffortsStore = {
     ready,
 
-    async list(q = {}) {
+    peek: (id) => index.get(id),
+
+    async list(q = {}, sees) {
       await ready
       const limit = Math.min(Math.max(1, Math.floor(q.limit ?? LIST_DEFAULT)), LIST_MAX)
       let all = [...index.values()]
+      if (sees) all = all.filter(sees)
       if (q.status) all = all.filter((s) => s.status === q.status)
       if (q.owner !== undefined) all = all.filter((s) => s.owner === q.owner)
       if (q.desk !== undefined) all = all.filter((s) => s.desk === q.desk)
@@ -492,7 +498,7 @@ export function openEffortsStore(opts: StoreOptions): EffortsStore {
 
     check(id, op, who) {
       return mutate(id, who, async (cur) => {
-        const r = applyCheck(await readChecklist(id), op, { by: who.id, byName: who.name, at: stamp() })
+        const r = applyCheck(await readChecklist(id), op, { by: who.id, byName: who.name, at: stamp(), ...(who.asPerson ? { asPerson: true as const } : {}) })
         const result: CheckOutcome = { item: r.item, changed: r.entry !== undefined, checklist: checklistOf(r.doc), checklistCount: countChecklist(r.doc) }
         if (!r.entry) return { result, entries: [] }
         await writeChecklist(id, r.doc)

@@ -7,7 +7,6 @@
 // (daemon/order-notice.ts), which exists only between someone moving the order of a delivered list and the notice.
 import { toDisposable, type IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import type { TetherDaemon } from '../../src/daemon/ext-api.ts'
-import { channelsReady } from '../channels/daemon.ts'
 import { beingRef, slotsWithBeings } from '../channels/daemon/sight.ts'
 import { issuesReady } from '../issues/daemon.ts'
 import { lookupsOf, teachBoards } from './daemon/beings.ts'
@@ -34,7 +33,6 @@ export function wire(api: TetherDaemon, doorOf: DoorOf, now: () => number = Date
   let watches: Watches | undefined
   let orders: OrderNotices | undefined
   let record: BoardsStore | undefined
-  let rooms: Awaited<ReturnType<typeof channelsReady>>
   const focus = new Focus()
   return [
     api.onStarted(() => {
@@ -42,9 +40,8 @@ export function wire(api: TetherDaemon, doorOf: DoorOf, now: () => number = Date
       const doorReady = doorOf()
       if (!doorReady) { reject(new Error('o registro das issues não está ativo: ligue as Issues para usar os Quadros')); return }
       const store = record = openBoardsStore({ io: api.io, home: api.home, log: (m) => api.log(m) })
-      const slots = slotsWithBeings(api.slots, api, (id) => rooms?.nameOf(id))
+      const slots = slotsWithBeings(api.slots, api)
       const { env, names, agents } = lookupsOf(slots, beingRef(api))
-      void channelsReady()?.then((c) => { rooms = c }, () => undefined)
       Promise.all([store.ready, doorReady]).then(([, door]) => {
         if (disposed) return
         const w = watches = new Watches({ door, board: (id) => store.get(id), emit: (n, p) => { api.events.emit(n, p, { to: 'person' }) }, now, log: (m) => api.log(m), env })

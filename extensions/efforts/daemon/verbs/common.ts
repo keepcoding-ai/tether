@@ -15,6 +15,10 @@ export interface EffortVerbDef {
   help: string
   input: Record<string, unknown>
   positional?: readonly string[]
+  /** Offered to beings, or only to one with the person's power; and what the act does beyond the caller's panes, with the arguments that name what it is on (VerbContribution). */
+  beings: true | 'total'
+  houseEffect?: string
+  houseTargets?: readonly string[]
   /**
    * Whether the call needs the caller's proof of identity: anyone may name another's slot, so only a pure read runs without it
    * (verbs.ts refuses the rest). Required, so a new verb has to say it; a function decides by the raw arguments.
@@ -28,7 +32,7 @@ export const AGENT_PROP = { type: 'string', description: "The agent: its slot id
 export const LABELS_PROP = { type: 'array', items: { type: 'string' }, description: 'Labels of the catalog, by id or by text.' }
 
 /** The caller as the author of the act: an agent by its tab's name. */
-export const authorOfCaller = (caller: VerbCaller): Author => ({ id: caller.slotId, name: slotTitle(caller.state) })
+export const authorOfCaller = (ctx: Pick<EffortsCtx, 'asPerson'>, caller: VerbCaller): Author => ({ id: caller.slotId, name: slotTitle(caller.state), ...(ctx.asPerson ? { asPerson: true } : {}) })
 
 /** A text the verb may clear: absent is undefined, "" is null. */
 export function clearable(args: Record<string, unknown>, key: string): string | null | undefined {

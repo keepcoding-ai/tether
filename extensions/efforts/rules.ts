@@ -10,7 +10,8 @@ export const USER = 'user'
 /** Who acted: the person (`'user'`) or an agent's slotId. */
 export type Who = string
 /** The author every write receives. */
-export interface Author { id: Who; name: string }
+/** `asPerson`: an agent that acts with the person's power and signs with its own name. */
+export interface Author { id: Who; name: string; asPerson?: true }
 
 export const STATUSES = ['queued', 'doing', 'stalled', 'review', 'done'] as const
 export type Status = (typeof STATUSES)[number]
@@ -80,6 +81,8 @@ export interface Summary {
   updated: string
   updatedBy: Who
   closedAt?: string
+  /** The agent that made it, when it is not the owner. */
+  createdBy?: Who
 }
 
 export interface Decision {
@@ -189,6 +192,7 @@ export function summaryOf(e: Effort, openDecisions: number, attachments: number,
     ...(question ? { question: { id: question.id, text: question.question, askedByName: question.askedByName } } : {}),
     attachments, updated: e.updated, updatedBy: e.updatedBy,
     ...(e.closedAt ? { closedAt: e.closedAt } : {}),
+    ...(e.createdBy && e.createdBy !== USER && e.createdBy !== e.owner ? { createdBy: e.createdBy } : {}),
   }
 }
 

@@ -476,6 +476,8 @@ export interface DoorReach {
   sees(beingId: string, target: ReachTarget): boolean
   /** The being whose call this code runs in; undefined in any other call. */
   current(): string | undefined
+  /** The name a registered being has; undefined for an id that is none. */
+  nameOf?(beingId: string): string | undefined
   /** Runs `fn` with the whole tether in sight, for work that is not the being's to see (e.g. handing what it said to every member of a room). */
   outside<T>(fn: () => T): T
 }

@@ -107,8 +107,7 @@ export function activate(api: TetherDaemon): IDisposable[] {
   let unhook: (() => void) | undefined
   let disposed = false
   let record: IssuesStore | undefined
-  let rooms: Awaited<ReturnType<typeof channelsReady>>
-  const slots = slotsWithBeings(api.slots, api, (id) => rooms?.nameOf(id))
+  const slots = slotsWithBeings(api.slots, api)
   return [
     api.onStarted(() => {
       if (disposed) return
@@ -121,7 +120,7 @@ export function activate(api: TetherDaemon): IDisposable[] {
       // What is pending is told, then the index is written: the next start reads only what differs from it.
       closing = async () => { await clock.dispose(); await notifier.settled(); await store.dispose() }
       // A channel's speech that cites an open question tells the issue's owner, on its way, that closing it is its own act.
-      store.ready.then(() => channelsReady()).then((c) => { rooms = c; if (!disposed) unhook = hookSpeech(c, ctx) }, () => undefined)
+      store.ready.then(() => channelsReady()).then((c) => { if (!disposed) unhook = hookSpeech(c, ctx) }, () => undefined)
       // The clock reads its one small file while the record opens: the first list already says when each owner is asked.
       Promise.all([store.ready, clock.ready]).then(() => { resolve(ctx); resolveDoor(doorOver(ctx)) }, (e: unknown) => api.log(`o registro das issues não abriu: ${(e as Error).message}`))
     }),

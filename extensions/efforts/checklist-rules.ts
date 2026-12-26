@@ -80,7 +80,8 @@ export class ChecklistError extends Error {
 
 /** The Activity entry of a gesture (the store adds when and who). `text` is the phrase the person reads after the author's name. */
 export interface CheckEntry { kind: 'change'; field: 'checklist'; from?: string; to?: string; text: string }
-export interface CheckStamp { by: Who; byName: string; at: string }
+/** `asPerson`: an agent with the person's power, whose marks in her list count as hers. */
+export interface CheckStamp { by: Who; byName: string; at: string; asPerson?: true }
 export interface CheckResult { doc: ChecklistDoc; item: CheckItem; entry?: CheckEntry }
 
 export const emptyChecklist = (): ChecklistDoc => ({ seq: 0, agent: [], user: [] })
@@ -258,7 +259,7 @@ export function applyCheck(doc: ChecklistDoc, op: CheckOp, stamp: CheckStamp): C
   const r = gesture(next, op, stamp)
   settleGroups(next.agent, 'agent')
   settleGroups(next.user, 'user')
-  if (stamp.by !== USER) guardMarks(doc, next)
+  if (stamp.by !== USER && !stamp.asPerson) guardMarks(doc, next)
   // A removed step is no longer in the new document: it is shown as of the list it left.
   const list = (findItem(next, r.item.id) ?? findItem(doc, r.item.id))!.list
   return { ...r, item: shownItem(r.item, list) }
@@ -293,7 +294,7 @@ function gesture(next: ChecklistDoc, op: CheckOp, stamp: CheckStamp): CheckResul
     }
     case 'set': {
       const p = wantPlace(next, op.item)
-      if (p.list === 'user' && stamp.by !== USER) throw new ChecklistError('person-only', 'Fica para você: só a pessoa marca; você pode acrescentar, editar, mover ou tirar o passo')
+      if (p.list === 'user' && stamp.by !== USER && !stamp.asPerson) throw new ChecklistError('person-only', 'Fica para você: só a pessoa marca; você pode acrescentar, editar, mover ou tirar o passo')
       if (!isCheckState(op.state)) throw new ChecklistError('bad-state', `o estado é queued (a fazer)${p.list === 'user' ? '' : ', doing (fazendo)'} ou done (feito)`)
       if (isGroup(p.item)) throw new ChecklistError('group-state', `${p.item.id} ${quoted(p.item.text)} é um grupo: o estado dele vem dos passos dentro dele; marque esses passos`)
       const was = shownState(p.item, p.list)

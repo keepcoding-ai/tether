@@ -12,6 +12,10 @@ import type { DeskPort } from '../../for-agents/daemon.ts'
 import type { PlaceRef } from '../../../src/core/sync/places-core.ts'
 import { CODE_MAX, codeLabel, isBranchName, sameRepo, type CodeRef } from '../code-rules.ts'
 import type { Checklist, ChecklistCount } from '../checklist-rules.ts'
+import { beingRef, ownFile, type Sight } from '../../channels/daemon/sight.ts'
+import { resolvedSources } from '../../channels/daemon/files.ts'
+import type { DoorDelivery } from '../../../src/daemon/door/types.ts'
+import { toldActivity, toldEffort } from './beings.ts'
 import type { CodeKit } from './code.ts'
 import type { CodeState } from './git.ts'
 import { giveDeskToOwner, refuseSystemDesk, releaseDesk, resolveDesk, withDesk, type DeskInfo } from './desk.ts'
@@ -32,6 +36,13 @@ export interface EffortsCtx extends ChannelTie {
   nameOf?: (id: string) => string
   /** The code of efforts: places and what git says. Absent: the code verbs refuse with `code-off` and nothing else changes. */
   code?: CodeKit
+  /** To find a being by its name; absent where there are none. */
+  delivery?: DoorDelivery
+  /** What the caller sees (beings.ts): the efforts, panes and desks out of it are not there. `whole` is the ctx without it: what an act sets off (a desk given back, a channel told) works with everything. */
+  sight?: Sight
+  whole?: EffortsCtx
+  /** The caller has the person's power (`Author.asPerson`). */
+  asPerson?: true
 }
 
 // ---- who ---------------------------------------------------------------------------------------
@@ -54,6 +65,8 @@ export function resolveAgent(ctx: EffortsCtx, ref: string): { id: string; name: 
   if (byId && isAgentSlot(byId)) return { id: byId.slotId, name: slotTitle(byId) }
   const named = ctx.slots.list().filter((s) => isAgentSlot(s) && slotIsLive(s) && slotTitle(s) === ref)
   if (named.length > 1) refuse('ambiguous', `mais de um agente se chama ${JSON.stringify(ref)}`, { options: named.map((s) => ({ id: s.slotId, name: slotTitle(s) })) })
+  const being = named.length === 0 && ctx.delivery ? ctx.slots.get(beingRef({ delivery: ctx.delivery })(ref) ?? '') : undefined
+  if (being) return { id: being.slotId, name: slotTitle(being) }
   if (named.length === 0) refuse('unknown-agent', `nenhum agente vivo se chama ${JSON.stringify(ref)}`)
   return { id: named[0]!.slotId, name: slotTitle(named[0]!) }
 }
@@ -86,7 +99,8 @@ const fold = (s: string): string => s.normalize('NFD').replace(/[̀-ͯ]/g, '').t
 
 /** Label ids from ids or texts of the catalog (a text compared without case or accents); `no-label` for one that is not there. */
 export async function labelIdsOf(ctx: EffortsCtx, refs: readonly string[]): Promise<string[]> {
-  const all = await ctx.store.labels()
+  // The catalog is the house's: none of it is there for who does not reach the house.
+  const all = ctx.sight ? [] : await ctx.store.labels()
   return refs.map((ref) => {
     const hit = all.find((l) => l.id === ref) ?? all.find((l) => fold(l.text) === fold(ref))
     if (!hit) refuse('no-label', `não há etiqueta com o id ou o texto ${JSON.stringify(ref)}`)
@@ -125,11 +139,14 @@ export async function createEffort(ctx: EffortsCtx, by: Author, a: CreateArgs): 
   }, by, { channelPending: true })
   try {
     if (effort.desk) await ctx.store.setDeskLink(effort.id, { desk: effort.desk })
-    return await openChannel(ctx, effort, by)
+    return toldEffort(ctx.sight, await openChannel(ctx, effort, by))
   } finally {
     ctx.store.channelSettled(effort.id)
   }
 }
+
+/** The filter by a desk the caller does not reach: no effort is in it. */
+const NOWHERE = '\0'
 
 export interface ListArgs { status?: string; owner?: string; desk?: string; labels?: string[]; limit?: number; cursor?: string }
 
@@ -139,11 +156,11 @@ export async function listEfforts(ctx: EffortsCtx, a: ListArgs): Promise<{ effor
   if (owner !== undefined) { try { owner = resolveAgent(ctx, owner).id } catch { /* a gone owner: its id as given */ } }
   const q: ListQuery = {
     ...(a.status !== undefined ? { status: a.status as Status } : {}), ...(owner !== undefined ? { owner } : {}),
-    ...(a.desk !== undefined ? { desk: a.desk } : {}), ...(a.labels ? { labels: await labelIdsOf(ctx, a.labels) } : {}),
+    ...(a.desk !== undefined ? { desk: ctx.sight && !ctx.sight.sees('desk', a.desk) ? NOWHERE : a.desk } : {}), ...(a.labels ? { labels: await labelIdsOf(ctx, a.labels) } : {}),
     ...(a.limit !== undefined ? { limit: a.limit } : {}), ...(a.cursor !== undefined ? { cursor: a.cursor } : {}),
   }
   const page = await ctx.store.list(q)
-  return { ...page, efforts: page.efforts.map((s) => withDesk(ctx, s)) }
+  return { ...page, efforts: page.efforts.map((s) => toldEffort(ctx.sight, withDesk(ctx, s))) }
 }
 
 export interface EffortView {
@@ -164,7 +181,8 @@ export async function readEffort(ctx: EffortsCtx, ref: string): Promise<EffortVi
   const got = await ctx.store.get(id)
   if (!got) refuse('no-effort', `a frente ${id} não existe`)
   const [attachments, activity, room] = await Promise.all([ctx.store.attachments(id), ctx.store.activity(id, { limit: READ_ACTIVITY }), roomOfChannel(ctx, got.effort.channel)])
-  return { ...got, effort: withDesk(ctx, got.effort), attachments, activity, ...(room !== undefined ? { room } : {}) }
+  const effort = toldEffort(ctx.sight, withDesk(ctx, got.effort))
+  return { ...got, effort, attachments, activity: toldActivity(ctx.sight, activity), ...(room !== undefined && effort.channel !== undefined ? { room } : {}) }
 }
 
 /** `null` clears a field (what `""` means in the verbs). */
@@ -186,9 +204,16 @@ export interface SetArgs {
  * Every change of the effort's properties goes through here: the owner's current name rides along when it changed, and the
  * channel follows a new title or a new owner.
  */
-async function change(ctx: EffortsCtx, by: Author, id: string, patch: Patch, deskCreated = false): Promise<Effort> {
-  const cur = await ctx.store.get(id)
+async function change(seen: EffortsCtx, by: Author, id: string, patch: Patch, deskCreated = false): Promise<Effort> {
+  const cur = await seen.store.get(id)
   if (!cur) refuse('no-effort', `a frente ${id} não existe`)
+  // From here on the references are ids the caller reaches, and what follows (the desk, the channel) works with everything.
+  const ctx = seen.whole ?? seen
+  const { sight } = seen
+  // The desk made for an effort goes to its owner: who does not reach it does not decide who gets it.
+  if (sight && cur.effort.desk && !sight.sees('desk', cur.effort.desk) && (patch.owner !== undefined || patch.desk !== undefined) && (await ctx.store.deskLink(id))?.created) {
+    refuse('desk-follows', 'esta frente tem uma mesa feita para ela, fora do seu alcance, que passa a quem for o dono: trocar o dono ou a mesa fica com a pessoa')
+  }
   const name = ownerNameNow(ctx, patch.owner ?? cur.effort.owner)
   const full: Patch = name !== undefined && patch.ownerName === undefined && name !== cur.effort.ownerName ? { ...patch, ownerName: name } : patch
   // Linking a desk never changes its owner; only a desk made for this effort follows it. A refusal (a system desk) is the `set`'s.
@@ -209,7 +234,7 @@ async function change(ctx: EffortsCtx, by: Author, id: string, patch: Patch, des
     if (!deskIs) await ctx.store.setDeskLink(id, undefined)
   }
   if (effort.desk && effort.desk === deskWas && effort.owner !== cur.effort.owner) await giveDeskToOwner(ctx, effort, effort.desk, false)
-  return effort
+  return toldEffort(sight, effort)
 }
 
 export async function setEffort(ctx: EffortsCtx, by: Author, ref: string, a: SetArgs): Promise<Effort> {
@@ -222,7 +247,7 @@ export async function setEffort(ctx: EffortsCtx, by: Author, ref: string, a: Set
 }
 
 export async function writeBody(ctx: EffortsCtx, by: Author, ref: string, body: string): Promise<Effort> {
-  return ctx.store.writeBody(await effortIdOf(ctx, ref), body, by)
+  return toldEffort(ctx.sight, await ctx.store.writeBody(await effortIdOf(ctx, ref), body, by))
 }
 
 export async function setOwner(ctx: EffortsCtx, by: Author, ref: string, agent: string): Promise<Effort> {
@@ -231,9 +256,9 @@ export async function setOwner(ctx: EffortsCtx, by: Author, ref: string, agent: 
   return change(ctx, by, id, { owner: owner.id, ownerName: owner.name })
 }
 
-/** The person closing takes it to `done`; an agent, to `review` (the owner says it is finished; the person still looks). */
+/** The person closing (or who has her power) takes it to `done`; an agent, to `review` (the owner says it is finished; the person still looks). */
 export async function closeEffort(ctx: EffortsCtx, by: Author, ref: string): Promise<Effort> {
-  return change(ctx, by, await effortIdOf(ctx, ref), { status: by.id === USER ? 'done' : 'review' })
+  return change(ctx, by, await effortIdOf(ctx, ref), { status: by.id === USER || by.asPerson ? 'done' : 'review' })
 }
 
 export async function reopenEffort(ctx: EffortsCtx, by: Author, ref: string): Promise<Effort> {
@@ -288,7 +313,7 @@ export async function noteEffort(ctx: EffortsCtx, by: Author, ref: string, text:
 }
 
 export async function activityOf(ctx: EffortsCtx, ref: string, q: { limit?: number; before?: number }): Promise<ActivityRead[]> {
-  return ctx.store.activity(await effortIdOf(ctx, ref), q)
+  return toldActivity(ctx.sight, await ctx.store.activity(await effortIdOf(ctx, ref), q))
 }
 
 export async function labelsOf(ctx: EffortsCtx): Promise<Label[]> {
@@ -316,7 +341,12 @@ const baseName = (p: string): string => p.split(/[\\/]/).pop() ?? p
 export async function attachFile(ctx: EffortsCtx, by: Author, ref: string, path: string, name?: string): Promise<{ name: string }> {
   // A secret never goes into an effort: neither by the file's own name nor by the one it would take.
   if (isSecretName(baseName(path)) || (name !== undefined && isSecretName(name))) refuse('secret-file', 'arquivo com nome de segredo (.env, chaves, certificados, credenciais) não é anexado')
-  return ctx.store.attach(await effortIdOf(ctx, ref), path, name !== undefined ? { name } : undefined, by)
+  const id = await effortIdOf(ctx, ref)
+  // A being's path has its links resolved; without the person's power, only a file in a folder of its panes is there.
+  const real = ctx.sight ? await ownFile(ctx.sight, path) : by.asPerson ? (await resolvedSources([{ path }]))[0]!.path : path
+  if (real === undefined) refuse('no-source', 'no-source')
+  if (isSecretName(baseName(real))) refuse('secret-file', 'arquivo com nome de segredo (.env, chaves, certificados, credenciais) não é anexado')
+  return ctx.store.attach(id, real, name !== undefined ? { name } : real !== path ? { name: baseName(path) } : undefined, by)
 }
 
 /** Attaches content held in memory (base64, as a pasted print or an agent's picture is) under `name`; same ceiling as the channels' files. */
