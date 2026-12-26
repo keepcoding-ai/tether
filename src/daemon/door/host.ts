@@ -196,8 +196,13 @@ export class DoorHost implements DoorSeams {
   /** Tells the person's clients something of the core's own: an `ext-event` under `core`. */
   tellPerson(name: string, payload: unknown): void { this.extRequests.eventsFor(ASK_OWNER, this.coreOwn).emit(name, payload, { to: 'person' }) }
 
-  /** tetherd closes: the open questions go back to their agents as `dismissed` while the slots still run; then the beings' port closes. */
+  /**
+   * tetherd closes, and never comes back from it (a handoff is refused before this): whoever waits for a suspended pane gets it
+   * as it is and nothing more is resumed; the open questions go back to their agents as `dismissed` while the slots still run;
+   * then the beings' port closes.
+   */
   async closing(): Promise<void> {
+    this.suspend.closing()
     try { await this.ask?.dispose() } finally { await this.beings?.server.stop() }
   }
 

@@ -41,12 +41,15 @@ describe('agent door: a suspended pane resumes for what comes from outside', () 
   let delivery: DoorDelivery
   const receipts: DeliveryReceipt[] = []
   const logs: string[] = []
+  /** While set, a plan never comes: the start stays in flight. */
+  let holdPlans = false
   const echoLog = (slotId: string): string => join(home, `echo-${slotId}.log`)
 
   const fake: AgentAdapter = {
     name: 'claude',
     resumes: true,
-    plan: (input): LaunchPlan => {
+    plan: (input): LaunchPlan | Promise<LaunchPlan> => {
+      if (holdPlans) return new Promise<LaunchPlan>(() => { /* never */ })
       const env: Record<string, string> = {}
       for (const [k, v] of Object.entries(process.env)) if (v !== undefined) env[k] = v
       delete env.NODE_TEST_CONTEXT
@@ -183,6 +186,19 @@ describe('agent door: a suspended pane resumes for what comes from outside', () 
     await sleep(800)
     assert.equal(slots.get(id)?.status, 'exited', 'a hibernated pane waits for an explicit wake')
     await slots.forget(id)
+  })
+
+  // The last one: this tetherd leaves here, as in a handoff (no slot is stopped, so no state is told).
+  test('tetherd leaves with a resume in flight: whoever waits gets the slot as it is', async () => {
+    const id = await running('de saída')
+    await suspend(id)
+    holdPlans = true
+    const seen = follow(slots.awake(id, 'agents send'))
+    await waitUntil(() => slots.get(id)?.status === 'starting', 15_000, 'the start holds its seat')
+    assert.equal(seen.over, false)
+    await daemon.abandon()
+    assert.equal(seen.over, true)
+    assert.equal(seen.state?.status, 'starting')
   })
 })
 
