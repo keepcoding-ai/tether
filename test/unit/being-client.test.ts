@@ -179,6 +179,32 @@ test('a new client goes on from the cursor saved in a file, and a crash before t
   assert.deepEqual(second, ['e-2'])
 })
 
+test('a cursor that was not saved is saved later with no other event, does not hold the events back, and never goes back', async t => {
+  const { store, client, push } = await fake(t)
+  const tried: string[] = []
+  const got: string[] = []
+  let broken = true
+  const c = client({
+    cursorStore: { load: store.load, save: async (cursor: string) => { tried.push(cursor); if (broken) throw new Error('held'); await store.save(cursor) } },
+    onEvent: async (e: { id: string }) => { got.push(e.id) },
+  })
+  await c.start()
+  push(1); push(2)
+  await until(() => got.length === 2 && tried.filter(x => x === 'e-2').length >= 3, 5000, 'tried again')
+  broken = false
+  await until(async () => await store.load() === 'e-2', 5000, 'the last cursor')
+  const n = tried.length
+  await new Promise(r => setTimeout(r, 300))
+  assert.equal(tried.length, n, 'saved once, and no older one after it')
+  broken = true
+  push(3)
+  await until(() => tried.at(-1) === 'e-3', 5000, 'failed again')
+  c.stop()
+  const m = tried.length
+  await new Promise(r => setTimeout(r, 300))
+  assert.ok(tried.length <= m + 1, 'no try after stop')
+})
+
 test('a gap is told and passed; with `returnMs: 0` a replaced client stops for good', async t => {
   const { state, store, client } = await fake(t)
   const gaps: unknown[] = []

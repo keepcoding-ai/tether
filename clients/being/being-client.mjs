@@ -114,6 +114,8 @@ export class BeingClient {
   #queued = 0
   /** The cursor of the last frame received: where a reconnect goes on from. */
   #resume
+  /** The cursor of the last item handled: the one to be saved. */
+  #handled
   #seen = new Set()
   #nextId = 0
   /** Tries since a stream last proved alive: the delay grows with it. */
@@ -441,10 +443,22 @@ export class BeingClient {
       }
     }
     if (cursor === undefined) return
+    this.#handled = cursor
+    await this.#save(cursor)
+  }
+
+  /** A save that fails is tried again later, in its turn between the events, unless a newer cursor took its place. */
+  async #save(cursor, attempt = 0) {
     try {
       await this.#opts.cursorStore.save(cursor)
     } catch (e) {
       this.#state('error', `não gravei o cursor: ${e.message}`)
+      const { minDelayMs, maxDelayMs } = this.#opts
+      void this.#sleep(Math.min(maxDelayMs, minDelayMs * 2 ** Math.min(attempt, 16))).then(() => {
+        this.#queue = this.#queue.then(() => {
+          if (this.#handled === cursor && !this.#stop.signal.aborted) return this.#save(cursor, attempt + 1)
+        })
+      })
     }
   }
 

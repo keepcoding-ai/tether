@@ -24,6 +24,7 @@ client.stop()
 ```
 Events come one at a time, in order; the cursor is saved after `onEvent` resolves. Delivery is at least once:
 make the handler idempotent by `event.id`. A rejected handler is retried with the same event.
+A cursor that could not be saved is told as `error` and tried again by itself; the events go on meanwhile.
 
 The tools are always these three. `structuredContent` of `run` is `{ ok: true, output }`, or `{ ok: false, code, message }` with
 `isError`. What a being does not reach answers as what does not exist.
