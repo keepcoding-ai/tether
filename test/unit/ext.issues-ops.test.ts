@@ -142,6 +142,17 @@ describe('the acts', () => {
 describe('the notices', () => {
   const words = (w: { body: string }[]): string[][] => w.map((x) => x.body.split('\n'))
 
+  test('a check taken out of a passlist is whole in the activity, up to the longest it may be', async () => {
+    const { ctx } = await bench()
+    const text = `${'palavra '.repeat(62)}fim!`
+    assert.equal(text.length, 500)
+    await ops.createIssue(ctx, ANA, { title: 'A', deliverables: [{ text: 'o pdf', passlist: [text, 'abra'] }] })
+    const [d] = (await ops.readDocument(ctx, 1)).deliverables
+    await ops.changeItems(ctx, ANA, { issue: 1, ids: [d!.passlist[0]!.id], remove: true })
+    assert.deepEqual((await ops.readDocument(ctx, 1)).deliverables[0]!.passlist.map((c) => c.text), ['abra'])
+    assert.ok((await ops.readActivity(ctx, { issue: 1 })).some((e) => e.text === `tirou da passlist de "o pdf" a verificação ${d!.passlist[0]!.id} "${text}"`))
+  })
+
   test('the owner is told of what others decide, in one waiting notice; whoever acts is not', async () => {
     const { ctx, delivery, notifier } = await bench()
     const told = async (): Promise<string[][]> => { await notifier.settled(); return words(delivery.waiting()) }

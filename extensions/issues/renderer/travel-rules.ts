@@ -126,7 +126,7 @@ const FIELD: Readonly<Record<string, string>> = {
   'd.text': 'o nome', 'd.description': 'a descrição', 'd.passlist[].text': 'a conferência N', 'd.note': 'a nota', 'd.file': 'o nome do arquivo',
   'p.hold.reason': 'o motivo do impedimento', 'p.hold.plan': 'como sair do impedimento', 'p.why': 'o motivo',
   'u.left': 'por que ficou', 'dev.text': 'o que foi feito diferente',
-  'bloco.text': 'o trecho escrito no item', 'bloco.kept': 'um trecho que já foi tirado do item', text: 'o texto', why: 'o motivo',
+  'bloco.text': 'o trecho escrito no item', 'bloco.kept': 'um bloco que foi tirado', 'f.bloco.kept': 'um bloco que foi tirado', text: 'o texto', why: 'o motivo',
   'registro.title': 'Título', 'estado.closedNote': 'O que se disse ao encerrar', 'estado.pause.reason': 'Motivo da pausa', 'estado.pause.back.phrase': 'Quando volta da pausa',
   'lugar.channelName': 'Nome do canal', 'lugar.deskName': 'Nome da mesa', 'etiquetas.tags[]': 'Etiqueta N',
   'visao.text': 'Visão', 'visao.visionChange.before': 'Visão de antes', 'visao.visionChange.why': 'Motivo da mudança da visão',

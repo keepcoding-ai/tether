@@ -230,7 +230,8 @@ function changeChecks(d: Draft, ids: readonly string[], text: string | undefined
     guardPasslist(d, of)
     if (remove) {
       patchItem(d, 'deliverables', of.id, { passlist: of.passlist.filter((c) => c.id !== id) })
-      record(d, 'edit', `tirou da passlist de ${quoted(of.text)} a verificação ${id} ${quoted(check.text)}`, of.id)
+      // Whole: once it is out, the activity is the only place that says it.
+      record(d, 'edit', `tirou da passlist de ${quoted(of.text)} a verificação ${id} "${check.text}"`, of.id)
       continue
     }
     const line = wantLine(text!, 'text')

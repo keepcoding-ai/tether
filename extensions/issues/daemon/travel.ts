@@ -77,7 +77,7 @@ export interface MigrationState extends MigrationEvent {
 }
 
 const LEFT_WORDS: Readonly<Record<Left['reason'], string>> = {
-  broken: 'não abre, e ficou como está', 'too-big': 'é grande demais para viajar, e ficou só nesta máquina', 'old-block': 'é de um bloco já trocado, e ficou no registro de hoje',
+  broken: 'não abre, e ficou como está', 'too-big': 'é grande demais para viajar, e ficou só nesta máquina', 'old-block': 'é o bloco de um anexo que não existe mais, e ficou no registro de hoje',
   'not-utf8': 'não é um texto que dê para levar inteiro', unknown: 'não é uma issue, e ficou na pasta de hoje', arriving: 'ainda está chegando de outra máquina; entra num próximo início',
   hidden: 'você pediu para ficar só nesta máquina',
 }
