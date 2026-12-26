@@ -30,13 +30,15 @@ export interface AttachmentBytes {
   dropCopy(issue: string, name: string): Promise<void>
 }
 
+/** The folder where one too big to travel stays, alone in it. `root`: the local area. */
+export const heavyFolder = (root: string, issue: string, disk: string): string => join(root, 'grandes', issue, disk)
+
 const isMissing = (e: unknown): boolean => (e as { code?: string } | null)?.code === 'ENOENT'
 
 export function openBytes(o: { io: DaemonIo; synced: DaemonSynced; root: string; machine: string; path: (id: string, inside: string) => string }): AttachmentBytes {
   const { io, synced } = o
   const folder = (issue: string): string => join(o.root, 'abertos', issue)
-  /** The folder where one too big to travel stays, alone in it. */
-  const heavy = (issue: string, disk: string): string => join(o.root, 'grandes', issue, disk)
+  const heavy = (issue: string, disk: string): string => heavyFolder(o.root, issue, disk)
   return {
     folder,
     async look(file) {

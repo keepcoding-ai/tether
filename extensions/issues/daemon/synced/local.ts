@@ -11,7 +11,7 @@ import { Woke } from '../../schema.ts'
 const Dated = z.object({ updated: z.string(), updatedBy: z.string().optional(), updatedByName: z.string().optional() })
 export type Dated = z.infer<typeof Dated>
 
-const IssueLocal = z.object({
+export const IssueLocal = z.object({
   v: z.literal(1), rev: z.number().int().nonnegative(),
   used: z.record(z.string(), z.object({ where: z.string(), undo: z.string().optional() })),
   woke: z.record(z.string(), z.object({ hold: z.string(), woke: Woke })),
