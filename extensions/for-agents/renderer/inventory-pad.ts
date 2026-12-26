@@ -16,6 +16,8 @@ import {
   type InventoryFacts, type InventoryModel, type PadTarget,
 } from './inventory-rules.ts'
 import { readFacts, type Target } from './menus.ts'
+import { awayOwners } from './away-feed.ts'
+import { giveAway } from './gestures.ts'
 import { hueOf } from '../../../app/renderer/agent-hue.ts'
 
 export const INVENTORY_PAD = 'for-agents.inventory'
@@ -74,6 +76,7 @@ export function inventoryPad(ui: Ui): IDisposable[] {
         ui.objects.onDidChange(() => this.schedule()),
         ui.desks.onDidChange(() => this.schedule()),
         ui.agents.onDidChange(() => this.schedule()),
+        awayOwners.onDidChange(() => this.schedule()),
       ]
       views.add(this)
       this.render()
@@ -134,6 +137,17 @@ export function inventoryPad(ui: Ui): IDisposable[] {
       if (m.free && m.free.text) {
         const box = el('div', 'fa-inv-free')
         box.append(el('p', undefined, m.free.text))
+        const away = m.free.away
+        if (away) box.append(el('p', 'fa-away', away.note ? `${away.text} ${away.note}` : away.text))
+        if (away?.give && m.deskId !== undefined) {
+          const b = el('button', 'fa-btn', T.giveAway)
+          b.type = 'button'
+          b.dataset.key = 'give-away'
+          b.setAttribute('aria-label', away.give)
+          const target: Target = { kind: 'desk', id: m.deskId }
+          b.addEventListener('click', () => { giveAway(ui, target).catch(warn('dar a mesa')) })
+          box.append(b)
+        }
         if (m.free.canGive && m.deskId !== undefined) {
           const b = el('button', 'fa-link')
           b.type = 'button'

@@ -10,7 +10,10 @@ import {
 } from '../rules.ts'
 import { EXT_ID } from '../manifest.ts'
 import { beingName } from './owner-name.ts'
-import { INFO, L, waitingWhat } from './texts.ts'
+import { AWAY_TEXT, INFO, L, waitingWhat } from './texts.ts'
+import { awayOf } from './away-rules.ts'
+import { awayOwners } from './away-feed.ts'
+import type { AwayState } from '../travel-rules.ts'
 import { clockOf } from './view-model.ts'
 
 /** What a gesture is done to: a pane (by id), or a desk. */
@@ -27,6 +30,7 @@ export type Action =
   | { do: 'resume-all'; owner: OwnerId }
   | { do: 'give'; target: Target }
   | { do: 'give-self'; target: Target }
+  | { do: 'give-away'; target: Target }
   | { do: 'revoke'; target: Target }
   | { do: 'inventory'; target: Target }
   | { do: 'keep-desk'; deskId: string }
@@ -74,6 +78,10 @@ export interface MenuFacts {
   /** How many panes of a desk the owner opened (SlotMeta.createdBy); absent: unknown, the row is not drawn. */
   openedBy?(owner: OwnerId, deskId: string): number
   clock?(iso: string): string
+  /** What her other machines say of who commands: only shown (away-rules.ts). Absent: nothing. */
+  away?: AwayState
+  /** Whether the agent has a pane on this machine, running or not. */
+  agentHere?(id: OwnerId): boolean
 }
 
 const clockOfFacts = (f: MenuFacts, iso: string): string => (f.clock ?? clockOf)(iso)
@@ -97,19 +105,30 @@ const item = (icon: string, label: string, act: Action, extra: { id?: string; pi
 const pane = (id: string): Target => ({ kind: 'pane', id })
 const desk = (id: string): Target => ({ kind: 'desk', id })
 
+/** Who commands the target on her other machine, in words, and the row that gives it here when that agent has a pane here. */
+function awayRows(f: MenuFacts, t: Target): Row[] {
+  const a = awayOf(f, t)
+  if (!a) return []
+  return [
+    { kind: 'info', text: a.text },
+    ...(a.repeated ? [{ kind: 'info', text: AWAY_TEXT.repeated(a.targetName) } as const] : []),
+    ...(a.to !== undefined ? [item('robot', L.giveAway, { do: 'give-away', target: t }, { agent: a.to })] : []),
+  ]
+}
+
 // ---- the pill's menu (section 3, "Menu da pílula") -------------------------------------------------------------------------------
 
 export function deskMenu(f: MenuFacts, deskId: string): Row[] {
   if (!f.desks.some(d => d.id === deskId)) return []
   const o = f.deskOwner.get(deskId)
   const t = desk(deskId)
-  if (!o) return [item('robot', L.giveDesk, { do: 'give', target: t })]
+  if (!o) return [...awayRows(f, t), item('robot', L.giveDesk, { do: 'give', target: t })]
 
   if (o.ended) {
     const rows: Row[] = [{ kind: 'info', text: INFO.deskEnded(o.ended.name, clockOfFacts(f, o.ended.at)) }]
     const opened = f.openedBy?.(o.owner, deskId) ?? 0
     if (opened > 0) rows.push(item('broom', L.closeOpened(o.ended.name, opened), { do: 'close-opened', deskId, owner: o.owner }, { danger: true }))
-    rows.push(item('robot', L.giveDesk, { do: 'give', target: t }), item('check', L.keepDesk, { do: 'keep-desk', deskId }))
+    rows.push(...awayRows(f, t), item('robot', L.giveDesk, { do: 'give', target: t }), item('check', L.keepDesk, { do: 'keep-desk', deskId }))
     return rows
   }
 
@@ -218,13 +237,13 @@ export function paneMenuParts(f: MenuFacts, paneId: string): PaneMenuParts {
       const w = f.waiting?.(paneId)
       pane1.push({ kind: 'info', text: INFO.paneEnded(eff.ended.name, w?.kind === 'waiting') })
       if (w?.kind === 'waiting') pane1.push({ kind: 'info', text: INFO.answerInPane })
-      pane1.push(item('robot', L.givePane, { do: 'give', target: t }), ...selfRow)
+      pane1.push(...awayRows(f, t), item('robot', L.givePane, { do: 'give', target: t }), ...selfRow)
       const deskOwner = p.deskId !== undefined ? liveOwner(f.deskOwner.get(p.deskId)) : undefined
       pane1.push(deskOwner !== undefined
         ? item('arrow-u-up-left', L.returnToDesk(f.nameOf(deskOwner)), { do: 'revoke', target: t })
         : item('check', L.keepPane, { do: 'revoke', target: t }))
     } else {
-      pane1.push(item('robot', L.givePane, { do: 'give', target: t }), ...selfRow)
+      pane1.push(...awayRows(f, t), item('robot', L.givePane, { do: 'give', target: t }), ...selfRow)
     }
   } else {
     const n = f.nameOf(cmd)
@@ -317,6 +336,8 @@ export function readFacts(ui: TetherUi): MenuFacts {
     nameOf: id => beingName(ui, id) ?? ui.agents.nameOf(id),
     waiting: id => waitingOf(ui, facts, id),
     openedBy: (owner, deskId) => openedPanes(ui, facts, owner, deskId).length,
+    away: awayOwners.state(),
+    agentHere: id => ui.agents.get(id) !== undefined,
   }
   return facts
 }

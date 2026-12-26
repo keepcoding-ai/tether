@@ -11,10 +11,12 @@ import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import { hueOf } from '../../../app/renderer/agent-hue.ts'
 import { identityOf } from '../../../app/renderer/agent-identity-rules.ts'
 import { OBJECT_KEYS, refusesAgentDesk, type Frozen, type Hand, type OwnerId, type Ownership } from '../rules.ts'
+import { awayOf, giftOf } from './away-rules.ts'
+import { asInventory } from './inventory-rules.ts'
 import { effOf, menus, openedPanes, readFacts, type Action, type MenuFacts, type Target } from './menus.ts'
 import { optionalText, textOf, withInput, type AgentInput } from '../../command-input.ts'
 import { ownsCount } from './holds.ts'
-import { PICK, closeOpenedDialog, giveDeskDialog, givePaneDialog, revokeDeskDialog, waitingWhat } from './texts.ts'
+import { L, PICK, closeOpenedDialog, giveAwayDialog, giveDeskDialog, givePaneDialog, revokeDeskDialog, waitingWhat } from './texts.ts'
 import { clockOf, initialOf } from './view-model.ts'
 
 const MAX_RECENT = 3
@@ -84,6 +86,73 @@ const isTarget = (v: unknown): v is Target => {
   return typeof o === 'object' && o !== null && (o.kind === 'pane' || o.kind === 'desk') && typeof o.id === 'string' && o.id.length > 0
 }
 
+const deskName = (f: MenuFacts, id: string): string => f.desks.find(d => d.id === id)?.name ?? id
+const paneTitle = (f: MenuFacts, id: string): string => f.panes.find(p => p.id === id)?.title ?? id
+
+/** The desk an agent lives in when it is not `deskId`. */
+function livesAway(f: MenuFacts, agent: OwnerId, deskId: string): string | undefined {
+  const p = f.panes.find(x => x.id === agent)
+  return p && p.deskId !== deskId ? (p.deskId !== undefined ? deskName(f, p.deskId) : 'a Gaveta') : undefined
+}
+
+/** The dialog of a gift to `to` on the target, from the facts of now. */
+function dialogFor(ui: TetherUi, f: MenuFacts, t: Target, to: OwnerId) {
+  const name = f.nameOf(to)
+  const who = identityOf({ kind: ui.agents.get(to)?.kind ?? 'shell', name, seed: to, emblem: ui.panes.personEmblem(to) })
+  const engine = { icon: who.engine.icon, mark: who.mark }
+  if (t.kind === 'desk') {
+    const from = f.deskOwner.get(t.id)
+    const members = f.panes.filter(p => p.deskId === t.id && p.id !== to)
+    const kept = members.filter(p => { const o = f.paneOwner.get(p.id); return o && !o.ended && o.owner !== to })
+    return giveDeskDialog({
+      desk: deskName(f, t.id), to: name,
+      ...(from && !from.ended ? { from: f.nameOf(from.owner) } : {}),
+      commands: members.filter(p => { const o = f.paneOwner.get(p.id); return !o || o.owner === to }).length,
+      keptByOthers: kept.map(p => ({ title: p.title, owner: f.nameOf(f.paneOwner.get(p.id)!.owner) })),
+      livesIn: livesAway(f, to, t.id),
+      engine,
+    })
+  }
+  const eff = effOf(f, t.id)
+  const w = f.waiting?.(t.id)
+  const p = f.panes.find(x => x.id === t.id)
+  const deskOwner = p?.deskId !== undefined ? f.deskOwner.get(p.deskId) : undefined
+  return givePaneDialog({
+    pane: paneTitle(f, t.id), to: name, itself: to === t.id,
+    from: eff.commander !== undefined ? { name: f.nameOf(eff.commander), byDesk: eff.via === 'desk' } : undefined,
+    viewer: deskOwner && !deskOwner.ended && deskOwner.owner !== to ? f.nameOf(deskOwner.owner) : undefined,
+    pending: w ? `${waitingWhat(w.kind)}${w.at ? `, ${clockOf(w.at)}` : ''}` : undefined,
+    engine,
+  })
+}
+
+/**
+ * "Dar a ele aqui": the person gives the target to the agent that commands it on her other machine. Only a row of a menu or the button
+ * of the inventory pad comes here: it is no command, so no agent, link or shortcut runs it. What was forbidden there is written first and
+ * the owner last; if one of the first fails the owner is not written, so he never has here more than was in the question.
+ */
+export async function giveAway(ui: TetherUi, t: Target): Promise<void> {
+  const inventory = (kind: 'desk' | 'pane', id: string) => asInventory(ui.objects.get(kind, id, OBJECT_KEYS.inventory))
+  const f = readFacts(ui)
+  const a = awayOf(f, t)
+  if (a?.to === undefined) return
+  const to = a.to
+  const name = f.nameOf(to)
+  const gift = giftOf(f, t, a, inventory)
+  const answer = await ui.dialogs.ask(giveAwayDialog(dialogFor(ui, f, t, to), {
+    to: name, there: a.said.owner.name, forbidden: gift.forbidden, others: gift.others,
+    inventoryRow: t.kind === 'desk' ? L.inventoryDesk(name) : to === t.id ? L.inventorySelf(name) : L.inventoryPane(name),
+    ...(t.kind === 'desk' ? { livesIn: livesAway(f, to, t.id) } : {}),
+  }))
+  if (answer.choice !== 'give') return
+  // While she read, somebody may have been given it, or the agent's pane closed: then the question was about something else.
+  const after = readFacts(ui)
+  const still = awayOf({ ...after, ...(f.away ? { away: f.away } : {}) }, t)
+  if (still?.to !== to) return
+  for (const w of giftOf(after, t, a, inventory).writes) await ui.objects.set(w.kind, w.id, OBJECT_KEYS.inventory, w.value)
+  await writes(ui).give(t, to)
+}
+
 /** The argument of a command: a target, with an owner for the scope "all" and the agent to give to. */
 interface CommandArg extends Partial<Target> { scope?: 'all'; to?: string }
 
@@ -106,8 +175,6 @@ export function gestures(ui: TetherUi): IDisposable[] {
     return w.give(t, to)
   }
 
-  const deskName = (f: MenuFacts, id: string): string => f.desks.find(d => d.id === id)?.name ?? id
-  const paneTitle = (f: MenuFacts, id: string): string => f.panes.find(p => p.id === id)?.title ?? id
   const ownsOf = (f: MenuFacts) => (id: OwnerId): { mesas: number; guias: number } => ownsCount(f, id)
   const deskOf = (f: MenuFacts, t: Target): string | undefined => (t.kind === 'desk' ? t.id : f.panes.find(p => p.id === t.id)?.deskId)
 
@@ -115,39 +182,6 @@ export function gestures(ui: TetherUi): IDisposable[] {
   const ownerOfTarget = (f: MenuFacts, t: Target): OwnerId | undefined => {
     if (t.kind === 'desk') { const o = f.deskOwner.get(t.id); return o && !o.ended ? o.owner : undefined }
     return effOf(f, t.id).commander
-  }
-
-  /** The dialog of step 2 for `to` on the target, from the facts of now. */
-  const dialogFor = (f: MenuFacts, t: Target, to: OwnerId) => {
-    const name = f.nameOf(to)
-    const who = identityOf({ kind: ui.agents.get(to)?.kind ?? 'shell', name, seed: to, emblem: ui.panes.personEmblem(to) })
-    const engine = { icon: who.engine.icon, mark: who.mark }
-    if (t.kind === 'desk') {
-      const from = f.deskOwner.get(t.id)
-      const members = f.panes.filter(p => p.deskId === t.id && p.id !== to)
-      const kept = members.filter(p => { const o = f.paneOwner.get(p.id); return o && !o.ended && o.owner !== to })
-      const toPane = f.panes.find(p => p.id === to)
-      const away = toPane && toPane.deskId !== t.id ? (toPane.deskId !== undefined ? deskName(f, toPane.deskId) : 'a Gaveta') : undefined
-      return giveDeskDialog({
-        desk: deskName(f, t.id), to: name,
-        ...(from && !from.ended ? { from: f.nameOf(from.owner) } : {}),
-        commands: members.filter(p => { const o = f.paneOwner.get(p.id); return !o || o.owner === to }).length,
-        keptByOthers: kept.map(p => ({ title: p.title, owner: f.nameOf(f.paneOwner.get(p.id)!.owner) })),
-        livesIn: away,
-        engine,
-      })
-    }
-    const eff = effOf(f, t.id)
-    const w = f.waiting?.(t.id)
-    const p = f.panes.find(x => x.id === t.id)
-    const deskOwner = p?.deskId !== undefined ? f.deskOwner.get(p.deskId) : undefined
-    return givePaneDialog({
-      pane: paneTitle(f, t.id), to: name, itself: to === t.id,
-      from: eff.commander !== undefined ? { name: f.nameOf(eff.commander), byDesk: eff.via === 'desk' } : undefined,
-      viewer: deskOwner && !deskOwner.ended && deskOwner.owner !== to ? f.nameOf(deskOwner.owner) : undefined,
-      pending: w ? `${waitingWhat(w.kind)}${w.at ? `, ${clockOf(w.at)}` : ''}` : undefined,
-      engine,
-    })
   }
 
   /** Step 1 (the picker) and step 2 (the dialog); "Voltar" goes back to step 1; the write is the last thing. */
@@ -163,7 +197,7 @@ export function gestures(ui: TetherUi): IDisposable[] {
         items: pickItems(ui.agents.list(), { deskId: deskOf(f, t), exclude: current, recent, owns: ownsOf(f), emblemOf: id => ui.panes.personEmblem(id), ...(t.kind === 'pane' ? { paneId: t.id } : {}) }),
       })
       if (to === undefined) return
-      const answer = await ui.dialogs.ask(dialogFor(readFacts(ui), t, to))
+      const answer = await ui.dialogs.ask(dialogFor(ui, readFacts(ui), t, to))
       if (answer.choice === 'back') continue
       if (answer.choice !== 'give') return
       remember(to)
@@ -183,7 +217,7 @@ export function gestures(ui: TetherUi): IDisposable[] {
     if (!(t.kind === 'pane' ? f.panes : f.desks).some(x => x.id === t.id)) throw new Error(`there is no ${t.kind} "${t.id}"`)
     if (ui.agents.get(to)?.alive !== true) throw new Error(`there is no live agent "${to}"`)
     if (input.confirmed !== true) {
-      const answer = await ui.dialogs.ask(dialogFor(f, t, to))
+      const answer = await ui.dialogs.ask(dialogFor(ui, f, t, to))
       if (answer.choice !== 'give') return { given: false, ...t, to }
     }
     await give(t, to)
@@ -192,7 +226,7 @@ export function gestures(ui: TetherUi): IDisposable[] {
 
   /** "Dar esta guia ao próprio agente…": step 2 only, with the pane itself as the owner ("de si"); "Voltar" opens the picker. */
   async function giveSelf(t: Target): Promise<void> {
-    const answer = await ui.dialogs.ask(dialogFor(readFacts(ui), t, t.id))
+    const answer = await ui.dialogs.ask(dialogFor(ui, readFacts(ui), t, t.id))
     if (answer.choice === 'back') return giveFlow(t)
     if (answer.choice !== 'give') return
     remember(t.id)
@@ -244,6 +278,7 @@ export function gestures(ui: TetherUi): IDisposable[] {
       case 'resume-all': done(w.unfreeze(act.owner)); return
       case 'give': done(giveFlow(act.target)); return
       case 'give-self': done(giveSelf(act.target)); return
+      case 'give-away': done(giveAway(ui, act.target)); return
       case 'revoke': done(act.target.kind === 'desk' ? revokeDesk(act.target) : w.revoke(act.target)); return
       case 'keep-desk': done(w.revoke({ kind: 'desk', id: act.deskId })); return
       case 'inventory': void ui.commands.run('for-agents.inventory', act.target); return

@@ -17,7 +17,9 @@
 .fa-mut { color: var(--fg-dim); font-size: 12px; }
 
 .fa-inv-free { padding: 10px 8px 2px; }
-.fa-inv-free p { margin: 0 0 8px; color: var(--fg-dim); line-height: 1.4; }
+.fa-inv-free p { margin: 0 0 8px; color: var(--fg-dim); line-height: 1.4; overflow-wrap: anywhere; }
+.fa-inv-free p.fa-away { color: var(--fg); }
+.fa-inv-free .fa-btn { margin-right: 8px; }
 
 /* The switch: the track, the knob and its word. The dashed one is "como a mesa": the line says nothing of its own. */
 .fa-tg { flex: none; display: inline-flex; align-items: center; gap: 7px; padding: 2px 4px; border: 0; border-radius: 999px; background: none; color: var(--fg-dim); font: 12px var(--ui); cursor: pointer; white-space: nowrap; }

@@ -6,7 +6,9 @@
 import {
   DESK_CAPABILITIES, capabilityOn, paneCapabilityState, type CapabilityId, type Effective, type Inventory, type OwnerId,
 } from '../rules.ts'
+import { awayOf } from './away-rules.ts'
 import { effOf, type MenuFacts } from './menus.ts'
+import { AWAY_TEXT, L } from './texts.ts'
 
 /** Where the pad is told to look: a desk, a pane (its line opens), or nothing (the desk on screen). */
 export interface PadTarget { deskId?: string; paneId?: string }
@@ -41,6 +43,7 @@ export const T = {
   free: 'Esta mesa não foi dada a ninguém.',
   freeEnded: (name: string): string => `${name} encerrou: esta mesa não tem dono agora.`,
   giveDesk: 'Dar a mesa a um agente…',
+  giveAway: L.giveAway,
   storedWhileFree: 'O que ficou guardado para quando a mesa tiver dono',
   paneHeading: (title: string): string => `Esta guia · ${title}`,
   paneNote: {
@@ -109,7 +112,7 @@ export interface InventoryModel {
   /** The desk's live owner, which "Ir para" goes to. */
   owner?: { id: OwnerId; name: string }
   /** What to say when the desk has no live owner: undefined when it has one. */
-  free?: { text: string; canGive: boolean }
+  free?: { text: string; canGive: boolean; /** Who commands it on her other machine; `give`: the button's whole name, when it can be given here. */ away?: { text: string; note?: string; give?: string } }
   /** The desk's lines; empty when there is nothing to show (a desk with no owner and nothing stored). */
   deskHeading: string
   deskLines: DeskLine[]
@@ -198,6 +201,11 @@ export function inventoryModel(f: InventoryFacts, target: PadTarget): InventoryM
     // A pane outside any desk, or a system desk: nothing to give.
     free.text = deskId === undefined ? '' : T.noDesk
     free.canGive = false
+  }
+
+  if (free && desk !== undefined) {
+    const a = awayOf(f, { kind: 'desk', id: desk.id })
+    if (a) free.away = { text: a.text, ...(a.repeated ? { note: AWAY_TEXT.repeated(desk.name) } : {}), ...(a.to !== undefined ? { give: AWAY_TEXT.giveLabel(desk.name, f.nameOf(a.to)) } : {}) }
   }
 
   return {

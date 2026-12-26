@@ -37,6 +37,7 @@ export const L = {
   keepPane: 'Ficar com a guia (tira a marca)',
   keepDesk: 'Ficar com a mesa (tira o selo)',
   closeOpened: (o: string, n: number) => `Fechar as guias que ${o} abriu (${n})…`,
+  giveAway: 'Dar a ele aqui',
   whatIsOf: (o: string) => `O que é de ${o}`,
   deskChild: (name: string) => `${name} (mesa)`,
   paneChild: (place: string, title: string) => `${title} · ${place} (guia)`,
@@ -69,6 +70,24 @@ export const INFO = {
     return `É dono de ${parts.join(' e de ')}`
   },
   ownerPausedAll: (at: string) => `Pausada em tudo${at ? ` desde ${at}` : ''}`,
+} as const
+
+// ---- who commands on her other machines (renderer/away-rules.ts): shown, never obeyed --------------------------------------
+export const AWAY_TEXT = {
+  /** `where`: the machine's name, when there is more than one other machine. */
+  commands: (o: string, where: string | undefined) => `${where ? `Na máquina ${where}` : 'Na outra máquina'}, quem comanda é ${o || 'um agente'}.`,
+  itself: (where: string | undefined) => `${where ? `Na máquina ${where}` : 'Na outra máquina'}, este agente comanda a si mesmo.`,
+  repeated: (desk: string) => `Há mais de uma mesa ${desk}: escolha você a quem dar.`,
+  /** The button's whole name, for who hears it: it starts with the words that are seen. */
+  giveLabel: (desk: string, o: string) => `${L.giveAway}: a mesa ${desk} a ${o}`,
+  forbidden: 'Ele não pode',
+  onPane: (what: string, pane: string) => `${what} (só na guia ${pane})`,
+  nothingForbidden: 'Lá você não proibiu nada: tudo começa ligado.',
+  limit: (row: string) => `Para mudar depois: “${row}”.`,
+  /** The pane here has another name than the owner had there. */
+  otherName: (there: string, here: string) => `Na outra máquina ele se chama ${there}; aqui, ${here}.`,
+  /** A pane that there is another's, and here would be commanded through the desk. */
+  othersThere: (pane: string, o: string) => `Lá, a guia ${pane} é de ${o || 'outro agente'}. Aqui ela fica com o dono da mesa até você dar a guia.`,
 } as const
 
 /** What an agent's request was, in the line "Espera Atrium: pediu permissão às 14:05". */
@@ -139,6 +158,27 @@ export function giveDeskDialog(t: GiveDeskText): DialogSpec {
     ],
     defaultChoice: 'give',
     cancelLabel: 'Cancelar',
+  }
+}
+
+/**
+ * The question of "Dar a ele aqui": the gift of always (`base`, giveDeskDialog or givePaneDialog), with what he may not do listed, as it was
+ * forbidden there, and no "Voltar": the agent is the one that was there.
+ */
+export function giveAwayDialog(base: DialogSpec, t: { to: string; there: string; inventoryRow: string; forbidden: string[]; others: string[]; livesIn?: string | undefined }): DialogSpec {
+  const lines = [
+    ...(t.there && t.there !== t.to ? [AWAY_TEXT.otherName(t.there, t.to)] : []),
+    ...(t.livesIn ? [`${t.to} mora em outra mesa (${t.livesIn}); continua lá.`] : []),
+    ...t.others,
+    ...(t.forbidden.length === 0 ? [AWAY_TEXT.nothingForbidden] : []),
+    AWAY_TEXT.limit(t.inventoryRow),
+  ]
+  return {
+    ...base,
+    situation: 'for-agents.give-away',
+    context: { icon: base.icon, ...base.context, name: t.to, lines: lines.map(text => ({ icon: 'info', text })) },
+    ...(t.forbidden.length > 0 ? { sections: [{ title: AWAY_TEXT.forbidden, lines: t.forbidden }] } : {}),
+    choices: base.choices.filter(c => c.id !== 'back'),
   }
 }
 
