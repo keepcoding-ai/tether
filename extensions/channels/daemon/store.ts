@@ -27,6 +27,7 @@
 // a member of the channel (Member.name, which follows the pane's tab: `renameMember`). One who left keeps the name written.
 import { randomInt } from 'node:crypto'
 import type { DaemonIo } from '../../../src/daemon/ext-api.ts'
+import { isBeingId } from '../../../src/daemon/beings/id.ts'
 import { FILES_DIR } from '../attachments.ts'
 import type { Round } from '../broadcast.ts'
 import {
@@ -150,17 +151,17 @@ export interface ChannelStore {
   /** The gap owed by `agent` rode on a delivery: it goes from memory; `flush` writes it. */
   clearGap(id: ChannelId, agent: AgentId): void
   /**
-   * The person shares the lines lo..hi with `agent`: the window joins its spans in audience.json (merged, at most SPANS_MAX)
+   * `by` (the person when absent) shares the lines lo..hi with `agent`: the window joins its spans in audience.json (merged, at most SPANS_MAX)
    * first, then the stretch is owed to it (`Member.shared`) in the index, until the fan-out delivers it (`clearShared`).
    */
-  share(id: ChannelId, agent: AgentId, lo: number, hi: number): Promise<Done<{ channel: Channel }>>
+  share(id: ChannelId, agent: AgentId, lo: number, hi: number, by?: Who): Promise<Done<{ channel: Channel }>>
   /** What was shared with `agent` was delivered: it goes from memory; `flush` writes it. */
   clearShared(id: ChannelId, agent: AgentId): void
   /**
    * `agent` is owed a return it could not get now (its pane stopped, or it is out of a reservation): `gap` (when given) is set
-   * as `Member.gap`, `notice` and `results` join `Member.owed`. One index write.
+   * as `Member.gap`, `notice` (with who brought it, `by`, when not the person) and `results` join `Member.owed`. One index write.
    */
-  owe(id: ChannelId, agent: AgentId, o: { notice?: 'undeafen' | 'unreserve'; results?: readonly number[]; gap?: { since: string; until: string } }): Promise<Done<{ channel: Channel }>>
+  owe(id: ChannelId, agent: AgentId, o: { notice?: 'undeafen' | 'unreserve'; results?: readonly number[]; gap?: { since: string; until: string }; by?: Who }): Promise<Done<{ channel: Channel }>>
   /** What `agent` was owed was delivered: it goes from memory; `flush` writes it. */
   clearOwed(id: ChannelId, agent: AgentId): void
   /** Closing ends a reserved conversation that lasts (as `unreserve`, in the same index write); `back` as `unreserve`'s. */
@@ -568,11 +569,11 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
   }
 
   /**
-   * The page with the person's edits and deletions folded in: what follows the page (up to AMEND_WINDOW lines, from `more`) is read
-   * only when the page holds a speech of hers and the record goes on past it. `last`: the channel's last seq when known.
+   * The page with the edits and deletions folded in: what follows the page (up to AMEND_WINDOW lines, from `more`) is read only
+   * when the page holds a speech of who can change one (the person, a being) and the record goes on past it. `last`: the channel's last seq when known.
    */
   async function folded(page: Line[], last: number | undefined, more: (lo: number, hi: number) => Promise<Line[]>): Promise<Line[]> {
-    if (!page.some((l) => l.kind === 'message' && l.from.id === USER)) return page
+    if (!page.some((l) => l.kind === 'message' && (l.from.id === USER || isBeingId(l.from.id)))) return page
     const end = page[page.length - 1]!.seq
     const after = last !== undefined && end >= last ? [] : await more(end + 1, last === undefined ? end + AMEND_WINDOW : Math.min(last, end + AMEND_WINDOW))
     return foldAmends(page, after)
@@ -763,7 +764,8 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
       if (o.gap) m.gap = { ...o.gap }
       const results = [...new Set([...(m.owed?.results ?? []), ...(o.results ?? [])])]
       const notice = o.notice ?? m.owed?.notice
-      m.owed = { ...(notice ? { notice } : {}), ...(results.length ? { results } : {}) }
+      const by = o.notice ? (o.by === USER ? undefined : o.by) : m.owed?.by
+      m.owed = { ...(notice ? { notice } : {}), ...(results.length ? { results } : {}), ...(by ? { by } : {}) }
       await persist()
       return { ok: true, channel: ch }
     },
@@ -862,7 +864,7 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
       }
     },
 
-    async share(id, agent, lo, hi) {
+    async share(id, agent, lo, hi, by = USER) {
       const ch = need(id)
       if (!ch) return failure('unknown-channel')
       if (!Object.hasOwn(ch.members, agent)) return failure('not-member')
@@ -875,7 +877,9 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
       })
       const m = Object.hasOwn(ch.members, agent) ? ch.members[agent] : undefined
       if (!m) return failure('not-member')
+      const sharers = [...new Set([...(m.sharedBy ?? (m.shared?.length ? [USER] : [])), by])]
       m.shared = addSpan(m.shared ?? [], lo, hi)
+      if (sharers.length > 1 || sharers[0] !== USER) m.sharedBy = sharers
       await persist()
       return { ok: true, channel: ch }
     },
@@ -884,6 +888,7 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
       const members = channels.get(id)?.members
       if (members && Object.hasOwn(members, agent) && members[agent]!.shared) {
         delete members[agent]!.shared
+        delete members[agent]!.sharedBy
         dirty = true
       }
     },

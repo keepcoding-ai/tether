@@ -13,6 +13,8 @@ import { VERB_NS } from '../manifest.ts'
 import type { Channels } from './fanout.ts'
 import { claudeToolName } from './notices.ts'
 import { markBeing, outside } from './beings.ts'
+import { deleteVerb, editVerb } from './verbs/amend.ts'
+import { reserveVerb, shareVerb, unreserveVerb } from './verbs/audience.ts'
 import { closeVerb } from './verbs/close.ts'
 import { failOf, type VerbApi, type VerbDef, type VerbDeps } from './verbs/common.ts'
 import { createVerb } from './verbs/create.ts'
@@ -23,8 +25,10 @@ import { listVerb } from './verbs/list.ts'
 import { membersVerb } from './verbs/members.ts'
 import { muteVerb } from './verbs/mute.ts'
 import { quietVerb } from './verbs/quiet.ts'
+import { pinVerb, pinsVerb, unpinVerb } from './verbs/pins.ts'
 import { pollCloseVerb } from './verbs/poll-close.ts'
 import { pollVerb } from './verbs/poll.ts'
+import { starVerb } from './verbs/star.ts'
 import { voteVerb } from './verbs/vote.ts'
 import { reactVerb } from './verbs/react.ts'
 import { readVerb } from './verbs/read.ts'
@@ -40,6 +44,9 @@ export const CHANNEL_VERBS: readonly VerbDef[] = [
   listVerb, createVerb, membersVerb, readVerb, closeVerb, reopenVerb,
   joinVerb, leaveVerb, removeVerb, muteVerb, unmuteVerb, quietVerb, sayVerb, reactVerb, pollVerb, voteVerb, pollCloseVerb, renameVerb, giveVerb, roundVerb,
 ]
+
+/** What only beings are offered, as functions: a pane gets none of these, neither as a tool nor on the command line. */
+export const BEING_CHANNEL_VERBS: readonly VerbDef[] = [editVerb, deleteVerb, pinVerb, unpinVerb, pinsVerb, starVerb, shareVerb, reserveVerb, unreserveVerb]
 
 const TOOLS = ['say', 'list', 'read'].map((v) => `\`${claudeToolName(v)}\``).join(', ')
 
@@ -70,10 +77,11 @@ function mark(r: VerbResult, caller: VerbCaller, name: string, log: (m: string) 
 /** Registers at once (the tools exist from the first `initialize`); a call waits for the record to open, which `ready` says. */
 export function registerVerbs(api: VerbApi, ready: Promise<Channels>): IDisposable[] {
   const out: IDisposable[] = []
-  for (const def of CHANNEL_VERBS) {
+  for (const def of [...CHANNEL_VERBS, ...BEING_CHANNEL_VERBS]) {
     out.push(api.verbs.register({
       ns: VERB_NS, name: def.name, description: def.description, help: def.help, input: def.input,
       ...(def.beings ? { beings: def.beings } : {}),
+      ...(BEING_CHANNEL_VERBS.includes(def) ? { exits: [] } : {}),
       ...(def.houseEffect ? { houseEffect: def.houseEffect, houseTargets: def.houseTargets ?? ['canal'] } : {}),
       ...(def.positional ? { positional: def.positional } : {}),
       run: async (caller, args) => {

@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { DisposableStore } from '../../app/shared/vscode-lifecycle.ts'
 import { activate, channelsReady } from '../../extensions/channels/daemon.ts'
+import { BEING_CHANNEL_VERBS, CHANNEL_VERBS } from '../../extensions/channels/daemon/verbs.ts'
 import type { Channels } from '../../extensions/channels/daemon/fanout.ts'
 import { isMember, USER } from '../../extensions/channels/rules.ts'
 import { wire } from '../../extensions/for-agents/daemon.ts'
@@ -131,6 +132,110 @@ describe('channels: beings as members', () => {
     await door.desks.flush()
     await door.objects.flush()
     await removeHome(home)
+  })
+
+  test('an isolated being edits, deletes and pins what it said itself, and nothing else', async () => {
+    const { channel } = await does(bia, 'create', { name: 'noite', members: ['Caio'] })
+    const s1 = (await does(bia, 'say', { canal: 'noite', text: 'primeira' })).seq as number
+    assert.equal(await refused(caio, 'edit', { canal: 'noite', seq: s1, text: 'x' }), 'not-own')
+    assert.equal(await refused(caio, 'delete', { canal: 'noite', seq: s1, confirm: true }), 'not-own')
+    assert.equal(await refused(caio, 'pin', { canal: 'noite', seq: s1 }), 'not-owner')
+    assert.equal(await refused(ana, 'edit', { canal: 'noite', seq: s1, text: 'x' }), 'not-own', 'nor does the power of the person give the words of another')
+
+    assert.equal((await does(bia, 'edit', { canal: 'noite', seq: s1, text: 'segunda' })).changed, true)
+    assert.equal((await does(bia, 'edit', { canal: 'noite', seq: s1, text: 'segunda' })).changed, false)
+    assert.equal(toldTo(caio).at(-1)!.body, `Bia Luz editou a fala #${s1}`)
+    assert.ok(!toldTo(bia).some((e) => /editou/.test(e.body ?? '')), 'its own act does not come back')
+    const read = (await does(caio, 'read', { canal: 'noite' })).lines as any[]
+    assert.deepEqual([read.find((l) => l.seq === s1).body, typeof read.find((l) => l.seq === s1).editedAt], ['segunda', 'string'])
+
+    await does(bia, 'pin', { canal: 'noite', seq: s1 })
+    assert.equal(toldTo(caio).at(-1)!.body, `Bia Luz fixou a fala #${s1}`)
+    assert.deepEqual((await does(caio, 'pins', { canal: 'noite' })).pins.map((p: any) => [p.seq, p.author, p.text]), [[s1, 'Bia Luz', 'segunda']])
+    // It takes no pin off: that would undo the person's.
+    assert.equal(await refused(bia, 'unpin', { canal: 'noite', seq: s1 }), 'unknown-function')
+
+    const s2 = (await does(caio, 'say', { canal: 'noite', text: 'resposta' })).seq as number
+    assert.equal(await refused(bia, 'edit', { canal: 'noite', seq: s1, text: 'terceira' }), 'answered')
+    assert.equal(await refused(bia, 'delete', { canal: 'noite', seq: s1 }), 'needs-confirm')
+    await does(bia, 'delete', { canal: 'noite', seq: s1, confirm: true })
+    const gone = await run(caio, 'channels.read', { canal: 'noite' })
+    assert.doesNotMatch(JSON.stringify(gone), /segunda|"primeira/)
+    assert.deepEqual((await does(ana, 'pins', { canal: 'noite' })).pins, [], 'a deleted one is not pinned')
+
+    await does(bia, 'mute', { canal: 'noite', agent: 'Caio' })
+    assert.equal(await refused(caio, 'edit', { canal: 'noite', seq: s2, text: 'x' }), 'muted')
+    await does(caio, 'leave', { canal: 'noite' })
+    // Out of it, the room is not there: as one nobody has.
+    for (const verb of BEING_CHANNEL_VERBS.filter((v) => v.beings === true)) {
+      const said = async (canal: string): Promise<string> => JSON.stringify(await run(caio, `channels.${verb.name}`, { canal, ...(verb.name === 'pins' ? {} : { seq: s2 }), ...(verb.name === 'edit' ? { text: 'x' } : {}), ...(verb.name === 'delete' ? { confirm: true } : {}) })).replaceAll(canal, 'X')
+      assert.equal(await said('noite'), await said('inexistente'), verb.name)
+      assert.equal(await said(channel.id), await said('c_zzzzzzz'), verb.name)
+      assert.match(await said('noite'), /unknown-channel/, verb.name)
+    }
+  })
+
+  test('a line the being does not see is not there to edit, pin or list', async () => {
+    await does(ana, 'create', { name: 'sala' })
+    const before = (await does(ana, 'say', { canal: 'sala', text: 'antes dela' })).seq as number
+    await does(ana, 'pin', { canal: 'sala', seq: before })
+    await does(ana, 'join', { canal: 'sala', agent: bia.id })
+    for (const verb of ['edit', 'pin']) {
+      const said = async (seq: number): Promise<string> => JSON.stringify(await run(bia, `channels.${verb}`, { canal: 'sala', seq, ...(verb === 'edit' ? { text: 'x' } : {}) })).replaceAll(String(seq), 'N')
+      assert.equal(await said(before), await said(9999), verb)
+      assert.match(await said(before), /unknown-line/)
+    }
+    assert.deepEqual((await does(bia, 'pins', { canal: 'sala' })).pins, [])
+    assert.deepEqual((await does(ana, 'pins', { canal: 'sala' })).pins.map((p: any) => p.seq), [before])
+  })
+
+  test('a total being makes the gestures of the person, signed by it; an isolated one finds none of them', async () => {
+    const made = await ch.create(USER, { name: 'obra' })
+    assert.ok(made.ok)
+    const id = made.channel.id
+    const hers = await ch.say(USER, id, { body: 'da pessoa' })
+    assert.ok(hers.ok)
+    const at = logs.length
+    for (const who of [bia, caio]) { await does(who, 'list'); assert.ok((await ch.join(USER, id, who.id)).ok) }
+    const last = async (): Promise<any> => (await ch.store.history(id, undefined, 1)).at(-1)
+    assert.equal(await refused(ana, 'edit', { canal: 'obra', seq: hers.line.seq, text: 's3cret' }), 'not-own')
+    assert.equal(await refused(ana, 'delete', { canal: 'obra', seq: hers.line.seq, confirm: true }), 'not-own')
+
+    await does(ana, 'pin', { canal: 'obra', seq: hers.line.seq })
+    assert.deepEqual([(await last()).body, (await last()).event.by], [`Ana fixou a fala #${hers.line.seq}`, ana.id])
+    await does(ana, 'unpin', { canal: 'obra', seq: hers.line.seq })
+    assert.deepEqual([(await last()).body, (await last()).event.by], [`Ana desafixou a fala #${hers.line.seq}`, ana.id])
+
+    assert.equal((await does(ana, 'star', { canal: 'obra' })).already, false)
+    assert.ok(ch.store.get(id)!.starred)
+    assert.equal((await does(ana, 'star', { canal: 'obra', on: false })).already, false)
+
+    const shared = await does(ana, 'share', { canal: 'obra', agent: 'Bia Luz', from: hers.line.seq })
+    assert.equal(shared.delivered, 1)
+    assert.deepEqual([(await last()).body, (await last()).event.by], [`Ana compartilhou com Bia Luz a fala #${hers.line.seq}`, ana.id])
+    const got = speechesTo(bia).at(-1)!
+    assert.equal(got.body, 'da pessoa')
+    assert.equal(got.data!.shared_by, 'Ana')
+
+    const r = await does(ana, 'reserve', { canal: 'obra', heard: ['Bia Luz'] })
+    assert.deepEqual([r.heard.map((m: any) => m.id), r.out.map((m: any) => m.id)], [[bia.id], [caio.id]])
+    assert.equal(ch.store.get(id)!.reserved!.by, ana.id)
+    assert.match((await last()).body, /^Ana começou uma conversa reservada em #obra: só .+ e Bia Luz ouvem/)
+    assert.equal(await refused(ana, 'reserve', { canal: 'obra', heard: [] }), 'already-reserved')
+    assert.equal((await does(ana, 'unreserve', { canal: 'obra' })).already, false)
+    assert.deepEqual([(await last()).body, (await last()).event.by], ['a conversa reservada em #obra foi encerrada por Ana: todos voltam a ouvir', ana.id])
+
+    for (const verb of BEING_CHANNEL_VERBS.filter((v) => v.beings === 'total')) {
+      assert.equal(door.functions.describe(beingFunctionCaller(bia), `channels.${verb.name}`), undefined, verb.name)
+      assert.equal(await refused(bia, verb.name, { canal: 'obra' }), 'unknown-function', verb.name)
+    }
+    assert.doesNotMatch(logs.slice(at).join('\n'), /s3cret|da pessoa/)
+  })
+
+  test('a pane is offered none of the verbs that are only of beings, and no fewer than before', () => {
+    const names = (exit: 'mcp' | 'cli'): string[] => door.verbs.list(exit).filter((v) => v.verb.ns === 'channels').map((v) => v.verb.name)
+    for (const exit of ['mcp', 'cli'] as const) assert.deepEqual(names(exit), CHANNEL_VERBS.map((v) => v.name))
+    for (const v of BEING_CHANNEL_VERBS) assert.ok(door.functions.get(`channels.${v.name}`), v.name)
   })
 
   test('three isolated beings talk in a channel one of them made', async () => {

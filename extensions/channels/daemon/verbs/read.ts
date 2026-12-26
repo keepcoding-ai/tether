@@ -147,6 +147,8 @@ export const readVerb: VerbDef = {
         const s = polls.get(l.seq)
         return s ? { ...l, pollState: s } : l
       }
+      // The speech has the text it has now; the notice of an edit would still tell one that was changed again or deleted.
+      if (l.amend?.body !== undefined) return { ...l, amend: { seq: l.amend.seq } }
       const tallies = l.kind === 'message' ? sums.get(l.seq) : undefined
       return tallies?.length ? { ...l, reactions: tallies.map((t) => ({ emoji: t.emoji, ...(t.name ? { name: t.name } : {}), by: t.by.map((b) => b.name) })) } : l
     })

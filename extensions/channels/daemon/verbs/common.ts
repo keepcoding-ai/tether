@@ -26,8 +26,8 @@ export interface VerbDef {
   help: string
   input: Record<string, unknown>
   positional?: readonly string[]
-  /** Offered to beings too. */
-  beings?: true
+  /** Offered to beings too: to every one, or only to one with the person's power. */
+  beings?: true | 'total'
   /** What the act does beyond the caller's own panes, and the arguments that name what it is on (VerbContribution). */
   houseEffect?: string
   houseTargets?: readonly string[]
@@ -228,7 +228,7 @@ const REFUSALS: Record<Refusal, string> = {
   removed: 'o agente foi tirado do canal; só o dono o junta de novo',
   desk: 'o canal da mesa só segue a mesa',
   'not-closed': 'o canal não está encerrado',
-  'not-own': 'só a pessoa edita ou apaga a própria fala, pelo app',
+  'not-own': 'cada um só edita ou apaga a própria fala',
   answered: 'outro membro já falou depois desta fala: ela não se edita mais',
   deleted: 'a fala já foi apagada',
   'already-pinned': 'a fala já está fixada',

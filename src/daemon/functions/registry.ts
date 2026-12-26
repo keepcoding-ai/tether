@@ -1,7 +1,8 @@
 // The one registry of functions: what an agent can find, read and run, from three sources.
 //   core    declared in tetherd, in zod (`declare`)
 //   verbs   the VerbRegistry of the agent door: each verb with the `mcp` exit is the function `<ns>.<name>`, read from there
-//           whenever the verbs change, never declared again
+//           whenever the verbs change, never declared again. A verb offered to beings with no exit at all (`exits: []`) is a
+//           function too, and only that: no pane is offered it, neither as a tool nor on the command line
 //   app     what a side of the app (its main process, its window) offered over the pipe, for as long as its connection lives
 // An id has one owner: tetherd's own first, then the side of the app that offered it first; the rest of an offer stands.
 //
@@ -299,7 +300,7 @@ export class FunctionRegistry {
     if (!HOSTS.includes(host)) throw new DoorError('bad-request', 'functions-offer pede host: main ou window')
     if (!Array.isArray(req.functions)) throw new DoorError('bad-request', 'functions-offer pede a lista functions')
     if (req.away !== undefined && req.away !== true) throw new DoorError('bad-request', 'functions-offer aceita away só como true')
-    const taken = new Set([...this.core.keys(), ...this.opts.verbs.list('mcp').map(verbId)])
+    const taken = new Set([...this.core.keys(), ...this.functionVerbs().map(verbId)])
     for (const [other, o] of this.offers) if (other !== host) for (const id of o.ids) taken.add(id)
     const list: Indexed[] = []
     const refused: FunctionRefused[] = []
@@ -369,12 +370,17 @@ export class FunctionRegistry {
     return { ok: true, output: { text: r.text, ...(data && !entry.verb.textComplete ? { data } : {}) } }
   }
 
+  /** The verbs that are functions: the ones on MCP, then those offered to beings and shown on no exit. */
+  private functionVerbs(): RegisteredVerb[] {
+    return [...this.opts.verbs.list('mcp'), ...this.opts.verbs.list().filter(({ verb }) => verb.beings !== undefined && verb.exits?.length === 0)]
+  }
+
   private catalog(): ReadonlyMap<string, Entry> {
     if (this.merged) return this.merged
     const all = new Map<string, Entry>()
     const add = (e: Entry): void => { if (!all.has(e.info.id)) all.set(e.info.id, e) }
     for (const e of this.core.values()) add({ ...e, from: 'core' })
-    for (const verb of this.opts.verbs.list('mcp')) add({ ...indexed(verbInfo(verb)), from: 'verb', verb })
+    for (const verb of this.functionVerbs()) add({ ...indexed(verbInfo(verb)), from: 'verb', verb })
     for (const host of HOSTS) for (const e of this.offers.get(host)?.list ?? []) add({ ...e, from: 'app', host })
     this.merged = new Map([...all].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
     return this.merged

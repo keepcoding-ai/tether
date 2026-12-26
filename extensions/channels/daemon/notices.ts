@@ -94,18 +94,18 @@ export const quietLine = (room: string, by: string): string => `Canal calado por
 export const unquietLine = (_room: string): string => 'O canal volta a aceitar falas.'
 export const closedLine = (room: string, by: string): string => `#${room} foi encerrado por ${by}`
 export const reopenedLine = (room: string, by: string): string => `#${room} foi reaberto por ${by}`
-/** The person started a reserved conversation: only those who hear it read this line (the others' windows closed before it). */
-export const reservedLine = (room: string, by: string, heard: readonly string[]): string =>
-  `conversa reservada em #${room}: só ${by}${heard.length ? ` e ${heard.join(', ')}` : ''} ouvem até ela terminar`
-/** The reserved conversation ended (by the person, or the channel closing): every member reads it, and hears from it on. */
+/** A reserved conversation started (`by`: the person, who always hears; `starter`: who started it in her place): only those who hear it read this line (the others' windows closed before it). */
+export const reservedLine = (room: string, by: string, heard: readonly string[], starter?: string): string =>
+  `${starter !== undefined ? `${starter} começou uma ` : ''}conversa reservada em #${room}: só ${by}${heard.length ? ` e ${heard.join(', ')}` : ''} ouvem até ela terminar`
+/** The reserved conversation ended (by `by`, or the channel closing): every member reads it, and hears from it on. */
 export const unreservedLine = (room: string, by: string): string => `a conversa reservada em #${room} foi encerrada por ${by}: todos voltam a ouvir`
-/** The person shared lines lo..hi with an agent that did not see them: every member that hears reads it. */
+/** `by` shared lines lo..hi with an agent that did not see them: every member that hears reads it. */
 export const sharedLine = (by: string, who: string, lo: number, hi: number): string =>
   lo === hi ? `${by} compartilhou com ${who} a fala #${lo}` : `${by} compartilhou com ${who} as falas #${lo} a #${hi}`
 /** The person shared more speeches than one share delivers: the agent reads the rest. */
 export const sharedMoreNotice = (room: string, n: number): string =>
   `e mais ${n} ${n === 1 ? 'fala compartilhada' : 'falas compartilhadas'} em #${room}: leia com channels read`
-/** The person edited or deleted one of her own speeches: the line every member reads, and the notice the agents get (one text). */
+/** `who` edited or deleted one of its own speeches: the line every member reads, and the notice the agents get (one text). */
 export const editedLine = (who: string, seq: number): string => `${who} editou a fala #${seq}`
 export const deletedLine = (who: string, seq: number): string => `${who} apagou a fala #${seq}`
 /** The person pinned or unpinned a speech: the line every member reads, and the notice the agents get (one text). */
