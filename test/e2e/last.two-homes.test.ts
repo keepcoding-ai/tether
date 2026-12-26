@@ -37,6 +37,11 @@ describe('who commands, and what is installed from outside, on the other machine
   /** B's folder of extensions, byte by byte, and what is on there; `hadB`: before the first exchange. */
   const installed = (): { files: Files; enabled: string[] } => ({ files: filesIn(join(b.home, EXTENSIONS_DIR)), enabled: b.setting().extensions.enabled })
   let hadB: ReturnType<typeof installed>
+  /**
+   * B's tetherd marks there that it is running code from outside, here the kit's probe, and takes the mark back a second after it answers
+   * (src/core/ext-boot-mark.ts): the folder is compared, whole, once that is over. One that never goes fails.
+   */
+  const booted = (): Promise<unknown> => until("the end of B's boot", () => !existsSync(join(b.home, EXTENSIONS_DIR, 'boot-daemon.json')), 30_000)
 
   /** One request of the person's app. */
   async function app(m: ThingsHome, req: Json): Promise<Json> {
@@ -103,6 +108,7 @@ describe('who commands, and what is installed from outside, on the other machine
     await b.start()
     await b.wake(knot)
     await Promise.all([desks(a), desks(b)])
+    await booted()
     hadB = installed()
     assert.deepEqual(hadB.enabled, ['issues', 'boards', PROBE])
   }, SLOW)
@@ -146,10 +152,12 @@ describe('who commands, and what is installed from outside, on the other machine
     await b.sync()
     await b.stop()
     await b.start()
-    assert.equal((await elsewhere(b)).items.some((i) => i.id === OUTSIDE), true)
-    assert.deepEqual(installed(), hadB)
+    // Before any comparison: a pane has no agent after a restart, and the next test calls this one.
     await b.wake(knot)
     await desks(b)
+    await booted()
+    assert.equal((await elsewhere(b)).items.some((i) => i.id === OUTSIDE), true)
+    assert.deepEqual(installed(), hadB)
   })
 
   test('no path of A is in what these two kinds sent', SLOW, () => {
