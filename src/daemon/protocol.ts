@@ -776,7 +776,10 @@ export interface SlotWorkItem {
   title: string
   /** When it started (ISO). */
   since: string
-  /** The file its output goes to, on the machine of the tetherd. */
+  /**
+   * The file its output goes to, on the machine of the tetherd. Known inside the process only (the extensions' `api.slots`):
+   * no state sent to a client carries it (slot-work.ts `withoutWorkOutput`).
+   */
   output?: string
   /** Present once it ended. */
   end?: SlotWorkEnd

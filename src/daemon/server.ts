@@ -69,7 +69,7 @@ import { PROBE_NAME, runProbe } from './probe.ts'
 import { commandLineLength, killTree, spawnPty, type PtyExit, type PtyHandle } from './pty.ts'
 import { describePlanFailure, errorText, explainSpawnFailure } from './spawn-failure.ts'
 import { Scrollback } from './scrollback.ts'
-import { SlotWork, workFileSlot } from './slot-work.ts'
+import { SlotWork, withoutWorkOutput, workFileSlot } from './slot-work.ts'
 import { HostClient } from '../procd/client.ts'
 import { PanelHost, type PanelCallbacks, type PtySize } from './panel-host.ts'
 import { PTYD_TARGET, ptydKeyHome, ptydPipePath } from '../ptyd/paths.ts'
@@ -2699,7 +2699,7 @@ class DaemonImpl implements Daemon {
 
   private send(client: Client, msg: DaemonMessage): void {
     if (client.socket.destroyed || !client.socket.writable) return
-    client.socket.write(encode(msg))
+    client.socket.write(encode(withoutWorkOutput(msg)))
   }
 
   /**

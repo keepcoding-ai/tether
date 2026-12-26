@@ -13,7 +13,7 @@ import { perf } from '../core/perf.ts'
 import { looksSecretValue, MASK } from '../core/redact-args.ts'
 import { SLOT_ID_RE } from '../core/store-model.ts'
 import type { Executor } from '../exec/executor.ts'
-import type { SlotWorkEnd, SlotWorkItem } from './protocol.ts'
+import type { DaemonMessage, SlotState, SlotWorkEnd, SlotWorkItem } from './protocol.ts'
 
 const FILE_RE = /^([^.]+)\.work\.[A-Za-z0-9_-]+\.json$/
 const ID_MAX = 128
@@ -66,6 +66,25 @@ export function parseWorkMarker(text: string): SlotWorkItem | undefined {
     item.end = { at, how: e.how as SlotWorkEnd['how'], ...(e.code === undefined ? {} : { code: e.code as number }) }
   }
   return item
+}
+
+const unplaced = (s: SlotState): SlotState =>
+  s.work?.some((w) => w.output !== undefined) ? { ...s, work: s.work.map(({ output: _output, ...w }) => w) } : s
+
+/**
+ * The message as it leaves for a client: no state in it says where a command's output goes (`SlotWorkItem.output` stays in
+ * the process). The same object when there is nothing to take out.
+ */
+export function withoutWorkOutput(msg: DaemonMessage): DaemonMessage {
+  if (msg.t === 'state') {
+    const slot = unplaced(msg.slot)
+    return slot === msg.slot ? msg : { ...msg, slot }
+  }
+  if (msg.t !== 'ok') return msg
+  let out = msg
+  if (msg.slot?.work) out = { ...out, slot: unplaced(msg.slot) }
+  if (Array.isArray(msg.slots) && msg.slots.some((s) => s?.work)) out = { ...out, slots: msg.slots.map(unplaced) }
+  return out
 }
 
 export interface SlotWorkDeps {

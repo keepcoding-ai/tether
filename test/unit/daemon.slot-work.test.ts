@@ -151,7 +151,8 @@ describe('work in the slot state', () => {
 
     const t1 = marker('t1', { output: 'C:/t/t1.output' })
     let s = await once(() => put(b.home, id, 't1', t1))
-    assert.deepEqual(s.work, [{ id: 't1', kind: 'command', title: 'job t1', since: t1.since, output: 'C:/t/t1.output' }])
+    assert.deepEqual(s.work, [{ id: 't1', kind: 'command', title: 'job t1', since: t1.since }])
+    assert.equal(now(b, id).work![0]!.output, 'C:/t/t1.output', 'the service still knows the file')
     await quiet(() => put(b.home, id, 't1', t1), 'the same marker written again says nothing')
 
     // Two at once are one change; the order is by start, not by arrival.
@@ -179,6 +180,29 @@ describe('work in the slot state', () => {
     // Older than the run (with the 1 s slack of the subagent markers): not of this run.
     await quiet(() => put(b.home, id, 'old', marker('old', { since: new Date(Date.now() - 3_600_000).toISOString() })), 'a marker of a run before')
     assert.deepEqual(ids(now(b, id)), ['good'])
+  })
+
+  test('the path of the output file stays in the service: no state a client receives carries it', async () => {
+    const b = await boot()
+    const id = await idleAgent(b)
+    // Every byte tetherd writes to this connection, whatever the message.
+    let wire = ''
+    const socket = (b.rec.client as unknown as { socket: import('node:net').Socket }).socket
+    socket.on('data', (d) => { wire += String(d) })
+    const canary = 'canary-output-7f3a'
+    put(b.home, id, 'a', marker('a', { output: `C:/t/${canary}.output` }))
+    await waitUntil(() => b.rec.states.some((s) => s.slotId === id && s.work), 10_000, 'broadcast')
+    const listed = (await b.rec.client.request({ t: 'list' })).slots!.find((s) => s.slotId === id)!
+    const attached = (await b.rec.client.request({ t: 'attach', slotId: id, cols: 80, rows: 24 })).slot!
+    const renamed = (await b.rec.client.request({ t: 'rename-slot', slotId: id, name: 'Ana' })).slot!
+    for (const [how, s] of Object.entries({ broadcast: b.rec.states.findLast((x) => x.slotId === id)!, listed, attached, renamed })) {
+      assert.deepEqual(ids(s), ['a'], how)
+      assert.equal('output' in s.work![0]!, false, how)
+    }
+    assert.ok(wire.includes('job a'), 'the wire was read')
+    assert.equal(wire.includes(canary), false, 'the path is nowhere in what was sent')
+    assert.doesNotMatch(wire, /"output"/)
+    assert.equal(now(b, id).work![0]!.output, `C:/t/${canary}.output`, 'the service still knows the file')
   })
 
   test('a dead pane has no work; the next run does not take it over; forgetting the slot removes its markers', async () => {
