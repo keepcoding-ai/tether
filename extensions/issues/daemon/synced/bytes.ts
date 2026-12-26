@@ -22,6 +22,8 @@ export interface AttachmentBytes {
   put(issue: string, id: string, name: string, o: NewFile, size: number): Promise<Put>
   /** Where a copy of the attachment is, made now if there is none as it is. */
   copy(issue: string, f: FilePart): Promise<string>
+  /** A file of this machine with the very bytes of an attachment that are not in the synced folder: a copy made to open it, also one put aside. Undefined when there is none. `only`: whether the one too big to travel is still here. */
+  spare(issue: string, f: { disk: string; size?: number; sha256?: string; only?: string }): Promise<string | undefined>
   /** The folder of the copies. */
   folder(issue: string): string
   /** The copy of one taken out of the issue leaves the folder too; nothing is deleted. */
@@ -75,6 +77,20 @@ export function openBytes(o: { io: DaemonIo; synced: DaemonSynced; root: string;
       // Somebody wrote in the copy: it is theirs, and it goes aside whole. One a program holds stays, and the new copy gets another name.
       if (there) await moveToRemoved(io, dir, f.name).catch(() => undefined)
       return join(dir, await putAttachment(io, dir, { name: f.name, bytes }, attachFail))
+    },
+    async spare(issue, f) {
+      if (f.only !== undefined) {
+        const [here] = await io.readdir(heavy(issue, f.disk)).catch((e: unknown) => { if (isMissing(e)) return []; throw e })
+        return here && join(heavy(issue, f.disk), here.name)
+      }
+      if (f.sha256 === undefined) return undefined
+      for (const dir of [folder(issue), join(folder(issue), '.removed')]) {
+        for (const e of await io.readdir(dir).catch((x: unknown) => { if (isMissing(x)) return []; throw x })) {
+          const file = join(dir, e.name)
+          if (e.isFile && (await io.stat(file)).size === f.size && createHash('sha256').update(await readFile(file)).digest('hex') === f.sha256) return file
+        }
+      }
+      return undefined
     },
     async dropCopy(issue, name) {
       if (await io.exists(join(folder(issue), name))) await moveToRemoved(io, folder(issue), name)

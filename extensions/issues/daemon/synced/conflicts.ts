@@ -17,6 +17,7 @@ import { highestIn, type PartProblem } from '../../parts-rules.ts'
 import { entryOf, type Stamp } from '../../rules.ts'
 import { ActivityEntry } from '../../schema.ts'
 import { appendActivity, hasLine, machineOf } from './activity.ts'
+import type { AttachmentBytes } from './bytes.ts'
 import { changed, diskName, filePart, nameFor } from './files.ts'
 import { issueOfPath, withWritten, type FolderFiles, type IssueFolders } from './folder.ts'
 import { NUMBERS } from './numbers.ts'
@@ -32,9 +33,10 @@ const Note = z.object({ v: z.literal(1), lost: z.array(z.string()), path: z.stri
 export type Note = Omit<z.infer<typeof Note>, 'v'>
 
 export interface Reviewed { files: FolderFiles; waiting?: Waiting; /** The highest number an id of a lost version has. */ highest: number }
-export interface Pending { conflict: Conflict; path: string; written: string | undefined; standing: string | undefined; /** Every version that says the same as this one. */ same: string[]; around: Around }
+export interface Pending { conflict: Conflict; path: string; written: string | undefined; standing: string | undefined; /** Every version that says the same as this one. */ same: string[]; around: Around; /** The file of an attachment that is not in the folder, and where on this machine its bytes are: it comes back with the entry. */ restore?: { disk: string; from: string; sha256: string } }
 
 const JSON_PART = /^(?:registro|(?:partes|blocos)\/[^/]+)\.json$/
+const FILE_ENTRY = /^partes\/f-[^/]+\.json$/
 const BYTES = /^anexos\/([^/]+)$/
 const reasonOf = (e: unknown): string => (e as Error | null)?.message ?? String(e)
 const isMissing = (e: unknown): boolean => (e as { code?: string } | null)?.code === 'ENOENT'
@@ -63,7 +65,7 @@ export interface Conflicts {
 }
 
 export function openConflicts(o: {
-  io: DaemonIo; synced: DaemonSynced; root: string; machine: string; folders: IssueFolders
+  io: DaemonIo; synced: DaemonSynced; root: string; machine: string; folders: IssueFolders; spare: AttachmentBytes['spare']
   numberOf: (id: string) => number | undefined; stamp: () => Stamp; log: (m: string) => void
 }): Conflicts {
   const { io, synced, machine, folders, log } = o
@@ -126,6 +128,20 @@ export function openConflicts(o: {
     await synced.write(folders.path(id, filePart(fileId)), text, { was: null })
     await appendActivity(synced, activity(id), machine, [said])
     return withWritten(files, new Map([[filePart(fileId), text]]), new Map([[`anexos/${file}`, bytes.byteLength]]))
+  }
+
+  /** For an attachment removed on one side only: whether its file is here, or can be put back. `nowhere`: an entry with no file. */
+  async function fileOf(issue: string, files: FolderFiles, path: string, standing: string | undefined, written: string): Promise<'here' | 'nowhere' | NonNullable<Pending['restore']>> {
+    if (!FILE_ENTRY.test(path)) return 'here'
+    const both = [standing, written].map((t) => (t === undefined ? undefined : JSON.parse(t) as Record<string, unknown>)).filter((p) => p !== undefined && p.removed === undefined)
+    const [p] = both
+    if (both.length !== 1 || typeof p!.file !== 'string') return 'here'
+    const [disk, only] = [p!.file, typeof p!.only === 'string' ? p!.only : undefined]
+    // One too big to travel is only on the machine that attached it, and its entry says so everywhere.
+    if (only === undefined ? files.others.has(`anexos/${disk}`) : only !== machine) return 'here'
+    const sha256 = typeof p!.sha256 === 'string' ? p!.sha256 : undefined
+    const from = await o.spare(issue, { disk, ...(typeof p!.size === 'number' ? { size: p!.size } : {}), ...(sha256 ? { sha256 } : {}), ...(only ? { only } : {}) })
+    return from === undefined ? 'nowhere' : only !== undefined ? 'here' : { disk, from, sha256: sha256! }
   }
 
   /** A choice that was cut: what was written is told and settled; what was not is asked again. */
@@ -224,19 +240,22 @@ export function openConflicts(o: {
         byPath.set(one.path, list)
       }
       const wrote = byPath.size > 0 ? await machineOf(synced, activity(view.issue.id)) : () => undefined
-      return [...byPath].map(([path, [oldest, ...later]]): Pending => {
+      return Promise.all([...byPath].map(async ([path, [oldest, ...later]]): Promise<Pending> => {
         const standing = files.texts.get(path)
         const problem = problemOf(view, files, path, oldest!.text)
         const written = problem || oldest!.text === undefined ? oldest!.text : reconciled(path, standing, oldest!.text)
         const part = view.parts.raw.get(path)
         const by = part?.updatedBy ?? part?.by
+        const file = problem || written === undefined ? 'here' : await fileOf(view.issue.id, files, path, standing, written)
         const conflict = conflictOf({
-          id: oldest!.lost.id, path, at: oldest!.lost.at, more: later.length, shown: shownOf(standing), standing, written, ...(problem ? { problem } : {}),
+          id: oldest!.lost.id, path, at: oldest!.lost.at, more: later.length, ...(file === 'nowhere' ? { noFile: true as const } : {}),
+          // With no file to go with it the choice is another one: a file that comes or goes meanwhile is a change of what she was shown.
+          shown: `${shownOf(standing)}${file === 'here' ? '' : file === 'nowhere' ? '-sem-arquivo' : '-copia'}`, standing, written, ...(problem ? { problem } : {}),
           machine: typeof part?.updated === 'string' && wrote(part.updated, typeof by === 'string' ? by : undefined) === machine ? 'this' : 'other',
         }, about)
         const twins = problem ? [] : later.filter((l) => l.text !== undefined && !problemOf(view, files, path, l.text) && alike(l.text, oldest!.text!)).map((l) => l.lost.id)
-        return { conflict, path, standing, written, same: [oldest!.lost.id, ...twins], around: about }
-      })
+        return { conflict, path, standing, written, same: [oldest!.lost.id, ...twins], around: about, ...(typeof file === 'object' ? { restore: file } : {}) }
+      }))
     },
   }
 }

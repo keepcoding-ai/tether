@@ -21,7 +21,8 @@
 // every other one is read before `ready`. The index is written some time after the first change it does not have, whatever their
 // number. An act leaves its issue without stamps; they are taken when the index is written, by looking at the folder again, so what
 // another machine wrote in between is found and told, never recorded as known. A crash before that costs reading those issues again.
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
 import { attachmentName } from '../../../../app/shared/tether-url.ts'
 import { defaultRandom } from '../../../../app/shared/records/ids.ts'
 import { createKeyedQueue } from '../../../../app/shared/records/keyed-queue.ts'
@@ -238,7 +239,7 @@ export function openSyncedIssuesStore(opts: SyncedStoreOptions): SyncedIssuesSto
     folders = openFolders(synced, machine)
     bytes = openBytes({ io, synced, root: local.root, machine, path: folders.path })
     index = openIndexFiles({ io, root: local.root, machine, log })
-    conflicts = openConflicts({ io, synced, root: local.root, machine, folders, log, numberOf: (id) => memory.get(id)?.number, stamp: () => stampOf(TETHER) })
+    conflicts = openConflicts({ io, synced, root: local.root, machine, folders, spare: bytes.spare, log, numberOf: (id) => memory.get(id)?.number, stamp: () => stampOf(TETHER) })
     const [open, closed, files] = await Promise.all([index.read('open'), index.read('closed'), folders.files()])
     // Cut between its two files, a write leaves an issue in both: the one that is as the folder says is the good one.
     const rows = new Map<string, Row[]>()
@@ -519,15 +520,26 @@ export function openSyncedIssuesStore(opts: SyncedStoreOptions): SyncedIssuesSto
     const p = all.find((x) => x.conflict.id === a.conflict)
     if (!p) throw new IssueError('no-conflict', 'essa escolha não espera mais: já foi feita, ou as duas versões ficaram iguais. Veja as que esperam. Nada foi gravado.')
     const { conflict } = p
-    if (conflict.shown !== a.shown) throw new IssueError('conflict-changed', `${conflict.label} mudou enquanto você olhava; veja as duas versões de novo e escolha. Nada foi gravado.`)
-    if (!conflict.choices.includes(a.choice)) throw new IssueError('bad-state', `${conflict.label}: ${conflict.problem ? `${conflict.problem.why}; ` : ''}isso não dá para escolher aqui. Nada foi gravado.`)
+    const changedMeanwhile = (): IssueError => new IssueError('conflict-changed', `${conflict.label} mudou enquanto você olhava; veja as duas versões de novo e escolha. Nada foi gravado.`)
+    if (conflict.shown !== a.shown) throw changedMeanwhile()
+    if (!conflict.choices.includes(a.choice)) throw new IssueError('bad-state', `${conflict.label}: ${conflict.problem ? `${conflict.problem.why}. ` : ''}${conflict.note ? `${conflict.note} ` : ''}Isso não dá para escolher aqui. Nada foi gravado.`)
     const { issue, description, doc } = cur.view
     const { write, entry } = chosen({ path: p.path, choice: a.choice, standing: p.standing, written: p.written, texts: cur.files.texts, ...(a.text === undefined ? {} : { text: a.text }), ...(conflict.problem ? { why: conflict.problem.why } : {}) }, p.around, stampOf(who))
+    const others = new Map<string, number>()
+    const lives = a.choice === 'take' ? conflict.written : conflict.standing
+    if (p.restore && lives.removed === undefined) {
+      // Before the entry, as with a new attachment: stopped in between, the bytes are nobody's.
+      const data = await readFile(p.restore.from).catch(() => undefined)
+      if (!data || createHash('sha256').update(data).digest('hex') !== p.restore.sha256) throw changedMeanwhile()
+      await synced.write(folders.path(id, `anexos/${p.restore.disk}`), data, { was: null })
+        .catch((e: unknown) => { throw (e as { code?: string } | null)?.code === 'changed' ? changedMeanwhile() : e })
+      others.set(`anexos/${p.restore.disk}`, data.byteLength)
+    }
     await conflicts.note(id, { lost: p.same, path: p.path, was: p.standing ?? null, text: write.get(p.path) ?? null, entry })
     // The issue is dated by its parts, and the one that goes may have been the latest of them.
     const dated = write.size === 0 ? cur.view : openView(id, new Map([...cur.files.texts, ...write]), cur.view.local)!
     return {
-      issue: { ...issue, ...datedBy(dated.issue) }, description, doc: { ...doc, ...datedBy(dated.doc), rev: doc.rev + 1 }, ...NOTHING, entries: [entry], itemEntries: [], files: true, body: true, more: write,
+      issue: { ...issue, ...datedBy(dated.issue) }, description, doc: { ...doc, ...datedBy(dated.doc), rev: doc.rev + 1 }, ...NOTHING, entries: [entry], itemEntries: [], files: true, body: true, more: write, others,
       undo: () => conflicts.drop(id),
       after: async (told) => {
         // With its line owed, the note stays: the next look writes the line, and only then settles.

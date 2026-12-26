@@ -48,6 +48,8 @@ export interface Conflict {
   join?: { standing: string; written: string }
   /** Why one of the versions cannot be shown: it was made by a newer tether, or cannot be read. */
   problem?: { side: 'standing' | 'written'; kind: PartProblem['kind']; why: string }
+  /** What she must know of the file of an attachment that is not here, and why it cannot come back when that is so. */
+  note?: string
   /** What she was shown of the folder; it goes back with the choice. */
   shown: string
   /** Other versions of the same part that wait for their turn after this one. */
@@ -131,6 +133,8 @@ export interface Versions {
   problem?: Conflict['problem']
   /** Which machine wrote the version of the folder. */
   machine: ConflictSide['machine']
+  /** An attachment removed on one side whose file is nowhere on this machine. */
+  noFile?: true
 }
 
 /** The part when its text is one, whatever it holds: enough for who and when. */
@@ -152,11 +156,17 @@ export function conflictOf(v: Versions, around: Around): Conflict {
   const fields = (loud.length > 0 || oneGone ? loud : all).map(({ label: l, standing, written }) => ({ label: l, standing, written }))
   const join = v.problem || v.standing === undefined ? undefined : joinOf(v.path, a, b)
   const about = item === undefined ? undefined : kind === 'block' ? around.textOf(item) : [a.text, b.text].find((t): t is string => typeof t === 'string')
+  // An entry never comes back without its file. One that stands in the folder already is not made worse by staying.
+  const lostFile = v.noFile && !v.problem
+  const dead = lostFile && !isRemoved(b)
+  const note = !lostFile ? undefined : dead
+    ? 'O arquivo deste anexo não está mais na pasta da issue, e não há cópia dele nesta máquina; por isso não dá para trazer o anexo de volta. Se o arquivo ainda estiver a caminho de outra máquina, a opção aparece quando ele chegar.'
+    : 'O arquivo deste anexo não está na pasta da issue, e não há cópia dele nesta máquina: se o anexo ficar, ele não abre enquanto o arquivo não chegar.'
   return {
     id: v.id, kind, ...(item === undefined ? {} : { item }), label, ...(about === undefined ? {} : { about }), at: v.at,
     standing: side(a, v.standing, v.machine), written: v.written === undefined ? { who: 'alguém', machine: 'this' } : side(b, v.written, 'this'),
-    fields, choices: v.problem ? (v.problem.side === 'standing' ? [] : ['keep']) : join ? ['keep', 'take', 'join'] : ['keep', 'take'],
-    ...(join ? { join } : {}), ...(v.problem ? { problem: v.problem } : {}), shown: v.shown, more: v.more,
+    fields, choices: v.problem ? (v.problem.side === 'standing' ? [] : ['keep']) : dead ? ['keep'] : join ? ['keep', 'take', 'join'] : ['keep', 'take'],
+    ...(join ? { join } : {}), ...(v.problem ? { problem: v.problem } : {}), ...(note ? { note } : {}), shown: v.shown, more: v.more,
   }
 }
 

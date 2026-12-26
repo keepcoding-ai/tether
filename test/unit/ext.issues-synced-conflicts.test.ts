@@ -283,6 +283,79 @@ describe('removed on one side and changed on the other', () => {
   })
 })
 
+describe('an attachment removed on one side and marked on the other', () => {
+  const NAME = 'Notas.md'
+  /** `gone`: the file is taken out of the folder on both, as a person does by hand. `opened`: this machine has a copy, made to open it. */
+  async function removedOnOne(o: { removedOn: 'a' | 'b'; gone?: boolean; opened?: boolean }) {
+    const r = await two()
+    await r.a.s.attach(r.id, ANA, { name: NAME, bytes: Buffer.from('conteúdo') })
+    await r.b.s.arrived(await r.mb.arrive(r.ma))
+    const bytes = (await r.ma.synced.list(`registros/${r.id}/anexos`))[0]!.path
+    if (o.opened) await r.a.s.attachmentPath(r.id, NAME)
+    const [gone, marked] = o.removedOn === 'a' ? [r.a.s, r.b.s] : [r.b.s, r.a.s]
+    await gone.detach(r.id, ANA, NAME)
+    await marked.markAttachment(r.id, BIA, NAME, 'v2')
+    if (o.gone) await r.mb.synced.rm(bytes)
+    await r.meet()
+    const there = async () => [(await r.ma.synced.exists(bytes)), (await r.mb.synced.exists(bytes))]
+    return { ...r, there, c: await only(r.a.s, r.id) }
+  }
+  const lives = (removedOn: 'a' | 'b', choice: 'keep' | 'take') => (removedOn === 'a') === (choice === 'keep')
+  const opens = async (s: S, id: string) => readFile(await s.attachmentPath(id, NAME), 'utf8')
+
+  for (const removedOn of ['a', 'b'] as const) for (const choice of ['keep', 'take'] as const) {
+    test(`removed on ${removedOn}, ${choice}: the file never left the folder, and comes back with the entry`, async () => {
+      const r = await removedOnOne({ removedOn })
+      assert.deepEqual([r.c.kind, r.c.label, r.c.choices, r.c.note, await r.there()], ['attachment', `O anexo ${NAME}`, ['keep', 'take'], undefined, [true, true]])
+      await choose(r.a.s, r.id, r.c, choice)
+      await even(r)
+      if (lives(removedOn, choice)) for (const s of [r.a.s, r.b.s]) assert.equal(await opens(s, r.id), 'conteúdo')
+      else assert.deepEqual(await r.b.s.attachments(r.id), [])
+    })
+
+    test(`removed on ${removedOn}, ${choice}, with the file gone from the folder and a copy on this machine: the copy goes back with the entry`, async () => {
+      const r = await removedOnOne({ removedOn, gone: true, opened: true })
+      assert.deepEqual([r.c.choices, r.c.note, await r.there()], [['keep', 'take'], undefined, [false, false]])
+      await choose(r.a.s, r.id, r.c, choice)
+      await even(r)
+      assert.deepEqual(await r.there(), lives(removedOn, choice) ? [true, true] : [false, false])
+      if (lives(removedOn, choice)) for (const s of [r.a.s, r.b.s]) assert.equal(await opens(s, r.id), 'conteúdo')
+    })
+  }
+
+  test('the file gone with no copy: it cannot be brought back, she reads why, and it can once the file comes', async () => {
+    const r = await removedOnOne({ removedOn: 'b', gone: true })
+    assert.deepEqual(r.c.choices, ['keep'])
+    assert.match(r.c.note!, /^O arquivo deste anexo não está mais na pasta da issue, .+ não dá para trazer o anexo de volta\./)
+    await assert.rejects(choose(r.a.s, r.id, r.c, 'take'), { code: 'bad-state' })
+    const file = JSON.parse((await r.ma.synced.tryReadText((await r.ma.synced.list(`registros/${r.id}/partes`)).find((f) => f.path.includes('/f-'))!.path))!).file as string
+    await r.mb.synced.write(`registros/${r.id}/anexos/${file}`, 'conteúdo')
+    await r.a.s.arrived(await r.ma.arrive(r.mb))
+    await assert.rejects(choose(r.a.s, r.id, r.c, 'keep'), { code: 'conflict-changed' })
+    const again = await only(r.a.s, r.id)
+    assert.deepEqual([again.choices, again.note], [['keep', 'take'], undefined])
+    await choose(r.a.s, r.id, again, 'take')
+    await even(r)
+    assert.equal(await opens(r.b.s, r.id), 'conteúdo')
+  })
+
+  test('the file gone with no copy, and the entry standing in the folder: both can be chosen, and she reads that it does not open', async () => {
+    const r = await removedOnOne({ removedOn: 'a', gone: true })
+    assert.deepEqual(r.c.choices, ['keep', 'take'])
+    assert.match(r.c.note!, /ele não abre enquanto o arquivo não chegar\.$/)
+    await choose(r.a.s, r.id, r.c, 'take')
+    await even(r)
+    assert.deepEqual(await r.b.s.attachments(r.id), [])
+  })
+
+  test('the copy goes away after she was shown the choice: refused with nothing written, and shown again without it', async () => {
+    const r = await removedOnOne({ removedOn: 'b', gone: true, opened: true })
+    await writeFile(join(r.ma.home, 'issues-local', 'abertos', r.id, NAME), 'mexido')
+    await assert.rejects(choose(r.a.s, r.id, r.c, 'take'), { code: 'conflict-changed' })
+    assert.deepEqual([await r.there(), (await only(r.a.s, r.id)).choices], [[false, false], ['keep']])
+  })
+})
+
 describe('the choice', () => {
   test('three rounds on one part: one at a time, the oldest first, and each version that goes is told whole', async () => {
     const r = await two()
