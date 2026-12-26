@@ -76,19 +76,25 @@ test('a finding never carries the text, and every kind has words', () => {
   for (const kind of ['chave-privada', 'token', 'senha-em-endereco', 'senha-escrita'] satisfies SecretKind[]) assert.match(KIND_WORDS[kind], /^parece /)
 })
 
-test('1 MB of hostile text takes under 100 ms', () => {
+// The cost has to follow the size: four times the text is about 4 times the time, and 16 when a rule is quadratic. A busy machine slows
+// both sizes, so what is compared is the best of each, and times under the floor say nothing. The limit is only for what never ends.
+const [SMALL, LARGE, MOST_GROWTH, FLOOR_MS, LIMIT_MS] = [250_000, 1_000_000, 8, 50, 3000]
+
+test('hostile text costs in proportion to its size, up to 1 MB', () => {
   const units = [
     'a', 'a.', 'a-', 'sk-', 'eyJ' + x(9) + '.', '1', ' ', '\n', 'token=', 'senha: ', 'password="', 'x://a:', '://', 'a@',
     '-----BEGIN PRIVATE' + ' KEY-----\n', '-----BEGIN PRIVATE' + ' KEY', '-----BEGIN ', 'uma frase comum sobre a senha. ', 'AB+/cd90',
   ]
   for (const unit of units) {
-    const text = unit.repeat(Math.ceil(1_000_000 / unit.length)).slice(0, 1_000_000)
-    let best = Infinity
-    for (let i = 0; i < 3 && best >= 100; i++) {
-      const t = performance.now()
-      secretsIn(text)
-      best = Math.min(best, performance.now() - t)
+    const [small, large] = [SMALL, LARGE].map((size) => unit.repeat(Math.ceil(size / unit.length)).slice(0, size)) as [string, string]
+    const time = (text: string): number => { const t = performance.now(); secretsIn(text); return performance.now() - t }
+    let [a, b] = [Infinity, Infinity]
+    const fine = (): boolean => b < FLOOR_MS || (b < LIMIT_MS && b / a < MOST_GROWTH)
+    for (let i = 0; i < 5 && !fine(); i++) {
+      a = Math.min(a, time(small))
+      assert.ok(a < LIMIT_MS, `${JSON.stringify(unit)}: ${Math.round(a)} ms for ${SMALL} characters`) // the large one could take minutes
+      b = Math.min(b, time(large))
     }
-    assert.ok(best < 100, `${JSON.stringify(unit)}: ${Math.round(best)} ms`)
+    assert.ok(fine(), `${JSON.stringify(unit)}: ${Math.round(a)} ms for ${SMALL} characters, ${Math.round(b)} ms for ${LARGE} (${(b / a).toFixed(1)} times)`)
   }
 })
