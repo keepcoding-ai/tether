@@ -27,10 +27,13 @@ function linesOf({ issue, doc, entries: all }: ArrivedFacts): { slot: string; li
 /** What telling needs: `owes` says whether the lines were left behind. */
 export interface ArrivedPorts { notifier: Pick<Notifier, 'say' | 'owes'>; clock?: Pick<HoldClock, 'wake'> }
 
+/** One agent's message: its lines and the issues they speak of, by id. */
+interface Message { lines: string[]; issues: Map<string, Pick<Issue, 'id' | 'number'>> }
+
 export const tellArrived = (ctx: ArrivedPorts): TellNews => async (facts) => {
-  const slots = new Map<string, { lines: string[]; issues: Map<string, Pick<Issue, 'id' | 'number'>> }>()
+  const slots = new Map<string, Message>()
   for (const f of facts) for (const { slot, line } of linesOf(f)) {
-    const to = slots.get(slot) ?? { lines: [], issues: new Map() }
+    const to: Message = slots.get(slot) ?? { lines: [], issues: new Map() }
     to.lines.push(line)
     to.issues.set(f.issue.id, f.issue)
     slots.set(slot, to)
