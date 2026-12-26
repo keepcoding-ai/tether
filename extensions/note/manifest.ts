@@ -5,7 +5,7 @@
 // Every id below (commands, pane components, prefixes, setting) is already in people's files and never changes.
 import { inputOf, PATH_INPUT } from '../command-input.ts'
 import type { ExtensionManifest } from '../types.ts'
-import { LANGUAGE_INPUT, NEW_INPUT, PREFS_INPUT, READ_INPUT, WRITE_INPUT } from './agent-acts.ts'
+import { LANGUAGE_INPUT, NEW_INPUT, NOTE_INPUT, PREFS_INPUT, PREVIEW_INPUT, READ_INPUT, SOURCE_INPUT, WRITE_INPUT } from './agent-acts.ts'
 import { NOTE_PANE_LAYOUTS } from './layouts.ts'
 import { NOTE_PREF_DEFAULTS, NOTE_PREF_GROUP_TITLES, notePrefChoices } from '../../app/shared/note-prefs.ts'
 
@@ -65,10 +65,26 @@ export const manifest: ExtensionManifest = {
         input: inputOf(['path', 'desk'], { path: { type: 'string', minLength: 1, description: PATH_INPUT }, desk: { type: 'string', minLength: 1, description: 'The id of the desk it opens on.' } }),
         targets: { desk: 'desk' },
       },
-      { command: 'markdown.preview', title: 'Prévia: abrir', category: NOTE, icon: 'eye', keepKeyWhenUnavailable: true, when: 'markdown.note' },
-      { command: 'markdown.preview.side', title: 'Prévia: abrir ao lado', category: NOTE, icon: 'square-split-horizontal', when: 'markdown.note' },
-      { command: 'markdown.source', title: 'Markdown: abrir o arquivo-fonte', category: NOTE, icon: 'note-pencil', when: 'markdown.preview' },
-      { command: 'note.save', title: 'Salvar a nota agora', category: NOTE, icon: 'floppy-disk', when: 'focus == editor' },
+      {
+        command: 'markdown.preview', title: 'Prévia: abrir', category: NOTE, icon: 'eye', keepKeyWhenUnavailable: true, when: 'markdown.note', scope: 'desk',
+        description: 'Use it to open the preview of a markdown, HTML or SVG note as a tab of its group, behind the one in front. A preview of the file already on that desk is answered instead, with `opened` false.',
+        input: PREVIEW_INPUT, targets: { pane: 'pane', desk: 'desk' },
+      },
+      {
+        command: 'markdown.preview.side', title: 'Prévia: abrir ao lado', category: NOTE, icon: 'square-split-horizontal', when: 'markdown.note', scope: 'desk',
+        description: 'Use it to open the preview of a markdown, HTML or SVG note to the right of it: the note gives it half of its room, and the keyboard stays where it is. A preview of the file already on that desk is answered instead, with `opened` false.',
+        input: PREVIEW_INPUT, targets: { pane: 'pane', desk: 'desk' },
+      },
+      {
+        command: 'markdown.source', title: 'Markdown: abrir o arquivo-fonte', category: NOTE, icon: 'note-pencil', when: 'markdown.preview', scope: 'desk',
+        description: 'Use it to open the file of a preview as a note, on a desk, behind. A note of the file already on that desk is answered instead, with `opened` false.',
+        input: SOURCE_INPUT, targets: { pane: 'pane', desk: 'desk' },
+      },
+      {
+        command: 'note.save', title: 'Salvar a nota agora', category: NOTE, icon: 'floppy-disk', when: 'focus == editor', scope: 'desk',
+        description: 'Use it to save now what a note holds and its file does not. A file that changed outside is never written over: it fails, and the person chooses the version. `wrote` false says that there was nothing to save.',
+        input: NOTE_INPUT, targets: { pane: 'pane' },
+      },
       {
         command: 'note.save-as', title: 'Salvar nota como…', category: NOTE, icon: 'floppy-disk', when: 'focus == editor', scope: 'house',
         description: 'Use it to save an open note at another path: the pane goes on with the new file, and the old one stays as it was.',
@@ -91,9 +107,12 @@ export const manifest: ExtensionManifest = {
         description: 'Use it to change how one note is shown (wrap, minimap, outline, the rich mode\'s look) without touching the general settings. It answers the values in force.',
         input: PREFS_INPUT, targets: { pane: 'pane' } },
       { command: 'note.prefs.reset', title: 'Nota: voltar esta guia ao padrão geral', category: NOTE, icon: 'arrow-counter-clockwise', when: 'focus == editor' },
-      { command: 'note.mode.raw', title: 'Nota: modo Cru', category: NOTE, icon: 'note-pencil', when: 'note.modes' },
-      { command: 'note.mode.formatted', title: 'Nota: modo Formatado', category: NOTE, icon: 'note-pencil', when: 'note.modes' },
-      { command: 'note.mode.rich', title: 'Nota: modo Rico', category: NOTE, icon: 'note-pencil', when: 'note.markdown' },
+      { command: 'note.mode.raw', title: 'Nota: modo Cru', category: NOTE, icon: 'note-pencil', scope: 'desk', input: NOTE_INPUT, targets: { pane: 'pane' },
+        description: 'Use it to show a note as plain text, with no colour, in its own tab only. The text stays as it is. The result has the mode in force and the ones the file offers.', when: 'note.modes' },
+      { command: 'note.mode.formatted', title: 'Nota: modo Formatado', category: NOTE, icon: 'note-pencil', scope: 'desk', input: NOTE_INPUT, targets: { pane: 'pane' },
+        description: 'Use it to show a note as text with colours, in its own tab only. The text stays as it is. The result has the mode in force and the ones the file offers.', when: 'note.modes' },
+      { command: 'note.mode.rich', title: 'Nota: modo Rico', category: NOTE, icon: 'note-pencil', scope: 'desk', input: NOTE_INPUT, targets: { pane: 'pane' },
+        description: 'Use it to show a markdown note drawn as a document, in its own tab only. The text stays as it is. The result has the mode in force and the ones the file offers.', when: 'note.markdown' },
       {
         command: 'note.language', title: 'Nota: escolher linguagem', category: NOTE, icon: 'code', when: 'focus == editor',
         description: 'Use it to set the language one note is coloured and edited as; every pane of the same file follows.',
@@ -101,7 +120,8 @@ export const manifest: ExtensionManifest = {
       },
       { command: 'note.outline', title: 'Nota: sumário', category: NOTE, icon: 'list-bullets', keepKeyWhenUnavailable: true, when: 'note.markdown' },
       { command: 'note.outline.dock', title: 'Nota: fixar ou desafixar o sumário', category: NOTE, icon: 'sidebar-simple', when: 'note.markdown' },
-      { command: 'note.mode.cycle', title: 'Nota: alternar modo', category: NOTE, icon: 'note-pencil', when: 'note.modes' },
+      { command: 'note.mode.cycle', title: 'Nota: alternar modo', category: NOTE, icon: 'note-pencil', scope: 'desk', input: NOTE_INPUT, targets: { pane: 'pane' },
+        description: 'Use it to take a note to the next of its modes, in its own tab only. The text stays as it is. The result has the mode in force and the ones the file offers.', when: 'note.modes' },
       // Find in a markdown note (the bar of note-find.ts). A code file keeps these keys for Monaco's own find: with no markdown note they pass.
       { command: 'note.find', title: 'Nota: localizar', category: NOTE, icon: 'magnifying-glass', keepKeyWhenUnavailable: true, when: 'note.markdown' },
       { command: 'note.find.next', title: 'Nota: próximo resultado', category: NOTE, icon: 'caret-down', keepKeyWhenUnavailable: true, when: 'note.markdown' },

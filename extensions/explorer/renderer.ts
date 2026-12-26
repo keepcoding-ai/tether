@@ -33,7 +33,7 @@ export function activate(ui: TetherUi): IDisposable[] {
   ui.test.expose('explorerWatch', () => view?.watchStats())
   // The e2e calls the write channels directly to prove main's guard refuses what the view would never ask.
   const ipc = ui.ipc<ExplorerChannels>()
-  const acts = explorerActs(ui, ipc)
+  const acts = explorerActs(ui, ipc, path => view?.reveal(path))
   // Main holds disk watchers only while a view of the explorer is shown and the window is not hidden.
   const gate = new ActivityGate(active => ipc.send('setActive', active), document.visibilityState !== 'hidden')
   const onDocumentVisibility = (): void => gate.setDocument(document.visibilityState !== 'hidden')
@@ -68,7 +68,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     ui.commands.registerCommand('explorer.focus', () => { ui.pads.open(PAD); view?.focus() }),
     ui.commands.registerCommand('explorer.open-folder', withInput(acts['open-folder'], () => { ui.pads.open(PAD); return view?.pickFolder() })),
     // A caller that knows the file (a link's menu) passes its path; the palette and the chord reveal the active pane's file.
-    ui.commands.registerCommand('explorer.reveal', (_source, arg) => reveal(typeof arg === 'string' ? arg : undefined)),
+    ui.commands.registerCommand('explorer.reveal', withInput(acts.reveal, (_source, arg) => reveal(typeof arg === 'string' ? arg : undefined))),
     ui.commands.registerCommand('explorer.refresh', () => { ui.pads.open(PAD); view?.refresh() }),
     ui.commands.registerCommand('explorer.collapse-all', () => { ui.pads.open(PAD); view?.collapseAll() }),
     ...(['new-file', 'new-folder', 'rename', 'delete', 'new-pane'] as const).map(op =>

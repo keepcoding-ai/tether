@@ -61,7 +61,7 @@ export function assertPersonsActsAreOfTheHouse(infos: readonly FunctionInfo[]): 
 }
 
 /** A declaration tetherd takes, that says when to use it and leaves no field of an owned thing out of `targets`. */
-export function assertDeclared(info: FunctionInfo, targets: Readonly<Record<string, string>> | undefined, scope: 'desk' | 'house'): void {
+export function assertDeclared(info: FunctionInfo, targets: Readonly<Record<string, string>> | undefined, scope: 'desk' | 'house' | 'person'): void {
   assert.equal(unknownShape(info.input), undefined, info.id)
   assert.equal(info.undeclaredInput, undefined, info.id)
   assert.match(info.description, /^[A-Z][^"]*\buse it\b|^Use it /i, info.id)

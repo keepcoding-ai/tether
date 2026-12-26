@@ -4,7 +4,8 @@ import type { TetherUi } from '../../app/renderer/ext-api.ts'
 import type { JsonSchema } from '../../app/shared/functions.ts'
 import { isNotePrefValue, NOTE_PREFS, notePrefsFor, type NotePrefId, type NotePrefs } from '../../app/shared/note-prefs.ts'
 import type { NoteRead } from '../../app/shared/api.ts'
-import { titledNoteName } from '../../app/shared/notes.ts'
+import { titledNoteName, type NoteMode } from '../../app/shared/notes.ts'
+import { isPreviewablePath } from '../../app/shared/preview.ts'
 import { inputOf, optionalText, pathOf, textOf, type AgentInput } from '../command-input.ts'
 
 /** What the acts ask of a note's pane (app/renderer/note-panel.ts). */
@@ -32,6 +33,11 @@ export interface ActedNote {
   setLanguage(id: string | undefined): void
   setPrefOverride<K extends NotePrefId>(id: K, value: NotePrefs[K] | undefined): void
   effectivePrefs(): NotePrefs
+  /** The modes the file offers, and the one in force. */
+  modes(): readonly NoteMode[]
+  mode(): NoteMode
+  setMode(mode: NoteMode): void
+  cycleMode(): void
 }
 
 export interface NoteActDeps {
@@ -45,11 +51,26 @@ export interface NoteActDeps {
   openOnDesk(path: string, deskId: string): { id: string } | undefined
   /** Saves the note at `path`, which becomes its file; answers why not. */
   saveAs(pane: string, path: string): Promise<string | undefined>
+  /** The desk a pane is in. */
+  deskOf(pane: string): string | undefined
+  /** The file of a preview's pane. */
+  previewFile(pane: string): string | undefined
+  /** The preview, and the note, of a file on that desk; one on another desk is not told. */
+  previewOn(path: string, deskId: string): string | undefined
+  noteOn(path: string, deskId: string): string | undefined
+  /** Opens a preview in the group of `reference`, behind, or to its right; the desk's active pane and the keyboard stay. */
+  openPreview(path: string, deskId: string, reference: string, side: boolean): { id: string } | undefined
   /** The languages the editor knows. */
   languages(): readonly string[]
 }
 
 const PANE: JsonSchema = { type: 'string', minLength: 1, description: 'The pane id of the note.' }
+
+export const NOTE_INPUT = inputOf(['pane'], { pane: PANE })
+export const PREVIEW_INPUT = inputOf(['pane', 'desk'], { pane: PANE, desk: { type: 'string', minLength: 1, description: 'The id of the desk the note is on.' } })
+export const SOURCE_INPUT = inputOf(['pane', 'desk'], {
+  pane: { type: 'string', minLength: 1, description: 'The pane id of the preview.' }, desk: { type: 'string', minLength: 1, description: 'The id of the desk the note opens on.' },
+})
 
 export const LANGUAGE_INPUT = inputOf(['pane', 'language'], {
   pane: PANE, language: { type: ['string', 'null'], minLength: 1, description: 'The id of the language ("typescript", "markdown", "plaintext"), or null for the one the file name says.' },
@@ -104,7 +125,66 @@ export function noteActs(ui: Pick<TetherUi, 'panes'>, deps: NoteActDeps) {
     return noteOf(input)
   }
 
+  const preview = (side: boolean) => (input: AgentInput): unknown => {
+    const pane = textOf(input, 'pane')
+    const desk = textOf(input, 'desk')
+    const n = deps.note(pane)
+    if (!n) throw new Error(`there is no note in a pane "${pane}"`)
+    if (deps.deskOf(pane) !== desk) throw new Error(`the note of the pane "${pane}" is not on the desk "${desk}"`)
+    if (!isPreviewablePath(n.path)) throw new Error(`"${n.path}" has no preview: only markdown, HTML and SVG files do`)
+    const existing = deps.previewOn(n.path, desk)
+    if (existing !== undefined) return { path: n.path, pane: existing, opened: false }
+    const born = deps.openPreview(n.path, desk, pane, side)
+    if (!born) throw new Error(`the desk "${desk}" takes no preview`)
+    return { path: n.path, pane: born.id, opened: true }
+  }
+
+  const inMode = (change: (n: ActedNote) => void) => async (input: AgentInput): Promise<unknown> => {
+    const n = await readNoteOf(input)
+    change(n)
+    return { pane: n.id, mode: n.mode(), modes: [...n.modes()] }
+  }
+  const setMode = (mode: NoteMode) => inMode(n => {
+    if (!n.modes().includes(mode)) throw new Error(`"${n.path}" does not offer that mode; it offers ${n.modes().join(', ')}`)
+    n.setMode(mode)
+  })
+
   return {
+    preview: preview(false),
+    previewSide: preview(true),
+
+    source(input: AgentInput): unknown {
+      const pane = textOf(input, 'pane')
+      const desk = textOf(input, 'desk')
+      const path = deps.previewFile(pane)
+      if (path === undefined) throw new Error(`there is no preview in a pane "${pane}"`)
+      if (!isPreviewablePath(path)) throw new Error(`"${path}" has no text to open`)
+      const existing = deps.noteOn(path, desk)
+      if (existing !== undefined) return { path, pane: existing, opened: false }
+      const born = deps.openOnDesk(path, desk)
+      if (!born) throw new Error(`the desk "${desk}" does not exist or takes no note`)
+      return { path, pane: born.id, opened: true }
+    },
+
+    async save(input: AgentInput): Promise<unknown> {
+      const n = await readNoteOf(input)
+      const wasDirty = n.dirty
+      // Clean, the editor takes in what is on the disk; with text pending, the save itself looks at the disk before it writes.
+      if (!wasDirty) await n.onExternalChange()
+      const saved = !n.conflictOpen && await n.settle()
+      if (n.conflictOpen) throw new Error(`"${n.path}" changed outside tether while the note held text not saved: nothing was written over it, and the person has to choose a version`)
+      if (!saved) throw new Error(`the note was not saved, and its text is still in the editor: ${n.lastError ?? 'it changed while it was being saved'}`)
+      return { pane: n.id, path: n.path, saved: true, wrote: wasDirty }
+    },
+
+    modeRaw: setMode('raw'),
+    modeFormatted: setMode('formatted'),
+    modeRich: setMode('rich'),
+    modeCycle: inMode(n => {
+      if (n.modes().length < 2) throw new Error(`"${n.path}" has one mode only`)
+      n.cycleMode()
+    }),
+
     async create(input: AgentInput): Promise<unknown> {
       const desk = textOf(input, 'desk')
       const title = optionalText(input, 'title')

@@ -68,7 +68,7 @@ export interface PaletteRow {
   /** Unique in the list; what `open` gets. */
   id: string
   title: string
-  /** An icon name of icons.ts. */
+  /** An icon name of app/renderer/icons.ts. */
   icon: string
   /** Beside the title; the typed text finds the row by it too (an agent's desk). */
   detail?: string

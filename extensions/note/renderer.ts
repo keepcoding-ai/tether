@@ -324,9 +324,11 @@ export function activate(ui: TetherUi): IDisposable[] {
   const fragmentParams = (path: string, kind: string, fragment: string | undefined): Record<string, unknown> | undefined =>
     fragment && kind === 'html' ? withPreview(undefined, { path, kind, fragment }) : undefined
 
+  const previewKindFor = (path: string): 'html' | 'image' | 'md' => (isHtmlPath(path) || isPdfPath(path) ? 'html' : isImagePath(path) ? 'image' : 'md')
+
   /** The preview of `path`, in the group of `reference` or beside it; an existing one is brought forward instead. */
   function showPreview(path: string, opts: { side: boolean; reference?: string; deskId?: string; front?: boolean; quiet?: boolean; fragment?: string }): IDockviewPanel | undefined {
-    const kind = isHtmlPath(path) || isPdfPath(path) ? 'html' : isImagePath(path) ? 'image' : 'md'
+    const kind = previewKindFor(path)
     const key = path.toLowerCase()
     const existing = [...previews.values()].find(p => p.kind === kind && p.path.toLowerCase() === key)
     if (existing) {
@@ -600,6 +602,18 @@ export function activate(ui: TetherUi): IDisposable[] {
       })
       return asked.why
     },
+    deskOf: pane => ui.panes.deskOf(pane),
+    previewFile: pane => previews.get(pane)?.path,
+    previewOn: (path, deskId) => previewsOf(path).find(p => p.kind === previewKindFor(path) && ui.panes.deskOf(p.id) === deskId)?.id,
+    noteOn: (path, deskId) => [...notes.values()].find(n => n.path.toLowerCase() === path.toLowerCase() && ui.panes.deskOf(n.id) === deskId)?.id,
+    openPreview: (path, deskId, reference, side) => {
+      const options = previewPaneOptions(newPreviewPanelId(), path, previewKindFor(path), undefined)
+      const born = side
+        ? ui.panes.openOnDesk({ ...options, position: { referencePanel: reference, direction: 'right' } }, deskId)
+        : ui.panes.openOnDesk(options, deskId, { reference })
+      if (born) ui.layout.scheduleSave()
+      return born
+    },
     languages: () => languageChoices(monaco.languages.getLanguages().map(l => l.id)),
   })
   subs.push(
@@ -607,10 +621,10 @@ export function activate(ui: TetherUi): IDisposable[] {
     ui.commands.registerCommand('note.write', withInput(acts.write, () => {})),
     ui.commands.registerCommand('note.read', withInput(acts.read, () => {})),
     ui.commands.registerCommand('note.open', withInput(acts.open, () => openNote())),
-    ui.commands.registerCommand('markdown.preview', () => { openPreview({ side: false }) }),
-    ui.commands.registerCommand('markdown.preview.side', () => { openPreview({ side: true }) }),
-    ui.commands.registerCommand('markdown.source', () => { const a = activeId(); if (a && previews.has(a)) openPreviewSource(a) }),
-    ui.commands.registerCommand('note.save', () => { const id = activeNoteId(); return id ? notes.get(id)?.save() : undefined }),
+    ui.commands.registerCommand('markdown.preview', withInput(acts.preview, () => { openPreview({ side: false }) })),
+    ui.commands.registerCommand('markdown.preview.side', withInput(acts.previewSide, () => { openPreview({ side: true }) })),
+    ui.commands.registerCommand('markdown.source', withInput(acts.source, () => { const a = activeId(); if (a && previews.has(a)) openPreviewSource(a) })),
+    ui.commands.registerCommand('note.save', withInput(acts.save, () => { const id = activeNoteId(); return id ? notes.get(id)?.save() : undefined })),
     ui.commands.registerCommand('note.save-as', withInput(acts.saveAs, () => saveNoteAs())),
     ui.commands.registerCommand('note.minimap', () => { const n = notes.get(activeNoteId() ?? ''); n?.setMinimapOverride(!n.minimapEnabled()) }),
     ui.commands.registerCommand('note.line-numbers', () => { const n = notes.get(activeNoteId() ?? ''); n?.setLineNumbersOverride(!n.lineNumbersEnabled()) }),
@@ -623,16 +637,16 @@ export function activate(ui: TetherUi): IDisposable[] {
     ui.commands.registerCommand('note.collapse-frontmatter', () => toggleOwnPref('collapseFrontmatter')),
     ui.commands.registerCommand('note.prefs', withInput(acts.prefs, () => notes.get(activeNoteId() ?? '')?.openPrefsBox())),
     ui.commands.registerCommand('note.prefs.reset', () => notes.get(activeNoteId() ?? '')?.resetPrefs()),
-    ui.commands.registerCommand('note.mode.raw', () => notes.get(activeNoteId() ?? '')?.setMode('raw')),
-    ui.commands.registerCommand('note.mode.formatted', () => notes.get(activeNoteId() ?? '')?.setMode('formatted')),
-    ui.commands.registerCommand('note.mode.rich', () => notes.get(activeNoteId() ?? '')?.setMode('rich')),
+    ui.commands.registerCommand('note.mode.raw', withInput(acts.modeRaw, () => notes.get(activeNoteId() ?? '')?.setMode('raw'))),
+    ui.commands.registerCommand('note.mode.formatted', withInput(acts.modeFormatted, () => notes.get(activeNoteId() ?? '')?.setMode('formatted'))),
+    ui.commands.registerCommand('note.mode.rich', withInput(acts.modeRich, () => notes.get(activeNoteId() ?? '')?.setMode('rich'))),
     ui.commands.registerCommand('note.language', withInput(acts.language, () => notes.get(activeNoteId() ?? '')?.openLanguageBox())),
     ui.commands.registerCommand('note.outline', () => notes.get(activeNoteId() ?? '')?.toggleOutline()),
     ui.commands.registerCommand('note.outline.dock', () => notes.get(activeNoteId() ?? '')?.toggleOutlineDock()),
     ui.commands.registerCommand('note.find', () => notes.get(activeNoteId() ?? '')?.openFind()),
     ui.commands.registerCommand('note.find.next', () => notes.get(activeNoteId() ?? '')?.findNext()),
     ui.commands.registerCommand('note.find.prev', () => notes.get(activeNoteId() ?? '')?.findPrev()),
-    ui.commands.registerCommand('note.mode.cycle', () => notes.get(activeNoteId() ?? '')?.cycleMode()),
+    ui.commands.registerCommand('note.mode.cycle', withInput(acts.modeCycle, () => notes.get(activeNoteId() ?? '')?.cycleMode())),
   )
 
   // ---------- chooser items ----------
