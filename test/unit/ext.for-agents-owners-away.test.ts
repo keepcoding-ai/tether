@@ -117,6 +117,16 @@ describe('what is shown', () => {
     const f = readFacts(appWith({ desks: [{ id: 'd1', name: 'Site', panes: [], agent: true }, { id: 'd2', name: 'Loja', panes: [], agent: true }], objects: [['desk', 'd2', 'owner', own('K')]] }).ui)
     assert.equal(labels(deskMenu(f, 'd1')).includes('Dar a ele aqui'), false)
   })
+  test('a being that commands there: only the words, also with the same being here, and the click does nothing: nobody gives to a being on this screen', async () => {
+    const id = 'being-kai'
+    awayOwners.set(awayFrom({ desks: { Site: { owner: id, off: { type: false } } }, panes: { solta: own(id) }, names: { [id]: 'Kai' } }))
+    const app = appWith({ objects: [['pane', id, 'being', { name: 'Kai' }]] })
+    const f = readFacts(app.ui)
+    assert.deepEqual(labels(deskMenu(f, 'd1')), ['# Na outra máquina, quem comanda é Kai.', 'Dar a mesa a um agente…'])
+    assert.deepEqual(labels(paneMenu(f, 'solta')).slice(0, 2), ['# Na outra máquina, quem comanda é Kai.', 'Dar esta guia a um agente…'])
+    for (const t of [DESK, PANE]) await giveAway(app.ui, t)
+    assert.deepEqual([app.asked, app.log], [[], []])
+  })
   test('the pad says it with a button of the keyboard and a whole name; its click asks', async () => {
     awayOwners.set(awayFrom(SITE))
     const app = appWith({ answer: () => 'cancel' })

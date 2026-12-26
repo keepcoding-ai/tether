@@ -15,6 +15,7 @@ import type { Inventory, Ownership } from '../../extensions/for-agents/rules.ts'
 import { AWAY_EVENT, AWAY_REQUEST, LIMITS, NOTHING_AWAY, ownersDoc, ownersPath, type AwayState } from '../../extensions/for-agents/travel-rules.ts'
 import type { ExtensionEntry } from '../../extensions/types.ts'
 import type { AgentAdapter, LaunchPlan } from '../../src/agents/types.ts'
+import { askerRefusal } from '../../src/daemon/asker-guard.ts'
 import { DoorHost } from '../../src/daemon/door/host.ts'
 import type { DoorAttention, DoorSlots } from '../../src/daemon/door/types.ts'
 import { DaemonClient } from '../../src/daemon/client.ts'
@@ -89,7 +90,7 @@ describe('the owners of the other machine, in a real tetherd', () => {
         return w.disposables
       },
     }
-    door = new DoorHost({ log: (x) => logs.push(x) })
+    door = new DoorHost({ log: (x) => logs.push(x), beings: true })
     const host = new DaemonExtensionHost({ home, log: (x) => logs.push(x), door, extensions: [entry], settings: { get: () => setting, onDidChange: (l) => { heardSetting.add(l); return { dispose: () => { heardSetting.delete(l) } } } } })
     host.activate()
     daemon = await startDaemon({ home, pipe: uniquePipe(home), memoryIntervalMs: 0, readyFallbackMs: 300, minAgentAgeMs: 0, adapters: { soul: fakeAdapter(home) }, door, transformPlan: host.transformPlan, onSlot: host.emitSlot, log: (x) => logs.push(x) })
@@ -252,6 +253,43 @@ describe('the owners of the other machine, in a real tetherd', () => {
     }
     assert.deepEqual(objects(), before)
     assert.equal(({} as Record<string, unknown>).owner, undefined)
+  })
+
+  test('a being that owns: it goes by its id and name alone, and a pass its own act asks says everybody\'s things, not only what it sees', async () => {
+    const { being } = await door.beings!.registry.add('Kai')
+    assert.equal(door.isolated(being.id), true)
+    await appSet('pane', p2, 'owner', own(K))
+    await rec.client.request({ t: 'desk-map', map: { ...mapOf([p1], 'Loja'), desks: [...mapOf([p1], 'Loja').desks, { id: 'desk-9', name: 'De Kai', kind: 'queue', agent: true, panes: [] }] } })
+    await door.objects.set(EXT_ID, 'pane', being.id, 'being', { name: 'Kai' })
+    await fa.store.bornDesk('desk-9', being.id)
+    await quiet()
+    await door.within(being.id, () => {
+      assert.equal(slots.get(p2), undefined, 'out of its sight')
+      return door.objects.set(EXT_ID, 'desk', 'desk-9', 'inventory', { type: false })
+    })
+    await quiet()
+    const doc = JSON.parse(await m.synced.readText(ownersPath('b')))
+    assert.deepEqual(doc.mesas.map((x: { nome: string; dono: unknown }) => [x.nome, x.dono]), [['De Kai', { id: being.id, nome: 'Kai' }], ['Loja', { id: K, nome: 'Knot, agora com outro título' }]])
+    assert.deepEqual(doc.guias.map((x: { id: string }) => x.id), [p2])
+    assert.deepEqual(doc.mesas[0].desligado, ['type'], 'the pass is the one its act asked')
+  })
+
+  test('a being of the other machine, registered here too: shown, and it reaches and commands nothing', async () => {
+    const { being } = await door.beings!.registry.add('Lia')
+    const before = objects()
+    const told = delivered.length
+    await arrive(a, docOf({ desk: 'Loja', owner: being.id, name: 'Lia', panes: { [p1]: own(being.id) } }))
+    const s = await shown('the being', (x) => x.desks.some((d) => d.owner.id === being.id))
+    assert.deepEqual([s.desks.find((d) => d.name === 'Loja')?.owner, s.panes.find((p) => p.id === p1)?.owner], [{ id: being.id, name: 'Lia' }, { id: being.id, name: 'Lia' }])
+    await quiet()
+    assert.deepEqual([objects(), delivered.length], [before, told])
+    assert.equal(ownsDesk(fa.store, being.id, 'desk-3'), false)
+    assert.equal(door.within(being.id, () => slots.get(p1)), undefined, 'the pane is still out of its sight')
+  })
+
+  test('a pane that comes from an isolated being asks no extension anything', () => {
+    const msg = { t: 'ext-request', ext: EXT_ID, name: AWAY_REQUEST }
+    assert.equal(askerRefusal({ who: 'agent', slotId: K }, msg, () => 'ok', true), 'person-only')
   })
 })
 
