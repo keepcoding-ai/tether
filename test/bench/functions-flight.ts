@@ -473,12 +473,16 @@ async function flight(): Promise<void> {
     await sleep(1_500)
     const before = await deskIds()
     const seen: string[] = []
-    for (const [words, title] of [['fechar mesa', ': Fechar mesa…'], ['hibernar guia', ': Hibernar guia'], ['próxima mesa', ': Próxima mesa']] as const) {
+    for (const [words, title] of [['fechar mesa', ': Fechar mesa…'], ['hibernar guia', ': Hibernar guia'], ['recolher expandir quadro', ': Recolher ou expandir o quadro']] as const) {
       const fn = await reach(words, (i, t) => i.id.startsWith('command.') && t.endsWith(title))
       const r = await tool('run', { id: fn.id }, guest)
       need(r.error && r.data.code === 'other-desk', `${fn.id}: ${short(r.data)}`)
       seen.push(fn.id)
     }
+    // Of the scope `house`: for guest there is no such function.
+    const next = await reach('próxima mesa', (i, t) => i.id.startsWith('command.') && t.endsWith(': Próxima mesa'))
+    const nextDesk = await tool('run', { id: next.id }, guest)
+    need(nextDesk.error && nextDesk.data.code === 'unknown-function', `${next.id} by guest: ${short(nextDesk.data)}`)
     need(await page!.locator('dialog[open]').count() === 0, 'a box opened')
     need((await deskIds()).join() === before.join(), 'the desks changed')
     // The being of total reach acts on whichever desk is on the screen, also right after the person changes it.
@@ -497,7 +501,7 @@ async function flight(): Promise<void> {
     const raced = await tool('run', { id: details.id })
     // `unavailable` is the command's own answer when the desk that came has no active pane.
     need(!raced.error || raced.data.code === 'unavailable', `just after the person changed desks: ${short(raced.data)}`)
-    return `other-desk for guest: ${seen.join(', ')}; with an arg, ${details.id}: undeclared-input for guest, runs for bench; by bench on its own desk: ${own.outcome}, right after the person left it: ${raced.error ? raced.data.code : raced.data.output.outcome}`
+    return `other-desk for guest: ${seen.join(', ')}; ${next.id}: unknown-function for guest; with an arg, ${details.id}: undeclared-input for guest, runs for bench; by bench on its own desk: ${own.outcome}, right after the person left it: ${raced.error ? raced.data.code : raced.data.output.outcome}`
   })
 
   await step('o. a being without the house', 30_000, async () => {
@@ -527,13 +531,13 @@ async function flight(): Promise<void> {
     return `${total} functions for it; ${ofHouse.length} of the house answer as an invented id in describe and run; ${trace.length} refusals logged, as: ${short(trace[0]!.replace(/^\S+ \[\d+\] /, ''), 120)}`
   })
 
-  /** What the person has in front of her: the desk, the active pane and where her keyboard is. */
+  /** What the person has in front of her, by identity and never by a name: the desk, the active pane and where her keyboard is. */
   const screen = (): Promise<Record<'desk' | 'pane' | 'focus', string>> => page!.evaluate(() => {
     const at = document.activeElement
     const slot = at?.closest('[data-slot]')?.getAttribute('data-slot')
     return {
       desk: window.__tether.activeDesk(), pane: window.__tether.activeId() ?? 'none',
-      focus: at ? `${at.tagName.toLowerCase()}${at.id ? `#${at.id}` : ''}${at.getAttribute('aria-label') ? ` "${at.getAttribute('aria-label')}"` : ''}${slot ? ` of ${slot}` : ''}` : 'none',
+      focus: !at ? 'none' : at.id ? `#${at.id}` : slot ? `${at.tagName.toLowerCase()} of ${slot}` : at.tagName.toLowerCase(),
     }
   })
   const watched: string[] = []
@@ -607,7 +611,6 @@ async function flight(): Promise<void> {
 
   await step('p4. the screen of the person does not move', 38_000, async () => {
     need(ownDesk && slotId, 'there is no desk or pane of bench: see f and g')
-    await personOnHers()
     const onOwn = (): Promise<number> => page!.evaluate(id => window.__tether.slots().filter(s => window.__tether.deskOf(s.slotId) === id).length, ownDesk)
     const shell = { desk: ownDesk, folder: run, engine: 'shell' }
     const failed: string[] = []
@@ -616,16 +619,17 @@ async function flight(): Promise<void> {
       ['novo quadro', ': Novo quadro…', shell],
       ['novo painel borda quadro', ': Novo painel na borda do quadro…', { ...shell, beside: slotId }],
     ] as [string, string, Json][]) {
-      const fn = await reach(words, (i, t) => i.id.startsWith('command.') && t.endsWith(title))
-      const before = await onOwn()
       try {
+        await personOnHers() // each act is measured from her pane, wherever the one before left her
+        const fn = await reach(words, (i, t) => i.id.startsWith('command.') && t.endsWith(title))
+        const before = await onOwn()
         await watching(fn.id, async () => {
           await call(fn, input)
           await settled(`one more pane on the desk of bench after ${fn.id}`, async () => (await onOwn()) === before + 1, 7_000)
         })
-      } catch (e) { failed.push((e as Error).message) }
+      } catch (e) { failed.push(`${title.slice(2)}: ${(e as Error).message}`) }
     }
-    need(moved.length === 0 && failed.length === 0, [...moved, ...failed].join('; '))
+    need(moved.length === 0 && failed.length === 0, `${[...moved, ...failed].join('; ')}; watched: ${watched.join(', ')}`)
     return `desk, active pane and focus stayed through ${watched.join(', ')}`
   })
 
@@ -636,7 +640,7 @@ async function flight(): Promise<void> {
     const boxes = (): Promise<number> => page!.locator('dialog[open]').count()
     const seen: string[] = []
     let waited = true
-    for (const [words, title] of [['fechar mesa', ': Fechar mesa…'], ['criar canal', ': Criar canal…']] as const) {
+    for (const [words, title] of [['fechar mesa', ': Fechar mesa…'], ['novo painel', ': Novo painel…']] as const) {
       const fn = await reach(words, (i, t) => i.id.startsWith('command.') && t.endsWith(title))
       const before = await boxes()
       const at = Date.now()
