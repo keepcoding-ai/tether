@@ -89,7 +89,7 @@ describe('for-agents: the verbs of the owner (X3)', () => {
       { id: 'command', label: 'Comandos' }, { id: 'type', label: 'Digitar' }, { id: 'keys', label: 'Teclar' },
     ],
     launchArgs: (req) => { seen.launch.push(req); return { value: ['--model', req.model ?? ''], proven: req.effort === undefined } },
-    boot: async (ctx) => { seen.boot.push(ctx.target.paneId); await bootHold },
+    boot: async (ctx) => { seen.boot.push(ctx.target.paneId); await bootHold; return 'prompt' },
     send: async (ctx, text) => { await ctx.write([{ data: text }, { data: '\r', waitMs: 20 }]); return { value: undefined, proven: true } },
     interrupt: async (ctx) => { await ctx.keys(['esc']); return { value: { stopped }, proven: true } },
     detect: async () => detected,

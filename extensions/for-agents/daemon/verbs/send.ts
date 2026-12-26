@@ -13,7 +13,7 @@ import { EXT_ID } from '../../manifest.ts'
 import { buildContext } from '../context.ts'
 import { signature } from '../owner.ts'
 import { conductorRegistry, type Conductor, type ConductorContext, type ConductorTarget } from '../../conductor-api.ts'
-import { awakeTarget, commanded, conductorFor, GUIA_PROP, ok, optFlag, paneName, refuse, touch, wantString, type VerbDef, type VerbDeps } from './common.ts'
+import { awakeTarget, commanded, conductorFor, GUIA_PROP, ok, optFlag, paneName, refuse, refuseWhileOpening, touch, wantString, type VerbDef, type VerbDeps } from './common.ts'
 
 /** Delivers `body` to a pane in the owner's envelope; the receipt as the verb's data. */
 export async function deliverAsOwner(deps: VerbDeps, caller: VerbCaller, paneId: string, body: string): Promise<Record<string, unknown>> {
@@ -101,7 +101,8 @@ async function sendOn(deps: VerbDeps, caller: VerbCaller, paneId: string, target
   if (!raw) {
     // The core's `pathOf` already says 'terminal' only for a pane held, alive, out of a turn, with nothing waiting for an answer
     // and the person free (the delivery's own four conditions); the screen's veto is added here: no card or dialog showing.
-    if (deps.api.delivery.pathOf(paneId) === 'terminal' && (await idleOnScreen(target, ctx))) {
+    // A pane that is opening takes it in its queue, behind the brief.
+    if (!deps.openings?.has(paneId) && deps.api.delivery.pathOf(paneId) === 'terminal' && (await idleOnScreen(target, ctx))) {
       const typed = await typeThroughConductor(deps, caller, paneId, conductor, ctx, text)
       if (typed) return typed
     }
@@ -113,6 +114,7 @@ async function sendOn(deps: VerbDeps, caller: VerbCaller, paneId: string, target
     if (data.unsent) refuse('unsent', `o texto ficou na caixa de ${paneName(deps, paneId)} sem o Enter (a guia mudou de mãos ou o usuário digitou); não foi enviado`, { id: data.id })
     return ok(`Mensagem ${String(data.state)} para ${paneName(deps, paneId)}.`, data)
   }
+  refuseWhileOpening(deps, paneId)
   const r = await conductor.send!(ctx, text)
   touch(deps, paneId, caller.slotId, 'send')
   return ok(`Texto digitado em ${paneName(deps, paneId)}.`, { state: 'typed', raw: true }, r.proven)

@@ -18,6 +18,8 @@ import { createScreenReaders } from '../screen/index.ts'
 import type { WriteGate } from './guard.ts'
 import { markBeing } from './owner.ts'
 import type { OwnershipStore } from './ownership.ts'
+import type { OpeningClock } from '../opening.ts'
+import { Openings } from './opening.ts'
 import type { WithYou } from './with-you.ts'
 import { requestVerb } from './verbs/request.ts'
 import { answerVerb } from './verbs/answer.ts'
@@ -47,7 +49,7 @@ import { typeVerb } from './verbs/type.ts'
 import { wakeVerb } from './verbs/wake.ts'
 
 /** What the verbs need of the extension's wiring (the `store` and `gate` of `wire`). */
-export interface VerbsWiring { store: OwnershipStore; gate: WriteGate; withYou?: WithYou }
+export interface VerbsWiring { store: OwnershipStore; gate: WriteGate; withYou?: WithYou; openingClock?: OpeningClock }
 
 /** The contract's table 3.1, in order; computer after restart; hibernate, suspend, wake and move after it; give-desk after give; compact after context; label and labels last. */
 export const AGENT_VERBS: readonly VerbDef[] = [
@@ -93,7 +95,8 @@ export function registerVerbs(api: VerbApi & Pick<TetherDaemon, 'verbs' | 'onSlo
   const readers = createScreenReaders({ joinWrapped: false })
   const pending = new PendingCommands()
   const sleep = new SleepBridge(api)
-  const deps: VerbDeps = { api, store: wiring.store, gate: wiring.gate, readers, pending, sleep, ...(wiring.withYou ? { withYou: wiring.withYou } : {}) }
+  const openings = new Openings(wiring.openingClock)
+  const deps: VerbDeps = { api, store: wiring.store, gate: wiring.gate, readers, pending, sleep, openings, ...(wiring.withYou ? { withYou: wiring.withYou } : {}) }
   pending.bind(deps)
   const out: IDisposable[] = [
     sleep.listen(),
@@ -101,6 +104,7 @@ export function registerVerbs(api: VerbApi & Pick<TetherDaemon, 'verbs' | 'onSlo
     api.onSlot((ev) => { if (ev.kind === 'removed') readers.drop(ev.slot.slotId) }),
     api.slots.onState((s) => { if (s.turn !== 'busy' && pending.count(s.slotId) > 0) void pending.flush() }),
     pending.dispose(),
+    openings.dispose(),
     toDisposable(() => readers.dispose()),
   ]
   const all = [...AGENT_VERBS.map((def) => ({ ns: VERB_NS, def })), ...DESK_VERBS.map((def) => ({ ns: DESK_VERB_NS, def }))]

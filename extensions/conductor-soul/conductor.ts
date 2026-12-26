@@ -8,6 +8,7 @@
 import { join } from 'node:path'
 import type { SlotState } from '../../src/daemon/protocol.ts'
 import { ConductError, type Conductor, type ConductorContext, type ConductorTarget, type Detected, type LastAnswer, type Proven } from '../for-agents/conductor-api.ts'
+import { untilPrompt, type OpeningEnd, type OpeningWatch } from '../for-agents/opening.ts'
 import { readSoulScreen, type ParsedOption, type Seen } from './screen.ts'
 
 export const SOUL_CONDUCTOR_ID = 'soul'
@@ -16,8 +17,7 @@ const PASTE_START = '\x1b[200~'
 const PASTE_END = '\x1b[201~'
 const CTRL_U = '\x15'
 const ENTER_DELAY_MS = 130
-const BOOT_MAX_MS = 90_000
-const BOOT_POLL_MS = 300
+const BOOT_ANSWER_MS = 1000
 const INTERRUPT_POLL_MS = 250
 const INTERRUPT_MAX_MS = 6000
 /**
@@ -31,7 +31,6 @@ const SETTLE_POLL_MS = 200
 const SETTLE_RECENT_MS = 5000
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
-const asConduct = (e: unknown): e is ConductError => e instanceof ConductError
 
 async function seeScreen(ctx: ConductorContext): Promise<Seen> {
   return readSoulScreen((await ctx.screen()).screen)
@@ -140,33 +139,19 @@ export const soulConductor: Conductor = {
 
   /**
    * The first-open dialogs: the trust one (Enter on `Yes, I trust this folder`) and the profile one (Enter on the highlighted named
-   * profile; any other row is left to the person). Each is answered once, only with the whole dialog on the screen. Ends with the
-   * composer, the slot's end, or after BOOT_MAX_MS.
+   * profile; any other row is left to the person). Each is answered once, only with the whole dialog on the screen.
    */
-  async boot(ctx: ConductorContext): Promise<void> {
-    const deadline = Date.now() + BOOT_MAX_MS
+  boot(ctx: ConductorContext, watch?: OpeningWatch): Promise<OpeningEnd> {
     const answered = new Set<string>()
-    while (Date.now() < deadline) {
-      const slot = ctx.slot()
-      if (!slot || slot.status === 'exited' || slot.status === 'error') return
-      const seen = await seeScreen(ctx)
-      if (seen.kind === 'dialog') {
-        if (seen.dialog === 'profile' && !seen.onProfile) { ctx.log('boot: o diálogo de perfil não está num perfil nomeado; fica para a pessoa'); return }
-        if (!answered.has(seen.dialog)) {
-          try {
-            await ctx.keys(['enter'])
-            answered.add(seen.dialog)
-            ctx.log(`boot: diálogo ${seen.dialog === 'trust' ? 'de confiança' : 'de perfil'} respondido`)
-            await sleep(1000)
-          } catch (e) {
-            // The pane is not in the owner's desk yet (the app adds it a moment after `open`): try again.
-            if (!(asConduct(e) && e.code === 'not-commanded')) throw e
-          }
-        }
-      } else if (seen.kind === 'idle' || seen.kind === 'busy') return
-      await sleep(BOOT_POLL_MS)
-    }
-    ctx.log('boot: o prompt não apareceu a tempo')
+    return untilPrompt(ctx, async ({ screen }) => {
+      const seen = readSoulScreen(screen)
+      if (seen.kind === 'idle' || seen.kind === 'busy') return 'prompt'
+      if (seen.kind !== 'dialog' || answered.has(seen.dialog) || (seen.dialog === 'profile' && !seen.onProfile)) return undefined
+      await ctx.keys(['enter'])
+      answered.add(seen.dialog)
+      ctx.log(`boot: diálogo ${seen.dialog === 'trust' ? 'de confiança' : 'de perfil'} respondido`)
+      return { waitMs: BOOT_ANSWER_MS }
+    }, watch)
   },
 
   async send(ctx: ConductorContext, text: string): Promise<Proven<void>> {
