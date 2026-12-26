@@ -42,7 +42,7 @@ describe('the issue\'s tab', () => {
     assert.deepEqual(['channel', 'desk', 'used'].map(word), ['#obra, não existe nesta máquina', 'Site, não existe nesta máquina', '2 coisas em uso em outra máquina'])
     assert.equal(emptyOf(away).line, 'Quem dirige: Ana, não está nesta máquina.')
     assert.equal(headingOf(away), 'Dono: Ana, não está nesta máquina · para Bia, não está nesta máquina')
-    assert.deepEqual(issueQuote(away, 'x').to, undefined, 'a message is not addressed to a pane that is not here')
+    assert.deepEqual([issueQuote(sum()).card?.to, issueQuote(away).card?.to], ['a1', undefined], 'a message is not addressed to a pane that is not here')
     assert.equal(chipView({ view: 'channel' }, away, []), 'issue')
   })
 
@@ -56,6 +56,16 @@ describe('the issue\'s tab', () => {
     assert.ok(chan)
     assert.equal(chan.textContent, '#obra, não existe nesta máquina')
     assert.deepEqual([chan.dataset.pvChan, chan.dataset.pvMenu], [undefined, '1'])
+  })
+
+  test('the activity: an author of another machine says so, and is no link', async () => {
+    const r = await setupActs(new Scene('a'), { host: { agentLinks: { get: () => undefined, focus: () => false } } })
+    const line = { at: '2026-12-12T10:00:00.000Z', by: 'z1', byName: 'Zeca', act: 'set', text: 'mudou', n: 1 }
+    r.daemon.handler = (name) => (name === 'activity' ? [{ ...line, away: true }, line] : { acted: true })
+    r.el.querySelector('.is-more')!.fire('click', { clientX: 1, clientY: 1 })
+    r.menuRow('issues.activity').run()
+    await tick(); await tick()
+    assert.deepEqual(r.el.querySelectorAll('.is-al-b').map((b) => b.title), ['não está nesta máquina', 'não está mais aberto'])
   })
 
   test('the owner is changed here, also to the pane that has the same id by chance', async () => {

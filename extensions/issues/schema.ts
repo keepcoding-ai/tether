@@ -238,8 +238,8 @@ export const Issue = z.object({
 /** The front matter as the codec gives and takes it: flat, every value text or a list of texts. */
 export type FrontMatter = Record<string, string | string[]>
 
-/** The front matter's key of each property, in the order they are written. */
-const KEY: Record<Exclude<keyof Issue, 'extra' | 'pause' | 'visionChange' | 'deskName'>, string> = {
+/** The front matter's key of each property, in the order they are written. What is away is each machine's own reading of the issue, never written. */
+const KEY: Record<Exclude<keyof Issue, 'extra' | 'pause' | 'visionChange' | 'deskName' | 'away'>, string> = {
   id: 'id', number: 'number', title: 'title', owner: 'owner', ownerName: 'owner_name', to: 'to', toName: 'to_name',
   openedBy: 'opened_by', openedByName: 'opened_by_name', tags: 'tags', channel: 'channel', channelAt: 'channel_at', desk: 'desk', created: 'created', updated: 'updated', updatedBy: 'updated_by', updatedByName: 'updated_by_name',
   closedAt: 'closed', closedBy: 'closed_by', closedByName: 'closed_by_name', closedNote: 'closed_note', started: 'started',

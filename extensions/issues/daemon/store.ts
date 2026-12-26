@@ -99,7 +99,7 @@ export interface IssueRecord { issue: Issue; description: string; doc: ItemsDoc;
 /** The same after an act. An act that changed nothing has no entries, nothing changed and nothing removed. */
 export interface Acted extends IssueRecord { changed: ChangedItem[]; removed: string[]; entries: ActivityEntry[] }
 /** An entry as read back; `n` is its line in the file (1-based), the cursor of `before`. */
-export type ActivityRead = ActivityEntry & { n: number }
+export type ActivityRead = ActivityEntry & { n: number; /** Its author is an agent of another machine. */ away?: true }
 export interface BrokenFolder { id: string; reason: string }
 
 /** `file`: the attachment the act names, as the folder spells it ("" and undefined come as they were given). */

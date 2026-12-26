@@ -6,7 +6,9 @@ import { approvalFacts, noticesOf, quoted, USER } from '../rules.ts'
 import type { Issue } from '../schema.ts'
 import { closedInUseWords, endedByLines, endedWords } from '../used-rules.ts'
 import { issueRef, issueThe } from '../words.ts'
-import { heldAnswer, type IssuesCtx } from './ops.ts'
+import type { HoldClock } from './hold-clock.ts'
+import type { Notifier } from './notify.ts'
+import { heldAnswer } from './ops.ts'
 import type { ArrivedFacts, TellNews } from './synced/news.ts'
 
 /** The lines each agent of this machine gets of one issue. */
@@ -22,7 +24,10 @@ function linesOf({ issue, doc, entries: all }: ArrivedFacts): { slot: string; li
   return out
 }
 
-export const tellArrived = (ctx: Pick<IssuesCtx, 'notifier' | 'clock'>): TellNews => async (facts) => {
+/** What telling needs: `owes` says whether the lines were left behind. */
+export interface ArrivedPorts { notifier: Pick<Notifier, 'say' | 'owes'>; clock?: Pick<HoldClock, 'wake'> }
+
+export const tellArrived = (ctx: ArrivedPorts): TellNews => async (facts) => {
   const slots = new Map<string, { lines: string[]; issues: Map<string, Pick<Issue, 'id' | 'number'>> }>()
   for (const f of facts) for (const { slot, line } of linesOf(f)) {
     const to = slots.get(slot) ?? { lines: [], issues: new Map() }

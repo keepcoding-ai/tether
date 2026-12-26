@@ -767,7 +767,7 @@ export function openSyncedIssuesStore(opts: SyncedStoreOptions): SyncedIssuesSto
     async activity(id, q = {}) {
       await ready
       if (!memory.get(id)) await reading(id, () => undefined)
-      return readActivity(synced, activityDir(id), q)
+      return readActivity(synced, activityDir(id), machine, q)
     },
 
     async usesOf(workflow, o = {}) {

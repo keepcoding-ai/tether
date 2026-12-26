@@ -40,7 +40,7 @@ export type PauseAsk = Pick<ArgsOf<'suspend'>, 'reason' | 'back'>
 export interface ActResult { acted: boolean; summary: Summary; rev: number; items: ChangedItem[]; removed: string[] }
 /** `close` never refuses: it answers what stays open. */
 export interface CloseResult extends ActResult { open: { questions: Question[]; plan: PlanItem[]; deliverables: Deliverable[] } }
-export interface ActivityLine { at: string; by: string; byName: string; act: string; item?: string; text: string; n: number }
+export interface ActivityLine { at: string; by: string; byName: string; act: string; item?: string; text: string; n: number; /** Its author is an agent of another machine. */ away?: true }
 /** What became of the person's word to an agent: `unsent`, it is written in the agent's box and was not sent. */
 export interface Told { agent: string; name: string; state: 'inside' | 'typed' | 'queued' | 'dropped'; unsent?: true }
 export interface IssueLink { id: string; number: number; item?: string; url: string }

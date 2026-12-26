@@ -411,7 +411,7 @@ export class IssuePane {
     if (this.host.props) this.memory = this.host.props
     this.propBar = new PropBar({
       chip: (id, name) => this.chip(id, name),
-      chipKey: (id, name) => this.host.chipKey?.(id, name) ?? name,
+      chipKey: (id, name) => this.chipKey(id, name),
       goChannel: (x, y) => { if (this.flipRoom) this.flipTo('channel'); else this.acts?.channelMenu(x, y) },
       channelMenu: (x, y) => { this.acts?.channelMenu(x, y) },
       goSection: (section) => { this.goSection(section) },
@@ -487,7 +487,7 @@ export class IssuePane {
         setReview: (step, at) => this.host.client.setReview(this.issueId, step, at),
         talk: (agent, step) => { void acts.tellAgent(agent, step) },
       },
-      who: (id, name) => ({ key: this.host.chipKey?.(id, name) ?? name, build: () => this.identity(id, name) }),
+      who: (id, name) => ({ key: this.chipKey(id, name), build: () => this.identity(id, name) }),
       mountPlan: (root) => this.host.mountPlan({
         root, scroller: this.element, linkify: (t) => this.host.linkify(t),
         strips: this.strips, onMenu: (id, at) => { acts.itemMenu(id, at) },
@@ -889,7 +889,7 @@ export class IssuePane {
       const before = inLine ? this.right : this.view === 'channel' ? this.pnote : this.propBar.table
       if (this.propBar.bar.parentElement !== into || this.propBar.bar.nextSibling !== before) into.insertBefore(this.propBar.bar, before)
     }
-    const sig = JSON.stringify([head.turn, head.parts.map((p) => [p, 'whoId' in p && p.whoId !== undefined ? this.host.chipKey?.(p.whoId, p.who ?? '') : ''])])
+    const sig = JSON.stringify([head.turn, head.parts.map((p) => [p, 'whoId' in p && p.whoId !== undefined ? this.chipKey(p.whoId, p.who ?? '') : ''])])
     if (sig !== this.lineSig) {
       this.lineSig = sig
       // The turn is redone when its time passes, with nobody touching the tab: the keyboard on it stays on it.
@@ -1712,7 +1712,8 @@ export class IssuePane {
     const lines = all.map((l) => {
       const row = make('div', 'is-al')
       const by = make('b', 'is-al-b', nameOf(l.by, l.byName))
-      if (l.by && this.host.agentLinks) linkAgent(by, l.by, nameOf(l.by, l.byName), this.host.agentLinks)
+      if (l.away) by.title = AWAY.agent
+      else if (l.by && this.host.agentLinks) linkAgent(by, l.by, nameOf(l.by, l.byName), this.host.agentLinks)
       row.append(make('time', 'is-al-w', whenText(l.at, now)), by, make('span', 'is-al-t', l.text))
       return row
     })

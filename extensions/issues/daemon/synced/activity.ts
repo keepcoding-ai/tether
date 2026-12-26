@@ -1,6 +1,7 @@
 // The activity of an issue: one file per machine, which only that machine writes (`atividade/<machine>.jsonl`), joined on reading.
 import { randomUUID } from 'node:crypto'
 import type { DaemonSynced } from '../../../../src/daemon/ext-api.ts'
+import { USER } from '../../rules.ts'
 import { ActivityEntry } from '../../schema.ts'
 import type { ActivityRead } from '../store.ts'
 
@@ -40,8 +41,8 @@ async function linesOf(synced: DaemonSynced, path: string): Promise<Record<strin
   })
 }
 
-/** Newest first. `n` counts the lines of all the machines together, the oldest first; one that cannot be read is skipped. */
-export async function readActivity(synced: DaemonSynced, dir: string, q: { limit?: number; before?: number }): Promise<ActivityRead[]> {
+/** Newest first, `self` being this machine. `n` counts the lines of all the machines together, the oldest first; one that cannot be read is skipped. */
+export async function readActivity(synced: DaemonSynced, dir: string, self: string, q: { limit?: number; before?: number }): Promise<ActivityRead[]> {
   const files = (await synced.readdir(dir)).filter((f) => f.isFile && f.name.endsWith('.jsonl'))
   const texts = await Promise.all(files.map((f) => synced.tryReadText(`${dir}/${f.name}`)))
   const all: { entry: ActivityEntry; machine: string; line: number }[] = []
@@ -58,5 +59,5 @@ export async function readActivity(synced: DaemonSynced, dir: string, q: { limit
   all.sort((a, b) => compare(a.entry.at, b.entry.at) || compare(a.machine, b.machine) || a.line - b.line)
   const limit = Math.min(Math.max(1, q.limit ?? DEFAULT), MAX)
   const end = Math.min(all.length, Math.max(0, (q.before ?? Infinity) - 1))
-  return all.slice(Math.max(0, end - limit), end).map(({ entry }, i) => ({ ...entry, n: Math.max(0, end - limit) + i + 1 })).reverse()
+  return all.slice(Math.max(0, end - limit), end).map(({ entry, machine }, i) => ({ ...entry, ...(machine !== self && entry.by !== USER ? { away: true as const } : {}), n: Math.max(0, end - limit) + i + 1 })).reverse()
 }

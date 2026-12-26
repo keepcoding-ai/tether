@@ -96,6 +96,14 @@ describe('an issue away from the machine it was born on', () => {
     assert.match(more.text, /está fechada/)
   })
 
+  test('the activity says which authors are agents of another machine; the person is the same everywhere', async () => {
+    const { a, b, id } = await two()
+    await ops.setProperties(b.ctx, GUGA, { issue: id, description: 'outra' })
+    await bring(a, b)
+    const seen = async (p: typeof a): Promise<string[]> => (await ops.readActivity(p.ctx, { issue: id })).map((l) => `${l.by} ${l.away ?? 'aqui'}`)
+    assert.deepEqual([new Set(await seen(b)), new Set(await seen(a))], [new Set(['user aqui', 'a1 true']), new Set(['user aqui', 'a1 aqui'])])
+  })
+
   test('it survives a restart, served from the index', async () => {
     const { b, id } = await two()
     await b.opened.s.flush()

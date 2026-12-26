@@ -13,7 +13,7 @@ const ANA = { id: 'a1', name: 'ana' }
 const ZECA = { id: 'z1', name: 'zeca' }
 const GUGA = { id: 'user', name: 'Guga' }
 
-const told = { store: (p: Place) => ({ tell: (facts: Parameters<ReturnType<typeof tellArrived>>[0]) => tellArrived(p.ctx)(facts) }) }
+const told = { store: (p: Place) => ({ tell: (facts: Parameters<ReturnType<typeof tellArrived>>[0]) => tellArrived(p.arrival)(facts) }) }
 const pair = (): { a: Place; b: Place } => ({
   a: place('machine-a', { slots: [slot('a1', 'ana'), slot('a2', 'eva')], ...told }),
   b: place('machine-b', { slots: [slot('z1', 'zeca')], hour: 12, seed: 500, last: 100, ...told }),

@@ -3,6 +3,7 @@
 import type { DeliveryMessage } from '../../src/daemon/door/types.ts'
 import type { VerbContribution, VerbResult } from '../../src/daemon/ext-api.ts'
 import type { SlotState } from '../../src/daemon/protocol.ts'
+import type { ArrivedPorts } from '../../extensions/issues/daemon/arrived.ts'
 import { createNotifier } from '../../extensions/issues/daemon/notify.ts'
 import * as ops from '../../extensions/issues/daemon/ops.ts'
 import { registerIssueVerbs } from '../../extensions/issues/daemon/verbs.ts'
@@ -13,6 +14,8 @@ import { machine, type Machine } from './synced-machine.ts'
 export const slot = (slotId: string, name: string, more: object = {}): SlotState => ({ slotId, name, kind: 'claude', cwd: 'C:/x', status: 'running', ...more }) as unknown as SlotState
 
 export interface Place {
+  /** What telling an arrival needs (daemon/arrived.ts). */
+  arrival: ArrivedPorts
   m: Machine; opened: Opened<SyncedIssuesStore>; ctx: ops.IssuesCtx
   slots: SlotState[]; rooms: Record<string, string>; desks: Record<string, string>
   sent: { slot: string; msg: DeliveryMessage }[]; said: { id: string; body: string }[]; joins: string[]; woken: string[]
@@ -50,6 +53,7 @@ export function place(id: string, o: { slots: SlotState[]; rooms?: Record<string
       desks: { map: () => ({ desks: Object.entries(p.desks).map(([d, name]) => ({ id: d, name, panes: [] })) }) as never },
       clock: { wake: (s) => { p.woken.push(s) }, lastCheck: () => undefined },
     }
+    p.arrival = { notifier, clock: p.ctx.clock! }
     verbs.clear()
     registerIssueVerbs({ verbs: { register: (v) => { verbs.set(v.name, v); return { dispose: () => {} } }, instructions: () => ({ dispose: () => {} }) }, log: () => {} }, Promise.resolve(p.ctx))
   }
