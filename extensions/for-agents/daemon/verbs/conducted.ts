@@ -15,7 +15,7 @@ export async function runConducted(deps: VerbDeps, caller: VerbCaller, name: str
   if (conductorRegistry.chain(target).length === 0) refuse('no-conductor', 'nenhum condutor sabe comandar esta guia')
   const hit = conductorRegistry.verbsOf(target).find((v) => v.verb.name === name)
   if (!hit) refuse('unsupported', `nenhum condutor desta guia tem o verbo ${name}`)
-  if (!capOn(deps, hit.verb.capability, paneId)) refuse('off', `${hit.verb.capability} está desligado nesta guia`)
+  if (!capOn(deps, caller.slotId, hit.verb.capability, paneId)) refuse('off', `${hit.verb.capability} está desligado nesta guia`)
   const r = await hit.verb.run(buildContext(deps, caller.slotId, target), { ...args, guia: paneId })
   touch(deps, paneId, caller.slotId, name)
   return r

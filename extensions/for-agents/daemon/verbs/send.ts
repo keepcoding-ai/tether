@@ -82,8 +82,8 @@ export const sendVerb: VerbDef = {
 }
 
 /**
- * A pane nobody owns, commanded by a being that reaches every desk, on an engine with no way inside: the delivery types only in
- * a pane an owner holds, so a message queued there would never leave. It is typed now, or refused with the reason.
+ * A pane no owner holds (nobody's, or in the person's hand), commanded by a being that may all the same, on an engine with no way
+ * inside: the delivery types only in a pane an owner holds, so a message queued there would never leave. It is typed now, or refused with the reason.
  */
 async function typeUnheld(deps: VerbDeps, caller: VerbCaller, paneId: string, target: ConductorTarget, conductor: Conductor, ctx: ConductorContext, text: string): Promise<VerbResult> {
   const slot = deps.api.slots.get(paneId)
@@ -104,7 +104,9 @@ async function sendOn(deps: VerbDeps, caller: VerbCaller, paneId: string, target
       const typed = await typeThroughConductor(deps, caller, paneId, conductor, ctx, text)
       if (typed) return typed
     }
-    if (deps.store.effectiveOf(paneId).commander === undefined && deps.api.delivery.routeOf(paneId) === 'wait') return typeUnheld(deps, caller, paneId, target, conductor, ctx, text)
+    const held = deps.store.effectiveOf(paneId)
+    const past = held.hand === 'user' && deps.store.effectiveFor(caller.slotId, paneId).hand === 'owner'
+    if ((held.commander === undefined || past) && deps.api.delivery.routeOf(paneId) === 'wait') return typeUnheld(deps, caller, paneId, target, conductor, ctx, text)
     const data = await deliverAsOwner(deps, caller, paneId, text)
     touch(deps, paneId, caller.slotId, 'send')
     if (data.unsent) refuse('unsent', `o texto ficou na caixa de ${paneName(deps, paneId)} sem o Enter (a guia mudou de mãos ou o usuário digitou); não foi enviado`, { id: data.id })

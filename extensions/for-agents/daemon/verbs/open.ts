@@ -13,8 +13,7 @@ import { conductorRegistry, type ConductorTarget } from '../../conductor-api.ts'
 import { EXT_ID as COMPUTER_EXT } from '../../../computer/manifest.ts'
 import { PROFILE_OPTION as COMPUTER_OPTION } from '../../../computer/rules.ts'
 import { buildContext } from '../context.ts'
-import { capabilityOn, OBJECT_KEYS, type Inventory } from '../../rules.ts'
-import { ok, optString, outside, refuse, touch, wantString, type VerbDef, type VerbDeps } from './common.ts'
+import { deskCapOn, ok, optString, outside, refuse, touch, wantString, type VerbDef, type VerbDeps } from './common.ts'
 import { desksOfBeing, firstDesk } from './desks.ts'
 import { deliverAsOwner } from './send.ts'
 
@@ -103,8 +102,7 @@ export const openVerb: VerbDef = {
     const cwd = suggestFolder({ habits: caller.being ? { ...habits, global: { ...habits.global, folders: [] } } : habits, ...(pointed ? { pointed } : {}) })
     if (!cwd) refuse('bad-request', NO_FOLDER)
     const profile = asked ?? suggestProfile({ habits, profiles: deps.api.profiles.list(), engine: kind })
-    const inv = deps.api.objects.get<Inventory>('desk', deskId, OBJECT_KEYS.inventory)
-    if (!capabilityOn('open-close', inv)) refuse('off', 'abrir e fechar guias está desligado nesta mesa')
+    if (!deskCapOn(deps, owner, 'open-close', deskId)) refuse('off', 'abrir e fechar guias está desligado nesta mesa')
 
     let launch: string[] = []
     let proven = true

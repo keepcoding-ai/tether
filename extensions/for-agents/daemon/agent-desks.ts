@@ -20,7 +20,7 @@ export function agentDesks(store: OwnershipStore, objects: DoorObjects, gate: Wr
     opened: (slotId, deskId) => { objects.set('pane', slotId, OBJECT_KEYS.lastDesk, deskId).catch(() => {}) },
     mayOpen: (deskId) => capabilityOn('open-close', objects.get<Inventory>('desk', deskId, OBJECT_KEYS.inventory)),
     // The person's typing silence is the gate's rule for a raw write of the door; here only who commands and who has the hand count.
-    actOn: (slotId, paneId, act) => gate.check(paneId, slotId, { presence: false }) ?? (act === 'open-close' && !capOn({ store }, 'open-close', paneId) ? 'off' : 'ok'),
+    actOn: (slotId, paneId, act) => gate.check(paneId, slotId, { presence: false }) ?? (act === 'open-close' && !capOn({ store }, slotId, 'open-close', paneId) ? 'off' : 'ok'),
     ownerOf: (deskId) => { const o = store.deskOwnership(deskId); return o && !o.ended ? o.owner : undefined },
     commanderOf: (paneId) => { const e = store.effectiveOf(paneId); return e.hand === 'owner' && e.via !== 'self' ? e.commander : gate.typistOf(paneId) },
   }

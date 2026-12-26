@@ -6,7 +6,7 @@ import { isBeingId } from '../../../../src/daemon/beings/id.ts'
 import type { TetherDaemon, VerbCaller, VerbResult } from '../../../../src/daemon/ext-api.ts'
 import type { DeskMap, DeskMapPane } from '../../../../src/daemon/protocol.ts'
 import { ConductError, conductorRegistry, type Conductor, type ConductorAct, type ConductorTarget } from '../../conductor-api.ts'
-import { capabilityOn, relationOf, type CapabilityId, type Effective, type OwnerId } from '../../rules.ts'
+import { capabilityOn, OBJECT_KEYS, relationOf, type CapabilityId, type Effective, type Inventory, type OwnerId } from '../../rules.ts'
 import type { ScreenReaders } from '../../screen/index.ts'
 import type { WriteGate } from '../guard.ts'
 import { ownerName } from '../owner.ts'
@@ -160,16 +160,22 @@ export function relation(deps: VerbDeps, owner: OwnerId, paneId: string): { eff:
   return { eff, rel: relationOf(eff, owner) }
 }
 
-export function capOn(deps: Pick<VerbDeps, 'store'>, cap: CapabilityId, paneId: string): boolean {
+/** Whether `who` may do `cap` on a pane. The inventory says what an owner may do; the person's power is not bound by it. */
+export function capOn(deps: Pick<VerbDeps, 'store'>, who: OwnerId, cap: CapabilityId, paneId: string): boolean {
   const inv = deps.store.inventoryOf(paneId)
-  return capabilityOn(cap, inv.desk, inv.pane, deps.store.effectiveOf(paneId).via)
+  return capabilityOn(cap, inv.desk, inv.pane, deps.store.effectiveOf(paneId).via) || deps.store.asPerson(who)
 }
 
-/** The capabilities that are off for a pane, among those a conductor or the desk offers it. */
-export function offOf(deps: VerbDeps, paneId: string): CapabilityId[] {
+/** The same for a desk's own line. */
+export function deskCapOn(deps: VerbDeps, who: OwnerId, cap: CapabilityId, deskId: string): boolean {
+  return capabilityOn(cap, deps.api.objects.get<Inventory>('desk', deskId, OBJECT_KEYS.inventory)) || deps.store.asPerson(who)
+}
+
+/** The capabilities that are off for `who` on a pane, among those a conductor or the desk offers it. */
+export function offOf(deps: VerbDeps, who: OwnerId, paneId: string): CapabilityId[] {
   const ids = new Set<CapabilityId>(['open-close', 'give-revoke'])
   for (const c of conductorRegistry.capabilitiesOf(targetOf(deps, paneId))) ids.add(c.id)
-  return [...ids].filter((id) => !capOn(deps, id, paneId))
+  return [...ids].filter((id) => !capOn(deps, who, id, paneId))
 }
 
 /**
@@ -181,7 +187,7 @@ export function commanded(deps: VerbDeps, caller: VerbCaller, guia: string, cap:
   if (paneId === undefined) refuse('not-commanded', `nenhuma guia sua se chama ${JSON.stringify(guia)}`)
   const { eff, rel } = relation(deps, caller.slotId, paneId)
   if (rel !== 'command') refuse('not-commanded', rel === 'view' ? `a guia ${paneName(deps, paneId)} só pode ser vista por você` : `a guia ${paneName(deps, paneId)} não é sua`)
-  if (cap !== undefined && !capOn(deps, cap, paneId)) refuse('off', `${cap} está desligado nesta guia`)
+  if (cap !== undefined && !capOn(deps, caller.slotId, cap, paneId)) refuse('off', `${cap} está desligado nesta guia`)
   return { paneId, eff, target: targetOf(deps, paneId) }
 }
 

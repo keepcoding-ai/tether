@@ -54,8 +54,8 @@ export const CARD_POLL_MS = 250
 export const ANSWER_SKEW_MS = 10_000
 
 /** What an owner reads when it receives a desk: which desk, the skill to load, and the essentials in case the skill is not there. */
-export function deskReceivedBody(name: string, id: string): string {
-  return `você recebeu a mesa ${name} (${id}). Você é a regente dela: carregue a skill conduct-desk e siga-a para essa mesa. Sem a skill: responda pelas tarefas da mesa, dê cada uma a uma guia e use agents_list para ver as guias e o que você pode fazer.`
+export function deskReceivedBody(name: string, id: string, by = ''): string {
+  return `você recebeu a mesa ${name} (${id})${by}. Você é a regente dela: carregue a skill conduct-desk e siga-a para essa mesa. Sem a skill: responda pelas tarefas da mesa, dê cada uma a uma guia e use agents_list para ver as guias e o que você pode fazer.`
 }
 
 export const SYSTEM_FROM = { name: 'tether', id: 'tether', role: 'system' } as const
@@ -412,6 +412,9 @@ export class Notices {
     if (next !== undefined) this.owners.set(key, next)
     else this.owners.delete(key)
     if (prev === next) return
+    // What a being did is told in its name.
+    const author = this.wiring.store.authorOf(e.kind, e.id)
+    const by = author !== undefined && isBeingId(author) ? `, por ${ownerName(this.api, author)}` : ''
     const told = (to: string, text: string, about: DeliveryAbout, panes?: string[]): void => {
       void this.send(to, { kind: 'notice', from: SYSTEM_FROM, body: text, about }, panes).catch((err: unknown) => this.api.log(`aviso da posse falhou: ${(err as Error).message}`))
     }
@@ -419,8 +422,8 @@ export class Notices {
       const name = this.deskNameOf(e.id)
       this.dropWelcome(e.id, next)
       // A being's own new desk (`bornDesk`) is no news to it.
-      if (next !== undefined && !(isBeingId(next) && v?.givenBy === next)) this.received(next, e.id)
-      if (prev !== undefined) told(prev, `a mesa ${name} foi revogada`, { kind: 'desk', id: e.id })
+      if (next !== undefined && !(isBeingId(next) && v?.givenBy === next)) this.received(next, e.id, by)
+      if (prev !== undefined) told(prev, `a mesa ${name} foi revogada${by}`, { kind: 'desk', id: e.id })
       return
     }
     const nameOf = (id: string): string => ownerName(this.api, id)
@@ -428,14 +431,14 @@ export class Notices {
     const panes = [e.id]
     if (next !== undefined && next !== e.id) {
       // A pane a being just opened (`bornPane`) is no news to it either.
-      if (!(isBeingId(next) && v?.givenBy === next)) told(next, `você recebeu a guia ${name}`, aboutPane(e.id), panes)
+      if (!(isBeingId(next) && v?.givenBy === next)) told(next, `você recebeu a guia ${name}${by}`, aboutPane(e.id), panes)
       // The desk's owner no longer commands it: it only sees.
       const deskOwner = this.wiring.store.deskOfPane(e.id)?.owner
       if (deskOwner && !deskOwner.ended && deskOwner.owner !== next && deskOwner.owner !== e.id) {
-        told(deskOwner.owner, `a guia ${name} foi dada a ${nameOf(next)}: agora você só vê`, aboutPane(e.id), panes)
+        told(deskOwner.owner, `a guia ${name} foi dada a ${nameOf(next)}${by}: agora você só vê`, aboutPane(e.id), panes)
       }
     }
-    if (prev !== undefined && prev !== e.id) told(prev, `a guia ${name} foi revogada`, { kind: 'pane', id: e.id }, panes)
+    if (prev !== undefined && prev !== e.id) told(prev, `a guia ${name} foi revogada${by}`, { kind: 'pane', id: e.id }, panes)
   }
 
   private deskNameOf(deskId: string): string {
@@ -443,12 +446,12 @@ export class Notices {
   }
 
   /** A desk was received: a live owner (a being always is) is told now; a sleeping one gets the mark in the desk object and is told when it is live again (nothing wakes it). */
-  private received(owner: string, deskId: string): void {
+  private received(owner: string, deskId: string, by: string): void {
     if (isBeingId(owner) || ownerIsThere(this.api, owner)) {
       this.whenDeskKnown(deskId, () => {
         // Still its owner after the wait (it may have been revoked or given on).
         if (this.owners.get(`desk:${deskId}`) !== owner) return
-        void this.send(owner, { kind: 'notice', from: SYSTEM_FROM, body: deskReceivedBody(this.deskNameOf(deskId), deskId), about: aboutDesk(deskId) }).catch((err: unknown) => this.api.log(`aviso da posse falhou: ${(err as Error).message}`))
+        void this.send(owner, { kind: 'notice', from: SYSTEM_FROM, body: deskReceivedBody(this.deskNameOf(deskId), deskId, by), about: aboutDesk(deskId) }).catch((err: unknown) => this.api.log(`aviso da posse falhou: ${(err as Error).message}`))
       })
       return
     }

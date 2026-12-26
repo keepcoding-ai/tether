@@ -10,12 +10,12 @@
 // another agent. The `open-close` line of the inventory, like close and restart. An owner does not hibernate its own pane.
 import type { IDisposable } from '../../../../app/shared/vscode-lifecycle.ts'
 import type { TetherDaemon, VerbCaller } from '../../../../src/daemon/ext-api.ts'
-import { capabilityOn, OBJECT_KEYS, type Inventory } from '../../rules.ts'
 import {
   HIBERNATE_DESK_EVENT, HIBERNATE_EVENT, HIBERNATED_REQUEST, SLEEP_STATES,
   type DeskSleepAnswer, type DeskSleepEvent, type HibernatedArgs, type HibernateEvent, type SleepAnswer,
 } from '../../sleep-names.ts'
-import { commanded, GUIA_PROP, ok, optString, paneName, refuse, relation, touch, type VerbDef, type VerbDeps } from './common.ts'
+import { checkAct } from '../guard.ts'
+import { commanded, deskCapOn, GUIA_PROP, ok, optString, paneName, refuse, relation, touch, type VerbDef, type VerbDeps } from './common.ts'
 
 export { HIBERNATE_EVENT, HIBERNATED_REQUEST, type HibernatedArgs, type HibernateEvent, type SleepAnswer }
 
@@ -90,7 +90,7 @@ export function ownedDesk(deps: VerbDeps, caller: VerbCaller, ref: string): { id
   const d = map?.desks.find((x) => x.id === ref) ?? map?.desks.find((x) => x.name === ref)
   if (!d || d.kind !== 'queue') refuse('unknown-desk', `a mesa ${ref} não existe`)
   if (!deps.store.commandsDesk(caller.slotId, d.id)) refuse('not-owner', `a mesa ${d.name} não é sua`)
-  if (!capabilityOn('open-close', deps.api.objects.get<Inventory>('desk', d.id, OBJECT_KEYS.inventory))) refuse('off', 'abrir e fechar guias está desligado nesta mesa')
+  if (!deskCapOn(deps, caller.slotId, 'open-close', d.id)) refuse('off', 'abrir e fechar guias está desligado nesta mesa')
   return { id: d.id, name: d.name, asleep: d.asleep === true, panes: d.panes.filter((p) => deps.api.slots.get(p.id) !== undefined).map((p) => p.id) }
 }
 
@@ -102,7 +102,7 @@ export function sparedOf(deps: VerbDeps, caller: VerbCaller, panes: readonly str
   for (const p of panes) {
     if (p === caller.slotId) { own = p; continue }
     if (relation(deps, caller.slotId, p).rel !== 'command') { others.push(p); continue }
-    if (deps.gate.check(p, caller.slotId) === 'with-user') withUser.push(p)
+    if (checkAct(deps, p, caller.slotId) === 'with-user') withUser.push(p)
   }
   return { ...(own ? { own } : {}), withUser, others }
 }
@@ -126,7 +126,7 @@ async function hibernatePane(deps: VerbDeps, caller: VerbCaller, guia: string) {
   const { paneId } = commanded(deps, caller, guia, 'open-close')
   if (!deps.api.slots.get(paneId)) refuse('no-conductor', 'só guias de agente ou de terminal têm processo para hibernar')
   if (paneId === caller.slotId) refuse('bad-request', 'você não hiberna a sua própria guia')
-  const why = deps.gate.check(paneId, caller.slotId)
+  const why = checkAct(deps, paneId, caller.slotId)
   if (why) refuse(why, 'a guia está com a pessoa agora; nada foi feito')
   const name = paneName(deps, paneId)
   const answer = (await askApp(deps, HIBERNATE_EVENT, { pane: paneId } satisfies Omit<HibernateEvent, 'ask'>)).state as SleepAnswer
