@@ -9,7 +9,7 @@ export interface BeingsIo {
   connect: () => Promise<DaemonClient | undefined>
 }
 
-const USAGE = 'uso: tether beings list [--json] | add <nome> [--isolated] | remove <ser> | renew <ser> | reach <ser>  (add e reach: [--desks own|all] [--house yes|no])'
+const USAGE = 'uso: tether beings list [--json] | add <nome> [--isolated] | remove <ser> | renew <ser> | reach <ser> | home <ser> --folder <pasta> | home <ser> --clear  (add e reach: [--desks own|all] [--house yes|no])'
 
 const reachText = ({ reach }: BeingInfo): string =>
   `${reach.desks === 'all' ? 'todas as mesas' : 'só as mesas dele'}; ${reach.house === 'yes' ? 'com a casa' : 'sem a casa'}`
@@ -33,14 +33,16 @@ function find(beings: readonly BeingInfo[], ref: string): BeingInfo {
 
 export async function cmdBeings(argv: string[], io: BeingsIo): Promise<number> {
   const [sub, ...rest] = argv
-  if (!sub || !['list', 'add', 'remove', 'renew', 'reach'].includes(sub)) throw new UsageError(USAGE)
+  if (!sub || !['list', 'add', 'remove', 'renew', 'reach', 'home'].includes(sub)) throw new UsageError(USAGE)
   const reaches = sub === 'add' || sub === 'reach'
-  const a = parseArgs(rest, { flags: sub === 'list' ? ['json'] : sub === 'add' ? ['isolated'] : [], valued: reaches ? ['desks', 'house'] : [] })
+  const a = parseArgs(rest, { flags: sub === 'list' ? ['json'] : sub === 'add' ? ['isolated'] : sub === 'home' ? ['clear'] : [], valued: reaches ? ['desks', 'house'] : sub === 'home' ? ['folder'] : [] })
   const ref = a.positional.join(' ').trim()
   if ((ref === '') !== (sub === 'list')) throw new UsageError(USAGE)
   const desks = choice(a.options, 'desks', ['own', 'all'])
   const house = choice(a.options, 'house', ['yes', 'no'])
   if (sub === 'reach' && !desks && !house) throw new UsageError('diga o que muda: --desks own|all, --house yes|no')
+  const folder = a.options.folder
+  if (sub === 'home' && (folder === undefined || folder === '') !== a.flags.has('clear')) throw new UsageError('diga a pasta com --folder <pasta>, ou tire a que há com --clear')
   const isolated = a.flags.has('isolated')
   if (isolated && (desks || house)) throw new UsageError('--isolated não combina com --desks nem --house')
   const reach = isolated ? { desks: 'own' as const, house: 'no' as const } : { ...(desks ? { desks } : {}), ...(house ? { house } : {}) }
@@ -59,7 +61,7 @@ export async function cmdBeings(argv: string[], io: BeingsIo): Promise<number> {
     if (sub === 'list') {
       if (a.flags.has('json')) io.out(`${JSON.stringify(beings, null, 2)}\n`)
       else if (beings.length === 0) io.out('Nenhum ser registrado.\n')
-      else for (const b of beings) io.out(`${b.id}  ${b.name}  (${reachText(b)})\n  chave: ${b.keyPath}\n`)
+      else for (const b of beings) io.out(`${b.id}  ${b.name}  (${reachText(b)})\n${b.home !== undefined ? `  pasta: ${b.home}\n` : ''}  chave: ${b.keyPath}\n`)
       return 0
     }
     const { id, name } = find(beings, ref)
@@ -69,6 +71,9 @@ export async function cmdBeings(argv: string[], io: BeingsIo): Promise<number> {
     } else if (sub === 'renew') {
       const being = (await client.request({ t: 'being-renew', being: id })).being!
       io.out(`Chave de ${name} trocada; a antiga não vale mais.\n  chave: ${being.keyPath}\n`)
+    } else if (sub === 'home') {
+      const being = (await client.request({ t: 'being-home', being: id, home: folder ?? null })).being!
+      io.out(being.home === undefined ? `${name} ficou sem pasta: anexa só das pastas das guias dele.\n` : `Pasta de ${name} agora: ${being.home}. Ele anexa arquivos dela nos canais; nada mais muda.\n`)
     } else {
       const being = (await client.request({ t: 'being-reach', being: id, ...reach })).being!
       io.out(`Alcance de ${name} agora: ${reachText(being)}. Já vale na próxima chamada.\n`)

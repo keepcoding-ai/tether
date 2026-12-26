@@ -37,7 +37,7 @@ export const PIPE_REACH = {
   'seen': 'never', 'unseen': 'never', 'desk-map': 'never', 'place-for-agent': 'never', 'habits': 'never', 'habit': 'never', 'habits-apply': 'never', 'agent-opened': 'never',
   'decision-hold': 'never', 'decision-release': 'never', // the app's own screen
   'functions-offer': 'never', 'function-result': 'never', // the app's own functions
-  'being-list': 'never', 'being-add': 'never', 'being-remove': 'never', 'being-renew': 'never', 'being-reach': 'never', // who may touch this machine's tether is decided on it
+  'being-list': 'never', 'being-add': 'never', 'being-remove': 'never', 'being-renew': 'never', 'being-reach': 'never', 'being-home': 'never', // who may touch this machine's tether is decided on it
   // Tunnels (rule 4): a remote op never carries another type inside its body. An extension request that is exposed gets its
   // own op, and `ext-request` reaches tetherd only as one pair of the reach (below): every other one stays without a path.
   'ext-request': 'ext-read',

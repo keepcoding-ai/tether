@@ -54,7 +54,7 @@ export const ASKER_RULES: Readonly<Record<ClientMessage['t'], Rule>> = {
   'functions-offer': 'person', 'function-result': 'person',
   // Who the beings are and how far each reaches: changed by whoever has the person's power, never by an isolated being
   // (beings/registry.ts). No agent in a pane sends these.
-  'being-list': 'person', 'being-add': 'person', 'being-remove': 'person', 'being-renew': 'person', 'being-reach': 'person',
+  'being-list': 'person', 'being-add': 'person', 'being-remove': 'person', 'being-renew': 'person', 'being-reach': 'person', 'being-home': 'person',
 
   'proc-list': 'free', 'proc-info': 'free', 'proc-start': 'free', 'proc-stop': 'free', 'proc-restart': 'free', 'proc-adopt': 'free',
   'proc-note': 'free', 'proc-forget': 'free', 'proc-resources': 'free', 'proc-reserved': 'free', 'proc-restore': 'free', 'proc-empty': 'free',
@@ -90,7 +90,7 @@ export const BEING_PANE_RULES: Readonly<Record<ClientMessage['t'], BeingPaneRule
   'pause-start': 'denied', 'pause-remove': 'denied', 'pause-cancel': 'denied', 'pause-resume': 'denied', 'pause-more-answer': 'denied',
   'desk-map': 'denied', 'object-set': 'denied', 'habit': 'denied', 'habits-apply': 'denied', 'agent-opened': 'denied',
   'decision-hold': 'denied', 'decision-release': 'denied', 'functions-offer': 'denied', 'function-result': 'denied',
-  'being-list': 'denied', 'being-add': 'denied', 'being-remove': 'denied', 'being-renew': 'denied', 'being-reach': 'denied',
+  'being-list': 'denied', 'being-add': 'denied', 'being-remove': 'denied', 'being-renew': 'denied', 'being-reach': 'denied', 'being-home': 'denied',
 
   // A process is the being's when a pane or a process that comes from it gave the recipe. Names are one for the whole house: to
   // register one that is taken is refused without saying whose it is.

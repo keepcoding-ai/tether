@@ -140,7 +140,7 @@ export class BeingServer {
     if (this.started) return this.turn
     this.started = true
     this.subs.push(this.opts.registry.onDidChange(({ type, being }) => {
-      if (type === 'reach') return // the key is the same: a new grant would end the session
+      if (type === 'reach' || type === 'home') return // the key is the same: a new grant would end the session
       if (type === 'removed') this.dropped(being.id)
       else this.grant(being)
       void this.settle()

@@ -291,6 +291,9 @@ export class DoorHost implements DoorSeams {
 
   beingName(beingId: string): string { return this.beings?.registry.get(beingId)?.name ?? beingId }
 
+  /** The folder the being attaches files from, besides those of its panes; undefined when it has none it can use now. */
+  async beingHome(beingId: string): Promise<string | undefined> { return this.beings?.registry.homeOf(beingId) }
+
   /** The being with whose power, the person's, this slot acts now. */
   actingBeing(slotId: string): { id: string; name: string } | undefined {
     const id = (this.beings?.registry.size ?? 0) > 0 ? this.portRef?.actingBeing?.(slotId) : undefined
@@ -408,8 +411,9 @@ export class DoorHost implements DoorSeams {
       deciding: () => this.decisions.open,
       onDeciding: (settle) => own.add(this.decisions.guard(ext, settle)),
     }
-    // `actingBeing` is for the tether's own extension: outside the versioned API.
-    const reach: DoorReach & Pick<DoorHost, 'actingBeing'> = {
+    // `actingBeing` and `beingHome` are for the tether's own extensions: outside the versioned API.
+    const reach: DoorReach & Pick<DoorHost, 'actingBeing' | 'beingHome'> = {
+      beingHome: (beingId) => this.beingHome(beingId),
       actingBeing: (slotId) => this.actingBeing(slotId),
       teach: (kind, resolver) => own.add(this.reach.teach(kind, resolver)),
       sees: (beingId, target) => this.reach.sees(beingId, target),

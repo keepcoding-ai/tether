@@ -4,7 +4,7 @@ import { isAbsolute, resolve } from 'node:path'
 import { ATTACH_MAX_PER_SAY, refusalText, type FileRefusal, type FileSource } from '../../attachments.ts'
 import { isBroadcast, sayRefusal } from '../../rules.ts'
 import { resolvedSources, sourcesInside } from '../files.ts'
-import { CANAL_PROP, isTotal, optFlag, paneFolders, ok, optInt, optString, optStrings, refOf, refuse, resolveChannel, settle, TARGET_PROP, wantString, whoByRef, type VerbDef, type VerbDeps } from './common.ts'
+import { CANAL_PROP, homeOf, isTotal, optFlag, paneFolders, ok, optInt, optString, optStrings, refOf, refuse, resolveChannel, settle, TARGET_PROP, wantString, whoByRef, type VerbDef, type VerbDeps } from './common.ts'
 import type { Channel, Line } from '../../rules.ts'
 import type { LineReceipt, Refusal } from '../fanout.ts'
 
@@ -28,7 +28,7 @@ export const sayVerb: VerbDef = {
   help: 'Fala num canal em que você está (--to A --to usuário, --reply N, --files caminho).',
   input: {
     type: 'object',
-    properties: { canal: CANAL_PROP, text: { type: 'string' }, to: { type: 'array', items: { type: 'string' } }, reply: { type: 'integer' }, target: TARGET_PROP, quick: { type: 'boolean' }, mode: { type: 'string', enum: ['closed', 'open'] }, files: { type: 'array', items: { type: 'string' }, description: 'Paths of the files to attach (absolute, or relative to the agent\'s folder).' } },
+    properties: { canal: CANAL_PROP, text: { type: 'string' }, to: { type: 'array', items: { type: 'string' } }, reply: { type: 'integer' }, target: TARGET_PROP, quick: { type: 'boolean' }, mode: { type: 'string', enum: ['closed', 'open'] }, files: { type: 'array', items: { type: 'string' }, description: 'Paths of the files to attach (absolute, or relative to the agent\'s folder; to a being, to its home).' } },
     required: ['canal'],
   },
   positional: ['canal', 'text'],
@@ -52,17 +52,19 @@ export const sayVerb: VerbDef = {
     if (mode !== undefined && mode !== 'closed' && mode !== 'open') refuse('bad-request', 'mode: closed ou open')
     if (!cast && (target !== undefined || quick || mode !== undefined)) refuse('bad-request', 'target, quick e mode são só de um broadcast')
     const to = refs?.length && !cast ? addressees(deps, ch, refs) : undefined
-    // The same check and copy as the person's: the daemon's, never the caller's word. A relative path is the agent's own folder's.
+    // The same check and copy as the person's: the daemon's, never the caller's word. A relative path is the agent's own folder's; a being's, its home's.
     if (paths.length > ATTACH_MAX_PER_SAY) refuse('too-many', refusalText('too-many', '', { accepted: 0, tried: paths.length }).rest)
-    const cwd = deps.api.slots.get(caller.slotId)?.cwd
+    const home = paths.length > 0 ? await homeOf(deps, caller) : undefined
+    const cwd = deps.api.slots.get(caller.slotId)?.cwd || home
     let files: FileSource[] = paths.map((p) => ({ path: isAbsolute(p) ? p : cwd ? resolve(cwd, p) : p }))
     if (files.some((f) => !isAbsolute(f.path))) refuse('bad-request', 'files: use caminhos absolutos')
-    // A being attaches what the account opens when it has the person's power, else only what is in the folder of a pane it reaches.
+    // A being attaches what the account opens when it has the person's power, else only what is in the folder of a pane it reaches
+    // or in its home.
     if (caller.being && files.length > 0) {
       if (isTotal(deps, caller)) files = await resolvedSources(files)
       else {
-        const got = await sourcesInside(paneFolders(deps, caller), files)
-        if (!got.ok) { const why = refusalText('not-found', got.file); refuse('not-found', `${why.lead} ${why.rest}`) }
+        const got = await sourcesInside([...paneFolders(deps, caller), ...(home !== undefined ? [home] : [])], files)
+        if (!got.ok) { const why = refusalText(got.error, got.file, { home }); refuse(got.error, `${why.lead} ${why.rest}`) }
         files = got.files
       }
     }

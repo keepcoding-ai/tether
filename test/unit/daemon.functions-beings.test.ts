@@ -2,7 +2,8 @@
 // manages them through find, describe and run; to any other caller they do not exist; no key in an answer, an error or the log.
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs'
+import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import type { FunctionOutcome } from '../../app/shared/functions.ts'
 import { beingFunctionCaller } from '../../src/daemon/beings/caller.ts'
@@ -15,15 +16,16 @@ import type { FunctionCaller } from '../../src/daemon/functions/registry.ts'
 import type { SlotState } from '../../src/daemon/protocol.ts'
 import { removeHome, tempHome } from './daemon.basics.ts'
 
-const IDS = ['being.add', 'being.list', 'being.reach', 'being.remove', 'being.renew']
+const IDS = ['being.add', 'being.home', 'being.list', 'being.reach', 'being.remove', 'being.renew']
 const TOTAL: BeingReach = { desks: 'all', house: 'yes' }
-interface Row { id: string; name: string; reach: BeingReach; keyPath: string; you: boolean }
+interface Row { id: string; name: string; reach: BeingReach; home?: string; keyPath: string; you: boolean }
 
 describe('the beings as functions', () => {
   const home = tempHome()
   const logs: string[] = []
   const said: string[] = []
   const keys = new Set<string>()
+  const places: string[] = []
   const door = new DoorHost({ log: (m) => logs.push(m), beings: true })
   const deps = { registry: () => door.beings?.registry, home, total: (id: string) => !door.isolated(id), log: (m: string) => { logs.push(m) } }
   const sol = beingFunctionCaller({ id: 'being-sol', name: 'Sol' })
@@ -55,7 +57,7 @@ describe('the beings as functions', () => {
     await registry.add('Mesas', { desks: 'all' })
     await registry.add('Ana')
   })
-  after(async () => { await door.closing(); await removeHome(home) })
+  after(async () => { await door.closing(); for (const h of [home, ...places]) await removeHome(h) })
 
   test('a being of total reach finds, reads, lists, adds, changes, renews and removes', async () => {
     assert.deepEqual(door.functions.search(sol, 'being', 50)!.found.map((f) => f.id).sort(), IDS)
@@ -76,6 +78,14 @@ describe('the beings as functions', () => {
     assert.deepEqual((await done(sol, 'being.reach', { being: 'being-lia', house: 'no' })).being.reach, { desks: 'all', house: 'no' })
     assert.equal(await code(sol, 'being.reach', { being: 'being-lia' }), 'invalid-input')
 
+    const place = realpathSync.native(tempHome()); places.push(place)
+    mkdirSync(join(place, 'lia'))
+    assert.equal((await done(sol, 'being.home', { being: 'being-lia', home: join(place, 'lia') })).being.home, join(place, 'lia'))
+    assert.equal((await done<{ beings: Row[] }>(sol, 'being.list')).beings.find((b) => b.id === 'being-lia')!.home, join(place, 'lia'))
+    for (const bad of [home, join(place, 'none'), 'lia']) assert.equal(await code(sol, 'being.home', { being: 'being-lia', home: bad }), 'bad-home', bad)
+    assert.equal(await code(sol, 'being.home', { being: 'being-lia', clear: false }), 'invalid-input', 'taking it away is said, never implied')
+    assert.equal('home' in (await done(sol, 'being.home', { being: 'being-lia', clear: true })).being, false)
+
     const old = readFileSync(lia.keyPath, 'utf8')
     assert.equal((await done(sol, 'being.renew', { being: 'being-lia' })).being.keyPath, lia.keyPath)
     const fresh = readFileSync(lia.keyPath, 'utf8')
@@ -86,15 +96,15 @@ describe('the beings as functions', () => {
     await done(sol, 'being.remove', { being: 'being-lia', confirm: true })
     assert.deepEqual([door.beings!.registry.has('being-lia'), existsSync(lia.keyPath)], [false, false])
     const gone = { being: 'being-lia', confirm: true }
-    for (const [id, input] of [['being.reach', { ...gone, desks: 'all' }], ['being.renew', gone], ['being.remove', gone]] as const) assert.equal(await code(sol, id, input), 'unknown-being', id)
-    for (const did of ['registrou being-lia', 'mudou o alcance de being-lia', 'renovou a chave de being-lia', 'removeu being-lia']) {
+    for (const [id, input] of [['being.reach', { ...gone, desks: 'all' }], ['being.home', { being: 'being-lia', clear: true }], ['being.renew', gone], ['being.remove', gone]] as const) assert.equal(await code(sol, id, input), 'unknown-being', id)
+    for (const did of ['registrou being-lia', 'mudou o alcance de being-lia', 'mudou a pasta de being-lia', 'tirou a pasta de being-lia', 'renovou a chave de being-lia', 'removeu being-lia']) {
       assert.equal(logs.filter((l) => l.startsWith(`beings: o ser "Sol" (being-sol) ${did}`)).length, 1, did)
     }
   })
 
   test('to a being with only the house, with only the desks, or isolated they do not exist, as an invented id; nor to who is no being', async () => {
     const before = door.beings!.registry.list()
-    const input: Record<string, unknown> = { 'being.add': { name: 'Intrusa' }, 'being.list': {}, 'being.reach': { being: 'being-ana', ...TOTAL }, 'being.renew': { being: 'being-ana' }, 'being.remove': { being: 'being-ana', confirm: true } }
+    const input: Record<string, unknown> = { 'being.add': { name: 'Intrusa' }, 'being.list': {}, 'being.home': { being: 'being-ana', home: places[0] }, 'being.reach': { being: 'being-ana', ...TOTAL }, 'being.renew': { being: 'being-ana' }, 'being.remove': { being: 'being-ana', confirm: true } }
     const pane: FunctionCaller = { verb: { slotId: 's1', state: { slotId: 's1' } as SlotState, via: 'mcp', proven: true }, by: { slotId: 's1' } }
     const others = ['Casa', 'Mesas', 'Ana'].map((name) => beingFunctionCaller({ id: `being-${name.toLowerCase()}`, name }))
     for (const caller of others) {

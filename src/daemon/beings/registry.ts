@@ -12,6 +12,7 @@ import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { toDisposable, type IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import { fillKeyFile, prepareKeyFile } from '../pipe-key.ts'
+import { checkedHome, homeLimits, homeRefusal, usableHome, type HomeLimits } from './home.ts'
 import { BEING_ID_PREFIX, BEING_SLUG_MAX, isBeingId } from './id.ts'
 
 /** `desks`: its own desks and the panes in them, or every one there is. `house`: the tether itself (the kind `house` of reach.ts). */
@@ -35,6 +36,8 @@ export interface Being {
   sha256: string
   createdAt: string
   reach: BeingReach
+  /** The folder it attaches files from, besides those of its panes (home.ts); links resolved. Changed by whoever changes the reach. */
+  home?: string
 }
 
 export interface IssuedKey {
@@ -43,7 +46,7 @@ export interface IssuedKey {
   keyPath: string
 }
 
-export type BeingChange = { type: 'added' | 'renewed' | 'removed' | 'reach'; being: Being }
+export type BeingChange = { type: 'added' | 'renewed' | 'removed' | 'reach' | 'home'; being: Being }
 
 const NAME_MAX = 80
 
@@ -80,7 +83,7 @@ interface Stored {
 }
 
 /** The content of beings.json, or why it cannot be used. One bad entry spoils the file: a rewrite would drop it. */
-function parse(text: string): Stored | string {
+function parse(text: string, limits: HomeLimits): Stored | string {
   let raw: unknown
   try {
     raw = JSON.parse(text)
@@ -93,12 +96,13 @@ function parse(text: string): Stored | string {
   if (!Array.isArray(beings)) return 'falta a lista de seres'
   const found = new Map<string, Being>()
   for (const entry of beings as unknown[]) {
-    const { id, name, sha256, createdAt, reach } = (entry ?? {}) as Record<string, unknown>
+    const { id, name, sha256, createdAt, reach, home } = (entry ?? {}) as Record<string, unknown>
     if (typeof id !== 'string' || !isBeingId(id) || found.has(id) || typeof name !== 'string'
       || typeof sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(sha256) || typeof createdAt !== 'string') {
       return 'há um registro de ser inválido'
     }
-    found.set(id, { id, name, sha256, createdAt, reach: parseReach(reach) })
+    // A home that could not be set is none.
+    found.set(id, { id, name, sha256, createdAt, reach: parseReach(reach), ...(homeRefusal(home, limits) === undefined ? { home: home as string } : {}) })
   }
   return { beings: found, port: port as number | undefined }
 }
@@ -116,6 +120,7 @@ export class BeingRegistry {
   /** Ids with a removal under way: their keys are already refused. */
   private readonly removing = new Set<string>()
   private queue: Promise<unknown>
+  private readonly limits: Promise<HomeLimits>
   /** Stands for the digest of a being that does not exist (`serverProof`). */
   private readonly nobody = randomBytes(32).toString('hex')
 
@@ -126,6 +131,7 @@ export class BeingRegistry {
     this.home = home
     this.path = beingsPath(home)
     this.log = log
+    this.limits = homeLimits(home)
     this.ready = this.load()
     this.queue = this.ready
   }
@@ -243,6 +249,32 @@ export class BeingRegistry {
     })
   }
 
+  /**
+   * Sets the being's home, or takes it away with `undefined`; refused (HomeRefused) when the folder cannot be one. The one it had
+   * is gone even if the write fails; the new one holds only once it is on disk.
+   */
+  setHome(id: string, folder: string | undefined): Promise<Being> {
+    return this.serial(async () => {
+      const current = this.beings.get(id)
+      if (!current) throw noBeing(id)
+      const home = folder === undefined ? undefined : await checkedHome(folder, await this.limits)
+      if (home === current.home) return copyOf(current)
+      const { home: _had, ...bare } = current
+      const being: Being = home === undefined ? bare : { ...bare, home }
+      this.beings.set(id, bare)
+      await this.write(new Map(this.beings).set(id, being), this.savedPort)
+      this.beings.set(id, being)
+      this.emit('home', being)
+      return copyOf(being)
+    })
+  }
+
+  /** The being's home as it can be used now; undefined when it has none, or the folder is no longer the one that was set. */
+  async homeOf(id: string): Promise<string | undefined> {
+    const home = this.removing.has(id) ? undefined : this.beings.get(id)?.home
+    return home === undefined ? undefined : usableHome(home, await this.limits)
+  }
+
   /** Ends the being and its key. False when there is none. The key is refused from the call on, even if the write fails. */
   remove(id: string): Promise<boolean> {
     this.removing.add(id)
@@ -292,7 +324,7 @@ export class BeingRegistry {
 
   private async read(): Promise<Stored | string> {
     try {
-      return parse(await readFile(this.path, 'utf8'))
+      return parse(await readFile(this.path, 'utf8'), await this.limits)
     } catch (e) {
       const code = (e as NodeJS.ErrnoException).code
       return code === 'ENOENT' ? { beings: new Map(), port: undefined } : `erro de leitura (${code ?? 'desconhecido'})`

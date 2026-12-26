@@ -2,8 +2,8 @@
 // of beings, its reach, its delivery) and a fake slot port. Every gesture goes through the registry of functions, as a being's
 // call over MCP does. Ana has the person's power; Bia, Caio and Davi are isolated.
 import assert from 'node:assert/strict'
-import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
+import { join, sep } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { DisposableStore } from '../../app/shared/vscode-lifecycle.ts'
@@ -363,7 +363,7 @@ describe('channels: beings as members', () => {
     symlinkSync(out, join(room, 'way'), 'junction')
     const id = (await does(bia, 'create', { name: 'fotos', members: [ana.id] })).channel.id
     const say = (who: Person, path: string): Promise<Answer> => run(who, 'channels.say', { canal: id, text: 'foto', files: [path] })
-    assert.equal(((await say(bia, join(room, 'sub', 'in.png'))) as any).code, 'not-found', 'no pane of its own yet')
+    assert.equal(((await say(bia, join(room, 'sub', 'in.png'))) as any).code, 'out-of-reach', 'no pane of its own yet')
     const made = await run(bia, 'desks.create', { name: 'Dela' })
     assert.ok(made.ok, JSON.stringify(made))
     await addPane('s9', 'm1', room)
@@ -372,15 +372,66 @@ describe('channels: beings as members', () => {
     const path = good.output.data.files[0] as string
     assert.equal(readFileSync(path, 'utf8'), 'PNG-in')
     assert.ok(speechesTo(ana).at(-1)!.body!.includes(path), 'the event brings the path')
-    for (const p of [join(out, 'out.png'), join(room, 'way', 'out.png'), join(room, '..', 'out', 'out.png'), join(room, 'none.png'), join(out, 'none.png')]) {
+    for (const p of [join(out, 'out.png'), join(room, 'way', 'out.png'), join(room, '..', 'out', 'out.png'), join(out, 'none.png')]) {
       const r = await say(bia, p) as any
-      assert.equal(r.code, 'not-found', p)
+      assert.equal(r.code, 'out-of-reach', p)
     }
+    assert.equal((await say(bia, join(room, 'none.png')) as any).code, 'not-found')
     assert.equal((await say(bia, join(room, '.env')) as any).code, 'secret-file')
     const all = await say(ana, join(out, 'out.png'))
     assert.ok(all.ok, JSON.stringify(all))
     assert.equal((await say(ana, join(room, '.env')) as any).code, 'secret-file')
     assert.equal((await say(ana, out) as any).code, 'is-folder')
+  })
+
+  test('files: an isolated being attaches from its home too, and what is out of its reach is told the same whether it exists or not', async () => {
+    const place = realpathSync.native(tempHome())
+    try {
+      const mine = join(place, 'bia'), hers = join(place, 'caio')
+      mkdirSync(join(mine, 'sub'), { recursive: true }); mkdirSync(hers)
+      for (const f of [join(mine, 'a.png'), join(mine, 'sub', 'b.png'), join(mine, '.env'), join(hers, 'c.png'), join(place, 'd.png')]) writeFileSync(f, 'x')
+      symlinkSync(hers, join(mine, 'way'), 'junction'); symlinkSync(join(place, 'nowhere'), join(mine, 'dead'), 'junction')
+      const { registry } = door.beings!
+      const id = (await does(bia, 'create', { name: 'fotos', members: [ana.id, caio.id] })).channel.id
+      const say = async (who: Person, path: string): Promise<any> => run(who, 'channels.say', { canal: id, text: 'foto', files: [path] })
+      assert.equal((await say(bia, join(mine, 'a.png'))).code, 'out-of-reach', 'no home yet')
+      assert.equal((await say(bia, 'a.png')).code, 'bad-request', 'relative to nothing')
+      await registry.setHome(bia.id, mine)
+      await registry.setHome(caio.id, hers)
+      for (const p of [join(mine, 'a.png'), join(mine, 'sub', 'b.png'), 'a.png', join('sub', 'b.png'), join('sub', '..', 'a.png')]) {
+        const r = await say(bia, p)
+        assert.ok(r.ok, `${p}: ${JSON.stringify(r)}`)
+      }
+      assert.equal((await say(bia, join(mine, '.env'))).code, 'secret-file')
+      assert.equal((await say(bia, mine)).code, 'is-folder')
+      for (const p of [join(mine, 'none.png'), 'none.png', join(mine, 'no', 'such', 'x.png')]) assert.equal((await say(bia, p)).code, 'not-found', p)
+
+      const told = async (p: string): Promise<unknown> => { const r = await say(bia, p); assert.equal(r.code, 'out-of-reach', p); return r }
+      for (const [there, missing] of [
+        [join(hers, 'c.png'), join(hers, 'no', 'c.png')], [join(place, 'd.png'), join(place, 'no', 'd.png')],
+        [join(mine, 'way', 'c.png'), join(mine, 'way', 'no', 'c.png')], [`${mine}/../d.png`, `${mine}/../no/d.png`], [`..${sep}d.png`, `..${sep}no${sep}d.png`],
+      ] as const) assert.deepEqual(await told(there), await told(missing), there)
+      const { message } = await told(join(place, 'd.png')) as { message: string }
+      assert.ok(message.includes('fora do seu alcance') && message.includes(mine), message)
+      await told(join(mine, 'dead')); await told(join(mine, 'dead', 'x.png'))
+      if (process.platform === 'win32') await told('\\\\localhost\\nothing\\x.png')
+
+      // A pane that comes from the being has only its own folder, and the home changes nothing for it.
+      const made = await run(bia, 'desks.create', { name: 'Dela' })
+      assert.ok(made.ok, JSON.stringify(made))
+      const work = join(place, 'work'); mkdirSync(work)
+      await addPane('s9', 'm1', work)
+      await does(bia, 'join', { canal: id, agent: 's9' })
+      const asked: string[] = []
+      const homeOf = registry.homeOf.bind(registry)
+      registry.homeOf = (x) => { asked.push(x); return homeOf(x) }
+      const pane = { slotId: 's9', state: stateOf('s9')!, via: 'mcp' as const, proven: true }
+      const r = await door.verbs.run(door.verbs.find('channels', 'say')!, pane, { canal: id, text: 'foto', files: ['a.png'] })
+      assert.equal((r.data as { error?: string }).error, 'not-found', r.text)
+      assert.deepEqual(asked, [])
+      await registry.setHome(bia.id, undefined)
+      assert.equal((await say(bia, join(mine, 'a.png'))).code, 'out-of-reach', 'taken away')
+    } finally { await removeHome(place) }
   })
 
   test('a desk a being owns has its channel, with the being as owner', async () => {

@@ -29,7 +29,7 @@ export function beingRequests(deps: BeingRequestsDeps): [string, DoorRequestHand
     const home = deps.home()
     if (!registry || home === undefined) throw doorUnavailable('beings')
     await registry.ready
-    return run(registry, req, ({ id, name, createdAt, reach }) => ({ id, name, createdAt, reach, keyPath: beingKeyPath(home, id) }), ctx)
+    return run(registry, req, ({ id, name, createdAt, reach, home: folder }) => ({ id, name, createdAt, reach, ...(folder !== undefined ? { home: folder } : {}), keyPath: beingKeyPath(home, id) }), ctx)
   }
   const text = (req: Req, key: string): string => {
     const v = req[key]
@@ -73,6 +73,12 @@ export function beingRequests(deps: BeingRequestsDeps): [string, DoorRequestHand
       if (reach.desks === undefined && reach.house === undefined) throw new DoorError('bad-request', 'being-reach precisa de desks ou house')
       const being = await registry.setReach(text(req, 'being'), reach)
       deps.log(`beings: ${who(ctx)} mudou o alcance de ${being.id}: ${said(being.reach)}`)
+      return { being: info(being) }
+    })],
+    ['being-home', handler(async (registry, req, info, ctx) => {
+      const id = text(req, 'being')
+      const being = await registry.setHome(id, req.home === null ? undefined : text(req, 'home'))
+      deps.log(`beings: ${who(ctx)} ${being.home === undefined ? `tirou a pasta de ${being.id}` : `mudou a pasta de ${being.id}: ${JSON.stringify(being.home)}`}`)
       return { being: info(being) }
     })],
   ]

@@ -3,7 +3,7 @@
 // where a being typed are refused. No key in a reply, in what the CLI prints or in the log.
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import { terminalConductor } from '../../extensions/conductor-terminal/conductor.ts'
@@ -63,7 +63,7 @@ describe('the beings are the person\'s to register and to let reach', () => {
   const identity = (slotId: string): PaneAsker => ({ slotId, key: door.slotKeys.issue(slotId) })
   const REQUESTS: RequestBody[] = [
     { t: 'being-list' }, { t: 'being-add', name: 'Intrusa', desks: 'all', house: 'yes' }, { t: 'being-reach', being: 'being-ana', desks: 'all' },
-    { t: 'being-renew', being: 'being-ana' }, { t: 'being-remove', being: 'being-ana' },
+    { t: 'being-home', being: 'being-ana', home: null }, { t: 'being-renew', being: 'being-ana' }, { t: 'being-remove', being: 'being-ana' },
   ]
 
   before(async () => {
@@ -113,7 +113,7 @@ describe('the beings are the person\'s to register and to let reach', () => {
     }
   })
 
-  test('the five are of the class person', () => {
+  test('all of them are of the class person', () => {
     assert.deepEqual(Object.keys(ASKER_RULES).filter((t) => t.startsWith('being-')).sort(), REQUESTS.map((r) => r.t).sort())
     for (const r of REQUESTS) {
       assert.equal(askerRefusal({ who: 'agent', slotId: 'a' }, r, () => 'ok'), 'person-only')
@@ -165,12 +165,23 @@ describe('the beings are the person\'s to register and to let reach', () => {
     const listed = JSON.parse(await ok('list', '--json')) as { id: string; reach: unknown }[]
     assert.deepEqual(listed.map((b) => [b.id, b.reach]), [['being-ana', { desks: 'own', house: 'no' }], ['being-lia-2', { desks: 'all', house: 'yes' }]])
     assert.deepEqual(Object.keys(listed[0]!).sort(), ['createdAt', 'id', 'keyPath', 'name', 'reach'])
+    const place = realpathSync.native(tempHome())
+    try {
+      mkdirSync(join(place, 'lia'))
+      assert.ok((await ok('home', 'Lia 2', '--folder', join(place, 'lia'))).includes(`agora: ${join(place, 'lia')}.`))
+      assert.ok((await ok('list')).includes(`  pasta: ${join(place, 'lia')}\n`))
+      const no = await cli(undefined, 'beings', 'home', 'lia-2', '--folder', home)
+      assert.deepEqual([no.code, /dados do tether/.test(no.err)], [1, true], no.err)
+      assert.equal(await answer(person, { t: 'being-home', being: 'being-lia-2' } as RequestBody), 'bad-request', 'taking it away is said, never implied')
+      assert.match(await ok('home', 'lia-2', '--clear'), /ficou sem pasta/)
+      for (const did of ['mudou a pasta de being-lia-2: ', 'tirou a pasta de being-lia-2']) assert.equal(logs.filter((l) => l.startsWith(`beings: a pessoa ${did}`)).length, 1, did)
+    } finally { await removeHome(place) }
     await ok('renew', 'being-lia-2')
     keys.push(readFileSync(file, 'utf8'))
     assert.equal(new Set(keys).size, 3)
     await ok('remove', 'Lia 2')
     assert.equal(existsSync(file), false)
-    for (const bad of [['reach', 'ana'], ['reach', 'ana', '--desks', 'x'], ['add'], ['add', 'x', '--isolated', '--house', 'yes'], ['nada']]) assert.equal((await cli(undefined, 'beings', ...bad)).code, 2, bad.join(' '))
+    for (const bad of [['reach', 'ana'], ['reach', 'ana', '--desks', 'x'], ['home', 'ana'], ['home', 'ana', '--folder', 'C:/x', '--clear'], ['add'], ['add', 'x', '--isolated', '--house', 'yes'], ['nada']]) assert.equal((await cli(undefined, 'beings', ...bad)).code, 2, bad.join(' '))
     assert.equal((await cli(undefined, 'beings', 'renew', 'ninguém')).code, 1)
 
     const text = [...said, ...logs].join('\n')

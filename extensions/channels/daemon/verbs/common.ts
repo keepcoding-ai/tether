@@ -155,6 +155,10 @@ export const reachesChannel = (deps: VerbDeps, caller: VerbCaller, ch: Channel):
 export const paneFolders = (deps: VerbDeps, caller: VerbCaller): string[] =>
   deps.api.slots.list().filter((s) => reached(deps, caller, 'pane', s.slotId)).flatMap((s) => (s.cwd ? [s.cwd] : []))
 
+/** The home of the being that speaks (src/daemon/beings/home.ts). A pane has none, also one that comes from a being. */
+export const homeOf = async (deps: VerbDeps, caller: VerbCaller): Promise<string | undefined> =>
+  caller.being && (deps.api.reach as { beingHome?(beingId: string): Promise<string | undefined> } | undefined)?.beingHome?.(caller.being.id)
+
 /** A being with the person's power. */
 export const isTotal = (deps: VerbDeps, caller: VerbCaller): boolean => hasPersonsPower(deps.api, caller.slotId)
 
@@ -260,6 +264,7 @@ const REFUSALS: Record<Refusal, string> = {
   'is-folder': 'pasta não é anexada: compacte em .zip',
   'not-found': 'o arquivo não existe',
   'too-many': 'arquivos demais: o limite é 10 por fala',
+  'out-of-reach': 'o arquivo está fora do seu alcance',
   'copy-failed': 'não consegui copiar o arquivo para a pasta do canal',
 }
 

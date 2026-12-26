@@ -2,8 +2,8 @@
 // it is, and no key in anything the registry returns, logs or throws.
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { dirname } from 'node:path'
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, symlinkSync, writeFileSync } from 'node:fs'
+import { dirname, join, parse } from 'node:path'
 import { afterEach, describe, test } from 'node:test'
 import { inspect } from 'node:util'
 import { isBeingId } from '../../src/daemon/beings/id.ts'
@@ -83,6 +83,71 @@ describe('registry of beings', () => {
     assert.deepEqual(reg.reachOf(being.id), { desks: 'own', house: 'yes' })
     await assert.rejects(reg.setReach(being.id, { desks: 'all' }), /não consegui gravar/)
     assert.deepEqual(reg.reachOf(being.id), { desks: 'own', house: 'yes' })
+  })
+
+  test('the home: none by default, kept with links resolved, told, taken away, and gone with the being', async () => {
+    const { home, reg } = await open()
+    const place = realpathSync.native(tempHome()); homes.push(place)
+    const mine = join(place, 'mine'), other = join(place, 'other')
+    mkdirSync(mine); mkdirSync(other); symlinkSync(mine, join(place, 'way'), 'junction')
+    const { being } = await reg.add('Ana')
+    assert.equal(Object.hasOwn(being, 'home'), false)
+    assert.equal(await reg.homeOf(being.id), undefined)
+    const seen: unknown[] = []
+    reg.onDidChange((c) => seen.push([c.type, c.being.home]))
+    assert.equal((await reg.setHome(being.id, join(place, 'way'))).home, mine)
+    await reg.setHome(being.id, mine)
+    assert.deepEqual(seen, [['home', mine]])
+    assert.equal((await reg.setReach(being.id, { desks: 'all' })).home, mine)
+    assert.equal((await reg.renew(being.id)).being.home, mine)
+    await assert.rejects(reg.setHome('being-nobody', mine), /não existe o ser/)
+    const again = (await open(home)).reg
+    assert.deepEqual([again.get(being.id)!.home, await again.homeOf(being.id), await again.homeOf('being-nobody')], [mine, mine, undefined])
+
+    renameSync(mine, join(place, 'moved')); symlinkSync(other, mine, 'junction')
+    assert.equal(await again.homeOf(being.id), undefined, 'a link in its place gives nothing')
+    assert.equal((await again.setHome(being.id, undefined)).home, undefined)
+    assert.equal(readFileSync(beingsPath(home), 'utf8').includes('"home"'), false)
+    await again.setHome(being.id, other)
+    await again.remove(being.id)
+    assert.equal((await again.add('Ana')).being.home, undefined)
+  })
+
+  test('the home: each folder that cannot be one is refused, and in the file it counts as none', async () => {
+    const place = realpathSync.native(tempHome())
+    const home = join(place, 'tether', 'data')
+    mkdirSync(home, { recursive: true })
+    const good = join(place, 'good'), user = join(place, 'users', 'me')
+    mkdirSync(good); mkdirSync(user, { recursive: true }); writeFileSync(join(place, 'file.txt'), 'x')
+    symlinkSync(join(home, 'beings'), join(place, 'into-data'), 'junction')
+    const key = process.platform === 'win32' ? 'USERPROFILE' : 'HOME', had = process.env[key]
+    try {
+      process.env[key] = user
+      homes.push(home, place)
+      const { reg: r } = await open(home)
+      const { being } = await r.add('Ana')
+      await r.setHome(being.id, good)
+      const textual: [unknown, RegExp][] = [
+        ['', /absoluto/], ['good', /absoluto/], ['../good', /absoluto/], [7, /absoluto/], [`${good}\n`, /absoluto/],
+        ['\\\\server\\share\\x', /rede/], ['//server/share/x', /rede/], ['\\\\?\\C:\\x', /rede/],
+        [parse(place).root, /raiz/], [user, /usuário/], [dirname(user), /usuário/], [join(user, 'x', '..'), /usuário/],
+        [home, /dados do tether/], [dirname(home), /dados do tether/], [join(home, 'beings'), /dados do tether/],
+        ...(process.platform === 'win32' ? [['C:good', /absoluto/], ['\\good', /absoluto/]] as [unknown, RegExp][] : []),
+      ]
+      for (const [bad, why] of [...textual, [join(place, 'none'), /não existe/], [join(place, 'file.txt'), /de um arquivo/], [join(place, 'into-data'), /dados do tether/]] as [unknown, RegExp][]) {
+        await assert.rejects(r.setHome(being.id, bad as string), (e: Error & { code?: string }) => why.test(e.message) && e.code === 'bad-home', String(bad))
+      }
+      assert.equal(r.get(being.id)!.home, good, 'a refusal changes nothing')
+      const file = JSON.parse(readFileSync(beingsPath(home), 'utf8')) as { beings: Record<string, unknown>[] }
+      for (const bad of [...textual.map(([b]) => b), null, {}, [good]]) {
+        file.beings[0]!.home = bad
+        writeFileSync(beingsPath(home), JSON.stringify(file))
+        const read = (await open(home)).reg
+        assert.deepEqual([read.size, read.get(being.id)!.home, await read.homeOf(being.id)], [1, undefined, undefined], String(bad))
+      }
+    } finally {
+      if (had === undefined) delete process.env[key]; else process.env[key] = had
+    }
   })
 
   test('two beings cannot share an id, also when added at once; bad names are refused', async () => {

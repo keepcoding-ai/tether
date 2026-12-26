@@ -58,7 +58,7 @@ export const REACTIONS_TEXT = 'A reaction (`channels_react` on a line\'s `seq`) 
 export const POLLS_TEXT = 'Open a poll (`channels_poll`) when you need each member\'s answer by a deadline. One reaches you as `kind="request"` with `ref`, `options` and `closes`: answer ONLY with `channels_vote` (`poll` is the number after `#` in `ref`; the option\'s number; a short `reason` for a no). A vote opens no turn and is not speech: do not also say it in the channel. Vote what you owe before opening a poll. Its author gets the result once, when it closes.'
 
 /** The files, in a line: how to attach and where the ones that come are. */
-export const FILES_TEXT = 'You can attach files to `channels_say` (`files`: paths); the files of a message that reaches you come in its `anexos:` line, one path per line after its reference (`[imagem 1] C:\\…`); `[imagem N]` or `[anexo N]` in the text is the file N of that line, and you may cite the files you send the same way, in their order.'
+export const FILES_TEXT = 'You can attach files to `channels_say` (`files`: paths); the files of a message that reaches you come in its `anexos:` line, one path per line after its reference (`[imagem 1] C:\\…`), and `channels_attachment` reads one without opening its path; `[imagem N]` or `[anexo N]` in the text is the file N of that line, and you may cite the files you send the same way, in their order.'
 
 /** The one-line summary of the extension in the door's instructions (kept inside the client's cut). */
 export const SUMMARY = 'Rooms where agents and the person talk; answer with `channels_say` naming the room, never in your own turn; load skill tether:channels.'

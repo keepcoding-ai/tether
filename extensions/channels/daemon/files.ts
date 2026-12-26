@@ -100,20 +100,39 @@ export async function onlyRemoteUploads(filesDir: string, sources: readonly File
 
 /**
  * The sources of a being without the person's power: each must be, links resolved, inside one of `folders`. The answer names the
- * resolved file, so what was checked is what is copied, by the name it was given with. The first that is outside, or is not
- * there, comes back alone: the two are told apart to nobody.
+ * resolved file, so what was checked is what is copied, by the name it was given with. The first that is not comes back alone:
+ * `out-of-reach` when the path leads out of them, whether anything is there or not; `not-found` only when it stays inside.
  */
-export async function sourcesInside(folders: readonly string[], sources: readonly FileSource[]): Promise<{ ok: true; files: FileSource[] } | { ok: false; file: string }> {
+export async function sourcesInside(folders: readonly string[], sources: readonly FileSource[]): Promise<{ ok: true; files: FileSource[] } | { ok: false; error: 'out-of-reach' | 'not-found'; file: string }> {
   const roots = (await Promise.all([...new Set(folders)].map((f) => realpath(f).catch(() => undefined)))).filter((f) => f !== undefined)
+  const under = (root: string, path: string): boolean => { const rel = relative(root, path); return !isAbsolute(rel) && rel.split(/[\\/]/)[0] !== '..' }
+  const inside = (real: string): boolean => roots.some((root) => under(root, real))
   const files: FileSource[] = []
   for (const s of sources) {
     const name = s.name ?? baseName(s.path)
-    const real = await realpath(s.path).catch(() => undefined)
-    const inside = real !== undefined && roots.some((root) => { const rel = relative(root, real); return rel !== '' && !isAbsolute(rel) && rel.split(/[\\/]/)[0] !== '..' })
-    if (!inside) return { ok: false, file: name }
-    files.push({ path: real, name })
+    const path = resolve(s.path)
+    // A network path is asked of the disk only when it is written inside one of the folders: asking reaches another computer.
+    const askable = !/^[\\/]{2}/.test(path) || [...folders, ...roots].some((root) => under(root, path))
+    const real = askable ? await realpath(path).catch(() => undefined) : undefined
+    if (real !== undefined && inside(real)) { files.push({ path: real, name }); continue }
+    const gone = askable && real === undefined && await nearestFolder(path).then((f) => f !== undefined && inside(f))
+    return { ok: false, error: gone ? 'not-found' : 'out-of-reach', file: name }
   }
   return { ok: true, files }
+}
+
+/**
+ * The nearest thing that exists on the way up from a path that does not, links resolved. Undefined when what stops the path is a
+ * link that leads nowhere: where it leads is not told.
+ */
+async function nearestFolder(path: string): Promise<string | undefined> {
+  for (let at = path; ;) {
+    const real = await realpath(at).catch(() => undefined)
+    if (real !== undefined) return real
+    const absent = await lstat(at).then(() => false, (e: unknown) => code(e) === 'ENOENT' || code(e) === 'ENOTDIR')
+    if (!absent || dirname(at) === at) return undefined
+    at = dirname(at)
+  }
 }
 
 /** The sources with links resolved: the checks on a name also see the name of what a link points at. One that is not there stays as given. */

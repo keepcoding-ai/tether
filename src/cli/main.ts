@@ -111,6 +111,9 @@ export const USAGE = `uso: tether <comando> [opções]
   beings reach <ser> [--desks own|all] [--house yes|no]
                                       muda o alcance: as mesas dele ou todas; e a casa (o próprio
                                       tether). Vale já na próxima chamada do ser
+  beings home <ser> --folder <pasta> | --clear
+                                      a pasta de onde o ser anexa arquivos nos canais, além das pastas
+                                      das guias dele (caminho absoluto); --clear a tira. Só para anexar
   beings renew <ser>                  troca a chave (a antiga para de valer)
   beings remove <ser>                 remove o ser, a chave e os eventos dele
                                       (estes comandos são da pessoa: recusados a um agente numa guia)

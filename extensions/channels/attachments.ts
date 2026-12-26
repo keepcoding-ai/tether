@@ -27,7 +27,7 @@ export const ANEXOS_LINE = 'anexos:'
 export interface FileSource { path: string; name?: string }
 
 /** Why a file did not go into a speech. */
-export type FileRefusal = 'secret-file' | 'too-large' | 'is-folder' | 'not-found' | 'too-many' | 'copy-failed'
+export type FileRefusal = 'secret-file' | 'too-large' | 'is-folder' | 'not-found' | 'too-many' | 'copy-failed' | 'out-of-reach'
 
 /** The last segment of a path (either separator). */
 export function baseName(path: string): string {
@@ -201,7 +201,7 @@ export function withFiles(body: string, files: readonly (Pick<LineFile, 'path'> 
 }
 
 /** What the screen says of a refused file: a bold lead and the rest (the texts of the approved preview, screen 10). */
-export function refusalText(why: FileRefusal, name: string, extra: { size?: number; accepted?: number; tried?: number; limits?: AttachLimits } = {}): { lead: string; rest: string } {
+export function refusalText(why: FileRefusal, name: string, extra: { size?: number; accepted?: number; tried?: number; limits?: AttachLimits; home?: string } = {}): { lead: string; rest: string } {
   const limits = extra.limits ?? APP_ATTACH_LIMITS
   switch (why) {
     case 'too-large':
@@ -212,6 +212,8 @@ export function refusalText(why: FileRefusal, name: string, extra: { size?: numb
       return { lead: `${name} não entrou.`, rest: 'Pastas não podem ser anexadas. Compacte em .zip e anexe de novo.' }
     case 'not-found':
       return { lead: `${name} não entrou.`, rest: 'O arquivo não está mais onde estava. Confira e anexe de novo.' }
+    case 'out-of-reach':
+      return { lead: `${name} não entrou.`, rest: `O caminho está fora do seu alcance. Você anexa arquivos das pastas das suas guias${extra.home !== undefined ? ` e da sua pasta (${extra.home})` : ''}: copie o arquivo para uma delas e anexe de novo.` }
     case 'copy-failed':
       return { lead: `${name} não foi enviado.`, rest: 'Não consegui copiar o arquivo para a pasta do canal. Confira se o disco tem espaço e tente de novo.' }
     case 'too-many':

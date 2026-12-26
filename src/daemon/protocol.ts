@@ -508,6 +508,8 @@ export type Request =
   | { t: 'being-renew'; id: number; being: string }
   /** How far it reaches; what is not given stays. It holds from its next call on. */
   | { t: 'being-reach'; id: number; being: string; desks?: BeingReach['desks']; house?: BeingReach['house'] }
+  /** The folder it attaches files from in the channels, besides those of its panes (beings/home.ts); null takes it away. */
+  | { t: 'being-home'; id: number; being: string; home: string | null }
   /**
    * Politely ask agents to stop at a safe point. One batch at a time: with one active, the slots not yet in it are added
    * to it (`pause-active` only when none is). `slotIds`: those slots (unknown, shell, dead, asleep or suspended ones stay
@@ -626,6 +628,8 @@ export interface BeingInfo {
   name: string
   createdAt: string
   reach: BeingReach
+  /** The folder it attaches files from, when it has one. */
+  home?: string
   /** The file that holds its key. */
   keyPath: string
 }
@@ -706,7 +710,7 @@ export type Reply =
       verb?: { text: string; data?: unknown; isError?: boolean }
       /** being-list. */
       beings?: BeingInfo[]
-      /** being-add / being-remove / being-renew / being-reach. */
+      /** being-add / being-remove / being-renew / being-reach / being-home. */
       being?: BeingInfo
       /** object-get. */
       objects?: { desk: Record<string, Record<string, unknown>>; pane: Record<string, Record<string, unknown>> }

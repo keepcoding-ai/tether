@@ -29,6 +29,7 @@ const House = z.enum(['no', 'yes']).optional().describe('`yes`: it also reaches 
 const Row = z.object({
   id: z.string(), name: z.string(), createdAt: z.string(),
   reach: z.object({ desks: z.enum(['own', 'all']), house: z.enum(['no', 'yes']) }),
+  home: z.string().optional().describe('The folder it may attach files from in the channels, besides those of its panes. Absent: none.'),
   keyPath: z.string().describe('The file that holds its key. The key itself is never answered.'),
   you: z.boolean().describe('Whether it is you.'),
 })
@@ -48,8 +49,8 @@ export function beingFunctions(deps: BeingFunctionsDeps): CoreFunction[] {
     }
     return { registry, me }
   }
-  const row = ({ id, name, createdAt, reach }: Being, me: { id: string }): z.infer<typeof Row> =>
-    ({ id, name, createdAt, reach, keyPath: beingKeyPath(deps.home, id), you: id === me.id })
+  const row = ({ id, name, createdAt, reach, home }: Being, me: { id: string }): z.infer<typeof Row> =>
+    ({ id, name, createdAt, reach, ...(home !== undefined ? { home } : {}), keyPath: beingKeyPath(deps.home, id), you: id === me.id })
   const known = (registry: BeingRegistry, id: string): Being => {
     const being = registry.get(id)
     if (!being) throw new FunctionError('unknown-being', 'Nothing was done: there is no being with this id. See being.list.')
@@ -92,6 +93,20 @@ export function beingFunctions(deps: BeingFunctionsDeps): CoreFunction[] {
         if (id === me.id && (desks === 'own' || house === 'no')) confirmed(confirm, 'this narrows your own reach, and you could not take it back')
         const being = await registry.setReach(id, { ...(desks ? { desks } : {}), ...(house ? { house } : {}) })
         note(me, `mudou o alcance de ${being.id}: ${said(being.reach)}`)
+        return { being: row(being, me) }
+      },
+    }),
+    'being-home': defineFunction({
+      id: 'being.home', title: 'Mudar a pasta de um ser', scope: 'person', secret: true,
+      description: "Set the one folder a being may attach files from in the channels, besides the folders of its panes; `clear: true` takes it away. It serves only to attach: it changes neither where the being opens panes nor what else it reaches. Refused (`bad-home`): a folder that does not exist, a drive root, the user's profile folder, one that holds the tether's data folder or is inside it, a network path.",
+      houseEffect: 'The being can send any file of that folder to the rooms it is in, except those with the name of a secret.',
+      input: z.object({ being: Id, home: z.string().optional().describe('The absolute path of the folder.'), clear: z.boolean().optional().describe('In the place of `home`: the being is left with none.') }), output: One,
+      run: async (c, { being: id, home, clear }) => {
+        const { registry, me } = await enter(c, 'being.home')
+        if ((home === undefined) !== (clear === true)) throw new FunctionError('invalid-input', 'Nothing was done: say the folder in home, or clear: true to take away the one there is.')
+        known(registry, id)
+        const being = await registry.setHome(id, home)
+        note(me, being.home === undefined ? `tirou a pasta de ${being.id}` : `mudou a pasta de ${being.id}: ${JSON.stringify(being.home)}`)
         return { being: row(being, me) }
       },
     }),
