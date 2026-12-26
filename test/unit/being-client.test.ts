@@ -36,7 +36,15 @@ const event = (n: number): string => `event: message\nid: e-${n}\ndata: ${JSON.s
 
 async function fake(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), 'being-client-'))
-  const state = { stream: undefined as ServerResponse | undefined, session: 0, resumed: [] as (string | undefined)[], paths: new Set<string>(), hosts: new Set<string>(), nonces: [] as string[], log: [] as number[], key: KEY, redirect: undefined as string | undefined }
+  const state = { stream: undefined as ServerResponse | undefined, session: 0, resumed: [] as (string | undefined)[], paths: new Set<string>(), hosts: new Set<string>(), nonces: [] as string[], log: [] as number[], key: KEY, redirect: undefined as string | undefined,
+    /** The server knows `tether-if-free`. */
+    ifFree: true,
+    /** Another client is there: who asks only if free gets 409. */
+    busy: false,
+    /** The next `notifications/initialized` finds the session replaced. */
+    lostOpening: false,
+    /** The proofs and the initializes, in the order they came. */
+    asks: [] as string[] }
   const answer = (req: IncomingMessage, res: ServerResponse): void => {
     state.paths.add(req.url!)
     state.hosts.add(req.headers.host!)
@@ -46,7 +54,8 @@ async function fake(t: TestContext) {
         const cn = JSON.parse(text).nonce as string
         const nonce = randomBytes(32).toString('hex')
         state.nonces.push(cn)
-        res.writeHead(200).end(JSON.stringify({ nonce, proof: proofOf(state.key, port, cn, nonce) }))
+        state.asks.push('proof')
+        res.writeHead(200).end(JSON.stringify({ nonce, proof: proofOf(state.key, port, cn, nonce), ...(state.ifFree ? { ifFree: true } : {}) }))
       })
       return
     }
@@ -66,7 +75,12 @@ async function fake(t: TestContext) {
     req.on('data', c => { text += c })
     req.on('end', () => {
       const m = JSON.parse(text)
-      if (m.method === 'initialize') state.session++
+      if (m.method === 'initialize') {
+        const asked = req.headers['tether-if-free'] !== undefined
+        state.asks.push(asked ? 'if-free' : 'take')
+        if (asked && state.ifFree && state.busy) { res.writeHead(409).end(); return }
+        state.session++
+      } else if (state.lostOpening) { state.lostOpening = false; res.writeHead(409).end(); return }
       else if (req.headers['mcp-session-id'] !== `s${state.session}`) { res.writeHead(404).end(); return }
       if (m.id === undefined) { res.writeHead(202).end(); return }
       const result = m.method === 'initialize' ? { protocolVersion: '2025-06-18' } : { content: [{ type: 'text', text: m.params.name }] }
@@ -90,7 +104,13 @@ async function fake(t: TestContext) {
     return c
   }
   const push = (n: number): void => { state.log.push(n); state.stream!.write(event(n)) }
-  return { state, store, client, push, keyFile, port, address }
+  /** Another client takes the connection, and is there from now on. */
+  const replace = (): void => {
+    state.busy = true
+    state.session++
+    state.stream!.end(`data: ${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/tether/replaced', params: {} })}\n\n`)
+  }
+  return { state, store, client, push, replace, keyFile, port, address }
 }
 
 /** Another program at the address: records every request and answers as told. */
@@ -152,11 +172,11 @@ test('a new client goes on from the saved cursor, and a crash before the save re
   assert.deepEqual(second, ['e-2'])
 })
 
-test('a gap is told and passed; a replaced client stops for good', async t => {
+test('a gap is told and passed; with `returnMs: 0` a replaced client stops for good', async t => {
   const { state, store, client } = await fake(t)
   const gaps: unknown[] = []
   let replaced = 0
-  const c = client({ onGap: async (g: unknown) => { gaps.push(g) }, onReplaced: () => { replaced++ } })
+  const c = client({ returnMs: 0, onGap: async (g: unknown) => { gaps.push(g) }, onReplaced: () => { replaced++ } })
   await c.start()
   const gap = { asked: 'e-0', oldest: 'e-7', reason: 'expired' }
   state.stream!.write(`id: e-6\ndata: ${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/tether/gap', params: gap })}\n\n`)
@@ -167,6 +187,93 @@ test('a gap is told and passed; a replaced client stops for good', async t => {
   await new Promise(r => setTimeout(r, 300))
   assert.equal(state.resumed.length, 1, 'no reconnect')
   await assert.rejects(c.call('x'), /parado/)
+})
+
+test('a replaced client waits while the other is there, comes back once it is gone and gets what it missed, once', async t => {
+  const { state, store, client, push, replace } = await fake(t)
+  const got: string[] = []
+  const states: string[] = []
+  let replaced = 0
+  const c = client({ returnMs: 30, onEvent: async (e: { id: string }) => { got.push(e.id) }, onReplaced: () => { replaced++ }, onState: (s: string, r?: string) => { states.push(`${s} ${r ?? ''}`) } })
+  await c.start()
+  push(1)
+  await until(async () => await store.load() === 'e-1', 5000, 'the first event')
+  states.length = 0
+  replace()
+  await until(() => state.asks.filter(a => a === 'if-free').length >= 3, 5000, 'asked again and again')
+  assert.deepEqual([states, replaced, state.resumed.length], [['replaced '], 1, 1], 'quiet, and never in the place')
+  const before = Date.now()
+  await assert.rejects(c.call('x'), /outra conexão deste ser está em uso/)
+  assert.ok(Date.now() - before < 1000, 'at once')
+  state.log.push(2)
+  state.busy = false
+  await until(() => got.length === 2, 5000, 'the event missed')
+  assert.deepEqual([got, states, replaced, state.resumed.at(-1)], [['e-1', 'e-2'], ['replaced ', 'online '], 1, 'e-1'])
+  assert.equal((await c.call('echo')).content[0].text, 'echo')
+  // The key goes only after a proof of its own, and only the first connection was not asked for.
+  assert.deepEqual(state.asks.filter((_, i) => i % 2 === 0).filter(a => a !== 'proof'), [])
+  assert.deepEqual(state.asks.filter(a => a === 'take'), ['take'])
+  assert.ok(!states.join().includes(KEY))
+  replace()
+  await until(() => replaced === 2, 5000, 'told of the second replacement')
+})
+
+test('a tether that does not know the question is never asked for the connection; once it knows, the client returns', async t => {
+  const { state, client, replace } = await fake(t)
+  state.ifFree = false
+  const states: string[] = []
+  await client({ returnMs: 20, onState: (s: string) => { states.push(s) } }).start()
+  replace()
+  await until(() => state.asks.filter(a => a === 'proof').length >= 5, 5000, 'only proofs')
+  assert.deepEqual(state.asks.filter(a => a !== 'proof'), ['take'])
+  assert.equal(states.at(-1), 'replaced')
+  state.ifFree = true
+  state.busy = false
+  await until(() => states.at(-1) === 'online', 5000, 'back')
+})
+
+test('on the way back the key does not go to who cannot prove itself, and no state tells', async t => {
+  const { state, client, replace, address, port } = await fake(t)
+  const hex = (): string => randomBytes(32).toString('hex')
+  const { seen, port: other } = await stranger(t, (_q, res) => res.end(JSON.stringify({ nonce: hex(), proof: hex(), ifFree: true })))
+  const states: string[] = []
+  await client({ returnMs: 20, onState: (s: string, r?: string) => { states.push(`${s} ${r ?? ''}`) } }).start()
+  address(other)
+  replace()
+  await until(() => seen.length >= 3, 5000, 'the stranger asked')
+  gotNoKey(seen)
+  assert.equal(states.at(-1), 'replaced ')
+  state.busy = false
+  address(port)
+  await until(() => states.at(-1) === 'online ', 5000, 'back')
+  assert.ok(!states.join().includes(KEY) && !states.join().includes(sha256(KEY).toString('hex')))
+})
+
+test('stop ends the wait at once', async t => {
+  const { state, client, replace } = await fake(t)
+  const states: string[] = []
+  const c = client({ returnMs: 100, onState: (s: string) => { states.push(s) } })
+  await c.start()
+  replace()
+  await until(() => states.at(-1) === 'replaced', 5000, 'replaced')
+  c.stop()
+  assert.equal(states.at(-1), 'stopped')
+  state.busy = false
+  const asked = state.asks.length
+  await new Promise(r => setTimeout(r, 300))
+  assert.deepEqual([state.asks.length, states.at(-1)], [asked, 'stopped'])
+  await assert.rejects(c.call('x'), /parado/)
+})
+
+test('replaced before its stream opened: it waits instead of taking the connection back', async t => {
+  const { state, client } = await fake(t)
+  state.lostOpening = state.busy = true
+  let replaced = 0
+  const online = client({ returnMs: 20, onReplaced: () => { replaced++ } }).start()
+  await until(() => state.asks.filter(a => a === 'if-free').length >= 2, 5000, 'asking')
+  assert.deepEqual([state.asks.filter(a => a === 'take').length, replaced], [1, 1])
+  state.busy = false
+  await online
 })
 
 test('it comes back by itself: a lost session, a new key and a silent link, and no reason carries the key', async t => {

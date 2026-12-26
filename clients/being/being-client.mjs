@@ -6,6 +6,9 @@
 //
 // The key: whoever listens at the address may not be the tether (the address file outlives a crash). Before each connection the
 // server proves that it knows the key's digest for this being and this port (#prove); only then does the key leave this process.
+//
+// One connection per being: a client that connects replaces the one that was there. The replaced one waits and, from time to
+// time, asks for the connection only if nobody has it, so two clients never take it from each other in turns.
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { basename, dirname } from 'node:path'
@@ -50,9 +53,11 @@ export function fileCursorStore(path) {
   }
 }
 
+const IN_USE = 'outra conexão deste ser está em uso'
+
 class HttpError extends Error {
   constructor(status) {
-    super(status === 401 ? 'o tether recusou a chave (401)' : `o tether respondeu ${status}`)
+    super(status === 401 ? 'o tether recusou a chave (401)' : status === 409 ? `${IN_USE} (409)` : `o tether respondeu ${status}`)
     this.status = status
   }
 }
@@ -79,6 +84,8 @@ export class BeingClient {
   #seen = new Set()
   #nextId = 0
   #attempt = 0
+  /** Another client has the connection: this one waits for it to be free. */
+  #replaced = false
   #started
 
   /**
@@ -86,12 +93,14 @@ export class BeingClient {
    * is given. `onState(state, reason)` gets 'connecting', 'online', 'offline', 'refused', 'error', 'replaced' and 'stopped'.
    * 'refused': whoever answers at the address did not prove to be the tether, so the key was not sent; it tries again, as when
    * 'offline'.
+   * 'replaced': another client of this being took the connection. Every `returnMs`, more or less, it is asked for only if free;
+   * the state stays 'replaced' until 'online', and calls fail at once. With `returnMs: 0` a replaced client stops for good.
    */
   constructor({ endpointFile, keyFile, beingId, cursorStore, onEvent, onGap, onReplaced, onState,
-    silenceMs = 45_000, minDelayMs = 500, maxDelayMs = 15_000, callTimeoutMs = 300_000 }) {
+    silenceMs = 45_000, minDelayMs = 500, maxDelayMs = 15_000, callTimeoutMs = 300_000, returnMs = 15_000 }) {
     this.#opts = {
       endpointFile, keyFile, cursorStore, onEvent, onGap, onReplaced, onState,
-      beingId: beingId ?? basename(keyFile, '.key'), silenceMs, minDelayMs, maxDelayMs, callTimeoutMs,
+      beingId: beingId ?? basename(keyFile, '.key'), silenceMs, minDelayMs, maxDelayMs, callTimeoutMs, returnMs,
     }
   }
 
@@ -136,20 +145,28 @@ export class BeingClient {
       this.#halt('stopped')
       return
     }
+    const { returnMs } = this.#opts
     while (!this.#stop.signal.aborted) {
+      if (this.#replaced) {
+        await this.#sleep(returnMs * (0.8 + Math.random() * 0.4))
+        if (this.#stop.signal.aborted) break
+      }
       const conn = this.#conn = new AbortController()
       let state = 'offline'
       let reason = 'o fluxo de eventos terminou'
       try {
-        this.#state('connecting')
+        if (!this.#replaced) this.#state('connecting')
         await this.#connection(conn)
       } catch (e) {
         if (e instanceof UnprovenError) state = 'refused'
         reason = e.message
+        // Replaced before the stream was open.
+        if (e.status === 409 && returnMs > 0) this.#giveWay()
       }
       this.#session = undefined
       conn.abort()
       if (this.#stop.signal.aborted) break
+      if (this.#replaced) continue
       this.#state(state, reason)
       const { minDelayMs, maxDelayMs } = this.#opts
       const delay = Math.min(maxDelayMs, minDelayMs * 2 ** Math.min(this.#attempt++, 16))
@@ -157,7 +174,7 @@ export class BeingClient {
     }
   }
 
-  /** One session: check the server, initialize, open the stream and read it until it ends. */
+  /** One session: check the server, initialize (only if free, when replaced), open the stream and read it until it ends. */
   async #connection(conn) {
     const { endpointFile, keyFile, beingId, silenceMs } = this.#opts
     let url
@@ -179,14 +196,16 @@ export class BeingClient {
     // A header the runtime refuses is quoted in its error message: the key is checked before it gets there.
     if (!/^[\x21-\x7e]+$/.test(key)) throw new Error('o arquivo da chave não tem uma chave válida')
 
-    await this.#prove(url, key, conn.signal)
+    const { ifFree } = await this.#prove(url, key, conn.signal)
+    // A tether that does not know the header would give the connection, taking it from the other client.
+    if (this.#replaced && !ifFree) throw new Error('este tether não sabe dar a conexão só se estiver livre')
 
     const session = { url, headers: { authorization: `Bearer ${key}` }, conn }
     const opening = AbortSignal.any([conn.signal, AbortSignal.timeout(silenceMs)])
     const hello = await this.#post(session, {
       jsonrpc: '2.0', id: ++this.#nextId, method: 'initialize',
       params: { protocolVersion: PROTOCOL, capabilities: {}, clientInfo: { name: 'tether-being', version: '1.0.0' } },
-    }, opening)
+    }, opening, this.#replaced ? { 'tether-if-free': '1' } : {})
     session.headers['mcp-session-id'] = hello.sessionId
     session.headers['mcp-protocol-version'] = hello.result.protocolVersion
     await this.#post(session, { jsonrpc: '2.0', method: 'notifications/initialized' }, opening)
@@ -201,6 +220,7 @@ export class BeingClient {
       })
       if (!res.ok) throw new HttpError(res.status)
       this.#session = session
+      this.#replaced = false
       this.#attempt = 0
       this.#state('online')
       for (const w of this.#waiters) w.resolve(session)
@@ -223,7 +243,7 @@ export class BeingClient {
             data = []
           } else if (line.startsWith('id:')) id = line.slice(3).trim()
           else if (line.startsWith('data:')) data.push(line.slice(5).replace(/^ /, ''))
-          if (this.#stop.signal.aborted) return
+          if (conn.signal.aborted) return
         }
         // Not reading is the backpressure; the server goes on from the cursor when it is read again.
         if (this.#queued > QUEUE_MAX) await this.#queue
@@ -236,7 +256,8 @@ export class BeingClient {
     }
   }
 
-  /** Resolves only if the server at `url` knows the key's digest and listens on the very port dialed. Sends nothing of the key. */
+  /** Resolves only if the server at `url` knows the key's digest and listens on the very port dialed. Sends nothing of the key.
+   *  `ifFree`: that server knows the header `tether-if-free`. */
   async #prove(url, key, signal) {
     const target = new URL(url)
     target.pathname += '/proof'
@@ -277,6 +298,7 @@ export class BeingClient {
     if (!timingSafeEqual(Buffer.from(answer.proof, 'hex'), want)) {
       throw new UnprovenError('a prova não confere. Ou quem atende nesse endereço não é o tether, ou a chave deste ser foi trocada ou removida')
     }
+    return { ifFree: answer.ifFree === true }
   }
 
   // ---- events ---------------------------------------------------------------------------------
@@ -285,8 +307,7 @@ export class BeingClient {
     let message
     try { message = data ? JSON.parse(data) : undefined } catch { return this.#state('error', 'mensagem ilegível do tether') }
     if (message?.method === REPLACED) {
-      this.#halt('replaced')
-      void Promise.resolve().then(() => this.#opts.onReplaced?.()).catch((e) => this.#state('error', e.message))
+      this.#giveWay()
       return
     }
     let handle
@@ -302,6 +323,23 @@ export class BeingClient {
     if (!handle && cursor === undefined) return
     this.#queued++
     this.#queue = this.#queue.then(() => this.#deliver(handle, cursor)).finally(() => { this.#queued-- })
+  }
+
+  /** Another client has the connection. What was already received goes on to the handler. */
+  #giveWay() {
+    if (this.#replaced || this.#stop.signal.aborted) return
+    if (this.#opts.returnMs > 0) {
+      this.#replaced = true
+      this.#session = undefined
+      this.#conn.abort()
+      for (const w of this.#waiters) {
+        if (!w.call) continue
+        this.#waiters.delete(w)
+        w.reject(new Error(IN_USE))
+      }
+      this.#state('replaced')
+    } else this.#halt('replaced')
+    void Promise.resolve().then(() => this.#opts.onReplaced?.()).catch((e) => this.#state('error', e.message))
   }
 
   async #deliver(handle, cursor) {
@@ -327,6 +365,7 @@ export class BeingClient {
 
   async #request(method, params) {
     for (let again = true; ; again = false) {
+      if (this.#replaced && !this.#stop.signal.aborted) throw new Error(IN_USE)
       const session = this.#session ?? await this.#wait(AbortSignal.timeout(this.#opts.callTimeoutMs))
       try {
         const signal = AbortSignal.any([this.#stop.signal, AbortSignal.timeout(this.#opts.callTimeoutMs)])
@@ -341,10 +380,10 @@ export class BeingClient {
     }
   }
 
-  async #post(session, message, signal) {
+  async #post(session, message, signal, headers = {}) {
     const res = await this.#fetch(session.url, {
       method: 'POST',
-      headers: { ...session.headers, 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+      headers: { ...session.headers, 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...headers },
       body: JSON.stringify(message),
       signal,
     })
@@ -371,11 +410,11 @@ export class BeingClient {
 
   // ---- small things ---------------------------------------------------------------------------
 
-  /** The next live session; rejects on stop, or when `signal` aborts. */
+  /** The next live session; rejects on stop. With `signal` it is a call's wait: rejects also when that aborts or when replaced. */
   #wait(signal) {
     if (this.#stop.signal.aborted) return Promise.reject(new Error('o cliente está parado'))
     return new Promise((resolve, reject) => {
-      const waiter = { resolve, reject }
+      const waiter = { resolve, reject, call: signal !== undefined }
       this.#waiters.add(waiter)
       signal?.addEventListener('abort', () => {
         if (this.#waiters.delete(waiter)) reject(new Error('sem conexão com o tether'))
