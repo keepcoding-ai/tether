@@ -26,6 +26,7 @@ import { DaemonExtensionHost } from './ext-host.ts'
 import { startExternals, type TetherdExternals } from './external-boot.ts'
 import { runsFromSource } from '../../app/shared/unpacked-path.ts'
 import { DoorHost } from './door/host.ts'
+import { beingFunctions } from './functions/beings.ts'
 import { ProfileStore } from '../core/profile.ts'
 import { DerivedAgentStore } from '../agents/derived-store.ts'
 import { UserSettings } from '../core/user-settings.ts'
@@ -127,6 +128,7 @@ async function main(): Promise<void> {
   await derivedAgents.fresh()
   // One agent door, shared: the extensions get its services, the daemon attaches its slot port to it (only the pipe's owner gets this far).
   const door = new DoorHost({ log, ask: true, beings: true })
+  door.functions.declare(beingFunctions({ registry: () => door.beings?.registry, home, total: (id) => !door.isolated(id), log }))
   // The context service: its reads run on the executor's own `context` lane; the extensions and the daemon share it.
   const context = new ContextService({ exec: executor, home, log, compose: (...a) => executor.run('contextComposition', a) })
   const choices = choicesIn(userSettings.get())
