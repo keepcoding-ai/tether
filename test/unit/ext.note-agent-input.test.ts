@@ -35,7 +35,7 @@ function setup() {
     noteByPath: path => [...notes.values()].find(n => n.path.toLowerCase() === path.toLowerCase()),
     read: async (path): Promise<NoteRead> => (files.has(path) ? { ok: true, text: '', mtimeMs: 1 } : { ok: false, missing: !path.includes('locked'), message: 'EPERM' }),
     hasDesk: desk => desk === 'd2',
-    create: async () => { throw new Error('no note is created here') },
+    create: async () => { throw new Error('no note is created here') }, born: async () => undefined, locate: async () => { throw new Error('no note is located here') },
     openOnDesk: (path, desk) => { if (desk !== 'd2') return undefined; did.push(`open ${path} ${desk}`); return { id: 'note:9' } },
     saveAs: async (pane, path) => { if (path.includes('fails')) return 'O disco está cheio.'; did.push(`save ${pane} ${path}`); return undefined },
     deskOf: pane => desks.get(pane), previewFile: pane => previews.get(pane),

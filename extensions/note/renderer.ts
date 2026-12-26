@@ -47,6 +47,11 @@ export function activate(ui: TetherUi): IDisposable[] {
     unwatch: path => ipc.send('unwatch', path),
   }
 
+  /** Tells tetherd what became of a note's file, for its record of which being made each (daemon/authors.ts). */
+  const tellAuthors = (what: 'born' | 'moved', args: { path: string } | { from: string; to: string }): void => {
+    ui.daemon.request(what, args).catch((e: unknown) => console.warn(`nota: a autoria não acompanhou (${what})`, e))
+  }
+
   /** The note panes: no slot behind them, a file each. */
   const notes = new Map<string, NotePanel>()
   /** The previews: a pane tied to a file, markdown drawn by the app or an HTML page in an isolated webview. */
@@ -185,6 +190,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     const paneCwd = paneCwdForNote()
     const cwd = last.id === 'other' ? last.folder : paneCwd ? stripTether(paneCwd) : undefined
     const prepared = await ipc.invoke('prepare', cwd, last.id)
+    tellAuthors('born', { path: prepared.path })
     rememberDestination(last.id, cwd, deskId)
     const panel = addNotePanel(prepared.path, reference)
     requestAnimationFrame(() => ui.panes.focus(panel.id))
@@ -247,7 +253,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     if (!note) return
     const picked = await ipc.invoke('pickSaveAs', note.path)
     if (!picked || picked === note.path) { note.focus(); return }
-    await saveInTurn(() => note.saveAs(picked))
+    await saveInTurn(async () => { if (await note.saveAs(picked)) tellAuthors('born', { path: picked }) })
     ui.panes.refreshTab(note.id)
     note.focus()
   }
@@ -270,6 +276,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     const to = dir ? `${dir}${sep}${name}` : name
     const r = await ipc.invoke('rename', note.path, to)
     if (!r.ok) { console.warn(`renomear nota: ${r.message}`); return }
+    tellAuthors('moved', { from: note.path, to })
     note.setPath(to)
     ui.panes.refreshTab(id)
   }
@@ -569,6 +576,7 @@ export function activate(ui: TetherUi): IDisposable[] {
   subs.push(ui.panes.register(htmlType), ui.panes.register(imageType), ui.panes.register(mdType), ui.panes.register(noteType))
   // A file renamed by another extension (the explorer): the notes showing it, or a file under a renamed folder, follow it.
   subs.push(ui.files.onDidRename(({ from, to }) => {
+    tellAuthors('moved', { from, to })
     for (const n of notes.values()) {
       const next = rebasePath(n.path, from, to)
       if (next !== undefined && next !== n.path) n.setPath(next)
@@ -589,6 +597,8 @@ export function activate(ui: TetherUi): IDisposable[] {
     read: path => ipc.invoke('read', path),
     hasDesk: deskId => ui.desks.list().some(d => d.id === deskId),
     create: note => ipc.invoke('create', note),
+    born: async (path, call) => (await ui.daemon.request<{ note?: string }>('born', { path }, { call })).note,
+    locate: async (note, call) => (await ui.daemon.request<{ path: string }>('locate', { note }, { call })).path,
     openOnDesk: (path, deskId) => {
       const born = ui.panes.openOnDesk(notePanelOptions(path), deskId)
       if (born) ui.layout.scheduleSave()
@@ -598,7 +608,7 @@ export function activate(ui: TetherUi): IDisposable[] {
       const asked: { why?: string } = {}
       await saveInTurn(async () => {
         agentSave = asked
-        try { await notes.get(pane)?.saveAs(path) } finally { agentSave = undefined }
+        try { if (await notes.get(pane)?.saveAs(path)) tellAuthors('born', { path }) } finally { agentSave = undefined }
       })
       return asked.why
     },
@@ -618,6 +628,7 @@ export function activate(ui: TetherUi): IDisposable[] {
   })
   subs.push(
     ui.commands.registerCommand('note.new', withInput(acts.create, () => newNote())),
+    ui.commands.registerCommand('note.reopen', withInput(acts.reopen, () => {})),
     ui.commands.registerCommand('note.write', withInput(acts.write, () => {})),
     ui.commands.registerCommand('note.read', withInput(acts.read, () => {})),
     ui.commands.registerCommand('note.open', withInput(acts.open, () => openNote())),
@@ -655,6 +666,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     ui.chooser.resolve('note-new', async (cwd, destination, spec) => {
       const chosen = destination === 'home' || destination === 'other' ? destination : 'project'
       const prepared = await ipc.invoke('prepare', cwd || undefined, chosen)
+      tellAuthors('born', { path: prepared.path })
       rememberDestination(chosen, cwd || undefined, spec?.deskId)
       const repo = prepared.askGitignore
       return { options: notePanelOptions(prepared.path), ...(repo ? { after: () => askGitignore(repo) } : {}) }

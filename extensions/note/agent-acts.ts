@@ -1,5 +1,6 @@
 // The note's commands as an agent runs them (window functions): the note is named by its pane or by its file, nothing opens in
 // front of the person, and what the boxes would say is thrown for the agent to read. No editor here: renderer.ts hands it over.
+import type { RunContext } from '../../app/renderer/commands.ts'
 import type { TetherUi } from '../../app/renderer/ext-api.ts'
 import type { JsonSchema } from '../../app/shared/functions.ts'
 import { isNotePrefValue, NOTE_PREFS, notePrefsFor, type NotePrefId, type NotePrefs } from '../../app/shared/note-prefs.ts'
@@ -47,6 +48,13 @@ export interface NoteActDeps {
   hasDesk(deskId: string): boolean
   /** Creates the file of a note in the person's own notes folder; answers its path. */
   create(note: { title?: string; text?: string }): Promise<string>
+  /**
+   * Tells tetherd of the file made at `path`. In the call of a being it is recorded as its, and the note's id is answered
+   * (daemon/authors.ts); undefined for whoever else.
+   */
+  born(path: string, call: string | undefined): Promise<string | undefined>
+  /** The file of a note recorded as a being's, for the being of the call; rejects with what it must read. */
+  locate(note: string, call: string | undefined): Promise<string>
   /** Opens the file on a desk, behind; undefined when the desk refuses. */
   openOnDesk(path: string, deskId: string): { id: string } | undefined
   /** Saves the note at `path`, which becomes its file; answers why not. */
@@ -85,6 +93,15 @@ export const NEW_INPUT = inputOf(['desk'], {
   title: { type: 'string', minLength: 1, maxLength: 120, description: 'What the note is called: it becomes the name of the file, never a path. Without it, the date and time.' },
   text: { type: 'string', maxLength: TEXT_MAX, description: 'What it is born with, in markdown. Without it, empty.' },
 })
+
+export const REOPEN_INPUT = inputOf(['note', 'desk'], {
+  note: { type: 'string', minLength: 1, description: 'The id of the note (`n_…`), as `command.note.new` or `note.list` gave it.' },
+  desk: { type: 'string', minLength: 1, description: 'The id of the desk it opens on.' },
+})
+
+/** What the being that made a note is told with its id. */
+export const LATER = 'Keep `note`: `note.read` reads it by this id, with the tab open or closed. To write once it is closed, `command.note.reopen` and then `command.note.write` with its pane.'
+const UNRECORDED = 'It was not recorded who made this note: if you live outside the tether, once its tab closes you cannot reach it.'
 
 export const WRITE_INPUT = inputOf(['pane', 'text', 'mode'], {
   pane: PANE,
@@ -185,15 +202,31 @@ export function noteActs(ui: Pick<TetherUi, 'panes'>, deps: NoteActDeps) {
       n.cycleMode()
     }),
 
-    async create(input: AgentInput): Promise<unknown> {
+    async create(input: AgentInput, ctx?: RunContext): Promise<unknown> {
       const desk = textOf(input, 'desk')
       const title = optionalText(input, 'title')
       if (title !== undefined && titledNoteName(title) === undefined) throw new Error('"title" has no character a file name can hold')
       if (!deps.hasDesk(desk)) throw new Error(`the desk "${desk}" does not exist or takes no note`)
       const path = await deps.create({ ...(title !== undefined ? { title } : {}), ...(typeof input.text === 'string' ? { text: input.text } : {}) })
+      const made = await deps.born(path, ctx?.call).then(note => (note === undefined ? {} : { note, later: LATER }), (e: unknown) => {
+        console.error('nota: a autoria não foi registrada', e)
+        return { later: UNRECORDED }
+      })
       const born = deps.openOnDesk(path, desk)
-      if (!born) throw new Error(`the note was created at "${path}", and the desk "${desk}" did not take it`)
-      return { pane: born.id, path }
+      if (!born) throw new Error(`the note was created at "${path}"${'note' in made ? `, with the id "${made.note}"` : ''}, and the desk "${desk}" did not take it`)
+      return { pane: born.id, path, ...made }
+    },
+
+    async reopen(input: AgentInput, ctx?: RunContext): Promise<unknown> {
+      const note = textOf(input, 'note')
+      const desk = textOf(input, 'desk')
+      if (!deps.hasDesk(desk)) throw new Error(`the desk "${desk}" does not exist or takes no note`)
+      const path = await deps.locate(note, ctx?.call)
+      const existing = deps.noteOn(path, desk)
+      if (existing !== undefined) return { note, pane: existing, opened: false }
+      const born = deps.openOnDesk(path, desk)
+      if (!born) throw new Error(`the desk "${desk}" does not exist or takes no note`)
+      return { note, pane: born.id, opened: true }
     },
 
     async write(input: AgentInput): Promise<unknown> {

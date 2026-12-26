@@ -22,7 +22,7 @@ export async function until(what: string, ok: () => boolean): Promise<void> {
 }
 
 export class BeingsBench {
-  readonly home = tempHome()
+  readonly home: string
   readonly own = new DisposableStore()
   readonly metas = new Map<string, SlotMeta>()
   readonly pushed: { to: string; event: BeingEvent }[] = []
@@ -32,7 +32,9 @@ export class BeingsBench {
   map: DeskMap = { desks: [], drawer: [] }
   private mapSeq = 0
 
-  constructor() {
+  /** `home`: of a tether that was stopped with `keep`, which this one comes after. */
+  constructor(home = tempHome()) {
+    this.home = home
     this.door = new DoorHost({ log: (m: string) => { this.logs.push(m) }, ask: true, beings: true })
     this.door.attach({
       home: this.home, stateOf: (id: string) => this.stateOf(id), list: () => [...this.metas.keys()].map((id) => this.stateOf(id)!),
@@ -124,12 +126,12 @@ export class BeingsBench {
   /** The lines of the registry of functions, for what beings ran. */
   runs(): string[] { return this.logs.filter((l) => l.includes('functions: ')) }
 
-  async stop(): Promise<void> {
+  async stop(keep = false): Promise<void> {
     this.own.dispose()
     await sleep(20)
     await this.door.closing()
     await this.door.desks.flush()
     await this.door.objects.flush()
-    await removeHome(this.home)
+    if (!keep) await removeHome(this.home)
   }
 }

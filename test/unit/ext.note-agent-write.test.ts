@@ -41,6 +41,7 @@ function setup() {
     read: async path => rig.readDisk(path), saveAs: async () => undefined, languages: () => [],
     hasDesk: desk => desk === 'd1' || desk === 'd2',
     create: async note => { did.push(`create ${JSON.stringify(note)}`); rig.disk.set(rig.path, note.text ?? ''); return rig.path },
+    born: async () => undefined, locate: async () => { throw new Error('no note is located here') },
     openOnDesk: (path, desk) => { did.push(`behind on ${desk}`); return add(rig.build(path)) },
     deskOf: () => undefined, previewFile: () => undefined, previewOn: () => undefined, noteOn: () => undefined, openPreview: () => undefined,
   })

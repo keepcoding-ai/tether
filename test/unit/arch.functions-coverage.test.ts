@@ -33,6 +33,7 @@ import { registerVerbs as registerAgentVerbs } from '../../extensions/for-agents
 import { manifests } from '../../extensions/index.manifests.ts'
 import { registerIssueRequests } from '../../extensions/issues/daemon/requests.ts'
 import { registerIssueVerbs } from '../../extensions/issues/daemon/verbs.ts'
+import { registerAuthorVerbs } from '../../extensions/note/daemon/authors.ts'
 import { activate as activatePause } from '../../extensions/pause/daemon.ts'
 import { ORIGIN } from '../../extensions/remote/rules.ts'
 import { CHAT_REQUEST } from '../../extensions/soul/chat-protocol.ts'
@@ -181,8 +182,8 @@ const REQUESTS = listed([
   ['covered: agents.keys', 'for-agents/direct.keys for-agents/direct.reply'],
   ['covered: agents.interrupt', 'for-agents/direct.interrupt'],
   ['covered: agents.controls', 'for-agents/direct.controls for-agents/direct.control'],
-  ['covered: command.sessions.search', 'note/list'],
   ['deliberate: plumbing, the app says a note was written on the disk', 'note/saved'],
+  ['deliberate: plumbing, the app says where the file of a note was made or went, and asks for the one a being opens again', 'note/born note/moved note/locate'],
   ['deliberate: plumbing, the notice of a pause on its way to the agent', 'pause/notice'],
   ['deliberate: plumbing, the folder of this tether', 'processes/home'],
   ['deliberate: plumbing, the tree the app publishes and the acts of a device from afar on their way to the app', `
@@ -271,12 +272,13 @@ registerBoardRequests(doorOf('boards'), never)
 registerAgentVerbs(doorOf('for-agents'), { store: standIn(), gate: standIn() })
 activatePause(doorOf('pause'))
 registerContextVerb(doorOf('context'))
+registerAuthorVerbs(doorOf('note'), never)
 new AskQueue(doorOf('core')).register({ add: (d: unknown) => d } as never)
 
 /** The files that register verbs: each one was called above. */
 const VERB_SITES = [
   'extensions/boards/daemon/verbs.ts', 'extensions/channels/daemon/verbs.ts', 'extensions/context/daemon.ts', 'extensions/efforts/daemon/verbs.ts', 'extensions/for-agents/daemon/verbs.ts',
-  'extensions/issues/daemon/verbs.ts', 'extensions/pause/daemon.ts', 'src/daemon/ask.ts',
+  'extensions/issues/daemon/verbs.ts', 'extensions/note/daemon/authors.ts', 'extensions/pause/daemon.ts', 'src/daemon/ask.ts',
 ]
 /** The files that register requests by a name kept in a variable: called above, or the names they go through. */
 const REQUEST_LOOPS: Readonly<Record<string, readonly string[]>> = {
