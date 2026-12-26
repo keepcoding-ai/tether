@@ -284,6 +284,9 @@ export class SearchOnce {
     return { ok: true, matches, limitHit: done.limitHit }
   }
 
+  /** The folders of its last search: a replacement may follow it (`search.replace-all` with an input). */
+  folders(): readonly string[] { return this.service.folders() }
+
   dispose(): Promise<void> { return this.service.dispose() }
 }
 
@@ -310,7 +313,7 @@ export function activate(main: TetherMain): IDisposable[] {
     ipc.on('cancel', id => { if (isInt(id)) service.cancel(id) }),
     ipc.handle('searchFile', (query, path) => searchFile(rgEngine(), query, path)),
     ipc.handle('readText', path => readText(service.folders(), path)),
-    ipc.handle('replace', files => replaceInFiles(sanitizeReplace(files), { allowed: allowedIn(service.folders()) })),
+    ipc.handle('replace', files => replaceInFiles(sanitizeReplace(files), { allowed: allowedIn([...service.folders(), ...once.folders()]) })),
     ipc.handle('changedFiles', async folders => {
       if (!Array.isArray(folders) || folders.length > MAX_FOLDERS) return []
       const seen = new Set<string>()

@@ -4,6 +4,8 @@
 import type { TetherUi } from '../../app/renderer/ext-api.ts'
 import { followTarget } from '../../app/renderer/workspace.ts'
 import type { IDisposable } from '../../app/shared/vscode-lifecycle.ts'
+import { withInput } from '../command-input.ts'
+import { explorerActs } from './agent-acts.ts'
 import type { ExplorerChannels } from './ipc.ts'
 import { manifest } from './manifest.ts'
 import { ExplorerView, type FileOp } from './renderer/view.ts'
@@ -31,6 +33,7 @@ export function activate(ui: TetherUi): IDisposable[] {
   ui.test.expose('explorerWatch', () => view?.watchStats())
   // The e2e calls the write channels directly to prove main's guard refuses what the view would never ask.
   const ipc = ui.ipc<ExplorerChannels>()
+  const acts = explorerActs(ui, ipc)
   // Main holds disk watchers only while a view of the explorer is shown and the window is not hidden.
   const gate = new ActivityGate(active => ipc.send('setActive', active), document.visibilityState !== 'hidden')
   const onDocumentVisibility = (): void => gate.setDocument(document.visibilityState !== 'hidden')
@@ -63,12 +66,14 @@ export function activate(ui: TetherUi): IDisposable[] {
     }),
     // Opens the pad (focusing it when it was closed) and puts the keyboard in it when it already was open.
     ui.commands.registerCommand('explorer.focus', () => { ui.pads.open(PAD); view?.focus() }),
-    ui.commands.registerCommand('explorer.open-folder', () => { ui.pads.open(PAD); void view?.pickFolder() }),
+    ui.commands.registerCommand('explorer.open-folder', withInput(acts['open-folder'], () => { ui.pads.open(PAD); return view?.pickFolder() })),
     // A caller that knows the file (a link's menu) passes its path; the palette and the chord reveal the active pane's file.
-    ui.commands.registerCommand('explorer.reveal', (_source, arg) => { void reveal(typeof arg === 'string' ? arg : undefined) }),
+    ui.commands.registerCommand('explorer.reveal', (_source, arg) => reveal(typeof arg === 'string' ? arg : undefined)),
     ui.commands.registerCommand('explorer.refresh', () => { ui.pads.open(PAD); view?.refresh() }),
     ui.commands.registerCommand('explorer.collapse-all', () => { ui.pads.open(PAD); view?.collapseAll() }),
-    ...(['new-file', 'new-folder', 'rename', 'delete', 'copy-path', 'copy-relative-path', 'new-pane'] as const).map((op: FileOp) =>
-      ui.commands.registerCommand(`explorer.${op}`, () => { ui.pads.open(PAD); view?.run(op) })),
+    ...(['new-file', 'new-folder', 'rename', 'delete', 'new-pane'] as const).map(op =>
+      ui.commands.registerCommand(`explorer.${op}`, withInput(acts[op], () => { ui.pads.open(PAD); return view?.run(op) }))),
+    ...(['copy-path', 'copy-relative-path'] as const).map((op: FileOp) =>
+      ui.commands.registerCommand(`explorer.${op}`, () => { ui.pads.open(PAD); return view?.run(op) })),
   ]
 }

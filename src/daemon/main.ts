@@ -126,7 +126,7 @@ async function main(): Promise<void> {
   const derivedAgents = new DerivedAgentStore(home, executor, agentRegistry, log)
   await derivedAgents.fresh()
   // One agent door, shared: the extensions get its services, the daemon attaches its slot port to it (only the pipe's owner gets this far).
-  const door = new DoorHost({ log, ask: true })
+  const door = new DoorHost({ log, ask: true, beings: true })
   // The context service: its reads run on the executor's own `context` lane; the extensions and the daemon share it.
   const context = new ContextService({ exec: executor, home, log, compose: (...a) => executor.run('contextComposition', a) })
   const choices = choicesIn(userSettings.get())

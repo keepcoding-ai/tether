@@ -9,6 +9,7 @@ import { listVerb } from '../../extensions/for-agents/daemon/verbs/list.ts'
 import { suspendVerb } from '../../extensions/for-agents/daemon/verbs/suspend.ts'
 import { SUSPEND_EVENT, type SuspendAnswer, type SuspendEvent } from '../../extensions/for-agents/sleep-names.ts'
 import { sleepBridge } from '../../extensions/for-agents/renderer/sleep.ts'
+import { ownersOnly } from './ext.for-agents-fake-store.ts'
 
 const OWNER = 'owner-1'
 const PANE = 'pane-1'
@@ -53,12 +54,12 @@ describe('for-agents: suspend', () => {
         desks: { map: () => ({ desks: [{ id: 'd1', name: 'D', kind: 'queue', panes: [{ id: PANE, type: 'terminal', ...mark }] }], drawer: [] }) },
         log: () => {},
       },
-      store: {
+      store: ownersOnly({
         panesOf: () => new Set([PANE, OWNER]),
         effectiveOf: (id: string) => (id === OWNER ? { commander: OWNER, via: 'self', hand: 'owner' } : { commander: OWNER, via: 'pane', hand }),
         inventoryOf: () => ({}),
         recordLast: async (id: string, _by: string, verb: string) => { touched.push(`${verb}:${id}`); return {} },
-      },
+      }),
       gate: { check: () => (hand === 'user' ? 'with-user' : undefined) },
       readers: {},
       pending: {},

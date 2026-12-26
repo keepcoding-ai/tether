@@ -67,7 +67,7 @@ async function shownFault(lines: readonly FaultLine[], { digest, count, first, l
 
 const expiry = (): string => new Date(Date.now() + REPORT_TTL_MS).toISOString()
 
-const messageOf = (fault: Fault): DeliveryMessage => ({ kind: 'message', from: { name: 'pessoa', id: 'user', role: 'user' }, body: faultReport(fault) })
+const messageOf = (fault: Fault): DeliveryMessage => ({ kind: 'message', from: { name: 'pessoa', id: 'user', role: 'user' }, body: faultReport(fault), about: { kind: 'fault', id: fault.sig } })
 
 export function createFaultHand(deps: FaultHandDeps): (args: unknown) => Promise<FaultHandResult> {
   const { slots, delivery } = deps

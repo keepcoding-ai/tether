@@ -8,6 +8,7 @@ import { attachmentName } from '../../../app/shared/tether-url.ts'
 import { IssueError, isTopicId, issueUrl, ITEM_ID_RE, listOf, USER, type Who } from '../rules.ts'
 import type { ArgsOf } from '../schema.ts'
 import { issueNo } from '../words.ts'
+import { aboutIssue } from './notify.ts'
 import { linkTo, resolveAgent, resolveIssue, type IssuesCtx } from './ops.ts'
 
 /** The questions a line links to, as a citation carries them. */
@@ -85,7 +86,7 @@ export async function tellAgent(ctx: IssuesCtx, by: Who, a: ArgsOf<'discuss'>): 
   const url = file !== undefined ? issueUrl(id, a.item) : (await linkTo(ctx, { issue: id, ...(a.item === undefined ? {} : { item: a.item }) })).url
   const words = a.text?.trim() || (a.item === undefined ? 'Olha essa issue' : 'Olha esse item')
   const body = await withQuestionNotes(ctx, agent.id, `${words}\n${url}`, ctx.delivery.hasTools(agent.id))
-  const r = await ctx.delivery.deliver(agent.id, { kind: 'message', from: { name: by.name, id: USER, role: 'user' }, body })
+  const r = await ctx.delivery.deliver(agent.id, { kind: 'message', from: { name: by.name, id: USER, role: 'user' }, body, about: aboutIssue(id, a.item) })
   if (r.state === 'dropped') throw new IssueError('unknown-agent', `o painel de ${agent.name} não existe mais`)
   return { agent: agent.id, name: agent.name, state: r.state, ...(r.unsent ? { unsent: true as const } : {}) }
 }

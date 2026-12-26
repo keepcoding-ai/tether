@@ -26,8 +26,8 @@ export const manifest: ExtensionManifest = {
   hosts: ['renderer', 'main', 'daemon'],
   contributes: {
     commands: [
-      { command: NEW_TAB_COMMAND_ID, title: 'Navegador: nova guia', category: 'Navegador', icon: 'plus' },
-      { command: REOPEN_LAST_COMMAND_ID, title: 'Navegador: reabrir a última guia sua', category: 'Navegador', icon: 'arrow-counter-clockwise' },
+      { command: NEW_TAB_COMMAND_ID, title: 'Navegador: nova guia', category: 'Navegador', icon: 'plus', secret: true, scope: 'house' },
+      { command: REOPEN_LAST_COMMAND_ID, title: 'Navegador: reabrir a última guia sua', category: 'Navegador', icon: 'arrow-counter-clockwise', scope: 'house' },
     ],
     paneTypes: [{
       id: 'web', idPrefix: WEB_PANE_PREFIX, component: WEB_COMPONENT, tabComponent: WEB_TAB, remote: 'pc-only',
@@ -40,9 +40,10 @@ export const manifest: ExtensionManifest = {
         title: 'Navegador para os agentes dos painéis',
         description: 'Os agentes do Tether recebem as ferramentas do navegador e podem usar todas as contas logadas nas guias. Em "Só nos perfis marcados", vale para os agentes lançados com um perfil que tenha a opção "Navegador para os agentes" ligada; agentes sem perfil não recebem.',
         order: 3,
+        houseEffect: 'It decides which agents of the house get the browser, with every account the person is logged in to in its tabs.',
       },
-      evaluate: { type: 'boolean', default: false, title: 'Permitir que o agente execute JavaScript na página', description: 'Desligado, o agente lê e age na página, mas não roda código nela.', order: 1 },
-      localNetwork: { type: 'string', default: 'ask', enum: ['ask', 'allow', 'deny'], enumLabels: ['Perguntar na primeira vez', 'Sempre permitir neste perfil', 'Nunca permitir'], title: 'Abrir localhost e a rede local', description: 'Se o agente pode abrir localhost e endereços da rede local nas guias.', order: 2 },
+      evaluate: { type: 'boolean', default: false, title: 'Permitir que o agente execute JavaScript na página', description: 'Desligado, o agente lê e age na página, mas não roda código nela.', order: 1, houseEffect: 'On, every agent with the browser can run code in its pages, with the accounts the person is logged in to there.' },
+      localNetwork: { type: 'string', default: 'ask', enum: ['ask', 'allow', 'deny'], enumLabels: ['Perguntar na primeira vez', 'Sempre permitir neste perfil', 'Nunca permitir'], title: 'Abrir localhost e a rede local', description: 'Se o agente pode abrir localhost e endereços da rede local nas guias.', order: 2, houseEffect: 'It decides for every agent with the browser whether it reaches localhost and the local network, and whether the person is asked first.' },
       // The debug mode (debug-file.ts): written live to <home>/browser/debug.json, read by the vendored server at every call.
       // The timeouts' defaults are the server's own (ACTION_TIMEOUT_MS, SNAPSHOT_TIMEOUT_MS), shown for reference: a key
       // left unset is left out of the file, so the server keeps its own value.

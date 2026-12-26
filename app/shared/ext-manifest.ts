@@ -14,7 +14,7 @@ import { deserialize } from './vscode-contextkey.ts'
  * The version of what an extension gets: the three hosts' APIs and the manifest. `minor` goes up when something is added,
  * `major` when something an extension uses changes or leaves.
  */
-export const EXTENSION_API = { major: 1, minor: 17 } as const
+export const EXTENSION_API = { major: 1, minor: 21 } as const
 
 export interface ManifestProblem {
   /** Where: 'id', 'contributes.pads[0].title'. */
@@ -47,6 +47,10 @@ const when: Rule = v => {
   if (!isText(v)) return 'precisa de um texto'
   try { deserialize(v); return undefined } catch (e) { return (e as Error).message }
 }
+const onlyTrue: Rule = v => (v === true ? undefined : 'só aceita true')
+const objectSchema: Rule = v => (isPlainObject(v) && v.type === 'object' ? undefined : 'precisa ser um JSON Schema com "type": "object"')
+
+const targets: Rule = v => (isPlainObject(v) && Object.values(v).every(isText) ? undefined : 'precisa ser um objeto de campo para tipo, como { "pane": "pane" }')
 
 const ACCESS_MAX = 200
 const access: Rule = v => (Array.isArray(v) && v.length > 0 && v.every(t => isText(t) && t.length <= ACCESS_MAX)
@@ -66,7 +70,7 @@ type Shape = Readonly<Record<string, Rule>>
 const DOTTED = ['commands', 'pads', 'status', 'systemDesks', 'panePills'] as const
 /** The contributions that are a list of objects, and what each object holds (its id, when it has a rule of its own, is checked apart). */
 const LISTS: Readonly<Record<string, Shape>> = {
-  commands: { title: text, category: text, icon: text, when: optional(when), keepKeyWhenUnavailable: optional(flag), ignoreRepeat: optional(flag) },
+  commands: { title: text, category: text, icon: text, when: optional(when), keepKeyWhenUnavailable: optional(flag), ignoreRepeat: optional(flag), description: optional(text), input: optional(objectSchema), scope: optional(oneOf('desk', 'house')), targets: optional(targets), houseEffect: optional(text), secret: optional(onlyTrue) },
   keybindings: { key: text, where: optional(listOf(...WHERES)), literal: optional(flag) },
   pads: { title: text, icon: text, defaultSide: oneOf('left', 'right'), scope: oneOf('global', 'desk', 'panel'), frames: optional(flag), order: optional(number) },
   status: { icon: text, order: optional(number) },
@@ -88,6 +92,8 @@ function settingProblem(s: unknown): string | undefined {
   if (type) return `type ${type}`
   for (const k of ['enum', 'enumLabels'] as const) if (optional(texts)(s[k])) return `${k} precisa ser uma lista de textos`
   for (const k of ['min', 'max'] as const) if (optional(number)(s[k])) return `${k} precisa ser um número`
+  if (optional(text)(s.houseEffect)) return 'houseEffect precisa de um texto'
+  if (s.secret !== undefined && s.secret !== true) return 'secret só aceita true'
   return isValidSetting(s as unknown as SettingSchema, s.default) ? undefined : 'default não é um valor que ela aceita'
 }
 

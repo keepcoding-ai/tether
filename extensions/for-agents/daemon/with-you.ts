@@ -7,7 +7,6 @@
 // The request (`agents request`) is data on the pane object (`ask`), which the app draws as the pane's request and answers ("Ainda
 // preciso" writes `answer: 'keep'`; "Devolver" gives the hand back). The daemon alone closes a request: it gives the hand back
 // on a timeout (never with unsent text in the box), tells the owner the outcome and clears `ask`.
-import { slotIsLive, slotTitle } from '../../../app/shared/agent-info.ts'
 import { ExpiryQueue } from '../../../app/shared/resource-life.ts'
 import { toDisposable, type IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import type { TetherDaemon } from '../../../src/daemon/ext-api.ts'
@@ -17,6 +16,8 @@ import {
   ANSWER_KEY, NUDGE_KEY, afterKeep, afterNudge, asAsk, askStep, configOf, mayAsk, nudgeAt, nudgeDue, nudgeText, openAsk,
   outcomeText, startQuiet, touched, watched, type Ask, type AskRefusal, type Quiet, type WithYouConfig,
 } from '../with-you-rules.ts'
+import { aboutPane } from './about.ts'
+import { ownerIsThere, ownerName } from './owner.ts'
 import type { OwnershipStore } from './ownership.ts'
 
 export type WithYouApi = Pick<TetherDaemon, 'objects' | 'slots' | 'desks' | 'delivery' | 'settings' | 'log' | 'requests'>
@@ -75,7 +76,7 @@ export class WithYou {
   private handOf(paneId: string): Hand | undefined { return this.store.paneFacts(paneId).hand }
   private askOf(paneId: string): Ask | undefined { return asAsk(this.api.objects.get('pane', paneId, OBJECT_KEYS.ask)) }
   private isWatched(paneId: string): boolean { return watched(this.store.effectiveOf(paneId), this.handOf(paneId)) }
-  private nameOf(id: string): string { const s = this.api.slots.get(id); return s ? slotTitle(s) : id }
+  private nameOf(id: string): string { return ownerName(this.api, id) }
   /** Unsent text in the pane's box: a draft of hers, or her typing still settling (the delivery's interlock). */
   private unsent(paneId: string): boolean { return this.api.slots.get(paneId) !== undefined && !this.api.slots.userFree(paneId) }
 
@@ -195,13 +196,12 @@ export class WithYou {
     if (owner === undefined) return
     const desk = this.api.desks.deskOf(paneId)?.name ?? 'sem mesa'
     this.api.log(`com você: cutucada ao dono ${owner} pela guia ${paneId}`)
-    this.tell(owner, nudgeText(paneId, this.nameOf(paneId), desk, cfg.nudgeMs ?? 0))
+    this.tell(owner, paneId, nudgeText(paneId, this.nameOf(paneId), desk, cfg.nudgeMs ?? 0))
   }
 
-  private tell(owner: OwnerId, body: string): void {
-    const o = this.api.slots.get(owner)
-    if (!o || !slotIsLive(o)) return
-    this.api.delivery.deliver(owner, { kind: 'notice', from: SYSTEM_FROM, body }).catch((e: unknown) => this.api.log(`com você: aviso a ${owner} falhou: ${(e as Error).message}`))
+  private tell(owner: OwnerId, paneId: string, body: string): void {
+    if (!ownerIsThere(this.api, owner)) return
+    this.api.delivery.deliver(owner, { kind: 'notice', from: SYSTEM_FROM, body, about: aboutPane(paneId) }).catch((e: unknown) => this.api.log(`com você: aviso a ${owner} falhou: ${(e as Error).message}`))
   }
 
   // ---- the request ------------------------------------------------------------------------------------------------------------
@@ -209,7 +209,7 @@ export class WithYou {
   /** An owner asks for a pane it commands (the verb checked the command). */
   async request(paneId: string, by: OwnerId): Promise<RequestAnswer> {
     const cfg = this.config()
-    const eff = this.store.effectiveOf(paneId)
+    const eff = this.store.effectiveFor(by, paneId)
     const target = eff.hand === 'owner'
       ? { state: 'owner' as const }
       : { state: 'user' as const, hand: this.handOf(paneId), quiet: this.quiet.get(paneId) }
@@ -234,8 +234,7 @@ export class WithYou {
     const hand = this.handOf(paneId)
     const now = this.clock.now()
     // Turned off while a request was open, or the pane is no longer hers to give (revoked, given to another): it just goes.
-    const eff = this.store.effectiveOf(paneId)
-    if (cfg.nudgeMs === undefined || eff.commander !== ask.by) { this.clearAsk(paneId); return }
+    if (cfg.nudgeMs === undefined || this.store.effectiveFor(ask.by, paneId).commander !== ask.by) { this.clearAsk(paneId); return }
     const step = askStep(ask, { now, hand, unsent: this.unsent(paneId), typed: this.typed.has(paneId) })
     if (step.do === 'wait') {
       if (step.at !== undefined) this.schedule(paneId, step.at)
@@ -250,7 +249,9 @@ export class WithYou {
       // This service hears the change of the objects before notices.ts does (daemon.ts wires it first), so when she gave the
       // pane back herself the reason is read in this same dispatch; on a timeout the hand's event fires before `giveBack`
       // resolves. Either way the reason never outlives the change it explains.
-      this.reasons.set(paneId, text)
+      // The hand notice goes to the pane's owner: a being that asked for a pane it does not own is told here.
+      if (this.store.effectiveOf(paneId).commander === ask.by) this.reasons.set(paneId, text)
+      else this.tell(ask.by, paneId, text)
       this.clearAsk(paneId)
       if (hand) {
         this.store.giveBack({ pane: paneId })
@@ -264,7 +265,7 @@ export class WithYou {
     this.clearAsk(paneId)
     if (step.why === 'typed') this.schedule(paneId)
     else if (this.due.has(paneId)) { this.due.delete(paneId); this.arm() }
-    this.tell(ask.by, text)
+    this.tell(ask.by, paneId, text)
   }
 
   private clearAsk(paneId: string): void {

@@ -6,6 +6,7 @@ import { conductorRegistry, ConductError, type Conductor, type Detected } from '
 import { sendVerb } from '../../extensions/for-agents/daemon/verbs/send.ts'
 import { failOf, type VerbDeps } from '../../extensions/for-agents/daemon/verbs/common.ts'
 import type { VerbCaller, VerbResult } from '../../src/daemon/ext-api.ts'
+import { ownersOnly } from './ext.for-agents-fake-store.ts'
 
 const OWNER = 'owner1'
 const PANE = 'pane1'
@@ -47,13 +48,13 @@ describe('for-agents: send with the envelope (X5)', () => {
       agents: { get: () => undefined },
       log: (m: string) => { logs.push(m) },
     },
-    store: {
+    store: ownersOnly({
       panesOf: () => new Set([PANE]),
       effectiveOf: () => ({ commander: OWNER, via: 'pane', hand }),
       inventoryOf: () => ({}),
       recordLast: async () => ({}),
       beginSend: () => (failed: boolean) => { outcomes.push(failed) },
-    },
+    }),
     gate: {},
     readers: {},
     pending: {},

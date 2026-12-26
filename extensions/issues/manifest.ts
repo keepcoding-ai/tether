@@ -55,7 +55,7 @@ export const manifest: ExtensionManifest = {
   requires: ['channels'],
   contributes: {
     paneTypes: [ISSUE_LAYOUT, WORKFLOW_LAYOUT],
-    commands: [{ command: PAD_OPEN_COMMAND, title: 'Issues: abrir a prancheta', category: 'Issues', icon: 'flag' }],
+    commands: [{ command: PAD_OPEN_COMMAND, title: 'Issues: abrir a prancheta', category: 'Issues', icon: 'flag', scope: 'house' }],
     // Default order only (a dragged order is saved and wins). Left: files (10), Issues (12), Issue da guia (14), browser (20).
     // Right: push-pin (5), Issue da mesa (7), then the rest (desk pad 10).
     pads: [

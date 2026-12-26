@@ -8,6 +8,7 @@ import { closeVerb } from '../../extensions/for-agents/daemon/verbs/close.ts'
 import { failOf, type VerbDeps } from '../../extensions/for-agents/daemon/verbs/common.ts'
 import { HIBERNATED_REQUEST, SleepBridge } from '../../extensions/for-agents/daemon/verbs/hibernate.ts'
 import { sleepBridge } from '../../extensions/for-agents/renderer/sleep.ts'
+import { ownersOnly } from './ext.for-agents-fake-store.ts'
 
 const OWNER = 'owner-1'
 const SLOT = 'slot-1'
@@ -54,14 +55,14 @@ describe('for-agents: close', () => {
         desks: { map: () => undefined },
         log: () => {},
       },
-      store: {
+      store: ownersOnly({
         panesOf: () => new Set([OWNER, SLOT, NOTE, PREVIEW, CHANNEL, GIVEN, SEEN]),
         effectiveOf: (id: string) => id === GIVEN ? { commander: 'other', via: 'pane', hand: 'owner' }
           : id === SEEN ? { commander: 'other', via: 'pane', viewer: OWNER, hand: 'owner' }
           : { commander: OWNER, via: id === OWNER ? 'self' : 'desk', hand: 'owner' },
         inventoryOf: () => ({}),
         recordLast: async () => ({}),
-      },
+      }),
       gate: { check: () => (withUser ? 'with-user' : undefined) },
       sleep: bridge,
     } as unknown as VerbDeps

@@ -7,6 +7,7 @@ import { parseSlotExt } from '../../core/slot-ext.ts'
 import type { DeskMap, SlotState } from '../protocol.ts'
 import { DoorError, doorUnavailable, type DoorReplyBody, type DoorRequestHandler, type SlotPort } from './port.ts'
 import { keyBytes } from './keys.ts'
+import type { Reach } from './reach.ts'
 import type { InputOrigin } from './port.ts'
 import { countsAsTyping } from './user-presence.ts'
 import type { SuspendWaker } from './suspend.ts'
@@ -32,6 +33,8 @@ export interface UserFreeness {
   typedAt?(slotId: string): number | undefined
 }
 
+const unknownSlot = (slotId: string): DoorError => new DoorError('unknown-slot', `slot desconhecido: ${slotId}`)
+
 export class SlotsService {
   private readonly port: () => SlotPort | undefined
   private readonly log: (msg: string) => void
@@ -44,11 +47,13 @@ export class SlotsService {
   private readonly typedTold = new Set<string>()
   private readonly presence: () => UserFreeness | undefined
   private readonly waker: () => SuspendWaker | undefined
+  private readonly reach: Reach | undefined
 
   /** `port` is read at each act: it is undefined in a satellite (and before the server attaches), where every act is `door-unavailable`. */
-  constructor(port: () => SlotPort | undefined, log: (msg: string) => void, desks: () => PaneRequester | undefined = () => undefined, presence: () => UserFreeness | undefined = () => undefined, waker: () => SuspendWaker | undefined = () => undefined) {
+  constructor(port: () => SlotPort | undefined, log: (msg: string) => void, desks: () => PaneRequester | undefined = () => undefined, presence: () => UserFreeness | undefined = () => undefined, waker: () => SuspendWaker | undefined = () => undefined, reach?: Reach) {
     this.port = port
     this.waker = waker
+    this.reach = reach
     this.log = log
     this.desks = desks
     this.presence = presence
@@ -92,46 +97,77 @@ export class SlotsService {
     return { screen: this.need('slots.readScreen').readScreen(slotId, since) }
   }
 
+  /** In a being's call, a slot it does not reach: every read and act answers as for a slot that does not exist. */
+  private hidden(slotId: string): boolean { return this.reach?.hides('pane', slotId) === true }
+
+  /** The state as the caller may see it: a being does not learn of a desk that is not its own from a pane it opened there. */
+  private seen(state: SlotState): SlotState {
+    const hides = (desk: { id: string } | undefined): boolean => desk !== undefined && this.reach?.hides('desk', desk.id) === true
+    if (!hides(state.desk) && !hides(state.originDesk)) return state
+    const { desk, originDesk, ...rest } = state
+    return { ...rest, ...(desk && !hides(desk) ? { desk } : {}), ...(originDesk && !hides(originDesk) ? { originDesk } : {}) }
+  }
+
   /** The slots part of extension `ext`'s API; its `onState` listeners land in `own`. */
   apiFor(ext: string, own: DisposableStore): DoorSlots {
     const live = (what: string): SlotPort => this.need(`${what}, extensão ${ext}`)
+    // What the act sets off (a process, a state sent to everyone) is the tether's: it never runs in a being's scope.
+    const outside = <T>(run: () => T): T => (this.reach ? this.reach.outside(run) : run())
     const act = <T>(what: string, run: (port: SlotPort) => T | Promise<T>): Promise<T> => {
-      try { return Promise.resolve(run(live(what))) } catch (e) { return Promise.reject(e) }
+      try { const port = live(what); return Promise.resolve(outside(() => run(port))) } catch (e) { return Promise.reject(e) }
     }
+    const actOn = <T>(what: string, slotId: string, run: (port: SlotPort) => T | Promise<T>): Promise<T> =>
+      this.hidden(slotId) ? act<T>(what, () => { throw unknownSlot(slotId) }) : act(what, run)
+    const asSeen = (p: Promise<SlotState>): Promise<SlotState> => p.then((s) => this.seen(s))
     return {
-      create: (input) => act('slots.create', (port) => port.create(createInput(ext, input, this.desks()))),
-      write: (slotId, data, opts) => act('slots.write', (port) => opts?.answer ? port.write(slotId, data, 'agent', { answer: true }) : port.write(slotId, data, 'agent')),
-      keys: (slotId, keys, opts) => act('slots.keys', (port) => typeKeys(port, slotId, keys, opts?.gapMs ?? 0, opts?.answer === true)).then(() => undefined),
-      readScreen: (slotId, opts) => live('slots.readScreen').readScreen(slotId, opts?.since),
-      start: (slotId, choice) => act('slots.start', (port) => port.start(slotId, choice)),
-      stop: (slotId) => act('slots.stop', (port) => port.stop(slotId)),
-      sleep: (slotId, want) => act('slots.sleep', (port) => {
-        const state = port.stateOf(slotId)
+      create: (input) => {
+        // The desk asked for is looked up as the caller sees it.
+        let request: Parameters<SlotPort['create']>[0]
+        try { live('slots.create'); request = createInput(ext, input, this.desks()) } catch (e) { return Promise.reject(e) }
+        return asSeen(act('slots.create', (port) => port.create(request)))
+      },
+      write: (slotId, data, opts) => actOn('slots.write', slotId, (port) => opts?.answer ? port.write(slotId, data, 'agent', { answer: true }) : port.write(slotId, data, 'agent')),
+      keys: (slotId, keys, opts) => actOn('slots.keys', slotId, (port) => typeKeys(port, slotId, keys, opts?.gapMs ?? 0, opts?.answer === true)).then(() => undefined),
+      readScreen: (slotId, opts) => {
+        const port = live('slots.readScreen')
+        if (this.hidden(slotId)) throw unknownSlot(slotId)
+        return port.readScreen(slotId, opts?.since)
+      },
+      start: (slotId, choice) => asSeen(actOn('slots.start', slotId, (port) => port.start(slotId, choice))),
+      stop: (slotId) => asSeen(actOn('slots.stop', slotId, (port) => port.stop(slotId))),
+      sleep: (slotId, want) => { const hidden = this.hidden(slotId); return asSeen(act('slots.sleep', (port) => {
+        const state = hidden ? undefined : port.stateOf(slotId)
         if (!state) throw new DoorError('unknown-slot', `slot ${slotId} desconhecido`)
         if (want !== 'asleep' && want !== 'suspended') throw new DoorError('bad-request', 'sleep: want deve ser asleep ou suspended')
         if (state.kind === 'shell') throw new DoorError('not-agent', `o slot ${slotId} é um terminal (shell): não há sessão para retomar`)
         if (this.presence()?.isFree(slotId) === false) throw new DoorError('with-user', 'a pessoa está usando esta guia agora')
         if (want === 'suspended' && noSuspendIn(this.desks()?.map?.(), slotId)) throw new DoorError('no-suspend', `a guia ${slotId} está marcada "Não suspender" pela pessoa`)
         return port.sleep(slotId, want)
-      }),
-      restart: (slotId) => act('slots.restart', (port) => port.restart(slotId)),
-      forget: (slotId) => act('slots.forget', (port) => port.forget(slotId)),
-      rename: (slotId, name) => act('slots.rename', (port) => port.rename(slotId, name)),
-      setExt: (slotId, ext) => act('slots.setExt', (port) => setExt(port, slotId, ext)),
-      get: (slotId) => this.port()?.stateOf(slotId),
-      list: () => this.port()?.list() ?? [],
+      })) },
+      restart: (slotId) => asSeen(actOn('slots.restart', slotId, (port) => port.restart(slotId))),
+      forget: (slotId) => actOn('slots.forget', slotId, (port) => port.forget(slotId)),
+      rename: (slotId, name) => asSeen(actOn('slots.rename', slotId, (port) => port.rename(slotId, name))),
+      setExt: (slotId, ext) => asSeen(actOn('slots.setExt', slotId, (port) => setExt(port, slotId, ext))),
+      get: (slotId) => {
+        const state = this.hidden(slotId) ? undefined : this.port()?.stateOf(slotId)
+        return state && this.seen(state)
+      },
+      list: () => {
+        const all = this.port()?.list() ?? []
+        return this.reach?.current() === undefined ? all : all.filter((s) => !this.hidden(s.slotId)).map((s) => this.seen(s))
+      },
       onState: (listener) => {
         this.listeners.add(listener)
         return own.add(toDisposable(() => { this.listeners.delete(listener) }))
       },
-      setHeld: (slotId, held) => act('slots.setHeld', async (port) => { await setHeld(port, slotId, held); this.typedTold.delete(slotId) }),
+      setHeld: (slotId, held) => actOn('slots.setHeld', slotId, async (port) => { await setHeld(port, slotId, held); this.typedTold.delete(slotId) }),
       onUserTyped: (listener) => {
         this.typedListeners.add(listener)
         return own.add(toDisposable(() => { this.typedListeners.delete(listener) }))
       },
-      userFree: (slotId) => this.presence()?.isFree(slotId) ?? true,
-      userTypedAt: (slotId) => this.presence()?.typedAt?.(slotId),
-      paintedAt: (slotId) => this.port()?.paintedAt(slotId),
+      userFree: (slotId) => this.hidden(slotId) || (this.presence()?.isFree(slotId) ?? true),
+      userTypedAt: (slotId) => this.hidden(slotId) ? undefined : this.presence()?.typedAt?.(slotId),
+      paintedAt: (slotId) => this.hidden(slotId) ? undefined : this.port()?.paintedAt(slotId),
       onOutput: (slotId, listener) => {
         // An object of its own per call: the same function given twice is two subscriptions.
         const entry = (): void => listener()
@@ -145,8 +181,9 @@ export class SlotsService {
         return own.add(off)
       },
       awake: (slotId, why) => {
+        if (this.hidden(slotId)) return Promise.resolve(undefined)
         const waker = this.waker()
-        return waker ? waker.awake(slotId, why) : Promise.resolve(this.port()?.stateOf(slotId))
+        return outside(() => waker ? waker.awake(slotId, why) : Promise.resolve(this.port()?.stateOf(slotId))).then((s) => s && this.seen(s))
       },
     }
   }

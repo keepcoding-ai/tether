@@ -1294,11 +1294,12 @@ export interface TetherUi {
     /** Commands with everything in code (an editor's own actions, registered while it has the focus). */
     register(...commands: Command[]): IDisposable
     /** The handler of a command the manifest declares (`contributes.commands`: title, category, icon, enablement). */
-    registerCommand(id: string, run: (source?: RunSource, arg?: unknown) => void): IDisposable
+    registerCommand(id: string, run: (source?: RunSource, arg?: unknown) => unknown): IDisposable
     /** Every registered command id. */
     ids(): string[]
     /**
-     * Runs a command by id (a menu item calling another extension's command); 'unknown' when none is registered. `arg` reaches
+     * Runs a command by id (a menu item calling another extension's command); 'unknown' when none is registered. 'ran' says it
+     * started: a box it opened may still be on screen, and a later failure goes to the console. `arg` reaches
      * the handler as is (a command run without one, from the palette or a chord, asks for what it needs itself).
      */
     run(id: string, arg?: unknown): Promise<'ran' | 'unknown' | 'unavailable'>

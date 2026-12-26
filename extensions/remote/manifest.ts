@@ -20,6 +20,6 @@ export const manifest: ExtensionManifest = {
   contributes: {
     status: [{ id: STATUS_ID, icon: 'device-mobile', order: 55 }],
     paneTypes: [DEVICES_LAYOUT],
-    commands: [{ command: SHOW_DEVICES, title: 'Aparelhos', category: 'Acesso remoto', icon: 'device-mobile' }],
+    commands: [{ command: SHOW_DEVICES, title: 'Aparelhos', category: 'Acesso remoto', icon: 'device-mobile', scope: 'house' }],
   },
 }

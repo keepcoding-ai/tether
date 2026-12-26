@@ -1,6 +1,6 @@
 // Extension requests and events, Electron main's half (TetherMain.daemon): the same line to an extension's daemon half that
 // the renderer has (app/renderer/door/ext-requests.ts), over main's own connection to tetherd. It works with no window: an
-// extension's main side hears its daemon and asks it while the app sits in the tray. `request` sends `ext-request` with the
+// extension's main side hears its daemon and asks it with no help from the page. `request` sends `ext-request` with the
 // extension's own id (the host sets `ext`, never the extension); `onEvent` hears that extension's `ext-event` of that name.
 // The listeners live here, not on a connection: a reconnection changes nothing for them. Pure: main.ts feeds it.
 import type { Reply } from '../../src/daemon/protocol.ts'

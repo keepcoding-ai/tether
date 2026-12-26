@@ -3,19 +3,20 @@
 // and a command typed then would hit its own turn. It is deferred to the end of that turn, and until the person is free
 // there too (`{ deferred: true }`); the pending ones show in `list`. A command is always typed raw (decision F1).
 import { toDisposable, type IDisposable } from '../../../../app/shared/vscode-lifecycle.ts'
-import { slotIsLive } from '../../../../app/shared/agent-info.ts'
 import type { VerbCaller, VerbResult } from '../../../../src/daemon/ext-api.ts'
 import type { ScreenRead } from '../../../../src/daemon/protocol.ts'
-import type { DeliveryClaim } from '../../../../src/daemon/door/types.ts'
+import type { DeliveryAbout, DeliveryClaim } from '../../../../src/daemon/door/types.ts'
 import { CLAUDE_CONDUCTOR_ID } from '../../../conductor-claude/conductor.ts'
 import { readClaudeText, shapeOf } from '../../../conductor-claude/screen.ts'
 import type { Proven } from '../../conductor-api.ts'
 import { createScreenReaders, historyString, screenString } from '../../screen/index.ts'
 import { conductorFor } from './common.ts'
+import { aboutPane } from '../about.ts'
 import { buildContext, type ContextDeps } from '../context.ts'
 import { SYSTEM_FROM } from '../notices.ts'
+import { ownerIsThere } from '../owner.ts'
 import { ReturnWatch, realClock, returnBody, trimToEcho, type ReturnClock, type ReturnResult } from './command-return.ts'
-import { awakeTarget, ok, commanded, optString, refuse, touch, wantString, GUIA_PROP, targetOf, type VerbDef, type VerbDeps } from './common.ts'
+import { awakeTarget, ok, commanded, optString, outside, ownPaneOf, refuse, touch, wantString, GUIA_PROP, targetOf, type VerbDef, type VerbDeps } from './common.ts'
 
 const GIVE_UP_MS = 5 * 60_000
 const POLL_MS = 500
@@ -160,7 +161,7 @@ export class PendingCommands {
           if (!slot || list.length === 0) this.release(paneId, false)
           // The owner is always told, with or without `return`: a command never goes away in silence.
           const why = !slot ? 'a guia sumiu' : next.heldBy
-          await this.deliver(deps, next.owner, `comando /${next.name}: não rodou; a guia não ficou livre em 5 min${why ? ` (${why})` : ''}`)
+          await this.deliver(deps, next.owner, slot ? aboutPane(paneId) : { kind: 'pane', id: paneId }, `comando /${next.name}: não rodou; a guia não ficou livre em 5 min${why ? ` (${why})` : ''}`)
           continue
         }
         // A command of oneself may go while only background subagents keep the turn busy: the main turn is over.
@@ -189,7 +190,7 @@ export class PendingCommands {
             const r = await runCommand(deps, next.owner, paneId, next.name, next.args)
             touch(deps, paneId, next.owner, 'command')
             const notRun = settle(deps, paneId, next.name, r, claude)
-            if (notRun) await this.deliver(deps, next.owner, notRun)
+            if (notRun) await this.deliver(deps, next.owner, aboutPane(paneId), notRun)
           } catch (e) { deps.api.log(`comando ${next.name} de ${paneId} falhou: ${(e as Error).message}`) }
         }
         // The command was typed (or failed): the pane settles before a delivery or the ronda may start a turn there.
@@ -211,10 +212,10 @@ export class PendingCommands {
       const r = await runCommand(deps, next.owner, paneId, next.name, next.args)
       touch(deps, paneId, next.owner, 'command')
       const notRun = settle(deps, paneId, next.name, r, claude)
-      if (notRun) { await this.deliver(deps, next.owner, notRun); return }
+      if (notRun) { await this.deliver(deps, next.owner, aboutPane(paneId), notRun); return }
     } catch (e) {
       deps.api.log(`comando ${next.name} de ${paneId} falhou: ${(e as Error).message}`)
-      await this.deliver(deps, next.owner, `comando ${label} falhou: ${(e as Error).message}`)
+      await this.deliver(deps, next.owner, aboutPane(paneId), `comando ${label} falhou: ${(e as Error).message}`)
       return
     }
     const target = (): ReturnType<typeof targetOf> => targetOf(deps, paneId)
@@ -235,7 +236,7 @@ export class PendingCommands {
       if (!result) return
       if (result.outcome === 'gone') deps.api.log(`retorno de ${next.name} em ${paneId}: a guia sumiu, nada a entregar`)
       const body = returnBody(label, result)
-      if (body !== undefined) await this.deliver(deps, next.owner, body)
+      if (body !== undefined) await this.deliver(deps, next.owner, aboutPane(paneId), body)
     }).catch((e: unknown) => { this.watches.delete(watch); deps.api.log(`retorno de ${next.name} em ${paneId} falhou: ${(e as Error).message}`) })
   }
 
@@ -248,10 +249,9 @@ export class PendingCommands {
   }
 
   /** A system message that opens a turn in the owner (the way the pause notice goes); nothing for an owner that is away. */
-  private async deliver(deps: VerbDeps, owner: string, body: string): Promise<void> {
-    const o = deps.api.slots.get(owner)
-    if (!o || !slotIsLive(o)) return
-    try { await deps.api.delivery.deliver(owner, { kind: 'notice', from: SYSTEM_FROM, body }) } catch (e) { deps.api.log(`retorno a ${owner} falhou: ${(e as Error).message}`) }
+  private async deliver(deps: VerbDeps, owner: string, about: DeliveryAbout, body: string): Promise<void> {
+    if (!ownerIsThere(deps.api, owner)) return
+    try { await deps.api.delivery.deliver(owner, { kind: 'notice', from: SYSTEM_FROM, body, about }) } catch (e) { deps.api.log(`retorno a ${owner} falhou: ${(e as Error).message}`) }
   }
 
   dispose(): IDisposable {
@@ -277,7 +277,7 @@ export const commandVerb: VerbDef = {
     const name = wantString(args, 'name').replace(/^\//, '')
     const extra = optString(args, 'args')
     const wantsReturn = args.return !== false
-    const guia = optString(args, 'guia') ?? caller.slotId
+    const guia = optString(args, 'guia') ?? ownPaneOf(caller)
     return issueCommand(deps, caller, commanded(deps, caller, guia, 'command'), name, extra, wantsReturn)
   },
 }
@@ -298,7 +298,8 @@ export async function issueCommand(deps: VerbDeps, caller: VerbCaller, resolved:
   }
   await awakeTarget(deps, paneId, 'command')
   if (wantsReturn) {
-    deps.pending.add(paneId, caller.slotId, name, extra, true)
+    // The queue's one timer serves every pane: it is never armed inside a being's scope.
+    outside(deps, () => deps.pending.add(paneId, caller.slotId, name, extra, true))
     return ok(`Comando ${name} na fila da guia; vai quando o turno dela acabar e a pessoa estiver quieta, e o resultado volta como aviso.`, { deferred: true, return: true })
   }
   const r = await runCommand(deps, caller.slotId, paneId, name, extra)

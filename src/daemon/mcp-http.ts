@@ -87,6 +87,18 @@ export interface McpSlotRoutes {
   revoke(slotId: string): void
 }
 
+/** The client's GET stream, as `McpHttpHostOptions.events` writes to it. */
+export interface McpEventStream {
+  /** One message, with `id` as its SSE id (the client's `Last-Event-ID` when it comes back). No message: only the id. */
+  write(message: unknown, id: string): void
+  /** The client is not reading: what is written now stays in memory. */
+  readonly full: boolean
+  /** Resolves once the client took what was written (at once when not full), or the stream closed. */
+  drained(): Promise<void>
+  readonly closed: boolean
+  end(): void
+}
+
 export interface McpHttpHostOptions {
   /** For log lines ("tether-browser"). */
   name: string
@@ -102,6 +114,17 @@ export interface McpHttpHostOptions {
    * ronda's channel) is only delivered at once while this stream is open. A throwing listener never breaks the host.
    */
   onStream?: (slotId: string, open: boolean) => void
+  /**
+   * A client's GET stream opened: from now on the listener sends on it what it keeps of its own (numbered, so a client that
+   * returns with `Last-Event-ID` misses nothing). None of it passes by the queue of `maxQueued`. With it, nothing at all is
+   * written to a client that does not read.
+   */
+  events?: (slotId: string, stream: McpEventStream, lastEventId: string | undefined) => void
+  /**
+   * What the client of a session hears when another client's `initialize` replaces it: sent on its GET stream before it ends,
+   * or on the one it opens later. Its other requests get 409, not the 404 that asks a client to start again.
+   */
+  replaced?: unknown
   /** Keeps the grants across a swap of tetherd; then the host is opened with `start`. */
   persist?: McpPersist
 }
@@ -141,7 +164,12 @@ interface Slot {
   awaited: boolean
   /** Reported as lost (McpPersist.onLost). */
   lost: boolean
+  /** The last sessions another client's `initialize` replaced (only with `replaced`). */
+  replaced: string[]
 }
+
+/** How many replaced sessions of a slot are remembered. */
+const REPLACED_MAX = 8
 
 const LOST_AFTER_MS = 45_000
 const PORT_WAIT_MS = 3_000
@@ -149,6 +177,23 @@ const PORT_RETRY_MS = 150
 
 function sseWrite(res: ServerResponse, msg: string): void {
   if (!res.writableEnded && !res.destroyed) res.write(`event: message\ndata: ${msg}\n\n`)
+}
+
+function eventStreamOf(res: ServerResponse): McpEventStream {
+  const closed = (): boolean => res.writableEnded || res.destroyed
+  return {
+    get closed() { return closed() },
+    get full() { return res.writableNeedDrain },
+    write: (message, id) => {
+      if (!closed()) res.write(message === undefined ? `id: ${id}\n\n` : `event: message\nid: ${id}\ndata: ${JSON.stringify(message)}\n\n`)
+    },
+    drained: () => closed() || !res.writableNeedDrain ? Promise.resolve() : new Promise((resolve) => {
+      const done = (): void => { res.off('drain', done); res.off('close', done); resolve() }
+      res.on('drain', done)
+      res.on('close', done)
+    }),
+    end: () => { res.end() },
+  }
 }
 
 export class McpHttpHost {
@@ -194,6 +239,12 @@ export class McpHttpHost {
     })
   }
 
+  /** `listen` on this port, asked for again for `waitMs` while it is busy; rejects when it does not come free. */
+  listenOn(port: number, waitMs: number): Promise<number> {
+    const closes = this.closes
+    return this.listenAgain(port, waitMs, () => { if (this.closes !== closes) throw new Error('o servidor fechou enquanto subia') })
+  }
+
   /** Whether the tetherd before this one left a grant of one of these slots: `start` is worth it now. If not, what it left goes. */
   async holds(adopted: readonly string[]): Promise<boolean> {
     const saved = adopted.length > 0 ? await this.state?.read() : undefined
@@ -226,7 +277,7 @@ export class McpHttpHost {
         const seen = was.seen === true
         const spec = persist.restore(id, data)
         if (!spec) { gone.push({ id, seen }); continue }
-        const slot: Slot = { id, keyHash: Buffer.from(was.sha256, 'hex'), spec: { ...spec, data }, backend: undefined, session: undefined, creates: 0, seen, awaited: true, lost: false }
+        const slot: Slot = { id, keyHash: Buffer.from(was.sha256, 'hex'), spec: { ...spec, data }, backend: undefined, session: undefined, creates: 0, seen, awaited: true, lost: false, replaced: [] }
         this.slots.set(id, slot)
         restored.push(slot)
       }
@@ -304,8 +355,13 @@ export class McpHttpHost {
 
   /** The slot's key from now on (a previous grant, its session and its server are dropped). */
   grant(slotId: string, key: string, spec: McpBackendSpec): void {
+    this.grantDigest(slotId, digest(key).toString('hex'), spec)
+  }
+
+  /** `grant` by who knows only the key's digest (sha256, hex). */
+  grantDigest(slotId: string, sha256: string, spec: McpBackendSpec): void {
     this.revoke(slotId)
-    this.slots.set(slotId, { id: slotId, keyHash: digest(key), spec, backend: undefined, session: undefined, creates: 0, seen: false, awaited: false, lost: false })
+    this.slots.set(slotId, { id: slotId, keyHash: Buffer.from(sha256, 'hex'), spec, backend: undefined, session: undefined, creates: 0, seen: false, awaited: false, lost: false, replaced: [] })
     this.state?.save()
   }
 
@@ -376,18 +432,31 @@ export class McpHttpHost {
     if (!slot) { res.writeHead(401, { 'www-authenticate': 'Bearer' }).end(); return }
     const sid = req.headers['mcp-session-id']
     const live = slot.session
+    const replaced = typeof sid === 'string' && slot.replaced.includes(sid)
     if (req.method === 'GET') {
       if (!String(req.headers.accept ?? '').includes('text/event-stream')) { res.writeHead(405).end(); return }
+      if (replaced) {
+        res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', 'mcp-session-id': sid })
+        sseWrite(res, JSON.stringify(this.opts.replaced))
+        res.end()
+        return
+      }
       if (!live || sid !== live.id) { res.writeHead(live && sid ? 404 : 400).end(); return }
       const had = !!live.stream
-      live.stream?.end()
+      if (live.stream) this.endStream(live.stream)
       live.stream = res
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', 'mcp-session-id': live.id })
       res.flushHeaders()
       res.on('close', () => { if (live.stream === res) { live.stream = undefined; this.streamEdge(slot, false) } })
       if (!had) this.streamEdge(slot, true)
       // What the server said while the client had no stream.
-      for (const line of live.queued.splice(0)) sseWrite(res, line)
+      const flush = (): void => { if (live.stream === res) for (const line of live.queued.splice(0)) sseWrite(res, line) }
+      flush()
+      if (this.opts.events) {
+        res.on('drain', flush)
+        const last = req.headers['last-event-id']
+        this.opts.events(slot.id, eventStreamOf(res), typeof last === 'string' && last !== '' ? last : undefined)
+      }
       return
     }
     if (req.method === 'DELETE') {
@@ -407,6 +476,10 @@ export class McpHttpHost {
     const sse = String(req.headers.accept ?? '').includes('text/event-stream')
 
     if (isRequest && msg.method === 'initialize') {
+      if (live && this.opts.replaced !== undefined) {
+        slot.replaced = [...slot.replaced, live.id].slice(-REPLACED_MAX)
+        if (live.stream && !live.stream.writableNeedDrain) sseWrite(live.stream, JSON.stringify(this.opts.replaced))
+      }
       this.endSession(slot)
       const session: Session = { id: randomUUID(), transport: undefined as unknown as McpTransport, rewriter: slot.spec.rewriter?.(), pending: new Map(), stream: undefined, queued: [], closed: false }
       session.transport = this.transportOf(slot, session)
@@ -429,6 +502,7 @@ export class McpHttpHost {
       this.toServer(slot, session, text, msg)
       return
     }
+    if (replaced) { res.writeHead(409).end(); return }
     // A session id that is not the live one (ended, or never ours) is 404: the client starts a new session.
     if (!live || sid !== live.id) { res.writeHead(sid ? 404 : 400).end(); return }
 
@@ -511,7 +585,7 @@ export class McpHttpHost {
     // the client's GET stream, else any request's stream still open; with none, it waits for the GET stream.
     const own = related !== undefined ? session.pending.get(related) : undefined
     const target = own?.sse ? own.res : session.stream ?? [...session.pending.values()].reverse().find(p => p.sse)?.res
-    if (target) { sseWrite(target, line); return }
+    if (target && !(this.opts.events && target.writableNeedDrain)) { sseWrite(target, line); return }
     session.queued.push(line)
     const max = this.opts.maxQueued ?? 64
     if (session.queued.length > max) session.queued.splice(0, session.queued.length - max)
@@ -530,11 +604,17 @@ export class McpHttpHost {
     const hadStream = !!session.stream
     for (const [id, p] of session.pending) this.deliver(p, JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32000, message: `${this.opts.name}: ${why}` } }))
     session.pending.clear()
-    session.stream?.end()
+    if (session.stream) this.endStream(session.stream)
     session.stream = undefined
     session.queued.length = 0
     if (hadStream && slot) this.streamEdge(slot, false)
     try { session.transport.onclose?.() } catch { /* the server's own cleanup */ }
+  }
+
+  /** A client that does not read would hold what was written to it for as long as its connection lives. */
+  private endStream(res: ServerResponse): void {
+    if (this.opts.events && res.writableNeedDrain) res.destroy()
+    else res.end()
   }
 
   private streamEdge(slot: Slot, open: boolean): void {
@@ -553,7 +633,7 @@ export class McpHttpHost {
       const s = slot.session
       if (!s) continue
       for (const res of [s.stream, ...[...s.pending.values()].filter(p => p.sse).map(p => p.res)]) {
-        if (res && !res.writableEnded && !res.destroyed) res.write(': keepalive\n\n')
+        if (res && !res.writableEnded && !res.destroyed && !(this.opts.events && res.writableNeedDrain)) res.write(': keepalive\n\n')
       }
     }
   }

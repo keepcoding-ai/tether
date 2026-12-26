@@ -5,13 +5,15 @@
 // Turned off (the store disposed), every hold of this extension and every route goes; the data stays in its file.
 import { toDisposable, type IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import { slotTitle } from '../../app/shared/agent-info.ts'
+import { isBeingId } from '../../src/daemon/beings/id.ts'
 import type { TetherDaemon } from '../../src/daemon/ext-api.ts'
 import { agentDesks, registerResumePanes } from './daemon/agent-desks.ts'
+import { markBeing } from './daemon/owner.ts'
 import { OwnershipStore, takesByTyping } from './daemon/ownership.ts'
 import { Reconciler } from './daemon/reconcile.ts'
 import { WriteGate } from './daemon/guard.ts'
 import { bindDeskOwners } from './desk-owners.ts'
-import type { Ownership } from './rules.ts'
+import { OBJECT_KEYS, type BeingMark, type Ownership } from './rules.ts'
 import { registerDenyOnScreen } from './daemon/deny-on-screen.ts'
 import { registerDirect } from './daemon/direct.ts'
 import { registerNotices } from './daemon/notices.ts'
@@ -39,7 +41,7 @@ export interface ForAgentsDaemon {
  * returned disposable undoes the door's state, and runs after them (it is added last).
  */
 export function wire(api: TetherDaemon): { forAgents: ForAgentsDaemon; disposables: IDisposable[] } {
-  const store = new OwnershipStore(api.objects, api.desks, undefined, (m) => api.log(m))
+  const store = new OwnershipStore(api.objects, api.desks, undefined, (m) => api.log(m), api.reach)
   const reconciler = new Reconciler({ slots: api.slots, attention: api.attention, desks: api.desks, store, log: (m) => api.log(m), ready: () => Promise.all([api.objects.ready, api.desks.ready]) })
   const gate = new WriteGate(store, api.slots)
   const withYou = new WithYou(api, store)
@@ -50,12 +52,17 @@ export function wire(api: TetherDaemon): { forAgents: ForAgentsDaemon; disposabl
   const forgotten = (slotId: string, name: string): void => {
     store.markEnded(slotId, name).catch((e: unknown) => api.log(`marcar o fim de ${slotId} falhou: ${(e as Error).message}`))
   }
+  // A being has no slot: the drop of its pane object, which every being that owns has (`markBeing`), says it was removed.
+  const beingOwns = (e: { key: string; value: unknown }): void => {
+    const o = e.key === OBJECT_KEYS.owner ? e.value as Ownership | undefined : undefined
+    if (o && !o.ended && isBeingId(o.owner)) markBeing(api, o.owner).catch((err: unknown) => api.log(`marca do ser ${o.owner} falhou: ${(err as Error).message}`))
+  }
   const disposables: IDisposable[] = [
     ...bindDeskOwners(api.objects),
     api.desks.useAgentDesks(agentDesks(store, api.objects, gate)),
     registerResumePanes(api),
-    api.objects.onDidChange((e) => { store.ownerChanged(e); reconciler.objectChanged(e) }),
-    api.objects.onDidDrop((e) => { store.ownerDropped(e); if (e.kind === 'pane') reconciler.paneDropped(e.id) }),
+    api.objects.onDidChange((e) => { store.ownerChanged(e); beingOwns(e); reconciler.objectChanged(e) }),
+    api.objects.onDidDrop((e) => { store.ownerDropped(e); if (e.kind === 'pane') { reconciler.paneDropped(e.id); if (isBeingId(e.id)) forgotten(e.id, (e.data[OBJECT_KEYS.being] as BeingMark | undefined)?.name ?? e.id) } }),
     api.desks.onDidChange((map) => reconciler.deskMapChanged(map)),
     api.slots.onUserTyped(typingTakes),
     // The name the struck mark keeps is read here: by the time a pane object drops, its slot is no longer listed.

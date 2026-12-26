@@ -149,7 +149,7 @@ export interface ComputerControlOptions {
   /** Asks the person on behalf of a slot (the door's `person.ask`); absent or rejecting, her hands refuse as before. */
   ask?(slotId: string, question: PersonQuestion): Promise<AskAnswer>
   /** Hands an agent a text of the person that no waiting action is left to carry (she wrote after ASK_WAIT_MS). */
-  tell?(slotId: string, text: string): void
+  tell?(slotId: string, text: string, askId: string): void
   /** The slot's active computer session now (sessions.ts `current`): a use window ends with the session it was used in. */
   sessionOf?(slotId: string): string | undefined
   askWaitMs?: number
@@ -435,7 +435,7 @@ export class ComputerControl {
         else if (a?.outcome === 'declined') this.markRefused(slotId)
         else if (a?.outcome === 'replied') {
           this.markRefused(slotId)
-          if (q.waiting === 0) this.tell?.(slotId, refusalReplied(a.text ?? ''))
+          if (q.waiting === 0) this.tell?.(slotId, refusalReplied(a.text ?? ''), a.id)
         }
         return a
       }) }

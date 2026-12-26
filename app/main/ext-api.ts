@@ -184,7 +184,7 @@ export interface TetherMain {
    */
   objects: ExtObjects
   /**
-   * The extension's daemon half, over main's own connection to tetherd: it works while the app sits in the tray with no window
+   * The extension's daemon half, over main's own connection to tetherd: it works while the app sits in the tray, window or no window
    * (app/main/ext-daemon.ts). The Browser's child process has none (inert).
    */
   daemon: MainDaemon

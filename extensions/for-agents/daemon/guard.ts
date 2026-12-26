@@ -32,13 +32,29 @@ export class WriteGate {
     this.slots = slots
   }
 
+  /** The write that is reaching the door at this instant. */
+  private typing: { paneId: string; caller: OwnerId } | undefined
+
+  /**
+   * Who is typing in the pane, asked from inside the write itself (agent-desks.ts `commanderOf`): one that commands a pane nobody
+   * owns is known to nobody else, and a shell of the person it types in must not go on passing for hers.
+   */
+  typistOf(paneId: string): OwnerId | undefined { return this.typing?.paneId === paneId ? this.typing.caller : undefined }
+
+  /** Every key of a step leaves before the door's call returns (guard's `step`: no gap inside a call), so the mark holds only for it. */
+  private as(paneId: string, caller: OwnerId, send: () => Promise<void>): Promise<void> {
+    const before = this.typing
+    this.typing = { paneId, caller }
+    try { return send() } finally { this.typing = before }
+  }
+
   /**
    * Whether `caller` may type into `paneId` now; undefined = yes. `userFree` answers for the person alone (an agent's writes
    * through the door do not count there), so it is read before every chunk. `presence: false` skips it (kept for callers
    * that check only the command).
    */
   check(paneId: string, caller: OwnerId, opts: { presence?: boolean } = {}): GateRefusal | undefined {
-    const eff = this.store.effectiveOf(paneId)
+    const eff = this.store.effectiveFor(caller, paneId)
     if (eff.commander !== caller) return 'not-commanded'
     if (eff.hand !== 'owner') return 'with-user'
     if (opts.presence !== false && !this.slots.userFree(paneId)) return 'with-user'
@@ -60,8 +76,7 @@ export class WriteGate {
       if ('text' in chunk) {
         const why = gate()
         if (why) return { ok: false, why, written }
-        if (mark) await this.slots.write(paneId, chunk.text, mark)
-        else await this.slots.write(paneId, chunk.text)
+        await this.as(paneId, caller, () => mark ? this.slots.write(paneId, chunk.text, mark) : this.slots.write(paneId, chunk.text))
       } else {
         // Keys with a gap between them are checked one by one: the person may start typing in the gap.
         const step = chunk.gapMs !== undefined && chunk.gapMs > 0 ? 1 : Math.max(1, chunk.keys.length)
@@ -69,14 +84,22 @@ export class WriteGate {
           if (i > 0) await sleep(chunk.gapMs ?? 0)
           const why = gate()
           if (why) return { ok: false, why, written }
-          if (mark) await this.slots.keys(paneId, chunk.keys.slice(i, i + step), mark)
-          else await this.slots.keys(paneId, chunk.keys.slice(i, i + step))
+          const keys = chunk.keys.slice(i, i + step)
+          await this.as(paneId, caller, () => mark ? this.slots.keys(paneId, keys, mark) : this.slots.keys(paneId, keys))
         }
       }
       written++
     }
     return { ok: true }
   }
+}
+
+/**
+ * Whether `caller` may do to the pane what writes nothing in it (close, move, sleep, wake, label): the gate's `check`, but the
+ * person typing there holds back only who has not her power. A write always waits for her: two texts never mix in one box.
+ */
+export function checkAct(deps: { gate: Pick<WriteGate, 'check'>; store: Pick<OwnershipStore, 'asPerson'> }, paneId: string, caller: OwnerId): GateRefusal | undefined {
+  return deps.gate.check(paneId, caller, { presence: !deps.store.asPerson(caller) })
 }
 
 /** The contract's name for the gate's write. */

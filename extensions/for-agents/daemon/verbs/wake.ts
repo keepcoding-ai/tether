@@ -8,6 +8,7 @@
 // The `open-close` line of the inventory, like hibernate.
 import type { VerbCaller } from '../../../../src/daemon/ext-api.ts'
 import { WAKE_DESK_EVENT, type DeskSleepEvent, type DeskWakeAnswer } from '../../sleep-names.ts'
+import { checkAct } from '../guard.ts'
 import { commanded, ok, paneName, refuse, touch, type VerbDef, type VerbDeps } from './common.ts'
 import { askApp, names, ownedDesk, SLEEP_INPUT, sparedOf, targetArg } from './hibernate.ts'
 
@@ -20,7 +21,7 @@ async function wakePane(deps: VerbDeps, caller: VerbCaller, guia: string) {
   const { paneId } = commanded(deps, caller, guia, 'open-close')
   const slot = deps.api.slots.get(paneId)
   if (!slot) refuse('no-conductor', 'só guias de agente ou de terminal têm processo para acordar')
-  const why = deps.gate.check(paneId, caller.slotId)
+  const why = checkAct(deps, paneId, caller.slotId)
   if (why) refuse(why, 'a guia está com a pessoa agora; nada foi feito')
   const name = paneName(deps, paneId)
   if (LIVE.has(slot.status)) return ok(`Guia ${name} já estava acordada.`, { state: slot.status, already: true })

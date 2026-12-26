@@ -12,6 +12,7 @@ import { hueOf } from '../../../app/renderer/agent-hue.ts'
 import { identityOf } from '../../../app/renderer/agent-identity-rules.ts'
 import { OBJECT_KEYS, refusesAgentDesk, type Frozen, type Hand, type OwnerId, type Ownership } from '../rules.ts'
 import { effOf, menus, openedPanes, readFacts, type Action, type MenuFacts, type Target } from './menus.ts'
+import { optionalText, textOf, withInput, type AgentInput } from '../../command-input.ts'
 import { ownsCount } from './holds.ts'
 import { PICK, closeOpenedDialog, giveDeskDialog, givePaneDialog, revokeDeskDialog, waitingWhat } from './texts.ts'
 import { clockOf, initialOf } from './view-model.ts'
@@ -171,6 +172,24 @@ export function gestures(ui: TetherUi): IDisposable[] {
     }
   }
 
+  /** The gift with everything named (an agent's): the picker never opens; the dialog of step 2 does, unless `confirmed`. */
+  async function giveNamed(input: AgentInput): Promise<{ given: boolean; to: OwnerId } & Target> {
+    const pane = optionalText(input, 'pane')
+    const desk = optionalText(input, 'desk')
+    if ((pane === undefined) === (desk === undefined)) throw new Error('give either "pane" or "desk"')
+    const t: Target = pane !== undefined ? { kind: 'pane', id: pane } : { kind: 'desk', id: desk! }
+    const to = textOf(input, 'to')
+    const f = readFacts(ui)
+    if (!(t.kind === 'pane' ? f.panes : f.desks).some(x => x.id === t.id)) throw new Error(`there is no ${t.kind} "${t.id}"`)
+    if (ui.agents.get(to)?.alive !== true) throw new Error(`there is no live agent "${to}"`)
+    if (input.confirmed !== true) {
+      const answer = await ui.dialogs.ask(dialogFor(f, t, to))
+      if (answer.choice !== 'give') return { given: false, ...t, to }
+    }
+    await give(t, to)
+    return { given: true, ...t, to }
+  }
+
   /** "Dar esta guia ao próprio agente…": step 2 only, with the pane itself as the owner ("de si"); "Voltar" opens the picker. */
   async function giveSelf(t: Target): Promise<void> {
     const answer = await ui.dialogs.ask(dialogFor(readFacts(ui), t, t.id))
@@ -242,15 +261,17 @@ export function gestures(ui: TetherUi): IDisposable[] {
   const command = (id: string, body: (t: Target, arg: CommandArg) => Promise<void> | void): IDisposable =>
     ui.commands.registerCommand(id, (_source, arg) => {
       const t = targetOf(arg)
-      if (!t) return
-      Promise.resolve(body(t, (arg ?? {}) as CommandArg)).catch(warn(id))
+      return t && body(t, (arg ?? {}) as CommandArg)
     })
 
   const commands: IDisposable[] = [
-    command('for-agents.give', async (t, a) => {
-      if (typeof a.to === 'string' && a.to) { remember(a.to); await give(t, a.to); return }
+    ui.commands.registerCommand('for-agents.give', withInput(giveNamed, async (_source, arg) => {
+      const t = targetOf(arg)
+      if (!t) return
+      const to = (arg as CommandArg | undefined)?.to
+      if (typeof to === 'string' && to) { remember(to); await give(t, to); return }
       await giveFlow(t)
-    }),
+    })),
     command('for-agents.take', t => w.hand(t, 'taken')),
     command('for-agents.return', t => w.handBack(t)),
     command('for-agents.revoke', t => w.revoke(t)),

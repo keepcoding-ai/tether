@@ -7,6 +7,7 @@ import type { SlotMeta } from '../../core/event.ts'
 import type { RondaChannelAgent } from '../ronda-channel.ts'
 import type { ErrorCode, Event, Reply, ScreenRead, SlotKind, SlotState } from '../protocol.ts'
 import type { PaneAct, PaneVerdict } from '../asker-guard.ts'
+import type { FunctionRegistry } from '../functions/registry.ts'
 import type { DeliveryClaim } from './types.ts'
 
 /** A refusal from door code; the server answers it with its own code (an unknown error is `bad-request`). */
@@ -94,6 +95,8 @@ export interface DoorRequestContext {
   client: string | undefined
   /** The asking connection's number in this tetherd (absent outside the pipe). */
   conn?: number
+  /** An event to the asking connection alone, for as long as it lives (absent outside the pipe). */
+  send?(event: Event): void
 }
 
 /** The `ok` reply's fields, without `t` and `id` (the server adds them). */
@@ -121,6 +124,8 @@ export interface LaunchContext {
 
 /** The hooks the server calls. Every one of them is a no-op (or the identity) while no door service is on. */
 export interface DoorSeams {
+  /** What an agent can find and run (functions/registry.ts): tetherd declares its own there. Absent: this door offers none. */
+  readonly functions?: FunctionRegistry
   /** Gets the server's port once, at construction. */
   attach(port: SlotPort): void
   /** `default` of the server's request switch: a handler for request types the core does not know. */

@@ -8,6 +8,7 @@
 // hibernated. The `open-close` line of the inventory, like hibernate. An owner does not suspend its own pane.
 import type { VerbCaller } from '../../../../src/daemon/ext-api.ts'
 import { SUSPEND_EVENT, type SuspendAnswer, type SuspendEvent } from '../../sleep-names.ts'
+import { checkAct } from '../guard.ts'
 import { commanded, GUIA_PROP, ok, paneName, refuse, touch, type VerbDef, type VerbDeps } from './common.ts'
 import { askApp } from './hibernate.ts'
 import { sleepMarkOf } from './list.ts'
@@ -17,7 +18,7 @@ async function suspendPane(deps: VerbDeps, caller: VerbCaller, guia: string) {
   const slot = deps.api.slots.get(paneId)
   if (!slot) refuse('no-conductor', 'só guias de agente têm processo para suspender')
   if (paneId === caller.slotId) refuse('bad-request', 'você não suspende a sua própria guia')
-  const why = deps.gate.check(paneId, caller.slotId)
+  const why = checkAct(deps, paneId, caller.slotId)
   if (why) refuse(why, 'a guia está com a pessoa agora; nada foi feito')
   const name = paneName(deps, paneId)
   if (slot.kind === 'shell') refuse('not-agent', `a guia ${name} é um terminal (shell): não há sessão para retomar, então ela não suspende; use hibernate`)

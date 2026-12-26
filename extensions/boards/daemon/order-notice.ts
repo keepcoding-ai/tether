@@ -9,7 +9,7 @@ import { ORDER_NOTICE_MS, orderNoticeOf, type HandItem } from '../hand-rules.ts'
 import { orderItems, sameOrder } from '../order-rules.ts'
 import type { BoardRecord } from '../schema.ts'
 import { scanSummaries } from './listing.ts'
-import type { BoardDoor, HandDelivery } from './ops.ts'
+import { aboutBoard, type BoardDoor, type HandDelivery } from './ops.ts'
 import type { Env } from '../filter-rules.ts'
 
 type Reader = { door: Pick<BoardDoor, 'list'>; now(): number; env?: Env }
@@ -108,7 +108,7 @@ export function createOrderNotices(d: OrderDeps): OrderNotices {
       if (cur.length === 0 || (was && sameOrder(was, idsOf(cur)))) continue
       takeBack(id, h.agent)
       try {
-        const r = await d.delivery.deliver(h.agent, { kind: 'notice', from: { name: 'tether', id: 'tether', role: 'system' }, body: orderNoticeOf(b.name, cur) })
+        const r = await d.delivery.deliver(h.agent, { kind: 'notice', from: { name: 'tether', id: 'tether', role: 'system' }, body: orderNoticeOf(b.name, cur), about: aboutBoard(id) })
         if (r.state === 'queued') { sent.set(key(id, h.agent), r.id); while (sent.size > KEPT) sent.delete(sent.keys().next().value as string) }
       } catch (err) { d.log(`quadros: o aviso da nova ordem de ${id} ao painel ${h.agent} falhou: ${(err as Error).message}`) }
     }

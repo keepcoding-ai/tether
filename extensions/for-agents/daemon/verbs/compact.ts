@@ -2,7 +2,7 @@
 // "Encaixe com agents_compact"). A shell over `agents command`: on the caller's own pane it is deferred to the end of the turn
 // (`{ deferred: true }`, and `agents context` shows `pendingCompact` until it is typed); on a pane the caller commands it waits
 // in the pane's queue for the turn to end. The translation by engine is `compactCommand`, pure.
-import { commanded, GUIA_PROP, optString, refuse, type VerbDef } from './common.ts'
+import { commanded, GUIA_PROP, optString, ownPaneOf, refuse, type VerbDef } from './common.ts'
 import { issueCommand } from './command.ts'
 
 /** The engines whose compaction the tether knows how to write (the slot's `kind`). */
@@ -44,7 +44,7 @@ export const compactVerb: VerbDef = {
   },
   positional: ['guia'],
   async run(deps, caller, args) {
-    const guia = optString(args, 'guia') ?? caller.slotId
+    const guia = optString(args, 'guia') ?? ownPaneOf(caller)
     const resolved = commanded(deps, caller, guia, 'command')
     const cmd = compactCommand(resolved.target.slot?.kind, optString(args, 'file'), optString(args, 'instructions'))
     return issueCommand(deps, caller, resolved, cmd.name, cmd.args, true)

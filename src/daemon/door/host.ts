@@ -15,35 +15,50 @@ import type { SlotState } from '../protocol.ts'
 import type { PaneAct, PaneVerdict } from '../asker-guard.ts'
 import { DoorError, type DoorRequestHandler, type DoorSeams, type InputMark, type InputOrigin, type LaunchContext, type LaunchGrant, type SlotPort } from './port.ts'
 import { DecisionHolds } from './decision.ts'
-import { DeliveryService } from './delivery.ts'
+import { BeingRegistry, ISOLATED } from '../beings/registry.ts'
+import { beingRequests } from '../beings/requests.ts'
+import { BeingServer } from '../beings/server.ts'
+import { DeliveryService, type DeliveryBeings } from './delivery.ts'
 import { DeskService } from './desks.ts'
 import { ExtRequestService } from './ext-requests.ts'
 import { DoorMcp } from './mcp.ts'
 import { AttentionRouteService } from './attention-route.ts'
 import { ObjectService } from './objects.ts'
+import { Reach, teachCore } from './reach.ts'
 import { SlotKeys } from './slot-key.ts'
 import { SlotsService } from './slots.ts'
 import { SuspendWaker } from './suspend.ts'
-import { DOOR_MCP_SERVER, ENV_SLOT_KEY, type DeliveryClaim, type DoorApi, type DoorAttention, type DoorDelivery, type DoorDesks, type DoorEvents, type DoorObjects, type DoorPerson, type DoorRequests, type DoorSlots, type DoorVerbs } from './types.ts'
+import { DOOR_MCP_SERVER, ENV_SLOT_KEY, type DeliveryClaim, type DoorApi, type DoorAttention, type DoorDelivery, type DoorDesks, type DoorEvents, type DoorObjects, type DoorPerson, type DoorReach, type DoorRequests, type DoorSlots, type DoorVerbs } from './types.ts'
 import { VerbRegistry } from './verbs.ts'
 import { AskQueue, ASK_OWNER } from '../ask.ts'
+import { FunctionRegistry } from '../functions/registry.ts'
 
 export interface DoorHostOptions {
   log: (msg: string) => void
   /** tetherd's own door: the core's notices and questions to the person (src/daemon/ask.ts) with their verbs, under `core`. */
   ask?: boolean
+  /** tetherd's own door: the registered beings are served (src/daemon/beings/). */
+  beings?: boolean
   /** How long `decision-hold` waits for what is under way. Default: DECISION_SETTLE_MS. */
   decisionSettleMs?: number
+  /** The deadline of a function call to the app (tests). Default: APP_CALL_MS. */
+  appCallMs?: number
 }
 
 export class DoorHost implements DoorSeams {
   private readonly opts: DoorHostOptions
   private readonly handlers = new Map<string, DoorRequestHandler>()
   private portRef: SlotPort | undefined
+  /** What each being reaches, and the scope its calls run in: the services below read it. */
+  readonly reach = new Reach()
+  /** The beings and their server, once the server's port arrived; only in tetherd's own door. */
+  beings: { registry: BeingRegistry; server: BeingServer } | undefined
   /** The per-launch slot keys (digests only) that prove a CLI verb call came from that slot's environment. */
   readonly slotKeys = new SlotKeys()
   /** The contributed verbs: the CLI's `verb-list`/`verb` read it here, and the MCP server (D5) reads the same one. */
   readonly verbs: VerbRegistry
+  /** Every function an agent can find and run: tetherd's own, the verbs and what the app offers. */
+  readonly functions: FunctionRegistry
   /** The desk map (D2): kept in <home>/desks.json, fed by the app's `desk-map`. */
   readonly desks: DeskService
   /** The slots service (D1): drives slots through the port, fans `stateChanged` out, answers `read-screen`. */
@@ -74,10 +89,14 @@ export class DoorHost implements DoorSeams {
   constructor(opts: DoorHostOptions) {
     this.opts = opts
     this.suspend = new SuspendWaker({ port: () => this.portRef, panes: () => this.desks, log: (msg) => this.opts.log(msg) })
-    this.verbs = new VerbRegistry({ keys: this.slotKeys, stateOf: (slotId) => this.portRef?.stateOf(slotId) })
-    this.slotsService = new SlotsService(() => this.portRef, (msg) => this.opts.log(msg), () => this.desks, () => ({ isFree: (slotId) => this.delivery.presence.isFree(slotId, Date.now(), 'user'), typedAt: (slotId) => this.delivery.presence.typedAt(slotId, 'user') }), () => this.suspend)
+    this.verbs = new VerbRegistry({ keys: this.slotKeys, stateOf: (slotId) => this.portRef?.stateOf(slotId), reach: this.reach })
+    this.coreReach()
+    this.functions = new FunctionRegistry({ verbs: this.verbs, log: (msg) => this.log(msg), reach: this.reach, inFront: () => this.desks.inFront(), ...(opts.appCallMs !== undefined ? { appCallMs: opts.appCallMs } : {}) })
+    this.requests.register('functions-offer', this.functions.handleOffer)
+    this.requests.register('function-result', this.functions.handleResult)
+    this.slotsService = new SlotsService(() => this.portRef, (msg) => this.opts.log(msg), () => this.desks, () => ({ isFree: (slotId) => this.delivery.presence.isFree(slotId, Date.now(), 'user'), typedAt: (slotId) => this.delivery.presence.typedAt(slotId, 'user') }), () => this.suspend, this.reach)
     this.requests.register('read-screen', this.slotsService.handleReadScreen)
-    this.desks = new DeskService({ log: (msg) => this.log(msg) })
+    this.desks = new DeskService({ log: (msg) => this.log(msg), reach: this.reach })
     this.requests.register('desk-map', this.desks.handleMap)
     this.requests.register('place-for-agent', this.desks.handlePlace)
     this.requests.register('habits', this.desks.habits.handleHabits)
@@ -85,7 +104,7 @@ export class DoorHost implements DoorSeams {
     this.requests.register('habits-apply', this.desks.habits.handleHabitsApply)
     this.requests.register('agent-opened', this.desks.handleOpened)
     this.attentionService = new AttentionRouteService(() => this.portRef, (msg) => this.log(msg))
-    this.objects = new ObjectService({ log: (msg) => this.log(msg) })
+    this.objects = new ObjectService({ log: (msg) => this.log(msg), reach: this.reach })
     this.requests.register('object-get', this.objects.handleGet)
     this.requests.register('object-set', this.objects.handleSet)
     this.desks.onDidChange((map) => { this.objects.handleDeskMap(map).catch((e: unknown) => this.log(`objects: ${(e as Error).message}`)) })
@@ -95,10 +114,38 @@ export class DoorHost implements DoorSeams {
     this.decisions = new DecisionHolds({ log: (msg) => this.log(msg), ...(opts.decisionSettleMs !== undefined ? { settleMs: opts.decisionSettleMs } : {}) })
     this.requests.register('decision-hold', this.decisions.handleHold)
     this.requests.register('decision-release', this.decisions.handleRelease)
+    for (const [t, handler] of beingRequests({ registry: () => this.beings?.registry, home: () => this.portRef?.home, log: (msg) => this.opts.log(msg) })) this.requests.register(t, handler)
     this.mcp = new DoorMcp({ log: (msg) => this.opts.log(msg), verbs: this.verbs, port: () => this.portRef, onLost: (slotId, lost) => this.mcpLost(slotId, DOOR_MCP_SERVER, lost) })
-    this.delivery = new DeliveryService({ log: (msg) => this.opts.log(msg), mcp: this.mcp, port: () => this.portRef, wake: (slotId) => { this.suspend.resume(slotId, 'entrega') } })
+    this.delivery = new DeliveryService({ log: (msg) => this.opts.log(msg), mcp: this.mcp, port: () => this.portRef, outside: (fn) => this.reach.outside(fn), beings: () => this.deliveryBeings, wake: (slotId) => { this.suspend.resume(slotId, 'entrega') } })
     this.ask = opts.ask ? this.coreAsk() : undefined
     if (opts.ask) this.coreFaultHand()
+  }
+
+  private get deliveryBeings(): DeliveryBeings | undefined {
+    const server = this.beings?.server
+    return server && { has: (id) => server.has(id), push: (id, event) => server.push(id, event), toolCallOf: (id, open) => server.toolCallOf(id, open), acting: () => this.reach.acting() }
+  }
+
+  /** Reads the registry; it is served only from `adopted` on, when this tetherd is known to own the pipe. */
+  private attachBeings(home: string): void {
+    const registry = new BeingRegistry(home, (msg) => this.opts.log(msg))
+    this.beings = { registry, server: new BeingServer({ home, registry, functions: this.functions, log: (msg) => this.opts.log(msg) }) }
+    registry.onDidChange(({ type, being }) => {
+      if (type !== 'removed') return
+      this.ask?.forgotten(being.id)
+      this.objects.dropPane(being.id).catch((e: unknown) => this.log(`objects: ${(e as Error).message}`))
+    })
+  }
+
+  private coreReach(): void {
+    teachCore(this.reach, {
+      recordOf: (beingId) => this.beings?.registry.reachOf(beingId) ?? ISOLATED,
+      deskExists: (deskId) => this.desks.hasDesk(deskId),
+      ownerOf: (deskId) => this.desks.ownerOf(deskId),
+      paneExists: (paneId) => this.desks.hasPane(paneId) || this.portRef?.meta(paneId) !== undefined,
+      deskOf: (paneId) => this.desks.deskOf(paneId)?.id,
+      openerOf: (paneId) => this.portRef?.meta(paneId)?.createdBy?.slotId,
+    })
   }
 
   /** The ask queue on the core's own parts of the door: verbs and delivery as an extension gets them, under `core`. */
@@ -145,8 +192,10 @@ export class DoorHost implements DoorSeams {
   /** Tells the person's clients something of the core's own: an `ext-event` under `core`. */
   tellPerson(name: string, payload: unknown): void { this.extRequests.eventsFor(ASK_OWNER, this.coreOwn).emit(name, payload, { to: 'person' }) }
 
-  /** tetherd closes: the open questions go back to their agents as `dismissed` while the slots still run. */
-  async closing(): Promise<void> { await this.ask?.dispose() }
+  /** tetherd closes: the open questions go back to their agents as `dismissed` while the slots still run; then the beings' port closes. */
+  async closing(): Promise<void> {
+    try { await this.ask?.dispose() } finally { await this.beings?.server.stop() }
+  }
 
   /** The server's port; undefined in a satellite. */
   get port(): SlotPort | undefined { return this.portRef }
@@ -174,13 +223,17 @@ export class DoorHost implements DoorSeams {
     this.slotKeys.attach(port.home, (msg) => this.log(msg))
     this.objects.attach(port)
     this.delivery.attach(port)
+    if (this.opts.beings) this.attachBeings(port.home)
   }
 
   requestHandler(t: string): DoorRequestHandler | undefined {
     return this.handlers.get(t)
   }
 
-  adopted(slotIds: readonly string[]): Promise<void> { return this.mcp.restore(slotIds) }
+  adopted(slotIds: readonly string[]): Promise<void> {
+    void this.beings?.server.start() // a busy port may take seconds: the boot does not wait for it
+    return this.mcp.restore(slotIds)
+  }
 
   mcpLost(slotId: string, server: string, lost: boolean): void {
     const of = this.lostMcp.get(slotId) ?? new Set<string>()
@@ -196,7 +249,8 @@ export class DoorHost implements DoorSeams {
   /** What a slot born now records as its origin (see DeskService.originFor). */
   originFor(deskId: string | undefined): Pick<SlotMeta, 'originDesk' | 'originPending'> { return this.desks.originFor(deskId) }
 
-  stateChanged(state: SlotState): void { this.suspend.stateChanged(state); this.attentionService.stateChanged(state); this.slotsService.stateChanged(state); this.delivery.stateChanged(state) }
+  /** Whoever caused the change, those who hear it work for everybody: never in a being's scope. */
+  stateChanged(state: SlotState): void { this.reach.outside(() => { this.suspend.stateChanged(state); this.attentionService.stateChanged(state); this.slotsService.stateChanged(state); this.delivery.stateChanged(state) }) }
 
   output(slotId: string): void { this.slotsService.output(slotId) }
 
@@ -252,7 +306,7 @@ export class DoorHost implements DoorSeams {
 
   pauseReleased(slotIds?: readonly string[]): void { this.delivery.pauseReleased(slotIds) }
 
-  connClosed(conn: number): void { this.decisions.connClosed(conn); this.extRequests.connClosed(conn) }
+  connClosed(conn: number): void { this.decisions.connClosed(conn); this.functions.connClosed(conn); this.extRequests.connClosed(conn) }
   exited(slotId: string): void { this.lostMcp.delete(slotId); this.slotKeys.revoke(slotId); this.mcp.revoke(slotId); this.attentionService.exited(slotId) }
 
   forgotten(slotId: string): Promise<void> { this.lostMcp.delete(slotId); this.ask?.forgotten(slotId); this.slotKeys.revoke(slotId); this.mcp.revoke(slotId); this.slotsService.forgotten(slotId); this.suspend.forgotten(slotId); return Promise.all([this.attentionService.forgotten(slotId), this.objects.dropPane(slotId), this.delivery.forgotten(slotId)]).then(() => undefined) }
@@ -316,7 +370,13 @@ export class DoorHost implements DoorSeams {
       deciding: () => this.decisions.open,
       onDeciding: (settle) => own.add(this.decisions.guard(ext, settle)),
     }
-    return { slots, desks, verbs, delivery, attention, objects, requests, events, person }
+    const reach: DoorReach = {
+      teach: (kind, resolver) => own.add(this.reach.teach(kind, resolver)),
+      sees: (beingId, target) => this.reach.sees(beingId, target),
+      current: () => this.reach.current(),
+      outside: (fn) => this.reach.outside(fn),
+    }
+    return { slots, desks, verbs, delivery, attention, objects, requests, events, person, reach }
   }
 
   /** Logs through tetherd's log (for the services the next slices add). */

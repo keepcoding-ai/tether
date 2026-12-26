@@ -69,12 +69,15 @@ export function activate(ui: TetherUi): IDisposable[] {
     if (!a || a.placed === false) return undefined
     return { ext: a.ext, profileExtensions: a.profile ? ui.profiles.list().find(p => p.id === a.profile!.id)?.extensions : undefined }
   }
-  const setServe = async (slotId: string, on: boolean): Promise<void> => {
+  /** Answers why it was not done, after telling the person; undefined when it was. */
+  const setServe = async (slotId: string, on: boolean): Promise<string | undefined> => {
     try {
       await ui.daemon.request(REQUEST_SET_SERVE, { slotId, on })
+      return undefined
     } catch (e) {
       console.error(`computer: setServe: ${(e as Error).message}`)
       void ui.dialogs.ask(serveFailedNotice())
+      return (e as Error).message
     }
   }
   const activePane = (): { id: string; pane: ServePane } | undefined => {
@@ -84,8 +87,9 @@ export function activate(ui: TetherUi): IDisposable[] {
   }
   const serveCommand = (id: string, title: string, set: boolean) => ({
     id, title, group: 'Painel', icon: 'monitor', ignoreRepeat: true,
+    ...(set ? { houseEffect: 'It gives the agent of the active pane the screen, mouse and keyboard of this computer, which the person and everyone in the house share.' } : {}),
     when: () => { const a = activePane(); return !!a && serveCommandShown(a.pane, id) },
-    run: (): void => { const a = activePane(); if (a) void setServe(a.id, set) },
+    run: async (): Promise<void> => { const a = activePane(); const refused = a && await setServe(a.id, set); if (refused !== undefined) throw new Error(refused) },
   })
   ui.test.expose('computerEmblems', () => [...marked])
   ui.test.expose('computerPad', (reset?: boolean) => pads.testView(reset === true))

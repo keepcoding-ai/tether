@@ -10,6 +10,7 @@ import { PendingCommands } from '../../extensions/for-agents/daemon/verbs/comman
 import { conductorRegistry, type Conductor } from '../../extensions/for-agents/conductor-api.ts'
 import type { VerbDeps } from '../../extensions/for-agents/daemon/verbs/common.ts'
 import type { ContextGauge } from '../../src/context/gauge.ts'
+import { ownersOnly } from './ext.for-agents-fake-store.ts'
 
 const FILE = 'C:/atrium/.tmp/context-atrium.md'
 const codeOf = (fn: () => unknown): string | undefined => { try { fn(); return undefined } catch (e) { return (e as { code?: string }).code } }
@@ -63,12 +64,12 @@ describe('agents compact on stubs', () => {
         context: { fresh: async (id: string) => (id === pane ? gauge : undefined) },
         log: () => {},
       },
-      store: {
+      store: ownersOnly({
         panesOf: () => new Set([pane]),
         effectiveOf: () => ({ commander: pane, via: 'self', hand: 'owner' }),
         inventoryOf: () => ({}),
         recordLast: async () => {},
-      },
+      }),
       gate: { check: () => undefined },
       pending,
     } as unknown as VerbDeps

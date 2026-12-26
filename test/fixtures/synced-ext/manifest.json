@@ -4,6 +4,6 @@
   "displayName": "Sonda da sincronização",
   "description": "Extensão dos testes: escreve e escuta pela pasta sincronizada (api.synced).",
   "hosts": ["daemon"],
-  "engines": { "tether": "^1.17" },
+  "engines": { "tether": "^1.21" },
   "access": ["Grava arquivos na própria pasta sincronizada, só quando o teste pede"]
 }

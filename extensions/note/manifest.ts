@@ -3,7 +3,9 @@
 // markdown-language-features (package.json `contributes` @7faf984: commands, keybindings, menus, configuration,
 // customEditors): the data the core needs before activation lives here; renderer.ts and main.ts register the behaviour.
 // Every id below (commands, pane components, prefixes, setting) is already in people's files and never changes.
+import { inputOf, PATH_INPUT } from '../command-input.ts'
 import type { ExtensionManifest } from '../types.ts'
+import { LANGUAGE_INPUT, PREFS_INPUT } from './agent-acts.ts'
 import { NOTE_PANE_LAYOUTS } from './layouts.ts'
 import { NOTE_PREF_DEFAULTS, NOTE_PREF_GROUP_TITLES, notePrefChoices } from '../../app/shared/note-prefs.ts'
 
@@ -42,12 +44,25 @@ export const manifest: ExtensionManifest = {
     },
     commands: [
       { command: 'note.new', title: 'Nova nota', category: NOTE, icon: 'note-pencil' },
-      { command: 'note.open', title: 'Abrir nota…', category: NOTE, icon: 'folder-open' },
+      {
+        command: 'note.open', title: 'Abrir nota…', category: NOTE, icon: 'folder-open', scope: 'house',
+        description: 'Use it to have a text file at hand on a desk, in the note editor: it opens there behind the tabs, and nobody is taken to it. It answers `opened: false` when a note already shows the file.',
+        input: inputOf(['path', 'desk'], { path: { type: 'string', minLength: 1, description: PATH_INPUT }, desk: { type: 'string', minLength: 1, description: 'The id of the desk it opens on.' } }),
+        targets: { desk: 'desk' },
+      },
       { command: 'markdown.preview', title: 'Prévia: abrir', category: NOTE, icon: 'eye', keepKeyWhenUnavailable: true, when: 'markdown.note' },
       { command: 'markdown.preview.side', title: 'Prévia: abrir ao lado', category: NOTE, icon: 'square-split-horizontal', when: 'markdown.note' },
       { command: 'markdown.source', title: 'Markdown: abrir o arquivo-fonte', category: NOTE, icon: 'note-pencil', when: 'markdown.preview' },
       { command: 'note.save', title: 'Salvar a nota agora', category: NOTE, icon: 'floppy-disk', when: 'focus == editor' },
-      { command: 'note.save-as', title: 'Salvar nota como…', category: NOTE, icon: 'floppy-disk', when: 'focus == editor' },
+      {
+        command: 'note.save-as', title: 'Salvar nota como…', category: NOTE, icon: 'floppy-disk', when: 'focus == editor', scope: 'house',
+        description: 'Use it to save an open note at another path: the pane goes on with the new file, and the old one stays as it was.',
+        input: inputOf(['pane', 'path'], {
+          pane: { type: 'string', minLength: 1, description: 'The pane id of the note.' }, path: { type: 'string', minLength: 1, description: PATH_INPUT },
+          overwrite: { type: 'boolean', description: 'true replaces a file that exists at `path`: what it holds is lost. Without it such a file is refused.' },
+        }),
+        targets: { pane: 'pane' },
+      },
       { command: 'note.minimap', title: 'Minimapa deste editor: ligar/desligar', category: NOTE, icon: 'map-trifold', when: 'focus == editor' },
       { command: 'note.minimap.reset', title: 'Minimapa deste editor: usar o padrão', category: NOTE, icon: 'arrow-counter-clockwise', when: 'focus == editor' },
       { command: 'note.line-numbers', title: 'Números de linha deste editor: ligar/desligar', category: NOTE, icon: 'list-numbers', when: 'focus == editor' },
@@ -57,12 +72,18 @@ export const manifest: ExtensionManifest = {
       { command: 'note.big-headings', title: 'Títulos maiores deste editor: ligar/desligar', category: NOTE, icon: 'text-aa', when: 'note.markdown' },
       { command: 'note.fit-narrow', title: 'Ajustar à guia estreita neste editor: ligar/desligar', category: NOTE, icon: 'arrows-left-right', when: 'note.markdown' },
       { command: 'note.collapse-frontmatter', title: 'Recolher propriedades neste editor: ligar/desligar', category: NOTE, icon: 'caret-up', when: 'note.markdown' },
-      { command: 'note.prefs', title: 'Nota: preferências desta guia', category: NOTE, icon: 'sliders-horizontal', when: 'focus == editor' },
+      { command: 'note.prefs', title: 'Nota: preferências desta guia', category: NOTE, icon: 'sliders-horizontal', when: 'focus == editor',
+        description: 'Use it to change how one note is shown (wrap, minimap, outline, the rich mode\'s look) without touching the general settings. It answers the values in force.',
+        input: PREFS_INPUT, targets: { pane: 'pane' } },
       { command: 'note.prefs.reset', title: 'Nota: voltar esta guia ao padrão geral', category: NOTE, icon: 'arrow-counter-clockwise', when: 'focus == editor' },
       { command: 'note.mode.raw', title: 'Nota: modo Cru', category: NOTE, icon: 'note-pencil', when: 'note.modes' },
       { command: 'note.mode.formatted', title: 'Nota: modo Formatado', category: NOTE, icon: 'note-pencil', when: 'note.modes' },
       { command: 'note.mode.rich', title: 'Nota: modo Rico', category: NOTE, icon: 'note-pencil', when: 'note.markdown' },
-      { command: 'note.language', title: 'Nota: escolher linguagem', category: NOTE, icon: 'code', when: 'focus == editor' },
+      {
+        command: 'note.language', title: 'Nota: escolher linguagem', category: NOTE, icon: 'code', when: 'focus == editor',
+        description: 'Use it to set the language one note is coloured and edited as; every pane of the same file follows.',
+        input: LANGUAGE_INPUT, targets: { pane: 'pane' },
+      },
       { command: 'note.outline', title: 'Nota: sumário', category: NOTE, icon: 'list-bullets', keepKeyWhenUnavailable: true, when: 'note.markdown' },
       { command: 'note.outline.dock', title: 'Nota: fixar ou desafixar o sumário', category: NOTE, icon: 'sidebar-simple', when: 'note.markdown' },
       { command: 'note.mode.cycle', title: 'Nota: alternar modo', category: NOTE, icon: 'note-pencil', when: 'note.modes' },

@@ -1,5 +1,6 @@
 // The narrow API the preload exposes to the renderer as `window.tether` (contextBridge).
 // Shared by the preload (implements it) and the renderer (consumes it).
+import type { HouseAct, HouseActAnswer, HouseActAsk } from './house-act.ts'
 import type { AttentionState, MuteChoice } from './os-notify.ts'
 import type { UpdateView } from './update-notice.ts'
 import type { ToastRequest, ToastTarget } from './toast-target.ts'
@@ -29,6 +30,7 @@ import type { ExtensionsSettings, SettingSchema, SettingValue } from './vscode-c
 import type { SettingsError } from './settings-file.ts'
 import type { WindowsPtyOption } from './windows-pty.ts'
 import type { ExtensionChoices } from './ext-state.ts'
+import type { FunctionCall, FunctionInfo, FunctionResult } from './functions.ts'
 import type { ExtensionSummary } from '../../extensions/types.ts'
 
 /** A change of one extension setting (`extensions.<id>.<key>` of settings.json). */
@@ -236,6 +238,8 @@ export interface TetherApi {
   onHandsAccount(listener: (state: HandsAccountState) => void): () => void
   /** In-app menu commands that live in main: "Sair e encerrar tudo…" (asks through onAsk) and "Voltar a perguntar". */
   command(cmd: MainCommand): void
+  /** An act that ends the agents of the house, answered once it is decided (app/shared/house-act.ts). */
+  houseAct(act: HouseAct, ask?: HouseActAsk): Promise<HouseActAnswer>
   openExternal(url: string): void
   /** A tether:// link the app was started with or got before the renderer listened; after this call, links come through onTetherLink. */
   pendingTetherLink(): Promise<string | undefined>
@@ -381,6 +385,12 @@ export interface TetherApi {
   onUpdateAsk(listener: (ask: 'apply' | 'rollback') => void): () => void
   /** The desk the person is on (changed or first seen): main hands it to the user extensions' `desks.active`. */
   setActiveDesk(desk: ActiveDesk): void
+  /** The window's functions (app/shared/functions.ts), whole each time: main offers them to tetherd and hands the calls over; each is answered once. */
+  offerFunctions(functions: FunctionInfo[]): void
+  onFunctionCall(listener: (call: FunctionCall) => void): () => void
+  functionResult(result: FunctionResult): void
+  /** Main turned an extension on with the app open, asked by an agent: the window activates its own side of it, and of `ids`. */
+  onExtensionTurnedOn(listener: (on: { id: string; ids: string[] }) => void): () => void
   /** The dotted keys that changed in settings.json (a write of ours or an edit on disk). */
   onSettingsChanged(listener: (keys: string[]) => void): () => void
   /** The file's parse errors changed (empty once it parses again). */

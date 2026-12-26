@@ -7,19 +7,37 @@
 // the boot ends (the queue keeps its order).
 import { suggestFolder, suggestProfile } from '../../../../src/core/desk-habits.ts'
 import { slotTitle } from '../../../../app/shared/agent-info.ts'
+import type { VerbCaller } from '../../../../src/daemon/ext-api.ts'
 import type { DeskMapDesk, SlotKind, SlotState } from '../../../../src/daemon/protocol.ts'
 import { conductorRegistry, type ConductorTarget } from '../../conductor-api.ts'
 import { EXT_ID as COMPUTER_EXT } from '../../../computer/manifest.ts'
 import { PROFILE_OPTION as COMPUTER_OPTION } from '../../../computer/rules.ts'
 import { buildContext } from '../context.ts'
-import { capabilityOn, OBJECT_KEYS, type Inventory } from '../../rules.ts'
-import { ok, optString, refuse, touch, wantString, type VerbDef, type VerbDeps } from './common.ts'
+import { deskCapOn, ok, optString, outside, refuse, touch, wantString, type VerbDef, type VerbDeps } from './common.ts'
+import { desksOfBeing, firstDesk } from './desks.ts'
 import { deliverAsOwner } from './send.ts'
 
 /** The conductor's view of a pane that does not exist yet: only the engine's kind is known. */
 function futureTarget(kind: string): ConductorTarget {
   return { paneId: '', type: 'terminal', slot: { slotId: '', kind, status: 'queued', cwd: '' } as unknown as SlotState }
 }
+
+/**
+ * The desk of a being that named none: the one the act came from (`from`), else its only one, else its first, made now. With
+ * several it says which it has and opens nothing. A desk is made only when the folder is known: a new desk has no habit to give it.
+ */
+async function deskForBeing(deps: VerbDeps, caller: VerbCaller, from: string | undefined, cwd: string | undefined): Promise<string> {
+  const mine = desksOfBeing(deps, caller.slotId)
+  const cameFrom = from === undefined ? undefined : deps.api.desks.deskOf(from)?.id ?? from
+  const hit = mine.find((d) => d.id === cameFrom) ?? (mine.length === 1 ? mine[0] : undefined)
+  if (hit) return hit.id
+  if (cameFrom !== undefined && deps.api.desks.map()?.desks.some((d) => d.id === cameFrom && d.kind === 'queue') && deps.store.commandsDesk(caller.slotId, cameFrom)) return cameFrom
+  if (mine.length > 1) refuse('which-desk', `você tem mais de uma mesa; diga em qual abrir (desk): ${mine.map((d) => `${d.id} (${d.name})`).join(', ')}`, { desks: mine })
+  if (!cwd) refuse('bad-request', NO_FOLDER)
+  return (await firstDesk(deps, caller)).id
+}
+
+const NO_FOLDER = 'cwd: sem pasta pedida nem hábito da mesa; informe a pasta'
 
 export const openVerb: VerbDef = {
   name: 'open',
@@ -31,7 +49,8 @@ export const openVerb: VerbDef = {
     properties: {
       kind: { type: 'string', description: "The engine ('claude', 'soul', 'codex'...) or 'shell'." },
       cwd: { type: 'string', description: 'The working folder. Absent: the one the desk is used to (the folder of your own pane first).' },
-      desk: { type: 'string', description: 'The desk (id or name). Absent: the one that fits you (a desk of yours, else the one of your own pane, else the one on the screen).' },
+      desk: { type: 'string', description: 'The desk (id or name). Absent: the one that fits you (a desk of yours, else the one of your own pane, else the one on the screen). An agent outside the tether with several desks must say it (`which-desk` lists them); with none, its first is created.' },
+      from: { type: 'string', description: 'For an agent outside the tether, with no `desk`: the pane (its id) whose event led to this call; the new pane goes to the desk of that one.' },
       name: { type: 'string' },
       profile: { type: 'string', description: 'Launch profile id.' },
       model: { type: 'string' },
@@ -68,6 +87,8 @@ export const openVerb: VerbDef = {
       try { desk = deps.api.desks.pointed(wanted) } catch (e) { refuse('unknown-desk', (e as Error).message) }
       if (desk.kind === 'system') refuse('bad-request', `a mesa "${desk.name}" é de sistema`)
       deskId = desk.id
+    } else if (caller.being) {
+      deskId = await deskForBeing(deps, caller, optString(args, 'from'), askedCwd)
     } else {
       const placed = deps.api.desks.placeForAgent(owner)
       if (!placed) refuse('no-desk', 'não há mesa comum onde abrir a guia')
@@ -77,11 +98,11 @@ export const openVerb: VerbDef = {
     // agent's own pane counts as pointed), the profile (the engine's default, then its first, when there is no habit).
     const habits = await deps.api.desks.habitsOf(deskId)
     const pointed = askedCwd ?? deps.api.slots.get(owner)?.cwd
-    const cwd = suggestFolder({ habits, ...(pointed ? { pointed } : {}) })
-    if (!cwd) refuse('bad-request', 'cwd: sem pasta pedida nem hábito da mesa; informe a pasta')
+    // A being gets a folder only from its own desk: the overall habit is what others opened.
+    const cwd = suggestFolder({ habits: caller.being ? { ...habits, global: { ...habits.global, folders: [] } } : habits, ...(pointed ? { pointed } : {}) })
+    if (!cwd) refuse('bad-request', NO_FOLDER)
     const profile = asked ?? suggestProfile({ habits, profiles: deps.api.profiles.list(), engine: kind })
-    const inv = deps.api.objects.get<Inventory>('desk', deskId, OBJECT_KEYS.inventory)
-    if (!capabilityOn('open-close', inv)) refuse('off', 'abrir e fechar guias está desligado nesta mesa')
+    if (!deskCapOn(deps, owner, 'open-close', deskId)) refuse('off', 'abrir e fechar guias está desligado nesta mesa')
 
     let launch: string[] = []
     let proven = true
@@ -102,6 +123,7 @@ export const openVerb: VerbDef = {
       ...(computer !== undefined ? { ext: { [COMPUTER_EXT]: { [COMPUTER_OPTION]: computer } } } : {}),
     })
     const paneId = slot.slotId
+    if (caller.being) await deps.store.bornPane(paneId, deskId, owner)
     deps.api.desks.agentOpened(owner, deskId)
     deps.api.desks.noteHabit(deskId, { folder: cwd, ...(profile ? { profileId: profile } : {}) })
     touch(deps, paneId, owner, 'open')
@@ -110,11 +132,14 @@ export const openVerb: VerbDef = {
     const target: ConductorTarget = { paneId, type: 'terminal', slot }
     const booter = conductorRegistry.pick(target, 'boot')
     if (booter) {
-      const claim = deps.api.delivery.claim(paneId, 'abertura da guia (diálogos da primeira vez)')
-      booter.boot!(buildContext(deps, owner, target))
-        .catch((e: unknown) => deps.api.log(`boot de ${paneId} falhou: ${(e as Error).message}`))
-        // `true`: the boot may have answered a dialog, so the pane settles before the first delivery is typed.
-        .finally(() => claim.release(true))
+      // The boot outlives the call, so it does not run in a being's scope.
+      outside(deps, () => {
+        const claim = deps.api.delivery.claim(paneId, 'abertura da guia (diálogos da primeira vez)')
+        booter.boot!(buildContext(deps, owner, target))
+          .catch((e: unknown) => deps.api.log(`boot de ${paneId} falhou: ${(e as Error).message}`))
+          // `true`: the boot may have answered a dialog, so the pane settles before the first delivery is typed.
+          .finally(() => claim.release(true))
+      })
     }
     if (brief) await deliverAsOwner(deps, caller, paneId, brief)
     return ok(`Guia ${slotTitle(slot)} aberta (${paneId}).`, { pane: paneId, state: slot.status, proven }, proven)

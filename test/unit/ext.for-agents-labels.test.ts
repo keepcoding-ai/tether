@@ -11,6 +11,7 @@ import { failOf, type VerbDeps } from '../../extensions/for-agents/daemon/verbs/
 import { SleepBridge } from '../../extensions/for-agents/daemon/verbs/hibernate.ts'
 import { labelsVerb, labelVerb } from '../../extensions/for-agents/daemon/verbs/labels.ts'
 import { effective, type PaneFacts } from '../../extensions/for-agents/rules.ts'
+import { ownersOnly } from './ext.for-agents-fake-store.ts'
 
 const OWNER = 'owner-1'
 const SLOT = 'slot-1'
@@ -53,12 +54,12 @@ describe('for-agents: labels', () => {
         desks: { map: () => ({ desks: [{ id: 'a', name: 'a', panes: [{ id: SLOT }, { id: NOTE }] }], drawer: [] }) },
         log: () => {},
       },
-      store: {
+      store: ownersOnly({
         panesOf: () => new Set([OWNER, SLOT, NOTE]),
         paneFacts: facts, deskOfPane: () => undefined, frozen: () => new Set(),
         effectiveOf: (id: string) => effective(facts(id), undefined, new Set()),
         recordLast: async () => ({}),
-      },
+      }),
       gate: { check: () => undefined },
       sleep: bridge,
     } as unknown as VerbDeps

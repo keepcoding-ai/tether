@@ -443,20 +443,20 @@ export class ExplorerView implements PadView {
   // ---------- file operations (slice 5) ----------
 
   /** A command on the selected row, else the row the keyboard is on, else the current project's root, else the first root. */
-  run(op: FileOp): void {
+  run(op: FileOp): Promise<void> | void {
     const current = this.ui.workspace.current()
     const node = this.treeNode(this.selected) ?? this.treeNode(this.focused) ?? (current ? this.treeNode(rowKey(current, current)) : undefined) ?? this.rootNodes()[0]
-    if (node) this.runOn(node, op)
+    if (node) return this.runOn(node, op)
   }
 
-  private runOn(node: Node, op: FileOp): void {
+  private runOn(node: Node, op: FileOp): Promise<void> | void {
     const row = node.element
     if (op === 'copy-path') this.ui.shell.writeClipboard(row.path)
     else if (op === 'copy-relative-path') this.ui.shell.writeClipboard(relativePath(row.root, row.path))
     else if (op === 'new-pane') this.ui.panes.newPanelDialog(this.ui.panes.activeId() ?? '', { cwd: row.dir ? row.path : parentPath(row.path) })
-    else if (op === 'new-file' || op === 'new-folder') void this.newEntry(node, op === 'new-folder' ? 'dir' : 'file')
+    else if (op === 'new-file' || op === 'new-folder') return this.newEntry(node, op === 'new-folder' ? 'dir' : 'file')
     else if (op === 'rename') { if (row.kind !== 'root') this.startRename(node) }
-    else if (op === 'delete') { if (row.kind !== 'root') void this.trash(node) }
+    else if (op === 'delete') { if (row.kind !== 'root') return this.trash(node) }
   }
 
   /** The keyboard fell to the page (an input row was removed under it): it goes back to the tree; a click elsewhere keeps its target. */

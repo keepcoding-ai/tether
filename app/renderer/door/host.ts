@@ -27,6 +27,8 @@ export interface DoorPort extends Omit<PaneRequestPort, 'resendMap'> {
   headsChanged?(paneId: string): void
   /** The layout as it would be saved now. */
   layout(): Layout
+  /** The desk in front of the person, one open over another included. */
+  frontDesk?(): string
   /** The type a pane of that component reports in the desk map ('terminal' for a slot's pane). */
   paneType(component: string): string
   /** The file a pane of that component shows, read off its params by its type (PaneLayout `fileOfParams`); undefined for any other. */
@@ -189,7 +191,10 @@ export class DoorHost {
 
   private sendMap(force = false): void {
     const port = this.port
-    if (port) this.mapSender!.offer(deskMapOf(port.layout(), port.paneType, port.systemDeskName, port.paneFile), force)
+    if (!port) return
+    const map = deskMapOf(port.layout(), port.paneType, port.systemDeskName, port.paneFile)
+    const front = port.frontDesk?.()
+    this.mapSender!.offer(front !== undefined && front !== map.onScreen ? { ...map, front } : map, force)
   }
 
   /** layout.json was just handed to main (the save timer fired, after the layout was restored). */

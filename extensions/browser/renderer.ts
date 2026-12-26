@@ -299,11 +299,9 @@ export function activate(ui: TetherUi): IDisposable[] {
   }
   /** The newest closed tab of hers (Ctrl+Shift+T, the pad's "Reabrir a última sua"), if any. */
   const lastOwnClosed = (): ClosedTab | undefined => closedList.find(c => isPersonOwned(c.ownerSlotId))
-  const reopenLastOwn = (): boolean => {
+  const reopenLastOwn = async (): Promise<void> => {
     const c = lastOwnClosed()
-    if (!c) return false
-    void reopenClosed(c.id)
-    return true
+    if (c) await reopenClosed(c.id)
   }
 
   /**
@@ -359,7 +357,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     })
     // "+": a tab of the person's own, pinned on the panel's header.
     entries.unshift({ id: 'browser.new-tab', icon: 'plus', label: NEW_TAB, pin: 'icon', run: () => { void newTab() } })
-    entries.push('sep', { id: 'browser.reopen-last', icon: 'arrow-counter-clockwise', label: REOPEN_LAST_LABEL, tip: 'Ctrl+Shift+T', run: () => { reopenLastOwn() }, ...(lastOwnClosed() ? {} : { disabled: true }) })
+    entries.push('sep', { id: 'browser.reopen-last', icon: 'arrow-counter-clockwise', label: REOPEN_LAST_LABEL, tip: 'Ctrl+Shift+T', run: () => { void reopenLastOwn() }, ...(lastOwnClosed() ? {} : { disabled: true }) })
     // The empty state no longer carries these buttons: they live here.
     entries.push(
       'sep',
@@ -2281,13 +2279,12 @@ export function activate(ui: TetherUi): IDisposable[] {
     // A move re-creates the pane (init above), but the desk a pane is in also changes with the desk coming and going.
     ui.panes.onDidChangeActive(info => { activeWebPane = info && panels.has(info.id) ? info.id : undefined; if (activeWebPane) frontWebPane = activeWebPane; refreshPad() }),
     ipc.on('lease', (tabId, s) => { leaseShows.set(tabId, s); refreshPad() }),
-    ui.commands.registerCommand(REOPEN_LAST_COMMAND_ID, () => { reopenLastOwn() }),
+    ui.commands.registerCommand(REOPEN_LAST_COMMAND_ID, () => reopenLastOwn()),
     // Run with no argument (palette, chord): the tab of hers that comes to the front. With `{ url?, deskId? }`: on that desk, behind.
     ui.commands.registerCommand(NEW_TAB_COMMAND_ID, (_source, arg) => {
       const a = (arg && typeof arg === 'object' ? arg : {}) as { url?: unknown; deskId?: unknown }
       const url = typeof a.url === 'string' && a.url !== '' ? a.url : undefined
-      if (typeof a.deskId === 'string') void newTabOnDesk(url, a.deskId)
-      else void newTab(url)
+      return typeof a.deskId === 'string' ? newTabOnDesk(url, a.deskId) : newTab(url)
     }),
     ui.systemDesks.setEmptyState(DESK_ID, drawEmptyDesk),
     ui.systemDesks.setNewTab(DESK_ID, () => { void newTab() }),
