@@ -149,13 +149,14 @@ export function machine(id: string, options: { connected?: boolean } = {}): Mach
       other.met.set(state, base)
       const [mine, theirs] = await Promise.all([filesOf(folder), filesOf(from.folder)])
       const told: string[] = []
+      let lostAt: string | undefined // one for all that lost in this sync
       for (const path of [...(paths ?? new Set([...base.keys(), ...mine.keys(), ...theirs.keys()]))].sort()) {
         const was = base.get(path)
         const here = mine.get(path)
         const there = theirs.get(path)
         if (!same(here, there)) {
           if (same(there, was)) continue // changed only here: still to be sent
-          if (!same(here, was) && here) await put(join(trash, stamp(), 'extensions', ID, path), here)
+          if (!same(here, was) && here) await put(join(trash, lostAt ??= stamp(), 'extensions', ID, path), here)
           if (there) await put(join(folder, path), there)
           else await drop(folder, path)
           told.push(path)
