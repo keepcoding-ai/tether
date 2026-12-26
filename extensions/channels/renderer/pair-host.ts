@@ -8,10 +8,10 @@
 // listener per name, so a line is one call per view of its channel.
 import type { FileSource } from '../attachments.ts'
 import type { ChannelSummary, MemberInfo } from '../daemon/requests.ts'
-import type { Line } from '../rules.ts'
+import { personName, type Line } from '../rules.ts'
 import type { ChannelHost, ChannelHostPair, ChatShape, HostDisposable } from './host.ts'
 import type { PairLine, PairPage, PairSource } from './pair.ts'
-import { DEFAULT_MODERATOR_NAME, type HistoryPage, type MembersAnswer, type ViewLine } from './view-model.ts'
+import { type HistoryPage, type MembersAnswer, type ViewLine } from './view-model.ts'
 
 /** What a conversation of two has not, and the most lines its screen holds while it reads the end. */
 export const PAIR_SHAPE: Readonly<ChatShape> = {
@@ -64,7 +64,7 @@ export function pairHost(place: PairPlace, opts: PairHostOptions = {}): PairHost
   const resetListeners = new Set<(ev: { channelId: string }) => void>()
   const pairListeners = new Set<(channelId: string) => void>()
   const busyListeners = new Set<() => void>()
-  const moderator = (): string => place.moderatorName?.() ?? DEFAULT_MODERATOR_NAME
+  const moderator = (): string => personName(place.moderatorName?.())
   const tellPair = (id: string): void => { for (const l of [...pairListeners]) l(id) }
   const tellBusy = (): void => { for (const l of [...busyListeners]) l() }
 

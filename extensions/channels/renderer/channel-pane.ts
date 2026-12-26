@@ -31,7 +31,7 @@ import {
 } from './broadcast-rules.ts'
 import { openBroadcastBox, type BroadcastBox } from './broadcast-box.ts'
 import { focusAct, focusedAct, ownerExtrasEl, quickListEl, targetRowEl, type BroadcastKind, type BroadcastMode, type GroupName } from './broadcast-view.ts'
-import { amendOf, foldPins, pinOf, pinViewOf, PINS_MAX, reactionKey, spokeAfter, USER, type BroadcastTarget, type Line, type PinView, type PollMissingWhy } from '../rules.ts'
+import { amendOf, foldPins, personName, pinOf, pinViewOf, PINS_MAX, reactionKey, spokeAfter, USER, type BroadcastTarget, type Line, type PinView, type PollMissingWhy } from '../rules.ts'
 import {
   applyPoll, cardAria, cardOf, closePollDialog, isNoOption, POLL_REASON_MAX, pollRefusalText, countdown, voteAnnounce,
   type PollCard, type PollOpenView, type PollState,
@@ -80,7 +80,7 @@ import type { ChannelStrip, EmbeddedChannel, EmbedOptions } from './embed.ts'
 import { STRIP_TEXT, stripKey, stripMore } from './strip-rules.ts'
 import { FLIP_TEXT, flipKey, flipRequest, flipStrip, isDeaf } from './flip-rules.ts'
 import {
-  agentLinkOf, applyLine, applyPage, replaceLine, trimmedHead, membersCount, DEFAULT_MODERATOR_NAME, emptyTimeline, foldAria, foldedTimeline, foldOf, forYouLabel, headerOf, type ViewLine, idByName, memberAria, memberRows, mergeNewest,
+  agentLinkOf, applyLine, applyPage, replaceLine, trimmedHead, membersCount, emptyTimeline, foldAria, foldedTimeline, foldOf, forYouLabel, headerOf, type ViewLine, idByName, memberAria, memberRows, mergeNewest,
   HELD_TEXT, heldSpeech, MODERATOR_ARIA, hearWarn, muteBar, lineAt, viewFile, olderCursor, readerChips, readersBySpeech, readPlace, renamedTimeline, rowShown, rowsOf, seenProbes, seenUpTo, unreadLabel, waitsLabel, type HistoryPage, type MemberRow, type MembersAnswer, type Row, type Timeline, stickAfterScroll,
 } from './view-model.ts'
 
@@ -366,7 +366,7 @@ export function createChannelViews(host: ChannelHost) {
     if (ident.mark.type === 'emblem') { m.classList.add('ch-emblem'); m.title = ident.mark.emblem.name }
     return m
   }
-  const moderatorName = (): string => host.moderatorName() ?? DEFAULT_MODERATOR_NAME
+  const moderatorName = (): string => personName(host.moderatorName())
   // Attaching files (A1): the host looks at the files and stages a pasted print; the daemon copies them on `say`.
   // A conversation without members (ChatShape.members off) warns that the other one reads them.
   const attach: AttachDeps = has('members') ? host.files : {

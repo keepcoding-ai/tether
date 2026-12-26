@@ -4,12 +4,11 @@
 // one timer that exists only while a notification waits its window; nothing per channel, per agent or per pane at rest.
 import type { Disposable, TetherUi } from '../../../app/renderer/ext-api.ts'
 import type { LineEvent, PollEvent } from '../daemon/fanout.ts'
-import { reactionKey } from '../rules.ts'
+import { personName, reactionKey } from '../rules.ts'
 import { channelPaneId } from '../manifest.ts'
 import { firstLineOf } from '../mark-board.ts'
 import type { Marks } from './marks.ts'
 import { createCoalescer, isForPerson, isSpeechOfOthers, notifyRefusal, openNotice, readNotifyLevel, type Hit, type Toast } from './notify-rules.ts'
-import { DEFAULT_MODERATOR_NAME } from './view-model.ts'
 
 export interface NotifyDeps {
   nameOf(channelId: string): string
@@ -26,7 +25,7 @@ export function createNotifier(ui: TetherUi, marks: Marks, deps: NotifyDeps): Di
   let timer: ReturnType<typeof setTimeout> | undefined
   let disposed = false
 
-  const moderator = (): string => ui.settings.get<string>('moderatorName') ?? DEFAULT_MODERATOR_NAME
+  const moderator = (): string => personName(ui.settings.get('moderatorName'))
   const windowFocused = (): boolean => document.hasFocus() && document.visibilityState === 'visible'
   const paneShown = (channelId: string): boolean => ui.panes.activeId() === channelPaneId(channelId)
 

@@ -5,6 +5,7 @@
 
 import { DOOR_MCP_SERVER } from '../../../src/daemon/door/types.ts'
 import { VERB_NS } from '../manifest.ts'
+import { DEFAULT_PERSON_NAME } from '../rules.ts'
 
 /** A channels tool as Claude Code names it: `mcp__<server>__<ns>_<verb>` (the registry's own naming). */
 export const claudeToolName = (verb: string): string => `mcp__${DOOR_MCP_SERVER}__${VERB_NS}_${verb}`
@@ -13,7 +14,7 @@ export const claudeToolName = (verb: string): string => `mcp__${DOOR_MCP_SERVER}
 export const SYSTEM_FROM = { name: 'tether', id: 'tether', role: 'system' } as const
 
 /** The moderator's default name (setting `extensions.channels.moderatorName`). */
-export const MODERATOR_NAME = 'usuário'
+export const MODERATOR_NAME = DEFAULT_PERSON_NAME
 
 /** How many speakers a merged notice names before "e mais N". */
 export const NAMES_SHOWN = 5

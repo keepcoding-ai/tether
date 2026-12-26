@@ -5,7 +5,7 @@ import { delayMsOf, SEND_DELAY_DEFAULT, SEND_DELAY_KEY } from './send-delay.ts'
 import type { AddPanelOptions, IContentRenderer } from 'dockview-core'
 import type { ContextMenuEntry, ContextMenuRow, Disposable, PaneTabSpec, TetherUi } from '../../../app/renderer/ext-api.ts'
 import { paneStateOf } from '../../../app/shared/pane-state.ts'
-import type { TargetState } from '../rules.ts'
+import { personName, type TargetState } from '../rules.ts'
 import type { ChannelSummary } from '../daemon/requests.ts'
 import type { ChannelsIpc } from '../ipc.ts'
 import { CHANNEL_COMPONENT, CHANNEL_PANE_PREFIX, CHANNEL_TAB, channelIdOfPane, channelPaneId, manifest } from '../manifest.ts'
@@ -99,7 +99,7 @@ export function localPairPlace(ui: TetherUi, files: ChannelHostFiles = NO_FILES)
     busy: createBusyBoard(ui),
     personEmblem: id => ui.panes.personEmblem(id),
     onDidChangeEmblems: listener => ui.panes.onDidChangeMarks(listener),
-    moderatorName: () => ui.settings.get<string>('moderatorName'),
+    moderatorName: () => personName(ui.settings.get('moderatorName')),
     files,
     follow: (target, opts) => ui.links.follow(target, opts),
     resolvePath: candidate => ui.links.resolvePath(candidate),

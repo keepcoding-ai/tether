@@ -20,6 +20,23 @@ export type Who = 'user' | AgentId
 /** The person's id wherever a `Who` is written. It never collides with a slotId (8 hex digits). */
 export const USER = 'user'
 
+/** The person's name in the channels when the setting `extensions.channels.moderatorName` leaves none. */
+export const DEFAULT_PERSON_NAME = 'usuário'
+
+/** The longest name of the person, in characters. */
+export const PERSON_NAME_MAX = 40
+
+/**
+ * The person's name as both hosts read it from the setting (what agents get as the `from` of her speech): one line with no
+ * control characters, spaces trimmed and joined, at most PERSON_NAME_MAX characters; DEFAULT_PERSON_NAME when nothing is
+ * left or the value is no text.
+ */
+export function personName(value: unknown): string {
+  const one = typeof value === 'string' ? value.replace(/[\s\p{Cc}]+/gu, ' ').trim() : ''
+  // Cut by code points, so an emoji is never split in half.
+  return [...one].slice(0, PERSON_NAME_MAX).join('').trimEnd() || DEFAULT_PERSON_NAME
+}
+
 /** The longest room name. */
 export const ROOM_NAME_MAX = 40
 

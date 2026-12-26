@@ -6,7 +6,7 @@ import { hueOf } from '../../../app/renderer/agent-hue.ts'
 import { tabUrl } from '../../../app/shared/tether-url.ts'
 import type { PaneEmblem } from '../../../app/renderer/ext-api.ts'
 import { fileRef, kindOf, KIND_LABEL, sizeLabel, type FileKind } from '../attachments.ts'
-import { amendOf, foldAmends, pinOf, type ReaderCursor, type Line, type LineEventType, type LineFile } from '../rules.ts'
+import { amendOf, foldAmends, personName, pinOf, type ReaderCursor, type Line, type LineEventType, type LineFile } from '../rules.ts'
 import type { ChannelSummary, MemberInfo, MessageReactions, PinView, PollState } from '../daemon/requests.ts'
 import { groupChannels, type GroupId } from './channel-groups.ts'
 import { compareNamed } from './names.ts'
@@ -19,8 +19,6 @@ export interface HistoryPage { channel: ChannelSummary; lines: Line[]; reactions
 /** The answer of the `members` request. */
 export interface MembersAnswer { channel: ChannelSummary; members: MemberInfo[]; removed: string[] }
 
-/** The moderator's default display name in a line's `to` (setting `extensions.channels.moderatorName`). */
-export const DEFAULT_MODERATOR_NAME = 'usuário'
 /** How far from the bottom (px) the pane still counts as "reading the end". */
 export const BOTTOM_SLACK_PX = 80
 
@@ -300,7 +298,7 @@ export interface RowsOptions {
 
 /** The history as rows: a day separator when the day changes, a notice for the tether's lines, a say for the rest. */
 export function rowsOf(lines: readonly Line[], opts: RowsOptions = {}): Row[] {
-  const moderator = opts.moderatorName ?? DEFAULT_MODERATOR_NAME
+  const moderator = personName(opts.moderatorName)
   const now = opts.now ?? new Date()
   const rows: Row[] = []
   let lastDay = ''

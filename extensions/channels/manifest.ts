@@ -5,6 +5,7 @@
 import type { JsonSchema } from '../../app/shared/functions.ts'
 import { inputOf, PERSONS_POWER } from '../command-input.ts'
 import type { ExtensionManifest } from '../types.ts'
+import { DEFAULT_PERSON_NAME } from './rules.ts'
 import { SEND_DELAY_CHOICES, SEND_DELAY_DEFAULT, SEND_DELAY_KEY, SEND_DELAY_LABELS } from './send-delay-setting.ts'
 
 export const EXT_ID = 'channels'
@@ -74,6 +75,11 @@ export const manifest: ExtensionManifest = {
         type: 'string', enum: SEND_DELAY_CHOICES, enumLabels: SEND_DELAY_LABELS, default: SEND_DELAY_DEFAULT, title: 'Envio com atraso',
         description: 'Quanto tempo uma mensagem sua espera na conversa, marcada como não entregue, antes de chegar aos membros do canal. Enquanto espera: "Cancelar" ou Esc na caixa traz o texto de volta; "Enviar já" ou Enter com a caixa vazia entrega na hora. Desligado: a mensagem sai na hora. Mensagens com anexo saem na hora.',
         order: 0,
+      },
+      moderatorName: {
+        type: 'string', default: DEFAULT_PERSON_NAME, title: 'Seu nome nos canais',
+        description: 'Com que nome a sua fala chega aos agentes nos canais, para eles saberem quem falou. O papel não muda: a sua fala continua valendo como a da pessoa dona deste tether. Vazio: "usuário".',
+        order: 1,
       },
     },
     commands: [

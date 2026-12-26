@@ -10,10 +10,10 @@
 import type { AttentionHandle, Disposable, TetherUi } from '../../../app/renderer/ext-api.ts'
 import type { LineEvent, PollEvent, ReactionEvent } from '../daemon/fanout.ts'
 import type { ChannelSummary } from '../daemon/requests.ts'
-import { ASK_EMOJIS, reactionKey, type Ask } from '../rules.ts'
+import { ASK_EMOJIS, personName, reactionKey, type Ask } from '../rules.ts'
 import { channelPaneId } from '../manifest.ts'
 import { MarkBoard, type ChannelMarks, type FirstCall, type PollOwed } from '../mark-board.ts'
-import { DEFAULT_MODERATOR_NAME, type HistoryPage } from './view-model.ts'
+import type { HistoryPage } from './view-model.ts'
 
 export { MAX_HELD, MarkBoard, SAID_MAX, classify, firstLineOf } from '../mark-board.ts'
 export type { ChannelMarks, FirstCall, Heard, Said } from '../mark-board.ts'
@@ -76,7 +76,7 @@ export function createMarks(ui: TetherUi, deps: MarksDeps): Marks {
   let startTries = 0
   const startRetry = ui.daemon.retrier(() => { if (!disposed) void sync() })
 
-  const moderator = (): string => ui.settings.get<string>('moderatorName') ?? DEFAULT_MODERATOR_NAME
+  const moderator = (): string => personName(ui.settings.get('moderatorName'))
   const summaryOf = (channelId: string): ChannelSummary | undefined => deps.list().find(c => c.id === channelId)
   const nameOf = (channelId: string): string => summaryOf(channelId)?.name ?? channelId
 
