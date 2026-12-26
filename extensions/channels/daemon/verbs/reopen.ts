@@ -5,6 +5,7 @@ import { actorOf, CANAL_PROP, ok, refOf, resolveChannel, settle, wantString, typ
 export const reopenVerb: VerbDef = {
   name: 'reopen',
   beings: true,
+  houseEffect: 'The room is open again to everyone who was in it.',
   description: 'Reopen a closed channel you own (give its id, or its name). A desk channel is never reopened by hand (`desk`); an open one answers `not-closed`.',
   help: 'Reabre um canal encerrado que é seu.',
   input: { type: 'object', properties: { canal: CANAL_PROP }, required: ['canal'] },

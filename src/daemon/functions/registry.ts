@@ -19,7 +19,8 @@
 // opened a box answers `pending`, and one that took too long was answered here. The app says when it settled, with a last
 // result. A call that settled, or one of another connection, has no author; a connection that closes takes its calls along.
 //
-// A function with a `houseEffect` leaves a trace in tetherd's log: who ran it, with what, and how it ended.
+// A function with a `houseEffect` leaves a trace in tetherd's log: who ran it, with what, and how it ended. Of a verb, only a
+// being's run does, in one line that says the target and nothing else of the input.
 //
 // Cost: each function is indexed for the search once, when it is declared or offered; the merged catalog is rebuilt on the
 // first use after a change. A closing connection touches only its own calls.
@@ -30,8 +31,8 @@ import { toDisposable, type IDisposable } from '../../../app/shared/vscode-lifec
 import { jsonSchemaOf } from '../../core/json-schema.ts'
 import { DoorError, type DoorReplyBody, type DoorRequestContext, type DoorRequestHandler } from '../door/port.ts'
 import { Reach } from '../door/reach.ts'
-import type { RegisteredVerb, VerbRegistry } from '../door/verbs.ts'
-import type { ActAuthor, VerbCaller } from '../door/types.ts'
+import { offeredTo, type RegisteredVerb, type VerbRegistry } from '../door/verbs.ts'
+import type { ActAuthor, VerbCaller, VerbContribution } from '../door/types.ts'
 import type { ProcBy } from '../procs.ts'
 import { invalidInputText, unknownShape, validateInput } from './validate.ts'
 
@@ -39,6 +40,9 @@ import { invalidInputText, unknownShape, validateInput } from './validate.ts'
 export const APP_CALL_MS = 30_000
 const LINE_MAX = 160
 const LOG_INPUT_MAX = 400
+/** How much of each target the line of a verb shows, and of how many. */
+const LOG_TARGET_MAX = 80
+const LOG_TARGETS = 5
 /** Ends the line a search shows of a function with a `houseEffect`. */
 export const HOUSE_MARK = ' [affects the whole house]'
 /** What a being must reach for the functions of scope `house` to exist for it. */
@@ -216,14 +220,15 @@ export class FunctionRegistry {
   async run(caller: FunctionCaller, id: string, input: unknown = {}): Promise<FunctionOutcome> {
     const e = this.catalog().get(id)
     if (!e) return unknownFunction(id)
-    const trace = e.info.houseEffect === undefined ? undefined : (what: string): void => this.opts.log(`functions: ${callerText(caller)}: ${id} ${what}`)
+    const quiet = e.info.houseEffect === undefined || (e.from === 'verb' && !caller.verb.being)
+    const trace = quiet ? undefined : (what: string): void => this.opts.log(`functions: ${callerText(caller)}: ${id} ${what}`)
     if (!this.exists(e, caller)) {
       trace?.('refused, out of reach')
       return unknownFunction(id)
     }
     const fields = validateInput(e.info.input, input, { secret: e.info.secret === true })
     if (fields.length > 0) {
-      trace?.(`refused, invalid input ${inputText(e.info, input)}`)
+      trace?.(e.from === 'verb' ? 'refused, invalid input' : `refused, invalid input ${inputText(e.info, input)}`)
       return { ok: false, code: 'invalid-input', message: invalidInputText(id, fields), fields }
     }
     const args = input as Record<string, unknown>
@@ -232,9 +237,9 @@ export class FunctionRegistry {
       trace?.(`refused, out of reach ${inputText(e.info, args)}`)
       return refusal
     }
-    trace?.(`runs with ${inputText(e.info, args)}`)
+    if (e.from !== 'verb') trace?.(`runs with ${inputText(e.info, args)}`)
     const r = await this.execute(e, caller, args, desk)
-    trace?.(r.ok ? 'ended ok' : `ended ${JSON.stringify(r.code)}`)
+    trace?.(`${e.from === 'verb' ? targetText(e.verb.verb, args) : ''}${r.ok ? 'ended ok' : `ended ${JSON.stringify(r.code)}`}`)
     return r
   }
 
@@ -244,7 +249,7 @@ export class FunctionRegistry {
   private exists(e: Entry, { verb }: FunctionCaller): boolean {
     const being = verb.being?.id
     if (being === undefined) return true
-    if (e.from === 'verb') return e.verb.verb.beings === true
+    if (e.from === 'verb') return offeredTo(e.verb.verb, being, this.reach)
     return e.info.scope === 'desk' || this.reach.sees(being, e.info.scope === 'person' ? PERSON : HOUSE)
   }
 
@@ -396,11 +401,21 @@ function inputText(info: FunctionInfo, input: unknown): string {
   return text.length <= LOG_INPUT_MAX ? text : `${text.slice(0, LOG_INPUT_MAX)}…`
 }
 
+/** What a verb acted on, for the log: the arguments that name it, cut, and of one that is not a name only that it came. */
+function targetText(verb: VerbContribution, args: Record<string, unknown>): string {
+  const named = (v: unknown): string => (typeof v === 'string' || typeof v === 'number' ? JSON.stringify(v).slice(0, LOG_TARGET_MAX) : '…')
+  const said = (verb.houseTargets ?? []).filter((f) => Object.hasOwn(args, f)).map((f) => {
+    const v = args[f]
+    return `${f} ${Array.isArray(v) ? `${v.slice(0, LOG_TARGETS).map(named).join(', ')}${v.length > LOG_TARGETS ? ', …' : ''}` : named(v)}`
+  })
+  return said.length > 0 ? `on ${said.join(', ')}: ` : ''
+}
+
 const verbId = ({ verb }: RegisteredVerb): string => `${verb.ns}.${verb.name}`
 
 function verbInfo(entry: RegisteredVerb): FunctionInfo {
   const { verb } = entry
-  return { id: verbId(entry), title: verb.help, description: verb.description, input: verb.input, output: verb.outputSchema ?? VERB_OUTPUT, host: 'daemon', scope: 'house' }
+  return { id: verbId(entry), title: verb.help, description: verb.description, input: verb.input, output: verb.outputSchema ?? VERB_OUTPUT, host: 'daemon', scope: 'house', ...(verb.houseEffect ? { houseEffect: verb.houseEffect } : {}) }
 }
 
 /** Only the app offers functions and answers for them, from a connection tetherd can call back. */

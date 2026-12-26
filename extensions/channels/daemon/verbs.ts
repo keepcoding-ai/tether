@@ -74,6 +74,7 @@ export function registerVerbs(api: VerbApi, ready: Promise<Channels>): IDisposab
     out.push(api.verbs.register({
       ns: VERB_NS, name: def.name, description: def.description, help: def.help, input: def.input,
       ...(def.beings ? { beings: def.beings } : {}),
+      ...(def.houseEffect ? { houseEffect: def.houseEffect, houseTargets: def.houseTargets ?? ['canal'] } : {}),
       ...(def.positional ? { positional: def.positional } : {}),
       run: async (caller, args) => {
         let r: VerbResult

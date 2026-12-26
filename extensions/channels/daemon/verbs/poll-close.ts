@@ -5,6 +5,8 @@ import { actorOf, CANAL_PROP, ok, optInt, refOf, refuse, resolveChannel, settle,
 export const pollCloseVerb: VerbDef = {
   name: 'poll-close',
   beings: true,
+  houseEffect: 'The poll ends for everyone: who did not vote no longer can.',
+  houseTargets: ['canal', 'poll'],
   description: 'Close a poll you opened before its deadline (`poll` is its seq). Those called who did not vote come out as "sem resposta".',
   help: 'Encerra uma enquete sua antes do prazo.',
   input: {

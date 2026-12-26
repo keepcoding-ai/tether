@@ -6,6 +6,8 @@ import { USER } from '../../rules.ts'
 export const giveVerb: VerbDef = {
   name: 'give',
   beings: true,
+  houseEffect: 'Who owns the room changes for everyone in it, and all are told.',
+  houseTargets: ['canal', 'to'],
   description: 'Give an open channel you own to another agent (`to`; it joins the channel in the same act when it is not a member), or to the person with `to: "user"`. A desk channel is never given by hand (`desk`). The members are told; giving it to its owner changes nothing.',
   help: 'Dá um canal que é seu a outro agente (ou à pessoa: user).',
   input: {

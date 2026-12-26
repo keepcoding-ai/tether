@@ -26,6 +26,10 @@ export interface VerbRegistryOptions {
   isolatedIn?: (slotId: string) => string | undefined
 }
 
+/** Whether the verb exists for the being. */
+export const offeredTo = (verb: VerbContribution, being: string, reach: Reach): boolean =>
+  verb.beings === true || (verb.beings === 'total' && reach.sees(being, { kind: 'person', id: 'person' }))
+
 const unknownVerb = (ns: string, name: string): DoorError => new DoorError('unknown-verb', `não há o verbo ${ns} ${name}`)
 
 export class VerbRegistry {
@@ -71,7 +75,7 @@ export class VerbRegistry {
 
   /**
    * Every registered verb, in registration order. `exit` keeps only the ones shown there (a verb with no `exits` shows in both);
-   * `to: 'being'`, only the ones offered to beings.
+   * `to: 'being'`, only the ones offered to every being.
    */
   list(exit?: 'mcp' | 'cli', to: 'slot' | 'being' = 'slot'): RegisteredVerb[] {
     const all = [...this.verbs.values()].filter((v) => to === 'slot' || v.verb.beings === true)
@@ -108,7 +112,7 @@ export class VerbRegistry {
   async run(entry: RegisteredVerb, caller: VerbCaller, args: Record<string, unknown>): Promise<VerbResult> {
     const being = caller.being?.id
     const within = being ?? this.within(caller.slotId)
-    if (within !== undefined && entry.verb.beings !== true) throw unknownVerb(entry.verb.ns, entry.verb.name)
+    if (within !== undefined && !offeredTo(entry.verb, within, this.reach)) throw unknownVerb(entry.verb.ns, entry.verb.name)
     const run = (): VerbResult | Promise<VerbResult> => entry.verb.run(caller, args)
     try {
       return await (being !== undefined ? this.reach.run(being, run) : within !== undefined ? this.reach.within(within, run) : run())
@@ -138,7 +142,8 @@ export class VerbRegistry {
     if (args !== undefined && (typeof args !== 'object' || args === null || Array.isArray(args))) throw new DoorError('bad-request', 'os args do verbo precisam ser um objeto')
     const entry = this.find(ns, name)
     if (!entry || !(entry.verb.exits ?? ['mcp', 'cli']).includes('cli')) throw unknownVerb(ns, name)
-    if (entry.verb.beings !== true && this.within(slotId) !== undefined) throw unknownVerb(ns, name)
+    const within = this.within(slotId)
+    if (within !== undefined && !offeredTo(entry.verb, within, this.reach)) throw unknownVerb(ns, name)
     const state = this.reach.hides('pane', slotId) ? undefined : this.opts.stateOf(slotId)
     if (!state) throw new DoorError('unknown-slot', `slot desconhecido: ${slotId}`)
     const proven = this.opts.keys.verify(slotId, typeof key === 'string' ? key : undefined)

@@ -9,6 +9,8 @@ const FILTERS: readonly string[] = ROUND_FILTERS
 export const roundVerb: VerbDef = {
   name: 'round',
   beings: true,
+  houseEffect: 'With `close`, the agents asked can no longer reply to that message.',
+  houseTargets: ['canal', 'seq'],
   description: 'In a broadcast you own: the round of your message or poll `seq`. Returns the counters (`targets`, `delivered`, `read`, `thinking`, `replied`: each counts who reached that state or passed it) and a page of the targets with their state (`queued`, `delivered`, `read`, `thinking`, `replied`); a target the tether woke for it (it was suspended or hibernated) also shows `prev` and `wake` (`waking`, or `back` once put back to sleep as it was). `state` filters the page (`not-replied`: who is still missing; `waking`, `back`: the woken ones); `cursor` is the `next` of the page before; `limit` up to 200 (default 50). `close: true` closes the round first (an open round closes by itself 10 min after it opened).',
   help: 'Mostra a rodada de um broadcast (--state not-replied, --cursor ID, --limit N, --close).',
   input: {

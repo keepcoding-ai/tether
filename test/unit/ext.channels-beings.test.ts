@@ -212,6 +212,26 @@ describe('channels: beings as members', () => {
     assert.deepEqual(own1.failed, [{ agent: 's1', error: 'unknown-agent' }], "another's pane is not there")
   })
 
+  test('a pane that comes from an isolated being reaches the channels it is in or its being reaches, and no other', async () => {
+    assert.ok((await ch.create(USER, { name: 'segredo' })).ok)
+    const id = ch.store.findOpen('segredo')!.id
+    await addPane('s9', 'p1', home)
+    const verb = async (canal: string): Promise<string> => {
+      const entry = door.verbs.list('mcp').find((v) => v.verb.ns === 'channels' && v.verb.name === 'read')!
+      const caller = { slotId: 's9', state: stateOf('s9')!, via: 'mcp' as const, proven: true }
+      return JSON.stringify(await door.reach.run(bia.id, () => entry.verb.run(caller, { canal }))).replaceAll(canal, 'X')
+    }
+    for (const ref of ['segredo', id]) assert.equal(await verb(ref), await verb('inventado'))
+    await ch.join(USER, id, 's9')
+    assert.doesNotMatch(await verb('segredo'), /unknown-channel/)
+  })
+
+  test('what a being does to a room is told as an effect on the house', () => {
+    const effect = (v: string): string | undefined => door.functions.get(`channels.${v}`)!.houseEffect
+    for (const v of ['create', 'join', 'give', 'remove', 'mute', 'unmute', 'quiet', 'close', 'reopen', 'rename', 'say', 'poll', 'poll-close', 'round']) assert.ok(effect(v), v)
+    for (const v of ['list', 'members', 'read', 'leave', 'react', 'vote']) assert.equal(effect(v), undefined, v)
+  })
+
   test('a total being reaches every channel and moderates one of the person in its own name', async () => {
     assert.ok((await ch.create(USER, { name: 'obra' })).ok)
     const id = ch.store.findOpen('obra')!.id

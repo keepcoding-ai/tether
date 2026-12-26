@@ -4,6 +4,8 @@ import { actorOf, AGENT_PROP, CANAL_PROP, nameOfAgent, ok, refOf, resolveMember,
 export const unmuteVerb: VerbDef = {
   name: 'unmute',
   beings: true,
+  houseEffect: 'The agent can speak in the room again.',
+  houseTargets: ['canal', 'agent'],
   description: 'Give a muted member of a channel you own its voice back. `already: true` when it was not muted.',
   help: 'Devolve a voz a um membro calado de um canal seu.',
   input: { type: 'object', properties: { canal: CANAL_PROP, agent: AGENT_PROP }, required: ['canal', 'agent'] },

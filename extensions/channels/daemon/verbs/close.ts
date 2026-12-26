@@ -5,6 +5,7 @@ import { actorOf, CANAL_PROP, ok, refOf, resolveChannel, settle, wantString, typ
 export const closeVerb: VerbDef = {
   name: 'close',
   beings: true,
+  houseEffect: 'Nobody speaks in the room afterwards.',
   description: 'Close a channel you own. Nobody speaks in it afterwards, its history stays readable and the owner or the person may reopen it. A desk channel is never closed by hand (`desk`).',
   help: 'Encerra um canal seu; o histórico fica legível.',
   input: { type: 'object', properties: { canal: CANAL_PROP }, required: ['canal'] },

@@ -8,6 +8,7 @@ import { actorOf, CANAL_PROP, clockText, ok, optStrings, refOf, refuse, resolveC
 export const pollVerb: VerbDef = {
   name: 'poll',
   beings: true,
+  houseEffect: 'Every agent it calls gets it and owes an answer.',
   description: 'Open a poll to get an answer from each member by a deadline, instead of asking in a message. Without `options` it is ok / não ok; with 2 to 6 `options`, a single choice. `to` names who is called (default: every agent member but you; the person only when named, as `usuário`). `timeout`: 1m to 24h, default 10m. One open poll per author per channel, 3 per channel; who owes a vote there votes first. In a broadcast (`!`) only its owner opens one, with `target` in place of `to`.',
   help: 'Abre uma enquete (--options A --options B, --to nome, --timeout 10m).',
   input: {

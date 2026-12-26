@@ -204,6 +204,37 @@ describe('the registry of functions', () => {
     ])
   })
 
+  test('a verb with an effect on the house: a being that runs it leaves one line with its name, the verb and the target, never the rest', async () => {
+    const logs: string[] = []
+    const reach = new Reach()
+    reach.teach('person', (being) => being === 'being-ana')
+    const { verbs, functions } = bench(5_000, (m) => logs.push(m), { reach })
+    const input = { type: 'object', properties: { issue: {}, text: { type: 'string' } }, required: ['issue'] }
+    verbs.register('ext', verb('shout', { beings: true, houseEffect: 'Everyone hears it.', houseTargets: ['issue'], input, run: (_c, a) => (a.text === 'no' ? { text: 'x: y', data: { error: 'nope' }, isError: true } : { text: 'ok' }) }))
+    verbs.register('ext', verb('whole', { beings: 'total', houseEffect: 'All of it.' }))
+    verbs.register('ext', verb('calm', { beings: true }))
+    const as = (id: string, name: string): FunctionCaller => ({ verb: { slotId: id, state: { slotId: id, name } as SlotState, via: 'mcp', proven: true, being: { id, name } }, by: { slotId: id } })
+    const ana = as('being-ana', 'Ana'), bia = as('being-bia', 'Bia')
+    assert.equal(functions.get('probe.shout')!.houseEffect, 'Everyone hears it.')
+    assert.match(functions.search(caller, 'shout', 1)!.found[0]!.line, /affects the whole house/)
+    await functions.run(ana, 'probe.shout', { issue: '#3', text: 's3cret' })
+    await functions.run(bia, 'probe.shout', { issue: ['#1', { s3cret: 1 }], text: 'no' })
+    await functions.run(bia, 'probe.shout', { text: 's3cret' })
+    await functions.run(ana, 'probe.calm')
+    await functions.run(caller, 'probe.shout', { issue: '#3' })
+    assert.equal(logs.length, 3)
+    assert.match(logs[0]!, /Ana.*: probe\.shout on issue "#3": ended ok$/)
+    assert.match(logs[1]!, /Bia.*: probe\.shout on issue "#1", …: ended "nope"$/)
+    assert.match(logs[2]!, /Bia.*: probe\.shout refused, invalid input$/)
+    assert.doesNotMatch(logs.join(), /s3cret/)
+    // Offered only to one with the person's power: for another it does not exist.
+    assert.ok(functions.describe(ana, 'probe.whole') && !functions.describe(bia, 'probe.whole'))
+    assert.deepEqual(functions.search(bia, 'whole', 5)?.found ?? [], [])
+    const blank = (r: unknown, id: string): string => JSON.stringify(r).replaceAll(id, 'X')
+    assert.equal(blank(await functions.run(bia, 'probe.whole'), 'probe.whole'), blank(await functions.run(bia, 'probe.nope'), 'probe.nope'))
+    assert.equal((await functions.run(ana, 'probe.whole')).ok, true)
+  })
+
   test('the search: every word, no accents nor case, id and title before the description, in pages', () => {
     const { functions, offer } = bench()
     offer([

@@ -28,6 +28,9 @@ export interface VerbDef {
   positional?: readonly string[]
   /** Offered to beings too. */
   beings?: true
+  /** What the act does beyond the caller's own panes, and the arguments that name what it is on (VerbContribution). */
+  houseEffect?: string
+  houseTargets?: readonly string[]
   run(deps: VerbDeps, caller: VerbCaller, args: Record<string, unknown>): Promise<VerbResult>
 }
 
@@ -135,10 +138,18 @@ export function me(deps: VerbDeps, caller: VerbCaller): { id: string; name: stri
   return { id: caller.slotId, name: nameOfAgent(deps, caller.slotId) }
 }
 
-/** Whether the caller reaches the thing: an agent of a pane reaches what the verb's own rules say, a being what its reach answers. */
-const reached = (deps: VerbDeps, caller: VerbCaller, kind: string, id: string): boolean => !caller.being || deps.api.reach?.sees(caller.slotId, { kind, id }) === true
+/**
+ * Whether the caller reaches the thing: a being, what its reach answers; a pane that comes from an isolated being, what that being
+ * reaches; any other pane, what the verb's own rules say.
+ */
+function reached(deps: VerbDeps, caller: VerbCaller, kind: string, id: string): boolean {
+  const being = caller.being?.id ?? deps.api.reach?.current()
+  return being === undefined || deps.api.reach?.sees(being, { kind, id }) === true
+}
 
-export const reachesChannel = (deps: VerbDeps, caller: VerbCaller, ch: Channel): boolean => reached(deps, caller, 'channel', ch.id)
+/** A channel the caller itself is in or owns is always reached. */
+export const reachesChannel = (deps: VerbDeps, caller: VerbCaller, ch: Channel): boolean =>
+  isMember(ch, caller.slotId) || agentOwnerOf(ch) === caller.slotId || reached(deps, caller, 'channel', ch.id)
 
 /** The folders of the panes the caller reaches. */
 export const paneFolders = (deps: VerbDeps, caller: VerbCaller): string[] =>
@@ -175,7 +186,7 @@ export function resolveAgent(deps: VerbDeps, caller: VerbCaller, ref: string): A
 
 /** An agent as `resolveAgent`, for a gesture on who is in the channel: to a being that reaches the channel a member is there, its pane reached or not. */
 export function resolveMember(deps: VerbDeps, caller: VerbCaller, ch: Channel, ref: string): AgentId {
-  if (!caller.being) return resolveAgent(deps, caller, ref)
+  if (!caller.being && deps.api.reach?.current() === undefined) return resolveAgent(deps, caller, ref)
   if (isMember(ch, ref)) return ref
   const named = Object.keys(ch.members).filter((id) => deps.channels.nameOf(id) === ref)
   return named.length === 1 ? named[0]! : resolveAgent(deps, caller, ref)
@@ -188,11 +199,11 @@ export function resolveMember(deps: VerbDeps, caller: VerbCaller, ch: Channel, r
 export function resolveChannel(deps: VerbDeps, caller: VerbCaller, ref: string, opts: { closed?: boolean } = {}): Channel {
   const store = deps.channels.store
   const byId = store.get(ref)
-  if (byId && reached(deps, caller, 'channel', byId.id)) return byId
+  if (byId && reachesChannel(deps, caller, byId)) return byId
   const open = store.findOpen(ref)
-  if (open && reached(deps, caller, 'channel', open.id)) return open
+  if (open && reachesChannel(deps, caller, open)) return open
   if (opts.closed) {
-    const shut = store.channels().filter((c) => c.closed && c.name === ref && reached(deps, caller, 'channel', c.id))
+    const shut = store.channels().filter((c) => c.closed && c.name === ref && reachesChannel(deps, caller, c))
     if (shut.length > 1) refuse('ambiguous', `mais de um canal encerrado se chama ${JSON.stringify(ref)}`, { options: shut.map((c) => ({ id: c.id, name: c.name, closed: c.closed!.at })) })
     if (shut.length === 1) return shut[0]!
   }

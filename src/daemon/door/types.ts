@@ -190,8 +190,18 @@ export interface VerbContribution<A = Record<string, unknown>> {
   positional?: readonly string[]
   /** Where it shows. Default: both. */
   exits?: readonly ('mcp' | 'cli')[]
-  /** Offered to beings too (over MCP). Without it the verb does not exist for them: neither listed nor callable. */
-  beings?: true
+  /**
+   * Offered to beings too (over MCP): `true`, to every one, and then the verb itself answers what the being does not reach as what
+   * does not exist; `'total'`, only to one with the person's power. For the others the verb does not exist: neither listed nor callable.
+   */
+  beings?: true | 'total'
+  /**
+   * What the act does beyond the caller's own panes, in one sentence for the agent (the same warning a command has): shown in the
+   * search and in `describe`. A being that runs the verb leaves one line in tetherd's log: its name, the verb, and the target.
+   */
+  houseEffect?: string
+  /** The arguments that name what the act is on (an issue, a channel, a pane): all that the log line says of the input. */
+  houseTargets?: readonly string[]
   run(caller: VerbCaller, args: A): Promise<VerbResult> | VerbResult
 }
 

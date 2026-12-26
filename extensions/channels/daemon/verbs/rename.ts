@@ -5,6 +5,7 @@ import { actorOf, badNameWords, CANAL_PROP, ok, refOf, resolveChannel, settle, w
 export const renameVerb: VerbDef = {
   name: 'rename',
   beings: true,
+  houseEffect: 'The room changes its name for everyone in it.',
   description: 'Rename an open channel you own (a desk channel too); its title stays. `name`: lowercase letters, digits and hyphens (1 to 40), not digits alone (`#16` is issue 16), unique among the open channels (a taken one answers `name-taken`). The members are told; the same name changes nothing.',
   help: 'Troca o nome de um canal que é seu (o título fica).',
   input: {

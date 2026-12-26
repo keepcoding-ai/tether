@@ -4,6 +4,7 @@ import { actorOf, CANAL_PROP, ok, refOf, resolveChannel, settle, wantString, typ
 export const quietVerb: VerbDef = {
   name: 'quiet',
   beings: true,
+  houseEffect: 'Nobody but the person speaks in the room while it is quiet.',
   description: 'Quiet a channel you own (`on: true`, the default) so only the person speaks in it, or give it its voice back (`on: false`). Members still hear. `already: true` when nothing changed.',
   help: 'Cala o canal inteiro (só a pessoa fala) ou o reabre (on: false).',
   input: { type: 'object', properties: { canal: CANAL_PROP, on: { type: 'boolean', description: 'true cala o canal (padrão); false o reabre' } }, required: ['canal'] },

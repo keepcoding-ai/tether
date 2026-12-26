@@ -5,6 +5,8 @@ import { actorOf, CANAL_PROP, AGENT_PROP, me, nameOfAgent, ok, optString, refOf,
 export const joinVerb: VerbDef = {
   name: 'join',
   beings: true,
+  houseEffect: 'The agent named is put in the room, is told, and hears everything said there from then on.',
+  houseTargets: ['canal', 'agent'],
   description: 'Join an open channel yourself, or (only as its owner) join another agent with `agent`. An agent removed from a channel cannot come back alone: only the owner joins it again (`removed`).',
   help: 'Entra num canal aberto; o dono pode juntar outro agente (<agente>).',
   input: { type: 'object', properties: { canal: CANAL_PROP, agent: AGENT_PROP }, required: ['canal'] },

@@ -4,6 +4,8 @@ import { actorOf, AGENT_PROP, CANAL_PROP, nameOfAgent, ok, refOf, resolveMember,
 export const muteVerb: VerbDef = {
   name: 'mute',
   beings: true,
+  houseEffect: 'The agent can no longer speak in the room.',
+  houseTargets: ['canal', 'agent'],
   description: 'Mute a member of a channel you own: it still hears, but cannot speak. `already: true` when it was muted.',
   help: 'Cala um membro de um canal seu (ele continua ouvindo).',
   input: { type: 'object', properties: { canal: CANAL_PROP, agent: AGENT_PROP }, required: ['canal', 'agent'] },

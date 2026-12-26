@@ -4,6 +4,8 @@ import { actorOf, AGENT_PROP, CANAL_PROP, nameOfAgent, ok, refOf, resolveMember,
 export const removeVerb: VerbDef = {
   name: 'remove',
   beings: true,
+  houseEffect: 'The agent stops hearing the room and cannot come back by itself.',
+  houseTargets: ['canal', 'agent'],
   description: 'Take a member out of a channel you own. It does not come back alone: only the owner joins it again.',
   help: 'Tira um membro de um canal seu.',
   input: { type: 'object', properties: { canal: CANAL_PROP, agent: AGENT_PROP }, required: ['canal', 'agent'] },
