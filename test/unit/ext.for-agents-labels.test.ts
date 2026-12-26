@@ -5,13 +5,13 @@ import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { beforeEach, describe, test } from 'node:test'
-import type { ExtRequestHandler } from '../../src/daemon/door/types.ts'
 import type { VerbCaller, VerbResult } from '../../src/daemon/ext-api.ts'
 import { failOf, type VerbDeps } from '../../extensions/for-agents/daemon/verbs/common.ts'
 import { SleepBridge } from '../../extensions/for-agents/daemon/verbs/hibernate.ts'
 import { labelsVerb, labelVerb } from '../../extensions/for-agents/daemon/verbs/labels.ts'
 import { effective, type PaneFacts } from '../../extensions/for-agents/rules.ts'
 import { ownersOnly } from './ext.for-agents-fake-store.ts'
+import { fakeAppSide } from './ext.for-agents-app-side.ts'
 
 const OWNER = 'owner-1'
 const SLOT = 'slot-1'
@@ -33,20 +33,22 @@ describe('for-agents: labels', () => {
       labels: [{ id: 'l-1', name: 'Bug', color: 'red', icon: 'bug' }, { id: 'l-2', name: 'Ideia', color: 'blue', icon: 'tag' }],
       desks: [{ panels: { [NOTE]: { id: NOTE, params: { labels: ['l-1', 'gone'] } } } }],
     }))
-    let handler: ExtRequestHandler<unknown>
     const facts = (id: string): PaneFacts => (id === FOREIGN ? { id } : { id, owner: { owner: OWNER, since: '', givenBy: 'user' } })
+    const side = fakeAppSide()
     const api = {
       events: {
         emit: (name: string, payload: unknown) => {
           const ev = payload as { ask: string }
           emitted.push({ name, ...(payload as object) })
-          queueMicrotask(() => { void handler({ ask: ev.ask, state: answer }, { client: 'app' }) })
+          queueMicrotask(() => { void side.answer({ ask: ev.ask, state: answer }) })
         },
       },
-      requests: { handle: (_n: string, h: ExtRequestHandler<unknown>) => { handler = h; return { dispose() {} } } },
+      requests: side.requests,
+      log: () => {},
     }
-    const bridge = new SleepBridge(api as never, 50)
+    const bridge = new SleepBridge(api as never)
     bridge.listen()
+    side.ready()
     deps = {
       api: {
         ...api, home,

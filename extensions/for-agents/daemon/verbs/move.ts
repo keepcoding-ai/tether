@@ -51,7 +51,7 @@ export const moveVerb: VerbDef = {
     const sleeps = `a mesa ${to.name} está hibernada; acorde-a antes (agents wake) ou escolha outra; nada foi feito`
     if (from.id === to.id) return already()
     if (to.asleep) refuse('desk-asleep', sleeps)
-    const answer = (await askApp(deps, MOVE_PANE_EVENT, { pane: paneId, from: from.id, desk: to.id } satisfies Omit<MovePaneEvent, 'ask'>)).state as MoveAnswer
+    const answer = (await askApp(deps, caller, MOVE_PANE_EVENT, { pane: paneId, from: from.id, desk: to.id } satisfies Omit<MovePaneEvent, 'ask'>)).state as MoveAnswer
     if (answer === 'already') return already()
     if (answer === 'no-pane') refuse('no-pane', `a guia ${name} não está na mesa ${from.name} no app; nada foi feito`)
     if (answer === 'no-desk') refuse('unknown-desk', `a mesa ${to.name} não está no app; nada foi feito`)

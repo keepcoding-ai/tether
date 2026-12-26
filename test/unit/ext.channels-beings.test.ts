@@ -12,7 +12,7 @@ import { BEING_CHANNEL_VERBS, CHANNEL_VERBS } from '../../extensions/channels/da
 import type { Channels } from '../../extensions/channels/daemon/fanout.ts'
 import { isMember, USER } from '../../extensions/channels/rules.ts'
 import { wire } from '../../extensions/for-agents/daemon.ts'
-import { CREATE_AGENT_DESK_EVENT, HIBERNATED_REQUEST, type CreateAgentDeskEvent } from '../../extensions/for-agents/sleep-names.ts'
+import { CREATE_AGENT_DESK_EVENT, HIBERNATED_REQUEST, READY_REQUEST, type CreateAgentDeskEvent } from '../../extensions/for-agents/sleep-names.ts'
 import type { SlotMeta } from '../../src/core/event.ts'
 import { beingFunctionCaller } from '../../src/daemon/beings/caller.ts'
 import { callFunctionTool } from '../../src/daemon/functions/mcp.ts'
@@ -101,7 +101,7 @@ describe('channels: beings as members', () => {
       broadcast: (ev: { ext?: string; name?: string; payload?: unknown }) => {
         if (ev.ext !== 'for-agents' || ev.name !== CREATE_AGENT_DESK_EVENT) return
         const { ask, ...made } = ev.payload as CreateAgentDeskEvent & { ask: string }
-        queueMicrotask(() => { void door.requestHandler('ext-request')!({ t: 'ext-request', id: 1, ext: 'for-agents', name: HIBERNATED_REQUEST, args: { ask, state: 'created', desk: 'm1' } }, { client: 'app' }) })
+        queueMicrotask(() => { void door.requestHandler('ext-request')!({ t: 'ext-request', id: 1, ext: 'for-agents', name: HIBERNATED_REQUEST, args: { ask, state: 'created', desk: 'm1' } }, { client: 'app', conn: 1 }) })
         setTimeout(() => { void setMap({ ...map, desks: [...map.desks, { id: 'm1', name: made.name ?? 'Mesa', kind: 'queue', agent: true, panes: [] }] }) }, 5)
       },
     } as unknown as SlotPort)
@@ -120,6 +120,7 @@ describe('channels: beings as members', () => {
     for (const d of wire(apiOf('for-agents')).disposables) own.add(d)
     for (const d of activate(apiOf('channels'))) own.add(d)
     ch = await channelsReady()!
+    await door.requestHandler('ext-request')!({ t: 'ext-request', id: 1, ext: 'for-agents', name: READY_REQUEST, args: { page: 'page-1' } }, { client: 'app', conn: 1 })
     await setMap({ desks: [{ id: 'p1', name: 'Pessoa', kind: 'queue', panes: [] }], drawer: [], onScreen: 'p1' })
     ana = await register('Ana', true)
     bia = await register('Bia Luz')

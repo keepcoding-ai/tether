@@ -3,10 +3,9 @@ import { mock, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { appCommands, type CommandHost } from '../../app/renderer/app-commands.ts'
 import { commandFromContribution, CommandRegistry, type Command, type CommandContext } from '../../app/renderer/commands.ts'
-import { commandFunction, INPUT_SETTLE_MS, offerCommands, runCommandFunction } from '../../app/renderer/window-functions.ts'
+import { commandFunction, offerCommands, runCommandFunction } from '../../app/renderer/window-functions.ts'
 import { manifest as sync } from '../../extensions/sync/manifest.ts'
 import { isFunctionId, type FunctionCall, type FunctionInfo, type FunctionResult } from '../../app/shared/functions.ts'
-import { APP_CALL_MS } from '../../src/daemon/functions/registry.ts'
 
 const cmd = (id: string, extra: Partial<Command> = {}): Command => ({ id, title: id, run: () => {}, ...extra })
 
@@ -114,8 +113,7 @@ test('one that waits for the person is answered `waiting`', async () => {
   assert.ok(r.ok && (r.output as { outcome: string }).outcome === 'waiting')
 })
 
-test('given its input, a command is waited for up to 20 s; with none, or with a box it opened, `waiting` comes at 3 s', async () => {
-  assert.ok(INPUT_SETTLE_MS < APP_CALL_MS, 'tetherd waits longer than the window')
+test('given its input, a command is waited for until it ends, whatever it takes; with none, or with a box it opened, `waiting` comes at 3 s', async () => {
   const { registry } = setup()
   let boxes: unknown[] = []
   const box = {}
@@ -127,7 +125,7 @@ test('given its input, a command is waited for up to 20 s; with none, or with a 
     return after(ms, () => ({ pane: 'n1' }))
   } }), cmd('t.fail', { input, run: () => new Promise((_done, no) => setTimeout(() => no(new Error('no folder')), 5_000)) }))
   const flush = async (): Promise<void> => { for (let i = 0; i < 10; i++) await Promise.resolve() }
-  mock.timers.enable({ apis: ['setTimeout'] })
+  mock.timers.enable({ apis: ['setTimeout', 'setInterval'] })
   try {
     const go = (given: Record<string, unknown>, id = 't.make') => {
       const seen: { answer?: FunctionResult; settled: FunctionResult[] } = { settled: [] }
@@ -169,14 +167,17 @@ test('given its input, a command is waited for up to 20 s; with none, or with a 
     }
 
     boxes = []
-    const slow = go({ ms: 25_000 })
-    await pass(19_999)
+    const slow = go({ ms: 3_600_000 })
+    await pass(3_599_999)
     assert.equal(slow.answer, undefined)
     await pass(1)
-    assert.match(noteOf(slow.answer), /still going on and may yet finish.*Do not repeat it at once/)
-    assert.deepEqual(slow.settled, [], 'the call still says who acts')
-    await pass(5_000)
-    assert.deepEqual(slow.settled, [{ call: 'c', ok: true, output: null }])
+    assert.deepEqual(slow.answer, { call: 'c', ok: true, output: { outcome: 'ran', result: { pane: 'n1' } } })
+    const late = go({ ms: 7_200_000, box: 3_600_000 })
+    await pass(3_603_000)
+    assert.match(noteOf(late.answer), /open on the person's screen/, 'a box that opens an hour later')
+    assert.deepEqual(late.settled, [], 'the call still says who acts')
+    await pass(3_600_000)
+    assert.deepEqual(late.settled, [{ call: 'c', ok: true, output: null }])
   } finally { mock.timers.reset() }
 })
 

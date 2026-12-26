@@ -170,7 +170,7 @@ const REQUESTS = listed([
   ['gap: the control of the computer is not read, paused, resumed nor taken from an agent', 'computer/status computer/pause computer/resume computer/stopTurn'],
   ['gap: the sessions of computer use are not read, closed, reopened, deleted nor given back', `
     computer/log computer/shot computer/export computer/resources computer/sessions computer/restore computer/empty computer/release computer/close computer/reopen`],
-  ['deliberate: plumbing, the app\'s answers and the desk panes that come back', 'for-agents/hibernated for-agents/resume-panes for-agents/touch'],
+  ['deliberate: plumbing, the app\'s answers and the desk panes that come back', 'for-agents/hibernated for-agents/sleep-ready for-agents/resume-panes for-agents/touch'],
   ['covered: agents.hand, agents.revoke', 'for-agents/gesture'],
   ['deliberate: plumbing, the feed of the Direto to the view that shows it', 'for-agents/direct.open for-agents/direct.close'],
   ['covered: agents.last-answer', 'for-agents/last-answer'],
@@ -257,7 +257,7 @@ const pairs = new Set<string>()
 /** The door as an extension sees it, that keeps the verbs and the requests it is given. */
 const doorOf = (ext: string): never => new Proxy({}, {
   get: (_t, k) => (k === 'verbs' ? { register: (verb: VerbContribution) => { verbs.push({ ext, verb }); return nothing }, instructions: () => nothing }
-    : k === 'requests' ? { handle: (name: string) => { pairs.add(`${ext}/${name}`); return nothing } } : standIn()),
+    : k === 'requests' ? { handle: (name: string) => { pairs.add(`${ext}/${name}`); return nothing }, onConnClosed: () => nothing } : standIn()),
 }) as never
 
 registerChannelVerbs(doorOf('channels'), never)

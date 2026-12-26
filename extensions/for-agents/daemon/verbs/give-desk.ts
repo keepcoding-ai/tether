@@ -5,30 +5,33 @@
 // it through the extension's bridge (`create-agent-desk`, renderer/sleep.ts), waits for the desk to reach the daemon's map,
 // then writes the owner. With `desk`, an existing desk of anyone is given instead, which only the person's power does; the notice of a desk received reaches the new owner from that write (notices.ts).
 import type { DeskMapDesk } from '../../../../src/daemon/protocol.ts'
-import type { VerbApi, VerbDeps } from './common.ts'
+import type { VerbDeps } from './common.ts'
+import type { VerbCaller } from '../../../../src/daemon/ext-api.ts'
 import { isBeingId } from '../../../../src/daemon/beings/id.ts'
 import { CREATE_AGENT_DESK_EVENT } from '../../sleep-names.ts'
 import { agentNamed } from './give.ts'
-import { askApp, SLEEP_ANSWER_MS } from './hibernate.ts'
+import { askApp, type SleepReply } from './hibernate.ts'
 import { ok, optString, outside, paneName, refuse, wantString, type VerbDef } from './common.ts'
 
-/** Resolves true once `deskId` is in the desk map (now, or on a later map), false after `ms`. */
-export function deskInMap(api: Pick<VerbApi, 'desks'>, deskId: string, ms: number): Promise<boolean> {
-  const has = (): boolean => api.desks.map()?.desks.some((d) => d.id === deskId) === true
-  if (has()) return Promise.resolve(true)
-  return new Promise((resolve) => {
-    const done = (v: boolean): void => { clearTimeout(timer); sub.dispose(); resolve(v) }
-    const timer = setTimeout(() => done(false), ms)
-    const sub = api.desks.onDidChange(() => { if (has()) done(true) })
-  })
+/**
+ * Resolves once the desk the app made is in the desk map, whatever it takes. Refuses `no-map`, naming the desk, when that will
+ * not come: the app went first, or a map without it arrived. The app reads each map off the layout as it is when it sends it,
+ * so one that comes after the desk was made and lacks it says the desk is closed.
+ */
+export async function deskInMap(deps: VerbDeps, caller: VerbCaller, deskId: string, made: SleepReply): Promise<void> {
+  const { desks } = deps.api
+  const has = (): boolean => desks.map()?.desks.some((d) => d.id === deskId) === true
+  if (has()) return
+  const end = await deps.sleep.until<'there' | 'closed'>(`the desk ${deskId} in the map`, caller.slotId, made.conn, (done) => desks.onDidChange(() => done(has() ? 'there' : 'closed')))
+  if (end === 'there') return
+  const why = end === 'closed' ? 'mas foi fechada antes de receber dono; se ainda a quer, peça outra' : 'mas o app saiu antes de o tether saber dela: ela ficou sem dono, e a pessoa pode dá-la ou fechá-la; não peça outra sem conferir com ela'
+  refuse('no-map', `a mesa ${deskId} nasceu na janela, ${why}`, { desk: { id: deskId } })
 }
 
 /** The desk named (id or unique name) as the caller sees it. */
 export function pointedDesk(deps: VerbDeps, ref: string): DeskMapDesk {
   try { return deps.api.desks.pointed(ref) } catch (e) { refuse('unknown-desk', (e as Error).message) }
 }
-
-export const NO_MAP = 'a mesa nasceu na janela, mas não chegou ao tether a tempo de receber dono: ela ficou sem dono, e a pessoa pode dá-la ou fechá-la'
 
 export const giveDeskVerb: VerbDef = {
   name: 'give-desk',
@@ -52,12 +55,12 @@ export const giveDeskVerb: VerbDef = {
     deps.store.refuseAgentGift(caller.slotId, agent, (id) => paneName(deps, id))
     const held = isBeingId(agent) ? undefined : deps.store.agentDeskOf(agent) // a being owns any number
     if (held) refuse('one-agent-desk', `${name} já tem a mesa de agente ${held.name}: uma por agente`, { desk: held })
-    const r = await askApp(deps, CREATE_AGENT_DESK_EVENT, { agent, ...(isBeingId(agent) ? { agentName: name } : {}) }, 'o app não respondeu: a mesa nasce na janela e sem o app aberto não há quem a faça; nada foi feito')
+    const r = await askApp(deps, caller, CREATE_AGENT_DESK_EVENT, { agent, ...(isBeingId(agent) ? { agentName: name } : {}) }, 'a mesa nasce na janela e sem o app aberto não há quem a faça; nada foi feito')
     if (r.state !== 'created' || r.desk === undefined) refuse('no-app', `o app não criou a mesa (${r.state}); nada foi feito`)
     const deskId = r.desk
     // The new desk is never the giver's: a being would not see it.
     const { ownership, deskName } = await outside(deps, async () => {
-      if (!(await deskInMap(deps.api, deskId, SLEEP_ANSWER_MS))) refuse('no-map', NO_MAP)
+      await deskInMap(deps, caller, deskId, r)
       const ownership = await deps.store.giveDesk(deskId, agent, caller.slotId)
       return { ownership, deskName: deps.api.desks.map()?.desks.find((d) => d.id === deskId)?.name ?? deskId }
     })

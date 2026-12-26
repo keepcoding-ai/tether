@@ -2,7 +2,6 @@
 import assert from 'node:assert/strict'
 import { beforeEach, describe, test } from 'node:test'
 import type { VerbCaller, VerbResult } from '../../src/daemon/ext-api.ts'
-import type { ExtRequestHandler } from '../../src/daemon/door/types.ts'
 import { failOf, type VerbDeps } from '../../extensions/for-agents/daemon/verbs/common.ts'
 import { HIBERNATED_REQUEST, SleepBridge } from '../../extensions/for-agents/daemon/verbs/hibernate.ts'
 import { listVerb } from '../../extensions/for-agents/daemon/verbs/list.ts'
@@ -10,19 +9,20 @@ import { suspendVerb } from '../../extensions/for-agents/daemon/verbs/suspend.ts
 import { SUSPEND_EVENT, type SuspendAnswer, type SuspendEvent } from '../../extensions/for-agents/sleep-names.ts'
 import { sleepBridge } from '../../extensions/for-agents/renderer/sleep.ts'
 import { ownersOnly } from './ext.for-agents-fake-store.ts'
+import { fakeAppSide } from './ext.for-agents-app-side.ts'
 
 const OWNER = 'owner-1'
 const PANE = 'pane-1'
 const OTHER = 'pane-2'
 
 describe('for-agents: suspend', () => {
+  let side: ReturnType<typeof fakeAppSide>
   let slot: Record<string, unknown>
   let mark: { asleep?: true; suspended?: true; noSuspend?: true }
   let hand: 'owner' | 'user'
-  let appAnswer: SuspendAnswer | 'silent'
+  let appAnswer: SuspendAnswer
   let emitted: SuspendEvent[]
   let touched: string[]
-  let handler: ExtRequestHandler<unknown> | undefined
   let deps: VerbDeps
   let noSlot = false
 
@@ -33,20 +33,24 @@ describe('for-agents: suspend', () => {
 
   beforeEach(() => {
     slot = { slotId: PANE, kind: 'claude', name: 'p1', cwd: '/x', status: 'running', canRestart: true }
-    mark = {}; hand = 'owner'; appAnswer = 'suspended'; emitted = []; touched = []; handler = undefined; noSlot = false
+    mark = {}; hand = 'owner'; appAnswer = 'suspended'; emitted = []; touched = []; noSlot = false
+    side = fakeAppSide()
     const api = {
       events: {
         emit: (name: string, payload: unknown) => {
           assert.equal(name, SUSPEND_EVENT)
           const ev = payload as SuspendEvent
           emitted.push(ev)
-          if (appAnswer !== 'silent') { const state = appAnswer; queueMicrotask(() => { void handler!({ ask: ev.ask, state }, { client: 'app' }) }) }
+          const state = appAnswer
+          queueMicrotask(() => { void side.answer({ ask: ev.ask, state }) })
         },
       },
-      requests: { handle: (_n: string, h: ExtRequestHandler<unknown>) => { handler = h; return { dispose() { handler = undefined } } } },
+      requests: side.requests,
+      log: () => {},
     }
-    const bridge = new SleepBridge(api as never, 50)
+    const bridge = new SleepBridge(api as never)
     bridge.listen()
+    side.ready()
     deps = {
       api: {
         ...api,
@@ -121,7 +125,7 @@ describe('for-agents: suspend', () => {
     assert.equal(codeOf(await suspend()), 'cannot-suspend')
     appAnswer = 'no-pane'
     assert.equal(codeOf(await suspend()), 'no-pane')
-    appAnswer = 'silent'
+    side.connClosed()
     assert.equal(codeOf(await suspend()), 'no-app')
     assert.deepEqual(touched, [])
   })
@@ -158,7 +162,7 @@ describe('for-agents: suspend', () => {
     const requests: unknown[] = []
     let cb: ((ev: unknown) => void) | undefined
     const ui = {
-      daemon: { onEvent: (n: string, f: (ev: unknown) => void) => { if (n === SUSPEND_EVENT) cb = f; return { dispose() {} } }, request: async (n: string, a: unknown) => { assert.equal(n, HIBERNATED_REQUEST); requests.push(a) } },
+      daemon: { onEvent: (n: string, f: (ev: unknown) => void) => { if (n === SUSPEND_EVENT) cb = f; return { dispose() {} } }, request: async (n: string, a: unknown) => { if (n === HIBERNATED_REQUEST) requests.push(a) } },
       panes: { suspend: async (id: string) => { seen.push(id); return 'suspended' } },
       desks: {},
     }

@@ -19,6 +19,8 @@ import { callFunctionTool } from '../../src/daemon/functions/mcp.ts'
 import { defineFunction, FunctionRegistry, type FunctionCaller, type FunctionRegistryOptions } from '../../src/daemon/functions/registry.ts'
 import { unknownShape, validateInput } from '../../src/daemon/functions/validate.ts'
 import type { SlotState } from '../../src/daemon/protocol.ts'
+import { SLOW_WAIT_EVERY_MS, SLOW_WAIT_MS } from '../../src/daemon/slow-wait.ts'
+import { handClock } from './ext.for-agents-app-side.ts'
 
 const caller: FunctionCaller = { verb: { slotId: 's1', state: { slotId: 's1' } as SlotState, via: 'mcp', proven: true }, by: { slotId: 's1' } }
 const verb = (name: string, over: Partial<VerbContribution> = {}): VerbContribution => ({
@@ -29,9 +31,9 @@ const info = (id: string, over: Partial<FunctionInfo> = {}): FunctionInfo => ({
   id, title: `Título de ${id}`, description: 'When needed.', input: { type: 'object', properties: {} }, output: {}, host: 'main', scope: 'house', ...over,
 })
 
-function bench(appCallMs = 5_000, log: (m: string) => void = () => {}, opts: Partial<FunctionRegistryOptions> = {}) {
+function bench(log: (m: string) => void = () => {}, opts: Partial<FunctionRegistryOptions> = {}) {
   const verbs = new VerbRegistry({ keys: new SlotKeys(), stateOf: () => undefined, ...(opts.reach ? { reach: opts.reach } : {}) })
-  const functions = new FunctionRegistry({ verbs, log, appCallMs, ...opts })
+  const functions = new FunctionRegistry({ verbs, log, ...opts })
   const calls: (FunctionCall & { conn: number })[] = []
   const ctx = (conn: number, client = 'app'): DoorRequestContext => ({ client, conn, send: (e) => { if (e.t === 'function-call') calls.push({ call: e.call, id: e.id, input: e.input, ...(e.desk !== undefined ? { desk: e.desk } : {}), conn }) } })
   const offer = (list: FunctionInfo[], conn = 1, host = 'main', client = 'app') => functions.handleOffer({ t: 'functions-offer', id: 1, host, functions: list }, ctx(conn, client)) as DoorReplyBody
@@ -93,7 +95,7 @@ describe('the registry of functions', () => {
     await first
     assert.equal(functions.authorOf(1, call), undefined)
 
-    const whole = bench(5_000, () => {}, { reach: { sees: () => true } as unknown as Reach })
+    const whole = bench(() => {}, { reach: { sees: () => true } as unknown as Reach })
     whole.offer([info('command.a')], 1)
     const second = whole.functions.run(beingFunctionCaller(being), 'command.a')
     assert.deepEqual(whole.functions.authorOf(1, whole.calls[0]!.call), { ...being, being: true })
@@ -103,8 +105,8 @@ describe('the registry of functions', () => {
     assert.equal(whole.functions.authorOf(1, whole.calls[0]!.call), undefined)
   })
 
-  test('the author lasts until the command settles, long after the caller was answered: `pending`, or the deadline; then the call says nobody', async () => {
-    const { functions, calls, offer, answer } = bench(20)
+  test('the author lasts until the command settles, long after the caller was answered: `pending`; then the call says nobody', async () => {
+    const { functions, calls, offer, answer } = bench()
     offer([info('command.a')], 1)
     const boxed = functions.run(caller, 'command.a')
     const call = calls[0]!.call
@@ -117,18 +119,10 @@ describe('the registry of functions', () => {
     answer({ call, ok: true })
     assert.equal(functions.authorOf(1, call), undefined)
 
-    const slow = functions.run(caller, 'command.a')
-    assert.equal(failed(await slow).code, 'timeout')
-    assert.equal(functions.authorOf(1, calls[1]!.call)?.id, 's1', 'the command goes on')
-    answer({ call: calls[1]!.call, pending: true, ok: true })
-    assert.equal(functions.authorOf(1, calls[1]!.call)?.id, 's1')
-    answer({ call: calls[1]!.call, ok: false, code: 'failed' })
-    assert.equal(functions.authorOf(1, calls[1]!.call), undefined)
-
     void functions.run(caller, 'command.a')
-    answer({ call: calls[2]!.call, pending: true, ok: true })
+    answer({ call: calls[1]!.call, pending: true, ok: true })
     functions.connClosed(1)
-    assert.equal(functions.authorOf(1, calls[2]!.call), undefined, 'the calls go with the connection')
+    assert.equal(functions.authorOf(1, calls[1]!.call), undefined, 'the calls go with the connection')
   })
 
   test('the offer ends with its connection: still findable, `no-app` when run, a call under way ends at once; a new connection is not undone by the old one closing', async () => {
@@ -176,15 +170,57 @@ describe('the registry of functions', () => {
     assert.throws(() => functions.handleOffer({ t: 'functions-offer', id: 1, host: 'window', functions: window, away: 'yes' }, ctx(1)), { code: 'bad-request' })
   })
 
-  test('an app that does not answer ends by the deadline of the call', async () => {
-    const { functions, offer } = bench(30)
-    offer([info('command.a')])
-    assert.equal(failed(await functions.run(caller, 'command.a')).code, 'timeout')
+  test('a call lasts as long as the function: answered after an hour, its author all along; told in the log by who and what, and nothing it was given', async () => {
+    const logs: string[] = []
+    const clock = handClock()
+    const { functions, offer, answer, calls } = bench((m) => logs.push(m), { clock })
+    const list = [info('command.a', { input: { type: 'object', properties: { text: {} } } }), info('command.b')]
+    offer(list)
+    logs.length = 0
+    let ended: FunctionOutcome | undefined
+    const slow = functions.run(caller, 'command.a', { text: 's3cret' }).then((r) => { ended = r })
+    clock.pass(SLOW_WAIT_MS - 1)
+    assert.deepEqual(logs, [])
+    clock.pass(1)
+    assert.deepEqual(logs, ['functions: (s1): command.a is still waited for after 30 s'])
+    const other = functions.run(caller, 'command.b')
+    answer({ call: calls[1]!.call, ok: true, output: 1 })
+    assert.deepEqual(await other, { ok: true, output: 1 }, 'the one that lasts holds no other')
+    clock.pass(2 * SLOW_WAIT_EVERY_MS)
+    assert.equal(logs.length, 3)
+    clock.pass(3_600_000)
+    await Promise.resolve()
+    assert.equal(ended, undefined)
+    assert.equal(functions.authorOf(1, calls[0]!.call)?.id, 's1')
+    answer({ call: calls[0]!.call, ok: true, output: { pane: 'n1' } })
+    await slow
+    assert.deepEqual(ended, { ok: true, output: { pane: 'n1' } })
+    assert.equal(functions.authorOf(1, calls[0]!.call), undefined)
+    assert.match(logs.at(-1)!, /^functions: \(s1\): command\.a is no longer waited for/)
+    assert.doesNotMatch(logs.join(), /s3cret/)
+
+    void functions.run(caller, 'command.a')
+    answer({ call: calls[2]!.call, pending: true, ok: true })
+    assert.equal(clock.pending(), 0, 'one that waits for the person was answered: nobody waits')
+    const gone = functions.run(caller, 'command.a')
+    functions.connClosed(1)
+    assert.equal(failed(await gone).code, 'app-gone')
+    assert.equal(clock.pending(), 0)
+  })
+
+  test('a window that says it is away is told, by its connection; the other side of the app is not', () => {
+    const gone: number[] = []
+    const { functions, ctx } = bench(undefined, { windowGone: (conn) => gone.push(conn) })
+    const offer = (host: string, away?: true) => functions.handleOffer({ t: 'functions-offer', id: 1, host, functions: [], ...(away ? { away } : {}) }, ctx(4))
+    offer('window'); offer('main', true)
+    assert.deepEqual(gone, [])
+    offer('window', true)
+    assert.deepEqual(gone, [4])
   })
 
   test('a function with an effect on the house is marked, and each run is logged with who, what and how it ended', async () => {
     const logs: string[] = []
-    const { functions, offer, answer, calls } = bench(5_000, (m) => logs.push(m))
+    const { functions, offer, answer, calls } = bench((m) => logs.push(m))
     const input = { type: 'object', properties: { value: { type: 'string' } }, required: ['value'] }
     offer([info('setting.a', { houseEffect: 'Changes it for all.', input }), info('setting.b', { houseEffect: 'Same.', secret: true, input }), info('setting.c', { input })])
     assert.match(functions.search(caller, 'setting.a', 1)!.found[0]!.line, /affects the whole house/)
@@ -208,7 +244,7 @@ describe('the registry of functions', () => {
     const logs: string[] = []
     const reach = new Reach()
     reach.teach('person', (being) => being === 'being-ana')
-    const { verbs, functions } = bench(5_000, (m) => logs.push(m), { reach })
+    const { verbs, functions } = bench((m) => logs.push(m), { reach })
     const input = { type: 'object', properties: { issue: {}, text: { type: 'string' } }, required: ['issue'] }
     verbs.register('ext', verb('shout', { beings: true, houseEffect: 'Everyone hears it.', houseTargets: ['issue'], input, run: (_c, a) => (a.text === 'no' ? { text: 'x: y', data: { error: 'nope' }, isError: true } : { text: 'ok' }) }))
     verbs.register('ext', verb('whole', { beings: 'total', houseEffect: 'All of it.' }))
@@ -263,7 +299,7 @@ describe('what a being reaches', () => {
     const own: Record<string, readonly string[]> = { 'being-ana': ['desk d1', 'pane p1', 'house house'], 'being-bia': ['desk d2', 'pane p2'] }
     for (const kind of ['desk', 'pane', 'house']) reach.teach(kind, (being, id) => own[being]!.includes(`${kind} ${id}`))
     const screen = { desk: undefined as string | undefined }
-    const b = bench(5_000, (m) => logs.push(m), { reach, inFront: () => screen.desk })
+    const b = bench((m) => logs.push(m), { reach, inFront: () => screen.desk })
     const say = (caller: FunctionCaller, tool: string, args: Record<string, unknown>) => callFunctionTool(b.functions, caller, tool, args)
     return { ...b, reach, screen, say }
   }
@@ -370,7 +406,7 @@ describe('what a being reaches', () => {
     })
     const screen = { desk: 'd1' as string | undefined }
     const logs: string[] = []
-    const { functions, offer, calls } = bench(5_000, (m) => logs.push(m), { reach, inFront: () => screen.desk })
+    const { functions, offer, calls } = bench((m) => logs.push(m), { reach, inFront: () => screen.desk })
     offer([
       info('command.loose', { scope: 'desk', input: { type: 'object', properties: { arg: {} } }, undeclaredInput: true }),
       info('command.channel', { scope: 'desk', input: { type: 'object', properties: { channel: { type: 'string' } } }, targets: { channel: 'channel' }, houseEffect: 'It closes.' }),

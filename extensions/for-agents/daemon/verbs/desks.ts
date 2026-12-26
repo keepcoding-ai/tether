@@ -5,12 +5,12 @@
 import type { VerbCaller } from '../../../../src/daemon/ext-api.ts'
 import { CLOSE_DESK_EVENT, CREATE_AGENT_DESK_EVENT, RENAME_DESK_EVENT, type CloseDeskEvent, type CreateAgentDeskEvent, type RenameDeskEvent } from '../../sleep-names.ts'
 import { ok, optString, outside, refuse, wantString, type VerbDef, type VerbDeps } from './common.ts'
-import { deskInMap, NO_MAP } from './give-desk.ts'
-import { askApp, names, ownedDesk, SLEEP_ANSWER_MS, sparedOf } from './hibernate.ts'
+import { deskInMap } from './give-desk.ts'
+import { askApp, names, ownedDesk, sparedOf } from './hibernate.ts'
 
 export interface OwnDesk { id: string; name: string }
 
-const NO_APP = 'o app não respondeu: a mesa vive na janela e sem o app aberto não há quem a mude; nada foi feito'
+const NO_APP = 'a mesa vive na janela e sem o app aberto não há quem a mude; nada foi feito'
 
 function beingOf(caller: VerbCaller): { id: string; name: string } {
   if (!caller.being) refuse('only-beings', 'este verbo é de um agente que vive fora do tether; a um agente de guia, quem dá uma mesa é a pessoa')
@@ -28,10 +28,10 @@ export async function createDesk(deps: VerbDeps, caller: VerbCaller, name?: stri
   const being = beingOf(caller)
   // Until the owner is written the desk is nobody's, so the being's scope would hide it.
   return outside(deps, async () => {
-    const r = await askApp(deps, CREATE_AGENT_DESK_EVENT, { agent: being.id, agentName: being.name, ...(name ? { name } : {}) } satisfies Omit<CreateAgentDeskEvent, 'ask'>, NO_APP)
+    const r = await askApp(deps, caller, CREATE_AGENT_DESK_EVENT, { agent: being.id, agentName: being.name, ...(name ? { name } : {}) } satisfies Omit<CreateAgentDeskEvent, 'ask'>, NO_APP)
     if (r.state !== 'created' || r.desk === undefined) refuse('no-app', `o app não criou a mesa (${r.state}); nada foi feito`)
     const id = r.desk
-    if (!(await deskInMap(deps.api, id, SLEEP_ANSWER_MS))) refuse('no-map', NO_MAP)
+    await deskInMap(deps, caller, id, r)
     await deps.store.bornDesk(id, being.id)
     return { id, name: deps.api.desks.map()?.desks.find((d) => d.id === id)?.name ?? id }
   })
@@ -77,7 +77,7 @@ const renameVerb: VerbDef = {
     const desk = ownedDesk(deps, caller, wantString(args, 'desk'))
     const name = wantString(args, 'name').trim()
     if (!name) refuse('bad-request', 'name: texto obrigatório')
-    const { state } = await askApp(deps, RENAME_DESK_EVENT, { desk: desk.id, name } satisfies Omit<RenameDeskEvent, 'ask'>, NO_APP)
+    const { state } = await askApp(deps, caller, RENAME_DESK_EVENT, { desk: desk.id, name } satisfies Omit<RenameDeskEvent, 'ask'>, NO_APP)
     if (state !== 'renamed') refuse('unknown-desk', `a mesa ${desk.name} não está no app; nada foi feito`)
     return ok(`Mesa ${desk.name} agora se chama ${JSON.stringify(name)}.`, { desk: { id: desk.id, name } })
   },
@@ -104,7 +104,7 @@ const closeVerb: VerbDef = {
     const { withUser, others } = sparedOf(deps, caller, panes)
     if (withUser.length) refuse('with-user', `a pessoa está com ${names(deps, withUser)}; nada foi feito`)
     if (others.length) refuse('not-commanded', `${names(deps, others)} não é sua para fechar; nada foi feito`)
-    const { state } = await askApp(deps, CLOSE_DESK_EVENT, { desk: desk.id } satisfies Omit<CloseDeskEvent, 'ask'>, NO_APP)
+    const { state } = await askApp(deps, caller, CLOSE_DESK_EVENT, { desk: desk.id } satisfies Omit<CloseDeskEvent, 'ask'>, NO_APP)
     if (state === 'no-desk') refuse('unknown-desk', `a mesa ${desk.name} não está no app; nada foi feito`)
     if (state !== 'closed') refuse(CLOSE_REFUSED[state] ? state : 'cannot', `a mesa ${desk.name} não foi fechada${CLOSE_REFUSED[state] ? `: ${CLOSE_REFUSED[state]}` : ''}`)
     return ok(`Mesa ${desk.name} fechada.`, { desk: desk.id, state: 'closed' })

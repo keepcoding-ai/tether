@@ -6,17 +6,30 @@
 import type { TetherUi } from '../../../app/renderer/ext-api.ts'
 import type { HueName } from '../../../app/shared/palette.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
-import { CLOSE_DESK_EVENT, CLOSE_PANE_EVENT, CREATE_AGENT_DESK_EVENT, HIBERNATE_DESK_EVENT, HIBERNATE_EVENT, HIBERNATED_REQUEST, LABEL_PANE_EVENT, MOVE_PANE_EVENT, RENAME_DESK_EVENT, SUSPEND_EVENT, WAKE_DESK_EVENT, type CloseDeskEvent, type ClosePaneEvent, type CreateAgentDeskEvent, type DeskSleepEvent, type HibernatedArgs, type HibernateEvent, type LabelPaneEvent, type MovePaneEvent, type RenameDeskEvent, type SuspendEvent } from '../sleep-names.ts'
+import { CLOSE_DESK_EVENT, CLOSE_PANE_EVENT, CREATE_AGENT_DESK_EVENT, FAILED_STATE, HIBERNATE_DESK_EVENT, HIBERNATE_EVENT, HIBERNATED_REQUEST, LABEL_PANE_EVENT, MOVE_PANE_EVENT, READY_REQUEST, RENAME_DESK_EVENT, SUSPEND_EVENT, WAKE_DESK_EVENT, type CloseDeskEvent, type ClosePaneEvent, type CreateAgentDeskEvent, type DeskSleepEvent, type HibernatedArgs, type HibernateEvent, type LabelPaneEvent, type MovePaneEvent, type ReadyArgs, type RenameDeskEvent, type SuspendEvent } from '../sleep-names.ts'
+
+/** Names this page to the daemon: a reload is another. */
+const PAGE = crypto.randomUUID()
 
 export function sleepBridge(ui: TetherUi): IDisposable[] {
+  const tell = (args: HibernatedArgs): Promise<unknown> => ui.daemon.request(HIBERNATED_REQUEST, args)
+  // The daemon waits for as long as this page lives, so every ask is answered, one that broke off too.
   const answer = (ask: string, what: string, work: () => Promise<{ state: string; panes?: string[]; desk?: string }>): void => {
     void work()
-      .then((r) => ui.daemon.request(HIBERNATED_REQUEST, { ask, state: r.state, ...(r.panes ? { panes: r.panes } : {}), ...(r.desk ? { desk: r.desk } : {}) } satisfies HibernatedArgs))
-      .catch((e: unknown) => console.warn(`${what} a pedido do dono falhou: ${(e as Error).message}`))
+      .then((r) => tell({ ask, state: r.state, ...(r.panes ? { panes: r.panes } : {}), ...(r.desk ? { desk: r.desk } : {}) }))
+      .catch((e: unknown) => {
+        console.warn(`${what} a pedido do dono falhou: ${(e as Error).message}`)
+        return tell({ ask, state: FAILED_STATE })
+      })
+      .catch((e: unknown) => console.warn(`${what}: a falha não chegou ao tetherd: ${(e as Error).message}`))
+  }
+  // On every connection, for tetherd keeps it by connection; now too, for the first one may be up already.
+  const ready = (args: Omit<ReadyArgs, 'page'> = {}): void => {
+    ui.daemon.request(READY_REQUEST, { page: PAGE, ...args } satisfies ReadyArgs).catch((e: unknown) => console.warn(`o tetherd não soube que a janela ouve os pedidos dos donos: ${(e as Error).message}`))
   }
   const deskEvent = (ev: DeskSleepEvent | undefined): ev is DeskSleepEvent =>
     typeof ev?.ask === 'string' && typeof ev.desk === 'string' && Array.isArray(ev.spare) && ev.spare.every((p) => typeof p === 'string')
-  return [
+  const heard = [
     ui.daemon.onEvent<HibernateEvent>(HIBERNATE_EVENT, (ev) => {
       if (typeof ev?.ask !== 'string' || typeof ev.pane !== 'string') return
       answer(ev.ask, `hibernar ${ev.pane}`, async () => ({ state: await ui.panes.hibernate(ev.pane) }))
@@ -63,4 +76,6 @@ export function sleepBridge(ui: TetherUi): IDisposable[] {
       answer(ev.ask, `fechar a mesa ${ev.desk}`, async () => ({ state: await ui.desks.close(ev.desk, { panes: 'stop' }) }))
     }),
   ]
+  ready()
+  return [...heard, ...(ui.daemon.onConnected ? [ui.daemon.onConnected(() => ready())] : []), { dispose: () => ready({ away: true }) }]
 }

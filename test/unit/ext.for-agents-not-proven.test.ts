@@ -42,7 +42,7 @@ describe('agents: without the proof of identity only reading runs', () => {
     const api = {
       desks, objects: objs, onSlot: () => none, log: (m: string) => { logs.push(m) },
       slots: { get: slot, list: () => [slot(A), slot(B)], onState: () => none },
-      events: { emit: () => {} }, requests: { handle: () => none }, delivery: { pathOf: () => 'inside', pending: () => [] },
+      events: { emit: () => {} }, requests: { handle: () => none, onConnClosed: () => none }, delivery: { pathOf: () => 'inside', pending: () => [] },
       context: { fresh: async (slotId: string) => ({ slotId, engine: 'claude', usedTokens: 1000, windowTokens: 200_000, usedPercent: 0.5, at: new Date().toISOString() }) }, verbs: door.verbs,
     }
     disposables.push(...registerVerbs(api as never, { store, gate: {} as never }))

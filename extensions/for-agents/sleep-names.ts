@@ -24,6 +24,12 @@ export const CLOSE_DESK_EVENT = 'close-desk'
 export const LABEL_PANE_EVENT = 'label-pane'
 /** The request the app answers every one of them with. */
 export const HIBERNATED_REQUEST = 'hibernated'
+/** The request by which the app's half says it hears the events above, on each connection; with `away`, that it stopped (what it was asked already it still answers). */
+export const READY_REQUEST = 'sleep-ready'
+/** `page`: names the page it runs in, so that a reloaded one is told from the one before. */
+export interface ReadyArgs { page: string; away?: true }
+/** The state of an act that broke off in the app: whether any of it was done is not known. */
+export const FAILED_STATE = 'failed'
 /**
  * The person's "Retomar" of an agent desk (renderer/agent-desk.ts asks, daemon/agent-desks.ts does it): the suspended panes
  * `{ panes }` start again, each resuming its session. The renderer cannot start a slot; the daemon's `slots.awake` does.
@@ -62,7 +68,7 @@ export type DeskSleepAnswer = 'asleep' | 'partial' | 'already' | 'last-desk' | '
 /** Waking a desk: `woke` (the panes its sleep put down start again), `already` (none to wake), `no-desk`. */
 export type DeskWakeAnswer = 'woke' | 'already' | 'no-desk'
 
-export const SLEEP_STATES: readonly string[] = ['asleep', 'already', 'no-pane', 'partial', 'last-desk', 'in-view', 'no-desk', 'woke', 'suspended', 'cannot', 'closed', 'unsaved', 'moved', 'desk-asleep', 'in-pad', 'created', 'labeled', 'bad-icon', 'too-many', 'renamed', 'refused']
+export const SLEEP_STATES: readonly string[] = ['asleep', 'already', 'no-pane', 'partial', 'last-desk', 'in-view', 'no-desk', 'woke', 'suspended', 'cannot', 'closed', 'unsaved', 'moved', 'desk-asleep', 'in-pad', 'created', 'labeled', 'bad-icon', 'too-many', 'renamed', 'refused', FAILED_STATE]
 
 export interface HibernateEvent { ask: string; pane: string }
 export type SuspendEvent = HibernateEvent

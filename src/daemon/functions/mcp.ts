@@ -30,7 +30,7 @@ export const TOOLS: readonly Tool[] = [
   },
   {
     name: 'run',
-    description: 'Run one function. The input is checked first: when it is refused nothing was run, and the answer says each field to fix. A command of the window given its input answers when it ends, within 20 s; with no input, or when it opened a box for the person, it answers the outcome `waiting` after 3 s. `waiting` is no failure: it may yet finish, so do not repeat it at once, for a repeat may do it twice.',
+    description: 'Run one function. The input is checked first: when it is refused nothing was run, and the answer says each field to fix. A command of the window given its input answers when it ends, however long it takes; with no input, or when it opened a box for the person, it answers the outcome `waiting` after some 3 s. `waiting` is no failure: it may yet finish, so do not repeat it at once, for a repeat may do it twice.',
     inputSchema: {
       type: 'object',
       properties: {

@@ -12,6 +12,12 @@ const PERSON_CLIENTS: readonly string[] = ['app', 'remote']
 /** The refusal of an act whose proof of who acts is a call that is not under way on that connection. */
 export const callOver = (): DoorError => new DoorError('door-denied', 'nada foi feito: o comando que pediu isto já terminou, e não há como saber em nome de quem')
 
+/** `DoorRequests` with what only the tether's own extensions use: outside the versioned API. */
+export type WindowRequests = DoorRequests & {
+  /** The window of the app on this connection closed, or its page is going away, and the connection stands: nobody of that page answers any more. */
+  onWindowGone?(listener: (conn: number) => void): IDisposable
+}
+
 export class ExtRequestService {
   /** ext → name → handler. Grows with what the extensions register, not with clients or calls. */
   private readonly handlers = new Map<string, Map<string, ExtRequestHandler>>()
@@ -20,6 +26,8 @@ export class ExtRequestService {
 
   /** Who hears a closed connection: grows with the extensions' listeners, not with connections. */
   private readonly closeListeners = new Set<(conn: number) => void>()
+  /** Who hears of a window that went: grows as `closeListeners` does. */
+  private readonly windowListeners = new Set<(conn: number) => void>()
   private readonly log: ((msg: string) => void) | undefined
 
   /** Who made a call of a function that is under way on a connection (functions/registry.ts). */
@@ -63,19 +71,28 @@ export class ExtRequestService {
   }
 
   /** A connection closed: every extension's listener hears it; one that throws is logged and the others still hear. */
-  connClosed(conn: number): void {
-    for (const l of [...this.closeListeners]) {
-      try { l(conn) } catch (e) { this.log?.(`ouvinte de conexão fechada falhou: ${(e as Error).message}`) }
+  connClosed(conn: number): void { this.tellGone(this.closeListeners, conn, 'conexão fechada') }
+
+  /** The app's window on this connection went, as the app said: heard as a closed connection is. */
+  windowGone(conn: number): void { this.tellGone(this.windowListeners, conn, 'janela fechada') }
+
+  private tellGone(listeners: ReadonlySet<(conn: number) => void>, conn: number, what: string): void {
+    for (const l of [...listeners]) {
+      try { l(conn) } catch (e) { this.log?.(`ouvinte de ${what} falhou: ${(e as Error).message}`) }
     }
   }
 
   /** The `requests` part of extension `ext`'s DoorApi; its registrations land in `own`. */
-  requestsFor(ext: string, own: DisposableStore): DoorRequests {
+  requestsFor(ext: string, own: DisposableStore): WindowRequests {
     return {
       handle: (name, handler) => own.add(this.register(ext, name, handler as ExtRequestHandler)),
       onConnClosed: (listener) => {
         this.closeListeners.add(listener)
         return own.add(toDisposable(() => { this.closeListeners.delete(listener) }))
+      },
+      onWindowGone: (listener) => {
+        this.windowListeners.add(listener)
+        return own.add(toDisposable(() => { this.windowListeners.delete(listener) }))
       },
     }
   }

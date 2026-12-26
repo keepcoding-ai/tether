@@ -2,7 +2,6 @@
 // hibernate. No slot is ever started, resumed or woken. Real ownership rules (effective, relationOf) over fake deps, no tetherd.
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, describe, test } from 'node:test'
-import type { ExtRequestHandler } from '../../src/daemon/door/types.ts'
 import type { VerbCaller, VerbResult } from '../../src/daemon/ext-api.ts'
 import { failOf, type VerbDeps } from '../../extensions/for-agents/daemon/verbs/common.ts'
 import { HIBERNATED_REQUEST, SleepBridge } from '../../extensions/for-agents/daemon/verbs/hibernate.ts'
@@ -10,6 +9,7 @@ import { moveVerb } from '../../extensions/for-agents/daemon/verbs/move.ts'
 import { sleepBridge } from '../../extensions/for-agents/renderer/sleep.ts'
 import { effective, type DeskFacts, type PaneFacts } from '../../extensions/for-agents/rules.ts'
 import { ownersOnly } from './ext.for-agents-fake-store.ts'
+import { fakeAppSide } from './ext.for-agents-app-side.ts'
 
 const OWNER = 'owner-1'
 const SLOT = 'slot-1'
@@ -22,6 +22,7 @@ const ASLEEP = 'desk-asleep'
 const OTHER = 'desk-other'
 
 describe('for-agents: move', () => {
+  let side: ReturnType<typeof fakeAppSide>
   let answer: string
   let withUser: boolean
   let off: string | undefined
@@ -31,7 +32,6 @@ describe('for-agents: move', () => {
   let emitted: { name: string; pane: string; from: string; desk: string }[]
   let touched: string[]
   let woke: string[]
-  let handler: ExtRequestHandler<unknown>
   let deps: VerbDeps
   const caller = { slotId: OWNER, proven: true } as VerbCaller
   const codeOf = (r: VerbResult): unknown => (r.data as { error?: string } | undefined)?.error
@@ -53,18 +53,22 @@ describe('for-agents: move', () => {
       return d && { id: d.id, owner: { owner: d.id === OTHER ? 'someone' : OWNER, since: '', givenBy: 'user' }, ...(deskHand ? { hand: { with: 'user', why: 'taken', by: 'gesture', since: '' } } : {}) }
     }
     const waking = (what: string) => async (id: string) => { woke.push(`${what}:${id}`); return undefined }
+    side = fakeAppSide()
     const api = {
       events: {
         emit: (name: string, payload: unknown) => {
           const ev = payload as { ask: string; pane: string; from: string; desk: string }
           emitted.push({ name, pane: ev.pane, from: ev.from, desk: ev.desk })
-          if (answer !== 'silent') { const state = answer; queueMicrotask(() => { void handler({ ask: ev.ask, state }, { client: 'app' }) }) }
+          const state = answer
+          queueMicrotask(() => { void side.answer({ ask: ev.ask, state }) })
         },
       },
-      requests: { handle: (_n: string, h: ExtRequestHandler<unknown>) => { handler = h; return { dispose() {} } } },
+      requests: side.requests,
+      log: () => {},
     }
-    const bridge = new SleepBridge(api as never, 50)
+    const bridge = new SleepBridge(api as never)
     bridge.listen()
+    side.ready()
     deps = {
       api: {
         ...api,
@@ -145,11 +149,13 @@ describe('for-agents: move', () => {
     assert.equal(codeOf(await move(SLOT, B)), 'desk-asleep')
   })
 
-  test('the app silent: no-app; its refusals come back and nothing is recorded', async () => {
-    for (const [a, code] of [['silent', 'no-app'], ['no-pane', 'no-pane'], ['no-desk', 'unknown-desk'], ['in-pad', 'in-pad'], ['unsaved', 'unsaved'], ['cannot', 'cannot']] as const) {
+  test("the app's refusals come back, and `no-app` with it closed, and nothing is recorded", async () => {
+    for (const [a, code] of [['no-pane', 'no-pane'], ['no-desk', 'unknown-desk'], ['in-pad', 'in-pad'], ['unsaved', 'unsaved'], ['cannot', 'cannot']] as const) {
       answer = a
       assert.equal(codeOf(await move(NOTE, B)), code)
     }
+    side.connClosed()
+    assert.equal(codeOf(await move(NOTE, B)), 'no-app')
     assert.deepEqual(touched, [])
   })
 
@@ -178,6 +184,6 @@ describe('for-agents: move', () => {
     listeners.get('move-pane')!({ ask: 's1', pane: NOTE, from: A, desk: B })
     listeners.get('move-pane')!({ ask: 's2', pane: NOTE, desk: B })
     await new Promise((r) => setTimeout(r, 5))
-    assert.deepEqual(asked, [{ name: HIBERNATED_REQUEST, args: { ask: 's1', state: 'moved' } }])
+    assert.deepEqual(asked.filter((a) => (a as { name: string }).name === HIBERNATED_REQUEST), [{ name: HIBERNATED_REQUEST, args: { ask: 's1', state: 'moved' } }])
   })
 })

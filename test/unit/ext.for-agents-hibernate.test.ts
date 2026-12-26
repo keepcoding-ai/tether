@@ -4,27 +4,27 @@
 import assert from 'node:assert/strict'
 import { beforeEach, describe, test } from 'node:test'
 import type { VerbCaller, VerbResult } from '../../src/daemon/ext-api.ts'
-import type { ExtRequestHandler } from '../../src/daemon/door/types.ts'
 import { failOf, type VerbDeps } from '../../extensions/for-agents/daemon/verbs/common.ts'
 import { HIBERNATE_EVENT, HIBERNATED_REQUEST, hibernateVerb, SleepBridge, type HibernateEvent, type SleepAnswer } from '../../extensions/for-agents/daemon/verbs/hibernate.ts'
 import { listVerb } from '../../extensions/for-agents/daemon/verbs/list.ts'
 import { wakeVerb } from '../../extensions/for-agents/daemon/verbs/wake.ts'
 import { sleepBridge } from '../../extensions/for-agents/renderer/sleep.ts'
 import { ownersOnly } from './ext.for-agents-fake-store.ts'
+import { fakeAppSide } from './ext.for-agents-app-side.ts'
 
 const OWNER = 'owner-1'
 const PANE = 'pane-1'
 const OTHER = 'pane-2'
 
 describe('for-agents: hibernate and wake', () => {
+  let side: ReturnType<typeof fakeAppSide>
   let status: string
   let hand: 'owner' | 'user'
   let gateWhy: string | undefined
-  let appAnswer: SleepAnswer | 'silent'
+  let appAnswer: SleepAnswer
   let started: string[]
   let emitted: HibernateEvent[]
   let touched: string[]
-  let handler: ExtRequestHandler<unknown> | undefined
   let bridge: SleepBridge
   let deps: VerbDeps
 
@@ -37,20 +37,24 @@ describe('for-agents: hibernate and wake', () => {
 
   beforeEach(() => {
     status = 'running'; hand = 'owner'; gateWhy = undefined; appAnswer = 'asleep'
-    started = []; emitted = []; touched = []; handler = undefined
+    started = []; emitted = []; touched = []
+    side = fakeAppSide()
     const api = {
       events: {
         emit: (name: string, payload: unknown) => {
           assert.equal(name, HIBERNATE_EVENT)
           const ev = payload as HibernateEvent
           emitted.push(ev)
-          if (appAnswer !== 'silent') { const state = appAnswer; queueMicrotask(() => { void handler!({ ask: ev.ask, state }, { client: 'app' }) }) }
+          const state = appAnswer
+          queueMicrotask(() => { void side.answer({ ask: ev.ask, state }) })
         },
       },
-      requests: { handle: (name: string, h: ExtRequestHandler<unknown>) => { assert.equal(name, HIBERNATED_REQUEST); handler = h; return { dispose() { handler = undefined } } } },
+      requests: side.requests,
+      log: () => {},
     }
-    bridge = new SleepBridge(api as never, 50)
+    bridge = new SleepBridge(api as never)
     bridge.listen()
+    side.ready()
     deps = {
       api: {
         ...api,
@@ -141,17 +145,17 @@ describe('for-agents: hibernate and wake', () => {
     assert.deepEqual(started, [])
   })
 
-  test('the app silent: hibernate answers no-app after the wait and nothing is recorded', async () => {
-    appAnswer = 'silent'
+  test('the app closed: hibernate answers no-app at once and nothing is recorded', async () => {
+    side.connClosed()
     const r = await hibernate()
     assert.equal(codeOf(r), 'no-app')
     assert.deepEqual(touched, [])
   })
 
   test('the bridge: only the app answers; a late or unknown ask is dropped; a bad answer is bad-request', async () => {
-    await assert.rejects(async () => handler!({ ask: 's1', state: 'asleep' }, { client: 'cli' }), (e: { code?: string }) => e.code === 'not-app')
-    await assert.rejects(async () => handler!({ ask: 's1', state: 'nope' }, { client: 'app' }), (e: { code?: string }) => e.code === 'bad-request')
-    assert.deepEqual(await handler!({ ask: 'never-asked', state: 'asleep' }, { client: 'app' }), {})
+    await assert.rejects(async () => side.answer({ ask: 's1', state: 'asleep' }, 1, 'cli'), (e: { code?: string }) => e.code === 'not-app')
+    await assert.rejects(async () => side.answer({ ask: 's1', state: 'nope' }), (e: { code?: string }) => e.code === 'bad-request')
+    assert.deepEqual(await side.answer({ ask: 'never-asked', state: 'asleep' }), {})
   })
 })
 
@@ -168,7 +172,6 @@ describe('for-agents: hibernate and wake a desk', () => {
   let reply: { state: string; panes: string[] }
   let emitted: { name: string; payload: { desk?: string; spare?: string[] } }[]
   let touched: string[]
-  let handler: ExtRequestHandler<unknown> | undefined
   let deps: VerbDeps
   const caller = { slotId: OWNER, proven: true } as VerbCaller
   const codeOf = (r: VerbResult): unknown => (r.data as { error?: string } | undefined)?.error
@@ -179,20 +182,23 @@ describe('for-agents: hibernate and wake a desk', () => {
 
   beforeEach(() => {
     withUser = new Set(); ownsD1 = true; deskAsleep = false; reply = { state: 'asleep', panes: [A1, A2] }
-    emitted = []; touched = []; handler = undefined
+    emitted = []; touched = []
+    const side = fakeAppSide()
     const api = {
       events: {
         emit: (name: string, payload: unknown) => {
           const ev = payload as { ask: string; desk?: string; spare?: string[] }
           emitted.push({ name, payload: { desk: ev.desk, spare: ev.spare } })
           const r = reply
-          queueMicrotask(() => { void handler!({ ask: ev.ask, state: r.state, panes: r.panes }, { client: 'app' }) })
+          queueMicrotask(() => { void side.answer({ ask: ev.ask, state: r.state, panes: r.panes }) })
         },
       },
-      requests: { handle: (_n: string, h: ExtRequestHandler<unknown>) => { handler = h; return { dispose() {} } } },
+      requests: side.requests,
+      log: () => {},
     }
-    const bridge = new SleepBridge(api as never, 50)
+    const bridge = new SleepBridge(api as never)
     bridge.listen()
+    side.ready()
     const map = () => ({
       desks: [
         { id: D1, name: 'obra', kind: 'queue', ...(deskAsleep ? { asleep: true } : {}), panes: [OWNER, A1, A2, G].map((id) => ({ id, type: 'terminal' })).concat([{ id: NOTE, type: 'note' }]) },
@@ -356,7 +362,7 @@ describe('for-agents: the app half of hibernate (renderer/sleep.ts)', () => {
     await new Promise((r) => setTimeout(r, 10))
     assert.deepEqual(did, [['pane', PANE], ['pane', 'gone'], ['sleep', 'd', ['o']], ['wake', 'd', []]])
     const byAsk = (x: unknown): number => Number(((x as { args: { ask: string } }).args.ask).slice(1))
-    assert.deepEqual(asked.sort((a, b) => byAsk(a) - byAsk(b)), [
+    assert.deepEqual(asked.filter((a) => (a as { name: string }).name === HIBERNATED_REQUEST).sort((a, b) => byAsk(a) - byAsk(b)), [
       { name: HIBERNATED_REQUEST, args: { ask: 's7', state: 'asleep' } },
       { name: HIBERNATED_REQUEST, args: { ask: 's8', state: 'no-pane' } },
       { name: HIBERNATED_REQUEST, args: { ask: 's9', state: 'partial', panes: ['x'] } },

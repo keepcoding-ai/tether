@@ -43,8 +43,6 @@ export interface DoorHostOptions {
   beings?: boolean
   /** How long `decision-hold` waits for what is under way. Default: DECISION_SETTLE_MS. */
   decisionSettleMs?: number
-  /** The deadline of a function call to the app (tests). Default: APP_CALL_MS. */
-  appCallMs?: number
 }
 
 export class DoorHost implements DoorSeams {
@@ -93,7 +91,7 @@ export class DoorHost implements DoorSeams {
     this.suspend = new SuspendWaker({ port: () => this.portRef, panes: () => this.desks, log: (msg) => this.opts.log(msg) })
     this.verbs = new VerbRegistry({ keys: this.slotKeys, stateOf: (slotId) => this.portRef?.stateOf(slotId), reach: this.reach, isolatedIn: (slotId) => this.isolatedIn(slotId) })
     this.coreReach()
-    this.functions = new FunctionRegistry({ verbs: this.verbs, log: (msg) => this.log(msg), reach: this.reach, inFront: () => this.desks.inFront(), ...(opts.appCallMs !== undefined ? { appCallMs: opts.appCallMs } : {}) })
+    this.functions = new FunctionRegistry({ verbs: this.verbs, log: (msg) => this.log(msg), reach: this.reach, inFront: () => this.desks.inFront(), windowGone: (conn) => this.extRequests.windowGone(conn) })
     this.requests.register('functions-offer', this.functions.handleOffer)
     this.requests.register('function-result', this.functions.handleResult)
     this.slotsService = new SlotsService(() => this.portRef, (msg) => this.opts.log(msg), () => this.desks, () => ({ isFree: (slotId) => this.delivery.presence.isFree(slotId, Date.now(), 'user'), typedAt: (slotId) => this.delivery.presence.typedAt(slotId, 'user') }), () => this.suspend, this.reach)
