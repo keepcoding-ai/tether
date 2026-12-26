@@ -26,6 +26,7 @@ import type { SettingValue } from '../../app/shared/vscode-configuration-registr
 import { type BrowserCrash, CHILD_START_MS, HEARTBEAT_MISSES, HEARTBEAT_MS, pausedAfter } from './crash-rules.ts'
 import { serveChildReady } from './agent-resync.ts'
 import { BROWSER_INVOKES } from './ipc.ts'
+import { pageStateOf } from './page-state.ts'
 import { manifest } from './manifest.ts'
 import { scrubLogLine } from './log-scrub.ts'
 import { isId, savedOf, type TabInfo } from './tab-rules.ts'
@@ -138,6 +139,11 @@ export function activateRemote(main: TetherMain, opts: { idleMs?: number; quitGr
   const fallback: Record<string, Fallback> = {
     list: () => [...tabs.values()],
     get: tabId => (typeof tabId === 'string' ? tabs.get(tabId) ?? null : null),
+    // Without the process no page is alive: a tab it left behind says so.
+    pageState: tabId => {
+      const t = typeof tabId === 'string' ? tabs.get(tabId) : undefined
+      return t ? pageStateOf({ ...t, crashed: t.crashed ?? 'browser' }, { state: 'failed', url: undefined, error: undefined }) : null
+    },
     restore: raw => { const id = (raw as { tabId?: unknown } | null)?.tabId; return typeof id === 'string' ? tabs.get(id) ?? null : null },
     close: tabId => { if (typeof tabId === 'string') tabs.delete(tabId) },
     // Without the process the answer is the executable's own: the same fuse the process would read.
@@ -166,7 +172,7 @@ export function activateRemote(main: TetherMain, opts: { idleMs?: number; quitGr
   const needsProcess = (channel: string, args: unknown[]): boolean => {
     if (channel === 'reopenClosed' || channel === 'releaseClosed' || channel === 'releaseAllClosed' || channel === 'restoreReserved' || channel === 'emptyReserved' || channel === 'logoutAll' || channel === 'showDownload') return true
     // These open a tab: the process starts on demand, like the neighbouring tab-opening channels.
-    if (channel === 'openForPerson' || channel === 'openForAgent') return true
+    if (channel === 'openForPerson' || channel === 'openForAgent' || channel === 'openFile') return true
     if (channel === 'restore') {
       const id = (args[0] as { tabId?: unknown } | null)?.tabId
       const known = typeof id === 'string' ? tabs.get(id) : undefined

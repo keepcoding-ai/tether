@@ -4,7 +4,7 @@
 // The vendored server (vendor/tether-browser/) and the gatekeeper, the network and the real tab come in later slices.
 // Ids (desk, pad, pane type, settings) are saved in layout.json and settings.json and never change.
 import type { ExtensionManifest } from '../types.ts'
-import { NEW_TAB_INPUT } from './agent-acts.ts'
+import { NEW_TAB_INPUT, OPEN_FILE_INPUT, PAGE_STATE_INPUT } from './agent-acts.ts'
 
 export const DESK_ID = 'browser.desk'
 /** What the person reads on the desk's pill; `ui.panes.describe(..).place` of a tab in it is this text, so the renderer compares with it. */
@@ -15,6 +15,10 @@ export const WEB_COMPONENT = 'browser-web'
 export const WEB_TAB = 'browser-web-tab'
 /** The person opens a tab of her own (the palette; the pad's "+" and Ctrl+T in the Browser desk do the same). */
 export const NEW_TAB_COMMAND_ID = 'browser.new-tab'
+/** For agents: how the page of a tab is. */
+export const PAGE_STATE_COMMAND_ID = 'browser.page-state'
+/** For a being: a local file as a page, in a tab of its own (being-files.ts). */
+export const OPEN_FILE_COMMAND_ID = 'browser.open-file'
 /** Her newest closed tab back (Ctrl+Shift+T reaches it too, through the panes' "Reabrir o último painel fechado"). */
 export const REOPEN_LAST_COMMAND_ID = 'browser.reopen-last'
 export const REOPEN_LAST_LABEL = 'Reabrir a última sua'
@@ -33,6 +37,17 @@ export const manifest: ExtensionManifest = {
         command: NEW_TAB_COMMAND_ID, title: 'Navegador: nova guia', category: 'Navegador', icon: 'plus', scope: 'house',
         description: 'Use it to show the person a web page in a tab of her own, with the accounts she is logged in to there. It answers once the tab is there, before the page has loaded; the tab is hers, and an agent does not drive it.',
         input: NEW_TAB_INPUT, targets: { desk: 'desk' },
+      },
+      // Of an agent alone: no context has `agent.input`, so the palette does not list them, and a run with an input does not ask it.
+      {
+        command: PAGE_STATE_COMMAND_ID, title: 'Navegador: ver o estado de uma página', category: 'Navegador', icon: 'globe-simple', when: 'agent.input', scope: 'desk',
+        description: 'Use it to know whether the page of a browser tab has loaded. It answers { title, url, state }, where state is loading, loaded or failed, and for a failed one error: { text, code? }, the browser\'s own text and code. It answers at once: while it says loading, call it again a second or two later. The url never carries a user name or a password.',
+        input: PAGE_STATE_INPUT, targets: { pane: 'pane' },
+      },
+      {
+        command: OPEN_FILE_COMMAND_ID, title: 'Navegador: abrir um arquivo como página', category: 'Navegador', icon: 'file', when: 'agent.input', scope: 'desk',
+        description: 'Use it to show a file of this computer as a page: html, svg, an image, a PDF, sound, video or text. It opens in a tab of yours, behind on the desk named, and answers { tab, pane }; browser.page-state then says how the page is. The page has no internet, none of the person\'s logins, opens no other tab and reads only the files of its own folder. With total reach any file this Windows account opens will do (one in a folder no page may read, such as the person\'s own, opens without its neighbours); otherwise only files inside the folders of your own panes.',
+        input: OPEN_FILE_INPUT, targets: { desk: 'desk' },
       },
       { command: REOPEN_LAST_COMMAND_ID, title: 'Navegador: reabrir a última guia sua', category: 'Navegador', icon: 'arrow-counter-clockwise', scope: 'house' },
     ],
