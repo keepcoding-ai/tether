@@ -37,6 +37,7 @@ import type { DaemonIo } from '../../../src/daemon/ext-api.ts'
 import { addDeliverables, applyBlock, dropDeliveryFile } from '../item-rules.ts'
 import { applyOutline } from '../outline-rules.ts'
 import { setRules } from '../workflow-rules.ts'
+import type { Choice, Conflict } from '../conflict-rules.ts'
 import type { ActResult } from '../plan-rules.ts'
 import { derivePlan } from '../plan-walk.ts'
 import { watchOf } from '../hold-watch.ts'
@@ -137,6 +138,10 @@ export interface IssuesStore {
   attachments(id: string): Promise<IssueAttachment[]>
   /** Newest first. */
   activity(id: string, q?: { limit?: number; before?: number }): Promise<ActivityRead[]>
+  /** The versions written on this machine that lost to another one's and wait for the person, the oldest first, one for each part. Absent in a record that does not travel. */
+  conflicts?(id: string): Promise<Conflict[]>
+  /** Her choice about one of them: refused with nothing written when the part is no longer as she was `shown`. */
+  choose?(id: string, who: Who, a: { conflict: string; choice: Choice; shown: string; text?: string | undefined }): Promise<Acted>
   idOfNumber(number: number): string | undefined
   /** The open issues (memory only) whose rules were copied from a shared workflow; with `closed` not false, also how many closed ones were (closed.json read now, for this call only). */
   usesOf(workflow: string, o?: { closed?: boolean }): Promise<{ open: Summary[]; closed?: number }>

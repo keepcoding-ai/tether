@@ -19,6 +19,8 @@ const IssueLocal = z.object({
   /** Good while the issue still names this desk: another machine may have moved it. */
   desk: z.object({ id: z.string(), name: z.string() }).optional(),
   mark: z.string().optional(),
+  /** See `LocalState.floor`. */
+  floor: z.number().int().optional(),
   issueStamp: Dated.optional(), docStamp: Dated.optional(),
 })
 export type IssueLocal = z.infer<typeof IssueLocal>

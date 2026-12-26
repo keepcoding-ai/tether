@@ -4,6 +4,7 @@
 //   registros/<id>/registro.json, partes/, blocos/, anexos/, atividade/<machine>.jsonl     travels (parts-rules.ts, files.ts)
 //   numeros/<block>.json                                                                  travels: who gives which numbers (numbers.ts)
 //   <home>/issues-local/issues/<id>.json, abertos/, grandes/                               this machine's (local.ts, bytes.ts)
+//   <home>/issues-local/escolhas/<id>.json                                                 a choice of the person being written (conflicts.ts)
 //   <home>/issues-local/indice.json, fechadas.json                                         a cache of the summaries (index-file.ts)
 //
 // An act: the queue of its issue; the folder as it is now; the pure rule; which parts change; each one checked and then written over
@@ -12,6 +13,9 @@
 //
 // What changed here with nobody acting is told as `arrived` finds it, and also by whoever reads the issue: its `rev` goes up and the
 // event has no items, which a screen takes as "read it again".
+//
+// A version of a part written here that lost to another machine's (conflicts.ts) is looked at with whatever arrives, before any act
+// goes over it: a rule settles it, or it waits for the person, counted on top of the summary while it does and never in the index.
 //
 // Start: the folder is listed once and compared with the index; an issue whose files are as the index saw them is served from it, and
 // every other one is read before `ready`. The index is written some time after the first change it does not have, whatever their
@@ -23,16 +27,18 @@ import { defaultRandom } from '../../../../app/shared/records/ids.ts'
 import { createKeyedQueue } from '../../../../app/shared/records/keyed-queue.ts'
 import { limiter, mapLimit } from '../../../../src/core/limit.ts'
 import type { DaemonSynced, SyncedFile } from '../../../../src/daemon/ext-api.ts'
+import { chosen } from '../../conflict-rules.ts'
 import { addDeliverables, applyBlock, dropDeliveryFile } from '../../item-rules.ts'
 import { applyOutline } from '../../outline-rules.ts'
 import { idOfPath, isIssuePart, NUMBER, PLACE, RECORD, split, type Here, type PartProblem } from '../../parts-rules.ts'
 import type { ActResult } from '../../plan-rules.ts'
-import { entryOf, idMark, ISSUE_ID_RE, IssueError, ITEM_ID_RE, machineMark, markStarted, newIssueId, openIssue, touched, type Stamp, type Who } from '../../rules.ts'
+import { entryOf, idMark, ISSUE_ID_RE, IssueError, ITEM_ID_RE, machineMark, markStarted, newIssueId, openIssue, touched, USER, type Stamp, type Who } from '../../rules.ts'
 import { emptyItems, type ActivityEntry, type Issue, type IssueEvent, type ItemsDoc, type Summary } from '../../schema.ts'
 import { setRules } from '../../workflow-rules.ts'
 import { attachFail, wantPlainName } from '../list-query.ts'
 import { INDEX_FLUSH_MS, type Acted, type IssuesStore, type StoreOptions } from '../store.ts'
 import { appendActivity, newActivity, readActivity } from './activity.ts'
+import { openConflicts, type Conflicts } from './conflicts.ts'
 import { openBytes, type Put } from './bytes.ts'
 import { changed, fileBlock, fileNamed, filePart, nameFor, removedBy, type FilePart } from './files.ts'
 import { issueOfPath, isWhole, openFolders, printOf, withWritten, type FolderFiles, type IssueFolders, type Wrote } from './folder.ts'
@@ -69,17 +75,23 @@ export interface SyncedIssuesStore extends IssuesStore {
 }
 
 /** How to look at an issue. `fresh`: every part is read again; `named`: these are, whatever their dates say. `passing`: nobody is using it, its texts do not push others out of memory. */
-interface Look { fresh?: boolean; named?: ReadonlySet<string>; passing?: boolean }
+interface Look { fresh?: boolean; named?: ReadonlySet<string>; passing?: boolean; /** Look at the versions that lost also when the folder is as it was known. */ lost?: boolean }
 interface Loaded { files: FolderFiles; print: string; view: View }
 /** What an act leaves to write. `more`: parts of its own (attachments), after the ones the rules changed. */
 interface Step extends After {
   entries: ActivityEntry[]; changed: Acted['changed']; removed: string[]
   /** Which of the lines tell what it does to the items, when they are not all of them. */
   itemEntries?: ActivityEntry[]
-  files?: true; more?: ReadonlyMap<string, string>
+  files?: true; /** The description may have changed: it is told so. */ body?: true; more?: ReadonlyMap<string, string>
   /** Files that are no part, already written, with their sizes. */
   others?: ReadonlyMap<string, number>
+  /** Runs when the act is whole, before it is told; `told`: its lines are in the activity. */
+  after?(told: boolean): Promise<void>
+  /** Nothing of it was written. */
+  undo?(): Promise<void>
 }
+/** Who signs what a rule does with nobody acting. */
+const TETHER: Who = { id: USER, name: 'tether' }
 const NOTHING = { changed: [], removed: [] } satisfies Partial<Step>
 
 const reasonOf = (e: unknown): string => (e as Error | null)?.message ?? String(e)
@@ -105,6 +117,7 @@ export function openSyncedIssuesStore(opts: SyncedStoreOptions): SyncedIssuesSto
   let folders!: IssueFolders
   let bytes!: ReturnType<typeof openBytes>
   let index!: IndexFiles
+  let conflicts!: Conflicts
   /** Issues the index cannot have yet: an act wrote in them and their files were not looked at since. */
   const loose = new Set<string>()
   let timer: NodeJS.Timeout | undefined
@@ -168,17 +181,40 @@ export function openSyncedIssuesStore(opts: SyncedStoreOptions): SyncedIssuesSto
       throw noIssue(id)
     }
     const known = memory.get(id)
-    if (known?.print === found.print) { remember(id, found, { hold }); return found }
+    const news = known?.print !== found.print
+    if (!news && !o.lost) { remember(id, found, { hold }); return found }
+    const waited = memory.waiting.get(id)
+    const { files, floor } = await sift(id, found)
+    const print = printOf(files)
+    const same = JSON.stringify(waited) === JSON.stringify(memory.waiting.get(id)) && floor === found.view.local.floor
+    // At the start what waits is found again, and it is no news to anybody.
+    if (!news && (same || (starting && floor === found.view.local.floor)) && print === found.print) { remember(id, found, { hold }); return found }
     const was = found.view.local
-    const next = { ...was, rev: was.rev + 1 }
-    const view = openView(id, found.files.texts, next)!
-    const loaded = { ...found, view }
+    const next: IssueLocal = { ...was, rev: was.rev + 1, ...(floor === undefined ? {} : { floor }) }
+    const view = openView(id, files.texts, next)!
+    const loaded = { files, print, view }
     remember(id, loaded, { hold })
     tellProblems(id, view.problems, known?.problems)
     await keepLocal(id, next, was)
     await settled(id, loaded)
     emit({ id, rev: view.doc.rev, summary: view.summary, description: true, attachments: true })
     return loaded
+  }
+
+  /** What lost to another machine's version, sorted out: the rules' part is done, what is left is counted. Whatever fails here is logged, and the issue is read all the same. */
+  async function sift(id: string, { view, files }: Loaded): Promise<{ files: FolderFiles; floor?: number | undefined }> {
+    const floor = view.local.floor
+    try {
+      const lost = (await conflicts.all()).get(id)
+      if (!lost) { memory.waiting.delete(id); return { files, floor } }
+      const r = await conflicts.review(view, files, lost)
+      if (r.waiting) memory.waiting.set(id, r.waiting); else memory.waiting.delete(id)
+      // An id only a lost version has is taken all the same: that version may come back.
+      return { files: r.files, floor: r.highest >= view.doc.next ? r.highest + 1 : floor }
+    } catch (e) {
+      log(`issues: as versões de ${id} que perderam para as de outra máquina não foram olhadas: ${reasonOf(e)}; elas seguem guardadas, e a próxima chegada olha de novo`)
+      return { files, floor }
+    }
   }
 
   /** The stamps of an issue just read, with nothing of ours written in its folder since. In its queue. */
@@ -202,6 +238,7 @@ export function openSyncedIssuesStore(opts: SyncedStoreOptions): SyncedIssuesSto
     folders = openFolders(synced, machine)
     bytes = openBytes({ io, synced, root: local.root, machine, path: folders.path })
     index = openIndexFiles({ io, root: local.root, machine, log })
+    conflicts = openConflicts({ io, synced, root: local.root, machine, folders, log, numberOf: (id) => memory.get(id)?.number, stamp: () => stampOf(TETHER) })
     const [open, closed, files] = await Promise.all([index.read('open'), index.read('closed'), folders.files()])
     // Cut between its two files, a write leaves an issue in both: the one that is as the folder says is the good one.
     const rows = new Map<string, Row[]>()
@@ -232,6 +269,10 @@ export function openSyncedIssuesStore(opts: SyncedStoreOptions): SyncedIssuesSto
     })
     if (served.open !== open.length) memory.unsaved.add('open')
     if (served.closed !== closed.length) memory.unsaved.add('closed')
+    // The index does not have what waits for a choice, and the first list does. Not in the queues: an act already in one waits for this.
+    const lost = await conflicts.all().catch((e: unknown) => { log(`issues: as versões que perderam para as de outra máquina não foram lidas: ${reasonOf(e)}`); return new Map<string, never>() })
+    await mapLimit([...lost.keys()], BOOT_CONCURRENCY, (id) => current(id, { passing: true, lost: true })
+      .then(() => {}, (e: unknown) => log(`issues: ${id} tem uma versão que perdeu para a de outra máquina, e ela não foi olhada: ${reasonOf(e)}; ela segue guardada na lixeira da sincronização`)))
     starting = false
     indexChanged()
   }
@@ -304,7 +345,7 @@ export function openSyncedIssuesStore(opts: SyncedStoreOptions): SyncedIssuesSto
     const named = new Set(paths)
     const done = looks(() => queue(id, async () => {
       due.delete(id)
-      if (id !== creating) await current(id, { named, passing: true })
+      if (id !== creating) await current(id, { named, passing: true, lost: true })
     })).catch((e: unknown) => { if (!isNoIssue(e)) log(`issues: ${id} não foi relida depois do que chegou: ${reasonOf(e)}`) })
     due.set(id, { named, done })
     return done
@@ -324,9 +365,10 @@ export function openSyncedIssuesStore(opts: SyncedStoreOptions): SyncedIssuesSto
     }
     // An issue whose files are as they were is not read. One an act just wrote in has no stamps: it is looked at.
     const listed = byIssue(await folders.files())
+    const lost = await conflicts.all()
     const ids = [...new Set([...listed.keys(), ...memory.ids()])].filter((id) => {
       const files = listed.get(id)
-      return files === undefined || memory.get(id)?.stamps?.mark !== markOf(files, machine)
+      return files === undefined || lost.has(id) || memory.waiting.has(id) || memory.get(id)?.stamps?.mark !== markOf(files, machine)
     })
     await Promise.all(ids.map((id) => look(id, [])))
     await claims
@@ -405,8 +447,9 @@ export function openSyncedIssuesStore(opts: SyncedStoreOptions): SyncedIssuesSto
       // Where a new thing is is known here before the part that says it exists: stopped in between, nothing is lost.
       const gained = Object.entries(kept.used).filter(([u, at]) => JSON.stringify(had.used[u]) !== JSON.stringify(at))
       if (gained.length > 0) await local.write(id, { ...had, used: { ...had.used, ...Object.fromEntries(gained) } })
-      const wrote: Wrote = write.size === 0 ? { written: [] } : await folders.write(id, write, cur.files.texts)
+      const wrote: Wrote = write.size === 0 ? { written: [] } : await folders.write(id, write, cur.files.texts).catch(async (e: unknown) => { await step.undo?.(); throw e })
       if (wrote.moved !== undefined) {
+        await step.undo?.()
         if (again < AGAIN) continue
         throw new Error(`nada foi gravado: ${partName(wrote.moved, cur.view.files)} mudou, vindo de outra máquina, a cada uma das ${AGAIN + 1} tentativas. Leia a issue de novo e repita o pedido`)
       }
@@ -418,8 +461,9 @@ export function openSyncedIssuesStore(opts: SyncedStoreOptions): SyncedIssuesSto
       // From here on the act is done: what fails below is logged, never answered as a refusal of it.
       remember(id, { files, print: printOf(files), view })
       if (write.size > 0) await keepLocal(id, view.local, had)
-      await tellActivity(id, step.entries)
-      const newBody = step.description !== cur.view.description || step.issue.visionChange !== cur.view.issue.visionChange
+      const told = await tellActivity(id, step.entries)
+      await step.after?.(told)
+      const newBody = step.body || step.description !== cur.view.description || step.issue.visionChange !== cur.view.issue.visionChange
       emit({
         id, rev: view.doc.rev, summary: view.summary,
         ...(step.changed.length > 0 ? { items: step.changed } : {}), ...(step.removed.length > 0 ? { removed: step.removed } : {}),
@@ -429,8 +473,9 @@ export function openSyncedIssuesStore(opts: SyncedStoreOptions): SyncedIssuesSto
     }
   })
 
-  const tellActivity = (id: string, entries: readonly ActivityEntry[]): Promise<void> => appendActivity(synced, activityDir(id), machine, entries)
-    .catch((e: unknown) => log(`issues: a mudança de ${entries[0]?.byName ?? 'alguém'} (${entries.map((x) => x.act).join(', ')}) ficou gravada na issue, mas não na atividade de ${id}: ${reasonOf(e)}`))
+  /** False when it could not be written. */
+  const tellActivity = (id: string, entries: readonly ActivityEntry[]): Promise<boolean> => appendActivity(synced, activityDir(id), machine, entries)
+    .then(() => true, (e: unknown) => { log(`issues: a mudança de ${entries[0]?.byName ?? 'alguém'} (${entries.map((x) => x.act).join(', ')}) ficou gravada na issue, mas não na atividade de ${id}: ${reasonOf(e)}`); return false })
 
   /** An act that stopped after its first write: what is there stands, is read again, recorded and told; then the act is refused, saying what was done. */
   async function stopped(id: string, cur: Loaded, step: Step, write: ReadonlyMap<string, string>, wrote: Extract<Wrote, { written: string[] }>, kept: IssueLocal): Promise<never> {
@@ -462,6 +507,39 @@ export function openSyncedIssuesStore(opts: SyncedStoreOptions): SyncedIssuesSto
 
   /** The issue as an act on its items leaves it: the first one that starts it dates the start. */
   const withItems = ({ view }: Loaded, r: ActResult): Step => ({ issue: markStarted(view.issue, view.doc, r.doc, r.doc.updated), description: view.description, ...r })
+
+  // ---- two versions of one part ----------------------------------------------------------------
+
+  /** The choices that wait in an issue. What a rule can settle by now is settled first. */
+  const pendingIn = async ({ view, files }: Loaded) => conflicts.pending(view, files, (await conflicts.all()).get(view.issue.id) ?? [])
+
+  const choose: NonNullable<IssuesStore['choose']> = (id, who, a) => act(id, async (cur) => {
+    if (who.id !== USER) throw new IssueError('not-moderator', 'entre duas versões de uma parte da issue só a pessoa escolhe. Nada foi gravado.')
+    const all = await pendingIn(cur)
+    const p = all.find((x) => x.conflict.id === a.conflict)
+    if (!p) throw new IssueError('no-conflict', 'essa escolha não espera mais: já foi feita, ou as duas versões ficaram iguais. Veja as que esperam. Nada foi gravado.')
+    const { conflict } = p
+    if (conflict.shown !== a.shown) throw new IssueError('conflict-changed', `${conflict.label} mudou enquanto você olhava; veja as duas versões de novo e escolha. Nada foi gravado.`)
+    if (!conflict.choices.includes(a.choice)) throw new IssueError('bad-state', `${conflict.label}: ${conflict.problem ? `${conflict.problem.why}; ` : ''}isso não dá para escolher aqui. Nada foi gravado.`)
+    const { issue, description, doc } = cur.view
+    const { write, entry } = chosen({ path: p.path, choice: a.choice, standing: p.standing, written: p.written, texts: cur.files.texts, ...(a.text === undefined ? {} : { text: a.text }), ...(conflict.problem ? { why: conflict.problem.why } : {}) }, p.around, stampOf(who))
+    await conflicts.note(id, { lost: p.same, path: p.path, was: p.standing ?? null, text: write.get(p.path) ?? null, entry })
+    // The issue is dated by its parts, and the one that goes may have been the latest of them.
+    const dated = write.size === 0 ? cur.view : openView(id, new Map([...cur.files.texts, ...write]), cur.view.local)!
+    return {
+      issue: { ...issue, ...datedBy(dated.issue) }, description, doc: { ...doc, ...datedBy(dated.doc), rev: doc.rev + 1 }, ...NOTHING, entries: [entry], itemEntries: [], files: true, body: true, more: write,
+      undo: () => conflicts.drop(id),
+      after: async (told) => {
+        // With its line owed, the note stays: the next look writes the line, and only then settles.
+        if (!told) return
+        try { for (const lost of p.same) await synced.settle(lost) } catch (e) { log(`issues: a escolha em ${id} foi gravada, e a versão que ela resolveu ainda não saiu da lista: ${reasonOf(e)}; a próxima olhada a tira`); return }
+        await conflicts.drop(id).catch((e: unknown) => log(`issues: a anotação da escolha feita em ${id} ficou: ${reasonOf(e)}`))
+        const now = held.get(id)!
+        const { files } = await sift(id, now)
+        if (files !== now.files) remember(id, { files, print: printOf(files), view: openView(id, files.texts, now.view.local)! })
+      },
+    }
+  })
 
   // ---- attachments ---------------------------------------------------------------------------
 
@@ -677,6 +755,9 @@ export function openSyncedIssuesStore(opts: SyncedStoreOptions): SyncedIssuesSto
       listeners.add(listener)
       return () => { listeners.delete(listener) }
     },
+
+    conflicts: (id) => queue(id, async () => { await ready; return (await pendingIn(await current(id, { lost: true }))).map((p) => p.conflict) }),
+    choose,
 
     arrived,
     sent,

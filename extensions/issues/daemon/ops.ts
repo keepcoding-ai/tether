@@ -15,6 +15,7 @@ import { ATTACH_MAX_BYTES, contentRefusal } from '../../efforts/paste-rules.ts'
 import { isSecretName, sizeLabel } from '../../channels/attachments.ts'
 import { applyItem, approve, askQuestion, BLOCK_MAX, deliver, passCheck, resolveQuestion, returnDeliverable } from '../item-rules.ts'
 import { endHolds } from '../hold-rules.ts'
+import type { Conflict } from '../conflict-rules.ts'
 import { applyOutline } from '../outline-rules.ts'
 import { derivePlan } from '../plan-walk.ts'
 import { approvalFacts, closeIssue, cut, entryOf, IssueError, issueUrl, isTopicId, openWork, parseIssueRef, pauseIssue, quoted, reopenIssue, resumeIssue, seePause, setChannel, setDesk, setIssue, takeBackToPlanning, touched, USER, wantLine, workflowUrl, type BackIn, type OpenWork, type Who } from '../rules.ts'
@@ -616,6 +617,20 @@ export async function seeVisionOf(ctx: IssuesCtx, by: Who, a: ArgsOf<'vision-see
 export async function restoreVisionOf(ctx: IssuesCtx, by: Who, a: ArgsOf<'vision-restore'>): Promise<ActOutcome> {
   const { id } = await resolveIssue(ctx, a.issue)
   return finish(ctx, await ctx.store.actOnIssue(id, by, ({ issue, description }, stamp) => restoreVision(issue, description, a.at, stamp)))
+}
+
+/** The choices between two versions of a part that wait for the person on this machine (request only). */
+export async function conflictsOf(ctx: IssuesCtx, a: ArgsOf<'conflicts'>): Promise<{ conflicts: Conflict[] }> {
+  const { id } = await resolveIssue(ctx, a.issue)
+  return { conflicts: await ctx.store.conflicts?.(id) ?? [] }
+}
+
+/** The person chose one of the two, or wrote a text from both (request only). The owner is told when the issue changed by it. */
+export async function chooseVersion(ctx: IssuesCtx, by: Who, { issue, ...a }: ArgsOf<'choose'>): Promise<ActOutcome> {
+  const { id } = await resolveIssue(ctx, issue)
+  if (!ctx.store.choose) throw new IssueError('no-conflict', 'as issues deste tether não viajam entre máquinas, então não há duas versões para escolher. Nada foi gravado.')
+  const r = await ctx.store.choose(id, by, a)
+  return a.choice === 'keep' ? { ...finish(ctx, { ...r, entries: [] }), acted: true, entries: r.entries } : finish(ctx, r)
 }
 
 // ---- blocks and attachments ----------------------------------------------------------------------

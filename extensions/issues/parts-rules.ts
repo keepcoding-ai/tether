@@ -17,13 +17,13 @@ const V = 1
 
 export const RECORD = 'registro.json'
 export const NUMBER = 'partes/numero.json'
-const STATE = 'partes/estado.json'
-const PEOPLE = 'partes/gente.json'
+export const STATE = 'partes/estado.json'
+export const PEOPLE = 'partes/gente.json'
 export const PLACE = 'partes/lugar.json'
-const TAGS = 'partes/etiquetas.json'
-const VISION = 'partes/visao.json'
-const TEXT = 'partes/descricao.json'
-const RULES = 'partes/regras.json'
+export const TAGS = 'partes/etiquetas.json'
+export const VISION = 'partes/visao.json'
+export const TEXT = 'partes/descricao.json'
+export const RULES = 'partes/regras.json'
 export const partPath = (id: string): string => `partes/${id}.json`
 export const blockPath = (id: string): string => `blocos/${id}.json`
 /** The id a part or a block is named by. */
@@ -64,6 +64,8 @@ export interface LocalState {
   used: Record<string, { where: string; undo?: string }>
   woke: Record<string, { hold: string; woke: Woke }>
   stopped?: Woke
+  /** The lowest number the next id may take: a version that lost a conflict may have ids no part of the folder tells of, and it may come back. */
+  floor?: number
 }
 export const emptyLocal = (): LocalState => ({ rev: 0, used: {}, woke: {} })
 
@@ -122,7 +124,7 @@ function sorted(v: unknown): unknown {
 }
 /** The text of a part: the same value gives the same text. */
 export const render = (part: Raw): string => `${JSON.stringify(sorted(part), null, 2)}\n`
-const same = (a: unknown, b: unknown): boolean => a === b || JSON.stringify(sorted(a)) === JSON.stringify(sorted(b))
+export const same = (a: unknown, b: unknown): boolean => a === b || JSON.stringify(sorted(a)) === JSON.stringify(sorted(b))
 
 const kindOf = (id: string): Kind | undefined => {
   const letters = /^([a-z]+)\d/.exec(id)?.[1]
@@ -132,7 +134,7 @@ const kindOf = (id: string): Kind | undefined => {
 /** A key after every other one, for an item that has none: it was written after a list that has them. */
 const NO_KEY = '~'
 const keyOf = (raw: Raw | undefined): string => { const k = own(raw, 'order'); return isOrderKey(k) ? k : NO_KEY }
-const inOrder = (raw: ReadonlyMap<string, Raw>) => (a: string, b: string): number => compare(keyOf(raw.get(partPath(a))), keyOf(raw.get(partPath(b)))) || byId(a, b)
+export const inOrder = (raw: ReadonlyMap<string, Raw>) => (a: string, b: string): number => compare(keyOf(raw.get(partPath(a))), keyOf(raw.get(partPath(b)))) || byId(a, b)
 
 /** The value with only the keys the schema knows, at every level: an unknown one stays in the part and is not shown. */
 function known(schema: z.ZodTypeAny, value: unknown): unknown {
@@ -281,6 +283,13 @@ function highestNumber(parts: ReadonlyMap<string, string>, raw: ReadonlyMap<stri
   return top
 }
 
+/** The highest number an id of this one part carries, whether it can be read or not. */
+export function highestIn(path: string, text: string): number {
+  let part: unknown
+  try { part = JSON.parse(text) } catch { /* its ids are looked for in the text */ }
+  return highestNumber(new Map([[path, text]]), isObject(part) ? new Map([[path, part]]) : new Map())
+}
+
 /**
  * The issue the parts make, in today's structures; undefined when `registro.json`, the last to be written, is not there. Tolerant:
  * what it cannot take is in `problems` and hides nothing else. `id` is the name of the issue's folder.
@@ -413,7 +422,7 @@ export function mount(id: string, parts: ReadonlyMap<string, string>, local: Loc
   const by = docStamp?.updatedBy ?? issue.openedBy
   const doc: ItemsDoc = {
     ...emptyItems({ at: docStamp?.updated ?? issue.created, by, byName: docStamp?.updatedByName ?? (docStamp?.updatedBy ? by : issue.openedByName) }),
-    ...lists, workflow, ...(wf ? { wf } : {}), rev: local.rev, next: Math.max(floor, highestNumber(parts, raw) + 1), ...(local.stopped ? { stopped: local.stopped } : {}),
+    ...lists, workflow, ...(wf ? { wf } : {}), rev: local.rev, next: Math.max(floor, local.floor ?? 1, highestNumber(parts, raw) + 1), ...(local.stopped ? { stopped: local.stopped } : {}),
   }
   return {
     issue, description, doc, blocks, names, elsewhere, raw, local, problems: [...problems.values()].sort((a, b) => compare(a.path, b.path)),

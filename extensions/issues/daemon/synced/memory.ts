@@ -3,6 +3,7 @@
 // passes through memory when a list asks for it, or while that file does not have it yet (`late`).
 import type { Row, Stamps, Which } from './index-file.ts'
 import type { IssueLocal } from './local.ts'
+import type { Waiting } from './conflicts.ts'
 import type { View } from './view.ts'
 import type { PartProblem } from '../../parts-rules.ts'
 import { canReturn, IssueError, parseIssueRef, quoted, type IssueFinder } from '../../rules.ts'
@@ -30,6 +31,8 @@ export class IssueMemory {
   private readonly byChannel = new Map<string, Set<string>>()
   private readonly late = new Map<string, Summary>()
   private closed = 0
+  /** What waits for the person to choose between two versions, by issue. This machine's, found again at every start: it is put on the summaries as they leave, and no index has it. */
+  readonly waiting = new Map<string, Waiting>()
   /** Which of the two files does not say what is here. */
   readonly unsaved = new Set<Which>()
   private readonly o: { now: () => Date; log: (m: string) => void; ask?: StoreOptions['ask'] }
@@ -95,6 +98,7 @@ export class IssueMemory {
 
   drop(id: string): boolean {
     const was = this.forget(id)
+    this.waiting.delete(id)
     if (was) this.unsaved.add(was.open ? 'open' : 'closed')
     return was !== undefined
   }
@@ -188,7 +192,15 @@ export class IssueMemory {
   })
 
   /** The summary as it leaves the store: a paused issue says whether it may come back now, and one stopped with nothing on the record when its owner is asked. Never stored. */
-  readonly shown = (stored: Summary): Summary => {
+  readonly shown = (stored: Summary): Summary => this.dressed(this.counted(stored))
+
+  /** With the choices that wait for the person among what waits for her, also in an issue that is paused or closed: nobody else can tell her. */
+  private readonly counted = (s: Summary): Summary => {
+    const w = this.waiting.get(s.id)
+    return w ? { ...s, withYou: s.withYou + w.count, choices: w.count, askSince: s.askSince !== undefined && s.askSince < w.since ? s.askSince : w.since } : s
+  }
+
+  private readonly dressed = (stored: Summary): Summary => {
     const s = stored.hold?.issue === undefined ? stored : { ...stored, hold: this.waitNow(stored.hold) }
     if (s.pause) return { ...s, pause: { ...s.pause, canReturn: canReturn(s.pause, this.isClosed, this.o.now().getTime()) } }
     const stopped = this.entries.get(s.id)?.open?.watch?.stopped
@@ -201,16 +213,16 @@ export class IssueMemory {
     const read = picked.needsClosed ? await readClosed() : undefined
     // From here on nothing awaits: the open and the closed are taken in the same instant, whatever an act did meanwhile.
     for (const [id, { open }] of this.entries) {
-      if (open) { picked.take(open.summary, open.haystack); continue }
+      if (open) { picked.take(this.counted(open.summary), open.haystack); continue }
       const summary = read && (this.late.get(id) ?? read.get(id))
-      if (summary) picked.take(summary, haystackOf(summary))
+      if (summary) picked.take(this.counted(summary), haystackOf(summary))
     }
     if (!read) picked.counts.closed = picked.openOnly ? 0 : this.closed
-    return picked.page(this.shown)
+    return picked.page(this.dressed)
   }
 
   followersOpen(workflow: string): Summary[] {
-    return this.openSummaries().filter((s) => s.wfFrom?.includes(workflow)).sort(byNewest)
+    return this.openSummaries().filter((s) => s.wfFrom?.includes(workflow)).map(this.counted).sort(byNewest)
   }
   async followersClosed(workflow: string, readClosed: ReadClosed): Promise<number> {
     const read = await readClosed()

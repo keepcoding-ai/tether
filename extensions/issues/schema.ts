@@ -19,6 +19,8 @@ export const DELIVERABLE_STATES = ['planned', 'delivered', 'approved', 'returned
 export const STAGES = ['planning', 'impeded', 'doing', 'presenting', 'closed'] as const
 /** The two pauses: `suspended` stays in sight (marked), `hibernated` leaves the default list and counts. */
 export const PAUSES = ['suspended', 'hibernated'] as const
+/** Between two versions of a part: `keep` the one in the folder, `take` the one written here, `join` a text the person writes from both. */
+export const CHOICES = ['keep', 'take', 'join'] as const
 /** What of the machine an impediment may wait for. */
 export const RESOURCES = ['memory', 'disk', 'internet'] as const
 
@@ -374,6 +376,8 @@ export const Summary = z.object({
    * on there being a pane to ask. Absent when there is nothing to ask, or nobody.
    */
   ask: z.object({ at: At, calls: z.number().int().min(1).optional() }).optional(),
+  /** How many versions written on this machine lost to another one's and wait for the person to choose; they are in `withYou` too, and in `askSince`. Put in as the summary leaves the store, never stored: only this machine has them. */
+  choices: z.number().int().min(1).optional(),
 })
 
 /**
@@ -552,6 +556,10 @@ export const ARGS = {
   /** Request only: the person saw that an agent changed the vision, or puts it back as it was. `at`: the `visionChange.at` she was looking at. */
   'vision-seen': z.object({ issue: Ref, at: At }).strict(),
   'vision-restore': z.object({ issue: Ref, at: At }).strict(),
+  /** Request only: the choices between two versions of a part that wait for the person (conflict-rules.ts). */
+  conflicts: z.object({ issue: Ref }).strict(),
+  /** Request only: the person chose. `conflict` and `shown` as `conflicts` gave them; `text`: what she wrote from both, with `join`. */
+  choose: z.object({ issue: Ref, conflict: z.string(), choice: z.enum(CHOICES), shown: z.string(), text: z.string().optional() }).strict(),
   link: z.object({ issue: Ref, item: ItemId.optional() }).strict(),
   /** Request only: the person's word about the issue, or an item of it (an attachment by its key), straight to an agent's pane. */
   discuss: z.object({ issue: Ref, item: z.string().optional(), agent: z.string(), text: z.string().optional() }).strict(),

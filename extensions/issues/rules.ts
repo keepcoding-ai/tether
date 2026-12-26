@@ -45,6 +45,8 @@ export type IssueErrorCode =
   | 'no-reason' | 'bad-filter' | 'not-paused'
   /** The vision changed again after the change the person was looking at. */
   | 'vision-changed-again'
+  /** Two versions of one part: the one in the folder changed after it was shown; the choice is made, or never was. */
+  | 'conflict-changed' | 'no-conflict'
   /** Attachments and blocks: a secret's name, a name that is no file name, nothing at the path, a file that is not there, content that does not fit. */
   | 'secret-file' | 'bad-name' | 'no-source' | 'no-attachment' | 'other-file' | 'bad-content' | 'empty-content' | 'too-large'
   /** Workflows: no shared one with that name or id, a name already taken, a text that does not read as a workflow, workflows off the record, a deviation by who is not the owner. */
@@ -190,6 +192,8 @@ export type Act =
   | 'resolve' | 'reopen-question' | 'pass' | 'deliver' | 'approve' | 'return' | 'block' | 'attach' | 'detach' | 'workflow' | 'deviate' | 'use' | 'edit-used' | 'unuse' | 'end-used' | 'reuse'
   /** The tether called the owner to review an impediment (hold-watch.ts). */
   | 'call'
+  /** The person chose between two versions of a part, changed on two machines (conflict-rules.ts). */
+  | 'choose'
 
 export const entryOf = (stamp: Stamp, act: Act, text: string, item?: string): ActivityEntry =>
   ({ at: stamp.at, by: stamp.by, byName: stamp.byName, act, ...(item ? { item } : {}), text })
@@ -565,7 +569,7 @@ export function openWorkLines(work: OpenWork): string[] {
 
 export const NOTICE_WORDS_MAX = 600
 /** The acts that wake the owner, and the one that wakes an agent the issue is for; so does an entry that says a step now waits for a question (`waits`). */
-const OWNER_ACTS: ReadonlySet<string> = new Set<Act>(['resolve', 'approve', 'return', 'owner', 'describe', 'close', 'reopen', 'suspend', 'hibernate', 'resume', 'workflow'])
+const OWNER_ACTS: ReadonlySet<string> = new Set<Act>(['resolve', 'approve', 'return', 'owner', 'describe', 'close', 'reopen', 'suspend', 'hibernate', 'resume', 'workflow', 'choose'])
 const TO_ACTS: ReadonlySet<string> = new Set<Act>(['deliver'])
 
 /** The person edits one thing of the plan, the deadline of an impediment (`movesDeadline` of item-rules.ts), and the owner works by it. */

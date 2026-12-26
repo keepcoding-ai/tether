@@ -326,6 +326,7 @@ export function defaultRead(doc: IssueDocument, channel?: string, extras: ReadEx
   const waiting = doc.deliverables.filter((d) => d.state === 'planned' || d.state === 'parked').length
   const out = [
     ...withChannel(header(doc, extras), channel),
+    ...choiceLines(doc.summary),
     ...listed('Espera pela pessoa (perguntas)', open, (q) => questionLine(q, false, held)),
     ...listed(`Entregues, ${doc.summary.to === 'user' ? 'esperando a conferência dela' : 'esperando quem recebe'}`, delivered, (d) => deliverableLine(d, false)),
     ...listed('Devolvidos (refazer)', returned, (d) => deliverableLine(d, false)),
@@ -339,13 +340,18 @@ export function defaultRead(doc: IssueDocument, channel?: string, extras: ReadEx
   return out.join('\n')
 }
 
+/** What only the person can settle between two machines: the agent knows of it, and goes on. */
+const choiceLines = ({ choices = 0 }: Summary): string[] => (choices === 0 ? [] : [
+  `Espera a escolha da pessoa: ${say(choices, 'versão escrita nesta máquina perdeu', 'versões escritas nesta máquina perderam')} para a de outra máquina. Só ela escolhe, na tela da issue; até lá vale o que está aqui, e o trabalho segue.`,
+])
+
 /** The whole document as text (`all`). */
 export function fullRead(doc: IssueDocument, channel?: string, extras: ReadExtras = {}): string {
   const s = doc.summary
   const text = bodyOf(doc.description).trim()
   const part = (title: string, section: List): string => `${title}:\n${sectionText(doc, section, true, extras)}`
   return [
-    ...withChannel(header(doc, extras).slice(0, extras.pause ? 3 : 2), channel), ...visionLines(doc, true), ...visionChangeLines(doc.visionChange, s.toName, true), ...text !== '' ? [`Descrição:\n${text}`] : [],
+    ...withChannel(header(doc, extras).slice(0, extras.pause ? 3 : 2), channel), ...choiceLines(s), ...visionLines(doc, true), ...visionChangeLines(doc.visionChange, s.toName, true), ...text !== '' ? [`Descrição:\n${text}`] : [],
     part(`Perguntas (${doc.questions.length})`, 'questions'), part(`Plano (${doc.plan.length})`, 'plan'),
     part(`Itens da pessoa (${doc.yours.length})`, 'yours'), part(`Entregáveis (${doc.deliverables.length})`, 'deliverables'),
     ...workflowLines(doc, extras, true),

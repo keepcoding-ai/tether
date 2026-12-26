@@ -445,7 +445,7 @@ describe('the requests of the screen', () => {
     registerIssueRequests(reqApi as never, Promise.resolve(ctx))
     assert.deepEqual([...handlers.keys()].sort(), ISSUE_REQUESTS.map(([n]) => n).sort())
     // Passing a check is the agents' alone: the screen has no request for it.
-    assert.deepEqual([...handlers.keys()].sort(), [...ISSUE_VERBS.map((v) => v.name).filter((n) => n !== 'pass'), 'activity', 'seen', 'vision-seen', 'vision-restore', 'path', 'discuss', 'desk-rehome'].sort())
+    assert.deepEqual([...handlers.keys()].sort(), [...ISSUE_VERBS.map((v) => v.name).filter((n) => n !== 'pass'), 'activity', 'seen', 'vision-seen', 'vision-restore', 'conflicts', 'choose', 'path', 'discuss', 'desk-rehome'].sort())
 
     await call('create', { title: 'A', plan: 'um\ndois', deliverables: [{ text: 'o pdf', passlist: ['abra'] }] })
     const doc = await ask('read', { issue: 1 })
