@@ -4,7 +4,13 @@ import assert from 'node:assert/strict'
 import { readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
+import { channelsReady } from '../../extensions/channels/daemon.ts'
+import { extensions as daemonIndex } from '../../extensions/index.daemon.ts'
+import { issuesReady } from '../../extensions/issues/daemon.ts'
 import { manifest, TRAVEL_KEY } from '../../extensions/issues/manifest.ts'
+import { openWorkflows } from '../../extensions/issues/daemon/workflows.ts'
+import { fsIo } from '../../src/daemon/ext-io.ts'
+import { DaemonExtensionHost } from '../../src/daemon/ext-host.ts'
 import { machine, type Machine } from './synced-machine.ts'
 import { oldStore, printOf } from './issues-migrate-rig.ts'
 import { ANA, GUGA } from './issues-store-kits.ts'
@@ -257,5 +263,79 @@ describe('two machines', () => {
     await tb.stop()
     assert.equal(await printOf(join(b.home, 'issues')), print)
     assert.ok((await readdir(join(b.folder, 'registros'))).length === 3)
+  })
+})
+
+describe('an older tether wrote in today\'s record afterwards', () => {
+  test('what both changed waits for her, an issue and a workflow, and what she chooses stays chosen', async () => {
+    const m = await home('machine-a')
+    const t = tether(m, { on: true })
+    const { issues } = await t.ask('list')
+    const id = issues.find((s: any) => s.title === 'Deploy').id
+    await t.ask('set', { issue: id, title: 'Deploy novo' })
+    await t.ask('workflow', { op: 'save', text: '# Obra\ncomo se faz\n- medir' })
+    const wf = (await t.ask('workflow', { op: 'list' })).data.workflows[0].id
+    await t.stop()
+
+    const old = await oldStore(m.home, { seed: 900, hour: 20 })
+    await old.actOnIssue(id, ANA, ({ issue }, stamp) => ({ issue: { ...issue, title: 'Deploy antigo', updated: stamp.at, updatedBy: stamp.by, updatedByName: stamp.byName }, entries: [{ at: stamp.at, by: stamp.by, byName: stamp.byName, act: 'edit', text: 'mudou o título' }] as never }))
+    await old.create({ title: 'Do antigo', person: GUGA }, ANA)
+    await old.dispose()
+    await openWorkflows({ io: fsIo, home: m.home }).save({ id: wf, name: 'Obra', line: 'como se faz', rules: ['pintar'] }, ANA)
+
+    const again = tether(m, { on: true })
+    assert.deepEqual(await titles(again), ['Deploy novo', 'Do antigo', 'Tela'])
+    assert.deepEqual([(await again.state()).late!.entered.length, (await again.state()).late!.changed, (await again.state()).late!.choices], [1, [id], 2])
+    for (const [ref, words] of [[id, 'Deploy antigo'], [wf, 'pintar']] as const) {
+      const { conflicts } = await again.ask('conflicts', { issue: ref })
+      assert.equal(conflicts.length, 1, ref)
+      assert.match(JSON.stringify(conflicts[0]), new RegExp(words))
+      await again.ask('choose', { issue: ref, conflict: conflicts[0].id, shown: conflicts[0].shown, choice: 'take' })
+      assert.deepEqual((await again.ask('conflicts', { issue: ref })).conflicts, [])
+    }
+    assert.deepEqual(await titles(again), ['Deploy antigo', 'Do antigo', 'Tela'])
+    await again.stop()
+    const last = tether(m, { on: true })
+    assert.deepEqual(await titles(last), ['Deploy antigo', 'Do antigo', 'Tela'])
+    for (const ref of [id, wf]) assert.deepEqual((await last.ask('conflicts', { issue: ref })).conflicts, [])
+    assert.deepEqual((await last.ask('workflow', { op: 'read', shared: wf })).data.workflow.rules, ['pintar'])
+    await last.stop()
+  })
+})
+
+describe('with the other extensions, in the daemon host of tetherd', () => {
+  const on = { extensions: { issues: { travel: true } } }
+  const run = (home: string, settings: Record<string, unknown>): DaemonExtensionHost => {
+    const host = new DaemonExtensionHost({ home, log: () => {}, extensions: daemonIndex.filter((e) => ['issues', 'channels', 'boards'].includes(e.manifest.id)), enabled: ['issues', 'boards'], settings: { get: () => settings } })
+    host.activate()
+    host.emitStarted()
+    return host
+  }
+
+  test('the room of an issue goes by its name, the boards list through the door, and the channel hears of the question cited', async () => {
+    const { home: dir } = machine('unused')
+    const before = run(dir, {})
+    const made = await (await channelsReady()!).create('user', { name: 'sala-da-obra' })
+    assert.ok(made.ok)
+    before.dispose()
+    const s = await oldStore(dir)
+    const { issue } = await s.create({ title: 'Com sala', person: GUGA, channel: made.channel.id }, ANA)
+    await s.dispose()
+
+    const host = run(dir, on)
+    assert.deepEqual(host.failed, [])
+    const door = await issuesReady()!
+    const [summary] = (await door.list()).issues
+    assert.deepEqual([summary!.title, summary!.channel, summary!.away], ['Com sala', made.channel.id, undefined])
+    const folder = join(dir, 'sync', 'extensions', 'issues', 'registros', issue.id)
+    const texts = await Promise.all((await readdir(folder, { recursive: true, withFileTypes: true })).filter((e) => e.isFile()).map((e) => readFile(join(e.parentPath, e.name), 'utf8')))
+    assert.ok(texts.some((t) => t.includes('sala-da-obra')))
+    const heard: string[] = []
+    door.onChange((e) => heard.push(e.id))
+    await door.set({ issue: issue.id, tags: ['nova'] })
+    assert.deepEqual(heard, [issue.id])
+    host.dispose()
+    assert.equal(issuesReady(), undefined)
+    await new Promise((r) => setTimeout(r, 200))
   })
 })

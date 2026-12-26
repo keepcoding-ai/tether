@@ -52,7 +52,10 @@ describe('who asks', () => {
     let end!: () => void
     const r = rig([async (o) => { o.onProgress!({ phase: 'build', done: 3, total: 9 }); await new Promise<void>((y) => { end = y }); return done() }], { waitMs: 20 })
     r.travel.start()
-    await assert.rejects(r.which(), (e: { code: string; message: string }) => e.code === 'moving' && /^as issues estão sendo levadas .*\(3 de 9 neste passo\); nada foi feito\. Repita daqui a pouco$/.test(e.message))
+    await assert.rejects(r.which(), (e: { code: string; message: string }) => e.code === 'moving' && /^as issues estão sendo levadas .*\(3 de 9 neste passo\); nada foi feito\. Na primeira vez isso pode levar alguns minutos: repita daqui a pouco$/.test(e.message))
+    // The screen hears it in the first moments, not at the end.
+    await wait(30)
+    assert.deepEqual(r.events[0], { record: 'none', moving: true, phase: 'build', done: 3, total: 9, waiting: 0 })
     end()
     await wait(10)
     assert.equal(await r.which(), 'new')

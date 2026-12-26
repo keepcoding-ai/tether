@@ -1,5 +1,5 @@
 // The issues' record in the folder that travels between machines (`api.synced`): the same `IssuesStore`, over one small file for each
-// thing that is changed on its own. Not wired yet: daemon.ts opens ../store.ts.
+// thing that is changed on its own. Opened by daemon.ts once the issues travel (../travel.ts); ../store.ts otherwise.
 //
 //   registros/<id>/registro.json, partes/, blocos/, anexos/, atividade/<machine>.jsonl     travels (parts-rules.ts, files.ts)
 //   numeros/<block>.json                                                                  travels: who gives which numbers (numbers.ts)

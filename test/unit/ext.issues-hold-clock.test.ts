@@ -12,7 +12,7 @@ import type { SlotState } from '../../src/daemon/protocol.ts'
 import { CHECK_MS, createHoldClock, diskOf, RAISE_MS, type HoldClock } from '../../extensions/issues/daemon/hold-clock.ts'
 import { createNotifier } from '../../extensions/issues/daemon/notify.ts'
 import * as ops from '../../extensions/issues/daemon/ops.ts'
-import { openIssuesStore } from '../../extensions/issues/daemon/store.ts'
+import { openIssuesStore, todayOnly, TRAVELS } from './issues-record.ts'
 import type { HoldArgs, IssueEvent, PlanItem, Summary } from '../../extensions/issues/schema.ts'
 
 const homes: string[] = []
@@ -232,7 +232,8 @@ describe('a restart', () => {
     const id = await impeded(a, 'A', [DATE('3h')])
     const onDisk: (number | undefined)[] = []
     w.onSend = async () => {
-      onDisk.push((JSON.parse(await fsIo.readText(join(w.home, 'issues', id, 'items.json'))) as { plan: PlanItem[] }).plan[0]!.hold!.woke?.n)
+      onDisk.push(TRAVELS ? (JSON.parse(await fsIo.readText(join(w.home, 'issues-local', 'issues', `${id}.json`))) as { woke: Record<string, { woke: { n: number } }> }).woke.p1?.woke.n
+        : (JSON.parse(await fsIo.readText(join(w.home, 'issues', id, 'items.json'))) as { plan: PlanItem[] }).plan[0]!.hold!.woke?.n)
       throw new Error('o tether caiu')
     }
     await a.advance(3 * HOUR)
@@ -494,7 +495,7 @@ describe('no owner, or one that does not answer', () => {
 
   test('a record that refuses the call calls nobody and is not tried in a loop', async () => {
     const fail = { on: false }
-    const b = await boot(await world(), { io: { writeTextAtomic: async (path, text) => { if (fail.on && path.endsWith('items.json')) throw new Error('disco cheio'); await fsIo.writeTextAtomic(path, text) } } })
+    const b = await boot(await world(), { io: { writeTextAtomic: async (path, text) => { if (fail.on && /items\.json$|issues-local.issues.[^\\/]+\.json$/.test(path)) throw new Error('disco cheio'); await fsIo.writeTextAtomic(path, text) } } })
     await impeded(b, 'A', [DATE('1h')])
     fail.on = true
     await b.advance(HOUR + 9 * MIN)
@@ -600,7 +601,7 @@ describe('what the document says of the asking', () => {
     await b.stop()
   })
 
-  test('after a restart the first list already says the hour, with no issue\'s file open and the date of the first run kept', async () => {
+  test('after a restart the first list already says the hour, with no issue\'s file open and the date of the first run kept', todayOnly, async () => {
     const w = await world()
     const a = await boot(w)
     const { summary: { id } } = await ops.createIssue(a.ctx, ANA, { title: 'A', owner: 'a1', plan: '> um\ndois' })

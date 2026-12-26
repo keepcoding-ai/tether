@@ -177,7 +177,7 @@ export function openTravel(o: TravelOptions): Travel {
 
   function refusal(): IssueError {
     if (disposed) return new IssueError('moving', 'o registro das issues foi fechado; nada foi feito. Repita quando o tether voltar')
-    if (moving || !failure) return new IssueError('moving', `as issues estão sendo levadas para a pasta que viaja entre as máquinas${progress && progress.total > 0 ? ` (${progress.done} de ${progress.total} neste passo)` : ''}; nada foi feito. Repita daqui a pouco`)
+    if (moving || !failure) return new IssueError('moving', `as issues estão sendo levadas para a pasta que viaja entre as máquinas${progress && progress.total > 0 ? ` (${progress.done} de ${progress.total} neste passo)` : ''}; nada foi feito. Na primeira vez isso pode levar alguns minutos: repita daqui a pouco`)
     return new IssueError('moving', `as issues estão sendo levadas para a pasta que viaja entre as máquinas, e isso parou no meio: ${failure.words}. Nada foi feito e nada se perdeu; o tether tenta de novo sozinho ${failure.next ? `em ${whenWords(failure.next)}` : 'no próximo início'}. Repita depois disso`)
   }
 

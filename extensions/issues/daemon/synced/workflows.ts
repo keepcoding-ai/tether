@@ -1,5 +1,5 @@
-// The shared workflows in the folder that travels between machines (`api.synced`): the same `Workflows`, one file each. Not wired yet:
-// daemon.ts opens ../workflows.ts.
+// The shared workflows in the folder that travels between machines (`api.synced`): the same `Workflows`, one file each. Opened by
+// daemon.ts once the issues travel (../travel.ts); ../workflows.ts otherwise.
 //
 //   workflows/<id>.json   { v, id, name, line, rules, maquina, updated, updatedBy, updatedByName, updatedIn, removed?, antes? }
 //
