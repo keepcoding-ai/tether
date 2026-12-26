@@ -274,6 +274,7 @@ function pill(s: Summary): HTMLElement[] {
   }
   if (a.q > 0) one(a.q, icon('question'))
   if (a.d > 0) one(a.d, packageMark())
+  if (a.c) one(a.c, icon('columns'))
   return out
 }
 
@@ -349,7 +350,7 @@ function bindIssue(r: Row, item: IssueItem, env: RowEnv): void {
   const resolving = env.box(item.id) !== undefined
   const resWord = item.you && !item.closed && !resolving ? (s.questions > 0 ? 'Responder' : s.delivered > 0 ? 'Conferir' : '') : ''
   const tabbed = env.tabOpen(item.id)
-  const sig = [item.key, item.you, item.closed, picked, tabbed, resWord, s.number, s.title, s.questions, s.delivered, say.lead, say.text, say.file ?? '', say.item ?? '', value.text, value.tip, showState ? state : '', owner.key, termsSig, momentOf(s, now)].join('\u0001')
+  const sig = [item.key, item.you, item.closed, picked, tabbed, resWord, s.number, s.title, s.questions, s.delivered, s.choices ?? 0, say.lead, say.text, say.file ?? '', say.item ?? '', value.text, value.tip, showState ? state : '', owner.key, termsSig, momentOf(s, now)].join('\u0001')
   if (r._sig === sig) return
   r._sig = sig
   r.dataset.id = item.id
@@ -374,7 +375,7 @@ function bindIssue(r: Row, item: IssueItem, env: RowEnv): void {
   setTitle(title!, spoken)
   if (title!.getAttribute('aria-label') !== spoken) title!.setAttribute('aria-label', spoken)
   // The pill: what waits for the person, by kind.
-  const askSig = `${s.questions}|${s.delivered}`
+  const askSig = `${s.questions}|${s.delivered}|${s.choices ?? 0}`
   if (r._ask !== askSig) {
     r._ask = askSig
     const marks = pill(s)

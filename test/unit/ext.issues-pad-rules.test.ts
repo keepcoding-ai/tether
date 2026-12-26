@@ -176,6 +176,10 @@ test('the cut by age keeps the oldest N, shown in the order the group already ha
 test('the words of a row: the ask first, else what is stuck or goes on', () => {
   assert.equal(askWords(asksOf(issue({ questions: 2, delivered: 1 }))), '2 perguntas e 1 entrega')
   assert.equal(askWords(asksOf(issue({ questions: 1 }))), '1 pergunta')
+  assert.equal(askWords(asksOf(issue({ choices: 2 }))), '2 versões para escolher')
+  assert.equal(askWords(asksOf(issue({ questions: 1, delivered: 2, choices: 1 }))), '1 pergunta, 2 entregas e 1 versão para escolher')
+  assert.deepEqual(sayOf(issue({ withYou: 2, choices: 2, delivered: 1, to: 'rita', toName: 'Rita' }), NOW), { lead: '', text: '2 versões para escolher' }, 'the delivery is for Rita to check')
+  assert.deepEqual(sayOf(issue({ withYou: 3, choices: 2, questions: 1, question: 'Qual ícone?' }), NOW), { lead: 'Pergunta', text: 'Qual ícone?' })
   assert.deepEqual(sayOf(issue({ withYou: 1, questions: 1, question: 'Qual ícone?' }), NOW), { lead: 'Pergunta', text: 'Qual ícone?' })
   assert.deepEqual(sayOf(issue({ withYou: 1, delivered: 2 }), NOW), { lead: 'Entrega', text: '2 para conferir' })
   assert.deepEqual(sayOf(issue({ withYou: 1, delivered: 1 }), NOW), { lead: 'Entrega', text: 'uma para conferir' })
@@ -238,6 +242,7 @@ test('the strip and the bar: how many wait, and when the strip shows', () => {
   assert.equal(s.text, '2 esperam você · 1 pergunta · 3 entregas')
   assert.equal(stripOf([issue({ withYou: 1, questions: 1 })]).text, '1 espera você · 1 pergunta')
   assert.equal(stripOf([issue()]).text, '')
+  assert.equal(stripOf([issue({ withYou: 2, choices: 2 }), issue({ withYou: 1, questions: 1 })]).text, '2 esperam você · 1 pergunta · 2 versões para escolher')
   assert.equal(contextOf(0), '')
   assert.equal(contextOf(1), '1 espera você')
   assert.equal(contextOf(4), '4 esperam você')

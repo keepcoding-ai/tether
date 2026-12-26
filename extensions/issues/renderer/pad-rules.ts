@@ -5,7 +5,7 @@
 import { EXTERNAL_HINT, openHint, type LinkHow } from '../../../app/renderer/link-gesture-rules.ts'
 import type { Summary } from '../schema.ts'
 import { newerSummary } from './doc-rules.ts'
-import { waitingPause } from './view-rules.ts'
+import { choicesText, waitingPause } from './view-rules.ts'
 import { BLOCKED_ISSUES, PAUSE_MANY, PROP_LABEL, STAGE_MANY, TAG_WORD, STAGE_NAME, PAUSE_NAME, WITH_BLOCKED_STEP } from '../words.ts'
 
 export const DAY = 864e5
@@ -318,11 +318,13 @@ export function cutOldest<T>(items: readonly T[], keep: number, expanded: boolea
 
 // ---- a row ---------------------------------------------------------------------------------
 
-export interface Asks { q: number; d: number }
-export const asksOf = (s: Pick<Summary, 'questions' | 'delivered'>): Asks => ({ q: s.questions, d: s.delivered })
-/** "2 perguntas e 1 entrega" (the pill's words). */
+/** `c`: the versions of another machine to choose from. */
+export interface Asks { q: number; d: number; c?: number }
+export const asksOf = (s: Pick<Summary, 'questions' | 'delivered' | 'choices'>): Asks => ({ q: s.questions, d: s.delivered, c: s.choices ?? 0 })
+/** "2 perguntas, 1 entrega e 2 versões para escolher" (the pill's words). */
 export function askWords(a: Asks): string {
-  return [a.q > 0 ? plural(a.q, 'pergunta', 'perguntas') : '', a.d > 0 ? plural(a.d, 'entrega', 'entregas') : ''].filter(Boolean).join(' e ')
+  const said = [a.q > 0 ? plural(a.q, 'pergunta', 'perguntas') : '', a.d > 0 ? plural(a.d, 'entrega', 'entregas') : '', choicesText({ choices: a.c })].filter(Boolean)
+  return said.length > 1 ? `${said.slice(0, -1).join(', ')} e ${said.at(-1)}` : said[0] ?? ''
 }
 
 export interface Say {
@@ -338,6 +340,8 @@ export interface Say {
  */
 export function sayOf(s: Summary, now: number): Say {
   if (s.stage === 'closed') return { lead: '', text: outcomeOf(s) }
+  // What waits is only the choice between versions: a delivery somebody else checks is not hers to be told of.
+  if (s.withYou > 0 && s.withYou === s.choices) return { lead: '', text: choicesText(s) }
   if (s.withYou > 0) {
     if (s.questions > 0 && s.question) return { lead: 'Pergunta', text: s.question }
     if (s.delivered > 0 && s.delivery) return { lead: 'Entrega', text: s.delivery.text, ...(s.delivery.file ? { file: s.delivery.file } : { item: s.delivery.id }) }
@@ -431,16 +435,16 @@ export function rowAt(tops: readonly number[], px: number): number {
 
 /** The issue counts as "waits for you" for the pad's strip and the rail's number: open, not hibernated, something for the person. One rule for both. */
 export const waitsForYou = (s: Summary): boolean => s.withYou > 0 && s.stage !== 'closed' && s.pause?.kind !== 'hibernated'
-export interface Strip { n: number; q: number; d: number; text: string }
+export interface Strip { n: number; q: number; d: number; c: number; text: string }
 /** "3 esperam você · 2 perguntas · 1 entrega"; empty when nobody waits. */
 export function stripOf(items: Iterable<Summary>): Strip {
-  let n = 0, q = 0, d = 0
-  for (const s of items) { if (waitsForYou(s)) n++; q += s.questions; d += s.delivered }
-  return { n, q, d, text: stripWords(n, q, d) }
+  let n = 0, q = 0, d = 0, c = 0
+  for (const s of items) { if (waitsForYou(s)) n++; q += s.questions; d += s.delivered; c += s.choices ?? 0 }
+  return { n, q, d, c, text: stripWords(n, q, d, c) }
 }
 /** The strip's words from the counts (the pad keeps them per event, so it never scans the list for them). */
-export const stripWords = (n: number, q: number, d: number): string =>
-  n === 0 ? '' : `${n} ${n === 1 ? 'espera' : 'esperam'} você${q ? ` · ${plural(q, 'pergunta', 'perguntas')}` : ''}${d ? ` · ${plural(d, 'entrega', 'entregas')}` : ''}`
+export const stripWords = (n: number, q: number, d: number, c = 0): string =>
+  n === 0 ? '' : `${n} ${n === 1 ? 'espera' : 'esperam'} você${q ? ` · ${plural(q, 'pergunta', 'perguntas')}` : ''}${d ? ` · ${plural(d, 'entrega', 'entregas')}` : ''}${c ? ` · ${choicesText({ choices: c })}` : ''}`
 /** The strip shows when someone waits and the first group does not already say it (the default view). */
 export const stripShows = (n: number, by: By, filtering: boolean, inner: boolean): boolean => n > 0 && !inner && !(by === 'moment' && !filtering)
 /** The bar's context: "3 esperam você" (nothing at zero). */

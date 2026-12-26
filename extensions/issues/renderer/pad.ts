@@ -236,7 +236,7 @@ export class IssuesPad implements PadView {
   private loaded = false
   private loading = false
   private readonly pending = new Map<string, Summary | undefined>()
-  private tally = { n: 0, q: 0, d: 0 }
+  private tally = { n: 0, q: 0, d: 0, c: 0 }
   /** What the order of an issue depends on, to know when an event moves it. */
   private readonly sigs = new Map<string, string>()
   /** How many closed issues there are (a count from the daemon, not a list). */
@@ -550,13 +550,14 @@ export class IssuesPad implements PadView {
   }
 
   private retally(): void {
-    this.tally = { n: 0, q: 0, d: 0 }
+    this.tally = { n: 0, q: 0, d: 0, c: 0 }
     for (const s of this.open.values()) this.count(s, 1)
   }
   private count(s: Summary, sign: 1 | -1): void {
     if (waitsForYou(s)) this.tally.n += sign
     this.tally.q += sign * s.questions
     this.tally.d += sign * s.delivered
+    this.tally.c += sign * (s.choices ?? 0)
   }
 
   /** What decides where an issue stands in the list: a change of it moves the issue; any other change redraws only its row. */
@@ -713,11 +714,11 @@ export class IssuesPad implements PadView {
       const mkey = `${gkey}|more`
       const opened = this.moreOpen.has(mkey)
       const cut = !filt ? cutOldest(g.items, TOP, opened, (s) => this.pinned(s.id), you ? waitAt : touchedAt) : { shown: g.items, extra: 0, cut: false }
-      let q = 0, d = 0, blocked = 0
-      for (const s of g.items) { q += s.questions; d += s.delivered; if (isBlocked(s)) blocked++ }
-      const note = you ? askWords({ q, d }) || 'tudo resolvido' : this.by === 'moment' && g.key === 'stale' ? 'sem mudança há 5 dias ou mais' : ''
+      let q = 0, d = 0, c = 0, blocked = 0
+      for (const s of g.items) { q += s.questions; d += s.delivered; c += s.choices ?? 0; if (isBlocked(s)) blocked++ }
+      const note = you ? askWords({ q, d, c }) || 'tudo resolvido' : this.by === 'moment' && g.key === 'stale' ? 'sem mudança há 5 dias ou mais' : ''
       const head: GroupItem = {
-        kind: 'group', key: gkey, gkey, title: g.title, count: g.items.length, open: isOpened, you, asks: q + d, blocked, note, more: this.listCut,
+        kind: 'group', key: gkey, gkey, title: g.title, count: g.items.length, open: isOpened, you, asks: q + d + c, blocked, note, more: this.listCut,
         owner: this.by === 'owner' && g.key ? { slot: g.key, name: g.items[0]!.ownerName ?? g.key } : undefined,
       }
       items.push(head)
@@ -856,7 +857,7 @@ export class IssuesPad implements PadView {
 
   private paintChrome(): void {
     this.host.setContext(contextOf(this.tally.n))
-    if (this.mode === 'list') this.paintList(stripWords(this.tally.n, this.tally.q, this.tally.d), this.tally.n)
+    if (this.mode === 'list') this.paintList(stripWords(this.tally.n, this.tally.q, this.tally.d, this.tally.c), this.tally.n)
     else if (this.mode === 'closed') this.paintClosed()
     else { this.strip.hidden = true }
   }

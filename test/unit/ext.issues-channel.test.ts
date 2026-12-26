@@ -73,6 +73,7 @@ describe('which issue the channel shows', () => {
     assert.equal(nowText(sum('c', { now: 'x' })), 'Nada em curso.', 'no leaf doing: the header says it is idle, so does the strip')
     const doing = { planned: 0, doing: 2, blocked: 0, done: 0, parked: 0 }
     assert.equal(nowText(sum('d', { questions: 1, delivered: 2, withYou: 3 })), 'com você: 1 pergunta, 2 entregas')
+    assert.equal(nowText(sum('d', { questions: 1, choices: 2, withYou: 3 })), 'com você: 1 pergunta, 2 versões para escolher')
     assert.equal(nowText(sum('e', { to: 'rita', toName: 'Rita', delivered: 2 })), 'Rita confere 2 entregas')
     assert.equal(nowText(sum('f', { pause: { kind: 'suspended', at: at(0) } as Summary['pause'] })), 'Parada: ninguém mexe nela até voltar.')
     assert.equal(nowText(sum('g', { pause: { kind: 'hibernated', at: at(0) } as Summary['pause'] })), 'Dormindo: ninguém mexe nela até voltar.')
