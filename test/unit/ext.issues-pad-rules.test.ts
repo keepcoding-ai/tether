@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { Summary } from '../../extensions/issues/schema.ts'
 import {
-  byStep, heldRow, waitsAgain, waitAt, plainKey, searchKeyOf, daemonWords, namedNext, numberAsked, numberFirst, placeNamed, stateWord,
+  byStep, heldRow, inList, waitsAgain, waitsForYou, waitAt, plainKey, searchKeyOf, daemonWords, namedNext, numberAsked, numberFirst, placeNamed, stateWord,
   ago, askWords, asksOf, BYS, chipName, contextOf, cutOldest, DAY, groupsOf, highlight, isBlocked, isFiltering, isOpen, momentOf, monthOpen, monthsOf, nowOf, outcomeOf,
   filterEntryOf, filterMenuOf, foldAllTo, parseTerms, passes, rowAt, sayOf, since, sortGroup, topsOf, stateOf, stripOf, stripShows, flipCount, suggest, valueOf, waitedFor, TOP, withoutChips, type Filter, type FilterRow, type Names,
 } from '../../extensions/issues/renderer/pad-rules.ts'
@@ -428,4 +428,14 @@ test('an issue whose answer leaves it impeded keeps its place in "Esperam você"
   assert.equal(stateWord(stateOf(held)), 'impedida', 'the word beside the title is the real state')
   assert.deepEqual(idsIn('you', answered), [waiting[0]!.id, waiting[2]!.id])
   assert.deepEqual(idsIn('impeded', answered), [mid.id])
+})
+
+test('a closed issue with versions to choose from waits for her, and only for the choice; with none it does not', () => {
+  const shut = issue({ stage: 'closed', closedAt: iso(DAY), withYou: 1, choices: 1, questions: 2 })
+  assert.deepEqual([waitsForYou(shut), inList(shut), momentOf(shut, NOW)], [true, true, 'you'])
+  assert.equal(stripOf([shut]).text, '1 espera você · 1 versão para escolher')
+  assert.equal(sayOf(shut, NOW).text, '1 versão para escolher')
+  const done = issue({ stage: 'closed', closedAt: iso(DAY) })
+  assert.deepEqual([waitsForYou(done), inList(done)], [false, false])
+  assert.deepEqual([issue({ withYou: 1 }), issue({ withYou: 1, pause: { kind: 'hibernated', by: 'a1', byName: 'Ana', at: iso(DAY) } })].map(waitsForYou), [true, false])
 })

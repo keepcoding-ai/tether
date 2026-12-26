@@ -347,7 +347,7 @@ export interface Say {
  * A delivery says its title, and its file when it has one (the daemon takes the file off when the attachment leaves the issue), else its item.
  */
 export function sayOf(s: Summary, now: number): Say {
-  if (s.stage === 'closed') return { lead: '', text: outcomeOf(s) }
+  if (s.stage === 'closed') return { lead: '', text: choicesText(s) || outcomeOf(s) }
   // What waits is only the choice between versions: a delivery somebody else checks is not hers to be told of.
   if (s.withYou > 0 && s.withYou === s.choices) return { lead: '', text: choicesText(s) }
   if (s.withYou > 0) {
@@ -441,13 +441,20 @@ export function rowAt(tops: readonly number[], px: number): number {
 
 // ---- the strip and the bar ------------------------------------------------------------------
 
-/** The issue counts as "waits for you" for the pad's strip and the rail's number: open, not hibernated, something for the person. One rule for both. */
-export const waitsForYou = (s: Summary): boolean => s.withYou > 0 && s.stage !== 'closed' && s.pause?.kind !== 'hibernated'
+/**
+ * The issue counts as "waits for you" for the pad's strip and the rail's number: open, not hibernated, something for the person; or
+ * closed with versions of a part to choose from, as nobody else can tell her of it. One rule for both.
+ */
+export const waitsForYou = (s: Summary): boolean => (s.stage === 'closed' ? (s.choices ?? 0) > 0 : s.withYou > 0 && s.pause?.kind !== 'hibernated')
+/** The pad's list holds it: open and not hibernated, or closed and waiting for her. */
+export const inList = (s: Summary): boolean => (s.stage === 'closed' ? waitsForYou(s) : s.pause?.kind !== 'hibernated')
+/** What waits for the person in one issue, by kind: in a closed one only the choices. */
+export const waitsIn = (s: Summary): Asks => { const a = asksOf(s); return s.stage === 'closed' ? { ...a, q: 0, d: 0 } : a }
 export interface Strip { n: number; q: number; d: number; c: number; text: string }
 /** "3 esperam você · 2 perguntas · 1 entrega"; empty when nobody waits. */
 export function stripOf(items: Iterable<Summary>): Strip {
   let n = 0, q = 0, d = 0, c = 0
-  for (const s of items) { if (waitsForYou(s)) n++; q += s.questions; d += s.delivered; c += s.choices ?? 0 }
+  for (const s of items) { if (waitsForYou(s)) n++; const a = waitsIn(s); q += a.q; d += a.d; c += a.c ?? 0 }
   return { n, q, d, c, text: stripWords(n, q, d, c) }
 }
 /** The strip's words from the counts (the pad keeps them per event, so it never scans the list for them). */

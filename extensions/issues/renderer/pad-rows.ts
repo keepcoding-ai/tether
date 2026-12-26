@@ -415,5 +415,5 @@ function bindIssue(r: Row, item: IssueItem, env: RowEnv): void {
   const [reopen] = Array.from(acts!.children) as HTMLElement[]
   setHidden(reopen!, !item.closed)
   // The outcome of a closed one is not an ask: the line says it plain.
-  if (item.closed) setTitle(sayBox!, outcomeOf(s))
+  if (item.closed && !s.choices) setTitle(sayBox!, outcomeOf(s))
 }

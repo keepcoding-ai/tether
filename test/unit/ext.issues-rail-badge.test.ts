@@ -71,3 +71,14 @@ test('an event heard while the reading is out wins over the reading', async () =
 })
 
 test('zero is no badge', () => { assert.equal(railCount(0), undefined); assert.equal(railCount(1)?.tooltip, '1 issue espera por você') })
+
+test('a closed issue with a choice between versions counts, read at the start or told later', async () => {
+  const r = rig()
+  const closed = (id: string, choices?: number): Summary => ({ id, stage: 'closed', withYou: choices ?? 0, ...(choices ? { choices } : {}) }) as unknown as Summary
+  await r.badge.reading(async () => ({ issues: [closed('i_1', 1), closed('i_2')], total: 2 }) as never)
+  assert.equal(r.sets.at(-1)?.count, 1)
+  r.badge.seen('i_2', closed('i_2', 1))
+  assert.equal(r.sets.at(-1)?.count, 2)
+  r.badge.seen('i_1', closed('i_1'))
+  assert.equal(r.sets.at(-1)?.count, 1)
+})

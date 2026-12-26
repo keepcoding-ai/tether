@@ -146,6 +146,7 @@ describe('each kind of part', () => {
     assert.equal(said(s)[0]![1], `encerrada por Guga, em ${whenWords(closed.issue.closedAt!)}: feito`)
     assert.match(said(s)[0]![2]!, /^suspensa por Guga, em .+: férias$/)
     assert.equal((await r.a.s.get(r.id)).summary.choices, 2, 'also in a closed issue: nobody else can tell her')
+    assert.deepEqual([(await r.a.s.list({ with_you: true })).issues.map((s) => s.id), (await r.a.s.list()).issues.length], [[r.id], 0], 'and the list of what waits for her has it')
     await choose(r.a.s, r.id, s, 'take')
     await choose(r.a.s, r.id, (await only(r.a.s, r.id)), 'keep')
     await even(r)

@@ -68,7 +68,8 @@ export function pick(q: ListQuery, closed: (id: string) => boolean, at: number):
       // A hibernated issue is out of sight (list and counts) unless a pause filter or its own number asks for it.
       if (s.pause?.kind === 'hibernated' && !asked && q.with_you !== true && q.number === undefined) { hibernated++; return }
       counts[s.stage]++
-      if (wanted(s.stage)) hits.push(s)
+      // What waits for the person in a closed one is a choice between versions, which nobody else can tell her.
+      if (wanted(s.stage) || (q.with_you && s.stage === 'closed' && !openOnly && !q.stage?.length && s.choices !== undefined)) hits.push(s)
     },
     page(shown) {
       hits.sort(byNewest)
