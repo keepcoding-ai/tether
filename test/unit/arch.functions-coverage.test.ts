@@ -73,14 +73,9 @@ const COMMANDS = listed([
     pane.split-empty.pane.left pane.split-empty.pane.right pane.split-empty.pane.above pane.split-empty.pane.below
     pane.split-empty.frame.left pane.split-empty.frame.right pane.split-empty.frame.above pane.split-empty.frame.below
     frame.new-empty.left frame.new-empty.right frame.new-empty.above frame.new-empty.below`],
-  ['gap: no function brings a pane, by its id, to the front of the person\'s screen', `
-    pane.next-tab pane.previous-tab pane.last pane.go.1 pane.go.2 pane.go.3 pane.go.4 pane.go.5 pane.go.6 pane.go.7 pane.go.8 pane.go.9
-    frame.focus.left frame.focus.right frame.focus.above frame.focus.below pane.request`],
+  ['deliberate: it gives the person the keyboard in the card of a request; agents.answer answers it', 'pane.request'],
   ['covered: agents.restart', 'pane.restart'],
-  ['gap: only the active pane is kept from being suspended, or allowed again', 'pane.no-suspend pane.allow-suspend'],
   ['covered: pane.unread', 'pane.mark-unread pane.mark-read'],
-  ['gap: the way a pane or a frame shows itself changes only for the active one', `
-    pane.details frame.toggle-collapse frame.toggle-maximize group.view-tabs group.view-vertical group.view-horizontal`],
   ['deliberate: it fills the person\'s clipboard; the id and the folder of a pane are in agents.list', 'pane.copy-link pane.copy-folder'],
   ['deliberate: it opens the file manager of the system for the person', 'pane.open-folder'],
   // ----- core: desks, bars, projects, screens -----
@@ -88,28 +83,22 @@ const COMMANDS = listed([
   ['deliberate: the id says which desk; its `when` only asks whether there are that many', `
     desk.next desk.previous desk.go.1 desk.go.2 desk.go.3 desk.go.4 desk.go.5 desk.go.6 desk.go.7 desk.go.8 desk.go.9`],
   ['deliberate: there is one of it, and its `when` only asks whether it is there', 'peek.close sidebar.left.toggle sidebar.right.toggle'],
-  ['gap: only the current pad is moved or put back', 'pad.move-to-other-side pad.reset-location'],
-  ['gap: only the project of the active pane is unpinned', 'workspace.toggle-pin'],
   ['covered: profile.list, profile.save, profile.delete', 'profiles.manage'],
   ['covered: command.sessions.search, command.pane.close, command.pane.hibernate, command.pane.asleep, command.pause.start', 'sessions.menu sessions.manage'],
   // ----- extensions -----
   ['deliberate: its argument is the pill\'s own, for opening without closing', 'efforts.open-workbench'],
-  ['gap: the path it takes as `arg` is not declared', 'explorer.reveal'],
   ['deliberate: it fills the person\'s clipboard with the row she selected', 'explorer.copy-path explorer.copy-relative-path'],
-  ['gap: the pane or desk it takes as `arg` ({ kind, id }) is not declared', `
-    for-agents.take for-agents.return for-agents.keep for-agents.pause for-agents.resume for-agents.go-to-owner for-agents.inventory for-agents.direct`],
+  ['covered: agents.hand', 'for-agents.take for-agents.return for-agents.keep for-agents.pause for-agents.resume'],
+  ['covered: agents.inventory', 'for-agents.inventory'],
+  ['gap: the pane it takes as `arg` ({ kind, id }) is not declared', 'for-agents.direct'],
   ['covered: agents.revoke', 'for-agents.revoke'],
   ['deliberate: it takes every pane the person holds; there is nothing to choose', 'for-agents.return-all'],
-  ['gap: only the active note opens its preview or its source', 'markdown.preview markdown.preview.side markdown.source'],
-  ['gap: only the active note is saved at once; command.note.write saves what it writes', 'note.save'],
   ['covered: command.note.prefs', `
     note.minimap note.minimap.reset note.line-numbers note.line-numbers.reset note.word-wrap note.word-wrap.reset note.big-headings note.fit-narrow
     note.collapse-frontmatter note.prefs.reset note.outline.dock`],
-  ['gap: only the active note changes its mode', 'note.mode.raw note.mode.formatted note.mode.rich note.mode.cycle'],
   ['deliberate: it moves the person inside the editor she is in; command.note.read gives the text', 'note.outline note.find note.find.next note.find.prev'],
   ['covered: command.note.open, command.explorer.new-pane; the box is for the person', 'palette.quick-open quick-actions.open'],
   ['deliberate: how the one Regency panel in view shows itself', 'regency.immersion regency.fold-all regency.unfold-all regency.one-open'],
-  ['gap: only the result with the focus is replaced', 'search.replace'],
   ['covered: command.channels.react.last, channels.react', `
     channels.react channels.react.seen channels.react.agree channels.react.done channels.react.disagree channels.react.question`],
 ])
@@ -182,7 +171,7 @@ const REQUESTS = listed([
   ['gap: the sessions of computer use are not read, closed, reopened, deleted nor given back', `
     computer/log computer/shot computer/export computer/resources computer/sessions computer/restore computer/empty computer/release computer/close computer/reopen`],
   ['deliberate: plumbing, the app\'s answers and the desk panes that come back', 'for-agents/hibernated for-agents/resume-panes for-agents/touch'],
-  ['covered: command.for-agents.take, command.for-agents.return, command.for-agents.keep, agents.revoke; the commands carry their own gap', 'for-agents/gesture'],
+  ['covered: agents.hand, agents.revoke', 'for-agents/gesture'],
   ['deliberate: plumbing, the feed of the Direto to the view that shows it', 'for-agents/direct.open for-agents/direct.close'],
   ['covered: agents.last-answer', 'for-agents/last-answer'],
   ['covered: agents.last-answer, agents.read-screen', 'for-agents/direct.read'],
@@ -191,7 +180,7 @@ const REQUESTS = listed([
   ['covered: agents.answer', 'for-agents/direct.answer'],
   ['covered: agents.keys', 'for-agents/direct.keys for-agents/direct.reply'],
   ['covered: agents.interrupt', 'for-agents/direct.interrupt'],
-  ['gap: the model, the effort and the mode of an open agent; only by typing the command of its engine', 'for-agents/direct.controls for-agents/direct.control'],
+  ['covered: agents.controls', 'for-agents/direct.controls for-agents/direct.control'],
   ['covered: command.sessions.search', 'note/list'],
   ['deliberate: plumbing, the app says a note was written on the disk', 'note/saved'],
   ['deliberate: plumbing, the notice of a pause on its way to the agent', 'pause/notice'],
@@ -215,8 +204,7 @@ const FIELDS = listed([
   ['deliberate: the engine a profile starts, not an agent that is there', 'profile.save#agent'],
   ['deliberate: how far a being reaches, not a desk', 'being.add#desks being.reach#desks'],
   ['deliberate: a name written on the card of a process, which gives no access to who bears it', 'proc.list#owner proc.start#note.owner proc.note#note.owner proc.adopt#note.owner'],
-  ['deliberate: a path on the disk, and the pill of the workbench: nothing the reach knows', 'command.explorer.reveal#arg command.efforts.open-workbench#arg'],
-  ['gap: a hole in the reach: a being with the house and only its own desks names a pane of others here', 'command.for-agents.go-to-owner#arg'],
+  ['deliberate: the pill of the workbench: nothing the reach knows', 'command.efforts.open-workbench#arg'],
 ])
 
 /** Where a verb asks the reach about a field: by `<ns>#<field>`, the file and a piece of it. */
@@ -257,7 +245,7 @@ const VERB_CHECKS: Readonly<Record<string, readonly [file: string, piece: string
 // ---- what there is -------------------------------------------------------------------------------
 
 /** Answers anything with itself: for what a declaration is given and does not use until it runs. */
-const standIn = (): never => new Proxy(function () {}, {
+const standIn = (): never => new Proxy<() => void>(function () {}, {
   get: (_t, k) => (k === Symbol.toPrimitive ? () => 'x' : k === 'then' || k === Symbol.iterator ? undefined : standIn()),
   apply: () => standIn(), construct: () => standIn(),
 }) as never
@@ -504,7 +492,7 @@ test('the checker accuses what is new, what is stale and what is badly written',
   assert.equal(needsChoice({ ...bare, scope: 'house' }), false)
   assert.equal(needsChoice({ ...bare, scope: 'house', title: 'Fazer…' }), true)
   assert.equal(needsChoice({ ...bare, scope: 'house', when: () => true }), true)
-  assert.ok(readsArg.has('explorer.reveal') && readsArg.has('for-agents.go-to-owner') && !readsArg.has('explorer.focus'))
+  assert.ok(readsArg.has('for-agents.go-to-owner') && !readsArg.has('explorer.focus'))
   assert.equal(named('proc-stop'), 'proc.stop')
   assert.equal(named('efforts/edit_decision'), 'efforts.edit-decision')
   assert.equal(named('channels/deafen'), 'command.channels.deafen')

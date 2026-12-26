@@ -34,7 +34,12 @@ export const manifest: ExtensionManifest = {
         description: 'Use it to open a folder as a project of the person: it is pinned in the explorer and joins the recent folders.',
         input: inputOf(['path'], { path: PATH }),
       },
-      { command: 'explorer.reveal', title: 'Revelar no explorador', category: EXPLORER, icon: 'target', scope: 'house' },
+      {
+        command: 'explorer.reveal', title: 'Revelar no explorador', category: EXPLORER, icon: 'target', scope: 'house',
+        houseEffect: 'It changes the selection and the current project of the explorer the person uses.',
+        description: 'Use it to leave a file or folder selected in the tree of the explorer, its folders open and its project the current one. The explorer does not open and the keyboard stays where it is.',
+        input: inputOf(['path'], { path: PATH }),
+      },
       { command: 'explorer.refresh', title: 'Explorador: atualizar', category: EXPLORER, icon: 'arrows-clockwise', scope: 'house' },
       { command: 'explorer.collapse-all', title: 'Explorador: recolher tudo', category: EXPLORER, icon: 'arrows-in-line-vertical', scope: 'house' },
       {

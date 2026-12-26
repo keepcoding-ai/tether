@@ -8,25 +8,31 @@
 // `effectiveFor`, `commandsDesk` and `mayGive` are where it counts. What is about the owner (the hold, the route, the notices)
 // reads `effectiveOf`, which knows owners only.
 //
+// Who may use the hand and the inventory is asked here and nowhere else: `handRefusal` and `inventoryRefusal`, for the verbs and for
+// the app's gestures alike. The person's power: everything. An isolated being, and a pane that comes from one: only what is its own
+// (`isOwn`), undoing only what it did itself, and never a limit on itself. Any other agent: nothing.
+//
 // `asPerson` is the one question "does this one have the person's power?": the person, a being of total reach, and a pane that comes
 // from one (`powerOf`). The hand, the inventory and the giving of desks ask it here; no verb has a rule of its own. Only authorship
 // differs: `by` stays the being, or the pane with its being beside it.
 // A gesture may also have an author and a power that are not the same one (`power`): an agent's, by a command of the person's app.
 import { isBeingId } from '../../../src/daemon/beings/id.ts'
-import type { DoorDesks, DoorObjects, DoorReach } from '../../../src/daemon/ext-api.ts'
+import type { DoorDesks, DoorObjects, DoorReach, DoorSlots } from '../../../src/daemon/ext-api.ts'
+import { lineAuthor, withDeskItem, withPaneItem, type LineAuthor } from '../inventory-lines.ts'
+import type { HandGesture } from '../sleep-names.ts'
 import {
   OBJECT_KEYS, agentDeskOf, deskAcceptsOwner, effective, mayGiveOrRevoke,
-  type DeskFacts, type Effective, type Frozen, type Hand, type Inventory, type LastAct, type OwnerId, type Ownership, type PaneFacts,
+  capabilityOn, type CapabilityId, type DeskFacts, type Effective, type Frozen, type Hand, type Inventory, type LastAct, type OwnerId, type Ownership, type PaneFacts,
 } from '../rules.ts'
 
 /** Who makes a gesture: the person (a menu of the app, a command) or an agent (its slotId, through a verb). */
 export type Who = 'user' | OwnerId
 
 /** The door's reach as the store asks it. `actingBeing`: the being with whose power a pane acts now, outside the versioned API. */
-type StoreReach = Pick<DoorReach, 'sees'> & { actingBeing?(slotId: string): { id: string; name: string } | undefined }
+type StoreReach = Pick<DoorReach, 'sees'> & Partial<Pick<DoorReach, 'current' | 'outside'>> & { actingBeing?(slotId: string): { id: string; name: string } | undefined }
 
 /** Why a gesture was refused. The verbs map these to their own error table. */
-export type OwnershipRefusalCode = 'not-owner' | 'not-given' | 'system-desk' | 'unknown-desk' | 'one-agent-desk' | 'self' | 'not-governed'
+export type OwnershipRefusalCode = 'not-owner' | 'not-given' | 'system-desk' | 'unknown-desk' | 'one-agent-desk' | 'self' | 'not-governed' | 'not-reached' | 'with-user' | 'own-limit'
 
 export class OwnershipRefusal extends Error {
   readonly code: OwnershipRefusalCode
@@ -39,6 +45,12 @@ export class OwnershipRefusal extends Error {
 /** Where a hand is put: one pane, or a desk (it then counts for every pane the desk commands, rules.ts). */
 export type HandTarget = { pane: string } | { desk: string }
 
+/** What a gesture on the hand, or a write of the inventory, is about. `all`: the agent of that pane (or that being), in everything it commands. */
+export interface ActTarget { kind: 'pane' | 'desk'; id: string; all?: boolean | undefined }
+
+const HAND_IS_HERS = 'só a pessoa, ou um ser com o alcance dela, muda com quem a guia está'
+const INVENTORY_IS_HERS = 'só a pessoa, ou um ser com o alcance dela, muda o que um agente pode'
+
 /**
  * Whether the person's typing into a pane takes it: a pane an owner commands from outside (given, or inherited from the
  * desk) with the hand still with that owner. The agent's own pane ("de si") is where the person talks to that agent, so
@@ -49,8 +61,6 @@ export function takesByTyping(eff: Effective): boolean {
 }
 
 const isRecord =(v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
-
-const signed = (author: OwnerId | undefined): { author?: OwnerId } => (author === undefined ? {} : { author })
 
 const LOG_LINE_MAX = 300
 
@@ -89,7 +99,7 @@ export class OwnershipStore {
 
   private readonly log: (msg: string) => void
   private readonly reach: StoreReach | undefined
-  /** The 'owner' keys (`kind:id`) this store is writing now, and for whom: their change event is its own, already logged. */
+  /** The keys (`kind:id:key`) this store is writing now, and for whom: the change event of an 'owner' among them is its own, already logged. */
   private readonly ownWrites = new Map<string, string>()
 
   constructor(objects: DoorObjects, desks: DoorDesks, now: () => string = () => new Date().toISOString(), log: (msg: string) => void = () => {}, reach?: StoreReach) {
@@ -120,24 +130,31 @@ export class OwnershipStore {
    */
   private say(line: string): void { this.log(tameLogLine(line)) }
 
-  /** A gesture on the hand that an agent made by a command of the app: some leave nothing in the store that could name it. */
-  traceGesture(gesture: string, kind: 'desk' | 'pane', id: string, by: OwnerId): void { this.say(`posse: ${gesture} em ${kind === 'desk' ? 'a mesa' : 'a guia'} ${id} (por ${by}, via comando do app)`) }
+  /** A gesture on the hand that an agent made (`via`: the way it asked): some leave nothing in the store that could name it. */
+  traceGesture(gesture: string, kind: 'desk' | 'pane', id: string, by: OwnerId, via: string): void {
+    const being = this.powerOf(by)?.id
+    this.say(`posse: ${gesture} em ${kind === 'desk' ? 'a mesa' : 'a guia'} ${id} (por ${being === undefined ? by : `${being} na guia ${by}`}, via ${via})`)
+  }
 
   /** `by` of a gesture of this store: the person's gesture, or an agent's verb. */
   private route(by: Who): string { return by === 'user' ? 'gesto' : 'verbo' }
 
-  /** Who is giving or revoking this object, asked from inside its change event; undefined when the write is not this store's. */
-  authorOf(kind: 'desk' | 'pane', id: string): string | undefined { return this.ownWrites.get(`${kind}:${id}`) }
+  /** Who is writing this key of the object (by default its owner), asked from inside its change event; undefined when the write is not this store's, or is the person's hand. */
+  authorOf(kind: 'desk' | 'pane', id: string, key: string = OBJECT_KEYS.owner): string | undefined { return this.ownWrites.get(`${kind}:${id}:${key}`) }
 
-  private async writeOwner(kind: 'desk' | 'pane', id: string, value: Ownership | undefined, by: string): Promise<void> {
-    const key = `${kind}:${id}`
-    this.ownWrites.set(key, by)
-    try { await this.objects.set(kind, id, OBJECT_KEYS.owner, value) } finally { this.ownWrites.delete(key) }
+  private async writeAs(kind: 'desk' | 'pane', id: string, key: string, value: unknown, by: string | undefined): Promise<void> {
+    const write = `${kind}:${id}:${key}`
+    if (by !== undefined) this.ownWrites.set(write, by)
+    try { await this.objects.set(kind, id, key, value) } finally { if (by !== undefined) this.ownWrites.delete(write) }
+  }
+
+  private writeOwner(kind: 'desk' | 'pane', id: string, value: Ownership | undefined, by: string): Promise<void> {
+    return this.writeAs(kind, id, OBJECT_KEYS.owner, value, by)
   }
 
   /** The door's change event: an 'owner' written by someone else (the app's gesture) leaves its line; this store's writes do not. */
   ownerChanged(e: { kind: 'desk' | 'pane'; id: string; key: string; value: unknown }): void {
-    if (e.key !== OBJECT_KEYS.owner || this.ownWrites.has(`${e.kind}:${e.id}`)) return
+    if (e.key !== OBJECT_KEYS.owner || this.ownWrites.has(`${e.kind}:${e.id}:${e.key}`)) return
     const o = asOwnership(e.value)
     if (o) this.traceOwner('deu', e.kind, e.id, o.owner, String(o.givenBy ?? 'user'), 'gesto do app')
     else this.traceOwner('tirou', e.kind, e.id, undefined, 'a pessoa', 'gesto do app')
@@ -234,6 +251,150 @@ export class OwnershipStore {
 
   /** The being kept beside the pane that acted with its power. */
   private beside(by: Who): { being?: OwnerId } { const being = this.powerOf(by)?.id; return being === undefined ? {} : { being } }
+
+  /** The signature of an agent's act on a hand or a line; nothing for the person's. */
+  private signed(author: OwnerId | undefined): Partial<LineAuthor> { return author === undefined ? {} : { author, ...this.beside(author) } }
+
+  // ---- who may use the hand and the inventory -----------------------------------------------------
+
+  /** Runs `fn` with the whole tether in sight: a rule that asks what is NOT the caller's must see it. */
+  private whole<T>(fn: () => T): T { return this.reach?.outside ? this.reach.outside(fn) : fn() }
+
+  /** How far `who` goes: over everything, over what is its own, or not at all. The call of a pane that comes from an isolated being runs in the sight of that being. */
+  private rangeOf(who: Who): 'all' | 'own' | 'none' {
+    if (this.asPerson(who)) return 'all'
+    return isBeingId(who) || this.reach?.current?.() !== undefined ? 'own' : 'none'
+  }
+
+  private liveOwnerOf(deskId: string): OwnerId | undefined { const o = this.deskOwnership(deskId); return o && !o.ended ? o.owner : undefined }
+
+  /** Whether the pane or the desk is `who`'s own: it owns the desk, or commands the pane. The hand does not count. */
+  private isOwn(who: Who, kind: ActTarget['kind'], id: string): boolean {
+    const deskId = kind === 'desk' ? id : this.desks.deskOf(id)?.id
+    return (deskId !== undefined && this.liveOwnerOf(deskId) === who) || (kind === 'pane' && this.effectiveOf(id).commander === who)
+  }
+
+  private frozenOf(owner: OwnerId | undefined): Frozen | undefined {
+    const v = owner === undefined ? undefined : this.objects.get<Frozen>('pane', owner, OBJECT_KEYS.frozen)
+    return isRecord(v) ? v : undefined
+  }
+
+  /** What keeps the owner from acting there now, the nearest first (the order of `effective`); undefined: the hand is with it. */
+  private holdOf({ kind, id, all }: ActTarget): Hand | Frozen | undefined {
+    if (all) return this.frozenOf(id)
+    if (kind === 'desk') return this.deskFacts(id).hand ?? this.frozenOf(this.liveOwnerOf(id))
+    const { via, commander } = this.effectiveOf(id)
+    return this.paneFacts(id).hand ?? (via === 'desk' ? this.deskOfPane(id)?.hand : undefined) ?? this.frozenOf(commander)
+  }
+
+  /** The mark a gesture of giving back takes away; undefined: there is none, and nothing to undo. */
+  handOn({ kind, id, all }: ActTarget): Hand | Frozen | undefined {
+    return this.whole(() => (all ? this.frozenOf(id) : (kind === 'desk' ? this.deskFacts(id) : this.paneFacts(id)).hand))
+  }
+
+  /** Who has the hand there now, as `agents hand` tells it. */
+  handOf(t: ActTarget): 'owner' | 'taken' | 'paused' {
+    const hold = this.whole(() => this.holdOf(t))
+    return hold === undefined ? 'owner' : 'why' in hold ? hold.why : 'paused'
+  }
+
+  /** The panes whose hand goes back to the owner once that mark is gone. */
+  panesUnder({ kind, id, all }: ActTarget): string[] {
+    if (kind === 'pane' && !all) return [id]
+    return this.whole(() => {
+      const panes = all ? [...this.panesOf(id)] : (this.desks.map()?.desks.find((d) => d.id === id)?.panes ?? []).map((p) => p.id)
+      return panes.filter((p) => { const { commander, via } = this.effectiveOf(p); return !this.paneFacts(p).hand && (all ? commander === id && via !== 'self' : via === 'desk') })
+    })
+  }
+
+  /** Whether the person is typing in one of these panes now. */
+  typingIn(panes: readonly string[], slots: Pick<DoorSlots, 'get' | 'userFree'>): boolean {
+    return this.whole(() => panes.some((p) => slots.get(p) !== undefined && !slots.userFree(p)))
+  }
+
+  /** Whether the person used one of the panes after an agent stopped its owner there: it is hers from then on, and not that agent's to undo. */
+  usedSinceHeld(t: ActTarget, slots: Pick<DoorSlots, 'userTypedAt'>): boolean {
+    return this.whole(() => {
+      const since = Date.parse(this.holdOf(t)?.since ?? '')
+      return this.panesUnder(t).some((p) => (slots.userTypedAt(p) ?? 0) >= since)
+    })
+  }
+
+  /**
+   * Why `who` may not make a gesture on the hand; undefined: it may. `not-reached`: the target is not its own, to be answered as one
+   * that does not exist. An isolated one never undoes, nor signs over, what another did; and it stops an agent everywhere only when
+   * all that agent commands is its own.
+   */
+  handRefusal(who: Who, gesture: HandGesture, t: ActTarget): OwnershipRefusal | undefined {
+    const range = this.rangeOf(who)
+    if (range === 'all') return undefined
+    if (range === 'none') return new OwnershipRefusal('not-owner', HAND_IS_HERS)
+    return this.whole(() => {
+      if (!this.isOwn(who, t.kind, t.id)) return new OwnershipRefusal('not-reached', HAND_IS_HERS)
+      const hold = this.holdOf(t)
+      if (hold && hold.author !== who) return new OwnershipRefusal('with-user', 'não foi você que tomou ou pausou aqui: só quem o fez, ou a pessoa, desfaz')
+      if (t.all && gesture === 'pause' && (this.ownedDesks().some(([, o]) => o.owner === t.id && !o.ended) || ![...this.panesOf(t.id)].every((p) => this.isOwn(who, 'pane', p)))) {
+        return new OwnershipRefusal('not-owner', 'esse agente comanda também o que não é seu: pausá-lo em tudo é da pessoa')
+      }
+      return undefined
+    })
+  }
+
+  /**
+   * Why `who` may not write these lines of an inventory; undefined: it may. A desk's lines limit its owner, and a pane's whoever
+   * commands it: an isolated one writes only where that is another, and only over lines it set.
+   */
+  inventoryRefusal(who: Who, t: ActTarget, caps: readonly CapabilityId[]): OwnershipRefusal | undefined {
+    const range = this.rangeOf(who)
+    if (range === 'all') return undefined
+    if (range === 'none') return new OwnershipRefusal('not-owner', INVENTORY_IS_HERS)
+    return this.whole(() => {
+      if (!this.isOwn(who, t.kind, t.id)) return new OwnershipRefusal('not-reached', INVENTORY_IS_HERS)
+      const limited = t.kind === 'desk' ? who : this.effectiveOf(t.id).commander
+      if (limited === undefined || limited === who) return new OwnershipRefusal('own-limit', 'estas linhas dizem o que você pode, e não outro agente: só a pessoa as muda')
+      const stored = this.storedInventory(t)
+      const hers = caps.find((c) => stored?.[c] !== undefined && lineAuthor(stored, c) !== who)
+      return hers === undefined ? undefined : new OwnershipRefusal('not-owner', `${hers}: não foi você que pôs esta linha: só quem a pôs, ou a pessoa, a muda`)
+    })
+  }
+
+  /** Why `who` may not change the mode of the agent of this pane: the mode is what that agent may do with no one asked, and nobody but the person's power sets its own. */
+  modeRefusal(who: Who, paneId: string): OwnershipRefusal | undefined {
+    if (paneId !== who || this.asPerson(who)) return undefined
+    return new OwnershipRefusal('own-limit', 'o modo diz o que você pode, e não outro agente: só a pessoa o muda')
+  }
+
+  /**
+   * Why `who` may not give this pane to itself: a pane with an owner of its own does not follow the desk (`capabilityOn`), so a
+   * line the desk has off would come on for the very one that gives. What stays off, or is on by a line of the pane, is no obstacle.
+   */
+  private selfGiftRefusal(who: Who, paneId: string, to: OwnerId): OwnershipRefusal | undefined {
+    if (to !== who || this.asPerson(who)) return undefined
+    const { desk, pane } = this.whole(() => this.inventoryOf(paneId))
+    const freed = Object.keys(desk ?? {}).filter((c) => !capabilityOn(c, desk, pane, 'desk') && capabilityOn(c, desk, pane, 'pane'))
+    if (freed.length === 0) return undefined
+    return new OwnershipRefusal('own-limit', `a mesa desta guia limita o que você pode (${freed.join(', ')}), e dada a você ela deixaria de seguir a mesa: só a pessoa a dá a você`)
+  }
+
+  private storedInventory({ kind, id }: ActTarget): Inventory | undefined { return asInventory(this.objects.get(kind, id, OBJECT_KEYS.inventory)) }
+
+  /**
+   * Writes lines of the inventory of a desk or a pane, all of them or none: true on, false off, null as it is born (on a pane, as
+   * its desk). An isolated one turns a line on by taking its own away: an explicit "on" would outlive the pane's owner and win over
+   * what the desk says for whoever commands it next, itself included.
+   */
+  async setInventory(t: ActTarget, lines: Readonly<Record<CapabilityId, boolean | null>>, by: OwnerId): Promise<void> {
+    const why = this.inventoryRefusal(by, t, Object.keys(lines))
+    if (why) throw why
+    const says = this.asPerson(by)
+    const author: LineAuthor = { author: by, ...this.beside(by) }
+    let inv = this.storedInventory(t)
+    for (const [cap, v] of Object.entries(lines)) {
+      inv = t.kind === 'desk' ? withDeskItem(inv, cap, v !== false, author) : withPaneItem(inv, cap, v === false ? 'off' : v && says ? 'on' : 'desk', author)
+    }
+    await this.objects.set(t.kind, t.id, OBJECT_KEYS.inventory, inv)
+    this.traceGesture(`inventário ${JSON.stringify(lines)}`, t.kind, t.id, by, 'verbo')
+  }
 
   /** Whether `who` rules the desk: its live owner, or a being that reaches every desk. */
   commandsDesk(who: OwnerId, deskId: string): boolean {
@@ -402,11 +563,14 @@ export class OwnershipStore {
 
   /**
    * Gives a pane to `to` (an agent's slotId; the pane's own id makes it the agent's own pane, "de si"). The person always
-   * may; an agent only as the live owner of the desk the pane is in. Giving again changes the owner. The hand is left as
+   * may; an agent only as the live owner of the desk the pane is in, and to itself only where that frees it of no limit of the desk
+   * (asked of `by`, whatever the power it is allowed as). Giving again changes the owner. The hand is left as
    * it is: a pane the person took stays with the person until she gives it back. `by` signs it; `power` is who it is allowed as.
    */
   async givePane(paneId: string, to: OwnerId, by: Who = 'user', power: Who = by): Promise<Ownership> {
     if (!this.mayGive(power, paneId)) throw new OwnershipRefusal('not-owner', `só a pessoa ou o dono da mesa dá a guia ${paneId}`)
+    const why = this.selfGiftRefusal(by, paneId, to)
+    if (why) throw why
     const value: Ownership = { owner: to, since: this.now(), givenBy: by, ...this.beside(by) }
     await this.writeOwner('pane', paneId, value, by)
     this.traceOwner('deu', 'pane', paneId, to, by, this.route(power))
@@ -422,33 +586,33 @@ export class OwnershipStore {
     this.traceOwner('tirou', 'pane', paneId, was.owner, by, this.route(power))
   }
 
-  /** The person takes (`why: 'taken'`) or pauses (`why: 'paused'`) a pane or a desk. Typing into a commanded pane is `by: 'typing'`. `author`: the agent that did it, by a command of her app. */
+  /** The person takes (`why: 'taken'`) or pauses (`why: 'paused'`) a pane or a desk. Typing into a commanded pane is `by: 'typing'`. `author`: the agent that did it. */
   async take(target: HandTarget, why: Hand['why'], by: Hand['by'] = 'gesture', author?: OwnerId): Promise<Hand> {
-    const value: Hand = { with: 'user', why, by, since: this.now(), ...signed(author) }
-    await this.objects.set(...this.handKey(target), value)
+    const value: Hand = { with: 'user', why, by, since: this.now(), ...this.signed(author) }
+    await this.writeAs(...this.handKey(target), value, author)
     return value
   }
 
   /** "Pegar para mim": the hand she has gets the lock; a pane still with its owner is taken with it. */
   async keep(paneId: string, author?: OwnerId): Promise<void> {
-    const { author: _, ...held }: Hand = this.paneFacts(paneId).hand ?? { with: 'user', why: 'taken', by: 'gesture', since: this.now() }
-    await this.objects.set(...this.handKey({ pane: paneId }), { ...held, keep: true, ...signed(author) } satisfies Hand)
+    const { author: _, being: __, ...held }: Hand = this.paneFacts(paneId).hand ?? { with: 'user', why: 'taken', by: 'gesture', since: this.now() }
+    await this.writeAs(...this.handKey({ pane: paneId }), { ...held, keep: true, ...this.signed(author) } satisfies Hand, author)
   }
 
-  /** Gives the hand back (taken or paused): the owner commands there again. Always a gesture of the person. */
-  async giveBack(target: HandTarget): Promise<void> {
-    await this.objects.set(...this.handKey(target), undefined)
+  /** Gives the hand back (taken or paused): the owner commands there again. `author`: the agent that did it. */
+  async giveBack(target: HandTarget, author?: OwnerId): Promise<void> {
+    await this.writeAs(...this.handKey(target), undefined, author)
   }
 
   /** "Pausar <dono> em tudo": the mark on the owner's own pane; every pane it commands goes to the person, paused. */
   async freeze(owner: OwnerId, author?: OwnerId): Promise<Frozen> {
-    const value: Frozen = { since: this.now(), ...signed(author) }
-    await this.objects.set('pane', owner, OBJECT_KEYS.frozen, value)
+    const value: Frozen = { since: this.now(), ...this.signed(author) }
+    await this.writeAs('pane', owner, OBJECT_KEYS.frozen, value, author)
     return value
   }
 
-  async unfreeze(owner: OwnerId): Promise<void> {
-    await this.objects.set('pane', owner, OBJECT_KEYS.frozen, undefined)
+  async unfreeze(owner: OwnerId, author?: OwnerId): Promise<void> {
+    await this.writeAs('pane', owner, OBJECT_KEYS.frozen, undefined, author)
   }
 
   /** The owner was forgotten: every live 'owner' that names it, on desks and panes, gets the struck mark. */

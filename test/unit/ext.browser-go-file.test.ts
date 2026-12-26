@@ -40,7 +40,7 @@ function fakeFiles(): FileSessions {
         id: 'f0123', partition: 'p', session: {} as never, revoked: false, realPath: 'C:\\x', allowed: true, allow() {},
         open: async () => {},
         addressOf: (path: string) => `tether-file://f0123/${path.split(/[\\/]/).pop()}`,
-        pathOf: () => undefined, check: async () => undefined, onRefused: () => () => {}, release() {},
+        pathOf: () => undefined, check: async () => undefined, onRefused: () => () => {}, showing() {}, release() {},
       } as unknown as FileFolder
     },
     noFolderPartition: () => 'none',
@@ -67,13 +67,13 @@ describe('browser: a typed path opens its page in the person\'s blank tab', () =
       const events: string[] = []
       const main = { surfaces, log: () => {} }
       const registry = new TabRegistry(main as never, session, { changed: i => events.push(`changed ${i.tabId} ${i.url}`), closed: id => events.push(`closed ${id}`) }, { gate: { cancelTab() {} } as never, agent: () => undefined }, fakeFiles())
+      t.after(() => registry.dispose()) // the tabs' watchdog timers would keep the test process alive
       const blank = await registry.create(PERSON_OWNER, 'about:blank', { ticket: 'granted' })
       const outcome = await registry.go(blank.tabId, typed)
       assert.equal(outcome, 'ok')
       assert.equal(registry.get(blank.tabId)?.url, 'file:///C:/atrium/workspace/guga/tether-issue-concept/prancheta.html')
       assert.equal(registry.get(blank.tabId)?.kind, 'file')
       assert.equal(events.some(e => e.startsWith('closed')), false, events.join('\n'))
-      registry.dispose() // the tabs' watchdog timers would keep the test process alive
     })
   }
 })

@@ -7,9 +7,10 @@ import { createHash, createHmac, randomBytes } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer, request, type IncomingMessage } from 'node:http'
 import { join } from 'node:path'
-import { afterEach, describe, test } from 'node:test'
+import { afterEach, describe, test, type TestContext } from 'node:test'
 import { DisposableStore } from '../../app/shared/vscode-lifecycle.ts'
-import { beingEndpointPath, beingEventsDir, BEING_EVENT, BEING_GAP, BEING_REPLACED } from '../../src/daemon/beings/server.ts'
+import { BeingRegistry } from '../../src/daemon/beings/registry.ts'
+import { beingEndpointPath, beingEventsDir, BEING_EVENT, BEING_GAP, BEING_REPLACED, BeingServer } from '../../src/daemon/beings/server.ts'
 import { DoorHost } from '../../src/daemon/door/host.ts'
 import type { SlotPort } from '../../src/daemon/door/port.ts'
 import type { DeliveryMessage, DoorApi, VerbContribution } from '../../src/daemon/door/types.ts'
@@ -17,7 +18,7 @@ import { McpHttpHost } from '../../src/daemon/mcp-http.ts'
 import { removeHome, tempHome, waitUntil } from './daemon.basics.ts'
 
 // By URL: the client is plain JavaScript, with no types of its own.
-const { BeingClient } = await import(new URL('../../clients/being/being-client.mjs', import.meta.url).href) as { BeingClient: new (o: Record<string, unknown>) => { start(): Promise<unknown>; stop(): void } }
+const { BeingClient } = await import(new URL('../../clients/being/being-client.mjs', import.meta.url).href) as { BeingClient: new (o: Record<string, unknown>) => { start(): Promise<unknown>; stop(): void; call(name: string, args?: unknown): Promise<Json> } }
 
 type Json = Record<string, any>
 interface Heard { id?: string; msg?: Json }
@@ -34,14 +35,16 @@ class Client {
   private readonly key: string
   constructor(url: string, key: string) { this.url = url; this.key = key }
 
-  async post(msg: Json): Promise<{ status: number; msg?: Json }> {
-    const r = await fetch(this.url, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json', authorization: `Bearer ${this.key}`, ...(this.session ? { 'mcp-session-id': this.session } : {}) }, body: JSON.stringify(msg) })
+  async post(msg: Json, headers: Record<string, string> = {}): Promise<{ status: number; msg?: Json }> {
+    const r = await fetch(this.url, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json', authorization: `Bearer ${this.key}`, ...(this.session ? { 'mcp-session-id': this.session } : {}), ...headers }, body: JSON.stringify(msg) })
     const text = await r.text()
     if (msg.method === 'initialize' && r.ok) this.session = r.headers.get('mcp-session-id')!
     return { status: r.status, ...(text ? { msg: JSON.parse(text) as Json } : {}) }
   }
 
-  initialize() { this.session = undefined; return this.post({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {} } }) }
+  initialize(headers: Record<string, string> = {}) { this.session = undefined; return this.post({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {} } }, headers) }
+
+  ifFree() { return this.initialize({ 'tether-if-free': '1' }) }
 
   /** The GET stream; `read: false` leaves its bytes in the socket. */
   open(after?: string, read = true): Promise<Stream> {
@@ -221,6 +224,116 @@ describe('the route of a being', () => {
     assert.equal((await client.post({ jsonrpc: '2.0', id: 2, method: 'ping' })).status, 200)
   })
 
+  /** A server with a short grace, and what its clients need. */
+  async function short(t: TestContext, graceMs: number) {
+    const home = tempHome()
+    homes.push(home)
+    const door = new DoorHost({ log: (m) => logs.push(m) })
+    doors.push(door)
+    const registry = new BeingRegistry(home, (m) => logs.push(m))
+    const server = new BeingServer({ home, registry, functions: door.functions, log: (m) => logs.push(m), graceMs })
+    t.after(() => server.stop())
+    await server.start()
+    const { being: { id }, keyPath } = await registry.add('Ana')
+    await until(() => existsSync(beingEndpointPath(home)), 'the address')
+    const key = readFileSync(keyPath, 'utf8')
+    keys.push(key)
+    const raw = (): Client => new Client(`${endpoint(home)}/mcp/${id}`, key)
+    /** A real client of the being, and what it went through. */
+    const real = () => {
+      const seen = { states: [] as string[], got: [] as string[], replaced: 0 }
+      let cursor: string | undefined
+      const client = new BeingClient({
+        endpointFile: beingEndpointPath(home), keyFile: keyPath, minDelayMs: 20, maxDelayMs: 100, returnMs: 40,
+        cursorStore: { load: async () => cursor, save: async (c: string) => { cursor = c } },
+        onEvent: async (e: Json) => { seen.got.push(e.body) },
+        onReplaced: () => { seen.replaced++ },
+        onState: (s: string, r?: string) => { seen.states.push(s); assert.ok(!r?.includes(key)) },
+      })
+      t.after(() => client.stop())
+      return { client, seen, cursor: () => cursor }
+    }
+    const push = (body: string) => server.push(id, { kind: 'notice', origin: 'probe', body })
+    return { raw, real, push }
+  }
+  const pause = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
+
+  test('asked for only if free: 409 while another is there, and nothing of it is touched; free once it is gone for the grace', async (t) => {
+    const { raw, push } = await short(t, 300)
+    const [a, b] = [raw(), raw()]
+    assert.equal((await a.ifFree()).status, 200, 'nobody there')
+    assert.equal((await b.ifFree()).status, 409, 'a session whose stream is about to open')
+    let s = await a.open()
+    await until(() => s.heard.length === 1, 'the first cursor')
+    await pause(400)
+    assert.equal((await b.ifFree()).status, 409, 'an open stream, however long')
+    await push('one')
+    await until(() => events(s).length === 1, 'the stream goes on')
+    assert.equal((await a.post({ jsonrpc: '2.0', id: 2, method: 'ping' })).status, 200)
+    s.drop()
+    await pause(50)
+    assert.equal((await b.ifFree()).status, 409, 'between two streams')
+    s = await a.open(events(s)[0]!.id)
+    await pause(400)
+    assert.equal((await b.ifFree()).status, 409, 'it came back')
+    assert.ok(!s.ended && !s.heard.some((h) => h.msg?.method === BEING_REPLACED))
+    s.drop()
+    await pause(400)
+    assert.equal((await b.ifFree()).status, 200, 'gone')
+  })
+
+  test('of many that ask at once, one gets it', async (t) => {
+    const { raw } = await short(t, 5_000)
+    const all = Array.from({ length: 8 }, raw)
+    const got = await Promise.all(all.map((c) => c.ifFree()))
+    assert.deepEqual(got.map((r) => r.status).sort(), [200, ...Array(7).fill(409)])
+    const winner = all[got.findIndex((r) => r.status === 200)]!
+    assert.equal((await winner.post({ jsonrpc: '2.0', id: 2, method: 'ping' })).status, 200)
+  })
+
+  test('a short check takes the connection and ends: the real client is back by itself, with what it missed', async (t) => {
+    const { real, push } = await short(t, 100)
+    const being = real()
+    await being.client.start()
+    await push('before')
+    await until(() => being.seen.got.length === 1, 'live')
+    const check = real()
+    await check.client.start()
+    await until(() => being.seen.replaced === 1, 'replaced')
+    await push('meanwhile')
+    await pause(200)
+    assert.equal(being.seen.states.at(-1), 'replaced')
+    await assert.rejects(being.client.call('find', { query: 'x' }), /outra conexão deste ser está em uso/)
+    check.client.stop()
+    await until(() => being.seen.states.at(-1) === 'online', 'back')
+    await push('after')
+    await until(() => being.seen.got.length >= 3, 'the events')
+    assert.deepEqual([being.seen.got, being.seen.replaced], [['before', 'meanwhile', 'after'], 1])
+    assert.deepEqual(check.seen.states, ['connecting', 'online', 'stopped'])
+  })
+
+  test('clients that all run forever: the newest keeps the connection, and when it stops one of those waiting takes the place', async (t) => {
+    const { real } = await short(t, 100)
+    const [a, b, c] = [real(), real(), real()]
+    for (const x of [a, b, c]) {
+      await x.client.start()
+      await until(() => x.cursor() !== undefined, 'its cursor')
+    }
+    await until(() => a.seen.replaced === 1 && b.seen.replaced === 1, 'the older ones replaced')
+    await pause(500)
+    assert.deepEqual([a, b, c].map((x) => x.seen.states), [['connecting', 'online', 'replaced'], ['connecting', 'online', 'replaced'], ['connecting', 'online']])
+    c.client.stop()
+    const online = () => [a, b].filter((x) => x.seen.states.at(-1) === 'online')
+    await until(() => online().length === 1, 'one is back')
+    await pause(500)
+    assert.equal(online().length, 1, 'only one')
+    const [back] = online()
+    const other = back === a ? b : a
+    assert.deepEqual([back!.seen.states.length, other.seen.states.length, a.seen.replaced, b.seen.replaced], [4, 3, 1, 1], 'nobody was replaced again')
+    back!.client.stop()
+    await until(() => other.seen.states.at(-1) === 'online', 'the last one is back')
+  })
+
   test('a client that does not read is not written to, and gets it all in order when it reads', async () => {
     const { door, id, client } = await setup()
     await client.initialize()
@@ -264,7 +377,7 @@ describe('the route of a being', () => {
       createHmac('sha256', k).update(`tether-being-server\n${who}\n${door.beings!.server.port}\n${cn}\n${sn}`).digest('hex')
     const known = await ask(base, id, JSON.stringify({ nonce: cn }))
     const said = JSON.parse(known.text) as Json
-    assert.deepEqual([known.status, Object.keys(said), said.proof], [200, ['nonce', 'proof'], macOf(sha256(key), id, said.nonce)])
+    assert.deepEqual([known.status, Object.keys(said), said.proof], [200, ['nonce', 'proof', 'ifFree'], macOf(sha256(key), id, said.nonce)])
     assert.notEqual((JSON.parse((await ask(base, id, JSON.stringify({ nonce: cn }))).text) as Json).nonce, said.nonce)
     for (const other of ['being-nobody', gone.being.id, 'x']) {
       const r = await ask(base, other, JSON.stringify({ nonce: cn }))
@@ -288,6 +401,18 @@ describe('the route of a being', () => {
       const req = request(`${base}/mcp/${id}/proof`, { method: 'POST', headers: { 'content-length': '80' } }, resolve)
       req.on('error', reject).write('{')
     }))
+  })
+
+  test('the panes’ host does not know the question: an initialize takes the place as always', async (t) => {
+    const host = new McpHttpHost({ name: 'panes', log: (m) => logs.push(m) })
+    t.after(() => host.close())
+    const base = `http://127.0.0.1:${await host.listen()}`
+    host.grant('s1', 'pane-key', { create: () => ({
+      connect: async (tr) => { tr.onmessage = (m) => { void tr.send({ jsonrpc: '2.0', id: (m as Json).id, result: {} }) } },
+      close: async () => {},
+    }) })
+    const [a, b] = [new Client(`${base}/mcp/s1`, 'pane-key'), new Client(`${base}/mcp/s1`, 'pane-key')]
+    assert.deepEqual([(await a.initialize()).status, (await b.ifFree()).status], [200, 200])
   })
 
   test('the panes’ host has no such route', async (t) => {

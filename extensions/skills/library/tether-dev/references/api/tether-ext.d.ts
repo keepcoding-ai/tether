@@ -1,6 +1,6 @@
 // Generated from the tether: never edit it. What an extension from outside gets: `ExtensionManifest` (manifest.json),
 // `TetherUi` (the `activate` of renderer.js), `TetherMain` (main.js) and `TetherDaemon` (daemon.js), with every type they reach.
-// Extension API 1.20 (manifest.json: "engines": { "tether": "^1.20" }), surface 5b60b0cf556ab3e9.
+// Extension API 1.21 (manifest.json: "engines": { "tether": "^1.21" }), surface 35382dd5a6861b40.
 // In a .js that starts with `// @ts-check`: `/** @param {import('./tether-ext').TetherUi} ui */`.
 
 // ---------- of the package dockview-core: only what an extension meets of it ----------
@@ -98,7 +98,7 @@ export interface NativeImage {
   [member: string]: any
 }
 
-// ---------- ExtensionManifest, Host, KeyScope and 13 more ----------
+// ---------- ExtensionManifest, Host, KeyScope and 14 more ----------
 
 export type Host = 'renderer' | 'main' | 'daemon'
 
@@ -133,9 +133,10 @@ export interface CommandContribution {
   input?: JsonSchema
   /**
    * What it acts on: `house`, nothing of a desk (a theme, a settings screen, a side bar); `desk`, the default, its target or what is
-   * on the screen. A being runs one of `desk` only on what is its own, and has the ones of `house` only when it has the house.
+   * on the screen; `person`, what is hers to decide (who owns a pane). A being runs one of `desk` only on what is its own, has the
+   * ones of `house` only when it has the house, and the ones of `person` only with total reach.
    */
-  scope?: 'desk' | 'house'
+  scope?: 'desk' | 'house' | 'person'
   /** The fields of `input` (or `arg`) that name a pane, a desk or another owned thing, and its kind: `{ pane: 'pane' }`. Declare every one. */
   targets?: Readonly<Record<string, string>>
   /** What running it changes for the whole house and who is affected (English): an agent is warned, and each of its runs is logged. */
@@ -173,6 +174,17 @@ export interface MenuItemContribution {
  *   'pc-only'  stays on the PC: it needs the screen's geometry or is the PC's own (a raw shell, the browser, a settings screen).
  */
 export type RemoteUse = 'direct' | 'chat' | 'item' | 'pc-only'
+
+/**
+ * A prefix of the command palette (`contributes.palettePrefixes`): typed first in the box, it lists what the extension
+ * registers for it (TetherUi.palette.registerPrefix). Declared so that the box can say the extension is off.
+ */
+export interface PalettePrefixContribution {
+  /** One symbol, neither a letter, a digit nor a space; `>` and `@` are the core's. */
+  prefix: string
+  /** What it lists, in the plural, in lower case ("canais"). */
+  name: string
+}
 
 /** What reaches the remote app and is not a pane type (`contributes.remote`): an agent engine, a kind of room. */
 export interface RemoteFeatureContribution {
@@ -368,6 +380,8 @@ export interface ExtensionManifest {
     commands?: readonly CommandContribution[]
     keybindings?: readonly KeybindingContribution[]
     menus?: { app?: readonly MenuItemContribution[] }
+    /** Prefixes of the command palette, each with a list of its own. */
+    palettePrefixes?: readonly PalettePrefixContribution[]
     chooser?: { groups: readonly ChooserGroupContribution[]; items: readonly ChooserItemContribution[] }
     // `migrations`: only the tether's own extensions.
     /** Pads of the side bars. */
@@ -1540,8 +1554,9 @@ export interface TetherUi {
      * A slot born in `deskId`: by `profileId`, or else the default profile of `kind`. `front` makes it the desk's active
      * tab (the visible desk still does not change). `{ error }`: the message to show (the daemon's, an unknown profile, a
      * refused desk). `ext`: the extensions' options of the new slot (SlotMeta.ext), validated by the daemon.
+     * `call`: the `ctx.call` of the command an agent ran, so that the pane is recorded as made by it.
      */
-    slot(spec: { deskId: string; kind: string; cwd: string; profileId?: string; name?: string; front?: boolean; ext?: SlotExt }): Promise<CreateResult | { error: string }>
+    slot(spec: { deskId: string; kind: string; cwd: string; profileId?: string; name?: string; front?: boolean; ext?: SlotExt; call?: string }): Promise<CreateResult | { error: string }>
     /** An extension's chooser item ('note-new') or 'empty', resolved and placed the same way. undefined: cancelled. */
     item(spec: { deskId: string; itemId: string; cwd: string; destination?: ChooserDestination; front?: boolean }): Promise<CreateResult | { error: string } | undefined>
   }
@@ -1564,7 +1579,8 @@ export interface TetherUi {
   /**
    * This extension's daemon half: `request` asks the handler it registered with `api.requests.handle(name, ...)` and
    * rejects with an `ExtRequestError` (`code`: `unknown-request`, `bad-request`, ...); `onEvent` hears its `api.events.emit`,
-   * across reconnections. The core puts the extension's id on both.
+   * across reconnections. The core puts the extension's id on both. In a command an agent ran, hand its `ctx.call` in the third
+   * argument: the act is recorded as the agent's.
    */
   daemon: ExtDaemon
   /**
@@ -1610,15 +1626,16 @@ export interface TetherUi {
     /** Commands with everything in code (an editor's own actions, registered while it has the focus). */
     register(...commands: Command[]): IDisposable
     /** The handler of a command the manifest declares (`contributes.commands`: title, category, icon, enablement). */
-    registerCommand(id: string, run: (source?: RunSource, arg?: unknown) => unknown): IDisposable
+    registerCommand(id: string, run: (source?: RunSource, arg?: unknown, ctx?: RunContext) => unknown): IDisposable
     /** Every registered command id. */
     ids(): string[]
     /**
      * Runs a command by id (a menu item calling another extension's command); 'unknown' when none is registered. 'ran' says it
      * started: a box it opened may still be on screen, and a later failure goes to the console. `arg` reaches
-     * the handler as is (a command run without one, from the palette or a chord, asks for what it needs itself).
+     * the handler as is (a command run without one, from the palette or a chord, asks for what it needs itself). `ctx`: the one
+     * of the command an agent ran, when this run is a step of it.
      */
-    run(id: string, arg?: unknown): Promise<'ran' | 'unknown' | 'unavailable'>
+    run(id: string, arg?: unknown, ctx?: RunContext): Promise<'ran' | 'unknown' | 'unavailable'>
   }
   /** The extension's channels to its main side (`ext:<id>:<channel>`), typed by its channel map. */
   ipc<C extends ChannelMap>(): UiIpc<C>
@@ -1746,10 +1763,12 @@ export interface TetherUi {
     /** A file was opened, whoever asked (text in an opener, or by the system's program): for a history of opened files. */
     onOpened(listener: (path: string) => void): IDisposable
   }
-  /** The command palette (Ctrl+Shift+P): extensions add the mode of text without `>`. */
+  /** The command palette (Ctrl+Shift+P): extensions add the mode of text without a prefix, and prefixes with a list of their own. */
   palette: {
     /** What the box shows for text without `>` (one extension at a time; the last registered wins). */
     registerMode(provider: PaletteModeProvider): IDisposable
+    /** Answers for a prefix of the manifest (`contributes.palettePrefixes`; an undeclared one throws): its rows and what opens one. */
+    registerPrefix(provider: PalettePrefixProvider): IDisposable
     /** Opens the box in that mode (empty field), as the mode's chord does. */
     showMode(): void
   }
@@ -2635,7 +2654,7 @@ export interface ExtObjects {
   onDidChange(listener: (e: ExtObjectChange) => void): IDisposable
 }
 
-// ---------- OfflineRetry, ExtDaemon ----------
+// ---------- OfflineRetry, ExtRequestOptions, ExtDaemon ----------
 
 /**
  * One reader's retry while tetherd is away (a pane's first read, a list read at start). Costs nothing while the reader is fine:
@@ -2653,10 +2672,15 @@ export interface OfflineRetry {
   dispose(): void
 }
 
+export interface ExtRequestOptions {
+  /** The `ctx.call` of the command that asks: tetherd tells the handler which agent acts, and refuses it once that call is over. */
+  call?: string | undefined
+}
+
 /** One extension's way to its daemon half (the `daemon` block of the TetherUi). */
 export interface ExtDaemon {
   /** Asks the handler the extension's daemon half registered under `name`; resolves with its result (undefined when none). */
-  request<T = unknown>(name: string, args?: unknown): Promise<T>
+  request<T = unknown>(name: string, args?: unknown, opts?: ExtRequestOptions): Promise<T>
   /** Hears every `events.emit(name, payload)` of the extension's daemon half, across reconnections. */
   onEvent<T = unknown>(name: string, listener: (payload: T) => void): IDisposable
   /**
@@ -2691,7 +2715,7 @@ export interface ProjectFolder {
 /** Where the last new note was written: the project's notes, "Minhas notas", or `folder` ("Outro"). It stays on the machine (an "Outro" folder is absolute). */
 export interface NoteDestination { id: 'project' | 'home' | 'other'; folder?: string }
 
-// ---------- CommandIcon, CommandContext, Command, RunSource ----------
+// ---------- CommandIcon, CommandContext, Command and 2 more ----------
 
 /** A Phosphor icon name (`IconName`) */
 export type CommandIcon = string
@@ -2756,9 +2780,10 @@ export interface Command {
   input?: JsonSchema
   /**
    * What it acts on: `house`, nothing of a desk (a theme, a settings screen, a side bar); `desk`, the default, its target or what is
-   * on the screen. A being runs one of `desk` only on what is its own, and has the ones of `house` only when it has the house.
+   * on the screen; `person`, what is hers to decide. A being runs one of `desk` only on what is its own, has the ones of `house`
+   * only when it has the house, and the ones of `person` only with total reach.
    */
-  scope?: 'desk' | 'house'
+  scope?: 'desk' | 'house' | 'person'
   /** The fields of `input` (or `arg`) that name a pane, a desk or another owned thing, and its kind: `{ pane: 'pane' }`. Declare every one. */
   targets?: Readonly<Record<string, string>>
   /** What running it changes for the whole house and who is affected (English): an agent is warned, and each of its runs is logged. */
@@ -2772,9 +2797,19 @@ export interface Command {
   /**
    * `source`: where the run came from (a chord, the palette, the menu, the CLI); most commands ignore it. `arg`: what a caller
    * that knows the target passes (a menu item, another command, a tether:// link); absent from the palette and from chords.
-   * What it returns (or resolves to) is told to an agent that ran it, when it is JSON; every other caller ignores it.
+   * `ctx`: only when an agent ran it. What it returns (or resolves to) is told to an agent that ran it, when it is JSON; every other caller ignores it.
    */
-  run(source: RunSource, arg?: unknown): unknown
+  run(source: RunSource, arg?: unknown, ctx?: RunContext): unknown
+}
+
+/** What a run by an agent brings along. */
+export interface RunContext {
+  /**
+   * The call it answers. Handed back with the requests the act makes (`ui.daemon.request(name, args, { call })`), it has them
+   * recorded as the agent's; without it they are recorded as the person's. It is good until the command settles, so the promise
+   * a handler answers ends with its last act, the box it opened included: a request with it after that is refused.
+   */
+  call: string
 }
 
 export type RunSource = 'palette' | 'key' | 'menu' | 'cli' | 'agent' | 'test'
@@ -3251,6 +3286,41 @@ export interface PaletteModeProvider {
   open(path: string, side: boolean): Promise<void>
   /** Focuses the pane of a `data-pane` row. */
   openPane?(id: string): void
+}
+
+// ---------- PaletteRow, PalettePrefixProvider ----------
+
+/** One row of a prefix's list. */
+export interface PaletteRow {
+  /** Unique in the list; what `open` gets. */
+  id: string
+  title: string
+  /** An icon name (`IconName`). */
+  icon: string
+  /** Beside the title; the typed text finds the row by it too (an agent's desk). */
+  detail?: string
+  /** At the right end, never searched. */
+  info?: string
+  /** The separator the row is under; the sections come in the order of their first row. */
+  section?: string
+  /** The pane that shows it: the ones visited last come first in their section. */
+  paneId?: string
+}
+
+/** What a prefix of the box lists and opens (TetherUi.palette.registerPrefix). */
+export interface PalettePrefixProvider {
+  /** The declared character. */
+  prefix: string
+  /** Under the list while only the prefix is typed ("Digite o nome de um canal."). */
+  placeholder: string
+  /** Every row there is now, in the order of those never visited. Read when the mode is entered and at each change, not per key. */
+  rows(): readonly PaletteRow[]
+  /** The text when there is no row at all. */
+  emptyText: string
+  /** Enter or a click on a row; the box is already closed. */
+  open(id: string): void | Promise<void>
+  /** The rows changed: the box draws them again while it shows them. */
+  onDidChange?(listener: () => void): IDisposable
 }
 
 // ---------- PanePlace, AgentRonda, RondaChange and 2 more ----------
@@ -4200,7 +4270,7 @@ export interface ExtDesks {
   onDidChangeActive(listener: (desk: ActiveDesk | undefined) => void): IDisposable
 }
 
-// ---------- SlotCreate, KeyName, DoorSlots and 30 more ----------
+// ---------- SlotCreate, KeyName, DoorSlots and 32 more ----------
 
 export interface SlotCreate {
   /** 'claude' | 'soul' | 'codex' | 'shell' | an extension's agent. */
@@ -4370,8 +4440,18 @@ export interface VerbContribution<A = Record<string, unknown>> {
   positional?: readonly string[]
   /** Where it shows. Default: both. */
   exits?: readonly ('mcp' | 'cli')[]
-  /** Offered to beings too (over MCP). Without it the verb does not exist for them: neither listed nor callable. */
-  beings?: true
+  /**
+   * Offered to beings too (over MCP): `true`, to every one, and then the verb itself answers what the being does not reach as what
+   * does not exist; `'total'`, only to one with the person's power. For the others the verb does not exist: neither listed nor callable.
+   */
+  beings?: true | 'total'
+  /**
+   * What the act does beyond the caller's own panes, in one sentence for the agent (the same warning a command has): shown in the
+   * search and in `describe`. A being that runs the verb leaves one line in tetherd's log: its name, the verb, and the target.
+   */
+  houseEffect?: string
+  /** The arguments that name what the act is on (an issue, a channel, a pane): all that the log line says of the input. */
+  houseTargets?: readonly string[]
   run(caller: VerbCaller, args: A): Promise<VerbResult> | VerbResult
 }
 
@@ -4435,6 +4515,19 @@ export interface DeliveryMessage {
    * the body: the `shared_by` attribute inside, `compartilhada por <name>` in the header when typed.
    */
   sharedBy?: string
+  /**
+   * What the message is about and how to open it. Written by the extension or the core, never taken from the body or from who wrote
+   * it. Only a being's event carries it: the channel meta and the typed text of a pane do not.
+   */
+  about?: DeliveryAbout
+}
+
+/** What a message is about: `kind` is the word the reach is taught with (`pane`, `desk`, `channel`, `issue`, `board`) or the thing's own. */
+export interface DeliveryAbout {
+  kind: string
+  id: string
+  /** The verb that opens it, with the arguments complete. */
+  open?: { ns: string; verb: string; args: Record<string, unknown> }
 }
 
 export interface DeliveryPoll {
@@ -4599,7 +4692,10 @@ export interface DoorObjects {
 }
 
 export interface ReachTarget {
-  /** 'pane' and 'desk' are the core's; an extension teaches its own. */
+  /**
+   * The core's: 'pane' and 'desk'; 'desks' with the id 'all' (it reaches and commands every desk and pane there is, whoever owns
+   * them); 'house' with the id 'house' (the tether itself). An extension teaches its own.
+   */
   kind: string
   id: string
 }
@@ -4615,15 +4711,25 @@ export interface DoorReach {
   sees(beingId: string, target: ReachTarget): boolean
   /** The being whose call this code runs in; undefined in any other call. */
   current(): string | undefined
+  /** The name a registered being has; undefined for an id that is none. */
+  nameOf?(beingId: string): string | undefined
   /** Runs `fn` with the whole tether in sight, for work that is not the being's to see (e.g. handing what it said to every member of a room). */
   outside<T>(fn: () => T): T
 }
+
+/** The agent that acts through a command of the app: a being, or the agent of a pane (then `id` is its slot). */
+export interface ActAuthor { id: string; name: string; being?: true }
 
 /** Who asked, as the handler sees it: the asking client's kind from its hello ('app' | 'cli' | 'test' | 'remote'). */
 export interface ExtRequestContext {
   client: string | undefined
   /** The asking connection's number in this tetherd: what answers only the connection that asked keys on. */
   conn?: number
+  /**
+   * An agent is doing it, by a command it ran in the person's app: what the act records and tells carries this name. Whether the
+   * act is allowed is still decided as for `client`. Set by tetherd from the call under way, never by what the app says.
+   */
+  by?: ActAuthor
 }
 
 /** The answer of `ext-request`: any JSON (it goes back as the reply's `result`); `undefined` sends no `result`. */
@@ -4767,14 +4873,14 @@ export interface ResumeRecipe {
   env?: Record<string, string>
 }
 
-/** Who created a slot. `person`: the user (the app, the CLI, the portal). `agent`: through the agent door, or a CLI call that names a known agent slot. */
+/** Who created a slot. `person`: the user (the app, the CLI, the portal). `agent`: through the agent door, by a command it ran in the app, or a CLI call that names a known agent slot. */
 export interface SlotCreator {
   kind: 'person' | 'agent'
-  /** Agent: the extension that created it (door) or 'cli'. */
+  /** Agent: the extension that created it (door), 'cli', or 'app' (a command of the app). */
   ext?: string
-  /** Agent: the slot the agent runs in, when known. */
+  /** Agent: the slot the agent runs in, when known; a being's id. */
   slotId?: string
-  /** Agent: that slot's name when it was created. */
+  /** Agent: its name when it was created. */
   name?: string
 }
 

@@ -4,31 +4,47 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { appCommands, type CommandHost } from '../../app/renderer/app-commands.ts'
 import { createCommandActs, type CommandActsPort, type DeskFacts, type PaneFacts } from '../../app/renderer/command-acts.ts'
-import { CommandRegistry } from '../../app/renderer/commands.ts'
+import { CommandRegistry, type CommandContext } from '../../app/renderer/commands.ts'
 import { commandFunction, runCommandFunction } from '../../app/renderer/window-functions.ts'
 import { workspaceCommands } from '../../app/renderer/workspace.ts'
 import { DIRECTIONS } from '../../app/renderer/create.ts'
+import { neighbourIn } from '../../app/renderer/neighbour-rules.ts'
+import { emptySideBars, openPad, placePad } from '../../app/renderer/sidebar-rules.ts'
+import { beingFunctionCaller } from '../../src/daemon/beings/caller.ts'
+import { Reach, teachCore } from '../../src/daemon/door/reach.ts'
+import { SlotKeys } from '../../src/daemon/door/slot-key.ts'
+import { VerbRegistry } from '../../src/daemon/door/verbs.ts'
+import { FunctionRegistry } from '../../src/daemon/functions/registry.ts'
 import { validateInput } from '../../src/daemon/functions/validate.ts'
 import { runHouseAct } from '../../app/main/house-act.ts'
 import type { FunctionResult } from '../../app/shared/functions.ts'
 
 type Json = Record<string, unknown>
 
-/** A window: desks d1 (in front, panes a, b in one group, and n, a note), d2 (pane c), d3 (hibernated), a system desk and two drawers. */
-function house(opts: { unsaved?: string[]; cancel?: boolean; desks?: number; port?: Partial<CommandActsPort> } = {}) {
+/** A window: desks d1 (in front, panes a, b in one group, and n, a note), d2 (panes c, e, f in one group, c active, and h to its right), d3 (hibernated), a system desk and two drawers. */
+function house(opts: { unsaved?: string[]; cancel?: boolean; desks?: number; port?: Partial<CommandActsPort>; ctx?: Partial<CommandContext> } = {}) {
   const acts: unknown[][] = []
   const boxes: unknown[][] = []
   const pane = (desk: string | undefined, group: string[], more: Partial<PaneFacts> = {}): PaneFacts => ({ desk, kind: 'claude', asleep: false, suspended: false, waiting: false, group, ...more })
   const panes = new Map<string, PaneFacts>([
-    ['a', pane('d1', ['a', 'b'])], ['b', pane('d1', ['a', 'b'])], ['n', pane('d1', ['n'], { kind: undefined })], ['c', pane('d2', ['c'])],
+    ['a', pane('d1', ['a', 'b'])], ['b', pane('d1', ['a', 'b'])], ['n', pane('d1', ['n'], { kind: undefined })], ['c', pane('d2', ['c', 'e', 'f'])], ['e', pane('d2', ['c', 'e', 'f'])], ['f', pane('d2', ['c', 'e', 'f'])], ['h', pane('d2', ['h'])],
     ['z', pane('d1', ['z'], { asleep: true })], ['p', pane(undefined, ['p'])], ['w', pane('d1', ['w'], { waiting: true })], ['g', pane('drawer', ['g'])],
   ])
   const desk = (kind: DeskFacts['kind'], asleep = false): DeskFacts => ({ kind, asleep })
   const desks = new Map<string, DeskFacts>([['d1', desk('queue')], ['d2', desk('queue')], ['d3', desk('queue', true)], ['ag', desk('agent')], ['sys', desk('system')], ['drawer', desk('drawer')], ['drawer-2', desk('drawer')]])
+  const active = new Map([['d1', 'a'], ['d2', 'c'], ['drawer', 'g']])
+  const board = { collapsed: false, maximized: false }
+  const projects = new Map([['C:/p', true], ['C:/q', false]])
   const did = <T>(name: string, value: T, ...args: unknown[]): T => { acts.push([name, ...args]); return value }
   const asked = (name: string, id: string, yes: () => void): Promise<void> => { boxes.push([name, id]); if (!opts.cancel) yes(); return Promise.resolve() }
   const port: CommandActsPort = {
-    pane: id => panes.get(id), desk: id => desks.get(id), activeDesk: () => 'd1', commonDesks: () => opts.desks ?? 3,
+    pane: id => panes.get(id), desk: id => desks.get(id), activeDesk: () => 'd1', inView: id => id === 'd1',
+    activePane: id => active.get(id), activate: (id, p) => { did('activate', 0, id, p); active.set(id, p) }, neighbour: (_d, p, side) => (p === 'c' && side === 'right' ? 'h' : undefined),
+    board: id => (id === 'p' ? undefined : { ...board }), setBoard: (id, what, on) => { did('setBoard', 0, id, what, on); board[what] = on }, setGroupView: (...a) => did('setGroupView', undefined, ...a),
+    setNoSuspend: (...a) => did('setNoSuspend', undefined, ...a), detailsShown: () => false, showDetails: (...a) => did('showDetails', undefined, ...a),
+    pads: () => [{ id: 'x.files', title: 'Arquivos', side: 'left', defaultSide: 'right' }], placePad: (...a) => did('placePad', undefined, ...a),
+    project: f => (projects.has(f) ? { path: f, pinned: projects.get(f)! } : undefined), toggleProjectPin: p => did('togglePin', undefined, p),
+    commonDesks: () => opts.desks ?? 3,
     open: async spec => did('open', { paneId: 'new', deskId: spec.deskId }, spec),
     duplicate: async (id, deskId, target, call) => did('duplicate', { paneId: 'new', deskId }, id, deskId, target, call),
     settled: async id => !opts.unsaved?.includes(id),
@@ -59,9 +75,9 @@ function house(opts: { unsaved?: string[]; cancel?: boolean; desks?: number; por
     if (name === 'activePane') return () => 'a'
     return (...args: unknown[]) => { boxes.push([name, ...args.filter(a => a !== undefined)]) }
   } }) as CommandHost
-  const registry = new CommandRegistry(() => ({ pane: true, desks: 3, drawerOpen: false, drawerFull: true, focus: 'none' }))
+  const registry = new CommandRegistry(() => ({ pane: true, desks: 3, drawerOpen: false, drawerFull: true, focus: 'none', pad: 'x.files', padMoved: true, ...opts.ctx }))
   registry.register(...appCommands(host), ...workspaceCommands({
-    pickAndOpen: () => { boxes.push(['pickAndOpen']) }, open: folder => commandActs.openProject({ folder }), toggleTarget: () => undefined, togglePin: () => {},
+    pickAndOpen: () => { boxes.push(['pickAndOpen']) }, open: folder => commandActs.openProject({ folder }), toggleTarget: () => ({ path: 'C:/p', name: 'p', pinned: true, agents: [] }) as never, togglePin: p => { boxes.push(['togglePin', p]) }, pin: ask => commandActs.pinProject(ask),
   }))
   const run = async (id: string, input: Json = {}): Promise<FunctionResult> => {
     // What tetherd checks before the call leaves it.
@@ -82,7 +98,7 @@ function house(opts: { unsaved?: string[]; cancel?: boolean; desks?: number; por
   return { acts, boxes, registry, run, result, refused }
 }
 
-interface Row { id: string; input: Json; act: unknown[]; result: unknown; box: unknown[]; unknown?: Json[] }
+interface Row { id: string; input: Json; act: unknown[]; acts?: unknown[][]; result: unknown; box: unknown[]; unknown?: Json[] }
 const OPEN = { desk: 'd2', folder: 'C:/dir', profile: 'fast' }
 const BORN = { deskId: 'd2', cwd: 'C:/dir', profileId: 'fast', call: 'c' }
 const rows: Row[] = [
@@ -96,7 +112,7 @@ const rows: Row[] = [
   { id: 'pane.suspend', input: { pane: 'c', interrupt: true }, act: ['suspend', 'c', false], result: { suspended: true }, box: ['suspendPane', 'a'], unknown: [{ pane: 'no' }] },
   { id: 'pane.hibernate', input: { pane: 'c', interrupt: true }, act: ['hibernate', 'c', false], result: { hibernated: true }, box: ['hibernatePane', 'a'], unknown: [{ pane: 'no' }] },
   { id: 'pane.close', input: { pane: 'c', stop: true }, act: ['close', 'c', 'stop'], result: { closed: true }, box: ['closePane', 'a'], unknown: [{ pane: 'no', stop: true }, { pane: 'no' }] },
-  { id: 'frame.close-tabs', input: { pane: 'c', desk: 'd2', stop: false }, act: ['close', 'c', 'keep'], result: { closed: ['c'], open: [] }, box: ['closeFrameTabs'], unknown: [{ pane: 'no', desk: 'd1', stop: true }, { pane: 'a', desk: 'no', stop: true }] },
+  { id: 'frame.close-tabs', input: { pane: 'c', desk: 'd2', stop: false }, act: ['close', 'c', 'keep'], acts: [['close', 'c', 'keep'], ['close', 'e', 'keep'], ['close', 'f', 'keep']], result: { closed: ['c', 'e', 'f'], open: [] }, box: ['closeFrameTabs'], unknown: [{ pane: 'no', desk: 'd1', stop: true }, { pane: 'a', desk: 'no', stop: true }] },
   { id: 'desk.actions', input: { desk: 'd2', color: 'red' }, act: ['recolorDesk', 'd2', 'red'], result: { desk: 'd2', changed: ['color'] }, box: ['deskActions'], unknown: [{ desk: 'no', name: 'x' }] },
   { id: 'desk.close', input: { desk: 'd2', stop: true }, act: ['closeDesk', 'd2', 'stop', undefined], result: { closed: true }, box: ['closeDesk'], unknown: [{ desk: 'no', stop: true }, { desk: 'd2', moveTo: 'no' }] },
   { id: 'drawer.convert-to-desk', input: { drawer: 'drawer', name: 'x' }, act: ['convertDrawer', 'drawer', 'x'], result: { desk: 'd9' }, box: ['convertDrawer'], unknown: [{ drawer: 'no' }] },
@@ -107,6 +123,22 @@ const rows: Row[] = [
   { id: 'sessions.search', input: { text: 'a' }, act: ['search', 'a'], result: { panes: [{ pane: 'a', title: 'A' }] }, box: ['sessionSearch'] },
   { id: 'links.associate', input: { confirm: true }, act: ['links'], result: { associated: true }, box: ['associateLinks'] },
   { id: 'workspace.open-folder', input: { folder: 'C:/dir' }, act: ['project', 'C:/dir'], result: { folder: 'C:/dir' }, box: ['pickAndOpen'] },
+  { id: 'pane.next-tab', input: { desk: 'd2' }, act: ['activate', 'd2', 'e'], result: { desk: 'd2', pane: 'e', was: 'c' }, box: ['cycleTab', 1], unknown: [{ desk: 'no' }] },
+  { id: 'pane.previous-tab', input: { desk: 'd2' }, act: ['activate', 'd2', 'f'], result: { desk: 'd2', pane: 'f', was: 'c' }, box: ['cycleTab', -1], unknown: [{ desk: 'no' }] },
+  { id: 'pane.go.2', input: { desk: 'd2' }, act: ['activate', 'd2', 'e'], result: { desk: 'd2', pane: 'e', was: 'c' }, box: ['goToTab', 2], unknown: [{ desk: 'no' }] },
+  { id: 'pane.last', input: { desk: 'd2' }, act: ['activate', 'd2', 'f'], result: { desk: 'd2', pane: 'f', was: 'c' }, box: ['goToTab', 'last'], unknown: [{ desk: 'no' }] },
+  { id: 'frame.focus.right', input: { desk: 'd2' }, act: ['activate', 'd2', 'h'], result: { desk: 'd2', pane: 'h', was: 'c' }, box: ['focusNeighbour', 'right'], unknown: [{ desk: 'no' }] },
+  { id: 'pane.no-suspend', input: { pane: 'c' }, act: ['setNoSuspend', 'c', true], result: { pane: 'c', noSuspend: true }, box: ['toggleNoSuspend', 'a'], unknown: [{ pane: 'no' }] },
+  { id: 'pane.allow-suspend', input: { pane: 'c' }, act: ['setNoSuspend', 'c', false], result: { pane: 'c', noSuspend: false }, box: ['toggleNoSuspend', 'a'], unknown: [{ pane: 'no' }] },
+  { id: 'pane.details', input: { pane: 'c' }, act: ['showDetails', 'c', true], result: { pane: 'c', shown: true }, box: ['toggleDetails', 'a'], unknown: [{ pane: 'no' }] },
+  { id: 'frame.toggle-collapse', input: { pane: 'c', desk: 'd2' }, act: ['setBoard', 'c', 'collapsed', true], result: { pane: 'c', collapsed: true, maximized: false }, box: ['toggleBoard', 'a', 'collapse'], unknown: [{ pane: 'no', desk: 'd2' }, { pane: 'c', desk: 'no' }] },
+  { id: 'frame.toggle-maximize', input: { pane: 'c', desk: 'd2', maximized: true }, act: ['setBoard', 'c', 'maximized', true], result: { pane: 'c', collapsed: false, maximized: true }, box: ['toggleBoard', 'a', 'maximize'], unknown: [{ pane: 'no', desk: 'd2' }, { pane: 'c', desk: 'no' }] },
+  ...(['tabs', 'vertical', 'horizontal'] as const).map((view): Row => ({
+    id: `group.view-${view}`, input: { pane: 'c', desk: 'd2' }, act: ['setGroupView', 'c', view], result: { panes: ['c', 'e', 'f'], view }, box: ['setGroupView', 'a', view], unknown: [{ pane: 'no', desk: 'd2' }, { pane: 'c', desk: 'no' }],
+  })),
+  { id: 'pad.move-to-other-side', input: { pad: 'x.files' }, act: ['placePad', 'x.files', 'right'], result: { pad: 'x.files', side: 'right', was: 'left' }, box: ['moveCurrentPad'] },
+  { id: 'pad.reset-location', input: { pad: 'x.files' }, act: ['placePad', 'x.files', 'right'], result: { pad: 'x.files', side: 'right', was: 'left' }, box: ['restoreCurrentPad'] },
+  { id: 'workspace.toggle-pin', input: { folder: 'C:/p' }, act: ['togglePin', 'C:/p'], result: { folder: 'C:/p', pinned: false }, box: ['togglePin', 'C:/p'] },
   ...(['pane', 'frame', 'desk'] as const).flatMap(level => DIRECTIONS.map((placement): Row => ({
     id: `pane.duplicate.${level}.${placement}`, input: { pane: 'c', desk: 'd2' }, act: ['duplicate', 'c', 'd2', { level, placement }, 'c'], result: { pane: 'new', desk: 'd2' },
     box: ['duplicateActive', { level, placement }], unknown: [{ pane: 'no', desk: 'd2' }, { pane: 'c', desk: 'no' }],
@@ -121,8 +153,9 @@ for (const row of rows) {
   test(`${row.id}: the act with input, the box without, nothing for a target that does not exist`, async () => {
     const act = house()
     assert.deepEqual(await act.result(row.id, row.input), row.result)
-    assert.deepEqual([act.acts, act.boxes], [[row.act], []])
-    const box = house()
+    assert.deepEqual([act.acts, act.boxes], [row.acts ?? [row.act], []])
+    // The two of the pair are never offered to the person together.
+    const box = house({ ctx: { noSuspend: row.id === 'pane.allow-suspend' } })
     assert.ok((await box.run(row.id)).ok)
     assert.deepEqual([box.acts, box.boxes], [[], [boxOfAgent(row.box)]])
     for (const source of ['palette', 'key', 'menu'] as const) assert.equal(await box.registry.run(row.id, source), 'ran')
@@ -140,7 +173,7 @@ test('every field that names a pane, a desk or a drawer is a target', () => {
     for (const [field, schema] of Object.entries((f.input.properties ?? {}) as Record<string, Json>)) {
       const kind = /\bids? of (?:the |a |any )?(?:agents' )?(pane|desk|drawer)/.exec(String(schema.description))?.[1]
       if (kind) named++
-      assert.equal(f.targets?.[field], kind === 'drawer' ? 'desk' : kind, `${f.id} ${field}`)
+      assert.equal(f.targets?.[field], field === 'onScreen' ? 'person' : kind === 'drawer' ? 'desk' : kind, `${f.id} ${field}`)
     }
   }
   assert.ok(named > 40)
@@ -202,6 +235,84 @@ test('what is not saved stays, a slot of another machine is asked about, and the
   assert.deepEqual(moved.acts, [['closeDesk', 'd2', 'move', 'd1']])
   assert.deepEqual(await house().result('pane.move', { pane: 'p', desk: 'd2' }), { moved: false, why: 'in-pad' })
   assert.deepEqual(await house().result('pane.asleep', { pane: 'a' }), { woken: false, why: 'it is not hibernated' })
+})
+
+const SHOW_IDS = ['pane.next-tab', 'pane.previous-tab', 'pane.last', ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => `pane.go.${n}`), ...DIRECTIONS.map(d => `frame.focus.${d}`)]
+
+test('what a desk in front of the person shows changes only when that is asked for', async () => {
+  for (const id of SHOW_IDS) await house().refused(id, { desk: 'd1' }, /looking at the desk "d1"/)
+  for (const id of ['frame.toggle-collapse', 'frame.toggle-maximize']) {
+    await house().refused(id, { pane: 'a', desk: 'd1' }, /looking at the desk "d1"/)
+    await house().refused(id, { pane: 'c', desk: 'd1' }, /not in the desk "d1"/)
+  }
+  const h = house()
+  assert.deepEqual(await h.result('pane.next-tab', { desk: 'd1', onScreen: 'person' }), { desk: 'd1', pane: 'b', was: 'a' })
+  await h.result('frame.toggle-collapse', { pane: 'a', desk: 'd1', collapsed: true, onScreen: 'person' })
+  assert.deepEqual([h.acts, h.boxes], [[['activate', 'd1', 'b'], ['setBoard', 'a', 'collapsed', true]], []])
+})
+
+test('the desk in front is asked for by a target only total reach has: tetherd refuses it to a being with its own desks', async () => {
+  const reach = new Reach()
+  const total = new Set(['all'])
+  teachCore(reach, {
+    recordOf: id => (total.has(id) ? { desks: 'all', house: 'yes' } : { desks: 'own', house: 'no' }) as never, deskExists: () => true, paneExists: () => true,
+    ownerOf: d => (d === 'mine' ? 'own' : undefined), paneOwnerOf: () => undefined, deskOf: () => undefined, openerOf: () => undefined,
+  })
+  const functions = new FunctionRegistry({ verbs: new VerbRegistry({ keys: new SlotKeys(), stateOf: () => undefined, reach }), reach, log: () => {} })
+  const sent: string[] = []
+  const send = (m: { call?: string; id?: unknown }): void => { sent.push(String(m.id)); functions.handleResult({ t: 'function-result', id: 1, call: m.call, ok: true, output: null } as never, ctx) }
+  const ctx = { client: 'app', conn: 1, send } as never
+  functions.handleOffer({ t: 'functions-offer', id: 1, host: 'window', functions: house().registry.all().map(commandFunction) } as never, ctx)
+  const run = async (being: string, id: string, input: Json): Promise<string> => {
+    const r = await functions.run(beingFunctionCaller({ id: being, name: being }), `command.${id}`, input)
+    return r.ok ? 'ok' : r.code
+  }
+  for (const id of SHOW_IDS) {
+    assert.equal(await run('own', id, { desk: 'mine' }), 'ok')
+    assert.equal(await run('own', id, { desk: 'mine', onScreen: 'person' }), 'unknown-target')
+    assert.equal(await run('own', id, { desk: 'hers' }), 'unknown-target')
+    assert.equal(await run('all', id, { desk: 'hers', onScreen: 'person' }), 'ok')
+  }
+  assert.equal(await run('own', 'frame.toggle-maximize', { pane: 'x', desk: 'mine' }), 'unknown-target')
+  assert.equal(await run('own', 'pane.allow-suspend', { pane: 'x' }), 'unknown-function')
+  for (const id of ['pad.move-to-other-side', 'workspace.toggle-pin']) assert.equal(await run('own', id, {}), 'unknown-function')
+  assert.equal(sent.length, SHOW_IDS.length * 2)
+})
+
+test('a tab, a neighbour, a pad or a project that is not there is said; what is already so changes nothing', async () => {
+  await house().refused('pane.go.4', { desk: 'd2' }, /has 3 tab\(s\), and no number 4/)
+  await house().refused('frame.focus.left', { desk: 'd2' }, /no pane on that side/)
+  await house().refused('pane.next-tab', { desk: 'd3' }, /has no pane/)
+  await house().refused('pane.next-tab', { onScreen: 'person' }, /which desk/)
+  await house().refused('pane.no-suspend', { pane: 'n' }, /not an agent's/)
+  await house().refused('pane.details', { pane: 'n' }, /no status bar/)
+  await house().refused('pad.move-to-other-side', { pad: 'no' }, /there are: x\.files \(Arquivos\)/)
+  await house().refused('workspace.toggle-pin', { folder: 'C:/no' }, /no project C:\/no/)
+  const h = house()
+  assert.deepEqual(await h.result('pane.go.1', { desk: 'd2' }), { desk: 'd2', pane: 'c', was: 'c' })
+  await h.result('frame.toggle-collapse', { pane: 'c', desk: 'd2', collapsed: false })
+  await h.result('pane.details', { pane: 'c', shown: false })
+  await h.result('pad.move-to-other-side', { pad: 'x.files', side: 'left' })
+  await h.result('workspace.toggle-pin', { folder: 'C:/p', pinned: true })
+  assert.deepEqual([h.acts, h.boxes], [[], []])
+})
+
+test('the neighbour is the nearest on that side, and what has no size is not one', () => {
+  const at = (left: number, top: number, size = 100) => ({ left, top, width: size, height: size })
+  const pool = [{ item: 'near', box: at(100, 0) }, { item: 'far', box: at(200, 0) }, { item: 'below', box: at(0, 100) }, { item: 'hidden', box: at(50, 0, 0) }]
+  assert.equal(neighbourIn(at(0, 0), pool, 'right'), 'near')
+  assert.equal(neighbourIn(at(0, 0), pool, 'below'), 'below')
+  assert.equal(neighbourIn(at(0, 0), pool, 'left'), undefined)
+})
+
+test('a closed pad changes side closed, and an open one stays open', () => {
+  const pads = [{ id: 'x.files', title: 'x', icon: 'x', defaultSide: 'left', scope: 'global' }, { id: 'x.other', title: 'y', icon: 'x', defaultSide: 'right', scope: 'global' }] as const
+  const shown = openPad(emptySideBars(), pads, 'x.other')
+  const closed = placePad(shown, pads, 'x.files', 'right')
+  assert.deepEqual([closed.placement['x.files'], closed.left.open, closed.right.open], ['right', undefined, 'x.other'])
+  const open = placePad(openPad(shown, pads, 'x.files'), pads, 'x.files', 'right')
+  assert.deepEqual([open.left.open, open.right.open], [undefined, 'x.files'])
+  assert.equal(placePad(shown, pads, 'x.files', 'left'), shown)
 })
 
 test('desk.actions changes the name, the color and the place at once, and says what changed', async () => {

@@ -41,6 +41,19 @@ export const PROFILE_INPUT = object({
 })
 export const MOVE_INPUT = object({ pane: PANE, desk: text('The id of the desk it goes to: one of the queue, awake.') })
 
+/** A target of kind `person`: tetherd takes it only from who has total reach. */
+const ON_SCREEN: JsonSchema = { type: 'string', enum: ['person'], description: 'Give "person" to do it even where the person is looking: it changes what she sees, and asks for total reach. Without it, nothing is done there.' }
+const GROUP_PANE = text('The id of any pane of the group.')
+export const SHOW_INPUT = object({ desk: text('The id of the desk where it changes; the one in front of the person stays in front.'), onScreen: ON_SCREEN })
+export const COLLAPSE_INPUT = object({ pane: GROUP_PANE, desk: DESK_AROUND, collapsed: yes('true leaves only its strip of tabs, false opens it. Without it, the other way round from now.'), onScreen: ON_SCREEN })
+export const MAXIMIZE_INPUT = object({ pane: GROUP_PANE, desk: DESK_AROUND, maximized: yes('true leaves it alone on the desk, false brings the others back. Without it, the other way round from now.'), onScreen: ON_SCREEN })
+export const GROUP_VIEW_INPUT = object({ pane: GROUP_PANE, desk: DESK_AROUND })
+export const DETAILS_INPUT = object({ pane: PANE, shown: yes('true shows the bar, false hides it. Without it, the other way round from now.') })
+
+const PAD = text('The id of the pad ("explorer.files"); one that does not exist is answered with the ones there are.')
+export const PAD_INPUT = object({ pad: PAD })
+export const MOVE_PAD_INPUT = object({ pad: PAD, side: { type: 'string', enum: ['left', 'right'], description: 'The side bar it goes to. Without it, the other one.' } })
+
 export const DESK_INPUT = object({
   desk: text('The id of the desk to change.'),
   name: text('Its new name.'),
@@ -72,6 +85,7 @@ export const PAUSE_INPUT = object({
 })
 export const LINKS_INPUT = object({ confirm: yes('true makes this tether the program that opens tether:// links on this computer: the one that opens them today stops doing so. Without it, the person is asked on the screen.') })
 export const SEARCH_INPUT = object({ text: text('What to look for: part of a title, of a label, of an address or file, or the start of an id.') })
+export const PIN_INPUT = object({ folder: text('The absolute path of the folder of a project of the window.'), pinned: yes('true pins it, false unpins it. Without it, the other way round from now.') })
 export const FOLDER_INPUT = object({ folder: text('The absolute path of the folder.') })
 
 /** The confirmation of an act that ends the agents of the house. */

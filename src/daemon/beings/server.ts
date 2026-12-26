@@ -13,10 +13,14 @@
 // a crash leaves it, and another program may then have the port. So the client asks for a proof before it sends its key:
 //
 //   client -> POST /mcp/<beingId>/proof { nonce: cn }     cn: 32 random bytes, hex; no key in the request
-//   server -> 200 { nonce: sn, proof }                    proof = HMAC(sha256(key), "tether-being-server\n" + beingId + "\n" + port
+//   server -> 200 { nonce: sn, proof, ifFree: true }      proof = HMAC(sha256(key), "tether-being-server\n" + beingId + "\n" + port
 //                                                                 + "\n" + cn + "\n" + sn)
 //
 // `port` is the one listened on here and the one the client dialed: a program at another port cannot pass this answer on as its own.
+// `ifFree` says that this server knows the header `tether-if-free` on `initialize`: the connection is given only if no other
+// client of the being is there, else 409 (mcp-http.ts `ifFree`). A replaced client comes back by it, and asks it only of a
+// server that says so: one that does not know the header would take the connection from whoever has it.
+//
 // No timer and no scan per being: what an event costs is its own being's.
 import { mkdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -61,6 +65,8 @@ const INSTRUCTIONS = [
 /** How many events a page of the replay brings to memory. */
 const PAGE = 32
 const PORT_WAIT_MS = 3_000
+/** A client that lost its stream has its first tries of a reconnection inside this. */
+const GRACE_MS = 5_000
 
 export function beingEndpointPath(home: string): string { return join(home, 'beings', 'endpoint.json') }
 export function beingEventsDir(home: string, id: string): string { return join(home, 'beings', 'events', id) }
@@ -93,6 +99,8 @@ export interface BeingServerOptions {
   log(msg: string): void
   /** How long a busy saved port is asked for again. Default 3 s. */
   portWaitMs?: number
+  /** How long a client with no stream and no request still holds its connection against one that asks only if free. Default 5 s. */
+  graceMs?: number
 }
 
 export class BeingServer {
@@ -114,10 +122,11 @@ export class BeingServer {
       log: opts.log,
       events: (id, stream, lastEventId) => this.follow(id, stream, lastEventId),
       replaced: { jsonrpc: '2.0', method: BEING_REPLACED, params: {} },
+      ifFree: { graceMs: opts.graceMs ?? GRACE_MS },
       proof: (id, asked, port) => {
         if (!isPlainObject(asked) || !isNonce(asked.nonce)) return undefined
         const nonce = newNonce()
-        return { nonce, proof: opts.registry.serverProof(id, port, asked.nonce, nonce) }
+        return { nonce, proof: opts.registry.serverProof(id, port, asked.nonce, nonce), ifFree: true }
       },
     })
   }

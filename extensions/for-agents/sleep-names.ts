@@ -37,6 +37,8 @@ export interface GiveArgs { kind: 'pane' | 'desk'; id: string; to: string }
 export const GESTURE_REQUEST = 'gesture'
 export const GESTURES = ['take', 'return', 'revoke', 'keep', 'pause', 'resume'] as const
 export type Gesture = (typeof GESTURES)[number]
+/** The gestures on the hand: all but taking the pane or the desk from its owner. */
+export type HandGesture = Exclude<Gesture, 'revoke'>
 export interface GestureArgs { do: Gesture; kind: 'pane' | 'desk'; id: string; all?: true }
 
 /** A pane: put to sleep, asleep already, or no pane of that slot in the window. */

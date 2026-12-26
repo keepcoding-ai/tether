@@ -10,6 +10,8 @@
 import type { TerminalAppearance } from '../shared/terminal-theme.ts'
 import type { Direction, Target } from './create.ts'
 import type { DeskHue } from './desks.ts'
+import type { GroupView } from './group-view-rules.ts'
+import type { Side } from './sidebar-rules.ts'
 
 export interface PaneFacts {
   /** The desk whose area holds it (a drawer is one); undefined in a pad. */
@@ -35,10 +37,35 @@ export type Placed = { paneId: string; deskId: string } | { error: string }
 export type DeskPlace = 'left' | 'right' | 'first' | 'last'
 export interface FoundPane { pane: string; title: string; place?: string; ended?: true }
 
+/** How the board (the card of a pane's group) shows itself. */
+export interface BoardFacts { collapsed: boolean; maximized: boolean }
+export interface PadFacts { id: string; title: string; side: Side; defaultSide: Side }
+
 export interface CommandActsPort {
   pane(id: string): PaneFacts | undefined
   desk(id: string): DeskFacts | undefined
   activeDesk(): string
+  /** The person sees that desk now: it is the one in front, or the one behind an open popup. */
+  inView(deskId: string): boolean
+  /** The active pane of a desk, whichever desk is in front. */
+  activePane(deskId: string): string | undefined
+  /** Makes a pane the active one of its desk; the desk in front and the keyboard stay. */
+  activate(deskId: string, paneId: string): void
+  /** The pane shown next to another in the same desk, on that side. */
+  neighbour(deskId: string, paneId: string, side: Direction): string | undefined
+  /** Undefined for a pane in no board (a pad). */
+  board(paneId: string): BoardFacts | undefined
+  setBoard(paneId: string, what: 'collapsed' | 'maximized', on: boolean): void
+  setGroupView(paneId: string, view: GroupView): void
+  setNoSuspend(paneId: string, on: boolean): void
+  detailsShown(paneId: string): boolean
+  showDetails(paneId: string, on: boolean): void
+  pads(): readonly PadFacts[]
+  /** A pad that is closed stays closed, and the keyboard stays. */
+  placePad(padId: string, side: Side): void
+  /** The project of the window at that folder, with the path it has there. */
+  project(folder: string): { path: string; pinned: boolean } | undefined
+  toggleProjectPin(path: string): void
   /** How many desks of the queue there are, agent desks aside. */
   commonDesks(): number
   open(spec: OpenSpec): Promise<Placed>
@@ -80,6 +107,11 @@ export interface CommandActsPort {
 }
 
 export interface OpenAsk { desk?: string; folder?: string; profile?: string; engine?: string; name?: string; beside?: string; side?: Direction }
+/** `onScreen` is a target of kind `person`: only who has total reach may give it, so tetherd refuses the others before the call. */
+export interface ShowAsk { desk?: string; onScreen?: 'person' }
+/** The tab to show in the active group of a desk: so many steps from the active one, a position from 1, or the last. */
+export type TabChoice = { step: 1 | -1 } | { position: number | 'last' }
+export interface GroupAsk { pane?: string; desk?: string; onScreen?: 'person' }
 export interface DeskAsk { desk?: string; name?: string; color?: DeskHue; place?: DeskPlace }
 
 const missing = (what: string): Error => new Error(`Nothing was done: say ${what}.`)
@@ -109,6 +141,37 @@ export function createCommandActs(port: CommandActsPort) {
     if (d.facts.kind === 'system' || d.facts.kind === 'drawer') throw new Error(`"${d.id}" is not a desk of the queue: it takes no pane this way`)
     if (d.facts.asleep) throw new Error(`the desk "${d.id}" is hibernated: wake it first`)
     return d.id
+  }
+  /** What changes what is seen in a desk is done in the one the person is looking at only when that was asked for. */
+  const notInHerView = (desk: string, onScreen: 'person' | undefined): void => {
+    if (onScreen !== 'person' && port.inView(desk)) throw new Error(`Nothing was done: the person is looking at the desk "${desk}". With total reach, \`onScreen\` as "person" does it there.`)
+  }
+  /** The desk and its active pane, once it may change what the desk shows. */
+  const toShow = (ask: ShowAsk): { desk: string; from: string } => {
+    const { id: desk } = deskOf(ask.desk)
+    const from = port.activePane(desk)
+    if (from === undefined) throw new Error(`the desk "${desk}" has no pane`)
+    notInHerView(desk, ask.onScreen)
+    return { desk, from }
+  }
+  const show = (desk: string, from: string, to: string | undefined): { desk: string; pane: string; was: string } => {
+    if (to !== undefined && to !== from) port.activate(desk, to)
+    return { desk, pane: to ?? from, was: from }
+  }
+  const agentOf = (pane: string | undefined): string => {
+    const { id, facts } = paneOf(pane)
+    if (facts.kind === undefined || facts.kind === 'shell') throw new Error(`the pane "${id}" is not an agent's: only an agent is suspended`)
+    return id
+  }
+  const padOf = (id: string | undefined): PadFacts => {
+    if (id === undefined) throw missing('which pad, in `pad`')
+    const pad = port.pads().find(p => p.id === id)
+    if (!pad) throw new Error(`there is no pad "${id}"; there are: ${port.pads().map(p => `${p.id} (${p.title})`).join(', ') || 'none'}`)
+    return pad
+  }
+  const place = (pad: PadFacts, side: Side): { pad: string; side: Side; was: Side } => {
+    if (side !== pad.side) port.placePad(pad.id, side)
+    return { pad: pad.id, side, was: pad.side }
   }
   const placed = (r: Placed): { pane: string; desk: string } => {
     if ('error' in r) throw new Error(r.error)
@@ -170,6 +233,75 @@ export function createCommandActs(port: CommandActsPort) {
         else open.push({ pane: id, ...(r.why ? { why: r.why } : {}) })
       }
       return { closed, open }
+    },
+
+    showTab(ask: ShowAsk, to: TabChoice): { desk: string; pane: string; was: string } {
+      const { desk, from } = toShow(ask)
+      const tabs = paneOf(from).facts.group
+      if ('step' in to) return show(desk, from, tabs[(tabs.indexOf(from) + to.step + tabs.length) % tabs.length])
+      const at = to.position === 'last' ? tabs.length : to.position
+      const next = tabs[at - 1]
+      if (next === undefined) throw new Error(`the active group of the desk "${desk}" has ${tabs.length} tab(s), and no number ${at}`)
+      return show(desk, from, next)
+    },
+
+    showNeighbour(ask: ShowAsk, side: Direction): { desk: string; pane: string; was: string } {
+      const { desk, from } = toShow(ask)
+      const next = port.neighbour(desk, from, side)
+      if (next === undefined) throw new Error(`there is no pane on that side of "${from}"`)
+      return show(desk, from, next)
+    },
+
+    /** `on` left out: the other way round from now. */
+    setBoard(ask: GroupAsk, what: 'collapsed' | 'maximized', on: boolean | undefined): BoardFacts & { pane: string } {
+      const desk = deskOf(ask.desk).id
+      const { id } = paneIn(ask.pane, desk)
+      const now = port.board(id)
+      if (!now) throw new Error(`the pane "${id}" is in no frame of a desk`)
+      notInHerView(desk, ask.onScreen)
+      const want = on ?? !now[what]
+      if (want !== now[what]) port.setBoard(id, what, want)
+      return { pane: id, ...(port.board(id) ?? now) }
+    },
+
+    setGroupView(ask: { pane?: string; desk?: string }, view: GroupView): { panes: string[]; view: GroupView } {
+      const { id, facts } = paneIn(ask.pane, deskOf(ask.desk).id)
+      port.setGroupView(id, view)
+      return { panes: [...facts.group], view }
+    },
+
+    setNoSuspend(ask: { pane?: string }, on: boolean): { pane: string; noSuspend: boolean } {
+      const id = agentOf(ask.pane)
+      port.setNoSuspend(id, on)
+      return { pane: id, noSuspend: on }
+    },
+
+    showDetails(ask: { pane?: string; shown?: boolean }): { pane: string; shown: boolean } {
+      const { id, facts } = paneOf(ask.pane)
+      if (facts.kind === undefined) throw new Error(`the pane "${id}" is not an agent or a terminal: it has no status bar`)
+      const now = port.detailsShown(id)
+      const shown = ask.shown ?? !now
+      if (shown !== now) port.showDetails(id, shown)
+      return { pane: id, shown }
+    },
+
+    movePad(ask: { pad?: string; side?: Side }): { pad: string; side: Side; was: Side } {
+      const pad = padOf(ask.pad)
+      return place(pad, ask.side ?? (pad.side === 'left' ? 'right' : 'left'))
+    },
+
+    restorePad(ask: { pad?: string }): { pad: string; side: Side; was: Side } {
+      const pad = padOf(ask.pad)
+      return place(pad, pad.defaultSide)
+    },
+
+    pinProject(ask: { folder?: string; pinned?: boolean }): { folder: string; pinned: boolean } {
+      if (!ask.folder) throw missing('which project, in `folder`')
+      const project = port.project(ask.folder)
+      if (!project) throw new Error(`there is no project ${ask.folder} in the window; command.workspace.open-folder adds one`)
+      const pinned = ask.pinned ?? !project.pinned
+      if (pinned !== project.pinned) port.toggleProjectPin(project.path)
+      return { folder: project.path, pinned }
     },
 
     async suspend(ask: { pane?: string; interrupt?: boolean }): Promise<{ suspended: boolean }> {

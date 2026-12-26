@@ -42,6 +42,7 @@ function setup() {
     hasDesk: desk => desk === 'd1' || desk === 'd2',
     create: async note => { did.push(`create ${JSON.stringify(note)}`); rig.disk.set(rig.path, note.text ?? ''); return rig.path },
     openOnDesk: (path, desk) => { did.push(`behind on ${desk}`); return add(rig.build(path)) },
+    deskOf: () => undefined, previewFile: () => undefined, previewOn: () => undefined, noteOn: () => undefined, openPreview: () => undefined,
   })
   w.commands.registerCommand('note.new', withInput(acts.create, () => { did.push('the gesture') }))
   w.commands.registerCommand('note.write', withInput(acts.write, () => {}))

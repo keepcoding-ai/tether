@@ -8,6 +8,7 @@ import type { DeskMap, DeskMapPane } from '../../../../src/daemon/protocol.ts'
 import { ConductError, conductorRegistry, type Conductor, type ConductorAct, type ConductorTarget } from '../../conductor-api.ts'
 import { capabilityOn, OBJECT_KEYS, relationOf, type CapabilityId, type Effective, type Inventory, type OwnerId } from '../../rules.ts'
 import type { ScreenReaders } from '../../screen/index.ts'
+import type { DirectService } from '../direct.ts'
 import type { WriteGate } from '../guard.ts'
 import { ownerName } from '../owner.ts'
 import type { OwnershipStore } from '../ownership.ts'
@@ -30,6 +31,8 @@ export interface VerbDeps {
   openings?: Openings
   /** The pane that stays with the person (`agents request`); absent in tests that do not build it. */
   withYou?: WithYou
+  /** The controls of the agents (`agents controls`); absent in tests that do not build it. */
+  direct?: Pick<DirectService, 'controls' | 'control'>
 }
 
 /** One verb of the `agents` namespace, before it is registered (verbs.ts adds the namespace and the shared handling). */

@@ -14,11 +14,12 @@ import { DEFAULT_APPEARANCE, fontOf, normalizeAppearance, terminalFontOptions, t
 import { normalizeTheme, type ThemeState } from '../shared/theme.ts'
 import { appCommands, unreadLabel, GROUP, type CommandHost } from './app-commands.ts'
 import { createCommandActs, type DeskPlace, type Placed } from './command-acts.ts'
+import { neighbourIn } from './neighbour-rules.ts'
 import { installBuilderGuard, isBuilder, onBuilderChange, setBuilder } from './builder-mode.ts'
 import { BuilderPill, type PillBoard } from './builder-pill.ts'
 import { commandFromContribution, CommandRegistry, logFailed, type CommandContext } from './commands.ts'
 import { offerCommands } from './window-functions.ts'
-import { DUPLICATE_LABEL, duplicateRequest, EMPTY_SUFFIX, NEW_FRAME_LABEL, NEW_PANEL_LABEL, PLACEMENT_LABEL, SPLIT_EMPTY_LABEL, type Direction, type Target } from './create.ts'
+import { DIRECTIONS, DUPLICATE_LABEL, duplicateRequest, EMPTY_SUFFIX, NEW_FRAME_LABEL, NEW_PANEL_LABEL, PLACEMENT_LABEL, SPLIT_EMPTY_LABEL, type Direction, type Target } from './create.ts'
 import { terminalKeyOwner } from './key-capture.ts'
 import { ChordDispatcher, scopeOf as keyScopeOf } from './chord-dispatch.ts'
 import { ChordPill, escapeHtml } from './chord-pill.ts'
@@ -2758,6 +2759,11 @@ function escBlocked(): boolean {
   return dialogOpen() || manager.open || themeDialog.open
     || document.querySelector(`dialog[open], #ctx-menu, #desk-colors, input.desk-rename, #${NAME_FIELD_INPUT_ID}`) !== null
     || appMenuOpen() || (sessionsMenu?.isOpen() ?? false) || (quickMenu?.isOpen() ?? false)
+}
+
+/** The boxes on the screen that a command may have opened to ask the person; the palette and the menus are the person's own. */
+function openBoxes(): readonly Element[] {
+  return [...document.querySelectorAll(`dialog[open]:not(#palette), #desk-colors, input.desk-rename, #${NAME_FIELD_INPUT_ID}`)]
 }
 
 // ---------- the peek card (app/renderer/peek.ts; the rules in peek-rules.ts) ----------
@@ -7091,6 +7097,30 @@ async function duplicateAside(paneId: string, deskId: string, target: Target, ca
   return placeCreated({ options: slotPanelOptions(reply.slot) }, deskId, false, { target, reference: paneId })
 }
 
+/** Makes a pane the active one of its desk: the desk in front stays, and so does the keyboard (a pane that takes it when it becomes active does so on the next frame). */
+function activateAside(deskId: string, paneId: string): void {
+  const desk = desks.desk(deskId)
+  const panel = desk?.getPanel(paneId)
+  const frame = desk?.frameOf(paneId)
+  if (!desk || !panel || !frame) return
+  const el = document.activeElement
+  const back = (): void => { if (el instanceof HTMLElement && el !== document.body && el.isConnected && document.activeElement !== el) el.focus() }
+  panel.api.setActive()
+  desk.focusFrame(frame.id)
+  back()
+  requestAnimationFrame(back)
+  scheduleSave()
+}
+
+/** The board of a pane's group in the desk that holds it; none in a pad. */
+function boardPlace(paneId: string): { desk: Desk; frame: string; group: string } | undefined {
+  const id = desks.deskOf(paneId)
+  const desk = id !== undefined ? desks.desk(id) : undefined
+  const frame = desk?.frameOf(paneId)
+  const panel = frame?.dock.getPanel(paneId)
+  return desk && frame && panel && { desk, frame: frame.id, group: panel.group.id }
+}
+
 /** The commands' acts by id (command-acts.ts), over the same steps the boxes run. */
 const commandActs = createCommandActs({
   pane: id => {
@@ -7105,6 +7135,34 @@ const commandActs = createCommandActs({
     asleep: desks.desks.find(d => d.id === id)?.asleep === true,
   },
   activeDesk: () => desks.activeDeskId,
+  inView: id => id === desks.activeDeskId || id === desks.underDeskId,
+  activePane: id => desks.desk(id)?.activePanel?.id,
+  activate: activateAside,
+  neighbour: (deskId, paneId, side) => {
+    const desk = desks.desk(deskId)
+    const from = desk?.getPanel(paneId)
+    return desk && from && neighbourOf(from, desk.panels, side)?.id
+  },
+  board: id => {
+    const at = boardPlace(id)
+    return at && !at.desk.host.singleFrame ? { collapsed: at.desk.boards.isCollapsed(at.frame, at.group), maximized: at.desk.boards.isMaximized(at.frame, at.group) } : undefined
+  },
+  setBoard: (id, what, on) => {
+    const at = boardPlace(id)
+    if (what === 'collapsed') at?.desk.boards.setCollapsed(at.frame, at.group, on)
+    else at?.desk.boards.setMaximized(at.frame, at.group, on)
+  },
+  setGroupView: (id, view) => {
+    const at = boardPlace(id)
+    at?.desk.groupViews.set(at.frame, at.group, view)
+  },
+  setNoSuspend,
+  detailsShown: id => detailsOpen(findPanel(id)?.params),
+  showDetails: id => togglePaneDetails(id),
+  pads: () => (sidebars ? padRegistry.all().map(p => ({ id: p.id, title: p.title, side: sidebars!.sideOf(p.id) ?? p.defaultSide, defaultSide: p.defaultSide })) : []),
+  placePad: (id, side) => sidebars?.place(id, side),
+  project: folder => projectFolders.find(f => pathKey(f.path, CASE_INSENSITIVE) === pathKey(folder, CASE_INSENSITIVE)),
+  toggleProjectPin: path => setWorkspace(togglePin(workspaceState, path, CASE_INSENSITIVE)),
   commonDesks: () => desks.commonDesks.length,
   open: async ({ deskId, cwd, profileId, engine, name, reference, target, call }) => {
     if (profiles.length === 0) await loadProfiles()
@@ -7266,24 +7324,16 @@ function focusNeighbour(direction: Direction): void {
   if (!active) return
   // Across the desk (the drawer is one) and the pads on screen: the boxes decide who is next.
   const pool = [...desks.active.panels, ...[...framePads].filter(p => p.isVisible).flatMap(p => p.desk.panels)]
-  const rectOf = (p: IDockviewPanel): DOMRect => p.group.element.getBoundingClientRect()
-  const a = rectOf(active)
-  const ax = a.left + a.width / 2, ay = a.top + a.height / 2
-  let best: { panel: IDockviewPanel; score: number } | undefined
-  for (const p of pool) {
-    if (p.group === active.group || p.group.activePanel !== p) continue
-    const r = rectOf(p)
-    if (r.width === 0 || r.height === 0) continue
-    const cx = r.left + r.width / 2, cy = r.top + r.height / 2
-    const primary = direction === 'right' ? cx - ax : direction === 'left' ? ax - cx : direction === 'below' ? cy - ay : ay - cy
-    if (primary <= 1) continue
-    const secondary = direction === 'right' || direction === 'left' ? Math.abs(cy - ay) : Math.abs(cx - ax)
-    const score = primary + secondary * 0.3
-    if (!best || score < best.score) best = { panel: p, score }
-  }
-  if (!best) return
-  best.panel.api.setActive()
-  requestAnimationFrame(() => focusPane(best!.panel.id))
+  const next = neighbourOf(active, pool, direction)
+  if (!next) return
+  next.api.setActive()
+  requestAnimationFrame(() => focusPane(next.id))
+}
+
+/** The pane shown by the group nearest to `from`'s on that side, by their boxes; a desk behind keeps its boxes. */
+function neighbourOf(from: IDockviewPanel, pool: readonly IDockviewPanel[], direction: Direction): IDockviewPanel | undefined {
+  const boxOf = (p: IDockviewPanel): DOMRect => p.group.element.getBoundingClientRect()
+  return neighbourIn(boxOf(from), pool.filter(p => p.group !== from.group && p.group.activePanel === p).map(p => ({ item: p, box: boxOf(p) })), direction)
 }
 
 // ---------- keyboard shortcuts: the table, the file, the screen (F5, delivery 5) ----------
@@ -7617,6 +7667,7 @@ function setupUi(): void {
   commands.register(...workspaceCommands({
     pickAndOpen: async () => { const f = await window.tether.pickFolder(currentProject); if (f) openProject(f) },
     open: folder => commandActs.openProject({ folder }),
+    pin: ask => commandActs.pinProject(ask),
     toggleTarget: () => folderOf(projectFolders, paneCwdOf(currentDesk().activePanel?.id), CASE_INSENSITIVE) ?? projectFolders.find(f => f.path === currentProject),
     togglePin: path => setWorkspace(togglePin(workspaceState, path, CASE_INSENSITIVE)),
   }))
@@ -8541,7 +8592,14 @@ function activateRendererExtensions(): void {
         openOnDesk: (options, deskId, opts) => {
           const queue = desks.desks.some(d => d.id === deskId)
           if (!queue && !(desks.systemDesks.some(d => d.id === deskId) && manifest.contributes?.systemDesks?.some(d => d.id === deskId))) return undefined
-          const panel = placeOnDesk(options, deskId, opts?.front === true, opts?.reference ? { reference: opts.reference, ...(opts.index !== undefined ? { index: opts.index } : {}) } : undefined)
+          // A `position` beside a pane of that desk is a split: the desk's active pane, the screen and the keyboard stay as they were.
+          const { position, ...rest } = options as AddPanelOptions & { position?: { referencePanel?: unknown; direction?: string } }
+          const side = DIRECTIONS.find(d => d === position?.direction)
+          const beside = side && typeof position?.referencePanel === 'string' ? position.referencePanel : undefined
+          if (side && beside !== undefined && !desks.desk(deskId)?.getPanel(beside)) return undefined
+          const panel = side && beside !== undefined
+            ? placeAside(rest as AddPanelOptions, deskId, { level: 'pane', placement: side }, beside)
+            : placeOnDesk(options, deskId, opts?.front === true, opts?.reference ? { reference: opts.reference, ...(opts.index !== undefined ? { index: opts.index } : {}) } : undefined)
           if (panel) scheduleSave()
           return panel
         },
@@ -8995,7 +9053,7 @@ if (externalLoaded) await externalLoaded
 // Fetched first: an await after the activation would run the extensions' microtasks before setupDock makes the desks.
 const [derivedList] = await Promise.all([fetchDerivedAgents(), yourAgents.load()])
 activateRendererExtensions()
-offerCommands(commands, window.tether, deskInHand)
+offerCommands(commands, window.tether, deskInHand, { boxes: openBoxes })
 // Applied after it: a derived agent's base may be an extension's.
 registerDerivedAgents(derivedList)
 if (externalLoaded) window.tether.externalReady(ownFaults(installedExtensions, runsHere, rendererActivation.failed))

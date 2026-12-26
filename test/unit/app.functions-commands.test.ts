@@ -3,9 +3,10 @@ import { mock, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { appCommands, type CommandHost } from '../../app/renderer/app-commands.ts'
 import { commandFromContribution, CommandRegistry, type Command, type CommandContext } from '../../app/renderer/commands.ts'
-import { commandFunction, offerCommands, runCommandFunction } from '../../app/renderer/window-functions.ts'
+import { commandFunction, INPUT_SETTLE_MS, offerCommands, runCommandFunction } from '../../app/renderer/window-functions.ts'
 import { manifest as sync } from '../../extensions/sync/manifest.ts'
 import { isFunctionId, type FunctionCall, type FunctionInfo, type FunctionResult } from '../../app/shared/functions.ts'
+import { APP_CALL_MS } from '../../src/daemon/functions/registry.ts'
 
 const cmd = (id: string, extra: Partial<Command> = {}): Command => ({ id, title: id, run: () => {}, ...extra })
 
@@ -38,7 +39,7 @@ test('every command of the registry is offered, well formed, with what it takes'
   assert.ok(offered.every(f => isFunctionId(f.id) && f.host === 'window' && f.description))
   assert.match(offered.find(f => f.id === 'command.x.y')!.description, /"Fazer" \(X\).*active on the person's screen/)
   assert.deepEqual(offered.find(f => f.id === 'command.pane.rename')!.input.required, ['pane', 'name'])
-  assert.deepEqual(offered.filter(f => f.houseEffect).map(f => f.id).sort(), ['app.quit-all', 'app.relaunch', 'app.reload-all', 'daemon.restart'].map(id => `command.${id}`))
+  assert.deepEqual(offered.filter(f => f.houseEffect).map(f => f.id).sort(), ['app.quit-all', 'app.relaunch', 'app.reload-all', 'daemon.restart', 'pad.move-to-other-side', 'pad.reset-location'].map(id => `command.${id}`))
   const declared = commandFromContribution({ command: 'x.z', title: 'Z', category: 'X', icon: 'plus', houseEffect: 'Everyone.' }, () => {})
   assert.equal(commandFunction(declared).houseEffect, 'Everyone.')
 })
@@ -111,6 +112,72 @@ test('one that waits for the person is answered `waiting`', async () => {
   registry.register(cmd('t.box', { run: () => new Promise(() => {}) }))
   const r = await run('t.box')
   assert.ok(r.ok && (r.output as { outcome: string }).outcome === 'waiting')
+})
+
+test('given its input, a command is waited for up to 20 s; with none, or with a box it opened, `waiting` comes at 3 s', async () => {
+  assert.ok(INPUT_SETTLE_MS < APP_CALL_MS, 'tetherd waits longer than the window')
+  const { registry } = setup()
+  let boxes: unknown[] = []
+  const box = {}
+  const after = (ms: number, act: () => unknown) => new Promise(done => setTimeout(() => done(act()), ms))
+  const input = { type: 'object', properties: { ms: {}, box: {} } } as const
+  registry.register(cmd('t.make', { input, run: (_s, arg) => {
+    const { ms = 60_000, box: opens } = (arg ?? {}) as { ms?: number; box?: number }
+    if (opens !== undefined) setTimeout(() => { boxes = [...boxes, box] }, opens)
+    return after(ms, () => ({ pane: 'n1' }))
+  } }), cmd('t.fail', { input, run: () => new Promise((_done, no) => setTimeout(() => no(new Error('no folder')), 5_000)) }))
+  const flush = async (): Promise<void> => { for (let i = 0; i < 10; i++) await Promise.resolve() }
+  mock.timers.enable({ apis: ['setTimeout'] })
+  try {
+    const go = (given: Record<string, unknown>, id = 't.make') => {
+      const seen: { answer?: FunctionResult; settled: FunctionResult[] } = { settled: [] }
+      void runCommandFunction(registry, { call: 'c', id: `command.${id}`, input: given }, undefined, undefined, r => seen.settled.push(r), { boxes: () => boxes }).then(r => { seen.answer = r })
+      return seen
+    }
+    const pass = async (ms: number): Promise<void> => { mock.timers.tick(ms); await flush() }
+    const noteOf = (r: FunctionResult | undefined): string => {
+      assert.ok(r?.ok && r.pending)
+      const o = r.output as { outcome: string; note: string }
+      assert.equal(o.outcome, 'waiting')
+      return o.note
+    }
+
+    boxes = [{}] // One the person had open already does not count.
+    const made = go({ ms: 5_000 }), failed = go({ ms: 1 }, 't.fail')
+    await pass(4_999)
+    assert.deepEqual([made.answer, failed.answer], [undefined, undefined])
+    await pass(1)
+    assert.deepEqual(made.answer, { call: 'c', ok: true, output: { outcome: 'ran', result: { pane: 'n1' } } })
+    assert.deepEqual(failed.answer, { call: 'c', ok: false, code: 'failed', message: 'no folder' })
+    await pass(30_000)
+    assert.deepEqual([made.settled, failed.settled], [[], []])
+
+    const bare = go({})
+    await pass(2_999)
+    assert.equal(bare.answer, undefined)
+    await pass(1)
+    assert.match(noteOf(bare.answer), /open on the person's screen/)
+
+    for (const [opens, answered] of [[10, 3_000], [4_000, 6_000]] as const) {
+      boxes = []
+      const boxed = go({ box: opens })
+      await pass(opens)
+      await pass(answered - opens - 1)
+      assert.equal(boxed.answer, undefined)
+      await pass(1)
+      assert.match(noteOf(boxed.answer), /open on the person's screen/)
+    }
+
+    boxes = []
+    const slow = go({ ms: 25_000 })
+    await pass(19_999)
+    assert.equal(slow.answer, undefined)
+    await pass(1)
+    assert.match(noteOf(slow.answer), /still going on and may yet finish.*Do not repeat it at once/)
+    assert.deepEqual(slow.settled, [], 'the call still says who acts')
+    await pass(5_000)
+    assert.deepEqual(slow.settled, [{ call: 'c', ok: true, output: null }])
+  } finally { mock.timers.reset() }
 })
 
 test('one answered `waiting` is told settled once, when it ends, done or failed; one that ended in time is not', async () => {

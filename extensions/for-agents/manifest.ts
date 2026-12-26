@@ -41,7 +41,12 @@ export const manifest: ExtensionManifest = {
       { command: 'for-agents.revoke', title: 'Revogar o dono da guia ativa', category: CATEGORY, icon: 'link-break', scope: 'person' },
       { command: 'for-agents.pause', title: 'Pausar o agente na guia ativa', category: CATEGORY, icon: 'pause' },
       { command: 'for-agents.resume', title: 'Retomar o agente na guia ativa', category: CATEGORY, icon: 'play' },
-      { command: 'for-agents.go-to-owner', title: 'Ir para o dono da guia ativa', category: CATEGORY, icon: 'arrow-square-out', scope: 'house' },
+      {
+        command: 'for-agents.go-to-owner', title: 'Ir para o dono da guia ativa', category: CATEGORY, icon: 'arrow-square-out', scope: 'house',
+        description: 'Use it to bring to the screen the agent that owns a pane.',
+        input: inputOf(['pane'], { pane: { type: 'string', minLength: 1, description: 'The id of the pane whose owner is shown.' } }),
+        targets: { pane: 'pane' },
+      },
       { command: 'for-agents.inventory', title: 'Abrir o que o agente pode (inventário)', category: CATEGORY, icon: 'sliders-horizontal' },
       { command: 'for-agents.keep', title: 'Pegar a guia ativa para mim (o agente não pede)', category: CATEGORY, icon: 'hand-grabbing', scope: 'person' },
       { command: 'for-agents.direct', title: 'Alternar entre o terminal e o Direto do agente na guia ativa', category: CATEGORY, icon: 'chats-circle' },

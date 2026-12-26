@@ -12,7 +12,8 @@ import { joinPath, parentPath } from './tree-rules.ts'
 
 const baseOf = (path: string): string => path.slice(Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1)
 
-export function explorerActs(ui: Pick<TetherUi, 'workspace' | 'folders' | 'files' | 'dialogs' | 'create'>, ipc: Pick<UiIpc<ExplorerChannels>, 'invoke' | 'send'>) {
+/** `reveal` selects the file in the tree and answers whether it is there; undefined while the tree was never drawn. */
+export function explorerActs(ui: Pick<TetherUi, 'workspace' | 'folders' | 'files' | 'dialogs' | 'create'>, ipc: Pick<UiIpc<ExplorerChannels>, 'invoke' | 'send'>, reveal: (path: string) => Promise<boolean> | undefined) {
   /** Main knows the projects by the view, which may never have been drawn; `also` is a folder looked at before it is one. */
   const announce = (also: string[] = []): void => { ipc.send('setRoots', [...ui.workspace.folders().map(f => f.path), ...also]) }
 
@@ -41,6 +42,15 @@ export function explorerActs(ui: Pick<TetherUi, 'workspace' | 'folders' | 'files
   }
 
   return {
+    reveal: async (input: AgentInput): Promise<unknown> => {
+      const path = pathOf(input, 'path')
+      const project = ui.workspace.folderOf(path)
+      if (!project) throw new Error(`no open project holds "${path}"`)
+      const shown = reveal(path)
+      if (!shown) throw new Error('the person has not opened the explorer in this window yet, so there is no tree to select it in')
+      if (!(await shown)) throw new Error(`the explorer has no row for "${path}": it does not exist, or its tree leaves it out`)
+      return { path, project: project.path }
+    },
     'open-folder': async (input: AgentInput): Promise<unknown> => {
       const path = await folderOf(input, 'path')
       ui.workspace.open(path)
