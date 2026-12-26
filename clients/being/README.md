@@ -12,7 +12,7 @@ const client = new BeingClient({
   cursorStore: fileCursorStore('./ana.cursor'), // or any { load(), save(cursor) }
   onEvent: async (event) => {},  // { id, at, kind, origin, target?, open?, from?, body?, data? }
   onGap: async (gap) => {},      // { asked, oldest, reason }: events were lost on the server
-  onReplaced: () => {},          // another client took this being: this one stopped
+  onReplaced: () => {},          // another client took this being: this one waits (see Replaced)
   onState: (state, reason) => {}, // 'refused': who answers did not prove to be the tether; the key was not sent
 })
 await client.start()             // resolves when online
@@ -27,6 +27,17 @@ make the handler idempotent by `event.id`. A rejected handler is retried with th
 The tools are always these three. `structuredContent` of `run` is `{ ok: true, output }`, or `{ ok: false, code, message }` with
 `isError`. What a being does not reach answers as what does not exist.
 
+## Replaced
+
+A being has one connection: a client that connects takes it from the one that was there. The one replaced gets `onReplaced`, once
+per replacement, and the state `replaced`. It keeps its cursor and, every `returnMs` (15 s by default, with some jitter), asks
+for the connection only if nobody has it. While the other client is there, it waits quietly and `call` fails at once. When the
+other is gone, it is `online` again and receives from its own cursor what it missed. So of two clients that run forever the
+newest keeps the connection, and the older returns when that one stops.
+
+`stop()` ends the wait. `returnMs: 0` makes a replaced client stop for good. With a tether that does not know how to give the
+connection only if free, the client stays `replaced`: it only asks for the proof, so it returns if that tether is updated.
+
 ## Protocol
 
 - `endpoint.json` `{ v: 1, url }` and the key file are read again at every reconnect. Route: `<url>/mcp/<beingId>`.
@@ -34,8 +45,12 @@ The tools are always these three. `structuredContent` of `run` is `{ ok: true, o
 - Before each connection, prove the server (next section); never follow a redirect.
 - MCP Streamable HTTP, 2025-06-18: `initialize`, `mcp-session-id`, `notifications/initialized`, `tools/*`.
 - GET `accept: text/event-stream` with `Last-Event-ID`; each SSE `id:` is the cursor, also on frames without data.
-- Notifications: `notifications/tether/event`, `.../gap`, `.../replaced` (do not reconnect).
+- Notifications: `notifications/tether/event`, `.../gap`, `.../replaced` (do not reconnect; ask only if free).
 - A server comment every 20 s; 45 s of silence drops the link. 404: new session. 401: retried.
+- Only if free: `initialize` with the header `tether-if-free: 1`. 409, with nothing of the other client touched, while one is
+  there: its stream is open, a request of it is being answered, or either was so in the last 5 s. Send it only when the proof's
+  answer has `ifFree: true`: an older tether ignores the header and replaces the other client.
+- 409 on any other request: this session was replaced.
 
 ## Proof of the server
 
@@ -43,7 +58,7 @@ The tools are always these three. `structuredContent` of `run` is `{ ok: true, o
 reconnect, after reading the address again), with no key in the request:
 
 1. `POST <url>/mcp/<beingId>/proof`, `content-type: application/json`, body `{ "nonce": cn }`: 32 fresh random bytes in lowercase hex.
-2. The answer is 200 `{ "nonce": sn, "proof": p }`, both 64 lowercase hex digits.
+2. The answer is 200 `{ "nonce": sn, "proof": p }`, both 64 lowercase hex digits; other fields say what the tether knows (`ifFree`).
 3. Expect `p = hex(HMAC-SHA256(k, m))`, where `k` is the raw 32 bytes of `sha256(key text, trimmed)` and `m` is
    `"tether-being-server\n" + beingId + "\n" + port + "\n" + cn + "\n" + sn`; `port` is the one you dialed, in decimal.
 4. Compare in constant time. Only if equal send the key, to that same origin. Anything else (another status, a redirect, a
