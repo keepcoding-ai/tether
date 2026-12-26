@@ -29,6 +29,7 @@ describe('for-agents: work', () => {
   after(() => tmp.cleanup())
 
   let now: number
+  let home: string
   let tasks: string
   let work: SlotWorkItem[]
   let slot: Record<string, unknown>
@@ -57,19 +58,22 @@ describe('for-agents: work', () => {
 
   beforeEach(() => {
     now = Date.now()
-    tasks = join(tmp.make(), 'tasks')
+    home = tmp.make()
+    tasks = join(home, 'tasks')
     mkdirSync(tasks)
     work = []; mark = {}; disk = []; logs = []; painted = now - 3000; ioError = undefined
     slot = { slotId: PANE, kind: 'claude', name: 'p1', cwd: '/x', status: 'running', idleSince: new Date(now - 60_000).toISOString() }
     verb = createWorkVerb({ now: () => now })
     const io = Object.fromEntries(Object.entries(fsIo).map(([name, fn]) => [name, (...a: unknown[]) => {
+      // The tether's own file of declared steps (ext.for-agents-declare) is not an access to a path an agent wrote.
+      if (a[0] === join(home, 'slots', `${PANE}.workplan.json`)) return (fn as (...x: unknown[]) => unknown)(...a)
       disk.push(`${name}:${String(a[0])}`)
       return ioError ? Promise.reject(ioError) : (fn as (...x: unknown[]) => unknown)(...a)
     }]))
     // Anything else the verb reached for (awake, clearing the attention, an inventory line) is missing here and would throw.
     deps = {
       api: {
-        io,
+        io, home,
         log: (m: string) => logs.push(m),
         slots: {
           get: (id: string) => ({ [PANE]: { ...slot, ...(work.length ? { work } : {}) }, [SEEN]: { slotId: SEEN, kind: 'claude', name: 'p2', status: 'running' }, [ALIEN]: { slotId: ALIEN, kind: 'claude', name: 'p3', status: 'running' } } as Record<string, unknown>)[id],
