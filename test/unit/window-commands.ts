@@ -24,7 +24,7 @@ export function windowOf(manifest: ExtensionManifest) {
     },
     register: (...list: Command[]) => { registry.register(...list); return { dispose } },
     ids: () => registry.all().map(c => c.id),
-    run: (id: string, arg?: unknown) => registry.get(id)?.run('menu', arg),
+    run: (id: string, arg?: unknown, ctx?: RunContext) => registry.get(id)?.run('menu', arg, ctx),
   }
   return {
     commands, registry,

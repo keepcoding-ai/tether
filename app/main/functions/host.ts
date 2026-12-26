@@ -1,7 +1,8 @@
 // The app's side of tether's functions (app/shared/functions.ts): main's own ones and the window's, which main relays. On each
 // connection to tetherd both lists are offered; a call runs here or goes to the window, and is answered once, a throw included,
-// on the connection that made it. The window gets the name main gave the call and, as its `proof`, the one tetherd knows. No Electron import: main.ts passes the
-// connection and the window in.
+// on the connection that made it. The window gets the name main gave the call and, as its `proof`, the one tetherd knows. A call
+// the window answers `pending` stays here until the window says its command settled, or goes: tetherd is told then, by the name
+// it knows. No Electron import: main.ts passes the connection and the window in.
 import type { FunctionCall, FunctionInfo, FunctionRefused, FunctionResult, FunctionsOffer } from '../../shared/functions.ts'
 
 /** One of main's functions. `run` returns the output; it refuses with a FunctionError, whose code goes as it is. */
@@ -32,7 +33,9 @@ export interface FunctionHostDeps {
   delayMs?: number
 }
 
-type Outcome = { ok: true; output: unknown } | { ok: false; code: string; message: string }
+type Outcome = { pending?: true } & ({ ok: true; output: unknown } | { ok: false; code: string; message: string })
+/** A call whose command did not settle in the window. `answer` is gone once it was answered. */
+interface AtWindow { connection: FunctionConnection; proof: string; id: string; answer?: ((outcome: Outcome) => void) | undefined }
 
 const WINDOW_GONE = 'the tether window closed or reloaded with this call under way: it may or may not have been done'
 const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e))
@@ -44,7 +47,7 @@ export class AppFunctions {
   private window: readonly FunctionInfo[] | undefined
   private windowAway = false
   /** The calls with the window, by the name they have there. */
-  private readonly atWindow = new Map<string, (outcome: Outcome) => void>()
+  private readonly atWindow = new Map<string, AtWindow>()
   private seq = 0
   private timer: ReturnType<typeof setTimeout> | undefined
 
@@ -58,6 +61,7 @@ export class AppFunctions {
 
   /** The connection closed: its offers ended with it, and nobody waits for its calls. */
   lost(connection: FunctionConnection): void {
+    for (const [call, at] of this.atWindow) if (at.connection === connection && !at.answer) this.atWindow.delete(call)
     if (this.connection === connection) this.connection = undefined
   }
 
@@ -68,8 +72,8 @@ export class AppFunctions {
 
   /** A call of `connection`. Resolves once it was answered; never rejects. */
   async call(connection: FunctionConnection, { call, id, input, desk }: FunctionCall): Promise<void> {
-    const outcome = await this.run(call, id, input, desk)
-    try { await connection.result({ call, ...outcome }) } catch (e) { this.deps.log(`funções: a resposta de ${id} não chegou ao tetherd: ${messageOf(e)}`) }
+    const outcome = await this.run(connection, call, id, input, desk)
+    await this.tell(connection, call, id, outcome)
   }
 
   // ---------- the window ----------
@@ -83,14 +87,13 @@ export class AppFunctions {
 
   windowAnswers(result: unknown): void {
     const r = result as FunctionResult | null | undefined
-    const end = typeof r?.call === 'string' ? this.atWindow.get(r.call) : undefined
-    if (!r || !end) return
-    end(r.ok ? { ok: true, output: r.output } : { ok: false, code: r.code, message: r.message })
+    if (!r || typeof r.call !== 'string') return
+    this.heard(r.call, { ...(r.pending === true ? { pending: true } : {}), ...(r.ok ? { ok: true, output: r.output } : { ok: false, code: r.code, message: r.message }) })
   }
 
   /** The window closed, or its page is going away: nobody there answers any more. */
   windowGone(): void {
-    for (const end of [...this.atWindow.values()]) end({ ok: false, code: 'app-gone', message: WINDOW_GONE })
+    for (const call of [...this.atWindow.keys()]) this.heard(call, { ok: false, code: 'app-gone', message: WINDOW_GONE })
     if (this.windowAway) return
     this.windowAway = true
     this.offerWindow()
@@ -98,22 +101,37 @@ export class AppFunctions {
 
   // ---------- inside ----------
 
-  private async run(proof: string, id: string, input: Record<string, unknown>, desk: string | undefined): Promise<Outcome> {
+  private async tell(connection: FunctionConnection, call: string, id: string, outcome: Outcome): Promise<void> {
+    try { await connection.result({ call, ...outcome }) } catch (e) { this.deps.log(`funções: a resposta de ${id} não chegou ao tetherd: ${messageOf(e)}`) }
+  }
+
+  /** What the window says of a call: its answer, or, for one already answered, that its command settled. */
+  private heard(call: string, outcome: Outcome): void {
+    const at = this.atWindow.get(call)
+    if (!at) return
+    if (!outcome.pending) this.atWindow.delete(call)
+    const { answer } = at
+    at.answer = undefined
+    if (answer) answer(outcome)
+    else if (!outcome.pending) void this.tell(at.connection, at.proof, at.id, outcome)
+  }
+
+  private async run(connection: FunctionConnection, proof: string, id: string, input: Record<string, unknown>, desk: string | undefined): Promise<Outcome> {
     try {
       const own = this.deps.functions().find(f => f.id === id)
       if (own) return { ok: true, output: (await own.run(input)) ?? null }
-      if (this.window?.some(f => f.id === id)) return await this.askWindow(proof, id, input, desk)
+      if (this.window?.some(f => f.id === id)) return await this.askWindow(connection, proof, id, input, desk)
       return { ok: false, code: 'unknown-function', message: `the app has no function "${id}" now` }
     } catch (e) {
       return { ok: false, code: e instanceof FunctionError ? e.code : 'failed', message: messageOf(e) || 'the function failed' }
     }
   }
 
-  private askWindow(proof: string, id: string, input: Record<string, unknown>, desk: string | undefined): Promise<Outcome> {
+  private askWindow(connection: FunctionConnection, proof: string, id: string, input: Record<string, unknown>, desk: string | undefined): Promise<Outcome> {
     const call = `w${++this.seq}`
     return new Promise(resolve => {
-      this.atWindow.set(call, outcome => { this.atWindow.delete(call); resolve(outcome) })
-      if (!this.deps.toWindow({ call, proof, id, input, ...(desk !== undefined ? { desk } : {}) })) this.atWindow.get(call)?.({ ok: false, code: 'no-app', message: 'the tether window is closed: the person opens it from the tray' })
+      this.atWindow.set(call, { connection, proof, id, answer: resolve })
+      if (!this.deps.toWindow({ call, proof, id, input, ...(desk !== undefined ? { desk } : {}) })) this.heard(call, { ok: false, code: 'no-app', message: 'the tether window is closed: the person opens it from the tray' })
     })
   }
 

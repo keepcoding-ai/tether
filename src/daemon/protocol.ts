@@ -475,7 +475,7 @@ export type Request =
   /**
    * Agent door: a request to the daemon half of extension `ext` (its `requests.handle(name, …)`). Reply: `result` (absent
    * when the handler returned nothing); `unknown-request` when no handler answers that pair. `call`: the act comes from the
-   * command of that `function-call`, and is recorded as its caller's; `door-denied` when that call is not under way here.
+   * command of that `function-call`, and is recorded as its caller's; `door-denied` when that call's command settled, or was never one of this connection.
    */
   | { t: 'ext-request'; id: number; ext: string; name: string; args?: unknown; call?: string }
   /**
@@ -492,8 +492,8 @@ export type Request =
    * lasts as long as this connection. `away`: that side is not there now; its functions stay findable and answer `no-app`. Reply: `refused`, when some were left out. `app-only` to any other client.
    */
   | { t: 'functions-offer'; id: number; host: AppFunctionHost; functions: FunctionInfo[]; away?: true }
-  /** The answer to a `function-call` event: `output` with `ok`, else `code` and `message` (FunctionResult). `app-only` too. */
-  | { t: 'function-result'; id: number; call: string; ok: boolean; output?: unknown; code?: string; message?: string }
+  /** The answer to a `function-call` event: `output` with `ok`, else `code` and `message`; `pending`: the command goes on and says later that it settled (FunctionResult). `app-only` too. */
+  | { t: 'function-result'; id: number; call: string; pending?: true; ok: boolean; output?: unknown; code?: string; message?: string }
   /**
    * The beings, the agents living outside the tether (beings/registry.ts). On the pipe they are the person's: never an agent's, never from afar.
    * `being` is an id. Reply: `beings` to `being-list`, `being` to the others (of a removed one, as it was). No reply carries a

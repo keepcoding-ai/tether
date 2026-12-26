@@ -48,9 +48,10 @@ export interface CommandContribution {
   input?: JsonSchema
   /**
    * What it acts on: `house`, nothing of a desk (a theme, a settings screen, a side bar); `desk`, the default, its target or what is
-   * on the screen. A being runs one of `desk` only on what is its own, and has the ones of `house` only when it has the house.
+   * on the screen; `person`, what is hers to decide (who owns a pane). A being runs one of `desk` only on what is its own, has the
+   * ones of `house` only when it has the house, and the ones of `person` only with total reach.
    */
-  scope?: 'desk' | 'house'
+  scope?: 'desk' | 'house' | 'person'
   /** The fields of `input` (or `arg`) that name a pane, a desk or another owned thing, and its kind: `{ pane: 'pane' }`. Declare every one. */
   targets?: Readonly<Record<string, string>>
   /** What running it changes for the whole house and who is affected (English): an agent is warned, and each of its runs is logged. */
