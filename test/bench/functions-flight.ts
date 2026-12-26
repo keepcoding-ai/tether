@@ -1,25 +1,39 @@
-// Bench flight of tether's function registry: `node test/bench/functions-flight.ts`.
+// Bench flight of tether's function registry: `node test/bench/functions-flight.ts [letters of the steps]`; no letter flies all
+// of them, `s t` only those and the ones they need.
 // A tetherd and an app of this worktree, hidden, on a home, a user folder and a pipe of their own, and an MCP client over
-// http://localhost that knows only `find`, `describe` and `run`: no function id is written here, each one is reached by words.
+// http://localhost that knows only `find`, `describe` and `run`: each function is reached by words. The steps s to z,
+// which prove one function each, use the words of its id.
 // It flies as two registered beings: `bench`, of total reach (every desk and the house), and `guest`, isolated. Their keys go from their private
 // files straight into the header, and are never printed.
 // It ends only the processes it started, by identity, and leaves its folder (C:/atrium/.tmp/functions-bench/<time>) in place.
 import { spawn, execFile, type ChildProcess } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { existsSync, mkdirSync, openSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, openSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
+import { createServer } from 'node:net'
 import { homedir, userInfo } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parse as parseJsonc } from 'jsonc-parser'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
 import { beingEndpointPath, BEING_EVENT } from '../../src/daemon/beings/server.ts'
 import { BeingRegistry, type BeingReach } from '../../src/daemon/beings/registry.ts'
-import { defaultTetherHome, samePath } from '../../src/core/paths.ts'
+import { defaultTetherHome, samePath, slotRondaPath } from '../../src/core/paths.ts'
+import { profilesPath } from '../../src/core/profile.ts'
 import { DaemonClient } from '../../src/daemon/client.ts'
 import { claim, findProcesses, killOwned, type Owned } from '../kill.ts'
+import { htmlPage, isDrawn, pdfFile, shotOfTab, shotText } from './functions-flight-page.ts'
 
 type Json = Record<string, any>
-declare const window: { __tether: { desks(): { id: string }[]; slots(): { slotId: string }[]; openSlot(slotId: string): Promise<void>; switchDesk(id: string): void; activeDesk(): string; activeId(): string | undefined; text(slotId: string): string; deskOf(id: string): string | undefined } }
+declare const window: {
+  __tether: {
+    desks(): { id: string; panes: string[] }[]; slots(): { slotId: string }[]; openSlot(slotId: string): Promise<void>; switchDesk(id: string): void; activeDesk(): string
+    activeId(): string | undefined; text(slotId: string): string; deskOf(id: string): string | undefined; groupOf(id: string): string | undefined; openFile(path: string): Promise<void>
+    notes(): { id: string; path: string }[]; note(id: string): { text: string; focused: boolean } | undefined
+    palette(): { open: boolean; shown: string[]; input: string }; sidebars(): { placement: Record<string, string> } | undefined
+  }
+  /** What whileSheTypes watches in the window. */
+  __flight?: { el: Element | null; left: number; desks: string[]; stop(): void }
+}
 
 const root = resolve(import.meta.dirname, '..', '..')
 const daemonEntry = join(import.meta.dirname, 'functions-flight-daemon.ts')
@@ -47,7 +61,21 @@ for (const [what, mine] of [['home', home], ['user', user], ['pipe', pipe]] as c
 Object.assign(process.env, {
   TETHER_HOME: home, TETHER_USER_DIR: user, TETHER_PIPE: pipe, TETHER_NODE: process.execPath,
   TETHER_E2E_HIDDEN: '1', TETHER_NO_SHORTCUT_HEAL: '1',
+  // An agent for the lists that launches no model: a process that does nothing. After `--`, the flags tetherd adds are the script's.
+  TETHER_SOUL_CMD: `"${process.execPath}" -e "setInterval(()=>{},1000)" --`,
 })
+/** Off until the person turns them on; the steps s and y need them. */
+const EXTENSIONS_ON = ['issues', 'boards', 'efforts', 'soul']
+
+// ---------- the steps asked ----------
+
+/** The steps whose work another one starts from, by letter. */
+const NEEDS: Record<string, string> = { g: 'f', h: 'f', i: 'g', j: 'f', k: 'd', l: 'a', m: 'fg', n: 'fgm', o: 'a', p: 'fgm', r: 'm' }
+const asked = process.argv.slice(2).flatMap(a => a.toLowerCase().split(',')).filter(Boolean)
+for (const a of asked) if (!/^[a-z]$/.test(a)) throw new Error(`a step is one letter, a to z: ${a}`)
+const flown = new Set(asked)
+for (const letter of flown) for (const n of NEEDS[letter] ?? '') flown.add(n) // a set grows while it is walked
+const flies = (name: string): boolean => flown.size === 0 || flown.has(name[0]!)
 
 // ---------- small things ----------
 
@@ -71,6 +99,7 @@ let failures = 0
 class Pending extends Error {}
 /** One step, one line. `body` returns what was seen; what it throws is the FAIL. */
 async function step(name: string, ms: number, body: () => Promise<string>): Promise<void> {
+  if (!flies(name)) return
   const started = Date.now()
   try {
     const seen = await within(ms, name, body())
@@ -96,7 +125,8 @@ async function settled(what: string, cond: () => boolean | Promise<boolean>, ms 
 
 // ---------- the MCP client: three tools ----------
 
-interface Being { id: string; keyPath: string; session?: string }
+/** `key`: held by the flight, for a being whose key file goes away. */
+interface Being { id: string; keyPath: string; session?: string; key?: string }
 let bench: Being
 let guest: Being
 let url = ''
@@ -107,7 +137,7 @@ const answers: string[] = []
 async function rpc(method: string, params: Json, as = bench): Promise<Json> {
   const r = await fetch(`${url}/mcp/${as.id}`, {
     method: 'POST', signal: AbortSignal.timeout(40_000),
-    headers: { 'content-type': 'application/json', accept: 'application/json', authorization: `Bearer ${readFileSync(as.keyPath, 'utf8').trim()}`, ...(as.session ? { 'mcp-session-id': as.session } : {}) },
+    headers: { 'content-type': 'application/json', accept: 'application/json', authorization: `Bearer ${as.key ?? readFileSync(as.keyPath, 'utf8').trim()}`, ...(as.session ? { 'mcp-session-id': as.session } : {}) },
     body: JSON.stringify({ jsonrpc: '2.0', id: ++seq, method, params }),
   })
   const text = await r.text()
@@ -246,7 +276,7 @@ async function closeApp(quit = false): Promise<void> {
 /** Every process whose command line names this run's folder: all of them were started by this flight. */
 async function stillRunning(): Promise<string[]> {
   const found: string[] = []
-  for (const name of ['node.exe', 'electron.exe', 'tetherd.exe', 'tether-procd.exe', 'tether-ptyd.exe']) {
+  for (const name of ['node.exe', 'electron.exe', 'tetherd.exe', 'tether-procd.exe', 'tether-ptyd.exe', 'tether-soul.exe']) {
     for (const p of await findProcesses({ name, cmdIncludes: run })) found.push(`${p.name} ${p.pid}`)
   }
   return found
@@ -275,7 +305,9 @@ async function land(): Promise<void> {
 async function flight(): Promise<void> {
   mkdirSync(home, { recursive: true })
   mkdirSync(user, { recursive: true })
+  writeFileSync(settingsFile, `${JSON.stringify({ extensions: { enabled: EXTENSIONS_ON } }, null, 2)}\n`)
   console.log(`bench: ${run}`)
+  if (asked.length > 0) console.log(`steps: ${[...flown].sort().join(' ')} (asked: ${asked.join(' ')})`)
   console.log(await within(150_000, 'app build', buildIfStale()))
   await within(30_000, 'tetherd', startTetherd())
   for (const being of [bench, guest]) await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'functions-flight', version: '1' } }, being)
@@ -444,7 +476,8 @@ async function flight(): Promise<void> {
 
   /** A pane and a desk of the person, made by her side of the lab. */
   let hers = { pane: '', desk: '' }
-  await step('m. for the isolated being, what is not its own answers as an invented id', 30_000, async () => {
+  async function ensureHers(): Promise<void> {
+    if (hers.pane) return
     const pane = (await client!.request({ t: 'create', kind: 'shell', cwd: run, start: false })).slot!.slotId
     await settled('the window knows the pane', () => page!.evaluate(id => window.__tether.slots().some(s => s.slotId === id), pane))
     await page!.evaluate(id => window.__tether.openSlot(id), pane)
@@ -453,6 +486,10 @@ async function flight(): Promise<void> {
     hers = { pane, desk }
     // The map with it reaches tetherd with the layout's save.
     await sleep(1_500)
+  }
+  await step('m. for the isolated being, what is not its own answers as an invented id', 30_000, async () => {
+    await ensureHers()
+    const { pane, desk } = hers
     const none = 'aaaaaaaa-0000-4000-8000-000000000000'
     need(rename, 'the rename function was not reached in g')
     const seen = [await sameAsInvented('command on a pane', id => tool('run', { id: rename!.id, input: { pane: id, name: 'taken' } }, guest), pane, none)]
@@ -797,6 +834,505 @@ async function flight(): Promise<void> {
     if (!change) throw new Pending(`no setting is marked with houseEffect yet (${[...described.values()].filter(i => i.houseEffect && i.host !== 'daemon').length} app functions carry it)`)
     const current = await call(await reach('ler uma configuração'), { key: 'ui.deskLine' })
     return houseProof(change, () => call(change, { key: current.key, value: current.value }))
+  })
+
+  // ---- what beings gained since the live version: s to z ----
+  // These steps prove one function each, so they name it; it is still reached by `find`, by the words of its id.
+
+  const named = (id: string): Promise<Json> => reach(id.split(/[.-]/).join(' '), i => i.id === id)
+  /** `run` that must succeed, by any being: what the function itself answers, out of the wrapping of a verb or of a command. */
+  async function ran(fn: Json, input: Json = {}, who = bench): Promise<any> {
+    const r = await tool('run', { id: fn.id, input }, who)
+    need(!r.error, `${fn.id} by ${who.id}: ${r.data.code}: ${r.data.message}`)
+    const out = r.data.output
+    return fn.id.startsWith('command.') ? out.result ?? out : out.data ?? out
+  }
+  const panesOn = (desk: string): Promise<string[]> => page!.evaluate(id => window.__tether.desks().find(d => d.id === id)?.panes ?? [], desk)
+  /** Runs what opens a pane on a desk: the pane the window has there now and had not, whatever was answered. */
+  async function opened(fn: Json, input: Json, desk: string, who = bench): Promise<string> {
+    const before = new Set(await panesOn(desk))
+    await ran(fn, input, who)
+    let born: string | undefined
+    await settled(`a new pane on ${desk} after ${fn.id}`, async () => (born = (await panesOn(desk)).find(p => !before.has(p))) !== undefined, 8_000)
+    return born!
+  }
+  async function makeDesk(name: string, who = bench): Promise<string> {
+    const desk = (await ran(await named('desks.create'), { name }, who)).desk?.id as string
+    need(desk, `${who.id} got no desk`)
+    await settled('the window has the desk', async () => (await deskIds()).includes(desk))
+    return desk
+  }
+  async function openShell(desk: string, cwd: string, who = bench): Promise<string> {
+    const pane = (await ran(await named('agents.open'), { kind: 'shell', cwd, desk }, who)).pane as string
+    need(pane, `${who.id} got no pane`)
+    await settled('the pane is on its desk', async () => (await page!.evaluate(id => window.__tether.deskOf(id), pane)) === desk, 8_000)
+    return pane
+  }
+  const logLines = (): string[] => readFileSync(join(home, 'tetherd.log'), 'utf8').split('\n')
+  /** The names of the logs that hold a text. */
+  const logsWith = (text: string): string[] => [join(home, 'tetherd.log'), join(home, 'tether-app.log'), join(run, 'tetherd.out')].filter(f => existsSync(f) && readFileSync(f, 'utf8').includes(text))
+  const plainLine = (l: string): string => l.replace(/^\S+ \[\d+\] /, '')
+  /** Refused, with the same words, for a function there is and for one nobody has. */
+  const noFunction = async (id: string): Promise<void> => {
+    await sameAsInvented(`describe ${id}`, x => tool('describe', { id: x }, guest), id, 'no.such-function')
+    const r = await tool('run', { id, input: {} }, guest)
+    need(r.error && r.data.code === 'unknown-function', `${id} by guest: ${short(r.data)}`)
+    await sameAsInvented(`run ${id}`, x => tool('run', { id: x, input: {} }, guest), id, 'no.such-function')
+  }
+
+  // s. records
+
+  const content = `content-${randomBytes(6).toString('hex')}`
+  const records: { kind: 'issue' | 'board' | 'effort'; ns: string; id: string; title: string; invented: string }[] = []
+
+  await step('s1. bench opens an issue, a board and an effort, signed on the disk', 20_000, async () => {
+    const issue = await ran(await named('issues.create'), { title: 'Bench issue', description: content })
+    const board = await ran(await named('boards.create'), { name: 'Bench board', filter: { text: content } })
+    const effort = await ran(await named('efforts.create'), { title: 'Bench effort', body: content })
+    records.push(
+      { kind: 'issue', ns: 'issues', id: issue.issue, title: 'Bench issue', invented: 'i_zzzzzzz' },
+      { kind: 'board', ns: 'boards', id: board.board, title: 'Bench board', invented: 'b_zzzzzzz' },
+      { kind: 'effort', ns: 'efforts', id: effort.effort?.id, title: 'Bench effort', invented: 'e_zzzzzzz' },
+    )
+    need(records.every(r => typeof r.id === 'string' && r.id), `an id is missing: ${short(records)}`)
+    const read = (...names: string[]): string => readFileSync(join(home, ...names), 'utf8')
+    const line = (text: string, key: string): string => text.split('\n').find(l => l.startsWith(`${key}:`))?.slice(key.length + 1).trim() ?? 'nothing'
+    const [i, b, e] = [read('issues', records[0]!.id, 'ISSUE.md'), JSON.parse(read('boards', `${records[1]!.id}.json`)) as Json, read('efforts', records[2]!.id, 'EFFORT.md')]
+    const signed = { issue: [line(i, 'opened_by'), line(i, 'opened_by_name')], board: [b.madeBy?.id, b.madeBy?.name], effort: [line(e, 'created_by'), line(e, 'created_by_name')] }
+    for (const [what, [id, name]] of Object.entries(signed)) need(String(id).replaceAll('"', '') === bench.id && String(name).replaceAll('"', '') === 'bench', `the ${what} on the disk is signed ${short([id, name])}`)
+    return `on the disk ${records.map(r => r.id).join(', ')} are signed ${short(signed)}`
+  })
+
+  await step('s2. guest does not see them in list, read or a change', 20_000, async () => {
+    need(records.length === 3, 'there are no records: see s1')
+    const seen: string[] = []
+    for (const r of records) {
+      const list = await ran(await named(`${r.ns}.list`), {}, guest)
+      need(!JSON.stringify(list).includes(r.id) && !JSON.stringify(list).includes(r.title), `${r.ns}.list shows it to guest: ${short(list)}`)
+      seen.push(await sameAsInvented(`${r.ns}.read`, x => tool('run', { id: `${r.ns}.read`, input: { [r.kind]: x } }, guest), r.id, r.invented))
+      seen.push(await sameAsInvented(`${r.ns}.set`, x => tool('run', { id: `${r.ns}.set`, input: { [r.kind]: x, [r.kind === 'board' ? 'name' : 'title']: 'taken' } }, guest), r.id, r.invented))
+      need(!JSON.stringify(await ran(await named(`${r.ns}.read`), { [r.kind]: r.id })).includes('taken'), `guest changed the ${r.kind}`)
+    }
+    return `in none of the 3 lists; as an invented id: ${seen.join(', ')}`
+  })
+
+  await step('s3. guest opens an issue of its own and bench sees it', 15_000, async () => {
+    const made = await ran(await named('issues.create'), { title: 'Guest issue' }, guest)
+    need(made.issue, `create: ${short(made)}`)
+    need(JSON.stringify(await ran(await named('issues.list'), {}, guest)).includes(made.issue), 'guest does not see its own')
+    need(JSON.stringify(await ran(await named('issues.list'))).includes(made.issue), 'bench does not see it in its list')
+    const { summary } = await ran(await named('issues.read'), { issue: made.issue })
+    need(summary?.openedBy === guest.id, `bench reads it as opened by ${short(summary?.openedBy)}`)
+    return `${made.issue} is in both lists; bench reads it as opened by ${summary.openedByName} (${summary.openedBy})`
+  })
+
+  await step('s4. the house effect of the records is in the log, with the name and no content', 10_000, async () => {
+    need(records.length === 3, 'there are no records: see s1')
+    const seen: string[] = []
+    for (const r of records) {
+      const lines = (): string[] => logLines().filter(l => l.includes(`"bench" (${bench.id}): ${r.ns}.create `) && l.includes('ended ok'))
+      await settled(`the line of ${r.ns}.create`, () => lines().length > 0)
+      seen.push(short(plainLine(lines().at(-1)!), 130))
+    }
+    need(logsWith(content).length === 0, `what was written is in ${logsWith(content).join(', ')}`)
+    return `${seen.join(' | ')}; the description, the filter and the body are in no log (a title and a name are: they are the target of the line)`
+  })
+
+  // t. pages
+
+  const site = join(run, 'site')
+  let pageDesk = ''
+  let htmlPane = ''
+  const deskOfPages = async (): Promise<string> => (pageDesk ||= await makeDesk('Mesa das páginas'))
+  /** Asks the state of a page until `ends` takes it or the time is over: the last answer, a refusal included. */
+  async function pageState(pane: string, ends: (s: Json) => boolean, who = bench, ms = 9_000): Promise<Json> {
+    const fn = await named('command.browser.page-state')
+    for (const end = Date.now() + ms; ; await sleep(300)) {
+      const r = await tool('run', { id: fn.id, input: { pane } }, who)
+      const s: Json = r.error ? { state: 'refused', code: r.data.code, message: r.data.message } : r.data.output.result ?? r.data.output
+      if (ends(s) || Date.now() > end) return s
+    }
+  }
+  const shots = join(run, 'shots')
+  const keepShot = (name: string, png: string): string => { mkdirSync(shots, { recursive: true }); const path = join(shots, name); writeFileSync(path, Buffer.from(png, 'base64')); return path }
+
+  await step('t1. an html file with an image beside it and a script', 20_000, async () => {
+    mkdirSync(site, { recursive: true })
+    writeFileSync(join(site, 'beside.png'), readFileSync(join(root, 'brand', 'assets', 'bridge', 'icon-16.png')))
+    writeFileSync(join(site, 'page.html'), htmlPage('beside.png'))
+    const desk = await deskOfPages()
+    htmlPane = await opened(await named('command.browser.open-file'), { path: join(site, 'page.html'), desk }, desk)
+    const title = 'set by the script, image 16'
+    const s = await pageState(htmlPane, x => x.state === 'failed' || (x.state === 'loaded' && x.title === title))
+    need(s.state === 'loaded' && s.title === title, `page-state ended as ${short(s)}`)
+    return `${htmlPane}: ${short(s)}`
+  })
+
+  await step('t2. a new tab to a closed port of localhost', 20_000, async () => {
+    // A port that was free a moment ago.
+    const port = await new Promise<number>((done, fail) => {
+      const s = createServer().once('error', fail)
+      s.listen(0, 'localhost', () => { const { port } = s.address() as { port: number }; s.close(() => done(port)) })
+    })
+    const desk = await deskOfPages()
+    const pane = await opened(await named('command.browser.new-tab'), { url: `http://localhost:${port}/`, desk }, desk)
+    const s = await pageState(pane, x => x.state !== 'loading')
+    const asked = await page!.locator('dialog[open]').count()
+    need(s.state === 'failed' && s.error?.text, `page-state ended as ${short(s)}, with ${asked} box(es) open for the person`)
+    return `port ${port}: ${short(s)}; ${asked} box(es) asked the person (the tab is hers, so localhost needs no permission)`
+  })
+
+  await step('t3. the photo of a page by CDP, of the html file', 20_000, async () => {
+    need(htmlPane, 'there is no page: see t1')
+    const shot = await shotOfTab(app!, 'page.html')
+    const path = 'png' in shot ? keepShot('page-html.png', shot.png) : 'no png'
+    need(isDrawn(shot), `${shotText(shot)}; ${path}`)
+    return `${shotText(shot)}; ${path}`
+  })
+
+  await step('t4. a PDF, and whether it is blank', 20_000, async () => {
+    mkdirSync(site, { recursive: true })
+    writeFileSync(join(site, 'paper.pdf'), pdfFile('Bench paper'))
+    const desk = await deskOfPages()
+    const pane = await opened(await named('command.browser.open-file'), { path: join(site, 'paper.pdf'), desk }, desk)
+    const s = await pageState(pane, x => x.state !== 'loading', bench, 5_000)
+    let shot = await shotOfTab(app!, 'paper.pdf', 3_000)
+    // The viewer draws after the page is said to be loaded.
+    for (const end = Date.now() + 4_000; !isDrawn(shot) && Date.now() < end;) { await sleep(400); shot = await shotOfTab(app!, 'paper.pdf', 3_000) }
+    const path = 'png' in shot ? keepShot('page-pdf.png', shot.png) : 'no png'
+    const seen = `page-state ${short(s, 160)}; ${shotText(shot)}; ${path}`
+    need(isDrawn(shot), `the PDF is not drawn: ${seen}`)
+    return seen
+  })
+
+  // u. the boundary of files
+
+  const room = join(run, 'room')
+  const outside = join(run, 'outside')
+  let roomDesk = ''
+
+  await step('u1. guest opens a file of the folder of its pane, and nothing else', 20_000, async () => {
+    for (const dir of [room, outside]) mkdirSync(dir, { recursive: true })
+    writeFileSync(join(room, 'inside.html'), '<title>inside</title>inside\n')
+    writeFileSync(join(outside, 'secret.html'), '<title>outside</title>outside\n')
+    if (!existsSync(join(room, 'exit'))) symlinkSync(outside, join(room, 'exit'), 'junction') // both ends are in the folder of this run
+    roomDesk = await makeDesk('Mesa do quarto', guest)
+    await openShell(roomDesk, room, guest)
+    const open = await named('command.browser.open-file')
+    const ask = (path: string): ReturnType<typeof tool> => tool('run', { id: open.id, input: { path, desk: roomDesk } }, guest)
+    const answers: string[] = []
+    const ways = { outside: join(outside, 'secret.html'), 'by ..': `${room}\\..\\outside\\secret.html`, 'by a junction': join(room, 'exit', 'secret.html'), missing: join(room, 'none.html') }
+    for (const [how, path] of Object.entries(ways)) {
+      const r = await ask(path)
+      need(r.error, `${how}: opened: ${short(r.data)}`)
+      answers.push(JSON.stringify(r.data))
+    }
+    need(new Set(answers).size === 1, `the answers differ: ${short(answers, 700)}`)
+    const pane = await opened(open, { path: join(room, 'inside.html'), desk: roomDesk }, roomDesk, guest)
+    // tetherd knows whose the pane is once the map of the desks reaches it.
+    const s = await pageState(pane, x => x.state === 'failed' || (x.state === 'loaded' && x.title === 'inside'), guest)
+    need(s.state === 'loaded' && s.title === 'inside', `the file inside: page-state ended as ${short(s)}`)
+    return `inside: ${short(s, 120)}; ${Object.keys(ways).join(', ')}: one answer, ${short(answers[0], 200)}`
+  })
+
+  await step('u2. how far the folders of guest go (told, not judged)', 20_000, async () => {
+    need(roomDesk, 'there is no desk of guest: see u1')
+    const open = await named('command.browser.open-file')
+    const seen: string[] = []
+    for (const cwd of [outside, process.env.SystemRoot ?? 'C:\\Windows']) {
+      const r = await tool('run', { id: 'agents.open', input: { kind: 'shell', cwd, desk: roomDesk } }, guest)
+      const pane = r.error ? undefined : r.data.output.data?.pane as string | undefined
+      seen.push(pane ? `a pane in ${cwd}: opened, tetherd has it in ${(await stateOf(pane))?.cwd}` : `a pane in ${cwd}: ${short(r.data)}`)
+    }
+    const r = await tool('run', { id: open.id, input: { path: join(outside, 'secret.html'), desk: roomDesk } }, guest)
+    seen.push(`the file outside that u1 refused, now: ${r.error ? `refused (${r.data.code})` : 'OPENS'}`)
+    return seen.join('; ')
+  })
+
+  // v. beings
+
+  await step('v. bench adds an isolated being and ends it; for guest there is no such function', 20_000, async () => {
+    const from = answers.length
+    const list = await named('being.list')
+    const ids = async (): Promise<string[]> => ((await ran(list)).beings as Json[]).map(b => b.id)
+    const before = await ids()
+    need(before.includes(bench.id) && before.includes(guest.id), `list: ${short(before)}`)
+    const { being } = await ran(await named('being.add'), { name: 'passing', desks: 'own', house: 'no' }) as { being: Json }
+    need(being?.id && being.reach?.desks === 'own' && being.reach?.house === 'no', `add: ${short(being)}`)
+    need(existsSync(being.keyPath), `there is no key file at ${being.keyPath}`)
+    // The key is held here so that it can be tried after its file is gone. It is never printed.
+    const key = readFileSync(being.keyPath, 'utf8').trim()
+    need(key.length >= 32, 'the key file has no key')
+    const hello = { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'functions-flight', version: '1' } }
+    const passing: Being = { id: being.id, keyPath: being.keyPath, key }
+    await rpc('initialize', hello, passing)
+    const found = await tool('find', { query: '', limit: 1 }, passing)
+    need(!found.error && found.data.total > 0, `find by the new being: ${short(found.data)}`)
+    need((await ids()).includes(being.id), 'the new being is not in the list')
+    const remove = await named('being.remove')
+    const unsure = await refused(remove, { being: being.id })
+    need(unsure.code === 'needs-confirm', `remove without confirm: ${short(unsure)}`)
+    await ran(remove, { being: being.id, confirm: true })
+    need(!(await ids()).includes(being.id) && !existsSync(being.keyPath), 'after the removal it is still listed, or its key file is there')
+    const ends: string[] = []
+    for (const [how, who] of [['its session', passing], ['a new session', { ...passing, session: undefined }]] as const) {
+      const why = await rpc(how === 'its session' ? 'tools/list' : 'initialize', how === 'its session' ? {} : hello, who).then(() => '', (e: Error) => e.message)
+      need(/HTTP 4\d\d/.test(why), `${how} after the removal: ${why || 'it still works'}`)
+      ends.push(`${how}: ${why}`)
+    }
+    for (const id of ['being.list', 'being.add', 'being.reach', 'being.renew', 'being.remove']) await noFunction(id)
+    need(!answers.slice(from).some(a => a.includes(key)), 'the key is in an answer')
+    need(logsWith(key).length === 0, `the key is in ${logsWith(key).join(', ')}`)
+    return `${before.length} listed; ${being.id} added with a key file, ${found.data.total} functions for it; removed: ${ends.join(', ')}; the key in 0 of ${answers.length - from} answers and in no log; the 5 functions are unknown-function for guest`
+  })
+
+  // w. the person's things
+
+  await step('w1. a profile with a variable', 15_000, async () => {
+    const from = answers.length
+    const value = `invented-${randomBytes(8).toString('hex')}`
+    const made = await ran(await named('profile.save'), { name: 'Bench profile', agent: 'claude', env: { BENCH_VARIABLE: value } })
+    need(made.created === true && made.env?.includes('BENCH_VARIABLE'), `save: ${short(made)}`)
+    const row = ((await ran(await named('profile.list'))).profiles as Json[]).find(p => p.id === made.id)
+    need(row?.env?.includes('BENCH_VARIABLE'), `list: ${short(row)}`)
+    need(readFileSync(profilesPath(home), 'utf8').includes(value), 'the value is not in the file of the profiles')
+    need(!answers.slice(from).some(a => a.includes(value)), 'the value is in an answer')
+    need(logsWith(value).length === 0, `the value is in ${logsWith(value).join(', ')}`)
+    const line = logLines().filter(l => l.includes(`"bench" (${bench.id})`) && l.includes(made.id)).at(-1)
+    need(line, 'no line of the log says who saved it')
+    await noFunction('profile.save')
+    return `${made.id} with ${short(made.env)}; the value is in the file, in 0 of ${answers.length - from} answers and in no log; log: ${short(plainLine(line), 110)}`
+  })
+
+  await step('w2. the patrol of a pane, on and off', 15_000, async () => {
+    // An agent's slot that never starts, in no desk: a patrol asks for an agent, and no model is launched for it.
+    const pane = (await client!.request({ t: 'create', kind: 'claude', cwd: run, start: false })).slot!.slotId
+    const [get, set, off] = [await named('ronda.get'), await named('ronda.set'), await named('ronda.off')]
+    const secret = `nudge-${randomBytes(6).toString('hex')}`
+    const on = await ran(set, { pane, interval: '30m', nudge: secret })
+    need(on.outcome === 'created' && on.patrol?.intervalMinutes === 30 && on.patrol.nudge === `bench: ${secret}`, `set: ${short(on)}`)
+    need((await ran(get, { pane })).patrol?.intervalMinutes === 30 && existsSync(slotRondaPath(home, pane)), 'the patrol is not on')
+    const ended = await ran(off, { pane })
+    need(ended.outcome === 'off' && (await ran(get, { pane })).patrol === undefined, `off: ${short(ended)}`)
+    need(logsWith(secret).length === 0, `what the nudge says is in ${logsWith(secret).join(', ')}`)
+    need((await stateOf(pane))?.status !== 'running', 'the agent was started')
+    await noFunction('ronda.set')
+    return `${pane}: ${on.outcome}, every ${on.patrol.intervalMinutes} min, signed "bench: …"; then ${ended.outcome}; the nudge is in no log; the agent never started`
+  })
+
+  await step('w3. bench edits and pins its own line in a channel', 15_000, async () => {
+    const { channel } = await ran(await named('channels.create'), { name: 'bench-lines' })
+    const said = await ran(await named('channels.say'), { canal: channel.id, text: 'the first words' })
+    const edited = await ran(await named('channels.edit'), { canal: channel.id, seq: said.seq, text: 'the second words' })
+    need(edited.changed === true, `edit: ${short(edited)}`)
+    await ran(await named('channels.pin'), { canal: channel.id, seq: said.seq })
+    const { pins } = await ran(await named('channels.pins'), { canal: channel.id }) as { pins: Json[] }
+    const lines = (await ran(await named('channels.read'), { canal: channel.id })).lines as Json[]
+    const line = lines.find(l => l.seq === said.seq)
+    need(pins.some(p => p.seq === said.seq), `pins: ${short(pins)}`)
+    need(String(line?.body).includes('the second words') && !JSON.stringify(lines).includes('the first words'), `the lines: ${short(lines)}`)
+    return `line ${said.seq} reads ${short(line!.body)}; pinned: ${short(pins)}`
+  })
+
+  // x, z: what a being does on a desk behind while the person types on hers
+
+  let box = ''
+  /** The person writes in a text file open on her desk: her keyboard is in its editor. */
+  async function personInBox(): Promise<void> {
+    await ensureHers()
+    await page!.evaluate(id => window.__tether.switchDesk(id), hers.desk)
+    if (!box) {
+      const path = join(run, 'hers.txt')
+      writeFileSync(path, '')
+      await page!.evaluate(p => window.__tether.openFile(p), path)
+      await settled('the file of the person is open', async () => (box = await page!.evaluate(() => window.__tether.notes().find(n => /hers\.txt$/i.test(n.path))?.id ?? '')) !== '', 6_000)
+    }
+    need(await page!.evaluate(id => window.__tether.deskOf(id), box) === hers.desk, 'the file of the person is not on her desk')
+    await page!.locator(`.tether-tab[data-slot="${box}"]:visible`).first().click()
+    await page!.locator(`.note-panel[data-note-id="${box}"] .monaco-editor`).first().click()
+    await settled('her keyboard is in the box', () => page!.evaluate(id => window.__tether.note(id)?.focused === true, box))
+  }
+  /** Types in the box by CDP from before the acts to after them. Throws when the desk, the focused element or the text is not as she left it. */
+  async function whileSheTypes<T>(acts: () => Promise<T>): Promise<{ out: T; still: string }> {
+    await personInBox()
+    const textNow = (): Promise<string> => page!.evaluate(id => window.__tether.note(id)?.text ?? '', box)
+    const before = await screen()
+    const had = await textNow()
+    await page!.evaluate(() => {
+      const w = { el: document.activeElement, left: 0, desks: [window.__tether.activeDesk()], stop: () => {} }
+      const count = (): void => { w.left++ }
+      document.addEventListener('focusout', count, true)
+      const timer = setInterval(() => { const d = window.__tether.activeDesk(); if (d !== w.desks.at(-1)) w.desks.push(d) }, 30)
+      w.stop = () => { document.removeEventListener('focusout', count, true); clearInterval(timer) }
+      window.__flight = w
+    })
+    let typed = ''
+    let over = false
+    const typing = (async () => {
+      for (let i = 0; !over; i++) {
+        const key = 'abcdefghij'[i % 10]!
+        await page!.keyboard.type(key)
+        typed += key
+        await sleep(40)
+      }
+    })()
+    let out: T
+    try {
+      await sleep(200)
+      out = await acts()
+      await sleep(600) // what an act moves may come after its answer
+    } finally { over = true; await typing }
+    const w = await page!.evaluate(() => { const f = window.__flight!; f.stop(); return { same: f.el === document.activeElement, left: f.left, desks: f.desks } })
+    await settled('', async () => (await textNow()) === had + typed, 1_500).catch(() => {})
+    const now = await textNow()
+    const after = await screen()
+    const wrong = [
+      ...(w.desks.length > 1 ? [`her desk went ${w.desks.join(' -> ')}`] : []),
+      ...(before.pane !== after.pane ? [`her active pane went ${before.pane} -> ${after.pane}`] : []),
+      ...(w.same ? [] : [`her keyboard went ${before.focus} -> ${after.focus}`]),
+      ...(now === had + typed ? [] : [`she typed ${typed.length} letters and the box took ${now.length - had.length}`]),
+    ]
+    need(wrong.length === 0, `the person was disturbed: ${wrong.join('; ')}; the acts answered ${short(out)}`)
+    return { out, still: `the person stayed: same desk, pane and focused element (it lost the focus ${w.left} time(s) on the way), all ${typed.length} letters typed meanwhile are in the box` }
+  }
+
+  let behind: { desk: string; a: string; b: string; c: string } | undefined
+
+  await step('x1. a desk behind with two tabs and a frame beside them', 20_000, async () => {
+    await ensureHers()
+    const desk = await makeDesk('Mesa de trás')
+    const shell = { desk, folder: run, engine: 'shell' }
+    const a = await openShell(desk, run)
+    const b = await opened(await named('command.pane.new'), { ...shell, beside: a }, desk)
+    const c = await opened(await named('command.frame.new'), { ...shell, side: 'right' }, desk)
+    const [ga, gb, gc] = await page!.evaluate(ids => ids.map(id => window.__tether.groupOf(id)), [a, b, c])
+    need(ga === gb && ga !== gc, `the groups are ${short([ga, gb, gc])}`)
+    need(await page!.evaluate(() => window.__tether.activeDesk()) !== desk, 'the desk came to the front')
+    behind = { desk, a, b, c }
+    return `${desk}: ${a} and ${b} in one group, ${c} in a frame at the right`
+  })
+
+  await step('x2. bench moves the panes of the desk behind and a pad while the person types', 20_000, async () => {
+    need(behind, 'there is no desk behind: see x1')
+    const { desk, a, b, c } = behind
+    const [next, right, left, fold, pad] = [
+      await named('command.pane.next-tab'), await named('command.frame.focus.right'), await named('command.frame.focus.left'),
+      await named('command.frame.toggle-collapse'), await named('command.pad.move-to-other-side'),
+    ]
+    const sideOf = (): Promise<string> => page!.evaluate(() => window.__tether.sidebars()?.placement['explorer.files'] ?? 'its own side')
+    const { out, still } = await whileSheTypes(async () => {
+      let tab = await ran(next, { desk })
+      if (tab.was === c) { await ran(left, { desk }); tab = await ran(next, { desk }) } // the frame opened last was the active one
+      need([a, b].includes(tab.was) && [a, b].includes(tab.pane) && tab.was !== tab.pane, `next tab: ${short(tab)}`)
+      // Each act starts from where the one before left the desk: `was` proves it.
+      const focus = await ran(right, { desk })
+      need(focus.was === tab.pane && focus.pane === c, `focus at the right: ${short(focus)}`)
+      const back = await ran(left, { desk })
+      need(back.was === c && back.pane === tab.pane, `focus at the left: ${short(back)}`)
+      const [shut, open] = [await ran(fold, { pane: c, desk, collapsed: true }), await ran(fold, { pane: c, desk, collapsed: false })]
+      need(shut.collapsed === true && open.collapsed === false, `collapse and restore: ${short([shut, open])}`)
+      const sides = [await sideOf()]
+      const moved = await ran(pad, { pad: 'explorer.files' })
+      sides.push(await sideOf())
+      const returned = await ran(pad, { pad: 'explorer.files', side: moved.was })
+      sides.push(await sideOf())
+      need(moved.side !== moved.was && sides[1] === moved.side && returned.side === moved.was, `the pad: ${short([moved, returned, sides])}`)
+      return `tab ${tab.was} -> ${tab.pane}; focus -> ${focus.pane} and back; frame collapsed and restored; pad explorer.files ${moved.was} -> ${moved.side} -> ${returned.side}`
+    })
+    return `${out}; ${still}`
+  })
+
+  await step('x3. the desk of the person is refused without onScreen', 15_000, async () => {
+    await ensureHers()
+    const { out, still } = await whileSheTypes(async () => {
+      const said: string[] = []
+      for (const [id, input] of [
+        ['command.pane.next-tab', { desk: hers.desk }], ['command.frame.focus.right', { desk: hers.desk }],
+        ['command.frame.toggle-collapse', { pane: hers.pane, desk: hers.desk, collapsed: true }],
+      ] as [string, Json][]) {
+        const r = await refused(await named(id), input)
+        need(/the person is looking at/.test(r.message), `${id}: refused for another reason: ${short(r)}`)
+        said.push(id)
+      }
+      return `refused, the person is looking: ${said.join(', ')}`
+    })
+    return `${out}; ${still}`
+  })
+
+  // y. the palette in the window
+
+  await step('y1. a channel, a broadcast and an agent to look for', 20_000, async () => {
+    await ensureHers()
+    const create = await named('channels.create')
+    await ran(create, { name: 'bench-find-me' })
+    await ran(create, { name: 'bench-cast', kind: 'broadcast' })
+    // The soul here is an inert process of node (TETHER_SOUL_CMD): no model runs.
+    const agent = (await client!.request({ t: 'create', kind: 'soul', cwd: run, name: 'bench-agent', start: true })).slot!.slotId
+    await settled('the window knows the agent', () => page!.evaluate(id => window.__tether.slots().some(s => s.slotId === id), agent))
+    await page!.evaluate(id => window.__tether.switchDesk(id), hers.desk)
+    await page!.evaluate(id => window.__tether.openSlot(id), agent)
+    await settled('the agent runs', async () => (await stateOf(agent))?.status === 'running', 8_000)
+    return `channel bench-find-me, broadcast bench-cast, agent ${agent} on the desk of the person`
+  })
+
+  await step('y2. the palette: the empty box, #, @ and !', 20_000, async () => {
+    await personOnHers()
+    const list = ((await client!.request({ t: 'ext-request', ext: 'channels', name: 'list', args: { closed: true } })).result as { channels: Json[] }).channels.filter(c => !c.closed)
+    const slots = ((await client!.request({ t: 'list' })).slots ?? []).filter(s => s.kind !== 'shell')
+    const placed = await page!.evaluate(ids => ids.filter(id => window.__tether.deskOf(id) !== undefined), slots.map(s => s.slotId))
+    const want: Record<string, string[]> = {
+      '#': list.filter(c => c.kind !== 'broadcast').map(c => c.id), '!': list.filter(c => c.kind === 'broadcast').map(c => c.id),
+      '@': slots.filter(s => placed.includes(s.slotId) || s.status === 'running').map(s => s.slotId),
+    }
+    const box = (): Promise<{ open: boolean; shown: string[]; input: string }> => page!.evaluate(() => window.__tether.palette())
+    const photo = async (name: string): Promise<string> => {
+      await sleep(250) // the offscreen window draws at 30 frames a second
+      const win = await app!.browserWindow(page!)
+      return keepShot(`palette-${name}.png`, await win.evaluate(async w => (await w.webContents.capturePage()).toPNG().toString('base64')))
+    }
+    const seen: string[] = []
+    const wrong: string[] = []
+    try {
+      await page!.keyboard.press('Control+Shift+P')
+      await settled('the palette opens', async () => (await box()).open)
+      await page!.keyboard.press('Backspace') // it opens on the commands: out goes the `>`
+      await settled('the box is empty', async () => (await box()).input === '')
+      const hint = await page!.evaluate(() => { const p = document.querySelector<HTMLElement>('#palette .pal-hint'); return p && !p.hidden ? p.textContent ?? '' : '' })
+      if (!['>', '@', '#', '!'].every(p => hint.includes(`${p} `))) wrong.push(`the hint line of the empty box is ${JSON.stringify(hint)}`)
+      seen.push(`empty: "${hint}" ${await photo('empty')}`)
+      for (const [prefix, name] of [['#', 'channels'], ['@', 'agents'], ['!', 'broadcasts']] as const) {
+        await page!.keyboard.type(prefix)
+        const ids = [...want[prefix]!].sort().join()
+        await settled('', async () => [...(await box()).shown].sort().join() === ids, 2_500).catch(() => {})
+        const { shown, input } = await box()
+        const rows = await page!.evaluate(() => [...document.querySelectorAll('#palette-list .pal-title')].map(e => e.textContent ?? ''))
+        if (input !== prefix || shown.length === 0 || [...shown].sort().join() !== ids) wrong.push(`${prefix} (the box has "${input}") shows ${short(shown)} and the bench has ${short(want[prefix])}`)
+        seen.push(`${prefix} ${shown.length} ${name} ${short(rows, 120)} ${await photo(name)}`)
+        await page!.keyboard.press('Backspace')
+        await settled('the prefix is gone', async () => (await box()).input === '')
+      }
+    } finally { if ((await box()).open) await page!.keyboard.press('Escape') }
+    need(wrong.length === 0, `${wrong.join('; ')}; seen: ${seen.join('; ')}`)
+    return seen.join('; ')
+  })
+
+  await step('z. the preview of a note opens beside it on a desk behind', 20_000, async () => {
+    await ensureHers()
+    const desk = await makeDesk('Mesa da prévia')
+    const [born, side, right] = [await named('command.note.new'), await named('command.markdown.preview.side'), await named('command.frame.focus.right')]
+    const { out, still } = await whileSheTypes(async () => {
+      const note = await opened(born, { desk, title: 'Nota da bancada', text: '# Bench\n\nA note with a preview.' }, desk)
+      const preview = await opened(side, { pane: note, desk }, desk)
+      const [gn, gp] = await page!.evaluate(ids => ids.map(id => window.__tether.groupOf(id)), [note, preview])
+      need(gn && gp && gn !== gp, `the preview is in the group of the note (${short([gn, gp])}), not beside it`)
+      const again = await ran(side, { pane: note, desk })
+      need(again.opened === false && again.pane === preview, `asked again: ${short(again)}`)
+      // The tether's own measure of what is at the right of the note, the active pane of that desk.
+      const next = await ran(right, { desk })
+      need(next.was === note && next.pane === preview, `at the right of the note there is ${short(next)}`)
+      return `${preview} is at the right of ${note} on ${desk}; asked again it answers the same one`
+    })
+    return `${out}; ${still}`
   })
 
   await step('j. app closed', 25_000, async () => {
