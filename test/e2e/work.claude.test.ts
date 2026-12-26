@@ -1,18 +1,23 @@
 // The owner of a pane sees the command its agent left running in the background, with REAL Claude Code (haiku), interactive in a
 // terminal of a PRIVATE tetherd (own home, pipe and pane host). The whole chain: Claude's hook writes the marker, the daemon publishes
-// `SlotState.work`, and the verb `agents list`, called in the owner's name through the daemon's pipe, shows it.
-// One Claude in a bench folder new and empty, outside the house; its owner is a shell slot that is never started. The person types ONE
+// `SlotState.work`, and the verb `agents list`, called in the owner's name through the daemon's pipe, shows it. `agents work`, which
+// needs proof of who calls, is asked by a process running in the owner's own slot, with the key this tetherd gave that launch (the key
+// never leaves that environment).
+// One Claude in a bench folder new and empty, outside the house; its owner is a shell slot running that process. The person types ONE
 // prompt: run a command in the background (a line per second for ~25 s, exit code 3) and end the turn. Then nobody writes to the pane.
 //   1. command alive: the pane is idle, `work` has it (title, since, an output file that exists and grows, no `end`), the text says so;
 //   2. command over: `end` with the time, how it ended and code 3; the transcript has no user text but the prompt and Claude's own notice;
-//   3. the command line is in no marker (`*.work.*`) of the home, at any moment, nor in the list.
+//   3. the command line is in no marker (`*.work.*`) of the home, at any moment, nor in the list, nor in what `work` says;
+//   4. `work` says the output of the live command grew since the owner's last read (and prints, as a diagnostic, how far behind the
+//      file's last sign runs), then how it ended.
 // Run alone: node --import ./test/svg-hook.mjs --test test/e2e/work.claude.test.ts
 import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { findTranscript } from '../../src/agents/claude-sync.ts'
 import { DaemonClient } from '../../src/daemon/client.ts'
 import { clockOf } from '../../src/daemon/pause.ts'
@@ -53,6 +58,41 @@ function cleanDaemonEnv(extra: Record<string, string>): NodeJS.ProcessEnv {
 
 interface Listed { text: string; pane: { turn: string; work?: SlotWorkItem[] } }
 
+interface WorkRead {
+  text: string
+  data: {
+    readAt: string
+    proven?: boolean
+    work: (SlotWorkItem & { size?: number; lastSign?: string; grew?: number; previousAt?: string; tail?: string[] })[]
+    unread: { fact: string; why: string }[]
+  }
+}
+
+// The owner's own process: each line of `cmd.jsonl` is the args of an `agents work`, asked with the identity of the slot it runs in
+// (what the CLI does), and the whole result (text and data of one same read) goes to `out.jsonl`.
+function ownerScript(dir: string, home: string, pipe: string): string {
+  return `
+import { appendFileSync, existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { DaemonClient } from ${JSON.stringify(pathToFileURL(resolve(import.meta.dirname, '../../src/daemon/client.ts')).href)}
+const dir = ${JSON.stringify(dir)}
+const client = await DaemonClient.connect({ home: ${JSON.stringify(home)}, pipe: ${JSON.stringify(pipe)}, client: 'cli', spawn: false })
+process.stdin.resume()
+let done = 0
+for (;;) {
+  const file = join(dir, 'cmd.jsonl')
+  const lines = existsSync(file) ? readFileSync(file, 'utf8').split('\\n').slice(0, -1) : []
+  for (; done < lines.length; done++) {
+    const { id, args } = JSON.parse(lines[done])
+    const answer = await client.request({ t: 'verb', ns: 'agents', name: 'work', args, slotId: process.env.TETHER_SLOT_ID, key: process.env.TETHER_SLOT_KEY })
+      .then((r) => ({ id, verb: r.verb }), (e) => ({ id, error: String(e) }))
+    appendFileSync(join(dir, 'out.jsonl'), JSON.stringify(answer) + '\\n')
+  }
+  await new Promise((r) => setTimeout(r, 100))
+}
+`
+}
+
 class Rig {
   readonly root = mkdtempSync(join(tmpdir(), 'tether-work-'))
   readonly home = join(this.root, 'home')
@@ -92,6 +132,22 @@ class Rig {
     const entry = (verb.data as { panes: ({ id: string } & Listed['pane'])[] }).panes.find((p) => p.id === pane)
     assert.ok(entry, `the owner sees the pane: ${verb.text}`)
     return { text: verb.text, pane: entry }
+  }
+
+  private nextRead = 1
+
+  /** `agents work <args>` asked by the owner's process, with its proof. */
+  async work(args: { guia: string; lines?: number }): Promise<WorkRead> {
+    const id = this.nextRead++
+    appendFileSync(join(this.root, 'cmd.jsonl'), JSON.stringify({ id, args }) + '\n')
+    const out = join(this.root, 'out.jsonl')
+    type Answer = { id: number; error?: string; verb?: WorkRead & { isError?: boolean } }
+    const answer = await this.waitFor(`the owner's agents work #${id}`, () => (existsSync(out)
+      ? readFileSync(out, 'utf8').split('\n').slice(0, -1).map((l) => JSON.parse(l) as Answer).find((a) => a.id === id)
+      : undefined), 20_000)
+    assert.ok(answer.verb && !answer.verb.isError, `agents work: ${JSON.stringify(answer)}`)
+    assert.notEqual(answer.verb.data.proven, false, 'the owner proved who it is')
+    return { text: answer.verb.text, data: answer.verb.data }
   }
 
   /** The markers of background commands in the home, wherever they are (a temp of the atomic write included). */
@@ -165,7 +221,10 @@ test('the owner of a pane sees the command it left in the background, alive and 
   const r = rig
   await r.connect()
 
-  const owner = (await r.client.request({ t: 'create', kind: 'shell', cwd: r.bench, name: 'dona' })).slot!.slotId
+  const ownerFile = join(r.root, 'owner.mjs')
+  writeFileSync(ownerFile, ownerScript(r.root, r.home, r.pipe))
+  const owner = (await r.client.request({ t: 'create', kind: 'shell', cwd: r.root, name: 'dona', args: [process.execPath, ownerFile], start: true })).slot!.slotId
+  r.seen.add((await r.waitFor('the owner process runs', async () => { const s = await r.state(owner); return s?.status === 'running' && s.pid ? s : undefined }, 30_000)).pid!)
   const pane = (await r.client.request({ t: 'create', kind: 'claude', cwd: r.bench, name: 'bancada', args: ['--model', 'haiku', '--allowedTools', 'Bash'] })).slot!.slotId
   await r.client.request({ t: 'object-set', ext: 'for-agents', kind: 'pane', objectId: pane, key: 'owner', value: { owner, since: new Date().toISOString(), givenBy: 'user' } })
   r.terminal = await openSlot(r.client, pane)
@@ -178,6 +237,18 @@ test('the owner of a pane sees the command it left in the background, alive and 
     for (const m of r.markers()) assert.ok(!m.text.includes(MARK), `the marker ${m.name} carries the command line: ${m.text}`)
     assert.ok(!JSON.stringify(listed).includes(MARK), `the list carries the command line: ${JSON.stringify(listed)}`)
     return listed
+  }
+
+  /** One `agents work` of the pane; neither the text nor the data carry the command line (what the command printed is the tail). */
+  const read = async (lines?: number): Promise<WorkRead> => {
+    const got = await r.work({ guia: pane, ...(lines === undefined ? {} : { lines }) })
+    const whole = JSON.stringify(got)
+    for (const piece of [COMMAND, 'seq 1 25', `echo ${MARK}`, 'exit 3']) assert.ok(!whole.includes(piece), `work carries the command line: ${whole}`)
+    assert.ok(!whole.replace(new RegExp(`${MARK} \\d+`, 'g'), '').includes(MARK), `work carries the command line: ${whole}`)
+    if (lines === undefined) assert.ok(!whole.includes(MARK), `work shows output nobody asked for: ${whole}`)
+    assert.equal(got.data.work.length, 1, whole)
+    assert.deepEqual(got.data.unread.filter((u) => /^(output|tail):/.test(u.fact)), [], whole)
+    return got
   }
 
   // The only thing anyone writes to the pane: text, a pause, Enter, the way the app does.
@@ -203,7 +274,35 @@ test('the owner of a pane sees the command it left in the background, alive and 
   assert.ok(r.markers().length > 0, 'the marker is on the disk, where it was looked at')
   console.log(`# alive: ${JSON.stringify(alive.text)}`)
 
-  // ---- 2. the command over, told by nobody ----
+  // ---- 2. `work` on the live command: the first read has nothing to compare with, a later one says it grew ----
+  const first = await read(3)
+  const seen = first.data.work[0]!
+  assert.ok(seen.size! > 0, first.text)
+  assert.equal(seen.grew, undefined, 'the first read has nothing to compare with')
+  assert.equal(seen.end, undefined, first.text)
+  assert.ok(seen.tail?.length && seen.tail.every((l) => new RegExp(`^${MARK} \\d+$`).test(l)), `tail: ${JSON.stringify(seen.tail)}`)
+  console.log(`# work, first: ${JSON.stringify(first.text)}`)
+  await sleep(3_000)
+  let previous = first.data.readAt
+  const grown = await r.waitFor('work to say the output grew', async () => {
+    const got = await read()
+    if (got.data.work[0]!.grew! > 0) return got
+    previous = got.data.readAt
+    return undefined
+  }, 8_000)
+  assert.equal(grown.data.work[0]!.previousAt, previous, 'compared with the read before this one')
+  assert.ok(grown.text.includes('a saída cresceu (+'), grown.text)
+  console.log(`# work, grown: ${JSON.stringify(grown.text)}`)
+
+  // Diagnostic, no assertion: does `lastSign` follow `size` while the writer holds the file open?
+  for (let i = 1; i <= 5; i++) {
+    await sleep(1_000)
+    const got = await read()
+    const w = got.data.work[0]!
+    console.log(`# lastSign ${i}: size=${w.size} grew=${w.grew} readAt=${got.data.readAt} lastSign=${w.lastSign} behind=${Date.parse(got.data.readAt) - Date.parse(w.lastSign!)} ms${w.end ? ' (ended)' : ''}`)
+  }
+
+  // ---- 3. the command over, told by nobody ----
   const over = await r.waitFor('the end of the command, the pane idle again', async () => {
     const l = await look()
     return l.pane.turn === 'idle' && l.pane.work?.[0]?.end ? l : undefined
@@ -217,6 +316,12 @@ test('the owner of a pane sees the command it left in the background, alive and 
   const lasted = Date.parse(end!.at) - Date.parse(work.since)
   assert.ok(lasted >= 20_000 && Date.parse(end!.at) <= Date.now(), `it ended ${lasted} ms after it began`)
   assert.ok(over.text.includes(`bancada (claude, parada); ao fundo acabou: ${TITLE}, com falha (código 3) às ${clockOf(end!.at)}`), over.text)
+  const last = await read()
+  assert.equal(last.data.work[0]!.end?.how, 'failed', last.text)
+  assert.equal(last.data.work[0]!.end?.code, 3, last.text)
+  assert.ok(last.text.includes('acabou com falha (código 3)'), last.text)
+  console.log(`# work, over: ${JSON.stringify(last.text)}`)
+  // Read after every `work`: none of them wrote to the pane.
   const texts = userTexts((await r.state(pane))!)
   assert.equal(texts[0], PROMPT)
   assert.deepEqual(texts.slice(1).filter((t) => !t.startsWith('<task-notification>')), [], 'nobody wrote to the pane after the prompt')
