@@ -39,30 +39,32 @@ async function house(m: Machine, o: { kind?: TravelKindState; desks?: Record<str
   const mapOf = (names: Record<string, string>): DeskMap => ({ desks: Object.entries(names).map(([id, name]) => ({ id, name, kind: 'queue', panes: [] })), drawer: [] })
   let map = mapOf(o.desks ?? {})
   const heard = new Set<(x: DeskMap) => void>()
-  const h = {
-    m, events: [],
+  const events: TravelState[] = []
+  /** A daemon over the home: the store open, and the travel over it. */
+  const start = async (hit?: Hit): Promise<Pick<House, 'store' | 'travel'>> => {
+    const io: DaemonIo = !hit ? fsIo : {
+      ...fsIo,
+      writeTextAtomic: async (p, t) => { hit(p); await fsIo.writeTextAtomic(p, t) },
+      writeBytes: async (p, b, w) => { hit(p); return fsIo.writeBytes(p, b, w) },
+      rename: async (a, b) => { hit(b); await fsIo.rename(a, b) },
+    }
+    const store = openBoardsStore({ io, home: m.home, random: () => (++ids).toString(36).padStart(7, '0'), now: () => new Date(clock += 1000) })
+    await store.ready
+    const travel = openBoardTravel({
+      io, home: m.home, synced: m.synced, store, kind: () => kind, agentName: (s) => (s === 's_a' ? 'knot' : undefined), now: () => clock += 1000, log: () => {},
+      desks: { map: () => map, ready: Promise.resolve(), onDidChange: (l) => { heard.add(l); return { dispose: () => { heard.delete(l) } } } },
+      emit: (s) => { events.push(s) }, ...(o.changed ? { changed: o.changed } : {}),
+    })
+    return { store, travel }
+  }
+  const h: House = {
+    m, events, ...await start(),
     set: (k) => { kind = k },
     desks: (names) => { map = mapOf(names); for (const l of [...heard]) l(map) },
-    async again(hit) {
-      const io: DaemonIo = !hit ? fsIo : {
-        ...fsIo,
-        writeTextAtomic: async (p, t) => { hit(p); await fsIo.writeTextAtomic(p, t) },
-        writeBytes: async (p, b, w) => { hit(p); return fsIo.writeBytes(p, b, w) },
-        rename: async (a, b) => { hit(b); await fsIo.rename(a, b) },
-      }
-      h.travel?.dispose()
-      h.store = openBoardsStore({ io, home: m.home, random: () => (++ids).toString(36).padStart(7, '0'), now: () => new Date(clock += 1000) })
-      await h.store.ready
-      h.travel = openBoardTravel({
-        io, home: m.home, synced: m.synced, store: h.store, kind: () => kind, agentName: (s) => (s === 's_a' ? 'knot' : undefined), now: () => clock += 1000, log: () => {},
-        desks: { map: () => map, ready: Promise.resolve(), onDidChange: (l) => { heard.add(l); return { dispose: () => { heard.delete(l) } } } },
-        emit: (s) => { h.events.push(s) }, ...(o.changed ? { changed: o.changed } : {}),
-      })
-    },
+    async again(hit) { h.travel.dispose(); Object.assign(h, await start(hit)) },
     close: () => { h.travel.dispose() },
     rest: async () => { h.travel.ask(); await h.travel.idle(); return h.travel.look() },
-  } as House
-  await h.again()
+  }
   await h.travel.idle()
   return h
 }
