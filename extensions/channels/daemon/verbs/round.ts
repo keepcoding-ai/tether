@@ -2,12 +2,13 @@
 // replied (n/m), and a page of the targets with their mechanical state; `state` filters it (`not-replied`: who is still missing),
 // `cursor` goes on from the page before, `close` closes the round first. The replies themselves are lines of the channel (`read`).
 import { ROUND_FILTERS, ROUND_PAGE_MAX, type RoundFilter } from '../../broadcast.ts'
-import { CANAL_PROP, ok, optFlag, optInt, optString, refOf, refuse, resolveChannel, settle, wantString, type VerbDef } from './common.ts'
+import { actorOf, CANAL_PROP, ok, optFlag, optInt, optString, refOf, refuse, resolveChannel, settle, wantString, type VerbDef } from './common.ts'
 
 const FILTERS: readonly string[] = ROUND_FILTERS
 
 export const roundVerb: VerbDef = {
   name: 'round',
+  beings: true,
   description: 'In a broadcast you own: the round of your message or poll `seq`. Returns the counters (`targets`, `delivered`, `read`, `thinking`, `replied`: each counts who reached that state or passed it) and a page of the targets with their state (`queued`, `delivered`, `read`, `thinking`, `replied`); a target the tether woke for it (it was suspended or hibernated) also shows `prev` and `wake` (`waking`, or `back` once put back to sleep as it was). `state` filters the page (`not-replied`: who is still missing; `waking`, `back`: the woken ones); `cursor` is the `next` of the page before; `limit` up to 200 (default 50). `close: true` closes the round first (an open round closes by itself 10 min after it opened).',
   help: 'Mostra a rodada de um broadcast (--state not-replied, --cursor ID, --limit N, --close).',
   input: {
@@ -28,7 +29,9 @@ export const roundVerb: VerbDef = {
     const limit = optInt(args, 'limit')
     if (limit !== undefined && (limit < 1 || limit > ROUND_PAGE_MAX)) refuse('bad-request', `limit: de 1 a ${ROUND_PAGE_MAX}`)
     const cursor = optString(args, 'cursor')
-    const done = settle(await deps.channels.round(caller.slotId, ch.id, {
+    const as = actorOf(deps, caller, ch)
+    const done = settle(await deps.channels.round(as.who, ch.id, {
+      ...as.via,
       seq, ...(state !== undefined ? { state: state as RoundFilter } : {}), ...(cursor !== undefined ? { cursor } : {}), ...(limit !== undefined ? { limit } : {}), ...(optFlag(args, 'close') ? { close: true } : {}),
     }))
     const r = done.round

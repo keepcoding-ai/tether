@@ -173,6 +173,14 @@ export function resolveAgent(deps: VerbDeps, caller: VerbCaller, ref: string): A
   return named[0]!.slotId
 }
 
+/** An agent as `resolveAgent`, for a gesture on who is in the channel: to a being that reaches the channel a member is there, its pane reached or not. */
+export function resolveMember(deps: VerbDeps, caller: VerbCaller, ch: Channel, ref: string): AgentId {
+  if (!caller.being) return resolveAgent(deps, caller, ref)
+  if (isMember(ch, ref)) return ref
+  const named = Object.keys(ch.members).filter((id) => deps.channels.nameOf(id) === ref)
+  return named.length === 1 ? named[0]! : resolveAgent(deps, caller, ref)
+}
+
 /**
  * A channel by `ref`: an id (open or closed), else the name of an open channel; with `closed`, else the name of a closed one
  * (`ambiguous` with the options when more than one has it). One the caller does not reach answers as one that does not exist.

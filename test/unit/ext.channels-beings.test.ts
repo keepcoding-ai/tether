@@ -14,6 +14,7 @@ import { wire } from '../../extensions/for-agents/daemon.ts'
 import { CREATE_AGENT_DESK_EVENT, HIBERNATED_REQUEST, type CreateAgentDeskEvent } from '../../extensions/for-agents/sleep-names.ts'
 import type { SlotMeta } from '../../src/core/event.ts'
 import { beingFunctionCaller } from '../../src/daemon/beings/caller.ts'
+import { callFunctionTool } from '../../src/daemon/functions/mcp.ts'
 import type { BeingEvent } from '../../src/daemon/beings/server.ts'
 import { DoorHost } from '../../src/daemon/door/host.ts'
 import type { SlotPort } from '../../src/daemon/door/port.ts'
@@ -266,6 +267,55 @@ describe('channels: beings as members', () => {
     assert.equal(door.reach.sees(bia.id, { kind: 'channel', id: c.id }), true)
     assert.equal(door.reach.sees(caio.id, { kind: 'channel', id: c.id }), false)
     assert.deepEqual(logs.filter((l) => l.includes('unknown-agent')), [])
+  })
+
+  test('moderation: an isolated being in its own channel only, a total one in any, each under its own name', async () => {
+    const id = (await does(bia, 'create', { name: 'dela', members: [caio.id, davi.id] })).channel.id
+    assert.equal(await refused(caio, 'mute', { canal: id, agent: davi.id }), 'not-owner')
+    await does(bia, 'mute', { canal: id, agent: caio.id })
+    assert.equal(await refused(caio, 'say', { canal: id, text: 'oi' }), 'muted')
+    await does(bia, 'unmute', { canal: id, agent: caio.id })
+    const poll = await does(bia, 'poll', { canal: id, question: 'vamos?' })
+    const asked = toldTo(caio).at(-1)!
+    assert.equal(asked.kind, 'request')
+    const seq = Number(asked.data!.ref!.split('#')[1])
+    assert.ok(poll)
+    await does(caio, 'vote', { canal: id, poll: seq, vote: '1' })
+    await does(davi, 'vote', { canal: id, poll: seq, vote: '1' })
+    assert.equal(toldTo(bia).at(-1)!.data!.poll, `dela#${seq}`, 'the author gets the result')
+    await does(bia, 'rename', { canal: id, name: 'nossa' })
+    await does(bia, 'quiet', { canal: id, on: true })
+    await does(bia, 'quiet', { canal: id, on: false })
+    await does(bia, 'remove', { canal: id, agent: davi.id })
+    assert.equal(await refused(davi, 'join', { canal: id }), 'unknown-channel')
+    await does(bia, 'close', { canal: id })
+    await does(bia, 'reopen', { canal: id })
+    await does(bia, 'give', { canal: id, to: caio.id })
+    assert.equal(await refused(bia, 'close', { canal: id }), 'not-owner')
+
+    assert.ok((await ch.create(USER, { name: 'obra' })).ok)
+    const hers = ch.store.findOpen('obra')!
+    await ch.join(USER, hers.id, caio.id)
+    for (const [verb, input] of [['mute', { agent: caio.id }], ['unmute', { agent: caio.id }], ['quiet', { on: true }], ['quiet', { on: false }], ['rename', { name: 'obra-2' }], ['close', {}], ['reopen', {}], ['remove', { agent: caio.id }]] as const) {
+      assert.equal(await refused(davi, verb, { canal: hers.id, ...input }), 'unknown-channel', verb)
+      await does(ana, verb, { canal: hers.id, ...input })
+      assert.equal((await ch.store.history(hers.id)).at(-1)!.event!.by, ana.id, verb)
+    }
+    assert.equal(ch.store.get(hers.id)!.owner.kind, 'user')
+  })
+
+  test('a broadcast of an isolated being reaches only the panes it reaches', async () => {
+    await addPane('s1', 'p1', home)
+    const id = (await does(bia, 'create', { name: 'todos', kind: 'broadcast' })).channel.id
+    assert.equal(await refused(bia, 'say', { canal: id, text: 'oi', target: {} }), 'nobody-targeted')
+    assert.equal(await refused(bia, 'say', { canal: id, text: 'oi', target: { names: ['s1'] } }), 'nobody-targeted')
+  })
+
+  test('the verbs are found by words', async () => {
+    for (const [words, id] of [['create a channel you own', 'create'], ['join an open channel', 'join'], ['speak in a channel', 'say'], ['read the lines of a channel', 'read'], ['react to a line of a channel', 'react']]) {
+      const r = await callFunctionTool(door.functions, beingFunctionCaller(bia), 'find', { query: words, limit: 20 }) as any
+      assert.ok(r.structuredContent.functions.some((f: any) => f.id === `channels.${id}`), `${words}: ${JSON.stringify(r.structuredContent.functions.map((f: any) => f.id))}`)
+    }
   })
 
   test('a being taken out of the registry leaves its channels', async () => {

@@ -6,6 +6,7 @@ import { CANAL_PROP, hhmm, ok, optInt, optString, refOf, refuse, resolveChannel,
 
 export const voteVerb: VerbDef = {
   name: 'vote',
+  beings: true,
   description: 'Vote on a poll that calls you: `poll` is its seq, `vote` the option\'s number (or its text), `reason` an optional short why (one line, up to 1000 characters; a "não ok" usually deserves one). It opens no turn in anyone: do not also speak to say how you voted. Voting again changes your vote until the poll closes.',
   help: 'Vota numa enquete pelo número da opção (--reason "...").',
   input: {
