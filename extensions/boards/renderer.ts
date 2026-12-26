@@ -18,6 +18,9 @@ import { PlaceDesks } from './renderer/place-desks.ts'
 import { boardSearch } from './renderer/search.ts'
 import { boardIdOf, boardParams, boardPaneId, boardTitle } from './renderer/pane-rules.ts'
 import { boardTab } from './renderer/tabs.ts'
+import { boardsRow } from './renderer/travel-row.ts'
+import { travelFeed } from '../sync/renderer/travel-feed.ts'
+import type { TravelState } from './daemon/travel.ts'
 
 export { manifest } from './manifest.ts'
 
@@ -130,10 +133,18 @@ export function activate(ui: TetherUi): Disposable[] {
     desks: () => desksAndDrawers(ui.desks),
   }, (id) => client.board(id)?.name))
   const search = ui.search.source(boardSearch({ client, links: ui.links }))
+  const travelRow = boardsRow({
+    request: (name, args) => ui.daemon.request(name, args),
+    onState: (l) => ui.daemon.onEvent<TravelState>('travel', l),
+    nameOf: (id) => client.board(id)?.name,
+    names: () => (client.complete ? Promise.resolve() : client.list()),
+    open: (id) => { const s = spec(id); if (ui.panes.find(s.id)) ui.panes.reveal(s.id); else ui.panes.open(s) },
+  })
 
   return [
     chooser,
     search,
+    travelFeed.provide(travelRow), travelRow,
     { dispose: () => { client.dispose() } },
     ui.links.registerKind('board', {
       // The core places the pane (pad, the asking agent's desk, the quiet sign); this is only the way when it cannot.
