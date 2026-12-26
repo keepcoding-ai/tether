@@ -3,7 +3,9 @@
 // (the door's `list` reads no file). Newest first, in pages by the door's cursor `updated|id`.
 import type { IssuesDoor } from '../../issues/daemon.ts'
 import type { ListQuery } from '../../issues/daemon/store.ts'
+import { ownerHere } from '../../issues/away-rules.ts'
 import type { Summary } from '../../issues/schema.ts'
+import { agentRef } from '../away-refs.ts'
 import { STAGES, momRests, passes, stagesOf, type Env, type Filter, type Stage } from '../filter-rules.ts'
 
 type Door = Pick<IssuesDoor, 'list'>
@@ -19,9 +21,11 @@ export function pushDown(f: Filter, stage: readonly Stage[]): { query: ListQuery
     else left++
   }
   if (f.agent && f.agent.v.length > 0) {
-    if (!f.agent.not && f.agent.v.length === 1 && f.agent.role === 'owner') query.owner = f.agent.v[0]!
-    else if (!f.agent.not && f.agent.v.length === 1 && f.agent.role === 'to') query.to = f.agent.v[0]!
-    else left++
+    const one = f.agent.v[0]!
+    if (!f.agent.not && f.agent.v.length === 1 && f.agent.role === 'owner') query.owner = agentRef(one)?.id ?? one
+    else if (!f.agent.not && f.agent.v.length === 1 && f.agent.role === 'to') query.to = agentRef(one)?.id ?? one
+    // The door compares ids alone, and an agent of another machine may have the id of one here: tested again. The person is one everywhere.
+    if (query.to !== 'user') left++
   }
   // A rest in the moments is decided by the rules (a suspended one is in any stage; the door's total counts them all).
   return { query, whole: left === 0 && momRests(f).length === 0 }
@@ -127,9 +131,10 @@ export async function foldersOf(door: Door, env: Env | undefined): Promise<strin
   for (let cursor: string | undefined; ;) {
     const page = await door.list({ stage: [...STAGES], limit: PAGE, ...(cursor ? { cursor } : {}) })
     for (const s of page.issues) {
-      if (!s.owner || owners.has(s.owner)) continue
-      owners.add(s.owner)
-      const d = env?.folderOf?.(s.owner)
+      const owner = ownerHere(s)
+      if (!owner || owners.has(owner)) continue
+      owners.add(owner)
+      const d = env?.folderOf?.(owner)
       if (d !== undefined) out.add(d)
     }
     if (!page.next) break

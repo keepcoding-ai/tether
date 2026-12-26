@@ -37,7 +37,7 @@ import {
   toggled, togetherOf, type ActPlan, type LineKind, type PickRow, type TidyCount,
 } from '../many-rules.ts'
 import { ManyFlow, type RunHook } from './many-flow.ts'
-import { handAllLabel, handLine, handSay, lateOf, lateText, lookOf, planHand, sameHands, splitHand, without, withLate, type Hand, type HandLook } from '../hand-rules.ts'
+import { handAllLabel, handAway, handLine, handName, handSay, lateOf, lateText, lookOf, ownHands, planHand, sameHands, splitHand, without, withLate, type Hand, type HandLook } from '../hand-rules.ts'
 import { PickView } from './pick-view.ts'
 import { PanelView } from './panel-view.ts'
 import { DeadlineTimer } from './deadline.ts'
@@ -873,11 +873,13 @@ export class BoardPane {
     }
     const hl = this.handCtx()
     if (hl) {
-      const stop = hl.say.over ? 'Dispensar' : hl.say.many ? 'Tirar…' : `Tirar do ${this.handName(hl.hands[0]!)}`
+      const own = ownHands(hl.hands)
+      const stop = hl.say.over ? 'Dispensar' : own.length > 1 ? 'Tirar…' : `Tirar do ${own[0] ? this.handName(own[0]) : ''}`
       out.push({
         kind: 'hand', text: hl.say.text, ...(hl.say.dim ? { dim: hl.say.dim } : {}), icon: 'robot', more: 0, run: () => { this.handSee(undefined, undefined) },
         acts: [{ act: 'handsee', label: 'Ver', title: 'Ver todas as entregues, com as que já foram marcadas' }, ...(hl.say.late > 0 ? [{ act: 'handadd', label: lateText(hl.say.late), title: 'Incluir na entrega o que entrou depois' }] : []),
-          { act: 'handstop', label: stop, title: hl.say.over ? 'Dispensar a entrega' : 'Tirar a lista dele. Quem dirige cada uma continua' }],
+          // One of another machine ends there.
+          ...(own.length > 0 ? [{ act: 'handstop', label: stop, title: hl.say.over ? 'Dispensar a entrega' : 'Tirar a lista dele. Quem dirige cada uma continua' }] : [])],
       })
     }
     const n = lv.news.length
@@ -899,7 +901,7 @@ export class BoardPane {
   }
 
   private hands(): readonly Hand[] { return this.record()?.hands ?? [] }
-  private handName(h: Hand): string { return this.host.nameOf(h.agent) || h.name }
+  private handName(h: Hand): string { return handName(h, (slot) => this.host.nameOf(slot)) }
 
   /** Delivered issues that are not in the cut: one request for the ones not known yet (never a timer), and the line is drawn again with the answer. */
   private askHandState(cut: ReadonlyMap<string, Summary>, hands: readonly Hand[]): void {
@@ -923,7 +925,7 @@ export class BoardPane {
     const rows: ContextMenuRow[] = []
     for (const h of c.hands) {
       const gone = h.ids.filter((id) => c.look(id)?.stage === 'closed').length
-      rows.push({ heading: `Com ${this.handName(h)}: ${gone} de ${h.ids.length}` })
+      rows.push({ heading: `${handAway(h) ? 'Entregue a' : 'Com'} ${this.handName(h)}: ${gone} de ${h.ids.length}` })
       for (const [i, id] of h.ids.slice(0, MENU_MAX).entries()) {
         const l = c.look(id)
         const g = l?.stage === 'closed'
@@ -940,9 +942,10 @@ export class BoardPane {
     const c = this.handCtx()
     if (!c) return
     if (c.say.over) { this.changeHands('Entrega dispensada', [], [], c.hands); return }
-    if (c.hands.length === 1) { this.endHand(c.hands[0]!); return }
+    const own = ownHands(c.hands)
+    if (own.length <= 1) { if (own[0]) this.endHand(own[0]); return }
     const at = this.menuAt(a, e)
-    this.host.menu(at.x, at.y, c.hands.map((h) => ({ id: `boards.hand.stop.${h.agent}`, icon: 'x' as const, label: `Tirar do ${this.handName(h)}`, dynamic: true, run: () => { this.endHand(h) } })), a)
+    this.host.menu(at.x, at.y, own.map((h) => ({ id: `boards.hand.stop.${h.agent}`, icon: 'x' as const, label: `Tirar do ${this.handName(h)}`, dynamic: true, run: () => { this.endHand(h) } })), a)
   }
 
   private endHand(h: Hand): void {
@@ -962,7 +965,7 @@ export class BoardPane {
   /** "1 nova: incluir": what entered the cut after the hand-over joins the last delivery, with the same rule for who directs it. */
   private handInclude(): void {
     const hands = this.hands()
-    const last = hands[hands.length - 1]
+    const last = ownHands(hands).at(-1)
     if (!last) return
     const late = lateOf(hands, this.feed.data.all())
     if (late.length === 0) return

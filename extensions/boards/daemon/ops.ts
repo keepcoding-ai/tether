@@ -6,7 +6,7 @@ import type { IssueDocument } from '../../issues/schema.ts'
 import { stagesOf, type Env, type Stage } from '../filter-rules.ts'
 import { base36, defaultRandom } from '../../../app/shared/records/ids.ts'
 import type { DeliveryAbout, DoorDelivery } from '../../../src/daemon/door/types.ts'
-import { HAND_MAX, handLine, handSay, lateOf, lookOf, mergeHands, noticeOf, planHand, type Hand, type HandLook } from '../hand-rules.ts'
+import { handLine, handSay, keepAway, lateOf, lookOf, mergeHands, noticeOf, planHand, type Hand, type HandLook } from '../hand-rules.ts'
 import { ASK_ABOVE } from '../many-rules.ts'
 import { fullOrder, orderItems, trimOrder } from '../order-rules.ts'
 import { BoardError, readArgs, type BoardRecord } from '../schema.ts'
@@ -17,6 +17,7 @@ import type { Focus } from './focus.ts'
 import { firstPage, scanSummaries } from './listing.ts'
 import { listInSight, type OrderNotices } from './order-notice.ts'
 import type { BoardsStore } from './store.ts'
+import type { BoardTravel, TravelState } from './travel.ts'
 import type { Watches } from './watching.ts'
 
 export type HandDelivery = Pick<DoorDelivery, 'deliver' | 'pending' | 'cancel'>
@@ -36,7 +37,9 @@ export interface BoardsCtx { store: BoardsStore; door: BoardDoor; watches: Watch
   /** What the screen told: the board touched last and what is chosen in each list. Memory only. */
   focus?: Focus
   /** The notice of a changed order of a delivered list (2 s after the last move). */
-  orders?: OrderNotices }
+  orders?: OrderNotices
+  /** The boards going to her other machines (absent: this tether has no synced folder). */
+  travel?: BoardTravel }
 
 /** What the boards need of the issues' door: the reads, and (when the door has them) the person's acts and the word that its record opened. */
 export type BoardDoor = Pick<IssuesDoor, 'list' | 'onChange'> & Partial<Pick<IssuesDoor, 'read' | 'resolve' | 'approve' | 'returnItem' | 'set' | 'close' | 'reopen' | 'desk' | 'suspend' | 'resume' | 'onOpen'>>
@@ -70,6 +73,19 @@ export async function countsOf(c: BoardsCtx, b: BoardRecord): Promise<Partial<Re
   const pages = await Promise.all(stagesOf(b.filter).map((s) => firstPage(c.door, b.filter, s, 1, now, c.env)))
   return Object.fromEntries(pages.map((p) => [p.stage, p.total]))
 }
+
+/** How the boards travel, for the screen. The question also starts them when she has just said they may (the daemon hears no change of a setting). */
+export async function travelState(c: Pick<BoardsCtx, 'travel'>, raw: unknown): Promise<TravelState | { kind: 'off' }> {
+  readArgs('travel', raw)
+  return c.travel ? c.travel.look() : { kind: 'off' }
+}
+const mustTravel = (c: Pick<BoardsCtx, 'travel'>): BoardTravel => {
+  if (c.travel?.kind() !== 'on') throw new BoardError('bad-arg', 'os quadros não viajam nesta máquina')
+  return c.travel
+}
+export const travelRestore = (c: Pick<BoardsCtx, 'travel'>, raw: unknown): Promise<TravelState> => { const { ids } = readArgs('travel-restore', raw); return mustTravel(c).restore(ids) }
+export const travelAllow = (c: Pick<BoardsCtx, 'travel'>, raw: unknown): Promise<TravelState> => { const { id, finding } = readArgs('travel-allow', raw); return mustTravel(c).allow(id, finding) }
+export const travelSeen = (c: Pick<BoardsCtx, 'travel'>, raw: unknown): Promise<TravelState> => { const { id, beside } = readArgs('travel-seen', raw); return mustTravel(c).seen(id, beside) }
 
 const noActs = (): never => { throw new BoardError('bad-arg', 'a porta das issues não traz os atos da pessoa; atualize o tetherd') }
 
@@ -147,7 +163,7 @@ export async function handOver(c: Pick<BoardsCtx, 'store' | 'now' | 'delivery' |
   const was = b.hands ?? []
   const ids = a.items.map((x) => x.id)
   const hand: Hand = { id: `h_${base36(defaultRandom, 7)}`, agent: a.agent, name: a.name, ids, had: [...new Set([...a.had, ...ids])], at: new Date(c.now()).toISOString(), moved: a.moved.filter((m) => ids.includes(m.id)) }
-  const hands = mergeHands(was, hand).slice(-HAND_MAX)
+  const hands = keepAway(was, mergeHands(was, hand))
   const board = await c.store.setHands(a.id, hands)
   let told: HandAnswer['told'] = 'none'
   if (c.delivery) {
@@ -167,7 +183,7 @@ export async function handOver(c: Pick<BoardsCtx, 'store' | 'now' | 'delivery' |
 export async function setHands(c: Pick<BoardsCtx, 'store' | 'delivery' | 'orders'>, raw: unknown): Promise<{ board: BoardRecord }> {
   const a = readArgs('hands', raw)
   const before = mustBoard(c, a.id)
-  const board = await c.store.setHands(a.id, a.hands)
+  const board = await c.store.setHands(a.id, keepAway(before.hands, a.hands))
   // A delivery that ended takes its order notice with it; one whose issues changed (the late ones come in) tells the new order, once.
   for (const h of before.hands ?? []) if (!a.hands.some((x) => x.agent === h.agent)) c.orders?.forget(a.id, h.agent)
   c.orders?.touch(before, board)

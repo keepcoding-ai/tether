@@ -3,6 +3,7 @@
 // screen draws from: `board` { id, board?, again? } at each change of a record (gone when absent; `again`: only its issues are to be read again) and `board-issue` { board, id, summary? }
 // for the boards a connection watches (daemon/watching.ts). It reads the issues through their door; it writes in them only the person's own
 // acts on a request (daemon/ops.ts `actOnIssue`), for a gesture of hers in the list, never on its own.
+// The boards go to her other machines by daemon/travel.ts, whose state is the event `travel` (and the request of the same name).
 // Nothing here runs when the module loads, nothing when no board is watched, and nothing on a clock but the 2 s of the order notice
 // (daemon/order-notice.ts), which exists only between someone moving the order of a delivered list and the notice.
 import { slotIsLive, slotTitle } from '../../app/shared/agent-info.ts'
@@ -16,7 +17,9 @@ import { createOrderNotices, type OrderNotices } from './daemon/order-notice.ts'
 import { registerBoardRequests } from './daemon/requests.ts'
 import { openBoardsStore } from './daemon/store.ts'
 import { registerBoardVerbs } from './daemon/verbs.ts'
+import { openBoardTravel, type BoardTravel } from './daemon/travel.ts'
 import { Watches } from './daemon/watching.ts'
+import { kindOf } from '../sync/travels.ts'
 
 export { manifest } from './manifest.ts'
 
@@ -32,6 +35,7 @@ export function wire(api: TetherDaemon, doorOf: DoorOf, now: () => number = Date
   let stop: (() => void) | undefined
   let watches: Watches | undefined
   let orders: OrderNotices | undefined
+  let travel: BoardTravel | undefined
   const focus = new Focus()
   return [
     api.onStarted(() => {
@@ -62,13 +66,24 @@ export function wire(api: TetherDaemon, doorOf: DoorOf, now: () => number = Date
           if (!board) { orders?.forget(id); focus.forget(id) }
         })
         stop = () => { offOpen?.(); offBoards() }
-        resolve({ store, door, watches: w, now, env, names, agents, focus, orders, ...(api.delivery ? { delivery: api.delivery } : {}) })
+        // A tether without the synced folder keeps the boards here, as always.
+        const { synced, desks, settings } = api as Partial<TetherDaemon>
+        if (synced && desks) {
+          travel = openBoardTravel({
+            io: api.io, home: api.home, synced, store, desks, now, log: (m) => api.log(m),
+            kind: () => kindOf(settings?.get<unknown>('extensions'), 'boards'),
+            agentName: (slot) => { const n = names(slot); return n === slot ? undefined : n },
+            changed: (before, after) => { orders?.touch(before, after) },
+            emit: (state) => { api.events.emit('travel', state, { to: 'person' }) },
+          })
+        }
+        resolve({ store, door, watches: w, now, env, names, agents, focus, orders, ...(api.delivery ? { delivery: api.delivery } : {}), ...(travel ? { travel } : {}) })
       }, (e: unknown) => { api.log(`o registro dos quadros não abriu: ${(e as Error).message}`); reject(e as Error) })
     }),
     ...registerBoardRequests(api, ready),
     ...registerBoardVerbs(api, ready),
     api.requests.onConnClosed((conn) => { watches?.dropConn(conn); focus.dropConn(conn) }),
-    toDisposable(() => { disposed = true; stop?.(); watches?.dispose(); orders?.dispose() }),
+    toDisposable(() => { disposed = true; stop?.(); travel?.dispose(); watches?.dispose(); orders?.dispose() }),
   ]
 }
 

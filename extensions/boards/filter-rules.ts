@@ -5,6 +5,8 @@
 // is a condition like the others. `desk` (the mesa) is held and said here, but it is NOT tested here: it depends on the place of the
 // screen ("esta mesa" is the place's), so `passes` lets it through and the screen applies desk-rules.ts `passesDesk` on what it shows.
 import type { Summary } from '../issues/schema.ts'
+import { toHere, ownerHere } from '../issues/away-rules.ts'
+import { agentRef, agentWord, deskWord, DIR_OFF, farName } from './away-refs.ts'
 import { HERE, NONE } from './desk-rules.ts'
 import { PAUSE_MANY, STAGE_MANY, TAG_WORD } from '../issues/words.ts'
 
@@ -51,8 +53,10 @@ const ORDER: readonly Cond[] = ['me', 'agent', 'tags', 'dir', 'desk', 'date', 'm
 /** What the rules cannot read in a summary and the board derives: where a slot works. Absent: nobody's folder is known. */
 export interface Env { folderOf?(slot: string): string | undefined }
 
-/** The name of a project: the last segment of its folder. */
+/** The name of a project: the last segment of its folder (of one of another machine, only that came). */
 export function dirName(path: string): string {
+  const away = farName(path)
+  if (away !== undefined) return away
   const parts = path.replace(/[\\/]+$/, '').split(/[\\/]/)
   return parts[parts.length - 1] || path
 }
@@ -122,12 +126,17 @@ type Test<K extends Cond> = (s: Summary, v: NonNullable<Filter[K]>, now: number,
 const TEST: { [K in Cond]: Test<K> } = {
   me: (s, v) => (v === 'q' ? s.questions > 0 : v === 'd' ? s.delivered > 0 && s.to === 'user' : s.withYou > 0),
   agent: (s, v) => {
-    const who = v.role === 'any' ? [s.owner, s.to, s.openedBy] : [v.role === 'owner' ? s.owner : v.role === 'to' ? s.to : s.openedBy]
-    const hit = v.v.some((a) => who.includes(a))
+    // An agent here and one of another machine may have the same id: each only matches on its own side.
+    const owner = { id: s.owner, here: ownerHere(s) !== undefined }, to = { id: s.to, here: toHere(s) !== undefined }
+    // The issue does not say where its opener is: it is away for sure only when it is the owner, and the owner is.
+    const opened = { id: s.openedBy, here: s.openedBy !== s.owner || owner.here }
+    const who = v.role === 'any' ? [owner, to, opened] : [v.role === 'owner' ? owner : v.role === 'to' ? to : opened]
+    const hit = v.v.some((a) => { const away = agentRef(a); return who.some((w) => (away ? !w.here && w.id === away.id : w.here && w.id === a)) })
     return v.not ? !hit : hit
   },
   tags: (s, v) => (v.how === 'all' ? v.v.every((t) => s.tags.includes(t)) : v.how === 'none' ? !v.v.some((t) => s.tags.includes(t)) : v.v.some((t) => s.tags.includes(t))),
-  dir: (s, v, _now, env) => { const d = s.owner ? env?.folderOf?.(s.owner) : undefined; return d !== undefined && v.includes(d) },
+  // A folder of another machine is only a name here: with nothing else in it, the condition is off.
+  dir: (s, v, _now, env) => { if (v.every((d) => farName(d) !== undefined)) return true; const owner = ownerHere(s), d = owner ? env?.folderOf?.(owner) : undefined; return d !== undefined && v.includes(d) },
   desk: () => true, // the place's, never the rules': desk-rules.ts
   // A hibernated issue comes in only when it is asked for; a suspended one comes in by its stage or by its rest (it keeps its column).
   mom: (s, v) => (s.stage !== 'closed' && s.rest === 'hibernated' ? v.includes('hibernated') : v.includes(s.stage) || (s.stage !== 'closed' && s.rest === 'suspended' && v.includes('suspended'))),
@@ -163,14 +172,14 @@ type Say<K extends Cond> = (v: NonNullable<Filter[K]>, name: (slot: string) => s
 const SAY: { [K in Cond]: Say<K> } = {
   me: (v) => ({ any: 'que esperam por você', q: 'com pergunta para você', d: 'com entrega para você' })[v],
   agent: (v, name) => {
-    const n = alt(v.v.map(name))
+    const n = alt(v.v.map((a) => agentWord(a, name)))
     return v.not
       ? { any: 'sem ', owner: 'não dirigidas por ', to: 'que não são para ', opened: 'não abertas por ' }[v.role] + n
       : { any: 'com ', owner: 'dirigidas por ', to: 'para ', opened: 'abertas por ' }[v.role] + n
   },
   tags: (v) => `${v.how === 'none' ? 'sem ' : 'com '}${v.v.length > 1 ? `as ${TAG_WORD.many} ` : `a ${TAG_WORD.one} `}${(v.how === 'all' ? both : alt)(v.v)}`,
-  dir: (v) => `${v.length > 1 ? 'dos projetos ' : 'do projeto '}${alt(v.map(dirName))}`,
-  desk: (v, _name, deskName) => alt(v.map((d) => (d === HERE ? 'desta mesa' : d === NONE ? 'sem mesa' : `da mesa ${deskName(d)}`))),
+  dir: (v) => `${v.length > 1 ? 'dos projetos ' : 'do projeto '}${alt(v.map(dirName))}${v.every((d) => farName(d) !== undefined) ? ` (${DIR_OFF})` : ''}`,
+  desk: (v, _name, deskName) => alt(v.map((d) => (d === HERE ? 'desta mesa' : d === NONE ? 'sem mesa' : `da mesa ${deskWord(d, deskName)}`))),
   date: (v) => (v.k === 'range'
     ? `${v.by === 'opened' ? 'abertas ' : 'mexidas '}${v.a && v.b ? `de ${isoBr(v.a)} a ${isoBr(v.b)}` : v.a ? `desde ${isoBr(v.a)}` : `até ${isoBr(v.b)}`}`
     : `${v.by === 'opened' ? 'abertas ' : v.k[0] === '>' ? 'paradas ' : 'mexidas '}${DATE_SAY[v.k]}`),

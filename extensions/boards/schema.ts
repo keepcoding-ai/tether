@@ -4,7 +4,7 @@
 import { z } from 'zod'
 import { BOARD_ID_RE } from '../../app/shared/tether-url.ts'
 import { RESTS, STAGES, withImpeded } from './filter-rules.ts'
-import { HAND_IDS_MAX, HAND_MAX } from './hand-rules.ts'
+import { HAND_ALL_MAX, HAND_IDS_MAX } from './hand-rules.ts'
 
 export const VIEWS = ['kanban', 'list', 'panel'] as const
 /** How the list groups its rows (slice Q2): `none` is the plain list. */
@@ -63,7 +63,7 @@ export const HandSchema = z.object({
   at: At,
   moved: z.array(z.object({ id: z.string().min(1).max(200), from: z.string().optional() })).max(HAND_IDS_MAX),
 })
-const Hands = z.array(HandSchema).max(HAND_MAX)
+const Hands = z.array(HandSchema).max(HAND_ALL_MAX)
 
 export const Board = z.object({
   version: z.literal(1),
@@ -127,6 +127,11 @@ export const ARGS = {
   handstate: z.object({ ids: z.array(z.string().min(1).max(200)).min(1).max(200) }).strict(),
   /** What the person has chosen in this board's list now, and its count: the ids only while there are 20 or fewer (above that the agent asks). Sent at a change of the choice, never more. */
   choice: z.object({ id: Id, ids: z.array(z.string().min(1).max(200)).max(20), n: z.number().int().min(0).max(100000) }).strict(),
+  /** How the boards travel (daemon/travel.ts `TravelState`), and her word on what stopped: `restore` brings back the ones of `missing`, `allow` says that a doubtful finding is no secret, `seen` puts a conflict away. */
+  travel: z.object({}).strict(),
+  'travel-restore': z.object({ ids: z.array(Id).min(1).max(1000) }).strict(),
+  'travel-allow': z.object({ id: Id, finding: z.string().min(1).max(40) }).strict(),
+  'travel-seen': z.object({ id: Id, beside: Id }).strict(),
   /** One issue, whole (its requests): read when the person opens it in the one-by-one mode, never for the list. */
   peek: z.object({ issue: z.string().min(1) }).strict(),
   /**

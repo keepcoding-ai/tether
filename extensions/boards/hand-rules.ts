@@ -5,10 +5,13 @@
 import type { Summary } from '../issues/schema.ts'
 import { ownerAway, ownerHere } from '../issues/away-rules.ts'
 import { issueThe } from '../issues/words.ts'
+import { agentRef } from './away-refs.ts'
 import type { ActPlan, Step } from './many-rules.ts'
 
-/** The most deliveries one board keeps (one per agent, in practice). */
+/** The most deliveries one board keeps of one machine (one per agent, in practice). */
 export const HAND_MAX = 20
+/** The most a record holds: those of the other machines come with the board. */
+export const HAND_ALL_MAX = 200
 /** The most issues one delivery keeps. */
 export const HAND_IDS_MAX = 2000
 
@@ -20,6 +23,12 @@ export interface Hand { id: string; agent: string; name: string; ids: string[]; 
 
 /** An issue as the notice to the agent says it: one line, the number and the title. */
 export interface HandItem { id: string; number: number; title: string; /** Another issue has the same number. */ twin?: true | undefined }
+
+/** Made on another machine, to an agent of that one: it is only shown here, and only there it changes and warns. */
+export const handAway = (h: Pick<Hand, 'agent'>): boolean => agentRef(h.agent) !== undefined
+export const ownHands = (hands: readonly Hand[]): Hand[] => hands.filter((h) => !handAway(h))
+/** `next` as the deliveries of this machine; the ones of the others stay as the record has them, whatever `next` says. */
+export const keepAway = (now: readonly Hand[] | undefined, next: readonly Hand[]): Hand[] => [...ownHands(next).slice(-HAND_MAX), ...(now ?? []).filter(handAway)]
 
 const isOpen = (s: Pick<Summary, 'stage'>): boolean => s.stage !== 'closed'
 const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`
@@ -93,12 +102,12 @@ export function planHand(xs: readonly Summary[], agent: string, name: string, al
 
 /**
  * `next` joins the deliveries: an issue is in one delivery only (it leaves any other that held it, and a delivery left empty goes),
- * and a second delivery to the same agent joins his first (the new ones first, then the ones he had).
+ * and a second delivery to the same agent joins his first (the new ones first, then the ones he had). One of another machine is left as it is.
  */
 export function mergeHands(prev: readonly Hand[], next: Hand): Hand[] {
   const set = new Set(next.ids)
   const same = prev.find((h) => h.agent === next.agent)
-  const kept = prev.filter((h) => h.agent !== next.agent).map((h) => ({ ...h, ids: h.ids.filter((x) => !set.has(x)) })).filter((h) => h.ids.length > 0)
+  const kept = prev.filter((h) => h.agent !== next.agent).map((h) => (handAway(h) ? h : { ...h, ids: h.ids.filter((x) => !set.has(x)) })).filter((h) => h.ids.length > 0)
   if (!same) return [...kept, next]
   const ids = [...next.ids, ...same.ids.filter((x) => !set.has(x))]
   const have = new Set(same.moved.map((m) => m.id))
@@ -129,9 +138,9 @@ export const ORDER_NOTICE_MS = 2000
 
 // ---- what the quiet line says of it ----------------------------------------------------------------------
 
-/** The open issues of the cut that no delivery knows: they came after the hand-over. In the order of the cut. */
+/** The open issues of the cut that no delivery knows: they came after the hand-over. In the order of the cut. None when no delivery of this machine could take them. */
 export function lateOf(hands: readonly Hand[], cut: readonly Summary[]): Summary[] {
-  if (hands.length === 0) return []
+  if (ownHands(hands).length === 0) return []
   const known = new Set<string>()
   for (const h of hands) { for (const x of h.had) known.add(x); for (const x of h.ids) known.add(x) }
   return cut.filter((s) => isOpen(s) && !known.has(s.id))
@@ -155,18 +164,21 @@ const short = (t: string): string => (t.length > 48 ? `${t.slice(0, 47)}…` : t
  * The delivery's words. Gone means closed, and a closed one still counts after it left the cut (`look` is what the screen knows of
  * it, the cut's own or what the daemon said). One that is not known yet is not gone. Undefined when nothing was handed over.
  */
-export function handLine(hands: readonly Hand[], look: (id: string) => HandLook | undefined, late: number, nameOf: (slot: string) => string): HandLineSay | undefined {
-  if (hands.length === 0) return undefined
+export function handLine(given: readonly Hand[], look: (id: string) => HandLook | undefined, late: number, nameOf: (slot: string) => string): HandLineSay | undefined {
   const gone = (h: Hand): number => h.ids.reduce((n, id) => n + (look(id)?.stage === 'closed' ? 1 : 0), 0)
+  // The farewell of a delivery of another machine is dismissed there; here it just goes.
+  const hands = given.filter((h) => !handAway(h) || gone(h) < h.ids.length)
+  if (hands.length === 0) return undefined
+  const withWhom = (h: Hand, first: boolean): string => (handAway(h) ? `${first ? 'Entregue' : 'entregue'} a ${handName(h, nameOf)}` : `${first ? 'Com' : 'com'} ${handName(h, nameOf)}`)
   const all = hands.flatMap((h) => h.ids)
   const total = all.length
   const done = all.every((id) => look(id)?.stage === 'closed')
   const one = hands.length === 1 ? hands[0]! : undefined
   let text: string
   if (one) {
-    const n = nameOf(one.agent) || one.name, g = gone(one)
-    text = done ? `Com ${n}: ${total === 1 ? 'já foi' : `as ${total} já foram`}` : `Com ${n}: ${g} de ${total} já ${g === 1 ? 'foi' : 'foram'}`
-  } else text = hands.map((h, i) => `${i === 0 ? 'Com' : 'com'} ${nameOf(h.agent) || h.name}: ${gone(h)} de ${h.ids.length}`).join('; ')
+    const g = gone(one)
+    text = done ? `${withWhom(one, true)}: ${total === 1 ? 'já foi' : `as ${total} já foram`}` : `${withWhom(one, true)}: ${g} de ${total} já ${g === 1 ? 'foi' : 'foram'}`
+  } else text = hands.map((h, i) => `${withWhom(h, i === 0)}: ${gone(h)} de ${h.ids.length}`).join('; ')
   const waits = all.reduce((n, id) => { const l = look(id); return n + (l && l.stage !== 'closed' && l.withYou > 0 ? 1 : 0) }, 0)
   const parts: string[] = []
   if (waits > 0) parts.push(waits === 1 ? '1 espera você' : `${waits} esperam você`)
@@ -180,22 +192,26 @@ export function handLine(hands: readonly Hand[], look: (id: string) => HandLook 
   return { text, dim: parts.join(' · '), over: done, late, many: hands.length > 1 }
 }
 
+/** Whom a delivery is with: "knot", or "knot, em outra máquina". */
+export const handName = (h: Pick<Hand, 'agent' | 'name'>, nameOf: (slot: string) => string): string =>
+  (handAway(h) ? `${h.name || agentRef(h.agent)!.id}, em outra máquina` : nameOf(h.agent) || h.name)
+
 /** "1 nova: incluir", "3 novas: incluir". */
 export const lateText = (n: number): string => `${n} ${n === 1 ? 'nova' : 'novas'}: incluir`
 
 /** The deliveries without `agent`'s: "Tirar do knot" ends his part; who directs each issue stays as it is. */
 export const without = (hands: readonly Hand[], agent: string): Hand[] => hands.filter((h) => h.agent !== agent)
 
-/** The last delivery takes the late ones (in the order of the cut): they are in it from now on, and what the cut held now is known. */
+/** The last delivery of this machine takes the late ones (in the order of the cut): they are in it from now on, and what the cut held now is known. */
 export function withLate(hands: readonly Hand[], late: readonly Summary[], moved: readonly HandMove[]): Hand[] {
-  const last = hands[hands.length - 1]
+  const last = ownHands(hands).at(-1)
   if (!last || late.length === 0) return [...hands]
   const add = late.map((s) => s.id)
   const have = new Set(last.moved.map((m) => m.id))
-  return [...hands.slice(0, -1), {
+  return hands.map((h) => (h !== last ? h : {
     ...last, ids: [...last.ids, ...add].slice(0, HAND_IDS_MAX), had: [...new Set([...last.had, ...add])].slice(-HAND_IDS_MAX),
     moved: [...last.moved, ...moved.filter((m) => !have.has(m.id))],
-  }]
+  }))
 }
 
 /** The same deliveries? (the screen repaints the line only when they change). */

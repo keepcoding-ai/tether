@@ -10,7 +10,7 @@ import type { ErrorCode } from '../../../src/daemon/protocol.ts'
 import { stagesOf } from '../filter-rules.ts'
 import { BoardError, PER_DEFAULT, readArgs } from '../schema.ts'
 import { firstPage, foldersOf, pageAfter } from './listing.ts'
-import { actOnIssue, createBoard, setChoice, handOver, handState, setHands, listBoards, mustBoard as must, peekIssue, readBoardRecord, removeBoard, setBoard, type BoardsCtx } from './ops.ts'
+import { actOnIssue, createBoard, setChoice, handOver, handState, setHands, listBoards, mustBoard as must, peekIssue, readBoardRecord, removeBoard, setBoard, travelAllow, travelRestore, travelSeen, travelState, type BoardsCtx } from './ops.ts'
 
 export type { BoardsCtx }
 
@@ -50,6 +50,10 @@ export const BOARD_REQUESTS: ReadonlyArray<readonly [string, Handler]> = [
   ['hand', async (c, a) => handOver(c, a)],
   ['hands', async (c, a) => setHands(c, a)],
   ['handstate', async (c, a) => handState(c, a)],
+  ['travel', (c, a) => travelState(c, a)],
+  ['travel-restore', (c, a) => travelRestore(c, a)],
+  ['travel-allow', (c, a) => travelAllow(c, a)],
+  ['travel-seen', (c, a) => travelSeen(c, a)],
   // What she has chosen now: said at a change of the choice only; the verbs read it as "essas".
   ['choice', (c, a, r) => setChoice(c, a, r.conn)],
 ]

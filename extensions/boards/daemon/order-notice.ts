@@ -5,7 +5,7 @@
 // kind still waiting in the delivery is taken back before the new one goes (an agent has at most one of ours waiting).
 import type { Summary } from '../../issues/schema.ts'
 import { groupsOf } from '../view-rules.ts'
-import { ORDER_NOTICE_MS, orderNoticeOf, type HandItem } from '../hand-rules.ts'
+import { ORDER_NOTICE_MS, orderNoticeOf, ownHands, type HandItem } from '../hand-rules.ts'
 import { orderItems, sameOrder } from '../order-rules.ts'
 import type { BoardRecord } from '../schema.ts'
 import { scanSummaries } from './listing.ts'
@@ -24,10 +24,10 @@ export async function listInSight(c: Reader, b: BoardRecord): Promise<Summary[]>
   return groupsOf(ordered, by, c.now()).flatMap((g) => g.items).filter((s) => !seen.has(s.id) && (seen.add(s.id), true))
 }
 
-/** For each delivery of the board, the items of it that are in sight, in the order of the list (one read of the cut for all). */
+/** For each delivery of the board made on this machine (the others warn on theirs), the items of it that are in sight, in the order of the list (one read of the cut for all). */
 export async function toldOrders(c: Reader, b: BoardRecord): Promise<Map<string, HandItem[]>> {
   const out = new Map<string, HandItem[]>()
-  const hands = b.hands ?? []
+  const hands = ownHands(b.hands ?? [])
   if (hands.length === 0) return out
   const list = await listInSight(c, b)
   for (const h of hands) {
@@ -128,7 +128,7 @@ export function createOrderNotices(d: OrderDeps): OrderNotices {
       d.log(`quadros: não consegui montar a nova ordem de ${id}: ${(err as Error).message}`)
       return
     }
-    for (const h of b.hands) {
+    for (const h of ownHands(b.hands)) {
       if (e.skip.has(h.agent)) continue
       const cur = now.get(h.agent) ?? []
       const was = idsOf(baseline?.get(h.agent))
@@ -143,7 +143,7 @@ export function createOrderNotices(d: OrderDeps): OrderNotices {
 
   return {
     touch(before, after) {
-      if (!d.delivery || !before || !after?.hands || after.hands.length === 0 || !moves(before, after)) return
+      if (!d.delivery || !before || !after?.hands || ownHands(after.hands).length === 0 || !moves(before, after)) return
       let e = entries.get(after.id)
       if (!e) {
         const base = toldOrders(d.reader, before).catch(() => undefined)

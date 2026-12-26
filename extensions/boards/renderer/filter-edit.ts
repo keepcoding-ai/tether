@@ -7,6 +7,7 @@ import { PAUSE_MANY, STAGE_MANY } from '../../issues/words.ts'
 import {
   RESTS, STAGES, conds, dirName, momRests, momStages, type AgentRole, type Cond, type DateKind, type Filter, type MeFilter, type Rest, type Stage, type TagHow,
 } from '../filter-rules.ts'
+import { agentWord, deskWord, DIR_OFF, farName } from '../away-refs.ts'
 import { HERE, NONE } from '../desk-rules.ts'
 import { inBlocks } from './menu-groups.ts'
 
@@ -148,7 +149,7 @@ export function editorRows(k: Cond, ctx: EditorCtx): ContextMenuRow[] {
     rows.push({ heading: 'Quais agentes' })
     const chosen = agentOf(f()).v
     const list = [...ctx.agents()]
-    for (const slot of chosen) if (!list.some((a) => a.slot === slot)) list.push({ slot, name: slot })
+    for (const slot of chosen) if (!list.some((a) => a.slot === slot)) list.push({ slot, name: agentWord(slot, (id) => id) })
     if (list.length === 0) rows.push({ id: 'boards.agent.none', icon: 'robot', label: 'Nenhum agente por perto', disabled: true, dynamic: true, run: () => {} })
     for (const a of list) rows.push(sw(`boards.agent.${a.slot}`, 'robot', a.name, () => agentOf(f()).v.includes(a.slot), (on) => { ctx.commit(toggleAgent(f(), a.slot, on)) }))
   } else if (k === 'tags') {
@@ -161,14 +162,15 @@ export function editorRows(k: Cond, ctx: EditorCtx): ContextMenuRow[] {
     rows.push({ heading: 'Quais projetos' })
     const list = [...new Set([...ctx.dirs(), ...(f().dir ?? [])])].sort((a, b) => dirName(a).localeCompare(dirName(b)) || a.localeCompare(b))
     if (list.length === 0) rows.push({ id: 'boards.dir.none', icon: 'folder', label: 'Nenhum agente com pasta nas issues', disabled: true, dynamic: true, run: () => {} })
-    for (const d of list) rows.push(sw(`boards.dir.${d}`, 'folder', dirName(d), () => (f().dir ?? []).includes(d), (on) => { ctx.commit(toggleDir(f(), d, on)) }))
+    for (const d of list) rows.push(sw(`boards.dir.${d}`, 'folder', farName(d) === undefined ? dirName(d) : `${dirName(d)}, ${DIR_OFF}`, () => (f().dir ?? []).includes(d), (on) => { ctx.commit(toggleDir(f(), d, on)) }))
   } else if (k === 'desk') {
     const has = (d: string) => () => (f().desk ?? []).includes(d)
     rows.push({ heading: 'Quais mesas' })
     rows.push(sw('boards.desk.here', 'monitor', 'Esta mesa (a de onde o quadro está)', has(HERE), (on) => { ctx.commit(toggleDesk(f(), HERE, on)) }))
     rows.push(sw('boards.desk.none', 'monitor', 'Sem mesa', has(NONE), (on) => { ctx.commit(toggleDesk(f(), NONE, on)) }))
     const list = [...ctx.desks()]
-    for (const d of f().desk ?? []) if (d !== HERE && d !== NONE && !list.some((x) => x.id === d)) list.push({ id: d, name: d })
+    const pin = ctx.pinned()
+    for (const d of [...f().desk ?? [], ...(pin !== undefined && farName(pin) !== undefined ? [pin] : [])]) if (d !== HERE && d !== NONE && !list.some((x) => x.id === d)) list.push({ id: d, name: deskWord(d) })
     for (const d of list) rows.push(sw(`boards.desk.${d.id}`, 'monitor', d.name, has(d.id), (on) => { ctx.commit(toggleDesk(f(), d.id, on)) }))
     rows.push({ heading: 'Fixar o quadro' })
     rows.push({ id: 'boards.pin.none', icon: 'push-pin', label: 'Segue a mesa do lugar onde está', checked: ctx.pinned() === undefined, radio: true, dynamic: true, run: () => { ctx.pin(null) } })

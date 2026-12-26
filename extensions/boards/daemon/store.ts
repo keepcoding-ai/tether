@@ -45,8 +45,17 @@ export interface BoardsStore {
   /** Moves the file to `.removed/`. */
   remove(id: string): Promise<void>
   broken(): BrokenBoard[]
+  /** The whole of `board`, as another machine left it: only if the record still is `was` (null: there is none), else it rejects with `code: 'changed'`. */
+  put(board: BoardRecord, was: BoardRecord | null): Promise<void>
+  /** `remove`, only if the record still is `was`. */
+  take(id: string, was: BoardRecord): Promise<void>
+  /** The boards the person removed and nobody brought back. The disk is read once, at the first question. */
+  removed(): Promise<ReadonlySet<string>>
   onChange(listener: BoardListener): () => void
 }
+
+/** A removed board in `.removed/`; one that was brought back is `<id>-<ms>.back.json`. */
+const GONE_RE = /^(b_[0-9a-z]{7})-\d+\.json$/
 
 const isMissing = (e: unknown): boolean => (e as { code?: string } | undefined)?.code === 'ENOENT'
 const reasonOf = (e: unknown): string => (e as Error | null)?.message ?? String(e)
@@ -90,6 +99,21 @@ export function openBoardsStore(opts: StoreOptions): BoardsStore {
     }
   }
   const ready = load()
+
+  let gone: Promise<Set<string>> | undefined
+  const goneFiles = async (): Promise<string[]> => (await io.readdir(removedRoot).catch((e: unknown) => { if (isMissing(e)) return []; throw e })).flatMap((e) => (e.isFile && GONE_RE.test(e.name) ? [e.name] : []))
+  function removed(): Promise<Set<string>> {
+    gone ??= goneFiles().then((names) => new Set(names.map((n) => GONE_RE.exec(n)![1]!).filter((id) => !boards.has(id)))).catch((e: unknown) => { gone = undefined; throw e })
+    return gone
+  }
+  const changed = (id: string): Error => Object.assign(new Error(`o quadro ${id} mudou enquanto era gravado`), { code: 'changed' })
+  async function toRemoved(id: string): Promise<void> {
+    await io.mkdirp(removedRoot)
+    await io.rename(pathOf(id), join(removedRoot, `${id}-${now().getTime()}.json`))
+    boards.delete(id)
+    if (gone) (await gone).add(id)
+    tell(id, undefined)
+  }
 
   const write = async (b: BoardRecord): Promise<void> => { await io.writeTextAtomic(pathOf(b.id), `${JSON.stringify(b, null, 1)}\n`) }
   const refuseBroken = (id: string): void => {
@@ -170,11 +194,32 @@ export function openBoardsStore(opts: StoreOptions): BoardsStore {
       await ready
       refuseBroken(id)
       if (!boards.has(id)) throw missing(id)
-      await io.mkdirp(removedRoot)
-      await io.rename(pathOf(id), join(removedRoot, `${id}-${now().getTime()}.json`))
-      boards.delete(id)
-      tell(id, undefined)
+      await toRemoved(id)
     }),
+
+    put: (board, was) => queue(board.id, async () => {
+      await ready
+      const { id } = board
+      refuseBroken(id)
+      if (boards.get(id) !== (was ?? undefined) && JSON.stringify(boards.get(id)) !== JSON.stringify(was ?? undefined)) throw changed(id)
+      const back = (await removed()).has(id)
+      await write(board)
+      boards.set(id, board)
+      if (back) {
+        for (const n of await goneFiles()) if (n.startsWith(`${id}-`)) await io.rename(join(removedRoot, n), join(removedRoot, n.replace(/\.json$/, '.back.json')))
+        ;(await removed()).delete(id)
+      }
+      tell(id, board)
+    }),
+
+    take: (id, was) => queue(id, async () => {
+      await ready
+      refuseBroken(id)
+      if (JSON.stringify(boards.get(id)) !== JSON.stringify(was)) throw changed(id)
+      await toRemoved(id)
+    }),
+
+    removed,
 
     broken: () => [...brokenFiles.values()],
 
