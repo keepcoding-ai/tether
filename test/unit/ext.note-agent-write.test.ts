@@ -126,7 +126,7 @@ test('a note whose file travels and is not here: nothing is written in it, also 
   assert.equal(n.isReady, true)
   let known = (): void => {}
   rig.onRead = path => { known(); return rig.readDisk(path) }
-  known = () => { known = () => {}; rig.awaits = async () => 'removed'; void n.awaitedChanged() }
+  known = () => { known = () => {}; rig.awaits = async (): Promise<'removed' | 'waiting'> => 'removed'; void n.awaitedChanged() }
   assert.match(failureOf(await s.write(n, 'mine', 'append')), /nothing was written|could not be read/)
   await drain()
   assert.match(failureOf(await s.write(n, 'mine', 'append')), /holds no text/)
