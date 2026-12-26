@@ -58,10 +58,10 @@ describe('for-agents: the hand, the inventory and the controls by a verb', () =>
   /** The answer with the id taken out: the same words as for one that does not exist. */
   const said = async (caller: VerbCaller, verb: string, args: Args): Promise<string> => {
     const r = await run(caller, verb, args)
-    const id = String(args.guia ?? args.mesa)
+    const id = String(args.guia ?? args.desk)
     return `${String(codeOf(r))} ${r.text.replaceAll(id, '<id>')} ${JSON.stringify(r.data).replaceAll(id, '<id>')}`
   }
-  const ghost = async (caller: VerbCaller, verb: string, kind: 'guia' | 'mesa', id: string, rest: Args = {}): Promise<void> => {
+  const ghost = async (caller: VerbCaller, verb: string, kind: 'guia' | 'desk', id: string, rest: Args = {}): Promise<void> => {
     const none = await said(caller, verb, { [kind]: 'nope', ...rest })
     assert.match(none, kind === 'guia' ? /^not-commanded / : /^unknown-desk /)
     assert.equal(await said(caller, verb, { [kind]: id, ...rest }), none, `${verb} ${id} ${JSON.stringify(rest)}`)
@@ -75,6 +75,7 @@ describe('for-agents: the hand, the inventory and the controls by a verb', () =>
         { id: 'model', label: 'Modelo', kind: 'choice', options: [{ value: 'opus', label: 'Opus' }, { value: 'haiku', label: 'Haiku' }] },
         { id: 'effort', label: 'Esforço', kind: 'choice', options: [{ value: 'high', label: 'Alto' }] },
         { id: 'fast', label: 'Rápido', kind: 'toggle' },
+        { id: 'mode', label: 'Modo', kind: 'choice', options: [{ value: 'plan', label: 'Plano' }, { value: 'free', label: 'Livre' }] },
       ],
       read: async () => ({ model: { value: 'opus', display: 'Opus 5.6' } }),
       apply: async (ctx, id, value) => { await ctx.write([{ data: `/${id}` }]); applied.push([id, value]); return answer() },
@@ -168,8 +169,8 @@ describe('for-agents: the hand, the inventory and the controls by a verb', () =>
         assert.equal(handOf(id), undefined)
       }
       for (const id of ['p1', 'm1', 'Mesa m2']) {
-        await done(who, 'hand', { mesa: id, do: 'pause' })
-        await done(who, 'hand', { mesa: id, do: 'resume' })
+        await done(who, 'hand', { desk: id, do: 'pause' })
+        await done(who, 'hand', { desk: id, do: 'resume' })
       }
       for (const id of ['w', ana.slotId]) {
         await run(ana, 'list') // her mark: a being is known from its first call
@@ -181,7 +182,7 @@ describe('for-agents: the hand, the inventory and the controls by a verb', () =>
         await done(who, 'hand', { guia: id, do: 'resume', all: true })
       }
       assert.equal(codeOf(await run(who, 'hand', { guia: 'nope', do: 'take' })), 'not-commanded')
-      assert.equal(codeOf(await run(who, 'hand', { mesa: 'nope', do: 'take' })), 'unknown-desk')
+      assert.equal(codeOf(await run(who, 'hand', { desk: 'nope', do: 'take' })), 'unknown-desk')
       assert.equal(handOf('nope'), undefined)
     }
   })
@@ -198,12 +199,12 @@ describe('for-agents: the hand, the inventory and the controls by a verb', () =>
       }
       for (const id of others) for (const act of HANDS) await ghost(who, 'hand', 'guia', id, { do: act })
       for (const id of others) await ghost(who, 'hand', 'guia', id, { do: 'pause', all: true })
-      for (const id of ['p1', 'm2', 'm3', ...(who === ana ? [] : ['m1'])]) for (const act of ['take', 'return', 'pause', 'resume']) await ghost(who, 'hand', 'mesa', id, { do: act })
+      for (const id of ['p1', 'm2', 'm3', ...(who === ana ? [] : ['m1'])]) for (const act of ['take', 'return', 'pause', 'resume']) await ghost(who, 'hand', 'desk', id, { do: act })
       for (const id of others) assert.equal(handOf(id), undefined)
     }
-    await done(ana, 'hand', { mesa: 'm1', do: 'pause' })
+    await done(ana, 'hand', { desk: 'm1', do: 'pause' })
     assert.equal(handOf('m1', 'desk')?.author, ana.slotId)
-    await done(ana, 'hand', { mesa: 'm1', do: 'resume' })
+    await done(ana, 'hand', { desk: 'm1', do: 'resume' })
   })
 
   test('hand: what the person, or another, took, paused or froze stays so for an isolated one: not undone, nor signed over', async () => {
@@ -219,12 +220,12 @@ describe('for-agents: the hand, the inventory and the controls by a verb', () =>
     }
     await store.giveBack({ pane: 'a1' })
     await store.take({ desk: 'm1' }, 'taken')
-    await refused({ mesa: 'm1' }, ['take', 'return', 'pause', 'resume'])
+    await refused({ desk: 'm1' }, ['take', 'return', 'pause', 'resume'])
     await refused({ guia: 'a1' })
     await store.giveBack({ desk: 'm1' })
     await store.freeze(ana.slotId)
     await refused({ guia: 'a1' })
-    await refused({ mesa: 'm1' }, ['take', 'return', 'pause', 'resume'])
+    await refused({ desk: 'm1' }, ['take', 'return', 'pause', 'resume'])
     await store.unfreeze(ana.slotId)
     await store.freeze('ip')
     await refused({ guia: 'ip', all: true }, ['pause', 'resume'])
@@ -234,7 +235,7 @@ describe('for-agents: the hand, the inventory and the controls by a verb', () =>
     assert.equal(handOf('a1')?.author, tina.slotId)
     // The pane she types in is hers from then on, also when it was Ana that stopped it, and also once she is quiet again.
     await done(tina, 'hand', { guia: 'a1', do: 'return' })
-    for (const args of [{ guia: 'a1' }, { mesa: 'm1' }]) {
+    for (const args of [{ guia: 'a1' }, { desk: 'm1' }]) {
       await done(ana, 'hand', { ...args, do: 'pause' })
       door.input('a1', 'x\r', 'user')
       await refused(args, ['take', 'return', 'pause', 'resume'])
@@ -261,7 +262,7 @@ describe('for-agents: the hand, the inventory and the controls by a verb', () =>
     const none = await said(as('plain'), 'hand', { guia: 'nope', do: 'take' })
     assert.match(none, /^not-owner .*só a pessoa/)
     for (const act of HANDS) for (const id of ['c1', 'pp', 'plain']) assert.equal(await said(as('plain'), 'hand', { guia: id, do: act }), none)
-    for (const id of ['m3', 'p1', 'nope']) assert.equal(await said(as('plain'), 'hand', { mesa: id, do: 'pause' }), none)
+    for (const id of ['m3', 'p1', 'nope']) assert.equal(await said(as('plain'), 'hand', { desk: id, do: 'pause' }), none)
     assert.equal(codeOf(await run(as('tp', false), 'hand', { guia: 'pp', do: 'take' })), 'not-proven')
     assert.deepEqual([handOf('c1'), handOf('pp')], [undefined, undefined])
   })
@@ -277,7 +278,7 @@ describe('for-agents: the hand, the inventory and the controls by a verb', () =>
     await forAgents.store.take({ desk: 'm2' }, 'taken')
     await forAgents.idle()
     door.input('b1', 'rasc', 'user')
-    assert.equal(codeOf(await run(tina, 'hand', { mesa: 'm2', do: 'return' })), 'with-user')
+    assert.equal(codeOf(await run(tina, 'hand', { desk: 'm2', do: 'return' })), 'with-user')
     await forAgents.store.freeze(bia.slotId)
     await forAgents.store.giveBack({ desk: 'm2' })
     await run(bia, 'list')
@@ -285,7 +286,7 @@ describe('for-agents: the hand, the inventory and the controls by a verb', () =>
   })
 
   test('hand: a call that says it badly does nothing', async () => {
-    for (const args of [{ do: 'take' }, { guia: 'a1', mesa: 'm1', do: 'take' }, { guia: 'a1' }, { guia: 'a1', do: 'revoke' }, { mesa: 'm1', do: 'keep' }, { guia: 'a1', do: 'take', all: true }, { mesa: 'm1', do: 'pause', all: true }]) {
+    for (const args of [{ do: 'take' }, { guia: 'a1', desk: 'm1', do: 'take' }, { guia: 'a1' }, { guia: 'a1', do: 'revoke' }, { desk: 'm1', do: 'keep' }, { guia: 'a1', do: 'take', all: true }, { desk: 'm1', do: 'pause', all: true }]) {
       assert.equal(codeOf(await run(tina, 'hand', args)), 'bad-request', JSON.stringify(args))
     }
     assert.equal(handOf('a1'), undefined)
@@ -328,7 +329,7 @@ describe('for-agents: the hand, the inventory and the controls by a verb', () =>
     const read = await done(ana, 'inventory', { guia: 'a1' })
     assert.deepEqual([stateIn(read, 'send'), stateIn(read, 'command')], [[true, 'desk'], [false, 'desk']])
     assert.deepEqual(stateIn(await done(ana, 'inventory', { guia: 'a2' }), 'command'), [true, 'desk'], 'a pane with an owner of its own does not follow the desk')
-    const desk = await done(ana, 'inventory', { mesa: 'm1' })
+    const desk = await done(ana, 'inventory', { desk: 'm1' })
     assert.deepEqual([stateIn(desk, 'command'), stateIn(desk, 'open-close')], [[false, undefined], [true, undefined]])
 
     for (const who of [tina, as('tp')]) {
@@ -338,9 +339,9 @@ describe('for-agents: the hand, the inventory and the controls by a verb', () =>
       assert.deepEqual(inventoryOf('a1'), { command: true, send: false, by: { command: by, send: by } })
       await done(who, 'inventory', { guia: 'a1', set: { command: null, send: null } })
       assert.equal(inventoryOf('a1'), undefined)
-      await done(who, 'inventory', { mesa: 'm1', set: { 'open-close': false } })
+      await done(who, 'inventory', { desk: 'm1', set: { 'open-close': false } })
       assert.deepEqual(inventoryOf('m1', 'desk'), { command: false, 'open-close': false, by: { 'open-close': by } })
-      await done(who, 'inventory', { mesa: 'm1', set: { 'open-close': true } })
+      await done(who, 'inventory', { desk: 'm1', set: { 'open-close': true } })
       assert.deepEqual(inventoryOf('m1', 'desk'), { command: false })
     }
     assert.equal(codeOf(await run(ana, 'controls', { guia: 'a1' })), 'off', 'what the verbs obey')
@@ -361,7 +362,7 @@ describe('for-agents: the hand, the inventory and the controls by a verb', () =>
     await done(tina, 'inventory', { guia: 'a2', set: { send: false } })
     assert.equal(codeOf(await run(ana, 'inventory', { guia: 'a2', set: { send: null } })), 'not-owner')
     for (const id of ['pp', 'b1', 'c1']) { await ghost(ana, 'inventory', 'guia', id); await ghost(ana, 'inventory', 'guia', id, { set: { send: false } }) }
-    for (const id of ['p1', 'm2']) { await ghost(ana, 'inventory', 'mesa', id); await ghost(ana, 'inventory', 'mesa', id, { set: { send: false } }) }
+    for (const id of ['p1', 'm2']) { await ghost(ana, 'inventory', 'desk', id); await ghost(ana, 'inventory', 'desk', id, { set: { send: false } }) }
   })
 
   test('inventory: nobody but the person\'s power lifts a limit of its own, by no way round', async () => {
@@ -369,7 +370,7 @@ describe('for-agents: the hand, the inventory and the controls by a verb', () =>
       for (const v of [true, false, null]) assert.equal(codeOf(await run(who, 'inventory', { ...args, set: { command: v } })), 'own-limit', JSON.stringify(args))
     }
     await objects().set('desk', 'm1', 'inventory', { command: false })
-    await mine(ana, { mesa: 'm1' })
+    await mine(ana, { desk: 'm1' })
     await mine(ana, { guia: 'a1' })
     await mine(as('ip'), { guia: 'a3' })
     await ghost(as('ip'), 'inventory', 'guia', 'a1', { set: { command: true } })
@@ -393,12 +394,12 @@ describe('for-agents: the hand, the inventory and the controls by a verb', () =>
   test('inventory: any other agent reads its own and writes none', async () => {
     await done(as('plain'), 'inventory', { guia: 'c1' })
     await done(as('plain'), 'inventory', { guia: 'plain' })
-    await done(as('plain'), 'inventory', { mesa: 'm3' })
+    await done(as('plain'), 'inventory', { desk: 'm3' })
     await ghost(as('plain'), 'inventory', 'guia', 'pp')
-    await ghost(as('plain'), 'inventory', 'mesa', 'p1')
+    await ghost(as('plain'), 'inventory', 'desk', 'p1')
     const none = await said(as('plain'), 'inventory', { guia: 'nope', set: { keys: false } })
     assert.match(none, /^not-owner .*só a pessoa/)
-    for (const args of [{ guia: 'c1' }, { guia: 'plain' }, { guia: 'pp' }, { mesa: 'm3' }]) assert.equal(await said(as('plain'), 'inventory', { ...args, set: { keys: false } }), none)
+    for (const args of [{ guia: 'c1' }, { guia: 'plain' }, { guia: 'pp' }, { desk: 'm3' }]) assert.equal(await said(as('plain'), 'inventory', { ...args, set: { keys: false } }), none)
     assert.equal(inventoryOf('c1'), undefined)
   })
 
@@ -415,7 +416,7 @@ describe('for-agents: the hand, the inventory and the controls by a verb', () =>
   test('controls: read and changed where the caller commands the pane; the answers are the agent\'s own', async () => {
     for (const [who, id] of [[tina, 'pp'], [as('tp'), 'b1'], [ana, 'a1'], [as('ip'), 'a3'], [as('plain'), 'c1']] as const) {
       const { controls } = await done(who, 'controls', { guia: id })
-      assert.deepEqual(controls.map((c: { id: string; value?: unknown }) => [c.id, c.value]), [['model', 'opus'], ['effort', undefined], ['fast', undefined]])
+      assert.deepEqual(controls.map((c: { id: string; value?: unknown }) => [c.id, c.value]), [['model', 'opus'], ['effort', undefined], ['fast', undefined], ['mode', undefined]])
       typed.length = applied.length = 0
       const set = { model: 'haiku', ...(id === 'a1' ? { fast: true } : {}) }
       assert.deepEqual((await done(who, 'controls', { guia: id, set })).results, Object.fromEntries(Object.keys(set).map((c) => [c, { state: 'applied' }])))
@@ -431,6 +432,76 @@ describe('for-agents: the hand, the inventory and the controls by a verb', () =>
     assert.deepEqual((await done(tina, 'controls', { guia: 'tp', set: { model: 'opus', nope: 'x', effort: 'zzz' } })).results, {
       model: { state: 'unavailable', reason: 'não há esse modelo aqui' }, nope: { state: 'refused', reason: 'unknown-control' }, effort: { state: 'refused', reason: 'bad-value' },
     })
+  })
+
+  test('controls: nobody but the person\'s power changes its own mode; the rest of itself, and the mode of another, it does', async () => {
+    const { store } = forAgents
+    // What the tether typed there before (a notice, the change before this one) settles first.
+    const quiet = async (id: string): Promise<void> => { for (let i = 0; i < 60 && !door.apiFor('for-agents', own).delivery.quiet(id, { ignoreDirty: true }); i++) await sleep(50) }
+    for (const id of ['plain', 'ip', 'tp']) await store.givePane(id, id)
+    await forAgents.idle()
+    await sleep(20)
+    for (const id of ['plain', 'ip']) {
+      const r = await run(as(id), 'controls', { guia: id, set: { model: 'haiku', mode: 'free' } })
+      assert.equal(codeOf(r), 'own-limit', r.text)
+      assert.match(r.text, /o que você pode, e não outro agente: só a pessoa/)
+      assert.deepEqual([applied, typed.filter((t) => t.includes(' /'))], [[], []], 'nothing of the set')
+      await quiet(id)
+      assert.deepEqual((await done(as(id), 'controls', { guia: id, set: { model: 'haiku' } })).results, { model: { state: 'applied' } })
+      applied.length = typed.length = 0
+    }
+    for (const [who, id] of [[as('plain'), 'c1'], [as('ip'), 'a3'], [ana, 'a1'], [as('tp'), 'tp'], [tina, 'plain']] as const) {
+      await quiet(id)
+      assert.deepEqual((await done(who, 'controls', { guia: id, set: { mode: 'free' } })).results, { mode: { state: 'applied' } }, `${who.slotId} ${id}`)
+    }
+  })
+
+  // ---- giving to itself ---------------------------------------------------------------------------
+
+  test('give: a pane does not leave the limits of its desk by being given to the one who gives it', async () => {
+    const { store } = forAgents
+    const ownerOf = (id: string): string | undefined => objects().get<{ owner: string }>('pane', id, 'owner')?.owner
+    await store.giveDesk('p1', 'pp')
+    const routes = [[as('plain'), 'c1', 'plain', 'm3'], [ana, 'a1', ana.slotId, 'm1'], [as('pp'), 'pp', 'self', 'p1'], [as('pp'), 'pp', 'pp', 'p1']] as const
+    for (const [who, guia, to, desk] of routes) {
+      await objects().set('desk', desk, 'inventory', { command: false })
+      const r = await run(who, 'give', { guia, to })
+      // A being that is not of total reach does not name itself in the verb.
+      assert.ok(codeOf(r) === 'own-limit' || (who === ana && codeOf(r) === 'unknown-agent'), `${guia} ${to}: ${r.text}`)
+      assert.equal(ownerOf(guia), undefined)
+      await assert.rejects(store.givePane(guia, to === 'self' ? guia : to, who.slotId, 'user'), { code: 'own-limit' }, 'the way of the app')
+      // To another, or with nothing it would escape, it goes as ever.
+      await objects().set('pane', guia, 'inventory', { command: true })
+      await store.givePane(guia, to === 'self' ? guia : to, who.slotId)
+      await store.revokePane(guia)
+      await objects().set('pane', guia, 'inventory', undefined)
+      await objects().set('desk', desk, 'inventory', { 'open-close': false })
+      await store.givePane(guia, to === 'self' ? guia : to, who.slotId)
+      await store.revokePane(guia)
+      await objects().set('desk', desk, 'inventory', undefined)
+    }
+    await objects().set('desk', 'm3', 'inventory', { command: false })
+    await done(as('plain'), 'give', { guia: 'c1', to: 'w' })
+    await done(as('plain'), 'give', { guia: 'c1', to: 'self' })
+    assert.equal(ownerOf('c1'), 'c1', 'its own agent\'s, not the giver\'s')
+    await store.givePane('c1', 'plain')
+    await done(tina, 'give', { guia: 'c1', to: tina.slotId })
+    await done(as('tp'), 'give', { guia: 'c1', to: 'tp' })
+    assert.equal(ownerOf('c1'), 'tp')
+  })
+
+  test('give, by the app\'s request: an isolated being does not free a pane of the limits of its desk either', async () => {
+    const app = appSideOn(door, 7)
+    const caio = await beingInApp(door, app, 'Caio')
+    await forAgents.store.giveDesk('p1', caio.id)
+    await objects().set('desk', 'p1', 'inventory', { command: false })
+    const give = () => caio.run((call) => app.request({ t: 'ext-request', ext: 'for-agents', name: 'give', args: { kind: 'pane', id: 'pp', to: caio.id }, call }))
+    await door.beings!.registry.setReach(caio.id, { desks: 'own', house: 'yes' })
+    await assert.rejects(give, /só a pessoa/)
+    assert.equal(objects().get('pane', 'pp', 'owner'), undefined)
+    await door.beings!.registry.setReach(caio.id, { desks: 'all', house: 'yes' })
+    await give()
+    assert.equal(objects().get<{ owner: string }>('pane', 'pp', 'owner')?.owner, caio.id)
   })
 
   test('controls: out of reach, turned off, in the hand of the person, under her typing', async () => {

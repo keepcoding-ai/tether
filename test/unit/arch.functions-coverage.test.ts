@@ -236,7 +236,7 @@ const VERB_CHECKS: Readonly<Record<string, readonly [file: string, piece: string
   'agents#guia': ['extensions/for-agents/daemon/verbs/common.ts', 'export function poolOf('],
   'agents#to': ['extensions/for-agents/daemon/verbs/give.ts', 'export function agentNamed('],
   'agents#from': ['extensions/for-agents/daemon/verbs/open.ts', 'deps.store.commandsDesk(caller.slotId, cameFrom)'],
-  'agents#desk': DESK_OF_DOOR, 'agents#mesa': DESK_OF_DOOR,
+  'agents#desk': DESK_OF_DOOR,
   'desks#desk': ['extensions/for-agents/daemon/verbs/hibernate.ts', 'deps.store.commandsDesk(caller.slotId, d.id)'],
   'context#pane': ['extensions/context/daemon.ts', "api.reach.sees(caller.being.id, { kind: 'pane', id: pane })"],
   'pause#pane': ['extensions/pause/daemon.ts', "sees(caller.being.id, { kind: 'pane', id: pane })"],

@@ -22,7 +22,7 @@ import { lineAuthor, withDeskItem, withPaneItem, type LineAuthor } from '../inve
 import type { HandGesture } from '../sleep-names.ts'
 import {
   OBJECT_KEYS, agentDeskOf, deskAcceptsOwner, effective, mayGiveOrRevoke,
-  type CapabilityId, type DeskFacts, type Effective, type Frozen, type Hand, type Inventory, type LastAct, type OwnerId, type Ownership, type PaneFacts,
+  capabilityOn, type CapabilityId, type DeskFacts, type Effective, type Frozen, type Hand, type Inventory, type LastAct, type OwnerId, type Ownership, type PaneFacts,
 } from '../rules.ts'
 
 /** Who makes a gesture: the person (a menu of the app, a command) or an agent (its slotId, through a verb). */
@@ -358,6 +358,24 @@ export class OwnershipStore {
     })
   }
 
+  /** Why `who` may not change the mode of the agent of this pane: the mode is what that agent may do with no one asked, and nobody but the person's power sets its own. */
+  modeRefusal(who: Who, paneId: string): OwnershipRefusal | undefined {
+    if (paneId !== who || this.asPerson(who)) return undefined
+    return new OwnershipRefusal('own-limit', 'o modo diz o que você pode, e não outro agente: só a pessoa o muda')
+  }
+
+  /**
+   * Why `who` may not give this pane to itself: a pane with an owner of its own does not follow the desk (`capabilityOn`), so a
+   * line the desk has off would come on for the very one that gives. What stays off, or is on by a line of the pane, is no obstacle.
+   */
+  private selfGiftRefusal(who: Who, paneId: string, to: OwnerId): OwnershipRefusal | undefined {
+    if (to !== who || this.asPerson(who)) return undefined
+    const { desk, pane } = this.whole(() => this.inventoryOf(paneId))
+    const freed = Object.keys(desk ?? {}).filter((c) => !capabilityOn(c, desk, pane, 'desk') && capabilityOn(c, desk, pane, 'pane'))
+    if (freed.length === 0) return undefined
+    return new OwnershipRefusal('own-limit', `a mesa desta guia limita o que você pode (${freed.join(', ')}), e dada a você ela deixaria de seguir a mesa: só a pessoa a dá a você`)
+  }
+
   private storedInventory({ kind, id }: ActTarget): Inventory | undefined { return asInventory(this.objects.get(kind, id, OBJECT_KEYS.inventory)) }
 
   /**
@@ -545,11 +563,14 @@ export class OwnershipStore {
 
   /**
    * Gives a pane to `to` (an agent's slotId; the pane's own id makes it the agent's own pane, "de si"). The person always
-   * may; an agent only as the live owner of the desk the pane is in. Giving again changes the owner. The hand is left as
+   * may; an agent only as the live owner of the desk the pane is in, and to itself only where that frees it of no limit of the desk
+   * (asked of `by`, whatever the power it is allowed as). Giving again changes the owner. The hand is left as
    * it is: a pane the person took stays with the person until she gives it back. `by` signs it; `power` is who it is allowed as.
    */
   async givePane(paneId: string, to: OwnerId, by: Who = 'user', power: Who = by): Promise<Ownership> {
     if (!this.mayGive(power, paneId)) throw new OwnershipRefusal('not-owner', `só a pessoa ou o dono da mesa dá a guia ${paneId}`)
+    const why = this.selfGiftRefusal(by, paneId, to)
+    if (why) throw why
     const value: Ownership = { owner: to, since: this.now(), givenBy: by, ...this.beside(by) }
     await this.writeOwner('pane', paneId, value, by)
     this.traceOwner('deu', 'pane', paneId, to, by, this.route(power))

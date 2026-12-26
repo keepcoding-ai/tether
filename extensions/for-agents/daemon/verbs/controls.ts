@@ -1,6 +1,7 @@
 // `agents controls`: the model, the effort, the mode and whatever else the agent of an open pane lets one change, over the service of
 // the Direto (direct.ts `controls` / `control`), whose answers go out as they are. Who may: whoever may `command` the pane. What is
-// typed goes through the gate in the caller's name, so it stops when the person takes the pane.
+// typed goes through the gate in the caller's name, so it stops when the person takes the pane. The mode of its own pane is a limit of
+// the caller's: the store's `modeRefusal`, asked before anything of the `set` is applied.
 import { checkAct } from '../guard.ts'
 import { buildContext } from '../context.ts'
 import type { DirectControlResult } from '../direct.ts'
@@ -10,6 +11,9 @@ import { optSet } from './inventory.ts'
 /** How long a change waits for the one before it to settle (the door's settle after something typed is 2 s), and how often it looks. */
 const SETTLED_MS = 3_000
 const LOOK_MS = 100
+
+/** The control that holds the agent's permission level: the conductors name it so, with no other mark. */
+const MODE = 'mode'
 
 async function settled(deps: VerbDeps, paneId: string): Promise<void> {
   const end = Date.now() + SETTLED_MS
@@ -29,6 +33,8 @@ export const controlsVerb: VerbDef = {
     const set = optSet(args)
     const { paneId } = commanded(deps, caller, wantString(args, 'guia'), 'command')
     if (!deps.api.slots.get(paneId)) refuse('no-conductor', 'só uma guia de agente tem controles')
+    const limit = set && Object.hasOwn(set, MODE) ? deps.store.modeRefusal(caller.slotId, paneId) : undefined
+    if (limit) throw limit
     const name = paneName(deps, paneId)
     const pane = { id: paneId, name }
     if (!set) {
