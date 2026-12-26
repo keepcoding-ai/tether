@@ -60,6 +60,7 @@ const btn = (at: FNode, act: string): FNode | undefined => at.querySelectorAll('
 const acts = (at: FNode): string[] => at.querySelectorAll('[data-cx]').map((b) => b.textContent)
 const side = (at: FNode, key: string): FNode => at.querySelectorAll('.is-cx-s').find((s) => s.dataset.side === key)!
 const line = (r: ActsRig): FNode => sec(r).querySelector('.is-cx-ok')!
+const gone = (r: ActsRig): boolean => sec(r).hidden && sec(r).children.length === 0
 const field = (at: FNode): FNode => at.querySelector('.is-in')!
 /** As Chromium gives it: the pressed button has the keyboard, and loses it when disabled or gone. */
 const click = async (b: FNode | undefined): Promise<void> => { assert.ok(b, 'the button'); b.focus(); b.fire('click'); if (b.disabled) doc.activeElement = body; await settle() }
@@ -85,6 +86,7 @@ describe('when it is there', () => {
     const r = await setup()
     assert.equal(r.asked(), 0)
     assert.equal(sec(r).hidden, true)
+    assert.equal(sec(r).children.length, 0)
   })
 
   test('something waits: the title, the count of every version, the line, before the sections; the list is read once per change', async () => {
@@ -198,7 +200,7 @@ describe('choosing', () => {
     assert.equal(sec(r).querySelector('.is-cx-hd')!.hidden, true)
     assert.ok(doc.activeElement === line(r))
     await click(btn(line(r), 'dismiss'))
-    assert.equal(sec(r).hidden, true)
+    assert.ok(gone(r))
     r.waits.list = [conflict('z')]
     await move(r)
     await click(btn(card(r), 'keep'))

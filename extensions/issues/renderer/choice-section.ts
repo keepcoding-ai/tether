@@ -229,7 +229,6 @@ export class ChoiceSection {
     this.line.tabIndex = -1
     this.line.setAttribute('role', 'status')
     this.head.append(this.title, this.count)
-    this.element.append(this.head, this.lead, this.line, this.list)
     this.element.addEventListener('click', this.onClick)
     this.element.addEventListener('keydown', this.onKey)
     this.element.addEventListener('input', this.onInput)
@@ -447,6 +446,9 @@ export class ChoiceSection {
     const some = this.cards.length > 0
     this.head.hidden = this.lead.hidden = this.list.hidden = !some
     this.element.hidden = !some && this.done === '' && this.failed === ''
+    // Nothing of it is in the page while nothing waits.
+    if (this.element.hidden) this.element.replaceChildren()
+    else if (this.element.firstElementChild === null) this.element.append(this.head, this.lead, this.line, this.list)
     const n = String(waitingCount(this.cards.filter((c) => !c.gone).map((c) => c.c)))
     if (this.count.textContent !== n) this.count.textContent = n
     this.count.hidden = n === '0'
