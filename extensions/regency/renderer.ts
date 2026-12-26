@@ -509,16 +509,16 @@ export function activate(ui: TetherUi): Disposable[] {
     const timer = setTimeout(() => { sub.dispose(); resolve(given(kind, id, to)) }, GIVE_WAIT_MS)
   })
 
-  /** The seams the plan's acts run on: nothing here switches desk or takes the keyboard. */
-  const seams: CreateSeams = {
-    slot: spec => ui.create.slot(spec),
+  /** The seams the plan's acts run on: nothing here switches desk or takes the keyboard. `call`: of an agent's run (RunContext). */
+  const seamsOf = (call?: string): CreateSeams => ({
+    slot: spec => ui.create.slot({ ...spec, ...(call !== undefined ? { call } : {}) }),
     item: spec => ui.create.item(spec),
     desk: spec => ui.desks.create({ name: spec.name, ...(spec.color ? { color: spec.color as HueName } : {}), ...(spec.after ? { after: spec.after } : {}), stay: true }),
     tab: opts => browserEmbeds.newTab(opts),
     tabFor: (agent, opts) => browserEmbeds.newTabFor(agent, opts),
     tabPane: tabId => `${WEB_PANE_PREFIX}${tabId}`,
-    channel: name => channelEmbeds.create(name),
-    join: (channelId, agent) => channelEmbeds.join(channelId, agent),
+    channel: name => channelEmbeds.create(name, call),
+    join: (channelId, agent) => channelEmbeds.join(channelId, agent, call),
     show: channelId => {
       const p = livePane()
       p?.select(channelId)
@@ -532,7 +532,8 @@ export function activate(ui: TetherUi): Disposable[] {
     },
     move: (pane, deskId) => ui.panes.moveToDesk(pane, deskId),
     nameOf,
-  }
+  })
+  const seams = seamsOf()
 
   const createCtx = () => ({ desks: ui.desks.tree(), channels: [...channelEmbeds.list()] })
 
@@ -895,7 +896,7 @@ export function activate(ui: TetherUi): Disposable[] {
     ui.commands.registerCommand(CMD.unfoldAll, () => { if (visible()) livePane()?.unfoldAllGroups() }),
     ui.commands.registerCommand(CMD.oneOpen, () => { if (visible()) livePane()?.toggleOneOpen() }),
     // "Regência: Novo…" from the palette: the person asked for the Regency's card, so it comes to view first.
-    ui.commands.registerCommand(CMD.create, withInput(createAct(seams, createCtx), () => {
+    ui.commands.registerCommand(CMD.create, withInput(createAct(seamsOf, createCtx), () => {
       const opener = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : undefined
       if (!visible()) ui.desks.reveal(DESK_ID)
       requestAnimationFrame(() => {

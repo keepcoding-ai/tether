@@ -1,5 +1,6 @@
 // `regency.create` as an agent runs it (window functions): the draft the card fills comes ready in the input, and the same
 // plan runs on the same seams. The Regency does not come to view, nothing is selected in it and no desk is switched.
+import type { RunContext } from '../../app/renderer/commands.ts'
 import { HUE_NAMES } from '../../app/shared/palette.ts'
 import { inputOf, optionalText, PATH_INPUT, pathOf, textOf, textsOf, type AgentInput } from '../command-input.ts'
 import { missing, NEW_DESK, planOf, runPlan, type CreateContext, type CreateDraft, type CreateState, type CreateWhat } from './create-rules.ts'
@@ -74,17 +75,18 @@ function unknownIn(draft: CreateDraft, ctx: CreateContext): string | undefined {
   return lost === undefined ? undefined : `there is no pane "${lost}"`
 }
 
-export const createAct = (seams: CreateSeams, ctxNow: () => CreateContext) => async (input: AgentInput): Promise<unknown> => {
+/** `seamsOf`: the seams of one run; with the call it answers, what they make is recorded as the agent's. */
+export const createAct = (seamsOf: (call?: string) => CreateSeams, ctxNow: () => CreateContext) => async (input: AgentInput, run?: RunContext): Promise<unknown> => {
   const ctx = ctxNow()
   const state: CreateState = { draft: draftOf(input), fixed: {}, step: 'details' }
   const wrong = unknownIn(state.draft, ctx) ?? missing(state, ctx)?.error
   if (wrong !== undefined) throw new Error(wrong)
   // Showing the channel in the centre is for the person who asked for it on the card.
   const acts = planOf(state, ctx).filter(a => a.act !== 'show')
-  const runner = createRunner(acts, seams)
-  const run = await runPlan(acts, runner.exec)
+  const runner = createRunner(acts, seamsOf(run?.call))
+  const ended = await runPlan(acts, runner.exec)
   const { deskId, paneId, channelId } = runner.made
   const made = { ...(deskId !== undefined ? { desk: deskId } : {}), ...(paneId !== undefined ? { pane: paneId } : {}), ...(channelId !== undefined ? { channel: channelId } : {}) }
-  if (!run.ok) throw new Error(`${run.text ?? 'it was not made'}${Object.keys(made).length > 0 ? ` Made before that: ${JSON.stringify(made)}.` : ''}`)
-  return { ...made, ...(run.warnings.length > 0 ? { warnings: run.warnings } : {}) }
+  if (!ended.ok) throw new Error(`${ended.text ?? 'it was not made'}${Object.keys(made).length > 0 ? ` Made before that: ${JSON.stringify(made)}.` : ''}`)
+  return { ...made, ...(ended.warnings.length > 0 ? { warnings: ended.warnings } : {}) }
 }

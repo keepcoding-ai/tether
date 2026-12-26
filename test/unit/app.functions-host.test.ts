@@ -68,6 +68,7 @@ test('a call goes to the window and back once; the window that goes ends its cal
   const first = app.call(l.connection, { call: 'c1', id: 'command.x.y', input: { arg: 1 } })
   const second = app.call(l.connection, { call: 'c2', id: 'command.x.y', input: {} })
   assert.deepEqual(calls.map(c => c.input), [{ arg: 1 }, {}])
+  assert.deepEqual(calls.map(c => c.proof), ['c1', 'c2'], 'the window can hand back the name tetherd knows')
   app.windowAnswers({ call: calls[0]!.call, ok: true, output: 7 })
   app.windowAnswers({ call: calls[0]!.call, ok: true, output: 8 })
   await first

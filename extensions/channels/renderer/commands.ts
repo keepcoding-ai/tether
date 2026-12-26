@@ -113,14 +113,14 @@ const codeOf = (e: unknown): string => (e !== null && typeof e === 'object' && t
 export interface Refused { code: string; reason?: string }
 const refusedOf = (e: unknown): Refused => ({ code: codeOf(e), ...(e instanceof Error ? { reason: e.message } : {}) })
 
-/** The one place a channel is created from the app: the commands and the feed both ask here. */
-export async function createChannel(ui: TetherUi, name: string, title?: string, kind?: 'broadcast'): Promise<{ channel: ChannelSummary } | Refused> {
-  try { return await ui.daemon.request<{ channel: ChannelSummary }>('create', { name, ...(title !== undefined ? { title } : {}), ...(kind ? { kind } : {}) }) } catch (e) { return refusedOf(e) }
+/** The one place a channel is created from the app: the commands and the feed both ask here. `call`: of the command an agent ran (RunContext). */
+export async function createChannel(ui: TetherUi, name: string, title?: string, kind?: 'broadcast', call?: string): Promise<{ channel: ChannelSummary } | Refused> {
+  try { return await ui.daemon.request<{ channel: ChannelSummary }>('create', { name, ...(title !== undefined ? { title } : {}), ...(kind ? { kind } : {}) }, { call }) } catch (e) { return refusedOf(e) }
 }
 
 /** The one place an agent is joined to a channel from the app. */
-export async function joinAgent(ui: TetherUi, channelId: string, agent: string): Promise<{ ok: true } | Refused> {
-  try { await ui.daemon.request('join', { channel: channelId, agent }); return { ok: true } } catch (e) { return refusedOf(e) }
+export async function joinAgent(ui: TetherUi, channelId: string, agent: string, call?: string): Promise<{ ok: true } | Refused> {
+  try { await ui.daemon.request('join', { channel: channelId, agent }, { call }); return { ok: true } } catch (e) { return refusedOf(e) }
 }
 
 /** The one place the person's star is put on a channel or taken off it (the daemon answers the state it ended in). */

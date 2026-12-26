@@ -76,7 +76,7 @@ export class DoorHost implements DoorSeams {
   /** The decisions only the person can take that are on her screen now: what acts on the machine refuses meanwhile. */
   readonly decisions: DecisionHolds
   /** The extensions' own requests and events (N1): `ext-request` reaches the handler of that extension and name; `ext-event` goes to every client. */
-  private readonly extRequests = new ExtRequestService(() => this.portRef, (msg) => this.opts.log(`door: ${msg}`))
+  private readonly extRequests = new ExtRequestService(() => this.portRef, (msg) => this.opts.log(`door: ${msg}`), (conn, call) => this.functions.authorOf(conn, call))
 
   /** Per adopted agent, the MCP servers it was left without (SlotState.lostMcp). Emptied when its run ends. */
   private readonly lostMcp = new Map<string, Set<string>>()

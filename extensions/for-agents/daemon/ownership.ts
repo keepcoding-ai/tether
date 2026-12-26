@@ -10,6 +10,7 @@
 //
 // `asPerson` is the one question "does this one have the person's power?": the person, and a being of total reach. The hand, the
 // inventory and the giving of desks ask it here; no verb has a rule of its own. Only authorship differs: `by` stays the being.
+// A gift may also have an author and a power that are not the same one (`power`): an agent's, by a command of the person's app.
 import { isBeingId } from '../../../src/daemon/beings/id.ts'
 import type { DoorDesks, DoorObjects, DoorReach } from '../../../src/daemon/ext-api.ts'
 import {
@@ -258,19 +259,19 @@ export class OwnershipStore {
    * Gives a desk. The person gives (or passes: a desk that has an owner changes owner and keeps its inventory and its hand)
    * any desk but a system one, and so does a being with her power. An agent gives only a new agent desk (marked agent, with no owner yet: what `agents give-desk`
    * creates) and only to an agent it governs, never to itself (`refuseAgentGift`); `givenBy` then names it. With no desk map
-   * the desk cannot be checked.
+   * the desk cannot be checked. `by` signs it; `power` is who it is allowed as.
    */
-  async giveDesk(deskId: string, owner: OwnerId, by: Who = 'user'): Promise<Ownership> {
-    if (!this.asPerson(by)) {
+  async giveDesk(deskId: string, owner: OwnerId, by: Who = 'user', power: Who = by): Promise<Ownership> {
+    if (!this.asPerson(power)) {
       const desk = this.desks.map()?.desks.find((d) => d.id === deskId)
       if (desk && desk.agent !== true) throw new OwnershipRefusal('not-owner', 'uma mesa comum só a pessoa dá; um agente dá só uma mesa de agente nova')
       if (desk && this.deskOwnership(deskId)) throw new OwnershipRefusal('not-owner', `a mesa ${desk.name} já tem dono: um agente só dá uma mesa de agente nova`)
-      this.refuseAgentGift(by, owner)
+      this.refuseAgentGift(power, owner)
     }
     this.deskThatAccepts(deskId, owner)
     const value: Ownership = { owner, since: this.now(), givenBy: by }
     await this.writeOwner('desk', deskId, value, by)
-    this.traceOwner('deu', 'desk', deskId, owner, by, this.route(by))
+    this.traceOwner('deu', 'desk', deskId, owner, by, this.route(power))
     return value
   }
 
@@ -374,13 +375,13 @@ export class OwnershipStore {
   /**
    * Gives a pane to `to` (an agent's slotId; the pane's own id makes it the agent's own pane, "de si"). The person always
    * may; an agent only as the live owner of the desk the pane is in. Giving again changes the owner. The hand is left as
-   * it is: a pane the person took stays with the person until she gives it back.
+   * it is: a pane the person took stays with the person until she gives it back. `by` signs it; `power` is who it is allowed as.
    */
-  async givePane(paneId: string, to: OwnerId, by: Who = 'user'): Promise<Ownership> {
-    if (!this.mayGive(by, paneId)) throw new OwnershipRefusal('not-owner', `só a pessoa ou o dono da mesa dá a guia ${paneId}`)
+  async givePane(paneId: string, to: OwnerId, by: Who = 'user', power: Who = by): Promise<Ownership> {
+    if (!this.mayGive(power, paneId)) throw new OwnershipRefusal('not-owner', `só a pessoa ou o dono da mesa dá a guia ${paneId}`)
     const value: Ownership = { owner: to, since: this.now(), givenBy: by }
     await this.writeOwner('pane', paneId, value, by)
-    this.traceOwner('deu', 'pane', paneId, to, by, this.route(by))
+    this.traceOwner('deu', 'pane', paneId, to, by, this.route(power))
     return value
   }
 

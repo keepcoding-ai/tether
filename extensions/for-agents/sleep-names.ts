@@ -30,6 +30,9 @@ export const HIBERNATED_REQUEST = 'hibernated'
  */
 export const RESUME_PANES_REQUEST = 'resume-panes'
 export interface ResumePanesArgs { panes: string[] }
+/** A pane or a desk given by an agent that ran the app's command (renderer/gestures.ts asks, daemon/give-by-command.ts does it): only with a call under way. */
+export const GIVE_REQUEST = 'give'
+export interface GiveArgs { kind: 'pane' | 'desk'; id: string; to: string }
 
 /** A pane: put to sleep, asleep already, or no pane of that slot in the window. */
 export type SleepAnswer = 'asleep' | 'already' | 'no-pane'

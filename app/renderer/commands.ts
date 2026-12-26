@@ -90,9 +90,19 @@ export interface Command {
   /**
    * `source`: where the run came from (a chord, the palette, the menu, the CLI); most commands ignore it. `arg`: what a caller
    * that knows the target passes (a menu item, another command, a tether:// link); absent from the palette and from chords.
-   * What it returns (or resolves to) is told to an agent that ran it, when it is JSON; every other caller ignores it.
+   * `ctx`: only when an agent ran it. What it returns (or resolves to) is told to an agent that ran it, when it is JSON; every other caller ignores it.
    */
-  run(source: RunSource, arg?: unknown): unknown
+  run(source: RunSource, arg?: unknown, ctx?: RunContext): unknown
+}
+
+/** What a run by an agent brings along. */
+export interface RunContext {
+  /**
+   * The call it answers. Handed back with the requests the act makes (`ui.daemon.request(name, args, { call })`), it has them
+   * recorded as the agent's; without it they are recorded as the person's. It is good only until the command settles or is
+   * answered `waiting`: a request with it after that is refused.
+   */
+  call: string
 }
 
 /** Where the palette's "recently used" list is kept between sessions. */
@@ -101,7 +111,7 @@ export interface RecentStore { load(): string[]; save(ids: string[]): void }
 export type RunSource = 'palette' | 'key' | 'menu' | 'cli' | 'agent' | 'test'
 
 /** A command an extension declares (manifest `contributes.commands`, VS Code's package.json shape) with the handler its `activate` gives. */
-export function commandFromContribution(c: CommandContribution, run: (source?: RunSource, arg?: unknown) => unknown): Command {
+export function commandFromContribution(c: CommandContribution, run: (source?: RunSource, arg?: unknown, ctx?: RunContext) => unknown): Command {
   const expr = c.when ? deserialize(c.when) : undefined
   return {
     id: c.command, title: c.title, group: c.category, icon: c.icon,
@@ -115,7 +125,7 @@ export function commandFromContribution(c: CommandContribution, run: (source?: R
     ...(c.secret ? { secret: true } : {}),
     ...(c.when ? { whenText: c.when } : {}),
     ...(expr ? { when: (ctx: CommandContext) => evaluate(expr, key => contextKey(ctx, key)) } : {}),
-    run: (source, arg) => run(source, arg),
+    run: (source, arg, ctx) => run(source, arg, ctx),
   }
 }
 

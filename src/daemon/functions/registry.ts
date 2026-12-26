@@ -14,10 +14,14 @@
 // (the kind `person`) has the person's power: nothing it asks is refused for its reach, and an id that does not exist is
 // answered by the act itself.
 //
+// While a call to the app is under way, it is also the proof of who acts: the app hands its name back with the requests the act
+// makes, and `authorOf` answers who called. A call that ended, or one of another connection, has no author.
+//
 // A function with a `houseEffect` leaves a trace in tetherd's log: who ran it, with what, and how it ended.
 //
 // Cost: each function is indexed for the search once, when it is declared or offered; the merged catalog is rebuilt on the
 // first use after a change. A closing connection touches only its own calls.
+import { randomBytes } from 'node:crypto'
 import type { z } from 'zod'
 import { isFunctionId, otherDesk, type AppFunctionHost, type FunctionCall, type FunctionInfo, type FunctionOutcome, type FunctionRefused, type FunctionScope, type JsonSchema } from '../../../app/shared/functions.ts'
 import { toDisposable, type IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
@@ -25,7 +29,7 @@ import { jsonSchemaOf } from '../../core/json-schema.ts'
 import { DoorError, type DoorReplyBody, type DoorRequestContext, type DoorRequestHandler } from '../door/port.ts'
 import { Reach } from '../door/reach.ts'
 import type { RegisteredVerb, VerbRegistry } from '../door/verbs.ts'
-import type { VerbCaller } from '../door/types.ts'
+import type { ActAuthor, VerbCaller } from '../door/types.ts'
 import type { ProcBy } from '../procs.ts'
 import { invalidInputText, unknownShape, validateInput } from './validate.ts'
 
@@ -101,8 +105,9 @@ type Entry = Indexed & ({ from: 'core'; fn: CoreFunction } | { from: 'verb'; ver
 
 /** One side's last offer. `conn` is absent while that side is away: it said so, or its connection closed. */
 interface Offer { list: readonly Indexed[]; ids: ReadonlySet<string>; conn?: Conn }
+interface CallUnderWay { end(r: FunctionOutcome): void; author: ActAuthor }
 /** A connection of the app that offered something, with the calls it owes an answer to. */
-interface Conn { id: number; send(call: FunctionCall): void; calls: Map<string, (r: FunctionOutcome) => void> }
+interface Conn { id: number; send(call: FunctionCall): void; calls: Map<string, CallUnderWay> }
 
 export interface FoundFunction { id: string; title: string; line: string }
 
@@ -151,6 +156,8 @@ export class FunctionRegistry {
   private readonly conns = new Map<number, Conn>()
   /** The merged functions, ordered by id; undefined after a change. */
   private merged: ReadonlyMap<string, Entry> | undefined
+  /** Begins the names of this tetherd's calls, so that none is ever taken for a call of another tetherd. */
+  private readonly callPrefix = `f${randomBytes(4).toString('hex')}-`
   private callSeq = 0
 
   constructor(opts: FunctionRegistryOptions) {
@@ -266,7 +273,7 @@ export class FunctionRegistry {
 
   private async execute(e: Entry, caller: FunctionCaller, args: Record<string, unknown>, desk: string | undefined): Promise<FunctionOutcome> {
     try {
-      if (e.from === 'app') return await this.callApp(e.host, e.info, args, desk)
+      if (e.from === 'app') return await this.callApp(e.host, e.info, caller, args, desk)
       if (e.from === 'core') return { ok: true, output: (await e.fn.run(caller, args)) ?? null }
       return await this.runVerb(e.verb, caller, args)
     } catch (err) {
@@ -309,10 +316,15 @@ export class FunctionRegistry {
   readonly handleResult: DoorRequestHandler = (req, ctx): DoorReplyBody => {
     const { conn } = appOf(ctx)
     if (typeof req.call !== 'string' || typeof req.ok !== 'boolean') throw new DoorError('bad-request', 'function-result pede call e ok')
-    this.conns.get(conn)?.calls.get(req.call)?.(req.ok
+    this.conns.get(conn)?.calls.get(req.call)?.end(req.ok
       ? { ok: true, output: req.output ?? null }
       : { ok: false, code: typeof req.code === 'string' && req.code ? req.code : 'failed', message: typeof req.message === 'string' ? req.message : '' })
     return {}
+  }
+
+  /** Who made the call named `call`, while it is under way on the connection `conn`; undefined otherwise. */
+  authorOf(conn: number | undefined, call: unknown): ActAuthor | undefined {
+    return conn === undefined || typeof call !== 'string' ? undefined : this.conns.get(conn)?.calls.get(call)?.author
   }
 
   connClosed(conn: number): void {
@@ -320,20 +332,20 @@ export class FunctionRegistry {
     if (!c) return
     this.conns.delete(conn)
     for (const offer of this.offers.values()) if (offer.conn === c) delete offer.conn
-    for (const end of [...c.calls.values()]) end({ ok: false, code: 'app-gone', message: 'The tether app closed or restarted during the call: it may or may not have been done. Check before repeating it.' })
+    for (const { end } of [...c.calls.values()]) end({ ok: false, code: 'app-gone', message: 'The tether app closed or restarted during the call: it may or may not have been done. Check before repeating it.' })
   }
 
   // ---- inside ----------------------------------------------------------------------------------
 
-  private callApp(host: AppFunctionHost, info: FunctionInfo, input: Record<string, unknown>, desk: string | undefined): Promise<FunctionOutcome> {
+  private callApp(host: AppFunctionHost, info: FunctionInfo, caller: FunctionCaller, input: Record<string, unknown>, desk: string | undefined): Promise<FunctionOutcome> {
     const conn = this.offers.get(host)?.conn
     if (!conn) return Promise.resolve({ ok: false, code: 'no-app', message: `Nothing was run: ${info.id} runs in ${host === 'window' ? 'the window of the tether app' : 'the tether app'}, which is not open. Ask the person to open it, then try again.` })
-    const call = `f${++this.callSeq}`
+    const call = `${this.callPrefix}${++this.callSeq}`
     const ms = this.opts.appCallMs ?? APP_CALL_MS
     return new Promise((resolve) => {
       const end = (r: FunctionOutcome): void => { clearTimeout(timer); conn.calls.delete(call); resolve(r) }
       const timer = setTimeout(() => end({ ok: false, code: 'timeout', message: `The tether app did not answer ${info.id} in ${Math.round(ms / 1000)} s: it may or may not have been done. Check before repeating it.` }), ms)
-      conn.calls.set(call, end)
+      conn.calls.set(call, { end, author: authorOf(caller) })
       conn.send({ call, id: info.id, input, ...(desk !== undefined ? { desk } : {}) })
     })
   }
@@ -356,6 +368,10 @@ export class FunctionRegistry {
     this.merged = new Map([...all].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
     return this.merged
   }
+}
+
+function authorOf({ verb, by }: FunctionCaller): ActAuthor {
+  return { id: verb.slotId, name: verb.being?.name ?? by.as ?? verb.state.name ?? verb.slotId, ...(verb.being ? { being: true as const } : {}) }
 }
 
 /** The caller's name and id, for the log. */

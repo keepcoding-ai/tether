@@ -579,6 +579,8 @@ async function flight(): Promise<void> {
     need(!(await record())?.closed, 'guest closed it')
     const out = await watching(close.id, () => call(close, { channel: id, confirmed: true }))
     await settled('the record of the channel is closed', async () => Boolean((await record())?.closed))
+    const by = ((await record())!.closed as Json).by
+    need(by === bench.id, `the record says it was closed by ${short(by)}, not by bench`)
     return `${close.id} answered ${short(out)}; owner ${short(open.owner)}; record closed ${short((await record())!.closed)}; ${same}`
   })
 

@@ -60,7 +60,7 @@ const messageOf = (e: unknown): string => (e instanceof Error ? e.message : Stri
  * Runs the command of a call and answers it. Never rejects. `deskInHand`: the desk the commands act on now; a call allowed for
  * one desk (`desk`) is refused when it is another, for the person may have changed desks since tetherd last heard.
  */
-export async function runCommandFunction(registry: CommandRegistry, { call, id, input, desk }: FunctionCall, settleMs = SETTLE_MS, deskInHand: () => string | undefined = () => undefined): Promise<FunctionResult> {
+export async function runCommandFunction(registry: CommandRegistry, { call, proof, id, input, desk }: FunctionCall, settleMs = SETTLE_MS, deskInHand: () => string | undefined = () => undefined): Promise<FunctionResult> {
   const c = id.startsWith(COMMAND_FUNCTION) ? registry.get(id.slice(COMMAND_FUNCTION.length)) : undefined
   if (!c) return { call, ok: false, code: 'unknown-function', message: `the tether window has no command for "${id}" now: it may belong to a pane that lost the focus or to an extension that is off` }
   if (desk !== undefined && deskInHand() !== desk) return { call, ...otherDesk(id) }
@@ -73,7 +73,7 @@ export async function runCommandFunction(registry: CommandRegistry, { call, id, 
       return { call, ok: false, code: 'unavailable', message: `"${c.title}" exists and cannot run now${c.whenText ? `: it needs ${c.whenText}` : ', with what is active on the person\'s screen'}` }
     }
     const arg = named ? input : c.input ? undefined : input.arg
-    const run = Promise.resolve(arg === undefined ? c.run('agent') : c.run('agent', arg)).then((result): FunctionResult => (
+    const run = Promise.resolve(c.run('agent', arg, { call: proof ?? call })).then((result): FunctionResult => (
       { call, ok: true, output: { outcome: 'ran', ...(!c.secret && result !== undefined && isJson(result) ? { result } : {}) } }))
     let waited = false
     run.catch((e: unknown) => { if (waited) console.error(`${id}, run by an agent, failed after its answer`, ...(c.secret ? [] : [e])) })

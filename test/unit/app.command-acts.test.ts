@@ -30,7 +30,7 @@ function house(opts: { unsaved?: string[]; cancel?: boolean; desks?: number; por
   const port: CommandActsPort = {
     pane: id => panes.get(id), desk: id => desks.get(id), activeDesk: () => 'd1', commonDesks: () => opts.desks ?? 3,
     open: async spec => did('open', { paneId: 'new', deskId: spec.deskId }, spec),
-    duplicate: async (id, deskId, target) => did('duplicate', { paneId: 'new', deskId }, id, deskId, target),
+    duplicate: async (id, deskId, target, call) => did('duplicate', { paneId: 'new', deskId }, id, deskId, target, call),
     settled: async id => !opts.unsaved?.includes(id),
     close: async (id, how) => { did('close', 0, id, how); panes.delete(id) },
     closeAsking: id => asked('close', id, () => panes.delete(id)),
@@ -84,7 +84,7 @@ function house(opts: { unsaved?: string[]; cancel?: boolean; desks?: number; por
 
 interface Row { id: string; input: Json; act: unknown[]; result: unknown; box: unknown[]; unknown?: Json[] }
 const OPEN = { desk: 'd2', folder: 'C:/dir', profile: 'fast' }
-const BORN = { deskId: 'd2', cwd: 'C:/dir', profileId: 'fast' }
+const BORN = { deskId: 'd2', cwd: 'C:/dir', profileId: 'fast', call: 'c' }
 const rows: Row[] = [
   { id: 'pane.new', input: { ...OPEN, name: 'x' }, act: ['open', { ...BORN, name: 'x' }], result: { pane: 'new', desk: 'd2' }, box: ['newPanel'], unknown: [{ ...OPEN, desk: 'no' }, { ...OPEN, beside: 'no' }] },
   { id: 'pane.new-at-frame-edge', input: { ...OPEN, beside: 'c', side: 'left' }, act: ['open', { ...BORN, reference: 'c', target: { level: 'frame', placement: 'left' } }], result: { pane: 'new', desk: 'd2' },
@@ -108,7 +108,7 @@ const rows: Row[] = [
   { id: 'links.associate', input: { confirm: true }, act: ['links'], result: { associated: true }, box: ['associateLinks'] },
   { id: 'workspace.open-folder', input: { folder: 'C:/dir' }, act: ['project', 'C:/dir'], result: { folder: 'C:/dir' }, box: ['pickAndOpen'] },
   ...(['pane', 'frame', 'desk'] as const).flatMap(level => DIRECTIONS.map((placement): Row => ({
-    id: `pane.duplicate.${level}.${placement}`, input: { pane: 'c', desk: 'd2' }, act: ['duplicate', 'c', 'd2', { level, placement }], result: { pane: 'new', desk: 'd2' },
+    id: `pane.duplicate.${level}.${placement}`, input: { pane: 'c', desk: 'd2' }, act: ['duplicate', 'c', 'd2', { level, placement }, 'c'], result: { pane: 'new', desk: 'd2' },
     box: ['duplicateActive', { level, placement }], unknown: [{ pane: 'no', desk: 'd2' }, { pane: 'c', desk: 'no' }],
   }))),
 ]

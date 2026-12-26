@@ -18,6 +18,7 @@ function setup(o: { slotError?: string; joinRefuses?: string } = {}) {
   const w = windowOf(manifest)
   const calls: [string, unknown][] = []
   const boxes: unknown[] = []
+  const calledIn: unknown[] = []
   const did = <T>(name: string, spec: unknown, answer: T): T => { calls.push([name, spec]); return answer }
   const seams: CreateSeams = {
     slot: async s => did('slot', s, o.slotError ? { error: o.slotError } : { paneId: 'p1', deskId: s.deskId }),
@@ -33,8 +34,8 @@ function setup(o: { slotError?: string; joinRefuses?: string } = {}) {
     move: (pane, desk) => did('move', [pane, desk], true),
     nameOf: id => id,
   }
-  w.commands.registerCommand(CMD.create, withInput(createAct(seams, () => ({ desks, channels })), (_s, arg) => { boxes.push(arg) }))
-  return { ...w, calls, boxes }
+  w.commands.registerCommand(CMD.create, withInput(createAct(call => { calledIn.push(call); return seams }, () => ({ desks, channels })), (_s, arg) => { boxes.push(arg) }))
+  return { ...w, calls, boxes, calledIn }
 }
 
 test('regency.create: declared with every id it names; without an input, the card', () => {
@@ -60,7 +61,7 @@ test('regency.create: each kind of thing is made behind, and its ids are answere
   for (const [input, made, calls] of cases) {
     const s = setup()
     assert.deepEqual(resultOf(await s.agent(CMD.create, input)), made, JSON.stringify(input))
-    assert.deepEqual([s.calls, s.boxes], [calls, []])
+    assert.deepEqual([s.calls, s.boxes, s.calledIn], [calls, [], ['c']])
   }
 })
 

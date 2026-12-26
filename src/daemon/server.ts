@@ -88,6 +88,8 @@ import { typingOf } from './door/typing.ts'
 import { countsAsTyping } from './door/user-presence.ts'
 import { isPaneAsker, parseAsker, type Asker } from './asker.ts'
 import { askerRefusal, askerRefusalMessage, madeByAgent, type AskerIdentity } from './asker-guard.ts'
+import { callOver } from './door/ext-requests.ts'
+import type { ActAuthor } from './door/types.ts'
 import { DoorError, type DoorReplyBody, type DoorSeams, type InputMark, type InputOrigin, type SlotCreateInput, type SlotPort } from './door/port.ts'
 
 /** The largest page of a `context` batch. */
@@ -2885,13 +2887,15 @@ class DaemonImpl implements Daemon {
         // (the desk of the agent that asks, or the person's screen); any other client without it is exactly as before.
         // A connection that said its pane creates as who it is; the message's own `slotId` counts only for one that did not.
         const who = client.asker ? this.identityOf(client.asker) : undefined
+        const author = req.call === undefined ? undefined : this.door.functions?.authorOf(client.conn, req.call)
+        if (req.call !== undefined && !author) throw callOver()
         const auto = req.desk === undefined && client.kind === 'cli'
-        if (req.desk === undefined && !auto) return { t: 'ok', id, slot: this.stateOf(await this.createSlot(req, undefined, who)) }
+        if (req.desk === undefined && !auto) return { t: 'ok', id, slot: this.stateOf(await this.createSlot(req, undefined, who, author)) }
         if (req.desk !== undefined && (typeof req.desk !== 'string' || !req.desk)) throw new RequestError('bad-request', 'desk inválido')
         if (req.slotId !== undefined && (typeof req.slotId !== 'string' || !req.slotId || (req.key !== undefined && typeof req.key !== 'string'))) throw new RequestError('bad-request', 'identidade inválida')
         const asker = isPaneAsker(client.asker) ? client.asker : (req.slotId !== undefined ? { slotId: req.slotId, ...(req.key !== undefined ? { key: req.key } : {}) } : undefined)
         const placed = this.door.deskRequest ? this.door.deskRequest(req.desk, asker, auto, who?.who === 'agent' ? who.slotId : undefined) : req.desk !== undefined ? { paneRequest: { deskId: req.desk } } : undefined
-        const slot = await this.createSlot(req, placed ? { paneRequest: placed.paneRequest } : undefined, who)
+        const slot = await this.createSlot(req, placed ? { paneRequest: placed.paneRequest } : undefined, who, author)
         placed?.opened?.()
         if (placed) this.door.noteHabit?.(placed.paneRequest.deskId, { folder: req.cwd, ...(req.profileId ? { profileId: req.profileId } : {}) })
         return { t: 'ok', id, slot: this.stateOf(slot) }
@@ -3209,8 +3213,8 @@ class DaemonImpl implements Daemon {
 
   // ---- slot operations: one body for the pipe's requests and the agent door's SlotPort ------------
 
-  /** `door`: the agent door's meta fields, passed by its SlotPort only (never read from a pipe request). `who`: the asker's identity, when the connection has one. */
-  private async createSlot(req: Omit<SlotCreateInput, 'kind' | 'meta'> & { kind: unknown; slotId?: unknown; cols?: unknown; rows?: unknown; sameLeadAs?: unknown }, door?: SlotCreateInput['meta'], who?: AskerIdentity): Promise<Slot> {
+  /** `door`: the agent door's meta fields, passed by its SlotPort only (never read from a pipe request). `who`: the asker's identity, when the connection has one. `author`: the agent whose command of the app asks. */
+  private async createSlot(req: Omit<SlotCreateInput, 'kind' | 'meta'> & { kind: unknown; slotId?: unknown; cols?: unknown; rows?: unknown; sameLeadAs?: unknown }, door?: SlotCreateInput['meta'], who?: AskerIdentity, author?: ActAuthor): Promise<Slot> {
     if (!isKind(req.kind)) throw new RequestError('bad-request', `tipo inválido: ${String(req.kind)}`)
     if (req.kind !== 'shell' && !this.adapterOf(req.kind)) throw new RequestError('bad-request', `tipo inválido: ${req.kind} (use ${agentChoices()})`)
     if (typeof req.cwd !== 'string' || !req.cwd) throw new RequestError('bad-request', 'cwd obrigatório')
@@ -3227,7 +3231,7 @@ class DaemonImpl implements Daemon {
       cwd,
       args: Array.isArray(req.args) ? req.args.filter((a): a is string => typeof a === 'string') : model && model.agent === req.kind ? sameLeadArgs(model) : [],
       createdAt: new Date().toISOString(),
-      creator: this.creatorOf(req.slotId, door, who),
+      creator: author ? { kind: 'agent', ext: 'app', slotId: author.id, name: author.name } : this.creatorOf(req.slotId, door, who),
       hadConversation: false,
     }
     if (typeof req.name === 'string' && req.name) meta.name = req.name

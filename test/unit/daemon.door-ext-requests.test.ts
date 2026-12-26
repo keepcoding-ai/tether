@@ -8,7 +8,9 @@ import { DaemonError } from '../../src/daemon/client.ts'
 import { DoorHost } from '../../src/daemon/door/host.ts'
 import { DoorError } from '../../src/daemon/door/port.ts'
 import type { ExtRequestContext } from '../../src/daemon/door/types.ts'
+import { DaemonClient } from '../../src/daemon/client.ts'
 import { startDaemon, type Daemon } from '../../src/daemon/server.ts'
+import { appSideOf, beingInApp } from './being-call.ts'
 import { Recorder, removeHome, tempHome, uniquePipe, waitUntil } from './daemon.helpers.ts'
 
 const rejectsWith = (code: string) => (e: unknown): boolean => e instanceof DaemonError && e.code === code
@@ -18,7 +20,7 @@ describe('agent door extension requests (N1d)', () => {
   let daemon: Daemon
   let rec: Recorder
   const logs: string[] = []
-  const door = new DoorHost({ log: (m) => logs.push(m) })
+  const door = new DoorHost({ log: (m) => logs.push(m), beings: true })
   const own = new DisposableStore()
   const other = new DisposableStore()
   const seen: { args: unknown; ctx: ExtRequestContext }[] = []
@@ -53,6 +55,33 @@ describe('agent door extension requests (N1d)', () => {
     assert.deepEqual(seen.at(-1), { args: { n: 41 }, ctx: { client: 'test', conn } })
     assert.deepEqual((await rec.client.request({ t: 'ext-request', ext: 'probe', name: 'later' })).result, [1, 2, 3])
     assert.equal('result' in (await rec.client.request({ t: 'ext-request', ext: 'probe', name: 'nothing' })), false)
+  })
+
+  test('a being that runs a command of the app: the handler and the new slot get its name from the call under way; one that ended, was invented or is of another connection is refused', async () => {
+    const app = await DaemonClient.open(daemon.pipe, 'app')
+    const cwd = home
+    try {
+      const ana = await beingInApp(door, appSideOf(app), 'Ana')
+      const ping = (call?: string, client = app) => client.request({ t: 'ext-request', ext: 'probe', name: 'ping', args: { n: 1 }, ...(call !== undefined ? { call } : {}) })
+      const create = (call?: string) => app.request({ t: 'create', kind: 'shell', cwd, ...(call !== undefined ? { call } : {}) })
+      const { call, value: slot } = await ana.run(async (c) => {
+        await ping(c)
+        await assert.rejects(ping(c, rec.client), rejectsWith('door-denied'), 'another connection')
+        return (await create(c)).slot!
+      })
+      assert.deepEqual(seen.at(-1)!.ctx.by, { id: ana.id, name: 'Ana', being: true })
+      assert.equal(seen.at(-1)!.ctx.client, 'app', 'allowed as the app')
+      assert.deepEqual(slot.creator, { kind: 'agent', ext: 'app', slotId: ana.id, name: 'Ana' })
+      const before = [seen.length, (await app.request({ t: 'list' })).slots!.length]
+      for (const lost of [call, 'inventado', '']) {
+        await assert.rejects(ping(lost), rejectsWith('door-denied'))
+        await assert.rejects(create(lost), rejectsWith('door-denied'))
+      }
+      assert.deepEqual([seen.length, (await app.request({ t: 'list' })).slots!.length], before, 'nothing was done')
+      await ping()
+      assert.equal(seen.at(-1)!.ctx.by, undefined)
+      assert.deepEqual((await create()).slot!.creator, { kind: 'person' })
+    } finally { app.close() }
   })
 
   test('the same name in another extension does not collide; a repeated name in one extension throws', async () => {

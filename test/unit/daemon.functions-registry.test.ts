@@ -80,6 +80,29 @@ describe('the registry of functions', () => {
     assert.deepEqual(await refused, { ok: false, code: 'waiting', message: 'a box is open' })
   })
 
+  test('a call under way says who made it, only on its connection; one that ended or was invented says nobody', async () => {
+    const { functions, calls, offer, answer } = bench()
+    offer([info('command.a')], 1)
+    const being = { id: 'b_1', name: 'Ana' }
+    const agent: FunctionCaller = { verb: { ...caller.verb, state: { slotId: 's1', name: 'Bia' } as SlotState }, by: { slotId: 's1' } }
+    const first = functions.run(agent, 'command.a')
+    const call = calls[0]!.call
+    assert.deepEqual(functions.authorOf(1, call), { id: 's1', name: 'Bia' })
+    for (const [conn, name] of [[2, call], [undefined, call], [1, 'f1'], [1, undefined], [1, 7]] as const) assert.equal(functions.authorOf(conn, name), undefined)
+    answer({ call, ok: true })
+    await first
+    assert.equal(functions.authorOf(1, call), undefined)
+
+    const whole = bench(5_000, () => {}, { reach: { sees: () => true } as unknown as Reach })
+    whole.offer([info('command.a')], 1)
+    const second = whole.functions.run(beingFunctionCaller(being), 'command.a')
+    assert.deepEqual(whole.functions.authorOf(1, whole.calls[0]!.call), { ...being, being: true })
+    assert.notEqual(whole.calls[0]!.call, call, 'no call of one tetherd is ever taken for one of another')
+    whole.functions.connClosed(1)
+    await second
+    assert.equal(whole.functions.authorOf(1, whole.calls[0]!.call), undefined)
+  })
+
   test('the offer ends with its connection: still findable, `no-app` when run, a call under way ends at once; a new connection is not undone by the old one closing', async () => {
     const { functions, offer } = bench()
     offer([info('command.a'), info('command.old')], 1)

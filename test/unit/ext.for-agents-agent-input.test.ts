@@ -11,6 +11,7 @@ const GIVE = 'for-agents.give'
 function setup(choice = 'cancel') {
   const w = windowOf(manifest)
   const writes: unknown[][] = []
+  const gifts: unknown[][] = []
   const boxes: string[] = []
   const dispose = (): void => {}
   const live = new Map([['a1', { slotId: 'a1', name: 'Ana', kind: 'claude', alive: true }], ['old', { slotId: 'old', name: 'Velho', kind: 'claude', alive: false }]])
@@ -20,11 +21,12 @@ function setup(choice = 'cancel') {
     desks: { list: () => [{ id: 'd1', name: 'obra', panes: ['p1'] }], menu: () => ({ dispose }), drawers: () => [] },
     agents: { list: () => [...live.values()], get: (id: string) => live.get(id), nameOf: (id: string) => id, tabMenu: () => ({ dispose }) },
     objects: { entries: () => [], get: () => undefined, set: async (...a: unknown[]) => { writes.push(a.slice(0, 3).concat((a[3] as { owner: string }).owner)) } },
+    daemon: { request: async (...a: unknown[]) => { gifts.push(a) } },
     pick: { list: async () => { boxes.push('pick'); return undefined } },
     dialogs: { ask: async () => { boxes.push('dialog'); return { choice } } },
   } as unknown as TetherUi
   gestures(ui)
-  return { ...w, writes, boxes }
+  return { ...w, writes, gifts, boxes }
 }
 
 test('for-agents.give: with an input the pane or the desk is given and nothing opens; without one, the picker', async () => {
@@ -32,7 +34,9 @@ test('for-agents.give: with an input the pane or the desk is given and nothing o
   assertDeclared(s.info(GIVE), { pane: 'pane', desk: 'desk', to: 'pane' }, 'house')
   assert.deepEqual(resultOf(await s.agent(GIVE, { pane: 'p1', to: 'a1', confirmed: true })), { given: true, kind: 'pane', id: 'p1', to: 'a1' })
   assert.deepEqual(resultOf(await s.agent(GIVE, { desk: 'd1', to: 'a1', confirmed: true })), { given: true, kind: 'desk', id: 'd1', to: 'a1' })
-  assert.deepEqual(s.writes.map(w => [w[0], w[1], w[3]]), [['pane', 'p1', 'a1'], ['desk', 'd1', 'a1']])
+  // Asked of the daemon with its call, which signs it; the app's own write is the person's.
+  assert.deepEqual(s.gifts, [['give', { kind: 'pane', id: 'p1', to: 'a1' }, { call: 'c' }], ['give', { kind: 'desk', id: 'd1', to: 'a1' }, { call: 'c' }]])
+  assert.deepEqual(s.writes, [])
   assert.deepEqual(s.boxes, [])
   await s.person(GIVE)
   assert.deepEqual(s.boxes, ['pick'])
@@ -41,10 +45,10 @@ test('for-agents.give: with an input the pane or the desk is given and nothing o
 test('for-agents.give: without `confirmed` the person is asked, and her answer is the result', async () => {
   const no = setup()
   assert.deepEqual(resultOf(await no.agent(GIVE, { pane: 'p1', to: 'a1' })), { given: false, kind: 'pane', id: 'p1', to: 'a1' })
-  assert.deepEqual([no.boxes, no.writes], [['dialog'], []])
+  assert.deepEqual([no.boxes, no.gifts], [['dialog'], []])
   const yes = setup('give')
   assert.deepEqual(resultOf(await yes.agent(GIVE, { pane: 'p1', to: 'a1' })), { given: true, kind: 'pane', id: 'p1', to: 'a1' })
-  assert.equal(yes.writes.length, 1)
+  assert.equal(yes.gifts.length, 1)
 })
 
 test('for-agents.give: an unknown pane, desk or agent is refused, and so is a gift of two things or of none', async () => {
@@ -56,11 +60,11 @@ test('for-agents.give: an unknown pane, desk or agent is refused, and so is a gi
   assert.match(await fails({ pane: 'p1', to: 'old' }), /no live agent "old"/)
   assert.match(await fails({ pane: 'p1', desk: 'd1', to: 'a1' }), /either/)
   assert.match(await fails({ to: 'a1' }), /either/)
-  assert.deepEqual([s.writes, s.boxes], [[], []])
+  assert.deepEqual([s.writes, s.gifts, s.boxes], [[], [], []])
 })
 
 test('a menu keeps passing the target and the agent as before', async () => {
   const s = setup()
   await s.person(GIVE, { kind: 'pane', id: 'p1', to: 'a1' })
-  assert.deepEqual([s.writes.length, s.boxes], [1, []])
+  assert.deepEqual([s.writes.length, s.gifts, s.boxes], [1, [], []])
 })

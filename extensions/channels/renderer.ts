@@ -62,14 +62,14 @@ export function activate(ui: TetherUi): Disposable[] {
     openSpeech: (channel, seq) => panes.openSpeech(channel, seq),
     openWithQuote: (channel, quote) => panes.openWithQuote(channel, quote),
     peek: (channel, quote) => panes.peek(channel, quote),
-    create: async name => {
-      const r = await createChannel(ui, name)
+    create: async (name, call) => {
+      const r = await createChannel(ui, name, undefined, undefined, call)
       if (!('channel' in r)) return { refusal: refusalWords(r.code) }
       await directory.refresh().catch(() => {})
       return { ok: true, id: r.channel.id }
     },
-    join: async (channelId, agent) => {
-      const r = await joinAgent(ui, channelId, agent)
+    join: async (channelId, agent, call) => {
+      const r = await joinAgent(ui, channelId, agent, call)
       if (!('ok' in r)) return { refusal: refusalWords(r.code) }
       await directory.refresh().catch(() => {})
       return { ok: true }

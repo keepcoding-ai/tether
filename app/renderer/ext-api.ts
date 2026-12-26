@@ -17,7 +17,7 @@ import type { DialogAnswer, DialogSpec } from '../shared/dialog.ts'
 import type { MenuControl } from './menu-control.ts'
 import type { TerminalAppearance } from '../shared/terminal-theme.ts'
 import type { ColorScheme } from '../shared/theme.ts'
-import type { Command, CommandContext, RunSource } from './commands.ts'
+import type { Command, CommandContext, RunContext, RunSource } from './commands.ts'
 import type { Target } from './create.ts'
 import type { FixedBinding, KbCommandInfo, KeybindingsFileInfo } from './keybindings-rules.ts'
 import type { Keybinding, KeyTable } from './shortcuts.ts'
@@ -1224,8 +1224,9 @@ export interface TetherUi {
      * A slot born in `deskId`: by `profileId`, or else the default profile of `kind`. `front` makes it the desk's active
      * tab (the visible desk still does not change). `{ error }`: the message to show (the daemon's, an unknown profile, a
      * refused desk). `ext`: the extensions' options of the new slot (SlotMeta.ext), validated by the daemon.
+     * `call`: the `ctx.call` of the command an agent ran, so that the pane is recorded as made by it.
      */
-    slot(spec: { deskId: string; kind: string; cwd: string; profileId?: string; name?: string; front?: boolean; ext?: SlotCreateExt }): Promise<CreateResult | { error: string }>
+    slot(spec: { deskId: string; kind: string; cwd: string; profileId?: string; name?: string; front?: boolean; ext?: SlotCreateExt; call?: string }): Promise<CreateResult | { error: string }>
     /** An extension's chooser item ('note-new') or 'empty', resolved and placed the same way. undefined: cancelled. */
     item(spec: { deskId: string; itemId: string; cwd: string; destination?: ChooserDestination; front?: boolean }): Promise<CreateResult | { error: string } | undefined>
   }
@@ -1248,7 +1249,8 @@ export interface TetherUi {
   /**
    * This extension's daemon half: `request` asks the handler it registered with `api.requests.handle(name, ...)` and
    * rejects with an `ExtRequestError` (`code`: `unknown-request`, `bad-request`, ...); `onEvent` hears its `api.events.emit`,
-   * across reconnections. The core puts the extension's id on both.
+   * across reconnections. The core puts the extension's id on both. In a command an agent ran, hand its `ctx.call` in the third
+   * argument: the act is recorded as the agent's.
    */
   daemon: ExtDaemon
   /**
@@ -1294,7 +1296,7 @@ export interface TetherUi {
     /** Commands with everything in code (an editor's own actions, registered while it has the focus). */
     register(...commands: Command[]): IDisposable
     /** The handler of a command the manifest declares (`contributes.commands`: title, category, icon, enablement). */
-    registerCommand(id: string, run: (source?: RunSource, arg?: unknown) => unknown): IDisposable
+    registerCommand(id: string, run: (source?: RunSource, arg?: unknown, ctx?: RunContext) => unknown): IDisposable
     /** Every registered command id. */
     ids(): string[]
     /**

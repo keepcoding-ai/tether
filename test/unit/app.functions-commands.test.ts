@@ -76,7 +76,9 @@ test('a command runs with and without arg, as an agent, answers only JSON, and i
   registry.register(cmd('t.arg', { run: (...a) => { seen.push(a); return { n: a[1] } } }), cmd('t.void'), cmd('t.object', { run: () => new Map() }))
   assert.deepEqual(await run('t.arg', { arg: [1] }), { call: 'c', ok: true, output: { outcome: 'ran', result: { n: [1] } } })
   await run('t.arg')
-  assert.deepEqual(seen, [['agent', [1]], ['agent']])
+  assert.deepEqual(seen, [['agent', [1], { call: 'c' }], ['agent', undefined, { call: 'c' }]])
+  await runCommandFunction(registry, { call: 'w1', proof: 'f1', id: 'command.t.arg', input: {} })
+  assert.deepEqual(seen.at(-1)![2], { call: 'f1' }, 'the name tetherd knows, when main gave the call another')
   for (const id of ['t.void', 't.object']) assert.deepEqual(await run(id), { call: 'c', ok: true, output: { outcome: 'ran' } })
   assert.deepEqual(saved, [])
 })
@@ -101,7 +103,7 @@ test('a declared input that comes empty is the gesture of the person: it asks `w
   assert.equal((await off.run('t.in') as { code?: string }).code, 'unavailable')
   await off.run('t.in', { x: 1 })
   await on.run('t.in')
-  assert.deepEqual(seen, [['agent', { x: 1 }], ['agent']])
+  assert.deepEqual(seen, [['agent', { x: 1 }, { call: 'c' }], ['agent', undefined, { call: 'c' }]])
 })
 
 test('one that waits for the person is answered `waiting`', async () => {

@@ -101,8 +101,14 @@ export interface FunctionRefused {
 
 /** Body of the event `function-call`. */
 export interface FunctionCall {
-  /** Names this call in its `function-result`; never reused in one tetherd. */
+  /** Names this call in its `function-result`; never reused, by this tetherd or another. */
   call: string
+  /**
+   * On the way from main to the window, which names the calls again: the name tetherd knows it by. The window hands it back in
+   * `call` of the requests the act makes, so that tetherd records them as the caller's. It proves who acts only while the call
+   * is under way.
+   */
+  proof?: string
   /** The function to run. */
   id: string
   input: Record<string, unknown>

@@ -5985,7 +5985,7 @@ function createBlankDesk(side: 'before' | 'after', relativeTo?: string, opts?: {
  * what an extension's item resolves into (a note file prepared or picked). `undefined` when nothing is to be added (a file dialog cancelled, a note
  * already open and now focused); `{ error }` with the message to show in the chooser.
  */
-async function resolveChoice(choice: Choice, cwd: string, destination?: ChooserDestination, name?: string, ext?: SlotCreateExt, deskId?: string, grid?: Grid): Promise<ChoiceResolution> {
+async function resolveChoice(choice: Choice, cwd: string, destination?: ChooserDestination, name?: string, ext?: SlotCreateExt, deskId?: string, grid?: Grid, call?: string): Promise<ChoiceResolution> {
   if (choice.profile) {
     // "Abrir com ajuste" (chooser-adjust.ts): saved as a new profile first and opened by it, or opened by the profile with
     // the edited args in place of its own for this slot only (`launchArgs`: tetherd keeps the profile's env and engine).
@@ -5999,7 +5999,7 @@ async function resolveChoice(choice: Choice, cwd: string, destination?: ChooserD
       profileId = saved.profile.id
     }
     const once = adjusted && !adjusted.save ? { launchArgs: adjusted.args } : {}
-    const reply = await window.tether.request({ t: 'create', kind: choice.profile.agent, cwd, start: true, profileId, ...once, ...(name ? { name } : {}), ...(ext ? { ext } : {}), ...gridFields(grid) })
+    const reply = await window.tether.request({ t: 'create', kind: choice.profile.agent, cwd, start: true, profileId, ...once, ...(name ? { name } : {}), ...(ext ? { ext } : {}), ...gridFields(grid), ...(call !== undefined ? { call } : {}) })
     if (reply.t === 'error' || !reply.slot) return { error: reply.t === 'error' ? reply.message : 'o daemon não devolveu o slot' }
     await noteHabit(deskId, cwd, profileId)
     recentProfiles = rememberProfile(recentProfiles, profileId)
@@ -6056,7 +6056,7 @@ function placeCreated(r: { options: AddPanelOptions; after?: () => Promise<void>
   return { paneId: panel.id, deskId }
 }
 
-async function createSlotOn(spec: { deskId: string; kind: string; cwd: string; profileId?: string; name?: string; front?: boolean; ext?: SlotCreateExt; where?: { target?: Target; reference?: string } }): Promise<CreateResult | { error: string }> {
+async function createSlotOn(spec: { deskId: string; kind: string; cwd: string; profileId?: string; name?: string; front?: boolean; ext?: SlotCreateExt; where?: { target?: Target; reference?: string }; call?: string }): Promise<CreateResult | { error: string }> {
   const refused = createTargetRefusal(spec.deskId)
   if (refused) return { error: refused }
   // No profile asked: the one the desk's habits suggest (core/desk-habits: its habit, the overall one, the engine's default, its first).
@@ -6069,7 +6069,7 @@ async function createSlotOn(spec: { deskId: string; kind: string; cwd: string; p
   const choice = choiceOf(profile.id, profiles)
   if (!choice) return { error: 'Esse perfil não existe mais.' }
   const name = spec.name?.trim()
-  const r = await resolveChoice(choice, spec.cwd, undefined, name || undefined, spec.ext, spec.deskId, spec.where?.reference || spec.where?.target ? gridBeside(spec.where.reference, spec.where.target) : gridOnDesk(desks.desk(spec.deskId)))
+  const r = await resolveChoice(choice, spec.cwd, undefined, name || undefined, spec.ext, spec.deskId, spec.where?.reference || spec.where?.target ? gridBeside(spec.where.reference, spec.where.target) : gridOnDesk(desks.desk(spec.deskId)), spec.call)
   if (!r) return { error: 'o daemon não devolveu o slot' }
   if ('error' in r) return r
   if (!('options' in r)) return { error: 'o daemon não devolveu o slot' }
@@ -7035,10 +7035,10 @@ async function hibernateOne(id: string, ask = true): Promise<void> {
 }
 
 /** "Duplicar painel" with nothing brought forward and no chooser when tetherd refuses. */
-async function duplicateAside(paneId: string, deskId: string, target: Target): Promise<Placed> {
+async function duplicateAside(paneId: string, deskId: string, target: Target, call?: string): Promise<Placed> {
   const slot = slots.get(paneId)
   if (!slot) return { error: `não há processo na guia ${paneId}` }
-  const reply = await window.tether.request({ ...duplicateRequest(slot, profiles), ...gridFields(gridBeside(paneId, target)) })
+  const reply = await window.tether.request({ ...duplicateRequest(slot, profiles), ...gridFields(gridBeside(paneId, target)), ...(call !== undefined ? { call } : {}) })
   if (reply.t === 'error' || !reply.slot) return { error: reply.t === 'error' ? reply.message : 'o daemon não devolveu o slot' }
   slots.set(reply.slot.slotId, reply.slot)
   return placeCreated({ options: slotPanelOptions(reply.slot) }, deskId, false, { target, reference: paneId })
@@ -7059,11 +7059,11 @@ const commandActs = createCommandActs({
   },
   activeDesk: () => desks.activeDeskId,
   commonDesks: () => desks.commonDesks.length,
-  open: async ({ deskId, cwd, profileId, engine, name, reference, target }) => {
+  open: async ({ deskId, cwd, profileId, engine, name, reference, target, call }) => {
     if (profiles.length === 0) await loadProfiles()
     const kind = engine ?? profiles.find(p => p.id === profileId)?.agent
     if (!kind) return { error: `não há perfil ${profileId}; há: ${profiles.map(p => `${p.id} (${p.name})`).join(', ')}` }
-    return createSlotOn({ deskId, cwd, kind, ...(profileId ? { profileId } : {}), ...(name ? { name } : {}), where: { ...(target ? { target } : {}), ...(reference ? { reference } : {}) } })
+    return createSlotOn({ deskId, cwd, kind, ...(profileId ? { profileId } : {}), ...(name ? { name } : {}), where: { ...(target ? { target } : {}), ...(reference ? { reference } : {}) }, ...(call !== undefined ? { call } : {}) })
   },
   duplicate: duplicateAside,
   settled: settledContent,

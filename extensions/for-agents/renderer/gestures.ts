@@ -3,9 +3,11 @@
 // owner. Each gesture is one write to `objects` (this extension's space), the very value `store.*` of the daemon writes
 // (daemon/ownership.ts): the daemon's reconciler is what acts on the door, from the change event, so a gesture made with the
 // daemon busy is not lost and both sides never decide differently. Nothing here activates a pane or switches a desk, but
-// "Ir para", which is a request to go. The commands (`for-agents.give`, `.take`...) take `{ kind, id }`: with it they act
+// "Ir para", which is a request to go. The gift of an agent that runs the command is no write of the app, whose writes are the
+// person's: the daemon is asked for it, with the call that says who gives (daemon/give-by-command.ts). The commands (`for-agents.give`, `.take`...) take `{ kind, id }`: with it they act
 // there, with no picker for a given `to`; without it they act on the active pane.
 import type { AgentPane } from '../../../app/renderer/agent-panes.ts'
+import type { RunContext } from '../../../app/renderer/commands.ts'
 import type { PaneEmblem, PickItem, TetherUi } from '../../../app/renderer/ext-api.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import { hueOf } from '../../../app/renderer/agent-hue.ts'
@@ -13,6 +15,7 @@ import { identityOf } from '../../../app/renderer/agent-identity-rules.ts'
 import { OBJECT_KEYS, refusesAgentDesk, type Frozen, type Hand, type OwnerId, type Ownership } from '../rules.ts'
 import { effOf, menus, openedPanes, readFacts, type Action, type MenuFacts, type Target } from './menus.ts'
 import { optionalText, textOf, withInput, type AgentInput } from '../../command-input.ts'
+import { GIVE_REQUEST, type GiveArgs } from '../sleep-names.ts'
 import { ownsCount } from './holds.ts'
 import { PICK, closeOpenedDialog, giveDeskDialog, givePaneDialog, revokeDeskDialog, waitingWhat } from './texts.ts'
 import { clockOf, initialOf } from './view-model.ts'
@@ -99,11 +102,12 @@ export function gestures(ui: TetherUi): IDisposable[] {
     recent.length = Math.min(recent.length, MAX_RECENT)
   }
 
-  /** The one write of a gift; an agent desk to an agent that already owns another is refused here (one agent desk per agent). */
-  const give = (t: Target, to: OwnerId): Promise<void> => {
+  /** The one write of a gift; an agent desk to an agent that already owns another is refused here (one agent desk per agent). `ctx`: an agent gives. */
+  const give = async (t: Target, to: OwnerId, ctx?: RunContext): Promise<void> => {
     const f = readFacts(ui)
-    if (t.kind === 'desk' && refusesAgentDesk(f.desks, id => f.deskOwner.get(id), t.id, to)) return Promise.reject(new Error(`${f.nameOf(to)} já tem uma mesa de agente`))
-    return w.give(t, to)
+    if (t.kind === 'desk' && refusesAgentDesk(f.desks, id => f.deskOwner.get(id), t.id, to)) throw new Error(`${f.nameOf(to)} já tem uma mesa de agente`)
+    if (ctx) await ui.daemon.request(GIVE_REQUEST, { kind: t.kind, id: t.id, to } satisfies GiveArgs, { call: ctx.call })
+    else await w.give(t, to)
   }
 
   const deskName = (f: MenuFacts, id: string): string => f.desks.find(d => d.id === id)?.name ?? id
@@ -173,7 +177,7 @@ export function gestures(ui: TetherUi): IDisposable[] {
   }
 
   /** The gift with everything named (an agent's): the picker never opens; the dialog of step 2 does, unless `confirmed`. */
-  async function giveNamed(input: AgentInput): Promise<{ given: boolean; to: OwnerId } & Target> {
+  async function giveNamed(input: AgentInput, ctx?: RunContext): Promise<{ given: boolean; to: OwnerId } & Target> {
     const pane = optionalText(input, 'pane')
     const desk = optionalText(input, 'desk')
     if ((pane === undefined) === (desk === undefined)) throw new Error('give either "pane" or "desk"')
@@ -186,7 +190,7 @@ export function gestures(ui: TetherUi): IDisposable[] {
       const answer = await ui.dialogs.ask(dialogFor(f, t, to))
       if (answer.choice !== 'give') return { given: false, ...t, to }
     }
-    await give(t, to)
+    await give(t, to, ctx)
     return { given: true, ...t, to }
   }
 

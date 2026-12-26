@@ -364,9 +364,9 @@ export type Request =
    * the first instant never writes at a size nobody sees. Absent (or not both positive numbers): the default 120×30, and the
    * pane's first fit resizes it.
    * `sameLeadAs` (Duplicar): the slot whose conductor the new one takes, for `led-claude`, which carries it in its own args
-   * (src/agents/led-claude.ts sameLeadArgs). `args`, when given, win.
+   * (src/agents/led-claude.ts sameLeadArgs). `args`, when given, win. `call`: as in `ext-request`, for the slot's `creator`.
    */
-  | { t: 'create'; id: number; kind: SlotKind; cwd: string; name?: string; args?: string[]; sameLeadAs?: string; start?: boolean; profileId?: string; launchArgs?: string[]; desk?: string; slotId?: string; key?: string; cols?: number; rows?: number; ext?: Record<string, Record<string, boolean | number | string>> }
+  | { t: 'create'; id: number; call?: string; kind: SlotKind; cwd: string; name?: string; args?: string[]; sameLeadAs?: string; start?: boolean; profileId?: string; launchArgs?: string[]; desk?: string; slotId?: string; key?: string; cols?: number; rows?: number; ext?: Record<string, Record<string, boolean | number | string>> }
   /** Start the slot's process: resumes the binding; `choice: 'new'` starts a new session instead. */
   | { t: 'start'; id: number; slotId: string; choice?: 'resume' | 'new' }
   /**
@@ -474,9 +474,10 @@ export type Request =
   | { t: 'object-set'; id: number; ext: string; kind: ObjectKind; objectId: string; key: string; value?: unknown }
   /**
    * Agent door: a request to the daemon half of extension `ext` (its `requests.handle(name, …)`). Reply: `result` (absent
-   * when the handler returned nothing); `unknown-request` when no handler answers that pair.
+   * when the handler returned nothing); `unknown-request` when no handler answers that pair. `call`: the act comes from the
+   * command of that `function-call`, and is recorded as its caller's; `door-denied` when that call is not under way here.
    */
-  | { t: 'ext-request'; id: number; ext: string; name: string; args?: unknown }
+  | { t: 'ext-request'; id: number; ext: string; name: string; args?: unknown; call?: string }
   /**
    * The app shows the person a question only she can answer: until `decision-release` of the same `hold` (a name the client
    * chose, its own), or until this connection closes, no agent acts on the machine (door/decision.ts). `ok` only after what was

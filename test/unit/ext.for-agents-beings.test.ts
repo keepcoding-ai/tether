@@ -22,6 +22,7 @@ import type { VerbCaller, VerbResult } from '../../src/daemon/door/types.ts'
 import type { TetherDaemon } from '../../src/daemon/ext-api.ts'
 import type { SlotMeta } from '../../src/core/event.ts'
 import type { DeskMap, SlotState } from '../../src/daemon/protocol.ts'
+import { appSideOn, beingInApp } from './being-call.ts'
 import { removeHome, tempHome } from './daemon.basics.ts'
 
 interface DeskAnswer { desk: { id: string; name: string } }
@@ -168,6 +169,31 @@ describe('for-agents: a being owns desks and opens panes in them', () => {
     }
     await sleep(60)
     assert.deepEqual(toldTo(ana), [])
+  })
+
+  test('for-agents.give by a being, as a command of the app: given as the person gives, signed and told in its name; her own gesture says her; a call that is over gives nothing', async () => {
+    const app = appSideOn(door, 7)
+    const caio = await beingInApp(door, app, 'Caio')
+    const give = (kind: string, id: string, to: string, call?: string) => app.request({ t: 'ext-request', ext: 'for-agents', name: 'give', args: { kind, id, to }, ...(call !== undefined ? { call } : {}) })
+    await addSlot('pp1', 'shell', 'p1')
+    const { call } = await caio.run((c) => give('desk', 'p1', ana.slotId, c))
+    assert.deepEqual([ownerOf('p1')?.owner, ownerOf('p1')?.givenBy], [ana.slotId, caio.id])
+    await until('the desk is told', () => toldTo(ana).length > 0)
+    assert.match(toldTo(ana)[0]!.body ?? '', /, por Caio/)
+    await caio.run((c) => give('pane', 'pp1', bia.slotId, c))
+    assert.equal(forAgents.store.paneFacts('pp1').owner?.givenBy, caio.id)
+    await until('the pane is told', () => toldTo(bia).length > 0)
+    assert.match(toldTo(bia)[0]!.body ?? '', /^você recebeu a guia .*, por Caio/)
+
+    for (const lost of [call, 'inventado']) await assert.rejects(give('pane', 'pp1', ana.slotId, lost), { code: 'door-denied' })
+    await assert.rejects(give('pane', 'pp1', ana.slotId), /um agente/, 'the person gives by her own gesture')
+    await assert.rejects(caio.run((c) => give('pane', 'pp1', 'nope', c)), /não há agente vivo/)
+    assert.equal(forAgents.store.paneFacts('pp1').owner?.owner, bia.slotId)
+    // The person's gesture: the app's own write.
+    await app.request({ t: 'object-set', ext: 'for-agents', kind: 'pane', objectId: 'pp1', key: 'owner', value: { owner: ana.slotId, since: 'T', givenBy: 'user' } })
+    assert.deepEqual([forAgents.store.paneFacts('pp1').owner?.owner, forAgents.store.paneFacts('pp1').owner?.givenBy], [ana.slotId, 'user'])
+    await until('her gift is told', () => toldTo(ana).length > 1)
+    assert.equal(/, por /.test(toldTo(ana).at(-1)!.body ?? ''), false)
   })
 
   test('rename and close act on its own desk only', async () => {

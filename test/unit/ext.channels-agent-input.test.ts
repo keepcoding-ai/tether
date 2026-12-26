@@ -17,15 +17,18 @@ const sum = (over: Partial<ChannelSummary> & { id: string; name: string }): Chan
 
 function setup(o: { choice?: string; lines?: object[]; pages?: { lines: object[]; more: boolean }[] } = {}) {
   const asked: [string, Record<string, unknown>][] = []
+  /** The call each act was asked with. */
+  const calls: unknown[] = []
   const boxes: string[] = []
   const opened: string[][] = []
   const list = [sum({ id: 'c1', name: 'obra' }), sum({ id: 'c2', name: 'velho', closed: { at: '2026-12-02T10:00:00Z', by: 'user' } as ChannelSummary['closed'] }), sum({ id: 'b1', name: 'todos', kind: 'broadcast' })]
   const pages = [...(o.pages ?? [{ lines: o.lines ?? [], more: false }])]
   const w = windowOf(manifest)
-  const request = async (name: string, args: Record<string, unknown>): Promise<unknown> => {
+  const request = async (name: string, args: Record<string, unknown>, opts?: { call?: string }): Promise<unknown> => {
     if (name === 'members') return { channel: list[0], members: [{ id: 'a1', name: 'ana', by: 'user' }], removed: [] }
     if (name === 'history') return pages.shift()
     asked.push([name, args])
+    calls.push(opts?.call)
     if (args.agent === 'ghost' || args.to === 'ghost') throw Object.assign(new Error('não conheço esse agente'), { code: 'unknown-agent' })
     if (name !== 'create' && !list.some(c => c.id === args.channel)) throw Object.assign(new Error('não existe'), { code: 'unknown-channel' })
     if (name === 'create') return { channel: sum({ id: 'new', name: String(args.name) }) }
@@ -50,7 +53,7 @@ function setup(o: { choice?: string; lines?: object[]; pages?: { lines: object[]
   })
   const pane: string[] = []
   w.commands.register(...paneCommands(ui, () => ({ openPollForm: () => { pane.push('poll') }, reactFocused: (emoji, last) => { pane.push(`react ${emoji} ${last}`) } }), () => list))
-  return { ...w, asked, boxes, opened, pane }
+  return { ...w, asked, calls, boxes, opened, pane }
 }
 
 const ON_AGENT = { channel: 'channel', agent: 'pane' }
@@ -139,6 +142,7 @@ test('channels.poll: opens the poll with the form\'s limits; without an input, t
   assert.deepEqual(s.asked, [['poll', { channel: 'c1', question: 'Vamos?', options: ['sim', 'não'], to: ['a1', 'user'], timeoutMs: 300_000 }]])
   resultOf(await s.agent('channels.poll', { channel: 'b1', question: 'Vamos?', voters: ['a1'] }))
   assert.deepEqual(s.asked[1], ['poll', { channel: 'b1', question: 'Vamos?', timeoutMs: 600_000, target: { plus: ['a1'] } }])
+  assert.deepEqual(s.calls, ['c', 'c'])
   assert.match(failureOf(await s.agent('channels.poll', { channel: 'c1', question: 'Vamos?' })), /voto/)
   assert.match(failureOf(await s.agent('channels.poll', { channel: 'b1', question: 'Vamos?' })), /voters/)
   assert.match(failureOf(await s.agent('channels.poll', { channel: 'nope', question: 'Vamos?', voters: ['a1'] })), /unknown-channel/)
@@ -151,7 +155,7 @@ test('channels.react.last: on the newest speech, pages back; without an input, t
   const s = setup({ pages: [{ lines: [{ seq: 50, kind: 'notice' }], more: true }, { lines: [{ seq: 3, kind: 'message' }, { seq: 4, kind: 'message' }, { seq: 5, kind: 'message', deletedAt: 'T' }], more: false }] })
   assertDeclared(s.info('channels.react.last'), { channel: 'channel' }, 'house')
   assert.deepEqual(resultOf(await s.agent('channels.react.last', { channel: 'c1', reaction: '👍' })), { channel: 'c1', seq: 4, emoji: '👍', changed: true })
-  assert.deepEqual(s.asked, [['react', { channel: 'c1', seq: 4, reaction: '👍' }]])
+  assert.deepEqual([s.asked, s.calls], [[['react', { channel: 'c1', seq: 4, reaction: '👍' }]], ['c']])
   s.person('channels.react.last')
   assert.deepEqual(s.pane, ['react undefined true'])
   assert.match(failureOf(await setup().agent('channels.react.last', { channel: 'c1', reaction: '👍' })), /no recent speech/)

@@ -29,7 +29,8 @@ export interface DeskFacts {
   asleep: boolean
 }
 
-export interface OpenSpec { deskId: string; cwd: string; profileId?: string; engine?: string; name?: string; reference?: string; target?: Target }
+/** `call`: of the command an agent ran (RunContext): the new pane is recorded as that agent's. */
+export interface OpenSpec { deskId: string; cwd: string; profileId?: string; engine?: string; name?: string; reference?: string; target?: Target; call?: string }
 export type Placed = { paneId: string; deskId: string } | { error: string }
 export type DeskPlace = 'left' | 'right' | 'first' | 'last'
 export interface FoundPane { pane: string; title: string; place?: string; ended?: true }
@@ -41,7 +42,7 @@ export interface CommandActsPort {
   /** How many desks of the queue there are, agent desks aside. */
   commonDesks(): number
   open(spec: OpenSpec): Promise<Placed>
-  duplicate(paneId: string, deskId: string, target: Target): Promise<Placed>
+  duplicate(paneId: string, deskId: string, target: Target, call?: string): Promise<Placed>
   /** Whether what is typed in the pane is safe now. */
   settled(paneId: string): Promise<boolean>
   /** Closes with no question. */
@@ -131,7 +132,7 @@ export function createCommandActs(port: CommandActsPort) {
     boxOf(pane: string, box: (id: string) => unknown): unknown { return box(paneOf(pane).id) },
 
     /** `level`: a tab, the edge of a pane's frame, or a new frame at the desk's edge. */
-    async open(ask: OpenAsk, level: Target['level']): Promise<{ pane: string; desk: string }> {
+    async open(ask: OpenAsk, level: Target['level'], call?: string): Promise<{ pane: string; desk: string }> {
       const desk = takesPanes(ask.desk)
       if (!ask.folder) throw missing('the folder it opens in, in `folder`')
       if (!ask.profile && !ask.engine) throw missing('what to open, in `profile` or in `engine`')
@@ -142,15 +143,16 @@ export function createCommandActs(port: CommandActsPort) {
         ...(ask.profile ? { profileId: ask.profile } : {}), ...(ask.engine ? { engine: ask.engine } : {}), ...(ask.name ? { name: ask.name } : {}),
         ...(ask.beside !== undefined ? { reference: ask.beside } : {}),
         ...(level !== 'pane' ? { target: { level, placement: ask.side ?? 'right' } } : {}),
+        ...(call !== undefined ? { call } : {}),
       }))
     },
 
-    async duplicate(ask: { pane?: string; desk?: string }, target: Target): Promise<{ pane: string; desk: string }> {
+    async duplicate(ask: { pane?: string; desk?: string }, target: Target, call?: string): Promise<{ pane: string; desk: string }> {
       const source = paneOf(ask.pane)
       const desk = takesPanes(ask.desk)
       paneIn(source.id, desk)
       if (source.facts.kind === undefined) throw new Error('only an agent or a terminal can be duplicated')
-      return placed(await port.duplicate(source.id, desk, target))
+      return placed(await port.duplicate(source.id, desk, target, call))
     },
 
     async closePane(ask: { pane?: string; stop?: boolean }): Promise<{ closed: boolean; why?: string }> {

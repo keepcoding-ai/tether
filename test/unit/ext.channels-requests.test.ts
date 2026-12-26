@@ -19,6 +19,7 @@ import { startDaemon, type Daemon } from '../../src/daemon/server.ts'
 import { createChannels, type Channels, type ChannelsApi } from '../../extensions/channels/daemon/fanout.ts'
 import { registerChannelRequests } from '../../extensions/channels/daemon/requests.ts'
 import { openStore, PAGE } from '../../extensions/channels/daemon/store.ts'
+import { appSideOf, beingInApp } from './being-call.ts'
 import { removeHome, sleep, tempHome, uniquePipe, waitUntil } from './daemon.helpers.ts'
 
 const AGENT = fileURLToPath(new URL('../fixtures/channels/agent.cjs', import.meta.url))
@@ -68,7 +69,7 @@ describe('channels moderator requests (H4)', () => {
 
   before(async () => {
     home = tempHome()
-    door = new DoorHost({ log: (m) => logs.push(m) })
+    door = new DoorHost({ log: (m) => logs.push(m), beings: true })
     daemon = await startDaemon({
       home, pipe: uniquePipe(home), memoryIntervalMs: 0, readyFallbackMs: 300, minAgentAgeMs: 0, adapters: { claude: fake }, channelOf: () => undefined, door,
       log: (m) => logs.push(m),
@@ -376,5 +377,59 @@ describe('channels moderator requests (H4)', () => {
     } finally { probe.close() }
     assert.equal(ch.store.get(id)!.closed, undefined)
     assert.equal(ch.store.findOpen('x'), undefined)
+  })
+
+  test('a being that runs a command of the app: allowed as the person, recorded and told in its name; her own click still says her; a call that is over is refused', async () => {
+    const ana = await beingInApp(door, appSideOf(app), 'Ana')
+    const as = (name: string, args: object) => ana.run((call) => app.request({ t: 'ext-request', ext: 'channels', name, args, call }).then((r) => r.result as any))
+    const lastLine = async (channel: string) => (await ch.store.history(channel, undefined, 1)).at(-1)!
+    const heard = (text: string) => waitUntil(() => notes(a).some((n) => n.params!.content.includes(text)), 10_000, `"${text}" at a member`)
+    const person = ch.nameOf('user')
+
+    const made = (await as('create', { name: 'do-ser' })).value.channel
+    const cid = made.id as string
+    assert.deepEqual(made.owner, { kind: 'user' }, 'the channel is the person\'s')
+    assert.equal(ch.store.get(cid)!.createdBy, ana.id)
+    assert.equal((await lastLine(cid)).body, 'Ana abriu #do-ser')
+    await as('join', { channel: cid, agent: a })
+    assert.equal(ch.store.get(cid)!.members[a]!.by, ana.id)
+    await heard('você entrou em #do-ser como «dentro-a» (por Ana)')
+    await as('mute', { channel: cid, agent: a })
+    assert.equal(ch.store.get(cid)!.members[a]!.muted!.by, ana.id)
+    await heard('você foi calado em #do-ser por Ana')
+    await as('unmute', { channel: cid, agent: a })
+    assert.deepEqual((await lastLine(cid)).event, { type: 'unmute', who: a, by: ana.id })
+    await as('deafen', { channel: cid, agent: a })
+    assert.equal(ch.store.get(cid)!.members[a]!.deafened!.by, ana.id)
+    await as('undeafen', { channel: cid, agent: a })
+    await as('rename', { channel: cid, name: 'do-ser-2' })
+    await heard('#do-ser agora é #do-ser-2, por Ana')
+
+    const seq = (await ask(app, 'say', { channel: cid, text: 'e aí' })).line.seq
+    await as('react', { channel: cid, seq, reaction: 'agree' })
+    await ask(app, 'react', { channel: cid, seq, reaction: 'agree' })
+    assert.deepEqual((await ask(app, 'history', { channel: cid })).reactions[0].tallies[0].by, [{ id: ana.id, name: 'Ana' }, { id: 'user', name: person }], 'two reactors, not one')
+    const poll = (await as('poll', { channel: cid, question: 'Vamos?' })).value
+    assert.deepEqual(poll.poll.author, { id: ana.id, name: 'Ana' })
+
+    await as('give', { channel: cid, to: b })
+    assert.equal(ch.store.get(cid)!.members[b]!.by, ana.id)
+    assert.equal((await lastLine(cid)).event!.by, ana.id)
+    await as('remove', { channel: cid, agent: b })
+    assert.equal((await ch.store.history(cid, undefined, 5)).find((l) => l.event?.type === 'remove')!.event!.by, ana.id)
+
+    const { call } = await as('close', { channel: cid })
+    assert.equal(ch.store.get(cid)!.closed!.by, ana.id)
+    assert.deepEqual([(await lastLine(cid)).body, (await lastLine(cid)).event], ['#do-ser-2 foi encerrado por Ana', { type: 'close', by: ana.id }])
+    await heard('#do-ser-2 foi encerrado por Ana')
+    await as('reopen', { channel: cid })
+    await heard('#do-ser-2 foi reaberto por Ana')
+
+    for (const lost of [call, 'inventado']) await assert.rejects(app.request({ t: 'ext-request', ext: 'channels', name: 'close', args: { channel: cid }, call: lost }), rejectsWith('door-denied'))
+    assert.equal(ch.store.get(cid)!.closed, undefined)
+    await ask(app, 'close', { channel: cid })
+    assert.equal(ch.store.get(cid)!.closed!.by, 'user')
+    assert.equal((await lastLine(cid)).body, `#do-ser-2 foi encerrado por ${person}`)
+    await heard(`#do-ser-2 foi encerrado por ${person}`)
   })
 })

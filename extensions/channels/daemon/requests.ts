@@ -20,7 +20,7 @@ import { deskOwnerFeed, type DeskOwnerFeed } from '../../for-agents/desk-owners.
 import { isNumberName, isOutOfReserve, NUMBER_NAME_TEXT, pinViewOf, readersOf, REACTION_WINDOW, sumReactions, USER, type Channel, type PinView, type ChannelId, type Line, type OpenPoll, type PollResult, type ReactionTally } from '../rules.ts'
 import { refusalText, type FileRefusal } from '../attachments.ts'
 import type { PersonInterrupted } from '../../for-agents/daemon/interrupt-act.ts'
-import { TO_PERSON, type Channels, type Outcome } from './fanout.ts'
+import { TO_PERSON, type ActVia, type Channels, type Outcome } from './fanout.ts'
 import { onlyRemoteUploads, parseSources } from './files.ts'
 import { allMarks, pendingOf } from './marks.ts'
 import { PAGE } from './store.ts'
@@ -260,9 +260,11 @@ export function registerChannelRequests(
   const reader = (ctx: ExtRequestContext): void => {
     if (ctx.client !== 'app' && ctx.client !== 'remote') throw refuse('not-moderator', 'só a pessoa (no app ou de longe) lê o canal inteiro; um agente lê pelo channels read')
   }
-  const manager = (ctx: ExtRequestContext): { fromAfar?: true } => {
+  /** What the pipe says of the person's act, for the fan-out: from a device, and the agent that did it by a command of the app. */
+  const via = (ctx: ExtRequestContext): ActVia => ({ ...(ctx.client === 'remote' ? { fromAfar: true } : {}), ...(ctx.by ? { by: { id: ctx.by.id, name: ctx.by.name } } : {}) })
+  const manager = (ctx: ExtRequestContext): ActVia => {
     if (ctx.client !== 'app' && ctx.client !== 'remote') throw refuse('not-moderator', 'só a pessoa (no app ou de longe) gere o canal')
-    return ctx.client === 'remote' ? { fromAfar: true } : {}
+    return via(ctx)
   }
   const channelOf = (c: Channels, a: Record<string, unknown>): Channel => {
     const ch = c.store.get(text(a, 'channel'))
@@ -352,7 +354,7 @@ export function registerChannelRequests(
         question, ...(options?.length ? { options } : {}), ...(to ? { to } : {}), ...(timeoutMs !== undefined ? { timeoutMs } : {}),
         ...(a.target !== undefined ? { target: a.target as never } : {}),
         ...(a.mode !== undefined ? { mode: a.mode as 'closed' | 'open' } : {}),
-        ...(ctx.client === 'remote' ? { fromAfar: true } : {}),
+        ...via(ctx),
       }))
       return { seq: r.line.seq, poll: openView(r.poll), closesAt: r.poll.closesAt, deaf: r.deaf.map((d) => ({ id: d.id, name: d.name, why: d.why })) }
     }],
@@ -388,7 +390,7 @@ export function registerChannelRequests(
       const seq = int(a, 'seq')
       if (seq === undefined) throw refuse('bad-request', 'o argumento seq é um inteiro')
       if (a.remove !== undefined && typeof a.remove !== 'boolean') throw refuse('bad-request', 'o argumento remove é verdadeiro ou falso')
-      const r = done(await c.react(USER, ch.id, { seq, reaction: text(a, 'reaction'), ...(a.remove === true ? { remove: true } : {}) }))
+      const r = done(await c.react(USER, ch.id, { seq, reaction: text(a, 'reaction'), ...(a.remove === true ? { remove: true } : {}), ...via(ctx) }))
       return { changed: r.changed, emoji: r.reaction.emoji, ...(r.reaction.name ? { name: r.reaction.name } : {}) }
     }],
 
@@ -482,7 +484,7 @@ export function registerChannelRequests(
       if (ctx.client !== 'app') throw refuse('not-moderator', 'só a pessoa, no app, cala o canal inteiro')
       const ch = channelOf(c, a)
       if (typeof a.on !== 'boolean') throw refuse('bad-request', 'o argumento on é verdadeiro ou falso')
-      const r = done(await c.quiet(USER, ch.id, a.on))
+      const r = done(await c.quiet(USER, ch.id, a.on, via(ctx)))
       return { channel: summaryOf(r.channel), already: !r.changed }
     }],
 
@@ -511,7 +513,7 @@ export function registerChannelRequests(
         else answer.skipped.push({ id, name: c.nameOf(id), reason: r.state === 'refused' ? r.reason : r.state })
       }
       if (answer.interrupted.length > 0) {
-        const r = await c.interrupted(USER, ch.id, answer.interrupted.map((x) => x.id))
+        const r = await c.interrupted(USER, ch.id, answer.interrupted.map((x) => x.id), via(ctx))
         if (r.ok) answer.seq = r.line.seq
       }
       return answer
@@ -536,14 +538,14 @@ export function registerChannelRequests(
     ['deafen', async (c, a, ctx) => {
       if (ctx.client !== 'app') throw refuse('not-moderator', 'só a pessoa, no app, tira um agente da conversa')
       const ch = channelOf(c, a)
-      const r = done(await c.deafen(USER, ch.id, agentOf(a)))
+      const r = done(await c.deafen(USER, ch.id, agentOf(a), via(ctx)))
       return { channel: summaryOf(r.channel), already: !r.changed }
     }],
 
     ['undeafen', async (c, a, ctx) => {
       if (ctx.client !== 'app') throw refuse('not-moderator', 'só a pessoa, no app, chama um agente de volta à conversa')
       const ch = channelOf(c, a)
-      const r = done(await c.undeafen(USER, ch.id, agentOf(a)))
+      const r = done(await c.undeafen(USER, ch.id, agentOf(a), via(ctx)))
       return { channel: summaryOf(r.channel), already: !r.changed, ...(r.gap !== undefined ? { gap: r.gap } : {}) }
     }],
 
