@@ -6,6 +6,7 @@ import { codexConductor, sendChunks } from '../../extensions/conductor-codex/con
 import { manifest } from '../../extensions/conductor-codex/daemon.ts'
 import { alnum, composerDraft, echoedAbove, readCodexScreen } from '../../extensions/conductor-codex/screen.ts'
 import type { ConductorContext, ScreenText } from '../../extensions/for-agents/conductor-api.ts'
+import type { OpeningWatch } from '../../extensions/for-agents/opening.ts'
 import type { SlotState } from '../../src/daemon/protocol.ts'
 
 const WORK = 'D:\\bench\\work'
@@ -132,6 +133,13 @@ function fakeCtx(screens: string[][], files: Record<string, string> = {}, turn?:
   }
   return { ctx, writes, keys }
 }
+/** An opening whose time passes by itself, watched until `ms`: what it told, and how it ended. */
+function watched(ms: number): { watch: OpeningWatch; told: string[][] } {
+  let t = 0
+  const told: string[][] = []
+  return { told, watch: { clock: { now: () => t, sleep: async (n) => { t += n } }, stopped: () => t > ms, standing: (rows) => { told.push(rows) } } }
+}
+
 const codeOf = async (p: Promise<unknown>): Promise<string | undefined> => p.then(() => undefined, (e: { code?: string }) => e.code)
 
 describe('conductor-codex: the acts', () => {
@@ -353,6 +361,17 @@ describe('conductor-codex: the acts', () => {
     const g = fakeCtx([FRESH])
     await codexConductor.boot!(g.ctx)
     assert.deepEqual(g.keys, [])
+  })
+
+  test('boot: the folder trust is not its to answer: no key, told once, still waiting past 90 s, and the composer ends it', async () => {
+    const TRUST = ['> You are in C:\\work', '', '  Do you trust the contents of this directory?', '', '› 1. Yes, continue', '  2. No, quit', '', '  Press enter to continue']
+    const f = fakeCtx([TRUST, FRESH])
+    const { watch, told } = watched(200_000)
+    assert.equal(await codexConductor.boot!(f.ctx, watch), 'stopped')
+    assert.deepEqual(f.keys, [])
+    assert.equal(told.length, 1)
+    await f.ctx.keys(['enter'])
+    assert.equal(await codexConductor.boot!(f.ctx), 'prompt')
   })
 
   test('lastAnswer: the file of the pane that the notify reporter wrote; `at` is its ts, `turn` its turnId', async () => {

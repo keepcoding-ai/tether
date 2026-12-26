@@ -12,6 +12,7 @@ import type { AgentContribution } from '../../src/agents/registry.ts'
 import type { DaemonIo } from '../../src/daemon/ext-api.ts'
 import type { KeyName, VerbResult } from '../../src/daemon/door/types.ts'
 import type { SlotState } from '../../src/daemon/protocol.ts'
+import type { OpeningEnd, OpeningWatch } from './opening.ts'
 import type { CapabilityId } from './rules.ts'
 
 export interface ConductorTarget {
@@ -191,7 +192,12 @@ export interface Conductor {
   watch?: boolean
   /** Every act is optional: a missing one falls to the next conductor of the chain, or answers `unsupported`. */
   launchArgs?(req: { model?: string; effort?: string; cwd: string }): Proven<string[]>
-  boot?(ctx: ConductorContext): Promise<void>
+  /**
+   * Waits for the prompt of a pane just opened, answering only the first-open dialogs that are the engine's to answer. Built with
+   * `untilPrompt` (opening.ts): it never gives up, and says `prompt` only when the prompt was seen, because what waits for the
+   * pane is typed then.
+   */
+  boot?(ctx: ConductorContext, watch?: OpeningWatch): Promise<OpeningEnd>
   send?(ctx: ConductorContext, text: string): Promise<Proven<void>>
   /**
    * Sends the engine's interrupt. A conductor that can see the agent stop waits what the engine needs, rereads

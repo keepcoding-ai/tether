@@ -1,10 +1,9 @@
 // `agents open`: a new pane in one of the owner's desks. It is born by `slots.create({ desk, onBehalfOf })`: the pane enters
 // inactive (it never takes the front) and, being in a desk of the owner, is commanded by inheritance with no data of its own.
 // The launch arguments come from the engine's conductor (`model` and `effort` included). The first-open dialogs are the conductor's
-// `boot`, run in the background: the verb does not wait for the agent to come up. While the boot runs, the pane's delivery is
-// claimed: a dialog (Claude's folder trust) shows no turn and no card to the door, so a queued message would be typed into the
-// dialog, its text lost and its Enter taken as the dialog's answer. `brief` is a `send` queued right after, and goes first once
-// the boot ends (the queue keeps its order).
+// `boot`, run in the background (../opening.ts): the verb does not wait for the agent to come up, and until its prompt is seen
+// nothing is typed into the pane. `brief` is a `send` queued right after, and goes first once the prompt is there (the queue
+// keeps its order).
 import { suggestFolder, suggestProfile } from '../../../../src/core/desk-habits.ts'
 import { slotTitle } from '../../../../app/shared/agent-info.ts'
 import type { VerbCaller } from '../../../../src/daemon/ext-api.ts'
@@ -12,7 +11,6 @@ import type { DeskMapDesk, SlotKind, SlotState } from '../../../../src/daemon/pr
 import { conductorRegistry, type ConductorTarget } from '../../conductor-api.ts'
 import { EXT_ID as COMPUTER_EXT } from '../../../computer/manifest.ts'
 import { PROFILE_OPTION as COMPUTER_OPTION } from '../../../computer/rules.ts'
-import { buildContext } from '../context.ts'
 import { deskCapOn, ok, optString, outside, refuse, touch, wantString, type VerbDef, type VerbDeps } from './common.ts'
 import { desksOfBeing, firstDesk } from './desks.ts'
 import { deliverAsOwner } from './send.ts'
@@ -128,20 +126,14 @@ export const openVerb: VerbDef = {
     deps.api.desks.noteHabit(deskId, { folder: cwd, ...(profile ? { profileId: profile } : {}) })
     touch(deps, paneId, owner, 'open')
 
-    // First-open dialogs: the conductor's, in the background (the agent is not up yet).
+    // The wait for the prompt outlives the call, so it does not run in a being's scope.
     const target: ConductorTarget = { paneId, type: 'terminal', slot }
     const booter = conductorRegistry.pick(target, 'boot')
-    if (booter) {
-      // The boot outlives the call, so it does not run in a being's scope.
-      outside(deps, () => {
-        const claim = deps.api.delivery.claim(paneId, 'abertura da guia (diálogos da primeira vez)')
-        booter.boot!(buildContext(deps, owner, target))
-          .catch((e: unknown) => deps.api.log(`boot de ${paneId} falhou: ${(e as Error).message}`))
-          // `true`: the boot may have answered a dialog, so the pane settles before the first delivery is typed.
-          .finally(() => claim.release(true))
-      })
+    const opening = booter && outside(deps, () => deps.openings?.start(deps, { owner, slot, target, conductor: booter, deskId }))
+    if (brief) {
+      const sent = await deliverAsOwner(deps, caller, paneId, brief)
+      if (sent.state === 'queued') opening?.brief(String(sent.id))
     }
-    if (brief) await deliverAsOwner(deps, caller, paneId, brief)
     return ok(`Guia ${slotTitle(slot)} aberta (${paneId}).`, { pane: paneId, state: slot.status, proven }, proven)
   },
 }

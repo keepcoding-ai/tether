@@ -4,8 +4,8 @@
 // and the same permission card, whose digit acts with no Enter. What differs is in screen.ts. Nothing here was run against a real
 // Hands: every act is `proven: false` until a capture proves it.
 // The last answer is not read: the Hands' sessions live on the server (src/agents/hands.ts), there is no local session file.
-import type { SlotState } from '../../src/daemon/protocol.ts'
 import { ConductError, type Conductor, type ConductorContext, type ConductorTarget, type Detected, type Proven } from '../for-agents/conductor-api.ts'
+import { untilPrompt, type OpeningEnd, type OpeningWatch } from '../for-agents/opening.ts'
 import { readHandsScreen, type CardSeen, type ParsedOption, type Seen } from './screen.ts'
 
 export const HANDS_CONDUCTOR_ID = 'hands'
@@ -14,15 +14,13 @@ const PASTE_START = '\x1b[200~'
 const PASTE_END = '\x1b[201~'
 const CTRL_U = '\x15'
 const ENTER_DELAY_MS = 130
-const BOOT_MAX_MS = 90_000
-const BOOT_POLL_MS = 300
+const BOOT_ANSWER_MS = 1000
 const INTERRUPT_POLL_MS = 250
 const INTERRUPT_MAX_MS = 6000
 /** "Yes, and don’t ask again for: …" and "Yes, allow all edits … during this session": what `answer always` means on a card. */
 const ALWAYS_LABEL = /^Yes, (?:and don.t ask again|allow all\b|allow reading)/i
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
-const asConduct = (e: unknown): e is ConductError => e instanceof ConductError
 
 async function seeScreen(ctx: ConductorContext): Promise<Seen> {
   return readHandsScreen((await ctx.screen()).screen)
@@ -86,33 +84,19 @@ export const handsConductor: Conductor = {
   /**
    * Waits for the composer. The host choice is the person's, always. The bypass warning is accepted only on a guia the person
    * launched with permissions released (`slot.unsafe`): Down then Enter (the refusal is the first row, so a miss lands on a
-   * refusal, never on an acceptance by accident). Ends with the composer, the slot's end, or after BOOT_MAX_MS.
+   * refusal, never on an acceptance by accident).
    */
-  async boot(ctx: ConductorContext): Promise<void> {
-    const deadline = Date.now() + BOOT_MAX_MS
+  boot(ctx: ConductorContext, watch?: OpeningWatch): Promise<OpeningEnd> {
     let accepted = false
-    while (Date.now() < deadline) {
-      const slot: SlotState | undefined = ctx.slot()
-      if (!slot || slot.status === 'exited' || slot.status === 'error') return
-      const seen = await seeScreen(ctx)
-      if (seen.kind === 'dialog') {
-        if (seen.dialog === 'host') { ctx.log('boot: a escolha do host fica para a pessoa'); return }
-        if (!slot.unsafe) { ctx.log('boot: o aviso de bypass numa guia que não é liberada; fica para a pessoa'); return }
-        if (!accepted) {
-          try {
-            await ctx.keys(['down', 'enter'], { gapMs: 150 })
-            accepted = true
-            ctx.log('boot: aviso de bypass aceito')
-            await sleep(1000)
-          } catch (e) {
-            // The pane is not in the owner's desk yet (the app adds it a moment after `open`): try again.
-            if (!(asConduct(e) && e.code === 'not-commanded')) throw e
-          }
-        }
-      } else if (seen.kind === 'idle' || seen.kind === 'busy') return
-      await sleep(BOOT_POLL_MS)
-    }
-    ctx.log('boot: o prompt não apareceu a tempo')
+    return untilPrompt(ctx, async ({ screen }, slot) => {
+      const seen = readHandsScreen(screen)
+      if (seen.kind === 'idle' || seen.kind === 'busy') return 'prompt'
+      if (seen.kind !== 'dialog' || seen.dialog !== 'bypass' || !slot.unsafe || accepted) return undefined
+      await ctx.keys(['down', 'enter'], { gapMs: 150 })
+      accepted = true
+      ctx.log('boot: aviso de bypass aceito')
+      return { waitMs: BOOT_ANSWER_MS }
+    }, watch)
   },
 
   async send(ctx: ConductorContext, text: string): Promise<Proven<void>> {

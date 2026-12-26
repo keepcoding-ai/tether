@@ -12,6 +12,7 @@ import { markBeing } from './daemon/owner.ts'
 import { OwnershipStore, takesByTyping } from './daemon/ownership.ts'
 import { Reconciler } from './daemon/reconcile.ts'
 import { WriteGate } from './daemon/guard.ts'
+import type { OpeningClock } from './opening.ts'
 import { bindDeskOwners } from './desk-owners.ts'
 import { OBJECT_KEYS, type BeingMark, type Ownership } from './rules.ts'
 import { registerDenyOnScreen } from './daemon/deny-on-screen.ts'
@@ -39,9 +40,9 @@ export interface ForAgentsDaemon {
 
 /**
  * Builds the pieces and hooks them to the door. The listeners land in the extension's store (the door's `own`); the
- * returned disposable undoes the door's state, and runs after them (it is added last).
+ * returned disposable undoes the door's state, and runs after them (it is added last). `openingClock`: a test's clock.
  */
-export function wire(api: TetherDaemon): { forAgents: ForAgentsDaemon; disposables: IDisposable[] } {
+export function wire(api: TetherDaemon, opts: { openingClock?: OpeningClock } = {}): { forAgents: ForAgentsDaemon; disposables: IDisposable[] } {
   const store = new OwnershipStore(api.objects, api.desks, undefined, (m) => api.log(m), api.reach)
   const reconciler = new Reconciler({ slots: api.slots, attention: api.attention, desks: api.desks, store, log: (m) => api.log(m), ready: () => Promise.all([api.objects.ready, api.desks.ready]) })
   const gate = new WriteGate(store, api.slots)
@@ -72,7 +73,7 @@ export function wire(api: TetherDaemon): { forAgents: ForAgentsDaemon; disposabl
     api.onSlot((ev) => { if (ev.kind === 'removed') forgotten(ev.slot.slotId, slotTitle(ev.slot)) }),
     // Before the notices: a hand given back by a request leaves its reason for the hand notice in the same change event.
     ...registerWithYou(api, withYou),
-    ...registerVerbs(api, { store, gate, withYou }),
+    ...registerVerbs(api, { store, gate, withYou, ...opts }),
     ...registerNotices(api, { store, gate, handReason: (id) => withYou.takeReason(id) }),
     ...registerDenyOnScreen(api, { store }),
     ...registerWatch(api, { store, gate, reconciler }),
