@@ -89,8 +89,11 @@ export interface NoteHost {
   askConflict(panel: NotePanel): Promise<'keep' | 'reload' | 'both' | undefined>
   /** The answer `both`: `text` becomes a new file beside the note, which then shows the disk's. Only a host that offers the answer has it. */
   keepBeside?(panel: NotePanel, text: string): Promise<{ ok: true } | { ok: false; message: string }>
-  /** The missing file of this note is to arrive from another machine: the note waits for it, instead of being an empty one. */
-  awaits?(panel: NotePanel): boolean
+  /**
+   * The missing file of this note is one of those that go between machines: the note says so, instead of being an empty one.
+   * `removed`: it was there, and was removed on some machine. Never rejects.
+   */
+  awaits?(panel: NotePanel): Promise<'removed' | 'waiting'> | undefined
   /** "Salvar como…" did not happen: tells the person why; resolves when it was read. */
   saveAsFailed(reason: string): Promise<void>
   /** The text in the editor changed, finished loading, or the editor went away: a preview of the file follows. */
@@ -339,7 +342,7 @@ export class NotePanel implements IContentRenderer, PaneWork {
   private changingLanguage = false
   private readonly editorHost: HTMLElement
   /** The card over the editor. */
-  private readonly state: { root: HTMLElement; icon: HTMLElement; title: HTMLElement; text: HTMLElement; retry: HTMLButtonElement }
+  private readonly state: { root: HTMLElement; icon: HTMLElement; title: HTMLElement; text: HTMLElement; retry: HTMLButtonElement; begin: HTMLButtonElement }
   /** The rows above the editor. */
   private readonly notices: { conflict: NoticeRow; failure: NoticeRow; band: NoticeRow }
   private bandKey: string | undefined
@@ -356,6 +359,8 @@ export class NotePanel implements IContentRenderer, PaneWork {
   private loading = false
   /** The file is missing and the host awaits it (`NoteHost.awaits`): a card says so and nothing is written. */
   private awaiting = false
+  /** The person chose to begin a note where the file is missing: an empty one, with no card. */
+  private began = false
   /** Shown as an empty note because the file was missing. */
   private fromNothing = false
   /** Asked to look for the file again while it was being read. */
@@ -382,9 +387,12 @@ export class NotePanel implements IContentRenderer, PaneWork {
     const retry = document.createElement('button'); retry.type = 'button'; retry.hidden = true
     retry.textContent = 'Tentar de novo'
     retry.addEventListener('click', () => { void this.load() })
-    card.append(ic, title, text, retry)
+    const begin = document.createElement('button'); begin.type = 'button'; begin.hidden = true
+    begin.textContent = 'Começar uma nota aqui'
+    begin.addEventListener('click', () => { this.began = true; void this.awaitedChanged() })
+    card.append(ic, title, text, retry, begin)
     root.append(card)
-    this.state = { root, icon: ic, title, text, retry }
+    this.state = { root, icon: ic, title, text, retry, begin }
     const notices = document.createElement('div'); notices.className = 'note-notices'
     notices.setAttribute('role', 'status')
     this.notices = { conflict: noticeRow('conflict'), failure: noticeRow('failure'), band: noticeRow('band') }
@@ -1077,19 +1085,25 @@ export class NotePanel implements IContentRenderer, PaneWork {
     this.loading = true
     let path: string
     let r: NoteRead
+    let missing: 'removed' | 'waiting' | undefined
     do { // renamed during the read: the old name's answer (missing, by then) says nothing of this file
       this.lookAgain = false
       path = this.path
       r = await this.readFile(path)
+      const asked = !r.ok && r.missing && !this.began && this.loadedPanel() === undefined ? this.host.awaits?.(this) : undefined
+      missing = asked && await asked
     } while ((path !== this.path || this.lookAgain) && !this.disposed)
     this.loading = false
     if (this.disposed || !this.model) return
     if (this.awaiting) { this.awaiting = false; this.unwatch() }
-    if (!r.ok && r.missing && this.loadedPanel() === undefined && this.host.awaits?.(this)) {
+    if (missing && this.loadedPanel() === undefined) {
       this.awaiting = true
       this.editor?.updateOptions({ readOnly: true })
-      this.showState('clock', 'Esta nota ainda não chegou da outra máquina', 'Ela aparece aqui assim que chegar.')
+      if (missing === 'removed') this.showState('trash', 'Esta nota foi removida', 'Você pode começar outra com o mesmo nome.')
+      else this.showState('clock', 'Esta nota ainda não chegou da outra máquina', 'Se ela vier de lá, aparece aqui sozinha.')
+      this.state.begin.hidden = false
       this.watch()
+      if (this.api) focusIfStillActive(this.api, () => this.focus())
       return
     }
     if (!r.ok && !r.missing) {
@@ -1134,9 +1148,12 @@ export class NotePanel implements IContentRenderer, PaneWork {
     // Opened before the host knew: still empty and untouched, it becomes one that waits.
     const file = this.file
     const untouched = (): boolean => this.loaded && !this.disposed && this.fromNothing && this.file === file && file.panels.size === 1 && this.text === '' && !this.dirty && !file.saving && !file.conflict
-    if (!untouched() || !this.host.awaits?.(this)) return
+    if (!untouched()) return
     const r = await this.readFile(this.path)
-    if (r.ok || !r.missing || !untouched()) return
+    if (!untouched()) return
+    // Its folder may not have been there to be watched when the note was opened.
+    if (r.ok) { this.fromNothing = false; this.unwatch(); this.watch(); return this.onExternalChange() }
+    if (!r.missing || this.began || !this.host.awaits?.(this)) return
     this.loaded = this.fromNothing = false
     this.unwatch()
     // The markdown editor is built over the text read, where its undo history starts.
@@ -1838,6 +1855,7 @@ export class NotePanel implements IContentRenderer, PaneWork {
 
   focus(): void {
     if (!this.state.root.hidden && !this.state.retry.hidden) this.state.retry.focus()
+    else if (!this.state.root.hidden && !this.state.begin.hidden) this.state.begin.focus()
     else if (this.md) this.md.focus()
     else this.editor?.focus()
   }
@@ -1944,6 +1962,7 @@ export class NotePanel implements IContentRenderer, PaneWork {
     this.state.title.textContent = title
     this.state.text.textContent = text
     this.state.retry.hidden = !retry
+    this.state.begin.hidden = true
     this.state.root.hidden = false
     this.strip.setShown(false)
   }

@@ -22,11 +22,11 @@ function client(now: NotesTravel, notes: Note[]) {
   const opened: unknown[] = []
   let settings = (_: { keys: string[] }): void => {}
   let connected = (): void => {}
-  const c = { state: now, answer: undefined as (() => NotesTravel) | undefined }
+  const c = { removed: false, state: now, answer: undefined as (() => NotesTravel) | undefined }
   const none = { dispose() {} }
   const ui = {
     daemon: {
-      request: async (name: string, args?: unknown) => { asked.push({ name, args }); return c.answer && name !== 'travel' ? c.answer() : c.state },
+      request: async (name: string, args?: unknown) => { asked.push({ name, args }); return name === 'travel-path' ? { removed: c.removed } : c.answer && name !== 'travel' ? c.answer() : c.state },
       onEvent: (name: string, l: (p: unknown) => void) => { events.set(name, l); return none }, onConnected: (l: () => void) => { connected = l; return none },
     },
     configuration: { onDidChange: (l: typeof settings) => { settings = l; return none } },
@@ -186,7 +186,7 @@ describe('a note that did not arrive', () => {
   })
 
   test('the watcher alone is enough too', async () => {
-    rig.awaits = () => true
+    rig.awaits = async () => 'waiting'
     const n = await rig.note()
     assert.equal(waits(n), true)
     assert.deepEqual(rig.watched, [rig.path])
@@ -218,6 +218,56 @@ describe('a note that did not arrive', () => {
     typeIn(n, 'novo')
     await pass(3000)
     assert.equal(rig.onDisk, 'novo')
+  })
+
+  for (const removed of [false, true]) test(`"começar uma nota aqui" (${removed ? 'removed' : 'not arrived'}): an empty note, written when she types, and no card again`, async () => {
+    const notes: Note[] = []
+    const w = window(state(), notes)
+    w.c.removed = removed
+    await drain()
+    const n = await rig.note()
+    notes.push(n)
+    assert.ok(covered(n))
+    assert.equal(shownTexts(n)[0], removed ? 'Esta nota foi removida' : TITLE)
+    assert.equal(removed && shownTexts(n).some((t) => t.includes('cheg')), false)
+    shownButton(n, 'Começar uma nota aqui')!.click()
+    await drain()
+    w.events.get('travel')!({})
+    await pass(3000)
+    assert.deepEqual([covered(n), n.isReady, n.text, n.dirty, rig.writes], [false, true, '', false, []])
+    typeIn(n, 'nova')
+    await pass(3000)
+    w.events.get('travel')!({})
+    await drain()
+    assert.deepEqual([rig.onDisk, covered(n), rig.questions.length], ['nova', false, 0])
+  })
+
+  test('begun and still empty when the note arrives: it is shown, with nothing written', async () => {
+    const notes: Note[] = []
+    const w = window(state(), notes)
+    await drain()
+    const n = await rig.note()
+    notes.push(n)
+    shownButton(n, 'Começar uma nota aqui')!.click()
+    await drain()
+    rig.disk.set(rig.path, 'chegou')
+    w.events.get('travel')!({})
+    await drain()
+    assert.deepEqual([covered(n), n.text, n.dirty, rig.writes, rig.questions.length], [false, 'chegou', false, [], 0])
+  })
+
+  test('while it waits it is removed there: the card says so; it comes back: it reads itself', async () => {
+    const notes: Note[] = []
+    const w = window(state(), notes)
+    await drain()
+    const n = await rig.note()
+    notes.push(n)
+    w.c.removed = true
+    w.events.get('travel')!({})
+    await drain()
+    assert.equal(shownTexts(n)[0], 'Esta nota foi removida')
+    await rig.outside(n, 'voltou')
+    assert.deepEqual([covered(n), n.text], [false, 'voltou'])
   })
 
   test('off, asked, another folder in the setting, a project, a file that does not travel: an empty note, as today', async () => {

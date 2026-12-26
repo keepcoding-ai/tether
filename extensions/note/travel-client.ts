@@ -18,8 +18,8 @@ export interface TravelClientDeps {
 export interface TravelClient extends IDisposable {
   /** Whether the note at `path` is one of those that travel. */
   has(path: string): boolean
-  /** Whether the file at `path`, which is not there, is one that comes from another machine. */
-  awaits(path: string): boolean
+  /** What the file at `path`, which is not there, is: `undefined` when it is not one of those that travel. */
+  awaits(path: string): Promise<'removed' | 'waiting'> | undefined
   /** The band of a note that was opened, or has another path. */
   draw(note: OpenNote): void
   keepBeside(path: string, text: string): Promise<{ ok: true } | { ok: false; message: string }>
@@ -76,7 +76,10 @@ export function followTravel(ui: Pick<TetherUi, 'daemon' | 'configuration' | 'op
   }
 
   const has = (path: string): boolean => state?.state === 'on' && !state.elsewhere && plain(path).startsWith(`${plain(state.folder).replace(/\/+$/, '')}/`)
-  const awaits = (path: string): boolean => has(path) && travels(path.replaceAll('\\', '/').slice(state!.folder.replace(/[\\/]+$/, '').length + 1))
+  const awaits = (path: string): Promise<'removed' | 'waiting'> | undefined => {
+    if (!has(path) || !travels(path.replaceAll('\\', '/').slice(state!.folder.replace(/[\\/]+$/, '').length + 1))) return undefined
+    return ui.daemon.request<{ removed: boolean }>('travel-path', { path }).then((r) => (r.removed ? 'removed' : 'waiting'), () => 'waiting')
+  }
   const tell = (name: string, args: unknown): void => { ui.daemon.request(name, args).catch(() => { /* found by the text at the next look */ }) }
 
   const subs = [

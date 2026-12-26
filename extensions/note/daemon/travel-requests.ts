@@ -4,6 +4,7 @@
 //
 //   travel { count? }                    the state (NotesTravel, travel-rules.ts)
 //   travel-look                          the settings changed: "levar" itself is the setting extensions.sync.travelNotes
+//   travel-path { path }                 { removed }: whether the file at `path`, which is not there, is a note removed on some machine
 //   travel-touched                       a file of the folder changed (the app's watcher)
 //   travel-renamed { from, to }          the app gave a note, or a folder of notes, another name
 //   travel-both { note, other }          the editor kept both: `other` has the text that did not stay in `note`
@@ -32,6 +33,7 @@ export function registerTravelRequests(api: Pick<TetherDaemon, 'requests'>, trav
   return [
     on('travel', (a) => travel.state({ count: a.count === true })),
     on('travel-look', () => travel.look()),
+    on('travel-path', async (a) => ({ removed: await travel.removed(path(a, 'path')) })),
     on('travel-touched', () => { travel.touched() }),
     on('travel-renamed', (a) => { travel.renamed(path(a, 'from'), path(a, 'to')) }),
     on('travel-both', (a) => { travel.both(path(a, 'note'), path(a, 'other')) }),

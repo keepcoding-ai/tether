@@ -16,7 +16,8 @@ import type { DaemonIo, DaemonSynced } from '../../../src/daemon/ext-api.ts'
 import { Held, openMirror, type Answer, type Conflict, type Files, type Mirror, type MirrorReport, type State } from '../../../src/daemon/records/mirror.ts'
 import { textIn } from '../../../src/daemon/records/scan.ts'
 import { createHash } from 'node:crypto'
-import { otherVersionOf, SHOWN, type HeldFinding, type HeldNote, type NotesTravel } from '../travel-rules.ts'
+import { mapLimit } from '../../../src/core/limit.ts'
+import { diskPath, nameKey, otherVersionOf, SHOWN, type HeldFinding, type HeldNote, type NotesTravel } from '../travel-rules.ts'
 import { findIn, heldWords } from './held.ts'
 import { FolderAway, idFrom, WorkingNotes, type Unnamed } from './working.ts'
 
@@ -61,6 +62,8 @@ export interface NotesTravelling extends IDisposable {
   state(o?: { count?: boolean }): Promise<NotesTravel>
   /** Something may have changed: a pass after a while of quiet. Costs nothing while the kind is not on. */
   touched(): void
+  /** Whether the file at `path` (absolute), which is not there, is a note removed on some machine, and no other of that name is to come. */
+  removed(path: string): Promise<boolean>
   /** The settings changed, or tetherd started. */
   look(): Promise<NotesTravel>
   /** The app gave a note, or a folder of notes, another name (absolute paths). */
@@ -184,6 +187,31 @@ export function openNotesTravel(d: TravelDeps): NotesTravelling {
     return out
   }
 
+  /** The names that travel, by file, as last read. */
+  const namesRead = new Map<string, { size: number; mtimeMs: number; key?: string; removed: boolean }>()
+  async function removed(path: string): Promise<boolean> {
+    const { state, folder, elsewhere } = d.setting()
+    const name = inside(path)
+    if (state !== 'on' || elsewhere || d.synced === undefined || name === undefined) return false
+    const synced = d.synced
+    const w = open(synced, folder).work
+    await w.load()
+    const here = w.missing(name)
+    if (here === 'coming') return false
+    // Notes this machine never had, and those of before its first pass.
+    const files = (await synced.list('registros')).filter((f) => f.path.endsWith(`/${NAME}`) && !w.has(f.path.split('/')[1]!))
+    await mapLimit(files, 16, async (f) => {
+      const was = namesRead.get(f.path)
+      if (was?.size === f.size && was.mtimeMs === f.mtimeMs) return
+      try {
+        const n = JSON.parse(await synced.readText(f.path)) as { name?: unknown; removed?: unknown }
+        namesRead.set(f.path, { size: f.size, mtimeMs: f.mtimeMs, removed: n.removed !== undefined, ...(typeof n.name === 'string' ? { key: nameKey(diskPath(n.name)) } : {}) })
+      } catch { namesRead.delete(f.path) /* told by the mirror */ }
+    })
+    const same = files.flatMap((f) => { const n = namesRead.get(f.path); return n?.key === nameKey(name) ? [n] : [] })
+    return same.every((n) => n.removed) && (same.length > 0 || here === 'removed')
+  }
+
   // ---- when ----
 
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -236,7 +264,11 @@ export function openNotesTravel(d: TravelDeps): NotesTravelling {
           await w.write(id, to, was, twin === id ? undefined : twin)
         },
         toFiles: (id, state, there) => toFiles(w, id, state, there),
-        fromFiles: (id, files) => fromFiles(id, files),
+        fromFiles: (id, files) => {
+          const s = fromFiles(id, files)
+          if (s === 'removed' && !w.has(id)) brought++
+          return s
+        },
         conflict: (c) => conflict(w, c),
       },
     })
@@ -350,6 +382,7 @@ export function openNotesTravel(d: TravelDeps): NotesTravelling {
   return {
     state,
     touched,
+    removed,
     async look() {
       touched()
       tellNow()

@@ -54,9 +54,11 @@ test('off, asked, on: the start and a save do nothing before "levar"; then the s
 test('only the app asks, and what is wrong is refused in words', async () => {
   const t = tether()
   t.settings.sync = { travel: true, travelNotes: true }
-  for (const name of ['travel', 'travel-look', 'travel-touched', 'travel-held', 'travel-gone', 'travel-merged']) await assert.rejects(t.ask(name, {}, 'remote'), { code: 'not-moderator' })
+  for (const name of ['travel', 'travel-look', 'travel-path', 'travel-touched', 'travel-held', 'travel-gone', 'travel-merged']) await assert.rejects(t.ask(name, {}, 'remote'), { code: 'not-moderator' })
+  await assert.rejects(t.ask('travel-path', { path: 'x.md' }), { code: 'bad-arg' })
   await assert.rejects(t.ask('travel-gone', { say: 'x' }), { code: 'bad-arg' })
   await assert.rejects(t.ask('travel-both', { note: 'a.md', other: 'b.md' }), { code: 'bad-arg' })
   await assert.rejects(t.ask('travel-held', { id: 'x', say: 'carry' }), { code: 'bad-state' })
+  assert.deepEqual(await t.ask('travel-path', { path: join(t.folder, 'x.md') }), { removed: false })
   t.stop()
 })

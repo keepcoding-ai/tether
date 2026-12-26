@@ -149,6 +149,56 @@ describe('removed', () => {
     assert.deepEqual((await a.t.state()).conflicts, [])
   })
 
+  test('what is told of a file that is not there: removed here, removed on another machine, removed before this one ever had it, or neither', async () => {
+    const [a, b] = await two({ 'Aqui.md': '1', 'La.md': '2', 'Fica.md': '3' })
+    const said = async (n: Notas, ...names: string[]): Promise<boolean[]> => Promise.all(names.map((name) => n.t.removed(join(n.folder, name))))
+    await a.remove('Aqui.md')
+    assert.deepEqual(await said(a, 'Aqui.md'), [true], 'before the pass too')
+    await b.remove('La.md')
+    await b.write('v/Nunca.md', '4')
+    await b.rest()
+    await b.remove('v/Nunca.md')
+    await b.rest()
+    const told = a.told.length
+    await rest(a, b)
+    assert.ok(a.told.length > told)
+    assert.deepEqual(await said(a, 'Aqui.md', 'La.md', 'v/nunca.md', 'Ninguem.md'), [true, true, true, false])
+    // A new process, asked before its first pass.
+    a.start()
+    assert.deepEqual(await said(a, 'La.md', 'v/Nunca.md', 'Ninguem.md'), [true, true, false])
+    // Another one of that name is on its way.
+    await b.write('v/Nunca.md', 'de novo')
+    await b.rest()
+    await a.m.arrive(b.m)
+    assert.deepEqual(await said(a, 'v/Nunca.md'), [false])
+    a.setting = { state: 'off', elsewhere: false }
+    assert.deepEqual(await said(a, 'La.md'), [false])
+  })
+
+  test('started again under the name of a removed one: it stays, there too, with the same text or another', async () => {
+    const [a, b] = await two({ 'Um.md': 'texto', 'Dois.md': 'texto dois' })
+    await b.write('Nunca.md', 'texto tres')
+    await b.rest()
+    for (const name of ['Um.md', 'Dois.md', 'Nunca.md']) await b.remove(name)
+    await rest(a, b)
+    assert.deepEqual(await a.all(), {})
+    const again = { 'Dois.md': 'outro', 'Nunca.md': 'texto tres', 'Um.md': 'texto' }
+    for (const [name, text] of Object.entries(again)) await a.write(name, text)
+    await rest(a, b)
+    for (const n of [a, b]) assert.deepEqual(await n.all(), again)
+  })
+
+  test('started here before the other machine\'s note of that name arrives: both stay, each with its text', async () => {
+    const [a, b] = await two()
+    await b.write('Plano.md', 'de b')
+    await b.rest()
+    await a.write('Plano.md', 'começada em a')
+    await rest(a, b)
+    assert.deepEqual(await a.all(), { 'Plano (2).md': 'de b', 'Plano.md': 'começada em a' })
+    assert.deepEqual(await b.all(), { 'Plano (2).md': 'começada em a', 'Plano.md': 'de b' })
+    assert.deepEqual((await a.t.state()).conflicts, [])
+  })
+
   test('a file that comes back under its name is the same note', async () => {
     const [a, b] = await two({ 'Roteiro.md': 'um' })
     await a.remove('Roteiro.md')

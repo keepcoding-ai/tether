@@ -564,7 +564,7 @@ export class Rig {
     getMarkdownMode: () => this.markdownMode, getCodeMode: () => this.codeMode, getModeSwitcher: () => this.modeSwitcher, openLink() {},
     getOutline: () => this.outlineShape, getOutlineSide: () => this.outlineSide,
     getBigHeadings: () => this.bigHeadings, getRichFont: () => this.richFont, getRichWidth: () => this.richWidth, getFitNarrow: () => this.fitNarrow, getCollapseFrontmatter: () => this.collapseFrontmatter,
-    awaits: (n: Note): boolean => this.awaits?.(n.path) ?? false,
+    awaits: (n: Note): Promise<'removed' | 'waiting'> | undefined => this.awaits?.(n.path),
     keepBeside: async (n: Note, text: string): Promise<{ ok: true } | { ok: false; message: string }> => {
       const r = this.onBeside ? await this.onBeside() : { ok: true as const }
       if (r.ok) this.besides.push({ path: n.path, text })
@@ -579,7 +579,7 @@ export class Rig {
   }
 
   /** Which missing files the host awaits (none while unset). */
-  awaits: ((path: string) => boolean) | undefined
+  awaits: ((path: string) => Promise<'removed' | 'waiting'> | undefined) | undefined
 
   /** The files made by "guardar as duas", in order; `onBeside` replaces it while set. */
   readonly besides: { path: string; text: string }[] = []

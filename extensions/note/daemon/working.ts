@@ -77,7 +77,7 @@ export interface WorkingDeps {
 export class WorkingNotes {
   readonly #d: WorkingDeps
   #map = new Map<string, Entry>()
-  #loaded = false
+  #loading: Promise<void> | undefined
   #dirty = false
   /** Every file of the folder at the last look, by name key. */
   #taken = new Map<string, string>()
@@ -97,8 +97,9 @@ export class WorkingNotes {
 
   // ---- the map ----
 
-  async load(): Promise<void> {
-    if (this.#loaded) return
+  /** Once, whoever asks first. */
+  load(): Promise<void> { return this.#loading ??= this.#read().catch((e: unknown) => { this.#loading = undefined; throw e }) }
+  async #read(): Promise<void> {
     const { io, local } = this.#d
     await io.mkdirp(local)
     const text = await io.tryReadText(join(local, 'mapa.json'))
@@ -110,7 +111,6 @@ export class WorkingNotes {
         this.#dirty = true
       } catch { /* empty, or cut short */ }
     }
-    this.#loaded = true
   }
   async #put(id: string, e: Entry | undefined): Promise<void> {
     await this.#d.io.appendText(join(this.#d.local, 'mapa.jsonl'), `${JSON.stringify([id, e ?? null])}\n`)
@@ -151,6 +151,16 @@ export class WorkingNotes {
 
   // ---- what is told ----
 
+  /** What the map knows of a file that is not there: `coming` when it may be written, or asked about. */
+  missing(name: string): 'removed' | 'coming' | undefined {
+    let found: 'removed' | undefined
+    for (const e of this.#map.values()) {
+      if (nameKey(e.disk ?? e.name) !== nameKey(name)) continue
+      // One that was here and is not any more: the next look takes it as removed.
+      if (e.removed || (e.hash !== undefined && !e.gone && !e.coming)) found = 'removed'; else return 'coming'
+    }
+    return found
+  }
   gone(): string[] { return [...this.#map].flatMap(([id, e]) => (e.gone ? [id] : [])) }
   pairs(): { note: VersionRef; other: VersionRef }[] {
     const version = (id: string, e: Entry): VersionRef => ({ ...this.#ref(id, e), hash: e.hash ?? '' })
