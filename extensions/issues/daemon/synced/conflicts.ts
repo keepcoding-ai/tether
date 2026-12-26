@@ -188,6 +188,9 @@ export function openConflicts(o: {
           const text = await readText(one)
           if (text !== undefined && JSON_PART.test(one.path)) highest = Math.max(highest, highestIn(one.path, text))
           if (text === undefined || problemOf(view, files, one.path, text)) { left.push({ lost: one, text }); continue }
+          // The folder was read before what lost was listed. Changed in between, the text in hand may be the very one that lost, and
+          // would settle it as equal, unseen: it waits for the look that change brings.
+          if (await synced.tryReadText(folders.path(id, one.path)) !== files.texts.get(one.path)) { left.push({ lost: one, text }); continue }
           const rule = ruled(one.path, files.texts.get(one.path), text, around(view))
           if (rule.write !== undefined) {
             const parts = new Map([[one.path, rule.write]])

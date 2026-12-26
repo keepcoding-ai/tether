@@ -314,6 +314,21 @@ describe('the choice', () => {
     await even(r)
   })
 
+  test('an arrival between the reading of the folder and the list of what lost: the version that lost is not taken for the one that stands', async () => {
+    const r = await two()
+    await CASES[0]!.a(r); await CASES[0]!.b(r)
+    await r.a.s.dispose()
+    const real = r.ma.restart()
+    let late = false
+    const { s } = openOn(r.ma, { last: 0 }, { hour: 13, synced: { ...real, conflicts: async () => { if (late) { late = false; await r.ma.arrive(r.mb) } return real.conflicts() } } })
+    await s.ready
+    late = true
+    await s.conflicts!(r.id)
+    assert.equal(late, false)
+    await s.arrived()
+    assert.deepEqual(said(await only(s, r.id)), CASES[0]!.fields)
+  })
+
   test('an old whole version keeps what the format promises: ids never given again, and what a newer tether wrote', async () => {
     const r = await two()
     const check = (s: S, text: string, who = ANA) => item(s, r.id, who, { add: { section: 'passlist', under: 'd5', text } })
