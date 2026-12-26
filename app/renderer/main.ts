@@ -129,7 +129,7 @@ import { remeasureTabStrips, repaintPinnedHeads, repaintRequestChips, repaintStr
 import { HEADER_PEEK_OPTIONS, headerPeekOffered, menuPeekRun } from './peek-header-rules.ts'
 import { createKit } from './ext-kit.ts'
 import { liveTypeOf, PaneRegistry, standInTypes, type ClosedEntry, type PaneLayout, type PaneType, type StandInWhy } from './pane-registry.ts'
-import { moveKeepingWork, settleForOwner } from './pane-work.ts'
+import { holdsWork, moveKeepingWork, settleTold } from './pane-work.ts'
 import { createGuideExits, deskUnits, frameUnit, paneUnit, wholeDeskUnit } from './guide-exits.ts'
 import { askName, NAME_FIELD_INPUT_ID } from './name-field.ts'
 import { drawerMoreButton } from './drawer-pill-more.ts'
@@ -1868,19 +1868,32 @@ function isLiveSlot(s: SlotState): boolean {
 async function closeDesk(id: string, decided?: 'move' | 'stop', to?: string): Promise<'unsaved' | undefined> {
   // The last common desk never closes; an agent desk does not count, and always may.
   if (desks.isSystem(id) || !desks.desk(id) || (!desks.isAgent(id) && desks.commonDesks.length <= 1)) return
-  // The desk's pads go with it: their panes are the desk's panes for this question (same dialog, same answers).
-  const deskPads = [...framePads].filter(p => p.deskId === id)
-  // The pads of the desk's panels stay with their panels (which move with the desk, or close with it): they only join the question.
-  const panelPads = [...framePads].filter(p => p.panelId !== undefined && desks.deskOf(p.panelId) === id)
-  // A blank pane holds nothing: a desk with only those closes without asking, like an empty desk.
-  const panes = [...(desks.desk(id)?.panels ?? []), ...deskPads.flatMap(p => p.desk.panels), ...panelPads.flatMap(p => p.desk.panels)].filter(p => !empties.get(p.id)?.blank)
+  const contents = () => {
+    // The desk's pads go with it: their panes are the desk's panes for this question (same dialog, same answers).
+    const deskPads = [...framePads].filter(p => p.deskId === id)
+    // The pads of the desk's panels stay with their panels (which move with the desk, or close with it): they only join the question.
+    const panelPads = [...framePads].filter(p => p.panelId !== undefined && desks.deskOf(p.panelId) === id)
+    // A blank pane holds nothing: a desk with only those closes without asking, like an empty desk.
+    const panes = [...(desks.desk(id)?.panels ?? []), ...deskPads.flatMap(p => p.desk.panels), ...panelPads.flatMap(p => p.desk.panels)].filter(p => !empties.get(p.id)?.blank)
+    return { deskPads, panes }
+  }
+  let { deskPads, panes } = contents()
   if (panes.length > 0) {
-    const neighbour = to ?? neighbourDesk(desks.desks, id)!
-    const states = panes.map(p => slots.get(p.id)).filter((s): s is SlotState => s !== undefined)
     if (decided) {
+      const asked = new Set(panes.map(p => p.id))
       const safe = await Promise.all(panes.map(p => settledContent(p.id)))
       if (safe.includes(false)) return 'unsaved'
+      // The saves may have taken long, and the person went on meanwhile. The desk stays when it is gone from the queue, in
+      // front of her, the last one, has a pane nobody decided to stop, or its panes have nowhere to go.
+      if (!desks.desk(id) || desks.activeDeskId === id || (!desks.isAgent(id) && desks.commonDesks.length <= 1)) return
+      ;({ deskPads, panes } = contents())
+      if (decided === 'stop' && panes.some(p => !asked.has(p.id))) return
+      if (to !== undefined && (!desks.desk(to) || desks.desks.find(d => d.id === to)?.asleep)) return
+      // Typed in one pane while another was being saved.
+      if (panes.some(p => holdsWork(liveTypeOf(paneTypes, p.id)?.work, paneShells.get(p.id)?.content))) return 'unsaved'
     }
+    const neighbour = to ?? neighbourDesk(desks.desks, id)!
+    const states = panes.map(p => slots.get(p.id)).filter((s): s is SlotState => s !== undefined)
     const answer = decided ? { choice: decided } : await askDialog(closeDeskSituation(deskName(id), states, deskName(neighbour)))
     if (answer.choice === 'move' && !decided) {
       if (!(await carryDesk(id, neighbour, deskPads))) return
@@ -6653,16 +6666,12 @@ function closeSlotless(id: string): void {
   if (panel) { closedByPerson.add(id); removeAnyPanel(panel) }
 }
 
-/** How long a pane's content has to be saved; past it the pane stays open and the answer is `unsaved`. */
-const SETTLE_MS = 5_000
-
-/** Whether what is typed in a pane is safe now (saved in time, or nothing to lose), as its type's `work` says (pane-work.ts). */
-async function settledContent(id: string): Promise<boolean> {
-  let timer: ReturnType<typeof setTimeout> | undefined
-  const late = new Promise<boolean>(resolve => { timer = setTimeout(() => resolve(false), SETTLE_MS) })
-  const safe = await Promise.race([settleForOwner(liveTypeOf(paneTypes, id)?.work, paneShells.get(id)?.content), late])
-  clearTimeout(timer)
-  return safe
+/**
+ * Whether what is typed in a pane is safe now (saved, or nothing to lose), as its type's `work` says (pane-work.ts). It waits
+ * for the save to end, whatever it takes: the caller looks again at what it knew before.
+ */
+function settledContent(id: string): Promise<boolean> {
+  return settleTold(liveTypeOf(paneTypes, id)?.work, paneShells.get(id)?.content, text => console.warn(`tether: the save of pane ${id} ${text}`))
 }
 
 /** `closeSlotless` for an owner (the door): the pane's content is saved first, and the pane stays open when it cannot be. */
@@ -8688,7 +8697,8 @@ function activateRendererExtensions(): void {
           if (!desks.isAgent(deskId) && desks.commonDesks.length <= 1) return 'last-desk'
           if (desks.activeDeskId === deskId) return 'in-view'
           if ((await closeDesk(deskId, opts.panes)) === 'unsaved') return 'unsaved'
-          return desks.desks.some(d => d.id === deskId) ? 'refused' : 'closed'
+          if (!desks.desks.some(d => d.id === deskId)) return 'closed'
+          return desks.activeDeskId === deskId ? 'in-view' : 'refused' // she may have come to it during the saves
         },
         agent: {
           create: spec => createAgentDesk(spec.agentName),

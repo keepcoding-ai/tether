@@ -6,6 +6,8 @@
 // What is typed never goes into an id, a label, a log or an error. For the same reason no error of a content is reported
 // from here or from pane-leave.ts: its message could quote the text.
 
+import { tellSlow, type WaitClock } from '../../src/daemon/slow-wait.ts'
+
 /**
  * One thing that would be lost. `id` is stable while the pending content stays the same and changes with it (a field plus a
  * local revision): it is how something new is noticed right before a removal. `label` is short, in Portuguese, without
@@ -140,8 +142,7 @@ export function suspendWork(work: PaneWork | undefined): () => void {
  * Whether an owner (an extension acting for an agent, through the door) may close or move a pane now, with no question:
  * what saves by itself is saved first, then nothing may be pending. The type's declaration is the only source: a type with
  * nothing to lose is safe, and so is one whose instance does not answer yet (no declaration, or `'content'` not implemented
- * by this instance), as before the contract. A doubt (`'unknown'`, a `settle` that fails or throws) is not safe. The caller
- * bounds the wait.
+ * by this instance), as before the contract. A doubt (`'unknown'`, a `settle` that fails or throws) is not safe.
  */
 export async function settleForOwner(declared: PaneWorkDeclaration | undefined, content: unknown): Promise<boolean> {
   if (declared !== 'content') return true
@@ -152,6 +153,20 @@ export async function settleForOwner(declared: PaneWorkDeclaration | undefined, 
   }
   const pending = pendingOf(work)
   return pending !== 'unknown' && pending.length === 0
+}
+
+const pageClock: WaitClock = {
+  now: () => performance.now(),
+  after: (ms, fn) => { const t = setTimeout(fn, ms); return () => { clearTimeout(t) } },
+}
+
+/**
+ * `settleForOwner`, waited for whatever it takes: a slow one is only told (`say` gets the end of a sentence, see `tellSlow`).
+ * What the caller knew before the wait may be other after it.
+ */
+export async function settleTold(declared: PaneWorkDeclaration | undefined, content: unknown, say: (text: string) => void, clock: WaitClock = pageClock): Promise<boolean> {
+  const heard = tellSlow(say, clock)
+  try { return await settleForOwner(declared, content) } finally { heard() }
 }
 
 /**

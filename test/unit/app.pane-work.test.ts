@@ -2,7 +2,7 @@
 // embeds others answers for each one, with its own id, draft and suspension.
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { captureWork, holdsWork, moveKeepingWork, pendingOf, readPending, restoreWork, settleForOwner, sumWork, suspendWork, UNKNOWN_LABEL, workOf, type PaneWork, type PaneWorkDeclaration, type PendingItem } from '../../app/renderer/pane-work.ts'
+import { captureWork, holdsWork, moveKeepingWork, pendingOf, readPending, restoreWork, settleForOwner, settleTold, sumWork, suspendWork, UNKNOWN_LABEL, workOf, type PaneWork, type PaneWorkDeclaration, type PendingItem } from '../../app/renderer/pane-work.ts'
 
 const item = (id: string, movable = true): PendingItem => ({ id, label: `rótulo ${id}`, movable })
 const carrying = { capture: () => 'x', restore: () => true }
@@ -209,6 +209,52 @@ describe('pane work: an owner closing or moving with no question (the type settl
     assert.equal(await settleForOwner('content', { pending: () => [], settle: async () => { throw new Error('x') } }), false)
     assert.equal(await settleForOwner('content', { pending: () => { throw new Error('x') } }), false)
     assert.equal(await settleForOwner('content', { pending: () => [], settle: async () => true }), true)
+  })
+})
+
+describe('pane work: an owner waits for the save to end', () => {
+  /** A save that ends by hand, and a clock moved by hand. */
+  function slow() {
+    let now = 0
+    let timers: { at: number; fn: () => void }[] = []
+    const clock = {
+      now: () => now,
+      after: (ms: number, fn: () => void) => { const t = { at: now + ms, fn }; timers.push(t); return () => { timers = timers.filter(x => x !== t) } },
+    }
+    const pass = async (ms: number): Promise<void> => {
+      const until = now + ms
+      for (let next; (next = timers.filter(t => t.at <= until).sort((a, b) => a.at - b.at)[0]);) { timers = timers.filter(t => t !== next); now = next.at; next.fn() }
+      now = until
+      await new Promise(r => setImmediate(r))
+    }
+    const save = Promise.withResolvers<boolean>()
+    const said: string[] = []
+    let answer: boolean | undefined
+    const done = settleTold('content', { pending: () => [], settle: () => save.promise }, t => said.push(t), clock).then(a => { answer = a })
+    return { pass, save, said, done, answer: () => answer, timers: () => timers.length }
+  }
+
+  test('a save of ten minutes is waited for, told sparsely, and its answer is the one given', async () => {
+    for (const saved of [true, false]) {
+      const s = slow()
+      await s.pass(13_000)
+      assert.deepEqual([s.answer(), s.said], [undefined, []])
+      await s.pass(587_000)
+      assert.equal(s.answer(), undefined)
+      assert.deepEqual(s.said, ['is still waited for after 30 s', 'is still waited for after 330 s'])
+      s.save.resolve(saved)
+      await s.done
+      assert.equal(s.answer(), saved)
+      assert.equal(s.said.at(-1), 'is no longer waited for, after 600 s')
+      assert.equal(s.timers(), 0)
+    }
+  })
+
+  test('a save that breaks ends the wait: not safe, and nothing keeps counting', async () => {
+    const s = slow()
+    s.save.reject(new Error('x'))
+    await s.done
+    assert.deepEqual([s.answer(), s.said, s.timers()], [false, [], 0])
   })
 })
 
