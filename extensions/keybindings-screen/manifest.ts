@@ -5,7 +5,7 @@
 // Ids (commands, pane component, prefix) are already in people's files and never change.
 import type { ExtensionManifest } from '../types.ts'
 import { PERSONS_POWER } from '../command-input.ts'
-import { RECORD_INPUT } from './agent-acts.ts'
+import { RECORD_INPUT } from './record-input.ts'
 import { KEYBINDINGS_SCREEN_LAYOUT } from './layouts.ts'
 
 export const manifest: ExtensionManifest = {
