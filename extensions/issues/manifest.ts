@@ -61,8 +61,8 @@ export const manifest: ExtensionManifest = {
       [TRAVEL_KEY]: {
         type: 'boolean', default: false, order: 1,
         title: 'As issues viajam entre as minhas máquinas',
-        description: 'As issues e os workflows vão para o repositório da sincronização e aparecem nas suas outras máquinas. O registro de hoje fica inteiro nesta máquina, sem mudança. Vale a partir do próximo início do tether: antes de levar qualquer coisa, ele procura segredos nos textos e pergunta a você sobre cada um. Depois de levadas, desligar não traz as issues de volta: o registro novo continua em uso, porque o que foi feito desde então só está nele.',
-        houseEffect: 'From the next start of the tether, every issue and shared workflow of the house is carried to the repository of the sync, and every agent reads and writes them there; turning it off afterwards does not bring them back.',
+        description: 'As issues e os workflows vão para o repositório da sincronização e aparecem nas suas outras máquinas. O registro de hoje fica inteiro nesta máquina, sem mudança. Vale a partir do próximo início do tether: antes de levar qualquer coisa, ele procura segredos nos textos e pergunta a você sobre cada um. Vale também para as suas outras máquinas: cada uma leva as issues dela no próximo início. Depois de levadas, desligar não traz as issues de volta: o registro novo continua em uso, porque o que foi feito desde então só está nele.',
+        houseEffect: 'From the next start of the tether, every issue and shared workflow of the house is carried to the repository of the sync, on her other machines too (each carries its own at its next start), and every agent reads and writes them there; turning it off afterwards does not bring them back.',
       },
     },
     paneTypes: [ISSUE_LAYOUT, WORKFLOW_LAYOUT],
