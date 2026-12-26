@@ -17,6 +17,6 @@ export const manifest: ExtensionManifest = {
   hosts: ['renderer'],
   contributes: {
     paneTypes: [QUICK_ACTIONS_LAYOUT],
-    commands: [{ command: CMD.open, title: 'Ações rápidas…', category: 'Ações rápidas', icon: 'sliders-horizontal' }],
+    commands: [{ command: CMD.open, title: 'Ações rápidas…', category: 'Ações rápidas', icon: 'sliders-horizontal', scope: 'house' }],
   },
 }

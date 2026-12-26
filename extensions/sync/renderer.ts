@@ -10,6 +10,8 @@ import { icon } from '../../app/renderer/icons.ts'
 import { commandFromContribution } from '../../app/renderer/commands.ts'
 import type { IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import { toDisposable } from '../../app/shared/vscode-lifecycle.ts'
+import { withInput } from '../command-input.ts'
+import { syncActs } from './agent-acts.ts'
 import type { SyncChannels } from './ipc.ts'
 import { CMD, STATUS_ID, manifest } from './manifest.ts'
 import { EMPTY_VIEW, URL_PICK, askAfterConnect, connectAvailable, disconnectDialog, failedDialog, keyringOf, looksLikeGitUrl, newPassphraseProblem, nowAvailable, passDoneDialog, passFormOf, passphraseAvailable, passphraseButton, passphraseFlowOf, popoverOf, stateOf, statusVisible, titleOf, urlRow, type PassphraseOp, type PassphraseRequest, type SyncView } from './rules.ts'
@@ -162,16 +164,24 @@ export function activate(ui: TetherUi): IDisposable[] {
     else await ui.dialogs.ask(failedDialog('Não deu para desconectar', r.message))
   }
 
+  const taken = <T extends { ok: true; view: SyncView } | { ok: false }>(r: T): T => { if (r.ok) apply(r.view); return r }
+  const acts = syncActs({
+    view: () => view,
+    connect: async url => taken(await act(() => ipc.invoke('connect', url))),
+    passphrase: async req => taken(await act(() => ipc.invoke('passphrase', req))),
+    askForgot: () => passphrase('forgot'),
+  })
+
   // Each command is shown only when it serves: the manifest's title/category/icon with a `when` over the link's state.
   const declared = (id: string) => manifest.contributes!.commands!.find(c => c.command === id)!
   const commands = ui.commands.register(
-    { ...commandFromContribution(declared(CMD.connect), () => connect()), when: () => connectAvailable(view) },
+    { ...commandFromContribution(declared(CMD.connect), withInput(acts.connect, () => connect())), when: () => connectAvailable(view) },
     { ...commandFromContribution(declared(CMD.now), () => syncNow()), when: () => nowAvailable(view) },
     {
-      ...commandFromContribution(declared(CMD.passphrase), () => {
+      ...commandFromContribution(declared(CMD.passphrase), withInput(acts.passphrase, () => {
         if (view.connected) return passphrase()
         return ui.dialogs.ask(failedDialog('A sincronização está desligada', 'Conecte primeiro a um repositório (Sincronização: Conectar a um repositório…); a senha da sincronização vem logo depois.'))
-      }),
+      })),
       when: () => passphraseAvailable(view),
     },
   )

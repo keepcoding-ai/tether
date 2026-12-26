@@ -20,6 +20,8 @@ import { STATUS_ID as SYNC_STATUS } from '../sync/manifest.ts'
 import { STATUS_ID as BRIDGE_STATUS } from '../web-bridge/manifest.ts'
 import { systemModelOf, type SystemInput, type SystemModel } from './system-rules.ts'
 import type { SystemViewHost } from './renderer/system-view.ts'
+import { withInput } from '../command-input.ts'
+import { createAct } from './agent-create.ts'
 import { createdText, planOf, runPlan, type CreateDraft, type CreateFixed, type CreateState } from './create-rules.ts'
 interface ToastAction { label: string; tip: string; run(): void }
 /** How long a notice stays when nobody is on it. */
@@ -893,7 +895,7 @@ export function activate(ui: TetherUi): Disposable[] {
     ui.commands.registerCommand(CMD.unfoldAll, () => { if (visible()) livePane()?.unfoldAllGroups() }),
     ui.commands.registerCommand(CMD.oneOpen, () => { if (visible()) livePane()?.toggleOneOpen() }),
     // "Regência: Novo…" from the palette: the person asked for the Regency's card, so it comes to view first.
-    ui.commands.registerCommand(CMD.create, () => {
+    ui.commands.registerCommand(CMD.create, withInput(createAct(seams, createCtx), () => {
       const opener = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : undefined
       if (!visible()) ui.desks.reveal(DESK_ID)
       requestAnimationFrame(() => {
@@ -901,7 +903,7 @@ export function activate(ui: TetherUi): Disposable[] {
         if (pane && opener && pane.element.contains(opener)) pane.openCreate({})
         else openCreate({}, () => { if (opener?.isConnected) opener.focus({ preventScroll: true }); else livePane()?.focus() })
       })
-    }),
+    })),
     { dispose: () => card.close(false) },
     { dispose: () => newProcCard.close(false) },
     ui.panes.register({

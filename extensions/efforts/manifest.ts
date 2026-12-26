@@ -50,7 +50,7 @@ export const manifest: ExtensionManifest = {
   requires: ['channels'],
   contributes: {
     paneTypes: [WORKBENCH_LAYOUT, EFFORT_LAYOUT],
-    commands: [{ command: CMD.openWorkbench, title: 'Abrir ou fechar a Bancada', category: WORKBENCH_TITLE, icon: 'squares-four', ignoreRepeat: true }],
+    commands: [{ command: CMD.openWorkbench, title: 'Abrir ou fechar a Bancada', category: WORKBENCH_TITLE, icon: 'squares-four', ignoreRepeat: true, scope: 'house' }],
     panePills: [{ id: WORKBENCH_PILL_ID, title: WORKBENCH_TITLE, icon: 'squares-four', paneId: WORKBENCH_PANE_ID, command: CMD.openWorkbench, after: 'regency.main' }],
   },
 }

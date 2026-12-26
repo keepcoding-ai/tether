@@ -13,7 +13,8 @@ export const manifest: ExtensionManifest = {
   hosts: ['renderer', 'main'],
   contributes: {
     commands: [
-      { command: 'palette.quick-open', title: 'Ir para…', category: 'App', icon: 'magnifying-glass', scope: 'house' },
+      { command: 'palette.quick-open', title: 'Ir para…', category: 'App', icon: 'magnifying-glass', scope: 'house',
+        description: 'It opens the box on the screen that finds a file by its name, in the project of the pane in front and then in the others, or a command after ">". With no box: command.note.open opens a file by its path, and the search of functions finds the function that does the rest.' },
     ],
     keybindings: [
       { key: 'ctrl+p', command: 'palette.quick-open' },

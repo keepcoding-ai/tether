@@ -2,6 +2,7 @@
 // projects. The pad id, the command ids and the replace preview's pane type are in people's layout.json and
 // keybindings.json and never change.
 import type { ExtensionManifest } from '../types.ts'
+import { REPLACE_ALL_INPUT } from './replace-input.ts'
 import { REPLACE_PREVIEW_LAYOUT } from './layouts.ts'
 
 const SEARCH = 'Pesquisar'
@@ -38,25 +39,29 @@ export const manifest: ExtensionManifest = {
       maxResults: { type: 'integer', default: 20000, min: 1, max: 200000, title: 'Máximo de resultados', description: 'A pesquisa para ao chegar a esse número de ocorrências.' },
     },
     commands: [
-      { command: 'search.focus', title: 'Pesquisar nos arquivos', category: SEARCH, icon: 'magnifying-glass' },
-      { command: 'search.refresh', title: 'Atualizar pesquisa', category: SEARCH, icon: 'arrows-clockwise' },
-      { command: 'search.clear', title: 'Limpar resultados da pesquisa', category: SEARCH, icon: 'broom' },
-      { command: 'search.cancel', title: 'Cancelar pesquisa', category: SEARCH, icon: 'stop' },
-      { command: 'search.collapse-all', title: 'Recolher todos os resultados', category: SEARCH, icon: 'arrows-in-line-vertical' },
-      { command: 'search.expand-all', title: 'Expandir todos os resultados', category: SEARCH, icon: 'arrows-out-line-vertical' },
-      { command: 'search.view-as-tree', title: 'Ver resultados como árvore', category: SEARCH, icon: 'tree-view' },
-      { command: 'search.view-as-list', title: 'Ver resultados como lista', category: SEARCH, icon: 'list' },
-      { command: 'search.toggle-details', title: 'Alternar detalhes da pesquisa', category: SEARCH, icon: 'dots-three' },
-      { command: 'search.next-match', title: 'Ir para o próximo resultado da pesquisa', category: SEARCH, icon: 'arrow-down' },
-      { command: 'search.previous-match', title: 'Ir para o resultado anterior da pesquisa', category: SEARCH, icon: 'arrow-up' },
-      { command: 'search.clear-history', title: 'Limpar histórico de pesquisa', category: SEARCH, icon: 'broom' },
+      { command: 'search.focus', title: 'Pesquisar nos arquivos', category: SEARCH, icon: 'magnifying-glass', scope: 'house' },
+      { command: 'search.refresh', title: 'Atualizar pesquisa', category: SEARCH, icon: 'arrows-clockwise', scope: 'house' },
+      { command: 'search.clear', title: 'Limpar resultados da pesquisa', category: SEARCH, icon: 'broom', scope: 'house' },
+      { command: 'search.cancel', title: 'Cancelar pesquisa', category: SEARCH, icon: 'stop', scope: 'house' },
+      { command: 'search.collapse-all', title: 'Recolher todos os resultados', category: SEARCH, icon: 'arrows-in-line-vertical', scope: 'house' },
+      { command: 'search.expand-all', title: 'Expandir todos os resultados', category: SEARCH, icon: 'arrows-out-line-vertical', scope: 'house' },
+      { command: 'search.view-as-tree', title: 'Ver resultados como árvore', category: SEARCH, icon: 'tree-view', scope: 'house' },
+      { command: 'search.view-as-list', title: 'Ver resultados como lista', category: SEARCH, icon: 'list', scope: 'house' },
+      { command: 'search.toggle-details', title: 'Alternar detalhes da pesquisa', category: SEARCH, icon: 'dots-three', scope: 'house' },
+      { command: 'search.next-match', title: 'Ir para o próximo resultado da pesquisa', category: SEARCH, icon: 'arrow-down', scope: 'house' },
+      { command: 'search.previous-match', title: 'Ir para o resultado anterior da pesquisa', category: SEARCH, icon: 'arrow-up', scope: 'house' },
+      { command: 'search.clear-history', title: 'Limpar histórico de pesquisa', category: SEARCH, icon: 'broom', scope: 'house' },
       // No default key: Ctrl+Shift+H belongs to another command of the app.
-      { command: 'search.toggle-replace', title: 'Substituir nos arquivos', category: SEARCH, icon: 'swap' },
-      { command: 'search.replace-all', title: 'Substituir tudo', category: SEARCH, icon: 'swap' },
-      { command: 'search.replace', title: 'Substituir', category: SEARCH, icon: 'swap' },
-      { command: 'search.open-editor', title: 'Abrir novo editor de pesquisa', category: SEARCH, icon: 'file-magnifying-glass' },
-      { command: 'search.editor.rerun', title: 'Pesquisar de novo no editor de pesquisa', category: SEARCH, icon: 'arrows-clockwise' },
-      { command: 'search.editor.go-to-file', title: 'Ir ao arquivo do resultado no editor de pesquisa', category: SEARCH, icon: 'arrow-square-out' },
+      { command: 'search.toggle-replace', title: 'Substituir nos arquivos', category: SEARCH, icon: 'swap', scope: 'house' },
+      {
+        command: 'search.replace-all', title: 'Substituir tudo', category: SEARCH, icon: 'swap', scope: 'house',
+        description: 'Use it to replace a text in the files of the open projects, whatever the search pad shows. It answers what changed and which files were left whole, with why; `limitHit` says that there may be more to find.',
+        input: REPLACE_ALL_INPUT,
+      },
+      { command: 'search.replace', title: 'Substituir', category: SEARCH, icon: 'swap', scope: 'house' },
+      { command: 'search.open-editor', title: 'Abrir novo editor de pesquisa', category: SEARCH, icon: 'file-magnifying-glass', scope: 'house' },
+      { command: 'search.editor.rerun', title: 'Pesquisar de novo no editor de pesquisa', category: SEARCH, icon: 'arrows-clockwise', scope: 'house' },
+      { command: 'search.editor.go-to-file', title: 'Ir ao arquivo do resultado no editor de pesquisa', category: SEARCH, icon: 'arrow-square-out', scope: 'house' },
     ],
     keybindings: [
       { key: 'ctrl+shift+f', command: 'search.focus' },

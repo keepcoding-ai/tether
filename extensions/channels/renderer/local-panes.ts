@@ -9,7 +9,7 @@ import type { TargetState } from '../rules.ts'
 import type { ChannelSummary } from '../daemon/requests.ts'
 import type { ChannelsIpc } from '../ipc.ts'
 import { CHANNEL_COMPONENT, CHANNEL_PANE_PREFIX, CHANNEL_TAB, channelIdOfPane, channelPaneId, manifest } from '../manifest.ts'
-import { POLL_COMMAND_ID, REACT_COMMAND, createChannelViews, type ChannelView, type PaneSnapshot } from './channel-pane.ts'
+import { createChannelViews, type ChannelView, type PaneSnapshot } from './channel-pane.ts'
 import { channelTabMarks } from './channel-tab-rules.ts'
 import { channelLabel, type BroadcastAgent } from './broadcast-rules.ts'
 import { channelEmbeds, type EmbeddedChannel, type EmbedOptions, type OutsideQuote } from './embed.ts'
@@ -19,7 +19,7 @@ import type { ChannelHost, ChannelHostBroadcast, ChannelHostFiles } from './host
 import type { PairPlace } from './pair-host.ts'
 import type { Marks } from './marks.ts'
 import { readNotifyLevel, writeNotifyLevel } from './notify-rules.ts'
-import { FIVE } from './reactions.ts'
+import { paneCommands } from './pane-commands.ts'
 
 /** The menu of a channel's members, as its view has it. */
 export interface MemberMenuSource {
@@ -203,31 +203,14 @@ export function createChannelPanes(ui: TetherUi, marks: Marks, channelList: () =
     ui.panes.reveal(id)
   }
 
-  // The palette's rows to react to the focused speech (what has a key has a menu): they act on the channel pane that is active.
+  /** What the palette's rows of a channel pane act on. */
   const activeChannelPane = (): ChannelView | undefined => {
     const id = ui.panes.activeId()
     return id !== undefined && id.startsWith(CHANNEL_PANE_PREFIX) ? tabOf(channelIdOfPane(id)) : undefined
   }
 
-  const inChannel = (ctx: { paneType?: string }): boolean => ctx.paneType === type.id
-  const reactRows = [
-    { id: REACT_COMMAND, title: 'Reagir à fala focada…', run: (p: ChannelView) => p.reactFocused(undefined) },
-    { id: `${REACT_COMMAND}.last`, title: 'Reagir à última fala…', run: (p: ChannelView) => p.reactFocused(undefined, true) },
-    ...FIVE.map(f => ({
-      id: `${REACT_COMMAND}.${f.name}`, title: `Reagir à fala focada: ${f.emoji} ${f.label}`, run: (p: ChannelView) => p.reactFocused(f.emoji),
-    })),
-  ]
-
   const disposables: Disposable[] = [
-    // The palette's row to open a poll (what has a key has a menu): it acts on the channel pane that is active.
-    ui.commands.register({
-      id: POLL_COMMAND_ID, title: 'Abrir enquete…', group: 'Canais', icon: 'chats-circle', when: inChannel,
-      run: (): void => { activeChannelPane()?.openPollForm() },
-    }),
-    ui.commands.register(...reactRows.map(r => ({
-      id: r.id, title: r.title, group: 'Canais', icon: 'chats-circle', when: inChannel, ignoreRepeat: true,
-      run: (): void => { const p = activeChannelPane(); if (p) r.run(p) },
-    }))),
+    ui.commands.register(...paneCommands(ui, activeChannelPane, channelList)),
     ui.panes.register({
       ...type, hasSlot: false, icon: 'chats-circle',
       create: () => new views.View() as unknown as IContentRenderer,

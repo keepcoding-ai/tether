@@ -2,6 +2,8 @@
 // the chosen channel; the members and the tree of desks and panes). It reads the desk tree of the core, the owner board of
 // for-agents and the channel feed of channels; with channels off it is not there (it requires it). Ids (desk, pane, pane
 // type) are saved in layout.json and never change.
+import { PERSONS_POWER } from '../command-input.ts'
+import { CREATE_INPUT, CREATE_TARGETS } from './agent-create.ts'
 import type { ExtensionManifest, PaneTypeContribution } from '../types.ts'
 
 export const EXT_ID = 'regency'
@@ -40,7 +42,8 @@ export const manifest: ExtensionManifest = {
     paneTypes: [REGENCY_LAYOUT],
     commands: [
       { command: CMD.immersion, title: 'Imersão', category: REGENCY_TITLE, icon: 'arrows-out-simple' },
-      { command: CMD.create, title: 'Novo…', category: REGENCY_TITLE, icon: 'plus' },
+      { command: CMD.create, title: 'Novo…', category: REGENCY_TITLE, icon: 'plus', scope: 'house', targets: CREATE_TARGETS, input: CREATE_INPUT,
+        description: `Use it to make an agent, a terminal, a note, a browser tab, a channel or a desk, in one go with the desk it is born on, the channel it joins or the agent it is for. ${PERSONS_POWER} any desk and channel. It answers the ids of what was made; the screen stays as it is.` },
       { command: CMD.foldAll, title: 'Recolher tudo', category: REGENCY_TITLE, icon: 'arrows-in-line-vertical' },
       { command: CMD.unfoldAll, title: 'Expandir tudo', category: REGENCY_TITLE, icon: 'arrows-out-line-vertical' },
       { command: CMD.oneOpen, title: 'Uma de cada vez', category: REGENCY_TITLE, icon: 'list-numbers' },

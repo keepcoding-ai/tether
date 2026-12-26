@@ -51,7 +51,8 @@ export function openBrowserAt(browser: DetectedBrowser): void {
 }
 
 export interface Installer {
-  install(browser: DetectedBrowser): Promise<InstallOutcome>
+  /** `open` (true when left out): the browser opens at its extensions page. */
+  install(browser: DetectedBrowser, opts?: { open?: boolean }): Promise<InstallOutcome>
   connected(): Promise<ConnectedOutcome>
   /** The vendored build's contract (undefined when vendor/ is missing or corrupted). */
   buildInfo(): Promise<BuildInfo | undefined>
@@ -90,7 +91,7 @@ export function createInstaller(deps: InstallerDeps): Installer {
     }
   }
 
-  const install = async (browser: DetectedBrowser): Promise<InstallOutcome> => {
+  const install = async (browser: DetectedBrowser, { open = true }: { open?: boolean } = {}): Promise<InstallOutcome> => {
     const problems = await auditVendor(deps.vendorDir)
     if (problems.length) {
       deps.log(`vendor do bridge inválido: ${problems.slice(0, 3).join('; ')}${problems.length > 3 ? '…' : ''}`)
@@ -120,8 +121,10 @@ export function createInstaller(deps: InstallerDeps): Installer {
     deps.log(`extensão copiada para ${result.dir} (${result.files} arquivos, id ${result.extensionId}, porta ${result.port}); ids aceitos: ${result.extensionIds.length}`)
     const daemon = await warmup.ensure()
     let openError: string | undefined
-    try { (deps.openBrowser ?? openBrowserAt)(browser) } catch (e) { openError = e instanceof Error ? e.message : String(e) }
-    deps.log(`${browser.name} aberto em ${browser.extensionsUrl}${openError ? ` (falhou: ${openError})` : ''}`)
+    if (open) {
+      try { (deps.openBrowser ?? openBrowserAt)(browser) } catch (e) { openError = e instanceof Error ? e.message : String(e) }
+      deps.log(`${browser.name} aberto em ${browser.extensionsUrl}${openError ? ` (falhou: ${openError})` : ''}`)
+    }
     return { ok: true, dir: result.dir, extensionId: result.extensionId, port: result.port, browser, daemon, before, ...(openError ? { openError } : {}) }
   }
 

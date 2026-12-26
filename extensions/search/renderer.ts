@@ -3,15 +3,21 @@
 import type { TetherUi } from '../../app/renderer/ext-api.ts'
 import { monaco } from '../../app/renderer/monaco.ts'
 import type { IDisposable } from '../../app/shared/vscode-lifecycle.ts'
+import { QueryBuilder } from '../../app/shared/vscode-search-query.ts'
+import { withInput } from '../command-input.ts'
 import { onFindInFolder } from './api.ts'
+import type { SearchChannels } from './ipc.ts'
 import { manifest } from './manifest.ts'
 import { ReplacePreview } from './renderer/preview-panel.ts'
+import { applyReplace } from './renderer/replace.ts'
+import { replaceAllAct } from './renderer/replace-act.ts'
 import { SearchEditors } from './renderer/search-editor.ts'
-import { SearchView } from './renderer/view.ts'
+import { queryEnv, queryOptions, SearchView } from './renderer/view.ts'
 
 export { manifest }
 
 const PAD = 'search.view'
+const CASE_INSENSITIVE = /^(win|mac)/i.test(navigator.platform)
 
 /** The text selected in the editor that has the keyboard (VS Code seeds the search with it), or undefined. */
 function editorSelection(): string | undefined {
@@ -38,6 +44,19 @@ export function activate(ui: TetherUi): IDisposable[] {
   ui.test.expose('searchStatus', () => view?.status())
   /** Opens the pad and runs `fn` on its view. */
   const onView = (fn: (v: SearchView) => unknown) => (): unknown => { ui.pads.open(PAD); return view && fn(view) }
+  const ipc = ui.ipc<SearchChannels>()
+  const replaceAll = replaceAllAct(ui, {
+    query: q => {
+      const folders = ui.workspace.folders().filter(f => !f.missing).map(f => ({ path: f.path, name: f.name }))
+      if (folders.length === 0) return undefined
+      const fields = { ...q, useExcludesAndIgnoreFiles: true, onlyOpenEditors: false }
+      return new QueryBuilder(queryEnv(ui, folders, () => []))
+        .text({ pattern: q.search, isRegExp: q.regex, isCaseSensitive: q.caseSensitive, isWordMatch: q.wholeWord }, folders, queryOptions(ui, fields))
+    },
+    searchOnce: query => ipc.invoke('searchOnce', query),
+    apply: files => applyReplace(files, ipc),
+    caseInsensitive: CASE_INSENSITIVE,
+  })
   return [
     ...editors.activate(),
     ui.panes.register(preview.paneType()),
@@ -64,7 +83,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     ui.commands.registerCommand('search.clear-history', () => view?.clearHistory()),
     ui.commands.registerCommand('search.toggle-replace', onView(v => v.focusReplace())),
     // Both do nothing while the replace field is closed (the view checks).
-    ui.commands.registerCommand('search.replace-all', () => view?.replace('all')),
+    ui.commands.registerCommand('search.replace-all', withInput(replaceAll, () => view?.replace('all'))),
     ui.commands.registerCommand('search.replace', () => view?.replaceFocused()),
     ui.commands.registerCommand('search.open-editor', onView(v => v.openEditor())),
     // Both act on the active pane when it is a `.code-search` document; elsewhere they do nothing.

@@ -5,6 +5,8 @@ import type { TetherUi, PaneType, ContextMenuEntry } from '../../app/renderer/ex
 import { formatKeybindingsFile, overridesFor } from '../../app/renderer/keybindings-rules.ts'
 import type { Keybinding } from '../../app/renderer/shortcuts.ts'
 import type { IDisposable } from '../../app/shared/vscode-lifecycle.ts'
+import { withInput } from '../command-input.ts'
+import { recordAct } from './agent-acts.ts'
 import type { KeybindingsScreenChannels } from './ipc.ts'
 import { KEYBINDINGS_SCREEN_LAYOUT } from './layouts.ts'
 import { manifest } from './manifest.ts'
@@ -16,12 +18,22 @@ export function activate(ui: TetherUi): IDisposable[] {
   const ipc = ui.ipc<KeybindingsScreenChannels>()
   const panels = new Map<string, KeybindingsPanel>()
 
-  /** Applies the bindings in force and writes the smallest file for them (the core's watcher echoes it back). */
-  function change(bindings: Keybinding[]): void {
+  function putInForce(bindings: Keybinding[]): void {
     ui.keybindings.apply(bindings)
     // The file's echo comes later (and not at all when the write fails): every screen, a dialog open in it too, shows the table now in force.
     for (const p of panels.values()) p.refresh()
-    void ipc.invoke('write', formatKeybindingsFile(overridesFor(bindings))).then(r => { if (!r.ok) console.error(`keybindings.json: ${r.message}`) })
+  }
+
+  /** Writes the smallest file for the bindings (the core's watcher echoes it back). */
+  async function write(bindings: Keybinding[]): Promise<{ ok: true } | { ok: false; message: string }> {
+    const r = await ipc.invoke('write', formatKeybindingsFile(overridesFor(bindings)))
+    if (!r.ok) console.error(`keybindings.json: ${r.message}`)
+    return r
+  }
+
+  function change(bindings: Keybinding[]): Promise<{ ok: true } | { ok: false; message: string }> {
+    putInForce(bindings)
+    return write(bindings)
   }
 
   /** "Abrir keybindings.json": the file in an editor tab beside the screen (an empty file is created first so the tab has something to show). */
@@ -37,8 +49,8 @@ export function activate(ui: TetherUi): IDisposable[] {
   const host: KeybindingsHost = {
     commands: () => ui.keybindings.commands(),
     table: () => ui.keybindings.table(),
-    apply: change,
-    resetAll: () => change(ui.keybindings.defaults()),
+    apply: bindings => { void change(bindings) },
+    resetAll: () => { void change(ui.keybindings.defaults()) },
     fileState: () => ui.keybindings.file(),
     openFile,
     fixedBindings: () => ui.keybindings.fixed(),
@@ -100,7 +112,7 @@ export function activate(ui: TetherUi): IDisposable[] {
   return [
     ui.panes.register(type),
     ui.commands.registerCommand('keybindings.show', () => show()),
-    ui.commands.registerCommand('keybindings.record', () => { target()?.recordSelected() }),
+    ui.commands.registerCommand('keybindings.record', withInput(recordAct({ keybindings: ui.keybindings, change }), () => { target()?.recordSelected() })),
     ui.keybindings.onDidChangeFile(() => { for (const p of panels.values()) p.refresh() }),
   ]
 }

@@ -26,8 +26,8 @@ export const manifest: ExtensionManifest = {
   hosts: ['renderer', 'main', 'daemon'],
   contributes: {
     commands: [
-      { command: NEW_TAB_COMMAND_ID, title: 'Navegador: nova guia', category: 'Navegador', icon: 'plus', secret: true },
-      { command: REOPEN_LAST_COMMAND_ID, title: 'Navegador: reabrir a última guia sua', category: 'Navegador', icon: 'arrow-counter-clockwise' },
+      { command: NEW_TAB_COMMAND_ID, title: 'Navegador: nova guia', category: 'Navegador', icon: 'plus', secret: true, scope: 'house' },
+      { command: REOPEN_LAST_COMMAND_ID, title: 'Navegador: reabrir a última guia sua', category: 'Navegador', icon: 'arrow-counter-clockwise', scope: 'house' },
     ],
     paneTypes: [{
       id: 'web', idPrefix: WEB_PANE_PREFIX, component: WEB_COMPONENT, tabComponent: WEB_TAB, remote: 'pc-only',
