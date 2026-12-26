@@ -4,7 +4,7 @@
 // the menu and the chord follow.
 import type { HouseActAnswer, HouseActAsk } from '../shared/house-act.ts'
 import type { TerminalAppearance } from '../shared/terminal-theme.ts'
-import type { CommandActs, DeskAsk, OpenAsk } from './command-acts.ts'
+import type { CommandActs, DeskAsk, GroupAsk, OpenAsk, ShowAsk, TabChoice } from './command-acts.ts'
 import * as inputs from './command-inputs.ts'
 import type { Command, RunContext, RunSource } from './commands.ts'
 import { CONVERT_DRAWER_COMMAND, CONVERT_DRAWER_TITLE } from './drawer-convert-rules.ts'
@@ -147,6 +147,8 @@ export const GROUP = { pane: 'Painel', frame: 'Quadro', desk: 'Mesa', drawer: 'G
 /** The level's wording in a duplicate title: "à direita" (pane), "na borda do quadro, à direita", "num quadro novo, à direita". */
 const LEVEL_WORDING: Record<Level, string> = { pane: '', frame: 'na borda do quadro, ', desk: 'num quadro novo, ' }
 
+const SIDE_WORDING: Record<Direction, string> = { left: 'to the left of', right: 'to the right of', above: 'above', below: 'below' }
+
 const DESK_POSITIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9]
 const TAB_POSITIONS = DESK_POSITIONS
 
@@ -173,7 +175,12 @@ const withInput = <T>(act: (ask: T, call?: string) => unknown, box: (call?: stri
 }
 const calledIn = (call: string | undefined): { call?: string } => (call === undefined ? {} : { call })
 const PANE_AND_DESK = { pane: 'pane', desk: 'desk' }
+/** `onScreen` holds the one id of the kind `person`, which only total reach has (src/daemon/door/reach.ts). */
+const ON_SCREEN = { onScreen: 'person' }
+const SHOWN = 'It never takes the keyboard. The result has the pane that is active there now, and the one that was.'
 const OPENED = 'The result has the ids of the new pane and of its desk.'
+
+const PADS_EFFECT = 'It changes the side bars of the window the person is using.'
 
 export function appCommands(host: CommandHost): Command[] {
   const confirmed = (ask: (o?: HouseActAsk) => unknown) => (source: RunSource, arg?: unknown): unknown =>
@@ -181,6 +188,12 @@ export function appCommands(host: CommandHost): Command[] {
   const pane = { when: (ctx: { pane: boolean }) => ctx.pane }
   const withPane = (f: (id: string) => unknown) => (): unknown => { const id = host.activePane(); return id ? f(id) : undefined }
   const withDeskPane = (f: (id: string) => unknown) => (): unknown => { const id = host.activePane('desk'); return id ? f(id) : undefined }
+  /** What changes the active tab of a desk: with input, of the one named; without, of the one in front, keyboard and all. */
+  const shows = (what: string, act: (ask: ShowAsk) => unknown, gesture: () => unknown): Pick<Command, 'description' | 'input' | 'targets' | 'run'> => ({
+    description: `Use it to change what a desk shows: ${what}. The desk in front of the person is refused unless \`onScreen\` asks for it: then it moves what she sees. ${SHOWN}`,
+    input: inputs.SHOW_INPUT, targets: { desk: 'desk', ...ON_SCREEN }, run: withInput<ShowAsk>(act, gesture),
+  })
+  const showsTab = (what: string, to: TabChoice, gesture: () => unknown): ReturnType<typeof shows> => shows(`${what} of its active group comes to the front there`, ask => host.acts.showTab(ask, to), gesture)
   const duplicates = (['pane', 'frame', 'desk'] as const).flatMap(level => DIRECTIONS.map((direction: Direction): Command => ({
     id: `pane.duplicate.${level}.${direction}`,
     title: `${DUPLICATE_LABEL} ${LEVEL_WORDING[level]}${PLACEMENT_LABEL[direction]}`,
@@ -212,10 +225,10 @@ export function appCommands(host: CommandHost): Command[] {
       input: inputs.OPEN_INPUT, targets: { desk: 'desk', beside: 'pane' },
       run: withInput<OpenAsk>((ask, call) => host.acts.open(ask, 'pane', call), call => host.newPanel(calledIn(call))) },
     { id: 'pane.reopen-closed', title: 'Reabrir o último painel fechado', group: GROUP.pane, icon: 'arrow-counter-clockwise', scope: 'house', run: () => host.reopenClosed() },
-    { id: 'pane.next-tab', title: 'Próxima aba do quadro', group: GROUP.pane, icon: 'arrow-right', ...pane, run: () => host.cycleTab(1) },
-    { id: 'pane.previous-tab', title: 'Aba anterior do quadro', group: GROUP.pane, icon: 'arrow-left', ...pane, run: () => host.cycleTab(-1) },
-    ...TAB_POSITIONS.map((position): Command => ({ id: `pane.go.${position}`, title: `Aba ${position} do quadro`, group: GROUP.pane, icon: 'tabs', ...pane, run: () => host.goToTab(position) })),
-    { id: 'pane.last', title: 'Última aba do quadro', group: GROUP.pane, icon: 'tabs', ...pane, run: () => host.goToTab('last') },
+    { id: 'pane.next-tab', title: 'Próxima aba do quadro', group: GROUP.pane, icon: 'arrow-right', ...pane, ...showsTab('the next tab', { step: 1 }, () => host.cycleTab(1)) },
+    { id: 'pane.previous-tab', title: 'Aba anterior do quadro', group: GROUP.pane, icon: 'arrow-left', ...pane, ...showsTab('the previous tab', { step: -1 }, () => host.cycleTab(-1)) },
+    ...TAB_POSITIONS.map((position): Command => ({ id: `pane.go.${position}`, title: `Aba ${position} do quadro`, group: GROUP.pane, icon: 'tabs', ...pane, ...showsTab(`tab number ${position}`, { position }, () => host.goToTab(position)) })),
+    { id: 'pane.last', title: 'Última aba do quadro', group: GROUP.pane, icon: 'tabs', ...pane, ...showsTab('the last tab', { position: 'last' }, () => host.goToTab('last')) },
     ...duplicates,
     ...splits,
     { id: 'pane.new-at-frame-edge', title: 'Novo painel na borda do quadro…', group: GROUP.pane, icon: 'square-half',
@@ -227,7 +240,7 @@ export function appCommands(host: CommandHost): Command[] {
       input: inputs.OPEN_FRAME_INPUT, targets: { desk: 'desk' },
       run: withInput<OpenAsk>((ask, call) => host.acts.open(ask, 'desk', call), call => host.newPanel({ target: { level: 'desk', placement: 'right' }, ...calledIn(call) })) },
     ...emptyFrames,
-    ...DIRECTIONS.map((direction: Direction): Command => ({ id: `frame.focus.${direction}`, title: `Focar o painel vizinho ${PLACEMENT_LABEL[direction]}`, group: GROUP.frame, icon: 'arrow-square-out', ...pane, run: () => host.focusNeighbour(direction) })),
+    ...DIRECTIONS.map((direction: Direction): Command => ({ id: `frame.focus.${direction}`, title: `Focar o painel vizinho ${PLACEMENT_LABEL[direction]}`, group: GROUP.frame, icon: 'arrow-square-out', ...pane, ...shows(`the pane ${SIDE_WORDING[direction]} its active one becomes the active one, and new tabs are born in its group`, ask => host.acts.showNeighbour(ask, direction), () => host.focusNeighbour(direction)) })),
     { id: 'frame.close-tabs', title: 'Fechar todas as abas do quadro…', group: GROUP.frame, icon: 'x', ...pane,
       description: 'Use it to close every tab of one group of a desk at once. The result says which closed and which stayed, and why.',
       input: inputs.CLOSE_FRAME_INPUT, targets: PANE_AND_DESK,
@@ -256,8 +269,14 @@ export function appCommands(host: CommandHost): Command[] {
       input: inputs.SLEEP_INPUT, targets: { pane: 'pane' },
       run: withInput<{ pane?: string; interrupt?: boolean }>(ask => host.acts.suspend(ask), () => withPane(id => host.suspendPane(id))()) },
     // One command per label of the pair (agent panes only: `ctx.noSuspend` is absent for a shell).
-    { id: 'pane.no-suspend', title: NO_SUSPEND_LABEL, group: GROUP.pane, icon: 'lock-simple', when: ctx => ctx.pane && ctx.noSuspend === false, run: withPane(id => host.toggleNoSuspend(id)) },
-    { id: 'pane.allow-suspend', title: ALLOW_SUSPEND_LABEL, group: GROUP.pane, icon: 'lock-simple', when: ctx => ctx.pane && ctx.noSuspend === true, run: withPane(id => host.toggleNoSuspend(id)) },
+    { id: 'pane.no-suspend', title: NO_SUSPEND_LABEL, group: GROUP.pane, icon: 'lock-simple', when: ctx => ctx.pane && ctx.noSuspend === false,
+      description: 'Use it to keep an agent running: it is not suspended to free memory until the mark is lifted (pane.allow-suspend, which asks for total reach). One that is suspended resumes now.',
+      input: inputs.PANE_INPUT, targets: { pane: 'pane' },
+      run: withInput<{ pane?: string }>(ask => host.acts.setNoSuspend(ask, true), () => withPane(id => host.toggleNoSuspend(id))()) },
+    { id: 'pane.allow-suspend', title: ALLOW_SUSPEND_LABEL, group: GROUP.pane, icon: 'lock-simple', scope: 'person', when: ctx => ctx.pane && ctx.noSuspend === true,
+      description: 'Use it to lift the mark that keeps an agent from being suspended. The mark is usually the person\'s own choice. It suspends nothing by itself.',
+      input: inputs.PANE_INPUT, targets: { pane: 'pane' },
+      run: withInput<{ pane?: string }>(ask => host.acts.setNoSuspend(ask, false), () => withPane(id => host.toggleNoSuspend(id))()) },
     { id: 'pane.hibernate', title: 'Hibernar guia', group: GROUP.pane, icon: 'moon', ...pane,
       description: 'Use it to stop what runs in a pane and keep it asleep until it is woken (pane.asleep). The result says whether it is hibernated.',
       input: inputs.SLEEP_INPUT, targets: { pane: 'pane' },
@@ -265,15 +284,27 @@ export function appCommands(host: CommandHost): Command[] {
     // One command per label of the pair: the palette lists the one that applies to the active slot's pane.
     { id: 'pane.mark-unread', title: UNREAD_LABEL, group: GROUP.pane, icon: 'bell', when: ctx => ctx.pane && ctx.unread === false, run: withPane(id => host.toggleUnread(id)) },
     { id: 'pane.mark-read', title: READ_LABEL, group: GROUP.pane, icon: 'bell', when: ctx => ctx.pane && ctx.unread === true, run: withPane(id => host.toggleUnread(id)) },
-    { id: 'pane.details', title: 'Mostrar ou ocultar a barra de status do painel', group: GROUP.pane, icon: 'rows', ...pane, run: withPane(id => host.toggleDetails(id)) },
+    { id: 'pane.details', title: 'Mostrar ou ocultar a barra de status do painel', group: GROUP.pane, icon: 'rows', ...pane,
+      description: 'Use it to show or hide the status bar of an agent or a terminal. The result says how it is now.',
+      input: inputs.DETAILS_INPUT, targets: { pane: 'pane' },
+      run: withInput<{ pane?: string; shown?: boolean }>(ask => host.acts.showDetails(ask), () => withPane(id => host.toggleDetails(id))()) },
     { id: 'pane.request', title: 'Ir ao pedido da guia', group: GROUP.pane, icon: 'bell', when: ctx => ctx.pane && ctx.request === true, run: withPane(id => host.openRequest(id)) },
     { id: 'pane.copy-link', title: 'Copiar link do painel', group: GROUP.pane, icon: 'link', ...pane, run: withPane(id => host.copyLink(id)) },
     { id: 'pane.copy-folder', title: 'Copiar pasta do painel', group: GROUP.pane, icon: 'copy', ...pane, run: withPane(id => host.copyFolder(id)) },
     { id: 'pane.open-folder', title: 'Abrir pasta do painel no Explorer', group: GROUP.pane, icon: 'folder-open', ...pane, run: withPane(id => host.openFolder(id)) },
     // ----- frame (the board of the active pane's group; no key of their own and never Esc, which is the agent's: the pin, a double click on the strip, the menu or the palette restore a maximized one) -----
-    { id: 'frame.toggle-collapse', title: 'Recolher ou expandir o quadro', group: GROUP.frame, icon: 'caret-up', ...pane, run: withDeskPane(id => host.toggleBoard(id, 'collapse')) },
-    { id: 'frame.toggle-maximize', title: 'Maximizar o quadro ou restaurar a mesa', group: GROUP.frame, icon: 'corners-out', ...pane, run: withDeskPane(id => host.toggleBoard(id, 'maximize')) },
-    ...GROUP_VIEW_CHOICES.map(c => ({ id: c.id, title: c.title, group: GROUP.frame, icon: c.view === 'tabs' ? 'tabs' : c.view === 'vertical' ? 'rows' : 'columns', ...pane, run: withDeskPane(id => host.setGroupView(id, c.view)) })),
+    { id: 'frame.toggle-collapse', title: 'Recolher ou expandir o quadro', group: GROUP.frame, icon: 'caret-up', ...pane,
+      description: 'Use it to fold a frame of a desk down to its strip of tabs, or to open it again. The desk in front of the person is refused unless `onScreen` asks for it. The result says how the frame is now.',
+      input: inputs.COLLAPSE_INPUT, targets: { ...PANE_AND_DESK, ...ON_SCREEN },
+      run: withInput<GroupAsk & { collapsed?: boolean }>(ask => host.acts.setBoard(ask, 'collapsed', ask.collapsed), () => withDeskPane(id => host.toggleBoard(id, 'collapse'))()) },
+    { id: 'frame.toggle-maximize', title: 'Maximizar o quadro ou restaurar a mesa', group: GROUP.frame, icon: 'corners-out', ...pane,
+      description: 'Use it to leave one frame alone on its desk, or to bring the others back. The desk in front of the person is refused unless `onScreen` asks for it. The result says how the frame is now.',
+      input: inputs.MAXIMIZE_INPUT, targets: { ...PANE_AND_DESK, ...ON_SCREEN },
+      run: withInput<GroupAsk & { maximized?: boolean }>(ask => host.acts.setBoard(ask, 'maximized', ask.maximized), () => withDeskPane(id => host.toggleBoard(id, 'maximize'))()) },
+    ...GROUP_VIEW_CHOICES.map((c): Command => ({ id: c.id, title: c.title, group: GROUP.frame, icon: c.view === 'tabs' ? 'tabs' : c.view === 'vertical' ? 'rows' : 'columns', ...pane,
+      description: `Use it to show the panes of a group ${c.view === 'tabs' ? 'as tabs' : `as ${c.view === 'vertical' ? 'stacked bars' : 'bars side by side'}, the active one open`}. The result has the panes of the group.`,
+      input: inputs.GROUP_VIEW_INPUT, targets: PANE_AND_DESK,
+      run: withInput<{ pane?: string; desk?: string }>(ask => host.acts.setGroupView(ask, c.view), () => withDeskPane(id => host.setGroupView(id, c.view))()) })),
     { id: 'pane.move', title: 'Mover painel…', group: GROUP.pane, icon: 'arrow-square-out', ...pane,
       description: 'Use it to take a pane to another desk, where it is a tab of the active group; what runs in it goes on. The result says whether it moved, and why not.',
       input: inputs.MOVE_INPUT, targets: PANE_AND_DESK,
@@ -325,8 +356,14 @@ export function appCommands(host: CommandHost): Command[] {
     // ----- side bars (F10); each pad's own toggle is registered from its manifest (pad.toggle.<id>) -----
     { id: 'sidebar.left.toggle', title: 'Alternar barra lateral esquerda', group: GROUP.sidebars, icon: 'sidebar-simple', scope: 'house', ignoreRepeat: true, keepKeyWhenUnavailable: true, when: ctx => (ctx.pads ?? 0) > 0, run: () => host.toggleSideBar('left') },
     { id: 'sidebar.right.toggle', title: 'Alternar barra lateral direita', group: GROUP.sidebars, icon: 'sidebar-simple', scope: 'house', ignoreRepeat: true, keepKeyWhenUnavailable: true, when: ctx => (ctx.pads ?? 0) > 0, run: () => host.toggleSideBar('right') },
-    { id: 'pad.move-to-other-side', title: 'Mover prancheta para a outra barra', group: GROUP.sidebars, icon: 'arrows-left-right', scope: 'house', when: ctx => !!ctx.pad, run: () => host.moveCurrentPad() },
-    { id: 'pad.reset-location', title: 'Restaurar posição padrão da prancheta', group: GROUP.sidebars, icon: 'arrow-counter-clockwise', scope: 'house', when: ctx => !!ctx.pad && !!ctx.padMoved, run: () => host.restoreCurrentPad() },
+    { id: 'pad.move-to-other-side', title: 'Mover prancheta para a outra barra', group: GROUP.sidebars, icon: 'arrows-left-right', scope: 'house', when: ctx => !!ctx.pad, houseEffect: PADS_EFFECT,
+      description: 'Use it to take a pad to a side bar, by its id. A pad that is closed stays closed; an open one stays open there, in place of the one that was.',
+      input: inputs.MOVE_PAD_INPUT,
+      run: withInput<{ pad?: string; side?: 'left' | 'right' }>(ask => host.acts.movePad(ask), () => host.moveCurrentPad()) },
+    { id: 'pad.reset-location', title: 'Restaurar posição padrão da prancheta', group: GROUP.sidebars, icon: 'arrow-counter-clockwise', scope: 'house', when: ctx => !!ctx.pad && !!ctx.padMoved, houseEffect: PADS_EFFECT,
+      description: 'Use it to take a pad back to the side bar it is born in, by its id. A pad that is closed stays closed.',
+      input: inputs.PAD_INPUT,
+      run: withInput<{ pad?: string }>(ask => host.acts.restorePad(ask), () => host.restoreCurrentPad()) },
     // ----- look -----
     { id: 'theme.pick', title: 'Tema…', group: GROUP.look, icon: 'palette', scope: 'house', hideFromPalette: true,
       description: 'Use it to change the theme of the window: light, dark or the one of the system.',

@@ -21,7 +21,7 @@ import { icon, ICON_NAMES, type IconName } from './icons.ts'
 import { beginStripDrag, type StripDrag } from './sidebar-reorder.ts'
 import { createActionBar, type ActionBar } from './action-bar.ts'
 import {
-  DEFAULT_SIDEBAR_WIDTH, emptySideBars, fitWidth, clampWidth, closeFloat, floatPadOn, MIN_SIDEBAR_WIDTH, padMode, padWidth, setPadMode, setPadWidth, type PadMode, isMoved, isNarrowWorkbench, keepOneOpen, movePad, openPad, padsOn, padToggleCommand, panelIdsOfPad, panelPadKey, reorderPad, resetOrder, restorePad, SIDES, sideOf,
+  DEFAULT_SIDEBAR_WIDTH, emptySideBars, fitWidth, clampWidth, closeFloat, floatPadOn, MIN_SIDEBAR_WIDTH, padMode, padWidth, setPadMode, setPadWidth, type PadMode, isMoved, isNarrowWorkbench, keepOneOpen, movePad, openPad, padsOn, placePad, padToggleCommand, panelIdsOfPad, panelPadKey, reorderPad, resetOrder, restorePad, SIDES, sideOf,
   otherSide, togglePad, toggleSideBar, shownPadOn, togglePadFollowing, openPadFollowing, toggleSideBarFollowing, type PadOwners, type PadDescriptor, type Side, type SideBarsLayout,
   arrangementOf, generalSideBars, hasOwnArrangement, keepDeskArrangements, loadArrangements, readArrangement, setOwnArrangement, settleArrangements, showDeskArrangement, type DeskArrangements, type PadArrangement,
 } from './sidebar-rules.ts'
@@ -367,6 +367,12 @@ export class SideBars {
   resetOrder(side: Side): void { this.apply(resetOrder(this.state, side), undefined) }
   move(padId: string): void { this.apply(movePad(this.state, this.host.pads(), padId), padId) }
   restore(padId: string): void { this.apply(restorePad(this.state, this.host.pads(), padId), padId) }
+
+  /** A pad to side `to` with no gesture of the person: a closed one stays closed, and the keyboard stays, in the pad when it was there. */
+  place(padId: string, to: Side): void {
+    const held = [...this.views.values()].some(m => m.padId === padId && m.wrapper.contains(document.activeElement))
+    this.apply(placePad(this.state, this.host.pads(), padId, to), held ? padId : undefined)
+  }
 
   /** The sticky pad open on a side (declared and on that side), if any. */
   openOn(side: Side): PadDescriptor | undefined { return shownPadOn(this.host.pads(), this.state, side, this.owners()) }

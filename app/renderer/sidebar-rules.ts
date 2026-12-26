@@ -382,6 +382,15 @@ export function movePad(layout: SideBarsLayout, pads: readonly PadDescriptor[], 
   return { ...layout, placement, [from]: old, [target]: arrived }
 }
 
+/** `movePad` for a pad nobody opened: only its place changes. An open one moves as it is, open. */
+export function placePad(layout: SideBarsLayout, pads: readonly PadDescriptor[], padId: string, to: Side): SideBarsLayout {
+  const pad = pads.find(p => p.id === padId)
+  const moved = movePad(layout, pads, padId, to)
+  if (!pad || moved === layout) return layout
+  const from = sideOf(layout, pad)
+  return layout[from].open === padId || layout[from].float === padId ? moved : { ...moved, [to]: layout[to] }
+}
+
 /** "Restaurar posição padrão": back to its default side (a no-op when it is there). */
 export function restorePad(layout: SideBarsLayout, pads: readonly PadDescriptor[], padId: string): SideBarsLayout {
   const pad = pads.find(p => p.id === padId)

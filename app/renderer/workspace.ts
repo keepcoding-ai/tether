@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { FOLDER_INPUT } from './command-inputs.ts'
+import { FOLDER_INPUT, PIN_INPUT } from './command-inputs.ts'
 import type { Command } from './commands.ts'
 
 // The window's projects (F8): VS Code's IWorkspaceContextService (the workspace folders) reduced to what tether needs,
@@ -221,6 +221,8 @@ export interface WorkspaceCommandHost {
   /** The project the pin toggle acts on: the active pane's, else the current one; undefined when there is none. */
   toggleTarget(): ProjectFolder | undefined
   togglePin(path: string): void
+  /** Pins or unpins the project named; throws when the window has none at that folder. */
+  pin(ask: { folder?: string; pinned?: boolean }): unknown
 }
 
 export const WORKSPACE_GROUP = 'Projetos'
@@ -237,7 +239,15 @@ export function workspaceCommands(host: WorkspaceCommandHost): Command[] {
     {
       id: 'workspace.toggle-pin', title: 'Fixar/Desafixar projeto', group: WORKSPACE_GROUP, icon: 'push-pin', scope: 'house',
       when: () => host.toggleTarget() !== undefined,
-      run: () => { const f = host.toggleTarget(); if (f) host.togglePin(f.path) },
+      houseEffect: 'It changes the projects of the window the person is using.',
+      description: 'Use it to pin a project of the window, which then stays with no agent in it, or to unpin it: with no agent in it, it leaves the list. The files stay as they are.',
+      input: PIN_INPUT,
+      run: (_source, arg) => {
+        if (typeof arg === 'object' && arg !== null && Object.keys(arg).length > 0) return host.pin(arg as { folder?: string; pinned?: boolean })
+        const f = host.toggleTarget()
+        if (f) host.togglePin(f.path)
+        return undefined
+      },
     },
   ]
 }

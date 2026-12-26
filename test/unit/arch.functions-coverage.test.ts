@@ -73,14 +73,9 @@ const COMMANDS = listed([
     pane.split-empty.pane.left pane.split-empty.pane.right pane.split-empty.pane.above pane.split-empty.pane.below
     pane.split-empty.frame.left pane.split-empty.frame.right pane.split-empty.frame.above pane.split-empty.frame.below
     frame.new-empty.left frame.new-empty.right frame.new-empty.above frame.new-empty.below`],
-  ['gap: no function brings a pane, by its id, to the front of the person\'s screen', `
-    pane.next-tab pane.previous-tab pane.last pane.go.1 pane.go.2 pane.go.3 pane.go.4 pane.go.5 pane.go.6 pane.go.7 pane.go.8 pane.go.9
-    frame.focus.left frame.focus.right frame.focus.above frame.focus.below pane.request`],
+  ['deliberate: it gives the person the keyboard in the card of a request; agents.answer answers it', 'pane.request'],
   ['covered: agents.restart', 'pane.restart'],
-  ['gap: only the active pane is kept from being suspended, or allowed again', 'pane.no-suspend pane.allow-suspend'],
   ['covered: pane.unread', 'pane.mark-unread pane.mark-read'],
-  ['gap: the way a pane or a frame shows itself changes only for the active one', `
-    pane.details frame.toggle-collapse frame.toggle-maximize group.view-tabs group.view-vertical group.view-horizontal`],
   ['deliberate: it fills the person\'s clipboard; the id and the folder of a pane are in agents.list', 'pane.copy-link pane.copy-folder'],
   ['deliberate: it opens the file manager of the system for the person', 'pane.open-folder'],
   // ----- core: desks, bars, projects, screens -----
@@ -88,8 +83,6 @@ const COMMANDS = listed([
   ['deliberate: the id says which desk; its `when` only asks whether there are that many', `
     desk.next desk.previous desk.go.1 desk.go.2 desk.go.3 desk.go.4 desk.go.5 desk.go.6 desk.go.7 desk.go.8 desk.go.9`],
   ['deliberate: there is one of it, and its `when` only asks whether it is there', 'peek.close sidebar.left.toggle sidebar.right.toggle'],
-  ['gap: only the current pad is moved or put back', 'pad.move-to-other-side pad.reset-location'],
-  ['gap: only the project of the active pane is unpinned', 'workspace.toggle-pin'],
   ['covered: profile.list, profile.save, profile.delete', 'profiles.manage'],
   ['covered: command.sessions.search, command.pane.close, command.pane.hibernate, command.pane.asleep, command.pause.start', 'sessions.menu sessions.manage'],
   // ----- extensions -----
