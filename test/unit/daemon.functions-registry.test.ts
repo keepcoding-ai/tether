@@ -256,7 +256,6 @@ describe('the registry of functions', () => {
     await functions.run(ana, 'probe.shout', { issue: '#3', text: 's3cret' })
     await functions.run(bia, 'probe.shout', { issue: ['#1', { s3cret: 1 }], text: 'no' })
     await functions.run(bia, 'probe.shout', { text: 's3cret' })
-    await functions.run(ana, 'probe.calm')
     await functions.run(caller, 'probe.shout', { issue: '#3' })
     assert.equal(logs.length, 3)
     assert.match(logs[0]!, /Ana.*: probe\.shout on issue "#3": ended ok$/)
@@ -269,6 +268,34 @@ describe('the registry of functions', () => {
     const blank = (r: unknown, id: string): string => JSON.stringify(r).replaceAll(id, 'X')
     assert.equal(blank(await functions.run(bia, 'probe.whole'), 'probe.whole'), blank(await functions.run(bia, 'probe.nope'), 'probe.nope'))
     assert.equal((await functions.run(ana, 'probe.whole')).ok, true)
+  })
+
+  test('a function without an effect on the house: a being leaves one line with the id and how it ended, a pane none', async () => {
+    const logs: string[] = []
+    const reach = new Reach()
+    for (const kind of ['person', 'house']) reach.teach(kind, () => true)
+    const { verbs, functions, offer, answer, calls } = bench((m) => logs.push(m), { reach })
+    verbs.register('ext', verb('read', { beings: true, run: () => ({ text: 's3cret-out' }) }))
+    offer([info('command.a', { input: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] } })])
+    logs.length = 0
+    const ana = beingFunctionCaller({ id: 'being-ana', name: 'Ana' })
+    for (const who of [ana, caller]) {
+      await functions.run(who, 'probe.read', { text: 's3cret' })
+      await functions.run(who, 'command.a', { s3cret: 's3cret' })
+      await functions.run(who, 's3cret.id', { text: 's3cret' })
+    }
+    assert.deepEqual(logs, [
+      'functions: "Ana" (being-ana): probe.read ended ok',
+      'functions: "Ana" (being-ana): command.a ended "invalid-input"',
+      'functions: "Ana" (being-ana): an unknown function was asked',
+    ])
+    logs.length = 0
+    for (const who of [ana, caller]) {
+      const running = functions.run(who, 'command.a', { text: 's3cret' })
+      answer({ call: calls.at(-1)!.call, ok: false, code: 'nope', message: 's3cret' })
+      await running
+    }
+    assert.deepEqual(logs, ['functions: "Ana" (being-ana): command.a ended "nope"'])
   })
 
   test('the search: every word, no accents nor case, id and title before the description, in pages', () => {
@@ -324,7 +351,15 @@ describe('what a being reaches', () => {
       }
     }
     assert.equal(calls.length, 0)
-    assert.deepEqual([...new Set(logs)], ['functions: "Bia" (being-bia): setting.a refused, out of reach'])
+    // A house function keeps its line; any other asked by a being leaves its id and code, an invented id not even that.
+    assert.deepEqual([...new Set(logs)], [
+      'functions: "Bia" (being-bia): setting.a refused, out of reach',
+      'functions: "Bia" (being-bia): an unknown function was asked',
+      'functions: "Bia" (being-bia): core.all ended "unknown-function"',
+      'functions: "Bia" (being-bia): probe.closed ended "unknown-function"',
+      'functions: "Ana" (being-ana): probe.closed ended "unknown-function"',
+      'functions: "Ana" (being-ana): an unknown function was asked',
+    ])
     logs.length = 0
     const running = functions.run(ana, 'setting.a', { must: 'x' })
     answer({ call: calls[0]!.call, ok: true, output: 1 })

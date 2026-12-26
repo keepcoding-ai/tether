@@ -22,6 +22,8 @@
 //
 // A function with a `houseEffect` leaves a trace in tetherd's log: who ran it, with what, and how it ended. Of a verb, only a
 // being's run does, in one line that says the target and nothing else of the input.
+// Of any other function, only a being's run leaves a line: who, the id and how it ended, with nothing it was given or answered;
+// an id that names no function is not repeated.
 //
 // Cost: each function is indexed for the search once, when it is declared or offered; the merged catalog is rebuilt on the
 // first use after a change. A closing connection touches only its own calls.
@@ -221,27 +223,40 @@ export class FunctionRegistry {
   /** Validates and runs. Never rejects. */
   async run(caller: FunctionCaller, id: string, input: unknown = {}): Promise<FunctionOutcome> {
     const e = this.catalog().get(id)
-    if (!e) return unknownFunction(id)
-    const quiet = e.info.houseEffect === undefined || (e.from === 'verb' && !caller.verb.being)
-    const trace = quiet ? undefined : (what: string): void => this.opts.log(`functions: ${callerText(caller)}: ${id} ${what}`)
+    const being = caller.verb.being !== undefined
+    const say = (what: string): void => this.opts.log(`functions: ${callerText(caller)}: ${what}`)
+    if (!e) {
+      if (being) say('an unknown function was asked')
+      return unknownFunction(id)
+    }
+    const house = e.info.houseEffect !== undefined
+    const trace = house && (being || e.from !== 'verb') ? (what: string): void => say(`${id} ${what}`) : undefined
+    // The one line of a being's run of a function without `houseEffect`: the id and the code, nothing else.
+    const ended = being && !house ? (r: FunctionOutcome): void => say(`${id} ${endedText(r)}`) : undefined
     if (!this.exists(e, caller)) {
       trace?.('refused, out of reach')
-      return unknownFunction(id)
+      const unknown = unknownFunction(id)
+      ended?.(unknown)
+      return unknown
     }
     const fields = validateInput(e.info.input, input, { secret: e.info.secret === true })
     if (fields.length > 0) {
       trace?.(e.from === 'verb' ? 'refused, invalid input' : `refused, invalid input ${inputText(e.info, input)}`)
-      return { ok: false, code: 'invalid-input', message: invalidInputText(id, fields), fields }
+      const invalid: FunctionOutcome = { ok: false, code: 'invalid-input', message: invalidInputText(id, fields), fields }
+      ended?.(invalid)
+      return invalid
     }
     const args = input as Record<string, unknown>
     const { refusal, desk } = this.refusalFor(e, caller, args)
     if (refusal) {
       trace?.(`refused, out of reach ${inputText(e.info, args)}`)
+      ended?.(refusal)
       return refusal
     }
     if (e.from !== 'verb') trace?.(`runs with ${inputText(e.info, args)}`)
     const r = await this.execute(e, caller, args, desk)
-    trace?.(`${e.from === 'verb' ? targetText(e.verb.verb, args) : ''}${r.ok ? 'ended ok' : `ended ${JSON.stringify(r.code)}`}`)
+    trace?.(`${e.from === 'verb' ? targetText(e.verb.verb, args) : ''}${endedText(r)}`)
+    ended?.(r)
     return r
   }
 
@@ -397,6 +412,11 @@ function authorOf({ verb, by }: FunctionCaller): ActAuthor {
 function callerText({ verb, by }: FunctionCaller): string {
   const name = by.as ?? verb.state.name
   return `${name ? `${JSON.stringify(name)} ` : ''}(${verb.slotId})`
+}
+
+/** How a run ended, for the log. */
+function endedText(r: FunctionOutcome): string {
+  return r.ok ? 'ended ok' : `ended ${JSON.stringify(r.code)}`
 }
 
 /** The input for the log: of a secret function, only which declared fields came (an undeclared name could be the secret itself). */
