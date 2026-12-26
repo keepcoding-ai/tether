@@ -14,6 +14,8 @@ import { openTravel, type MigrationEvent, type TravelOptions } from '../../exten
 const homes: string[] = []
 after(() => { for (const h of homes) rmSync(h, { recursive: true, force: true }) })
 const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
+/** Waits on what is seen, however slow the machine is. */
+const until = async (seen: () => boolean): Promise<void> => { for (const end = Date.now() + 30_000; !seen();) { assert.ok(Date.now() < end, 'it never came'); await wait(1) } }
 const done = (more: Partial<MigrateResult> = {}): MigrateResult => ({ use: 'new', phase: 'done', left: [], findings: [], unread: 0, taken: [], ...more })
 const cut = (code = 'EBUSY'): MigrateResult => done({ use: 'none', phase: 'records', stopped: { code } })
 
@@ -49,15 +51,16 @@ describe('who asks', () => {
   })
 
   test('is refused in words after a while, with how far it is, and gets it later', async () => {
-    let end!: () => void
+    let end: (() => void) | undefined
     const r = rig([async (o) => { o.onProgress!({ phase: 'build', done: 3, total: 9 }); await new Promise<void>((y) => { end = y }); return done() }], { waitMs: 20 })
     r.travel.start()
+    await until(() => end !== undefined)
     await assert.rejects(r.which(), (e: { code: string; message: string }) => e.code === 'moving' && /^as issues estão sendo levadas .*\(3 de 9 neste passo\); nada foi feito\. Na primeira vez isso pode levar alguns minutos: repita daqui a pouco$/.test(e.message))
     // The screen hears it in the first moments, not at the end.
-    await wait(30)
+    await until(() => r.events.length > 0)
     assert.deepEqual(r.events[0], { record: 'none', moving: true, phase: 'build', done: 3, total: 9, waiting: 0 })
-    end()
-    await wait(10)
+    end!()
+    await until(() => !r.travel.state().moving)
     assert.equal(await r.which(), 'new')
     await r.travel.dispose()
   })
