@@ -1976,7 +1976,7 @@ class DaemonImpl implements Daemon {
       await Promise.race([launching, pre.done])
     } catch (e) {
       // launch fails the slot itself; anything else (a refused resume, an unexpected error) still must free the seat
-      if (slot.preLaunch === pre && slot.status === 'starting' && !slot.pty && !slot.launching) {
+      if (slot.preLaunch === pre && slot.status === 'starting' && !isAlive(slot) && !slot.launching) {
         const err = e instanceof RequestError ? e : new RequestError('spawn-failed', errorText(e))
         slot.preLaunch = undefined
         throw this.fail(slot, err.code, err.message)

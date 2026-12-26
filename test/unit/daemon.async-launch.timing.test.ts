@@ -18,6 +18,7 @@ import { appendFileSync } from 'node:fs'
 import type { TetherEvent } from '../../src/core/event.ts'
 import { slotEventsPath } from '../../src/core/paths.ts'
 import { createExecutor } from '../../src/exec/executor.ts'
+import { DoorHost } from '../../src/daemon/door/host.ts'
 import { DaemonExtensionHost } from '../../src/daemon/ext-host.ts'
 import type { SlotState } from '../../src/daemon/protocol.ts'
 import { MAX_STARTING, startDaemon, type Daemon, type DaemonOptions } from '../../src/daemon/server.ts'
@@ -231,6 +232,33 @@ describe('asynchronous launch', () => {
     await rec.client.request({ t: 'start', slotId: id, choice: 'new' })
     await waitUntil(() => now().pid !== undefined, 30_000, 'started again')
     assert.equal(plans, 3)
+  })
+
+  test('a launch that breaks before its process, on a slot whose last run ended by itself: error, never starting, and it starts again', async () => {
+    let plans = 0
+    let breaks = false
+    const soul: AgentAdapter = {
+      name: 'soul',
+      plan: (input) => (++plans === 1 ? { ...inertPlan(input.slot.cwd), args: ['-e', '0'] } : inertPlan(input.slot.cwd)),
+      sessionExists: async () => 'unknown',
+      title: async (b) => b.title,
+    }
+    const door = new DoorHost({ log: () => {} })
+    const prepare = door.prepareLaunch.bind(door)
+    door.prepareLaunch = (plan, ctx) => { if (breaks) throw new Error('the door broke (test)'); return prepare(plan, ctx) }
+    const { daemon, cwd, rec } = await boot({ adapters: { soul }, door })
+    const { slot } = await rec.client.request({ t: 'create', kind: 'soul', cwd, name: 'breaks', start: true })
+    const id = slot!.slotId
+    const now = (): SlotState => daemon.slots().find((s) => s.slotId === id)!
+    await waitUntil(() => now().status === 'unconfirmed', 30_000, 'the first run ended')
+    breaks = true
+    await assert.rejects(rec.client.request({ t: 'start', slotId: id, choice: 'new' }), /the door broke/)
+    assert.equal(now().status, 'error')
+    assert.match(now().error!.message, /the door broke/)
+    assert.equal(startingOf(daemon), 0, 'the seat is free again')
+    breaks = false
+    await rec.client.request({ t: 'start', slotId: id, choice: 'new' })
+    await waitUntil(() => now().pid !== undefined, 30_000, 'started again')
   })
 
   test('the ronda\'s MCP file is on disk when the agent is born (slow io lane: the spawn waits for the write)', async () => {
