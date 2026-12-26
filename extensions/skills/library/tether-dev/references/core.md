@@ -34,7 +34,7 @@ O que o núcleo precisa saber antes de ativar a extensão vai como dado no manif
 ## 3. Configuração (área de configuração)
 
 - **O que é:** `settings.json` com um registro de esquemas (do VS Code): as chaves do núcleo (`theme`, `ui.*`, `notifications.os`…) e as de cada extensão em `extensions.<id>.<chave>`. O main é o único escritor; valor inválido é recusado.
-- **Como se usa:** declarar em `contributes.settings` (`SettingSchema`: tipo, default, título, descrição). Ler e gravar o próprio: `ui.settings.get/set/onChange` (renderer), `main.settings` (main), `daemon.settings.get(key)` (daemon). Todas as chaves, como a página de configuração as vê: `ui.configuration.all/set/reset/onDidChange/reveal`. Um interruptor do menu ⋯ ligado a uma configuração: `MenuItemContribution.toggled` ou `ContextMenuItem.control`.
+- **Como se usa:** declarar em `contributes.settings` (`SettingSchema`: tipo, default, título, descrição). Ler e gravar o próprio: `ui.settings.get/set/onChange` (renderer), `main.settings` (main), `daemon.settings.get(key)` e, desde a API 1.23, `daemon.settings.onDidChange(listener)` (daemon; avisa que alguma configuração mudou, de quem quer que seja: releia a sua e compare). Todas as chaves, como a página de configuração as vê: `ui.configuration.all/set/reset/onDidChange/reveal`. Um interruptor do menu ⋯ ligado a uma configuração: `MenuItemContribution.toggled` ou `ContextMenuItem.control`.
 
 ## 4. Menus e barras: menu ⋯, alfinete e estrela
 

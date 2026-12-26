@@ -16,6 +16,8 @@ export interface SnapshotOptions<T> {
   initial: T
   /** Awaited before each reload: our own writes still queued must land first, or the reload would read the old text. */
   before?: () => Promise<void>
+  /** Called after a reload that read the file (or found it gone) and replaced the value; not for a `set`. What it says may be equal. */
+  loaded?: () => void
   log?: (msg: string) => void
 }
 
@@ -90,6 +92,7 @@ export class FileSnapshot<T> {
       this.value = value
       this.sig = sig
       this.loaded = true
+      this.o.loaded?.()
     } catch (e) {
       this.o.log?.(`snapshot ${this.path}: ${(e as Error).message}`)
     }

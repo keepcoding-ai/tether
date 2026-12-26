@@ -264,7 +264,15 @@ export interface TetherDaemon extends DoorApi {
     remoteCatalog(): readonly RemoteCatalogEntry[]
   }
   /** Reads a key of <home>/settings.json (undefined when absent or unreadable). */
-  settings: { get<T>(key: string): T | undefined }
+  settings: {
+    get<T>(key: string): T | undefined
+    /**
+     * Runs `listener` after settings.json came to say something else, whoever wrote it: the settings page, the sync, a text editor.
+     * It is about every setting, yours or not: read yours again with `get` and compare with what you had. Settings written again
+     * with the same values are not told. Since API 1.23.
+     */
+    onDidChange(listener: () => void): IDisposable
+  }
   /** The launch profiles (<home>/profiles.json, re-read when it changes on disk). */
   profiles: {
     get(id: string): Profile | undefined

@@ -143,7 +143,7 @@ export function wireSessions(api: Pick<TetherDaemon, 'events' | 'requests'>, ses
 }
 
 /** The shared retention of agent resources, read from settings.json now (the daemon has no change event). */
-export function retentionOf(api: Pick<TetherDaemon, 'settings'>): number {
+export function retentionOf(api: { settings: Pick<TetherDaemon['settings'], 'get'> }): number {
   return retentionMsOf(retentionDaysOf(api.settings.get<unknown>(RETENTION_KEY)))
 }
 

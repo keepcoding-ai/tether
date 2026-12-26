@@ -24,7 +24,7 @@ import { findNodeAsync } from './warmup.ts'
 export { manifest } from './manifest.ts'
 
 /** `extensions.web-bridge.serveToAgents` as the app stores it (settings.json `extensions` object), normalized by the manifest's schema. */
-export function serveToAgents(api: Pick<TetherDaemon, 'settings'>): boolean {
+export function serveToAgents(api: { settings: Pick<TetherDaemon['settings'], 'get'> }): boolean {
   const schema = manifest.contributes!.settings!.serveToAgents!
   const values = readExtensionsSettings(api.settings.get<unknown>('extensions')).values[manifest.id]
   return normalizeSetting(schema, values?.serveToAgents) === true

@@ -42,7 +42,7 @@ export const GONE_WAIT_MS = 4000
 export const GONE_POLL_MS = 150
 const TITLE_CHARS = 80
 
-export type DenyApi = WatchApi & Pick<TetherDaemon, 'delivery' | 'settings'>
+export type DenyApi = WatchApi & Pick<TetherDaemon, 'delivery'> & { settings: Pick<TetherDaemon['settings'], 'get'> }
 
 /**
  * A conductor's context for a pane with no owner: the screen as the person sees it and writes that stop when she is there.

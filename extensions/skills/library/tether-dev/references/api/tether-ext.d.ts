@@ -1,6 +1,6 @@
 // Generated from the tether: never edit it. What an extension from outside gets: `ExtensionManifest` (manifest.json),
 // `TetherUi` (the `activate` of renderer.js), `TetherMain` (main.js) and `TetherDaemon` (daemon.js), with every type they reach.
-// Extension API 1.22 (manifest.json: "engines": { "tether": "^1.22" }), surface 49f45408e3fa4b99.
+// Extension API 1.23 (manifest.json: "engines": { "tether": "^1.23" }), surface 55cafa01018715aa.
 // In a .js that starts with `// @ts-check`: `/** @param {import('./tether-ext').TetherUi} ui */`.
 
 // ---------- of the package dockview-core: only what an extension meets of it ----------
@@ -2481,7 +2481,15 @@ export interface TetherDaemon extends DoorApi {
     remoteCatalog(): readonly RemoteCatalogEntry[]
   }
   /** Reads a key of <home>/settings.json (undefined when absent or unreadable). */
-  settings: { get<T>(key: string): T | undefined }
+  settings: {
+    get<T>(key: string): T | undefined
+    /**
+     * Runs `listener` after settings.json came to say something else, whoever wrote it: the settings page, the sync, a text editor.
+     * It is about every setting, yours or not: read yours again with `get` and compare with what you had. Settings written again
+     * with the same values are not told. Since API 1.23.
+     */
+    onDidChange(listener: () => void): IDisposable
+  }
   /** The launch profiles (<home>/profiles.json, re-read when it changes on disk). */
   profiles: {
     get(id: string): Profile | undefined

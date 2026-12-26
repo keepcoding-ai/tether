@@ -7,6 +7,9 @@ import { join } from 'node:path'
 import { after, test } from 'node:test'
 import { profilesPath, type Profile } from '../../src/core/profile.ts'
 import { UserSettings } from '../../src/core/user-settings.ts'
+import { AgentRegistry } from '../../src/agents/registry.ts'
+import type { TetherDaemon } from '../../src/daemon/ext-api.ts'
+import { DaemonExtensionHost } from '../../src/daemon/ext-host.ts'
 import { createExecutor } from '../../src/exec/executor.ts'
 import { startDaemon, type Daemon } from '../../src/daemon/server.ts'
 import { removeHome, Recorder, tempHome, uniquePipe, waitUntil } from './daemon.helpers.ts'
@@ -89,6 +92,67 @@ test('UserSettings on an executor: get() is memory, fresh() sees an edit and a r
   assert.equal(((await s.fresh()) as { x?: number }).x, 2)
   fs.rmSync(join(home, 'settings.json'))
   assert.deepEqual(await s.fresh(), {})
+  await ex.close()
+})
+
+test('UserSettings.onDidChange: told of other values, whoever reloads; not of the same ones written again', async () => {
+  const home = tempHome()
+  homes.push(home)
+  const ex = createExecutor({ mode: 'inline' })
+  const logs: string[] = []
+  const s = new UserSettings(home, ex, {}, (m) => { logs.push(m) })
+  const file = join(home, 'settings.json')
+  const heard: unknown[] = []
+  await s.fresh()
+  s.onDidChange(() => { throw new Error('mine') })
+  const off = s.onDidChange(() => { heard.push(s.get()) })
+  await s.fresh()
+  assert.deepEqual(heard, [], 'no file, before and after')
+  writeFileSync(file, '{ "a": 1, "b": { "c": [2] } }')
+  await s.fresh()
+  assert.deepEqual(heard, [{ a: 1, b: { c: [2] } }], 'the one that throws does not keep it from the next')
+  assert.deepEqual(logs, ['settings listener failed: mine'])
+  await s.fresh()
+  writeFileSync(file, '// written again\n{ "b": { "c": [2] },   "a": 1 }')
+  await s.fresh()
+  assert.equal(heard.length, 1, 'other bytes, the same values')
+  s.start()
+  try {
+    writeFileSync(file, '{ "a": 22222 }')
+    await waitUntil(() => heard.length === 2, 6000, 'the watcher or the periodic check')
+  } finally { s.stop() }
+  off.dispose()
+  fs.rmSync(file)
+  assert.deepEqual(await s.fresh(), {})
+  assert.equal(heard.length, 2, 'disposed')
+  await ex.close()
+})
+
+test('api.settings.onDidChange: each extension on its own, and none after it is disposed', async () => {
+  const home = tempHome()
+  homes.push(home)
+  const ex = createExecutor({ mode: 'inline' })
+  const settings = new UserSettings(home, ex, {})
+  const logs: string[] = []
+  const heard: string[] = []
+  const entry = (id: string, run: (api: TetherDaemon) => void) => ({ manifest: { id, version: '0.0.1', displayName: id, hosts: ['daemon' as const] }, activate: (api: TetherDaemon) => { api.settings.onDidChange(() => run(api)) } })
+  const extensions = [entry('bad', () => { throw new Error('mine') }), entry('good', (api) => { heard.push(String(api.settings.get('a'))) })]
+  const product = { builtin: [], default: [], companions: {} }
+  const host = new DaemonExtensionHost({ home, log: (m) => { logs.push(m) }, agents: new AgentRegistry(), extensions, catalog: extensions.map((e) => e.manifest), product, enabled: ['bad', 'good'], settings })
+  host.activate()
+  writeFileSync(join(home, 'settings.json'), '{ "a": 1 }')
+  await settings.fresh()
+  assert.deepEqual(heard, ['1'])
+  assert.ok(logs.some((l) => l.includes('of bad failed: mine')), logs.join('\n'))
+  host.dispose()
+  writeFileSync(join(home, 'settings.json'), '{ "a": 12345 }')
+  await settings.fresh()
+  assert.deepEqual(heard, ['1'])
+  // Without settings, as the CLI's host, the method is there and tells nothing.
+  const bare = new DaemonExtensionHost({ home, log: (m) => { logs.push(m) }, agents: new AgentRegistry(), extensions: [extensions[1]!], catalog: [extensions[1]!.manifest], product, enabled: ['good'] })
+  bare.activate()
+  assert.deepEqual(bare.activated, ['good'])
+  bare.dispose()
   await ex.close()
 })
 

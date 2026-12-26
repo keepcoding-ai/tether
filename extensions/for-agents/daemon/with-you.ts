@@ -20,7 +20,7 @@ import { aboutPane } from './about.ts'
 import { ownerIsThere, ownerName } from './owner.ts'
 import type { OwnershipStore } from './ownership.ts'
 
-export type WithYouApi = Pick<TetherDaemon, 'objects' | 'slots' | 'desks' | 'delivery' | 'settings' | 'log' | 'requests'>
+export type WithYouApi = Pick<TetherDaemon, 'objects' | 'slots' | 'desks' | 'delivery' | 'log' | 'requests'> & { settings: Pick<TetherDaemon['settings'], 'get'> }
 
 /** The clock and the one timer, injectable for the tests. */
 export interface WithYouClock {

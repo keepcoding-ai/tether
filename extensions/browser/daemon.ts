@@ -28,14 +28,14 @@ import { PROFILE_OPTION, serveModeOf, servesAgent, type ServeMode } from './rule
 export { manifest } from './manifest.ts'
 
 /** A boolean setting of this extension as the app stores it (settings.json `extensions` object), normalized by the manifest's schema. */
-export function browserFlag(api: Pick<TetherDaemon, 'settings'>, key: 'evaluate'): boolean {
+export function browserFlag(api: { settings: Pick<TetherDaemon['settings'], 'get'> }, key: 'evaluate'): boolean {
   const schema = manifest.contributes!.settings![key]!
   const values = readExtensionsSettings(api.settings.get<unknown>('extensions')).values[manifest.id]
   return normalizeSetting(schema, values?.[key]) === true
 }
 
 /** This extension's settings as settings.json holds them, read now (the daemon has no change event). */
-export function browserSettings(api: Pick<TetherDaemon, 'settings'>): SettingReader {
+export function browserSettings(api: { settings: Pick<TetherDaemon['settings'], 'get'> }): SettingReader {
   return settingReaderOf(manifest.contributes!.settings!, readExtensionsSettings(api.settings.get<unknown>('extensions')).values[manifest.id])
 }
 
@@ -48,7 +48,7 @@ export function debugCheck(settings: SettingReader): DaemonCheck {
 }
 
 /** `extensions.browser.serveToAgents` as the person set it (the old boolean included: see serveModeOf). */
-export function serveMode(api: Pick<TetherDaemon, 'settings'>): ServeMode {
+export function serveMode(api: { settings: Pick<TetherDaemon['settings'], 'get'> }): ServeMode {
   return serveModeOf(readExtensionsSettings(api.settings.get<unknown>('extensions')).values[manifest.id]?.serveToAgents)
 }
 
@@ -58,7 +58,7 @@ export function profileMarked(api: Pick<TetherDaemon, 'profiles'>, slot: Pick<Sl
 }
 
 /** The launch decision: the global mode and the slot's profile. */
-export function serveFor(api: Pick<TetherDaemon, 'settings' | 'profiles'>, slot: Pick<SlotMeta, 'profileId'>): boolean {
+export function serveFor(api: { settings: Pick<TetherDaemon['settings'], 'get'> } & Pick<TetherDaemon, 'profiles'>, slot: Pick<SlotMeta, 'profileId'>): boolean {
   return servesAgent(serveMode(api), profileMarked(api, slot))
 }
 

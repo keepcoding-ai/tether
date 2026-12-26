@@ -47,7 +47,8 @@ export const PLAN_MIDDLEWARE_TIMEOUT_MS = 10_000
 const TIMED_OUT: unique symbol = Symbol('timed-out')
 /** What the extensions see when the host was given no snapshots (a bare unit test): nothing. */
 const NO_PROFILES = { profiles: (): Profile[] => [] }
-const NO_SETTINGS = { get: (): Record<string, unknown> => ({}) }
+interface SettingsSource { get(): Record<string, unknown>; onDidChange?(listener: () => void): IDisposable }
+const NO_SETTINGS: SettingsSource = { get: () => ({}) }
 type SlotListener = (ev: { kind: SlotEventKind; slot: SlotState }) => void
 
 export interface DaemonHostOptions {
@@ -70,7 +71,8 @@ export interface DaemonHostOptions {
   fromSource?: boolean
   /** tetherd's snapshots (memory, reloaded by the executor), shared with the daemon. Default: read from disk when asked (the CLI and Electron main). */
   profileStore?: { profiles(): Profile[] }
-  settings?: { get(): Record<string, unknown> }
+  /** Without `onDidChange` (the CLI and Electron main read from disk when asked) no change is ever told. */
+  settings?: SettingsSource
   /** tetherd's executor: `api.io` runs on it. Default: node's async file API (the CLI and Electron main, which never run the io-using code in earnest). */
   executor?: Executor
   /** Ceiling per launch middleware (ms). Default PLAN_MIDDLEWARE_TIMEOUT_MS. */
@@ -282,7 +284,7 @@ export class DaemonExtensionHost implements IDisposable {
   }
 
   private get profileStore(): { profiles(): Profile[] } { return this.opts.profileStore ?? NO_PROFILES }
-  private get userSettings(): { get(): Record<string, unknown> } { return this.opts.settings ?? NO_SETTINGS }
+  private get userSettings(): SettingsSource { return this.opts.settings ?? NO_SETTINGS }
 
   private apiFor(id: string, own: DisposableStore): TetherDaemon {
     const { home, log } = this.opts
@@ -326,7 +328,17 @@ export class DaemonExtensionHost implements IDisposable {
       doctor: { register: (check) => { productOnly('uma checagem do doctor (doctor.register)'); this.checks.push(check); return own.add(removing(this.checks, check)) } },
       traces: { register: (source) => { productOnly('um registro do trace (traces.register)'); this.traceSources.push(source); return own.add(removing(this.traceSources, source)) } },
       extensions: { isActive: (extId) => this.activated.includes(extId), remoteCatalog: () => this.remoteCatalog },
-      settings: { get: <T>(key: string): T | undefined => treeValueAt(this.userSettings.get(), key) as T | undefined },
+      settings: {
+        get: <T>(key: string): T | undefined => treeValueAt(this.userSettings.get(), key) as T | undefined,
+        onDidChange: (l) => {
+          const timed = perf.wrap(`ext:${id}:settings`, l)
+          // A being's request may be what made the file be read again: the listener works for everybody.
+          const told = (): void => this.door.reach.outside(() => {
+            try { timed() } catch (e) { log(`settings.onDidChange listener of ${id} failed: ${(e as Error).message}`) }
+          })
+          return own.add(this.userSettings.onDidChange?.(told) ?? toDisposable(() => {}))
+        },
+      },
       profiles: {
         get: (pid) => this.profileStore.profiles().find((p) => p.id === pid),
         defaultFor: (agent) => defaultProfileFor(this.profileStore.profiles(), agent),

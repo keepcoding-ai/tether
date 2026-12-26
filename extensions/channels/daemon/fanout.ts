@@ -88,7 +88,7 @@ import {
 /** The channels' events go only to the person's clients (app, remote): what was said is hers, never every pipe's (a cli, a test). */
 export const TO_PERSON = { to: 'person' } as const
 
-export type ChannelsApi = Pick<TetherDaemon, 'slots' | 'delivery' | 'attention' | 'events' | 'settings' | 'log'> & Partial<Pick<TetherDaemon, 'desks'>>
+export type ChannelsApi = Pick<TetherDaemon, 'slots' | 'delivery' | 'attention' | 'events' | 'log'> & { settings: Pick<TetherDaemon['settings'], 'get'> } & Partial<Pick<TetherDaemon, 'desks'>>
 
 /** At most this many broadcast targets of the whole tether woken by the waves and not put back to sleep yet. */
 export const WAKE_CAP = 8
