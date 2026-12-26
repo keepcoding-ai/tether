@@ -88,8 +88,9 @@ const COMMANDS = listed([
   // ----- extensions -----
   ['deliberate: its argument is the pill\'s own, for opening without closing', 'efforts.open-workbench'],
   ['deliberate: it fills the person\'s clipboard with the row she selected', 'explorer.copy-path explorer.copy-relative-path'],
-  ['gap: the pane or desk it takes as `arg` ({ kind, id }) is not declared', `
-    for-agents.take for-agents.return for-agents.keep for-agents.pause for-agents.resume for-agents.inventory for-agents.direct`],
+  ['covered: agents.hand', 'for-agents.take for-agents.return for-agents.keep for-agents.pause for-agents.resume'],
+  ['covered: agents.inventory', 'for-agents.inventory'],
+  ['gap: the pane it takes as `arg` ({ kind, id }) is not declared', 'for-agents.direct'],
   ['covered: agents.revoke', 'for-agents.revoke'],
   ['deliberate: it takes every pane the person holds; there is nothing to choose', 'for-agents.return-all'],
   ['covered: command.note.prefs', `
@@ -170,7 +171,7 @@ const REQUESTS = listed([
   ['gap: the sessions of computer use are not read, closed, reopened, deleted nor given back', `
     computer/log computer/shot computer/export computer/resources computer/sessions computer/restore computer/empty computer/release computer/close computer/reopen`],
   ['deliberate: plumbing, the app\'s answers and the desk panes that come back', 'for-agents/hibernated for-agents/resume-panes for-agents/touch'],
-  ['covered: command.for-agents.take, command.for-agents.return, command.for-agents.keep, agents.revoke; the commands carry their own gap', 'for-agents/gesture'],
+  ['covered: agents.hand, agents.revoke', 'for-agents/gesture'],
   ['deliberate: plumbing, the feed of the Direto to the view that shows it', 'for-agents/direct.open for-agents/direct.close'],
   ['covered: agents.last-answer', 'for-agents/last-answer'],
   ['covered: agents.last-answer, agents.read-screen', 'for-agents/direct.read'],
@@ -179,7 +180,7 @@ const REQUESTS = listed([
   ['covered: agents.answer', 'for-agents/direct.answer'],
   ['covered: agents.keys', 'for-agents/direct.keys for-agents/direct.reply'],
   ['covered: agents.interrupt', 'for-agents/direct.interrupt'],
-  ['gap: the model, the effort and the mode of an open agent; only by typing the command of its engine', 'for-agents/direct.controls for-agents/direct.control'],
+  ['covered: agents.controls', 'for-agents/direct.controls for-agents/direct.control'],
   ['covered: command.sessions.search', 'note/list'],
   ['deliberate: plumbing, the app says a note was written on the disk', 'note/saved'],
   ['deliberate: plumbing, the notice of a pause on its way to the agent', 'pause/notice'],

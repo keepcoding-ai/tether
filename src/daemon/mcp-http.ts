@@ -126,6 +126,13 @@ export interface McpHttpHostOptions {
    */
   replaced?: unknown
   /**
+   * An `initialize` with the header `tether-if-free` gets 409, and changes nothing, while another client is there; without
+   * this option the header means nothing. A client is there while its GET stream is open or a request of its session waits for
+   * the answer, and for `graceMs` after the last of them ended or its last request came: a client between two streams is not
+   * gone. A socket that closes takes its stream and its requests with it.
+   */
+  ifFree?: { graceMs: number }
+  /**
    * Opens `POST /mcp/<slotId>/proof`, the one route that asks for no key: the answer to a client that wants to know who listens
    * here before it sends its key. `asked` is the request's JSON; undefined = 400. It must not tell whether the slot exists.
    * Without this option the route does not exist.
@@ -154,6 +161,8 @@ interface Session {
   /** Server messages waiting for a stream. */
   queued: string[]
   closed: boolean
+  /** When its client was last heard of or lost a connection (performance.now). */
+  seenAt: number
 }
 
 interface Slot {
@@ -434,6 +443,12 @@ export class McpHttpHost {
     return timingSafeEqual(hash, s.keyHash) ? s : undefined
   }
 
+  /** `McpHttpHostOptions.ifFree`: a client holds the slot now. */
+  private taken(slot: Slot, graceMs: number): boolean {
+    const s = slot.session
+    return !!s && (!!s.stream || s.pending.size > 0 || performance.now() - s.seenAt < graceMs)
+  }
+
   /** `McpHttpHostOptions.proof`. False when the request is for another route. */
   private async prove(req: IncomingMessage, res: ServerResponse): Promise<boolean> {
     const m = this.opts.proof && req.method === 'POST' ? /^\/mcp\/([^/?#]+)\/proof$/.exec(req.url ?? '') : null
@@ -458,6 +473,7 @@ export class McpHttpHost {
     if (!slot) { res.writeHead(401, { 'www-authenticate': 'Bearer' }).end(); return }
     const sid = req.headers['mcp-session-id']
     const live = slot.session
+    if (live && sid === live.id) live.seenAt = performance.now()
     const replaced = typeof sid === 'string' && slot.replaced.includes(sid)
     if (req.method === 'GET') {
       if (!String(req.headers.accept ?? '').includes('text/event-stream')) { res.writeHead(405).end(); return }
@@ -473,7 +489,7 @@ export class McpHttpHost {
       live.stream = res
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', 'mcp-session-id': live.id })
       res.flushHeaders()
-      res.on('close', () => { if (live.stream === res) { live.stream = undefined; this.streamEdge(slot, false) } })
+      res.on('close', () => { if (live.stream === res) { live.stream = undefined; live.seenAt = performance.now(); this.streamEdge(slot, false) } })
       if (!had) this.streamEdge(slot, true)
       // What the server said while the client had no stream.
       const flush = (): void => { if (live.stream === res) for (const line of live.queued.splice(0)) sseWrite(res, line) }
@@ -502,12 +518,17 @@ export class McpHttpHost {
     const sse = String(req.headers.accept ?? '').includes('text/event-stream')
 
     if (isRequest && msg.method === 'initialize') {
-      if (live && this.opts.replaced !== undefined) {
-        slot.replaced = [...slot.replaced, live.id].slice(-REPLACED_MAX)
-        if (live.stream && !live.stream.writableNeedDrain) sseWrite(live.stream, JSON.stringify(this.opts.replaced))
+      // From this check to `slot.session = session` nothing is awaited: of two that ask at once, one finds the other there.
+      const { ifFree } = this.opts
+      if (ifFree && req.headers['tether-if-free'] !== undefined && this.taken(slot, ifFree.graceMs)) { res.writeHead(409).end(); return }
+      // The session of now: another client may have initialized while this body was read.
+      const old = slot.session
+      if (old && this.opts.replaced !== undefined) {
+        slot.replaced = [...slot.replaced, old.id].slice(-REPLACED_MAX)
+        if (old.stream && !old.stream.writableNeedDrain) sseWrite(old.stream, JSON.stringify(this.opts.replaced))
       }
       this.endSession(slot)
-      const session: Session = { id: randomUUID(), transport: undefined as unknown as McpTransport, rewriter: slot.spec.rewriter?.(), pending: new Map(), stream: undefined, queued: [], closed: false }
+      const session: Session = { id: randomUUID(), transport: undefined as unknown as McpTransport, rewriter: slot.spec.rewriter?.(), pending: new Map(), stream: undefined, queued: [], closed: false, seenAt: performance.now() }
       session.transport = this.transportOf(slot, session)
       slot.session = session
       this.answerLater(session, msg.id as Id, res, sse)
@@ -558,7 +579,11 @@ export class McpHttpHost {
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', 'mcp-session-id': session.id })
       res.flushHeaders()
     }
-    res.on('close', () => { if (session.pending.get(id)?.res === res) session.pending.delete(id) })
+    res.on('close', () => {
+      if (session.pending.get(id)?.res !== res) return
+      session.pending.delete(id)
+      session.seenAt = performance.now()
+    })
   }
 
   // ---- the session's transport -------------------------------------------------------------------------------------
@@ -603,6 +628,7 @@ export class McpHttpHost {
       const p = session.pending.get(message.id)
       if (!p) return
       session.pending.delete(message.id)
+      session.seenAt = performance.now()
       this.deliver(p, line)
       return
     }

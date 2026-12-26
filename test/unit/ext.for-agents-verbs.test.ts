@@ -212,7 +212,7 @@ describe('for-agents: the verbs of the owner (X3)', () => {
   }
 
   test('the table: every verb of 3.1 is registered with both exits, an English description and a Portuguese help', () => {
-    const names = ['list', 'open', 'send', 'interrupt', 'read-screen', 'last-answer', 'answer', 'command', 'type', 'keys', 'close', 'restart', 'computer', 'hibernate', 'suspend', 'wake', 'move', 'give', 'give-desk', 'revoke', 'context', 'compact', 'request', 'label', 'labels']
+    const names = ['list', 'open', 'send', 'interrupt', 'read-screen', 'last-answer', 'answer', 'command', 'type', 'keys', 'close', 'restart', 'computer', 'hibernate', 'suspend', 'wake', 'move', 'give', 'give-desk', 'revoke', 'hand', 'inventory', 'controls', 'context', 'compact', 'request', 'label', 'labels']
     assert.deepEqual(AGENT_VERBS.map((v) => v.name), names)
     for (const exit of ['mcp', 'cli'] as const) {
       const listed = door.verbs.list(exit).filter((v) => v.verb.ns === 'agents').map((v) => v.verb.name)

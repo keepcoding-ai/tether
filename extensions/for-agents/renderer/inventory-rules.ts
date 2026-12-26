@@ -1,32 +1,17 @@
 // The rules of the inventory pad (tether for agents, "O que <dono> pode"): from the facts (the layout and the `objects` of this
-// extension) the model the pad draws, and the pure writes a click stands for. Pure: no `ui`, no DOM. What a capability is
-// worth on a pane is `capabilityOn` / `paneCapabilityState` of rules.ts (the same functions the daemon's verbs ask), and who
-// commands a pane is `effective()` through `effOf`; nothing here decides either. Stored shape (rules.ts, `Inventory`): on a desk
-// only what is OFF; on a pane only what the person set there (`true` = on here, `false` = off here, absent = as the desk).
+// extension) the model the pad draws, and what "Ligar tudo" clears; the writes of one line are in inventory-lines.ts. Pure: no `ui`,
+// no DOM. What a capability is worth on a pane is `capabilityOn` / `paneCapabilityState` of rules.ts (the same functions the daemon's verbs ask), and who
+// commands a pane is `effective()` through `effOf`; nothing here decides either.
 import {
   DESK_CAPABILITIES, capabilityOn, paneCapabilityState, type CapabilityId, type Effective, type Inventory, type OwnerId,
 } from '../rules.ts'
+import { paneCapabilities } from '../inventory-lines.ts'
 import { effOf, type MenuFacts } from './menus.ts'
+
+export { CONDUCTOR_CAPABILITIES, asInventory, paneCapabilities, withDeskItem, withPaneItem } from '../inventory-lines.ts'
 
 /** Where the pad is told to look: a desk, a pane (its line opens), or nothing (the desk on screen). */
 export interface PadTarget { deskId?: string; paneId?: string }
-
-/**
- * The lines the conductors put in the inventory, as the app knows them. The daemon's conductors declare theirs
- * (`conductorRegistry.capabilitiesOf`) and the app has no way to read that list, so these are the ids the verbs check today
- * (`capOn` in daemon/verbs): `send`, `interrupt`, `answer`, `command`, and the terminal's `type` and `keys`. An id found in
- * the data that is not here is still drawn, with its id as the label, so nothing the daemon obeys stays hidden.
- */
-export const CONDUCTOR_CAPABILITIES: readonly { id: CapabilityId; label: string }[] = [
-  { id: 'send', label: 'Enviar pedido e corrigir em curso' },
-  { id: 'interrupt', label: 'Interromper' },
-  { id: 'answer', label: 'Responder pedido de permissão' },
-  { id: 'command', label: 'Rodar comandos do CLI (/compact…)' },
-  { id: 'type', label: 'Digitar texto na guia' },
-  { id: 'keys', label: 'Teclar' },
-]
-
-const DESK_ONLY: ReadonlySet<CapabilityId> = new Set(DESK_CAPABILITIES.map(c => c.id))
 
 export const T = {
   /** The pad's name in the strip and its tooltip; the header shows the person's own line (`title`). */
@@ -75,22 +60,6 @@ export const T = {
 export interface InventoryFacts extends MenuFacts {
   deskInv: ReadonlyMap<string, Inventory>
   paneInv: ReadonlyMap<string, Inventory>
-}
-
-/** Only booleans count: a stored value of another shape is not an inventory line. */
-export function asInventory(v: unknown): Inventory | undefined {
-  if (typeof v !== 'object' || v === null || Array.isArray(v)) return undefined
-  const out: Inventory = {}
-  for (const [k, x] of Object.entries(v)) if (typeof x === 'boolean') out[k] = x
-  return Object.keys(out).length > 0 ? out : undefined
-}
-
-/** The ids with a line on a pane: the conductors' known ones, then any other id the data of this desk or pane carries. */
-export function paneCapabilities(invs: readonly (Inventory | undefined)[]): { id: CapabilityId; label: string }[] {
-  const known = CONDUCTOR_CAPABILITIES.map(c => ({ ...c }))
-  const extra = new Set<CapabilityId>()
-  for (const inv of invs) for (const id of Object.keys(inv ?? {})) if (!DESK_ONLY.has(id) && !known.some(k => k.id === id)) extra.add(id)
-  return [...known, ...[...extra].sort().map(id => ({ id, label: id }))]
 }
 
 // ---- the model ------------------------------------------------------------------------------------------------------------------
@@ -222,22 +191,6 @@ export function inventoryModel(f: InventoryFacts, target: PadTarget): InventoryM
 
 /** One write to `objects`: a desk's or a pane's `inventory` (undefined deletes the key). */
 export interface InvWrite { kind: 'desk' | 'pane'; id: string; value: Inventory | undefined }
-
-/** A desk's line on or off: on is the born state, so it is deleted; the stored desk inventory is only what is off. */
-export function withDeskItem(inv: Inventory | undefined, cap: CapabilityId, on: boolean): Inventory | undefined {
-  const next: Inventory = { ...(inv ?? {}) }
-  if (on) delete next[cap]
-  else next[cap] = false
-  return hasData(next) ? next : undefined
-}
-
-/** A pane's line in one of its three states: 'desk' deletes it (herdar); 'on' and 'off' keep the person's word. */
-export function withPaneItem(inv: Inventory | undefined, cap: CapabilityId, state: 'desk' | 'on' | 'off'): Inventory | undefined {
-  const next: Inventory = { ...(inv ?? {}) }
-  if (state === 'desk') delete next[cap]
-  else next[cap] = state === 'on'
-  return hasData(next) ? next : undefined
-}
 
 /** What a click on a pane's switch does: it states the opposite of what the line is now (the desk's word, then each way). */
 export function nextPaneState(line: Pick<ItemLine, 'state' | 'deskOn'>): 'on' | 'off' {

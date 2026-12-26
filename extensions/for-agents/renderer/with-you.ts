@@ -48,7 +48,7 @@ const asksOn = (ui: TetherUi): boolean => configOf(ui.settings.get(NUDGE_KEY), u
 const giveBackPane = (ui: TetherUi, id: string): Promise<unknown> => ui.objects.set('pane', id, OBJECT_KEYS.hand, undefined)
 /** "Pegar para mim": the hand she has gets the lock; a pane still with its owner is taken with it. */
 function keepPane(ui: TetherUi, id: string): Promise<unknown> {
-  const { author: _, ...h }: Hand = ui.objects.get<Hand>('pane', id, OBJECT_KEYS.hand) ?? { with: 'user', why: 'taken', by: 'gesture', since: new Date().toISOString() }
+  const { author: _, being: __, ...h }: Hand = ui.objects.get<Hand>('pane', id, OBJECT_KEYS.hand) ?? { with: 'user', why: 'taken', by: 'gesture', since: new Date().toISOString() }
   return ui.objects.set('pane', id, OBJECT_KEYS.hand, { ...h, keep: true } satisfies Hand)
 }
 

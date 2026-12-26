@@ -59,6 +59,8 @@ export function wire(api: TetherDaemon, opts: { openingClock?: OpeningClock } = 
     const o = e.key === OBJECT_KEYS.owner ? e.value as Ownership | undefined : undefined
     if (o && !o.ended && isBeingId(o.owner)) markBeing(api, o.owner).catch((err: unknown) => api.log(`marca do ser ${o.owner} falhou: ${(err as Error).message}`))
   }
+  // The Direto of each agent (the person's chat over its transcript): requests of the app, a watcher per open Direto only.
+  const direct = registerDirect(api)
   const disposables: IDisposable[] = [
     ...bindDeskOwners(api.objects),
     api.desks.useAgentDesks(agentDesks(store, api.objects, gate)),
@@ -73,12 +75,11 @@ export function wire(api: TetherDaemon, opts: { openingClock?: OpeningClock } = 
     api.onSlot((ev) => { if (ev.kind === 'removed') forgotten(ev.slot.slotId, slotTitle(ev.slot)) }),
     // Before the notices: a hand given back by a request leaves its reason for the hand notice in the same change event.
     ...registerWithYou(api, withYou),
-    ...registerVerbs(api, { store, gate, withYou, ...opts }),
+    ...registerVerbs(api, { store, gate, withYou, direct: direct.service, ...opts }),
     ...registerNotices(api, { store, gate, handReason: (id) => withYou.takeReason(id) }),
     ...registerDenyOnScreen(api, { store }),
     ...registerWatch(api, { store, gate, reconciler }),
-    // The Direto of each agent (the person's chat over its transcript): requests of the app, a watcher per open Direto only.
-    ...registerDirect(api).disposables,
+    ...direct.disposables,
     api.onStarted(() => { reconciler.start().catch((e: unknown) => api.log(`a passada de partida falhou: ${(e as Error).message}`)) }),
     toDisposable(() => { reconciler.undo().catch((e: unknown) => api.log(`desfazer a posse falhou: ${(e as Error).message}`)) }),
   ]

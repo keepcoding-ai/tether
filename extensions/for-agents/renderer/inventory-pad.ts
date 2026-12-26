@@ -52,6 +52,8 @@ export function inventoryPad(ui: Ui): IDisposable[] {
     pin = undefined
     return { deskId: ui.desks.activeId() }
   }
+  /** The value as it is kept, with who set each line: what a click writes keeps the authors of the others. */
+  const stored = (kind: 'desk' | 'pane', id: string): Inventory | undefined => ui.objects.get<Inventory>(kind, id, OBJECT_KEYS.inventory)
   const write = (kind: 'desk' | 'pane', id: string, value: Inventory | undefined): void => {
     ui.objects.set(kind, id, OBJECT_KEYS.inventory, value).catch(warn(`gravar ${kind} ${id}`))
   }
@@ -153,7 +155,7 @@ export function inventoryPad(ui: Ui): IDisposable[] {
           const tg = this.switchEl(`desk:${l.cap}`, l.on, false, l.on ? T.on : T.off)
           tg.addEventListener('click', () => {
             if (m.deskId === undefined) return
-            write('desk', m.deskId, withDeskItem(facts.deskInv.get(m.deskId), l.cap, !l.on))
+            write('desk', m.deskId, withDeskItem(stored('desk', m.deskId), l.cap, !l.on))
           })
           row.append(el('span', 'fa-grow', l.label), tg)
           out.push(row)
@@ -168,9 +170,9 @@ export function inventoryPad(ui: Ui): IDisposable[] {
           row.dataset.line = `pane:${it.cap}`
           const label = it.state === 'desk' ? T.state.desk(it.deskOn) : it.state === 'on' ? T.state.on : T.state.off
           const tg = this.switchEl(`pane:${it.cap}`, it.on, it.state === 'desk', label)
-          tg.addEventListener('click', () => write('pane', f.paneId, withPaneItem(facts.paneInv.get(f.paneId), it.cap, nextPaneState(it))))
+          tg.addEventListener('click', () => write('pane', f.paneId, withPaneItem(stored('pane', f.paneId), it.cap, nextPaneState(it))))
           row.append(el('span', 'fa-grow', it.label), tg)
-          if (it.state !== 'desk') row.append(this.inheritButton(`pane:${it.cap}:inherit`, () => write('pane', f.paneId, withPaneItem(facts.paneInv.get(f.paneId), it.cap, 'desk'))))
+          if (it.state !== 'desk') row.append(this.inheritButton(`pane:${it.cap}:inherit`, () => write('pane', f.paneId, withPaneItem(stored('pane', f.paneId), it.cap, 'desk'))))
           out.push(row)
         }
       }
@@ -182,8 +184,8 @@ export function inventoryPad(ui: Ui): IDisposable[] {
           const grow = el('span', 'fa-grow')
           grow.append(el('b', undefined, ex.title), document.createTextNode(` · ${ex.label}`))
           const tg = this.switchEl(`exc:${ex.paneId}:${ex.cap}`, ex.state === 'on', false, ex.state === 'on' ? T.state.on : T.state.off)
-          tg.addEventListener('click', () => write('pane', ex.paneId, withPaneItem(facts.paneInv.get(ex.paneId), ex.cap, ex.state === 'on' ? 'off' : 'on')))
-          row.append(grow, tg, this.inheritButton(`exc:${ex.paneId}:${ex.cap}:inherit`, () => write('pane', ex.paneId, withPaneItem(facts.paneInv.get(ex.paneId), ex.cap, 'desk'))))
+          tg.addEventListener('click', () => write('pane', ex.paneId, withPaneItem(stored('pane', ex.paneId), ex.cap, ex.state === 'on' ? 'off' : 'on')))
+          row.append(grow, tg, this.inheritButton(`exc:${ex.paneId}:${ex.cap}:inherit`, () => write('pane', ex.paneId, withPaneItem(stored('pane', ex.paneId), ex.cap, 'desk'))))
           out.push(row)
         }
         if (m.follow.count > 0 && m.owner) {
