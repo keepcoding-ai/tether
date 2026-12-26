@@ -134,6 +134,7 @@ export class DoorHost implements DoorSeams {
       recordOf: (beingId) => this.beings?.registry.reachOf(beingId) ?? ISOLATED,
       deskExists: (deskId) => this.desks.hasDesk(deskId),
       ownerOf: (deskId) => this.desks.ownerOf(deskId),
+      paneOwnerOf: (paneId) => this.desks.paneOwnerOf(paneId),
       paneExists: (paneId) => this.desks.hasPane(paneId) || this.portRef?.meta(paneId) !== undefined,
       deskOf: (paneId) => this.desks.deskOf(paneId)?.id,
       openerOf: (paneId) => this.portRef?.meta(paneId)?.createdBy?.slotId,

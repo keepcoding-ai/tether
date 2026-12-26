@@ -87,6 +87,9 @@ export function findDesk(map: DeskMap | undefined, ref: string): DeskLookup {
   return byName.length > 1 ? { error: 'ambiguous', ids: byName.map((d) => d.id) } : { error: 'unknown', ids: [] }
 }
 
+/** `DoorAgentDesks` with what only the tether's own extension answers: outside the versioned API. One lookup: asked once per pane listed. */
+type AgentDesks = DoorAgentDesks & { paneOwnerOf?(paneId: string): string | undefined }
+
 export class DeskService implements DoorDesks {
   private readonly log: (msg: string) => void
   private readonly reach: Reach | undefined
@@ -180,6 +183,9 @@ export class DeskService implements DoorDesks {
 
   /** The desk's live owner, as the agent extension says. */
   ownerOf(deskId: string): string | undefined { return this.agents?.ownerOf?.(deskId) }
+
+  /** The live owner of the pane itself, as the agent extension says. */
+  paneOwnerOf(paneId: string): string | undefined { return this.agents?.paneOwnerOf?.(paneId) }
 
   /** The app suspended this pane to save resources (map `suspended`): anything that needs it resumes it first. */
   isSuspended(paneId: string): boolean { return this.suspendedPanes.has(paneId) }
@@ -291,7 +297,7 @@ export class DeskService implements DoorDesks {
   }
 
   /** What the agent extension registered (`DoorDesks.useAgentDesks`). */
-  private agents: DoorAgentDesks | undefined
+  private agents: AgentDesks | undefined
 
   /** Whether the agent may act on another's pane: the extension's answer; without one no agent commands anything. */
   actOn(slotId: string, paneId: string, act: PaneAct): PaneVerdict { return this.agents?.actOn?.(slotId, paneId, act) ?? 'not-commanded' }
