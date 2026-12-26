@@ -94,6 +94,14 @@ export class Watches {
     void this.#build(w)
   }
 
+  /** The issues' record opened: what each watched board shows is built again, and its screens read it again. */
+  again(): void {
+    for (const [id, w] of this.#by) {
+      void this.#build(w)
+      this.#deps.emit('board', { id, board: this.#deps.board(id), again: true })
+    }
+  }
+
   dispose(): void {
     this.#disposed = true
     this.#off?.()

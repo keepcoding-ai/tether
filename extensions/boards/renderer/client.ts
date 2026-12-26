@@ -94,7 +94,8 @@ export function requestError(act: string, e: unknown): BoardRequestError {
   return new BoardRequestError(act, code, `Não consegui ${WHAT[act] ?? act}: ${said || 'o tetherd recusou sem explicar o motivo; repita e, se persistir, olhe o log do tetherd'}`, false, e)
 }
 
-type BoardListener = (board: BoardView | undefined) => void
+/** `again`: the issues are to be read again, whatever the record says. */
+type BoardListener = (board: BoardView | undefined, again?: boolean) => void
 type IssueListener = (e: BoardIssueEvent) => void
 
 export class BoardsClient {
@@ -118,7 +119,7 @@ export class BoardsClient {
   start(): void {
     if (this.subs.length > 0) return
     this.subs = [
-      this.daemon.onEvent<{ id: string; board?: BoardView }>('board', (p) => { this.heardBoard(p) }),
+      this.daemon.onEvent<{ id: string; board?: BoardView; again?: boolean }>('board', (p) => { this.heardBoard(p) }),
       this.daemon.onEvent<BoardIssueEvent>('board-issue', (p) => { this.heardIssue(p) }),
       ...(this.daemon.onConnected ? [this.daemon.onConnected(() => { this.connected() })] : []),
     ]
@@ -174,7 +175,7 @@ export class BoardsClient {
   /** `fn` runs for each `board-issue` of this board. */
   onIssue(id: string, fn: IssueListener): IDisposable { return add(this.byIssue, id, fn) }
 
-  private heardBoard(p: { id: string; board?: BoardView }): void {
+  private heardBoard(p: { id: string; board?: BoardView; again?: boolean }): void {
     if (!p || typeof p.id !== 'string') return
     this.stats.boardEvents++
     if (p.board) {
@@ -182,7 +183,7 @@ export class BoardsClient {
       if (known && p.board.rev < known.rev) return // an old record that came late
       this.records.set(p.id, p.board)
     } else this.records.delete(p.id)
-    for (const f of [...(this.byBoard.get(p.id) ?? [])]) f(p.board)
+    for (const f of [...(this.byBoard.get(p.id) ?? [])]) f(p.board, p.again)
   }
 
   private heardIssue(e: BoardIssueEvent): void {

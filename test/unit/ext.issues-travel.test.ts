@@ -157,12 +157,12 @@ describe('secrets', () => {
     assert.deepEqual([s.record, s.stopped!.code, s.waiting], ['today', 'findings', s.findings.length])
     assert.deepEqual(await m.synced.list(), [])
     assert.ok(s.findings.every((f) => f.number !== undefined && f.words === 'parece um token de acesso' && f.field !== ''), JSON.stringify(s.findings))
-    assert.equal(JSON.stringify([s, t.events, t.logs]).includes(TOKEN), false)
+    assert.equal(JSON.stringify([s, t.told(), t.logs]).includes(TOKEN), false)
     // Today's record takes acts meanwhile, as today.
     await t.verb('create', { title: 'No meio' })
-    const heard: string[] = []
+    let opened = 0
     const door = await t.door!
-    door.onChange((e) => heard.push(e.summary!.title))
+    door.onOpen!(() => { opened++ })
 
     await assert.rejects(t.ask('migration-answer', { allow: ['nada'] }), { code: 'bad-arg' })
     await assert.rejects(t.ask('migration', {}, 'cli'), { code: 'not-moderator' })
@@ -174,7 +174,7 @@ describe('secrets', () => {
     const end = await t.still()
     assert.deepEqual([end.record, end.findings], ['new', []])
     assert.ok(end.left.some((l) => l.reason === 'hidden'))
-    assert.ok(heard.includes('Tela'), 'who follows the issues hears them from the new record')
+    assert.equal(opened, 1, 'who shows the issues hears that another record opened')
     assert.match(await readFile(join(m.home, 'issues', (await t.ask('list')).issues.find((x: any) => x.number === 1).id, 'ISSUE.md'), 'utf8'), new RegExp(TOKEN))
     await t.stop()
     const again = tether(m, { on: true })

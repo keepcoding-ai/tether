@@ -21,6 +21,9 @@ import type { Watches } from './watching.ts'
 
 export type HandDelivery = Pick<DoorDelivery, 'deliver' | 'pending' | 'cancel'>
 
+/** The code the issues' door refuses with while no record is open: it says nothing of the issue asked. */
+export const NO_RECORD = 'moving'
+
 export interface BoardsCtx { store: BoardsStore; door: BoardDoor; watches: Watches; now(): number
   /** The daemon's delivery service: the notice of a hand-over goes through it (absent where the tether has none). */
   delivery?: HandDelivery
@@ -181,7 +184,10 @@ export async function handState(c: Pick<BoardsCtx, 'door'>, raw: unknown): Promi
     try {
       const s = (await d(id)).summary
       return [{ id, number: s.number, title: s.title, stage: s.stage, ...(ownerHere(s) ? { owner: s.owner! } : {}), withYou: s.withYou, paused: s.pause !== undefined }]
-    } catch { return [] }
+    } catch (e) {
+      if ((e as { code?: unknown } | null)?.code === NO_RECORD) throw e
+      return []
+    }
   }))
   return { issues: out.flat() }
 }

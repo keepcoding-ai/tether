@@ -48,6 +48,8 @@ export interface IssuesDoor {
   list(q?: ListQuery): Promise<ListPage>
   /** The store's change, in the shape of the event `issue`; returns the unsubscribe. */
   onChange(listener: (e: IssueEvent) => void): () => void
+  /** A record opened after this door was given: what was refused with `moving`, or read from the record of before, is read again. Absent when the record never changes. */
+  onOpen?(listener: () => void): () => void
   /** The whole issue (questions, deliverables...), as the screen's `read`; an issue by number, id or link. */
   read(issue: string | number): ReturnType<typeof ops.readDocument>
   /** Answers a question (`answer`), or opens it again (`reopen`). */
@@ -162,9 +164,9 @@ const travelOn = (api: TetherDaemon): boolean =>
   settingReaderOf(manifest.contributes!.settings!, readExtensionsSettings((api as Partial<TetherDaemon>).settings?.get<unknown>('extensions')).values[manifest.id]).get(TRAVEL_KEY) === true
 
 /** The door when the open record may change under it: each call goes to the one there is, waits for it, or is refused in words. */
-function doorThrough({ use, onChange }: Pick<Travel, 'use' | 'onChange'>): IssuesDoor {
+function doorThrough({ use, onChange, onOpen }: Pick<Travel, 'use' | 'onChange' | 'onOpen'>): IssuesDoor {
   return {
-    onChange,
+    onChange, onOpen,
     list: (q) => use((c) => doorOver(c).list(q)), read: (issue) => use((c) => doorOver(c).read(issue)), resolve: (a) => use((c) => doorOver(c).resolve(a)),
     approve: (a) => use((c) => doorOver(c).approve(a)), returnItem: (a) => use((c) => doorOver(c).returnItem(a)), set: (a) => use((c) => doorOver(c).set(a)),
     close: (a) => use((c) => doorOver(c).close(a)), desk: (ref, desk) => use((c) => doorOver(c).desk(ref, desk)), reopen: (a) => use((c) => doorOver(c).reopen(a)),

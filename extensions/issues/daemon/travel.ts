@@ -18,8 +18,8 @@ import { migrateIssues, type Counts, type Finding, type Left, type MigrateOption
 import { SECRET_NAME } from './synced/migrate-scan.ts'
 import type { PlaceNames } from './synced/view.ts'
 
-/** How long an ask waits for the record before it is refused in words. */
-export const WAIT_MS = 20_000
+/** How long an ask waits for the record before it is refused in words: less than the 10 s after which a device from afar is told nothing but `timeout`. */
+export const WAIT_MS = 8_000
 /** The waits between tries when no record can be opened; after the last one, the next start. */
 export const RETRY_MS: readonly number[] = [10_000, 60_000, 300_000, 900_000]
 /** The event `migration`, at most once in this time. */
@@ -114,6 +114,8 @@ export interface Travel {
   use: RecordUse
   /** The changes of whichever record is open. After one opens, the issues it has are told again: a listener may have missed what changed meanwhile. */
   onChange(listener: (e: IssueEvent) => void): () => void
+  /** A record opened, at the start or after a while with none. */
+  onOpen(listener: () => void): () => void
   state(): MigrationState
   answer(a: { allow?: readonly string[]; hide?: readonly string[] }): MigrationState
   start(): void
@@ -128,6 +130,7 @@ export function openTravel(o: TravelOptions): Travel {
   const log = (m: string): void => api.log(`issues: ${m}`)
   const retryMs = o.retryMs ?? RETRY_MS
   const listeners = new Set<(e: IssueEvent) => void>()
+  const openers = new Set<() => void>()
   const said = new Map<string, 'allow' | 'hide'>()
   let record: { which: 'today' | 'new'; open: OpenRecord } | undefined
   let result: MigrateResult | undefined
@@ -194,18 +197,12 @@ export function openTravel(o: TravelOptions): Travel {
     try { return await run(record.open.ctx) } finally { if (--working === 0) idle?.() }
   }
 
-  /** Listeners that missed the change of record: the open issues, from memory. */
-  async function tellAgain(open: OpenRecord): Promise<void> {
-    if (listeners.size === 0) return
-    // A hibernated issue is only in the list of the paused ones.
-    for (const which of [{}, { pause: 'hibernated' as const }]) {
-      let cursor: string | undefined
-      do {
-        const page = await open.ctx.store.list({ ...which, limit: 200, ...(cursor ? { cursor } : {}) })
-        for (const summary of page.issues) hear({ id: summary.id, rev: 0, summary })
-        cursor = page.next
-      } while (cursor && record?.open === open)
-    }
+  /** Who shows issues and was refused, or shows the record of before, reads them again. */
+  async function sayOpened(open: OpenRecord): Promise<void> {
+    for (const l of openers) try { l() } catch (x) { log(`quem lê as issues não ouviu que o registro abriu: ${reasonOf(x)}`) }
+    // From afar only an issue's change is heard, and one is enough for the lists and the boards to be read again.
+    const [summary] = (await open.ctx.store.list({ limit: 1 })).issues
+    if (summary && record?.open === open) api.events.emit('issue', { id: summary.id, rev: 0, summary })
   }
   function hear(e: IssueEvent): void {
     for (const l of listeners) try { l(e) } catch (x) { log(`um ouvinte da mudança de ${e.id} falhou: ${reasonOf(x)}`) }
@@ -282,7 +279,7 @@ export function openTravel(o: TravelOptions): Travel {
       tries = 0
       log(record.which === 'new' ? 'o registro que viaja entre as máquinas está aberto' : `segue o registro de hoje: ${failure?.words ?? 'nada foi levado'}`)
       const { open: opened } = record
-      tellAgain(opened).catch((e: unknown) => log(`as issues não foram ditas de novo a quem as acompanha: ${reasonOf(e)}`))
+      sayOpened(opened).catch((e: unknown) => log(`quem está longe não ouviu que o registro abriu: ${reasonOf(e)}`))
       return
     }
     const wait = retryMs[tries++]
@@ -297,6 +294,7 @@ export function openTravel(o: TravelOptions): Travel {
   return {
     use, state,
     onChange(listener) { listeners.add(listener); return () => { listeners.delete(listener) } },
+    onOpen(listener) { openers.add(listener); return () => { openers.delete(listener) } },
     answer({ allow = [], hide = [] }) {
       if (moving) throw refusal()
       const waiting = new Set((result?.findings ?? []).map((f) => f.id))
@@ -315,6 +313,7 @@ export function openTravel(o: TravelOptions): Travel {
       clearTimeout(telling)
       settle()
       listeners.clear()
+      openers.clear()
       const open = record
       record = undefined
       await open?.open.close()

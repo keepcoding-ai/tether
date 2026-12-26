@@ -361,7 +361,7 @@ export class BoardPane {
     // The bar was drawn before the guide was known: now it reads the guide's tab menu too.
     this.headBar?.changed()
     const client = this.host.client
-    this.subs.push(client.onBoard(this.boardId, (b) => { this.recordChanged(b) }))
+    this.subs.push(client.onBoard(this.boardId, (b, again) => { if (again) this.feed.reload(); else this.recordChanged(b) }))
     this.subs.push(client.onIssue(this.boardId, (e) => { this.feed.heard(e) }))
     const click = (e: MouseEvent): void => { this.onClick(e) }
     const key = (e: KeyboardEvent): void => { this.onKey(e) }

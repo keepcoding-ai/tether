@@ -1,6 +1,6 @@
 // The boards extension in tetherd: the agents' verbs (daemon/verbs.ts, the same operations as the requests) and the records (daemon/store.ts, opened once tetherd owns its pipe: the CLI and Electron main
 // activate this only to read the manifests and never open it), the screen's requests (daemon/requests.ts) and the two events the
-// screen draws from: `board` { id, board? } at each change of a record (gone when absent) and `board-issue` { board, id, summary? }
+// screen draws from: `board` { id, board?, again? } at each change of a record (gone when absent; `again`: only its issues are to be read again) and `board-issue` { board, id, summary? }
 // for the boards a connection watches (daemon/watching.ts). It reads the issues through their door; it writes in them only the person's own
 // acts on a request (daemon/ops.ts `actOnIssue`), for a gesture of hers in the list, never on its own.
 // Nothing here runs when the module loads, nothing when no board is watched, and nothing on a clock but the 2 s of the order notice
@@ -55,11 +55,13 @@ export function wire(api: TetherDaemon, doorOf: DoorOf, now: () => number = Date
         if (disposed) return
         const w = watches = new Watches({ door, board: (id) => store.get(id), emit: (n, p) => { api.events.emit(n, p, { to: 'person' }) }, now, log: (m) => api.log(m), env })
         orders = createOrderNotices({ delivery: api.delivery, reader: { door, now, env }, board: (id) => store.get(id), log: (m) => api.log(m) })
-        stop = store.onChange((id, board) => {
+        const offOpen = door.onOpen?.(() => { w.again() })
+        const offBoards = store.onChange((id, board) => {
           api.events.emit('board', board ? { id, board } : { id }, { to: 'person' })
           w.boardChanged(id, board)
           if (!board) { orders?.forget(id); focus.forget(id) }
         })
+        stop = () => { offOpen?.(); offBoards() }
         resolve({ store, door, watches: w, now, env, names, agents, focus, orders, ...(api.delivery ? { delivery: api.delivery } : {}) })
       }, (e: unknown) => { api.log(`o registro dos quadros não abriu: ${(e as Error).message}`); reject(e as Error) })
     }),
