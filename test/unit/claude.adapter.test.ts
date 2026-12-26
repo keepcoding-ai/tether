@@ -521,7 +521,61 @@ describe('status line', () => {
     assert.equal(out.hookSpecificOutput.decision.behavior, 'deny')
     assert.equal('interrupt' in out.hookSpecificOutput.decision, false)
     assert.match(out.hookSpecificOutput.decision.message, /^Recusado pelo tether no lugar da pessoa: este pedido de permissão ficaria esperando alguém responder\. Não reescreva o mesmo comando de outro jeito\./)
-    assert.match(readFileSync(join(home, 'tether.log'), 'utf8'), /denied permission prompt: tool=Bash agent=general-purpose\/a1 "rm -rf \/tmp\/x"/)
+    assert.match(readFileSync(join(home, 'tether.log'), 'utf8'), /denied permission prompt: tool=Bash agent=general-purpose\/a1 chars=13 reason=\S.*\n$/)
+  })
+
+  describe('a refused permission never leaves the text of the request in tether.log', () => {
+    const MARK = 'made-up-marker'
+    const long = `echo ${'x'.repeat(150)}\n${MARK} ${'y'.repeat(150)}`
+    const sub = { agent_id: 'a1', agent_type: 'general-purpose' }
+    const json = (v: unknown) => JSON.stringify(v).length
+    const write = { file_path: `/tmp/${MARK}.txt`, content: `text ${MARK}` }
+    const edit = { file_path: `/tmp/${MARK}.txt`, old_string: MARK, new_string: `${MARK}2` }
+    const mcp = { url: `http://localhost/${MARK}`, nested: { [MARK]: [MARK] } }
+    const cases: { name: string; payload: Record<string, unknown>; tool: string; agent?: string; chars: number }[] = [
+      { name: 'Bash, main agent', payload: { tool_name: 'Bash', tool_input: { command: `echo ${MARK}`, description: MARK } }, tool: 'Bash', chars: 5 + MARK.length },
+      { name: 'Bash, subagent', payload: { tool_name: 'Bash', tool_input: { command: `echo ${MARK}` }, ...sub }, tool: 'Bash', agent: 'general-purpose/a1', chars: 5 + MARK.length },
+      { name: 'PowerShell', payload: { tool_name: 'PowerShell', tool_input: { command: `Write-Output ${MARK}` } }, tool: 'PowerShell', chars: 13 + MARK.length },
+      { name: 'a long command with a line break', payload: { tool_name: 'Bash', tool_input: { command: long } }, tool: 'Bash', chars: long.length },
+      { name: 'a command that is not a string', payload: { tool_name: 'Bash', tool_input: { command: [MARK] } }, tool: 'Bash', chars: json({ command: [MARK] }) },
+      { name: 'Write', payload: { tool_name: 'Write', tool_input: write }, tool: 'Write', chars: json(write) },
+      { name: 'Edit, subagent', payload: { tool_name: 'Edit', tool_input: edit, ...sub }, tool: 'Edit', agent: 'general-purpose/a1', chars: json(edit) },
+      { name: 'an MCP tool', payload: { tool_name: 'mcp__server__do_it', tool_input: mcp }, tool: 'mcp__server__do_it', chars: json(mcp) },
+      { name: 'no tool_input', payload: { tool_name: 'Bash', other: MARK }, tool: 'Bash', chars: 0 },
+      { name: 'null tool_input', payload: { tool_name: 'Bash', tool_input: null, other: MARK }, tool: 'Bash', chars: 4 },
+      { name: 'text as tool_input', payload: { tool_name: 'Bash', tool_input: MARK }, tool: 'Bash', chars: json(MARK) },
+      { name: 'a list as tool_input', payload: { tool_name: 'Bash', tool_input: [MARK] }, tool: 'Bash', chars: json([MARK]) },
+    ]
+    const refuse = (input: string) => {
+      const home = homes.make()
+      const r = spawnSync(process.execPath, [HOOK, 'PermissionRequest'], { input, env: { ...process.env, TETHER_HOME: home, TETHER_SLOT_ID: 'slot-1' }, encoding: 'utf8' })
+      assert.equal(r.status, 0)
+      assert.equal(JSON.parse(r.stdout).hookSpecificOutput.decision.behavior, 'deny')
+      return readFileSync(join(home, 'tether.log'), 'utf8')
+    }
+    const payload = (p: object) => JSON.stringify({ hook_event_name: 'PermissionRequest', permission_mode: 'bypassPermissions', session_id: 's1', ...p })
+
+    for (const c of cases) {
+      test(c.name, () => {
+        const logged = refuse(payload(c.payload))
+        assert.equal(logged.includes(MARK), false, logged)
+        const line = /^\S+ claude-hook: slot slot-1: denied permission prompt: tool=(\S+) agent=(\S+) chars=(\d+) reason=(.+)\n$/.exec(logged)
+        assert.ok(line, logged)
+        assert.deepEqual(line.slice(1), [c.tool, c.agent ?? 'main', String(c.chars), 'bypass mode, refused in the person\'s place'])
+      })
+    }
+
+    test('names with line breaks or too long stay on one capped line', () => {
+      const logged = refuse(payload({ tool_name: `Bash\nfake\u2028line ${'t'.repeat(5000)}`, agent_type: `a\r\nb${'t'.repeat(5000)}`, agent_id: `c\n${'d'.repeat(5000)}`, tool_input: {} }))
+      assert.match(logged, /^[^\r\n\u2028]+tool=Bash_fake_line_t+ agent=a_bt+\/c_d+ chars=2 reason=[^\r\n]+\n$/)
+      assert.ok(logged.length < 600, String(logged.length))
+    })
+
+    test('an input nested too deep to be measured is still refused and logged', () => {
+      const deep = `${'['.repeat(200_000)}${']'.repeat(200_000)}`
+      const logged = refuse(`{"permission_mode":"bypassPermissions","tool_name":"Bash","tool_input":${deep}}`)
+      assert.match(logged, /tool=Bash agent=main chars=(\d+|\?) reason=/)
+    })
   })
 
   test('the default settings file points at the real script', async () => {

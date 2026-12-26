@@ -356,18 +356,33 @@ export const DENY_MESSAGE =
 /** The tools that ask the person something: never refused in her place. */
 const ASKS_THE_PERSON = new Set(['AskUserQuestion', 'ExitPlanMode'])
 
+/** The reason of a refusal in tether.log: a fixed text, never a word of the payload. */
+const DENY_REASON = "bypass mode, refused in the person's place"
+const LOG_NAME_MAX = 120
+
+/** A name of the payload as one capped word of a log line. @param {unknown} v @returns {string | undefined} */
+const logName = (v) => str(v)?.slice(0, LOG_NAME_MAX).replace(/[^\w.:@/-]+/g, '_')
+
+/** The size of what was asked: the command's length, else the input's as JSON ('?' when it cannot be measured).
+ * @param {unknown} input @returns {number | '?'} */
+function inputChars(input) {
+  const command = obj(input).command
+  if (typeof command === 'string') return command.length
+  try { return JSON.stringify(input)?.length ?? 0 } catch { return '?' } // nested too deep
+}
+
 /**
  * PermissionRequest: in bypass mode only (`permission_mode === 'bypassPermissions'`), answers deny on the person's behalf (no
  * `interrupt`, so the model keeps going with the message). In any other mode (default, acceptEdits, plan, absent) it writes
  * nothing and the normal card reaches the person.
- * Returns the stdout JSON, and a one-line trace for tether.log (who asked, what; never blocks).
+ * Returns the stdout JSON, and a one-line trace for tether.log: tool, agent, size and reason.
+ * Nothing of `tool_input` goes there (command, path, content): it may carry a secret.
  * @param {Payload} payload @returns {{ out: string, trace: string } | undefined}
  */
 export function permissionStep(payload) {
   if (payload.permission_mode !== 'bypassPermissions' || ASKS_THE_PERSON.has(str(payload.tool_name) ?? '')) return undefined
-  const input = payload.tool_input && typeof payload.tool_input === 'object' ? /** @type {Payload} */ (payload.tool_input) : {}
-  const what = str(input.command) ?? str(input.file_path) ?? ''
-  const trace = `denied permission prompt: tool=${str(payload.tool_name) ?? '?'} agent=${str(payload.agent_type) ?? 'main'}${str(payload.agent_id) ? `/${str(payload.agent_id)}` : ''} ${JSON.stringify(what.slice(0, 200))}`
+  const agentId = logName(payload.agent_id)
+  const trace = `denied permission prompt: tool=${logName(payload.tool_name) ?? '?'} agent=${logName(payload.agent_type) ?? 'main'}${agentId ? `/${agentId}` : ''} chars=${inputChars(payload.tool_input)} reason=${DENY_REASON}`
   const out = JSON.stringify({ hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'deny', message: DENY_MESSAGE } } })
   return { out, trace }
 }
