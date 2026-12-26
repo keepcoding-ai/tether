@@ -4,13 +4,14 @@
 // the same bridge as hibernate (hibernate.ts). Only the pane goes: the note's file and the channel stay.
 import { CLOSE_PANE_EVENT, type CloseAnswer, type ClosePaneEvent } from '../../sleep-names.ts'
 import type { VerbCaller } from '../../../../src/daemon/ext-api.ts'
+import { checkAct } from '../guard.ts'
 import { commanded, GUIA_PROP, mustBeSlot, ok, optString, paneName, refuse, touch, wantString, type VerbDef, type VerbDeps } from './common.ts'
 import { askApp } from './hibernate.ts'
 
 async function closeSlotless(deps: VerbDeps, caller: VerbCaller, paneId: string, mode: 'forget' | 'stop') {
   if (paneId === caller.slotId) refuse('bad-request', 'você não fecha a sua própria guia')
   if (mode === 'stop') refuse('no-conductor', 'esta guia não tem processo para parar; para fechá-la, use mode: forget')
-  const why = deps.gate.check(paneId, caller.slotId)
+  const why = checkAct(deps, paneId, caller.slotId)
   if (why) refuse(why, 'a guia está com a pessoa agora; nada foi feito')
   const answer = (await askApp(deps, CLOSE_PANE_EVENT, { pane: paneId } satisfies Omit<ClosePaneEvent, 'ask'>)).state as CloseAnswer
   if (answer === 'no-pane') refuse('no-pane', `a guia ${paneId} não está no app`)

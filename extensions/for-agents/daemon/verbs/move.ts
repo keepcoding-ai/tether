@@ -4,6 +4,7 @@
 import type { VerbCaller } from '../../../../src/daemon/ext-api.ts'
 import type { CapabilityId } from '../../rules.ts'
 import { MOVE_PANE_EVENT, type MoveAnswer, type MovePaneEvent } from '../../sleep-names.ts'
+import { checkAct } from '../guard.ts'
 import { commanded, GUIA_PROP, ok, paneName, poolOf, refuse, resolveIn, touch, wantString, type VerbDef, type VerbDeps } from './common.ts'
 import { askApp, ownedDesk } from './hibernate.ts'
 
@@ -25,7 +26,7 @@ export function movable(deps: VerbDeps, caller: VerbCaller, guia: string, cap: C
     return caller.slotId
   }
   const { paneId } = commanded(deps, caller, guia, cap ?? undefined)
-  const why = deps.gate.check(paneId, caller.slotId)
+  const why = checkAct(deps, paneId, caller.slotId)
   if (why) refuse(why, 'a guia está com a pessoa agora; nada foi feito')
   return paneId
 }

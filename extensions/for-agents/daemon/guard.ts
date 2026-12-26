@@ -94,6 +94,14 @@ export class WriteGate {
   }
 }
 
+/**
+ * Whether `caller` may do to the pane what writes nothing in it (close, move, sleep, wake, label): the gate's `check`, but the
+ * person typing there holds back only who has not her power. A write always waits for her: two texts never mix in one box.
+ */
+export function checkAct(deps: { gate: Pick<WriteGate, 'check'>; store: Pick<OwnershipStore, 'asPerson'> }, paneId: string, caller: OwnerId): GateRefusal | undefined {
+  return deps.gate.check(paneId, caller, { presence: !deps.store.asPerson(caller) })
+}
+
 /** The contract's name for the gate's write. */
 export function guardedWrite(gate: WriteGate, paneId: string, caller: OwnerId, chunks: readonly WriteChunk[], opts?: { answer?: boolean }): Promise<GuardedWrite> {
   return gate.write(paneId, caller, chunks, opts)

@@ -35,9 +35,10 @@ function paneEntry(deps: VerbDeps, labelsOf: (paneId: string) => readonly { name
     status: slot?.status ?? null,
     turn: slot?.turn ?? 'idle',
     relation,
-    hand: eff.hand === 'owner' ? 'owner' : eff.handWhy ?? 'taken',
+    // One with the person's power acts there all the same, but still reads that she holds it.
+    hand: eff.hand === 'owner' ? deps.store.effectiveOf(paneId).handWhy ?? 'owner' : eff.handWhy ?? 'taken',
     conductor: conductorRegistry.chain(targetOf(deps, paneId))[0]?.id ?? null,
-    off: offOf(deps, paneId),
+    off: offOf(deps, owner, paneId),
     path: deps.api.delivery.pathOf(paneId),
     pending: deps.api.delivery.pending(paneId).length + deps.pending.count(paneId),
   }
