@@ -181,6 +181,8 @@ export function besides(path: string, text: string, standing: string, machine: s
     const made = render({ ...mine, maquina: there.maquina, updatedIn: there.updatedIn })
     return made === standing ? standing : render({ ...mine, maquina: there.maquina })
   }
+  // The date of an attachment is the one of its file on the disk, and a copy of the home may change it: the same bytes are the same one.
+  if (path.startsWith('partes/f-') && mine.sha256 === there.sha256) return render({ ...mine, at: there.at })
   if (path !== PEOPLE || born === machine) return text
   const { ownerMaquina: _, toMaquina: __, ...bare } = there
   const plain = ({ updated: _u, updatedBy: _b, updatedByName: _n, ...rest }: Raw): Raw => rest

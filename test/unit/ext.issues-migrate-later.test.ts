@@ -1,6 +1,6 @@
 // The migration of the issues on a second machine, and an older tether that writes in the original after it (#84).
 import assert from 'node:assert/strict'
-import { cp } from 'node:fs/promises'
+import { cp, utimes } from 'node:fs/promises'
 import { join } from 'node:path'
 import test from 'node:test'
 import type { DaemonIo } from '../../src/daemon/ext-api.ts'
@@ -59,6 +59,8 @@ test('the same home copied to the other machine: one issue, not two; what differ
   const [a, b] = [machine('machine-a'), machine('machine-b')]
   const [id] = await home(a, 0, 'casa')
   await cp(join(a.home, 'issues'), join(b.home, 'issues'), { recursive: true, preserveTimestamps: true })
+  // The copy gave the attachment another date: it is still the same one.
+  await utimes(join(b.home, 'issues', id!, 'attachments', 'a.txt'), 1_760_000_000, 1_760_000_000)
   const s = await oldStore(b.home, { hour: 12 })
   await s.actOnItems(id!, BIA, (doc, stamp) => askQuestion(doc, { question: 'Outra?' }, stamp))
   await s.dispose()
