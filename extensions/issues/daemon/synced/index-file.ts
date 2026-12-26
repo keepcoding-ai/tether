@@ -50,6 +50,6 @@ export function openIndexFiles(o: { io: DaemonIo; root: string; machine: string;
         return []
       }
     },
-    write: (which, issues) => o.io.writeTextAtomic(pathOf(which), `${JSON.stringify({ v: 1, shape: SUMMARY_SHAPE, machine: o.machine, issues } satisfies z.input<typeof IndexOfIssues>)}\n`),
+    write: (which, issues) => o.io.writeTextAtomic(pathOf(which), `${JSON.stringify({ v: 1, shape: SUMMARY_SHAPE, machine: o.machine, issues: [...issues] } satisfies z.input<typeof IndexOfIssues>)}\n`),
   }
 }
