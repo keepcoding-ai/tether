@@ -4,6 +4,8 @@
 // extension's contributions), edits through TetherUi.keybindings and writes the file on the bus ext:keybindings-screen:*.
 // Ids (commands, pane component, prefix) are already in people's files and never change.
 import type { ExtensionManifest } from '../types.ts'
+import { PERSONS_POWER } from '../command-input.ts'
+import { RECORD_INPUT } from './agent-acts.ts'
 import { KEYBINDINGS_SCREEN_LAYOUT } from './layouts.ts'
 
 export const manifest: ExtensionManifest = {
@@ -17,7 +19,8 @@ export const manifest: ExtensionManifest = {
     commands: [
       { command: 'keybindings.show', title: 'Atalhos de teclado', category: 'App', icon: 'keyboard', scope: 'house' },
       { command: 'keybindings.record', title: 'Atalhos de teclado: gravar o atalho da linha selecionada', category: 'App', icon: 'keyboard', when: 'keybindings.screen', scope: 'house',
-        description: 'Of the person alone: it waits for her to press the keys of the row selected in the screen of command.keybindings.show. No function changes a shortcut.' },
+        input: RECORD_INPUT,
+        description: `Use it to give a command a shortcut, or change one it has. ${PERSONS_POWER} the shortcuts of the whole house. Without an input it opens the box that waits for the keys, for the row selected in the screen of command.keybindings.show.` },
     ],
     keybindings: [
       { key: 'ctrl+k ctrl+s', command: 'keybindings.show' },                               // "keyboard shortcuts"

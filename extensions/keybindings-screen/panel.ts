@@ -16,6 +16,7 @@ import type { PaneWork, PendingItem } from '../../app/renderer/pane-work.ts'
 import { createSelect } from '../../app/renderer/select-button.ts'
 import { bareKeyIssue, chordLabel, chordOfEvent, defaultWhere, isModifierOnly, keysLabel, PREFIX_COMMAND, resolvedDefaults, sameKeys, WHERE_ALL, WHERE_LABEL, type Chord, type Keybinding, type KeyTable, type Where } from '../../app/renderer/shortcuts.ts'
 import { KEYBINDINGS_TITLE } from '../../app/shared/keybindings.ts'
+import { assigned, sameWhere, withBindings } from './assign.ts'
 
 
 export interface KeybindingsHost {
@@ -56,7 +57,6 @@ function terminalUse(first: Chord): string | undefined {
 }
 
 const norm = (s: string): string => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
-const sameWhere = (a: readonly Where[], b: readonly Where[]): boolean => a.length === b.length && a.every(w => b.includes(w))
 
 /** The message of a dialog whose shortcut is not there any more (or is in doubt): nothing is written. */
 const CHANGED = 'Este atalho mudou. Cancele e abra de novo.'
@@ -523,13 +523,11 @@ export class KeybindingsPanel implements IContentRenderer, PaneWork {
     return this.table.bindingsOf(command).filter(b => sameKeys(b.keys, what.keys) && sameWhere(b.where, what.where))
   }
 
-  private setBindings(command: string, list: Keybinding[], others?: Map<string, Keybinding[]>): void {
-    const keep = this.table.bindings.filter(b => b.command !== command && !others?.has(b.command))
-    const next = [...keep, ...list.map(b => ({ ...b, command }))]
-    if (others) for (const [id, bs] of others) next.push(...bs.map(b => ({ ...b, command: id })))
-    // Order: the defaults' order for what matches a default, then the rest (the user's), so hints keep the usual key first.
-    const rank = (b: Keybinding): number => { const i = this.defaults.findIndex(d => d.command === b.command && sameKeys(d.keys, b.keys)); return i === -1 ? this.defaults.length : i }
-    next.sort((a, b) => rank(a) - rank(b))
+  private setBindings(command: string, list: Keybinding[]): void {
+    this.applyTable(withBindings(this.table, this.defaults, command, list))
+  }
+
+  private applyTable(next: Keybinding[]): void {
     this.host.apply(next)
     this.render()
   }
@@ -758,21 +756,11 @@ export class KeybindingsPanel implements IContentRenderer, PaneWork {
     if (this.usersSignature(rec) !== rec.shown) { this.paintRecord(); return }
     const keys = rec.chord
     const where = rec.where
-    const others = new Map<string, Keybinding[]>()
-    for (const u of this.table.usersOf(keys, where, rec.command)) {
-      if (!others.has(u.command)) others.set(u.command, this.table.bindingsOf(u.command).filter(b => !(sameKeys(b.keys, keys) && b.where.some(w => where.includes(w)))))
-    }
-    const current = this.table.bindingsOf(rec.command)
-    const list = current.map(b => ({ ...b, where: [...b.where] }))
-    const binding: Keybinding = { keys: copyChords(keys), command: rec.command, where: [...where], source: 'user' }
-    const at = rec.original ? current.findIndex(b => sameKeys(b.keys, rec.original!.keys) && sameWhere(b.where, rec.original!.where)) : -1
-    if (at !== -1) list[at] = binding
-    else list.push(binding)
     // The dialog closes only once the table took it: if that fails, the keys are still here.
     this.filter = 'all'; this.filterSel.value = 'all'
-    try { this.setBindings(rec.command, list, others) } catch { rec.failed = true; this.paintRecord(); return }
+    try { this.applyTable(assigned(this.table, this.defaults, { command: rec.command, keys, where, original: rec.original })) } catch { rec.failed = true; this.paintRecord(); return }
     this.closeDialog()
-    this.toast(`<b>${escapeHtml(rec.title)}</b> agora é ${chordHtml(binding.keys)}`)
+    this.toast(`<b>${escapeHtml(rec.title)}</b> agora é ${chordHtml(keys)}`)
   }
 
   // ---------- tests ----------

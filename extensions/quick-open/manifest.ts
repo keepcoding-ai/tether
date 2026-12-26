@@ -14,7 +14,7 @@ export const manifest: ExtensionManifest = {
   contributes: {
     commands: [
       { command: 'palette.quick-open', title: 'Ir para…', category: 'App', icon: 'magnifying-glass', scope: 'house',
-        description: 'Of the person alone: it is the box where she types to find a file, a pane or a command. To open a file use command.note.open; to find a function, search the functions.' },
+        description: 'It opens the box on the screen that finds a file by its name, in the project of the pane in front and then in the others, or a command after ">". With no box: command.note.open opens a file by its path, and the search of functions finds the function that does the rest.' },
     ],
     keybindings: [
       { key: 'ctrl+p', command: 'palette.quick-open' },
