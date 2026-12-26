@@ -3,6 +3,7 @@
 // A tab reads its workflow only when it is in sight: out of sight it marks itself old and pays when it comes back. No timer, no request
 // at rest: a write of this window (the client's `onWorkflowsChanged`) is the only sign it hears. The rows of the ⋯ are swf-rules.ts's.
 import type { GroupPanelPartInitParameters } from 'dockview-core'
+import { icon } from '../../../app/renderer/icons.ts'
 import type { ContextMenuEntry, PickSpec } from '../../../app/renderer/ext-api.ts'
 import type { DialogSpec } from '../../../app/shared/dialog.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
@@ -208,6 +209,8 @@ export class WorkflowPane extends Frame {
   private drawn = ''
   private run = 0
   private more: Travelled = {}
+  /** "Versões anteriores" is open. */
+  private beforeOpen = false
   private readonly choices: ChoiceSection
   constructor(host: WorkflowHost, id: string) {
     super(host)
@@ -309,9 +312,14 @@ export class WorkflowPane extends Frame {
   private kept(): HTMLElement[] {
     const before = this.more.before ?? []
     if (before.length === 0) return []
-    const box = make('details', 'sw-old')
-    box.append(make('summary', 'sw-dim', `${BEFORE} (${before.length})`))
-    for (const b of [...before].reverse()) box.append(make('p', 'sw-dim', `${whenText(b.at, Date.now())}: ${b.said}`), make('div', 'is-cx-v', b.text))
+    const box = make('section', 'sw-old')
+    const head = make('button', 'is-sh')
+    head.type = 'button'
+    head.dataset.sw = 'before'
+    head.setAttribute('aria-expanded', String(this.beforeOpen))
+    head.append(icon(this.beforeOpen ? 'caret-down' : 'caret-right', 'is-car'), make('h3', 'is-sh-t', BEFORE), make('span', 'is-sum', String(before.length)))
+    box.append(head)
+    if (this.beforeOpen) for (const b of [...before].reverse()) box.append(make('p', 'sw-dim', `${whenText(b.at, Date.now())}: ${b.said}`), make('div', 'is-cx-v', b.text))
     return [box]
   }
 
@@ -327,6 +335,12 @@ export class WorkflowPane extends Frame {
   private readonly click = (e: Event): void => {
     const kind = (e.target as HTMLElement).closest<HTMLElement>('[data-sw]')?.dataset.sw
     if (kind === 'all') this.host.openAll()
+    if (kind === 'before') {
+      this.beforeOpen = !this.beforeOpen
+      this.drawn = ''
+      this.paint()
+      this.body.querySelector<HTMLElement>('[data-sw="before"]')?.focus({ preventScroll: true })
+    }
   }
 
   private startEdit(): void {

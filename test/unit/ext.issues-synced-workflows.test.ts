@@ -317,7 +317,11 @@ describe('the tab of the workflow', () => {
     assert.equal(el.querySelectorAll('.is-cx').length, 0)
     assert.match(el.querySelector('.is-cx-ok')!.textContent, /A outra ficou em “Versões anteriores”/)
     assert.deepEqual(pane.snapshot().rules, ['testar', 'medir'])
-    assert.match(el.querySelector('.sw-old')!.textContent, /Versões anteriores \(2\).*Guga escolheu entre duas versões.*como sobe lá/s)
+    const head = (): FNode => el.querySelectorAll('[data-sw]').find((b) => b.dataset.sw === 'before')!
+    assert.deepEqual([el.querySelector('.sw-old')!.textContent, head().attrs.get('aria-expanded')], ['Versões anteriores2', 'false'], 'closed at first')
+    head().fire('click')
+    assert.equal(head().attrs.get('aria-expanded'), 'true')
+    assert.match(el.querySelector('.sw-old')!.textContent, /Guga escolheu entre duas versões.*como sobe lá/s)
     pane.dispose()
   })
 

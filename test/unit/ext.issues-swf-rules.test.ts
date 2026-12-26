@@ -106,7 +106,7 @@ describe('"Apagar" asks first', () => {
     assert.equal(d.defaultChoice, REMOVE_KEEP)
     const go = d.choices.find((c) => c.id === REMOVE_GO)!
     assert.equal(go.tone, 'destructive')
-    assert.match(go.consequence, /\.removed/)
+    assert.match(go.consequence, /continua guardado no arquivo dele/)
     assert.match(go.consequence, /issues que o copiaram ficam com as regras/)
     assert.match(d.title, /Entrega/)
   })

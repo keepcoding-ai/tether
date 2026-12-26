@@ -22,6 +22,7 @@ import { changed, diskName, filePart, nameFor } from './files.ts'
 import { issueOfPath, withWritten, type FolderFiles, type IssueFolders } from './folder.ts'
 import { NUMBERS } from './numbers.ts'
 import { openView, type View } from './view.ts'
+import { WORKFLOWS } from './workflows.ts'
 
 /** A version that lost: `path` is inside the folder of its issue. */
 export interface Lost { id: string; path: string; at: string }
@@ -79,6 +80,7 @@ export function openConflicts(o: {
     const out = new Map<string, Lost[]>(notes.flatMap((f) => (f.isFile && f.name.endsWith('.json') ? [[f.name.slice(0, -5), []] as [string, Lost[]]] : [])))
     for (const { id, path, at } of lost) {
       if (path.startsWith(`${NUMBERS}/`)) { await synced.settle(id); continue }
+      if (path.startsWith(`${WORKFLOWS}/`)) continue // workflows.ts shows and settles them
       const issue = issueOfPath(path)
       if (issue === undefined) { log(`issues: uma versão de ${path} perdeu para a de outra máquina, e as issues não sabem o que é esse arquivo; ela segue guardada na lixeira da sincronização`); continue }
       const own = out.get(issue)

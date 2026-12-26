@@ -25,7 +25,7 @@ export function workflowIdOf(params: unknown, paneId: string): string | undefine
 // ---- words -------------------------------------------------------------------------------------
 
 export const GONE_TEXT = 'Esse workflow não existe mais'
-export const GONE_NEXT = 'Ele foi apagado (o arquivo está em workflows/.removed na casa do tether) ou o endereço está errado. Feche esta guia, ou abra a lista dos que existem.'
+export const GONE_NEXT = 'Ele foi apagado (o que ele dizia continua guardado no arquivo dele, fora das listas) ou o endereço está errado. Feche esta guia, ou abra a lista dos que existem.'
 export const EMPTY_LIST = 'Nenhum workflow ainda'
 export const LIST_TITLE = 'Workflows'
 export const TAB_TITLE = 'Workflow'
@@ -150,7 +150,7 @@ export function removeDialog(name: string): DialogSpec {
     message: 'Quem abrir o link depois vai ler que ele não existe mais.',
     choices: [
       { id: REMOVE_KEEP, icon: 'check', label: 'Manter', consequence: 'Nada muda.', tone: 'safe' },
-      { id: REMOVE_GO, icon: 'trash', label: 'Apagar', consequence: 'O arquivo vai para workflows/.removed; as issues que o copiaram ficam com as regras delas.', tone: 'destructive' },
+      { id: REMOVE_GO, icon: 'trash', label: 'Apagar', consequence: 'Ele sai das listas, e o que dizia continua guardado no arquivo dele; as issues que o copiaram ficam com as regras delas.', tone: 'destructive' },
     ],
     defaultChoice: REMOVE_KEEP,
   }

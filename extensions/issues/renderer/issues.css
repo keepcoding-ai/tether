@@ -863,6 +863,9 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .sw-rules { margin: 0; padding-left: 22px; display: grid; gap: 5px; }
 .sw-dim { margin: 0; font-size: 12px; color: var(--fg-dim); }
 .sw-gone { margin: 0; font-weight: 600; }
+.sw-old { display: grid; gap: 6px; min-width: 0; }
+.sw-old > .is-cx-v { padding: 0 0 6px 22px; }
+.sw-old > .sw-dim { padding-left: 22px; }
 .sw-ed { display: grid; gap: 6px; min-width: 0; }
 .sw-in { width: 100%; box-sizing: border-box; min-height: 160px; resize: vertical; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg); font: inherit; line-height: 1.5; }
 .sw-in:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
