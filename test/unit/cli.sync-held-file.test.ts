@@ -1,30 +1,19 @@
 // sync.json and sync-last.json are read by tetherd, the app and an antivirus while the CLI writes or removes them, and Windows refuses a
 // rename over a file somebody has open. The holder here is another process, over the real files.
 import assert from 'node:assert/strict'
-import { execFileSync, spawn } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { cmdSync, readSyncConfig, readSyncLast, type SyncIo } from '../../src/cli/sync.ts'
+import { hold, type Holder } from './held-file.ts'
 
 const windows = { skip: process.platform !== 'win32' && 'only Windows refuses it' }
 let root: string
 let seq = 0
 before(() => { root = mkdtempSync(join(tmpdir(), 'tether-sync-held-')) })
 after(() => { rmSync(root, { recursive: true, force: true }) })
-
-interface Holder { release(): Promise<void> }
-/** Opens `file` in a process of its own, for `ms` or until the release. `share`: what the others may do meanwhile, besides reading. */
-async function hold(file: string, share: 'Delete' | 'None', ms?: number): Promise<Holder> {
-  const script = `$f = [IO.File]::Open($env:HELD_FILE, 'Open', 'Read', ${share === 'Delete' ? "'Read, Delete'" : "'Read'"}); [Console]::Out.WriteLine('held'); `
-    + `${ms === undefined ? '[void][Console]::In.ReadLine()' : `Start-Sleep -Milliseconds ${ms}`}; $f.Close()`
-  const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { env: { ...process.env, HELD_FILE: file }, stdio: ['pipe', 'pipe', 'inherit'], windowsHide: true })
-  child.stdin.on('error', () => { /* it had ended by itself */ })
-  const ended = new Promise<void>((r) => { child.once('close', () => { r() }) })
-  await new Promise<void>((resolve, reject) => { child.stdout.once('data', () => { resolve() }); child.once('close', () => { reject(new Error('the holder ended before it held')) }) })
-  return { release: async () => { child.stdin.end('\n'); await ended } }
-}
 
 /** A home and what the sync does right before it writes sync.json for the last time. */
 function box(beforeWrite: (file: string) => Promise<void> = async () => {}): { home: string; config: string; run(...argv: string[]): Promise<number>; err(): string; remote: string } {
