@@ -2,7 +2,7 @@
 // of them, `s t 1` only those and the ones they need.
 // A tetherd and an app of this worktree, hidden, on a home, a user folder and a pipe of their own, and an MCP client over
 // http://localhost that knows only `find`, `describe` and `run`: each function is reached by words. The steps s to z
-// and 1 to 4, which prove one function each, use the words of its id.
+// and 1 to 6, which prove one function each, use the words of its id.
 // It flies as two registered beings: `bench`, of total reach (every desk and the house), and `guest`, isolated. Their keys go from their private
 // files straight into the header, and are never printed.
 // It ends only the processes it started, by identity, and leaves its folder (C:/atrium/.tmp/functions-bench/<time>) in place.
@@ -64,15 +64,15 @@ Object.assign(process.env, {
   // An agent for the lists that launches no model: a process that does nothing. After `--`, the flags tetherd adds are the script's.
   TETHER_SOUL_CMD: `"${process.execPath}" -e "setInterval(()=>{},1000)" --`,
 })
-/** Off until the person turns them on; the steps s and y need them. */
-const EXTENSIONS_ON = ['issues', 'boards', 'efforts', 'soul']
+/** Off until the person turns them on; the steps s, y and 6 need them. */
+const EXTENSIONS_ON = ['issues', 'boards', 'efforts', 'soul', 'regency']
 
 // ---------- the steps asked ----------
 
 /** The steps whose work another one starts from, by letter. */
 const NEEDS: Record<string, string> = { g: 'f', h: 'f', i: 'g', j: 'f', k: 'd', l: 'a', m: 'fg', n: 'fgm', o: 'a', p: 'fgm', r: 'm' }
 const asked = process.argv.slice(2).flatMap(a => a.toLowerCase().split(',')).filter(Boolean)
-for (const a of asked) if (!/^[a-z1-4]$/.test(a)) throw new Error(`a step is one letter, a to z, or one digit, 1 to 4: ${a}`)
+for (const a of asked) if (!/^[a-z1-6]$/.test(a)) throw new Error(`a step is one letter, a to z, or one digit, 1 to 6: ${a}`)
 const flown = new Set(asked)
 for (const letter of flown) for (const n of NEEDS[letter] ?? '') flown.add(n) // a set grows while it is walked
 const flies = (name: string): boolean => flown.size === 0 || flown.has(name[0]!)
@@ -839,7 +839,7 @@ async function flight(): Promise<void> {
     return houseProof(change, () => call(change, { key: current.key, value: current.value }))
   })
 
-  // ---- what beings gained since the live version: s to z, and 1 to 4 ----
+  // ---- what beings gained since the live version: s to z, and 1 to 6 ----
   // These steps prove one function each, so they name it; it is still reached by `find`, by the words of its id.
 
   const named = (id: string): Promise<Json> => reach(id.split(/[.-]/).join(' '), i => i.id === id)
@@ -881,11 +881,11 @@ async function flight(): Promise<void> {
   const logsWith = (text: string): string[] => [join(home, 'tetherd.log'), join(home, 'tether-app.log'), join(run, 'tetherd.out')].filter(f => existsSync(f) && readFileSync(f, 'utf8').includes(text))
   const plainLine = (l: string): string => l.replace(/^\S+ \[\d+\] /, '')
   /** Refused, with the same words, for a function there is and for one nobody has. */
-  const noFunction = async (id: string): Promise<void> => {
+  const noFunction = async (id: string, input: Json = {}): Promise<void> => {
     await sameAsInvented(`describe ${id}`, x => tool('describe', { id: x }, guest), id, 'no.such-function')
-    const r = await tool('run', { id, input: {} }, guest)
+    const r = await tool('run', { id, input }, guest)
     need(r.error && r.data.code === 'unknown-function', `${id} by guest: ${short(r.data)}`)
-    await sameAsInvented(`run ${id}`, x => tool('run', { id: x, input: {} }, guest), id, 'no.such-function')
+    await sameAsInvented(`run ${id}`, x => tool('run', { id: x, input }, guest), id, 'no.such-function')
   }
 
   // s. records
@@ -1519,6 +1519,169 @@ async function flight(): Promise<void> {
     await setHome()
     await attachRefused('after the home was taken away', 'out-of-reach', channel.id, inside)
     return 'outside, and by a junction: out-of-reach, the same words for a file there is and an invented one; missing inside: not-found; a secret\'s name: secret-file; the same file of the home: attached, and out-of-reach after clear'
+  }))
+
+  // 5. the output, the reserve and the ruler
+
+  await step('5. a process that prints and ends: its output, its mark and the reserve', 60_000, () => offScreen('the functions of processes', async () => {
+    const from = answers.length
+    const tag = randomBytes(3).toString('hex')
+    const [name, other] = [`bench-prints-${tag}`, `bench-stays-${tag}`]
+    // Made up, in the shape of a token. It is in the script and not in the recipe, so only what the process prints can carry it.
+    const value = `ghp_${randomBytes(12).toString('hex')}`
+    const dir = join(run, 'prints')
+    mkdirSync(dir, { recursive: true })
+    const [script, go] = [join(dir, `${tag}.mjs`), join(dir, `${tag}.go`)]
+    const FIRST = 12
+    const LAST = 30
+    // It prints the first lines, waits for the file `go`, prints the rest and ends with 3. With no file it ends by itself.
+    writeFileSync(script, [
+      `import { existsSync } from 'node:fs'`,
+      `const print = (a, b) => { for (let i = a; i <= b; i++) { console.log('number ' + i); if (i === 5) console.log('value ${value}') } }`,
+      `print(1, ${FIRST})`,
+      `const end = Date.now() + 40000`,
+      `const timer = setInterval(() => {`,
+      `  if (!existsSync(${JSON.stringify(go)}) && Date.now() < end) return`,
+      `  clearInterval(timer); print(${FIRST + 1}, ${LAST}); process.exitCode = 3`,
+      `}, 100)`,
+    ].join('\n'))
+    const [start, info, output, forget] = [await named('proc.start'), await named('proc.info'), await named('proc.output'), await named('proc.forget')]
+    const [seen, reserved, resources, empty] = [await named('proc.seen'), await named('proc.reserved'), await named('proc.resources'), await named('proc.empty')]
+    const [problems, perf] = [await named('proc.problems'), await named('perf.read')]
+    const stateNow = async (which: string): Promise<Json> => (await ran(info, { name: which })).process
+    const ended = (which: string): Promise<void> => settled(`${which} ends`, async () => (await stateNow(which)).status === 'exited', 10_000)
+    const numbersIn = (text: string): number[] => [...text.matchAll(/ number (\d+)$/gm)].map(m => Number(m[1]))
+    const upTo = (n: number): string => Array.from({ length: n }, (_, i) => i + 1).join()
+    try {
+      const began = await ran(start, { name, recipe: { command: process.execPath, args: [script], cwd: run } })
+      need(began.process?.status === 'running', `start: ${short(began)}`)
+
+      // A line may reach the log only with the one after it, so the last of the first part is not waited for.
+      let read: Json = {}
+      await settled(`${name} printed its first lines`, async () => {
+        const r = await tool('run', { id: output.id, input: { name } })
+        need(!r.error || r.data.code === 'no-output', `${output.id}: ${short(r.data)}`)
+        read = r.error ? {} : r.data.output
+        return numbersIn(String(read.output ?? '')).length >= FIRST - 1
+      }, 12_000)
+      const numbers = numbersIn(read.output)
+      need(numbers.join() === upTo(numbers.length), `the first reading has ${short(numbers)}`)
+      need(/ value \[redacted\]$/m.test(read.output), `the value is not masked in its line: ${short(String(read.output).replaceAll(value, '<VALUE>'))}`)
+      const few = await ran(output, { name, lines: 3 })
+      need(few.lines === 3 && few.output.split('\n').length === 3 && few.earlier === true, `the last 3 lines: ${short(few)}`)
+      need(numbersIn(few.output).at(-1)! >= numbers.at(-1)!, `the 3 lines are not the last ones: ${short(few.output)}`)
+
+      writeFileSync(go, '')
+      let calls = 0
+      let cursor = read.cursor as string
+      await settled(`the cursor of ${name} reaches the last line`, async () => {
+        const r = await ran(output, { name, cursor, lines: 4 })
+        need(r.reset === undefined && r.lines <= 4, `going on from the cursor: ${short(r)}`)
+        numbers.push(...numbersIn(r.output))
+        cursor = r.cursor
+        calls++
+        return numbers.at(-1) === LAST
+      }, 12_000)
+      need(numbers.join() === upTo(LAST), `from the cursor on, lines are lost or repeated: ${short(numbers)}`)
+      await ended(name)
+      const rest = await ran(output, { name, cursor })
+      need(numbersIn(rest.output).length === 0 && rest.more === false, `after the last line: ${short(rest)}`)
+
+      const before = await stateNow(name)
+      need(before.exit?.code === 3 && before.attention === true, `the mark of the end: ${short([before.exit, before.attention])}`)
+      await ran(seen, { name })
+      const after = await stateNow(name)
+      need(!after.attention && after.status === 'exited', `after ${seen.id}: ${short([after.status, after.attention])}`)
+
+      // A second deleted one: emptying by name has to leave it.
+      await ran(start, { name: other, recipe: { command: process.execPath, args: ['-e', '0'], cwd: run } })
+      await ended(other)
+      const counted = await ran(resources)
+      for (const which of [name, other]) await ran(forget, { name: which })
+      const now = await ran(resources)
+      need(now.reserved === counted.reserved + 2 && now.stopped === counted.stopped - 2 && now.running === counted.running, `counted ${short(counted)}, then ${short(now)}`)
+      const kept = async (): Promise<Json[]> => (await ran(reserved)).processes
+      const has = async (which: string): Promise<boolean> => (await kept()).some(p => p.name === which)
+      const row = (await kept()).find(p => p.name === name)
+      need(row?.deletedBy === 'bench' && !Number.isNaN(Date.parse(row.deletedAt)) && await has(other), `the reserve: ${short(await kept())}`)
+      for (const input of [{ names: [name] }, { names: [name], confirm: false }]) {
+        const unsure = await refused(empty, input)
+        need(unsure.code === 'needs-confirm', `${empty.id} without confirm: ${short(unsure)}`)
+      }
+      need(await has(name) && await has(other), 'without confirm something left the reserve')
+      const gone = await ran(empty, { names: [name], confirm: true })
+      need(gone.erased?.join() === name && !await has(name) && await has(other), `emptied by name: ${short(gone)}; the reserve: ${short(await kept())}`)
+      need((await ran(empty, { names: [other], confirm: true })).erased?.join() === other && (await ran(resources)).reserved === counted.reserved, 'the second one did not leave the reserve')
+
+      const listed = (await ran(problems)).problems as Json[]
+      need(Array.isArray(listed) && listed.every(p => ['id', 'kind', 'title', 'text', 'state', 'stateText'].every(k => typeof p[k] === 'string') && ['processes', 'sides', 'options', 'timeline'].every(k => Array.isArray(p[k]))), `${problems.id}: ${short(listed)}`)
+      const ruler = await ran(perf, { samples: 5 })
+      const isMap = (v: unknown): boolean => typeof v === 'object' && v !== null && !Array.isArray(v)
+      need(ruler.now > 0 && ruler.intervalMs > 0 && isMap(ruler.dropped) && isMap(ruler.labels), `${perf.id}: ${short(ruler)}`)
+      need(ruler.samples.length > 0 && ruler.samples.length <= 5 && (ruler.samples as Json[]).every(s => ['t', 'maxMs', 'p99Ms'].every(k => typeof s[k] === 'number')), `its samples: ${short(ruler.samples)}`)
+      need(ruler.incidents.length <= 5 && (ruler.incidents as Json[]).every(i => typeof i.t === 'number' && typeof i.kind === 'string'), `its incidents: ${short(ruler.incidents)}`)
+      need(((await ran(perf, { since: ruler.now })).samples as Json[]).every(s => s.t > ruler.now), `${perf.id} with since gives older samples`)
+
+      const theirs: [string, Json][] = [[output.id, { name }], [seen.id, { name }], [reserved.id, {}], [resources.id, {}], [empty.id, { confirm: true }], [problems.id, {}], [perf.id, {}]]
+      for (const [id, input] of theirs) await noFunction(id, input)
+
+      const leaked = answers.slice(from).filter(a => a.includes(value)).length
+      need(leaked === 0, `the value is in ${leaked} answers`)
+      need(logsWith(value).length === 0, `the value is in ${logsWith(value).join(', ')}`)
+      return `${LAST} numbered lines, ${calls} call(s) from the cursor, none lost or repeated; the value reads [redacted], in 0 of ${answers.length - from} answers and in no log of tetherd or the app; mark of the end cleared; reserve ${counted.reserved} -> ${now.reserved} -> ${counted.reserved}, by name and only with confirm; ${listed.length} problem(s); ruler with ${ruler.samples.length} samples, ${ruler.incidents.length} incident(s); the ${theirs.length} functions are unknown-function for guest`
+    } finally { writeFileSync(go, '') } // the process ends by itself, wherever the step stopped
+  }))
+
+  // 6. closed sessions
+
+  await step('6. bench reopens a closed session on a desk behind, and has the tether forget it', 80_000, () => offScreen('the functions of closed sessions', async () => {
+    const [reopen, forget, close] = [await named('command.regency.reopen-session'), await named('command.regency.forget-session'), await named('command.pane.close')]
+    const desk = await makeDesk('Mesa da sessão encerrada')
+    const name = `bench-closed-${randomBytes(3).toString('hex')}`
+    // The stand-in of an agent (TETHER_SOUL_CMD), never started and in no desk: to the tether, a closed session.
+    const session = (await client!.request({ t: 'create', kind: 'soul', cwd: run, name, start: false })).slot!.slotId
+    const tabOn = (): Promise<string | undefined> => page!.evaluate(id => window.__tether.deskOf(id), session)
+    const says = async (fn: Json, input: Json, words: RegExp): Promise<void> => {
+      const r = await refused(fn, input)
+      need(words.test(r.message), `${fn.id} with ${short(input)}: refused for another reason: ${short(r)}`)
+    }
+    try {
+      await settled('the window knows the session', () => page!.evaluate(id => window.__tether.slots().some(s => s.slotId === id), session))
+      need(await tabOn() === undefined, 'the session was born with a pane')
+
+      await says(reopen, { session: invented, desk }, /no closed session/)
+      await says(reopen, { session, desk: 'no-such-desk' }, /no desk/)
+      await says(forget, { session: invented, confirm: true }, /Nothing was done/)
+      await noFunction(reopen.id, { session, desk })
+      await noFunction(forget.id, { session, confirm: true })
+      await says(forget, { session }, /confirm: true/)
+      need(await stateOf(session) !== undefined && await tabOn() === undefined, 'a refusal changed the session')
+
+      const back = await ran(reopen, { session, desk })
+      need(back.session === session && back.desk === desk, `${reopen.id} answered ${short(back)}`)
+      let pid: number | undefined
+      await settled('the session runs in a pane of the desk', async () => {
+        const s = await stateOf(session)
+        pid = s?.pid
+        return ['starting', 'running'].includes(s?.status) && pid !== undefined && await tabOn() === desk
+      }, 12_000)
+      await says(forget, { session, confirm: true }, /Nothing was done/)
+      need((await stateOf(session))?.pid === pid, 'forgetting a session that runs touched it')
+
+      // The stand-in never reports that it started, so tetherd waits about 15 s before it ends it (KILL_STALL_MS).
+      await ran(close, { pane: session, stop: true })
+      await settled('the session ended and has no pane', async () => !['starting', 'running', 'queued'].includes((await stateOf(session))?.status) && await tabOn() === undefined, 25_000)
+      const alive = (): boolean => { try { process.kill(pid!, 0); return true } catch { return false } }
+      await settled(`the process ${pid} is gone`, () => !alive())
+
+      await says(forget, { session, confirm: false }, /confirm: true/)
+      need(await stateOf(session) !== undefined, 'forgotten without confirm')
+      const gone = await ran(forget, { session, confirm: true })
+      need(gone.forgotten === session && gone.name === name, `${forget.id} answered ${short(gone)}`)
+      await settled('tetherd and the window have no such session', async () => await stateOf(session) === undefined && !await page!.evaluate(id => window.__tether.slots().some(s => s.slotId === id), session))
+      await says(reopen, { session, desk }, /no closed session/)
+      return `${session}, never started, reopened on ${desk} and ran (pid ${pid}); while it had a pane forget was refused; stopped and closed, it was forgotten only with confirm; an invented session and an invented desk are refused; both functions are unknown-function for guest`
+    } finally { if (await stateOf(session)) await client!.request({ t: 'forget', slotId: session }) } // it stops the process first
   }))
 
   await step('j. app closed', 25_000, async () => {
