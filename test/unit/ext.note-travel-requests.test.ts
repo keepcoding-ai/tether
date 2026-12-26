@@ -5,6 +5,7 @@ import { mkdir, readdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { activate } from '../../extensions/note/daemon.ts'
+import type { NotesTravelling } from '../../extensions/note/daemon/travel.ts'
 import type { NotesTravel } from '../../extensions/note/travel-rules.ts'
 import type { TetherDaemon } from '../../src/daemon/ext-api.ts'
 import { fsIo } from '../../src/daemon/ext-io.ts'
@@ -30,7 +31,9 @@ function tether(old = false) {
   /** settings.json came to say this. */
   const say = (key: string, value: unknown): void => { settings[key] = value; for (const l of [...heard]) l() }
   const sent = async (): Promise<number> => (await m.synced.list('registros')).filter((f) => f.path.endsWith('/registro.json')).length
-  return { m, folder, ask, events, settings, say, sent, heard, start: () => started(), stop: () => { for (const d of all) d.dispose() } }
+  /** No pass is running nor due, so all that was to be told was. */
+  const settled = (): Promise<void> => all.find((d): d is NotesTravelling => 'settled' in d)!.settled()
+  return { m, folder, settled, ask, events, settings, say, sent, heard, start: () => started(), stop: () => { for (const d of all) d.dispose() } }
 }
 
 test('off, asked, on: the start and a save do nothing before "levar"; then the save is enough', async () => {
@@ -68,13 +71,14 @@ test('the setting changed by anybody, with no request: on, the first trip begins
   assert.deepEqual([await readdir(t.m.home), t.events.at(-1)!.payload], [['notas'], { kind: 'notes', state: 'ask' }])
   t.say('sync', { travel: true, travelNotes: true })
   assert.ok(await until(async () => await t.sent() === 1), 'the first trip')
-  assert.ok(await until(async () => (await t.ask('travel')).at !== undefined))
+  await t.settled()
 
   const { at } = await t.ask('travel')
   const told = t.events.length
   t.say('browser', { serveToAgents: false })
   t.say('sync', { travel: true, travelNotes: true, other: 1 })
   await sleep(QUIET * 4)
+  await t.settled()
   assert.deepEqual([(await t.ask('travel')).at, t.events.length], [at, told], 'no pass, nothing told')
 
   t.say('sync', { travel: false, travelNotes: true })
