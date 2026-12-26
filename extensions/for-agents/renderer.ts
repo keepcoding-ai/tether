@@ -9,11 +9,12 @@ import { marks } from './renderer/marks.ts'
 import { sleepBridge } from './renderer/sleep.ts'
 import { withYou } from './renderer/with-you.ts'
 import { direct } from './renderer/direct.ts'
+import { workSteps } from './renderer/work-steps.ts'
 
 export { manifest } from './manifest.ts'
 export { effective } from './rules.ts'
 
 export function activate(ui: TetherUi): Disposable[] {
   // The agent desk's row goes first in an agent tab's ⋯ (the top rows keep their providers' order).
-  return [...marks(ui), ...agentDesk(ui), ...gestures(ui), ...inventoryPad(ui), ...sleepBridge(ui), ...holds(ui), ...withYou(ui), ...direct(ui)]
+  return [...marks(ui), ...agentDesk(ui), ...gestures(ui), ...inventoryPad(ui), ...sleepBridge(ui), ...holds(ui), ...withYou(ui), ...direct(ui), ...workSteps(ui)]
 }
