@@ -23,6 +23,8 @@ export interface ChoicePorts {
   steady(draw: () => void, hold?: HTMLElement): void
   /** The writing of a joined text ended. */
   ended(): void
+  /** What became of a choice, where it is not the activity of an issue that keeps the version that goes. */
+  done?(choice: Choice, c: Conflict): string
 }
 
 const SIDES: readonly SideKey[] = ['standing', 'written']
@@ -257,7 +259,7 @@ export class ChoiceSection {
   get hasDraft(): boolean { return this.cards.some((c) => c.dirty) }
 
   /** The issue as it is now: the list is read when something waits and the issue moved since. No summary with choices, no request. */
-  sync(s: Summary, rev: number): void {
+  sync(s: Pick<Summary, 'choices' | 'updated'>, rev: number): void {
     const n = s.choices ?? 0
     const now = n === 0 ? '' : `${n}|${rev}|${s.updated}`
     if (this.disposed || (now === this.asked && this.failed === '')) return
@@ -418,7 +420,7 @@ export class ChoiceSection {
     this.p.steady(() => {
       this.busy = false
       if (failure === undefined) {
-        this.done = doneLine(choice, card.c)
+        this.done = (this.p.done ?? doneLine)(choice, card.c)
         card.writing = false
         card.release(this.long)
         this.cards = this.cards.filter((x) => x !== card)

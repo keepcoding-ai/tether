@@ -8,6 +8,8 @@ import type { DialogSpec } from '../../../app/shared/dialog.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import type { ActMenuRow, ActsChannels } from './acts.ts'
 import { discussIn } from './channel-rules.ts'
+import { doneLine } from './choice-rules.ts'
+import { ChoiceSection } from './choice-section.ts'
 import type { IssuesClient } from './client.ts'
 import type { IssueBar } from './issue-pane.ts'
 import {
@@ -16,11 +18,12 @@ import {
 } from './swf-rules.ts'
 import { applyPicked } from './workflow-acts.ts'
 import { gathered, grouped } from './menu-groups.ts'
+import { whenText } from './view-rules.ts'
 import { PEEK_ID } from '../../../app/renderer/tab-menu-basics.ts'
 
 /** What the tabs ask of the app. */
 export interface WorkflowHost {
-  client: Pick<IssuesClient, 'workflowRead' | 'workflowList' | 'workflowSaveText' | 'workflowRemove' | 'workflowApply' | 'list' | 'readOnce' | 'onWorkflowsChanged'>
+  client: Pick<IssuesClient, 'workflowRead' | 'workflowList' | 'workflowSaveText' | 'workflowRemove' | 'workflowApply' | 'conflicts' | 'choose' | 'list' | 'readOnce' | 'onWorkflowsChanged'>
   /** The header's ⋯: the app's action bar, whose menu is the tab's own rows then the tab menu's. */
   bar(o: { label: string; entries(): ActMenuRow[]; tabRows?(): readonly ContextMenuEntry[]; openMenu(x: number, y: number, opener: HTMLElement, rows?: readonly ActMenuRow[]): void }): IssueBar
   menu(x: number, y: number, rows: readonly ActMenuRow[], opener?: HTMLElement): void
@@ -191,6 +194,10 @@ export class TextEdit {
 
 const HELP = 'O título é o nome, a linha embaixo diz para que serve, e cada item da lista é uma regra. Mudar aqui não mexe nas issues que já usam.'
 
+/** What a read says of a workflow beside its text, when the store that travels has it (SeenWorkflow, daemon/workflows.ts). */
+interface Travelled { at?: string; choices?: number; problem?: { why: string }; before?: readonly { said: string; at: string; text: string }[] }
+const BEFORE = 'Versões anteriores'
+
 // ---- one workflow ------------------------------------------------------------------------------
 
 export class WorkflowPane extends Frame {
@@ -200,11 +207,22 @@ export class WorkflowPane extends Frame {
   private edit: TextEdit | undefined
   private drawn = ''
   private run = 0
+  private more: Travelled = {}
+  private readonly choices: ChoiceSection
   constructor(host: WorkflowHost, id: string) {
     super(host)
     this.workflowId = id
     this.element.dataset.workflow = id
     this.title.textContent = tabTitle(undefined)
+    this.choices = new ChoiceSection({
+      linkify: (t) => document.createTextNode(t), now: () => Date.now(),
+      load: () => host.client.conflicts(id),
+      choose: async (c, choice, text) => { await host.client.choose(id, c, choice, text); if (this.edit) this.stale = true; else await this.load() },
+      steady: (draw) => { draw() }, ended: () => {},
+      done: (choice, c) => (c.problem ? doneLine(choice, c) : c[choice === 'keep' ? 'standing' : 'written'].removed === undefined
+        ? `Pronto. A outra ficou em “${BEFORE}”, nesta guia.` : `Pronto. O que ele dizia ficou guardado no arquivo dele, workflows/${id}.json, na pasta que viaja.`),
+    })
+    this.element.insertBefore(this.choices.element, this.body)
     this.element.addEventListener('click', this.click)
   }
 
@@ -244,13 +262,15 @@ export class WorkflowPane extends Frame {
       const w = done.data?.workflow
       if (w === undefined) throw new Error(`O tetherd não devolveu o workflow ${this.workflowId}; abra a guia de novo, ou veja a lista dos que existem.`)
       this.w = { id: w.id, name: w.name, line: w.line ?? '', rules: w.rules }
+      this.more = w as typeof w & Travelled
       this.state = 'ready'
-      this.say(undefined)
+      this.say(this.more.problem && `${this.more.problem.why}. Até lá ele só se lê.`)
+      this.choices.sync({ choices: this.more.choices ?? 0, updated: this.more.at ?? '' }, this.reads)
       this.host.learned?.(w.id, w.name)
     } catch (e) {
       if (this.disposed || run !== this.run) return
       const code = (e as { code?: unknown } | null)?.code
-      if (code === 'no-workflow') { this.state = 'gone'; this.w = undefined; this.say(undefined) } else {
+      if (code === 'no-workflow') { this.state = 'gone'; this.w = undefined; this.more = {}; this.choices.sync({ choices: 0, updated: '' }, this.reads); this.say(undefined) } else {
         // Offline or refused: what was on screen stays, and the next sight of the tab reads again.
         this.state = this.w ? 'ready' : 'failed'
         this.stale = true
@@ -271,7 +291,7 @@ export class WorkflowPane extends Frame {
   private paintBody(): void {
     if (this.disposed) return
     const w = this.w
-    const sig = `${this.state}|${this.edit !== undefined}|${w ? `${w.name}|${w.line}|${w.rules.join('\n')}` : ''}`
+    const sig = `${this.state}|${this.edit !== undefined}|${w ? `${w.name}|${w.line}|${w.rules.join('\n')}` : ''}|${this.more.before?.length ?? 0}`
     if (sig === this.drawn) return
     this.drawn = sig
     this.title.textContent = tabTitle(w?.name)
@@ -282,7 +302,17 @@ export class WorkflowPane extends Frame {
     if (this.edit) { this.body.replaceChildren(this.edit.box); return }
     const list = make('ol', 'sw-rules')
     for (const r of w?.rules ?? []) list.append(make('li', 'sw-rule', r))
-    this.body.replaceChildren(list, make('p', 'sw-dim', w ? rulesWord(w.rules.length) : ''))
+    this.body.replaceChildren(list, make('p', 'sw-dim', w ? rulesWord(w.rules.length) : ''), ...this.kept())
+  }
+
+  /** The versions that gave way, the newest first, folded: the text is the one the editor takes. */
+  private kept(): HTMLElement[] {
+    const before = this.more.before ?? []
+    if (before.length === 0) return []
+    const box = make('details', 'sw-old')
+    box.append(make('summary', 'sw-dim', `${BEFORE} (${before.length})`))
+    for (const b of [...before].reverse()) box.append(make('p', 'sw-dim', `${whenText(b.at, Date.now())}: ${b.said}`), make('div', 'is-cx-v', b.text))
+    return [box]
   }
 
   private paintGone(): void {
@@ -393,6 +423,7 @@ export class WorkflowPane extends Frame {
   override dispose(): void {
     if (this.disposed) return
     this.element.removeEventListener('click', this.click)
+    this.choices.dispose()
     super.dispose()
   }
 }

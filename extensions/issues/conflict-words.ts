@@ -14,7 +14,7 @@ export type Part = Readonly<Record<string, unknown>>
 /** What a conflict is about. `workflow`: the rules the issue follows are `rules`; this is a workflow shared by several issues. */
 export type ConflictKind =
   | 'question' | 'step' | 'deliverable' | 'yours' | 'rules' | 'deviation' | 'title' | 'vision' | 'description' | 'state' | 'people' | 'place' | 'tags' | 'block'
-  | 'attachment' | 'used' | 'number' | 'other'
+  | 'attachment' | 'used' | 'number' | 'workflow' | 'other'
 
 /** What the words need of the issue around the part. */
 export interface Around {
@@ -168,11 +168,17 @@ const FILE_LINES: readonly Line[] = [
   { ...WRITTEN, label: 'Anexado por' },
 ]
 
+/** A shared workflow (daemon/synced/workflows.ts): a file of its own, no part of an issue. */
+const WORKFLOW_FILE = /^workflows\/[^/]+\.json$/
+const WORKFLOW_LINES: readonly Line[] = [
+  text('Nome', 'name'), text('Para que serve', 'line'), { label: 'Regras', keys: ['rules'], none: 'nenhuma', say: (p) => lines(list(p.rules).map((r) => `- ${String(r)}`)) },
+]
+
 /** The title of the vision is not part of what she wrote. */
 export const visionBody = (block: string): string => block.replace(/^\s*##[^\n]*(?:\n|$)/, '').trim()
 
 /** What the parts carry for the format and not for a person: never a difference to choose by. `removed` is told apart. */
-const FORMAT: ReadonlySet<string> = new Set(['v', 'id', 'updated', 'updatedBy', 'updatedByName', 'gone', 'piso', 'block', 'removed'])
+const FORMAT: ReadonlySet<string> = new Set(['v', 'id', 'updated', 'updatedBy', 'updatedByName', 'gone', 'piso', 'block', 'removed', 'updatedIn', 'antes'])
 
 /** `f`: the words of a removal agree with it. */
 interface Kind { kind: ConflictKind; item?: string; label: string; gender: 'f' | 'm'; lines: readonly Line[] }
@@ -190,6 +196,7 @@ const WHOLES: Readonly<Record<string, { kind: ConflictKind; label: string; gende
 export function kindOfPart(path: string, around: Pick<Around, 'fileOf'>): Kind {
   const whole = WHOLES[path]
   if (whole) return { ...whole, lines: ISSUE_LINES[path] ?? [] }
+  if (WORKFLOW_FILE.test(path)) return { kind: 'workflow', label: 'O workflow', gender: 'm', lines: WORKFLOW_LINES }
   const id = idOfPath(path)
   const file = id?.startsWith('f-') ? around.fileOf(id.slice(2)) ?? 'sem nome' : undefined
   if (id !== undefined && path.startsWith('blocos/')) return { kind: 'block', ...(file === undefined ? { item: id } : {}), label: file === undefined ? `O bloco de ${id}` : `O bloco do anexo ${file}`, gender: 'm', lines: BLOCK_LINES }

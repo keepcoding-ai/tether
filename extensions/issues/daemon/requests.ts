@@ -53,8 +53,9 @@ export const ISSUE_REQUESTS: ReadonlyArray<readonly [ArgsName | 'desk-rehome', H
   ['seen', (c, by, a) => ops.seePauseOf(c, by, readArgs('seen', a))],
   ['vision-seen', (c, by, a) => ops.seeVisionOf(c, by, readArgs('vision-seen', a))],
   ['vision-restore', (c, by, a) => ops.restoreVisionOf(c, by, readArgs('vision-restore', a))],
-  ['conflicts', (c, _by, a) => ops.conflictsOf(c, readArgs('conflicts', a))],
-  ['choose', (c, by, a) => ops.chooseVersion(c, by, readArgs('choose', a))],
+  // Of an issue, or of a shared workflow when `issue` is the id of one.
+  ['conflicts', (c, _by, a) => { const r = readArgs('conflicts', a); const w = ops.workflowRef(r.issue); return w === undefined ? ops.conflictsOf(c, r) : ops.workflowConflicts(c, w) }],
+  ['choose', (c, by, a) => { const r = readArgs('choose', a); const w = ops.workflowRef(r.issue); return w === undefined ? ops.chooseVersion(c, by, r) : ops.chooseWorkflow(c, by, w, r) }],
   ['discuss', (c, by, a) => tellAgent(c, by, readArgs('discuss', a))],
   ['link', (c, _by, a) => ops.linkTo(c, readArgs('link', a))],
   ['block', (c, by, a) => ops.setBlock(c, by, readArgs('block', a))],

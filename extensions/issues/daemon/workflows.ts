@@ -6,28 +6,57 @@
 import { join } from 'node:path'
 import { moveToRemoved } from '../../../src/daemon/attachment-files.ts'
 import type { DaemonIo } from '../../../src/daemon/ext-api.ts'
+import type { Choice, Conflict } from '../conflict-rules.ts'
 import { IssueError, type Who } from '../rules.ts'
 import { readStored, SharedWorkflow, type WorkflowEvent } from '../schema.ts'
 
 export type { SharedWorkflow }
 
-const WF_ID_RE = /^w_[0-9a-z]{7}$/
+export const WF_ID_RE = /^w_[0-9a-z]{7}$/
 const ID_TRIES = 50
 
-const fold = (s: string): string => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim()
+/** How names are compared: the case and the accents do not count. */
+export const fold = (s: string): string => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim()
+/** An id or a name, also when it came as the workflow's link. */
+export const wfRef = (ref: string): string => ref.trim().replace(/^tether:\/\/workflow\//, '')
 const isMissing = (e: unknown): boolean => (e as { code?: string } | undefined)?.code === 'ENOENT'
+
+/** A version of a workflow that gave way to another one: when and by whom, why in words, and all it said, in the text form the editor takes. */
+export interface KeptVersion { at: string; by: string; byName: string; said: string; text: string; /** The lost versions the choice that kept it settled. */ about?: string[] }
+
+/** A shared workflow with what only the store that travels (synced/workflows.ts) knows of it. */
+export type SeenWorkflow = SharedWorkflow & {
+  /** Where it was made. */
+  machine?: 'this' | 'other'
+  /** How many versions written here wait for the person to choose. */
+  choices?: number
+  /** It was removed on another machine while it was changed here: it stays in sight until she chooses. */
+  removedAway?: true
+  /** The file cannot be read whole, or was made by a newer tether: shown, never written over. */
+  problem?: { kind: 'newer' | 'unreadable'; why: string }
+  /** The versions that gave way, the oldest first. */
+  before?: KeptVersion[]
+}
 
 export interface Workflows {
   /** Every shared workflow (a read of the folder, now). */
-  list(): Promise<SharedWorkflow[]>
+  list(): Promise<SeenWorkflow[]>
   /** One by id or by name; refused with `no-workflow` when none. */
-  get(ref: string): Promise<SharedWorkflow>
+  get(ref: string): Promise<SeenWorkflow>
   /** Whether a shared workflow of this id still exists (one stat). */
   exists(id: string): Promise<boolean>
   /** Creates one, or updates the one the name (or `id`) names. */
   save(input: { id?: string; name: string; line: string; rules: string[] }, who: Who): Promise<{ workflow: SharedWorkflow; created: boolean }>
-  /** Moves the file to workflows/.removed/. */
-  remove(ref: string): Promise<SharedWorkflow>
+  /** Takes it away: here the file moves to workflows/.removed/. */
+  remove(ref: string, who?: Who): Promise<SharedWorkflow>
+  /** Where what it said is after `remove`, in words; absent: in workflows/.removed. */
+  removedWords?: string
+  /** What became of an id: here, removed, or `away`: this machine never had it. Absent where nothing travels. */
+  fate?(id: string): Promise<'here' | 'removed' | 'away'>
+  /** The two versions of a workflow changed on two machines, for the person to choose. */
+  conflicts?(id: string): Promise<Conflict[]>
+  /** What she chose; the version that goes is kept in `before`. */
+  choose?(id: string, who: Who, a: { conflict: string; choice: Choice; shown: string }): Promise<void>
 }
 
 /** `onChange` hears each write of this module: one call per save or remove (the daemon turns it into the event `workflow`). */
@@ -64,7 +93,7 @@ export function openWorkflows(opts: { io: DaemonIo; home: string; now?: () => Da
   }
 
   async function find(ref: string): Promise<SharedWorkflow | undefined> {
-    const text = ref.trim().replace(/^tether:\/\/workflow\//, '')
+    const text = wfRef(ref)
     if (WF_ID_RE.test(text)) return readFile(text)
     const id = (await nameMap()).get(fold(text))
     return id === undefined ? undefined : readFile(id)

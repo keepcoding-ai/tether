@@ -60,7 +60,7 @@ const parse = (text: string): Part => JSON.parse(text) as Part
 const without = (part: Part, ...keys: string[]): Part => Object.fromEntries(Object.entries(part).filter(([k]) => !keys.includes(k)))
 const isRemoved = (part: Part | undefined): boolean => part === undefined || part.removed !== undefined
 /** What a version says, without what is only who and when of the writing, or is kept whichever is chosen. */
-const saidBy = (part: Part): Part => without(part, 'v', 'updated', 'updatedBy', 'updatedByName', 'gone', 'piso')
+const saidBy = (part: Part): Part => without(part, 'v', 'updated', 'updatedBy', 'updatedByName', 'gone', 'piso', 'updatedIn', 'antes')
 
 /** Whether the two are one version to the person: the same, or removed on both. */
 export function alike(a: string | undefined, b: string): boolean {

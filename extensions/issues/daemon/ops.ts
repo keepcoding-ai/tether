@@ -20,11 +20,11 @@ import { applyOutline } from '../outline-rules.ts'
 import { derivePlan } from '../plan-walk.ts'
 import { approvalFacts, closeIssue, cut, entryOf, IssueError, issueUrl, isTopicId, openWork, parseIssueRef, pauseIssue, quoted, reopenIssue, resumeIssue, seePause, setChannel, setDesk, setIssue, takeBackToPlanning, touched, USER, wantLine, workflowUrl, type BackIn, type OpenWork, type Who } from '../rules.ts'
 import { LISTS, type ActivityEntry, type AppListArgs, type ArgsOf, type ChangedItem, type Issue, type IssueDocument, type ItemsDoc, type ListFilter, type PauseKind, type Summary, type Wf } from '../schema.ts'
-import { approvedMany, channelIssues, issueNo, issueRef, issueThe, lineQuote, PERSON_DID } from '../words.ts'
+import { approvedMany, channelIssues, CHOICE, issueNo, issueRef, issueThe, lineQuote, PERSON_DID } from '../words.ts'
 import { readVision } from '../vision-rules.ts'
 import { bornDescription, changeBody, wantTopics } from '../vision-acts.ts'
 import { restoreVision, seeVisionChange, visionChangeAfter, withVisionChange } from '../vision-change.ts'
-import { stepsByQuestion } from '../hold-view.ts'
+import { stepsByQuestion, whenWords } from '../hold-view.ts'
 import type { HoldClock } from './hold-clock.ts'
 import type { Notifier } from './notify.ts'
 import { asList, deviate, joinWf, modelWords, parseRules, parseWf, setRules, wfText } from '../workflow-rules.ts'
@@ -33,7 +33,7 @@ import { channelAway, channelHere, deskAway, ownerHere } from '../away-rules.ts'
 import { applyUsed, closeUsed, endedMilestones, endedWords, type EndedMilestone, type UsedResult } from '../used-rules.ts'
 import type { Cleaner } from './clean-run.ts'
 import { pauseLine, type ReadExtras } from './read-view.ts'
-import type { SharedWorkflow, Workflows } from './workflows.ts'
+import { fold, WF_ID_RE, wfRef, type SeenWorkflow, type SharedWorkflow, type Workflows } from './workflows.ts'
 import type { Acted, ActivityRead, IssuesStore, ItemsRule, ListPage } from './store.ts'
 
 /** What the issues use of the channels: the names, one lookup in memory, the owner's own join and the tether's line. */
@@ -140,10 +140,9 @@ export async function readDocument(ctx: IssuesCtx, ref: Ref): Promise<IssueDocum
   const { id, item } = await resolveIssue(ctx, ref)
   const { issue, summary, description, doc, usedAway } = await ctx.store.get(id)
   const { visionChange } = issue
-  const { rev, questions, plan, yours, deliverables, workflow, dev, wf, used } = doc
+  const { rev, questions, plan, yours, deliverables, workflow, dev, used } = doc
   const attachments = await ctx.store.attachments(id)
-  const origins = asList(wf?.from)
-  const gone = ctx.workflows !== undefined && origins.length > 0 && (await Promise.all(origins.map((o) => ctx.workflows!.exists(o)))).some((x) => !x)
+  const { wf, gone } = await originOf(ctx, doc.wf)
   const waited = new Set(plan.flatMap((i) => i.hold?.wait.resource ?? []))
   const checks = [...waited].flatMap((r) => ctx.clock?.lastCheck(summary, r) ?? [])
   const { ask } = summary
@@ -596,12 +595,24 @@ export async function resumeIssues(ctx: IssuesCtx, by: Who, a: ArgsOf<'resume'>)
 /** The number of the issue a pause waits for, for the words of a read; the id when it has none yet, or is not known any more. */
 export const backIssueNumber = (ctx: IssuesCtx, id: string): string => String(ctx.store.numberOf(id) || id)
 
+/**
+ * Where an issue's rules came from, for a read. The models are looked at (one file each) only when it follows some: `gone` when one was
+ * removed ("já apagado"). One this machine never had says so in its name, the words every screen and read shows.
+ */
+async function originOf(ctx: IssuesCtx, wf: Wf | undefined): Promise<{ wf: Wf | undefined; gone: boolean }> {
+  const { workflows } = ctx
+  const origins = asList(wf?.from)
+  if (!wf || !workflows || origins.length === 0) return { wf, gone: false }
+  const fates = await Promise.all(origins.map(async (o) => (workflows.fate ? workflows.fate(o) : await workflows.exists(o) ? 'here' : 'removed')))
+  const names = asList(wf.fromName).map((n, i) => (fates[i] === 'away' ? `${n} (${NOT_HERE})` : n))
+  return { wf: fates.includes('away') && names.length > 0 ? { ...wf, fromName: names } : wf, gone: fates.includes('removed') }
+}
+const NOT_HERE = 'ainda não chegou nesta máquina'
+
 /** What a read says besides the document, from the daemon's side: the desk by its name (from the desk map; the id when the map does not know it) and the pause in words. */
 export async function readExtras(ctx: IssuesCtx, s: Summary, flow?: { wf?: Wf; workflow?: { text: string }[] }): Promise<ReadExtras> {
-  // The model's file is looked at (one stat) only when the issue follows one; "já apagado" when it is gone.
-  const origins = asList(flow?.wf?.from)
-  const gone = ctx.workflows !== undefined && origins.length > 0 && (await Promise.all(origins.map((o) => ctx.workflows!.exists(o)))).some((x) => !x)
-  const model = flow?.wf?.fromName === undefined ? undefined : modelWords(flow.wf, (flow.workflow ?? []).map((r) => r.text), gone)
+  const { wf, gone } = await originOf(ctx, flow?.wf)
+  const model = wf?.fromName === undefined ? undefined : modelWords(wf, (flow?.workflow ?? []).map((r) => r.text), gone)
   return {
     numberOf: (id) => ctx.store.numberOf(id),
     ...(model ? { model } : {}),
@@ -640,6 +651,23 @@ export async function chooseVersion(ctx: IssuesCtx, by: Who, { issue, ...a }: Ar
   if (!ctx.store.choose) throw new IssueError('no-conflict', 'as issues deste tether não viajam entre máquinas, então não há duas versões para escolher. Nada foi gravado.')
   const r = await ctx.store.choose(id, by, a)
   return a.choice === 'keep' ? { ...finish(ctx, { ...r, entries: [] }), acted: true, entries: r.entries } : finish(ctx, r)
+}
+
+/** The shared workflow a request names where an issue would be. */
+export function workflowRef(ref: Ref): string | undefined {
+  const id = typeof ref === 'string' ? wfRef(ref) : ''
+  return WF_ID_RE.test(id) ? id : undefined
+}
+
+/** The two versions of a shared workflow that wait for the person on this machine (request only). */
+export const workflowConflicts = async (ctx: IssuesCtx, id: string): Promise<{ conflicts: Conflict[] }> => ({ conflicts: await sharedOf(ctx).conflicts?.(id) ?? [] })
+
+/** The person chose one of the two (request only). The issues that copied it do not change. */
+export async function chooseWorkflow(ctx: IssuesCtx, by: Who, id: string, a: Omit<ArgsOf<'choose'>, 'issue'>): Promise<{ acted: true }> {
+  const { choose } = sharedOf(ctx)
+  if (!choose) throw new IssueError('no-conflict', 'os workflows deste tether não viajam entre máquinas, então não há duas versões para escolher. Nada foi gravado.')
+  await choose(id, by, a)
+  return { acted: true }
 }
 
 // ---- blocks and attachments ----------------------------------------------------------------------
@@ -727,6 +755,18 @@ const wfOf = (w: SharedWorkflow, by: Who, at: string = new Date().toISOString())
 /** The shared workflow in a line: name, id, what it is for, how many rules. */
 export const sharedLine = (w: SharedWorkflow): string => `${w.name} (${w.id})${w.line ? ` · ${cut(w.line, 120)}` : ''} · ${w.rules.length} ${w.rules.length === 1 ? 'regra' : 'regras'}`
 
+/**
+ * A workflow as the lists say it: what she must know of it goes before what it is for, in the line every list shows. `twin`: another one
+ * has its name, one from each machine, and this tells them apart.
+ */
+function listed(w: SeenWorkflow, twin: boolean): SeenWorkflow {
+  const said = [
+    ...w.choices ? [`${w.choices} ${CHOICE.count[w.choices === 1 ? 0 : 1]}`] : [], ...w.removedAway ? ['apagado em outra máquina'] : [], ...w.problem ? [w.problem.why] : [],
+    ...twin && w.machine ? [`feito ${w.machine === 'other' ? 'em outra máquina' : 'nesta máquina'}, mudado por ${w.by} em ${whenWords(w.at)}`] : [],
+  ]
+  return said.length === 0 ? w : { ...w, line: [...said, ...w.line ? [w.line] : []].join(' · ') }
+}
+
 /** What the verb `workflow` did: an act on an issue (with the words of what it did), or a reading or a write of the shared ones. */
 export interface WorkflowOutcome { act?: ActOutcome; text?: string; data: Record<string, unknown> }
 
@@ -744,7 +784,10 @@ export async function workflowOp(ctx: IssuesCtx, by: Who, a: ArgsOf<'workflow'>)
   switch (a.op) {
     case 'list': {
       forbid('list', 'issue', 'shared', 'text', 'name', 'line', 'rule', 'why')
-      const list = await sharedOf(ctx).list()
+      const all = await sharedOf(ctx).list()
+      const names = new Map<string, number>()
+      for (const w of all) names.set(fold(w.name), (names.get(fold(w.name)) ?? 0) + 1)
+      const list = all.map((w) => listed(w, names.get(fold(w.name))! > 1))
       // Open uses are counted now, in one pass over memory; no closed issue is read for a list.
       const uses = await ctx.store.useCounts()
       return { text: list.length === 0 ? '(nenhum workflow compartilhado)' : list.map((w) => `${sharedLine(w)}${uses.get(w.id) ? ` · ${uses.get(w.id)} em uso` : ''}`).join('\n'), data: { workflows: list.map((w) => ({ id: w.id, name: w.name, line: w.line, rules: w.rules.length, uses: uses.get(w.id) ?? 0 })) } }
@@ -779,7 +822,6 @@ export async function workflowOp(ctx: IssuesCtx, by: Who, a: ArgsOf<'workflow'>)
       let name = a.name === undefined ? `${w.name} (cópia)` : wantLine(a.name, 'name', 200)
       // A save under a name in use would update that workflow; a duplicate never does. With no name given a copy of a copy is numbered;
       // a name the person gave that is taken is refused.
-      const fold = (s: string): string => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim()
       const taken = new Map((await sharedOf(ctx).list()).map((x) => [fold(x.name), x.id]))
       if (a.name === undefined) { for (let n = 2; taken.has(fold(name)); n++) name = `${w.name} (cópia ${n})` }
       else if (taken.has(fold(name))) throw new IssueError('name-taken', `já existe um workflow compartilhado chamado ${JSON.stringify(name)} (${taken.get(fold(name))}); escolha outro nome para a cópia`)
@@ -790,12 +832,15 @@ export async function workflowOp(ctx: IssuesCtx, by: Who, a: ArgsOf<'workflow'>)
     case 'read': {
       need('read', 'shared (o nome ou o id)', a.shared)
       const w = await sharedOf(ctx).get(a.shared!)
-      return { text: `${wfText(w)}\n(${w.id}, por ${w.by}; ${workflowUrl(w.id)})`, data: { workflow: w, url: workflowUrl(w.id) } }
+      // The versions that gave way are the person's to look through; an agent is only told how many wait for her.
+      const { before, ...rest } = w
+      const waits = w.choices ? `\n${w.choices} ${CHOICE.count[w.choices === 1 ? 0 : 1]}: a pessoa escolhe na guia do workflow` : ''
+      return { text: `${wfText(w)}\n(${w.id}, por ${w.by}; ${workflowUrl(w.id)})${waits}${w.problem ? `\n${w.problem.why}` : ''}`, data: { workflow: by.id === USER && before ? { ...rest, before } : rest, url: workflowUrl(w.id) } }
     }
     case 'remove': {
       need('remove', 'shared (o nome ou o id)', a.shared)
-      const w = await sharedOf(ctx).remove(a.shared!)
-      return { text: `workflow ${JSON.stringify(w.name)} (${w.id}) tirado; o arquivo ficou em workflows/.removed. As issues que o copiaram continuam com as regras delas.`, data: { removed: w.id } }
+      const w = await sharedOf(ctx).remove(a.shared!, by)
+      return { text: `workflow ${JSON.stringify(w.name)} (${w.id}) tirado; ${sharedOf(ctx).removedWords ?? 'o arquivo ficou em workflows/.removed'}. As issues que o copiaram continuam com as regras delas.`, data: { removed: w.id } }
     }
     case 'save': {
       if (a.issue !== undefined) return saveFromIssue(ctx, by, a)
