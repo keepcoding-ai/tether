@@ -19,7 +19,7 @@ import type { Conflict } from '../conflict-rules.ts'
 import { applyOutline } from '../outline-rules.ts'
 import { derivePlan } from '../plan-walk.ts'
 import { approvalFacts, closeIssue, cut, entryOf, IssueError, issueUrl, isTopicId, openWork, parseIssueRef, pauseIssue, quoted, reopenIssue, resumeIssue, seePause, setChannel, setDesk, setIssue, takeBackToPlanning, touched, USER, wantLine, workflowUrl, type BackIn, type OpenWork, type Who } from '../rules.ts'
-import { LISTS, type ActivityEntry, type AppListArgs, type ArgsOf, type ChangedItem, type IssueDocument, type ListFilter, type PauseKind, type Summary, type Wf } from '../schema.ts'
+import { LISTS, type ActivityEntry, type AppListArgs, type ArgsOf, type ChangedItem, type Issue, type IssueDocument, type ItemsDoc, type ListFilter, type PauseKind, type Summary, type Wf } from '../schema.ts'
 import { approvedMany, channelIssues, issueNo, issueRef, issueThe, lineQuote, PERSON_DID } from '../words.ts'
 import { readVision } from '../vision-rules.ts'
 import { bornDescription, changeBody, wantTopics } from '../vision-acts.ts'
@@ -170,14 +170,17 @@ export async function linkTo(ctx: IssuesCtx, a: ArgsOf<'link'>): Promise<{ id: s
 /** What an act did: the issue's summary after it, the items it touched and the lines it wrote in the activity. `acted` false: everything already was so. `ended`: the milestones it ended with something still in use for them. */
 export interface ActOutcome { acted: boolean; summary: Summary; rev: number; items: ChangedItem[]; removed: string[]; entries: readonly ActivityEntry[]; ended?: EndedMilestone[] }
 
+/** Among these lines is the answer a step was waiting for: a hibernated owner comes back to it, as for any review of an impediment. */
+export function heldAnswer(issue: Issue, doc: ItemsDoc, entries: readonly ActivityEntry[]): boolean {
+  const owner = ownerHere(issue)
+  return owner !== undefined && owner !== USER && !issue.pause && entries.some((e) => e.act === 'resolve' && e.by !== owner && e.item !== undefined && stepsByQuestion(doc.plan).has(e.item))
+}
+
 /** Tells whoever must know of an act, and gives its outcome. */
 function finish(ctx: IssuesCtx, r: Acted, ended: EndedMilestone[] = []): ActOutcome {
   const words = endedWords(ended)
   ctx.notifier.tell(r.issue, r.entries, { ...approvalFacts(r.issue, r.doc, derivePlan(r.doc.plan)), ...(words ? { ended: words } : {}) })
-  // The answer a step was waiting for: a hibernated owner comes back to it, as for any review of an impediment.
-  const { pause } = r.issue
-  const owner = ownerHere(r.issue)
-  if (owner !== undefined && owner !== USER && !pause && r.entries.some((e) => e.act === 'resolve' && e.by !== owner && e.item !== undefined && stepsByQuestion(r.doc.plan).has(e.item))) ctx.clock?.wake(owner)
+  if (heldAnswer(r.issue, r.doc, r.entries)) ctx.clock?.wake(ownerHere(r.issue)!)
   return { acted: r.entries.length > 0, summary: r.summary, rev: r.doc.rev, items: r.changed, removed: r.removed, entries: r.entries, ...(ended.length > 0 ? { ended } : {}) }
 }
 

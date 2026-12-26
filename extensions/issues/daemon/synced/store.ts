@@ -46,6 +46,7 @@ import { issueOfPath, isWhole, openFolders, printOf, withWritten, type FolderFil
 import { markOf, openIndexFiles, type IndexFiles, type Row } from './index-file.ts'
 import { openLocalArea, type Dated, type IssueLocal } from './local.ts'
 import { IssueMemory } from './memory.ts'
+import { openNews, type News, type TellNews } from './news.ts'
 import { NUMBERS, type InUse, type IssueNumbers } from './numbers.ts'
 import { changesOf, marksIn, openView, partName, placed, type After, type PlaceNames, type View } from './view.ts'
 
@@ -64,6 +65,8 @@ export interface SyncedStoreOptions extends StoreOptions {
   numbers?: IssueNumbers
   /** What the channels and the desks of this machine are called: their names travel with the issue. */
   names?: PlaceNames
+  /** Tells the agents of this machine what others did (../arrived.ts). Without it nobody is told, and nothing is kept as told. */
+  tell?: TellNews
 }
 
 export interface SyncedIssuesStore extends IssuesStore {
@@ -119,6 +122,7 @@ export function openSyncedIssuesStore(opts: SyncedStoreOptions): SyncedIssuesSto
   let bytes!: ReturnType<typeof openBytes>
   let index!: IndexFiles
   let conflicts!: Conflicts
+  let news: News | undefined
   /** Issues the index cannot have yet: an act wrote in them and their files were not looked at since. */
   const loose = new Set<string>()
   let timer: NodeJS.Timeout | undefined
@@ -240,6 +244,7 @@ export function openSyncedIssuesStore(opts: SyncedStoreOptions): SyncedIssuesSto
     bytes = openBytes({ io, synced, root: local.root, machine, path: folders.path })
     index = openIndexFiles({ io, root: local.root, machine, log })
     conflicts = openConflicts({ io, synced, root: local.root, machine, folders, spare: bytes.spare, log, numberOf: (id) => memory.get(id)?.number, stamp: () => stampOf(TETHER) })
+    if (opts.tell) news = openNews({ io, synced, root: local.root, machine, tell: opts.tell, log, open: openForNews })
     const [open, closed, files] = await Promise.all([index.read('open'), index.read('closed'), folders.files()])
     // Cut between its two files, a write leaves an issue in both: the one that is as the folder says is the good one.
     const rows = new Map<string, Row[]>()
@@ -276,7 +281,15 @@ export function openSyncedIssuesStore(opts: SyncedStoreOptions): SyncedIssuesSto
       .then(() => {}, (e: unknown) => log(`issues: ${id} tem uma versão que perdeu para a de outra máquina, e ela não foi olhada: ${reasonOf(e)}; ela segue guardada na lixeira da sincronização`)))
     starting = false
     indexChanged()
+    // Not waited for: the record is open without it, and what arrives is looked at after it.
+    void news?.begin(byIssue(files))
   }
+
+  /** An issue as it is now, for who tells its news; undefined while it is still arriving. */
+  const openForNews = (id: string): ReturnType<Parameters<typeof openNews>[0]['open']> => queue(id, async () => {
+    const { view } = await current(id, { passing: true })
+    return { issue: view.issue, doc: docNow(view.doc), born: view.parts.machine }
+  }).catch((e: unknown) => { if (isNoIssue(e)) return undefined; throw e })
 
   function byIssue(files: readonly SyncedFile[]): Map<string, SyncedFile[]> {
     const out = new Map<string, SyncedFile[]>()
@@ -361,6 +374,10 @@ export function openSyncedIssuesStore(opts: SyncedStoreOptions): SyncedIssuesSto
       const told = new Map<string, string[]>()
       for (const p of paths) { const id = issueOfPath(p); if (id !== undefined && ISSUE_ID_RE.test(id)) told.set(id, [...told.get(id) ?? [], p]) }
       await Promise.all([...told].map(([id, own]) => look(id, own)))
+      if (news) {
+        const some = [...told].filter(([id, own]) => news!.isNew(id) || own.some((p) => p.startsWith(`${activityDir(id)}/`)))
+        await news.look(new Map(await mapLimit(some, BOOT_CONCURRENCY, async ([id]) => [id, await folders.files(id)] as const)))
+      }
       await claims
       return
     }
@@ -372,6 +389,7 @@ export function openSyncedIssuesStore(opts: SyncedStoreOptions): SyncedIssuesSto
       return files === undefined || lost.has(id) || memory.waiting.has(id) || memory.get(id)?.stamps?.mark !== markOf(files, machine)
     })
     await Promise.all(ids.map((id) => look(id, [])))
+    await news?.look(listed)
     await claims
   }
 
@@ -781,12 +799,14 @@ export function openSyncedIssuesStore(opts: SyncedStoreOptions): SyncedIssuesSto
     async flush() {
       await ready
       await writeIndex()
+      await news?.flush()
     },
     async dispose() {
       disposed = true
       listening.dispose()
       sending.dispose()
       if (!await ready.then(() => true, () => false)) return
+      await news?.flush()
       await writeIndex(true)
     },
   }

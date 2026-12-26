@@ -2,7 +2,7 @@
 // that is what holds on any machine; the rules and whoever reads speak of the attachment's name and of the desk of this machine.
 // This is where one becomes the other, both ways, with what only this machine knows (local.ts). Pure.
 import { diff, idOfPath, mount, PLACE, RECORD, render, type Here, type MountedIssue, type PartProblem } from '../../parts-rules.ts'
-import { machineMark, summaryOf } from '../../rules.ts'
+import { machineMark, summaryOf, USER } from '../../rules.ts'
 import { derivePlan } from '../../plan-walk.ts'
 import { watchOf } from '../../hold-watch.ts'
 import type { Issue, ItemsDoc, Summary, Watch } from '../../schema.ts'
@@ -68,7 +68,10 @@ export function openView(id: string, texts: ReadonlyMap<string, string>, local: 
   const nameOf = (i: Filed): string | undefined => names.get(i.file!)
   const doc: ItemsDoc = { ...parts.doc, deliverables: refiled(parts.doc.deliverables, nameOf), used: refiled(parts.doc.used, nameOf) }
   const plan = derivePlan(doc.plan)
-  const watch = watchOf(issue, doc, plan)
+  // Its calls are written on the record and wake the owner: only the machine that has the owner's pane follows it, so no call is made
+  // twice. With no agent as owner, it is the one where the issue was born.
+  const clockAt = issue.owner === undefined || issue.owner === USER ? parts.machine : parts.panes.owner ?? parts.machine
+  const watch = other(clockAt) ? undefined : watchOf(issue, doc, plan)
   return { issue, description: parts.description, doc, summary: summaryOf(issue, doc, plan), ...(watch ? { watch } : {}), files, problems: [...parts.problems, ...problems], parts, local }
 }
 

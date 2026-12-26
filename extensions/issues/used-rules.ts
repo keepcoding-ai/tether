@@ -8,7 +8,7 @@ import { isSecretName } from '../channels/attachments.ts'
 import { commit, openDraft, record, type ActResult, type Draft } from './plan-rules.ts'
 import { derivePlan, type PlanView } from './plan-walk.ts'
 import { cut, IssueError, ITEM_MARK, itemId, LIMITS, longText, quoted, touched, USER, wantLine, type Stamp } from './rules.ts'
-import type { ArgsOf, Issue, ItemsDoc, Used } from './schema.ts'
+import type { ActivityEntry, ArgsOf, Issue, ItemsDoc, Used } from './schema.ts'
 import { ownerHere } from './away-rules.ts'
 import { AWAY, issueThe, usedKind, usedState } from './words.ts'
 
@@ -291,6 +291,27 @@ export function endedMilestones(before: ItemsDoc, after: ItemsDoc): EndedMilesto
   return [...out.values()]
 }
 
+/** The same for what another machine did, of which only the lines are known: a milestone with something in use here that ended, and one of the lines says how. */
+export function endedByLines(doc: ItemsDoc, entries: readonly Pick<ActivityEntry, 'act' | 'item' | 'text'>[]): EndedMilestone[] {
+  const view = derivePlan(doc.plan)
+  const out = new Map<string, EndedMilestone>()
+  const inside = (id: string | undefined, milestone: string): boolean => {
+    for (let at = id; at !== undefined; at = doc.plan.find((x) => x.id === at)?.parent) if (at === milestone) return true
+    return false
+  }
+  for (const u of doc.used) {
+    if (!outlived(u, view)) continue
+    const id = u.until.milestone!
+    const node = view.nodes[view.at.get(id) ?? -1]
+    const names = new RegExp(`(?<![\\w-])${id}(?![\\w-])`)
+    if (!entries.some((e) => (node ? e.act === 'state' && inside(e.item, id) : e.item === id || names.test(e.text)))) continue
+    const m = out.get(id) ?? { id, text: node?.item.text ?? id, how: node ? 'done' as const : 'gone' as const, used: [] }
+    m.used.push(u)
+    out.set(id, m)
+  }
+  return [...out.values()]
+}
+
 /** What to do with entries still in use, for the agent that cleans. */
 function cleanWords(used: readonly Used[]): string {
   const ways = [
@@ -310,6 +331,12 @@ export function endedWords(ended: readonly EndedMilestone[]): string | undefined
 }
 
 // ---- closing ---------------------------------------------------------------------------------
+
+/** What a closing made on another machine leaves to clean on this one; undefined when nothing is in use. */
+export function closedInUseWords(doc: ItemsDoc): string | undefined {
+  const used = inUse(doc)
+  return used.length === 0 ? undefined : `foi fechada em outra máquina, e nesta ${used.length === 1 ? 'segue' : 'seguem'} em uso ${some(used.map(placed))}. Devolva agora: ${cleanWords(used)}`
+}
 
 export const NO_AGENT_LEFT = 'sem agente para limpar'
 

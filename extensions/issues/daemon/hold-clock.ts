@@ -278,7 +278,7 @@ export function createHoldClock(o: HoldClockOptions): HoldClock {
     try {
       after = (await store.actOnItems(id, o.author, (doc, stamp, issue) => {
         const none = { doc, changed: [], removed: [], entries: [] }
-        const watch = issue.pause || ownerOf(issue) !== owner ? undefined : watchOf(issue, doc, derivePlan(doc.plan))
+        const watch = issue.pause || issue.away?.owner || ownerOf(issue) !== owner ? undefined : watchOf(issue, doc, derivePlan(doc.plan))
         if (!watch || disposed) return none
         const calls: Call[] = dueCalls(watch, worldOf(owner), fits)
         const name = owner === undefined ? undefined : issue.ownerName || slotTitle(slots.get(owner)!)

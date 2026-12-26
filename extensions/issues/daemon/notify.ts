@@ -14,11 +14,15 @@ export type DeliveryPort = Pick<DoorDelivery, 'deliver' | 'pending' | 'cancel'>
 
 const FROM_TETHER: DeliveryMessage['from'] = { name: 'tether', id: 'tether', role: 'system' }
 
+type About = Pick<Issue, 'id' | 'number'>
+
 export interface Notifier {
   /** Sends what `entries` mean to others; `issue` is as the act left it. Returns at once. */
   tell(issue: Issue, entries: readonly ActivityEntry[], facts?: NoticeFacts): void
-  /** Sends these lines, about `issue`, to one agent, under the same rule of one waiting notice; resolves once they were handed to the delivery, or failed. */
-  say(slot: string, lines: readonly string[], issue: Pick<Issue, 'id' | 'number'>): Promise<void>
+  /** Sends these lines, about one issue or several, to one agent, under the same rule of one waiting notice; resolves once they were handed to the delivery, or failed. */
+  say(slot: string, lines: readonly string[], about: About | readonly About[]): Promise<void>
+  /** The delivery refused the last lines of this agent: they are only in memory, and go with the next ones. */
+  owes(slot: string): boolean
   /** Resolves when everything told so far was handed to the delivery, or failed. */
   settled(): Promise<void>
 }
@@ -37,7 +41,7 @@ export const aboutIssue = (id: string, item?: string): DeliveryAbout =>
 const droppedLine = (n: number): string => `+${n} mudanças antes; leia a issue`
 
 /** The lines to send once the new ones join the old, folding the oldest into the count when there are too many. */
-function joined(old: Waiting | undefined, fresh: readonly string[], issue: string): Waiting {
+function joined(old: Waiting | undefined, fresh: readonly string[], issues: readonly string[]): Waiting {
   let lines = [...old?.lines ?? [], ...fresh]
   let dropped = old?.dropped ?? 0
   if (lines.length + (dropped > 0 ? 1 : 0) > NOTICE_LINES_MAX) {
@@ -45,7 +49,7 @@ function joined(old: Waiting | undefined, fresh: readonly string[], issue: strin
     dropped += lines.length - keep
     lines = lines.slice(-keep)
   }
-  return { lines, dropped, issues: new Set([...old?.issues ?? [], issue]) }
+  return { lines, dropped, issues: new Set([...old?.issues ?? [], ...issues]) }
 }
 
 export function createNotifier(delivery: DeliveryPort, log: (msg: string) => void): Notifier {
@@ -62,24 +66,26 @@ export function createNotifier(delivery: DeliveryPort, log: (msg: string) => voi
     return still ? w : undefined
   }
 
-  function say(slot: string, lines: readonly string[], issue: Pick<Issue, 'id' | 'number'>): Promise<void> {
-    const run = queue(slot, () => send(slot, lines, issue))
+  function say(slot: string, lines: readonly string[], about: About | readonly About[]): Promise<void> {
+    const run = queue(slot, () => send(slot, lines, Array.isArray(about) ? about as readonly About[] : [about as About]))
     running.add(run)
     void run.finally(() => running.delete(run))
     return run
   }
 
-  async function send(slot: string, fresh: readonly string[], issue: Pick<Issue, 'id' | 'number'>): Promise<void> {
-    let all = joined(undefined, fresh, issue.id)
+  async function send(slot: string, fresh: readonly string[], issues: readonly About[]): Promise<void> {
+    const ids = issues.map((i) => i.id)
+    const ofIt = (): string => (issues.length === 1 ? `da ${issueNo(issues[0]!.number)} (${ids[0]})` : `de ${issues.length} issues`)
+    let all = joined(undefined, fresh, ids)
     try {
-      all = joined(takeBack(slot), fresh, issue.id)
+      all = joined(takeBack(slot), fresh, ids)
       const body = [...all.dropped > 0 ? [droppedLine(all.dropped)] : [], ...all.lines].join('\n')
-      const receipt = await delivery.deliver(slot, { kind: 'notice', from: FROM_TETHER, body, ...(all.issues.size === 1 ? { about: aboutIssue(issue.id) } : {}) })
+      const receipt = await delivery.deliver(slot, { kind: 'notice', from: FROM_TETHER, body, ...(all.issues.size === 1 ? { about: aboutIssue([...all.issues][0]!) } : {}) })
       if (receipt.state === 'queued') waiting.set(slot, { ...all, receipt: receipt.id })
-      else if (receipt.state === 'dropped') log(`issues: o aviso da ${issueNo(issue.number)} (${issue.id}) não chegou ao painel ${slot}: ele não existe mais`)
+      else if (receipt.state === 'dropped') log(`issues: o aviso ${ofIt()} não chegou ao painel ${slot}: ele não existe mais`)
     } catch (e) {
       waiting.set(slot, all)
-      log(`issues: o aviso da ${issueNo(issue.number)} (${issue.id}) ao painel ${slot} falhou: ${(e as Error | null)?.message ?? String(e)}; as linhas vão com o próximo aviso dele`)
+      log(`issues: o aviso ${ofIt()} ao painel ${slot} falhou: ${(e as Error | null)?.message ?? String(e)}; as linhas vão com o próximo aviso dele`)
     }
   }
 
@@ -90,6 +96,7 @@ export function createNotifier(delivery: DeliveryPort, log: (msg: string) => voi
       for (const [slot, lines] of perSlot) void say(slot, lines, issue)
     },
     say,
+    owes: (slot) => { const w = waiting.get(slot); return w !== undefined && w.receipt === undefined },
     async settled() { while (running.size > 0) await Promise.all(running) },
   }
 }
