@@ -1,0 +1,242 @@
+// The route of a being and the events that come back (src/daemon/beings/server.ts, mcp-http.ts `events`), over real HTTP on
+// localhost with a temp home: the key, the tools offered, an event live, the replay after a drop and after a restart with no
+// hole and no repeat, the gap and the replaced notices, a client that does not read, and `deliver` to a being.
+import assert from 'node:assert/strict'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { request, type IncomingMessage } from 'node:http'
+import { join } from 'node:path'
+import { afterEach, describe, test } from 'node:test'
+import { DisposableStore } from '../../app/shared/vscode-lifecycle.ts'
+import { beingEndpointPath, beingEventsDir, BEING_EVENT, BEING_GAP, BEING_REPLACED } from '../../src/daemon/beings/server.ts'
+import { DoorHost } from '../../src/daemon/door/host.ts'
+import type { SlotPort } from '../../src/daemon/door/port.ts'
+import type { DeliveryMessage, DoorApi, VerbContribution } from '../../src/daemon/door/types.ts'
+import { removeHome, tempHome, waitUntil } from './daemon.basics.ts'
+
+type Json = Record<string, any>
+interface Heard { id?: string; msg?: Json }
+interface Stream { heard: Heard[]; ended: boolean; res: IncomingMessage; drop(): void }
+
+const verb = (name: string, over: Partial<VerbContribution> = {}): VerbContribution => ({ ns: 'probe', name, description: name, help: name, input: { type: 'object' }, run: () => ({ text: name }), ...over })
+const said = (body: string, over: Partial<DeliveryMessage> = {}): DeliveryMessage => ({ kind: 'message', from: { name: 'Bia', id: 's9', role: 'member' }, body, ...over })
+const events = (s: Stream): Json[] => s.heard.filter((h) => h.msg?.method === BEING_EVENT).map((h) => h.msg!.params as Json)
+const bodies = (s: Stream): string[] => events(s).map((e) => e.body as string)
+
+class Client {
+  session: string | undefined
+  private readonly url: string
+  private readonly key: string
+  constructor(url: string, key: string) { this.url = url; this.key = key }
+
+  async post(msg: Json): Promise<{ status: number; msg?: Json }> {
+    const r = await fetch(this.url, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json', authorization: `Bearer ${this.key}`, ...(this.session ? { 'mcp-session-id': this.session } : {}) }, body: JSON.stringify(msg) })
+    const text = await r.text()
+    if (msg.method === 'initialize' && r.ok) this.session = r.headers.get('mcp-session-id')!
+    return { status: r.status, ...(text ? { msg: JSON.parse(text) as Json } : {}) }
+  }
+
+  initialize() { this.session = undefined; return this.post({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {} } }) }
+
+  /** The GET stream; `read: false` leaves its bytes in the socket. */
+  open(after?: string, read = true): Promise<Stream> {
+    return new Promise((resolve, reject) => {
+      const req = request(this.url, { headers: { accept: 'text/event-stream', authorization: `Bearer ${this.key}`, 'mcp-session-id': this.session!, ...(after ? { 'last-event-id': after } : {}) } }, (res) => {
+        if (res.statusCode !== 200) { reject(new Error(`GET ${res.statusCode}`)); return }
+        const s: Stream = { heard: [], ended: false, res, drop: () => { req.destroy() } }
+        let text = ''
+        const take = (): void => {
+          res.setEncoding('utf8').on('data', (c: string) => {
+            text += c
+            const blocks = text.split('\n\n')
+            text = blocks.pop()!
+            for (const b of blocks) {
+              const id = /^id: (.*)$/m.exec(b)?.[1]
+              const data = /^data: (.*)$/m.exec(b)?.[1]
+              if (id !== undefined || data !== undefined) s.heard.push({ ...(id ? { id } : {}), ...(data ? { msg: JSON.parse(data) as Json } : {}) })
+            }
+          })
+        }
+        res.on('end', () => { s.ended = true }).on('error', () => { s.ended = true })
+        if (read) take()
+        else res.once('go', take)
+        resolve(s)
+      })
+      req.on('error', reject)
+      req.end()
+    })
+  }
+}
+const until = (cond: () => boolean, what: string): Promise<void> => waitUntil(cond, 10_000, what)
+
+describe('the route of a being', () => {
+  const homes: string[] = []
+  const doors: DoorHost[] = []
+  const logs: string[] = []
+  const keys: string[] = []
+
+  async function boot(home: string): Promise<{ door: DoorHost; api: DoorApi }> {
+    const door = new DoorHost({ log: (m) => logs.push(m), beings: true })
+    doors.push(door)
+    door.attach({ home, stateOf: () => undefined, list: () => [], meta: () => undefined, broadcast: () => {} } as unknown as SlotPort)
+    await door.beings!.server.start()
+    return { door, api: door.apiFor('probe', new DisposableStore()) }
+  }
+  const endpoint = (home: string): string => (JSON.parse(readFileSync(beingEndpointPath(home), 'utf8')) as { v: 1; url: string }).url
+  async function setup(name = 'Ana') {
+    const home = tempHome()
+    homes.push(home)
+    const { door, api } = await boot(home)
+    assert.equal(door.beings!.server.port, undefined, 'nobody registered: nothing listens')
+    const { being, keyPath } = await door.beings!.registry.add(name)
+    await until(() => existsSync(beingEndpointPath(home)), 'the address')
+    const key = readFileSync(keyPath, 'utf8')
+    keys.push(key)
+    return { home, door, api, id: being.id, key, client: new Client(`${endpoint(home)}/mcp/${being.id}`, key) }
+  }
+
+  afterEach(async () => {
+    for (const d of doors.splice(0)) await d.closing()
+    for (const h of homes.splice(0)) await removeHome(h)
+    for (const key of keys.splice(0)) assert.equal(logs.some((l) => l.includes(key)), false, 'no key in the log')
+    logs.length = 0
+  })
+
+  test('the key opens it; three tools, and through them only the verbs offered to beings exist', async () => {
+    const { home, door, api, id, client } = await setup()
+    api.verbs.register(verb('closed'))
+    api.verbs.register(verb('open', { beings: true, run: (c) => ({ text: `${c.being?.id} ${c.state.name} ${api.reach.current()}` }) }))
+    const wrong = await new Client(`${endpoint(home)}/mcp/${id}`, 'f'.repeat(64)).initialize()
+    assert.equal(wrong.status, 401)
+    assert.equal((await client.initialize()).msg!.result.serverInfo.name, 'tether')
+    assert.deepEqual((await client.post({ jsonrpc: '2.0', id: 2, method: 'ping' })).msg!.result, {})
+    const tools = await client.post({ jsonrpc: '2.0', id: 3, method: 'tools/list' })
+    assert.deepEqual(tools.msg!.result.tools.map((t: Json) => t.name), ['find', 'describe', 'run'])
+    const called = await client.post({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'run', arguments: { id: 'probe.open' } } })
+    assert.equal(called.msg!.result.structuredContent.output.text, `${id} Ana ${id}`)
+    const [hidden, none] = [await client.post({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'run', arguments: { id: 'probe.closed' } } }), await client.post({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'run', arguments: { id: 'probe.nope' } } })]
+    assert.equal(JSON.stringify(hidden).replaceAll('probe.closed', 'X'), JSON.stringify(none).replaceAll('probe.nope', 'X'))
+    assert.equal((await client.post({ jsonrpc: '2.0', id: 6, method: 'tools/call', params: { name: 'probe_open' } })).msg!.error.code, -32602)
+    // A renewed key takes the place of the old one; the last being gone, nothing listens and its events go with it.
+    await door.beings!.registry.renew(id)
+    assert.equal((await client.initialize()).status, 401)
+    await door.beings!.server.push(id, { kind: 'notice', origin: 'probe' })
+    await door.beings!.registry.remove(id)
+    await until(() => door.beings!.server.port === undefined && !existsSync(beingEndpointPath(home)) && !existsSync(beingEventsDir(home, id)), 'the port closed')
+  })
+
+  test('live, then what happened while away, in order and once; also across a restart on the same home', async () => {
+    const { home, door, api, id, key, client } = await setup()
+    await api.delivery.deliver(id, said('before anyone listens'))
+    await client.initialize()
+    let s = await client.open()
+    await until(() => s.heard.length === 1, 'the first cursor')
+    assert.equal(s.heard[0]!.msg, undefined)
+    const receipt = await api.delivery.deliver(id, said('e1', { room: 'sala' }))
+    assert.deepEqual([receipt.slotId, receipt.state], [id, 'inside'])
+    await until(() => events(s).length === 1, 'the live event')
+    const e = events(s)[0]!
+    assert.equal(s.heard[1]!.id, e.id)
+    assert.ok(Number.isFinite(Date.parse(e.at)))
+    assert.deepEqual({ ...e, id: '', at: '' }, {
+      id: '', at: '', kind: 'message', origin: 'probe', target: { kind: 'channel', id: 'sala' }, from: { name: 'Bia', id: 's9', role: 'member' }, body: 'e1',
+      data: { kind: 'message', origin: 'probe', room: 'sala', from: 'Bia', from_id: 's9', role: 'member', id: receipt.id },
+    })
+    assert.deepEqual(readdirSync(home).includes('slots'), false, 'no inbox')
+
+    s.drop()
+    for (const b of ['e2', 'e3', 'e4']) await api.delivery.deliver(id, said(b))
+    s = await client.open(e.id)
+    // Published while the replay runs: after it, none lost or repeated.
+    const more = Array.from({ length: 80 }, (_, i) => `m${i}`)
+    await Promise.all(more.map((b) => api.delivery.deliver(id, said(b))))
+    await until(() => events(s).length >= 83, 'the replay and the live ones')
+    assert.deepEqual(bodies(s), ['e2', 'e3', 'e4', ...more])
+    const last = events(s).at(-1)!.id as string
+
+    const port = door.beings!.server.port
+    await door.closing()
+    await until(() => s.ended, 'the stream ended')
+    assert.equal(existsSync(beingEndpointPath(home)), false)
+    const next = await boot(home)
+    assert.equal(next.door.beings!.server.port, port)
+    for (const b of ['r1', 'r2', 'r3']) await next.api.delivery.deliver(id, said(b))
+    const back = new Client(`${endpoint(home)}/mcp/${id}`, key)
+    await back.initialize()
+    s = await back.open(last)
+    await next.api.delivery.deliver(id, said('r4'))
+    await until(() => events(s).length >= 4, 'the events of the restart')
+    assert.deepEqual(bodies(s), ['r1', 'r2', 'r3', 'r4'])
+  })
+
+  test('a first stream gives the cursor of an empty log at once, and resuming from it brings event 1', async () => {
+    const { api, id, client } = await setup()
+    await client.initialize()
+    let s = await client.open()
+    await until(() => s.heard.length === 1, 'the first cursor')
+    const head = s.heard[0]!
+    assert.equal(head.msg, undefined)
+    assert.match(head.id!, /^[0-9a-f]{12}-0$/)
+    s.drop()
+    await api.delivery.deliver(id, said('first'))
+    s = await client.open(head.id)
+    await until(() => events(s).length === 1, 'event 1')
+    assert.deepEqual([s.heard.length, events(s)[0]!.id, bodies(s)], [1, head.id!.replace(/0$/, '1'), ['first']])
+  })
+
+  test('a cursor the log does not know: the gap goes first, then what is kept', async () => {
+    const { api, id, client } = await setup()
+    await api.delivery.deliver(id, said('kept'))
+    await client.initialize()
+    const s = await client.open('0123456789ab-7')
+    await until(() => events(s).length === 1, 'the kept event')
+    assert.equal(s.heard[0]!.msg!.method, BEING_GAP)
+    assert.deepEqual(s.heard[0]!.msg!.params, { asked: '0123456789ab-7', oldest: events(s)[0]!.id, reason: 'other-log' })
+  })
+
+  test('another client takes the place: the old one is told, now or when it opens a stream, and its calls are not asked to start again', async () => {
+    const { home, id, key, client: old } = await setup()
+    await old.initialize()
+    const s = await old.open()
+    const client = new Client(`${endpoint(home)}/mcp/${id}`, key)
+    await client.initialize()
+    await until(() => s.ended, 'the old stream ended')
+    assert.equal(s.heard.at(-1)!.msg!.method, BEING_REPLACED)
+    const late = await old.open()
+    await until(() => late.ended, 'the late stream ended')
+    assert.deepEqual(late.heard.map((h) => h.msg!.method), [BEING_REPLACED])
+    assert.equal((await old.post({ jsonrpc: '2.0', id: 2, method: 'ping' })).status, 409)
+    assert.equal((await client.post({ jsonrpc: '2.0', id: 2, method: 'ping' })).status, 200)
+  })
+
+  test('a client that does not read is not written to, and gets it all in order when it reads', async () => {
+    const { door, id, client } = await setup()
+    await client.initialize()
+    const s = await client.open(undefined, false)
+    const body = 'x'.repeat(200_000)
+    let written = 0
+    const feed = (): { stream: { write: (m: unknown, id: string) => void } } => (door.beings!.server as unknown as { feeds: Map<string, any> }).feeds.get(id)
+    await until(() => feed() !== undefined, 'the stream followed')
+    const { stream } = feed()
+    const write = stream.write
+    stream.write = (m, at) => { written++; write(m, at) }
+    for (let i = 0; i < 60; i++) await door.beings!.server.push(id, { kind: 'notice', origin: 'probe', body, data: { i } })
+    assert.ok(written < 60, `${written} written to a client that does not read`)
+    s.res.emit('go')
+    await until(() => events(s).length >= 60, 'every event')
+    assert.deepEqual(events(s).map((e) => e.data.i), Array.from({ length: 60 }, (_, i) => i))
+  })
+
+  test('its own act never comes back to it; an unknown being is an unknown slot', async () => {
+    const { api, id, client } = await setup()
+    api.verbs.register(verb('echo', { beings: true, run: async (c) => ({ text: (await api.delivery.deliver(c.slotId, said('own'))).state }) }))
+    await client.initialize()
+    const s = await client.open()
+    const r = await client.post({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'run', arguments: { id: 'probe.echo' } } })
+    assert.equal(r.msg!.result.structuredContent.output.text, 'dropped')
+    assert.equal((await api.delivery.deliver(id, said('mine', { from: { name: 'Ana', id, role: 'member' } }))).state, 'dropped')
+    await api.delivery.deliver(id, said('other'))
+    await until(() => events(s).length === 1, 'the other event')
+    assert.deepEqual(bodies(s), ['other'])
+    await assert.rejects(api.delivery.deliver('being-nobody', said('x')), { code: 'unknown-slot', message: 'slot desconhecido: being-nobody' })
+  })
+})

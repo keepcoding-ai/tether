@@ -18,6 +18,8 @@ import { type ActionBar, createActionBar } from '../../app/renderer/action-bar.t
 import { icon, type IconName } from '../../app/renderer/icons.ts'
 import type { IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import { toDisposable } from '../../app/shared/vscode-lifecycle.ts'
+import { withInput } from '../command-input.ts'
+import { installAct } from './agent-acts.ts'
 import type { DetectedBrowser } from './browsers.ts'
 import type { ActionOutcome, InstallOutcome, StatusSnapshot, WebBridgeChannels } from './ipc.ts'
 import { BRIDGE_NAME, STATUS_ID } from './manifest.ts'
@@ -477,7 +479,7 @@ export function activate(ui: TetherUi): IDisposable[] {
 
   return [
     links,
-    ui.commands.registerCommand('web-bridge.install', () => { void run() }),
+    ui.commands.registerCommand('web-bridge.install', withInput(installAct(ipc), () => run())),
     toDisposable(() => guide?.close()),
     handle,
     onStatus,

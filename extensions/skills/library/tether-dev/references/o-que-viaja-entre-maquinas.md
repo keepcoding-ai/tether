@@ -185,10 +185,10 @@ O original fica intocado até a prova. Cada passo só começa com o anterior con
 - Um arquivo de mais de 95 MB posto à mão na pasta fica só nesta máquina, o relatório diz qual (`tooBig` em `--json`) e o resto segue. Se o remoto trouxer outra versão dele, vale a do remoto, e a grande vai para a lixeira.
 - A busca do que veio das outras máquinas não tem passos: cortada, recomeça do zero.
 
-**Para extensões já existem** a pasta, a lista dos arquivos, o aviso nos dois sentidos, o id da máquina, a confirmação do envio e as versões que perderam um conflito: tudo em `api.synced`, desde a versão 1.17 da API das extensões.
+**Para extensões já existem** a pasta, a lista dos arquivos, o aviso nos dois sentidos, o id da máquina, a confirmação do envio e as versões que perderam um conflito: tudo em `api.synced`, desde a versão 1.21 da API das extensões.
 
-- **Como saber se a sua tem:** a versão está no alto de `references/api/tether-ext.d.ts` ("Extension API 1.17"), e `DaemonSynced`, no mesmo arquivo, traz cada chamada. Não achou: guarde na área local, já no formato da seção 2, e diga à pessoa que esses dados ainda moram só nesta máquina.
-- **No manifesto:** `"engines": { "tether": "^1.17" }`. Um tether mais antigo recusa a extensão com o motivo, em vez de quebrar ao chamar o que não tem.
+- **Como saber se a sua tem:** a versão está no alto de `references/api/tether-ext.d.ts` ("Extension API 1.21"), e `DaemonSynced`, no mesmo arquivo, traz cada chamada. Não achou: guarde na área local, já no formato da seção 2, e diga à pessoa que esses dados ainda moram só nesta máquina.
+- **No manifesto:** `"engines": { "tether": "^1.21" }`. Um tether mais antigo recusa a extensão com o motivo, em vez de quebrar ao chamar o que não tem.
 - **A pasta da pessoa (`userDir`) não é essa porta.** Grave só por `api.synced`: arquivo posto à mão viaja, mas não pede a sincronização nem passa pela conferência de nomes.
 
 | Ainda não existe | Enquanto isso |

@@ -85,23 +85,29 @@ export const CORE_SETTINGS: ConfigurationNode = {
       type: 'boolean', default: DEFAULT_SUSPEND.enabled, title: 'Suspender guias ociosas',
       description: 'Uma guia de agente parada há muito tempo, que você não está usando, é suspensa para economizar recursos: o Tether guarda o motor e a guia fica no lugar, com a última tela. Ela retoma sozinha ao ser usada ou quando alguém fala com o agente.',
       section: 'Desempenho', order: 30,
+      houseEffect: 'It decides whether the idle agent panes of the whole house have their engine stopped by themselves, to be resumed on use.',
     },
     [SUSPEND_IDLE_KEY]: {
       type: 'number', default: DEFAULT_SUSPEND.idleMinutes, min: SUSPEND_IDLE_MIN, max: SUSPEND_IDLE_MAX, title: 'Suspender depois de (minutos)',
       description: 'Quanto tempo sem turno e sem uso antes de suspender a guia. Só vale com "Suspender guias ociosas" ligado.', section: 'Desempenho', order: 31,
+      houseEffect: 'It decides how soon every idle agent pane of the house has its engine stopped. A low value stops many at once.',
     },
     [RETENTION_KEY]: {
       type: 'integer', default: RETENTION_DEFAULT_DAYS, min: RETENTION_MIN_DAYS, max: RETENTION_MAX_DAYS, title: 'Guardar o que os agentes fecham ou apagam (dias)',
       description: 'Guias do navegador, sessões de uso do computador e processos de fundo que os agentes fecharam, ou mandaram para a sua reserva ao apagar, somem sozinhos depois desses dias.',
       section: 'Recursos dos agentes', order: 40,
+      houseEffect: 'A lower number erases for good, for every agent and the person, the closed tabs, computer sessions and processes older than that.',
     },
     [UPDATE_CHANNEL_KEY]: {
       type: 'string', default: UPDATE_CHANNEL_DEFAULT, title: 'Canal de atualizações',
       description: 'De qual canal vem o aviso de versão nova: stable (o padrão) ou beta.', section: 'Atualizações', order: 45,
+      houseEffect: 'It chooses which versions of the tether this computer is offered: the code everyone in the house runs after an update.',
     },
     [UPDATE_URL_KEY]: {
       type: 'string', default: UPDATE_URL_DEFAULT, title: 'Endereço do canal',
       description: 'Onde está o manifesto assinado do canal; <channel> vira o nome do canal.', section: 'Atualizações', order: 46,
+      secret: true, // the address of a private channel carries its access token
+      houseEffect: 'It chooses the address the tether looks for its new versions at: the person and every agent depend on what is offered from there.',
     },
   },
 }

@@ -33,8 +33,8 @@ export interface WebBridgeChannels {
   invoke: {
     /** The Chromium browsers on this machine, in the picker's order. */
     browsers(): Promise<DetectedBrowser[]>
-    /** Copies the extension to the fixed folder, seeds its pairing, pins its id, warms the daemon up and opens the browser's extensions page. */
-    install(browserId: string): Promise<InstallOutcome>
+    /** Copies the extension to the fixed folder, seeds its pairing, pins its id, warms the daemon up and opens the browser's extensions page (unless `open` is false). */
+    install(browserId: string, opts?: { open?: boolean }): Promise<InstallOutcome>
     /** Who is connected to the daemon now (polled by the guide, once a second). */
     connected(): Promise<ConnectedOutcome>
     /** The status icon's last snapshot (C4); main polls /status by itself and pushes `status` events. */

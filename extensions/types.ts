@@ -12,6 +12,7 @@
 // manifest stays data; the only functions are a pane type's pure `owns`/`optionsOf` (its layout.json identity).
 import type { IDisposable } from '../app/shared/vscode-lifecycle.ts'
 import type { SettingSchema } from '../app/shared/vscode-configuration-registry.ts'
+import type { JsonSchema } from '../app/shared/functions.ts'
 
 export type Host = 'renderer' | 'main' | 'daemon'
 export const HOSTS: readonly Host[] = ['renderer', 'main', 'daemon']
@@ -38,6 +39,24 @@ export interface CommandContribution {
   keepKeyWhenUnavailable?: boolean
   /** A held key runs it once (a toggle: one press, one toggle). */
   ignoreRepeat?: boolean
+  /** For an agent (English): when to use it, and what `input` means. */
+  description?: string
+  /**
+   * The input an agent gives it, a JSON Schema object: it reaches the handler as `arg`, and what the handler returns goes back.
+   * It names what the command acts on, so a run with it does not ask `when`; the handler throws for a target that does not exist.
+   */
+  input?: JsonSchema
+  /**
+   * What it acts on: `house`, nothing of a desk (a theme, a settings screen, a side bar); `desk`, the default, its target or what is
+   * on the screen. A being runs one of `desk` only on what is its own, and has the ones of `house` only when it has the house.
+   */
+  scope?: 'desk' | 'house'
+  /** The fields of `input` (or `arg`) that name a pane, a desk or another owned thing, and its kind: `{ pane: 'pane' }`. Declare every one. */
+  targets?: Readonly<Record<string, string>>
+  /** What running it changes for the whole house and who is affected (English): an agent is warned, and each of its runs is logged. */
+  houseEffect?: string
+  /** What an agent passes it may hold a password, a key or a token: neither its input, its result nor its error is told or logged. */
+  secret?: true
 }
 
 /** A default keybinding (VS Code `contributes.keybindings`), in the key table's format: `ctrl` is the app modifier. */

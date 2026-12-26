@@ -10,6 +10,7 @@ import { HIBERNATE_EVENT, HIBERNATED_REQUEST, hibernateVerb, SleepBridge, type H
 import { listVerb } from '../../extensions/for-agents/daemon/verbs/list.ts'
 import { wakeVerb } from '../../extensions/for-agents/daemon/verbs/wake.ts'
 import { sleepBridge } from '../../extensions/for-agents/renderer/sleep.ts'
+import { ownersOnly } from './ext.for-agents-fake-store.ts'
 
 const OWNER = 'owner-1'
 const PANE = 'pane-1'
@@ -60,13 +61,13 @@ describe('for-agents: hibernate and wake', () => {
         desks: { map: () => undefined },
         log: () => {},
       },
-      store: {
+      store: ownersOnly({
         panesOf: () => new Set([PANE, OWNER]),
         // OTHER is not in the pool; OWNER is the caller's own pane ("de si").
         effectiveOf: (id: string) => (id === OWNER ? { commander: OWNER, via: 'self', hand: 'owner' } : { commander: OWNER, via: 'pane', hand }),
         inventoryOf: () => ({}),
         recordLast: async (id: string, _by: string, verb: string) => { touched.push(`${verb}:${id}`); return {} },
-      },
+      }),
       gate: { check: () => gateWhy ?? (hand === 'user' ? 'with-user' : undefined) },
       readers: {},
       pending: {},
@@ -207,14 +208,14 @@ describe('for-agents: hibernate and wake a desk', () => {
         objects: { get: () => undefined },
         log: () => {},
       },
-      store: {
+      store: ownersOnly({
         ownedDesks: () => [[D1, { owner: ownsD1 ? OWNER : 'someone', since: '' }], [D2, { owner: 'someone', since: '' }]],
         panesOf: () => new Set([OWNER, A1, A2, G]),
         // G was given to another agent: the desk's owner only sees it.
         effectiveOf: (id: string) => (id === G ? { commander: 'other-agent', via: 'pane', viewer: OWNER, hand: 'owner' } : id === OWNER ? { commander: OWNER, via: 'self', hand: 'owner' } : { commander: OWNER, via: 'desk', hand: 'owner' }),
         inventoryOf: () => ({}),
         recordLast: async (id: string, _by: string, verb: string) => { touched.push(`${verb}:${id}`); return {} },
-      },
+      }),
       gate: { check: (id: string) => (withUser.has(id) ? 'with-user' : undefined) },
       readers: {},
       pending: {},
@@ -310,13 +311,13 @@ describe('for-agents: list shows the sleep the app publishes in the desk map', (
         delivery: { pathOf: () => 'wait', pending: () => [] },
         log: () => {},
       },
-      store: {
+      store: ownersOnly({
         ownedDesks: () => [[D, { owner: OWNER, since: '' }]],
         ownedPanes: () => [],
         deskFacts: () => ({}),
         effectiveOf: () => ({ commander: OWNER, via: 'desk', hand: 'owner' }),
         inventoryOf: () => ({}),
-      },
+      }),
       pending: { count: () => 0, held: () => [] },
     } as unknown as VerbDeps
     const r = await listVerb.run(deps, { slotId: OWNER, proven: true } as VerbCaller, {})

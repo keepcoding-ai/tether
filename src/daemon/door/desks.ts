@@ -9,6 +9,7 @@ import type { SlotMeta } from '../../core/event.ts'
 import type { DeskMap, DeskMapDesk, DeskMapPane, SlotState } from '../protocol.ts'
 import { DoorError, type DoorReplyBody, type DoorRequestHandler, type SlotPort } from './port.ts'
 import type { PaneAct, PaneVerdict } from '../asker-guard.ts'
+import type { Reach } from './reach.ts'
 import type { DoorAgentDesks, DoorDesks } from './types.ts'
 import { HabitKeeper, type Habits } from './habits.ts'
 import { placeFor, type DeskInfo, type Origin, type Placement } from '../../core/desk-affinity.ts'
@@ -17,6 +18,8 @@ export interface DeskServiceOptions {
   log: (msg: string) => void
   /** The folder's canonical form for the habits (the real one by default). */
   canonical?: (path: string) => string
+  /** In a being's call, only the desks and panes it reaches are there. Absent: nothing is hidden. */
+  reach?: Reach
 }
 
 export function desksPath(home: string): string {
@@ -42,7 +45,7 @@ const paneOf = (p: DeskMapPane): DeskMapPane => {
 }
 
 /**
- * What decides whether the map changed for its listeners: the map without `onScreen` and without each pane's `title` and
+ * What decides whether the map changed for its listeners: the map without `onScreen` and `front`, and without each pane's `title` and
  * `file`. A tab's title follows its agent's session (it changes while the agent works) and a note's file follows a rename:
  * neither moves a pane, so neither wakes the listeners nor the broadcast; the new map is still kept, and written to disk.
  */
@@ -64,13 +67,13 @@ export function parseDeskMap(raw: unknown): DeskMap | undefined {
     if (!Array.isArray(x.panes) || !x.panes.every(isPane)) return undefined
     desks.push({ id: x.id, name: x.name, kind: x.kind, ...(x.asleep === true ? { asleep: true as const } : {}), ...(x.kind === 'queue' && x.agent === true ? { agent: true as const } : {}), panes: x.panes.map(paneOf) })
   }
-  const onScreen = (r as { onScreen?: unknown }).onScreen
+  const { onScreen, front } = r as { onScreen?: unknown; front?: unknown }
   const rawDrawers = (r as { drawers?: unknown }).drawers
   const drawers = Array.isArray(rawDrawers)
     ? rawDrawers.filter((d): d is { id: string; panes: unknown[] } => typeof d === 'object' && d !== null && typeof (d as { id?: unknown }).id === 'string' && Array.isArray((d as { panes?: unknown }).panes) && (d as { panes: unknown[] }).panes.every(isPane))
         .map((d) => ({ id: d.id, panes: (d.panes as DeskMapPane[]).map(paneOf) }))
     : undefined
-  return { desks, drawer: (r.drawer as DeskMapPane[]).map(paneOf), ...(drawers ? { drawers } : {}), ...(typeof onScreen === 'string' && onScreen ? { onScreen } : {}) }
+  return { desks, drawer: (r.drawer as DeskMapPane[]).map(paneOf), ...(drawers ? { drawers } : {}), ...(typeof onScreen === 'string' && onScreen ? { onScreen } : {}), ...(typeof front === 'string' && front ? { front } : {}) }
 }
 
 /** A desk named by the caller (id first, else a name): the desk, or why none (`ids`: the desks that share the name). */
@@ -86,6 +89,7 @@ export function findDesk(map: DeskMap | undefined, ref: string): DeskLookup {
 
 export class DeskService implements DoorDesks {
   private readonly log: (msg: string) => void
+  private readonly reach: Reach | undefined
   private port: SlotPort | undefined
   private current: DeskMap | undefined
   private currentText: string | undefined
@@ -94,6 +98,9 @@ export class DeskService implements DoorDesks {
   /** The map's text without `onScreen`, titles and files (structureOf): what decides whether the listeners hear of it. */
   private structureText: string | undefined
   private byPane = new Map<string, DeskMapDesk>()
+  /** Every desk and every pane of the map, by id: in a desk or in a drawer, with a process or not. */
+  private deskIds = new Set<string>()
+  private paneIds = new Set<string>()
   /** The slots whose terminal pane sits in a desk. */
   private shownSlots = new Set<string>()
   /** The terminal panes parked in the drawer. */
@@ -114,6 +121,7 @@ export class DeskService implements DoorDesks {
 
   constructor(opts: DeskServiceOptions) {
     this.log = opts.log
+    this.reach = opts.reach
     this.habits = new HabitKeeper({ log: opts.log, ...(opts.canonical ? { canonical: opts.canonical } : {}) })
     this.ready = new Promise<void>((resolve) => { this.resolveReady = resolve })
   }
@@ -139,12 +147,41 @@ export class DeskService implements DoorDesks {
 
   // ---- DoorDesks ---------------------------------------------------------------------------------
 
-  map(): DeskMap | undefined { return this.current }
+  /** In a being's call, the part of the map it reaches. */
+  map(): DeskMap | undefined {
+    const map = this.current
+    const reach = this.reach
+    if (!map || reach?.current() === undefined) return map
+    const reached = (p: DeskMapPane): boolean => !reach.hides('pane', p.id)
+    const drawers = map.drawers?.map((d) => ({ id: d.id, panes: d.panes.filter(reached) })).filter((d) => d.panes.length > 0)
+    const onScreen = this.onScreen()
+    return {
+      desks: map.desks.filter((d) => !reach.hides('desk', d.id)),
+      drawer: map.drawer.filter(reached),
+      ...(drawers ? { drawers } : {}),
+      ...(onScreen !== undefined ? { onScreen } : {}),
+    }
+  }
 
-  deskOf(paneId: string): DeskMapDesk | undefined { return this.byPane.get(paneId) }
+  deskOf(paneId: string): DeskMapDesk | undefined {
+    const desk = this.byPane.get(paneId)
+    return desk && !this.reach?.hides('desk', desk.id) ? desk : undefined
+  }
 
   /** The desk on the app's screen, as the last map said (machine state, never synced); undefined when it did not say. */
-  onScreen(): string | undefined { return this.current?.onScreen }
+  onScreen(): string | undefined {
+    const id = this.current?.onScreen
+    return id !== undefined && !this.reach?.hides('desk', id) ? id : undefined
+  }
+
+  /** The desk whose panes a command of the window acts on: the one open over the screen's, else the screen's. Not cut by reach: who asks for a being checks it. */
+  inFront(): string | undefined { return this.current?.front ?? this.current?.onScreen }
+  /** The map has this desk, or this pane, whoever asks. */
+  hasDesk(deskId: string): boolean { return this.deskIds.has(deskId) }
+  hasPane(paneId: string): boolean { return this.paneIds.has(paneId) }
+
+  /** The desk's live owner, as the agent extension says. */
+  ownerOf(deskId: string): string | undefined { return this.agents?.ownerOf?.(deskId) }
 
   /** The app suspended this pane to save resources (map `suspended`): anything that needs it resumes it first. */
   isSuspended(paneId: string): boolean { return this.suspendedPanes.has(paneId) }
@@ -170,10 +207,11 @@ export class DeskService implements DoorDesks {
 
   /**
    * The `paneRequest` a slot born in `deskId` carries. With a known map, an unknown desk is refused (`bad-request`); with no
-   * map yet (the app never ran) the request is kept as asked, and a later map that lacks the desk drops it.
+   * map yet (the app never ran) the request is kept as asked, and a later map that lacks the desk drops it. A being is always
+   * refused a desk it does not reach.
    */
   paneRequestFor(deskId: string): { deskId: string } {
-    if (this.current && !this.current.desks.some((d) => d.id === deskId)) throw new DoorError('bad-request', `a mesa ${deskId} não existe`)
+    if (this.reach?.hides('desk', deskId) || (this.current && !this.current.desks.some((d) => d.id === deskId))) throw new DoorError('bad-request', `a mesa ${deskId} não existe`)
     return { deskId }
   }
 
@@ -208,7 +246,7 @@ export class DeskService implements DoorDesks {
 
   /** The desk the caller pointed at (id or unique name); a `DoorError` when there is none, or several (it says their ids). */
   pointed(ref: string): DeskMapDesk {
-    const found = findDesk(this.current, ref)
+    const found = findDesk(this.map(), ref)
     if ('desk' in found) return found.desk
     throw new DoorError('bad-request', found.error === 'ambiguous' ? `há mais de uma mesa chamada "${ref}": use o id (${found.ids.join(', ')})` : `a mesa ${ref} não existe`)
   }
@@ -217,7 +255,7 @@ export class DeskService implements DoorDesks {
 
   /** The desks as the rule sees them; empty before the first map. */
   private infos(): DeskInfo[] {
-    return (this.current?.desks ?? []).map((d) => ({ id: d.id, kind: d.kind, ...(d.asleep ? { asleep: true } : {}) }))
+    return (this.map()?.desks ?? []).map((d) => ({ id: d.id, kind: d.kind, ...(d.asleep ? { asleep: true } : {}) }))
   }
 
   /** The one answer to "in which desk is born what this agent opens": the rule, fed with what the agent has right now. */
@@ -282,7 +320,7 @@ export class DeskService implements DoorDesks {
       this.persist(port.home)
       this.habits.prune(map).catch((e: unknown) => this.log(`door: hábitos não podados: ${(e as Error).message}`))
       port.broadcast({ t: 'desks', map })
-      for (const l of [...this.listeners]) l(map)
+      for (const l of [...this.listeners]) l(map) // the app's request: never in a being's scope
       await this.noteDeskChanges(port, before)
     }
     await this.settleRequests(port, map)
@@ -383,11 +421,11 @@ ${d.name}` : 'n' }
   }
 
   /**
-   * Takes the map as the current one; false when it is the same as before. A map that differs only in `onScreen` (the person
-   * switched desks) is kept for `onScreen()` and reported as unchanged: nothing is persisted, broadcast or heard.
+   * Takes the map as the current one; false when it is the same as before. A map that differs only in `onScreen` or `front` (the
+   * person switched desks) is kept for `onScreen()` and `inFront()` and reported as unchanged: nothing is persisted, broadcast or heard.
    */
   private adopt(map: DeskMap): 'same' | 'labels' | 'changed' {
-    const { onScreen: screen, ...body } = map
+    const { onScreen: screen, front: _front, ...body } = map
     if (screen && map.desks.some((d) => d.id === screen && d.kind === 'queue')) this.lastQueue = screen
     const bodyText = JSON.stringify(body)
     if (bodyText === this.bodyText) {
@@ -408,6 +446,8 @@ ${d.name}` : 'n' }
     this.current = map
     this.currentText = text
     this.byPane = new Map()
+    this.deskIds = new Set(map.desks.map((d) => d.id))
+    this.paneIds = new Set([...map.desks, { panes: map.drawer }, ...(map.drawers ?? [])].flatMap((d) => d.panes.map((p) => p.id)))
     this.shownSlots = new Set()
     this.drawerSlots = new Set()
     this.drawerOfSlot = new Map()

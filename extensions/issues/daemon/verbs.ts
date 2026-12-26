@@ -3,7 +3,7 @@
 // namespaces: a refusal with a `code` is the verb's error result, the same on both exits; a caller without the proof of identity
 // is refused with `not-proven` before the verb runs, unless the call is a pure read (`IssueVerbDef.needsProof`), which runs and
 // leaves marked `proven: false`. The arguments are `ARGS` of schema.ts: the input schema is derived from it
-// (json-schema.ts), and each call is read by `readArgs`, so no argument is defined twice. Each act answers briefly: what changed,
+// (src/core/json-schema.ts), and each call is read by `readArgs`, so no argument is defined twice. Each act answers briefly: what changed,
 // #N and the ids it touched, never the plan.
 import { slotTitle } from '../../../app/shared/agent-info.ts'
 import { oneLine } from '../../../app/shared/records/ids.ts'
@@ -18,7 +18,7 @@ import { everyWords, whenWords } from '../hold-view.ts'
 import { ARGS, readArgs, STAGES, type ArgsName, type ArgsOf, type Hold, type Summary } from '../schema.ts'
 import { endedWords } from '../used-rules.ts'
 import { CLEAN_VERB } from './clean.ts'
-import { inputSchemaOf } from './json-schema.ts'
+import { inputSchemaOf } from '../../../src/core/json-schema.ts'
 import * as ops from './ops.ts'
 import { ACTIVITY_LINES, activityText, agentText, defaultRead, fullRead, hasPlanLines, itemText, PLAN_LEGEND, sectionText, toText } from './read-view.ts'
 import type { ListPage } from './store.ts'

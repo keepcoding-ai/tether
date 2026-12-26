@@ -160,11 +160,7 @@ export class MainExtensionHost {
       }
     })
     deps.ipc.handle('extensions:set-enabled', (_e, id: unknown, on: unknown): ExtensionSwitched => {
-      if (typeof id !== 'string' || typeof on !== 'boolean' || (on && !this.ours.has(id))) return this.choices()
-      if (on && this.wakesOutside(id)) return { ...this.choices(), asks: true }
-      const after = this.setEnabled(id, on)
-      if (on) deps.external?.turnedOn(after.enabled)
-      return after
+      return typeof id === 'string' && typeof on === 'boolean' ? this.switchNext(id, on) : this.choices()
     })
     deps.ipc.handle('extensions:turn-on', (_e, id: unknown, bySignIn: unknown): Promise<ExtensionTurnedOn> => (typeof id === 'string' ? this.turnOnLive(id, bySignIn === true) : Promise.resolve({ ok: false, why: 'next-start' })))
   }
@@ -238,6 +234,27 @@ export class MainExtensionHost {
 
   /** Whether it is on by settings.json as it is now: for the next process, or window, that reads it. */
   isOnNext(id: string): boolean { return this.states(this.choices(), this.nextCatalog).get(id)?.state === 'on' }
+
+  /** What says which extensions are on, now (`activeChoices`) and at the next start (`choices`), and what failed to activate. */
+  snapshot(): {
+    catalog: readonly ExtensionManifest[]; nextCatalog: readonly ExtensionManifest[]; product: ProductExtensions; fromSource: boolean
+    ours: ReadonlySet<string>; choices: ExtensionChoices; activeChoices: ExtensionChoices; failed: readonly { id: string; error: string }[]
+  } {
+    const choices = this.choices()
+    return {
+      catalog: this.deps.catalog, nextCatalog: this.nextCatalog, product: this.deps.product ?? PRODUCT_EXTENSIONS, fromSource: this.fromSource,
+      ours: this.ours, choices, activeChoices: this.activeChoices ?? choices, failed: [...this.result.failed, ...(this.deps.daemonFailed?.() ?? [])],
+    }
+  }
+
+  /** The switch of the "Extensões" screen: one from outside is only turned off, and nothing is written when it has to be asked (`asks`). */
+  switchNext(id: string, on: boolean): ExtensionSwitched {
+    if (on && !this.ours.has(id)) return this.choices()
+    if (on && this.wakesOutside(id)) return { ...this.choices(), asks: true }
+    const after = this.setEnabled(id, on)
+    if (on) this.deps.external?.turnedOn(after.enabled)
+    return after
+  }
 
   /** Whether turning it on makes one from outside run again at the next start. */
   private wakesOutside(id: string): boolean {

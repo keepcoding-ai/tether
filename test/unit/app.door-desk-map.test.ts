@@ -164,6 +164,12 @@ describe('the desk on the screen', () => {
     await send(layoutOf([desk('d1', 'A', { f: { p1: 'terminal', p2: 'terminal' } }), two[1]!], { activeDesk: 'd2' }))
     assert.deepEqual([heard, broadcasts], [2, 2])
     assert.equal(svc.onScreen(), 'd2')
+    // An agent's desk opens over it: the screen's desk stays, and the one in front is told apart.
+    assert.equal(svc.inFront(), 'd2')
+    const over = parseDeskMap({ ...deskMapOf(layoutOf([desk('d1', 'A', { f: { p1: 'terminal', p2: 'terminal' } }), two[1]!], { activeDesk: 'd2' }), typeOf), front: 'd1' })
+    await svc.handleMap({ t: 'desk-map', map: over } as never, undefined as never)
+    assert.deepEqual([svc.onScreen(), svc.inFront()], ['d2', 'd1'])
+    assert.deepEqual([heard, broadcasts], [2, 2])
     await svc.flush()
   })
 })

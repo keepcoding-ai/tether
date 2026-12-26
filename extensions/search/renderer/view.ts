@@ -415,7 +415,7 @@ export class SearchView implements PadView {
    * force, no context lines, the sort order in force), written by main and opened in the note editor; with no results,
    * the header and "Nenhum resultado".
    */
-  openEditor(): void {
+  openEditor(): Promise<void> | void {
     const s = this.widget.state()
     if (this.disposed || s.search === '') return
     const flags = { useExcludeSettingsAndIgnoreFiles: s.useExcludesAndIgnoreFiles, onlyOpenEditors: s.onlyOpenEditors }
@@ -432,7 +432,7 @@ export class SearchView implements PadView {
         contextLines: 0, ...flags,
       })
     }
-    void this.editors.open(doc)
+    return this.editors.open(doc)
   }
 
   collapseAll(): void { this.results.collapseAll(); this.syncHead() }
@@ -472,17 +472,16 @@ export class SearchView implements PadView {
    * Replaces a match, a file, a folder or everything (asked first). Only while the replace field is open; while a replace
    * or a search runs nothing is replaced (the edits are computed from the results on screen).
    */
-  replace(target: RenderableMatch | 'all'): void {
+  replace(target: RenderableMatch | 'all'): Promise<void> | void {
     if (this.disposed || this.busy || this.live || !this.model.replaceActive || !this.model.replacePattern) return
     if (this.model.searchResult.count() === 0) return
-    if (target === 'all') { void this.confirmReplaceAll(); return }
-    void this.runReplace(target)
+    return target === 'all' ? this.confirmReplaceAll() : this.runReplace(target)
   }
 
   /** The row the tree's keyboard is on. */
-  replaceFocused(): void {
+  replaceFocused(): Promise<void> | void {
     const e = this.results.focused()
-    if (e) this.replace(e)
+    if (e) return this.replace(e)
   }
 
   status(): { searching: boolean; replacing: 'confirm' | 'apply' | undefined; count: number; fileCount: number; message: string[] } {

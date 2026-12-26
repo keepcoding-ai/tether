@@ -3,6 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import { FOLDER_INPUT } from './command-inputs.ts'
 import type { Command } from './commands.ts'
 
 // The window's projects (F8): VS Code's IWorkspaceContextService (the workspace folders) reduced to what tether needs,
@@ -214,7 +215,9 @@ export function isEmptyChange(e: FoldersChangeEvent): boolean {
 
 export interface WorkspaceCommandHost {
   /** "Abrir pasta como projeto…": the native folder picker, then open (and pin) what was picked. */
-  pickAndOpen(): void
+  pickAndOpen(): unknown
+  /** The same with the folder already chosen; rejects when there is none. */
+  open(folder: string): unknown
   /** The project the pin toggle acts on: the active pane's, else the current one; undefined when there is none. */
   toggleTarget(): ProjectFolder | undefined
   togglePin(path: string): void
@@ -224,9 +227,15 @@ export const WORKSPACE_GROUP = 'Projetos'
 
 export function workspaceCommands(host: WorkspaceCommandHost): Command[] {
   return [
-    { id: 'workspace.open-folder', title: 'Abrir pasta como projeto…', group: WORKSPACE_GROUP, icon: 'folder-open', run: () => host.pickAndOpen() },
+    { id: 'workspace.open-folder', title: 'Abrir pasta como projeto…', group: WORKSPACE_GROUP, icon: 'folder-open', scope: 'house',
+      description: 'Use it to add a folder to the projects of the window and pin it there. A folder already there is only pinned.',
+      input: FOLDER_INPUT,
+      run: (_source, arg) => {
+        const folder = (arg as { folder?: unknown } | null | undefined)?.folder
+        return typeof folder === 'string' ? host.open(folder) : host.pickAndOpen()
+      } },
     {
-      id: 'workspace.toggle-pin', title: 'Fixar/Desafixar projeto', group: WORKSPACE_GROUP, icon: 'push-pin',
+      id: 'workspace.toggle-pin', title: 'Fixar/Desafixar projeto', group: WORKSPACE_GROUP, icon: 'push-pin', scope: 'house',
       when: () => host.toggleTarget() !== undefined,
       run: () => { const f = host.toggleTarget(); if (f) host.togglePin(f.path) },
     },

@@ -33,6 +33,7 @@ const NOT_A_MENU_ROW: Readonly<Record<string, string>> = {
   'extensions/efforts/renderer/workbench-work.ts': 'NEW_LABEL and EDIT_LABEL name the fields of a held form (an effort label), not a menu row',
   'extensions/conductor-claude/said.ts': 'the options of a question read from the screen of an agent: not a menu row',
   'extensions/conductor-claude/screen.ts': 'the options of a question read from the screen of an agent: not a menu row',
+  'extensions/for-agents/daemon/verbs/list.ts': 'finds the panes that wear a label of the tether by its name: not a menu row',
   'extensions/conductor-hands/conductor.ts': 'the options of a CLI prompt read from the screen of an agent: not a menu row',
 }
 

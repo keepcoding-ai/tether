@@ -1,12 +1,12 @@
 // The app's half of `agents hibernate`, `agents suspend` and `agents wake` (daemon/verbs/hibernate.ts, wake.ts): the sleep of panes and desks
 // lives in the app, so the daemon asks here with an event (`hibernate { ask, pane }`, `hibernate-desk { ask, desk, spare }`,
-// `wake-desk { ask, desk, spare }`, `close-pane { ask, pane }` for `agents close` of a pane with no process, `move-pane { ask, pane, from, desk }` for `agents move`, `create-agent-desk { ask, agent }` for `agents give-desk`); this does it as "Hibernar guia" / "Hibernar mesa" / waking a desk do, with no dialog and
+// `wake-desk { ask, desk, spare }`, `close-pane { ask, pane }` for `agents close` of a pane with no process, `move-pane { ask, pane, from, desk }` for `agents move`, `create-agent-desk { ask, agent }` for `agents give-desk` and `desks create`, `rename-desk { ask, desk, name }`, `close-desk { ask, desk }`); this does it as "Hibernar guia" / "Hibernar mesa" / waking a desk do, with no dialog and
 // nothing brought forward, and answers with the request `hibernated { ask, state, panes? }`. The daemon already checked the
 // ownership and chose what to spare.
 import type { TetherUi } from '../../../app/renderer/ext-api.ts'
 import type { HueName } from '../../../app/shared/palette.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
-import { CLOSE_PANE_EVENT, CREATE_AGENT_DESK_EVENT, HIBERNATE_DESK_EVENT, HIBERNATE_EVENT, HIBERNATED_REQUEST, LABEL_PANE_EVENT, MOVE_PANE_EVENT, SUSPEND_EVENT, WAKE_DESK_EVENT, type ClosePaneEvent, type CreateAgentDeskEvent, type DeskSleepEvent, type HibernatedArgs, type HibernateEvent, type LabelPaneEvent, type MovePaneEvent, type SuspendEvent } from '../sleep-names.ts'
+import { CLOSE_DESK_EVENT, CLOSE_PANE_EVENT, CREATE_AGENT_DESK_EVENT, HIBERNATE_DESK_EVENT, HIBERNATE_EVENT, HIBERNATED_REQUEST, LABEL_PANE_EVENT, MOVE_PANE_EVENT, RENAME_DESK_EVENT, SUSPEND_EVENT, WAKE_DESK_EVENT, type CloseDeskEvent, type ClosePaneEvent, type CreateAgentDeskEvent, type DeskSleepEvent, type HibernatedArgs, type HibernateEvent, type LabelPaneEvent, type MovePaneEvent, type RenameDeskEvent, type SuspendEvent } from '../sleep-names.ts'
 
 export function sleepBridge(ui: TetherUi): IDisposable[] {
   const answer = (ask: string, what: string, work: () => Promise<{ state: string; panes?: string[]; desk?: string }>): void => {
@@ -48,7 +48,19 @@ export function sleepBridge(ui: TetherUi): IDisposable[] {
     // `agents give-desk`: the desk is born as the person's "Dar uma mesa" makes it; the daemon already checked who may give it.
     ui.daemon.onEvent<CreateAgentDeskEvent>(CREATE_AGENT_DESK_EVENT, (ev) => {
       if (typeof ev?.ask !== 'string' || typeof ev.agent !== 'string') return
-      answer(ev.ask, `criar a mesa de ${ev.agent}`, async () => ({ state: 'created', desk: ui.desks.agent.create({ agentName: ui.agents.nameOf(ev.agent) }) }))
+      answer(ev.ask, `criar a mesa de ${ev.agent}`, async () => {
+        const desk = ui.desks.agent.create({ agentName: ev.agentName ?? ui.agents.nameOf(ev.agent) })
+        if (ev.name) ui.desks.rename(desk, ev.name)
+        return { state: 'created', desk }
+      })
+    }),
+    ui.daemon.onEvent<RenameDeskEvent>(RENAME_DESK_EVENT, (ev) => {
+      if (typeof ev?.ask !== 'string' || typeof ev.desk !== 'string' || typeof ev.name !== 'string') return
+      answer(ev.ask, `renomear a mesa ${ev.desk}`, async () => ({ state: ui.desks.rename(ev.desk, ev.name) ? 'renamed' : 'no-desk' }))
+    }),
+    ui.daemon.onEvent<CloseDeskEvent>(CLOSE_DESK_EVENT, (ev) => {
+      if (typeof ev?.ask !== 'string' || typeof ev.desk !== 'string') return
+      answer(ev.ask, `fechar a mesa ${ev.desk}`, async () => ({ state: await ui.desks.close(ev.desk, { panes: 'stop' }) }))
     }),
   ]
 }

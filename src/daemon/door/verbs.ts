@@ -4,6 +4,7 @@
 import { toDisposable, type IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import type { SlotState } from '../protocol.ts'
 import { DoorError, type DoorReplyBody, type DoorRequestHandler } from './port.ts'
+import { Reach } from './reach.ts'
 import type { SlotKeys } from './slot-key.ts'
 import type { VerbCaller, VerbContribution, VerbResult } from './types.ts'
 
@@ -19,10 +20,15 @@ export interface VerbRegistryOptions {
   keys: SlotKeys
   /** The state of a slot; undefined for an unknown one (or when there is no port, as in a satellite). */
   stateOf: (slotId: string) => SlotState | undefined
+  /** Where a being's call runs. Default: one that reaches nothing. */
+  reach?: Reach
 }
+
+const unknownVerb = (ns: string, name: string): DoorError => new DoorError('unknown-verb', `não há o verbo ${ns} ${name}`)
 
 export class VerbRegistry {
   private readonly opts: VerbRegistryOptions
+  private readonly reach: Reach
   private readonly verbs = new Map<string, RegisteredVerb>()
   private readonly nsOwner = new Map<string, string>()
   private readonly paragraphs = new Map<symbol, { ext: string; text: string; summary?: string }>()
@@ -30,6 +36,7 @@ export class VerbRegistry {
 
   constructor(opts: VerbRegistryOptions) {
     this.opts = opts
+    this.reach = opts.reach ?? new Reach()
   }
 
   /** Registers `verb` for extension `ext`. A namespace belongs to one extension; a name is unique inside it. */
@@ -60,9 +67,12 @@ export class VerbRegistry {
     return toDisposable(() => { if (this.paragraphs.delete(id)) this.changed() })
   }
 
-  /** Every registered verb, in registration order. `exit` keeps only the ones shown there (a verb with no `exits` shows in both). */
-  list(exit?: 'mcp' | 'cli'): RegisteredVerb[] {
-    const all = [...this.verbs.values()]
+  /**
+   * Every registered verb, in registration order. `exit` keeps only the ones shown there (a verb with no `exits` shows in both);
+   * `to: 'being'`, only the ones offered to beings.
+   */
+  list(exit?: 'mcp' | 'cli', to: 'slot' | 'being' = 'slot'): RegisteredVerb[] {
+    const all = [...this.verbs.values()].filter((v) => to === 'slot' || v.verb.beings === true)
     return exit ? all.filter((v) => (v.verb.exits ?? ['mcp', 'cli']).includes(exit)) : all
   }
 
@@ -88,10 +98,15 @@ export class VerbRegistry {
     return toDisposable(() => { this.changeListeners.delete(listener) })
   }
 
-  /** Runs a verb; a handler that throws becomes an error result, so a bug in one extension never breaks the caller's channel. */
+  /**
+   * Runs a verb; a handler that throws becomes an error result, so a bug in one extension never breaks the caller's channel.
+   * A being's call runs in its scope (reach.ts); a verb not offered to beings is refused as one that does not exist.
+   */
   async run(entry: RegisteredVerb, caller: VerbCaller, args: Record<string, unknown>): Promise<VerbResult> {
+    const being = caller.being?.id
+    if (being !== undefined && entry.verb.beings !== true) throw unknownVerb(entry.verb.ns, entry.verb.name)
     try {
-      return await entry.verb.run(caller, args)
+      return await (being === undefined ? entry.verb.run(caller, args) : this.reach.run(being, () => entry.verb.run(caller, args)))
     } catch (e) {
       return { text: `${entry.verb.ns} ${entry.verb.name}: ${(e as Error).message}`, isError: true }
     }
@@ -114,7 +129,7 @@ export class VerbRegistry {
     if (typeof slotId !== 'string' || slotId === '') throw new DoorError('bad-request', 'verb precisa de slotId')
     if (args !== undefined && (typeof args !== 'object' || args === null || Array.isArray(args))) throw new DoorError('bad-request', 'os args do verbo precisam ser um objeto')
     const entry = this.find(ns, name)
-    if (!entry || !(entry.verb.exits ?? ['mcp', 'cli']).includes('cli')) throw new DoorError('unknown-verb', `não há o verbo ${ns} ${name}`)
+    if (!entry || !(entry.verb.exits ?? ['mcp', 'cli']).includes('cli')) throw unknownVerb(ns, name)
     const state = this.opts.stateOf(slotId)
     if (!state) throw new DoorError('unknown-slot', `slot desconhecido: ${slotId}`)
     const proven = this.opts.keys.verify(slotId, typeof key === 'string' ? key : undefined)

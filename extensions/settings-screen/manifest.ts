@@ -14,7 +14,7 @@ export const manifest: ExtensionManifest = {
   contributes: {
     paneTypes: [SETTINGS_SCREEN_LAYOUT],
     commands: [
-      { command: 'settings.show', title: 'Configurações', category: 'App', icon: 'gear-six' },
+      { command: 'settings.show', title: 'Configurações', category: 'App', icon: 'gear-six', scope: 'house' },
     ],
     keybindings: [
       { key: 'ctrl+,', command: 'settings.show' },                                         // VS Code's "open settings"

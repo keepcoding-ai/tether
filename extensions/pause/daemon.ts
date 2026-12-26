@@ -97,7 +97,7 @@ export function activate(api: TetherDaemon): IDisposable[] {
     } catch { /* no usable request file */ }
     if (!body) return { state: 'refused', reason: 'no-request-file' }
     noticed.add(key)
-    const receipt = await api.delivery.deliver(slotId, { kind: 'notice', from: { name: 'tether', id: 'tether', role: 'system' }, body }, { paths: ['inside'], until: entry.deadlineAt, pausePass: true })
+    const receipt = await api.delivery.deliver(slotId, { kind: 'notice', from: { name: 'tether', id: 'tether', role: 'system' }, body, about: { kind: 'pause', id: batchId } }, { paths: ['inside'], until: entry.deadlineAt, pausePass: true })
     if (receipt.state === 'inside') markDelivered(slotId, batchId)
     else if (receipt.state === 'queued') waiting.set(receipt.id, { slotId, batchId })
     return { state: receipt.state }

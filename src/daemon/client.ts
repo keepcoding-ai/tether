@@ -17,6 +17,7 @@ import { HandshakeReader } from './handshake.ts'
 import { encode, LineParser, type ParsedLine } from './ndjson.ts'
 import { refusalWatch } from './start-refusal.ts'
 import { clientProof, daemonProof, isNonce, KeyRefusedError, newNonce, pipeKeyPath, readPipeKey, sameProof, servedHome } from './pipe-key.ts'
+import type { FunctionCall } from '../../app/shared/functions.ts'
 import { PROTOCOL_VERSION, pipePath, type DaemonMessage, type DeskMap, type ErrorCode, type ObjectKind, type PauseBatch, type ProcState, type Profile, type Reply, type Request, type SlotState } from './protocol.ts'
 
 /** `legacy`: a tetherd before protocol 2 (no proof either way), reached only by an `open` that allows it (see OpenOptions). */
@@ -99,6 +100,8 @@ type Events = {
   'ext-event': [e: { ext: string; name: string; payload?: unknown }]
   /** An extension wrote in its synced folder; only to the app. */
   'synced-written': []
+  /** Run a function this connection offered (`functions-offer`) and answer with `function-result`. */
+  'function-call': [call: FunctionCall]
   close: []
 }
 
@@ -288,6 +291,11 @@ export class DaemonClient extends EventEmitter<Events> {
       case 'ext-event': {
         const { t: _t, ...e } = msg
         this.emit('ext-event', e)
+        return
+      }
+      case 'function-call': {
+        const { t: _t, ...call } = msg
+        this.emit('function-call', call)
         return
       }
     }

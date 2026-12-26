@@ -185,8 +185,8 @@ export function activate(api: TetherDaemon): IDisposable[] {
   const control = new ComputerControl({
     nameOf: slotId => api.slots.get(slotId)?.name,
     ask: (slotId, question) => api.person.ask(slotId, question),
-    tell: (slotId, text) => {
-      api.delivery.deliver(slotId, { kind: 'notice', from: { name: 'tether', id: 'tether', role: 'system' }, body: `Your question "${USE_QUESTION.title}": ${text}` })
+    tell: (slotId, text, askId) => {
+      api.delivery.deliver(slotId, { kind: 'notice', from: { name: 'tether', id: 'tether', role: 'system' }, body: `Your question "${USE_QUESTION.title}": ${text}`, about: { kind: 'ask', id: askId } })
         .catch((e: unknown) => log(`resposta da pessoa não entregue a ${slotId} (${e instanceof Error ? e.message : String(e)})`))
     },
     sessionOf: slotId => sessions.current(slotId),

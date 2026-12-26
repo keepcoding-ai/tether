@@ -112,7 +112,7 @@ export type MainSituation = 'quit-all' | 'reload-all' | 'restart-daemon' | 'tray
 
 /**
  * `slots`: the daemon's slots as main sees them, so the dialog does not depend on the renderer having restored yet
- * (the window may have just been recreated from the tray). `message`: the reason, for the situations that carry one.
+ * (the window may have just been made). `message`: the reason, for the situations that carry one.
  */
 export interface AskRequest { askId: number; situation: MainSituation; slots?: SlotState[]; message?: string }
 

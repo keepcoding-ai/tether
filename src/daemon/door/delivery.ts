@@ -16,6 +16,9 @@
 // queue is looked at again; on a resume the daemon types its note under a claim, so the queue goes after the note settled.
 // The tether never types over the user: no `held`, no terminal path, ever.
 //
+// A being (an agent living outside the tether, beings/) has none of this: its delivery is an event appended to its log, which
+// its client gets now or when it comes back. Nothing is typed, nothing waits here.
+//
 // The queue is looked at again only at edges that already exist, with no timer per slot: a slot's state went out
 // (`stateChanged`, which `setHeld` also fires), the slot's MCP stream opened, and ONE silence timer for all slots, armed only
 // while some queued slot waits for time alone (the user's silence or the settle).
@@ -30,6 +33,9 @@ import { toDisposable, type DisposableStore, type IDisposable } from '../../../a
 import { agentRegistry } from '../../agents/registry.ts'
 import { slotsDir } from '../../core/paths.ts'
 import { errorCode, realAsyncAtomicFs, removeBusy, writeAtomic, type AsyncAtomicFs } from '../../exec/atomic-write-async.ts'
+import { EventLogError } from '../beings/event-log.ts'
+import { isBeingId } from '../beings/id.ts'
+import type { BeingEvent } from '../beings/server.ts'
 import { PAUSE_EXT } from '../pause.ts'
 import type { SlotState } from '../protocol.ts'
 import { deliveryMeta } from './channel-meta.ts'
@@ -37,7 +43,7 @@ import { DoorError, doorUnavailable, type InputMark, type InputOrigin, type Slot
 import { terminalText } from './terminal-text.ts'
 import { typingOf, type Typing } from './typing.ts'
 import { UserPresence } from './user-presence.ts'
-import type { DeliveryClaim, DeliveryMessage, DeliveryPoll, DeliveryReceipt, DeliveryRole, DeliveryState, DoorDelivery, Typist, TypistContext } from './types.ts'
+import type { DeliveryAbout, DeliveryClaim, DeliveryMessage, DeliveryPoll, DeliveryReceipt, DeliveryRole, DeliveryState, DoorDelivery, Typist, TypistContext } from './types.ts'
 
 /** After a terminal delivery, the next one to the same slot waits this long (and then for the turn it opened to end). */
 export const DOOR_SETTLE_MS = 2_000
@@ -61,6 +67,17 @@ interface QueuedItem {
   pass?: true
 }
 
+/** What the delivery needs of the beings (BeingServer). */
+export interface DeliveryBeings {
+  has(id: string): boolean
+  /** Keeps the event for the being; rejects when it could not. */
+  push(id: string, event: BeingEvent): Promise<unknown>
+  /** The tool call the being `id` makes to run the verb; undefined when the verb is not offered to beings. */
+  toolCallOf(id: string, open: NonNullable<DeliveryAbout['open']>): BeingEvent['open']
+  /** The being whose call, not finished yet, led to this delivery. */
+  acting(): string | undefined
+}
+
 /** What the delivery needs of the MCP server (DoorMcp): the stream state, the channel, the stream edges. */
 export interface DeliveryMcp {
   connected(slotId: string): boolean
@@ -73,6 +90,8 @@ export interface DeliveryMcp {
 export interface DeliveryOptions {
   port(): SlotPort | undefined
   mcp: DeliveryMcp
+  /** The registered beings; undefined where they are not served. */
+  beings?(): DeliveryBeings | undefined
   log(msg: string): void
   /** The typing of a slot's agent (tests override); default: the agent contribution's, else the core's. */
   typingFor?(agent: string): Typing
@@ -84,6 +103,8 @@ export interface DeliveryOptions {
    * it is resumed; the queue goes on its own once the agent is up (the `stateChanged` and stream edges).
    */
   wake?(slotId: string): void
+  /** Runs what the delivery does for everybody (the queues, the listeners) out of a being's scope (reach.ts). */
+  outside?<T>(fn: () => T): T
 }
 
 const codeSuffix = (e: unknown): string => { const c = errorCode(e); return c === undefined ? '' : ` (${c})` }
@@ -94,6 +115,7 @@ export function inboxPath(home: string, slotId: string): string {
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e))
+const newDeliveryId = (): string => `m_${Date.now().toString(36)}${randomBytes(5).toString('hex')}`
 const isStr = (x: unknown): x is string => typeof x === 'string'
 
 /** The message as given, checked; `bad-request` otherwise. */
@@ -104,7 +126,7 @@ export function checkMessage(raw: unknown): DeliveryMessage {
     || !from || !isStr(from.name) || !isStr(from.id) || !from.id || !isStr(from.role) || !ROLES.has(from.role as DeliveryRole)
     || (m.room !== undefined && !isStr(m.room)) || (m.inReplyTo !== undefined && !isStr(m.inReplyTo))
     || (m.ref !== undefined && !isStr(m.ref)) || (m.reactions !== undefined && !isStr(m.reactions)) || (m.to !== undefined && !(Array.isArray(m.to) && m.to.every(isStr)))
-    || (m.poll !== undefined && !isPoll(m.poll)) || (m.gap !== undefined && !isStr(m.gap)) || (m.reserved !== undefined && typeof m.reserved !== 'boolean') || (m.sharedBy !== undefined && !isStr(m.sharedBy))) {
+    || (m.poll !== undefined && !isPoll(m.poll)) || (m.gap !== undefined && !isStr(m.gap)) || (m.reserved !== undefined && typeof m.reserved !== 'boolean') || (m.sharedBy !== undefined && !isStr(m.sharedBy)) || (m.about !== undefined && !isAbout(m.about))) {
     throw new DoorError('bad-request', 'delivery.deliver: mensagem inválida (kind, from {name, id, role} e body são obrigatórios)')
   }
   const poll = m.poll
@@ -124,7 +146,17 @@ export function checkMessage(raw: unknown): DeliveryMessage {
     ...(m.gap ? { gap: m.gap } : {}),
     ...(m.reserved === true ? { reserved: true } : {}),
     ...(m.sharedBy ? { sharedBy: m.sharedBy } : {}),
+    ...(m.about ? { about: structuredClone(m.about) } : {}),
   }
+}
+
+const isFilled = (x: unknown): x is string => isStr(x) && x !== ''
+
+function isAbout(a: unknown): a is DeliveryAbout {
+  const x = a as Partial<DeliveryAbout> | null
+  if (!x || typeof x !== 'object' || !isFilled(x.kind) || !isFilled(x.id)) return false
+  const o = x.open as Partial<NonNullable<DeliveryAbout['open']>> | undefined
+  return o === undefined || (!!o && typeof o === 'object' && isFilled(o.ns) && isFilled(o.verb) && !!o.args && typeof o.args === 'object' && !Array.isArray(o.args))
 }
 
 /** A poll part: `poll` a non-empty string, the other fields strings when present. */
@@ -206,6 +238,8 @@ export class DeliveryService {
     })
   }
 
+  private outside<T>(fn: () => T): T { return this.opts.outside ? this.opts.outside(fn) : fn() }
+
   // ---- server hooks (through DoorHost) ---------------------------------------------------------
 
   /** The server's port arrived: the inboxes a previous tetherd left are read (async), and each queue is looked at. */
@@ -281,6 +315,7 @@ export class DeliveryService {
 
   /** How a slot receives now. */
   pathOf(slotId: string): 'inside' | 'terminal' | 'wait' {
+    if (this.isBeing(slotId)) return 'inside'
     const port = this.opts.port()
     if (!port || this.paused(slotId)) return 'wait'
     if (this.opts.mcp.wakes(slotId)) return 'inside'
@@ -331,6 +366,7 @@ export class DeliveryService {
 
   /** The route a slot has, with no interlock: inside if its stream is open, the terminal if an agent holds a live pane, else wait. */
   routeOf(slotId: string): 'inside' | 'terminal' | 'wait' {
+    if (this.isBeing(slotId)) return 'inside'
     const port = this.opts.port()
     if (!port) return 'wait'
     if (this.opts.mcp.wakes(slotId)) return 'inside'
@@ -342,7 +378,7 @@ export class DeliveryService {
    * still has the tools). `connected`, not `wakes`: Codex has tools and does not wake. False means "not known", not "none".
    */
   hasTools(slotId: string): boolean {
-    return this.hadStream.has(slotId) || this.opts.mcp.connected(slotId)
+    return this.isBeing(slotId) || this.hadStream.has(slotId) || this.opts.mcp.connected(slotId)
   }
 
   /**
@@ -411,10 +447,11 @@ export class DeliveryService {
     const msg = checkMessage(rawMsg)
     const paths = checkPaths(rawPaths)
     const until = checkUntil(rawUntil)
+    if (isBeingId(slotId)) return this.deliverToBeing(ext, slotId, msg, until)
     await this.ready
     if (!port.meta(slotId)) throw new DoorError('unknown-slot', `slot desconhecido: ${slotId}`)
     const item: QueuedItem = {
-      id: `m_${Date.now().toString(36)}${randomBytes(5).toString('hex')}`, ext, slotId, msg, ...(paths ? { paths } : {}), at: new Date().toISOString(),
+      id: newDeliveryId(), ext, slotId, msg, ...(paths ? { paths } : {}), at: new Date().toISOString(),
       ...(until ? { until } : {}), ...(pass ? { pass: true as const } : {}),
     }
     let result: DeliveryReceipt | undefined
@@ -433,6 +470,40 @@ export class DeliveryService {
     // A paused slot is left asleep: its queue goes when the pause lets go of it, not before.
     if (!this.paused(slotId)) this.opts.wake?.(slotId)
     return this.receipt(item, 'queued', item.at)
+  }
+
+  private isBeing(id: string): boolean { return isBeingId(id) && this.opts.beings?.()?.has(id) === true }
+
+  /**
+   * To a being: `inside` once the event is in its log (its client gets it now or when it comes back). What the being itself did
+   * (it speaks, or its own call led here) is `dropped`: it never comes back to it.
+   */
+  private async deliverToBeing(ext: string, id: string, msg: DeliveryMessage, until: string | undefined): Promise<DeliveryReceipt> {
+    const beings = this.opts.beings?.()
+    if (!beings?.has(id)) throw new DoorError('unknown-slot', `slot desconhecido: ${id}`)
+    const item: QueuedItem = { id: newDeliveryId(), ext, slotId: id, msg, at: new Date().toISOString() }
+    const own = msg.from.id === id || beings.acting() === id
+    const late = until !== undefined && Date.parse(until) <= this.now()
+    if (!own && !late) {
+      const { about } = msg
+      const target = about ? { kind: about.kind, id: about.id } : msg.room ? { kind: 'channel', id: msg.room } : undefined
+      const open = about?.open && beings.toolCallOf(id, about.open)
+      const event: BeingEvent = {
+        kind: msg.kind,
+        origin: ext,
+        ...(target ? { target } : {}),
+        ...(open ? { open } : {}),
+        from: { ...msg.from },
+        body: msg.body,
+        data: { ...deliveryMeta(msg, ext, item.id), ...(until ? { until } : {}) },
+      }
+      try { await beings.push(id, event) } catch (e) {
+        throw e instanceof EventLogError ? new DoorError('bad-request', `a mensagem não cabe num evento do ser ${id}`) : e
+      }
+    }
+    const state: DeliveryState = own || late ? 'dropped' : 'inside'
+    this.emit(item, state)
+    return this.receipt(item, state)
   }
 
   private cancel(ext: string, id: string): boolean {
@@ -459,7 +530,7 @@ export class DeliveryService {
     if (pending && this.scheduled.has(slotId)) return pending
     this.scheduled.add(slotId)
     const run = (pending ?? Promise.resolve())
-      .then(() => { this.scheduled.delete(slotId); return this.pump(slotId) })
+      .then(() => { this.scheduled.delete(slotId); return this.outside(() => this.pump(slotId)) })
       .catch((e: unknown) => this.opts.log(`door: entrega para ${slotId} falhou: ${message(e)}`))
     this.pumps.set(slotId, run)
     void run.then(() => { if (this.pumps.get(slotId) === run) this.pumps.delete(slotId) })
@@ -617,7 +688,7 @@ export class DeliveryService {
     const r = this.receipt(item, state, undefined, unsent)
     for (const l of [...this.listeners]) {
       if (l.ext !== '' && l.ext !== item.ext) continue
-      try { l.fn(r) } catch (e) { this.opts.log(`door: ouvinte da entrega falhou: ${message(e)}`) }
+      try { this.outside(() => l.fn(r)) } catch (e) { this.opts.log(`door: ouvinte da entrega falhou: ${message(e)}`) }
     }
   }
 

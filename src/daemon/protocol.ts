@@ -2,7 +2,9 @@
 // Transport: a named pipe (Windows) / unix socket, newline-delimited JSON, one message per line.
 // Terminal bytes travel as UTF-8 strings (node-pty emits strings).
 
+import type { AppFunctionHost, FunctionCall, FunctionInfo, FunctionRefused } from '../../app/shared/functions.ts'
 import type { ReportedFailure } from '../../app/shared/external-faults.ts'
+import type { BeingReach } from './beings/registry.ts'
 import type { ProcProblem } from './proc-problems.ts'
 import type { SyncedArrivals } from '../core/synced-arrivals.ts'
 import type { AgentName, Binding, SlotCreator, SlotWant } from '../core/event.ts'
@@ -262,6 +264,8 @@ export interface DeskMap {
   drawers?: { id: string; panes: DeskMapPane[] }[]
   /** The desk on the app's screen (a queue desk or a system one); absent when the app did not say. */
   onScreen?: string
+  /** The desk in front of the person when it is not `onScreen`: an agent's desk or a drawer, open over it. */
+  front?: string
 }
 
 /** The objects an extension keeps data on (agent door, objects). */
@@ -488,6 +492,26 @@ export type Request =
   /** Drops that hold, also one still opening. One that is not there is `ok`. */
   | { t: 'decision-release'; id: number; hold: string }
   /**
+   * The app offers the functions of one of its sides (app/shared/functions.ts); the list replaces that side's previous one and
+   * lasts as long as this connection. `away`: that side is not there now; its functions stay findable and answer `no-app`. Reply: `refused`, when some were left out. `app-only` to any other client.
+   */
+  | { t: 'functions-offer'; id: number; host: AppFunctionHost; functions: FunctionInfo[]; away?: true }
+  /** The answer to a `function-call` event: `output` with `ok`, else `code` and `message` (FunctionResult). `app-only` too. */
+  | { t: 'function-result'; id: number; call: string; ok: boolean; output?: unknown; code?: string; message?: string }
+  /**
+   * The beings, the agents living outside the tether (beings/registry.ts). On the pipe they are the person's: never an agent's, never from afar.
+   * `being` is an id. Reply: `beings` to `being-list`, `being` to the others (of a removed one, as it was). No reply carries a
+   * key, only the path of its file. Daemons before these requests answer bad-request.
+   */
+  | { t: 'being-list'; id: number }
+  /** Registers one and writes its key; with no `desks` and `house` it is born total, naming one leaves the other isolated (beings/requests.ts). */
+  | { t: 'being-add'; id: number; name: string; desks?: BeingReach['desks']; house?: BeingReach['house'] }
+  | { t: 'being-remove'; id: number; being: string }
+  /** A new key in the same file; the old one stops working. */
+  | { t: 'being-renew'; id: number; being: string }
+  /** How far it reaches; what is not given stays. It holds from its next call on. */
+  | { t: 'being-reach'; id: number; being: string; desks?: BeingReach['desks']; house?: BeingReach['house'] }
+  /**
    * Politely ask agents to stop at a safe point. One batch at a time: with one active, the slots not yet in it are added
    * to it (`pause-active` only when none is). `slotIds`: those slots (unknown, shell, dead, asleep or suspended ones stay
    * out; an idle agent enters already stopped); omitted = every agent slot mid-turn (`turn === 'busy'`). `deadlineMs`:
@@ -599,6 +623,16 @@ export type ClientMessage = Request | Notice
 
 // --- daemon → client ------------------------------------------------------------------------
 
+/** A being as the person's clients see it. */
+export interface BeingInfo {
+  id: string
+  name: string
+  createdAt: string
+  reach: BeingReach
+  /** The file that holds its key. */
+  keyPath: string
+}
+
 export type Reply =
   | {
       t: 'ok'
@@ -673,10 +707,16 @@ export type Reply =
       verbs?: { ns: string; name: string; help: string; input: Record<string, unknown>; positional?: string[] }[]
       /** verb. */
       verb?: { text: string; data?: unknown; isError?: boolean }
+      /** being-list. */
+      beings?: BeingInfo[]
+      /** being-add / being-remove / being-renew / being-reach. */
+      being?: BeingInfo
       /** object-get. */
       objects?: { desk: Record<string, Record<string, unknown>>; pane: Record<string, Record<string, unknown>> }
       /** ext-request: what the extension's handler returned (any JSON). */
       result?: unknown
+      /** functions-offer: the functions left out of the offer, and why. */
+      refused?: FunctionRefused[]
       /** place-for-agent: the desk and why (`core/desk-affinity`'s `PlacementWhy`); null when there is none. */
       placement?: { deskId: string; why: string } | null
       /** habits: the habit of the asked desk and the overall one (`src/daemon/door/habits.ts`). */
@@ -716,5 +756,7 @@ export type Event =
   | { t: 'synced-written' }
   /** Agent door: an event of the daemon half of extension `ext` (its `events.emit(name, payload)`), to every client. */
   | { t: 'ext-event'; ext: string; name: string; payload?: unknown }
+  /** Run one of the functions this connection offered and answer with `function-result`. Only to that connection. */
+  | ({ t: 'function-call' } & FunctionCall)
 
 export type DaemonMessage = Reply | Event

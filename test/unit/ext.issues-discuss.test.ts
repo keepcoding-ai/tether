@@ -97,7 +97,7 @@ describe('the person\'s word to an agent', () => {
   test('goes signed by her, with the address under her words; the answer says what became of it', async () => {
     const { ctx, sent, way, id, p3 } = await bench()
     assert.deepEqual(await discuss(ctx, GUGA, { issue: id, item: 'p3', agent: 'b1', text: ' olha isso ' }), { agent: 'b1', name: 'bia', state: 'inside' })
-    assert.deepEqual(sent, [{ slot: 'b1', msg: { kind: 'message', from: { name: 'Guga', id: 'user', role: 'user' }, body: `olha isso\n${p3}` } }])
+    assert.deepEqual(sent, [{ slot: 'b1', msg: { kind: 'message', from: { name: 'Guga', id: 'user', role: 'user' }, body: `olha isso\n${p3}`, about: { kind: 'issue', id, open: { ns: 'issues', verb: 'read', args: { issue: id, item: 'p3' } } } } }])
     way.receipt = { state: 'typed', unsent: true }
     assert.deepEqual(await discuss(ctx, GUGA, { issue: id, agent: 'bia' }), { agent: 'b1', name: 'bia', state: 'typed', unsent: true })
     assert.equal(sent[1]!.msg.body, `Olha essa issue\n${issueUrl(id)}`)

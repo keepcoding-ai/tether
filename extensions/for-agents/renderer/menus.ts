@@ -9,6 +9,7 @@ import {
   OBJECT_KEYS, effective, type DeskFacts, type Effective, type Frozen, type Hand, type OwnerId, type Ownership,
 } from '../rules.ts'
 import { EXT_ID } from '../manifest.ts'
+import { beingName } from './owner-name.ts'
 import { INFO, L, waitingWhat } from './texts.ts'
 import { clockOf } from './view-model.ts'
 
@@ -313,7 +314,7 @@ export function readFacts(ui: TetherUi): MenuFacts {
     deskOwner: map<Ownership>('desk', OBJECT_KEYS.owner),
     deskHand: map<Hand>('desk', OBJECT_KEYS.hand),
     frozen: map<Frozen>('pane', OBJECT_KEYS.frozen),
-    nameOf: id => ui.agents.nameOf(id),
+    nameOf: id => beingName(ui, id) ?? ui.agents.nameOf(id),
     waiting: id => waitingOf(ui, facts, id),
     openedBy: (owner, deskId) => openedPanes(ui, facts, owner, deskId).length,
   }

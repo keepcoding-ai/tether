@@ -151,7 +151,7 @@ test('compareFolders (ported): added, removed, changed (moved, pinned, agents)',
 test('the palette commands: "Abrir pasta como projeto…" and the pin toggle (unavailable without a project)', () => {
   const calls: string[] = []
   let target: ProjectFolder | undefined
-  const cmds = workspaceCommands({ pickAndOpen: () => calls.push('pick'), toggleTarget: () => target, togglePin: p => calls.push(`toggle ${p}`) })
+  const cmds = workspaceCommands({ pickAndOpen: () => calls.push('pick'), open: f => calls.push(`open ${f}`), toggleTarget: () => target, togglePin: p => calls.push(`toggle ${p}`) })
   const open = cmds.find(c => c.id === 'workspace.open-folder')!
   const pin = cmds.find(c => c.id === 'workspace.toggle-pin')!
   assert.equal(open.title, 'Abrir pasta como projeto…')

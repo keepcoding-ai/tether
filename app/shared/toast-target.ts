@@ -22,7 +22,7 @@ export function normalizeToastRequest(v: unknown): ToastRequest | undefined {
 }
 
 /**
- * The target of a click waits here until the renderer can act on it. A window coming back from the tray (or reloading) has a
+ * The target of a click waits here until the renderer can act on it. A window being made (or reloading) has a
  * renderer that is not listening yet: the target is kept (the newest only: she clicked the last one) and delivered when the
  * renderer says it is ready. `reset` runs whenever the page starts loading, so a ready flag never outlives its page.
  */

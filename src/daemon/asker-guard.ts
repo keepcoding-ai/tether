@@ -46,6 +46,10 @@ export const ASKER_RULES: Readonly<Record<ClientMessage['t'], Rule>> = {
   'pause-start': 'person', 'pause-remove': 'person', 'pause-cancel': 'person', 'pause-resume': 'person', 'pause-more-answer': 'person',
   'desk-map': 'person', 'object-set': 'person', 'habit': 'person', 'habits-apply': 'person', 'synced-arrived': 'person', 'synced-sent': 'person', 'agent-opened': 'person',
   'decision-hold': 'person', 'decision-release': 'person',
+  'functions-offer': 'person', 'function-result': 'person',
+  // Who the beings are and how far each reaches: changed by whoever has the person's power, never by an isolated being
+  // (beings/registry.ts). No agent in a pane sends these.
+  'being-list': 'person', 'being-add': 'person', 'being-remove': 'person', 'being-renew': 'person', 'being-reach': 'person',
 
   'proc-list': 'free', 'proc-info': 'free', 'proc-start': 'free', 'proc-stop': 'free', 'proc-restart': 'free', 'proc-adopt': 'free',
   'proc-note': 'free', 'proc-forget': 'free', 'proc-resources': 'free', 'proc-reserved': 'free', 'proc-restore': 'free', 'proc-empty': 'free',

@@ -16,6 +16,10 @@ export const MOVE_PANE_EVENT = 'move-pane'
  * "Mesa de <agent>", marked agent) and answers `created` with its id in `desk`. The daemon writes the owner.
  */
 export const CREATE_AGENT_DESK_EVENT = 'create-agent-desk'
+/** Rename a desk (`desks rename`): answered `renamed` or `no-desk`. */
+export const RENAME_DESK_EVENT = 'rename-desk'
+/** Close a desk with its panes (`desks close`): answered as the app's quiet close says (`closed`, `in-view`, `last-desk`, `unsaved`, `refused`, `no-desk`). */
+export const CLOSE_DESK_EVENT = 'close-desk'
 /** Change the labels of a pane (`agents label`): the catalog lives in layout.json, which only the app writes. */
 export const LABEL_PANE_EVENT = 'label-pane'
 /** The request the app answers every one of them with. */
@@ -48,7 +52,7 @@ export type DeskSleepAnswer = 'asleep' | 'partial' | 'already' | 'last-desk' | '
 /** Waking a desk: `woke` (the panes its sleep put down start again), `already` (none to wake), `no-desk`. */
 export type DeskWakeAnswer = 'woke' | 'already' | 'no-desk'
 
-export const SLEEP_STATES: readonly string[] = ['asleep', 'already', 'no-pane', 'partial', 'last-desk', 'in-view', 'no-desk', 'woke', 'suspended', 'cannot', 'closed', 'unsaved', 'moved', 'desk-asleep', 'in-pad', 'created', 'labeled', 'bad-icon', 'too-many']
+export const SLEEP_STATES: readonly string[] = ['asleep', 'already', 'no-pane', 'partial', 'last-desk', 'in-view', 'no-desk', 'woke', 'suspended', 'cannot', 'closed', 'unsaved', 'moved', 'desk-asleep', 'in-pad', 'created', 'labeled', 'bad-icon', 'too-many', 'renamed', 'refused']
 
 export interface HibernateEvent { ask: string; pane: string }
 export type SuspendEvent = HibernateEvent
@@ -58,7 +62,12 @@ export interface MovePaneEvent { ask: string; pane: string; from: string; desk: 
 export interface LabelPaneEvent { ask: string; pane: string; add: string[]; remove: string[]; color?: string; icon?: string }
 /** `spare`: panes of the desk the app leaves as they are (the owner's own, the ones with the person, the ones not the owner's). */
 export interface DeskSleepEvent { ask: string; desk: string; spare: string[] }
-/** `agent`: the slot id of the agent the new desk is for (the app names the desk after it). */
-export interface CreateAgentDeskEvent { ask: string; agent: string }
+/**
+ * `agent`: the slot id of the agent the new desk is for (the app names the desk after it). `agentName`: its name, for a being,
+ * which the app does not know. `name`: the desk's own name.
+ */
+export interface CreateAgentDeskEvent { ask: string; agent: string; agentName?: string; name?: string }
+export interface RenameDeskEvent { ask: string; desk: string; name: string }
+export interface CloseDeskEvent { ask: string; desk: string }
 /** `desk`: the id of the desk the app created (`create-agent-desk`). */
 export interface HibernatedArgs { ask: string; state: string; panes?: string[]; desk?: string }

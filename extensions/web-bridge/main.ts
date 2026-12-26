@@ -141,10 +141,10 @@ export function activate(main: TetherMain): IDisposable[] {
   return [
     ipc.handle('openUrl', url => openUrl(url)),
     ipc.handle('browsers', () => Promise.resolve(detected())),
-    ipc.handle('install', browserId => {
+    ipc.handle('install', (browserId, opts) => {
       const browser = detected().find(b => b.id === browserId)
       if (!browser) return Promise.resolve({ ok: false as const, message: 'Esse navegador não está mais na lista.' })
-      return installer.install(browser).then(r => { void poller.refresh(); return r })
+      return installer.install(browser, { open: opts?.open !== false }).then(r => { void poller.refresh(); return r })
     }),
     ipc.handle('connected', () => installer.connected()),
     ipc.handle('status', () => Promise.resolve(poller.current())),

@@ -41,7 +41,7 @@ import {
   announceText, applyReaction, emojiKeyHint, FIVE, minesOf, msgAria, otherEmoji, pillAria, pillsOf, pillsSummary, pillTitle, pushRecent, readRecents, refusalText, seesNextText, splitPills, whoText,
   type Pending, type Pill, type Tallies,
 } from './reactions.ts'
-import { CMD, channelIdOfPane, channelPaneId } from '../manifest.ts'
+import { CMD, REACT_COMMAND, channelIdOfPane, channelPaneId } from '../manifest.ts'
 import { readHistory, rememberSent } from './own-history.ts'
 import { lastOtherSpeech, type SlashId } from './composer-rules.ts'
 import { createControlsStrip, type ControlsStrip } from './agent-controls.ts'
@@ -122,10 +122,7 @@ const EARLY_REACTIONS_MAX = 200
 
 /** The recent emojis of the person live in this window's storage (a UI convenience, like the palette's recents). */
 const RECENTS_KEY = 'tether.channels.recentReactions'
-/** The command that opens the picker on the focused speech: its key is `r` here until the person binds the command to another. */
-export const REACT_COMMAND = 'channels.react'
-/** The palette's command that opens the poll form of the active channel pane. */
-export const POLL_COMMAND_ID = 'channels.poll'
+/** The key that opens the picker on the focused speech, until the person binds REACT_COMMAND to another. */
 const REACT_DEFAULT_KEY = 'r'
 /** What a view that only reads says where the speaking box would be. */
 export const FOLLOW_ONLY_TEXT = 'Daqui você acompanha. Para responder, use o tether na máquina.'

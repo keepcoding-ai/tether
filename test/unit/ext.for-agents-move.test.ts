@@ -9,6 +9,7 @@ import { HIBERNATED_REQUEST, SleepBridge } from '../../extensions/for-agents/dae
 import { moveVerb } from '../../extensions/for-agents/daemon/verbs/move.ts'
 import { sleepBridge } from '../../extensions/for-agents/renderer/sleep.ts'
 import { effective, type DeskFacts, type PaneFacts } from '../../extensions/for-agents/rules.ts'
+import { ownersOnly } from './ext.for-agents-fake-store.ts'
 
 const OWNER = 'owner-1'
 const SLOT = 'slot-1'
@@ -77,7 +78,7 @@ describe('for-agents: move', () => {
         objects: { get: (_k: string, id: string) => (id === off ? { 'open-close': false } : undefined) },
         log: () => {},
       },
-      store: {
+      store: ownersOnly({
         panesOf: () => new Set([OWNER, SLOT, NOTE, GIVEN, FOREIGN]),
         paneFacts: factsOf,
         deskOfPane: deskFacts,
@@ -86,7 +87,7 @@ describe('for-agents: move', () => {
         inventoryOf: () => ({}),
         ownedDesks: () => [A, B, ASLEEP].map((id) => [id, { owner: OWNER, since: '' }]).concat([[OTHER, { owner: 'someone', since: '' }]] as never),
         recordLast: async (id: string, by: string, verb: string) => { touched.push(`${id}:${by}:${verb}`); return {} },
-      },
+      }),
       gate: { check: () => (withUser ? 'with-user' : undefined) },
       sleep: bridge,
     } as unknown as VerbDeps

@@ -17,6 +17,7 @@ import type { UpdateView } from '../shared/update-notice.ts'
 import { copyOutcome } from '../shared/clipboard-write.ts'
 import { extChannel } from '../shared/ext-ipc.ts'
 import { FAULT_HAND_REQUEST, faultHandResult } from '../shared/fault-hand.ts'
+import type { FunctionCall } from '../shared/functions.ts'
 import type { SurfaceEvent } from '../shared/surface-panel-rules.ts'
 
 function on<T>(channel: string, listener: (value: T) => void): () => void {
@@ -65,6 +66,7 @@ const api: TetherApi = {
   signOutHands: () => ipcRenderer.invoke('hands-account:sign-out'),
   onHandsAccount: listener => on<HandsAccountState>('tether:hands-account', listener),
   command: cmd => ipcRenderer.send('tether:command', cmd),
+  houseAct: (act, ask) => ipcRenderer.invoke('tether:house-act', act, ask),
   openExternal: url => ipcRenderer.send('shell:open-external', url),
   pendingTetherLink: () => ipcRenderer.invoke('tether-link:pending'),
   linkAssociation: () => ipcRenderer.invoke('tether-link:association'),
@@ -164,6 +166,10 @@ const api: TetherApi = {
   updateClose: key => ipcRenderer.invoke('update:close', key),
   updateAskPending: () => ipcRenderer.invoke('update:ask-pending'),
   onUpdateAsk: listener => on<'apply' | 'rollback'>('tether:update-ask', listener),
+  offerFunctions: functions => ipcRenderer.send('functions:offer', functions),
+  onFunctionCall: listener => on<FunctionCall>('tether:function-call', listener),
+  functionResult: result => ipcRenderer.send('functions:result', result),
+  onExtensionTurnedOn: listener => on<{ id: string; ids: string[] }>('tether:extension-turned-on', listener),
   onSettingsChanged: listener => on<string[]>('tether:settings-changed', listener),
   onSettingsErrors: listener => on<SettingsError[]>('tether:settings-errors', listener),
   onSettingsWriteFailed: listener => on<string>('tether:settings-write-failed', listener),
