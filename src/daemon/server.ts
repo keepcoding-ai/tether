@@ -2415,6 +2415,7 @@ class DaemonImpl implements Daemon {
       const pre = slot.preLaunch
       slot.preLaunch = undefined
       pre.release()
+      this.dropInput(slot) // typed for the run that will not come
       if (slot.status === 'starting' && !isAlive(slot) && !slot.launching) { // the pty of a run that already ended may still be here
         slot.status = 'exited'
         this.broadcastState(slot)
@@ -2521,9 +2522,9 @@ class DaemonImpl implements Daemon {
     this.broadcastState(slot)
   }
 
-  /** The slot has no pty yet but is about to: reserved by a launch (host spawn in flight) or by the boot's adoption. */
+  /** The slot has no live pty (none, or the one of a run that ended) but is about to: reserved by a launch (host spawn in flight) or by the boot's adoption. */
   private awaitsPty(slot: Slot): boolean {
-    return !slot.pty && (slot.status === 'starting' || slot.launching !== undefined)
+    return !isAlive(slot) && (slot.status === 'starting' || slot.launching !== undefined)
   }
 
   /** Writes input to the slot's pty, or holds it (bounded) while the pty is still coming; an exited or stopped slot drops it as before. */

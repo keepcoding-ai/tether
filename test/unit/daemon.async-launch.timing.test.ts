@@ -234,6 +234,42 @@ describe('asynchronous launch', () => {
     assert.equal(plans, 3)
   })
 
+  test('keys held for a start that is cancelled, over a run that ended by itself, never reach the next run', async () => {
+    let entered!: () => void
+    const inPlan = new Promise<void>((r) => { entered = r })
+    let plans = 0
+    const echo = 'process.stdin.setRawMode(true);process.stdin.on("data",d=>process.stdout.write("GOT:"+d));process.stdout.write("UP")'
+    const soul: AgentAdapter = {
+      name: 'soul',
+      plan: async (input) => {
+        plans++
+        if (plans === 1) return { ...inertPlan(input.slot.cwd), args: ['-e', '0'] }
+        if (plans === 2) { entered(); return new Promise<LaunchPlan>(() => { /* never */ }) }
+        const file = join(input.slot.cwd, 'echo.cjs')
+        writeFileSync(file, echo)
+        return { ...inertPlan(input.slot.cwd), args: [file] }
+      },
+      sessionExists: async () => 'unknown',
+      title: async (b) => b.title,
+    }
+    const { daemon, cwd, rec } = await boot({ adapters: { soul } })
+    const { slot } = await rec.client.request({ t: 'create', kind: 'soul', cwd, name: 'held', start: true })
+    const id = slot!.slotId
+    await rec.client.request({ t: 'attach', slotId: id, cols: 100, rows: 30 })
+    await waitUntil(() => daemon.slots().find((s) => s.slotId === id)!.status === 'unconfirmed', 30_000, 'the first run ended')
+    const starting = rec.client.request({ t: 'start', slotId: id, choice: 'new' })
+    await inPlan
+    rec.client.input(id, 'old')
+    await rec.client.request({ t: 'stop', slotId: id })
+    await starting
+    await rec.client.request({ t: 'start', slotId: id, choice: 'new' })
+    await rec.see(id, /UP/)
+    rec.client.input(id, 'new')
+    await rec.see(id, /new/)
+    assert.doesNotMatch(rec.text(id), /old/)
+    await rec.client.request({ t: 'stop', slotId: id })
+  })
+
   test('a launch that breaks before its process, on a slot whose last run ended by itself: error, never starting, and it starts again', async () => {
     let plans = 0
     let breaks = false

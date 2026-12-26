@@ -90,6 +90,26 @@ describe('daemon: input waits for a pty that is not up yet', () => {
     await rec.client.request({ t: 'stop', slotId })
   })
 
+  test('keys sent during a start over a run that ended by itself wait for the new pty', async () => {
+    const slotId = await created()
+    await rec.client.request({ t: 'attach', slotId, cols: 100, rows: 30 })
+    await rec.client.request({ t: 'start', slotId })
+    rec.client.input(slotId, 'exit\r')
+    await waitUntil(() => statusOf(slotId) === 'exited', 30_000, 'the shell left by itself')
+    launchGate = gate()
+    const started = rec.client.request({ t: 'start', slotId })
+    await waitUntil(() => statusOf(slotId) === 'starting', 10_000, 'slot starting')
+    rec.client.input(slotId, "Write-Output ('outra-' + 'q12')\r")
+    await sleep(200)
+    launchGate.open()
+    launchGate = undefined
+    await started
+    rec.client.input(slotId, "Write-Output ('fim-' + 'q13')\r")
+    await rec.see(slotId, /fim-q13/)
+    assert.match(rec.text(slotId), /outra-q12[\s\S]*fim-q13/)
+    await rec.client.request({ t: 'stop', slotId })
+  })
+
   test('a probed key keeps its probe through the queue and the echo carries it', async () => {
     const slotId = await created()
     await rec.client.request({ t: 'attach', slotId, cols: 100, rows: 30 })
