@@ -3,7 +3,9 @@
 // steps go in order, over the same homes. Beside it: -arrive (what is
 // told on the other side, a new machine), -cuts (tetherd ended in the middle) and -secrets (with the setting off too).
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { before, describe, test } from 'node:test'
+import { machineIdPath } from '../../src/core/machine-id.ts'
 import { fillEveryKind, type IssuesHome, place, sameOn, shared, sharedAll, SLOW, until, type Json, type Said } from './issues-homes.ts'
 import { bareRemote } from './sync-homes.ts'
 
@@ -102,6 +104,10 @@ describe('the issues of two machines', () => {
     assert.equal((await a.person('read', { issue: big })).summary.away, undefined)
     const own = await byTitle(a, 'De B, a um')
     assert.deepEqual([own.away, own.ownerName], [{ owner: true, desk: 'Casa de B' }, 'bia'])
+    const [ma, mb] = [a, b].map((m) => readFileSync(machineIdPath(m.home), 'utf8').trim())
+    assert.ok(ma && mb && ma !== mb)
+    assert.deepEqual([summary.awayOn, own.awayOn], [{ owner: ma, openedBy: ma }, { owner: mb, openedBy: mb }], 'the machine of who is away')
+    assert.deepEqual([(await a.person('read', { issue: big })).summary.awayOn, (await byTitle(b, 'De B, a um')).awayOn], [undefined, undefined], 'nobody is away at home')
   })
 
   test('different parts of one issue changed on both sides: both stay, on both', SLOW, async () => {
