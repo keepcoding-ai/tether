@@ -244,7 +244,7 @@ const VERB_CHECKS: Readonly<Record<string, readonly [file: string, piece: string
 // ---- what there is -------------------------------------------------------------------------------
 
 /** Answers anything with itself: for what a declaration is given and does not use until it runs. */
-const standIn = (): never => new Proxy(function () {}, {
+const standIn = (): never => new Proxy<() => void>(function () {}, {
   get: (_t, k) => (k === Symbol.toPrimitive ? () => 'x' : k === 'then' || k === Symbol.iterator ? undefined : standIn()),
   apply: () => standIn(), construct: () => standIn(),
 }) as never
