@@ -17,7 +17,8 @@ function setup() {
     let lang = 'markdown'
     return {
       id, path, isReady: true, isMarkdown: true, languageId: () => lang, setLanguage: l => { lang = l ?? 'markdown'; did.push(`language ${l}`) },
-      setPrefOverride: (k, v) => { did.push(`${k} ${v}`); if (v === undefined) delete own[k]; else own[k] = v }, effectivePrefs: () => ({ ...NOTE_PREF_DEFAULTS, ...own }), ...over,
+      setPrefOverride: (k, v) => { did.push(`${k} ${v}`); if (v === undefined) delete own[k]; else own[k] = v }, effectivePrefs: () => ({ ...NOTE_PREF_DEFAULTS, ...own }),
+      text: '', dirty: false, conflictOpen: false, lastError: undefined, whenRead: async () => {}, onExternalChange: async () => {}, insertText: () => {}, settle: async () => true, ...over,
     }
   }
   const notes = new Map([['note:1', paper('note:1', 'C:\\x\\a.md')], ['note:2', paper('note:2', 'C:\\x\\b.ts', { isMarkdown: false })], ['note:3', paper('note:3', 'C:\\x\\c.md', { isReady: false })]])
@@ -26,6 +27,8 @@ function setup() {
     note: pane => notes.get(pane),
     noteByPath: path => [...notes.values()].find(n => n.path.toLowerCase() === path.toLowerCase()),
     read: async (path): Promise<NoteRead> => (files.has(path) ? { ok: true, text: '', mtimeMs: 1 } : { ok: false, missing: !path.includes('locked'), message: 'EPERM' }),
+    hasDesk: desk => desk === 'd2',
+    create: async () => { throw new Error('no note is created here') },
     openOnDesk: (path, desk) => { if (desk !== 'd2') return undefined; did.push(`open ${path} ${desk}`); return { id: 'note:9' } },
     saveAs: async (pane, path) => { if (path.includes('fails')) return 'O disco está cheio.'; did.push(`save ${pane} ${path}`); return undefined },
     languages: () => ['plaintext', 'markdown', 'typescript'],
