@@ -528,17 +528,18 @@ async function flight(): Promise<void> {
     // A pane opened away from the screen is not the active one until the person goes to it.
     await page!.locator(`.tether-tab[data-slot="${slotId}"]:visible`).first().click()
     await sleep(300)
-    const details = await reach('barra de status do painel', i => i.id.startsWith('command.') && i.scope === 'desk')
-    const guests = await tool('run', { id: details.id, input: { arg: hers.desk } }, guest)
+    // It declares no input, and on a shell pane it does nothing.
+    const bare = await reach('reiniciar agente do painel', (i, t) => i.id.startsWith('command.') && i.scope === 'desk' && t.endsWith(': Reiniciar agente do painel'))
+    const guests = await tool('run', { id: bare.id, input: { arg: hers.desk } }, guest)
     need(guests.error && guests.data.code === 'undeclared-input', `an arg nobody declared, by guest: ${short(guests.data)}`)
-    const loose = await tool('run', { id: details.id, input: { arg: hers.desk } })
+    const loose = await tool('run', { id: bare.id, input: { arg: hers.desk } })
     need(!loose.error, `an arg nobody declared, by bench: ${short(loose.data)}`)
-    const own = await call(details)
+    const own = await call(bare)
     await page!.evaluate(id => window.__tether.switchDesk(id), hers.desk)
-    const raced = await tool('run', { id: details.id })
+    const raced = await tool('run', { id: bare.id })
     // `unavailable` is the command's own answer when the desk that came has no active pane.
     need(!raced.error || raced.data.code === 'unavailable', `just after the person changed desks: ${short(raced.data)}`)
-    return `other-desk for guest: ${seen.join(', ')}; ${next.id}: unknown-function for guest; with an arg, ${details.id}: undeclared-input for guest, runs for bench; by bench on its own desk: ${own.outcome}, right after the person left it: ${raced.error ? raced.data.code : raced.data.output.outcome}`
+    return `other-desk for guest: ${seen.join(', ')}; ${next.id}: unknown-function for guest; with an arg, ${bare.id}: undeclared-input for guest, runs for bench; by bench on its own desk: ${own.outcome}, right after the person left it: ${raced.error ? raced.data.code : raced.data.output.outcome}`
   })
 
   await step('o. a being without the house', 30_000, async () => {
@@ -556,7 +557,9 @@ async function flight(): Promise<void> {
     const verbs = fromDaemon<string[]>('verbs')
     daemon!.send({ ask: 'verbs' })
     const offered = new Set(await verbs)
-    const ofHouse = [...described.values()].filter(i => i.scope === 'house' && !offered.has(i.id)).map(i => i.id as string)
+    // Offered to isolated beings on purpose: they act on the being's own speech.
+    const ownSpeech = new Set(['channels.edit', 'channels.delete', 'channels.pin', 'channels.pins'])
+    const ofHouse = [...described.values()].filter(i => i.scope === 'house' && !offered.has(i.id) && !ownSpeech.has(i.id)).map(i => i.id as string)
     const leaked = ids.filter(id => ofHouse.includes(id))
     need(ofHouse.length > 0 && leaked.length === 0, `of the house, in its find: ${short(leaked)}`)
     for (const id of ofHouse) {
