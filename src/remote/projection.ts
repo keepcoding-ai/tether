@@ -139,6 +139,8 @@ export const ITEMS_ERROR_CODES = [
   // A note from afar (extensions/note/daemon.ts): the file changed since the `base` the device read; the pane is no note nor
   // preview. A preview written to is `read-only` and a file over the ceiling `too-large`, codes of the list already.
   'conflict', 'wrong-type',
+  // The issues while they are carried to the folder that travels, and a text that looks like it has a secret (extensions/issues/rules.ts).
+  'moving', 'secret-text',
 ] as const
 export const ERROR_CODES = [
   'unknown-op', 'bad-request', 'not-implemented', 'failed', 'refused', 'too-large',

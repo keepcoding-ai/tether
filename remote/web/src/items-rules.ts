@@ -476,6 +476,8 @@ const CODE_WORDS: Readonly<Record<string, string>> = {
   'decision-changed': 'a pergunta mudou no tether; leia de novo antes de responder',
   'already-answered': 'já foi respondida',
   settled: 'já foi decidida',
+  moving: 'as issues estão sendo levadas para a pasta que viaja entre as máquinas; volte daqui a pouco',
+  'secret-text': 'parece haver um segredo no texto e nada foi gravado; tire o segredo do texto e repita',
   'not-answered': 'ainda não foi respondida',
   'bad-state': 'não dá para fazer isso no estado em que ela está agora',
   'bad-answer': 'essa resposta não serve para a pergunta',
