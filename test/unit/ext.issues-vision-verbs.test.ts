@@ -12,7 +12,6 @@ import type { SlotState } from '../../src/daemon/protocol.ts'
 import { parseTetherUrl } from '../../app/shared/tether-url.ts'
 import { createNotifier } from '../../extensions/issues/daemon/notify.ts'
 import type * as ops from '../../extensions/issues/daemon/ops.ts'
-import { openIssuesStore } from '../../extensions/issues/daemon/store.ts'
 import { citedQuestions } from '../../extensions/issues/daemon/talk.ts'
 import { registerIssueVerbs } from '../../extensions/issues/daemon/verbs.ts'
 import { ready } from './issues-pass-rig.ts'
@@ -21,6 +20,7 @@ import { itemFacts, kindOf, quoteView } from '../../extensions/issues/renderer/q
 import type { IssueDocument } from '../../extensions/issues/schema.ts'
 import { bornDescription, changeBody, linkWhy } from '../../extensions/issues/vision-acts.ts'
 import { readVision } from '../../extensions/issues/vision-rules.ts'
+import { openIssuesStore, todayOnly } from './issues-record.ts'
 
 const homes: string[] = []
 after(async () => { for (const h of homes) await fsIo.rm(h) })
@@ -210,7 +210,7 @@ describe('the topics of a deliverable', () => {
     for (const free of ['|solto', 'v1 é o principal', 'v9']) assert.equal(linkWhy(undefined, { why: free }), free)
   })
 
-  test('create, item, add and deliver tie them; nothing new is written in items.json', async () => {
+  test('create, item, add and deliver tie them; nothing new is written in items.json', todayOnly, async () => {
     const { ok, why, acts, file, ctx } = await bench()
     await ok('create', { title: 'A', vision: VISION, plan: 'um', deliverables: [{ text: 'tela', description: 'abra', why: 'para ler', topics: ['v1'] }, { text: 'b', description: 'c', why: 'v2' }] })
     assert.deepEqual([await why('d2'), await why('d3')], ['v1 | para ler', 'v2'])
@@ -291,7 +291,7 @@ describe('reading', () => {
     assert.match(await ok('set', { issue: 1, vision: 'f\n- v1: ler inteira\n- outro', why: 'w' }), /Tópicos da visão: v1, v3\./, 'v2 is not used again while a deliverable names it')
   })
 
-  test('an issue written before: the block in the description and the "v1" in the why are read, and a write keeps the rest', async () => {
+  test('an issue written before: the block in the description and the "v1" in the why are read, and a write keeps the rest', todayOnly, async () => {
     const { ctx, ok, body, file } = await bench()
     await ok('create', { title: 'A', description: 'x', deliverables: [{ text: 'tela', description: 'abra', why: 'v1: porque' }] })
     const old = '## Visão\r\n\r\nComo Guga eu quero:\r\n\r\n- ler\r\n- ver\r\n\r\n## O pedido\r\n\r\ntexto da pessoa  \r\n'

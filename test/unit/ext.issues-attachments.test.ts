@@ -8,7 +8,6 @@ import { join } from 'node:path'
 import { fsIo } from '../../src/daemon/ext-io.ts'
 import * as ops from '../../extensions/issues/daemon/ops.ts'
 import { ISSUE_REQUESTS } from '../../extensions/issues/daemon/requests.ts'
-import { openIssuesStore } from '../../extensions/issues/daemon/store.ts'
 import { ISSUE_VERBS } from '../../extensions/issues/daemon/verbs.ts'
 import { IssueError } from '../../extensions/issues/rules.ts'
 import { AttachSection, trackFileDrag, type AttachPorts } from '../../extensions/issues/renderer/attachments.ts'
@@ -16,6 +15,7 @@ import { Blocks, EditorSlot, type EditorOptions } from '../../extensions/issues/
 import { MAX_LOOSE, widestBlock } from '../../extensions/issues/renderer/menu-groups.ts'
 import type { IssueAttachment, IssueDocument } from '../../extensions/issues/schema.ts'
 import { FNode } from './issues-pane-rig.ts'
+import { openIssuesStore, todayOnly } from './issues-record.ts'
 
 const homes: string[] = []
 after(async () => { for (const h of homes) await fsIo.rm(h) })
@@ -40,7 +40,7 @@ async function bench() {
 }
 
 describe('the attachments of an issue', () => {
-  test('a file is copied in (the original stays), a repeated name is numbered, one entry and one event each', async () => {
+  test('a file is copied in (the original stays), a repeated name is numbered, one entry and one event each', todayOnly, async () => {
     const { ctx, id, src, dir } = await bench()
     const seen: number[] = []
     ctx.store.onChange((e) => seen.push(e.rev))
@@ -58,7 +58,7 @@ describe('the attachments of an issue', () => {
     assert.equal(seen.length, 3)
   })
 
-  test('content in base64 is written in under its name', async () => {
+  test('content in base64 is written in under its name', todayOnly, async () => {
     const { ctx, id, dir } = await bench()
     const r = await ops.attachAny(ctx, ANA, { issue: id, name: 'print.png', content: Buffer.from('bytes').toString('base64') })
     assert.equal(r.name, 'print.png')
@@ -86,7 +86,7 @@ describe('the attachments of an issue', () => {
     assert.equal((await ops.readActivity(ctx, { issue: id })).filter((e) => e.act === 'attach').length, 0)
   })
 
-  test('detach moves the file to attachments/.removed/ and never deletes; a repeated removal is numbered', async () => {
+  test('detach moves the file to attachments/.removed/ and never deletes; a repeated removal is numbered', todayOnly, async () => {
     const { ctx, id, src, dir } = await bench()
     await ops.attachAny(ctx, ANA, { issue: id, path: src })
     const r = await ops.detachFile(ctx, GUGA, { issue: id, name: 'relatorio.txt' })
@@ -100,7 +100,7 @@ describe('the attachments of an issue', () => {
     await assert.rejects(ops.detachFile(ctx, ANA, { issue: id, name: '../x' }), code('bad-name'))
   })
 
-  test('read lists the folder at read time: name, size, when and who; a file put there by hand has no author; the verbs and the request agree', async () => {
+  test('read lists the folder at read time: name, size, when and who; a file put there by hand has no author; the verbs and the request agree', todayOnly, async () => {
     const { ctx, id, src, dir } = await bench()
     assert.deepEqual((await ops.readDocument(ctx, id)).attachments, [])
     await ops.attachAny(ctx, ANA, { issue: id, path: src })

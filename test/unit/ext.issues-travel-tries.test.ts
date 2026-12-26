@@ -1,0 +1,155 @@
+// Which record is open while and after the issues are carried (extensions/issues/daemon/travel.ts), with the carrying and the records
+// given by the test: who waits, for how long, the tries with growing waits, and what the event and the state say.
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { after, describe, test } from 'node:test'
+import type { DaemonSynced } from '../../src/daemon/ext-api.ts'
+import { fsIo } from '../../src/daemon/ext-io.ts'
+import type { IssuesCtx } from '../../extensions/issues/daemon/ops.ts'
+import type { MigrateOptions, MigrateResult } from '../../extensions/issues/daemon/synced/migrate.ts'
+import { openTravel, type MigrationEvent, type TravelOptions } from '../../extensions/issues/daemon/travel.ts'
+
+const homes: string[] = []
+after(() => { for (const h of homes) rmSync(h, { recursive: true, force: true }) })
+const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
+const done = (more: Partial<MigrateResult> = {}): MigrateResult => ({ use: 'new', phase: 'done', left: [], findings: [], unread: 0, taken: [], ...more })
+const cut = (code = 'EBUSY'): MigrateResult => done({ use: 'none', phase: 'records', stopped: { code } })
+
+function rig(tries: ((o: MigrateOptions) => MigrateResult | Promise<MigrateResult>)[], more: Partial<TravelOptions> & { broken?: number } = {}) {
+  const home = mkdtempSync(join(tmpdir(), 'tether-travel-'))
+  homes.push(home)
+  const did: string[] = []
+  const events: MigrationEvent[] = []
+  let broken = more.broken ?? 0
+  const travel = openTravel({
+    api: { io: fsIo, home, log: () => {}, events: { emit: (name: string, e: unknown) => { assert.equal(name, 'migration'); events.push(e as MigrationEvent) } } } as unknown as TravelOptions['api'],
+    synced: {} as DaemonSynced, on: () => true, names: async () => ({}), retryMs: [20, 40], waitMs: 5000,
+    migrate: async (o) => { did.push('carry'); return (tries.length > 1 ? tries.shift()! : tries[0]!)(o) },
+    open: (which) => {
+      did.push(`open ${which}`)
+      const store = { onChange: () => () => {}, numberOf: () => 7, list: async () => ({ issues: [], total: 0 }) }
+      return { ctx: { which, store } as unknown as IssuesCtx, ready: broken-- > 0 ? Promise.reject(new Error('disco cheio')) : Promise.resolve(), close: async () => { did.push(`close ${which}`) } }
+    },
+    ...more,
+  })
+  const which = (): Promise<string> => travel.use(async (c) => (c as unknown as { which: string }).which)
+  return { travel, did, events, which, home }
+}
+
+describe('who asks', () => {
+  test('waits for the record of this start', async () => {
+    const r = rig([async () => { await wait(30); return done() }])
+    r.travel.start()
+    assert.equal(await r.which(), 'new')
+    await r.travel.dispose()
+    assert.deepEqual(r.did, ['carry', 'open new', 'close new'])
+    await assert.rejects(r.which(), { code: 'moving' })
+  })
+
+  test('is refused in words after a while, with how far it is, and gets it later', async () => {
+    let end!: () => void
+    const r = rig([async (o) => { o.onProgress!({ phase: 'build', done: 3, total: 9 }); await new Promise<void>((y) => { end = y }); return done() }], { waitMs: 20 })
+    r.travel.start()
+    await assert.rejects(r.which(), (e: { code: string; message: string }) => e.code === 'moving' && /^as issues estão sendo levadas .*\(3 de 9 neste passo\); nada foi feito\. Repita daqui a pouco$/.test(e.message))
+    end()
+    await wait(10)
+    assert.equal(await r.which(), 'new')
+    await r.travel.dispose()
+  })
+
+  test('today\'s record opens when it stopped before anything left, with the reason', async () => {
+    const r = rig([() => done({ use: 'old', phase: 'compare', stopped: { code: 'original-changed', issue: 'i_ab12cd3' } })])
+    r.travel.start()
+    assert.equal(await r.which(), 'today')
+    const s = r.travel.state()
+    assert.deepEqual([s.record, s.phase, s.stopped], ['today', 'compare', { code: 'original-changed', words: 'uma issue mudou enquanto era copiada', issue: 'i_ab12cd3', number: 7 }])
+    await r.travel.dispose()
+  })
+
+  test('with issues already carried, today\'s record is never opened, whatever the carrying could read', async () => {
+    const r = rig([() => done({ use: 'old', phase: 'gate', stopped: { code: 'EBUSY' } })], { retryMs: [] })
+    await fsIo.writeTextAtomic(join(r.home, 'issues-local', 'migracao', 'marca.json'), '{')
+    r.travel.start()
+    await assert.rejects(r.which(), (e: Error) => /próximo início/.test(e.message))
+    assert.deepEqual(r.did, ['carry'])
+    await r.travel.dispose()
+  })
+})
+
+describe('no record', () => {
+  test('tries again by itself with growing waits, until one opens', async () => {
+    const r = rig([() => cut(), () => cut(), () => done()])
+    r.travel.start()
+    await assert.rejects(r.which(), (e: Error) => /parou no meio: uma leitura ou gravação falhou \(EBUSY\).*tenta de novo sozinho em \d/.test(e.message))
+    for (let i = 0; i < 200 && r.travel.state().record === 'none'; i++) await wait(5)
+    assert.equal(await r.which(), 'new')
+    assert.equal(r.travel.state().stopped, undefined)
+    assert.deepEqual(r.did, ['carry', 'carry', 'carry', 'open new'])
+    await r.travel.dispose()
+  })
+
+  test('after the last wait it stops trying, and says it is for the next start', async () => {
+    const r = rig([() => cut()])
+    r.travel.start()
+    await wait(200)
+    assert.deepEqual(r.did, ['carry', 'carry', 'carry'])
+    assert.equal(r.travel.state().stopped!.next, undefined)
+    await assert.rejects(r.which(), (e: Error) => /tenta de novo sozinho no próximo início/.test(e.message))
+    await r.travel.dispose()
+  })
+
+  test('a record that does not open is closed and tried again, never left with nobody answered', async () => {
+    const r = rig([() => done()], { broken: 1 })
+    r.travel.start()
+    await assert.rejects(r.which(), (e: Error) => /o registro não abriu: disco cheio/.test(e.message))
+    for (let i = 0; i < 200 && r.travel.state().record === 'none'; i++) await wait(5)
+    assert.deepEqual(r.did, ['carry', 'open new', 'close new', 'carry', 'open new'])
+    await r.travel.dispose()
+  })
+
+  test('closed while it waits to try again, it does not', async () => {
+    const r = rig([() => cut()])
+    r.travel.start()
+    await assert.rejects(r.which())
+    await r.travel.dispose()
+    await wait(80)
+    assert.deepEqual(r.did, ['carry'])
+  })
+})
+
+test('the record is not closed under who is at work on it, and the answers reach the carrying', async () => {
+  const finding = { id: 'f1', where: { issue: 'i_ab12cd3', item: 'q4', field: 'answer' }, kind: 'token' }
+  let got: unknown
+  const r = rig([() => done({ use: 'old', phase: 'scan', stopped: { code: 'findings' }, findings: [finding, { ...finding, id: 'f2', where: { issue: 'w_ab12cd3', field: 'rules[0]' } }] }), (o) => { got = o.answers; return done() }])
+  r.travel.start()
+  let end!: () => void
+  const long = r.travel.use(async () => { await new Promise<void>((y) => { end = y }); r.did.push('worked') })
+  await wait(20)
+  assert.deepEqual(r.travel.state().findings, [
+    { id: 'f1', issue: 'i_ab12cd3', number: 7, item: 'q4', field: 'answer', kind: 'token', words: 'parece um token de acesso' },
+    { id: 'f2', workflow: 'w_ab12cd3', field: 'rules[0]', kind: 'token', words: 'parece um token de acesso' },
+  ])
+  assert.equal(r.travel.answer({ allow: ['f1'], hide: ['f1', 'f2'] }).moving, true)
+  assert.throws(() => r.travel.answer({ allow: ['f1'] }), { code: 'moving' })
+  await wait(20)
+  assert.deepEqual(r.did, ['carry', 'open today'])
+  end(); await long
+  assert.equal(await r.which(), 'new')
+  assert.deepEqual(r.did, ['carry', 'open today', 'worked', 'close today', 'carry', 'open new'])
+  assert.deepEqual(got, { allow: [], hide: ['f1', 'f2'] })
+  await r.travel.dispose()
+})
+
+test('the event says how far it is a few times a second at most, and the end always', async () => {
+  const r = rig([async (o) => { for (let i = 0; i <= 500; i++) { o.onProgress!({ phase: 'carry', done: i, total: 500 }); if (i % 5 === 0) await wait(1) } return done() }])
+  const from = Date.now()
+  r.travel.start()
+  await r.which()
+  await wait(450)
+  const most = Math.ceil((Date.now() - from) / 400) + 1
+  assert.ok(r.events.length >= 2 && r.events.length <= most, `${r.events.length} events, at most ${most}`)
+  assert.deepEqual(r.events.at(-1), { record: 'new', moving: false, phase: 'done', waiting: 0 })
+  await r.travel.dispose()
+})

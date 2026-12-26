@@ -18,11 +18,11 @@ import { createNotifier, type Notifier } from '../../extensions/issues/daemon/no
 import * as ops from '../../extensions/issues/daemon/ops.ts'
 import { ACTIVITY_LINES, DEFAULT_DESCRIPTION, PLAN_LEGEND, SECTION_LINES } from '../../extensions/issues/daemon/read-view.ts'
 import { ISSUE_REQUESTS, registerIssueRequests } from '../../extensions/issues/daemon/requests.ts'
-import { openIssuesStore } from '../../extensions/issues/daemon/store.ts'
 import { INSTRUCTIONS, inputOf, ISSUE_VERBS, registerIssueVerbs, SUMMARY } from '../../extensions/issues/daemon/verbs.ts'
 import { OUTLINE_HELP } from '../../extensions/issues/outline-rules.ts'
 import { ARGS, type IssueEvent } from '../../extensions/issues/schema.ts'
 import { blocking } from './issues-hold-fixture.ts'
+import { openIssuesStore } from './issues-record.ts'
 
 const homes: string[] = []
 after(async () => { for (const h of homes) await fsIo.rm(h) })

@@ -9,9 +9,9 @@ import type { VerbCaller, VerbContribution, VerbResult } from '../../src/daemon/
 import { fsIo } from '../../src/daemon/ext-io.ts'
 import type { SlotState } from '../../src/daemon/protocol.ts'
 import * as ops from '../../extensions/issues/daemon/ops.ts'
-import { openIssuesStore } from '../../extensions/issues/daemon/store.ts'
 import { inputOf, ISSUE_VERBS, registerIssueVerbs } from '../../extensions/issues/daemon/verbs.ts'
 import { IssueDocument, IssueEvent } from '../../extensions/issues/schema.ts'
+import { openIssuesStore, todayOnly } from './issues-record.ts'
 
 const homes: string[] = []
 after(async () => { for (const h of homes) await fsIo.rm(h) })
@@ -73,7 +73,7 @@ test('links, reads, changes and unlinks', async () => {
   assert.deepEqual((await ops.readActivity(ctx, { issue: 1, limit: 4 })).map((e) => e.act), ['unuse', 'edit-used', 'use', 'use'], 'one line per act')
 })
 
-test('an empty list stays out of items.json, so an older tether still opens the issue; read back, it is always a list', async () => {
+test('an empty list stays out of items.json, so an older tether still opens the issue; read back, it is always a list', todayOnly, async () => {
   const { store, call, openStore, home } = await bench()
   const id = (await store.list({})).issues[0]!.id
   const onDisk = async (): Promise<Record<string, any>> => JSON.parse(await readFile(join(home, 'issues', id, 'items.json'), 'utf8')) as Record<string, any>

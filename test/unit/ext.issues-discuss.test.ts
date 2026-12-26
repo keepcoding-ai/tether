@@ -11,9 +11,9 @@ import { fsIo } from '../../src/daemon/ext-io.ts'
 import type { SlotState } from '../../src/daemon/protocol.ts'
 import * as ops from '../../extensions/issues/daemon/ops.ts'
 import { ISSUE_REQUESTS } from '../../extensions/issues/daemon/requests.ts'
-import { openIssuesStore } from '../../extensions/issues/daemon/store.ts'
 import { citedQuestions, digestNote, settleNote, withQuestionNotes } from '../../extensions/issues/daemon/talk.ts'
 import { IssueError, issueUrl } from '../../extensions/issues/rules.ts'
+import { openIssuesStore } from './issues-record.ts'
 
 const homes: string[] = []
 after(async () => { for (const h of homes) await fsIo.rm(h) })

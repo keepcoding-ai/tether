@@ -11,7 +11,6 @@ import { join } from 'node:path'
 import { fsIo } from '../../src/daemon/ext-io.ts'
 import * as ops from '../../extensions/issues/daemon/ops.ts'
 import { ISSUE_REQUESTS } from '../../extensions/issues/daemon/requests.ts'
-import { openIssuesStore } from '../../extensions/issues/daemon/store.ts'
 import { ISSUE_VERBS } from '../../extensions/issues/daemon/verbs.ts'
 import { addDeliverables, applyBlock } from '../../extensions/issues/item-rules.ts'
 import { IssueError } from '../../extensions/issues/rules.ts'
@@ -23,6 +22,7 @@ import { IssuePane, type IssueHost } from '../../extensions/issues/renderer/issu
 import { PlanAccordion } from '../../extensions/issues/renderer/plan-view.ts'
 import { doc as page, FNode } from './issues-pane-rig.ts'
 import { ISSUE_ID, PERSON, Scene } from './issues-screen-fixture.ts'
+import { openIssuesStore, todayOnly } from './issues-record.ts'
 
 const homes: string[] = []
 after(async () => { for (const h of homes) await fsIo.rm(h) })
@@ -52,7 +52,7 @@ async function bench() {
 const events = (ctx: ops.IssuesCtx) => { const seen: Array<{ items?: Array<{ id: string; block?: true }>; rev: number }> = []; ctx.store.onChange((e) => seen.push(e)); return seen }
 
 describe('the block of an item', () => {
-  test('written, replaced and taken out to blocks/.removed/, one entry and one event each', async () => {
+  test('written, replaced and taken out to blocks/.removed/, one entry and one event each', todayOnly, async () => {
     const { ctx, id, dir } = await bench()
     const seen = events(ctx)
     const w = await ops.setBlock(ctx, ANA, { issue: id, item: 'p2', text: '# Desenho\n\ncorpo' })
@@ -126,7 +126,7 @@ describe('the block of an item', () => {
     await again.store.dispose()
   })
 
-  test('an items.json written before blocks existed still loads', async () => {
+  test('an items.json written before blocks existed still loads', todayOnly, async () => {
     const { home, ctx, id, dir } = await bench()
     await ctx.store.dispose()
     const text = await readFile(join(dir, 'items.json'), 'utf8')

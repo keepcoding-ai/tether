@@ -10,10 +10,10 @@ import { attachmentItem } from '../../app/shared/tether-url.ts'
 import { fsIo } from '../../src/daemon/ext-io.ts'
 import * as ops from '../../extensions/issues/daemon/ops.ts'
 import { ISSUE_REQUESTS } from '../../extensions/issues/daemon/requests.ts'
-import { openIssuesStore } from '../../extensions/issues/daemon/store.ts'
 import { ISSUE_VERBS } from '../../extensions/issues/daemon/verbs.ts'
 import { IssueError } from '../../extensions/issues/rules.ts'
 import { IssueAttachment, readArgs, type IssueEvent } from '../../extensions/issues/schema.ts'
+import { openIssuesStore, todayOnly } from './issues-record.ts'
 
 const homes: string[] = []
 const stores: Array<ops.IssuesCtx['store']> = []
@@ -60,7 +60,7 @@ async function bench() {
 }
 
 describe('the block of an attachment', () => {
-  test('written, replaced, read and taken out (kept apart), one entry and one event each', async () => {
+  test('written, replaced, read and taken out (kept apart), one entry and one event each', todayOnly, async () => {
     const b = await bench()
     await b.put('relatorio.pdf')
     assert.equal((await b.one('relatorio.pdf')).block, undefined)
@@ -90,7 +90,7 @@ describe('the block of an attachment', () => {
     assert.equal(b.events.length, 0)
   })
 
-  test('names from outside: none leaves the folder, meets an item\'s block or breaks the disk', async () => {
+  test('names from outside: none leaves the folder, meets an item\'s block or breaks the disk', todayOnly, async () => {
     const b = await bench()
     for (const bad of ['../x', '..\\x', 'a/b', '..', '', '.by.json', `C:\\x`, 'x'.repeat(201)]) {
       await assert.rejects(b.block(bad, 'x'), code('bad-name'), JSON.stringify(bad))
@@ -118,7 +118,7 @@ describe('the block of an attachment', () => {
     for (const f of onDisk) assert.match(f, /^[0-9a-f]{40}\.md$/)
   })
 
-  test('the list knows the blocks by one listing of their folder, with no look per attachment', async () => {
+  test('the list knows the blocks by one listing of their folder, with no look per attachment', todayOnly, async () => {
     const b = await bench()
     for (let i = 0; i < 5; i++) await b.put(`f${i}.txt`)
     await b.block('f2.txt', 'x')
@@ -173,7 +173,7 @@ describe('the mark of an attachment', () => {
 })
 
 describe('the file and what goes with it', () => {
-  test('detach takes the block and the mark along, and a new file of the same name starts clean', async () => {
+  test('detach takes the block and the mark along, and a new file of the same name starts clean', todayOnly, async () => {
     const b = await bench()
     await b.put('r.pdf', 'pronto')
     await b.block('r.pdf', 'antigo')
@@ -194,7 +194,7 @@ describe('the file and what goes with it', () => {
     assert.equal(await readFile(join(b.blocks, '.removed', both['r (2).pdf']!.block), 'utf8'), 'novo')
   })
 
-  test('a file taken away by hand leaves nothing to the next one of its name', async () => {
+  test('a file taken away by hand leaves nothing to the next one of its name', todayOnly, async () => {
     const b = await bench()
     await b.put('r.pdf', 'pronto')
     await b.block('r.pdf', 'antigo')
@@ -205,7 +205,7 @@ describe('the file and what goes with it', () => {
     assert.equal((await readdir(join(b.blocks, '.removed'))).length, 1)
   })
 
-  test('a file put there by hand has a block and a mark too, and still no author', async () => {
+  test('a file put there by hand has a block and a mark too, and still no author', todayOnly, async () => {
     const b = await bench()
     await mkdir(b.files, { recursive: true })
     await writeFile(join(b.files, 'a-mao.txt'), 'abc')
@@ -215,7 +215,7 @@ describe('the file and what goes with it', () => {
     assert.deepEqual([a.mark, a.block, a.by, a.byName], ['ok', true, undefined, undefined])
   })
 
-  test('a .by.json of before the marks still holds, and a mark keeps the author it had', async () => {
+  test('a .by.json of before the marks still holds, and a mark keeps the author it had', todayOnly, async () => {
     const b = await bench()
     await mkdir(b.files, { recursive: true })
     await writeFile(join(b.files, 'velho.txt'), 'abc')
@@ -243,7 +243,7 @@ describe('the id of an attachment: which file it is, beyond its name', () => {
   const write = (b: Awaited<ReturnType<typeof bench>>, fileId: string | undefined, text = 'x') =>
     ops.setBlock(b.ctx, GUGA, { issue: b.id, item: 'file:r.pdf', text, ...(fileId === undefined ? {} : { fileId }) })
 
-  test('an identical copy put back has another id; the mark and the block keep it; detach takes it along', async () => {
+  test('an identical copy put back has another id; the mark and the block keep it; detach takes it along', todayOnly, async () => {
     const b = await bench()
     const src = join(b.allBlocks, '..', 'origem.pdf')
     await writeFile(src, 'abc')
@@ -295,7 +295,7 @@ describe('the id of an attachment: which file it is, beyond its name', () => {
     assert.equal(await b.textOf('r.pdf'), undefined)
   })
 
-  test('an old .by.json and a file put by hand have no id, get none from a mark, and no reading writes', async () => {
+  test('an old .by.json and a file put by hand have no id, get none from a mark, and no reading writes', todayOnly, async () => {
     const b = await bench()
     await mkdir(b.files, { recursive: true })
     await writeFile(join(b.files, 'r.pdf'), 'abc')

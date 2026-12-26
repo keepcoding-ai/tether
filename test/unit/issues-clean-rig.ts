@@ -12,8 +12,8 @@ import type { SlotState } from '../../src/daemon/protocol.ts'
 import { createCleaner, type CleanerOptions } from '../../extensions/issues/daemon/clean-run.ts'
 import { createNotifier } from '../../extensions/issues/daemon/notify.ts'
 import * as ops from '../../extensions/issues/daemon/ops.ts'
-import { openIssuesStore } from '../../extensions/issues/daemon/store.ts'
 import { registerIssueVerbs } from '../../extensions/issues/daemon/verbs.ts'
+import { openIssuesStore } from './issues-record.ts'
 
 export const win = process.platform === 'win32'
 export const box = await fs.mkdtemp(join(realpathSync.native(tmpdir()), 'tether-clean-verb-'))

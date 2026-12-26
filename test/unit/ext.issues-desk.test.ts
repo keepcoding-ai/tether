@@ -9,9 +9,9 @@ import { fsIo } from '../../src/daemon/ext-io.ts'
 import type { DeskMap, SlotState } from '../../src/daemon/protocol.ts'
 import { createNotifier, type DeliveryPort } from '../../extensions/issues/daemon/notify.ts'
 import * as ops from '../../extensions/issues/daemon/ops.ts'
-import { openIssuesStore } from '../../extensions/issues/daemon/store.ts'
 import { IssueError } from '../../extensions/issues/rules.ts'
 import { ISSUE_VERBS } from '../../extensions/issues/daemon/verbs.ts'
+import { openIssuesStore } from './issues-record.ts'
 
 const homes: string[] = []
 after(async () => { for (const h of homes) await fsIo.rm(h) })

@@ -12,12 +12,11 @@ import type { DeliveryMessage, DeliveryReceipt } from '../../src/daemon/door/typ
 import type { SlotState } from '../../src/daemon/protocol.ts'
 import { createNotifier, type DeliveryPort } from '../../extensions/issues/daemon/notify.ts'
 import * as ops from '../../extensions/issues/daemon/ops.ts'
-import { openIssuesStore } from '../../extensions/issues/daemon/store.ts'
 import { ISSUE_VERBS } from '../../extensions/issues/daemon/verbs.ts'
-import { openWorkflows } from '../../extensions/issues/daemon/workflows.ts'
 import { IssueError } from '../../extensions/issues/rules.ts'
 import { ARGS, ItemsDoc, Wf } from '../../extensions/issues/schema.ts'
 import { diffFromBase, parseRules, parseWf, wfText } from '../../extensions/issues/workflow-rules.ts'
+import { openIssuesStore, openWorkflows, todayOnly } from './issues-record.ts'
 
 const homes: string[] = []
 after(async () => { for (const h of homes) await fsIo.rm(h) })
@@ -159,7 +158,7 @@ describe('shared workflows', () => {
     assert.match(read.text!, new RegExp(`tether://workflow/${(a.data.workflow as { id: string }).id}`))
     await assert.rejects(wf(ANA, { op: 'read', shared: 'nao existe' }), code('no-workflow', /op list/))
   })
-  test('remove moves the file to .removed, never deletes; the issue keeps its rules and the read says the model is gone', async () => {
+  test('remove moves the file to .removed, never deletes; the issue keeps its rules and the read says the model is gone', todayOnly, async () => {
     const { open, wf, doc, ctx, home } = await bench()
     const s = await open('Deploy')
     const saved = await wf(ANA, { op: 'save', text: DEPLOY })
@@ -256,7 +255,7 @@ describe('apply with merge (Juntar)', () => {
     const { wf } = await bench()
     await assert.rejects(wf(ANA, { op: 'list', merge: true }), code('bad-arg', /merge só vale em apply/))
   })
-  test('a file written with one string as origin still reads as a one-item list', async () => {
+  test('a file written with one string as origin still reads as a one-item list', todayOnly, async () => {
     const { open, wf, doc, ctx } = await bench()
     const s = await open('Deploy')
     await wf(ANA, { op: 'save', text: DEPLOY })
@@ -398,7 +397,7 @@ describe('the pad: uses, bring, rename, duplicate', () => {
     assert.match(r.text!, /Deploy .* · 2 em uso/)
     assert.equal(reads.closed, before, 'list of workflows did not touch closed.json')
   })
-  test('uses: the open ones with what each copy added and took, and the count of closed ones read from disk only now', async () => {
+  test('uses: the open ones with what each copy added and took, and the count of closed ones read from disk only now', todayOnly, async () => {
     const { open, wf, ctx, reads } = await bench()
     const m = idOf(await wf(ANA, { op: 'save', text: DEPLOY }))
     const a = await open('A'); const b = await open('B'); const c = await open('C')

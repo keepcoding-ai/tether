@@ -9,10 +9,10 @@ import { fsIo } from '../../src/daemon/ext-io.ts'
 import type { SlotState } from '../../src/daemon/protocol.ts'
 import { createNotifier } from '../../extensions/issues/daemon/notify.ts'
 import * as ops from '../../extensions/issues/daemon/ops.ts'
-import { openIssuesStore } from '../../extensions/issues/daemon/store.ts'
 import type { Channel } from '../../extensions/channels/rules.ts'
 import type { Workflows } from '../../extensions/issues/daemon/workflows.ts'
 import { addAndDeliver } from './issues-pass-rig.ts'
+import { openIssuesStore } from './issues-record.ts'
 
 const homes: string[] = []
 const stores: ReturnType<typeof openIssuesStore>[] = []

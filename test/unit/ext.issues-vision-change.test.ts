@@ -2,7 +2,7 @@
 // it is made, what it keeps on disk, when it goes, who sees it or puts the vision back, and what the screen and the agents read of it.
 import { after, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile } from 'node:fs/promises'
+import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parseFrontmatter, stringifyFrontmatter } from '../../app/shared/records/frontmatter.ts'
@@ -12,12 +12,12 @@ import type { SlotState } from '../../src/daemon/protocol.ts'
 import { createNotifier } from '../../extensions/issues/daemon/notify.ts'
 import * as ops from '../../extensions/issues/daemon/ops.ts'
 import { registerIssueRequests } from '../../extensions/issues/daemon/requests.ts'
-import { openIssuesStore } from '../../extensions/issues/daemon/store.ts'
 import { registerIssueVerbs } from '../../extensions/issues/daemon/verbs.ts'
 import { IssueError, openIssue } from '../../extensions/issues/rules.ts'
 import { issueFrontMatter, readIssue, type Issue, type IssueDocument, type IssueEvent } from '../../extensions/issues/schema.ts'
 import { IssuesClient } from '../../extensions/issues/renderer/client.ts'
 import { readVision, visionText } from '../../extensions/issues/vision-rules.ts'
+import { openIssuesStore, textOnDisk } from './issues-record.ts'
 
 const homes: string[] = []
 after(async () => { for (const h of homes) await fsIo.rm(h) })
@@ -60,7 +60,7 @@ async function bench(create: Record<string, unknown> = { vision: VISION, descrip
   const at = async (): Promise<string> => (await read()).visionChange!.at
   const acts = async () => (await ctx.store.activity(ID)).map((e) => `${e.act}: ${e.text}`)
   await ok('create', { title: 'A', ...create })
-  return { ctx, open, call, ok, set, client, read, at, acts, events, delivered, notifier, file: () => readFile(join(home, 'issues', ID, 'ISSUE.md'), 'utf8'), items: () => readFile(join(home, 'issues', ID, 'items.json'), 'utf8') }
+  return { ctx, open, call, ok, set, client, read, at, acts, events, delivered, notifier, file: () => textOnDisk(home, ID, 'issue'), items: () => textOnDisk(home, ID, 'items') }
 }
 
 describe('when the mark is made', () => {

@@ -10,11 +10,11 @@ import { join } from 'node:path'
 import { fsIo } from '../../src/daemon/ext-io.ts'
 import * as ops from '../../extensions/issues/daemon/ops.ts'
 import { ISSUE_REQUESTS } from '../../extensions/issues/daemon/requests.ts'
-import { openIssuesStore } from '../../extensions/issues/daemon/store.ts'
 import { ISSUE_VERBS } from '../../extensions/issues/daemon/verbs.ts'
 import { IssueError } from '../../extensions/issues/rules.ts'
 import { ready } from './issues-pass-rig.ts'
 import { IssueEvent, readArgs, type ArgsOf } from '../../extensions/issues/schema.ts'
+import { openIssuesStore, todayOnly } from './issues-record.ts'
 
 const homes: string[] = []
 const stores: Array<ops.IssuesCtx['store']> = []
@@ -168,7 +168,7 @@ describe('the delivery in the summary', () => {
     assert.deepEqual([r.summary.delivered, r.summary.delivery], [1, undefined])
   })
 
-  test('an index written before the field (shape 3) has its issues, open and closed, read again once', async () => {
+  test('an index written before the field (shape 3) has its issues, open and closed, read again once', todayOnly, async () => {
     const b = await bench()
     await b.give({ item: 'd1' })
     const closed = (await ops.createIssue(b.ctx, ANA, { title: 'Outra' })).summary.id

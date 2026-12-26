@@ -8,10 +8,9 @@ import { after, beforeEach, describe, test } from 'node:test'
 import { fsIo } from '../../src/daemon/ext-io.ts'
 import type * as ops from '../../extensions/issues/daemon/ops.ts'
 import { createNotifier } from '../../extensions/issues/daemon/notify.ts'
-import { openIssuesStore } from '../../extensions/issues/daemon/store.ts'
-import { openWorkflows } from '../../extensions/issues/daemon/workflows.ts'
 import { ISSUE_VERBS, registerIssueVerbs } from '../../extensions/issues/daemon/verbs.ts'
 import { assertRefused, codeOf, data, doorFor, failsClosed, sweep, type Gated } from './not-proven-rig.ts'
+import { openIssuesStore, openWorkflows } from './issues-record.ts'
 
 const A = 'a1', B = 'b1'
 const NAMES: Record<string, string> = { a1: 'ana', b1: 'bia' }

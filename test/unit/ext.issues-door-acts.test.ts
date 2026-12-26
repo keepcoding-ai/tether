@@ -13,9 +13,9 @@ import type { SlotState } from '../../src/daemon/protocol.ts'
 import { doorOver } from '../../extensions/issues/daemon.ts'
 import { createNotifier, type DeliveryPort } from '../../extensions/issues/daemon/notify.ts'
 import * as ops from '../../extensions/issues/daemon/ops.ts'
-import { openIssuesStore } from '../../extensions/issues/daemon/store.ts'
 import { IssueError } from '../../extensions/issues/rules.ts'
 import { addAndDeliver, ready } from './issues-pass-rig.ts'
+import { openIssuesStore } from './issues-record.ts'
 
 const homes: string[] = []
 after(async () => { for (const h of homes) await fsIo.rm(h) })
