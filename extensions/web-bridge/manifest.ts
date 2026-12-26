@@ -7,6 +7,7 @@
 // start. C3 hands the MCP to the agents; C4 is the status icon on the top bar (`contributes.status`: the brand's
 // monogram, grey/normal/busy/amber/red per design §5, the popover with the browsers, the agents and the controls).
 // Ids never change.
+import { inputOf } from '../command-input.ts'
 import type { ExtensionManifest } from '../types.ts'
 import { BRAND } from '../../app/shared/brand.ts'
 
@@ -29,7 +30,9 @@ export const manifest: ExtensionManifest = {
       evaluate: { type: 'string', default: 'own-tabs', enum: ['own-tabs', 'all', 'off'], enumLabels: ['Só nas abas do agente', 'Em qualquer aba', 'Em nenhuma'], title: 'Onde um agente pode rodar código na página (evaluate)', description: 'Só nas abas do próprio agente, em qualquer aba, ou em nenhuma.', order: 3, houseEffect: 'It decides where every agent of the house can run code in the person\'s own browser; "all" takes in the tabs she is using, with her accounts.' },
     },
     commands: [
-      { command: 'web-bridge.install', title: `Instalar ${BRIDGE_NAME}…`, category: BRIDGE_NAME, icon: 'globe-simple', scope: 'house' },
+      { command: 'web-bridge.install', title: `Instalar ${BRIDGE_NAME}…`, category: BRIDGE_NAME, icon: 'globe-simple', scope: 'house',
+        description: 'Use it to prepare the extension that lets agents use the tabs of the person\'s own browser. It answers the folder and what is left for the person to do in the browser; nothing opens.',
+        input: inputOf(['browser'], { browser: { type: 'string', minLength: 1, description: 'The id of the browser ("chrome", "edge", "brave"); a wrong one is answered with the ids there are.' } }) },
     ],
     menus: {
       app: [
