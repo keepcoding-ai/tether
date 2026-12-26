@@ -63,6 +63,7 @@ export const sendVerb: VerbDef = {
     const raw = optFlag(args, 'raw')
     const { paneId } = commanded(deps, caller, guia, 'send')
     const target = await awakeTarget(deps, paneId, 'send')
+    commanded(deps, caller, paneId, 'send') // the wait has no deadline: the pane may have changed hands, or `send` been turned off
     const conductor = conductorFor(target, 'send', caller)
     const ctx = buildContext(deps, caller.slotId, target)
     // The notices read this: a `done` that comes from the core's silence heuristic after a send that left the text in the box

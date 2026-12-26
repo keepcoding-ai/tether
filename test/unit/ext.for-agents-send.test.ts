@@ -16,6 +16,8 @@ describe('for-agents: send with the envelope (X5)', () => {
   let unregister: { dispose(): void }
   let path: 'inside' | 'terminal' | 'wait'
   let hand: 'owner' | 'user'
+  let commander: string
+  let inventory: Record<string, unknown>
   let detected: Detected
   let sendImpl: (text: string) => Promise<void>
   let typed: string[]
@@ -50,8 +52,8 @@ describe('for-agents: send with the envelope (X5)', () => {
     },
     store: ownersOnly({
       panesOf: () => new Set([PANE]),
-      effectiveOf: () => ({ commander: OWNER, via: 'pane', hand }),
-      inventoryOf: () => ({}),
+      effectiveOf: () => ({ commander, via: 'pane', hand }),
+      inventoryOf: () => inventory,
       recordLast: async () => ({}),
       beginSend: () => (failed: boolean) => { outcomes.push(failed) },
     }),
@@ -61,7 +63,7 @@ describe('for-agents: send with the envelope (X5)', () => {
   } as unknown as VerbDeps
 
   // verbs.ts turns a thrown refusal into the error result; the test does the same.
-  const run = (): Promise<VerbResult> => sendVerb.run(deps, caller, { guia: PANE, text: 'olá' }).catch(failOf)
+  const run = (args: Record<string, unknown> = {}): Promise<VerbResult> => sendVerb.run(deps, caller, { guia: PANE, text: 'olá', ...args }).catch(failOf)
   const codeOf = (r: { data?: unknown }): unknown => (r.data as { error?: string } | undefined)?.error
 
   before(() => {
@@ -76,7 +78,7 @@ describe('for-agents: send with the envelope (X5)', () => {
   })
   beforeEach(() => {
     slot.kind = 'soul'
-    path = 'terminal'; hand = 'owner'; detected = { state: 'idle' }; typed = []; delivered = []; logs = []; outcomes = []
+    path = 'terminal'; hand = 'owner'; commander = OWNER; inventory = {}; detected = { state: 'idle' }; typed = []; delivered = []; logs = []; outcomes = []
     sendImpl = async () => {}
     awakeImpl = async (id) => (id === PANE ? slot : undefined)
     receipt = { id: 'm_x', slotId: PANE, state: 'typed', at: '' }
@@ -185,6 +187,23 @@ describe('for-agents: send with the envelope (X5)', () => {
     awakeImpl = async () => ({ ...slot, status: 'unconfirmed' })
     const r = await run()
     assert.equal(codeOf(r), 'unconfirmed')
+    assert.deepEqual([typed.length, delivered.length], [0, 0])
+  })
+
+  for (const raw of [false, true]) {
+    for (const way of ['inside', 'terminal', 'wait'] as const) {
+      test(`the pane is given to another owner while it resumes (${raw ? 'raw' : 'envelope'}, path ${way}): not-commanded, nothing goes`, async () => {
+        path = way
+        awakeImpl = async () => { commander = 'owner2'; return slot }
+        assert.equal(codeOf(await run({ raw })), 'not-commanded')
+        assert.deepEqual([typed.length, delivered.length, outcomes.length], [0, 0, 0])
+      })
+    }
+  }
+
+  test('`send` is turned off while the pane resumes: off, nothing goes', async () => {
+    awakeImpl = async () => { inventory = { pane: { send: false } }; return slot }
+    assert.equal(codeOf(await run()), 'off')
     assert.deepEqual([typed.length, delivered.length], [0, 0])
   })
 })
