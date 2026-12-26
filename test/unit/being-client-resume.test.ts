@@ -16,9 +16,16 @@ type Client = { start(): Promise<unknown>; stop(): void; call(name: string, args
 // By URL: the client is plain JavaScript, with no types of its own.
 const { BeingClient } = await import(new URL('../../clients/being/being-client.mjs', import.meta.url).href) as { BeingClient: new (o: Json) => Client }
 
-const until = (cond: () => boolean, what: string): Promise<void> => waitUntil(cond, 5000, what)
+/** Long limit: the client and the server wait on files, and a disk reset holds writes for about 13 s. */
+const DISK_MS = 60_000
+const until = (cond: () => boolean, what: string): Promise<void> => waitUntil(cond, DISK_MS, what)
 /** Fails instead of hanging the file when a call never ends. */
-const soon = <T>(p: Promise<T>): Promise<T> => Promise.race([p, sleep(5000).then(() => assert.fail('the call never ended'))])
+const soon = <T>(p: Promise<T>): Promise<T> => {
+  let timer: NodeJS.Timeout | undefined
+  const late = new Promise<void>((resolve) => { timer = setTimeout(resolve, DISK_MS) }).then(() => assert.fail('the call never ended'))
+  // Cleared, so the limit does not hold the process after the call ends.
+  return Promise.race([p, late]).finally(() => clearTimeout(timer))
+}
 const isUnknown = (e: Json): boolean => { assert.equal(e.code, 'call-outcome-unknown'); return true }
 
 /** What the tests reach inside the server. */
