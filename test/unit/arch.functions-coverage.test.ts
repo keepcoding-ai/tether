@@ -93,12 +93,9 @@ const COMMANDS = listed([
     for-agents.take for-agents.return for-agents.keep for-agents.pause for-agents.resume for-agents.go-to-owner for-agents.inventory for-agents.direct`],
   ['covered: agents.revoke', 'for-agents.revoke'],
   ['deliberate: it takes every pane the person holds; there is nothing to choose', 'for-agents.return-all'],
-  ['gap: only the active note opens its preview or its source', 'markdown.preview markdown.preview.side markdown.source'],
-  ['gap: only the active note is saved at once; command.note.write saves what it writes', 'note.save'],
   ['covered: command.note.prefs', `
     note.minimap note.minimap.reset note.line-numbers note.line-numbers.reset note.word-wrap note.word-wrap.reset note.big-headings note.fit-narrow
     note.collapse-frontmatter note.prefs.reset note.outline.dock`],
-  ['gap: only the active note changes its mode', 'note.mode.raw note.mode.formatted note.mode.rich note.mode.cycle'],
   ['deliberate: it moves the person inside the editor she is in; command.note.read gives the text', 'note.outline note.find note.find.next note.find.prev'],
   ['covered: command.note.open, command.explorer.new-pane; the box is for the person', 'palette.quick-open quick-actions.open'],
   ['deliberate: how the one Regency panel in view shows itself', 'regency.immersion regency.fold-all regency.unfold-all regency.one-open'],
