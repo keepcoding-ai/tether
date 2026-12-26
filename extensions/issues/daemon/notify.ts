@@ -8,7 +8,7 @@ import { createKeyedQueue } from '../../../app/shared/records/keyed-queue.ts'
 import type { DeliveryAbout, DeliveryMessage, DoorDelivery } from '../../../src/daemon/door/types.ts'
 import { noticesOf, type NoticeFacts } from '../rules.ts'
 import type { ActivityEntry, Issue } from '../schema.ts'
-import { issueNo } from '../words.ts'
+import { issueNo, issueThe } from '../words.ts'
 
 export type DeliveryPort = Pick<DoorDelivery, 'deliver' | 'pending' | 'cancel'>
 
@@ -75,7 +75,7 @@ export function createNotifier(delivery: DeliveryPort, log: (msg: string) => voi
 
   async function send(slot: string, fresh: readonly string[], issues: readonly About[]): Promise<void> {
     const ids = issues.map((i) => i.id)
-    const ofIt = (): string => (issues.length === 1 ? `da ${issueNo(issues[0]!.number)} (${ids[0]})` : `de ${issues.length} issues`)
+    const ofIt = (): string => (issues.length === 1 ? `da ${issues[0]!.number > 0 ? `${issueNo(issues[0]!.number)} (${ids[0]})` : issueThe(issues[0]!)}` : `de ${issues.length} issues`)
     let all = joined(undefined, fresh, ids)
     try {
       all = joined(takeBack(slot), fresh, ids)

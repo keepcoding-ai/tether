@@ -6,6 +6,7 @@ import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import * as ops from '../../extensions/issues/daemon/ops.ts'
 import { tellArrived } from '../../extensions/issues/daemon/arrived.ts'
+import { createNotifier } from '../../extensions/issues/daemon/notify.ts'
 import { bring, place, slot, type Place } from './issues-two-rig.ts'
 
 const ANA = { id: 'a1', name: 'ana' }
@@ -199,4 +200,14 @@ describe('what arrived from another machine', () => {
     await ops.setProperties(b.ctx, GUGA, { issue: id, owner: '' }); await bring(a, b)
     assert.deepEqual(on(), [true, false])
   })
+})
+
+test('the log of a notice that failed names the issue by its number and id, or by its id alone while it has no number', async () => {
+  const logs: string[] = []
+  const n = createNotifier({ deliver: async () => { throw new Error('caiu') }, pending: () => [], cancel: () => false }, (m) => logs.push(m))
+  await n.say('a1', ['x'], { id: 'i_abc1234', number: 7 })
+  await n.say('a2', ['x'], { id: 'i_abc1234', number: 0 })
+  assert.match(logs[0]!, /o aviso da #7 \(i_abc1234\) ao painel a1 falhou/)
+  assert.match(logs[1]!, /o aviso da issue i_abc1234 \(sem número ainda\) ao painel a2/)
+  assert.equal(n.owes('a1'), true)
 })
