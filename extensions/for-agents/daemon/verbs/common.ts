@@ -13,6 +13,7 @@ import { ownerName } from '../owner.ts'
 import type { OwnershipStore } from '../ownership.ts'
 import type { PendingCommands } from './command.ts'
 import type { SleepBridge } from './hibernate.ts'
+import type { Openings } from '../opening.ts'
 import type { WithYou } from '../with-you.ts'
 
 export type VerbApi = Pick<TetherDaemon, 'slots' | 'desks' | 'delivery' | 'attention' | 'objects' | 'agents' | 'profiles' | 'io' | 'home' | 'log' | 'events' | 'requests' | 'context'> & Partial<Pick<TetherDaemon, 'reach'>>
@@ -25,6 +26,8 @@ export interface VerbDeps {
   pending: PendingCommands
   /** The bridge to the app's sleep of panes (hibernate). */
   sleep: SleepBridge
+  /** The panes whose prompt was not seen yet (`agents open`); absent in tests that do not build it. */
+  openings?: Openings
   /** The pane that stays with the person (`agents request`); absent in tests that do not build it. */
   withYou?: WithYou
 }
@@ -209,6 +212,11 @@ export function conductorFor(target: ConductorTarget, act: ConductorAct): Conduc
   const c = conductorRegistry.pick(target, act)
   if (!c) refuse('unsupported', `o condutor desta guia não faz ${act}`)
   return c
+}
+
+/** Before typing a text and its Enter into a pane: one whose prompt was not seen yet would take them as the answer to a question of its agent. */
+export function refuseWhileOpening(deps: VerbDeps, paneId: string): void {
+  if (deps.openings?.has(paneId)) refuse('busy', `a guia ${paneName(deps, paneId)} ainda está abrindo e o prompt do agente não apareceu; nada foi digitado. Veja a tela com agents_read_screen; se for uma pergunta, responda com agents_keys`)
 }
 
 /** Records the last act on the pane (the pad's line); a failure of the record never fails the verb. */

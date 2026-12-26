@@ -16,7 +16,7 @@ import { buildContext, type ContextDeps } from '../context.ts'
 import { SYSTEM_FROM } from '../notices.ts'
 import { ownerIsThere } from '../owner.ts'
 import { ReturnWatch, realClock, returnBody, trimToEcho, type ReturnClock, type ReturnResult } from './command-return.ts'
-import { awakeTarget, ok, commanded, optString, outside, ownPaneOf, refuse, touch, wantString, GUIA_PROP, targetOf, type VerbDef, type VerbDeps } from './common.ts'
+import { awakeTarget, ok, commanded, optString, outside, ownPaneOf, refuse, refuseWhileOpening, touch, wantString, GUIA_PROP, targetOf, type VerbDef, type VerbDeps } from './common.ts'
 
 const GIVE_UP_MS = 5 * 60_000
 const POLL_MS = 500
@@ -170,6 +170,7 @@ export class PendingCommands {
         // On a Claude pane the tether's own leftover in the box does not hold (the conductor clears it); a draft of the person does.
         const claude = isClaudePane(paneId, deps)
         next.heldBy = busy ? (delegating ? backgroundHold(paneId, slot.backgroundAgents) : 'turno busy')
+          : deps.openings?.has(paneId) ? 'o prompt do agente ainda não apareceu'
           : deps.gate.check(paneId, next.owner) !== undefined ? 'pessoa na guia'
             : !deps.api.delivery.quiet(paneId, claude ? { ignoreDirty: true } : undefined) ? 'avisos do tether na caixa' : undefined
         const draft: { note?: string } = {}
@@ -302,6 +303,7 @@ export async function issueCommand(deps: VerbDeps, caller: VerbCaller, resolved:
     outside(deps, () => deps.pending.add(paneId, caller.slotId, name, extra, true))
     return ok(`Comando ${name} na fila da guia; vai quando o turno dela acabar e a pessoa estiver quieta, e o resultado volta como aviso.`, { deferred: true, return: true })
   }
+  refuseWhileOpening(deps, paneId)
   const r = await runCommand(deps, caller.slotId, paneId, name, extra)
   touch(deps, paneId, caller.slotId, 'command')
   const notRun = settle(deps, paneId, name, r, isClaudePane(paneId, deps))
