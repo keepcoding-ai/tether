@@ -295,7 +295,8 @@ describe('the route of a being', () => {
     const base = `http://127.0.0.1:${await host.listen()}`
     host.grant('s1', 'pane-key', { create: () => { throw new Error('not asked for') } })
     const body = JSON.stringify({ nonce: newNonce() })
-    for (const headers of [{}, { authorization: 'Bearer pane-key' }]) {
+    const variants: Record<string, string>[] = [{}, { authorization: 'Bearer pane-key' }]
+    for (const headers of variants) {
       const r = await ask(base, 's1', body, { headers })
       assert.deepEqual([r.status, r.text], [401, ''])
       assert.ok(r.headers.includes('www-authenticate'))

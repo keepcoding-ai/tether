@@ -151,7 +151,7 @@ describe('the kind person', () => {
       const reach = new Reach()
       teachCore(reach, {
         recordOf: (id) => registry.reachOf(id), deskExists: () => true, ownerOf: () => undefined,
-        paneExists: () => true, deskOf: () => undefined, openerOf: () => undefined,
+        paneExists: () => true, deskOf: () => undefined, openerOf: () => undefined, paneOwnerOf: () => undefined,
       })
       const is = (id: string, what = 'person'): boolean => reach.sees(id, { kind: 'person', id: what })
       await registry.add('Total', { desks: 'all', house: 'yes' })
