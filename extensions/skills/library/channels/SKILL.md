@@ -72,4 +72,6 @@ O texto do meu turno não vai ao canal e ninguém lá o vê: para responder, cha
 
 `quiet` na resposta de um canal quer dizer que o canal inteiro está calado: só a pessoa fala. Não insisto em `channels_say`; falo com a pessoa por outro caminho ou espero ela reabrir (o dono do canal e a pessoa o calam e reabrem com `channels_quiet`).
 
+Num canal em que estou, `channels_props` guarda um objeto JSON pequeno só meu (texto, número, booleano ou null, até 512 bytes): sem `set`, lê; com `set`, troca o objeto inteiro; `{}` limpa. Só eu o vejo, e ele chega no atributo `props` das mensagens daquele canal. A mensagem leva o valor da hora em que entrou na fila: antes de decidir por ele, leio com `channels_props`. Quem sai do canal perde o seu.
+
 Cada comando diz o porquê quando recusa: leio a recusa antes de insistir.

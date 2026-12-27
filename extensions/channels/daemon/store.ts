@@ -4,6 +4,7 @@
 //   <home>/channels/index.json           { version: 1, channels }   atomic, rewritten only when the structure changes
 //   <home>/channels/<channelId>/000001.jsonl   lines 1..500; 000002.jsonl lines 501..1000, and so on
 //   <home>/channels/<channelId>/audience.json  { version: 1, members: { <agent>: [[lo, hi], ...] } }   the closed windows
+//   <home>/channels/<channelId>/props.json     { version: 1, members: { <agent>: { since, props } } }   each member's own object (../props.ts), never in the index (it goes whole to the app)
 //   <home>/channels/<channelId>/rounds/<seq>.json   one round of a broadcast (broadcast.ts `Round`), never in the index
 //   <home>/channels/<channelId>/rounds/open.json    { version: 1, open: [seq, ...] }   the rounds still open, read at start
 //
@@ -30,6 +31,7 @@ import type { DaemonIo } from '../../../src/daemon/ext-api.ts'
 import { isBeingId } from '../../../src/daemon/beings/id.ts'
 import { FILES_DIR } from '../attachments.ts'
 import type { Round } from '../broadcast.ts'
+import { propsFileSchema, type MemberProps, type PropsFile } from '../props.ts'
 import {
   addSpan, AMEND_WINDOW, endsOwnership, foldAmends, hears, isOutOfReserve, isRoomName, lineVisibleTo, POLLS_CLOSED_KEPT, windowsOf, type AgentId, type Channel, type ChannelId, type ChannelOwner, type Line, type Member, type NameBy, type OpenPoll, type Span, type Viewer, type Who,
   USER, deskChannelId,
@@ -238,6 +240,10 @@ export interface ChannelStore {
    * `Member.from`, what rules.ts `visibleTo` needs. Read once and kept like a tail. Never written in place: a window closing replaces the object.
    */
   audience(id: ChannelId): Promise<Readonly<Record<AgentId, readonly Span[]>>>
+  /** The member's own object (../props.ts); `{}` when it kept none. Read once and kept like a tail. */
+  readProps(id: ChannelId, agent: AgentId): Promise<Done<{ props: MemberProps }>>
+  /** Replaces the member's object whole; an empty one takes it away. It goes when the member does, and stays while the channel is closed. */
+  setProps(id: ChannelId, agent: AgentId, props: MemberProps): Promise<Done<{ props: MemberProps }>>
   /** The channel's folder of files (attachments): `<home>/channels/<id>/files`, made when the first file comes. */
   filesDir(id: ChannelId): string
   /** One round of a broadcast as its file keeps it; undefined when there is none (or it is unreadable). */
@@ -266,6 +272,7 @@ interface AudienceFile {
 }
 const AUDIENCE_VERSION = 1
 const AUDIENCE_FILE = 'audience.json'
+const PROPS_FILE = 'props.json'
 const ROUNDS_DIR = 'rounds'
 const ROUNDS_VERSION = 1
 
@@ -529,6 +536,49 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
     })
   }
 
+  // ---- the members' own objects ----
+  /** Map order is the use order, as `tails`; at most `tailChannels`. */
+  const propsOf = new Map<ChannelId, PropsFile['members']>()
+  const keepProps = (id: ChannelId, members: PropsFile['members']): void => {
+    propsOf.delete(id)
+    propsOf.set(id, members)
+    while (propsOf.size > tailChannels) propsOf.delete(propsOf.keys().next().value as ChannelId)
+  }
+
+  /** The channel's props.json: from memory, or read once. Inside the lane. */
+  async function loadProps(id: ChannelId): Promise<PropsFile['members']> {
+    let members = propsOf.get(id)
+    if (!members) {
+      const path = `${dirOf(id)}/${PROPS_FILE}`
+      const text = await io.tryReadText(path)
+      members = {}
+      if (text !== undefined) {
+        try {
+          members = propsFileSchema.parse(JSON.parse(text)).members
+        } catch {
+          const aside = `${path}.unreadable-${now().getTime()}`
+          log(`${id}/${PROPS_FILE} unreadable; kept as ${aside}`)
+          await io.rename(path, aside)
+        }
+      }
+    }
+    keepProps(id, members)
+    return members
+  }
+
+  /** Writes the file with `agent`'s object replaced, or without it. Inside the lane. */
+  async function writeProps(id: ChannelId, agent: AgentId, entry: PropsFile['members'][string] | undefined): Promise<void> {
+    const { [agent]: had, ...rest } = await loadProps(id)
+    if (!had && !entry) return
+    const next = entry ? { ...rest, [agent]: entry } : rest
+    await io.writeTextAtomic(`${dirOf(id)}/${PROPS_FILE}`, JSON.stringify({ version: 1, members: next } satisfies PropsFile))
+    keepProps(id, next)
+  }
+
+  /** The object of one that is no member any more. A failure only leaves it on disk, where its `since` keeps it unread. */
+  const dropProps = (id: ChannelId, agent: AgentId): Promise<void> =>
+    lane(id, () => writeProps(id, agent, undefined)).catch((e: unknown) => log(`${id}/${PROPS_FILE}: ${agent} not taken out: ${(e as Error).message}`))
+
   // ---- structure ----
   const need = (id: ChannelId): Channel | undefined => channels.get(id)
   const failure = (error: StoreError): Failure => ({ ok: false, error })
@@ -646,6 +696,7 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
       if (!Object.hasOwn(ch.members, agent)) return failure('not-member')
       const endedOwner = drop(ch, agent, 'left')
       await persist()
+      await dropProps(id, agent)
       return { ok: true, channel: ch, endedOwner }
     },
 
@@ -658,6 +709,7 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
       const endedOwner = drop(ch, agent, 'removed')
       ch.removed = [...(ch.removed ?? []).filter((a) => a !== agent), agent]
       await persist()
+      await dropProps(id, agent)
       return { ok: true, channel: ch, endedOwner }
     },
 
@@ -670,6 +722,7 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
         if (Object.hasOwn(ch.members, agent)) out.push({ channel: ch, endedOwner: drop(ch, agent, 'forgotten') })
       }
       if (out.length) await persist()
+      for (const { channel: { id } } of out) await dropProps(id, agent)
       return out
     },
 
@@ -1230,6 +1283,27 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
     audience: (id) => lane(id, () => readAudience(id)),
 
     cachedChannels: () => [...tails.keys()],
+    readProps(id, agent) {
+      return lane(id, async () => {
+        const ch = need(id)
+        if (!ch) return failure('unknown-channel')
+        if (!Object.hasOwn(ch.members, agent)) return failure('not-member')
+        const all = await loadProps(id)
+        const mine = Object.hasOwn(all, agent) ? all[agent] : undefined
+        return { ok: true as const, props: mine && mine.since === ch.members[agent]?.since ? mine.props : {} }
+      })
+    },
+
+    setProps(id, agent, props) {
+      return lane(id, async () => {
+        const ch = need(id)
+        if (!ch) return failure('unknown-channel')
+        if (!Object.hasOwn(ch.members, agent)) return failure('not-member')
+        await writeProps(id, agent, Object.keys(props).length ? { since: ch.members[agent]!.since, props } : undefined)
+        return { ok: true as const, props }
+      })
+    },
+
     filesDir: (id) => `${dirOf(id)}/${FILES_DIR}`,
 
     async readRound(id, seq) {

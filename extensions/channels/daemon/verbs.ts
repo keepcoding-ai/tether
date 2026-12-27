@@ -31,6 +31,7 @@ import { pollCloseVerb } from './verbs/poll-close.ts'
 import { pollVerb } from './verbs/poll.ts'
 import { starVerb } from './verbs/star.ts'
 import { voteVerb } from './verbs/vote.ts'
+import { propsVerb } from './verbs/props.ts'
 import { reactVerb } from './verbs/react.ts'
 import { readVerb } from './verbs/read.ts'
 import { removeVerb } from './verbs/remove.ts'
@@ -40,10 +41,10 @@ import { roundVerb } from './verbs/round.ts'
 import { sayVerb } from './verbs/say.ts'
 import { unmuteVerb } from './verbs/unmute.ts'
 
-/** The verbs: those of the contract's table 3.1, then `reopen` (C7), `react`, the poll's three, `rename`, `give`, the broadcast's `round` and `attachment`. */
+/** The verbs: those of the contract's table 3.1, then `reopen` (C7), `react`, the poll's three, `rename`, `give`, the broadcast's `round`, `attachment` and `props`. */
 export const CHANNEL_VERBS: readonly VerbDef[] = [
   listVerb, createVerb, membersVerb, readVerb, closeVerb, reopenVerb,
-  joinVerb, leaveVerb, removeVerb, muteVerb, unmuteVerb, quietVerb, sayVerb, reactVerb, pollVerb, voteVerb, pollCloseVerb, renameVerb, giveVerb, roundVerb, attachmentVerb,
+  joinVerb, leaveVerb, removeVerb, muteVerb, unmuteVerb, quietVerb, sayVerb, reactVerb, pollVerb, voteVerb, pollCloseVerb, renameVerb, giveVerb, roundVerb, attachmentVerb, propsVerb,
 ]
 
 /** What only beings are offered, as functions: a pane gets none of these, neither as a tool nor on the command line. */

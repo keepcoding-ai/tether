@@ -74,6 +74,7 @@ import {
   broadcastSayRefusal, isBroadcast, isBroadcastAuthor, lineVisibleTo, type BroadcastTarget, type TargetFrom, type TargetState,
 } from '../rules.ts'
 import { withFiles, type FileRefusal } from '../attachments.ts'
+import { propsLine } from '../props.ts'
 import { storeFiles, type FileSource } from './files.ts'
 import { TAIL_LINES, type ChannelStore, type NewLine, type StoreError } from './store.ts'
 import {
@@ -598,6 +599,11 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
   /** Delivers; a refusal of the core (the slot vanished) is logged and reads as `away`. */
   async function send(agent: AgentId, msg: DeliveryMessage, until?: string): Promise<DeliveryReceipt | undefined> {
     try {
+      // The member's own object goes with whatever the channel delivers to it; one that cannot be read never holds the delivery.
+      if (msg.about?.kind === 'channel') {
+        const mine = await store.readProps(msg.about.id, agent).catch((e: unknown) => { api.log(`#${msg.room ?? '?'}: props de ${agent} ilegível: ${(e as Error).message}`) })
+        if (mine?.ok && Object.keys(mine.props).length) msg.props = propsLine(mine.props)
+      }
       return await api.delivery.deliver(agent, msg, until ? { until } : undefined)
     } catch (e) {
       api.log(`entrega para ${agent} em #${msg.room ?? '?'} falhou: ${(e as Error).message}`)
