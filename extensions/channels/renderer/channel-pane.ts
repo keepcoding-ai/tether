@@ -30,6 +30,7 @@ import {
   roundGroups, chaseMissing, togglePack, type BroadcastAgent, type Packs, type Reach, type RoundGroup, type RoundPack,
 } from './broadcast-rules.ts'
 import { openBroadcastBox, type BroadcastBox } from './broadcast-box.ts'
+import { PressHold } from './press-hold.ts'
 import { focusAct, focusedAct, ownerHeadEl, ownerRoundEl, targetRowEl, type BroadcastKind, type BroadcastMode, type GroupName, type OwnerHead, type QuickListParts } from './broadcast-view.ts'
 import { amendOf, foldPins, pinOf, pinViewOf, PINS_MAX, reactionKey, spokeAfter, USER, type BroadcastTarget, type Line, type PinView, type PollMissingWhy } from '../rules.ts'
 import {
@@ -439,6 +440,9 @@ export function createChannelViews(host: ChannelHost) {
     private quickSaid = new WeakMap<Line, HTMLElement>()
     /** The lines of the last paint by seq (a broadcast only): the owner's rows and the quick lists find theirs without a scan. */
     private bcLines = new Map<number, Line>()
+    /** A press on a round or on the target row (a broadcast only): what would redraw them waits for its end, noted in `bcWaits`. */
+    private press: PressHold | undefined
+    private readonly bcWaits = { msgs: false, target: false, rounds: new Set<number>() }
     /** The agents with desk and state, read once per paint (a broadcast only). */
     private bcAgents = new Map<string, BroadcastAgent>()
     /** Lines heard before the first page came. */
@@ -929,7 +933,10 @@ export function createChannelViews(host: ChannelHost) {
       document.addEventListener('visibilitychange', this.onWatch)
       // A layer that only toggles `open` (a dialog kept in the page) gives the keyboard back as it closes: look again then.
       document.addEventListener('focusin', this.onFocusMove)
-      if (host.broadcast) this.subs.push(host.broadcast.onDidChange(() => this.onAgentsChanged()))
+      if (host.broadcast) {
+        this.subs.push(host.broadcast.onDidChange(() => this.onAgentsChanged()))
+        this.subs.push(this.press = new PressHold(this.element, '.bc-to, .bc-head, .bc-round, .bc-target', () => this.pressEnded()))
+      }
       this.subs.push(marks.onDidChange(() => {
         this.paintNewBar()
         // A reaction that asks her may arrive while its speech is in view: it is seen at once.
@@ -1810,6 +1817,7 @@ export function createChannelViews(host: ChannelHost) {
 
     /** Draws again just these speeches where they are (the rest of the conversation, its scroll and its focus stay as they were). */
     private patchSpeeches(seqs: ReadonlySet<number>): void {
+      if (this.press?.held) { this.bcWaits.msgs = true; return }
       let touched = false
       for (const r of this.rows()) {
         if (r.kind !== 'say' || !seqs.has(r.seq)) continue
@@ -3489,6 +3497,9 @@ export function createChannelViews(host: ChannelHost) {
     private openMembers(): void { void host.run(CMD.members, { channel: this.channelId }) }
 
     private paintMsgs(): void {
+      if (this.press?.held) { this.bcWaits.msgs = true; return }
+      this.bcWaits.msgs = false
+      this.bcWaits.rounds.clear()
       const m = this.msgs
       // Emptying the box resets its scroll: while shown, what the person was reading is put back (the end is the caller's).
       const keepTop = this.visible() ? m.scrollTop : undefined
@@ -3770,7 +3781,7 @@ export function createChannelViews(host: ChannelHost) {
       return r ? JSON.stringify([r.ids.length, r.minus.length, r.plus.length, r.asleep.length, r.leftOut, r.states]) : ''
     }
 
-    /** The agents changed: at most one look per frame, and the row is redrawn (never under a press) only when a number moved. */
+    /** The agents changed: at most one look per frame, and the row is redrawn only when a number moved. */
     private onAgentsChanged(): void {
       if (this.bcFrame || !this.isBroadcast() || (!this.visible() && !this.bcBox)) return
       this.bcFrame = requestAnimationFrame(() => {
@@ -3783,6 +3794,8 @@ export function createChannelViews(host: ChannelHost) {
 
     /** The target row over the box: drawn again on every change of the packs, the type, the mode or a pack's round. */
     private paintTarget(): void {
+      if (this.press?.held) { this.bcWaits.target = true; return }
+      this.bcWaits.target = false
       if (!this.isBroadcast() || !host.broadcast || this.inert()) { this.composer.setTarget(undefined); return }
       const agents = this.targetAgents()
       const reach = this.reachOf(agents)
@@ -3955,6 +3968,8 @@ export function createChannelViews(host: ChannelHost) {
 
     /** Paints one owner's message's additions in place: no other row is touched, and what has the keyboard keeps it (a control by its act, a link of a reply by itself). */
     private paintRound(seq: number): void {
+      if (this.press?.held) { this.bcWaits.rounds.add(seq); return }
+      this.bcWaits.rounds.delete(seq)
       const l = this.ownerLine(seq)
       if (!l) return
       const redraw = (old: HTMLElement | null, make: () => HTMLElement): void => {
@@ -3968,6 +3983,16 @@ export function createChannelViews(host: ChannelHost) {
       }
       redraw(this.msgs.querySelector<HTMLElement>(`.bc-head[data-seq="${seq}"]`), () => this.headEl(l))
       redraw(this.msgs.querySelector<HTMLElement>(`.bc-round[data-seq="${seq}"]`), () => this.roundEl(l))
+    }
+
+    /** The press ended and its click ran: what waited is painted, but for what the click itself painted already. */
+    private pressEnded(): void {
+      const { msgs, target, rounds } = this.bcWaits
+      if (msgs) {
+        this.paintMsgs()
+        if (this.stick && !this.find.isFiltering()) this.scrollEnd()
+      } else for (const seq of [...rounds]) this.paintRound(seq)
+      if (target) this.paintTarget()
     }
 
     /** The boxes' marks follow the packs: every owner's row on screen is painted again (a gesture, never per line). */

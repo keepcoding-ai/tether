@@ -13,7 +13,7 @@
 //   5. a quick question: the replies are not speeches of the timeline but rows, whole and with their files, under no heading; who is
 //      missing has a section with the chase. Wide, they sit beside the scoreboard; stacked, below it. The scoreboard opens and closes by
 //      keyboard, and stays open with its focus through a repaint; marking, chasing and closing the round work in both; a very long reply
-//      starts folded. BC_SHOTS_DIR=<dir> saves m2-app-{wide,detail,narrow,light,poll}.png;
+//      starts folded. A press (mouse, Space) that an answer catches half way keeps its click, and the answer shows as it ends. BC_SHOTS_DIR=<dir> saves m2-app-{wide,detail,narrow,light,poll}.png;
 //   6. with "hibernados" alone marked, the message goes to the hibernated agent;
 //   7. the chooser's "Criar broadcast…" row (section Novo) carries the "novo" seal.
 // Run alone: node --test test/e2e/app.channels-broadcast-screen.test.ts   (one E2E at a time; BOARDS_NO_BUILD=1 skips the build)
@@ -24,7 +24,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { _electron, type ElectronApplication, type Page } from 'playwright-core'
+import { _electron, type ElectronApplication, type Locator, type Page } from 'playwright-core'
 import { DisposableStore } from '../../app/shared/vscode-lifecycle.ts'
 import '../../src/agents/load.ts'
 import { agentRegistry, type AgentContribution } from '../../src/agents/registry.ts'
@@ -42,7 +42,7 @@ type Hooks = {
   panelIds(): string[]; deskOf(slotId: string): string | undefined; activeDesk(): string
   createDesk(side: 'before' | 'after', relativeTo?: string): string; switchDesk(id: string): void
   ext: { channels: { run(id: string, arg?: unknown): void } } }
-declare const window: { __tether: Hooks; innerWidth: number }
+declare const window: { __tether: Hooks; innerWidth: number; dispatchEvent(ev: Event): boolean }
 
 const require = createRequire(import.meta.url)
 const root = resolve(import.meta.dirname, '..', '..')
@@ -510,6 +510,60 @@ test('broadcast: create, the packs and the box, who is missing, poll → marked 
     await line(other.seq).filter({ hasText: 'rodada fechada' }).waitFor()
     assert.equal(await focused(), 'board', 'the close is gone: the keyboard goes to the scoreboard')
     await setWidth(1700, false)
+
+    // A press is never lost to an answer that arrives before it ends, and the answer shows right after the press.
+    /** Runs `arrive` with the press down, and gives the repaint the time to come: it takes the pressed control away, or waits. */
+    const whilePressed = async (pressed: Locator, arrive: () => Promise<{ ok: boolean }>): Promise<void> => {
+      const node = (await pressed.elementHandle())!
+      assert.ok((await arrive()).ok)
+      await Promise.race([node.waitForElementState('hidden', { timeout: 10_000 }).catch(() => {}), new Promise(r => setTimeout(r, 1500))])
+    }
+    const press = async (l: Locator): Promise<void> => {
+      await l.scrollIntoViewIfNeeded()
+      const r = (await l.boundingBox())!
+      await page.mouse.move(r.x + r.width / 2, r.y + r.height / 2)
+      await page.mouse.down()
+    }
+    const busy = await send('quem está livre?')
+    await open(busy.seq)
+    const mark = board(busy.seq).locator('.bc-tl[data-what="received"] .bc-tl-pick')
+    const shows = (text: string): Promise<void> => line(busy.seq).filter({ hasText: text }).waitFor({ timeout: 3_000 })
+    // The mouse: the reply is a new line, which draws the whole conversation, and moves the round.
+    await board(busy.seq).locator('.bc-tl[data-what="received"] .bc-tl-n', { hasText: '2' }).waitFor()
+    await press(mark)
+    await whilePressed(mark, () => ch.say(a, bc.id, { body: 'eu', replyTo: busy.seq }))
+    await page.mouse.up()
+    await shows('1/2')
+    await row.locator('.bc-seal.pack', { hasText: `msg ${busy.seq} · receberam` }).waitFor({ timeout: 3_000 })
+    assert.equal(await mark.getAttribute('aria-checked'), 'true')
+    // Space: the same, taking the mark off.
+    await mark.focus()
+    await page.keyboard.down('Space')
+    await whilePressed(mark, () => ch.say(b, bc.id, { body: 'eu também', replyTo: busy.seq }))
+    await page.keyboard.up('Space')
+    await shows('2/2')
+    await row.locator('.bc-seal.pack').waitFor({ state: 'detached', timeout: 3_000 })
+    assert.equal(await mark.getAttribute('aria-checked'), 'false')
+    assert.match((await focused()) ?? '', /^mark:/)
+    // A press that ends elsewhere, is cancelled or loses the window clicks nothing, and the answer shows all the same.
+    const ends: Array<[string, () => Promise<void>]> = [
+      ['outside', async () => { await page.mouse.move(2, 2); await page.mouse.up() }],
+      ['cancelled', () => page.evaluate(() => { document.body.dispatchEvent(new PointerEvent('pointercancel', { bubbles: true })) })],
+      ['window blur', () => page.evaluate(() => { window.dispatchEvent(new Event('blur')) })],
+    ]
+    for (const [how, end] of ends) {
+      const q = await send(`de novo: ${how}`)
+      await open(q.seq)
+      const m = board(q.seq).locator('.bc-tl[data-what="received"] .bc-tl-pick')
+      await press(m)
+      await whilePressed(m, () => ch.say(a, bc.id, { body: 'eu', replyTo: q.seq }))
+      assert.match(await line(q.seq).innerText(), /0\/2/, `${how}: nothing is drawn under the press`)
+      await end()
+      await line(q.seq).filter({ hasText: '1/2' }).waitFor({ timeout: 3_000 })
+      await page.mouse.move(2, 2)
+      await page.mouse.up()
+      assert.equal(await m.getAttribute('aria-checked'), 'false', `${how}: no click`)
+    }
 
     // ---- 6. the hibernated agent, asked for (the last message: the daemon wakes it) ----
     console.log('step 6')
