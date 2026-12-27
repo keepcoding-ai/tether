@@ -276,6 +276,12 @@ export interface DeliveryMessage {
    */
   sharedBy?: string
   /**
+   * What the addressee keeps for itself in the room, one line of flat JSON (at most PROPS_MAX characters), as it was when the
+   * message was handed over. Written by the extension from its record, never by who wrote the body: the `props` attribute inside,
+   * `props <json>` in the header when typed.
+   */
+  props?: string
+  /**
    * What the message is about and how to open it. Written by the extension or the core, never taken from the body or from who wrote
    * it. Only a being's event carries it: the channel meta and the typed text of a pane do not.
    */

@@ -14,6 +14,8 @@ export const META_VALUE_MAX = 120
 export const REACTIONS_MAX = 240
 /** A poll's `options` and `tally` (up to 6 options of 60 characters, numbered): the ceiling of those two values. */
 export const POLL_OPTIONS_MAX = 420
+/** The addressee's own object (`props`): the extension refuses a longer one, since a cut JSON would be no JSON. */
+export const PROPS_MAX = 512
 const KEY_RE = /^[A-Za-z0-9_]+$/
 // C0 controls (line breaks included), DEL and the C1 range.
 const CONTROL_RE = /[\u0000-\u001f\u007f-\u009f]/g
@@ -52,7 +54,7 @@ export function toNames(msg: DeliveryMessage, sep = ','): string | undefined {
 
 /**
  * The meta of one delivery (contract 4.5): kind, origin, room, from, from_id, role, id, reply_to (and, when the message has
- * them, to, ref, reactions, from_afar, the poll's parts, gap, reserved and shared_by). `origin` is the extension
+ * them, to, ref, reactions, from_afar, the poll's parts, gap, reserved, shared_by and props). `origin` is the extension
  * that delivers, set by the core and written after nothing the message carries, so the message never chooses it.
  */
 export function deliveryMeta(msg: DeliveryMessage, origin: string, id: string): Record<string, string> {
@@ -76,6 +78,8 @@ export function deliveryMeta(msg: DeliveryMessage, origin: string, id: string): 
   if (msg.reserved === true) meta.reserved = 'true'
   const sharedBy = msg.sharedBy ? oneLine(msg.sharedBy) : ''
   if (sharedBy) meta.shared_by = sharedBy
+  const props = msg.props ? oneLine(msg.props, PROPS_MAX) : ''
+  if (props) meta.props = props
   if (msg.poll) {
     const p = msg.poll
     const fields: Array<[string, string | undefined, number]> = [

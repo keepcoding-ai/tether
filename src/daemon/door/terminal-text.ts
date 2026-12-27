@@ -8,7 +8,7 @@
 // - the body loses every control character but the line break and the tab: an ESC would let it end the bracketed paste
 //   (`ESC[201~`) and submit half a message, or move the cursor over the user's screen; CR and CRLF become LF.
 // Pure: no state, no I/O.
-import { oneLine, POLL_OPTIONS_MAX, REACTIONS_MAX, toNames } from './channel-meta.ts'
+import { oneLine, POLL_OPTIONS_MAX, PROPS_MAX, REACTIONS_MAX, toNames } from './channel-meta.ts'
 import type { DeliveryMessage } from './types.ts'
 
 export const HEADER_TAG = '[tether ·'
@@ -24,7 +24,8 @@ function field(value: string, max = HEADER_FIELD_MAX): string {
  * `[tether · <origin> · #<room> · de <from> (<role>) · <id>]`; the room part is left out when there is none; a delivery with
  * reactions riding ends with ` · reações às suas falas: <reactions>`; a poll's request with ` · enquete · fecha <closes> ·
  * opções: <options>`, its result with ` · enquete <ref> · resultado: <tally>`; a gap in what it heard with ` · fora <gap>`; a line of a
- * reserved conversation with ` · reservada`; a line the person shared with ` · compartilhada por <name>`.
+ * reserved conversation with ` · reservada`; a line the person shared with ` · compartilhada por <name>`;
+ * what the addressee keeps in the room with ` · props <json>`.
  */
 export function terminalHeader(msg: DeliveryMessage, origin: string, id: string): string {
   const room = msg.room ? field(msg.room) : ''
@@ -51,6 +52,8 @@ export function terminalHeader(msg: DeliveryMessage, origin: string, id: string)
     if (msg.kind === 'request') parts.push(['enquete', closes && `fecha ${closes}`, options && `opções: ${options}`].filter(Boolean).join(' · '))
     else parts.push(`enquete ${field(p.poll)}${tally ? ` · resultado: ${tally}` : ''}`)
   }
+  const props = msg.props ? field(msg.props, PROPS_MAX) : ''
+  if (props) parts.push(`props ${props}`)
   return `${HEADER_TAG} ${parts.join(' · ')}]`
 }
 

@@ -1,6 +1,6 @@
 // Generated from the tether: never edit it. What an extension from outside gets: `ExtensionManifest` (manifest.json),
 // `TetherUi` (the `activate` of renderer.js), `TetherMain` (main.js) and `TetherDaemon` (daemon.js), with every type they reach.
-// Extension API 1.22 (manifest.json: "engines": { "tether": "^1.22" }), surface 704cdf39bc360115.
+// Extension API 1.23 (manifest.json: "engines": { "tether": "^1.23" }), surface 1f98413e29988825.
 // In a .js that starts with `// @ts-check`: `/** @param {import('./tether-ext').TetherUi} ui */`.
 
 // ---------- of the package dockview-core: only what an extension meets of it ----------
@@ -4517,6 +4517,12 @@ export interface DeliveryMessage {
    * the body: the `shared_by` attribute inside, `compartilhada por <name>` in the header when typed.
    */
   sharedBy?: string
+  /**
+   * What the addressee keeps for itself in the room, one line of flat JSON (at most PROPS_MAX characters), as it was when the
+   * message was handed over. Written by the extension from its record, never by who wrote the body: the `props` attribute inside,
+   * `props <json>` in the header when typed.
+   */
+  props?: string
   /**
    * What the message is about and how to open it. Written by the extension or the core, never taken from the body or from who wrote
    * it. Only a being's event carries it: the channel meta and the typed text of a pane do not.
