@@ -1096,9 +1096,9 @@ dialog.picker.bc-box[open] { display: flex; flex-direction: column; }
 .bc-idm[data-st="hibernando"] > :not(.bc-zz) { opacity: .6; filter: saturate(.35); }
 @media (prefers-reduced-motion: no-preference) { .bc-idm[data-st="acordado"] .bc-zz { animation: bc-wake 1.1s ease-in-out infinite; } }
 @keyframes bc-wake { 50% { box-shadow: 0 0 0 2px var(--zz-ring), 0 0 0 5px color-mix(in srgb, var(--bc-vivo) 35%, transparent); } }
-.bc-roll { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; max-width: 760px; }
+.bc-roll { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; }
 .bc-roll-sec { padding: 10px 8px 2px; font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--fg-dim); }
-.bc-rr { display: grid; grid-template-columns: 170px 124px minmax(0, 1fr); align-items: center; gap: 10px; padding: 5px 8px; border-radius: 6px; min-height: 36px; }
+.bc-rr { display: grid; grid-template-columns: 170px 124px minmax(0, 1fr); align-items: start; gap: 10px; padding: 5px 8px; border-radius: 6px; min-height: 36px; }
 .bc-rr:hover { background: var(--bg-hover); --zz-ring: var(--bg-hover); }
 .bc-rr.na { opacity: .72; }
 .bc-idc { display: flex; align-items: center; gap: 8px; min-width: 0; }
@@ -1110,11 +1110,17 @@ dialog.picker.bc-box[open] { display: flex; flex-direction: column; }
 .bc-rs[data-s="replied"] { color: var(--ok); background: color-mix(in srgb, var(--ok) 14%, transparent); }
 .bc-rs[data-s="thinking"] { color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
 .bc-rs[data-s="queued"] { background: none; border: 1px dashed var(--border); color: var(--fg-dim); font-weight: 500; }
-.bc-ans { display: flex; align-items: baseline; min-width: 0; font-size: 12.5px; color: var(--fg); }
-.bc-ans-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bc-ans { display: flex; align-items: baseline; min-width: 0; font-size: 12.5px; line-height: 20px; color: var(--fg); }
+.bc-ans-t { min-width: 0; max-width: 90ch; overflow-wrap: anywhere; }
 .bc-more { appearance: none; border: 0; background: none; padding: 0 0 0 6px; font: inherit; font-size: 12px; color: var(--accent); cursor: pointer; white-space: nowrap; }
 .bc-more:hover { text-decoration: underline; }
 .bc-full { grid-column: 1 / -1; margin: 0 0 4px; padding: 4px 8px; border-radius: 6px; background: var(--bg-2); }
+/* Narrow: the answer goes under the name and seal, at the row's full width. */
+.ch-pane.narrow .bc-rr { grid-template-columns: minmax(0, 1fr) auto; row-gap: 4px; }
+.ch-pane.narrow .bc-ans { grid-column: 1 / -1; }
+.ch-pane.narrow .bc-ans:empty { display: none; }
+/* A broadcast: the person's row (.bc-own) takes the room's whole width; its running text stays at a reading measure. */
+.ch-msgs > .bc-own > :is(.ch-speech, .ch-quote, p), .bc-full > .ch-speech { max-width: 90ch; }
 
 /* One chat: the person's rows (speech, deleted speech, poll, held speech) sit on the right, the agents' on the left; the row wears .ch-me (channel-pane.ts sideOf). */
 .ch-msgs > .ch-me { align-self: flex-end; max-width: min(78ch, 88%); border-left-width: 0; border-right: 3px solid var(--fg-dim); border-radius: 8px 3px 3px 8px; }

@@ -10,7 +10,8 @@
 //   4. a poll (the type Enquete): the agents vote, marking an option makes the seal of the next target, and the next message
 //      goes to the voters of that option (`from`);
 //   5. a quick question: the reply is not a speech of the timeline but a row of "RESPONDERAM · 1", its first line as written, and
-//      "ver inteira" opens it whole;
+//      "ver inteira" opens it whole; the owner's row fills the room's width and a long one-line answer wraps whole, wide and
+//      narrow (there under the name and seal). BC_SHOTS_DIR=<dir> saves m1-wide.png and m1-narrow.png;
 //   6. with "hibernados" alone marked, the message goes to the hibernated agent;
 //   7. the chooser's "Criar broadcast…" row (section Novo) carries the "novo" seal.
 // Run alone: node --test test/e2e/app.channels-broadcast-screen.test.ts   (one E2E at a time; BOARDS_NO_BUILD=1 skips the build)
@@ -310,6 +311,44 @@ test('broadcast: create, the packs and the box, who is missing, poll → marked 
     assert.match(await mine.locator('.bc-rs').innerText(), /respondeu/)
     const replySeq = (await ch.store.peek(bc.id, 1, 200)).find(l => l.replyTo === quick.seq)!.seq
     assert.equal(await pane.locator(`.ch-msg[data-seq="${replySeq}"]`).count(), 0, 'the quick reply is not a speech of the timeline')
+
+    // The owner's row is as wide as the message area, and a long single line is read whole with nothing to open.
+    const long = 'estou revisando a tela do broadcast para que cada resposta curta apareça inteira, sem reticências, '.repeat(2).trim()
+    assert.ok((await ch.say(b, bc.id, { body: long, replyTo: quick.seq })).ok)
+    await roll.locator('.bc-roll-sec', { hasText: /responderam · 2/i }).waitFor()
+    const theirs = roll.locator(`.bc-rr[data-id="${b}"]`)
+    const quickRow = pane.locator(`.ch-msg[data-seq="${quick.seq}"]`)
+    const shots = process.env.BC_SHOTS_DIR
+    const checkRoom = async (shot: string): Promise<void> => {
+      const gap = await quickRow.evaluate(e => {
+        const area = e.parentElement!
+        const s = getComputedStyle(area)
+        return area.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight) - (e as HTMLElement).offsetWidth
+      })
+      assert.ok(Math.abs(gap) <= 1, `the owner's row fills the message area (${gap}px left)`)
+      assert.equal(await theirs.locator('.bc-ans-t').innerText(), long)
+      const clip = await theirs.locator('.bc-ans-t').evaluate(e => ({ x: e.scrollWidth - e.clientWidth, y: e.scrollHeight - e.clientHeight, over: e.getBoundingClientRect().right - e.closest('.bc-rr')!.getBoundingClientRect().right }))
+      assert.ok(clip.x <= 0 && clip.y <= 0 && clip.over <= 0, `the answer is not clipped: ${JSON.stringify(clip)}`)
+      assert.equal(await theirs.locator('.bc-more').count(), 0, 'one line has nothing to open')
+      if (shots) {
+        mkdirSync(shots, { recursive: true })
+        await quickRow.evaluate(e => e.scrollIntoView({ block: 'end' }))
+        await page.screenshot({ path: join(shots, shot) })
+      }
+    }
+    await checkRoom('m1-wide.png')
+    await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0]!.setSize(640, 900) })
+    await page.locator(`.ch-pane.narrow[data-channel="${bc.id}"]`).waitFor()
+    await checkRoom('m1-narrow.png')
+    const under = await theirs.evaluate(e => {
+      const box = (q: string) => e.querySelector(q)!.getBoundingClientRect()
+      const s = getComputedStyle(e)
+      return { below: box('.bc-ans').top - Math.max(box('.bc-idc').bottom, box('.bc-rs').bottom), short: e.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight) - box('.bc-ans').width }
+    })
+    assert.ok(under.below >= 0 && Math.abs(under.short) <= 1, `the answer sits under the name, at full width: ${JSON.stringify(under)}`)
+    await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0]!.setSize(1700, 900) })
+    await page.locator(`.ch-pane:not(.narrow)[data-channel="${bc.id}"]`).waitFor()
+
     await mine.locator('.bc-more').click()
     await mine.locator('.bc-full', { hasText: 'com os detalhes todos' }).waitFor()
 

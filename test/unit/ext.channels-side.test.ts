@@ -1,6 +1,7 @@
 // One chat (issue #44): the person speaks from the right, every agent from the left, in every place that draws the channel's view
 // (its own tab and the embedded one: issue, effort, Regency, the pocket). The real view runs on a stand-in page (support/channel-dom.ts);
-// the side is one class on the row (`ch-me`), placed by channels.css.
+// the side is one class on the row (`ch-me`), placed by channels.css. In a broadcast room the person takes no side: the row is a
+// full-width panel (`bc-own`).
 import { afterEach, before, beforeEach, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { FakeElement, loadChannelViews, page } from './support/channel-dom.ts'
@@ -78,5 +79,17 @@ describe('one chat: the person on the right, the agents on the left', () => {
     alive.add(view)
     await tick()
     assert.deepEqual(sides(view.element), EXPECTED)
+  })
+
+  test('in a broadcast no row takes the person’s side: the person’s speeches and polls wear the panel class', async () => {
+    Object.assign(channel, { kind: 'broadcast' })
+    try {
+      const view = views.mountEmbed(page.body, CHANNEL)
+      alive.add(view)
+      await tick()
+      assert.deepEqual(sides(view.element), { 1: 'them', 2: 'them', 3: 'them', 4: 'them', 5: 'them', 6: 'them' })
+      const panels = view.element.querySelectorAll('.ch-msg, .ch-prow').filter(r => r.classList.contains('bc-own')).map(r => r.dataset.seq)
+      assert.deepEqual(panels, ['2', '3', '5'])
+    } finally { delete (channel as { kind?: string }).kind }
   })
 })
