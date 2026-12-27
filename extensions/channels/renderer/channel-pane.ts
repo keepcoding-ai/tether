@@ -30,7 +30,7 @@ import {
   roundGroups, chaseMissing, togglePack, type BroadcastAgent, type Packs, type Reach, type RoundGroup, type RoundPack,
 } from './broadcast-rules.ts'
 import { openBroadcastBox, type BroadcastBox } from './broadcast-box.ts'
-import { focusAct, focusedAct, ownerExtrasEl, quickListEl, targetRowEl, type BroadcastKind, type BroadcastMode, type GroupName } from './broadcast-view.ts'
+import { focusAct, focusedAct, ownerHeadEl, ownerRoundEl, targetRowEl, type BroadcastKind, type BroadcastMode, type GroupName, type OwnerHead, type QuickListParts } from './broadcast-view.ts'
 import { amendOf, foldPins, pinOf, pinViewOf, PINS_MAX, reactionKey, spokeAfter, USER, type BroadcastTarget, type Line, type PinView, type PollMissingWhy } from '../rules.ts'
 import {
   applyPoll, cardAria, cardOf, closePollDialog, isNoOption, POLL_REASON_MAX, pollRefusalText, countdown, voteAnnounce,
@@ -431,8 +431,12 @@ export function createChannelViews(host: ChannelHost) {
     private readonly rounds = new Map<number, RoundInfo>()
     /** The groups of the owner's messages with their names open, by packKey. */
     private readonly namesOpen = new Set<string>()
-    /** The quick lists' replies opened whole ("ver inteira"), as `seq:agent`. */
+    /** The owner's messages whose scoreboard is open, by seq. */
+    private readonly boardOpen = new Set<number>()
+    /** The quick lists' long replies opened whole ("ver inteira"), as `seq:agent`. */
     private readonly quickOpen = new Set<string>()
+    /** The quick replies drawn since the last full paint, by line: a round's repaint moves them, never parses them again. */
+    private quickSaid = new WeakMap<Line, HTMLElement>()
     /** The lines of the last paint by seq (a broadcast only): the owner's rows and the quick lists find theirs without a scan. */
     private bcLines = new Map<number, Line>()
     /** The agents with desk and state, read once per paint (a broadcast only). */
@@ -3497,6 +3501,8 @@ export function createChannelViews(host: ChannelHost) {
       // A poll's card too: the reason being typed (from afar every notice of the house draws the conversation again).
       const heldPoll = held?.closest<HTMLElement>('.ch-prow')?.dataset.seq
       const pollBack = held && heldPoll !== undefined ? this.pollFocusOf(held) : undefined
+      // And a control of a broadcast's round, on either row.
+      const heldAct = held?.closest('.bc-to, .bc-head, .bc-round') ? held.dataset.act : undefined
       m.replaceChildren()
       try { this.fillMsgs(m) } finally {
         if (keepTop !== undefined && this.visible()) {
@@ -3514,6 +3520,8 @@ export function createChannelViews(host: ChannelHost) {
       }
       const pollRow = pollBack && m.querySelector<HTMLElement>(`.ch-prow[data-seq="${heldPoll}"]`)
       if (pollRow) pollBack(pollRow)
+      const round = heldAct !== undefined && m.querySelector<HTMLElement>(`[data-seq="${heldSeq ?? heldPoll}"]`)
+      if (round) focusAct(round, heldAct, 'board')
       this.watchContent()
       this.find.painted()
     }
@@ -3596,6 +3604,7 @@ export function createChannelViews(host: ChannelHost) {
       if (this.isBroadcast()) {
         this.bcLines = new Map(this.timeline.lines.map(l => [l.seq, l] as const))
         this.bcAgents = new Map((host.broadcast?.agents() ?? []).map(a => [a.id, a] as const))
+        this.quickSaid = new WeakMap()
       }
       const all = this.rows()
       // While the search holds something to look for, only the speeches that match are drawn (each under its day).
@@ -3837,6 +3846,7 @@ export function createChannelViews(host: ChannelHost) {
       const b = el('button', 'ch-oname bc-to', BROADCAST_TEXT.agents(l.target?.ids.length ?? 0))
       b.setAttribute('type', 'button')
       b.title = BROADCAST_TEXT.targetTitle
+      b.dataset.act = 'target'
       const key = `target:${l.seq}`
       const say = (): void => { b.setAttribute('aria-expanded', String(this.namesOpen.has(key))) }
       say()
@@ -3871,38 +3881,47 @@ export function createChannelViews(host: ChannelHost) {
       this.composer.focus()
     }
 
-    /** The owner's message gets, after its words, what the broadcast adds; a quick question also its list. */
+    /** The owner's message gets, after its words, its round: the scoreboard and, for a quick question, the answers. */
     private decorateOwner(e: HTMLElement, seq: number): void {
       const l = this.ownerLine(seq)
       if (!l) return
       if (l.quick) e.append(el('div', 'bc-ask', BROADCAST_TEXT.quickAsk))
-      e.append(this.extrasEl(l))
-      if (l.quick) e.append(this.quickEl(l))
+      e.append(this.roundEl(l))
       const r = this.rounds.get(seq)
       if (!r || (r.stale && !r.failed)) this.readRound(seq)
     }
 
-    private extrasEl(l: Line): HTMLElement {
-      const r = this.rounds.get(l.seq)
-      const view = ownerView(l.target?.ids.length ?? 0, r?.head?.counts, r?.members)
+    private ownerKind(l: Line): Pick<OwnerHead, 'seq' | 'kind' | 'mode'> {
+      return { seq: l.seq, kind: l.kind === 'poll' ? 'poll' : l.quick ? 'quick' : 'message', mode: l.mode === 'open' ? 'open' : 'closed' }
+    }
+
+    /** On the author's line of the owner's message: the target's seals, the kind and the mode. */
+    private headEl(l: Line): HTMLElement {
       const deskName = (id: string): string | undefined => { for (const a of this.bcAgents.values()) if (a.desk?.id === id) return a.desk.name; return undefined }
       const groupWords = (seq: number, what: RoundPack['what'], n?: number): string | undefined => {
         const card = this.cardFor(seq)
         if (!card) return undefined
         return what === 'option' ? card.options.find(o => o.n === n)?.text : what === 'replied' ? BROADCAST_TEXT.voted : undefined
       }
-      return ownerExtrasEl({
-        seq: l.seq, seals: sealsOfSpec(l.target?.spec, deskName, groupWords), kind: l.kind === 'poll' ? 'poll' : l.quick ? 'quick' : 'message',
-        mode: l.mode === 'open' ? 'open' : 'closed', view, groups: this.groupsOf(l), marked: g => packOn(this.bcPacks, { kind: 'round', round: g }),
+      return ownerHeadEl({ ...this.ownerKind(l), seals: sealsOfSpec(l.target?.spec, deskName, groupWords) },
+        () => this.openBox(packKey({ kind: 'round', round: roundPack(l.seq, 'received') }), l))
+    }
+
+    private roundEl(l: Line): HTMLElement {
+      const r = this.rounds.get(l.seq)
+      return ownerRoundEl({
+        ...this.ownerKind(l), view: ownerView(l.target?.ids.length ?? 0, r?.head?.counts, r?.members), open: this.boardOpen.has(l.seq),
+        groups: this.groupsOf(l), marked: g => packOn(this.bcPacks, { kind: 'round', round: g }),
         names: g => {
           const ids = this.namesOpen.has(packKey({ kind: 'round', round: g })) ? this.roundIds(g) : undefined
           return ids && this.namesOf(l.seq, ids)
         },
         target: this.namesOpen.has(`target:${l.seq}`) ? this.namesOf(l.seq, l.target?.ids ?? []) : undefined,
-        missing: view.m - view.n, canChase: r?.members !== undefined,
+        canChase: r?.members !== undefined,
         round: r?.head ? (r.head.closed ? 'closed' : 'open') : undefined,
+        ...(l.quick ? { quick: this.quickParts(l, r?.members ?? []) } : {}),
       }, {
-        box: () => this.openBox(packKey({ kind: 'round', round: roundPack(l.seq, 'received') }), l),
+        board: () => { if (!this.boardOpen.delete(l.seq)) this.boardOpen.add(l.seq); this.paintRound(l.seq) },
         mark: ({ count: _, ...round }) => this.setPacks(togglePack(this.bcPacks, { kind: 'round', round })),
         names: g => {
           const k = packKey({ kind: 'round', round: g })
@@ -3914,42 +3933,46 @@ export function createChannelViews(host: ChannelHost) {
       })
     }
 
-    private quickEl(l: Line): HTMLElement {
-      const members = this.rounds.get(l.seq)?.members ?? []
-      return quickListEl({
-        seq: l.seq, rows: quickRows(members, this.bcAgents, seq => this.bcLines.get(seq)),
+    private quickParts(l: Line, members: readonly RoundItem[]): QuickListParts {
+      return {
+        rows: quickRows(members, this.bcAgents, seq => this.bcLines.get(seq)),
         cells: (id, name) => { const ident = identityOfAgent(id, name); return [engineCell(ident, false), markCell(ident)] },
-        speech: seq => {
+        reply: seq => {
           const reply = this.bcLines.get(seq)
           if (!reply) return undefined
-          const box = el('div', 'bc-full')
-          box.append(this.speech(reply.body, reply.files?.length ?? 0))
+          let box = this.quickSaid.get(reply)
+          if (box) return box
+          box = el('div', 'bc-said')
+          if (reply.body.trim() !== '' || !reply.files?.length) box.append(this.speech(reply.body, reply.files?.length ?? 0))
           if (reply.files?.length) box.append(fileViews.block(reply.files.map((f, i) => viewFile(f, i + 1))))
+          this.quickSaid.set(reply, box)
           return box
         },
         isOpen: id => this.quickOpen.has(`${l.seq}:${id}`),
         toggle: id => { const k = `${l.seq}:${id}`; if (!this.quickOpen.delete(k)) this.quickOpen.add(k); this.paintRound(l.seq) },
-      })
+      }
     }
 
-    /** Paints one owner's message's additions in place: no other row is touched, and the control with the keyboard keeps it. */
+    /** Paints one owner's message's additions in place: no other row is touched, and what has the keyboard keeps it (a control by its act, a link of a reply by itself). */
     private paintRound(seq: number): void {
       const l = this.ownerLine(seq)
       if (!l) return
       const redraw = (old: HTMLElement | null, make: () => HTMLElement): void => {
         if (!old) return
         const act = focusedAct(old)
+        const held = old.contains(document.activeElement) ? document.activeElement as HTMLElement : undefined
         const next = make()
         old.replaceWith(next)
         if (act !== undefined) focusAct(next, act)
+        else if (held && next.contains(held)) held.focus({ preventScroll: true })
       }
-      redraw(this.msgs.querySelector<HTMLElement>(`.bc-x[data-seq="${seq}"]`), () => this.extrasEl(l))
-      redraw(this.msgs.querySelector<HTMLElement>(`.bc-roll[data-seq="${seq}"]`), () => this.quickEl(l))
+      redraw(this.msgs.querySelector<HTMLElement>(`.bc-head[data-seq="${seq}"]`), () => this.headEl(l))
+      redraw(this.msgs.querySelector<HTMLElement>(`.bc-round[data-seq="${seq}"]`), () => this.roundEl(l))
     }
 
     /** The boxes' marks follow the packs: every owner's row on screen is painted again (a gesture, never per line). */
     private paintRounds(): void {
-      for (const x of this.msgs.querySelectorAll<HTMLElement>('.bc-x')) this.paintRound(Number(x.dataset.seq))
+      for (const x of this.msgs.querySelectorAll<HTMLElement>('.bc-round')) this.paintRound(Number(x.dataset.seq))
     }
 
     /** A group of this message is one of the target's packs (or of the open box's): its round is read even with the message off screen. */
@@ -3965,12 +3988,12 @@ export function createChannelViews(host: ChannelHost) {
       this.rounds.set(ev.seq, info)
       if (!this.visible()) return
       this.paintRound(ev.seq)
-      if (this.inTarget(ev.seq) || this.msgs.querySelector(`.bc-x[data-seq="${ev.seq}"]`)) this.readRound(ev.seq)
+      if (this.inTarget(ev.seq) || this.msgs.querySelector(`.bc-round[data-seq="${ev.seq}"]`)) this.readRound(ev.seq)
     }
 
     /** The pane came into view: the rounds that moved while it was hidden and are on screen are read again. */
     private readStaleRounds(): void {
-      for (const [seq, r] of this.rounds) if (r.stale && !r.failed && (this.inTarget(seq) || this.msgs.querySelector(`.bc-x[data-seq="${seq}"]`))) this.readRound(seq)
+      for (const [seq, r] of this.rounds) if (r.stale && !r.failed && (this.inTarget(seq) || this.msgs.querySelector(`.bc-round[data-seq="${seq}"]`))) this.readRound(seq)
     }
 
     /** Reads a round's head and its targets (pages of ROUND_PAGE_MAX); one read at a time per round, a later ask runs once after it. */
@@ -4051,7 +4074,7 @@ export function createChannelViews(host: ChannelHost) {
         if (cast) dest.replaceChildren(glyph('arrow-bend-down-right'), 'para ', this.targetButton(cast))
         const mark = r.reserved ? el('span', 'ch-role mute ch-reserved-mark') : undefined
         if (mark) { mark.title = RESERVE_TEXT.markTip; mark.append(glyph('lock-key'), RESERVE_TEXT.mark) }
-        who.append(...em, this.agentName(r.authorId, 'ch-author', r.name), ...(role ? [role] : []), ...(r.afar ? [el('span', 'ch-role mute ch-afar', 'de longe')] : []), ...(mark ? [mark] : []), ...(has('addressing') ? [dest] : []), el('time', '', r.time))
+        who.append(...em, this.agentName(r.authorId, 'ch-author', r.name), ...(role ? [role] : []), ...(r.afar ? [el('span', 'ch-role mute ch-afar', 'de longe')] : []), ...(mark ? [mark] : []), ...(has('addressing') ? [dest] : []), ...(cast ? [this.headEl(cast)] : []), el('time', '', r.time))
         e.append(who)
       } else e.title = r.time
       const when = wordsOf(this.channelId).when
@@ -4160,7 +4183,8 @@ export function createChannelViews(host: ChannelHost) {
       hueStyle(e, r.hue)
       e.tabIndex = -1
       const who = el('div', 'ch-who')
-      who.append(...this.authorLead(r), this.agentName(r.authorId, 'ch-author', r.name), ...(r.role ? [el('span', `ch-role${r.mine ? ' mod' : ''}`, r.role)] : []), ...(r.afar ? [el('span', 'ch-role mute ch-afar', 'de longe')] : []), el('time', '', r.time))
+      const cast = this.ownerLine(r.seq)
+      who.append(...this.authorLead(r), this.agentName(r.authorId, 'ch-author', r.name), ...(r.role ? [el('span', `ch-role${r.mine ? ' mod' : ''}`, r.role)] : []), ...(r.afar ? [el('span', 'ch-role mute ch-afar', 'de longe')] : []), ...(cast ? [this.headEl(cast)] : []), el('time', '', r.time))
       e.append(who)
       const card = this.cardFor(r.seq)
       if (card) { e.append(this.pollCardEl(card)); this.nameRow(e, card) }

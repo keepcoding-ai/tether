@@ -1,6 +1,6 @@
 // The broadcast's screen (`!`, P8b), the pure part: whom the next message reaches (the packs, their own header below), the rows of the
-// box "Quem recebe", the view of the owner's message (n/m, "leram", the mechanical breakdown, the waves, its groups), the list of a quick question, the identity's state and the create flow's words. No DOM, no
-// daemon. Nothing here reads a reply's text but to show its first line as written: a reply is never grouped nor interpreted.
+// box "Quem recebe", the view of the owner's message (n/m, "leram", the summary's words, the waves, its groups), the list of a quick question, the identity's state and the create flow's words. No DOM, no
+// daemon. Nothing here reads a reply's text but to measure how long it is: a reply is never grouped nor interpreted.
 import type { RoundCounts, RoundMember, RoundState } from '../broadcast.ts'
 import { type BroadcastTarget, type Line, type TargetFrom, type TargetState } from '../rules.ts'
 import type { PickItem } from '../../../app/renderer/ext-api.ts'
@@ -46,7 +46,7 @@ export const BROADCAST_TEXT = {
   },
   quickAsk: 'responda em uma linha',
   replied: 'responderam',
-  read: (x: number, m: number): string => `leram: ${x}/${m}`,
+  read: 'leram',
   readHint: 'leu, sem resposta + pensando + respondeu',
   kindTag: { message: 'pergunta', quick: 'pergunta rápida', poll: 'enquete' },
   groupNames: (label: string, count: string): string => `Ver os nomes: ${label}, ${count}`,
@@ -57,8 +57,7 @@ export const BROADCAST_TEXT = {
   closeRound: 'Fechar rodada',
   closed: 'rodada fechada',
   closedOpenMode: 'o resumo das respostas saiu para cada um, uma vez só',
-  rollReplied: (n: number): string => `responderam · ${n}`,
-  rollMissing: (n: number): string => `sem resposta · ${n}`,
+  rollMissing: 'sem resposta',
   more: '… ver inteira',
   less: 'recolher',
   desk: (name: string): string => `mesa ${name}`,
@@ -495,15 +494,6 @@ export function sealsOfSpec(spec: BroadcastTarget | undefined, deskName: (id: st
 
 // ---------- the owner's message ----------
 
-/** "9 respondeu · 1 leu, sem resposta · 1 pensando · 1 recebeu · 1 não recebeu": each target counted once, at the state it is in. */
-export function breakdownOf(c: RoundCounts): string {
-  const parts: Array<[number, string]> = [
-    [c.replied, 'respondeu'], [c.read - c.thinking, 'leu, sem resposta'], [c.thinking - c.replied, 'pensando'],
-    [c.delivered - c.read, 'recebeu'], [c.targets - c.delivered, 'não recebeu'],
-  ]
-  return parts.filter(([n]) => n > 0).map(([n, t]) => `${n} ${t}`).join(' · ')
-}
-
 export type WaveKey = TargetState
 export const WAVES: readonly WaveKey[] = ['live', 'suspended', 'asleep']
 
@@ -521,18 +511,26 @@ export function wavesOf(members: ReadonlyArray<Pick<RoundMember, 'state' | 'prev
   })
 }
 
-/** The head of the owner's message: n/m, "leram x/m", the breakdown, and the waves when the targets are known. */
+/** The numbers of the owner's message: n/m, how many read it, and the waves when the targets are known. */
 export interface OwnerView {
   n: number
   m: number
   read: number
-  breakdown: string
   waves?: WaveBar[]
 }
 
 export function ownerView(targets: number, counts: RoundCounts | undefined, members?: ReadonlyArray<Pick<RoundMember, 'state' | 'prev' | 'wake'>>): OwnerView {
-  const c = counts ?? { targets, delivered: 0, read: 0, thinking: 0, replied: 0 }
-  return { n: c.replied, m: c.targets, read: c.read, breakdown: breakdownOf(c), ...(members ? { waves: wavesOf(members) } : {}) }
+  return { n: counts?.replied ?? 0, m: counts?.targets ?? targets, read: counts?.read ?? 0, ...(members ? { waves: wavesOf(members) } : {}) }
+}
+
+/** The words of the scoreboard while closed: "4/7", "faltam 3" (nothing when nobody is missing) and the round's state, once known. */
+export function summaryWords(v: Pick<OwnerView, 'n' | 'm'>, round: 'open' | 'closed' | undefined): { count: string; missing?: string; round?: string } {
+  const x = v.m - v.n
+  return {
+    count: `${v.n}/${v.m}`,
+    ...(x > 0 ? { missing: `${plural(x, 'falta', 'faltam')} ${x}` } : {}),
+    ...(round ? { round: round === 'open' ? BROADCAST_TEXT.open : BROADCAST_TEXT.closed } : {}),
+  }
 }
 
 // ---------- the identity's state ----------
@@ -557,10 +555,15 @@ export function roundDot(m: Pick<RoundMember, 'prev' | 'wake'>, now: TargetState
 
 // ---------- the quick question's list ----------
 
-/** The first line written (blank lines skipped), and whether there is more after it. As written: never trimmed of meaning. */
-export function firstLine(text: string): { line: string; more: boolean } {
-  const lines = text.split('\n').filter(l => l.trim() !== '')
-  return { line: lines[0] ?? '', more: lines.length > 1 }
+/** A reply over this many lines, at the width replies are read (REPLY_COLS), starts folded. */
+const REPLY_FOLD_LINES = 12
+const REPLY_COLS = 90
+
+/** Whether a reply starts folded: its written lines, each counted as the lines it wraps into. Blank lines do not count. */
+export function foldsReply(text: string): boolean {
+  let lines = 0
+  for (const l of text.split('\n')) lines += Math.ceil(l.trim().length / REPLY_COLS)
+  return lines > REPLY_FOLD_LINES
 }
 
 export interface QuickRow {
@@ -570,8 +573,8 @@ export interface QuickRow {
   dot?: IdentityDot
   back: boolean
   state: RoundState
-  /** The reply shown (its first one): its seq, its first line and whether "ver inteira" opens more. */
-  reply?: { seq: number; line: string; more: boolean }
+  /** The reply shown (its first one), when the pane holds it: its seq and whether it starts folded. */
+  reply?: { seq: number; long: boolean }
 }
 
 /**
@@ -584,10 +587,9 @@ export function quickRows(members: ReadonlyArray<{ id: string } & RoundMember>, 
     const d = roundDot(m, a?.state)
     const seq = m.replies?.[0]
     const l = seq !== undefined ? lineOf(seq) : undefined
-    const f = l ? firstLine(l.body) : undefined
     return {
       id: m.id, name: a?.name ?? m.name, ...(a?.desk ? { desk: a.desk.name } : {}), ...(d.dot ? { dot: d.dot } : {}), back: d.back, state: m.state,
-      ...(seq !== undefined && f ? { reply: { seq, line: f.line, more: f.more || (l?.files?.length ?? 0) > 0 } } : {}),
+      ...(l ? { reply: { seq: l.seq, long: foldsReply(l.body) } } : {}),
     }
   })
   const firstSeq = (r: QuickRow): number => r.reply?.seq ?? Number.MAX_SAFE_INTEGER
@@ -597,7 +599,7 @@ export function quickRows(members: ReadonlyArray<{ id: string } & RoundMember>, 
   return { replied, missing }
 }
 
-/** The seal of a target's state in the quick list ("✓ respondeu", "pensando", "leu, sem resposta"...). */
+/** The seal of a target's state in the quick list ("pensando", "leu, sem resposta"...); "respondeu" only while the pane does not hold the reply. */
 export const STATE_SEAL: Readonly<Record<RoundState, string>> = {
   replied: 'respondeu', thinking: 'pensando', read: 'leu, sem resposta', delivered: 'recebeu', queued: 'não recebeu',
 }

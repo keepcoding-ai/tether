@@ -27,7 +27,6 @@ import checkMark from '@phosphor-icons/core/assets/regular/check.svg'
 import eyeOpen from '@phosphor-icons/core/assets/regular/eye.svg'
 import moon from '@phosphor-icons/core/assets/regular/moon.svg'
 import pause from '@phosphor-icons/core/assets/regular/pause.svg'
-import clockFace from '@phosphor-icons/core/assets/regular/clock.svg'
 import lockSimple from '@phosphor-icons/core/assets/regular/lock-simple.svg'
 import ear from '@phosphor-icons/core/assets/regular/ear.svg'
 import listChecks from '@phosphor-icons/core/assets/regular/list-checks.svg'
@@ -41,7 +40,7 @@ const LOCAL = {
   'chart-bar': chartBar, 'chats-circle': chatsCircle, lock, 'speaker-high': speakerHigh, 'speaker-slash': speakerSlash, user, 'user-minus': userMinus,
   'user-plus': userPlus, users, 'arrow-bend-down-right': arrowBendDownRight, 'paper-plane-tilt': paperPlaneTilt, 'arrow-up': arrowUp, plus, smiley, warning,
   paperclip, x: xMark, key, 'file-code': fileCode, 'caret-down': caretDown, 'caret-up': caretUp, flag, 'chat-circle-dots': chatCircleDots,
-  'bc-check': checkMark, 'bc-eye': eyeOpen, 'bc-moon': moon, 'bc-pause': pause, 'bc-clock': clockFace, 'bc-lock': lockSimple,
+  'bc-check': checkMark, 'bc-eye': eyeOpen, 'bc-moon': moon, 'bc-pause': pause, 'bc-lock': lockSimple,
   ear, 'list-checks': listChecks, funnel, 'stop-fill': stopFill,
 } as const
 export type LocalGlyph = keyof typeof LOCAL

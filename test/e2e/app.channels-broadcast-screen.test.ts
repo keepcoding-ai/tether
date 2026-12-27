@@ -6,19 +6,21 @@
 //   2. the target opens on "ativos" alone, "N vão receber"; suspended and hibernated come in only when marked, the hibernated with
 //      the warning; a desk marked in the box "Quem recebe" crosses with the state; an agent taken out there is "menos 1" until
 //      "Devolver"; Esc leaves the target as it was; a second owner message keeps its own header (rounds never join);
-//   3. "Falar só com quem falta": the target becomes who has not replied, and the next message reaches exactly them;
-//   4. a poll (the type Enquete): the agents vote, marking an option makes the seal of the next target, and the next message
-//      goes to the voters of that option (`from`);
-//   5. a quick question: the reply is not a speech of the timeline but a row of "RESPONDERAM · 1", its first line as written, and
-//      "ver inteira" opens it whole; the owner's row fills the room's width and a long one-line answer wraps whole, wide and
-//      narrow (there under the name and seal). BC_SHOTS_DIR=<dir> saves m1-wide.png and m1-narrow.png;
+//   3. the scoreboard is one line that opens; "Falar só com quem falta", in it: the target becomes who has not replied, and the next
+//      message reaches exactly them;
+//   4. a poll (the type Enquete): the agents vote, marking an option in the open scoreboard makes the seal of the next target, and the
+//      next message goes to the voters of that option (`from`);
+//   5. a quick question: the replies are not speeches of the timeline but rows, whole and with their files, under no heading; who is
+//      missing has a section with the chase. Wide, they sit beside the scoreboard; stacked, below it. The scoreboard opens and closes by
+//      keyboard, and stays open with its focus through a repaint; marking, chasing and closing the round work in both; a very long reply
+//      starts folded. BC_SHOTS_DIR=<dir> saves m2-app-{wide,detail,narrow,light,poll}.png;
 //   6. with "hibernados" alone marked, the message goes to the hibernated agent;
 //   7. the chooser's "Criar broadcast…" row (section Novo) carries the "novo" seal.
 // Run alone: node --test test/e2e/app.channels-broadcast-screen.test.ts   (one E2E at a time; BOARDS_NO_BUILD=1 skips the build)
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -213,8 +215,13 @@ test('broadcast: create, the packs and the box, who is missing, poll → marked 
     assert.deepEqual(first.target?.ids, [a])
     assert.deepEqual(first.target?.spec, { states: ['live'], desks: ['desk-1'] })
     const firstRow = pane.locator(`.ch-msg[data-seq="${first.seq}"]`)
-    await firstRow.locator('.bc-x .bc-big', { hasText: '0' }).waitFor()
-    assert.match(await firstRow.locator('.bc-x .bc-big').innerText(), /0\s*\/1/)
+    await firstRow.locator('.bc-line', { hasText: /0\/1 responderam\s*·?\s*falta 1 · rodada aberta/ }).waitFor()
+    assert.deepEqual(await firstRow.locator('.ch-who .bc-seal, .ch-who .bc-tag').allInnerTexts(), ['ativos', 'mesa ' + doorApi.desks.map()!.desks.find(d => d.id === 'desk-1')!.name, `msg ${first.seq} · pergunta`, 'fechado'])
+    // A seal of the author's line opens the box on this message's groups.
+    await firstRow.locator('.ch-who .bc-seal-b').first().click()
+    await box.waitFor()
+    await page.keyboard.press('Escape')
+    await box.waitFor({ state: 'detached' })
     assert.match(await firstRow.locator('.ch-dest').innerText(), /para\s+1 agente/) // "para" and the target button are flex items: innerText breaks between them
     // A second owner message right after: its own round, its own header (never "continued").
     const second = await send('e o prazo?')
@@ -260,7 +267,24 @@ test('broadcast: create, the packs and the box, who is missing, poll → marked 
     console.log('step 3')
     const ask = await send('quem pode revisar?')
     assert.deepEqual([...ask.target!.ids].sort(), [a, b].sort(), 'neither the suspended nor the hibernated receives by default')
-    const chase = pane.locator(`.bc-x[data-seq="${ask.seq}"] .bc-chase`)
+    /** The scoreboard of a message; `open` opens its detail, which starts closed. */
+    const board = (seq: number) => pane.locator(`.bc-x[data-seq="${seq}"]`)
+    const line = (seq: number) => board(seq).locator('.bc-line')
+    const open = async (seq: number): Promise<void> => {
+      assert.equal(await line(seq).getAttribute('aria-expanded'), 'false')
+      await line(seq).click()
+      await board(seq).locator('.bc-det').waitFor()
+    }
+    const shots = process.env.BC_SHOTS_DIR
+    const shot = async (seq: number, name: string): Promise<void> => {
+      if (!shots) return
+      mkdirSync(shots, { recursive: true })
+      await pane.locator(`:is(.ch-msg, .ch-prow)[data-seq="${seq}"]`).evaluate(e => e.scrollIntoView({ block: 'end' }))
+      await page.mouse.move(2, 2)
+      await page.screenshot({ path: join(shots, name) })
+    }
+    await open(ask.seq)
+    const chase = board(ask.seq).locator('.bc-chase')
     await chase.filter({ hasText: 'Falar só com os 2 que faltam' }).waitFor()
     assert.ok((await ch.say(a, bc.id, { body: 'eu posso', replyTo: ask.seq })).ok)
     await chase.filter({ hasText: 'Falar só com quem falta' }).waitFor()
@@ -286,11 +310,14 @@ test('broadcast: create, the packs and the box, who is missing, poll → marked 
     assert.ok((await ch.vote(a, bc.id, { poll: poll.seq, vote: 1 })).ok)
     assert.ok((await ch.vote(b, bc.id, { poll: poll.seq, vote: 2 })).ok)
     const prow = pane.locator(`.ch-prow[data-seq="${poll.seq}"]`)
+    assert.match(await prow.locator('.ch-who').innerText(), new RegExp(`msg ${poll.seq} · enquete`))
+    await open(poll.seq)
     const okBox = prow.locator('.bc-tl[data-what="option"][data-n="1"]')
     await okBox.locator('.bc-tl-n', { hasText: '1' }).waitFor()
     await okBox.locator('.bc-tl-pick').click()
     await row.locator('.bc-seal.pack', { hasText: `msg ${poll.seq}` }).waitFor()
     await reaches('1 vai receber')
+    await shot(poll.seq, 'm2-app-poll.png')
     await row.locator('.bc-kind[data-kind="question"]').click()
     const next = await send('e quando?')
     assert.deepEqual(next.target?.spec, { states: ['live'], from: { seq: poll.seq, options: [1] } })
@@ -302,55 +329,169 @@ test('broadcast: create, the packs and the box, who is missing, poll → marked 
     await row.locator('.bc-kind[data-kind="quick"]').click()
     const quick = await send('em que você está trabalhando agora?')
     assert.equal(quick.quick, true)
-    assert.ok((await ch.say(a, bc.id, { body: 'refatorando o pane\ncom os detalhes todos', replyTo: quick.seq })).ok)
-    const roll = pane.locator(`.bc-roll[data-seq="${quick.seq}"]`)
-    await roll.locator('.bc-roll-sec', { hasText: /responderam · 1/i }).waitFor()
-    const mine = roll.locator(`.bc-rr[data-id="${a}"]`)
-    assert.equal(await mine.locator('.bc-ans-t').innerText(), 'refatorando o pane')
+    const note = join(home, 'nota.txt')
+    writeFileSync(note, 'nota')
+    const said = await ch.say(a, bc.id, { body: 'refatorando o pane\ncom os detalhes todos', replyTo: quick.seq, files: [{ path: note }] })
+    assert.ok(said.ok, JSON.stringify(said))
+    const rollOf = (seq: number) => pane.locator(`.bc-round[data-seq="${seq}"] .bc-roll`)
+    const roll = rollOf(quick.seq)
+    const mine = roll.locator(`.bc-rr[data-id="${a}"]`), theirs = roll.locator(`.bc-rr[data-id="${b}"]`)
+    await mine.locator('.bc-ans', { hasText: 'com os detalhes todos' }).waitFor()
+    assert.match(await mine.locator('.ch-speech').innerText(), /refatorando o pane\s+com os detalhes todos/, 'every line of the reply')
+    await mine.locator('.ch-msg-files', { hasText: 'nota.txt' }).waitFor()
     assert.match(await mine.innerText(), /mesa /)
-    assert.match(await mine.locator('.bc-rs').innerText(), /respondeu/)
+    assert.equal(await mine.locator('.bc-rs, .bc-more').count(), 0, 'no seal and nothing to open on a reply that is all there')
+    assert.equal(await mine.locator('.bc-idc > .bc-idm > .bc-zz').evaluate(e => (e as HTMLElement).offsetWidth), 8)
     const replySeq = (await ch.store.peek(bc.id, 1, 200)).find(l => l.replyTo === quick.seq)!.seq
     assert.equal(await pane.locator(`.ch-msg[data-seq="${replySeq}"]`).count(), 0, 'the quick reply is not a speech of the timeline')
 
+    // Who is missing: one section, with its chase and each one's state.
+    const sections = roll.locator('.bc-roll-sec')
+    assert.equal(await sections.count(), 1)
+    assert.match(await sections.innerText(), /^sem resposta\s+Falar só com quem falta$/i)
+    await theirs.locator('.bc-rs').waitFor()
+    assert.equal(await theirs.evaluate(e => getComputedStyle(e).opacity), '1')
+
+    /** Where the answers are: beside the scoreboard, or under it. */
+    const placeNow = (seq: number): Promise<string> => pane.locator(`.bc-round[data-seq="${seq}"]`).evaluate(e => {
+      const x = e.querySelector('.bc-x')!.getBoundingClientRect(), r = e.querySelector('.bc-roll')!.getBoundingClientRect()
+      return r.left >= x.right && Math.abs(r.top - x.top) <= 1 ? 'beside' : r.top >= x.bottom && Math.abs(r.left - x.left) <= 1 ? 'below' : JSON.stringify([x, r])
+    })
+    /** Waits for that place: the panes are laid out some frames after the window changes size. */
+    const placed = async (seq: number, want: 'beside' | 'below'): Promise<void> => {
+      await until(async () => (await placeNow(seq)) === want, 5_000, `the answers ${want} the scoreboard`)
+      const width = await pane.locator(`.ch-msg[data-seq="${seq}"]`).evaluate(e => (e as HTMLElement).offsetWidth)
+      assert.equal(width >= 720, want === 'beside', `a row of ${width}px`)
+    }
+    const focused = (): Promise<string | undefined> => page.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset.act)
+    const setWidth = async (w: number, narrow: boolean): Promise<void> => {
+      await app!.evaluate(({ BrowserWindow }, width) => { BrowserWindow.getAllWindows()[0]!.setSize(width, 900) }, w)
+      await page.waitForFunction(width => Math.abs(window.innerWidth - width) < 30, w)
+      await page.locator(`.ch-pane${narrow ? '.narrow' : ':not(.narrow)'}[data-channel="${bc.id}"]`).waitFor()
+    }
+    const markMissing = async (seq: number): Promise<void> => {
+      const pick = board(seq).locator('.bc-tl[data-what="notReplied"] .bc-tl-pick')
+      await pick.focus()
+      await page.keyboard.press('Space')
+      await row.locator('.bc-seal.pack', { hasText: `msg ${seq} · faltam` }).waitFor()
+      await reaches('1 vai receber')
+      assert.equal(await pick.getAttribute('aria-checked'), 'true')
+      assert.match((await focused()) ?? '', /^mark:/, 'the mark keeps the keyboard')
+    }
+    const unmark = async (): Promise<void> => {
+      await row.locator('.bc-seal.pack .bc-seal-x').click()
+      await reaches('2 vão receber')
+    }
+
+    // Wide: beside the scoreboard, whose close is in sight while its detail is shut.
+    await placed(quick.seq, 'beside')
+    assert.equal(await board(quick.seq).locator('.bc-det').count(), 0, 'the detail starts closed')
+    assert.equal(await board(quick.seq).locator('.bc-close').isVisible(), true)
+    await shot(quick.seq, 'm2-app-wide.png')
+
+    // By keyboard: it opens, the marks and the names work, and it stays open with the focus while an answer arrives.
+    await line(quick.seq).focus()
+    await page.keyboard.press('Enter')
+    await board(quick.seq).locator('.bc-det').waitFor()
+    assert.equal(await focused(), 'board')
+    assert.deepEqual(await board(quick.seq).locator('.bc-tl .bc-tl-lab').allInnerTexts(), ['receberam', 'leram', 'responderam', 'faltam'])
+    assert.equal(await board(quick.seq).locator('.bc-tl[data-what="read"] button').count(), 0, '"leram" is only told')
+    await board(quick.seq).locator('.bc-wv', { hasText: '2/2' }).waitFor()
+    await markMissing(quick.seq)
+    await board(quick.seq).locator('.bc-tl[data-what="notReplied"] .bc-tl-n').focus()
+    await page.keyboard.press('Enter')
+    await board(quick.seq).locator('.bc-names', { hasText: 'beta' }).waitFor()
+    assert.match((await focused()) ?? '', /^names:/)
+    await shot(quick.seq, 'm2-app-detail.png')
+    await unmark()
+    await sections.locator('.bc-chase').click()
+    await row.locator('.bc-seal.pack', { hasText: `msg ${quick.seq} · faltam` }).waitFor()
+    await reaches('1 vai receber')
+    await unmark()
+
+    // Stacked: the answers under the scoreboard, whose line stays one; the seal of who is missing at the right.
+    await line(quick.seq).focus()
+    await page.keyboard.press('Space')
+    await board(quick.seq).locator('.bc-det').waitFor({ state: 'detached' })
+    assert.equal(await focused(), 'board')
+    await setWidth(1360, false)
+    await placed(quick.seq, 'below') // by its own width, before the pane is narrow
+    await setWidth(940, true)
+    await placed(quick.seq, 'below')
+    assert.equal(await board(quick.seq).locator('.bc-close').isVisible(), false, 'stacked, the close is in the detail')
+    assert.ok(await line(quick.seq).evaluate(e => (e as HTMLElement).offsetHeight) <= 42, 'the scoreboard is one line')
+    await shot(quick.seq, 'm2-app-narrow.png')
+    await setWidth(1700, false)
+
     // The owner's row is as wide as the message area, and a long single line is read whole with nothing to open.
+    await line(quick.seq).focus()
+    await page.keyboard.press('Enter')
+    await board(quick.seq).locator('.bc-det').waitFor()
     const long = 'estou revisando a tela do broadcast para que cada resposta curta apareça inteira, sem reticências, '.repeat(2).trim()
     assert.ok((await ch.say(b, bc.id, { body: long, replyTo: quick.seq })).ok)
-    await roll.locator('.bc-roll-sec', { hasText: /responderam · 2/i }).waitFor()
-    const theirs = roll.locator(`.bc-rr[data-id="${b}"]`)
+    await line(quick.seq).filter({ hasText: /2\/2 responderam/ }).waitFor()
+    await theirs.locator('.bc-ans').waitFor()
+    assert.equal(await board(quick.seq).locator('.bc-det').count(), 1, 'open through the repaint')
+    assert.equal(await focused(), 'board', 'and the keyboard is where it was')
+    assert.equal(await sections.count(), 0, 'nobody is missing')
     const quickRow = pane.locator(`.ch-msg[data-seq="${quick.seq}"]`)
-    const shots = process.env.BC_SHOTS_DIR
-    const checkRoom = async (shot: string): Promise<void> => {
+    const checkRoom = async (): Promise<void> => {
       const gap = await quickRow.evaluate(e => {
         const area = e.parentElement!
         const s = getComputedStyle(area)
         return area.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight) - (e as HTMLElement).offsetWidth
       })
       assert.ok(Math.abs(gap) <= 1, `the owner's row fills the message area (${gap}px left)`)
-      assert.equal(await theirs.locator('.bc-ans-t').innerText(), long)
-      const clip = await theirs.locator('.bc-ans-t').evaluate(e => ({ x: e.scrollWidth - e.clientWidth, y: e.scrollHeight - e.clientHeight, over: e.getBoundingClientRect().right - e.closest('.bc-rr')!.getBoundingClientRect().right }))
+      assert.equal(await theirs.locator('.ch-speech').innerText(), long)
+      const clip = await theirs.locator('.ch-speech').evaluate(e => ({ x: e.scrollWidth - e.clientWidth, y: e.scrollHeight - e.clientHeight, over: e.getBoundingClientRect().right - e.closest('.bc-rr')!.getBoundingClientRect().right }))
       assert.ok(clip.x <= 0 && clip.y <= 0 && clip.over <= 0, `the answer is not clipped: ${JSON.stringify(clip)}`)
       assert.equal(await theirs.locator('.bc-more').count(), 0, 'one line has nothing to open')
-      if (shots) {
-        mkdirSync(shots, { recursive: true })
-        await quickRow.evaluate(e => e.scrollIntoView({ block: 'end' }))
-        await page.screenshot({ path: join(shots, shot) })
-      }
     }
-    await checkRoom('m1-wide.png')
-    await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0]!.setSize(640, 900) })
-    await page.locator(`.ch-pane.narrow[data-channel="${bc.id}"]`).waitFor()
-    await checkRoom('m1-narrow.png')
-    const under = await theirs.evaluate(e => {
-      const box = (q: string) => e.querySelector(q)!.getBoundingClientRect()
-      const s = getComputedStyle(e)
-      return { below: box('.bc-ans').top - Math.max(box('.bc-idc').bottom, box('.bc-rs').bottom), short: e.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight) - box('.bc-ans').width }
-    })
-    assert.ok(under.below >= 0 && Math.abs(under.short) <= 1, `the answer sits under the name, at full width: ${JSON.stringify(under)}`)
-    await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0]!.setSize(1700, 900) })
-    await page.locator(`.ch-pane:not(.narrow)[data-channel="${bc.id}"]`).waitFor()
+    await checkRoom()
+    await page.evaluate(() => { document.documentElement.dataset.theme = 'light' })
+    await shot(quick.seq, 'm2-app-light.png')
+    await page.evaluate(() => { document.documentElement.dataset.theme = 'dark' })
+    await setWidth(640, true)
+    await checkRoom()
+    const under = await theirs.evaluate(e => e.querySelector('.bc-ans')!.getBoundingClientRect().top - e.querySelector('.bc-idc')!.getBoundingClientRect().bottom)
+    assert.ok(under >= 0, `the answer sits under the name (${under})`)
+    await setWidth(1700, false)
+    // The close, from the wide column.
+    await board(quick.seq).locator('.bc-close').click()
+    await line(quick.seq).filter({ hasText: 'rodada fechada' }).waitFor()
+    assert.equal(await board(quick.seq).locator('.bc-close').count(), 0)
 
-    await mine.locator('.bc-more').click()
-    await mine.locator('.bc-full', { hasText: 'com os detalhes todos' }).waitFor()
+    // A very long reply starts folded; its button opens and folds it, with the keyboard kept on it.
+    const other = await send('e o que falta?')
+    const body = Array.from({ length: 20 }, (_, i) => `passo ${i + 1}`).join('\n')
+    assert.ok((await ch.say(a, bc.id, { body, replyTo: other.seq })).ok)
+    const answer = rollOf(other.seq).locator('.bc-ans')
+    const hidden = (): Promise<number> => answer.locator('.ch-speech').evaluate(e => e.scrollHeight - e.clientHeight)
+    await answer.locator('.bc-more', { hasText: 'ver inteira' }).focus()
+    assert.ok(await hidden() > 0, 'folded')
+    await page.keyboard.press('Enter')
+    await answer.locator('.bc-more', { hasText: 'recolher' }).waitFor()
+    assert.equal(await hidden(), 0, 'whole')
+    assert.equal(await focused(), `more:${a}`)
+    await page.keyboard.press('Enter')
+    await answer.locator('.bc-more', { hasText: 'ver inteira' }).waitFor()
+
+    // Stacked: the same gestures, with the close in the detail.
+    await setWidth(640, true)
+    await placed(other.seq, 'below')
+    await line(other.seq).focus()
+    await page.keyboard.press('Enter')
+    await board(other.seq).locator('.bc-close').waitFor()
+    await markMissing(other.seq)
+    await unmark()
+    await rollOf(other.seq).locator('.bc-chase').click()
+    await row.locator('.bc-seal.pack', { hasText: `msg ${other.seq} · faltam` }).waitFor()
+    await unmark()
+    await board(other.seq).locator('.bc-close').focus()
+    await page.keyboard.press('Enter')
+    await line(other.seq).filter({ hasText: 'rodada fechada' }).waitFor()
+    assert.equal(await focused(), 'board', 'the close is gone: the keyboard goes to the scoreboard')
+    await setWidth(1700, false)
 
     // ---- 6. the hibernated agent, asked for (the last message: the daemon wakes it) ----
     console.log('step 6')

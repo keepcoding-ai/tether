@@ -1,10 +1,10 @@
 // The broadcast's screen (P8b), its pure rules: the packs of the next target (states, desks, groups of a round, by hand), the
-// target the daemon gets and the agents it reaches, the owner's message (n/m, "leram", the breakdown, the waves, the boxes), the quick
-// question's list (as written, never grouped), the identity's state and the create command.
+// target the daemon gets and the agents it reaches, the owner's message (n/m, "leram", the closed scoreboard's words, the waves, the boxes), the quick
+// question's list (as written, never grouped; what starts folded), the identity's state and the create command.
 import assert from 'node:assert/strict'
 import { before, describe, test } from 'node:test'
 import {
-  breakdownOf, desksOf, NEW_BROADCAST_ROW, agentsCount, reachedAgents, broadcastCreateRow, BROADCAST_NAME_PICK, channelLabel, firstLine, ownerView, quickReplySeqs, quickRows,
+  desksOf, foldsReply, summaryWords, NEW_BROADCAST_ROW, agentsCount, reachedAgents, broadcastCreateRow, BROADCAST_NAME_PICK, channelLabel, ownerView, quickReplySeqs, quickRows,
   roundDot, sealsOfSpec, wavesOf, hitParts,
   chaseMissing, dropAsleep, dropPlus, freshPacks, giveBack, includeAsleep, listRows, packKey, packRows, resolvePacks, roundGroups, roundMembers, roundPack, specOfPacks,
   toggleAgent, togglePack, warningsOf, type BroadcastAgent, type Pack, type Packs, type Reach, type RoundIds, type RoundPack,
@@ -30,15 +30,27 @@ test('the seals a sent message shows, from its filter', () => {
   assert.deepEqual(sealsOfSpec({ names: ['a', 'b', 'c'] }, () => undefined), ['3 por nome'])
 })
 
-test('the owner message: n/m counts who replied, "leram" apart, the breakdown counts each target once', () => {
-  const counts = { targets: 12, delivered: 11, read: 11, thinking: 10, replied: 9 }
-  assert.equal(breakdownOf(counts), '9 respondeu · 1 leu, sem resposta · 1 pensando · 1 não recebeu')
-  const v = ownerView(12, counts)
-  assert.deepEqual([v.n, v.m, v.read], [9, 12, 11])
-  assert.equal(v.waves, undefined)
-  assert.equal(breakdownOf({ targets: 3, delivered: 2, read: 0, thinking: 0, replied: 0 }), '2 recebeu · 1 não recebeu')
+test('the owner message: n/m counts who replied, "leram" apart', () => {
+  assert.deepEqual(ownerView(12, { targets: 12, delivered: 11, read: 11, thinking: 10, replied: 9 }), { n: 9, m: 12, read: 11 })
   // Before the round is read: zeros over the line's own targets.
-  assert.deepEqual(ownerView(4, undefined), { n: 0, m: 4, read: 0, breakdown: '4 não recebeu' })
+  assert.deepEqual(ownerView(4, undefined), { n: 0, m: 4, read: 0 })
+})
+
+test('the closed scoreboard: n/m, who is missing only while somebody is, the round only once known', () => {
+  assert.deepEqual(summaryWords({ n: 4, m: 7 }, 'open'), { count: '4/7', missing: 'faltam 3', round: 'rodada aberta' })
+  assert.deepEqual(summaryWords({ n: 6, m: 7 }, 'closed'), { count: '6/7', missing: 'falta 1', round: 'rodada fechada' })
+  assert.deepEqual(summaryWords({ n: 7, m: 7 }, 'open'), { count: '7/7', round: 'rodada aberta' })
+  assert.deepEqual(summaryWords({ n: 0, m: 2 }, undefined), { count: '0/2', missing: 'faltam 2' })
+})
+
+test('a reply starts folded only past 12 lines, written or wrapped', () => {
+  const lines = (n: number): string => Array.from({ length: n }, (_, i) => `linha ${i}`).join('\n')
+  assert.equal(foldsReply(''), false)
+  assert.equal(foldsReply(lines(12)), false)
+  assert.equal(foldsReply(lines(13)), true)
+  assert.equal(foldsReply(lines(12).replaceAll('\n', '\n\n')), false, 'blank lines do not count')
+  assert.equal(foldsReply('x'.repeat(90 * 12)), false)
+  assert.equal(foldsReply('x'.repeat(90 * 12 + 1)), true, 'one paragraph that wraps past the limit')
 })
 
 test('the waves: who ran, who was suspended, who was hibernated, with got/tot', () => {
@@ -56,22 +68,22 @@ test('the identity: woken and working pulses; put back says "voltou a dormir"; o
   assert.deepEqual(roundDot({ prev: 'suspended' }, undefined), { dot: 'suspenso', back: false })
 })
 
-test('the quick list: one row per agent, replies in their order, the first line exactly as written, never grouped', () => {
+test('the quick list: one row per agent, replies in their order, never grouped', () => {
   const line = (seq: number, body: string): Line => ({ seq, at: '', kind: 'message', from: { id: 'x', name: 'x', role: 'member' }, body } as Line)
-  const lines = new Map([[20, line(20, 'eu não')], [21, line(21, '\nrefatorando o pane\ncom detalhes')], [22, line(22, 'eu não')]])
+  const lines = new Map([[20, line(20, 'eu não')], [21, line(21, 'refatorando o pane\n'.repeat(20))], [22, line(22, 'eu não')]])
   const members = [
     { id: 'a', name: 'ana', state: 'replied' as const, replies: [21] },
     { id: 'b', name: 'bia', state: 'read' as const },
     { id: 'c', name: 'caio', state: 'replied' as const, replies: [20], prev: 'asleep' as const, wake: 'back' as const },
     { id: 'd', name: 'duda', state: 'replied' as const, replies: [22] },
     { id: 'x', name: 'zeca', state: 'queued' as const },
+    { id: 'y', name: 'yuri', state: 'replied' as const, replies: [99] },
   ]
   const r = quickRows(members, new Map(agents.map(a => [a.id, a])), seq => lines.get(seq))
-  assert.deepEqual(r.replied.map(x => [x.id, x.reply?.line, x.reply?.more]), [['c', 'eu não', false], ['a', 'refatorando o pane', true], ['d', 'eu não', false]])
+  assert.deepEqual(r.replied.map(x => [x.id, x.reply]), [['c', { seq: 20, long: false }], ['a', { seq: 21, long: true }], ['d', { seq: 22, long: false }], ['y', undefined]], 'a reply the pane does not hold has none')
   assert.equal(r.replied[0]!.desk, 'tether')
   assert.equal(r.replied[0]!.back, true)
   assert.deepEqual(r.missing.map(x => [x.id, x.state]), [['b', 'read'], ['x', 'queued']])
-  assert.deepEqual(firstLine('  \nola\n'), { line: 'ola', more: false })
 })
 
 test('a quick question\'s replies leave the timeline; a common question\'s stay', () => {

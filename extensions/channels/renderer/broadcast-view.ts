@@ -1,10 +1,10 @@
 // The broadcast's screen (`!`, P8b), the DOM part: the target row of the box (the packs, "N vão receber", the type and the mode),
-// what goes on the owner's message (its seals, kind and mode, n/m, "leram", the breakdown, the waves, the groups to mark, the
-// round's close) and the list of a quick question. The broadcast IS the channel's timeline (channel-pane.ts rowEl): these only add
+// what goes on the owner's message (its seals, kind and mode on the author's line; the scoreboard, one line that opens on the groups to
+// mark, the waves and the round's close) and the answers of a quick question. The broadcast IS the channel's timeline (channel-pane.ts rowEl): these only add
 // to the owner's row. No daemon: the pane gives the data and the gestures; every builder makes a fresh element, painted in place.
 import { glyph, type GlyphName } from './glyphs.ts'
 import {
-  BROADCAST_TEXT, DOT_TEXT, PACK_TEXT, packKey, packOn, roundLabel, STATE_ONE, STATE_SEAL, STATE_WORDS, warningsOf, WAVES, type IdentityDot, type OwnerView, type Pack, type Packs, type PackWarning, type QuickRow, type Reach, type RoundGroup,
+  BROADCAST_TEXT, DOT_TEXT, PACK_TEXT, packKey, packOn, roundLabel, STATE_ONE, STATE_SEAL, STATE_WORDS, summaryWords, warningsOf, WAVES, type IdentityDot, type OwnerView, type Pack, type Packs, type PackWarning, type QuickRow, type Reach, type RoundGroup,
 } from './broadcast-rules.ts'
 import type { TargetState } from '../rules.ts'
 
@@ -183,28 +183,54 @@ export function targetRowEl(s: TargetRowState, on: TargetRowActs): HTMLElement {
 /** One agent in the open list of a group. */
 export interface GroupName { name: string; desk?: string; state?: TargetState }
 
-export interface OwnerExtras {
+export interface OwnerHead {
   seq: number
   seals: readonly string[]
   kind: 'message' | 'quick' | 'poll'
   mode: BroadcastMode
+}
+
+/** On the author's line: the target's seals (each opens the box on this message's groups), "msg N · kind" and the mode. */
+export function ownerHeadEl(o: OwnerHead, box: () => void): HTMLElement {
+  const root = el('span', 'bc-head')
+  root.dataset.seq = String(o.seq)
+  for (const [i, t] of o.seals.entries()) {
+    const chip = el('span', 'bc-seal')
+    const b = actButton(`seal:${i}`, 'bc-seal-b', t, box)
+    b.title = BROADCAST_TEXT.sealTitle
+    chip.append(b)
+    root.append(chip)
+  }
+  const mode = el('span', 'bc-tag mode')
+  mode.append(glyph(o.mode === 'closed' ? 'bc-lock' : 'bc-eye'), BROADCAST_TEXT.modes[o.mode])
+  root.append(el('span', 'bc-tag', `msg ${o.seq} · ${BROADCAST_TEXT.kindTag[o.kind]}`), mode)
+  return root
+}
+
+export interface OwnerRound {
+  seq: number
+  kind: OwnerHead['kind']
+  mode: BroadcastMode
   view: OwnerView
+  /** The scoreboard's detail is open. */
+  open: boolean
   groups: readonly RoundGroup[]
   marked(g: RoundGroup): boolean
   /** The agents of a group whose names are open; undefined while closed. */
   names(g: RoundGroup): readonly GroupName[] | undefined
   /** Everyone the message was for, while "para N agentes" is open. */
   target: readonly GroupName[] | undefined
-  /** How many have not replied, and whether they are known already (the round's targets were read). */
-  missing: number
+  /** Whether who has not replied is known already (the round's targets were read). */
   canChase: boolean
   /** The round: open (with its close), closed, or not known yet. */
   round: 'open' | 'closed' | undefined
+  /** A quick question's answers. */
+  quick?: QuickListParts
 }
 
 export interface OwnerActs {
-  /** Opens the box on this message's groups. */
-  box(): void
+  /** Opens or closes the scoreboard's detail. */
+  board(): void
   mark(g: RoundGroup): void
   /** Opens or closes a group's names. */
   names(g: RoundGroup): void
@@ -213,66 +239,66 @@ export interface OwnerActs {
   close(): void
 }
 
-/** What the broadcast puts on the owner's message: the target's seals, kind and mode, the groups to mark, who is missing, n/m, "leram", the breakdown, the waves. */
-export function ownerExtrasEl(o: OwnerExtras, on: OwnerActs): HTMLElement {
-  const root = el('div', 'bc-x')
+/** What the broadcast puts under the owner's message: who it was for (while open), the scoreboard and, for a quick question, its answers. */
+export function ownerRoundEl(o: OwnerRound, on: OwnerActs): HTMLElement {
+  const root = el('div', 'bc-round')
   root.dataset.seq = String(o.seq)
-  const head = el('div', 'bc-row')
-  const seals = el('span', 'bc-seals')
-  for (const [i, t] of o.seals.entries()) {
-    const chip = el('span', 'bc-seal')
-    const b = actButton(`seal:${i}`, 'bc-seal-b', t, () => on.box())
-    b.title = BROADCAST_TEXT.sealTitle
-    chip.append(b)
-    seals.append(chip)
-  }
-  const mode = el('span', 'bc-tag mode')
-  mode.append(glyph(o.mode === 'closed' ? 'bc-lock' : 'bc-eye'), BROADCAST_TEXT.modes[o.mode])
-  head.append(seals, el('span', 'bc-tag', `msg ${o.seq} · ${BROADCAST_TEXT.kindTag[o.kind]}`), mode)
-
-  const nm = el('div', 'bc-nm')
-  const big = el('span', 'bc-big', String(o.view.n))
-  big.append(el('small', '', `/${o.view.m}`))
-  nm.append(big, el('span', 'bc-lbl', BROADCAST_TEXT.replied), el('span', 'bc-brk', o.view.breakdown))
-  const read = el('div', 'bc-nm bc-read')
-  read.append(el('span', 'bc-lbl', BROADCAST_TEXT.read(o.view.read, o.view.m)), el('span', 'bc-brk', BROADCAST_TEXT.readHint))
-  root.append(head)
   if (o.target) root.append(namesEl(BROADCAST_TEXT.targetNames, o.target))
-  root.append(groupsEl(o, on))
-  if (o.missing > 0) {
-    const chase = actButton('chase', 'ch-btn bc-chase', PACK_TEXT.chase(o.missing), () => on.chase())
-    chase.disabled = !o.canChase
-    root.append(chase)
-  }
-  root.append(nm, read)
+  const pair = el('div', `bc-pair${o.quick ? ' beside' : ''}`)
+  pair.append(boardEl(o, on), ...(o.quick ? [quickListEl(o.quick, () => chaseButton(o.quick!.rows.missing.length, o, on))] : []))
+  root.append(pair)
+  return root
+}
 
-  if (o.view.waves) {
-    const waves = el('div', 'bc-waves')
-    for (const w of o.view.waves) {
-      const wv = el('div', 'bc-wv')
-      wv.dataset.w = w.wave
-      const h = el('div', 'bc-wh')
-      h.append(el('span', 'bc-wdot'), el('b', '', w.label), el('span', '', w.status), el('span', 'bc-wn', `${w.got}/${w.tot}`))
-      const bar = el('div', 'bc-bar')
-      const fill = el('i', '')
-      fill.style.width = `${w.tot ? (w.got / w.tot) * 100 : 0}%`
-      bar.append(fill)
-      wv.append(h, bar)
-      waves.append(wv)
+function chaseButton(n: number, o: OwnerRound, on: OwnerActs): HTMLButtonElement {
+  const b = actButton('chase', 'ch-btn bc-chase', PACK_TEXT.chase(n), () => on.chase())
+  b.disabled = !o.canChase
+  return b
+}
+
+/** The scoreboard: its line (a button) and, while open, the groups, "leram", the waves; the round's gestures close it. */
+function boardEl(o: OwnerRound, on: OwnerActs): HTMLElement {
+  const root = el('div', `bc-x${o.open ? ' open' : ''}`)
+  root.dataset.seq = String(o.seq)
+  const words = summaryWords(o.view, o.round)
+  const line = actButton('board', 'bc-line', undefined, () => on.board())
+  line.setAttribute('aria-expanded', String(o.open))
+  const text = el('span', 'bc-line-t')
+  const big = el('span', 'bc-big')
+  big.append(el('b', '', words.count), ` ${BROADCAST_TEXT.replied}`)
+  text.append(big)
+  if (words.missing || words.round) {
+    const sub = el('span', 'bc-sub')
+    if (words.missing) sub.append(el('em', '', words.missing))
+    if (words.round) sub.append(`${words.missing ? ' · ' : ''}${words.round}`)
+    text.append(sub)
+  }
+  line.append(text, glyph('caret-down'))
+  root.append(line)
+
+  if (o.open) {
+    const detail = el('div', 'bc-det')
+    detail.append(groupsEl(o, on))
+    if (o.view.waves?.length) {
+      const waves = el('div', 'bc-waves')
+      for (const w of o.view.waves) {
+        const wv = el('div', 'bc-wv')
+        wv.dataset.w = w.wave
+        wv.append(el('span', 'bc-wdot'), el('b', '', w.label), el('span', '', w.status), el('span', 'bc-wn', `${w.got}/${w.tot}`))
+        waves.append(wv)
+      }
+      detail.append(waves)
     }
-    root.append(waves)
+    if (o.round === 'closed' && o.mode === 'open' && o.kind !== 'poll') detail.append(el('div', 'bc-note', BROADCAST_TEXT.closedOpenMode))
+    root.append(detail)
   }
 
-  if (o.round !== undefined) {
-    const bar = el('div', 'bc-closed')
-    if (o.round === 'open') {
-      bar.append(glyph('bc-clock'), BROADCAST_TEXT.open, el('span', 'bc-sp'))
-      bar.append(actButton('close', 'ch-btn bc-close', BROADCAST_TEXT.closeRound, () => on.close()))
-    } else {
-      bar.append(glyph('bc-check'), [BROADCAST_TEXT.closed, ...(o.mode === 'open' && o.kind !== 'poll' ? [BROADCAST_TEXT.closedOpenMode] : [])].join(' · '))
-    }
-    root.append(bar)
-  }
+  // Beside the answers the close is always in sight; elsewhere the foot shows with the detail (channels.css). The answers' own section has their chase.
+  const foot = el('div', 'bc-foot')
+  const missing = o.view.m - o.view.n
+  if (!o.quick && missing > 0) foot.append(chaseButton(missing, o, on))
+  if (o.round === 'open') foot.append(actButton('close', 'ch-btn bc-close', BROADCAST_TEXT.closeRound, () => on.close()))
+  if (foot.childNodes.length) root.append(foot)
   return root
 }
 
@@ -291,13 +317,12 @@ function namesEl(label: string, names: readonly GroupName[]): HTMLElement {
   return list
 }
 
-/** The groups of the message (receberam, the options, responderam, faltam): the box marks it as a pack, the count opens its names. */
-function groupsEl(o: OwnerExtras, on: OwnerActs): HTMLElement {
+/** The groups of the message (receberam, the options, responderam, faltam): the box marks it as a pack, the count opens its names. "leram" is only told. */
+function groupsEl(o: OwnerRound, on: OwnerActs): HTMLElement {
   const root = el('div', 'bc-tally')
-  const most = Math.max(1, o.view.m)
   for (const g of o.groups) {
     const marked = o.marked(g)
-    const line = el('div', `bc-tl${marked ? ' on' : ''}${g.what === 'notReplied' ? ' nr' : ''}`)
+    const line = el('div', `bc-tl${marked ? ' on' : ''}`)
     line.dataset.what = g.what
     if (g.n !== undefined) line.dataset.n = String(g.n)
     const key = packKey({ kind: 'round', round: g })
@@ -309,71 +334,73 @@ function groupsEl(o: OwnerExtras, on: OwnerActs): HTMLElement {
     const lab = el('span', 'bc-tl-lab', g.label)
     lab.title = g.label
     pick.append(cb, lab)
-    const bar = el('span', 'bc-tl-bar')
-    const fill = el('i', '')
-    fill.style.width = `${g.count !== undefined ? (g.count / most) * 100 : 0}%`
-    bar.append(fill)
     const names = o.names(g)
     const count = g.count !== undefined ? String(g.count) : '…'
     const n = actButton(`names:${key}`, 'bc-tl-n', count, () => on.names(g))
     n.setAttribute('aria-expanded', String(names !== undefined))
     n.setAttribute('aria-label', BROADCAST_TEXT.groupNames(g.label, count))
     n.append(glyph('caret-down'))
-    line.append(pick, bar, n)
+    line.append(pick, n)
     root.append(line)
     if (names) root.append(namesEl(g.label, names))
+    if (g.what === 'received') {
+      const read = el('div', 'bc-tl ro')
+      read.dataset.what = 'read'
+      read.title = BROADCAST_TEXT.readHint
+      read.append(el('span', 'bc-tl-lab', BROADCAST_TEXT.read), el('span', 'bc-tl-n', String(o.view.read)))
+      root.append(read)
+    }
   }
   return root
 }
 
 export interface QuickListParts {
-  seq: number
   rows: { replied: readonly QuickRow[]; missing: readonly QuickRow[] }
   /** The identity cells of an agent (engine and emblem or letter). */
   cells(id: string, name: string): HTMLElement[]
-  /** The reply as a channel's speech (markdown, links, files), for "ver inteira". */
-  speech(seq: number): HTMLElement | undefined
+  /** The reply as a channel's speech (markdown, links, files). */
+  reply(seq: number): HTMLElement | undefined
   isOpen(id: string): boolean
   toggle(id: string): void
 }
 
 /**
- * The quick question's list under the owner's message: "RESPONDERAM · N", one row per agent (identity with "mesa X" under it, the
- * state's seal, the first line of the reply as written and "ver inteira"), then "SEM RESPOSTA · N". Never grouped by meaning.
+ * The quick question's answers: one row per agent (identity with "mesa X" under it, the whole reply as written; a very long one starts
+ * folded), then "SEM RESPOSTA" with its chase and who is missing, each with the state's seal. Never grouped by meaning.
  */
-export function quickListEl(p: QuickListParts): HTMLElement {
+function quickListEl(p: QuickListParts, chase: () => HTMLElement): HTMLElement {
   const list = el('ul', 'bc-roll')
-  list.dataset.seq = String(p.seq)
-  const section = (text: string): HTMLElement => el('li', 'bc-roll-sec', text)
   const row = (r: QuickRow): HTMLElement => {
-    const li = el('li', r.state === 'replied' ? 'bc-rr' : 'bc-rr na')
+    const li = el('li', r.reply ? 'bc-rr' : 'bc-rr na')
     li.dataset.id = r.id
     const idc = el('span', 'bc-idc')
     const nmc = el('span', 'bc-nmc')
     nmc.append(el('b', '', r.name), el('span', '', [r.desk ? BROADCAST_TEXT.desk(r.desk) : BROADCAST_TEXT.noDesk, ...(r.back ? [BROADCAST_TEXT.backToSleep] : [])].join(' · ')))
     idc.append(identityDot(p.cells(r.id, r.name), r.dot, r.name), nmc)
-    const seal = el('span', 'bc-rs')
-    seal.dataset.s = r.state
-    if (r.state === 'replied') seal.append(glyph('bc-check'))
-    seal.append(STATE_SEAL[r.state])
-    const ans = el('span', 'bc-ans')
-    if (r.reply) {
-      ans.append(el('span', 'bc-ans-t', r.reply.line))
-      if (r.reply.more) {
-        const open = p.isOpen(r.id)
-        const more = actButton(`more:${r.id}`, 'bc-more', open ? BROADCAST_TEXT.less : BROADCAST_TEXT.more, () => p.toggle(r.id))
-        more.setAttribute('aria-expanded', String(open))
-        ans.append(more)
-      }
+    li.append(idc)
+    if (!r.reply) {
+      const seal = el('span', 'bc-rs', STATE_SEAL[r.state])
+      seal.dataset.s = r.state
+      li.append(seal)
+      return li
     }
-    li.append(idc, seal, ans)
-    if (r.reply?.more && p.isOpen(r.id)) {
-      const full = p.speech(r.reply.seq)
-      if (full) { full.classList.add('bc-full'); li.append(full) }
+    const open = !r.reply.long || p.isOpen(r.id)
+    const ans = el('div', `bc-ans${open ? '' : ' folded'}`)
+    const said = p.reply(r.reply.seq)
+    if (said) ans.append(said)
+    if (r.reply.long) {
+      const more = actButton(`more:${r.id}`, 'bc-more', open ? BROADCAST_TEXT.less : BROADCAST_TEXT.more, () => p.toggle(r.id))
+      more.setAttribute('aria-expanded', String(open))
+      ans.append(more)
     }
+    li.append(ans)
     return li
   }
-  if (p.rows.replied.length) list.append(section(BROADCAST_TEXT.rollReplied(p.rows.replied.length)), ...p.rows.replied.map(row))
-  if (p.rows.missing.length) list.append(section(BROADCAST_TEXT.rollMissing(p.rows.missing.length)), ...p.rows.missing.map(row))
+  list.append(...p.rows.replied.map(row))
+  if (p.rows.missing.length) {
+    const head = el('li', 'bc-roll-sec', BROADCAST_TEXT.rollMissing)
+    head.append(chase())
+    list.append(head, ...p.rows.missing.map(row))
+  }
   return list
 }
