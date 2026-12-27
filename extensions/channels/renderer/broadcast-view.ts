@@ -256,7 +256,7 @@ function chaseButton(n: number, o: OwnerRound, on: OwnerActs): HTMLButtonElement
   return b
 }
 
-/** The scoreboard: its line (a button) and, while open, the groups, "leram", the waves; the round's gestures close it. */
+/** The scoreboard: its line (a button), the round's gestures and, while open, the groups, "leram" and the waves. */
 function boardEl(o: OwnerRound, on: OwnerActs): HTMLElement {
   const root = el('div', `bc-x${o.open ? ' open' : ''}`)
   root.dataset.seq = String(o.seq)
@@ -276,6 +276,14 @@ function boardEl(o: OwnerRound, on: OwnerActs): HTMLElement {
   line.append(text, glyph('caret-down'))
   root.append(line)
 
+  // With no answers beside it the gestures follow the line, always in sight. A quick question's foot is under the detail (channels.css
+  // hides it while stacked and closed), and its chase is in the answers' own section.
+  const foot = el('div', 'bc-foot')
+  const missing = o.view.m - o.view.n
+  if (!o.quick && missing > 0) foot.append(chaseButton(missing, o, on))
+  if (o.round === 'open') foot.append(actButton('close', 'ch-btn bc-close', BROADCAST_TEXT.closeRound, () => on.close()))
+  if (!o.quick && foot.childNodes.length) root.append(foot)
+
   if (o.open) {
     const detail = el('div', 'bc-det')
     detail.append(groupsEl(o, on))
@@ -292,13 +300,7 @@ function boardEl(o: OwnerRound, on: OwnerActs): HTMLElement {
     if (o.round === 'closed' && o.mode === 'open' && o.kind !== 'poll') detail.append(el('div', 'bc-note', BROADCAST_TEXT.closedOpenMode))
     root.append(detail)
   }
-
-  // Beside the answers the close is always in sight; elsewhere the foot shows with the detail (channels.css). The answers' own section has their chase.
-  const foot = el('div', 'bc-foot')
-  const missing = o.view.m - o.view.n
-  if (!o.quick && missing > 0) foot.append(chaseButton(missing, o, on))
-  if (o.round === 'open') foot.append(actButton('close', 'ch-btn bc-close', BROADCAST_TEXT.closeRound, () => on.close()))
-  if (foot.childNodes.length) root.append(foot)
+  if (o.quick && foot.childNodes.length) root.append(foot)
   return root
 }
 
@@ -309,9 +311,10 @@ function namesEl(label: string, names: readonly GroupName[]): HTMLElement {
   if (names.length === 0) list.append(el('li', '', BROADCAST_TEXT.groupEmpty))
   for (const a of names) {
     const li = el('li', '')
-    if (a.state) { li.dataset.st = a.state; li.title = STATE_ONE[a.state] }
+    if (a.state) li.dataset.st = a.state
+    li.title = [a.name, ...(a.desk ? [a.desk] : []), ...(a.state ? [STATE_ONE[a.state]] : [])].join(' · ')
     const where = [...(a.desk ? [a.desk] : []), ...(a.state === 'asleep' ? [BROADCAST_TEXT.groupAsleep] : [])].join(', ')
-    li.append(el('span', 'bc-wdot'), a.name, ...(where ? [el('small', '', where)] : []))
+    li.append(el('span', 'bc-wdot'), el('span', 'bc-name', a.name), ...(where ? [el('small', '', where)] : []))
     list.append(li)
   }
   return list

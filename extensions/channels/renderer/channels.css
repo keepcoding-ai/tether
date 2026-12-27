@@ -1067,11 +1067,14 @@ dialog.picker.bc-box[open] { display: flex; flex-direction: column; }
 .bc-sub::before { content: "· "; }
 .bc-sub em { font-style: normal; font-weight: 600; color: var(--fg); }
 .bc-det { padding: 6px 4px 8px; border-top: 1px solid var(--border); }
-.bc-pair:not(.beside) .bc-det { max-width: 480px; }
-.bc-pair:not(.beside) > .bc-x.open > .bc-line { border-bottom: 1px solid var(--border); }
-.bc-pair:not(.beside) .bc-det { border-top: 0; }
 .bc-foot { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 10px 10px; }
-.bc-x:not(.open) > .bc-foot { display: none; }
+.beside > .bc-x:not(.open) > .bc-foot { display: none; }
+/* No answers beside it: the gestures stay at the right of the line, and go under it when they do not fit. */
+.bc-pair:not(.beside) > .bc-x { display: flex; flex-wrap: wrap; align-items: center; }
+.bc-pair:not(.beside) .bc-line { flex: 1 1 auto; width: auto; max-width: 100%; }
+.bc-pair:not(.beside) .bc-foot { padding: 6px 10px; }
+.bc-pair:not(.beside) .bc-det { flex: 1 0 100%; box-sizing: border-box; min-width: 0; }
+.bc-pair:not(.beside) .bc-det > * { max-width: 480px; }
 .bc-close { height: 26px; }
 .bc-tag { display: inline-flex; align-items: center; gap: 4px; padding: 0 7px; border-radius: 999px; font-size: 10.5px; line-height: 16px; font-weight: 600; background: var(--bg-3); color: var(--fg); }
 .bc-tag.mode { background: none; border: 1px solid var(--border); color: var(--fg-dim); font-weight: 500; }
@@ -1099,6 +1102,7 @@ button.bc-tl-n:hover { background: var(--bg-hover); }
 .bc-names { max-height: 132px; overflow-y: auto; margin: 0; padding: 4px 6px 6px 29px; list-style: none; font-size: 12px; }
 .bc-names li { display: flex; align-items: center; gap: 6px; line-height: 20px; white-space: nowrap; }
 .bc-round > .bc-names { margin-bottom: 6px; padding-left: 6px; }
+.bc-names :is(.bc-name, small), .bc-wv > b + span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bc-names small { color: var(--fg-dim); font-size: 11.5px; }
 .ch-btn.bc-chase { height: 26px; padding: 0 10px; border: 0; background: var(--accent); color: var(--on-accent); font-weight: 600; }
 .ch-btn.bc-chase:hover { background: var(--accent-hover); }
@@ -1135,7 +1139,7 @@ button.bc-tl-n:hover { background: var(--bg-hover); }
 .bc-more { appearance: none; border: 0; background: none; padding: 2px 0 0; font: inherit; font-size: 12px; color: var(--accent); cursor: pointer; white-space: nowrap; }
 .bc-more:hover { text-decoration: underline; }
 @container bc-round (min-width: 697px) {
-  .bc-pair.beside { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 20px; align-items: start; }
+  .bc-pair.beside { display: grid; grid-template-columns: 216px minmax(0, 1fr); gap: 20px; align-items: start; }
   .beside > .bc-x { position: sticky; top: 0; }
   .beside .bc-line-t { flex-direction: column; flex-wrap: nowrap; align-items: stretch; }
   .beside .bc-big b { font-size: 16px; }
