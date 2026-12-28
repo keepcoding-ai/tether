@@ -5,7 +5,7 @@
 import { NO_DAEMON, type ConnectionState, type RequestBody, type TetherApi } from '../../../../app/shared/api.ts'
 import type { Event as DaemonEvent, Reply } from '../../../../src/daemon/protocol.ts'
 import { AFAR_EVT, askOf } from '../../../../src/remote/afar/index.ts'
-import { opByName, RES_STATUS } from '../../../../src/remote/index.ts'
+import { EVT, opByName, RES_STATUS } from '../../../../src/remote/index.ts'
 import { deviceApi, type DeviceOptions } from './device.ts'
 import { houseFamily } from './house.ts'
 import { itemsFamily } from './items.ts'
@@ -40,7 +40,7 @@ export interface AfarApi {
 /** How many requests are on the wire at once: the house takes 16 a session, and the other screens' share stays free. */
 const IN_FLIGHT = 8
 const NOT_YET = 'Isto ainda não funciona de longe.'
-const EVENT_NAMES: ReadonlyMap<number, string> = new Map(Object.values(AFAR_EVT).map((l) => [l.code, l.name]))
+const EVENT_NAMES: ReadonlyMap<number, string> = new Map<number, string>([...Object.values(AFAR_EVT), EVT.itemsChanged].map((l) => [l.code, l.name]))
 
 export function afarApi(o: AfarScreenOptions): AfarApi {
   let session: AfarSession | undefined
