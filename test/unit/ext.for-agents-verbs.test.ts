@@ -192,11 +192,29 @@ describe('for-agents: the verbs of the owner (X3)', () => {
   }
   const screenOf = (id: string): string => slots.readScreen(id).data
   const quiet = async (): Promise<void> => { await sleep(250) }
-  // The notices of the owner (notices.ts) are on: A is no pane "de si" in most cases, so what is told to A waits in its queue,
-  // which is the inbox file of the delivery. A case that expects a notice waits for it there, and a case that makes a message
-  // wait for a pane waits for it to be typed before the next one starts, so no case leaves anything in another's way.
+  // The notices of the owner (notices.ts) are on: A is no pane "de si" in most cases, so what is told to A mostly waits in its
+  // queue, which is the inbox file of the delivery, and `toldTo` waits for it there. The delivery may also type a notice into A
+  // once A is settled; a case where that happens uses `toldSince`. A case that makes a message wait for a pane waits for it to
+  // be typed before the next one starts, so no case leaves anything in another's way.
   const inboxOf = (id: string): string => { try { return readFileSync(inboxPath(home, id), 'utf8') } catch { return '' } }
   const toldTo = (id: string, text: string, what: string): Promise<void> => waitUntil(() => inboxOf(id).includes(text), 20_000, what)
+  /** What was typed into the pane: the fake agent echoes each chunk of its stdin as `IN:<json>`, wrapped by the terminal. */
+  const typedInto = (id: string): string => {
+    const flat = screenOf(id).replace(/\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b\[[0-?]*[ -/]*[@-~]|[\r\n]/g, '')
+    return [...flat.matchAll(/IN:("(?:\\.|[^"\\])*")/g)].map((m) => JSON.parse(m[1]!) as string).join('')
+  }
+  /** The deliveries for the pane, queued or typed into it: the delivery id and what comes with it. */
+  const deliveriesTo = (id: string): { id: string; text: string }[] => [
+    ...inboxOf(id).split('\n').filter((l) => l !== '').map((l) => { const x = JSON.parse(l) as { id: string; msg: { body: string } }; return { id: x.id, text: x.msg.body } }),
+    // Typed: each envelope starts with a header of the core's alone, which ends with the id; no body can imitate it.
+    ...typedInto(id).split('[tether · ').slice(1).map((part) => ({ id: /· (m_[0-9a-z]+)\]/.exec(part)?.[1] ?? '', text: part })),
+  ]
+  /**
+   * Waits for a notice made at `since` or later, in the queue or typed. A delivery id is `m_<ms in base 36><10 hex>`, so an
+   * equal notice of before does not count, wherever it is or moves to meanwhile.
+   */
+  const toldSince = (since: number, id: string, text: string, what: string): Promise<void> =>
+    waitUntil(() => deliveriesTo(id).some((d) => parseInt(d.id.slice(2, -10), 36) >= since && d.text.includes(text)), 60_000, what)
   /**
    * Empties a queue that waits for the pane to be typed into. The fake agent has no report of its own, so each typed message
    * leaves its turn open; the pane takes the next one only when the turn is closed, and the test closes it with the same signal
@@ -380,22 +398,23 @@ describe('for-agents: the verbs of the owner (X3)', () => {
 
     stopped = true
     await quiet()
-    const toldBefore = inboxOf(A).split(`terminou · guia ${p1} · mesa cena`).length - 1 // what earlier cases left in the queue does not count
+    const finishedSince = Date.now() // what earlier cases left in the queue or typed in A does not count
     const done = await call(A, 'interrupt', { guia: p1 })
     assert.equal(data(done).state, 'stopped')
     await waitUntil(() => slots.get(p1)?.attentionFor?.value === 'done' && slots.get(p1)?.attentionFor?.slotId === A, 60_000, 'the done signal, routed to the owner')
-    const told = `terminou · guia ${p1} · mesa cena`
-    await waitUntil(() => inboxOf(A).split(told).length - 1 > toldBefore, 60_000, 'the owner told that the turn ended')
+    await toldSince(finishedSince, A, `terminou · guia ${p1} · mesa cena`, 'the owner told that the turn ended')
     attention.seen(p1)
 
+    const pausedSince = Date.now()
     await appSet('pane', p1, 'hand', { with: 'user', why: 'paused', by: 'gesture', since: new Date().toISOString() })
-    await toldTo(A, 'p1 foi pausada para você', 'the owner told that p1 was paused')
+    await toldSince(pausedSince, A, 'p1 foi pausada para você', 'the owner told that p1 was paused')
     const before = screenOf(p1)
     assert.equal(codeOf(await call(A, 'interrupt', { guia: p1 })), 'with-user')
     await quiet()
     assert.equal(screenOf(p1), before)
+    const resumedSince = Date.now()
     await appSet('pane', p1, 'hand')
-    await toldTo(A, 'p1 foi retomada', 'the owner told that p1 was resumed')
+    await toldSince(resumedSince, A, 'p1 foi retomada', 'the owner told that p1 was resumed')
     stopped = false
     detected = { state: 'idle' }
   })
