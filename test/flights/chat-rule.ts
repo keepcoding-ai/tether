@@ -1,0 +1,466 @@
+// The flight of the chat rules (#154): a tether of its own (own home and pipe, hidden window) and a made-up soul (a program with no
+// model, kept outside this repository) run with `--obey`: its turns go through the real queue of a being, and it does what the
+// person writes in a room. What is proved: how long what is said waits before its turn (also when it is killed), what it is told a
+// room offers, the files it sends, who commands a room, and that no being says it is human. One "yes"/"NO " line per check, and
+// photos of the window. It removes nothing: the test house stays and its path is printed. Its processes are ended by identity
+// (test/kill.ts). Its helpers are those of chat-hands.ts, which runs by itself and so lends none.
+//
+//   node test/flights/chat-rule.ts --soul <made-up-soul.mjs> [--out <folder>] [--no-build]
+// `--soul` is the sould's tests/agents/made-up-soul.mjs, of a checkout that has its dependencies.
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { dirname, join, resolve } from 'node:path'
+import { parseArgs } from 'node:util'
+import { crc32, deflateSync } from 'node:zlib'
+import { _electron, type ElectronApplication, type Page } from 'playwright-core'
+import type { PaneSnapshot } from '../../extensions/channels/renderer/channel-pane.ts'
+import { BeingRegistry } from '../../src/daemon/beings/registry.ts'
+import { DaemonClient } from '../../src/daemon/client.ts'
+import { killElectron } from '../e2e/electron.ts'
+import { claim, findProcesses, killOwned, killTestPtyd, type Owned } from '../kill.ts'
+import { pidAlive, sleep, tempHome, uniquePipe } from '../unit/daemon.basics.ts'
+
+type Hooks = { ext: { channels: { open(channelId: string, name?: string): void; view(channelId: string): PaneSnapshot | undefined } } }
+declare const window: { __tether: Hooks }
+
+const { values: args } = parseArgs({
+  options: {
+    soul: { type: 'string' },
+    out: { type: 'string', default: `C:/atrium/.tmp/chat-rule-flight/${new Date().toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '-')}` },
+    'no-build': { type: 'boolean', default: false },
+  },
+})
+if (!args.soul) {
+  console.error('usage: node test/flights/chat-rule.ts --soul <made-up-soul.mjs> [--out <folder>] [--no-build]')
+  process.exit(2)
+}
+// Nothing of the tether or of the agent this may be run from reaches what is started here.
+for (const k of Object.keys(process.env)) if (/^(TETHER_|CLAUDE|ELECTRON_)/i.test(k) || k === 'NODE_TEST_CONTEXT') delete process.env[k]
+
+const require = createRequire(import.meta.url)
+const root = resolve(import.meta.dirname, '..', '..')
+const electronPath = require('electron') as string
+const mainPath = join(root, 'app', 'dist', 'main.cjs')
+const daemonMain = join(root, 'src', 'daemon', 'main.ts')
+const soulPath = resolve(args.soul)
+const soulRoot = resolve(dirname(soulPath), '..', '..')
+const out = resolve(args.out)
+const work = join(out, 'work')
+/** The folder whose files the soul may send. */
+const soulHome = join(work, 'home')
+
+let failed = 0
+function check(ok: unknown, what: string): boolean {
+  if (!ok) failed++
+  console.log(`${ok ? 'yes' : 'NO '} ${what}`)
+  return !!ok
+}
+
+/** Runs a part of the flight; one that breaks is a "NO" and the rest goes on. */
+async function step(name: string, run: () => Promise<void>): Promise<void> {
+  console.log(`--- ${name}`)
+  try {
+    await run()
+  } catch (e) {
+    check(false, `${name}: ${(e as Error).message.split('\n')[0]}`)
+  }
+}
+
+async function until<T>(what: string, ms: number, get: () => T | undefined | false | Promise<T | undefined | false>): Promise<T> {
+  for (const end = Date.now() + ms; ; await sleep(100)) {
+    const got = await get()
+    if (got) return got
+    if (Date.now() > end) throw new Error(`timed out after ${ms} ms: ${what}`)
+  }
+}
+
+// ---------- the soul ----------
+
+interface Soul { child: ChildProcess; owned?: Owned; exitedAt?: number }
+/** Every line the soul printed, of all its runs. */
+const lines: string[] = []
+let lastLineAt = 0
+let soul: Soul | undefined
+const seenPids = new Set<number>()
+
+async function startSoul(home: string, keyPath: string, beingId: string): Promise<void> {
+  const from = lines.length
+  const child = spawn(process.execPath, [soulPath, '--endpoint', join(home, 'beings', 'endpoint.json'), '--key', keyPath, '--id', beingId, '--work', work, '--think', '0', '--obey'],
+    { cwd: soulRoot, env: { ...process.env }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
+  const run: Soul = soul = { child }
+  for (const stream of [child.stdout!, child.stderr!]) {
+    let rest = ''
+    stream.setEncoding('utf8').on('data', (chunk: string) => {
+      const parts = (rest + chunk).split('\n')
+      rest = parts.pop()!
+      for (const line of parts) { lines.push(line.trimEnd()); lastLineAt = Date.now(); console.log(`    soul | ${line.trimEnd()}`) }
+    })
+  }
+  child.on('exit', () => { run.exitedAt = Date.now() })
+  seenPids.add(child.pid!)
+  run.owned = await claim(child.pid!, { cmdIncludes: work, what: 'made-up soul' })
+  await soulSays(/ up as /, from, 60_000)
+}
+
+/** The first line since `from` that matches. */
+const soulSays = (re: RegExp, from: number, ms = 90_000): Promise<RegExpExecArray> =>
+  until(`the soul to print ${re}`, ms, () => {
+    for (const line of lines.slice(from)) { const m = re.exec(line); if (m) return m }
+    if (soul?.exitedAt !== undefined) throw new Error('the soul left')
+    return undefined
+  })
+
+/** Waits until the soul has printed nothing for a while: no turn of it is under way. */
+const soulQuiet = (ms = 3000): Promise<unknown> => until('the soul to be quiet', 120_000, () => Date.now() - lastLineAt > ms)
+
+/** Kills the soul (Windows has no gentle signal from outside) and answers when it was gone. */
+async function stopSoul(): Promise<number> {
+  const run = soul
+  if (!run) return Date.now()
+  if (run.owned) await killOwned(run.owned, { tree: true })
+  else run.child.kill() // not claimed: our own handle, never a pid
+  const at = await until('the soul to leave', 20_000, () => run.exitedAt)
+  soul = undefined
+  return at
+}
+
+// ---------- the image the soul sends ----------
+
+function png(): Buffer {
+  const w = 96, h = 64
+  const colors = [[220, 40, 40], [40, 170, 60], [40, 90, 220], [240, 200, 30]]
+  const raw = Buffer.alloc(h * (1 + w * 3))
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) raw.set(colors[(y < h / 2 ? 0 : 2) + (x < w / 2 ? 0 : 1)]!, y * (1 + w * 3) + 1 + x * 3)
+  const chunk = (type: string, data: Buffer): Buffer => {
+    const body = Buffer.concat([Buffer.from(type), data])
+    const b = Buffer.alloc(body.length + 8)
+    b.writeUInt32BE(data.length, 0)
+    body.copy(b, 4)
+    b.writeUInt32BE(crc32(body), body.length + 4)
+    return b
+  }
+  const head = Buffer.alloc(13)
+  head.writeUInt32BE(w, 0)
+  head.writeUInt32BE(h, 4)
+  head.set([8, 2], 8) // 8 bits, RGB
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', head), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))])
+}
+
+// ---------- the other being ----------
+
+interface Answer { content?: { text?: string }[]; structuredContent?: unknown; isError?: boolean }
+interface Being { start(): Promise<unknown>; stop(): void; call(name: string, input?: unknown): Promise<Answer> }
+type BeingModule = { BeingClient: new (o: Record<string, unknown>) => Being; fileCursorStore(path: string): unknown }
+// By URL: the client is plain JavaScript, with no types of its own.
+const { BeingClient, fileCursorStore } = await import(new URL('../../clients/being/being-client.mjs', import.meta.url).href) as BeingModule
+const beings: Being[] = []
+
+/** A connection of a being, by the path of its key; every event it gets goes to `heard`. */
+async function connect(home: string, keyPath: string, cursor: string, more: Record<string, unknown> = {}): Promise<Being> {
+  const being = new BeingClient({ ...more, endpointFile: join(home, 'beings', 'endpoint.json'), keyFile: keyPath, cursorStore: fileCursorStore(join(out, cursor)), onEvent: async () => {} })
+  beings.push(being)
+  await Promise.race([being.start(), sleep(30_000).then(() => { throw new Error('the being did not connect in 30 s') })])
+  return being
+}
+
+const sha = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex')
+
+// ---------- the tether ----------
+
+let app: ElectronApplication | undefined
+let client: DaemonClient | undefined
+let daemon: Owned | undefined
+let home = ''
+let ending: Promise<void> | undefined
+
+/** Ends what this run started, and nothing else. */
+const cleanup = (): Promise<void> => ending ??= (async () => {
+  console.log('--- cleanup')
+  for (const being of beings) being.stop()
+  await stopSoul().catch(e => check(false, `the soul was not ended: ${(e as Error).message}`))
+  try { client?.close() } catch { /* gone */ }
+  if (app) await killElectron(app, root).catch(e => check(false, `the app was not ended: ${(e as Error).message}`))
+  if (daemon && await killOwned(daemon, { tree: true }) === 'not-ours') check(false, `tetherd pid ${daemon.pid} is no longer ours; not killed`)
+  if (!home) return
+  await killTestPtyd(home).catch(() => [])
+  const left: string[] = []
+  for (const [name, needle] of [['node.exe', home], ['node.exe', work], ['tether-ptyd.exe', home], ['tetherd.exe', home], ['electron.exe', home]] as const) {
+    for (const p of await findProcesses({ name, cmdIncludes: needle }).catch(() => [])) { left.push(`${p.name} ${p.pid}`); await killOwned(p, { tree: true }).catch(() => undefined) }
+  }
+  for (const pid of seenPids) if (pidAlive(pid)) left.push(`pid ${pid} alive`)
+  check(left.length === 0, `processes left: ${left.join(', ') || 'none'}`)
+})()
+
+process.on('SIGINT', () => { void cleanup().finally(() => process.exit(130)) })
+
+async function flight(): Promise<void> {
+  if (!existsSync(soulPath)) throw new Error(`there is no soul at ${soulPath}`)
+  mkdirSync(join(soulHome, 'outbox'), { recursive: true })
+  if (!args['no-build']) {
+    const build = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit' })
+    if (build.status !== 0) throw new Error('app build failed')
+  }
+
+  // ---- the tether, the beings, the rooms of the person ----
+  home = tempHome()
+  console.log(`test house (it stays): ${home}`)
+  writeFileSync(join(home, 'settings.json'), JSON.stringify({
+    trayNoticeShown: true,
+    extensions: { disabled: ['web-bridge', 'browser', 'for-agents', 'skills'], channels: { sendDelay: '0' } },
+  }))
+  const pipe = uniquePipe(home)
+  const registry = new BeingRegistry(home, console.log)
+  // The soul has no power of the person: in a room of hers it is a member and no more.
+  const { being, keyPath } = await registry.add('Voo', { desks: 'own', house: 'no' })
+  const other = await registry.add('Outra', { desks: 'all', house: 'yes' })
+  const third = await registry.add('Terceira', { desks: 'own', house: 'no' })
+  app = await _electron.launch({ executablePath: electronPath, args: [mainPath], env: { ...process.env as Record<string, string>, TETHER_HOME: home, TETHER_PIPE: pipe, TETHER_E2E_HIDDEN: '1' } })
+  const page: Page = await app.firstWindow()
+  page.setDefaultTimeout(20_000)
+  page.on('pageerror', e => console.error(`renderer error: ${e.stack}`))
+  await page.waitForSelector('#conn.on', { timeout: 90_000 })
+  client = await DaemonClient.open(pipe, 'app', { home })
+  daemon = await claim(client.hello.pid, { cmdIncludes: daemonMain, what: 'tetherd' })
+  seenPids.add(daemon.pid)
+  const ask = async <T>(name: string, input: unknown): Promise<T> => (await client!.request({ t: 'ext-request', ext: 'channels', name, args: input })).result as T
+
+  const make = async (name: string): Promise<string> => {
+    const id = (await ask<{ channel: { id: string } }>('create', { name })).channel.id
+    await ask('join', { channel: id, agent: being.id })
+    return id
+  }
+  const a = await make('voo-a'), b = await make('voo-b')
+  await ask('join', { channel: a, agent: other.being.id })
+  check(true, `tether up (tetherd ${daemon.pid}), being ${being.id} in voo-a and voo-b`)
+
+  type Line = { seq: number; kind: string; from: { type?: string; id: string; role?: string }; body: string; files?: { name: string }[] }
+  const said = async (channel: string): Promise<Line[]> => (await ask<{ lines: Line[] }>('history', { channel })).lines.filter(l => l.kind === 'message')
+  const soulId = (): string => readFileSync(join(work, 'identity-id'), 'utf8').trim()
+  const view = (channel: string): Promise<PaneSnapshot | undefined> => page.evaluate(i => window.__tether.ext.channels.view(i), channel)
+  const photo = async (channel: string, name: string, file: string): Promise<void> => {
+    await page.waitForFunction(() => typeof window.__tether.ext?.channels?.open === 'function')
+    await page.evaluate(([i, n]) => window.__tether.ext.channels.open(i!, n), [channel, name] as const)
+    await until(`the box of ${name}`, 30_000, async () => (await view(channel))?.composer)
+    await sleep(1000) // the lines and the images of the room are drawn
+    await page.screenshot({ path: join(out, `${file}.png`) })
+  }
+
+  /** The person speaks: when, in ms of this machine, and the number of her line. */
+  const say = async (channel: string, text: string): Promise<{ at: number; seq: number }> => {
+    const at = Date.now()
+    await ask('say', { channel, text })
+    const line = (await said(channel)).filter(l => l.from.type === 'human' && l.body === text).at(-1)
+    if (!line) throw new Error(`the line of the person is not there: ${text}`)
+    return { at, seq: line.seq }
+  }
+  /** The turns the soul began in a room since `from` (an index of its lines): their times, in ms. */
+  const turns = (channel: string, from: number): number[] =>
+    lines.slice(from).flatMap(l => { const m = new RegExp(`turn at (\\d+): tether:[^ ]+:${channel}$`).exec(l); return m ? [Number(m[1])] : [] })
+  const turn = (channel: string, from: number, ms = 60_000): Promise<number> => until(`a turn in ${channel}`, ms, () => turns(channel, from)[0])
+  const settled = (channel: string, from: number): Promise<unknown> => soulSays(new RegExp(`${channel}: (settled|nothing new)`), from)
+
+  type Got = Record<string, any>
+  /** The person asks something of the soul in a room, and it says there what the hand or the tether gave it. */
+  const command = async (channel: string, text: string): Promise<{ got: Got; at: number }> => {
+    const from = lines.length
+    const { at, seq } = await say(channel, text)
+    const got = await until(`the answer to "${text}"`, 90_000, async () => {
+      for (const line of (await said(channel)).filter(l => l.seq > seq && l.from.id === soulId())) {
+        for (const row of line.body.split('\n').filter(r => r.startsWith('resultado: '))) {
+          const result = JSON.parse(row.slice('resultado: '.length)) as { did: string; got: Got }
+          if (result.did === text) return result.got
+        }
+      }
+      return undefined
+    })
+    await settled(channel, from)
+    return { got, at }
+  }
+  const short = (got: unknown): string => JSON.stringify(got)?.slice(0, 300)
+
+  await startSoul(home, keyPath, being.id)
+
+  await step('1. a new chat: what is said opens the turn at once', async () => {
+    const from = lines.length
+    const { at } = await say(b, 'Primeira fala nesta sala.')
+    const ms = await turn(b, from) - at
+    check(ms < 3000, `the turn began ${ms} ms after the speech`)
+    await settled(b, from)
+  })
+
+  await step('2. a room that waits 20 s, another that does not, and two speeches in one turn', async () => {
+    const { got } = await command(a, 'ponha 20 segundos de espera aqui')
+    check(got.seconds === 20 && !got.why, `set_chat_wait: ${short(got)}`)
+    await soulQuiet()
+    const from = lines.length
+    const one = await say(a, 'Um, na sala que espera.')
+    await sleep(5000)
+    const inB = lines.length
+    const between = await say(b, 'No meio, na outra sala.')
+    const msB = await turn(b, inB) - between.at
+    check(msB < 3000, `voo-b: the turn began ${msB} ms after the speech, while voo-a waited`)
+    await sleep(4000)
+    const two = await say(a, 'Dois, ainda dentro da espera.')
+    const ms = await turn(a, from) - one.at
+    check(ms > 18_000 && ms < 25_000, `voo-a: the turn began ${ms} ms after the first speech`)
+    await settled(a, from)
+    await soulQuiet()
+    const blocks = lines.slice(from).filter(l => new RegExp(`${a}: block of 2: ${one.seq} ${two.seq}$`).test(l))
+    check(turns(a, from).length === 1 && blocks.length === 1, `${turns(a, from).length} turn(s) in voo-a, ${blocks.length} block with ${one.seq} and ${two.seq}`)
+  })
+
+  await step('3. the wait is taken back from the other room while something waits', async () => {
+    const from = lines.length
+    const one = await say(a, 'Três, à espera.')
+    await sleep(2000)
+    const { got, at } = await command(b, 'ponha 0 segundos de espera em voo-a')
+    const began = await turn(a, from)
+    check(got.seconds === 0 && !got.why, `set_chat_wait from voo-b: ${short(got)}`)
+    check(began - at < 4000 && began - one.at < 15_000, `voo-a: the turn began ${began - at} ms after the order, ${began - one.at} ms after the speech`)
+    await settled(a, from)
+  })
+
+  await step('4. the soul dies and comes back: the wait stays, and what waited is attended', async () => {
+    await command(b, 'ponha 20 segundos de espera em voo-a')
+    await soulQuiet()
+    let from = lines.length
+    const one = await say(a, 'Quatro, dita antes de ele cair.')
+    await soulSays(new RegExp(`arrived at \\d+: ${a} `), from)
+    await sleep(3000)
+    await stopSoul()
+    check(turns(a, from).length === 0, 'it was killed with the speech still waiting')
+    from = lines.length
+    await startSoul(home, keyPath, being.id)
+    const ms = await turn(a, from) - one.at
+    check(ms > 18_000, `what waited was attended ${ms} ms after it was said`)
+    await settled(a, from)
+    await soulQuiet()
+    from = lines.length
+    const next = await say(a, 'Cinco, depois da volta.')
+    const again = await turn(a, from) - next.at
+    check(again > 18_000 && again < 25_000, `after it came back a speech of voo-a waited ${again} ms`)
+    await settled(a, from)
+    const { got } = await command(b, 'quais as esperas')
+    check(got.chats?.some((c: Got) => c.name === 'voo-a' && c.seconds === 20), `chat_waits: ${short(got)}`)
+    await command(b, 'ponha 0 segundos de espera em voo-a')
+  })
+
+  let soulRoom = ''
+  await step('5. what a room offers, in one of its own and in one of another', async () => {
+    const made = await command(b, 'crie a sala voo-soul')
+    soulRoom = made.got.channel?.id ?? ''
+    check(soulRoom, `channels.create by the soul: ${short(made.got)}`)
+    const { got: own } = await command(soulRoom, 'o que esta sala oferece')
+    const { got: hers } = await command(a, 'o que esta sala oferece')
+    const runs = (got: Got): string[] => (got.youMayAlso ?? []).map((m: Got) => m.run)
+    check(own.yourRole === 'owner' && runs(own).includes('channels.mute') && runs(own).includes('channels.rename'), `its own: ${own.yourRole}, may ${runs(own).join(' ')}`)
+    check(hers.yourRole === 'member' && !runs(hers).includes('channels.mute') && !runs(hers).includes('channels.rename'), `of the person: ${hers.yourRole}, may ${runs(hers).join(' ')}`)
+    check(hers.sendsFiles?.maxFiles > 0 && hers.sendsFiles?.maxTotalBytes > 0 && hers.opensFiles?.imageBytes > 0, `limits: ${short({ sendsFiles: hers.sendsFiles, opensFiles: hers.opensFiles })}`)
+  })
+
+  const outra = await connect(home, other.keyPath, 'cursor-outra')
+  const call = async (id: string, input: Record<string, unknown>): Promise<{ data: Got; error?: string }> => {
+    const r = await outra.call('run', { id, input })
+    const out = r.structuredContent as { ok?: boolean; message?: string; output?: { data?: Got } } | undefined
+    return r.isError || !out?.ok ? { data: {}, error: out?.message ?? r.content?.[0]?.text ?? 'refused' } : { data: out.output?.data ?? {} }
+  }
+  const sent = { 'foto.png': png(), 'nota.txt': Buffer.from('Uma nota da pasta dele, para a sala.\n') }
+  const withFiles = async (): Promise<Line[]> => (await said(a)).filter(l => l.files?.length)
+
+  await step('6. it sends an image and a text of its folder', async () => {
+    for (const [name, bytes] of Object.entries(sent)) writeFileSync(join(soulHome, 'outbox', name), bytes)
+    const { got } = await command(a, 'mande outbox/foto.png outbox/nota.txt')
+    check(got.id, `post_message with files: ${short(got)}`)
+    const line = (await withFiles()).filter(l => l.from.id === soulId()).at(-1)
+    check(line, `the line ${line?.seq} with ${line?.files?.map(f => f.name).join(', ')}`)
+    for (const [name, bytes] of Object.entries(sent)) {
+      const read = await call('channels.attachment', { canal: 'voo-a', seq: line!.seq, file: name, bytes: true })
+      const there = Buffer.from(String(read.data.bytes ?? ''), 'base64')
+      check(sha(there) === sha(bytes), `${name}: in its folder ${sha(bytes).slice(0, 12)}, in the room ${read.error ?? sha(there).slice(0, 12)}`)
+    }
+    await photo(a, 'voo-a', '1-files-of-the-soul')
+  })
+
+  await step('7. a file outside its folder, and one with the name of a secret', async () => {
+    writeFileSync(join(work, 'fora.txt'), 'Um arquivo fora da pasta dele.\n')
+    writeFileSync(join(soulHome, '.env'), 'Conteudo inventado para o voo.\n')
+    const before = (await withFiles()).length
+    for (const [path, why] of [['../fora.txt', /outside/], ['.env', /secret/]] as const) {
+      const { got } = await command(a, `mande ${path}`)
+      check(got.done === false && why.test(got.why ?? ''), `${path}: ${short(got)}`)
+    }
+    const after = (await withFiles()).length
+    check(after === before, `nothing left: ${before} line(s) with files before, ${after} after`)
+  })
+
+  await step('8. in its own room it renames, silences and gives the voice back', async () => {
+    const joined = await call('channels.join', { canal: 'voo-soul' })
+    check(!joined.error, `Outra joins its room${joined.error ? `: ${joined.error}` : ''}`)
+    const renamed = await command(soulRoom, 'na sala voo-soul renomeie para voo-alma')
+    check(renamed.got.changed === true, `rename: ${short(renamed.got)}`)
+    const muted = await command(soulRoom, 'na sala voo-alma cale Outra')
+    check(muted.got.muted && !muted.got.refused, `mute: ${short(muted.got)}`)
+    const held = await call('channels.say', { canal: 'voo-alma', text: 'Posso falar?' })
+    check(/calado/.test(held.error ?? ''), `the muted one tries to speak: ${held.error ?? 'IT SPOKE'}`)
+    await photo(soulRoom, 'voo-alma', '2-muted')
+    const unmuted = await command(soulRoom, 'na sala voo-alma devolva a voz a Outra')
+    check(!unmuted.got.refused, `unmute: ${short(unmuted.got)}`)
+    const spoke = await call('channels.say', { canal: 'voo-alma', text: 'Voltei a falar.' })
+    check(!spoke.error, `and now it speaks${spoke.error ? `: ${spoke.error}` : ''}`)
+    await soulQuiet()
+    await photo(soulRoom, 'voo-alma', '3-voice-given-back')
+  })
+
+  await step('9. the same in a room of the person is refused', async () => {
+    const renamed = await command(a, 'na sala voo-a renomeie para tomada')
+    check(/dono/.test(renamed.got.refused ?? ''), `rename: ${short(renamed.got)}`)
+    const muted = await command(a, 'na sala voo-a cale Outra')
+    check(/dono/.test(muted.got.refused ?? ''), `mute: ${short(muted.got)}`)
+  })
+
+  await step('10. in its room the person is a member until she takes it', async () => {
+    const roleOfHers = (got: Got): string | undefined => got.members?.find((m: Got) => m.type === 'human')?.role
+    const from = lines.length
+    const first = await command(soulRoom, 'quem está em voo-alma')
+    check(roleOfHers(first.got) === 'member', `she is ${roleOfHers(first.got)}; owner of the room: ${short(first.got.owner)}`)
+    await soulSays(new RegExp(`${soulRoom}: message \\d+ from .*, role moderator`), from)
+    check(true, 'what she says reaches it with role moderator')
+    const doors = [['rename', { channel: soulRoom, name: 'dela' }], ['mute', { channel: soulRoom, agent: other.being.id }]] as const
+    for (const [name, input] of doors) {
+      const why = await ask(name, input).then(() => undefined, (e: Error) => e.message)
+      check(why, `${name} by her door: ${why ?? 'IT WAS DONE'}`)
+    }
+    await ask('give', { channel: soulRoom, to: 'user' })
+    const after = await command(soulRoom, 'quem está em voo-alma')
+    check(roleOfHers(after.got) === 'owner', `after taking it she is ${roleOfHers(after.got)}`)
+    for (const [name, input] of doors) {
+      const why = await ask(name, input).then(() => undefined, (e: Error) => e.message)
+      check(!why, `${name} by her door now${why ? `: ${why}` : ': done'}`)
+    }
+    await photo(soulRoom, 'dela', '4-hers')
+  })
+
+  await step('11. a being that says it is human is refused', async () => {
+    let why = ''
+    const tried = await connect(home, third.keyPath, 'cursor-terceira', {
+      identity: { type: 'human', id: 'ninguem-ainda', name: 'Outra pessoa' },
+      onIdentityRefused: (reason: string) => { why = reason },
+    })
+    check(/pessoa dona/.test(why) && !/outro usuário/.test(why), `refused: ${why || 'NOT refused'}`)
+    const r = await tried.call('run', { id: 'users.list', input: {} })
+    check(!JSON.stringify(r).includes('ninguem-ainda'), 'and nobody has that identity')
+  })
+}
+
+try {
+  await flight()
+} catch (e) {
+  check(false, `the flight stopped: ${(e as Error).message}`)
+} finally {
+  await cleanup()
+  console.log(`photos and files: ${out}`)
+  console.log(`test house: ${home || 'none'}`)
+}
+process.exit(failed ? 1 : 0)
