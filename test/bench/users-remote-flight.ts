@@ -523,7 +523,7 @@ async function sealedStep(session: () => Promise<DeviceSession>): Promise<void> 
     else sizes.push('the frames of the phone were not caught')
     // (d) What the relay wrote.
     need(wrote.relay?.includes('relay.listening'), 'the output of the relay was not kept')
-    clean('the output of the relay', Buffer.from(wrote.relay))
+    clean('the output of the relay', Buffer.from(wrote.relay ?? ''))
     clean('relay.err', readFileSync(join(run, 'relay.err')))
     return `${sizes.join('; ')}; none has the texts, nor what the relay wrote`
   })
