@@ -436,9 +436,9 @@ export const OP_TABLE = {
   'issues.read': { scope: 'items', presence: 'unlocked', mutates: false, gesture: false, body: ['issue', 'item'], pipe: ['ext-request'] },
   'issues.activity': { scope: 'items', presence: 'unlocked', mutates: false, gesture: false, body: ['issue', 'limit', 'before'], pipe: ['ext-request'] },
   // An issue's own fields: its title, its description, its tags (who owns it and whom it is for stay on the machine).
-  'issues.set': { scope: 'items:write', presence: 'unlocked', mutates: true, gesture: true, body: ['issue', 'title', 'description', 'tags'], pipe: ['ext-request'] },
+  'issues.set': { scope: 'items:write', presence: 'unlocked', mutates: true, gesture: true, body: ['issue', 'title', 'vision', 'description', 'tags'], pipe: ['ext-request'] },
   // The person's answer to a question of the issue.
-  'issues.resolve': { scope: 'items:write', presence: 'unlocked', mutates: true, gesture: true, body: ['issue', 'item', 'answer'], pipe: ['ext-request'] },
+  'issues.resolve': { scope: 'items:write', presence: 'unlocked', mutates: true, gesture: true, body: ['issue', 'item', 'answer', 'reopen'], pipe: ['ext-request'] },
   'issues.approve': { scope: 'items:write', presence: 'unlocked', mutates: true, gesture: true, body: ['issue', 'items', 'said'], pipe: ['ext-request'] },
   'issues.return': { scope: 'items:write', presence: 'unlocked', mutates: true, gesture: true, body: ['issue', 'item', 'note', 'said'], pipe: ['ext-request'] },
   'issues.close': { scope: 'items:write', presence: 'unlocked', mutates: true, gesture: true, body: ['issue', 'note'], pipe: ['ext-request'] },

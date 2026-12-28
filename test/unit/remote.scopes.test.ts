@@ -20,6 +20,7 @@ import {
 import { DEFAULT_SCOPES } from '../../src/remoted/house.ts'
 import { REMOTE_ACT_ARGS, REMOTE_EXT_PAIRS, REMOTE_INPUT_MAX, REMOTE_OBSERVE_ARGS, remoteMayAct, remoteMayObserve, remoteMayRequest } from '../../src/remoted/reach.ts'
 import { isManageOp } from '../../src/remote/manage.ts'
+import { ITEMS_READS } from '../../src/remote/afar/items.ts'
 import { APP_ACT_FIELDS } from '../../src/remote/app-acts.ts'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
@@ -174,15 +175,15 @@ describe("the class 'ext-read': a read of an extension, listed by name", () => {
       'boards.issues', 'boards.list', 'boards.more', 'boards.read', 'channels.file', 'channels.marks', 'channels.page', 'chats.list', 'create.options',
       'direct.card', 'direct.close', 'direct.open', 'direct.read', 'efforts.activity', 'efforts.list', 'efforts.read', 'house.asks', 'issues.activity', 'issues.list', 'issues.read',
       'notes.list', 'notes.read', 'peek.agent.last-answer', 'peek.browser.shot', 'regency.tree',
-      'talk.asks', 'talk.controls', 'talk.list', 'talk.marks', 'talk.members', 'talk.page', 'talk.pins', 'talk.round',
-    ])
+      'talk.asks', 'talk.controls', 'talk.list', 'talk.marks', 'talk.members', 'talk.page', 'talk.pins', 'talk.round', ...Object.keys(ITEMS_READS),
+    ].sort())
     assert.deepEqual(Object.keys(EXT_WRITES).filter(n => n.startsWith('channels.')).sort(), [
       'channels.close', 'channels.create', 'channels.give', 'channels.join', 'channels.mute', 'channels.poll', 'channels.poll-close', 'channels.react',
       'channels.remove', 'channels.rename', 'channels.reopen', 'channels.say', 'channels.seen', 'channels.star', 'channels.unmute', 'channels.vote',
     ])
     // RR5 5.1: the rest are the gestures the app does, all of them the one pair `regency/act`, and (RR5 5.3) the agent and the
     // terminal tetherd creates alone, the pair `regency/create`.
-    assert.deepEqual(Object.keys(EXT_WRITES).filter(n => !/^(channels|direct|talk|issues|boards|efforts|notes)\./.test(n)).sort(), [...Object.keys(APP_ACT_FIELDS), 'create.agent', 'create.agent-unrestricted', 'create.terminal', 'house.ask-answer'].sort())
+    assert.deepEqual(Object.keys(EXT_WRITES).filter(n => !/^(channels|direct|talk|issues|boards|efforts|notes|items)\./.test(n)).sort(), [...Object.keys(APP_ACT_FIELDS), 'create.agent', 'create.agent-unrestricted', 'create.terminal', 'house.ask-answer'].sort())
     // Issues, boards and efforts from afar: the person's acts, each the extension's own request of the same name.
     assert.deepEqual(Object.fromEntries(Object.entries(EXT_WRITES).filter(([n]) => /^(issues|boards|efforts|notes)\./.test(n))), {
       'issues.set': { ext: 'issues', name: 'set' },
@@ -292,6 +293,7 @@ describe("the class 'ext-read': a read of an extension, listed by name", () => {
       'talk.marks': { ext: 'channels', name: 'marks' },
       'talk.round': { ext: 'channels', name: 'round' },
       'talk.controls': { ext: 'for-agents', name: 'direct.controls' },
+      ...ITEMS_READS,
     })
     // The writes of the same extensions (the person's speech and gestures, the app's publish): none is a read pair.
     const writes = ['say', 'seen', 'react', 'vote', 'poll', 'poll-close', 'create', 'join', 'remove', 'mute', 'unmute', 'close', 'reopen', 'rename', 'give', 'star', 'tree.publish']
@@ -399,9 +401,9 @@ describe('the gate decides by the table alone', () => {
 
   test('issues, boards and efforts: no request that creates, removes, takes or gives a path, or holds the screen is reachable', () => {
     const excluded: Record<string, readonly string[]> = {
-      issues: ['create', 'attach', 'detach', 'path', 'workflow', 'link', 'desk', 'channel', 'hibernate', 'suspend', 'resume', 'seen', 'plan', 'item', 'ask', 'deliver', 'block'],
-      boards: ['create', 'remove', 'set', 'folders', 'watch', 'unwatch', 'peek', 'hand', 'hands', 'handstate', 'choice'],
-      efforts: ['create', 'set', 'write', 'owner', 'close', 'reopen', 'tag', 'ask', 'edit_decision', 'unanswer', 'note', 'labels', 'label', 'unlabel', 'attach', 'rename_attachment', 'path', 'detach', 'code_add', 'code_set', 'code_remove', 'code', 'code_probe', 'code_many', 'check'],
+      issues: ['create', 'attach', 'detach', 'path', 'workflow', 'link', 'plan', 'deliver', 'owner'],
+      boards: ['create', 'remove', 'peek', 'hand', 'hands'],
+      efforts: ['create', 'owner', 'label', 'unlabel', 'attach', 'rename_attachment', 'path', 'detach', 'code_add', 'code_set', 'code_remove', 'code', 'code_probe'],
     }
     for (const [ext, names] of Object.entries(excluded)) for (const name of names) assert.equal(remoteMayRequest(ext, name), false, `${ext}/${name}: never from afar`)
     const reached = REMOTE_EXT_PAIRS.filter(p => p.ext === 'issues' || p.ext === 'boards' || p.ext === 'efforts').map(p => `${p.ext}/${p.name}`).sort()
@@ -409,7 +411,13 @@ describe('the gate decides by the table alone', () => {
       'boards/act', 'boards/issues', 'boards/list', 'boards/more', 'boards/read',
       'efforts/activity', 'efforts/answer', 'efforts/list', 'efforts/read',
       'issues/activity', 'issues/approve', 'issues/close', 'issues/list', 'issues/read', 'issues/reopen', 'issues/resolve', 'issues/return', 'issues/set',
-    ])
+      // The same extensions as the screen afar reads and acts on them (src/remote/afar/items.ts).
+      'boards/choice', 'boards/folders', 'boards/handstate', 'boards/issues', 'boards/list', 'boards/more', 'boards/read', 'boards/set', 'boards/unwatch', 'boards/watch',
+      'efforts/activity', 'efforts/ask', 'efforts/check', 'efforts/close', 'efforts/code_many', 'efforts/edit_decision', 'efforts/labels', 'efforts/list', 'efforts/note', 'efforts/read',
+      'efforts/reopen', 'efforts/set', 'efforts/tag', 'efforts/unanswer', 'efforts/write',
+      'issues/activity', 'issues/ask', 'issues/block', 'issues/channel', 'issues/desk', 'issues/desk-owners', 'issues/discuss', 'issues/hibernate', 'issues/item', 'issues/list', 'issues/read',
+      'issues/resume', 'issues/seen', 'issues/suspend', 'issues/vision-restore', 'issues/vision-seen',
+    ].sort())
   })
 
   test('locked: only the lines of class none or fresh-pair pass; the others answer by their class', () => {

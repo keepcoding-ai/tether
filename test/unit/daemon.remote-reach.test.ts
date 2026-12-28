@@ -40,9 +40,11 @@ const HANDLERS: Record<string, readonly string[]> = {
   'for-agents': ['last-answer', 'direct.open', 'direct.close', 'direct.read', 'direct.card', 'direct.send', 'direct.answer', 'direct.reply', 'direct.interrupt', 'direct.controls', 'direct.control'],
   // Issues, boards and efforts from afar (tether de bolso, item 5): the reads and the person's acts of the reach, and beside
   // them the requests that create, remove, take or give a path, or hold the screen, which stay outside it.
-  issues: ['list', 'read', 'activity', 'set', 'resolve', 'approve', 'return', 'close', 'reopen', 'create', 'attach', 'detach', 'path', 'workflow', 'desk', 'suspend', 'hibernate'],
-  boards: ['list', 'read', 'issues', 'more', 'create', 'remove', 'set', 'act', 'hand', 'watch', 'folders'],
-  efforts: ['list', 'read', 'activity', 'answer', 'create', 'write', 'owner', 'attach', 'path', 'code_probe', 'label'],
+  issues: ['list', 'read', 'activity', 'set', 'resolve', 'approve', 'return', 'close', 'reopen', 'create', 'attach', 'detach', 'path', 'workflow', 'desk', 'suspend', 'hibernate',
+    'desk-owners', 'channel', 'item', 'ask', 'block', 'discuss', 'seen', 'vision-seen', 'vision-restore', 'resume'],
+  boards: ['list', 'read', 'issues', 'more', 'create', 'remove', 'set', 'act', 'hand', 'watch', 'folders', 'unwatch', 'handstate', 'choice'],
+  efforts: ['list', 'read', 'activity', 'answer', 'create', 'write', 'owner', 'attach', 'path', 'code_probe', 'label',
+    'labels', 'code_many', 'ask', 'note', 'set', 'close', 'reopen', 'tag', 'check', 'unanswer', 'edit_decision'],
   // The notes open in a pane (tether de bolso, item 6): list, read and write by pane; `saved` is the app's alone.
   note: ['list', 'read', 'write', 'saved'],
 }

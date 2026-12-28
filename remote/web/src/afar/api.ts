@@ -117,7 +117,7 @@ export function afarApi(o: AfarScreenOptions): AfarApi {
       return { t: 'ok', id: 0, result: await ext[name]!((b.args ?? {}) as AskBody) } as Reply
     } catch (e) {
       if (e instanceof Away) return refuse('bad-request', NO_DAEMON)
-      if (e instanceof Refused) return refuse(e.code, REFUSED[e.code] ?? (e.code === 'failed' ? 'A casa recusou o pedido.' : refusalWords(e.code)))
+      if (e instanceof Refused) return refuse(e.code, REFUSED[e.code] ?? e.words ?? (e.code === 'failed' ? 'A casa recusou o pedido.' : refusalWords(e.code)))
       throw e
     }
   }
