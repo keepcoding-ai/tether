@@ -21,6 +21,9 @@
 // client of the being is there, else 409 (mcp-http.ts `ifFree`). A replaced client comes back by it, and asks it only of a
 // server that says so: one that does not know the header would take the connection from whoever has it.
 //
+// On `initialize` a being may say who it is, in `capabilities.experimental['tether/identity']`: { type, id, name }. The registry
+// keeps it. It gives no power: who is calling is still what the key of the route proves.
+//
 // No timer and no scan per being: what an event costs is its own being's.
 import { mkdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -34,9 +37,11 @@ import { LEGACY_REVISIONS } from '../ronda-channel.ts'
 import { beingFunctionCaller } from './caller.ts'
 import { BeingEventLog, formatCursor, parseCursor, type EventStamp } from './event-log.ts'
 import type { Being, BeingRegistry } from './registry.ts'
+import { readIdentity } from '../users/identity.ts'
 
 export const BEING_EVENT = 'notifications/tether/event'
 export const BEING_GAP = 'notifications/tether/gap'
+export const BEING_IDENTITY = 'tether/identity'
 export const BEING_REPLACED = 'notifications/tether/replaced'
 
 /** An event as the log keeps it; its id and its time come from the log's stamp. */
@@ -97,6 +102,8 @@ export interface BeingServerOptions {
   registry: BeingRegistry
   functions: FunctionRegistry
   log(msg: string): void
+  /** Whether the id a being declares is of another user. Default: never. */
+  idTaken?(id: string, beingId: string): boolean
   /** How long a busy saved port is asked for again. Default 3 s. */
   portWaitMs?: number
   /** How long a client with no stream and no request still holds its connection against one that asks only if free. Default 5 s. */
@@ -145,7 +152,7 @@ export class BeingServer {
     if (this.started) return this.turn
     this.started = true
     this.subs.push(this.opts.registry.onDidChange(({ type, being }) => {
-      if (type === 'reach' || type === 'home') return // the key is the same: a new grant would end the session
+      if (type === 'reach' || type === 'home' || type === 'identity') return // the key is the same: a new grant would end the session
       if (type === 'removed') this.dropped(being.id)
       else this.grant(being)
       void this.settle()
@@ -303,8 +310,21 @@ export class BeingServer {
 
   // ---- the backend's answers -------------------------------------------------------------------
 
-  /** @internal */
-  initializeResult(id: string, asked: unknown): Json {
+  /** @internal The answer to `initialize`: refused when the being declares an identity that is not valid or is of another user. */
+  async initialize(id: string, params: Json): Promise<Json> {
+    const said = isPlainObject(params.capabilities) ? params.capabilities.experimental : undefined
+    const declared = isPlainObject(said) ? said[BEING_IDENTITY] : undefined
+    if (declared !== undefined) {
+      const identity = readIdentity(declared)
+      const refused = (why: string): Json => ({ error: { code: -32602, message: `identidade recusada: ${why}` } })
+      if (typeof identity === 'string') return refused(identity)
+      const kept = await this.opts.registry.setIdentity(id, identity, () => this.opts.idTaken?.(identity.id, id) ?? false)
+      if (!kept) return refused(`o id ${JSON.stringify(identity.id)} já é de outro usuário deste tether`)
+    }
+    return { result: this.initializeResult(id, params.protocolVersion) }
+  }
+
+  private initializeResult(id: string, asked: unknown): Json {
     const version = typeof asked === 'string' && LEGACY_REVISIONS.includes(asked) ? asked : LEGACY_REVISIONS.at(-1)!
     this.opts.log(`beings: ${id} conectou (protocolo ${version})`)
     return {
@@ -354,10 +374,11 @@ class BeingBackend implements McpBackend {
       const { id, method } = raw
       const reply = (body: Json): void => { void t.send({ jsonrpc: '2.0', id, ...body }) }
       const params = isPlainObject(raw.params) ? raw.params : {}
-      if (method === 'initialize') reply({ result: this.owner.initializeResult(this.id, params.protocolVersion) })
+      const failed = (e: unknown): void => reply({ error: { code: -32603, message: reasonOf(e) } })
+      if (method === 'initialize') void this.owner.initialize(this.id, params).then(reply, failed)
       else if (method === 'ping') reply({ result: {} })
       else if (method === 'tools/list') reply({ result: { tools: TOOLS } })
-      else if (method === 'tools/call') void this.owner.call(this.id, params).then(reply, (e: unknown) => reply({ error: { code: -32603, message: reasonOf(e) } }))
+      else if (method === 'tools/call') void this.owner.call(this.id, params).then(reply, failed)
       else reply({ error: { code: -32601, message: 'Method not found' } })
     }
     await t.start()
