@@ -7,8 +7,11 @@ import { DisposableStore, toDisposable, type IDisposable } from '../../../app/sh
 import { agentRegistry } from '../../agents/registry.ts'
 import { faultsDir } from '../../core/faults-capture.ts'
 import { createFaultStore } from '../../core/faults-store.ts'
+import { slotTitle } from '../../../app/shared/agent-info.ts'
+import { treeValueAt } from '../../../app/shared/settings-file.ts'
 import { FAULT_HAND_REQUEST } from '../../../app/shared/fault-hand.ts'
 import { createFaultHand } from '../fault-hand.ts'
+import { identityOf, PERSON_NAME_KEY, type Identity } from '../identity.ts'
 import type { LaunchPlan } from '../../agents/types.ts'
 import type { SlotMeta } from '../../core/event.ts'
 import type { DeskMap, SlotState } from '../protocol.ts'
@@ -30,13 +33,15 @@ import { Reach, teachCore } from './reach.ts'
 import { SlotKeys } from './slot-key.ts'
 import { SlotsService } from './slots.ts'
 import { SuspendWaker } from './suspend.ts'
-import { DOOR_MCP_SERVER, ENV_SLOT_KEY, type DeliveryClaim, type DoorApi, type DoorAttention, type DoorDelivery, type DoorDesks, type DoorEvents, type DoorObjects, type DoorPerson, type DoorReach, type DoorRequests, type DoorSlots, type DoorVerbs } from './types.ts'
+import { DOOR_MCP_SERVER, ENV_SLOT_KEY, type DeliveryClaim, type DeliveryMessage, type DoorApi, type DoorAttention, type DoorDelivery, type DoorDesks, type DoorEvents, type DoorObjects, type DoorPerson, type DoorReach, type DoorRequests, type DoorSlots, type DoorVerbs } from './types.ts'
 import { VerbRegistry } from './verbs.ts'
 import { AskQueue, ASK_OWNER } from '../ask.ts'
 import { FunctionRegistry } from '../functions/registry.ts'
 
 export interface DoorHostOptions {
   log: (msg: string) => void
+  /** The person's settings tree as it is now. Absent: none set. */
+  settings?: () => Record<string, unknown>
   /** tetherd's own door: the core's notices and questions to the person (src/daemon/ask.ts) with their verbs, under `core`. */
   ask?: boolean
   /** tetherd's own door: the registered beings are served (src/daemon/beings/). */
@@ -119,9 +124,20 @@ export class DoorHost implements DoorSeams {
     this.requests.register('decision-release', this.decisions.handleRelease)
     for (const [t, handler] of beingRequests({ registry: () => this.beings?.registry, home: () => this.portRef?.home, log: (msg) => this.opts.log(msg) })) this.requests.register(t, handler)
     this.mcp = new DoorMcp({ log: (msg) => this.opts.log(msg), verbs: this.verbs, port: () => this.portRef, onLost: (slotId, lost) => this.mcpLost(slotId, DOOR_MCP_SERVER, lost) })
-    this.delivery = new DeliveryService({ log: (msg) => this.opts.log(msg), mcp: this.mcp, port: () => this.portRef, outside: (fn) => this.reach.outside(fn), beings: () => this.deliveryBeings, wake: (slotId) => { this.suspend.resume(slotId, 'entrega') } })
+    this.delivery = new DeliveryService({ log: (msg) => this.opts.log(msg), mcp: this.mcp, port: () => this.portRef, outside: (fn) => this.reach.outside(fn), beings: () => this.deliveryBeings, identityOf: (from) => this.identityOf(from), wake: (slotId) => { this.suspend.resume(slotId, 'entrega') } })
     this.ask = opts.ask ? this.coreAsk() : undefined
     if (opts.ask) this.coreFaultHand()
+  }
+
+  private identityOf(from: DeliveryMessage['from']): Identity | undefined {
+    return identityOf(from, {
+      personName: () => treeValueAt(this.opts.settings?.() ?? {}, PERSON_NAME_KEY),
+      nameOf: (id) => {
+        if (isBeingId(id)) return this.beings?.registry.get(id)?.name
+        const state = this.portRef?.stateOf(id)
+        return state && slotTitle(state)
+      },
+    })
   }
 
   private get deliveryBeings(): DeliveryBeings | undefined {

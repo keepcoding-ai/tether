@@ -2,12 +2,13 @@
 // LLM: two fake `claude` panes (test/fixtures/channels/agent-live.cjs) and a being share a room. Each one reads only its own; the
 // object comes with the message, inside and in the being's event; it is there after the daemon restarts; a call with no proven
 // identity is refused; it goes with who leaves and stays while the channel is closed.
+// The same house shows the identity and the card: the person speaks (the app's request, no window) and the being knows who she is.
 // Run alone: node --test test/e2e/channels.props.test.ts
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { tmpdir, userInfo } from 'node:os'
 import { join, resolve } from 'node:path'
 import { BeingRegistry } from '../../src/daemon/beings/registry.ts'
 import { DaemonClient } from '../../src/daemon/client.ts'
@@ -15,7 +16,7 @@ import { HostClient } from '../../src/procd/client.ts'
 import { claim, killOwned } from '../kill.ts'
 import { pidAlive } from './daemon-driver.ts'
 
-type BeingEvent = { id: string; body?: string; data?: Record<string, string> }
+type BeingEvent = { id: string; from?: Record<string, unknown>; body?: string; data?: Record<string, string> }
 type BeingLink = { start(): Promise<unknown>; stop(): void; call(name: string, args?: unknown): Promise<{ content?: { text?: string }[]; structuredContent?: any; isError?: boolean }> }
 const { BeingClient, fileCursorStore } = await import(new URL('../../clients/being/being-client.mjs', import.meta.url).href) as { BeingClient: new (o: Record<string, unknown>) => BeingLink; fileCursorStore(path: string): unknown }
 
@@ -39,7 +40,7 @@ test('each member keeps its own object, gets it with the message, and finds it a
   const [pipe, ptydPipe] = [pipeOf('d'), pipeOf('ptyd')]
   if (win) writeFileSync(join(shim, 'claude.cmd'), `@echo off\r\n"${process.execPath}" "${AGENT}" %*\r\n`)
   else writeFileSync(join(shim, 'claude'), `#!/bin/sh\nexec "${process.execPath}" "${AGENT}" "$@"\n`, { mode: 0o755 })
-  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { disabled: ['web-bridge', 'browser', 'for-agents'] } }))
+  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { disabled: ['web-bridge', 'browser', 'for-agents'], channels: { moderatorName: 'Nina', card: { bio: 'dona da casa' } } } }))
   const env: NodeJS.ProcessEnv = {}
   for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !/^(CLAUDE|TETHER_)/i.test(k) && k !== 'NODE_TEST_CONTEXT') env[k] = v
   const pathKey = Object.keys(env).find((k) => k.toUpperCase() === 'PATH') ?? 'PATH'
@@ -109,6 +110,22 @@ test('each member keeps its own object, gets it with the message, and finds it a
     assert.deepEqual(JSON.parse((await heard(A, 'segunda')).props!), ofA)
     t.diagnostic(`it comes with the message: ${JSON.stringify(event)}`)
 
+    // ---- the person is a user as they are: her identity comes with what she says, and each one has a card ----
+    const person = await DaemonClient.connect({ home, pipe, client: 'app', mainPath: MAIN, env })
+    try { await person.request({ t: 'ext-request', ext: 'channels', name: 'say', args: { channel: room, text: 'bom dia' } } as never) } finally { person.close() }
+    const nina = { type: 'human', id: userInfo().username, name: 'Nina' }
+    const spoken = await beingHears('bom dia')
+    assert.deepEqual(spoken.from, { id: 'user', name: 'Nina', role: 'moderator', identity: nina })
+    const line = (await asBeing('channels.read', { canal: 'mesa' })).lines.find((l: any) => l.body === 'bom dia')
+    assert.deepEqual(line.from.identity, nina)
+    assert.deepEqual(await asBeing('channels.card', { canal: 'mesa', user: line.from.id }), { channel: { id: room, name: 'mesa' }, identity: nina, card: { bio: 'dona da casa' } })
+    assert.deepEqual((await cli(A, 'card', 'mesa', '--set', '{"bio":"testa"}')).identity, { type: 'agent', id: A, name: 'ana' })
+    assert.deepEqual((await asBeing('channels.card', { canal: 'mesa', user: A })).card, { bio: 'testa' })
+    const forged = (await daemon.request({ t: 'verb', ns: 'channels', name: 'card', args: { canal: 'mesa', set: { bio: 'x' } }, slotId: A } as never) as any).verb
+    assert.equal(forged.data.error, 'unproven')
+    t.diagnostic(`event: ${JSON.stringify(spoken)}`)
+    t.diagnostic(`line: ${JSON.stringify(line)}`)
+
     // ---- nobody else sees it ----
     const members = JSON.stringify(await cli(B, 'members', 'mesa')) + JSON.stringify(await cli(B, 'read', 'mesa')) + JSON.stringify(await cli(B, 'list')) + readFileSync(join(home, 'channels', 'index.json'), 'utf8')
     for (const secret of [ofA.session, ofBeing.session]) assert.ok(!members.includes(secret), 'not in members, read, list nor the index')
@@ -144,6 +161,7 @@ test('each member keeps its own object, gets it with the message, and finds it a
     for (const slot of [A, B]) await until(`${slot} back`, () => existsSync(bench(slot, 'ready')))
     await linkUp()
     assert.deepEqual(await all(), [ofA, ofB, ofBeing])
+    assert.deepEqual((await cli(A, 'card', 'mesa')).card, { bio: 'testa' })
     await cli(A, 'say', 'mesa', 'depois')
     assert.deepEqual(JSON.parse((await beingHears('depois')).data!.props!), ofBeing)
     t.diagnostic(`it survived the restart (pid ${was} -> ${daemon.hello.pid})`)

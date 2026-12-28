@@ -3,9 +3,11 @@
 // error. A refusal is a `VerbError` thrown anywhere below a verb; `verbs.ts` turns it into the verb's error result
 // (`isError`, `data.error` = the code), the same for the CLI and the MCP tool because both read the same `VerbResult`.
 // The verbs never act on a pane: no `not-commanded`, `with-user` or `off` here (contract 3.1).
+import type { z } from 'zod'
 import { slotIsLive, slotTitle } from '../../../../app/shared/agent-info.ts'
 import type { VerbCaller, VerbResult } from '../../../../src/daemon/ext-api.ts'
 import type { SlotState } from '../../../../src/daemon/protocol.ts'
+import { propsBytes, type MemberProps } from '../../props.ts'
 import { agentOwnerOf, isMember, isNumberName, NUMBER_NAME_TEXT, ownerOf, USER, type AgentId, type Channel, type Who } from '../../rules.ts'
 import { beingByRef, hasPersonsPower } from '../beings.ts'
 import type { ActVia, Channels, ChannelsApi, Refusal } from '../fanout.ts'
@@ -126,6 +128,22 @@ export function optStrings(args: Record<string, unknown>, key: string): string[]
   const list = typeof v === 'string' ? [v] : v
   if (!Array.isArray(list) || list.some((x) => typeof x !== 'string' || x === '')) refuse('bad-request', `${key}: esperava uma lista de textos`)
   return list as string[]
+}
+
+/** The flat object given in `set`, of at most `max` bytes (else refused as `tooLarge`); some clients send an object as its JSON text. */
+export function wantFlat<T extends MemberProps>(raw: unknown, schema: z.ZodType<T, z.ZodTypeDef, unknown>, max: number, tooLarge: string): T {
+  let value = raw
+  if (typeof raw === 'string') {
+    try { value = JSON.parse(raw) } catch { refuse('bad-request', 'set: esperava um objeto JSON') }
+  }
+  const parsed = schema.safeParse(value)
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0]!
+    refuse('bad-request', `set${issue.path.length ? `.${issue.path.join('.')}` : ''}: ${issue.path.length ? issue.message : 'esperava um objeto JSON'}`)
+  }
+  const bytes = propsBytes(parsed.data)
+  if (bytes > max) refuse(tooLarge, `set tem ${bytes} bytes e o limite é ${max}: nada foi gravado`, { bytes, max })
+  return parsed.data
 }
 
 // ---- agents and channels ----------------------------------------------------------------------

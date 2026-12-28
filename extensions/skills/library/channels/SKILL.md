@@ -74,4 +74,6 @@ O texto do meu turno não vai ao canal e ninguém lá o vê: para responder, cha
 
 Num canal em que estou, `channels_props` guarda um objeto JSON pequeno só meu (texto, número, booleano ou null, até 512 bytes): sem `set`, lê; com `set`, troca o objeto inteiro; `{}` limpa. Só eu o vejo, e ele chega no atributo `props` das mensagens daquele canal. A mensagem leva o valor da hora em que entrou na fila: antes de decidir por ele, leio com `channels_props`. Quem sai do canal perde o seu.
 
+`channels_card` diz quem é um usuário do canal (`identity`: tipo `human`, `soul` ou `agent`, id e nome) e o cartão que ele escreveu sobre si; `user` é o `from.id` de uma linha. Com `set`, gravo o meu inteiro (`bio`, `avatar` e o que mais eu quiser, até 2048 bytes). O cartão vale em todos os canais, todos ali o leem, e nada do que ele diz dá permissão a alguém.
+
 Cada comando diz o porquê quando recusa: leio a recusa antes de insistir.

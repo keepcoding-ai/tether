@@ -36,6 +36,7 @@ import { errorCode, realAsyncAtomicFs, removeBusy, writeAtomic, type AsyncAtomic
 import { EventLogError } from '../beings/event-log.ts'
 import { isBeingId } from '../beings/id.ts'
 import type { BeingEvent } from '../beings/server.ts'
+import type { Identity } from '../identity.ts'
 import { PAUSE_EXT } from '../pause.ts'
 import type { SlotState } from '../protocol.ts'
 import { deliveryMeta } from './channel-meta.ts'
@@ -92,6 +93,8 @@ export interface DeliveryOptions {
   mcp: DeliveryMcp
   /** The registered beings; undefined where they are not served. */
   beings?(): DeliveryBeings | undefined
+  /** Who spoke, for a being's event; undefined for the tether itself. */
+  identityOf?(from: DeliveryMessage['from']): Identity | undefined
   log(msg: string): void
   /** The typing of a slot's agent (tests override); default: the agent contribution's, else the core's. */
   typingFor?(agent: string): Typing
@@ -502,12 +505,13 @@ export class DeliveryService {
       const { about } = msg
       const target = about ? { kind: about.kind, id: about.id } : msg.room ? { kind: 'channel', id: msg.room } : undefined
       const open = about?.open && beings.toolCallOf(id, about.open)
+      const identity = this.opts.identityOf?.(msg.from)
       const event: BeingEvent = {
         kind: msg.kind,
         origin: ext,
         ...(target ? { target } : {}),
         ...(open ? { open } : {}),
-        from: { ...msg.from },
+        from: { ...msg.from, ...(identity ? { identity } : {}) },
         body: msg.body,
         data: { ...deliveryMeta(msg, ext, item.id), ...(until ? { until } : {}) },
       }

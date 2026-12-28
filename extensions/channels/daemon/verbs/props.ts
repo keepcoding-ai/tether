@@ -1,23 +1,7 @@
 // `channels props`: the caller's own small object in a channel it is in. Whose it is comes from the call's proven identity, never
 // from an argument, so a call that proved none is refused (the other verbs run it marked).
-import { PROPS_BYTES_MAX, propsBytes, propsSchema, type MemberProps } from '../../props.ts'
-import { CANAL_PROP, ok, refOf, refuse, resolveChannel, settle, wantString, type VerbDef } from './common.ts'
-
-/** The object given in `set`; some clients send an object as its JSON text. */
-function wantProps(raw: unknown): MemberProps {
-  let value = raw
-  if (typeof raw === 'string') {
-    try { value = JSON.parse(raw) } catch { refuse('bad-request', 'set: esperava um objeto JSON') }
-  }
-  const parsed = propsSchema.safeParse(value)
-  if (!parsed.success) {
-    const issue = parsed.error.issues[0]!
-    refuse('bad-request', `set${issue.path.length ? `.${issue.path.join('.')}` : ''}: ${issue.path.length ? issue.message : 'esperava um objeto JSON'}`)
-  }
-  const bytes = propsBytes(parsed.data)
-  if (bytes > PROPS_BYTES_MAX) refuse('props-too-large', `set tem ${bytes} bytes e o limite é ${PROPS_BYTES_MAX}: nada foi gravado`, { bytes, max: PROPS_BYTES_MAX })
-  return parsed.data
-}
+import { PROPS_BYTES_MAX, propsSchema, type MemberProps } from '../../props.ts'
+import { CANAL_PROP, ok, refOf, refuse, resolveChannel, settle, wantFlat, wantString, type VerbDef } from './common.ts'
 
 export const propsVerb: VerbDef = {
   name: 'props',
@@ -29,7 +13,7 @@ export const propsVerb: VerbDef = {
   async run(deps, caller, args) {
     if (!caller.proven) refuse('unproven', 'só quem prova quem é lê ou grava o próprio props: nada foi feito')
     const ch = resolveChannel(deps, caller, wantString(args, 'canal'), { closed: true })
-    const next = args.set === undefined || args.set === null ? undefined : wantProps(args.set)
+    const next = args.set === undefined || args.set === null ? undefined : wantFlat(args.set, propsSchema, PROPS_BYTES_MAX, 'props-too-large')
     const { store } = deps.channels
     const { props } = settle<{ ok: true; props: MemberProps }>(next ? await store.setProps(ch.id, caller.slotId, next) : await store.readProps(ch.id, caller.slotId))
     return ok(JSON.stringify(props), { channel: refOf(ch), props })

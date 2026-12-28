@@ -85,7 +85,8 @@ import {
   deafenedNotice, gapText, reactionNotice, undeafenedNotice, reservedLine, unreservedLine, sharedLine, sharedMoreNotice,
   roundSummaryText, withBroadcastHint,
 } from './notices.ts'
-import { beingIsThere, hasPersonsPower, isBeingId, knownBeingName, markBeing, readableBeingId } from './beings.ts'
+import { identityOf as identityFrom, PERSON_NAME_KEY, type Identity } from '../../../src/daemon/identity.ts'
+import { beingIsThere, hasPersonsPower, isBeingId, knownBeingName, markBeing, outside, readableBeingId } from './beings.ts'
 
 /** What the fan-out uses of the daemon API (`desks` tells a sleeping desk from a stopped process; without it, "parado"). */
 /** The channels' events go only to the person's clients (app, remote): what was said is hers, never every pipe's (a cli, a test). */
@@ -97,7 +98,7 @@ export type ChannelsApi = Pick<TetherDaemon, 'slots' | 'delivery' | 'attention' 
 export const WAKE_CAP = 8
 
 /** The moderator's name setting. */
-export const MODERATOR_NAME_KEY = 'extensions.channels.moderatorName'
+export const MODERATOR_NAME_KEY = PERSON_NAME_KEY
 
 /** Per member, what became of a line: the core's path, or `away` (its process does not run: nothing was delivered). */
 export type LineReceipt = 'inside' | 'typed' | 'queued' | 'away'
@@ -369,6 +370,8 @@ export interface Channels {
   renamed(agent: AgentId, name: string): Promise<void>
   /** The display name of `who`: the moderator's setting, or the pane's tab. */
   nameOf(who: Who): string
+  /** Who spoke (src/daemon/identity.ts), as it is now; undefined for the tether itself. */
+  identityOf(from: Line['from']): Identity | undefined
   /** The desk channel's own gestures (desk-channel.ts calls them). */
   readonly desk: DeskGestures
   /** The gestures of a channel tied to a record of another extension (an effort's channel). */
@@ -521,6 +524,15 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
     for (const ch of store.channelsOf(who)) { const m = ch.members[who]; if (m) return m.name }
     return isBeingId(who) ? readableBeingId(who) : who
   }
+
+  const identityOf = (from: Line['from']): Identity | undefined => identityFrom(from, {
+    personName: () => api.settings.get(MODERATOR_NAME_KEY),
+    nameOf: (id) => outside(api, () => {
+      if (isBeingId(id)) return api.reach?.nameOf?.(id)
+      const s = slotOf(id)
+      return s && slotTitle(s)
+    }),
+  })
 
   // ---- memory (see the header) ----
   const pending = new Map<string, Waiting>()
@@ -1827,6 +1839,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
     onSpeechOut: (edit) => { speechEdits.add(edit); return () => { speechEdits.delete(edit) } },
     noteRead,
     nameOf,
+    identityOf,
     desk,
     linked,
     system,

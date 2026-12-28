@@ -3,8 +3,8 @@
 import { DoorHost } from './door/host.ts'
 import { beingFunctions } from './functions/beings.ts'
 
-export function houseDoor({ home, log }: { home: string; log(msg: string): void }): DoorHost {
-  const door = new DoorHost({ log, ask: true, beings: true })
+export function houseDoor({ home, log, settings }: { home: string; log(msg: string): void; settings?: () => Record<string, unknown> }): DoorHost {
+  const door = new DoorHost({ log, ask: true, beings: true, ...(settings ? { settings } : {}) })
   door.functions.declare(beingFunctions({ registry: () => door.beings?.registry, home, total: (id) => !door.isolated(id), log }))
   return door
 }

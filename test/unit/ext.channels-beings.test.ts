@@ -6,6 +6,8 @@ import { mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } fro
 import { join, sep } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { userInfo } from 'node:os'
+import { treeValueAt } from '../../app/shared/settings-file.ts'
 import { DisposableStore } from '../../app/shared/vscode-lifecycle.ts'
 import { activate, channelsReady } from '../../extensions/channels/daemon.ts'
 import { BEING_CHANNEL_VERBS, CHANNEL_VERBS } from '../../extensions/channels/daemon/verbs.ts'
@@ -46,6 +48,7 @@ describe('channels: beings as members', () => {
   let lines: (string | null)[]
   let logs: string[]
   let touched: string[]
+  let settings: Record<string, unknown>
   const metas = new Map<string, SlotMeta>()
 
   const stateOf = (slotId: string): SlotState | undefined => {
@@ -87,10 +90,10 @@ describe('channels: beings as members', () => {
   beforeEach(async () => {
     home = tempHome()
     metas.clear()
-    pushed = []; lines = []; logs = []; touched = []; mapSeq = 0
+    pushed = []; lines = []; logs = []; touched = []; settings = {}; mapSeq = 0
     map = { desks: [], drawer: [] }
     own = new DisposableStore()
-    door = new DoorHost({ log: () => {}, ask: true, beings: true })
+    door = new DoorHost({ log: () => {}, ask: true, beings: true, settings: () => settings })
     door.attach({
       home, stateOf,
       list: () => [...metas.keys()].map((id) => stateOf(id)!),
@@ -115,7 +118,7 @@ describe('channels: beings as members', () => {
       ...door.apiFor(id, own), id, home, log: (m: string) => { logs.push(m) },
       agents: { get: () => undefined, nameOf: (x: string) => x },
       profiles: { get: () => undefined, list: () => [], defaultFor: () => undefined },
-      settings: { get: () => undefined }, extensions: { isActive: () => false },
+      settings: { get: (key: string) => treeValueAt(settings, key) }, extensions: { isActive: () => false },
       io: fsIo, context: { get: () => undefined, onDidChange: () => ({ dispose() {} }) },
       onSlot: () => ({ dispose() {} }), onStarted: (l: () => void) => { l(); return { dispose() {} } },
     }) as unknown as TetherDaemon
@@ -134,6 +137,60 @@ describe('channels: beings as members', () => {
     await door.desks.flush()
     await door.objects.flush()
     await removeHome(home)
+  })
+
+  test('who speaks comes with an identity: the person, a being, a pane; the tether has none', async () => {
+    const os = userInfo().username
+    await addPane('s1', 'p1', home)
+    const { channel } = await does(bia, 'create', { name: 'noite', members: ['Caio'] })
+    assert.ok((await ch.join(USER, channel.id, 's1')).ok)
+    const says = async (who: string, body: string): Promise<BeingEvent> => {
+      assert.ok((await ch.say(who, channel.id, { body })).ok)
+      return speechesTo(caio).at(-1)!
+    }
+    assert.deepEqual((await says(USER, 'oi')).from, { id: 'user', name: 'usuário', role: 'moderator', identity: { type: 'human', id: os, name: os } })
+    settings = { extensions: { channels: { moderatorName: ' Nina ' } } }
+    assert.deepEqual((await says(USER, 'de novo')).from, { id: 'user', name: 'Nina', role: 'moderator', identity: { type: 'human', id: os, name: 'Nina' } })
+    assert.deepEqual((await says('s1', 'da guia')).from!.identity, { type: 'agent', id: 's1', name: 's1' })
+    assert.deepEqual((await says(bia.id, 'do ser')).from!.identity, { type: 'soul', id: bia.id, name: 'Bia Luz' })
+    assert.ok(toldTo(caio).filter((e) => e.from?.role === 'system').every((e) => !('identity' in e.from!)))
+
+    await door.beings!.registry.remove(bia.id)
+    metas.delete('s1')
+    const lines = (await does(caio, 'read', { canal: 'noite' })).lines as any[]
+    const from = (body: string): any => lines.find((l) => l.body === body).from
+    assert.deepEqual(from('oi'), { id: 'user', name: 'usuário', role: 'moderator', identity: { type: 'human', id: os, name: 'Nina' } }, 'an older line of the person: who she is now')
+    assert.equal(from('da guia').identity.name, 's1')
+    assert.equal(from('do ser').identity.name, 'Bia Luz', 'one that is gone keeps its name')
+    assert.ok(lines.filter((l) => l.kind === 'notice').every((l) => l.from.identity === undefined))
+  })
+
+  test('each one writes its own card, and who shares the channel reads it', async () => {
+    const os = userInfo().username
+    await does(bia, 'create', { name: 'noite', members: ['Caio'] })
+    const mine = { bio: 'cuido da noite', avatar: 'https://example.com/b.png', turno: 3, viva: true }
+    assert.deepEqual((await does(bia, 'card', { canal: 'noite' })).card, {})
+    assert.deepEqual((await does(bia, 'card', { canal: 'noite', set: mine })).card, mine)
+    const seen = await does(caio, 'card', { canal: 'noite', user: bia.id })
+    assert.deepEqual([seen.identity, seen.card], [{ type: 'soul', id: bia.id, name: 'Bia Luz' }, mine])
+
+    assert.equal(await refused(caio, 'card', { canal: 'noite', user: bia.id, set: { bio: 'x' } }), 'not-own')
+    assert.equal(await refused(caio, 'card', { canal: 'noite', user: 'user', set: { bio: 'x' } }), 'not-own')
+    assert.equal(await refused(caio, 'card', { canal: 'noite', user: davi.id }), 'not-member')
+    assert.equal(await refused(ana, 'card', { canal: 'noite', set: { bio: 'x' } }), 'not-member')
+    assert.equal(await refused(davi, 'card', { canal: 'noite', user: bia.id }), 'unknown-channel')
+    assert.equal(await refused(bia, 'card', { canal: 'noite', set: { bio: 'x'.repeat(2100) } }), 'card-too-large')
+    for (const set of [{ bio: 1 }, { x: null }, { x: [1] }]) assert.equal(await refused(bia, 'card', { canal: 'noite', set }), 'bad-request')
+    assert.deepEqual((await does(bia, 'card', { canal: 'noite' })).card, mine, 'a refusal wrote nothing')
+
+    const hers = async (user: string): Promise<unknown> => { const r = await does(caio, 'card', { canal: 'noite', user }); return [r.identity, r.card] }
+    assert.deepEqual(await hers('user'), [{ type: 'human', id: os, name: os }, {}])
+    settings = { extensions: { channels: { moderatorName: 'Nina', card: { bio: 'dona da casa' } } } }
+    for (const id of ['user', os]) assert.deepEqual(await hers(id), [{ type: 'human', id: os, name: 'Nina' }, { bio: 'dona da casa' }])
+    settings = { extensions: { channels: { card: { bio: ['x'] } } } }
+    assert.deepEqual(await hers('user'), [{ type: 'human', id: os, name: os }, {}], 'what is no card is ignored')
+
+    assert.deepEqual((await does(bia, 'card', { canal: 'noite', set: {} })).card, {})
   })
 
   test('an isolated being edits, deletes and pins what it said itself, and nothing else', async () => {
@@ -272,7 +329,7 @@ describe('channels: beings as members', () => {
     for (const who of [caio, davi]) {
       const [e] = speechesTo(who)
       assert.equal(e!.body, `olhem ${LINK}`)
-      assert.deepEqual(e!.from, { name: 'Bia Luz', id: bia.id, role: 'member' })
+      assert.deepEqual(e!.from, { name: 'Bia Luz', id: bia.id, role: 'member', identity: { type: 'soul', id: bia.id, name: 'Bia Luz' } })
       assert.deepEqual(e!.target, { kind: 'channel', id: made.channel.id })
       assert.deepEqual(e!.open, { tool: 'run', args: { id: 'channels.read', input: { canal: made.channel.id } } })
       assert.equal(e!.data!.room, 'noite')

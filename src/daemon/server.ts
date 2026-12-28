@@ -750,7 +750,7 @@ class DaemonImpl implements Daemon {
       ...(opts.procPurgeEveryMs !== undefined ? { purgeEveryMs: opts.procPurgeEveryMs } : {}),
       ...(opts.procLeaseSweepMs !== undefined ? { leaseSweepMs: opts.procLeaseSweepMs } : {}),
     })
-    this.door = opts.door ?? new DoorHost({ log: this.log })
+    this.door = opts.door ?? new DoorHost({ log: this.log, settings: () => this.userSettings.get() })
     this.ownContext = opts.context === undefined
     this.context = opts.context ?? new ContextService({ exec: this.executor, home: opts.home, log: this.log, compose: (...a) => this.executor.run('contextComposition', a) })
     this.door.attach(this.slotPort())
