@@ -315,6 +315,7 @@ function casing(): Bolso {
   const talk = talkerFor(record)
   home ??= mountBolso(root, {
     houseName: record?.houseName ?? '', onRetry: retryNow, onSignOut: () => void signOutHere(),
+    ...(document.querySelector('meta[name="tether-afar"][content="1"]') ? { onWhole: () => location.assign('afar.html') } : {}),
     onLocked: () => { if (live) locked(live) }, onContact: () => { lastContactMs = Date.now() },
     ...(talk ? { talk, onLock: () => void lockHere(), push: devicePush } : {}),
     ...(talk && managerFor(record) ? { manage: managerFor(record)! } : {}),

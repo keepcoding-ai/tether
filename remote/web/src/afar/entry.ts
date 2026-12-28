@@ -11,7 +11,7 @@ import { deleteHouse, loadHouse, saveHouse, type HouseRecord } from '../store.ts
 import type { Screen } from './screen.ts'
 
 const RETRY_MAX_MS = 30_000
-const cover = document.getElementById('afar-cover')!
+const cover = document.getElementById('afar-cover') as HTMLDialogElement
 const relayUrl = document.querySelector<HTMLMetaElement>('meta[name="tether-relay"]')?.content ?? ''
 
 let record: HouseRecord | undefined
@@ -25,13 +25,20 @@ let timer: ReturnType<typeof setTimeout> | undefined
 
 interface Cover { kind: 'connecting' | 'locked' | 'offline' | 'idle' | 'elsewhere' | 'unsupported'; title: string; text?: string; act?: { label: string; run(): void } }
 
-/** What is over the screen now; undefined: nothing, the screen is the person's. */
+// The app listens to keys on the window, before any element: under a cover no key is its. (This listener is first: the
+// renderer is not loaded yet.)
+for (const type of ['keydown', 'keyup', 'paste'] as const) window.addEventListener(type, e => { if (cover.open) e.stopImmediatePropagation() }, true)
+cover.addEventListener('cancel', e => e.preventDefault())
+
+/**
+ * What is over the screen now; undefined: nothing, the screen is the person's. A modal of its own, put last: a dialog the app
+ * left open would otherwise stay above it. Closed, the keyboard goes back to where it was.
+ */
 function draw(c: Cover | undefined): void {
-  cover.hidden = c === undefined
   document.body.dataset.afar = c?.kind ?? 'open'
-  // What is under a cover takes no key and is not read aloud.
-  for (const el of document.body.children) if (el !== cover) (el as HTMLElement).inert = c !== undefined
+  if (cover.open) cover.close()
   if (!c) { cover.replaceChildren(); return }
+  cover.showModal()
   const button = c.act && h('button', { type: 'button', class: 'afar-act' }, c.act.label)
   button?.addEventListener('click', () => c.act!.run())
   mount(cover, h('div', { class: 'afar-card', role: 'status' }, h('h1', {}, c.title), c.text && h('p', {}, c.text), button))
@@ -121,7 +128,7 @@ function retryLater(): void {
 
 function retryNow(): void {
   attempt = 0
-  if (!screen || !cover.hidden) draw({ kind: 'connecting', title: 'Conectando…' })
+  if (!screen || cover.open) draw({ kind: 'connecting', title: 'Conectando…' })
   void dial()
 }
 

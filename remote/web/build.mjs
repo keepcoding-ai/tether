@@ -99,7 +99,7 @@ const term = await script(join(here, 'src', 'peek-term.ts'), 'term.js', undefine
 // The QR decoder of Safari on iOS (jsQR, vendor/jsqr): its own script, which app.js imports only when "Ler o QR" is tapped.
 const qr = await script(join(here, 'src', 'qr-decode.ts'), 'qr.js', undefined, { minify: true })
 writeFileSync(join(out, 'app.css'), css)
-const html = readFileSync(join(here, 'index.html'), 'utf8').replaceAll('%CONNECT_SRC%', origin).replaceAll('%RELAY%', origin).replace('%STARTUP_IMAGES%', startupLinks())
+const html = readFileSync(join(here, 'index.html'), 'utf8').replaceAll('%CONNECT_SRC%', origin).replaceAll('%RELAY%', origin).replace('%AFAR%', args.includes('--afar') ? '1' : '').replace('%STARTUP_IMAGES%', startupLinks())
 if (html.includes('%')) fail('index.html com marcador sem valor')
 writeFileSync(join(out, 'index.html'), html)
 
