@@ -13,6 +13,7 @@ import { beingEndpointPath, BEING_EVENT, BEING_IDENTITY } from '../../src/daemon
 import { DaemonClient } from '../../src/daemon/client.ts'
 import { defaultTetherHome, samePath } from '../../src/core/paths.ts'
 import { askAgent, cardSteps, parkedAgent } from './users-flight-card.ts'
+import { roomSteps } from './users-flight-room.ts'
 import { claim, findProcesses, killOwned, type Owned } from '../kill.ts'
 
 type Json = Record<string, any>
@@ -324,10 +325,17 @@ async function flight(): Promise<void> {
   })
   over.abort()
 
-  await cardSteps<Being>({
+  const flown = {
     step, need, rpc, connect, client: () => client!, restart: async () => { await stopTetherd(); await startTetherd() },
     voo, observer, ids: { person: PERSON.id, soul: SOUL.id, agent: slotId }, run,
+  }
+  // Before the card steps: (n) to (r) need the agent's pane, and (k) restarts the tetherd. (n) leaves `voo` isolated; (i) gives it
+  // the reach it needs.
+  await roomSteps<Being>({
+    ...flown, listen, names: { person: PERSON.name, soul: SOUL.name, agent: PANE_NAME },
+    app: () => DaemonClient.open(pipe, 'app', { home }),
   })
+  await cardSteps<Being>(flown)
 
   // Last, with (k): the agent of the flight has no session to resume, so no tetherd after a restart brings its pane back.
   await step('d. the identity outlives the tetherd, with the being away', async () => {
