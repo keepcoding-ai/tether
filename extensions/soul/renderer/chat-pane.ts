@@ -5,6 +5,7 @@
 // Opening the chat starts processes in tetherd, and every tab of every desk is built when the app starts: so a tab out of view
 // opens it only when it is first shown, unless tetherd still has it (the window reloaded), when it joins to go on hearing it.
 import type { GroupPanelPartInitParameters, IContentRenderer } from 'dockview-core'
+import { isAfar } from '../../../app/renderer/afar.ts'
 import { followActive } from '../../../app/renderer/focus-follow.ts'
 import { icon } from '../../../app/renderer/icons.ts'
 import type { Pending, PaneWork } from '../../../app/renderer/pane-work.ts'
@@ -80,7 +81,8 @@ export class ChatPane implements IContentRenderer, PaneWork {
     this.resumeBtn.setAttribute('aria-expanded', 'false')
     this.handsBtn.setAttribute('aria-pressed', 'false')
     this.handsBtn.append(this.handsCount)
-    this.actions.append(this.resumeBtn, this.handsBtn)
+    // The stored conversations are opened on the PC.
+    this.actions.append(...(isAfar() ? [] : [this.resumeBtn]), this.handsBtn)
     this.element.addEventListener('keydown', ev => {
       if (ev.defaultPrevented || !ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.key.toLowerCase() !== 'h') return
       ev.preventDefault()
@@ -100,7 +102,8 @@ export class ChatPane implements IContentRenderer, PaneWork {
   init(p: GroupPanelPartInitParameters): void {
     this.api = p.api
     this.id = p.api.id
-    this.first = chatParamsOf(p.params)
+    // Afar the map says no folder: the tab's title is its name, and the conversation is the one the PC has open.
+    this.first = chatParamsOf(p.params) ?? (isAfar() ? { folder: p.api.title || 'soul em chat' } : undefined)
     if (!this.first) return
     this.saved = JSON.stringify(this.first)
     const title = folderName(this.first.folder)
@@ -164,6 +167,7 @@ export class ChatPane implements IContentRenderer, PaneWork {
   // ---------- the conversation with no line, and what went wrong ----------
 
   private failureButtons(v: SoulChatView): HTMLElement[] {
+    if (isAfar()) return []
     const out: HTMLElement[] = [button('ch-btn primary', () => { this.run(this.source!.resume()) }, undefined, T.again)]
     // The conversation that does not open may never open (it was erased, it is open elsewhere): the tab can start another.
     if (this.source!.params().sessionId !== undefined || v.sessionId !== undefined) out.push(button('ch-btn', () => { this.run(this.source!.fresh()) }, undefined, T.fresh))
@@ -185,7 +189,7 @@ export class ChatPane implements IContentRenderer, PaneWork {
     } else {
       const p = el('p', '')
       p.append(T.lent[0], el('b', '', this.first!.folder), T.lent[1])
-      box.append(el('p', 't', T.empty), p, button('ch-btn', () => { this.toggleResume() }, 'clock-counter-clockwise', T.resume))
+      box.append(el('p', 't', T.empty), p, ...(isAfar() ? [] : [button('ch-btn', () => { this.toggleResume() }, 'clock-counter-clockwise', T.resume)]))
     }
     this.blankEl = box
     return box

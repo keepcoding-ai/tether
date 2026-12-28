@@ -2,13 +2,15 @@
 // they ask tetherd on the PC, and get it in the same shapes; the list of channels is held and kept by the events, so a view that
 // asks for it again costs the network nothing.
 import { DIRECT_PAGE_MAX, DIRECT_TEXT_MAX } from '../../../../src/remote/direct.ts'
-import { TALK_PAGE_MAX, type TalkChannel, type TalkMark, type TalkSaid, type TalkState } from '../../../../src/remote/afar/talk.ts'
+import { TALK_PAGE_MAX, type SoulNews, type TalkChannel, type TalkMark, type TalkSaid, type TalkState } from '../../../../src/remote/afar/talk.ts'
 import type { OpName } from '../../../../src/remote/scopes.ts'
 import { Mirror, pages, Refused, type AfarWire, type AskBody, type DeviceFamily } from './kinds.ts'
 
 type Obj = Record<string, unknown>
 /** The marks read once serve every channel asked meanwhile; one asked later reads them again. */
 const MARKS_MS = 15_000
+/** The Soul's lines carry what its tools answered: fewer of them a page. */
+const SOUL_PAGE_MAX = 20
 
 /** The fields of `args` a line takes, those that are there. */
 const pick = (args: AskBody, ...keys: string[]): Obj => Object.fromEntries(keys.flatMap((k) => (args[k] === undefined ? [] : [[k, args[k]]])))
@@ -17,7 +19,7 @@ const without = (args: AskBody, ...keys: string[]): void => { if (keys.some((k) 
 const pageLimit = (v: unknown, max: number): number => Math.min(typeof v === 'number' && v >= 1 ? Math.floor(v) : max, max)
 
 export function talkFamily(wire: AfarWire): DeviceFamily {
-  const { call } = wire
+  const { call, act } = wire
   const emit = (ext: string, name: string, payload: unknown): void => wire.emit({ t: 'ext-event', ext, name, payload })
 
   // ---- the channels
@@ -34,7 +36,7 @@ export function talkFamily(wire: AfarWire): DeviceFamily {
   }
   /** One of the lines of today that manage a channel, answered as the extension answers the app. */
   const manage = (op: OpName, ...keys: string[]) => async (args: AskBody): Promise<Obj> => {
-    const r = await call(op, pick(args, 'channel', ...keys))
+    const r = await act(op, pick(args, 'channel', ...keys))
     return { ...r, channel: await again(args.channel) }
   }
 
@@ -81,12 +83,12 @@ export function talkFamily(wire: AfarWire): DeviceFamily {
 
   // ---- the Direto: the extension names an agent `slot`, the lines `slotId`
   const slotId = (args: AskBody): Obj => ({ slotId: args.slot })
-  const readDirect = async (args: AskBody): Promise<unknown> => {
-    const body = { ...slotId(args), ...pick(args, 'cursor') }
-    const limit = pageLimit(args.limit, DIRECT_PAGE_MAX)
-    try { return await call('direct.read', { ...body, limit }) } catch (e) {
+  const readTurns = async (op: 'direct.read' | 'talk.soul-read', who: Obj, args: AskBody, max: number): Promise<unknown> => {
+    const body = { ...who, ...pick(args, 'cursor') }
+    const limit = pageLimit(args.limit, max)
+    try { return await call(op, { ...body, limit }) } catch (e) {
       // Very long speeches: fewer of them.
-      if (e instanceof Refused && e.code === 'too-large' && limit > 5) return call('direct.read', { ...body, limit: 5 })
+      if (e instanceof Refused && e.code === 'too-large' && limit > 5) return call(op, { ...body, limit: 5 })
       throw e
     }
   }
@@ -95,18 +97,18 @@ export function talkFamily(wire: AfarWire): DeviceFamily {
     ext: {
       'for-agents/direct.open': (a) => call('direct.open', slotId(a)),
       'for-agents/direct.close': (a) => call('direct.close', slotId(a)),
-      'for-agents/direct.read': readDirect,
+      'for-agents/direct.read': (a) => readTurns('direct.read', slotId(a), a, DIRECT_PAGE_MAX),
       'for-agents/direct.card': (a) => call('direct.card', slotId(a)),
       'for-agents/direct.send': async (a) => {
         without(a, 'files')
         if (String(a.text ?? '').length > DIRECT_TEXT_MAX) return { ok: false, reason: `de longe, uma mensagem vai até ${DIRECT_TEXT_MAX} letras` }
-        return call('direct.send', { ...slotId(a), ...pick(a, 'text') })
+        return act('direct.send', { ...slotId(a), ...pick(a, 'text') })
       },
-      'for-agents/direct.answer': (a) => call('direct.answer', { ...slotId(a), ...pick(a, 'choice', 'id') }),
-      'for-agents/direct.reply': (a) => call('talk.reply', { ...slotId(a), ...pick(a, 'ask', 'answers') }),
-      'for-agents/direct.interrupt': (a) => call('talk.interrupt', slotId(a)),
+      'for-agents/direct.answer': (a) => act('direct.answer', { ...slotId(a), ...pick(a, 'choice', 'id') }),
+      'for-agents/direct.reply': (a) => act('talk.reply', { ...slotId(a), ...pick(a, 'ask', 'answers') }),
+      'for-agents/direct.interrupt': (a) => act('talk.interrupt', slotId(a)),
       'for-agents/direct.controls': (a) => call('talk.controls', slotId(a)),
-      'for-agents/direct.control': (a) => call('talk.control', { ...slotId(a), ...pick(a, 'id', 'value') }),
+      'for-agents/direct.control': (a) => act('talk.control', { ...slotId(a), ...pick(a, 'id', 'value') }),
 
       'channels/list': async (a) => {
         const all = [...(await channels.all()).values()]
@@ -135,21 +137,21 @@ export function talkFamily(wire: AfarWire): DeviceFamily {
       'channels/say': async (a) => {
         // A broadcast's speech names whom it reaches: it does not go without that.
         without(a, 'files', 'target', 'quick', 'mode')
-        return { line: { seq: (await call('channels.say', pick(a, 'channel', 'text', 'to', 'reply', 'audRev'))).seq }, receipts: [] }
+        return { line: { seq: (await act('channels.say', pick(a, 'channel', 'text', 'to', 'reply', 'audRev'))).seq }, receipts: [] }
       },
       'channels/seen': (a) => call('channels.seen', pick(a, 'channel', 'seq')),
-      'channels/react': (a) => call('channels.react', pick(a, 'channel', 'seq', 'reaction', 'remove')),
-      'channels/vote': async (a) => { const r = await call('channels.vote', pick(a, 'channel', 'poll', 'vote', 'reason')); return { changed: r.changed, option: r.option, ...pollOf(r.state) } },
+      'channels/react': (a) => act('channels.react', pick(a, 'channel', 'seq', 'reaction', 'remove')),
+      'channels/vote': async (a) => { const r = await act('channels.vote', pick(a, 'channel', 'poll', 'vote', 'reason')); return { changed: r.changed, option: r.option, ...pollOf(r.state) } },
       'channels/poll': async (a) => {
         without(a, 'target', 'mode')
-        const r = await call('channels.poll', pick(a, 'channel', 'question', 'options', 'to', 'timeoutMs'))
+        const r = await act('channels.poll', pick(a, 'channel', 'question', 'options', 'to', 'timeoutMs'))
         const { poll } = pollOf(r.state) as { poll?: { closesAt?: string } }
         return { seq: r.seq, poll, closesAt: poll?.closesAt ?? '', deaf: r.deaf }
       },
-      'channels/poll-close': async (a) => pollOf((await call('channels.poll-close', pick(a, 'channel', 'poll'))).state),
+      'channels/poll-close': async (a) => pollOf((await act('channels.poll-close', pick(a, 'channel', 'poll'))).state),
       'channels/create': async (a) => {
         without(a, 'kind', 'title')
-        const r = await call('channels.create', pick(a, 'name'))
+        const r = await act('channels.create', pick(a, 'name'))
         return { channel: await again(r.channel) }
       },
       'channels/join': manage('channels.join', 'agent'),
@@ -157,15 +159,41 @@ export function talkFamily(wire: AfarWire): DeviceFamily {
       'channels/mute': manage('channels.mute', 'agent'),
       'channels/unmute': manage('channels.unmute', 'agent'),
       'channels/reopen': manage('channels.reopen'),
+      'channels/close': manage('channels.close'),
+      'channels/quiet': manage('talk.quiet', 'on'),
+      'channels/edit': (a) => act('talk.edit', pick(a, 'channel', 'seq', 'text')),
+      'channels/pin': (a) => act('talk.pin', pick(a, 'channel', 'seq')),
+      'channels/unpin': (a) => act('talk.unpin', pick(a, 'channel', 'seq')),
       'channels/rename': async (a) => { const was = channels.at.get(String(a.channel))?.name; const r = await manage('channels.rename', 'name')(a); return { changed: true, was, ...r } },
       'channels/give': async (a) => ({ changed: true, ...await manage('channels.give', 'to')(a) }),
-      'channels/star': async (a) => { const r = await call('channels.star', pick(a, 'channel', 'on')); await again(a.channel); return r },
+      'channels/star': async (a) => { const r = await act('channels.star', pick(a, 'channel', 'on')); await again(a.channel); return r },
+
+      // A tab the PC has open is joined; the folder and the settings it was made of are the PC's, and do not go.
+      'soul/chat.open': async (a) => {
+        try { return await call('talk.soul', pick(a, 'chat')) } catch (e) {
+          if (e instanceof Refused && e.code === 'failed') throw new Refused('not-open', 'Esta conversa não está aberta no computador. Abra lá e tente de novo.')
+          throw e
+        }
+      },
+      'soul/chat.read': (a) => readTurns('talk.soul-read', pick(a, 'chat'), a, SOUL_PAGE_MAX),
+      'soul/chat.send': async (a) => {
+        if (String(a.text ?? '').length > DIRECT_TEXT_MAX) return { ok: false, reason: 'too-long', message: `De longe, uma mensagem vai até ${DIRECT_TEXT_MAX} letras.` }
+        return act('talk.soul-send', pick(a, 'chat', 'text'))
+      },
+      'soul/chat.answer': (a) => act('talk.soul-answer', pick(a, 'chat', 'id', 'choice', 'answers')),
+      'soul/chat.interrupt': (a) => act('talk.soul-interrupt', pick(a, 'chat')),
     },
     events: {
       'direct.events': (b) => emit('for-agents', 'direct.events', b),
       'direct.card': (b) => emit('for-agents', 'direct.card', b),
       'direct.reset': (b) => emit('for-agents', 'direct.reset', b),
       'talk.control.changed': (b) => emit('for-agents', 'direct.control', b),
+      'talk.soul.changed': (b) => {
+        const { chat, reset, lines, view } = b as unknown as SoulNews
+        if (reset) emit('soul', 'chat.reset', { chat, ...reset })
+        if (lines) emit('soul', 'chat.lines', { chat, ...lines })
+        if (view) emit('soul', 'chat.view', { chat, view })
+      },
       'talk.channels.changed': (b) => { for (const c of b.channels as TalkChannel[]) { channels.set(c.id, c); emit('channels', 'channel', { channel: c }) } },
       'talk.lines': (b) => { saying = saying.then(async () => { for (const s of b.said as TalkSaid[]) await say(s) }).catch((e) => console.error('talk.lines', e)) },
       'talk.state.changed': (b) => {

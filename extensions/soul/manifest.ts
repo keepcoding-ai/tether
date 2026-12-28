@@ -12,7 +12,7 @@ export const CHAT_ITEM = 'soul-chat'
 
 /** The tab as layout.json knows it; everything is rebuilt from its params (renderer/chat-source.ts ChatParams). */
 export const CHAT_LAYOUT: PaneTypeContribution = {
-  id: 'soul-chat', idPrefix: CHAT_PREFIX, component: CHAT_COMPONENT, tabComponent: CHAT_TAB, remote: 'pc-only',
+  id: 'soul-chat', idPrefix: CHAT_PREFIX, component: CHAT_COMPONENT, tabComponent: CHAT_TAB, remote: 'direct',
   optionsOf: p => ({ id: p.id, component: CHAT_COMPONENT, tabComponent: CHAT_TAB, title: p.title ?? 'soul em chat', params: p.params ?? {} }),
 }
 
