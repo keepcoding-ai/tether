@@ -34,6 +34,9 @@ import { makeNotice } from '../../../src/remoted/notice.ts'
 import type { RemoteCatalogEntry } from '../../../app/shared/remote-catalog.ts'
 import { AuditLog } from './audit.ts'
 import { ensureKeys, rotateTicketKey, type KeyTexts } from './keys.ts'
+import { CodeStore } from './codes.ts'
+import { chosenWays, defaultWays, waysOf } from '../../../src/remote/ways.ts'
+import { TOTP_FILE } from '../../../src/remoted/keyfiles.ts'
 import { newPortalCredential, spawnPortal, type PortalChild, type SpawnPortal } from './portal.ts'
 
 /** The requests that only read: every other one of the pipe changes state or is a gesture, so it leaves a line even when refused. */
@@ -95,11 +98,18 @@ export class RemoteService {
   /** When K_T was last changed for a full deny list (LIMITS.ticketRotateEveryS): in memory, so a tetherd restart opens the window. */
   #ticketRotatedMs: number | undefined
   readonly #notice: (text: string) => void
+  readonly #codes: CodeStore
 
   constructor(deps: RemoteDeps) {
     this.#d = deps
     this.#dir = join(deps.home, 'remote')
     this.#notice = deps.notice ?? makeNotice(remoteBenchOn(deps.env, deps.home) ? deps.env : {}, deps.log)
+    this.#codes = new CodeStore({
+      read: () => this.#read(TOTP_FILE), now: () => this.#now, log: deps.log,
+      write: async (text) => { await this.#privateFolder(); await this.#write(TOTP_FILE, text) },
+      changed: (on) => this.#portal?.send({ t: 'code-key', on }),
+      known: (id) => this.#devices.some((d) => d.deviceId === id && d.state !== 'revoked'),
+    })
     this.#auditLog = new AuditLog({
       dir: this.#dir, io: deps.io, now: () => this.#now, log: deps.log,
       ensureDir: async () => { if (!(await deps.io.exists(this.#dir))) await deps.executor.run('ensurePrivateDir', [this.#dir]) },
@@ -143,6 +153,7 @@ export class RemoteService {
       const recovered = this.#untrusted !== undefined
       this.#untrusted = undefined
       if (recovered) this.#portalState = { kind: 'off' }
+      await this.#codes.load()
       this.#config = parseConfig(config)
       const reg = parseRegistry(registry)
       if (reg.dropped) this.#d.log(`remote: ${reg.dropped} unreadable entr${reg.dropped === 1 ? 'y' : 'ies'} of devices.json ignored`)
@@ -324,6 +335,7 @@ export class RemoteService {
           ...(served?.webUrl ? { webUrl: served.webUrl } : {}), ...(this.#webChanged ? { webChanged: true } : {}),
           devices: this.#devices.map(toPortalDevice), deny: denyList(this.#devices, Math.floor(this.#now / 1000)),
           catalog: [...(this.#d.catalog?.() ?? [])],
+          ...(this.#codes.on ? { code: true } : {}),
         })
         this.#webChanged = false
         return
@@ -369,6 +381,7 @@ export class RemoteService {
         deviceId: a.device.deviceId, pubD: a.device.pubD, name: a.device.name, access: a.device.access, state: 'pending',
         // A new device already holds every family: every migration counts as applied to it.
         scopes: [...DEFAULT_SCOPES], scopeMigrations: [...SCOPE_MIGRATION_IDS], createdAt: nowIso, maxVerUsed: a.device.ver, tickets: [a.ticket], usedKeyIds: [a.ticket.keyId], denied: [],
+        ways: defaultWays(a.device),
       })
       await this.#saveRegistry()
       this.#audit('pair.sas-ok', 'pending', a.device.deviceId)
@@ -396,6 +409,11 @@ export class RemoteService {
     }
     if (a.ask === 'push-drop') {
       if (d?.push) { delete d.push; await this.#saveRegistry() }
+      return
+    }
+    if (a.ask === 'code-spent' || a.ask === 'code-wrong') {
+      if (!d || d.state !== 'active' || !waysOf(d.ways).includes('code')) throw new Error('the code is off for this device')
+      await (a.ask === 'code-spent' ? this.#codes.spent(a) : this.#codes.wrong(a))
       return
     }
     if (a.ask === 'sign-count') {
@@ -558,6 +576,35 @@ export class RemoteService {
           return { device: this.#view(cur) }
         })
       }
+      case 'device.ways': {
+        // The whole id, as for the scopes: a choice that can raise power never rides on a prefix.
+        const ways = chosenWays(a.ways)
+        if (!ways) throw new DoorError('bad-request', 'jeito de liberar desconhecido: nada foi mudado')
+        return this.#serial(async () => {
+          const d = this.#devices.find((x) => x.deviceId === a.device)
+          if (!d || d.state === 'revoked') throw new DoorError('bad-request', 'nenhum aparelho pareado com esse id')
+          const before = d.ways
+          d.ways = ways
+          try { await this.#saveRegistry() } catch (e) { d.ways = before; throw e }
+          // The portal locks at once what a way taken away had opened.
+          this.#portal?.send({ t: 'device', device: toPortalDevice(d) })
+          this.#audit('device.ways', `by:${ctx.client ?? '?'}`, d.deviceId, `ways:${ways.join('.') || 'none'}`)
+          return { device: this.#view(d) }
+        })
+      }
+      case 'code.new':
+      case 'code.confirm':
+      case 'code.remove': {
+        if (ctx.conn === undefined) throw new DoorError('bad-request', 'conexão sem número')
+        const { conn } = ctx
+        return this.#serial(async () => {
+          this.#trusted()
+          const r = name === 'code.new' ? await this.#codes.make(conn, this.#config.houseName)
+            : name === 'code.confirm' ? await this.#codes.confirm(conn, a.code) : await this.#codes.remove()
+          this.#audit(name, 'confirmed' in r && !r.confirmed ? `refused:${r.why}` : `by:${ctx.client ?? '?'}`)
+          return r
+        })
+      }
       case 'session.end': {
         const d = findDevice(this.#devices, a.device)
         if (d === 'ambiguous') throw new DoorError('bad-request', 'esse começo de id serve a mais de um aparelho: dê mais dígitos')
@@ -698,6 +745,7 @@ export class RemoteService {
       ...(portal ? { fingerprint: portal.houseFingerprint } : {}),
       ...(this.#webUrl ? { webUrl: this.#webUrl } : {}),
       devices: this.#devices.map((d) => this.#view(d)),
+      code: this.#codes.status(),
     }
   }
 

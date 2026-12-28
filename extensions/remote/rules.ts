@@ -2,6 +2,7 @@
 // its transitions, the deny list it implies, and the projections that leave the extension. No I/O.
 import { relayUrlAllowed } from '../../src/remote/aud.ts'
 import { PERSON_TAB_SCOPE, SCOPE_FAMILIES, type ScopeFamily } from '../../src/remote/scopes.ts'
+import { waysOf, type Way } from '../../src/remote/ways.ts'
 import { LIVE_DOING, usableCredential, type CredentialRow, type DenyRow, type LiveDevice, type PortalDevice, type PushSubRow, type TicketRow } from '../../src/remoted/ipc.ts'
 
 export const EXT_ID = 'remote'
@@ -24,6 +25,12 @@ export const ORIGIN = {
   'remote.on': 'app',
   /** Sets what one device may do: it can raise power, so only the app, like pairing (the CLI only lowers power). */
   'device.scopes': 'app',
+  /** Which ways one device may prove presence by (src/remote/ways.ts): the person's choice, never the device's. */
+  'device.ways': 'app',
+  /** The key of the authenticator code: made (its URI goes once, to the screen that asked), confirmed with a code of it, removed. */
+  'code.new': 'app',
+  'code.confirm': 'app',
+  'code.remove': 'app',
   'pair.begin': 'app',
   'pair.sas': 'app',
   'pair.cancel': 'app',
@@ -66,6 +73,8 @@ export interface DeviceEntry {
    * here its migration never runs again, so a scope the person switched off after it stays off.
    */
   scopeMigrations?: string[]
+  /** The ways it may prove presence by (src/remote/ways.ts waysOf). Absent (paired before the choice existed): its own lock. */
+  ways?: Way[]
 }
 
 /**
@@ -226,6 +235,7 @@ export function toPortalDevice(d: DeviceEntry): PortalDevice {
     usedKeyIds: [...d.usedKeyIds], denied: d.denied.map((t) => ({ ...t })), ...(d.credential ? { credential: { ...d.credential } } : {}),
     // A revoked device sends nothing: its subscription never reaches the portal (and the revocation drops it anyway).
     ...(d.push && d.state !== 'revoked' ? { push: { ...d.push } } : {}),
+    ways: waysOf(d.ways),
   }
 }
 
@@ -274,12 +284,14 @@ export interface DeviceView {
   lastSeenAt?: string; revokedAt?: string
   /** What it may do: its scope families (a daemon of before did not say them). */
   scopes?: string[]
+  /** The ways it may prove presence by, the person's choice (`biometrics` and the status' `code` say which can serve). */
+  ways?: Way[]
 }
 
 export function deviceView(d: DeviceEntry, rp?: { origin: string; rpId: string }): DeviceView {
   return {
     id: d.deviceId, name: d.name, state: d.state, access: d.access, biometrics: usableCredential(d.credential, rp) !== undefined, createdAt: d.createdAt,
-    scopes: [...d.scopes],
+    scopes: [...d.scopes], ways: waysOf(d.ways),
     ...(d.lastSeenAt ? { lastSeenAt: d.lastSeenAt } : {}), ...(d.revokedAt ? { revokedAt: d.revokedAt } : {}),
   }
 }
@@ -326,6 +338,8 @@ export interface RemoteStatusInput {
   own?: { relay?: string; webUrl?: string }
   /** The Keep's terms accepted (version and when). */
   accepted?: RelayAccept
+  /** The key of the authenticator code (extensions/remote/daemon/codes.ts CodeStatus). Absent from a daemon of before. */
+  code?: { state: 'none' | 'pending' | 'on'; madeAt?: string; expiresAt?: number; blockedUntil?: number }
   /** The Keep's terms in force, for whoever reads the status outside the screen (the CLI). */
   keepTerms?: { version: number; text: string }
 }
