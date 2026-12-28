@@ -296,6 +296,9 @@ export function deviceView(d: DeviceEntry, rp?: { origin: string; rpId: string }
   }
 }
 
+/** Whether the authenticator code is the one way this device can prove presence by: without the key it stays locked. */
+export const codeOnly = (d: DeviceView): boolean => !!d.ways?.includes('code') && !(d.ways.includes('lock') && d.biometrics)
+
 /** The device a CLI argument names: its whole id, or a unique prefix of at least 4 hex digits. */
 export function findDevice(devices: readonly DeviceEntry[], arg: unknown): DeviceEntry | 'ambiguous' | undefined {
   if (typeof arg !== 'string') return undefined
@@ -338,8 +341,12 @@ export interface RemoteStatusInput {
   own?: { relay?: string; webUrl?: string }
   /** The Keep's terms accepted (version and when). */
   accepted?: RelayAccept
-  /** The key of the authenticator code (extensions/remote/daemon/codes.ts CodeStatus). Absent from a daemon of before. */
-  code?: { state: 'none' | 'pending' | 'on'; madeAt?: string; expiresAt?: number; blockedUntil?: number }
+  /**
+   * The key of the authenticator code (extensions/remote/daemon/codes.ts CodeStatus). `onlyWay`: the devices (whole ids) with
+   * no other way that can serve now; removing the key locks them, and with `removed` they are locked already. Absent from a
+   * daemon of before.
+   */
+  code?: { state: 'none' | 'removed' | 'on'; madeAt?: string; blockedUntil?: number; pendingUntil?: number; onlyWay: string[] }
   /** The Keep's terms in force, for whoever reads the status outside the screen (the CLI). */
   keepTerms?: { version: number; text: string }
 }

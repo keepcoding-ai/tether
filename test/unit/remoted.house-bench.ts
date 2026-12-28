@@ -170,7 +170,7 @@ export async function startHouseBench(o: HouseBenchOptions = {}): Promise<HouseB
   const store = async (): Promise<CodeStore> => {
     const c = new CodeStore({
       read: async () => totpText, write: async (t) => { totpText = t }, now: o.now ?? Date.now, log: o.log ?? (() => {}),
-      changed: (on) => { void feed?.tell(on) }, known: (id) => registry.has(id) && registry.get(id)!.state !== 'revoked',
+      changed: (on) => { void feed?.tell(on ? 'on' : 'gone') }, known: (id) => registry.has(id) && registry.get(id)!.state !== 'revoked',
     })
     await c.load()
     return c
@@ -218,7 +218,7 @@ export async function startHouseBench(o: HouseBenchOptions = {}): Promise<HouseB
       ...(o.userHome ? { userHome: o.userHome } : {}),
     })
     feed = new CodeKeyFeed({ read: async () => totpText!, set: (k) => house.codeKey(k), log: o.log ?? (() => {}) })
-    await feed.tell(codes.on)
+    await feed.tell(codes.key)
     await house.init(devices, [])
     current = house
     pushNow = house

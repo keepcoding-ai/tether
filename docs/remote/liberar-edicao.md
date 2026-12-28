@@ -5,7 +5,7 @@ Um aparelho pareado prova que a pessoa está na frente dele por dois jeitos (`Wa
 quem faz as duas telas: **Aparelhos** (no PC) e **destravar** (no app web). O porquê de cada regra está no cabeçalho de
 `src/remote/totp.ts`, `src/remote/ways.ts` e `src/remoted/codes.ts`.
 
-As duas telas chegam juntas: com a chave feita, um computador novo sem proteção própria passa a nascer travado e só o
+As duas telas chegam juntas: desde a primeira chave confirmada, um computador novo sem proteção própria nasce travado e só o
 código o abre.
 
 ## Na tela Aparelhos (pedidos da extensão `remote`, só do app)
@@ -14,23 +14,36 @@ código o abre.
 |---|---|---|
 | `code.new` | — | `{ uri, expiresAt }`. `uri` é o `otpauth://` do QR e **é a chave**: vem só nesta resposta, para desenhar o QR e esquecer (sem log, sem estado guardado, sem área de transferência). `expiresAt` em ms: 10 min para confirmar |
 | `code.confirm` | `{ code }` (texto; espaço e hífen valem) | `{ confirmed: true }` ou `{ confirmed: false, why, triesLeft }`; `why`: `wrong` (tente de novo) ou `over` (acabou o tempo ou as 5 tentativas: peça outra chave) |
-| `code.remove` | — | `{ removed }` (`false`: não havia chave) |
+| `code.remove` | — | `{ removed }` (`false`: não havia chave em uso). Desiste também da que esperava |
 | `device.ways` | `{ device, ways }`: o id inteiro e a lista completa, `[]`, `['lock']`, `['code']` ou `['lock','code']` | `{ device }`, a linha do aparelho já mudada |
-| `remote.status` | — | ganha `code`: `{ state, madeAt?, expiresAt?, blockedUntil? }` |
+| `remote.status` | — | ganha `code`: `{ state, madeAt?, blockedUntil?, pendingUntil?, onlyWay }` |
 
-- `code.state`: `none` (sem chave), `pending` (espera o primeiro código), `on`. `madeAt` é ISO; `expiresAt` e `blockedUntil`
-  são ms. `blockedUntil`: códigos errados demais vindos de longe; a pessoa também recebe um aviso do sistema.
+- `code.state`: `none` (nunca houve chave confirmada), `removed` (houve e saiu, ou o arquivo dela não serve), `on`. `madeAt` é
+  ISO; os outros tempos são ms.
+- `pendingUntil`: uma chave nova espera o primeiro código até essa hora, seja qual for o `state`. `blockedUntil`: códigos
+  errados demais vindos de longe; a pessoa também recebe um aviso do sistema.
+- `onlyWay`: ids inteiros dos aparelhos para os quais o código é o único jeito que serve hoje. Leia assim:
+
+  | `state` | O que `onlyWay` quer dizer |
+  |---|---|
+  | `on` | **Tirar a chave trava esses aparelhos.** Avise com os nomes deles antes de `code.remove` |
+  | `removed` | Já estão travados, sem ler, até uma chave nova ser confirmada ou os jeitos deles mudarem |
+  | `none` | Hoje leem sem destravar. Ao confirmar a primeira chave passam a pedir o código para ler |
+
 - Cada aparelho da lista ganha `ways`. O jeito `lock` só serve se `biometrics` for verdadeiro; o `code`, se `code.state` for `on`.
-- `code.new` mata a chave anterior **na hora**, antes da confirmação, e trava o que os códigos dela abriram. Com uma chave em
-  uso, a tela avisa antes. Só a tela (conexão) que pediu a chave a confirma; outra recebe `door-denied`.
+- A chave em uso vale até a nova ser confirmada: `code.new` não muda nada, e abandonar a tela também não (a que esperava some
+  em 10 min, ao pedir outra, ou se o tether reiniciar). Confirmar troca as duas de uma vez: os códigos da antiga param e o que
+  foi aberto por código trava. Só a tela (conexão) que pediu a chave a confirma; outra recebe `door-denied`.
 - O código da confirmação já conta como usado: o primeiro destravar de longe espera o código seguinte.
 - Recusas (`DoorError`, com a frase em português): `bad-request` (código que não são 6 números, jeito desconhecido, aparelho
   que não existe ou foi revogado) e `door-denied`.
 - Aparelho novo: computador que digitou o código de pareamento nasce com os dois jeitos; celular, tablet e o resto, só `lock`.
   Aparelho de antes fica com `lock`.
 
-**Aparelho sem nenhum jeito que sirva só lê, e lê sem destravar.** Isso vale para `ways: []` e também para um aparelho só de
-`code` enquanto não há chave. A tela diz isso ao tirar o jeito ou a chave.
+**Quem lê sem destravar.** Só o aparelho com `ways: []` (escolha da pessoa), o de `lock` sem nada registrado, como antes, e o
+que espera o código numa casa que nunca teve chave. Tirar a chave nunca abre a leitura: quem só tem o código fica travado,
+também ao reconectar e depois de reiniciar. Tirar o jeito `code` de um aparelho sem `lock` registrado o põe a ler sem
+destravar: a tela diz isso antes.
 
 ## Na tela de destravar (o fio)
 
@@ -42,7 +55,8 @@ state: 'ready' | 'absent' (permitido, mas nada registrado ou sem chave feita) | 
 retryAt: segundos Unix; antes disso nenhuma prova é olhada
 ```
 
-Ofereça só o que está `ready`. Um PC de antes responde que não conhece a operação: trate como só `lock`. Nenhuma operação
+Ofereça só o que está `ready`. Travado e sem nenhum `ready`: a chave do código saiu no PC; diga à pessoa que faça outra ou
+mude os jeitos deste aparelho lá. Um PC de antes responde que não conhece a operação: trate como só `lock`. Nenhuma operação
 muda os jeitos.
 
 O código vai no lugar da assinatura, no mesmo caminho do WebAuthn, e nunca viaja em si: vai um hash dele com o desafio.

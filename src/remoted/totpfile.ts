@@ -2,8 +2,10 @@
 // and written by the same one writer, the remote extension. One key for the whole house, and beside it what makes a code
 // count once and a guess count for good: the last step spent and the wrong tries, so neither is forgotten by a restart.
 //   { v:1, role:'totp', keyId, secret, madeAt, lastStep, tries }   the key in use
-//   { v:1, role:'totp', none:true }                                no key (never made, removed, or a new one not yet confirmed)
-// A new key starts with everything clean. Pure.
+//   { v:1, role:'totp', none:true }                                there was a key and it was removed
+//   no file                                                         the person never confirmed one
+// The last two are not the same: a device that waits for a code stays locked when the key is gone, and only reads when there
+// never was one. A new key starts with everything clean. Pure.
 import { fromB64url } from '../remote/index.ts'
 
 /** The invalid proofs of one device in a row, and until when (Unix ms) it is locked out. */

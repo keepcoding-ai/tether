@@ -644,11 +644,16 @@ export class House {
     return [...(this.#credential(deviceId) ? ['lock' as const] : []), ...(code ? ['code' as const] : [])]
   }
 
-  /** The key of the authenticator code, or none. What a code of the one before opened closes now. */
-  codeKey(k: CodeKey | undefined): void {
-    this.#codes.set(undefined)
+  /** The key of the authenticator code (./codes.ts HouseCodes.set). What a code of the one before opened closes now. */
+  codeKey(k: CodeKey | 'gone' | undefined): void {
+    this.#codes.set(k && 'gone')
     for (const deviceId of this.#mem.keys()) this.#dropWays(deviceId)
     this.#codes.set(k)
+  }
+
+  /** Nothing to prove presence with: it only reads. Not a device that waits for a code whose key is gone: that one stays locked. */
+  #onlyReads(deviceId: string): boolean {
+    return this.#ways(deviceId).length === 0 && !(this.#codes.gone && waysOf(this.#devices.get(deviceId)?.ways).includes('code'))
   }
 
   /** Locks a device whose unlock or window was opened by a way it no longer has. */
@@ -845,7 +850,7 @@ export class House {
 
   /** A device's presence, as a new session of it starts: no credential, or locked / unlocked by the portal's memory. */
   #devicePresence(deviceId: string, nowMs: number): { presence: Presence; elevUntilS: number } {
-    if (this.#ways(deviceId).length === 0) return { presence: PRESENCE.noCredential, elevUntilS: 0 }
+    if (this.#onlyReads(deviceId)) return { presence: PRESENCE.noCredential, elevUntilS: 0 }
     const p = this.#memOf(deviceId).presence
     return { presence: p.presence(nowMs), elevUntilS: p.elevUntilS(nowMs) }
   }

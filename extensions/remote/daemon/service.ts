@@ -26,7 +26,7 @@ import {
   type SessionEnded,
 } from '../../../src/remoted/ipc.ts'
 import {
-  acceptCurrent, chosenScopes, denyList, deviceView, DEVICES_MAX, digitsOk, findDevice, isCredential, isPushSub, KEEP_DOWN, KEEP_RELAY, KEEP_TERMS, KEEP_UNAVAILABLE, migrateScopes, originAllowed,
+  acceptCurrent, chosenScopes, codeOnly, denyList, deviceView, DEVICES_MAX, digitsOk, findDevice, isCredential, isPushSub, KEEP_DOWN, KEEP_RELAY, KEEP_TERMS, KEEP_UNAVAILABLE, migrateScopes, originAllowed,
   PAIR_ID_RE, pairedRelay, parseConfig, parseRegistry, pruneRegistry, relayAud, relayChangeVoids, relayOf, RELAY_CHANGE_WARNING, renewDevice, sanitizeLive, scopeBits,
   SCOPE_MIGRATION_IDS, servedRelay, serializeRegistry, toPortalDevice, webUrlAllowed, withScopes, type DeviceEntry, type RelayChoice, type RemoteConfig, type RemoteRequest,
 } from '../rules.ts'
@@ -335,7 +335,7 @@ export class RemoteService {
           ...(served?.webUrl ? { webUrl: served.webUrl } : {}), ...(this.#webChanged ? { webChanged: true } : {}),
           devices: this.#devices.map(toPortalDevice), deny: denyList(this.#devices, Math.floor(this.#now / 1000)),
           catalog: [...(this.#d.catalog?.() ?? [])],
-          ...(this.#codes.on ? { code: true } : {}),
+          ...(this.#codes.key !== 'none' ? { code: this.#codes.key } : {}),
         })
         this.#webChanged = false
         return
@@ -599,7 +599,7 @@ export class RemoteService {
         const { conn } = ctx
         return this.#serial(async () => {
           this.#trusted()
-          const r = name === 'code.new' ? await this.#codes.make(conn, this.#config.houseName)
+          const r = name === 'code.new' ? this.#codes.make(conn, this.#config.houseName)
             : name === 'code.confirm' ? await this.#codes.confirm(conn, a.code) : await this.#codes.remove()
           this.#audit(name, 'confirmed' in r && !r.confirmed ? `refused:${r.why}` : `by:${ctx.client ?? '?'}`)
           return r
@@ -745,7 +745,7 @@ export class RemoteService {
       ...(portal ? { fingerprint: portal.houseFingerprint } : {}),
       ...(this.#webUrl ? { webUrl: this.#webUrl } : {}),
       devices: this.#devices.map((d) => this.#view(d)),
-      code: this.#codes.status(),
+      code: { ...this.#codes.status(), onlyWay: this.#devices.filter((d) => d.state !== 'revoked' && codeOnly(this.#view(d))).map((d) => d.deviceId) },
     }
   }
 

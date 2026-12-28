@@ -85,14 +85,15 @@ describe('the key of the authenticator code', () => {
     const { svc, toPortal, logs, ask, portal } = start(home)
     await svc.handle('remote.on', { relayUrl: 'ws://localhost:9/v1/house' }, app)
     portal()({ t: 'want-init' }); portal()({ t: 'ready', pid: 4250 })
-    const status = async () => ((await svc.handle('remote.status', {}, app)) as { code: { state: string } }).code
-    assert.deepEqual(await status(), { state: 'none' })
+    type Code = { state: string; pendingUntil?: number; onlyWay: string[] }
+    const status = async () => ((await svc.handle('remote.status', {}, app)) as { code: Code }).code
+    assert.deepEqual(await status(), { state: 'none', onlyWay: [A] }, 'A allows the code and has no lock registered; B is of its lock alone')
     assert.equal('code' in toPortal.find((m) => m.t === 'init')!, false)
 
     const made = await svc.handle('code.new', {}, app) as CodeMade
     assert.match(made.uri, /^otpauth:\/\/totp\/Tether:/)
     assert.equal(existsSync(file), false, 'nothing on disk before the first code')
-    assert.deepEqual(await status(), { state: 'pending', expiresAt: made.expiresAt }, 'the URI is given that once')
+    assert.deepEqual(await status(), { state: 'none', pendingUntil: made.expiresAt, onlyWay: [A] }, 'the URI is given that once')
     const good = await codeOf(made.uri)
     await assert.rejects(svc.handle('code.confirm', { code: good }, { client: 'app', conn: 2 }), /outra tela/)
     await assert.rejects(svc.handle('code.confirm', { code: '12' }, app), /6 números/)
@@ -121,17 +122,30 @@ describe('the key of the authenticator code', () => {
     const again = start(home)
     assert.equal(((await again.svc.handle('remote.status', {}, app)) as { code: { state: string } }).code.state, 'on')
 
-    // A new one: the old is dead on disk and in the portal before the new one is confirmed.
+    // A new one waits beside it: the file, the portal and the old key are as they were, until the swap.
     const oldText = readFileSync(file, 'utf8')
+    const signals = () => toPortal.filter((m) => m.t === 'code-key').length
+    const before = signals()
     const second = await svc.handle('code.new', {}, app) as CodeMade
     assert.notEqual(second.uri, made.uri)
-    assert.equal(parseTotpFile(readFileSync(file, 'utf8')), undefined)
-    assert.deepEqual(toPortal.filter((m) => m.t === 'code-key').at(-1), { t: 'code-key', on: false })
+    const both = await status()
+    assert.deepEqual([both.state, both.pendingUntil, readFileSync(file, 'utf8') === oldText, signals()], ['on', second.expiresAt, true, before])
+    assert.equal(await spent(A, k.lastStep + 2), undefined, 'the old one still serves')
     assert.deepEqual(await svc.handle('code.confirm', { code: await codeOf(second.uri) }, app), { confirmed: true })
+    const swapped = parseTotpFile(readFileSync(file, 'utf8'))!
+    assert.notEqual(swapped.keyId, k.keyId)
+    assert.deepEqual(swapped.tries, NO_TRIES())
+    assert.equal(signals(), before + 1)
     assert.ok(await spent(A, k.lastStep + 9), 'the key of before')
     const secondText = b64url(secret)
     assert.deepEqual(await svc.handle('code.remove', {}, app), { removed: true })
-    assert.deepEqual([await status(), await svc.handle('code.remove', {}, app)], [{ state: 'none' }, { removed: false }])
+    assert.deepEqual([await status(), await svc.handle('code.remove', {}, app)], [{ state: 'removed', onlyWay: [A] }, { removed: false }])
+    assert.deepEqual(toPortal.filter((m) => m.t === 'code-key').at(-1), { t: 'code-key', on: false })
+    // The next start says it too: gone, not never made.
+    const after = start(home)
+    await after.svc.handle('remote.on', { relayUrl: 'ws://localhost:9/v1/house' }, app)
+    after.portal()({ t: 'want-init' })
+    assert.equal((after.toPortal.find((m) => m.t === 'init') as Extract<ToPortal, { t: 'init' }>).code, 'gone')
 
     // Everything said and written, but the key's own file, without either key or a code.
     const dir = join(home, 'remote')
@@ -150,7 +164,7 @@ describe('the key of the authenticator code', () => {
     for (const text of [`{"secret":"${canary}"`, JSON.stringify({ v: 1, role: 'totp', keyId: 'x', secret: canary, madeAt: '', lastStep: 0, tries: NO_TRIES() }), 'null', '[]']) {
       const c = new CodeStore({ read: async () => text, write: async () => {}, now: Date.now, log: (m) => logs.push(m), changed: () => {}, known: () => true })
       await c.load()
-      assert.equal(c.on, false)
+      assert.deepEqual([c.key, c.status().state], ['gone', 'removed'], 'gone, never "not made"')
     }
     assert.equal(logs.length, 4)
     assert.ok(!logs.join().includes(canary))
@@ -173,7 +187,7 @@ describe('the key of the authenticator code', () => {
     m = await c.make(1, 'casa')
     fail = true
     await assert.rejects(c.confirm(1, await at(m.uri)), /disk/)
-    assert.deepEqual([c.on, c.status().state, told.includes(true)], [false, 'pending', false])
+    assert.deepEqual([c.key, c.status().pendingUntil !== undefined, told], ['none', true, []])
   })
 })
 

@@ -227,8 +227,13 @@ async function main(): Promise<void> {
   feed = house
   pushHouse = house
   const codeKey = new CodeKeyFeed({ read: () => keyText(TOTP_FILE), set: (k) => house.codeKey(k), log })
-  await codeKey.tell(init.code === true)
-  await house.init(init.devices, init.deny)
+  // Listening before the first wait: a key that goes away while this one is read must not stay in use.
+  process.on('message', (raw: unknown) => {
+    const m = raw as ToPortal
+    if (m.t === 'code-key') void codeKey.tell(m.on ? 'on' : 'gone')
+  })
+  // Together, so the wait for the other messages is no longer than it was; no session exists before the relay starts.
+  await Promise.all([codeKey.tell(init.code ?? 'none'), house.init(init.devices, init.deny)])
   // The address changed while no portal was up: said now, as a `web` message says it to a portal already up.
   if (init.webChanged) house.setRelyingParty(rpOf(init.webUrl))
   const relay = new RelayLink({
@@ -254,7 +259,6 @@ async function main(): Promise<void> {
         return
       }
       case 'device': house.upsertDevice(m.device); return
-      case 'code-key': void codeKey.tell(m.on); return
       case 'web': house.setRelyingParty(rpOf(m.webUrl)); return
       case 'forget': house.forgetDevice(m.deviceId); return
       case 'revoke': void house.revoke(m.deviceId, m.deny); return

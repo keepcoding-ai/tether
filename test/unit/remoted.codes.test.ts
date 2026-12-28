@@ -7,6 +7,7 @@ import { after, before, describe, test } from 'node:test'
 import { b64url, fromB64url, toHex, utf8, type Bytes } from '../../src/remote/bytes.ts'
 import { assertionChallenge, codeProof, OP_CODES, PRESENCE, RES_STATUS, type Way } from '../../src/remote/index.ts'
 import { importTotpKey, totpCode, totpStep } from '../../src/remote/totp.ts'
+import { CodeKeyFeed } from '../../src/remoted/codes.ts'
 import { LIMITS } from '../../src/remoted/limits.ts'
 import { act as lockAct, actId, ORIGIN, present, registerAndUnlock, type SoftAuthenticator } from './remoted.authenticator.ts'
 import { keyOfUri } from './remote.authenticator-app.ts'
@@ -43,7 +44,6 @@ class Phone {
     this.secret = secret
     this.secrets.push(text, b64url(this.secret), toHex(this.secret))
     assert.deepEqual(await bench.codes.confirm(1, await this.code()), { confirmed: true })
-    await until(() => bench.house.status() && bench.codes.on || undefined, 2_000, 'the key on')
     await new Promise((r) => setTimeout(r, 50)) // the portal reads its file
     this.tick()
   }
@@ -200,13 +200,29 @@ describe('the authenticator code', () => {
     assert.equal(bench.asks.some((a) => 'ways' in a), false, 'the portal has no way to ask for it')
   })
 
-  test('a new key kills the one before at once, unconfirmed or not, and closes what its codes opened', async () => {
+  test('a new key that waits changes nothing: the old one serves, a code of the new one does not, and a restart forgets it', async () => {
+    phone.tick()
+    const oldSecret = phone.secret
+    const waiting = keyOfUri(bench.codes.make(1, 'casa').uri)
+    phone.secrets.push(waiting.text, b64url(waiting.secret), toHex(waiting.secret))
+    assert.ok(bench.codes.status().state === 'on' && bench.codes.status().pendingUntil)
+    phone.secret = waiting.secret
+    const ofWaiting = await phone.code()
+    phone.secret = oldSecret
+    assert.deepEqual(refusal(await assertCode(s, ofWaiting)), [RES_STATUS.presenceRequired, 'code-wrong'], 'the waiting key opens nothing')
+    assert.equal((await assertCode(s, await phone.code())).status, RES_STATUS.ok, 'the old one serves')
+    await bench.restart() // in the middle: the waiting key was in memory alone
+    assert.deepEqual([bench.codes.status().state, bench.codes.status().pendingUntil], ['on', undefined])
+    assert.deepEqual(await bench.codes.confirm(1, ofWaiting), { confirmed: false, why: 'over', triesLeft: 0 })
+    s = await connect(bench, pc)
+    phone.tick()
+    assert.equal((await assertCode(s, await phone.code())).status, RES_STATUS.ok, 'abandoned: the old one still serves')
+  })
+
+  test('the confirmation swaps the keys at once: what the old one opened locks, its codes stop, and the count of the new one starts clean', async () => {
     phone.tick()
     assert.equal((await assertCode(s, await phone.code())).status, RES_STATUS.ok)
     const oldSecret = phone.secret
-    await bench.codes.make(1, 'casa')
-    assert.equal((await s.request(OP.challenge, { purpose: 'unlock' })).status, RES_STATUS.presenceRequired, 'not offered while the new one waits')
-    assert.doesNotMatch(bench.totpFile()!, /secret/, 'nothing of either key on disk')
     await phone.enroll(bench)
     assert.equal((await s.request(OP.info)).body.presence, PRESENCE.locked)
     const fresh = phone.secret
@@ -214,6 +230,9 @@ describe('the authenticator code', () => {
     const old = await phone.code()
     phone.secret = fresh
     assert.deepEqual(refusal(await assertCode(s, old)), [RES_STATUS.presenceRequired, 'code-wrong'])
+    await bench.restart()
+    s = await connect(bench, pc)
+    assert.deepEqual(refusal(await assertCode(s, old)), [RES_STATUS.presenceRequired, 'code-wrong'], 'nor after a restart')
     assert.equal((await assertCode(s, await phone.code())).status, RES_STATUS.ok)
   })
 
@@ -235,7 +254,7 @@ describe('the authenticator code', () => {
   test('the key and the codes are in nothing that leaves the check: log, audit, notes, notices, asks, answers, the relay\'s bytes', () => {
     const said = [...logs, ...replies, ...bench.notices, ...bench.notes.map((n) => JSON.stringify(n)), ...bench.asks.map((a) => JSON.stringify(a)), JSON.stringify([...bench.registry.values()])].join('\n')
     const wire = bench.relay.allBytes().toString('latin1')
-    assert.deepEqual([phone.shown.size >= 10, phone.secrets.length, replies.length >= 8], [true, 6, true], `${phone.shown.size} codes, ${replies.length} answers`)
+    assert.deepEqual([phone.shown.size >= 10, phone.secrets.length, replies.length >= 8], [true, 9, true], `${phone.shown.size} codes, ${replies.length} answers`)
     for (const k of phone.secrets) assert.ok(!said.toLowerCase().includes(k.toLowerCase()) && !wire.includes(k), 'the key')
     for (const c of phone.shown) assert.ok(!new RegExp(`(?<![0-9a-zA-Z])${c}(?![0-9a-zA-Z])`).test(said) && !wire.includes(c), 'a code')
   })
@@ -359,5 +378,87 @@ describe('guessing', () => {
     for (let i = 0; i < LIMITS.codeWrongPerHouse; i++) { phone.offsetMs += 6 * 60_000; await guess(pcs[i % 3]!) }
     const left = bench.codes.status().blockedUntil! - phone.now()
     assert.ok(left > 1.9 * LIMITS.codeBlockMs && left <= 2 * LIMITS.codeBlockMs, `${left}`)
+  })
+})
+
+describe('the key goes away: nothing that was locked opens', () => {
+  const phone = new Phone()
+  let bench: HouseBench
+  let pc: TestDevice
+  let s: DeviceSession
+  before(async () => {
+    bench = await startHouseBench({ origin: ORIGIN, now: phone.now, limits: FREE })
+    bench.fresh.leg.close()
+    const p = await bench.pair(PC)
+    p.fresh.leg.close()
+    pc = p.device
+    setWays(bench, idOf(pc), ['code'])
+  })
+  after(async () => { await bench?.stop() })
+  /** Locked: reads refused, no challenge given, no act; the code is said to be absent. */
+  const shut = async (x: DeviceSession, when: string): Promise<void> => {
+    assert.equal((await x.request(OP.info)).body.presence, PRESENCE.locked, when)
+    assert.equal((await x.request(OP.list)).status, RES_STATUS.locked, when)
+    assert.equal((await x.request(OP.challenge, { purpose: 'unlock' })).status, RES_STATUS.presenceRequired, when)
+    assert.notEqual((await x.request(OP.revoke, { deviceId: idOf(bench.device) }, { actId: actId() })).status, RES_STATUS.ok, when)
+    assert.deepEqual((await x.request(OP.ways)).body, { lock: { state: 'off' }, code: { state: 'absent' } }, when)
+  }
+
+  test('a house that never confirmed a key reads as before, also with one that waits, and after a restart', async () => {
+    bench.codes.make(1, 'casa')
+    for (const again of [false, true]) {
+      if (again) await bench.restart()
+      s = await connect(bench, pc)
+      assert.equal(s.info!.presence, PRESENCE.noCredential)
+      assert.equal((await s.request(OP.list)).status, RES_STATUS.ok)
+      s.leg.close()
+    }
+    assert.equal(bench.totpFile(), undefined)
+  })
+
+  test('removed with a code-only device connected and unlocked: it locks there, on reconnecting, and after a restart', async () => {
+    await phone.enroll(bench)
+    s = await connect(bench, pc)
+    assert.equal((await assertCode(s, await phone.code(), 'elevate')).status, RES_STATUS.ok)
+    const locked = await connect(bench, pc)
+    assert.deepEqual(await bench.codes.remove(), { removed: true })
+    await shut(s, 'the session that was open')
+    await shut(locked, 'another of it')
+    locked.leg.close()
+    s.leg.close()
+    s = await connect(bench, pc)
+    assert.equal(s.info!.presence, PRESENCE.locked)
+    await shut(s, 'reconnected')
+    await bench.restart()
+    s = await connect(bench, pc)
+    await shut(s, 'after a restart')
+    // A new one that waits, and is abandoned by a restart in the middle, opens nothing either.
+    bench.codes.make(1, 'casa')
+    await shut(s, 'a new key waits')
+    await bench.restart()
+    s = await connect(bench, pc)
+    await shut(s, 'abandoned')
+  })
+
+  test('the person\'s two ways out: other ways for the device (none reads), or a new key confirmed', async () => {
+    setWays(bench, idOf(pc), [])
+    assert.equal((await s.request(OP.info)).body.presence, PRESENCE.noCredential, 'none is a choice to read')
+    assert.equal((await s.request(OP.list)).status, RES_STATUS.ok)
+    setWays(bench, idOf(pc), ['code'])
+    await shut(s, 'back to the code')
+    const other = await connect(bench)
+    assert.equal(other.info!.presence, PRESENCE.noCredential, 'a device of its lock alone, with nothing registered, is as it was')
+    other.leg.close()
+    await phone.enroll(bench)
+    assert.equal((await assertCode(s, await phone.code())).status, RES_STATUS.ok)
+    assert.equal((await s.request(OP.list)).status, RES_STATUS.ok)
+  })
+
+  test('a key file the portal cannot use is a key that is gone', async () => {
+    const said: unknown[] = []
+    const f = new CodeKeyFeed({ read: async () => '{"secret":', set: (k) => said.push(k), log: () => {} })
+    await f.tell('on')
+    await f.tell('none')
+    assert.deepEqual(said, ['gone', undefined])
   })
 })

@@ -79,12 +79,12 @@ export type ToPortal =
       webChanged?: boolean
       /** The catalog of what reaches a remote screen (app/shared/remote-catalog.ts over the manifests tetherd activated; M2). */
       catalog?: ChatsCatalogSource['entries']
-      /** There is a key of the authenticator code: the portal reads it from its file (./totpfile.ts), never from here. */
-      code?: boolean }
+      /** The key of the authenticator code: `on`, the portal reads it from its file (./totpfile.ts), never from here; `gone`, there was one. Absent: never made. */
+      code?: 'on' | 'gone' }
   /** The address of the phone's app changed while the portal was up. */
   | { t: 'web'; webUrl?: string }
   | ({ t: 'cmd'; id: number } & PairCmd)
-  /** The key of the authenticator code changed: read it again, or (`on` false) there is none now. */
+  /** The key of the authenticator code changed: read it again, or (`on` false) it is gone. */
   | { t: 'code-key'; on: boolean }
   | { t: 'device'; device: PortalDevice }
   | { t: 'forget'; deviceId: string }

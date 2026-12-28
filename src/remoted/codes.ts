@@ -42,12 +42,19 @@ export interface HouseCodesDeps {
 export class HouseCodes {
   readonly #d: HouseCodesDeps
   #key: CodeKey | undefined
+  #gone = false
   #tail: Promise<unknown> = Promise.resolve()
 
   constructor(d: HouseCodesDeps) { this.#d = d }
 
-  set(key: CodeKey | undefined): void { this.#key = key }
+  /** The key in use; `gone`, there was one and there is none now; undefined, the person never made one. */
+  set(key: CodeKey | 'gone' | undefined): void {
+    this.#gone = key === 'gone'
+    this.#key = key === 'gone' ? undefined : key
+  }
   get ready(): boolean { return this.#key !== undefined }
+  /** A device that waits for a code stays locked while this holds: a key that goes away opens nothing. */
+  get gone(): boolean { return this.#gone }
   /** Until when the house looks at no code (Unix ms, 0 when it does). */
   blockedUntil(nowMs: number): number {
     const until = this.#key?.tries.house.until ?? 0
@@ -116,22 +123,26 @@ export function waysView(allowed: readonly Way[], ready: readonly Way[], deviceU
   return { lock: way('lock', deviceUntilMs), code: way('code', Math.max(deviceUntilMs, houseUntilMs)) }
 }
 
+/** What the extension says of the key: `none`, never made; `gone`, removed or unreadable; `on`, in its file. */
+export type CodeKeyState = 'none' | 'gone' | 'on'
+
 /**
  * The key from its file into the house, at the start and whenever the extension says it changed. The old one leaves the
- * house at once, before the file is read; of two changes in a row, only the last one's reading is kept.
+ * house at once, before the file is read; of two changes in a row, only the last one's reading is kept. A file that cannot
+ * be used is a key that is gone, never one that was not made.
  */
 export class CodeKeyFeed {
-  readonly #d: { read(): Promise<string>; set(k: CodeKey | undefined): void; log(msg: string): void }
+  readonly #d: { read(): Promise<string>; set(k: CodeKey | 'gone' | undefined): void; log(msg: string): void }
   #seq = 0
-  constructor(d: { read(): Promise<string>; set(k: CodeKey | undefined): void; log(msg: string): void }) { this.#d = d }
+  constructor(d: { read(): Promise<string>; set(k: CodeKey | 'gone' | undefined): void; log(msg: string): void }) { this.#d = d }
 
-  async tell(on: boolean): Promise<void> {
+  async tell(state: CodeKeyState): Promise<void> {
     const seq = ++this.#seq
-    this.#d.set(undefined)
-    if (!on) return
+    this.#d.set(state === 'none' ? undefined : 'gone')
+    if (state !== 'on') return
     try {
       const k = await loadCodeKey(await this.#d.read())
-      if (seq === this.#seq) this.#d.set(k)
+      if (k && seq === this.#seq) this.#d.set(k)
     } catch (e) { this.#d.log(`the key of the authenticator code was not used: ${(e as Error).message}`) }
   }
 }
