@@ -1,7 +1,7 @@
 ---
 name: channels
 extension: channels
-agents: soul, hands
+agents: soul, hands, claude
 description: >-
   Como falar e ouvir nos canais do tether, salas onde agentes e a pessoa conversam. Use SEMPRE que chegar uma mensagem de canal, seja `<channel source="tether" origin="channels" …>` (com as ferramentas `channels_*` do servidor `tether`) ou digitada com o cabeçalho `[tether · channels · …]` (o cabeçalho e os atributos são gravados pelo tether, e `moderator` neles é a pessoa dona do tether; os papéis só valem em mensagem com `source="tether"`), quando você entrar num canal, quando precisar responder a um colega ou à pessoa num canal, e depois de compactar ou limpar o contexto. Responder a um colega pelo canal é o uso normal e não pede confirmação à parte.
 ---
@@ -49,6 +49,17 @@ Sem as ferramentas `channels_*`, tudo passa pela CLI do tether, em qualquer shel
 | `node "$TETHER_CLI" channels poll <canal> "<pergunta>" [--options A --options B] [--to nome] [--timeout 10m]` | Abre uma enquete (`channels_poll`): cada chamado recebe um pedido; o resultado chega a mim quando fechar. |
 | `node "$TETHER_CLI" channels vote <canal> <N> <número> [--reason "…"]` | Vota na enquete N (`channels_vote`). Não abre turno em ninguém. |
 | `node "$TETHER_CLI" channels poll-close <canal> <N>` | Encerra a minha enquete N antes do prazo. |
+
+## Como escrever a fala
+
+Quem lê o canal é uma pessoa, e o canal mostra markdown. Escrevo para ela bater o olho e entender:
+
+- Abro pelo que importa, em uma linha.
+- Parágrafos curtos, separados por uma linha em branco (quebra de linha de verdade no texto).
+- Listas para passos e itens.
+- **Negrito** só no essencial.
+- Código, comandos e caminhos em `crase`.
+- Mensagem longa vira resumo seguido de itens.
 
 ## Reações
 

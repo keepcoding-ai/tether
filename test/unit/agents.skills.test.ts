@@ -107,17 +107,17 @@ test('for-agents: only the soul and hands engines receive it; the others keep th
   assert.match(text, /node "\$TETHER_CLI" agents list/)
 })
 
-test('channels: only the soul and hands engines receive it; header, roles, CLI and muted are there', async () => {
+test('channels: the soul, hands and claude engines receive it; header, roles, CLI, formatting and muted are there', async () => {
   const skills = loadSkills(libraryDir())
   const ch = skills.find(s => s.name === 'channels')
   assert.ok(ch)
-  assert.deepEqual(ch.agents, ['soul', 'hands'])
+  assert.deepEqual(ch.agents, ['soul', 'hands', 'claude'])
   assert.match(ch.description, /\[tether · channels/)
   const home = mkdtempSync(join(tmpdir(), 'home-'))
   const soulDir = (await soulSkills.inject(plan(), bundleOf(home))).env[SOUL_SHARED_FOLDERS_ENV]!
   const claudeDir = (await claudeSkills.inject(plan(), bundleOf(home))).args[1]!
   assert.ok(existsSync(join(soulDir, 'skills', 'channels', 'SKILL.md')))
-  assert.ok(!existsSync(join(claudeDir, 'skills', 'channels')))
+  assert.ok(existsSync(join(claudeDir, 'skills', 'channels', 'SKILL.md')))
   const text = readFileSync(join(soulDir, 'skills', 'channels', 'SKILL.md'), 'utf8')
   assert.match(text, /\[tether · channels · #canal/)
   assert.match(text, /gravado pelo tether/)
@@ -128,6 +128,7 @@ test('channels: only the soul and hands engines receive it; header, roles, CLI a
   assert.match(text, /\$env:TETHER_CLI/)
   assert.match(text, /texto do meu turno não vai ao canal/)
   assert.match(text, /`muted`/)
+  assert.match(text, /## Como escrever a fala/)
 })
 
 test('broadcast and broadcast-reply: every engine receives them, short, and every verb and parameter they cite exists', async () => {
