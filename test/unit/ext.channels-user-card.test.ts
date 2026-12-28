@@ -7,11 +7,11 @@ import { avatarLook, cardOf, FIELD_REFUSAL, refusalPlace, userTag, valueText, ty
 /** The pair as the form holds it before she touches it. */
 const held = (name: string, raw: unknown): { name: string; value: string; raw: unknown; shown: string } => ({ name, value: valueText(raw), raw, shown: valueText(raw) })
 
-test('the tag says the type and the id, cut at 8 only when longer than 12', () => {
+test('the tag says the type and the id, cut at 8 only when longer than 20', () => {
   assert.equal(userTag({ type: 'human', id: 'gugac' }), 'humano · gugac')
-  assert.equal(userTag({ type: 'soul', id: '3f9a1c20-aaaa-bbbb' }), 'soul · 3f9a1c20')
-  assert.equal(userTag({ type: 'agent', id: '123456789012' }), 'agente · 123456789012')
-  assert.equal(userTag({ type: 'agent', id: '1234567890123' }), 'agente · 12345678')
+  assert.equal(userTag({ type: 'soul', id: '3f9a1c20-aaaa-bbbb' }), 'soul · 3f9a1c20-aaaa-bbbb')
+  assert.equal(userTag({ type: 'agent', id: '12345678901234567890' }), 'agente · 12345678901234567890')
+  assert.equal(userTag({ type: 'agent', id: '123456789012345678901' }), 'agente · 12345678…')
 })
 
 test('an avatar is an image only from https or embedded in one of the four kinds', () => {
@@ -29,6 +29,20 @@ test('what she did not touch goes back as it was, whatever its kind', () => {
   const fields = [held('idade', 40), held('ativo', false), held('lista', list), { ...held('nota', 'uma\nduas'), value: 'umaduas', shown: 'umaduas' }]
   const r = cardOf({ avatar: '🧑', bio: 'a\nb', bioRaw: 'a\r\nb', bioShown: 'a\nb', fields })
   assert.deepEqual(r, { card: { avatar: '🧑', bio: 'a\r\nb', idade: 40, ativo: false, lista: list, nota: 'uma\nduas' } })
+})
+
+test('an edited number or boolean is one again when the text still is; any other text, and a field that was a text, are text', () => {
+  const said = (raw: unknown, value: string): unknown => {
+    const r = cardOf({ avatar: '', bio: '', fields: [{ ...held('x', raw), value }] })
+    return 'card' in r ? r.card.x : r
+  }
+  assert.equal(said(40, '41'), 41)
+  assert.equal(said(40, ' -1.5 '), -1.5)
+  assert.equal(said(40, 'true'), true)
+  assert.equal(said(true, 'false'), false)
+  assert.equal(said(true, '3'), 3)
+  for (const text of ['quarenta', '', '007', '0x10', '1e999', 'Infinity']) assert.equal(said(40, text), text)
+  assert.equal(said('123', '124'), '124')
 })
 
 test('a new pair enters, an edited one is the text written, an empty one and an empty bio go', () => {

@@ -232,8 +232,8 @@ export function openUserCard(cards: UserCards, who: UserRef, mine: boolean): voi
       if (raw !== undefined) {
         p.raw = raw
         p.shown = p.value.value
-        // Not a text: it stays as it is, or goes.
-        if (typeof raw !== 'string') { p.value.readOnly = true; p.value.title = CARD_TEXT.notText }
+        // An object or a list has no field to be written in: it stays as it is, or goes.
+        if (typeof raw === 'object') { p.value.readOnly = true; p.value.title = CARD_TEXT.notText }
       }
       const out = button('uc-out', '', () => {
         const i = list.indexOf(p)

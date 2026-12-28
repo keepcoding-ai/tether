@@ -629,7 +629,7 @@ export const CARD_TEXT = {
   badImage: 'Não consegui usar essa imagem. Escolha outra.',
   fieldName: 'Nome',
   fieldValue: 'Valor',
-  notText: 'Este valor não é um texto: ele fica como está.',
+  notText: 'Este valor é um objeto ou uma lista: ele fica como está.',
   addField: 'Acrescentar propriedade',
   dropField: 'Tirar propriedade',
 } as const

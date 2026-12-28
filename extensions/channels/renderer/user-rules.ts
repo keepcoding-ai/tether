@@ -10,11 +10,11 @@ export interface UserRef { type: UserType; id: string; name: string; /** Whose i
 
 export const USER_TYPE_TEXT: Readonly<Record<UserType, string>> = { human: 'humano', soul: 'soul', agent: 'agente' }
 
-const ID_WHOLE_MAX = 12
+const ID_WHOLE_MAX = 20
 const ID_CUT = 8
 
-/** An id as it fits beside a name: whole when short, else its first characters. */
-export const shortUserId = (id: string): string => (id.length > ID_WHOLE_MAX ? id.slice(0, ID_CUT) : id)
+/** An id as it fits beside a name: whole when short, else its first characters and "…". */
+export const shortUserId = (id: string): string => (id.length > ID_WHOLE_MAX ? `${id.slice(0, ID_CUT)}…` : id)
 
 /** "agente · 1a2b3c4d" */
 export const userTag = (u: Pick<UserRef, 'type' | 'id'>): string => `${USER_TYPE_TEXT[u.type]} · ${shortUserId(u.id)}`
@@ -48,6 +48,17 @@ export const FIELD_REFUSAL = {
   own: 'O avatar e a bio têm o próprio lugar: use outro nome.',
 } as const
 
+/** A number as JSON writes it: "007" and "0x10" are texts. */
+const NUMBER = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/
+
+/** What a changed field says. Only where the card had a number or a boolean may the text be one again; a text stays a text ("123"). */
+function edited(text: string, raw: unknown): string | number | boolean {
+  if (typeof raw !== 'number' && typeof raw !== 'boolean') return text
+  const t = text.trim()
+  if (t === 'true' || t === 'false') return t === 'true'
+  return NUMBER.test(t) && Number.isFinite(Number(t)) ? Number(t) : text
+}
+
 /**
  * The whole card the form says, or which pair cannot be. A value nobody touched goes back as it was (a number stays a number, and a
  * line break the field could not show stays); a pair left empty is dropped.
@@ -65,7 +76,7 @@ export function cardOf(d: CardDraft): { card: Card } | { wrong: number; why: str
     if (name === 'avatar' || name === 'bio') return { wrong: i, why: FIELD_REFUSAL.own }
     if (seen.has(name)) return { wrong: i, why: FIELD_REFUSAL.taken }
     seen.add(name)
-    entries.push([name, f.raw !== undefined && f.value === f.shown ? f.raw : f.value])
+    entries.push([name, f.raw !== undefined && f.value === f.shown ? f.raw : edited(f.value, f.raw)])
   }
   return { card: Object.fromEntries(entries) as Card }
 }
