@@ -127,7 +127,7 @@ test('channel pane: the members in the rich box over the conversation, in pages;
     const id = made.channel.id
     assert.ok((await ch.join(USER, id, a)).ok)
     assert.ok((await ch.join(USER, id, b)).ok)
-    for (let i = 1; i <= 30; i++) await ch.store.append(id, { kind: 'message', from: { id: a, name: ch.nameOf(a), role: 'member' }, body: `fala ${i}` })
+    for (let i = 1; i <= 30; i++) await ch.store.append(id, { kind: 'message', from: { seat: a, id: a, name: ch.nameOf(a), role: 'member' }, body: `fala ${i}` })
 
     let page: Page
     ;({ app, page } = await launch(home, pipe))

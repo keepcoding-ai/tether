@@ -46,6 +46,7 @@ import {
 } from './reactions.ts'
 import { CMD, REACT_COMMAND, channelIdOfPane, channelPaneId } from '../manifest.ts'
 import { readHistory, rememberSent } from './own-history.ts'
+import { tellPersonName } from './person-name.ts'
 import { lastOtherSpeech, type SlashId } from './composer-rules.ts'
 import { createControlsStrip, type ControlsStrip } from './agent-controls.ts'
 import { createPairCard, type PairCardEl } from './pair-card.ts'
@@ -1119,6 +1120,7 @@ export function createChannelViews(host: ChannelHost) {
           this.ask<MembersAnswer>('members'),
         ])
         if (this.disposed) return
+        tellPersonName(page)
         const heldFirst = this.timeline.lines[0]?.seq
         // A page of another epoch (the conversation started over while the view was away) replaces what was kept.
         const epoch = (page as { epoch?: string }).epoch
@@ -1300,9 +1302,9 @@ export function createChannelViews(host: ChannelHost) {
     onLine(ev: LineEvent): void {
       this.ctlStrip?.linesArrived()
       // The person's line: the members are read again, so a pause that holds them (their `pausedSince`) marks it "guardada".
-      if (this.loaded && ev.line.from.id === USER) void this.refreshMembers()
+      if (this.loaded && ev.line.from.seat === USER) void this.refreshMembers()
       // A member that speaks is no longer waited for in this turn.
-      if (host.busy && has('waitEndsOnLine') && ev.line.from.id !== USER && this.answer?.members.some(m => m.id === ev.line.from.id)) { this.spoke.add(ev.line.from.id); this.paintThinking() }
+      if (host.busy && has('waitEndsOnLine') && ev.line.from.seat !== USER && this.answer?.members.some(m => m.id === ev.line.from.seat)) { this.spoke.add(ev.line.from.seat); this.paintThinking() }
       // Before the first answer the line may or may not be in it: keep it, and apply it when the page is in (a repeat is ignored).
       if (!this.loaded) { if (this.early.length < PAGE_SIZE * 4) this.early.push(ev.line); return }
       const r = applyLine(this.timeline, ev.line, this.quiet, sparse)
@@ -1562,7 +1564,7 @@ export function createChannelViews(host: ChannelHost) {
       if (!foot) return
       const old = foot.querySelector<HTMLElement>(':scope > .ch-readers')
       const line = lineAt(this.timeline.lines, seq)
-      const next = line ? this.readersEl(seq, line.from.id) : undefined
+      const next = line ? this.readersEl(seq, line.from.seat) : undefined
       if (old && next) old.replaceWith(next)
       else if (old) old.remove()
       else if (next) foot.append(next)
@@ -1867,7 +1869,7 @@ export function createChannelViews(host: ChannelHost) {
       else this.tallies.delete(seq)
       this.paintRx(seq)
       // Said aloud in one short sentence when somebody else changed it live (the person's own gesture was said by `react`).
-      if (live && l.from.id !== USER && JSON.stringify(before ?? []) !== JSON.stringify(next) && l.react) {
+      if (live && l.from.seat !== USER && JSON.stringify(before ?? []) !== JSON.stringify(next) && l.react) {
         const sense = FIVE.find(f => reactionKey(f.emoji) === reactionKey(l.react!.emoji))
         this.announce(announceText({ who: l.from.name, emoji: l.react.emoji, ...(sense ? { name: sense.name } : {}), op: l.react.op, author: this.authorOf(seq) }))
       }
@@ -1877,7 +1879,7 @@ export function createChannelViews(host: ChannelHost) {
     private authorOf(seq: number): string {
       const line = this.timeline.lines.find(l => l.seq === seq)
       if (!line) return 'outra pessoa'
-      return line.from.id === USER || line.from.role === 'moderator' ? 'você' : line.from.name
+      return line.from.seat === USER || line.from.role === 'moderator' ? 'você' : line.from.name
     }
 
     /** One polite sentence in the live region (cleared first so the same sentence twice is heard twice). */
@@ -1922,7 +1924,7 @@ export function createChannelViews(host: ChannelHost) {
       if (hit.what === 'close') {
         const c = this.cardFor(hit.seq)
         if (c) this.announce(`Enquete de ${c.author} fechou: ${c.clock}. ${c.progressText}.`)
-      } else if (hit.what === 'vote' && l.kind === 'vote' && l.vote && l.from.id !== USER) {
+      } else if (hit.what === 'vote' && l.kind === 'vote' && l.vote && l.from.seat !== USER) {
         const text = this.cardFor(hit.seq)?.options.find(o => o.n === l.vote!.option)?.text
         if (text !== undefined) this.announce(voteAnnounce(l.from.name, text))
       }
@@ -4371,7 +4373,7 @@ export function createChannelViews(host: ChannelHost) {
         const r = await this.ask<{ changed: boolean }>('react', { seq, reaction: emoji, ...(remove ? { remove: true } : {}) })
         // The answer may come before the `reaction` event: the sum already shows it (the event repeats it, which changes nothing).
         if (r.changed) {
-          const line = { seq: 0, at: '', kind: 'reaction', from: { id: USER, name: moderatorName(), role: 'moderator' }, body: '', react: { seq, emoji, op: remove ? 'remove' : 'add' } } satisfies Line
+          const line = { seq: 0, at: '', kind: 'reaction', from: { seat: USER, id: USER, name: moderatorName(), role: 'moderator' }, body: '', react: { seq, emoji, op: remove ? 'remove' : 'add' } } satisfies Line
           const next = applyReaction(this.tallies.get(seq), line)
           if (next.length > 0) this.tallies.set(seq, next)
           else this.tallies.delete(seq)
@@ -4435,7 +4437,7 @@ export function createChannelViews(host: ChannelHost) {
 
     /** The speech as markdown (author, time, body) on the clipboard, and a notice of it. */
     private copyMarkdown(line: Line): void {
-      host.writeClipboard(speechAsMarkdown(line, line.from.id === USER || line.from.role === 'moderator' ? 'Você' : line.from.name))
+      host.writeClipboard(speechAsMarkdown(line, line.from.seat === USER || line.from.role === 'moderator' ? 'Você' : line.from.name))
       this.toast(READ_TEXT.copiedMarkdown, 'ok')
     }
 
@@ -4541,7 +4543,7 @@ export function createChannelViews(host: ChannelHost) {
       if (!line) return undefined
       const live = line.kind === 'message' && line.deletedAt === undefined
       return {
-        who: line.from.id === USER || line.from.role === 'moderator' ? 'você' : line.from.name,
+        who: line.from.seat === USER || line.from.role === 'moderator' ? 'você' : line.from.name,
         mine: minesOf(this.tallies.get(seq), this.pendingOf(seq)),
         reactKey: this.reactKeyLabel(),
         ref: this.refOf(seq),
@@ -4551,7 +4553,7 @@ export function createChannelViews(host: ChannelHost) {
         canReply: replies,
         canPin: tabs && live,
         pinned: this.pins.some(p => p.seq === seq),
-        own: tabs && live && line.from.id === USER,
+        own: tabs && live && line.from.seat === USER,
         answered: spokeAfter(this.timeline.lines, seq),
         nested: host.actionBar !== undefined,
         ...(tabs && live ? { shareWith: (this.answer?.members ?? []).map(m => ({ id: m.id, name: m.name })).sort(compareNamed) } : {}),

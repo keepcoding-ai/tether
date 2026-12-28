@@ -20,6 +20,7 @@ import { createServer } from 'node:net'
 import { join, resolve } from 'node:path'
 import { crc32, deflateSync } from 'node:zlib'
 import { after, before, describe, test } from 'node:test'
+import { userInfo } from 'node:os'
 import { chromium, type Browser, type CDPSession, type Page } from 'playwright-core'
 import { DaemonClient } from '../../src/daemon/client.ts'
 import { DoorHost } from '../../src/daemon/door/host.ts'
@@ -492,7 +493,7 @@ describe('the pocket app live: the real PWA over the real relay, portal and teth
     const line = await eventually(async () => ((await historyOf(channelId)).lines as { seq: number; body: string; to?: string[]; from: { id: string; role: string } }[])
       .find((l) => l.seq > before && l.body.includes('Revisa a ata pelo celular?')), 15_000, 'the speech in the channel')
     saidSeq = line.seq
-    assert.deepEqual([line.from.id, line.from.role, line.to, line.body], ['user', 'moderator', ['conferente'], '@conferente Revisa a ata pelo celular?'])
+    assert.deepEqual([line.from.id, line.from.role, line.to, line.body], [userInfo().username, 'moderator', ['conferente'], '@conferente Revisa a ata pelo celular?'])
     await eventually(async () => ((await msgsHave('Revisa a ata pelo celular?')) && !(await page.isVisible('.rr-out-i'))) || undefined, 15_000, 'the line in the conversation, nothing on its way')
     const states = await page.evaluate(() => (window as unknown as { __out: string[] }).__out)
     assert.equal(states[0], 'sending', `shown at once as "enviando" (${states.join(' → ')})`)

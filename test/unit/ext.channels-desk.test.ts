@@ -75,7 +75,7 @@ describe('the desk channel (F1)', () => {
   before(async () => {
     home = tempHome()
     pipe = uniquePipe(home)
-    door = new DoorHost({ log: (m) => logs.push(m) })
+    door = new DoorHost({ personName: () => 'usuário', log: (m) => logs.push(m) })
     daemon = await startDaemon({
       home, pipe, memoryIntervalMs: 0, readyFallbackMs: 300, minAgentAgeMs: 0, adapters: { claude: fake }, channelOf: () => undefined, door,
       log: (m) => logs.push(m), onSlot: (kind, slot) => { if (kind === 'removed') void ch?.forgotten(slot.slotId) },

@@ -16,7 +16,7 @@ import {
 import { removeHome, tempHome } from './daemon.basics.ts'
 
 const line = (seq: number, react: Line['react'], who: string, name = who): Line => ({
-  seq, at: '2026-11-24T10:00:00Z', kind: 'reaction', from: { id: who, name, role: 'member' }, body: '', react,
+  seq, at: '2026-11-24T10:00:00Z', kind: 'reaction', from: { seat: who, id: who, name, role: 'member' }, body: '', react,
 })
 
 describe('reactions: the pure rules', () => {
@@ -128,7 +128,7 @@ describe('reactions: the fan-out and the verbs over the real store', () => {
     assert.equal(written.seq, before.last + 1)
     assert.deepEqual(written.react, { seq, emoji: '👍', op: 'add' })
     assert.equal(written.body, '')
-    assert.deepEqual(written.from, { id: 'B', name: 'bravo', role: 'member' })
+    assert.deepEqual(written.from, { seat: 'B', id: 'B', name: 'bravo', role: 'member' })
     assert.equal(JSON.stringify((await ch.store.history(id)).slice(0, -1)), earlier, 'no earlier line was touched')
 
     // The iron rule.
@@ -238,7 +238,7 @@ describe('reactions: the fan-out and the verbs over the real store', () => {
     const old = await ch.say('A', id, { body: 'vai envelhecer' })
     assert.ok(old.ok)
     assert.ok((await ch.react(USER, id, { seq: old.line.seq, reaction: 'seen' })).ok)
-    for (let i = 0; i < 500; i++) await ch.store.append(id, { kind: 'notice', from: { id: 'tether', name: 'tether', role: 'system' }, body: `n${i}` })
+    for (let i = 0; i < 500; i++) await ch.store.append(id, { kind: 'notice', from: { seat: 'tether', id: 'tether', name: 'tether', role: 'system' }, body: `n${i}` })
     const r = await ch.react(USER, id, { seq: old.line.seq, reaction: 'agree' })
     assert.deepEqual(r.ok ? 'ok' : r.error, 'too-old')
     // After a restart (a new store over the same files) the sum is the same.

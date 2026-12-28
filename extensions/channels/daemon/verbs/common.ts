@@ -7,7 +7,7 @@ import { slotIsLive, slotTitle } from '../../../../app/shared/agent-info.ts'
 import type { VerbCaller, VerbResult } from '../../../../src/daemon/ext-api.ts'
 import type { SlotState } from '../../../../src/daemon/protocol.ts'
 import { agentOwnerOf, isMember, isNumberName, NUMBER_NAME_TEXT, ownerOf, USER, type AgentId, type Channel, type Who } from '../../rules.ts'
-import { beingByRef, hasPersonsPower } from '../beings.ts'
+import { beingByRef, hasPersonsPower, isBeingId, seatById } from '../beings.ts'
 import type { ActVia, Channels, ChannelsApi, Refusal } from '../fanout.ts'
 import { clockText } from '../notices.ts'
 import type { TetherDaemon } from '../../../../src/daemon/ext-api.ts'
@@ -173,12 +173,14 @@ export function actorOf(deps: VerbDeps, caller: VerbCaller, ch: Channel): { who:
 const isAgentSlot = (s: SlotState): boolean => s.kind !== 'shell'
 
 /**
- * An agent by `ref`: a slot id, else a pane's name unique among the live agent panes. `unknown-agent` when nothing matches,
+ * An agent by `ref`: a slot id or the id of a user (any case), else a pane's name unique among the live agent panes. `unknown-agent` when nothing matches,
  * `ambiguous` (with the options) when a name repeats. A registered being by its id or name; a pane the caller does not reach is not there.
  */
 export function resolveAgent(deps: VerbDeps, caller: VerbCaller, ref: string): AgentId {
   const byId = deps.api.slots.get(ref)
   if (byId && isAgentSlot(byId) && reached(deps, caller, 'pane', byId.slotId)) return byId.slotId
+  const seat = seatById(deps.api, ref)
+  if (seat !== undefined && seat !== USER && (isBeingId(seat) || reached(deps, caller, 'pane', seat))) return seat
   const named = deps.api.slots.list().filter((s) => isAgentSlot(s) && slotIsLive(s) && slotTitle(s) === ref && reached(deps, caller, 'pane', s.slotId))
   const being = beingByRef(deps.api, ref)
   if (being && named.length > 0) refuse('ambiguous', `mais de um agente se chama ${JSON.stringify(ref)}`, { options: [...named.map((s) => ({ id: s.slotId, name: slotTitle(s) })), { id: being, name: nameOfAgent(deps, being) }] })
@@ -192,6 +194,8 @@ export function resolveAgent(deps: VerbDeps, caller: VerbCaller, ref: string): A
 export function resolveMember(deps: VerbDeps, caller: VerbCaller, ch: Channel, ref: string): AgentId {
   if (!caller.being && deps.api.reach?.current() === undefined) return resolveAgent(deps, caller, ref)
   if (isMember(ch, ref)) return ref
+  const seat = seatById(deps.api, ref)
+  if (seat !== undefined && isMember(ch, seat)) return seat
   const named = Object.keys(ch.members).filter((id) => deps.channels.nameOf(id) === ref)
   return named.length === 1 ? named[0]! : resolveAgent(deps, caller, ref)
 }
@@ -289,7 +293,7 @@ export function hhmm(iso: string): string {
 const fold = (s: string): string => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim()
 
 /**
- * Who `ref` names in the channel: the person (`usuário`, or the moderator's name), or a member by id, whole name, or one segment
+ * Who `ref` names in the channel: the person (`usuário`, her name or her id), or a member by id (of the user, any case), whole name, or one segment
  * of the name split on " · " (a name like `claude · bancada` is answered to as `bancada`) when a single member has it.
  * `ambiguous` when several do; `unknown-member`, with the valid names in `members`, when nothing matches.
  */
@@ -297,6 +301,8 @@ export function whoByRef(deps: VerbDeps, ch: Channel, ref: string): Who {
   const moderator = deps.channels.nameOf(USER)
   if (ref === moderator || ref.toLowerCase() === 'usuário' || ref.toLowerCase() === 'usuario') return USER
   if (isMember(ch, ref)) return ref
+  const seat = seatById(deps.api, ref)
+  if (seat !== undefined && (seat === USER || isMember(ch, seat))) return seat
   const hits = Object.keys(ch.members).filter((id) => deps.channels.nameOf(id) === ref)
   if (hits.length > 1) refuse('ambiguous', `mais de um membro se chama ${JSON.stringify(ref)}`, { options: hits.map((id) => ({ id, name: ref })) })
   if (hits.length === 1) return hits[0]!

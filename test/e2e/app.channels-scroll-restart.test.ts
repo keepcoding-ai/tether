@@ -106,7 +106,7 @@ test('channel pane: after the app restarts over the same data, the conversation 
     const id = made.channel.id
     assert.ok((await ch.join(USER, id, a)).ok)
     const nameA = ch.nameOf(a)
-    for (let i = 1; i <= SEEDED; i++) await ch.store.append(id, { kind: 'message', from: { id: a, name: nameA, role: 'member' }, body: `fala ${i}` })
+    for (let i = 1; i <= SEEDED; i++) await ch.store.append(id, { kind: 'message', from: { seat: a, id: a, name: nameA, role: 'member' }, body: `fala ${i}` })
 
     const view = (p: Page): Promise<PaneSnapshot | undefined> => p.evaluate(i => window.__tether.ext.channels.view(i), id)
     const gap = (s: PaneSnapshot['scroll']): number => s.height - s.client - s.top

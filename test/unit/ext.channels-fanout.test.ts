@@ -8,6 +8,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { after, before, describe, test } from 'node:test'
+import { userInfo } from 'node:os'
 import { DisposableStore } from '../../app/shared/vscode-lifecycle.ts'
 import '../../src/agents/load.ts'
 import { agentRegistry, type AgentContribution } from '../../src/agents/registry.ts'
@@ -81,7 +82,7 @@ describe('channels fan-out (H2)', () => {
   before(async () => {
     home = tempHome()
     pipe = uniquePipe(home)
-    door = new DoorHost({ log: (m) => logs.push(m) })
+    door = new DoorHost({ personName: () => 'usuário', log: (m) => logs.push(m) })
     daemon = await startDaemon({
       home, pipe, memoryIntervalMs: 0, readyFallbackMs: 300, minAgentAgeMs: 0, adapters: { claude: fake }, channelOf: () => undefined, door,
       log: (m) => logs.push(m), onSlot: (kind, slot) => { for (const l of slotListeners) l(kind, slot) },
@@ -192,7 +193,7 @@ describe('channels fan-out (H2)', () => {
     await waitUntil(() => notes(owner).some((x) => x.params!.content === 'e o README?'), 60_000, 'the moderator line at the owner')
     const m = notes(owner).find((x) => x.params!.content === 'e o README?')!
     assert.equal(m.params!.meta.role, 'moderator')
-    assert.equal(m.params!.meta.from_id, 'user')
+    assert.equal(m.params!.meta.from_id, userInfo().username)
     assert.equal(m.params!.meta.from, 'usuário')
     assert.equal(m.params!.meta.reply_to, `obra#${said.line.seq}`)
   })

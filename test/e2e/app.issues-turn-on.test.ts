@@ -322,7 +322,7 @@ test('issues seal and channel count: closing the issue takes the seal off the ta
     // The record: an issue with an open question owned by the terminal tab; channels with unread lines from an agent (the person's mark `seenByUser` is 0).
     writeIssue(home, WAITING, 7, 'Seletor de nova guia', { id: shell, name: 'powershell' })
     const store = await openStore(fsIo, home)
-    const agent = { id: 'a1b2c3d4', name: 'Kai', role: 'member' as const }
+    const agent = { seat: 'a1b2c3d4', id: 'a1b2c3d4', name: 'Kai', role: 'member' as const }
     const mk = async (name: string, lines: number): Promise<void> => {
       const made = await store.create({ name, owner: { kind: 'user' }, createdBy: USER })
       assert.ok(made.ok, `channel ${name} created`)

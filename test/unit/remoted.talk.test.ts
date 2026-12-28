@@ -152,7 +152,7 @@ describe('pipeWrites: the write path of the portal, apart from the reads', () =>
 
 /** tetherd's answers, with the canary in every field a device must not get. */
 const ANSWERS: Record<string, (args: Record<string, unknown>) => unknown> = {
-  say: () => ({ line: { seq: 12, at: ISO, kind: 'message', from: { id: 'user', name: MARKER, role: 'moderator' }, body: MARKER, to: [MARKER] }, receipts: { a1: MARKER }, extra: MARKER }),
+  say: () => ({ line: { seq: 12, at: ISO, kind: 'message', from: { seat: 'user', id: 'user', name: MARKER, role: 'moderator' }, body: MARKER, to: [MARKER] }, receipts: { a1: MARKER }, extra: MARKER }),
   react: () => ({ changed: true, emoji: '👍', name: 'agree', line: { body: MARKER }, extra: MARKER }),
   vote: (a) => a.poll === 7
     ? { changed: true, option: 1, poll: { seq: 7, type: 'ok', question: 'Fecha?', options: ['ok', 'não ok'], to: [{ id: 'user', name: 'usuário' }], closesAt: ISO, author: { id: 'a1', name: 'conferente' }, votes: { user: { option: 1, at: ISO, name: 'usuário', secret: MARKER } }, asked: MARKER },

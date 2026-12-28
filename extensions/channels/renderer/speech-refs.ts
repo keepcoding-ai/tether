@@ -28,7 +28,7 @@ export function snippetOf(body: string, files = 0): string {
 }
 
 /** Whether a line is the person's own (she is the moderator in every channel). */
-const isMine = (l: Pick<Line, 'from'>): boolean => l.from.id === USER || l.from.role === 'moderator'
+const isMine = (l: Pick<Line, 'from'>): boolean => l.from.seat === USER || l.from.role === 'moderator'
 
 /** Who said a speech, as the person reads it: "você" for her own. */
 export const whoOf = (l: Pick<Line, 'from'>): string => (isMine(l) ? 'você' : l.from.name)
@@ -112,7 +112,7 @@ export function quoteOf(seq: number, bySeq: ReadonlyMap<number, Line>): Quote {
   if (!l || (l.kind !== 'message' && l.kind !== 'poll')) return { seq, held: false }
   const mine = isMine(l)
   const snippet = l.kind === 'poll' && l.poll ? snippetOf(l.poll.question) : snippetOf(l.body, l.files?.length ?? 0)
-  return { seq, held: true, who: whoOf(l), snippet, mine, authorId: mine ? USER : l.from.id }
+  return { seq, held: true, who: whoOf(l), snippet, mine, authorId: mine ? USER : l.from.seat }
 }
 
 /** The words of replying and of the addresses on the screen. */

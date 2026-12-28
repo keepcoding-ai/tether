@@ -11,8 +11,8 @@ import { forYouLabel, popGroups, popRows, stateOf, titleOf } from '../../extensi
 const ME = 'usuário'
 const at = new Date(2026, 10, 23, 14, 0).toISOString()
 const say = (seq: number, id: string, to?: string[], role: 'owner' | 'member' | 'moderator' = 'member'): Line =>
-  ({ seq, at, kind: 'message', from: { id, name: id, role }, body: `fala ${seq}`, ...(to ? { to } : {}) })
-const notice = (seq: number): Line => ({ seq, at, kind: 'notice', from: { id: 'tether', name: 'tether', role: 'system' }, body: 'entrou', event: { type: 'join' } })
+  ({ seq, at, kind: 'message', from: { seat: id, id, name: id, role }, body: `fala ${seq}`, ...(to ? { to } : {}) })
+const notice = (seq: number): Line => ({ seq, at, kind: 'notice', from: { seat: 'tether', id: 'tether', name: 'tether', role: 'system' }, body: 'entrou', event: { type: 'join' } })
 
 test('classify: a line for everyone is plain, one addressed to the moderator is toMe; the person, notices and the tether count for nothing', () => {
   assert.equal(classify(say(1, 'a1'), ME), 'plain')
@@ -147,7 +147,7 @@ test('firstCall: the oldest call she has not answered, in one line (what "Espera
   b.hear('c', say(1, 'bancada'), ME)
   b.hear('c', { ...say(2, 'conferente', [ME]), body: '\n  Posso   seguir com\n a migração?' }, ME)
   assert.deepEqual(b.firstCall('c'), { why: 'to-you', text: 'conferente: Posso seguir com' })
-  const poll: Line = { seq: 3, at, kind: 'poll', from: { id: 'bancada', name: 'bancada', role: 'member' }, body: '', to: [ME], poll: { type: 'ok', question: 'Fecho a obra hoje?', options: ['sim', 'não'], to: [], closesAt: at } }
+  const poll: Line = { seq: 3, at, kind: 'poll', from: { seat: 'bancada', id: 'bancada', name: 'bancada', role: 'member' }, body: '', to: [ME], poll: { type: 'ok', question: 'Fecho a obra hoje?', options: ['sim', 'não'], to: [], closesAt: at } }
   b.hear('c', poll, ME)
   b.setOwed('c', [{ seq: 3, closesAt: at }])
   b.viewed('c', 2)

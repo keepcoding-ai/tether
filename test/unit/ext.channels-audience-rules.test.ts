@@ -158,7 +158,7 @@ describe('hears and visibleTo', () => {
 })
 
 describe('derived lines follow their target', () => {
-  const base = { at: AT, from: { id: 'a1', name: 'x', role: 'member' as const }, body: '' }
+  const base = { at: AT, from: { seat: 'a1', id: 'a1', name: 'x', role: 'member' as const }, body: '' }
   const lines: Record<string, Line> = {
     speech: { ...base, seq: 20, kind: 'message', body: 'oi' },
     reaction: { ...base, seq: 21, kind: 'reaction', react: { seq: 3, emoji: '👍', op: 'add' } },

@@ -4,6 +4,7 @@
 // its first call the name is the readable part of its id. What it reaches of the channels is taught here, and only here.
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import { BEING_ID_PREFIX, isBeingId } from '../../../src/daemon/beings/id.ts'
+import type { Identity } from '../../../src/daemon/door/types.ts'
 import type { TetherDaemon } from '../../../src/daemon/ext-api.ts'
 import { agentOwnerOf, isMember, type AgentId } from '../rules.ts'
 import type { Channels } from './fanout.ts'
@@ -11,7 +12,7 @@ import type { ChannelStore } from './store.ts'
 
 export { isBeingId }
 
-export type BeingsApi = Pick<TetherDaemon, 'delivery'> & Partial<Pick<TetherDaemon, 'objects' | 'reach'>>
+export type BeingsApi = Pick<TetherDaemon, 'delivery'> & Partial<Pick<TetherDaemon, 'objects' | 'reach' | 'users'>>
 
 /** Key of the mark on the pane object of a being's id: `{ name? }`, the name absent until the being calls. */
 export const BEING_KEY = 'being'
@@ -19,6 +20,12 @@ interface BeingMark { name?: string }
 
 /** Runs `fn` with the whole tether in sight: what a room shows of its members does not depend on who asks. */
 export const outside = <T>(api: BeingsApi, fn: () => T): T => (api.reach ? api.reach.outside(fn) : fn())
+
+/** Who is in a seat (the person, a being, an agent's pane), whoever asks; undefined when nobody is. */
+export const identityOf = (api: BeingsApi, seat: string): Identity | undefined => outside(api, () => api.users?.get(seat)?.identity)
+
+/** The seat of the user with this identity id, whatever its case and whoever asks: the caller of this checks what it may name. */
+export const seatById = (api: BeingsApi, id: string): string | undefined => outside(api, () => api.users?.byId(id)?.seat)
 
 export const beingIsThere = (api: BeingsApi, id: AgentId): boolean => isBeingId(id) && api.delivery.routeOf(id) !== 'wait'
 

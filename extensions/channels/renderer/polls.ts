@@ -202,7 +202,7 @@ export function cardOf(line: Line, state: PollState | undefined, ctx: CardContex
   const tie = winners.length > 1
   return {
     seq: line.seq, state: isOpen ? 'open' : 'closed', unknown: !isOpen && result === undefined,
-    question: spec.question, author: line.from.id === USER ? 'Você' : line.from.name, mineAuthor: line.from.id === USER || line.from.role === 'moderator',
+    question: spec.question, author: line.from.seat === USER ? 'Você' : line.from.name, mineAuthor: line.from.seat === USER || line.from.role === 'moderator',
     kind, kindLabel: kind === 'ok' && spec.options.join('|') === OK_OPTIONS.join('|') ? 'ok / não ok' : 'escolha',
     options, voted, called, progress: called === 0 ? 0 : Math.round((voted / called) * 100), tie, missing,
     clock: cd.text, soon: cd.soon, closesAt, waitsYou: canVote && mineOption === undefined,

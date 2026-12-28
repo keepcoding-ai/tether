@@ -41,7 +41,7 @@ const norm = (s: string): string => s.trim().toLowerCase()
 /** A speech from someone else: a message or a poll, never her own, the moderator's, or a notice/reaction/vote. */
 export function isSpeechOfOthers(line: Pick<Line, 'kind' | 'from'>): boolean {
   if (line.kind !== 'message' && line.kind !== 'poll') return false
-  return line.from.id !== 'user' && line.from.role !== 'moderator'
+  return line.from.seat !== 'user' && line.from.role !== 'moderator'
 }
 
 /** Whether the speech is addressed to her: her name in `to`, or the poll calls her to vote. */

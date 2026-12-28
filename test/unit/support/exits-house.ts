@@ -253,7 +253,7 @@ export class House {
       members: { channel, members: [member], removed: [] },
       history: {
         channel, more: false, last: 1, polls: [],
-        lines: [{ seq: 1, at: '2026-01-01T00:00:00.000Z', kind: 'message', from: { id: 'a1', name: 'ana', role: 'member' }, body: SPEECH }],
+        lines: [{ seq: 1, at: '2026-01-01T00:00:00.000Z', kind: 'message', from: { seat: 'a1', id: 'a1', name: 'ana', role: 'member' }, body: SPEECH }],
       },
       asks: { asks: [], polls: [] },
       seen: {},

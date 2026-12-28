@@ -87,8 +87,8 @@ describe('polls: the pure rules', () => {
     const r = pollResult(ch, p, { by: 'timeout' }, () => 'no-answer')
     assert.deepEqual(r.missing, [{ id: 'c', name: 'charlie', why: 'left' }])
     assert.equal(pollResultText('obra', r), 'Enquete obra#7 fechou: o prazo venceu.\nnão ok 1: bravo ("falta \\"x\\"") · sem resposta 1: charlie (saiu do canal)')
-    assert.equal(isPollLine({ seq: 1, at: '', kind: 'notice', from: { id: 'tether', name: 'tether', role: 'system' }, body: '', event: { type: 'poll-close' } }), true)
-    assert.equal(isPollLine({ seq: 1, at: '', kind: 'notice', from: { id: 'tether', name: 'tether', role: 'system' }, body: '', event: { type: 'join' } }), false)
+    assert.equal(isPollLine({ seq: 1, at: '', kind: 'notice', from: { seat: 'tether', id: 'tether', name: 'tether', role: 'system' }, body: '', event: { type: 'poll-close' } }), true)
+    assert.equal(isPollLine({ seq: 1, at: '', kind: 'notice', from: { seat: 'tether', id: 'tether', name: 'tether', role: 'system' }, body: '', event: { type: 'join' } }), false)
     assert.equal(nextPollDeadline([{ polls: { 1: { closesAt: '2026-11-24T10:10:00Z' }, 2: { closesAt: '2026-11-24T10:05:00Z' } } } as unknown as Channel, {} as Channel]), Date.parse('2026-11-24T10:05:00Z'))
     assert.equal(nextPollDeadline([]), undefined)
   })
@@ -174,7 +174,7 @@ describe('polls: the fan-out, the clock and the verbs over the real store', () =
     assert.equal(written.seq, seq)
     assert.equal(written.kind, 'poll')
     assert.equal(written.body, '')
-    assert.deepEqual(written.from, { id: 'A', name: 'alfa', role: 'owner' })
+    assert.deepEqual(written.from, { seat: 'A', id: 'A', name: 'alfa', role: 'owner' })
     assert.deepEqual(written.poll, {
       type: 'ok', options: ['ok', 'não ok'], question: 'Posso subir a ata?',
       to: [{ id: 'B', name: 'bravo' }, { id: 'C', name: 'charlie' }, { id: 'M', name: 'mudo' }], closesAt: new Date(T0 + 600_000).toISOString(),

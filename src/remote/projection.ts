@@ -527,6 +527,7 @@ export interface PageLine {
   seq: number
   at: string
   kind: 'message' | 'notice' | 'poll'
+  /** `id`: the internal address of who spoke (the line's `seat`), what the screen compares and colours by. */
   from: { id: string; name: string; role: (typeof ROLES)[number] }
   body: string
   cut?: true
@@ -602,7 +603,7 @@ function pageLine(v: unknown): PageLine | undefined {
     ? arr(l.files, 32).map((f0): PageFile => { const f = rec(f0); return { name: line(f.name, 128), size: int(f.size) ?? 0, type: typeof f.type === 'string' && MIME_RE.test(f.type) ? f.type : '' } })
     : undefined
   return opt<PageLine>(
-    { seq, at: iso(l.at) ?? '', kind, from: { id: whoOf(from.id), name: name64(from.name), role: oneOf(from.role, ROLES) ?? 'member' }, body: raw.slice(0, LINE_BODY_MAX) },
+    { seq, at: iso(l.at) ?? '', kind, from: { id: whoOf(from.seat), name: name64(from.name), role: oneOf(from.role, ROLES) ?? 'member' }, body: raw.slice(0, LINE_BODY_MAX) },
     {
       cut: raw.length > LINE_BODY_MAX ? true : undefined, to: to?.length ? to : undefined, replyTo: int(l.replyTo, 1), event,
       poll: kind === 'poll' ? pagePoll(l.poll) : undefined, files: files?.length ? files : undefined,

@@ -43,10 +43,10 @@ export function quotedText(text: string, quote: string | undefined): string {
 export function lineOfPair(l: PairLine, other: { id: string; name: string }, moderator: string): ViewLine {
   const at = l.at ?? ''
   if (l.who === 'activity') {
-    return { seq: l.pos, at, kind: 'notice', from: { id: 'tether', name: 'tether', role: 'system' }, body: l.text, event: { type: 'activity' }, ...(l.detail ? { detail: l.detail } : {}), ...(l.tool ? { tool: l.tool } : {}), ...(l.covered ? { covered: true as const } : {}) }
+    return { seq: l.pos, at, kind: 'notice', from: { seat: 'tether', id: 'tether', name: 'tether', role: 'system' }, body: l.text, event: { type: 'activity' }, ...(l.detail ? { detail: l.detail } : {}), ...(l.tool ? { tool: l.tool } : {}), ...(l.covered ? { covered: true as const } : {}) }
   }
-  if (l.who === 'me') return { seq: l.pos, at, kind: 'message', from: { id: 'user', name: moderator, role: 'moderator' }, body: l.text }
-  return { seq: l.pos, at, kind: 'message', from: { id: other.id, name: other.name, role: 'member' }, body: l.text, ...(l.ask ? { to: [moderator] } : {}), ...(l.covered ? { covered: true as const } : {}) }
+  if (l.who === 'me') return { seq: l.pos, at, kind: 'message', from: { seat: 'user', id: 'user', name: moderator, role: 'moderator' }, body: l.text }
+  return { seq: l.pos, at, kind: 'message', from: { seat: other.id, id: other.id, name: other.name, role: 'member' }, body: l.text, ...(l.ask ? { to: [moderator] } : {}), ...(l.covered ? { covered: true as const } : {}) }
 }
 
 interface Held { source: PairSource; degraded: boolean; opened: Promise<void> | undefined; subs: HostDisposable[] }

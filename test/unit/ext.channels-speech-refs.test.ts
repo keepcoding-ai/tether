@@ -11,8 +11,8 @@ const spans = (text: string, exists?: (name: string, seq: number) => boolean) =>
 
 const line = (seq: number, from: Line['from'], body: string, extra: Partial<Line> = {}): Line =>
   ({ seq, at: '2026-11-28T14:00:00.000Z', kind: 'message', from, body, ...extra })
-const ATRIUM = { id: 'a1', name: 'Atrium', role: 'owner' } as const
-const PERSON = { id: 'user', name: 'usuário', role: 'moderator' } as const
+const ATRIUM = { seat: 'a1', id: 'a1', name: 'Atrium', role: 'owner' } as const
+const PERSON = { seat: 'user', id: 'user', name: 'usuário', role: 'moderator' } as const
 
 test('speechRef: the channel\'s name, "#" and the number (what "Copiar referência" copies)', () => {
   assert.equal(speechRef('tether-dev', 285), 'tether-dev#285')
@@ -62,7 +62,7 @@ test('quoteOf: a held speech or poll is quoted; a notice, a reaction or a missin
   const held = new Map<number, Line>([
     [1, line(1, ATRIUM, 'oi')],
     [2, line(2, PERSON, '')],
-    [3, { ...line(3, { id: 'tether', name: 'tether', role: 'system' }, 'entrou'), kind: 'notice' }],
+    [3, { ...line(3, { seat: 'tether', id: 'tether', name: 'tether', role: 'system' }, 'entrou'), kind: 'notice' }],
     [4, { ...line(4, ATRIUM, ''), kind: 'poll', poll: { question: 'Seguimos?', options: ['sim', 'não'], to: [], closesAt: '' } as unknown as Line['poll'] }],
     [5, { ...line(5, PERSON, '👍'), kind: 'reaction' }],
   ])

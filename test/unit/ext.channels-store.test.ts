@@ -316,8 +316,8 @@ function counting(real: DaemonIo): { io: DaemonIo; reads: () => number; failNext
   return { io, reads: () => n, failNextAppend: () => { fail = true } }
 }
 
-const say = (n: number): { kind: 'message'; from: { id: string; name: string; role: 'member' }; body: string } => ({
-  kind: 'message', from: { id: A, name: 'claude · conferente', role: 'member' }, body: `fala ${n}`,
+const say = (n: number): { kind: 'message'; from: { seat: string; id: string; name: string; role: 'member' }; body: string } => ({
+  kind: 'message', from: { seat: A, id: A, name: 'claude · conferente', role: 'member' }, body: `fala ${n}`,
 })
 
 async function fill(store: ChannelStore, id: string, count: number): Promise<void> {

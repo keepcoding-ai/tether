@@ -69,7 +69,7 @@ test('the identity: woken and working pulses; put back says "voltou a dormir"; o
 })
 
 test('the quick list: one row per agent, replies in their order, never grouped', () => {
-  const line = (seq: number, body: string): Line => ({ seq, at: '', kind: 'message', from: { id: 'x', name: 'x', role: 'member' }, body } as Line)
+  const line = (seq: number, body: string): Line => ({ seq, at: '', kind: 'message', from: { seat: 'x', id: 'x', name: 'x', role: 'member' }, body } as Line)
   const lines = new Map([[20, line(20, 'eu não')], [21, line(21, 'refatorando o pane\n'.repeat(20))], [22, line(22, 'eu não')]])
   const members = [
     { id: 'a', name: 'ana', state: 'replied' as const, replies: [21] },
@@ -89,10 +89,10 @@ test('the quick list: one row per agent, replies in their order, never grouped',
 test('a quick question\'s replies leave the timeline; a common question\'s stay', () => {
   const base = { at: '', body: '' }
   const lines = [
-    { ...base, seq: 1, kind: 'message', from: { id: 'user', name: 'Você', role: 'moderator' }, target: { ids: ['a'] }, quick: true },
-    { ...base, seq: 2, kind: 'message', from: { id: 'a', name: 'ana', role: 'member' }, replyTo: 1 },
-    { ...base, seq: 3, kind: 'message', from: { id: 'user', name: 'Você', role: 'moderator' }, target: { ids: ['a'] } },
-    { ...base, seq: 4, kind: 'message', from: { id: 'a', name: 'ana', role: 'member' }, replyTo: 3 },
+    { ...base, seq: 1, kind: 'message', from: { seat: 'user', id: 'user', name: 'Você', role: 'moderator' }, target: { ids: ['a'] }, quick: true },
+    { ...base, seq: 2, kind: 'message', from: { seat: 'a', id: 'a', name: 'ana', role: 'member' }, replyTo: 1 },
+    { ...base, seq: 3, kind: 'message', from: { seat: 'user', id: 'user', name: 'Você', role: 'moderator' }, target: { ids: ['a'] } },
+    { ...base, seq: 4, kind: 'message', from: { seat: 'a', id: 'a', name: 'ana', role: 'member' }, replyTo: 3 },
   ] as unknown as Line[]
   assert.deepEqual([...quickReplySeqs(lines)], [2])
 })
@@ -112,7 +112,7 @@ test('create: "Criar broadcast…" in Canais, the name with the ! and the rules 
 
 test('consecutive owner messages of a broadcast never join under one header; in a common channel they still do', () => {
   const at = '2026-12-12T10:00:00'
-  const say = (seq: number, cast: boolean): Line => ({ seq, at, kind: 'message', from: { id: 'o', name: 'dono', role: 'owner' }, body: `fala ${seq}`, ...(cast ? { target: { ids: ['a', 'b'], spec: {} } } : {}) }) as Line
+  const say = (seq: number, cast: boolean): Line => ({ seq, at, kind: 'message', from: { seat: 'o', id: 'o', name: 'dono', role: 'owner' }, body: `fala ${seq}`, ...(cast ? { target: { ids: ['a', 'b'], spec: {} } } : {}) }) as Line
   const continued = (lines: Line[]) => rowsOf(lines, { now: new Date('2026-12-12T12:00:00') }).flatMap(r => (r.kind === 'say' ? [r.continued] : []))
   assert.deepEqual(continued([say(1, true), say(2, true), say(3, true)]), [false, false, false])
   assert.deepEqual(continued([say(1, false), say(2, false), say(3, false)]), [false, true, true])

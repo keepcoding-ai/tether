@@ -9,7 +9,7 @@ import { channelPaneId } from '../manifest.ts'
 import { firstLineOf } from '../mark-board.ts'
 import type { Marks } from './marks.ts'
 import { createCoalescer, isForPerson, isSpeechOfOthers, notifyRefusal, openNotice, readNotifyLevel, type Hit, type Toast } from './notify-rules.ts'
-import { DEFAULT_MODERATOR_NAME } from './view-model.ts'
+import { personNameOf } from './person-name.ts'
 
 export interface NotifyDeps {
   nameOf(channelId: string): string
@@ -26,7 +26,7 @@ export function createNotifier(ui: TetherUi, marks: Marks, deps: NotifyDeps): Di
   let timer: ReturnType<typeof setTimeout> | undefined
   let disposed = false
 
-  const moderator = (): string => ui.settings.get<string>('moderatorName') ?? DEFAULT_MODERATOR_NAME
+  const moderator = (): string => personNameOf(ui)
   const windowFocused = (): boolean => document.hasFocus() && document.visibilityState === 'visible'
   const paneShown = (channelId: string): boolean => ui.panes.activeId() === channelPaneId(channelId)
 

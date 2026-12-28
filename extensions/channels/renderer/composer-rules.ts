@@ -18,16 +18,16 @@ export const escLayer = (s: { listOpen: boolean; replying: boolean; editing?: bo
 // ---------- Ctrl+↑: answer the last speech of another member ----------
 
 /** The part of a line the pick reads. */
-export interface PickLine { seq: number; kind: string; from: { id: string; role: string } }
+export interface PickLine { seq: number; kind: string; from: { seat: string; role: string } }
 
 /**
- * The most recent speech (a `message`) of someone other than the person: not hers (id `user` or the moderator's role), not a notice,
+ * The most recent speech (a `message`) of someone other than the person: not hers (seat `user` or the moderator's role), not a notice,
  * reaction, poll or vote, and not the tether's own. Undefined when there is none.
  */
 export function lastOtherSpeech<L extends PickLine>(lines: readonly L[]): L | undefined {
   let best: L | undefined
   for (const l of lines) {
-    if (l.kind !== 'message' || l.from.id === 'user' || l.from.id === 'tether' || l.from.role === 'moderator' || l.from.role === 'system') continue
+    if (l.kind !== 'message' || l.from.seat === 'user' || l.from.seat === 'tether' || l.from.role === 'moderator' || l.from.role === 'system') continue
     if (!best || l.seq > best.seq) best = l
   }
   return best

@@ -13,10 +13,10 @@ import { applyLine, applyPage, emptyTimeline, foldedTimeline, mergeNewest, rowsO
 
 const A = 'a1b2c3d4'
 const at = (n: number): string => new Date(Date.UTC(2026, 11, 6, 12, 0, n)).toISOString()
-const mine = (seq: number, body: string, extra: Partial<Line> = {}): Line => ({ seq, at: at(seq), kind: 'message', from: { id: USER, name: 'Guga', role: 'moderator' }, body, ...extra })
-const theirs = (seq: number, body = 'resposta'): Line => ({ seq, at: at(seq), kind: 'message', from: { id: A, name: 'claude', role: 'member' }, body })
+const mine = (seq: number, body: string, extra: Partial<Line> = {}): Line => ({ seq, at: at(seq), kind: 'message', from: { seat: USER, id: USER, name: 'Guga', role: 'moderator' }, body, ...extra })
+const theirs = (seq: number, body = 'resposta'): Line => ({ seq, at: at(seq), kind: 'message', from: { seat: A, id: A, name: 'claude', role: 'member' }, body })
 const amend = (seq: number, target: number, type: 'edit' | 'delete', body?: string): Line => ({
-  seq, at: at(seq), kind: 'notice', from: { id: 'tether', name: 'tether', role: 'system' }, body: `Guga ${type === 'edit' ? 'editou' : 'apagou'} a fala #${target}`,
+  seq, at: at(seq), kind: 'notice', from: { seat: 'tether', id: 'tether', name: 'tether', role: 'system' }, body: `Guga ${type === 'edit' ? 'editou' : 'apagou'} a fala #${target}`,
   event: { type, by: USER }, amend: { seq: target, ...(body !== undefined ? { body } : {}) },
 })
 const channel = (closed = false): Channel => ({
@@ -104,9 +104,9 @@ describe('the record only grows: the store folds the notices when it reads', () 
     assert.ok(made.ok)
     return { store, home, id: made.channel.id }
   }
-  const say = (store: ChannelStore, id: string, body: string, from: Line['from'] = { id: USER, name: 'Guga', role: 'moderator' }): Promise<Line> => store.append(id, { kind: 'message', from, body })
+  const say = (store: ChannelStore, id: string, body: string, from: Line['from'] = { seat: USER, id: USER, name: 'Guga', role: 'moderator' }): Promise<Line> => store.append(id, { kind: 'message', from, body })
   const note = (store: ChannelStore, id: string, target: number, type: 'edit' | 'delete', body?: string): Promise<Line> =>
-    store.append(id, { kind: 'notice', from: { id: 'tether', name: 'tether', role: 'system' }, body: `Guga ${type} #${target}`, event: { type, by: USER }, amend: { seq: target, ...(body !== undefined ? { body } : {}) } })
+    store.append(id, { kind: 'notice', from: { seat: 'tether', id: 'tether', name: 'tether', role: 'system' }, body: `Guga ${type} #${target}`, event: { type, by: USER }, amend: { seq: target, ...(body !== undefined ? { body } : {}) } })
 
   test('history, since, peekTail and peek give the folded speech; the file keeps the line as it was said', async () => {
     const { store, home, id } = await open()
@@ -128,7 +128,7 @@ describe('the record only grows: the store folds the notices when it reads', () 
   test('an older page folds the notices that sit past its end, across files; a fresh store reading the same files agrees', async () => {
     const { store, home, id } = await open(4)
     const first = await say(store, id, 'primeira')
-    for (let i = 0; i < 5; i++) await say(store, id, `linha ${i}`, { id: A, name: 'claude', role: 'member' })
+    for (let i = 0; i < 5; i++) await say(store, id, `linha ${i}`, { seat: A, id: A, name: 'claude', role: 'member' })
     await note(store, id, first.seq, 'edit', 'primeira, editada')
     for (let i = 0; i < 3; i++) await say(store, id, `mais ${i}`)
     const last = await store.lastSeq(id)
@@ -143,7 +143,7 @@ describe('the record only grows: the store folds the notices when it reads', () 
 
   test('a page with no speech of the person comes back as the tail has it, untouched', async () => {
     const { store, id } = await open()
-    for (let i = 0; i < 6; i++) await say(store, id, `x${i}`, { id: A, name: 'claude', role: 'member' })
+    for (let i = 0; i < 6; i++) await say(store, id, `x${i}`, { seat: A, id: A, name: 'claude', role: 'member' })
     await note(store, id, 99, 'edit', 'sem alvo')
     const page = await store.history(id, 4, 3)
     assert.deepEqual(page.map((l) => l.body), ['x0', 'x1', 'x2'])

@@ -19,6 +19,7 @@ import {
   type JoinOutcome, type MemberText,
   type AgentChoice, type ChannelScope, type MemberGesture,
 } from './texts.ts'
+import { tellPersonName } from './person-name.ts'
 import type { MembersAnswer } from './view-model.ts'
 
 /** What a command takes as its argument: a channel (id or name) and an agent (slot id or name); `confirmed` skips the dialog. */
@@ -68,7 +69,8 @@ export function createDirectory(ui: TetherUi): Directory {
   let ids: ReadonlyMap<string, readonly string[]> = new Map()
   let timer: ReturnType<typeof setTimeout> | undefined
   const refresh = async (): Promise<readonly ChannelSummary[]> => {
-    const r = await ui.daemon.request<{ channels: ChannelSummary[] }>('list', { closed: true })
+    const r = await ui.daemon.request<{ channels: ChannelSummary[]; moderator?: { name: string } }>('list', { closed: true })
+    tellPersonName(r)
     held = r.channels
     await readMembers(held)
     return held

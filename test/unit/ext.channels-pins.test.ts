@@ -11,10 +11,10 @@ import { foldPins, pinOf, pinRefusal, pinViewOf, PINS_MAX, USER, type Channel, t
 
 const A = 'a1b2c3d4'
 const at = (n: number): string => new Date(Date.UTC(2026, 11, 6, 12, 0, n)).toISOString()
-const mine = (seq: number, body = 'minha', extra: Partial<Line> = {}): Line => ({ seq, at: at(seq), kind: 'message', from: { id: USER, name: 'Guga', role: 'moderator' }, body, ...extra })
-const theirs = (seq: number, body = 'resposta'): Line => ({ seq, at: at(seq), kind: 'message', from: { id: A, name: 'claude', role: 'member' }, body })
+const mine = (seq: number, body = 'minha', extra: Partial<Line> = {}): Line => ({ seq, at: at(seq), kind: 'message', from: { seat: USER, id: USER, name: 'Guga', role: 'moderator' }, body, ...extra })
+const theirs = (seq: number, body = 'resposta'): Line => ({ seq, at: at(seq), kind: 'message', from: { seat: A, id: A, name: 'claude', role: 'member' }, body })
 const note = (seq: number, type: 'pin' | 'unpin', target: number): Line => ({
-  seq, at: at(seq), kind: 'notice', from: { id: 'tether', name: 'tether', role: 'system' }, body: `Guga fixou a fala #${target}`, event: { type, by: USER }, pin: { seq: target },
+  seq, at: at(seq), kind: 'notice', from: { seat: 'tether', id: 'tether', name: 'tether', role: 'system' }, body: `Guga fixou a fala #${target}`, event: { type, by: USER }, pin: { seq: target },
 })
 const channel = (pins: number[] = [], closed = false): Channel => ({
   id: 'c1', name: 'obra', title: 'Obra', owner: { kind: 'user' }, createdAt: at(0), createdBy: USER, members: {}, seenByUser: 0,

@@ -61,7 +61,8 @@ export interface PageLine {
   seq: number
   at: string
   kind: 'message' | 'notice' | 'poll'
-  from: Line['from']
+  /** `id`: the line's `seat`. */
+  from: { id: string; name: string; role: Line['from']['role'] }
   body: string
   /** The body was cut at the house's ceiling. */
   cut?: true
@@ -450,7 +451,7 @@ const readOnlyError = (): Error => new Error('Daqui você só acompanha.')
 
 function lineOf(l: PageLine, channelId: string, files: RemoteFiles): Line {
   return {
-    seq: l.seq, at: l.at, kind: l.kind, from: l.from, body: l.cut ? `${l.body}…` : l.body,
+    seq: l.seq, at: l.at, kind: l.kind, from: { ...l.from, seat: l.from.id }, body: l.cut ? `${l.body}…` : l.body,
     ...(l.to ? { to: l.to } : {}), ...(l.replyTo !== undefined ? { replyTo: l.replyTo } : {}), ...(l.event ? { event: l.event } : {}),
     ...(l.poll ? { poll: l.poll } : {}), ...(l.afar ? { afar: true as const } : {}),
     // The path stays in the house: a reference to the line and the index stands for it (step 4.3), and the files ask by it.

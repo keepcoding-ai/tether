@@ -63,7 +63,7 @@ test('createNotifier: the toast goes to the main with the channel target and a c
     } as unknown as TetherUi
     const marks = { onNewAsks: () => ({ dispose() {} }) } as never
     const parts = createNotifier(ui, marks, { nameOf: id => `#${id}`, openSpeech: (id, seq) => { opened.push([id, seq]); return true }, peekSpeech: (id, seq) => { peeked.push([id, seq]); return true } })
-    lineListener!({ channelId: 'c1', line: { seq: 9, at: 'x', kind: 'message', from: { id: 'a1', name: 'Knot', role: 'member' }, body: 'oi', to: ['Guga'] } } as never)
+    lineListener!({ channelId: 'c1', line: { seq: 9, at: 'x', kind: 'message', from: { seat: 'a1', id: 'a1', name: 'Knot', role: 'member' }, body: 'oi', to: ['Guga'] } } as never)
     assert.equal(shown.length, 1)
     assert.deepEqual((shown[0] as { target: unknown }).target, { kind: 'channel', id: 'c1', seq: 9 })
     assert.equal(constructed, 0, 'the renderer no longer builds a web Notification')
@@ -77,7 +77,7 @@ test('createNotifier: the toast goes to the main with the channel target and a c
     assert.ok(reports.some(l => l.includes('notify: toast of') && l.includes('seq 9')), 'the toast sent is in the log')
     assert.ok(reports.some(l => l.includes('no tab') && l.includes('opened')), 'the click without a tab is in the log')
     assert.ok(reports.some(l => l.includes('tab found')), 'the click with a tab is in the log')
-    lineListener!({ channelId: 'c1', line: { seq: 11, at: 'x', kind: 'message', from: { id: 'a1', name: 'Knot', role: 'member' }, body: 'oi', to: ['Rivet'] } } as never)
+    lineListener!({ channelId: 'c1', line: { seq: 11, at: 'x', kind: 'message', from: { seat: 'a1', id: 'a1', name: 'Knot', role: 'member' }, body: 'oi', to: ['Rivet'] } } as never)
     assert.ok(reports.some(l => l.includes('seq 11') && l.includes('not notified') && l.includes('not addressed')), 'a refused speech with a name in `to` says why')
     for (const p of parts) p.dispose()
   } finally { g.document = had.document; g.Notification = had.Notification }

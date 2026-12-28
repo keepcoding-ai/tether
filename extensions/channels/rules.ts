@@ -167,6 +167,19 @@ export type LineEventType = 'create' | 'join' | 'leave' | 'remove' | 'mute' | 'u
   /** A line of what an agent does in a conversation of two (pair-host.ts): the channel's record never writes it. */
   | 'activity'
 
+/**
+ * Who spoke: the user (src/daemon/users/identity.ts) as it was when it spoke, so the line still says who it was after it is gone,
+ * with its role IN THE CHANNEL. The tether's own line has no `type`.
+ */
+export interface LineFrom {
+  type?: 'human' | 'soul' | 'agent'
+  id: string
+  name: string
+  role: ChannelRole | 'system'
+  /** The internal address of who spoke: the only one compared with a member, an author or the person. Never shown to an agent. */
+  seat: AgentId | 'user' | 'tether'
+}
+
 /** One line of a channel's record (<home>/channels/<channelId>/NNNNNN.jsonl, 500 lines per file). */
 export interface Line {
   /** 1, 2, 3… per channel; the envelope's `ref` is `<name>#<seq>`. */
@@ -178,8 +191,8 @@ export interface Line {
    * `notice` with `event.type: 'poll-close'` and `result`. None of the three is a line of the conversation (isPollLine).
    */
   kind: 'message' | 'notice' | 'reaction' | 'poll' | 'vote'
-  /** Who spoke, with the role IN THE CHANNEL. */
-  from: { id: AgentId | 'user' | 'tether'; name: string; role: ChannelRole | 'system' }
+  /** Who spoke. */
+  from: LineFrom
   body: string
   /** Whom the line addresses: names of members and/or the moderator's name. */
   to?: string[]
@@ -511,7 +524,7 @@ export function amendOf(l: Line): { seq: number; type: 'edit' | 'delete'; body?:
 
 /** Whether anyone but `author` spoke after `seq` (a message or a poll that is not the tether's own line). */
 export function spokeAfter(lines: readonly Line[], seq: number, author: Who = USER): boolean {
-  return lines.some((l) => l.seq > seq && (l.kind === 'message' || l.kind === 'poll') && l.from.id !== author && l.from.role !== 'system')
+  return lines.some((l) => l.seq > seq && (l.kind === 'message' || l.kind === 'poll') && l.from.seat !== author && l.from.role !== 'system')
 }
 
 /**
@@ -520,7 +533,7 @@ export function spokeAfter(lines: readonly Line[], seq: number, author: Who = US
  */
 export function amendRefusal(op: 'edit' | 'delete', who: Who, ch: Channel, target: Line, after: readonly Line[], author: Who = who): 'closed' | 'not-own' | 'deleted' | 'answered' | ReturnType<typeof sayRefusal> {
   if (ch.closed) return 'closed'
-  if (target.from.id !== author || target.kind !== 'message') return 'not-own'
+  if (target.from.seat !== author || target.kind !== 'message') return 'not-own'
   if (!isModerator(who)) {
     const refusal = op === 'edit' ? sayRefusal(who, ch) : isMember(ch, who) ? outOf(ch, who) : 'not-member'
     if (refusal) return refusal
@@ -546,7 +559,7 @@ export function foldAmends(lines: readonly Line[], after: readonly Line[] = []):
       const i = m ? mine.get(m.seq) : undefined
       if (!m || i === undefined) continue
       const cur = (out ?? lines)[i]!
-      if (cur.deletedAt !== undefined || n.seq <= cur.seq || cur.from.id !== (n.event?.by ?? USER)) continue
+      if (cur.deletedAt !== undefined || n.seq <= cur.seq || cur.from.seat !== (n.event?.by ?? USER)) continue
       // A line already folded (a pane folds what it holds again at every notice): what it has is as new as this notice, or newer.
       if (m.type === 'edit' && cur.editedAt !== undefined && (cur.editedAt > n.at || (cur.editedAt === n.at && cur.body === m.body))) continue
       out ??= lines.slice()
@@ -578,7 +591,7 @@ const PIN_TEXT_MAX = 120
 /** The strip's row of a speech: its first line (or its first file's name), cut short. */
 export function pinViewOf(l: Line): PinView {
   const first = (l.body.split(/\r?\n/).find((s) => s.trim() !== '') ?? (l.files?.length ? l.files[0]!.name : '')).trim()
-  return { seq: l.seq, author: l.from.name, authorId: l.from.id, text: first.length > PIN_TEXT_MAX ? `${first.slice(0, PIN_TEXT_MAX - 1)}…` : first, at: l.at }
+  return { seq: l.seq, author: l.from.name, authorId: l.from.seat, text: first.length > PIN_TEXT_MAX ? `${first.slice(0, PIN_TEXT_MAX - 1)}…` : first, at: l.at }
 }
 
 /**
@@ -604,7 +617,7 @@ export function foldPins(pins: readonly number[], lines: readonly Line[]): numbe
  */
 export function pinRefusal(op: 'pin' | 'unpin', who: Who, ch: Channel, target: Line): 'closed' | 'not-owner' | 'not-a-message' | 'deleted' | 'already-pinned' | 'not-pinned' | 'too-many-pins' | 'deafened' | 'reserved' | undefined {
   if (!isModerator(who)) {
-    if (op === 'unpin' || target.from.id !== who || !isMember(ch, who)) return 'not-owner'
+    if (op === 'unpin' || target.from.seat !== who || !isMember(ch, who)) return 'not-owner'
     const out = outOf(ch, who)
     if (out) return out
   }
@@ -722,9 +735,9 @@ export function sumReactions(lines: readonly Line[]): Map<number, ReactionTally[
     let cell = per.get(key)
     if (l.react.op === 'add') {
       if (!cell) per.set(key, (cell = { emoji: l.react.emoji, by: new Map() }))
-      if (!cell.by.has(l.from.id as Who)) cell.by.set(l.from.id as Who, l.from.name)
+      if (!cell.by.has(l.from.seat as Who)) cell.by.set(l.from.seat as Who, l.from.name)
     } else if (cell) {
-      cell.by.delete(l.from.id as Who)
+      cell.by.delete(l.from.seat as Who)
       if (cell.by.size === 0) per.delete(key)
     }
     if (per.size === 0) work.delete(l.react.seq)
@@ -754,8 +767,8 @@ export interface ReactionRide {
 /** The reaction lines after `after`, by anyone but `agent`, on a message of `agent` that is among `lines`. */
 function freshReactions(lines: readonly Line[], agent: AgentId, after: number): Line[] {
   const mine = new Set<number>()
-  for (const l of lines) if (l.kind === 'message' && l.from.id === agent) mine.add(l.seq)
-  return lines.filter((l) => l.seq > after && l.kind === 'reaction' && l.react && l.from.id !== agent && mine.has(l.react.seq))
+  for (const l of lines) if (l.kind === 'message' && l.from.seat === agent) mine.add(l.seq)
+  return lines.filter((l) => l.seq > after && l.kind === 'reaction' && l.react && l.from.seat !== agent && mine.has(l.react.seq))
 }
 
 /** Whether what would ride to `agent` still holds a reaction that goes on its own (`reactionNoticeDelay`). */
@@ -820,11 +833,11 @@ export function personAsks(lines: readonly Line[]): Ask[] {
   const hers = new Set<number>()
   const live = new Map<string, Ask>()
   for (const l of lines) {
-    if (l.kind === 'message' && l.from.id === USER) hers.add(l.seq)
-    if (l.kind !== 'reaction' || !l.react || l.from.id === USER || !hers.has(l.react.seq)) continue
+    if (l.kind === 'message' && l.from.seat === USER) hers.add(l.seq)
+    if (l.kind !== 'reaction' || !l.react || l.from.seat === USER || !hers.has(l.react.seq)) continue
     const key = reactionKey(l.react.emoji)
     if (!ASK_EMOJIS.includes(key)) continue
-    const id = `${l.react.seq}|${key}|${l.from.id}`
+    const id = `${l.react.seq}|${key}|${l.from.seat}`
     if (l.react.op === 'add') { if (!live.has(id)) live.set(id, { seq: l.seq, on: l.react.seq, emoji: key, by: l.from.name }) }
     else live.delete(id)
   }
@@ -1262,6 +1275,6 @@ export function broadcastSayRefusal(who: Who, ch: Channel, asked: boolean): 'clo
  * whose `target` has it, the summary it got), and its own lines (its replies, votes, reactions). Nothing of another member.
  */
 export function broadcastSees(agent: AgentId, l: Line): boolean {
-  if (l.from.id === agent) return true
+  if (l.from.seat === agent) return true
   return l.target?.ids.includes(agent) === true
 }

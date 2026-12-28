@@ -19,7 +19,7 @@ const norm = (s: string): string => s.trim().toLowerCase()
 export function classify(line: Line, moderator: string): Heard | undefined {
   // The opening of a poll is a new speech; its votes and its close are no line of the conversation (never reach here).
   if (line.kind !== 'message' && line.kind !== 'poll') return undefined
-  if (line.from.id === 'user' || line.from.role === 'moderator') return undefined
+  if (line.from.seat === 'user' || line.from.role === 'moderator') return undefined
   const me = norm(moderator)
   return (line.to ?? []).some(n => norm(n) === me) ? 'toMe' : 'plain'
 }

@@ -16,7 +16,7 @@ import type { PairTool } from './pair.ts'
 import { quoteOf, type Quote } from './speech-refs.ts'
 
 /** The answer of the `history` request. `polls`: the state of each poll line of the page (open, or its result). */
-export interface HistoryPage { channel: ChannelSummary; lines: Line[]; reactions?: MessageReactions[]; polls?: PollState[]; pins?: PinView[]; readers?: ReaderCursor[]; doing?: DoingLine[]; more: boolean; last: number }
+export interface HistoryPage { channel: ChannelSummary; lines: Line[]; reactions?: MessageReactions[]; polls?: PollState[]; pins?: PinView[]; readers?: ReaderCursor[]; doing?: DoingLine[]; more: boolean; last: number; moderator?: { name: string } }
 /** The answer of the `members` request. */
 export interface MembersAnswer { channel: ChannelSummary; members: MemberInfo[]; removed: string[] }
 
@@ -70,7 +70,7 @@ export function renamedTimeline(t: Timeline, members: readonly Pick<MemberInfo, 
   const names = new Map(members.map((m) => [m.id, m.name]))
   let changed = false
   const lines = t.lines.map((l) => {
-    const name = names.get(l.from.id)
+    const name = names.get(l.from.seat)
     if (name === undefined || name === l.from.name) return l
     changed = true
     return { ...l, from: { ...l.from, name } }
@@ -331,13 +331,13 @@ export function rowsOf(lines: readonly Line[], opts: RowsOptions = {}): Row[] {
       rows.push({ kind: 'unseen', seq: l.seq, label: `novas para você · ${timeOf(l.at)}` })
       prev = undefined
     }
-    const mine = l.from.id === 'user' || l.from.role === 'moderator'
+    const mine = l.from.seat === 'user' || l.from.role === 'moderator'
     if (l.kind === 'poll' && l.poll) {
       rows.push({
-        kind: 'poll', seq: l.seq, at: l.at, time: timeOf(l.at), name: mine ? 'Você' : l.from.name, ...(mine ? {} : { hue: hueOf(l.from.id) }),
+        kind: 'poll', seq: l.seq, at: l.at, time: timeOf(l.at), name: mine ? 'Você' : l.from.name, ...(mine ? {} : { hue: hueOf(l.from.seat) }),
         role: ROLE_TEXT[mine ? 'moderator' : l.from.role === 'owner' ? 'owner' : 'member'],
-        crown: !mine && (l.from.role === 'owner' || (opts.ownerId !== undefined && l.from.id === opts.ownerId)),
-        mine, authorId: mine ? 'user' : l.from.id, question: l.poll.question,
+        crown: !mine && (l.from.role === 'owner' || (opts.ownerId !== undefined && l.from.seat === opts.ownerId)),
+        mine, authorId: mine ? 'user' : l.from.seat, question: l.poll.question,
         ...(l.afar ? { afar: true as const } : {}),
       })
       prev = undefined
@@ -353,9 +353,9 @@ export function rowsOf(lines: readonly Line[], opts: RowsOptions = {}): Row[] {
     const row: SayRow = {
       kind: 'say', seq: l.seq, at: l.at, time: timeOf(l.at),
       name: mine ? 'Você' : l.from.name,
-      ...(mine ? {} : { hue: hueOf(l.from.id) }),
+      ...(mine ? {} : { hue: hueOf(l.from.seat) }),
       role: ROLE_TEXT[role],
-      crown: !mine && (l.from.role === 'owner' || (opts.ownerId !== undefined && l.from.id === opts.ownerId)),
+      crown: !mine && (l.from.role === 'owner' || (opts.ownerId !== undefined && l.from.seat === opts.ownerId)),
       mine, to, body: l.body,
       ...(l.replyTo !== undefined ? { replyTo: l.replyTo, quote: quote(l.replyTo) } : {}),
       ...(l.files?.length ? { files: l.files.map((f, i) => viewFile(f, i + 1)) } : {}),
@@ -363,9 +363,9 @@ export function rowsOf(lines: readonly Line[], opts: RowsOptions = {}): Row[] {
       ...(l.reserved ? { reserved: true as const } : {}),
       ...(l.editedAt !== undefined ? { edited: true as const } : {}),
       ...(l.deletedAt !== undefined ? { deleted: true as const } : {}),
-      authorId: mine ? 'user' : l.from.id,
+      authorId: mine ? 'user' : l.from.seat,
       // A broadcast owner's message (it carries its target) is a round of its own: it never joins the one before under a header.
-      continued: l.target === undefined && prev !== undefined && prev.afar === (l.afar ? true : undefined) && prev.authorId === (mine ? 'user' : l.from.id) && prev.to.map(t => t.name).join('\u0000') === toKey,
+      continued: l.target === undefined && prev !== undefined && prev.afar === (l.afar ? true : undefined) && prev.authorId === (mine ? 'user' : l.from.seat) && prev.to.map(t => t.name).join('\u0000') === toKey,
     }
     rows.push(row)
     prev = row

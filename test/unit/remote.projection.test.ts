@@ -231,7 +231,7 @@ void readsFit
 
 function hostileLine(seq: number, o: Partial<Line> = {}): Line {
   const l: Line = {
-    seq, at: ISO, kind: 'message', from: { id: 'a1b2c3d4', name: 'conferente', role: 'member' }, body: `fala ${seq}`,
+    seq, at: ISO, kind: 'message', from: { seat: 'a1b2c3d4', id: 'a1b2c3d4', name: 'conferente', role: 'member' }, body: `fala ${seq}`,
     files: [{ name: 'foto.png', path: `C:/Users/${MARKER}/.tether/channels/c_1/files/foto.png`, size: 10, type: 'image/png' }],
     ...o,
   }
@@ -291,7 +291,7 @@ describe('the reads of an extension, by allow list', () => {
   })
 
   test('channels.page: a line the person said from afar keeps its mark (`afar: true`), and only as true', () => {
-    const at = (afar: unknown) => ({ seq: 1, at: ISO, kind: 'message', from: { id: 'user', name: 'Guga', role: 'moderator' }, body: 'oi', afar })
+    const at = (afar: unknown) => ({ seq: 1, at: ISO, kind: 'message', from: { seat: 'user', id: 'user', name: 'Guga', role: 'moderator' }, body: 'oi', afar })
     const page = channelsPage({ answer: { channel: { id: 'c_1' }, lines: [at(true), { ...at('yes'), seq: 2 }, { ...at(undefined), seq: 3 }], last: 3 }, limit: 10 })
     assert.deepEqual(page.lines.map((l) => l.afar), [true, undefined, undefined])
   })
@@ -334,7 +334,7 @@ describe('the reads of an extension, by allow list', () => {
       lines: [
         hostileLine(1),
         hostileLine(2, { body: 'x'.repeat(LINE_BODY_MAX + 10), files: undefined }),
-        hostileLine(3, { kind: 'notice', from: { id: 'tether', name: 'tether', role: 'system' }, body: 'entrou', event: { type: 'join', who: 'a1b2c3d4', by: 'user' }, files: undefined }),
+        hostileLine(3, { kind: 'notice', from: { seat: 'tether', id: 'tether', name: 'tether', role: 'system' }, body: 'entrou', event: { type: 'join', who: 'a1b2c3d4', by: 'user' }, files: undefined }),
         hostileLine(4, { kind: 'reaction' as Line['kind'], body: '' }),
       ],
       reactions: [{ seq: 1, tallies: [{ emoji: '👍', name: 'agree', by: [{ id: 'user', name: 'Guga' }], ...later() }] }],
@@ -427,7 +427,7 @@ describe('the reads of an extension, by allow list', () => {
     const body = `ok‮txt.exe‬ fim⁦x⁩ a​b‌‎‏⁠﻿ c‍d ${coder} ${flag}\nlinha 2`
     const answer = {
       channel: { id: 'c_1', name: 'obra', title: 'O‮bra' },
-      lines: [{ seq: 1, at: ISO, kind: 'message', from: { id: 'a1b2c3d4', name: 'con‮ferente', role: 'member' }, body, files: [{ name: 'a‮gpj.exe', size: 1, type: 'text/plain' }] }],
+      lines: [{ seq: 1, at: ISO, kind: 'message', from: { seat: 'a1b2c3d4', id: 'a1b2c3d4', name: 'con‮ferente', role: 'member' }, body, files: [{ name: 'a‮gpj.exe', size: 1, type: 'text/plain' }] }],
       reactions: [{ seq: 1, tallies: [{ emoji: `‮${coder}`, by: [] }] }], polls: [], last: 1,
     }
     const page = channelsPage({ answer, limit: PAGE_LINES_MAX })

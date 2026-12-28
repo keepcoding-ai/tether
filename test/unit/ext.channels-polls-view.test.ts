@@ -13,7 +13,7 @@ const person = (id: string, name: string) => ({ id, name })
 const pollLine = (seq: number, opts: { to?: string[]; options?: string[]; from?: string; closesInMs?: number } = {}): Line => {
   const options = opts.options ?? ['ok', 'não ok']
   return {
-    seq, at: AT, kind: 'poll', body: '', from: { id: opts.from ?? 'atrium', name: opts.from ?? 'atrium', role: 'member' },
+    seq, at: AT, kind: 'poll', body: '', from: { seat: opts.from ?? 'atrium', id: opts.from ?? 'atrium', name: opts.from ?? 'atrium', role: 'member' },
     poll: {
       type: opts.options ? 'choice' : 'ok', question: 'Posso subir a ata?', options,
       to: (opts.to ?? ['nic', 'bancada']).map((id) => person(id, id)), closesAt: new Date(NOW + (opts.closesInMs ?? 360_000)).toISOString(),
@@ -110,10 +110,10 @@ test('applyPoll: the opening, a vote and the close change the state; a late vote
   const l = pollLine(57)
   const st = open(l, {})
   assert.deepEqual(applyPoll(states, { line: l, poll: st.open! }), { seq: 57, what: 'open' })
-  const vote: Line = { seq: 58, at: AT, kind: 'vote', body: '', from: { id: 'nic', name: 'nic', role: 'member' }, vote: { poll: 57, option: 1 } }
+  const vote: Line = { seq: 58, at: AT, kind: 'vote', body: '', from: { seat: 'nic', id: 'nic', name: 'nic', role: 'member' }, vote: { poll: 57, option: 1 } }
   assert.deepEqual(applyPoll(states, { line: vote, poll: open(l, { nic: { option: 1 } }).open! }), { seq: 57, what: 'vote' })
   assert.equal(Object.keys(states.get(57)!.open!.votes).length, 1)
-  const close: Line = { seq: 59, at: AT, kind: 'notice', body: 'x', from: { id: 'tether', name: 'tether', role: 'system' }, event: { type: 'poll-close' }, result: closedBy('all-voted') }
+  const close: Line = { seq: 59, at: AT, kind: 'notice', body: 'x', from: { seat: 'tether', id: 'tether', name: 'tether', role: 'system' }, event: { type: 'poll-close' }, result: closedBy('all-voted') }
   assert.deepEqual(applyPoll(states, { line: close }), { seq: 57, what: 'close' })
   assert.ok(states.get(57)!.result)
   assert.equal(applyPoll(states, { line: vote, poll: open(l, {}).open! }), undefined)
@@ -122,11 +122,11 @@ test('applyPoll: the opening, a vote and the close change the state; a late vote
 
 test('the timeline: votes and the close are no hole (quiet) and the opening is a line', () => {
   const l = pollLine(5)
-  let t = applyPage(emptyTimeline(), { lines: [{ seq: 4, at: AT, kind: 'message', from: { id: 'a', name: 'a', role: 'member' }, body: 'oi' }], more: false, last: 4 }, false)
+  let t = applyPage(emptyTimeline(), { lines: [{ seq: 4, at: AT, kind: 'message', from: { seat: 'a', id: 'a', name: 'a', role: 'member' }, body: 'oi' }], more: false, last: 4 }, false)
   const r = applyLine(t, l, new Set())
   assert.deepEqual([r.added, r.gap], [true, false])
   t = r.timeline
-  const next: Line = { seq: 8, at: AT, kind: 'message', from: { id: 'a', name: 'a', role: 'member' }, body: 'depois' }
+  const next: Line = { seq: 8, at: AT, kind: 'message', from: { seat: 'a', id: 'a', name: 'a', role: 'member' }, body: 'depois' }
   assert.equal(applyLine(t, next, new Set([6, 7])).gap, false, 'two votes between: no hole')
   assert.equal(applyLine(t, next, new Set([6])).gap, true)
 })
@@ -140,8 +140,8 @@ test('rowsOf: a poll is a row of its own with its author and question', () => {
 
 test('classify: the opening of a poll by an agent is news; the person\'s own is not; votes and the close never are', () => {
   assert.equal(classify(pollLine(5), 'Guga'), 'plain')
-  assert.equal(classify({ ...pollLine(6), from: { id: 'user', name: 'Guga', role: 'moderator' } }, 'Guga'), undefined)
-  assert.equal(classify({ seq: 7, at: AT, kind: 'vote', body: '', from: { id: 'a', name: 'a', role: 'member' }, vote: { poll: 5, option: 1 } }, 'Guga'), undefined)
+  assert.equal(classify({ ...pollLine(6), from: { seat: 'user', id: 'user', name: 'Guga', role: 'moderator' } }, 'Guga'), undefined)
+  assert.equal(classify({ seq: 7, at: AT, kind: 'vote', body: '', from: { seat: 'a', id: 'a', name: 'a', role: 'member' }, vote: { poll: 5, option: 1 } }, 'Guga'), undefined)
 })
 
 test('refusals and the "não ok"', () => {

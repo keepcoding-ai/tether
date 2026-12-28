@@ -37,9 +37,9 @@ test('seen: at the end, up to the line before the first covered new row; nothing
 
 const at = (h: number, m = 0): string => new Date(2026, 10, 23, h, m).toISOString()
 const say = (seq: number, id: string, name: string, role: 'owner' | 'member' | 'moderator', body: string, extra: Partial<Line> = {}): Line =>
-  ({ seq, at: at(14, seq), kind: 'message', from: { id, name, role }, body, ...extra })
+  ({ seq, at: at(14, seq), kind: 'message', from: { seat: id, id, name, role }, body, ...extra })
 const notice = (seq: number, type: NonNullable<Line['event']>['type'], body: string): Line =>
-  ({ seq, at: at(14, seq), kind: 'notice', from: { id: 'tether', name: 'tether', role: 'system' }, body, event: { type } })
+  ({ seq, at: at(14, seq), kind: 'notice', from: { seat: 'tether', id: 'tether', name: 'tether', role: 'system' }, body, event: { type } })
 
 const summary = (extra: Partial<ChannelSummary> = {}): ChannelSummary => ({
   id: 'c1', name: 'obra', title: 'Obra', owner: { kind: 'agent', id: 'a1', name: 'Atrium' }, members: 3, seenByUser: 0, createdAt: at(13), ...extra,

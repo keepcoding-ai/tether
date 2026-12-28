@@ -261,23 +261,23 @@ describe('channels: beings as members', () => {
 
   test('three isolated beings talk in a channel one of them made', async () => {
     const made = await does(bia, 'create', { name: 'noite', members: ['Caio', davi.id] })
-    assert.deepEqual(made.joined, [{ id: caio.id, name: 'caio' }, { id: davi.id, name: 'davi' }])
+    assert.deepEqual(made.joined, [{ id: caio.id, name: 'Caio' }, { id: davi.id, name: 'Davi' }])
     assert.deepEqual(ch.store.get(made.channel.id)!.owner, { kind: 'agent', id: bia.id, name: 'Bia Luz' })
     const entered = toldTo(caio).find((e) => e.body!.startsWith('você entrou'))!
     assert.match(entered.body!, /você entrou em #noite.*por Bia Luz.*channels\.say/s)
     assert.doesNotMatch(entered.body!, /mcp__/)
 
-    const said = await does(bia, 'say', { canal: 'noite', text: `olhem ${LINK}`, to: ['caio'] })
+    const said = await does(bia, 'say', { canal: 'noite', text: `olhem ${LINK}`, to: ['Caio'] })
     assert.deepEqual(said.delivered.map((d: { state: string }) => d.state), ['inside', 'inside'])
     for (const who of [caio, davi]) {
       const [e] = speechesTo(who)
       assert.equal(e!.body, `olhem ${LINK}`)
-      assert.deepEqual(e!.from, { name: 'Bia Luz', id: bia.id, role: 'member' })
+      assert.deepEqual(e!.from, { type: 'agent', id: bia.id, name: 'Bia Luz', role: 'member', being: bia.id })
       assert.deepEqual(e!.target, { kind: 'channel', id: made.channel.id })
       assert.deepEqual(e!.open, { tool: 'run', args: { id: 'channels.read', input: { canal: made.channel.id } } })
       assert.equal(e!.data!.room, 'noite')
       assert.equal(e!.data!.ref, `noite#${said.seq}`)
-      assert.equal(e!.data!.to, 'caio')
+      assert.equal(e!.data!.to, 'Caio')
     }
     assert.equal(speechesTo(bia).length, 0, 'what it said does not come back')
 

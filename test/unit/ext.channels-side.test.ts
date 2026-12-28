@@ -12,9 +12,9 @@ interface Views { View: new () => View; mountEmbed(place: FakeElement, channelId
 
 const CHANNEL = 'c_1'
 const AT = '2026-01-01T00:00:00.000Z'
-const ANA = { id: 'a1', name: 'ana', role: 'member' }
-const CHEF = { id: 'a2', name: 'chefe', role: 'owner' }
-const PERSON = { id: 'user', name: 'usuário', role: 'moderator' }
+const ANA = { seat: 'a1', id: 'a1', name: 'ana', role: 'member' }
+const CHEF = { seat: 'a2', id: 'a2', name: 'chefe', role: 'owner' }
+const PERSON = { seat: 'user', id: 'user', name: 'usuário', role: 'moderator' }
 const poll = { type: 'ok', question: 'Pode?', options: ['ok', 'não ok'], to: [{ id: 'a1', name: 'ana' }], closesAt: '2099-01-01T00:00:00.000Z' }
 
 const channel = { id: CHANNEL, name: 'obra', title: 'Obra', owner: { kind: 'user' }, members: 2, seenByUser: 9, createdAt: AT }

@@ -6,8 +6,8 @@ import { applyLine, applyPage, emptyTimeline } from '../../extensions/channels/r
 import { applyReaction, FIVE, minesOf, pillAria, pillsOf, pillTitle, refusalText, whoText } from '../../extensions/channels/renderer/reactions.ts'
 
 const react = (seq: number, target: number, emoji: string, op: 'add' | 'remove', id: string, name: string): Line =>
-  ({ seq, at: '2026-11-24T10:00:00.000Z', kind: 'reaction', from: { id, name, role: id === 'user' ? 'moderator' : 'member' }, body: '', react: { seq: target, emoji, op } })
-const msg = (seq: number): Line => ({ seq, at: '2026-11-24T10:00:00.000Z', kind: 'message', from: { id: 'a1', name: 'nic', role: 'member' }, body: 'x' })
+  ({ seq, at: '2026-11-24T10:00:00.000Z', kind: 'reaction', from: { seat: id, id, name, role: id === 'user' ? 'moderator' : 'member' }, body: '', react: { seq: target, emoji, op } })
+const msg = (seq: number): Line => ({ seq, at: '2026-11-24T10:00:00.000Z', kind: 'message', from: { seat: 'a1', id: 'a1', name: 'nic', role: 'member' }, body: 'x' })
 
 test('applyReaction: add, a repeated add, remove, remove without add', () => {
   let t = applyReaction(undefined, react(5, 3, '👍', 'add', 'a1', 'nic'))

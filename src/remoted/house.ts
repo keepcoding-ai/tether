@@ -528,7 +528,7 @@ export class House {
     const p = recOf(payload)
     const line = recOf(p.line)
     const from = recOf(line.from)
-    if (from.id === 'user' || from.role === 'moderator' || from.role === 'system') return
+    if (from.seat === 'user' || from.role === 'moderator' || from.role === 'system') return
     let kind: PushKind
     if (event === 'poll') {
       if (line.kind !== 'poll') return

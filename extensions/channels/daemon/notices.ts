@@ -11,6 +11,8 @@ export const claudeToolName = (verb: string): string => `mcp__${DOOR_MCP_SERVER}
 
 /** The sender of every notice of the channels. */
 export const SYSTEM_FROM = { name: 'tether', id: 'tether', role: 'system' } as const
+/** The same sender, as a line of the record keeps it. */
+export const SYSTEM_LINE_FROM = { ...SYSTEM_FROM, seat: 'tether' } as const
 
 /** The moderator's default name (setting `extensions.channels.moderatorName`). */
 export const MODERATOR_NAME = 'usuário'

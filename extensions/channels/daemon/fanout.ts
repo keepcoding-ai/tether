@@ -69,7 +69,7 @@ import {
   nextPollDeadline, nextReactionDue, reactionNoticeDelay, reactionWaits, numberedOptions, oneLine, openPolls, owesRequest, parseReaction, parseVoteOption, POLL_QUESTION_MAX, POLL_REASON_MAX,
   POLL_TIMEOUT_DEFAULT_MS, POLL_TIMEOUT_MAX_MS, POLL_TIMEOUT_MIN_MS, POLL_VOTE_CHANGES, pollOpenRefusal, pollOptions, pollResult, pollResultText, reactionKey,
   giveRefusal, reactionLimit, reactionRide, reactRefusal, REACTION_WINDOW, REACTIONS_PER_MINUTE, renameRefusal, reopenRefusal, roleIn, sayRefusal, slugOf, sumReactions, tallyText, USER,
-  type AgentId, type Channel, type ChannelId, type Line, type LineEventType, type Member, type OpenPoll, type PollClosedBy, type PollMissingWhy, type PollPerson,
+  type AgentId, type Channel, type ChannelId, type Line, type LineEventType, type LineFrom, type Member, type OpenPoll, type PollClosedBy, type PollMissingWhy, type PollPerson,
   type PollResult, type Reaction, type ReactionRide, type Who,
   broadcastSayRefusal, isBroadcast, isBroadcastAuthor, lineVisibleTo, type BroadcastTarget, type TargetFrom, type TargetState,
 } from '../rules.ts'
@@ -81,17 +81,17 @@ import { TAIL_LINES, type ChannelStore, type NewLine, type StoreError } from './
 import {
   clockText, closedLine, createdLine, createdNotice, deletedLine, DESK_JOINER, pinnedLine, unpinnedLine, deskClosedLine, deskCreatedLine, deskRenamedLine, deskReopenedLine, editedLine, forgottenLine,
   AFAR_MARK, addCites, joinedLine, joinedNotice, leftLine, mergedNotice, MODERATOR_NAME, mutedLine, mutedNotice, ownerChangedLine, ownerEndedLine,
-  interruptedLine, quietLine, unquietLine, removedLine, removedNotice, renamedLine, reopenedLine, returnNotice, SYSTEM_FROM, unmutedLine, unmutedNotice, withReplyHint, withVoteHint, type DeskClosedWhy, type Tally,
+  interruptedLine, quietLine, unquietLine, removedLine, removedNotice, renamedLine, reopenedLine, returnNotice, SYSTEM_FROM, SYSTEM_LINE_FROM, unmutedLine, unmutedNotice, withReplyHint, withVoteHint, type DeskClosedWhy, type Tally,
   deafenedNotice, gapText, reactionNotice, undeafenedNotice, reservedLine, unreservedLine, sharedLine, sharedMoreNotice,
   roundSummaryText, withBroadcastHint,
 } from './notices.ts'
-import { beingIsThere, hasPersonsPower, isBeingId, knownBeingName, markBeing, readableBeingId } from './beings.ts'
+import { beingIsThere, hasPersonsPower, identityOf, isBeingId, knownBeingName, markBeing, readableBeingId } from './beings.ts'
 
 /** What the fan-out uses of the daemon API (`desks` tells a sleeping desk from a stopped process; without it, "parado"). */
 /** The channels' events go only to the person's clients (app, remote): what was said is hers, never every pipe's (a cli, a test). */
 export const TO_PERSON = { to: 'person' } as const
 
-export type ChannelsApi = Pick<TetherDaemon, 'slots' | 'delivery' | 'attention' | 'events' | 'settings' | 'log'> & Partial<Pick<TetherDaemon, 'desks' | 'objects' | 'reach'>>
+export type ChannelsApi = Pick<TetherDaemon, 'slots' | 'delivery' | 'attention' | 'events' | 'settings' | 'log'> & Partial<Pick<TetherDaemon, 'desks' | 'objects' | 'reach' | 'users'>>
 
 /** At most this many broadcast targets of the whole tether woken by the waves and not put back to sleep yet. */
 export const WAKE_CAP = 8
@@ -507,6 +507,8 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
   /** When this tetherd opened the record: a deadline before it passed while the tether was down. */
   const bootAt = clock.now()
   const moderatorName = (): string => {
+    const known = identityOf(api, USER)?.name
+    if (known) return known
     const v = api.settings.get<string>(MODERATOR_NAME_KEY)
     return typeof v === 'string' && v.trim() ? v.trim() : MODERATOR_NAME
   }
@@ -516,7 +518,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
     if (who === USER) return moderatorName()
     const s = slotOf(who)
     if (s) return slotTitle(s)
-    const known = isBeingId(who) ? knownBeingName(api, who) : undefined
+    const known = isBeingId(who) ? identityOf(api, who)?.name ?? knownBeingName(api, who) : undefined
     if (known) return known
     for (const ch of store.channelsOf(who)) { const m = ch.members[who]; if (m) return m.name }
     return isBeingId(who) ? readableBeingId(who) : who
@@ -581,7 +583,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
     if (line.kind === 'notice') return { kind: 'notice', ...roomOf(ch), from: { ...SYSTEM_FROM }, body: line.body, ref }
     const msg: DeliveryMessage = {
       kind: 'message', ...roomOf(ch), body: withReplyHint(withFiles(line.body, line.files), ch.name, path, tools), ref,
-      from: { name: line.from.name, id: line.from.id, role: deliveryRoleOf(line.from.role) },
+      from: { name: line.from.name, id: line.from.seat, role: deliveryRoleOf(line.from.role) },
     }
     if (line.to?.length) msg.to = line.to
     if (line.replyTo !== undefined) msg.inReplyTo = `${ch.name}#${line.replyTo}`
@@ -593,7 +595,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
   /** The speech's envelope with what other extensions add for this agent. */
   async function withEdits(agent: AgentId, line: Line, msg: DeliveryMessage, tools: boolean): Promise<DeliveryMessage> {
     if (line.kind === 'message') for (const edit of speechEdits) {
-      try { msg.body = await edit({ agent, from: line.from.id, body: msg.body, tools }) } catch (e) { api.log(`${msg.ref}: a nota para ${agent} não foi feita: ${(e as Error).message}`) }
+      try { msg.body = await edit({ agent, from: line.from.seat, body: msg.body, tools }) } catch (e) { api.log(`${msg.ref}: a nota para ${agent} não foi feita: ${(e as Error).message}`) }
     }
     return msg
   }
@@ -874,7 +876,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
     const written = await store.append(ch.id, line)
     api.events.emit('line', { channelId: ch.id, room: ch.name, line: written } satisfies LineEvent, TO_PERSON)
     // Who spoke is no longer at what it was doing.
-    if (written.kind !== 'notice') doing.set(ch.id, written.from.id, written.from.name, null)
+    if (written.kind !== 'notice') doing.set(ch.id, written.from.seat, written.from.name, null)
     return written
   }
   const emitChannel = (ch: Channel): void => {
@@ -885,7 +887,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
   const afarText = (body: string): string => body.replace(/^([^\n]*?)(\.?)(\n|$)/, `$1${AFAR_MARK}$2$3`)
   const notice = (ch: Channel, body: string, type: LineEventType, who?: AgentId, by?: Who, afar?: FromAfar): Promise<Line> =>
     append(ch, {
-      kind: 'notice', from: { ...SYSTEM_FROM }, body: afar?.fromAfar === true ? afarText(body) : body,
+      kind: 'notice', from: { ...SYSTEM_LINE_FROM }, body: afar?.fromAfar === true ? afarText(body) : body,
       event: { type, ...(who !== undefined ? { who } : {}), ...(by !== undefined ? { by } : {}) },
       ...(afar?.fromAfar === true ? { afar: true as const } : {}),
     })
@@ -1314,7 +1316,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
       }
       const ids = Object.keys(round.members)
       const line = await append(ch, {
-        kind: 'notice', from: { ...SYSTEM_FROM }, body: roundSummaryText(ch.name, seq, replies),
+        kind: 'notice', from: { ...SYSTEM_LINE_FROM }, body: roundSummaryText(ch.name, seq, replies),
         event: { type: 'round-close' }, round: { seq }, target: { ids },
       })
       const personal = new Map(ids.map((a) => [a, roundSummaryText(ch.name, seq, replies.filter((r) => r.agent !== a))]))
@@ -1331,7 +1333,13 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
 
   const personOf = (who: Who): PollPerson => ({ id: who, name: nameOf(who) })
   /** Whom the act is recorded as: the agent that did it with the person's power, else `who`. Who may do it is asked of `who`. */
-  const authorOf = (who: Who, act?: ActVia): PollPerson => act?.by ?? personOf(who)
+  const authorOf = (who: Who, act?: ActVia): PollPerson =>
+    act?.by ? { id: act.by.id, name: (isBeingId(act.by.id) ? identityOf(api, act.by.id)?.name : undefined) ?? act.by.name } : personOf(who)
+  /** `who` (by its seat) as the author of a line: who it is goes written with what it says. */
+  const speaking = (who: PollPerson, ch: Channel): LineFrom => {
+    const user = identityOf(api, who.id)
+    return { ...(user ? { type: user.type } : {}), id: user?.id ?? who.id, name: who.name, role: roleIn(who.id, ch) ?? 'member', seat: who.id }
+  }
   /** Whom the lines of an act leave out: the agent that did it; the person is no member. */
   const speakerOf = (author: PollPerson): AgentId | undefined => (author.id === USER ? undefined : author.id)
   /** The `by` of a member that `author` put in. */
@@ -1388,7 +1396,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
     const result = pollResult(ch, p, how, missingWhy)
     const text = pollResultText(ch.name, result)
     const line = await store.append(ch.id, {
-      kind: 'notice', from: { ...SYSTEM_FROM }, body: afar?.fromAfar === true ? afarText(text) : text,
+      kind: 'notice', from: { ...SYSTEM_LINE_FROM }, body: afar?.fromAfar === true ? afarText(text) : text,
       event: { type: 'poll-close', ...(how.closer ? { by: how.closer.id } : {}) }, result,
       ...(afar?.fromAfar === true ? { afar: true as const } : {}),
     })
@@ -1736,7 +1744,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         if (!isMember(ch, input.to)) return fail('not-member')
         const out = outOf(ch, input.to)
         if (out) return fail(out)
-        const line = await append(ch, { kind: 'message', from: { id: 'tether', name: 'tether', role: 'system' }, body: input.body, to: [nameOf(input.to)] })
+        const line = await append(ch, { kind: 'message', from: { ...SYSTEM_LINE_FROM }, body: input.body, to: [nameOf(input.to)] })
         const receipt = await deliverLine(input.to, ch, line)
         return { ok: true as const, line, receipt }
       })
@@ -1756,7 +1764,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
           const out = outOf(ch, to)
           if (out) return fail(out)
         }
-        const line = await append(ch, { kind: 'message', from: { id: 'tether', name: 'tether', role: 'system' }, body: input.body, ...(to !== undefined ? { to: [nameOf(to)] } : {}) })
+        const line = await append(ch, { kind: 'message', from: { ...SYSTEM_LINE_FROM }, body: input.body, ...(to !== undefined ? { to: [nameOf(to)] } : {}) })
         if (to === undefined) return { ok: true as const, line }
         return { ok: true as const, line, receipt: await deliverLine(to, ch, line, undefined, input.forAgent) }
       })
@@ -1797,7 +1805,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
     const owner = agentOwnerOf(ch)
     const line = await append(ch, {
       ...(files.length ? { files } : {}),
-      kind: 'message', from: { id: who, name: nameOf(who), role: roleIn(who, ch) ?? 'member' }, body: input.body,
+      kind: 'message', from: speaking(personOf(who), ch), body: input.body,
       ...(input.replyTo !== undefined ? { replyTo: input.replyTo } : {}),
       ...(input.fromAfar === true ? { afar: true as const } : {}),
       ...(cast
@@ -1868,10 +1876,9 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         const stored = sources.length ? await storeFiles(store.filesDir(ch.id), sources, undefined, { fromAfar: input.fromAfar === true }) : undefined
         if (stored && !stored.ok) return { ok: false as const, error: stored.error, file: stored.file }
         const files = stored?.ok ? stored.files : []
-        const role = roleIn(who, ch)!
         const line = await append(ch, {
           ...(files.length ? { files } : {}),
-          kind: 'message', from: { id: who, name: nameOf(who), role }, body: input.body,
+          kind: 'message', from: speaking(personOf(who), ch), body: input.body,
           ...(input.to?.length ? { to: [...input.to] } : {}), ...(input.replyTo !== undefined ? { replyTo: input.replyTo } : {}),
           ...(input.fromAfar === true ? { afar: true as const } : {}),
           ...(ch.reserved ? { reserved: true as const } : {}),
@@ -1922,12 +1929,12 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         rates.set(rateKey, recent)
         // A line of its own: no fan-out, no `line` event. The index changes only to arm the wait of the speech's author.
         const line = await store.append(id, {
-          kind: 'reaction', from: { ...by, role: roleIn(by.id, ch) ?? 'member' }, body: '',
+          kind: 'reaction', from: speaking(by, ch), body: '',
           react: { seq: input.seq, emoji: reaction.emoji, op },
         })
         api.events.emit('reaction', { channelId: id, room: ch.name, line } satisfies ReactionEvent, TO_PERSON)
         const delay = op === 'add' ? reactionNoticeDelay(reaction.name) : undefined
-        const author = target.from.id
+        const author = target.from.seat
         // A being has no turn to protect: a reaction that asks for a notice is told at once.
         if (delay !== undefined && author !== by.id && isBeingId(author)) await tellReactions(ch, author)
         else if (delay !== undefined && author !== by.id && isMember(ch, author)) {
@@ -1967,7 +1974,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
           if (input.body === target.body) return { ok: true as const, changed: false, target }
         }
         const line = await append(ch, {
-          kind: 'notice', from: { ...SYSTEM_FROM }, body: op === 'edit' ? editedLine(author.name, input.seq) : deletedLine(author.name, input.seq),
+          kind: 'notice', from: { ...SYSTEM_LINE_FROM }, body: op === 'edit' ? editedLine(author.name, input.seq) : deletedLine(author.name, input.seq),
           event: { type: op, by: author.id }, amend: { seq: input.seq, ...(op === 'edit' ? { body: input.body! } : {}) },
         })
         if (op === 'delete' && ch.pins?.includes(input.seq)) await store.setPinned(id, input.seq, false)
@@ -1989,7 +1996,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         if (!set.ok) return set
         const author = authorOf(who, opts)
         const line = await append(ch, {
-          kind: 'notice', from: { ...SYSTEM_FROM }, body: on ? pinnedLine(author.name, seq) : unpinnedLine(author.name, seq),
+          kind: 'notice', from: { ...SYSTEM_LINE_FROM }, body: on ? pinnedLine(author.name, seq) : unpinnedLine(author.name, seq),
           event: { type: on ? 'pin' : 'unpin', by: author.id }, pin: { seq },
         })
         await fanout(ch, line, speakerOf(author))
@@ -2036,7 +2043,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         if (called.length === 0) return fail('nobody-called')
         recent.push(now)
         const spec = { ...kind, question, to: called.map(personOf), closesAt: new Date(now + timeout).toISOString() }
-        const line = await store.append(id, { kind: 'poll', from: { ...author, role: roleIn(author.id, ch) ?? 'member' }, body: '', poll: spec, ...(input.fromAfar === true ? { afar: true as const } : {}), ...(cast ? { target: cast, ...(input.mode === 'open' ? { mode: 'open' as const } : {}) } : {}) })
+        const line = await store.append(id, { kind: 'poll', from: speaking(author, ch), body: '', poll: spec, ...(input.fromAfar === true ? { afar: true as const } : {}), ...(cast ? { target: cast, ...(input.mode === 'open' ? { mode: 'open' as const } : {}) } : {}) })
         const poll: OpenPoll = { ...spec, seq: line.seq, author, votes: {}, ...(input.fromAfar === true ? { afar: true as const } : {}) }
         await store.openPoll(id, poll)
         if (cast) await book.open(id, newRound({ seq: line.seq, kind: 'poll', author: author.id, mode: input.mode === 'open' ? 'open' : 'closed', openedAt: isoNow(), closesAt: spec.closesAt, targets: spec.to.filter((t) => t.id !== USER).map((t) => ({ id: t.id, name: t.name })) }))
@@ -2069,7 +2076,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         if (prev && prev.option === option && prev.reason === reason) return { ok: true as const, changed: false, option, poll: p }
         if (prev && (p.changes?.[who] ?? 0) >= POLL_VOTE_CHANGES) return fail('slow-down')
         const line = await store.append(id, {
-          kind: 'vote', from: { id: who, name: nameOf(who), role: roleIn(who, ch) ?? 'member' }, body: '',
+          kind: 'vote', from: speaking(personOf(who), ch), body: '',
           vote: { poll: p.seq, option, ...(reason !== undefined ? { reason } : {}) },
         })
         await store.setVote(id, p.seq, who, { option, ...(reason !== undefined ? { reason } : {}), at: line.at, name: nameOf(who) }, prev !== undefined)
@@ -2315,7 +2322,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         }
         // After the windows closed: only who hears sees the line. Nothing is delivered (decision 5: no notice going in).
         const line = await append(ch, {
-          kind: 'notice', from: { ...SYSTEM_FROM }, body: reservedLine(ch.name, moderatorName(), ch.reserved!.heard.map(nameOf), author.id === USER ? undefined : author.name),
+          kind: 'notice', from: { ...SYSTEM_LINE_FROM }, body: reservedLine(ch.name, moderatorName(), ch.reserved!.heard.map(nameOf), author.id === USER ? undefined : author.name),
           event: { type: 'reserve', by: author.id }, reserved: true,
         })
         emitChannel(ch)
@@ -2356,7 +2363,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         const done = await store.share(id, agent, lo, hi, author.id)
         if (!done.ok) return done
         const line = await append(ch, {
-          kind: 'notice', from: { ...SYSTEM_FROM }, body: sharedLine(author.name, nameOf(agent), lo, hi),
+          kind: 'notice', from: { ...SYSTEM_LINE_FROM }, body: sharedLine(author.name, nameOf(agent), lo, hi),
           event: { type: 'share', who: agent, by: author.id }, ...(ch.reserved ? { reserved: true as const } : {}),
         })
         emitChannel(ch)

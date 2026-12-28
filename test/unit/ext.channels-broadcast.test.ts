@@ -110,9 +110,9 @@ describe('broadcast: the pure parts', () => {
     assert.equal(broadcastSayRefusal('T', ch, false), 'broadcast-not-asked')
     assert.equal(broadcastSayRefusal('T', ch, true), undefined)
     assert.equal(broadcastSayRefusal('T', { ...ch, closed: { at: 'x', by: USER } } as Channel, true), 'closed')
-    const said: Line = { seq: 2, at: '', kind: 'message', from: { id: 'O', name: 'dono', role: 'owner' }, body: 'q', target: { ids: ['T'] } }
-    const other: Line = { seq: 3, at: '', kind: 'message', from: { id: 'U', name: 'u', role: 'member' }, body: 'r', replyTo: 2 }
-    const mine: Line = { seq: 4, at: '', kind: 'message', from: { id: 'T', name: 't', role: 'member' }, body: 'r', replyTo: 2 }
+    const said: Line = { seq: 2, at: '', kind: 'message', from: { seat: 'O', id: 'O', name: 'dono', role: 'owner' }, body: 'q', target: { ids: ['T'] } }
+    const other: Line = { seq: 3, at: '', kind: 'message', from: { seat: 'U', id: 'U', name: 'u', role: 'member' }, body: 'r', replyTo: 2 }
+    const mine: Line = { seq: 4, at: '', kind: 'message', from: { seat: 'T', id: 'T', name: 't', role: 'member' }, body: 'r', replyTo: 2 }
     assert.equal(broadcastSees('T', said), true)
     assert.equal(broadcastSees('T', other), false, 'another member\'s reply: never')
     assert.equal(broadcastSees('T', mine), true)
@@ -466,8 +466,8 @@ describe('broadcast: the fan-out over the real store', () => {
 
   test('old lines still read: a `{}` spec comes back as written, and so does a single `from`', async () => {
     const at = new Date(nowMs).toISOString()
-    const old = await store.append(bc, { at, kind: 'message', from: { id: 'O', name: 'dono', role: 'owner' }, body: 'antiga', target: { ids: ['B', 'S'], spec: {} } } as never)
-    const single = await store.append(bc, { at, kind: 'message', from: { id: 'O', name: 'dono', role: 'owner' }, body: 'antiga', target: { ids: ['B'], spec: { from: { seq: old.seq, replied: true } } } } as never)
+    const old = await store.append(bc, { at, kind: 'message', from: { seat: 'O', id: 'O', name: 'dono', role: 'owner' }, body: 'antiga', target: { ids: ['B', 'S'], spec: {} } } as never)
+    const single = await store.append(bc, { at, kind: 'message', from: { seat: 'O', id: 'O', name: 'dono', role: 'owner' }, body: 'antiga', target: { ids: ['B'], spec: { from: { seq: old.seq, replied: true } } } } as never)
     const lines = await store.history(bc)
     assert.deepEqual(lines.find((l) => l.seq === old.seq)?.target, { ids: ['B', 'S'], spec: {} }, 'no default is written into the past')
     assert.deepEqual(lines.find((l) => l.seq === single.seq)?.target?.spec, { from: { seq: old.seq, replied: true } })

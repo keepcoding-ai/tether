@@ -46,7 +46,7 @@ const channel = (): object => ({
   id: CHANNEL, name: 'obra', title: 'Obra', owner: roomOwner, members: members.length, seenByUser: 9, createdAt: '2026-01-01T00:00:00.000Z',
   ...(closed ? { closed: { at: '2026-01-01T00:00:00.000Z' } } : {}),
 })
-const who = { id: 'a1', name: 'ana', role: 'member' }
+const who = { seat: 'a1', id: 'a1', name: 'ana', role: 'member' }
 const poll = {
   type: 'ok', question: 'Pode?', options: ['ok', 'não ok'], to: [{ id: 'user', name: 'usuário' }], closesAt: '2099-01-01T00:00:00.000Z',
 }

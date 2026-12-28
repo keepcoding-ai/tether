@@ -157,7 +157,7 @@ describe('channels: a member follows its tab', () => {
 })
 
 describe('channels: the pane renames the lines it holds', () => {
-  const l = (seq: number, id: string, name: string): Line => ({ seq, at: 't', kind: 'message', from: { id, name, role: 'member' }, body: `b${seq}` })
+  const l = (seq: number, id: string, name: string): Line => ({ seq, at: 't', kind: 'message', from: { seat: id, id, name, role: 'member' }, body: `b${seq}` })
   test('a member takes the name of now; a stranger and an unchanged timeline stay as they are', () => {
     const t = { lines: [l(1, 'B', 'guga-dev'), l(2, 'Z', 'zulu'), l(3, 'A', 'alfa')], more: false, last: 3 }
     const out = renamedTimeline(t, [{ id: 'A', name: 'alfa' }, { id: 'B', name: 'crossroads-dev' }])

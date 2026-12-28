@@ -442,7 +442,7 @@ test('channel pane: reactions by keyboard (arrows, 1-5, R, picker, menu key, pal
     const old = await ch.say(a, lid, { body: 'a fala antiga' })
     assert.ok(old.ok)
     for (let i = 0; i < 120; i++) {
-      await ch.store.append(lid, { kind: 'reaction', from: { id: a, name: nameA, role: 'member' }, body: '', react: { seq: old.line.seq, emoji: '👀', op: 'add' } })
+      await ch.store.append(lid, { kind: 'reaction', from: { seat: a, id: a, name: nameA, role: 'member' }, body: '', react: { seq: old.line.seq, emoji: '👀', op: 'add' } })
     }
     assert.ok((await ch.say(a, lid, { body: 'a fala recente' })).ok)
     await page.evaluate(([i, n]) => window.__tether.ext.channels.open(i!, n), [lid, 'longa'] as const)
