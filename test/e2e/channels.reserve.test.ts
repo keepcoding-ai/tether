@@ -245,6 +245,9 @@ test('channels reserve: the secret reaches only who hears, marked reserved; who 
   assert.ok(first.ok, JSON.stringify(first))
   const CH = first.data.channel.id as string
   await rig.waitFor('B and C hear the line before', () => rig.notes(B).some((n) => n.content === 'linha de antes') && rig.notes(C).some((n) => n.content === 'linha de antes'))
+
+  // ---- only the owner commands: the person takes A's channel first ----
+  await rig.ask('give', { channel: CH, to: 'user' })
   await sleep(SETTLE_MS)
 
   // ---- the person reserves with B: nothing delivered to anyone ----

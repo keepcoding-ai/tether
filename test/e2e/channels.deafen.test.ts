@@ -244,6 +244,9 @@ test('channels deafen: out, B gets nothing of what is said and cannot speak; bac
   const CH = first.data.channel.id as string
   await rig.waitFor('B hears the line before', () => rig.notes(B).some((n) => n.content === 'linha de antes'))
 
+  // ---- only the owner commands: the person takes A's channel first ----
+  await rig.ask('give', { channel: CH, to: 'user' })
+
   // ---- the person deafens B: one notice, and from then on nothing ----
   const out = await rig.ask('deafen', { channel: CH, agent: B })
   assert.equal(out.already, false)
