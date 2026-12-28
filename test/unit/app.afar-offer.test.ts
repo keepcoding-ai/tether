@@ -59,11 +59,11 @@ describe('afar: who reads the rule', () => {
   test('a command that is not offered is not listed, and neither its key nor its button runs it', async () => {
     ran = []
     const r = new CommandRegistry(() => ({}) as CommandContext)
-    r.register(command('desk.new'), command('desk.next'))
-    assert.deepEqual(r.available().map(c => c.id), ['desk.new', 'desk.next'])
+    r.register(command('desk.new-before'), command('desk.next'))
+    assert.deepEqual(r.available().map(c => c.id), ['desk.new-before', 'desk.next'])
     goAfar()
     assert.deepEqual(r.available().map(c => c.id), ['desk.next'])
-    assert.equal(await r.run('desk.new', 'key'), 'unavailable')
+    assert.equal(await r.run('desk.new-before', 'key'), 'unavailable')
     assert.equal(await r.run('desk.next', 'key'), 'ran')
     assert.deepEqual(ran, ['desk.next'])
   })
