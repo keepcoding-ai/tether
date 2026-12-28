@@ -527,8 +527,8 @@ export interface PageLine {
   seq: number
   at: string
   kind: 'message' | 'notice' | 'poll'
-  /** `id`: the internal address of who spoke (the line's `seat`), what the screen compares and colours by. */
-  from: { id: string; name: string; role: (typeof ROLES)[number] }
+  /** `id`: the internal address of who spoke (the line's `seat`), what the screen compares and colours by; `userId`: who it is. */
+  from: { id: string; name: string; role: (typeof ROLES)[number] } & Partial<UserRef>
   body: string
   cut?: true
   to?: string[]
@@ -558,14 +558,16 @@ export interface ChannelPage {
   last: number
   /** The cursor of the page before this one (`{ channel, before }`); absent at the start of the channel. */
   before?: number
-  /** Who is in the channel now (agents; the person is in every one), in the order they joined, at most PAGE_MEMBERS_MAX. */
+  /** Who is in the channel now, in tetherd's order: at most PAGE_MEMBERS_MAX agents, and the person (`user`), who counts in neither. */
   members: PageMember[]
-  /** How many members were left out of `members`. */
+  /** How many agents were left out of `members`. */
   membersMore?: number
   /** The person's name in the channels: a line whose `to` holds it is for her. */
   moderator: { name: string }
 }
-export interface PageMember { id: string; name: string; muted?: true }
+export interface PageMember extends Partial<UserRef> { id: string; name: string; muted?: true }
+/** Who somebody of a room is, by its identity: both, or none (a tetherd that does not say it). */
+export interface UserRef { type: (typeof USER_TYPES)[number]; userId: string }
 
 /** The `history` answer of tetherd (extensions/channels/daemon/requests.ts), with what the portal asked: unknown JSON. */
 export interface PageSource {
@@ -574,6 +576,15 @@ export interface PageSource {
   limit: number
   /** The person's home folder: it becomes `~` in the channel's title (regencyTree's rule). */
   home?: string
+}
+
+/** Characters of the id of a user (extensions and beings declare at most this). */
+export const USER_ID_MAX = 80
+const USER_TYPES = ['human', 'soul', 'agent'] as const
+function userRef(type: unknown, id: unknown): Partial<UserRef> {
+  const t = oneOf(type, USER_TYPES)
+  const userId = line(id, USER_ID_MAX)
+  return t && userId ? { type: t, userId } : {}
 }
 
 const person = (v: unknown): Person => { const p = rec(v); return { id: whoOf(p.id), name: name64(p.name) } }
@@ -603,7 +614,7 @@ function pageLine(v: unknown): PageLine | undefined {
     ? arr(l.files, 32).map((f0): PageFile => { const f = rec(f0); return { name: line(f.name, 128), size: int(f.size) ?? 0, type: typeof f.type === 'string' && MIME_RE.test(f.type) ? f.type : '' } })
     : undefined
   return opt<PageLine>(
-    { seq, at: iso(l.at) ?? '', kind, from: { id: whoOf(from.seat), name: name64(from.name), role: oneOf(from.role, ROLES) ?? 'member' }, body: raw.slice(0, LINE_BODY_MAX) },
+    { seq, at: iso(l.at) ?? '', kind, from: { id: whoOf(from.seat), name: name64(from.name), role: oneOf(from.role, ROLES) ?? 'member', ...userRef(from.type, from.id) }, body: raw.slice(0, LINE_BODY_MAX) },
     {
       cut: raw.length > LINE_BODY_MAX ? true : undefined, to: to?.length ? to : undefined, replyTo: int(l.replyTo, 1), event,
       poll: kind === 'poll' ? pagePoll(l.poll) : undefined, files: files?.length ? files : undefined,
@@ -668,15 +679,15 @@ export function channelsPage(s: PageSource): ChannelPage {
     { closed: ch.closed ? true : undefined },
   )
   const seenIds = new Set<string>()
-  // The house's list has the person too; a device's list of members is of the agents, until its screen shows her.
   const allMembers = arr(a.members, 4096).flatMap((m0): PageMember[] => {
     const m = rec(m0)
-    const id = typeof m.id === 'string' && m.id !== 'user' && ID_RE.test(m.id) ? m.id : ''
+    const id = typeof m.id === 'string' && ID_RE.test(m.id) ? m.id : ''
     if (!id || seenIds.has(id)) return []
     seenIds.add(id)
-    return [opt<PageMember>({ id, name: label(m.name, 64, s.home) }, { muted: m.muted === true ? true : undefined })]
+    return [opt<PageMember>({ id, name: label(m.name, 64, s.home), ...userRef(m.type, m.userId) }, { muted: m.muted === true ? true : undefined })]
   })
-  const members = allMembers.slice(0, PAGE_MEMBERS_MAX)
+  let agents = 0
+  const members = allMembers.filter(m => m.id === 'user' || ++agents <= PAGE_MEMBERS_MAX)
   const head = opt<Pick<ChannelPage, 'members' | 'membersMore' | 'moderator'>>(
     { members, moderator: { name: label(rec(a.moderator).name, 64, s.home) } },
     { membersMore: allMembers.length > members.length ? allMembers.length - members.length : undefined },
@@ -702,6 +713,54 @@ export function channelsPage(s: PageSource): ChannelPage {
     { channel, lines: kept, reactions: reactions.filter(r => cut === 0 || keep.has(r.seq)), polls: polls.filter(p => cut === 0 || keep.has(p.seq)), last, members: head.members, moderator: head.moderator },
     { before: from > 1 ? from : undefined, membersMore: head.membersMore },
   )
+}
+
+// ---- users.card: what a user says about itself (src/daemon/users/card.ts), read only
+
+/** The ceilings of a card, the daemon's own (this module may not import it). */
+export const CARD_AVATAR_TEXT_MAX = 16
+export const CARD_AVATAR_URL_MAX = 500
+export const CARD_AVATAR_IMAGE_MAX = 48 * 1024
+export const CARD_BIO_MAX = 1000
+export const CARD_BYTES_MAX = 4096
+const CARD_IMAGE_RE = /^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+={0,2}$/
+const CARD_FIELD_RE = /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/
+
+export interface UserCard {
+  user: { type: (typeof USER_TYPES)[number]; id: string; name: string; owner?: string }
+  card: { avatar?: string; bio?: string } & { [field: string]: string | number | boolean }
+}
+
+/** A text or an emoji, an https address (as text: the screen never asks for it) or an embedded image, whole; else none. */
+function cardAvatar(v: unknown): string | undefined {
+  if (typeof v !== 'string') return undefined
+  if (/^data:/i.test(v)) return v.length <= CARD_AVATAR_IMAGE_MAX && CARD_IMAGE_RE.test(v) ? v : undefined
+  if (/^https?:/i.test(v)) return v.startsWith('https://') && v.length <= CARD_AVATAR_URL_MAX && !CTRL_RE.test(v) ? v : undefined
+  return multiline(v).replace(/\s+/g, ' ').trim().slice(0, CARD_AVATAR_TEXT_MAX) || undefined
+}
+
+/** The card of a user: who it is, never its seat, and what it wrote, within the daemon's own ceilings. */
+export function userCard(s: { answer: unknown }): UserCard {
+  const a = rec(s.answer)
+  const u = rec(a.user)
+  const { avatar, bio, ...fields } = rec(a.card)
+  const card: UserCard['card'] = {}
+  const face = cardAvatar(avatar)
+  if (face !== undefined) card.avatar = face
+  const about = typeof bio === 'string' ? multiline(bio).slice(0, CARD_BIO_MAX) : ''
+  if (about) card.bio = about
+  let bytes = byteLength({ bio: about })
+  for (const [name, v] of Object.entries(fields)) {
+    const value = typeof v === 'string' ? multiline(v) : typeof v === 'boolean' ? v : num(v)
+    if (value === undefined || !CARD_FIELD_RE.test(name)) continue
+    bytes += byteLength({ [name]: value })
+    if (bytes > CARD_BYTES_MAX) break
+    card[name] = value
+  }
+  return {
+    user: opt<UserCard['user']>({ type: oneOf(u.type, USER_TYPES) ?? 'agent', id: line(u.id, USER_ID_MAX), name: name64(u.name) }, { owner: line(u.owner, USER_ID_MAX) || undefined }),
+    card,
+  }
 }
 
 // ---- the person's writes (step 4.2a): channels.say, react, vote, poll, seen
@@ -1908,6 +1967,7 @@ export const RESULTS = {
   'channels.reopen': channelActed,
   'channels.rename': channelRenamed,
   'channels.give': channelRenamed,
+  'users.card': userCard,
   'channels.poll-close': pollClosedState,
   'channels.star': channelStarred,
   'regency.tree': regencyTree,

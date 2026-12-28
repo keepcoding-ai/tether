@@ -133,6 +133,15 @@ describe('tetherd: the reach of the remote client (B-8)', () => {
     app.close()
   })
 
+  test("a user's card: read by its id, never written, and nothing else in the message", async () => {
+    const mine = await remote.request({ t: 'user-card' }) as unknown as { user: { type: string }; card: object }
+    assert.deepEqual([mine.user.type, mine.card], ['human', {}])
+    await assert.rejects(remote.request({ t: 'user-card', user: 'ninguem' }), (e: unknown) => e instanceof DaemonError && e.code === 'bad-request')
+    for (const m of [{ t: 'user-card-set', card: { bio: MARKER } }, { t: 'user-card', card: {} }, { t: 'user-card', user: 7 }])
+      await assert.rejects(remote.request(m as never), denied, JSON.stringify(m))
+    assert.deepEqual((await remote.request({ t: 'user-card' }) as unknown as { card: object }).card, {}, 'nothing was written')
+  })
+
   test('every pair of the reach passes and reaches its handler as remote', async () => {
     calls.length = 0
     for (const p of REMOTE_EXT_PAIRS) assert.deepEqual((await remote.request({ t: 'ext-request', ext: p.ext, name: p.name, args: {} })).result, { ext: p.ext, name: p.name })

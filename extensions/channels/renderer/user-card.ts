@@ -1,5 +1,5 @@
 // The card of a user over the conversation: who it is (type, whole id, owner) and what it wrote about itself. The person's own has
-// "Editar", which turns the same box into a form. What a card says is data of somebody else: it is only ever put in as text, and
+// "Editar" (on the machine only), which turns the same box into a form. What a card says is data of somebody else: it is only ever put in as text, and
 // its image is drawn at a fixed size, from https or embedded, giving way to the letter of the name when it does not load.
 // One box at a time, in the core dialog's frame (dialog.ask); the keyboard goes back to where it was.
 import { glyph } from './glyphs.ts'
@@ -10,10 +10,12 @@ import { avatarLook, AVATAR_IMAGE_MAX, cardOf, freeFields, isEmbedded, refusalPl
 export interface UserCards {
   /** The card of the user with this id; the person's own without one. */
   card(user?: string): Promise<{ user: UserRef; card: Card }>
-  /** Replaces the person's card whole. */
-  save(card: Card): Promise<{ user: UserRef; card: Card }>
-  /** Holds the shown web surfaces still under the box, until disposed. */
-  freeze(): { dispose(): void }
+  /** Replaces the person's card whole. Absent (from afar): every card is only read. */
+  save?(card: Card): Promise<{ user: UserRef; card: Card }>
+  /** Holds the shown web surfaces still under the box, until disposed. Absent: there is none. */
+  freeze?(): { dispose(): void }
+  /** Where the image of an avatar is taken from; undefined: it is not drawn, the letter stands. Absent: the avatar itself. */
+  picture?(avatar: string): string | undefined
 }
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text?: string): HTMLElementTagNameMap[K] => {
@@ -30,22 +32,23 @@ const button = (className: string, text: string, run: () => void): HTMLButtonEle
 }
 const wordsOf = (e: unknown): string => (e instanceof Error && e.message ? e.message : String(e))
 
-function avatarEl(avatar: unknown, name: string): HTMLElement {
+function avatarEl(avatar: unknown, name: string, picture: (avatar: string) => string | undefined = a => a): HTMLElement {
   const box = el('span', 'uc-avatar')
   box.setAttribute('aria-hidden', 'true')
   const letter = (): void => { box.className = 'uc-avatar'; box.textContent = [...name][0]?.toUpperCase() ?? '?' }
   const look = avatarLook(avatar)
-  if (!look) letter()
+  const image = look && 'image' in look ? picture(look.image) : undefined
+  if (!look || ('image' in look && image === undefined)) letter()
   else if ('text' in look) {
     box.textContent = look.text
     box.classList.add([...look.text].length > 3 ? 'long' : 'text')
-  } else {
+  } else if (image !== undefined) {
     const img = el('img')
     img.alt = ''
     img.draggable = false
     img.referrerPolicy = 'no-referrer'
     img.addEventListener('error', letter)
-    img.src = look.image
+    img.src = image
     box.append(img)
   }
   return box
@@ -98,7 +101,7 @@ export function openUserCard(cards: UserCards, who: UserRef, mine: boolean): voi
     if (closed) return
     closed = true
     current = undefined
-    frozen.dispose()
+    frozen?.dispose()
     if (dlg.open) dlg.close()
     dlg.remove()
     if (opener?.isConnected) opener.focus({ preventScroll: true })
@@ -138,10 +141,10 @@ export function openUserCard(cards: UserCards, who: UserRef, mine: boolean): voi
     }
     const foot = el('footer')
     foot.append(el('span', 'spacer'))
-    if (mine && card) foot.append(button('uc-edit', CARD_TEXT.edit, edit))
+    if (mine && card && cards.save) foot.append(button('uc-edit', CARD_TEXT.edit, edit))
     const leave = button('cancel uc-close', CARD_TEXT.close, close)
     foot.append(leave)
-    dlg.replaceChildren(header(avatarEl(card?.avatar, user.name)), body, foot)
+    dlg.replaceChildren(header(avatarEl(card?.avatar, user.name, cards.picture)), body, foot)
     ;(foot.querySelector<HTMLElement>('.uc-edit') ?? leave).focus()
   }
 
@@ -276,7 +279,7 @@ export function openUserCard(cards: UserCards, who: UserRef, mine: boolean): voi
       const w = whole()
       if ('wrong' in w) { const p = list[w.wrong]!; say(p.error, w.why); p.name.focus(); return }
       lock(true)
-      cards.save(w.card).then(r => {
+      cards.save!(w.card).then(r => {
         if (closed) return
         user = r.user
         card = r.card
@@ -329,7 +332,7 @@ export function openUserCard(cards: UserCards, who: UserRef, mine: boolean): voi
   dlg.addEventListener('mousedown', ev => { if (ev.target === dlg && !form && outside(dlg, ev)) { ev.preventDefault(); close() } })
 
   current = close
-  const frozen = cards.freeze()
+  const frozen = cards.freeze?.()
   view(CARD_TEXT.reading)
   document.body.append(dlg)
   dlg.showModal()

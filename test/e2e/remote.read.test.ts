@@ -322,7 +322,9 @@ describe('remote reads end to end (RR3.4a): the tree, the marks and a channel pa
     assert.equal(lines.at(-1)!.seq, last)
     assert.equal(latest.before, lines[0]!.seq, 'the cursor is the first line of this page')
     assert.deepEqual(lines.at(-1)!.files?.map((f) => f.name), ['nota.txt'])
-    assert.deepEqual(latest.members, [{ id: memberId, name: 'conferente' }], 'who is in the channel now')
+    const members = latest.members as { id: string; name: string; type: string; userId: string }[]
+    assert.deepEqual(members.filter((m) => m.id !== 'user'), [{ id: memberId, name: 'conferente', type: 'agent', userId: memberId }], 'who is in the channel now')
+    assert.deepEqual(members.filter((m) => m.id === 'user').map((m) => [m.name, m.type]), [[moderatorName, 'human']], 'the person among them')
     assert.deepEqual(latest.moderator, { name: moderatorName }, "the person's name, the same as the marks'")
     const older = await read(OP_CODES['channels.page'], { channel: channelId, before: latest.before })
     const olderLines = older.lines as { seq: number }[]

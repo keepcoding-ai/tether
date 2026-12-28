@@ -38,7 +38,7 @@ export const PIPE_REACH = {
   'decision-hold': 'never', 'decision-release': 'never', // the app's own screen
   'functions-offer': 'never', 'function-result': 'never', // the app's own functions
   'being-list': 'never', 'being-add': 'never', 'being-remove': 'never', 'being-renew': 'never', 'being-reach': 'never', 'being-home': 'never', // who may touch this machine's tether is decided on it
-  'user-card': 'never', 'user-card-set': 'never',
+  'user-card': 'op', 'user-card-set': 'never', // a card is read from afar (op `users.card`) and written only on the machine
   // Tunnels (rule 4): a remote op never carries another type inside its body. An extension request that is exposed gets its
   // own op, and `ext-request` reaches tetherd only as one pair of the reach (below): every other one stays without a path.
   'ext-request': 'ext-read',
@@ -252,6 +252,8 @@ export const REMOTE_ACT_ARGS = {
   'ronda-get': { slotId: 'string' },
   'ronda-set': { slotId: 'string', interval: 'string', nudge: 'string', criterion: 'string' },
   'ronda-off': { slotId: 'string', force: [true] },
+  // The card of a user, read only (op `users.card`); absent, the person's.
+  'user-card': { user: 'string' },
   'proc-list': {},
   'proc-info': { name: 'string' },
   // A recipe only of the form "Novo processo" from afar builds (RR5 5.5, ./recipe.ts remoteRecipeOk): the

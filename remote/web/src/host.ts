@@ -25,12 +25,14 @@ import type { ChannelAfarHost } from './channel-afar.ts'
 import { fileRef, parseFileRef } from './file-rules.ts'
 import { remoteFiles, type RemoteFiles } from './files.ts'
 import type { ChannelHost } from '../../../extensions/channels/renderer/host.ts'
+import type { UserCards } from '../../../extensions/channels/renderer/user-card.ts'
 import type { HistoryPage, MembersAnswer } from '../../../extensions/channels/renderer/view-model.ts'
 import { regencyModelOf, stateCounts, type AgentRef, type RegencyInput, type RegencyModel, type StateCounts, type Target } from '../../../extensions/regency/model.ts'
 import type { CreateFixed } from '../../../extensions/regency/create-rules.ts'
 import type { RegencyHost, TreeQuery } from '../../../extensions/regency/renderer/pane.ts'
 import type { SystemViewHost } from '../../../extensions/regency/renderer/system-view.ts'
 import { systemModelOf } from '../../../extensions/regency/system-rules.ts'
+import type { UserCard, UserRef } from '../../../src/remote/projection.ts'
 
 // ---------------------------------------------------------------- the source (the contract's shapes)
 
@@ -61,8 +63,8 @@ export interface PageLine {
   seq: number
   at: string
   kind: 'message' | 'notice' | 'poll'
-  /** `id`: the line's `seat`. */
-  from: { id: string; name: string; role: Line['from']['role'] }
+  /** `id`: the line's `seat`; `type` and `userId`: who it is (absent: an old house). */
+  from: { id: string; name: string; role: Line['from']['role'] } & Partial<UserRef>
   body: string
   /** The body was cut at the house's ceiling. */
   cut?: true
@@ -84,7 +86,7 @@ export interface PageAnswer {
   polls: PollState[]
   last: number
   before?: number
-  /** Who is in the channel now (the channel's, the same on every page of it), in the order they came in; never the person. */
+  /** Who is in the channel now (the channel's, the same on every page of it), the person (`user`) among them. */
   members: RemoteMember[]
   /** How many were left out of `members`. */
   membersMore?: number
@@ -93,7 +95,7 @@ export interface PageAnswer {
 }
 
 /** Who is in a channel. */
-export interface RemoteMember { id: string; name: string; muted?: true }
+export interface RemoteMember extends Partial<UserRef> { id: string; name: string; muted?: true }
 
 /** A thin notice of the house: it brings no content, only what to read again. */
 export type RemoteNotice = { what: 'regency' } | { what: 'channels'; channels: readonly string[]; all?: boolean }
@@ -126,6 +128,8 @@ export interface RemoteSource {
   page(channel: string, before?: number): Promise<PageAnswer>
   /** One chunk of the `file`-th file of the line `seq` (step 4.3), from `offset`. Absent: the files are names and sizes only. */
   file?(channel: string, seq: number, file: number, offset: number): Promise<{ size: number; type: string; offset: number; data: string }>
+  /** The card of the user with this id, the person's without one, only to be read. Absent: the names alone. */
+  card?(user?: string): Promise<UserCard>
   onNotice(listener: (n: RemoteNotice) => void): { dispose(): void }
 }
 
@@ -157,6 +161,8 @@ export class RemoteHouse {
   private moderator = ''
   /** Who is in each channel, from its last page read (the members are the channel's, not the page's). */
   private readonly pageMembers = new Map<string, RemoteMember[]>()
+  /** The house says who the users are: one that never did is not asked for a card (it does not know the request). */
+  private saysUsers = false
   /** The newest page of each channel being read now. */
   private readonly newest = new Map<string, Promise<PageAnswer>>()
   private readonly changed = new Set<() => void>()
@@ -377,7 +383,10 @@ export class RemoteHouse {
     const known = before === undefined ? this.newest.get(channel) : undefined
     if (known) return known
     const p = this.source.page(channel, before).then(
-      a => {
+      whole => {
+        if (whole.members.some(m => m.userId !== undefined)) this.saysUsers = true
+        // The agents alone from here on: every count and gesture of the screen is of them, and it draws "Você" by itself.
+        const a = { ...whole, members: whole.members.filter(m => m.id !== 'user') }
         this.pageMembers.set(channel, a.members)
         if (a.moderator.name) this.moderator = a.moderator.name
         return a
@@ -396,6 +405,11 @@ export class RemoteHouse {
   /** One chunk of a file of a line, through the session's source (a source without files refuses it). */
   fileChunk(channel: string, seq: number, file: number, offset: number): Promise<{ size: number; type: string; offset: number; data: string }> {
     return this.source.file ? this.source.file(channel, seq, file, offset) : Promise.reject(new SourceRefused('failed'))
+  }
+
+  /** The card of a user, only to be read. */
+  card(user?: string): Promise<UserCard> {
+    return this.saysUsers && this.source.card ? this.source.card(user) : Promise.reject(new SourceRefused('failed'))
   }
 
   async members(channel: string): Promise<readonly RemoteMember[]> {
@@ -450,8 +464,9 @@ const NOTHING = { dispose: (): void => {} }
 const readOnlyError = (): Error => new Error('Daqui você só acompanha.')
 
 function lineOf(l: PageLine, channelId: string, files: RemoteFiles): Line {
+  const { id: seat, userId, type, name, role } = l.from
   return {
-    seq: l.seq, at: l.at, kind: l.kind, from: { ...l.from, seat: l.from.id }, body: l.cut ? `${l.body}…` : l.body,
+    seq: l.seq, at: l.at, kind: l.kind, from: { seat, id: userId ?? seat, ...(type ? { type } : {}), name, role }, body: l.cut ? `${l.body}…` : l.body,
     ...(l.to ? { to: l.to } : {}), ...(l.replyTo !== undefined ? { replyTo: l.replyTo } : {}), ...(l.event ? { event: l.event } : {}),
     ...(l.poll ? { poll: l.poll } : {}), ...(l.afar ? { afar: true as const } : {}),
     // The path stays in the house: a reference to the line and the index stands for it (step 4.3), and the files ask by it.
@@ -462,6 +477,31 @@ function lineOf(l: PageLine, channelId: string, files: RemoteFiles): Line {
         return { name: f.name, path, size: f.size, type: f.type }
       }),
     } : {}),
+  }
+}
+
+const CARD_REFUSED: Partial<Record<RefusedWhy, string>> = {
+  'no-scope': 'este aparelho não lê os canais', locked: 'este aparelho está trancado', limit: 'são pedidos demais agora; tente daqui a pouco',
+  gone: 'a conexão com o computador caiu',
+}
+
+/** The cards from afar: only read. The page's policy takes no `data:` image, so an embedded one is drawn from the page's memory; an https one is asked of nobody. */
+function remoteCards(house: RemoteHouse): UserCards {
+  let drawn: string | undefined
+  return {
+    card: user => house.card(user).catch((e: unknown) => {
+      const why = refusedWhy(e)
+      // Nobody by this id: said by the code the daemon says it with on the machine (user-card.ts).
+      if (why === 'not-found') throw Object.assign(new Error(why), { code: 'bad-request' })
+      throw new Error((why && CARD_REFUSED[why]) ?? 'o computador não respondeu como esperado')
+    }),
+    picture: avatar => {
+      if (drawn) { URL.revokeObjectURL(drawn); drawn = undefined }
+      const image = /^data:(image\/(?:png|jpeg|webp|gif));base64,(.+)$/.exec(avatar)
+      if (!image) return undefined
+      try { drawn = URL.createObjectURL(new Blob([Uint8Array.from(atob(image[2]!), c => c.charCodeAt(0))], { type: image[1]! })) } catch { /* not base64: the letter */ }
+      return drawn
+    },
   }
 }
 
@@ -526,7 +566,7 @@ export function remoteChannelHost(house: RemoteHouse, acts: RemoteActs, talk?: R
   const members = async (channelId: string): Promise<MembersAnswer> => {
     // The house says who is in the channel now (not who spoke): the agents, never the person.
     const list = await house.members(channelId)
-    const info = (m: RemoteMember): MemberInfo => ({ id: m.id, name: m.name, muted: m.muted === true, since: '', by: '', alive: true, path: 'inside' })
+    const info = (m: RemoteMember): MemberInfo => ({ id: m.id, ...(m.type && m.userId !== undefined ? { type: m.type, userId: m.userId } : {}), name: m.name, muted: m.muted === true, since: '', by: '', alive: true, path: 'inside' })
     return { channel: summaryOf(channelId), members: list.map(info), removed: [] }
   }
 
@@ -594,6 +634,7 @@ export function remoteChannelHost(house: RemoteHouse, acts: RemoteActs, talk?: R
     onDidChangeEmblems: listener => house.onDidChange(() => listener(undefined)),
     // The person's name in the channels, as the house says it: the lines' `to` name her by it ("para você").
     moderatorName: () => house.moderatorName(),
+    users: remoteCards(house),
     // The files of the speeches come through the session by reference, and the box's are this page's (./files.ts).
     files,
     // Only an address of the web opens, in another tab, with no way back to this page; a place of the app has no door here.

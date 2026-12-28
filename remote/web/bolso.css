@@ -122,6 +122,56 @@ html[data-view="home"], html[data-view="home"] body { background: var(--desk-bg)
 .bl-rr > .rg > .rg-center > .rg-embed { position: relative; inset: auto; flex: 1 1 auto; min-height: 0; }
 .bl:not([data-kb="up"]) .bl-rr { padding-bottom: var(--sab); }
 
+/* ---- who each one of a room is. The tag takes only the room the line has left, so it never sends the name nor the time to
+   another line; under a finger the name and the tag answer in 44 px without moving anything. */
+.rr .ch-who > .ch-uid { flex: 1 1 0; max-width: max-content; }
+@media (pointer: coarse) {
+  .rr .ch-who > :is(.ch-uid, .ch-agent, .ch-cardname) { padding-block: 16px; margin-block: -16px; }
+  /* A finger leaves the hover behind: no wash over the whole target. */
+  .rr :is(.ch-who, .ch-l1) :is(.ch-uid, .ch-agent, .ch-cardname):hover { background: none; }
+  .rr .ch-mrow { padding-block: 0; }
+  .rr .ch-mrow .ch-l1 { min-height: 44px; }
+  .rr .ch-mrow .ch-l1 > :is(.ch-uid, .ch-cardname, .ch-ident) { align-self: stretch; margin-block: 0; }
+}
+/* On a phone the tag has a line of its own under the name, whole. On the first line the name (and a long "para") starts from
+   nothing and takes what is left, so it is cut there and never sends the time down; the arrow gives its room to the name. */
+@media (max-width: 767px) {
+  .rr .ch-who { gap: 0 4px; }
+  .rr .ch-mrow .ch-l1 { flex-wrap: wrap; row-gap: 0; }
+  .rr :is(.ch-who, .ch-l1):has(> .ch-uid)::after { content: ""; order: 2; flex: 0 0 100%; }
+  .rr :is(.ch-who, .ch-l1) > .ch-uid { order: 3; flex: 0 1 auto; max-width: 100%; }
+  .rr .ch-who > :is(.ch-author, .ch-dest:not(:has(button))), .rr .ch-mrow .ch-l1 > :is(.ch-author, .ch-ident) { flex: 1 1 0; min-width: 0; max-width: max-content; }
+  .rr :is(.ch-who, .ch-l1) > .ch-author { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rr .ch-who > .ch-dest:not(:has(button)) { overflow: hidden; }
+  .rr .ch-who > .ch-dest > svg.ph { display: none; }
+}
+/* There, under a finger, the two targets touch and never overlap: the name's grows up, the tag's grows down, 32 px each at least. */
+@media (max-width: 767px) and (pointer: coarse) {
+  .rr .ch-who > :is(.ch-agent, .ch-cardname) { min-height: 32px; padding-block: 16px 0; margin-block: -16px 0; }
+  .rr .ch-mrow { padding-top: 10px; }
+  .rr .ch-mrow .ch-l1 { min-height: 0; }
+  .rr .ch-mrow .ch-l1 > :is(.ch-cardname, .ch-ident) { box-sizing: border-box; align-self: center; min-height: 32px; padding-block: 10px 0; margin-block: -10px 0; }
+  .rr :is(.ch-who, .ch-mrow .ch-l1) > .ch-uid { min-height: 32px; padding-block: 2px 13px; margin-block: 0; }
+  /* The gap before the body is part of the target: the body goes down no more than the finger needs. */
+  .rr .ch-msg > .ch-who > .ch-uid { margin-bottom: -3px; }
+}
+
+/* ---- the card of a user (extensions/channels/renderer/user-card.ts, whose own part is in channels.css): a modal box in the
+   body, outside the casing. The frame is the app's (`dialog.ask`, app/renderer/styles.css), by value; it fits the narrowest
+   phone and only its middle scrolls, so the way out is always there. */
+dialog.ask.uc-dialog { box-sizing: border-box; width: min(460px, calc(100vw - 24px)); max-width: none; max-height: calc(100vh - 24px); max-height: calc(100dvh - 24px); padding: 0;
+  border: 1px solid var(--border); border-radius: 10px; background: var(--bg-2); color: var(--fg); box-shadow: var(--shadow); font: 15px/1.45 var(--ui); overflow: hidden; }
+dialog.ask.uc-dialog[open] { display: flex; flex-direction: column; }
+dialog.ask.uc-dialog::backdrop { background: var(--backdrop, rgba(0, 0, 0, .45)); }
+.uc-dialog header { flex: none; display: flex; align-items: center; gap: 12px; padding: 18px 20px 12px; }
+.uc-dialog h2 { margin: 0; font-size: 17px; font-weight: 600; line-height: 1.3; }
+dialog.ask.uc-dialog .uc-body { flex: 1 1 auto; min-height: 0; max-height: none; overscroll-behavior: contain; }
+.uc-dialog .uc-note { color: var(--fg-dim); }
+dialog.ask.uc-dialog footer { flex: none; display: flex; align-items: center; }
+.uc-dialog footer .spacer { flex: 1; }
+.uc-dialog footer button { min-height: 44px; padding: 0 16px; border: 1px solid var(--border); border-radius: 8px; background: none; color: var(--fg); font: inherit; cursor: pointer; }
+.uc-dialog footer button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
 /* ---- offline, and the brief notice of an act */
 .bl-off { flex: 1 1 auto; min-height: 0; overflow: auto; display: flex; padding: 1.5rem; }
 .bl-off-in { margin: auto; max-width: 28rem; display: flex; flex-direction: column; gap: .75rem; }

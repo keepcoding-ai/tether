@@ -461,6 +461,16 @@ describe("the class 'op' (RR5 5.2): the management acts, each type with its clos
     assert.equal(remoteMayAct({ t: 'input', slotId: 's1', data: 'x' }), false)
   })
 
+  test("a user's card is only read from afar: by its id alone, with the scope and the presence of a channel's page", () => {
+    const card = OPS.find(l => l.name === 'users.card')!
+    const page = OPS.find(l => l.name === 'channels.page')!
+    assert.deepEqual([card.scope, card.presence, card.mutates, card.gesture, card.body, card.pipe], [page.scope, page.presence, false, false, ['user'], ['user-card']])
+    assert.equal(PIPE_REACH['user-card-set'], 'never')
+    assert.deepEqual([remoteMayAct({ t: 'user-card' }), remoteMayAct({ t: 'user-card', id: 1, user: 'voo-soul' })], [true, true])
+    for (const m of [{ t: 'user-card', user: 7 }, { t: 'user-card', user: 'x', card: {} }, { t: 'user-card', seat: 'user' }, { t: 'user-card-set', card: {} }])
+      assert.equal(remoteMayAct(m as Record<string, unknown>), false, JSON.stringify(m))
+  })
+
   test('a message passes only with the fields and values of its rule: never by, a recipe, a wait or another why', () => {
     assert.equal(remoteMayAct({ t: 'stop', id: 1, slotId: 's1', why: 'end' }), true)
     assert.equal(remoteMayAct({ t: 'proc-stop', id: 1, name: 'web', force: 'porque' }), true)

@@ -298,6 +298,23 @@ describe('the management acts through a real House', () => {
     assert.equal(b.sent.length, 1, 'tetherd saw one restart')
   })
 
+  test("users.card: the card of a user, asked by its id and nothing else; a write has no op; without the channels' scope nothing is asked", async () => {
+    b.answer(async (m) => {
+      if (m.user === 'ninguem') throw Object.assign(new Error('x'), { code: 'bad-request' })
+      return { user: { type: 'human', id: 'pessoa', name: 'Guga', was: 'user', seat: MARKER }, card: { bio: 'oi' } }
+    })
+    b.sent.length = 0
+    const code = OP_CODES['users.card']
+    assert.deepEqual(await s.request(code, {}), { status: RES_STATUS.ok, body: { user: { type: 'human', id: 'pessoa', name: 'Guga' }, card: { bio: 'oi' } } })
+    assert.deepEqual(await s.request(code, { user: 'ninguem' }), { status: RES_STATUS.notFound, body: {} })
+    for (const body of [{ user: 7 }, { user: '' }, { user: 'x'.repeat(81) }, { card: { bio: 'x' } }, { user: 'pessoa', card: {} }])
+      assert.equal((await s.request(code, body)).status, RES_STATUS.badRequest, JSON.stringify(body))
+    assert.deepEqual(b.sent, [{ t: 'user-card' }, { t: 'user-card', user: 'ninguem' }])
+    scopes(allScopes.filter(x => x !== 'channels'))
+    try { assert.equal((await s.request(code, {})).status, RES_STATUS.noScope) } finally { scopes(allScopes) }
+    assert.equal(b.sent.length, 2, 'nothing reached the pipe')
+  })
+
   test('a revocation that begins while an act waits sends nothing (B-4)', async () => {
     b.answer(fine)
     b.sent.length = 0

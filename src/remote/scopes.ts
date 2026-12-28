@@ -95,6 +95,8 @@ export const OP_CODES = {
   'channels.star': 0x0212,
   'channels.rename': 0x0213,
   'channels.give': 0x0214,
+  // The card of a user of the rooms, read only: a card is written on the machine (`user-card-set` has no line).
+  'users.card': 0x0215,
   'regency.tree': 0x0300,
   // Management (RR5 5.2, fio-spec 16): direct acts on tetherd, each one pipe message of its own.
   'agents.stop': 0x0400,
@@ -282,6 +284,8 @@ export const OP_TABLE = {
   'channels.reopen': { scope: 'channels', presence: 'unlocked', mutates: true, gesture: true, body: ['channel'], pipe: ['ext-request'] },
   'channels.rename': { scope: 'channels', presence: 'unlocked', mutates: true, gesture: true, body: ['channel', 'name'], pipe: ['ext-request'] },
   'channels.give': { scope: 'channels', presence: 'unlocked', mutates: true, gesture: true, body: ['channel', 'to'], pipe: ['ext-request'] },
+  // The card of a user (`user`: the id of its identity; absent, the person): what whoever reads the rooms may read.
+  'users.card': { scope: 'channels', presence: 'unlocked', mutates: false, gesture: false, body: ['user'], pipe: ['user-card'] },
   'channels.poll-close': { scope: 'channels', presence: 'unlocked', mutates: true, gesture: true, body: ['channel', 'poll'], pipe: ['ext-request'] },
   // The person's star, put or taken by its final state (`on`), so a repeat changes nothing: no line, no notice to the
   // members. Her own touch, so a gesture (unlike `seen`): it counts against the gestures' rate, with no proof per act.

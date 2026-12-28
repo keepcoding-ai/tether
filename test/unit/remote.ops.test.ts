@@ -58,6 +58,7 @@ describe('remote operations registry', () => {
       [0x0212, 'channels.star', 'channels', 'unlocked', true, true],
       [0x0213, 'channels.rename', 'channels', 'unlocked', true, true],
       [0x0214, 'channels.give', 'channels', 'unlocked', true, true],
+      [0x0215, 'users.card', 'channels', 'unlocked', false, false],
       [0x0300, 'regency.tree', 'regency:read', 'unlocked', false, false],
       [0x0400, 'agents.stop', 'manage:agents', 'unlocked', true, true],
       [0x0401, 'agents.start', 'manage:agents', 'unlocked', true, true],

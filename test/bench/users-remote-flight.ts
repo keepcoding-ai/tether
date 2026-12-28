@@ -1,0 +1,633 @@
+// Bench flight of the users on the phone: `node test/bench/users-remote-flight.ts`. The real web client over a real relay, the
+// portal and a tetherd of its own, in a hidden browser with a paired device: a room with the person, a being that says it is a soul
+// and the parked agent of a pane, and the phone shows who each one is, with their cards only to read. Then a second paired device,
+// without a screen, reads the same and tries the gate, and the raw bytes that crossed the relay show nothing of it. Nothing has to
+// be built before: the relay's address is written into the page by its build, so the flight builds the page itself (once, into its own folder). Each step leaves its photos, 390 and 360 wide, in the run folder
+// (C:/atrium/.tmp/users-bench/<time>). The key of the being goes from its private file straight into the header, and is never
+// printed. It ends only the processes it started, by identity, and says whether one is left; the folders stay.
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
+import { existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { createServer } from 'node:net'
+import { userInfo } from 'node:os'
+import { join, resolve } from 'node:path'
+import { crc32, deflateSync } from 'node:zlib'
+import { chromium, type Browser, type Locator, type Page } from 'playwright-core'
+import { BeingRegistry } from '../../src/daemon/beings/registry.ts'
+import { beingEndpointPath, BEING_IDENTITY } from '../../src/daemon/beings/server.ts'
+import { DaemonClient } from '../../src/daemon/client.ts'
+import { decodeOuter, OP_CODES, RES_STATUS, toHex, WS_SUBPROTOCOL, type Bytes } from '../../src/remote/index.ts'
+import { guardAppEnv } from '../e2e/app-env.ts'
+import { claim, findProcesses, killOwned, killTestPtyd, stillOurs, type Owned } from '../kill.ts'
+import { sleep, tempHome, uniquePipe } from '../unit/daemon.basics.ts'
+import { TestDevice, type DeviceSession, type FakeRelay } from '../unit/remoted.helpers.ts'
+import { askAgent, parkedAgent } from './users-flight-card.ts'
+
+type Json = Record<string, any>
+
+const root = resolve(import.meta.dirname, '..', '..')
+const daemonEntry = join(import.meta.dirname, 'functions-flight-daemon.ts')
+
+// Nothing of the pane this runs in reaches a child.
+for (const k of Object.keys(process.env)) if (/^(TETHER_|CLAUDE|ELECTRON_|REMOTE_WEB_)/i.test(k) || k === 'NODE_TEST_CONTEXT') delete process.env[k]
+
+// The bench folders live in the scratch folder of the checkout this worktree hangs from (<checkout>/.tmp/wt/<name>).
+const run = join(resolve(root, '..', '..', 'users-bench'), new Date().toISOString().replace(/[:.]/g, '-'))
+mkdirSync(run, { recursive: true })
+// The home is a test one (under the temp folder): the end of its hosts refuses any other.
+const home = tempHome()
+const pipe = uniquePipe(home)
+
+const PERSON = { id: userInfo().username, name: 'Pessoa do Voo' }
+const SOUL = { type: 'soul', id: 'alma-do-voo-0001', name: 'Alma do Voo' }
+const PANE_NAME = 'Parado'
+const ROOM = 'voo-celular'
+const SAID = { person: 'Bom dia, sala.', soul: 'Bom dia da alma.', agent: 'Bom dia do painel.' }
+const HTML_BIO = 'Sou a alma. <b>negrito</b> <img src="x" onerror="window.__owned=1"> <script>window.__owned=1</script>'
+
+/** A small PNG of one colour: signature, IHDR, one IDAT, IEND. */
+function png(side: number): Buffer {
+  const chunk = (type: string, data: Buffer): Buffer => {
+    const body = Buffer.concat([Buffer.from(type, 'latin1'), data])
+    const [size, sum] = [Buffer.alloc(4), Buffer.alloc(4)]
+    size.writeUInt32BE(data.length)
+    sum.writeUInt32BE(crc32(body))
+    return Buffer.concat([size, body, sum])
+  }
+  const head = Buffer.alloc(13)
+  head.writeUInt32BE(side, 0)
+  head.writeUInt32BE(side, 4)
+  head.set([8, 2], 8)
+  const rows = Buffer.concat(Array.from({ length: side }, () => Buffer.concat([Buffer.from([0]), Buffer.alloc(side * 3, 0xb4)])))
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', head), chunk('IDAT', deflateSync(rows)), chunk('IEND', Buffer.alloc(0))])
+}
+const CARDS = {
+  // An address is asked of nobody from afar: the letter of the name stands.
+  person: { avatar: 'https://voo.invalid/foto.png', bio: 'Sou a pessoa do voo.', cidade: 'Recife', idade: 40 },
+  soul: { avatar: '🌙', bio: HTML_BIO, nivel: 3, ...Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`campo${i + 1}`, `valor ${i + 1}`])) },
+  agent: { avatar: `data:image/png;base64,${png(16).toString('base64')}`, bio: 'Sou o agente parado.', ocupado: false },
+}
+
+function need(ok: unknown, what: string): asserts ok { if (!ok) throw new Error(what) }
+async function within<T>(ms: number, what: string, work: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([work, new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`deadline of ${ms / 1000} s: ${what}`)), ms) })])
+  } finally { clearTimeout(timer) }
+}
+async function eventually<T>(f: () => Promise<T | undefined | false>, ms: number, what: string): Promise<T> {
+  for (const end = Date.now() + ms; ; await sleep(150)) {
+    const v = await f()
+    if (v) return v
+    need(Date.now() < end, `deadline of ${ms / 1000} s: ${what}`)
+  }
+}
+const short = (id: string): string => (id.length > 20 ? `${id.slice(0, 8)}…` : id)
+async function freePort(): Promise<number> {
+  const s = createServer()
+  await new Promise<void>(r => s.listen(0, 'localhost', r))
+  const { port } = s.address() as { port: number }
+  await new Promise<void>(r => s.close(() => r()))
+  return port
+}
+
+// ---------- the processes of the flight ----------
+
+const mine: { what: string; owned: Owned }[] = []
+async function own(what: string, pid: number, cmdIncludes: string): Promise<void> { mine.push({ what, owned: await claim(pid, { cmdIncludes, what }) }) }
+
+/** All that each server wrote on its standard output; the error one goes to `<what>.err`, in the run folder. */
+const wrote: Record<string, string> = {}
+/** A script of the checkout that says it is ready by one JSON line. */
+async function server(what: string, args: string[], event: string): Promise<Json> {
+  const child = spawn(process.execPath, args, { cwd: root, stdio: ['ignore', 'pipe', openSync(join(run, `${what}.err`), 'a')], windowsHide: true })
+  const lines: string[] = []
+  const ready = new Promise<Json>((done, fail) => {
+    let rest = ''
+    child.stdout!.on('data', (c: Buffer) => {
+      wrote[what] = (wrote[what] ?? '') + c.toString('utf8')
+      const parts = (rest + c.toString('utf8')).split('\n')
+      rest = parts.pop()!
+      for (const l of parts) {
+        lines.push(l)
+        try { const j = JSON.parse(l) as Json; if (j.event === event) done(j) } catch { /* not JSON */ }
+      }
+    })
+    child.once('exit', code => fail(new Error(`${what} left (code ${code}): ${lines.join(' ')}`)))
+  })
+  ready.catch(() => {}) // heard below; after it is ready, leaving is no failure
+  await own(what, child.pid!, args[0]!)
+  return within(20_000, what, ready)
+}
+
+let daemon: ChildProcess | undefined
+let client: DaemonClient | undefined
+let browser: Browser | undefined
+let page: Page
+let pageUrl = ''
+let relayUrl = ''
+const errors: string[] = []
+/** What the page asked of anybody but its own server. */
+const strangers: string[] = []
+/** The raw frames of one end of the relay, in order: exactly what the relay carries. */
+interface Raw { sent: Buffer[]; received: Buffer[] }
+const phoneRaw: Raw = { sent: [], received: [] }
+const legRaw: Raw = { sent: [], received: [] }
+
+async function startTetherd(): Promise<void> {
+  const out = openSync(join(run, 'tetherd.out'), 'a')
+  const child = daemon = spawn(process.execPath, [daemonEntry, home], {
+    cwd: run, stdio: ['ignore', out, out, 'ipc'], windowsHide: true,
+    env: {
+      ...process.env, TETHER_HOME: home, TETHER_PIPE: pipe, TETHER_NODE: process.execPath, TETHER_NO_SHORTCUT_HEAL: '1', TETHER_SOUL_CMD: parkedAgent(run),
+      TETHER_TEST_REMOTE: '1', TETHER_TEST_REMOTE_NOTICE: join(run, 'notices.txt'), TETHER_TEST_REMOTE_TICK_MS: '200', TETHER_TEST_REMOTE_CHANNELS_GAP_MS: '500',
+    },
+  })
+  const ready = new Promise<void>((done, fail) => {
+    child.on('message', (m: Json) => { if (m.ready) done() })
+    child.once('exit', code => fail(new Error(`the bench tetherd left (code ${code}): see ${join(run, 'tetherd.out')}`)))
+  })
+  ready.catch(() => {})
+  await own('tetherd', child.pid!, daemonEntry)
+  await within(60_000, 'tetherd', ready)
+  client = await DaemonClient.open(pipe, 'app', { home })
+}
+
+const ext = async (name: string, args: Json = {}, of = 'remote'): Promise<Json> => (await client!.request({ t: 'ext-request', ext: of, name, args })).result as Json
+
+/** The machine's side of a pairing: the six digits the device showed, typed here. */
+async function confirm(pairId: string, digits: string): Promise<void> {
+  await eventually(async () => (await ext('pair.state', { pairId })).state === 'waiting-sas', 10_000, 'the machine asks for the six digits')
+  await ext('pair.sas', { pairId, digits })
+}
+
+// ---------- the being, as an MCP client ----------
+
+let being: { id: string; keyPath: string; session?: string }
+let url = ''
+let seq = 0
+async function rpc(method: string, params: Json): Promise<Json> {
+  const r = await fetch(`${url}/mcp/${being.id}`, {
+    method: 'POST', signal: AbortSignal.timeout(20_000),
+    headers: { 'content-type': 'application/json', accept: 'application/json', authorization: `Bearer ${readFileSync(being.keyPath, 'utf8').trim()}`, ...(being.session && method !== 'initialize' ? { 'mcp-session-id': being.session } : {}) },
+    body: JSON.stringify({ jsonrpc: '2.0', id: ++seq, method, params }),
+  })
+  const text = await r.text()
+  being.session = r.headers.get('mcp-session-id') ?? being.session
+  need(r.ok, `${method}: HTTP ${r.status}`)
+  const answer = JSON.parse(text) as Json
+  need(!answer.error, `${method}: ${JSON.stringify(answer.error)}`)
+  return answer.result as Json
+}
+async function act(id: string, input: Json): Promise<void> {
+  const r = await rpc('tools/call', { name: 'run', arguments: { id, input } })
+  need(r.isError !== true, `${id}: ${JSON.stringify(r.content)}`)
+}
+
+// ---------- the bench ----------
+
+interface Room { channel: string; slot: string }
+async function setUp(): Promise<Room> {
+  await eventually(async () => existsSync(beingEndpointPath(home)), 20_000, 'the beings are served')
+  url = (JSON.parse(readFileSync(beingEndpointPath(home), 'utf8')) as { url: string }).url
+  need(url.startsWith('http://localhost:'), `the entry is not on localhost: ${url}`)
+  await rpc('initialize', { protocolVersion: '2025-06-18', clientInfo: { name: 'users-remote-flight', version: '1' }, capabilities: { experimental: { [BEING_IDENTITY]: SOUL } } })
+  const slot = (await client!.request({ t: 'create', kind: 'soul', cwd: run, name: PANE_NAME, start: true })).slot!.slotId
+  const channel = (await ext('create', { name: ROOM }, 'channels')).channel.id as string
+  for (const agent of [being.id, slot]) await ext('join', { channel, agent }, 'channels')
+  await ext('say', { channel, text: SAID.person }, 'channels')
+  await act('channels.say', { canal: ROOM, text: SAID.soul })
+  const asAgent = async (...args: string[]): Promise<void> => {
+    const r = await askAgent(run, args)
+    need(r.status === 0, `the agent's ${args.slice(0, 2).join(' ')} left with ${r.status}: ${r.stderr}`)
+  }
+  await asAgent('channels', 'say', ROOM, SAID.agent)
+  await client!.request({ t: 'user-card-set', card: CARDS.person })
+  await act('users.card', { set: CARDS.soul })
+  await asAgent('users', 'card', '--set', JSON.stringify(CARDS.agent))
+  return { channel, slot }
+}
+
+/** The web's server, the relay, the page built for that relay, and the house at it. */
+async function openHouse(): Promise<void> {
+  const out = join(run, 'web')
+  mkdirSync(out, { recursive: true })
+  const web = await server('web', [join(root, 'remote', 'web', 'bench', 'serve.ts'), '--dir', out, '--port', '0', '--shell'], 'web.listening')
+  pageUrl = `http://localhost:${web.port}/`
+  const port = await freePort()
+  relayUrl = `ws://localhost:${port}`
+  const built = spawnSync(process.execPath, [join(root, 'remote', 'web', 'build.mjs'), '--relay', relayUrl, '--out', out], { cwd: root, encoding: 'utf8', windowsHide: true })
+  need(built.status === 0, `the web build: ${built.stdout}${built.stderr}`)
+  await server('relay', [join(root, 'remote', 'relay', 'src', 'main.ts'), 'serve', '--port', String(port), '--aud', `localhost:${port}`, '--origins', new URL(pageUrl).origin], 'relay.listening')
+  await ext('remote.on', { relayUrl: `${relayUrl}/v1/house`, webUrl: pageUrl })
+  await eventually(async () => (await ext('remote.status')).link === 'up', 20_000, 'the house at the relay')
+}
+
+/** The phone: the web client in a hidden browser with a platform authenticator, paired, protected and unlocked. */
+async function openPhone(): Promise<void> {
+  const profile = join(run, 'browser')
+  mkdirSync(profile, { recursive: true })
+  const port = await freePort()
+  const env = guardAppEnv({ ...process.env, REMOTE_WEB_URL: pageUrl, REMOTE_WEB_PROFILE: profile, TETHER_HOME: join(home, 'browser'), TETHER_PIPE: `${pipe}-browser` })
+  const main = join(root, 'remote', 'web', 'bench', 'browser-main.cjs')
+  const electron = spawn(createRequire(import.meta.url)('electron') as string, [`--remote-debugging-port=${port}`, main], { env, stdio: 'ignore', windowsHide: true })
+  await own('browser', electron.pid!, main)
+  browser = await eventually(() => chromium.connectOverCDP(`http://localhost:${port}`).catch(() => undefined), 30_000, 'the browser')
+  page = await eventually(async () => browser!.contexts()[0]?.pages().find(p => p.url().startsWith(pageUrl)), 20_000, 'the page')
+  page.setDefaultTimeout(15_000)
+  page.on('pageerror', e => errors.push(String(e)))
+  page.on('console', m => { if (/Content Security Policy|Trusted Type/i.test(m.text())) errors.push(m.text()) })
+  page.on('request', r => { if (!r.url().startsWith(pageUrl) && !/^(?:blob|data):/.test(r.url())) strangers.push(r.url()) })
+  // Heard before the reload below, so every connection of the pairing and after it is caught from its first frame.
+  page.on('websocket', ws => {
+    if (!ws.url().startsWith(relayUrl)) return
+    ws.on('framesent', f => { phoneRaw.sent.push(Buffer.from(f.payload)) })
+    ws.on('framereceived', f => { phoneRaw.received.push(Buffer.from(f.payload)) })
+  })
+  const cdp = await page.context().newCDPSession(page)
+  await cdp.send('WebAuthn.enable', { enableUI: false })
+  await cdp.send('WebAuthn.addVirtualAuthenticator', {
+    options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
+  })
+  await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true })
+  await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 }) // the pointer is a finger
+  await page.waitForLoadState('load')
+  // The offer to protect is decided right after pairing: the page must already see the authenticator.
+  await page.reload()
+  await page.setViewportSize({ width: 390, height: 844 })
+
+  await page.waitForSelector('#app[data-view="pair"]')
+  const begun = await ext('pair.begin')
+  await page.fill('#pair-code', String(begun.code))
+  await page.click('button[type="submit"]')
+  await page.waitForSelector('.sas')
+  await confirm(begun.pairId as string, (await page.innerText('.sas')).replace(/\s/g, ''))
+  await page.click('[data-panel="guard"] #guard-protect')
+  await eventually(async () => {
+    if (await page.isVisible('[data-panel="lock"] #unlock:not([disabled])')) await page.click('#unlock', { timeout: 1_500 }).catch(() => {})
+    return page.isVisible('#app[data-view="home"] .bl[data-link="live"] .bl-row')
+  }, 45_000, 'the house on the phone, live')
+}
+
+// ---------- the steps ----------
+
+let failures = 0
+let photos = 0
+const photo = async (name: string): Promise<void> => { await page.screenshot({ path: join(run, `${++photos}-${name}.png`) }) }
+const size = (width: number, height = 844): Promise<void> => page.setViewportSize({ width, height })
+/** Each phone width, with its photo; `body` looks at the screen at that width. */
+async function both(name: string, body: (width: number) => Promise<void>): Promise<void> {
+  for (const width of [390, 360]) { await size(width); await sleep(300); await photo(`${name}-${width}`); await body(width) }
+  await size(390)
+}
+/** One step, one line. */
+async function step(name: string, shot: string, body: () => Promise<string>): Promise<void> {
+  try { console.log(`PASS ${name}: ${await within(60_000, name, body())}`) } catch (e) {
+    failures++
+    console.log(`FAIL ${name}: ${e instanceof Error ? e.message : String(e)}`)
+    await photo(`${shot}-falhou`).catch(() => {})
+    // The next step starts with no box open.
+    await page.evaluate(() => { for (const d of document.querySelectorAll('dialog[open]')) (d as HTMLDialogElement).close() }).catch(() => {})
+  }
+}
+
+async function phoneSteps({ channel, slot }: Room): Promise<void> {
+  const pane = page.locator('.bl-rr .ch-pane')
+  const card = page.locator('dialog[data-dialog="channels.user-card"]')
+  const speech = (body: string): Locator => pane.locator('.ch-msg', { hasText: body })
+  const three = [
+    { said: SAID.person, name: 'Você', type: 'humano', id: PERSON.id },
+    { said: SAID.soul, name: SOUL.name, type: 'soul', id: SOUL.id },
+    { said: SAID.agent, name: PANE_NAME, type: 'agente', id: slot },
+  ]
+  /** The line of who someone is, in a speech or in the list: where its words are, whether they are whole, and what a finger gets. */
+  const lineOf = async (row: Locator) => {
+    await row.scrollIntoViewIfNeeded()
+    return row.evaluate(e => {
+      const name = e.querySelector<HTMLElement>('.ch-author, .ch-oname')!
+      const tag = e.querySelector<HTMLElement>('.ch-uid')!
+      const time = e.querySelector<HTMLElement>('time')
+      const body = e.querySelector<HTMLElement>('.ch-speech')
+      const words = (x: HTMLElement): { top: number; bottom: number; left: number; right: number; middle: number } => {
+        const range = document.createRange()
+        range.selectNodeContents(x)
+        const r = range.getBoundingClientRect()
+        return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, middle: r.top + r.height / 2 }
+      }
+      const target = (x: HTMLElement): { top: number; bottom: number; right: number; height: number; hit: boolean } => {
+        const r = x.getBoundingClientRect()
+        const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+        return { top: r.top, bottom: r.bottom, right: r.right, height: r.height, hit: at !== null && x.contains(at) }
+      }
+      const whole = (x: HTMLElement): boolean => x.scrollWidth <= x.clientWidth
+      return {
+        name: words(name), tag: words(tag), time: time && words(time), body: body && body.getBoundingClientRect().top,
+        nameWhole: whole(name), tagWhole: whole(tag),
+        nameTarget: target(name.closest<HTMLElement>('.ch-ident') ?? name), tagTarget: target(tag),
+      }
+    })
+  }
+  type WhoLine = Awaited<ReturnType<typeof lineOf>>
+  /** On a phone: both whole, the tag under the name, and two targets for a finger that do not overlap. */
+  const stacked = (what: string, width: number, l: WhoLine): void => {
+    const said = `${width}: ${what}: ${JSON.stringify(l)}`
+    need(l.nameWhole && l.tagWhole, `cut, ${said}`)
+    need(l.tag.middle > l.name.bottom - 1, `the tag is not under the name, ${said}`)
+    need(l.name.left >= 0 && l.tag.left >= 0 && l.nameTarget.right <= width && l.tagTarget.right <= width, `out of the screen, ${said}`)
+    need(l.nameTarget.bottom <= l.tagTarget.top + 0.5, `the targets overlap, ${said}`)
+    need(l.nameTarget.hit && l.tagTarget.hit, `something covers a target, ${said}`)
+    need(l.nameTarget.height >= 31.5 && l.tagTarget.height >= 31.5, `small for a finger, ${said}`)
+  }
+  const tagOf = (u: { type: string; id: string }): string => `${u.type} · ${short(u.id)}`
+  const bodyOf = async (): Promise<string> => { await card.locator('.uc-bio').waitFor(); return card.innerText() }
+  /** Esc is what the phone's way back sends to a dialog that is open (its `cancel`). */
+  const shut = async (by: 'button' | 'cancel'): Promise<void> => {
+    if (by === 'button') await card.locator('.uc-close').click(); else await page.keyboard.press('Escape')
+    await card.waitFor({ state: 'detached' })
+  }
+  /** The box and its way out are whole on the screen. */
+  const fits = async (width: number, height: number): Promise<void> => {
+    for (const part of [card, card.locator('.uc-close')]) {
+      const b = (await part.boundingBox())!
+      need(b.x >= 0 && b.y >= 0 && b.x + b.width <= width && b.y + b.height <= height, `out of ${width}x${height}: ${JSON.stringify(b)}`)
+    }
+    need((await card.locator('.uc-close').boundingBox())!.height >= 44, 'the button is small for a finger')
+  }
+
+  await page.click(`.bl-row[data-key="room:${channel}"]`)
+  await pane.waitFor()
+
+  await step('1. the three speeches say the type, the id and the name, whole: the tag under the name on a phone, beside it on a wide screen', 'falas', async () => {
+    const seen: string[] = []
+    for (const u of three) {
+      const who = speech(u.said).locator('.ch-who')
+      await who.waitFor()
+      const [name, tag, title] = [await who.locator('.ch-author').innerText(), await who.locator('.ch-uid').innerText(), await who.locator('.ch-uid').getAttribute('title')]
+      need(name === u.name && tag === tagOf(u) && title === u.id, `"${u.said}": ${JSON.stringify({ name, tag, title })}`)
+      seen.push(`${name} ${tag}`)
+    }
+    await both('falas', async width => {
+      for (const u of three) {
+        const l = await lineOf(speech(u.said))
+        stacked(`"${u.said}"`, width, l)
+        need(Math.abs(l.time!.middle - l.name.middle) < 6 && l.time!.right <= width, `${width}: the time of "${u.said}" is not on the line of the name: ${JSON.stringify(l)}`)
+        need(l.body !== null && l.tagTarget.bottom <= l.body + 0.5, `${width}: the tag of "${u.said}" covers the body: ${JSON.stringify(l)}`)
+      }
+    })
+    try {
+      await size(1280)
+      await sleep(300)
+      await photo('falas-1280')
+      for (const u of three) {
+        const l = await lineOf(speech(u.said))
+        need([l.tag, l.time!].every(w => Math.abs(w.middle - l.name.middle) < 6) && l.tag.left >= l.name.right && l.nameWhole && l.tagWhole, `1280: "${u.said}" is not whole in one line: ${JSON.stringify(l)}`)
+      }
+    } finally { await size(390) }
+    return seen.join(' | ')
+  })
+
+  await step('2. the members are the three, and the count has the person once', 'membros', async () => {
+    if (!await pane.locator('.ch-members').isVisible()) await pane.locator('.ch-bar [aria-controls^="ch-members-"]').click()
+    const rows = pane.locator('.ch-members .ch-mrow')
+    // Her identity comes in a request of its own.
+    await pane.locator('.ch-mrow.ch-me .ch-uid').waitFor()
+    need(await rows.count() === 3, `${await rows.count()} rows`)
+    const tags = await rows.locator('.ch-uid').allInnerTexts()
+    for (const u of three) need(tags.includes(tagOf(u)), `${tagOf(u)} is not in ${JSON.stringify(tags)}`)
+    const sub = await pane.locator('.ch-sub').innerText()
+    need(sub.startsWith('3 membros'), `the header: ${sub}`)
+    await both('membros', async width => {
+      for (const [i, row] of (await rows.all()).entries()) stacked(`the row of ${tags[i]}`, width, await lineOf(row))
+    })
+    await pane.locator('.ch-bar [aria-controls^="ch-members-"]').click()
+    return `${tags.join(' | ')}; ${sub}`
+  })
+
+  await step('3a. the name of the soul opens its card; HTML in the bio is text; the box scrolls inside', 'cartao-alma', async () => {
+    await speech(SAID.soul).locator('.ch-author').click()
+    const text = await bodyOf()
+    for (const w of [SOUL.name, `soul · ${SOUL.id}`, '🌙', 'nivel', '3']) need(text.includes(w), `"${w}" is not in the card: ${text}`)
+    need(await card.locator('.uc-bio').textContent() === HTML_BIO, `the bio: ${await card.locator('.uc-bio').textContent()}`)
+    need(await card.locator('.uc-bio *').count() === 0 && await card.locator('img, script, b').count() === 0, 'the bio became elements')
+    need(await page.evaluate(() => (window as unknown as { __owned?: number }).__owned) === undefined, 'the bio ran')
+    need(await card.locator('.uc-edit').count() === 0, 'the card of another has "Editar"')
+    await both('cartao-alma', width => fits(width, 844))
+    // A short screen (the keyboard, the phone lying down): the way out stays, the middle scrolls.
+    await size(360, 420)
+    await sleep(300)
+    await photo('cartao-alma-360-baixo')
+    await fits(360, 420)
+    const scrolled = await card.locator('.uc-body').evaluate(e => { e.scrollTop = 9_999; return e.scrollTop })
+    need(scrolled > 0, 'the middle of the box does not scroll')
+    await size(390)
+    await shut('cancel')
+    return 'the soul, its fields, and the markup of its bio as words'
+  })
+
+  await step('3b. the tag of the agent opens its card, with its embedded image', 'cartao-agente', async () => {
+    await speech(SAID.agent).locator('.ch-uid').click()
+    const text = await bodyOf()
+    for (const w of [PANE_NAME, `agente · ${slot}`, 'Dono', PERSON.id, CARDS.agent.bio, 'ocupado', 'false']) need(text.includes(w), `"${w}" is not in the card: ${text}`)
+    await eventually(() => card.locator('.uc-avatar img').evaluate(e => (e as HTMLImageElement).naturalWidth === 16).catch(() => false), 5_000, 'the image is drawn under the policy of the page')
+    await both('cartao-agente', width => fits(width, 844))
+    await shut('button')
+    return 'by the tag, its image drawn'
+  })
+
+  await step('4. the card of the person opens with no "Editar", and leaves with the room by the way back', 'cartao-pessoa', async () => {
+    await speech(SAID.person).locator('.ch-author').click()
+    const text = await bodyOf()
+    for (const w of [PERSON.name, `humano · ${PERSON.id}`, CARDS.person.bio, 'Recife', '40']) need(text.includes(w), `"${w}" is not in the card: ${text}`)
+    need(await card.locator('footer button').count() === 1 && await card.locator('.uc-edit, input, textarea').count() === 0, 'there is a way to edit')
+    need(await card.locator('.uc-avatar img').count() === 0 && await card.locator('.uc-avatar').innerText() === 'P', 'the address of the avatar was not left as the letter')
+    await both('cartao-pessoa', width => fits(width, 844))
+    await page.evaluate(() => { history.back() })
+    await card.waitFor({ state: 'detached' })
+    need(strangers.length === 0, `the page asked of strangers: ${strangers.join(' ')}`)
+    need(errors.length === 0, `errors of the page: ${errors.join(' | ')}`)
+    return 'only to be read, nothing asked of anybody else'
+  })
+}
+
+/** A device's leg over Node's WebSocket, in the shape TestDevice drives, with the Origin the relay takes. */
+class Leg {
+  private readonly inbox: Bytes[] = []
+  private readonly ws: WebSocket
+  private closed = false
+  private readonly open: Promise<void>
+  constructor() {
+    this.ws = new WebSocket(`${relayUrl}/v1/device`, { protocols: [WS_SUBPROTOCOL], headers: { origin: new URL(pageUrl).origin } } as never)
+    this.ws.binaryType = 'arraybuffer'
+    this.ws.addEventListener('message', e => { if (e.data instanceof ArrayBuffer) { legRaw.received.push(Buffer.from(e.data.slice(0))); this.inbox.push(new Uint8Array(e.data)) } })
+    this.ws.addEventListener('close', () => { this.closed = true })
+    this.open = new Promise(done => { this.ws.addEventListener('open', () => done()) })
+  }
+  async next(ms = 5_000): Promise<ReturnType<typeof decodeOuter>> {
+    for (const end = Date.now() + ms; this.inbox.length === 0; await sleep(20)) need(!this.closed && Date.now() < end, 'the leg of the device: nothing came')
+    return decodeOuter('device', 'relay', this.inbox.shift()!)
+  }
+  send(bytes: Bytes): void { void this.open.then(() => { if (!this.closed) { legRaw.sent.push(Buffer.from(bytes)); this.ws.send(bytes) } }) }
+  close(): void { this.ws.close() }
+}
+
+/** How a text would show in raw bytes: utf-8, utf-16le and base64 (both alphabets) in its three phases, without the characters that depend on the neighbours. */
+function formsOf(text: string): { how: string; bytes: Buffer }[] {
+  const plain = Buffer.from(text, 'utf8')
+  const phases = [0, 1, 2].flatMap(n => {
+    const whole = Buffer.concat([Buffer.alloc(n), plain]).toString('base64')
+    const kept = whole.slice(Math.ceil(n * 8 / 6), Math.floor((n + plain.length) * 8 / 6))
+    return [{ how: `base64, phase ${n}`, bytes: Buffer.from(kept) }, { how: `base64url, phase ${n}`, bytes: Buffer.from(kept.replaceAll('+', '-').replaceAll('/', '_')) }]
+  })
+  return [{ how: 'utf-8', bytes: plain }, { how: 'utf-16le', bytes: Buffer.from(text, 'utf16le') }, ...phases]
+}
+const SECRETS = [PERSON.id, CARDS.person.bio, SAID.soul]
+/** Which of the texts is in the bytes, and in what form; never the text itself. */
+const found = (bytes: Buffer): string[] => SECRETS.flatMap((text, i) => formsOf(text).filter(f => bytes.includes(f.bytes)).map(f => `text ${i + 1} in ${f.how}`))
+
+async function sealedStep(session: () => Promise<DeviceSession>): Promise<void> {
+  await step('6. the relay carries the person and her card only sealed', 'cifra', async () => {
+    const [{ channel }] = (await ext('list', {}, 'channels')).channels.filter((c: Json) => c.name === ROOM).map((c: Json) => ({ channel: c.id as string }))
+    const s = await session()
+    const before = legRaw.received.length
+    const [card, talk] = [await s.request(OP_CODES['users.card'], {}), await s.request(OP_CODES['channels.page'], { channel })]
+    s.leg.close()
+    need(card.status === RES_STATUS.ok && talk.status === RES_STATUS.ok, `the readings: ${card.status} and ${talk.status}`)
+    // (a) What the device opened has the three, so they did cross the relay.
+    const open = Buffer.from(JSON.stringify([card.body, talk.body]))
+    for (const [i, text] of SECRETS.entries()) need(open.includes(text), `text ${i + 1} is not in what the device opened`)
+    // (b) and (c) The same search on the raw bytes, and on them with each form put in on purpose.
+    const clean = (what: string, bytes: Buffer): void => {
+      const got = found(bytes)
+      need(got.length === 0, `${what} shows ${got.join(', ')}`)
+      const half = bytes.length >> 1
+      for (const [i, text] of SECRETS.entries()) for (const f of formsOf(text)) {
+        const planted = Buffer.concat([bytes.subarray(0, half), f.bytes, bytes.subarray(half)])
+        need(found(planted).includes(`text ${i + 1} in ${f.how}`), `the search is blind to text ${i + 1} in ${f.how}, in ${what}`)
+      }
+    }
+    const sizes: string[] = []
+    const look = (who: string, raw: Raw): void => {
+      for (const way of ['sent', 'received'] as const) {
+        const bytes = Buffer.concat(raw[way])
+        need(bytes.length > 0, `nothing raw was ${way} by ${who}`)
+        clean(`what ${who} ${way}`, bytes)
+        sizes.push(`${who} ${way} ${bytes.length} bytes in ${raw[way].length} frames`)
+      }
+    }
+    look('the device', legRaw)
+    // (e) Nothing is compressed before it is sealed: what came for the two readings is no smaller than what was opened.
+    const came = legRaw.received.slice(before).reduce((n, b) => n + b.length, 0)
+    need(came >= open.length, `${came} raw bytes for ${open.length} opened: compressed?`)
+    // The phone had the same room and the same card on its screen.
+    if (phoneRaw.sent.length + phoneRaw.received.length > 0) look('the phone', phoneRaw)
+    else sizes.push('the frames of the phone were not caught')
+    // (d) What the relay wrote.
+    need(wrote.relay?.includes('relay.listening'), 'the output of the relay was not kept')
+    clean('the output of the relay', Buffer.from(wrote.relay ?? ''))
+    clean('relay.err', readFileSync(join(run, 'relay.err')))
+    return `${sizes.join('; ')}; none has the texts, nor what the relay wrote`
+  })
+}
+
+async function gateStep(): Promise<void> {
+  const relay = { device: () => new Leg(), aud: new URL(relayUrl).host } as unknown as FakeRelay
+  const device = await TestDevice.make(relay)
+  const session = async (): Promise<DeviceSession> => {
+    const s = await device.connect()
+    need(!('failed' in s), `the session: ${JSON.stringify(s)}`)
+    return s
+  }
+  const pair = async (): Promise<void> => {
+    const begun = await ext('pair.begin')
+    const { sas, done } = await device.pair(String(begun.code), { name: 'Aparelho do portão' })
+    await confirm(begun.pairId as string, await sas)
+    const first = await done
+    need(!('failed' in first), `the pairing: ${JSON.stringify(first)}`)
+    await eventually(async () => (await ext('pair.state', { pairId: begun.pairId })).state === 'done', 10_000, 'the pairing is done')
+    first.leg.close()
+  }
+  await within(60_000, 'the pairing of the second device', pair())
+  // Before (5), which takes the scope of the channels from this device.
+  await sealedStep(session)
+
+  await step('5. the gate: a device writes no card, and without the scope of the channels it reads none', 'portao', async () => {
+    let s = await session()
+    const card = OP_CODES['users.card']
+    const asked = async (what: string, op: number, body: Json, status: number): Promise<Json> => {
+      const r = await s.request(op, body)
+      need(r.status === status, `${what}: status ${r.status}, not ${status}: ${JSON.stringify(r.body)}`)
+      return r.body
+    }
+    const read = await asked('reading a card', card, {}, RES_STATUS.ok)
+    need(read.user.id === PERSON.id && read.card.bio === CARDS.person.bio && !JSON.stringify(read).includes('"seat"'), `the card read: ${JSON.stringify(read)}`)
+    const mark = 'gravado de longe'
+    await asked('a card in the body of the reading', card, { card: { bio: mark } }, RES_STATUS.badRequest)
+    await asked('a request of the next number', card + 1, { card: { bio: mark } }, RES_STATUS.unknownOp)
+    await asked('the message of the pipe as the body of the reading', card, { t: 'user-card-set', card: { bio: mark } }, RES_STATUS.badRequest)
+    const kept = (await client!.request({ t: 'user-card' })).card as Json
+    need(JSON.stringify(kept) === JSON.stringify(CARDS.person), `the card of the person changed: ${JSON.stringify(kept)}`)
+
+    const id = toHex(device.result!.deviceId)
+    const { scopes } = ((await ext('device.list')).devices as { id: string; scopes: string[] }[]).find(d => d.id === id)!
+    need(scopes.includes('channels'), `the device was born without the scope: ${scopes.join()}`)
+    await ext('device.scopes', { device: id, scopes: scopes.filter(x => x !== 'channels') })
+    s.leg.close()
+    s = await session()
+    await asked('a card without the scope', card, {}, RES_STATUS.noScope)
+    await asked("another's card without the scope", card, { user: SOUL.id }, RES_STATUS.noScope)
+    s.leg.close()
+    return `the writes: ${RES_STATUS.badRequest}, ${RES_STATUS.unknownOp}, and the card as it was; without the scope: ${RES_STATUS.noScope}`
+  })
+}
+
+// ---------- the end ----------
+
+async function land(): Promise<void> {
+  const sayWhy = (what: string) => (e: unknown): void => console.log(`cleanup: ${what}: ${(e as Error).message}`)
+  // The portal is the tetherd's child and leaves with it: only looked at, never ended here.
+  const portals = await findProcesses({ name: 'node.exe', cmdIncludes: join(root, 'src', 'remoted', 'main.ts') })
+  await browser?.close().catch(() => {})
+  if (client && daemon && daemon.exitCode === null) {
+    const gone = new Promise<void>(done => daemon!.once('exit', () => done()))
+    await within(10_000, 'remote.off', ext('remote.off')).catch(sayWhy('remote'))
+    await client.request({ t: 'shutdown' }).catch(() => {})
+    await Promise.race([gone, sleep(20_000)])
+  }
+  client?.close()
+  for (const { what, owned } of mine) await killOwned(owned, { tree: true }).catch(sayWhy(what))
+  await killTestPtyd(home).catch(sayWhy('tether-ptyd'))
+  // The hosts of terminals and of processes outlive their tetherd by design.
+  for (const name of ['tether-procd.exe', 'tether-ptyd.exe']) {
+    for (const p of await findProcesses({ name, cmdIncludes: home })) await killOwned(p, { tree: true }).catch(sayWhy(name))
+  }
+  await sleep(1_000)
+  const left = new Set<string>()
+  for (const { what, owned } of [...mine, ...portals.map(owned => ({ what: 'portal', owned }))]) if (await stillOurs(owned)) left.add(`${what} ${owned.pid}`)
+  for (const name of ['node.exe', 'electron.exe', 'tetherd.exe', 'tether-procd.exe', 'tether-ptyd.exe', 'tether-soul.exe']) {
+    for (const cmdIncludes of [home, run]) for (const p of await findProcesses({ name, cmdIncludes })) left.add(`${p.name} ${p.pid}`)
+  }
+  console.log(`processes left of this run: ${left.size ? [...left].join(', ') : 'none'}; photos: ${run}; home kept: ${home}`)
+}
+
+try {
+  writeFileSync(join(home, 'settings.json'), `${JSON.stringify({
+    extensions: { enabled: ['soul', 'channels', 'remote'], disabled: ['web-bridge', 'browser', 'for-agents', 'skills'], channels: { moderatorName: PERSON.name } },
+  }, null, 2)}\n`)
+  console.log(`bench: ${run}`)
+  const { being: made, keyPath } = await new BeingRegistry(home, m => console.log(m)).add('voo', { desks: 'all', house: 'yes' })
+  being = { id: made.id, keyPath }
+  await startTetherd()
+  const room = await within(120_000, 'the room', setUp())
+  await within(180_000, 'the house at the relay', openHouse())
+  await within(120_000, 'the phone', openPhone())
+  await phoneSteps(room)
+  await gateStep()
+} catch (e) {
+  failures++
+  console.log(`FAIL the bench: ${e instanceof Error ? e.stack : String(e)}`)
+  if (browser) await photo('bancada-falhou').catch(() => {})
+} finally {
+  await land()
+}
+console.log(failures ? `${failures} failed` : 'all passed')
+process.exit(failures ? 1 : 0)
