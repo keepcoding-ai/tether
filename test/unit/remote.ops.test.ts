@@ -32,6 +32,7 @@ describe('remote operations registry', () => {
       [0x0007, 'session.lock', 'session', 'none', true, true],
       [0x0008, 'house.key-rotate.ack', 'session', 'unlocked', false, true],
       [0x0009, 'session.visible', 'session', 'none', false, false],
+      [0x000a, 'uv.ways', 'session', 'none', false, false],
       [0x0100, 'attention.list', 'attention', 'unlocked', false, false],
       [0x0101, 'attention.watch', 'attention', 'unlocked', false, false],
       [0x0102, 'attention.push-key', 'attention', 'unlocked', false, false],
@@ -146,7 +147,7 @@ describe('remote operations registry', () => {
   })
 
   test('39: an op without a line has no entry; codes and names are unique; every line is 16 bits and inside its range', () => {
-    assert.equal(opByCode(0x000a), undefined)
+    assert.equal(opByCode(0x000b), undefined)
     assert.equal(opByCode(0x02ff), undefined)
     assert.equal(opByCode(0x0601)?.name, 'device.revoke')
     assert.equal(opByName('attention.watch')?.code, 0x0101)
