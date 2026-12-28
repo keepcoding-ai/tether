@@ -2196,7 +2196,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         if (!done.ok) return done
         cancelWaiting(agent, id)
         forgetMissed(agent, id)
-        const line = await notice(ch, removedLine(ch.name, name), 'remove', agent, author.id, opts)
+        const line = await notice(ch, removedLine(ch.name, name, author.name), 'remove', agent, author.id, opts)
         if (done.endedOwner) await ownerEnded(ch, agent, name)
         emitChannel(ch)
         // The removed one is no longer a member: it gets its own notice apart from the fan-out (the person, the line).

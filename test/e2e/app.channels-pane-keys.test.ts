@@ -290,7 +290,7 @@ test('channel pane: the whole management by keyboard, with the attributes of the
     await waitUntil(() => members(hz)[b]?.muted !== undefined, 10_000, 'b muted')
     await picker.waitFor({ state: 'detached' })
     assert.equal(await ask('channels.mute').count(), 0, 'Calar from the box asks nothing')
-    await pane(hz).locator('.ch-sys', { hasText: /foi calado em #teclado/ }).first().waitFor()
+    await pane(hz).locator('.ch-sys', { hasText: /silenciou .+ em #teclado/ }).first().waitFor()
 
     // ---- 5. devolver a voz (no question), by keys in the box ----
     console.log('step 5: devolver a voz')
@@ -305,7 +305,7 @@ test('channel pane: the whole management by keyboard, with the attributes of the
     assert.equal((await where()).choice, 'remove')
     await page.keyboard.press('Enter')
     await waitUntil(() => !(b in members(hz)), 10_000, 'b removed')
-    await pane(hz).locator('.ch-sys', { hasText: /foi tirado de #teclado/ }).first().waitFor()
+    await pane(hz).locator('.ch-sys', { hasText: /tirou .+ de #teclado/ }).first().waitFor()
     await page.waitForFunction(() => document.querySelector('.ch-sub')?.textContent?.startsWith('2 membros ·') === true)
     // ---- 8. encerrar (from the bar's "⋯"), by keys; the focus returns to the "⋯" ----
     console.log('step 8: encerrar')

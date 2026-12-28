@@ -365,7 +365,7 @@ test('channels flow: create, join, say, many channels, mute, remove, close, reop
   const bodies = hist.lines.map((l: { body: string }) => l.body)
   for (const b of ['Bom dia. Cada um diga o que vê.', 'Vejo a pasta da bancada.', 'Quem está calado ouve.', 'Quero o resumo em português.']) assert.ok(bodies.includes(b), `history has ${b}`)
   assert.ok(hist.lines.every((l: { seq: number }, i: number, all: Array<{ seq: number }>) => i === 0 || l.seq === all[i - 1]!.seq + 1), 'ascending, no gap')
-  assert.ok(bodies.some((b: string) => b === `${NAME_B} foi calado em #mesa por ${NAME_A}`), 'the record keeps the system lines')
+  assert.ok(bodies.some((b: string) => b === `${NAME_A} silenciou ${NAME_B} em #mesa`), 'the record keeps the system lines')
   const page = await rig.ask('history', { channel: MESA, limit: 2 })
   assert.equal(page.lines.length, 2)
   assert.equal(page.more, true)

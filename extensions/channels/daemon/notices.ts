@@ -81,8 +81,9 @@ export const createdLine = (room: string, who: string): string => `${who} abriu 
 export const joinedLine = (room: string, who: string): string => `${who} entrou em #${room}`
 export const leftLine = (room: string, who: string): string => `${who} saiu de #${room}`
 export const forgottenLine = (room: string, who: string): string => `${who} saiu de #${room} (a guia foi fechada)`
-export const removedLine = (room: string, who: string): string => `${who} foi tirado de #${room}`
-export const mutedLine = (room: string, who: string, by: string): string => `${who} foi calado em #${room} por ${by}`
+// These two say who did it first, so no name needs a gender. Lines recorded before say "foi tirado de" and "foi calado em".
+export const removedLine = (room: string, who: string, by: string): string => `${by} tirou ${who} de #${room}`
+export const mutedLine = (room: string, who: string, by: string): string => `${by} silenciou ${who} em #${room}`
 export const unmutedLine = (room: string, who: string): string => `${who} pode falar de novo em #${room}`
 /** "alfa", "alfa e beta", "alfa, beta e gama"; past NAMES_SHOWN, "… e mais N". */
 export function namesAnd(names: readonly string[], shown: number = NAMES_SHOWN): string {
