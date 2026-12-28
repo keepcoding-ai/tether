@@ -10,7 +10,7 @@
 // `--soul` is the sould's tests/agents/made-up-soul.mjs, of a checkout that has its dependencies.
 // `--no-build` uses the app/dist that is there, and refuses one older than the last commit that touched app/, extensions/ or src/.
 //
-//   node test/flights/chat-rule.ts --show [--hidden] [--soul-up <show-soul.mjs>] [--from <prepared folder>] [--out <folder>]
+//   node test/flights/chat-rule.ts --show [--hidden] [--soul-up <show-soul.mjs>] [--from <prepared folder>] [--max-calls <n>] [--out <folder>]
 // For the person to try by herself, with a REAL soul: the same house, in a window that only shows once all is ready, with a room where a
 // being of the proof says what to try, a room of hers, a room of the soul and a desk given to it. It stays up until she closes the
 // window, or this program is interrupted or left with no parent. What it says on the terminal is for who runs it; the rest goes to
@@ -23,6 +23,8 @@
 // its stdin, {ready}, {left}, {stall} and {why}; it ends the soul and leaves when its stdin closes.
 // `--from` is the prepared folder the soul comes from, handed to that program. With neither option it is the one of
 // chat-talk-158/scenario/prepared; with `--soul-up` alone, none is handed over.
+// `--max-calls` is how many calls to the model the soul may make: a whole number above zero. Without it, 200 in the window of the
+// person, and 80 with `--hidden` or `--off-screen` and a `--soul-up`; with one of those two and the real soul it has to be given.
 //
 //   node test/flights/chat-rule.ts --show --made-up [--hidden] [--soul <made-up-soul.mjs>] [--out <folder>]
 // The same with the made-up soul, which spends no model: what to try is told on the terminal.
@@ -57,6 +59,7 @@ const { values: args } = parseArgs({
     'made-up': { type: 'boolean', default: false },
     'soul-up': { type: 'string' },
     from: { type: 'string' },
+    'max-calls': { type: 'string' },
   },
 })
 /** `--show` with a real soul, which another program brings up. */
@@ -64,8 +67,12 @@ const real = args.show && !args['made-up']
 const soulArg = real ? args['soul-up'] ?? 'C:/atrium/.tmp/chat-talk-158/show-soul.mjs' : args.soul ?? (args.show ? 'C:/atrium/.tmp/wt/sould-chat-rule/tests/agents/made-up-soul.mjs' : undefined)
 /** The prepared folder the soul comes from. A program given by `--soul-up` may not know the option: it only gets one that was asked for. */
 const soulFrom = args.from ?? (real && args['soul-up'] === undefined ? 'C:/atrium/.tmp/chat-talk-158/scenario/prepared' : undefined)
-if (!soulArg || (args.from !== undefined && !real) || (args['off-screen'] && (!real || args.hidden)) || ((args.hidden || args['made-up']) && !args.show) || (real ? args.soul : args['soul-up']) !== undefined) {
-  console.error('usage: node test/flights/chat-rule.ts --soul <made-up-soul.mjs> [--out <folder>] [--no-build]\n       node test/flights/chat-rule.ts --show [--hidden | --off-screen] [--soul-up <show-soul.mjs>] [--from <prepared folder>] [--out <folder>]\n       node test/flights/chat-rule.ts --show --made-up [--hidden] [--soul <made-up-soul.mjs>] [--out <folder>]')
+if (!soulArg || ((args.from ?? args['max-calls']) !== undefined && !real) || !/^0*[1-9]\d*$/.test(args['max-calls'] ?? '80') || (args['off-screen'] && (!real || args.hidden)) || ((args.hidden || args['made-up']) && !args.show) || (real ? args.soul : args['soul-up']) !== undefined) {
+  console.error('usage: node test/flights/chat-rule.ts --soul <made-up-soul.mjs> [--out <folder>] [--no-build]\n       node test/flights/chat-rule.ts --show [--hidden | --off-screen] [--soul-up <show-soul.mjs>] [--from <prepared folder>] [--max-calls <n>] [--out <folder>]\n       node test/flights/chat-rule.ts --show --made-up [--hidden] [--soul <made-up-soul.mjs>] [--out <folder>]')
+  process.exit(2)
+}
+if (real && (args.hidden || args['off-screen']) && args['soul-up'] === undefined && args['max-calls'] === undefined) {
+  console.error('Falta o teto de chamadas do soul de verdade: com --hidden ou --off-screen, diga quantas ele pode fazer com --max-calls <n>. Nada foi iniciado.')
   process.exit(2)
 }
 if (args.show && !existsSync(soulArg)) {
@@ -186,7 +193,7 @@ async function stopSoul(): Promise<number> {
 
 // ---------- the real soul (--show), brought up by another program ----------
 
-const MAX_CALLS = 80
+const MAX_CALLS = Number(args['max-calls'] ?? (args.hidden || args['off-screen'] ? '80' : '200'))
 /** Between "go" and `ready`, and between the end of its stdin and its exit: it may need that long. */
 const UP_READY_MS = 300_000, UP_CLOSE_MS = 120_000
 const upOut = join(out, 'soul-up')
@@ -516,7 +523,7 @@ const reveal = (): Promise<void> => app!.evaluate(({ BrowserWindow }, offScreen)
 }, args['off-screen'])
 
 /** `--off-screen`: the window as the person would have it, but beyond every monitor; then it is closed as she would close it. */
-async function revealOffScreen(page: Page): Promise<void> {
+async function revealOffScreen(page: Page, shown: () => Promise<void>): Promise<void> {
   const state = () => app!.evaluate(({ BrowserWindow, screen }) => {
     const w = BrowserWindow.getAllWindows()[0]! as Electron.BrowserWindow & { __told?: { setIgnoreMouseEvents?: boolean; setSkipTaskbar?: boolean } }
     const b = w.getBounds()
@@ -547,7 +554,10 @@ async function revealOffScreen(page: Page): Promise<void> {
   held(!after.focused, 'depois, a janela não tomou o foco')
   held(after.ignoresMouse === false, 'depois, a janela aceita o mouse (último pedido feito)')
   held(after.skipsTaskbar === false, 'depois, a janela está na barra de tarefas (último pedido feito)')
-  if (after.away) await sleep(2000)
+  if (after.away) {
+    await shown()
+    await sleep(2000)
+  }
   const closed = windowClosed(page).then(() => true)
   await app!.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0]!.close() }).catch(() => {}) // the app may leave before it answers
   held(await Promise.race([closed, sleep(60_000).then(() => false)]), 'a janela fechou')
@@ -560,7 +570,7 @@ const guideSays = (soul: string, folder: string): { text: string; files?: boolea
 
 O soul daqui se chama ${soul} e é uma cópia do que fala com você na sala #prova, com a memória dele. Ele lembra do que viveu. As salas são novas, e as conversas antigas não aparecem. O que for feito aqui fica na cópia: o soul da #prova não fica sabendo.
 
-Nesta prova ele pode pensar ${MAX_CALLS} vezes, e cada resposta usa uma ou mais. Eu aviso quanto falta.
+Nesta prova ele pode pensar ${MAX_CALLS} vezes, e cada resposta costuma usar de 5 a 8. Eu aviso quanto falta.
 
 Esta sala é só para ler: o soul não está nela. Para terminar, feche a janela.` },
   { text: `**1. Diga “oi”** na #sala-sua, aqui ao lado. Depois pergunte: “o que eu tenho na quarta?”. Ele lembra.` },
@@ -642,7 +652,37 @@ async function showReal(page: Page, ask: Ask, soul: { id: string; name: string; 
   await open(herRoom, 'sala-sua')
   await open(startRoom, 'comece-aqui')
   await members(startRoom, false) // it would push the steps down
-  await page.locator(`.ch-pane[data-channel="${startRoom}"] .ch-msgs`).evaluate(list => { list.scrollTop = 0 })
+  /**
+   * #comece-aqui at the beginning of the guide: its first speech whole in view or, in a window too low for it, from its top. The pane
+   * takes a scroll that comes while its size changes for that change and goes back to the end, so it is put there again until it stays.
+   */
+  const atTheStart = async (when: string): Promise<void> => {
+    const list = page.locator(`.ch-pane[data-channel="${startRoom}"] .ch-msgs`)
+    const look = (place: boolean) => list.evaluate((m, put) => {
+      const first = m.querySelector('.ch-msg[data-seq]')
+      if (!first) return { ok: false, top: NaN, bottom: NaN, height: m.clientHeight }
+      const edge = m.getBoundingClientRect().top + m.clientTop
+      const at = () => { const b = first.getBoundingClientRect(); return { top: b.top - edge, bottom: b.bottom - edge } }
+      if (put) {
+        m.scrollTop = 0
+        const { top, bottom } = at()
+        m.scrollTop = Math.max(0, Math.min(top, Math.ceil(bottom - m.clientHeight)))
+      }
+      const { top, bottom } = at()
+      const isTall = bottom - top > m.clientHeight
+      return { ok: top >= -1 && (isTall ? top <= 1 : bottom <= m.clientHeight + 1), top, bottom, height: m.clientHeight }
+    }, place)
+    const follows = (): Promise<boolean | undefined> => page.evaluate(i => window.__tether.ext.channels.view(i)?.scroll.stick, startRoom)
+    let seen = await look(false), stays = 0
+    for (let n = 0; n < 20 && stays < 2; n++) {
+      if (!seen.ok || await follows()) { stays = 0; await look(true) } else stays++
+      await sleep(400)
+      seen = await look(false)
+    }
+    note(`#comece-aqui ${when}: ${JSON.stringify(seen)}`)
+    check(stays >= 2 && seen.ok, `${when}, a primeira fala do guia não está inteira à vista em #comece-aqui (de ${Math.round(seen.top)} a ${Math.round(seen.bottom)}, numa lista de ${seen.height} de altura)`)
+  }
+  await atTheStart('na montagem')
 
   up!.child.stdin!.write('go\n')
   await upSays('o soul ficar pronto', UP_READY_MS, said => said.ready)
@@ -669,9 +709,11 @@ async function showReal(page: Page, ask: Ask, soul: { id: string; name: string; 
   if (up!.code !== undefined) fell()
   else up!.onExit = fell
 
-  if (args['off-screen']) return revealOffScreen(page)
+  await atTheStart('antes de mostrar a janela')
+  if (args['off-screen']) return revealOffScreen(page, () => atTheStart('com a janela mostrada'))
   if (!args.hidden) {
     await reveal()
+    await atTheStart('com a janela mostrada')
     console.log('Pronto: a janela está na tela.')
     return windowClosed(page)
   }
