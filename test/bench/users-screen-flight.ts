@@ -20,7 +20,7 @@ import { askAgent, parkedAgent } from './users-flight-card.ts'
 
 type Json = Record<string, any>
 type Hooks = { connection(): { pid: number } | undefined; ext: { channels: { open(id: string, name: string): unknown } } }
-declare const window: { __tether: Hooks }
+declare const window: { __tether: Hooks; tether: { setTheme(setting: string): void } }
 
 const show = process.argv.includes('--show')
 const root = resolve(import.meta.dirname, '..', '..')
@@ -59,7 +59,7 @@ async function within<T>(ms: number, what: string, work: Promise<T>): Promise<T>
     return await Promise.race([work, new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`deadline of ${ms / 1000} s: ${what}`)), ms) })])
   } finally { clearTimeout(timer) }
 }
-const short = (id: string): string => (id.length > 12 ? id.slice(0, 8) : id)
+const short = (id: string): string => (id.length > 20 ? `${id.slice(0, 8)}…` : id)
 
 let app: ElectronApplication | undefined
 let page: Page
@@ -171,6 +171,8 @@ async function steps({ channel, slot }: Room): Promise<void> {
       await who.waitFor()
       const [name, tag, title] = [await who.locator('.ch-author').innerText(), await who.locator('.ch-uid').innerText(), await who.locator('.ch-uid').getAttribute('title')]
       need(name === u.name && tag === tagOf(u) && title === u.id, `"${u.said}": ${JSON.stringify({ name, tag, title })}`)
+      const frame = await who.locator('.ch-author').evaluate(e => { const s = getComputedStyle(e); return `${s.borderTopWidth} ${s.backgroundColor}` })
+      need(frame === '0px rgba(0, 0, 0, 0)', `the name "${name}" is in a frame: ${frame}`)
       seen.push(`${name} ${tag}`)
     }
     await photo('falas')
@@ -201,6 +203,13 @@ async function steps({ channel, slot }: Room): Promise<void> {
     need(await page.evaluate(() => (window as unknown as { __owned?: number }).__owned) === undefined, 'the bio ran')
     need(await card.locator('.uc-edit').count() === 0, 'the card of another has "Editar"')
     await photo('cartao-alma-html-como-texto')
+    const theme = (scheme: string): Promise<unknown> => page.waitForFunction(s => document.documentElement.dataset.theme === s, scheme)
+    const was = await page.evaluate(() => document.documentElement.dataset.theme!)
+    await page.evaluate(() => window.tether.setTheme('light'))
+    await theme('light')
+    await photo('cartao-tema-claro')
+    await page.evaluate(s => window.tether.setTheme(s), was)
+    await theme(was)
     await shut()
     return 'the soul, its fields, and the markup of its bio as words'
   })
@@ -241,6 +250,7 @@ async function steps({ channel, slot }: Room): Promise<void> {
     await card.locator('input[type="file"]').setInputFiles({ name: 'foto.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64') })
     await card.locator('.uc-avatar img').waitFor()
     await card.locator('textarea[name="bio"]').fill('Escrevi pela tela.')
+    await card.locator('.uc-field').nth(1).locator('.uc-v').fill('41')
     // A name twice is refused beside its field, and nothing is lost.
     await card.locator('.uc-add').click()
     await card.locator('.uc-k').last().fill('cidade')
@@ -260,7 +270,7 @@ async function steps({ channel, slot }: Room): Promise<void> {
     need(/^\[imagem embutida image\/(webp|png), \d+ KB\]$/.test(avatar), `the avatar the being read: ${String(avatar).slice(0, 60)}`)
     const kept = String((await client!.request({ t: 'user-card' })).card!.avatar)
     need(/^data:image\/(webp|png);base64,/.test(kept) && kept.length <= 48 * 1024, `the avatar kept: ${kept.slice(0, 40)}, ${kept.length} characters`)
-    need(JSON.stringify(rest) === JSON.stringify({ ...CARDS.person, bio: 'Escrevi pela tela.', cor: 'azul' }), `the being read ${JSON.stringify(rest)}`)
+    need(JSON.stringify(rest) === JSON.stringify({ ...CARDS.person, bio: 'Escrevi pela tela.', idade: 41, cor: 'azul' }), `the being read ${JSON.stringify(rest)}`)
     return `the being read ${JSON.stringify(rest)} and ${avatar}`
   })
 }
