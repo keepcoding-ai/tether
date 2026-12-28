@@ -549,7 +549,7 @@ async function revealOffScreen(page: Page): Promise<void> {
 const guideSays = (soul: string, folder: string): { text: string; files?: boolean }[] => [
   { text: `**Esta é uma casa de prova.** Nada daqui vai para o seu tether.
 
-O soul daqui é uma cópia da ${soul}, com a memória dela. Ele lembra do que viveu. As salas são novas, e as conversas antigas não aparecem. O que for feito aqui fica na cópia: a #prova não fica sabendo.
+O soul daqui se chama ${soul} e é uma cópia do que fala com você na sala #prova, com a memória dele. Ele lembra do que viveu. As salas são novas, e as conversas antigas não aparecem. O que for feito aqui fica na cópia: o soul da #prova não fica sabendo.
 
 Nesta prova ele pode pensar ${MAX_CALLS} vezes, e cada resposta usa uma ou mais. Eu aviso quanto falta.
 
@@ -589,7 +589,7 @@ async function showReal(page: Page, ask: Ask, soul: { id: string; name: string; 
   await run(soulHand, 'channels.join', { canal: soulRoom, agent: otherBeing })
   await run(soulHand, 'channels.say', { canal: soulRoom, text: 'Oi! Abri esta sala para a gente conversar.' })
   const { card } = await run(soulHand, 'users.card', {})
-  if (!card || Object.keys(card).length === 0) await run(soulHand, 'users.card', { set: { avatar: '🌱', bio: `Sou uma cópia da ${soul.name}, com a memória dela, para esta prova.` } })
+  if (!card || Object.keys(card).length === 0) await run(soulHand, 'users.card', { set: { avatar: '🌱', bio: 'Sou uma cópia do soul da sala #prova, com a memória dele, para você experimentar.' } })
   const otherHand = await connect(home, otherKey, 'cursor-outra')
   await run(otherHand, 'users.card', { set: { avatar: 'O', bio: 'Estou na sala do soul só para fazer companhia. Não respondo.' } })
 
