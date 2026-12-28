@@ -14,6 +14,7 @@ import { compareNamed } from './names.ts'
 import { isDeaf } from './flip-rules.ts'
 import type { PairTool } from './pair.ts'
 import { quoteOf, type Quote } from './speech-refs.ts'
+import type { UserRef } from './user-rules.ts'
 
 /** The answer of the `history` request. `polls`: the state of each poll line of the page (open, or its result). */
 export interface HistoryPage { channel: ChannelSummary; lines: Line[]; reactions?: MessageReactions[]; polls?: PollState[]; pins?: PinView[]; readers?: ReaderCursor[]; doing?: DoingLine[]; more: boolean; last: number; moderator?: { name: string } }
@@ -214,6 +215,8 @@ export interface SayRow {
   deleted?: true
   /** The id of the author ('user' for the person). */
   authorId: string
+  /** Who the author was when it spoke. Absent: a line from before users. */
+  user?: UserRef
   /** The same author, to the same people, right after: no header. */
   continued: boolean
 }
@@ -234,6 +237,8 @@ export interface PollRow {
   crown: boolean
   mine: boolean
   authorId: string
+  /** As in a speech. */
+  user?: UserRef
   question: string
   /** Opened from a device ("de longe"). */
   afar?: true
@@ -337,7 +342,7 @@ export function rowsOf(lines: readonly Line[], opts: RowsOptions = {}): Row[] {
         kind: 'poll', seq: l.seq, at: l.at, time: timeOf(l.at), name: mine ? 'Você' : l.from.name, ...(mine ? {} : { hue: hueOf(l.from.seat) }),
         role: ROLE_TEXT[mine ? 'moderator' : l.from.role === 'owner' ? 'owner' : 'member'],
         crown: !mine && (l.from.role === 'owner' || (opts.ownerId !== undefined && l.from.seat === opts.ownerId)),
-        mine, authorId: mine ? 'user' : l.from.seat, question: l.poll.question,
+        mine, authorId: mine ? 'user' : l.from.seat, ...(l.from.type ? { user: { type: l.from.type, id: l.from.id, name: l.from.name } } : {}), question: l.poll.question,
         ...(l.afar ? { afar: true as const } : {}),
       })
       prev = undefined
@@ -364,6 +369,7 @@ export function rowsOf(lines: readonly Line[], opts: RowsOptions = {}): Row[] {
       ...(l.editedAt !== undefined ? { edited: true as const } : {}),
       ...(l.deletedAt !== undefined ? { deleted: true as const } : {}),
       authorId: mine ? 'user' : l.from.seat,
+      ...(l.from.type ? { user: { type: l.from.type, id: l.from.id, name: l.from.name } } : {}),
       // A broadcast owner's message (it carries its target) is a round of its own: it never joins the one before under a header.
       continued: l.target === undefined && prev !== undefined && prev.afar === (l.afar ? true : undefined) && prev.authorId === (mine ? 'user' : l.from.seat) && prev.to.map(t => t.name).join('\u0000') === toKey,
     }
@@ -378,6 +384,8 @@ export function rowsOf(lines: readonly Line[], opts: RowsOptions = {}): Row[] {
 export interface MemberRow {
   id: string
   name: string
+  /** Who is in that seat. Absent: nobody any more. */
+  user?: UserRef
   hue: number
   role: 'dono' | ''
   crown: boolean
@@ -409,12 +417,15 @@ export const WAIT_HINT = 'A guia deste agente está com você e ele não recebe 
  */
 export const NO_DESK_WAIT_HINT = 'Este agente está sem mesa e não ouve por dentro: as falas ficam em espera e chegam juntas quando ele puder ouvir.'
 
+/** How the person hears: nothing is delivered to her. */
+export const SEES_TEXT = 'vê pela tela'
+
 const ROUTE_TEXT: Record<MemberInfo['path'], { state: string; tone: MemberRow['tone']; hint?: string }> = {
   inside: { state: 'ouvindo', tone: 'on' },
   terminal: { state: 'ouve pelo terminal', tone: 'on' },
   wait: { state: 'não ouve agora · falas em espera', tone: 'wait', hint: WAIT_HINT },
   away: { state: 'parado', tone: 'off' },
-  screen: { state: 'vê pela tela', tone: 'on' },
+  screen: { state: SEES_TEXT, tone: 'on' },
 }
 
 /** Reads the emblem the person put on the tab of the pane with this id (the agent's slot id): `ui.panes.personEmblem`. */
@@ -432,7 +443,7 @@ export function memberRows(answer: MembersAnswer, emblemOf?: EmblemReader, noDes
     const noDesk = noDeskOf?.(m.id) === true
     const hint = m.path === 'wait' && noDesk ? NO_DESK_WAIT_HINT : route.hint
     return {
-      id: m.id, name: m.name, hue: hueOf(m.id), role: m.id === ownerId ? 'dono' : '', crown: m.id === ownerId,
+      id: m.id, name: m.name, ...(m.type && m.userId !== undefined ? { user: { type: m.type, id: m.userId, name: m.name } } : {}), hue: hueOf(m.id), role: m.id === ownerId ? 'dono' : '', crown: m.id === ownerId,
       muted: m.muted, deafened: m.deafened === true, outside: m.outside === true, route: m.path, state: route.state, tone: route.tone, ...(hint !== undefined ? { hint } : {}),
       fromDesk: m.by === 'desk', ...(emblem ? { emblem } : {}), noDesk,
     }
@@ -448,7 +459,9 @@ export function memberAria(m: Pick<MemberRow, 'name' | 'role' | 'muted' | 'state
 /** The person's own row in the list. */
 export const MODERATOR_ARIA = 'Você lê tudo e fala em qualquer canal'
 
-export const membersCount = (n: number): string => (n === 1 ? '1 membro' : `${n} membros`)
+/** How many are in a channel, the person among them: `agents` is what the daemon counts (ChannelSummary.members), and she is in every one. */
+export const membersTotal = (agents: number): number => agents + 1
+export const membersCount = (agents: number): string => { const n = membersTotal(agents); return n === 1 ? '1 membro' : `${n} membros` }
 
 /**
  * The tether://tab link of an agent's pane (a member's id is its pane's id). The person ("user") and the tether's own lines have no
@@ -495,7 +508,7 @@ export interface Fold {
   /** Members that do not hear now (the `wait` route): the strip keeps a warning on them even folded. */
   waiting: number
   marks: FoldMark[]
-  /** "3 membros" */
+  /** "4 membros": the person too. */
   label: string
 }
 

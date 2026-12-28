@@ -21,6 +21,8 @@ import type { Marks } from './marks.ts'
 import { personNameOf } from './person-name.ts'
 import { readNotifyLevel, writeNotifyLevel } from './notify-rules.ts'
 import { paneCommands } from './pane-commands.ts'
+import type { UserCards } from './user-card.ts'
+import type { Card } from './user-rules.ts'
 
 /** The menu of a channel's members, as its view has it. */
 export interface MemberMenuSource {
@@ -125,6 +127,20 @@ export function localPairPlace(ui: TetherUi, files: ChannelHostFiles = NO_FILES)
   }
 }
 
+/** The cards are the core's (`user-card`), not of an extension's daemon half: asked straight of the app's own pipe. */
+function userCards(ui: TetherUi): UserCards {
+  const ask = async (body: { t: 'user-card'; user?: string } | { t: 'user-card-set'; card: Card }): ReturnType<UserCards['card']> => {
+    const r = await window.tether.request(body)
+    if (r.t === 'error') throw Object.assign(new Error(r.message), { code: r.code })
+    return { user: r.user!, card: r.card! }
+  }
+  return {
+    card: user => ask({ t: 'user-card', ...(user !== undefined ? { user } : {}) }),
+    save: card => ask({ t: 'user-card-set', card }),
+    freeze: () => ui.surfaces.freezeWhile('channels-user-card'),
+  }
+}
+
 export function localChannelHost(ui: TetherUi, marks: Marks, channelList: () => readonly ChannelSummary[]): ChannelHost {
   // Attaching files (A1): main looks at the files and stages a pasted print; the daemon copies them on `say`.
   const filesIpc = ui.ipc<ChannelsIpc>()
@@ -139,6 +155,7 @@ export function localChannelHost(ui: TetherUi, marks: Marks, channelList: () => 
   })
   return {
     ...place,
+    users: userCards(ui),
     broadcast: broadcastHost(ui),
     request: (name, args, opts) => ui.daemon.request(name, args, opts),
     retrier: again => ui.daemon.retrier(again),

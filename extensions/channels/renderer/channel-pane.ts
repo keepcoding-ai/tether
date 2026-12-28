@@ -16,6 +16,9 @@ import { BATCH_ICON, PICK_TIP, batchActions, idleBatchActions, clickGesture, don
 import { rowBarEntries, rowById } from '../../../app/renderer/row-bar-rules.ts'
 import { personIsHere } from '../../../app/renderer/afar.ts'
 import { MemberBars, type MemberBarRow } from './member-bars.ts'
+import { closeUserCard, openUserCard } from './user-card.ts'
+import { userTag, type UserRef } from './user-rules.ts'
+import { isBeingId } from '../../../src/daemon/beings/id.ts'
 import { MEMBER_ACT_OF_ROW, MEMBER_SURFACE_ID, MEMBER_SURFACE_LABEL, memberSurface } from './member-menu.ts'
 import { PANE_BAR_SURFACE, PANE_BAR_SURFACE_ID, PANE_BAR_SURFACE_LABEL } from './pane-bar-surface.ts'
 import { composeSurface } from './compose-menu.ts'
@@ -80,12 +83,12 @@ import { membersOnPaint, membersOnWidth } from './members-rules.ts'
 import { filterPins, groupByDay, initialOf, moveRow, timeLabel } from './pin-box-rules.ts'
 import { firstUnreadSeq, isFarUp, isMine, jumpBehavior, jumpPill, speechAsMarkdown, unreadBadge } from './reading-rules.ts'
 import { cleanQuote, COPIED_MS, mayExist, REF_FLASH_MS, REF_TEXT, replyDraft, snippetOf, speechRef, speechRefSpans, textWithDraft, type OutsideQuote, type Quote } from './speech-refs.ts'
-import { CHANNEL_MENU_ROW_ID, CHANNEL_MENU_SAME_AS, MEMBER_MENU_ROW_ID, MENTION_TEXT, PANE_TEXT, agentNameMenu, channelMenu, failedDialog, memberMenu, type ChannelMenuEntry, type ChannelMenuId, type MemberMenuEntry, type MemberMenuInput } from './texts.ts'
+import { CARD_TEXT, CHANNEL_MENU_ROW_ID, CHANNEL_MENU_SAME_AS, MEMBER_MENU_ROW_ID, MENTION_TEXT, PANE_TEXT, agentNameMenu, channelMenu, failedDialog, memberMenu, type ChannelMenuEntry, type ChannelMenuId, type MemberMenuEntry, type MemberMenuInput } from './texts.ts'
 import type { ChannelStrip, EmbeddedChannel, EmbedOptions } from './embed.ts'
 import { STRIP_TEXT, stripKey, stripMore } from './strip-rules.ts'
 import { FLIP_TEXT, flipKey, flipRequest, flipStrip, isDeaf } from './flip-rules.ts'
 import {
-  agentLinkOf, applyLine, applyPage, replaceLine, trimmedHead, membersCount, DEFAULT_MODERATOR_NAME, emptyTimeline, foldAria, foldedTimeline, foldOf, forYouLabel, headerOf, type ViewLine, idByName, memberAria, memberRows, mergeNewest,
+  agentLinkOf, applyLine, applyPage, replaceLine, trimmedHead, membersCount, membersTotal, DEFAULT_MODERATOR_NAME, emptyTimeline, foldAria, foldedTimeline, foldOf, SEES_TEXT, forYouLabel, headerOf, type ViewLine, idByName, memberAria, memberRows, mergeNewest,
   HELD_TEXT, heldSpeech, MODERATOR_ARIA, hearWarn, muteBar, lineAt, viewFile, olderCursor, readerChips, readersBySpeech, readPlace, renamedTimeline, rowShown, rowsOf, seenProbes, seenUpTo, unreadLabel, waitsLabel, type HistoryPage, type MemberRow, type MembersAnswer, type Row, type Timeline, stickAfterScroll,
 } from './view-model.ts'
 
@@ -157,6 +160,12 @@ const foldPinViews = (pins: readonly PinView[], l: Line): PinView[] => (pins.som
 /** The rows without the separators that open them (a heading put over them governs their first row). */
 const dropLeadingSeps = <E,>(rows: readonly E[]): E[] => { let i = 0; while (rows[i] === 'sep') i++; return rows.slice(i) }
 const hueStyle = (e: HTMLElement, hue: number | undefined): void => { if (hue !== undefined) e.style.setProperty('--oh', String(hue)) }
+/** The way to the card, the first row of an agent's menu (under the heading that names it). */
+const withCard = (entries: readonly MemberMenuEntry[]): MemberMenuEntry[] => {
+  const at = entries.findIndex(e => e === 'sep' || !('heading' in e))
+  const cut = at < 0 ? entries.length : at
+  return [...entries.slice(0, cut), { id: 'card', icon: 'user', label: CARD_TEXT.see }, ...entries.slice(cut)]
+}
 /** One chat: the person speaks from the right, every agent from the left; in a broadcast the person's row is a full-width panel instead. The row
  *  only wears the class; channels.css places it. */
 const sideOf = (mine: boolean, broadcast: boolean): string => (mine ? (broadcast ? ' bc-own' : ' ch-me') : '')
@@ -291,6 +300,14 @@ export function createChannelViews(host: ChannelHost) {
   const resolveSpeechPath = cachedPathResolver(c => host.resolvePath ? host.resolvePath(c) : Promise.resolve(null))
   const openChannels = (): ChannelSummary[] => channelList().filter(c => c.closed === undefined)
   const live = new Set<ChannelPane>()
+  /** Who the person is, asked once (her row in the members says it). A refusal leaves the row with the name alone until the next drawing. */
+  let me: UserRef | undefined
+  let askingMe = false
+  const askMe = (): void => {
+    if (!host.users || me || askingMe) return
+    askingMe = true
+    void host.users.card().then(r => { me = r.user }, () => {}).then(() => { askingMe = false; if (me) for (const p of live) p.personKnown() })
+  }
   const kept = new Map<string, Kept>()
 
   const keep = (channelId: string, k: Kept): void => {
@@ -1204,6 +1221,9 @@ export function createChannelViews(host: ChannelHost) {
     }
 
     /** The members as the column draws them, for an embedded view's host. */
+    /** The person's identity came: her row takes it. */
+    personKnown(): void { this.paintMembers() }
+
     memberList(): MemberRow[] { return this.answer ? memberRows(this.answer, id => host.personEmblem(id), noDesk) : [] }
 
     onDidChangeMembers(listener: () => void): { dispose(): void } {
@@ -3044,7 +3064,7 @@ export function createChannelViews(host: ChannelHost) {
         }
         sub.append(' · dono: ')
       }
-      const owner = this.agentName(h.ownerId, 'ch-oname', h.ownerName)
+      const owner = this.agentName(h.ownerId, 'ch-oname', h.ownerName, false, h.ownerId === undefined ? undefined : this.userOf(h.ownerId))
       hueStyle(owner, h.ownerHue)
       if (h.ownerId !== undefined) {
         const ident = identityOfAgent(h.ownerId, h.ownerName)
@@ -4136,7 +4156,7 @@ export function createChannelViews(host: ChannelHost) {
         if (cast) dest.replaceChildren(glyph('arrow-bend-down-right'), 'para ', this.targetButton(cast))
         const mark = r.reserved ? el('span', 'ch-role mute ch-reserved-mark') : undefined
         if (mark) { mark.title = RESERVE_TEXT.markTip; mark.append(glyph('lock-key'), RESERVE_TEXT.mark) }
-        who.append(...em, this.agentName(r.authorId, 'ch-author', r.name), ...(role ? [role] : []), ...(r.afar ? [el('span', 'ch-role mute ch-afar', 'de longe')] : []), ...(mark ? [mark] : []), ...(has('addressing') ? [dest] : []), ...(cast ? [this.headEl(cast)] : []), el('time', '', r.time))
+        who.append(...em, this.agentName(r.authorId, 'ch-author', r.name, false, r.user), ...this.userTagEl(r.user, r.mine, r.name), ...(role ? [role] : []), ...(r.afar ? [el('span', 'ch-role mute ch-afar', 'de longe')] : []), ...(mark ? [mark] : []), ...(has('addressing') ? [dest] : []), ...(cast ? [this.headEl(cast)] : []), el('time', '', r.time))
         e.append(who)
       } else e.title = r.time
       const when = wordsOf(this.channelId).when
@@ -4246,7 +4266,7 @@ export function createChannelViews(host: ChannelHost) {
       e.tabIndex = -1
       const who = el('div', 'ch-who')
       const cast = this.ownerLine(r.seq)
-      who.append(...this.authorLead(r), this.agentName(r.authorId, 'ch-author', r.name), ...(r.role ? [el('span', `ch-role${r.mine ? ' mod' : ''}`, r.role)] : []), ...(r.afar ? [el('span', 'ch-role mute ch-afar', 'de longe')] : []), ...(cast ? [this.headEl(cast)] : []), el('time', '', r.time))
+      who.append(...this.authorLead(r), this.agentName(r.authorId, 'ch-author', r.name, false, r.user), ...this.userTagEl(r.user, r.mine, r.name), ...(r.role ? [el('span', `ch-role${r.mine ? ' mod' : ''}`, r.role)] : []), ...(r.afar ? [el('span', 'ch-role mute ch-afar', 'de longe')] : []), ...(cast ? [this.headEl(cast)] : []), el('time', '', r.time))
       e.append(who)
       const card = this.cardFor(r.seq)
       if (card) { e.append(this.pollCardEl(card)); this.nameRow(e, card) }
@@ -5084,8 +5104,17 @@ export function createChannelViews(host: ChannelHost) {
      * An agent's name: a button that goes to its pane on click (the same path as a tether://tab link, with its dialogs for a pane
      * that is closed or unknown) and peeks at it on Alt+click; a plain name for who has no pane (the person). It does not look like a
      * link (channels.css). `rowMenu`: a right-click on it reaches the member row's own menu by bubbling, so it does not open one itself.
+     * The person and a being have no pane: with `user` (who it is) their name opens the card.
      */
-    private agentName(id: string | undefined, cls: string, text: string, rowMenu = false): HTMLElement {
+    private agentName(id: string | undefined, cls: string, text: string, rowMenu = false, user?: UserRef): HTMLElement {
+      if (id !== undefined && user && host.users && (id === USER || isBeingId(id))) {
+        const b = el('button', `${cls} ch-cardname`, text)
+        b.type = 'button'
+        b.title = CARD_TEXT.open(text)
+        b.addEventListener('click', ev => { ev.stopPropagation(); this.openCard(user, id === USER) })
+        if (id !== USER && !rowMenu && manages()) b.addEventListener('contextmenu', ev => { ev.preventDefault(); ev.stopPropagation(); this.openNameMenu(id, text, ev.clientX, ev.clientY) })
+        return b
+      }
       const url = agentLinkOf(id)
       if (id === undefined || url === undefined || host.pair?.apart?.(id)) return el('span', cls, text)
       const b = el('button', `${cls} ch-agent`, text)
@@ -5098,6 +5127,28 @@ export function createChannelViews(host: ChannelHost) {
       b.addEventListener('click', ev => { if (!tabs || isPeekModifier(ev) || noDesk(id)) host.peek(id); else host.follow(target) })
       if (!rowMenu && manages()) b.addEventListener('contextmenu', ev => { ev.preventDefault(); ev.stopPropagation(); this.openNameMenu(id, text, ev.clientX, ev.clientY) })
       return b
+    }
+
+    /** "agente · 1a2b3c4d" beside a name: who it is, and the way to its card by the mouse (the keyboard has the name or its menu). */
+    private userTagEl(user: UserRef | undefined, mine: boolean, name: string): HTMLElement[] {
+      if (!user || !host.users) return []
+      const b = el('button', 'ch-uid', userTag(user))
+      b.type = 'button'
+      b.tabIndex = -1
+      b.title = user.id
+      b.setAttribute('aria-label', `${userTag(user)}. ${CARD_TEXT.open(name)}`)
+      b.addEventListener('click', ev => { ev.stopPropagation(); this.openCard(user, mine) })
+      return [b]
+    }
+
+    private openCard(user: UserRef, mine: boolean): void { if (host.users) openUserCard(host.users, user, mine) }
+
+    /** Who is in a seat: the member now, else as its last line held says. */
+    private userOf(seat: string): UserRef | undefined {
+      const m = this.answer?.members.find(x => x.id === seat)
+      if (m?.type && m.userId !== undefined) return { type: m.type, id: m.userId, name: m.name }
+      const from = this.timeline.lines.findLast(l => l.from.seat === seat && l.from.type !== undefined)?.from
+      return from?.type ? { type: from.type, id: from.id, name: from.name } : undefined
     }
 
     /** A gesture on a member (the commands ask the consequence in their dialog). Taking someone out may leave the list empty: the focus then goes to the accent. */
@@ -5241,10 +5292,12 @@ export function createChannelViews(host: ChannelHost) {
 
     /** The rows of an agent's menu (the member's, or only the way to it), each with what it runs. */
     private agentMenuRows(id: string, entries: MemberMenuEntry[], x: number, y: number, m?: MemberRow): ContextMenuRow[] {
+      const user = host.users ? this.userOf(id) : undefined
       const run: Record<string, () => void> = {
         go: () => (noDesk(id) ? host.peek(id) : host.follow(linkTargetOfUrl(agentLinkOf(id) ?? ''))),
         peek: () => host.peek(id),
         copy: () => host.copyLink(id),
+        ...(user ? { card: () => this.openCard(user, false) } : {}),
         ...(m ? {
           mute: () => this.memberAct('mute', id),
           unmute: () => this.memberAct('unmute', id),
@@ -5258,7 +5311,8 @@ export function createChannelViews(host: ChannelHost) {
       }
       // From afar there is no tab: its ways (go, the identity block, the link) are left out, and a separator left last goes too.
       const AFAR_OMITS = new Set(['go', 'identity', 'copy'])
-      const kept = tabs ? entries : entries.filter(e => e === 'sep' || 'heading' in e || !AFAR_OMITS.has(e.id))
+      const all: MemberMenuEntry[] = user ? withCard(entries) : entries
+      const kept = tabs ? all : all.filter(e => e === 'sep' || 'heading' in e || !AFAR_OMITS.has(e.id))
       while (kept.length > 0 && kept[kept.length - 1] === 'sep') kept.pop()
       // "Identidade" (Renomear…, Emblema…, Cor…) is the core's block: its rows take the place of this one, popovers opening at the click.
       const identity = (): ContextMenuRow[] => host.identityMenu?.(id, { x, y }) ?? []
@@ -5549,7 +5603,7 @@ export function createChannelViews(host: ChannelHost) {
       side.classList.toggle('ch-selmode', this.batchMode)
       const findFocused = held?.classList.contains('ch-mfind-q') === true
       const caret = findFocused ? (held as HTMLInputElement).selectionStart : null
-      side.append(this.membersHead(rows.map(r => r.id), selectable, rows.length))
+      side.append(this.membersHead(rows.map(r => r.id), selectable, membersTotal(rows.length)))
       const find = rows.length > MANY_MEMBERS ? this.membersFind() : undefined
       if (find) side.append(find); else this.memberQuery = ''
       // The list proper: the heading above it is not one of its items. "Você" comes first, as in the tab's order of the people.
@@ -5564,7 +5618,16 @@ export function createChannelViews(host: ChannelHost) {
       const meEm = el('span', 'ch-em me')
       meEm.append(glyph('user'))
       meEm.title = 'lê tudo, fala em qualquer canal'
-      meL1.append(meEm, el('span', 'ch-author', 'Você'))
+      askMe()
+      meL1.append(meEm, this.agentName(USER, 'ch-author', 'Você', true, me), ...this.userTagEl(me, true, 'Você'))
+      if (host.users) {
+        const sees = el('span', 'ch-dot')
+        sees.dataset.tone = 'on'
+        sees.title = SEES_TEXT
+        sees.setAttribute('role', 'img')
+        sees.setAttribute('aria-label', SEES_TEXT)
+        meL1.append(sees)
+      }
       me.append(meL1)
       list.append(me)
       for (const m of rows) {
@@ -5602,17 +5665,18 @@ export function createChannelViews(host: ChannelHost) {
             if (g === 'none') return
             ev.preventDefault()
             if (g === 'toggle') this.toggleBatch(m.id)
-            else row.querySelector<HTMLElement>('.ch-ident .ch-agent')?.click()
+            else row.querySelector<HTMLElement>('.ch-ident button')?.click()
           })
         }
         // The row's own right-click menu (open channel) is the name's menu too: it bubbles up from the name.
-        const name = this.agentName(m.id, 'ch-oname ch-link', m.name, !this.isClosed())
+        const name = this.agentName(m.id, 'ch-oname ch-link', m.name, !this.isClosed(), m.user)
         // Engine icon, emblem and name are one target: the click on any of them is the name's own click (one hover, one tip).
         const idn = el('span', 'ch-ident')
         idn.append(markCell(ident), name)
         if (name instanceof HTMLButtonElement) {
-          idn.title = openTip(m.name)
-          name.title = openTip(m.name)
+          const tip = name.classList.contains('ch-cardname') ? CARD_TEXT.open(m.name) : openTip(m.name)
+          idn.title = tip
+          name.title = tip
           idn.classList.add('ch-ident-link')
           idn.addEventListener('click', ev => {
             if (ev.target instanceof Node && name.contains(ev.target)) return
@@ -5631,7 +5695,7 @@ export function createChannelViews(host: ChannelHost) {
           cli.append(em, ck)
           l1.append(cli)
         } else l1.append(em)
-        l1.append(idn)
+        l1.append(idn, ...this.userTagEl(m.user, false, m.name))
         // The narrow row is one line: the role, the muted mark and the state as a dot ride on it (the second line is away there).
         const nrole = el('span', 'ch-nrole')
         if (m.role) nrole.append(el('span', 'ch-role', m.role))
@@ -5833,6 +5897,7 @@ export function createChannelViews(host: ChannelHost) {
   // The daemon half's events go to the views of their channel.
   const disposables: HostDisposable[] = [
     { dispose: () => { busySub?.dispose(); busySub = undefined } },
+    ...(host.users ? [{ dispose: closeUserCard }] : []),
     // The views go (the extension stops): what is still held comes back to the boxes' drafts, and the clock stops.
     { dispose: () => { if (!board) return; window.removeEventListener('beforeunload', onUnloadHeld); giveBack(board.takeAll()); board.dispose() } },
     host.onEvent<LineEvent>('line', ev => { for (const p of live) if (p.channelId === ev.channelId) p.onLine(ev) }),
