@@ -144,6 +144,12 @@ html[data-view="home"], html[data-view="home"] body { background: var(--desk-bg)
   .rr :is(.ch-who, .ch-l1) > .ch-author { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .rr .ch-who > .ch-dest:not(:has(button)) { overflow: hidden; }
   .rr .ch-who > .ch-dest > svg.ph { display: none; }
+  /* The name comes before "para": it takes the room left of the line until it is whole, and what is over goes to the other. */
+  .rr .ch-msg .ch-who > .ch-author { flex-grow: 1000; }
+  /* "para todos" is whole or not there: where its words do not fit beside the empty first item they go to a second line, which
+     the height hides. */
+  .rr .ch-msg .ch-who > .ch-dest:not(:has(button, .ch-oname)) { flex-wrap: wrap; align-content: flex-start; column-gap: 0; height: 1.4em; line-height: 1.4em; }
+  .rr .ch-msg .ch-who > .ch-dest:not(:has(button, .ch-oname))::before { content: ""; flex: none; width: 0; height: 1.4em; }
 }
 /* There, under a finger, the two targets touch and never overlap: the name's grows up, the tag's grows down, 32 px each at least. */
 @media (max-width: 767px) and (pointer: coarse) {
