@@ -10,7 +10,7 @@
 import { importTotpKey, matchTotp, codeAnswer } from '../remote/totp.ts'
 import { RES_STATUS, type Bytes, type ResStatus, type Way, type WaysView } from '../remote/index.ts'
 import type { ErrorCode } from '../remote/projection.ts'
-import type { PortalAsk } from './ipc.ts'
+import type { PortalAsk, ToPortal } from './ipc.ts'
 import type { Limits } from './limits.ts'
 import { parseTotpFile, secretOf, type CodeTries, type DeviceTries } from './totpfile.ts'
 import type { DevicePresence } from './uv.ts'
@@ -135,6 +135,15 @@ export class CodeKeyFeed {
   readonly #d: { read(): Promise<string>; set(k: CodeKey | 'gone' | undefined): void; log(msg: string): void }
   #seq = 0
   constructor(d: { read(): Promise<string>; set(k: CodeKey | 'gone' | undefined): void; log(msg: string): void }) { this.#d = d }
+
+  /** Listens to the extension before the first wait: a key that goes away while this one is read must not stay in use. */
+  start(from: { on(event: 'message', heard: (m: unknown) => void): unknown }, state: CodeKeyState): Promise<void> {
+    from.on('message', (raw) => {
+      const m = raw as ToPortal
+      if (m.t === 'code-key') void this.tell(m.on ? 'on' : 'gone')
+    })
+    return this.tell(state)
+  }
 
   async tell(state: CodeKeyState): Promise<void> {
     const seq = ++this.#seq

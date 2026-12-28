@@ -3,6 +3,7 @@
 // and across devices, a device unpaired, revoked or not allowed the code, a device that tries to choose its own ways, and
 // the key or a code anywhere it can be read. A House in this process and the extension's own key store, throwaway keys.
 import assert from 'node:assert/strict'
+import { EventEmitter } from 'node:events'
 import { after, before, describe, test } from 'node:test'
 import { b64url, fromB64url, toHex, utf8, type Bytes } from '../../src/remote/bytes.ts'
 import { assertionChallenge, codeProof, OP_CODES, PRESENCE, RES_STATUS, type Way } from '../../src/remote/index.ts'
@@ -452,6 +453,22 @@ describe('the key goes away: nothing that was locked opens', () => {
     await phone.enroll(bench)
     assert.equal((await assertCode(s, await phone.code())).status, RES_STATUS.ok)
     assert.equal((await s.request(OP.list)).status, RES_STATUS.ok)
+  })
+
+  test('the start of the portal: a removal that comes while the key is still being read wins over it', async () => {
+    await phone.enroll(bench)
+    const text = bench.totpFile()!
+    for (const removed of [false, true]) {
+      const said: unknown[] = []
+      const port = new EventEmitter()
+      let read!: (t: string) => void
+      const f = new CodeKeyFeed({ read: () => new Promise((r) => { read = r }), set: (k) => said.push(k === 'gone' ? k : typeof k), log: () => {} })
+      const started = f.start(port, 'on')
+      if (removed) port.emit('message', { t: 'code-key', on: false })
+      read(text)
+      await started
+      assert.deepEqual(said, removed ? ['gone', 'gone'] : ['gone', 'object'])
+    }
   })
 
   test('a key file the portal cannot use is a key that is gone', async () => {
