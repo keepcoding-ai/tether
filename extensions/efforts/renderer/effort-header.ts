@@ -1,6 +1,7 @@
 // The effort pane's top: "effort · #channel", the title (edited in place: Enter saves, Esc undoes), and the line of commands:
 // the status selector, the owner (with "Trocar dono…"), "Abrir decisão…" and "Concluir" / "Reabrir". Each act is a request of the
 // daemon as the person; the screen repaints from the `effort` event. A field the person is typing in is never overwritten.
+import { offers } from '../../../app/renderer/afar-offer.ts'
 import type { Summary } from '../rules.ts'
 import { ownerBlock } from './card.ts'
 import { el } from './dom.ts'
@@ -48,7 +49,7 @@ export function createHeader(deps: HeaderDeps): Header {
   swap.type = 'button'
   swap.append(glyph('user-switch'), document.createTextNode('Trocar dono…'))
   const swapWrap = el('span', 'ef-ep-wrap')
-  swapWrap.append(swap)
+  if (offers('efforts.owner')) swapWrap.append(swap)
   const ask = el('button', 'ef-btn ef-ep-ask')
   ask.type = 'button'
   ask.append(glyph('question'), document.createTextNode('Abrir decisão…'))

@@ -91,7 +91,7 @@ export class House {
     const web = join(this.home, 'web')
     await bundle({ entryPoints: [join(root, 'app', 'preload', 'preload.ts')], outfile: join(web, 'preload-web.js'), bundle: true, format: 'iife', platform: 'browser', target: 'es2024', logLevel: 'warning', alias: { electron: join(import.meta.dirname, 'electron-web.ts') } })
     await stopBundler()
-    writeFileSync(join(this.home, 'settings.json'), JSON.stringify({ theme: 'dark', extensions: { enabled: ['issues', 'boards', ...(this.o.remote ? ['remote'] : [])], disabled: ['web-bridge', 'browser', 'computer', 'sync', ...(this.o.remote ? [] : ['remote'])] } }))
+    writeFileSync(join(this.home, 'settings.json'), JSON.stringify({ theme: 'dark', extensions: { enabled: ['issues', 'boards', 'efforts', ...(this.o.remote ? ['remote'] : [])], disabled: ['web-bridge', 'browser', 'computer', 'sync', ...(this.o.remote ? [] : ['remote'])] } }))
     mkdirSync(join(this.home, 'notes'))
     writeFileSync(join(this.home, 'notes', 'plano.md'), '# Plano da semana\n\n- [x] Medir a sala\n- [ ] Comprar a tinta\n')
     const issue = seedIssue(this.home, 1, 'Pintar a sala', 'doing', ['casa'])

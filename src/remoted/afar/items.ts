@@ -69,7 +69,7 @@ export function itemsFamily(h: AfarHouse): AfarFamily {
 
   /** An act of the person: its arguments as the extension takes them, the door looked at again right before it goes, its target for the audit. */
   async function write(op: ItemsWrite, given: Record<string, unknown>, barred: () => boolean): Promise<AfarAnswer> {
-    const target = String(given.issue ?? given.id ?? given.effort)
+    const target = String(given.issue ?? given.id ?? given.effort ?? 'new')
     let args: Record<string, unknown> | undefined = given
     try {
       if (op === 'items.issue.mine') args = mineArgs(given)

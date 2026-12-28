@@ -44,6 +44,7 @@ export const ITEMS_CODES = {
   'items.issue.suspend': 0x0b49,
   'items.issue.hibernate': 0x0b4a,
   'items.issue.resume': 0x0b4b,
+  'items.issue.create': 0x0b4c,
   'items.board.set': 0x0b50,
   'items.board.choice': 0x0b51,
   'items.effort.ask': 0x0b60,
@@ -56,6 +57,7 @@ export const ITEMS_CODES = {
   'items.effort.check': 0x0b67,
   'items.effort.unanswer': 0x0b68,
   'items.effort.edit-decision': 0x0b69,
+  'items.effort.create': 0x0b6a,
 } as const
 
 const read = <const B extends readonly string[]>(...body: B) => ({ scope: 'items', presence: 'unlocked', mutates: false, gesture: false, body, pipe: ['ext-request'] }) as const
@@ -97,6 +99,7 @@ export const ITEMS_LINES = {
   'items.issue.suspend': sleeps('issue', 'reason', 'back'),
   'items.issue.hibernate': sleeps('issue', 'reason', 'back'),
   'items.issue.resume': sleeps('issue'),
+  'items.issue.create': act('title', 'vision', 'owner', 'to', 'tags', 'channel', 'desk'),
   'items.board.set': act('id', 'name', 'view', 'filter', 'grp', 'fold', 'order', 'pinDesk', 'kn', 'look'),
   'items.board.choice': byItself('id', 'ids', 'n'),
   'items.effort.ask': act('effort', 'question', 'options'),
@@ -109,6 +112,7 @@ export const ITEMS_LINES = {
   'items.effort.check': act('effort', 'item', 'state'),
   'items.effort.unanswer': act('effort', 'decision'),
   'items.effort.edit-decision': act('effort', 'decision', 'question', 'options', 'rev'),
+  'items.effort.create': act('title', 'owner', 'desk', 'labels'),
 } as const satisfies { readonly [K in keyof typeof ITEMS_CODES]: OpRule }
 
 const evt = <const N extends string, const C extends number>(code: C, name: N) => ({ code, name, scope: 'items', presence: 'unlocked' }) as const
@@ -157,6 +161,7 @@ export const ITEMS_WRITES = {
   'items.issue.suspend': { ext: 'issues', name: 'suspend' },
   'items.issue.hibernate': { ext: 'issues', name: 'hibernate' },
   'items.issue.resume': { ext: 'issues', name: 'resume' },
+  'items.issue.create': { ext: 'issues', name: 'create' },
   'items.board.set': { ext: 'boards', name: 'set' },
   'items.board.choice': { ext: 'boards', name: 'choice' },
   'items.effort.ask': { ext: 'efforts', name: 'ask' },
@@ -169,6 +174,7 @@ export const ITEMS_WRITES = {
   'items.effort.check': { ext: 'efforts', name: 'check' },
   'items.effort.unanswer': { ext: 'efforts', name: 'unanswer' },
   'items.effort.edit-decision': { ext: 'efforts', name: 'edit_decision' },
+  'items.effort.create': { ext: 'efforts', name: 'create' },
 } as const
 /** The acts on the person's own list, and the one thing of the plan she changes (when to review a step), as the extension's `item` takes them; undefined: not one act. */
 export function mineArgs(a: Readonly<Record<string, unknown>>): Record<string, unknown> | undefined {
@@ -255,6 +261,7 @@ const ARGS: Readonly<Partial<Record<keyof typeof ITEMS_CODES, Spec>>> = {
   'items.issue.suspend': { issue, reason: [said], back: [fields({ issue: [issue], date: [when], phrase: [text(400)] })] },
   'items.issue.hibernate': { issue, reason: [said], back: [fields({ issue: [issue], date: [when], phrase: [text(400)] })] },
   'items.issue.resume': { issue },
+  'items.issue.create': { title: text(400), vision: [text(DOC_MAX)], owner: [ref], to: [ref], tags: [each(text(64), 40)], channel: [ref], desk: [orEmpty(ref)] },
   'items.board.set': {
     id: re(BOARD_ID_RE), name: [text(120)], view: [among(...S.VIEWS)], filter: [filter], grp: [among(...S.GROUPS)], fold: [each(text(200), 400)], order: [each(ref, 2000)],
     pinDesk: [(v) => (v === null ? null : ref(v))], kn: [among('tabs', 'vertical', 'horizontal')], look: [among('compact', 'expanded')],
@@ -273,6 +280,7 @@ const ARGS: Readonly<Partial<Record<keyof typeof ITEMS_CODES, Spec>>> = {
   'items.effort.check': { effort: re(EFFORT_ID_RE), item: ref, state: among('queued', 'done') },
   'items.effort.unanswer': { effort: re(EFFORT_ID_RE), decision: ref },
   'items.effort.edit-decision': { effort: re(EFFORT_ID_RE), decision: ref, question: [said], options: [each(text(1000), 20)], rev: [int(0, 1e6)] },
+  'items.effort.create': { title: text(400), owner: ref, desk: [orEmpty(ref)], labels: [each(ref, 40)] },
 }
 
 /** The body of a line, each field by its rule; undefined: something is not as it must be. The gate already refused any other key. */
@@ -337,11 +345,11 @@ export const ITEMS_RESULTS = {
   'items.labels': (s: ItemsSource) => ({ labels: rows(S.label, Array.isArray(s.answer) ? s.answer : rec(s.answer).labels, s.home) }),
   'items.efforts.code': (s: ItemsSource) => ({ efforts: rows(S.effortCode, rec(s.answer).efforts, s.home) }),
   'items.issue.channel': acted, 'items.issue.desk': acted, 'items.issue.mine': acted, 'items.issue.ask': acted, 'items.issue.block': acted, 'items.issue.discuss': acted, 'items.issue.seen': acted,
-  'items.issue.vision-seen': acted, 'items.issue.vision-restore': acted, 'items.issue.suspend': acted, 'items.issue.hibernate': acted, 'items.issue.resume': acted,
+  'items.issue.vision-seen': acted, 'items.issue.vision-restore': acted, 'items.issue.suspend': acted, 'items.issue.hibernate': acted, 'items.issue.resume': acted, 'items.issue.create': acted,
   'items.board.set': (s: ItemsSource) => some({ board: S.board(rec(s.answer).board, s.home) }),
   // The event brings the effort; the act only says it was done.
   'items.board.choice': done, 'items.effort.ask': done, 'items.effort.note': done, 'items.effort.set': done, 'items.effort.close': done, 'items.effort.reopen': done, 'items.effort.write': done,
-  'items.effort.tag': done, 'items.effort.check': done, 'items.effort.unanswer': done, 'items.effort.edit-decision': done,
+  'items.effort.tag': done, 'items.effort.check': done, 'items.effort.unanswer': done, 'items.effort.edit-decision': done, 'items.effort.create': done,
 } as const satisfies { readonly [K in keyof typeof ITEMS_CODES]: (src: never) => unknown }
 
 /** The rows of the events are already of the shapes above: the portal makes them as tetherd tells (src/remoted/afar/items.ts). */
@@ -383,7 +391,8 @@ export const ITEMS_ASKS: Asks = {
 
   ...all('ext', 'issues/workflow-list issues/workflow-uses issues/workflow', pending),
   'ext-event issues/workflow': pending,
-  ...all('ext', 'issues/create issues/attach issues/detach', pending),
+  ...all('ext', 'issues/attach issues/detach', pending),
+  'ext issues/create': op('items.issue.create'),
   'ext issues/resolve': op('issues.resolve'),
   'ext issues/approve': op('issues.approve'),
   'ext issues/return': op('issues.return'),
@@ -407,6 +416,7 @@ export const ITEMS_ASKS: Asks = {
   'ext boards/choice': op('items.board.choice'),
   ...all('ext', 'boards/create boards/remove boards/hand boards/hands', pending),
   'ext efforts/answer': op('efforts.answer'),
+  'ext efforts/create': op('items.effort.create'),
   'ext efforts/ask': op('items.effort.ask'),
   'ext efforts/note': op('items.effort.note'),
   'ext efforts/set': op('items.effort.set'),
@@ -417,6 +427,6 @@ export const ITEMS_ASKS: Asks = {
   'ext efforts/check': op('items.effort.check'),
   'ext efforts/unanswer': op('items.effort.unanswer'),
   'ext efforts/edit_decision': op('items.effort.edit-decision'),
-  ...all('ext', 'efforts/create efforts/owner efforts/label efforts/unlabel efforts/rename_attachment efforts/attach efforts/detach', pending),
+  ...all('ext', 'efforts/owner efforts/label efforts/unlabel efforts/rename_attachment efforts/attach efforts/detach', pending),
   ...all('ext', 'issues/path efforts/path efforts/code_add efforts/code_set efforts/code_remove efforts/code_probe', never('a file or a folder of the machine')),
 }

@@ -1,5 +1,6 @@
 // The effort's properties: a two-column table, each value edited in place (a click turns it into a field; Enter saves, Esc
 // undoes). A save is a `set` (or a `tag` for labels) as the person. A cell being edited is never repainted by an event.
+import { offers } from '../../../app/renderer/afar-offer.ts'
 import { createSelect } from '../../../app/renderer/select-button.ts'
 import type { Label } from '../rules.ts'
 import { labelChip } from './card.ts'
@@ -51,7 +52,7 @@ export function createProps(deps: PropsDeps): Props {
   asFile.title = 'Abrir o EFFORT.md como arquivo'
   asFile.addEventListener('click', () => { deps.openAsFile() })
   asFile.append(glyph('file-text'), document.createTextNode('ver como arquivo'))
-  head.append(el('h2', 'ef-ep-sec-t', 'Propriedades'), asFile)
+  head.append(el('h2', 'ef-ep-sec-t', 'Propriedades'), ...(offers('efforts.file') ? [asFile] : []))
   const grid = el('div', 'ef-pr')
   element.append(head, grid)
   let cur: EffortRead | undefined
@@ -215,7 +216,7 @@ export function createProps(deps: PropsDeps): Props {
     if (!cur) return
     const have = new Set(cur.effort.labels)
     const rows = [
-      { key: '__new', text: 'nova etiqueta', node: el('span', 'ef-pr-newlb', 'Nova etiqueta…') },
+      ...(offers('efforts.label') ? [{ key: '__new', text: 'nova etiqueta', node: el('span', 'ef-pr-newlb', 'Nova etiqueta…') }] : []),
       ...deps.labels().filter(l => !have.has(l.id)).map(l => ({ key: l.id, text: l.text, node: labelChip(l) })),
     ]
     openPopover(add, rows, key => {
