@@ -95,11 +95,13 @@ export class BeingClient {
    * 'offline'.
    * 'replaced': another client of this being took the connection. Every `returnMs`, more or less, it is asked for only if free;
    * the state stays 'replaced' until 'online', and calls fail at once. With `returnMs: 0` a replaced client stops for good.
+   * `identity`: `{ type, id, name }`, who the being says it is, sent on `initialize`. A tether without it ignores it; one that
+   * refuses it answers with why, which `onIdentityRefused(reason)` gets, and that connection is made without it. The next one offers it again.
    */
-  constructor({ endpointFile, keyFile, beingId, cursorStore, onEvent, onGap, onReplaced, onState,
+  constructor({ endpointFile, keyFile, beingId, cursorStore, onEvent, onGap, onReplaced, onState, identity, onIdentityRefused,
     silenceMs = 45_000, minDelayMs = 500, maxDelayMs = 15_000, callTimeoutMs = 300_000, returnMs = 15_000 }) {
     this.#opts = {
-      endpointFile, keyFile, cursorStore, onEvent, onGap, onReplaced, onState,
+      endpointFile, keyFile, cursorStore, onEvent, onGap, onReplaced, onState, identity, onIdentityRefused,
       beingId: beingId ?? basename(keyFile, '.key'), silenceMs, minDelayMs, maxDelayMs, callTimeoutMs, returnMs,
     }
   }
@@ -176,7 +178,7 @@ export class BeingClient {
 
   /** One session: check the server, initialize (only if free, when replaced), open the stream and read it until it ends. */
   async #connection(conn) {
-    const { endpointFile, keyFile, beingId, silenceMs } = this.#opts
+    const { endpointFile, keyFile, beingId, silenceMs, identity } = this.#opts
     let url
     try {
       const endpoint = JSON.parse(await readFile(endpointFile, 'utf8'))
@@ -202,10 +204,20 @@ export class BeingClient {
 
     const session = { url, headers: { authorization: `Bearer ${key}` }, conn }
     const opening = AbortSignal.any([conn.signal, AbortSignal.timeout(silenceMs)])
-    const hello = await this.#post(session, {
+    const initialize = (capabilities, headers) => this.#post(session, {
       jsonrpc: '2.0', id: ++this.#nextId, method: 'initialize',
-      params: { protocolVersion: PROTOCOL, capabilities: {}, clientInfo: { name: 'tether-being', version: '1.0.0' } },
-    }, opening, this.#replaced ? { 'tether-if-free': '1' } : {})
+      params: { protocolVersion: PROTOCOL, capabilities, clientInfo: { name: 'tether-being', version: '1.0.0' } },
+    }, opening, headers)
+    const ifFreeOnly = this.#replaced ? { 'tether-if-free': '1' } : {}
+    let hello
+    try {
+      hello = await initialize(identity ? { experimental: { 'tether/identity': identity } } : {}, ifFreeOnly)
+    } catch (e) {
+      if (!identity || e.code !== -32602) throw e
+      try { Promise.resolve(this.#opts.onIdentityRefused?.(e.message)).catch(() => {}) } catch { /* the listener's own problem */ }
+      // The refused attempt left a session of this client on the server, which `tether-if-free` would count as another one there.
+      hello = await initialize({}, {})
+    }
     session.headers['mcp-session-id'] = hello.sessionId
     session.headers['mcp-protocol-version'] = hello.result.protocolVersion
     await this.#post(session, { jsonrpc: '2.0', method: 'notifications/initialized' }, opening)

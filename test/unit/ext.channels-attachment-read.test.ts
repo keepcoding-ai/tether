@@ -7,7 +7,7 @@ import { after, before, describe, test } from 'node:test'
 import { DisposableStore } from '../../app/shared/vscode-lifecycle.ts'
 import { activate, channelsReady } from '../../extensions/channels/daemon.ts'
 import type { Channels } from '../../extensions/channels/daemon/fanout.ts'
-import { IMAGE_MAX_BYTES, imageTypeOf, readLineFile, TEXT_PAGE_CHARS } from '../../extensions/channels/daemon/read-file.ts'
+import { BYTES_PAGE_MAX, IMAGE_MAX_BYTES, imageTypeOf, readLineFile, TEXT_PAGE_CHARS } from '../../extensions/channels/daemon/read-file.ts'
 import { USER, type LineFile } from '../../extensions/channels/rules.ts'
 import { beingFunctionCaller } from '../../src/daemon/beings/caller.ts'
 import { DoorHost } from '../../src/daemon/door/host.ts'
@@ -153,6 +153,21 @@ describe('channels attachment', () => {
     const plain = await ch.say(USER, id, { body: 'sem nada' })
     assert.ok(plain.ok)
     assert.equal(await code(bia, { canal: 'fotos', seq: plain.line.seq }), 'no-files')
+  })
+
+  test('with bytes, a being gets any file in pages that add up to it; a pane is refused', async () => {
+    const whole = Buffer.concat([Buffer.from('%PDF-1.4'), Buffer.alloc(BYTES_PAGE_MAX, 7)])
+    const { seq } = await say({ 'cru.pdf': whole })
+    const parts: Buffer[] = []
+    let from: number | undefined
+    do {
+      const { data } = (await run(bia, { canal: 'fotos', seq, bytes: true, ...(from !== undefined ? { from } : {}) })).structuredContent.output
+      assert.equal(data.kind, 'bytes')
+      parts.push(Buffer.from(data.bytes, 'base64')); from = data.next
+    } while (from !== undefined)
+    assert.deepEqual([parts.length, Buffer.concat(parts).equals(whole)], [2, true])
+    assert.equal(await code(bia, { canal: 'fotos', seq, bytes: true, from: whole.length + 1 }), 'bad-request')
+    assert.equal((await pane('mcp', { canal: 'fotos', seq, bytes: true })).isError, true)
   })
 
   test('a missing file and one put in its place by a link are refused', async () => {
