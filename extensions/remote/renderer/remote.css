@@ -5,7 +5,7 @@
    follows the color-scheme the theme sets on :root). No :has(): states go by classes and attributes the view sets. */
 .rr-dev { position: relative; display: flex; flex-direction: column; min-height: 100%; font-size: 12.5px; }
 .rr-main { display: flex; flex-direction: column; flex: 1 0 auto; }
-.rr-main[hidden], .rr-sheet[hidden], .rr-dialog[hidden], .rr-server[hidden], .rr-devices[hidden], .rr-adv[hidden] { display: none; }
+.rr-main[hidden], .rr-sheet[hidden], .rr-dialog[hidden], .rr-server[hidden], .rr-devices[hidden], .rr-code[hidden], .rr-adv[hidden] { display: none; }
 .rr-head { display: flex; flex-direction: column; gap: 10px; padding: 14px 14px 12px; }
 .rr-state { display: flex; align-items: flex-start; gap: 10px; }
 .rr-dot { flex: none; width: 10px; height: 10px; margin-top: 4px; border-radius: 50%; background: var(--fg-dim); }
@@ -65,6 +65,19 @@
 .rr-device.live .rr-device-l::before { content: '● '; color: var(--ok); }
 .rr-device-more { display: flex; flex-direction: column; gap: 8px; padding: 0 10px 10px 38px; }
 .rr-toast { margin: 0; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--ok); background: color-mix(in srgb, var(--ok) 12%, transparent); }
+
+/* The authenticator code: its section, and the sheet with the QR beside the steps (under each other when it is narrow). */
+.rr-code { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 12px 14px; border-top: 1px solid var(--border); }
+.rr-code .rr-text { margin: 0; }
+.rr-code-make { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 16px; }
+.rr-code-qr { flex: none; width: 200px; height: 200px; border-radius: 6px; image-rendering: pixelated; color: light-dark(var(--fg), var(--bg)); background: light-dark(var(--bg), var(--fg)); }
+.rr-code-side { flex: 1 1 260px; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+
+/* "Como libera a edição": two switches under a device, always in sight. */
+.rr-free { display: flex; flex-direction: column; min-width: 0; }
+.rr-free-t { margin: 0; padding: 4px 6px 0; font-size: 12px; font-weight: 600; }
+.rr-free > :is(.rr-note, .rr-err) { padding: 2px 6px; }
+.rr-free .rr-sw-hint { font-size: 11.5px; }
 
 /* "Avançado". */
 .rr-adv { padding: 10px 14px; border-top: 1px solid var(--border); }
@@ -154,6 +167,11 @@
 .rr-outcome.bad { color: var(--err); }
 .rr-outcome.off { color: var(--fg-dim); }
 
+/* A finger, wherever the screen is shown: 44 px. */
+@media (pointer: coarse) {
+  .rr-dev :is(.rr-btn, .rr-ib, .rr-link) { min-width: 44px; min-height: 44px; }
+  .rr-dev .rr-sas-in { height: 48px; }
+}
 /* Phone and tablet: 44 px targets (the Regency's rule covers .rg-sys-btn), the field taller, the QR centred. */
 .rg:is([data-tier="mobile"], [data-tier="tablet"]) :is(.rr-ib, .rr-link) { min-width: 44px; min-height: 44px; }
 .rg:is([data-tier="mobile"], [data-tier="tablet"]) .rr-sas-in { height: 48px; width: 100%; max-width: 14ch; }

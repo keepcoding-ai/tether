@@ -2,7 +2,7 @@
 // here as it runs on the PC and asks `window.tether` for things; a family turns the asks that are its own into the lines it
 // has, and what the house tells back into the events the renderer knows. An ask with no line never gets here (./api.ts).
 import type { Event as DaemonEvent, Reply } from '../../../../src/daemon/protocol.ts'
-import type { AFAR_EVT, AfarOp } from '../../../../src/remote/afar/index.ts'
+import type { AFAR_EVT } from '../../../../src/remote/afar/index.ts'
 import type { OpName } from '../../../../src/remote/scopes.ts'
 import type { TetherApi } from '../../../../app/shared/api.ts'
 

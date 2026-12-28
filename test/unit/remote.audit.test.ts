@@ -179,7 +179,8 @@ describe('the audited cannot rotate the audit away (M-3 of the RR2 gate)', () =>
 
   test('which lines are security lines', () => {
     for (const [act, result] of [['pair.begin', 'by:app'], ['pair.refused', 'sas'], ['remote.on', 'by:app'], ['remote.off', 'by:cli'], ['device.revoke', 'by:app'],
-      ['device.revoke', 'ok'], ['device.scopes', 'by:app'], ['device.revoke-self', 'ok'], ['device.revoke.closed', 'ok'], ['uv.register', 'ok'], ['uv.assert', 'ok:elevate'],
+      ['device.revoke', 'ok'], ['device.scopes', 'by:app'], ['device.revoke-self', 'ok'], ['device.revoke.closed', 'ok'], ['uv.register', 'ok'], ['uv.assert', 'ok:elevate'], ['uv.assert', 'ok:elevate:code'],
+      ['device.ways', 'by:app'], ['code.new', 'by:app'], ['code.confirm', 'by:app'], ['code.confirm', 'refused:over'], ['code.remove', 'by:app'], ['uv.code-lockout', 'locked'],
       ['uv.lockout', 'locked'], ['uv.sign-count', 'refused'], ['relay.notice', 'deny-full'], ['portal.exit', '0']] as const) assert.ok(securityLine(act, result), `${act} ${result}`)
     for (const [act, result] of [['uv.assert', 'refused:no-credential'], ['uv.register', 'presenceRequired'], ['device.revoke', 'presenceRequired'],
       ['device.revoke', 'refused:challenge'], ['device.scopes', 'refused:door-denied'], ['session.lock', 'ok'], ['limit.req', 'limit'], ['session.open', 'ok'], ['admit.renew', 'limit:gap']] as const) {
@@ -225,7 +226,7 @@ describe('the requests of the pipe: the person-facing ones leave a line when ref
   const READS: Record<RemoteRequest, boolean> = {
     'remote.status': true, 'device.list': true, 'pair.state': true,
     'remote.on': false, 'remote.off': false, 'device.revoke': false, 'session.end': false, 'pair.begin': false, 'pair.sas': false, 'pair.cancel': false,
-    'device.scopes': false,
+    'device.scopes': false, 'device.ways': false, 'code.new': false, 'code.confirm': false, 'code.remove': false,
   }
 
   test('the classification of the map is the one the service uses', () => {
@@ -245,10 +246,10 @@ describe('the requests of the pipe: the person-facing ones leave a line when ref
         exists: (p) => stat(p).then(() => true, () => false),
       }
       const svc = new RemoteService({ home, io, log: () => {}, env: {}, executor: agentExecutor() })
-      const args = { relayUrl: 'wss://x.example/API_TOKEN=s3cr3t', digits: '123456', pairId: 'ab'.repeat(16), device: 'zz-s3cr3t' }
+      const args = { relayUrl: 'wss://x.example/API_TOKEN=s3cr3t', digits: '123456', code: '123456', pairId: 'ab'.repeat(16), device: 'zz-s3cr3t' }
       const ctx = { client: 'agent', conn: 1 }
       // Only the app asks these (E-7 (b)); the rest are `any` and are refused for their own reasons (no such device).
-      for (const name of ['remote.on', 'pair.begin', 'pair.sas', 'pair.cancel', 'device.scopes'] as const) {
+      for (const name of ['remote.on', 'pair.begin', 'pair.sas', 'pair.cancel', 'device.scopes', 'device.ways', 'code.new', 'code.confirm', 'code.remove'] as const) {
         await assert.rejects(svc.handle(name, args, ctx), /só é aceito do app/, name)
       }
       await assert.rejects(svc.handle('device.revoke', args, ctx), /nenhum aparelho/)
@@ -260,7 +261,7 @@ describe('the requests of the pipe: the person-facing ones leave a line when ref
       assert.doesNotMatch(text, /s3cr3t|123456|x\.example/)
       const acts = lines(join(home, 'remote', 'audit.jsonl'))
       const said = (name: string): string[] => acts.filter((l) => l.act === name).map((l) => `${l.result}@${l.target ?? ''}`)
-      for (const name of ['remote.on', 'pair.begin', 'pair.sas', 'pair.cancel', 'device.scopes']) assert.deepEqual(said(name), ['refused:door-denied@agent'], name)
+      for (const name of ['remote.on', 'pair.begin', 'pair.sas', 'pair.cancel', 'device.scopes', 'device.ways', 'code.new', 'code.confirm', 'code.remove']) assert.deepEqual(said(name), ['refused:door-denied@agent'], name)
       assert.deepEqual(said('device.revoke'), ['refused:bad-request@agent'])
       assert.deepEqual(said('session.end'), ['refused:bad-request@agent'])
       assert.deepEqual(said('remote.off'), ['already-off:by:agent@'])

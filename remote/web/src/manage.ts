@@ -4,16 +4,17 @@
 // (`uv.challenge` purpose act, bound to the op, the actId and the body's bytes): the proof is asked once, before the first
 // send, and goes again with every resend; a new session makes it stale (0x05) and it is asked again. Giving power to an agent
 // needs the elevation window: tried as it is, and on 0x05 the window is opened and the same act goes again. Cancelling the
-// biometrics sends nothing. Nothing here is optimistic: the screen changes by `regency.changed` and by reading again.
+// proof sends nothing. Only the PC knows whether an authenticator's code is good: refused, it is asked again, with why, for
+// the same act, for as long as the person goes on (the PC counts the wrong ones). Nothing here is optimistic: the screen changes by `regency.changed` and by reading again.
 //
 // Also the readings of "Sistema" from afar: the processes (`procs.list`, read again after each act on one: there is no event
 // of processes) and the ronda of each agent (`ronda.get`).
-import { fromHex, opByName, randomBytes, type Bytes, type UvProof } from '../../../src/remote/index.ts'
+import { fromHex, isCodeProof, opByName, randomBytes, RES_STATUS, type Bytes, type UvProof } from '../../../src/remote/index.ts'
 import type { RemoteProc, RemoteRonda } from '../../../src/remote/projection.ts'
 import type { OpName } from '../../../src/remote/scopes.ts'
 import { ACT_DEADLINE_MS, actStepOf, capsOf, NO_CAPS, PROOF_TRIES, type Caps, type Reply } from './manage-rules.ts'
 import { NO_PEEK, peekCapsOf, type PeekCaps } from './peek-rules.ts'
-import type { PresenceOutcome } from './presence.ts'
+import type { PresenceFail, PresenceOutcome } from './presence.ts'
 
 /** What the manager needs of a session: requests with an actId and a proof, whether it ended, and its id (proofs bind it). */
 export interface ManageSession {
@@ -22,10 +23,12 @@ export interface ManageSession {
   readonly sessionId: Bytes
 }
 
-/** The biometrics, for one act or for the window (presence.ts in the page; a fake in a test). */
+/** The person's proof, for one act or for the window (unlock.ts in the page; a fake in a test). */
 export interface Prover {
-  act(s: ManageSession, op: number, actId: Bytes, body: Bytes): Promise<PresenceOutcome<{ uvProof: UvProof }>>
-  window(s: ManageSession, deviceId: Bytes): Promise<PresenceOutcome>
+  /** `again`: why the PC refused the last proof of this very act. */
+  act(s: ManageSession, op: number, actId: Bytes, body: Bytes, again?: PresenceFail): Promise<PresenceOutcome<{ uvProof: UvProof }>>
+  /** `act`: what the window is opened for; without it, for typing in a peeked terminal. */
+  window(s: ManageSession, deviceId: Bytes, act?: { name: OpName; body: Record<string, unknown> }): Promise<PresenceOutcome>
 }
 
 export type ActOutcome = { ok: true; body: Record<string, unknown> } | { ok: false; code: string; body?: Record<string, unknown> }
@@ -33,16 +36,16 @@ export type ActOutcome = { ok: true; body: Record<string, unknown> } | { ok: fal
 export interface ActOptions {
   /** The proof the act travels with: this very act's, or the window's. */
   proof?: 'act' | 'window'
-  /** Right before the system asks for the biometrics (the screen says what is going to be done first). */
+  /** Right before the proof is asked for (the screen says what is going to be done first). */
   proving?(): void
 }
 
 export interface Manager {
-  /** What this device may do (from `session.info`); no session yet, or no credential: nothing. */
+  /** What this device may do (from `session.info`); no session yet, or no way to prove presence: nothing. */
   readonly caps: Caps
   /** Whether it may peek at a terminal and type in it (RR6; the same reading of `session.info`). */
   readonly peek: PeekCaps
-  /** The elevation window (the biometrics), over the session held now: typing in a peeked terminal asks for it. */
+  /** The elevation window, over the session held now: typing in a peeked terminal asks for it. */
   window(): Promise<PresenceOutcome>
   attach(s: ManageSession): void
   detach(): void
@@ -64,7 +67,7 @@ export interface Manager {
 }
 
 export interface ManagerDeps {
-  /** The device holds a presence credential (without one it acts on nothing). */
+  /** The device may prove presence, by its own lock or by a code (without a way it acts on nothing). */
   credential: boolean
   prover: Prover
   now?: () => number
@@ -140,21 +143,26 @@ export function createManager(d: ManagerDeps): Manager {
       const actId = randomBytes(16)
       // The bytes the proof binds are the bytes that go: the same on every resend.
       const bytes = new TextEncoder().encode(JSON.stringify(body))
-      const deadline = now() + ACT_DEADLINE_MS
+      let deadline = now() + ACT_DEADLINE_MS
       let proof: UvProof | undefined
       let proofs = 0
-      const prove = async (s: ManageSession): Promise<string | undefined> => {
-        if (proofs >= PROOF_TRIES) return 'house-refused'
+      let provedOn: ManageSession | undefined
+      const prove = async (s: ManageSession, again?: PresenceFail): Promise<string | undefined> => {
+        if (proofs >= PROOF_TRIES && !again) return 'house-refused'
         proofs++
         o.proving?.()
         if (o.proof === 'act') {
-          const p = await d.prover.act(s, op, actId, bytes)
+          const p = await d.prover.act(s, op, actId, bytes, again)
           if (!p.ok) return p.fail
           proof = p.uvProof
+          provedOn = s
+          // The person's time (a code may wait 30 s for the next one) is not the PC's.
+          deadline = now() + ACT_DEADLINE_MS
           return undefined
         }
         if (!deviceId) return 'no-credential'
-        const w = await d.prover.window(s, deviceId)
+        const w = await d.prover.window(s, deviceId, { name, body })
+        if (w.ok) deadline = now() + ACT_DEADLINE_MS
         return w.ok ? undefined : w.fail
       }
       for (;;) {
@@ -166,14 +174,19 @@ export function createManager(d: ManagerDeps): Manager {
           if (fail) return { ok: false, code: fail }
         }
         const r = await s.request(op, bytes, { actId, ...(proof ? { uvProof: proof } : {}) })
+        const coded = proof !== undefined && isCodeProof(proof)
+        // The code went with the act and is spent, whichever of the two the PC could not finish.
+        if (coded && r.status === RES_STATUS.failed && r.body.error === 'failed') return { ok: false, code: 'code-spent', body: r.body }
         const step = actStepOf(r, o.proof ?? 'none')
         switch (step.do) {
           case 'done': return { ok: true, body: step.body }
           case 'fail': return { ok: false, code: step.code, body: r.body }
           case 'locked': session = undefined; m.onLocked(); return { ok: false, code: 'locked' }
           case 'prove': {
+            // A code proved over the session that fell is of no use in this one: that is no mistake of the person's.
+            const again = coded && provedOn !== s ? 'stale' : step.again
             proof = undefined
-            const fail = await prove(s)
+            const fail = await prove(s, again)
             if (fail) return { ok: false, code: fail }
             break
           }

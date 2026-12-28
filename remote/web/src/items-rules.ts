@@ -474,7 +474,7 @@ export function refusalOf(status: number, body: Record<string, unknown>): string
     case -1: return 'sem conexão com a máquina agora'
     case S.noScope: return 'este aparelho não tem permissão para isso'
     case S.locked: return 'o aparelho está trancado'
-    case S.presenceRequired: return 'proteja este aparelho com a biometria para mudar itens'
+    case S.presenceRequired: return 'para mudar itens, escolha no computador, em Aparelhos, como este aparelho libera a edição'
     case S.notFound: return 'não existe mais no tether'
     case S.limit: return code === 'busy' ? CODE_WORDS.busy! : 'muitos pedidos seguidos; espere um instante'
     case S.badRequest: return 'o tether recusou o pedido'
