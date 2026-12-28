@@ -1,8 +1,8 @@
 // Bench flight of the users on the phone: `node test/bench/users-remote-flight.ts`. The real web client over a real relay, the
 // portal and a tetherd of its own, in a hidden browser with a paired device: a room with the person, a being that says it is a soul
 // and the parked agent of a pane, and the phone shows who each one is, with their cards only to read. Then a second paired device,
-// without a screen, tries the gate. Nothing has to be built before: the relay's address is written into the page by its build, so
-// the flight builds the page itself (once, into its own folder). Each step leaves its photos, 390 and 360 wide, in the run folder
+// without a screen, reads the same and tries the gate, and the raw bytes that crossed the relay show nothing of it. Nothing has to
+// be built before: the relay's address is written into the page by its build, so the flight builds the page itself (once, into its own folder). Each step leaves its photos, 390 and 360 wide, in the run folder
 // (C:/atrium/.tmp/users-bench/<time>). The key of the being goes from its private file straight into the header, and is never
 // printed. It ends only the processes it started, by identity, and says whether one is left; the folders stay.
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
@@ -96,13 +96,16 @@ async function freePort(): Promise<number> {
 const mine: { what: string; owned: Owned }[] = []
 async function own(what: string, pid: number, cmdIncludes: string): Promise<void> { mine.push({ what, owned: await claim(pid, { cmdIncludes, what }) }) }
 
-/** A script of the checkout that says it is ready by one JSON line; its output goes on to a file of the run folder. */
+/** All that each server wrote on its standard output; the error one goes to `<what>.err`, in the run folder. */
+const wrote: Record<string, string> = {}
+/** A script of the checkout that says it is ready by one JSON line. */
 async function server(what: string, args: string[], event: string): Promise<Json> {
   const child = spawn(process.execPath, args, { cwd: root, stdio: ['ignore', 'pipe', openSync(join(run, `${what}.err`), 'a')], windowsHide: true })
   const lines: string[] = []
   const ready = new Promise<Json>((done, fail) => {
     let rest = ''
     child.stdout!.on('data', (c: Buffer) => {
+      wrote[what] = (wrote[what] ?? '') + c.toString('utf8')
       const parts = (rest + c.toString('utf8')).split('\n')
       rest = parts.pop()!
       for (const l of parts) {
@@ -126,6 +129,10 @@ let relayUrl = ''
 const errors: string[] = []
 /** What the page asked of anybody but its own server. */
 const strangers: string[] = []
+/** The raw frames of one end of the relay, in order: exactly what the relay carries. */
+interface Raw { sent: Buffer[]; received: Buffer[] }
+const phoneRaw: Raw = { sent: [], received: [] }
+const legRaw: Raw = { sent: [], received: [] }
 
 async function startTetherd(): Promise<void> {
   const out = openSync(join(run, 'tetherd.out'), 'a')
@@ -231,6 +238,12 @@ async function openPhone(): Promise<void> {
   page.on('pageerror', e => errors.push(String(e)))
   page.on('console', m => { if (/Content Security Policy|Trusted Type/i.test(m.text())) errors.push(m.text()) })
   page.on('request', r => { if (!r.url().startsWith(pageUrl) && !/^(?:blob|data):/.test(r.url())) strangers.push(r.url()) })
+  // Heard before the reload below, so every connection of the pairing and after it is caught from its first frame.
+  page.on('websocket', ws => {
+    if (!ws.url().startsWith(relayUrl)) return
+    ws.on('framesent', f => { phoneRaw.sent.push(Buffer.from(f.payload)) })
+    ws.on('framereceived', f => { phoneRaw.received.push(Buffer.from(f.payload)) })
+  })
   const cdp = await page.context().newCDPSession(page)
   await cdp.send('WebAuthn.enable', { enableUI: false })
   await cdp.send('WebAuthn.addVirtualAuthenticator', {
@@ -403,7 +416,7 @@ class Leg {
   constructor() {
     this.ws = new WebSocket(`${relayUrl}/v1/device`, { protocols: [WS_SUBPROTOCOL], headers: { origin: new URL(pageUrl).origin } } as never)
     this.ws.binaryType = 'arraybuffer'
-    this.ws.addEventListener('message', e => { if (e.data instanceof ArrayBuffer) this.inbox.push(new Uint8Array(e.data)) })
+    this.ws.addEventListener('message', e => { if (e.data instanceof ArrayBuffer) { legRaw.received.push(Buffer.from(e.data.slice(0))); this.inbox.push(new Uint8Array(e.data)) } })
     this.ws.addEventListener('close', () => { this.closed = true })
     this.open = new Promise(done => { this.ws.addEventListener('open', () => done()) })
   }
@@ -411,14 +424,78 @@ class Leg {
     for (const end = Date.now() + ms; this.inbox.length === 0; await sleep(20)) need(!this.closed && Date.now() < end, 'the leg of the device: nothing came')
     return decodeOuter('device', 'relay', this.inbox.shift()!)
   }
-  send(bytes: Bytes): void { void this.open.then(() => { if (!this.closed) this.ws.send(bytes) }) }
+  send(bytes: Bytes): void { void this.open.then(() => { if (!this.closed) { legRaw.sent.push(Buffer.from(bytes)); this.ws.send(bytes) } }) }
   close(): void { this.ws.close() }
 }
 
+/** How a text would show in raw bytes: utf-8, utf-16le and base64 (both alphabets) in its three phases, without the characters that depend on the neighbours. */
+function formsOf(text: string): { how: string; bytes: Buffer }[] {
+  const plain = Buffer.from(text, 'utf8')
+  const phases = [0, 1, 2].flatMap(n => {
+    const whole = Buffer.concat([Buffer.alloc(n), plain]).toString('base64')
+    const kept = whole.slice(Math.ceil(n * 8 / 6), Math.floor((n + plain.length) * 8 / 6))
+    return [{ how: `base64, phase ${n}`, bytes: Buffer.from(kept) }, { how: `base64url, phase ${n}`, bytes: Buffer.from(kept.replaceAll('+', '-').replaceAll('/', '_')) }]
+  })
+  return [{ how: 'utf-8', bytes: plain }, { how: 'utf-16le', bytes: Buffer.from(text, 'utf16le') }, ...phases]
+}
+const SECRETS = [PERSON.id, CARDS.person.bio, SAID.soul]
+/** Which of the texts is in the bytes, and in what form; never the text itself. */
+const found = (bytes: Buffer): string[] => SECRETS.flatMap((text, i) => formsOf(text).filter(f => bytes.includes(f.bytes)).map(f => `text ${i + 1} in ${f.how}`))
+
+async function sealedStep(session: () => Promise<DeviceSession>): Promise<void> {
+  await step('6. the relay carries the person and her card only sealed', 'cifra', async () => {
+    const [{ channel }] = (await ext('list', {}, 'channels')).channels.filter((c: Json) => c.name === ROOM).map((c: Json) => ({ channel: c.id as string }))
+    const s = await session()
+    const before = legRaw.received.length
+    const [card, talk] = [await s.request(OP_CODES['users.card'], {}), await s.request(OP_CODES['channels.page'], { channel })]
+    s.leg.close()
+    need(card.status === RES_STATUS.ok && talk.status === RES_STATUS.ok, `the readings: ${card.status} and ${talk.status}`)
+    // (a) What the device opened has the three, so they did cross the relay.
+    const open = Buffer.from(JSON.stringify([card.body, talk.body]))
+    for (const [i, text] of SECRETS.entries()) need(open.includes(text), `text ${i + 1} is not in what the device opened`)
+    // (b) and (c) The same search on the raw bytes, and on them with each form put in on purpose.
+    const clean = (what: string, bytes: Buffer): void => {
+      const got = found(bytes)
+      need(got.length === 0, `${what} shows ${got.join(', ')}`)
+      const half = bytes.length >> 1
+      for (const [i, text] of SECRETS.entries()) for (const f of formsOf(text)) {
+        const planted = Buffer.concat([bytes.subarray(0, half), f.bytes, bytes.subarray(half)])
+        need(found(planted).includes(`text ${i + 1} in ${f.how}`), `the search is blind to text ${i + 1} in ${f.how}, in ${what}`)
+      }
+    }
+    const sizes: string[] = []
+    const look = (who: string, raw: Raw): void => {
+      for (const way of ['sent', 'received'] as const) {
+        const bytes = Buffer.concat(raw[way])
+        need(bytes.length > 0, `nothing raw was ${way} by ${who}`)
+        clean(`what ${who} ${way}`, bytes)
+        sizes.push(`${who} ${way} ${bytes.length} bytes in ${raw[way].length} frames`)
+      }
+    }
+    look('the device', legRaw)
+    // (e) Nothing is compressed before it is sealed: what came for the two readings is no smaller than what was opened.
+    const came = legRaw.received.slice(before).reduce((n, b) => n + b.length, 0)
+    need(came >= open.length, `${came} raw bytes for ${open.length} opened: compressed?`)
+    // The phone had the same room and the same card on its screen.
+    if (phoneRaw.sent.length + phoneRaw.received.length > 0) look('the phone', phoneRaw)
+    else sizes.push('the frames of the phone were not caught')
+    // (d) What the relay wrote.
+    need(wrote.relay?.includes('relay.listening'), 'the output of the relay was not kept')
+    clean('the output of the relay', Buffer.from(wrote.relay))
+    clean('relay.err', readFileSync(join(run, 'relay.err')))
+    return `${sizes.join('; ')}; none has the texts, nor what the relay wrote`
+  })
+}
+
 async function gateStep(): Promise<void> {
-  await step('5. the gate: a device writes no card, and without the scope of the channels it reads none', 'portao', async () => {
-    const relay = { device: () => new Leg(), aud: new URL(relayUrl).host } as unknown as FakeRelay
-    const device = await TestDevice.make(relay)
+  const relay = { device: () => new Leg(), aud: new URL(relayUrl).host } as unknown as FakeRelay
+  const device = await TestDevice.make(relay)
+  const session = async (): Promise<DeviceSession> => {
+    const s = await device.connect()
+    need(!('failed' in s), `the session: ${JSON.stringify(s)}`)
+    return s
+  }
+  const pair = async (): Promise<void> => {
     const begun = await ext('pair.begin')
     const { sas, done } = await device.pair(String(begun.code), { name: 'Aparelho do portão' })
     await confirm(begun.pairId as string, await sas)
@@ -426,11 +503,12 @@ async function gateStep(): Promise<void> {
     need(!('failed' in first), `the pairing: ${JSON.stringify(first)}`)
     await eventually(async () => (await ext('pair.state', { pairId: begun.pairId })).state === 'done', 10_000, 'the pairing is done')
     first.leg.close()
-    const session = async (): Promise<DeviceSession> => {
-      const s = await device.connect()
-      need(!('failed' in s), `the session: ${JSON.stringify(s)}`)
-      return s
-    }
+  }
+  await within(60_000, 'the pairing of the second device', pair())
+  // Before (5), which takes the scope of the channels from this device.
+  await sealedStep(session)
+
+  await step('5. the gate: a device writes no card, and without the scope of the channels it reads none', 'portao', async () => {
     let s = await session()
     const card = OP_CODES['users.card']
     const asked = async (what: string, op: number, body: Json, status: number): Promise<Json> => {
