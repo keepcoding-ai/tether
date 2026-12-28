@@ -162,8 +162,8 @@ export interface ChannelHost {
   /** A conversation's own words (ChatWords), by its channel id. Absent, or undefined for it: a channel's. */
   words?(channelId: string): ChatWords | undefined
   /**
-   * Who the users are: the type and the id beside each name, the person's own among them, and their cards. Absent (the remote,
-   * a conversation of two): the names alone.
+   * Who the users are: the type and the id beside each name, the person's own among them, and their cards. Absent (a
+   * conversation of two): the names alone.
    */
   readonly users?: UserCards
   /** What only a conversation of two has (the card, the way back, the degraded state). Absent: none. */
