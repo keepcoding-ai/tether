@@ -3,7 +3,8 @@
 // line, reacts and speaks. A second being of the same room then looks for the first one's thread, must not find it, and speaks to the soul. One "yes"/"NO " line per check, and photos of the window. The person speaks through the window's own
 // box. It removes nothing: the test house stays and its path is printed. Its processes are ended by identity (test/kill.ts).
 //
-//   node test/flights/chat-hands.ts [--soul <made-up-soul.mjs>] [--out <folder>] [--no-build]
+//   node test/flights/chat-hands.ts --soul <made-up-soul.mjs> [--out <folder>] [--no-build]
+// `--soul` is the sould's tests/agents/made-up-soul.mjs, of a checkout that has its dependencies.
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { createCipheriv, createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -24,11 +25,15 @@ declare const window: { __tether: Hooks }
 
 const { values: args } = parseArgs({
   options: {
-    soul: { type: 'string', default: 'C:/atrium/.tmp/wt/sould-chat-hands/tests/agents/made-up-soul.mjs' },
+    soul: { type: 'string' },
     out: { type: 'string', default: `C:/atrium/.tmp/chat-hands-flight/${new Date().toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '-')}` },
     'no-build': { type: 'boolean', default: false },
   },
 })
+if (!args.soul) {
+  console.error('usage: node test/flights/chat-hands.ts --soul <made-up-soul.mjs> [--out <folder>] [--no-build]')
+  process.exit(2)
+}
 // Nothing of the tether or of the agent this may be run from reaches what is started here.
 for (const k of Object.keys(process.env)) if (/^(TETHER_|CLAUDE|ELECTRON_)/i.test(k) || k === 'NODE_TEST_CONTEXT') delete process.env[k]
 
@@ -421,10 +426,9 @@ async function flight(): Promise<void> {
       'users.list': await read(outra!, 'users.list', {}),
       'its events': JSON.stringify(heard),
     }
-    // `channels.members` still names a member by its internal address, not by the id of its user.
     // Asked by the other one's name: whatever the answer, a refusal included, the thread is not in it.
     seen['channels.props of the other'] = JSON.stringify(await outra!.call('run', { id: 'channels.props', input: { canal: 'voo-um', agent: being.id } }).catch(e => String(e)))
-    check(seen['channels.members']!.includes(being.id), 'the other being sees the first one among the members')
+    check([soulId(), being.id].some(id => seen['channels.members']!.includes(id)), 'the other being sees the first one among the members')
     const leaked = Object.entries(seen).filter(([, text]) => text.includes(threadUm)).map(([name]) => name)
     check(threadUm !== '' && leaked.length === 0, `the thread is in none of: ${Object.keys(seen).join(', ')}${leaked.length ? ` (LEAKED in ${leaked.join(', ')})` : ''}`)
   })
