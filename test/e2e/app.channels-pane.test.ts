@@ -138,7 +138,7 @@ test('channel pane: history, members, new lines, the place kept', { timeout: 420
     const nameA = ch.nameOf(a)
     const nameB = ch.nameOf(b)
     for (let i = 1; i <= SEEDED; i++) {
-      const from = i % 2 === 0 ? { id: a, name: nameA } : { id: b, name: nameB }
+      const from = i % 2 === 0 ? { seat: a, id: a, name: nameA } : { seat: b, id: b, name: nameB }
       await ch.store.append(id, { kind: 'message', from: { ...from, role: 'member' }, body: `fala ${i}`, ...(i % 10 === 0 ? { to: [nameA] } : {}) })
     }
     const total = (await ch.store.lastSeq(id))

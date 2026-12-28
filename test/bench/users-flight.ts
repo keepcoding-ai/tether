@@ -234,17 +234,6 @@ async function flight(): Promise<void> {
     return `${r.error.code}: ${r.error.message}`
   })
 
-  await step('d. the identity outlives the tetherd, with the being away', async () => {
-    const pid = daemon!.pid
-    await stopTetherd()
-    await startTetherd()
-    need(daemon!.pid !== pid, 'it is the same tetherd')
-    await connect(observer) // `voo` does not come back: its connection ended with the first tetherd
-    const found = (await users(observer)).find(u => u.id === SOUL.id)
-    need(found?.type === SOUL.type && found.name === SOUL.name, `the being is ${JSON.stringify(found)}`)
-    return `pid ${pid} -> ${daemon!.pid}; ${JSON.stringify(found)}`
-  }, 120_000)
-
   // The room: what each of the three said, and all that a tool or an event answered about it.
   const SAID = { person: 'Bom dia, sala.', soul: 'Bom dia da alma.', agent: 'Bom dia do painel.', observer: 'Bom dia de quem observa.' }
   const ROOM = 'voo-sala'
@@ -339,6 +328,18 @@ async function flight(): Promise<void> {
     step, need, rpc, connect, client: () => client!, restart: async () => { await stopTetherd(); await startTetherd() },
     voo, observer, ids: { person: PERSON.id, soul: SOUL.id, agent: slotId }, run,
   })
+
+  // Last, with (k): the agent of the flight has no session to resume, so no tetherd after a restart brings its pane back.
+  await step('d. the identity outlives the tetherd, with the being away', async () => {
+    const pid = daemon!.pid
+    await stopTetherd()
+    await startTetherd()
+    need(daemon!.pid !== pid, 'it is the same tetherd')
+    await connect(observer) // `voo` does not come back: its connection ended with a tetherd before this one
+    const found = (await users(observer)).find(u => u.id === SOUL.id)
+    need(found?.type === SOUL.type && found.name === SOUL.name, `the being is ${JSON.stringify(found)}`)
+    return `pid ${pid} -> ${daemon!.pid}; ${JSON.stringify(found)}`
+  }, 120_000)
 }
 
 try {

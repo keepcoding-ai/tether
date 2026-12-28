@@ -32,7 +32,7 @@ export function parkedAgent(run: string): string {
   const dir = join(run, 'agent')
   mkdirSync(dir, { recursive: true })
   const script = join(dir, 'parked.cjs')
-  const cli = resolve(import.meta.dirname, '..', '..', 'src', 'cli', 'main.ts')
+  const cli = resolve(import.meta.dirname, '..', '..', 'bin', 'tether.mjs')
   writeFileSync(script, `const fs = require('node:fs'), path = require('node:path'), { spawnSync } = require('node:child_process')
 const dir = ${JSON.stringify(dir)}
 setInterval(() => {
@@ -84,7 +84,7 @@ export async function cardSteps<B>(f: CardFlight<B>): Promise<void> {
   const beingCard = async (as: B, input: Json): Promise<Json> => {
     const r = await tool(as, input)
     need(r.isError !== true, `users.card: ${JSON.stringify(r.content)}`)
-    return r.structuredContent.output.card as Json
+    return r.structuredContent.output.data.card as Json
   }
   const personReads = async (user?: string): Promise<Json> => (await f.client().request({ t: 'user-card', ...(user !== undefined ? { user } : {}) })).card!
 

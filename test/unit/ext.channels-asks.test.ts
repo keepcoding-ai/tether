@@ -69,6 +69,6 @@ test('seesNextText: only her ❓/❌ on an agent speech says who reads it next',
   assert.equal(seesNextText({ emoji: '❌', mine: true }, agentFrom)?.includes('claude · nic'), true)
   assert.equal(seesNextText({ emoji: '👍', mine: true }, agentFrom), undefined)
   assert.equal(seesNextText({ emoji: '❓', mine: false }, agentFrom), undefined, 'not hers')
-  assert.equal(seesNextText({ emoji: '❓', mine: true }, { seat: 'user', id: 'user', name: 'Guga', role: 'moderator' }), undefined, 'her own speech')
+  assert.equal(seesNextText({ emoji: '❓', mine: true }, { seat: 'user', name: 'Guga', role: 'moderator' }), undefined, 'her own speech')
   assert.equal(seesNextText({ emoji: '❓', mine: true }, undefined), undefined)
 })
