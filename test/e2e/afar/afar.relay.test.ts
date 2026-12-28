@@ -131,6 +131,17 @@ test('the app\'s own screen over the real relay: the desks of the house, live, l
   await same('the pane that moved')
   await screenshot(afar, shots, 'relay-2-moved')
 
+  // What an extension keeps on a desk, of the closed list: written on the PC, heard afar as tetherd says it; any other, never.
+  await afar.evaluate(() => { const w = window as any; w.heard = []; w.tether.onEvent((e: any) => { if (e.t === 'object') w.heard.push([e.ext, e.kind, e.objectId, e.key, e.value?.owner]) }) })
+  const keep = (ext: string, key: string, value?: unknown): Promise<unknown> => app!.request({ t: 'object-set', ext, kind: 'desk', objectId: born, key, ...(value ? { value } : {}) })
+  await keep('for-agents', 'secret', { owner: 'x' })
+  await keep('for-agents', 'owner', { owner: split.panes[1], since: new Date().toISOString(), givenBy: 'user' })
+  const heard = (): Promise<unknown[]> => afar.evaluate(() => (window as any).heard)
+  await untilTrue('the owner of the desk', async () => (await heard()).length > 0)
+  assert.deepEqual(await heard(), [['for-agents', 'desk', born, 'owner', split.panes[1]]])
+  await keep('for-agents', 'owner')
+  await untilTrue('the desk with no owner', async () => (await heard()).length === 2)
+
   // What the page can ask of the house names no folder of it, nor gives a thing with no line.
   const held = await afar.evaluate(async () => {
     const ask = (b: unknown): Promise<unknown> => (window as any).tether.request(b)
@@ -168,5 +179,6 @@ test('the app\'s own screen over the real relay: the desks of the house, live, l
   await remote('device.revoke', { device: device.id })
   await afar.waitForSelector('#pair-code', { timeout: 30_000 })
   assert.equal(await kept(), 0)
-  assert.deepEqual(lost.filter(l => !/WebSocket|ERR_CONNECTION/.test(l)), [])
+  // What is still pending in the classification (src/remote/afar/) is refused in these words, and a screen may log it.
+  assert.deepEqual(lost.filter(l => !/WebSocket|ERR_CONNECTION|Isto ainda não funciona de longe/.test(l)), [])
 })
