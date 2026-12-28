@@ -25,7 +25,7 @@ import type { ClientMessage, Event } from './protocol.ts'
 export const madeByAgent = (creator: SlotCreator | undefined): creator is SlotCreator => creator?.kind === 'agent' && (creator.slotId !== undefined || creator.ext === 'cli')
 
 /**
- * free: reads, the handshake, and what has a check of its own (verb, ext-request) or signs its author (proc-*).
+ * free: reads, the handshake, and what has a check of its own (verb, most of ext-request) or signs its author (proc-*).
  * proven: anyone who proves who it is; the new pane is signed with that identity.
  * pane: acts on the pane `slotId`. pane-open-close: the same, and needs the `open-close` capability on a pane one commands.
  * person: never an agent.
@@ -33,12 +33,23 @@ export const madeByAgent = (creator: SlotCreator | undefined): creator is SlotCr
 export type AskerClass = 'free' | 'proven' | 'pane' | 'pane-open-close' | 'person'
 type Rule = AskerClass | ((msg: Record<string, unknown>) => AskerClass)
 
+/**
+ * The requests of an extension that are the person's alone: they give power over this machine to a device from afar. The
+ * extension takes them only from the app, but by the hello's own word, which any pane can say. For `remote` it is every request
+ * its table marks `app` (extensions/remote/rules.ts ORIGIN; test/unit/ext.remote-codes.test.ts holds the two together).
+ */
+const PERSON_EXT_REQUESTS: Readonly<Record<string, readonly string[]>> = {
+  remote: ['remote.on', 'device.scopes', 'device.ways', 'code.new', 'code.confirm', 'code.remove', 'pair.begin', 'pair.sas', 'pair.cancel', 'pair.state'],
+}
+const personExtRequest = (ext: unknown, name: unknown): boolean =>
+  typeof ext === 'string' && Object.hasOwn(PERSON_EXT_REQUESTS, ext) && PERSON_EXT_REQUESTS[ext]!.includes(name as string)
+
 /** Every message type of the pipe, classified. Total: a new type of protocol.ts does not compile until it has its line here. */
 export const ASKER_RULES: Readonly<Record<ClientMessage['t'], Rule>> = {
   'auth': 'free', 'hello': 'free',
   'list': 'free', 'sessions-summary': 'free', 'sessions-query': 'free', 'context': 'free', 'perf': 'free', 'agent-names': 'free',
   'read-screen': 'free', 'detach': 'free', 'object-get': 'free', 'habits': 'free', 'desks-get': 'free', 'place-for-agent': 'free', 'pause-get': 'free', 'ronda-get': 'free',
-  'create': 'proven', 'verb': 'free', 'verb-list': 'free', 'ext-request': 'free',
+  'create': 'proven', 'verb': 'free', 'verb-list': 'free', 'ext-request': (msg) => (personExtRequest(msg.ext, msg.name) ? 'person' : 'free'),
   'profiles-list': 'free', 'profile-save': 'free', 'profile-delete': 'free', 'agents-reload': 'free',
 
   'attach': 'pane', 'resize': 'pane', 'input': 'pane', 'typed': 'pane',

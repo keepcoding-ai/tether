@@ -313,10 +313,7 @@ export class House {
     this.#items = new ItemsFeed(deps.noticeGapsMs?.items)
     this.#codes = new HouseCodes({
       ask: (a) => this.#d.ask(a), now: () => this.#d.now(), log: (m) => this.#d.log(m), limits: this.#lim,
-      blocked: (untilMs, deviceId) => {
-        this.#audit('uv.code-lockout', 'locked', deviceId)
-        this.#d.notice(`Muitos códigos errados do autenticador: nenhum código é aceito até ${new Date(untilMs).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}. Se não foi você, veja os aparelhos pareados.`)
-      },
+      blocked: (deviceId) => { this.#audit('uv.code-lockout', 'locked', deviceId) },
     })
     this.#direct = new Set((deps.catalog ?? []).filter((e) => e.kind === 'feature' && e.use === 'direct').map((e) => e.id))
     this.#diretos = deps.directRequest ? new DirectHolds({ request: deps.directRequest, log: (m) => this.#d.log(m) }) : undefined
@@ -733,6 +730,7 @@ export class House {
   async revoke(deviceId: string, deny: readonly DenyRow[]): Promise<void> {
     const dv = this.#devices.get(deviceId)
     if (dv) { dv.state = 'revoked'; delete dv.push }
+    this.#codes.forget(deviceId)
     // A revoked device is told nothing more, and what waited for it is dropped (the registry dropped its row too).
     this.#d.push?.forget(deviceId)
     const mem = this.#mem.get(deviceId)

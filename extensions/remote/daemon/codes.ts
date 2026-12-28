@@ -12,7 +12,7 @@ import { importTotpKey, matchTotp, otpauthUri, TOTP, typedTotp } from '../../../
 import { DoorError } from '../../../src/daemon/door/port.ts'
 import type { CodeKeyState } from '../../../src/remoted/codes.ts'
 import type { PortalAsk } from '../../../src/remoted/ipc.ts'
-import { isDeviceTries, isHouseTries, NO_TRIES, parseTotpFile, TOTP_NONE, type TotpKeyFile } from '../../../src/remoted/totpfile.ts'
+import { isDeviceTries, isHouseTries, NO_TRIES, parseTotpFile, TOTP_NONE, triesWithout, type TotpKeyFile } from '../../../src/remoted/totpfile.ts'
 
 /** How long a key waits for the person's first code, and how many wrong ones it takes. */
 export const CODE_PENDING_MS = 10 * 60_000
@@ -53,12 +53,13 @@ export class CodeStore {
   /** What the portal is told of it at the start (src/remoted/codes.ts CodeKeyState). */
   get key(): CodeKeyState { return this.#file ? 'on' : this.#had ? 'gone' : 'none' }
 
-  async load(): Promise<void> {
+  /** `had`: config.json says a key was confirmed here once, so a file that is missing was deleted, and the key is gone. */
+  async load(had = false): Promise<void> {
     this.#file = undefined
     this.#had = true // until the file is known to be missing: one that cannot be read is a key that is gone
     try {
       const text = await this.#d.read()
-      if (text === undefined) this.#had = false
+      if (text === undefined) this.#had = had
       else this.#file = parseTotpFile(text)
     } catch (e) {
       // Without its key the code is not offered; the devices' own locks and the rest of the remote go on.
@@ -147,6 +148,11 @@ export class CodeStore {
     const f = this.#inUse(a.keyId)
     if (!isDeviceTries(a.tries) || !isHouseTries(a.house)) throw new Error('tries malformed')
     const devices = Object.fromEntries(Object.entries({ ...f.tries.devices, [a.deviceId]: { wrong: a.tries.wrong, until: a.tries.until } }).filter(([id]) => this.#d.known(id)))
-    await this.#save({ ...f, tries: { devices, house: { at: [...a.house.at], until: a.house.until, level: a.house.level } } })
+    await this.#save({ ...f, tries: { devices, house: { at: a.house.at.map((x) => ({ t: x.t, device: x.device })), until: a.house.until, level: a.house.level, ...(a.house.by ? { by: a.house.by } : {}) } } })
+  }
+
+  /** A device was revoked: its guesses go, and the block it caused (the portal does the same in its memory). */
+  async forget(deviceId: string): Promise<void> {
+    if (this.#file) await this.#save({ ...this.#file, tries: triesWithout(this.#file.tries, deviceId) })
   }
 }

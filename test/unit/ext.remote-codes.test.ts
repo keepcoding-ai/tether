@@ -7,6 +7,7 @@ import { appendFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } fro
 import { dirname, join } from 'node:path'
 import { after, describe, test } from 'node:test'
 import { agentExecutor } from '../../src/agents/agent-exec.ts'
+import { askerClassOf } from '../../src/daemon/asker-guard.ts'
 import type { DaemonIo } from '../../src/daemon/ext-api.ts'
 import { CODE_CONFIRM_TRIES, CODE_PENDING_MS, CodeStore, type CodeConfirmed, type CodeMade } from '../../extensions/remote/daemon/codes.ts'
 import { ensureKeys } from '../../extensions/remote/daemon/keys.ts'
@@ -48,7 +49,7 @@ async function seed(home: string, devices: DeviceEntry[]): Promise<void> {
   await writeFile(join(dir, 'devices.json'), JSON.stringify({ v: 1, devices }, null, 2) + '\n')
 }
 function start(home: string) {
-  const toPortal: ToPortal[] = [], logs: string[] = []
+  const toPortal: ToPortal[] = [], logs: string[] = [], notices: string[] = []
   let onMessage: ((m: FromPortal) => void) | undefined
   const fake: PortalChild = {
     pid: 4250, kill: async () => {},
@@ -57,7 +58,7 @@ function start(home: string) {
       if (m.t === 'cmd' && m.cmd === 'status') queueMicrotask(() => onMessage?.({ t: 'reply', id: m.id, ok: true, result: { link: 'up', sessions: 0, houseFingerprint: 'f', live: [] } }))
     },
   }
-  const svc = new RemoteService({ home, io: nodeIo, log: (m) => logs.push(m), env: {}, executor: agentExecutor(), spawn: async (o) => { onMessage = o.onMessage; return fake } })
+  const svc = new RemoteService({ home, io: nodeIo, log: (m) => logs.push(m), env: {}, executor: agentExecutor(), notice: (t) => notices.push(t), spawn: async (o) => { onMessage = o.onMessage; return fake } })
   let n = 0
   /** An ask of the portal, and what it is told: undefined when done, or the refusal. */
   const ask = async (a: PortalAsk): Promise<string | undefined> => {
@@ -66,7 +67,7 @@ function start(home: string) {
     const r = await until(() => toPortal.find((m): m is Extract<ToPortal, { t: 'answer' }> => m.t === 'answer' && String(m.id) === id), 5_000, 'the answer')
     return r.ok ? undefined : String((r as { error?: unknown }).error ?? 'refused')
   }
-  return { svc, toPortal, logs, ask, portal: () => onMessage! }
+  return { svc, toPortal, logs, notices, ask, portal: () => onMessage! }
 }
 const app = { client: 'app', conn: 1 } as const
 const codeOf = async (uri: string, step = 0): Promise<string> => {
@@ -113,10 +114,10 @@ describe('the key of the authenticator code', () => {
     assert.ok(await spent(B, k.lastStep + 2), 'a device with its lock only')
     assert.ok(await spent('00'.repeat(16), k.lastStep + 2), 'no such device')
     assert.ok(await spent(A, k.lastStep + 2, '0'.repeat(16)), 'another key')
-    const tries = { wrong: 2, until: 0 }
-    assert.equal(await ask({ ask: 'code-wrong', deviceId: A, keyId: k.keyId, tries, house: { at: [1, 2], until: 0, level: 0 } }), undefined)
+    const tries = { wrong: 2, until: 0 }, guesses = [{ t: 1, device: A }, { t: 2, device: B }]
+    assert.equal(await ask({ ask: 'code-wrong', deviceId: A, keyId: k.keyId, tries, house: { at: guesses, until: 0, level: 0 } }), undefined)
     const now = parseTotpFile(readFileSync(file, 'utf8'))!
-    assert.deepEqual([now.lastStep, now.tries.devices, now.tries.house.at], [k.lastStep + 1, { [A]: tries }, [1, 2]])
+    assert.deepEqual([now.lastStep, now.tries.devices, now.tries.house.at], [k.lastStep + 1, { [A]: tries }, guesses])
 
     // A service that starts again offers the same key.
     const again = start(home)
@@ -216,7 +217,63 @@ describe('the ways of a device, chosen on the machine', () => {
     await svc.handle('remote.off', {}, app)
   })
 
+  test('what is the app\'s alone is refused to every pane by the guard of the pipe, and to an agent that asks it of the app', async () => {
+    for (const [name, who] of Object.entries(ORIGIN)) assert.equal(askerClassOf({ t: 'ext-request', ext: 'remote', name }), who === 'app' ? 'person' : 'free', name)
+    assert.equal(askerClassOf({ t: 'ext-request', ext: 'other', name: 'code.new' }), 'free')
+    const { svc } = start(home)
+    await assert.rejects(svc.handle('code.new', {}, { ...app, by: { id: 'x', name: 'um agente' } }), /só é aceito do app/)
+  })
+
   test('the app alone asks for any of it, and the portal has no ask that carries a way or the key', () => {
     for (const r of ['device.ways', 'code.new', 'code.confirm', 'code.remove'] as const) assert.equal(ORIGIN[r], 'app', r)
+  })
+})
+
+describe('what the person is told, and what a house remembers', () => {
+  const home = benchHome()
+  after(async () => { await removeHome(home) })
+  const file = join(home, 'remote', TOTP_FILE)
+  const config = (): { hadCode?: boolean; mode?: string } => JSON.parse(readFileSync(join(home, 'remote', 'config.json'), 'utf8')) as { hadCode?: boolean }
+
+  test('a key in use or removed, a way gained (never one taken), and the house blocked, naming the device; its revocation unblocks', async () => {
+    await seed(home, [entry(A), entry(B, { ways: ['lock', 'code'], name: 'Navegador (Linux)' })])
+    const { svc, notices, ask, portal } = start(home)
+    await svc.handle('remote.on', { relayUrl: 'ws://localhost:9/v1/house' }, app)
+    portal()({ t: 'want-init' }); portal()({ t: 'ready', pid: 4250 })
+    const told = (): string[] => notices.splice(0)
+    const made = await svc.handle('code.new', {}, app) as CodeMade
+    assert.deepEqual(told(), [])
+    await svc.handle('code.confirm', { code: await codeOf(made.uri) }, app)
+    assert.match(told().join('|'), /^Uma chave do código[^|]*$/)
+    assert.equal(config().hadCode, true)
+    await svc.handle('device.ways', { device: A, ways: ['lock', 'code'] }, app)
+    assert.match(told().join('|'), /^O aparelho “Navegador \(Windows\)” \(pareado em [^|]*com o código do autenticador\.[^|]*$/)
+    await svc.handle('device.ways', { device: A, ways: ['lock'] }, app)
+    await svc.handle('device.ways', { device: A, ways: ['lock'] }, app)
+    assert.deepEqual(told(), [])
+
+    const { keyId } = parseTotpFile(readFileSync(file, 'utf8'))!
+    const until1 = Date.now() + 3600_000
+    const house = { at: [], until: until1, level: 1, by: B }
+    assert.equal(await ask({ ask: 'code-wrong', deviceId: B, keyId, tries: { wrong: 1, until: 0 }, house }), undefined)
+    assert.equal(await ask({ ask: 'code-wrong', deviceId: B, keyId, tries: { wrong: 2, until: 0 }, house }), undefined)
+    assert.match(told().join('|'), /^Muitos códigos errados[^|]*“Navegador \(Linux\)”[^|]*$/, 'once for the block, naming who caused it')
+    const blockedUntil = async () => ((await svc.handle('remote.status', {}, app)) as { code: { blockedUntil?: number } }).code.blockedUntil
+    assert.equal(await blockedUntil(), until1)
+    await svc.handle('device.revoke', { device: B }, app)
+    assert.equal(await blockedUntil(), undefined)
+    assert.deepEqual(parseTotpFile(readFileSync(file, 'utf8'))!.tries, NO_TRIES())
+    await svc.handle('remote.off', {}, app)
+    assert.equal(config().hadCode, true, 'the mark outlives a change of the config')
+  })
+
+  test('totp.key deleted by hand: gone, never "not made"', async () => {
+    await rename(file, `${file}.gone`)
+    const { svc, toPortal, portal } = start(home)
+    assert.equal(((await svc.handle('remote.status', {}, app)) as { code: { state: string } }).code.state, 'removed')
+    await svc.handle('remote.on', { relayUrl: 'ws://localhost:9/v1/house' }, app)
+    portal()({ t: 'want-init' })
+    assert.equal((toPortal.find((m) => m.t === 'init') as Extract<ToPortal, { t: 'init' }>).code, 'gone')
+    await svc.handle('remote.off', {}, app)
   })
 })

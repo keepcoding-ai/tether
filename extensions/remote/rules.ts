@@ -719,6 +719,8 @@ export interface RemoteConfig {
   /** The Keep's terms as accepted: which version, and when. */
   accepted?: RelayAccept
   houseName: string
+  /** A key of the authenticator code was confirmed here once: without its file, the key is gone, not never made. */
+  hadCode?: true
 }
 
 const isChoice = (v: unknown): v is RelayChoice => v === 'keep' || v === 'own'
@@ -743,7 +745,7 @@ export function parseConfig(text: string | undefined): RemoteConfig {
   const houseName = typeof c.houseName === 'string' && c.houseName.trim() ? c.houseName.slice(0, 64) : 'tether'
   const relayUrl = typeof c.relayUrl === 'string' ? c.relayUrl : undefined
   const webUrl = webUrlAllowed(c.webUrl) ? c.webUrl : undefined
-  const own = { ...(relayUrl !== undefined ? { relayUrl } : {}), ...(webUrl !== undefined ? { webUrl } : {}) }
+  const own = { ...(relayUrl !== undefined ? { relayUrl } : {}), ...(webUrl !== undefined ? { webUrl } : {}), ...(c.hadCode === true ? { hadCode: true as const } : {}) }
   if (c.mode === undefined) {
     const mode: RelayMode = c.on === true && relayUrl !== undefined ? 'own' : 'off'
     return { v: 2, mode, ...(relayUrl !== undefined ? { last: 'own' as const } : {}), ...own, houseName }

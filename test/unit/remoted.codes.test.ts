@@ -3,7 +3,6 @@
 // and across devices, a device unpaired, revoked or not allowed the code, a device that tries to choose its own ways, and
 // the key or a code anywhere it can be read. A House in this process and the extension's own key store, throwaway keys.
 import assert from 'node:assert/strict'
-import { EventEmitter } from 'node:events'
 import { after, before, describe, test } from 'node:test'
 import { b64url, fromB64url, toHex, utf8, type Bytes } from '../../src/remote/bytes.ts'
 import { assertionChallenge, codeProof, OP_CODES, PRESENCE, RES_STATUS, type Way } from '../../src/remote/index.ts'
@@ -324,7 +323,7 @@ describe('guessing', () => {
   before(async () => {
     bench = await startHouseBench({ origin: ORIGIN, now: phone.now, limits: FREE })
     bench.fresh.leg.close()
-    for (let i = 0; i < 3; i++) { const p = await bench.pair(PC); p.fresh.leg.close(); pcs.push(p.device) }
+    for (let i = 0; i < 4; i++) { const p = await bench.pair(PC); p.fresh.leg.close(); pcs.push(p.device) }
     await phone.enroll(bench)
   })
   after(async () => { await bench?.stop() })
@@ -354,11 +353,8 @@ describe('guessing', () => {
   })
 
   test('the guesses of every device add up: at the ceiling of the house no code of any device is looked at, also after a restart', async () => {
-    const before = bench.notices.length
     for (let i = 5; i < LIMITS.codeWrongPerHouse; i++) await guess(pcs[i % 2 ? 1 : 2]!)
     assert.equal(audited(bench, 'uv.code-lockout'), 'locked')
-    assert.equal(bench.notices.length, before + 1)
-    assert.match(bench.notices.at(-1)!, /Muitos códigos errados/)
     phone.tick()
     for (const again of [false, true]) {
       if (again) await bench.restart()
@@ -379,6 +375,26 @@ describe('guessing', () => {
     for (let i = 0; i < LIMITS.codeWrongPerHouse; i++) { phone.offsetMs += 6 * 60_000; await guess(pcs[i % 3]!) }
     const left = bench.codes.status().blockedUntil! - phone.now()
     assert.ok(left > 1.9 * LIMITS.codeBlockMs && left <= 2 * LIMITS.codeBlockMs, `${left}`)
+  })
+
+  test('the block goes with the device that caused it, here and on the disk; revoking another one keeps it', async () => {
+    const extra = pcs[3]!
+    phone.offsetMs += 3 * LIMITS.codeBlockMs
+    for (let i = 0; i < LIMITS.codeWrongPerHouse; i++) { phone.offsetMs += 6 * 60_000; await guess(i < 2 ? pcs[1]! : extra) }
+    const wrong = bench.asks.filter((a) => a.ask === 'code-wrong').at(-1)!
+    assert.equal(wrong.ask === 'code-wrong' && wrong.house.by, idOf(extra))
+    const blocked = async (): Promise<number | undefined> => {
+      const s = await connect(bench, pcs[2])
+      const w = (await s.request(OP.ways)).body as { code: { retryAt?: number } }
+      s.leg.close()
+      return w.code.retryAt
+    }
+    await bench.house.revoke(idOf(pcs[0]!), [])
+    assert.ok(await blocked())
+    await bench.house.revoke(idOf(extra), [])
+    await bench.codes.forget(idOf(extra))
+    assert.equal(await blocked(), undefined)
+    assert.equal(bench.codes.status().blockedUntil, undefined)
   })
 })
 
@@ -453,22 +469,6 @@ describe('the key goes away: nothing that was locked opens', () => {
     await phone.enroll(bench)
     assert.equal((await assertCode(s, await phone.code())).status, RES_STATUS.ok)
     assert.equal((await s.request(OP.list)).status, RES_STATUS.ok)
-  })
-
-  test('the start of the portal: a removal that comes while the key is still being read wins over it', async () => {
-    await phone.enroll(bench)
-    const text = bench.totpFile()!
-    for (const removed of [false, true]) {
-      const said: unknown[] = []
-      const port = new EventEmitter()
-      let read!: (t: string) => void
-      const f = new CodeKeyFeed({ read: () => new Promise((r) => { read = r }), set: (k) => said.push(k === 'gone' ? k : typeof k), log: () => {} })
-      const started = f.start(port, 'on')
-      if (removed) port.emit('message', { t: 'code-key', on: false })
-      read(text)
-      await started
-      assert.deepEqual(said, removed ? ['gone', 'gone'] : ['gone', 'object'])
-    }
   })
 
   test('a key file the portal cannot use is a key that is gone', async () => {

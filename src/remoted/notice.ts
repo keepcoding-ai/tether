@@ -1,16 +1,19 @@
 // The native notice of the machine (fio-spec 3.2 (d), 3.4): every pairing begun, every ceremony failed after P2 and every
 // device paired shows on the machine, whatever the app's screen shows, so a process that imitates the app cannot pair in
-// silence. Windows: a toast through the WinRT notification API (no module to install). The texts are this file's
-// constants, never data from a device. Bench: under TETHER_TEST_REMOTE=1 with TETHER_TEST_REMOTE_NOTICE=<file> the line
+// silence. Windows: a toast through the WinRT notification API (no module to install). A text may carry the name a device
+// declared: it is data of a stranger inside a script, so every character PowerShell takes for a quote is doubled (`quoted`).
+// Bench: under TETHER_TEST_REMOTE=1 with TETHER_TEST_REMOTE_NOTICE=<file> the line
 // is appended to that file instead (a test never pops a toast on the person's screen).
 import { spawn } from 'node:child_process'
 import { appendFile } from 'node:fs/promises'
 
 const APP_ID = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe'
 
+/** A PowerShell literal: it ends a single-quoted string at the ASCII quote and at the four typographic ones alike. */
+export const quoted = (s: string): string => `'${s.replace(/['\u2018\u2019\u201a\u201b]/g, '$&$&')}'`
+
 function toastScript(title: string, body: string): string {
-  const quote = "'"
-  const q = (s: string): string => quote + s.split(quote).join(quote + quote) + quote
+  const q = quoted
   return [
     '[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null',
     '$x = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02)',

@@ -10,8 +10,11 @@ import { fromB64url } from '../remote/index.ts'
 
 /** The invalid proofs of one device in a row, and until when (Unix ms) it is locked out. */
 export interface DeviceTries { wrong: number; until: number }
-/** The wrong codes of every device together: when each came (Unix ms), until when none is looked at, and how many blocks in a row. */
-export interface HouseTries { at: number[]; until: number; level: number }
+/**
+ * The wrong codes of every device together: when each came (Unix ms) and from which device, until when none is looked at, how
+ * many blocks in a row, and the device that sent most of the wrong ones of the last block.
+ */
+export interface HouseTries { at: { t: number; device: string }[]; until: number; level: number; by?: string }
 export interface CodeTries { devices: Record<string, DeviceTries>; house: HouseTries }
 
 export interface TotpKeyFile { v: 1; role: 'totp'; keyId: string; secret: string; madeAt: string; lastStep: number; tries: CodeTries }
@@ -29,7 +32,15 @@ export function isDeviceTries(v: unknown): v is DeviceTries {
 }
 export function isHouseTries(v: unknown): v is HouseTries {
   const x = rec(v)
-  return !!x && Array.isArray(x.at) && x.at.length <= 1000 && x.at.every(count) && count(x.until) && count(x.level)
+  return !!x && Array.isArray(x.at) && x.at.length <= 1000 && x.at.every((a) => count(rec(a)?.t) && DEVICE.test(String(rec(a)?.device)))
+    && count(x.until) && count(x.level) && (x.by === undefined || DEVICE.test(String(x.by)))
+}
+
+/** The tries once a device is revoked: its guesses are gone with it, and so is the block it caused. */
+export function triesWithout(t: CodeTries, deviceId: string): CodeTries {
+  const { [deviceId]: _gone, ...devices } = t.devices
+  const at = t.house.at.filter((a) => a.device !== deviceId)
+  return { devices, house: t.house.by === deviceId ? { at, until: 0, level: 0 } : { ...t.house, at } }
 }
 
 /** The key in the file, undefined when it says there is none; throws with a short reason (never the content) when malformed. */

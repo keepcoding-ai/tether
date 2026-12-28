@@ -21,7 +21,9 @@ código o abre.
 - `code.state`: `none` (nunca houve chave confirmada), `removed` (houve e saiu, ou o arquivo dela não serve), `on`. `madeAt` é
   ISO; os outros tempos são ms.
 - `pendingUntil`: uma chave nova espera o primeiro código até essa hora, seja qual for o `state`. `blockedUntil`: códigos
-  errados demais vindos de longe; a pessoa também recebe um aviso do sistema.
+  errados demais vindos de longe. Revogar o aparelho que mais errou tira o bloqueio.
+- A pessoa recebe um aviso do sistema quando uma chave passa a valer ou é removida, quando um aparelho ganha um jeito e quando
+  o código é bloqueado (com o nome do aparelho). Nenhum agente faz estes pedidos: de um painel eles são recusados.
 - `onlyWay`: ids inteiros dos aparelhos para os quais o código é o único jeito que serve hoje. Leia assim:
 
   | `state` | O que `onlyWay` quer dizer |

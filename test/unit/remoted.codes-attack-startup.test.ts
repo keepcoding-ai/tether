@@ -1,7 +1,6 @@
-// FAILS TODAY. What the person does on the machine while the portal starts must hold once it is up. The portal takes `init` with
-// a listener that leaves with it (src/remoted/main.ts askInit) and listens again only after it read its keys, reached tetherd
-// and listed the slots: what the extension says in between is lost. A way taken from a device then goes on opening it from
-// afar, while "Aparelhos" says it only reads. The real portal process, a tetherd on a test home and pipe, a relay of this
+// What the person does on the machine while the portal starts must hold once it is up. After `init` the portal still reads its
+// keys, reaches tetherd and lists the slots: what the extension says in between waits (src/remoted/main.ts `early`) and is
+// heard before the relay starts. Lost, a way taken from a device, or the device itself, would go on opening it from afar. The real portal process, a tetherd on a test home and pipe, a relay of this
 // process, throwaway keys, notices to a file.
 import assert from 'node:assert/strict'
 import { mkdirSync } from 'node:fs'

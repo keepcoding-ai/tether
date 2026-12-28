@@ -10,9 +10,9 @@
 import { importTotpKey, matchTotp, codeAnswer } from '../remote/totp.ts'
 import { RES_STATUS, type Bytes, type ResStatus, type Way, type WaysView } from '../remote/index.ts'
 import type { ErrorCode } from '../remote/projection.ts'
-import type { PortalAsk, ToPortal } from './ipc.ts'
+import type { PortalAsk } from './ipc.ts'
 import type { Limits } from './limits.ts'
-import { parseTotpFile, secretOf, type CodeTries, type DeviceTries } from './totpfile.ts'
+import { parseTotpFile, secretOf, triesWithout, type CodeTries, type DeviceTries } from './totpfile.ts'
 import type { DevicePresence } from './uv.ts'
 
 /** A block this long after the end of the last one starts the doubling again. */
@@ -34,8 +34,8 @@ export interface HouseCodesDeps {
   ask(a: PortalAsk): Promise<void>
   now(): number
   log(msg: string): void
-  /** The house stopped looking at codes until this instant; `deviceId` sent the last wrong one. */
-  blocked(untilMs: number, deviceId: string): void
+  /** The house stopped looking at codes, for the wrong ones of this device most of all. The extension tells the person. */
+  blocked(deviceId: string): void
   limits: Pick<Limits, 'codeWrongPerHouse' | 'codeWrongWindowMs' | 'codeBlockMs' | 'codeBlockMaxMs'>
 }
 
@@ -60,6 +60,8 @@ export class HouseCodes {
     const until = this.#key?.tries.house.until ?? 0
     return until > nowMs ? until : 0
   }
+  /** A revoked device: what it did does not go on blocking the others. */
+  forget(deviceId: string): void { if (this.#key) this.#key.tries = triesWithout(this.#key.tries, deviceId) }
   /** What a device's lockout was when the last portal left. */
   triesOf(deviceId: string): DeviceTries | undefined { return this.#key?.tries.devices[deviceId] }
 
@@ -99,12 +101,14 @@ export class HouseCodes {
     const lockout = presence.invalid(nowMs) === 'locked-out'
     const { codeWrongPerHouse, codeWrongWindowMs, codeBlockMs, codeBlockMaxMs } = this.#d.limits
     const house = k.tries.house
-    house.at = [...house.at.filter((t) => nowMs - t < codeWrongWindowMs), nowMs]
+    house.at = [...house.at.filter((a) => nowMs - a.t < codeWrongWindowMs), { t: nowMs, device: deviceId }]
     if (house.at.length >= codeWrongPerHouse) {
       house.level = nowMs - house.until > LEVEL_FORGET_MS ? 1 : house.level + 1
       house.until = nowMs + Math.min(codeBlockMaxMs, codeBlockMs * 2 ** (house.level - 1))
+      const of = (id: string): number => house.at.filter((a) => a.device === id).length
+      house.by = house.at.map((a) => a.device).reduce((most, id) => (of(id) > of(most) ? id : most))
       house.at = []
-      this.#d.blocked(house.until, deviceId)
+      this.#d.blocked(house.by)
     }
     k.tries.devices[deviceId] = presence.tries
     // The refusal goes even if the disk failed: this portal's memory has counted it.
@@ -135,15 +139,6 @@ export class CodeKeyFeed {
   readonly #d: { read(): Promise<string>; set(k: CodeKey | 'gone' | undefined): void; log(msg: string): void }
   #seq = 0
   constructor(d: { read(): Promise<string>; set(k: CodeKey | 'gone' | undefined): void; log(msg: string): void }) { this.#d = d }
-
-  /** Listens to the extension before the first wait: a key that goes away while this one is read must not stay in use. */
-  start(from: { on(event: 'message', heard: (m: unknown) => void): unknown }, state: CodeKeyState): Promise<void> {
-    from.on('message', (raw) => {
-      const m = raw as ToPortal
-      if (m.t === 'code-key') void this.tell(m.on ? 'on' : 'gone')
-    })
-    return this.tell(state)
-  }
 
   async tell(state: CodeKeyState): Promise<void> {
     const seq = ++this.#seq

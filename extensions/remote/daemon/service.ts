@@ -26,7 +26,7 @@ import {
   type SessionEnded,
 } from '../../../src/remoted/ipc.ts'
 import {
-  acceptCurrent, chosenScopes, codeOnly, denyList, deviceView, DEVICES_MAX, digitsOk, findDevice, isCredential, isPushSub, KEEP_DOWN, KEEP_RELAY, KEEP_TERMS, KEEP_UNAVAILABLE, migrateScopes, originAllowed,
+  acceptCurrent, chosenScopes, codeOnly, denyList, deviceView, DEVICES_MAX, digitsOk, findDevice, isCredential, isPushSub, KEEP_DOWN, KEEP_RELAY, KEEP_TERMS, KEEP_UNAVAILABLE, migrateScopes, ORIGIN, originAllowed,
   PAIR_ID_RE, pairedRelay, parseConfig, parseRegistry, pruneRegistry, relayAud, relayChangeVoids, relayOf, RELAY_CHANGE_WARNING, renewDevice, sanitizeLive, scopeBits,
   SCOPE_MIGRATION_IDS, servedRelay, serializeRegistry, toPortalDevice, webUrlAllowed, withScopes, type DeviceEntry, type RelayChoice, type RemoteConfig, type RemoteRequest,
 } from '../rules.ts'
@@ -153,8 +153,9 @@ export class RemoteService {
       const recovered = this.#untrusted !== undefined
       this.#untrusted = undefined
       if (recovered) this.#portalState = { kind: 'off' }
-      await this.#codes.load()
       this.#config = parseConfig(config)
+      await this.#codes.load(this.#config.hadCode)
+      await this.#markCode()
       const reg = parseRegistry(registry)
       if (reg.dropped) this.#d.log(`remote: ${reg.dropped} unreadable entr${reg.dropped === 1 ? 'y' : 'ies'} of devices.json ignored`)
       // Scope families added after a device was paired (rules.ts SCOPE_MIGRATIONS): once per device, written at once, so the
@@ -216,6 +217,17 @@ export class RemoteService {
   }
 
   #saveRegistry(): Promise<void> { return this.#write('devices.json', serializeRegistry(this.#devices)) }
+  /** Says in config.json that a key was confirmed here, once: a totp.key deleted by hand must not look like a house without one. */
+  async #markCode(): Promise<void> {
+    if (this.#config.hadCode || this.#codes.key === 'none') return
+    this.#config = { ...this.#config, hadCode: true }
+    await this.#saveConfig().catch((e: Error) => this.#d.log(`remote: the mark of the code's key was not written (${e.message})`))
+  }
+
+  /** How a notice names a device: what it declared, and when it was paired, since many declare the same. */
+  #named(d: DeviceEntry): string { return `“${d.name}” (pareado em ${this.#when(Date.parse(d.createdAt))})` }
+  #when(ms: number): string { return new Date(ms).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) }
+
   #saveConfig(): Promise<void> { return this.#write('config.json', JSON.stringify(this.#config, null, 2) + '\n') }
 
   /** One line per act, never content (M-10): queued here, written and rotated by AuditLog without holding the loop. */
@@ -413,7 +425,12 @@ export class RemoteService {
     }
     if (a.ask === 'code-spent' || a.ask === 'code-wrong') {
       if (!d || d.state !== 'active' || !waysOf(d.ways).includes('code')) throw new Error('the code is off for this device')
-      await (a.ask === 'code-spent' ? this.#codes.spent(a) : this.#codes.wrong(a))
+      if (a.ask === 'code-spent') return this.#codes.spent(a)
+      const { until, by } = a.house
+      const first = until > this.#now && this.#codes.status().blockedUntil === undefined
+      await this.#codes.wrong(a)
+      const who = first ? this.#devices.find((x) => x.deviceId === by) : undefined
+      if (first) this.#notice(`Muitos códigos errados do autenticador${who ? `, a maioria do aparelho ${this.#named(who)}` : ''}. Nenhum código é aceito até ${this.#when(until)}. Se não foi você, revogue esse aparelho em Aparelhos: o bloqueio sai com ele.`)
       return
     }
     if (a.ask === 'sign-count') {
@@ -468,6 +485,7 @@ export class RemoteService {
     delete d.push
     await this.#saveRegistry()
     this.#audit('device.revoke', `by:${by}`, d.deviceId)
+    await this.#codes.forget(d.deviceId).catch((e: Error) => this.#d.log(`remote: the tries of a revoked device were not cleared (${e.message})`))
     this.#portal?.send({ t: 'revoke', deviceId: d.deviceId, deny: d.tickets.map((t) => ({ ticketId: t.ticketId, exp: t.exp })) })
   }
 
@@ -527,7 +545,8 @@ export class RemoteService {
   }
 
   async #handle(name: RemoteRequest, args: unknown, ctx: ExtRequestContext): Promise<unknown> {
-    if (!originAllowed(name, ctx.client, this.#bench)) {
+    // `by`: an agent asked it of the app, by a command. What is the app's alone is the person's, not the agent's.
+    if (!originAllowed(name, ctx.client, this.#bench) || (ORIGIN[name] === 'app' && ctx.by)) {
       throw new DoorError('door-denied', `${name} só é aceito do app do tether, pela tela, com a pessoa diante da máquina`)
     }
     await this.#load()
@@ -588,6 +607,8 @@ export class RemoteService {
           try { await this.#saveRegistry() } catch (e) { d.ways = before; throw e }
           // The portal locks at once what a way taken away had opened.
           this.#portal?.send({ t: 'device', device: toPortalDevice(d) })
+          const gained = ways.filter((w) => !waysOf(before).includes(w)).map((w) => (w === 'code' ? 'o código do autenticador' : 'a proteção dele'))
+          if (gained.length) this.#notice(`O aparelho ${this.#named(d)} passou a poder liberar a edição com ${gained.join(' e ')}. Se não foi você, revogue-o em Aparelhos.`)
           this.#audit('device.ways', `by:${ctx.client ?? '?'}`, d.deviceId, `ways:${ways.join('.') || 'none'}`)
           return { device: this.#view(d) }
         })
@@ -601,6 +622,10 @@ export class RemoteService {
           this.#trusted()
           const r = name === 'code.new' ? this.#codes.make(conn, this.#config.houseName)
             : name === 'code.confirm' ? await this.#codes.confirm(conn, a.code) : await this.#codes.remove()
+          if ('confirmed' in r && r.confirmed) {
+            await this.#markCode()
+            this.#notice('Uma chave do código do autenticador passou a valer neste computador. Se não foi você, remova-a em Aparelhos.')
+          } else if ('removed' in r && r.removed) this.#notice('A chave do código do autenticador foi removida deste computador. Se não foi você, veja Aparelhos.')
           this.#audit(name, 'confirmed' in r && !r.confirmed ? `refused:${r.why}` : `by:${ctx.client ?? '?'}`)
           return r
         })
