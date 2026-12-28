@@ -163,6 +163,12 @@ export interface PaneTypeContribution {
    * where it stays. Absent: the type shows no file.
    */
   fileOfParams?(params: unknown): string | undefined
+  /**
+   * What a pane of this type shows, read off its saved params, for a screen away from this machine: the ids it takes to ask for the
+   * content again (an issue's, a channel's), told in the desk map (DeskMapPane `shows`). Small ids only: never a path, a folder, an
+   * address or free text (a value with a space or a slash is dropped). Absent: the pane says only its id, its type and its title.
+   */
+  showsOfParams?(params: unknown): Record<string, string | number | boolean> | undefined
 }
 
 /** A group of the chooser (the "Novo painel" list and the empty pane): a heading with its items. */

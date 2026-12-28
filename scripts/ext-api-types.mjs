@@ -29,7 +29,7 @@ const IN_MANIFEST = 'a function, and manifest.json is data: the tether makes its
 /** Members left out, by declaration: the path of each and why, which stays in its place as a comment (nothing for 'internal'). */
 const OMIT = {
   'extensions/types.ts#ExtensionManifest': { devOnly: PRODUCT, retired: PRODUCT, daemonWhen: PRODUCT, live: PRODUCT, 'contributes.migrations': PRODUCT },
-  'extensions/types.ts#PaneTypeContribution': { owns: IN_MANIFEST, optionsOf: IN_MANIFEST, fileOfParams: IN_MANIFEST },
+  'extensions/types.ts#PaneTypeContribution': { owns: IN_MANIFEST, optionsOf: IN_MANIFEST, fileOfParams: IN_MANIFEST, showsOfParams: IN_MANIFEST },
   'app/renderer/ext-api.ts#TetherUi': { 'agents.register': 'it describes an agent engine, which only the tether\'s own extensions register' },
   'src/daemon/ext-api.ts#TetherDaemon': { 'agents.register': PRODUCT, doctor: PRODUCT, traces: PRODUCT, mcpSwap: 'internal' },
   'src/daemon/protocol.ts#SlotState': { lostMcp: 'internal' },

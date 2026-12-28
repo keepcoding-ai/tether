@@ -100,6 +100,7 @@ export class DoorHost implements DoorSeams {
     this.requests.register('read-screen', this.slotsService.handleReadScreen)
     this.desks = new DeskService({ log: (msg) => this.log(msg), reach: this.reach })
     this.requests.register('desk-map', this.desks.handleMap)
+    this.requests.register('desks-get', this.desks.handleGet)
     this.requests.register('place-for-agent', this.desks.handlePlace)
     this.requests.register('habits', this.desks.handleHabits)
     this.requests.register('habit', this.desks.habits.handleHabit)
@@ -288,7 +289,7 @@ export class DoorHost implements DoorSeams {
 
   asSeen(beingId: string, state: SlotState): SlotState { return this.reach.within(beingId, () => this.slotsService.seen(state)) }
 
-  mapSeen(beingId: string): DeskMap | undefined { return this.reach.within(beingId, () => this.desks.map()) }
+  mapSeen(beingId: string): DeskMap | undefined { return this.reach.within(beingId, () => this.desks.shown()) }
 
   beingName(beingId: string): string { return this.beings?.registry.get(beingId)?.name ?? beingId }
 

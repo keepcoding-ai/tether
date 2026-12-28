@@ -53,6 +53,7 @@ A regra de entrada é a mesma: só o que existe com zero extensões ligadas. O t
 ## 9. Mesa
 
 - **Onde mora:** `app/renderer/desks.ts`, `app/renderer/desk-set.ts`, `app/renderer/layout.ts`, `app/renderer/system-desk-rules.ts`, `app/renderer/drawer.ts`, `app/renderer/hibernate-rules.ts`, `src/daemon/door/desks.ts`.
+- **O mapa das mesas:** o app conta ao tetherd as suas mesas (`desk-map`, montado em `app/renderer/door/desk-map.ts`) com o bastante para outra tela desenhá-las: nome, cor, mesa padrão, quadros com seus grupos na ordem das abas e, por guia, `shows` (os ids que o tipo declara em `showsOfParams`; a regra do que pode sair é `app/shared/pane-shows.ts`, conferida dos dois lados). O pedido `desks-get` e o evento `desks` devolvem o mapa sem o arquivo das guias. Só título ou arquivo mudado não gera evento; cor, quadros ou `shows` geram o evento e não acordam quem ouve `daemon.desks.onDidChange`.
 
 ## 10. Pranchetas (pads das barras laterais)
 

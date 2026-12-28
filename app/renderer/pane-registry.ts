@@ -49,6 +49,8 @@ export interface PaneLayout {
   optionsOf(pane: SavedPane): AddPanelOptions
   /** The file a pane of this type shows, read off its params (the desk map tells tetherd; extensions/note/layouts.ts). */
   fileOfParams?(params: unknown): string | undefined
+  /** What a pane of this type shows, read off its params, that may leave the machine: small ids, never a path, an address or free text (the desk map says it). */
+  showsOfParams?(params: unknown): Record<string, string | number | boolean> | undefined
 }
 
 /** What "reopen the last closed pane" keeps: `key` dedupes; `reopen` returns false when it no longer makes sense. */

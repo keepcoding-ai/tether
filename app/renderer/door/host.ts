@@ -33,6 +33,8 @@ export interface DoorPort extends Omit<PaneRequestPort, 'resendMap'> {
   paneType(component: string): string
   /** The file a pane of that component shows, read off its params by its type (PaneLayout `fileOfParams`); undefined for any other. */
   paneFile?(component: string, params: unknown): string | undefined
+  /** What a pane of that component shows that may leave the machine, read off its params by its type (PaneLayout `showsOfParams`); undefined for any other. */
+  paneShows?(component: string, params: unknown): Record<string, string | number | boolean> | undefined
   systemDeskName(deskId: string): string | undefined
   /** Sends the map; the reply, when given back, says whether tetherd took it (`tellDesks`). */
   sendDeskMap(map: DeskMap): void | Promise<Reply>
@@ -192,7 +194,7 @@ export class DoorHost {
   private sendMap(force = false): void {
     const port = this.port
     if (!port) return
-    const map = deskMapOf(port.layout(), port.paneType, port.systemDeskName, port.paneFile)
+    const map = deskMapOf(port.layout(), port.paneType, port.systemDeskName, port.paneFile, port.paneShows)
     const front = port.frontDesk?.()
     this.mapSender!.offer(front !== undefined && front !== map.onScreen ? { ...map, front } : map, force)
   }

@@ -2,6 +2,7 @@
 // truth lives in tetherd, under <home>/issues/; each issue has an owner agent and somebody it is for (`to`, the person by
 // default). No lock between agents: the issue's activity says who did what. The verbs' namespace is `issues` (the agent sees
 // mcp__tether__issues_create, runs `tether issues create`). Ids never change.
+import { showsParam } from '../../app/shared/pane-shows.ts'
 import type { ExtensionManifest, PaneTypeContribution } from '../types.ts'
 
 export const EXT_ID = 'issues'
@@ -17,7 +18,7 @@ export const ISSUE_TAB = 'issues-issue-tab'
 /** The issue's tab as layout.json knows it; everything is rebuilt from the params `{issueId}` (the title is read again on load). */
 export const ISSUE_LAYOUT: PaneTypeContribution = {
   id: ISSUE_TYPE, placement: 'main-area', idPrefix: ISSUE_PREFIX, component: ISSUE_COMPONENT, tabComponent: ISSUE_TAB, remote: 'item',
-  remoteTitle: 'Issues', remoteIcon: 'clipboard-text',
+  remoteTitle: 'Issues', remoteIcon: 'clipboard-text', showsOfParams: showsParam('issueId'),
   optionsOf: p => ({ id: p.id, component: ISSUE_COMPONENT, tabComponent: ISSUE_TAB, title: p.title ?? 'Issue', params: p.params ?? {} }),
 }
 
@@ -33,7 +34,7 @@ export const WORKFLOW_TAB = 'issues-workflow-tab'
 
 export const WORKFLOW_LAYOUT: PaneTypeContribution = {
   id: WORKFLOW_TYPE, placement: 'main-area', idPrefix: WORKFLOW_PREFIX, component: WORKFLOW_COMPONENT, tabComponent: WORKFLOW_TAB, remote: 'item',
-  remoteTitle: 'Fluxos', remoteIcon: 'flow-arrow',
+  remoteTitle: 'Fluxos', remoteIcon: 'flow-arrow', showsOfParams: showsParam('workflowId'),
   optionsOf: p => ({ id: p.id, component: WORKFLOW_COMPONENT, tabComponent: WORKFLOW_TAB, title: p.title ?? 'Workflow', params: p.params ?? {} }),
 }
 

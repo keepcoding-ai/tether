@@ -34,7 +34,7 @@ export const PIPE_REACH = {
   'attach': 'observe', 'detach': 'observe',
   'set-want': 'never', 'set-slot-identity': 'never', 'set-slot-labels': 'never', 'shutdown': 'never', 'handoff': 'never',
   'agents-reload': 'never', 'profiles-list': 'never', 'profile-save': 'never', 'profile-delete': 'never', 'set-profile': 'never',
-  'seen': 'never', 'unseen': 'never', 'desk-map': 'never', 'place-for-agent': 'never', 'habits': 'never', 'habit': 'never', 'habits-apply': 'never', 'agent-opened': 'never',
+  'seen': 'never', 'unseen': 'never', 'desk-map': 'never', 'desks-get': 'never', 'place-for-agent': 'never', 'habits': 'never', 'habit': 'never', 'habits-apply': 'never', 'agent-opened': 'never',
   'decision-hold': 'never', 'decision-release': 'never', // the app's own screen
   'functions-offer': 'never', 'function-result': 'never', // the app's own functions
   'being-list': 'never', 'being-add': 'never', 'being-remove': 'never', 'being-renew': 'never', 'being-reach': 'never', 'being-home': 'never', // who may touch this machine's tether is decided on it

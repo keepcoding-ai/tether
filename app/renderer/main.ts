@@ -270,6 +270,7 @@ const door = new DoorHost({
   frontDesk: () => desks.activeDeskId,
   paneType: component => (component === COMPONENT ? 'terminal' : paneTypes.byComponent(component)?.id ?? component),
   paneFile: (component, params) => (component === COMPONENT ? undefined : paneTypes.byComponent(component)?.fileOfParams?.(params)),
+  paneShows: (component, params) => (component === COMPONENT ? undefined : paneTypes.byComponent(component)?.showsOfParams?.(params)),
   systemDeskName: id => desks.systemDesks.find(d => d.id === id)?.name,
   sendDeskMap: map => window.tether.request({ t: 'desk-map', map }),
   slots: () => slots.values(),

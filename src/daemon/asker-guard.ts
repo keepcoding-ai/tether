@@ -37,7 +37,7 @@ type Rule = AskerClass | ((msg: Record<string, unknown>) => AskerClass)
 export const ASKER_RULES: Readonly<Record<ClientMessage['t'], Rule>> = {
   'auth': 'free', 'hello': 'free',
   'list': 'free', 'sessions-summary': 'free', 'sessions-query': 'free', 'context': 'free', 'perf': 'free', 'agent-names': 'free',
-  'read-screen': 'free', 'detach': 'free', 'object-get': 'free', 'habits': 'free', 'place-for-agent': 'free', 'pause-get': 'free', 'ronda-get': 'free',
+  'read-screen': 'free', 'detach': 'free', 'object-get': 'free', 'habits': 'free', 'desks-get': 'free', 'place-for-agent': 'free', 'pause-get': 'free', 'ronda-get': 'free',
   'create': 'proven', 'verb': 'free', 'verb-list': 'free', 'ext-request': 'free',
   'profiles-list': 'free', 'profile-save': 'free', 'profile-delete': 'free', 'agents-reload': 'free',
 
@@ -78,7 +78,7 @@ export type BeingPaneRule = 'guarded' | 'seen' | 'slot' | 'proc' | 'denied'
 export const BEING_PANE_RULES: Readonly<Record<ClientMessage['t'], BeingPaneRule>> = {
   'auth': 'guarded', 'hello': 'guarded',
   'list': 'seen', 'sessions-summary': 'seen', 'sessions-query': 'seen', 'context': 'seen', 'agent-names': 'seen', 'object-get': 'seen',
-  'habits': 'seen', 'place-for-agent': 'seen', 'pause-get': 'seen', 'profiles-list': 'seen', 'verb': 'seen', 'verb-list': 'seen', 'create': 'seen',
+  'habits': 'seen', 'desks-get': 'seen', 'place-for-agent': 'seen', 'pause-get': 'seen', 'profiles-list': 'seen', 'verb': 'seen', 'verb-list': 'seen', 'create': 'seen',
   'read-screen': 'slot', 'detach': 'slot', 'ronda-get': 'slot',
   'perf': 'denied', 'ext-request': 'denied', 'profile-save': 'denied', 'profile-delete': 'denied', 'agents-reload': 'denied',
 

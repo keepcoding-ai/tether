@@ -126,6 +126,7 @@ const REQUESTS = listed([
   ['deliberate: plumbing, the stream of a terminal to the view that shows it', 'attach detach resize typed proc-detach'],
   ['deliberate: plumbing, what the app tells tetherd of its own state', `
     desk-map set-want agent-opened place-for-agent habits habit habits-apply agent-names seen`],
+  ['deliberate: plumbing, the map a screen of the app draws the desks from', 'desks-get'],
   ['deliberate: plumbing, how the functions and the verbs themselves travel', 'functions-offer function-result verb verb-list ext-request'],
   ['deliberate: plumbing, where an extension keeps its data; its verbs and commands are the acts', 'object-get object-set'],
   ['deliberate: plumbing, the hold while the person answers a box only she can answer', 'decision-hold decision-release'],

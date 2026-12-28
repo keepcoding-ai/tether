@@ -4,9 +4,11 @@
 // of a slot asked into it starts at once and only the pane sleeps (the renderer's job).
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { paneShows } from '../../../app/shared/pane-shows.ts'
+import { HUE_NAMES } from '../../../app/shared/palette.ts'
 import { toDisposable, type IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import type { SlotMeta } from '../../core/event.ts'
-import type { DeskMap, DeskMapDesk, DeskMapPane, SlotState } from '../protocol.ts'
+import type { DeskMap, DeskMapDesk, DeskMapFrame, DeskMapPane, SlotState } from '../protocol.ts'
 import { DoorError, type DoorReplyBody, type DoorRequestHandler, type SlotPort } from './port.ts'
 import type { PaneAct, PaneVerdict } from '../asker-guard.ts'
 import type { Reach } from './reach.ts'
@@ -36,22 +38,62 @@ const text = (v: unknown, max: number): string | undefined => (typeof v === 'str
 
 /**
  * A pane of the map, normalised: `asleep`, `suspended` and `noSuspend` kept only when they are `true`; `title` and `file`
- * only when they are non-empty text within their ceilings.
+ * only when they are non-empty text within their ceilings; `shows` by the rule of what may leave the machine (paneShows).
  */
 const paneOf = (p: DeskMapPane): DeskMapPane => {
   const title = text(p.title, PANE_TITLE_MAX)
   const file = text(p.file, PANE_FILE_MAX)
-  return { id: p.id, type: p.type, ...(p.asleep === true ? { asleep: true as const } : {}), ...(p.suspended === true ? { suspended: true as const } : {}), ...(p.noSuspend === true ? { noSuspend: true as const } : {}), ...(title !== undefined ? { title } : {}), ...(file !== undefined ? { file } : {}) }
+  const shows = paneShows(p.shows)
+  return { id: p.id, type: p.type, ...(p.asleep === true ? { asleep: true as const } : {}), ...(p.suspended === true ? { suspended: true as const } : {}), ...(p.noSuspend === true ? { noSuspend: true as const } : {}), ...(title !== undefined ? { title } : {}), ...(file !== undefined ? { file } : {}), ...(shows ? { shows } : {}) }
+}
+
+/**
+ * The frames of a desk, normalised: only panes the desk has, each in one place (the first), and no empty group or frame. Undefined
+ * when they are not frames: the map stays good without them, as an older app's.
+ */
+function framesOf(raw: unknown, panes: readonly DeskMapPane[]): DeskMapFrame[] | undefined {
+  if (!Array.isArray(raw)) return undefined
+  const left = new Set(panes.map((p) => p.id))
+  const out: DeskMapFrame[] = []
+  for (const f of raw as ({ id?: unknown; groups?: unknown } | null)[]) {
+    if (typeof f?.id !== 'string' || !Array.isArray(f.groups)) return undefined
+    const groups: DeskMapFrame['groups'] = []
+    for (const g of f.groups as ({ id?: unknown; panes?: unknown } | null)[]) {
+      if (typeof g?.id !== 'string' || !Array.isArray(g.panes)) return undefined
+      const ids = g.panes.filter((id): id is string => left.delete(id as string))
+      if (ids.length > 0) groups.push({ id: g.id, panes: ids })
+    }
+    if (groups.length > 0) out.push({ id: f.id, groups })
+  }
+  return out
+}
+
+/** The frames with only the panes `keep` lets through. */
+const framesWith = (frames: readonly DeskMapFrame[], keep: (paneId: string) => boolean): DeskMapFrame[] =>
+  frames.map((f) => ({ id: f.id, groups: f.groups.map((g) => ({ id: g.id, panes: g.panes.filter(keep) })).filter((g) => g.panes.length > 0) })).filter((f) => f.groups.length > 0)
+
+/** The map as it leaves tetherd (the `desks` event and `desks-get`): no pane says its file. */
+export function withoutFiles(map: DeskMap): DeskMap {
+  const bare = (p: DeskMapPane): DeskMapPane => { const { file: _f, ...rest } = p; return rest }
+  return { ...map, desks: map.desks.map((d) => ({ ...d, panes: d.panes.map(bare) })), drawer: map.drawer.map(bare), ...(map.drawers ? { drawers: map.drawers.map((d) => ({ ...d, panes: d.panes.map(bare) })) } : {}) }
 }
 
 /**
  * What decides whether the map changed for its listeners: the map without `onScreen` and `front`, and without each pane's `title` and
  * `file`. A tab's title follows its agent's session (it changes while the agent works) and a note's file follows a rename:
  * neither moves a pane, so neither wakes the listeners nor the broadcast; the new map is still kept, and written to disk.
+ * Nor is what only a screen draws in it (lookOf): that goes to the broadcast alone.
  */
 const structureOf = (map: DeskMap): string => {
-  const bare = (p: DeskMapPane): DeskMapPane => { const { title: _t, file: _f, ...rest } = p; return rest }
-  return JSON.stringify({ desks: map.desks.map((d) => ({ ...d, panes: d.panes.map(bare) })), drawer: map.drawer.map(bare), drawers: map.drawers?.map((d) => ({ id: d.id, panes: d.panes.map(bare) })) })
+  const bare = (p: DeskMapPane): DeskMapPane => { const { title: _t, file: _f, shows: _s, ...rest } = p; return rest }
+  const desk = (d: DeskMapDesk): DeskMapDesk => { const { color: _c, default: _d, frames: _f, ...rest } = d; return { ...rest, panes: d.panes.map(bare) } }
+  return JSON.stringify({ desks: map.desks.map(desk), drawer: map.drawer.map(bare), drawers: map.drawers?.map((d) => ({ id: d.id, panes: d.panes.map(bare) })) })
+}
+
+/** What only a screen that draws the desks needs: colours, the default desk, the frames and what each pane shows. */
+const lookOf = (map: DeskMap): string => {
+  const shows = (panes: readonly DeskMapPane[]): unknown[] => panes.flatMap((p) => (p.shows ? [[p.id, p.shows]] : []))
+  return JSON.stringify([map.desks.map((d) => [d.color, d.default, d.frames, shows(d.panes)]), shows(map.drawer), map.drawers?.map((d) => [d.frames, shows(d.panes)])])
 }
 
 /** Validates and normalises what the app sent (or what the disk holds); undefined when it is not a desk map. */
@@ -65,13 +107,20 @@ export function parseDeskMap(raw: unknown): DeskMap | undefined {
     const x = d as Partial<DeskMapDesk>
     if (typeof x.id !== 'string' || typeof x.name !== 'string' || (x.kind !== 'queue' && x.kind !== 'system')) return undefined
     if (!Array.isArray(x.panes) || !x.panes.every(isPane)) return undefined
-    desks.push({ id: x.id, name: x.name, kind: x.kind, ...(x.asleep === true ? { asleep: true as const } : {}), ...(x.kind === 'queue' && x.agent === true ? { agent: true as const } : {}), panes: x.panes.map(paneOf) })
+    const panes = x.panes.map(paneOf)
+    const frames = framesOf(x.frames, panes)
+    const color = (HUE_NAMES as readonly unknown[]).includes(x.color) ? x.color : undefined
+    desks.push({ id: x.id, name: x.name, kind: x.kind, ...(x.asleep === true ? { asleep: true as const } : {}), ...(x.kind === 'queue' && x.agent === true ? { agent: true as const } : {}), ...(color !== undefined ? { color } : {}), ...(x.kind === 'queue' && x.default === true ? { default: true as const } : {}), ...(frames ? { frames } : {}), panes })
   }
   const { onScreen, front } = r as { onScreen?: unknown; front?: unknown }
   const rawDrawers = (r as { drawers?: unknown }).drawers
   const drawers = Array.isArray(rawDrawers)
     ? rawDrawers.filter((d): d is { id: string; panes: unknown[] } => typeof d === 'object' && d !== null && typeof (d as { id?: unknown }).id === 'string' && Array.isArray((d as { panes?: unknown }).panes) && (d as { panes: unknown[] }).panes.every(isPane))
-        .map((d) => ({ id: d.id, panes: (d.panes as DeskMapPane[]).map(paneOf) }))
+        .map((d) => {
+          const panes = (d.panes as DeskMapPane[]).map(paneOf)
+          const frames = framesOf((d as { frames?: unknown }).frames, panes)
+          return { id: d.id, ...(frames ? { frames } : {}), panes }
+        })
     : undefined
   return { desks, drawer: (r.drawer as DeskMapPane[]).map(paneOf), ...(drawers ? { drawers } : {}), ...(typeof onScreen === 'string' && onScreen ? { onScreen } : {}), ...(typeof front === 'string' && front ? { front } : {}) }
 }
@@ -100,6 +149,8 @@ export class DeskService implements DoorDesks {
   private bodyText: string | undefined
   /** The map's text without `onScreen`, titles and files (structureOf): what decides whether the listeners hear of it. */
   private structureText: string | undefined
+  /** What only a screen draws of the map (lookOf): with the structure, what decides whether the map is broadcast. */
+  private lookText: string | undefined
   private byPane = new Map<string, DeskMapDesk>()
   /** Every desk and every pane of the map, by id: in a desk or in a drawer, with a process or not. */
   private deskIds = new Set<string>()
@@ -156,7 +207,7 @@ export class DeskService implements DoorDesks {
     const reach = this.reach
     if (!map || reach?.current() === undefined) return map
     const reached = (p: DeskMapPane): boolean => !reach.hides('pane', p.id)
-    const drawers = map.drawers?.map((d) => ({ id: d.id, panes: d.panes.filter(reached) })).filter((d) => d.panes.length > 0)
+    const drawers = map.drawers?.map((d) => ({ id: d.id, ...(d.frames ? { frames: framesWith(d.frames, (id) => !reach.hides('pane', id)) } : {}), panes: d.panes.filter(reached) })).filter((d) => d.panes.length > 0)
     const onScreen = this.onScreen()
     return {
       desks: map.desks.filter((d) => !reach.hides('desk', d.id)),
@@ -164,6 +215,12 @@ export class DeskService implements DoorDesks {
       ...(drawers ? { drawers } : {}),
       ...(onScreen !== undefined ? { onScreen } : {}),
     }
+  }
+
+  /** `map()` as it leaves tetherd. */
+  shown(): DeskMap | undefined {
+    const map = this.map()
+    return map && withoutFiles(map)
   }
 
   deskOf(paneId: string): DeskMapDesk | undefined {
@@ -338,16 +395,25 @@ export class DeskService implements DoorDesks {
     await this.ready
     const before = this.snapshot()
     const change = this.adopt(map)
-    if (change === 'labels') this.persist(port.home)
+    if (change === 'labels' || change === 'look') this.persist(port.home)
+    // A screen that draws the desks hears it; no pane moved, so the listeners do not.
+    if (change === 'look') port.broadcast({ t: 'desks', map: withoutFiles(map) })
     if (change === 'changed') {
       this.persist(port.home)
       this.habits.prune(map).catch((e: unknown) => this.log(`door: hábitos não podados: ${(e as Error).message}`))
-      port.broadcast({ t: 'desks', map })
+      port.broadcast({ t: 'desks', map: withoutFiles(map) })
       for (const l of [...this.listeners]) l(map) // the app's request: never in a being's scope
       await this.noteDeskChanges(port, before)
     }
     await this.settleRequests(port, map)
     return {}
+  }
+
+  /** The pipe's `desks-get`: the map a screen draws the desks from; null before the first one. In a being's call, the part it reaches. */
+  readonly handleGet: DoorRequestHandler = async (): Promise<DoorReplyBody> => {
+    this.live()
+    await this.ready
+    return { desks: this.shown() ?? null }
   }
 
   /**
@@ -446,8 +512,9 @@ ${d.name}` : 'n' }
   /**
    * Takes the map as the current one; false when it is the same as before. A map that differs only in `onScreen` or `front` (the
    * person switched desks) is kept for `onScreen()` and `inFront()` and reported as unchanged: nothing is persisted, broadcast or heard.
+   * `labels`: only titles or files changed. `look`: only what a screen draws did (lookOf), and maybe those too.
    */
-  private adopt(map: DeskMap): 'same' | 'labels' | 'changed' {
+  private adopt(map: DeskMap): 'same' | 'labels' | 'look' | 'changed' {
     const { onScreen: screen, front: _front, ...body } = map
     if (screen && map.desks.some((d) => d.id === screen && d.kind === 'queue')) this.lastQueue = screen
     const bodyText = JSON.stringify(body)
@@ -457,7 +524,9 @@ ${d.name}` : 'n' }
     }
     const text = JSON.stringify(map)
     const structure = structureOf(map)
-    if (structure === this.structureText) {
+    const look = lookOf(map)
+    const moved = structure !== this.structureText
+    if (!moved && look === this.lookText) {
       // Only a title or a file changed: the panes sit where they sat, so the indexes below stay as they are.
       this.bodyText = bodyText
       this.current = map
@@ -465,6 +534,7 @@ ${d.name}` : 'n' }
       return 'labels'
     }
     this.structureText = structure
+    this.lookText = look
     this.bodyText = bodyText
     this.current = map
     this.currentText = text
@@ -478,7 +548,7 @@ ${d.name}` : 'n' }
     for (const d of map.desks) for (const p of d.panes) { this.byPane.set(p.id, d); if (p.type === 'terminal') this.shownSlots.add(p.id); if (p.suspended) this.suspendedPanes.add(p.id) }
     for (const p of map.drawer) { if (p.type === 'terminal') this.drawerSlots.add(p.id); if (p.suspended) this.suspendedPanes.add(p.id) }
     for (const d of map.drawers ?? []) for (const p of d.panes) { if (p.type === 'terminal') { this.drawerSlots.add(p.id); this.drawerOfSlot.set(p.id, d.id) } if (p.suspended) this.suspendedPanes.add(p.id) }
-    return 'changed'
+    return moved ? 'changed' : 'look'
   }
 
   /** Whole file, temp + rename, one write at a time (the last map wins). */

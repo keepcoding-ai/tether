@@ -2,6 +2,7 @@
 // state, the summary, the actions, the badge, the ports view) and the `process` pane, the read-only output of one process
 // (its card, the live terminal, the timeline). The core keeps the data (TetherUi.procs); this extension draws it. Ids
 // (pad, pane type, command) are saved in layout.json and keybindings.json and never change.
+import { showsParam } from '../../app/shared/pane-shows.ts'
 import type { ExtensionManifest } from '../types.ts'
 
 export const PAD_ID = 'processes.list'
@@ -21,7 +22,7 @@ export const manifest: ExtensionManifest = {
   contributes: {
     paneTypes: [{
       id: 'process', idPrefix: PROCESS_PANE_PREFIX, component: PROCESS_COMPONENT, tabComponent: PROCESS_TAB, remote: 'item',
-      remoteTitle: 'Processos', remoteIcon: 'gear-six',
+      remoteTitle: 'Processos', remoteIcon: 'gear-six', showsOfParams: showsParam('name'),
       optionsOf: p => ({ id: p.id, component: PROCESS_COMPONENT, tabComponent: PROCESS_TAB, title: p.title ?? p.id.slice(PROCESS_PANE_PREFIX.length), params: p.params ?? {} }),
     }],
     commands: [{ command: OPEN_COMMAND, title: 'Processos: abrir a prancheta', category: 'Processos', icon: 'pulse', scope: 'house' }],

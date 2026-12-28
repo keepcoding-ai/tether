@@ -126,6 +126,7 @@ export interface DoorDesks {
   deskOf(paneId: string): DeskMapDesk | undefined
   /** The desk on the app's screen, as the last map said; `undefined` before one that says it. */
   onScreen(): string | undefined
+  /** A desk or a pane came, went, moved to another desk or changed its state or name. Not when only a title, a file, a colour or the layout inside a desk changed. */
   onDidChange(listener: (map: DeskMap) => void): IDisposable
   /** Asks for a terminal pane for an existing slot (`create` with `desk` does this itself). */
   requestPane(slotId: string, deskId: string): Promise<void>

@@ -236,6 +236,15 @@ export interface DeskMapDesk {
    * from before it never sends it, and a daemon from before it drops it; either way the desk is an ordinary queue desk.
    */
   agent?: true
+  /** The desk's hue name ('blue', 'orange'…). A queue desk's only (a system desk's comes from whoever declares it); absent: an older app. */
+  color?: string
+  /** The default desk, where the person's links open. At most one. */
+  default?: true
+  /**
+   * How the desk's own panes are laid out (those of its pads are in `panes` alone): its frames in order, without sizes, which are
+   * of the screen that draws them. Absent: an older app.
+   */
+  frames?: DeskMapFrame[]
   /**
    * Every pane of the desk. `type`: 'terminal' for a slot's pane (id = slotId), else the pane type id ('note', 'browser.tab'...).
    * `asleep`: the pane is hibernated in the app (layout `asleepPanes`). `suspended`: the app stopped the pane's idle agent to
@@ -243,6 +252,14 @@ export interface DeskMapDesk {
    * "Não suspender" (layout `noSuspendPanes`): it is never suspended.
    */
   panes: DeskMapPane[]
+}
+/**
+ * A frame of a desk, with the groups it is split in (one, when it is not) in order, and in each group the ids of its panes in the
+ * order of its tabs. A frame or a group with no pane is not told.
+ */
+export interface DeskMapFrame {
+  id: string
+  groups: { id: string; panes: string[] }[]
 }
 export interface DeskMapPane {
   id: string; type: string; asleep?: true; suspended?: true; noSuspend?: true
@@ -254,13 +271,18 @@ export interface DeskMapPane {
    * daemon half reaches only the files of open panes by it, and no answer to a device ever carries it.
    */
   file?: string
+  /**
+   * What the pane shows, by the few params its type says may leave the machine (`showsOfParams`): small ids, never a path, an address
+   * or free text. Absent: the type says nothing, or an older app.
+   */
+  shows?: Record<string, string | number | boolean>
 }
 export interface DeskMap {
   desks: DeskMapDesk[]
   /** The drawer, which is not a desk. */
   drawer: DeskMapPane[]
   /** The four drawers with their ids (each is a desk of its own for the issues); `drawer` stays the first one's panes. Absent: an older app. */
-  drawers?: { id: string; panes: DeskMapPane[] }[]
+  drawers?: { id: string; panes: DeskMapPane[]; frames?: DeskMapFrame[] }[]
   /** The desk on the app's screen (a queue desk or a system one); absent when the app did not say. */
   onScreen?: string
   /** The desk in front of the person when it is not `onScreen`: an agent's desk or a drawer, open over it. */
@@ -449,6 +471,11 @@ export type Request =
    * kept in <home>/desks.json. A slot that shows in any desk loses its `paneRequest`.
    */
   | { t: 'desk-map'; id: number; map: DeskMap }
+  /**
+   * Agent door: the last desk map, for a screen that draws the desks without having the layout; the `desks` event says it again when it
+   * changes. Reply: `desks`, without any pane's `file`. Daemons before this request answer bad-request.
+   */
+  | { t: 'desks-get'; id: number }
   /**
    * Agent door: in which desk is born what this agent opens in the app (a note, a channel, a browser tab). `slotId` is the agent's
    * pane. Reply: `placement` (null when the slot is unknown or there is no ordinary desk). Changes nothing: see `agent-opened`.
@@ -720,6 +747,8 @@ export type Reply =
       refused?: FunctionRefused[]
       /** place-for-agent: the desk and why (`core/desk-affinity`'s `PlacementWhy`); null when there is none. */
       placement?: { deskId: string; why: string } | null
+      /** desks-get: the map as the `desks` event carries it; null before the first one. */
+      desks?: DeskMap | null
       /** habits: the habit of the asked desk and the overall one (`src/daemon/door/habits.ts`). */
       habits?: { desk: { folders: string[]; profiles: string[]; note?: { id: 'project' | 'home' | 'other'; folder?: string } }; global: { folders: string[]; profiles: string[]; note?: { id: 'project' | 'home' | 'other'; folder?: string } } }
     }
@@ -749,7 +778,7 @@ export type Event =
   | { t: 'proc-problems'; problems: ProcProblem[] }
   /** Output of a process this client attached to (proc-attach). */
   | { t: 'proc-data'; name: string; data: string }
-  /** Agent door: the desk map changed (any client reads it). */
+  /** Agent door: the desk map changed, in more than a title, a file or the desk on the screen (any client reads it). Never with a pane's `file`. */
   | { t: 'desks'; map: DeskMap }
   /** Agent door: one key of an extension's object data changed (`value` absent: deleted). */
   | { t: 'object'; ext: string; kind: ObjectKind; objectId: string; key: string; value?: unknown }

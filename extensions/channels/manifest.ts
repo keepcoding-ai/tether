@@ -2,6 +2,7 @@
 // with the app closed), under <home>/channels/; the roles are the pure rules of rules.ts. Without for-agents there are
 // channels and no desk channel. The verbs' namespace is `channels` (the agent sees mcp__tether__channels_say, runs
 // `tether channels say`). Ids never change.
+import { showsParam } from '../../app/shared/pane-shows.ts'
 import type { JsonSchema } from '../../app/shared/functions.ts'
 import { inputOf, PERSONS_POWER } from '../command-input.ts'
 import type { ExtensionManifest } from '../types.ts'
@@ -148,7 +149,7 @@ export const manifest: ExtensionManifest = {
     ],
     status: [{ id: STATUS_ID, icon: 'chats-circle', order: 60 }],
     paneTypes: [{
-      id: 'channel', idPrefix: CHANNEL_PANE_PREFIX, component: CHANNEL_COMPONENT, tabComponent: CHANNEL_TAB, remote: 'chat', remoteTitle: 'Canais', remoteIcon: 'chats-circle',
+      id: 'channel', idPrefix: CHANNEL_PANE_PREFIX, component: CHANNEL_COMPONENT, tabComponent: CHANNEL_TAB, remote: 'chat', remoteTitle: 'Canais', remoteIcon: 'chats-circle', showsOfParams: showsParam('channelId'),
       optionsOf: p => ({
         id: p.id, component: CHANNEL_COMPONENT, tabComponent: CHANNEL_TAB, title: p.title ?? `#${channelIdOfPane(p.id)}`,
         params: { ...(p.params ?? {}), channelId: channelIdOfPane(p.id) },

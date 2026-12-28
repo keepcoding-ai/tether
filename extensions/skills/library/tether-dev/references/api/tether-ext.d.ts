@@ -1,6 +1,6 @@
 // Generated from the tether: never edit it. What an extension from outside gets: `ExtensionManifest` (manifest.json),
 // `TetherUi` (the `activate` of renderer.js), `TetherMain` (main.js) and `TetherDaemon` (daemon.js), with every type they reach.
-// Extension API 1.24 (manifest.json: "engines": { "tether": "^1.24" }), surface bf965b73150464b1.
+// Extension API 1.25 (manifest.json: "engines": { "tether": "^1.25" }), surface 20caaefba72a9e5a.
 // In a .js that starts with `// @ts-check`: `/** @param {import('./tether-ext').TetherUi} ui */`.
 
 // ---------- of the package dockview-core: only what an extension meets of it ----------
@@ -225,6 +225,7 @@ export interface PaneTypeContribution {
   /** Its icon in the remote app: a Phosphor name in kebab-case (/^[a-z0-9][a-z0-9-]{0,63}$/). Required with `remoteTitle`. */
   remoteIcon?: string
   // `fileOfParams`: a function, and manifest.json is data: the tether makes its own from the names above.
+  // `showsOfParams`: a function, and manifest.json is data: the tether makes its own from the names above.
 }
 
 /** A group of the chooser (the "Novo painel" list and the empty pane): a heading with its items. */
@@ -2492,6 +2493,8 @@ export interface PaneLayout {
   optionsOf(pane: SavedPane): AddPanelOptions
   /** The file a pane of this type shows, read off its params (the desk map tells tetherd). */
   fileOfParams?(params: unknown): string | undefined
+  /** What a pane of this type shows, read off its params, that may leave the machine: small ids, never a path, an address or free text (the desk map says it). */
+  showsOfParams?(params: unknown): Record<string, string | number | boolean> | undefined
 }
 
 /** What "reopen the last closed pane" keeps: `key` dedupes; `reopen` returns false when it no longer makes sense. */
@@ -3607,7 +3610,7 @@ export interface ProcAttachment {
   dispose(): void
 }
 
-// ---------- SlotKind, SlotStatus, SlotState and 8 more ----------
+// ---------- SlotKind, SlotStatus, SlotState and 9 more ----------
 
 /** Slot kinds: any registered agent (claude, soul, an extension's), plus a plain shell (no session; "resume" = new shell in the same folder). */
 export type SlotKind = AgentName | 'shell'
@@ -3781,6 +3784,15 @@ export interface DeskMapDesk {
    * from before it never sends it, and a daemon from before it drops it; either way the desk is an ordinary queue desk.
    */
   agent?: true
+  /** The desk's hue name ('blue', 'orange'…). A queue desk's only (a system desk's comes from whoever declares it); absent: an older app. */
+  color?: string
+  /** The default desk, where the person's links open. At most one. */
+  default?: true
+  /**
+   * How the desk's own panes are laid out (those of its pads are in `panes` alone): its frames in order, without sizes, which are
+   * of the screen that draws them. Absent: an older app.
+   */
+  frames?: DeskMapFrame[]
   /**
    * Every pane of the desk. `type`: 'terminal' for a slot's pane (id = slotId), else the pane type id ('note', 'browser.tab'...).
    * `asleep`: the pane is hibernated in the app (layout `asleepPanes`). `suspended`: the app stopped the pane's idle agent to
@@ -3788,6 +3800,15 @@ export interface DeskMapDesk {
    * "Não suspender" (layout `noSuspendPanes`): it is never suspended.
    */
   panes: DeskMapPane[]
+}
+
+/**
+ * A frame of a desk, with the groups it is split in (one, when it is not) in order, and in each group the ids of its panes in the
+ * order of its tabs. A frame or a group with no pane is not told.
+ */
+export interface DeskMapFrame {
+  id: string
+  groups: { id: string; panes: string[] }[]
 }
 
 export interface DeskMapPane {
@@ -3800,6 +3821,11 @@ export interface DeskMapPane {
    * daemon half reaches only the files of open panes by it, and no answer to a device ever carries it.
    */
   file?: string
+  /**
+   * What the pane shows, by the few params its type says may leave the machine (`showsOfParams`): small ids, never a path, an address
+   * or free text. Absent: the type says nothing, or an older app.
+   */
+  shows?: Record<string, string | number | boolean>
 }
 
 export interface DeskMap {
@@ -3807,7 +3833,7 @@ export interface DeskMap {
   /** The drawer, which is not a desk. */
   drawer: DeskMapPane[]
   /** The four drawers with their ids (each is a desk of its own for the issues); `drawer` stays the first one's panes. Absent: an older app. */
-  drawers?: { id: string; panes: DeskMapPane[] }[]
+  drawers?: { id: string; panes: DeskMapPane[]; frames?: DeskMapFrame[] }[]
   /** The desk on the app's screen (a queue desk or a system one); absent when the app did not say. */
   onScreen?: string
   /** The desk in front of the person when it is not `onScreen`: an agent's desk or a drawer, open over it. */
@@ -4377,6 +4403,7 @@ export interface DoorDesks {
   deskOf(paneId: string): DeskMapDesk | undefined
   /** The desk on the app's screen, as the last map said; `undefined` before one that says it. */
   onScreen(): string | undefined
+  /** A desk or a pane came, went, moved to another desk or changed its state or name. Not when only a title, a file, a colour or the layout inside a desk changed. */
   onDidChange(listener: (map: DeskMap) => void): IDisposable
   /** Asks for a terminal pane for an existing slot (`create` with `desk` does this itself). */
   requestPane(slotId: string, deskId: string): Promise<void>

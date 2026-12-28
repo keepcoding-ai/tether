@@ -2,6 +2,7 @@
 // <home>/efforts/ (daemon/store.ts); each effort has an owner agent and a channel of its own (daemon/channel.ts). No lock:
 // anyone may do anything, and every change goes into the effort's Activity with who did it. The verbs' namespace is `efforts`
 // (the agent sees mcp__tether__efforts_create, runs `tether efforts create`). Ids never change.
+import { showsParam } from '../../app/shared/pane-shows.ts'
 import type { ExtensionManifest, PaneTypeContribution } from '../types.ts'
 
 export const EXT_ID = 'efforts'
@@ -37,7 +38,7 @@ export const WORKBENCH_LAYOUT: PaneTypeContribution = {
 /** The effort's tab as layout.json knows it; everything is rebuilt from the params `{effortId}` (the title is read again on load). */
 export const EFFORT_LAYOUT: PaneTypeContribution = {
   id: EFFORT_TYPE, placement: 'main-area', idPrefix: EFFORT_PREFIX, component: EFFORT_COMPONENT, tabComponent: EFFORT_TAB, remote: 'item',
-  remoteTitle: 'Frentes', remoteIcon: 'flag',
+  remoteTitle: 'Frentes', remoteIcon: 'flag', showsOfParams: showsParam('effortId'),
   optionsOf: p => ({ id: p.id, component: EFFORT_COMPONENT, tabComponent: EFFORT_TAB, title: p.title ?? 'Frente', params: p.params ?? {} }),
 }
 

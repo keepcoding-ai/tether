@@ -14,7 +14,7 @@ import { deserialize } from './vscode-contextkey.ts'
  * The version of what an extension gets: the three hosts' APIs and the manifest. `minor` goes up when something is added,
  * `major` when something an extension uses changes or leaves.
  */
-export const EXTENSION_API = { major: 1, minor: 24 } as const
+export const EXTENSION_API = { major: 1, minor: 25 } as const
 
 export interface ManifestProblem {
   /** Where: 'id', 'contributes.pads[0].title'. */
@@ -233,9 +233,9 @@ export const problemsText = (problems: readonly ManifestProblem[]): string => pr
 
 // ---------- the manifest made whole ----------
 
-/** A pane type from its data: its options are its names plus what layout.json saved. A type that is not data only (`owns`, `fileOfParams`) has no say from outside. */
+/** A pane type from its data: its options are its names plus what layout.json saved. A type that is not data only (`owns`, `fileOfParams`, `showsOfParams`) has no say from outside. */
 function paneTypeOf(data: PaneTypeContribution, displayName: string): PaneTypeContribution {
-  const { owns: _owns, optionsOf: _optionsOf, fileOfParams: _fileOfParams, ...type } = data
+  const { owns: _owns, optionsOf: _optionsOf, fileOfParams: _fileOfParams, showsOfParams: _showsOfParams, ...type } = data
   const { component, tabComponent } = type
   return { ...type, optionsOf: p => ({ id: p.id, component, tabComponent, title: p.title ?? displayName, params: p.params ?? {} }) }
 }
