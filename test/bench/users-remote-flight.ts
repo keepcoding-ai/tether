@@ -472,6 +472,10 @@ async function phoneSteps({ channel, slot }: Room): Promise<void> {
     /** The header counts `n`, the person among them when she is in. */
     const counts = (n: number): Promise<true> => eventually(async () => (await pane.locator('.ch-sub').innerText()).startsWith(n === 1 ? '1 membro' : `${n} membros`), 15_000, `the header counts ${n}`)
     const heard = (text: string): Promise<true> => eventually(async () => JSON.stringify(await ext('history', { channel: own }, 'channels')).includes(text), 20_000, `the tetherd has "${text}"`)
+    /** The header names the owner. */
+    const ownedBy = (name: string): Promise<true> => eventually(async () => (await pane.locator('.ch-sub').innerText()).includes('dono:') && (await pane.locator('.ch-sub .ch-oname').innerText()) === name, 15_000, `the header says the owner is ${name}`)
+    /** The "dono" tags on the speeches of the conversation. */
+    const tags = pane.locator('.ch-msg .ch-who .ch-role', { hasText: /^dono$/ })
     /** What she writes on the phone reaches the tether and the conversation. */
     const say = async (text: string): Promise<void> => {
       await box.fill(text)
@@ -535,6 +539,7 @@ async function phoneSteps({ channel, slot }: Room): Promise<void> {
     // She is not in yet: the box is there, and speaking is how she comes in.
     await box.waitFor()
     await counts(1)
+    await ownedBy(SOUL.name)
     await say(TALK.first)
     await counts(2)
 
@@ -545,6 +550,7 @@ async function phoneSteps({ channel, slot }: Room): Promise<void> {
     await told(`${SOUL.name} silenciou você neste canal.`, 'calada')
     await counts(2)
     await herRow('sem voz', 'calada-membros')
+    need(await tags.count() > 0, 'no speech of the soul is tagged "dono" while the room is its own')
 
     await act('channels.unmute', { canal: HERS, agent: 'user' })
     await box.waitFor()
@@ -577,7 +583,9 @@ async function phoneSteps({ channel, slot }: Room): Promise<void> {
     await counts(2)
     const room = ((await ext('list', {}, 'channels')).channels as Json[]).find(c => c.id === own)!
     need(room.owner.kind === 'user' && room.person === undefined, `after taking it: ${JSON.stringify({ owner: room.owner, person: room.person })}`)
+    await ownedBy('Você')
     await say(TALK.taken)
+    await eventually(async () => await tags.count() === 0, 15_000, 'no speech of the soul is tagged "dono" any more')
     await photo('dona')
     need(errors.length === 0, `errors of the page: ${errors.join(' | ')}`)
     return 'muted, given back, removed (reads on, one fewer) and owner again, on the phone'
