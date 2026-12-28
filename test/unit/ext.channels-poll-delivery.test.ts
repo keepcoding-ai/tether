@@ -238,7 +238,8 @@ describe('poll delivery: the fan-out over the real store', () => {
       assert.equal(qB.filter((x) => x.msg.kind === 'notice').length, 1, 'one merged notice')
       assert.match(qB.find((x) => x.msg.kind === 'notice')!.msg.body, /^#sala: 3 falas/)
       assert.equal(cancelled.includes(req[0]!.id), false)
-      // The person closes it: the author gets the result, the request waiting goes.
+      // The person closes it, in a channel of hers: the author gets the result, the request waiting goes.
+      await ch.store.setOwner(sala, { kind: 'user' })
       const before = sent.length
       assert.ok((await ch.pollClose(USER, sala, p.poll.seq)).ok)
       assert.equal(sent.slice(before).map((x) => `${x.slot} ${x.msg.poll?.closedBy}`).join(), 'A author')

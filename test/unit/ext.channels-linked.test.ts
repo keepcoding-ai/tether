@@ -182,7 +182,7 @@ describe('channels: the linked gestures (a channel tied to another extension\'s 
 
     const made = await ch.linked.open(B, { name: 'sera-fechado', title: 'Será fechado', by: B })
     assert.ok(made.ok)
-    const shut = await ch.close(USER, made.channel.id)
+    const shut = await ch.close(B, made.channel.id)
     assert.ok(shut.ok, JSON.stringify(shut))
     assert.deepEqual(await ch.system.say(made.channel.id, { body: 'oi', to: B, by: USER }), { ok: false, error: 'closed' })
   })

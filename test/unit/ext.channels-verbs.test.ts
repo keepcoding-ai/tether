@@ -322,7 +322,9 @@ describe('channels verbs (H3a: list, create, members, read, close, reopen)', () 
     await waitUntil(() => sent.filter((s) => s.slotId === B && s.room === 'depois').length >= 2, 10_000, 'the next line by the new room')
     assert.ok(sent.filter((s) => s.slotId === B).every((s) => s.room !== 'antes' || !s.body.includes('oi no nome novo')), 'never by the old room')
 
-    // The person (the moderator) has the owner's power.
+    // The person renames once the channel is hers.
+    assert.deepEqual(await ch.rename(USER, id, 'terceiro'), { ok: false, error: 'not-owner' })
+    assert.ok((await ch.give(USER, id, USER)).ok)
     const byUser = await ch.rename(USER, id, 'terceiro')
     assert.ok(byUser.ok && byUser.changed && byUser.was === 'depois')
     assert.equal(byUser.line!.body, '#depois agora é #terceiro, por usuário')
@@ -332,6 +334,7 @@ describe('channels verbs (H3a: list, create, members, read, close, reopen)', () 
 
     // On disk: a store opened again has the new name.
     assert.equal((await openStore(fsIo, home)).get(id)!.name, 'terceiro')
+    assert.ok((await ch.give(USER, id, A)).ok)
 
     assert.equal((await call(A, 'close', { canal: id })).isError, undefined)
     assert.equal(codeOf(await call(A, 'rename', { canal: id, name: 'quarto' })), 'closed')

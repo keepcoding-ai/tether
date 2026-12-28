@@ -13,7 +13,7 @@ import { openStore } from '../../extensions/channels/daemon/store.ts'
 import { readVerb } from '../../extensions/channels/daemon/verbs/read.ts'
 import { failOf, type VerbDeps } from '../../extensions/channels/daemon/verbs/common.ts'
 import { renamedTimeline } from '../../extensions/channels/renderer/view-model.ts'
-import { USER, type Line } from '../../extensions/channels/rules.ts'
+import type { Line } from '../../extensions/channels/rules.ts'
 import { removeHome, tempHome } from './daemon.basics.ts'
 import { idleIo } from './channels.idle-io.ts'
 
@@ -69,12 +69,12 @@ describe('channels: a member follows its tab', () => {
     const a = await ch.create('B', { name: 'obra' })
     assert.ok(a.ok)
     obra = a.channel.id
-    assert.ok((await ch.join(USER, obra, 'A')).ok)
+    assert.ok((await ch.join('A', obra)).ok)
     const b = await ch.create('A', { name: 'sala' })
     assert.ok(b.ok)
     sala = b.channel.id
-    assert.ok((await ch.join(USER, sala, 'B')).ok)
-    assert.ok((await ch.join(USER, sala, 'C')).ok)
+    assert.ok((await ch.join('B', sala)).ok)
+    assert.ok((await ch.join('C', sala)).ok)
     assert.ok((await ch.say('B', obra, { body: 'fala antiga' })).ok)
     assert.ok((await ch.say('C', sala, { body: 'fala de quem vai sair' })).ok)
     assert.ok((await ch.leave('C', sala)).ok)

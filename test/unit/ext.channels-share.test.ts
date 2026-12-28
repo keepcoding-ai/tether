@@ -12,10 +12,11 @@ import { lineVisibleTo, shareRefusal, USER, type Channel } from '../../extension
 import { removeHome, tempHome } from './daemon.basics.ts'
 
 describe('share: the pure rule', () => {
-  const ch = { name: 'obra', members: { a: { name: 'alfa' } } } as unknown as Channel
+  const ch = { name: 'obra', owner: { kind: 'user' }, members: { a: { name: 'alfa' } } } as unknown as Channel
   test('only the person, with a member, a stretch of lines that exist, on an open channel', () => {
     assert.equal(shareRefusal(USER, ch, 'a', 2, 3, 5), undefined)
     assert.equal(shareRefusal('a', ch, 'a', 2, 3, 5), 'not-moderator')
+    assert.equal(shareRefusal(USER, { ...ch, owner: { kind: 'agent', id: 'a', name: 'alfa' } } as Channel, 'a', 2, 3, 5), 'not-owner')
     assert.equal(shareRefusal(USER, ch, 'z', 2, 3, 5), 'not-member')
     assert.equal(shareRefusal(USER, ch, 'a', 0, 3, 5), 'unknown-line')
     assert.equal(shareRefusal(USER, ch, 'a', 4, 3, 5), 'unknown-line')
@@ -54,6 +55,8 @@ describe('share: the fan-out over the real store', () => {
     assert.ok(made.ok)
     obra = made.channel.id
     assert.ok((await ch.join('B', obra)).ok)
+    // The person commands here: the room is hers.
+    await ch.store.setOwner(obra, { kind: 'user' })
     const s1 = await ch.say(USER, obra, { body: 'a fala compartilhada' })
     const s2 = await ch.say('B', obra, { body: 'a fala vizinha' })
     assert.ok(s1.ok && s2.ok)

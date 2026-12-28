@@ -167,8 +167,8 @@ describe('the ride: the fan-out over the real store', () => {
   test('a notice line carries no ride', async () => {
     const a = (await ch.store.history(id)).filter((l) => l.kind === 'message' && l.from.id === 'A').at(-1)!
     assert.ok((await ch.react(USER, id, { seq: a.seq, reaction: 'disagree' })).ok)
-    assert.ok((await ch.mute(USER, id, 'B')).ok)
-    assert.ok((await ch.unmute(USER, id, 'B')).ok)
+    assert.ok((await ch.mute('A', id, 'B')).ok)
+    assert.ok((await ch.unmute('A', id, 'B')).ok)
     for (const m of to('A')) if (m.kind === 'notice' && m.body.includes('voz')) assert.equal(m.reactions, undefined)
     assert.ok((await ch.say(USER, id, { body: 'Fala.' })).ok)
     assert.equal(to('A').at(-1)!.reactions, `${a.seq} ❌ usuário`)

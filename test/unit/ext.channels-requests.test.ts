@@ -1,4 +1,4 @@
-// The moderator's requests (extensions/channels/daemon/requests.ts, slice H4) over the pipe, in a real tetherd on a test home
+// The person's requests (extensions/channels/daemon/requests.ts, slice H4) over the pipe, in a real tetherd on a test home
 // and test pipe: a `DaemonClient` that said hello as `app` asks, one that said hello as `cli` is refused the gestures. The
 // agents are the fake `claude` slots of the fan-out test (test/fixtures/channels/agent.cjs). No real agent; the user's home,
 // pipe and tetherd are never touched.
@@ -421,6 +421,8 @@ describe('channels moderator requests (H4)', () => {
     await as('give', { channel: cid, to: b })
     assert.equal(ch.store.get(cid)!.members[b]!.by, ana.id)
     assert.equal((await lastLine(cid)).event!.by, ana.id)
+    await assert.rejects(as('remove', { channel: cid, agent: b }), rejectsWith('not-owner'))
+    await as('give', { channel: cid, to: 'user' })
     await as('remove', { channel: cid, agent: b })
     assert.equal((await ch.store.history(cid, undefined, 5)).find((l) => l.event?.type === 'remove')!.event!.by, ana.id)
 

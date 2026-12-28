@@ -23,10 +23,13 @@ describe('deafen: the pure rules', () => {
     assert.equal(sayRefusal('c', ch), undefined)
     assert.equal(moderateRefusal('a', ch), 'deafened')
     assert.equal(moderateRefusal('c', ch), 'not-owner')
-    assert.equal(moderateRefusal(USER, ch), undefined)
+    const hers = { ...ch, owner: { kind: 'user' } } as unknown as Channel
+    assert.equal(moderateRefusal(USER, ch), 'not-owner')
+    assert.equal(moderateRefusal(USER, hers), undefined)
     assert.equal(deafenRefusal('a', ch, 'a'), 'not-moderator', 'never the agent itself, owner or not')
-    assert.equal(deafenRefusal(USER, ch, 'z'), 'not-member')
-    assert.equal(deafenRefusal(USER, ch, 'b'), undefined)
+    assert.equal(deafenRefusal(USER, ch, 'b'), 'not-owner', 'nor the person in a channel of another')
+    assert.equal(deafenRefusal(USER, hers, 'z'), 'not-member')
+    assert.equal(deafenRefusal(USER, hers, 'b'), undefined)
   })
   test('a deafened called is not called and comes out of the result as deafened', () => {
     const p: OpenPoll = {
@@ -84,6 +87,8 @@ describe('deafen: the fan-out over the real store', () => {
     assert.ok(made.ok)
     obra = made.channel.id
     for (const a of ['B', 'C', 'Q']) assert.ok((await ch.join(a, obra)).ok)
+    // The person commands here: the room is hers.
+    await ch.store.setOwner(obra, { kind: 'user' })
     await flush()
   })
   after(async () => { ch?.dispose(); await removeHome(home) })
@@ -118,6 +123,7 @@ describe('deafen: the fan-out over the real store', () => {
 
   test('a deafened owner commands nothing and never brings itself back; neither does any agent nor a cli client', async () => {
     assert.ok((await ch.deafen(USER, obra, 'A')).ok)
+    assert.ok((await ch.give(USER, obra, 'A')).ok)
     const back = await ch.undeafen('A', obra, 'A')
     assert.equal(back.ok ? 'ok' : back.error, 'not-moderator')
     const byOther = await ch.undeafen('C', obra, 'A')
@@ -133,6 +139,8 @@ describe('deafen: the fan-out over the real store', () => {
       await assert.rejects(handlers.get('undeafen')!({ channel: obra, agent: 'A' }, { client }), (e: any) => e.code === 'not-moderator', client)
     }
     assert.ok(member('A').deafened, 'still out')
+    await assert.rejects(handlers.get('undeafen')!({ channel: obra, agent: 'A' }, { client: 'app' }), (e: any) => e.code === 'not-owner' && /só o dono do canal/.test(e.message))
+    assert.ok((await ch.give(USER, obra, USER)).ok, 'she takes the channel, and commands it')
     const r = await handlers.get('undeafen')!({ channel: obra, agent: 'A' }, { client: 'app' })
     assert.equal(r.already, false)
     assert.match(r.gap, /^\d\d:\d\d a \d\d:\d\d$/)

@@ -108,7 +108,7 @@ describe('reactions: the fan-out and the verbs over the real store', () => {
     id = made.channel.id
     assert.ok((await ch.join('B', id)).ok)
     assert.ok((await ch.join('M', id)).ok)
-    assert.ok((await ch.mute(USER, id, 'M')).ok)
+    assert.ok((await ch.mute('A', id, 'M')).ok)
   })
   after(async () => { ch?.dispose(); await removeHome(home) })
 
@@ -251,7 +251,7 @@ describe('reactions: the fan-out and the verbs over the real store', () => {
     const said = await ch.say('A', id, { body: 'última' })
     assert.ok(said.ok)
     assert.ok((await ch.react(USER, id, { seq: said.line.seq, reaction: 'seen' })).ok)
-    assert.ok((await ch.close(USER, id)).ok)
+    assert.ok((await ch.close('A', id)).ok)
     assert.equal(codeOf(await run(reactVerb, 'B', { canal: id, seq: said.line.seq, reaction: 'agree' })), 'closed')
     const put = await ch.react('B', id, { seq: said.line.seq, reaction: 'agree' })
     const take = await ch.react(USER, id, { seq: said.line.seq, reaction: 'seen', remove: true })

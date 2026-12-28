@@ -138,7 +138,8 @@ describe('channels fan-out (H2)', () => {
     return made.channel.id
   }
   const addMember = async (id: string, agent: string): Promise<void> => {
-    const r = await ch.join(USER, id, agent)
+    const by = ch.store.get(id)!.owner
+    const r = await ch.join(by.kind === 'agent' ? by.id : USER, id, agent)
     assert.ok(r.ok && !r.already, JSON.stringify(r))
   }
 
@@ -146,7 +147,7 @@ describe('channels fan-out (H2)', () => {
   let inside: string
   let outside: string
 
-  test('a line reaches every member but the speaker: room, from, role member (the owner too), to, ref; the moderator is role moderator, id user', async () => {
+  test('a line reaches every member but the speaker: room, from, role member (the owner too), to, ref; the person is role moderator in a channel of another too', async () => {
     owner = await running('dentro-dono')
     inside = await running('dentro-par')
     outside = await running('fora')
@@ -190,7 +191,7 @@ describe('channels fan-out (H2)', () => {
     const reply = await ch.say(USER, id, { body: 'e o README?', replyTo: said.line.seq })
     assert.ok(reply.ok)
     assert.deepEqual(Object.keys(reply.receipts).sort(), [owner, inside, outside].sort())
-    await waitUntil(() => notes(owner).some((x) => x.params!.content === 'e o README?'), 60_000, 'the moderator line at the owner')
+    await waitUntil(() => notes(owner).some((x) => x.params!.content === 'e o README?'), 60_000, 'the person\'s line at the owner')
     const m = notes(owner).find((x) => x.params!.content === 'e o README?')!
     assert.equal(m.params!.meta.role, 'moderator')
     assert.equal(m.params!.meta.from_id, userInfo().username)
@@ -208,9 +209,9 @@ describe('channels fan-out (H2)', () => {
     const said = await ch.say(owner, id, { body: 'ouve isto' })
     assert.ok(said.ok)
     assert.equal(said.receipts[inside], 'inside', 'muted still hears')
-    assert.equal((await ch.mute(USER, id, inside)).ok, true)
+    assert.deepEqual(await ch.mute(USER, id, inside), { ok: false, error: 'not-owner' }, 'nor the person, in a channel of another')
     assert.deepEqual(await ch.mute(outside, id, inside), { ok: false, error: 'not-owner' })
-    const un = await ch.unmute(USER, id, inside)
+    const un = await ch.unmute(owner, id, inside)
     assert.ok(un.ok && un.changed)
     assert.ok((await ch.say(inside, id, { body: 'voltei' })).ok)
     const stranger = await running('fora-estranho')
@@ -244,12 +245,12 @@ describe('channels fan-out (H2)', () => {
     assert.ok(!left.some((m) => m.body === 'some no fim'), 'closing cancels what waited')
     assert.ok(left.some((m) => m.body === '#encerrar foi encerrado por dentro-dono'))
     assert.deepEqual(await ch.say(owner, id2, { body: 'x' }), { ok: false, error: 'closed' })
-    const reopened = await ch.reopen(USER, id2)
+    const reopened = await ch.reopen(owner, id2)
     assert.ok(reopened.ok)
     // The close notice still waited: the reopen joins it in one merged notice (one waiting delivery per member and channel).
     const reopenedFor = (await inbox(b)).filter((m) => m.room === 'encerrar')
     assert.equal(reopenedFor.at(-1)!.body.startsWith('#encerrar: 2 avisos desde'), true, JSON.stringify(reopenedFor))
-    assert.ok((await ch.store.history(id2)).some((l) => l.body === '#encerrar foi reaberto por usuário'))
+    assert.ok((await ch.store.history(id2)).some((l) => l.body === '#encerrar foi reaberto por dentro-dono'))
     await doorApi.slots.forget(a)
   })
 

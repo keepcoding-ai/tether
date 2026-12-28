@@ -11,7 +11,7 @@ import { createChannels, type Channels, type ChannelsApi } from '../../extension
 import { openStore } from '../../extensions/channels/daemon/store.ts'
 import { readVerb } from '../../extensions/channels/daemon/verbs/read.ts'
 import type { VerbCaller } from '../../src/daemon/door/types.ts'
-import { hears, outOf, reserveRefusal, sayRefusal, USER, visibleTo, type Channel } from '../../extensions/channels/rules.ts'
+import { hears, moderateRefusal, outOf, reserveRefusal, sayRefusal, USER, visibleTo, type Channel } from '../../extensions/channels/rules.ts'
 import { removeHome, tempHome } from './daemon.basics.ts'
 
 describe('reserve: the pure rules', () => {
@@ -27,14 +27,17 @@ describe('reserve: the pure rules', () => {
     assert.equal(outOf(ch, 'a'), 'reserved')
     assert.equal(outOf(ch, 'c'), 'deafened')
     assert.equal(sayRefusal('a', ch), 'reserved')
+    assert.equal(moderateRefusal('a', ch), 'reserved')
     assert.equal(sayRefusal(USER, ch), undefined)
     assert.equal(visibleTo('a', 5, ch), false, 'its open window is closed while it lasts')
     assert.equal(visibleTo('b', 5, ch), true)
   })
   test('only the person reserves, once at a time, with members only', () => {
-    const open = { ...ch, reserved: undefined } as unknown as Channel
+    const hers = { ...ch, owner: { kind: 'user' } } as unknown as Channel
+    const open = { ...hers, reserved: undefined } as unknown as Channel
     assert.equal(reserveRefusal('a', open, []), 'not-moderator')
-    assert.equal(reserveRefusal(USER, ch, []), 'already-reserved')
+    assert.equal(reserveRefusal(USER, { ...ch, reserved: undefined } as unknown as Channel, []), 'not-owner', 'in a channel of another')
+    assert.equal(reserveRefusal(USER, hers, []), 'already-reserved')
     assert.equal(reserveRefusal(USER, open, ['z']), 'not-member')
     assert.equal(reserveRefusal(USER, open, []), undefined, 'she alone is a reserved conversation too')
   })
@@ -68,6 +71,8 @@ describe('reserve: the fan-out over the real store', () => {
     assert.ok(made.ok)
     obra = made.channel.id
     for (const a of ['B', 'C']) assert.ok((await ch.join(a, obra)).ok)
+    // The person commands here: the room is hers.
+    await ch.store.setOwner(obra, { kind: 'user' })
     assert.ok((await ch.say(USER, obra, { body: 'linha de antes' })).ok)
   })
   after(async () => { ch?.dispose(); await removeHome(home) })
@@ -93,7 +98,7 @@ describe('reserve: the fan-out over the real store', () => {
     const a = await ch.say('A', obra, { body: 'oi' })
     assert.equal(a.ok ? 'ok' : a.error, 'reserved')
     const close = await ch.close('A', obra)
-    assert.equal(close.ok ? 'ok' : close.error, 'reserved', 'the owner left out commands nothing')
+    assert.equal(close.ok ? 'ok' : close.error, 'not-owner')
     const pageA = await ch.store.page(obra, 'A', { since: 0 }, 100)
     assert.ok(!pageA.lines.some((l) => l.body.includes('segredo') || l.event?.type === 'reserve'), 'A reads neither the speech nor the start line')
 
@@ -205,6 +210,8 @@ describe('reserve: what is owed on return (stopped pane, poll author out) and th
     assert.ok(made.ok)
     obra = made.channel.id
     assert.ok((await ch.join('B', obra)).ok)
+    // The person commands here: the room is hers.
+    await ch.store.setOwner(obra, { kind: 'user' })
   })
   after(async () => { ch?.dispose(); await removeHome(home) })
 

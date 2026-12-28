@@ -307,6 +307,8 @@ describe('channels: beings as members', () => {
     const id = (await does(bia, 'create', { name: 'noite', members: [caio.id] })).channel.id
     assert.ok((await ch.say(USER, id, { body: 'boa noite' })).ok)
     assert.equal(speechesTo(caio)[0]!.from!.role, 'moderator')
+    assert.equal((await ch.mute(USER, id, caio.id)).ok, false, 'the channel is of another')
+    assert.ok((await ch.give(USER, id, USER)).ok)
     await ch.mute(USER, id, caio.id)
     assert.equal(await refused(caio, 'say', { canal: id, text: 'oi' }), 'muted')
     await does(bia, 'say', { canal: id, text: 'ainda ouve' })
@@ -466,7 +468,7 @@ describe('channels: beings as members', () => {
     assert.deepEqual(logs.filter((l) => l.includes('unknown-agent')), [])
   })
 
-  test('moderation: an isolated being in its own channel only, a total one in any, each under its own name', async () => {
+  test('moderation: an isolated being in its own channel only, a total one in the person\'s too, each under its own name', async () => {
     const id = (await does(bia, 'create', { name: 'dela', members: [caio.id, davi.id] })).channel.id
     assert.equal(await refused(caio, 'mute', { canal: id, agent: davi.id }), 'not-owner')
     await does(bia, 'mute', { canal: id, agent: caio.id })
@@ -489,6 +491,13 @@ describe('channels: beings as members', () => {
     await does(bia, 'reopen', { canal: id })
     await does(bia, 'give', { canal: id, to: caio.id })
     assert.equal(await refused(bia, 'close', { canal: id }), 'not-owner')
+    // In a channel of another, the power of the person is hers: a member, until it takes the channel.
+    for (const [verb, input] of [['mute', { agent: bia.id }], ['close', {}], ['unpin', { seq: 1 }], ['reserve', { heard: [] }]] as const) assert.equal(await refused(ana, verb, { canal: id, ...input }), 'not-owner', verb)
+    await does(ana, 'join', { canal: id })
+    const own = (await does(ana, 'say', { canal: id, text: 'minha' })).seq as number
+    await does(ana, 'pin', { canal: id, seq: own })
+    await does(ana, 'give', { canal: id, to: ana.id })
+    await does(ana, 'mute', { canal: id, agent: bia.id })
 
     assert.ok((await ch.create(USER, { name: 'obra' })).ok)
     const hers = ch.store.findOpen('obra')!

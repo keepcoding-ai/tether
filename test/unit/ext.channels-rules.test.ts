@@ -1,13 +1,13 @@
 // The channels' pure rules (extensions/channels/rules.ts): the roles derived from the channel's data (owner, member,
-// moderator, muted), what each may do in an open and in a closed channel, the desk channel, and the room names.
+// muted, the person), what each may do in an open and in a closed channel, the desk channel, and the room names.
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  agentOwnerOf, bornRoomOf, closeRefusal, deliveryRoleOf, deskChannelId, deskRoomName, endsOwnership, giveRefusal, isDeskChannel, isMember, isModerator, isMuted, isPlainDeskRoomName, isRemoved, isRoomName, joinRefusal,
-  joinsByDesk, mayModerate, mayRead, maySay, ownerOf, reopenRefusal, roleIn, sayRefusal, slugOf, USER, type Channel, type Member,
+  agentOwnerOf, bornRoomOf, closeRefusal, deliveryRoleOf, deskChannelId, deskRoomName, endsOwnership, giveRefusal, isDeskChannel, isMember, isMuted, isOwner, isPlainDeskRoomName, isRemoved, isRoomName, joinRefusal,
+  joinsByDesk, mayModerate, mayRead, maySay, ownerOf, reopenRefusal, roleIn, sayRefusal, slugOf, speakerRoleOf, USER, type Channel, type Member,
 } from '../../extensions/channels/rules.ts'
 
 const AT = '2026-11-22T12:00:00.000Z'
@@ -34,6 +34,7 @@ const removedOwner = channel({ ownerEnded: ended('removed'), members: withoutA1,
 const unmarked = channel({ members: withoutA1 })
 const byUser = channel({ owner: { kind: 'user' }, createdBy: USER, members: { b2: member('soul · bancada', { by: USER }) } })
 const closed = channel({ closed: { at: AT, by: 'a1' } })
+const withHer = channel({ members: { ...live.members, [USER]: member('Guga') } })
 const desk = channel({ id: deskChannelId('d1'), desk: 'd1', removed: ['e5'] })
 
 describe('channels: roles', () => {
@@ -43,21 +44,22 @@ describe('channels: roles', () => {
     ['live agent owner: member', live, 'b2', 'member', false, true],
     ['live agent owner: muted member hears and does not speak', live, 'c3', 'member', false, false],
     ['live agent owner: outsider', live, 'd4', undefined, false, false],
-    ['live agent owner: moderator', live, USER, 'moderator', true, true],
+    ['live agent owner: the person is no owner, and speaks', live, USER, undefined, false, true],
+    ['live agent owner: the person in the room is a member', withHer, USER, 'member', false, true],
     ['forgotten owner: the old owner (still listed) commands nothing', forgotten, 'a1', 'member', false, true],
-    ['forgotten owner: moderator', forgotten, USER, 'moderator', true, true],
+    ['forgotten owner: the person owns', forgotten, USER, 'owner', true, true],
     ['owner left: not a member, not an owner', left, 'a1', undefined, false, false],
-    ['owner left: moderator', left, USER, 'moderator', true, true],
+    ['owner left: the person owns', left, USER, 'owner', true, true],
     ['owner left and joined itself again: only a member', rejoined, 'a1', 'member', false, true],
     ['owner removed: not a member, not an owner', removedOwner, 'a1', undefined, false, false],
     ['owner gone with no mark: not an owner', unmarked, 'a1', undefined, false, false],
     ['user owner: member', byUser, 'b2', 'member', false, true],
-    ['user owner: moderator', byUser, USER, 'moderator', true, true],
+    ['user owner: the person owns', byUser, USER, 'owner', true, true],
     ['closed: owner still moderates, nobody speaks', closed, 'a1', 'owner', true, false],
-    ['closed: moderator does not speak either', closed, USER, 'moderator', true, false],
+    ['closed: the person in a channel of another neither commands nor speaks', closed, USER, undefined, false, false],
     ['closed: member', closed, 'b2', 'member', false, false],
     ['desk channel: owner', desk, 'a1', 'owner', true, true],
-    ['desk channel: moderator', desk, USER, 'moderator', true, true],
+    ['desk channel: the person owns it too', desk, USER, 'owner', true, true],
   ]
   for (const [name, ch, who, role, moderates, says] of cases) {
     test(name, () => {
@@ -88,13 +90,17 @@ describe('channels: roles', () => {
     assert.equal(endsOwnership(byUser, 'b2'), false)
   })
 
-  test('the moderator is the person in every channel and never a member', () => {
-    for (const ch of [live, forgotten, left, byUser, closed, desk]) {
-      assert.equal(isModerator(USER), true)
-      assert.equal(isMember(ch, USER), false)
-      assert.equal(roleIn(USER, ch), 'moderator')
+  test('the person owns what no agent owns and the desk channels; what she says is the person\'s in every channel, by her seat', () => {
+    for (const ch of [forgotten, left, byUser, desk]) assert.equal(isOwner(USER, ch), true)
+    for (const ch of [live, withHer, closed]) assert.equal(isOwner(USER, ch), false)
+    assert.equal(isOwner('a1', desk), true, 'beside the owner of the desk')
+    for (const ch of [live, withHer, forgotten, left, byUser, closed, desk]) {
+      assert.equal(isMember(ch, USER), false, 'what binds a member never binds her')
+      assert.equal(speakerRoleOf(USER, ch), 'moderator')
+      assert.notEqual(speakerRoleOf('a1', ch), 'moderator')
     }
-    assert.equal(isModerator('a1'), false)
+    assert.equal(speakerRoleOf('a1', live), 'owner')
+    assert.equal(speakerRoleOf('b2', live), 'member')
     assert.equal(isMember(live, 'toString'), false, 'an inherited key is no member')
     assert.equal(isMuted(live, 'c3'), true)
     assert.equal(isMuted(live, 'b2'), false)
@@ -118,19 +124,20 @@ describe('channels: roles', () => {
 })
 
 describe('channels: joining, closing and reopening', () => {
-  test('an agent joins itself to any open channel; joining another takes the owner or the moderator', () => {
+  test('an agent joins itself to any open channel; joining another takes the owner', () => {
     assert.equal(joinRefusal('d4', live), undefined)
     assert.equal(joinRefusal('d4', live, 'd4'), undefined)
     assert.equal(joinRefusal('b2', live, 'd4'), 'not-owner')
     assert.equal(joinRefusal('a1', live, 'd4'), undefined)
-    assert.equal(joinRefusal(USER, live, 'd4'), undefined)
+    assert.equal(joinRefusal(USER, live, 'd4'), 'not-owner')
+    assert.equal(joinRefusal(USER, byUser, 'd4'), undefined)
     assert.equal(joinRefusal('a1', forgotten, 'd4'), 'not-owner')
     assert.equal(joinRefusal(USER, forgotten, 'd4'), undefined)
     assert.equal(joinRefusal('d4', closed), 'closed')
     assert.equal(joinRefusal(USER, closed, 'd4'), 'closed')
   })
 
-  test('a removed agent does not join itself again; the owner or the moderator joins it', () => {
+  test('a removed agent does not join itself again; the owner joins it', () => {
     const removedCommon = channel({ removed: ['d4'] })
     for (const ch of [removedCommon, desk]) {
       const id = ch === desk ? 'e5' : 'd4'
@@ -138,16 +145,17 @@ describe('channels: joining, closing and reopening', () => {
       assert.equal(joinRefusal(id, ch), 'removed')
       assert.equal(joinRefusal(id, ch, id), 'removed')
       assert.equal(joinRefusal('a1', ch, id), undefined)
-      assert.equal(joinRefusal(USER, ch, id), undefined)
+      assert.equal(joinRefusal(USER, ch, id), ch === desk ? undefined : 'not-owner')
       assert.equal(joinRefusal('b2', ch, id), 'not-owner')
     }
     assert.equal(isRemoved(live, 'd4'), false)
     assert.equal(joinRefusal('a1', removedOwner), 'removed', 'the owner removed is removed like anyone')
   })
 
-  test('close: the owner or the moderator, once; a desk channel never by hand', () => {
+  test('close: the owner, once; a desk channel never by hand', () => {
     assert.equal(closeRefusal('a1', live), undefined)
-    assert.equal(closeRefusal(USER, live), undefined)
+    assert.equal(closeRefusal(USER, live), 'not-owner')
+    assert.equal(closeRefusal(USER, byUser), undefined)
     assert.equal(closeRefusal('b2', live), 'not-owner')
     assert.equal(closeRefusal('a1', forgotten), 'not-owner')
     assert.equal(closeRefusal(USER, closed), 'closed')
@@ -155,9 +163,9 @@ describe('channels: joining, closing and reopening', () => {
     assert.equal(closeRefusal('a1', desk), 'desk')
   })
 
-  test('reopen: a closed common channel by its owner or the moderator; a desk channel only follows its desk', () => {
+  test('reopen: a closed common channel by its owner; a desk channel only follows its desk', () => {
     assert.equal(reopenRefusal('a1', closed), undefined)
-    assert.equal(reopenRefusal(USER, closed), undefined)
+    assert.equal(reopenRefusal(USER, closed), 'not-owner')
     assert.equal(reopenRefusal('b2', closed), 'not-owner')
     assert.equal(reopenRefusal(USER, live), 'not-closed')
     const closedForgotten = channel({ closed: { at: AT, by: USER }, ownerEnded: ended('forgotten') })
@@ -169,7 +177,7 @@ describe('channels: joining, closing and reopening', () => {
     assert.equal(reopenRefusal(USER, desk), 'desk', 'open or closed, a desk channel follows its desk')
   })
 
-  test('give: the owner or the moderator on an open channel; not a member, not a closed one, never a desk channel', () => {
+  test('give: the owner, and the person in any channel, on an open one; not a member, not a closed one, never a desk channel', () => {
     assert.equal(giveRefusal('a1', live, 'b2'), undefined)
     assert.equal(giveRefusal(USER, live, 'b2'), undefined)
     assert.equal(giveRefusal(USER, live, USER), undefined)

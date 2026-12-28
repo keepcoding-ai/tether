@@ -74,6 +74,8 @@ describe('reactions of a quiet channel', () => {
     assert.ok(made.ok)
     id = made.channel.id
     assert.ok((await ch.join('B', id)).ok)
+    // The person commands here: the room is hers.
+    await ch.store.setOwner(id, { kind: 'user' })
     const said = await ch.say('A', id, { body: 'Posso subir?' })
     assert.ok(said.ok)
     speech = said.line.seq

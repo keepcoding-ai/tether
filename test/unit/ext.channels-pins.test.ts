@@ -43,6 +43,15 @@ describe('pinRefusal: what the person may pin', () => {
     assert.equal(pinRefusal('pin', USER, channel(), theirs(2)), undefined)
   })
 
+  test('in a channel of another: only her own speech, and she unpins nothing; a being with her power pins its own', () => {
+    const his = { ...channel([1]), owner: { kind: 'agent', id: A, name: 'claude' }, members: { [A]: { since: at(0), by: 'self', name: 'claude' } } } as Channel
+    assert.equal(pinRefusal('pin', USER, his, mine(3)), undefined)
+    assert.equal(pinRefusal('pin', USER, his, theirs(2)), 'not-owner')
+    assert.equal(pinRefusal('unpin', USER, his, mine(1)), 'not-owner')
+    assert.equal(pinRefusal('pin', USER, his, theirs(2), A), undefined)
+    assert.equal(pinRefusal('pin', USER, his, mine(3), A), 'not-owner')
+  })
+
   test('not-a-message, deleted, already-pinned, not-pinned, too-many-pins, closed, not-owner', () => {
     assert.equal(pinRefusal('pin', USER, channel(), note(3, 'pin', 1)), 'not-a-message')
     assert.equal(pinRefusal('pin', USER, channel(), { ...theirs(2), kind: 'poll' }), 'not-a-message')

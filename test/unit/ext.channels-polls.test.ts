@@ -153,7 +153,7 @@ describe('polls: the fan-out, the clock and the verbs over the real store', () =
     assert.ok(made.ok)
     obra = made.channel.id
     for (const a of ['B', 'C', 'M']) assert.ok((await ch.join(a, obra)).ok)
-    assert.ok((await ch.mute(USER, obra, 'M')).ok)
+    assert.ok((await ch.mute('A', obra, 'M')).ok)
     const other = await ch.create('B', { name: 'sala' })
     assert.ok(other.ok)
     sala = other.channel.id
@@ -304,7 +304,7 @@ describe('polls: the fan-out, the clock and the verbs over the real store', () =
     assert.match(read.text, /\[enquete · fechada · o prazo venceu\] Revisão terça ou quarta\?  \[quarta 1: alfa · sem resposta 2: bravo \(não respondeu\), parado \(parado\)\]/)
   })
 
-  test('the author or the person closes it (not-author for others); the person called counts; changes capped at 5', async () => {
+  test('the author closes it, or the person in a channel of hers (not-author for others); the person called counts; changes capped at 5', async () => {
     const opened = await ch.poll('A', obra, { question: 'Fecho?', to: ['B', USER] })
     assert.ok(opened.ok)
     const seq = opened.poll.seq
@@ -317,6 +317,8 @@ describe('polls: the fan-out, the clock and the verbs over the real store', () =
     assert.equal(ch.store.get(obra)!.polls![String(seq)]!.changes?.B, 5)
     assert.equal(codeOf(await ch.vote('B', obra, { poll: seq, vote: 2 })), 'slow-down', 'the 6th change')
     assert.ok(ch.store.get(obra)!.polls?.[String(seq)], 'the person called has not voted: still open')
+    assert.equal(codeOf(await ch.pollClose(USER, obra, seq)), 'not-author', 'the channel is of another')
+    await ch.store.setOwner(obra, { kind: 'user' })
     const closed = await run(pollCloseVerb, USER, { canal: 'obra', poll: seq })
     assert.match(closed.text, new RegExp(`^Encerrou obra#${seq}: ok 1 · não ok 0\\.$`))
     const line = (await ch.store.history(obra)).at(-1)!
