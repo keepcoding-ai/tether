@@ -683,6 +683,11 @@ export interface PaneFace {
    * the panes the face is offered to; undefined: none. Asked when the header draws (keep it a lookup).
    */
   toggle?(paneId: string): ContextMenuItem | undefined
+  /**
+   * On a screen away from the PC, which draws no terminal: the face is what the pane shows in place of it. Asked at each change
+   * of the pane (keep it a lookup); the first face that says true is shown. Nothing is written in the pane.
+   */
+  standsForTerminal?(paneId: string): boolean
 }
 export interface PaneFaceView {
   /** The keyboard to the face (the pane became active, the face just came). */

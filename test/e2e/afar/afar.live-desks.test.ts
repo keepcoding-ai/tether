@@ -76,10 +76,38 @@ test('the desks of the PC change and the page afar follows, with the text typed 
   assert.deepEqual(await typing(), kept)
   await screenshot(afar, shots, 'channel-with-the-pane-that-came')
 
-  // A shell pane of its own.
+  // A shell says where its terminal is; the agent opens on its conversation, with no way to the terminal it does not have here.
+  const face = (): Promise<string | undefined> => afar.evaluate(() => [...document.querySelectorAll<HTMLElement>('.desk-layer:not(.inactive) .panel-face')].find(e => e.getClientRects().length > 0)?.dataset.face)
   await t(afar, 'switchDesk', shellDesk.id)
-  await afar.waitForTimeout(600)
+  await untilTrue('the word on the shell', async () => (await afar.locator('.desk-layer:not(.inactive) .panel-face').first().textContent()) === 'O terminal fica no computador.')
   await screenshot(afar, shots, 'shell')
+  await t(afar, 'switchDesk', crew)
+  await untilTrue('the conversation of the agent', async () => (await face()) === 'for-agents.direct' && (await afar.locator('.desk-layer:not(.inactive) .fa-direct').count()) === 1)
+  await afar.waitForTimeout(800)
+  assert.equal(await afar.locator('.xterm').count(), 0, 'no terminal is made afar')
+  assert.equal(await afar.locator('.desk-layer:not(.inactive)').getByText('terminal', { exact: false }).count(), 0)
+  await screenshot(afar, shots, 'agent')
+  await t(pc, 'switchDesk', crew)
+  assert.equal(await pc.locator('.panel-face').count(), 0, 'the PC keeps the terminal')
+
+  // Only what serves here: no control of what needs the PC, nor of the acts that are its own; an act asked anyway does nothing.
+  const offered = (page: Page): Promise<string[]> => t<{ id: string; available: boolean }[]>(page, 'commands').then(l => l.filter(c => c.available).map(c => c.id))
+  await t(pc, 'switchDesk', shellDesk.id)
+  await pc.locator('.desk-layer:not(.inactive) .dv-tab').first().click() // a pane in front: the acts on a pane are on
+  const [here, there] = [await offered(afar), await offered(pc)]
+  for (const id of ['pane.new', 'pane.move', 'pane.close', 'desk.new', 'daemon.restart', 'extensions.show', 'settings.show', 'explorer.open-folder', 'window.close']) {
+    assert.ok(there.includes(id), `${id} on the PC`)
+    assert.ok(!here.includes(id), `${id} afar`)
+  }
+  for (const id of ['palette.show', 'desk.next', 'sessions.search', 'pane.details']) assert.ok(here.includes(id), `${id} afar`)
+  const seen = (page: Page): Promise<number> => page.evaluate(() => [...document.querySelectorAll('#btn-new, #btn-extensions, #conn-restart, .desk-add, .tab-act.add, .dv-tab .close, .sb-icon[data-pad="explorer.files"]')].filter(e => (e as HTMLElement).style.display !== 'none' && !(e as HTMLElement).hidden).length)
+  assert.equal(await seen(afar), 0)
+  assert.ok((await seen(pc)) > 5)
+  const rows = await layout()
+  await t(afar, 'createDesk', 'after')
+  await t(afar, 'renameDesk', channel.id, 'Outro nome')
+  await t(afar, 'movePaneToDesk', moved, shellDesk.id)
+  assert.equal(await layout(), rows, 'the desks change on the PC only')
 
   // The desk she is on is closed: the nearest one, with a word about it; the channel's box still has its text.
   await t(afar, 'switchDesk', id)

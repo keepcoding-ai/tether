@@ -246,6 +246,8 @@ export interface PanelHost {
   onUse?(slotId: string, kind: 'pointer' | 'scroll'): void
   /** An extension's face by its id (`TetherUi.panes.registerFace`); the pane's params say which one it shows (`face`). */
   faceOf?(faceId: string): PaneFace | undefined
+  /** This screen draws no terminal (afar-face.ts): the face the pane shows in place of it, whatever its params say. No xterm is made and nothing attaches. */
+  faceFor?(slotId: string): string
   /** The extension's foot placed on the pane (`TetherUi.panes.setFoot`). */
   footOf?(slotId: string): PlacedFoot | undefined
   /** The pane is the active one of the place in use (each desk, the drawer and a pad's frames have an active pane of their own). */
@@ -681,7 +683,7 @@ export class TerminalPanel implements IContentRenderer {
 
   /** Mounts or releases the xterm by the rule in the class comment; nothing before boot or after dispose. */
   private syncMount(): void {
-    if (!this.booted || this.disposed) return
+    if (!this.booted || this.disposed || this.host.faceFor) return
     // A pane whose slot waits has nothing to attach to: the xterm comes with the slot.
     const waits = !this.host.getSlot(this.slotId) && this.host.waitingOf?.(this.slotId) !== undefined
     const want = !waits && (this.live || this.inView || this.loan !== undefined)
@@ -694,7 +696,7 @@ export class TerminalPanel implements IContentRenderer {
    * `syncMount()` releases it again when the pane is still parked and out of view. Undefined before boot and once disposed.
    */
   terminal(): Terminal | undefined {
-    if (!this.term && this.booted && !this.disposed) this.mountTerm()
+    if (!this.term && this.booted && !this.disposed && !this.host.faceFor) this.mountTerm()
     return this.term
   }
 
@@ -769,6 +771,7 @@ export class TerminalPanel implements IContentRenderer {
    */
   syncFace(): void {
     if (this.disposed || !this.booted) return
+    if (this.host.faceFor) this.faceId = this.host.faceFor(this.slotId)
     const provider = this.faceId ? this.host.faceOf?.(this.faceId) : undefined
     if (this.face && (this.face.id !== this.faceId || this.face.provider !== provider)) this.dropFace()
     if (!provider || this.face || !this.faceId) return
@@ -880,6 +883,7 @@ export class TerminalPanel implements IContentRenderer {
       this.renderLoading()
       this.live = false
       this.syncMount()
+      if (this.host.faceFor) this.syncFace()
       return
     }
     const startError = this.host.getStartError(this.slotId)
@@ -954,6 +958,7 @@ export class TerminalPanel implements IContentRenderer {
     this.renderLoading()
     this.live = !isAgentUnavailable(s.kind) && (status === 'starting' || status === 'running' || !!s.restarting)
     this.syncMount()
+    if (this.host.faceFor) this.syncFace() // it goes by the pane's kind
   }
 
   /** The status bar from the layout's hint, before the daemon answers: folder, profile, unsafe. */
@@ -982,7 +987,7 @@ export class TerminalPanel implements IContentRenderer {
       startPending: this.host.isStartPending(this.slotId),
       startError: this.host.getStartError(this.slotId) !== undefined,
       queuePosition: this.host.queuePosition(this.slotId),
-      ready: this.ready,
+      ready: this.ready || this.host.faceFor !== undefined,
     })
     const root = this.loading.root
     if (stage) {

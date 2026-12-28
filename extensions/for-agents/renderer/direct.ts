@@ -9,6 +9,7 @@
 // Cost: the menu row is a Set lookup per pane asked; the daemon's feed (three event names) is heard only while at least one face
 // is on screen, by one listener each, routed by slot through a Map; a face out of view holds nothing (the app disposes it).
 import type { Disposable, TetherUi } from '../../../app/renderer/ext-api.ts'
+import { offers } from '../../../app/renderer/afar-offer.ts'
 import { derivedAgent } from '../../../app/renderer/derived-agents.ts'
 import { toDisposable, type IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import { channelEmbeds } from '../../channels/renderer/embed.ts'
@@ -85,7 +86,7 @@ export function direct(ui: TetherUi): Disposable[] {
       const source = directSource(paneId, {
         request: (name, args) => ui.daemon.request(name, args),
         name: () => ui.agents.nameOf(paneId),
-        back: { label: T.toTerminal, run: () => { ui.panes.setFace(paneId, undefined) } },
+        ...(offers(DIRECT_COMMAND) ? { back: { label: T.toTerminal, run: () => { ui.panes.setFace(paneId, undefined) } } } : {}),
         interrupts: true,
         controls: true,
         keys: true,
@@ -109,6 +110,7 @@ export function direct(ui: TetherUi): Disposable[] {
       }
     },
     toggle: paneId => (offered(paneId) || isOn(paneId) ? row(paneId) : undefined),
+    standsForTerminal: paneId => offered(paneId),
   })
 
   /** What the tests read of a face: the conversation's state and what the view draws of it. */

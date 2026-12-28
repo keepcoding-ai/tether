@@ -155,6 +155,7 @@ import { DESK_PLACE_LABEL, GO_DESK_LABEL, GO_PANE_LABEL, WAKE_DESK_LABEL, WAKE_P
 import { AfarPane, DisabledPane, disabledTab, type DisabledPaneHost } from './disabled-pane.ts'
 import { arrangeDesk, rememberDesk, type DeskMemory } from './afar-arrange.ts'
 import { applyFollow } from './afar-follow.ts'
+import { faceAfar, SHELL_FACE, shellFace } from './afar-face.ts'
 import { offeredRows, offers } from './afar-offer.ts'
 import { AfarScreen, afarPaneLayout, afarStore, afarWhyOf, desksAreThePcs, isAfar, personIsHere, WIDE_PX } from './afar.ts'
 import { extensions } from '../../extensions/index.renderer.ts'
@@ -654,6 +655,7 @@ const host: PanelHost = {
   takeInput: (id, data) => { if (isTypingInput(data)) paneUsed(id, 'key'); return suspendInput(id, data) },
   onUse: (id, kind) => { suspendUse(id); paneUsed(id, kind) },
   faceOf: faceId => paneFaces.get(faceId)?.face,
+  ...(afar ? { faceFor: (id: string) => faceAfar(id, paneFaces) } : {}),
   waitingOf: id => { const w = waitingOf(id); return w && waitingOverlay(w, givingFolder.get(id)) },
   footOf: id => paneFeet.of(id),
   isCurrentPane: id => currentDesk().activePanel?.id === id,
@@ -4384,6 +4386,7 @@ function isTypingInput(data: string): boolean {
 const bannerOwner = (ext: string): string => `${ext}#banner`
 /** The extensions' faces of terminal panes (`TetherUi.panes.registerFace`), by face id; which one a pane shows lives in its params (`face`). */
 const paneFaces = new Map<string, { ext: string; face: PaneFace }>()
+if (afar) paneFaces.set(SHELL_FACE, { ext: 'core', face: shellFace })
 function registerPaneFace(ext: string, faceId: string, face: PaneFace): { dispose(): void } {
   paneFaces.set(faceId, { ext, face })
   for (const p of panels.values()) p.syncFace()
@@ -4392,7 +4395,7 @@ function registerPaneFace(ext: string, faceId: string, face: PaneFace): { dispos
 }
 function setPaneFace(paneId: string, faceId: string | undefined): boolean {
   const panel = findPanel(paneId)
-  if (!panel || !panels.has(paneId)) return false
+  if (!panel || !panels.has(paneId) || afar) return false
   const params = (panel.params ?? {}) as Record<string, unknown>
   if ((params.face ?? undefined) === faceId) return true
   panel.api.updateParameters({ ...params, face: faceId })
@@ -4409,6 +4412,7 @@ function paneFaceToggle(paneId: string): ContextMenuItem | undefined {
 }
 function paneFaceOf(paneId: string): string | undefined {
   if (!panels.has(paneId)) return undefined
+  if (afar) return faceAfar(paneId, paneFaces)
   const f = (findPanel(paneId)?.params as Record<string, unknown> | undefined)?.face
   return typeof f === 'string' ? f : undefined
 }

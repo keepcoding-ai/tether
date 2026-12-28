@@ -1,6 +1,6 @@
 // Generated from the tether: never edit it. What an extension from outside gets: `ExtensionManifest` (manifest.json),
 // `TetherUi` (the `activate` of renderer.js), `TetherMain` (main.js) and `TetherDaemon` (daemon.js), with every type they reach.
-// Extension API 1.25 (manifest.json: "engines": { "tether": "^1.25" }), surface 20caaefba72a9e5a.
+// Extension API 1.26 (manifest.json: "engines": { "tether": "^1.26" }), surface c1c2cf880cde2d68.
 // In a .js that starts with `// @ts-check`: `/** @param {import('./tether-ext').TetherUi} ui */`.
 
 // ---------- of the package dockview-core: only what an extension meets of it ----------
@@ -1010,6 +1010,11 @@ export interface PaneFace {
    * the panes the face is offered to; undefined: none. Asked when the header draws (keep it a lookup).
    */
   toggle?(paneId: string): ContextMenuItem | undefined
+  /**
+   * On a screen away from the PC, which draws no terminal: the face is what the pane shows in place of it. Asked at each change
+   * of the pane (keep it a lookup); the first face that says true is shown. Nothing is written in the pane.
+   */
+  standsForTerminal?(paneId: string): boolean
 }
 
 export interface PaneFaceView {
@@ -2489,6 +2494,8 @@ export interface PaneLayout {
   remote: RemoteUse
   /** Among types sharing a prefix, whether this one owns the saved pane (the previews tell md from html by their params). */
   owns?(pane: SavedPane): boolean
+  /** A saved pane this type takes whatever its id says, before any prefix: a stand-in that keeps the pane's own id. */
+  claims?(pane: SavedPane): boolean
   /** The dockview options of a pane from its saved state (moving a pane between desks rebuilds it from these). */
   optionsOf(pane: SavedPane): AddPanelOptions
   /** The file a pane of this type shows, read off its params (the desk map tells tetherd). */

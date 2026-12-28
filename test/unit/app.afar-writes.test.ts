@@ -60,7 +60,7 @@ const { TerminalPanel } = await loadView<{ TerminalPanel: new (host: unknown) =>
 const wait = (ms: number): Promise<void> => new Promise(r => setTimeout(r, ms))
 
 /** A terminal pane of a running slot on screen, its box fitting 100×30, its pty at 132×43: what it asked tetherd until it went. */
-async function terminal(observes: boolean, front = true): Promise<{ asked: Record<string, unknown>[]; grids: string[]; focused: boolean; typed: string[] }> {
+async function terminal(observes: boolean, front = true, face?: { id: string; mount(host: FakeElement, id: string): unknown }): Promise<{ asked: Record<string, unknown>[]; grids: string[]; focused: boolean; typed: string[] }> {
   const g = globalThis as { xtermFocus?: number; xtermData?: (data: string) => void }
   g.xtermFocus = 0
   const typed: string[] = []
@@ -74,7 +74,7 @@ async function terminal(observes: boolean, front = true): Promise<{ asked: Recor
     ...(observes ? { observes } : {}),
     getSlot: () => ({ slotId: 's1', kind: 'shell', cwd: 'C:/x', status: 'running' }), getStartError: () => undefined, isStartPending: () => false, isDaemonReady: () => true,
     getScheme: () => 'dark', getAppearance: () => ({ font: 'x', scrollback: 10 }), queuePosition: () => undefined, isAsleep: () => false, isSuspended: () => false,
-    fontsReady: async () => {}, daemonReady: async () => {}, tabEntries: () => [], onKey: () => false, renameHoldsKeyboard: () => false, faceOf: () => undefined, footOf: () => undefined, isCurrentPane: () => front, onGone() {},
+    fontsReady: async () => {}, daemonReady: async () => {}, tabEntries: () => [], onKey: () => false, renameHoldsKeyboard: () => false, faceOf: (id: string) => (id === face?.id ? face : undefined), ...(face ? { faceFor: () => face.id } : {}), footOf: () => undefined, isCurrentPane: () => front, onGone() {},
   })
   p.measure = () => ({ cols: 100, rows: 30 })
   const grid = (): void => { grids.push(`${p.term?.cols}x${p.term?.rows}`) }
@@ -100,6 +100,14 @@ describe('a terminal pane', () => {
     const { asked, grids } = await terminal(true)
     assert.deepEqual(asked, [{ t: 'attach', slotId: 's1', observe: true }, { t: 'detach', slotId: 's1' }])
     assert.deepEqual(grids, ['132x43', '90x20'], 'the pty\'s size, and its next one')
+  })
+
+  test('afar, with a face for every terminal, the face is what shows and the terminal is never made nor attached', async () => {
+    const mounted: string[] = []
+    const { asked, grids } = await terminal(true, true, { id: 'afar.shell', mount: (_host, id) => { mounted.push(id); return { focus() {}, dispose() { mounted.push('gone') } } } })
+    assert.deepEqual(mounted, ['s1', 'gone'])
+    assert.deepEqual(asked, [])
+    assert.deepEqual(grids, ['undefinedxundefined', 'undefinedxundefined'], 'no xterm')
   })
 
   test('afar it takes the keyboard on opening only when it is the pane in front: the front is what this screen keeps', async () => {
