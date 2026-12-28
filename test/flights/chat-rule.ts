@@ -1,8 +1,8 @@
 // The flight of the chat rules (#154): a tether of its own (own home and pipe, hidden window) and a made-up soul (a program with no
 // model, kept outside this repository) run with `--obey`: its turns go through the real queue of a being, and it does what the
 // person writes in a room. What is proved: how long what is said waits before its turn (also when it is killed), what it is told a
-// room offers, the files it sends, who commands a room (by the hands and on the screen), and that no being says it is human. One "yes"/"NO " line per check, and
-// photos of the window. It removes nothing: the test house stays and its path is printed. Its processes are ended by identity
+// room offers, the files it sends, who commands a room (by the hands and on the screen), that no being says it is human, and that a
+// pane in a desk given to the soul says it is limited. One "yes"/"NO " line per check, and photos of the window. It removes nothing: the test house stays and its path is printed. Its processes are ended by identity
 // (test/kill.ts). Its helpers are those of chat-hands.ts, which runs by itself and so lends none.
 //
 //   node test/flights/chat-rule.ts --soul <made-up-soul.mjs> [--out <folder>] [--no-build]
@@ -17,13 +17,15 @@ import { parseArgs } from 'node:util'
 import { crc32, deflateSync } from 'node:zlib'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
 import type { PaneSnapshot } from '../../extensions/channels/renderer/channel-pane.ts'
+import { limitReason } from '../../app/shared/limit-text.ts'
 import { BeingRegistry } from '../../src/daemon/beings/registry.ts'
 import { DaemonClient } from '../../src/daemon/client.ts'
+import { clickCtxItem } from '../e2e/ctx-menu-helpers.ts'
 import { killElectron } from '../e2e/electron.ts'
 import { claim, findProcesses, killOwned, killTestPtyd, type Owned } from '../kill.ts'
 import { pidAlive, sleep, tempHome, uniquePipe } from '../unit/daemon.basics.ts'
 
-type Hooks = { ext: { channels: { open(channelId: string, name?: string): void; view(channelId: string): PaneSnapshot | undefined } } }
+type Hooks = { createDesk(side: 'before' | 'after'): string; renameDesk(id: string, name: string): void; openSlot(id: string): void; ext: { channels: { open(channelId: string, name?: string): void; view(channelId: string): PaneSnapshot | undefined } } }
 declare const window: { __tether: Hooks }
 
 const { values: args } = parseArgs({
@@ -51,6 +53,10 @@ const out = resolve(args.out)
 const work = join(out, 'work')
 /** The folder whose files the soul may send. */
 const soulHome = join(work, 'home')
+/** The name the made-up soul says it has. */
+const SOUL_NAME = 'Soul de mentira'
+/** The agent of a pane: a program that waits. It ends in `--`, so the flags tetherd adds are not node's. */
+const PARKED = `"${process.execPath}" -e "setInterval(()=>{},1000)" --`
 
 let failed = 0
 function check(ok: unknown, what: string): boolean {
@@ -197,7 +203,7 @@ const cleanup = (): Promise<void> => ending ??= (async () => {
   if (!home) return
   await killTestPtyd(home).catch(() => [])
   const left: string[] = []
-  for (const [name, needle] of [['node.exe', home], ['node.exe', work], ['tether-ptyd.exe', home], ['tetherd.exe', home], ['electron.exe', home]] as const) {
+  for (const [name, needle] of [['node.exe', home], ['node.exe', work], ['tether-ptyd.exe', home], ['tetherd.exe', home], ['tether-soul.exe', home], ['electron.exe', home]] as const) {
     for (const p of await findProcesses({ name, cmdIncludes: needle }).catch(() => [])) { left.push(`${p.name} ${p.pid}`); await killOwned(p, { tree: true }).catch(() => undefined) }
   }
   for (const pid of seenPids) if (pidAlive(pid)) left.push(`pid ${pid} alive`)
@@ -220,7 +226,7 @@ async function flight(): Promise<void> {
   console.log(`test house (it stays): ${home}`)
   writeFileSync(join(home, 'settings.json'), JSON.stringify({
     trayNoticeShown: true,
-    extensions: { disabled: ['web-bridge', 'browser', 'for-agents', 'skills'], channels: { sendDelay: '0' } },
+    extensions: { enabled: ['soul'], disabled: ['web-bridge', 'browser', 'skills'], channels: { sendDelay: '0' } },
   }))
   const pipe = uniquePipe(home)
   const registry = new BeingRegistry(home, console.log)
@@ -228,7 +234,7 @@ async function flight(): Promise<void> {
   const { being, keyPath } = await registry.add('Voo', { desks: 'own', house: 'no' })
   const other = await registry.add('Outra', { desks: 'all', house: 'yes' })
   const third = await registry.add('Terceira', { desks: 'own', house: 'no' })
-  app = await _electron.launch({ executablePath: electronPath, args: [mainPath], env: { ...process.env as Record<string, string>, TETHER_HOME: home, TETHER_PIPE: pipe, TETHER_E2E_HIDDEN: '1' } })
+  app = await _electron.launch({ executablePath: electronPath, args: [mainPath], env: { ...process.env as Record<string, string>, TETHER_HOME: home, TETHER_PIPE: pipe, TETHER_E2E_HIDDEN: '1', TETHER_SOUL_CMD: PARKED } })
   const page: Page = await app.firstWindow()
   page.setDefaultTimeout(20_000)
   page.on('pageerror', e => console.error(`renderer error: ${e.stack}`))
@@ -247,7 +253,7 @@ async function flight(): Promise<void> {
   await ask('join', { channel: a, agent: other.being.id })
   check(true, `tether up (tetherd ${daemon.pid}), being ${being.id} in voo-a and voo-b`)
 
-  type Line = { seq: number; kind: string; from: { type?: string; id: string; role?: string }; body: string; files?: { name: string }[] }
+  type Line = { seq: number; kind: string; from: { type?: string; id: string; role?: string }; body: string; files?: { name: string }[]; deletedAt?: string }
   const said = async (channel: string): Promise<Line[]> => (await ask<{ lines: Line[] }>('history', { channel })).lines.filter(l => l.kind === 'message')
   const soulId = (): string => readFileSync(join(work, 'identity-id'), 'utf8').trim()
   const view = (channel: string): Promise<PaneSnapshot | undefined> => page.evaluate(i => window.__tether.ext.channels.view(i), channel)
@@ -454,11 +460,25 @@ async function flight(): Promise<void> {
     done('edits its own speech', edited, (await said(sideRoom)).some(l => l.seq === own.seq && l.body === 'Uma fala minha, corrigida.'))
     const pinned = await does('pin', { seq: own.seq })
     done('pins it', pinned, (await ask<{ pins: { seq: number }[] }>('pins', { channel: sideRoom })).pins.some(p => p.seq === own.seq))
+    const gone = await does('say', { text: 'Uma fala minha, por apagar.' })
+    const deleted = await does('delete', { seq: gone.seq, confirm: true })
+    const husk = (await said(sideRoom)).find(l => l.seq === gone.seq)
+    done('deletes one', deleted, husk?.deletedAt && husk.body === '')
+    const listed = await does('members', {})
+    const inRoom = (await ask<{ members: unknown[] }>('members', { channel: sideRoom })).members.length
+    done('lists who is in it', listed, listed.members?.length === inRoom && listed.members.some((m: Got) => m.id === soulId() && m.role === 'owner') && listed.members.some((m: Got) => m.name === 'Outra'))
 
     const poll = await does('poll', { question: 'Seguimos?', to: ['Outra'] })
     done('opens a poll', poll, poll.seq)
     const shut = await does('poll-close', { poll: poll.seq })
     done('closes it', shut, shut.poll === poll.seq)
+    const asked = await call('channels.poll', { canal: sideRoom, question: 'E você, segue?', to: [being.id] })
+    check(asked.data.seq, `Outra opens a poll that calls the soul${asked.error ? `: ${asked.error}` : ''}`)
+    await soulQuiet()
+    const vote = await does('vote', { poll: asked.data.seq, vote: '1' })
+    type Result = { result?: { tally: { option: number; voters: { id: string }[] }[] } }
+    const kept = (await ask<{ polls: (Result & { seq: number })[] }>('history', { channel: sideRoom })).polls.find(p => p.seq === asked.data.seq)
+    done('votes in it', vote, kept?.result?.tally.some(t => t.option === 1 && t.voters.some(v => v.id === being.id)))
     await soulQuiet()
 
     done('closes the room', await does('close', {}), (await roomNow(sideRoom)).closed)
@@ -497,6 +517,17 @@ async function flight(): Promise<void> {
     }
     const badge = (channel: string, row: string): Promise<string[]> => pane(channel).locator(`${row} .ch-nrole .ch-role`).allTextContents()
     const take = page.locator('dialog.ask[data-dialog="channels.take"]')
+    /** The speeches with "dono" or the crown: how many are drawn, and whose they are. `soul`: how many speeches the soul has there. */
+    const owned = async (channel: string): Promise<{ badges: number; crowns: number; of: string[]; soul: number }> => {
+      const rows = ((await view(channel))?.rows ?? []).filter(r => r.kind === 'say' || r.kind === 'poll')
+      const heads = pane(channel).locator('.ch-msgs .ch-who')
+      return {
+        badges: await heads.locator('.ch-role', { hasText: /^dono$/ }).count(), crowns: await heads.locator('.ch-em.crown').count(),
+        of: rows.filter(r => r.role === 'dono' || r.crown).map(r => r.name ?? ''), soul: rows.filter(r => r.name === SOUL_NAME).length,
+      }
+    }
+    /** Every speech of the soul wears them, and no other. */
+    const soulWears = (o: Awaited<ReturnType<typeof owned>>): boolean => o.soul > 0 && o.of.length === o.soul && o.of.every(name => name === SOUL_NAME) && o.badges > 0 && o.crowns === o.badges
 
     await photo(soulRoom, 'voo-alma', '3b-room-of-another')
     await column(soulRoom)
@@ -511,6 +542,8 @@ async function flight(): Promise<void> {
     check(speech.length > 0 && !speech.includes('channels.pin') && !speech.includes('channels.unpin'), `the menu of another's speech: ${speech.join(' ')}`)
     const soulRow = `.ch-mrow[data-member="${being.id}"]`
     check((await badge(soulRoom, '.ch-mrow.ch-me')).length === 0 && (await badge(soulRoom, soulRow)).includes('dono'), 'the badge "dono" is on the soul, none on her')
+    const speeches = await owned(soulRoom)
+    check(soulWears(speeches), `"dono" and the crown are on the soul's speeches: ${short(speeches)}`)
     await page.screenshot({ path: join(out, '3b-room-of-another.png') })
 
     try {
@@ -529,6 +562,8 @@ async function flight(): Promise<void> {
       await menuShut()
       check(!now.includes('channels.take') && ['join', 'mute', 'remove', 'rename', 'give', 'close'].every(id => now.includes(`channels.${id}`)), `the room's menu: ${now.join(' ')}`)
       check((await badge(soulRoom, '.ch-mrow.ch-me')).includes('dono') && !(await badge(soulRoom, soulRow)).includes('dono'), 'the badge "dono" is on her')
+      const taken = await owned(soulRoom)
+      check(taken.soul > 0 && taken.badges === 0 && taken.crowns === 0 && taken.of.length === 0, `no speech has "dono" or the crown now: ${short(taken)}`)
       await page.screenshot({ path: join(out, '3c-taken-on-the-screen.png') })
     } finally {
       // Back to the soul, for the next step to take it by request.
@@ -537,6 +572,8 @@ async function flight(): Promise<void> {
     await pane(soulRoom).locator('.ch-take').waitFor()
     const again = await drawn(soulRoom)
     check(again.length === 0, `given back to the soul with the pane open, the gestures leave it: ${again.join(' ') || 'none'}`)
+    const back = await owned(soulRoom)
+    check(soulWears(back), `and its speeches have "dono" and the crown again: ${short(back)}`)
 
     // A closed room of another, by the menu: it stays closed until she reopens it.
     if (!sideRoom || (await roomNow(sideRoom)).owner?.id !== other.being.id) {
@@ -589,6 +626,43 @@ async function flight(): Promise<void> {
     check(/pessoa dona/.test(why) && !/outro usuário/.test(why), `refused: ${why || 'NOT refused'}`)
     const r = await tried.call('run', { id: 'users.list', input: {} })
     check(!JSON.stringify(r).includes('ninguem-ainda'), 'and nobody has that identity')
+  })
+
+  // The last one: a desk with an owner has a room of its own, which the other steps do without.
+  await step('12. a pane in a desk given to the soul says it is limited, until the person takes the desk back', async () => {
+    const slotId = (await client!.request({ t: 'create', kind: 'soul', cwd: soulHome, name: 'Guia do voo', start: true })).slot!.slotId
+    try {
+      const desk = await page.evaluate(() => { const id = window.__tether.createDesk('after'); window.__tether.renameDesk(id, 'voo-mesa'); return id })
+      const tab = page.locator(`.tether-tab[data-slot="${slotId}"]`)
+      await until('the pane in the desk', 20_000, async () => { await page.evaluate(i => window.__tether.openSlot(i), slotId); return tab.count() })
+      await tab.click({ button: 'right' })
+      await clickCtxItem(page, 'Mostrar barra de status')
+      const panel = page.locator(`.panel[data-slot-id="${slotId}"]`)
+      await panel.locator('.status-bar').waitFor()
+      const sign = panel.locator('.status-bar .ext-head-item')
+      check(await sign.count() === 0, 'in a desk of hers the header says nothing')
+
+      /** The person gives the desk, as her app does; with no `to`, she takes it back. */
+      const giveDesk = (to?: string): Promise<unknown> => client!.request({ t: 'object-set', ext: 'for-agents', kind: 'desk', objectId: desk, key: 'owner', ...(to !== undefined ? { value: { owner: to, since: new Date().toISOString(), givenBy: 'user' } } : {}) })
+      const limited = async (): Promise<unknown> => (await client!.request({ t: 'list' })).slots!.find(s => s.slotId === slotId)?.limited
+      await giveDesk(being.id)
+      await until('the limit in the state of the pane', 20_000, limited)
+      await sign.filter({ hasText: 'limitada' }).waitFor()
+      const why = limitReason({ by: 'desk', owner: being.id, name: SOUL_NAME })
+      const tip = await sign.getAttribute('title') ?? ''
+      check(tip.endsWith(why), `the header says "${await sign.locator('.tx').innerText()}", with the tip "${tip}"`)
+      await sleep(500)
+      await page.screenshot({ path: join(out, '5-limited.png') })
+
+      await giveDesk()
+      await until('the end of the limit in the state of the pane', 20_000, async () => !await limited())
+      await sign.waitFor({ state: 'detached' })
+      check(true, 'she takes the desk, and the sign is gone')
+      await sleep(500)
+      await page.screenshot({ path: join(out, '6-not-limited.png') })
+    } finally {
+      await client!.request({ t: 'forget', slotId })
+    }
   })
 }
 
