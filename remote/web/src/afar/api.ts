@@ -4,8 +4,8 @@
 // it again whatever a page sends.
 import { NO_DAEMON, type ConnectionState, type RequestBody, type TetherApi } from '../../../../app/shared/api.ts'
 import type { Event as DaemonEvent, Reply } from '../../../../src/daemon/protocol.ts'
-import { AFAR_EVT, askOf } from '../../../../src/remote/afar/index.ts'
-import { opByName, RES_STATUS } from '../../../../src/remote/index.ts'
+import { askOf } from '../../../../src/remote/afar/index.ts'
+import { EVT, opByName, RES_STATUS } from '../../../../src/remote/index.ts'
 import { deviceApi, type DeviceOptions } from './device.ts'
 import { houseFamily } from './house.ts'
 import { itemsFamily } from './items.ts'
@@ -40,7 +40,12 @@ export interface AfarApi {
 /** How many requests are on the wire at once: the house takes 16 a session, and the other screens' share stays free. */
 const IN_FLIGHT = 8
 const NOT_YET = 'Isto ainda não funciona de longe.'
-const EVENT_NAMES: ReadonlyMap<number, string> = new Map(Object.values(AFAR_EVT).map((l) => [l.code, l.name]))
+/** Why the house said no, where the code alone would leave the person guessing. */
+const REFUSED: Readonly<Record<string, string>> = {
+  'not-implemented': NOT_YET, 'busy': 'A casa está ocupada. Tente de novo em instantes.', 'slow-down': 'Muitos pedidos de uma vez. Espere um instante.',
+  'timeout': 'A casa ainda não confirmou. Confira antes de repetir.', 'extension-off': 'Esta parte está desligada no computador.',
+}
+const EVENT_NAMES: ReadonlyMap<number, string> = new Map(Object.values(EVT).map((l) => [l.code, l.name]))
 
 export function afarApi(o: AfarScreenOptions): AfarApi {
   let session: AfarSession | undefined
@@ -96,7 +101,7 @@ export function afarApi(o: AfarScreenOptions): AfarApi {
       return { t: 'ok', id: 0, result: await ext[name]!((b.args ?? {}) as AskBody) } as Reply
     } catch (e) {
       if (e instanceof Away) return refuse('bad-request', NO_DAEMON)
-      if (e instanceof Refused) return refuse(e.code, e.code === 'not-implemented' ? NOT_YET : 'A casa recusou o pedido.')
+      if (e instanceof Refused) return refuse(e.code, REFUSED[e.code] ?? 'A casa recusou o pedido.')
       throw e
     }
   }

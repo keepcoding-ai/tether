@@ -797,16 +797,14 @@ export function registerDirect(api: DirectApi & Pick<TetherDaemon, 'requests' | 
       return service.keys(slotArg(x), typeof x.id === 'string' ? x.id : undefined, x.key, x.text)
     }),
     api.requests.handle(DIRECT_REQUEST.reply, (a, ctx) => {
-      if (ctx.client !== 'app') throw new DoorError('app-only', 'responder as perguntas pelo Direto só no app')
+      personOnly(ctx)
       const x = argsOf(a)
       return service.reply(slotArg(x), x.ask, x.answers)
     }),
-    // The app only: the device's Direto has no such gesture yet (no pair in src/remoted/reach.ts).
     api.requests.handle(DIRECT_REQUEST.interrupt, (a, ctx) => {
-      if (ctx.client !== 'app') throw new DoorError('app-only', 'interromper pelo Direto só no app')
+      personOnly(ctx)
       return service.interrupt(slotArg(argsOf(a)))
     }),
-    // The person only; no pair in src/remoted/reach.ts yet, so in practice the app.
     api.requests.handle(DIRECT_REQUEST.controls, (a, ctx) => { personOnly(ctx); return service.controls(slotArg(argsOf(a))) }),
     api.requests.handle(DIRECT_REQUEST.control, (a, ctx) => {
       personOnly(ctx)

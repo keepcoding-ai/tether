@@ -2,7 +2,8 @@
 // here as it runs on the PC and asks `window.tether` for things; a family turns the asks that are its own into the lines it
 // has, and what the house tells back into the events the renderer knows. An ask with no line never gets here (./api.ts).
 import type { Event as DaemonEvent, Reply } from '../../../../src/daemon/protocol.ts'
-import type { AFAR_EVT, AfarOp } from '../../../../src/remote/afar/index.ts'
+import type { AFAR_EVT } from '../../../../src/remote/afar/index.ts'
+import type { OpName } from '../../../../src/remote/scopes.ts'
 import type { TetherApi } from '../../../../app/shared/api.ts'
 
 export type AfarEvtName = (typeof AFAR_EVT)[keyof typeof AFAR_EVT]['name']
@@ -19,8 +20,8 @@ export class Away extends Error { constructor() { super('away'); this.name = 'Aw
 
 /** What a family may use. */
 export interface AfarWire {
-  /** One request of a line: the body of the answer. Throws Refused or Away. */
-  call(op: AfarOp, body?: AskBody): Promise<Record<string, unknown>>
+  /** One request of a line, of this screen's or of the ones it shares with the others: the body of the answer. Throws Refused or Away. */
+  call(op: OpName, body?: AskBody): Promise<Record<string, unknown>>
   /** Something the renderer hears as an event of tetherd. */
   emit(e: DaemonEvent): void
 }
@@ -42,7 +43,7 @@ export interface DeviceFamily<A extends Partial<TetherApi> = Partial<TetherApi>>
 const PAGES_MAX = 64
 
 /** Every page of a line, one after the other: each names where the one before ended. */
-export async function pages(wire: AfarWire, op: AfarOp, body: AskBody, take: (page: Record<string, unknown>) => string | undefined): Promise<void> {
+export async function pages(wire: AfarWire, op: OpName, body: AskBody, take: (page: Record<string, unknown>) => string | undefined): Promise<void> {
   let after: string | undefined
   for (let i = 0; i < PAGES_MAX; i++) {
     const page: Record<string, unknown> = await wire.call(op, { ...body, ...(after !== undefined ? { after } : {}) })

@@ -8,6 +8,7 @@
 // `createMarks` wires it to the daemon's `line` events and to the app's seal and emblem.
 // Memory: one small map per channel, at most MAX_HELD entries; reconciled once from the newest page of each open channel.
 import type { AttentionHandle, Disposable, TetherUi } from '../../../app/renderer/ext-api.ts'
+import { isAfar } from '../../../app/renderer/afar.ts'
 import type { LineEvent, PollEvent, ReactionEvent } from '../daemon/fanout.ts'
 import type { ChannelSummary } from '../daemon/requests.ts'
 import { ASK_EMOJIS, reactionKey, type Ask } from '../rules.ts'
@@ -141,7 +142,7 @@ export function createMarks(ui: TetherUi, deps: MarksDeps): Marks {
 
   const reconcile = async (c: ChannelSummary): Promise<void> => {
     try {
-      const page = await ui.daemon.request<HistoryPage>('history', { channel: c.id, limit: RECONCILE_PAGE })
+      const page = await ui.daemon.request<HistoryPage>('history', { channel: c.id, limit: RECONCILE_PAGE, ...(isAfar() ? { brief: true } : {}) })
       known.add(c.id)
       sent.set(c.id, Math.max(sent.get(c.id) ?? 0, c.seenByUser))
       if (board.load(c.id, page.lines, c.seenByUser, moderator())) schedule(c.id)
@@ -210,6 +211,8 @@ export function createMarks(ui: TetherUi, deps: MarksDeps): Marks {
     ui.daemon.onEvent<ReactionEvent>('reaction', onReaction),
     ui.daemon.onEvent<PollEvent>('poll', onPoll),
     ui.daemon.onEvent('channel', syncSoon),
+    // A device loses its connection all the time, and what was said meanwhile with it: every channel is looked at again.
+    ...(isAfar() && ui.daemon.onConnected ? [ui.daemon.onConnected(() => { known.clear(); syncSoon() })] : []),
     { dispose: () => { disposed = true; startRetry.dispose(); if (syncTimer) clearTimeout(syncTimer); for (const h of seals.values()) h.resolve(); seals.clear(); listeners.clear(); askListeners.clear() } },
   ]
   void sync()
