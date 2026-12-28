@@ -1,6 +1,6 @@
 // The family `items` of the screen afar: the issues, the boards and the efforts. ./kinds.ts says what a family is, ./house.ts is the one to read as a
 // model; the portal's half is src/remoted/afar/items.ts, the device's remote/web/src/afar/items.ts. The lines this family already
-// has in ../scopes.ts serve it as they are; a line made for it is added here, its codes from 0x0b00 on (RANGE_SCOPES).
+// has in ../scopes.ts serve it as they are; a line made for it is added here, named `items.…`, its codes from 0x0b00 on (RANGE_SCOPES).
 import type { EvtLine, OpRule } from '../scopes.ts'
 import { all, never, pending, type Asks } from './kinds.ts'
 

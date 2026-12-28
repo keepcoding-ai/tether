@@ -60,7 +60,7 @@ export async function afarFiles({ origin }) {
   const css = await build({
     ...common, entryNames: 'screen', assetNames: '[name]-[hash]', loader: ASSETS,
     // An address already resolved by the script's bundle (Monaco's icon font) stays as it is.
-    external: ['./*-????????.ttf'],
+    external: ['./codicon-*'],
     stdin: { contents: links.map((l) => `@import ${JSON.stringify(l)};`).join('\n'), loader: 'css', resolveDir: pageDir, sourcefile: 'screen.css' },
     plugins: [{ name: 'made-sheets', setup(b) {
       b.onResolve({ filter: /^\.\.\/dist\// }, (a) => ({ path: a.path, namespace: 'made' }))

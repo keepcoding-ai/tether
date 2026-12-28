@@ -113,7 +113,14 @@ test('the app\'s own screen over the real relay: the desks of the house, live, l
   }
   await same('the desks of the PC')
   assert.ok((await desksShown(afar)).some(d => d.name === DESKS.channel && d.panes.length === 1))
-  await screenshot(afar, shots, 'relay-1-desks')
+  for (const width of [390, 1024, 1440]) {
+    await afar.setViewportSize({ width, height: width === 390 ? 844 : 900 })
+    for (const d of await desksShown(afar)) {
+      await t(afar, 'switchDesk', d.id)
+      await afar.waitForTimeout(400)
+      await screenshot(afar, shots, `relay-${width}-${d.name.replaceAll(' ', '-')}`)
+    }
+  }
 
   // Live: born, renamed, a pane that moves, closed.
   const born = await t<string>(pc, 'createDesk', 'after')

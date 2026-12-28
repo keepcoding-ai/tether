@@ -1,6 +1,6 @@
 // The family `notes` of the screen afar: the notes, the bell, the drawers and the Bancada. ./kinds.ts says what a family is, ./house.ts is the one to read as a
 // model; the portal's half is src/remoted/afar/notes.ts, the device's remote/web/src/afar/notes.ts. The lines this family already
-// has in ../scopes.ts serve it as they are; a line made for it is added here, its codes from 0x0c00 on (RANGE_SCOPES).
+// has in ../scopes.ts serve it as they are; a line made for it is added here, named `notes.…`, its codes from 0x0c00 on (RANGE_SCOPES).
 import type { EvtLine, OpRule } from '../scopes.ts'
 import { all, never, pending, type Asks } from './kinds.ts'
 

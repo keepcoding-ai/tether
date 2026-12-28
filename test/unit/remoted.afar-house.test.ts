@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import { after, before, describe, test } from 'node:test'
 import type { DeskMap, SlotState } from '../../src/daemon/protocol.ts'
 import { HOUSE_CODES, HOUSE_EVT } from '../../src/remote/afar/house.ts'
-import { opByCode, RES_STATUS, toHex } from '../../src/remote/index.ts'
+import { opByCode, OPS, RES_STATUS, toHex } from '../../src/remote/index.ts'
 import { pipeActs } from '../../src/remoted/acts.ts'
 import { Changes, parts } from '../../src/remoted/afar/kinds.ts'
 import { AttentionView } from '../../src/remoted/attention.ts'
@@ -49,6 +49,14 @@ const clean = (what: string, v: unknown): void => {
 }
 
 describe('the family house of the screen afar', () => {
+  test('its lines: code, scope, presence, gesture and whether they change state', () => {
+    assert.deepEqual(OPS.filter((l) => l.code >>> 8 === 0x09).map((l) => [l.code, l.name, l.scope, l.presence, l.gesture, l.mutates]), [
+      ...['slots', 'desks', 'names', 'objects', 'pause', 'habits', 'extensions', 'profiles'].map((n, i) => [0x0900 + i, `house.${n}`, 'regency:read', 'unlocked', false, false]),
+      [0x0910, 'house.seen', 'attention', 'unlocked', false, true],
+      [0x0911, 'house.unseen', 'attention', 'unlocked', true, true],
+    ])
+  })
+
   let bench: HouseBench
   let s: DeviceSession
   const attention = new AttentionView()

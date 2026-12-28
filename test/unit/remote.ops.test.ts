@@ -19,9 +19,25 @@ const code = (fn: () => unknown): string => {
   return 'no-error'
 }
 
+/** The lines of the app's own screen afar (src/remote/afar/), from 0x0900 on: a range per family, each fixed in the family's own test (remoted.afar-<family>). */
+const AFAR = OPS.filter(l => l.code >= 0x0900)
+const V1 = OPS.filter(l => l.code < 0x0900)
+
 describe('remote operations registry', () => {
+  test('the lines of the screen afar: each in its family\'s range and name, behind the unlock; what changes state is an act', () => {
+    const family: Record<number, RegExp> = { 0x09: /^house\./, 0x0a: /^talk\./, 0x0b: /^items\./, 0x0c: /^notes\./ }
+    for (const l of AFAR) {
+      assert.match(l.name, family[l.code >>> 8] ?? /^$/, l.name)
+      assert.ok(l.presence !== 'none' && l.presence !== 'fresh-pair', `${l.name}: a screen locked reads and does nothing`)
+      assert.notEqual(l.scope, 'session', l.name)
+      if (l.gesture) assert.equal(l.mutates, true, `${l.name}: a gesture changes state`)
+    }
+    assert.equal(new Set(OPS.map(l => l.code)).size, OPS.length)
+    assert.equal(new Set(OPS.map(l => l.name)).size, OPS.length)
+  })
+
   test('the lines fixed in v1: code, scope, presence, gesture and whether they change state', () => {
-    const table = OPS.map(l => [l.code, l.name, l.scope, l.presence, l.gesture, l.mutates])
+    const table = V1.map(l => [l.code, l.name, l.scope, l.presence, l.gesture, l.mutates])
     assert.deepEqual(table, [
       [0x0001, 'session.info', 'session', 'none', false, false],
       [0x0002, 'admit.renew', 'session', 'none', false, true],
@@ -153,7 +169,7 @@ describe('remote operations registry', () => {
     assert.equal(opByName('ext-request'), undefined, 'there is no tunnel operation')
     assert.equal(new Set(OPS.map(l => l.code)).size, OPS.length)
     assert.equal(new Set(OPS.map(l => l.name)).size, OPS.length)
-    for (const l of OPS) {
+    for (const l of V1) {
       assert.ok(Number.isInteger(l.code) && l.code > 0 && l.code <= 0xffff, l.name)
       const family = l.code >>> 8
       if (family === 4) assert.ok(l.scope.startsWith('manage:'), l.name)
@@ -172,7 +188,7 @@ describe('remote operations registry', () => {
   })
 
   test('only lines triggered by the person are gestures; the one exception to E-8 is declared on its line', () => {
-    assert.deepEqual(OPS.filter(l => l.gesture).map(l => l.name), [
+    assert.deepEqual(V1.filter(l => l.gesture).map(l => l.name), [
       'uv.assert', 'uv.register', 'device.revoke-self', 'session.lock', 'attention.push-on', 'attention.push-off', 'channels.say', 'channels.react', 'channels.vote', 'channels.poll', 'channels.upload-cancel',
       'channels.create', 'channels.join', 'channels.remove', 'channels.mute', 'channels.unmute', 'channels.close', 'channels.reopen', 'channels.poll-close', 'channels.star', 'channels.rename', 'channels.give',
       'agents.stop', 'agents.start', 'agents.restart', 'agents.rename', 'agents.forget', 'ronda.set', 'ronda.off',
@@ -339,14 +355,15 @@ describe('remote strict DER signature (E-13)', () => {
 })
 
 describe('remote module purity', () => {
-  const sources = readdirSync(REMOTE_DIR).filter(f => f.endsWith('.ts'))
+  const sources = [...readdirSync(REMOTE_DIR), ...readdirSync(join(REMOTE_DIR, 'afar')).map(f => `afar/${f}`)].filter(f => f.endsWith('.ts'))
 
   test('no file of src/remote imports node:*, touches Buffer, process or the DOM, or awaits at the top level', () => {
     assert.ok(sources.includes('index.ts') && sources.length >= 14)
     for (const file of sources) {
       const src = readFileSync(join(REMOTE_DIR, file), 'utf8')
-      const imports = [...src.matchAll(/from\s+'([^']+)'/g)].map(m => m[1]!)
-      for (const spec of imports) assert.match(spec, /^\.\/[a-z-]+\.ts$/, `${file} imports ${spec}`)
+      // A type is erased: only the families of the screen afar name tetherd's shapes, and only as types.
+      const imports = [...(file.startsWith('afar/') ? src.replace(/^import type .*$/gm, '') : src).matchAll(/from\s+'([^']+)'/g)].map(m => m[1]!)
+      for (const spec of imports) assert.match(spec, file.startsWith('afar/') ? /^\.\.?\/[a-z-]+\.ts$|^\.\.\/\.\.\/\.\.\/app\/shared\/pane-shows\.ts$/ : /^\.\/(?:afar\/index|[a-z-]+)\.ts$/, `${file} imports ${spec}`)
       assert.equal(/\bimport\s*\(/.test(src), false, `${file}: dynamic import`)
       const codeOnly = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')
       for (const banned of [/\bBuffer\b/, /\bprocess\./, /\brequire\s*\(/, /\bdocument\./, /\bwindow\./, /\bnavigator\./, /\blocalStorage\b/, /\bindexedDB\b/, /\bsetTimeout\b/, /\bsetInterval\b/, /\bDate\.now\b/, /\bnew Date\b/, /\bWebSocket\b/, /\bfetch\s*\(/])

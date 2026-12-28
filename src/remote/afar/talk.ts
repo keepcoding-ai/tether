@@ -1,6 +1,6 @@
 // The family `talk` of the screen afar: the channels and the Direto. ./kinds.ts says what a family is, ./house.ts is the one to read as a
 // model; the portal's half is src/remoted/afar/talk.ts, the device's remote/web/src/afar/talk.ts. The lines this family already
-// has in ../scopes.ts serve it as they are; a line made for it is added here, its codes from 0x0a00 on (RANGE_SCOPES).
+// has in ../scopes.ts serve it as they are; a line made for it is added here, named `talk.…`, its codes from 0x0a00 on (RANGE_SCOPES).
 import type { EvtLine, OpRule } from '../scopes.ts'
 import { all, pending, type Asks } from './kinds.ts'
 
