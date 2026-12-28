@@ -134,8 +134,9 @@ export function itemsArgs(op: ItemsOp, body: Body): Args | 'bad-request' {
       const issue = issueRef(body.issue)
       if (issue === undefined) return bad
       const out: Args = { issue }
-      const { title, description, tags } = body
+      const { title, vision, description, tags } = body
       if (title !== undefined) { if (!oneLineText(title, ITEMS_TITLE_MAX)) return bad; out.title = title }
+      if (vision !== undefined) { if (typeof vision !== 'string' || vision.length > ITEMS_DESCRIPTION_MAX) return bad; out.vision = vision }
       if (description !== undefined) { if (typeof description !== 'string' || description.length > ITEMS_DESCRIPTION_MAX) return bad; out.description = description }
       if (tags !== undefined) {
         if (!Array.isArray(tags) || tags.length > ITEMS_TAGS_MAX || !tags.every((t) => oneLineText(t, TAG_MAX))) return bad
@@ -147,8 +148,10 @@ export function itemsArgs(op: ItemsOp, body: Body): Args | 'bad-request' {
     case 'issues.resolve': {
       const issue = issueRef(body.issue)
       if (issue === undefined || !(typeof body.item === 'string' && /^q[1-9]\d*$/.test(body.item))) return bad
-      if (!someText(body.answer, ITEMS_TEXT_MAX)) return bad
-      return { issue, item: body.item, answer: body.answer }
+      // `reopen` alone opens the question again; with an answer, it is answered again in one write.
+      if (body.reopen !== undefined && body.reopen !== true) return bad
+      if (body.answer === undefined ? !body.reopen : !someText(body.answer, ITEMS_TEXT_MAX)) return bad
+      return { issue, item: body.item, ...(body.answer !== undefined ? { answer: body.answer } : {}), ...(body.reopen ? { reopen: true } : {}) }
     }
     case 'issues.approve': {
       const issue = issueRef(body.issue)

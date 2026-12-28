@@ -140,6 +140,8 @@ export const MANAGE_ERROR_CODES = MANAGE_ERROR_CODES_LIST
 export const ITEMS_NOT_FOUND_CODES = ['no-issue', 'no-item', 'no-board', 'no-effort', 'no-decision', 'no-pane', 'no-file'] as const
 export const ITEMS_ERROR_CODES = [
   ...ITEMS_NOT_FOUND_CODES, 'bad-state', 'settled', 'already-answered', 'not-answered', 'decision-changed', 'bad-answer', 'empty-text', 'long-text', 'not-to',
+  // The screen afar (./afar/items.ts): an act on what is not there any more, or changed since it was read.
+  'vision-changed-again', 'other-file', 'no-attachment', 'unknown-agent', 'broken-file', 'no-channel', 'too-many',
   // A note from afar (extensions/note/daemon.ts): the file changed since the `base` the device read; the pane is no note nor
   // preview. A preview written to is `read-only` and a file over the ceiling `too-large`, codes of the list already.
   'conflict', 'wrong-type',

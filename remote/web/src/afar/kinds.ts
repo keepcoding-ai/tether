@@ -3,6 +3,7 @@
 // has, and what the house tells back into the events the renderer knows. An ask with no line never gets here (./api.ts).
 import type { Event as DaemonEvent, Reply } from '../../../../src/daemon/protocol.ts'
 import type { AFAR_EVT, AfarOp } from '../../../../src/remote/afar/index.ts'
+import type { OpName } from '../../../../src/remote/index.ts'
 import type { TetherApi } from '../../../../app/shared/api.ts'
 
 export type AfarEvtName = (typeof AFAR_EVT)[keyof typeof AFAR_EVT]['name']
@@ -12,7 +13,9 @@ export type AskBody = Readonly<Record<string, unknown>>
 /** The house refused, or could not be reached: `code` is its word (src/remote/projection.ts ERROR_CODES). */
 export class Refused extends Error {
   readonly code: string
-  constructor(code: string) { super(code); this.name = 'Refused'; this.code = code }
+  /** Why, in the person's words; absent: only that the house refused. */
+  readonly words: string | undefined
+  constructor(code: string, words?: string) { super(code); this.name = 'Refused'; this.code = code; this.words = words }
 }
 /** The session is gone, or locked: what asked asks again when it is back. */
 export class Away extends Error { constructor() { super('away'); this.name = 'Away' } }
@@ -20,7 +23,7 @@ export class Away extends Error { constructor() { super('away'); this.name = 'Aw
 /** What a family may use. */
 export interface AfarWire {
   /** One request of a line: the body of the answer. Throws Refused or Away. */
-  call(op: AfarOp, body?: AskBody): Promise<Record<string, unknown>>
+  call(op: OpName, body?: AskBody): Promise<Record<string, unknown>>
   /** Something the renderer hears as an event of tetherd. */
   emit(e: DaemonEvent): void
 }
