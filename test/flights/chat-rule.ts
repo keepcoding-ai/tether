@@ -13,7 +13,7 @@
 // For the person to see and click by herself: the same house, in a window on her screen, with a room of the soul, a room of hers and a
 // desk given to the soul. It proves nothing and stays up until she closes the window (or Ctrl+C); what it says is for her, in
 // Portuguese, and the rest goes to <out>/prova.log. It builds the app only when app/dist is old. `--hidden`: no window, a photo of each
-// of the three, and it ends.
+// of the three, of the soul's card and of hers, and it ends.
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
@@ -21,7 +21,7 @@ import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { crc32, deflateSync } from 'node:zlib'
-import { _electron, type ElectronApplication, type Page } from 'playwright-core'
+import { _electron, type ElectronApplication, type Locator, type Page } from 'playwright-core'
 import type { PaneSnapshot } from '../../extensions/channels/renderer/channel-pane.ts'
 import { limitReason } from '../../app/shared/limit-text.ts'
 import { BeingRegistry } from '../../src/daemon/beings/registry.ts'
@@ -280,6 +280,11 @@ async function show(page: Page, ask: Ask, soulKey: string, soulBeing: string, ot
     if (r.isError || !got?.ok) throw new Error(`${id}: ${got?.message ?? r.content?.[0]?.text ?? 'recusado'}`)
     return got.output?.data ?? {}
   }
+  // Each writes its own card; the person's stays empty, for her to write.
+  const soulBio = 'Cuido da mudança do escritório e aviso quando algo atrasa. Gosto de listas curtas e de caixas bem etiquetadas.'
+  await run(soulHand, 'users.card', { set: { avatar: '📦', bio: soulBio, papel: 'Organizador da mudança' } })
+  await run(otherHand, 'users.card', { set: { avatar: 'O', bio: 'Faço o inventário dos móveis.', papel: 'Inventário' } })
+
   const soulRoom = (await run(soulHand, 'channels.create', { name: 'sala-do-soul' })).channel.id as string
   await run(soulHand, 'channels.join', { canal: soulRoom, agent: otherBeing })
   await run(soulHand, 'channels.say', { canal: soulRoom, text: 'Bom dia! Abri esta sala para cuidarmos da mudança do escritório.' })
@@ -323,13 +328,27 @@ async function show(page: Page, ask: Ask, soulKey: string, soulBeing: string, ot
   await photo('2-sala-sua')
   await room(soulRoom, 'sala-do-soul', '.ch-mrow.ch-me .ch-take')
   await photo('1-sala-do-soul')
-  if (args.hidden) return
+  if (args.hidden) {
+    const card = page.locator('dialog[data-dialog="channels.user-card"]')
+    /** Opens the card of a row of the members by its name, and takes its photo once `there` is in it. */
+    const cardPhoto = async (row: string, there: Locator, file: string): Promise<void> => {
+      await page.locator(`.ch-pane[data-channel="${soulRoom}"] ${row} .ch-cardname`).first().click()
+      await there.waitFor()
+      await photo(file)
+      await page.keyboard.press('Escape')
+      await card.waitFor({ state: 'detached' })
+    }
+    await cardPhoto(`.ch-mrow[data-member="${soulBeing}"]`, card.locator('.uc-bio', { hasText: soulBio }), '4-cartao-do-soul')
+    await cardPhoto('.ch-mrow.ch-me', card.locator('.uc-edit', { hasText: 'Editar' }), '5-cartao-dela')
+    return
+  }
 
   console.log(`
 Pronto. É uma casa de prova, separada do seu tether.
 1. #sala-do-soul, à frente: o dono é o soul. Nos membros, na linha "Você", clique em "Tornar-me dono deste canal".
 2. #sala-sua, na guia ao lado: o canal é seu, e os botões de moderar já aparecem em cada membro. Compare.
 3. Mesa "mesa-do-soul", no alto: na barra de status da guia se lê "${LIMITED}". Passe o mouse para ver o motivo.
+4. Clique no nome do soul para ver o cartão dele, e em "Você" para ver e editar o seu (é o desta casa de prova: o que você escrever ali não vai para o seu tether).
 Escreva numa sala e o soul responde. Feche a janela para terminar (ou Ctrl+C aqui).
 `)
   await windowClosed(page)
