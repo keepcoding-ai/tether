@@ -251,7 +251,7 @@ export const OP_TABLE = {
   // The bodies are checked field by field by src/remote/talk.ts before the pipe. A speech's `files` are the indexes of
   // the files uploaded under its own actId (`channels.upload`, step 4.3): the portal gives tetherd their paths, never the device.
   // A speech, to every member of the channel (`to`: the names it is addressed to, an address, not a filter).
-  'channels.say': { scope: 'channels', presence: 'unlocked', mutates: true, gesture: true, body: ['channel', 'text', 'to', 'files'], pipe: ['ext-request'] },
+  'channels.say': { scope: 'channels', presence: 'unlocked', mutates: true, gesture: true, body: ['channel', 'text', 'to', 'files', 'reply', 'audRev'], pipe: ['ext-request'] },
   // A reaction on one message, added or (`remove: true`) taken back: explicit, so a repeat changes nothing.
   'channels.react': { scope: 'channels', presence: 'unlocked', mutates: true, gesture: true, body: ['channel', 'seq', 'reaction', 'remove'], pipe: ['ext-request'] },
   // The person's vote on a poll that calls her, by the option's number.

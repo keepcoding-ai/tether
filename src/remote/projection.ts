@@ -18,7 +18,7 @@ import { ISSUE_STAGES, NOTE_BASE_RE, NOTE_FILE_MAX, NOTE_PANE_RE, NOTE_PANE_TYPE
 import { PRESENCE, type Presence } from './constants.ts'
 import { sanitizeDeclaredName } from './content.ts'
 import { AFAR_EVENTS, AFAR_RESULTS } from './afar/index.ts'
-import { arr, ID_RE, int, iso, label, name64, oneOf, opt, pathsOut, rec, text } from './clean.ts'
+import { arr, ID_RE, int, iso, label, multiline, name64, oneOf, opt, pathsOut, rec, text } from './clean.ts'
 import { DIRECT_ASK_RE } from './direct.ts'
 import { knownScopes, type EvtName, type OpName, type ScopeFamily } from './scopes.ts'
 import { noticeTag, PUSH_BODIES, PUSH_TITLE, type PushKind, type PushNotice } from './webpush.ts'
@@ -29,7 +29,7 @@ export const POLL_QUESTION_MAX = 2000
 export const POLL_OPTION_MAX = 300
 export const POLL_REASON_MAX = 1000
 
-export { pathsOut }
+export { multiline, pathsOut }
 
 // ---- shapes a device receives ------------------------------------------------------------------------------------
 
@@ -372,13 +372,6 @@ export const SEAL_LINE_MAX = 160
 const SIG_RE = /^[0-9a-f]{16}$/
 const MIME_RE = /^[\w.+-]{1,64}\/[\w.+-]{1,64}$/
 const CTRL_RE = /[\p{Cc}\p{Cf}\s]/u
-const BODY_CTRL_RE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g
-/** Bidi marks, embeddings, overrides and isolates, and the zero-width characters (RR3 gate O-3, Trojan Source). */
-const FORMAT_RE = /[؜​‌‎‏‪-‮⁠-⁤⁦-⁩﻿]/g
-/** A zero-width joiner that does not join two emoji: an emoji sequence (👩‍💻) keeps its joiner, a word loses it. */
-const LONE_ZWJ_RE = /(?<![\p{Extended_Pictographic}\p{Emoji_Modifier}️])‍|‍(?!\p{Extended_Pictographic})/gu
-/** Text of many lines (a line's body, an emoji): no controls but the line breaks, no bidi, no zero-width but an emoji's joiner. */
-export const multiline = (s: string): string => s.replace(BODY_CTRL_RE, '').replace(FORMAT_RE, '').replace(LONE_ZWJ_RE, '')
 const ROLES = ['owner', 'member', 'moderator', 'system'] as const
 const LINE_EVENTS = ['create', 'join', 'leave', 'remove', 'mute', 'unmute', 'close', 'reopen', 'owner-ended', 'owner-changed', 'poll-close'] as const
 const FIRST_WHY = ['to-you', 'reaction-asks', 'poll-owed'] as const
@@ -1089,8 +1082,10 @@ export interface DirectCardBody {
   /** The question's name: what `direct.answer` gives back. */
   id?: string
   /** `said`: the same question in the person's language. The rows of a question answered with keys do not go (the app only). */
-  card?: { title: string; text: string; options: DirectOptionBody[]; said?: { title: string; text?: string; options: DirectOptionBody[] } }
+  card?: { title: string; text: string; options: DirectOptionBody[]; said?: { title: string; text?: string; options: DirectOptionBody[] }; ask?: DirectAskBody }
 }
+/** The agent's questions as data, answered all at once (`talk.reply`): whole or not at all, for an answer goes by the indexes. */
+export interface DirectAskBody { id: string; questions: { question: string; header: string; options: { label: string; description?: string }[]; multiSelect: boolean }[]; changes?: string }
 export interface DirectOptionBody { id: string; label: string }
 export interface DirectAnswerSource { answer: unknown; home?: string }
 
@@ -1130,6 +1125,17 @@ function directEvent(v: unknown, home: string | undefined): DirectEventBody | un
 const directEvents = (v: unknown, home: string | undefined): DirectEventBody[] =>
   arr(v, DIRECT_EVENTS_MAX).map((e) => directEvent(e, home)).filter((e): e is DirectEventBody => e !== undefined)
 
+const ASK_SET_RE = /^[a-z0-9]{1,64}$/
+function directAsk(v: unknown, home: string | undefined): DirectAskBody | undefined {
+  const a = rec(v)
+  if (typeof a.id !== 'string' || !ASK_SET_RE.test(a.id) || !Array.isArray(a.questions) || a.questions.length > 16) return undefined
+  const questions = a.questions.map(rec).map((q) => ({
+    question: convText(q.question, DIRECT_DETAIL_MAX, home).text, header: label(q.header, 64, home), multiSelect: q.multiSelect === true,
+    options: arr(q.options, 64).map(rec).map((o) => opt<DirectAskBody['questions'][number]['options'][number]>({ label: label(o.label, 300, home) }, { description: o.description === undefined ? undefined : convText(o.description, DIRECT_DETAIL_MAX, home).text || undefined })),
+  }))
+  return opt<DirectAskBody>({ id: a.id, questions }, { changes: typeof a.changes === 'string' && OPTION_ID_RE.test(a.changes) ? a.changes : undefined })
+}
+
 function directCardOf(v: unknown, home: string | undefined): DirectCardBody {
   const d = rec(v)
   const state = oneOf(d.state, CARD_STATES) ?? 'unknown'
@@ -1138,7 +1144,8 @@ function directCardOf(v: unknown, home: string | undefined): DirectCardBody {
   const optionsOf = (v: unknown): DirectOptionBody[] => arr(v, 16).map(rec).filter((o) => typeof o.id === 'string' && OPTION_ID_RE.test(o.id)).map((o) => ({ id: o.id as string, label: label(o.label, 200, home) }))
   const s = c.said === undefined ? undefined : rec(c.said)
   const said = s && { title: label(s.title, 200, home), ...(s.text !== undefined ? { text: convText(s.text, DIRECT_DETAIL_MAX, home).text } : {}), options: optionsOf(s.options) }
-  const card = { title: label(c.title, 200, home), text: convText(c.text, DIRECT_DETAIL_MAX, home).text, options: optionsOf(c.options), ...(said ? { said } : {}) }
+  const ask = directAsk(c.ask, home)
+  const card = { title: label(c.title, 200, home), text: convText(c.text, DIRECT_DETAIL_MAX, home).text, options: optionsOf(c.options), ...(said ? { said } : {}), ...(ask ? { ask } : {}) }
   return { state, ...(typeof d.id === 'string' && DIRECT_ASK_RE.test(d.id) ? { id: d.id } : {}), card }
 }
 

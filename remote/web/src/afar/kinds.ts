@@ -48,7 +48,7 @@ export interface DeviceFamily<A extends Partial<TetherApi> = Partial<TetherApi>>
 const PAGES_MAX = 64
 
 /** Every page of a line, one after the other: each names where the one before ended. */
-export async function pages(wire: AfarWire, op: AfarOp, body: AskBody, take: (page: Record<string, unknown>) => string | undefined): Promise<void> {
+export async function pages(wire: AfarWire, op: OpName, body: AskBody, take: (page: Record<string, unknown>) => string | undefined): Promise<void> {
   let after: string | undefined
   for (let i = 0; i < PAGES_MAX; i++) {
     const page: Record<string, unknown> = await wire.call(op, { ...body, ...(after !== undefined ? { after } : {}) })
