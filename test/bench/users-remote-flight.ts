@@ -6,6 +6,14 @@
 // be built before: the relay's address is written into the page by its build, so the flight builds the page itself (once, into its own folder). Each step leaves its photos, 390 and 360 wide, in the run folder
 // (C:/atrium/.tmp/users-bench/<time>). The key of the being goes from its private file straight into the header, and is never
 // printed. It ends only the processes it started, by identity, and says whether one is left; the folders stay.
+//
+// `--show` keeps a scene for the person to look at and use: the same house and paired phone, two rooms of a guide in Portuguese,
+// no demand, and then a window of a phone's size on the screen, at the list of chats. Closing it (or Ctrl+C, or 3 hours) ends
+// everything. The session locks after 15 minutes without a gesture of hers (reading is none) and at 12 hours; "Destrancar" is
+// answered by the virtual authenticator, which lives while this script does. `--show --hidden` is the same with the window
+// hidden: it checks what the guide promises (the lock and unlock too), photographs each room and ends by itself. `--show
+// --off-screen` is the real window and its way out, beyond every monitor and with no focus: it shows it, looks at how it
+// stands, photographs it, closes it as she would and ends.
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -26,6 +34,16 @@ import { askAgent, parkedAgent } from './users-flight-card.ts'
 
 type Json = Record<string, any>
 
+const began = Date.now()
+const SHOW = process.argv.includes('--show')
+const HIDDEN = process.argv.includes('--hidden')
+const OFF_SCREEN = process.argv.includes('--off-screen')
+if ((HIDDEN || OFF_SCREEN) && (!SHOW || (HIDDEN && OFF_SCREEN))) {
+  console.error('usage: node test/bench/users-remote-flight.ts [--show [--hidden | --off-screen]]')
+  process.exit(2)
+}
+/** A real window, the one the person sees: `--show` without `--hidden` (with `--off-screen`, beyond every monitor). */
+const VISIBLE = SHOW && !HIDDEN
 const root = resolve(import.meta.dirname, '..', '..')
 const daemonEntry = join(import.meta.dirname, 'functions-flight-daemon.ts')
 
@@ -39,7 +57,7 @@ mkdirSync(run, { recursive: true })
 const home = tempHome()
 const pipe = uniquePipe(home)
 
-const PERSON = { id: userInfo().username, name: 'Pessoa do Voo' }
+const PERSON = { id: userInfo().username, name: SHOW ? 'Visitante' : 'Pessoa do Voo' }
 const SOUL = { type: 'soul', id: 'alma-do-voo-0001', name: 'Alma do Voo' }
 const PANE_NAME = 'Parado'
 const ROOM = 'voo-celular'
@@ -128,6 +146,7 @@ let daemon: ChildProcess | undefined
 let client: DaemonClient | undefined
 let browser: Browser | undefined
 let page: Page
+let electronApp: ChildProcess | undefined
 let pageUrl = ''
 let relayUrl = ''
 const errors: string[] = []
@@ -190,21 +209,28 @@ async function act(id: string, input: Json): Promise<void> {
 
 // ---------- the bench ----------
 
-interface Room { channel: string; slot: string }
-async function setUp(): Promise<Room> {
+/** The being comes in as `identity`, and an agent's pane is parked under `paneName`: its slot. */
+async function enterBeing(identity: Json, paneName: string): Promise<string> {
   await eventually(async () => existsSync(beingEndpointPath(home)), 20_000, 'the beings are served')
   url = (JSON.parse(readFileSync(beingEndpointPath(home), 'utf8')) as { url: string }).url
   need(url.startsWith('http://localhost:'), `the entry is not on localhost: ${url}`)
-  await rpc('initialize', { protocolVersion: '2025-06-18', clientInfo: { name: 'users-remote-flight', version: '1' }, capabilities: { experimental: { [BEING_IDENTITY]: SOUL } } })
-  const slot = (await client!.request({ t: 'create', kind: 'soul', cwd: run, name: PANE_NAME, start: true })).slot!.slotId
+  await rpc('initialize', { protocolVersion: '2025-06-18', clientInfo: { name: 'users-remote-flight', version: '1' }, capabilities: { experimental: { [BEING_IDENTITY]: identity } } })
+  return (await client!.request({ t: 'create', kind: 'soul', cwd: run, name: paneName, start: true })).slot!.slotId
+}
+
+/** A command of the parked agent's own pane. */
+async function asAgent(...args: string[]): Promise<void> {
+  const r = await askAgent(run, args)
+  need(r.status === 0, `the agent's ${args.slice(0, 2).join(' ')} left with ${r.status}: ${r.stderr}`)
+}
+
+interface Room { channel: string; slot: string }
+async function setUp(): Promise<Room> {
+  const slot = await enterBeing(SOUL, PANE_NAME)
   const channel = (await ext('create', { name: ROOM }, 'channels')).channel.id as string
   for (const agent of [being.id, slot]) await ext('join', { channel, agent }, 'channels')
   await ext('say', { channel, text: SAID.person }, 'channels')
   await act('channels.say', { canal: ROOM, text: SAID.soul })
-  const asAgent = async (...args: string[]): Promise<void> => {
-    const r = await askAgent(run, args)
-    need(r.status === 0, `the agent's ${args.slice(0, 2).join(' ')} left with ${r.status}: ${r.stderr}`)
-  }
   await asAgent('channels', 'say', ROOM, SAID.agent)
   await client!.request({ t: 'user-card-set', card: CARDS.person })
   await act('users.card', { set: CARDS.soul })
@@ -227,14 +253,16 @@ async function openHouse(): Promise<void> {
   await eventually(async () => (await ext('remote.status')).link === 'up', 20_000, 'the house at the relay')
 }
 
-/** The phone: the web client in a hidden browser with a platform authenticator, paired, protected and unlocked. */
+/** The phone: the web client in a browser (hidden, but for `--show`) with a platform authenticator, paired, protected and unlocked. */
 async function openPhone(): Promise<void> {
   const profile = join(run, 'browser')
   mkdirSync(profile, { recursive: true })
   const port = await freePort()
-  const env = guardAppEnv({ ...process.env, REMOTE_WEB_URL: pageUrl, REMOTE_WEB_PROFILE: profile, TETHER_HOME: join(home, 'browser'), TETHER_PIPE: `${pipe}-browser` })
+  const env = guardAppEnv({ ...process.env, REMOTE_WEB_URL: pageUrl, REMOTE_WEB_PROFILE: profile, TETHER_HOME: join(home, 'browser'), TETHER_PIPE: `${pipe}-browser`, ...(VISIBLE ? { REMOTE_WEB_VISIBLE: OFF_SCREEN ? 'off-screen' : '1' } : {}) })
   const main = join(root, 'remote', 'web', 'bench', 'browser-main.cjs')
-  const electron = spawn(createRequire(import.meta.url)('electron') as string, [`--remote-debugging-port=${port}`, main], { env, stdio: 'ignore', windowsHide: true })
+  // `windowsHide` would also swallow the first showing of the window.
+  const electron = electronApp = spawn(createRequire(import.meta.url)('electron') as string, [`--remote-debugging-port=${port}`, main],
+    { env, stdio: VISIBLE ? ['ignore', 'ignore', 'ignore', 'ipc'] : 'ignore', windowsHide: !VISIBLE })
   await own('browser', electron.pid!, main)
   browser = await eventually(() => chromium.connectOverCDP(`http://localhost:${port}`).catch(() => undefined), 30_000, 'the browser')
   page = await eventually(async () => browser!.contexts()[0]?.pages().find(p => p.url().startsWith(pageUrl)), 20_000, 'the page')
@@ -258,7 +286,8 @@ async function openPhone(): Promise<void> {
   await page.waitForLoadState('load')
   // The offer to protect is decided right after pairing: the page must already see the authenticator.
   await page.reload()
-  await page.setViewportSize({ width: 390, height: 844 })
+  // The visible window is its own measure: an emulated one would be cut where the screen is shorter.
+  if (!VISIBLE) await page.setViewportSize({ width: 390, height: 844 })
 
   await page.waitForSelector('#app[data-view="pair"]')
   const begun = await ext('pair.begin')
@@ -267,6 +296,11 @@ async function openPhone(): Promise<void> {
   await page.waitForSelector('.sas')
   await confirm(begun.pairId as string, (await page.innerText('.sas')).replace(/\s/g, ''))
   await page.click('[data-panel="guard"] #guard-protect')
+  await unlocked()
+}
+
+/** "Destrancar" whenever the page asks, until the list of chats is on the screen, live. */
+async function unlocked(): Promise<void> {
   await eventually(async () => {
     if (await page.isVisible('[data-panel="lock"] #unlock:not([disabled])')) await page.click('#unlock', { timeout: 1_500 }).catch(() => {})
     return page.isVisible('#app[data-view="home"] .bl[data-link="live"] .bl-row')
@@ -723,6 +757,138 @@ async function gateStep(): Promise<void> {
   })
 }
 
+// ---------- the scene for the person (`--show`) ----------
+
+const GUIDE = { soul: { type: 'soul', id: 'alma-de-prova-0001', name: 'Lia' }, pane: 'Ajudante', first: 'comece-aqui', hers: 'sala-do-soul' }
+const GUIDE_CARDS = {
+  person: { bio: 'Este é o seu cartão nesta casa de prova.', cidade: 'Recife' },
+  soul: { avatar: '🌙', bio: 'Sou a Lia, a alma desta casa de prova.', gosta: 'de salas arrumadas', mora: 'aqui, só para você olhar' },
+  agent: { avatar: CARDS.agent.avatar, bio: 'Sou um agente parado, aqui só para fazer companhia.' },
+}
+const GUIDE_LINES = [
+  'Este é o tether no celular, numa casa de prova separada da sua, e eu não respondo aqui.',
+  'Toque no meu nome para ver o meu cartão.',
+  'Toque em "Você" para ver o seu cartão, que aqui só se lê.',
+  'Abra os membros, no alto, e veja os três.',
+  'Volte pela seta e entre na #sala-do-soul, onde eu calei você.',
+  'Lá, leia o motivo, toque em "Tornar-me dono deste canal" e escreva: a caixa volta.',
+]
+const HERS_LINES = ['Esta sala é minha.', 'Estou arrumando umas coisas, por isso pedi silêncio.', 'Se quiser falar, a sala pode ser sua.']
+const MUTED_TEXT = `${GUIDE.soul.name} silenciou você neste canal.`
+
+interface Guide { first: string; hers: string }
+async function guideSetUp(): Promise<Guide> {
+  const slot = await enterBeing(GUIDE.soul, GUIDE.pane)
+  const first = (await ext('create', { name: GUIDE.first }, 'channels')).channel.id as string
+  for (const agent of [being.id, slot]) await ext('join', { channel: first, agent }, 'channels')
+  // Her own speech first, so there is a "Você" to tap and the guide is what is new.
+  await ext('say', { channel: first, text: 'Oi, cheguei.' }, 'channels')
+  for (const text of GUIDE_LINES) await act('channels.say', { canal: GUIDE.first, text })
+  await act('channels.create', { name: GUIDE.hers })
+  const hers = ((await ext('list', {}, 'channels')).channels as Json[]).find(c => c.name === GUIDE.hers)!.id as string
+  await act('channels.say', { canal: GUIDE.hers, text: HERS_LINES[0]! })
+  // Speaking is how she comes in: only a member is muted.
+  await ext('say', { channel: hers, text: 'Posso entrar?' }, 'channels')
+  for (const text of HERS_LINES.slice(1)) await act('channels.say', { canal: GUIDE.hers, text })
+  await act('channels.mute', { canal: GUIDE.hers, agent: 'user' })
+  await client!.request({ t: 'user-card-set', card: GUIDE_CARDS.person })
+  await act('users.card', { set: GUIDE_CARDS.soul })
+  await asAgent('users', 'card', '--set', JSON.stringify(GUIDE_CARDS.agent))
+  return { first, hers }
+}
+
+/** The hidden run: what the guide tells her to do is there to be done. */
+async function guideChecks({ first, hers }: Guide): Promise<void> {
+  const pane = page.locator('.bl-rr .ch-pane')
+  const card = page.locator('dialog[data-dialog="channels.user-card"]')
+  const speech = (text: string): Locator => pane.locator('.ch-msg', { hasText: text }).first()
+  const row = (id: string): Locator => page.locator(`.bl-row[data-key="room:${id}"]`)
+  const cardOf = async (text: string, words: string[]): Promise<void> => {
+    await speech(text).locator('.ch-author').click()
+    await card.locator('.uc-bio').waitFor()
+    const got = await card.innerText()
+    for (const w of words) need(got.includes(w), `"${w}" is not in the card: ${got}`)
+    need(await card.locator('.uc-edit, input, textarea').count() === 0, 'the card has a way to edit')
+    await card.locator('.uc-close').click()
+    await card.waitFor({ state: 'detached' })
+  }
+
+  await step('guia 1. the first room has every line of the guide, both cards and the three members', 'comece-aqui', async () => {
+    await row(first).click()
+    for (const text of GUIDE_LINES) await speech(text).waitFor()
+    await photo('comece-aqui')
+    await cardOf(GUIDE_LINES[0]!, [GUIDE.soul.name, GUIDE_CARDS.soul.bio])
+    await cardOf('Oi, cheguei.', [PERSON.name, GUIDE_CARDS.person.bio])
+    await pane.locator('.ch-bar [aria-controls^="ch-members-"]').click()
+    await eventually(async () => await pane.locator('.ch-members .ch-mrow').count() === 3, 10_000, 'the three members')
+    await photo('comece-aqui-membros')
+    await pane.locator('.ch-bar [aria-controls^="ch-members-"]').click()
+    await page.click('.bl-back')
+    return `${GUIDE_LINES.length} lines, the two cards, three members`
+  })
+
+  await step('guia 2. in the soul\'s room she is muted, takes the room and writes', 'sala-do-soul', async () => {
+    const box = pane.locator('.ch-composer-slot textarea.ch-field')
+    const barred = pane.locator('.ch-composer-slot .ch-barred')
+    const owner = (name: string): Promise<true> => eventually(async () => (await pane.locator('.ch-sub .ch-oname').innerText()) === name, 15_000, `the header says the owner is ${name}`)
+    await row(hers).click()
+    for (const text of HERS_LINES) await speech(text).waitFor()
+    await owner(GUIDE.soul.name)
+    await barred.filter({ hasText: MUTED_TEXT }).waitFor()
+    need(await box.count() === 0, 'the box is there')
+    await photo('sala-do-soul')
+    await barred.locator('.ch-barred-take').click()
+    await page.locator('dialog.rr-ask [data-choice="take"]').click()
+    await box.waitFor()
+    await owner('Você')
+    await box.fill('Agora a sala é minha.')
+    await pane.locator('.ch-composer-slot .ch-send').click()
+    await eventually(async () => JSON.stringify(await ext('history', { channel: hers }, 'channels')).includes('Agora a sala é minha.'), 20_000, 'the tetherd has her speech')
+    await speech('Agora a sala é minha.').waitFor()
+    await photo('sala-do-soul-dona')
+    await page.click('.bl-back')
+    return 'muted, the reason, owner, and her speech arrived'
+  })
+
+  await step('guia 3. locked, "Destrancar" brings the chats back', 'destrancar', async () => {
+    await page.click('.bl-lock')
+    await page.waitForSelector('[data-panel="lock"] #unlock')
+    await photo('trancado')
+    await unlocked()
+    need(errors.length === 0, `errors of the page: ${errors.join(' | ')}`)
+    need(strangers.length === 0, `the page asked of strangers: ${strangers.join(' ')}`)
+    return 'the virtual authenticator answered'
+  })
+}
+
+/** Puts the ready window on the screen and waits for her to close it; with `--off-screen`, checks it and closes it itself. */
+async function handOver(): Promise<void> {
+  const app = electronApp!
+  const gone = new Promise<void>(done => { if (app.exitCode !== null) done(); else app.once('exit', () => done()) })
+  const shown = new Promise<Json>(done => app.on('message', (m: Json) => { if (m.shown) done(m) }))
+  app.send({ show: true })
+  const how = await within(15_000, 'the window on the screen', shown)
+  console.log(`Pronto: a janela está na tela. (${Math.round((Date.now() - began) / 1000)} s)`)
+  if (!OFF_SCREEN) return gone
+  await step('janela. the real window is shown, at the list of chats, and closing it ends the browser', 'janela', async () => {
+    need(how.outside === true && how.visible === true && how.focused === false, `how the window stands: ${JSON.stringify(how)}`)
+    await page.locator('#app[data-view="home"] .bl[data-link="live"] .bl-row').first().waitFor()
+    await photo('janela')
+    app.send({ close: true })
+    await within(15_000, 'the browser ends when its window is closed', gone)
+    return `content ${JSON.stringify(how.content)}, beyond every monitor, no focus`
+  })
+}
+
+async function show(): Promise<void> {
+  const guide = await within(120_000, 'the two rooms', guideSetUp())
+  await within(180_000, 'the house at the relay', openHouse())
+  await within(120_000, 'the phone', openPhone())
+  for (const id of [guide.first, guide.hers]) await page.locator(`.bl-row[data-key="room:${id}"]`).waitFor()
+  if (VISIBLE) await handOver()
+  else await guideChecks(guide)
+}
+
 // ---------- the end ----------
 
 async function land(): Promise<void> {
@@ -760,11 +926,21 @@ try {
   const { being: made, keyPath } = await new BeingRegistry(home, m => console.log(m)).add('voo', { desks: 'all', house: 'yes' })
   being = { id: made.id, keyPath }
   await startTetherd()
-  const room = await within(120_000, 'the room', setUp())
-  await within(180_000, 'the house at the relay', openHouse())
-  await within(120_000, 'the phone', openPhone())
-  await phoneSteps(room)
-  await gateStep()
+  if (SHOW) {
+    // Ctrl+C, the console closed or 3 hours: the same landing as the window closed.
+    let ceiling: ReturnType<typeof setTimeout> | undefined
+    const stopped = new Promise<void>(done => {
+      for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK'] as const) process.on(signal, () => done())
+      ceiling = setTimeout(done, 3 * 3600 * 1000)
+    })
+    try { await Promise.race([show(), stopped]) } finally { clearTimeout(ceiling) }
+  } else {
+    const room = await within(120_000, 'the room', setUp())
+    await within(180_000, 'the house at the relay', openHouse())
+    await within(120_000, 'the phone', openPhone())
+    await phoneSteps(room)
+    await gateStep()
+  }
 } catch (e) {
   failures++
   console.log(`FAIL the bench: ${e instanceof Error ? e.stack : String(e)}`)
