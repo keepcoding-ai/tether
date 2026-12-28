@@ -211,7 +211,7 @@ describe('pocket app: "pensando…" in a Direto', () => {
   test('a refusal of the portal is said in words, never by its code', () => {
     for (const why of ['no-credential', 'no-scope', 'slow-down', 'gone', 'failed'] as const) assert.match(portalRefusal(why), /^[a-zà-ú]/)
     for (const why of ['no-scope', 'not-found', 'limit', 'gone', 'failed'] as const) assert.match(readRefusal(why), /^[a-zà-ú]/)
-    assert.match(portalRefusal('no-credential'), /biometria/)
+    assert.match(portalRefusal('no-credential'), /no computador, em Aparelhos/)
   })
 })
 

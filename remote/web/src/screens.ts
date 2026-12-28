@@ -18,6 +18,9 @@ import { copyControl, scanControl } from './qr-view.ts'
 import { scanOffered } from './qr-rules.ts'
 import { SIGN_OUT_TEXT } from './sign-out.ts'
 import { svgNode } from './svg-lite.ts'
+import { offerOf, UNLOCK_TITLE } from './unlock-rules.ts'
+import { unlockParts } from './unlock-view.ts'
+import type { WaysView } from '../../../src/remote/index.ts'
 
 export type PairNotice = 'bad-code' | 'used-code' | 'unreachable' | 'not-accepted' | 'revoked' | 'pending-failed' | 'signed-out'
 
@@ -281,25 +284,14 @@ export type Guard =
   | { s: 'read-only'; fail?: PresenceFail; said?: BrowserSaid }
 
 /** The session asked for presence before it lets the list through (status "trancado"). */
-export interface Lock { busy: boolean; fail?: PresenceFail }
+export interface Lock { busy?: 'lock' | 'code'; fail?: PresenceFail }
 
-const UNLOCK_FAIL: Record<PresenceFail, string> = {
-  cancelled: 'Cancelado. Toque em Destrancar quando quiser.',
-  'no-biometrics': 'O navegador não achou como confirmar que é você neste aparelho. Tente de novo.',
-  'no-webauthn': 'Este navegador não sabe confirmar a biometria. Abra o tether no navegador em que você o pareou.',
-  'browser-refused': 'O navegador não deixou confirmar a biometria. Tente de novo.',
-  'house-refused': 'A máquina não aceitou a confirmação. Tente de novo.',
-  'too-late': 'A confirmação demorou demais. Tente de novo.',
-  cut: 'A conexão caiu antes de terminar. Tente de novo.',
-  'no-credential': 'Este aparelho não tem biometria cadastrada: ele só vê. Para proteger, pareie de novo.',
-}
-
-/** One line under the house's name: protected, or read only. */
+/** One line under the house's name: writes after a proof, or read only. */
 function guardState(g: Guard): HTMLElement {
   const on = g.s === 'protected'
   return h('p', { class: 'guard-state', 'data-guard': on ? 'protected' : 'read-only' },
     h('span', { class: `dot ${on ? 'dot--ok' : 'dot--warn'}`, 'aria-hidden': 'true' }),
-    h('span', {}, on ? 'Protegido pela biometria deste aparelho' : 'Só leitura: este aparelho só vê, não escreve'))
+    h('span', {}, on ? 'Protegido: escreve depois de liberar a edição' : 'Só leitura: este aparelho só vê, não escreve'))
 }
 
 /** The discreet line with what the browser said, for the photo that diagnoses: nothing secret in it. */
@@ -308,7 +300,7 @@ const saidLine = (s: BrowserSaid | undefined): HTMLElement | undefined => {
   return t ? h('p', { class: 'fine guard-said', 'data-guard-said': '' }, t) : undefined
 }
 
-function guardPanel(g: Guard, onProtect: () => void, onSkip?: () => void, device: EntryDevice = deviceOfPage()): HTMLElement | undefined {
+function guardPanel(g: Guard, onProtect: () => void, onSkip?: () => void, coded = false, device: EntryDevice = deviceOfPage()): HTMLElement | undefined {
   if (g.s !== 'offer' && g.s !== 'registering') {
     if (g.s !== 'read-only') return undefined
     // A device that only reads is never mute: why, and what to do.
@@ -325,8 +317,8 @@ function guardPanel(g: Guard, onProtect: () => void, onSkip?: () => void, device
   const skip = !busy && onSkip ? button('Agora não', onSkip, 'quiet') : undefined
   if (skip) skip.id = 'guard-skip'
   return h('section', { class: 'panel', 'data-panel': 'guard', 'aria-labelledby': 'guard-title' },
-    h('h2', { id: 'guard-title', class: 'panel-title' }, 'Proteger com a biometria deste aparelho'),
-    h('p', { class: 'lead' }, 'Sem isso, este aparelho só vê: não fala, não responde e não aprova nada em seu nome.'),
+    h('h2', { id: 'guard-title', class: 'panel-title' }, coded ? 'Quer liberar também com PIN, digital ou rosto?' : 'Proteger com PIN, digital ou rosto'),
+    h('p', { class: 'lead' }, coded ? 'O código do autenticador já libera a edição aqui. Este é outro jeito, que só dá para registrar agora, logo depois de parear.' : 'Sem isso, este aparelho só vê: não fala, não responde e não aprova nada em seu nome.'),
     g.s === 'offer' && g.fail && notice('warn', registerFailText(g.fail, device)),
     b,
     skip,
@@ -335,21 +327,24 @@ function guardPanel(g: Guard, onProtect: () => void, onSkip?: () => void, device
   )
 }
 
-function lockPanel(l: Lock, onUnlock: () => void, device: EntryDevice = deviceOfPage()): HTMLElement {
-  const b = button(l.busy ? 'Esperando o aparelho…' : 'Destrancar', onUnlock)
-  b.id = 'unlock'
-  if (l.busy) { b.disabled = true; b.setAttribute('aria-busy', 'true') }
+/** The unlock of a locked session: only the ways that serve now (unlock-view.ts). */
+function lockPanel(l: Lock, ways: WaysView | undefined, on: { lock(): void; code(code: string): void; again(): void }, device: EntryDevice = deviceOfPage()): HTMLElement {
+  const offer = ways && offerOf(ways)
   return h('section', { class: 'panel', 'data-panel': 'lock', 'aria-labelledby': 'lock-title' },
-    h('h2', { id: 'lock-title', class: 'panel-title' }, 'Trancado'),
-    h('p', { class: 'lead' }, `Confirme ${bioWords(device).with} que é você, para ver quem espera você.`),
-    l.fail && notice('warn', UNLOCK_FAIL[l.fail]),
-    b,
+    h('h2', { id: 'lock-title', class: 'panel-title' }, UNLOCK_TITLE),
+    offer && !offer.none && h('p', { class: 'lead' }, 'Este aparelho está trancado. Confirme que é você para ver a casa e escrever.'),
+    ...unlockParts({ offer, ...(l.fail ? { fail: l.fail } : {}), ...(l.busy ? { busy: l.busy } : {}), device, now: Date.now(), onLock: on.lock, onCode: on.code, onAgain: on.again }),
   )
 }
 
 export function listScreen(o: {
   list: WaitingList; nowMs: number; houseName: string; notice?: string; problem?: string
-  guard: Guard; lock?: Lock; onProtect: () => void; onUnlock: () => void
+  guard: Guard; lock?: Lock; onProtect: () => void
+  /** The ways of this device as the PC said them last; the unlock offers only these. */
+  ways?: WaysView
+  onUnlock: (code?: string) => void
+  /** The ways are read again. */
+  onWays: () => void
   /** "Agora não" on the offer to protect: the device stays reading only and goes on to the Regency. */
   onSkip?: () => void
   /** "Sair deste aparelho" (sign-out.ts): also here, so a device that cannot unlock can still leave. */
@@ -362,21 +357,24 @@ export function listScreen(o: {
       h('span', { class: 'wi-meta' }, h('span', { class: 'wi-kind' }, kindLabel(w.kind)), h('span', { class: 'wi-sep', 'aria-hidden': 'true' }, '·'), h('span', { class: 'wi-since' }, waitedFor(w.sinceMs, o.nowMs))),
     ))
   const body: Child = o.lock
-    ? lockPanel(o.lock, o.onUnlock)
+    ? lockPanel(o.lock, o.ways, { lock: () => o.onUnlock(), code: o.onUnlock, again: o.onWays })
     : o.problem
     ? notice('warn', o.problem)
     : items.length === 0
       ? h('div', { class: 'empty' }, h('p', { class: 'empty-title' }, 'Ninguém espera você agora.'), h('p', { class: 'fine' }, 'Quando um agente pedir a sua atenção, ele aparece aqui.'))
       : h('ul', { class: 'waiting', 'aria-live': 'polite' }, ...items)
+  const coded = o.ways?.code.state === 'ready'
+  // Locked, the panel says what this device can do now; "só leitura" beside it would say another thing.
+  const guard = o.lock && o.guard.s === 'read-only' ? undefined : o.guard
+  const offer = guard && guardPanel(guard, o.onProtect, o.onSkip, coded)
   return screen('list',
     h('header', { class: 'screen-head list-head' },
       h('h1', {}, 'Esperam você'),
       h('p', { class: 'meta' }, h('span', { class: 'dot dot--ok', 'aria-hidden': 'true' }), h('span', { class: 'meta-text' }, where)),
-      o.guard.s !== 'offer' && o.guard.s !== 'registering' && guardState(o.guard),
+      guard && guard.s !== 'offer' && guard.s !== 'registering' && guardState(guard),
     ),
     o.notice && notice('ok', o.notice),
-    guardPanel(o.guard, o.onProtect, o.onSkip),
-    body,
+    ...(coded && o.lock ? [body, offer] : [offer, body]),
     o.list.more > 0 && h('p', { class: 'fine more' }, `e mais ${o.list.more} esperando`),
     o.onSignOut && button(SIGN_OUT_TEXT.action, o.onSignOut, 'quiet'),
   )

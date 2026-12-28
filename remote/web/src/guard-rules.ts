@@ -26,8 +26,8 @@ export function bioWords(device: EntryDevice): BioWords {
       check: 'Confira se o aparelho tem bloqueio de tela (PIN, padrão, digital ou rosto) cadastrado. Depois toque em Tente de novo.',
     }
     default: return {
-      with: 'com a biometria ou o bloqueio do aparelho',
-      protect: 'Proteger com a biometria',
+      with: 'com PIN, digital ou rosto',
+      protect: 'Proteger com PIN, digital ou rosto',
       check: 'Confira se este computador tem Windows Hello ou um bloqueio equivalente configurado. Depois toque em Tente de novo.',
     }
   }
@@ -47,18 +47,18 @@ export function registerFailText(fail: PresenceFail, device: EntryDevice): strin
   switch (fail) {
     case 'cancelled': return 'O cadastro foi cancelado ou demorou. Toque em Tente de novo.'
     case 'no-biometrics': return `O navegador disse que este aparelho não tem como confirmar que é você. ${w.check}`
-    case 'no-webauthn': return 'Este navegador não sabe cadastrar a biometria, então este aparelho só vê. Abra o tether no Safari (iPhone) ou no Chrome (Android) e pareie de novo.'
+    case 'no-webauthn': return 'Este navegador não sabe registrar PIN, digital nem rosto, então este aparelho só vê. Abra o tether no Safari (iPhone) ou no Chrome (Android) e pareie de novo, ou libere com o código do autenticador: marque-o para este aparelho no computador, em Aparelhos.'
     case 'browser-refused': return 'O navegador não deixou cadastrar. Toque em Tente de novo; se continuar, este aparelho fica só vendo.'
     case 'house-refused': return 'A máquina não aceitou o cadastro deste aparelho. Toque em Tente de novo.'
     case 'too-late': return 'O prazo para proteger acabou. Para proteger este aparelho, pareie de novo.'
     case 'cut': return 'A conexão caiu antes de terminar. Toque em Tente de novo.'
-    case 'no-credential': return 'Este aparelho não tem biometria cadastrada.'
+    case 'no-credential': return 'Este aparelho não registrou PIN, digital nem rosto.'
   }
 }
 
 /** Why a device that was not protected only reads, and what to do (the offer ended, or never came). */
 export function readOnlyWhy(device: EntryDevice): string {
-  return `Só leitura: este aparelho não foi protegido ao parear, então só acompanha as conversas. Para escrever, pareie de novo e proteja ${bioWords(device).with}.`
+  return `Só leitura: este aparelho não foi protegido ao parear, então só acompanha as conversas. Para escrever, pareie de novo e proteja ${bioWords(device).with}. Ou, no computador, abra Aparelhos e marque “Código do autenticador” para ele.`
 }
 
 /** What the browser said, short and with nothing secret: the name of its error and what "available?" answered. */
@@ -68,6 +68,6 @@ export function diagLine(s: BrowserSaid | undefined): string | undefined {
   if (!s || (s.error === undefined && s.available === undefined)) return undefined
   const parts: string[] = []
   if (s.error) parts.push(`erro do navegador: ${s.error.replace(/[^A-Za-z]/g, '').slice(0, 40) || 'desconhecido'}`)
-  if (s.available !== undefined) parts.push(s.available ? 'o navegador disse que há biometria' : 'o navegador disse que não há biometria')
+  if (s.available !== undefined) parts.push(s.available ? 'o navegador disse que há PIN, digital ou rosto' : 'o navegador disse que não há PIN, digital nem rosto')
   return parts.join('; ')
 }

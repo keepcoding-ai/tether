@@ -231,7 +231,7 @@ describe('the refusals are said in words, without the code', () => {
     assert.deepEqual(await afar.star('obra', true), { refusal: starRefusal('no-scope') })
     f.result.value = { ok: false, code: 'cancelled' }
     assert.deepEqual(await afar.star('obra', true), { ok: true })
-    assert.deepEqual(said, ['A biometria foi cancelada. Nada foi feito.'])
+    assert.deepEqual(said, ['Você não confirmou. Nada foi feito.'])
     f.caps.channels = false
     assert.deepEqual(await afar.star('obra', true), { refusal: 'Este aparelho não tem permissão para isso.' })
   })

@@ -111,7 +111,7 @@ describe('remote.web-biometrics: the words', () => {
     assert.equal(bioWords('ios').protect, 'Proteger com Face ID ou código')
     assert.match(bioWords('ios').with, /Face ID ou o código/)
     assert.match(bioWords('android').with, /digital/)
-    assert.equal(bioWords('desktop').protect, 'Proteger com a biometria')
+    assert.equal(bioWords('desktop').protect, 'Proteger com PIN, digital ou rosto')
   })
 
   test('"no biometrics": on the iPhone it says what to check, in plain words', () => {
@@ -122,14 +122,14 @@ describe('remote.web-biometrics: the words', () => {
   })
 
   test('the diagnosis line: the error name and what the browser answered, nothing else', () => {
-    assert.equal(diagLine({ error: 'NotAllowedError', available: false }), 'erro do navegador: NotAllowedError; o navegador disse que não há biometria')
-    assert.equal(diagLine({ available: true }), 'o navegador disse que há biometria')
+    assert.equal(diagLine({ error: 'NotAllowedError', available: false }), 'erro do navegador: NotAllowedError; o navegador disse que não há PIN, digital nem rosto')
+    assert.equal(diagLine({ available: true }), 'o navegador disse que há PIN, digital ou rosto')
     assert.equal(diagLine(undefined), undefined)
     assert.equal(diagLine({ error: 'Err or: key=abc123' }), 'erro do navegador: Errorkeyabc')
   })
 
   test('read only is never mute: the reason and the way out, per device; the Direto row says it too', () => {
-    assert.match(readOnlyWhy('ios'), /só acompanha.*pareie de novo e proteja com Face ID/)
+    assert.match(readOnlyWhy('ios'), /só acompanha.*pareie de novo e proteja com Face ID.*Aparelhos.*Código do autenticador/)
     const chats = { direct: false, directs: [{ id: 's1', name: 'a', engine: 'claude', state: 'idle' }], rooms: [], directsMore: 0, roomsMore: 0 } as unknown as Chats
     const row = (ro: boolean) => conversationRows(chats, [], ro).directs[0]!
     assert.match(row(true).state, /só leitura/)

@@ -9,6 +9,8 @@ import { PANE_STATE_TEXT } from '../../../app/shared/pane-state.ts'
 import { forceReasonError, refusalText } from '../../../extensions/regency/system-rules.ts'
 import { DESK_COLORS, DESK_NAME_MAX, type DeskColor } from '../../../src/remote/app-acts.ts'
 import { RES_STATUS, sanitizeDeclaredName } from '../../../src/remote/index.ts'
+import type { PresenceFail } from './presence.ts'
+import { PROOF_FAIL } from './unlock-rules.ts'
 import { RONDA_INTERVAL_MAX, RONDA_TEXT_MAX, SLOT_NAME_MAX } from '../../../src/remote/manage.ts'
 
 // ---------------------------------------------------------------- what this device may do
@@ -233,9 +235,9 @@ export interface Question {
   reason?: { label: string; placeholder: string }
 }
 
-/** What the person reads before the system asks for the biometrics: what is going to be done, and why it asks. */
-export const PROOF_LINE = 'Para isso, o tether pede a biometria deste aparelho.'
-export const PROVING = 'Confirme com a biometria deste aparelho…'
+/** What the person reads before the proof is asked for (unlock.ts): what is going to be done, and that it asks. */
+export const PROOF_LINE = 'Para isso, o tether pede que você confirme que é você.'
+export const PROVING = 'Confirme que é você…'
 
 const names4 = (names: readonly string[]): string[] => (names.length > 4 ? [...names.slice(0, 4), `e mais ${names.length - 4}`] : [...names])
 
@@ -320,7 +322,7 @@ export function forgetClosedQuestion(name: string): Question {
 }
 
 /**
- * RR5 M-3: an agent born "sem restrições" from afar (its profile skips the permission prompts). Said before the biometrics,
+ * RR5 M-3: an agent born "sem restrições" from afar (its profile skips the permission prompts). Said before the proof,
  * with the app's own badge words: it acts without asking anyone.
  */
 export const UNRESTRICTED_LEAD = 'Sem restrições: este agente nasce sem pedir permissão para agir. Ele roda comandos e mexe em arquivos sem perguntar a ninguém.'
@@ -385,7 +387,7 @@ export function refusalWords(code: string): string {
     case 'timeout': return 'A máquina não respondeu a tempo. Pode ter feito: a tela mostra quando ela contar.'
     case 'busy': return 'Outro pedido espera a máquina agora. Tente de novo em instantes.'
     case 'slow-down': return 'Pedidos demais em seguida. Espere um pouco.'
-    case 'unsafe-profile': return 'Esse perfil é sem restrições: criar com ele pede a biometria deste aparelho. Nada foi feito.'
+    case 'unsafe-profile': return 'Esse perfil é sem restrições: criar com ele pede que você confirme que é você. Nada foi feito.'
     case 'too-many': return 'Já foi criado muito de longe por agora. Espere um pouco ou crie na máquina.'
     case 'unknown-desk': return 'Essa mesa não existe mais.'
     case 'stale': return 'A mesa mudou; confira e tente de novo.'
@@ -394,12 +396,14 @@ export function refusalWords(code: string): string {
     case 'unknown-agent': return 'Esse agente não existe mais.'
     case 'too-long': return 'O texto passa do tamanho que dá para mandar.'
     case 'no-scope': return 'Este aparelho não tem permissão para isso.'
-    case 'no-credential': return 'Este aparelho só lê: gerir pede a biometria cadastrada.'
+    case 'no-credential': return 'Este aparelho só lê. Para gerir, escolha no computador, em Aparelhos, como ele libera a edição.'
     case 'locked': return 'O aparelho trancou. Destranque e tente de novo.'
     case 'cut': return 'A conexão caiu antes da resposta. Pode ter feito: a tela mostra quando a máquina voltar.'
-    case 'cancelled': return 'A biometria foi cancelada. Nada foi feito.'
-    case 'no-biometrics': case 'no-webauthn': case 'browser-refused': return 'O navegador não fez a confirmação do aparelho (biometria ou código). Nada foi feito.'
-    case 'house-refused': return 'A máquina não aceitou a biometria. Nada foi feito.'
+    case 'cancelled': return 'Você não confirmou. Nada foi feito.'
+    case 'no-biometrics': case 'no-webauthn': case 'browser-refused': return 'O navegador não confirmou o PIN, a digital ou o rosto. Nada foi feito.'
+    case 'house-refused': return 'O computador não aceitou a confirmação. Nada foi feito.'
+    case 'code-wrong': case 'code-used': case 'code-off': case 'code-blocked': case 'blocked': case 'stale': case 'no-way': return `${PROOF_FAIL[code]} Nada foi feito.`
+    case 'code-spent': return 'O computador não conseguiu concluir. Confira se foi feito; para tentar de novo, use o próximo código do app.'
     case 'session-missing': return 'A conversa deste agente não existe mais.'
     case 'cwd-missing': return 'A pasta deste agente não existe mais.'
     case 'already-open': return 'O agente já está aberto.'
@@ -429,7 +433,7 @@ export type ActStep =
   /** The session fell, or the house said `timeout`: the same actId again (the portal answers a repeat with the real outcome). */
   | { do: 'resend'; afterMs: number }
   /** The proof did not hold (a new session, the window ran out): prove again, the same act. */
-  | { do: 'prove' }
+  | { do: 'prove'; again?: PresenceFail }
   | { do: 'locked' }
   | { do: 'fail'; code: string }
 
@@ -445,10 +449,10 @@ export function actStepOf(r: Reply, proof: 'none' | 'act' | 'window'): ActStep {
   const code = errorOf(r.body)
   switch (r.status) {
     case RES_STATUS.locked: return { do: 'locked' }
-    case RES_STATUS.presenceRequired: return proof === 'none' ? { do: 'fail', code: 'no-credential' } : { do: 'prove' }
+    case RES_STATUS.presenceRequired: return proof === 'none' ? { do: 'fail', code: 'no-credential' } : { do: 'prove', ...(code === 'code-wrong' || code === 'code-used' || code === 'code-off' ? { again: code } : {}) }
     case RES_STATUS.noScope: return { do: 'fail', code: 'no-scope' }
     case RES_STATUS.noApp: return { do: 'fail', code: 'no-app' }
-    case RES_STATUS.limit: return { do: 'fail', code: code === 'slow-down' || code === 'too-many' ? code : 'busy' }
+    case RES_STATUS.limit: return code === 'code-blocked' && proof !== 'none' ? { do: 'prove', again: code } : { do: 'fail', code: code === 'slow-down' || code === 'too-many' ? code : 'busy' }
     case RES_STATUS.notFound: return { do: 'fail', code: code ?? 'unknown-desk' }
     case RES_STATUS.badRequest: return { do: 'fail', code: code ?? 'bad-request' }
     case RES_STATUS.failed: return code === 'timeout' ? { do: 'resend', afterMs: RESEND_MS } : { do: 'fail', code: code ?? 'refused' }
@@ -456,7 +460,7 @@ export function actStepOf(r: Reply, proof: 'none' | 'act' | 'window'): ActStep {
   }
 }
 
-/** A proof is asked again at most this many times for one act (a cancelled biometrics ends it at once). */
+/** A proof is asked again at most this many times for one act (a cancelled one ends it at once; a refused code is asked again for as long as the person goes on). */
 export const PROOF_TRIES = 2
 
 // ---------------------------------------------------------------- the ceilings, before anything is sent

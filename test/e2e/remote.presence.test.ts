@@ -1,7 +1,7 @@
 // RR2.4c end to end: presence from the device. The bench of remote.skeleton (a tetherd of the bench with the `remote`
 // extension and its real portal, the REAL relay, the web client built and served, a real Chromium driven over CDP), plus
 // a virtual platform authenticator with user verification (CDP WebAuthn.enable + addVirtualAuthenticator). Played in
-// order: pair, the offer "Proteger com a biometria deste aparelho" at 390 and 1440 px, a refused ceremony that leaves the
+// order: pair, the offer "Proteger com PIN, digital ou rosto" at 390 and 1440 px, a refused ceremony that leaves the
 // session standing, the registration on the pairing session, "protegido", and an unlock carried by a real assertion
 // (the authenticator's counter grows and the list comes through).
 // Screenshots (rr24c-*.png) go to REMOTE_SHOTS_DIR, else test/e2e/artifacts.
@@ -218,7 +218,7 @@ describe('remote web client, presence end to end (RR2.4c)', () => {
     await view('list')
     await page.waitForSelector('[data-panel="guard"] #guard-protect', { timeout: 10_000 })
     const panel = (await page.textContent('[data-panel="guard"]'))!
-    assert.match(panel, /Proteger com a biometria deste aparelho/)
+    assert.match(panel, /Proteger com PIN, digital ou rosto/)
     assert.match(panel, /só vê/)
     assert.doesNotMatch(await page.content(), /webauthn|passkey|credencial/i, 'no jargon on the screen')
     await fits(390, '#guard-protect')

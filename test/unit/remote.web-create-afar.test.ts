@@ -140,6 +140,6 @@ describe('RR5 M-3: a profile "sem restrições" from afar', () => {
     assert.match(q.title, /sem restrições/)
     assert.match(q.lead ?? '', /nasce sem pedir permissão/)
     assert.equal(q.choices[0]!.proof, true)
-    assert.match(refusalWords('unsafe-profile'), /biometria/)
+    assert.match(refusalWords('unsafe-profile'), /confirme que é você/)
   })
 })
