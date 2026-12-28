@@ -1,6 +1,6 @@
 // The flight of the chat hands (#155): a tether of its own (own home and pipe, hidden window) and a made-up soul (a program with
 // no model, kept outside this repository) that is told of the room, reads in blocks, gets what was attached, shows its passing
-// line, reacts and speaks. A second being of the same room then looks for the first one's thread and must not find it. One "yes"/"NO " line per check, and photos of the window. The person speaks through the window's own
+// line, reacts and speaks. A second being of the same room then looks for the first one's thread, must not find it, and speaks to the soul. One "yes"/"NO " line per check, and photos of the window. The person speaks through the window's own
 // box. It removes nothing: the test house stays and its path is printed. Its processes are ended by identity (test/kill.ts).
 //
 //   node test/flights/chat-hands.ts [--soul <made-up-soul.mjs>] [--out <folder>] [--no-build]
@@ -243,7 +243,10 @@ async function flight(): Promise<void> {
   const um = rooms['voo-um']!, dois = rooms['voo-dois']!
   check(true, `tether up (tetherd ${daemon.pid}), being ${being.id} in voo-um and voo-dois`)
 
-  type Line = { seq: number; kind: string; from: { id: string }; body: string }
+  // Who spoke is the user: its real id and type (the app's "history" also carries the internal `seat`, not used here).
+  type Line = { seq: number; kind: string; from: { type?: string; id: string }; body: string; mine?: boolean }
+  /** The id the soul declares, kept by it in its work folder. */
+  const soulId = (): string => readFileSync(join(work, 'identity-id'), 'utf8').trim()
   type History = { lines: Line[]; reactions: { seq: number; tallies: { emoji: string }[] }[] }
   const history = (channel: string): Promise<History> => ask<History>('history', { channel })
   const said = async (channel: string): Promise<Line[]> => (await history(channel)).lines.filter(l => l.kind === 'message')
@@ -267,6 +270,8 @@ async function flight(): Promise<void> {
     })
     return Date.now() - at
   }
+  /** Turns of the soul that others asked for in each room and that it is to answer. */
+  const provoked: Record<string, number> = { [um]: 0, [dois]: 0 }
   const doings = (channel: string) => pane(channel).locator('.ch-doings')
   await open(um, 'voo-um')
 
@@ -277,8 +282,8 @@ async function flight(): Promise<void> {
     await until('the cursor of the soul', 20_000, () => existsSync(join(work, 'chat.cursor')))
     await stopSoul()
     for (let i = 1; i <= 25; i++) await person(um, `Mensagem ${i} de 25.`)
-    const mine = (await said(um)).filter(l => l.from.id === 'user')
-    check(mine.length === 25, `${mine.length} messages of the person in voo-um, as the person (from "user")`)
+    const mine = (await said(um)).filter(l => l.from.type === 'human')
+    check(mine.length === 25, `${mine.length} messages of the person in voo-um, as a human (${mine[0]?.from.id})`)
   })
 
   // ---- 3. the soul reads, shows its line, reacts and speaks ----
@@ -286,6 +291,7 @@ async function flight(): Promise<void> {
   await step('the soul comes, reads in blocks and speaks', async () => {
     const from = lines.length
     await startSoul(home, keyPath, being.id, 5000)
+    provoked[um]!++
     await doings(um).waitFor({ timeout: 60_000 })
     const text = await doings(um).innerText()
     await photo('1-passing-line')
@@ -314,6 +320,7 @@ async function flight(): Promise<void> {
     await page.locator('#ctx-menu li[data-row-id="channels.compose.attach"]').click()
     await until('four chips', 15_000, async () => (await view(um))?.composer?.attach.chips.length === 4)
     const from = lines.length
+    provoked[um]!++
     const took = await person(um, 'Quatro anexos para você.')
     check(took < 5000, `the person's speech with four files came back in ${took} ms (the soul thinks for 5000 ms)`)
     await soulSays(/: posted \d+/, from)
@@ -323,9 +330,9 @@ async function flight(): Promise<void> {
       check(got?.[3] === sha(bytes), `${name}: sent ${bytes.length} bytes ${sha(bytes).slice(0, 12)}, received ${got ? `${got[2]} bytes ${got[3]!.slice(0, 12)}` : 'nothing'}`)
     }
 
-    const last = (await said(um)).filter(l => l.from.id === being.id).at(-1)
+    const last = (await said(um)).filter(l => l.from.id === soulId()).at(-1)
     check(last, `final speech: ${JSON.stringify(last?.body)}`)
-    const asked = (await said(um)).filter(l => l.from.id === 'user').at(-1)!
+    const asked = (await said(um)).filter(l => l.from.type === 'human').at(-1)!
     const emojis = (await history(um)).reactions.find(r => r.seq === asked.seq)?.tallies.map(t => t.emoji) ?? []
     await pane(um).locator(`.ch-msg[data-seq="${asked.seq}"] .ch-pill`).first().waitFor()
     await photo('3-reaction-and-speech')
@@ -337,6 +344,7 @@ async function flight(): Promise<void> {
     await soulQuiet()
     await open(dois, 'voo-dois')
     const from = lines.length
+    provoked[dois]!++
     await person(dois, 'E nesta sala?')
     const thread = (await soulSays(new RegExp(`${dois}: thread: new session kept, (\\S+)`), from))[1]!
     await soulSays(/: posted \d+/, from)
@@ -351,6 +359,7 @@ async function flight(): Promise<void> {
     await startSoul(home, keyPath, being.id, 2000)
     await open(um, 'voo-um')
     const from = lines.length
+    provoked[um]!++
     await person(um, 'Voltou?')
     const given = (await soulSays(new RegExp(`${um}: thread: session\\(\\) gave ([^,]+),`), from))[1]!
     await soulSays(/: posted \d+/, from)
@@ -374,6 +383,7 @@ async function flight(): Promise<void> {
   })
 
   // ---- 10. the thread is nobody else's ----
+  let outra: Being | undefined
   await step('another member does not see the thread', async () => {
     await stopSoul()
     const read = async (who: Being, id: string, input: Record<string, unknown>): Promise<string> => {
@@ -385,28 +395,71 @@ async function flight(): Promise<void> {
     // Its owner does read it (the soul is off: this connection takes nobody's place).
     const owner = await connect(home, keyPath, 'cursor-voo')
     check(threadUm !== '' && (await read(owner, 'channels.props', { canal: 'voo-um' })).includes(threadUm), `its owner reads the thread ${threadUm} in channels.props`)
+    const own = await owner.call('run', { id: 'channels.read', input: { canal: 'voo-um', limit: 200 } })
+    const ownLines = (own.structuredContent as { output?: { data?: { lines?: Line[] } } }).output?.data?.lines ?? []
+    const spoken = ownLines.filter(l => l.kind === 'message')
+    const its = spoken.filter(l => l.from.id === soulId()), hers = spoken.filter(l => l.from.type === 'human')
+    check(its.length > 0 && its.every(l => l.mine === true), `its own channels.read: ${its.length} speeches of ${soulId()}, all with mine`)
+    check(hers.length > 0 && hers.every(l => l.mine === undefined), `and ${hers.length} of the person, type human, none with mine`)
+    check(!JSON.stringify(own).includes(being.id), `no ${being.id} in that answer`)
+    const users = await read(owner, 'users.list', {})
+    check(users.includes(soulId()) && !users.includes(being.id), 'its users.list names it by the id it declared')
     owner.stop()
 
     const heard: unknown[] = []
-    const outra = await connect(home, other.keyPath, 'cursor-outra', heard)
+    outra = await connect(home, other.keyPath, 'cursor-outra', heard)
     await ask('join', { channel: um, agent: other.being.id })
     await open(um, 'voo-um')
     await person(um, 'Outra, você está aí?')
     await until('the message to reach the other being', 30_000, () => heard.length > 0)
     const seen: Record<string, string> = {
-      'channels.read': await read(outra, 'channels.read', { canal: 'voo-um', limit: 200 }),
-      'channels.members': await read(outra, 'channels.members', { canal: 'voo-um' }),
-      'channels.props': await read(outra, 'channels.props', { canal: 'voo-um' }),
-      'channels.list': await read(outra, 'channels.list', {}),
-      'channels.pins': await read(outra, 'channels.pins', { canal: 'voo-um' }),
-      'users.list': await read(outra, 'users.list', {}),
+      'channels.read': await read(outra!, 'channels.read', { canal: 'voo-um', limit: 200 }),
+      'channels.members': await read(outra!, 'channels.members', { canal: 'voo-um' }),
+      'channels.props': await read(outra!, 'channels.props', { canal: 'voo-um' }),
+      'channels.list': await read(outra!, 'channels.list', {}),
+      'channels.pins': await read(outra!, 'channels.pins', { canal: 'voo-um' }),
+      'users.list': await read(outra!, 'users.list', {}),
       'its events': JSON.stringify(heard),
     }
+    // `channels.members` still names a member by its internal address, not by the id of its user.
     // Asked by the other one's name: whatever the answer, a refusal included, the thread is not in it.
-    seen['channels.props of the other'] = JSON.stringify(await outra.call('run', { id: 'channels.props', input: { canal: 'voo-um', agent: being.id } }).catch(e => String(e)))
+    seen['channels.props of the other'] = JSON.stringify(await outra!.call('run', { id: 'channels.props', input: { canal: 'voo-um', agent: being.id } }).catch(e => String(e)))
     check(seen['channels.members']!.includes(being.id), 'the other being sees the first one among the members')
     const leaked = Object.entries(seen).filter(([, text]) => text.includes(threadUm)).map(([name]) => name)
     check(threadUm !== '' && leaked.length === 0, `the thread is in none of: ${Object.keys(seen).join(', ')}${leaked.length ? ` (LEAKED in ${leaked.join(', ')})` : ''}`)
+  })
+
+  // ---- 11. another being speaks, and the soul never answers itself ----
+  await step('the soul answers the other being once, and never itself', async () => {
+    if (!outra) throw new Error('the other being is not there')
+    await soulQuiet()
+    // What the person said while it was off or dying is answered first.
+    let from = lines.length
+    provoked[um]!++
+    await startSoul(home, keyPath, being.id, 1000)
+    await soulSays(/: posted \d+/, from)
+    await soulQuiet()
+    from = lines.length
+    provoked[um]!++
+    const r = await outra.call('run', { id: 'channels.say', input: { canal: 'voo-um', text: 'Soul, aqui é a Outra.' } })
+    if (r.isError) throw new Error(`channels.say: ${JSON.stringify(r).slice(0, 300)}`)
+    const asked = (r.structuredContent as { output: { data: { seq: number } } }).output.data.seq
+    await soulSays(/: posted \d+/, from)
+    await soulQuiet()
+    const after = lines.slice(from)
+    const handed = after.flatMap(l => /: block of \d+: (.*)$/.exec(l)?.[1]!.split(' ') ?? [])
+    const posts = after.filter(l => /: posted \d+/.test(l)).length
+    check(handed.includes(String(asked)) && posts === 1, `the other being's speech ${asked}: ${handed.includes(String(asked)) ? 'read' : 'NOT read'}, answered ${posts} time(s)`)
+    const reply = await outra.call('run', { id: 'channels.read', input: { canal: 'voo-um', since: asked } })
+    const seen = (reply.structuredContent as { output?: { data?: { lines?: Line[] } } }).output?.data?.lines?.find(l => l.from.id === soulId())
+    check(seen && seen.mine === undefined, `the other being sees the soul's answer ${seen?.seq ?? '(none)'} without mine`)
+
+    for (const [name, channel] of [['voo-um', um], ['voo-dois', dois]] as const) {
+      const own = (await said(channel)).filter(l => l.from.id === soulId()).map(l => String(l.seq))
+      const unread = lines.flatMap(l => new RegExp(`${channel}: block of \\d+: (.*)$`).exec(l)?.[1]!.split(' ') ?? [])
+      const itself = own.filter(seq => unread.includes(seq))
+      check(own.length === provoked[channel] && itself.length === 0, `${name}: ${own.length} speeches of the soul for ${provoked[channel]} turns asked; its own among the unread: ${itself.join(' ') || 'none'}`)
+    }
   })
 }
 
