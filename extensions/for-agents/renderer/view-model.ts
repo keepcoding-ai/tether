@@ -10,12 +10,14 @@
 //   hand / pause .......... the hand is with the person (taken / paused)
 //   struck letter ......... the pane's owner was forgotten, the pane went back to the person
 //   line under the tab .... the pane is commanded by its desk (inherited), quiet otherwise
+//   "limitada" ............ in the header line: the pane reaches no more than its owner, or its desk's; the tooltip says whose
 //   header line ........... who commands and the last thing it did (status bar); while she took the pane, the seal "Com você · Atrium",
 //                           pinned to the tab strip so it never goes out of sight
 // Nothing here is orange: the hue is always `hueOf(owner)` (the one chosen, else the automatic), or none. The owner's icon is its
 // engine's (`engineOf`), never a generic robot.
 import { hueOf } from '../../../app/renderer/agent-hue.ts'
 import { engineOf } from '../../../app/renderer/agent-ui.ts'
+import { limitReason, type PaneLimited } from '../../../app/shared/limit-text.ts'
 import { effective, type DeskFacts, type Effective, type Hand, type LastAct, type OwnerId, type Ownership, type PaneFacts } from '../rules.ts'
 
 /** The most emblems one pane's tab takes (the app's MAX_TAB_EMBLEMS); the cases below never exceed it. */
@@ -38,6 +40,8 @@ export interface ViewInput {
   nameOf(id: OwnerId): string | undefined
   /** The engine kind of an agent ('claude', 'soul'…), when it is known: its seal is the engine's icon. */
   kindOf?(id: OwnerId): string | undefined
+  /** Whose reach limits the pane, as the daemon says it: never worked out here. */
+  limitedOf?(id: string): PaneLimited | undefined
 }
 
 export interface SealMark {
@@ -184,6 +188,13 @@ export function computeView(input: ViewInput, clock: (iso: string) => string = c
     const marks: PaneMarks = { emblems }
     if (commander !== undefined && eff.via === 'desk' && eff.hand === 'owner') marks.line = hueOf(commander)
     if (commander !== undefined && p.type === 'terminal') marks.head = headOf(commander, eff, facts.hand, input.paneLast.get(p.id), name(commander), clock, engine(commander))
+    const limited = p.type === 'terminal' ? input.limitedOf?.(p.id) : undefined
+    if (limited) {
+      const why = limitReason(limited)
+      marks.head = marks.head
+        ? { ...marks.head, text: `${marks.head.text} · limitada`, tooltip: `${marks.head.tooltip} · ${why}` }
+        : { icon: 'shield-warning', text: 'limitada', tooltip: `Guia ${why}` }
+    }
     if (emblems.length > 0 || marks.line !== undefined || marks.head) panes.set(p.id, marks)
   }
   return { seals, panes }

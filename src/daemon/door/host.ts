@@ -7,6 +7,7 @@ import { DisposableStore, toDisposable, type IDisposable } from '../../../app/sh
 import { agentRegistry } from '../../agents/registry.ts'
 import { faultsDir } from '../../core/faults-capture.ts'
 import { createFaultStore } from '../../core/faults-store.ts'
+import { LIMIT_LEFT, limitEntered, limitReason, type PaneLimited } from '../../../app/shared/limit-text.ts'
 import { FAULT_HAND_REQUEST } from '../../../app/shared/fault-hand.ts'
 import { createFaultHand } from '../fault-hand.ts'
 import type { LaunchPlan } from '../../agents/types.ts'
@@ -24,6 +25,7 @@ import { DeliveryService, type DeliveryBeings } from './delivery.ts'
 import { DeskService } from './desks.ts'
 import { ExtRequestService } from './ext-requests.ts'
 import { DoorMcp } from './mcp.ts'
+import { Limits, type Limit } from './limits.ts'
 import { AttentionRouteService } from './attention-route.ts'
 import { ObjectService } from './objects.ts'
 import { Reach, teachCore } from './reach.ts'
@@ -39,11 +41,7 @@ import { CardStore } from '../users/card.ts'
 import { cardRequests } from '../users/requests.ts'
 import { FunctionRegistry } from '../functions/registry.ts'
 
-/** How many panes up the owners of a pane are asked about. */
-const OWNERS_UP = 8
-/** Whose sight a pane has when its owners go further up than that: no being's (no id has this shape), so it reaches nothing. */
-const NOBODY = 'being-'
-/** Where the owner of a pane is written (extensions/for-agents/rules.ts OBJECT_KEYS). */
+/** Where the owner of a pane or a desk is written (extensions/for-agents/rules.ts OBJECT_KEYS). */
 const OWNERSHIP = { ext: 'for-agents', key: 'owner' }
 
 export interface DoorHostOptions {
@@ -127,10 +125,8 @@ export class DoorHost implements DoorSeams {
     this.objects = new ObjectService({ log: (msg) => this.log(msg), reach: this.reach })
     this.requests.register('object-get', this.objects.handleGet)
     this.requests.register('object-set', this.objects.handleSet)
-    // A pane that changed owner may have another limit, and so may the ones it owns.
-    this.objects.apiFor(OWNERSHIP.ext, this.coreOwn).onDidChange((e) => {
-      if (e.kind === 'pane' && e.key === OWNERSHIP.key && (this.beings?.registry.size ?? 0) > 0) this.mcp.toolsChanged((slotId) => [...this.ownersUp(slotId)].includes(e.id))
-    })
+    this.objects.apiFor(OWNERSHIP.ext, this.coreOwn).onDidChange((e) => { if (e.key === OWNERSHIP.key) this.limitsMayChange() })
+    this.desks.onDidChange(() => this.limitsMayChange())
     this.desks.onDidChange((map) => { this.objects.handleDeskMap(map).catch((e: unknown) => this.log(`objects: ${(e as Error).message}`)) })
     this.requests.register('verb-list', this.verbs.handleList)
     this.requests.register('verb', this.verbs.handleRun)
@@ -162,7 +158,8 @@ export class DoorHost implements DoorSeams {
     this.beings = { registry, server: new BeingServer({ home, registry, functions: this.functions, log: (msg) => this.opts.log(msg), idTaken: (id, beingId) => this.users.taken(id, beingId) }) }
     this.beings.server.onDidLeave((id) => this.delivery.beingLeft(id))
     registry.onDidChange(({ type, being }) => {
-      if (type === 'reach' || type === 'removed') this.mcp.toolsChanged((slotId) => [...this.ownersUp(slotId)].some((id) => id === being.id || originOf(this.portRef?.meta(id)) === being.id))
+      if (type === 'reach') this.mcp.toolsChanged((slotId) => this.isolatedIn(slotId) === being.id)
+      if (type === 'reach' || type === 'removed') this.limitsMayChange(true)
       if (type !== 'removed') return
       this.ask?.forgotten(being.id)
       void this.cards?.drop(being.id)
@@ -181,7 +178,7 @@ export class DoorHost implements DoorSeams {
       paneExists: (paneId) => this.desks.hasPane(paneId) || this.portRef?.meta(paneId) !== undefined,
       deskOf: (paneId) => this.desks.deskOf(paneId)?.id,
       openerOf: (paneId) => originOf(this.portRef?.meta(paneId)),
-      limitOf: (paneId) => this.limitOf(paneId),
+      limitOf: (paneId) => this.limits.of(paneId)?.being,
     })
   }
 
@@ -270,7 +267,12 @@ export class DoorHost implements DoorSeams {
 
   adopted(slotIds: readonly string[]): Promise<void> {
     void this.beings?.server.start() // a busy port may take seconds: the boot does not wait for it
-    return this.mcp.restore(slotIds, this.portRef && this.keysReady())
+    const known = this.portRef && this.keysReady().then(() => {
+      // How each pane is at the start is no news to its agent.
+      for (const { slotId, kind } of this.portRef!.list()) if (kind !== 'shell') this.limits.meet(slotId)
+      this.limitsKnown = true
+    })
+    return this.mcp.restore(slotIds, known)
   }
 
   mcpLost(slotId: string, server: string, lost: boolean): void {
@@ -282,13 +284,13 @@ export class DoorHost implements DoorSeams {
     this.portRef?.broadcastState(slotId)
   }
 
-  decorate(meta: SlotMeta, state: SlotState): void { const lost = this.lostMcp.get(meta.slotId); if (lost) state.lostMcp = [...lost]; this.attentionService.decorate(meta, state); this.desks.decorate(meta, state) }
+  decorate(meta: SlotMeta, state: SlotState): void { const lost = this.lostMcp.get(meta.slotId); if (lost) state.lostMcp = [...lost]; this.attentionService.decorate(meta, state); this.desks.decorate(meta, state); const limited = this.limitedOf(meta); if (limited) state.limited = limited }
 
   /** What a slot born now records as its origin (see DeskService.originFor). */
   originFor(deskId: string | undefined): Pick<SlotMeta, 'originDesk' | 'originPending'> { return this.desks.originFor(deskId) }
 
   /** Whoever caused the change, those who hear it work for everybody: never in a being's scope. */
-  stateChanged(state: SlotState): void { this.reach.outside(() => { this.suspend.stateChanged(state); this.attentionService.stateChanged(state); this.slotsService.stateChanged(state); this.delivery.stateChanged(state) }) }
+  stateChanged(state: SlotState): void { this.reach.outside(() => { if (this.limitsKnown && state.kind !== 'shell') this.limits.meet(state.slotId); this.suspend.stateChanged(state); this.attentionService.stateChanged(state); this.slotsService.stateChanged(state); this.delivery.stateChanged(state) }) }
 
   output(slotId: string): void { this.slotsService.output(slotId) }
 
@@ -332,47 +334,80 @@ export class DoorHost implements DoorSeams {
     return id === undefined ? undefined : { id, name: this.beingName(id) }
   }
 
-  /** The pane, its live owner (the one `users.card` shows), the owner of that one and so on, each once; a being ends it. */
-  private *ownersUp(paneId: string): Generator<string> {
-    const passed = new Set<string>()
-    for (let id: string | undefined = paneId; id !== undefined && !passed.has(id);) {
-      passed.add(id)
-      yield id
-      const pane: string = id
-      id = isBeingId(pane) ? undefined : this.reach.outside(() => this.desks.paneOwnerOf(pane))
-    }
+  /** The isolated beings the panes are limited by: by their origin, their owners and the owners of their desks. */
+  private readonly limits = new Limits({
+    originOf: (paneId) => originOf(this.portRef?.meta(paneId)),
+    paneOwnerOf: (paneId) => this.reach.outside(() => this.desks.paneOwnerOf(paneId)),
+    deskOwnerOf: (paneId) => this.reach.outside(() => { const desk = this.desks.deskOf(paneId); return desk && this.desks.ownerOf(desk.id) }),
+    registered: (id) => this.beings?.registry.has(id) === true,
+    isolated: (id) => this.isolated(id),
+    any: () => (this.beings?.registry.size ?? 0) > 0,
+  })
+  /** The owners and the desks were read, and the panes met: from here on a limit that changes is told. */
+  private limitsKnown = false
+  /** Per pane, its last notice about the limit: the id while it may still wait in the queue. */
+  private readonly limitNotices = new Map<string, Promise<string | undefined>>()
+  private namingOwner = false
+
+  /** What the state of an agent's pane says of its limit; none for what its birth limits. */
+  private limitedOf(meta: SlotMeta): PaneLimited | undefined {
+    // The owner's name comes from its state, which would ask for its own limit, and so on up.
+    if (meta.agent === 'shell' || this.namingOwner) return undefined
+    const { by, owner } = this.limits.of(meta.slotId) ?? {}
+    if (by === undefined || owner === undefined) return undefined
+    this.namingOwner = true
+    try { return { by, owner, name: this.reach.outside(() => this.users.get(owner)?.identity.name) ?? owner } } finally { this.namingOwner = false }
   }
 
-  /**
-   * The isolated being whose reach a pane never goes beyond: the one it comes from, whoever it was given to since; else its
-   * owner; else, when that is another pane, the limit of that one. Asked anew each time, so it ends with the ownership. The owner
-   * of the desk around it does not count. With no being registered, the pane's own meta alone.
-   */
-  private limitOf(paneId: string): string | undefined {
-    let up = 0
-    for (const id of this.ownersUp(paneId)) {
-      // What was given to a being that was removed is the person's again.
-      if (isBeingId(id)) return this.beings?.registry.has(id) && this.isolated(id) ? id : undefined
-      if (up++ > OWNERS_UP) return NOBODY
-      const origin = originOf(this.portRef?.meta(id))
-      if (origin !== undefined && this.isolated(origin)) return origin
-      if ((this.beings?.registry.size ?? 0) === 0) return undefined
-    }
-    return undefined
+  /** Why the pane is limited, for a refusal; undefined when no owner limits it. */
+  limitReason(slotId: string): string | undefined {
+    const meta = this.portRef?.meta(slotId)
+    const limited = meta && this.limitedOf(meta)
+    return limited && limitReason(limited)
   }
 
-  /** An agent's pane: its limit (`limitOf`). A shell: the being it comes from, else the limit of an agent that made it, used it or commands it. */
+  /** An owner, a desk or a reach changed: each pane whose limit is another now has its tools, its state and its agent told. */
+  private limitsMayChange(gone = false): void {
+    const port = this.portRef
+    if (!port || !this.limitsKnown || (!gone && this.beings?.registry.size === 0)) return
+    this.reach.outside(() => {
+      const changes = this.limits.changes()
+      if (changes.length === 0) return
+      const panes = new Set(changes.map((c) => c.paneId))
+      this.mcp.toolsChanged((slotId) => panes.has(slotId))
+      for (const { paneId, was, now } of changes) { port.broadcastState(paneId); this.tellLimit(port, paneId, was, now) }
+    })
+  }
+
+  /** One notice as a limit of an owner begins, changes or ends. One still waiting in the queue is taken back: it is no longer so. */
+  private tellLimit(port: SlotPort, slotId: string, was: Limit | undefined, now: Limit | undefined): void {
+    const meta = port.meta(slotId)
+    if (!meta || !port.isAlive(slotId) || (was?.by === now?.by && was?.owner === now?.owner)) return
+    const limited = this.limitedOf(meta)
+    const body = limited ? limitEntered(limited) : now === undefined ? LIMIT_LEFT : undefined
+    const delivery = this.delivery.apiFor(ASK_OWNER, this.coreOwn)
+    const before = this.limitNotices.get(slotId)
+    this.limitNotices.set(slotId, (async () => {
+      const waiting = await before
+      const unheard = waiting !== undefined && delivery.cancel(waiting)
+      if (body === undefined || (unheard && !limited)) return undefined
+      const { id } = await delivery.deliver(slotId, { kind: 'notice', from: { name: 'tether', id: 'tether', role: 'system' }, body })
+      return id
+    })().catch((e: unknown) => { this.log(`aviso do limite de ${slotId} falhou: ${(e as Error).message}`); return undefined }))
+  }
+
+  /** An agent's pane: its limit (limits.ts). A shell: the being it comes from, else the limit of an agent that made it, used it or commands it. */
   isolatedIn(slotId: string): string | undefined {
     const port = this.portRef
     const meta = port?.meta(slotId)
     if (!port || !meta) return undefined
-    if (meta.agent !== 'shell') return this.limitOf(slotId)
+    if (meta.agent !== 'shell') return this.limits.of(slotId)?.being
     const origin = originOf(meta)
     if (origin !== undefined && this.isolated(origin)) return origin
     const commander = (this.beings?.registry.size ?? 0) > 0 ? this.reach.outside(() => this.commanderOf(slotId)) : undefined
     const maker = madeByAgent(meta.creator) ? meta.creator.slotId : undefined
     return [...(maker !== undefined ? [maker] : []), ...(meta.usedByAgents ?? []), ...(commander !== undefined ? [commander] : [])]
-      .map((id) => (isBeingId(id) ? (this.isolated(id) ? id : undefined) : this.limitOf(id))).find((id) => id !== undefined)
+      .map((id) => (isBeingId(id) ? (this.isolated(id) ? id : undefined) : this.limits.of(id)?.being)).find((id) => id !== undefined)
   }
 
   proves(slotId: string, key: string | undefined): boolean { return this.slotKeys.verify(slotId, key) }
@@ -411,7 +446,7 @@ export class DoorHost implements DoorSeams {
   connClosed(conn: number): void { this.decisions.connClosed(conn); this.functions.connClosed(conn); this.extRequests.connClosed(conn) }
   exited(slotId: string): void { this.lostMcp.delete(slotId); this.slotKeys.revoke(slotId); this.mcp.revoke(slotId); this.attentionService.exited(slotId) }
 
-  forgotten(slotId: string): Promise<void> { this.lostMcp.delete(slotId); this.ask?.forgotten(slotId); this.slotKeys.revoke(slotId); this.mcp.revoke(slotId); this.slotsService.forgotten(slotId); this.suspend.forgotten(slotId); return Promise.all([this.attentionService.forgotten(slotId), this.objects.dropPane(slotId), this.delivery.forgotten(slotId), this.cards?.drop(slotId)]).then(() => undefined) }
+  forgotten(slotId: string): Promise<void> { this.limits.forget(slotId); this.limitNotices.delete(slotId); this.lostMcp.delete(slotId); this.ask?.forgotten(slotId); this.slotKeys.revoke(slotId); this.mcp.revoke(slotId); this.slotsService.forgotten(slotId); this.suspend.forgotten(slotId); return Promise.all([this.attentionService.forgotten(slotId), this.objects.dropPane(slotId), this.delivery.forgotten(slotId), this.cards?.drop(slotId)]).then(() => undefined) }
 
   /**
    * The start, after the extensions activated: a hold whose extension is not active (turned off, failed, gone) is a hold

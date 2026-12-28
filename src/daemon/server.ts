@@ -2909,7 +2909,8 @@ class DaemonImpl implements Daemon {
     const id = (msg as { id?: unknown }).id
     const answered = typeof id === 'number'
     if (answered || !client.dropLogged) this.log(`${isPaneAsker(asker) ? `slot ${asker.slotId}` : 'a process of an agent'}: ${why === 'unknown-type' ? 'a message of unknown type' : msg.t} refused to its pane (${why})`)
-    if (answered) this.send(client, { t: 'error', id, code: 'door-denied', message: askerRefusalMessage(why, who) })
+    const limit = answered && isPaneAsker(asker) ? this.door.limitReason?.(asker.slotId) : undefined
+    if (answered) this.send(client, { t: 'error', id, code: 'door-denied', message: askerRefusalMessage(why, who) + (limit ? `. Esta guia está ${limit}` : '') })
     else client.dropLogged = true
     return false
   }

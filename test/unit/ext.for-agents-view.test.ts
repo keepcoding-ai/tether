@@ -41,6 +41,14 @@ const input = (s: Spec): ViewInput => ({
 const marksOf = (s: Spec, id: string): PaneMarks | undefined => computeView(input(s)).panes.get(id)
 const kinds = (m: PaneMarks | undefined): string[] => (m?.emblems ?? []).map(e => e.kind)
 
+test('a limited pane says so in its header line, and the tooltip says by whom', () => {
+  const head = (s: Spec, by: 'pane' | 'desk') => computeView({ ...input({ ...s, panes: [{ id: 'x', deskId: 'd' }], desks: ['d'] }), limitedOf: () => ({ by, owner: 'A', name: 'Atrium' }) }).panes.get('x')?.head
+  const given = head({ deskOwner: { d: own('A') } }, 'desk')
+  assert.equal(given?.text, 'Atrium pela mesa · limitada')
+  assert.match(given!.tooltip, /limitada pelo alcance do dono da mesa: Atrium$/)
+  assert.deepEqual(head({}, 'pane'), { icon: 'shield-warning', text: 'limitada', tooltip: 'Guia limitada pelo alcance do dono da guia: Atrium' })
+})
+
 describe('the four pills (section 1)', () => {
   test('geral: a common desk has no seal', () => {
     assert.equal(computeView(input({ desks: ['geral'] })).seals.size, 0)

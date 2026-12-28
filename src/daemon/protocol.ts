@@ -3,6 +3,7 @@
 // Terminal bytes travel as UTF-8 strings (node-pty emits strings).
 
 import type { AppFunctionHost, FunctionCall, FunctionInfo, FunctionRefused } from '../../app/shared/functions.ts'
+import type { PaneLimited } from '../../app/shared/limit-text.ts'
 import type { ReportedFailure } from '../../app/shared/external-faults.ts'
 import type { BeingReach } from './beings/registry.ts'
 import type { Card } from './users/card.ts'
@@ -196,6 +197,8 @@ export interface SlotState {
   originDesk?: { id: string; name: string }
   /** The pane is in an agent's hands (SlotMeta.held). Absent: with the user. */
   held?: SlotHold
+  /** An agent's pane that reaches no more than an isolated being, because of its owner or the owner of its desk. Absent: neither limits it. */
+  limited?: PaneLimited
   /** This slot's attention is rerouted to a live slot: `attention` is then ABSENT and its value lives here. */
   attentionFor?: { slotId: string; value: 'done' | 'waiting' }
   /**

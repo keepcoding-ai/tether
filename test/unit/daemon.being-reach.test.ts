@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import { after, before, describe, test } from 'node:test'
 import { DisposableStore } from '../../app/shared/vscode-lifecycle.ts'
 import { beingCaller } from '../../src/daemon/beings/caller.ts'
+import { Limits } from '../../src/daemon/door/limits.ts'
 import { bornOf } from '../../src/daemon/beings/origin.ts'
 import { BeingRegistry } from '../../src/daemon/beings/registry.ts'
 import { DoorHost } from '../../src/daemon/door/host.ts'
@@ -174,6 +175,32 @@ describe('the kind person', () => {
 })
 
 describe('the limit of a pane given to a being', () => {
+  test('the desk it is in: its owner limits it too, also when the pane was given to another; what changed is told once', () => {
+    const [paneOwners, deskOwners]: Record<string, string>[] = [{}, {}]
+    const limits = new Limits({
+      originOf: (p) => (p === 'born' ? ANA : undefined), paneOwnerOf: (p) => paneOwners![p], deskOwnerOf: (p) => deskOwners![p],
+      registered: () => true, isolated: (b) => b !== 'being-total', any: () => true,
+    })
+    for (const p of ['x', 'chief', 'born']) limits.meet(p)
+    deskOwners!.x = BIA
+    assert.deepEqual(limits.changes(), [{ paneId: 'x', was: undefined, now: { being: BIA, by: 'desk', owner: BIA } }])
+    assert.deepEqual(limits.changes(), [])
+    paneOwners!.x = 'free'
+    assert.deepEqual(limits.of('x'), { being: BIA, by: 'desk', owner: BIA }, 'the owner of the desk may take it back')
+    paneOwners!.x = ANA
+    assert.deepEqual(limits.of('x'), { being: ANA, by: 'pane', owner: ANA })
+    delete paneOwners!.x
+    Object.assign(deskOwners!, { x: 'chief', chief: 'chief' })
+    assert.equal(limits.of('x'), undefined, 'the desk of a pane with no limit, which sits in it')
+    paneOwners!.chief = BIA
+    assert.deepEqual(limits.of('x'), { being: BIA, by: 'desk', owner: 'chief' })
+    deskOwners!.born = BIA
+    assert.deepEqual(limits.of('born'), { being: ANA })
+    deskOwners!.x = 'being-total'
+    assert.equal(limits.of('x'), undefined)
+    assert.deepEqual(limits.changes().map((c) => [c.paneId, c.now]), [['x', undefined], ['chief', { being: BIA, by: 'pane', owner: BIA }]])
+  })
+
   test('what a limited pane opens comes from the being that limits it, whoever the opener was born of', () => {
     const by = (slotId?: string) => ({ kind: 'agent', ext: 'cli', ...(slotId ? { slotId } : {}) }) as const
     const metaOf = (id: string) => (id === 'of-total' ? { creator: by('being-total') } : {}) as never
@@ -198,7 +225,7 @@ describe('the limit of a pane given to a being', () => {
     try {
       door.attach({ home, stateOf: () => undefined, list: () => [], meta: (id: string) => metas.get(id), broadcast: () => {}, broadcastState: () => {} } as unknown as SlotPort)
       let asked = 0
-      const agents = { commands: () => [], lastUsed: () => undefined, opened: () => {}, mayOpen: () => true, ownerOf: () => ANA, paneOwnerOf: (p: string) => { asked++; return owners[p] } }
+      const agents = { commands: () => [], lastUsed: () => undefined, opened: () => {}, mayOpen: () => true, ownerOf: () => undefined, paneOwnerOf: (p: string) => { asked++; return owners[p] } }
       door.apiFor('probe', new DisposableStore()).desks.useAgentDesks(agents)
       const { registry } = door.beings!
       await registry.ready

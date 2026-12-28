@@ -3,6 +3,7 @@
 // slot id is minted by the daemon (SlotMeta.slotId, persisted in <home>/slots), so it is the same in the daemon, in main and
 // in the renderer (a pane's id is its slot id), and survives an app or daemon restart.
 import type { SlotState } from '../../src/daemon/protocol.ts'
+import type { PaneLimited } from './limit-text.ts'
 
 export interface AgentProfile { id: string; name: string }
 
@@ -16,6 +17,8 @@ export interface AgentInfo {
   profile?: AgentProfile
   /** A process runs (or is about to: queued, starting). False once it exited, failed or waits for the person's choice. */
   alive: boolean
+  /** Its reach is no more than that of an isolated owner, its own or its desk's (SlotState.limited). */
+  limited?: PaneLimited
 }
 
 export function folderNameOf(cwd: string): string {
@@ -37,7 +40,7 @@ export function slotTitle(s: Pick<SlotState, 'name' | 'title' | 'cwd'>): string 
 export function agentInfoOf(s: SlotState): AgentInfo | undefined {
   if (s.kind === 'shell') return undefined
   const profile = s.profileId ? { id: s.profileId, name: s.profileName ?? s.profileId } : undefined
-  return { slotId: s.slotId, kind: s.kind, name: slotTitle(s), ...(profile ? { profile } : {}), alive: slotIsLive(s) }
+  return { slotId: s.slotId, kind: s.kind, name: slotTitle(s), ...(profile ? { profile } : {}), alive: slotIsLive(s), ...(s.limited ? { limited: s.limited } : {}) }
 }
 
 export interface AgentDiff<T extends { slotId: string; alive: boolean }> {

@@ -184,9 +184,11 @@ export interface DoorSeams {
   pauseReleased?(slotIds?: readonly string[]): void
   /**
    * The isolated being (one that has not the person's power) whose sight is all a connection of this pane has: the pane comes
-   * from it, or is a shell the being, or a pane that comes from it, acts through. Asked at each message. Undefined: no limit.
+   * from it, answers to it as its owner or its desk's (limits.ts), or is a shell the being, or a pane that comes from it, acts through. Asked at each message. Undefined: no limit.
    */
   isolatedIn?(slotId: string): string | undefined
+  /** Why an agent's pane is limited, in words, when an owner is the reason. */
+  limitReason?(slotId: string): string | undefined
   /** Whether the being lacks the person's power now; true for one that is not registered. */
   isolated?(beingId: string): boolean
   /** Whether the being reaches it now (door/reach.ts). */
