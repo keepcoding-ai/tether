@@ -127,6 +127,8 @@ html[data-view="home"], html[data-view="home"] body { background: var(--desk-bg)
 .rr .ch-who > .ch-uid { flex: 1 1 0; max-width: max-content; }
 @media (pointer: coarse) {
   .rr .ch-who > :is(.ch-uid, .ch-agent, .ch-cardname) { padding-block: 16px; margin-block: -16px; }
+  /* A finger leaves the hover behind: no wash over the whole target. */
+  .rr :is(.ch-who, .ch-l1) :is(.ch-uid, .ch-agent, .ch-cardname):hover { background: none; }
   .rr .ch-mrow { padding-block: 0; }
   .rr .ch-mrow .ch-l1 { min-height: 44px; }
   .rr .ch-mrow .ch-l1 > :is(.ch-uid, .ch-cardname, .ch-ident) { align-self: stretch; margin-block: 0; }
