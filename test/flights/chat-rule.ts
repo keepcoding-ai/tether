@@ -2,15 +2,21 @@
 // model, kept outside this repository) run with `--obey`: its turns go through the real queue of a being, and it does what the
 // person writes in a room. What is proved: how long what is said waits before its turn (also when it is killed), what it is told a
 // room offers, the files it sends, who commands a room (by the hands and on the screen), that no being says it is human, and that a
-// pane in a desk given to the soul says it is limited. One "yes"/"NO " line per check, and photos of the window. It removes nothing: the test house stays and its path is printed. Its processes are ended by identity
-// (test/kill.ts). Its helpers are those of chat-hands.ts, which runs by itself and so lends none.
+// pane in a desk given to the soul says it is limited. One "yes"/"NO " line per check, and photos of the window. It removes nothing:
+// the test house stays and its path is printed. Its processes are ended by identity (test/kill.ts). Its helpers are those of chat-hands.ts, which runs by itself and so lends none.
 //
 //   node test/flights/chat-rule.ts --soul <made-up-soul.mjs> [--out <folder>] [--no-build]
 // `--soul` is the sould's tests/agents/made-up-soul.mjs, of a checkout that has its dependencies.
 // `--no-build` uses the app/dist that is there, and refuses one older than the last commit that touched app/, extensions/ or src/.
+//
+//   node test/flights/chat-rule.ts --show [--hidden] [--soul <made-up-soul.mjs>] [--out <folder>]
+// For the person to see and click by herself: the same house, in a window on her screen, with a room of the soul, a room of hers and a
+// desk given to the soul. It proves nothing and stays up until she closes the window (or Ctrl+C); what it says is for her, in
+// Portuguese, and the rest goes to <out>/prova.log. It builds the app only when app/dist is old. `--hidden`: no window, a photo of each
+// of the three, and it ends.
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
-import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { createHash, randomUUID } from 'node:crypto'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -21,11 +27,11 @@ import { limitReason } from '../../app/shared/limit-text.ts'
 import { BeingRegistry } from '../../src/daemon/beings/registry.ts'
 import { DaemonClient } from '../../src/daemon/client.ts'
 import { clickCtxItem } from '../e2e/ctx-menu-helpers.ts'
-import { killElectron } from '../e2e/electron.ts'
+import { claimElectron, killElectron } from '../e2e/electron.ts'
 import { claim, findProcesses, killOwned, killTestPtyd, type Owned } from '../kill.ts'
 import { pidAlive, sleep, tempHome, uniquePipe } from '../unit/daemon.basics.ts'
 
-type Hooks = { createDesk(side: 'before' | 'after'): string; renameDesk(id: string, name: string): void; openSlot(id: string): void; ext: { channels: { open(channelId: string, name?: string): void; view(channelId: string): PaneSnapshot | undefined } } }
+type Hooks = { createDesk(side: 'before' | 'after'): string; renameDesk(id: string, name: string): void; openSlot(id: string): void; activeDesk(): string; switchDesk(id: string): void; ext: { channels: { open(channelId: string, name?: string): void; view(channelId: string): PaneSnapshot | undefined } } }
 declare const window: { __tether: Hooks }
 
 const { values: args } = parseArgs({
@@ -33,10 +39,17 @@ const { values: args } = parseArgs({
     soul: { type: 'string' },
     out: { type: 'string', default: `C:/atrium/.tmp/chat-rule-flight/${new Date().toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '-')}` },
     'no-build': { type: 'boolean', default: false },
+    show: { type: 'boolean', default: false },
+    hidden: { type: 'boolean', default: false },
   },
 })
-if (!args.soul) {
-  console.error('usage: node test/flights/chat-rule.ts --soul <made-up-soul.mjs> [--out <folder>] [--no-build]')
+const soulArg = args.soul ?? (args.show ? 'C:/atrium/.tmp/wt/sould-chat-rule/tests/agents/made-up-soul.mjs' : undefined)
+if (!soulArg || (args.hidden && !args.show)) {
+  console.error('usage: node test/flights/chat-rule.ts --soul <made-up-soul.mjs> [--out <folder>] [--no-build]\n       node test/flights/chat-rule.ts --show [--hidden] [--soul <made-up-soul.mjs>] [--out <folder>]')
+  process.exit(2)
+}
+if (args.show && !existsSync(soulArg)) {
+  console.error(`Não achei o soul de mentira em ${resolve(soulArg)}. Diga onde ele está com --soul <made-up-soul.mjs>.`)
   process.exit(2)
 }
 // Nothing of the tether or of the agent this may be run from reaches what is started here.
@@ -47,32 +60,36 @@ const root = resolve(import.meta.dirname, '..', '..')
 const electronPath = require('electron') as string
 const mainPath = join(root, 'app', 'dist', 'main.cjs')
 const daemonMain = join(root, 'src', 'daemon', 'main.ts')
-const soulPath = resolve(args.soul)
+const soulPath = resolve(soulArg)
 const soulRoot = resolve(dirname(soulPath), '..', '..')
 const out = resolve(args.out)
 const work = join(out, 'work')
 /** The folder whose files the soul may send. */
 const soulHome = join(work, 'home')
 /** The name the made-up soul says it has. */
-const SOUL_NAME = 'Soul de mentira'
+const SOUL_NAME = args.show ? 'Soul de prova' : 'Soul de mentira'
 /** The agent of a pane: a program that waits. It ends in `--`, so the flags tetherd adds are not node's. */
 const PARKED = `"${process.execPath}" -e "setInterval(()=>{},1000)" --`
 
 let failed = 0
 function check(ok: unknown, what: string): boolean {
   if (!ok) failed++
+  if (args.show) { if (!ok) console.log(`Falhou: ${what}`); return !!ok }
   console.log(`${ok ? 'yes' : 'NO '} ${what}`)
   return !!ok
 }
 
-/** Refuses an app/dist that is missing or older than the last commit of its sources. */
-function requireFreshDist(): void {
-  if (!existsSync(mainPath)) throw new Error(`--no-build: there is no ${mainPath}; run without it`)
+/** What is no check: on the terminal, or in a file when the terminal is the person's (`--show`). */
+const note = (line: string): void => { if (args.show) appendFileSync(join(out, 'prova.log'), `${line}\n`); else console.log(line) }
+
+/** Why the app/dist that is there does not serve: it is missing, or older than the last commit of its sources. */
+function staleDist(): string | undefined {
+  if (!existsSync(mainPath)) return `there is no ${mainPath}`
   const git = spawnSync('git', ['log', '-1', '--format=%ct', '--', 'app', 'extensions', 'src'], { cwd: root, encoding: 'utf8', windowsHide: true })
   const committedAt = Number(git.stdout?.trim()) * 1000
-  if (git.status !== 0 || !committedAt) throw new Error('--no-build: git did not say when the sources last changed')
+  if (git.status !== 0 || !committedAt) return 'git did not say when the sources last changed'
   const builtAt = statSync(mainPath).mtimeMs
-  if (builtAt < committedAt) throw new Error(`--no-build: app/dist is of ${new Date(builtAt).toISOString()}, older than the last commit of its sources (${new Date(committedAt).toISOString()}); run without it`)
+  return builtAt < committedAt ? `app/dist is of ${new Date(builtAt).toISOString()}, older than the last commit of its sources (${new Date(committedAt).toISOString()})` : undefined
 }
 
 /** Runs a part of the flight; one that breaks is a "NO" and the rest goes on. */
@@ -104,7 +121,7 @@ const seenPids = new Set<number>()
 
 async function startSoul(home: string, keyPath: string, beingId: string): Promise<void> {
   const from = lines.length
-  const child = spawn(process.execPath, [soulPath, '--endpoint', join(home, 'beings', 'endpoint.json'), '--key', keyPath, '--id', beingId, '--work', work, '--think', '0', '--obey'],
+  const child = spawn(process.execPath, [soulPath, '--endpoint', join(home, 'beings', 'endpoint.json'), '--key', keyPath, '--id', beingId, '--work', work, '--think', args.show ? '1500' : '0', '--name', SOUL_NAME, '--obey'],
     { cwd: soulRoot, env: { ...process.env }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
   const run: Soul = soul = { child }
   for (const stream of [child.stdout!, child.stderr!]) {
@@ -112,7 +129,7 @@ async function startSoul(home: string, keyPath: string, beingId: string): Promis
     stream.setEncoding('utf8').on('data', (chunk: string) => {
       const parts = (rest + chunk).split('\n')
       rest = parts.pop()!
-      for (const line of parts) { lines.push(line.trimEnd()); lastLineAt = Date.now(); console.log(`    soul | ${line.trimEnd()}`) }
+      for (const line of parts) { lines.push(line.trimEnd()); lastLineAt = Date.now(); note(`    soul | ${line.trimEnd()}`) }
     })
   }
   child.on('exit', () => { run.exitedAt = Date.now() })
@@ -187,6 +204,7 @@ const sha = (bytes: Buffer): string => createHash('sha256').update(bytes).digest
 // ---------- the tether ----------
 
 let app: ElectronApplication | undefined
+let appMain: Owned | undefined
 let client: DaemonClient | undefined
 let daemon: Owned | undefined
 let home = ''
@@ -194,11 +212,14 @@ let ending: Promise<void> | undefined
 
 /** Ends what this run started, and nothing else. */
 const cleanup = (): Promise<void> => ending ??= (async () => {
-  console.log('--- cleanup')
+  console.log(args.show ? 'Encerrando a prova…' : '--- cleanup')
   for (const being of beings) being.stop()
   await stopSoul().catch(e => check(false, `the soul was not ended: ${(e as Error).message}`))
   try { client?.close() } catch { /* gone */ }
-  if (app) await killElectron(app, root).catch(e => check(false, `the app was not ended: ${(e as Error).message}`))
+  if (app) await killElectron(app, root).catch(async e => {
+    // It no longer answers (it was leaving, or Ctrl+C reached its launcher): by the identity it had when it came up.
+    if (!appMain || await killOwned(appMain) === 'not-ours') check(false, `the app was not ended: ${(e as Error).message}`)
+  })
   if (daemon && await killOwned(daemon, { tree: true }) === 'not-ours') check(false, `tetherd pid ${daemon.pid} is no longer ours; not killed`)
   if (!home) return
   await killTestPtyd(home).catch(() => [])
@@ -207,42 +228,164 @@ const cleanup = (): Promise<void> => ending ??= (async () => {
     for (const p of await findProcesses({ name, cmdIncludes: needle }).catch(() => [])) { left.push(`${p.name} ${p.pid}`); await killOwned(p, { tree: true }).catch(() => undefined) }
   }
   for (const pid of seenPids) if (pidAlive(pid)) left.push(`pid ${pid} alive`)
-  check(left.length === 0, `processes left: ${left.join(', ') || 'none'}`)
+  if (args.show) console.log(left.length === 0 ? 'Encerrada: nada ficou rodando.' : `Isto tinha ficado rodando, e foi encerrado agora: ${left.join(', ')}`)
+  else check(left.length === 0, `processes left: ${left.join(', ') || 'none'}`)
 })()
 
-process.on('SIGINT', () => { void cleanup().finally(() => process.exit(130)) })
+const interrupted = (): void => { void cleanup().finally(() => process.exit(130)) }
+process.on('SIGINT', interrupted)
+
+// ---------- a desk given to the soul ----------
+
+/** Opens the pane in a new desk, with its status bar open. `sign`: what the extensions say there. */
+async function inNewDesk(page: Page, slotId: string, name: string) {
+  const desk = await page.evaluate(n => { const id = window.__tether.createDesk('after'); window.__tether.renameDesk(id, n); return id }, name)
+  const tab = page.locator(`.tether-tab[data-slot="${slotId}"]`)
+  await until('the pane in the desk', 20_000, async () => { await page.evaluate(i => window.__tether.openSlot(i), slotId); return tab.count() })
+  await tab.click({ button: 'right' })
+  await clickCtxItem(page, 'Mostrar barra de status')
+  const panel = page.locator(`.panel[data-slot-id="${slotId}"]`)
+  await panel.locator('.status-bar').waitFor()
+  return { desk, sign: panel.locator('.status-bar .ext-head-item') }
+}
+
+/** The person gives the desk, as her app does; with no `to`, she takes it back. */
+const giveDesk = (desk: string, to?: string): Promise<unknown> => client!.request({ t: 'object-set', ext: 'for-agents', kind: 'desk', objectId: desk, key: 'owner', ...(to !== undefined ? { value: { owner: to, since: new Date().toISOString(), givenBy: 'user' } } : {}) })
+
+/** The words of the sign of a pane in a desk of the soul: who limits it, by the name it has as a user. */
+const LIMITED = `${SOUL_NAME} pela mesa · limitada`
+
+// ---------- what the person sees by herself (--show) ----------
+
+type Ask = <T>(name: string, input: unknown) => Promise<T>
+
+/** Makes the two rooms and the desk, says where to look, and waits for the window to be closed. */
+async function show(page: Page, ask: Ask, soulKey: string, soulBeing: string, otherKey: string, otherBeing: string): Promise<void> {
+  await app!.evaluate(({ BrowserWindow, screen }) => {
+    const w = BrowserWindow.getAllWindows()[0]!
+    const area = screen.getPrimaryDisplay().workAreaSize
+    w.setSize(Math.min(1400, area.width), Math.min(860, area.height))
+    w.center()
+  })
+  await page.waitForFunction(() => typeof window.__tether.ext?.channels?.open === 'function')
+
+  // The first speeches of the soul are said with its own key and identity, before its program is up: so none of them is an answer
+  // to an order. The program goes on from the same cursor, and what was already said wakes it for nothing.
+  writeFileSync(join(work, 'identity-id'), randomUUID())
+  const soulHand = await connect(home, soulKey, join('work', 'chat.cursor'), { identity: { type: 'soul', id: readFileSync(join(work, 'identity-id'), 'utf8'), name: SOUL_NAME } })
+  const otherHand = await connect(home, otherKey, 'cursor-outra')
+  const run = async (as: Being, id: string, input: Record<string, unknown>): Promise<Record<string, any>> => {
+    const r = await as.call('run', { id, input })
+    const got = r.structuredContent as { ok?: boolean; message?: string; output?: { data?: Record<string, any> } } | undefined
+    if (r.isError || !got?.ok) throw new Error(`${id}: ${got?.message ?? r.content?.[0]?.text ?? 'recusado'}`)
+    return got.output?.data ?? {}
+  }
+  const soulRoom = (await run(soulHand, 'channels.create', { name: 'sala-do-soul' })).channel.id as string
+  await run(soulHand, 'channels.join', { canal: soulRoom, agent: otherBeing })
+  await run(soulHand, 'channels.say', { canal: soulRoom, text: 'Bom dia! Abri esta sala para cuidarmos da mudança do escritório.' })
+  await run(otherHand, 'channels.say', { canal: soulRoom, text: 'Eu fico com a lista dos móveis.' })
+  await ask('say', { channel: soulRoom, text: 'Ótimo. O caminhão vem na sexta-feira, às 9h.' })
+  await run(soulHand, 'channels.say', { canal: soulRoom, text: 'Combinado: na quinta à noite está tudo em caixas.' })
+
+  const herRoom = (await ask<{ channel: { id: string } }>('create', { name: 'sala-sua' })).channel.id
+  for (const agent of [soulBeing, otherBeing]) await ask('join', { channel: herRoom, agent })
+  await ask('say', { channel: herRoom, text: 'Esta sala é minha. Bem-vindos!' })
+  await run(soulHand, 'channels.say', { canal: herRoom, text: 'Obrigado pelo convite.' })
+  await run(otherHand, 'channels.say', { canal: herRoom, text: 'Cheguei também.' })
+  await sleep(1500) // the cursor is past what was said
+  soulHand.stop()
+  await startSoul(home, soulKey, soulBeing)
+
+  const first = await page.evaluate(() => window.__tether.activeDesk())
+  const slotId = (await client!.request({ t: 'create', kind: 'soul', cwd: soulHome, name: 'Agente de prova', start: true })).slot!.slotId
+  const { desk, sign } = await inNewDesk(page, slotId, 'mesa-do-soul')
+  await giveDesk(desk, soulBeing)
+  await sign.filter({ hasText: LIMITED }).waitFor()
+
+  /** Brings a room to the front of the first desk, its members' column open and `there` drawn in it. */
+  const room = async (id: string, name: string, there: string): Promise<void> => {
+    await page.evaluate(([i, n]) => window.__tether.ext.channels.open(i!, n), [id, name] as const)
+    const view = (): Promise<PaneSnapshot | undefined> => page.evaluate(i => window.__tether.ext.channels.view(i), id)
+    await until(`the box of ${name}`, 30_000, async () => (await view())?.composer)
+    await sleep(1000) // the pane has its width: the column is open or not
+    const pane = page.locator(`.ch-pane[data-channel="${id}"]`)
+    if (!(await view())?.column.shown) await pane.locator('.ch-bar [data-id="channels.members"]').click()
+    await pane.locator(there).first().waitFor()
+  }
+  const photo = async (file: string): Promise<void> => {
+    if (!args.hidden) return
+    await sleep(500)
+    await page.screenshot({ path: join(out, `${file}.png`) })
+  }
+  await photo('3-mesa-do-soul')
+  await page.evaluate(d => window.__tether.switchDesk(d), first)
+  await room(herRoom, 'sala-sua', '.ch-mrow [data-act="remove"]')
+  await photo('2-sala-sua')
+  await room(soulRoom, 'sala-do-soul', '.ch-mrow.ch-me .ch-take')
+  await photo('1-sala-do-soul')
+  if (args.hidden) return
+
+  console.log(`
+Pronto. É uma casa de prova, separada do seu tether.
+1. #sala-do-soul, à frente: o dono é o soul. Nos membros, na linha "Você", clique em "Tornar-me dono deste canal".
+2. #sala-sua, na guia ao lado: o canal é seu, e os botões de moderar já aparecem em cada membro. Compare.
+3. Mesa "mesa-do-soul", no alto: na barra de status da guia se lê "${LIMITED}". Passe o mouse para ver o motivo.
+Escreva numa sala e o soul responde. Feche a janela para terminar (ou Ctrl+C aqui).
+`)
+  await windowClosed(page)
+}
+
+/** Waits for the person to close the window, and for the app to leave by itself. */
+async function windowClosed(page: Page): Promise<void> {
+  const running = app!
+  await new Promise<void>(closed => { page.once('close', () => closed()); running.once('close', () => closed()) })
+  if (ending) return
+  const launcher = running.process()
+  const gone = await until('the app to leave', 20_000, () => launcher.exitCode !== null || launcher.signalCode !== null).catch(() => false)
+  if (!gone || ending) return // the cleanup ends it
+  app = undefined
+  await until('its helpers to leave', 15_000, async () => (await findProcesses({ name: 'electron.exe', cmdIncludes: home })).length === 0).catch(() => false)
+}
 
 async function flight(): Promise<void> {
   if (!existsSync(soulPath)) throw new Error(`there is no soul at ${soulPath}`)
   mkdirSync(join(soulHome, 'outbox'), { recursive: true })
-  if (args['no-build']) requireFreshDist()
-  else {
+  const stale = args.show || args['no-build'] ? staleDist() : undefined
+  if (args['no-build'] && stale) throw new Error(`--no-build: ${stale}; run without it`)
+  if (args.show) console.log(stale ? 'O app construído está velho: construindo de novo, leva um pouco…' : 'O app construído está em dia.')
+  if (stale || !(args.show || args['no-build'])) {
     const build = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit' })
     if (build.status !== 0) throw new Error('app build failed')
   }
 
   // ---- the tether, the beings, the rooms of the person ----
   home = tempHome()
-  console.log(`test house (it stays): ${home}`)
+  note(`test house (it stays): ${home}`)
+  if (args.show) console.log('Preparando a prova. Espere o "Pronto" antes de clicar na janela…')
   writeFileSync(join(home, 'settings.json'), JSON.stringify({
     trayNoticeShown: true,
     extensions: { enabled: ['soul'], disabled: ['web-bridge', 'browser', 'skills'], channels: { sendDelay: '0' } },
   }))
   const pipe = uniquePipe(home)
-  const registry = new BeingRegistry(home, console.log)
+  const registry = new BeingRegistry(home, note)
   // The soul has no power of the person: in a room of hers it is a member and no more.
   const { being, keyPath } = await registry.add('Voo', { desks: 'own', house: 'no' })
   const other = await registry.add('Outra', { desks: 'all', house: 'yes' })
   const third = await registry.add('Terceira', { desks: 'own', house: 'no' })
-  app = await _electron.launch({ executablePath: electronPath, args: [mainPath], env: { ...process.env as Record<string, string>, TETHER_HOME: home, TETHER_PIPE: pipe, TETHER_E2E_HIDDEN: '1', TETHER_SOUL_CMD: PARKED } })
+  app = await _electron.launch({ executablePath: electronPath, args: [mainPath], env: { ...process.env as Record<string, string>, TETHER_HOME: home, TETHER_PIPE: pipe, TETHER_SOUL_CMD: PARKED, ...(args.show && !args.hidden ? {} : { TETHER_E2E_HIDDEN: '1' }) } })
+  // The launch put handlers of its own, which leave the process on Ctrl+C before the cleanup is over.
+  for (const signal of ['SIGINT', 'SIGHUP'] as const) { process.removeAllListeners(signal); process.on(signal, interrupted) }
+  appMain = await claimElectron(app, root)
+  seenPids.add(appMain.pid)
   const page: Page = await app.firstWindow()
   page.setDefaultTimeout(20_000)
-  page.on('pageerror', e => console.error(`renderer error: ${e.stack}`))
+  page.on('pageerror', e => note(`renderer error: ${e.stack}`))
   await page.waitForSelector('#conn.on', { timeout: 90_000 })
   client = await DaemonClient.open(pipe, 'app', { home })
   daemon = await claim(client.hello.pid, { cmdIncludes: daemonMain, what: 'tetherd' })
   seenPids.add(daemon.pid)
   const ask = async <T>(name: string, input: unknown): Promise<T> => (await client!.request({ t: 'ext-request', ext: 'channels', name, args: input })).result as T
+  if (args.show) return show(page, ask, keyPath, being.id, other.keyPath, other.being.id)
 
   const make = async (name: string): Promise<string> => {
     const id = (await ask<{ channel: { id: string } }>('create', { name })).channel.id
@@ -632,30 +775,20 @@ async function flight(): Promise<void> {
   await step('12. a pane in a desk given to the soul says it is limited, until the person takes the desk back', async () => {
     const slotId = (await client!.request({ t: 'create', kind: 'soul', cwd: soulHome, name: 'Guia do voo', start: true })).slot!.slotId
     try {
-      const desk = await page.evaluate(() => { const id = window.__tether.createDesk('after'); window.__tether.renameDesk(id, 'voo-mesa'); return id })
-      const tab = page.locator(`.tether-tab[data-slot="${slotId}"]`)
-      await until('the pane in the desk', 20_000, async () => { await page.evaluate(i => window.__tether.openSlot(i), slotId); return tab.count() })
-      await tab.click({ button: 'right' })
-      await clickCtxItem(page, 'Mostrar barra de status')
-      const panel = page.locator(`.panel[data-slot-id="${slotId}"]`)
-      await panel.locator('.status-bar').waitFor()
-      const sign = panel.locator('.status-bar .ext-head-item')
+      const { desk, sign } = await inNewDesk(page, slotId, 'voo-mesa')
       check(await sign.count() === 0, 'in a desk of hers the header says nothing')
 
-      /** The person gives the desk, as her app does; with no `to`, she takes it back. */
-      const giveDesk = (to?: string): Promise<unknown> => client!.request({ t: 'object-set', ext: 'for-agents', kind: 'desk', objectId: desk, key: 'owner', ...(to !== undefined ? { value: { owner: to, since: new Date().toISOString(), givenBy: 'user' } } : {}) })
       const limited = async (): Promise<unknown> => (await client!.request({ t: 'list' })).slots!.find(s => s.slotId === slotId)?.limited
-      await giveDesk(being.id)
+      await giveDesk(desk, being.id)
       await until('the limit in the state of the pane', 20_000, limited)
-      // Who limits it is named in the text itself, by the name it has as a user.
-      await sign.filter({ hasText: `${SOUL_NAME} pela mesa · limitada` }).waitFor()
+      await sign.filter({ hasText: LIMITED }).waitFor()
       const why = limitReason({ by: 'desk', owner: being.id, name: SOUL_NAME })
       const tip = await sign.getAttribute('title') ?? ''
       check(tip.endsWith(why), `the header says "${await sign.locator('.tx').innerText()}", with the tip "${tip}"`)
       await sleep(500)
       await page.screenshot({ path: join(out, '5-limited.png') })
 
-      await giveDesk()
+      await giveDesk(desk)
       await until('the end of the limit in the state of the pane', 20_000, async () => !await limited())
       await sign.waitFor({ state: 'detached' })
       check(true, 'she takes the desk, and the sign is gone')
@@ -670,10 +803,13 @@ async function flight(): Promise<void> {
 try {
   await flight()
 } catch (e) {
-  check(false, `the flight stopped: ${(e as Error).message}`)
+  if (!ending) check(false, args.show ? `a prova parou: ${(e as Error).message}` : `the flight stopped: ${(e as Error).message}`)
 } finally {
   await cleanup()
-  console.log(`photos and files: ${out}`)
-  console.log(`test house: ${home || 'none'}`)
+  if (args.show) console.log(`Ficam só as pastas da prova: ${[out, home].filter(Boolean).join(' e ')}`)
+  else {
+    console.log(`photos and files: ${out}`)
+    console.log(`test house: ${home || 'none'}`)
+  }
 }
 process.exit(failed ? 1 : 0)
