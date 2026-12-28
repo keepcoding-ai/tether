@@ -491,7 +491,7 @@ export const HOUSE_ASKS: Asks = {
   ...all('ext-event', 'regency/act regency/shot', never('the window of the machine does it')),
   ...all('ext', 'computer/status computer/sessions computer/log computer/shot computer/export computer/setServe browser/file-reach', never('the screen and the browser of the machine')),
   ...all('ext-event', 'computer/state computer/action computer/resources', never('the screen and the browser of the machine')),
-  ...all('ext', 'remote/remote.status remote/remote.on remote/remote.off remote/device.scopes remote/device.revoke remote/session.end remote/pair.begin remote/pair.state remote/pair.sas remote/pair.cancel', never('devices are paired and managed at the machine')),
+  ...all('ext', 'remote/remote.status remote/remote.on remote/remote.off remote/device.scopes remote/device.revoke remote/session.end remote/pair.begin remote/pair.state remote/pair.sas remote/pair.cancel remote/device.ways remote/code.new remote/code.confirm remote/code.remove', never('devices are paired and managed at the machine')),
   'ext processes/home': never('a file or a folder of the machine'),
   'req input': never('a terminal is typed in by its own lines'),
   ...all('req', 'agent-opened place-for-agent', never('the window of the machine does it')),

@@ -17,6 +17,8 @@ const PC_ONLY: readonly string[] = [
   'settings.*', 'keybindings.*', 'quick-actions.*', 'menu.quick-actions', 'faults.*', 'perf.*',
   // the Regency (its tree starts and reads what is on the PC) and a raw terminal
   'regency.*', 'drawer.quick-terminal',
+  // the devices paired with this house, how each one unlocks and the authenticator's code: all of it is the PC's to say
+  'remote.*', 'remote',
   // between an agent's conversation and its terminal: there is no terminal here (afar-face.ts)
   'for-agents.direct', 'for-agents.direct-open', 'for-agents.direct-close',
 ]
