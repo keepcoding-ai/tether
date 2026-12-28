@@ -300,6 +300,44 @@ async function phoneSteps({ channel, slot }: Room): Promise<void> {
     { said: SAID.soul, name: SOUL.name, type: 'soul', id: SOUL.id },
     { said: SAID.agent, name: PANE_NAME, type: 'agente', id: slot },
   ]
+  /** The line of who someone is, in a speech or in the list: where its words are, whether they are whole, and what a finger gets. */
+  const lineOf = async (row: Locator) => {
+    await row.scrollIntoViewIfNeeded()
+    return row.evaluate(e => {
+      const name = e.querySelector<HTMLElement>('.ch-author, .ch-oname')!
+      const tag = e.querySelector<HTMLElement>('.ch-uid')!
+      const time = e.querySelector<HTMLElement>('time')
+      const body = e.querySelector<HTMLElement>('.ch-speech')
+      const words = (x: HTMLElement): { top: number; bottom: number; left: number; right: number; middle: number } => {
+        const range = document.createRange()
+        range.selectNodeContents(x)
+        const r = range.getBoundingClientRect()
+        return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, middle: r.top + r.height / 2 }
+      }
+      const target = (x: HTMLElement): { top: number; bottom: number; right: number; height: number; hit: boolean } => {
+        const r = x.getBoundingClientRect()
+        const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+        return { top: r.top, bottom: r.bottom, right: r.right, height: r.height, hit: at !== null && x.contains(at) }
+      }
+      const whole = (x: HTMLElement): boolean => x.scrollWidth <= x.clientWidth
+      return {
+        name: words(name), tag: words(tag), time: time && words(time), body: body && body.getBoundingClientRect().top,
+        nameWhole: whole(name), tagWhole: whole(tag),
+        nameTarget: target(name.closest<HTMLElement>('.ch-ident') ?? name), tagTarget: target(tag),
+      }
+    })
+  }
+  type WhoLine = Awaited<ReturnType<typeof lineOf>>
+  /** On a phone: both whole, the tag under the name, and two targets for a finger that do not overlap. */
+  const stacked = (what: string, width: number, l: WhoLine): void => {
+    const said = `${width}: ${what}: ${JSON.stringify(l)}`
+    need(l.nameWhole && l.tagWhole, `cut, ${said}`)
+    need(l.tag.middle > l.name.bottom - 1, `the tag is not under the name, ${said}`)
+    need(l.name.left >= 0 && l.tag.left >= 0 && l.nameTarget.right <= width && l.tagTarget.right <= width, `out of the screen, ${said}`)
+    need(l.nameTarget.bottom <= l.tagTarget.top + 0.5, `the targets overlap, ${said}`)
+    need(l.nameTarget.hit && l.tagTarget.hit, `something covers a target, ${said}`)
+    need(l.nameTarget.height >= 31.5 && l.tagTarget.height >= 31.5, `small for a finger, ${said}`)
+  }
   const tagOf = (u: { type: string; id: string }): string => `${u.type} · ${short(u.id)}`
   const bodyOf = async (): Promise<string> => { await card.locator('.uc-bio').waitFor(); return card.innerText() }
   /** Esc is what the phone's way back sends to a dialog that is open (its `cancel`). */
@@ -319,7 +357,7 @@ async function phoneSteps({ channel, slot }: Room): Promise<void> {
   await page.click(`.bl-row[data-key="room:${channel}"]`)
   await pane.waitFor()
 
-  await step('1. the three speeches say the type, the id and the name, in one line, under a finger', 'falas', async () => {
+  await step('1. the three speeches say the type, the id and the name, whole: the tag under the name on a phone, beside it on a wide screen', 'falas', async () => {
     const seen: string[] = []
     for (const u of three) {
       const who = speech(u.said).locator('.ch-who')
@@ -330,14 +368,21 @@ async function phoneSteps({ channel, slot }: Room): Promise<void> {
     }
     await both('falas', async width => {
       for (const u of three) {
-        const who = speech(u.said).locator('.ch-who')
-        const [name, tag, time] = [(await who.locator('.ch-author').boundingBox())!, (await who.locator('.ch-uid').boundingBox())!, (await who.locator('time').boundingBox())!]
-        const middle = (b: { y: number; height: number }): number => b.y + b.height / 2
-        need([tag, time].every(b => Math.abs(middle(b) - middle(name)) < 8), `${width}: "${u.said}" is in two lines: ${JSON.stringify({ name, tag, time })}`)
-        need(name.x >= 0 && time.x + time.width <= width && tag.x + tag.width <= time.x + 2, `${width}: "${u.said}" leaves its line: ${JSON.stringify({ name, tag, time })}`)
-        need(name.height >= 43 && tag.height >= 43, `${width}: small for a finger: ${name.height} and ${tag.height}`)
+        const l = await lineOf(speech(u.said))
+        stacked(`"${u.said}"`, width, l)
+        need(Math.abs(l.time!.middle - l.name.middle) < 6 && l.time!.right <= width, `${width}: the time of "${u.said}" is not on the line of the name: ${JSON.stringify(l)}`)
+        need(l.body !== null && l.tagTarget.bottom <= l.body + 0.5, `${width}: the tag of "${u.said}" covers the body: ${JSON.stringify(l)}`)
       }
     })
+    try {
+      await size(1280)
+      await sleep(300)
+      await photo('falas-1280')
+      for (const u of three) {
+        const l = await lineOf(speech(u.said))
+        need([l.tag, l.time!].every(w => Math.abs(w.middle - l.name.middle) < 6) && l.tag.left >= l.name.right && l.nameWhole && l.tagWhole, `1280: "${u.said}" is not whole in one line: ${JSON.stringify(l)}`)
+      }
+    } finally { await size(390) }
     return seen.join(' | ')
   })
 
@@ -352,10 +397,7 @@ async function phoneSteps({ channel, slot }: Room): Promise<void> {
     const sub = await pane.locator('.ch-sub').innerText()
     need(sub.startsWith('3 membros'), `the header: ${sub}`)
     await both('membros', async width => {
-      for (const tag of await rows.locator('.ch-uid').all()) {
-        const b = (await tag.boundingBox())!
-        need(b.width > 0 && b.x + b.width <= width && b.height >= 43, `${width}: a tag of the list: ${JSON.stringify(b)}`)
-      }
+      for (const [i, row] of (await rows.all()).entries()) stacked(`the row of ${tags[i]}`, width, await lineOf(row))
     })
     await pane.locator('.ch-bar [aria-controls^="ch-members-"]').click()
     return `${tags.join(' | ')}; ${sub}`

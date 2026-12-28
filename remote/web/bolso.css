@@ -133,6 +133,28 @@ html[data-view="home"], html[data-view="home"] body { background: var(--desk-bg)
   .rr .ch-mrow .ch-l1 { min-height: 44px; }
   .rr .ch-mrow .ch-l1 > :is(.ch-uid, .ch-cardname, .ch-ident) { align-self: stretch; margin-block: 0; }
 }
+/* On a phone the tag has a line of its own under the name, whole. On the first line the name (and a long "para") starts from
+   nothing and takes what is left, so it is cut there and never sends the time down; the arrow gives its room to the name. */
+@media (max-width: 767px) {
+  .rr .ch-who { gap: 0 4px; }
+  .rr .ch-mrow .ch-l1 { flex-wrap: wrap; row-gap: 0; }
+  .rr :is(.ch-who, .ch-l1):has(> .ch-uid)::after { content: ""; order: 2; flex: 0 0 100%; }
+  .rr :is(.ch-who, .ch-l1) > .ch-uid { order: 3; flex: 0 1 auto; max-width: 100%; }
+  .rr .ch-who > :is(.ch-author, .ch-dest:not(:has(button))), .rr .ch-mrow .ch-l1 > :is(.ch-author, .ch-ident) { flex: 1 1 0; min-width: 0; max-width: max-content; }
+  .rr :is(.ch-who, .ch-l1) > .ch-author { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rr .ch-who > .ch-dest:not(:has(button)) { overflow: hidden; }
+  .rr .ch-who > .ch-dest > svg.ph { display: none; }
+}
+/* There, under a finger, the two targets touch and never overlap: the name's grows up, the tag's grows down, 32 px each at least. */
+@media (max-width: 767px) and (pointer: coarse) {
+  .rr .ch-who > :is(.ch-agent, .ch-cardname) { min-height: 32px; padding-block: 16px 0; margin-block: -16px 0; }
+  .rr .ch-mrow { padding-top: 10px; }
+  .rr .ch-mrow .ch-l1 { min-height: 0; }
+  .rr .ch-mrow .ch-l1 > :is(.ch-cardname, .ch-ident) { box-sizing: border-box; align-self: center; min-height: 32px; padding-block: 10px 0; margin-block: -10px 0; }
+  .rr :is(.ch-who, .ch-mrow .ch-l1) > .ch-uid { min-height: 32px; padding-block: 2px 13px; margin-block: 0; }
+  /* The gap before the body is part of the target: the body goes down no more than the finger needs. */
+  .rr .ch-msg > .ch-who > .ch-uid { margin-bottom: -3px; }
+}
 
 /* ---- the card of a user (extensions/channels/renderer/user-card.ts, whose own part is in channels.css): a modal box in the
    body, outside the casing. The frame is the app's (`dialog.ask`, app/renderer/styles.css), by value; it fits the narrowest
