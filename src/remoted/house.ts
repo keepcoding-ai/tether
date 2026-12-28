@@ -22,7 +22,7 @@ import {
   type PresenceContext, type Presence, type RelyingParty, type ResStatus, type RoleKey, type Session, type SessionEffect,
 } from '../remote/index.ts'
 import {
-  emptyBody, errorBody, eventBody, PAGE_LINES_MAX, pushNotice, READ_BODY_MAX, regencyChanged, resultBody, type EventSource, type MarksSource, type RegencyChanged,
+  emptyBody, errorBody, eventBody, PAGE_LINES_MAX, pushNotice, READ_BODY_MAX, regencyChanged, resultBody, USER_ID_MAX, type EventSource, type MarksSource, type RegencyChanged,
 } from '../remote/projection.ts'
 import type { PushKind } from '../remote/webpush.ts'
 import type { PortalPush } from './push.ts'
@@ -1168,6 +1168,7 @@ export class House {
       case 'channels.star':
         return this.#extWrite(s, line.name, req, body)
       case 'channels.file': return this.#fileRead(s, body)
+      case 'users.card': return this.#userCard(body)
       case 'channels.upload': return this.#upload(s, body)
       case 'channels.upload-cancel': return this.#uploadCancel(s, body)
       case 'admit.renew': return this.#renew(s, body)
@@ -1718,6 +1719,29 @@ export class House {
     if (e.why === 'refused' && isTalkRefusal(e.code)) return { status: TALK_REFUSALS[e.code], bytes: errorBody(e.code), audit: `refused:${e.code}`, target }
     this.#d.log(`write ${op}: ${e.message}`)
     return { status: RES_STATUS.failed, bytes: errorBody('failed'), target }
+  }
+
+  /**
+   * The card of a user, read only: `user` is the id of its identity, absent it is the person's. By the act path (./acts.ts),
+   * whose reads have a ceiling and a deadline of their own, and which checks the message by tetherd's rule before sending.
+   */
+  async #userCard(body: Record<string, unknown>): Promise<Served> {
+    const acts = this.#d.acts
+    if (!acts) return { status: RES_STATUS.failed, bytes: errorBody('not-implemented') }
+    const { user } = body
+    if (user !== undefined && (typeof user !== 'string' || user === '' || user.length > USER_ID_MAX)) return { status: RES_STATUS.badRequest, bytes: errorBody('bad-request') }
+    try {
+      const bytes = resultBody('users.card', { answer: await acts.read({ t: 'user-card', ...(user !== undefined ? { user } : {}) }) })
+      return bytes.length > READ_BODY_MAX ? { status: RES_STATUS.failed, bytes: errorBody('too-large') } : { status: RES_STATUS.ok, bytes }
+    } catch (e) {
+      const { why, code } = e instanceof ActError ? e : new ActError('failed')
+      if (why === 'limit') return { status: RES_STATUS.limit, bytes: errorBody('busy') }
+      if (why === 'timeout') return { status: RES_STATUS.failed, bytes: errorBody('timeout') }
+      // tetherd refuses a well-formed `user-card` as `bad-request` for one reason: nobody has this id.
+      if (code === 'bad-request') return { status: RES_STATUS.notFound, bytes: emptyBody() }
+      this.#d.log(`read users.card: ${code ?? why}`)
+      return { status: RES_STATUS.failed, bytes: errorBody('failed') }
+    }
   }
 
   /**

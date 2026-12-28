@@ -14,10 +14,10 @@ import {
   issueKeyCert, OP_CODES, PAIR_STATE, PRESENCE, RES_STATUS, ROUTE_KIND, type Bytes, type Session, type SessionEffect,
 } from '../../src/remote/index.ts'
 import {
-  ATTENTION_MAX, attentionItem, attentionList, CHANGED_IDS_MAX, channelsChanged, channelsMarks, channelsPage, emptyBody, errorBody,
+  ATTENTION_MAX, attentionItem, attentionList, CARD_AVATAR_TEXT_MAX, CARD_BIO_MAX, CARD_BYTES_MAX, CHANGED_IDS_MAX, channelsChanged, channelsMarks, channelsPage, emptyBody, errorBody,
   eventBody, LINE_BODY_MAX, MARK_MEMBERS_MAX, MARKS_BYTES_MAX, MARKS_MAX, MARKS_MEMBER_IDS_MAX, PAGE_BYTES_MAX, PAGE_LINES_MAX, PAGE_MEMBERS_MAX, pathsOut,
   READ_BODY_MAX, SEAL_LINE_MAX, SEAL_LINES_MAX, regencyChanged, regencyTree, remoteProc, remoteProfile, resultBody,
-  RESULTS, sessionInfo, type MarkRowSource, type ProcSource, type ProfileSource, type RegencyTree, type SlotSource,
+  RESULTS, sessionInfo, userCard, type MarkRowSource, type ProcSource, type ProfileSource, type RegencyTree, type SlotSource,
 } from '../../src/remote/projection.ts'
 import { utf8 } from '../../src/remote/bytes.ts'
 import type { RemoteMarks } from '../../extensions/channels/daemon/marks.ts'
@@ -303,7 +303,7 @@ describe('the reads of an extension, by allow list', () => {
     ]
     const page = channelsPage({ answer: { channel: { id: 'c_1' }, lines: [], reactions: [], polls: [], last: 0, members, moderator: { name: `Gu\u200bga`, ...later() } }, limit: 10, home: `C:\\Users\\${MARKER}` })
     assert.equal(has(page), false, JSON.stringify(page))
-    assert.deepEqual(page.members, [{ id: 'a1b2c3d4', name: 'conferente em ~\\obra', muted: true }, { id: 'b2c3d4e5', name: 'revisor' }])
+    assert.deepEqual(page.members, [{ id: 'a1b2c3d4', name: 'conferente em ~\\obra', muted: true }, { id: 'user', name: 'Guga' }, { id: 'b2c3d4e5', name: 'revisor' }])
     assert.deepEqual([page.membersMore, page.moderator], [undefined, { name: 'Guga' }])
     const many = channelsPage({ answer: { channel: { id: 'c_1' }, last: 0, members: Array.from({ length: PAGE_MEMBERS_MAX + 2 }, (_, i) => ({ id: `a${i}`, name: 'n' })) }, limit: 10 })
     assert.deepEqual([many.members.length, many.membersMore], [PAGE_MEMBERS_MAX, 2])
@@ -311,6 +311,48 @@ describe('the reads of an extension, by allow list', () => {
     const lines = Array.from({ length: PAGE_LINES_MAX }, (_, i) => hostileLine(51 + i, { body: 'é'.repeat(LINE_BODY_MAX), files: undefined }))
     const big = channelsPage({ answer: { channel: { id: 'c_1' }, lines, last: 100, members: Array.from({ length: PAGE_MEMBERS_MAX }, (_, i) => ({ id: `a${i}`.padEnd(64, 'z'), name: 'é'.repeat(64) })) }, limit: PAGE_LINES_MAX })
     assert.ok(utf8(JSON.stringify(big)).length <= PAGE_BYTES_MAX, 'the members count in the page\'s ceiling')
+  })
+
+  test('channels.page: who each one is, by its identity, on lines and members; an odd or half one says nothing; the person takes nobody\'s place', () => {
+    const from = (o: object) => ({ seat: 'a1b2c3d4', id: 'voo-soul', type: 'soul', name: 'Alma', role: 'member', ...o })
+    const at = (seq: number, o: object) => ({ seq, at: ISO, kind: 'message', body: 'oi', from: from(o) })
+    const page = channelsPage({
+      answer: {
+        channel: { id: 'c_1' }, last: 4, lines: [at(1, {}), at(2, { type: 'root' }), at(3, { id: '' }), at(4, { type: undefined })],
+        members: [
+          { id: 'user', type: 'human', userId: 'pessoa', name: 'Guga', ...later() },
+          ...Array.from({ length: PAGE_MEMBERS_MAX + 1 }, (_, i) => ({ id: `a${i}`, type: 'agent', userId: `a${i}`, name: 'n' })),
+        ],
+      },
+      limit: 10,
+    })
+    const old = { id: 'a1b2c3d4', name: 'Alma', role: 'member' }
+    assert.deepEqual(page.lines.map(l => l.from), [{ ...old, type: 'soul', userId: 'voo-soul' }, old, old, old])
+    assert.deepEqual(page.members.slice(0, 2), [{ id: 'user', name: 'Guga', type: 'human', userId: 'pessoa' }, { id: 'a0', name: 'n', type: 'agent', userId: 'a0' }])
+    assert.deepEqual([page.members.length, page.membersMore], [PAGE_MEMBERS_MAX + 1, 1], 'the ceiling and the rest count agents')
+  })
+
+  test('users.card: who it is and what it wrote, never the seat; capped, cleaned, and the same when projected again', () => {
+    const image = `data:image/png;base64,${'A'.repeat(100)}`
+    const out = userCard({ answer: {
+      user: { type: 'soul', id: 'voo-soul', name: 'Al\u202ema', owner: 'pessoa', seat: MARKER, was: 'user', ...later() },
+      card: { avatar: image, bio: '<b>oi</b>\u0007\nduas linhas', time: 'azul', nivel: 3, ativo: true, lista: [1], nada: null, '9x': 'x', ['x'.repeat(65)]: 1 },
+      path: MARKER,
+    } })
+    assert.deepEqual(out, {
+      user: { type: 'soul', id: 'voo-soul', name: 'Alma', owner: 'pessoa' },
+      card: { avatar: image, bio: '<b>oi</b>\nduas linhas', time: 'azul', nivel: 3, ativo: true },
+    })
+    assert.equal(has(out), false)
+    assert.deepEqual(userCard({ answer: out }), out)
+    const avatar = (v: unknown): unknown => userCard({ answer: { card: { avatar: v } } }).card.avatar
+    assert.deepEqual(['🦊', 'https://exemplo.com/a.png', 'x'.repeat(20)].map(avatar), ['🦊', 'https://exemplo.com/a.png', 'x'.repeat(CARD_AVATAR_TEXT_MAX)])
+    for (const bad of ['http://exemplo.com/a.png', `https://x/${'a'.repeat(500)}`, 'data:image/svg+xml;base64,AAAA', 'data:text/html,x', `${image}${'A'.repeat(48 * 1024)}`, 7, ''])
+      assert.equal(avatar(bad), undefined, String(bad).slice(0, 40))
+    const big = userCard({ answer: { card: { bio: 'é'.repeat(5000), ...Object.fromEntries(Array.from({ length: 200 }, (_, i) => [`c${i}`, 'x'.repeat(50)])) } } })
+    assert.equal(big.card.bio!.length, CARD_BIO_MAX)
+    assert.ok(utf8(JSON.stringify(big.card)).length <= CARD_BYTES_MAX)
+    assert.deepEqual(userCard({ answer: undefined }), { user: { type: 'agent', id: '', name: '' }, card: {} })
   })
 
   test('regency.tree: the seal lines of a live tree, one line each, sanitized and capped; none in a tree the app left', () => {

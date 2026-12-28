@@ -27,7 +27,8 @@ export const PROC_DURATION_MAX = 16
 export type ManageOp = Exclude<Extract<OpName, `agents.${string}` | `ronda.${string}` | `procs.${string}`>, 'procs.new'>
 /** The pipe messages these ops send (without the request's `id`): a type of the line's `pipe`, and its checked fields. */
 export type ManagePipe = (typeof OP_TABLE)[ManageOp]['pipe'][number]
-export interface ActMessage { readonly t: ManagePipe; readonly [k: string]: unknown }
+/** A message of the act path (src/remoted/acts.ts): of these ops, or the read of a user's card (`users.card`), which goes by it too. */
+export interface ActMessage { readonly t: ManagePipe | (typeof OP_TABLE)['users.card']['pipe'][number]; readonly [k: string]: unknown }
 
 /** The message for tetherd and the act's target (the audit's: a slot's id or a process's name, never text). */
 export interface ManageArgs { msg: ActMessage; target: string }
