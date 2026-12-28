@@ -27,6 +27,7 @@ import { allMarks, pendingOf } from './marks.ts'
 import { PAGE } from './store.ts'
 import { ROUND_FILTERS, ROUND_PAGE_MAX, type RoundFilter } from '../broadcast.ts'
 import { membersPage, pageArgsOf, type MemberFacts } from './members-page.ts'
+import { PROPS_BYTES_MAX, propsBytes, propsSchema } from '../props.ts'
 import { paneStateOf } from '../../../app/shared/pane-state.ts'
 
 /** How long `seen` waits before it writes the index: a pane that scrolls sends many. */
@@ -662,6 +663,20 @@ export function registerChannelRequests(
       const afar = manager(ctx)
       const ch = channelOf(c, a)
       return { channel: summaryOf(done(await c.reopen(USER, ch.id, afar)).channel) }
+    }],
+
+    // The person's own small object in a channel (../props.ts), as `channels props` is an agent's: without `set`, reads it; `set`
+    // replaces it whole. Always hers, never an argument's. Her own gesture of the app, never an agent's by a command of it
+    // (`by`); no pair in EXT_WRITES or EXT_READS.
+    ['props', async (c, a, ctx) => {
+      if (ctx.client !== 'app' || ctx.by) throw refuse('not-moderator', 'só a pessoa, no app, lê ou grava o próprio props')
+      const ch = channelOf(c, a)
+      if (a.set === undefined) return { props: done(await c.store.readProps(ch.id, USER)).props }
+      const set = propsSchema.safeParse(a.set)
+      if (!set.success) throw refuse('bad-request', 'o argumento set é um objeto plano: textos, números, true, false ou null')
+      const bytes = propsBytes(set.data)
+      if (bytes > PROPS_BYTES_MAX) throw refuse('props-too-large', `set tem ${bytes} bytes e o limite é ${PROPS_BYTES_MAX}: nada foi gravado`)
+      return { props: done(await c.store.setProps(ch.id, USER, set.data)).props }
     }],
 
     // The reactions that ask the person (❓/❌ of an agent on her speeches) and she has not seen: the tail of the channel, one read.
