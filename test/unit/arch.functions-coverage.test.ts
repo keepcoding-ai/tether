@@ -150,6 +150,8 @@ const REQUESTS = listed([
   ['covered: pane.identity', 'set-slot-identity'],
   ['covered: pane.unread', 'unseen'],
   // ----- the house -----
+  ['covered: users.card', 'user-card'],
+  ['deliberate: the person writes her own card from the app; each user writes only its own, by users.card', 'user-card-set'],
   ['covered: profile.list', 'profiles-list'],
   ['covered: perf.read', 'perf'],
   ['covered: proc.output', 'proc-attach'],
@@ -274,7 +276,7 @@ registerAgentVerbs(doorOf('for-agents'), { store: standIn(), gate: standIn() })
 activatePause(doorOf('pause'))
 registerContextVerb(doorOf('context'))
 new AskQueue(doorOf('core')).register({ add: (d: unknown) => d } as never)
-registerUsersVerb(doorOf('core'), standIn())
+registerUsersVerb(doorOf('core'), standIn(), standIn())
 
 /** The files that register verbs: each one was called above. */
 const VERB_SITES = [

@@ -35,6 +35,8 @@ import { VerbRegistry } from './verbs.ts'
 import { AskQueue, ASK_OWNER } from '../ask.ts'
 import { Users } from '../users/users.ts'
 import { registerUsersVerb } from '../users/verb.ts'
+import { CardStore } from '../users/card.ts'
+import { cardRequests } from '../users/requests.ts'
 import { FunctionRegistry } from '../functions/registry.ts'
 
 export interface DoorHostOptions {
@@ -59,6 +61,8 @@ export class DoorHost implements DoorSeams {
   readonly reach = new Reach()
   /** The person, the beings and the agents as users of one shape. */
   readonly users: Users
+  /** What each user says about itself, once the server's port arrived. */
+  private cards: CardStore | undefined
   /** The beings and their server, once the server's port arrived; only in tetherd's own door. */
   beings: { registry: BeingRegistry; server: BeingServer } | undefined
   /** The per-launch slot keys (digests only) that prove a CLI verb call came from that slot's environment. */
@@ -130,9 +134,10 @@ export class DoorHost implements DoorSeams {
       reach: this.reach, personName: () => opts.personName?.(), beings: () => this.beings?.registry, slots: () => this.portRef,
       paneOwnerOf: (slotId) => this.desks.paneOwnerOf(slotId),
     })
+    for (const [t, handler] of cardRequests({ users: this.users, cards: () => this.cards })) this.requests.register(t, handler)
     this.ask = opts.ask ? this.coreAsk() : undefined
     if (opts.ask) this.coreFaultHand()
-    if (opts.ask) this.coreOwn.add(registerUsersVerb({ verbs: { register: (verb) => this.verbs.register(ASK_OWNER, verb) } }, this.users))
+    if (opts.ask) this.coreOwn.add(registerUsersVerb({ verbs: { register: (verb) => this.verbs.register(ASK_OWNER, verb) } }, this.users, () => this.cards))
   }
 
   private get deliveryBeings(): DeliveryBeings | undefined {
@@ -149,6 +154,7 @@ export class DoorHost implements DoorSeams {
       if (type === 'reach' || type === 'removed') this.mcp.toolsChanged((slotId) => originOf(this.portRef?.meta(slotId)) === being.id)
       if (type !== 'removed') return
       this.ask?.forgotten(being.id)
+      void this.cards?.drop(being.id)
       this.objects.dropPane(being.id).catch((e: unknown) => this.log(`objects: ${(e as Error).message}`))
     })
   }
@@ -241,6 +247,7 @@ export class DoorHost implements DoorSeams {
     this.desks.attach(port)
     this.slotKeys.attach(port.home, (msg) => this.log(msg))
     this.objects.attach(port)
+    this.cards = new CardStore(port.home, (msg) => this.log(msg))
     this.delivery.attach(port)
     if (this.opts.beings) this.attachBeings(port.home)
   }
@@ -363,7 +370,7 @@ export class DoorHost implements DoorSeams {
   connClosed(conn: number): void { this.decisions.connClosed(conn); this.functions.connClosed(conn); this.extRequests.connClosed(conn) }
   exited(slotId: string): void { this.lostMcp.delete(slotId); this.slotKeys.revoke(slotId); this.mcp.revoke(slotId); this.attentionService.exited(slotId) }
 
-  forgotten(slotId: string): Promise<void> { this.lostMcp.delete(slotId); this.ask?.forgotten(slotId); this.slotKeys.revoke(slotId); this.mcp.revoke(slotId); this.slotsService.forgotten(slotId); this.suspend.forgotten(slotId); return Promise.all([this.attentionService.forgotten(slotId), this.objects.dropPane(slotId), this.delivery.forgotten(slotId)]).then(() => undefined) }
+  forgotten(slotId: string): Promise<void> { this.lostMcp.delete(slotId); this.ask?.forgotten(slotId); this.slotKeys.revoke(slotId); this.mcp.revoke(slotId); this.slotsService.forgotten(slotId); this.suspend.forgotten(slotId); return Promise.all([this.attentionService.forgotten(slotId), this.objects.dropPane(slotId), this.delivery.forgotten(slotId), this.cards?.drop(slotId)]).then(() => undefined) }
 
   /**
    * The start, after the extensions activated: a hold whose extension is not active (turned off, failed, gone) is a hold
