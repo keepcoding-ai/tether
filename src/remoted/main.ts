@@ -152,7 +152,7 @@ async function main(): Promise<void> {
   client.on('ext-event', (e) => feed?.extEvent(e.ext, e.name, e.payload))
   // What only the app's own screen shows, afar (./afar/): the desks, the extensions' data on them, the pause.
   client.on('desks', (map) => feed?.afarNews({ t: 'desks', map }))
-  client.on('object', (e) => feed?.afarNews({ t: 'object', ...e }))
+  client.on('object', (e) => feed?.afarNews({ t: 'object', ext: e.ext, kind: e.kind, id: e.objectId, key: e.key, ...(e.value !== undefined ? { value: e.value } : {}) }))
   client.on('pause', (batch) => feed?.afarNews({ t: 'pause', batch }))
   attention.reset((await client.request({ t: 'list' })).slots ?? [])
 

@@ -20,6 +20,7 @@ export const NOTES_EVENTS = {} as const
 
 export const NOTES_ASKS: Asks = {
   ...all('ext', 'note/list note/read note/write', pending),
+  'ext note/saved': pending,
   'ext-event note/note': pending,
   ...all('ipc', 'note:htmlGone note:htmlKey note:htmlLoaded note:htmlReport', never('the HTML preview is the machine\'s')),
   'ipc quick-open:end': never('a file or a folder of the machine'),

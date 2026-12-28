@@ -357,6 +357,17 @@ export const HOUSE_ASKS: Asks = {
   ...all('ext', 'core/ask:items core/ask:answer for-agents/give for-agents/gesture for-agents/resume-panes context/head', pending),
   ...all('ext-event', 'core/ask:items regency/tree.changed', pending),
 
+  ...all('ext', 'for-agents/hibernated for-agents/touch', pending),
+
+  ...all('ext-event', 'for-agents/hibernate for-agents/suspend for-agents/close-pane for-agents/move-pane for-agents/label-pane for-agents/hibernate-desk for-agents/wake-desk for-agents/create-agent-desk for-agents/rename-desk for-agents/close-desk', never('an agent asks it of the window of the machine')),
+  ...all('ext', 'regency/tree.publish regency/act.take regency/act.done core/desk-rehome', never('the window of the machine does it')),
+  ...all('ext-event', 'regency/act regency/shot', never('the window of the machine does it')),
+  ...all('ext', 'computer/status computer/sessions computer/log computer/shot computer/export computer/setServe browser/file-reach', never('the screen and the browser of the machine')),
+  ...all('ext-event', 'computer/state computer/action computer/resources', never('the screen and the browser of the machine')),
+  ...all('ext', 'remote/remote.status remote/remote.on remote/remote.off remote/device.scopes remote/device.revoke remote/session.end remote/pair.begin remote/pair.state remote/pair.sas remote/pair.cancel', never('devices are paired and managed at the machine')),
+  'ext processes/home': never('a file or a folder of the machine'),
+  'req input': never('a terminal is typed in by its own lines'),
+  ...all('req', 'agent-opened place-for-agent', never('the window of the machine does it')),
   'req object-set': never('the owners of a desk are changed by lines of their own (owners.*)'),
   'req desk-map': never('the desks are the machine\'s'),
   'req set-want': never('what a pane wants is the machine\'s to say'),
