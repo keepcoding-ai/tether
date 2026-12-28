@@ -176,6 +176,40 @@ describe('the channel view over the house', () => {
     assert.deepEqual(asked.slice(0, 3), [71, 51, 31])
   })
 
+  test('users: the lines and the members say who each is, the person stays out of the counts, and a card is only read', async () => {
+    const src = fakeHouse()
+    const asked: unknown[] = []
+    let says = true
+    const users: RemoteSource = {
+      ...src,
+      page: async (c, b) => {
+        const a = await src.page(c, b)
+        if (!says) return a
+        return { ...a, lines: a.lines.map(l => ({ ...l, from: { ...l.from, type: 'agent' as const, userId: l.from.id } })), members: [{ id: 'user', name: 'Guga', type: 'human', userId: 'pessoa' }, ...a.members] }
+      },
+      card: async user => {
+        asked.push(user)
+        if (user === 'ninguem') throw new SourceRefused('not-found')
+        return { user: { type: 'human', id: 'pessoa', name: 'Guga' }, card: { bio: 'oi' } }
+      },
+    }
+    const { house, host } = hostOf(users)
+    assert.deepEqual([host.users!.save, host.users!.freeze], [undefined, undefined])
+    says = false
+    await host.request<HistoryPage>('history', { channel: 'obra' })
+    await assert.rejects(host.users!.card())
+    assert.deepEqual(asked, [], 'a house that never said who the users are is not asked')
+    says = true
+    const page = await host.request<HistoryPage>('history', { channel: 'obra' })
+    for (const l of page.lines) assert.deepEqual([l.from.type, l.from.id], ['agent', l.from.seat])
+    assert.deepEqual((await host.request<MembersAnswer>('members', { channel: 'obra' })).members.map(m => m.id).includes('user'), false)
+    assert.equal(house.membersOf('obra')!.some(m => m.id === 'user'), false, 'no gesture reaches the person')
+    assert.equal((await host.users!.card()).user.id, 'pessoa')
+    await assert.rejects(host.users!.card('ninguem'), (e: unknown) => (e as { code?: string }).code === 'bad-request')
+    assert.equal(host.users!.picture!('https://exemplo.com/a.png'), undefined, 'an address is asked of nobody')
+    assert.match(host.users!.picture!('data:image/png;base64,AAAA')!, /^blob:/)
+  })
+
   test('`members`: who is in the channel now, as its page says; the lines and the members of a mount share one reading', async () => {
     const src = fakeHouse()
     const pages: string[] = []

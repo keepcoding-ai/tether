@@ -79,7 +79,8 @@ describe('the source over the session', () => {
     assert.deepEqual(m.channels[0], { channel: 'obra', name: 'obra', unread: 2, toMe: 1, seen: 3, asks: 0, owed: 0, firstToMe: 4, firstCall: { why: 'to-you', text: 'bancada: qual fica?' }, members: ['p1', 'p2'] })
     assert.deepEqual(m.moderator, { name: 'Guga' })
     const p = await src.page('obra', 7)
-    assert.deepEqual(p.members, [{ id: 'p1', name: 'conferente' }, { id: 'p2', name: 'revisor', muted: true }])
+    assert.deepEqual(p.members, [{ id: 'p1', name: 'conferente' }, { id: 'user', name: 'Guga' }, { id: 'p2', name: 'revisor', muted: true }])
+    assert.deepEqual(p.lines[0]!.from, { id: 'p1', name: 'conferente', role: 'member' }, 'who spoke keeps the seat; an old house says nothing else')
     assert.deepEqual(p.moderator, { name: 'Guga' })
     assert.equal(p.membersMore, undefined)
     assert.deepEqual(s.calls.map(c => c.op), ['tree', 'marks', 'page'])
@@ -90,6 +91,19 @@ describe('the source over the session', () => {
     // The app's pane holds an open poll's votes by who voted.
     assert.deepEqual(p.polls[0]?.open?.votes, { p2: { option: 1, name: 'revisor', at: '' } })
     assert.equal(p.polls[0]?.open?.seq, 6)
+  })
+
+  test('who each one is comes through the second cleaning; a card is asked by its id and cleaned again', async () => {
+    const from = { id: 'b_1', name: 'Alma', role: 'member', type: 'soul', userId: 'voo-soul' }
+    const s = fakeSession(op => (op === 'page' ? ok({ ...pageBody({ to: 1 }), lines: [{ ...line(1), from }], members: [{ id: 'user', name: 'Guga', type: 'human', userId: 'pessoa' }] })
+      : ok({ user: { type: 'soul', id: 'voo-soul', name: 'Alma', seat: 'b_1' }, card: { bio: '<b>oi</b>', lista: [1] }, path: 'C:\\x' })))
+    const src = sessionSource(s)
+    const p = await src.page('obra')
+    assert.deepEqual(p.lines[0]!.from, from)
+    assert.deepEqual(p.members, [{ id: 'user', name: 'Guga', type: 'human', userId: 'pessoa' }])
+    assert.deepEqual(await src.card!('voo-soul'), { user: { type: 'soul', id: 'voo-soul', name: 'Alma' }, card: { bio: '<b>oi</b>' } })
+    await src.card!()
+    assert.deepEqual(s.calls.slice(1).map(c => [c.op, c.body]), [[String(OP_CODES['users.card']), { user: 'voo-soul' }], [String(OP_CODES['users.card']), {}]])
   })
 
   test('a thin notice reads again; a `regency.changed` with the same sig and the same `live` is skipped', async () => {

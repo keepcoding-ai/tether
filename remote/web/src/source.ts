@@ -11,8 +11,8 @@
 // LIMIT_HOLD_MS and asks once more. Nothing is kept on the device: what is read lives in the memory of the screen.
 import { EVT, opByName, RES_STATUS } from '../../../src/remote/index.ts'
 import {
-  channelsChanged, channelsMarks, channelsPage, fileChunk, PAGE_LINES_MAX, regencyChanged, regencyTree,
-  type ChannelsChangedSource, type FileChunk, type FileChunkSource, type MarksSource, type PagePollState, type RegencyChanged,
+  channelsChanged, channelsMarks, channelsPage, fileChunk, PAGE_LINES_MAX, regencyChanged, regencyTree, userCard,
+  type ChannelsChangedSource, type FileChunk, type FileChunkSource, type MarksSource, type PagePollState, type RegencyChanged, type UserCard,
 } from '../../../src/remote/projection.ts'
 import { PAGE_PACE } from './file-rules.ts'
 import type { PollState } from '../../../extensions/channels/daemon/requests.ts'
@@ -54,6 +54,7 @@ const OP = {
   marks: opByName('channels.marks')!.code,
   page: opByName('channels.page')!.code,
   file: opByName('channels.file')!.code,
+  card: opByName('users.card')!.code,
 }
 
 const isRec = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v)
@@ -113,7 +114,9 @@ export function pageOf(b: Record<string, unknown>, channel: string, before: numb
     for (const v of p0.open.votes) if (isRec(v) && typeof v.id === 'string' && !Object.hasOwn(votes, v.id)) votes[v.id] = v
     return { ...p0, open: { ...p0.open, votes } }
   })
-  const p = channelsPage({ answer: { ...b, polls }, limit: PAGE_LINES_MAX, ...(before !== undefined ? { before } : {}) })
+  // Who spoke likewise: the wire's `id` is tetherd's `seat`, and its `userId` tetherd's `id`.
+  const lines = b.lines.map(l => (isRec(l) && isRec(l.from) ? { ...l, from: { ...l.from, seat: l.from.id, id: l.from.userId } } : l))
+  const p = channelsPage({ answer: { ...b, lines, polls }, limit: PAGE_LINES_MAX, ...(before !== undefined ? { before } : {}) })
   // The cursor is the house's (it may have cut the page by size); one that does not go back is no cursor (no loop on it).
   const cursor = b.before as number | undefined
   const ceiling = before ?? p.last + 1
@@ -122,6 +125,12 @@ export function pageOf(b: Record<string, unknown>, channel: string, before: numb
     members: p.members, moderator: p.moderator, ...(p.membersMore !== undefined ? { membersMore: p.membersMore } : {}),
     ...(cursor !== undefined && cursor < ceiling ? { before: cursor } : {}),
   }
+}
+
+/** The card of a user (`users.card`), cleaned again by the house's own projector. */
+export function cardOf(b: Record<string, unknown>): UserCard {
+  if (!isRec(b.user) || !isRec(b.card)) throw malformed()
+  return userCard({ answer: b })
 }
 
 /**
@@ -267,6 +276,7 @@ export function sessionSource(session: SourceSession, o: SessionSourceOptions = 
       return p
     },
     file: readChunk,
+    card: async user => cardOf(await ask(OP.card, user !== undefined ? { user } : {})),
     onNotice: listener => { listeners.add(listener); return { dispose: () => { listeners.delete(listener) } } },
     heard: (evt, body) => {
       if (evt === EVT.channelsChanged.code) {
