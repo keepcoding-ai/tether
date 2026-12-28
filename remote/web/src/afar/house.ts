@@ -28,7 +28,8 @@ export function houseFamily(wire: AfarWire, mute: BellMute): DeviceFamily<HouseA
     const now = slot?.attention
     if (now === undefined || slot === undefined) return bell.settle(slotId, undefined)
     if (now === was?.attention) return false
-    bell.add({ slotId, label: slot.name ?? slot.title ?? slot.kind, kind: now }, Date.now())
+    // It waits since its turn ended, when the house says so: a screen opened later does not call it news of now.
+    bell.add({ slotId, label: slot.name ?? slot.title ?? slot.kind, kind: now }, Date.parse(slot.idleSince ?? '') || Date.now())
     return true
   }
 
@@ -71,7 +72,13 @@ export function houseFamily(wire: AfarWire, mute: BellMute): DeviceFamily<HouseA
       list: async () => {
         const first = !slots.whole
         const at = await slots.all()
-        if (first) { for (const [id, s] of at) ring(s, undefined, id); bellSay() }
+        if (first) {
+          // Read again after a reconnection: what still calls keeps its notice as it was (seen or not), what went leaves.
+          const had = new Map(bell.list().map((e) => [e.slotId, e.kind]))
+          for (const id of had.keys()) if (!at.has(id)) bell.remove(id)
+          for (const [id, s] of [...at].sort((a, b) => (a[1].idleSince ?? '').localeCompare(b[1].idleSince ?? ''))) ring(s, had.get(id) === s.attention ? s : undefined, id)
+          bellSay()
+        }
         return { slots: [...at.values()].map(asState) }
       },
       'desks-get': async () => { await desks.all(); const map = mapNow(); return map ? { desks: map } : {} },
