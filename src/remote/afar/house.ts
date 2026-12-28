@@ -3,7 +3,9 @@
 //
 // Every shape is an allow list. What never crosses: a slot's folder and binding (a project shows by its folder's name), the
 // file of a pane, a path written in a title, an env, an argument, a pid. The names, titles and phrases are hostile text.
+import type { AskAction, AskField, AskWireItem } from '../../../app/shared/ask-rules.ts'
 import { paneShows, type PaneShows } from '../../../app/shared/pane-shows.ts'
+import type { ProcAuthor } from '../../daemon/procs.ts'
 import type { DeskMap, DeskMapFrame, DeskMapPane, ObjectKind, SlotState } from '../../daemon/protocol.ts'
 import { arr, folderLabel, ID_RE, int, iso, oneOf, opt, rec, said } from '../clean.ts'
 import type { EvtLine, OpRule } from '../scopes.ts'
@@ -12,7 +14,7 @@ import { all, device, never, op, pageOf, pending, type Asks } from './kinds.ts'
 // ---- the lines ------------------------------------------------------------------------------------------------------
 
 /** The scopes a line of this family may ask. */
-export const HOUSE_SCOPES = ['regency:read', 'attention'] as const
+export const HOUSE_SCOPES = ['regency:read', 'attention', 'manage:agents', 'manage:procs'] as const
 
 export const HOUSE_CODES = {
   'house.slots': 0x0900,
@@ -23,8 +25,16 @@ export const HOUSE_CODES = {
   'house.habits': 0x0905,
   'house.extensions': 0x0906,
   'house.profiles': 0x0907,
+  'house.asks': 0x0908,
+  'house.procs': 0x0909,
   'house.seen': 0x0910,
   'house.unseen': 0x0911,
+  'house.ask-answer': 0x0912,
+  'house.pause-start': 0x0913,
+  'house.pause-resume': 0x0914,
+  'house.pause-cancel': 0x0915,
+  'house.pause-remove': 0x0916,
+  'house.pause-more': 0x0917,
 } as const
 
 /**
@@ -43,6 +53,16 @@ export const HOUSE_LINES = {
   'house.profiles': { scope: 'regency:read', presence: 'unlocked', mutates: false, gesture: false, body: [], pipe: [] },
   'house.seen': { scope: 'attention', presence: 'unlocked', mutates: true, gesture: false, body: ['slotId'], pipe: ['seen'] },
   'house.unseen': { scope: 'attention', presence: 'unlocked', mutates: true, gesture: true, body: ['slotId', 'off'], pipe: ['unseen'] },
+  // What an agent tells or asks the person, and her answer: a word to that agent, as a speech is.
+  'house.asks': { scope: 'attention', presence: 'unlocked', mutates: false, gesture: false, body: ['after'], pipe: ['ext-request'] },
+  'house.ask-answer': { scope: 'attention', presence: 'unlocked', mutates: true, gesture: true, body: ['id', 'outcome', 'optionId', 'actionId', 'values', 'text'], pipe: ['ext-request'] },
+  'house.procs': { scope: 'manage:procs', presence: 'unlocked', mutates: false, gesture: false, body: ['after'], pipe: ['proc-list'] },
+  // The gentle pause, of every agent at work (stopping one is `agents.stop`, of the same scope and presence).
+  'house.pause-start': { scope: 'manage:agents', presence: 'unlocked', mutates: true, gesture: true, body: [], pipe: ['pause-start'] },
+  'house.pause-resume': { scope: 'manage:agents', presence: 'unlocked', mutates: true, gesture: true, body: [], pipe: ['pause-resume'] },
+  'house.pause-cancel': { scope: 'manage:agents', presence: 'unlocked', mutates: true, gesture: true, body: [], pipe: ['pause-cancel'] },
+  'house.pause-remove': { scope: 'manage:agents', presence: 'per-act', mutates: true, gesture: true, body: ['slotId'], pipe: ['pause-remove'] },
+  'house.pause-more': { scope: 'manage:agents', presence: 'unlocked', mutates: true, gesture: true, body: ['slotId', 'accept'], pipe: ['pause-more-answer'] },
 } as const satisfies { readonly [K in keyof typeof HOUSE_CODES]: OpRule }
 
 /** The events carry what changed, never the whole again: the slots, the desks and the keys that are not as last told. */
@@ -51,6 +71,8 @@ export const HOUSE_EVT = {
   houseDesks: { code: 0x0901, name: 'house.desks.changed', scope: 'regency:read', presence: 'unlocked' },
   houseObjects: { code: 0x0902, name: 'house.objects.changed', scope: 'regency:read', presence: 'unlocked' },
   housePause: { code: 0x0903, name: 'house.pause.changed', scope: 'regency:read', presence: 'unlocked' },
+  houseAsks: { code: 0x0904, name: 'house.asks.changed', scope: 'attention', presence: 'unlocked' },
+  houseProcs: { code: 0x0905, name: 'house.procs.changed', scope: 'manage:procs', presence: 'unlocked' },
 } as const satisfies Record<string, EvtLine>
 
 /** The keys of the extensions' data a screen needs, by extension: what is not here is never asked for nor told. */
@@ -64,6 +86,7 @@ export type ObjectExt = (typeof OBJECT_EXTS)[number]
 
 export const HOUSE_PIPE = {
   'desks-get': 'op', 'agent-names': 'op', 'object-get': 'op', 'pause-get': 'op', 'habits': 'op', 'seen': 'op', 'unseen': 'op',
+  'pause-start': 'op', 'pause-resume': 'op', 'pause-cancel': 'op', 'pause-remove': 'op', 'pause-more-answer': 'op',
 } as const
 export const HOUSE_ARGS = {
   'desks-get': {}, 'agent-names': {}, 'pause-get': {},
@@ -71,9 +94,12 @@ export const HOUSE_ARGS = {
   'habits': { deskId: 'string' },
   'seen': { slotId: 'string' },
   'unseen': { slotId: 'string', off: [true] },
+  'pause-start': {}, 'pause-resume': {}, 'pause-cancel': {},
+  'pause-remove': { slotId: 'string' },
+  'pause-more-answer': { slotId: 'string', accept: [true, false] },
 } as const
-export const HOUSE_READS = {} as const
-export const HOUSE_WRITES = {} as const
+export const HOUSE_READS = { 'house.asks': { ext: 'core', name: 'ask:items' } } as const
+export const HOUSE_WRITES = { 'house.ask-answer': { ext: 'core', name: 'ask:answer' } } as const
 
 // ---- projections ----------------------------------------------------------------------------------------------------
 
@@ -304,6 +330,65 @@ function profiles(s: { slots: Iterable<SlotState>; home: string | undefined }): 
   return { profiles: [...out.values()].sort((a, b) => (a.id < b.id ? -1 : 1)).slice(0, 256) }
 }
 
+// ---- what an agent tells or asks the person (app/shared/ask-rules.ts AskWireItem)
+
+export type HouseAsk = AskWireItem
+/** What becomes of an item from afar. Not `expired`: the clock of a notice is the PC's card's, and a phone in a pocket ends nothing. */
+export const ASK_OUTCOMES_AFAR = ['answered', 'declined', 'replied', 'dismissed'] as const
+
+/** The words are the agent's own and cross as written; the shape is this one. */
+const free = (v: unknown, max: number): string | undefined => (typeof v === 'string' && v !== '' ? v.slice(0, max) : undefined)
+const choices = (v: unknown): { id: string; label: string }[] => arr(v, 32).flatMap((o) => { const r = rec(o), oid = free(r.id, 64), l = free(r.label, 120); return oid && l ? [{ id: oid, label: l }] : [] })
+
+/** One item, or undefined for an odd one and for one that is answered at the PC only (`atPc`: it grants something). */
+export function houseAsk(v: unknown): HouseAsk | undefined {
+  const i = rec(v), iid = id(i.id), kind = oneOf(i.kind, ['notice', 'question'] as const), slotId = id(i.slotId), title = free(i.title, 200)
+  if (!iid || !kind || !slotId || !title || i.atPc !== undefined) return undefined
+  const adv = rec(i.advanced)
+  const fields = arr(adv.options, 12).flatMap((o): AskField[] => {
+    const f = rec(o), fid = free(f.id, 64), l = free(f.label, 120)
+    if (!fid || !l) return []
+    if (f.type === 'check') return [{ id: fid, label: l, type: 'check', value: f.value === true }]
+    if (f.type === 'text') { const placeholder = free(f.placeholder, 120); return [{ id: fid, label: l, type: 'text', value: free(f.value, 2000) ?? '', ...(placeholder ? { placeholder } : {}) }] }
+    return f.type === 'select' ? [{ id: fid, label: l, type: 'select', choices: choices(f.choices), value: free(f.value, 64) ?? '' }] : []
+  })
+  const details = free(adv.details, 8000)
+  const actions = arr(i.actions, 4).flatMap((o) => { const a = rec(o), aid = free(a.id, 64), l = free(a.label, 120); return aid && l ? [opt<AskAction>({ id: aid, label: l }, { primary: yes(a.primary), hint: free(a.hint, 300) })] : [] })
+  const options = choices(i.options)
+  return opt<HouseAsk>({ id: iid, kind, slotId, title }, {
+    body: free(i.body, 2000), actions: actions.length ? actions : undefined, options: options.length ? options : undefined, defaultOption: free(i.defaultOption, 64),
+    advanced: details || fields.length ? { ...(details ? { details } : {}), ...(fields.length ? { options: fields } : {}) } : undefined,
+    ttlMs: i.ttlMs === null ? null : int(i.ttlMs, 1),
+  })
+}
+
+// ---- the background processes
+
+const PROC_STATUS_RE = /^[a-z][a-z-]{0,31}$/
+const procAuthor = (v: unknown, home: string | undefined): ProcAuthor | undefined => {
+  const a = rec(v), kind = oneOf(a.kind, ['agent', 'shell', 'app', 'external'] as const)
+  return kind && opt<ProcAuthor>({ kind }, { slotId: id(a.slotId), name: words(a.name, 64, home), agent: typeof a.agent === 'string' && KIND_RE.test(a.agent) ? a.agent : undefined, label: words(a.label, 64, home) })
+}
+/** A process with the names tetherd gives it: never its command, arguments, variables or pid, and its folder by name. Its memory stays home, as a slot's. */
+export interface HouseProc { name: string; status: string; card: Record<string, unknown> }
+export function houseProc(v: unknown, home: string | undefined): HouseProc | undefined {
+  const p = rec(v), c = rec(p.card), name = id(p.name)
+  if (!name || typeof p.status !== 'string' || !PROC_STATUS_RE.test(p.status) || c.deletedAt !== undefined) return undefined
+  const exit = rec(p.exit), exitAt = iso(exit.at), lease = rec(p.lease)
+  const card = opt<Record<string, unknown>>({
+    v: 1, name, command: '', args: [], cwd: folderLabel(c.cwd, home), env: {}, info: {}, stopGraceMs: int(c.stopGraceMs) ?? 0,
+    ports: arr(c.ports, 32).flatMap((n) => int(n, 1, 65_535) ?? []), registeredBy: procAuthor(c.registeredBy, home) ?? { kind: 'external' }, createdAt: iso(c.createdAt) ?? '',
+  }, { description: words(c.description, PHRASE_MAX, home), purpose: words(c.purpose, PHRASE_MAX, home), owner: words(c.owner, 64, home) })
+  return opt<HouseProc & Record<string, unknown>>({ name, status: p.status, card }, {
+    run: int(p.run), startedAt: iso(p.startedAt), startedBy: procAuthor(p.startedBy, home), stoppedBy: procAuthor(p.stoppedBy, home),
+    exit: exitAt ? opt<Record<string, unknown>>({ at: exitAt, cause: id(exit.cause) ?? '' }, { code: int(exit.code, -0x8000_0000, 0xffff_ffff) }) : undefined,
+    reason: words(p.reason, PHRASE_MAX, home), error: words(p.error, PHRASE_MAX, home), attention: yes(p.attention), external: yes(p.external),
+    ports: Array.isArray(p.ports) ? arr(p.ports, 32).flatMap((x) => { const r = rec(x), port = int(r.port, 1, 65_535); return port ? [{ port, listening: r.listening === true }] : [] }) : undefined,
+    lease: p.lease ? opt<Record<string, unknown>>({ renewals: int(lease.renewals) ?? 0 }, { until: iso(lease.until), reason: words(lease.reason, PHRASE_MAX, home) }) : undefined,
+    uses: Array.isArray(p.uses) ? arr(p.uses, 32).flatMap((x) => { const u = rec(x), by = procAuthor(u.by, home), until = iso(u.until); return by && until ? [{ by, until, purpose: said(u.purpose, 200, home) }] : [] }) : undefined,
+  })
+}
+
 type Paged = { after?: string | undefined }
 const nothing = (_: Record<string, never>): Record<string, never> => ({})
 
@@ -319,6 +404,14 @@ export const HOUSE_RESULTS = {
   'house.profiles': profiles,
   'house.seen': nothing,
   'house.unseen': nothing,
+  'house.asks': (s: Paged & { asks: readonly HouseAsk[] }) => { const p = pageOf(s.asks, (r) => r.id, s.after); return { asks: p.rows, ...(p.more ? { more: true } : {}) } },
+  'house.ask-answer': nothing,
+  'house.procs': (s: Paged & { procs: readonly HouseProc[] }) => { const p = pageOf(s.procs, (r) => r.name, s.after); return { procs: p.rows, ...(p.more ? { more: true } : {}) } },
+  'house.pause-start': nothing,
+  'house.pause-resume': nothing,
+  'house.pause-cancel': nothing,
+  'house.pause-remove': nothing,
+  'house.pause-more': nothing,
 } as const satisfies { readonly [K in keyof typeof HOUSE_CODES]: (src: never) => unknown }
 
 export const HOUSE_EVENTS = {
@@ -326,6 +419,8 @@ export const HOUSE_EVENTS = {
   'house.desks.changed': (s: { desks: readonly HouseDesk[]; rest?: HouseMapRest | undefined }) => ({ desks: s.desks, ...(s.rest ? { rest: s.rest } : {}) }),
   'house.objects.changed': (s: { objects: readonly HouseObject[] }) => ({ objects: s.objects }),
   'house.pause.changed': pauseBatch,
+  'house.asks.changed': (s: { asks: readonly HouseAsk[]; gone: readonly string[] }) => ({ asks: s.asks, gone: s.gone }),
+  'house.procs.changed': (s: { procs: readonly HouseProc[]; gone: readonly string[] }) => ({ procs: s.procs, gone: s.gone }),
 } as const satisfies { readonly [K in (typeof HOUSE_EVT)[keyof typeof HOUSE_EVT]['name']]: (src: never) => unknown }
 
 // ---- what the renderer asks of this family ---------------------------------------------------------------------------
@@ -337,6 +432,38 @@ export const HOUSE_ASKS: Asks = {
   'req object-get': op('house.objects'),
   'req pause-get': op('house.pause'),
   'req habits': op('house.habits'),
+  // The person's acts on the PC's desks: the screen asks them in the words of the Regency's `act`, each by its own line.
+  'ext regency/act': op('desks.hibernate', 'desks.wake', 'desks.create', 'desks.rename', 'desks.color', 'desks.close', 'panes.hibernate', 'panes.suspend', 'panes.move', 'panes.close', 'owners.give', 'owners.revoke', 'owners.take', 'owners.return'),
+  'req start': op('agents.start'),
+  'req stop': op('agents.stop'),
+  'req restart': op('agents.restart'),
+  'req forget': op('agents.forget'),
+  'req rename-slot': op('agents.rename'),
+  // The owners' gestures of the app's menus, each by its own act (`owners.*`).
+  ...all('ext', 'for-agents/give for-agents/gesture', op('owners.give', 'owners.revoke', 'owners.take', 'owners.return')),
+  // The sessions are counted and searched here, over the slots this device already has.
+  ...all('req', 'sessions-summary sessions-query', op('house.slots')),
+  'event sessions-changed': op('house.slots'),
+  'ext core/ask:items': op('house.asks'),
+  'ext-event core/ask:items': op('house.asks'),
+  'ext core/ask:answer': op('house.ask-answer'),
+  'req pause-start': op('house.pause-start'),
+  'req pause-resume': op('house.pause-resume'),
+  'req pause-cancel': op('house.pause-cancel'),
+  'req pause-remove': op('house.pause-remove'),
+  'req pause-more-answer': op('house.pause-more'),
+  'req ronda-get': op('ronda.get'),
+  'req ronda-set': op('ronda.set'),
+  'req ronda-off': op('ronda.off'),
+  ...all('event', 'proc proc-removed', op('house.procs')),
+  'req proc-list': op('house.procs'),
+  'req proc-info': op('procs.info'),
+  'req proc-start': op('procs.start'),
+  'req proc-stop': op('procs.stop', 'procs.stop-force'),
+  'req proc-restart': op('procs.restart', 'procs.restart-force'),
+  'req proc-forget': op('procs.forget', 'procs.forget-force'),
+  'req proc-use': op('procs.use'),
+  'req proc-release': op('procs.release'),
   'req seen': op('house.seen'),
   'req unseen': op('house.unseen'),
   ...all('event', 'state removed', op('house.slots')),
@@ -351,11 +478,11 @@ export const HOUSE_ASKS: Asks = {
   'api extSettingsSync': op('house.extensions'),
   'api listProfiles': op('house.profiles'),
 
-  ...all('req', 'sessions-summary sessions-query start stop restart forget rename-slot set-profile set-slot-labels set-slot-identity ronda-get ronda-set ronda-off pause-start pause-resume pause-cancel pause-remove pause-more-answer create', pending),
-  ...all('req', 'proc-list proc-problems proc-resources proc-memory proc-info proc-ports proc-attach proc-detach proc-start proc-stop proc-restart proc-use proc-release proc-forget proc-seen proc-problem proc-reserved proc-restore proc-empty', pending),
-  ...all('event', 'sessions-changed profiles proc proc-removed proc-problems proc-data', pending),
-  ...all('ext', 'core/ask:items core/ask:answer for-agents/give for-agents/gesture for-agents/resume-panes context/head', pending),
-  ...all('ext-event', 'core/ask:items regency/tree.changed', pending),
+  ...all('req', 'set-profile set-slot-labels set-slot-identity create', pending),
+  ...all('req', 'proc-problems proc-resources proc-memory proc-ports proc-attach proc-detach proc-seen proc-problem proc-reserved proc-restore proc-empty', pending),
+  ...all('event', 'profiles proc-problems proc-data', pending),
+  ...all('ext', 'for-agents/resume-panes context/head', pending),
+  ...all('ext-event', 'regency/tree.changed', pending),
 
   ...all('ext', 'for-agents/hibernated for-agents/touch', pending),
 

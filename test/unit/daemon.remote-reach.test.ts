@@ -72,6 +72,9 @@ describe('tetherd: the reach of the remote client (B-8)', () => {
     }))
     host = new DaemonExtensionHost({ home, log: () => {}, door, extensions: extensions as never, enabled: ['regency', 'issues', 'boards', 'efforts'] })
     host.activate()
+    // What an agent tells or asks the person, and her answer: the core's own two requests (src/daemon/ask.ts), here with the bench's handlers.
+    const core = (door as unknown as { extRequests: { register(ext: string, name: string, handler: (args: unknown, ctx: { client?: string }) => unknown): unknown } }).extRequests
+    for (const name of ['ask:items', 'ask:answer']) core.register('core', name, (_args, ctx) => { calls.push({ ext: 'core', name, client: ctx.client }); return { ext: 'core', name } })
     daemon = await startDaemon({ home, pipe, memoryIntervalMs: 0, door, log: (m) => logs.push(m) })
     host.emitStarted()
     setPortalCredential(home, cred)

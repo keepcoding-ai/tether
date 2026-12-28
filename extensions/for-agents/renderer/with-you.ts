@@ -11,7 +11,7 @@ import { toDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import { WITH_YOU_STATUS } from '../manifest.ts'
 import { OBJECT_KEYS, effective, type DeskFacts, type Frozen, type Hand, type Ownership } from '../rules.ts'
 import { beingName } from './owner-name.ts'
-import { askGesture } from './gestures.ts'
+import { askGesture, writes } from './gestures.ts'
 import { titleOf } from './menus.ts'
 import { NUDGE_KEY, asAsk, askText, configOf, heldRows, type Ask, type HeldRow } from '../with-you-rules.ts'
 import type { HeldMark } from './view-model.ts'
@@ -45,7 +45,7 @@ const nameOf = (ui: TetherUi, id: string): string => { const p = ui.panes.descri
 /** Whether an owner may ask for a pane back at all (the setting is live). */
 const asksOn = (ui: TetherUi): boolean => configOf(ui.settings.get(NUDGE_KEY), undefined).nudgeMs !== undefined
 
-const giveBackPane = (ui: TetherUi, id: string): Promise<unknown> => ui.objects.set('pane', id, OBJECT_KEYS.hand, undefined)
+const giveBackPane = (ui: TetherUi, id: string): Promise<unknown> => writes(ui).handBack({ kind: 'pane', id })
 /** "Pegar para mim": the hand she has gets the lock; a pane still with its owner is taken with it. */
 function keepPane(ui: TetherUi, id: string): Promise<unknown> {
   const { author: _, being: __, ...h }: Hand = ui.objects.get<Hand>('pane', id, OBJECT_KEYS.hand) ?? { with: 'user', why: 'taken', by: 'gesture', since: new Date().toISOString() }
