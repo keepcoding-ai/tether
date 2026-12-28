@@ -148,4 +148,30 @@ export async function cardSteps<B>(f: CardFlight<B>): Promise<void> {
     need(r.error && !r.result, `it was let in: ${JSON.stringify(r)}`)
     return `${r.error.code}: ${r.error.message}`
   })
+
+  await f.step('u. the card of the person says how she was shown before, and no other card does', async () => {
+    const was = [{ id: 'user', name: 'usuário' }]
+    const forged = [{ id: 'user', name: 'forjado' }]
+    const userOf = async (user: string): Promise<Json> => {
+      const r = await tool(f.voo, { user })
+      need(r.isError !== true, `users.card: ${JSON.stringify(r.content)}`)
+      return r.structuredContent.output.data.user as Json
+    }
+    // The name the soul goes by, so declaring it again changes nothing but the field the tether must not read.
+    const { name } = (await f.client().request({ t: 'user-card', user: f.ids.soul })).user!
+    const said = await f.connect(f.voo, { type: 'soul', id: f.ids.soul, name, was: forged })
+    need(!said.error, `voo was not let in: ${said.error?.message}`)
+    // A list is no value of a card, so it may be refused; a text is taken. Neither reaches `user`.
+    await tool(f.voo, { set: { was: forged } })
+    await beingCard(f.voo, { set: { was: 'forjado' } })
+    const person = await userOf(f.ids.person)
+    need(JSON.stringify(person.was) === JSON.stringify(was), `the person: ${JSON.stringify(person)}`)
+    const byApp = (await f.client().request({ t: 'user-card' })).user as Json
+    need(JSON.stringify(byApp.was) === JSON.stringify(was), `the request: ${JSON.stringify(byApp)}`)
+    for (const user of [f.ids.agent, f.ids.soul]) {
+      const other = await userOf(user)
+      need(!('was' in other), `${user} has was: ${JSON.stringify(other)}`)
+    }
+    return JSON.stringify(person)
+  })
 }

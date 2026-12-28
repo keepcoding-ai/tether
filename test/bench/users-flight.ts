@@ -5,7 +5,7 @@
 // their private files straight into the header, and are never printed.
 // It ends only the processes it started, by identity, and leaves its folder (C:/atrium/.tmp/users-bench/<time>) in place.
 import { spawn, type ChildProcess } from 'node:child_process'
-import { existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir, userInfo } from 'node:os'
 import { join, resolve } from 'node:path'
 import { BeingRegistry } from '../../src/daemon/beings/registry.ts'
@@ -351,6 +351,24 @@ async function flight(): Promise<void> {
     const found = (await users(observer)).find(u => u.id === SOUL.id)
     need(found?.type === SOUL.type && found.name === SOUL.name, `the being is ${JSON.stringify(found)}`)
     return `pid ${pid} -> ${daemon!.pid}; ${JSON.stringify(found)}`
+  }, 120_000)
+
+  await step('v. a line written before `from` was the user goes out with the id of today', async () => {
+    await connect(observer)
+    const { channel } = await channels(observer, 'read', { canal: ROOM })
+    const dir = join(home, 'channels', channel.id as string)
+    // With the tetherd stopped: a running one keeps the end of the record in memory.
+    await stopTetherd()
+    const file = join(dir, readdirSync(dir).filter(n => /^\d{6}\.jsonl$/.test(n)).sort().at(-1)!)
+    const text = readFileSync(file, 'utf8')
+    const last = text.split('\n').filter(Boolean).at(-1)!
+    const old = { seq: (JSON.parse(last) as Json).seq + 1, at: new Date().toISOString(), kind: 'message', from: { id: 'user', name: 'usuário', role: 'moderator' }, body: 'Uma fala antiga.' }
+    appendFileSync(file, `${text.endsWith('\n') ? '' : '\n'}${JSON.stringify(old)}\n`)
+    await startTetherd()
+    await connect(observer)
+    const lines = (await channels(observer, 'read', { canal: ROOM })).lines as Json[]
+    same(by(lines, old.body).from, FROM.person, 'the old line')
+    return JSON.stringify(by(lines, old.body).from)
   }, 120_000)
 }
 
