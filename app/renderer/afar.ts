@@ -7,8 +7,9 @@ import type { SerializedDockview } from 'dockview-core'
 import type { AfarStore, RequestBody } from '../shared/api.ts'
 import { paneShows } from '../shared/pane-shows.ts'
 import type { DeskMap, DeskMapDesk, DeskMapFrame, DeskMapPane, Reply } from '../../src/daemon/protocol.ts'
-import { readDeskColor } from './desks.ts'
+import { readDeskColor, type DeskInfo } from './desks.ts'
 import { deskContent, drawerDesksOf, emptyDrawer, emptyLayout, FRAME_COMPONENT, singleFrameGrid, withDrawerDesks, type DeskLayout, type FrameGrid, type Layout, type SystemDeskLayout } from './layout.ts'
+import { drawnOf, followPlan, type Drawn, type FollowPlan } from './afar-follow.ts'
 import type { PaneLayout } from './pane-registry.ts'
 
 // ---------- the mode ----------
@@ -129,7 +130,7 @@ export function paneOptionsOf(pane: DeskMapPane, panes: AfarPanes): PaneOptions 
 /** The nominal box the grids are written for: the screen lays them out again in its own. */
 const WIDTH = 1200
 const HEIGHT = 800
-type Split = 'HORIZONTAL' | 'VERTICAL'
+export type Split = 'HORIZONTAL' | 'VERTICAL'
 
 const shareKey = (frame: string, group?: string): string => (group === undefined ? frame : `${frame}/${group}`)
 
@@ -146,10 +147,10 @@ function gridOf<T>(split: Split, leaves: readonly T[], shares: readonly number[]
   return { root: { type: 'branch', data: leaves.map((data, i) => ({ type: 'leaf', data, size: Math.round(along * shares[i]!) })), size: across }, width: WIDTH, height: HEIGHT, orientation: split }
 }
 
-interface DeskPanes { id: string; panes: readonly DeskMapPane[]; frames?: readonly DeskMapFrame[] | undefined }
+export interface DeskPanes { id: string; panes: readonly DeskMapPane[]; frames?: readonly DeskMapFrame[] | undefined }
 
 /** The frames to draw of a desk: as the map says, each pane once; from an app that says no frames, every pane in one. */
-function framesOf(desk: DeskPanes): DeskMapFrame[] {
+export function framesOf(desk: DeskPanes): DeskMapFrame[] {
   const left = new Set(desk.panes.map(p => p.id))
   const frames = desk.frames ?? [{ id: 'frame-1', groups: [{ id: '1', panes: desk.panes.map(p => p.id) }] }]
   return frames.flatMap(f => {
@@ -193,6 +194,9 @@ function deskInFront(map: DeskMap, kept: AfarArrangement | undefined): string | 
   return (queue.find(opens) ?? queue.find(d => !d.agent) ?? queue[0])?.id
 }
 
+/** A desk of the map as the row of desks keeps it. */
+export const deskInfoOf = (d: DeskMapDesk): DeskInfo => ({ id: d.id, name: d.name, color: readDeskColor(d.color), ...(d.asleep ? { asleep: true } : {}), ...(d.agent ? { agent: true } : {}), ...(d.default ? { default: true } : {}) })
+
 /**
  * The Layout the normal restore draws, out of the PC's map and this screen's arrangement. The desks, their ids, names, colours and
  * panes are the map's; only what is in front and the splits' shares (`wide`: there is room for them) are the arrangement's. Undefined
@@ -202,9 +206,7 @@ export function layoutOfMap(map: DeskMap, kept: AfarArrangement | undefined, wid
   const active = deskInFront(map, kept)
   if (active === undefined) return undefined
   const content = (d: DeskPanes): SystemDeskLayout => contentOf(d, kept, wide, panes)
-  const desks = map.desks.filter(d => d.kind === 'queue').map((d): DeskLayout => ({
-    id: d.id, name: d.name, color: readDeskColor(d.color), ...(d.asleep ? { asleep: true } : {}), ...(d.agent ? { agent: true } : {}), ...(d.default ? { default: true } : {}), ...content(d),
-  }))
+  const desks = map.desks.filter(d => d.kind === 'queue').map((d): DeskLayout => ({ ...deskInfoOf(d), ...content(d) }))
   const all = [...map.desks.flatMap(d => d.panes), ...(map.drawers?.flatMap(d => d.panes) ?? map.drawer)]
   const marked = (mark: 'asleep' | 'suspended' | 'noSuspend'): string[] => all.filter(p => p[mark]).map(p => p.id)
   const layout: Layout = {
@@ -222,11 +224,28 @@ export function layoutOfMap(map: DeskMap, kept: AfarArrangement | undefined, wid
 const EVEN = 0.01
 const share = (n: number): number => Math.round(n * 1000) / 1000
 
+/** The one split of a grid and its direction: a branch with a branch alone inside says nothing (what a split of a lone group leaves). */
+function splitIn(grid: unknown): { nodes: { type?: unknown; data?: unknown; size?: unknown }[]; split: Split } | undefined {
+  const g = grid as { root?: { data?: unknown }; orientation?: unknown } | undefined
+  let nodes = g?.root?.data
+  let split: Split = g?.orientation === 'VERTICAL' ? 'VERTICAL' : 'HORIZONTAL'
+  while (Array.isArray(nodes) && nodes.length === 1 && Array.isArray((nodes[0] as { data?: unknown } | undefined)?.data)) {
+    nodes = (nodes[0] as { data: unknown[] }).data
+    split = split === 'VERTICAL' ? 'HORIZONTAL' : 'VERTICAL'
+  }
+  return Array.isArray(nodes) ? { nodes, split } : undefined
+}
+
+/** The direction the leaves of a grid are split in; undefined for a grid with fewer than two. */
+export function splitOf(grid: unknown): Split | undefined {
+  const at = splitIn(grid)
+  return at && at.nodes.length > 1 ? at.split : undefined
+}
+
 /** The leaves of a grid that is one split, with their sizes; undefined when it was split again inside. */
-function rowOf(grid: unknown): { data: { id?: unknown; views?: unknown; activeView?: unknown }; size: number }[] | undefined {
-  const root = (grid as { root?: { data?: unknown } } | undefined)?.root
-  if (!Array.isArray(root?.data)) return undefined
-  const leaves = root.data as { type?: unknown; data?: unknown; size?: unknown }[]
+export function rowOf(grid: unknown): { data: { id?: unknown; views?: unknown; activeView?: unknown }; size: number }[] | undefined {
+  const leaves = splitIn(grid)?.nodes
+  if (!leaves) return undefined
   return leaves.every(l => l.type === 'leaf' && isRecord(l.data)) ? leaves.map(l => ({ data: l.data as { id?: unknown }, size: typeof l.size === 'number' ? l.size : 0 })) : undefined
 }
 
@@ -295,24 +314,47 @@ export class AfarScreen {
   private kept: AfarArrangement | undefined
   /** The last arrangement handed to the store, as text: an equal one is not written again. */
   private written = ''
+  /** What is on screen of the PC's desks: the last map drawn or followed. */
+  private drawn: Drawn | undefined
 
   constructor(deps: AfarScreenDeps) { this.deps = deps }
 
   /** The PC's desks as last told; undefined before the first map. */
   get map(): DeskMap | undefined { return this.heard }
 
-  /** tetherd told the desks again (`desks`). It is kept, and what is on screen stays. */
+  /** The PC's desks are on screen: there is something to follow. */
+  get drawing(): boolean { return this.drawn !== undefined }
+
+  /** tetherd told the desks again (`desks`): kept, and drawn by whoever asks for `follow`. */
   desksTold(map: DeskMap): void { this.heard = map }
+
+  /** Reads the desks again (a reconnection: maps may have been missed). Rejects when tetherd did not answer. */
+  async reread(): Promise<void> {
+    const reply = await this.deps.ask({ t: 'desks-get' })
+    if (reply.t === 'error') throw new Error(reply.message)
+    if (reply.desks) this.heard = reply.desks // here and not after another wait: a `desks` that comes next is newer
+  }
 
   /** What to draw now; null when the PC never told its desks. Rejects when tetherd did not answer. */
   async read(): Promise<Layout | null> {
-    const [reply, raw] = await Promise.all([this.deps.ask({ t: 'desks-get' }), this.deps.store.loadArrangement().catch(() => undefined)])
-    if (reply.t === 'error') throw new Error(reply.message)
+    const [, raw] = await Promise.all([this.reread(), this.deps.store.loadArrangement().catch(() => undefined)])
     this.kept = readArrangement(raw)
     this.written = JSON.stringify(this.kept)
-    if (!reply.desks) return null
-    this.heard = reply.desks
-    return layoutOfMap(reply.desks, this.kept, this.deps.wide(), this.deps.panes) ?? null
+    const layout = this.heard && layoutOfMap(this.heard, this.kept, this.deps.wide(), this.deps.panes)
+    this.drawn = layout && drawnOf(this.heard!, this.deps.panes)
+    return layout ?? null
+  }
+
+  /**
+   * What changed between the desks on screen and the ones last told, taken as drawn from now on; undefined when nothing did, when
+   * nothing was drawn yet, or for a map with no desk of the queue (there would be nothing to stand on).
+   */
+  follow(): FollowPlan | undefined {
+    if (!this.drawn || !this.heard?.desks.some(d => d.kind === 'queue')) return undefined
+    const now = drawnOf(this.heard, this.deps.panes)
+    const plan = followPlan(this.drawn, now)
+    this.drawn = now
+    return plan
   }
 
   /** Where the PC saves layout.json, this screen keeps its arrangement; nothing before it has the desks. Never rejects. */

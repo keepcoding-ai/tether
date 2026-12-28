@@ -425,6 +425,33 @@ export class DeskSet {
     return true
   }
 
+  /**
+   * The row becomes this one at once (a screen afar follows the PC's): the desks that are new are mounted with one empty frame,
+   * the ones that left go with what is in them, the others keep theirs. A desk in front that left gives way to the last one used.
+   */
+  setRow(row: readonly DeskInfo[]): void {
+    if (!row.some(isCommonDesk)) return
+    const was = this.row
+    this.row = row.map(d => ({ ...d }))
+    this.seq = deskSeqOf(this.row, this.seq)
+    for (const d of this.row) {
+      const m = this.mounted.get(d.id)
+      if (!m) this.mount(d).desk.fromEmpty()
+      else if ((m.head !== undefined) === isCommonDesk(d)) this.reshape(d.id, m, !isCommonDesk(d))
+    }
+    for (const { id } of was) {
+      const m = this.mounted.get(id)
+      if (!m || this.inQueue(id)) continue
+      this.mounted.delete(id)
+      this.unmount(m)
+    }
+    this.mru = this.mru.filter(id => this.inQueue(id))
+    this.syncMeta()
+    if (!this.mounted.has(this.activeId)) { this.switchTo(this.returnDeskId); return }
+    this.paint()
+    this.host.onDesksChange()
+  }
+
   // ---------- panes (the surface the renderer uses) ----------
 
   get panels(): IDockviewPanel[] {

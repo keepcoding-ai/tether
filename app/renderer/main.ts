@@ -129,7 +129,7 @@ import { remeasureTabStrips, repaintPinnedHeads, repaintRequestChips, repaintStr
 import { HEADER_PEEK_OPTIONS, headerPeekOffered, menuPeekRun } from './peek-header-rules.ts'
 import { createKit } from './ext-kit.ts'
 import { liveTypeOf, PaneRegistry, standInTypes, type ClosedEntry, type PaneLayout, type PaneType, type StandInWhy } from './pane-registry.ts'
-import { moveKeepingWork, settleForOwner } from './pane-work.ts'
+import { captureWork, moveKeepingWork, pendingOf, restoreWork, settleForOwner, workOf } from './pane-work.ts'
 import { createGuideExits, deskUnits, frameUnit, paneUnit, wholeDeskUnit } from './guide-exits.ts'
 import { askName, NAME_FIELD_INPUT_ID } from './name-field.ts'
 import { drawerMoreButton } from './drawer-pill-more.ts'
@@ -153,6 +153,8 @@ import { ProcsStore } from './procs-store.ts'
 import type { ChoiceResolution, ChooserDestination, ChooserDestinations, ChooserPlace, ChooserSource, ChooserSourceScope, ContextMenuEntry, ContextMenuItem, CoreRowId, ContextMenuRow, ContextMenuSurface, FileOpener, FilePane, LooseCause, ManagerMenuOptions, MenuPin, PadHost, PadType, SearchSource, TabMenuOptions, TetherUi, WakeAnswer } from './ext-api.ts'
 import { DESK_PLACE_LABEL, GO_DESK_LABEL, GO_PANE_LABEL, WAKE_DESK_LABEL, WAKE_PANE_LABEL, managerDeskItems, managerDeskTail, managerGroupedEntries, managerPaneEntries } from './manager-menu-rules.ts'
 import { AfarPane, DisabledPane, disabledTab, type DisabledPaneHost } from './disabled-pane.ts'
+import { arrangeDesk, rememberDesk, type DeskMemory } from './afar-arrange.ts'
+import { applyFollow } from './afar-follow.ts'
 import { AfarScreen, afarPaneLayout, afarStore, afarWhyOf, desksAreThePcs, isAfar, personIsHere, WIDE_PX } from './afar.ts'
 import { extensions } from '../../extensions/index.renderer.ts'
 import { testManifests } from '../../extensions/index.manifests.test-build.ts'
@@ -3933,11 +3935,16 @@ function onDaemonEvent(ev: DaemonEvent): void {
     case 'sessions-changed': quickMenu?.onSessionsChanged(); break
     case 'pause': setPause(ev.batch); break
     case 'proc': case 'proc-removed': case 'proc-data': case 'proc-problems': procsStore.onEvent(ev); break
-    case 'desks': door.desksEvent(ev.map); afar?.desksTold(ev.map); break
+    case 'desks': door.desksEvent(ev.map); if (afar) { afar.desksTold(ev.map); followDesks() } break
     case 'resized': panels.get(ev.slotId)?.ptyResized(ev.cols, ev.rows); break // only to a screen that observes the slot
     case 'object': door.objectEvent(ev); break
     case 'ext-event': door.extEvent(ev); break
-    case 'state': applyState(ev.slot); break
+    case 'state': {
+      const born = !slots.has(ev.slot.slotId)
+      applyState(ev.slot)
+      if (born) followDesks() // afar, the pane of a slot told after the desks
+      break
+    }
     case 'removed': {
       slots.delete(ev.slotId)
       paneRequests.paneChanged(ev.slotId)
@@ -3945,7 +3952,9 @@ function onDaemonEvent(ev: DaemonEvent): void {
       startErrors.delete(ev.slotId)
       if (peekCard?.slotId === ev.slotId) peekCard.dropSlot(ev.slotId)
       const panel = findPanel(ev.slotId)
-      if (panel) removeAnyPanel(panel)
+      // Afar the desks are the PC's: the pane says its terminal is gone, and leaves when the PC takes it out.
+      if (afar) followDesks()
+      else if (panel) removeAnyPanel(panel)
       refreshSessions()
       renderStrip()
       notifyAgentPanes()
@@ -4188,6 +4197,50 @@ async function restoreLayout(): Promise<void> {
   refreshSessions()
   // The first look at the notes: the loose empty ones left by earlier sessions go; nothing is told.
   scheduleFramesCheck()
+  followDesks() // the PC may have told its desks again meanwhile
+}
+
+/**
+ * Afar: the screen takes what changed in the PC's desks since it drew them (afar-follow.ts). With nothing changed nothing is
+ * touched; the first desks to come after none are drawn whole. The keyboard and the desk below stay as they were.
+ */
+function followDesks(): void {
+  if (!afar || !layoutRestored) return
+  if (!afar.drawing) {
+    if (afar.map) { layoutRestored = false; geometry = undefined; void restoreLayout() }
+    return
+  }
+  const plan = afar.follow()
+  if (!plan) return
+  const el = document.activeElement
+  const drafts = new Map<string, unknown>()
+  const memories = new Map<string, DeskMemory>()
+  applyFollow(plan, {
+    front: () => ({ desk: desks.activeDeskId, ...(desks.activePanel ? { pane: desks.activePanel.id } : {}) }),
+    goTo: id => desks.switchTo(id),
+    remember: id => { const desk = desks.desk(id); if (desk) memories.set(id, rememberDesk(desk)) },
+    take: (id, back) => {
+      const panel = findPanel(id)
+      if (!panel) return
+      const work = back ? workOf(liveTypeOf(paneTypes, id)?.work, paneContentOf(id)) : undefined
+      if (work) {
+        try { const draft = captureWork(work, pendingOf(work)); if (draft) drafts.set(id, draft.value) } catch { console.warn(`a guia ${id} mudou de lugar no computador com algo que não vai junto`) }
+      }
+      removeAnyPanel(panel)
+    },
+    setRow: row => desks.setRow(row),
+    arrange: (id, frames, optionsOf) => { const desk = desks.desk(id); if (desk) arrangeDesk(desk, frames, optionsOf, memories.get(id) ?? rememberDesk(desk)) },
+    setTitle: (id, title) => { const panel = findPanel(id); if (panel && panel.title !== title) panel.api.setTitle(title) },
+    setNoSuspend: (id, on) => { if (slots.has(id)) applySuspend(id, suspended.setNoSuspend(id, on)) },
+    tell: text => { showToast({ text }) },
+  })
+  for (const [id, draft] of drafts) if (!restoreWork(workOf(liveTypeOf(paneTypes, id)?.work, paneContentOf(id)), draft)) console.warn(`o rascunho da guia ${id} não voltou`)
+  // A pane built now has no hint yet, as after a restore.
+  for (const id of plan.built) { const s = slots.get(id); if (s) updateHint(s) }
+  if (!(el instanceof HTMLElement) || el === document.body) return
+  const keep = (): void => { if (el.isConnected) { if (document.activeElement !== el) el.focus() } else if (document.activeElement === document.body) focusActivePane() }
+  keep()
+  requestAnimationFrame(keep) // after the focus of the tab that took a place (focus-follow.ts)
 }
 
 /**
@@ -4245,7 +4298,7 @@ async function onConnection(state: ConnectionState): Promise<void> {
   void procsStore.refresh(layoutRestored)
   void readPause()
   await refreshSlots()
-  if (afar && !afar.map) { layoutRestored = false; geometry = undefined } // the desks did not come on an earlier connection
+  if (afar && !afar.drawing) { layoutRestored = false; geometry = undefined } // the desks did not come on an earlier connection
   if (!layoutRestored) {
     await restoreLayout()
     daemonIsReady = true
@@ -4255,8 +4308,10 @@ async function onConnection(state: ConnectionState): Promise<void> {
   } else {
     // Reconnected (the daemon was restarted): hide panels it no longer knows, re-attach the rest. An empty
     // list is not trusted, and hiding is not a change the person made: the saved layout stays as it was.
+    if (afar) { await afar.reread().catch(err => console.error('as mesas do computador não vieram', err)); followDesks() }
     const waiting = await waitingSlots()
-    for (const id of orphanedPanels(allPanels().map(p => p.id), new Set(slots.keys()), id => paneTypes.isSlotless(id), waiting)) {
+    // Afar no pane leaves for want of its slot: it says so, in the place the PC gives it.
+    if (!afar) for (const id of orphanedPanels(allPanels().map(p => p.id), new Set(slots.keys()), id => paneTypes.isSlotless(id), waiting)) {
       const panel = findPanel(id)
       if (panel) removeAnyPanel(panel)
     }

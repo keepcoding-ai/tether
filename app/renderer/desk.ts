@@ -716,6 +716,21 @@ export class Desk {
     return this.grid.addPanel({ id, component: FRAME_COMPONENT, position: { referencePanel: referenceFrame, direction } }) as Frame
   }
 
+  /** The grid of the frames, as saved. */
+  gridJSON(): unknown { return this.grid.toJSON().grid }
+
+  /** Frame `id`, made now or already here, right after frame `after` (undefined: before every other). A frame that is here keeps its panes and their contents. */
+  putFrameAfter(id: string, after: string | undefined): void {
+    const reference = after ?? this.frameIds.find(other => other !== id)
+    const direction: Direction = after === undefined ? 'left' : 'right'
+    const frame = this.frames.get(id)
+    if (!frame) this.grid.addPanel({ id, component: FRAME_COMPONENT, ...(reference !== undefined ? { position: { referencePanel: reference, direction } } : {}) })
+    else if (reference !== undefined) this.grid.movePanel(frame, { direction, reference })
+  }
+
+  /** Takes a frame with no panes out; the desk's only frame stays. */
+  dropFrame(id: string): void { const frame = this.frames.get(id); if (frame) this.removeIfEmpty(frame) }
+
   /** Where something moved to this desk's `direction` edge goes: the only frame when it is empty, else a new frame there. */
   frameForNew(direction: Direction): Frame {
     const only = this.frames.size === 1 ? [...this.frames.values()][0] : undefined
