@@ -89,14 +89,31 @@ function rpOf(webUrl: string | undefined): RelyingParty | undefined {
   return rp
 }
 
+/**
+ * What the extension said after `init` and before the house could hear it, in order: a revocation, a way or a scope taken away
+ * while the portal starts must hold once it is up. The one listener of the channel is never taken off.
+ */
+const early: ToPortal[] = []
+let hear: (m: ToPortal) => void = (m) => {
+  if (m.t === 'stop') leave(PORTAL_EXIT.ok, 'stop') // nothing is up yet to be shut down
+  else early.push(m)
+}
+
 /** Asks for `init` once listening (a message sent before a listener exists would be lost) and waits for it. */
 function askInit(timeoutMs: number): Promise<ToPortal | undefined> {
   return new Promise((resolve) => {
-    const timer = setTimeout(() => { process.off('message', on); resolve(undefined) }, timeoutMs)
-    const on = (m: unknown): void => { clearTimeout(timer); process.off('message', on); resolve(m as ToPortal) }
-    process.on('message', on)
+    const timer = setTimeout(() => resolve(undefined), timeoutMs)
+    const queue = hear
+    hear = (m) => { clearTimeout(timer); hear = queue; resolve(m) }
+    process.on('message', (m) => hear(m as ToPortal))
     send({ t: 'want-init' })
   })
+}
+
+/** The house is ready: it hears what waited, before the relay starts and any device can come, and everything from here on. */
+function hearWith(take: (m: ToPortal) => void): void {
+  hear = take
+  for (const m of early.splice(0)) take(m)
 }
 
 /** The text of one of the house's keys, only from a file nobody else can reach. Throws with a reason in Portuguese. */
@@ -241,8 +258,7 @@ async function main(): Promise<void> {
   })
   link = relay
 
-  process.on('message', (raw: unknown) => {
-    const m = raw as ToPortal
+  hearWith((m) => {
     switch (m.t) {
       case 'answer': {
         const w = asks.get(m.id)
