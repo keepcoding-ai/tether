@@ -1,6 +1,6 @@
 // Generated from the tether: never edit it. What an extension from outside gets: `ExtensionManifest` (manifest.json),
 // `TetherUi` (the `activate` of renderer.js), `TetherMain` (main.js) and `TetherDaemon` (daemon.js), with every type they reach.
-// Extension API 1.23 (manifest.json: "engines": { "tether": "^1.23" }), surface 1f98413e29988825.
+// Extension API 1.24 (manifest.json: "engines": { "tether": "^1.24" }), surface bf965b73150464b1.
 // In a .js that starts with `// @ts-check`: `/** @param {import('./tether-ext').TetherUi} ui */`.
 
 // ---------- of the package dockview-core: only what an extension meets of it ----------
@@ -4609,6 +4609,8 @@ export interface DoorDelivery {
   /** Takes out of the queue what still waits. */
   cancel(id: string): boolean
   onDidDeliver(listener: (r: DeliveryReceipt) => void): IDisposable
+  /** A being's event connection ended and no other took its place. */
+  onDidDisconnect(listener: (beingId: string) => void): IDisposable
   /** How a slot receives now. */
   pathOf(slotId: string): 'inside' | 'terminal' | 'wait'
   /** The route a slot has, ignoring the interlock (busy, draft, settle): `pathOf` is the instant, `routeOf` is the road. */

@@ -43,6 +43,7 @@ describe('channels: beings as members', () => {
   let mapSeq: number
   let ana: Person, bia: Person, caio: Person, davi: Person
   let pushed: { to: string; event: BeingEvent }[]
+  let lines: (string | null)[]
   let logs: string[]
   let touched: string[]
   const metas = new Map<string, SlotMeta>()
@@ -86,7 +87,7 @@ describe('channels: beings as members', () => {
   beforeEach(async () => {
     home = tempHome()
     metas.clear()
-    pushed = []; logs = []; touched = []; mapSeq = 0
+    pushed = []; lines = []; logs = []; touched = []; mapSeq = 0
     map = { desks: [], drawer: [] }
     own = new DisposableStore()
     door = new DoorHost({ log: () => {}, ask: true, beings: true })
@@ -99,6 +100,7 @@ describe('channels: beings as members', () => {
       write: (id: string) => { touched.push(`write ${id}`) }, start: async (id: string) => { touched.push(`start ${id}`) },
       forget: async () => {}, seen: () => {}, signal: () => {}, broadcastState: () => {},
       broadcast: (ev: { ext?: string; name?: string; payload?: unknown }) => {
+        if (ev.ext === 'channels' && ev.name === 'doing') lines.push((ev.payload as { text: string | null }).text)
         if (ev.ext !== 'for-agents' || ev.name !== CREATE_AGENT_DESK_EVENT) return
         const { ask, ...made } = ev.payload as CreateAgentDeskEvent & { ask: string }
         queueMicrotask(() => { void door.requestHandler('ext-request')!({ t: 'ext-request', id: 1, ext: 'for-agents', name: HIBERNATED_REQUEST, args: { ask, state: 'created', desk: 'm1' } }, { client: 'app' }) })
@@ -168,7 +170,7 @@ describe('channels: beings as members', () => {
     await does(caio, 'leave', { canal: 'noite' })
     // Out of it, the room is not there: as one nobody has.
     for (const verb of BEING_CHANNEL_VERBS.filter((v) => v.beings === true)) {
-      const said = async (canal: string): Promise<string> => JSON.stringify(await run(caio, `channels.${verb.name}`, { canal, ...(verb.name === 'pins' ? {} : { seq: s2 }), ...(verb.name === 'edit' ? { text: 'x' } : {}), ...(verb.name === 'delete' ? { confirm: true } : {}) })).replaceAll(canal, 'X')
+      const said = async (canal: string): Promise<string> => JSON.stringify(await run(caio, `channels.${verb.name}`, { canal, ...(verb.name === 'pins' || verb.name === 'doing' ? {} : { seq: s2 }), ...(verb.name === 'edit' || verb.name === 'doing' ? { text: 'x' } : {}), ...(verb.name === 'delete' ? { confirm: true } : {}) })).replaceAll(canal, 'X')
       assert.equal(await said('noite'), await said('inexistente'), verb.name)
       assert.equal(await said(channel.id), await said('c_zzzzzzz'), verb.name)
       assert.match(await said('noite'), /unknown-channel/, verb.name)
@@ -230,6 +232,25 @@ describe('channels: beings as members', () => {
       assert.equal(await refused(bia, verb.name, { canal: 'obra' }), 'unknown-function', verb.name)
     }
     assert.doesNotMatch(logs.slice(at).join('\n'), /s3cret|da pessoa/)
+  })
+
+  test('doing: a passing line of a member, gone when it speaks, leaves or loses its connection; no line of the channel', async () => {
+    const { channel } = await does(bia, 'create', { name: 'noite', members: ['Caio'] })
+    const last = await ch.store.lastSeq(channel.id)
+    const told = pushed.length
+    await does(caio, 'doing', { canal: 'noite', text: 'lendo plano.md' })
+    assert.deepEqual(ch.doing.of(channel.id).map((l) => [l.member, l.text]), [[caio.id, 'lendo plano.md']])
+    assert.deepEqual([await ch.store.lastSeq(channel.id), pushed.length], [last, told], 'nothing recorded, nothing delivered')
+    await does(caio, 'say', { canal: 'noite', text: 'pronto' })
+    assert.deepEqual(ch.doing.of(channel.id), [])
+    await does(caio, 'doing', { canal: 'noite', text: 'vendo isso' })
+    door.delivery.beingLeft(caio.id)
+    assert.deepEqual(ch.doing.of(channel.id), [])
+    await does(caio, 'doing', { canal: 'noite', text: 'vendo isso' })
+    await does(caio, 'leave', { canal: 'noite' })
+    assert.deepEqual(ch.doing.of(channel.id), [])
+    assert.equal(await refused(davi, 'doing', { canal: 'noite', text: 'x' }), await refused(davi, 'doing', { canal: 'nenhum', text: 'x' }))
+    assert.deepEqual(lines, ['lendo plano.md', null, 'vendo isso', null, 'vendo isso', null])
   })
 
   test('a pane is offered none of the verbs that are only of beings, and no fewer than before', () => {

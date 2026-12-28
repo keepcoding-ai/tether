@@ -279,6 +279,15 @@ export class DeliveryService {
     this.armTimer()
   }
 
+  private readonly departures = new Set<(id: string) => void>()
+
+  /** A being's connection ended: who listens is told. */
+  beingLeft(id: string): void {
+    for (const fn of [...this.departures]) {
+      try { fn(id) } catch (e) { this.opts.log(`delivery: ${(e as Error).message}`) }
+    }
+  }
+
   // ---- the extensions' API ---------------------------------------------------------------------
 
   /** Extension `ext`'s delivery, without `enable` (the host adds it: it is the MCP server's switch). */
@@ -292,6 +301,10 @@ export class DeliveryService {
         const entry = { ext, fn }
         this.listeners.add(entry)
         return own.add(toDisposable(() => { this.listeners.delete(entry) }))
+      },
+      onDidDisconnect: (fn) => {
+        this.departures.add(fn)
+        return own.add(toDisposable(() => { this.departures.delete(fn) }))
       },
       pathOf: (slotId) => this.pathOf(slotId),
       routeOf: (slotId) => this.routeOf(slotId),

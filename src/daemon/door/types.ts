@@ -367,6 +367,8 @@ export interface DoorDelivery {
   /** Takes out of the queue what still waits. */
   cancel(id: string): boolean
   onDidDeliver(listener: (r: DeliveryReceipt) => void): IDisposable
+  /** A being's event connection ended and no other took its place. */
+  onDidDisconnect(listener: (beingId: string) => void): IDisposable
   /** How a slot receives now. */
   pathOf(slotId: string): 'inside' | 'terminal' | 'wait'
   /** The route a slot has, ignoring the interlock (busy, draft, settle): `pathOf` is the instant, `routeOf` is the road. */

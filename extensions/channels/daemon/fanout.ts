@@ -76,6 +76,7 @@ import {
 import { withFiles, type FileRefusal } from '../attachments.ts'
 import { propsLine } from '../props.ts'
 import { storeFiles, type FileSource } from './files.ts'
+import { createDoingBoard, type DoingBoard, type DoingEvent } from './doing.ts'
 import { TAIL_LINES, type ChannelStore, type NewLine, type StoreError } from './store.ts'
 import {
   clockText, closedLine, createdLine, createdNotice, deletedLine, DESK_JOINER, pinnedLine, unpinnedLine, deskClosedLine, deskCreatedLine, deskRenamedLine, deskReopenedLine, editedLine, forgottenLine,
@@ -235,6 +236,8 @@ export interface DigestHook {
 
 export interface Channels {
   readonly store: ChannelStore
+  /** What each member says it is doing now (./doing.ts). */
+  readonly doing: DoingBoard
   /**
    * The sister of `onSpeechOut` for the notices that join speeches (merged while waiting, on return): the marks of each speech are kept
    * in the aggregate's tally (bounded, released with it) and `note` answers the line under it. One that fails leaves the notice as it was.
@@ -508,6 +511,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
     return typeof v === 'string' && v.trim() ? v.trim() : MODERATOR_NAME
   }
   const slotOf = (id: AgentId): SlotState | undefined => api.slots.get(id)
+  const doing = createDoingBoard((event) => api.events.emit('doing', event satisfies DoingEvent, TO_PERSON))
   const nameOf = (who: Who): string => {
     if (who === USER) return moderatorName()
     const s = slotOf(who)
@@ -869,9 +873,14 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
   async function append(ch: Channel, line: NewLine): Promise<Line> {
     const written = await store.append(ch.id, line)
     api.events.emit('line', { channelId: ch.id, room: ch.name, line: written } satisfies LineEvent, TO_PERSON)
+    // Who spoke is no longer at what it was doing.
+    if (written.kind !== 'notice') doing.set(ch.id, written.from.id, written.from.name, null)
     return written
   }
-  const emitChannel = (ch: Channel): void => { api.events.emit('channel', { channel: ch } satisfies ChannelEvent, TO_PERSON) }
+  const emitChannel = (ch: Channel): void => {
+    doing.keepOnly(ch.id, (member) => !ch.closed && ch.members[member] !== undefined && ch.members[member]!.muted === undefined)
+    api.events.emit('channel', { channel: ch } satisfies ChannelEvent, TO_PERSON)
+  }
   /** The text of a system line of the person's management from a device: the first sentence says it was from afar. */
   const afarText = (body: string): string => body.replace(/^([^\n]*?)(\.?)(\n|$)/, `$1${AFAR_MARK}$2$3`)
   const notice = (ch: Channel, body: string, type: LineEventType, who?: AgentId, by?: Who, afar?: FromAfar): Promise<Line> =>
@@ -1813,6 +1822,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
 
   const channels: Channels = {
     store,
+    doing,
     onDigest: (hook) => { digests.add(hook); return () => { digests.delete(hook) } },
     onSpeechOut: (edit) => { speechEdits.add(edit); return () => { speechEdits.delete(edit) } },
     noteRead,
@@ -2508,6 +2518,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
 
     dispose() {
       disposed = true
+      doing.dispose()
       if (readEventTimer !== undefined) readClock.clear(readEventTimer)
       // A cursor raised and not written yet is lost with the process (at most READ_FLUSH_MS of them; any other gesture writes the index with them).
       if (readFlushTimer !== undefined) readClock.clear(readFlushTimer)

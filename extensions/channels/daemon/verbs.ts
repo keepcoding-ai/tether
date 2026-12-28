@@ -14,6 +14,7 @@ import type { Channels } from './fanout.ts'
 import { claudeToolName } from './notices.ts'
 import { markBeing, outside } from './beings.ts'
 import { deleteVerb, editVerb } from './verbs/amend.ts'
+import { doingVerb } from './verbs/doing.ts'
 import { attachmentVerb } from './verbs/attachment.ts'
 import { reserveVerb, shareVerb, unreserveVerb } from './verbs/audience.ts'
 import { closeVerb } from './verbs/close.ts'
@@ -48,7 +49,7 @@ export const CHANNEL_VERBS: readonly VerbDef[] = [
 ]
 
 /** What only beings are offered, as functions: a pane gets none of these, neither as a tool nor on the command line. */
-export const BEING_CHANNEL_VERBS: readonly VerbDef[] = [editVerb, deleteVerb, pinVerb, unpinVerb, pinsVerb, starVerb, shareVerb, reserveVerb, unreserveVerb]
+export const BEING_CHANNEL_VERBS: readonly VerbDef[] = [editVerb, deleteVerb, pinVerb, unpinVerb, pinsVerb, starVerb, shareVerb, reserveVerb, unreserveVerb, doingVerb]
 
 const TOOLS = ['say', 'list', 'read'].map((v) => `\`${claudeToolName(v)}\``).join(', ')
 

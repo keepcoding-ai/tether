@@ -335,6 +335,8 @@ export function registerChannelRequests(
         channel: summaryOf(ch), lines, reactions: reactionsOf(page, after, lines), polls: await pollsOf(c, ch, lines, [...page, ...after]), pins: await pinsOf(c, ch),
         more: page.length > 0 && page[0]!.seq > 1, last: await c.store.lastSeq(ch.id),
         members: pageMembersOf(c, ch), moderator: { name: c.nameOf(USER) },
+        // Who is at something now: for a view that opens in the middle of it.
+        doing: c.doing.of(ch.id),
         // Who read up to where: for the app's pane only (a device never draws it); one small entry per member.
         ...(ctx.client === 'app' ? { readers: readersOf(ch) } : {}),
       }

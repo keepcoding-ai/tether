@@ -46,7 +46,9 @@ export function activate(api: TetherDaemon): IDisposable[] {
   let opened: Channels | undefined
   void channels.ready.then((c) => { opened = c })
   const interrupter = personInterrupter(api)
+  // Who is gone is doing nothing.
+  const departures = api.delivery.onDidDisconnect?.((id) => opened?.doing.gone(id))
   return [api.delivery.enable(), ...channels.disposables, ...registerChannelRequests(api, channels.ready, undefined, undefined, undefined, interrupter.interrupt), ...registerVerbs(api, channels.ready), ...wireDeskChannels(api, channels.ready),
     ...teachChannels(api, () => opened?.store), ...wireBeings(api, channels.ready),
-    interrupter, { dispose: () => { if (ready === channels.ready) ready = undefined } }]
+    ...(departures ? [departures] : []), interrupter, { dispose: () => { if (ready === channels.ready) ready = undefined } }]
 }

@@ -96,6 +96,8 @@ export interface McpEventStream {
   /** Resolves once the client took what was written (at once when not full), or the stream closed. */
   drained(): Promise<void>
   readonly closed: boolean
+  /** Runs once, when the connection of the stream ends, whoever ended it. */
+  onClose(fn: () => void): void
   end(): void
 }
 
@@ -211,6 +213,7 @@ function eventStreamOf(res: ServerResponse): McpEventStream {
       res.on('close', done)
     }),
     end: () => { res.end() },
+    onClose: (fn) => { res.once('close', fn) },
   }
 }
 

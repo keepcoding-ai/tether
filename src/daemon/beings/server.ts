@@ -131,6 +131,11 @@ export class BeingServer {
     })
   }
 
+  private readonly leaving = new Set<(id: string) => void>()
+
+  /** Hears that a being's event stream closed and none took its place. */
+  onDidLeave(fn: (id: string) => void): void { this.leaving.add(fn) }
+
   /** The port while it listens. */
   get port(): number | undefined { return this.host.port }
 
@@ -248,6 +253,12 @@ export class BeingServer {
   private follow(id: string, stream: McpEventStream, lastEventId: string | undefined): void {
     const feed: Feed = { stream, cursor: lastEventId, seq: 0, busy: false }
     this.feeds.set(id, feed)
+    // A stream that a newer one replaced closing is no departure: the being is there.
+    stream.onClose(() => {
+      if (this.feeds.get(id) !== feed && this.feeds.has(id)) return
+      this.feeds.delete(id)
+      for (const fn of this.leaving) fn(id)
+    })
     void this.pump(id, feed)
   }
 

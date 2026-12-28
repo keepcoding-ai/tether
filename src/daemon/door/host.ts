@@ -132,6 +132,7 @@ export class DoorHost implements DoorSeams {
   private attachBeings(home: string): void {
     const registry = new BeingRegistry(home, (msg) => this.opts.log(msg))
     this.beings = { registry, server: new BeingServer({ home, registry, functions: this.functions, log: (msg) => this.opts.log(msg) }) }
+    this.beings.server.onDidLeave((id) => this.delivery.beingLeft(id))
     registry.onDidChange(({ type, being }) => {
       if (type === 'reach' || type === 'removed') this.mcp.toolsChanged((slotId) => originOf(this.portRef?.meta(slotId)) === being.id)
       if (type !== 'removed') return

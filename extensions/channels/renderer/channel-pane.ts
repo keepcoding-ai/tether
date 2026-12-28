@@ -23,6 +23,7 @@ import { detectUrlLinks, linkTargetOfUrl, type LinkTarget } from '../../../app/s
 import { cachedPathResolver, candidateOnDisk, MAX_PATHS_PER_SPEECH, pathCandidates, pathTarget } from './speech-paths.ts'
 import { linkDisguise, linkTip, markdownNodes, markdownPlain } from './speech-markdown.ts'
 import { channelUrl } from '../../../app/shared/tether-url.ts'
+import type { DoingEvent } from '../daemon/doing.ts'
 import type { ChannelEvent, LineEvent, PollEvent, ReactionEvent, ReadEvent, RoundEvent } from '../daemon/fanout.ts'
 import { ROUND_PAGE_MAX, type Round, type RoundMember } from '../broadcast.ts'
 import {
@@ -520,6 +521,9 @@ export function createChannelViews(host: ChannelHost) {
     private readonly foot = el('div', 'ch-foot')
     /** The strip between the conversation and the box: one chip per agent at work. Its height is fixed (css), empty or not. */
     private readonly thinkEl = el('div', 'ch-thinking')
+    /** What each member says it is doing now, drawn at the end of the conversation, where its next speech will be born. */
+    private doing = new Map<string, { name: string; text: string }>()
+    private readonly doingEl = el('div', 'ch-doings')
     private readonly thinkMore = el('span', 'ch-work-more')
     private readonly thinkAll = el('button', 'ch-stop all') as HTMLButtonElement
     /** The chips drawn, by agent: kept while the agent works, so a repaint never takes a button from under the mouse. */
@@ -1126,6 +1130,7 @@ export function createChannelViews(host: ChannelHost) {
         this.absorbPolls(page)
         this.setPins(page.pins ?? [])
         this.absorbReaders(page)
+        this.doing = new Map((page.doing ?? []).map(({ member, name, text }) => [member, { name, text }]))
         this.answer = members
         this.error = ''
         this.loaded = true
@@ -3515,7 +3520,7 @@ export function createChannelViews(host: ChannelHost) {
       // And a control of a broadcast's round, on either row.
       const heldAct = held?.closest('.bc-to, .bc-head, .bc-round') ? held.dataset.act : undefined
       m.replaceChildren()
-      try { this.fillMsgs(m) } finally {
+      try { this.fillMsgs(m); this.paintDoing() } finally {
         if (keepTop !== undefined && this.visible()) {
           m.scrollTop = keepTop
           if (reading) {
@@ -3573,6 +3578,34 @@ export function createChannelViews(host: ChannelHost) {
       for (const child of Array.from(this.msgs.children)) this.contentRo.observe(child)
       // The conversation's own height too: the poll form (or a long draft) grows above the box and takes room from it.
       this.contentRo.observe(this.msgs)
+    }
+
+    onDoing(ev: DoingEvent): void {
+      if (this.disposed) return
+      if (ev.text === null) this.doing.delete(ev.member)
+      else this.doing.set(ev.member, { name: ev.name, text: ev.text })
+      this.paintDoing()
+      if (this.stick && this.pendingScroll === undefined) this.scrollEnd()
+    }
+
+    /** The passing lines: never part of the history, and not read aloud (they change at every step). */
+    private paintDoing(): void {
+      const box = this.doingEl
+      // The search shows matching speeches only.
+      if (this.doing.size === 0 || !this.loaded || this.find.isFiltering()) { box.remove(); return }
+      box.setAttribute('aria-live', 'off')
+      box.replaceChildren(...[...this.doing].map(([id, { name, text }]) => {
+        const row = el('div', 'ch-doing')
+        row.dataset.agent = id
+        const who = el('span', 'ch-oname', name)
+        hueStyle(who, hueOf(id))
+        const what = el('span', 'ch-doing-text', text)
+        what.append(el('span', 'ch-thinking-dots', '…'))
+        row.append(who, what)
+        return row
+      }))
+      if (this.msgs.lastElementChild !== box) this.msgs.append(box)
+      this.contentRo?.observe(box)
     }
 
     private fillMsgs(m: HTMLElement): void {
@@ -5808,6 +5841,7 @@ export function createChannelViews(host: ChannelHost) {
     host.onEvent<RoundEvent>('round', ev => { for (const p of live) if (p.channelId === ev.channelId) p.onRound(ev) }),
     // The read cursors that rose (the app's daemon half only: a device never gets this one).
     host.onEvent<ReadEvent>('read', ev => { for (const p of live) if (p.channelId === ev.channelId) p.onRead(ev) }),
+    host.onEvent<DoingEvent>('doing', ev => { for (const p of live) if (p.channelId === ev.channelId) p.onDoing(ev) }),
     // Only a host with thin notices sends this one (the app's daemon half never does: it sends the four above).
     host.onEvent<{ channelId: string }>('stale', ev => { for (const p of live) if (p.channelId === ev.channelId) p.onStale() }),
   ]

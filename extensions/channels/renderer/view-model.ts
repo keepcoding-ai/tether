@@ -2,6 +2,7 @@
 // drawn apart, the members come with the state of each, and the page of the history merges into what is held. The pane only
 // paints these. Words on the screen are Portuguese (P12: dono, membro, moderador, calado); the code says owner, member, moderator,
 // muted. Nothing here is orange: the "to me" mark is the U3's.
+import type { DoingLine } from '../daemon/doing.ts'
 import { hueOf } from '../../../app/renderer/agent-hue.ts'
 import { tabUrl } from '../../../app/shared/tether-url.ts'
 import type { PaneEmblem } from '../../../app/renderer/ext-api.ts'
@@ -15,7 +16,7 @@ import type { PairTool } from './pair.ts'
 import { quoteOf, type Quote } from './speech-refs.ts'
 
 /** The answer of the `history` request. `polls`: the state of each poll line of the page (open, or its result). */
-export interface HistoryPage { channel: ChannelSummary; lines: Line[]; reactions?: MessageReactions[]; polls?: PollState[]; pins?: PinView[]; readers?: ReaderCursor[]; more: boolean; last: number }
+export interface HistoryPage { channel: ChannelSummary; lines: Line[]; reactions?: MessageReactions[]; polls?: PollState[]; pins?: PinView[]; readers?: ReaderCursor[]; doing?: DoingLine[]; more: boolean; last: number }
 /** The answer of the `members` request. */
 export interface MembersAnswer { channel: ChannelSummary; members: MemberInfo[]; removed: string[] }
 
