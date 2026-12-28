@@ -15,7 +15,8 @@ export const joinVerb: VerbDef = {
     const ch = resolveChannel(deps, caller, wantString(args, 'canal'))
     const ref = optString(args, 'agent')
     const target = ref === undefined ? caller.slotId : resolveAgent(deps, caller, ref)
-    const as = actorOf(deps, caller, ch)
+    // Entering is each one's own act, in a channel of another too; joining someone else takes the owner.
+    const as = target === caller.slotId ? { who: caller.slotId, via: undefined } : actorOf(deps, caller, ch)
     const done = settle(await deps.channels.join(as.who, ch.id, target, as.via))
     const member = whoRow(deps, target)
     return ok(done.already ? `${member.name} já estava em #${ch.name}.` : `${member.name} entrou em #${ch.name}.`, { channel: refOf(done.channel), member, already: done.already })

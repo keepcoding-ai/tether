@@ -1,4 +1,4 @@
-// The moderator's requests (contract 5.2) over the extension seam of the pipe (N1): the channel's pane asks, the daemon answers.
+// The person's requests (contract 5.2) over the extension seam of the pipe (N1): the channel's pane asks, the daemon answers.
 // A thin shell over the fan-out (fanout.ts): every refusal of the rules comes back as the request's error with the same code
 // as the verbs (`not-owner`, `closed`, `unknown-channel`...). The list of channels and of members is open to every client; what
 // was said (`history`, `pins`, `asks`, `marks`) is the person's, who sees every line, from the `app` or from afar (`remote`): an
@@ -195,6 +195,12 @@ export function pageMembersOf(api: RequestsApi, c: Pick<Channels, 'nameOf'>, ch:
   return Object.entries(ch.members).map(([id, m]) => ({ id, ...userOf(api, id), name: c.nameOf(id), ...(m.muted !== undefined ? { muted: true as const } : {}), ...(m.deafened !== undefined ? { deafened: true as const } : {}), ...(isOutOfReserve(ch, id) ? { outside: true as const } : {}) }))
 }
 
+/** What the person reads when the channel is another's: she is a member there, and commands it once she takes it (`give` to herself). */
+const NOT_HERS: Partial<Record<string, string>> = {
+  'not-owner': 'só o dono do canal faz isto; para fazer você, torne-se a dona dele antes',
+  'not-author': 'só quem abriu a enquete a encerra, ou a dona do canal; para encerrar você, torne-se a dona dele antes',
+}
+
 const refuse =(code: string, message: string): DoorError => new DoorError(code as ErrorCode, message)
 
 const asRecord = (args: unknown): Record<string, unknown> => {
@@ -287,7 +293,7 @@ export function registerChannelRequests(
   }
   /** `name`: the one the request asked for, whose refusal may have a reason of its own (digits alone). */
   const done = <T extends object>(r: Outcome<T>, name?: string): { ok: true } & T => {
-    if (!r.ok) throw refuse(r.error, r.error === 'bad-name' && name !== undefined && isNumberName(name) ? NUMBER_NAME_TEXT : `recusado: ${r.error}`)
+    if (!r.ok) throw refuse(r.error, r.error === 'bad-name' && name !== undefined && isNumberName(name) ? NUMBER_NAME_TEXT : NOT_HERS[r.error] ?? `recusado: ${r.error}`)
     return r
   }
   const agentOf = (a: Record<string, unknown>): string => text(a, 'agent')
@@ -359,7 +365,7 @@ export function registerChannelRequests(
       }
     }],
 
-    // The person opens a poll (as the moderator): the same rules as an agent's `poll`. `to` are agent ids and `user` (herself, who then
+    // The person opens a poll: the same rules as an agent's `poll`. `to` are agent ids and `user` (herself, who then
     // votes by the card); `timeoutMs` the time from now. Every refusal comes back as the error code; the answer says who does not hear now.
     ['poll', async (c, a, ctx) => {
       person(ctx)
@@ -403,7 +409,7 @@ export function registerChannelRequests(
       return { result: r.result, closedAt: r.line.at }
     }],
 
-    // The person reacts (as the moderator): the same rules as an agent's `react`, every refusal comes back as the request's error code.
+    // The person reacts: the same rules as an agent's `react`, every refusal comes back as the request's error code.
     ['react', async (c, a, ctx) => {
       person(ctx)
       const ch = channelOf(c, a)
@@ -499,7 +505,7 @@ export function registerChannelRequests(
       return { channel: summaryOf(r.channel), already: !r.changed }
     }],
 
-    // Quiet: the person's gesture in the app; the fan-out decides who may (the moderator, or the channel's agent owner). No pair in EXT_WRITES.
+    // Quiet: the person's gesture in the app; the fan-out decides who may (the channel's owner). No pair in EXT_WRITES.
     ['quiet', async (c, a, ctx) => {
       if (ctx.client !== 'app') throw refuse('not-moderator', 'só a pessoa, no app, cala o canal inteiro')
       const ch = channelOf(c, a)
@@ -597,7 +603,7 @@ export function registerChannelRequests(
       return { channel: summaryOf(r.channel), seq: r.line.seq, delivered: r.delivered }
     }],
 
-    // Rename: the person's gesture, in the app or from afar (a pair of EXT_WRITES); the fan-out decides who may (the moderator, a
+    // Rename: the person's gesture, in the app or from afar (a pair of EXT_WRITES); the fan-out decides who may (the channel's owner, a
     // closed channel refuses) and answers `name-taken` / `bad-name` as it does to an owner agent.
     ['rename', async (c, a, ctx) => {
       const afar = manager(ctx)
@@ -607,7 +613,7 @@ export function registerChannelRequests(
       return { channel: summaryOf(r.channel), changed: r.changed, was: r.was }
     }],
 
-    // Give: the person gives the channel to an agent (it joins in the same act) or takes it back (`agent: 'user'`); the fan-out decides.
+    // Give: the person gives the channel to an agent (it joins in the same act) or takes it (`to: 'user'`), also one of another; the fan-out decides.
     ['give', async (c, a, ctx) => {
       const afar = manager(ctx)
       const ch = channelOf(c, a)

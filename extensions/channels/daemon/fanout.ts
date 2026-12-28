@@ -65,10 +65,10 @@ import type { DeskMapDesk, DeskMapPane, SlotState } from '../../../src/daemon/pr
 import { newRound, parseTarget, receivedOf, repliedOf, resolveTarget, roundPage, withDefaultStates, ROUND_TIMEOUT_DEFAULT_MS, type AgentFacts, type Round, type RoundClosedBy, type RoundMember, type RoundCounts, type RoundFilter, type RoundPage } from '../broadcast.ts'
 import { createRoundBook, type WavePatch } from './rounds.ts'
 import {
-  agentOwnerOf, agentsOf, personRefusal, allVoted, AMEND_WINDOW, amendRefusal, hears, targetOf, visibleTo, pinRefusal, closeRefusal, deliveryRoleOf, deskChannelId, isCalled, isDeafened, isDeskChannel, outOf, reserveRefusal, shareRefusal, SHARE_DELIVER_MAX, foldAmends, isMember, joinRefusal, joinsByDesk, mayClosePoll, moderateRefusal, deafenRefusal,
+  agentOwnerOf, agentsOf, personRefusal, allVoted, AMEND_WINDOW, amendRefusal, hears, targetOf, visibleTo, pinRefusal, closeRefusal, deliveryRoleOf, deskChannelId, isCalled, isDeafened, isDeskChannel, outOf, audienceRefusal, reserveRefusal, shareRefusal, SHARE_DELIVER_MAX, foldAmends, isMember, joinRefusal, joinsByDesk, mayClosePoll, moderateRefusal, deafenRefusal,
   nextPollDeadline, nextReactionDue, reactionNoticeDelay, reactionWaits, numberedOptions, oneLine, openPolls, owesRequest, parseReaction, parseVoteOption, POLL_QUESTION_MAX, POLL_REASON_MAX,
   POLL_TIMEOUT_DEFAULT_MS, POLL_TIMEOUT_MAX_MS, POLL_TIMEOUT_MIN_MS, POLL_VOTE_CHANGES, pollOpenRefusal, pollOptions, pollResult, pollResultText, reactionKey,
-  giveRefusal, reactionLimit, reactionRide, reactRefusal, REACTION_WINDOW, REACTIONS_PER_MINUTE, renameRefusal, reopenRefusal, roleIn, sayRefusal, slugOf, sumReactions, tallyText, USER,
+  giveRefusal, reactionLimit, reactionRide, reactRefusal, REACTION_WINDOW, REACTIONS_PER_MINUTE, renameRefusal, reopenRefusal, sayRefusal, speakerRoleOf, slugOf, sumReactions, tallyText, USER,
   type AgentId, type Channel, type ChannelId, type Line, type LineEventType, type LineFrom, type Member, type OpenPoll, type PollClosedBy, type PollMissingWhy, type PollPerson,
   type PollResult, type Reaction, type ReactionRide, type Who,
   broadcastSayRefusal, isBroadcast, isBroadcastAuthor, lineVisibleTo, type BroadcastTarget, type TargetFrom, type TargetState,
@@ -255,7 +255,7 @@ export interface Channels {
   noteRead(id: ChannelId, agent: AgentId, seq: number): void
   /** A common channel. An agent creator joins as its member and owner; the person creates a channel she owns. */
   create(who: Who, input: { name: string; title?: string; kind?: Channel['kind'] } & ActVia): Promise<Outcome<{ channel: Channel; line: Line }>>
-  /** A line from a member (role `member`, the owner too) or the moderator (`who: 'user'`). Delivered to every member but the speaker. */
+  /** A line from a member (role `member`, the owner too) or the person (`who: 'user'`, role `moderator`). Delivered to every member but the speaker. */
   say(who: Who, id: ChannelId, input: SayInput): Promise<Outcome<{ line: Line; receipts: Record<AgentId, LineReceipt> }> & { file?: string }>
   /**
    * A reaction (or its removal) on the message `seq`: a line of its own (`kind: 'reaction'`) in the record, the event `reaction`,
@@ -302,7 +302,7 @@ export interface Channels {
   /** `changed: false` (and no line) when it was muted already. */
   mute(who: Who, id: ChannelId, agent: AgentId, opts?: ActVia): Promise<Outcome<{ channel: Channel; changed: boolean; line?: Line }>>
   unmute(who: Who, id: ChannelId, agent: AgentId, opts?: ActVia): Promise<Outcome<{ channel: Channel; changed: boolean; line?: Line }>>
-  /** Quiet (or not) the whole channel: only the moderator speaks while it is. The owner or the moderator; one system line per change, `changed: false` (no line) when it already was. */
+  /** Quiet (or not) the whole channel: only the person speaks while it is. The owner's; one system line per change, `changed: false` (no line) when it already was. */
   quiet(who: Who, id: ChannelId, on: boolean, opts?: ActVia): Promise<Outcome<{ channel: Channel; changed: boolean; line?: Line }>>
   /**
    * The person interrupted these members' turns (requests.ts `interrupt`; the act is for-agents' interrupt-act.ts): one system
@@ -346,14 +346,14 @@ export interface Channels {
    */
   star(who: Who, id: ChannelId, on: boolean): Promise<Outcome<{ channel: Channel; changed: boolean }>>
   /**
-   * The owner or the person gives an open channel (a desk channel too) another name; the title stays. One `rename` line to
+   * The owner gives an open channel (a desk channel too) another name; the title stays. One `rename` line to
    * every member but the one who did it, and the `channel` event. `changed: false` (no line, no event) when it is the same
    * name. `was` is the name it had.
    */
   rename(who: Who, id: ChannelId, name: string, opts?: ActVia): Promise<Outcome<{ channel: Channel; changed: boolean; was: string; line?: Line }>>
   /**
-   * The owner or the person gives an open channel (not a desk's) to `to`: an agent (it joins in the same act when not a member,
-   * out of `removed`; the old owner stays a member) or `USER` (the person takes it back). One `owner-changed` line to every
+   * The owner, or the person in any channel, gives an open channel (not a desk's) to `to`: an agent (it joins in the same act when not a member,
+   * out of `removed`; the old owner stays a member) or `USER` (the person takes it). One `owner-changed` line to every
    * member but the one who did it. `changed: false` (no line) when `to` owns it already.
    */
   give(who: Who, id: ChannelId, to: Who, opts?: ActVia): Promise<Outcome<{ channel: Channel; changed: boolean; line?: Line }>>
@@ -1345,7 +1345,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
   /** `who` (by its seat) as the author of a line: who it is goes written with what it says. */
   const speaking = (who: PollPerson, ch: Channel): LineFrom => {
     const user = identityOf(api, who.id)
-    return { ...(user ? { type: user.type } : {}), id: user?.id ?? who.id, name: who.name, role: roleIn(who.id, ch) ?? 'member', seat: who.id }
+    return { ...(user ? { type: user.type } : {}), id: user?.id ?? who.id, name: who.name, role: speakerRoleOf(who.id, ch), seat: who.id }
   }
   /** Whom the lines of an act leave out: the agent that did it; the person is no member. */
   const speakerOf = (author: PollPerson): AgentId | undefined => (author.id === USER ? undefined : author.id)
@@ -1369,7 +1369,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
   /** The request of `p` as `agent` gets it: the question (and how to vote, when typed); the poll's parts are attributes. */
   const requestOf = (ch: Channel, p: OpenPoll, agent: AgentId): DeliveryMessage => ({
     kind: 'request', ...roomOf(ch), ref: `${ch.name}#${p.seq}`,
-    from: { name: p.author.name, id: p.author.id, role: deliveryRoleOf(roleIn(p.author.id, ch) ?? 'member') },
+    from: { name: p.author.name, id: p.author.id, role: deliveryRoleOf(speakerRoleOf(p.author.id, ch)) },
     body: withVoteHint(p.question, ch.name, p.seq, api.delivery.routeOf(agent), api.delivery.hasTools(agent)),
     poll: { poll: p.type, options: numberedOptions(p.options), closes: clockText(p.closesAt, clock.now()) },
     ...(p.afar ? { fromAfar: true } : {}),
@@ -1999,11 +1999,11 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         if (!Number.isInteger(seq) || seq < 1 || seq > await store.lastSeq(id) || !(await sees(ch, who, seq))) return fail('unknown-line')
         const [target] = await store.peek(id, seq, seq)
         if (!target || target.seq !== seq) return fail('unknown-line')
-        const refusal = pinRefusal(on ? 'pin' : 'unpin', who, ch, target)
+        const author = authorOf(who, opts)
+        const refusal = pinRefusal(on ? 'pin' : 'unpin', who, ch, target, author.id)
         if (refusal) return fail(refusal)
         const set = await store.setPinned(id, seq, on)
         if (!set.ok) return set
-        const author = authorOf(who, opts)
         const line = await append(ch, {
           kind: 'notice', from: { ...SYSTEM_LINE_FROM }, body: on ? pinnedLine(author.name, seq) : unpinnedLine(author.name, seq),
           event: { type: on ? 'pin' : 'unpin', by: author.id }, pin: { seq },
@@ -2108,8 +2108,9 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         const p = ch.polls?.[String(seq)]
         if (!p) return notOpen(id, seq, who)
         if (!(await sees(ch, who, p.seq))) return fail('unknown-poll')
-        if (!mayClosePoll(who, p)) return fail('not-author')
-        const closed = await closePoll(ch, p, { by: 'author', closer: authorOf(who, opts) }, opts)
+        const closer = authorOf(who, opts)
+        if (!mayClosePoll(who, ch, p, closer.id)) return fail('not-author')
+        const closed = await closePoll(ch, p, { by: 'author', closer }, opts)
         arm()
         return { ok: true as const, ...closed }
       })
@@ -2346,7 +2347,8 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
       return lane(id, async () => {
         const ch = store.get(id)
         if (!ch) return fail('unknown-channel')
-        if (who !== USER) return fail('not-moderator')
+        const refusal = audienceRefusal(who, ch)
+        if (refusal) return fail(refusal)
         const done = await store.unreserve(id)
         if (!done.ok) return done
         if (!done.changed) return { ok: true as const, channel: ch, changed: false }

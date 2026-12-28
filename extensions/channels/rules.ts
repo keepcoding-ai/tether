@@ -1,5 +1,5 @@
 // The pure rules of channels: rooms where agents of any engine and the person talk. Read by both hosts: the daemon decides
-// from them (the verbs, the moderator's requests, the desk channel following its desk), the renderer draws from them. This is
+// from them (the verbs, the person's requests, the desk channel following its desk), the renderer draws from them. This is
 // the only place the roles are written. No imports at all: a module both the daemon (Node) and the renderer (the bundle) load
 // without pulling anything of one into the other, and nothing runs at load beyond declarations.
 //
@@ -7,10 +7,15 @@
 // or speaks in it. `members` is who is in the room; who is reached in a pane, reads by a cursor and is called by default is
 // `agentsOf`: she sees the room on her screen, and no line is delivered to her.
 //
-// Roles are derived, never stored. The moderator is the person, always, in every channel: never muted, never deafened, never
-// removed, never out of a reserved conversation (`person`). The owner commands the channel (join, remove, mute, close, reopen) and speaks as a member. An agent owner
+// Roles in a channel are derived, never stored: `owner` or `member`, for the person too (`roleIn`). The owner commands the channel
+// (join, remove, mute, close, reopen), and nobody else does. The person owns the channels she created, the ones nobody else owns and
+// the desk channels (`isOwner`); in a channel of another she is a member, and takes it by an explicit gesture (`giveRefusal`).
+// Wherever she is, she is never muted, never deafened, never removed, never out of a reserved conversation (`person`). An agent owner
 // whose pane is forgotten, who leaves or who is removed gives the channel up for good (`ownerEnded`): coming back, it is only
-// a member, and the channel falls to the person, the moderator then being its only owner. A desk channel follows its desk.
+// a member, and the channel falls to the person. A desk channel follows its desk.
+//
+// That the speaker is the person who owns this tether is another statement, never a role in the channel: her lines and their
+// envelopes say `moderator` in every channel, from her seat alone (`speakerRoleOf`).
 
 /** Who is a member or an owner: the slotId of the PANE the agent runs in, never its session. */
 export type AgentId = string
@@ -18,7 +23,7 @@ export type AgentId = string
 /** The channel's stable id: 'c_<base36>' for a created channel, 'desk_<deskId>' for the desk channel (one per desk, forever). */
 export type ChannelId = string
 
-/** Who acts: the person (as moderator or as a user owner) or an agent's pane. */
+/** Who acts: the person or an agent's pane. */
 export type Who = 'user' | AgentId
 
 /** The person's id wherever a `Who` is written. It never collides with a slotId (8 hex digits). */
@@ -45,7 +50,7 @@ export interface Channel {
   owner: ChannelOwner
   /**
    * The agent owner gave the channel up for good: its pane was forgotten, it left, or it was removed (endsOwnership). The
-   * channel goes on and only the moderator has the owner's power in it; the agent, joined again, is a member. Cleared only
+   * channel goes on and only the person has the owner's power in it; the agent, joined again, is a member. Cleared only
    * when a desk channel gets a new owner from its desk.
    */
   ownerEnded?: { at: string; name: string; why: 'forgotten' | 'left' | 'removed' }
@@ -59,9 +64,9 @@ export interface Channel {
   nameBy?: NameBy
   createdAt: string
   createdBy: Who
-  /** Closed: nobody speaks; the history stays readable and the owner or the moderator may reopen it (a desk channel only follows its desk). */
+  /** Closed: nobody speaks; the history stays readable and its owner may reopen it (a desk channel only follows its desk). */
   closed?: { at: string; by: Who }
-  /** Quiet: the whole channel is muted, only the moderator (the person) speaks; members still hear. Absent: no. Taking it away removes the field. */
+  /** Quiet: the whole channel is muted, only the person speaks; members still hear. Absent: no. Taking it away removes the field. */
   quiet?: { since: string; by: Who }
   /** The person's star (a favourite). Absent means no star; taking the star away removes the field. Kept across close and reopen. */
   starred?: true
@@ -70,8 +75,8 @@ export interface Channel {
   /** Who is in the room, by seat: the agents and the person (`USER`). The agents alone: `agentsOf`. */
   members: Record<AgentId, Member>
   /**
-   * Agents the owner or the moderator removed: they do not join themselves again, and the desk does not bring them back. They
-   * leave the list when the owner or the moderator joins them again, and, on a desk channel, when the pane leaves the desk.
+   * Agents the owner removed: they do not join themselves again, and the desk does not bring them back. They
+   * leave the list when the owner joins them again, and, on a desk channel, when the pane leaves the desk.
    */
   removed?: AgentId[]
   /** The last `seq` the person saw (the channel's pane visible): what she has not read is counted from here. */
@@ -171,8 +176,11 @@ export const agentsOf = (ch: Pick<Channel, 'members'>): AgentId[] => Object.keys
 export const readersOf = (ch: Pick<Channel, 'members'>): ReaderCursor[] =>
   agentsOf(ch).flatMap((id) => { const seq = ch.members[id]!.readUpTo; return seq !== undefined && seq > 0 ? [{ id, seq }] : [] })
 
-/** A role in a channel. The envelope carries 'member' for an owner who speaks (deliveryRoleOf). */
-export type ChannelRole = 'owner' | 'member' | 'moderator'
+/** A role in a channel, the person's too (`roleIn`). */
+export type ChannelRole = 'owner' | 'member'
+
+/** What a line says of its speaker: `moderator` is the person who owns this tether, in every channel; anyone else, its role in the channel. */
+export type SpeakerRole = ChannelRole | 'moderator' | 'system'
 
 export type LineEventType = 'create' | 'join' | 'leave' | 'remove' | 'mute' | 'unmute' | 'close' | 'reopen' | 'rename' | 'owner-ended' | 'owner-changed' | 'poll-close' | 'edit' | 'delete' | 'pin' | 'unpin' | 'reserve' | 'unreserve' | 'share' | 'quiet' | 'unquiet' | 'round-close' | 'interrupt'
   /** A line of what an agent does in a conversation of two (pair-host.ts): the channel's record never writes it. */
@@ -180,13 +188,13 @@ export type LineEventType = 'create' | 'join' | 'leave' | 'remove' | 'mute' | 'u
 
 /**
  * Who spoke: the user (src/daemon/users/identity.ts) as it was when it spoke, so the line still says who it was after it is gone,
- * with its role IN THE CHANNEL. The tether's own line has no `type`.
+ * with its role (`speakerRoleOf`). The tether's own line has no `type`.
  */
 export interface LineFrom {
   type?: 'human' | 'soul' | 'agent'
   id: string
   name: string
-  role: ChannelRole | 'system'
+  role: SpeakerRole
   /** The internal address of who spoke: the only one compared with a member, an author or the person. Never shown to an agent. */
   seat: AgentId | 'user' | 'tether'
 }
@@ -448,9 +456,9 @@ export function pollOpenRefusal(who: Who, ch: Channel, opensLastHour: number): '
   return undefined
 }
 
-/** Who may close a poll before its time: its author, or the person. */
-export function mayClosePoll(who: Who, p: OpenPoll): boolean {
-  return isModerator(who) || p.author.id === who
+/** Whether `who` may close a poll before its time: its `author` (whoever `who` it acts with the power of), or the person in a channel of hers. */
+export function mayClosePoll(who: Who, ch: Channel, p: OpenPoll, author: Who = who): boolean {
+  return p.author.id === author || (who === USER && isOwner(who, ch))
 }
 
 /** The votes of `p` per option, in the options' order; each voter with its reason. */
@@ -545,7 +553,7 @@ export function spokeAfter(lines: readonly Line[], seq: number, author: Who = US
 export function amendRefusal(op: 'edit' | 'delete', who: Who, ch: Channel, target: Line, after: readonly Line[], author: Who = who): 'closed' | 'not-own' | 'deleted' | 'answered' | ReturnType<typeof sayRefusal> {
   if (ch.closed) return 'closed'
   if (target.from.seat !== author || target.kind !== 'message') return 'not-own'
-  if (!isModerator(who)) {
+  if (who !== USER) {
     const refusal = op === 'edit' ? sayRefusal(who, ch) : isMember(ch, who) ? outOf(ch, who) : 'not-member'
     if (refusal) return refusal
   }
@@ -623,12 +631,13 @@ export function foldPins(pins: readonly number[], lines: readonly Line[]): numbe
 }
 
 /**
- * Why `who` may not pin (`pin`) or unpin the speech `target` (as the reads fold it), or undefined when it may. The person pins and
- * unpins any speech, the agents' too; a member that hears the channel only pins its own. Not a notice, a poll, a reaction, nor one deleted.
+ * Why `author` may not pin (`pin`) or unpin the speech `target` (as the reads fold it), or undefined when it may. In a channel of
+ * hers the person pins and unpins any speech, the agents' too; anyone else that hears the channel, she in a channel of another too,
+ * only pins its own, whoever `who` it acts with the power of. Not a notice, a poll, a reaction, nor one deleted.
  */
-export function pinRefusal(op: 'pin' | 'unpin', who: Who, ch: Channel, target: Line): 'closed' | 'not-owner' | 'not-a-message' | 'deleted' | 'already-pinned' | 'not-pinned' | 'too-many-pins' | 'deafened' | 'reserved' | undefined {
-  if (!isModerator(who)) {
-    if (op === 'unpin' || target.from.seat !== who || !isMember(ch, who)) return 'not-owner'
+export function pinRefusal(op: 'pin' | 'unpin', who: Who, ch: Channel, target: Line, author: Who = who): 'closed' | 'not-owner' | 'not-a-message' | 'deleted' | 'already-pinned' | 'not-pinned' | 'too-many-pins' | 'deafened' | 'reserved' | undefined {
+  if (who !== USER || !isOwner(who, ch)) {
+    if (op === 'unpin' || target.from.seat !== author || (who !== USER && !isMember(ch, who))) return 'not-owner'
     const out = outOf(ch, who)
     if (out) return out
   }
@@ -718,7 +727,7 @@ export function parseReaction(text: unknown): Reaction | undefined {
 /** Why `who` may not react in the channel, or undefined when it may. The person reacts in every open channel; a deafened member never; a muted member only with the five. */
 export function reactRefusal(who: Who, ch: Channel, reaction?: Reaction): 'closed' | 'not-member' | 'deafened' | 'reserved' | 'muted' | undefined {
   if (ch.closed) return 'closed'
-  if (isModerator(who)) return undefined
+  if (who === USER) return undefined
   if (!isMember(ch, who)) return 'not-member'
   const out = outOf(ch, who)
   if (out) return out
@@ -856,11 +865,6 @@ export function personAsks(lines: readonly Line[]): Ask[] {
   return [...live.values()].sort((a, b) => a.seq - b.seq)
 }
 
-/** The person is the moderator of every channel. */
-export function isModerator(who: Who): boolean {
-  return who === USER
-}
-
 /** Whether `id` is an agent of the channel (`agentsOf`): the person is in `members` too, and what binds a member never binds her. */
 export function isMember(ch: Channel, id: Who): boolean {
   return id !== USER && Object.hasOwn(ch.members, id)
@@ -922,12 +926,21 @@ export function agentOwnerOf(ch: Channel): AgentId | undefined {
   return o.kind === 'agent' ? o.id : undefined
 }
 
+/**
+ * Whether `who` commands the channel now: its agent owner (`ownerOf`), or the person where no agent owns it. A desk channel is hers
+ * too, beside the owner of its desk: it is never given by hand, so she would have no way to take it.
+ */
+export function isOwner(who: Who, ch: Channel): boolean {
+  const agent = agentOwnerOf(ch)
+  return who === USER ? agent === undefined || isDeskChannel(ch) : agent === who
+}
+
 /** Whether `id` leaving, being removed or being forgotten gives the channel up: it is the agent owner now. The caller then writes `ownerEnded`. */
 export function endsOwnership(ch: Channel, id: AgentId): boolean {
   return agentOwnerOf(ch) === id
 }
 
-/** Who may join another agent, remove, mute, unmute and close: the owner (while it hears) and the moderator. Says nothing about open or closed. */
+/** Who may join another agent, remove, mute, unmute and close: the owner, while it hears. Says nothing about open or closed. */
 export function mayModerate(who: Who, ch: Channel): boolean {
   return moderateRefusal(who, ch) === undefined
 }
@@ -937,17 +950,22 @@ export const personRefusal = (agent: Who): 'person' | undefined => (agent === US
 
 /** Why `who` may not command the channel: not its owner, or an owner that does not hear now (it commands again when it hears). */
 export function moderateRefusal(who: Who, ch: Channel): 'not-owner' | 'deafened' | 'reserved' | undefined {
-  if (isModerator(who)) return undefined
-  if (agentOwnerOf(ch) !== who) return 'not-owner'
-  return outOf(ch, who)
+  return isOwner(who, ch) ? outOf(ch, who) : 'not-owner'
+}
+
+/** Why `who` may not decide who hears the channel (reserve, deafen, share): only the person does (v1), and only in a channel of hers. */
+export function audienceRefusal(who: Who, ch: Channel): 'not-moderator' | 'not-owner' | undefined {
+  if (who !== USER) return 'not-moderator'
+  return isOwner(who, ch) ? undefined : 'not-owner'
 }
 
 /**
- * Why `who` may not start a reserved conversation with `heard`, or undefined when it may: only the person, on an open channel
+ * Why `who` may not start a reserved conversation with `heard`, or undefined when it may: only the person, on an open channel of hers
  * not already reserved, with agents of the channel only (none is fine: she alone). She is always in it and is never named.
  */
-export function reserveRefusal(who: Who, ch: Channel, heard: readonly AgentId[]): 'not-moderator' | 'closed' | 'already-reserved' | 'person' | 'not-member' | undefined {
-  if (!isModerator(who)) return 'not-moderator'
+export function reserveRefusal(who: Who, ch: Channel, heard: readonly AgentId[]): ReturnType<typeof audienceRefusal> | 'closed' | 'already-reserved' | 'person' | 'not-member' {
+  const may = audienceRefusal(who, ch)
+  if (may) return may
   if (ch.closed) return 'closed'
   if (ch.reserved) return 'already-reserved'
   if (heard.includes(USER)) return 'person'
@@ -956,10 +974,11 @@ export function reserveRefusal(who: Who, ch: Channel, heard: readonly AgentId[])
 
 /**
  * Why `who` may not deafen or bring back `agent`, or undefined when it may: only the person (v1), on a member of an open
- * channel. Never an agent, the owner and the deafened one included; and never herself (`person`).
+ * channel of hers. Never an agent, the owner and the deafened one included; and never herself (`person`).
  */
-export function deafenRefusal(who: Who, ch: Channel, agent: AgentId): 'closed' | 'not-moderator' | 'person' | 'not-member' | undefined {
-  if (!isModerator(who)) return 'not-moderator'
+export function deafenRefusal(who: Who, ch: Channel, agent: AgentId): ReturnType<typeof audienceRefusal> | 'closed' | 'person' | 'not-member' {
+  const may = audienceRefusal(who, ch)
+  if (may) return may
   if (ch.closed) return 'closed'
   if (agent === USER) return 'person'
   return isMember(ch, agent) ? undefined : 'not-member'
@@ -967,9 +986,9 @@ export function deafenRefusal(who: Who, ch: Channel, agent: AgentId): 'closed' |
 
 /**
  * Why `who` may not share the lines `lo..hi` with `agent`, or undefined when it may: only the person (v1), with a member of an
- * open channel, a stretch of lines that exist (`last`: the channel's newest seq).
+ * open channel of hers, a stretch of lines that exist (`last`: the channel's newest seq).
  */
-export function shareRefusal(who: Who, ch: Channel, agent: AgentId, lo: number, hi: number, last: number): 'closed' | 'not-moderator' | 'person' | 'not-member' | 'unknown-line' | undefined {
+export function shareRefusal(who: Who, ch: Channel, agent: AgentId, lo: number, hi: number, last: number): ReturnType<typeof deafenRefusal> | 'unknown-line' {
   const refusal = deafenRefusal(who, ch, agent)
   if (refusal) return refusal
   return Number.isInteger(lo) && Number.isInteger(hi) && lo >= 1 && lo <= hi && hi <= last ? undefined : 'unknown-line'
@@ -1094,10 +1113,10 @@ export function windowsOf(agent: AgentId, ch: Pick<Channel, 'members' | 'reserve
   return hears(ch, agent) ? addSpan(spans, ch.members[agent]!.from ?? 1, last, Infinity) : spans
 }
 
-/** Why `who` may not speak in the channel, or undefined when it may. The moderator speaks in every open channel; a muted member hears only. */
+/** Why `who` may not speak in the channel, or undefined when it may. The person speaks in every open channel; a muted member hears only. */
 export function sayRefusal(who: Who, ch: Channel): 'closed' | 'not-member' | 'deafened' | 'reserved' | 'muted' | 'quiet' | undefined {
   if (ch.closed) return 'closed'
-  if (isModerator(who)) return undefined
+  if (who === USER) return undefined
   if (ch.quiet) return 'quiet'
   if (!isMember(ch, who)) return 'not-member'
   const out = outOf(ch, who)
@@ -1112,12 +1131,12 @@ export function maySay(who: Who, ch: Channel): boolean {
 
 /**
  * Why `who` may not join `agent` (itself when absent) to the channel, or undefined when it may. An agent joins itself to any
- * open channel it was not removed from; joining another, a removed one included, takes the owner or the moderator.
+ * open channel it was not removed from; joining another, a removed one included, takes the owner.
  */
 export function joinRefusal(who: Who, ch: Channel, agent?: AgentId): 'closed' | 'not-owner' | 'deafened' | 'reserved' | 'removed' | undefined {
   if (ch.closed) return 'closed'
   const self = agent === undefined || agent === who
-  if (self && !isModerator(who)) return isRemoved(ch, who) ? 'removed' : undefined
+  if (self) return isRemoved(ch, who) ? 'removed' : undefined
   return moderateRefusal(who, ch)
 }
 
@@ -1135,7 +1154,7 @@ export function closeRefusal(who: Who, ch: Channel): 'desk' | 'closed' | 'not-ow
 
 /**
  * Why `who` may not reopen the channel, or undefined when it may. A common channel: the owner (as `ownerOf` reads it while
- * closed) or the moderator. A desk channel is never reopened by hand ('desk', the moderator included): it reopens with its
+ * closed). A desk channel is never reopened by hand ('desk', the person included): it reopens with its
  * desk getting an owner again.
  */
 export function reopenRefusal(who: Who, ch: Channel): 'desk' | 'not-closed' | 'not-owner' | 'deafened' | 'reserved' | undefined {
@@ -1145,7 +1164,7 @@ export function reopenRefusal(who: Who, ch: Channel): 'desk' | 'not-closed' | 'n
 }
 
 /**
- * Why `who` may not rename the channel, or undefined when it may: the owner or the moderator, on an open channel. A desk
+ * Why `who` may not rename the channel, or undefined when it may: the owner, on an open channel. A desk
  * channel is renamed too (its name is not its desk's; the title follows the desk).
  */
 export function renameRefusal(who: Who, ch: Channel): 'closed' | 'not-owner' | 'deafened' | 'reserved' | undefined {
@@ -1154,25 +1173,29 @@ export function renameRefusal(who: Who, ch: Channel): 'closed' | 'not-owner' | '
 }
 
 /**
- * Why `who` may not give the channel to `to` (an agent, or `USER`: the person takes it back), or undefined when it may: the owner
- * or the moderator, on an open channel. A desk channel is never given by hand ('desk'): it follows its desk's owner. `to` is
+ * Why `who` may not give the channel to `to` (an agent, or `USER`: the person takes it), or undefined when it may: the owner, and
+ * the person in a channel of another too (so she is never locked out of one), on an open channel. A desk channel is never given by hand ('desk'): it follows its desk's owner. `to` is
  * judged by the fan-out (does the agent exist); a gift to the one who owns it already changes nothing there.
  */
 export function giveRefusal(who: Who, ch: Channel, _to?: AgentId): 'desk' | 'closed' | 'not-owner' | undefined {
   if (isDeskChannel(ch)) return 'desk'
   if (ch.closed) return 'closed'
-  return mayModerate(who, ch) ? undefined : 'not-owner'
+  return who === USER || mayModerate(who, ch) ? undefined : 'not-owner'
 }
 
-/** The role of `who` in the channel: the moderator (the person), the owner, a member, or none. */
+/** The role of `who` in the channel, the person like anyone: the owner, a member, or none. */
 export function roleIn(who: Who, ch: Channel): ChannelRole | undefined {
-  if (isModerator(who)) return 'moderator'
-  if (agentOwnerOf(ch) === who) return 'owner'
-  return isMember(ch, who) ? 'member' : undefined
+  if (isOwner(who, ch)) return 'owner'
+  return Object.hasOwn(ch.members, who) ? 'member' : undefined
 }
 
-/** The role the envelope carries for a line's speaker: an owner speaks as a member; the moderator and the tether keep theirs. */
-export function deliveryRoleOf(role: ChannelRole | 'system'): 'member' | 'moderator' | 'system' {
+/** What a line of `who` says of its speaker: the person by her seat, whoever owns the channel; anyone else by its role there. */
+export function speakerRoleOf(who: Who, ch: Channel): Exclude<SpeakerRole, 'system'> {
+  return who === USER ? 'moderator' : roleIn(who, ch) ?? 'member'
+}
+
+/** The role the envelope carries for a line's speaker: an owner of a channel speaks as a member; the person and the tether keep theirs. */
+export function deliveryRoleOf(role: SpeakerRole): 'member' | 'moderator' | 'system' {
   return role === 'owner' ? 'member' : role
 }
 
@@ -1275,7 +1298,7 @@ export interface LineTarget { ids: AgentId[]; spec?: BroadcastTarget }
 
 /** Who starts messages and polls in a broadcast: the person, or its agent owner. */
 export function isBroadcastAuthor(who: Who, ch: Channel): boolean {
-  return isModerator(who) || agentOwnerOf(ch) === who
+  return who === USER || agentOwnerOf(ch) === who
 }
 
 /**

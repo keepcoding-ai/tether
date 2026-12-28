@@ -1,5 +1,5 @@
 // `channels pin`, `channels unpin` and `channels pins`: the speeches kept in the strip on top of the channel. A being pins what it
-// said itself; one with the person's power pins and unpins any speech.
+// said itself; one with the person's power pins and unpins any speech of the channels of hers, and in the others only pins its own.
 import type { VerbCaller, VerbResult } from '../../../../src/daemon/ext-api.ts'
 import { lineVisibleTo, USER } from '../../rules.ts'
 import { pinsOf } from '../requests.ts'
@@ -11,7 +11,7 @@ async function setPin(deps: VerbDeps, caller: VerbCaller, args: Record<string, u
   const ch = resolveChannel(deps, caller, wantString(args, 'canal'))
   const seq = optInt(args, 'seq')
   if (seq === undefined) refuse('bad-request', 'seq: número obrigatório')
-  // With the person's power, as she does it, also in a channel of its own: to the fan-out an owner is a member like the others.
+  // With the person's power, by her rule: any speech in a channel of hers, its own elsewhere.
   const done = settle(await deps.channels.pin(isTotal(deps, caller) ? USER : caller.slotId, ch.id, seq, on, { by: signer(deps, caller) }), { 'not-a-message': 'só uma fala se fixa', 'not-owner': 'você só fixa a própria fala, num canal em que está' })
   const ref = `${ch.name}#${seq}`
   return ok(on ? `Fixou ${ref}.` : `Desafixou ${ref}.`, { channel: refOf(ch), ref, seq, pinned: on, line: done.line.seq })
@@ -22,7 +22,7 @@ export const pinVerb: VerbDef = {
   beings: true,
   houseEffect: 'The speech stays on top of the room for the person, and everyone in it is told.',
   houseTargets: ['canal', 'seq'],
-  description: 'Pin a speech of your own on top of a channel you are in, by its `seq`; with the person\'s power, any speech of any channel. At most 10 are pinned at once (`too-many-pins`). Every other member gets a notice.',
+  description: 'Pin a speech of your own on top of a channel you are in, by its `seq`; with the person\'s power, any speech of a channel of the person. At most 10 are pinned at once (`too-many-pins`). Every other member gets a notice.',
   help: 'Fixa uma fala no topo do canal.',
   input: { type: 'object', properties: { canal: CANAL_PROP, seq: SEQ_PROP }, required: ['canal', 'seq'] },
   run: (deps, caller, args) => setPin(deps, caller, args, true),

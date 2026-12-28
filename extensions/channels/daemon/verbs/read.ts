@@ -21,7 +21,7 @@ async function visibleAfter(store: ChannelStore, ch: Channel, agent: Viewer, end
   return lines.filter((l) => lineVisibleTo(agent, l, ch, closed))
 }
 const MAX_LIMIT = 200
-/** The person's role in every channel, as the live delivery's header and `role` attribute name it to the agent. */
+/** What says that the speaker is the person, in every channel: from her seat, never from who owns the channel, as the live delivery's header and `role` attribute name it to the agent. */
 const PERSON_ROLE = 'moderator'
 
 /** Who spoke, beside the name: `human ana`, `agent 1a2b3c4d`; nothing for the tether itself. */

@@ -172,7 +172,7 @@ export const isTotal = (deps: VerbDeps, caller: VerbCaller): boolean => hasPerso
 
 /**
  * Who a gesture on the channel is allowed as, and whom it is recorded as: a being with the person's power, in a channel that is
- * not its own, acts as the moderator and signs with its own name; anyone else acts as itself.
+ * not its own, acts as the person (who commands only the channels of hers) and signs with its own name; anyone else acts as itself.
  */
 export function actorOf(deps: VerbDeps, caller: VerbCaller, ch: Channel): { who: Who; via?: ActVia } {
   return agentOwnerOf(ch) !== caller.slotId && isTotal(deps, caller) ? { who: USER, via: { by: signer(deps, caller) } } : { who: caller.slotId }
@@ -246,7 +246,7 @@ const REFUSALS: Record<Refusal, string> = {
   'bad-name': 'nome de canal: letras minúsculas, números e hífens, de 1 a 40 caracteres',
   exists: 'o canal já existe',
   'not-member': 'o agente não está no canal',
-  person: 'é a pessoa, que modera o canal: ninguém a cala, tira ou põe fora da conversa',
+  person: 'é a pessoa: ninguém a cala, tira ou põe fora da conversa',
   closed: 'o canal está encerrado',
   muted: 'você está calado neste canal',
   quiet: 'o canal está calado; fale com a pessoa ou espere ela reabrir',
@@ -255,7 +255,7 @@ const REFUSALS: Record<Refusal, string> = {
   'already-reserved': 'já há uma conversa reservada neste canal',
   'audience-changed': 'quem ouve o canal mudou desde que a tela mostrou; confira e mande de novo',
   'not-moderator': 'só a pessoa (no app ou de longe) faz isto',
-  'not-owner': 'só o dono do canal (ou você, a pessoa) faz isto',
+  'not-owner': 'só o dono do canal faz isto',
   removed: 'o agente foi tirado do canal; só o dono o junta de novo',
   desk: 'o canal da mesa só segue a mesa',
   'not-closed': 'o canal não está encerrado',
@@ -280,7 +280,7 @@ const REFUSALS: Record<Refusal, string> = {
   'poll-closed': 'a enquete já fechou',
   'not-called': 'a enquete não chama você',
   'bad-option': 'opção inválida: use o número da opção ou o texto dela',
-  'not-author': 'só quem abriu a enquete (ou você, a pessoa) a encerra',
+  'not-author': 'só quem abriu a enquete (ou a pessoa, num canal dela) a encerra',
   'broadcast-not-asked': 'num broadcast só o dono fala; você responde só a uma rodada aberta que perguntou a você (reply = o número da mensagem dele)',
   'no-target': 'num broadcast cada mensagem do dono diz quem atinge: passe target ({} atinge os agentes ativos)',
   'nobody-targeted': 'o alvo não atinge nenhum agente',

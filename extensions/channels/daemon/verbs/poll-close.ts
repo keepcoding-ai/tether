@@ -1,4 +1,4 @@
-// `channels poll-close`: the author of a poll (or the person) closes it before its deadline. The result is a line of the channel.
+// `channels poll-close`: the author of a poll (or the person, in a channel of hers) closes it before its deadline. The result is a line of the channel.
 import { tallyText } from '../../rules.ts'
 import { actorOf, CANAL_PROP, ok, optInt, refOf, refuse, resolveChannel, settle, wantString, type VerbDef } from './common.ts'
 

@@ -23,7 +23,7 @@ export const listVerb: VerbDef = {
         id: ch.id, name: ch.name, title: ch.title,
         ...(ch.desk !== undefined ? { desk: ch.desk } : {}),
         owner: ownerRow(deps, ch),
-        role: roleIn(caller.slotId, ch) as 'owner' | 'member' | undefined,
+        role: roleIn(caller.slotId, ch),
         muted: mine?.muted !== undefined,
         members: Object.keys(ch.members).length,
         ...(last ? { last: { seq: last.seq, at: last.at, from: last.from.name } } : {}),
