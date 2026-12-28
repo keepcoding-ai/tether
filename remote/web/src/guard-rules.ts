@@ -3,6 +3,7 @@
 // the browser answered (so a photo of the screen is enough to diagnose). Nothing here touches the requirement: only text.
 import type { EntryDevice } from './entry-rules.ts'
 import type { PresenceFail } from './presence.ts'
+import { PROOF_FAIL } from './unlock-rules.ts'
 
 export interface BioWords {
   /** The way of confirming, inside a sentence: "com Face ID ou o código do aparelho". */
@@ -53,6 +54,9 @@ export function registerFailText(fail: PresenceFail, device: EntryDevice): strin
     case 'too-late': return 'O prazo para proteger acabou. Para proteger este aparelho, pareie de novo.'
     case 'cut': return 'A conexão caiu antes de terminar. Toque em Tente de novo.'
     case 'no-credential': return 'Este aparelho não registrou PIN, digital nem rosto.'
+    // Of a proof, not of a registration: they say here what they say on "Liberar edição". Each is listed, so a new one stops the typecheck.
+    case 'code-wrong': case 'code-used': case 'code-off': case 'code-blocked': case 'code-spent':
+    case 'blocked': case 'stale': case 'no-way': return PROOF_FAIL[fail]
   }
 }
 

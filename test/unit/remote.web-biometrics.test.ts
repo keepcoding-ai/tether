@@ -5,6 +5,7 @@ import { afterEach, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { biometricsAvailable, registerPresence, webauthnPresent } from '../../remote/web/src/presence.ts'
+import { PROOF_FAIL } from '../../remote/web/src/unlock-rules.ts'
 import { bioWords, diagLine, readOnlyWhy, registerFailText } from '../../remote/web/src/guard-rules.ts'
 import { conversationRows, type Chats } from '../../remote/web/src/bolso-rules.ts'
 import { RES_STATUS } from '../../src/remote/index.ts'
@@ -118,6 +119,7 @@ describe('remote.web-biometrics: the words', () => {
     const t = registerFailText('no-biometrics', 'ios')
     for (const w of [/código de bloqueio/, /Senhas do iCloud/, /Safari/, /Tente de novo/]) assert.match(t, w)
     assert.match(registerFailText('cancelled', 'ios'), /Tente de novo/)
+    for (const f of Object.keys(PROOF_FAIL) as (keyof typeof PROOF_FAIL)[]) assert.ok(registerFailText(f, 'desktop').length > 20, f)
     assert.match(registerFailText('no-webauthn', 'ios'), /só vê/)
   })
 
