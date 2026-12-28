@@ -55,6 +55,7 @@ describe('agent door desks (D2)', () => {
   test('before any map: no map, a desk request is kept as asked, the pipe validates the map', async () => {
     assert.equal(door.desks.map(), undefined)
     assert.deepEqual(door.desks.paneRequestFor('qualquer'), { deskId: 'qualquer' })
+    assert.equal((await rec.client.request({ t: 'desks-get' })).desks, null)
     await assert.rejects(rec.client.request({ t: 'desk-map', map: { desks: 'x' } } as never), (e: unknown) => e instanceof DaemonError && e.code === 'bad-request')
   })
 
@@ -87,6 +88,33 @@ describe('agent door desks (D2)', () => {
     await door.desks.ready
     assert.deepEqual(door.desks.map(), map)
     assert.equal(door.desks.deskOf('slot-a')?.id, 'd1')
+  })
+
+  test('desks-get answers the last map with no file, before and after a restart, as the event carries it', async () => {
+    const events: DeskMap[] = []
+    rec.client.on('desks', (m) => events.push(m))
+    const map: DeskMap = {
+      desks: [{
+        id: 'd1', name: 'Mesa 1', kind: 'queue', color: 'red', default: true, frames: [{ id: 'f', groups: [{ id: 'g', panes: ['n1', 'issue:i_1'] }] }],
+        panes: [{ id: 'issue:i_1', type: 'issues-issue', shows: { issueId: 'i_1' } }, { id: 'n1', type: 'note', title: 'a.md', file: 'C:/obra/a.md' }],
+      }],
+      drawer: [{ id: 'n2', type: 'note', file: 'C:/obra/b.md' }], drawers: [{ id: 'drawer', panes: [{ id: 'n2', type: 'note', file: 'C:/obra/b.md' }] }], onScreen: 'd1',
+    }
+    await rec.client.request({ t: 'desk-map', map })
+    const { desks } = await rec.client.request({ t: 'desks-get' })
+    const { file: _f, ...n1 } = map.desks[0]!.panes[1]!
+    assert.deepEqual(desks, {
+      ...map, desks: [{ ...map.desks[0]!, panes: [map.desks[0]!.panes[0]!, n1] }],
+      drawer: [{ id: 'n2', type: 'note' }], drawers: [{ id: 'drawer', panes: [{ id: 'n2', type: 'note' }] }],
+    })
+    await waitUntil(() => events.length === 1, 5000, 'desks event')
+    assert.deepEqual(events[0], desks)
+    assert.equal(door.desks.map()!.desks[0]!.panes[1]!.file, 'C:/obra/a.md')
+    await door.desks.flush()
+    rec.close()
+    await daemon.close()
+    await boot()
+    assert.deepEqual((await rec.client.request({ t: 'desks-get' })).desks, desks, 'the app closed: from the disk')
   })
 
   test('create with a desk writes paneRequest before the reply; a map that shows the slot clears it and emits state', async () => {

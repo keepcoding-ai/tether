@@ -9,8 +9,10 @@
 // - parity: the portal's own sender (pipeReads) through a real `remote` connection is never refused by tetherd.
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { after, before, describe, test } from 'node:test'
 import { DaemonClient, DaemonError } from '../../src/daemon/client.ts'
+import { desksPath } from '../../src/daemon/door/desks.ts'
 import { DoorHost } from '../../src/daemon/door/host.ts'
 import { DaemonExtensionHost } from '../../src/daemon/ext-host.ts'
 import { setPortalCredential } from '../../src/daemon/handshake.ts'
@@ -154,6 +156,39 @@ describe('tetherd: the reach of the remote client (B-8)', () => {
     assert.ok(lines.includes('remote client: a input outside its reach refused'), 'the keys into a slot the portal does not observe were dropped')
     assert.equal(lines.some((l) => l.includes(MARKER)), false, 'the log carries no content of the message')
     assert.ok(Array.isArray((await remote.request({ t: 'list' })).slots), 'tetherd is up and the connection answers')
+  })
+
+  test('a device touches nothing of the desks: the map, the data kept on them, the intent and the size of a terminal stay as the app left them', async () => {
+    const app = await DaemonClient.open(pipe, 'app', { home })
+    const heard: unknown[] = []
+    try {
+      const { slotId } = (await app.request({ t: 'create', kind: 'shell', cwd: home, start: true })).slot!
+      await app.request({ t: 'attach', slotId, cols: 120, rows: 30 })
+      const map = { desks: [{ id: 'd1', name: 'Do PC', kind: 'queue', color: 'red', panes: [{ id: slotId, type: 'terminal' }, { id: 'n1', type: 'note' }] }], drawer: [] }
+      await app.request({ t: 'desk-map', map } as never)
+      await app.request({ t: 'object-set', ext: 'channels', kind: 'desk', objectId: 'd1', key: 'k', value: 'da mesa' })
+      await app.request({ t: 'object-set', ext: 'channels', kind: 'pane', objectId: 'n1', key: 'k', value: 'da guia' })
+      await doorRef.desks.flush()
+      const size = async (): Promise<unknown> => { const r = await remote.request({ t: 'attach', slotId, observe: true }); await remote.request({ t: 'detach', slotId }); return [r.cols, r.rows] }
+      const house = async (): Promise<unknown> => ({
+        map: (await app.request({ t: 'desks-get' })).desks, disk: readFileSync(desksPath(home), 'utf8'), objects: (await app.request({ t: 'object-get', ext: 'channels' })).objects,
+        want: (await app.request({ t: 'list' })).slots!.find((s) => s.slotId === slotId)!.want, size: await size(),
+      })
+      const before = await house() as { map: unknown; objects: unknown; size: unknown }
+      assert.deepEqual([before.map, before.size], [map, [120, 30]])
+      assert.match(JSON.stringify(before.objects), /da mesa.*da guia/)
+      for (const event of ['desks', 'object'] as const) app.on(event as never, ((...a: unknown[]) => { heard.push(a) }) as never)
+
+      // What a phone that opened its own layout would send: its one desk, its own size, its own wish for the agent.
+      for (const m of [
+        { t: 'desk-map', map: { desks: [{ id: 'desk-1', name: 'Do celular', kind: 'queue', panes: [] }], drawer: [] } }, { t: 'desk-map', map: { desks: [], drawer: [] } }, { t: 'desks-get' },
+        { t: 'resize', slotId, cols: 35, rows: 60 }, { t: 'set-want', slotId, want: 'stopped' }, { t: 'object-set', ext: 'channels', kind: 'desk', objectId: 'd1', key: 'k' },
+        { t: 'attach', slotId }, { t: 'attach', slotId, cols: 35, rows: 60 }, { t: 'attach', slotId, observe: true, cols: 35, rows: 60 },
+      ]) await assert.rejects(remote.request(m as never), denied, JSON.stringify(m))
+      await doorRef.desks.flush()
+      assert.deepEqual(await house(), before)
+      assert.deepEqual(heard, [], 'and the app heard of no change')
+    } finally { app.close() }
   })
 
   test('cli and app keep the whole pipe: the writes reach their handlers and a `never` type answers', async () => {

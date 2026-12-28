@@ -185,7 +185,7 @@ describe('a pane that comes from a being', () => {
       assert.equal((await c.request({ t: 'sessions-summary' })).summary!.total, 3)
       const everything = [
         list, await c.request({ t: 'context', all: true }), await c.request({ t: 'context', all: true, slots: [hers, bias, first] }), await c.request({ t: 'agent-names' }),
-        await c.request({ t: 'object-get', ext: EXT_ID }), await c.request({ t: 'habits' }), await c.request({ t: 'pause-get' }), await c.request({ t: 'proc-list' }),
+        await c.request({ t: 'object-get', ext: EXT_ID }), await c.request({ t: 'habits' }), await c.request({ t: 'desks-get' }), await c.request({ t: 'pause-get' }), await c.request({ t: 'proc-list' }),
         await c.request({ t: 'profiles-list' }), await c.request({ t: 'sessions-query', query: { group: 'desk' } }), await c.request(verb(me(), 'agents', 'list')),
       ]
       const text = JSON.stringify(everything)
