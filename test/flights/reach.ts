@@ -9,6 +9,7 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import { existsSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { homedir, userInfo } from 'node:os'
 import { join, resolve } from 'node:path'
+import { LIMIT_LEFT, limitEntered, type PaneLimited } from '../../app/shared/limit-text.ts'
 import { defaultTetherHome, samePath } from '../../src/core/paths.ts'
 import { BeingRegistry } from '../../src/daemon/beings/registry.ts'
 import { beingEndpointPath, BEING_IDENTITY } from '../../src/daemon/beings/server.ts'
@@ -62,7 +63,7 @@ async function step(name: string, body: () => Promise<string>): Promise<void> {
   }
 }
 
-// ---------- the agents of the panes: a script that runs the CLI with the environment its pane got ----------
+// ---------- the agents of the panes: a script that runs the CLI with the environment its pane got, and writes down what the tether tells it ----------
 
 function parkedAgent(): string {
   mkdirSync(asks, { recursive: true })
@@ -79,6 +80,27 @@ setInterval(() => {
     fs.renameSync(answer + '.tmp', answer)
   }
 }, 200)
+// The tether's MCP server, as the CLI of an agent holds it: a session and its stream.
+const listen = async () => {
+  const configs = process.argv.flatMap((a, i, all) => (a === '--mcp-config' ? [JSON.parse(fs.readFileSync(all[i + 1], 'utf8'))] : []))
+  const server = configs.map(c => c.mcpServers.tether).find(Boolean)
+  if (!server) return
+  const headers = Object.fromEntries(Object.entries(server.headers).map(([k, v]) => [k, v.replace(/\\$\\{(\\w+)\\}/g, (_, name) => process.env[name] || '')]))
+  const params = { protocolVersion: '2025-06-18', clientInfo: { name: 'parked', version: '1' }, capabilities: {} }
+  const hello = await fetch(server.url, { method: 'POST', headers: { ...headers, 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params }) })
+  await hello.text()
+  const stream = await fetch(server.url, { headers: { ...headers, accept: 'text/event-stream', 'mcp-session-id': hello.headers.get('mcp-session-id') } })
+  if (!stream.ok) throw new Error('stream: HTTP ' + stream.status)
+  fs.appendFileSync(base + '-heard.jsonl', JSON.stringify({ method: 'listening' }) + '\\n')
+  const text = new TextDecoder()
+  let rest = ''
+  for await (const part of stream.body) {
+    const lines = (rest + text.decode(part, { stream: true })).split('\\n')
+    rest = lines.pop()
+    for (const l of lines) if (l.startsWith('data:')) fs.appendFileSync(base + '-heard.jsonl', l.slice(5).trim() + '\\n')
+  }
+}
+listen().catch(e => fs.writeFileSync(base + '-deaf.txt', String(e && e.message)))
 `)
   // It ends in `--`, so the flags tetherd adds are the script's.
   return `"${process.execPath}" "${script}" --`
@@ -96,6 +118,15 @@ async function inPane(slotId: string, ...args: string[]): Promise<Ran> {
   const answer = `${base}-answer-${n}.json`
   for (let i = 0; !existsSync(answer); i++) { need(i < 300, `the pane ${slotId} did not answer: ${args.join(' ')}`); await sleep(100) }
   return JSON.parse(readFileSync(answer, 'utf8')) as Ran
+}
+
+/** What the tether told the pane by its stream, in order. */
+const heardBy = (slotId: string): Json[] => {
+  const file = join(asks, `${slotId}-heard.jsonl`)
+  return existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l) as Json) : []
+}
+async function until(what: string, ok: () => boolean): Promise<void> {
+  for (let i = 0; !ok(); i++) { need(i < 150, `it did not come: ${what}`); await sleep(100) }
 }
 
 /** Whether the pane reads the room and has it in its list. The list itself always has to answer. */
@@ -307,6 +338,41 @@ async function flight(): Promise<void> {
     await app.request({ t: 'forget', slotId: first })
     need(!(await app.request({ t: 'list' })).slots!.some(s => s.slotId === first), 'the first is still there')
     return `the first closed: ${await reachesRoom(second, false, 'the first closed')}`
+  })
+
+  await step('g. a pane in a desk given to the isolated being is limited while it is there and the desk is its', async () => {
+    const lent = 'voo-cedida'
+    const guest = await open('Hospede')
+    const place = async (inside: boolean): Promise<void> => {
+      const desks = [{ id: DESK, name: DESK, kind: 'queue' as const, panes: [] }, { id: lent, name: lent, kind: 'queue' as const, panes: inside ? [{ id: guest, type: 'terminal' }] : [] }]
+      await app.request({ t: 'desk-map', map: { desks, drawer: [], onScreen: DESK } })
+    }
+    const giveDesk = (to?: string): Promise<unknown> => app.request({ t: 'object-set', ext: 'for-agents', kind: 'desk', objectId: lent, key: 'owner', ...(to !== undefined ? { value: { owner: to, since: new Date().toISOString(), givenBy: 'user' } } : {}) })
+    const limited: PaneLimited = { by: 'desk', owner: isolated.id, name: 'Dona da Casa' }
+    const shown = async (): Promise<PaneLimited | undefined> => (await app.request({ t: 'list' })).slots!.find(s => s.slotId === guest)?.limited
+    const told = (body: string): number => heardBy(guest).filter(m => m.method === 'notifications/claude/channel' && String(m.params.content).includes(body)).length
+    const tools = (): number => heardBy(guest).filter(m => m.method === 'notifications/tools/list_changed').length
+    /** The room, the state the screen reads, the notices so far and the tool list told again. */
+    const now = async (inLimit: boolean, entered: number, left: number, when: string): Promise<void> => {
+      await reachesRoom(guest, !inLimit, when)
+      const state = await shown()
+      need(inLimit ? state?.by === limited.by && state.owner === limited.owner && state.name === limited.name : state === undefined, `${when}: the state says ${JSON.stringify(state)}`)
+      await until(`${when}: the notice`, () => told(limitEntered(limited)) >= entered && told(LIMIT_LEFT) >= left)
+      need(told(limitEntered(limited)) === entered && told(LIMIT_LEFT) === left, `${when}: ${told(limitEntered(limited))} notices of entering and ${told(LIMIT_LEFT)} of leaving`)
+      need(tools() >= entered + left, `${when}: the tool list was told ${tools()} times`)
+    }
+    await until('the stream of the pane', () => heardBy(guest).some(m => m.method === 'listening'))
+    await place(true)
+    await now(false, 0, 0, 'in a desk of the person')
+    await giveDesk(isolated.id)
+    await now(true, 1, 0, 'the desk is given')
+    await place(false)
+    await now(false, 1, 1, 'out of the desk')
+    await place(true)
+    await now(true, 2, 1, 'back in the desk')
+    await giveDesk()
+    await now(false, 2, 2, 'the desk is taken back')
+    return limitEntered(limited)
   })
 }
 
