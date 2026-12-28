@@ -5,7 +5,8 @@
 // opens its text and "Aceitar e ligar"). The first time, the Keep's relay is the choice and the own server a link below it. "Adicionar aparelho"
 // opens a sheet over the screen with four ways of the same weight (QR, the browser, the link, the 15-digit code), and only
 // once the device arrived the steps to check it and the field where the person TYPES the six digits the device shows (never
-// a "they match" button). When it pairs, the sheet closes by itself and the list shows the new device. The words and states
+// a "they match" button). When it pairs, the sheet closes by itself and the list shows the new device. Each device's "⋯" also
+// says how it unlocks the editing (code-rules.ts), and the authenticator code has its section and its sheet (code-view.ts). The words and states
 // are devices-screen.ts and rules.ts; what the daemon and the portal decide (origin, tries, burning, the SAS) is never
 // decided here.
 import { ICON_NAMES, icon, type IconName } from '../../../app/renderer/icons.ts'
@@ -14,6 +15,9 @@ import {
   ARRIVED_STEPS, askOf, canWords, deviceLine, devicesTitle, KEEP_LINE, KEEP_NAME, keepPlan, pairWays, screenState, serverDraft, serverPlan, STALE_DAEMON_HINT, STALE_DAEMON_RESTART, staleDaemonRefusal,
   type KeepPlan, type ScreenState, type ScreenStatus, type ServerDraft,
 } from './devices-screen.ts'
+import { waysAfterFlip, waysSection, type AskWords } from './code-rules.ts'
+import { CodeView } from './code-view.ts'
+import type { Way } from '../../../src/remote/ways.ts'
 import { encodeQr, qrPath } from './qr.ts'
 import { scopeSection, scopesAfterFlip } from './scopes-rules.ts'
 
@@ -106,6 +110,7 @@ interface Pairing {
 }
 
 type Ask = { act: 'off' | 'revoke' | 'end' | 'server'; device?: string; name?: string; opener?: string; keep?: true }
+  | { act: 'own'; words: AskWords; go: () => void; opener: string }
 
 export class DevicesView {
   readonly element: HTMLElement
@@ -122,6 +127,7 @@ export class DevicesView {
   private readonly serverDyn = el('div', 'rr-server-dyn')
   private readonly devices = el('section', 'rr-devices')
   private readonly list = el('div', 'rr-list')
+  private readonly code: CodeView
   private readonly adv = el('section', 'rr-adv')
   private readonly foot = el('div', 'rr-foot')
   private readonly sheet = el('section', 'rr-sheet')
@@ -147,6 +153,7 @@ export class DevicesView {
   private openMore = new Set<string>()
   private openScopes = new Set<string>()
   private scopeErrors = new Map<string, string>()
+  private wayErrors = new Map<string, string>()
   private headError = ''
   /** The device that just arrived: highlighted, with the toast, until the toast goes. */
   private fresh: { ids: string[]; text: string } | undefined
@@ -174,8 +181,14 @@ export class DevicesView {
     this.list.setAttribute('aria-label', 'Seus aparelhos')
     this.buildServer()
     this.keep.setAttribute('aria-label', KEEP_NAME)
-    this.main.append(this.head, this.keep, this.server, this.devices, this.adv, this.foot)
-    this.element.append(this.main, this.sheet, this.dialog)
+    this.code = new CodeView({
+      host, button, errText,
+      close: (id, tip) => iconButton(id, 'x', tip),
+      ask: (words, go, opener) => this.openAsk({ act: 'own', words, go, opener }),
+      onSheet: () => { this.main.hidden = this.code.open || this.pairing !== undefined },
+    })
+    this.main.append(this.head, this.keep, this.server, this.devices, this.code.section, this.adv, this.foot)
+    this.element.append(this.main, this.sheet, this.code.sheet, this.dialog)
     this.element.addEventListener('click', ev => this.onClick(ev))
     this.element.addEventListener('keydown', ev => this.onKey(ev))
     this.element.addEventListener('input', ev => this.onInput(ev))
@@ -186,6 +199,7 @@ export class DevicesView {
     clearTimeout(this.poll)
     clearTimeout(this.freshTimer)
     clearTimeout(this.webCopiedTimer)
+    this.code.dispose()
   }
 
   // ---------------------------------------------------------------- the server form
@@ -348,9 +362,12 @@ export class DevicesView {
     this.paintServer(st)
     const m = devicesModel(s as Parameters<typeof devicesModel>[0], this.host.now())
     this.model = m
+    this.code.paint(st.kind !== 'first' && st.kind !== 'unknown')
+    // How each device unlocks, for the signature: its ways, and what of the code's state its words follow.
+    const ways = m.rows.map(r => this.waysOf(r.id))
     if (this.pairWhenUp && st.kind === 'on' && !this.pairing && !this.busy.has('pair')) { this.pairWhenUp = false; queueMicrotask(() => { void this.beginPair() }) }
     if (st.kind === 'off' || st.kind === 'unknown') this.pairWhenUp = false
-    const sig = JSON.stringify([st, m.rows, m.revoked, m.fingerprint, this.editing, this.keepOpen, this.keepError, keep, [...this.busy], [...this.openMore], [...this.openScopes], [...this.scopeErrors], this.headError, this.fresh, this.asking, this.host.webUrl(), this.webCopied])
+    const sig = JSON.stringify([st, m.rows, ways, [...this.wayErrors], m.revoked, m.fingerprint, this.editing, this.keepOpen, this.keepError, keep, [...this.busy], [...this.openMore], [...this.openScopes], [...this.scopeErrors], this.headError, this.fresh, this.asking, this.host.webUrl(), this.webCopied])
     if (sig === this.signature) return
     this.signature = sig
     this.paints++
@@ -469,6 +486,8 @@ export class DevicesView {
     row.append(h)
     if (open) {
       const box = el('div', 'rr-device-more')
+      const ways = this.freeBlock(r)
+      if (ways) box.append(ways)
       const scopes = this.scopesBlock(r)
       if (scopes) box.append(scopes)
       const acts = el('div', 'rr-acts')
@@ -479,6 +498,71 @@ export class DevicesView {
       row.append(box)
     }
     return row
+  }
+
+  private waysOf(device: string): ReturnType<typeof waysSection> {
+    const s = this.host.status()
+    const d = s?.devices.find(x => x.id === device)
+    return d && waysSection(d, s?.code, this.host.now())
+  }
+
+  /** "Como libera a edição": one switch per way, why a way on does not serve yet, and what it all means for this device. */
+  private freeBlock(r: DeviceRow): HTMLElement | undefined {
+    const s = this.waysOf(r.id)
+    if (!s) return undefined
+    const box = el('div', 'rr-free')
+    box.setAttribute('role', 'group')
+    const title = el('h4', 'rr-free-t', 'Como libera a edição')
+    title.id = `rr-free-${r.id}`
+    box.setAttribute('aria-labelledby', title.id)
+    box.append(title)
+    for (const l of s.lines) {
+      const sw = el('button', 'rr-sw')
+      sw.type = 'button'
+      sw.setAttribute('role', 'switch')
+      sw.setAttribute('aria-checked', String(l.on))
+      sw.dataset.rr = 'way'
+      sw.dataset.way = l.way
+      sw.dataset.key = `device:${r.id}:way:${l.way}`
+      sw.disabled = this.busy.has(`ways:${r.id}`)
+      sw.append(el('span', 'rr-sw-track'), el('span', 'rr-sw-t', l.words))
+      box.append(sw)
+      if (l.hint) {
+        const hint = el('span', 'rr-sw-hint', l.hint)
+        hint.id = `rr-free-${r.id}-${l.way}-why`
+        sw.setAttribute('aria-describedby', hint.id)
+        box.append(hint)
+      }
+    }
+    const means = el('p', s.standing === 'locked' ? 'rr-warn' : 'rr-note', s.text)
+    means.dataset.role = 'standing'
+    box.append(means)
+    const err = this.wayErrors.get(r.id)
+    if (err) { const e = el('p', 'rr-err', err); e.setAttribute('role', 'alert'); box.append(e) }
+    return box
+  }
+
+  /** One switch of "Como libera a edição": asked first when the device loses the writing, or its lock. */
+  private flipWay(device: string, way: Way): void {
+    const s = this.host.status()
+    const d = s?.devices.find(x => x.id === device)
+    if (!d || !s?.code || this.busy.has(`ways:${device}`)) return
+    const next = waysAfterFlip(d, way, s.code.state)
+    const go = (): void => { void this.setWays(device, next.ways) }
+    if (next.ask) this.openAsk({ act: 'own', words: next.ask, go, opener: `device:${device}:way:${way}` })
+    else go()
+  }
+
+  private async setWays(device: string, ways: readonly Way[]): Promise<void> {
+    const key = `ways:${device}`
+    this.wayErrors.delete(device)
+    this.busy.add(key)
+    this.paint()
+    try { await this.host.request('device.ways', { device, ways }) } catch (e) { this.wayErrors.set(device, errText(e)) } finally {
+      this.busy.delete(key)
+      await this.host.refresh().catch(() => undefined)
+      this.paint()
+    }
   }
 
   /** "O que ele pode fazer": a closed section with one switch per scope; nothing when the daemon did not say them. */
@@ -610,11 +694,12 @@ export class DevicesView {
     const a = this.asking
     this.main.inert = a !== undefined
     this.sheet.inert = a !== undefined
+    this.code.sheet.inert = a !== undefined
     const sig = a ? JSON.stringify(a) : ''
     if (sig === this.dialogSig) return
     this.dialogSig = sig
     if (!a) { this.dialog.hidden = true; this.dialog.replaceChildren(); return }
-    const c = askOf(a.act, a.name)
+    const c = a.act === 'own' ? a.words : askOf(a.act, a.name)
     this.dialog.hidden = false
     const box = el('div', 'rr-dialog-box')
     box.setAttribute('role', 'alertdialog')
@@ -636,7 +721,9 @@ export class DevicesView {
     const a = this.asking
     if (!a) return
     this.asking = undefined
+    this.signature = ''
     switch (a.act) {
+      case 'own': a.go(); this.paint(); this.element.querySelector<HTMLElement>(`[data-key="${a.opener}"]`)?.focus({ preventScroll: true }); return
       case 'off': void this.act('off', () => this.host.request('remote.off')); return
       case 'revoke': if (a.device) { this.openMore.delete(a.device); void this.act(a.device, () => this.host.request('device.revoke', { device: a.device })) } return
       case 'end': if (a.device) void this.act(a.device, () => this.host.request('session.end', { device: a.device })); return
@@ -773,7 +860,7 @@ export class DevicesView {
   /** The sheet from the ticket. Only the clock's text changes each second; the field is the same element while confirming. */
   private paintSheet(force = false): void {
     const p = this.pairing
-    this.main.hidden = p !== undefined
+    this.main.hidden = p !== undefined || this.code.open
     if (!p) { this.sheet.hidden = true; this.sheet.replaceChildren(); this.sheetSig = ''; return }
     const s = pairScreen(p.view, this.host.now(), p.sasSince)
     if (s.phase === 'done' || s.phase === 'over') clearInterval(this.clock)
@@ -963,6 +1050,7 @@ export class DevicesView {
     const b = ev.target instanceof Element ? ev.target.closest<HTMLButtonElement>('button[data-rr]') : null
     if (!b || b.disabled || !this.element.contains(b)) return
     const id = b.dataset.rr!
+    if (this.code.click(id)) return
     const device = b.closest<HTMLElement>('.rr-device')?.dataset.device
     const row = device ? this.model?.rows.find(r => r.id === device) : undefined
     switch (id) {
@@ -978,6 +1066,7 @@ export class DevicesView {
       case 'device-more': if (device) { if (!this.openMore.delete(device)) this.openMore.add(device); this.paint() } return
       case 'scopes-toggle': if (device) { if (!this.openScopes.delete(device)) this.openScopes.add(device); this.paint() } return
       case 'scope': if (device && b.dataset.scope) void this.flipScope(device, b.dataset.scope); return
+      case 'way': if (device && (b.dataset.way === 'lock' || b.dataset.way === 'code')) this.flipWay(device, b.dataset.way); return
       case 'on-again': case 'retry': void this.onAgain(); return
       case 'keep-open': this.openKeep(); return
       case 'restart-daemon': this.host.runCommand('daemon.restart'); return
@@ -994,6 +1083,7 @@ export class DevicesView {
   }
 
   private onInput(ev: Event): void {
+    if (this.code.input(ev)) return
     if (ev.target === this.serverUrlIn || ev.target === this.serverWebIn) {
       this.draft = { relayUrl: this.serverUrlIn.value, webUrl: this.serverWebIn.value }
       this.serverError = ''
@@ -1008,6 +1098,7 @@ export class DevicesView {
   }
 
   private onKey(ev: KeyboardEvent): void {
+    if (!this.asking && this.code.key(ev)) return
     if (ev.key === 'Enter' && ev.target === this.sasInput) { ev.preventDefault(); void this.sendSas(); return }
     if (ev.key === 'Enter' && (ev.target === this.serverUrlIn || ev.target === this.serverWebIn)) { ev.preventDefault(); void this.serverGo(false); return }
     if (ev.key === 'Escape' && this.asking) { ev.preventDefault(); ev.stopPropagation(); this.closeAsk() }
@@ -1020,6 +1111,7 @@ export class DevicesView {
     keep?: { text: string; acts: string[] }
     adv?: string
     dialog?: { title: string; text: string }
+    code?: ReturnType<CodeView['snapshot']>
     toast?: string
     rows: { id: string; text: string; state?: string; fresh: boolean; acts: string[] }[]
     pair?: { phase: string; title: string; code: string; clock: string; qr: boolean; qrText?: string; link?: string; ways: string[]; text: string; typing: boolean }
@@ -1039,6 +1131,7 @@ export class DevicesView {
       ...(this.keep.hidden ? {} : { keep: { text: this.keep.textContent ?? '', acts: on(this.keep) } }),
       ...(this.adv.hidden ? {} : { adv: this.adv.textContent ?? '' }),
       ...(dlg ? { dialog: { title: dlg.querySelector('h4')?.textContent ?? '', text: dlg.querySelector('p')?.textContent ?? '' } } : {}),
+      ...(this.code.snapshot() ? { code: this.code.snapshot() } : {}),
       ...(toast ? { toast } : {}),
       rows: [...this.list.querySelectorAll<HTMLElement>('.rr-device')].map(r => ({
         id: r.dataset.device ?? '', text: r.querySelector('.rr-device-h')?.textContent ?? '', ...(r.dataset.state ? { state: r.dataset.state } : {}),
