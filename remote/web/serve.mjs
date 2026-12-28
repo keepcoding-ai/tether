@@ -22,11 +22,13 @@ const TYPES = {
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
   '.ico': 'image/x-icon',
+  '.ttf': 'font/ttf',
+  '.woff2': 'font/woff2',
   '.sig': 'application/octet-stream',
 }
 
 /** The files whose version must be read from the server every time (the shell's own update depends on them). */
-const FRESH = new Set(['index.html', 'sw.js', 'release.json', 'release.sig'])
+const FRESH = new Set(['index.html', 'afar.html', 'sw.js', 'release.json', 'release.sig'])
 
 const SECURITY = {
   'content-security-policy': "frame-ancestors 'none'",
