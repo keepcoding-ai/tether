@@ -7,9 +7,10 @@
 //
 //   node test/flights/chat-rule.ts --soul <made-up-soul.mjs> [--out <folder>] [--no-build]
 // `--soul` is the sould's tests/agents/made-up-soul.mjs, of a checkout that has its dependencies.
+// `--no-build` uses the app/dist that is there, and refuses one older than the last commit that touched app/, extensions/ or src/.
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -56,6 +57,16 @@ function check(ok: unknown, what: string): boolean {
   if (!ok) failed++
   console.log(`${ok ? 'yes' : 'NO '} ${what}`)
   return !!ok
+}
+
+/** Refuses an app/dist that is missing or older than the last commit of its sources. */
+function requireFreshDist(): void {
+  if (!existsSync(mainPath)) throw new Error(`--no-build: there is no ${mainPath}; run without it`)
+  const git = spawnSync('git', ['log', '-1', '--format=%ct', '--', 'app', 'extensions', 'src'], { cwd: root, encoding: 'utf8', windowsHide: true })
+  const committedAt = Number(git.stdout?.trim()) * 1000
+  if (git.status !== 0 || !committedAt) throw new Error('--no-build: git did not say when the sources last changed')
+  const builtAt = statSync(mainPath).mtimeMs
+  if (builtAt < committedAt) throw new Error(`--no-build: app/dist is of ${new Date(builtAt).toISOString()}, older than the last commit of its sources (${new Date(committedAt).toISOString()}); run without it`)
 }
 
 /** Runs a part of the flight; one that breaks is a "NO" and the rest goes on. */
@@ -198,7 +209,8 @@ process.on('SIGINT', () => { void cleanup().finally(() => process.exit(130)) })
 async function flight(): Promise<void> {
   if (!existsSync(soulPath)) throw new Error(`there is no soul at ${soulPath}`)
   mkdirSync(join(soulHome, 'outbox'), { recursive: true })
-  if (!args['no-build']) {
+  if (args['no-build']) requireFreshDist()
+  else {
     const build = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit' })
     if (build.status !== 0) throw new Error('app build failed')
   }
@@ -466,10 +478,10 @@ async function flight(): Promise<void> {
 
   await step('9b. on the screen: in a room of another only the way to take it, and taken, the gestures', async () => {
     const pane = (channel: string) => page.locator(`.ch-pane[data-channel="${channel}"]`)
-    /** What of the owner's is drawn in the pane (the bar, the members' column). */
+    /** What of the owner's is drawn in the pane: the bar's by `data-id`, the members' by `data-act` (their buttons have both). */
     const drawn = (channel: string): Promise<string[]> => pane(channel)
       .locator('.ch-bar [data-id="channels.join"], .ch-bar [data-id="channels.reserve"], .ch-madd:not(.ch-take), .ch-mpick-btn, .ch-mrow [data-act="mute"], .ch-mrow [data-act="unmute"], .ch-mrow [data-act="deafen"], .ch-mrow [data-act="remove"]')
-      .evaluateAll(els => els.map(e => (e as HTMLElement).dataset.id ?? (e as HTMLElement).dataset.act ?? e.className))
+      .evaluateAll(els => els.map(e => { const { id, act } = (e as HTMLElement).dataset; return (e.closest('.ch-mrow') ? act : id) ?? e.className }))
     const menuOpen = async (open: () => Promise<void>): Promise<string[]> => {
       await open()
       await page.locator('#ctx-menu').waitFor()
@@ -527,6 +539,10 @@ async function flight(): Promise<void> {
     check(again.length === 0, `given back to the soul with the pane open, the gestures leave it: ${again.join(' ') || 'none'}`)
 
     // A closed room of another, by the menu: it stays closed until she reopens it.
+    if (!sideRoom || (await roomNow(sideRoom)).owner?.id !== other.being.id) {
+      check(false, 'the closed room on the screen was not tried: voo-gestos is not of Outra (8b did not get to give it)')
+      return
+    }
     const closed = await call('channels.close', { canal: sideRoom })
     check(!closed.error, `Outra closes its room${closed.error ? `: ${closed.error}` : ''}`)
     await page.evaluate(i => window.__tether.ext.channels.open(i, 'voo-gestos'), sideRoom)
