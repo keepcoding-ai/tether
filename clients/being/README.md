@@ -10,6 +10,7 @@ const client = new BeingClient({
   endpointFile: `${home}/beings/endpoint.json`,
   keyFile: `${home}/beings/keys/being-ana.key`, // the file name is the being's id
   cursorStore: fileCursorStore('./ana.cursor'), // or any { load(), save(cursor) }
+  identity: { type: 'soul', id: 'being-ana', name: 'Ana' }, // optional: who the being says it is
   onEvent: async (event) => {},  // { id, at, kind, origin, target?, open?, from?, body?, data? }
   onGap: async (gap) => {},      // { asked, oldest, reason }: events were lost on the server
   onReplaced: () => {},          // another client took this being: this one waits (see Replaced)
@@ -44,6 +45,7 @@ connection only if free, the client stays `replaced`: it only asks for the proof
 - Every request carries `Authorization: Bearer <key>`. The key is a secret: never log it.
 - Before each connection, prove the server (next section); never follow a redirect.
 - MCP Streamable HTTP, 2025-06-18: `initialize`, `mcp-session-id`, `notifications/initialized`, `tools/*`.
+- Optional, on `initialize`: `capabilities.experimental["tether/identity"] = { type, id, name }`. A refusal is a JSON-RPC error with why.
 - GET `accept: text/event-stream` with `Last-Event-ID`; each SSE `id:` is the cursor, also on frames without data.
 - Notifications: `notifications/tether/event`, `.../gap`, `.../replaced` (do not reconnect; ask only if free).
 - A server comment every 20 s; 45 s of silence drops the link. 404: new session. 401: retried.
