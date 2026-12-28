@@ -52,20 +52,24 @@ setInterval(() => {
 const sleep = (ms: number): Promise<void> => new Promise(r => setTimeout(r, ms))
 let asked = 0
 
+/** Runs `tether <args>` from inside the pane of the agent, with the environment it got. `run`: the folder given to `parkedAgent`. */
+export async function askAgent(run: string, args: readonly string[]): Promise<{ status: number; stdout: string; stderr: string }> {
+  const dir = join(run, 'agent')
+  const n = ++asked
+  const ask = join(dir, `ask-${n}.json`)
+  writeFileSync(`${ask}.tmp`, JSON.stringify(args))
+  renameSync(`${ask}.tmp`, ask)
+  const answer = join(dir, `answer-${n}.json`)
+  for (let i = 0; !existsSync(answer); i++) {
+    if (i >= 200) throw new Error('the agent did not answer')
+    await sleep(100)
+  }
+  return JSON.parse(readFileSync(answer, 'utf8'))
+}
+
 export async function cardSteps<B>(f: CardFlight<B>): Promise<void> {
   const need: CardFlight<B>['need'] = f.need
-  const dir = join(f.run, 'agent')
-
-  /** `tether users card …`, run by the agent in its pane. */
-  const asAgent = async (...args: string[]): Promise<{ status: number; stdout: string; stderr: string }> => {
-    const n = ++asked
-    const ask = join(dir, `ask-${n}.json`)
-    writeFileSync(`${ask}.tmp`, JSON.stringify(['users', 'card', ...args]))
-    renameSync(`${ask}.tmp`, ask)
-    const answer = join(dir, `answer-${n}.json`)
-    for (let i = 0; !existsSync(answer); i++) { need(i < 200, 'the agent did not answer'); await sleep(100) }
-    return JSON.parse(readFileSync(answer, 'utf8'))
-  }
+  const asAgent = (...args: string[]): ReturnType<typeof askAgent> => askAgent(f.run, ['users', 'card', ...args])
   const agentCard = async (...args: string[]): Promise<Json> => {
     const r = await asAgent(...args)
     need(r.status === 0, `the agent's users card left with ${r.status}: ${r.stderr}`)
