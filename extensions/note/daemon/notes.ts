@@ -48,6 +48,7 @@ export interface NoteDisk {
 const code = (e: unknown): string | undefined => (e as { code?: string } | undefined)?.code
 const isMissing = (e: unknown): boolean => code(e) === 'ENOENT' || code(e) === 'ENOTDIR'
 
+const BUSY: readonly string[] = ['EPERM', 'EBUSY', 'EACCES']
 let tmpSeq = 0
 /** The real disk, through node's asynchronous file API (the loop never waits on it). */
 export const nodeNoteDisk: NoteDisk = {
@@ -59,7 +60,11 @@ export const nodeNoteDisk: NoteDisk = {
     const tmp = `${p}.${process.pid}.${tmpSeq++}.tmp`
     try {
       await writeFile(tmp, bytes)
-      await rename(tmp, p)
+      // Windows refuses the rename while somebody reads the file (the app, an antivirus): that lasts an instant.
+      for (let attempt = 1; ; attempt++) {
+        try { await rename(tmp, p); return } catch (e) { if (attempt === 5 || !BUSY.includes(code(e) ?? '')) throw e }
+        await new Promise(r => setTimeout(r, 40))
+      }
     } catch (e) {
       await rm(tmp, { force: true }).catch(() => {})
       throw e
@@ -136,7 +141,10 @@ export interface NotesDeps {
 
 const fail = (c: string, message: string): never => { throw new DoorError(c as ErrorCode, message) }
 const utf8 = new TextEncoder()
-const fromUtf8 = new TextDecoder('utf-8')
+/** A byte-order mark stays in the text, so writing it back keeps the file's. */
+const fromUtf8 = new TextDecoder('utf-8', { ignoreBOM: true })
+/** The disk refused: its own message names the path, which never leaves. */
+const diskFailed = (paneId: string, act: 'ler' | 'gravar', e: unknown): never => fail('bad-request', `não foi possível ${act} o arquivo do painel ${paneId} (${code(e) ?? 'erro'})`)
 
 /** The operations over the index and the disk; the requests (below) only check who asks. */
 export class Notes {
@@ -163,12 +171,12 @@ export class Notes {
 
   /** The file's bytes, or why not: gone (`no-file`) or over the ceiling (`too-large`, unread). */
   async #bytes(paneId: string, file: string): Promise<Uint8Array> {
-    const size = await this.#d.disk.size(file)
+    const size = await this.#d.disk.size(file).catch((e: unknown) => diskFailed(paneId, 'ler', e))
     if (size === undefined) return fail('no-file', `o arquivo do painel ${paneId} não existe mais`)
     if (size > NOTE_FILE_MAX) return fail('too-large', `o arquivo do painel ${paneId} passa de ${NOTE_FILE_MAX} bytes`)
     try { return await this.#d.disk.read(file) } catch (e) {
       if (isMissing(e)) return fail('no-file', `o arquivo do painel ${paneId} não existe mais`)
-      throw e
+      return diskFailed(paneId, 'ler', e)
     }
   }
 
@@ -194,7 +202,7 @@ export class Notes {
     if (bytes.length > NOTE_FILE_MAX) return fail('too-large', `o texto passa de ${NOTE_FILE_MAX} bytes`)
     const now = await this.#bytes(pane.id, file)
     if (baseOf(now) !== a.base) return fail('conflict', `a nota do painel ${pane.id} mudou desde a leitura: leia de novo`)
-    await this.#d.disk.writeAtomic(file, bytes)
+    await this.#d.disk.writeAtomic(file, bytes).catch((e: unknown) => diskFailed(pane.id, 'gravar', e))
     this.#tell(file)
     return { paneId: pane.id, base: baseOf(bytes), size: bytes.length }
   }

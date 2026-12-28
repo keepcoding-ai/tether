@@ -9,6 +9,7 @@
 // A path is read against the folder of the note first, then against the root of the repository the note is in (the way the project's
 // indexes write them: `mind/effort/…`). A wikilink `[[name]]` names `<folder of the note>/name.md` (or the same from the root) and does nothing when that file is not there.
 import { channelRefs } from './channel-links.ts'
+import { isAfar } from './afar.ts'
 import { paneAreaOf } from './link-element.ts'
 import { type LinkAct, type LinkGestureEvent, hasOutside, linkEventPlan, linkGestureTip } from './link-gesture-rules.ts'
 import { showLinkMenu } from './link-menu.ts'
@@ -154,6 +155,7 @@ export async function resolveMarkdownLink(target: MdLinkTarget, notePath: string
     const link = linkTargetOfUrl(target.value)
     return link.kind === 'ignore' ? undefined : link
   }
+  if (isAfar()) return undefined // a file is the PC's: its links wait there
   const baseDir = noteDirOf(notePath)
   const candidate = target.kind === 'wikilink' ? wikilinkFile(target.value) : pathCandidate(target.value)
   if (candidate === undefined) return undefined
@@ -180,7 +182,7 @@ export async function openMarkdownLink(target: MdLinkTarget, notePath: string, a
 /** The app's links for one note's editor: the `links` option of createMarkdownEditor. `path` and `host` are read at each use (the note may be renamed or moved). */
 export function noteMdLinks(note: { path(): string; host(): Element | undefined; id?(): string | undefined }): MdLinks {
   const os: LinkOs = /Windows/.test(navigator.userAgent) ? 'windows' : 'posix'
-  const resolve = cachedResolver((baseDir, written) => window.tether.resolveTerminalLink(baseDir, [written], { gitRoot: true }).catch(() => null))
+  const resolve = cachedResolver(async (baseDir, written) => isAfar() ? null : window.tether.resolveTerminalLink(baseDir, [written], { gitRoot: true }).catch(() => null))
   return {
     find: (text, cancelled) => findNoteLinks(text, { baseDir: noteDirOf(note.path()), os, channels: channelRefs(), resolve }, cancelled),
     gesture(link, ev) {

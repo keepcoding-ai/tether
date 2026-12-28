@@ -18,7 +18,7 @@
 import type { DockviewPanelApi, GroupPanelPartInitParameters, IContentRenderer } from 'dockview-core'
 import type { Command } from './commands.ts'
 import type { ContextMenuEntry, ContextMenuRow } from './ext-api.ts'
-import { setIcon } from './icons.ts'
+import { setIcon, type IconName } from './icons.ts'
 import { installNoteLinkMenu } from './monaco-links.ts'
 import { applySchemeTheme, colorizeSpans, defineTheme, type Editor, languageIdFor, monaco, THEME_NAME, type ViewState, watchSchemeSwitch } from './monaco.ts'
 import { lineTokensFromSpans } from './md-editor/code-tokens.ts'
@@ -30,7 +30,7 @@ import { terminalFontOptions, type TerminalAppearance } from '../shared/terminal
 import type { ColorScheme } from '../shared/theme.ts'
 import type { NoteRead, NoteWritten } from '../shared/api.ts'
 import type { LineColumn } from '../shared/file-open.ts'
-import { externalChangeAction, isMarkdownView, nextNoteMode, NOTE_RICH_WIDTH_PX, noteModesFor, noteOutlineForm, noteParams, noteTitle, type CodeMode, type ModeSwitcherPlace, type NoteMode, type NoteOutlineShape, type NoteOutlineSide, type NoteRichFont, type NoteRichWidth, type NoteView } from '../shared/notes.ts'
+import { externalChangeAction, isMarkdownView, nextNoteMode, NOTE_RICH_WIDTH_PX, noteDirOf, noteModesFor, noteOutlineForm, noteParams, noteTitle, type CodeMode, type ModeSwitcherPlace, type NoteMode, type NoteOutlineShape, type NoteOutlineSide, type NoteRichFont, type NoteRichWidth, type NoteView } from '../shared/notes.ts'
 import { effectivePrefs, NOTE_PREFS, tabDiffers, type NotePrefId, type NotePrefOverrides, type NotePrefs } from '../shared/note-prefs.ts'
 import { createMarkdownEditor, type MdAppearance, type MdChange, type MdEditor } from './md-editor/editor.ts'
 import { noteMdLinks } from './note-md-links.ts'
@@ -501,7 +501,7 @@ export class NotePanel implements IContentRenderer, PaneWork {
       editor.updateOptions({ quickSuggestions: { strings: true, other: true, comments: false }, suggestOnTriggerCharacters: true, acceptSuggestionOnEnter: 'on', tabCompletion: 'on' })
     }
     // Right click on a link: the link's rows on top of the editor's menu (monaco-links.ts).
-    installNoteLinkMenu(editor, () => this.path.replace(/[\\/][^\\/]*$/, ''))
+    installNoteLinkMenu(editor, () => noteDirOf(this.path))
     // VS Code's Alt+Z, which Monaco alone does not ship.
     editor.addAction({
       id: 'tether.toggleWordWrap', label: 'Alternar quebra de linha', keybindings: [monaco.KeyMod.Alt | monaco.KeyCode.KeyZ],
@@ -1874,7 +1874,7 @@ export class NotePanel implements IContentRenderer, PaneWork {
     this.md?.setAppearance(mdAppearance(appearance))
   }
 
-  private showState(ic: Parameters<typeof icon>[0], title: string, text: string, retry = false): void {
+  private showState(ic: IconName, title: string, text: string, retry = false): void {
     setIcon(this.state.icon, ic)
     this.state.title.textContent = title
     this.state.text.textContent = text
