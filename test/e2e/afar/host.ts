@@ -38,6 +38,9 @@ const NATIVE = new Set(['browser', 'computer', 'web-bridge', 'sync'])
 /** What a device must never send, by type (`attach` only without `observe`). */
 const NEVER = new Set(['desk-map', 'resize', 'set-want', 'functions-offer', 'attach'])
 const refused: Record<string, number> = {}
+/** What a device's page may send but must never send on its own: let through, and counted. */
+const COUNTED = new Set(['start', 'create', 'restart', 'stop', 'forget', 'object-set'])
+const asked: Record<string, number> = {}
 const refuse = (type: string): string => { refused[type] = (refused[type] ?? 0) + 1; return `refused from afar: ${type}` }
 
 type Handler = (e: unknown, ...a: any[]) => unknown
@@ -85,7 +88,11 @@ async function page(conn: WsConn, afar: boolean): Promise<void> {
   ipc.handle('layout:load', () => (afar ? null : loadLayoutFile(exec, layout)))
   ipc.handle('layout:save', (_e, l) => { if (afar) throw new Error(refuse('saveLayout')); return saveLayoutFile(exec, layout, l) })
   ipc.handle('layout:waiting-slots', () => []); ipc.handle('layout:backup', () => undefined)
-  ipc.handle('tether:request', (_e, b) => (afar && NEVER.has(b.t) && !(b.t === 'attach' && b.observe) ? { t: 'error', id: 0, code: 'refused', message: refuse(b.t) } : request(b)))
+  ipc.handle('tether:request', (_e, b) => {
+    if (afar && NEVER.has(b.t) && !(b.t === 'attach' && b.observe)) return { t: 'error', id: 0, code: 'refused', message: refuse(b.t) }
+    if (afar && COUNTED.has(b.t)) asked[b.t] = (asked[b.t] ?? 0) + 1
+    return request(b)
+  })
   ipc.on('tether:notice', (_e, n) => { if (n.t === 'input') client.input(n.slotId, n.data) })
   // The app's main turns this message into the `functions-offer` request; the bench offers no window function.
   ipc.on('functions:offer', () => { if (afar) refuse('functions-offer') })
@@ -113,6 +120,7 @@ function serve(afar: boolean): Promise<number> {
   const server = createServer((req, res) => {
     const path = decodeURIComponent(new URL(req.url!, 'http://localhost').pathname)
     if (path === '/afar/refused') { res.end(JSON.stringify(refused)); return }
+    if (path === '/afar/asked') { res.end(JSON.stringify(asked)); return }
     if (path === '/afar/boot.js') {
       const extensions = (JSON.parse(readFileSync(join(home, 'settings.json'), 'utf8')) as { extensions?: unknown }).extensions ?? {}
       res.setHeader('content-type', 'text/javascript')
