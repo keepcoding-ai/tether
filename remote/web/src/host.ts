@@ -78,9 +78,12 @@ export interface PageLine {
   afar?: true
 }
 
+/** Who owns a channel, as a page says it (all of it, or nothing: an old house). */
+type Ownership = Pick<ChannelSummary, 'owner' | 'createdAt' | 'desk' | 'ownerEnded'>
+
 /** `channels.page`. `before`: the cursor of the page before this one (absent: the channel starts here). */
 export interface PageAnswer {
-  channel: { id: string; name: string; title: string; closed?: true; person?: PersonState }
+  channel: { id: string; name: string; title: string; closed?: true; person?: PersonState } & Partial<Ownership>
   lines: PageLine[]
   reactions: MessageReactions[]
   polls: PollState[]
@@ -162,10 +165,11 @@ export class RemoteHouse {
   /** Who is in each channel, from its last page read (the members are the channel's, not the page's). */
   private readonly pageMembers = new Map<string, RemoteMember[]>()
   /**
-   * Where the person stands in a channel by its newest page, over the tree: kept (also as "a member with her voice", with no
-   * `state`) until a tree asked after that page comes with the app open. `at`: when the page was asked, by `asked`.
+   * What the newest page of a channel said of where the person stands (no `person`: a member with her voice) and of who owns
+   * it (no `own`: an old house), over the list: kept until a tree asked after that page brings the channel with the app open.
+   * `at`: when the page was asked, by `asked`.
    */
-  private readonly persons = new Map<string, { at: number; state?: PersonState }>()
+  private readonly pageFacts = new Map<string, { at: number; person?: PersonState; own?: Ownership }>()
   /** Counts the pages and trees asked, to order one against the other. */
   private asked = 0
   /** When the newest tree of an open app was asked. */
@@ -350,7 +354,7 @@ export class RemoteHouse {
         // With the app closed the tree is the one it last published: no newer than any page.
         if (this.treeAnswer.live) {
           this.treeAt = at
-          for (const [id, read] of this.persons) if (read.at < at) this.persons.delete(id)
+          for (const [id, read] of this.pageFacts) if (read.at < at && this.inTree(id)) this.pageFacts.delete(id)
         }
         this.treeProblem = undefined
         this.failed = false
@@ -371,7 +375,7 @@ export class RemoteHouse {
     this.marksVersion++
     this.marksLoaded = false
     this.pageMembers.clear()
-    this.persons.clear()
+    this.pageFacts.clear()
     this.moderator = ''
     this.notify()
   }
@@ -405,7 +409,11 @@ export class RemoteHouse {
         // The agents alone from here on: every count and gesture of the screen is of them, and it draws "Você" by itself.
         const a = { ...whole, members: whole.members.filter(m => m.id !== 'user') }
         this.pageMembers.set(channel, a.members)
-        if (at > this.treeAt) this.persons.set(channel, { at, ...(a.channel.person ? { state: a.channel.person } : {}) })
+        if (at > this.treeAt || !this.inTree(channel)) {
+          const { person, owner, createdAt, desk, ownerEnded } = a.channel
+          const own = owner ? { owner, createdAt: createdAt ?? '', ...(desk !== undefined ? { desk } : {}), ...(ownerEnded ? { ownerEnded } : {}) } : undefined
+          this.pageFacts.set(channel, { at, ...(person ? { person } : {}), ...(own ? { own } : {}) })
+        }
         if (a.moderator.name) this.moderator = a.moderator.name
         return a
       },
@@ -430,10 +438,17 @@ export class RemoteHouse {
     return this.saysUsers && this.source.card ? this.source.card(user) : Promise.reject(new SourceRefused('failed'))
   }
 
-  /** Where the person stands: what the newest page said, while it is newer than the tree; else `tree`, what the tree says. */
-  personIn(channel: string, tree?: PersonState): PersonState | undefined {
-    const read = this.persons.get(channel)
-    return read ? read.state : tree
+  private inTree(channel: string): boolean { return this.treeAnswer?.input.channels.some(c => c.id === channel) === true }
+
+  /** `listed` with what the newest page said of the person and of the owner, while that is newer than the tree. */
+  overPage(listed: ChannelSummary): ChannelSummary {
+    const read = this.pageFacts.get(listed.id)
+    if (!read) return listed
+    const { person: _person, ...rest } = listed
+    const seen = read.person ? { ...rest, person: read.person } : rest
+    if (!read.own) return seen
+    const { desk: _desk, ownerEnded: _ended, ...base } = seen
+    return { ...base, ...read.own }
   }
 
   async members(channel: string): Promise<readonly RemoteMember[]> {
@@ -559,17 +574,12 @@ const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is
 export function remoteChannelHost(house: RemoteHouse, acts: RemoteActs, talk?: RemoteTalk, files: RemoteFiles = remoteFiles(house), afar?: ChannelAfarHost): ChannelHost {
   const summaryOf = (channelId: string, from?: PageAnswer['channel']): ChannelSummary => {
     const known = house.input().channels.find(c => c.id === channelId)
-    const person = house.personIn(channelId, known?.person)
-    if (known) {
-      if (known.person === person) return known
-      const { person: _old, ...rest } = known
-      return person ? { ...rest, person } : rest
-    }
-    return {
-      ...(person ? { person } : {}),
+    if (known) return house.overPage(known)
+    // Nobody listed it: the owner is a filler, and the empty date says it is not known until a page brings it.
+    return house.overPage({
       id: channelId, name: from?.name ?? channelId, title: from?.title ?? '', owner: { kind: 'user' }, members: 0, seenByUser: 0, createdAt: '',
       ...(from?.closed ? { closed: { at: '', by: '' } } : {}),
-    }
+    })
   }
 
   /**

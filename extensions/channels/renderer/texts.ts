@@ -749,6 +749,8 @@ export interface ChannelMenuView {
   findOpen?: boolean
   /** Only a broadcast: the target reaches nobody now (it has no members to count). */
   reachesNobody?: boolean
+  /** Nobody said who owns the channel: no owner is named, and no row of who commands it nor the one that takes it. */
+  ownerUnknown?: true
 }
 
 /** The star's rows of the channel's menu and the words of its buttons (the popover's too). */
@@ -772,14 +774,14 @@ export function channelMenu(c: ChannelSummary, answer: MembersAnswer | undefined
   const muted = members.filter(silent).length
   const closed = c.closed !== undefined
   const desk = c.desk !== undefined
-  const info = [`Dono: ${ownerName(c)}`, membersCount(count, c), ...(muted > 0 ? [muted === 1 ? '1 calado' : `${muted} calados`] : [])].join(' · ')
+  const info = [...(view.ownerUnknown ? [] : [`Dono: ${ownerName(c)}`]), membersCount(count, c), ...(muted > 0 ? [muted === 1 ? '1 calado' : `${muted} calados`] : [])].join(' · ')
   const kind = desk ? `canal da mesa · segue a mesa: encerra e reabre com o dono dela${closed ? ' · encerrado' : ''}` : closed ? 'encerrado' : undefined
   const nobody = count === 0
-  const hers = isHers(c)
+  const hers = !view.ownerUnknown && isHers(c)
   const rows: ChannelMenuEntry[] = [{ heading: info }, ...(kind !== undefined ? [{ heading: kind }] : [])]
   // A broadcast has no fixed members: the daemon refuses the join.
-  if (!hers) rows.push({ id: 'take', icon: 'crown-simple', label: PANE_TEXT.take, group: 'agent' })
-  else if (!closed && c.kind !== 'broadcast') rows.push({ id: 'join', icon: ICON.join, label: PANE_TEXT.joinMenu, group: 'agent' })
+  if (!hers && !view.ownerUnknown) rows.push({ id: 'take', icon: 'crown-simple', label: PANE_TEXT.take, group: 'agent' })
+  else if (hers && !closed && c.kind !== 'broadcast') rows.push({ id: 'join', icon: ICON.join, label: PANE_TEXT.joinMenu, group: 'agent' })
   // The members' box is a toggle (checked) wherever the view draws it; the remote's own count opens the rich box. Always there
   // (an empty channel too): it is a pin of the bar, and a pin does not come and go.
   rows.push(view.membersOpen !== undefined ? { id: 'members', icon: 'users', label: PANE_TEXT.members, checked: view.membersOpen } : { id: 'members', icon: 'users', label: `${PANE_TEXT.members}…` })

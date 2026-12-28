@@ -553,8 +553,11 @@ export interface PollOutcome {
 }
 export interface PagePollState { seq: number; open?: PollOpen; result?: PollOutcome; closedAt?: string }
 export interface ChannelPage {
-  /** `person`: where she stands there (extensions/channels/daemon/requests.ts PersonState); absent, a member with her voice. */
-  channel: { id: string; name: string; title: string; closed?: true; person?: RemotePersonState }
+  /**
+   * `person`: where she stands there (extensions/channels/daemon/requests.ts PersonState); absent, a member with her voice.
+   * Who owns it goes as in the tree (all of RemoteOwnership), or not at all (an older tetherd): the device does not know.
+   */
+  channel: { id: string; name: string; title: string; closed?: true; person?: RemotePersonState } & Partial<RemoteOwnership>
   lines: PageLine[]
   reactions: PageReactions[]
   polls: PagePollState[]
@@ -686,8 +689,9 @@ function pagePollState(v: unknown): PagePollState | undefined {
 export function channelsPage(s: PageSource): ChannelPage {
   const a = rec(s.answer)
   const ch = rec(a.channel)
+  const owned = oneOf(rec(ch.owner).kind, ['user', 'agent'] as const) ? remoteOwnership(ch, s.home) : {}
   const channel = opt<ChannelPage['channel']>(
-    { id: typeof ch.id === 'string' && ID_RE.test(ch.id) ? ch.id : '', name: name64(ch.name), title: label(ch.title, 256, s.home) },
+    { id: typeof ch.id === 'string' && ID_RE.test(ch.id) ? ch.id : '', name: name64(ch.name), title: label(ch.title, 256, s.home), ...owned },
     { closed: ch.closed ? true : undefined, person: personState(ch.person) },
   )
   const seenIds = new Set<string>()
@@ -902,6 +906,8 @@ export interface RemotePane { id: string; type: string; icon: string; title: str
 export interface RemoteLabel { id: string; name: string; color: string; icon: string }
 export interface RemoteDesk { id: string; name: string; color: string; kind: 'queue' | 'system' | 'drawer'; asleep: boolean; icon?: string; panes: RemotePane[] }
 export interface RemoteOwner { id: string; name: string }
+/** Who owns a channel, as the screen asks it (extensions/channels/renderer/ownership.ts), in the tree and in a page. */
+export type RemoteOwnership = Pick<RemoteChannel, 'owner' | 'createdAt' | 'desk' | 'ownerEnded'>
 export interface RemoteChannel {
   id: string
   name: string
@@ -989,20 +995,32 @@ function byId<T>(v: unknown, f: (x: unknown) => T): Record<string, T> {
   return out
 }
 
-function remoteChannel(v: unknown, home: string | undefined): RemoteChannel {
-  const c = rec(v)
+/** The one cleaning of who owns a channel. */
+function remoteOwnership(c: ReturnType<typeof rec>, home: string | undefined): RemoteOwnership {
   const o = rec(c.owner)
   const ended = rec(c.ownerEnded)
-  const closed = rec(c.closed)
-  return opt<RemoteChannel>(
+  return opt<RemoteOwnership>(
     {
-      id: idOf(c.id), name: label(c.name, 64, home), title: label(c.title, 256, home),
       owner: o.kind === 'agent' ? { kind: 'agent', id: idOf(o.id), name: label(o.name, 64, home) } : { kind: 'user' },
-      members: int(c.members) ?? 0, seenByUser: int(c.seenByUser) ?? 0, createdAt: iso(c.createdAt) ?? '',
+      createdAt: iso(c.createdAt) ?? '',
     },
     {
       desk: typeof c.desk === 'string' ? idOf(c.desk) : undefined,
       ownerEnded: c.ownerEnded ? { at: iso(ended.at) ?? '', name: label(ended.name, 64, home), why: oneOf(ended.why, ['forgotten', 'left', 'removed'] as const) ?? 'removed' } : undefined,
+    },
+  )
+}
+
+function remoteChannel(v: unknown, home: string | undefined): RemoteChannel {
+  const c = rec(v)
+  const closed = rec(c.closed)
+  return opt<RemoteChannel>(
+    {
+      id: idOf(c.id), name: label(c.name, 64, home), title: label(c.title, 256, home),
+      ...remoteOwnership(c, home),
+      members: int(c.members) ?? 0, seenByUser: int(c.seenByUser) ?? 0,
+    },
+    {
       closed: c.closed ? { at: iso(closed.at) ?? '', by: whoOf(closed.by) } : undefined,
       linked: c.linked === true ? true : undefined,
       starred: c.starred === true ? true : undefined,

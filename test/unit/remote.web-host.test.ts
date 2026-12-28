@@ -210,6 +210,45 @@ describe('the channel view over the house', () => {
     assert.match(host.users!.picture!('data:image/png;base64,AAAA')!, /^blob:/)
   })
 
+  test('where the person stands and who owns it: the newest page over the tree, until a tree asked after it', async () => {
+    const src = fakeHouse()
+    let says: Partial<PageAnswer['channel']> = {}
+    let treeSays: object = {}
+    const { house, host } = hostOf({
+      ...src,
+      tree: async () => {
+        const t = await src.tree()
+        return { ...t, input: { ...t.input, channels: t.input.channels.map(c => (c.id === 'obra' ? { ...c, ...treeSays } : c)) } }
+      },
+      page: async (c, b) => { const a = await src.page(c, b); return { ...a, channel: { ...a.channel, ...says } } },
+    })
+    const read = async () => (await host.request<HistoryPage>('history', { channel: 'obra' })).channel
+    const owner = { kind: 'agent' as const, id: 'a1', name: 'Alma' }
+    treeSays = { person: { state: 'muted' } }
+    house.start()
+    await settle()
+    // The page is newer than the tree held: she has her voice again, and the room is the agent's.
+    says = { owner, createdAt: '2026-01-01T00:00:00.000Z' }
+    const after = await read()
+    assert.deepEqual([after.person, after.owner], [undefined, owner])
+    // A tree asked after that page wins over it.
+    house.dispose()
+    house.start()
+    await settle()
+    const listed = (await host.request<MembersAnswer>('members', { channel: 'obra' })).channel
+    assert.deepEqual([listed.person, listed.owner], [{ state: 'muted' }, { kind: 'user' }])
+  })
+
+  test('a channel nobody listed has no owner said, until a page brings it', async () => {
+    const src = fakeHouse()
+    let says: Partial<PageAnswer['channel']> = {}
+    const { host } = hostOf({ ...src, page: async (c, b) => { const a = await src.page(c, b); return { ...a, channel: { ...a.channel, ...says } } } })
+    const read = async () => (await host.request<HistoryPage>('history', { channel: 'obra' })).channel
+    assert.equal((await read()).createdAt, '', 'an old house')
+    says = { owner: { kind: 'user' }, createdAt: '2026-01-01T00:00:00.000Z' }
+    assert.equal((await read()).createdAt, '2026-01-01T00:00:00.000Z')
+  })
+
   test('`members`: who is in the channel now, as its page says; the lines and the members of a mount share one reading', async () => {
     const src = fakeHouse()
     const pages: string[] = []

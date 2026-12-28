@@ -2635,10 +2635,13 @@ export function createChannelViews(host: ChannelHost) {
     private commands(): boolean { return manages() && this.answer !== undefined && this.hers() }
 
     /** The channel is of another and this view manages: what it offers is to take it. */
-    private mayTake(): boolean { return manages() && this.answer !== undefined && !this.hers() }
+    private mayTake(): boolean { return manages() && this.answer !== undefined && !this.hers() && (!this.ownerUnknown() || barredOf(this.answer.channel) !== undefined) }
+
+    /** A channel of members whose owner nobody said (from afar, an old house): it is not taken for hers, nor for another's. */
+    private ownerUnknown(): boolean { return has('members') && this.answer !== undefined && ownerIdNow(this.answer.channel) === undefined }
 
     /** The channel is the person's. One that muted or removed her is not, also where the view does not know whose it is (from afar). */
-    private hers(): boolean { return this.answer !== undefined && barredOf(this.answer.channel) === undefined && isHers(this.answer.channel) }
+    private hers(): boolean { return this.answer !== undefined && !this.ownerUnknown() && barredOf(this.answer.channel) === undefined && isHers(this.answer.channel) }
 
     /** "Tornar-me dono deste canal": asked first, then the give of the channel to herself. */
     private async takeChannel(): Promise<void> {
@@ -3093,7 +3096,8 @@ export function createChannelViews(host: ChannelHost) {
       const sub = el('span', 'ch-sub')
       // A broadcast has no members: it counts the agents its messages reached.
       const count = this.isBroadcast() ? agentsCount(reachedAgents(this.timeline.lines)) : membersCount(this.answer.members.length, this.answer.channel)
-      if (this.columned()) sub.append(`${count} · dono: `)
+      const unknown = this.ownerUnknown()
+      if (this.columned()) sub.append(unknown ? count : `${count} · dono: `)
       else {
         // The count opens the members' box over the conversation ("Membros de #canal"), from which agents are also called.
         const b = el('button', 'ch-count', count)
@@ -3118,13 +3122,13 @@ export function createChannelViews(host: ChannelHost) {
       }
       const owner = this.agentName(h.ownerId, 'ch-oname', h.ownerName, false, h.ownerId === undefined ? undefined : this.userOf(h.ownerId))
       hueStyle(owner, h.ownerHue)
-      if (h.ownerId !== undefined) {
+      if (h.ownerId !== undefined && !unknown) {
         const ident = identityOfAgent(h.ownerId, h.ownerName)
         const lead = el('span', 'ch-olead')
         lead.append(engineCell(ident, false), markCell(ident))
         sub.append(lead)
       }
-      sub.append(owner)
+      if (!unknown) sub.append(owner)
       if (h.closed) sub.append(el('span', 'ch-sub-closed', ' · encerrado'))
       this.titleBox.append(glyph(h.closed ? 'lock' : 'chats-circle'), el('span', 'ch-name-title', h.title), sub)
       if (h.closed) {
@@ -3539,7 +3543,7 @@ export function createChannelViews(host: ChannelHost) {
       // A broadcast's poll goes to the target: the same rule that turns the send button off.
       const reachesNobody = this.isBroadcast() ? !host.broadcast || this.reachOf(this.targetAgents())?.ids.length === 0 : undefined
       const entries = channelMenu(answer.channel, answer, {
-        ...(reachesNobody !== undefined ? { reachesNobody } : {}),
+        ...(reachesNobody !== undefined ? { reachesNobody } : {}), ...(this.ownerUnknown() ? { ownerUnknown: true as const } : {}),
         flip: this.commands() && host.actionBar !== undefined, ...(this.columned() ? { membersOpen: this.sideShown() } : {}), ...(star ? { star } : {}), ...(host.notify ? { notify: host.notify.get(channel) } : {}),
         pins: this.pins.length, findOpen: this.find.isOpen(),
         // The lock is where the bar has actions (the app's view), disabled with its cause while she cannot start one.
@@ -5635,7 +5639,7 @@ export function createChannelViews(host: ChannelHost) {
       filter.setAttribute('aria-haspopup', 'dialog')
       filter.addEventListener('click', ev => { ev.stopPropagation(); this.openMembers() })
       // The rich box is the one that calls agents: a gesture of who commands the channel.
-      box.append(input, ...(this.mayTake() ? [] : [filter]))
+      box.append(input, ...(this.mayTake() || this.ownerUnknown() ? [] : [filter]))
       return box
     }
 

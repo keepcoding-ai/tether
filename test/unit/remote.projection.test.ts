@@ -464,6 +464,17 @@ describe('the reads of an extension, by allow list', () => {
     for (const v of [undefined, null, 'muted', { state: MARKER }, { by: 'a1' }]) assert.equal('person' in channel(v), false, JSON.stringify(v))
   })
 
+  test('channels.page: who owns the channel goes cleaned as in the tree, and not at all from an older tetherd', () => {
+    const channel = (more: object) => channelsPage({ answer: { channel: { id: 'c_1', ...more }, lines: [], last: 0 }, limit: 10 }).channel
+    const owner = { kind: 'agent', id: 'a1', name: 'Alma', key: MARKER }
+    const got = channel({ owner, createdAt: ISO, desk: 'd1', ownerEnded: { at: ISO, name: 'Alma', why: 'left' } })
+    assert.deepEqual([got.owner, got.createdAt, got.desk, got.ownerEnded], [{ kind: 'agent', id: 'a1', name: 'Alma' }, ISO, 'd1', { at: ISO, name: 'Alma', why: 'left' }])
+    assert.deepEqual(channel({ owner: { kind: 'user' }, createdAt: ISO }).owner, { kind: 'user' })
+    for (const more of [{}, { createdAt: ISO, desk: 'd1' }, { owner: { kind: MARKER }, createdAt: ISO }]) {
+      assert.deepEqual(['owner', 'createdAt', 'desk', 'ownerEnded'].filter(k => k in channel(more)), [], JSON.stringify(more))
+    }
+  })
+
   test('regency.tree: a channel is starred only when the mark is exactly true', () => {
     const channel = (starred: unknown) =>
       regencyTree({ view: { input: { channels: [{ id: 'c1', starred }] }, live: true }, channels: true }).input.channels[0]!
