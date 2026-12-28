@@ -478,8 +478,8 @@ export function barredText(state: 'muted' | 'removed', by: string | undefined): 
   return `${by ? `${by} tirou` : 'Tiraram'} você deste canal. Você ainda pode ler.`
 }
 
-/** How many are in a channel `c`: `agents` is what the daemon counts (ChannelSummary.members), and the person when she is in it. */
-export const membersTotal = (agents: number, c: HerPlace): number => agents + (c.person === undefined || c.person.state === 'muted' ? 1 : 0)
+/** How many are in a channel `c`: `agents` is what the daemon counts (ChannelSummary.members), and the person, who reads every channel and is in the list even where she never spoke (`out`), unless she was removed. */
+export const membersTotal = (agents: number, c: HerPlace): number => agents + (c.person?.state === 'removed' ? 0 : 1)
 export const membersCount = (agents: number, c: HerPlace): string => { const n = membersTotal(agents, c); return n === 1 ? '1 membro' : `${n} membros` }
 
 /**

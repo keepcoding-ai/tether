@@ -197,7 +197,7 @@ test('header: a broadcast shows the `!` of its tab, never the `#`', () => {
 
 test('the person counts where she is in the channel, and the place of the box says who took her voice or her place', () => {
   const sub = (person?: ChannelSummary['person']): string => headerOf(answer({ channel: summary(person ? { person } : {}) })).sub.split(' · ')[0]!
-  assert.deepEqual([sub(), sub({ state: 'muted' }), sub({ state: 'removed' }), sub({ state: 'out' })], ['4 membros', '4 membros', '3 membros', '3 membros'])
+  assert.deepEqual([sub(), sub({ state: 'muted' }), sub({ state: 'removed' }), sub({ state: 'out' })], ['4 membros', '4 membros', '3 membros', '4 membros'])
   assert.equal(barredText('muted', 'Atrium'), 'Atrium silenciou você neste canal.')
   assert.equal(barredText('removed', 'Atrium'), 'Atrium tirou você deste canal. Você ainda pode ler.')
   assert.equal(barredText('removed', undefined), 'Tiraram você deste canal. Você ainda pode ler.')
