@@ -34,8 +34,8 @@ export const deleteVerb: VerbDef = {
   beings: true,
   houseEffect: 'The text and the files of the speech leave the room for everyone, and nothing brings them back.',
   houseTargets: ['canal', 'seq'],
-  description: 'Delete a speech of your own in a channel, by its `seq`: everyone reads that it was deleted, and nothing brings its text back. Only among the last 500 lines. Pass `confirm: true`. Every other member gets a notice.',
-  help: 'Apaga uma fala sua (não volta).',
+  description: 'Delete one speech of your own, by its `seq`; the channel and everything else in it stay. Everyone reads that it was deleted, and nothing brings its text back. Only among the last 500 lines. Pass `confirm: true`. Every other member gets a notice.',
+  help: 'Apaga uma fala sua (não volta); o canal continua.',
   input: { type: 'object', properties: { canal: CANAL_PROP, seq: SEQ_PROP, confirm: { type: 'boolean', description: 'true: you are sure; the text does not come back.' } }, required: ['canal', 'seq'] },
   async run(deps, caller, args) {
     resolveChannel(deps, caller, wantString(args, 'canal'))
