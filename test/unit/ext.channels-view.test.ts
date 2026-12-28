@@ -262,12 +262,18 @@ test('P12: a system line calls the person "Você", never her moderator name', ()
     notice(2, 'mute', 'codex foi calado em #obra por usuário'),
     notice(3, 'owner-ended', 'Atrium deixou de ser o owner de #obra; quem o comanda agora é usuário'),
     notice(4, 'info' as never, 'usuário-bot entrou em #usuário'),
+    notice(5, 'mute', 'usuário silenciou codex em #obra'),
+    notice(6, 'mute', 'Atrium silenciou usuário em #obra'),
+    notice(7, 'remove', 'Atrium tirou usuário de #obra'),
   ], { moderatorName: 'usuário' })
   assert.deepEqual(rows.filter(r => r.kind === 'notice').map(r => (r as { text: string }).text), [
     'Você abriu #obra',
     'codex foi calado em #obra por você',
     'Atrium deixou de ser o dono de #obra; quem o comanda agora é você',
     'usuário-bot entrou em #usuário',
+    'Você silenciou codex em #obra',
+    'Atrium silenciou você em #obra',
+    'Atrium tirou você de #obra',
   ])
   assert.equal(nameYou('Guga abriu #obra. Guga calou x', 'Guga'), 'Você abriu #obra. Você calou x')
   assert.equal(nameYou('nada a trocar', ''), 'nada a trocar')
