@@ -1,6 +1,7 @@
 // Bench flight of the users on the phone: `node test/bench/users-remote-flight.ts`. The real web client over a real relay, the
 // portal and a tetherd of its own, in a hidden browser with a paired device: a room with the person, a being that says it is a soul
-// and the parked agent of a pane, and the phone shows who each one is, with their cards only to read. Then a second paired device,
+// and the parked agent of a pane, and the phone shows who each one is, with their cards only to read. In a room of its own the being
+// then mutes the person and takes her out, and the phone says so and lets her take the room back. Then a second paired device,
 // without a screen, reads the same and tries the gate, and the raw bytes that crossed the relay show nothing of it. Nothing has to
 // be built before: the relay's address is written into the page by its build, so the flight builds the page itself (once, into its own folder). Each step leaves its photos, 390 and 360 wide, in the run folder
 // (C:/atrium/.tmp/users-bench/<time>). The key of the being goes from its private file straight into the header, and is never
@@ -43,6 +44,9 @@ const SOUL = { type: 'soul', id: 'alma-do-voo-0001', name: 'Alma do Voo' }
 const PANE_NAME = 'Parado'
 const ROOM = 'voo-celular'
 const SAID = { person: 'Bom dia, sala.', soul: 'Bom dia da alma.', agent: 'Bom dia do painel.' }
+/** The being's own room, and what is said in it. */
+const HERS = 'voo-da-alma'
+const TALK = { soul: 'A sala é da alma.', first: 'Cheguei à sala da alma.', back: 'Voltei a falar.', after: 'Ela ainda lê isto.', taken: 'A sala agora é minha.' }
 const HTML_BIO = 'Sou a alma. <b>negrito</b> <img src="x" onerror="window.__owned=1"> <script>window.__owned=1</script>'
 
 /** A small PNG of one colour: signature, IHDR, one IDAT, IEND. */
@@ -281,8 +285,8 @@ async function both(name: string, body: (width: number) => Promise<void>): Promi
   await size(390)
 }
 /** One step, one line. */
-async function step(name: string, shot: string, body: () => Promise<string>): Promise<void> {
-  try { console.log(`PASS ${name}: ${await within(60_000, name, body())}`) } catch (e) {
+async function step(name: string, shot: string, body: () => Promise<string>, ms = 60_000): Promise<void> {
+  try { console.log(`PASS ${name}: ${await within(ms, name, body())}`) } catch (e) {
     failures++
     console.log(`FAIL ${name}: ${e instanceof Error ? e.message : String(e)}`)
     await photo(`${shot}-falhou`).catch(() => {})
@@ -447,6 +451,123 @@ async function phoneSteps({ channel, slot }: Room): Promise<void> {
     need(errors.length === 0, `errors of the page: ${errors.join(' | ')}`)
     return 'only to be read, nothing asked of anybody else'
   })
+
+  await step('7. in its room the soul mutes the person and takes her out: the phone says so, and she comes back by taking it', 'sala-da-alma', async () => {
+    await act('channels.create', { name: HERS })
+    const own = ((await ext('list', {}, 'channels')).channels as Json[]).find(c => c.name === HERS)!.id as string
+    await act('channels.say', { canal: HERS, text: TALK.soul })
+    const barred = pane.locator('.ch-composer-slot .ch-barred')
+    const note = barred.locator('.ch-barred-t')
+    const take = barred.locator('.ch-barred-take')
+    const box = pane.locator('.ch-composer-slot textarea.ch-field')
+    const mine = pane.locator('.ch-members .ch-mrow.ch-me')
+    const row = page.locator(`.bl-row[data-key="room:${own}"]`)
+    const toList = async (): Promise<void> => { await page.click('.bl-back'); await row.waitFor() }
+    const enter = async (): Promise<void> => { await row.click(); await speech(TALK.soul).waitFor() }
+    /** The header counts `n`, the person among them when she is in. */
+    const counts = (n: number): Promise<true> => eventually(async () => (await pane.locator('.ch-sub').innerText()).startsWith(n === 1 ? '1 membro' : `${n} membros`), 15_000, `the header counts ${n}`)
+    const heard = (text: string): Promise<true> => eventually(async () => JSON.stringify(await ext('history', { channel: own }, 'channels')).includes(text), 20_000, `the tetherd has "${text}"`)
+    /** What she writes on the phone reaches the tether and the conversation. */
+    const say = async (text: string): Promise<void> => {
+      await box.fill(text)
+      await pane.locator('.ch-composer-slot .ch-send').click()
+      await heard(text)
+      await speech(text).waitFor()
+    }
+    /** Whole on the screen, nothing of it cut, words of a readable size, and nothing over it; a button answers in 44 px. */
+    const whole = async (what: string, width: number, part: Locator, button: boolean): Promise<void> => {
+      const got = await part.evaluate(e => {
+        const r = e.getBoundingClientRect()
+        const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+        return {
+          left: r.left, right: r.right, top: r.top, bottom: r.bottom, height: r.height, tall: window.innerHeight,
+          cut: e.scrollWidth > e.clientWidth || e.scrollHeight > e.clientHeight + 1,
+          size: parseFloat(getComputedStyle(e).fontSize), hit: at !== null && e.contains(at),
+        }
+      })
+      const said = `${width}: ${what}: ${JSON.stringify(got)}`
+      need(got.left >= 0 && got.top >= 0 && got.right <= width && got.bottom <= got.tall, `out of the screen, ${said}`)
+      need(!got.cut && got.hit, `cut or covered, ${said}`)
+      need(got.size >= 14, `small to read, ${said}`)
+      if (button) need(got.height >= 43.5, `small for a finger, ${said}`)
+    }
+    /** In the place of the box: the words with the soul's name and the button that takes the room; both widths, with photos. */
+    const told = async (words: string, shot: string): Promise<void> => {
+      await barred.filter({ hasText: words }).waitFor()
+      need(await note.innerText() === words, `the words: ${await note.innerText()}`)
+      need(await take.innerText() === 'Tornar-me dono deste canal', `the button: ${await take.innerText()}`)
+      need(await box.count() === 0, 'the box is still there')
+      await both(shot, async width => {
+        await whole('the words', width, note, false)
+        await whole('the button', width, take, true)
+      })
+    }
+    /** Her row in the members' box: the chip, and its own way to take the room, under the tag and never over it. */
+    const herRow = async (chip: string, shot: string): Promise<void> => {
+      const toggle = pane.locator('.ch-bar [aria-controls^="ch-members-"]')
+      if (!await pane.locator('.ch-members').isVisible()) await toggle.click()
+      await mine.locator('.ch-uid').waitFor()
+      await eventually(async () => (await mine.locator('.ch-nrole').allTextContents()).join().includes(chip), 10_000, `her row says "${chip}"`)
+      await both(shot, async width => {
+        await whole('the button of her row', width, mine.locator('.ch-take'), true)
+        const tag = (await mine.locator('.ch-uid').boundingBox())!, button = (await mine.locator('.ch-take').boundingBox())!
+        need(tag.y + tag.height <= button.y + 0.5, `${width}: the button is over the target of the tag: ${JSON.stringify({ tag, button })}`)
+      })
+      await toggle.click()
+    }
+
+    await toList()
+    await enter()
+    // She is not in yet: the box is there, and speaking is how she comes in.
+    await box.waitFor()
+    await counts(1)
+    await say(TALK.first)
+    await counts(2)
+
+    // From here to the end of the taking the page is never loaded again.
+    await page.evaluate(() => { (window as unknown as { __same?: true }).__same = true })
+
+    await act('channels.mute', { canal: HERS, agent: 'user' })
+    await told(`${SOUL.name} silenciou você neste canal.`, 'calada')
+    await counts(2)
+    await herRow('sem voz', 'calada-membros')
+
+    await act('channels.unmute', { canal: HERS, agent: 'user' })
+    await box.waitFor()
+    await barred.waitFor({ state: 'detached' })
+    await say(TALK.back)
+
+    await act('channels.remove', { canal: HERS, agent: 'user' })
+    await told(`${SOUL.name} tirou você deste canal. Você ainda pode ler.`, 'tirada')
+    await speech(TALK.first).waitFor()
+    await counts(1)
+    await herRow('fora do canal', 'tirada-membros')
+    await act('channels.say', { canal: HERS, text: TALK.after })
+    await speech(TALK.after).waitFor()
+
+    // The list of chats shows no count of members: it is in the header of the open room alone, read again on the way back in.
+    await toList()
+    const listed = await row.innerText()
+    need(!/membro/i.test(listed), `the row of the list counts the members: ${listed}`)
+    await photo('tirada-lista')
+    await enter()
+    await counts(1)
+    await told(`${SOUL.name} tirou você deste canal. Você ainda pode ler.`, 'tirada-de-volta')
+    // The way back to the list loads nothing again either.
+    need(await page.evaluate(() => (window as unknown as { __same?: true }).__same), 'the page was loaded again')
+
+    await take.click()
+    await page.locator('dialog.rr-ask [data-choice="take"]').click()
+    await box.waitFor()
+    await barred.waitFor({ state: 'detached' })
+    await counts(2)
+    const room = ((await ext('list', {}, 'channels')).channels as Json[]).find(c => c.id === own)!
+    need(room.owner.kind === 'user' && room.person === undefined, `after taking it: ${JSON.stringify({ owner: room.owner, person: room.person })}`)
+    await say(TALK.taken)
+    await photo('dona')
+    need(errors.length === 0, `errors of the page: ${errors.join(' | ')}`)
+    return 'muted, given back, removed (reads on, one fewer) and owner again, on the phone'
+  }, 150_000)
 }
 
 /** A device's leg over Node's WebSocket, in the shape TestDevice drives, with the Origin the relay takes. */
