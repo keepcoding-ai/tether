@@ -23,6 +23,7 @@ import type { BoxDraft } from './draft-store.ts'
 import { joinBack, SEND_DELAY_TEXT, type HeldSpeech } from './send-delay.ts'
 import type { ContextMenuRow } from '../../../app/renderer/ext-api.ts'
 import type { HostBar, HostBarOptions } from './host.ts'
+import { offers } from '../../../app/renderer/afar-offer.ts'
 import { COMPOSE_ACTION, COMPOSE_SURFACE_ID, COMPOSE_SURFACE_LABEL, COMPOSE_TEXT, composeRows } from './compose-menu.ts'
 import { SLASH_COMMANDS, completeSlash, escLayer, filterCommands, filterSlash, parseSlashLine, SLASH_TEXT, slashArg, slashTrigger, type SlashId } from './composer-rules.ts'
 
@@ -423,6 +424,7 @@ export function createComposer(opts: ComposerOptions): Composer {
   }) : undefined
   // The app's box: "+" (the clip itself: it opens the file picker; with the menu there is none), the field, the emoji and the round send button on one line; "Enquete" in a bar below.
   const inline = el('div', 'ch-say-in')
+  const clip = box !== undefined && offers('file.pick')
   const bar = el('div', 'ch-say-bar')
   let sizeRo: ResizeObserver | undefined
   // The app's menu: the "+" opens it, the "para" row carries its pins (the menu's strip). Built after the state it reads (below).
@@ -431,12 +433,12 @@ export function createComposer(opts: ComposerOptions): Composer {
   if (menued) {
     // The clip stays in the box (the menu's "Arquivo ou imagem" is the same road): one button at its left, in every conversation that can attach.
     clipBtn.classList.add('ch-clip-in')
-    inline.append(...(box ? [clipBtn] : []), field, sendBtn)
+    inline.append(...(clip ? [clipBtn] : []), field, sendBtn)
   } else {
     clipBtn.classList.add('ch-plus')
     clipBtn.replaceChildren(glyph('plus'))
     emojiBtn.classList.add('ch-emoji-in')
-    inline.append(...(box ? [clipBtn] : []), field, emojiBtn, sendBtn)
+    inline.append(...(clip ? [clipBtn] : []), field, emojiBtn, sendBtn)
     if (opts.poll) bar.append(pollBtn)
   }
   // The "@" list floats over the box, anchored on the caret; the field keeps the focus and points at the active row.
@@ -1077,7 +1079,7 @@ export function createComposer(opts: ComposerOptions): Composer {
         active,
       },
       poll: form.snapshot(),
-      attach: { ...(box?.snapshot() ?? { chips: [], notes: [], room: '' }), clip: box !== undefined },
+      attach: { ...(box?.snapshot() ?? { chips: [], notes: [], room: '' }), clip },
       reply: replying ? { seq: replying.seq, text: replyBar.textContent ?? '', snippet: replying.snippet } : null,
       quote: quoting ? { ...quoting, line: replyBar.textContent ?? '' } : null,
       edit: editing ? { seq: editing.seq, text: editBar.textContent ?? '' } : null,

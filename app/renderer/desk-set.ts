@@ -20,6 +20,8 @@ import { popupClose, type PopupClose } from './popup-head.ts'
 import { layerState, opensAsPopup, popupHeadText, underAfterSwitch } from './special-desk-rules.ts'
 
 export interface DeskSetHost {
+  /** The row is someone else's (a screen afar follows the PC's): it changes by `setRow` alone, and no act here makes, changes, moves or takes away a desk or a pane. */
+  followed?: boolean
   /** The host of one desk's frames (each desk gets its own, so a "+" knows its desk). */
   deskHost(deskId: () => string): DeskHost
   /** The row changed (order, names, colours, active desk): repaint the strip and save. */
@@ -356,6 +358,7 @@ export class DeskSet {
    * `activate: false` it is mounted hidden and the visible desk stays.
    */
   create(side: 'before' | 'after', relativeTo = this.activeId, opts?: { activate?: boolean; agent?: boolean; name?: string }): string {
+    if (this.host.followed) return this.activeId
     const { desks, desk: fresh, seq } = insertDesk(this.row, relativeTo, side, this.seq)
     // An agent desk is born marked, so it mounts as a popup at once.
     const desk: DeskInfo = { ...fresh, ...(opts?.name ? { name: opts.name } : {}), ...(opts?.agent ? { agent: true } : {}) }
@@ -369,14 +372,16 @@ export class DeskSet {
   }
 
   // Queue-only: a system desk is never renamed, recoloured or reordered (its id is not in the row).
-  rename(id: string, name: string): void { if (!this.inQueue(id)) return; this.row = renameDesk(this.row, id, name); this.syncMeta(); this.host.onDesksChange() }
-  recolor(id: string, color: DeskHue): void { if (!this.inQueue(id)) return; this.row = recolorDesk(this.row, id, color); this.syncMeta(); this.host.onDesksChange() }
-  setAsleep(id: string, asleep: boolean): void { if (!this.inQueue(id)) return; this.row = setDeskAsleep(this.row, id, asleep); this.syncMeta(); this.host.onDesksChange() }
+  rename(id: string, name: string): void { if (!this.mine(id)) return; this.row = renameDesk(this.row, id, name); this.syncMeta(); this.host.onDesksChange() }
+  recolor(id: string, color: DeskHue): void { if (!this.mine(id)) return; this.row = recolorDesk(this.row, id, color); this.syncMeta(); this.host.onDesksChange() }
+  setAsleep(id: string, asleep: boolean): void { if (!this.mine(id)) return; this.row = setDeskAsleep(this.row, id, asleep); this.syncMeta(); this.host.onDesksChange() }
   /** The default desk (desks.ts setDeskDefault): at most one in the queue, never an agent's. */
-  setDefault(id: string, on: boolean): void { if (!this.inQueue(id) || this.isAgent(id)) return; this.row = setDeskDefault(this.row, id, on); this.syncMeta(); this.host.onDesksChange() }
+  setDefault(id: string, on: boolean): void { if (!this.mine(id) || this.isAgent(id)) return; this.row = setDeskDefault(this.row, id, on); this.syncMeta(); this.host.onDesksChange() }
   /** Moves common desk `id` to position `to` among the common desks (the capsule's order); an agent desk has no position. */
-  move(id: string, to: number): void { if (!this.inQueue(id) || this.isAgent(id)) return; this.row = moveCommonDesk(this.row, id, to); this.host.onDesksChange() }
+  move(id: string, to: number): void { if (!this.mine(id) || this.isAgent(id)) return; this.row = moveCommonDesk(this.row, id, to); this.host.onDesksChange() }
   private inQueue(id: string): boolean { return this.row.some(d => d.id === id) }
+  /** A queue desk an act here may change. */
+  private mine(id: string): boolean { return !this.host.followed && this.inQueue(id) }
 
   /**
    * Marks queue desk `id` as an agent's, or takes the mark away: it becomes a popup, or a common desk with its panes in it.
@@ -385,7 +390,7 @@ export class DeskSet {
    */
   setAgent(id: string, agent: boolean): boolean {
     const info = this.row.find(d => d.id === id)
-    if (!info) return false
+    if (!info || this.host.followed) return false
     if ((info.agent === true) === agent) return true
     if (agent && !this.row.some(d => d.id !== id && isCommonDesk(d) && !d.asleep)) return false
     this.row = setDeskAgent(this.row, id, agent)
@@ -408,7 +413,7 @@ export class DeskSet {
    * in it is closed with it (its slot stays in the daemon, under "Slots fechados"). The last desk never goes.
    */
   remove(id: string): boolean {
-    if (!this.inQueue(id)) return false
+    if (!this.mine(id)) return false
     // The last common desk never goes (an agent desk does not count).
     if (!this.isAgent(id) && this.commonDesks.length <= 1) return false
     // Closing a queue desk while a system desk or another agent desk is showing leaves it showing.
@@ -502,7 +507,7 @@ export class DeskSet {
     const target = this.mounted.get(to)?.desk
     const source = from ? this.mounted.get(from)!.desk : undefined
     const panel = source?.getPanel(slotId)
-    if (!source || !target || !panel || from === to) return false
+    if (!source || !target || !panel || from === to || this.host.followed) return false
     const options = this.host.paneOptions(panel)
     if (!transferPanel(source, target, slotId, opts?.inactive ? { ...options, inactive: true } as AddPanelOptions : options)) return false
     this.host.onDesksChange()
@@ -516,7 +521,7 @@ export class DeskSet {
   moveFrame(from: string, frameId: string, to: string): boolean {
     const source = this.mounted.get(from)?.desk
     const target = this.mounted.get(to)?.desk
-    if (!source || !target || from === to) return false
+    if (!source || !target || from === to || this.host.followed) return false
     if (!transferFrame(source, target, frameId)) return false
     this.host.onDesksChange()
     return true

@@ -2,6 +2,7 @@
 // badge, the tooltip from `title()` and a popover the extension fills. A click opens it (pinned until a click outside
 // or Esc, like the connection popover); one popover at a time. Colours are theme tokens only.
 import { icon, ICON_NAMES, type IconName } from './icons.ts'
+import { offers } from './afar-offer.ts'
 import { badgeView, stateView, type StatusEntry, type StatusMenuEntry, type StatusRegistry } from './status-rules.ts'
 
 export interface StatusBarDeps {
@@ -61,7 +62,7 @@ export class StatusBar {
 
   /** Draws every registered status again (the list changed). */
   render(): void {
-    const entries = this.registry.all()
+    const entries = this.registry.all().filter(e => offers(e.desc.id))
     const keep = new Set(entries.map(e => e.desc.id))
     if (this.openId && !keep.has(this.openId)) this.openId = undefined
     for (const [id, wrap] of this.wraps) if (!keep.has(id)) { wrap.remove(); this.wraps.delete(id) }

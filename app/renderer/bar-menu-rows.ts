@@ -9,6 +9,7 @@
 // shows it pinned by default, as the header's bar does (tab-strip.ts).
 // A preset pin shows unless the person unpinned that id (`unpinned`); written pins come first.
 import { presetPins, stateFor, type MenuStateDocInput, type Pin } from '../shared/actions/index.ts'
+import { offeredRows } from './afar-offer.ts'
 import type { ContextMenuEntry, ContextMenuItem } from './ext-api.ts'
 import { PEEK_ID } from './tab-menu-basics.ts'
 import { menuTree, type MenuTreeOps, type TreeStripPin } from './menu-tree.ts'
@@ -40,7 +41,7 @@ export function barMenuRows(own: ContextMenuEntry[], tab: readonly ContextMenuEn
  * one rule for every guide's bar, whatever the type (browser, terminal, board, issue, process).
  */
 export function barRowsOf(o: { entries(): ContextMenuEntry[]; tabRows?(): readonly ContextMenuEntry[] }): ContextMenuEntry[] {
-  return o.tabRows ? barMenuRows(o.entries(), o.tabRows()) : o.entries()
+  return offeredRows(o.tabRows ? barMenuRows(o.entries(), o.tabRows()) : o.entries())
 }
 
 /** The bar reads only the strip of the tree: the rows the tree adds itself are never drawn here. */

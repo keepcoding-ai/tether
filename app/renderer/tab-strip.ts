@@ -36,6 +36,7 @@ import { aloneTab, fitTabs, hiddenTabs, pickIndex, touchTab } from './tab-strip-
 import { boardViewOf, onBoardChange } from './boards.ts'
 import type { BoardAct } from './desk.ts'
 import { groupViewOf, onGroupViewChange, setTabsDirection } from './group-views.ts'
+import { offers } from './afar-offer.ts'
 import { accordionPlan, GROUP_VIEW_CHOICES, GROUP_VIEW_LABEL, panesCount, stripView, viewOwner, type GroupView } from './group-view-rules.ts'
 
 /** One hidden tab as the "+N" lists it. */
@@ -237,6 +238,7 @@ export class TabStripActions implements IHeaderActionsRenderer {
     const addTitle = `${ADD_TAB_LABEL} (${shortcutHint('pane.new-tab')})`
     this.add.title = addTitle; this.add.setAttribute('aria-label', ADD_TAB_LABEL)
     this.add.append(icon('plus'))
+    if (!offers(ADD_TAB_ID)) this.add.style.display = 'none' // `hidden` is the fit's
     this.more = document.createElement('button')
     this.more.className = 'tab-more'; this.more.dataset.action = 'more'; this.more.hidden = true
     this.more.type = 'button'; this.more.setAttribute('aria-haspopup', 'menu'); this.more.setAttribute('aria-expanded', 'false')

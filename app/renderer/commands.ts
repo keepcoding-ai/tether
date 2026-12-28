@@ -10,6 +10,7 @@ import { chordLabel, shortcutHint, type Chord } from './shortcuts.ts'
 import type { CommandContribution } from '../../extensions/types.ts'
 import type { JsonSchema } from '../shared/functions.ts'
 import { deserialize, evaluate, type ContextValue } from '../shared/vscode-contextkey.ts'
+import { offers } from './afar-offer.ts'
 
 /** A Phosphor icon name of icons.ts (IconName). Not imported: icons.ts pulls the SVG assets, and this module stays pure for the unit tests. */
 export type CommandIcon = string
@@ -211,7 +212,9 @@ export class CommandRegistry {
     return [...this.commands.values()]
   }
 
+  /** What this screen does not offer (afar-offer.ts) is not available: not listed, and its key and its button do nothing. */
   isAvailable(command: Command, ctx: CommandContext = this.context()): boolean {
+    if (!offers(command.id)) return false
     return command.when ? command.when(ctx) : true
   }
 

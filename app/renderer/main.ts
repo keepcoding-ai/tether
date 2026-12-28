@@ -155,6 +155,7 @@ import { DESK_PLACE_LABEL, GO_DESK_LABEL, GO_PANE_LABEL, WAKE_DESK_LABEL, WAKE_P
 import { AfarPane, DisabledPane, disabledTab, type DisabledPaneHost } from './disabled-pane.ts'
 import { arrangeDesk, rememberDesk, type DeskMemory } from './afar-arrange.ts'
 import { applyFollow } from './afar-follow.ts'
+import { offeredRows, offers } from './afar-offer.ts'
 import { AfarScreen, afarPaneLayout, afarStore, afarWhyOf, desksAreThePcs, isAfar, personIsHere, WIDE_PX } from './afar.ts'
 import { extensions } from '../../extensions/index.renderer.ts'
 import { testManifests } from '../../extensions/index.manifests.test-build.ts'
@@ -581,6 +582,9 @@ function deskInHand(): string | undefined {
   return padInFocus() || cardHoldsKeys(cardKeyboard()) ? undefined : desks.activeDeskId
 }
 
+/** The pads this screen's side rails show. */
+function offeredPads(): ReturnType<typeof padRegistry.all> { return padRegistry.all().filter(p => offers(p.id)) }
+
 function commandContext(): CommandContext {
   const active = document.activeElement
   const transient = !active || active === document.body || active.closest(TRANSIENT_FOCUS)
@@ -595,7 +599,7 @@ function commandContext(): CommandContext {
   const activeSlot = activeId ? slots.get(activeId) : undefined
   return {
     pane: !!activeId, ...(activeId && paneRequests.has(activeId) ? { request: true } : {}), ...(type ? { paneType: type.id } : {}), flags, ...(activeSlot ? { unread: !!activeSlot.attentionHeld } : {}), ...(activeSlot && activeSlot.kind !== 'shell' ? { noSuspend: suspended.isNoSuspend(activeSlot.slotId) } : {}), desks: desks.commonDesks.length, drawerOpen: drawer.isOpen, drawerFull: drawer.mounted && canConvertDrawer(drawer.desk.panels.map(p => p.id)), peekOpen: !!peekCard?.isOpen, focus, ...(keybindings ? { keybindings } : {}),
-    pads: padRegistry.all().length, ...(pad ? { pad, padMoved: sidebars!.isMoved(pad) } : {}),
+    pads: offeredPads().length, ...(pad ? { pad, padMoved: sidebars!.isMoved(pad) } : {}),
   }
 }
 
@@ -845,6 +849,7 @@ function deskHost(scope: 'desk' | FramesPad = 'desk', deskId?: () => string): De
       createTabComponent: () => trackedTab(new PaneTab(paneTabHost), paneTabs),
       // The tab strip measures its own overflow ("+N", tab-strip.ts): dockview's scroll-based list is off.
       disableTabsOverflowList: true,
+      ...(offers('pane.move') ? {} : { disableDnd: true }),
       createRightHeaderActionComponent: () => new TabStripActions({
         describe: id => {
           const s = slots.get(id)
@@ -987,6 +992,7 @@ function setupDock(): void {
     },
   })
   desks = new DeskSet($('dock'), {
+    ...(afar ? { followed: true } : {}),
     deskHost: deskId => deskHost('desk', deskId),
     onDesksChange: () => { renderStrip(); sidebars?.syncDesks(desks.allDeskIds); scheduleSave() },
     onBeforeSwitch: () => { surfaceHosts.suspendAll() },
@@ -994,7 +1000,7 @@ function setupDock(): void {
       // The desk's side bars arrangement (its own, else the general one) in the same pass, before anything else draws them.
       sidebars?.syncDesk()
       schedulePlaceNote()
-      if (desks.desks.find(d => d.id === id)?.asleep) wakeDesk(id)
+      if (desks.desks.find(d => d.id === id)?.asleep && offers('desk.wake')) wakeDesk(id)
       focusActivePane(); notifyActivePane(); notifySystemDeskActive(); scheduleKeyboardTab()
       // A quick view docked on the desk that left the screen closes (peek.ts checkDock), once the switch has laid out.
       requestAnimationFrame(() => peekCard?.checkDock())
@@ -1035,7 +1041,7 @@ function setupDock(): void {
   drawer = drawerView(desks, () => { activeDrawer.front(desks.activeDeskId); return activeDrawer.current })
   peekCard = new PeekCard(peekHost())
   sidebars = new SideBars($('workbench'), {
-    pads: () => padRegistry.all(),
+    pads: offeredPads,
     padType: id => padTypes.get(id),
     badgeOf: id => badges.get(id),
     activeDeskId: () => desks.activeDeskId,
@@ -1350,7 +1356,22 @@ function deskOnly(id: string, component?: string): boolean {
   return (component ? paneTypes.byComponent(component) : liveTypeOf(paneTypes, id))?.placement === 'main-area'
 }
 
+/**
+ * What a screen that opens no pane does with one asked of it (an issue picked, a link followed): the quick view shows it, and
+ * whoever asked gets the card's stand-in for the tab. A pane that is the PC's alone (its type says so) is said, not shown.
+ */
+function openInCard(options: AddPanelOptions): IDockviewPanel {
+  const type = paneTypes.byComponent(options.component)
+  if (type?.hasSlot) peek(options.id)
+  else if (type && type.remote !== 'pc-only') peekNew(type.id, { id: options.id, ...(options.title !== undefined ? { title: options.title } : {}), ...(options.params ? { params: options.params } : {}) })
+  else showToast({ text: 'Isto só abre no computador.', ms: 4000 })
+  const params = options.params ?? {}
+  const title = options.title ?? ''
+  return { id: options.id, title, params, api: standInApi({ id: options.id, title, params }) } as unknown as IDockviewPanel
+}
+
 function addPaneOptions(options: AddPanelOptions, target?: Target, reference?: string, into?: 'drawer'): IDockviewPanel {
+  if (!offers('pane.open')) return openInCard(options)
   // Affinity: a desk-only screen opened from a pad goes to the Foco de Mesa, beside its active pane.
   if (deskOnly(options.id, options.component) && (reference ? framePadOf(reference) : padInFocus())) {
     reference = fileTargetDesk().activePanel?.id
@@ -1437,6 +1458,7 @@ function paneCwdOf(id: string | undefined): string | undefined {
  * goes (the slot stays in "Slots fechados").
  */
 async function closePanel(slotId: string, opts: { ask?: boolean } = {}): Promise<void> {
+  if (!offers('pane.close')) return
   await guideExits.close(slotId, opts)
 }
 
@@ -1480,6 +1502,7 @@ const guideExits = createGuideExits({
  * first (`stop`); a pane with no slot just goes. Remembered for "reabrir o último painel fechado", like any close.
  */
 async function closeGuideQuiet(slotId: string, process: 'keep' | 'stop'): Promise<void> {
+  if (!offers('pane.close')) return
   const panel = findPanel(slotId)
   if (!panel) return
   rememberClosed(slotId)
@@ -1627,7 +1650,7 @@ function notifySystemDeskActive(): void {
 function declareSystemDesk(decl: { id: string; title: string; icon?: IconName; color?: DeskHue }): () => void {
   if (decl.icon) systemIcons.set(decl.id, decl.icon)
   desks.declareSystem({ id: decl.id, name: decl.title }) // a system desk is special: no hue of its own (isSpecialDesk)
-  const unregister = commands.register({
+  const unregister = !offers(decl.id) ? () => {} : commands.register({
     id: `desk.system.${decl.id}`, title: systemToggleTitles.get(decl.id) ?? `Abrir ou fechar ${decl.title}`, group: decl.title, icon: decl.icon ?? 'cards', scope: 'house', ignoreRepeat: true,
     run: () => toggleTarget(decl.id),
   })
@@ -1644,7 +1667,7 @@ function declareSystemDesk(decl: { id: string; title: string; icon?: IconName; c
 
 /** The capsule's fixed pills now, in order. */
 function fixedPills(): PillTarget[] {
-  return pillTargets(desks.systemDesks.map(d => { const pane = systemDeskRegistry.get(d.id)?.pane; return { id: d.id, ...(pane ? { pane } : {}) } }), panePillRegistry.all())
+  return pillTargets(desks.systemDesks.filter(d => offers(d.id)).map(d => { const pane = systemDeskRegistry.get(d.id)?.pane; return { id: d.id, ...(pane ? { pane } : {}) } }), panePillRegistry.all().filter(p => offers(p.id)))
 }
 
 /**
@@ -1976,6 +1999,7 @@ async function hibernateDesk(id: string, ask = true): Promise<void> {
  * `ask: false`: an owner asked through the door, so no dialog comes forward (the owner decided).
  */
 async function hibernatePanes(ids: string[], where: string, before?: () => void, ask = true): Promise<void> {
+  if (!offers('pane.hibernate')) return
   const states = ids.map(id => slots.get(id)).filter((s): s is SlotState => s !== undefined)
   const busy = states.filter(s => isLiveSlot(s) && s.turn === 'busy')
   if (ask && busy.length > 0 && (await askDialog(hibernateSituation(where, busy))).choice !== 'hibernate') return
@@ -2959,6 +2983,7 @@ function openSlotOnDesk(slotId: string, deskId: string): void {
   if (deskId === desks.activeDeskId) { openSlot(slotId); return }
   const target = desks.desk(deskId)
   if (!target) return
+  if (!offers('pane.open')) { peek(slotId); return }
   target.addPanel(slotPanelOptions(s))
   if (effectiveStatus(s) === 'exited') void startSlot(slotId)
   scheduleSave()
@@ -3062,6 +3087,7 @@ let peekSeq = 0
 function placeOnDesk(options: AddPanelOptions, deskId: string, front: boolean, where?: { reference?: string; index?: number }): IDockviewPanel | undefined {
   const desk = desks.desk(deskId)
   if (!desk) return undefined
+  if (!offers('pane.open')) return openInCard(options)
   const base = front ? options : { ...options, inactive: true }
   // `where`: a tab of the group of `reference` (when that pane is in this desk), at `index`; else the desk's active group.
   const ref = where?.reference && desk.getPanel(where.reference) ? where.reference : undefined
@@ -3073,6 +3099,7 @@ function placeOnDesk(options: AddPanelOptions, deskId: string, front: boolean, w
 function placeAside(options: AddPanelOptions, deskId: string, target: Target, reference?: string): IDockviewPanel | undefined {
   const desk = desks.desk(deskId)
   if (!desk) return undefined
+  if (!offers('pane.open')) return openInCard(options)
   const restore = viewKeeper(options.id)
   const before = desk.activePanel
   // It has to be active in the group it opens, which shows nothing otherwise; the desk's active pane comes back after it.
@@ -3612,6 +3639,7 @@ function focusGuide(id: string, opts: { start?: boolean; shown?: () => void } = 
 
 /** "Fechar guia": the pane closes the way its tab's × closes it (a slot's pane asks what to do with the process). */
 function closeGuide(id: string): void {
+  if (!offers('pane.close')) return
   void guideExits.close(id)
 }
 
@@ -5317,7 +5345,9 @@ function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpene
   const withStrip = typeof menuSurface === 'string' || menuSurface?.strip !== false
   const givenPreset = typeof menuSurface !== 'string' && Array.isArray(menuSurface?.preset) ? menuSurface.preset : undefined
   const withPreset = typeof menuSurface !== 'string' && (menuSurface?.preset === true || givenPreset !== undefined)
+  items = offeredRows(items)
   if (menuCapture) { menuCapture.push(...items); return undefined }
+  if (!items.length && isAfar()) return undefined
   const opener = explicitOpener ?? menuOpener
   menuOpener = undefined
   const active = document.activeElement
@@ -5723,6 +5753,7 @@ function identityRows(id: string, opts: { rename?: () => void; at?: () => { x: n
     hue: () => { const p = at(); openHueMenu(id, p.x, p.y) },
   }
   return identityKinds({ canRename: live || isSlot, hasEmblem: live || isSlot, isSlot })
+    .filter(k => isSlot || k === 'rename' || offers('pane.mark'))
     .filter(k => !opts.only || opts.only.includes(k))
     .map((k): MenuItem => {
       const row = { id: IDENTITY_IDS[k], icon: IDENTITY_ICONS[k], label: IDENTITY_LABELS[k] }
@@ -7240,7 +7271,7 @@ const commandActs = createCommandActs({
   setNoSuspend,
   detailsShown: id => detailsOpen(findPanel(id)?.params),
   showDetails: id => togglePaneDetails(id),
-  pads: () => (sidebars ? padRegistry.all().map(p => ({ id: p.id, title: p.title, side: sidebars!.sideOf(p.id) ?? p.defaultSide, defaultSide: p.defaultSide })) : []),
+  pads: () => (sidebars ? offeredPads().map(p => ({ id: p.id, title: p.title, side: sidebars!.sideOf(p.id) ?? p.defaultSide, defaultSide: p.defaultSide })) : []),
   placePad: (id, side) => sidebars?.place(id, side),
   project: folder => projectFolders.find(f => pathKey(f.path, CASE_INSENSITIVE) === pathKey(folder, CASE_INSENSITIVE)),
   toggleProjectPin: path => setWorkspace(togglePin(workspaceState, path, CASE_INSENSITIVE)),
@@ -7663,6 +7694,7 @@ function setupConnectionPopover(): void {
     wrap.classList.remove('pinned'); btn.setAttribute('aria-expanded', 'false')
     if (inside) btn.focus() // the focus was on a button inside the popover, which is about to disappear
   }, true)
+  $('conn-restart').hidden = !offers('daemon.restart')
   $('conn-restart').addEventListener('click', ev => { ev.stopPropagation(); closeToolbarPopups(); window.tether.command('restart-daemon') })
 }
 
@@ -7768,7 +7800,7 @@ function setupUi(): void {
   $('btn-retry').addEventListener('click', () => window.tether.reconnect())
   setupThemeMenu()
   setupConnectionPopover()
-  updateNotice = setupUpdateNotice()
+  if (offers('app.update')) updateNotice = setupUpdateNotice()
   statusBar = new StatusBar($('status-area'), statusRegistry, { contextMenu: (x, y, entries, ext) => showContextMenu(x, y, fromExtMenu(entries, ext), undefined, undefined, ext ? { id: `ext:${ext}:status`, label: `${extDisplayName(ext)}: barra de status` } : undefined) })
   statusBar.render()
   // The popup's Esc (the dialog's own `cancel`, when the focus is outside the chooser), its × and a click on the backdrop all cancel the way the chooser does.
@@ -8501,7 +8533,7 @@ function contributeDeclared(manifest: ExtensionManifest, store: DisposableStore)
   if (c.procRecipes?.length) store.add(procRecipeRegistry.declare(manifest.id, c.procRecipes))
   for (const p of c.pads ?? []) {
     store.add(padRegistry.register({ ...p, extension: manifest.id }))
-    store.add(toDisposable(commands.register({
+    if (offers(p.id)) store.add(toDisposable(commands.register({
       id: padToggleCommand(p.id), title: `${p.title}: abrir ou fechar`, group: 'Barras laterais', scope: 'house', icon: p.icon, ignoreRepeat: true,
       run: () => sidebars?.toggle(p.id),
     })))
@@ -8712,8 +8744,8 @@ function activateRendererExtensions(): void {
         newPanelDialog: (reference, opts) => { void openNewDialog({ reference, ...(opts?.cwd ? { cwd: opts.cwd } : {}) }) },
         newPanelLabel: NEW_PANEL_LABEL,
         move: paneId => { void openMove(paneId) },
-        beginDrag: (paneId, ev) => beginPaneDrag(paneId, ev),
-        beginDragOf: (options, ev) => beginDragOf(options, ev),
+        beginDrag: (paneId, ev) => offers('pane.move') && beginPaneDrag(paneId, ev),
+        beginDragOf: (options, ev) => offers('pane.move') && beginDragOf(options, ev),
         all: () => allPanels().map(p => describePane(p.id)).filter((x): x is PaneInfo => x !== undefined),
         describe: paneId => describePane(paneId),
         onDidChangeActive: listener => { activePaneListeners.add(listener); return add(toDisposable(() => { activePaneListeners.delete(listener) })) },

@@ -6,6 +6,7 @@
 // six files five show and a "mais N" line holds the rest. The ⋯ takes it out of the issue (the daemon moves it to the hidden folder,
 // nothing is deleted) or opens the folder. Files come in by the `+` (the system's picker), by dropping them on the tab, and by an image pasted
 // into an open block. The list is the daemon's `read`; nothing here asks for it, no timer, and a tab out of sight does not draw it.
+import { offers } from '../../../app/renderer/afar-offer.ts'
 import { icon, type IconName } from '../../../app/renderer/icons.ts'
 import { EXTERNAL_HINT, openHint, viewHint, type LinkHow } from '../../../app/renderer/link-gesture-rules.ts'
 import { fileIcon } from '../../../app/shared/quick-open.ts'
@@ -109,7 +110,8 @@ export class AttachSection {
     this.plus.dataset.files = 'add'
     this.plus.append(icon('plus'))
     const bar = make('div', 'is-fhd')
-    bar.append(this.head, this.plus)
+    bar.append(this.head)
+    if (offers('file.pick')) bar.append(this.plus)
     this.element.append(bar, this.body)
     this.element.addEventListener('click', this.click)
     this.element.addEventListener('contextmenu', this.context)

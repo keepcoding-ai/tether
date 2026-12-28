@@ -17,6 +17,7 @@ import { middleClosesTab, type PaneTabFacts, type PaneTabPane, type PaneTabStatu
 import { countLabel } from './seal-rules.ts'
 import { NO_SUSPEND_TIP, SUSPENDED_TIP } from './suspend.ts'
 import { mountTabEmblem, setTabLetter } from './tab-emblems.ts'
+import { offers } from './afar-offer.ts'
 
 /** What the tab needs from the app. */
 export interface PaneTabHost {
@@ -166,7 +167,7 @@ export class PaneTab implements ITabRenderer {
     // The middle button closes the tab as the menu's "Fechar" does; pressing it must not start the browser's autoscroll.
     this.element.addEventListener('mousedown', ev => { if (middleClosesTab(ev.button, true)) ev.preventDefault() })
     this.element.addEventListener('auxclick', ev => {
-      if (!middleClosesTab(ev.button, true) || this.id === undefined) return
+      if (!middleClosesTab(ev.button, true) || this.id === undefined || !offers('pane.close')) return
       ev.preventDefault(); ev.stopPropagation()
       host.closeFromMenu(this.id)
     })
@@ -224,7 +225,7 @@ export class PaneTab implements ITabRenderer {
   startRename(): boolean {
     const id = this.id
     const rename = this.life.spec?.rename
-    if (id === undefined || !rename) return false
+    if (id === undefined || !rename || !offers('pane.rename')) return false
     if (this.endRename) return true
     const from = rename.begin(id)
     if (!from) return false
@@ -329,7 +330,7 @@ export class PaneTab implements ITabRenderer {
     const out: HTMLElement[] = []
     if (plan.fixed) { named(this.pin, plan.fixed.tip); out.push(this.pin) }
     out.push(this.menuButton)
-    if (plan.close) {
+    if (plan.close && offers('pane.close')) {
       setAttr(this.closeButton, 'title', plan.close.label)
       setAttr(this.closeButton, 'aria-label', plan.close.aria)
       out.push(this.closeButton)

@@ -27,6 +27,7 @@ import { pillMark, type Badge } from './seal-rules.ts'
 import { deskSeals, type PlacedSeal } from './door/desk-seal-rules.ts'
 import { OwnerCard, ownerEmblem, ownerKey, type DeskOwner } from './desk-owner.ts'
 import { clampDragX, dragTargetIndex, fullIndexAfterDrop, passedThreshold } from './desk-drag-rules.ts'
+import { offers } from './afar-offer.ts'
 
 /**
  * A desk's seal as the pill draws it: the glyph in a round chip, the label beside it, the hue, dashed when struck (door.css
@@ -156,6 +157,7 @@ export class DeskSwitch {
     this.add.title = 'Nova mesa'
     this.add.setAttribute('aria-label', 'Nova mesa')
     this.add.append(icon('plus'))
+    this.add.hidden = !offers('desk.new')
     this.add.addEventListener('mousedown', ev => ev.preventDefault())
     this.add.addEventListener('click', ev => { ev.stopPropagation(); this.host.create() })
     this.sleep = document.createElement('button')
@@ -558,7 +560,7 @@ export class DeskSwitch {
     const n = this.asleep.length
     if (this.sleepKey === String(n)) return // unchanged: no write (it would dirty the layout this pass reads next)
     this.sleepKey = String(n)
-    this.sleep.hidden = n === 0
+    this.sleep.hidden = n === 0 || !offers('desk.wake')
     this.sleep.replaceChildren(icon('moon'), document.createTextNode(String(n)))
     this.sleep.title = n === 1 ? '1 mesa hibernada' : `${n} mesas hibernadas`
     this.sleep.setAttribute('aria-label', this.sleep.title)
@@ -591,6 +593,7 @@ export class DeskSwitch {
     if (ev.shiftKey && (ev.key === 'ArrowLeft' || ev.key === 'ArrowRight' || ev.key === 'Home' || ev.key === 'End')) {
       // Reorders the focused desk in the full queue; layout() puts the focus back on it after the repaint.
       ev.preventDefault()
+      if (!offers('desk.move-left')) return
       const id = tabs[i]!.dataset.desk!
       const at = this.desks.findIndex(d => d.id === id)
       const to = ev.key === 'ArrowLeft' ? at - 1 : ev.key === 'ArrowRight' ? at + 1 : ev.key === 'Home' ? 0 : this.desks.length - 1
@@ -611,6 +614,7 @@ export class DeskSwitch {
   }
 
   private pressStart(ev: PointerEvent, id: string, seg: HTMLElement): void {
+    if (!offers('desk.move-left')) return
     if (ev.button !== 0 || this.renaming || this.dragging || this.press || (ev.target as Element).closest('input')) return
     const touch = ev.pointerType === 'touch'
     const press: Press = { id, seg, pointerId: ev.pointerId, x0: ev.clientX, y0: ev.clientY, armed: !touch, timer: 0 }
@@ -739,7 +743,7 @@ export class DeskSwitch {
   startRename(id: string): void {
     const seg = this.segs.querySelector<HTMLElement>(`.seg[data-desk="${CSS.escape(id)}"]`)
     const name = seg?.querySelector<HTMLElement>('.seg-name')
-    if (!seg || !name || this.renaming) return
+    if (!seg || !name || this.renaming || !offers('desk.rename')) return
     this.renaming = id
     this.pKey = undefined // the segment now holds an input: the next paint must rebuild the row whatever the keys say
     const input = document.createElement('input')

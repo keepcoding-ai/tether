@@ -65,6 +65,7 @@ import {
 } from './quick-card-rules.ts'
 import { placeEntries, type MenuSpec, type PlaceHost } from './place-menu.ts'
 import { OPEN_ELSEWHERE_LABEL } from './sessions-rules.ts'
+import { offers } from './afar-offer.ts'
 
 /** A system screen built for the card (main.ts peekScreen): its pane id, its type, the tab's icon and title, its content. */
 export interface PeekScreen {
@@ -1348,7 +1349,8 @@ export class PeekCard {
     this.openBtn.setAttribute('aria-label', b.label)
     this.openLabel.textContent = b.label
     this.openBtn.replaceChildren(icon(b.icon), this.openLabel)
-    this.moreBtn.hidden = !b.split
+    this.openBtn.hidden = !offers(`peek.${b.action}`)
+    this.moreBtn.hidden = !b.split || !offers('peek.open-other')
     this.openBtn.parentElement?.classList.toggle('alone', !b.split)
   }
 
@@ -1485,7 +1487,7 @@ export class PeekCard {
     const entries: MenuSpec[] = []
     const r = this.menuBtn.getBoundingClientRect()
     const pos = at ?? { x: r.right, y: r.bottom + 2 }
-    for (const item of plan) {
+    for (const item of plan.filter(i => offers(i.action === 'rename' ? 'pane.rename' : `peek.${i.action}`))) {
       if (item.sepBefore) entries.push('sep')
       const run = (): void => {
         if (item.action === 'emblem') { if (slotId) this.host.emblemMenu(slotId, pos.x, pos.y, () => this.focusContent()); return }

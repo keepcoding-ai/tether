@@ -2,6 +2,7 @@
 // cards), "Nenhum painel aberto", the key that opens a new pane (read from the keymap, never typed here) and a quiet "Nova guia"
 // that runs the same command as the tab strip's "+". The view is data (unit-tested); `renderEmptyDeskView` only paints it.
 import { icon, type IconName } from './icons.ts'
+import { offers } from './afar-offer.ts'
 
 export const EMPTY_DESK_TITLE = 'Nenhum painel aberto'
 export const EMPTY_DESK_ACTION = 'Nova guia'
@@ -41,11 +42,13 @@ export function renderEmptyDeskView(view: EmptyDeskView, run: (command: string) 
   const kbd = document.createElement('kbd')
   kbd.textContent = view.hint
   hint.append(kbd)
+  el.append(glyph, title)
+  if (!offers(view.command)) return el
   const action = document.createElement('button')
   action.type = 'button'
   action.className = 'empty-desk-action'
   action.textContent = view.action
   action.addEventListener('click', () => run(view.command))
-  el.append(glyph, title, hint, action)
+  el.append(hint, action)
   return el
 }

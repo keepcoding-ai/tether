@@ -12,6 +12,7 @@
 // A swap pair (Pausar ↔ Retomar) is one slot: each face is a row with its own id (what runs it, what its shortcut names) and
 // the same `slot`, the id the marks are read and written under. The caller gives only the face that shows now, so the
 // slot keeps one place in the strip and in the menu whichever face it is.
+import { offers } from './afar-offer.ts'
 import { customizationOf, groupId, isGroupId, PRESET_LOOK, resolve, withinLevel, type Action, type Customization, type Group, type LevelInput, type Mark, type PinMode, type PinSide, type PresetPin, type ResolvedMenuState, type Row } from '../shared/actions/index.ts'
 
 /** A row of the menu as the caller writes it: an item, a separator or a heading. */
@@ -199,7 +200,8 @@ function read<I extends TreeItem>(entries: readonly TreeEntry<I>[], closeKind: (
  * its submenu row with the members that are drawn there, its separators and headings included.
  */
 export function menuTree<I extends TreeItem>(entries: readonly TreeEntry<I>[], written: ResolvedMenuState, ops: MenuTreeOps<I>, opts: MenuTreeOptions = {}): MenuTree<I> {
-  const customization = customizationOf(opts.level ?? 'completo')
+  const own = customizationOf(opts.level ?? 'completo')
+  const customization = offers('menu.quick-actions') ? own : { ...own, editor: false }
   const state = withinLevel(written, customization)
   const { actions, groups, groupItem, groupHeading, markableGroups, layout } = read(entries, item => ops.closeKind(item))
   const r = resolve(actions, groups, state, { layout, customization })
