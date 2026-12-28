@@ -50,6 +50,7 @@ import { processFunctions } from '../../src/daemon/functions/processes.ts'
 import { profileFunctions } from '../../src/daemon/functions/profiles.ts'
 import { FunctionRegistry } from '../../src/daemon/functions/registry.ts'
 import { reserveFunctions } from '../../src/daemon/functions/reserve.ts'
+import { registerUsersVerb } from '../../src/daemon/users/verb.ts'
 
 const ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '..', '..')
 
@@ -273,11 +274,12 @@ registerAgentVerbs(doorOf('for-agents'), { store: standIn(), gate: standIn() })
 activatePause(doorOf('pause'))
 registerContextVerb(doorOf('context'))
 new AskQueue(doorOf('core')).register({ add: (d: unknown) => d } as never)
+registerUsersVerb(doorOf('core'), standIn())
 
 /** The files that register verbs: each one was called above. */
 const VERB_SITES = [
   'extensions/boards/daemon/verbs.ts', 'extensions/channels/daemon/verbs.ts', 'extensions/context/daemon.ts', 'extensions/efforts/daemon/verbs.ts', 'extensions/for-agents/daemon/verbs.ts',
-  'extensions/issues/daemon/verbs.ts', 'extensions/pause/daemon.ts', 'src/daemon/ask.ts',
+  'extensions/issues/daemon/verbs.ts', 'extensions/pause/daemon.ts', 'src/daemon/ask.ts', 'src/daemon/users/verb.ts',
 ]
 /** The files that register requests by a name kept in a variable: called above, or the names they go through. */
 const REQUEST_LOOPS: Readonly<Record<string, readonly string[]>> = {

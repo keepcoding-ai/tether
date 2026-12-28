@@ -30,14 +30,18 @@ import { Reach, teachCore } from './reach.ts'
 import { SlotKeys } from './slot-key.ts'
 import { SlotsService } from './slots.ts'
 import { SuspendWaker } from './suspend.ts'
-import { DOOR_MCP_SERVER, ENV_SLOT_KEY, type DeliveryClaim, type DoorApi, type DoorAttention, type DoorDelivery, type DoorDesks, type DoorEvents, type DoorObjects, type DoorPerson, type DoorReach, type DoorRequests, type DoorSlots, type DoorVerbs } from './types.ts'
+import { DOOR_MCP_SERVER, ENV_SLOT_KEY, type DeliveryClaim, type DoorApi, type DoorAttention, type DoorDelivery, type DoorDesks, type DoorEvents, type DoorObjects, type DoorPerson, type DoorReach, type DoorRequests, type DoorSlots, type DoorUsers, type DoorVerbs } from './types.ts'
 import { VerbRegistry } from './verbs.ts'
 import { AskQueue, ASK_OWNER } from '../ask.ts'
+import { Users } from '../users/users.ts'
+import { registerUsersVerb } from '../users/verb.ts'
 import { FunctionRegistry } from '../functions/registry.ts'
 
 export interface DoorHostOptions {
   log: (msg: string) => void
-  /** tetherd's own door: the core's notices and questions to the person (src/daemon/ask.ts) with their verbs, under `core`. */
+  /** The name the person chose, read at each question. Default: none, and she is called by the machine's account. */
+  personName?: () => string | undefined
+  /** tetherd's own door: the core's verbs, under `core`: the notices and questions to the person (src/daemon/ask.ts) and the users. */
   ask?: boolean
   /** tetherd's own door: the registered beings are served (src/daemon/beings/). */
   beings?: boolean
@@ -53,6 +57,8 @@ export class DoorHost implements DoorSeams {
   private portRef: SlotPort | undefined
   /** What each being reaches, and the scope its calls run in: the services below read it. */
   readonly reach = new Reach()
+  /** The person, the beings and the agents as users of one shape. */
+  readonly users: Users
   /** The beings and their server, once the server's port arrived; only in tetherd's own door. */
   beings: { registry: BeingRegistry; server: BeingServer } | undefined
   /** The per-launch slot keys (digests only) that prove a CLI verb call came from that slot's environment. */
@@ -120,8 +126,13 @@ export class DoorHost implements DoorSeams {
     for (const [t, handler] of beingRequests({ registry: () => this.beings?.registry, home: () => this.portRef?.home, log: (msg) => this.opts.log(msg) })) this.requests.register(t, handler)
     this.mcp = new DoorMcp({ log: (msg) => this.opts.log(msg), verbs: this.verbs, port: () => this.portRef, onLost: (slotId, lost) => this.mcpLost(slotId, DOOR_MCP_SERVER, lost) })
     this.delivery = new DeliveryService({ log: (msg) => this.opts.log(msg), mcp: this.mcp, port: () => this.portRef, outside: (fn) => this.reach.outside(fn), beings: () => this.deliveryBeings, wake: (slotId) => { this.suspend.resume(slotId, 'entrega') } })
+    this.users = new Users({
+      reach: this.reach, personName: () => opts.personName?.(), beings: () => this.beings?.registry, slots: () => this.portRef,
+      paneOwnerOf: (slotId) => this.desks.paneOwnerOf(slotId),
+    })
     this.ask = opts.ask ? this.coreAsk() : undefined
     if (opts.ask) this.coreFaultHand()
+    if (opts.ask) this.coreOwn.add(registerUsersVerb({ verbs: { register: (verb) => this.verbs.register(ASK_OWNER, verb) } }, this.users))
   }
 
   private get deliveryBeings(): DeliveryBeings | undefined {
@@ -132,7 +143,7 @@ export class DoorHost implements DoorSeams {
   /** Reads the registry; it is served only from `adopted` on, when this tetherd is known to own the pipe. */
   private attachBeings(home: string): void {
     const registry = new BeingRegistry(home, (msg) => this.opts.log(msg))
-    this.beings = { registry, server: new BeingServer({ home, registry, functions: this.functions, log: (msg) => this.opts.log(msg) }) }
+    this.beings = { registry, server: new BeingServer({ home, registry, functions: this.functions, log: (msg) => this.opts.log(msg), idTaken: (id, beingId) => this.users.taken(id, beingId) }) }
     this.beings.server.onDidLeave((id) => this.delivery.beingLeft(id))
     registry.onDidChange(({ type, being }) => {
       if (type === 'reach' || type === 'removed') this.mcp.toolsChanged((slotId) => originOf(this.portRef?.meta(slotId)) === being.id)
@@ -423,7 +434,8 @@ export class DoorHost implements DoorSeams {
       nameOf: (beingId) => this.beings?.registry.get(beingId)?.name,
       outside: (fn) => this.reach.outside(fn),
     }
-    return { slots, desks, verbs, delivery, attention, objects, requests, events, person, reach }
+    const users: DoorUsers = { get: (seat) => this.users.get(seat), byId: (id) => this.users.byId(id), list: () => this.users.list() }
+    return { slots, desks, verbs, delivery, attention, objects, requests, events, person, reach, users }
   }
 
   /** Logs through tetherd's log (for the services the next slices add). */
