@@ -129,7 +129,7 @@ export class DoorHost implements DoorSeams {
     this.requests.register('decision-release', this.decisions.handleRelease)
     for (const [t, handler] of beingRequests({ registry: () => this.beings?.registry, home: () => this.portRef?.home, log: (msg) => this.opts.log(msg) })) this.requests.register(t, handler)
     this.mcp = new DoorMcp({ log: (msg) => this.opts.log(msg), verbs: this.verbs, port: () => this.portRef, onLost: (slotId, lost) => this.mcpLost(slotId, DOOR_MCP_SERVER, lost) })
-    this.delivery = new DeliveryService({ log: (msg) => this.opts.log(msg), mcp: this.mcp, port: () => this.portRef, outside: (fn) => this.reach.outside(fn), beings: () => this.deliveryBeings, wake: (slotId) => { this.suspend.resume(slotId, 'entrega') } })
+    this.delivery = new DeliveryService({ log: (msg) => this.opts.log(msg), mcp: this.mcp, port: () => this.portRef, outside: (fn) => this.reach.outside(fn), beings: () => this.deliveryBeings, identityOf: (seat) => this.users.get(seat)?.identity, wake: (slotId) => { this.suspend.resume(slotId, 'entrega') } })
     this.users = new Users({
       reach: this.reach, personName: () => opts.personName?.(), beings: () => this.beings?.registry, slots: () => this.portRef,
       paneOwnerOf: (slotId) => this.desks.paneOwnerOf(slotId),

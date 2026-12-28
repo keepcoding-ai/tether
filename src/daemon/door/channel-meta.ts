@@ -7,7 +7,7 @@
 //   goes out, in any case;
 // - a line break in a value goes raw into the attribute: line breaks and control characters become spaces.
 // Values are cut to META_VALUE_MAX characters; an empty value is left out. Pure: no state, no I/O.
-import type { DeliveryMessage } from './types.ts'
+import type { DeliveryMessage, Identity } from './types.ts'
 
 export const META_VALUE_MAX = 120
 /** The `reactions` value is the only longer one: the extension caps its ride at ~60 tokens, this is the core's ceiling. */
@@ -53,17 +53,19 @@ export function toNames(msg: DeliveryMessage, sep = ','): string | undefined {
 }
 
 /**
- * The meta of one delivery (contract 4.5): kind, origin, room, from, from_id, role, id, reply_to (and, when the message has
+ * The meta of one delivery (contract 4.5): kind, origin, room, from, from_id, from_type, role, id, reply_to (and, when the message has
  * them, to, ref, reactions, from_afar, the poll's parts, gap, reserved, shared_by and props). `origin` is the extension
- * that delivers, set by the core and written after nothing the message carries, so the message never chooses it.
+ * that delivers, set by the core and written after nothing the message carries, so the message never chooses it. `speaker` is the
+ * user the core found in the seat `msg.from.id`: its id goes in place of the seat. None (the tether itself): as the message has it.
  */
-export function deliveryMeta(msg: DeliveryMessage, origin: string, id: string): Record<string, string> {
+export function deliveryMeta(msg: DeliveryMessage, origin: string, id: string, speaker?: Identity): Record<string, string> {
   const meta = channelMeta({
     kind: msg.kind,
     origin,
     room: msg.room,
     from: msg.from.name,
-    from_id: msg.from.id,
+    from_id: speaker?.id ?? msg.from.id,
+    from_type: speaker?.type,
     role: msg.from.role,
     id,
     reply_to: msg.inReplyTo,
