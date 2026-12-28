@@ -72,7 +72,10 @@ export class House {
   /** The test's own connection to the house's tetherd. */
   client!: DaemonClient
 
-  private constructor(private readonly o: HouseOptions) {
+  private readonly o: HouseOptions
+
+  private constructor(o: HouseOptions) {
+    this.o = o
     const env: Record<string, string> = {}
     for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !/^(TETHER_|CLAUDE|ELECTRON_|ANTHROPIC_|NODE_TEST_CONTEXT)/i.test(k)) env[k] = v
     this.env = guardAppEnv({ ...env, TETHER_HOME: this.home, TETHER_PIPE: this.pipe, TETHER_PANEL_HOST: '0', ...o.env })

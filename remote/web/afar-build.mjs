@@ -23,7 +23,8 @@ const FORBIDDEN = [
   [/(^|[\\/])node:|node_modules[\\/](electron|node-pty|koffi|ws)[\\/]/, 'um pacote ou módulo que não é do navegador'],
   [/src[\\/]remote[\\/]testing\.ts$/, 'src/remote/testing.ts (costura de teste)'],
   [/(^|[\\/])app[\\/](main|preload)[\\/]/, 'o processo principal do app'],
-  [/(^|[\\/])src[\\/]remoted[\\/]/, 'código do portal'],
+  // Of the portal only its private channel's shapes and closed words, which the screen of the devices reads (no import of Node there).
+  [/(^|[\\/])src[\\/]remoted[\\/](?!ipc\.ts$)/, 'código do portal'],
 ]
 const ASSETS = { '.svg': 'text', '.ttf': 'file', '.woff2': 'file' }
 const common = { bundle: true, minify: true, sourcemap: false, legalComments: 'none', charset: 'utf8', logLevel: 'warning', target: 'es2022', platform: 'browser', write: false, outdir: join(here, 'dist', 'afar') }

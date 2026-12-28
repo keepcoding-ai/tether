@@ -113,7 +113,7 @@ export function houseFamily(wire: AfarWire, mute: BellMute): DeviceFamily<HouseA
           emit({ t: 'object', ext: o.ext, kind: o.kind, objectId: o.id, key: o.key, ...('value' in o ? { value: o.value } : {}) })
         }
       },
-      'house.pause.changed': (b) => { const batch = b.pause as PauseBatch | null; pause.set('', batch); emit({ t: 'pause', batch }) },
+      'house.pause.changed': (b) => { const batch = b.pause as PauseBatch | null; pause.set('', batch); if (batch) emit({ t: 'pause', batch }) },
     },
     api: {
       attentionGet: async () => bellNow(),
