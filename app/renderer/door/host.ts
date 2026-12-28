@@ -23,6 +23,8 @@ import { HeadItemBoard, HeadItemPainter, TabEmblemBoard, TabEmblemPainter, type 
 
 /** What main.ts gives the host so the daemon's pane requests and the desk map work (absent: both are inert). */
 export interface DoorPort extends Omit<PaneRequestPort, 'resendMap'> {
+  /** The desks are another screen's (afar.ts): the panes tetherd asks the app for are born there, never here. */
+  desksElsewhere?: boolean
   /** A pane's head items changed: the tab strip that shows its pinned ones draws them again. */
   headsChanged?(paneId: string): void
   /** The layout as it would be saved now. */
@@ -139,10 +141,15 @@ export class DoorHost {
     if (this.afarChanged(slot)) this.marksChanged(slot.slotId)
     const port = this.port
     if (!port) return
-    applyPaneRequests([slot], this.requestPort(port))
+    this.paneRequests([slot], port)
     if (!this.sleepUntilRunning.has(slot.slotId)) return
     port.sleep(slot.slotId)
     if (slot.status === 'running') this.sleepUntilRunning.delete(slot.slotId)
+  }
+
+  /** The one way the daemon's pane requests are carried out. */
+  private paneRequests(slots: Iterable<SlotState>, port: DoorPort): void {
+    if (!port.desksElsewhere) applyPaneRequests(slots, this.requestPort(port))
   }
 
   /** What applying a request needs: the port, the map resend, and the sleep of a pane that enters in a hibernated desk. */
@@ -187,7 +194,7 @@ export class DoorHost {
   private restored(slots: Iterable<SlotState>): void {
     const port = this.port
     if (!port || !port.layoutRestored()) return
-    applyPaneRequests(slots, this.requestPort(port))
+    this.paneRequests(slots, port)
     this.sendMap()
   }
 

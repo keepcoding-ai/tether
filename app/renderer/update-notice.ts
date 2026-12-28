@@ -3,6 +3,7 @@
 // here are the only way an update starts. Main owns the view, the bell entry and the Windows notification
 // (app/main/update-notice.ts).
 import { askCarousel, type AskHandle } from './ask-card.ts'
+import { isAfar } from './afar.ts'
 import { icon } from './icons.ts'
 import { showToast } from './toast.ts'
 import { actionRequest, hasNewer, INSTALL_LINE, notesText, panelActions, progressText, startActions, updateNotices, type UpdateAction, type UpdateNotice, type UpdateView } from '../shared/update-notice.ts'
@@ -113,6 +114,7 @@ export function setupUpdateNotice(): { paintBadge(): void } {
       shown.add(n.key)
       const { version, notes } = next
       const action = n.key.startsWith('available:') ? { action: { label: 'Ver novidades', run: () => showNotes(version!, notes) } } : {}
+      if (isAfar()) continue // said once, on the PC it is about
       void window.tether.updateClaim(`toast:${n.key}`).then(first => { if (first) showToast({ text: n.title, ...action }) })
     }
   }

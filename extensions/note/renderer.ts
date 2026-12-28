@@ -6,6 +6,7 @@
 // their files through the bus `ext:note:*` (extensions/note/ipc.ts) injected in their hosts.
 import type { IDockviewPanel } from 'dockview-core'
 import type { ContextMenuEntry, FilePane, TetherUi, PaneType } from '../../app/renderer/ext-api.ts'
+import { isAfar } from '../../app/renderer/afar.ts'
 import type { Target } from '../../app/renderer/create.ts'
 import { NotePanel, type NoteHost, type NoteIo } from '../../app/renderer/note-panel.ts'
 import { noteTab, previewTab } from '../../app/renderer/note-tab.ts'
@@ -158,7 +159,7 @@ export function activate(ui: TetherUi): IDisposable[] {
   /** The destination main kept in its own state before the habits existed goes to the overall habit once, then the key is dropped. */
   let legacyDone = false
   async function adoptLegacyDestination(): Promise<void> {
-    if (legacyDone) return
+    if (legacyDone || isAfar()) return // the PC's own state, adopted by the PC
     try {
       const legacy = await ipc.invoke('legacyDestination')
       if (!legacy) { legacyDone = true; return }

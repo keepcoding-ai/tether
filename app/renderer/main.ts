@@ -152,7 +152,8 @@ import { registerProfileOption } from './profile-options.ts'
 import { ProcsStore } from './procs-store.ts'
 import type { ChoiceResolution, ChooserDestination, ChooserDestinations, ChooserPlace, ChooserSource, ChooserSourceScope, ContextMenuEntry, ContextMenuItem, CoreRowId, ContextMenuRow, ContextMenuSurface, FileOpener, FilePane, LooseCause, ManagerMenuOptions, MenuPin, PadHost, PadType, SearchSource, TabMenuOptions, TetherUi, WakeAnswer } from './ext-api.ts'
 import { DESK_PLACE_LABEL, GO_DESK_LABEL, GO_PANE_LABEL, WAKE_DESK_LABEL, WAKE_PANE_LABEL, managerDeskItems, managerDeskTail, managerGroupedEntries, managerPaneEntries } from './manager-menu-rules.ts'
-import { DisabledPane, disabledTab, type DisabledPaneHost } from './disabled-pane.ts'
+import { AfarPane, DisabledPane, disabledTab, type DisabledPaneHost } from './disabled-pane.ts'
+import { AfarScreen, afarPaneLayout, afarStore, afarWhyOf, desksAreThePcs, isAfar, personIsHere, WIDE_PX } from './afar.ts'
 import { extensions } from '../../extensions/index.renderer.ts'
 import { testManifests } from '../../extensions/index.manifests.test-build.ts'
 import type { ExtensionEntry, ExtensionManifest } from '../../extensions/types.ts'
@@ -249,8 +250,18 @@ const paneTabs = new Map<string, PaneTab>()
 const badges = new BadgeBoard()
 /** Attention seals the extensions raised on panes. */
 const seals = new SealBoard(paneId => refreshSeals(paneId))
+/** The stand-ins of an extension that does not run here (`registerPlaceholders`), by type id. */
+const standInTypeIds = new Set<string>()
+/** This screen when it is away from the PC (afar.ts): the PC's desks, read, and this screen's own arrangement. Undefined on the PC. */
+const afar = isAfar() ? new AfarScreen({
+  store: afarStore()!,
+  ask: body => window.tether.request(body),
+  panes: { type: id => (standInTypeIds.has(id) ? undefined : paneTypes.get(id)), hasSlot: id => slots.has(id) },
+  wide: () => window.innerWidth >= WIDE_PX,
+}) : undefined
 /** The agent door's renderer side (app/renderer/door/host.ts): main.ts only hands it its seams. */
 const door = new DoorHost({
+  desksElsewhere: afar !== undefined,
   headsChanged: id => repaintPinnedHeads(id),
   layoutRestored: () => layoutRestored,
   hasPane: id => !!findPanel(id),
@@ -272,7 +283,7 @@ const door = new DoorHost({
   paneFile: (component, params) => (component === COMPONENT ? undefined : paneTypes.byComponent(component)?.fileOfParams?.(params)),
   paneShows: (component, params) => (component === COMPONENT ? undefined : paneTypes.byComponent(component)?.showsOfParams?.(params)),
   systemDeskName: id => desks.systemDesks.find(d => d.id === id)?.name,
-  sendDeskMap: map => window.tether.request({ t: 'desk-map', map }),
+  sendDeskMap: map => (afar ? Promise.resolve(desksAreThePcs()) : window.tether.request({ t: 'desk-map', map })),
   slots: () => slots.values(),
   slot: slotId => slots.get(slotId),
   ownerName: slotId => { const o = slots.get(slotId); return o ? panelTitle(o) : undefined },
@@ -362,7 +373,7 @@ function addChooserSource(scope: ChooserSourceScope, source: ChooserSource): () 
 /** The settings page's "show this setting" (the settings-screen extension registers it). */
 let settingsRevealer: ((key: string) => void) | undefined
 /** The panes standing in for a disabled extension's saved panes (app/renderer/disabled-pane.ts). */
-const placeholders = new Map<string, DisabledPane>()
+const placeholders = new Map<string, DisabledPane | AfarPane>()
 /** Error of the last refused `start` per slot (the daemon does not store `already-open` / `unconfirmed`). */
 const startErrors = new Map<string, SlotError>()
 /** Slots with a `start` request in flight. */
@@ -497,7 +508,7 @@ function habitsNow(deskId?: string): HabitSet {
 }
 /** On connecting: the old `localStorage` list of profiles goes to tetherd once (then it is dropped), and the overall list is read back. */
 async function syncHabits(): Promise<void> {
-  const legacy = loadRecentProfiles()
+  const legacy = afar ? [] : loadRecentProfiles()
   if (legacy.length && await door.habits.migrate(legacy)) { try { localStorage.removeItem(RECENT_PROFILES_KEY) } catch { /* nothing to drop */ } }
   const h = await door.habits.habits()
   if (!h) return
@@ -630,6 +641,7 @@ const $ =<T extends HTMLElement>(id: string): T => {
 // ---------- dockview ----------
 
 const host: PanelHost = {
+  observes: afar !== undefined,
   getSlot: id => slots.get(id),
   isAsleep: id => asleepPanes.has(id),
   isSuspended: id => isSuspendedPane(id),
@@ -1229,14 +1241,20 @@ function deskSetLayout(layout: Layout): Layout & { drawers: ReturnType<typeof dr
   return { ...layout, drawers: drawerDesksOf(layout) }
 }
 
+/** The one way the layout is kept: the PC's layout.json, or on a screen afar its own arrangement alone. */
+function saveLayoutNow(): Promise<void> {
+  const layout = layoutJSON()
+  return afar ? afar.save(layout) : window.tether.saveLayout(layout)
+}
+
 function scheduleSave(): void {
   notifyAgentPanes() // every move, rename or pane added or removed saves the layout
   if (!layoutRestored) return
   if (saveTimer) clearTimeout(saveTimer)
-  saveTimer = setTimeout(() => { saveTimer = undefined; void window.tether.saveLayout(layoutJSON()); door.layoutSaved() }, SAVE_DEBOUNCE_MS)
+  saveTimer = setTimeout(() => { saveTimer = undefined; void saveLayoutNow(); door.layoutSaved() }, SAVE_DEBOUNCE_MS)
 }
 // Main is about to sync (app/main/sync-runner.ts): the pending save goes now, before the child reads layout.json.
-window.tether.onFlushLayout(async () => { if (saveTimer) { clearTimeout(saveTimer); saveTimer = undefined } if (layoutRestored) { await window.tether.saveLayout(layoutJSON()); door.layoutSaved() } })
+window.tether.onFlushLayout(async () => { if (saveTimer) { clearTimeout(saveTimer); saveTimer = undefined } if (layoutRestored) { await saveLayoutNow(); door.layoutSaved() } })
 
 /**
  * Adds the pane of a slot: relative to `reference` at `target`'s level (in the reference's desk or the drawer), or in
@@ -1798,7 +1816,7 @@ function renderSystemPills(): void {
 }
 
 /** Tells main the active desk, only when it changed (a reloaded page has sent nothing yet, so it sends once). */
-const pushActiveDesk = activeDeskSender(desk => window.tether.setActiveDesk(desk))
+const pushActiveDesk = activeDeskSender(desk => { if (!afar) window.tether.setActiveDesk(desk) }) // the desk the person is on, for the PC's extensions, is the PC's
 
 function renderStrip(): void {
   if (!strip || !desks) return
@@ -1822,7 +1840,7 @@ function renderStrip(): void {
 
 /** The pane the user is looking at: the active pane of the visible desk (the drawer's while it is open), with the window focused. */
 function watchedPane(): string | undefined {
-  if (!document.hasFocus() || document.visibilityState !== 'visible') return undefined
+  if (!document.hasFocus() || document.visibilityState !== 'visible' || !personIsHere()) return undefined
   return currentDesk().activePanel?.id
 }
 
@@ -3302,7 +3320,7 @@ async function convertDrawer(drawerId: string, name: string, stay = false): Prom
   void rehomeDrawerIssues({
     tellDesks: () => {
       if (saveTimer) { clearTimeout(saveTimer); saveTimer = undefined }
-      if (layoutRestored) void window.tether.saveLayout(layoutJSON())
+      if (layoutRestored) void saveLayoutNow()
       return door.tellDesks()
     },
     rehome: () => door.daemonFor('issues').request('desk-rehome', { from: drawerId, to: id }),
@@ -3789,6 +3807,7 @@ function loadWantMarks(layoutAsleep: readonly string[] | undefined, layoutSuspen
   const r = reconcileLayoutWants(slots, layoutAsleep ?? [], layoutSuspended ?? [])
   asleepPanes = r.asleep
   suspended.load([...r.suspended], () => true)
+  if (afar) return // the marks of the PC's layout are the PC's to migrate
   for (const m of r.migrate) {
     void window.tether.request({ t: 'set-want', slotId: m.slotId, want: m.want }).then(reply => {
       if (reply.t === 'ok' && reply.slot) applyState(reply.slot)
@@ -3914,7 +3933,8 @@ function onDaemonEvent(ev: DaemonEvent): void {
     case 'sessions-changed': quickMenu?.onSessionsChanged(); break
     case 'pause': setPause(ev.batch); break
     case 'proc': case 'proc-removed': case 'proc-data': case 'proc-problems': procsStore.onEvent(ev); break
-    case 'desks': door.desksEvent(ev.map); break
+    case 'desks': door.desksEvent(ev.map); afar?.desksTold(ev.map); break
+    case 'resized': panels.get(ev.slotId)?.ptyResized(ev.cols, ev.rows); break // only to a screen that observes the slot
     case 'object': door.objectEvent(ev); break
     case 'ext-event': door.extEvent(ev); break
     case 'state': applyState(ev.slot); break
@@ -4075,7 +4095,7 @@ async function relabelPane(paneId: string, change: Relabel): Promise<'labeled' |
     if (reply.slot) applyState(reply.slot)
   } else panel!.api.updateParameters({ labels: next.ids })
   if (saveTimer) { clearTimeout(saveTimer); saveTimer = undefined }
-  await window.tether.saveLayout(layoutJSON())
+  await saveLayoutNow()
   door.layoutSaved()
   return 'labeled'
 }
@@ -4085,6 +4105,7 @@ async function relabelPane(paneId: string, change: Relabel): Promise<'labeled' |
  * goes once the daemon took it; a pane whose slot the daemon does not list keeps it untouched (it moves at a later start).
  */
 function migrateEmblemParams(): void {
+  if (afar) return // the params here are the desk map's, not the PC's layout
   const dropParam = (id: string): void => {
     const p = findPanel(id)
     if (!p || emblemParam(p.params) === undefined) return
@@ -4111,6 +4132,7 @@ const waitingOf = (id: string): WaitingSlot | undefined => slots.has(id) ? undef
 
 /** The slots the sync could not create here yet; null (nothing is pruned) when main could not tell. */
 async function waitingSlots(): Promise<ReadonlySet<string> | null> {
+  if (afar) return null // the PC's desks are drawn whole: a pane with no slot here has its stand-in
   const list = await window.tether.waitingSlots().catch(() => null)
   if (list) waitingNow = new Map(list.map(w => [w.slotId, w]))
   return list && new Set(waitingNow.keys())
@@ -4171,10 +4193,11 @@ async function restoreLayout(): Promise<void> {
 /**
  * Paints the whole geometry from <home>/layout.json at once — desks, frames, panes, tabs, titles, profile
  * pills — without waiting for the daemon or the fonts: each pane shows its loading stage until its terminal
- * is attached. Pruning (panes the daemon no longer knows) waits for the daemon (restoreLayout).
+ * is attached. Pruning (panes the daemon no longer knows) waits for the daemon (restoreLayout). Afar there is no file: the
+ * PC's desks come from tetherd, so it runs on the connection (restoreLayout), with the slots known.
  */
 function paintGeometry(): Promise<ReturnType<typeof migrateLayout>> {
-  geometry ??= window.tether.loadLayout().then(raw => {
+  geometry ??= (afar ? afar.read() : window.tether.loadLayout()).then(raw => {
     const result = migrateLayout(raw)
     if (result && !layoutRestored) asleepPanes = new Set(result.layout.asleepPanes ?? [])
     if (result && !layoutRestored) suspended.load(result.layout.suspendedPanes, id => !asleepPanes.has(id))
@@ -4182,7 +4205,7 @@ function paintGeometry(): Promise<ReturnType<typeof migrateLayout>> {
     if (result && !layoutRestored) { desks.load(deskSetLayout(result.layout)); sidebars?.load(result.layout.sidebars, deskPadsOf(result.layout)) }
     if (result && !layoutRestored) deskSleptPanes = loadDeskSlept(result.layout.deskSleptPanes, () => true)
     return result
-  }, err => { console.error('layout.json ilegível', err); return null })
+  }, err => { console.error(afar ? 'as mesas do computador não vieram' : 'layout.json ilegível', err); return null })
   return geometry!
 }
 
@@ -4222,6 +4245,7 @@ async function onConnection(state: ConnectionState): Promise<void> {
   void procsStore.refresh(layoutRestored)
   void readPause()
   await refreshSlots()
+  if (afar && !afar.map) { layoutRestored = false; geometry = undefined } // the desks did not come on an earlier connection
   if (!layoutRestored) {
     await restoreLayout()
     daemonIsReady = true
@@ -4242,6 +4266,7 @@ async function onConnection(state: ConnectionState): Promise<void> {
     for (const t of paneTabs.values()) t.refresh()
     refreshSessions()
   }
+  if (afar) return // only the PC brings processes up on its own
   autoStartPanels()
   startBorn()
 }
@@ -4361,7 +4386,7 @@ function focusedPaneIds(): Set<string> {
 async function suspendNowPanes(ids: string[]): Promise<void> {
   for (const id of ids) suspended.suspendNow(id)
   if (saveTimer) { clearTimeout(saveTimer); saveTimer = undefined }
-  await window.tether.saveLayout(layoutJSON())
+  await saveLayoutNow()
   door.layoutSaved()
   await Promise.all(ids.map(id => window.tether.request({ t: 'stop', slotId: id, why: 'suspend' })))
   for (const id of ids) renderSlot(id)
@@ -4410,7 +4435,7 @@ async function readSuspendSettings(): Promise<void> {
 
 /** Reads the settings, follows their changes and starts the single sweep (once). */
 function startSuspendSweep(): void {
-  if (suspendTimer) return
+  if (suspendTimer || afar) return // one screen sweeps: the PC's
   void readSuspendSettings()
   window.tether.onSettingsChanged(keys => { if (keys.some(k => k === 'performance' || k.startsWith('performance.suspend'))) void readSuspendSettings() })
   suspendTimer = setInterval(() => { void sweepIdlePanes() }, SUSPEND_SWEEP_MS)
@@ -8338,6 +8363,14 @@ function registerCorePaneTypes(): void {
     },
     takeBack: id => tabTerminal(id)?.takeBack(),
   }))
+  if (!afar) return
+  paneTypes.register(live(afarPaneLayout, {
+    icon: 'monitor-fill',
+    create: () => { const p: AfarPane = tracked(new AfarPane(), placeholders, () => p.id); return p },
+    work: { none: 'a sentence, with no fields' },
+    has: id => placeholders.has(id) && afarWhyOf(findPanel(id)?.params) !== undefined,
+    focus: id => placeholders.get(id)?.focus(),
+  }))
 }
 
 /** The extensions' renderer side (extensions/index.renderer.ts): activated once at startup, after the core types. */
@@ -8430,6 +8463,7 @@ function registerPlaceholders(manifest: ExtensionManifest, why: StandInWhy): voi
     showExtensions: () => openExtensions(),
   }
   for (const t of standInTypes(paneTypes, manifest.contributes?.paneTypes ?? [], why)) {
+    standInTypeIds.add(t.id)
     paneTypes.register({
       ...t, hasSlot: false, icon: 'puzzle-piece',
       create: () => { const p: DisabledPane = tracked(new DisabledPane(placeholderHost), placeholders, () => p.id); return p },
@@ -9054,12 +9088,12 @@ if (externalLoaded) await externalLoaded
 // Fetched first: an await after the activation would run the extensions' microtasks before setupDock makes the desks.
 const [derivedList] = await Promise.all([fetchDerivedAgents(), yourAgents.load()])
 activateRendererExtensions()
-offerCommands(commands, window.tether, deskInHand, { boxes: openBoxes })
+if (!afar) offerCommands(commands, window.tether, deskInHand, { boxes: openBoxes }) // the window's functions are the PC's: agents act there
 // Applied after it: a derived agent's base may be an extension's.
 registerDerivedAgents(derivedList)
 if (externalLoaded) window.tether.externalReady(ownFaults(installedExtensions, runsHere, rendererActivation.failed))
 setupDock()
-void paintGeometry()
+if (!afar) void paintGeometry()
 manager = new ProfileManager({
   // The person's view: profiles of an agent whose extension is off stay in profiles.json, out of the editor.
   profiles: () => shownProfiles(profiles, appMotors),
@@ -9091,7 +9125,7 @@ window.tether.onOpenProfiles(() => openProfiles())
 window.tether.onOpenTerminalTheme(() => themeDialog.show())
 window.tether.onTerminalAppearance(a => { void onAppearance(a) })
 window.tether.onEvent(onDaemonEvent)
-installPerfCollector({ panels: () => panels, kindOf: id => (slots.get(id)?.kind ?? 'shell') === 'shell' ? 'shell' : 'agent', send: r => window.tether.perfReport(r) })
+if (!afar) installPerfCollector({ panels: () => panels, kindOf: id => (slots.get(id)?.kind ?? 'shell') === 'shell' ? 'shell' : 'agent', send: r => window.tether.perfReport(r) })
 /** The push (first load) and the boot pull (a page reloaded after the last push) can both deliver the same state: handle it once. */
 function acceptConnection(state: ConnectionState): void {
   if (connection && connection.connected === state.connected && (!state.connected || connection.pid === state.pid)) return

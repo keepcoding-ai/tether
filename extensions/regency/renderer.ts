@@ -45,6 +45,7 @@ import { RegencyPane, type RegencyHost, type TreeQuery } from './renderer/pane.t
 import { regencyTab } from './renderer/tab.ts'
 import { targetOf } from './renderer/columns.ts'
 import { TreePublisher } from './renderer/publish.ts'
+import { isAfar } from '../../app/renderer/afar.ts'
 import { remoteActs, remoteShots } from './renderer/remote-acts.ts'
 import { TREE_REQ, type PublishAnswer } from './publish-rules.ts'
 
@@ -204,7 +205,8 @@ export function activate(ui: TetherUi): Disposable[] {
   /** The entry goes to tetherd for a remote screen (RR3 3.2): every source event marks it, the publisher debounces and dedups. */
   const publisher = new TreePublisher({
     // At activation the app's desks do not exist yet and `ui.desks.tree()` throws: nothing to publish until the first tree change.
-    read: () => { try { ui.desks.tree() } catch { return undefined } return inputOf([]) },
+    // The published tree is the PC's (its desks, its open app): a screen afar has nothing to publish.
+    read: () => { if (isAfar()) return undefined; try { ui.desks.tree() } catch { return undefined } return inputOf([]) },
     send: args => ui.daemon.request<PublishAnswer>(TREE_REQ.publish, args),
   })
   const schedule = (): void => {

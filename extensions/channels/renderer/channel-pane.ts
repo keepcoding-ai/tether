@@ -14,6 +14,7 @@ import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import type { ChannelFrame, ChannelHost, ChannelTabApi, ChatShape, ChatWords, HostBar, HostBarOptions, HostDisposable, OfflineRetry } from './host.ts'
 import { BATCH_ICON, PICK_TIP, batchActions, idleBatchActions, clickGesture, doneText, keyGesture, openTip, zoneOf, failureText, removeBatchDialog, selectedLabel, undoPlan, type BatchAct, type BatchFailure, type BatchMember } from './batch-rules.ts'
 import { rowBarEntries, rowById } from '../../../app/renderer/row-bar-rules.ts'
+import { personIsHere } from '../../../app/renderer/afar.ts'
 import { MemberBars, type MemberBarRow } from './member-bars.ts'
 import { MEMBER_ACT_OF_ROW, MEMBER_SURFACE_ID, MEMBER_SURFACE_LABEL, memberSurface } from './member-menu.ts'
 import { PANE_BAR_SURFACE, PANE_BAR_SURFACE_ID, PANE_BAR_SURFACE_LABEL } from './pane-bar-surface.ts'
@@ -1083,7 +1084,7 @@ export function createChannelViews(host: ChannelHost) {
       if (!this.loaded || this.disposed || !this.visible()) return
       // The filtered conversation is not the end: what is not drawn must not be taken as seen.
       if (this.find.isFiltering()) return
-      if (!document.hasFocus() || document.visibilityState !== 'visible') return
+      if (!document.hasFocus() || document.visibilityState !== 'visible' || !personIsHere()) return
       const asks = marks.asksOf(this.channelId)
       if (this.stick) {
         // The end is seen only as far as nothing of the tether covers it (the docked quick view, a modal): view-model.ts seenUpTo.

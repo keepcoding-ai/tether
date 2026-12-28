@@ -3,12 +3,15 @@
 // `wake-desk { ask, desk, spare }`, `close-pane { ask, pane }` for `agents close` of a pane with no process, `move-pane { ask, pane, from, desk }` for `agents move`, `create-agent-desk { ask, agent }` for `agents give-desk` and `desks create`, `rename-desk { ask, desk, name }`, `close-desk { ask, desk }`); this does it as "Hibernar guia" / "Hibernar mesa" / waking a desk do, with no dialog and
 // nothing brought forward, and answers with the request `hibernated { ask, state, panes? }`. The daemon already checked the
 // ownership and chose what to spare.
+import { isAfar } from '../../../app/renderer/afar.ts'
 import type { TetherUi } from '../../../app/renderer/ext-api.ts'
 import type { HueName } from '../../../app/shared/palette.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import { CLOSE_DESK_EVENT, CLOSE_PANE_EVENT, CREATE_AGENT_DESK_EVENT, HIBERNATE_DESK_EVENT, HIBERNATE_EVENT, HIBERNATED_REQUEST, LABEL_PANE_EVENT, MOVE_PANE_EVENT, RENAME_DESK_EVENT, SUSPEND_EVENT, WAKE_DESK_EVENT, type CloseDeskEvent, type ClosePaneEvent, type CreateAgentDeskEvent, type DeskSleepEvent, type HibernatedArgs, type HibernateEvent, type LabelPaneEvent, type MovePaneEvent, type RenameDeskEvent, type SuspendEvent } from '../sleep-names.ts'
 
 export function sleepBridge(ui: TetherUi): IDisposable[] {
+  // tetherd asks the app, the one screen that owns the desks: a screen afar hears the same events and must not answer them.
+  if (isAfar()) return []
   const answer = (ask: string, what: string, work: () => Promise<{ state: string; panes?: string[]; desk?: string }>): void => {
     void work()
       .then((r) => ui.daemon.request(HIBERNATED_REQUEST, { ask, state: r.state, ...(r.panes ? { panes: r.panes } : {}), ...(r.desk ? { desk: r.desk } : {}) } satisfies HibernatedArgs))

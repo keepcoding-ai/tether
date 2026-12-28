@@ -15,6 +15,7 @@ const NOTE = 'extensions/note/renderer.ts'
 const MAIN = 'app/renderer/main.ts'
 /** Types with nothing to lose. A type enters here only after its content was checked. */
 const NOTHING_TO_LOSE = [
+  `${MAIN} afarPaneLayout`, // the stand-in of a pane that cannot open away from the PC: its title and a sentence
   `${MAIN} extensionsLayout`,
   `${MAIN} t`, // the stand-in of a disabled extension's type
   `${MAIN} terminalLayout`,

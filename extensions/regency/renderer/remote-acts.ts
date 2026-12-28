@@ -8,8 +8,9 @@
 //
 // Everything is checked again here against the app's own state, fresher than tetherd's map: the desk, the pane in that
 // desk, the session that is closed, the agent that is alive. Refusals by the stable codes of src/remote/app-acts.ts.
+import { isAfar } from '../../../app/renderer/afar.ts'
 import type { TetherUi } from '../../../app/renderer/ext-api.ts'
-import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
+import { toDisposable, type IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import type { OwnerBoard } from '../../for-agents/renderer/owner-board.ts'
 import type { Ownership } from '../../for-agents/rules.ts'
 import {
@@ -228,6 +229,7 @@ export function remoteActRunner(ui: RemoteActsUi, deps: RemoteActsDeps): (a: App
  * is never logged.
  */
 export function remoteShots(ui: Pick<RemoteActsUi, 'desks' | 'daemon'>, deps: { shot(paneId: string, person: boolean): Promise<{ ok: true; jpeg: string } | { ok: false; why: string }>; now?: () => number; log?: (m: string) => void }): IDisposable {
+  if (isAfar()) return toDisposable(() => {}) // the browser's tabs are the PC's
   const now = deps.now ?? Date.now
   const log = deps.log ?? (m => console.warn(m))
   const inDesk = (deskId: string, paneId: string): boolean =>
@@ -259,6 +261,7 @@ export function remoteShots(ui: Pick<RemoteActsUi, 'desks' | 'daemon'>, deps: { 
 
 /** Hears tetherd's acts: claims each one while it may still be claimed, does it, answers, and tells the person. */
 export function remoteActs(ui: RemoteActsUi, deps: RemoteActsDeps): IDisposable {
+  if (isAfar()) return toDisposable(() => {}) // the acts are done where the desks are: a screen afar would claim them first
   const run = remoteActRunner(ui, deps)
   const now = deps.now ?? Date.now
   const log = deps.log ?? (m => console.warn(m))

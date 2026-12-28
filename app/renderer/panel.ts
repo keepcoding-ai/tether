@@ -224,6 +224,8 @@ const UNKNOWN: OverlaySpec = {
 }
 
 export interface PanelHost {
+  /** The terminals are only observed here (afar.ts): attached with `observe`, drawn at the pty's own size, which this screen never sets. */
+  observes?: boolean
   getSlot(slotId: string): SlotState | undefined
   /** What a pane without a slot says when the sync brought it and its slot waits (waiting-pane.ts); undefined: the slot is unknown. */
   waitingOf?(slotId: string): OverlaySpec | undefined
@@ -1207,6 +1209,7 @@ export class TerminalPanel implements IContentRenderer {
     const term = this.term
     if (!term || !this.termHost.isConnected || this.termHost.clientHeight === 0) return
     if (!this.inView || this.awaitingShown) return // out of view it keeps its grid; shown, it waits for PANE_SHOWN_MARK
+    if (this.host.observes) return // the pty's size is the PC's: the xterm keeps it (ptyResized), whatever its box
     const grid = this.measure(term)
     if (!grid) return
     this.measured = true
@@ -1218,7 +1221,7 @@ export class TerminalPanel implements IContentRenderer {
       // one row less, then the real one, makes the pty signal it (the same size signals nothing) and it redraws.
       this.rebuilt = false
       this.lastSize = { cols, rows }
-      void window.tether.request({ t: 'resize', slotId: this.slotId, cols, rows: rows > 1 ? rows - 1 : rows + 1 })
+      this.sendSize({ cols, rows: rows > 1 ? rows - 1 : rows + 1 })
       if (this.redrawTimer) clearTimeout(this.redrawTimer) // rebuilt again within a gap: one gap, from now
       this.redrawTimer = setTimeout(() => this.endRedraw(), REDRAW_GAP_MS)
       return
@@ -1227,7 +1230,20 @@ export class TerminalPanel implements IContentRenderer {
     if (!this.forceResize && cols === this.lastSize.cols && rows === this.lastSize.rows) return
     this.forceResize = false
     this.lastSize = { cols, rows }
-    void window.tether.request({ t: 'resize', slotId: this.slotId, cols, rows })
+    this.sendSize({ cols, rows })
+  }
+
+  /** The one way a size reaches the pty; none from a screen that only observes it. */
+  private sendSize(size: { cols: number; rows: number }): void {
+    if (this.host.observes) return
+    void window.tether.request({ t: 'resize', slotId: this.slotId, ...size })
+  }
+
+  /** The pty of a slot this screen observes changed size (tetherd's `resized`): the xterm draws at it. */
+  ptyResized(cols: number, rows: number): void {
+    if (!this.host.observes || cols <= 0 || rows <= 0) return
+    this.lastSize = { cols, rows }
+    if (this.term && (this.term.cols !== cols || this.term.rows !== rows)) this.term.resize(cols, rows)
   }
 
   /** The redraw's gap ended (or the pane goes): the pty takes the size measured now, or the last one sent out of view. */
@@ -1239,7 +1255,7 @@ export class TerminalPanel implements IContentRenderer {
     if (!this.disposed) this.applyFit()
     if (!this.forceResize || !this.slotId) return // applyFit sent the measured size
     this.forceResize = false
-    void window.tether.request({ t: 'resize', slotId: this.slotId, ...this.lastSize })
+    this.sendSize(this.lastSize)
   }
 
   /** Whether the terminal is lent to the peek card right now. */
@@ -1290,7 +1306,8 @@ export class TerminalPanel implements IContentRenderer {
     if (!term) return Promise.resolve()
     const gen = this.gen
     // Measured: the pane's size goes with the attach. Not yet: no size, and tetherd leaves the pty as it is (answering its size).
-    const size = this.measured ? { cols: term.cols, rows: term.rows } : {}
+    // A screen that observes never gives one: the pty stays at the size of whoever is looking at it.
+    const size = this.host.observes ? { observe: true } : this.measured ? { cols: term.cols, rows: term.rows } : {}
     if (this.measured) this.lastSize = { cols: term.cols, rows: term.rows }
     this.visibility?.resend() // the main forgets visibility on a reload or reconnect: it must know before the attach
     this.attaching = window.tether.request({ t: 'attach', slotId: this.slotId, ...size }).then(reply => {
