@@ -17,6 +17,8 @@
 // <out>/prova.log. It builds the app only when app/dist is old. `--hidden`: no window; it asks the soul what she has on Wednesday, prints
 // the answer and how long it took, holds the one of show-soul.mjs against its memory (the dentist), takes photos and ends (it leaves
 // with 1 when something failed).
+// `--off-screen`: the real window and its way out, away from every monitor and with no focus: it checks how the window was kept from
+// sight and how it was shown, closes it after 2 s and ends.
 // `--soul-up` is the program that brings the soul up. It prints one JSON object per line: {soul:{id,name},files}, then, after "go" on
 // its stdin, {ready}, {left}, {stall} and {why}; it ends the soul and leaves when its stdin closes.
 //
@@ -49,6 +51,7 @@ const { values: args } = parseArgs({
     'no-build': { type: 'boolean', default: false },
     show: { type: 'boolean', default: false },
     hidden: { type: 'boolean', default: false },
+    'off-screen': { type: 'boolean', default: false },
     'made-up': { type: 'boolean', default: false },
     'soul-up': { type: 'string' },
   },
@@ -56,8 +59,8 @@ const { values: args } = parseArgs({
 /** `--show` with a real soul, which another program brings up. */
 const real = args.show && !args['made-up']
 const soulArg = real ? args['soul-up'] ?? 'C:/atrium/.tmp/chat-talk-158/show-soul.mjs' : args.soul ?? (args.show ? 'C:/atrium/.tmp/wt/sould-chat-rule/tests/agents/made-up-soul.mjs' : undefined)
-if (!soulArg || ((args.hidden || args['made-up']) && !args.show) || (real ? args.soul : args['soul-up']) !== undefined) {
-  console.error('usage: node test/flights/chat-rule.ts --soul <made-up-soul.mjs> [--out <folder>] [--no-build]\n       node test/flights/chat-rule.ts --show [--hidden] [--soul-up <show-soul.mjs>] [--out <folder>]\n       node test/flights/chat-rule.ts --show --made-up [--hidden] [--soul <made-up-soul.mjs>] [--out <folder>]')
+if (!soulArg || (args['off-screen'] && (!real || args.hidden)) || ((args.hidden || args['made-up']) && !args.show) || (real ? args.soul : args['soul-up']) !== undefined) {
+  console.error('usage: node test/flights/chat-rule.ts --soul <made-up-soul.mjs> [--out <folder>] [--no-build]\n       node test/flights/chat-rule.ts --show [--hidden | --off-screen] [--soul-up <show-soul.mjs>] [--out <folder>]\n       node test/flights/chat-rule.ts --show --made-up [--hidden] [--soul <made-up-soul.mjs>] [--out <folder>]')
   process.exit(2)
 }
 if (args.show && !existsSync(soulArg)) {
@@ -304,6 +307,7 @@ const cleanup = (): Promise<void> => ending ??= (async () => {
     for (const p of await findProcesses({ name, cmdIncludes: needle }).catch(() => [])) { left.push(`${p.name} ${p.pid}`); await killOwned(p, { tree: true }).catch(() => undefined) }
   }
   for (const pid of seenPids) if (pidAlive(pid)) left.push(`pid ${pid} alive`)
+  if (args['off-screen'] && left.length > 0) failed++
   if (args.show) console.log(left.length === 0 ? 'Encerrada: nada ficou rodando.' : `Isto tinha ficado rodando, e foi encerrado agora: ${left.join(', ')}`)
   else check(left.length === 0, `processes left: ${left.join(', ') || 'none'}`)
 })()
@@ -469,6 +473,12 @@ const windows = globalThis.__unseen = new Set()
 app.on('browser-window-created', (_event, w) => {
   if (globalThis.__shown) return
   windows.add(w)
+  // Electron tells neither of these back: what was last asked is kept.
+  const told = w.__told = {}
+  for (const name of ['setIgnoreMouseEvents', 'setSkipTaskbar']) {
+    const own = w[name]
+    w[name] = value => { told[name] = value; own.call(w, value) }
+  }
   w.once('closed', () => windows.delete(w))
   w.setOpacity(0)
   w.setIgnoreMouseEvents(true)
@@ -479,8 +489,8 @@ const show = Notification.prototype.show
 Notification.prototype.show = function () { if (globalThis.__shown) show.call(this) }
 `
 
-/** Puts on the screen the window that UNSEEN kept away from it. */
-const reveal = (): Promise<void> => app!.evaluate(({ BrowserWindow }) => {
+/** Shows the window that UNSEEN kept from sight; with `--off-screen`, where it is and without the focus. */
+const reveal = (): Promise<void> => app!.evaluate(({ BrowserWindow }, offScreen) => {
   const kept = globalThis as unknown as { __shown?: boolean; __unseen: Set<Electron.BrowserWindow> }
   kept.__shown = true
   for (const w of kept.__unseen) {
@@ -491,9 +501,49 @@ const reveal = (): Promise<void> => app!.evaluate(({ BrowserWindow }) => {
     w.webContents.setBackgroundThrottling(true)
   }
   const main = BrowserWindow.getAllWindows()[0]!
+  if (offScreen) return main.showInactive()
   main.show()
   main.focus()
-})
+}, args['off-screen'])
+
+/** `--off-screen`: the window as the person would have it, but beyond every monitor; then it is closed as she would close it. */
+async function revealOffScreen(page: Page): Promise<void> {
+  const state = () => app!.evaluate(({ BrowserWindow, screen }) => {
+    const w = BrowserWindow.getAllWindows()[0]! as Electron.BrowserWindow & { __told?: { setIgnoreMouseEvents?: boolean; setSkipTaskbar?: boolean } }
+    const b = w.getBounds()
+    const away = screen.getAllDisplays().every(({ bounds: d }) => b.x >= d.x + d.width || b.x + b.width <= d.x || b.y >= d.y + d.height || b.y + b.height <= d.y)
+    return { away, bounds: b, opacity: w.getOpacity(), visible: w.isVisible(), focused: w.isFocused(), ignoresMouse: w.__told?.setIgnoreMouseEvents, skipsTaskbar: w.__told?.setSkipTaskbar }
+  })
+  const held = (ok: boolean, what: string): void => { if (check(ok, what)) console.log(`Certo: ${what}`) }
+  await app!.evaluate(({ BrowserWindow, screen }) => {
+    const displays = screen.getAllDisplays()
+    const right = Math.max(...displays.map(d => d.bounds.x + d.bounds.width))
+    BrowserWindow.getAllWindows()[0]!.setPosition(right + displays.reduce((sum, d) => sum + d.bounds.width, 0), 0)
+  })
+  await sleep(1000) // Windows has had time to pull it back
+  const before = await state()
+  note(`before the reveal: ${JSON.stringify(before)}`)
+  if (!before.away) {
+    check(false, `o Windows trouxe a janela para dentro de um monitor (${JSON.stringify(before.bounds)}): encerro sem revelar`)
+    return
+  }
+  held(before.opacity === 0, `antes, a opacidade é 0 (lida: ${before.opacity})`)
+  held(before.ignoresMouse === true, 'antes, a janela ignora o mouse (o Electron não deixa ler: é o último pedido feito)')
+  await reveal()
+  const after = await state()
+  note(`after the reveal: ${JSON.stringify(after)}`)
+  held(after.away, `depois, a janela continua fora dos monitores (${JSON.stringify(after.bounds)})`)
+  held(after.visible, 'depois, a janela está visível')
+  held(after.opacity === 1, `depois, a opacidade é 1 (lida: ${after.opacity})`)
+  held(!after.focused, 'depois, a janela não tomou o foco')
+  held(after.ignoresMouse === false, 'depois, a janela aceita o mouse (último pedido feito)')
+  held(after.skipsTaskbar === false, 'depois, a janela está na barra de tarefas (último pedido feito)')
+  if (after.away) await sleep(2000)
+  const closed = windowClosed(page).then(() => true)
+  await app!.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0]!.close() }).catch(() => {}) // the app may leave before it answers
+  held(await Promise.race([closed, sleep(60_000).then(() => false)]), 'a janela fechou')
+  held(app === undefined, 'o app saiu sozinho')
+}
 
 /** What the guide says in #comece-aqui, a speech for each. `folder`: where the two examples are. */
 const guideSays = (soul: string, folder: string): { text: string; files?: boolean }[] => [
@@ -601,6 +651,7 @@ async function showReal(page: Page, ask: Ask, soul: { id: string; name: string; 
   if (up!.code !== undefined) fell()
   else up!.onExit = fell
 
+  if (args['off-screen']) return revealOffScreen(page)
   if (!args.hidden) {
     await reveal()
     console.log('Pronto: a janela está na tela.')
