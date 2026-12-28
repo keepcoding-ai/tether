@@ -66,6 +66,7 @@ export class House {
   private readonly below: Owned[] = []
   private ports = { pc: 0, afar: 0 }
   private browser: Browser | undefined
+  private daemon: Owned | undefined
   /** The test's own connection to the house's tetherd. */
   client!: DaemonClient
 
@@ -90,10 +91,7 @@ export class House {
     writeFileSync(join(this.home, 'notes', 'plano.md'), '# Plano da semana\n\n- [x] Medir a sala\n- [ ] Comprar a tinta\n')
     const issue = seedIssue(this.home, 1, 'Pintar a sala', 'doing', ['casa'])
 
-    await this.spawn([daemonMain], 'tetherd')
-    for (let i = 0; ; i++) {
-      try { this.client = await DaemonClient.open(this.pipe, 'test', { home: this.home }); break } catch (e) { if (i > 150) throw e; await sleep(200) }
-    }
+    await this.startDaemon()
     const hook = (file: string): string[] => ['--import', pathToFileURL(resolve(root, 'test', file)).href]
     const host = await this.spawn([...hook('svg-hook.mjs'), ...hook('e2e/afar/node-hook.mjs'), HOST, web], 'host', true)
     let said = ''
@@ -124,6 +122,32 @@ export class House {
   /** How many of each forbidden thing the afar pages sent, by type (the pc's are never counted). */
   async refused(): Promise<Record<string, number>> {
     return await (await fetch(`http://localhost:${this.ports.afar}/afar/refused`)).json() as Record<string, number>
+  }
+
+  /** How many `start`, `create`, `restart`, `stop`, `forget` and `object-set` the afar pages sent, by type (the refused are not here). */
+  async asked(): Promise<Record<string, number>> {
+    return await (await fetch(`http://localhost:${this.ports.afar}/afar/asked`)).json() as Record<string, number>
+  }
+
+  /** Leaves a shell as an older app did: ended, with no `want` on disk. It restarts the house's tetherd: no page may be open. */
+  async endAsLegacy(slotId: string): Promise<void> {
+    const file = join(this.home, 'slots', `${slotId}.json`)
+    this.client.input(slotId, 'exit\r')
+    await untilTrue('the shell to end', async () => json(file)?.endedAt !== undefined, 30_000)
+    this.client.close()
+    await killOwned(this.daemon!, { tree: true })
+    const meta = json(file)
+    delete meta.want
+    writeFileSync(file, JSON.stringify(meta))
+    await this.startDaemon()
+  }
+
+  private async startDaemon(): Promise<void> {
+    await this.spawn([daemonMain], 'tetherd')
+    this.daemon = this.owned.at(-1)
+    for (let i = 0; ; i++) {
+      try { this.client = await DaemonClient.open(this.pipe, 'test', { home: this.home }); return } catch (e) { if (i > 150) throw e; await sleep(200) }
+    }
   }
 
   desksFile(): any { return json(join(this.home, 'desks.json')) }
