@@ -41,8 +41,8 @@ import { CardStore } from '../users/card.ts'
 import { cardRequests } from '../users/requests.ts'
 import { FunctionRegistry } from '../functions/registry.ts'
 
-/** Where the owner of a pane or a desk is written (extensions/for-agents/rules.ts OBJECT_KEYS). */
-const OWNERSHIP = { ext: 'for-agents', key: 'owner' }
+/** Where the owner of a pane or a desk is written, and the name of a being that owns (extensions/for-agents/rules.ts OBJECT_KEYS). */
+const OWNERSHIP = { ext: 'for-agents', key: 'owner', being: 'being' }
 
 export interface DoorHostOptions {
   log: (msg: string) => void
@@ -160,10 +160,21 @@ export class DoorHost implements DoorSeams {
     registry.onDidChange(({ type, being }) => {
       if (type === 'reach') this.mcp.toolsChanged((slotId) => this.isolatedIn(slotId) === being.id)
       if (type === 'reach' || type === 'removed') this.limitsMayChange(true)
+      if (type === 'identity') this.ownerRenamed(being.id)
       if (type !== 'removed') return
       this.ask?.forgotten(being.id)
       void this.cards?.drop(being.id)
       this.objects.dropPane(being.id).catch((e: unknown) => this.log(`objects: ${(e as Error).message}`))
+    })
+  }
+
+  /** A being goes by another name: the mark the app names it by, and the panes that say whose limit they have, follow it. */
+  private ownerRenamed(id: string): void {
+    this.reach.outside(() => {
+      const name = this.users.get(id)?.identity.name
+      const marks = this.objects.apiFor(OWNERSHIP.ext, this.coreOwn)
+      if (name !== undefined && marks.get('pane', id, OWNERSHIP.being) !== undefined) marks.set('pane', id, OWNERSHIP.being, { name }).catch((e: unknown) => this.log(`objects: ${(e as Error).message}`))
+      for (const s of this.portRef?.list() ?? []) if (s.limited?.owner === id) this.portRef?.broadcastState(s.slotId)
     })
   }
 

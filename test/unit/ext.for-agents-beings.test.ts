@@ -10,6 +10,8 @@ import { DisposableStore } from '../../app/shared/vscode-lifecycle.ts'
 import { terminalConductor } from '../../extensions/conductor-terminal/conductor.ts'
 import { conductorRegistry } from '../../extensions/for-agents/conductor-api.ts'
 import { wire, type ForAgentsDaemon } from '../../extensions/for-agents/daemon.ts'
+import { ownerName } from '../../extensions/for-agents/daemon/owner.ts'
+import { beingName } from '../../extensions/for-agents/renderer/owner-name.ts'
 import type { Frozen, LastAct, Ownership } from '../../extensions/for-agents/rules.ts'
 import { CLOSE_DESK_EVENT, CREATE_AGENT_DESK_EVENT, HIBERNATED_REQUEST, HIBERNATE_EVENT, MOVE_PANE_EVENT, RENAME_DESK_EVENT, SUSPEND_EVENT, type CreateAgentDeskEvent, type RenameDeskEvent } from '../../extensions/for-agents/sleep-names.ts'
 import { ASK_ANSWER_REQUEST } from '../../app/shared/ask-rules.ts'
@@ -173,6 +175,24 @@ describe('for-agents: a being owns desks and opens panes in them', () => {
     assert.deepEqual(toldTo(ana), [])
   })
 
+  test('the name shown of a being that owns is the one it has now: given by the person before any verb, over a mark that says the id, and after it changes', async () => {
+    const id = ana.slotId
+    const { objects } = door.apiFor('for-agents', own)
+    const shown = (): string | undefined => beingName({ objects } as unknown as Parameters<typeof beingName>[0], id)
+    const call = (name: string): Promise<boolean> => door.beings!.registry.setIdentity(id, { type: 'soul', id: 'aninha', name }, () => false)
+    const give = (since: string): Promise<void> => objects.set('desk', 'p1', 'owner', { owner: id, since, givenBy: 'user' })
+    await call('Aninha')
+    await give('T1')
+    await until('the mark has its name', () => shown() === 'Aninha')
+    await objects.set('pane', id, 'being', { name: id })
+    assert.equal(shown(), undefined, 'the id is not a name')
+    await give('T2')
+    await until('the old mark is put right', () => shown() === 'Aninha')
+    await call('Ana Maria')
+    await until('the mark follows the new name', () => shown() === 'Ana Maria')
+    assert.equal(ownerName(door.apiFor('for-agents', own), id), 'Ana Maria')
+  })
+
   test('for-agents.give by a being, as a command of the app: given as the person gives, signed and told in its name; her own gesture says her; a call that is over gives nothing', async () => {
     const app = appSideOn(door, 7)
     const caio = await beingInApp(door, app, 'Caio')
@@ -204,7 +224,7 @@ describe('for-agents: a being owns desks and opens panes in them', () => {
     await addSlot('pp1', 'shell', 'p1')
     const box = await caio.opensBox()
     const give = () => app.request({ t: 'ext-request', ext: 'for-agents', name: 'give', args: { kind: 'pane', id: 'pp1', to: bia.slotId }, call: box.call })
-    await give()
+    await give('T2')
     assert.equal(forAgents.store.paneFacts('pp1').owner?.givenBy, caio.id)
     await box.settle()
     await assert.rejects(give(), { code: 'door-denied' })

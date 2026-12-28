@@ -647,7 +647,8 @@ async function flight(): Promise<void> {
       const limited = async (): Promise<unknown> => (await client!.request({ t: 'list' })).slots!.find(s => s.slotId === slotId)?.limited
       await giveDesk(being.id)
       await until('the limit in the state of the pane', 20_000, limited)
-      await sign.filter({ hasText: 'limitada' }).waitFor()
+      // Who limits it is named in the text itself, by the name it has as a user.
+      await sign.filter({ hasText: `${SOUL_NAME} pela mesa · limitada` }).waitFor()
       const why = limitReason({ by: 'desk', owner: being.id, name: SOUL_NAME })
       const tip = await sign.getAttribute('title') ?? ''
       check(tip.endsWith(why), `the header says "${await sign.locator('.tx').innerText()}", with the tip "${tip}"`)

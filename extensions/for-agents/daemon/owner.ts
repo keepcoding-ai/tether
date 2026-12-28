@@ -1,6 +1,7 @@
 // An owner as the daemon asks about it: is it there to be told, and what is it called. An agent of a pane is there while its slot
 // is live. A being (an agent living outside the tether) has no slot: while it is registered it is always there, because what is
-// delivered to it is stored for it; its name is the mark on the pane object of its id (rules.ts `BeingMark`).
+// delivered to it is stored for it; its name is the mark on the pane object of its id (rules.ts `BeingMark`), kept as
+// the one it has as a user of the tether (`markBeing`; the core renews it when the being changes it).
 import { slotIsLive, slotTitle } from '../../../app/shared/agent-info.ts'
 import { isBeingId } from '../../../src/daemon/beings/id.ts'
 import type { TetherDaemon } from '../../../src/daemon/ext-api.ts'
@@ -27,8 +28,13 @@ export function signature(api: Pick<TetherDaemon, 'slots' | 'objects'>, store: P
   return being ? `${being.name}, na guia ${ownerName(api, id)}` : ownerName(api, id)
 }
 
-/** Keeps the being's mark. With no `name`, only makes sure there is one, so the being's end is heard for every owner. */
-export async function markBeing(api: Pick<TetherDaemon, 'objects'>, id: OwnerId, name?: string): Promise<void> {
-  if (name === undefined && api.objects.get('pane', id, OBJECT_KEYS.being) !== undefined) return
+/**
+ * Keeps the being's mark, with the name it has now (`name`: when the users do not say). There is always one, so the being's end is
+ * heard for every owner; the id in it stands for no name.
+ */
+export async function markBeing(api: Pick<TetherDaemon, 'objects'> & Partial<Pick<TetherDaemon, 'users' | 'reach'>>, id: OwnerId, name?: string): Promise<void> {
+  name = api.reach?.outside(() => api.users?.get(id)?.identity.name) ?? name
+  const had = api.objects.get<BeingMark>('pane', id, OBJECT_KEYS.being)
+  if (had !== undefined && (name === undefined || had.name === name)) return
   await api.objects.set('pane', id, OBJECT_KEYS.being, { name: name ?? id } satisfies BeingMark)
 }
