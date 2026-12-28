@@ -10,7 +10,7 @@
 // `--soul` is the sould's tests/agents/made-up-soul.mjs, of a checkout that has its dependencies.
 // `--no-build` uses the app/dist that is there, and refuses one older than the last commit that touched app/, extensions/ or src/.
 //
-//   node test/flights/chat-rule.ts --show [--hidden] [--soul-up <show-soul.mjs>] [--out <folder>]
+//   node test/flights/chat-rule.ts --show [--hidden] [--soul-up <show-soul.mjs>] [--from <prepared folder>] [--out <folder>]
 // For the person to try by herself, with a REAL soul: the same house, in a window that only shows once all is ready, with a room where a
 // being of the proof says what to try, a room of hers, a room of the soul and a desk given to it. It stays up until she closes the
 // window, or this program is interrupted or left with no parent. What it says on the terminal is for who runs it; the rest goes to
@@ -21,6 +21,8 @@
 // sight and how it was shown, closes it after 2 s and ends.
 // `--soul-up` is the program that brings the soul up. It prints one JSON object per line: {soul:{id,name},files}, then, after "go" on
 // its stdin, {ready}, {left}, {stall} and {why}; it ends the soul and leaves when its stdin closes.
+// `--from` is the prepared folder the soul comes from, handed to that program. With neither option it is the one of
+// chat-talk-158/scenario/prepared; with `--soul-up` alone, none is handed over.
 //
 //   node test/flights/chat-rule.ts --show --made-up [--hidden] [--soul <made-up-soul.mjs>] [--out <folder>]
 // The same with the made-up soul, which spends no model: what to try is told on the terminal.
@@ -54,17 +56,24 @@ const { values: args } = parseArgs({
     'off-screen': { type: 'boolean', default: false },
     'made-up': { type: 'boolean', default: false },
     'soul-up': { type: 'string' },
+    from: { type: 'string' },
   },
 })
 /** `--show` with a real soul, which another program brings up. */
 const real = args.show && !args['made-up']
 const soulArg = real ? args['soul-up'] ?? 'C:/atrium/.tmp/chat-talk-158/show-soul.mjs' : args.soul ?? (args.show ? 'C:/atrium/.tmp/wt/sould-chat-rule/tests/agents/made-up-soul.mjs' : undefined)
-if (!soulArg || (args['off-screen'] && (!real || args.hidden)) || ((args.hidden || args['made-up']) && !args.show) || (real ? args.soul : args['soul-up']) !== undefined) {
-  console.error('usage: node test/flights/chat-rule.ts --soul <made-up-soul.mjs> [--out <folder>] [--no-build]\n       node test/flights/chat-rule.ts --show [--hidden | --off-screen] [--soul-up <show-soul.mjs>] [--out <folder>]\n       node test/flights/chat-rule.ts --show --made-up [--hidden] [--soul <made-up-soul.mjs>] [--out <folder>]')
+/** The prepared folder the soul comes from. A program given by `--soul-up` may not know the option: it only gets one that was asked for. */
+const soulFrom = args.from ?? (real && args['soul-up'] === undefined ? 'C:/atrium/.tmp/chat-talk-158/scenario/prepared' : undefined)
+if (!soulArg || (args.from !== undefined && !real) || (args['off-screen'] && (!real || args.hidden)) || ((args.hidden || args['made-up']) && !args.show) || (real ? args.soul : args['soul-up']) !== undefined) {
+  console.error('usage: node test/flights/chat-rule.ts --soul <made-up-soul.mjs> [--out <folder>] [--no-build]\n       node test/flights/chat-rule.ts --show [--hidden | --off-screen] [--soul-up <show-soul.mjs>] [--from <prepared folder>] [--out <folder>]\n       node test/flights/chat-rule.ts --show --made-up [--hidden] [--soul <made-up-soul.mjs>] [--out <folder>]')
   process.exit(2)
 }
 if (args.show && !existsSync(soulArg)) {
   console.error(real ? `Não achei o programa que sobe o soul em ${resolve(soulArg)}. Diga onde ele está com --soul-up <arquivo>.` : `Não achei o soul de mentira em ${resolve(soulArg)}. Diga onde ele está com --soul <made-up-soul.mjs>.`)
+  process.exit(2)
+}
+if (soulFrom !== undefined && !statSync(soulFrom, { throwIfNoEntry: false })?.isDirectory()) {
+  console.error(`Falta a pasta preparada do soul: ${resolve(soulFrom)}. Prepare-a antes, ou diga onde ela está com --from <pasta>. Nada foi iniciado.`)
   process.exit(2)
 }
 // Nothing of the tether or of the agent this may be run from reaches what is started here.
@@ -187,7 +196,7 @@ let up: Up | undefined
 
 /** Starts it and answers who the soul is: its memory is there, and it is not connected yet. */
 async function startUp(home: string, keyPath: string, beingId: string): Promise<{ id: string; name: string; files: string }> {
-  const child = spawn(process.execPath, [soulPath, '--endpoint', join(home, 'beings', 'endpoint.json'), '--key', keyPath, '--tether-id', beingId, '--out', upOut, '--max-calls', String(MAX_CALLS), '--minutes', '180'],
+  const child = spawn(process.execPath, [soulPath, '--endpoint', join(home, 'beings', 'endpoint.json'), '--key', keyPath, '--tether-id', beingId, '--out', upOut, '--max-calls', String(MAX_CALLS), '--minutes', '180', ...(soulFrom !== undefined ? ['--from', resolve(soulFrom)] : [])],
     { cwd: dirname(soulPath), env: { ...process.env }, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
   const run: Up = up = { child, said: {} }
   child.stdin!.on('error', () => {}) // it left: its exit says so
