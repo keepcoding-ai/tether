@@ -14,6 +14,7 @@ import { toDisposable, type IDisposable } from '../../../app/shared/vscode-lifec
 import { fillKeyFile, prepareKeyFile } from '../pipe-key.ts'
 import { checkedHome, homeLimits, homeRefusal, usableHome, type HomeLimits } from './home.ts'
 import { BEING_ID_PREFIX, BEING_SLUG_MAX, isBeingId } from './id.ts'
+import { readIdentity, type Identity } from '../users/identity.ts'
 
 /** `desks`: its own desks and the panes in them, or every one there is. `house`: the tether itself (the kind `house` of reach.ts). */
 export interface BeingReach { desks: 'own' | 'all'; house: 'no' | 'yes' }
@@ -38,6 +39,8 @@ export interface Being {
   reach: BeingReach
   /** The folder it attaches files from, besides those of its panes (home.ts); links resolved. Changed by whoever changes the reach. */
   home?: string
+  /** Who it said it is when it connected (server.ts); it holds while the being is away. Absent: it never said. */
+  identity?: Identity
 }
 
 export interface IssuedKey {
@@ -46,7 +49,7 @@ export interface IssuedKey {
   keyPath: string
 }
 
-export type BeingChange = { type: 'added' | 'renewed' | 'removed' | 'reach' | 'home'; being: Being }
+export type BeingChange = { type: 'added' | 'renewed' | 'removed' | 'reach' | 'home' | 'identity'; being: Being }
 
 const NAME_MAX = 80
 
@@ -96,18 +99,19 @@ function parse(text: string, limits: HomeLimits): Stored | string {
   if (!Array.isArray(beings)) return 'falta a lista de seres'
   const found = new Map<string, Being>()
   for (const entry of beings as unknown[]) {
-    const { id, name, sha256, createdAt, reach, home } = (entry ?? {}) as Record<string, unknown>
+    const { id, name, sha256, createdAt, reach, home, identity } = (entry ?? {}) as Record<string, unknown>
     if (typeof id !== 'string' || !isBeingId(id) || found.has(id) || typeof name !== 'string'
       || typeof sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(sha256) || typeof createdAt !== 'string') {
       return 'há um registro de ser inválido'
     }
-    // A home that could not be set is none.
-    found.set(id, { id, name, sha256, createdAt, reach: parseReach(reach), ...(homeRefusal(home, limits) === undefined ? { home: home as string } : {}) })
+    const who = readIdentity(identity)
+    // A home that could not be set is none, and so is an identity that could not be declared.
+    found.set(id, { id, name, sha256, createdAt, reach: parseReach(reach), ...(homeRefusal(home, limits) === undefined ? { home: home as string } : {}), ...(typeof who === 'string' ? {} : { identity: who }) })
   }
   return { beings: found, port: port as number | undefined }
 }
 
-const copyOf = (b: Being): Being => ({ ...b, reach: { ...b.reach } })
+const copyOf = (b: Being): Being => ({ ...b, reach: { ...b.reach }, ...(b.identity ? { identity: { ...b.identity } } : {}) })
 
 export class BeingRegistry {
   private beings = new Map<string, Being>()
@@ -266,6 +270,25 @@ export class BeingRegistry {
       this.beings.set(id, being)
       this.emit('home', being)
       return copyOf(being)
+    })
+  }
+
+  /**
+   * Keeps who the being says it is, already read by `readIdentity`. False, and nothing changes, when `taken` says the id is of
+   * another; it is asked in the turn of this change, so of two beings that declare the same id at once only one gets it.
+   */
+  setIdentity(id: string, identity: Identity, taken: () => boolean): Promise<boolean> {
+    return this.serial(async () => {
+      const current = this.beings.get(id)
+      if (!current) throw noBeing(id)
+      if (taken()) return false
+      const had = current.identity
+      if (had && had.type === identity.type && had.id === identity.id && had.name === identity.name) return true
+      const being: Being = { ...current, identity: { ...identity } }
+      await this.write(new Map(this.beings).set(id, being), this.savedPort)
+      this.beings.set(id, being)
+      this.emit('identity', being)
+      return true
     })
   }
 

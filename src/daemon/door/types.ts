@@ -7,8 +7,10 @@ import type { AnswerImage } from '../../../app/shared/functions.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import type { Placement } from '../../core/desk-affinity.ts'
 import type { DeskMap, DeskMapDesk, ObjectKind, ScreenRead, SlotHold, SlotKind, SlotState } from '../protocol.ts'
+import type { Identity, User, UserType } from '../users/identity.ts'
 
 export type { DeskMap, DeskMapDesk, ObjectKind, ScreenRead, SlotHold }
+export type { Identity, User, UserType }
 
 // ---- 1. slots --------------------------------------------------------------------------------
 
@@ -540,6 +542,20 @@ export interface DoorEvents {
   emit(name: string, payload?: unknown, opts?: DoorEmitOptions): void
 }
 
+// ---- 9. users ---------------------------------------------------------------------------------
+
+/**
+ * Who is in the tether: the person, the registered beings and the agents of the panes, in one shape. Synchronous, memory only.
+ * In a being's call, only the person, the being itself and what it reaches.
+ */
+export interface DoorUsers {
+  /** By the address the tether delivers to: `user` for the person, a being's id, an agent's slot id. */
+  get(seat: string): User | undefined
+  /** By the id of the identity, whatever its case. */
+  byId(id: string): User | undefined
+  list(): User[]
+}
+
 /** What one daemon extension gets of the door (spread into TetherDaemon). */
 export interface DoorApi {
   slots: DoorSlots
@@ -552,4 +568,6 @@ export interface DoorApi {
   events: DoorEvents
   person: DoorPerson
   reach: DoorReach
+  /** For the tether's own extensions: outside the versioned API. */
+  users: DoorUsers
 }

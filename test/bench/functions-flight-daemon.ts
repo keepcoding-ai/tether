@@ -33,7 +33,7 @@ const userSettings = new UserSettings(home, executor, process.env, log)
 await userSettings.fresh()
 const derived = new DerivedAgentStore(home, executor, agentRegistry, log)
 await derived.fresh()
-const door = houseDoor({ home, log })
+const door = houseDoor({ home, log, settings: userSettings })
 const context = new ContextService({ exec: executor, home, log, compose: (...a) => executor.run('contextComposition', a) })
 agentRegistry.markLoaded()
 const extHost = new DaemonExtensionHost({
