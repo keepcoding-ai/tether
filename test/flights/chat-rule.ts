@@ -1,7 +1,7 @@
 // The flight of the chat rules (#154): a tether of its own (own home and pipe, hidden window) and a made-up soul (a program with no
 // model, kept outside this repository) run with `--obey`: its turns go through the real queue of a being, and it does what the
 // person writes in a room. What is proved: how long what is said waits before its turn (also when it is killed), what it is told a
-// room offers, the files it sends, who commands a room, and that no being says it is human. One "yes"/"NO " line per check, and
+// room offers, the files it sends, who commands a room (by the hands and on the screen), and that no being says it is human. One "yes"/"NO " line per check, and
 // photos of the window. It removes nothing: the test house stays and its path is printed. Its processes are ended by identity
 // (test/kill.ts). Its helpers are those of chat-hands.ts, which runs by itself and so lends none.
 //
@@ -279,6 +279,9 @@ async function flight(): Promise<void> {
     return { got, at }
   }
   const short = (got: unknown): string => JSON.stringify(got)?.slice(0, 300)
+  /** The room as the app lists it (a closed one too), and the agents in it. */
+  const roomNow = async (id: string): Promise<Got> => (await ask<{ channels: Got[] }>('list', { closed: true })).channels.find(c => c.id === id) ?? {}
+  const agentsIn = async (id: string): Promise<string[]> => (await ask<{ members: { id: string }[] }>('members', { channel: id, agents: true })).members.map(m => m.id)
 
   await startSoul(home, keyPath, being.id)
 
@@ -413,11 +416,130 @@ async function flight(): Promise<void> {
     await photo(soulRoom, 'voo-alma', '3-voice-given-back')
   })
 
+  let sideRoom = ''
+  await step('8b. every other gesture a room of its own promises, in one apart', async () => {
+    sideRoom = (await command(b, 'crie a sala voo-gestos')).got.channel?.id ?? ''
+    check(sideRoom, 'the soul made voo-gestos')
+    // Asked from voo-b, so that it answers also while voo-gestos is quiet or closed.
+    const does = async (verb: string, input: Got): Promise<Got> => (await command(b, `chame channels.${verb} com ${JSON.stringify({ canal: sideRoom, ...input })}`)).got
+    const done = (what: string, got: Got, ok: unknown): boolean => check(!got.refused && !got.why && ok, `${what}: ${short(got)}`)
+    const outraIn = async (): Promise<boolean> => (await agentsIn(sideRoom)).includes(other.being.id)
+
+    done('puts Outra in', await does('join', { agent: other.being.id }), await outraIn())
+    done('takes Outra out', await does('remove', { agent: other.being.id }), !await outraIn())
+    done('puts Outra back', await does('join', { agent: other.being.id }), await outraIn())
+
+    done('quiets the room', await does('quiet', { on: true }), (await roomNow(sideRoom)).quiet)
+    const held = await call('channels.say', { canal: sideRoom, text: 'Falo no silêncio?' })
+    check(held.error, `Outra in the quiet room: ${held.error ?? 'IT SPOKE'}`)
+    done('gives the room its voice back', await does('quiet', { on: false }), !(await roomNow(sideRoom)).quiet)
+    const spoke = await call('channels.say', { canal: sideRoom, text: 'Agora falo.' })
+    check(!spoke.error, `and Outra speaks${spoke.error ? `: ${spoke.error}` : ''}`)
+    await soulQuiet()
+
+    const own = await does('say', { text: 'Uma fala minha, por corrigir.' })
+    const edited = await does('edit', { seq: own.seq, text: 'Uma fala minha, corrigida.' })
+    done('edits its own speech', edited, (await said(sideRoom)).some(l => l.seq === own.seq && l.body === 'Uma fala minha, corrigida.'))
+    const pinned = await does('pin', { seq: own.seq })
+    done('pins it', pinned, (await ask<{ pins: { seq: number }[] }>('pins', { channel: sideRoom })).pins.some(p => p.seq === own.seq))
+
+    const poll = await does('poll', { question: 'Seguimos?', to: ['Outra'] })
+    done('opens a poll', poll, poll.seq)
+    const shut = await does('poll-close', { poll: poll.seq })
+    done('closes it', shut, shut.poll === poll.seq)
+    await soulQuiet()
+
+    done('closes the room', await does('close', {}), (await roomNow(sideRoom)).closed)
+    done('reopens it', await does('reopen', {}), !(await roomNow(sideRoom)).closed)
+    const given = await does('give', { to: 'Outra' })
+    done('gives the room to Outra', given, (await roomNow(sideRoom)).owner?.id === other.being.id)
+    const left = await does('leave', {})
+    done('leaves', left, !(await agentsIn(sideRoom)).includes(being.id))
+  })
+
   await step('9. the same in a room of the person is refused', async () => {
     const renamed = await command(a, 'na sala voo-a renomeie para tomada')
     check(/dono/.test(renamed.got.refused ?? ''), `rename: ${short(renamed.got)}`)
     const muted = await command(a, 'na sala voo-a cale Outra')
     check(/dono/.test(muted.got.refused ?? ''), `mute: ${short(muted.got)}`)
+  })
+
+  await step('9b. on the screen: in a room of another only the way to take it, and taken, the gestures', async () => {
+    const pane = (channel: string) => page.locator(`.ch-pane[data-channel="${channel}"]`)
+    /** What of the owner's is drawn in the pane (the bar, the members' column). */
+    const drawn = (channel: string): Promise<string[]> => pane(channel)
+      .locator('.ch-bar [data-id="channels.join"], .ch-bar [data-id="channels.reserve"], .ch-madd:not(.ch-take), .ch-mpick-btn, .ch-mrow [data-act="mute"], .ch-mrow [data-act="unmute"], .ch-mrow [data-act="deafen"], .ch-mrow [data-act="remove"]')
+      .evaluateAll(els => els.map(e => (e as HTMLElement).dataset.id ?? (e as HTMLElement).dataset.act ?? e.className))
+    const menuOpen = async (open: () => Promise<void>): Promise<string[]> => {
+      await open()
+      await page.locator('#ctx-menu').waitFor()
+      return page.locator('#ctx-menu li[data-row-id]').evaluateAll(els => els.map(e => (e as HTMLElement).dataset.rowId ?? ''))
+    }
+    const menuShut = async (): Promise<void> => { await page.keyboard.press('Escape'); await page.locator('#ctx-menu').waitFor({ state: 'detached' }) }
+    const more = (channel: string) => (): Promise<void> => pane(channel).locator('.ch-head .ch-more').click()
+    const OWNERS = ['join', 'reserve', 'mute', 'remove', 'quiet', 'deafen-all', 'rename', 'give', 'close', 'reopen'].map(id => `channels.${id}`)
+    const ownersIn = (rows: string[]): string[] => rows.filter(id => OWNERS.includes(id))
+    const column = async (channel: string): Promise<void> => {
+      if (!(await view(channel))?.column.shown) await pane(channel).locator('.ch-bar [data-id="channels.members"]').click()
+      await pane(channel).locator('.ch-mrow.ch-me').waitFor()
+    }
+    const badge = (channel: string, row: string): Promise<string[]> => pane(channel).locator(`${row} .ch-nrole .ch-role`).allTextContents()
+    const take = page.locator('dialog.ask[data-dialog="channels.take"]')
+
+    await photo(soulRoom, 'voo-alma', '3b-room-of-another')
+    await column(soulRoom)
+    await pane(soulRoom).locator('.ch-mrow[data-member] [data-act="more"]').first().waitFor()
+    const before = await drawn(soulRoom)
+    check(before.length === 0, `the owner's gestures in the pane: ${before.join(' ') || 'none'}`)
+    const rows = await menuOpen(more(soulRoom))
+    await menuShut()
+    check(rows.includes('channels.take') && ownersIn(rows).length === 0, `the room's menu: ${rows.join(' ')}`)
+    const speech = await menuOpen(() => pane(soulRoom).locator('.ch-msg:not(.ch-me)').last().click({ button: 'right' }))
+    await menuShut()
+    check(speech.length > 0 && !speech.includes('channels.pin') && !speech.includes('channels.unpin'), `the menu of another's speech: ${speech.join(' ')}`)
+    const soulRow = `.ch-mrow[data-member="${being.id}"]`
+    check((await badge(soulRoom, '.ch-mrow.ch-me')).length === 0 && (await badge(soulRoom, soulRow)).includes('dono'), 'the badge "dono" is on the soul, none on her')
+    await page.screenshot({ path: join(out, '3b-room-of-another.png') })
+
+    try {
+      await pane(soulRoom).locator('.ch-mrow.ch-me .ch-take').click()
+      await take.waitFor()
+      const words = await take.locator('.message').innerText()
+      check(/Você passa a comandar este canal\. .+ continua como membro\./.test(words), `it asks first: ${words}`)
+      check((await roomNow(soulRoom)).owner?.kind === 'agent', 'and nothing changed yet')
+      await take.locator('[data-choice="take"]').click()
+      await pane(soulRoom).locator('.ch-take').waitFor({ state: 'detached' })
+      check((await roomNow(soulRoom)).owner?.kind === 'user', 'the room is hers')
+      await pane(soulRoom).locator('.ch-mrow [data-act="remove"]').first().waitFor()
+      const after = await drawn(soulRoom)
+      check(['channels.join', 'channels.reserve', 'mute', 'remove'].every(id => after.includes(id)), `the owner's gestures in the pane, with no reopening: ${after.join(' ')}`)
+      const now = await menuOpen(more(soulRoom))
+      await menuShut()
+      check(!now.includes('channels.take') && ['join', 'mute', 'remove', 'rename', 'give', 'close'].every(id => now.includes(`channels.${id}`)), `the room's menu: ${now.join(' ')}`)
+      check((await badge(soulRoom, '.ch-mrow.ch-me')).includes('dono') && !(await badge(soulRoom, soulRow)).includes('dono'), 'the badge "dono" is on her')
+      await page.screenshot({ path: join(out, '3c-taken-on-the-screen.png') })
+    } finally {
+      // Back to the soul, for the next step to take it by request.
+      await ask('give', { channel: soulRoom, to: being.id })
+    }
+    await pane(soulRoom).locator('.ch-take').waitFor()
+    const again = await drawn(soulRoom)
+    check(again.length === 0, `given back to the soul with the pane open, the gestures leave it: ${again.join(' ') || 'none'}`)
+
+    // A closed room of another, by the menu: it stays closed until she reopens it.
+    const closed = await call('channels.close', { canal: sideRoom })
+    check(!closed.error, `Outra closes its room${closed.error ? `: ${closed.error}` : ''}`)
+    await page.evaluate(i => window.__tether.ext.channels.open(i, 'voo-gestos'), sideRoom)
+    await until('the closed room on the screen', 30_000, async () => (await view(sideRoom))?.closed)
+    const shut = await menuOpen(more(sideRoom))
+    check(shut.includes('channels.take') && ownersIn(shut).length === 0, `the menu of the closed room: ${shut.join(' ')}`)
+    await page.locator('#ctx-menu li[data-row-id="channels.take"]').click()
+    await take.waitFor()
+    await take.locator('[data-choice="take"]').click()
+    const taken = await until('the closed room to be hers', 15_000, async () => { const c = await roomNow(sideRoom); return c.owner?.kind === 'user' && c })
+    check(taken.closed, 'it is hers and still closed')
+    await until('the way to reopen it', 15_000, async () => (await view(sideRoom))?.actions.primary === 'reopen')
+    check(true, 'and the bar offers to reopen it')
   })
 
   await step('10. in its room the person is a member until she takes it', async () => {
