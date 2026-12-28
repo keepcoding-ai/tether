@@ -191,7 +191,11 @@ export class House {
     const born = async (id: string, open: () => Promise<unknown>): Promise<string> => {
       const before = await panes()
       await open()
-      await untilTrue(`a pane in ${id}`, async () => (await panes()).some(p => !before.includes(p)))
+      await untilTrue(`a pane in ${id}`, async () => (await panes()).some(p => !before.includes(p))).catch(async (e: Error) => {
+        // What the page shows says why no pane came: a dialog or a notice.
+        const shown = await page.evaluate(() => ({ dialogs: [...document.querySelectorAll('dialog[open]')].map(d => d.textContent), toast: (window as any).__tether.uiToast() }))
+        throw new Error(`${e.message}; page: ${JSON.stringify({ ...shown, desks: await desksShown(page) })}`)
+      })
       const pane = (await panes()).find(p => !before.includes(p))!
       if (!(await desksShown(page)).find(d => d.id === id)!.panes.includes(pane)) await page.evaluate(([p, d]) => (window as any).__tether.movePaneToDesk(p, d), [pane, id] as const)
       return pane
@@ -207,6 +211,9 @@ export class House {
     const b = await desk(DESKS.board)
     await born(b, () => follow(`tether://board/${board}`))
     const c = await desk(DESKS.channel)
+    // A channel link is answered from the page's own channel list, read again a moment after a change: before that it says
+    // "this channel no longer exists" and opens nothing. The list is what the channels' status shows.
+    await page.waitForFunction(id => (window as any).__tether.ext.channels?.status?.().rows.some((r: { id: string }) => r.id === id), channel)
     await born(c, () => follow(`tether://channel/${channel}`))
     const n = await desk(DESKS.note)
     await born(n, () => page.evaluate(p => (window as any).__tether.openFile(p), join(this.home, 'notes', 'plano.md')))
