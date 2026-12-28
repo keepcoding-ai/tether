@@ -10,16 +10,23 @@
 // `--soul` is the sould's tests/agents/made-up-soul.mjs, of a checkout that has its dependencies.
 // `--no-build` uses the app/dist that is there, and refuses one older than the last commit that touched app/, extensions/ or src/.
 //
-//   node test/flights/chat-rule.ts --show [--hidden] [--soul <made-up-soul.mjs>] [--out <folder>]
-// For the person to see and click by herself: the same house, in a window on her screen, with a room of the soul, a room of hers and a
-// desk given to the soul. It proves nothing and stays up until she closes the window (or Ctrl+C); what it says is for her, in
-// Portuguese, and the rest goes to <out>/prova.log. It builds the app only when app/dist is old. `--hidden`: no window, a photo of each
-// of the three, of the soul's card and of hers, and it ends.
+//   node test/flights/chat-rule.ts --show [--hidden] [--soul-up <show-soul.mjs>] [--out <folder>]
+// For the person to try by herself, with a REAL soul: the same house, in a window that only shows once all is ready, with a room where a
+// being of the proof says what to try, a room of hers, a room of the soul and a desk given to it. It stays up until she closes the
+// window, or this program is interrupted or left with no parent. What it says on the terminal is for who runs it; the rest goes to
+// <out>/prova.log. It builds the app only when app/dist is old. `--hidden`: no window; it asks the soul what she has on Wednesday, prints
+// the answer and how long it took, holds the one of show-soul.mjs against its memory (the dentist), takes photos and ends (it leaves
+// with 1 when something failed).
+// `--soul-up` is the program that brings the soul up. It prints one JSON object per line: {soul:{id,name},files}, then, after "go" on
+// its stdin, {ready}, {left}, {stall} and {why}; it ends the soul and leaves when its stdin closes.
+//
+//   node test/flights/chat-rule.ts --show --made-up [--hidden] [--soul <made-up-soul.mjs>] [--out <folder>]
+// The same with the made-up soul, which spends no model: what to try is told on the terminal.
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { crc32, deflateSync } from 'node:zlib'
 import { _electron, type ElectronApplication, type Locator, type Page } from 'playwright-core'
@@ -32,7 +39,7 @@ import { claimElectron, killElectron } from '../e2e/electron.ts'
 import { claim, findProcesses, killOwned, killTestPtyd, type Owned } from '../kill.ts'
 import { pidAlive, sleep, tempHome, uniquePipe } from '../unit/daemon.basics.ts'
 
-type Hooks = { createDesk(side: 'before' | 'after'): string; renameDesk(id: string, name: string): void; openSlot(id: string): void; activeDesk(): string; switchDesk(id: string): void; ext: { channels: { open(channelId: string, name?: string): void; view(channelId: string): PaneSnapshot | undefined } } }
+type Hooks = { createDesk(side: 'before' | 'after'): string; renameDesk(id: string, name: string): void; openSlot(id: string): void; activeDesk(): string; switchDesk(id: string): void; runCommand(id: string): Promise<string>; ext: { channels: { open(channelId: string, name?: string): void; view(channelId: string): PaneSnapshot | undefined } } }
 declare const window: { __tether: Hooks }
 
 const { values: args } = parseArgs({
@@ -42,15 +49,19 @@ const { values: args } = parseArgs({
     'no-build': { type: 'boolean', default: false },
     show: { type: 'boolean', default: false },
     hidden: { type: 'boolean', default: false },
+    'made-up': { type: 'boolean', default: false },
+    'soul-up': { type: 'string' },
   },
 })
-const soulArg = args.soul ?? (args.show ? 'C:/atrium/.tmp/wt/sould-chat-rule/tests/agents/made-up-soul.mjs' : undefined)
-if (!soulArg || (args.hidden && !args.show)) {
-  console.error('usage: node test/flights/chat-rule.ts --soul <made-up-soul.mjs> [--out <folder>] [--no-build]\n       node test/flights/chat-rule.ts --show [--hidden] [--soul <made-up-soul.mjs>] [--out <folder>]')
+/** `--show` with a real soul, which another program brings up. */
+const real = args.show && !args['made-up']
+const soulArg = real ? args['soul-up'] ?? 'C:/atrium/.tmp/chat-talk-158/show-soul.mjs' : args.soul ?? (args.show ? 'C:/atrium/.tmp/wt/sould-chat-rule/tests/agents/made-up-soul.mjs' : undefined)
+if (!soulArg || ((args.hidden || args['made-up']) && !args.show) || (real ? args.soul : args['soul-up']) !== undefined) {
+  console.error('usage: node test/flights/chat-rule.ts --soul <made-up-soul.mjs> [--out <folder>] [--no-build]\n       node test/flights/chat-rule.ts --show [--hidden] [--soul-up <show-soul.mjs>] [--out <folder>]\n       node test/flights/chat-rule.ts --show --made-up [--hidden] [--soul <made-up-soul.mjs>] [--out <folder>]')
   process.exit(2)
 }
 if (args.show && !existsSync(soulArg)) {
-  console.error(`Não achei o soul de mentira em ${resolve(soulArg)}. Diga onde ele está com --soul <made-up-soul.mjs>.`)
+  console.error(real ? `Não achei o programa que sobe o soul em ${resolve(soulArg)}. Diga onde ele está com --soul-up <arquivo>.` : `Não achei o soul de mentira em ${resolve(soulArg)}. Diga onde ele está com --soul <made-up-soul.mjs>.`)
   process.exit(2)
 }
 // Nothing of the tether or of the agent this may be run from reaches what is started here.
@@ -161,6 +172,69 @@ async function stopSoul(): Promise<number> {
   return at
 }
 
+// ---------- the real soul (--show), brought up by another program ----------
+
+const MAX_CALLS = 80
+/** Between "go" and `ready`, and between the end of its stdin and its exit: it may need that long. */
+const UP_READY_MS = 300_000, UP_CLOSE_MS = 120_000
+const upOut = join(out, 'soul-up')
+interface UpLine { soul?: { id: string; name: string }; files?: string; ready?: boolean; left?: number; stall?: number; why?: string }
+interface Up { child: ChildProcess; owned?: Owned; said: UpLine; code?: number; onLine?: (line: UpLine) => void; onExit?: () => void }
+let up: Up | undefined
+
+/** Starts it and answers who the soul is: its memory is there, and it is not connected yet. */
+async function startUp(home: string, keyPath: string, beingId: string): Promise<{ id: string; name: string; files: string }> {
+  const child = spawn(process.execPath, [soulPath, '--endpoint', join(home, 'beings', 'endpoint.json'), '--key', keyPath, '--tether-id', beingId, '--out', upOut, '--max-calls', String(MAX_CALLS), '--minutes', '180'],
+    { cwd: dirname(soulPath), env: { ...process.env }, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
+  const run: Up = up = { child, said: {} }
+  child.stdin!.on('error', () => {}) // it left: its exit says so
+  let rest = ''
+  child.stdout!.setEncoding('utf8').on('data', (chunk: string) => {
+    const parts = (rest + chunk).split('\n')
+    rest = parts.pop()!
+    for (const text of parts) {
+      note(`    soul-up | ${text.trimEnd()}`)
+      let line: UpLine
+      try { line = JSON.parse(text) } catch { continue }
+      if (line === null || typeof line !== 'object') continue
+      Object.assign(run.said, line)
+      run.onLine?.(line)
+    }
+  })
+  child.stderr!.setEncoding('utf8').on('data', (chunk: string) => note(`    soul-up ! ${chunk.trimEnd()}`))
+  child.on('error', e => { run.said.why ??= e.message; run.code = -1 })
+  child.on('close', code => { run.code = code ?? -1; run.onExit?.() })
+  if (child.pid !== undefined) {
+    seenPids.add(child.pid)
+    // One that left at once has its reason in what it said.
+    run.owned = await claim(child.pid, { cmdIncludes: upOut, what: 'the program of the soul' }).catch(e => { if (run.code === undefined && run.said.why === undefined) throw e; return undefined })
+  }
+  const soul = await upSays('a cópia do soul', 180_000, said => said.soul)
+  return { ...soul, files: resolve(run.said.files ?? upOut) }
+}
+
+/** Waits for something it says; its `why`, or its exit, ends the wait. */
+const upSays = <T>(what: string, ms: number, get: (said: UpLine) => T | undefined): Promise<T> => until(what, ms, () => {
+  const { said, code } = up!
+  if (said.why !== undefined) throw new Error(/tente de novo/i.test(said.why) ? `${said.why} Espere um minuto e rode de novo.` : said.why)
+  if (code !== undefined) throw new Error(`o programa do soul saiu antes da hora (código ${code})`)
+  return get(said)
+})
+
+/** Closes its stdin and waits for it to end the soul and leave; one that does not is ended with its tree. */
+async function stopUp(): Promise<void> {
+  const run = up
+  if (!run) return
+  const toldWhy = run.said.why
+  run.child.stdin!.end()
+  if (!await until('the program of the soul to leave', UP_CLOSE_MS, () => run.code !== undefined).catch(() => false)) {
+    if (run.owned) await killOwned(run.owned, { tree: true })
+    else run.child.kill()
+    check(false, 'o programa do soul não saiu sozinho e foi encerrado à força')
+  }
+  if (run.said.why !== undefined && run.said.why !== toldWhy) check(false, run.said.why)
+}
+
 // ---------- the image the soul sends ----------
 
 function png(): Buffer {
@@ -216,6 +290,7 @@ const cleanup = (): Promise<void> => ending ??= (async () => {
   console.log(args.show ? 'Encerrando a prova…' : '--- cleanup')
   for (const being of beings) being.stop()
   await stopSoul().catch(e => check(false, `the soul was not ended: ${(e as Error).message}`))
+  await stopUp().catch(e => check(false, `o programa do soul não foi encerrado: ${(e as Error).message}`))
   try { client?.close() } catch { /* gone */ }
   if (app) await killElectron(app, root).catch(async e => {
     // It no longer answers (it was leaving, or Ctrl+C reached its launcher): by the identity it had when it came up.
@@ -225,7 +300,7 @@ const cleanup = (): Promise<void> => ending ??= (async () => {
   if (!home) return
   await killTestPtyd(home).catch(() => [])
   const left: string[] = []
-  for (const [name, needle] of [['node.exe', home], ['node.exe', work], ['tether-ptyd.exe', home], ['tetherd.exe', home], ['tether-soul.exe', home], ['electron.exe', home]] as const) {
+  for (const [name, needle] of [['node.exe', home], ['node.exe', work], ['node.exe', upOut], ['node.exe', upOut.replaceAll('\\', '/')], ['tether-ptyd.exe', home], ['tetherd.exe', home], ['tether-soul.exe', home], ['electron.exe', home]] as const) {
     for (const p of await findProcesses({ name, cmdIncludes: needle }).catch(() => [])) { left.push(`${p.name} ${p.pid}`); await killOwned(p, { tree: true }).catch(() => undefined) }
   }
   for (const pid of seenPids) if (pidAlive(pid)) left.push(`pid ${pid} alive`)
@@ -235,6 +310,14 @@ const cleanup = (): Promise<void> => ending ??= (async () => {
 
 const interrupted = (): void => { void cleanup().finally(() => process.exit(130)) }
 process.on('SIGINT', interrupted)
+/** What ends a proof that another program runs: any signal, and that program being gone. */
+const END_SIGNALS = ['SIGINT', 'SIGHUP', 'SIGTERM', 'SIGBREAK'] as const
+if (real) {
+  for (const signal of END_SIGNALS.slice(1)) process.on(signal, interrupted)
+  for (const stream of [process.stdout, process.stderr]) stream.on('error', () => {}) // nobody reads any more
+  const parent = process.ppid
+  if (pidAlive(parent)) setInterval(() => { if (!pidAlive(parent)) interrupted() }, 2000).unref()
+}
 
 // ---------- a desk given to the soul ----------
 
@@ -260,6 +343,14 @@ const LIMITED = `${SOUL_NAME} pela mesa · limitada`
 
 type Ask = <T>(name: string, input: unknown) => Promise<T>
 
+/** A function of the tether, by the hand of a being: what it answered. */
+async function run(as: Being, id: string, input: Record<string, unknown>): Promise<Record<string, any>> {
+  const r = await as.call('run', { id, input })
+  const got = r.structuredContent as { ok?: boolean; message?: string; output?: { data?: Record<string, any> } } | undefined
+  if (r.isError || !got?.ok) throw new Error(`${id}: ${got?.message ?? r.content?.[0]?.text ?? 'recusado'}`)
+  return got.output?.data ?? {}
+}
+
 /** Makes the two rooms and the desk, says where to look, and waits for the window to be closed. */
 async function show(page: Page, ask: Ask, soulKey: string, soulBeing: string, otherKey: string, otherBeing: string): Promise<void> {
   await app!.evaluate(({ BrowserWindow, screen }) => {
@@ -275,12 +366,6 @@ async function show(page: Page, ask: Ask, soulKey: string, soulBeing: string, ot
   writeFileSync(join(work, 'identity-id'), randomUUID())
   const soulHand = await connect(home, soulKey, join('work', 'chat.cursor'), { identity: { type: 'soul', id: readFileSync(join(work, 'identity-id'), 'utf8'), name: SOUL_NAME } })
   const otherHand = await connect(home, otherKey, 'cursor-outra')
-  const run = async (as: Being, id: string, input: Record<string, unknown>): Promise<Record<string, any>> => {
-    const r = await as.call('run', { id, input })
-    const got = r.structuredContent as { ok?: boolean; message?: string; output?: { data?: Record<string, any> } } | undefined
-    if (r.isError || !got?.ok) throw new Error(`${id}: ${got?.message ?? r.content?.[0]?.text ?? 'recusado'}`)
-    return got.output?.data ?? {}
-  }
   // Each writes its own card; the person's stays empty, for her to write.
   const soulBio = 'Cuido da mudança do escritório e aviso quando algo atrasa. Gosto de listas curtas e de caixas bem etiquetadas.'
   await run(soulHand, 'users.card', { set: { avatar: '📦', bio: soulBio, papel: 'Organizador da mudança' } })
@@ -330,6 +415,7 @@ async function show(page: Page, ask: Ask, soulKey: string, soulBeing: string, ot
   await room(soulRoom, 'sala-do-soul', '.ch-mrow.ch-me .ch-take')
   await photo('1-sala-do-soul')
   if (args.hidden) {
+    await askSoul(ask, herRoom)
     const card = page.locator('dialog[data-dialog="channels.user-card"]')
     /** Opens the card of a row of the members by its name, and takes its photo once `there` is in it. */
     const cardPhoto = async (row: string, there: Locator, file: string): Promise<void> => {
@@ -353,6 +439,191 @@ Pronto. É uma casa de prova, separada do seu tether.
 Escreva numa sala e o soul responde. Feche a janela para terminar (ou Ctrl+C aqui).
 `)
   await windowClosed(page)
+}
+
+/** Asks the soul what it has on Wednesday and prints what it said. `cites`: what the answer must have; without it, any answer does. */
+async function askSoul(ask: Ask, channel: string, cites?: RegExp): Promise<boolean> {
+  const question = 'o que eu tenho na quarta?'
+  const asked = Date.now()
+  await ask('say', { channel, text: question })
+  let answers: string[] = [], firstAt = 0
+  await until('the answer of the soul', 90_000, async () => {
+    const said = (await ask<{ lines: { kind: string; body: string }[] }>('history', { channel })).lines.filter(l => l.kind === 'message').map(l => l.body)
+    answers = said.slice(said.lastIndexOf(question) + 1)
+    if (answers.length > 0) firstAt ||= Date.now()
+    return answers.some(text => cites?.test(text) ?? true)
+  }).catch(() => undefined)
+  const whole = answers.join('\n')
+  if (!check(answers.length > 0, `o soul não respondeu a "${question}" em 90 segundos`)) return false
+  console.log(`O soul respondeu em ${((firstAt - asked) / 1000).toFixed(1).replace('.', ',')} s: ${whole}`)
+  if (cites) check(cites.test(whole), `NÃO: a resposta não cita o dentista. A fala inteira: ${whole}`)
+  return true
+}
+
+/**
+ * Loaded by Electron before the app: until `__shown`, a window is there and paints, but with no opacity, no click, no focus and no
+ * button on the taskbar, and no system notice comes out. So the person does not see the proof being made.
+ */
+const UNSEEN = `const { app, Notification } = require('electron')
+const windows = globalThis.__unseen = new Set()
+app.on('browser-window-created', (_event, w) => {
+  if (globalThis.__shown) return
+  windows.add(w)
+  w.once('closed', () => windows.delete(w))
+  w.setOpacity(0)
+  w.setIgnoreMouseEvents(true)
+  w.webContents.setBackgroundThrottling(false)
+  w.show = () => { w.showInactive(); w.setSkipTaskbar(true) }
+})
+const show = Notification.prototype.show
+Notification.prototype.show = function () { if (globalThis.__shown) show.call(this) }
+`
+
+/** Puts on the screen the window that UNSEEN kept away from it. */
+const reveal = (): Promise<void> => app!.evaluate(({ BrowserWindow }) => {
+  const kept = globalThis as unknown as { __shown?: boolean; __unseen: Set<Electron.BrowserWindow> }
+  kept.__shown = true
+  for (const w of kept.__unseen) {
+    delete (w as { show?: unknown }).show // the one of its class is back
+    w.setOpacity(1)
+    w.setIgnoreMouseEvents(false)
+    w.setSkipTaskbar(false)
+    w.webContents.setBackgroundThrottling(true)
+  }
+  const main = BrowserWindow.getAllWindows()[0]!
+  main.show()
+  main.focus()
+})
+
+/** What the guide says in #comece-aqui, a speech for each. `folder`: where the two examples are. */
+const guideSays = (soul: string, folder: string): { text: string; files?: boolean }[] => [
+  { text: `**Esta é uma casa de prova.** Nada daqui vai para o seu tether.
+
+O soul daqui é uma cópia da ${soul}, com a memória dela. Ele lembra do que viveu. As salas são novas, e as conversas antigas não aparecem. O que for feito aqui fica na cópia: a #prova não fica sabendo.
+
+Nesta prova ele pode pensar ${MAX_CALLS} vezes, e cada resposta usa uma ou mais. Eu aviso quanto falta.
+
+Esta sala é só para ler: o soul não está nela. Para terminar, feche a janela.` },
+  { text: `**1. Diga “oi”** na #sala-sua, aqui ao lado. Depois pergunte: “o que eu tenho na quarta?”. Ele lembra.` },
+  { text: `**2. Mostre uma imagem e um PDF.** Os dois estão nesta mensagem e também nesta pasta:
+
+\`${folder}\`
+
+Arraste a imagem para a #sala-sua, depois o PDF, e pergunte o que há neles. Pode usar os seus.`, files: true },
+  { text: `**3. Peça algo grande.** Por exemplo: “compara as propostas dos fornecedores e me monta uma planilha”. Ele mostra o plano. Responda “pode”, e o arquivo vem na conversa.` },
+  { text: `**4. Fale em duas salas.** A #sala-do-soul está na outra guia deste lado. Escreva nela e na #sala-sua, uma logo depois da outra. Depois diga numa delas: “esta sala pode esperar”.` },
+  { text: `**5. Deixe o soul mandar.** A #sala-do-soul é dele. Peça ali: “silencia a Outra”. Depois: “pode me silenciar”. No lugar da caixa de escrever aparecem o motivo e o botão “Tornar-me dono deste canal”. Clique nele para voltar a falar.` },
+  { text: `**6. Veja os cartões.** Clique no nome dele, em qualquer fala, para ver o cartão. Clique no seu nome para escrever o seu.` },
+  { text: `**7. Abra a mesa “mesa-do-soul”**, no alto. Na barra de status da guia se lê “limitada”. Passe o mouse ali para ver o motivo.` },
+]
+
+/** The proof with the real soul: all is made and the soul is up before the window shows. */
+async function showReal(page: Page, ask: Ask, soul: { id: string; name: string; files: string }, soulKey: string, soulBeing: string, otherKey: string, otherBeing: string, guideKey: string, guideBeing: string): Promise<void> {
+  await app!.evaluate(({ BrowserWindow, screen }) => {
+    const w = BrowserWindow.getAllWindows()[0]!
+    const area = screen.getPrimaryDisplay().workAreaSize
+    w.setSize(Math.min(1600, area.width), Math.min(940, area.height))
+    w.center()
+  })
+  await page.waitForFunction(() => typeof window.__tether.ext?.channels?.open === 'function')
+  const photo = async (file: string): Promise<void> => {
+    if (!args.hidden) return
+    await sleep(500)
+    await page.screenshot({ path: join(out, `${file}.png`) })
+  }
+
+  // By the soul's own key and identity, before it connects. Only it speaks in a room where it is: a speech of anybody else there
+  // would cost a call to the model.
+  const soulHand = await connect(home, soulKey, 'cursor-soul-hand', { identity: { type: 'soul', id: soul.id, name: soul.name } })
+  const soulRoom = (await run(soulHand, 'channels.create', { name: 'sala-do-soul' })).channel.id as string
+  await run(soulHand, 'channels.join', { canal: soulRoom, agent: otherBeing })
+  await run(soulHand, 'channels.say', { canal: soulRoom, text: 'Oi! Abri esta sala para a gente conversar.' })
+  const { card } = await run(soulHand, 'users.card', {})
+  if (!card || Object.keys(card).length === 0) await run(soulHand, 'users.card', { set: { avatar: '🌱', bio: `Sou uma cópia da ${soul.name}, com a memória dela, para esta prova.` } })
+  const otherHand = await connect(home, otherKey, 'cursor-outra')
+  await run(otherHand, 'users.card', { set: { avatar: 'O', bio: 'Estou na sala do soul só para fazer companhia. Não respondo.' } })
+
+  const herRoom = (await ask<{ channel: { id: string } }>('create', { name: 'sala-sua' })).channel.id
+  await ask('join', { channel: herRoom, agent: soulBeing })
+
+  const startRoom = (await ask<{ channel: { id: string } }>('create', { name: 'comece-aqui' })).channel.id
+  await ask('join', { channel: startRoom, agent: guideBeing })
+  const guide = await connect(home, guideKey, 'cursor-guia')
+  const uploads = readdirSync(soul.files, { withFileTypes: true }).filter(f => f.isFile()).map(f => ({ name: f.name, base64: readFileSync(join(soul.files, f.name)).toString('base64') }))
+  for (const { text, files } of guideSays(soul.name, soul.files)) await run(guide, 'channels.say', { canal: startRoom, text, ...(files ? { uploads } : {}) })
+
+  const first = await page.evaluate(() => window.__tether.activeDesk())
+  const slotId = (await client!.request({ t: 'create', kind: 'soul', cwd: soulHome, name: 'Agente de prova', start: true })).slot!.slotId
+  const { desk, sign } = await inNewDesk(page, slotId, 'mesa-do-soul')
+  await giveDesk(desk, soulBeing)
+  await sign.filter({ hasText: `${soul.name} pela mesa · limitada` }).waitFor()
+  await photo('4-mesa-do-soul')
+  soulHand.stop()
+
+  // The list of what to try and the room of the soul are tabs of one side, and her room is the other: what is told is read while she
+  // writes, and the two rooms of the soul can be on the screen together.
+  await page.evaluate(d => window.__tether.switchDesk(d), first)
+  const open = async (id: string, name: string): Promise<void> => {
+    await page.evaluate(([i, n]) => window.__tether.ext.channels.open(i!, n), [id, name] as const)
+    await until(`the box of ${name}`, 30_000, async () => (await page.evaluate(i => window.__tether.ext.channels.view(i), id))?.composer)
+    await sleep(1000)
+  }
+  await open(soulRoom, 'sala-do-soul')
+  await open(startRoom, 'comece-aqui')
+  const beside = await page.evaluate(() => window.__tether.runCommand('frame.new-empty.right'))
+  if (beside !== 'ran') note(`no frame beside (${beside}): the three rooms are tabs`)
+  await open(herRoom, 'sala-sua')
+  await open(startRoom, 'comece-aqui')
+  await page.locator(`.ch-pane[data-channel="${startRoom}"] .ch-msgs`).evaluate(list => { list.scrollTop = 0 })
+
+  up!.child.stdin!.write('go\n')
+  await upSays('o soul ficar pronto', UP_READY_MS, said => said.ready)
+
+  /** Something happened to the soul: a short line for who runs this, and the guide says it in her room. */
+  const tell = (line: string, text: string): void => {
+    if (ending) return
+    console.log(line)
+    void run(guide, 'channels.say', { canal: startRoom, text }).catch(e => console.log(`O guia não conseguiu avisar na sala: ${(e as Error).message}`))
+  }
+  up!.onLine = ({ left, stall }) => {
+    if (left === 0) tell('O soul gastou as chamadas desta prova.', 'O soul já pensou todas as vezes que podia nesta prova e não responde mais. Me avise na conversa que eu abro de novo.')
+    else if (left !== undefined) tell(`Restam ${left} chamadas do soul.`, `O soul ainda pode pensar ${left} ${left === 1 ? 'vez' : 'vezes'}.`)
+    if (stall !== undefined) {
+      const seconds = String(stall).replace('.', ',')
+      tell(`A máquina parou por ${seconds} segundos.`, `O computador parou por ${seconds} segundos. Não foi o soul.`)
+    }
+  }
+  const fell = (): void => {
+    if (ending || up!.said.left === 0) return // with the calls spent it may leave: that was said
+    check(false, `o soul saiu antes da hora: ${up!.said.why ?? `código ${up!.code}`}`)
+    tell('A janela continua aberta, sem o soul.', 'O soul parou e não responde mais. Me avise na conversa que eu abro de novo.')
+  }
+  if (up!.code !== undefined) fell()
+  else up!.onExit = fell
+
+  if (!args.hidden) {
+    await reveal()
+    console.log('Pronto: a janela está na tela.')
+    return windowClosed(page)
+  }
+
+  console.log('Pronto, sem janela.')
+  await photo('1-comece-aqui')
+  const answered = await askSoul(ask, herRoom, basename(soulPath) === 'show-soul.mjs' ? /dentista/i : undefined)
+  await photo('2-sala-sua')
+  const names = page.locator(`.ch-pane[data-channel="${herRoom}"] .ch-msgs .ch-who .ch-cardname`)
+  const cardPhoto = async (name: Locator, there: string, file: string): Promise<void> => {
+    const dialog = page.locator('dialog[data-dialog="channels.user-card"]')
+    await name.click()
+    await dialog.locator(there).first().waitFor()
+    await photo(file)
+    await page.keyboard.press('Escape')
+    await dialog.waitFor({ state: 'detached' })
+  }
+  await cardPhoto(names.first(), '.uc-edit', '6-cartao-dela')
+  if (answered) await cardPhoto(names.nth(1), '.uc-bio', '5-cartao-do-soul')
+  await open(soulRoom, 'sala-do-soul')
+  await photo('3-sala-do-soul')
 }
 
 /** Waits for the person to close the window, and for the app to leave by itself. */
@@ -381,7 +652,7 @@ async function flight(): Promise<void> {
   // ---- the tether, the beings, the rooms of the person ----
   home = tempHome()
   note(`test house (it stays): ${home}`)
-  if (args.show) console.log('Preparando a prova. Espere o "Pronto" antes de clicar na janela…')
+  if (args.show) console.log(real ? 'Preparando a prova. A janela só aparece quando tudo estiver pronto.' : 'Preparando a prova. Espere o "Pronto" antes de clicar na janela…')
   writeFileSync(join(home, 'settings.json'), JSON.stringify({
     trayNoticeShown: true,
     extensions: { enabled: ['soul'], disabled: ['web-bridge', 'browser', 'skills'], channels: { sendDelay: '0' } },
@@ -391,10 +662,13 @@ async function flight(): Promise<void> {
   // The soul has no power of the person: in a room of hers it is a member and no more.
   const { being, keyPath } = await registry.add('Voo', { desks: 'own', house: 'no' })
   const other = await registry.add('Outra', { desks: 'all', house: 'yes' })
-  const third = await registry.add('Terceira', { desks: 'own', house: 'no' })
-  app = await _electron.launch({ executablePath: electronPath, args: [mainPath], env: { ...process.env as Record<string, string>, TETHER_HOME: home, TETHER_PIPE: pipe, TETHER_SOUL_CMD: PARKED, ...(args.show && !args.hidden ? {} : { TETHER_E2E_HIDDEN: '1' }) } })
+  const third = await registry.add(real ? 'Guia da prova' : 'Terceira', { desks: 'own', house: 'no' })
+  const realSoul = real ? await startUp(home, keyPath, being.id) : undefined
+  const unseen = join(out, 'unseen.cjs')
+  if (real && !args.hidden) writeFileSync(unseen, UNSEEN)
+  app = await _electron.launch({ executablePath: electronPath, args: [...(real && !args.hidden ? ['-r', unseen] : []), mainPath], env: { ...process.env as Record<string, string>, TETHER_HOME: home, TETHER_PIPE: pipe, TETHER_SOUL_CMD: PARKED, ...(args.show && !args.hidden ? {} : { TETHER_E2E_HIDDEN: '1' }) } })
   // The launch put handlers of its own, which leave the process on Ctrl+C before the cleanup is over.
-  for (const signal of ['SIGINT', 'SIGHUP'] as const) { process.removeAllListeners(signal); process.on(signal, interrupted) }
+  for (const signal of real ? END_SIGNALS : ['SIGINT', 'SIGHUP'] as const) { process.removeAllListeners(signal); process.on(signal, interrupted) }
   appMain = await claimElectron(app, root)
   seenPids.add(appMain.pid)
   const page: Page = await app.firstWindow()
@@ -405,6 +679,7 @@ async function flight(): Promise<void> {
   daemon = await claim(client.hello.pid, { cmdIncludes: daemonMain, what: 'tetherd' })
   seenPids.add(daemon.pid)
   const ask = async <T>(name: string, input: unknown): Promise<T> => (await client!.request({ t: 'ext-request', ext: 'channels', name, args: input })).result as T
+  if (realSoul) return showReal(page, ask, realSoul, keyPath, being.id, other.keyPath, other.being.id, third.keyPath, third.being.id)
   if (args.show) return show(page, ask, keyPath, being.id, other.keyPath, other.being.id)
 
   const make = async (name: string): Promise<string> => {
