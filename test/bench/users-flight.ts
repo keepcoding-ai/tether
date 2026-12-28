@@ -226,9 +226,21 @@ async function flight(): Promise<void> {
 
   await step('c. the id of the person is refused to a being', async () => {
     const before = JSON.stringify(await users(observer))
-    const r = await connect(observer, { type: 'human', id: PERSON.id.toUpperCase(), name: 'Outra' })
+    const r = await connect(observer, { type: 'agent', id: PERSON.id.toUpperCase(), name: 'Outra' })
     need(r.error && !r.result, `it was let in: ${JSON.stringify(r)}`)
     need(/outro usuário/.test(r.error.message), `refused for another reason: ${r.error.message}`)
+    const again = await connect(observer)
+    need(!again.error, `the server no longer lets it in: ${again.error?.message}`)
+    const after = JSON.stringify(await users(observer))
+    need(after === before, `the users changed: ${before} -> ${after}`)
+    return `${r.error.code}: ${r.error.message}`
+  })
+
+  await step('c2. human is refused to a being, even with a free id', async () => {
+    const before = JSON.stringify(await users(observer))
+    const r = await connect(observer, { type: 'human', id: 'ninguem-ainda', name: 'Outra' })
+    need(r.error && !r.result, `it was let in: ${JSON.stringify(r)}`)
+    need(r.error.code === -32602 && /pessoa dona/.test(r.error.message) && !/outro usuário/.test(r.error.message), `refused for another reason: ${JSON.stringify(r.error)}`)
     const again = await connect(observer)
     need(!again.error, `the server no longer lets it in: ${again.error?.message}`)
     const after = JSON.stringify(await users(observer))

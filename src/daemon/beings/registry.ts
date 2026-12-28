@@ -105,8 +105,8 @@ function parse(text: string, limits: HomeLimits): Stored | string {
       return 'há um registro de ser inválido'
     }
     const who = readIdentity(identity)
-    // A home that could not be set is none, and so is an identity that could not be declared.
-    found.set(id, { id, name, sha256, createdAt, reach: parseReach(reach), ...(homeRefusal(home, limits) === undefined ? { home: home as string } : {}), ...(typeof who === 'string' ? {} : { identity: who }) })
+    // A home that could not be set is none, and so is an identity that could not be declared: `human` is never a being's.
+    found.set(id, { id, name, sha256, createdAt, reach: parseReach(reach), ...(homeRefusal(home, limits) === undefined ? { home: home as string } : {}), ...(typeof who === 'string' || who.type === 'human' ? {} : { identity: who }) })
   }
   return { beings: found, port: port as number | undefined }
 }

@@ -21,8 +21,8 @@
 // client of the being is there, else 409 (mcp-http.ts `ifFree`). A replaced client comes back by it, and asks it only of a
 // server that says so: one that does not know the header would take the connection from whoever has it.
 //
-// On `initialize` a being may say who it is, in `capabilities.experimental['tether/identity']`: { type, id, name }. The registry
-// keeps it. It gives no power: who is calling is still what the key of the route proves.
+// On `initialize` a being may say who it is, in `capabilities.experimental['tether/identity']`: { type, id, name }, `type` being
+// `soul` or `agent` (`human` is the person alone). The registry keeps it. It gives no power: who is calling is still what the key of the route proves.
 //
 // No timer and no scan per being: what an event costs is its own being's.
 import { mkdir, rm } from 'node:fs/promises'
@@ -315,7 +315,7 @@ export class BeingServer {
 
   // ---- the backend's answers -------------------------------------------------------------------
 
-  /** @internal The answer to `initialize`: refused when the being declares an identity that is not valid or is of another user. */
+  /** @internal The answer to `initialize`: refused when the being declares an identity that is not valid, that says it is `human`, or that is of another user. */
   async initialize(id: string, params: Json): Promise<Json> {
     const said = isPlainObject(params.capabilities) ? params.capabilities.experimental : undefined
     const declared = isPlainObject(said) ? said[BEING_IDENTITY] : undefined
@@ -323,6 +323,7 @@ export class BeingServer {
       const identity = readIdentity(declared)
       const refused = (why: string): Json => ({ error: { code: -32602, message: `identidade recusada: ${why}` } })
       if (typeof identity === 'string') return refused(identity)
+      if (identity.type === 'human') return refused('human é só a pessoa dona deste tether: um ser declara type soul ou agent')
       const kept = await this.opts.registry.setIdentity(id, identity, () => this.opts.idTaken?.(identity.id, id) ?? false)
       if (!kept) return refused(`o id ${JSON.stringify(identity.id)} já é de outro usuário deste tether`)
     }

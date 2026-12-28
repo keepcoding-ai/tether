@@ -1,5 +1,7 @@
 // Who a user of the tether is. The person, a being and an agent of a pane are the same kind of thing: a user, with an identity
-// the others see and the seat the tether delivers to. `type` is only what the user says it is: no rule of the tether reads it.
+// the others see and the seat the tether delivers to. `human` is the person who owns the tether and nobody else: the tether knows
+// by which way each one came in, and refuses it to whoever comes in as a being (beings/server.ts). Between `soul` and `agent`,
+// `type` is only what a being says it is.
 
 export type UserType = 'human' | 'soul' | 'agent'
 
@@ -31,7 +33,7 @@ const isText = (v: unknown): v is string => typeof v === 'string' && v.length <=
 export function readIdentity(v: unknown): Identity | string {
   if (typeof v !== 'object' || v === null || Array.isArray(v)) return 'a identidade deve ser um objeto { type, id, name }'
   const { type, id, name } = v as Record<string, unknown>
-  if (!TYPES.includes(type)) return 'type deve ser human, soul ou agent'
+  if (!TYPES.includes(type)) return 'type deve ser soul ou agent'
   for (const [field, text] of [['id', id], ['name', name]] as const) {
     if (!isText(text)) return `${field} deve ser um texto de 1 a ${TEXT_MAX} caracteres, sem caracteres de controle nem espaços nas pontas`
   }
