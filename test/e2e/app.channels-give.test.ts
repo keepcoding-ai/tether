@@ -1,4 +1,5 @@
-// E2E: "Dar canal…" in the channel's tab menu and by the palette: the owner shown in the header changes; "Você" takes it back.
+// E2E: "Dar canal…" in the tab menu of a channel of the person's and by the palette: the owner shown in the header changes. In a channel
+// of another that gesture is not there; "Tornar-me dono deste canal" (her row of the members, the menu) takes it back, once confirmed.
 // Run alone: node --test test/e2e/app.channels-give.test.ts
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -111,7 +112,6 @@ test('give by the tab menu and the palette changes the owner', { timeout: 420_00
     const conf = made.channel.id
     assert.ok((await ch.join(USER, conf, a)).ok)
     assert.ok((await ch.join(USER, conf, b)).ok)
-    assert.ok((await ch.give(USER, conf, a)).ok)
     const desk = await ch.desk.open('desk-1', { name: 'obra', title: 'Obra', owner: a, panes: [a, b] })
     assert.ok(desk.ok)
     const ownerNow = (): string | undefined => { const o = ch.store.get(conf)!.owner; return o.kind === 'agent' ? o.id : undefined }
@@ -122,20 +122,35 @@ test('give by the tab menu and the palette changes the owner', { timeout: 420_00
     for (const id of [a, b, c]) await page.waitForFunction(p => window.__tether.panelIds().includes(p), id)
     await page.evaluate(p => window.__tether.activate(p), a)
     const picker = page.locator('dialog.picker[open]')
+    const chat = page.locator(`.ch-pane[data-channel="${conf}"]`)
+    const openTabMenu = async (): Promise<void> => {
+      await page.locator('.tether-tab[data-pane-type="channel"]', { hasText: '#conferencia' }).first().click({ button: 'right' })
+      await page.waitForSelector('#ctx-menu li')
+    }
+    /** The confirmation of taking the channel: it says who stays as a member, and nothing changes before the answer. */
+    const confirmTake = async (owner: string, ownerName: string): Promise<void> => {
+      const dlg = page.locator('dialog.ask[data-dialog="channels.take"][open]')
+      await dlg.waitFor()
+      assert.equal(await dlg.locator('.message').innerText(), `Você passa a comandar este canal. ${ownerName} continua como membro.`)
+      assert.equal(ownerNow(), owner, 'nothing changed before the answer')
+      await dlg.locator('[data-choice="take"]').click()
+      await waitUntil(() => ch.store.get(conf)!.owner.kind === 'user', 10_000, 'the person took it back')
+      assert.ok(owner in ch.store.get(conf)!.members, 'who owned it stays as a member')
+      await chat.locator('.ch-take').waitFor({ state: 'detached' })
+    }
     const labels = async () => (await page.locator('dialog.picker li.pk-item .pk-label').allInnerTexts()).map(t => t.trim())
 
     // The tab menu of the channel: "Dar canal…" asks only to whom; the header's owner follows.
     await page.evaluate(i => window.__tether.ext.channels.run('channels.open', { channel: i }), conf)
     await page.waitForFunction(p => window.__tether.panelIds().includes(p), `channel:${conf}`)
-    await page.locator('.tether-tab[data-pane-type="channel"]', { hasText: '#conferencia' }).first().click({ button: 'right' })
-    await page.waitForSelector('#ctx-menu li')
+    await openTabMenu()
     await (await revealCtxItem(page, 'Dar canal…')).click()
     await picker.waitFor()
     assert.equal(await page.locator('dialog.picker .pk-title').innerText(), 'Dar #conferencia a quem?')
     await page.locator('dialog.picker li.pk-item').first().waitFor()
     const shown = await labels()
-    assert.ok(shown.includes('Você') && shown.some(t => t.startsWith(nameB)), `the person and the agents: ${JSON.stringify(shown)}`)
-    assert.ok(!shown.some(t => t.startsWith(nameA)), 'the owner is not offered')
+    assert.ok([nameA, nameB].every(n => shown.some(t => t.startsWith(n))), `the members: ${JSON.stringify(shown)}`)
+    assert.ok(!shown.includes('Você'), 'the owner, the person, is not offered')
     // The members lead in "No canal"; the others wait folded in "Outros agentes" (the outsider is not on the list yet).
     assert.deepEqual(await page.locator('dialog.picker li[data-group] .pk-group-label').allTextContents(), ['No canal', 'Outros agentes'])
     assert.equal(await page.locator('dialog.picker li[data-group="Outros agentes"]').getAttribute('aria-expanded'), 'false')
@@ -153,7 +168,12 @@ test('give by the tab menu and the palette changes the owner', { timeout: 420_00
     await waitUntil(() => ownerNow() === b, 10_000, 'given to the second agent')
     await page.waitForFunction(n => document.querySelector('.ch-oname')?.textContent?.includes(n), nameB)
 
-    // By the palette, from inside the pane: the list opens with the channel featured; "Você" takes the channel back.
+    // Now of another: her row of the members takes it back.
+    if (!(await chat.locator('.ch-members').isVisible())) await chat.locator('.ch-bar [data-id="channels.members"]').click()
+    await chat.locator('.ch-mrow.ch-me .ch-take', { hasText: 'Tornar-me dono deste canal' }).click()
+    await confirmTake(b, nameB)
+
+    // By the palette, from inside the pane: the list opens with the channel featured.
     await page.keyboard.press('Control+Shift+P')
     await page.locator('#palette-input').waitFor({ state: 'visible' })
     await page.keyboard.type('Dar canal')
@@ -165,8 +185,15 @@ test('give by the tab menu and the palette changes the owner', { timeout: 420_00
     assert.equal(await page.locator('dialog.picker li.pk-item.featured .pk-label').innerText(), '#conferencia')
     await page.keyboard.press('Enter')
     await page.waitForFunction(() => document.querySelector('dialog.picker .pk-title')?.textContent === 'Dar #conferencia a quem?')
-    await page.locator('dialog.picker li.pk-item', { hasText: 'Você' }).first().click()
-    await waitUntil(() => ch.store.get(conf)!.owner.kind === 'user', 10_000, 'the person took it back')
+    await page.locator('dialog.picker li.pk-item', { hasText: nameA }).first().click()
+    await waitUntil(() => ownerNow() === a, 10_000, 'given to the first agent')
+
+    // The tab menu of a channel of another: no "Dar canal…", and the way to take it.
+    await chat.locator('.ch-take').waitFor()
+    await openTabMenu()
+    assert.equal(await page.locator('#ctx-menu li[data-row-id="channels.give"]').count(), 0)
+    await (await revealCtxItem(page, 'Tornar-me dono deste canal')).click()
+    await confirmTake(a, nameA)
 
     // A desk channel has no such row.
     await page.evaluate(i => window.__tether.ext.channels.run('channels.open', { channel: i }), 'desk_desk-1')
