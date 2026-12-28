@@ -100,7 +100,7 @@ test('the popover: open channels in the groups\' order, by name; unread lines do
   )
   assert.deepEqual(rows.map(r => r.name), ['alfa', 'mudo', 'obra', 'zeta'], 'closed is not listed; the order is the rule\'s')
   assert.deepEqual(rows.map(r => r.text), ['1 fala nova', '', '2 falas novas', 'para você'])
-  assert.equal(rows[3]!.members, '3 membros')
+  assert.equal(rows[3]!.members, '4 membros')
 })
 
 test('the popover groups: Conversas, Mesas and Efforts in this order, the sign of what a group hides', () => {

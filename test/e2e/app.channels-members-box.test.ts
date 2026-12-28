@@ -150,7 +150,7 @@ test('channel pane: the members in the rich box over the conversation, in pages;
     assert.equal(await pane.locator('.ch-members:visible').count(), 0, 'the narrow pane starts with its members\' box closed')
     assert.equal(await pane.locator('.ch-fold:visible').count(), 0, 'nor the narrow strip')
     const convBefore = await pane.locator('.ch-conv').boundingBox()
-    assert.match((await pane.locator('.ch-sub').textContent()) ?? '', /^2 membros · dono: /)
+    assert.match((await pane.locator('.ch-sub').textContent()) ?? '', /^3 membros · dono: /)
     await page.evaluate(i => window.__tether.ext.channels.run('channels.members', { channel: i }), id)
     await picker.waitFor()
     assert.equal(await picker.locator('.pk-title').innerText(), 'Membros de #obra')
@@ -189,7 +189,7 @@ test('channel pane: the members in the rich box over the conversation, in pages;
     await picker.locator('.pk-confirm').click()
     await waitUntil(() => ch.store.get(id)!.members[c] !== undefined, 15_000, 'vigia joined')
     assert.ok(ch.store.get(id)!.members[a] !== undefined, 'calling did not take a member out')
-    await page.waitForFunction(i => document.querySelector(`.ch-pane[data-channel="${i}"] .ch-sub`)?.textContent?.startsWith('3 membros ·') === true, id)
+    await page.waitForFunction(i => document.querySelector(`.ch-pane[data-channel="${i}"] .ch-sub`)?.textContent?.startsWith('4 membros ·') === true, id)
 
     // ---- 4. "Chamar agente…" opens the same box with the pack off ----
     console.log('step 4')

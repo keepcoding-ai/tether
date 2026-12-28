@@ -156,7 +156,7 @@ test('engine icon: the agent lists show it in a fixed column, the members and th
     await page.evaluate(i => window.__tether.ext.channels.run('channels.open', { channel: i }), hz)
     const pane = page.locator(`.ch-pane[data-channel="${hz}"]`)
     await pane.waitFor()
-    await pane.locator('.ch-sub', { hasText: '2 membros' }).waitFor()
+    await pane.locator('.ch-sub', { hasText: '3 membros' }).waitFor()
     // The rich box of the members, by the palette's "Membros do canal…".
     await page.evaluate(i => window.__tether.ext.channels.run('channels.members', { channel: i }), hz)
     await picker.waitFor()

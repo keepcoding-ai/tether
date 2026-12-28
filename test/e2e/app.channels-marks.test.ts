@@ -178,7 +178,7 @@ test('channel marks: unread, "to you", the top bar icon and what makes them go',
     const pop = page.locator('.status-wrap[data-status="channels.status"] .ch-pop')
     await pop.waitFor()
     const row = pop.locator(`.ch-pop-row[data-channel="${conf}"]`)
-    assert.match(await row.innerText(), /#conferencia[\s\S]*2 membros[\s\S]*1 fala nova/)
+    assert.match(await row.innerText(), /#conferencia[\s\S]*3 membros[\s\S]*1 fala nova/)
     assert.equal(await pop.locator('.ch-pop-row.to-me').count(), 0, 'no row is orange')
     assert.equal(await pop.locator(`.ch-pop-row[data-channel="${extra}"]`).count(), 1, 'a quiet channel is listed too')
     await page.screenshot({ path: join(SHOTS, 'popover-nao-lidas.png') })

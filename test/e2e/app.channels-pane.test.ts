@@ -173,7 +173,7 @@ test('channel pane: history, members, new lines, the place kept', { timeout: 420
     await waitView('pane loaded', v => v.loaded)
     let v = (await view())!
     assert.equal(v.title, '#obra')
-    assert.match(v.sub, /^2 membros · dono: Você$/)
+    assert.match(v.sub, /^3 membros · dono: Você$/)
     assert.equal(v.last, total)
     assert.equal(v.more, true, 'older lines exist')
     const says = v.rows.filter(r => r.kind === 'say')

@@ -205,7 +205,7 @@ test('channel pane: join, mute and remove from the pane itself', { timeout: 420_
     assert.equal((await view(hz))!.composer?.placeholder, 'Escreva para o canal…')
     assert.equal(await pane(hz).locator('.ch-composer-slot textarea').isDisabled(), false)
     assert.equal((await view(hz))!.column.shown, !(await pane(hz).evaluate(e => e.classList.contains('ch-mtop'))), 'the members\' box opens by itself only with room')
-    await pane(hz).locator('.ch-sub', { hasText: '1 membro' }).waitFor()
+    await pane(hz).locator('.ch-sub', { hasText: '2 membros' }).waitFor()
     await page.screenshot({ path: join(SHOTS, 'canal-com-membro.png') })
 
     // With a member the accent carries its text while the bar has room (the action bar gives it up first when short); the column has no "+".
@@ -256,7 +256,7 @@ test('channel pane: join, mute and remove from the pane itself', { timeout: 420_
     await page.waitForSelector('#ctx-menu li')
     const memberLabels = (await page.locator('#ctx-menu li').allInnerTexts()).map(t => t.trim()).filter(t => t !== '' && t !== 'Ações rápidas…' && !t.startsWith('Fixe ações'))
     // The way to the guia (with its hints) comes first, as in the menu of the name anywhere (app.channels-pane-peek.test.ts).
-    assert.deepEqual(memberLabels.map(t => t.replace(/\s+/g, ' ')), [nameA, 'Ir para a guia Clique', 'Espiar Alt+clique', 'Renomear…', 'Emblema…', 'Cor…', `Falar com ${nameA}`, 'Tornar dono', 'Calar', 'Ensurdecer', 'Tirar do canal'])
+    assert.deepEqual(memberLabels.map(t => t.replace(/\s+/g, ' ')), [nameA, 'Ver cartão', 'Ir para a guia Clique', 'Espiar Alt+clique', 'Renomear…', 'Emblema…', 'Cor…', `Falar com ${nameA}`, 'Tornar dono', 'Calar', 'Ensurdecer', 'Tirar do canal'])
     await page.screenshot({ path: join(SHOTS, 'g3-menu.png') })
     // Calar acts at once: no dialog.
     await page.locator('#ctx-menu li', { hasText: /^Calar$/ }).click()
@@ -285,7 +285,7 @@ test('channel pane: join, mute and remove from the pane itself', { timeout: 420_
     }
     await rowMenu()
     const boxLabels = (await page.locator('#ctx-menu li').allInnerTexts()).map(t => t.trim()).filter(t => t !== '' && t !== 'Ações rápidas…' && !t.startsWith('Fixe ações'))
-    assert.deepEqual(boxLabels.map(t => t.replace(/\s+/g, ' ')), [`${nameA} · calado`, 'Ir para a guia Clique', 'Espiar Alt+clique', 'Renomear…', 'Emblema…', 'Cor…', `Falar com ${nameA}`, 'Tornar dono', 'Devolver a voz', 'Ensurdecer', 'Tirar do canal'])
+    assert.deepEqual(boxLabels.map(t => t.replace(/\s+/g, ' ')), [`${nameA} · calado`, 'Ver cartão', 'Ir para a guia Clique', 'Espiar Alt+clique', 'Renomear…', 'Emblema…', 'Cor…', `Falar com ${nameA}`, 'Tornar dono', 'Devolver a voz', 'Ensurdecer', 'Tirar do canal'])
     await page.screenshot({ path: join(SHOTS, 'g3-menu-caixa.png') })
     // A row of the menu closes the box, then acts at once (no dialog).
     await page.locator('#ctx-menu li', { hasText: /^Devolver a voz$/ }).click()
@@ -370,7 +370,7 @@ test('channel pane: join, mute and remove from the pane itself', { timeout: 420_
     console.log('step 6')
     assert.ok((await ch.join(USER, hz, a)).ok)
     await run('channels.open', { channel: hz })
-    await pane(hz).locator('.ch-sub', { hasText: '1 membro' }).waitFor()
+    await pane(hz).locator('.ch-sub', { hasText: '2 membros' }).waitFor()
     // The desk holds three columns (the channel and the two agents): the window sizes put the channel's own pane above 560 px and at ~520.
     await resize(1900, 760)
     await page.waitForFunction(id => (document.querySelector(`.ch-pane[data-channel="${id}"]`)?.clientWidth ?? 0) >= 560, hz)
@@ -409,7 +409,7 @@ test('channel pane: join, mute and remove from the pane itself', { timeout: 420_
     const of = mesa2.channel.id
     await run('channels.open', { channel: of })
     await resize(1900, 760)
-    await pane(of).locator('.ch-sub', { hasText: '2 membros' }).waitFor()
+    await pane(of).locator('.ch-sub', { hasText: '3 membros' }).waitFor()
     // The member that does not hear now (its guia is with the person): its row in the members' box says so (G3, G7).
     const ofBox = async (): Promise<void> => {
       if (!(await pane(of).locator('.ch-members').isVisible())) await pane(of).locator('.ch-bar [data-id="channels.members"]').click()

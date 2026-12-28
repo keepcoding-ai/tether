@@ -236,7 +236,7 @@ describe('a broadcast counts the agents it reached', () => {
 
   test('a common channel still counts its members', async () => {
     const d = await drawChannel(channelOf('c_1', 'obra'), 'tab')
-    assert.match(header(d), /^1 membro/)
+    assert.match(header(d), /^2 membros/)
     d.dispose()
   })
 })

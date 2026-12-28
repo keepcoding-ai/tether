@@ -150,7 +150,7 @@ test('channel commands: picker, two steps, confirmations and menus', { timeout: 
     assert.match(texts[0]!, /#obra/, 'the desk\'s channel is on top')
     assert.match(texts[0]!, /canal da mesa · \d+ membros? · dono: /)
     const conferencia = texts.find(t => t.includes('#conferencia'))!
-    assert.match(conferencia, /1 membro · dono: Você/)
+    assert.match(conferencia, /2 membros · dono: Você/)
     assert.equal(await page.locator('dialog.picker li.pk-item.selected').innerText().then(t => t.includes('#obra')), true, 'the featured row is the selected one')
     // "Encerrados" is born folded (by decision): the person opens the group, then the closed one is listed.
     await page.locator('dialog.picker li.pk-fold[data-group="Encerrados"]').click()

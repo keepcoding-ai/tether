@@ -62,7 +62,7 @@ const ids = (rows: readonly PaletteRow[], query: string, visited: readonly strin
 
 describe('the lists', () => {
   test('# has the open channels, ! the broadcasts; the newest first', () => {
-    assert.deepEqual(channelRows(LIST, 'channel', () => 0).map(r => [r.title, r.info]), [['#obra', 'dono: você · 2 membros'], ['#geral', 'dono: você · 2 membros']])
+    assert.deepEqual(channelRows(LIST, 'channel', () => 0).map(r => [r.title, r.info]), [['#obra', 'dono: você · 3 membros'], ['#geral', 'dono: você · 3 membros']])
     assert.deepEqual(channelRows(LIST, 'broadcast', () => 1).map(r => [r.title, r.info]), [['!todos', '1 mensagem nova']])
   })
 
