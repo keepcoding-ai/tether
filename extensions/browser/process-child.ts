@@ -16,6 +16,7 @@ import { LOCAL_PAGE_PRIVILEGES, LOCAL_PAGE_SCHEME } from '../../app/main/local-p
 import { Wire } from '../../app/main/browser-wire.ts'
 import { startCrashReports } from '../../app/main/crash-report.ts'
 import { installScrollbarLaf } from '../../app/main/scrollbar-main.ts'
+import { surviveKoffiExit } from '../../src/exec/koffi-exit.ts'
 import { type SurfaceStage, SurfaceManager } from '../../app/main/surfaces.ts'
 import { SurfaceBridge } from '../../app/main/surface-bridge.ts'
 import type { Rect, Size } from '../../app/main/surface-rules.ts'
@@ -29,6 +30,8 @@ import type { SettingValue } from '../../app/shared/vscode-configuration-registr
 import type { MainIpc } from '../../app/shared/ext-ipc.ts'
 import type { Brand } from '../../app/shared/brand.ts'
 import * as browser from './main.ts'
+
+surviveKoffiExit() // the browser process is born with `stdio: 'ignore'` and loads koffi (win32-embed.ts)
 
 /** What the app tells the browser process when it connects. */
 export interface BrowserHello {

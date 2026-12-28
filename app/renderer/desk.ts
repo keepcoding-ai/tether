@@ -85,13 +85,14 @@ export const placeStats = { scans: 0 }
  * pad (a tab switch asked it per pane, per walk of every agent pane). Rebuilt lazily, in one walk, after anything that can
  * change where panes live: a pane added to or removed from a frame (dockview fires both for every add, remove and move
  * between dockviews; a move inside one dockview keeps the pane in the same Desk), a frame added or removed, a desk created,
- * cleared or disposed, a view restored. While a view is being restored the map is not trusted (a pane can be in its dockview
- * before the add event), and a hit is checked against its Desk before it is answered.
+ * cleared or disposed, a view restored. While a view is being restored a pane can be in its dockview before the add event: a
+ * miss is then looked for in the Desks being restored, and only there. A hit is checked against its Desk before it is answered.
  */
 const paneHome = new Map<string, Desk>()
 let placesEpoch = 0
 let indexedEpoch = -1
-let restoring = 0
+/** The Desks with a view being restored now, innermost last (a pane built by the restore may restore a pad of its own). */
+const restoring: Desk[] = []
 
 function placesChanged(): void { placesEpoch++ }
 
@@ -106,18 +107,18 @@ function rebuildPaneHome(): void {
 
 /** The live Desk (a desk, the drawer's, a pad's) whose frames hold the pane; undefined when no frame does. */
 export function deskHolding(slotId: string): Desk | undefined {
-  if (restoring > 0) {
-    placeStats.scans++
-    placesChanged()
-    for (const desk of liveDesks) if (desk.getPanel(slotId)) return desk
-    return undefined
-  }
   if (indexedEpoch !== placesEpoch) rebuildPaneHome()
   const home = paneHome.get(slotId)
-  if (!home || home.getPanel(slotId)) return home
+  if (!home) return beingRestored(slotId)
+  if (home.getPanel(slotId)) return home
   // A stale hit (a change no event announced): rebuilt once, and the fresh answer is the answer.
   rebuildPaneHome()
-  return paneHome.get(slotId)
+  return paneHome.get(slotId) ?? beingRestored(slotId)
+}
+
+function beingRestored(slotId: string): Desk | undefined {
+  for (const desk of restoring) if (desk.getPanel(slotId)) return desk
+  return undefined
 }
 
 /**
@@ -361,7 +362,7 @@ export class Desk {
 
   /** Restores a frame's dockview; if its JSON is refused, every pane it names is still opened, one by one. */
   loadView(frame: Frame, view: SerializedDockview): void {
-    restoring++
+    restoring.push(this)
     try {
       try { frame.dock.fromJSON(view); return } catch (err) { console.error(`quadro ${frame.id}: layout inválido, reabrindo os painéis um a um`, err) }
       frame.dock.clear()
@@ -369,7 +370,7 @@ export class Desk {
         const p = view.panels[id]!
         frame.dock.addPanel({ id, component: p.contentComponent ?? 'terminal', tabComponent: p.tabComponent, title: p.title, params: p.params })
       }
-    } finally { restoring--; placesChanged() }
+    } finally { restoring.pop(); placesChanged() }
   }
 
   /**

@@ -241,10 +241,9 @@ export function mirrorThemeVars(): void {
   }
   const style = getComputedStyle(themeProbe)
   const root = document.documentElement.style
-  for (let i = 0; i < style.length; i++) {
-    const name = style[i]!
-    if (MIRRORED_VSCODE_VAR.test(name)) root.setProperty(name, style.getPropertyValue(name))
-  }
+  // All read before any is written: a write on :root makes the next read restyle the whole window.
+  const mirrored = Array.from(style).filter(name => MIRRORED_VSCODE_VAR.test(name)).map(name => [name, style.getPropertyValue(name)] as const)
+  for (const [name, value] of mirrored) if (root.getPropertyValue(name) !== value) root.setProperty(name, value)
 }
 
 // ---------- colouring code for the markdown preview ----------

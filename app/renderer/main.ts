@@ -1865,6 +1865,13 @@ function renderStrip(): void {
   if (peekCard?.paneId) peekCard.render()
 }
 
+const STRIP_SOON_MS = 50
+let stripTimer: ReturnType<typeof setTimeout> | undefined
+/** For what the daemon tells: a restart sends a state per slot, several times each, and one drawing serves the whole burst. */
+function renderStripSoon(): void {
+  stripTimer ??= setTimeout(() => { stripTimer = undefined; renderStrip() }, STRIP_SOON_MS)
+}
+
 /** The pane the user is looking at: the active pane of the visible desk (the drawer's while it is open), with the window focused. */
 function watchedPane(): string | undefined {
   if (!document.hasFocus() || document.visibilityState !== 'visible' || !personIsHere()) return undefined
@@ -3947,7 +3954,7 @@ function applyState(slot: SlotState): void {
   }
   refreshSessions()
   refreshSessionsDialog()
-  renderStrip()
+  renderStripSoon()
   if (slot.attention && slot.slotId === watchedPane()) void window.tether.request({ t: 'seen', slotId: slot.slotId })
   recomputeProjects() // the slot's kind or folder may have changed
   notifyAgentPanes()
