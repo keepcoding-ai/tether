@@ -1,5 +1,5 @@
 // What a being (an agent living outside the tether, beings/) reaches: the one place that answers it. A kind of thing is taught
-// by a resolver: the core teaches the ones of `teachCore`; an extension teaches its own (`channel`, `issue`). An unknown kind, an unknown id and a resolver that throws are not reached,
+// by a resolver: the core teaches the ones of `teachCore`; an extension teaches its own (`channel`, `issue`, and `user`, who a being knows). An unknown kind, an unknown id and a resolver that throws are not reached,
 // and what is not reached answers exactly as what does not exist.
 //
 // How far a being goes is what its record says (beings/registry.ts), read at each question: a change holds from the next one on.

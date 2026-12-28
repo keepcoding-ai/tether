@@ -2,7 +2,8 @@
 // nothing: each answer is read, synchronously and from memory, from who already knows (the settings, the beings' registry, the
 // slots), so a change of name holds from the next question on.
 //
-// In a being's call it shows the person, the being itself and what the being reaches (door/reach.ts); the rest is not there.
+// In a being's call it shows the person, the being itself, what the being reaches (door/reach.ts) and who the kind `user` says it
+// knows (an extension teaches it: the channels, who is in a room with it); the rest is not there.
 import { userInfo } from 'node:os'
 import { slotTitle } from '../../../app/shared/agent-info.ts'
 import { agentName } from '../../core/agent-names.ts'
@@ -106,7 +107,7 @@ export class Users implements DoorUsers {
     const { reach } = this.deps
     const being = reach.current()
     if (being === undefined || seat === PERSON_SEAT || seat === being) return true
-    // Of the other beings, only one with the person's power knows (as `being.list`).
-    return reach.sees(being, isBeingId(seat) ? { kind: 'person', id: 'person' } : { kind: 'pane', id: seat })
+    // Of the other beings, only one with the person's power knows (as `being.list`), or one that shares something with them.
+    return reach.sees(being, isBeingId(seat) ? { kind: 'person', id: 'person' } : { kind: 'pane', id: seat }) || reach.sees(being, { kind: 'user', id: seat })
   }
 }
