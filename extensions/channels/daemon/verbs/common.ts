@@ -6,8 +6,8 @@
 import { slotIsLive, slotTitle } from '../../../../app/shared/agent-info.ts'
 import type { VerbCaller, VerbResult } from '../../../../src/daemon/ext-api.ts'
 import type { SlotState } from '../../../../src/daemon/protocol.ts'
-import { agentOwnerOf, isMember, isNumberName, NUMBER_NAME_TEXT, ownerOf, USER, type AgentId, type Channel, type Who } from '../../rules.ts'
-import { beingByRef, hasPersonsPower, isBeingId, seatById } from '../beings.ts'
+import { agentOwnerOf, agentsOf, isMember, isNumberName, NUMBER_NAME_TEXT, ownerOf, USER, type AgentId, type Channel, type Who } from '../../rules.ts'
+import { beingByRef, hasPersonsPower, identityOf, isBeingId, readableBeingId, seatById } from '../beings.ts'
 import type { ActVia, Channels, ChannelsApi, Refusal } from '../fanout.ts'
 import { clockText } from '../notices.ts'
 import type { TetherDaemon } from '../../../../src/daemon/ext-api.ts'
@@ -134,9 +134,17 @@ export function nameOfAgent(deps: VerbDeps, id: AgentId): string {
   return deps.channels.nameOf(id)
 }
 
-export function me(deps: VerbDeps, caller: VerbCaller): { id: string; name: string } {
-  return { id: caller.slotId, name: nameOfAgent(deps, caller.slotId) }
-}
+/**
+ * The id a verb's answer gives for who sits in `seat`: the user's own (its identity). The seat is an address of the tether and leaves
+ * in no answer; an argument may still be one (`resolveAgent`, `whoByRef`). A being that is gone: the readable part of its id.
+ */
+export const idOf = (deps: VerbDeps, seat: Who): string => identityOf(deps.api, seat)?.id ?? (isBeingId(seat) ? readableBeingId(seat) : seat)
+
+/** Who sits in `seat`, as a verb's answer names it. */
+export const whoRow = (deps: VerbDeps, seat: Who): { id: string; name: string } => ({ id: idOf(deps, seat), name: nameOfAgent(deps, seat) })
+
+/** The caller by its seat: how the record signs an act. Never for an answer (`whoRow`). */
+export const signer = (deps: VerbDeps, caller: VerbCaller): { id: AgentId; name: string } => ({ id: caller.slotId, name: nameOfAgent(deps, caller.slotId) })
 
 /**
  * Whether the caller reaches the thing: a being, what its reach answers; a pane that comes from an isolated being, what that being
@@ -167,7 +175,7 @@ export const isTotal = (deps: VerbDeps, caller: VerbCaller): boolean => hasPerso
  * not its own, acts as the moderator and signs with its own name; anyone else acts as itself.
  */
 export function actorOf(deps: VerbDeps, caller: VerbCaller, ch: Channel): { who: Who; via?: ActVia } {
-  return agentOwnerOf(ch) !== caller.slotId && isTotal(deps, caller) ? { who: USER, via: { by: me(deps, caller) } } : { who: caller.slotId }
+  return agentOwnerOf(ch) !== caller.slotId && isTotal(deps, caller) ? { who: USER, via: { by: signer(deps, caller) } } : { who: caller.slotId }
 }
 
 const isAgentSlot = (s: SlotState): boolean => s.kind !== 'shell'
@@ -183,20 +191,34 @@ export function resolveAgent(deps: VerbDeps, caller: VerbCaller, ref: string): A
   if (seat !== undefined && seat !== USER && (isBeingId(seat) || reached(deps, caller, 'pane', seat))) return seat
   const named = deps.api.slots.list().filter((s) => isAgentSlot(s) && slotIsLive(s) && slotTitle(s) === ref && reached(deps, caller, 'pane', s.slotId))
   const being = beingByRef(deps.api, ref)
-  if (being && named.length > 0) refuse('ambiguous', `mais de um agente se chama ${JSON.stringify(ref)}`, { options: [...named.map((s) => ({ id: s.slotId, name: slotTitle(s) })), { id: being, name: nameOfAgent(deps, being) }] })
+  if (being && named.length > 0) refuse('ambiguous', `mais de um agente se chama ${JSON.stringify(ref)}`, { options: [...named.map((s) => s.slotId), being].map((id) => whoRow(deps, id)) })
   if (being) return being
-  if (named.length > 1) refuse('ambiguous', `mais de um agente se chama ${JSON.stringify(ref)}`, { options: named.map((s) => ({ id: s.slotId, name: slotTitle(s) })) })
+  if (named.length > 1) refuse('ambiguous', `mais de um agente se chama ${JSON.stringify(ref)}`, { options: named.map((s) => whoRow(deps, s.slotId)) })
   if (named.length === 0) refuse('unknown-agent', `nenhum agente vivo se chama ${JSON.stringify(ref)}`)
   return named[0]!.slotId
 }
 
-/** An agent as `resolveAgent`, for a gesture on who is in the channel: to a being that reaches the channel a member is there, its pane reached or not. */
-export function resolveMember(deps: VerbDeps, caller: VerbCaller, ch: Channel, ref: string): AgentId {
+const isPersonsName = (deps: VerbDeps, ref: string): boolean => ref === deps.channels.nameOf(USER) || ['usuário', 'usuario'].includes(ref.toLowerCase())
+
+/**
+ * Who `ref` names, for a gesture on who is in the channel: the person by her id, or by her name when no agent has it (what is not
+ * done to her the fan-out refuses, `person`), else an agent.
+ */
+export function resolveMember(deps: VerbDeps, caller: VerbCaller, ch: Channel, ref: string): Who {
+  if (ref === USER || seatById(deps.api, ref) === USER) return USER
+  try { return memberAgent(deps, caller, ch, ref) } catch (e) {
+    if ((e as VerbError).code === 'unknown-agent' && isPersonsName(deps, ref)) return USER
+    throw e
+  }
+}
+
+/** An agent as `resolveAgent`; to a being that reaches the channel a member is there, its pane reached or not. */
+function memberAgent(deps: VerbDeps, caller: VerbCaller, ch: Channel, ref: string): AgentId {
   if (!caller.being && deps.api.reach?.current() === undefined) return resolveAgent(deps, caller, ref)
   if (isMember(ch, ref)) return ref
   const seat = seatById(deps.api, ref)
   if (seat !== undefined && isMember(ch, seat)) return seat
-  const named = Object.keys(ch.members).filter((id) => deps.channels.nameOf(id) === ref)
+  const named = agentsOf(ch).filter((id) => deps.channels.nameOf(id) === ref)
   return named.length === 1 ? named[0]! : resolveAgent(deps, caller, ref)
 }
 
@@ -224,6 +246,7 @@ const REFUSALS: Record<Refusal, string> = {
   'bad-name': 'nome de canal: letras minúsculas, números e hífens, de 1 a 40 caracteres',
   exists: 'o canal já existe',
   'not-member': 'o agente não está no canal',
+  person: 'é a pessoa, que modera o canal: ninguém a cala, tira ou põe fora da conversa',
   closed: 'o canal está encerrado',
   muted: 'você está calado neste canal',
   quiet: 'o canal está calado; fale com a pessoa ou espere ela reabrir',
@@ -298,19 +321,18 @@ const fold = (s: string): string => s.normalize('NFD').replace(/[̀-ͯ]/g, '').t
  * `ambiguous` when several do; `unknown-member`, with the valid names in `members`, when nothing matches.
  */
 export function whoByRef(deps: VerbDeps, ch: Channel, ref: string): Who {
-  const moderator = deps.channels.nameOf(USER)
-  if (ref === moderator || ref.toLowerCase() === 'usuário' || ref.toLowerCase() === 'usuario') return USER
+  if (isPersonsName(deps, ref)) return USER
   if (isMember(ch, ref)) return ref
   const seat = seatById(deps.api, ref)
   if (seat !== undefined && (seat === USER || isMember(ch, seat))) return seat
-  const hits = Object.keys(ch.members).filter((id) => deps.channels.nameOf(id) === ref)
-  if (hits.length > 1) refuse('ambiguous', `mais de um membro se chama ${JSON.stringify(ref)}`, { options: hits.map((id) => ({ id, name: ref })) })
+  const hits = agentsOf(ch).filter((id) => deps.channels.nameOf(id) === ref)
+  if (hits.length > 1) refuse('ambiguous', `mais de um membro se chama ${JSON.stringify(ref)}`, { options: hits.map((id) => whoRow(deps, id)) })
   if (hits.length === 1) return hits[0]!
   const want = fold(ref)
-  const segs = want === '' ? [] : Object.keys(ch.members).filter((id) => deps.channels.nameOf(id).split(' · ').some((seg) => fold(seg) === want))
-  if (segs.length > 1) refuse('ambiguous', `mais de um membro tem ${JSON.stringify(ref)} no nome`, { options: segs.map((id) => ({ id, name: deps.channels.nameOf(id) })) })
+  const segs = want === '' ? [] : agentsOf(ch).filter((id) => deps.channels.nameOf(id).split(' · ').some((seg) => fold(seg) === want))
+  if (segs.length > 1) refuse('ambiguous', `mais de um membro tem ${JSON.stringify(ref)} no nome`, { options: segs.map((id) => whoRow(deps, id)) })
   if (segs.length === 1) return segs[0]!
-  const members = Object.keys(ch.members).map((id) => deps.channels.nameOf(id))
+  const members = agentsOf(ch).map((id) => deps.channels.nameOf(id))
   refuse('unknown-member', `${JSON.stringify(ref)} não é membro do canal nem a pessoa; nomes válidos: ${members.join(', ')}`, { members })
 }
 
@@ -318,7 +340,7 @@ export function whoByRef(deps: VerbDeps, ch: Channel, ref: string): Who {
 export const refOf = (ch: Channel): { id: string; name: string } => ({ id: ch.id, name: ch.name })
 
 /** Who commands the channel now, as the results show it. */
-export function ownerRow(deps: VerbDeps, ch: Channel): { kind: 'user' | 'agent'; id?: string; name: string } {
+export function ownerRow(deps: VerbDeps, ch: Channel): { kind: 'user' | 'agent'; id: string; name: string } {
   const o = ownerOf(ch)
-  return o.kind === 'user' ? { kind: 'user', name: deps.channels.nameOf(USER) } : { kind: 'agent', id: o.id, name: deps.channels.nameOf(o.id) }
+  return { kind: o.kind, ...whoRow(deps, o.kind === 'user' ? USER : o.id) }
 }

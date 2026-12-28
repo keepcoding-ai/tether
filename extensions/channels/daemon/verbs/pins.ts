@@ -3,7 +3,7 @@
 import type { VerbCaller, VerbResult } from '../../../../src/daemon/ext-api.ts'
 import { lineVisibleTo, USER } from '../../rules.ts'
 import { pinsOf } from '../requests.ts'
-import { CANAL_PROP, isTotal, me, ok, optFlag, optInt, refOf, refuse, resolveChannel, settle, wantString, type VerbDef, type VerbDeps } from './common.ts'
+import { CANAL_PROP, idOf, isTotal, signer, ok, optFlag, optInt, refOf, refuse, resolveChannel, settle, wantString, type VerbDef, type VerbDeps } from './common.ts'
 
 const SEQ_PROP = { type: 'integer', description: 'The seq of the speech.' }
 
@@ -12,7 +12,7 @@ async function setPin(deps: VerbDeps, caller: VerbCaller, args: Record<string, u
   const seq = optInt(args, 'seq')
   if (seq === undefined) refuse('bad-request', 'seq: número obrigatório')
   // With the person's power, as she does it, also in a channel of its own: to the fan-out an owner is a member like the others.
-  const done = settle(await deps.channels.pin(isTotal(deps, caller) ? USER : caller.slotId, ch.id, seq, on, { by: me(deps, caller) }), { 'not-a-message': 'só uma fala se fixa', 'not-owner': 'você só fixa a própria fala, num canal em que está' })
+  const done = settle(await deps.channels.pin(isTotal(deps, caller) ? USER : caller.slotId, ch.id, seq, on, { by: signer(deps, caller) }), { 'not-a-message': 'só uma fala se fixa', 'not-owner': 'você só fixa a própria fala, num canal em que está' })
   const ref = `${ch.name}#${seq}`
   return ok(on ? `Fixou ${ref}.` : `Desafixou ${ref}.`, { channel: refOf(ch), ref, seq, pinned: on, line: done.line.seq })
 }
@@ -55,6 +55,6 @@ export const pinsVerb: VerbDef = {
       pins = all.filter((_, i) => lines[i] !== undefined && lineVisibleTo(caller.slotId, lines[i], ch, closed))
     }
     const rows = pins.map((p) => `${p.seq} ${p.author}: ${p.text}`)
-    return ok(rows.length > 0 ? rows.join('\n') : `#${ch.name}: nada fixado.`, { channel: refOf(ch), pins })
+    return ok(rows.length > 0 ? rows.join('\n') : `#${ch.name}: nada fixado.`, { channel: refOf(ch), pins: pins.map((p) => ({ ...p, authorId: idOf(deps, p.authorId) })) })
   },
 }

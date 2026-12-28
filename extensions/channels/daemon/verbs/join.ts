@@ -1,6 +1,6 @@
 // `channels join`: I join an open channel (C4), or, as its owner, I join another agent. An agent that was removed does not come
 // back alone (`removed`, C18).
-import { actorOf, CANAL_PROP, AGENT_PROP, me, nameOfAgent, ok, optString, refOf, resolveAgent, resolveChannel, settle, wantString, type VerbDef } from './common.ts'
+import { actorOf, CANAL_PROP, AGENT_PROP, whoRow, ok, optString, refOf, resolveAgent, resolveChannel, settle, wantString, type VerbDef } from './common.ts'
 
 export const joinVerb: VerbDef = {
   name: 'join',
@@ -17,7 +17,7 @@ export const joinVerb: VerbDef = {
     const target = ref === undefined ? caller.slotId : resolveAgent(deps, caller, ref)
     const as = actorOf(deps, caller, ch)
     const done = settle(await deps.channels.join(as.who, ch.id, target, as.via))
-    const member = target === caller.slotId ? me(deps, caller) : { id: target, name: nameOfAgent(deps, target) }
+    const member = whoRow(deps, target)
     return ok(done.already ? `${member.name} já estava em #${ch.name}.` : `${member.name} entrou em #${ch.name}.`, { channel: refOf(done.channel), member, already: done.already })
   },
 }

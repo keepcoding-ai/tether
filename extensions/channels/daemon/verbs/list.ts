@@ -1,7 +1,7 @@
 // `channels list`: the channels I am in (and, with `all`, the open ones I am not); the way to find my way again after compacting.
 import { roleIn } from '../../rules.ts'
 import { asName } from '../notices.ts'
-import { isTotal, me, reachesChannel, optFlag, ownerRow, ok, type VerbDef } from './common.ts'
+import { isTotal, whoRow, reachesChannel, optFlag, ownerRow, ok, type VerbDef } from './common.ts'
 
 export const listVerb: VerbDef = {
   name: 'list',
@@ -36,6 +36,6 @@ export const listVerb: VerbDef = {
     const text = rows.length === 0
       ? 'Nenhum canal.'
       : rows.map((r) => `#${r.name} (${r.id}) ${r.role ?? 'fora'}${r.as ? ` como ${asName(r.as)}` : ''}${r.closed ? ', encerrado' : ''}${r.muted ? ', calado' : ''}, ${r.members} membro(s); dono ${r.owner.name}`).join('\n')
-    return ok(text, { me: me(deps, caller), channels: rows })
+    return ok(text, { me: whoRow(deps, caller.slotId), channels: rows })
   },
 }

@@ -4,7 +4,7 @@ import { isAbsolute, resolve } from 'node:path'
 import { ATTACH_MAX_PER_SAY, refusalText, type FileRefusal, type FileSource } from '../../attachments.ts'
 import { isBroadcast, sayRefusal } from '../../rules.ts'
 import { resolvedSources, sourcesInside } from '../files.ts'
-import { CANAL_PROP, homeOf, isTotal, optFlag, paneFolders, ok, optInt, optString, optStrings, refOf, refuse, resolveChannel, settle, TARGET_PROP, wantString, whoByRef, type VerbDef, type VerbDeps } from './common.ts'
+import { CANAL_PROP, homeOf, isTotal, optFlag, paneFolders, ok, optInt, optString, optStrings, refOf, refuse, resolveChannel, settle, TARGET_PROP, wantString, whoByRef, whoRow, type VerbDef, type VerbDeps } from './common.ts'
 import type { Channel, Line } from '../../rules.ts'
 import type { LineReceipt, Refusal } from '../fanout.ts'
 
@@ -71,7 +71,7 @@ export const sayVerb: VerbDef = {
     const r = await deps.channels.say(caller.slotId, ch.id, { body: text, ...(to ? { to } : {}), ...(target !== undefined ? { target: target as never } : {}), ...(quick ? { quick } : {}), ...(mode !== undefined ? { mode: mode as 'closed' | 'open' } : {}), ...(reply !== undefined ? { replyTo: reply } : {}), ...(files.length ? { files } : {}) })
     const why = !r.ok && r.file !== undefined && FILE_REFUSALS.has(r.error) ? refusalText(r.error as FileRefusal, r.file) : undefined
     const done = settle<{ ok: true; line: Line; receipts: Record<string, LineReceipt> }>(r, why && !r.ok ? { [r.error as Refusal]: `${why.lead} ${why.rest}` } : undefined)
-    const delivered = Object.entries(done.receipts).map(([id, state]) => ({ id, name: deps.channels.nameOf(id), state }))
+    const delivered = Object.entries(done.receipts).map(([id, state]) => ({ ...whoRow(deps, id), state }))
     return ok(`Falou em #${ch.name} (${done.line.seq}).`, { channel: refOf(ch), ref: `${ch.name}#${done.line.seq}`, seq: done.line.seq, delivered, ...(done.line.files?.length ? { files: done.line.files.map((f) => f.path) } : {}) })
   },
 }

@@ -3,10 +3,10 @@
 import type { VerbCaller } from '../../../../src/daemon/ext-api.ts'
 import { USER, type Who } from '../../rules.ts'
 import type { ActVia } from '../fanout.ts'
-import { AGENT_PROP, CANAL_PROP, me, nameOfAgent, ok, optInt, optStrings, refOf, refuse, resolveChannel, resolveMember, settle, wantString, type VerbDef, type VerbDeps } from './common.ts'
+import { AGENT_PROP, CANAL_PROP, signer, whoRow, ok, optInt, optStrings, refOf, refuse, resolveChannel, resolveMember, settle, wantString, type VerbDef, type VerbDeps } from './common.ts'
 
 /** Also in a channel of its own: the owner of a channel does not do this, the person does. */
-const asPerson = (deps: VerbDeps, caller: VerbCaller): { who: Who; via: ActVia } => ({ who: USER, via: { by: me(deps, caller) } })
+const asPerson = (deps: VerbDeps, caller: VerbCaller): { who: Who; via: ActVia } => ({ who: USER, via: { by: signer(deps, caller) } })
 
 export const reserveVerb: VerbDef = {
   name: 'reserve',
@@ -20,8 +20,8 @@ export const reserveVerb: VerbDef = {
     const ch = resolveChannel(deps, caller, wantString(args, 'canal'))
     const heard = (optStrings(args, 'heard') ?? []).map((ref) => resolveMember(deps, caller, ch, ref))
     const { who, via } = asPerson(deps, caller)
-    const done = settle(await deps.channels.reserve(who, ch.id, heard, via))
-    const named = (ids: readonly string[]): { id: string; name: string }[] => ids.map((id) => ({ id, name: nameOfAgent(deps, id) }))
+    const done = settle(await deps.channels.reserve(who, ch.id, heard, via), { person: 'a pessoa ouve sempre: em heard vão só os outros' })
+    const named = (ids: readonly string[]): { id: string; name: string }[] => ids.map((id) => whoRow(deps, id))
     return ok(`Conversa reservada em #${ch.name}: ouvem ${[deps.channels.nameOf(USER), ...named(done.channel.reserved?.heard ?? []).map((m) => m.name)].join(', ')}.`, { channel: refOf(ch), heard: named(done.channel.reserved?.heard ?? []), out: named(done.out) })
   },
 }
@@ -59,9 +59,9 @@ export const shareVerb: VerbDef = {
     const from = optInt(args, 'from')
     if (from === undefined) refuse('bad-request', 'from: número obrigatório')
     const to = optInt(args, 'to') ?? from
-    const { who, via } = asPerson(deps, caller)
-    const done = settle(await deps.channels.share(who, ch.id, agent, from, to, via))
-    const name = nameOfAgent(deps, agent)
-    return ok(`Compartilhou com ${name} ${from === to ? `a fala ${from}` : `as falas ${from} a ${to}`} de #${ch.name}.`, { channel: refOf(ch), agent: { id: agent, name }, from, to, line: done.line.seq, delivered: done.delivered })
+    const as = asPerson(deps, caller)
+    const done = settle(await deps.channels.share(as.who, ch.id, agent, from, to, as.via))
+    const who = whoRow(deps, agent)
+    return ok(`Compartilhou com ${who.name} ${from === to ? `a fala ${from}` : `as falas ${from} a ${to}`} de #${ch.name}.`, { channel: refOf(ch), agent: who, from, to, line: done.line.seq, delivered: done.delivered })
   },
 }

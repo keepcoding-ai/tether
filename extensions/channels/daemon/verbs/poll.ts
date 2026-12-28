@@ -3,7 +3,7 @@
 // everyone called voted or the deadline passed. Each agent called gets the request once; the result reaches me when it closes.
 import { MISSING_TEXT, parsePollTimeout, POLL_TIMEOUT_DEFAULT_MS } from '../../rules.ts'
 import { isBroadcast } from '../../rules.ts'
-import { actorOf, CANAL_PROP, clockText, ok, optStrings, refOf, refuse, resolveChannel, settle, TARGET_PROP, wantString, whoByRef, type VerbDef } from './common.ts'
+import { actorOf, CANAL_PROP, clockText, idOf, ok, optStrings, refOf, refuse, resolveChannel, settle, TARGET_PROP, wantString, whoByRef, type VerbDef } from './common.ts'
 
 export const pollVerb: VerbDef = {
   name: 'poll',
@@ -56,7 +56,7 @@ export const pollVerb: VerbDef = {
     const text = `Enquete ${ref} aberta (opções: ${opts}). Chamou ${p.to.map((t) => t.name).join(', ')}${deaf}. Fecha às ${clockText(p.closesAt, Date.parse(p.closesAt) - timeoutMs)}. O resultado chega a você quando fechar; não fique esperando.`
     return ok(text, {
       channel: refOf(ch), ref, seq: p.seq, type: p.type, question: p.question, options: p.options,
-      to: p.to.map((t) => ({ id: t.id, name: t.name })), closesAt: p.closesAt, deaf: done.deaf.map((d) => ({ id: d.id, name: d.name, why: d.why })),
+      to: p.to.map((t) => ({ id: idOf(deps, t.id), name: t.name })), closesAt: p.closesAt, deaf: done.deaf.map((d) => ({ id: idOf(deps, d.id), name: d.name, why: d.why })),
     })
   },
 }

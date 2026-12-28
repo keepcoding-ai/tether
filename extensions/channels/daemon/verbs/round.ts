@@ -2,7 +2,8 @@
 // replied (n/m), and a page of the targets with their mechanical state; `state` filters it (`not-replied`: who is still missing),
 // `cursor` goes on from the page before, `close` closes the round first. The replies themselves are lines of the channel (`read`).
 import { ROUND_FILTERS, ROUND_PAGE_MAX, type RoundFilter } from '../../broadcast.ts'
-import { actorOf, CANAL_PROP, ok, optFlag, optInt, optString, refOf, refuse, resolveChannel, settle, wantString, type VerbDef } from './common.ts'
+import { seatById } from '../beings.ts'
+import { actorOf, CANAL_PROP, idOf, ok, optFlag, optInt, optString, refOf, refuse, resolveChannel, settle, wantString, type VerbDef } from './common.ts'
 
 const FILTERS: readonly string[] = ROUND_FILTERS
 
@@ -34,15 +35,17 @@ export const roundVerb: VerbDef = {
     const as = actorOf(deps, caller, ch)
     const done = settle(await deps.channels.round(as.who, ch.id, {
       ...as.via,
-      seq, ...(state !== undefined ? { state: state as RoundFilter } : {}), ...(cursor !== undefined ? { cursor } : {}), ...(limit !== undefined ? { limit } : {}), ...(optFlag(args, 'close') ? { close: true } : {}),
+      seq, ...(state !== undefined ? { state: state as RoundFilter } : {}), ...(cursor !== undefined ? { cursor: seatById(deps.api, cursor) ?? cursor } : {}), ...(limit !== undefined ? { limit } : {}), ...(optFlag(args, 'close') ? { close: true } : {}),
     }))
     const r = done.round
     const c = r.counts
+    const items = done.page.items.map((m) => ({ ...m, id: idOf(deps, m.id) }))
+    const next = done.page.next && idOf(deps, done.page.next)
     const head = `Rodada !${ch.name}#${seq} ${done.open ? `aberta (fecha ${r.closesAt})` : `fechada (${r.closed?.by})`}: ${c.replied}/${c.targets} responderam, ${c.read} leram, ${c.delivered} receberam.`
-    const rows = done.page.items.map((m) => `${m.name} (${m.id}): ${m.state}${m.wake === 'back' ? ', voltou a dormir' : m.wake === 'waking' ? ', acordada pelo tether' : ''}${m.why === 'with-user' ? ', com a pessoa (não acordada)' : ''}`).join('\n')
-    return ok(`${head}${rows ? `\n${rows}` : ''}${done.page.next ? `\n(mais: cursor ${done.page.next})` : ''}`, {
+    const rows = items.map((m) => `${m.name} (${m.id}): ${m.state}${m.wake === 'back' ? ', voltou a dormir' : m.wake === 'waking' ? ', acordada pelo tether' : ''}${m.why === 'with-user' ? ', com a pessoa (não acordada)' : ''}`).join('\n')
+    return ok(`${head}${rows ? `\n${rows}` : ''}${next ? `\n(mais: cursor ${next})` : ''}`, {
       channel: refOf(ch), seq, open: done.open, kind: r.kind, mode: r.mode, ...(r.quick ? { quick: true } : {}), closesAt: r.closesAt,
-      ...(r.closed ? { closed: r.closed } : {}), counts: c, items: done.page.items, total: done.page.total, ...(done.page.next ? { next: done.page.next } : {}),
+      ...(r.closed ? { closed: r.closed } : {}), counts: c, items, total: done.page.total, ...(next ? { next } : {}),
     })
   },
 }

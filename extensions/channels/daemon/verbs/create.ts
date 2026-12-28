@@ -1,6 +1,6 @@
 // `channels create`: a channel I own. Each of `members` joins as in `join` by the owner; the ones that fail go in `failed` and
 // the channel is born anyway.
-import { badNameWords, refOf, ok, optString, optStrings, refuse, resolveAgent, settle, wantString, type VerbDef } from './common.ts'
+import { badNameWords, refOf, ok, optString, optStrings, refuse, resolveAgent, settle, wantString, whoRow, type VerbDef } from './common.ts'
 
 export const createVerb: VerbDef = {
   name: 'create',
@@ -30,7 +30,7 @@ export const createVerb: VerbDef = {
         const id = resolveAgent(deps, caller, ref)
         const r = await deps.channels.join(caller.slotId, made.channel.id, id)
         if (!r.ok) { failed.push({ agent: ref, error: r.error }); continue }
-        joined.push({ id, name: deps.channels.nameOf(id) })
+        joined.push(whoRow(deps, id))
       } catch (e) {
         failed.push({ agent: ref, error: (e as { code?: string }).code ?? 'internal' })
       }
