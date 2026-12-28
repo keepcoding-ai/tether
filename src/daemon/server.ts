@@ -3415,7 +3415,7 @@ class DaemonImpl implements Daemon {
       args: Array.isArray(req.args) ? req.args.filter((a): a is string => typeof a === 'string') : model && model.agent === req.kind ? sameLeadArgs(model) : [],
       createdAt: new Date().toISOString(),
       creator,
-      ...bornOf(creator, (slotId) => this.slotMap.get(slotId)?.meta),
+      ...bornOf(creator, (slotId) => this.slotMap.get(slotId)?.meta, (slotId) => this.door.isolatedIn?.(slotId)),
       hadConversation: false,
     }
     if (typeof req.name === 'string' && req.name) meta.name = req.name

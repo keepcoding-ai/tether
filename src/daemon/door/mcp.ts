@@ -279,10 +279,12 @@ export class DoorMcp {
   /**
    * The boot, after the panes of the previous tetherd were adopted: the `adopted` agents get their keys back and the server
    * listens now (they are trying to reconnect), not at the first offer. No key to give back: nothing listens. Never rejects.
+   * `known`: who the beings are and what each owns was read; no pane is answered before it, for its limit is not known yet.
    */
-  restore(adopted: readonly string[]): Promise<void> {
+  restore(adopted: readonly string[], known?: Promise<unknown>): Promise<void> {
     for (const id of adopted) this.filed.add(id)
     this.restoring = (async () => {
+      await known?.catch(() => {})
       try { if (await this.host.holds(adopted)) await this.listen(adopted) }
       catch (e) { this.opts.log(`door: servidor tether não voltou para os agentes adotados (${e instanceof Error ? e.message : String(e)})`) }
     })()

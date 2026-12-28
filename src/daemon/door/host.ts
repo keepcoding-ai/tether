@@ -270,7 +270,7 @@ export class DoorHost implements DoorSeams {
 
   adopted(slotIds: readonly string[]): Promise<void> {
     void this.beings?.server.start() // a busy port may take seconds: the boot does not wait for it
-    return this.mcp.restore(slotIds)
+    return this.mcp.restore(slotIds, this.portRef && this.keysReady())
   }
 
   mcpLost(slotId: string, server: string, lost: boolean): void {

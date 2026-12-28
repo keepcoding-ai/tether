@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import { after, before, describe, test } from 'node:test'
 import { DisposableStore } from '../../app/shared/vscode-lifecycle.ts'
 import { beingCaller } from '../../src/daemon/beings/caller.ts'
+import { bornOf } from '../../src/daemon/beings/origin.ts'
 import { BeingRegistry } from '../../src/daemon/beings/registry.ts'
 import { DoorHost } from '../../src/daemon/door/host.ts'
 import { Reach, teachCore } from '../../src/daemon/door/reach.ts'
@@ -173,6 +174,15 @@ describe('the kind person', () => {
 })
 
 describe('the limit of a pane given to a being', () => {
+  test('what a limited pane opens comes from the being that limits it, whoever the opener was born of', () => {
+    const by = (slotId?: string) => ({ kind: 'agent', ext: 'cli', ...(slotId ? { slotId } : {}) }) as const
+    const metaOf = (id: string) => (id === 'of-total' ? { creator: by('being-total') } : {}) as never
+    assert.deepEqual(bornOf(by('of-total'), metaOf), { ofBeing: 'being-total' })
+    assert.deepEqual(bornOf(by('of-total'), metaOf, () => ANA), { ofBeing: ANA })
+    assert.deepEqual(bornOf(by('plain'), metaOf, () => ANA), { ofBeing: ANA })
+    assert.deepEqual([bornOf(by('plain'), metaOf), bornOf(by(BIA), metaOf, () => ANA), bornOf(by(), metaOf, () => ANA)], [{}, {}, {}])
+  })
+
   test('its origin first, then its owners up; it ends with the ownership', async () => {
     const home = tempHome()
     const door = new DoorHost({ log: () => {}, beings: true })
