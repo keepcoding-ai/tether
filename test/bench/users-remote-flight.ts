@@ -34,6 +34,12 @@ import { askAgent, parkedAgent } from './users-flight-card.ts'
 
 type Json = Record<string, any>
 
+/**
+ * How long one wait of the preparation lasts: two stalls of 35 s of the machine's disk fit in it. The proved steps keep their
+ * own deadlines.
+ */
+const PREP_MS = 90_000
+
 const began = Date.now()
 const SHOW = process.argv.includes('--show')
 const HIDDEN = process.argv.includes('--hidden')
@@ -139,7 +145,7 @@ async function server(what: string, args: string[], event: string): Promise<Json
   })
   ready.catch(() => {}) // heard below; after it is ready, leaving is no failure
   await own(what, child.pid!, args[0]!)
-  return within(20_000, what, ready)
+  return within(SHOW ? PREP_MS : 20_000, what, ready)
 }
 
 let daemon: ChildProcess | undefined
@@ -179,8 +185,8 @@ async function startTetherd(): Promise<void> {
 const ext = async (name: string, args: Json = {}, of = 'remote'): Promise<Json> => (await client!.request({ t: 'ext-request', ext: of, name, args })).result as Json
 
 /** The machine's side of a pairing: the six digits the device showed, typed here. */
-async function confirm(pairId: string, digits: string): Promise<void> {
-  await eventually(async () => (await ext('pair.state', { pairId })).state === 'waiting-sas', 10_000, 'the machine asks for the six digits')
+async function confirm(pairId: string, digits: string, ms = 10_000): Promise<void> {
+  await eventually(async () => (await ext('pair.state', { pairId })).state === 'waiting-sas', ms, 'the machine asks for the six digits')
   await ext('pair.sas', { pairId, digits })
 }
 
@@ -191,7 +197,7 @@ let url = ''
 let seq = 0
 async function rpc(method: string, params: Json): Promise<Json> {
   const r = await fetch(`${url}/mcp/${being.id}`, {
-    method: 'POST', signal: AbortSignal.timeout(20_000),
+    method: 'POST', signal: AbortSignal.timeout(SHOW ? PREP_MS : 20_000),
     headers: { 'content-type': 'application/json', accept: 'application/json', authorization: `Bearer ${readFileSync(being.keyPath, 'utf8').trim()}`, ...(being.session && method !== 'initialize' ? { 'mcp-session-id': being.session } : {}) },
     body: JSON.stringify({ jsonrpc: '2.0', id: ++seq, method, params }),
   })
@@ -250,7 +256,7 @@ async function openHouse(): Promise<void> {
   need(built.status === 0, `the web build: ${built.stdout}${built.stderr}`)
   await server('relay', [join(root, 'remote', 'relay', 'src', 'main.ts'), 'serve', '--port', String(port), '--aud', `localhost:${port}`, '--origins', new URL(pageUrl).origin], 'relay.listening')
   await ext('remote.on', { relayUrl: `${relayUrl}/v1/house`, webUrl: pageUrl })
-  await eventually(async () => (await ext('remote.status')).link === 'up', 20_000, 'the house at the relay')
+  await eventually(async () => (await ext('remote.status')).link === 'up', SHOW ? PREP_MS : 20_000, 'the house at the relay')
 }
 
 /** The phone: the web client in a browser (hidden, but for `--show`) with a platform authenticator, paired, protected and unlocked. */
@@ -264,9 +270,9 @@ async function openPhone(): Promise<void> {
   const electron = electronApp = spawn(createRequire(import.meta.url)('electron') as string, [`--remote-debugging-port=${port}`, main],
     { env, stdio: VISIBLE ? ['ignore', 'ignore', 'ignore', 'ipc'] : 'ignore', windowsHide: !VISIBLE })
   await own('browser', electron.pid!, main)
-  browser = await eventually(() => chromium.connectOverCDP(`http://localhost:${port}`).catch(() => undefined), 30_000, 'the browser')
-  page = await eventually(async () => browser!.contexts()[0]?.pages().find(p => p.url().startsWith(pageUrl)), 20_000, 'the page')
-  page.setDefaultTimeout(15_000)
+  browser = await eventually(() => chromium.connectOverCDP(`http://localhost:${port}`).catch(() => undefined), PREP_MS, 'the browser')
+  page = await eventually(async () => browser!.contexts()[0]?.pages().find(p => p.url().startsWith(pageUrl)), PREP_MS, 'the page')
+  page.setDefaultTimeout(PREP_MS)
   page.on('pageerror', e => errors.push(String(e)))
   page.on('console', m => { if (/Content Security Policy|Trusted Type/i.test(m.text())) errors.push(m.text()) })
   page.on('request', r => { if (!r.url().startsWith(pageUrl) && !/^(?:blob|data):/.test(r.url())) strangers.push(r.url()) })
@@ -289,22 +295,43 @@ async function openPhone(): Promise<void> {
   // The visible window is its own measure: an emulated one would be cut where the screen is shorter.
   if (!VISIBLE) await page.setViewportSize({ width: 390, height: 844 })
 
-  await page.waitForSelector('#app[data-view="pair"]')
-  const begun = await ext('pair.begin')
-  await page.fill('#pair-code', String(begun.code))
-  await page.click('button[type="submit"]')
-  await page.waitForSelector('.sas')
-  await confirm(begun.pairId as string, (await page.innerText('.sas')).replace(/\s/g, ''))
+  await pairPhone()
   await page.click('[data-panel="guard"] #guard-protect')
-  await unlocked()
+  await unlocked(2 * PREP_MS)
+  page.setDefaultTimeout(15_000)
+}
+
+/**
+ * Pairs until the page offers to protect the device. A stall of the machine's disk makes the computer refuse (it could not
+ * write the device in time): then a new code, 3 times at most, said in the log.
+ */
+async function pairPhone(): Promise<void> {
+  const refused = page.locator('[data-screen="pair-failed"]')
+  for (let attempt = 1; ; attempt++) {
+    await page.waitForSelector('#app[data-view="pair"]')
+    const begun = await ext('pair.begin')
+    await page.fill('#pair-code', String(begun.code))
+    await page.click('button[type="submit"]')
+    await page.locator('.sas').or(refused).first().waitFor()
+    let why: unknown
+    if (!await refused.isVisible()) {
+      // A refusal may already be on its way: what counts is what the page shows.
+      await confirm(begun.pairId as string, (await page.innerText('.sas')).replace(/\s/g, ''), PREP_MS).catch(e => { why = e })
+      await page.locator('[data-panel="guard"] #guard-protect').or(refused).first().waitFor().catch(e => { throw why ?? e })
+      if (!await refused.isVisible()) return
+    }
+    need(attempt < 3, `the computer refused the pairing ${attempt} times${why ? `: ${(why as Error).message}` : ''}`)
+    console.log(`the computer refused the pairing (attempt ${attempt}): again, with a new code`)
+    await refused.getByRole('button', { name: 'Digitar outro código' }).click()
+  }
 }
 
 /** "Destrancar" whenever the page asks, until the list of chats is on the screen, live. */
-async function unlocked(): Promise<void> {
+async function unlocked(ms = 45_000): Promise<void> {
   await eventually(async () => {
     if (await page.isVisible('[data-panel="lock"] #unlock:not([disabled])')) await page.click('#unlock', { timeout: 1_500 }).catch(() => {})
     return page.isVisible('#app[data-view="home"] .bl[data-link="live"] .bl-row')
-  }, 45_000, 'the house on the phone, live')
+  }, ms, 'the house on the phone, live')
 }
 
 // ---------- the steps ----------
@@ -765,14 +792,19 @@ const GUIDE_CARDS = {
   soul: { avatar: '🌙', bio: 'Sou a Lia, a alma desta casa de prova.', gosta: 'de salas arrumadas', mora: 'aqui, só para você olhar' },
   agent: { avatar: CARDS.agent.avatar, bio: 'Sou um agente parado, aqui só para fazer companhia.' },
 }
-const GUIDE_LINES = [
-  'Este é o tether no celular, numa casa de prova separada da sua, e eu não respondo aqui.',
-  'Toque no meu nome para ver o meu cartão.',
-  'Toque em "Você" para ver o seu cartão, que aqui só se lê.',
-  'Abra os membros, no alto, e veja os três.',
-  'Volte pela seta e entre na #sala-do-soul, onde eu calei você.',
-  'Lá, leia o motivo, toque em "Tornar-me dono deste canal" e escreva: a caixa volta.',
-]
+/** The whole guide is one speech, to be read from its first line without scrolling. */
+const GUIDE_FIRST = 'Casa de prova, separada da sua.'
+const GUIDE_LAST = 'Escreva: a caixa voltou.'
+const GUIDE_TEXT = `${GUIDE_FIRST} Eu não respondo.
+
+1. Toque no meu nome: é o meu cartão.
+2. Toque em "Você": o seu, só de ler.
+3. Membros, no alto: veja os três.
+4. Volte pela seta.
+5. Entre na #sala-do-soul.
+6. Lá eu calei você: leia o motivo.
+7. Toque em "Tornar-me dono deste canal".
+8. ${GUIDE_LAST}`
 const HERS_LINES = ['Esta sala é minha.', 'Estou arrumando umas coisas, por isso pedi silêncio.', 'Se quiser falar, a sala pode ser sua.']
 const MUTED_TEXT = `${GUIDE.soul.name} silenciou você neste canal.`
 
@@ -783,7 +815,7 @@ async function guideSetUp(): Promise<Guide> {
   for (const agent of [being.id, slot]) await ext('join', { channel: first, agent }, 'channels')
   // Her own speech first, so there is a "Você" to tap and the guide is what is new.
   await ext('say', { channel: first, text: 'Oi, cheguei.' }, 'channels')
-  for (const text of GUIDE_LINES) await act('channels.say', { canal: GUIDE.first, text })
+  await act('channels.say', { canal: GUIDE.first, text: GUIDE_TEXT })
   await act('channels.create', { name: GUIDE.hers })
   const hers = ((await ext('list', {}, 'channels')).channels as Json[]).find(c => c.name === GUIDE.hers)!.id as string
   await act('channels.say', { canal: GUIDE.hers, text: HERS_LINES[0]! })
@@ -813,18 +845,27 @@ async function guideChecks({ first, hers }: Guide): Promise<void> {
     await card.waitFor({ state: 'detached' })
   }
 
-  await step('guia 1. the first room has every line of the guide, both cards and the three members', 'comece-aqui', async () => {
+  await step('guia 1. the first room opens with the whole guide in sight, and has both cards and the three members', 'comece-aqui', async () => {
     await row(first).click()
-    for (const text of GUIDE_LINES) await speech(text).waitFor()
+    const whole = speech(GUIDE_FIRST)
+    await whole.waitFor()
+    // Its first and last line are on the screen at once, as the room opens: nothing is scrolled here.
+    await eventually(() => whole.evaluate((e, ends) => {
+      const list = e.closest('.ch-msgs')!.getBoundingClientRect()
+      return ends.every(text => [...e.querySelectorAll('p, li')].some(line => {
+        const r = line.getBoundingClientRect()
+        return line.textContent!.includes(text) && r.top >= Math.max(0, list.top) && r.bottom <= Math.min(window.innerHeight, list.bottom)
+      }))
+    }, [GUIDE_FIRST, GUIDE_LAST]), 10_000, 'the first and the last line of the guide are in sight')
     await photo('comece-aqui')
-    await cardOf(GUIDE_LINES[0]!, [GUIDE.soul.name, GUIDE_CARDS.soul.bio])
+    await cardOf(GUIDE_FIRST, [GUIDE.soul.name, GUIDE_CARDS.soul.bio])
     await cardOf('Oi, cheguei.', [PERSON.name, GUIDE_CARDS.person.bio])
     await pane.locator('.ch-bar [aria-controls^="ch-members-"]').click()
     await eventually(async () => await pane.locator('.ch-members .ch-mrow').count() === 3, 10_000, 'the three members')
     await photo('comece-aqui-membros')
     await pane.locator('.ch-bar [aria-controls^="ch-members-"]').click()
     await page.click('.bl-back')
-    return `${GUIDE_LINES.length} lines, the two cards, three members`
+    return 'the whole guide in sight, the two cards, three members'
   })
 
   await step('guia 2. in the soul\'s room she is muted, takes the room and writes', 'sala-do-soul', async () => {
@@ -867,7 +908,7 @@ async function handOver(): Promise<void> {
   const gone = new Promise<void>(done => { if (app.exitCode !== null) done(); else app.once('exit', () => done()) })
   const shown = new Promise<Json>(done => app.on('message', (m: Json) => { if (m.shown) done(m) }))
   app.send({ show: true })
-  const how = await within(15_000, 'the window on the screen', shown)
+  const how = await within(PREP_MS, 'the window on the screen', shown)
   console.log(`Pronto: a janela está na tela. (${Math.round((Date.now() - began) / 1000)} s)`)
   if (!OFF_SCREEN) return gone
   await step('janela. the real window is shown, at the list of chats, and closing it ends the browser', 'janela', async () => {
@@ -881,10 +922,10 @@ async function handOver(): Promise<void> {
 }
 
 async function show(): Promise<void> {
-  const guide = await within(120_000, 'the two rooms', guideSetUp())
-  await within(180_000, 'the house at the relay', openHouse())
-  await within(120_000, 'the phone', openPhone())
-  for (const id of [guide.first, guide.hers]) await page.locator(`.bl-row[data-key="room:${id}"]`).waitFor()
+  const guide = await within(3 * PREP_MS, 'the two rooms', guideSetUp())
+  await within(4 * PREP_MS, 'the house at the relay', openHouse())
+  await within(6 * PREP_MS, 'the phone', openPhone())
+  for (const id of [guide.first, guide.hers]) await page.locator(`.bl-row[data-key="room:${id}"]`).waitFor({ timeout: PREP_MS })
   if (VISIBLE) await handOver()
   else await guideChecks(guide)
 }
@@ -937,7 +978,7 @@ try {
   } else {
     const room = await within(120_000, 'the room', setUp())
     await within(180_000, 'the house at the relay', openHouse())
-    await within(120_000, 'the phone', openPhone())
+    await within(6 * PREP_MS, 'the phone', openPhone())
     await phoneSteps(room)
     await gateStep()
   }
