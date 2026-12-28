@@ -1,11 +1,11 @@
 // The flight of the chat hands (#155): a tether of its own (own home and pipe, hidden window) and a made-up soul (a program with
 // no model, kept outside this repository) that is told of the room, reads in blocks, gets what was attached, shows its passing
-// line, reacts and speaks. One "yes"/"NO " line per check, and photos of the window. The person speaks through the window's own
+// line, reacts and speaks. A second being of the same room then looks for the first one's thread and must not find it. One "yes"/"NO " line per check, and photos of the window. The person speaks through the window's own
 // box. It removes nothing: the test house stays and its path is printed. Its processes are ended by identity (test/kill.ts).
 //
 //   node test/flights/chat-hands.ts [--soul <made-up-soul.mjs>] [--out <folder>] [--no-build]
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
-import { createHash } from 'node:crypto'
+import { createCipheriv, createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
@@ -155,6 +155,26 @@ function pdf(): Buffer {
   return Buffer.from(`${body}trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`)
 }
 
+/** 2.5 MB that are the same every run and compress to nothing: the key stream of a fixed key. */
+const binary = (): Buffer => createCipheriv('aes-128-ctr', Buffer.alloc(16, 1), Buffer.alloc(16)).update(Buffer.alloc(2.5 * 1024 * 1024))
+
+// ---------- the other being ----------
+
+interface Answer { content?: { text?: string }[]; structuredContent?: unknown; isError?: boolean }
+interface Being { start(): Promise<unknown>; stop(): void; call(name: string, input?: unknown): Promise<Answer> }
+type BeingModule = { BeingClient: new (o: Record<string, unknown>) => Being; fileCursorStore(path: string): unknown }
+// By URL: the client is plain JavaScript, with no types of its own.
+const { BeingClient, fileCursorStore } = await import(new URL('../../clients/being/being-client.mjs', import.meta.url).href) as BeingModule
+const beings: Being[] = []
+
+/** A connection of a being, by the path of its key; every event it gets goes to `heard`. */
+async function connect(home: string, keyPath: string, cursor: string, heard: unknown[] = []): Promise<Being> {
+  const being = new BeingClient({ endpointFile: join(home, 'beings', 'endpoint.json'), keyFile: keyPath, cursorStore: fileCursorStore(join(out, cursor)), onEvent: async (e: unknown) => { heard.push(e) } })
+  beings.push(being)
+  await Promise.race([being.start(), sleep(30_000).then(() => { throw new Error('the being did not connect in 30 s') })])
+  return being
+}
+
 const sha = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex')
 
 // ---------- the tether ----------
@@ -168,6 +188,7 @@ let ending: Promise<void> | undefined
 /** Ends what this run started, and nothing else. */
 const cleanup = (): Promise<void> => ending ??= (async () => {
   console.log('--- cleanup')
+  for (const being of beings) being.stop()
   await stopSoul().catch(e => check(false, `the soul was not ended: ${(e as Error).message}`))
   try { client?.close() } catch { /* gone */ }
   if (app) await killElectron(app, root).catch(e => check(false, `the app was not ended: ${(e as Error).message}`))
@@ -201,7 +222,9 @@ async function flight(): Promise<void> {
     extensions: { disabled: ['web-bridge', 'browser', 'for-agents', 'skills'], channels: { sendDelay: '0' } },
   }))
   const pipe = uniquePipe(home)
-  const { being, keyPath } = await new BeingRegistry(home, console.log).add('Voo')
+  const registry = new BeingRegistry(home, console.log)
+  const { being, keyPath } = await registry.add('Voo')
+  const other = await registry.add('Outra')
   app = await _electron.launch({ executablePath: electronPath, args: [mainPath], env: { ...process.env as Record<string, string>, TETHER_HOME: home, TETHER_PIPE: pipe, TETHER_E2E_HIDDEN: '1' } })
   const page: Page = await app.firstWindow()
   page.setDefaultTimeout(20_000)
@@ -278,9 +301,9 @@ async function flight(): Promise<void> {
     threadUm = (await soulSays(new RegExp(`${um}: thread: new session kept, (\\S+)`), from))[1]!
   })
 
-  // ---- 4 to 6. three files ----
-  const files = { 'amostra.png': png(), 'texto-longo.txt': Buffer.from(longText()), 'minimo.pdf': pdf() }
-  await step('the person sends three files', async () => {
+  // ---- 4 to 6. four files ----
+  const files = { 'amostra.png': png(), 'texto-longo.txt': Buffer.from(longText()), 'minimo.pdf': pdf(), 'dados.bin': binary() }
+  await step('the person sends four files', async () => {
     await soulQuiet()
     const paths = Object.entries(files).map(([name, bytes]) => { const p = join(samples, name); writeFileSync(p, bytes); return p })
     // The system picker answers these paths: no window of the system opens.
@@ -289,16 +312,15 @@ async function flight(): Promise<void> {
     }, paths)
     await pane(um).locator('.ch-say-to .ab-more').click()
     await page.locator('#ctx-menu li[data-row-id="channels.compose.attach"]').click()
-    await until('three chips', 15_000, async () => (await view(um))?.composer?.attach.chips.length === 3)
+    await until('four chips', 15_000, async () => (await view(um))?.composer?.attach.chips.length === 4)
     const from = lines.length
-    const took = await person(um, 'Três anexos para você.')
-    check(took < 5000, `the person's speech with three files came back in ${took} ms (the soul thinks for 5000 ms)`)
+    const took = await person(um, 'Quatro anexos para você.')
+    check(took < 5000, `the person's speech with four files came back in ${took} ms (the soul thinks for 5000 ms)`)
     await soulSays(/: posted \d+/, from)
 
     for (const [name, bytes] of Object.entries(files)) {
       const got = lines.slice(from).map(l => /received (.+), (\d+) bytes, sha256 ([0-9a-f]{64})/.exec(l)).find(m => m?.[1]!.endsWith(`-${name}`))
-      if (name === 'minimo.pdf') console.log(`    ${name}: ${got ? `received, sha256 ${got[3] === sha(bytes) ? 'equal' : 'DIFFERENT'}` : 'not received; the reason is in the speech below'}`)
-      else check(got?.[3] === sha(bytes), `${name}: sent ${bytes.length} bytes ${sha(bytes).slice(0, 12)}, received ${got ? `${got[2]} bytes ${got[3]!.slice(0, 12)}` : 'nothing'}`)
+      check(got?.[3] === sha(bytes), `${name}: sent ${bytes.length} bytes ${sha(bytes).slice(0, 12)}, received ${got ? `${got[2]} bytes ${got[3]!.slice(0, 12)}` : 'nothing'}`)
     }
 
     const last = (await said(um)).filter(l => l.from.id === being.id).at(-1)
@@ -349,6 +371,42 @@ async function flight(): Promise<void> {
     const ms = Date.now() - died
     await photo('6-after-the-kill')
     check(ms < 60_000, `the line left the screen ${ms} ms after the soul died (it would expire by itself at 60000 ms)`)
+  })
+
+  // ---- 10. the thread is nobody else's ----
+  await step('another member does not see the thread', async () => {
+    await stopSoul()
+    const read = async (who: Being, id: string, input: Record<string, unknown>): Promise<string> => {
+      const r = await who.call('run', { id, input })
+      const text = JSON.stringify(r)
+      if (r.isError) throw new Error(`${id}: ${text.slice(0, 300)}`)
+      return text
+    }
+    // Its owner does read it (the soul is off: this connection takes nobody's place).
+    const owner = await connect(home, keyPath, 'cursor-voo')
+    check(threadUm !== '' && (await read(owner, 'channels.props', { canal: 'voo-um' })).includes(threadUm), `its owner reads the thread ${threadUm} in channels.props`)
+    owner.stop()
+
+    const heard: unknown[] = []
+    const outra = await connect(home, other.keyPath, 'cursor-outra', heard)
+    await ask('join', { channel: um, agent: other.being.id })
+    await open(um, 'voo-um')
+    await person(um, 'Outra, você está aí?')
+    await until('the message to reach the other being', 30_000, () => heard.length > 0)
+    const seen: Record<string, string> = {
+      'channels.read': await read(outra, 'channels.read', { canal: 'voo-um', limit: 200 }),
+      'channels.members': await read(outra, 'channels.members', { canal: 'voo-um' }),
+      'channels.props': await read(outra, 'channels.props', { canal: 'voo-um' }),
+      'channels.list': await read(outra, 'channels.list', {}),
+      'channels.pins': await read(outra, 'channels.pins', { canal: 'voo-um' }),
+      'users.list': await read(outra, 'users.list', {}),
+      'its events': JSON.stringify(heard),
+    }
+    // Asked by the other one's name: whatever the answer, a refusal included, the thread is not in it.
+    seen['channels.props of the other'] = JSON.stringify(await outra.call('run', { id: 'channels.props', input: { canal: 'voo-um', agent: being.id } }).catch(e => String(e)))
+    check(seen['channels.members']!.includes(being.id), 'the other being sees the first one among the members')
+    const leaked = Object.entries(seen).filter(([, text]) => text.includes(threadUm)).map(([name]) => name)
+    check(threadUm !== '' && leaked.length === 0, `the thread is in none of: ${Object.keys(seen).join(', ')}${leaked.length ? ` (LEAKED in ${leaked.join(', ')})` : ''}`)
   })
 }
 
