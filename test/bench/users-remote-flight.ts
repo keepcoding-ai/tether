@@ -288,7 +288,8 @@ async function both(name: string, body: (width: number) => Promise<void>): Promi
 async function step(name: string, shot: string, body: () => Promise<string>, ms = 60_000): Promise<void> {
   try { console.log(`PASS ${name}: ${await within(ms, name, body())}`) } catch (e) {
     failures++
-    console.log(`FAIL ${name}: ${e instanceof Error ? e.message : String(e)}`)
+    // The first lines only: a long "Call log" of Playwright hides the cause.
+    console.log(`FAIL ${name}: ${(e instanceof Error ? e.message : String(e)).split('\n').slice(0, 6).join('\n')}`)
     await photo(`${shot}-falhou`).catch(() => {})
     // The next step starts with no box open.
     await page.evaluate(() => { for (const d of document.querySelectorAll('dialog[open]')) (d as HTMLDialogElement).close() }).catch(() => {})
@@ -305,9 +306,9 @@ async function phoneSteps({ channel, slot }: Room): Promise<void> {
     { said: SAID.agent, name: PANE_NAME, type: 'agente', id: slot },
   ]
   /** The line of who someone is, in a speech or in the list: where its words are, whether they are whole, and what a finger gets. */
-  const lineOf = async (row: Locator) => {
-    await row.scrollIntoViewIfNeeded()
-    return row.evaluate(e => {
+  const lineOf = (row: Locator) => eventually(() => row.evaluate(e => {
+      if (!e.isConnected) return undefined
+      e.scrollIntoView({ block: 'center' })
       const name = e.querySelector<HTMLElement>('.ch-author, .ch-oname')!
       const tag = e.querySelector<HTMLElement>('.ch-uid')!
       const time = e.querySelector<HTMLElement>('time')
@@ -329,8 +330,7 @@ async function phoneSteps({ channel, slot }: Room): Promise<void> {
         nameWhole: whole(name), tagWhole: whole(tag),
         nameTarget: target(name.closest<HTMLElement>('.ch-ident') ?? name), tagTarget: target(tag),
       }
-    })
-  }
+    }), 5_000, 'the row stays on the page to be measured')
   type WhoLine = Awaited<ReturnType<typeof lineOf>>
   /** On a phone: both whole, the tag under the name, and two targets for a finger that do not overlap. */
   const stacked = (what: string, width: number, l: WhoLine): void => {
@@ -462,7 +462,12 @@ async function phoneSteps({ channel, slot }: Room): Promise<void> {
     const box = pane.locator('.ch-composer-slot textarea.ch-field')
     const mine = pane.locator('.ch-members .ch-mrow.ch-me')
     const row = page.locator(`.bl-row[data-key="room:${own}"]`)
-    const toList = async (): Promise<void> => { await page.click('.bl-back'); await row.waitFor() }
+    /** Wherever the phone is: the way back only when it is there. */
+    const toList = async (): Promise<void> => {
+      const back = page.locator('.bl-back')
+      if (await back.isVisible()) await back.click()
+      await row.waitFor()
+    }
     const enter = async (): Promise<void> => { await row.click(); await speech(TALK.soul).waitFor() }
     /** The header counts `n`, the person among them when she is in. */
     const counts = (n: number): Promise<true> => eventually(async () => (await pane.locator('.ch-sub').innerText()).startsWith(n === 1 ? '1 membro' : `${n} membros`), 15_000, `the header counts ${n}`)
@@ -472,11 +477,16 @@ async function phoneSteps({ channel, slot }: Room): Promise<void> {
       await box.fill(text)
       await pane.locator('.ch-composer-slot .ch-send').click()
       await heard(text)
-      await speech(text).waitFor()
+      await speech(text).first().waitFor()
     }
-    /** Whole on the screen, nothing of it cut, words of a readable size, and nothing over it; a button answers in 44 px. */
-    const whole = async (what: string, width: number, part: Locator, button: boolean): Promise<void> => {
-      const got = await part.evaluate(e => {
+    /**
+     * Whole on the screen, nothing of it cut, words of a readable size, and nothing over it; a button answers in 44 px.
+     * `scroll`: it lives in a list that scrolls. Measured in one go, again only when it was drawn anew meanwhile.
+     */
+    const whole = async (what: string, width: number, part: Locator, button: boolean, scroll = false): Promise<void> => {
+      const got = await eventually(() => part.evaluate((e, scroll) => {
+        if (!e.isConnected) return undefined
+        if (scroll) e.scrollIntoView({ block: 'center' })
         const r = e.getBoundingClientRect()
         const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
         return {
@@ -484,7 +494,7 @@ async function phoneSteps({ channel, slot }: Room): Promise<void> {
           cut: e.scrollWidth > e.clientWidth || e.scrollHeight > e.clientHeight + 1,
           size: parseFloat(getComputedStyle(e).fontSize), hit: at !== null && e.contains(at),
         }
-      })
+      }, scroll), 5_000, `${what} stays on the page to be measured`)
       const said = `${width}: ${what}: ${JSON.stringify(got)}`
       need(got.left >= 0 && got.top >= 0 && got.right <= width && got.bottom <= got.tall, `out of the screen, ${said}`)
       need(!got.cut && got.hit, `cut or covered, ${said}`)
@@ -509,9 +519,13 @@ async function phoneSteps({ channel, slot }: Room): Promise<void> {
       await mine.locator('.ch-uid').waitFor()
       await eventually(async () => (await mine.locator('.ch-nrole').allTextContents()).join().includes(chip), 10_000, `her row says "${chip}"`)
       await both(shot, async width => {
-        await whole('the button of her row', width, mine.locator('.ch-take'), true)
-        const tag = (await mine.locator('.ch-uid').boundingBox())!, button = (await mine.locator('.ch-take').boundingBox())!
-        need(tag.y + tag.height <= button.y + 0.5, `${width}: the button is over the target of the tag: ${JSON.stringify({ tag, button })}`)
+        await whole('the button of her row', width, mine.locator('.ch-take'), true, true)
+        // Both of the same drawing of the row.
+        const at = await eventually(() => mine.evaluate(e => {
+          const tag = e.querySelector('.ch-uid'), button = e.querySelector('.ch-take')
+          return e.isConnected && tag && button ? { tag: tag.getBoundingClientRect().bottom, button: button.getBoundingClientRect().top } : undefined
+        }), 5_000, 'her row stays on the page to be measured')
+        need(at.tag <= at.button + 0.5, `${width}: the button is over the target of the tag: ${JSON.stringify(at)}`)
       })
       await toggle.click()
     }
@@ -539,11 +553,11 @@ async function phoneSteps({ channel, slot }: Room): Promise<void> {
 
     await act('channels.remove', { canal: HERS, agent: 'user' })
     await told(`${SOUL.name} tirou você deste canal. Você ainda pode ler.`, 'tirada')
-    await speech(TALK.first).waitFor()
+    await speech(TALK.first).first().waitFor()
     await counts(1)
     await herRow('fora do canal', 'tirada-membros')
     await act('channels.say', { canal: HERS, text: TALK.after })
-    await speech(TALK.after).waitFor()
+    await speech(TALK.after).first().waitFor()
 
     // The list of chats shows no count of members: it is in the header of the open room alone, read again on the way back in.
     await toList()
