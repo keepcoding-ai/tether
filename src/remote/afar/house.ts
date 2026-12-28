@@ -337,6 +337,13 @@ export const HOUSE_ASKS: Asks = {
   'req object-get': op('house.objects'),
   'req pause-get': op('house.pause'),
   'req habits': op('house.habits'),
+  // The person's acts on the PC's desks: the screen asks them in the words of the Regency's `act`, each by its own line.
+  'ext regency/act': op('desks.hibernate', 'desks.wake', 'desks.create', 'desks.rename', 'desks.color', 'desks.close', 'panes.hibernate', 'panes.suspend', 'panes.move', 'panes.close', 'owners.give', 'owners.revoke', 'owners.take', 'owners.return'),
+  'req start': op('agents.start'),
+  'req stop': op('agents.stop'),
+  'req restart': op('agents.restart'),
+  'req forget': op('agents.forget'),
+  'req rename-slot': op('agents.rename'),
   'req seen': op('house.seen'),
   'req unseen': op('house.unseen'),
   ...all('event', 'state removed', op('house.slots')),
@@ -351,7 +358,7 @@ export const HOUSE_ASKS: Asks = {
   'api extSettingsSync': op('house.extensions'),
   'api listProfiles': op('house.profiles'),
 
-  ...all('req', 'sessions-summary sessions-query start stop restart forget rename-slot set-profile set-slot-labels set-slot-identity ronda-get ronda-set ronda-off pause-start pause-resume pause-cancel pause-remove pause-more-answer create', pending),
+  ...all('req', 'sessions-summary sessions-query set-profile set-slot-labels set-slot-identity ronda-get ronda-set ronda-off pause-start pause-resume pause-cancel pause-remove pause-more-answer create', pending),
   ...all('req', 'proc-list proc-problems proc-resources proc-memory proc-info proc-ports proc-attach proc-detach proc-start proc-stop proc-restart proc-use proc-release proc-forget proc-seen proc-problem proc-reserved proc-restore proc-empty', pending),
   ...all('event', 'sessions-changed profiles proc proc-removed proc-problems proc-data', pending),
   ...all('ext', 'core/ask:items core/ask:answer for-agents/give for-agents/gesture for-agents/resume-panes context/head', pending),

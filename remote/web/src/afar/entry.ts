@@ -6,7 +6,8 @@ import { CLOSE, OP_CODES, RES_STATUS, relayUrlAllowed, selfTest } from '../../..
 import { h, mount } from '../dom.ts'
 import { browserLocks, holdHouse, type HouseLock } from '../house-lock.ts'
 import { connect, type Ended, type Live } from '../live.ts'
-import { withPresence } from '../presence.ts'
+import type { Prover } from '../manage.ts'
+import { elevate, proveAct, withPresence } from '../presence.ts'
 import { deleteHouse, loadHouse, saveHouse, type HouseRecord } from '../store.ts'
 import type { Screen } from './screen.ts'
 
@@ -45,6 +46,12 @@ function draw(c: Cover | undefined): void {
   button?.focus()
 }
 
+/** The person's proof for an act or for the window, as the other page asks it (../main.ts). */
+const prover: Prover = {
+  act: (s, op, actId, body) => proveAct({ live: s, credentialId: record?.credentialId, op, actId, body }),
+  window: (s, deviceId) => elevate({ live: s, credentialId: record?.credentialId, deviceId }),
+}
+
 const toPairing = (): void => { location.replace('./') }
 
 function locked(l: Live, said?: string): void {
@@ -69,7 +76,7 @@ async function open(l: Live): Promise<void> {
   if (r.status !== RES_STATUS.ok) { if (!l.ended) { live = undefined; void l.close(CLOSE.normal) } retryLater(); return }
   if (!screen) {
     const { openScreen } = await import('./screen.ts')
-    screen ??= await openScreen({ house: record!.id, houseName: record!.houseName, active: r.body.active as string[], onLocked: () => { if (live) locked(live) }, reconnect: retryNow })
+    screen ??= await openScreen({ house: record!.id, houseName: record!.houseName, active: r.body.active as string[], prover, onLocked: () => { if (live) locked(live) }, reconnect: retryNow })
     if (live !== l) return
   }
   sayVisible()

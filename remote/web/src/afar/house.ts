@@ -7,17 +7,21 @@ import type { TetherApi } from '../../../../app/shared/api.ts'
 import type { DeskMap, SlotState } from '../../../../src/daemon/protocol.ts'
 import type { PauseBatch } from '../../../../src/daemon/pause.ts'
 import { type HouseDesk, type HouseMapRest, type HouseObject, type HouseProfile, type HouseSlot } from '../../../../src/remote/afar/house.ts'
-import { Mirror, pages, type AfarWire, type DeviceFamily } from './kinds.ts'
+import { APP_ACT_FIELDS, appActAnswer, parseAppAct, type AppActOp } from '../../../../src/remote/app-acts.ts'
+import { Mirror, pages, Refused, type AfarWire, type DeviceFamily } from './kinds.ts'
 
 type HouseApi = Pick<TetherApi, 'attentionGet' | 'onAttention' | 'attentionSeen' | 'listProfiles'>
 
 const objectId = (o: Pick<HouseObject, 'kind' | 'id' | 'key'>): string => `${o.kind}/${o.id}/${o.key}`
 
+/** The acts of the PC's desks this screen sends (HOUSE_ASKS `ext regency/act`). */
+const SENT: ReadonlySet<string> = new Set(Object.keys(APP_ACT_FIELDS).filter((n) => /^(desks|owners)\./.test(n) || /^panes\.(hibernate|suspend|move|close)$/.test(n)) as AppActOp[])
+
 /** What only the device decides about the bell. */
 export interface BellMute { until(): number | undefined; onChange(listener: () => void): void }
 
 export function houseFamily(wire: AfarWire, mute: BellMute): DeviceFamily<HouseApi> {
-  const { call, emit } = wire
+  const { call, act, emit } = wire
   // ---- the bell: who finished or waits, as the slots say it; what was looked at in its menu is this screen's
   const bell = new AttentionHistory()
   const bellListeners = new Set<(s: AttentionState) => void>()
@@ -66,8 +70,27 @@ export function houseFamily(wire: AfarWire, mute: BellMute): DeviceFamily<HouseA
   // ---- the pause
   const pause = new Mirror<PauseBatch | null>(async (put) => { put('', (await call('house.pause')).pause as PauseBatch | null) })
 
+  /** The person's acts on the PC's desks, by the line each one has; an act this screen does not send is refused here. */
+  const regencyAct = async (args: Readonly<Record<string, unknown>>): Promise<unknown> => {
+    const a = parseAppAct(args)
+    if (!a || !SENT.has(a.act)) throw new Refused('bad-request')
+    const { act: line, ...body } = a
+    return appActAnswer(await act(line, body))
+  }
+
   return {
+    ext: { 'regency/act': regencyAct },
     requests: {
+      start: async ({ slotId, choice }) => { await act('agents.start', { slotId, ...(choice === undefined ? {} : { choice }) }); return {} },
+      stop: async ({ slotId, why }) => {
+        // Only "Encerrar": to hibernate or to suspend goes by the pane's own act.
+        if (why !== undefined && why !== 'end') throw new Refused('bad-request')
+        await act('agents.stop', { slotId })
+        return {}
+      },
+      restart: async ({ slotId }) => { await act('agents.restart', { slotId }); return {} },
+      forget: async ({ slotId }) => { await act('agents.forget', { slotId }); return {} },
+      'rename-slot': async ({ slotId, name }) => { await act('agents.rename', { slotId, name }); return {} },
       list: async () => {
         const first = !slots.whole
         const at = await slots.all()

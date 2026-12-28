@@ -21,7 +21,10 @@ const PC_ONLY: readonly string[] = [
   'for-agents.direct', 'for-agents.direct-open', 'for-agents.direct-close',
 ]
 
-/** Acts that change the PC's desks. They wait to be sent to it: the line leaves this list when its act is. */
+/**
+ * Acts that change the PC's desks and have no way to it yet (afar-acts.ts has the ones that do): the line leaves this list when
+ * its act is sent.
+ */
 const PC_ACTS: readonly string[] = [
   // a pane is born
   'pane.new', 'pane.new-tab', 'pane.new-at-frame-edge', 'pane.reopen-closed', 'pane.duplicate.*', 'pane.split-empty.*',
@@ -29,16 +32,15 @@ const PC_ACTS: readonly string[] = [
   'note.new', 'note.new-note', 'note.new-panel',
   // `pane.open`: something that is no pane yet opens in the quick view, not in a tab
   'pane.open', 'peek.open-here', 'peek.open-other', 'channels.open-desk', 'issues.pad-open-tab',
-  // a pane is renamed, moved, put to sleep, closed (`pane.mark`: the emblem and labels of one with no slot, kept in the desks' file)
-  'pane.rename', 'pane.mark', 'pane.move', 'place.*',
-  'pane.hibernate', 'pane.suspend', 'pane.no-suspend', 'pane.allow-suspend',
-  'pane.close', 'tab.close', 'frame.close-tabs',
-  // a desk is born, changes, closes
-  'desk.new', 'desk.new-before', 'desk.new-empty', 'drawer.convert-to-desk',
+  // what the PC keeps of a pane in its own files, another profile for it, and every tab of a frame at once (each close is proved)
+  'place.*', 'pane.no-suspend', 'pane.allow-suspend', 'pane.switch-profile', 'frame.close-tabs',
+  // a desk born from afar goes to the end of the row (`desk.new`): not beside another, nor out of a drawer
+  'desk.new-before', 'desk.new-empty', 'drawer.convert-to-desk',
   'for-agents.open-agent-desk', 'for-agents.give-agent-desk',
-  'desk.builder', 'desk.actions', 'desk.rename', 'desk.color', 'desk.default',
+  // the owners: what `owners.*` does not say (to pause, to keep a pane, an owner everywhere at once)
+  'for-agents.pause', 'for-agents.pause-all', 'for-agents.keep', 'for-agents.return-all', 'for-agents.all-on', 'for-agents.still',
+  'desk.builder', 'desk.default',
   'desk.place', 'desk.move-left', 'desk.move-right', 'desk.move-first', 'desk.move-last',
-  'desk.hibernate', 'desk.wake', 'desk.close',
   // the pads that hold panes are places of the PC's desks
   'frame-pads.*',
 ]

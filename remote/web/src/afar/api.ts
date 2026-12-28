@@ -5,7 +5,9 @@
 import { NO_DAEMON, type ConnectionState, type RequestBody, type TetherApi } from '../../../../app/shared/api.ts'
 import type { Event as DaemonEvent, Reply } from '../../../../src/daemon/protocol.ts'
 import { AFAR_EVT, askOf } from '../../../../src/remote/afar/index.ts'
-import { opByName, RES_STATUS } from '../../../../src/remote/index.ts'
+import { opByName, RES_STATUS, type Bytes, type UvProof } from '../../../../src/remote/index.ts'
+import { createManager, type Prover } from '../manage.ts'
+import { refusalWords } from '../manage-rules.ts'
 import { deviceApi, type DeviceOptions } from './device.ts'
 import { houseFamily } from './house.ts'
 import { itemsFamily } from './items.ts'
@@ -16,11 +18,15 @@ import { talkFamily } from './talk.ts'
 
 /** What of a live session this needs (../live.ts Live). */
 export interface AfarSession {
-  request(op: number, body: Record<string, unknown>, o: { mutates?: boolean }): Promise<{ status: number; body: Record<string, unknown> }>
+  readonly ended: unknown
+  readonly sessionId: Bytes
+  request(op: number, body?: Record<string, unknown> | Bytes, o?: { mutates?: boolean; actId?: Bytes; uvProof?: UvProof }): Promise<{ status: number; body: Record<string, unknown> }>
 }
 
 export interface AfarScreenOptions extends DeviceOptions {
   houseName: string
+  /** This device's biometrics, for the acts whose line asks a proof. */
+  prover: Prover
   /** The house says this device is locked: whoever owns the screen covers it and asks for the person. */
   onLocked(): void
   /** The renderer asked for the connection again. */
@@ -47,6 +53,10 @@ export function afarApi(o: AfarScreenOptions): AfarApi {
   let state: ConnectionState = { connected: false, pipe: o.houseName, error: NO_DAEMON }
   const events = new Set<(e: DaemonEvent) => void>(), connections = new Set<(s: ConnectionState) => void>()
 
+  // ---- the acts: the same way the other screens of this device manage the house (../manage.ts)
+  const acts = createManager({ credential: true, prover: o.prover })
+  acts.onLocked = () => { if (session) o.onLocked() }
+
   // ---- the wire: a few requests at a time, in the order they were asked
   let flying = 0
   const waiting: (() => void)[] = []
@@ -66,6 +76,12 @@ export function afarApi(o: AfarScreenOptions): AfarApi {
         if (r.status === RES_STATUS.locked) { if (session === s) o.onLocked(); throw new Away() }
         throw new Refused(typeof r.body.error === 'string' ? r.body.error : 'failed')
       } finally { next() }
+    },
+    async act(op, body = {}) {
+      const proof = opByName(op)!.presence
+      const r = await acts.act(op, body as Record<string, unknown>, proof === 'per-act' ? { proof: 'act' } : proof === 'window' ? { proof: 'window' } : {})
+      if (r.ok) return r.body
+      throw new Refused(r.code)
     },
   }
 
@@ -96,7 +112,7 @@ export function afarApi(o: AfarScreenOptions): AfarApi {
       return { t: 'ok', id: 0, result: await ext[name]!((b.args ?? {}) as AskBody) } as Reply
     } catch (e) {
       if (e instanceof Away) return refuse('bad-request', NO_DAEMON)
-      if (e instanceof Refused) return refuse(e.code, e.code === 'not-implemented' ? NOT_YET : 'A casa recusou o pedido.')
+      if (e instanceof Refused) return refuse(e.code, e.code === 'not-implemented' ? NOT_YET : e.code === 'failed' ? 'A casa recusou o pedido.' : refusalWords(e.code))
       throw e
     }
   }
@@ -125,10 +141,12 @@ export function afarApi(o: AfarScreenOptions): AfarApi {
       // The renderer reads everything again when the connection comes back, once: it must first hear that it had gone.
       if (state.connected) this.down('')
       session = s
+      acts.attach(s)
       say({ connected: true, pipe: o.houseName, pid: 1, version: '' })
     },
     down(why) {
       session = undefined
+      acts.detach()
       for (const f of families) f.lost?.()
       if (state.connected) say({ connected: false, pipe: o.houseName, error: why || NO_DAEMON })
     },
