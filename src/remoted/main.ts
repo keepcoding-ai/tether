@@ -24,7 +24,8 @@ import { buildHouseAuth, relayUrlAllowed, selfTest, type RelyingParty } from '..
 import { AttentionView } from './attention.ts'
 import { House, PortalError } from './house.ts'
 import { PORTAL_EXIT, webRelyingParty, type FromPortal, type PortalAsk, type ToPortal } from './ipc.ts'
-import { KEY_FILES, loadKeys, loadVapidKey } from './keyfiles.ts'
+import { KEY_FILES, loadKeys, loadVapidKey, TOTP_FILE } from './keyfiles.ts'
+import { CodeKeyFeed } from './codes.ts'
 import { makeNotice } from './notice.ts'
 import { PortalPush } from './push.ts'
 import { benchPushOrigin } from '../remote/webpush.ts'
@@ -225,6 +226,8 @@ async function main(): Promise<void> {
   })
   feed = house
   pushHouse = house
+  const codeKey = new CodeKeyFeed({ read: () => keyText(TOTP_FILE), set: (k) => house.codeKey(k), log })
+  await codeKey.tell(init.code === true)
   await house.init(init.devices, init.deny)
   // The address changed while no portal was up: said now, as a `web` message says it to a portal already up.
   if (init.webChanged) house.setRelyingParty(rpOf(init.webUrl))
@@ -251,6 +254,7 @@ async function main(): Promise<void> {
         return
       }
       case 'device': house.upsertDevice(m.device); return
+      case 'code-key': void codeKey.tell(m.on); return
       case 'web': house.setRelyingParty(rpOf(m.webUrl)); return
       case 'forget': house.forgetDevice(m.deviceId); return
       case 'revoke': void house.revoke(m.deviceId, m.deny); return

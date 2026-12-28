@@ -17,6 +17,9 @@ import type { PortalFiles } from '../../src/remoted/files.ts'
 import type { PresenceClock } from '../../src/remoted/uv.ts'
 import type { PeekPipe } from '../../src/remoted/terminal.ts'
 import { ensureKeys } from '../../extensions/remote/daemon/keys.ts'
+import { CodeStore } from '../../extensions/remote/daemon/codes.ts'
+import { CodeKeyFeed } from '../../src/remoted/codes.ts'
+import { defaultWays, waysOf } from '../../src/remote/ways.ts'
 import { FakeRelay, TestDevice, until, type DeviceSession } from './remoted.helpers.ts'
 
 export interface HouseBenchOptions {
@@ -86,6 +89,11 @@ export interface HouseBench {
   audits(): Extract<PortalNote, { note: 'audit' }>[]
   /** The house's Web Push (with `push`), the same one across restarts. */
   push: PortalPush | undefined
+  /** The key of the authenticator code as the extension keeps it, on a file of this bench (`totpFile`); a restart reads it again. */
+  codes: CodeStore
+  totpFile(): string | undefined
+  /** The registry's row changed on the machine: the portal is told, as the extension tells it. */
+  tell(deviceId: string): void
   /** A normal session of the paired device (admission + handshake). */
   connect(d?: TestDevice): Promise<DeviceSession>
   /** Pairs one more device through the house. */
@@ -114,7 +122,7 @@ export async function startHouseBench(o: HouseBenchOptions = {}): Promise<HouseB
       case 'paired':
         registry.set(a.device.deviceId, {
           deviceId: a.device.deviceId, pubD: a.device.pubD, state: 'pending', maxVerUsed: a.device.ver, scopes: [...DEFAULT_SCOPES],
-          tickets: [a.ticket], usedKeyIds: [a.ticket.keyId],
+          tickets: [a.ticket], usedKeyIds: [a.ticket.keyId], ways: defaultWays(a.device),
         })
         return
       case 'renew': {
@@ -146,9 +154,28 @@ export async function startHouseBench(o: HouseBenchOptions = {}): Promise<HouseB
       case 'push-drop': {
         const d = registry.get(a.deviceId)
         if (d) delete d.push
+        return
+      }
+      case 'code-spent':
+      case 'code-wrong': {
+        const d = registry.get(a.deviceId)
+        if (!d || d.state !== 'active' || !waysOf(d.ways).includes('code')) throw new Error('the code is off for this device')
+        await (a.ask === 'code-spent' ? codes.spent(a) : codes.wrong(a))
       }
     }
   }
+  // The key of the authenticator code: the extension's own store, on a string in place of the file.
+  let totpText: string | undefined
+  let feed: CodeKeyFeed | undefined
+  const store = async (): Promise<CodeStore> => {
+    const c = new CodeStore({
+      read: async () => totpText, write: async (t) => { totpText = t }, now: o.now ?? Date.now, log: o.log ?? (() => {}),
+      changed: (on) => { void feed?.tell(on) }, known: (id) => registry.has(id) && registry.get(id)!.state !== 'revoked',
+    })
+    await c.load()
+    return c
+  }
+  let codes = await store()
   const vapid = o.push ? await loadVapidKey(texts.vapid!) : undefined
   let pushNow: House | undefined
   const push = o.push && vapid
@@ -190,6 +217,8 @@ export async function startHouseBench(o: HouseBenchOptions = {}): Promise<HouseB
       ...(o.directRequest ? { directRequest: o.directRequest } : {}),
       ...(o.userHome ? { userHome: o.userHome } : {}),
     })
+    feed = new CodeKeyFeed({ read: async () => totpText!, set: (k) => house.codeKey(k), log: o.log ?? (() => {}) })
+    await feed.tell(codes.on)
     await house.init(devices, [])
     current = house
     pushNow = house
@@ -208,6 +237,9 @@ export async function startHouseBench(o: HouseBenchOptions = {}): Promise<HouseB
   const bench: HouseBench = {
     house: await up([]),
     relay, rp, registry, asks, notes, notices, push,
+    get codes() { return codes },
+    totpFile: () => totpText,
+    tell: (id) => bench.house.upsertDevice(structuredClone(registry.get(id)!)),
     device: undefined as unknown as TestDevice,
     fresh: undefined as unknown as DeviceSession,
     audits: () => notes.filter((n): n is Extract<PortalNote, { note: 'audit' }> => n.note === 'audit'),
@@ -234,6 +266,7 @@ export async function startHouseBench(o: HouseBenchOptions = {}): Promise<HouseB
       link?.stop()
       await bench.house.shutdown()
       await until(() => !relay.linkUp || undefined, 5_000, 'the old house gone from the relay')
+      codes = await store()
       bench.house = await up([...registry.values()].map((d) => structuredClone(d)))
     },
     async stop() {
