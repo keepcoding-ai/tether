@@ -613,7 +613,7 @@ export function registerChannelRequests(
       return { channel: summaryOf(r.channel), changed: r.changed, was: r.was }
     }],
 
-    // Give: the person gives the channel to an agent (it joins in the same act) or takes it (`to: 'user'`), also one of another; the fan-out decides.
+    // Give: the person gives the channel to an agent (it joins in the same act) or takes it (`to: 'user'`), also one of another or a closed one; the fan-out decides.
     ['give', async (c, a, ctx) => {
       const afar = manager(ctx)
       const ch = channelOf(c, a)

@@ -374,6 +374,12 @@ describe('channels verbs (H3a: list, create, members, read, close, reopen)', () 
     assert.equal((await openStore(fsIo, home)).get(id)!.owner.kind, 'agent')
     assert.equal((await call(A, 'close', { canal: id })).isError, undefined)
     assert.equal(codeOf(await call(A, 'give', { canal: id, to: B })), 'closed')
+    // The person takes the closed channel of another: it stays closed, and she reopens it as its owner.
+    assert.deepEqual(await ch.give(USER, id, B), { ok: false, error: 'closed' })
+    assert.deepEqual(await ch.reopen(USER, id), { ok: false, error: 'not-owner' })
+    const taken = await ch.give(USER, id, USER)
+    assert.ok(taken.ok && taken.changed && taken.channel.closed)
+    assert.ok((await ch.reopen(USER, id)).ok)
     // A desk channel is never given by hand.
     const made = await ch.store.create({ name: 'mesa-y', owner: { kind: 'agent', id: A, name: 'fora-dona' }, createdBy: A, desk: 'dy' })
     assert.ok(made.ok)

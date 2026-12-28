@@ -177,13 +177,17 @@ describe('channels: joining, closing and reopening', () => {
     assert.equal(reopenRefusal(USER, desk), 'desk', 'open or closed, a desk channel follows its desk')
   })
 
-  test('give: the owner, and the person in any channel, on an open one; not a member, not a closed one, never a desk channel', () => {
+  test('give: the owner on an open channel, and the person any channel to herself alone, a closed one too; not a member, not a closed one, never a desk channel', () => {
     assert.equal(giveRefusal('a1', live, 'b2'), undefined)
-    assert.equal(giveRefusal(USER, live, 'b2'), undefined)
+    assert.equal(giveRefusal(USER, live, 'b2'), 'not-owner', 'she takes it first')
+    assert.equal(giveRefusal(USER, byUser, 'b2'), undefined)
     assert.equal(giveRefusal(USER, live, USER), undefined)
     assert.equal(giveRefusal('b2', live, 'b2'), 'not-owner')
     assert.equal(giveRefusal('d4', live, 'd4'), 'not-owner')
     assert.equal(giveRefusal(USER, closed, 'b2'), 'closed')
+    assert.equal(giveRefusal(USER, closed, USER), undefined)
+    assert.equal(giveRefusal('a1', closed, USER), 'closed')
+    assert.equal(giveRefusal(USER, desk, USER), 'desk')
     assert.equal(giveRefusal(USER, desk, 'b2'), 'desk')
     assert.equal(giveRefusal('a1', desk, 'b2'), 'desk')
   })

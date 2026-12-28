@@ -496,7 +496,8 @@ describe('channels: beings as members', () => {
     await does(ana, 'join', { canal: id })
     const own = (await does(ana, 'say', { canal: id, text: 'minha' })).seq as number
     await does(ana, 'pin', { canal: id, seq: own })
-    await does(ana, 'give', { canal: id, to: ana.id })
+    assert.equal(await refused(ana, 'give', { canal: id, to: ana.id }), 'not-owner', 'the person\'s rule: only to the person')
+    await does(ana, 'give', { canal: id, to: 'user' })
     await does(ana, 'mute', { canal: id, agent: bia.id })
 
     assert.ok((await ch.create(USER, { name: 'obra' })).ok)

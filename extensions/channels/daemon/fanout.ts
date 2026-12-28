@@ -352,7 +352,7 @@ export interface Channels {
    */
   rename(who: Who, id: ChannelId, name: string, opts?: ActVia): Promise<Outcome<{ channel: Channel; changed: boolean; was: string; line?: Line }>>
   /**
-   * The owner, or the person in any channel, gives an open channel (not a desk's) to `to`: an agent (it joins in the same act when not a member,
+   * The owner gives an open channel (not a desk's), or the person takes any for herself, a closed one too (`giveRefusal`), to `to`: an agent (it joins in the same act when not a member,
    * out of `removed`; the old owner stays a member) or `USER` (the person takes it). One `owner-changed` line to every
    * member but the one who did it. `changed: false` (no line) when `to` owns it already.
    */

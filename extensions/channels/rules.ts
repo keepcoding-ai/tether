@@ -1173,14 +1173,16 @@ export function renameRefusal(who: Who, ch: Channel): 'closed' | 'not-owner' | '
 }
 
 /**
- * Why `who` may not give the channel to `to` (an agent, or `USER`: the person takes it), or undefined when it may: the owner, and
- * the person in a channel of another too (so she is never locked out of one), on an open channel. A desk channel is never given by hand ('desk'): it follows its desk's owner. `to` is
- * judged by the fan-out (does the agent exist); a gift to the one who owns it already changes nothing there.
+ * Why `who` may not give the channel to `to` (an agent, or `USER`), or undefined when it may: the owner, on an open channel. The
+ * person takes any channel for herself, one of another or a closed one too (it stays closed, and she reopens it as its owner), so
+ * she is never locked out; to give one of another to someone else she takes it first. A desk channel is never given by hand
+ * ('desk'): it follows its desk's owner. Whether `to` exists the fan-out judges; a gift to the one who owns it already changes nothing there.
  */
-export function giveRefusal(who: Who, ch: Channel, _to?: AgentId): 'desk' | 'closed' | 'not-owner' | undefined {
+export function giveRefusal(who: Who, ch: Channel, to: Who): 'desk' | 'closed' | 'not-owner' | undefined {
   if (isDeskChannel(ch)) return 'desk'
+  if (who === USER && to === USER) return undefined
   if (ch.closed) return 'closed'
-  return who === USER || mayModerate(who, ch) ? undefined : 'not-owner'
+  return mayModerate(who, ch) ? undefined : 'not-owner'
 }
 
 /** The role of `who` in the channel, the person like anyone: the owner, a member, or none. */
