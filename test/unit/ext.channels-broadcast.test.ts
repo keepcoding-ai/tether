@@ -209,7 +209,7 @@ describe('broadcast: the fan-out over the real store', () => {
     assert.equal(((await run(createVerb, 'O', { name: 'outro', kind: 'broadcast', members: ['B'] })).data as { error?: string } | undefined)?.error, 'broadcast')
     const person = await ch.create(USER, { name: 'da-pessoa', kind: 'broadcast' })
     assert.ok(person.ok)
-    assert.deepEqual(person.channel.members, {}, 'the person owns it: no member at all')
+    assert.deepEqual(Object.keys(person.channel.members), [USER], 'the person owns it: she alone')
   })
 
   test('say: the owner names a target, resolved once and kept on the line; only the targets get it; a stranger cannot speak', async () => {

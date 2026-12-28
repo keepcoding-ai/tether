@@ -24,9 +24,9 @@ test('the chips: the members\' desks, the four states and, for the count and the
 })
 
 test('a page of the daemon: the text, the desks and states that are on, the cursor; the pack is the box\'s own', () => {
-  assert.deepEqual(membersArgs('c1', { query: '  ', tags: [] }), { channel: 'c1', limit: 50 })
+  assert.deepEqual(membersArgs('c1', { query: '  ', tags: [] }), { channel: 'c1', agents: true, limit: 50 })
   assert.deepEqual(membersArgs('c1', { query: ' ana ', tags: ['desk:d1', 'state:live', 'state:bogus', MEMBERS_PACK], cursor: 'k' }, 10),
-    { channel: 'c1', limit: 10, cursor: 'k', query: 'ana', desks: ['d1'], states: ['live'] })
+    { channel: 'c1', agents: true, limit: 10, cursor: 'k', query: 'ana', desks: ['d1'], states: ['live'] })
   assert.deepEqual(chipsOf([MEMBERS_PACK]), { desks: [], states: [], pack: true })
 })
 

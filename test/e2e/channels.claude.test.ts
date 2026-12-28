@@ -288,7 +288,7 @@ test('V2: two real Claudes in a channel: A asks, B answers by channels_say, thre
   const entryB = await rig.waitFor('B got the entry notice', async () => Rig.channelTurns(await rig.raw(B)).find((x) => x.attrs.role === 'system' && x.body.includes('conversa')))
   note(`B entry notice: ${fmt(entryB)}`)
   await rig.idle(B)
-  const members = await rig.ask('members', { channel: CH })
+  const members = await rig.ask('members', { channel: CH, agents: true })
   assert.deepEqual(members.members.map((m: { id: string; path: string }) => `${m.id}:${m.path}`).sort(), [`${A}:inside`, `${B}:inside`].sort(), 'both hear inside')
 
   // A is asked, in a few words and without the verb, to put a closed question to the colleague. B has no prompt at all.

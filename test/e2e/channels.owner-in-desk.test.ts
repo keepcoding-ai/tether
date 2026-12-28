@@ -241,7 +241,7 @@ test('owner of a desk with its own pane inside: every act ends, and the system i
     const list = (await rig.ask('list')).channels as Array<{ id: string; name: string }>
     const ch = list.find((c) => c.id === 'desk_mesa')
     if (!ch) return undefined
-    const members = (await rig.ask('members', { channel: ch.id })).members as Array<{ id: string; role?: string }>
+    const members = (await rig.ask('members', { channel: ch.id, agents: true })).members as Array<{ id: string; role?: string }>
     return members.length === 3 ? { ch, members } : undefined
   }, 40_000)
   const NAME = deskChannel.ch.name

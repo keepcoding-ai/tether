@@ -12,7 +12,7 @@ import { MAX_HELD, MarkBoard } from '../../extensions/channels/renderer/marks.ts
 import { allMarks, marksOf, pendingOf, type RemoteMarks } from '../../extensions/channels/daemon/marks.ts'
 import { registerChannelRequests } from '../../extensions/channels/daemon/requests.ts'
 import { LINES_PER_FILE, openStore, TAIL_CHANNELS, type ChannelStore, type NewLine } from '../../extensions/channels/daemon/store.ts'
-import { USER, type Channel, type Line, type OpenPoll } from '../../extensions/channels/rules.ts'
+import { agentsOf, USER, type Channel, type Line, type OpenPoll } from '../../extensions/channels/rules.ts'
 
 const MOD = 'usuário'
 const A = 'a1b2c3d4'
@@ -94,7 +94,7 @@ class Bench {
     return {
       channel: this.id, name: this.ch.name, ...board.of(this.id),
       asks: board.asksOf(this.id).length, owed: board.owedOf(this.id).length, ...(call ? { firstCall: call } : {}),
-      members: Object.keys(this.ch.members),
+      members: agentsOf(this.ch),
     }
   }
   async same(why: string): Promise<RemoteMarks> {
@@ -272,7 +272,7 @@ describe('the `marks` request', () => {
     assert.deepEqual(r.channels.map((c) => [c.name, c.unread, c.toMe, c.firstCall?.text]), [['obra', 1, 1, 'conferente: oi']])
     // RR3.4d: the members now, by id; a member who joins changes the row even when the memo had it.
     const was = r.channels[0]!.members
-    assert.deepEqual(was, Object.keys(store.get(r.channels[0]!.channel)!.members))
+    assert.deepEqual(was, agentsOf(store.get(r.channels[0]!.channel)!))
     assert.ok((await store.join(r.channels[0]!.channel, 'n3w4g3nt', 'novo', 'user')).ok)
     const after = await allMarks(store, MOD)
     assert.deepEqual(after[0]!.members, [...was, 'n3w4g3nt'])

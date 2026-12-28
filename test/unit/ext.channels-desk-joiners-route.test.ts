@@ -22,7 +22,7 @@ import { startDaemon, type Daemon } from '../../src/daemon/server.ts'
 import { createChannels, type Channels, type ChannelsApi } from '../../extensions/channels/daemon/fanout.ts'
 import { claudeToolName, DESK_JOINER, joinedNotice } from '../../extensions/channels/daemon/notices.ts'
 import { openStore } from '../../extensions/channels/daemon/store.ts'
-import { deskChannelId } from '../../extensions/channels/rules.ts'
+import { agentsOf, deskChannelId } from '../../extensions/channels/rules.ts'
 import { removeHome, tempHome, uniquePipe, waitUntil } from './daemon.helpers.ts'
 
 const AGENT = fileURLToPath(new URL('../fixtures/channels/agent.cjs', import.meta.url))
@@ -120,7 +120,7 @@ describe('desk channel joiners: the join notice follows the route, not the insta
     assert.equal(deskChannelId('mesa-1'), opened.channel.id)
 
     const noticeOf = (agent: string): string => sent.find((s) => s.slotId === agent && s.body.includes('você entrou em #mesa'))?.body ?? ''
-    const memberNames = (agent: string): string[] => Object.keys(opened.channel.members).filter((m) => m !== agent).map((m) => opened.channel.members[m]!.name ?? m)
+    const memberNames = (agent: string): string[] => agentsOf(opened.channel).filter((m) => m !== agent).map((m) => opened.channel.members[m]!.name ?? m)
 
     assert.deepEqual(sent.filter((s) => s.slotId === held), [], 'held and busy, on the terminal route: nothing of the desk channel is delivered to it')
 

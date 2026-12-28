@@ -54,11 +54,12 @@ describe('index and structure', () => {
     assert.deepEqual(entries.map((e) => e.name).filter((n) => n.endsWith('.tmp')), [])
   })
 
-  test('a user-owned channel has no member; the name is refused when bad or taken among the open ones', async () => {
+  test('the person is a member of the channel she creates; the name is refused when bad or taken among the open ones', async () => {
     const store = await openStore(fsIo, await newHome(), options)
     const made = await store.create({ name: 'geral', title: 'Geral', owner: { kind: 'user' }, createdBy: USER })
     assert.ok(made.ok)
-    assert.deepEqual(made.channel.members, {})
+    assert.deepEqual(Object.keys(made.channel.members), [USER])
+    assert.equal(made.channel.members[USER]!.by, 'self')
     assert.equal(made.channel.title, 'Geral')
     assert.deepEqual(await store.create({ name: 'geral', owner: { kind: 'user' }, createdBy: USER }), { ok: false, error: 'name-taken' })
     assert.deepEqual(await store.create({ name: 'Geral!', owner: { kind: 'user' }, createdBy: USER }), { ok: false, error: 'bad-name' })
@@ -580,7 +581,7 @@ describe('the audience: open window in the index, closed windows in audience.jso
     assert.deepEqual(await fsIo.readdir(join(home, 'channels')).then((e) => e.map((x) => x.name).includes(two.id)), false, 'no folder made for a channel with no line')
   })
 
-  test('an index from before `from` loads as it is, is not rewritten, and its members see since the seq 1', async () => {
+  test('an index from before `from` loads as it is, but for the person, who enters it once; its members see since the seq 1', async () => {
     const home = await newHome()
     const old = {
       version: 1,
@@ -591,8 +592,7 @@ describe('the audience: open window in the index, closed windows in audience.jso
         },
       },
     }
-    const bytes = JSON.stringify(old)
-    await fsIo.writeTextAtomic(join(home, 'channels', 'index.json'), bytes)
+    await fsIo.writeTextAtomic(join(home, 'channels', 'index.json'), JSON.stringify(old))
     const store = await openStore(fsIo, home, options)
     await store.append('c_old', say(1))
     await store.history('c_old')
@@ -600,7 +600,13 @@ describe('the audience: open window in the index, closed windows in audience.jso
     const ch = store.get('c_old')!
     assert.equal(ch.members[B]!.from, undefined)
     assert.equal(visibleTo(B, 1, ch), true)
-    assert.equal(await fsIo.readText(join(home, 'channels', 'index.json')), bytes, 'untouched')
+    const disk = JSON.parse(await fsIo.readText(join(home, 'channels', 'index.json')))
+    assert.deepEqual(disk.channels.c_old.members[B], old.channels.c_old.members[B], 'the agent is untouched')
+    assert.equal(disk.channels.c_old.members[USER].since, '2026-11-01T00:00:00.000Z', 'she is in it since it was created')
+    assert.equal(disk.person, true)
+    const written = JSON.stringify(disk)
+    await openStore(fsIo, home, options)
+    assert.equal(await fsIo.readText(join(home, 'channels', 'index.json')), written, 'once: not rewritten')
   })
 
   test('append never reads audience.json', async () => {

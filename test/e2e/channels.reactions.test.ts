@@ -277,7 +277,7 @@ test('channels reactions: react, read, take away, restart tetherd and read again
   await sleep(SETTLE_MS)
   assert.equal(await rig.footprint(A), before.A, 'A was not reached or woken by a reaction')
   assert.equal(await rig.footprint(B), before.B, 'B was not reached or woken by a reaction')
-  const people = await rig.ask('members', { channel: made.data.channel.id })
+  const people = await rig.ask('members', { channel: made.data.channel.id, agents: true })
   assert.equal(people.members.length, 2)
 
   // Restart tetherd: same home, same pipe; the sum comes back from the record.

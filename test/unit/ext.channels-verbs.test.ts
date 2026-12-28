@@ -173,7 +173,7 @@ describe('channels verbs (H3a: list, create, members, read, close, reopen)', () 
     assert.equal(seen.since, undefined)
   })
 
-  test('members: owner, members with kind, muted, since, by, alive and path (away for the one that does not run); by id or by name', async () => {
+  test('members: owner, members with type, muted, since, by, alive and path (away for the one that does not run); by id or by name', async () => {
     await doorApi.slots.stop(D)
     await waitUntil(() => doorApi.slots.get(D)?.status !== 'running', 20_000, 'D stopped')
     assert.ok((await ch.mute(A, obra, B)).ok)
@@ -184,7 +184,7 @@ describe('channels verbs (H3a: list, create, members, read, close, reopen)', () 
     const by = Object.fromEntries(data(r).members.map((m: { id: string }) => [m.id, m]))
     assert.equal(by[A].path, doorApi.delivery.pathOf(A))
     assert.equal(by[A].alive, true)
-    assert.equal(by[A].kind, 'claude')
+    assert.deepEqual([by[A].type, by[A].role, by[B].role], ['agent', 'owner', 'member'])
     assert.equal(by[B].muted, true)
     assert.equal(by[B].by, A)
     assert.equal(by[D].alive, false)

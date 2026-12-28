@@ -565,7 +565,7 @@ describe('channels fan-out (H2)', () => {
     assert.equal(opened.channel.desk, 'm1')
     assert.equal(opened.channel.title, 'Mesa 1')
     assert.deepEqual(opened.channel.owner, { kind: 'agent', id: owner, name: 'dentro-dono' })
-    assert.deepEqual(Object.keys(opened.channel.members).sort(), [owner, p].sort(), 'the shell is not a member')
+    assert.deepEqual(Object.keys(opened.channel.members).sort(), [owner, p, USER].sort(), 'the shell is not a member')
     assert.equal(opened.channel.members[owner]!.by, 'desk')
     assert.equal(opened.channel.members[p]!.by, 'desk')
     assert.equal(opened.line.body, '#mesa1 nasceu com a mesa · owner: dentro-dono')

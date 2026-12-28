@@ -161,7 +161,7 @@ describe('the desk channel (F1)', () => {
     assert.equal(c.title, 'Obra Nova')
     assert.equal(c.desk, 'd1')
     assert.equal(agentOwnerOf(c), owner)
-    assert.deepEqual(Object.keys(c.members).sort(), [owner, other, pane].sort(), 'the shell is not a member')
+    assert.deepEqual(Object.keys(c.members).sort(), [owner, other, pane, 'user'].sort(), 'the shell is not a member')
     for (const m of Object.values(c.members)) assert.equal(m.by, 'desk')
   })
 
@@ -298,7 +298,7 @@ describe('the desk channel (F1)', () => {
     await sendMap()
     await give('d5', outsider)
     await said('#quinta-desk nasceu com a mesa · owner: de-fora', 'd5')
-    assert.deepEqual(Object.keys(channelOf('d5')!.members).sort(), [outsider, a].sort(), 'the owner from outside the desk joins too')
+    assert.deepEqual(Object.keys(channelOf('d5')!.members).sort(), [outsider, a, 'user'].sort(), 'the owner from outside the desk joins too')
 
     desks.d5 = deskOf('d5', 'Quinta', [a, b])
     await sendMap()
