@@ -618,12 +618,21 @@ async function showReal(page: Page, ask: Ask, soul: { id: string; name: string; 
     await until(`the box of ${name}`, 30_000, async () => (await page.evaluate(i => window.__tether.ext.channels.view(i), id))?.composer)
     await sleep(1000)
   }
+  /** Leaves the members' column of the room in front open or closed. */
+  const members = async (id: string, shown: boolean): Promise<void> => {
+    const isShown = async (): Promise<boolean | undefined> => (await page.evaluate(i => window.__tether.ext.channels.view(i), id))?.column.shown
+    if (await isShown() === shown) return
+    await page.locator(`.ch-pane[data-channel="${id}"] .ch-bar [data-id="channels.members"]`).click()
+    await until(`the members' column ${shown ? 'open' : 'closed'}`, 10_000, async () => await isShown() === shown)
+  }
   await open(soulRoom, 'sala-do-soul')
+  await members(soulRoom, true)
   await open(startRoom, 'comece-aqui')
   const beside = await page.evaluate(() => window.__tether.runCommand('frame.new-empty.right'))
   if (beside !== 'ran') note(`no frame beside (${beside}): the three rooms are tabs`)
   await open(herRoom, 'sala-sua')
   await open(startRoom, 'comece-aqui')
+  await members(startRoom, false) // it would push the steps down
   await page.locator(`.ch-pane[data-channel="${startRoom}"] .ch-msgs`).evaluate(list => { list.scrollTop = 0 })
 
   up!.child.stdin!.write('go\n')
@@ -674,6 +683,11 @@ async function showReal(page: Page, ask: Ask, soul: { id: string; name: string; 
   await cardPhoto(names.first(), '.uc-edit', '6-cartao-dela')
   if (answered) await cardPhoto(names.nth(1), '.uc-bio', '5-cartao-do-soul')
   await open(soulRoom, 'sala-do-soul')
+  const pane = page.locator(`.ch-pane[data-channel="${soulRoom}"]`)
+  const rows = await pane.locator('.ch-mrow').count()
+  const [bar, head] = [await pane.locator('.ch-sub').first().innerText(), await pane.locator('.ch-mhead').innerText()]
+  const numberIn = (text: string): number => Number(/\d+/.exec(text)?.[0] ?? NaN)
+  check(rows > 0 && numberIn(bar) === rows && numberIn(head) === rows, `#sala-do-soul: a lista tem ${rows} linhas, o cabeçalho diz "${bar}" e a lista diz "${head.replace(/\s+/g, ' ')}"`)
   await photo('3-sala-do-soul')
 }
 
