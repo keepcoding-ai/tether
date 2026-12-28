@@ -17,6 +17,14 @@
 .rr-text { margin: 2px 0 0; color: var(--fg-dim); line-height: 1.4; overflow-wrap: anywhere; }
 .rr-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .rr-acts.end { justify-content: flex-end; }
+
+/* The web app's address under the state, in line with its words (dot 10 + gap 10). One line when it fits; else the address
+   takes its own (and breaks rather than truncate) and the buttons go under it. The "copied" note floats at the right of the
+   buttons' line, so nothing below moves. */
+.rr-web { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; box-sizing: border-box; padding-left: 20px; }
+.rr-web-url { flex: 0 1 auto; user-select: text; white-space: normal; overflow-wrap: anywhere; }
+.rr-web-acts { display: flex; align-items: center; gap: 8px; }
+.rr-web-said { position: absolute; right: 0; bottom: 4px; padding: 2px 8px; border-radius: 6px; border: 1px solid var(--ok); background: var(--bg-2); font-size: 11.5px; white-space: nowrap; pointer-events: none; }
 .rr-btn { flex: none; width: auto; }
 .rr-btn.pri { border-color: var(--accent); background: var(--accent); color: var(--bg); }
 .rr-btn.pri:hover { background: color-mix(in srgb, var(--accent) 85%, var(--fg)); }

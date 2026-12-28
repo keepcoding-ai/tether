@@ -30,7 +30,7 @@ describe('remote screen: the state first', () => {
   })
   test('on and up: green, who is connected', () => {
     const s = screenState(base({ on: true, mode: 'own', relay: 'localhost:9', portal: { state: 'up' }, link: 'up', devices: [dev('a', 'iPhone')] as never, live: [{ deviceId: 'a'.padEnd(32, '0'), since: '2026-12-13T11:59:00Z' }] }))
-    assert.deepEqual([s.kind, s.intent, s.title, s.text], ['on', 'ok', 'Seu tether está acessível pelo celular', 'iPhone conectado agora.'])
+    assert.deepEqual([s.kind, s.intent, s.title, s.text], ['on', 'ok', 'Seu tether está acessível de fora', 'iPhone conectado agora.'])
   })
   test('on without reaching the server: not "off", the warning colour', () => {
     const s = screenState(base({ on: true, mode: 'own', relay: 'localhost:9', portal: { state: 'up' }, link: 'down' }))

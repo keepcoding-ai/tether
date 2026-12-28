@@ -154,6 +154,16 @@ test('remote devices without the Regency: the icon opens "Aparelhos", own relay 
     assert.equal((await snap())!.count, 'Seus aparelhos · 0 de até 32')
     assert.equal(await page.locator(`${S} button[data-rr="pair"]`).isEnabled(), true, '"+ Adicionar aparelho" can be clicked')
 
+    // The web app's fixed address, without opening the sheet: the bare address, never the pairing link.
+    const webUrl = page.locator(`${S} .rr-head [data-role="web-url"]`)
+    assert.equal(await webUrl.isVisible(), true)
+    assert.equal(await webUrl.textContent(), WEB)
+    await page.locator(`${S} .rr-head button[data-rr="web-open"]`).click()
+    await until('"Abrir" hands the address to the browser', async () => (await app!.evaluate(() => (globalThis as { opened?: string[] }).opened?.at(-1))) === WEB)
+    await page.locator(`${S} .rr-head button[data-rr="web-copy"]`).click()
+    await until('the address in the clipboard', async () => (await app!.evaluate(({ clipboard }) => clipboard.readText())) === WEB)
+    await until('said it was copied', async () => (await page.locator(`${S} .rr-head [role="status"]`).textContent()) === 'Endereço copiado.')
+
     // ---- 4. off asks first; "Ligar de novo" with nothing typed; "Trocar servidor…" never empty ----
     console.log('step 4')
     await page.locator(`${S} .rr-head button[data-rr="off"]`).click()

@@ -151,6 +151,9 @@ export class DevicesView {
   /** The device that just arrived: highlighted, with the toast, until the toast goes. */
   private fresh: { ids: string[]; text: string } | undefined
   private freshTimer: ReturnType<typeof setTimeout> | undefined
+  /** The web app's address was just copied: said under the head until the timer goes. */
+  private webCopied = false
+  private webCopiedTimer: ReturnType<typeof setTimeout> | undefined
   private clock: ReturnType<typeof setInterval> | undefined
   private poll: ReturnType<typeof setTimeout> | undefined
   private sheetSig = ''
@@ -182,6 +185,7 @@ export class DevicesView {
     clearInterval(this.clock)
     clearTimeout(this.poll)
     clearTimeout(this.freshTimer)
+    clearTimeout(this.webCopiedTimer)
   }
 
   // ---------------------------------------------------------------- the server form
@@ -346,7 +350,7 @@ export class DevicesView {
     this.model = m
     if (this.pairWhenUp && st.kind === 'on' && !this.pairing && !this.busy.has('pair')) { this.pairWhenUp = false; queueMicrotask(() => { void this.beginPair() }) }
     if (st.kind === 'off' || st.kind === 'unknown') this.pairWhenUp = false
-    const sig = JSON.stringify([st, m.rows, m.revoked, m.fingerprint, this.editing, this.keepOpen, this.keepError, keep, [...this.busy], [...this.openMore], [...this.openScopes], [...this.scopeErrors], this.headError, this.fresh, this.asking])
+    const sig = JSON.stringify([st, m.rows, m.revoked, m.fingerprint, this.editing, this.keepOpen, this.keepError, keep, [...this.busy], [...this.openMore], [...this.openScopes], [...this.scopeErrors], this.headError, this.fresh, this.asking, this.host.webUrl(), this.webCopied])
     if (sig === this.signature) return
     this.signature = sig
     this.paints++
@@ -374,6 +378,8 @@ export class DevicesView {
     words.append(h, p)
     line.append(dot, words)
     const parts: HTMLElement[] = [line]
+    const web = st.kind === 'on' ? this.host.webUrl() : undefined
+    if (web) parts.push(this.webRow(web))
     const acts = el('div', 'rr-acts')
     const busy = this.busy.has('on') || this.busy.has('off')
     const add = (b: HTMLButtonElement): void => { b.disabled = busy; acts.append(b) }
@@ -393,6 +399,33 @@ export class DevicesView {
     }
     if (this.headError) parts.push(errorBox(this.headError))
     this.head.replaceChildren(...parts)
+  }
+
+  /** The web app's fixed address (never the pairing link): for a browser already paired to come back to. */
+  private webRow(url: string): HTMLElement {
+    const row = el('div', 'rr-web')
+    const address = el('span', 'rr-way-tr rr-web-url', url)
+    address.title = url
+    address.dataset.role = 'web-url'
+    const acts = el('div', 'rr-web-acts')
+    acts.append(button('web-open', 'Abrir ↗', 'Abre o app web no navegador deste computador'), iconButton('web-copy', 'copy', 'Copiar endereço'))
+    row.append(address, acts)
+    if (this.webCopied) {
+      const said = el('span', 'rr-web-said', 'Endereço copiado.')
+      said.setAttribute('role', 'status')
+      row.append(said)
+    }
+    return row
+  }
+
+  private copyWeb(): void {
+    const url = this.host.webUrl()
+    if (!url) return
+    this.host.copy(url)
+    this.webCopied = true
+    clearTimeout(this.webCopiedTimer)
+    this.webCopiedTimer = setTimeout(() => { this.webCopied = false; this.paint() }, 2000)
+    this.paint()
   }
 
   private paintDevices(st: ScreenState, m: DevicesModel): void {
@@ -939,6 +972,8 @@ export class DevicesView {
       case 'pair-open': { const l = this.pairing ? pairWays(this.pairing.view, this.host.webUrl()).link : undefined; if (l) this.host.openExternal(l); return }
       case 'copy-link': this.copy('link'); return
       case 'copy-code': this.copy('code'); return
+      case 'web-open': { const url = this.host.webUrl(); if (url) this.host.openExternal(url); return }
+      case 'web-copy': this.copyWeb(); return
       case 'sas-go': void this.sendSas(); return
       case 'device-more': if (device) { if (!this.openMore.delete(device)) this.openMore.add(device); this.paint() } return
       case 'scopes-toggle': if (device) { if (!this.openScopes.delete(device)) this.openScopes.add(device); this.paint() } return
