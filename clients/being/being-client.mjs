@@ -96,12 +96,12 @@ export class BeingClient {
    * 'replaced': another client of this being took the connection. Every `returnMs`, more or less, it is asked for only if free;
    * the state stays 'replaced' until 'online', and calls fail at once. With `returnMs: 0` a replaced client stops for good.
    * `identity`: `{ type, id, name }`, who the being says it is, sent on `initialize`. A tether without it ignores it; one that
-   * refuses it answers with why, which `onState` gets with 'error', and that connection is made without it. The next one offers it again.
+   * refuses it answers with why, which `onIdentityRefused(reason)` gets, and that connection is made without it. The next one offers it again.
    */
-  constructor({ endpointFile, keyFile, beingId, cursorStore, onEvent, onGap, onReplaced, onState, identity,
+  constructor({ endpointFile, keyFile, beingId, cursorStore, onEvent, onGap, onReplaced, onState, identity, onIdentityRefused,
     silenceMs = 45_000, minDelayMs = 500, maxDelayMs = 15_000, callTimeoutMs = 300_000, returnMs = 15_000 }) {
     this.#opts = {
-      endpointFile, keyFile, cursorStore, onEvent, onGap, onReplaced, onState, identity,
+      endpointFile, keyFile, cursorStore, onEvent, onGap, onReplaced, onState, identity, onIdentityRefused,
       beingId: beingId ?? basename(keyFile, '.key'), silenceMs, minDelayMs, maxDelayMs, callTimeoutMs, returnMs,
     }
   }
@@ -214,7 +214,7 @@ export class BeingClient {
       hello = await initialize(identity ? { experimental: { 'tether/identity': identity } } : {}, ifFreeOnly)
     } catch (e) {
       if (!identity || e.code !== -32602) throw e
-      this.#state('error', e.message)
+      try { Promise.resolve(this.#opts.onIdentityRefused?.(e.message)).catch(() => {}) } catch { /* the listener's own problem */ }
       // The refused attempt left a session of this client on the server, which `tether-if-free` would count as another one there.
       hello = await initialize({}, {})
     }
