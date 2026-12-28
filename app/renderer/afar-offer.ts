@@ -38,7 +38,7 @@ const PC_ACTS: readonly string[] = [
   'desk.new-before', 'desk.new-empty', 'drawer.convert-to-desk',
   'for-agents.open-agent-desk', 'for-agents.give-agent-desk',
   // the owners: what `owners.*` does not say (to pause, to keep a pane, an owner everywhere at once)
-  'for-agents.pause', 'for-agents.pause-all', 'for-agents.keep', 'for-agents.return-all', 'for-agents.all-on', 'for-agents.still',
+  'for-agents.pause', 'for-agents.pause-all', 'for-agents.keep', 'for-agents.all-on', 'for-agents.still',
   'desk.builder', 'desk.default',
   'desk.place', 'desk.move-left', 'desk.move-right', 'desk.move-first', 'desk.move-last',
   // the pads that hold panes are places of the PC's desks

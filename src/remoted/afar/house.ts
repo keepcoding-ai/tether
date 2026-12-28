@@ -2,7 +2,8 @@
 // The slots are the ones the portal already holds; the desks, the extensions' data and the pause are read from tetherd once,
 // at the first device that asks, and kept by its events, which tell the whole map or one key. A device gets each thing whole
 // by a read and, from then on, only what changed.
-import { HOUSE_EVT, houseMap, houseObject, houseObjects, houseSlot, objectId, type HouseDesk, type HouseMapRest, type HouseObject, type HouseSlot, type ObjectExt } from '../../remote/afar/house.ts'
+import { ASK_ITEMS_EVENT, ASK_REPLY_MAX } from '../../../app/shared/ask-rules.ts'
+import { ASK_OUTCOMES_AFAR, HOUSE_EVT, houseAsk, houseMap, houseObject, houseObjects, houseProc, houseSlot, objectId, type HouseAsk, type HouseDesk, type HouseMapRest, type HouseObject, type HouseProc, type HouseSlot, type ObjectExt } from '../../remote/afar/house.ts'
 import { PAGE_CHARS } from '../../remote/afar/kinds.ts'
 import type { AfarOp } from '../../remote/afar/index.ts'
 import { RES_STATUS } from '../../remote/index.ts'
@@ -29,6 +30,40 @@ export function houseFamily(h: AfarHouse): AfarFamily {
   let mapFlight: Promise<void> | undefined, objectsFlight: Promise<void> | undefined, pauseFlight: Promise<void> | undefined
 
   const slots = new Changes<HouseSlot>(), desks = new Changes<HouseDesk>(), rest = new Changes<HouseMapRest>(), keys = new Changes<HouseObject>()
+  // ---- what an agent tells or asks the person, and the processes: whole at the first reader, then by tetherd's words
+  let asks: Map<string, HouseAsk> | undefined, procs: Map<string, HouseProc> | undefined
+  /** The processes told while `proc-list` was on its way. */
+  let procsAhead: Map<string, HouseProc | undefined> | undefined
+  let asksFlight: Promise<void> | undefined, procsFlight: Promise<void> | undefined
+  const askNews = new Changes<HouseAsk>(), procNews = new Changes<HouseProc>()
+  const asksOf = (payload: unknown): Map<string, HouseAsk> => {
+    const items = (payload as { items?: unknown } | undefined)?.items
+    return new Map((Array.isArray(items) ? items : []).flatMap((v) => { const a = houseAsk(v); return a ? [[a.id, a] as const] : [] }))
+  }
+  const readAsks = (): Promise<void> => (asksFlight ??= h.reads!.read('house.asks', {}).then((r) => { asks ??= asksOf(r) }).finally(() => { asksFlight = undefined }))
+  const readProcs = (): Promise<void> => {
+    if (procsFlight) return procsFlight
+    const ahead = procsAhead = new Map()
+    return (procsFlight = acts!.read({ t: 'proc-list' }).then((r) => {
+      procs = new Map((Array.isArray(r.procs) ? r.procs : []).flatMap((v) => { const p = houseProc(v, h.home); return p ? [[p.name, p] as const] : [] }))
+      for (const [name, p] of ahead) if (p === undefined) procs.delete(name); else procs.set(name, p)
+    }).finally(() => { procsFlight = undefined; procsAhead = undefined }))
+  }
+
+  /** The person's answer to an item, each field by its shape; undefined for a body that is not one. */
+  const answerOf = (b: Record<string, unknown>): Record<string, unknown> | undefined => {
+    const short = (v: unknown): boolean => v === undefined || (typeof v === 'string' && v.length <= 64)
+    if (typeof b.id !== 'string' || !ID.test(b.id) || !(ASK_OUTCOMES_AFAR as readonly unknown[]).includes(b.outcome) || !short(b.optionId) || !short(b.actionId)) return undefined
+    if (b.text !== undefined && (typeof b.text !== 'string' || b.text.length > ASK_REPLY_MAX)) return undefined
+    const out: Record<string, unknown> = { id: b.id, outcome: b.outcome }
+    for (const k of ['optionId', 'actionId', 'text']) if (b[k] !== undefined) out[k] = b[k]
+    if (b.values === undefined) return out
+    if (typeof b.values !== 'object' || b.values === null || Array.isArray(b.values)) return undefined
+    const values = Object.entries(b.values)
+    if (values.length > 12 || values.some(([k, v]) => k.length > 64 || !(typeof v === 'boolean' || (typeof v === 'string' && v.length <= 2000)))) return undefined
+    return { ...out, values: Object.fromEntries(values) }
+  }
+
   let pauseTold: string | undefined
   let pauseMarked = false
 
@@ -67,8 +102,43 @@ export function houseFamily(h: AfarHouse): AfarFamily {
       case 'house.extensions': return answer(op, { active: h.extensions })
       case 'house.profiles': return answer(op, { slots: h.slots(), home: h.home })
     }
+    if (op === 'house.asks') {
+      if (!h.reads) return notImplemented()
+      if (!asks) await readAsks()
+      askNews.read()
+      return answer(op, { asks: [...asks!.values()], after }, { follow: [HOUSE_EVT.houseAsks.name] })
+    }
+    if (op === 'house.ask-answer') {
+      const a = answerOf(body)
+      if (!a) return badRequest()
+      if (!h.writes) return notImplemented()
+      const target = asks?.get(a.id as string)?.slotId
+      if (barred()) return refused(RES_STATUS.failed, 'failed', target)
+      try { await h.writes.write(op, a).answer } catch (e) { return { ...refusal(e), ...(target !== undefined ? { target } : {}) } }
+      return answer(op, {}, target !== undefined ? { target } : {})
+    }
     if (!acts) return notImplemented()
     switch (op) {
+      case 'house.procs': {
+        if (!procs) await readProcs()
+        procNews.read()
+        return answer(op, { procs: [...procs!.values()], after }, { follow: [HOUSE_EVT.houseProcs.name] })
+      }
+      case 'house.pause-start':
+      case 'house.pause-resume':
+      case 'house.pause-cancel': {
+        if (barred()) return refused(RES_STATUS.failed, 'failed')
+        await acts.act(op === 'house.pause-start' ? { t: 'pause-start' } : op === 'house.pause-resume' ? { t: 'pause-resume' } : { t: 'pause-cancel' }).answer
+        return answer(op, {})
+      }
+      case 'house.pause-remove':
+      case 'house.pause-more': {
+        const { slotId, accept } = body
+        if (typeof slotId !== 'string' || !ID.test(slotId) || (op === 'house.pause-more' && typeof accept !== 'boolean')) return badRequest()
+        if (barred()) return refused(RES_STATUS.failed, 'failed', slotId)
+        try { await acts.act(op === 'house.pause-remove' ? { t: 'pause-remove', slotId } : { t: 'pause-more-answer', slotId, accept: accept as boolean }).answer } catch (e) { return { ...refusal(e), target: slotId } }
+        return answer(op, {}, { target: slotId })
+      }
       case 'house.desks': {
         if (!raw) await readMap()
         const now = mapNow()
@@ -115,6 +185,21 @@ export function houseFamily(h: AfarHouse): AfarFamily {
         case 'slot': slots.mark(n.slotId); return
         case 'desks': raw = (n.map as DeskMap | null) ?? undefined; map = undefined; return
         case 'pause': pause = { batch: n.batch ?? null }; pauseMarked = true; return
+        case 'proc': {
+          const p = n.proc === undefined ? undefined : houseProc(n.proc, h.home)
+          procsAhead?.set(n.name, p)
+          if (!procs) return
+          if (p) procs.set(n.name, p); else procs.delete(n.name)
+          procNews.mark(n.name)
+          return
+        }
+        case 'ext-event': {
+          if (n.ext !== 'core' || n.name !== ASK_ITEMS_EVENT) return
+          const was = asks
+          asks = asksOf(n.payload)
+          for (const id of [...(was?.keys() ?? []), ...asks.keys()]) askNews.mark(id)
+          return
+        }
         case 'object': {
           const o = houseObject(n, h.home)
           // An odd value of a key a device knows is told as gone: what it held is no longer what the house keeps.
@@ -154,6 +239,20 @@ export function houseFamily(h: AfarHouse): AfarFamily {
         const { changed, gone } = keys.take((id) => objects?.get(id))
         const lost = gone.map((id): HouseObject => { const [kind, ...r] = id.split('/'); const key = r.pop()!; return { ext: EXT, kind: kind as HouseObject['kind'], id: r.join('/'), key } })
         for (const rows of parts([...changed, ...lost], PAGE_CHARS)) due.push({ line: HOUSE_EVT.houseObjects, src: { objects: rows } })
+      }
+      if (!followed(HOUSE_EVT.houseAsks.name)) askNews.forget()
+      else {
+        const { changed, gone } = askNews.take((id) => asks?.get(id))
+        const rows = parts(changed, PAGE_CHARS)
+        if (rows.length === 0 && gone.length > 0) rows.push([])
+        rows.forEach((r, i) => due.push({ line: HOUSE_EVT.houseAsks, src: { asks: r, gone: i === 0 ? gone : [] } }))
+      }
+      if (!followed(HOUSE_EVT.houseProcs.name)) procNews.forget()
+      else {
+        const { changed, gone } = procNews.take((name) => procs?.get(name))
+        const rows = parts(changed, PAGE_CHARS)
+        if (rows.length === 0 && gone.length > 0) rows.push([])
+        rows.forEach((r, i) => due.push({ line: HOUSE_EVT.houseProcs, src: { procs: r, gone: i === 0 ? gone : [] } }))
       }
       if (!followed(HOUSE_EVT.housePause.name)) { pauseTold = undefined; pauseMarked = false }
       else if (pauseMarked) {

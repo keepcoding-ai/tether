@@ -20,8 +20,8 @@ export class Away extends Error { constructor() { super('away'); this.name = 'Aw
 
 /** What a family may use. */
 export interface AfarWire {
-  /** One request of a line: the body of the answer. Throws Refused or Away. */
-  call(op: AfarOp, body?: AskBody): Promise<Record<string, unknown>>
+  /** One request of a line of a family, or one read of any other line: the body of the answer. Throws Refused or Away. */
+  call(op: OpName, body?: AskBody): Promise<Record<string, unknown>>
   /**
    * One act of the person's, of any line of the table: one actId until its answer (sent again when the session falls), with the
    * proof its line asks (this device's biometrics). Resolves once the house did it; throws Refused with the house's word.
