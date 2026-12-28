@@ -455,6 +455,15 @@ describe('the reads of an extension, by allow list', () => {
     assert.deepEqual(regencyTree({ view: 7, channels: true }).input.desks, { desks: [] }, 'an odd answer is an empty tree')
   })
 
+  test('regency.tree: where the person stands in a channel goes cleaned, as in channels.page', () => {
+    const channel = (person: unknown) =>
+      regencyTree({ view: { input: { channels: [{ id: 'c1', person }] }, live: true }, channels: true }).input.channels[0]!
+    assert.deepEqual(channel({ state: 'removed', by: 'a1', why: MARKER }).person, { state: 'removed', by: 'a1' })
+    assert.deepEqual(channel({ state: 'muted' }).person, { state: 'muted' })
+    assert.deepEqual(channel({ state: 'out', by: { id: MARKER } }).person, { state: 'out' })
+    for (const v of [undefined, null, 'muted', { state: MARKER }, { by: 'a1' }]) assert.equal('person' in channel(v), false, JSON.stringify(v))
+  })
+
   test('regency.tree: a channel is starred only when the mark is exactly true', () => {
     const channel = (starred: unknown) =>
       regencyTree({ view: { input: { channels: [{ id: 'c1', starred }] }, live: true }, channels: true }).input.channels[0]!

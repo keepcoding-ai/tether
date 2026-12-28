@@ -161,8 +161,15 @@ export class RemoteHouse {
   private moderator = ''
   /** Who is in each channel, from its last page read (the members are the channel's, not the page's). */
   private readonly pageMembers = new Map<string, RemoteMember[]>()
-  /** Where the person stands in each channel, from its last page read: absent, a member with her voice (or an old house). */
-  private readonly persons = new Map<string, PersonState>()
+  /**
+   * Where the person stands in a channel by its newest page, over the tree: kept (also as "a member with her voice", with no
+   * `state`) until a tree asked after that page comes with the app open. `at`: when the page was asked, by `asked`.
+   */
+  private readonly persons = new Map<string, { at: number; state?: PersonState }>()
+  /** Counts the pages and trees asked, to order one against the other. */
+  private asked = 0
+  /** When the newest tree of an open app was asked. */
+  private treeAt = 0
   /** The house says who the users are: one that never did is not asked for a card (it does not know the request). */
   private saysUsers = false
   /** The newest page of each channel being read now. */
@@ -338,7 +345,13 @@ export class RemoteHouse {
     try {
       do {
         this.treeAgain = false
+        const at = ++this.asked
         this.treeAnswer = await this.source.tree()
+        // With the app closed the tree is the one it last published: no newer than any page.
+        if (this.treeAnswer.live) {
+          this.treeAt = at
+          for (const [id, read] of this.persons) if (read.at < at) this.persons.delete(id)
+        }
         this.treeProblem = undefined
         this.failed = false
         this.notify()
@@ -385,13 +398,14 @@ export class RemoteHouse {
     // The newest page asked again while it is read is the same reading (the view asks its lines and its members together).
     const known = before === undefined ? this.newest.get(channel) : undefined
     if (known) return known
+    const at = ++this.asked
     const p = this.source.page(channel, before).then(
       whole => {
         if (whole.members.some(m => m.userId !== undefined)) this.saysUsers = true
         // The agents alone from here on: every count and gesture of the screen is of them, and it draws "Você" by itself.
         const a = { ...whole, members: whole.members.filter(m => m.id !== 'user') }
         this.pageMembers.set(channel, a.members)
-        if (a.channel.person) this.persons.set(channel, a.channel.person); else this.persons.delete(channel)
+        if (at > this.treeAt) this.persons.set(channel, { at, ...(a.channel.person ? { state: a.channel.person } : {}) })
         if (a.moderator.name) this.moderator = a.moderator.name
         return a
       },
@@ -416,7 +430,11 @@ export class RemoteHouse {
     return this.saysUsers && this.source.card ? this.source.card(user) : Promise.reject(new SourceRefused('failed'))
   }
 
-  personIn(channel: string): PersonState | undefined { return this.persons.get(channel) }
+  /** Where the person stands: what the newest page said, while it is newer than the tree; else `tree`, what the tree says. */
+  personIn(channel: string, tree?: PersonState): PersonState | undefined {
+    const read = this.persons.get(channel)
+    return read ? read.state : tree
+  }
 
   async members(channel: string): Promise<readonly RemoteMember[]> {
     const reading = this.newest.get(channel)
@@ -541,8 +559,12 @@ const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is
 export function remoteChannelHost(house: RemoteHouse, acts: RemoteActs, talk?: RemoteTalk, files: RemoteFiles = remoteFiles(house), afar?: ChannelAfarHost): ChannelHost {
   const summaryOf = (channelId: string, from?: PageAnswer['channel']): ChannelSummary => {
     const known = house.input().channels.find(c => c.id === channelId)
-    const person = house.personIn(channelId)
-    if (known) return person ? { ...known, person } : known
+    const person = house.personIn(channelId, known?.person)
+    if (known) {
+      if (known.person === person) return known
+      const { person: _old, ...rest } = known
+      return person ? { ...rest, person } : rest
+    }
     return {
       ...(person ? { person } : {}),
       id: channelId, name: from?.name ?? channelId, title: from?.title ?? '', owner: { kind: 'user' }, members: 0, seenByUser: 0, createdAt: '',

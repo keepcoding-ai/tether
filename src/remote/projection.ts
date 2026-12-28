@@ -554,7 +554,7 @@ export interface PollOutcome {
 export interface PagePollState { seq: number; open?: PollOpen; result?: PollOutcome; closedAt?: string }
 export interface ChannelPage {
   /** `person`: where she stands there (extensions/channels/daemon/requests.ts PersonState); absent, a member with her voice. */
-  channel: { id: string; name: string; title: string; closed?: true; person?: { state: (typeof PERSON_STATES)[number]; by?: string } }
+  channel: { id: string; name: string; title: string; closed?: true; person?: RemotePersonState }
   lines: PageLine[]
   reactions: PageReactions[]
   polls: PagePollState[]
@@ -585,6 +585,14 @@ export interface PageSource {
 export const USER_ID_MAX = 80
 const USER_TYPES = ['human', 'soul', 'agent'] as const
 const PERSON_STATES = ['out', 'muted', 'removed'] as const
+export interface RemotePersonState { state: (typeof PERSON_STATES)[number]; by?: string }
+/** Where the person stands in a channel, cleaned: a known state and who did it; else nothing (a member with her voice). */
+function personState(v: unknown): RemotePersonState | undefined {
+  const her = rec(v)
+  const state = oneOf(her.state, PERSON_STATES)
+  const by = whoOf(her.by)
+  return state ? { state, ...(by ? { by } : {}) } : undefined
+}
 function userRef(type: unknown, id: unknown): Partial<UserRef> {
   const t = oneOf(type, USER_TYPES)
   const userId = line(id, USER_ID_MAX)
@@ -678,11 +686,9 @@ function pagePollState(v: unknown): PagePollState | undefined {
 export function channelsPage(s: PageSource): ChannelPage {
   const a = rec(s.answer)
   const ch = rec(a.channel)
-  const her = rec(ch.person)
-  const state = oneOf(her.state, PERSON_STATES)
   const channel = opt<ChannelPage['channel']>(
     { id: typeof ch.id === 'string' && ID_RE.test(ch.id) ? ch.id : '', name: name64(ch.name), title: label(ch.title, 256, s.home) },
-    { closed: ch.closed ? true : undefined, person: state ? { state, ...(whoOf(her.by) ? { by: whoOf(her.by) } : {}) } : undefined },
+    { closed: ch.closed ? true : undefined, person: personState(ch.person) },
   )
   const seenIds = new Set<string>()
   const allMembers = arr(a.members, 4096).flatMap((m0): PageMember[] => {
@@ -909,6 +915,7 @@ export interface RemoteChannel {
   createdAt: string
   linked?: true
   starred?: true
+  person?: RemotePersonState
 }
 export interface RemoteChannelMarks { unread: number; toMe: number; asks: number; owed: number; first?: { why: (typeof FIRST_WHY)[number]; text: string } }
 export interface RemoteAgent { id: string; kind: string; name: string; emblem?: { name: string; color: string; icon: string }; hue?: number; folderLabel?: string }
@@ -999,6 +1006,7 @@ function remoteChannel(v: unknown, home: string | undefined): RemoteChannel {
       closed: c.closed ? { at: iso(closed.at) ?? '', by: whoOf(closed.by) } : undefined,
       linked: c.linked === true ? true : undefined,
       starred: c.starred === true ? true : undefined,
+      person: personState(c.person),
     },
   )
 }
