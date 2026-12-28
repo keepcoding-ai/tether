@@ -129,12 +129,15 @@ async function until(what: string, ok: () => boolean): Promise<void> {
   for (let i = 0; !ok(); i++) { need(i < 150, `it did not come: ${what}`); await sleep(100) }
 }
 
+/** The code of a verb's refusal under `--json`: the CLI writes its data, not its words, to stderr. */
+const refusalCode = (r: Ran): unknown => { try { return (JSON.parse(r.stderr) as Json).error } catch { return undefined } }
+
 /** Whether the pane reads the room and has it in its list. The list itself always has to answer. */
 async function roomOf(slotId: string): Promise<{ reads: boolean; lists: boolean; said: string }> {
   const read = await inPane(slotId, 'channels', 'read', ROOM, '--json')
   const list = await inPane(slotId, 'channels', 'list', '--all', '--json')
   need(list.status === 0, `channels list left with ${list.status}: ${list.stderr}`)
-  need(read.status === 0 || /nenhum canal/.test(read.stderr), `the read failed for another reason: ${read.stderr}`)
+  need(read.status === 0 || refusalCode(read) === 'unknown-channel', `the read failed for another reason: ${read.stderr}`)
   return { reads: read.status === 0, lists: (JSON.parse(list.stdout) as Json).channels.some((c: Json) => c.name === ROOM), said: read.stderr.trim() }
 }
 async function reachesRoom(slotId: string, want: boolean, when: string): Promise<string> {
