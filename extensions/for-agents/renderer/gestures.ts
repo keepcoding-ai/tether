@@ -6,6 +6,7 @@
 // "Ir para", which is a request to go. What an agent that runs a command does is no write of the app, whose writes are the
 // person's: the daemon is asked for it, with the call that says who acts (daemon/give-by-command.ts). The commands (`for-agents.give`, `.take`...) take `{ kind, id }`: with it they act
 // there, with no picker for a given `to`; without it they act on the active pane.
+import { isAfar } from '../../../app/renderer/afar.ts'
 import type { AgentPane } from '../../../app/renderer/agent-panes.ts'
 import type { RunContext } from '../../../app/renderer/commands.ts'
 import type { PaneEmblem, PickItem, TetherUi } from '../../../app/renderer/ext-api.ts'
@@ -62,6 +63,7 @@ export function pickItems(agents: readonly AgentPane[], c: PickContext): PickIte
 // ---- the writes: the same values as OwnershipStore ----------------------------------------------------------------------------
 
 export function writes(ui: TetherUi, now: () => string = () => new Date().toISOString()) {
+  if (isAfar()) return writesAfar(ui)
   const set = (kind: 'pane' | 'desk', id: string, key: string, value: unknown): Promise<void> => ui.objects.set(kind, id, key, value)
   return {
     give(t: Target, to: OwnerId): Promise<void> {
@@ -82,6 +84,21 @@ export function writes(ui: TetherUi, now: () => string = () => new Date().toISOS
   }
 }
 
+/** From afar the owners are the PC's to write: each gesture is asked of it, and a refusal is said here with its reason. */
+function writesAfar(ui: TetherUi): ReturnType<typeof writes> {
+  const said = async (asked: Promise<unknown>): Promise<void> => {
+    try { await asked } catch (e) { ui.toast.show({ text: (e as Error).message }); throw e }
+  }
+  const gesture = (what: Gesture, t: Target, all?: true): Promise<void> => said(ui.daemon.request(GESTURE_REQUEST, { do: what, kind: t.kind, id: t.id, ...(all ? { all } : {}) } satisfies GestureArgs))
+  return {
+    give: (t, to) => said(ui.daemon.request(GIVE_REQUEST, { kind: t.kind, id: t.id, to } satisfies GiveArgs)),
+    revoke: t => gesture('revoke', t),
+    hand: (t, why) => gesture(why === 'paused' ? 'pause' : 'take', t),
+    handBack: t => gesture('return', t),
+    freeze: owner => gesture('pause', { kind: 'pane', id: owner }),
+    unfreeze: owner => gesture('resume', { kind: 'pane', id: owner }, true),
+  }
+}
 /** A gesture of an agent, by a command it ran: the daemon does it and signs it. `all`: of the owner `t` everywhere. */
 export const askGesture = (ui: TetherUi, gesture: Gesture, t: Target, ctx: RunContext, all = false): Promise<unknown> =>
   ui.daemon.request(GESTURE_REQUEST, { do: gesture, kind: t.kind, id: t.id, ...(all ? { all: true } : {}) } satisfies GestureArgs, { call: ctx.call })

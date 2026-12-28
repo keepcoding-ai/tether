@@ -172,9 +172,9 @@ describe('channels requests: the person talks from afar', () => {
     // `star`, her own preference, has the gate `person` and its own test (ext.channels-star.test.ts).
     assert.deepEqual(pairs, [...PERSON, ...MANAGE, 'star'].sort())
     // Besides the channels' pairs, only the Regency's writes (the bridge of acts, RR5 5.1; the creation, RR5 5.3) and the
-    // Direto's two (the person's text and her answer, for-agents `direct.send` / `direct.answer`) are write pairs.
+    // Direto's (the person's text, her answers, the interruption and a control of the agent's) are write pairs.
     // Issues, boards and efforts from afar (tether de bolso, item 5): the person's acts, by name. A note's text (item 6): the note's `write`.
-    const direct = ['direct.send', 'direct.answer']
+    const direct = ['direct.send', 'direct.answer', 'direct.reply', 'direct.interrupt', 'direct.control']
     const issues = ['set', 'resolve', 'approve', 'return', 'close', 'reopen']
     const efforts = ['answer']
     const boards = ['act']

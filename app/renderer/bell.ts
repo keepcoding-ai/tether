@@ -1,6 +1,7 @@
 // The bell (top bar, left of the extensions' status icons): the recent attention that reached the person while tether
 // was not in front, the level of the system toasts (the SAME setting as the settings page: `notifications.os`) and a
 // temporary mute. Main owns the history and the mute (app/main/main.ts, rules in app/shared/os-notify.ts); this draws them.
+import { isAfar } from './afar.ts'
 import { icon } from './icons.ts'
 import { PANE_MARK_TEXT } from '../shared/pane-state.ts'
 import { bellState, normalizeOsNotify, OS_NOTIFY_LEVELS, type AttentionState, type MuteChoice, type OsNotifyLevel } from '../shared/os-notify.ts'
@@ -35,7 +36,7 @@ export function setupBell(deps: BellDeps): { close(): void } {
     if (s === 'waiting') btn.append(Object.assign(document.createElement('span'), { className: 'bell-dot' }))
     if (s === 'muted') { const c = icon('clock'); c.classList.add('bell-clock'); btn.append(c) }
     if (state.unseen) btn.append(Object.assign(document.createElement('span'), { className: 'bell-count', textContent: String(state.unseen) }))
-    const title = s === 'muted' ? `Notificações silenciadas até ${hhmm(state.mutedUntil!)}` : `Notificações: ${LEVEL_LABEL[level]}`
+    const title = s === 'muted' ? `Notificações silenciadas até ${hhmm(state.mutedUntil!)}` : isAfar() ? 'Notificações' : `Notificações: ${LEVEL_LABEL[level]}`
     btn.title = state.unseen ? `${title} · ${state.unseen} não vista${state.unseen > 1 ? 's' : ''}` : title
   }
 
@@ -68,7 +69,9 @@ export function setupBell(deps: BellDeps): { close(): void } {
       li.append(b)
       list.append(li)
     }
-    parts.push(list, section('Avisar no Windows'))
+    // The system toasts and their settings are the PC's: a screen afar has the list and its own mute.
+    const pc = !isAfar()
+    parts.push(list)
     const radios = document.createElement('div')
     radios.className = 'bell-radios'
     radios.setAttribute('role', 'radiogroup')
@@ -79,7 +82,8 @@ export function setupBell(deps: BellDeps): { close(): void } {
       label.append(input, LEVEL_LABEL[l])
       radios.append(label)
     }
-    parts.push(radios, section('Silenciar'))
+    if (pc) parts.push(section('Avisar no Windows'), radios)
+    parts.push(section('Silenciar'))
     const mute = document.createElement('div')
     mute.className = 'bell-mute'
     if (state.mutedUntil !== undefined) {
@@ -97,7 +101,7 @@ export function setupBell(deps: BellDeps): { close(): void } {
     }
     const more = Object.assign(document.createElement('button'), { type: 'button', className: 'bell-more', textContent: 'Mais opções…' })
     more.addEventListener('click', () => { toggle(false); deps.showSettings(SETTING) })
-    parts.push(mute, more)
+    parts.push(mute, ...(pc ? [more] : []))
     pop.replaceChildren(...parts)
   }
 

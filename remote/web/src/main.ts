@@ -6,9 +6,10 @@
 // the keys and the record of the pairing are, and nothing else. The relay of this origin comes from `<meta name="tether-relay">`, written by the build; a QR
 // link (`#pair=`) must name the same relay. Order of a visit: self-test of the crypto, then the stored house (reconnect
 // without pairing) or the pairing screen. Reconnection after a cut retries with backoff; nothing polls the house.
-import { CLOSE, evtByCode, opByName, RES_STATUS, relayUrlAllowed, selfTest } from '../../../src/remote/index.ts'
+import { CLOSE, evtByCode, opByName, RES_STATUS, relayUrlAllowed, selfTest, type WaysView } from '../../../src/remote/index.ts'
 import { parseWaiting, waitedFor, type WaitingList } from './attention.ts'
 import { h, mount } from './dom.ts'
+import { deviceOfPage } from './guard-rules.ts'
 import { entryPlan, type EntryEnv } from './entry-rules.ts'
 import { copyOffered } from './qr-rules.ts'
 import { browserLocks, holdHouse, type HouseLock } from './house-lock.ts'
@@ -16,7 +17,7 @@ import { connect, type Ended, type Live } from './live.ts'
 import { pair, type PairInput } from './pair.ts'
 import { createPush } from './push.ts'
 import { createManager, type Manager } from './manage.ts'
-import { biometricsAvailable, webauthnPresent, elevate, proveAct, registerPresence, registrationOf, withPresence } from './presence.ts'
+import { biometricsAvailable, readWays, webauthnPresent, registerPresence, registrationOf, withPresence } from './presence.ts'
 import { mountBolso, type Bolso } from './bolso.ts'
 import { sessionSource, type SessionSource } from './source.ts'
 import { createTalker, type Talker } from './talk.ts'
@@ -26,6 +27,9 @@ import {
 } from './screens.ts'
 import { signOut, SIGN_OUT_TEXT } from './sign-out.ts'
 import { deleteHouse, loadHouse, saveHouse, type HouseRecord } from './store.ts'
+import { createProver } from './unlock.ts'
+import { canProve, offerOf } from './unlock-rules.ts'
+import { unlockFocus } from './unlock-view.ts'
 import { watchUpdates } from './update.ts'
 
 const root = document.getElementById('app') as HTMLElement
@@ -68,6 +72,11 @@ let biometricHint: boolean | undefined
 /** Presence of this device when nothing is registered; a stored credential always reads as protected. */
 let guard: Guard = { s: 'read-only' }
 let lock: Lock | undefined
+/** What this device may prove presence by, as the PC said last (docs/remote/liberar-edicao.md); it lasts through a cut. */
+let ways: WaysView | undefined
+const mayAct = (): boolean => canProve(ways, record?.credentialId !== undefined)
+/** Whether the shell on screen was mounted for a device that writes. */
+let homeActs = false
 const retry = { attempt: 0, timer: 0 as ReturnType<typeof setTimeout> | 0, atMs: 0 }
 /** The pocket app's shell, while the screen is the house or its "offline" notice. */
 let home: Bolso | undefined
@@ -114,25 +123,18 @@ function dropSource(): void {
 }
 
 /**
- * Managing from afar (manage.ts), for the house this device knows: one per record, like the talker. Only a device with a
- * presence credential manages; the proofs are the platform authenticator's, over the session the act goes in.
+ * Managing from afar (manage.ts), for the house this device knows: one per record, like the talker. Only a device
+ * that may prove presence manages; the proofs (unlock.ts) are made over the session the act goes in.
  */
 let manager: Manager | undefined
 let managerOf = ''
 
 function managerFor(rec: HouseRecord | undefined): Manager | undefined {
-  if (!rec?.credentialId) return undefined
+  if (!rec || !mayAct()) return undefined
   if (manager && managerOf === rec.id) return manager
   manager?.dispose()
   managerOf = rec.id
-  const cred = (): Uint8Array | undefined => record?.credentialId
-  manager = createManager({
-    credential: true,
-    prover: {
-      act: (s, op, actId, body) => proveAct({ live: s, credentialId: cred(), op, actId, body }),
-      window: (s, deviceId) => elevate({ live: s, credentialId: cred(), deviceId }),
-    },
-  })
+  manager = createManager({ credential: true, prover: createProver({ credentialId: () => record?.credentialId }) })
   manager.onLocked = () => { if (live) locked(live) }
   return manager
 }
@@ -148,13 +150,13 @@ function sayVisible(l: Live | undefined): void {
 
 /**
  * The person's acts in the channels (talk.ts), for the house this device knows: one per record, kept across sessions (the
- * outbox waits for the next one). Only a device with a presence credential converses; one that only reads has none.
+ * outbox waits for the next one). Only a device that may prove presence converses; one that only reads has none.
  */
 let talker: Talker | undefined
 let talkerOf = ''
 
 function talkerFor(rec: HouseRecord | undefined): Talker | undefined {
-  if (!rec?.credentialId) return undefined
+  if (!rec || !mayAct()) return undefined
   if (talker && talkerOf === rec.id) return talker
   talker?.dispose()
   talkerOf = rec.id
@@ -173,7 +175,7 @@ async function lockHere(): Promise<void> {
   manager?.detach()
   const r = await l.request(LOCK, {}, { mutates: true })
   if (live !== l) return
-  if (r.status === RES_STATUS.ok) { lock = { busy: false }; show({ s: 'list' }) } else if (!l.ended) { talker?.attach(l); manager?.attach(l) }
+  if (r.status === RES_STATUS.ok) { lock = {}; show({ s: 'list' }); void askWays(l) } else if (!l.ended) { talker?.attach(l); manager?.attach(l) }
 }
 
 function show(v: View): void {
@@ -208,14 +210,17 @@ function render(): void {
     case 'pair-wait': mount(root, pairWaitScreen(v.sas !== undefined ? { sas: v.sas, canCopy: copyOffered(entryEnv()) } : {})); return
     case 'pair-failed': mount(root, pairFailedScreen(v.kind, () => show({ s: 'pair' }))); return
     case 'connecting': mount(root, connectingScreen()); return
-    case 'list':
+    case 'list': {
+      const held = document.activeElement?.closest('[data-panel="lock"]') !== null
       mount(root, listScreen({
         list, nowMs: Date.now() + skewMs, houseName: record?.houseName ?? '', ...(v.notice ? { notice: v.notice } : {}), ...(v.problem ? { problem: v.problem } : {}),
-        guard: record?.credentialId ? { s: 'protected' } : guard, ...(lock ? { lock } : {}),
-        onProtect: () => void protect(), onUnlock: () => void unlock(), onSkip: endPairingSession,
+        guard: guard.s !== 'offer' && guard.s !== 'registering' && mayAct() ? { s: 'protected' } : guard, ...(lock ? { lock } : {}), ...(ways ? { ways } : {}),
+        onProtect: () => void protect(), onUnlock: (code) => void unlock(code), onWays: () => { if (live) void askWays(live) }, onSkip: endPairingSession,
         ...(record ? { onSignOut: () => { if (confirm(`${SIGN_OUT_TEXT.action}?\n\n${SIGN_OUT_TEXT.lead(record?.houseName ?? '')}`)) void signOutHere() } } : {}),
       }))
+      if (lock) focusUnlock(held)
       return
+    }
     case 'home': {
       const r = casing()
       const l = live
@@ -312,6 +317,9 @@ function offerOver(): void {
 // ---- the house's screen -------------------------------------------------------------------------------------------------
 
 function casing(): Bolso {
+  // The ways changed since the shell was mounted (the PC said them, or changed them): its parts are others.
+  if (home && homeActs !== mayAct()) { dropSource(); home.dispose(); home = undefined }
+  homeActs = mayAct()
   const talk = talkerFor(record)
   home ??= mountBolso(root, {
     houseName: record?.houseName ?? '', onRetry: retryNow, onSignOut: () => void signOutHere(),
@@ -335,8 +343,27 @@ function enter(notice?: string): void {
 /** A reading answered "trancado": the session asks for presence; the unlock panel takes the screen. */
 function locked(l: Live): void {
   if (live !== l || lock) return
-  lock = { busy: false }
+  lock = {}
   show({ s: 'list' })
+  void askWays(l)
+}
+
+/** The ways of this device now (`uv.ways`), and the unlock drawn again with them. */
+async function askWays(l: Live): Promise<void> {
+  const w = await readWays(l, record?.credentialId !== undefined)
+  if (live !== l) return
+  if (w) ways = w
+  // A proof on its way draws its own answer.
+  if (!lock || lock.busy) return
+  lock = w ? {} : { fail: 'cut' }
+  if (view.s === 'list') render()
+}
+
+/** The field takes the keyboard when it is the way; on a repaint only if the panel had it (nobody else's focus is taken). */
+function focusUnlock(held: boolean): void {
+  if (!held && document.activeElement !== document.body) return
+  const device = deviceOfPage()
+  unlockFocus(root, { offer: ways && offerOf(ways), ...(lock?.fail ? { fail: lock.fail } : {}), device })?.focus({ preventScroll: true })
 }
 
 async function protect(): Promise<void> {
@@ -364,15 +391,23 @@ async function protect(): Promise<void> {
   if (live) void unlock()
 }
 
-/** Asks for presence ("destrancar") and, once the machine takes it, asks for the list again. */
-async function unlock(): Promise<void> {
+/** "Liberar edição": the device's own lock or, with `code`, the authenticator's; taken, the list is asked for again. */
+async function unlock(code?: string): Promise<void> {
   const l = live
   if (!l || lock?.busy) return
-  lock = { busy: true }
+  lock = { busy: code === undefined ? 'lock' : 'code' }
   render()
-  const r = await withPresence({ live: l, credentialId: record?.credentialId, ask: { purpose: 'unlock' } })
+  const r = await withPresence({ live: l, credentialId: record?.credentialId, ask: { purpose: 'unlock' }, ...(code !== undefined ? { code } : {}) })
   if (live !== l) return
-  if (!r.ok) { lock = { busy: false, fail: r.fail }; render(); return }
+  if (!r.ok) {
+    // What serves now may have changed with it: a block began, or the PC took the way off.
+    const w = r.fail === 'cancelled' ? undefined : await readWays(l, record?.credentialId !== undefined)
+    if (live !== l) return
+    if (w) ways = w
+    lock = { fail: r.fail }
+    render()
+    return
+  }
   lock = undefined
   await watch(l)
 }
@@ -406,10 +441,11 @@ async function adopt(l: Live, notice?: string): Promise<void> {
  * device without `attention` still reads what its other scopes let it).
  */
 async function watch(l: Live, notice?: string): Promise<void> {
-  const r = await l.request(WATCH)
+  const [r, w] = await Promise.all([l.request(WATCH), readWays(l, record?.credentialId !== undefined)])
   if (l.ended || live !== l) return
+  if (w) ways = w
   if (r.status === RES_STATUS.locked) {
-    lock = { busy: false }
+    lock = {}
     show({ s: 'list', ...(notice ? { notice } : {}) })
     return
   }
@@ -523,6 +559,7 @@ function dropHouse(): void {
   manager = undefined
   managerOf = ''
   record = undefined
+  ways = undefined
   dropHouseLock()
   list = { items: [], more: 0 }
   endPairingSession()

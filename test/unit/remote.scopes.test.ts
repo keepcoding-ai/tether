@@ -173,8 +173,9 @@ describe("the class 'ext-read': a read of an extension, listed by name", () => {
     assert.deepEqual(Object.keys(EXT_READS).filter(k => Object.hasOwn(EXT_WRITES, k)), [])
     assert.deepEqual(Object.keys(EXT_READS).sort(), [
       'boards.issues', 'boards.list', 'boards.more', 'boards.read', 'channels.file', 'channels.marks', 'channels.page', 'chats.list', 'create.options',
-      'direct.card', 'direct.close', 'direct.open', 'direct.read', 'efforts.activity', 'efforts.list', 'efforts.read', 'issues.activity', 'issues.list', 'issues.read',
-      'notes.list', 'notes.read', 'peek.agent.last-answer', 'peek.browser.shot', 'regency.tree', ...Object.keys(ITEMS_READS),
+      'direct.card', 'direct.close', 'direct.open', 'direct.read', 'efforts.activity', 'efforts.list', 'efforts.read', 'house.asks', 'issues.activity', 'issues.list', 'issues.read',
+      'notes.list', 'notes.read', 'peek.agent.last-answer', 'peek.browser.shot', 'regency.tree',
+      'talk.asks', 'talk.controls', 'talk.list', 'talk.marks', 'talk.members', 'talk.page', 'talk.pins', 'talk.round', ...Object.keys(ITEMS_READS),
     ].sort())
     assert.deepEqual(Object.keys(EXT_WRITES).filter(n => n.startsWith('channels.')).sort(), [
       'channels.close', 'channels.create', 'channels.give', 'channels.join', 'channels.mute', 'channels.poll', 'channels.poll-close', 'channels.react',
@@ -182,7 +183,7 @@ describe("the class 'ext-read': a read of an extension, listed by name", () => {
     ])
     // RR5 5.1: the rest are the gestures the app does, all of them the one pair `regency/act`, and (RR5 5.3) the agent and the
     // terminal tetherd creates alone, the pair `regency/create`.
-    assert.deepEqual(Object.keys(EXT_WRITES).filter(n => !/^(channels|direct|issues|boards|efforts|notes|items)\./.test(n)).sort(), [...Object.keys(APP_ACT_FIELDS), 'create.agent', 'create.agent-unrestricted', 'create.terminal'].sort())
+    assert.deepEqual(Object.keys(EXT_WRITES).filter(n => !/^(channels|direct|talk|issues|boards|efforts|notes|items)\./.test(n)).sort(), [...Object.keys(APP_ACT_FIELDS), 'create.agent', 'create.agent-unrestricted', 'create.terminal', 'house.ask-answer'].sort())
     // Issues, boards and efforts from afar: the person's acts, each the extension's own request of the same name.
     assert.deepEqual(Object.fromEntries(Object.entries(EXT_WRITES).filter(([n]) => /^(issues|boards|efforts|notes)\./.test(n))), {
       'issues.set': { ext: 'issues', name: 'set' },
@@ -267,6 +268,7 @@ describe("the class 'ext-read': a read of an extension, listed by name", () => {
       'peek.agent.last-answer': { ext: 'for-agents', name: 'last-answer' },
       'peek.browser.shot': { ext: 'regency', name: 'shot' },
       'chats.list': { ext: 'channels', name: 'marks' },
+      'house.asks': { ext: 'core', name: 'ask:items' },
       'direct.open': { ext: 'for-agents', name: 'direct.open' },
       'direct.close': { ext: 'for-agents', name: 'direct.close' },
       'direct.read': { ext: 'for-agents', name: 'direct.read' },
@@ -283,6 +285,14 @@ describe("the class 'ext-read': a read of an extension, listed by name", () => {
       'efforts.activity': { ext: 'efforts', name: 'activity' },
       'notes.list': { ext: 'note', name: 'list' },
       'notes.read': { ext: 'note', name: 'read' },
+      'talk.list': { ext: 'channels', name: 'list' },
+      'talk.page': { ext: 'channels', name: 'history' },
+      'talk.members': { ext: 'channels', name: 'members' },
+      'talk.asks': { ext: 'channels', name: 'asks' },
+      'talk.pins': { ext: 'channels', name: 'pins' },
+      'talk.marks': { ext: 'channels', name: 'marks' },
+      'talk.round': { ext: 'channels', name: 'round' },
+      'talk.controls': { ext: 'for-agents', name: 'direct.controls' },
       ...ITEMS_READS,
     })
     // The writes of the same extensions (the person's speech and gestures, the app's publish): none is a read pair.
@@ -465,7 +475,7 @@ describe("the class 'op' (RR5 5.2): the management acts, each type with its clos
       assert.ok(l.pipe.length >= 1 && l.pipe.every(t => ops.includes(t)), l.name)
       assert.ok(l.body !== undefined, `${l.name}: a strict body`)
     }
-    for (const kept of ['create', 'set-want', 'set-profile', 'proc-adopt', 'proc-host-stop', 'pause-start', 'object-set', 'verb', 'typed'])
+    for (const kept of ['create', 'set-want', 'set-profile', 'proc-adopt', 'proc-host-stop', 'object-set', 'verb', 'typed'])
       assert.equal(PIPE_REACH[kept as PipeType], 'never', `${kept}: still no remote path`)
     assert.equal(Object.hasOwn(REMOTE_ACT_ARGS, 'input'), false, 'typing is no management act: it passes only by the rule of the class observe')
     assert.equal(remoteMayAct({ t: 'input', slotId: 's1', data: 'x' }), false)

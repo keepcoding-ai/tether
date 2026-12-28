@@ -71,6 +71,7 @@ export const OP_CODES = {
   'session.lock': 0x0007,
   'house.key-rotate.ack': 0x0008,
   'session.visible': 0x0009,
+  'uv.ways': 0x000a,
   'attention.list': 0x0100,
   'attention.watch': 0x0101,
   'attention.push-key': 0x0102,
@@ -221,6 +222,8 @@ export const OP_TABLE = {
   'session.info': { scope: 'session', presence: 'none', mutates: false, gesture: false, body: [], pipe: [] },
   'admit.renew': { scope: 'session', presence: 'none', mutates: true, gesture: false, body: ['pubA'], pipe: [] },
   'uv.challenge': { scope: 'session', presence: 'none', mutates: false, gesture: false, body: ['purpose', 'op'], pipe: [] },
+  // Which ways this device may use to prove presence, and which are ready (ways.ts). Read only: the choice is made on the machine.
+  'uv.ways': { scope: 'session', presence: 'none', mutates: false, gesture: false, body: [], pipe: [] },
   'uv.assert': { scope: 'session', presence: 'none', mutates: true, gesture: true, body: [], pipe: [] },
   'uv.register': { scope: 'session', presence: 'fresh-pair', mutates: true, gesture: true, body: ['clientDataJSON', 'attestationObject'], pipe: [] },
   'device.revoke-self': { scope: 'session', presence: 'none', mutates: true, gesture: true, body: [], pipe: [] },
@@ -251,7 +254,7 @@ export const OP_TABLE = {
   // The bodies are checked field by field by src/remote/talk.ts before the pipe. A speech's `files` are the indexes of
   // the files uploaded under its own actId (`channels.upload`, step 4.3): the portal gives tetherd their paths, never the device.
   // A speech, to every member of the channel (`to`: the names it is addressed to, an address, not a filter).
-  'channels.say': { scope: 'channels', presence: 'unlocked', mutates: true, gesture: true, body: ['channel', 'text', 'to', 'files'], pipe: ['ext-request'] },
+  'channels.say': { scope: 'channels', presence: 'unlocked', mutates: true, gesture: true, body: ['channel', 'text', 'to', 'files', 'reply', 'audRev'], pipe: ['ext-request'] },
   // A reaction on one message, added or (`remove: true`) taken back: explicit, so a repeat changes nothing.
   'channels.react': { scope: 'channels', presence: 'unlocked', mutates: true, gesture: true, body: ['channel', 'seq', 'reaction', 'remove'], pipe: ['ext-request'] },
   // The person's vote on a poll that calls her, by the option's number.

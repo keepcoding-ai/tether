@@ -257,7 +257,7 @@ export class KeyQueue {
     return { do: 'resend' }
   }
 
-  /** Everything not yet taken by the house is let go (typing stopped, the biometrics was refused). */
+  /** Everything not yet taken by the house is let go (typing stopped, the proof was refused). */
   clear(): void {
     this.#flight = undefined
     this.#pending = ''
@@ -430,8 +430,8 @@ export const PEEK_TEXT = {
   secretHolding: 'Digitando a senha… Enter envia, Esc desiste.',
   back: 'Voltar',
   type: 'Digitar',
-  typeTip: 'Digitar nesta guia de longe: pede a biometria deste aparelho',
-  asking: 'Confirme com a biometria deste aparelho…',
+  typeTip: 'Digitar nesta guia de longe: pede que você confirme que é você',
+  asking: 'Confirme que é você…',
   typing: 'Você está digitando de longe nesta guia',
   stop: 'Parar de digitar',
   again: 'Espiar de novo',

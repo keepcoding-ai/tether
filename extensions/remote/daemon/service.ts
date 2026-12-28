@@ -26,7 +26,7 @@ import {
   type SessionEnded,
 } from '../../../src/remoted/ipc.ts'
 import {
-  acceptCurrent, chosenScopes, denyList, deviceView, DEVICES_MAX, digitsOk, findDevice, isCredential, isPushSub, KEEP_DOWN, KEEP_RELAY, KEEP_TERMS, KEEP_UNAVAILABLE, migrateScopes, originAllowed,
+  acceptCurrent, chosenScopes, codeOnly, denyList, deviceView, DEVICES_MAX, digitsOk, findDevice, isCredential, isPushSub, KEEP_DOWN, KEEP_RELAY, KEEP_TERMS, KEEP_UNAVAILABLE, migrateScopes, ORIGIN, originAllowed,
   PAIR_ID_RE, pairedRelay, parseConfig, parseRegistry, pruneRegistry, relayAud, relayChangeVoids, relayOf, RELAY_CHANGE_WARNING, renewDevice, sanitizeLive, scopeBits,
   SCOPE_MIGRATION_IDS, servedRelay, serializeRegistry, toPortalDevice, webUrlAllowed, withScopes, type DeviceEntry, type RelayChoice, type RemoteConfig, type RemoteRequest,
 } from '../rules.ts'
@@ -34,6 +34,9 @@ import { makeNotice } from '../../../src/remoted/notice.ts'
 import type { RemoteCatalogEntry } from '../../../app/shared/remote-catalog.ts'
 import { AuditLog } from './audit.ts'
 import { ensureKeys, rotateTicketKey, type KeyTexts } from './keys.ts'
+import { CodeStore } from './codes.ts'
+import { chosenWays, defaultWays, waysOf } from '../../../src/remote/ways.ts'
+import { TOTP_FILE } from '../../../src/remoted/keyfiles.ts'
 import { newPortalCredential, spawnPortal, type PortalChild, type SpawnPortal } from './portal.ts'
 
 /** The requests that only read: every other one of the pipe changes state or is a gesture, so it leaves a line even when refused. */
@@ -95,11 +98,18 @@ export class RemoteService {
   /** When K_T was last changed for a full deny list (LIMITS.ticketRotateEveryS): in memory, so a tetherd restart opens the window. */
   #ticketRotatedMs: number | undefined
   readonly #notice: (text: string) => void
+  readonly #codes: CodeStore
 
   constructor(deps: RemoteDeps) {
     this.#d = deps
     this.#dir = join(deps.home, 'remote')
     this.#notice = deps.notice ?? makeNotice(remoteBenchOn(deps.env, deps.home) ? deps.env : {}, deps.log)
+    this.#codes = new CodeStore({
+      read: () => this.#read(TOTP_FILE), now: () => this.#now, log: deps.log,
+      write: async (text) => { await this.#privateFolder(); await this.#write(TOTP_FILE, text) },
+      changed: (on) => this.#portal?.send({ t: 'code-key', on }),
+      known: (id) => this.#devices.some((d) => d.deviceId === id && d.state !== 'revoked'),
+    })
     this.#auditLog = new AuditLog({
       dir: this.#dir, io: deps.io, now: () => this.#now, log: deps.log,
       ensureDir: async () => { if (!(await deps.io.exists(this.#dir))) await deps.executor.run('ensurePrivateDir', [this.#dir]) },
@@ -144,6 +154,8 @@ export class RemoteService {
       this.#untrusted = undefined
       if (recovered) this.#portalState = { kind: 'off' }
       this.#config = parseConfig(config)
+      await this.#codes.load(this.#config.hadCode)
+      await this.#markCode()
       const reg = parseRegistry(registry)
       if (reg.dropped) this.#d.log(`remote: ${reg.dropped} unreadable entr${reg.dropped === 1 ? 'y' : 'ies'} of devices.json ignored`)
       // Scope families added after a device was paired (rules.ts SCOPE_MIGRATIONS): once per device, written at once, so the
@@ -205,6 +217,17 @@ export class RemoteService {
   }
 
   #saveRegistry(): Promise<void> { return this.#write('devices.json', serializeRegistry(this.#devices)) }
+  /** Says in config.json that a key was confirmed here, once: a totp.key deleted by hand must not look like a house without one. */
+  async #markCode(): Promise<void> {
+    if (this.#config.hadCode || this.#codes.key === 'none') return
+    this.#config = { ...this.#config, hadCode: true }
+    await this.#saveConfig().catch((e: Error) => this.#d.log(`remote: the mark of the code's key was not written (${e.message})`))
+  }
+
+  /** How a notice names a device: what it declared, and when it was paired, since many declare the same. */
+  #named(d: DeviceEntry): string { return `“${d.name}” (pareado em ${this.#when(Date.parse(d.createdAt))})` }
+  #when(ms: number): string { return new Date(ms).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) }
+
   #saveConfig(): Promise<void> { return this.#write('config.json', JSON.stringify(this.#config, null, 2) + '\n') }
 
   /** One line per act, never content (M-10): queued here, written and rotated by AuditLog without holding the loop. */
@@ -324,6 +347,7 @@ export class RemoteService {
           ...(served?.webUrl ? { webUrl: served.webUrl } : {}), ...(this.#webChanged ? { webChanged: true } : {}),
           devices: this.#devices.map(toPortalDevice), deny: denyList(this.#devices, Math.floor(this.#now / 1000)),
           catalog: [...(this.#d.catalog?.() ?? [])],
+          ...(this.#codes.key !== 'none' ? { code: this.#codes.key } : {}),
         })
         this.#webChanged = false
         return
@@ -369,6 +393,7 @@ export class RemoteService {
         deviceId: a.device.deviceId, pubD: a.device.pubD, name: a.device.name, access: a.device.access, state: 'pending',
         // A new device already holds every family: every migration counts as applied to it.
         scopes: [...DEFAULT_SCOPES], scopeMigrations: [...SCOPE_MIGRATION_IDS], createdAt: nowIso, maxVerUsed: a.device.ver, tickets: [a.ticket], usedKeyIds: [a.ticket.keyId], denied: [],
+        ways: defaultWays(a.device),
       })
       await this.#saveRegistry()
       this.#audit('pair.sas-ok', 'pending', a.device.deviceId)
@@ -396,6 +421,16 @@ export class RemoteService {
     }
     if (a.ask === 'push-drop') {
       if (d?.push) { delete d.push; await this.#saveRegistry() }
+      return
+    }
+    if (a.ask === 'code-spent' || a.ask === 'code-wrong') {
+      if (!d || d.state !== 'active' || !waysOf(d.ways).includes('code')) throw new Error('the code is off for this device')
+      if (a.ask === 'code-spent') return this.#codes.spent(a)
+      const { until, by } = a.house
+      const first = until > this.#now && this.#codes.status().blockedUntil === undefined
+      await this.#codes.wrong(a)
+      const who = first ? this.#devices.find((x) => x.deviceId === by) : undefined
+      if (first) this.#notice(`Muitos códigos errados do autenticador${who ? `, a maioria do aparelho ${this.#named(who)}` : ''}. Nenhum código é aceito até ${this.#when(until)}. Se não foi você, revogue esse aparelho em Aparelhos: o bloqueio sai com ele.`)
       return
     }
     if (a.ask === 'sign-count') {
@@ -450,6 +485,7 @@ export class RemoteService {
     delete d.push
     await this.#saveRegistry()
     this.#audit('device.revoke', `by:${by}`, d.deviceId)
+    await this.#codes.forget(d.deviceId).catch((e: Error) => this.#d.log(`remote: the tries of a revoked device were not cleared (${e.message})`))
     this.#portal?.send({ t: 'revoke', deviceId: d.deviceId, deny: d.tickets.map((t) => ({ ticketId: t.ticketId, exp: t.exp })) })
   }
 
@@ -509,7 +545,8 @@ export class RemoteService {
   }
 
   async #handle(name: RemoteRequest, args: unknown, ctx: ExtRequestContext): Promise<unknown> {
-    if (!originAllowed(name, ctx.client, this.#bench)) {
+    // `by`: an agent asked it of the app, by a command. What is the app's alone is the person's, not the agent's.
+    if (!originAllowed(name, ctx.client, this.#bench) || (ORIGIN[name] === 'app' && ctx.by)) {
       throw new DoorError('door-denied', `${name} só é aceito do app do tether, pela tela, com a pessoa diante da máquina`)
     }
     await this.#load()
@@ -556,6 +593,41 @@ export class RemoteService {
           this.#portal?.send({ t: 'device', device: toPortalDevice(cur) })
           this.#audit('device.scopes', `by:${ctx.client ?? '?'}`, cur.deviceId, `scopes:${scopeBits(cur.scopes)}`)
           return { device: this.#view(cur) }
+        })
+      }
+      case 'device.ways': {
+        // The whole id, as for the scopes: a choice that can raise power never rides on a prefix.
+        const ways = chosenWays(a.ways)
+        if (!ways) throw new DoorError('bad-request', 'jeito de liberar desconhecido: nada foi mudado')
+        return this.#serial(async () => {
+          const d = this.#devices.find((x) => x.deviceId === a.device)
+          if (!d || d.state === 'revoked') throw new DoorError('bad-request', 'nenhum aparelho pareado com esse id')
+          const before = d.ways
+          d.ways = ways
+          try { await this.#saveRegistry() } catch (e) { d.ways = before; throw e }
+          // The portal locks at once what a way taken away had opened.
+          this.#portal?.send({ t: 'device', device: toPortalDevice(d) })
+          const gained = ways.filter((w) => !waysOf(before).includes(w)).map((w) => (w === 'code' ? 'o código do autenticador' : 'a proteção dele'))
+          if (gained.length) this.#notice(`O aparelho ${this.#named(d)} passou a poder liberar a edição com ${gained.join(' e ')}. Se não foi você, revogue-o em Aparelhos.`)
+          this.#audit('device.ways', `by:${ctx.client ?? '?'}`, d.deviceId, `ways:${ways.join('.') || 'none'}`)
+          return { device: this.#view(d) }
+        })
+      }
+      case 'code.new':
+      case 'code.confirm':
+      case 'code.remove': {
+        if (ctx.conn === undefined) throw new DoorError('bad-request', 'conexão sem número')
+        const { conn } = ctx
+        return this.#serial(async () => {
+          this.#trusted()
+          const r = name === 'code.new' ? this.#codes.make(conn, this.#config.houseName)
+            : name === 'code.confirm' ? await this.#codes.confirm(conn, a.code) : await this.#codes.remove()
+          if ('confirmed' in r && r.confirmed) {
+            await this.#markCode()
+            this.#notice('Uma chave do código do autenticador passou a valer neste computador. Se não foi você, remova-a em Aparelhos.')
+          } else if ('removed' in r && r.removed) this.#notice('A chave do código do autenticador foi removida deste computador. Se não foi você, veja Aparelhos.')
+          this.#audit(name, 'confirmed' in r && !r.confirmed ? `refused:${r.why}` : `by:${ctx.client ?? '?'}`)
+          return r
         })
       }
       case 'session.end': {
@@ -698,6 +770,7 @@ export class RemoteService {
       ...(portal ? { fingerprint: portal.houseFingerprint } : {}),
       ...(this.#webUrl ? { webUrl: this.#webUrl } : {}),
       devices: this.#devices.map((d) => this.#view(d)),
+      code: { ...this.#codes.status(), onlyWay: this.#devices.filter((d) => d.state !== 'revoked' && codeOnly(this.#view(d))).map((d) => d.deviceId) },
     }
   }
 

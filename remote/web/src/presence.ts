@@ -8,15 +8,19 @@
 //
 // The JSON bodies of `uv.challenge` and `uv.assert` live here and nowhere else (CHALLENGE_BODY, ASSERT_BODY); their
 // strict keys are the op table's (src/remote/scopes.ts).
+//
+// The other way (src/remote/totp.ts): the code of an authenticator app takes the assertion's place, over the same challenge
+// and in the same field. `readWays` says which of the two this device may use now; the PC alone decides it.
 import {
-  assertionChallenge, b64url, opByName, randomBytes, registrationChallenge, RES_STATUS,
-  type Bytes, type PresenceContext, type UvProof,
+  assertionChallenge, b64url, codeProof, opByName, randomBytes, registrationChallenge, RES_STATUS,
+  type Bytes, type PresenceContext, type UvProof, type WaysView,
 } from '../../../src/remote/index.ts'
 import type { Live, Reply } from './live.ts'
 
 const REGISTER = opByName('uv.register')!.code
 const CHALLENGE = opByName('uv.challenge')!.code
 const ASSERT = opByName('uv.assert')!.code
+const WAYS_OP = opByName('uv.ways')!.code
 const CEREMONY_MS = 120_000
 
 export type PresenceFail =
@@ -36,6 +40,14 @@ export type PresenceFail =
   | 'cut'
   /** Nothing is registered on this device: it only reads. */
   | 'no-credential'
+  /** The code: not one of now; already used; the way or its key is gone; too many wrong ones; good, but the PC could not finish. */
+  | 'code-wrong' | 'code-used' | 'code-off' | 'code-blocked' | 'code-spent'
+  /** Too many wrong proofs of this device, by either way. */
+  | 'blocked'
+  /** The session changed under a code already typed: its proof is of the old one. */
+  | 'stale'
+  /** No way of this device can serve now. */
+  | 'no-way'
 
 /** `error` is the name of the browser's own error (NotAllowedError...), kept only to be shown in one discreet line. */
 export type PresenceOutcome<T = object> = ({ ok: true } & T) | { ok: false; fail: PresenceFail; error?: string }
@@ -69,8 +81,37 @@ function browserFail(e: unknown): PresenceFail {
 
 const errorName = (e: unknown): string => (e instanceof Error || e instanceof DOMException ? e.name : typeof e === 'object' && e && 'name' in e ? String((e as { name: unknown }).name) : 'Error')
 
+const CODE_ERRORS: readonly unknown[] = ['code-wrong', 'code-used', 'code-off']
+
 function replyFail(r: Reply): PresenceFail {
-  return r.status === -1 ? 'cut' : 'house-refused'
+  if (r.status === -1) return 'cut'
+  if (r.status === RES_STATUS.limit) return r.body.error === 'code-blocked' ? 'code-blocked' : 'blocked'
+  if (r.status === RES_STATUS.presenceRequired && CODE_ERRORS.includes(r.body.error)) return r.body.error as PresenceFail
+  return 'house-refused'
+}
+
+/** The same, for a request that carried a code: a PC that failed after it took the code has spent it. */
+const sentFail = (r: Reply, code: string | undefined): PresenceFail => (code !== undefined && r.status === RES_STATUS.failed ? 'code-spent' : replyFail(r))
+
+const WAY_STATES: readonly unknown[] = ['ready', 'absent', 'off']
+function wayOf(v: unknown): WaysView['lock'] | undefined {
+  const w = v as { state?: unknown; retryAt?: unknown } | undefined
+  if (typeof w !== 'object' || w === null || !WAY_STATES.includes(w.state)) return undefined
+  return { state: w.state as WaysView['lock']['state'], ...(typeof w.retryAt === 'number' && w.retryAt > 0 ? { retryAt: w.retryAt } : {}) }
+}
+
+/**
+ * What this device may prove presence by now (`uv.ways`). A PC of before does not know the question: the device's own lock
+ * alone, when it registered one. A lock the PC knows and this browser does not hold cannot be used here. Undefined: no answer.
+ */
+export async function readWays(live: Pick<ProofSession, 'request'>, hasCredential: boolean): Promise<WaysView | undefined> {
+  const r = await live.request(WAYS_OP, {})
+  if (r.status === RES_STATUS.unknownOp) return { lock: { state: hasCredential ? 'ready' : 'absent' }, code: { state: 'off' } }
+  if (r.status !== RES_STATUS.ok) return undefined
+  const lock = wayOf(r.body.lock)
+  const code = wayOf(r.body.code)
+  if (!lock || !code) return undefined
+  return { lock: lock.state === 'ready' && !hasCredential ? { state: 'absent' } : lock, code }
 }
 
 /** The challenge of the registration, `registrationChallenge(sessionId, pub_D)`, computed when the offer is shown. */
@@ -143,17 +184,17 @@ function uvCtrOf(r: Reply): number | undefined {
  * itself, under the same actId and the same body bytes the challenge was bound to. Returns the answer to the request
  * that carried the proof.
  */
-export async function withPresence(o: { live: Live; credentialId: Uint8Array | undefined; ask: PresenceAsk }): Promise<PresenceOutcome<{ reply: Reply }>> {
+export async function withPresence(o: { live: Live; credentialId: Uint8Array | undefined; ask: PresenceAsk; code?: string }): Promise<PresenceOutcome<{ reply: Reply }>> {
   const { live, ask } = o
   const act = ask.purpose === 'act' ? { actId: randomBytes(16), body: new TextEncoder().encode(JSON.stringify(ask.body)) } : undefined
-  const proved = await proveFor(live, o.credentialId, ask, act)
+  const proved = await proveFor(live, o.credentialId, ask, act, o.code)
   if (!proved.ok) return proved
   const uvProof = proved.uvProof
   const reply = act && ask.purpose === 'act'
     ? await live.request(ask.op, act.body, { actId: act.actId, uvProof })
     : await live.request(ASSERT, ASSERT_BODY, { mutates: true, uvProof })
   if (reply.status === RES_STATUS.ok || (act && reply.status !== -1 && reply.status !== RES_STATUS.presenceRequired)) return { ok: true, reply }
-  return { ok: false, fail: replyFail(reply) }
+  return { ok: false, fail: sentFail(reply, o.code) }
 }
 
 /** What a proof is asked over: the session's challenge, and the request it travels with. */
@@ -168,21 +209,24 @@ export interface ProofSession {
  * same body bytes, when the answer did not come: the portal answers the repeat with the real outcome). The challenge is bound
  * to this session, this op, this actId and these exact bytes (spec 7.4 point 4).
  */
-export function proveAct(o: { live: ProofSession; credentialId: Uint8Array | undefined; op: number; actId: Bytes; body: Bytes }): Promise<PresenceOutcome<{ uvProof: UvProof }>> {
-  return proveFor(o.live, o.credentialId, { purpose: 'act', op: o.op, body: {} }, { actId: o.actId, body: o.body })
+export function proveAct(o: { live: ProofSession; credentialId: Uint8Array | undefined; op: number; actId: Bytes; body: Bytes; code?: string }): Promise<PresenceOutcome<{ uvProof: UvProof }>> {
+  return proveFor(o.live, o.credentialId, { purpose: 'act', op: o.op, body: {} }, { actId: o.actId, body: o.body }, o.code)
 }
 
 /** The elevation window (spec 7.3 "janela"): the proof goes in `uv.assert`; the answer is the portal's. */
-export async function elevate(o: { live: ProofSession; credentialId: Uint8Array | undefined; deviceId: Uint8Array }): Promise<PresenceOutcome> {
-  const proved = await proveFor(o.live, o.credentialId, { purpose: 'elevate', deviceId: o.deviceId })
+export async function elevate(o: { live: ProofSession; credentialId: Uint8Array | undefined; deviceId: Uint8Array; code?: string }): Promise<PresenceOutcome> {
+  const proved = await proveFor(o.live, o.credentialId, { purpose: 'elevate', deviceId: o.deviceId }, undefined, o.code)
   if (!proved.ok) return proved
   const reply = await o.live.request(ASSERT, ASSERT_BODY, { mutates: true, uvProof: proved.uvProof })
-  return reply.status === RES_STATUS.ok ? { ok: true } : { ok: false, fail: replyFail(reply) }
+  return reply.status === RES_STATUS.ok ? { ok: true } : { ok: false, fail: sentFail(reply, o.code) }
 }
 
-/** The challenge of `ask` from the portal, the assertion of the platform authenticator over it, as a `UvProof`. */
-async function proveFor(live: ProofSession, credentialId: Uint8Array | undefined, ask: PresenceAsk, act?: { actId: Bytes; body: Bytes }): Promise<PresenceOutcome<{ uvProof: UvProof }>> {
-  if (!credentialId) return { ok: false, fail: 'no-credential' }
+/**
+ * The challenge of `ask` from the portal, and over it the assertion of the platform authenticator or, with `code`, the
+ * answer of the code already typed (asked before the challenge, so the time the person takes does not age it). As a `UvProof`.
+ */
+async function proveFor(live: ProofSession, credentialId: Uint8Array | undefined, ask: PresenceAsk, act?: { actId: Bytes; body: Bytes }, code?: string): Promise<PresenceOutcome<{ uvProof: UvProof }>> {
+  if (code === undefined && !credentialId) return { ok: false, fail: 'no-credential' }
   if (live.ended) return { ok: false, fail: 'cut' }
   const ch = await live.request(CHALLENGE, CHALLENGE_BODY(ask))
   if (ch.status !== RES_STATUS.ok) return { ok: false, fail: replyFail(ch) }
@@ -193,12 +237,13 @@ async function proveFor(live: ProofSession, credentialId: Uint8Array | undefined
   // The portal may echo the bytes it expects; this device signs only what it derived, and a mismatch is not signed.
   const echoed = ch.body.challenge
   if (echoed !== undefined && echoed !== b64url(challenge)) return { ok: false, fail: 'house-refused' }
+  if (code !== undefined) return { ok: true, uvProof: await codeProof(uvCtr, challenge, code) }
   let res: AuthenticatorAssertionResponse
   try {
     const c = await navigator.credentials.get({
       publicKey: {
         challenge: buf(challenge),
-        allowCredentials: [{ type: 'public-key', id: buf(credentialId), transports: ['internal'] }],
+        allowCredentials: [{ type: 'public-key', id: buf(credentialId!), transports: ['internal'] }],
         userVerification: 'required',
         timeout: CEREMONY_MS,
       },

@@ -152,7 +152,7 @@ export function whyText(why: string | undefined): string {
     case 'closed': return 'O canal está encerrado.'
     case 'unknown-channel': return 'Este canal não existe mais.'
     case 'too-long': return `A fala passa de ${SAY_TEXT_MAX} caracteres.`
-    case 'no-credential': return 'Este aparelho não tem biometria cadastrada: ele só vê.'
+    case 'no-credential': return 'Este aparelho só vê. Para escrever, escolha no computador, em Aparelhos, como ele libera a edição.'
     case 'no-scope': return 'Este aparelho não tem permissão para falar nos canais.'
     case 'unknown-file': return 'Os anexos não chegaram inteiros à máquina. Anexe de novo.'
     case 'secret-file': return 'Um anexo parece conter segredos e não foi enviado.'
