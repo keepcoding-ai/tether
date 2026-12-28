@@ -45,6 +45,8 @@ export interface PaneLayout {
   remote: RemoteUse
   /** Among types sharing a prefix, whether this one owns the saved pane (the previews tell md from html by their params). */
   owns?(pane: SavedPane): boolean
+  /** A saved pane this type takes whatever its id says, before any prefix: a stand-in that keeps the pane's own id (afar.ts). */
+  claims?(pane: SavedPane): boolean
   /** The dockview options of a pane from its saved state (moving a pane between desks rebuilds it from these). */
   optionsOf(pane: SavedPane): AddPanelOptions
   /** The file a pane of this type shows, read off its params (the desk map tells tetherd; extensions/note/layouts.ts). */
@@ -139,8 +141,10 @@ export class PaneRegistry<T extends PaneLayout = PaneType> {
     return this.prefixed(id)[0] ?? this.fallback()
   }
 
-  /** The type of a saved pane: prefix first, then `owns` among types sharing it; else the fallback. */
+  /** The type of a saved pane: one that claims it, else prefix first, then `owns` among types sharing it; else the fallback. */
   bySaved(pane: SavedPane): T | undefined {
+    const claimed = this.types.find(t => t.claims?.(pane))
+    if (claimed) return claimed
     const candidates = this.prefixed(pane.id)
     return candidates.find(t => !t.owns || t.owns(pane)) ?? this.fallback()
   }

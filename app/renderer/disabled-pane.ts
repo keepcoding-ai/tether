@@ -3,6 +3,7 @@
 // The params are never touched: when the extension is back on, the pane opens as it was. Built from the manifest's
 // `contributes.paneTypes` (extensions/types.ts), registered by main.ts for every extension that is not active.
 import type { GroupPanelPartInitParameters, IContentRenderer } from 'dockview-core'
+import { AFAR_TEXT, afarWhyOf } from './afar.ts'
 import { icon } from './icons.ts'
 import type { StandInWhy } from './pane-registry.ts'
 import type { PaneTabSpec } from './pane-tab-rules.ts'
@@ -62,6 +63,37 @@ export class DisabledPane implements IContentRenderer {
   }
 
   focus(): void { this.button.focus() }
+
+  dispose(): void { }
+}
+
+/** The stand-in of a pane that cannot open on a screen away from the PC (afar.ts): its title and one quiet sentence. */
+export class AfarPane implements IContentRenderer {
+  readonly element: HTMLElement
+  id = ''
+  private readonly title: HTMLElement
+  private readonly text: HTMLElement
+
+  constructor() {
+    this.element = document.createElement('div')
+    this.element.className = 'ext-off-pane'
+    this.title = document.createElement('p')
+    this.title.className = 'ext-off-title'
+    this.text = document.createElement('p')
+    this.text.className = 'ext-off-text'
+    this.element.append(this.title, this.text)
+    this.element.tabIndex = 0
+  }
+
+  init(params: GroupPanelPartInitParameters): void {
+    this.id = params.api.id
+    this.title.textContent = params.title
+    const why = afarWhyOf(params.params) ?? 'off'
+    this.text.textContent = AFAR_TEXT[why]
+    this.element.dataset.afarPane = why
+  }
+
+  focus(): void { this.element.focus({ preventScroll: true }) }
 
   dispose(): void { }
 }

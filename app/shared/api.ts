@@ -168,7 +168,21 @@ export type NoteRenamed = { ok: true } | { ok: false; message: string }
  */
 export interface WaitingSlot { slotId: string; place?: string; rel?: string; locked?: true }
 
+/**
+ * Where a screen away from the PC keeps its own arrangement (app/renderer/afar.ts AfarArrangement): small, versioned, and the
+ * screen's alone. What comes back is read with tolerance.
+ */
+export interface AfarStore {
+  loadArrangement(): Promise<unknown>
+  saveArrangement(arrangement: unknown): Promise<void>
+}
+
 export interface TetherApi {
+  /**
+   * Present: this screen is afar (a browser, a phone), away from the PC that owns the desks. It is the only sign of that mode
+   * (app/renderer/afar.ts); the app's preload never sets it.
+   */
+  afar?: AfarStore
   /** Hands an error of this page to main's fault registry. */
   reportFault(fault: import('./fault-page.ts').PageFault): void
   /** The recorded faults of every process, the most recently seen first; already redacted. */
