@@ -75,7 +75,7 @@ import { hueOf } from '../../../app/renderer/agent-hue.ts'
 import type { ChannelSummary } from '../daemon/requests.ts'
 import { channelChoices, channelSpans, HASH_TEXT, mentionSpans } from './mentions.ts'
 import { compareNamed, compareNames } from './names.ts'
-import { isHers, ownerNow } from './ownership.ts'
+import { isHers, ownerIdNow, ownerNow } from './ownership.ts'
 import { FILE_REF_FLASH_MS, FILE_REF_TIP, refSpans } from './file-refs.ts'
 import { createFindBar } from './find-bar.ts'
 import type { ExitPlan } from './find-rules.ts'
@@ -1202,7 +1202,7 @@ export function createChannelViews(host: ChannelHost) {
         const heldKey = (a: MembersAnswer | undefined): string => (a?.members ?? []).map(m => m.pausedSince ?? '').join('|')
         const heldMoved = heldKey(this.answer) !== heldKey(members)
         // The channel changed hands: the crown of the speeches, and every gesture of who commands it, come or go at once.
-        const ownerKey = (a: MembersAnswer | undefined): string => (a ? JSON.stringify(ownerNow(a.channel)) : '')
+        const ownerKey = (a: MembersAnswer | undefined): string => (a ? JSON.stringify([ownerNow(a.channel), ownerIdNow(a.channel) !== undefined]) : '')
         const ownerMoved = ownerKey(this.answer) !== ownerKey(members)
         this.answer = members
         // A member's tab renamed: the lines held from before take its name now (the conversation is repainted below).
@@ -3455,13 +3455,13 @@ export function createChannelViews(host: ChannelHost) {
       // A quick question's replies are its list under the owner's message, not speeches of the timeline.
       const hidden = this.isBroadcast() ? quickReplySeqs(this.timeline.lines) : undefined
       const lines = hidden?.size ? this.timeline.lines.filter(l => !hidden.has(l.seq)) : this.timeline.lines
-      const owner = this.answer ? ownerNow(this.answer.channel) : undefined
+      const ownerId = this.answer ? ownerIdNow(this.answer.channel) : undefined
       return rowsOf(lines, {
         moderatorName: moderatorName(),
         ...(this.dividerAt !== undefined ? { newFrom: this.dividerAt } : {}),
         ...(marks.of(this.channelId).firstToMe !== undefined ? { firstToMe: marks.of(this.channelId).firstToMe! } : {}),
         ...(this.answer ? { idByName: idByName(this.answer) } : {}),
-        ...(owner?.kind === 'agent' ? { ownerId: owner.id } : {}),
+        ...(ownerId !== undefined ? { ownerId } : {}),
       })
     }
 

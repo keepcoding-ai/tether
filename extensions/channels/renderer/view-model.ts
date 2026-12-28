@@ -299,8 +299,11 @@ export interface RowsOptions {
   newFrom?: number
   /** name → agent id of the members (to give a name in a `to` its hue). */
   idByName?: ReadonlyMap<string, string>
-  /** The id of the channel's owner agent (draws the crown on its lines even if the line says member). */
-  ownerId?: string
+  /**
+   * The agent that owns the channel now, `null` when the person does: "dono" and the crown are on its lines and on no other, whatever
+   * each one was when it spoke. Absent (the view does not know the owner): the role the line was written with.
+   */
+  ownerId?: string | null
   moderatorName?: string
   now?: Date
 }
@@ -338,12 +341,12 @@ export function rowsOf(lines: readonly Line[], opts: RowsOptions = {}): Row[] {
       prev = undefined
     }
     const mine = l.from.seat === 'user' || l.from.role === 'moderator'
+    const crown = !mine && (opts.ownerId === undefined ? l.from.role === 'owner' : l.from.seat === opts.ownerId)
+    const role = ROLE_TEXT[mine ? 'moderator' : crown ? 'owner' : 'member']
     if (l.kind === 'poll' && l.poll) {
       rows.push({
         kind: 'poll', seq: l.seq, at: l.at, time: timeOf(l.at), name: mine ? 'Você' : l.from.name, ...(mine ? {} : { hue: hueOf(l.from.seat) }),
-        role: ROLE_TEXT[mine ? 'moderator' : l.from.role === 'owner' ? 'owner' : 'member'],
-        crown: !mine && (l.from.role === 'owner' || (opts.ownerId !== undefined && l.from.seat === opts.ownerId)),
-        mine, authorId: mine ? 'user' : l.from.seat, ...(l.from.type ? { user: { type: l.from.type, id: l.from.id, name: l.from.name } } : {}), question: l.poll.question,
+        role, crown, mine, authorId: mine ? 'user' : l.from.seat, ...(l.from.type ? { user: { type: l.from.type, id: l.from.id, name: l.from.name } } : {}), question: l.poll.question,
         ...(l.afar ? { afar: true as const } : {}),
       })
       prev = undefined
@@ -355,14 +358,11 @@ export function rowsOf(lines: readonly Line[], opts: RowsOptions = {}): Row[] {
       return { name: n, you: false, ...(id !== undefined ? { hue: hueOf(id) } : {}) }
     })
     const toKey = to.map(t => t.name).join('\u0000')
-    const role = mine ? 'moderator' : l.from.role === 'owner' ? 'owner' : 'member'
     const row: SayRow = {
       kind: 'say', seq: l.seq, at: l.at, time: timeOf(l.at),
       name: mine ? 'Você' : l.from.name,
       ...(mine ? {} : { hue: hueOf(l.from.seat) }),
-      role: ROLE_TEXT[role],
-      crown: !mine && (l.from.role === 'owner' || (opts.ownerId !== undefined && l.from.seat === opts.ownerId)),
-      mine, to, body: l.body,
+      role, crown, mine, to, body: l.body,
       ...(l.replyTo !== undefined ? { replyTo: l.replyTo, quote: quote(l.replyTo) } : {}),
       ...(l.files?.length ? { files: l.files.map((f, i) => viewFile(f, i + 1)) } : {}),
       ...(l.afar ? { afar: true as const } : {}),

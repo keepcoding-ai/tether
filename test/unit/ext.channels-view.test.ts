@@ -85,6 +85,20 @@ test('rows: a say and a system notice are drawn apart; a day separator opens the
   assert.deepEqual([me.name, me.role, me.mine, me.crown, me.hue], ['Você', '', true, false, undefined])
 })
 
+test('rows: "dono" and the crown are of who owns the channel now; the role of each line counts only where the owner is not known', () => {
+  const poll = (seq: number, id: string, role: 'owner' | 'member'): Line => ({ ...say(seq, id, id, role, ''), kind: 'poll', poll: { type: 'ok', question: 'Fecho?', options: ['ok', 'não ok'], to: [], closesAt: at(15) } as unknown as NonNullable<Line['poll']> })
+  const lines = [say(1, 'a1', 'Atrium', 'owner', 'um'), poll(2, 'a1', 'owner'), say(3, 'b2', 'conferente', 'member', 'dois'), poll(4, 'b2', 'member'), say(5, 'user', 'usuário', 'moderator', 'três')]
+  const marked = (ownerId?: string | null): number[] => rowsOf(lines, ownerId === undefined ? {} : { ownerId }).flatMap(r => {
+    if (r.kind !== 'say' && r.kind !== 'poll') return []
+    assert.equal(r.role === 'dono', r.crown, `#${r.seq}: the badge and the crown go together`)
+    return r.crown ? [r.seq] : []
+  })
+  assert.deepEqual(marked('a1'), [1, 2])
+  assert.deepEqual(marked('b2'), [3, 4], 'given to another: its lines from before too, and none of the old owner')
+  assert.deepEqual(marked(null), [], 'the person took it: nobody wears it')
+  assert.deepEqual(marked(), [1, 2], 'the owner is not known: as each line was written')
+})
+
 test('rows: "para todos" has no addressee, "usuário" in `to` reads "você"; same author, same addressees: one header', () => {
   const rows = rowsOf([
     say(1, 'b2', 'claude · conferente', 'member', 'um'),

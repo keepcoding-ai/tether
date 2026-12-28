@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { CMD, manifest } from '../../extensions/channels/manifest.ts'
 import { argOf } from '../../extensions/channels/renderer/commands.ts'
 import type { ChannelSummary, MemberInfo } from '../../extensions/channels/daemon/requests.ts'
-import { isHers, ownerNow } from '../../extensions/channels/renderer/ownership.ts'
+import { isHers, ownerIdNow, ownerNow } from '../../extensions/channels/renderer/ownership.ts'
 import { headerOf, memberRows, type MembersAnswer } from '../../extensions/channels/renderer/view-model.ts'
 import {
   CHANNEL_MENU_ROW_ID, MEMBER_MENU_ROW_ID, agentNameMenu, channelDetail, channelItem, channelMenu, channelPick, closeDialog, createRow, failedDialog, findChannel, giveFolds, giveItems, inScope, joinItems, joinResultDialog, memberItems, memberMenu, muteDialog, openGroupFolds, pickFolds, PICK, refusedDialog, removeDialog, reopenDialog, renameRow, RENAME_NAME_PICK, takeDialog,
@@ -461,6 +461,7 @@ const LEFT: ChannelSummary = { ...THEIRS, id: 't3', ownerEnded: { at: '2026-11-2
 test('ownership: hers where no agent owns it, in every desk channel and once the agent owner left', () => {
   assert.deepEqual([CONF, OLD, OBRA, THEIRS, THEIRS_CLOSED, LEFT].map(isHers), [true, true, true, false, false, true])
   assert.deepEqual(ownerNow(LEFT), { kind: 'user' })
+  assert.deepEqual([THEIRS, LEFT, { ...THEIRS, owner: { kind: 'user' as const }, createdAt: '' }].map(ownerIdNow), ['a1', null, undefined], 'a summary with no date was filled in: its owner is not known')
   const a1 = { id: 'a1', name: 'Atrium', muted: false, since: '', by: 'user', alive: true, path: 'inside' } as MemberInfo
   const back: MembersAnswer = { channel: LEFT, members: [a1], removed: [] }
   assert.equal(memberRows(back)[0]!.role, '')
