@@ -295,6 +295,19 @@ async function flight(): Promise<void> {
     await allowed('taken back')
     return refusals.map(r => r.stderr.trim()).join(' | ')
   })
+
+  await step('f. what a limited pane opens is born limited, and stays so once the first is closed', async () => {
+    const first = await open('Primeira')
+    await give(first, isolated.id)
+    const made = await inPane(first, 'new', 'soul', '--name', 'Segunda', '--cwd', run)
+    need(made.status === 0, `the limited pane opened nothing: ${made.stderr}`)
+    const second = (await app.request({ t: 'list' })).slots!.find(s => s.name === 'Segunda')?.slotId
+    need(second, 'the second pane is not there')
+    await reachesRoom(second, false, 'as it was born')
+    await app.request({ t: 'forget', slotId: first })
+    need(!(await app.request({ t: 'list' })).slots!.some(s => s.slotId === first), 'the first is still there')
+    return `the first closed: ${await reachesRoom(second, false, 'the first closed')}`
+  })
 }
 
 try {
