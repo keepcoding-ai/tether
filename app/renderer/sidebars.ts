@@ -123,6 +123,12 @@ export class SideBars {
   private mru: string[] = []
   /** The workbench is narrow (sidebar-rules.ts NARROW_BELOW): the open pad is a drawer over the desks, one at a time. */
   private narrow = false
+  /**
+   * The window of a phone (narrow.ts): the strips are one bar at the bottom and one pad at a time covers the work. Which one is
+   * only this screen's of now (`phonePad`): the arrangement (`state`) stays as it is and comes back with the room.
+   */
+  private phone = false
+  private phonePad: string | undefined
   private readonly scrim: HTMLElement
   /** Each side's float sash: on the float pad's outer edge, in #pads (the float is over the side bar's own sash). */
   private readonly floatSash: Record<Side, HTMLElement>
@@ -344,15 +350,36 @@ export class SideBars {
 
   // ---------- what the person does ----------
 
+  /** Enters or leaves the phone's way, always with no pad over the work. */
+  setPhone(on: boolean): void {
+    if (this.phone === on) return
+    this.phone = on
+    this.phonePad = undefined
+    this.closeGearMenu()
+    this.render()
+  }
+  /** Back to the work: the pad over it closes. Nothing outside the phone's way. */
+  uncover(): void { if (this.phonePad !== undefined) this.showPhonePad(undefined, false) }
+  private showPhonePad(padId: string | undefined, focus: boolean): void {
+    if (padId === this.phonePad) return
+    this.phonePad = padId
+    if (padId) this.touch(padId)
+    this.render()
+    if (padId && focus) requestAnimationFrame(() => this.focus(padId))
+  }
+
   toggle(padId: string, focus = true): void {
+    if (this.phone) { this.showPhonePad(this.phonePad === padId ? undefined : padId, focus); return }
     const o = this.owners()
     this.apply(o ? togglePadFollowing(this.state, this.host.pads(), padId, o) : togglePad(this.state, this.host.pads(), padId), focus ? padId : undefined)
   }
   open(padId: string, focus = true): void {
+    if (this.phone) { this.showPhonePad(padId, focus); return }
     const o = this.owners()
     this.apply(o ? openPadFollowing(this.state, this.host.pads(), padId, o) : openPad(this.state, this.host.pads(), padId), focus ? padId : undefined)
   }
   toggleSide(side: Side): void {
+    if (this.phone) { const last = this.openOn(side) ?? padsOn(this.host.pads(), this.state, side)[0]; if (last) this.toggle(last.id); return }
     const o = this.owners()
     const before = this.openOn(side)?.id
     const next = o ? toggleSideBarFollowing(this.state, this.host.pads(), side, o) : toggleSideBar(this.state, this.host.pads(), side)
@@ -375,10 +402,13 @@ export class SideBars {
   }
 
   /** The sticky pad open on a side (declared and on that side), if any. */
-  openOn(side: Side): PadDescriptor | undefined { return shownPadOn(this.host.pads(), this.state, side, this.owners()) }
+  openOn(side: Side): PadDescriptor | undefined {
+    if (this.phone) { const pad = this.phonePad === undefined ? undefined : this.pad(this.phonePad); return pad && sideOf(this.state, pad) === side ? pad : undefined }
+    return shownPadOn(this.host.pads(), this.state, side, this.owners())
+  }
 
   /** The float pad open over a side, if any. */
-  floatOn(side: Side): PadDescriptor | undefined { return floatPadOn(this.host.pads(), this.state, side) }
+  floatOn(side: Side): PadDescriptor | undefined { return this.phone ? undefined : floatPadOn(this.host.pads(), this.state, side) }
 
   /** A pad's mode (sticky by default). */
   modeOf(padId: string): PadMode { return padMode(this.state, padId) }
@@ -405,7 +435,7 @@ export class SideBars {
     for (const l of [...this.modeListeners]) l(padId)
   }
 
-  private anyFloat(): boolean { return this.state.left.float !== undefined || this.state.right.float !== undefined }
+  private anyFloat(): boolean { return !this.phone && (this.state.left.float !== undefined || this.state.right.float !== undefined) }
 
   /** The side whose float `t` is in (its wrapper or its sash), if any. */
   private floatSideOf(t: Element | null): Side | undefined {
@@ -522,6 +552,7 @@ export class SideBars {
 
   /** Closes whichever pad is open as a drawer (the scrim, Esc). */
   private closeDrawer(): void {
+    if (this.phone) { this.showPhonePad(undefined, false); this.host.onFocusLost(); return }
     let next = this.state
     for (const side of SIDES) if (next[side].open) { const { open: _o, ...rest } = next[side]; next = { ...next, [side]: rest } }
     this.apply(next, undefined)
@@ -535,7 +566,7 @@ export class SideBars {
 
   private apply(next: SideBarsLayout, focus: string | undefined): void {
     // Narrow: one drawer at a time; the pad just opened (else the most recent one) keeps its side.
-    if (this.narrow && next.left.open && next.right.open) {
+    if (this.narrow && !this.phone && next.left.open && next.right.open) {
       const recent = this.mru.find(id => next.left.open === id || next.right.open === id)
       const keep = (focus && this.padSide(next, focus)) || (recent && this.padSide(next, recent)) || 'left'
       next = keepOneOpen(next, keep)
@@ -654,9 +685,9 @@ export class SideBars {
       this.narrow = narrow
       this.workbench.classList.toggle('narrow', narrow)
       // Entering the narrow mode with both pads open: the most recent one stays (after this pass, apply() re-renders).
-      if (narrow && this.state.left.open && this.state.right.open) queueMicrotask(() => this.apply({ ...this.state }, undefined))
+      if (narrow && !this.phone && this.state.left.open && this.state.right.open) queueMicrotask(() => this.apply({ ...this.state }, undefined))
     }
-    this.scrim.hidden = !(narrow && (this.state.left.open || this.state.right.open))
+    this.scrim.hidden = this.phone || !(narrow && (this.state.left.open || this.state.right.open))
     const room = width - strips.left - strips.right
     // Narrow: a drawer takes no room from the desks and the other side is closed, so only the desks' minimum is kept.
     const left = fitWidth(want('left'), room, !narrow && open.right ? want('right') : 0)

@@ -1,0 +1,108 @@
+/* The narrow window (narrow.ts, `body.nw`: under 700 px) and the finger (`body.by-touch`, any width). Last sheet of the page:
+   it rearranges what the others draw and brings no look of its own. */
+
+.nw-top, .nw-stack-bar[hidden], body:not(.nw) .nw-stack-bar { display: none; }
+
+/* ---------- the top: the desk in front, what needs the person, the connection, the menu ---------- */
+body.nw { --gap: 0px; }
+body.nw #toolbar { display: flex; gap: 0; height: calc(48px + env(safe-area-inset-top)); padding: env(safe-area-inset-top) calc(4px + env(safe-area-inset-right)) 0 calc(4px + env(safe-area-inset-left)); }
+body.nw .nw-top { display: flex; flex: 1; min-width: 0; align-items: center; }
+body.nw #desk-switch { position: absolute; visibility: hidden; pointer-events: none; }
+/* What opens from the menu keeps its anchor and its panel; its button is not in the bar. */
+body.nw #toolbar .tb-left { position: static; width: 0; overflow: visible; }
+body.nw #toolbar .tb-left > :not(.dropdown), body.nw #toolbar .status-area, body.nw #toolbar .tb-right > .dropdown:has(> #btn-theme) { display: none; }
+body.nw #toolbar .tb-left > .dropdown, body.nw #bell-wrap, body.nw #session-search { position: static; width: 0; height: 0; }
+body.nw #btn-sessions, body.nw #btn-bell, body.nw #ss-open { display: none; }
+body.nw #toolbar .tb-right { gap: 0; flex: none; }
+body.nw #toolbar .ib { width: 44px; height: 44px; border-radius: 10px; }
+body.nw #toolbar .ib .ph { width: 21px; height: 21px; }
+body.nw #session-search .ss-box { position: fixed; left: 8px !important; right: 8px; top: calc(4px + env(safe-area-inset-top)); width: auto !important; height: 40px; background: var(--bg-2); }
+body.nw .ss-list { width: auto; right: 0; max-height: 60dvh; }
+body.nw .bell-pop, body.nw #conn-pop, body.nw #sessions-list { position: fixed; top: calc(48px + env(safe-area-inset-top)); left: 8px; right: 8px; width: auto; max-width: none; max-height: 70dvh; overflow-y: auto; }
+
+.nw-desk { display: flex; align-items: center; gap: 9px; flex: 1; min-width: 0; height: 44px; padding: 0 10px; border: 0; border-radius: 10px; background: none; color: color-mix(in srgb, var(--c) 78%, var(--fg)); font: 600 16px var(--ui); text-align: left; }
+.nw-desk:hover, .nw-desk[aria-expanded="true"] { background: var(--bg-hover); }
+.nw-desk .ph { width: 16px; height: 16px; }
+.nw-desk > .ph:last-child { width: 13px; height: 13px; color: var(--fg-dim); }
+.nw-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nw-dot { flex: none; width: 11px; height: 11px; border-radius: 50%; background: var(--c, var(--fg-dim)); }
+.nw-need { flex: none; color: var(--fg-dim); }
+.nw-need .cnt { position: absolute; top: 3px; right: 2px; }
+
+/* The two lists the top opens: over the work, from the bar down. */
+.nw-sheet { position: fixed; z-index: 60; left: 0; right: 0; top: calc(48px + env(safe-area-inset-top)); max-height: calc(100dvh - 48px - 56px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); overflow-y: auto; overscroll-behavior: contain; padding: 4px 8px 10px; background: var(--bg-2); border-bottom: 1px solid var(--border); border-radius: 0 0 14px 14px; box-shadow: 0 18px 40px rgba(0, 0, 0, .45); color: var(--fg); }
+.nw-head { margin: 10px 10px 4px; font-size: 12px; font-weight: 600; color: var(--fg-dim); }
+.nw-none { margin: 6px 10px 12px; font-size: 14px; color: var(--fg-dim); }
+.nw-row { display: flex; align-items: center; border-radius: 10px; }
+.nw-row.on { background: color-mix(in srgb, var(--c, var(--fg-dim)) 18%, transparent); }
+.nw-row.asleep { opacity: .65; }
+.nw-go { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; min-height: 46px; padding: 0 10px; border: 0; border-radius: 10px; background: none; color: var(--fg); font: 500 15px var(--ui); text-align: left; }
+.nw-go .nw-name { flex: 1; }
+.nw-go > .ph { width: 18px; height: 18px; color: var(--fg-dim); }
+.nw-go > .nw-dot { margin: 0 3.5px; }
+.nw-go .busy-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); opacity: .8; }
+.nw-row .cnt { box-shadow: none; }
+.nw-dots { width: 44px; height: 44px; color: var(--fg-dim); }
+
+/* ---------- the work: one board over the whole room ---------- */
+body.nw #workbench { display: grid; grid-template-columns: 1fr auto; grid-template-rows: auto minmax(0, 1fr) auto; }
+body.nw #dock { grid-column: 1 / -1; grid-row: 2; }
+.nw-stack-bar { grid-column: 1 / -1; grid-row: 1; display: flex; gap: 6px; padding: 7px 8px 5px; overflow-x: auto; scrollbar-width: none; background: var(--desk-bg); }
+.nw-chip { display: flex; align-items: center; justify-content: center; gap: 7px; flex: 1 0 0; min-width: 112px; height: 44px; padding: 0 12px; border: 1px solid var(--border); border-radius: 10px; background: none; color: var(--fg-dim); font: 500 14px var(--ui); }
+.nw-chip.on { border-color: var(--desk-line-color, var(--accent)); background: color-mix(in srgb, var(--desk-line-color, var(--accent)) 16%, transparent); color: var(--fg); }
+.nw-chip .ph { width: 15px; height: 15px; }
+.nw-more { font-size: 12px; color: var(--fg-dim); }
+.nw-attn { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--x-alert); }
+
+/* The desk's grid and its frame's are dockview splits: the way to the board in front (`.nw-on`) takes everything, the rest waits unseen. */
+body.nw #dock .dv-view-container > .dv-view { visibility: hidden; }
+body.nw #dock .dv-view-container > .dv-view.nw-on { visibility: inherit; display: block; left: 0 !important; top: 0 !important; width: 100% !important; height: 100% !important; padding: 0 !important; }
+body.nw #dock .dv-sash-container { display: none; }
+body.nw #dock .desk { padding: 0; }
+body.nw #dock :is(.frame-dock, .frame-dock.split) { inset: 0; border: 0; border-radius: 0; }
+body.nw #dock .frame-dock .dv-groupview { border: 0 !important; border-radius: 0; }
+body.nw #dock .dv-groupview::after { display: none; }
+body.nw .edge-plus { display: none; }
+
+/* The strip of a board: its tabs and its "⋯". Dividing, collapsing and maximizing say nothing with one board on screen. */
+body.nw .dv-theme-tether { --dv-tabs-and-actions-container-height: 44px; }
+body.nw .tab-actions { border-left: 0; padding: 0 2px; }
+body.nw .tab-actions .ab-act, body.nw .tab-act { min-width: 44px; height: 44px; }
+body.nw .tab-actions svg { width: 19px; height: 19px; }
+body.nw .tether-tab { font-size: 14px; --tab-title-max: 190px; }
+
+/* ---------- the pads: one bar at the bottom, one pad at a time over the work ---------- */
+body.nw .sidebar { display: contents; }
+body.nw .sidebar[hidden], body.nw .sb-slot, body.nw .sb-sash, body.nw .pad-float-sash, body.nw .sb-gear { display: none; }
+body.nw .sb-strip { grid-row: 3; z-index: 4; flex-direction: row; width: auto; min-width: 0; padding: 2px 4px calc(2px + env(safe-area-inset-bottom)); border-top: 1px solid var(--border); overflow-x: auto; scrollbar-width: none; }
+body.nw #sidebar-left .sb-strip { grid-column: 1; padding-left: calc(4px + env(safe-area-inset-left)); }
+body.nw #sidebar-right .sb-strip { grid-column: 2; padding-right: calc(4px + env(safe-area-inset-right)); }
+body.nw .sb-icon { flex: 1 0 48px; width: auto; min-width: 48px; max-width: 84px; height: 50px; border-radius: 10px; touch-action: manipulation; }
+body.nw .sb-icon.open-sticky::before { left: 25% !important; right: 25% !important; top: 0; bottom: auto; width: auto; height: 3px; }
+body.nw .sb-badge { top: 3px; right: calc(50% - 22px); }
+body.nw #pads { inset: 0 0 calc(55px + env(safe-area-inset-bottom)); }
+body.nw .pad.shown { left: 0 !important; right: 0 !important; width: 100% !important; max-width: none !important; box-shadow: none !important; --pad-inset: 0; }
+body.nw .pad-card { border: 0; border-radius: 0; }
+body.nw .pad-head { height: 46px; padding-left: 14px; }
+body.nw .pad-title { font-size: 15px; }
+body.nw .pad-head .ib, body.nw .pad-head .ab-act { width: 44px; min-width: 44px; height: 44px; }
+body.nw .pad-head .ib .ph { width: 19px; height: 19px; }
+body.nw .ab-act[data-action="pad.dock"], body.nw .ab-act[data-action="pad.desk-own"] { display: none; }
+
+/* ---------- writing: the keyboard is on screen, the room is the field's ---------- */
+body.nw.nw-writing .sb-strip, body.nw.nw-writing .nw-stack-bar { display: none; }
+body.nw.nw-writing #pads { inset: 0; }
+
+/* ---------- menus and dialogs ---------- */
+body:is(.nw, .by-touch) :is(#ctx-menu, #app-menu, .menu) li:not(.sep) { min-height: 44px; box-sizing: border-box; font-size: 15px; }
+body:is(.nw, .by-touch) :is(#ctx-menu, #app-menu, .menu) li:is(.hd) { min-height: 32px; font-size: 12px; }
+body.nw :is(#ctx-menu, #app-menu) { max-width: calc(100vw - 8px); max-height: calc(100dvh - 8px); z-index: 80; }
+body.nw dialog[open] { max-width: calc(100vw - 16px); max-height: calc(100dvh - 16px); }
+
+/* ---------- the finger ---------- */
+/* Under 16px a phone's browser zooms the page in when a field takes the focus. */
+body.by-touch :is(input:not([type="checkbox"], [type="radio"], [type="range"]), textarea, select, [contenteditable="true"]) { font-size: 16px; }
+body.by-touch { -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none; }
+body.by-touch :is(button, [role="button"], li, summary, label) { touch-action: manipulation; }
+/* What waits for the pointer to come near is there from the start. */
+body.by-touch :is(.ch-macts, .bd-lr .bd-tg0, .bd-lr .bd-oc, .bd-lr .bd-dk0, .bd-lr .bd-ck, .is-pane .is-signs-p .ab-act[aria-haspopup="menu"], .ch-pop-star[aria-pressed="false"], .rr-way .rr-ib[data-rr^="copy-"]) { opacity: 1; }
