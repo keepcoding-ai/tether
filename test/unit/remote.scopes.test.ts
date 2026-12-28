@@ -156,8 +156,10 @@ describe('the table of remote operations is total', () => {
     assert.deepEqual([...new Set(OPS.flatMap(l => l.pipe))].filter(t => t !== 'ext-request' && !viaObserve.includes(t)).sort(), viaOps, "a type is 'op' exactly when some line emits it")
     assert.deepEqual([...new Set(OPS.filter(l => l.code >>> 8 === 0x05).flatMap(l => l.pipe))].filter(t => t !== 'ext-request').sort(), viaObserve, "a type is 'observe' exactly when a terminal line emits it")
     assert.deepEqual(Object.entries(PIPE_REACH).filter(([, r]) => r === 'ext-read').map(([t]) => t), ['ext-request'], "only ext-request is of the class 'ext-read'")
-    for (const tunnel of ['verb', 'object-set', 'object-get', 'verb-list', 'typed', 'shutdown'])
+    for (const tunnel of ['verb', 'object-set', 'desk-map', 'habit', 'verb-list', 'typed', 'shutdown'])
       assert.equal(PIPE_REACH[tunnel as PipeType], 'never', `${tunnel}: no remote path`)
+    // The screen afar reads the data one extension keeps on the desks, and only that one's.
+    assert.deepEqual(REMOTE_ACT_ARGS['object-get'], { ext: ['for-agents'] })
   })
 })
 

@@ -181,10 +181,12 @@ describe('tetherd: the reach of the remote client (B-8)', () => {
 
       // What a phone that opened its own layout would send: its one desk, its own size, its own wish for the agent.
       for (const m of [
-        { t: 'desk-map', map: { desks: [{ id: 'desk-1', name: 'Do celular', kind: 'queue', panes: [] }], drawer: [] } }, { t: 'desk-map', map: { desks: [], drawer: [] } }, { t: 'desks-get' },
+        { t: 'desk-map', map: { desks: [{ id: 'desk-1', name: 'Do celular', kind: 'queue', panes: [] }], drawer: [] } }, { t: 'desk-map', map: { desks: [], drawer: [] } }, { t: 'object-get', ext: 'channels' }, { t: 'desks-get', ext: 'channels' },
         { t: 'resize', slotId, cols: 35, rows: 60 }, { t: 'set-want', slotId, want: 'stopped' }, { t: 'object-set', ext: 'channels', kind: 'desk', objectId: 'd1', key: 'k' },
         { t: 'attach', slotId }, { t: 'attach', slotId, cols: 35, rows: 60 }, { t: 'attach', slotId, observe: true, cols: 35, rows: 60 },
       ]) await assert.rejects(remote.request(m as never), denied, JSON.stringify(m))
+      // The screen afar reads the desks (src/remote/afar/house.ts): the map as every client gets it.
+      assert.deepEqual((await remote.request({ t: 'desks-get' })).desks, map)
       await doorRef.desks.flush()
       assert.deepEqual(await house(), before)
       assert.deepEqual(heard, [], 'and the app heard of no change')

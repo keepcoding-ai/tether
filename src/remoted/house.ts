@@ -12,6 +12,8 @@
 // Presence (fio-spec 7.3, 7.4): the class of a device comes from the registry (a credential registered, and the origin of
 // the PWA configured) and its state from the portal's memory (src/remoted/uv.ts), never from what the PWA says. Every
 // proof is checked here against a challenge the portal computes, and one device verifies one proof at a time.
+import { isAfarOp, type AfarOp } from '../remote/afar/index.ts'
+import { afarFamilies, type AfarEvtName, type AfarFamily, type AfarNews } from './afar/index.ts'
 import {
   ActCache, ADMIT_TTL_S, CLOCK_SKEW_S, CLOSE, DENY_MAX, NOTICE, decodeOuter, decodeReq, encodeEvt, encodeOuter, encodeRes, fromB64url, fromHex,
   HousePairing, HouseHandshake, houseFingerprint, houseIdOf, issueAdmitTicket, keyIdOf, PairLockout, parseAdmitTicket,
@@ -196,6 +198,8 @@ const UNCACHED_ACT_OPS: ReadonlySet<number> = new Set([
   // session and opening it again replaces its stream; closing twice is nothing; keys are numbered in the session, and a
   // number already taken types nothing. A person typing sends hundreds a minute: they must not push a speech's act out.
   'peek.terminal.open', 'peek.terminal.close', 'peek.terminal.input', 'peek.proc.open', 'peek.proc.close',
+  // The screen afar says an agent was seen as its pane is looked at: seeing it twice is seeing it.
+  'house.seen', 'house.unseen',
 ].map((n) => opByName(n)!.code))
 /** The keys into a terminal: counted by the device's own rate of typing, not its requests nor its gestures. */
 const TYPING_OP = opByName('peek.terminal.input')!.code
@@ -236,6 +240,8 @@ interface SessionRoute {
   visible: boolean
   /** Subscribed to channels.changed / regency.changed / chats.changed: set by the first read of that family this session served. */
   follows: { channels: boolean; regency: boolean; chats: boolean }
+  /** The events of the screen afar this session gets (./afar/), each since the read that gave it the whole. */
+  afar: Set<AfarEvtName>
   /** The counter of the last presence challenge of this session, and the one pending (spec 7.4 point 6). */
   uvCtr: number
   uvPending?: PendingChallenge
@@ -299,6 +305,8 @@ export class House {
   readonly #diretos: DirectHolds | undefined
   /** The pace of `items.changed` (./feeds.ts ItemsFeed): at most one per (kind, id) per gap. */
   readonly #items: ItemsFeed
+  /** The app's own screen, afar: its families (./afar/). */
+  readonly #afar: AfarFamily
 
   constructor(deps: HouseDeps) {
     this.#d = deps
@@ -307,6 +315,10 @@ export class House {
     this.#clock = { ...PRESENCE_CLOCK, ...deps.presenceClock }
     this.#feeds = new ReadFeeds(deps.noticeGapsMs)
     this.#items = new ItemsFeed(deps.noticeGapsMs?.items)
+    this.#afar = afarFamilies({
+      acts: deps.acts, reads: deps.reads, writes: deps.writes, slots: () => deps.attention.slots(),
+      extensions: (deps.catalog ?? []).map((e) => e.extension), home: deps.userHome, now: () => deps.now(), log: (m) => deps.log(m),
+    })
     this.#direct = new Set((deps.catalog ?? []).filter((e) => e.kind === 'feature' && e.use === 'direct').map((e) => e.id))
     this.#diretos = deps.directRequest ? new DirectHolds({ request: deps.directRequest, log: (m) => this.#d.log(m) }) : undefined
     const reads = deps.reads
@@ -491,6 +503,7 @@ export class House {
 
   /** An `ext-event` of tetherd: only what makes a thin notice is kept (./feeds.ts); its payload never goes to a device. */
   extEvent(ext: string, name: string, payload: unknown): void {
+    this.#afar.news({ t: 'ext-event', ext, name, payload })
     if (ext === EXT_READS['direct.open'].ext && name.startsWith('direct.')) return this.#directFeed(name, payload)
     const item = itemsChangedOf(ext, name, payload)
     if (item) return this.#itemChanged(item)
@@ -911,7 +924,7 @@ export class House {
 
   #adopt(route: number, session: Session, deviceId: string, freshPair: boolean): void {
     const nowMs = this.#d.now()
-    const s: SessionRoute = { kind: 'session', route, session, deviceId, freshPair, openedMs: nowMs, lastReqMs: nowMs, inflight: 0, watching: false, visible: true, follows: { channels: false, regency: false, chats: false }, uvCtr: 0, strayWindowMs: nowMs, strays: 0 }
+    const s: SessionRoute = { kind: 'session', route, session, deviceId, freshPair, openedMs: nowMs, lastReqMs: nowMs, inflight: 0, watching: false, visible: true, follows: { channels: false, regency: false, chats: false }, afar: new Set(), uvCtr: 0, strayWindowMs: nowMs, strays: 0 }
     this.#routes.set(route, s)
     this.#memOf(deviceId).sessions.add(s)
     this.#noteSessions()
@@ -1123,6 +1136,7 @@ export class House {
       if (!v.ok) return { status: v.status, bytes: emptyBody(), audit: v.audit, final: false, ...(v.lockout ? { lockout: true } : {}) }
     }
     if (line.name === 'procs.new') return this.#procNew(s, req, body)
+    if (isAfarOp(line.name)) return this.#afarServe(s, line.name, body)
     if (isManageOp(line.name)) return this.#manage(s, line.name, req, body)
     if (isAppActOp(line.name) || isCreateSlotOp(line.name)) return this.#appAct(s, line.name, req, body)
     switch (line.name) {
@@ -1244,6 +1258,23 @@ export class House {
         return { status: RES_STATUS.failed, bytes: errorBody('not-implemented') }
     }
   }
+
+  /**
+   * A line of the app's own screen, afar: its family checks it and asks tetherd (./afar/); the body is the projector's. The
+   * first read of a thing makes the session follow its changes. An act's target goes to the audit, as any other's.
+   */
+  async #afarServe(s: SessionRoute, op: AfarOp, body: Record<string, unknown>): Promise<Served> {
+    const a = await this.#afar.serve(op, body, () => this.#closedTo(s))
+    const aim = a.target !== undefined ? { target: a.target } : {}
+    if (!a.ok) return { status: a.status, bytes: errorBody(a.code), ...aim, final: false }
+    const bytes = resultBody(op, a.src as never)
+    if (bytes.length > READ_BODY_MAX) return { status: RES_STATUS.failed, bytes: errorBody('too-large'), ...aim }
+    for (const name of a.follow ?? []) s.afar.add(name)
+    return { status: RES_STATUS.ok, bytes, ...aim }
+  }
+
+  /** Something tetherd said that only the screen afar shows (./afar/). */
+  afarNews(n: AfarNews): void { this.#afar.news(n) }
 
   /**
    * One read of a daemon extension (PIPE_REACH `ext-read`): the pair comes from EXT_READS by the line (./reads.ts), the
@@ -2197,6 +2228,7 @@ export class House {
     if (regency) jobs.push(this.#pushEvent(EVT.regencyChanged, regency, (r) => r.follows.regency))
     // The chats' key is one pass over the slots: only while some session follows the list.
     for (const n of this.#items.take(nowMs)) jobs.push(this.#pushEvent(EVT.itemsChanged, n, () => true))
+    for (const e of this.#afar.take(nowMs, (name) => this.#anyFollows((r) => r.afar.has(name)))) jobs.push(this.#pushEvent(e.line, e.src as never, (r) => r.afar.has(e.line.name)))
     if (this.#anyFollows((r) => r.follows.chats)) {
       const chats = this.#feeds.takeChats(nowMs, () => this.#directsKey())
       if (chats) jobs.push(this.#pushEvent(EVT.chatsChanged, chats, (r) => r.follows.chats))

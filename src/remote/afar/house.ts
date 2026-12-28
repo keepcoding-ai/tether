@@ -310,7 +310,7 @@ const nothing = (_: Record<string, never>): Record<string, never> => ({})
 /** The rows are already the ones above: the portal keeps them projected, to tell what changed (src/remoted/afar/house.ts). */
 export const HOUSE_RESULTS = {
   'house.slots': (s: Paged & { slots: readonly HouseSlot[] }) => { const p = pageOf(s.slots, (r) => r.slotId, s.after); return { slots: p.rows, ...(p.more ? { more: true } : {}) } },
-  'house.desks': (s: Paged & { desks: readonly HouseDesk[]; rest: HouseMapRest }) => { const p = pageOf(s.desks, (r) => r.id, s.after); return { desks: p.rows, ...(p.more ? { more: true } : {}), ...(s.after === undefined ? { rest: s.rest } : {}) } },
+  'house.desks': (s: Paged & { desks: readonly HouseDesk[]; rest: HouseMapRest | undefined }) => { const p = pageOf(s.desks, (r) => r.id, s.after); return { desks: p.rows, ...(p.more ? { more: true } : {}), ...(s.after === undefined && s.rest ? { rest: s.rest } : {}) } },
   'house.names': names,
   'house.objects': (s: Paged & { objects: readonly HouseObject[] }) => { const p = pageOf(s.objects, objectId, s.after); return { objects: p.rows, ...(p.more ? { more: true } : {}) } },
   'house.pause': pauseBatch,

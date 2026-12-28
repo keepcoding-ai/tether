@@ -141,8 +141,8 @@ async function main(): Promise<void> {
 
   const attention = new AttentionView()
   let feed: House | undefined // the slots and tetherd's events also feed the house's thin notices, once it exists
-  client.on('state', (s) => { attention.state(s); feed?.slotsChanged(); if (slotHasEnded(s.status)) feed?.slotEnded(s.slotId) })
-  client.on('removed', (id) => { attention.removed(id); feed?.slotsChanged(); feed?.slotEnded(id); feed?.slotRemoved(id) })
+  client.on('state', (s) => { attention.state(s); feed?.slotsChanged(); feed?.afarNews({ t: 'slot', slotId: s.slotId }); if (slotHasEnded(s.status)) feed?.slotEnded(s.slotId) })
+  client.on('removed', (id) => { attention.removed(id); feed?.slotsChanged(); feed?.afarNews({ t: 'slot', slotId: id }); feed?.slotEnded(id); feed?.slotRemoved(id) })
   // The output and the size of the panes the portal observes for a device that peeks (./terminal.ts): only those reach it.
   client.on('data', (slotId, data) => feed?.slotOutput(slotId, data))
   // The record of a process (RR6 6.4): the same flow, under the key `proc:<name>` (src/remote/peek.ts).
@@ -150,6 +150,10 @@ async function main(): Promise<void> {
   client.on('proc-removed', (name) => feed?.procRemoved(name))
   client.on('resized', (slotId, cols, rows) => feed?.slotResized(slotId, cols, rows))
   client.on('ext-event', (e) => feed?.extEvent(e.ext, e.name, e.payload))
+  // What only the app's own screen shows, afar (./afar/): the desks, the extensions' data on them, the pause.
+  client.on('desks', (map) => feed?.afarNews({ t: 'desks', map }))
+  client.on('object', (e) => feed?.afarNews({ t: 'object', ...e }))
+  client.on('pause', (batch) => feed?.afarNews({ t: 'pause', batch }))
   attention.reset((await client.request({ t: 'list' })).slots ?? [])
 
   let askSeq = 0
