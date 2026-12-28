@@ -6,7 +6,9 @@ import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Plugin } from 'esbuild'
+import xterm from '@xterm/xterm'
 import { FakeElement, loadView, page } from './support/channel-dom.ts'
+import { answerNothing } from '../../app/renderer/terminal-watch.ts'
 import { desksAreThePcs } from '../../app/renderer/afar.ts'
 import { DoorHost, type DoorPort } from '../../app/renderer/door/host.ts'
 import { emptyLayout } from '../../app/renderer/layout.ts'
@@ -19,6 +21,8 @@ afterEach(() => afar(false))
 
 // ---------- the terminal ----------
 
+const { Terminal } = xterm
+
 const stubs: Plugin = {
   name: 'xterm',
   setup(b) {
@@ -26,11 +30,11 @@ const stubs: Plugin = {
     b.onLoad({ filter: /.*/, namespace: 'xterm' }, () => ({ contents: `
       const none = () => ({ dispose() {} })
       export class Terminal {
-        options = {}; cols = 80; rows = 24; unicode = {}; parser = { registerOscHandler: none }
-        loadAddon() {} registerLinkProvider = none; onData = none; attachCustomKeyEventHandler() {} write(d, f) { f?.() } writeln() {} refresh() {}
+        options = {}; cols = 80; rows = 24; unicode = {}; parser = { registerOscHandler: none, registerCsiHandler: none, registerDcsHandler: none }
+        loadAddon() {} registerLinkProvider = none; onData(f) { globalThis.xtermData = f; return none() } attachCustomKeyEventHandler() {} write(d, f) { f?.() } writeln() {} refresh() {}
         resize(cols, rows) { this.cols = cols; this.rows = rows }
         open(host) { this.element = document.createElement('div'); this.element.className = 'xterm'; host.append(this.element) }
-        focus() {} dispose() { this.element?.remove() }
+        focus() { globalThis.xtermFocus = (globalThis.xtermFocus ?? 0) + 1 } dispose() { this.element?.remove() }
       }
       export class Unicode11Addon {}
       export class WebglAddon {}
@@ -56,25 +60,28 @@ const { TerminalPanel } = await loadView<{ TerminalPanel: new (host: unknown) =>
 const wait = (ms: number): Promise<void> => new Promise(r => setTimeout(r, ms))
 
 /** A terminal pane of a running slot on screen, its box fitting 100×30, its pty at 132×43: what it asked tetherd until it went. */
-async function terminal(observes: boolean): Promise<{ asked: Record<string, unknown>[]; grids: string[] }> {
+async function terminal(observes: boolean, front = true): Promise<{ asked: Record<string, unknown>[]; grids: string[]; focused: boolean; typed: string[] }> {
+  const g = globalThis as { xtermFocus?: number; xtermData?: (data: string) => void }
+  g.xtermFocus = 0
+  const typed: string[] = []
   const asked: Record<string, unknown>[] = []
   const grids: string[] = []
   Object.assign(globalThis.window, { tether: {
     request: async (body: Record<string, unknown>) => { asked.push(body); return body.t === 'attach' ? { t: 'ok', cols: 132, rows: 43, scrollback: 'olá' } : { t: 'ok' } },
-    notice() {}, panelVisible() {},
+    notice: (n: { t: string; data: string }) => { if (n.t === 'input') typed.push(n.data) }, panelVisible() {},
   } })
   const p = new TerminalPanel({
     ...(observes ? { observes } : {}),
     getSlot: () => ({ slotId: 's1', kind: 'shell', cwd: 'C:/x', status: 'running' }), getStartError: () => undefined, isStartPending: () => false, isDaemonReady: () => true,
     getScheme: () => 'dark', getAppearance: () => ({ font: 'x', scrollback: 10 }), queuePosition: () => undefined, isAsleep: () => false, isSuspended: () => false,
-    fontsReady: async () => {}, daemonReady: async () => {}, tabEntries: () => [], onKey: () => false, renameHoldsKeyboard: () => false, faceOf: () => undefined, footOf: () => undefined, isCurrentPane: () => false, onGone() {},
+    fontsReady: async () => {}, daemonReady: async () => {}, tabEntries: () => [], onKey: () => false, renameHoldsKeyboard: () => false, faceOf: () => undefined, footOf: () => undefined, isCurrentPane: () => front, onGone() {},
   })
   p.measure = () => ({ cols: 100, rows: 30 })
   const grid = (): void => { grids.push(`${p.term?.cols}x${p.term?.rows}`) }
   // The stand-in page's styles know only assignment.
   for (const el of [p.element, ...p.element.querySelectorAll('*')]) Object.assign(el.style, { removeProperty() {}, setProperty() {} })
   page.body.append(p.element)
-  p.init({ api: { id: 's1', isActive: false, onDidParametersChange: () => ({ dispose() {} }), onDidActiveChange: () => ({ dispose() {} }) }, params: { slotId: 's1' } })
+  p.init({ api: { id: 's1', isActive: true, onDidParametersChange: () => ({ dispose() {} }), onDidActiveChange: () => ({ dispose() {} }) }, params: { slotId: 's1' } })
   await wait(20)
   for (const el of p.element.querySelectorAll('div')) Object.assign(el, { clientHeight: 600 })
   for (const fn of shown) fn([{ isIntersecting: true, boundingClientRect: { width: 9, height: 9 } }])
@@ -82,9 +89,10 @@ async function terminal(observes: boolean): Promise<{ asked: Record<string, unkn
   grid()
   p.ptyResized(90, 20)
   grid()
+  for (const data of ['\x1b[I', 'ls\r', '\x1b[O']) g.xtermData?.(data)
   p.dispose()
   p.element.remove()
-  return { asked, grids }
+  return { asked, grids, focused: g.xtermFocus > 0, typed }
 }
 
 describe('a terminal pane', () => {
@@ -92,6 +100,32 @@ describe('a terminal pane', () => {
     const { asked, grids } = await terminal(true)
     assert.deepEqual(asked, [{ t: 'attach', slotId: 's1', observe: true }, { t: 'detach', slotId: 's1' }])
     assert.deepEqual(grids, ['132x43', '90x20'], 'the pty\'s size, and its next one')
+  })
+
+  test('afar it takes the keyboard on opening only when it is the pane in front: the front is what this screen keeps', async () => {
+    assert.equal((await terminal(true)).focused, true)
+    assert.equal((await terminal(true, false)).focused, false)
+    assert.equal((await terminal(false, false)).focused, true, 'on the PC, as ever')
+  })
+
+  test('afar the program is told of no focus: only what the person types goes', async () => {
+    assert.deepEqual((await terminal(true)).typed, ['ls\r'])
+    assert.deepEqual((await terminal(false)).typed, ['\x1b[I', 'ls\r', '\x1b[O'], 'on the PC, as ever')
+  })
+
+  test('afar no question of a program is answered, in a real xterm: the history asks them again on every opening', async () => {
+    const answers = async (watching: boolean): Promise<string[]> => {
+      const term = new Terminal({ cols: 80, rows: 24, allowProposedApi: true })
+      const out: string[] = []
+      term.onData(d => out.push(d))
+      if (watching) answerNothing(term)
+      await new Promise<void>(done => term.write('$ \x1b[c\x1b[>c\x1b[5n\x1b[6n\x1b[?6n\x1b[4$p\x1b[?25$p\x1bP$qm\x1b\\ola', done))
+      assert.equal(term.buffer.active.getLine(0)?.translateToString(true), '$ ola')
+      term.input('ls')
+      return out
+    }
+    assert.deepEqual(await answers(true), ['ls'])
+    assert.equal((await answers(false)).length, 9, 'on the PC each question has its answer')
   })
 
   test('on the PC it fits its box and the pty takes the size', async () => {

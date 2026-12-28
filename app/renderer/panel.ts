@@ -32,6 +32,7 @@ import { hintParam, loadingStage, type PaneHint } from './loading.ts'
 import { isFocusReport, isMouseMotion, RESUMING_LABEL, SUSPENDED_LABEL, SUSPENDED_TIP } from './suspend.ts'
 import { applyAppearance, loadTerminalFonts, TerminalAddons, terminalFontsLoaded, type TerminalRenderer } from './terminal-theme.ts'
 import { focusIfStillActive, followActive, type ActivePanelApi } from './focus-follow.ts'
+import { answerNothing } from './terminal-watch.ts'
 import { startProbe } from '../../src/core/perf-probe.ts'
 import { perfKey } from './perf-collector.ts'
 import { DEFAULT_SCROLL_BAR_WIDTH, gridFor, measuringCell, type Cell, type Grid, type TermBox } from './term-grid.ts'
@@ -589,6 +590,7 @@ export class TerminalPanel implements IContentRenderer {
     }
     term.onData(data => {
       if (!this.slotId) return
+      if (this.host.observes && isFocusReport(data)) return // which pane has the front is the computer's to tell
       // Mouse movement with no button (a program with mouse mode on gets one report per pointer move) is not use of the
       // pane: it never resumes a suspended pane, is dropped while suspended or resuming (it must not reach the agent when it
       // returns), and while the agent is up it goes through without renewing the pane's last use.
@@ -618,6 +620,7 @@ export class TerminalPanel implements IContentRenderer {
       if (handled) ev.preventDefault()
       return !handled
     })
+    if (this.host.observes) answerNothing(term)
     term.parser.registerOscHandler(PANE_SHOWN_OSC, () => { this.shownMark(); return true })
     // OSC 52 from the program (Claude, tmux, neovim's clipboard provider): straight to the Windows clipboard.
     term.parser.registerOscHandler(52, data => {
@@ -1070,7 +1073,11 @@ export class TerminalPanel implements IContentRenderer {
   }
 
   /** The focus that comes by itself (activation, a new xterm), unlike the one the person asks for. */
-  private followFocus(): void { if (!this.host.renameHoldsKeyboard()) this.focus() }
+  private followFocus(): void {
+    // Every frame of a desk has an active pane: on a screen that keeps its own front (afar.ts), only the one in front takes it.
+    if (this.host.observes && !this.host.isCurrentPane?.(this.slotId)) return
+    if (!this.host.renameHoldsKeyboard()) this.focus()
+  }
 
   private loadRenderer(): void {
     this.addons?.start(this.host.getAppearance())
