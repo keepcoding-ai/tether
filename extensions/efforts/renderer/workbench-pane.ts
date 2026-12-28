@@ -3,7 +3,6 @@
 // window keeps its own. Everything is drawn from the client's cache; an event repaints in the next frame by reconciling, so a
 // card that did not change keeps its node. One clock (30 s, only while the pane is on screen and the List is shown) rewrites the
 // relative times; there is no timer per effort.
-import { offers } from '../../../app/renderer/afar-offer.ts'
 import type { GroupPanelPartInitParameters, IContentRenderer } from 'dockview-core'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import type { DrawCtx } from './card.ts'
@@ -280,7 +279,7 @@ export class WorkbenchPane implements IContentRenderer, PaneWork {
     this.newBtn.append(glyph('plus'), el('span', 'ef-nt', 'Nova frente'))
     this.newBtn.addEventListener('click', () => { this.forms.create(this.newBtn) })
     const right = el('div', 'ef-head-r')
-    right.append(this.pill, ...(offers('efforts.create') ? [this.newBtn] : []))
+    right.append(this.pill, this.newBtn)
     head.append(title, this.deskSel.element, seg, right)
     this.element.append(head)
     this.notice.hidden = true

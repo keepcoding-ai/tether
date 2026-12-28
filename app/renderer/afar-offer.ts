@@ -46,13 +46,13 @@ const PC_ACTS: readonly string[] = [
   'frame-pads.*',
 ]
 
-/** Acts on issues, boards and efforts that have no line yet (src/remote/afar/items.ts): what creates, removes or gives to an agent. */
+/** Acts on issues, boards and efforts that have no line yet (src/remote/afar/items.ts): workflows, what removes, and changing who conducts. */
 const ITEMS_ACTS: readonly string[] = [
-  'issues.pad-new', 'issues.new-in-channel', 'issues.new-for-agent', 'issues.owner', 'issues.to', 'issues.own-pick',
+  'issues.owner', 'issues.to', 'issues.own-pick',
   'issues.workflow', 'issues.wf-write', 'issues.wf-apply', 'issues.wf-apply-shared', 'issues.wf-edit', 'issues.wf-save', 'issues.wf-row-apply', 'issues.pad-wf-new', 'issues.pad-wf-duplicate', 'issues.pad-wf-remove', 'issues.pad-wf-rename',
   'issues.swf-apply', 'issues.swf-edit', 'issues.swf-new', 'issues.swf-remove', 'issues.swf-save',
   'boards.owner', 'boards.hand', 'boards.remove',
-  'efforts.create', 'efforts.owner', 'efforts.label',
+  'efforts.owner', 'efforts.label',
 ]
 
 /** Matches an id against the lists; the part after `:` is the object a row is about (menu-row-ids.ts dynamicRowId). */
