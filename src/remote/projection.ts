@@ -17,6 +17,8 @@ import { IMAGE_TYPES, OTHER_TYPE } from './files.ts'
 import { ISSUE_STAGES, NOTE_BASE_RE, NOTE_FILE_MAX, NOTE_PANE_RE, NOTE_PANE_TYPES } from './items.ts'
 import { PRESENCE, type Presence } from './constants.ts'
 import { sanitizeDeclaredName } from './content.ts'
+import { AFAR_EVENTS, AFAR_RESULTS } from './afar/index.ts'
+import { arr, ID_RE, int, iso, label, name64, oneOf, opt, pathsOut, rec, text } from './clean.ts'
 import { DIRECT_ASK_RE } from './direct.ts'
 import { knownScopes, type EvtName, type OpName, type ScopeFamily } from './scopes.ts'
 import { noticeTag, PUSH_BODIES, PUSH_TITLE, type PushKind, type PushNotice } from './webpush.ts'
@@ -26,6 +28,8 @@ import { LAST_ANSWER_MAX_CHARS, PEEK_CLOSED_WHY, PEEK_SEQ_MAX, type PeekClosedWh
 export const POLL_QUESTION_MAX = 2000
 export const POLL_OPTION_MAX = 300
 export const POLL_REASON_MAX = 1000
+
+export { pathsOut }
 
 // ---- shapes a device receives ------------------------------------------------------------------------------------
 
@@ -220,33 +224,20 @@ export interface ProfileSource {
 
 // ---- field rules ---------------------------------------------------------------------------------------------------
 
-const ID_RE = /^[\w.:-]{1,64}$/
 const KIND_RE = /^[a-z][a-z0-9-]{0,31}$/
 const HEX32_RE = /^[0-9a-f]{32}$/
-const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/
 const B64URL_RE = /^[A-Za-z0-9_-]{1,4096}$/
 const ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_.-]{0,127}$/
 /** At most this many items in one attention list: the rest is counted, not sent. */
 export const ATTENTION_MAX = 64
-const TEXT_MAX = 512
 const LIST_MAX = 64
 
-const name64 = (v: unknown): string => (typeof v === 'string' ? sanitizeDeclaredName(v).slice(0, 64) : '')
-const text = (v: unknown, max = TEXT_MAX): string | undefined => (typeof v === 'string' ? v.slice(0, max) : undefined)
-const int = (v: unknown, min = 0, max = Number.MAX_SAFE_INTEGER): number | undefined =>
-  typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max ? v : undefined
-const iso = (v: unknown): string | undefined => (typeof v === 'string' && ISO_RE.test(v) ? v : undefined)
 const presenceOf = (v: number): Presence =>
   v === PRESENCE.unlocked || v === PRESENCE.noCredential || v === PRESENCE.locked ? v : PRESENCE.locked
 /** Only the names of the variables; a name with an odd shape is left out rather than sent. */
 const envNames = (env: Readonly<Record<string, string>> | undefined): string[] =>
   env && typeof env === 'object' ? Object.keys(env).filter(k => ENV_NAME_RE.test(k)).slice(0, 256) : []
 
-/** Copies the optional fields that are present, so absent stays absent in the JSON. */
-function opt<T extends object>(out: T, extra: { [K in keyof T]?: T[K] | undefined }): T {
-  for (const k of Object.keys(extra) as (keyof T)[]) if (extra[k] !== undefined) out[k] = extra[k] as T[keyof T]
-  return out
-}
 
 // ---- projectors ----------------------------------------------------------------------------------------------------
 
@@ -394,9 +385,6 @@ const FIRST_WHY = ['to-you', 'reaction-asks', 'poll-owed'] as const
 const POLL_BY = ['all-voted', 'timeout', 'author', 'channel-closed'] as const
 const MISSING_WHY = ['no-answer', 'stopped', 'asleep', 'with-user', 'left'] as const
 
-const rec = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {})
-const arr = (v: unknown, max: number): unknown[] => (Array.isArray(v) ? v.slice(0, max) : [])
-const oneOf = <T extends string>(v: unknown, set: readonly T[]): T | undefined => ((set as readonly unknown[]).includes(v) ? (v as T) : undefined)
 /** One line of hostile text (a name, a title): controls and format characters out, whitespace folded, capped. */
 const line = (v: unknown, max: number): string => (typeof v === 'string' ? sanitizeDeclaredName(v).slice(0, max) : '')
 /** An id of the tree or of a channel: as given, when it is a short string without controls or spaces; else ''. */
@@ -405,49 +393,6 @@ const idOf = (v: unknown, max = 128): string => (typeof v === 'string' && v.leng
 const whoOf = (v: unknown): string => (v === 'user' || v === 'tether' ? v : typeof v === 'string' && ID_RE.test(v) ? v : '')
 const num = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined)
 
-// ---- the machine's paths in a label (RR3 gate B-4)
-// A pane's title is often its session's folder, a browser tab's a `file:` address: the user's home (with the login) is
-// `~`, a `file:` address its last segment. Without the person's home, any shape of a home folder counts as one: a
-// drive's `Users\<login>` (any slash, any case) and a `/Users/<login>` or `/home/<login>` that begins a path. Losing a
-// label's word next to a path is the price; the login never goes.
-const FILE_URL_RE = /\bfile:\/\/[^\s"'<>]*/gi
-const WIN_HOME_RE = /\b[A-Za-z]:[\\/]+users[\\/]+[^\\/]+/gi
-// The drive reached from a POSIX shell: Git Bash/MSYS `/c/Users/<login>`, WSL `/mnt/c/Users/<login>`; macOS ignores case.
-const POSIX_HOME_RE = /(^|[\s"'(=:,;[])(?:\/mnt)?(?:\/[a-z])?\/(?:users|home)\/[^/]+/gi
-const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-
-/** `home` (when known) and every shape of a home folder in `s` become `~`. */
-function homesOut(s: string, home: string | undefined): string {
-  let out = s
-  const h = home?.trim().replace(/[\\/]+$/, '')
-  if (h && h.length > 1) {
-    const parts = h.split(/[\\/]+/)
-    out = out.replace(new RegExp(parts.map(escapeRe).join('[\\\\/]+'), 'gi'), '~')
-    // The same folder as a POSIX shell names it: `C:\Users\x` is also `/c/Users/x` and `/mnt/c/Users/x`.
-    const drive = /^([A-Za-z]):$/.exec(parts[0]!)
-    if (drive && parts.length > 1) {
-      const rest = parts.slice(1).map(escapeRe).join('/+')
-      out = out.replace(new RegExp(`(^|[\\s"'(=:,;[])(?:/mnt)?/${drive[1]}/+${rest}`, 'gi'), '$1~')
-    }
-  }
-  return out.replace(WIN_HOME_RE, '~').replace(POSIX_HOME_RE, '$1~')
-}
-
-/** A label of the house without the machine's paths: `file:` addresses reduced to `~/…/<last segment>`, homes to `~`. */
-export function pathsOut(s: string, home?: string): string {
-  const files = s.replace(FILE_URL_RE, (u) => {
-    let path = u.replace(/^file:\/\//i, '').replace(/[?#].*$/, '')
-    try { path = decodeURIComponent(path) } catch { /* kept as it came */ }
-    const segs = homesOut(path, home).split(/[\\/]+/).filter(Boolean)
-    const last = segs[segs.length - 1]
-    return !last || last === '~' || segs.length === 1 ? '~' : `~/…/${last}`
-  })
-  return homesOut(files, home)
-}
-
-/** A title or a name of the tree: one line of hostile text, without the machine's paths, capped. */
-const label = (v: unknown, max: number, home: string | undefined): string =>
-  typeof v === 'string' ? pathsOut(sanitizeDeclaredName(v), home).slice(0, max) : ''
 const byteLength = (v: unknown): number => utf8(JSON.stringify(v)).length
 
 // ---- channels.marks
@@ -1992,6 +1937,7 @@ export const RESULTS = {
   'notes.list': notesList,
   'notes.read': noteRead,
   'notes.write': noteWritten,
+  ...AFAR_RESULTS,
 } as const satisfies { readonly [K in OpName]: (src: never) => unknown }
 
 /** The body of each event. Total over the events. */
@@ -2006,6 +1952,7 @@ export const EVENTS = {
   'direct.card': directCardEvt,
   'direct.reset': directResetEvt,
   'items.changed': itemsChanged,
+  ...AFAR_EVENTS,
 } as const satisfies { readonly [K in EvtName]: (src: never) => unknown }
 
 export type ResultSource<K extends OpName> = Parameters<(typeof RESULTS)[K]>[0]

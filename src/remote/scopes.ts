@@ -8,6 +8,8 @@
 // declared scope, does not compile; test/unit/remote.scopes.test.ts checks the same at run time. The events (house →
 // device) have their own table under the same rule. Pure: no node:*, no DOM.
 
+import { AFAR_CODES, AFAR_EVT, AFAR_LINES, AFAR_RANGES } from './afar/index.ts'
+
 /** The scope families a device may hold (plano §2). All on at pairing, adjustable on the machine. */
 export const SCOPE_FAMILIES = [
   'attention', 'channels', 'regency:read', 'manage:agents', 'manage:desks', 'manage:procs', 'manage:destructive',
@@ -54,6 +56,8 @@ export const RANGE_SCOPES: Readonly<Record<number, readonly OpScope[]>> = {
   0x06: ['manage:destructive'],
   0x07: ['chats', 'direct', 'direct:write'],
   0x08: ['items', 'items:write'],
+  // The app's own screen, afar: a range per family, each in a file of its own (./afar/).
+  ...AFAR_RANGES,
 }
 
 /** The request types of the remote protocol: name → 16-bit `op`. A name here needs a line in OP_TABLE to compile. */
@@ -192,6 +196,7 @@ export const OP_CODES = {
   'notes.list': 0x0830,
   'notes.read': 0x0831,
   'notes.write': 0x0832,
+  ...AFAR_CODES,
 } as const
 export type OpName = keyof typeof OP_CODES
 
@@ -455,6 +460,7 @@ export const OP_TABLE = {
   'notes.list': { scope: 'items', presence: 'unlocked', mutates: false, gesture: false, body: [], pipe: ['ext-request'] },
   'notes.read': { scope: 'items', presence: 'unlocked', mutates: false, gesture: false, body: ['paneId'], pipe: ['ext-request'] },
   'notes.write': { scope: 'items:write', presence: 'unlocked', mutates: true, gesture: true, body: ['paneId', 'text', 'base'], pipe: ['ext-request'] },
+  ...AFAR_LINES,
 } as const satisfies { readonly [K in OpName]: OpRule }
 
 /** One row of the table: its code, its name and its rule. */
@@ -505,6 +511,7 @@ export const EVT = {
   // carries nothing of the pane, and goes to a session that just locked too (that is one of its reasons).
   peekScreen: { code: 0x0500, name: 'peek.terminal.screen', scope: 'peek:terminal:read', presence: 'unlocked' },
   peekClosed: { code: 0x0501, name: 'peek.terminal.closed', scope: 'peek:terminal:read', presence: 'none' },
+  ...AFAR_EVT,
 } as const satisfies Record<string, EvtLine>
 export type EvtName = (typeof EVT)[keyof typeof EVT]['name']
 

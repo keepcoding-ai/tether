@@ -6,6 +6,7 @@
 // so what passes here is never cut there. Also the status each refusal of tetherd becomes. Pure: no node:*, no DOM; the
 // PWA reads the same ceilings.
 import { RES_STATUS, sanitizeDeclaredName, type ResStatus } from './content.ts'
+import type { AfarPipe } from './afar/index.ts'
 import type { OP_TABLE, OpName } from './scopes.ts'
 import { MANAGE_ERROR_CODES } from './projection.ts'
 
@@ -27,7 +28,7 @@ export const PROC_DURATION_MAX = 16
 export type ManageOp = Exclude<Extract<OpName, `agents.${string}` | `ronda.${string}` | `procs.${string}`>, 'procs.new'>
 /** The pipe messages these ops send (without the request's `id`): a type of the line's `pipe`, and its checked fields. */
 export type ManagePipe = (typeof OP_TABLE)[ManageOp]['pipe'][number]
-export interface ActMessage { readonly t: ManagePipe; readonly [k: string]: unknown }
+export interface ActMessage { readonly t: ManagePipe | AfarPipe; readonly [k: string]: unknown }
 
 /** The message for tetherd and the act's target (the audit's: a slot's id or a process's name, never text). */
 export interface ManageArgs { msg: ActMessage; target: string }
