@@ -126,11 +126,11 @@ export async function roomSteps<B>(f: RoomFlight<B>): Promise<void> {
       // By default the person is not called.
       const plain = await byAgent('poll', { canal: ROOM, question: 'Só os agentes?' })
       same((plain.to as Json[]).map(t => t.id), [ids.soul], 'who a poll calls when it names nobody')
-      await bySoul('vote', { canal: ROOM, poll: plain.seq, vote: 1 })
+      await bySoul('vote', { canal: ROOM, poll: plain.seq, vote: '1' })
 
       const opened = await byAgent('poll', { canal: ROOM, question: 'Os dois?', to: [ids.soul, ids.person] })
       same((opened.to as Json[]).map(t => [t.id, t.name]), [[ids.soul, names.soul], [ids.person, names.person]], 'who it calls')
-      await bySoul('vote', { canal: ROOM, poll: opened.seq, vote: 1 })
+      await bySoul('vote', { canal: ROOM, poll: opened.seq, vote: '1' })
       const lineOf = (data: Json): Json => {
         const line = (data.lines as Json[]).find(l => l.seq === opened.seq)
         need(line, `no line of the poll: ${JSON.stringify(data.lines)}`)
