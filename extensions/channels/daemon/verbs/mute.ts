@@ -6,7 +6,7 @@ export const muteVerb: VerbDef = {
   beings: true,
   houseEffect: 'The agent can no longer speak in the room.',
   houseTargets: ['canal', 'agent'],
-  description: 'Mute a member of a channel you own: it still hears, but cannot speak. `already: true` when it was muted.',
+  description: 'Mute a member of a channel you own: it still hears, but cannot speak. `already: true` when it was muted. The person is a member like any other, by her name or `user`; she can take the channel for herself at any time, which puts her back in with her voice.',
   help: 'Cala um membro de um canal seu (ele continua ouvindo).',
   input: { type: 'object', properties: { canal: CANAL_PROP, agent: AGENT_PROP }, required: ['canal', 'agent'] },
   positional: ['canal', 'agent'],

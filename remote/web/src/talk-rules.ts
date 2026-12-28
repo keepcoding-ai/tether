@@ -150,6 +150,8 @@ export function whyText(why: string | undefined): string {
     case 'slow-down': return 'Muitas falas seguidas: espere um pouco.'
     case 'busy': return 'A máquina está ocupada agora.'
     case 'closed': return 'O canal está encerrado.'
+    case 'muted': return 'Silenciaram você neste canal.'
+    case 'removed': return 'Tiraram você deste canal. Você ainda pode ler.'
     case 'unknown-channel': return 'Este canal não existe mais.'
     case 'too-long': return `A fala passa de ${SAY_TEXT_MAX} caracteres.`
     case 'no-credential': return 'Este aparelho não tem biometria cadastrada: ele só vê.'

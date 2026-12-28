@@ -114,6 +114,8 @@ const REFUSALS: Record<string, string> = {
   'nobody-called': 'Ninguém foi chamado para votar: marque ao menos um agente do canal.',
   'nobody-targeted': 'Ninguém vai receber: confira quem está marcado em "para".',
   closed: 'O canal está encerrado.',
+  muted: 'Silenciaram você neste canal.',
+  removed: 'Tiraram você deste canal.',
   'too-long': 'A pergunta, uma opção ou o motivo passa do limite de caracteres.',
   'bad-request': 'Confira a pergunta, as opções (2 a 6, sem repetir) e o prazo (1 min a 24 h).',
   'unknown-channel': 'Esse canal não existe mais.',

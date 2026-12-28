@@ -461,9 +461,26 @@ export function memberAria(m: Pick<MemberRow, 'name' | 'role' | 'muted' | 'state
 /** The person's own row in the list. */
 export const MODERATOR_ARIA = 'Você lê tudo e fala em qualquer canal'
 
-/** How many are in a channel, the person among them: `agents` is what the daemon counts (ChannelSummary.members), and she is in every one. */
-export const membersTotal = (agents: number): number => agents + 1
-export const membersCount = (agents: number): string => { const n = membersTotal(agents); return n === 1 ? '1 membro' : `${n} membros` }
+type HerPlace = Pick<ChannelSummary, 'person'>
+
+/** What the owner took from her in the channel: her voice, her place in it, or nothing. */
+export const barredOf = (c: HerPlace | undefined): 'muted' | 'removed' | undefined => { const s = c?.person?.state; return s === 'out' ? undefined : s }
+
+/** Her row's words where she does not speak: the chip, and the row for a screen reader. */
+export const BARRED_ROW = {
+  muted: { chip: 'sem voz', aria: 'Você lê tudo, sem voz neste canal' },
+  removed: { chip: 'fora do canal', aria: 'Você lê tudo, fora deste canal' },
+} as const
+
+/** What stands in the place of the speaking box. `by`: the name of who did it, when known. */
+export function barredText(state: 'muted' | 'removed', by: string | undefined): string {
+  if (state === 'muted') return by ? `${by} silenciou você neste canal.` : 'Silenciaram você neste canal.'
+  return `${by ? `${by} tirou` : 'Tiraram'} você deste canal. Você ainda pode ler.`
+}
+
+/** How many are in a channel `c`: `agents` is what the daemon counts (ChannelSummary.members), and the person when she is in it. */
+export const membersTotal = (agents: number, c: HerPlace): number => agents + (c.person === undefined || c.person.state === 'muted' ? 1 : 0)
+export const membersCount = (agents: number, c: HerPlace): string => { const n = membersTotal(agents, c); return n === 1 ? '1 membro' : `${n} membros` }
 
 /**
  * The tether://tab link of an agent's pane (a member's id is its pane's id). The person ("user") and the tether's own lines have no
@@ -491,7 +508,7 @@ export function headerOf(answer: MembersAnswer): Header {
   const now = ownerNow(c)
   const owner = now.kind === 'agent' ? { name: now.name, hue: hueOf(now.id) } : { name: 'Você' }
   const mutedCount = answer.members.filter(silent).length
-  const parts = [membersCount(answer.members.length), `dono: ${owner.name}`]
+  const parts = [membersCount(answer.members.length, c), `dono: ${owner.name}`]
   if (c.closed) parts.push('encerrado')
   return { title: `${c.kind === 'broadcast' ? '!' : '#'}${c.name}`, sub: parts.join(' · '), closed: c.closed !== undefined, ownerName: owner.name, ...(now.kind === 'agent' ? { ownerId: now.id } : {}), ...('hue' in owner ? { ownerHue: owner.hue } : {}), mutedCount }
 }
@@ -511,7 +528,7 @@ export interface Fold {
   /** Members that do not hear now (the `wait` route): the strip keeps a warning on them even folded. */
   waiting: number
   marks: FoldMark[]
-  /** "4 membros": the person too. */
+  /** "4 membros": the person too, when she is in it. */
   label: string
 }
 
@@ -522,7 +539,7 @@ export function foldOf(answer: MembersAnswer): Fold {
     muted: rows.filter(r => r.muted || r.deafened || r.outside).length,
     waiting: rows.filter(r => r.tone === 'wait').length,
     marks: rows.slice(0, FOLD_MARKS).map(r => ({ id: r.id, name: r.name, hue: r.hue, crown: r.crown })),
-    label: membersCount(rows.length),
+    label: membersCount(rows.length, answer.channel),
   }
 }
 
@@ -711,7 +728,7 @@ export function popGroups(list: readonly ChannelSummary[], marksOf: (id: string)
       const m = marksOf(c.id)
       const plain = Math.max(0, m.unread - m.toMe)
       const text = m.toMe > 0 ? forYouText(m.toMe) : plain > 0 ? unreadLabel(plain) : ''
-      return { id: c.id, name: c.name, members: membersCount(c.members), unread: m.unread, toMe: m.toMe, text, starred: c.starred === true }
+      return { id: c.id, name: c.name, members: membersCount(c.members, c), unread: m.unread, toMe: m.toMe, text, starred: c.starred === true }
     })
     const toMe = rows.reduce((n, r) => n + r.toMe, 0)
     const unread = rows.reduce((n, r) => n + Math.max(0, r.unread - r.toMe), 0)

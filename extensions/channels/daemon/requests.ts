@@ -18,7 +18,7 @@ import type { ExtRequestContext, Identity } from '../../../src/daemon/door/types
 import type { TetherDaemon } from '../../../src/daemon/ext-api.ts'
 import type { ErrorCode } from '../../../src/daemon/protocol.ts'
 import { deskOwnerFeed, type DeskOwnerFeed } from '../../for-agents/desk-owners.ts'
-import { agentsOf, isNumberName, isOutOfReserve, NUMBER_NAME_TEXT, pinViewOf, readersOf, REACTION_WINDOW, sumReactions, USER, type Channel, type PinView, type ChannelId, type Line, type OpenPoll, type PollResult, type ReactionTally } from '../rules.ts'
+import { agentsOf, isNumberName, isOutOfReserve, NUMBER_NAME_TEXT, personBarred, pinViewOf, readersOf, REACTION_WINDOW, sumReactions, USER, type Channel, type PinView, type ChannelId, type Line, type OpenPoll, type PollResult, type ReactionTally } from '../rules.ts'
 import { refusalText, type FileRefusal } from '../attachments.ts'
 import type { PersonInterrupted } from '../../for-agents/daemon/interrupt-act.ts'
 import { TO_PERSON, type ActVia, type Channels, type Outcome } from './fanout.ts'
@@ -64,6 +64,21 @@ export interface ChannelSummary {
   audRev?: number
   /** `broadcast` (`!`): one owner, a target per message. Absent: a common channel. */
   kind?: 'broadcast'
+  /** Where the person stands. Absent: a member with her voice. */
+  person?: PersonState
+}
+
+/**
+ * `out`: not in the channel, having never entered it (she speaks, and is in). `muted`, `removed`: by its owner; `by` is that one's
+ * seat, when known.
+ */
+export interface PersonState { state: 'out' | 'muted' | 'removed'; by?: string }
+
+function personStateOf(ch: Channel): PersonState | undefined {
+  const state = personBarred(ch)
+  if (state === undefined) return Object.hasOwn(ch.members, USER) ? undefined : { state: 'out' }
+  const by = state === 'removed' ? ch.personRemovedBy : ch.members[USER]!.muted!.by
+  return { state, ...(by !== undefined ? { by } : {}) }
 }
 
 /** A member of a channel: an agent, a soul or the person, in one shape. */
@@ -101,6 +116,7 @@ export interface MembersPageAnswer { channel: ChannelSummary; items: Array<Membe
 export type { PollOwed } from '../mark-board.ts'
 
 export function summaryOf(ch: Channel): ChannelSummary {
+  const person = personStateOf(ch)
   return {
     id: ch.id, name: ch.name, title: ch.title, ...(ch.desk !== undefined ? { desk: ch.desk } : {}),
     owner: ch.owner, ...(ch.ownerEnded ? { ownerEnded: ch.ownerEnded } : {}), ...(ch.closed ? { closed: ch.closed } : {}),
@@ -109,6 +125,7 @@ export function summaryOf(ch: Channel): ChannelSummary {
     ...(ch.reserved ? { reserved: { since: ch.reserved.since, heard: [...ch.reserved.heard] } } : {}),
     ...(ch.audRev ? { audRev: ch.audRev } : {}),
     ...(ch.kind === 'broadcast' ? { kind: 'broadcast' as const } : {}),
+    ...(person ? { person } : {}),
     members: agentsOf(ch).length, seenByUser: ch.seenByUser, createdAt: ch.createdAt,
   }
 }
@@ -199,6 +216,8 @@ export function pageMembersOf(api: RequestsApi, c: Pick<Channels, 'nameOf'>, ch:
 const NOT_HERS: Partial<Record<string, string>> = {
   'not-owner': 'só o dono do canal faz isto; para fazer você, torne-se a dona dele antes',
   'not-author': 'só quem abriu a enquete a encerra, ou a dona do canal; para encerrar você, torne-se a dona dele antes',
+  muted: 'o dono silenciou você neste canal; para falar, torne-se dono dele',
+  removed: 'o dono tirou você deste canal; para falar, torne-se dono dele',
 }
 
 const refuse =(code: string, message: string): DoorError => new DoorError(code as ErrorCode, message)
@@ -320,7 +339,7 @@ export function registerChannelRequests(
       const seats = a.agents === true ? agentsOf(ch) : Object.keys(ch.members)
       const info = (id: string): MemberInfo => {
         const m = ch.members[id]!
-        if (id === USER) return { id, ...userOf(api, id), name: c.nameOf(id), muted: false, since: m.since, by: m.by, alive: true, path: 'screen' }
+        if (id === USER) return { id, ...userOf(api, id), name: c.nameOf(id), muted: m.muted !== undefined, since: m.since, by: m.by, alive: true, path: 'screen' }
         const slot = api.slots.get(id)
         const alive = beingIsThere(api, id) || (slot !== undefined && slotIsLive(slot))
         const d = alive ? undefined : api.desks?.deskOf(id)
@@ -334,7 +353,7 @@ export function registerChannelRequests(
       }
       const paged = pageArgsOf(a)
       // Without page arguments: every member, as before (the remote, the web and the verbs read it this way).
-      if (!paged) return { channel: summaryOf(ch), members: seats.map(info), removed: ch.removed ?? [] }
+      if (!paged) return { channel: summaryOf(ch), members: seats.map(info), removed: (ch.removed ?? []).filter((id) => id !== USER) }
       // Paged: the order and the filters on the names (and on the facts only while a desk or state chip is on); the slot, desk and
       // commander reads are made for the page's rows alone.
       const page = membersPage(seats.map((id) => ({ id, name: c.nameOf(id) })), paged, (id) => memberFacts(id))

@@ -10,7 +10,9 @@
 // Roles in a channel are derived, never stored: `owner` or `member`, for the person too (`roleIn`). The owner commands the channel
 // (join, remove, mute, close, reopen), and nobody else does. The person owns the channels she created, the ones nobody else owns and
 // the desk channels (`isOwner`); in a channel of another she is a member, and takes it by an explicit gesture (`giveRefusal`).
-// Wherever she is, she is never muted, never deafened, never removed, never out of a reserved conversation (`person`). An agent owner
+// There its owner mutes her and takes her out like any member, and she still reads it all; what keeps her is that the take is never
+// refused, and puts her back in with her voice. Where she is an owner nobody mutes or removes her (`person`), and wherever she is she is
+// never deafened nor left out of a reserved conversation. An agent owner
 // whose pane is forgotten, who leaves or who is removed gives the channel up for good (`ownerEnded`): coming back, it is only
 // a member, and the channel falls to the person. A desk channel follows its desk.
 //
@@ -76,9 +78,12 @@ export interface Channel {
   members: Record<AgentId, Member>
   /**
    * Agents the owner removed: they do not join themselves again, and the desk does not bring them back. They
-   * leave the list when the owner joins them again, and, on a desk channel, when the pane leaves the desk.
+   * leave the list when the owner joins them again, and, on a desk channel, when the pane leaves the desk. The person (`USER`)
+   * too: she is out, which is not the same as never having entered, and speaking does not bring her in; owning the channel does.
    */
-  removed?: AgentId[]
+  removed?: Who[]
+  /** Who removed the person, while she is in `removed`: what her screen says. */
+  personRemovedBy?: Who
   /** The last `seq` the person saw (the channel's pane visible): what she has not read is counted from here. */
   seenByUser: number
   /**
@@ -416,14 +421,14 @@ export function parseVoteOption(options: readonly string[], vote: unknown): numb
 }
 
 /**
- * Whether `p` calls `who`: named in `to`, and still in the channel hearing it (the person always is). The author is never
+ * Whether `p` calls `who`: named in `to`, and still in the channel hearing it (the person, unless removed). The author is never
  * called; a deafened member is not called while it lasts (it does not hold `allVoted`), and is called again when it hears.
  */
 export function isCalled(ch: Channel, p: OpenPoll, who: Who): boolean {
   // An agent author is never called; the person who opens a poll may include herself ("incluir você") and then votes by the card.
   if ((who === p.author.id && who !== USER) || !p.to.some((t) => t.id === who)) return false
   // A broadcast has no members to hear it: the poll's own `to` (its target, resolved when it opened) is who is called.
-  return who === USER || isBroadcast(ch) || hears(ch, who)
+  return who === USER ? !isRemoved(ch, USER) : isBroadcast(ch) || hears(ch, who)
 }
 
 /** Those `p` still calls: who left the channel, or is deafened, does not count. */
@@ -442,11 +447,10 @@ export function owedPolls(ch: Channel, who: Who): OpenPoll[] {
 }
 
 /**
- * Why `who` may not open a poll in the channel now, or undefined when it may. The person opens in every open channel; an agent
- * speaks (a member not muted). Who owes a vote in the channel votes first. `opensLastHour`: how many `who` opened there in the
+ * Why `who` may not open a poll in the channel now, or undefined when it may. Who opens one may speak (`sayRefusal`). Who owes a vote in the channel votes first. `opensLastHour`: how many `who` opened there in the
  * last hour.
  */
-export function pollOpenRefusal(who: Who, ch: Channel, opensLastHour: number): 'closed' | 'not-member' | 'deafened' | 'reserved' | 'muted' | 'quiet' | 'vote-first' | 'limit' | 'slow-down' | undefined {
+export function pollOpenRefusal(who: Who, ch: Channel, opensLastHour: number): 'closed' | 'not-member' | 'removed' | 'deafened' | 'reserved' | 'muted' | 'quiet' | 'vote-first' | 'limit' | 'slow-down' | undefined {
   const say = sayRefusal(who, ch)
   if (say) return say
   if (owedPolls(ch, who).length) return 'vote-first'
@@ -553,7 +557,11 @@ export function spokeAfter(lines: readonly Line[], seq: number, author: Who = US
 export function amendRefusal(op: 'edit' | 'delete', who: Who, ch: Channel, target: Line, after: readonly Line[], author: Who = who): 'closed' | 'not-own' | 'deleted' | 'answered' | ReturnType<typeof sayRefusal> {
   if (ch.closed) return 'closed'
   if (target.from.seat !== author || target.kind !== 'message') return 'not-own'
-  if (who !== USER) {
+  if (who === USER) {
+    // An act of her own; a being with her power is not bound by what was taken from her.
+    const barred = author === USER ? personBarred(ch) : undefined
+    if (barred === 'removed' || (barred === 'muted' && op === 'edit')) return barred
+  } else {
     const refusal = op === 'edit' ? sayRefusal(who, ch) : isMember(ch, who) ? outOf(ch, who) : 'not-member'
     if (refusal) return refusal
   }
@@ -635,7 +643,8 @@ export function foldPins(pins: readonly number[], lines: readonly Line[]): numbe
  * hers the person pins and unpins any speech, the agents' too; anyone else that hears the channel, she in a channel of another too,
  * only pins its own, whoever `who` it acts with the power of. Not a notice, a poll, a reaction, nor one deleted.
  */
-export function pinRefusal(op: 'pin' | 'unpin', who: Who, ch: Channel, target: Line, author: Who = who): 'closed' | 'not-owner' | 'not-a-message' | 'deleted' | 'already-pinned' | 'not-pinned' | 'too-many-pins' | 'deafened' | 'reserved' | undefined {
+export function pinRefusal(op: 'pin' | 'unpin', who: Who, ch: Channel, target: Line, author: Who = who): 'closed' | 'not-owner' | 'removed' | 'not-a-message' | 'deleted' | 'already-pinned' | 'not-pinned' | 'too-many-pins' | 'deafened' | 'reserved' | undefined {
+  if (author === USER && isRemoved(ch, USER)) return 'removed'
   if (who !== USER || !isOwner(who, ch)) {
     if (op === 'unpin' || target.from.seat !== author || (who !== USER && !isMember(ch, who))) return 'not-owner'
     const out = outOf(ch, who)
@@ -725,12 +734,15 @@ export function parseReaction(text: unknown): Reaction | undefined {
 }
 
 /** Why `who` may not react in the channel, or undefined when it may. The person reacts in every open channel; a deafened member never; a muted member only with the five. */
-export function reactRefusal(who: Who, ch: Channel, reaction?: Reaction): 'closed' | 'not-member' | 'deafened' | 'reserved' | 'muted' | undefined {
+export function reactRefusal(who: Who, ch: Channel, reaction?: Reaction): 'closed' | 'not-member' | 'removed' | 'deafened' | 'reserved' | 'muted' | undefined {
   if (ch.closed) return 'closed'
-  if (who === USER) return undefined
-  if (!isMember(ch, who)) return 'not-member'
-  const out = outOf(ch, who)
-  if (out) return out
+  if (who === USER) {
+    if (isRemoved(ch, USER)) return 'removed'
+  } else {
+    if (!isMember(ch, who)) return 'not-member'
+    const out = outOf(ch, who)
+    if (out) return out
+  }
   if (reaction && reaction.name === undefined && isMuted(ch, who)) return 'muted'
   return undefined
 }
@@ -865,13 +877,19 @@ export function personAsks(lines: readonly Line[]): Ask[] {
   return [...live.values()].sort((a, b) => a.seq - b.seq)
 }
 
-/** Whether `id` is an agent of the channel (`agentsOf`): the person is in `members` too, and what binds a member never binds her. */
+/** Whether `id` is an agent of the channel (`agentsOf`): the person is in `members` too, and what binds a member binds her only where a rule says so. */
 export function isMember(ch: Channel, id: Who): boolean {
   return id !== USER && Object.hasOwn(ch.members, id)
 }
 
-export function isMuted(ch: Channel, id: AgentId): boolean {
-  return isMember(ch, id) && ch.members[id]!.muted !== undefined
+export function isMuted(ch: Pick<Channel, 'members'>, id: Who): boolean {
+  return Object.hasOwn(ch.members, id) && ch.members[id]!.muted !== undefined
+}
+
+/** What the owner of the channel took from the person: her voice, or her place in it. Undefined: neither (she may never have entered). */
+export function personBarred(ch: Pick<Channel, 'members' | 'removed'>): 'removed' | 'muted' | undefined {
+  if (isRemoved(ch, USER)) return 'removed'
+  return isMuted(ch, USER) ? 'muted' : undefined
 }
 
 /** A member the person put out of the conversation (`Member.deafened`): it hears nothing, says nothing, commands nothing. */
@@ -906,7 +924,7 @@ export function deskChannelId(deskId: string): ChannelId {
   return DESK_CHANNEL_PREFIX + deskId
 }
 
-export function isRemoved(ch: Channel, id: AgentId): boolean {
+export function isRemoved(ch: Pick<Channel, 'removed'>, id: Who): boolean {
   return (ch.removed ?? []).includes(id)
 }
 
@@ -945,8 +963,8 @@ export function mayModerate(who: Who, ch: Channel): boolean {
   return moderateRefusal(who, ch) === undefined
 }
 
-/** Why `agent` is never muted, unmuted or removed, by whoever asks: it is the person. */
-export const personRefusal = (agent: Who): 'person' | undefined => (agent === USER ? 'person' : undefined)
+/** Why `agent` is not muted, unmuted or removed, by whoever asks: it is the person, in a channel she owns (a desk channel too). */
+export const personRefusal = (agent: Who, ch: Channel): 'person' | undefined => (agent === USER && isOwner(USER, ch) ? 'person' : undefined)
 
 /** Why `who` may not command the channel: not its owner, or an owner that does not hear now (it commands again when it hears). */
 export function moderateRefusal(who: Who, ch: Channel): 'not-owner' | 'deafened' | 'reserved' | undefined {
@@ -1113,10 +1131,11 @@ export function windowsOf(agent: AgentId, ch: Pick<Channel, 'members' | 'reserve
   return hears(ch, agent) ? addSpan(spans, ch.members[agent]!.from ?? 1, last, Infinity) : spans
 }
 
-/** Why `who` may not speak in the channel, or undefined when it may. The person speaks in every open channel; a muted member hears only. */
-export function sayRefusal(who: Who, ch: Channel): 'closed' | 'not-member' | 'deafened' | 'reserved' | 'muted' | 'quiet' | undefined {
+/** Why `who` may not speak in the channel, or undefined when it may. A muted member hears only. The person speaks in every
+ * open channel, a quiet one and one she never entered too, unless its owner muted or removed her. */
+export function sayRefusal(who: Who, ch: Channel): 'closed' | 'not-member' | 'removed' | 'deafened' | 'reserved' | 'muted' | 'quiet' | undefined {
   if (ch.closed) return 'closed'
-  if (who === USER) return undefined
+  if (who === USER) return personBarred(ch)
   if (ch.quiet) return 'quiet'
   if (!isMember(ch, who)) return 'not-member'
   const out = outOf(ch, who)
@@ -1307,7 +1326,7 @@ export function isBroadcastAuthor(who: Who, ch: Channel): boolean {
  * Why `who` may not speak in the broadcast, or undefined when it may. Its author (the person, the owner) as in any channel;
  * anyone else only as a reply to an open round that targets it (`asked`, which the daemon knows: the rounds are not in the index).
  */
-export function broadcastSayRefusal(who: Who, ch: Channel, asked: boolean): 'closed' | 'not-member' | 'deafened' | 'reserved' | 'quiet' | 'muted' | 'broadcast-not-asked' | undefined {
+export function broadcastSayRefusal(who: Who, ch: Channel, asked: boolean): 'closed' | 'not-member' | 'removed' | 'deafened' | 'reserved' | 'quiet' | 'muted' | 'broadcast-not-asked' | undefined {
   if (ch.closed) return 'closed'
   if (isBroadcastAuthor(who, ch)) return sayRefusal(who, ch)
   return asked ? undefined : 'broadcast-not-asked'

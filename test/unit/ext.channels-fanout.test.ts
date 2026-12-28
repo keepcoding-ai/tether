@@ -219,6 +219,28 @@ describe('channels fan-out (H2)', () => {
     await doorApi.slots.forget(stranger)
   })
 
+  test('the owner mutes and removes the person: no notice is delivered to her, speaking does not bring her in, the owner or the take does', async () => {
+    const id = await channel(owner, 'dela')
+    const isIn = (): boolean => Object.hasOwn(ch.store.get(id)!.members, USER)
+    assert.deepEqual(await ch.mute(owner, id, USER), { ok: false, error: 'not-member' }, 'she never entered')
+    assert.ok((await ch.say(USER, id, { body: 'entrei' })).ok)
+    assert.ok((await ch.mute(owner, id, USER)).ok)
+    assert.deepEqual(await ch.say(USER, id, { body: 'x' }), { ok: false, error: 'muted' })
+    assert.ok((await ch.unmute(owner, id, USER)).ok)
+    assert.ok((await ch.remove(owner, id, USER)).ok)
+    assert.deepEqual(await ch.say(USER, id, { body: 'x' }), { ok: false, error: 'removed' })
+    assert.deepEqual(await ch.join(USER, id), { ok: false, error: 'removed' })
+    assert.equal(isIn(), false)
+    assert.ok((await ch.join(owner, id, USER)).ok)
+    assert.ok(isIn())
+    assert.deepEqual(await ch.join(owner, id, USER), { ok: false, error: 'bad-request' }, 'only one that was removed')
+    assert.ok((await ch.remove(owner, id, USER)).ok)
+    assert.ok((await ch.give(USER, id, USER)).ok)
+    assert.ok(isIn())
+    assert.ok((await ch.say(USER, id, { body: 'minha' })).ok)
+    assert.deepEqual(await ch.remove(USER, id, USER), { ok: false, error: 'person' })
+  })
+
   test('remove and close cancel what waited; the removed one is told apart', async () => {
     const a = await running('fora-tirado')
     const id = await channel(owner, 'tirar')

@@ -609,6 +609,24 @@ describe('the audience: open window in the index, closed windows in audience.jso
     assert.equal(await fsIo.readText(join(home, 'channels', 'index.json')), written, 'once: not rewritten')
   })
 
+  test('the person removed is out also after opening again; owning the channel puts her back with her voice', async () => {
+    const home = await newHome()
+    const store = await openStore(fsIo, home, options)
+    const { id } = await agentChannel(store)
+    await store.join(id, USER, 'Guga', 'self')
+    await store.remove(id, USER, A)
+    const again = await openStore(fsIo, home, options)
+    const ch = again.get(id)!
+    assert.deepEqual([Object.hasOwn(ch.members, USER), ch.removed, ch.personRemovedBy], [false, [USER], A])
+    await again.setOwner(id, { kind: 'user' })
+    assert.deepEqual([Object.hasOwn(ch.members, USER), ch.removed, ch.personRemovedBy], [true, undefined, undefined])
+    await again.setOwner(id, { kind: 'agent', id: A, name: 'claude' })
+    await again.mute(id, USER, A)
+    assert.ok(isMuted(ch, USER))
+    await again.leave(id, A)
+    assert.equal(isMuted(ch, USER), false, 'the owner left: the channel is hers')
+  })
+
   test('append never reads audience.json', async () => {
     const home = await newHome()
     const read: string[] = []

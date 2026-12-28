@@ -1,6 +1,7 @@
 // The flight of who may do what (#154): `node test/flights/reach.ts`. What a user can do comes from the house and only from it:
 // two beings, one isolated and one of total reach, ask for the same; nothing the isolated one writes about itself changes the
 // answer; and the pane of an agent never goes beyond the isolated being it was given to, straight or through another pane.
+// And a person taken out of a room by its owner is still out after the tetherd restarts, until she takes the room.
 // A tetherd of this worktree (../bench/functions-flight-daemon.ts) on a home, a user folder and a pipe of its own, with no app, no
 // window and no model: the agents of the panes are a script that waits. The keys of the beings go from their private files
 // straight into the header, and are never printed.
@@ -204,7 +205,8 @@ async function startTetherd(): Promise<void> {
   client = await DaemonClient.open(pipe, 'app', { home })
 }
 
-async function land(): Promise<void> {
+/** Ends the tetherd as the person would, and lets go of the client. */
+async function endTetherd(): Promise<void> {
   const child = daemon
   if (child && child.exitCode === null) {
     const gone = new Promise<void>(left => child.once('exit', () => left()))
@@ -213,6 +215,10 @@ async function land(): Promise<void> {
     if (child.exitCode === null && owned) await killOwned(owned, { tree: true })
   }
   client?.close()
+}
+
+async function land(): Promise<void> {
+  await endTetherd()
   // The hosts of terminals and of processes outlive their tetherd by design: the ones of this run's home end here.
   for (const name of ['tether-ptyd.exe', 'tether-procd.exe']) {
     for (const host of await findProcesses({ name, cmdIncludes: run })) await killOwned(host, { tree: true })
@@ -376,6 +382,44 @@ async function flight(): Promise<void> {
     await giveDesk()
     await now(false, 2, 2, 'the desk is taken back')
     return limitEntered(limited)
+  })
+
+  // The last one: it changes the tetherd, and `app` is of the first.
+  await step('h. the person muted and taken out of rooms of the isolated being is still so after a restart, until she takes them', async () => {
+    const rooms = async (name: string, args: Json): Promise<Json> => (await client!.request({ t: 'ext-request', ext: 'channels', name, args })).result as Json
+    const saying = (id: string): Promise<string> => rooms('say', { channel: id, text: 'Oi.' }).then(() => 'said', (e: Error & { code?: string }) => e.code ?? e.message)
+    const isIn = async (id: string): Promise<boolean> => (await rooms('members', { channel: id })).members.some((m: Json) => m.id === 'user')
+    const made = async (name: string): Promise<string> => (await done(isolated, 'channels.create', { name })).channel.id as string
+    const quieted = await made('voo-calada'), left = await made('voo-tirada'), never = await made('voo-nunca')
+    for (const id of [quieted, left]) need(await saying(id) === 'said' && await isIn(id), 'she did not enter by speaking')
+    await done(isolated, 'channels.mute', { canal: quieted, agent: 'user' })
+    await done(isolated, 'channels.remove', { canal: left, agent: 'user' })
+    const holds = async (when: string): Promise<void> => {
+      const got = [await saying(quieted), await saying(left)]
+      need(got.join() === 'muted,removed', `${when}: she got ${got.join()}`)
+      need(await isIn(quieted) && !await isIn(left) && !await isIn(never), `${when}: she is in another set of rooms`)
+    }
+    await holds('before')
+
+    await endTetherd()
+    await startTetherd()
+    // The endpoint file may still be the old one for a moment.
+    for (let i = 0; ; i++) {
+      isolated.session = undefined
+      url = (JSON.parse(readFileSync(beingEndpointPath(home), 'utf8')) as { url: string }).url
+      try { await connect(isolated); break } catch (e) { if (i >= 100) throw e; await sleep(100) }
+    }
+    await holds('after the restart')
+    need(await saying(never) === 'said' && await isIn(never), 'the room she had never entered did not take her in')
+
+    await done(isolated, 'channels.join', { canal: left, agent: 'user' })
+    need(await isIn(left) && await saying(left) === 'said', 'put back by the owner, she is not in with her voice')
+    await done(isolated, 'channels.remove', { canal: left, agent: 'user' })
+    for (const id of [quieted, left]) {
+      await rooms('give', { channel: id, to: 'user' })
+      need(await isIn(id) && await saying(id) === 'said', 'she took the room and is not in it with her voice')
+    }
+    return 'muted and removed held; joined back and taken, she speaks'
   })
 }
 

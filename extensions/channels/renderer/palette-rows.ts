@@ -10,7 +10,7 @@ import { membersCount } from './view-model.ts'
 export function channelHint(c: ChannelSummary, unread: number): string {
   if (unread) return `${unread} ${unread === 1 ? 'mensagem nova' : 'mensagens novas'}`
   const owner = c.owner.kind === 'user' ? 'você' : c.owner.name
-  return c.kind === 'broadcast' ? `dono: ${owner} · sem membros fixos` : `dono: ${owner} · ${membersCount(c.members)}`
+  return c.kind === 'broadcast' ? `dono: ${owner} · sem membros fixos` : `dono: ${owner} · ${membersCount(c.members, c)}`
 }
 
 /** The rows of one kind, the newest channel first (the box puts the ones visited last on top). */

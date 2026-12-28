@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  agentOwnerOf, bornRoomOf, closeRefusal, deliveryRoleOf, deskChannelId, deskRoomName, endsOwnership, giveRefusal, isDeskChannel, isMember, isMuted, isOwner, isPlainDeskRoomName, isRemoved, isRoomName, joinRefusal,
+  agentOwnerOf, bornRoomOf, closeRefusal, deliveryRoleOf, deskChannelId, deskRoomName, endsOwnership, giveRefusal, isDeskChannel, isMember, isMuted, isOwner, isPlainDeskRoomName, isRemoved, isRoomName, joinRefusal, personRefusal, pollOpenRefusal, reactRefusal,
   joinsByDesk, mayModerate, mayRead, maySay, ownerOf, reopenRefusal, roleIn, sayRefusal, slugOf, speakerRoleOf, USER, type Channel, type Member,
 } from '../../extensions/channels/rules.ts'
 
@@ -113,6 +113,20 @@ describe('channels: roles', () => {
     assert.equal(sayRefusal('d4', live), 'not-member')
     assert.equal(sayRefusal('b2', closed), 'closed')
     assert.equal(sayRefusal(USER, closed), 'closed')
+  })
+
+  test('the person muted or removed by the owner: what she may not do, and the take that is never refused', () => {
+    const muted = channel({ members: { ...live.members, [USER]: member('Guga', { muted: { since: AT, by: 'a1' } }) } })
+    const removed = channel({ removed: [USER] })
+    assert.deepEqual([withHer, muted, removed].map((ch) => sayRefusal(USER, ch)), [undefined, 'muted', 'removed'])
+    assert.equal(sayRefusal(USER, { ...withHer, quiet: { since: AT, by: 'a1' } }), undefined, 'a quiet channel does not silence her')
+    assert.deepEqual([muted, removed].map((ch) => pollOpenRefusal(USER, ch, 0)), ['muted', 'removed'])
+    assert.deepEqual([muted, removed].map((ch) => reactRefusal(USER, ch, { emoji: '👍', name: 'agree' })), [undefined, 'removed'])
+    assert.equal(reactRefusal(USER, muted, { emoji: '🎉' }), 'muted')
+    for (const ch of [muted, removed, { ...removed, closed: { at: AT, by: 'a1' } }, { ...muted, quiet: { since: AT, by: 'a1' } }]) assert.equal(giveRefusal(USER, ch, USER), undefined)
+    assert.deepEqual([live, byUser, desk].map((ch) => personRefusal(USER, ch)), [undefined, 'person', 'person'])
+    assert.equal(joinRefusal(USER, removed), 'removed', 'not by herself')
+    assert.equal(joinRefusal('a1', removed, USER), undefined)
   })
 
   test('the envelope: an owner speaks as a member', () => {

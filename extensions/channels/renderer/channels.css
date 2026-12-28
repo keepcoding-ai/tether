@@ -273,6 +273,10 @@
 .ch-send { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 12px; border: 0; border-radius: 5px; background: var(--accent); color: var(--on-accent); font: 600 12px var(--ui); cursor: pointer; }
 .ch-send:disabled { opacity: .55; cursor: default; }
 .ch-closed { padding: 8px 14px; border-top: 1px solid var(--border); background: var(--bg-2); font-size: 12px; color: var(--fg-dim); }
+/* In the place of the box: its owner muted or removed the person. */
+.ch-barred { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 14px; border-top: 1px solid var(--border); background: var(--bg-2); font-size: 12px; line-height: 1.4; color: var(--fg-dim); }
+.ch-barred > svg.ph { width: 15px; height: 15px; flex: none; }
+.ch-barred-t { flex: 1 1 200px; min-width: 0; }
 
 .ch-btn { align-self: center; display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px; border-radius: 5px; border: 1px solid var(--border); background: var(--frame-bg); color: var(--fg); font-size: 12px; cursor: pointer; flex: none; }
 .ch-btn:hover { background: var(--bg-3); }

@@ -1,7 +1,8 @@
 // The flight of the chat rules (#154): a tether of its own (own home and pipe, hidden window) and a made-up soul (a program with no
 // model, kept outside this repository) run with `--obey`: its turns go through the real queue of a being, and it does what the
 // person writes in a room. What is proved: how long what is said waits before its turn (also when it is killed), what it is told a
-// room offers, the files it sends, who commands a room (by the hands and on the screen), that no being says it is human, and that a
+// room offers, the files it sends, who commands a room (by the hands and on the screen, also over the
+// person: muted, removed, and back by taking it), that no being says it is human, and that a
 // pane in a desk given to the soul says it is limited. One "yes"/"NO " line per check, and photos of the window. It removes nothing:
 // the test house stays and its path is printed. Its processes are ended by identity (test/kill.ts). Its helpers are those of chat-hands.ts, which runs by itself and so lends none.
 //
@@ -755,6 +756,64 @@ async function flight(): Promise<void> {
     check(taken.closed, 'it is hers and still closed')
     await until('the way to reopen it', 15_000, async () => (await view(sideRoom))?.actions.primary === 'reopen')
     check(true, 'and the bar offers to reopen it')
+  })
+
+  await step('9c. in its room the soul mutes the person and takes her out, and she comes back by taking it', async () => {
+    const pane = page.locator(`.ch-pane[data-channel="${soulRoom}"]`)
+    const barred = pane.locator('.ch-composer-slot .ch-barred')
+    const box = pane.locator('.ch-composer-slot textarea.ch-field')
+    // Asked from voo-b, where she speaks whatever the soul does in its room.
+    const does = async (verb: string): Promise<Got> => (await command(b, `chame channels.${verb} com ${JSON.stringify({ canal: soulRoom, agent: 'user' })}`)).got
+    const did = (what: string, got: Got): boolean => check(!got.refused && !got.why, `${what}: ${short(got)}`)
+    const saying = (text: string): Promise<string | undefined> => ask('say', { channel: soulRoom, text }).then(() => undefined, (e: Error & { code?: string }) => e.code ?? e.message)
+    const herSeat = async (): Promise<Got | undefined> => (await ask<{ members: Got[] }>('members', { channel: soulRoom })).members.find(m => m.id === 'user')
+    /** The words where the box was, once they are `words`, with the button beside them. */
+    const told = async (words: string): Promise<void> => {
+      await barred.filter({ hasText: words }).waitFor()
+      check(await barred.locator('.ch-barred-take').count() === 1 && await box.count() === 0, `in the place of the box: ${await barred.innerText()}`)
+    }
+
+    const entered = await saying('Estou na sala.')
+    check(!entered && await herSeat(), `she is in the room${entered ? `: ${entered}` : ''}`)
+    await page.evaluate(i => window.__tether.ext.channels.open(i, 'voo-alma'), soulRoom)
+    await box.waitFor()
+    if (!(await view(soulRoom))?.column.shown) await pane.locator('.ch-bar [data-id="channels.members"]').click()
+    await box.fill('Uma fala por terminar')
+
+    did('the soul mutes her', await does('mute'))
+    const muted = await saying('Falo calada?')
+    check(muted === 'muted', `she speaks muted: ${muted ?? 'IT WAS SAID'}`)
+    await told(`${SOUL_NAME} silenciou você neste canal.`)
+    check((await pane.locator('.ch-mrow.ch-me .ch-nrole').innerText()).includes('sem voz'), 'her row says so')
+    await page.screenshot({ path: join(out, '3d-she-is-muted.png') })
+
+    did('it gives her voice back', await does('unmute'))
+    await box.waitFor()
+    check(await box.inputValue() === 'Uma fala por terminar', `what she had typed is there: ${await box.inputValue()}`)
+    const spoke = await saying('Voltei a falar.')
+    check(!spoke, `and she speaks${spoke ? `: ${spoke}` : ''}`)
+
+    did('it takes her out', await does('remove'))
+    const out1 = await saying('Falo de fora?')
+    check(out1 === 'removed', `she speaks removed: ${out1 ?? 'IT WAS SAID'}`)
+    check(!await herSeat(), 'and that does not make her a member')
+    await told(`${SOUL_NAME} tirou você deste canal. Você ainda pode ler.`)
+    await page.screenshot({ path: join(out, '3e-she-is-out.png') })
+
+    try {
+      await barred.locator('.ch-barred-take').click()
+      await page.locator('dialog.ask[data-dialog="channels.take"] [data-choice="take"]').click()
+      await box.waitFor()
+      const seat = await herSeat()
+      check((await roomNow(soulRoom)).owner?.kind === 'user' && seat && !seat.muted, `she takes the room, is in it and has her voice: ${short(seat)}`)
+      check(await box.inputValue() === 'Uma fala por terminar', 'with what she had typed')
+      const back = await saying('A sala é minha.')
+      check(!back, `and she speaks${back ? `: ${back}` : ''}`)
+      await box.fill('')
+    } finally {
+      // Back to the soul, for the next step to take it by request.
+      await ask('give', { channel: soulRoom, to: being.id })
+    }
   })
 
   await step('10. in its room the person is a member until she takes it', async () => {

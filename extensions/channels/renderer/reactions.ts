@@ -163,6 +163,8 @@ export function emojiKeyHint(platform: string): string {
 export function refusalText(code: string | undefined, ctx: { mine: number; kinds: number } = { mine: 0, kinds: 0 }): string {
   switch (code) {
     case 'closed': return 'A reação não entrou: o canal foi encerrado.'
+    case 'muted': return 'Silenciaram você neste canal: só entram as cinco reações combinadas (👀 👍 ✅ ❌ ❓).'
+    case 'removed': return 'A reação não entrou: tiraram você deste canal.'
     case 'too-old': return 'A reação não entrou: a fala é antiga demais (só as últimas 500 linhas aceitam reação).'
     case 'limit':
       return ctx.mine >= REACTIONS_PER_MEMBER ? `Você já tem ${REACTIONS_PER_MEMBER} reações nesta fala: tire uma para pôr outra.`

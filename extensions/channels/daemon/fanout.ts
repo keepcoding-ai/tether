@@ -65,7 +65,7 @@ import type { DeskMapDesk, DeskMapPane, SlotState } from '../../../src/daemon/pr
 import { newRound, parseTarget, receivedOf, repliedOf, resolveTarget, roundPage, withDefaultStates, ROUND_TIMEOUT_DEFAULT_MS, type AgentFacts, type Round, type RoundClosedBy, type RoundMember, type RoundCounts, type RoundFilter, type RoundPage } from '../broadcast.ts'
 import { createRoundBook, type WavePatch } from './rounds.ts'
 import {
-  agentOwnerOf, agentsOf, personRefusal, allVoted, AMEND_WINDOW, amendRefusal, hears, targetOf, visibleTo, pinRefusal, closeRefusal, deliveryRoleOf, deskChannelId, isCalled, isDeafened, isDeskChannel, outOf, audienceRefusal, reserveRefusal, shareRefusal, SHARE_DELIVER_MAX, foldAmends, isMember, joinRefusal, joinsByDesk, mayClosePoll, moderateRefusal, deafenRefusal,
+  agentOwnerOf, agentsOf, isRemoved, personBarred, personRefusal, allVoted, AMEND_WINDOW, amendRefusal, hears, targetOf, visibleTo, pinRefusal, closeRefusal, deliveryRoleOf, deskChannelId, isCalled, isDeafened, isDeskChannel, outOf, audienceRefusal, reserveRefusal, shareRefusal, SHARE_DELIVER_MAX, foldAmends, isMember, joinRefusal, joinsByDesk, mayClosePoll, moderateRefusal, deafenRefusal,
   nextPollDeadline, nextReactionDue, reactionNoticeDelay, reactionWaits, numberedOptions, oneLine, openPolls, owesRequest, parseReaction, parseVoteOption, POLL_QUESTION_MAX, POLL_REASON_MAX,
   POLL_TIMEOUT_DEFAULT_MS, POLL_TIMEOUT_MAX_MS, POLL_TIMEOUT_MIN_MS, POLL_VOTE_CHANGES, pollOpenRefusal, pollOptions, pollResult, pollResultText, reactionKey,
   giveRefusal, reactionLimit, reactionRide, reactRefusal, REACTION_WINDOW, REACTIONS_PER_MINUTE, renameRefusal, reopenRefusal, sayRefusal, speakerRoleOf, slugOf, sumReactions, tallyText, USER,
@@ -893,7 +893,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
     })
   const ownerEnded = (ch: Channel, agent: AgentId, name: string): Promise<Line> => notice(ch, ownerEndedLine(ch.name, name, moderatorName()), 'owner-ended', agent)
 
-  /** The person speaks in `ch`: she is in it from then on, with no notice (a broadcast holds only its owner). Inside the lane. */
+  /** The person speaks in `ch`: she is in it from then on, with no notice (a broadcast holds only its owner). One removed was refused before this. Inside the lane. */
   async function personSpeaks(ch: Channel): Promise<void> {
     if (Object.hasOwn(ch.members, USER) || (isBroadcast(ch) && agentOwnerOf(ch) !== undefined)) return
     const done = await store.join(ch.id, USER, nameOf(USER), 'self')
@@ -2029,7 +2029,8 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
           if (input.to?.length) return fail('bad-request')
           if (input.mode !== undefined && input.mode !== 'closed' && input.mode !== 'open') return fail('bad-request')
         } else if (input.target !== undefined || input.mode !== undefined) return fail('bad-request')
-        const refusal = pollOpenRefusal(who, ch, recent.length)
+        // A being with the person's power is not bound by what the owner took from her: it opens as itself.
+        const refusal = pollOpenRefusal(personBarred(ch) ? author.id : who, ch, recent.length)
         if (refusal) return fail(refusal)
         if (isBroadcast(ch)) {
           const got = await resolveIds(ch, input.target, author.id)
@@ -2043,7 +2044,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         if (typeof kind === 'string') return fail(kind)
         const timeout = input.timeoutMs ?? POLL_TIMEOUT_DEFAULT_MS
         if (!Number.isFinite(timeout) || timeout < POLL_TIMEOUT_MIN_MS || timeout > POLL_TIMEOUT_MAX_MS) return fail('bad-request')
-        if (input.to?.some((w) => w !== USER && !isMember(ch, w))) return fail('bad-request')
+        if (input.to?.some((w) => (w === USER ? isRemoved(ch, USER) : !isMember(ch, w)))) return fail('bad-request')
         // One out of the conversation is never called: naming it is refused, and the default leaves it out.
         const outCalled = input.to?.map((w) => outOf(ch, w)).find((o) => o !== undefined)
         if (outCalled) return fail(outCalled)
@@ -2071,7 +2072,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         if (!ch) return fail('unknown-channel')
         if (ch.closed) return fail('closed')
         // Out of the conversation: it votes on nothing (and learns nothing of the poll asked about).
-        const out = outOf(ch, who)
+        const out = who === USER && isRemoved(ch, USER) ? 'removed' : outOf(ch, who)
         if (out) return fail(out)
         const p = ch.polls?.[String(input.poll)]
         if (!p) return notOpen(id, input.poll, who)
@@ -2144,8 +2145,8 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         const ch = store.get(id)
         if (!ch) return fail('unknown-channel')
         const target = agent ?? who
-        if (target === USER) return fail('bad-request')
-        if (!isAgent(target)) return fail('unknown-agent')
+        // The person enters by speaking or by owning; only one that was removed is put back by the owner.
+        if (target === USER ? !isRemoved(ch, USER) : !isAgent(target)) return fail(target === USER ? 'bad-request' : 'unknown-agent')
         // A broadcast has no members to join: each message picks whom it reaches.
         if (isBroadcast(ch)) return fail('broadcast')
         const refusal = joinRefusal(who, ch, target)
@@ -2157,6 +2158,8 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         forgetMissed(target, id)
         const line = await notice(ch, joinedLine(ch.name, nameOf(target)), 'join', target, author.id, opts)
         emitChannel(ch)
+        // Nothing is delivered to the person: the line is on her screen.
+        if (target === USER) { await fanout(ch, line, speakerOf(author)); return { ok: true as const, channel: ch, already: false, line } }
         const members = agentsOf(ch).filter((m) => m !== target).map(nameOf)
         const text = joinedNotice(ch.name, author.id === target ? undefined : author.name, members, api.delivery.routeOf(target), api.delivery.hasTools(target), nameOf(target), opts?.fromAfar === true, isBeingId(target))
         await fanout(ch, line, undefined, new Map([[target, text]]))
@@ -2185,19 +2188,19 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
       return lane(id, async () => {
         const ch = store.get(id)
         if (!ch) return fail('unknown-channel')
-        const may = moderateRefusal(who, ch) ?? personRefusal(agent)
+        const may = moderateRefusal(who, ch) ?? personRefusal(agent, ch)
         if (may) return fail(may)
         const author = authorOf(who, opts)
         const name = nameOf(agent)
-        const done = await store.remove(id, agent)
+        const done = await store.remove(id, agent, author.id)
         if (!done.ok) return done
         cancelWaiting(agent, id)
         forgetMissed(agent, id)
         const line = await notice(ch, removedLine(ch.name, name), 'remove', agent, author.id, opts)
         if (done.endedOwner) await ownerEnded(ch, agent, name)
         emitChannel(ch)
-        // The removed one is no longer a member: it gets its own notice apart from the fan-out.
-        if (!isAway(agent)) await send(agent, noticeOf(ch, removedNotice(ch.name, author.name, opts?.fromAfar === true), line.seq))
+        // The removed one is no longer a member: it gets its own notice apart from the fan-out (the person, the line).
+        if (agent !== USER && !isAway(agent)) await send(agent, noticeOf(ch, removedNotice(ch.name, author.name, opts?.fromAfar === true), line.seq))
         await fanout(ch, line)
         await settlePolls(ch)
         return { ok: true as const, channel: ch, line }
@@ -2208,7 +2211,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
       return lane(id, async () => {
         const ch = store.get(id)
         if (!ch) return fail('unknown-channel')
-        const may = moderateRefusal(who, ch) ?? personRefusal(agent)
+        const may = moderateRefusal(who, ch) ?? personRefusal(agent, ch)
         if (may) return fail(may)
         const author = authorOf(who, opts)
         const done = await store.mute(id, agent, author.id)
@@ -2216,8 +2219,8 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         if (!done.changed) return { ok: true as const, channel: ch, changed: false }
         const line = await notice(ch, mutedLine(ch.name, nameOf(agent), author.name), 'mute', agent, author.id, opts)
         emitChannel(ch)
-        // P9: the line is in the conversation for everyone; the notice goes to the one muted.
-        await tell(agent, ch, mutedNotice(ch.name, author.name, opts?.fromAfar === true), line)
+        // P9: the line is in the conversation for everyone; the notice goes to the one muted (the person has the line).
+        if (agent !== USER) await tell(agent, ch, mutedNotice(ch.name, author.name, opts?.fromAfar === true), line)
         return { ok: true as const, channel: ch, changed: true, line }
       })
     },
@@ -2254,14 +2257,14 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
       return lane(id, async () => {
         const ch = store.get(id)
         if (!ch) return fail('unknown-channel')
-        const may = moderateRefusal(who, ch) ?? personRefusal(agent)
+        const may = moderateRefusal(who, ch) ?? personRefusal(agent, ch)
         if (may) return fail(may)
         const done = await store.unmute(id, agent)
         if (!done.ok) return done
         if (!done.changed) return { ok: true as const, channel: ch, changed: false }
         const line = await notice(ch, unmutedLine(ch.name, nameOf(agent)), 'unmute', agent, authorOf(who, opts).id, opts)
         emitChannel(ch)
-        await tell(agent, ch, unmutedNotice(ch.name, opts?.fromAfar === true), line)
+        if (agent !== USER) await tell(agent, ch, unmutedNotice(ch.name, opts?.fromAfar === true), line)
         return { ok: true as const, channel: ch, changed: true, line }
       })
     },

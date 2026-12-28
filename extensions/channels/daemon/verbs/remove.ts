@@ -6,7 +6,7 @@ export const removeVerb: VerbDef = {
   beings: true,
   houseEffect: 'The agent stops hearing the room and cannot come back by itself.',
   houseTargets: ['canal', 'agent'],
-  description: 'Take a member out of a channel you own. It does not come back alone: only the owner joins it again.',
+  description: 'Take a member out of a channel you own. It does not come back alone: only the owner joins it again. The person is a member like any other, by her name or `user`: removed, she still reads the channel, and she can take the channel for herself at any time, which puts her back in with her voice.',
   help: 'Tira um membro de um canal seu.',
   input: { type: 'object', properties: { canal: CANAL_PROP, agent: AGENT_PROP }, required: ['canal', 'agent'] },
   positional: ['canal', 'agent'],

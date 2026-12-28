@@ -172,7 +172,7 @@ export function talkArgs(op: TalkOp, b: Record<string, unknown>): TalkArgs | Tal
 
 /**
  * The codes the person can get from the channels' rules for these five requests (extensions/channels/rules.ts and
- * daemon/fanout.ts; `not-member` and `muted` never apply to the moderator), each with the status it goes under: the
+ * daemon/fanout.ts; `not-member` never applies to the moderator), each with the status it goes under: the
  * channel, line or poll that is not there is 0x06, the channel's own pace (`slow-down`) is 0x07, a body the rules read as
  * malformed is 0x01, and a rule that says no is 0x09 with its code. Any other code is `failed`.
  */
@@ -208,6 +208,9 @@ export const TALK_REFUSALS = {
   desk: RES_STATUS.failed,
   'not-closed': RES_STATUS.failed,
   'not-member': RES_STATUS.failed,
+  // The owner of the channel muted or removed the person.
+  muted: RES_STATUS.failed,
+  removed: RES_STATUS.failed,
 } as const satisfies Partial<Record<ErrorCode, ResStatus>>
 export type TalkRefusalCode = keyof typeof TALK_REFUSALS
 

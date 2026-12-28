@@ -89,7 +89,7 @@ import type { ChannelStrip, EmbeddedChannel, EmbedOptions } from './embed.ts'
 import { STRIP_TEXT, stripKey, stripMore } from './strip-rules.ts'
 import { FLIP_TEXT, flipKey, flipRequest, flipStrip, isDeaf } from './flip-rules.ts'
 import {
-  agentLinkOf, applyLine, applyPage, replaceLine, trimmedHead, membersCount, membersTotal, DEFAULT_MODERATOR_NAME, emptyTimeline, foldAria, foldedTimeline, foldOf, SEES_TEXT, forYouLabel, headerOf, type ViewLine, idByName, memberAria, memberRows, mergeNewest,
+  agentLinkOf, applyLine, applyPage, replaceLine, trimmedHead, membersCount, membersTotal, barredOf, barredText, BARRED_ROW, DEFAULT_MODERATOR_NAME, emptyTimeline, foldAria, foldedTimeline, foldOf, SEES_TEXT, forYouLabel, headerOf, type ViewLine, idByName, memberAria, memberRows, mergeNewest,
   HELD_TEXT, heldSpeech, MODERATOR_ARIA, hearWarn, muteBar, lineAt, viewFile, olderCursor, readerChips, readersBySpeech, readPlace, renamedTimeline, rowShown, rowsOf, seenProbes, seenUpTo, unreadLabel, waitsLabel, type HistoryPage, type MemberRow, type MembersAnswer, type Row, type Timeline, stickAfterScroll,
 } from './view-model.ts'
 
@@ -1202,7 +1202,7 @@ export function createChannelViews(host: ChannelHost) {
         const heldKey = (a: MembersAnswer | undefined): string => (a?.members ?? []).map(m => m.pausedSince ?? '').join('|')
         const heldMoved = heldKey(this.answer) !== heldKey(members)
         // The channel changed hands: the crown of the speeches, and every gesture of who commands it, come or go at once.
-        const ownerKey = (a: MembersAnswer | undefined): string => (a ? JSON.stringify([ownerNow(a.channel), ownerIdNow(a.channel) !== undefined]) : '')
+        const ownerKey = (a: MembersAnswer | undefined): string => (a ? JSON.stringify([ownerNow(a.channel), ownerIdNow(a.channel) !== undefined, a.channel.person]) : '')
         const ownerMoved = ownerKey(this.answer) !== ownerKey(members)
         this.answer = members
         // A member's tab renamed: the lines held from before take its name now (the conversation is repainted below).
@@ -2632,21 +2632,48 @@ export function createChannelViews(host: ChannelHost) {
     private isClosed(): boolean { return this.answer?.channel.closed !== undefined }
 
     /** The person commands this channel from this view: the one answer every gesture of the owner is drawn by (ownership.ts). */
-    private commands(): boolean { return manages() && this.answer !== undefined && isHers(this.answer.channel) }
+    private commands(): boolean { return manages() && this.answer !== undefined && this.hers() }
 
     /** The channel is of another and this view manages: what it offers is to take it. */
-    private mayTake(): boolean { return manages() && this.answer !== undefined && !isHers(this.answer.channel) }
+    private mayTake(): boolean { return manages() && this.answer !== undefined && !this.hers() }
+
+    /** The channel is the person's. One that muted or removed her is not, also where the view does not know whose it is (from afar). */
+    private hers(): boolean { return this.answer !== undefined && barredOf(this.answer.channel) === undefined && isHers(this.answer.channel) }
 
     /** "Tornar-me dono deste canal": asked first, then the give of the channel to herself. */
     private async takeChannel(): Promise<void> {
       if (!this.answer || !this.mayTake()) return
       const c = this.answer.channel, owner = ownerNow(c)
-      const a = await host.ask(takeDialog({ channel: c.name, owner: owner.kind === 'agent' ? owner.name : '', closed: c.closed !== undefined })).catch(() => undefined)
+      const a = await host.ask(takeDialog({ channel: c.name, owner: owner.kind === 'agent' ? owner.name : 'Quem era dono', closed: c.closed !== undefined })).catch(() => undefined)
       if (a?.choice === 'take') void host.run(CMD.give, { channel: this.channelId, agent: GIVE_SELF })
     }
 
-    /** Nothing can be done in the conversation: the channel is closed, or the view only reads (the host's `readOnly`). */
-    private inert(): boolean { return readOnly || this.isClosed() }
+    /** Nothing can be done in the conversation: the channel is closed, the person was removed from it, or the view only reads (the host's `readOnly`). */
+    private inert(): boolean { return readOnly || this.isClosed() || barredOf(this.answer?.channel) === 'removed' }
+
+    /** Where the box would be: why she does not speak, and the way to speak. The box waits outside the page, with what she typed. */
+    private barredNote(state: 'muted' | 'removed'): HTMLElement {
+      const { channel, members } = this.answer!
+      const by = channel.person?.by, owner = ownerNow(channel)
+      const name = by === undefined ? undefined : owner.kind === 'agent' && owner.id === by ? owner.name : members.find(m => m.id === by)?.name
+      const text = barredText(state, name)
+      const held = this.composerSlot.querySelector<HTMLElement>('.ch-barred')
+      const key = `${text}${this.mayTake()}`
+      if (held?.dataset.key === key) return held
+      const note = el('div', 'ch-barred')
+      note.dataset.key = key
+      note.setAttribute('role', 'status')
+      note.append(glyph(state === 'muted' ? 'speaker-slash' : 'eye'), el('span', 'ch-barred-t', text))
+      if (this.mayTake()) {
+        const take = el('button', 'ch-btn ch-barred-take', PANE_TEXT.take)
+        take.type = 'button'
+        take.prepend(glyph('crown-simple'))
+        take.setAttribute('aria-haspopup', 'dialog')
+        take.addEventListener('click', () => { void this.takeChannel() })
+        note.append(take)
+      }
+      return note
+    }
 
     /**
      * An open channel that is known to have nobody in it. A view that only reads never says so: its empty state is the way to
@@ -3065,7 +3092,7 @@ export function createChannelViews(host: ChannelHost) {
       }
       const sub = el('span', 'ch-sub')
       // A broadcast has no members: it counts the agents its messages reached.
-      const count = this.isBroadcast() ? agentsCount(reachedAgents(this.timeline.lines)) : membersCount(this.answer.members.length)
+      const count = this.isBroadcast() ? agentsCount(reachedAgents(this.timeline.lines)) : membersCount(this.answer.members.length, this.answer.channel)
       if (this.columned()) sub.append(`${count} · dono: `)
       else {
         // The count opens the members' box over the conversation ("Membros de #canal"), from which agents are also called.
@@ -3399,6 +3426,12 @@ export function createChannelViews(host: ChannelHost) {
         this.mountControls()
       }
       if (!this.answer) return
+      const barred = barredOf(this.answer.channel)
+      if (barred) {
+        const note = this.barredNote(barred)
+        if (this.composerSlot.firstChild !== note) this.composerSlot.replaceChildren(note)
+        return
+      }
       // While a reserved conversation lasts the box addresses only who hears it (the others get nothing anyway).
       const reserved = this.answer.channel.reserved
       const talkable = reserved ? this.answer.members.filter(m => reserved.heard.includes(m.id)) : this.answer.members
@@ -5635,7 +5668,7 @@ export function createChannelViews(host: ChannelHost) {
       side.classList.toggle('ch-selmode', this.batchMode)
       const findFocused = held?.classList.contains('ch-mfind-q') === true
       const caret = findFocused ? (held as HTMLInputElement).selectionStart : null
-      side.append(this.membersHead(rows.map(r => r.id), selectable, membersTotal(rows.length)))
+      side.append(this.membersHead(rows.map(r => r.id), selectable, membersTotal(rows.length, this.answer.channel)))
       const find = rows.length > MANY_MEMBERS ? this.membersFind() : undefined
       if (find) side.append(find); else this.memberQuery = ''
       // The list proper: the heading above it is not one of its items. "Você" comes first, as in the tab's order of the people.
@@ -5645,15 +5678,22 @@ export function createChannelViews(host: ChannelHost) {
       side.append(list)
       const me = el('div', 'ch-mrow ch-me')
       me.setAttribute('role', 'listitem')
-      const hers = isHers(this.answer.channel)
-      me.setAttribute('aria-label', hers ? `${MODERATOR_ARIA}, dono` : MODERATOR_ARIA)
+      const hers = this.hers()
+      const barred = barredOf(this.answer.channel)
+      me.setAttribute('aria-label', barred ? BARRED_ROW[barred].aria : hers ? `${MODERATOR_ARIA}, dono` : MODERATOR_ARIA)
       const meL1 = el('div', 'ch-l1')
       const meEm = el('span', 'ch-em me')
       meEm.append(glyph('user'))
-      meEm.title = 'lê tudo, fala em qualquer canal'
+      meEm.title = barred ? `lê tudo, ${BARRED_ROW[barred].chip}` : 'lê tudo, fala em qualquer canal'
       askMe()
       meL1.append(meEm, this.agentName(USER, 'ch-author', 'Você', true, personRef), ...this.userTagEl(personRef, true, 'Você'))
       if (hers) { const nrole = el('span', 'ch-nrole'); nrole.append(el('span', 'ch-role', 'dono')); meL1.append(nrole) }
+      if (barred) {
+        const nrole = el('span', 'ch-nrole'), chip = el('span', 'ch-role mute ch-muted-chip')
+        chip.append(glyph(barred === 'muted' ? 'speaker-slash' : 'eye'), BARRED_ROW[barred].chip)
+        nrole.append(chip)
+        meL1.append(nrole)
+      }
       if (host.users) {
         const sees = el('span', 'ch-dot')
         sees.dataset.tone = 'on'

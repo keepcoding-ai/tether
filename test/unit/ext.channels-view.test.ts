@@ -6,7 +6,7 @@ import type { Line } from '../../extensions/channels/rules.ts'
 import type { ChannelSummary, MemberInfo } from '../../extensions/channels/daemon/requests.ts'
 import { channelIdOfPane, channelPaneId, manifest } from '../../extensions/channels/manifest.ts'
 import {
-  HELD_TEXT, heldSpeech, agentLinkOf, applyLine, applyPage, emptyTimeline, FOLD_MARKS, foldAria, foldOf, headerOf, idByName, isNearBottom, memberAria, memberRows, mergeNewest, muteBar, nameYou, olderCursor, rowsOf, dayLabel, NO_DESK_WAIT_HINT, WAIT_HINT,
+  HELD_TEXT, heldSpeech, agentLinkOf, applyLine, barredText, applyPage, emptyTimeline, FOLD_MARKS, foldAria, foldOf, headerOf, idByName, isNearBottom, memberAria, memberRows, mergeNewest, muteBar, nameYou, olderCursor, rowsOf, dayLabel, NO_DESK_WAIT_HINT, WAIT_HINT,
   type MembersAnswer, type SayRow, rowShown, seenProbes, seenUpTo,
 } from '../../extensions/channels/renderer/view-model.ts'
 
@@ -193,6 +193,14 @@ test('members: the emblem the reader gives rides on the row; a member without on
 test('header: a broadcast shows the `!` of its tab, never the `#`', () => {
   assert.equal(headerOf(answer({ channel: summary({ kind: 'broadcast', name: 'todos' }) })).title, '!todos')
   assert.equal(headerOf(answer({ channel: summary({ name: 'todos' }) })).title, '#todos')
+})
+
+test('the person counts where she is in the channel, and the place of the box says who took her voice or her place', () => {
+  const sub = (person?: ChannelSummary['person']): string => headerOf(answer({ channel: summary(person ? { person } : {}) })).sub.split(' · ')[0]!
+  assert.deepEqual([sub(), sub({ state: 'muted' }), sub({ state: 'removed' }), sub({ state: 'out' })], ['4 membros', '4 membros', '3 membros', '3 membros'])
+  assert.equal(barredText('muted', 'Atrium'), 'Atrium silenciou você neste canal.')
+  assert.equal(barredText('removed', 'Atrium'), 'Atrium tirou você deste canal. Você ainda pode ler.')
+  assert.equal(barredText('removed', undefined), 'Tiraram você deste canal. Você ainda pode ler.')
 })
 
 test('header: title with #, count, owner, closed; the person owns: "Você"', () => {

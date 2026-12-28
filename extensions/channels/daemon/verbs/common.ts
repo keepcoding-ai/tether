@@ -201,8 +201,8 @@ export function resolveAgent(deps: VerbDeps, caller: VerbCaller, ref: string): A
 const isPersonsName = (deps: VerbDeps, ref: string): boolean => ref === deps.channels.nameOf(USER) || ['usuário', 'usuario'].includes(ref.toLowerCase())
 
 /**
- * Who `ref` names, for a gesture on who is in the channel: the person by her id, or by her name when no agent has it (what is not
- * done to her the fan-out refuses, `person`), else an agent.
+ * Who `ref` names, for a gesture on who is in the channel: the person by her id, or by her name when no agent has it (where it
+ * may not be done to her the fan-out refuses, `person`), else an agent.
  */
 export function resolveMember(deps: VerbDeps, caller: VerbCaller, ch: Channel, ref: string): Who {
   if (ref === USER || seatById(deps.api, ref) === USER) return USER
@@ -246,7 +246,7 @@ const REFUSALS: Record<Refusal, string> = {
   'bad-name': 'nome de canal: letras minúsculas, números e hífens, de 1 a 40 caracteres',
   exists: 'o canal já existe',
   'not-member': 'o agente não está no canal',
-  person: 'é a pessoa: ninguém a cala, tira ou põe fora da conversa',
+  person: 'é a pessoa: ninguém a põe fora da conversa, e no canal de que ela é dona ninguém a cala nem tira',
   closed: 'o canal está encerrado',
   muted: 'você está calado neste canal',
   quiet: 'o canal está calado; fale com a pessoa ou espere ela reabrir',

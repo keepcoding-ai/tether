@@ -115,6 +115,8 @@ export const TALK_ERROR_CODES = [
   'secret-file', 'too-many', 'unknown-file', 'copy-failed',
   // Managing a channel (RR5, fio-spec 18; src/remote/talk.ts TALK_REFUSALS).
   'unknown-agent', 'name-taken', 'bad-name', 'exists', 'desk', 'not-closed', 'not-member',
+  // The owner of the channel muted or removed the person.
+  'muted', 'removed',
 ] as const
 /**
  * The refusals of a management act (RR5 5.2), by tetherd's own error codes (src/daemon/protocol.ts ErrorCode): an id that
@@ -551,7 +553,8 @@ export interface PollOutcome {
 }
 export interface PagePollState { seq: number; open?: PollOpen; result?: PollOutcome; closedAt?: string }
 export interface ChannelPage {
-  channel: { id: string; name: string; title: string; closed?: true }
+  /** `person`: where she stands there (extensions/channels/daemon/requests.ts PersonState); absent, a member with her voice. */
+  channel: { id: string; name: string; title: string; closed?: true; person?: { state: (typeof PERSON_STATES)[number]; by?: string } }
   lines: PageLine[]
   reactions: PageReactions[]
   polls: PagePollState[]
@@ -581,6 +584,7 @@ export interface PageSource {
 /** Characters of the id of a user (extensions and beings declare at most this). */
 export const USER_ID_MAX = 80
 const USER_TYPES = ['human', 'soul', 'agent'] as const
+const PERSON_STATES = ['out', 'muted', 'removed'] as const
 function userRef(type: unknown, id: unknown): Partial<UserRef> {
   const t = oneOf(type, USER_TYPES)
   const userId = line(id, USER_ID_MAX)
@@ -674,9 +678,11 @@ function pagePollState(v: unknown): PagePollState | undefined {
 export function channelsPage(s: PageSource): ChannelPage {
   const a = rec(s.answer)
   const ch = rec(a.channel)
+  const her = rec(ch.person)
+  const state = oneOf(her.state, PERSON_STATES)
   const channel = opt<ChannelPage['channel']>(
     { id: typeof ch.id === 'string' && ID_RE.test(ch.id) ? ch.id : '', name: name64(ch.name), title: label(ch.title, 256, s.home) },
-    { closed: ch.closed ? true : undefined },
+    { closed: ch.closed ? true : undefined, person: state ? { state, ...(whoOf(her.by) ? { by: whoOf(her.by) } : {}) } : undefined },
   )
   const seenIds = new Set<string>()
   const allMembers = arr(a.members, 4096).flatMap((m0): PageMember[] => {

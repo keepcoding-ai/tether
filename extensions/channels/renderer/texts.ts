@@ -75,7 +75,7 @@ export function channelDetail(c: ChannelSummary): string {
   if (c.closed) parts.push('encerrado · só leitura')
   else if (c.desk !== undefined) parts.push('canal da mesa')
   // A closed channel keeps no members: the count would read "0".
-  if (!c.closed) parts.push(membersCount(c.members), `dono: ${ownerName(c)}`)
+  if (!c.closed) parts.push(membersCount(c.members, c), `dono: ${ownerName(c)}`)
   return parts.join(' · ')
 }
 
@@ -495,7 +495,8 @@ const REFUSALS: Record<string, string> = {
   'name-taken': 'Já há um canal aberto com esse nome.',
   'bad-name': 'Use letras minúsculas, números e hífen (1 a 40), começando e terminando com letra ou número.',
   'not-member': 'Esse agente não está no canal.',
-  person: 'A pessoa está em todo canal: ninguém a cala, tira ou põe fora da conversa.',
+  person: 'Este canal é da pessoa: nele ninguém a cala nem tira.',
+  muted: 'O dono silenciou você neste canal.',
   'no-daemon': 'O tetherd não respondeu.',
 }
 
@@ -771,7 +772,7 @@ export function channelMenu(c: ChannelSummary, answer: MembersAnswer | undefined
   const muted = members.filter(silent).length
   const closed = c.closed !== undefined
   const desk = c.desk !== undefined
-  const info = [`Dono: ${ownerName(c)}`, membersCount(count), ...(muted > 0 ? [muted === 1 ? '1 calado' : `${muted} calados`] : [])].join(' · ')
+  const info = [`Dono: ${ownerName(c)}`, membersCount(count, c), ...(muted > 0 ? [muted === 1 ? '1 calado' : `${muted} calados`] : [])].join(' · ')
   const kind = desk ? `canal da mesa · segue a mesa: encerra e reabre com o dono dela${closed ? ' · encerrado' : ''}` : closed ? 'encerrado' : undefined
   const nobody = count === 0
   const hers = isHers(c)

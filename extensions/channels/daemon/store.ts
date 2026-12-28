@@ -119,8 +119,8 @@ export interface ChannelStore {
   join(id: ChannelId, agent: AgentId, name: string, by: Member['by']): Promise<Done<{ channel: Channel; already: boolean }>>
   /** `endedOwner`: the agent was the agent owner and gave the channel up (why 'left'). */
   leave(id: ChannelId, agent: AgentId): Promise<Done<{ channel: Channel; endedOwner: boolean }>>
-  /** Like leave, and the agent goes to `removed` (why 'removed'). */
-  remove(id: ChannelId, agent: AgentId): Promise<Done<{ channel: Channel; endedOwner: boolean }>>
+  /** Like leave, and the agent goes to `removed` (why 'removed'). `by`: who did it, kept only of the person. */
+  remove(id: ChannelId, agent: Who, by?: Who): Promise<Done<{ channel: Channel; endedOwner: boolean }>>
   /** The pane was forgotten: leaves every channel it is in (why 'forgotten'), one index write. */
   forget(agent: AgentId): Promise<Array<{ channel: Channel; endedOwner: boolean }>>
   /**
@@ -352,6 +352,20 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
     indexAdd(USER, ch.id)
   }
 
+  const unremove = (ch: Channel, agent: Who): void => {
+    if (agent === USER) delete ch.personRemovedBy
+    if (!ch.removed?.includes(agent)) return
+    ch.removed = ch.removed.filter((a) => a !== agent)
+    if (ch.removed.length === 0) delete ch.removed
+  }
+
+  /** `ch` is the person's from now on: she is in it, with her voice, whatever its last owner took from her. */
+  const personOwns = (ch: Channel, by: Member['by'], since: string): void => {
+    unremove(ch, USER)
+    if (Object.hasOwn(ch.members, USER)) delete ch.members[USER]!.muted
+    personEnters(ch, by, since)
+  }
+
   let personPending = false
   const text = await io.tryReadText(indexPath)
   if (text !== undefined) {
@@ -370,7 +384,7 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
       if (parsed.person !== true) {
         personPending = true
         // A broadcast holds only its owner.
-        for (const ch of channels.values()) if (ch.kind !== 'broadcast' || ownerOf(ch).kind === 'user') personEnters(ch, ch.desk !== undefined ? 'desk' : 'self', ch.createdAt)
+        for (const ch of channels.values()) if (!ch.removed?.includes(USER) && (ch.kind !== 'broadcast' || ownerOf(ch).kind === 'user')) personEnters(ch, ch.desk !== undefined ? 'desk' : 'self', ch.createdAt)
       }
     } else {
       // Never silently drop the channels: the unreadable file is kept beside, and the store starts empty.
@@ -652,7 +666,7 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
     indexDrop(agent, ch.id)
     if (ended) {
       ch.ownerEnded = { at: stamp(), name, why }
-      personEnters(ch, 'self', ch.ownerEnded.at)
+      personOwns(ch, 'self', ch.ownerEnded.at)
     }
     return ended
   }
@@ -722,10 +736,7 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
       indexAdd(agent, id)
       // During a reserved conversation one who joins is not of its `heard`: it hears nothing until it ends, and who hears is the same.
       if (hears(ch, agent)) bump(ch)
-      if (ch.removed?.includes(agent)) {
-        ch.removed = ch.removed.filter((a) => a !== agent)
-        if (ch.removed.length === 0) delete ch.removed
-      }
+      unremove(ch, agent)
       await persist()
       return { ok: true, channel: ch, already: false }
     },
@@ -742,7 +753,7 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
       return { ok: true, channel: ch, endedOwner }
     },
 
-    async remove(id, agent) {
+    async remove(id, agent, by) {
       const ch = need(id)
       if (!ch) return failure('unknown-channel')
       if (!Object.hasOwn(ch.members, agent)) return failure('not-member')
@@ -750,6 +761,7 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
       if (!Object.hasOwn(ch.members, agent)) return failure('not-member')
       const endedOwner = drop(ch, agent, 'removed')
       ch.removed = [...(ch.removed ?? []).filter((a) => a !== agent), agent]
+      if (agent === USER && by !== undefined) ch.personRemovedBy = by
       await persist()
       await dropProps(id, agent)
       return { ok: true, channel: ch, endedOwner }
@@ -788,8 +800,7 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
       const ch = need(id)
       if (!ch) return failure('unknown-channel')
       if (!ch.removed?.includes(agent)) return { ok: true, channel: ch, changed: false }
-      ch.removed = ch.removed.filter((a) => a !== agent)
-      if (ch.removed.length === 0) delete ch.removed
+      unremove(ch, agent)
       await persist()
       return { ok: true, channel: ch, changed: true }
     },
@@ -1035,7 +1046,7 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
       if (!ch) return failure('unknown-channel')
       ch.owner = owner
       delete ch.ownerEnded
-      if (owner.kind === 'user') personEnters(ch, by, stamp())
+      if (owner.kind === 'user') personOwns(ch, by, stamp())
       await persist()
       return { ok: true, channel: ch }
     },

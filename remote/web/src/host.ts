@@ -17,7 +17,7 @@ import { bindChosenHue, hueOf } from '../../../app/renderer/agent-hue.ts'
 import type { ContextMenuEntry, PaneEmblem } from '../../../app/renderer/ext-api.ts'
 import { HUE_NAMES } from '../../../app/shared/palette.ts'
 import type { PaneStateFacts } from '../../../app/shared/pane-state.ts'
-import type { ChannelSummary, MemberInfo, MessageReactions, PollState } from '../../../extensions/channels/daemon/requests.ts'
+import type { ChannelSummary, MemberInfo, MessageReactions, PersonState, PollState } from '../../../extensions/channels/daemon/requests.ts'
 import type { ChannelMarks } from '../../../extensions/channels/mark-board.ts'
 import type { Line } from '../../../extensions/channels/rules.ts'
 import type { EmbeddedChannel, EmbedOptions } from '../../../extensions/channels/renderer/embed.ts'
@@ -80,7 +80,7 @@ export interface PageLine {
 
 /** `channels.page`. `before`: the cursor of the page before this one (absent: the channel starts here). */
 export interface PageAnswer {
-  channel: { id: string; name: string; title: string; closed?: true }
+  channel: { id: string; name: string; title: string; closed?: true; person?: PersonState }
   lines: PageLine[]
   reactions: MessageReactions[]
   polls: PollState[]
@@ -161,6 +161,8 @@ export class RemoteHouse {
   private moderator = ''
   /** Who is in each channel, from its last page read (the members are the channel's, not the page's). */
   private readonly pageMembers = new Map<string, RemoteMember[]>()
+  /** Where the person stands in each channel, from its last page read: absent, a member with her voice (or an old house). */
+  private readonly persons = new Map<string, PersonState>()
   /** The house says who the users are: one that never did is not asked for a card (it does not know the request). */
   private saysUsers = false
   /** The newest page of each channel being read now. */
@@ -356,6 +358,7 @@ export class RemoteHouse {
     this.marksVersion++
     this.marksLoaded = false
     this.pageMembers.clear()
+    this.persons.clear()
     this.moderator = ''
     this.notify()
   }
@@ -388,6 +391,7 @@ export class RemoteHouse {
         // The agents alone from here on: every count and gesture of the screen is of them, and it draws "Você" by itself.
         const a = { ...whole, members: whole.members.filter(m => m.id !== 'user') }
         this.pageMembers.set(channel, a.members)
+        if (a.channel.person) this.persons.set(channel, a.channel.person); else this.persons.delete(channel)
         if (a.moderator.name) this.moderator = a.moderator.name
         return a
       },
@@ -411,6 +415,8 @@ export class RemoteHouse {
   card(user?: string): Promise<UserCard> {
     return this.saysUsers && this.source.card ? this.source.card(user) : Promise.reject(new SourceRefused('failed'))
   }
+
+  personIn(channel: string): PersonState | undefined { return this.persons.get(channel) }
 
   async members(channel: string): Promise<readonly RemoteMember[]> {
     const reading = this.newest.get(channel)
@@ -535,8 +541,10 @@ const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is
 export function remoteChannelHost(house: RemoteHouse, acts: RemoteActs, talk?: RemoteTalk, files: RemoteFiles = remoteFiles(house), afar?: ChannelAfarHost): ChannelHost {
   const summaryOf = (channelId: string, from?: PageAnswer['channel']): ChannelSummary => {
     const known = house.input().channels.find(c => c.id === channelId)
-    if (known) return known
+    const person = house.personIn(channelId)
+    if (known) return person ? { ...known, person } : known
     return {
+      ...(person ? { person } : {}),
       id: channelId, name: from?.name ?? channelId, title: from?.title ?? '', owner: { kind: 'user' }, members: 0, seenByUser: 0, createdAt: '',
       ...(from?.closed ? { closed: { at: '', by: '' } } : {}),
     }
