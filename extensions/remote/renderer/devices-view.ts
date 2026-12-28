@@ -407,7 +407,9 @@ export class DevicesView {
     const address = el('span', 'rr-way-tr rr-web-url', url)
     address.title = url
     address.dataset.role = 'web-url'
-    row.append(address, button('web-open', 'Abrir ↗', 'Abre o app web no navegador deste computador'), iconButton('web-copy', 'copy', 'Copiar endereço'))
+    const acts = el('div', 'rr-web-acts')
+    acts.append(button('web-open', 'Abrir ↗', 'Abre o app web no navegador deste computador'), iconButton('web-copy', 'copy', 'Copiar endereço'))
+    row.append(address, acts)
     if (this.webCopied) {
       const said = el('span', 'rr-web-said', 'Endereço copiado.')
       said.setAttribute('role', 'status')

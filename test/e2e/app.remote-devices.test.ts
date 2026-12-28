@@ -427,6 +427,8 @@ test('remote devices: icon, Aparelhos, pairing with the six digits typed, revoke
     await until('the icon says off', async () => (await icon()).kind === 'off')
     assert.deepEqual([(await snap()).kind, (await snap()).head, (await snap()).text], ['off', 'Acesso pelo celular desligado', 'Seu aparelho continua pareado e volta sozinho quando você ligar.'])
     assert.equal((await ext(cli, 'remote.status')).on, false)
+    // The buttons stay disabled until the status is read again after "off", and `acts` lists only the enabled ones.
+    await until('the buttons of the off state', async () => (await snap()).acts.join() === 'on-again,server-edit')
     assert.deepEqual((await snap()).acts, ['on-again', 'server-edit'])
     await shot('desligada-1440')
     await btn('on-again').click()
