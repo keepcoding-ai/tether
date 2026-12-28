@@ -536,9 +536,9 @@ async function phoneSteps({ channel, slot }: Room): Promise<void> {
 
     await toList()
     await enter()
-    // She is not in yet: the box is there, and speaking is how she comes in.
+    // She never spoke there: the box is there and she already counts, as in the list; speaking is how she comes in.
     await box.waitFor()
-    await counts(1)
+    await counts(2)
     await ownedBy(SOUL.name)
     await say(TALK.first)
     await counts(2)
