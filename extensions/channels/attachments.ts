@@ -24,7 +24,12 @@ export const FILE_NAME_MAX = 120
 export const ANEXOS_LINE = 'anexos:'
 
 /** A file a speech carries, as `say` asks it: where it is now and, optionally, the name it goes by (a pasted print's generated name). */
-export interface FileSource { path: string; name?: string }
+export interface FileSource {
+  path: string
+  name?: string
+  /** The content itself, handed over by who attaches it: nothing is read from disk, and `path` is only the name. */
+  bytes?: Uint8Array
+}
 
 /** Why a file did not go into a speech. */
 export type FileRefusal = 'secret-file' | 'too-large' | 'is-folder' | 'not-found' | 'too-many' | 'copy-failed' | 'out-of-reach'

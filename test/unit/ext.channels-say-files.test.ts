@@ -7,9 +7,9 @@ import assert from 'node:assert/strict'
 import { existsSync, linkSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { after, before, describe, test } from 'node:test'
-import { ATTACH_MAX_PER_SAY } from '../../extensions/channels/attachments.ts'
+import { ATTACH_MAX_BYTES, ATTACH_MAX_PER_SAY } from '../../extensions/channels/attachments.ts'
 import { createChannels, type Channels, type ChannelsApi } from '../../extensions/channels/daemon/fanout.ts'
-import { REMOTE_UPLOAD_DIR } from '../../extensions/channels/daemon/files.ts'
+import { parseUploads, REMOTE_UPLOAD_DIR, storeFiles } from '../../extensions/channels/daemon/files.ts'
 import { registerChannelRequests } from '../../extensions/channels/daemon/requests.ts'
 import { openStore } from '../../extensions/channels/daemon/store.ts'
 import { UPLOAD_DIR } from '../../src/remoted/files.ts'
@@ -113,6 +113,28 @@ describe('say with files: the agent road', () => {
     assert.ok((await ch.close(USER, id)).ok)
     const closed = await errorOf(id, { text: 'x', files: [join(src, 'grafico.png')] })
     assert.equal(closed.code, 'closed')
+  })
+
+  test('uploads: the bytes go straight into the folder; a bad one takes nothing; a pane is refused', async () => {
+    const b64 = (s: string): string => Buffer.from(s).toString('base64')
+    const good = parseUploads([{ name: 'nota.txt', base64: b64('olá') }])
+    assert.ok(good.ok)
+    const dir = join(home, 'subidos')
+    const stored = await storeFiles(dir, good.files)
+    assert.ok(stored.ok)
+    assert.equal(readFileSync(join(dir, 'nota.txt'), 'utf8'), 'olá')
+    const refused = (name: string, base64 = b64('x')): string => {
+      const r = parseUploads([{ name: 'ok.txt', base64: b64('x') }, { name, base64 }])
+      return r.ok ? 'ok' : r.error
+    }
+    for (const name of ['', '..', 'a/b.txt', 'a\\b.txt', 'a\nb', 'con.txt']) assert.equal(refused(name), 'bad-request', JSON.stringify(name))
+    for (const name of ['.env', 'chave.pem.']) assert.equal(refused(name), 'secret-file', name)
+    assert.equal(refused('a.txt', 'não é base64!!!!'), 'bad-request')
+    assert.equal(refused('a.bin', 'A'.repeat(Math.ceil((ATTACH_MAX_BYTES + 3) / 3) * 4)), 'too-large')
+    const made = await ch.create(USER, { name: 'subidos-de-guia' })
+    assert.ok(made.ok)
+    const pane = await errorOf(made.channel.id, { uploads: [{ name: 'a.txt', base64: b64('x') }] })
+    assert.match(pane.message, /só para um ser/)
   })
 
   test('the verb offers `files`, the instructions say how to attach and where the arrivals are', () => {
