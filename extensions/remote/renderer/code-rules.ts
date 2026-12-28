@@ -80,7 +80,7 @@ export const CODE_STEPS: readonly string[] = [
   'Escolha ler um QR code e aponte a câmera para este.',
   'Digite aqui os 6 números que o app mostrar na entrada Tether.',
 ]
-export const KEY_WARNING = 'Este QR é a chave e aparece só desta vez. Não tire foto e não envie a ninguém.'
+export const KEY_WARNING = 'Este QR é a chave e aparece só desta vez. Não compartilhe a tela, não tire foto e não envie a ninguém.'
 
 /** What confirming changes for who is there already. */
 export function confirmNote(s: ScreenStatus | undefined): string | undefined {

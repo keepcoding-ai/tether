@@ -34,7 +34,9 @@ function drawKey(canvas: HTMLCanvasElement, uri: string): void {
   const m = encodeQr(uri, { level: 'M' })
   const side = m.size + 8
   canvas.width = canvas.height = side * MODULE_PX
-  const ctx = canvas.getContext('2d')
+  // Kept in memory, not on the graphics card: a card that drops what it holds would leave an empty square, and the key is
+  // no longer here to be drawn again.
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })
   if (!ctx) throw new Error('Não consegui desenhar o QR.')
   // Both colours are drawn, from the theme of now: changing it with the sheet open cannot make the QR unreadable.
   const look = getComputedStyle(canvas)
@@ -165,6 +167,8 @@ export class CodeView {
       canvas.setAttribute('aria-label', 'QR da chave: leia com o app autenticador')
       // In the page before it is drawn: the colours are the theme's.
       this.sheet.append(canvas)
+      // Before the key is asked for: with no protection there is no QR.
+      await this.p.host.shield(true)
       const made = await this.p.host.request<{ uri: string; expiresAt: number }>('code.new')
       drawKey(canvas, made.uri)
       this.forget()
@@ -172,6 +176,7 @@ export class CodeView {
     } catch (e) { failed = this.p.errText(e) }
     this.busy = false
     if (failed !== undefined) {
+      if (!this.making || this.making.over) this.unshield()
       if (this.making) { this.making.error = failed; this.paintSheet() } else { this.sheet.replaceChildren(); this.error = failed }
       this.repaint()
       return
@@ -198,10 +203,13 @@ export class CodeView {
   /** The key leaves the screen. */
   private forget(): void { if (this.making) this.making.canvas.width = this.making.canvas.height = 0 }
 
+  private unshield(): void { void this.p.host.shield(false).catch(() => undefined) }
+
   private shut(): void {
     clearInterval(this.clock)
     this.forget()
     const was = this.making !== undefined
+    if (was) this.unshield()
     this.making = undefined
     this.sheet.hidden = true
     this.sheet.replaceChildren()
@@ -222,6 +230,7 @@ export class CodeView {
     if (!m) return
     clearInterval(this.clock)
     this.forget()
+    this.unshield()
     m.over = true
     this.paintSheet()
     this.sheet.querySelector<HTMLElement>('[data-rr="code-again"]')?.focus({ preventScroll: true })

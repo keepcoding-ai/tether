@@ -139,6 +139,7 @@ function screen(s: ScreenStatus, answers: Record<string, (a: any) => unknown> = 
   }
   h.view = new Devices({
     status: () => h.status, now: () => h.now, refresh: async () => {}, webUrl: () => undefined, openExternal() {}, runCommand() {}, pairTickMs: 1e6,
+    shield: async () => {},
     copy: (t: string) => { copied.push(t) },
     request: async (name: string, a: unknown) => { calls.push([name, a]); return answers[name]?.(a) },
   })

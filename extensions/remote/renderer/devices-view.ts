@@ -31,6 +31,8 @@ export interface DevicesHost {
   webUrl(): string | undefined
   /** Opens an address in the machine's default browser. */
   openExternal(url: string): void
+  /** The window out of every screen capture and share (true), or back in them. */
+  shield(on: boolean): Promise<void>
   copy(text: string): void
   /** Runs a command of the app by id (the tetherd's restart asks before it ends the agents). */
   runCommand(id: string): void

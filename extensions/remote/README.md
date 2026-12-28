@@ -20,7 +20,8 @@ O contrato da liberação da edição está em [docs/remote/liberar-edicao.md](.
 
 **A chave do código aparece uma vez.** O `uri` de `code.new` é a chave. Ele vive numa variável de uma função, vira pixels num
 canvas e acaba ali: nada de atributo (um `path` de SVG a guardaria na página), estado, log ou área de transferência. O canvas
-é esvaziado ao fechar a folha, ao confirmar e quando o prazo acaba.
+é esvaziado ao fechar a folha, ao confirmar e quando o prazo acaba. Enquanto o QR está na tela, a janela fica fora de capturas
+e de compartilhamentos (`main.ts`, `shield`); sem essa proteção, o QR não aparece.
 
 **Os jeitos de cada aparelho** ("Como libera a edição", no "⋯"): duas chaves e uma frase que diz no que dá: escreve, só lê ou
 está trancado (`standing`, em `code-rules.ts`). Ligar ou desligar um jeito pergunta antes quando o aparelho deixa de
