@@ -224,7 +224,7 @@ describe('for-agents: a being owns desks and opens panes in them', () => {
     await addSlot('pp1', 'shell', 'p1')
     const box = await caio.opensBox()
     const give = () => app.request({ t: 'ext-request', ext: 'for-agents', name: 'give', args: { kind: 'pane', id: 'pp1', to: bia.slotId }, call: box.call })
-    await give('T2')
+    await give()
     assert.equal(forAgents.store.paneFacts('pp1').owner?.givenBy, caio.id)
     await box.settle()
     await assert.rejects(give(), { code: 'door-denied' })
