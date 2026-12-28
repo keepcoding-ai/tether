@@ -8,7 +8,7 @@ import type { IDockviewPanel } from 'dockview-core'
 import type { ContextMenuEntry, FilePane, TetherUi, PaneType } from '../../app/renderer/ext-api.ts'
 import { isAfar } from '../../app/renderer/afar.ts'
 import type { Target } from '../../app/renderer/create.ts'
-import { NotePanel, type NoteHost, type NoteIo } from '../../app/renderer/note-panel.ts'
+import { NotePanel, type NoteHost } from '../../app/renderer/note-panel.ts'
 import { noteTab, previewTab } from '../../app/renderer/note-tab.ts'
 import { paneCwdOfNote } from '../../app/renderer/note-rules.ts'
 import { PreviewPanel, type PreviewHost } from '../../app/renderer/preview-panel.ts'
@@ -23,30 +23,36 @@ import { isHtmlPath, isImagePath, isPdfPath, isPreviewablePath, isSvgPath, newPr
 import { stripTether } from '../../app/shared/tether-folder.ts'
 import { cleanNoteName, isCodeMode, isModeSwitcherPlace, isNoteMode, isNoteOutlineShape, isNoteOutlineSide, isNoteRichFont, isNoteRichWidth, languageChoices, newNotePanelId, NOTE_COMPONENT, NOTE_TAB, noteDirOf, noteTitle, rebasePath, withNote, type CodeMode, type ModeSwitcherPlace, type NoteMode, type NoteOutlineShape, type NoteOutlineSide, type NoteRichFont, type NoteRichWidth } from '../../app/shared/notes.ts'
 import { NOTE_PREF_DEFAULTS, NOTE_PREFS, type NotePrefId, type NotePrefs } from '../../app/shared/note-prefs.ts'
+import { shownFile } from '../../app/shared/afar-file.ts'
 import type { IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import { withInput } from '../command-input.ts'
 import { noteActs } from './agent-acts.ts'
+import { manifest } from './manifest.ts'
 import { noteConflictChoice } from './conflict-choice.ts'
-import { noteConflictSituation, noteGitignoreSituation, noteSaveAsFailedSituation } from './situations.ts'
+import { afarFiles, keepOnLeaving, pcFiles } from './files.ts'
+import { noteConflictSituation, noteGitignoreSituation, noteSaveAsFailedSituation, noteTextLostSituation } from './situations.ts'
 import { htmlPreviewLayout, imagePreviewLayout, mdPreviewLayout, noteLayout, previewPaneOptions } from './layouts.ts'
 import type { NoteChannels } from './ipc.ts'
 
-export { manifest } from './manifest.ts'
+export { manifest }
 
 export function activate(ui: TetherUi): IDisposable[] {
   const subs: IDisposable[] = []
   const ipc = ui.ipc<NoteChannels>()
-  const io: NoteIo = {
-    read: path => ipc.invoke('read', path),
-    // A save the disk took tells tetherd, which tells the panes of that file from afar (items.changed; extensions/note/daemon.ts).
-    write: (path, text) => ipc.invoke('write', path, text).then(r => {
-      if (r.ok) ui.daemon.request('saved', { path }).catch(() => { /* tetherd away or the daemon half off: nothing to tell */ })
-      return r
-    }),
-    flush: (path, text) => ipc.send('flush', path, text),
-    watch: path => ipc.send('watch', path),
-    unwatch: path => ipc.send('unwatch', path),
-  }
+  /** Away from the PC: the files are reached by their panes (files.ts), and what needs a path of the PC is out of the menus and the commands. */
+  const afar = isAfar()
+  const files = afar ? afarFiles({
+    daemon: ui.daemon,
+    lost: (address, text, why) => { void ui.dialogs.ask(noteTextLostSituation(shownFile(address), why)).then(a => { if (a.choice === 'copy') return ui.shell.writeClipboard(text) }) },
+    onSeen: seen => {
+      const heard = (): void => { if (!document.hidden) seen() }
+      document.addEventListener('visibilitychange', heard)
+      return { dispose: () => document.removeEventListener('visibilitychange', heard) }
+    },
+  }) : pcFiles(ipc, ui.daemon)
+  const io = files.io
+  /** Rows of a menu, when they apply: the ones that need a path do not afar. */
+  const rowsIf = (on: boolean, rows: ContextMenuEntry[]): ContextMenuEntry[] => (on ? rows : [])
 
   /** The note panes: no slot behind them, a file each. */
   const notes = new Map<string, NotePanel>()
@@ -297,6 +303,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     },
     activate: panel => { const p = ui.panes.find(panel.id); if (p && !p.api.isGroupActive) p.api.setActive() },
     revealSource: (panel, line) => {
+      if (afar) return
       const note = noteByPath(panel.path)
       if (note) { ui.panes.reveal(note.id); note.reveal({ line }); return }
       void ui.openers.open(panel.path, { side: false, root: noteDirOf(panel.path), reference: panel.id, position: { line } })
@@ -368,7 +375,7 @@ export function activate(ui: TetherUi): IDisposable[] {
   /** From a preview back to its file: the open editor is brought forward (at the preview's line), else the file is opened in the preview's group. */
   function openPreviewSource(id: string, path?: string): void {
     const preview = previews.get(id)
-    if (!preview) return
+    if (!preview || afar) return
     const file = path ?? preview.path
     const note = noteByPath(file)
     if (note) {
@@ -404,7 +411,7 @@ export function activate(ui: TetherUi): IDisposable[] {
 
   const imagePreviewHost: ImagePreviewHost = {
     io,
-    readImage: path => ipc.invoke('readImage', path),
+    readImage: files.readImage,
     onParamsChange: panel => {
       const p = ui.panes.find(panel.id)
       if (!p) return
@@ -432,21 +439,23 @@ export function activate(ui: TetherUi): IDisposable[] {
     if (!note) return
     ui.menus.context(x, y, [
       { id: 'note.new-panel', group: 'new', icon: 'plus', label: ui.panes.newPanelLabel, run: () => ui.panes.newPanelDialog(id) },
-      { id: 'note.new-note', group: 'new', icon: 'note-pencil', label: 'Nova nota', run: () => { void newNote() } },
+      ...rowsIf(!afar, [{ id: 'note.new-note', group: 'new', icon: 'note-pencil', label: 'Nova nota', run: () => { void newNote() } }]),
       'sep',
-      { id: 'note.rename', sameAs: 'pane.rename', icon: 'pencil-simple', label: 'Renomear…', run: () => { void ui.panes.startRename(id) } },
+      ...rowsIf(!afar, [{ id: 'note.rename', sameAs: 'pane.rename', icon: 'pencil-simple', label: 'Renomear…', run: () => { void ui.panes.startRename(id) } }]),
       { id: 'note.toggle-minimap', group: 'settings', icon: 'map-trifold', label: 'Minimapa neste editor', checked: note.minimapEnabled(), run: () => note.setMinimapOverride(!note.minimapEnabled()) },
       { id: 'note.toggle-line-numbers', group: 'settings', icon: 'list-numbers', label: 'Números de linha neste editor', checked: note.lineNumbersEnabled(), run: () => note.setLineNumbersOverride(!note.lineNumbersEnabled()) },
       { id: 'note.toggle-word-wrap', group: 'settings', icon: 'arrow-elbow-down-left', label: 'Quebra de linha neste editor', checked: note.wordWrapEnabled(), run: () => note.setWordWrapOverride(!note.wordWrapEnabled()) },
-      ...(note.lineNumbersOverride !== undefined ? [{ id: 'note.reset-line-numbers', group: 'settings', icon: 'arrow-counter-clockwise', label: 'Números de linha: usar o padrão', run: () => note.setLineNumbersOverride(undefined) }] : []),
-      ...(note.minimapOverride !== undefined ? [{ id: 'note.reset-minimap', group: 'settings', icon: 'arrow-counter-clockwise', label: 'Minimapa: usar o padrão', run: () => note.setMinimapOverride(undefined) }] : []),
-      ...(note.wordWrapOverride !== undefined ? [{ id: 'note.reset-word-wrap', group: 'settings', icon: 'arrow-counter-clockwise', label: 'Quebra de linha: usar o padrão', run: () => note.setWordWrapOverride(undefined) }] : []),
-      { id: 'note.save-as', group: 'folder', icon: 'floppy-disk', label: 'Salvar nota como…', run: () => { void saveNoteAs(id) } },
-      ...(isPreviewablePath(note.path) ? [{ id: 'note.open-preview', group: 'new', icon: 'eye', label: 'Abrir prévia', run: () => { openPreview({ side: false, reference: id }) } }, { id: 'note.open-preview-side', group: 'new', icon: 'square-split-horizontal', label: 'Abrir prévia ao lado', run: () => { openPreview({ side: true, reference: id }) } }] : []),
+      ...rowsIf(note.lineNumbersOverride !== undefined, [{ id: 'note.reset-line-numbers', group: 'settings', icon: 'arrow-counter-clockwise', label: 'Números de linha: usar o padrão', run: () => note.setLineNumbersOverride(undefined) }]),
+      ...rowsIf(note.minimapOverride !== undefined, [{ id: 'note.reset-minimap', group: 'settings', icon: 'arrow-counter-clockwise', label: 'Minimapa: usar o padrão', run: () => note.setMinimapOverride(undefined) }]),
+      ...rowsIf(note.wordWrapOverride !== undefined, [{ id: 'note.reset-word-wrap', group: 'settings', icon: 'arrow-counter-clockwise', label: 'Quebra de linha: usar o padrão', run: () => note.setWordWrapOverride(undefined) }]),
+      ...rowsIf(!afar, [{ id: 'note.save-as', group: 'folder', icon: 'floppy-disk', label: 'Salvar nota como…', run: () => { void saveNoteAs(id) } }]),
+      ...rowsIf(isPreviewablePath(note.path) && !afar, [{ id: 'note.open-preview', group: 'new', icon: 'eye', label: 'Abrir prévia', run: () => { openPreview({ side: false, reference: id }) } }, { id: 'note.open-preview-side', group: 'new', icon: 'square-split-horizontal', label: 'Abrir prévia ao lado', run: () => { openPreview({ side: true, reference: id }) } }]),
       { id: 'note.copy-link', group: 'folder', sameAs: 'pane.copy-link', icon: 'link', label: 'Copiar link do painel', run: () => ui.panes.copyLink(id) },
-      { id: 'note.copy-path', group: 'folder', icon: 'copy', label: 'Copiar caminho da nota', run: () => ui.shell.writeClipboard(note.path) },
-      { id: 'note.open-folder', group: 'folder', icon: 'folder-open', label: 'Abrir pasta da nota no Explorer', run: () => openFolder(note.path) },
-      ...revealEntry(note.path),
+      ...rowsIf(!afar, [
+        { id: 'note.copy-path', group: 'folder', icon: 'copy', label: 'Copiar caminho da nota', run: () => ui.shell.writeClipboard(note.path) },
+        { id: 'note.open-folder', group: 'folder', icon: 'folder-open', label: 'Abrir pasta da nota no Explorer', run: () => openFolder(note.path) },
+        ...revealEntry(note.path),
+      ]),
       'sep',
       { id: 'note.move', sameAs: 'pane.move', icon: 'arrow-square-out', label: 'Mover…', run: () => ui.panes.move(id) },
       'sep',
@@ -459,13 +468,15 @@ export function activate(ui: TetherUi): IDisposable[] {
     const preview = previews.get(id)
     if (!preview) return
     ui.menus.context(x, y, [
-      ...((preview.kind === 'image' && !isSvgPath(preview.path)) || (preview instanceof HtmlPreviewPanel && isPdfPath(preview.shownPath)) ? [] : [{ id: preview.kind === 'md' ? 'note.preview-source' : preview.kind === 'html' ? 'note.html-source' : 'note.image-source', icon: preview.kind === 'md' ? 'note-pencil' : 'brackets-curly', label: preview.kind === 'md' ? 'Abrir o arquivo-fonte' : 'Ver código', run: () => openPreviewSource(id) }]),
+      ...(afar || (preview.kind === 'image' && !isSvgPath(preview.path)) || (preview instanceof HtmlPreviewPanel && isPdfPath(preview.shownPath)) ? [] : [{ id: preview.kind === 'md' ? 'note.preview-source' : preview.kind === 'html' ? 'note.html-source' : 'note.image-source', icon: preview.kind === 'md' ? 'note-pencil' : 'brackets-curly', label: preview.kind === 'md' ? 'Abrir o arquivo-fonte' : 'Ver código', run: () => openPreviewSource(id) }]),
       ...(preview instanceof ImagePreviewPanel ? [{ id: 'note.image-reload', icon: 'arrow-clockwise', label: 'Recarregar a imagem', run: () => preview.reload() }] : []),
       ...(preview instanceof HtmlPreviewPanel ? [{ id: 'note.html-browser', icon: 'arrow-square-out', label: openOutsideLabel(preview.shownPath), run: () => openInBrowser(preview.shownPath) }, { id: 'note.html-reload', icon: 'arrow-clockwise', label: reloadLabel(preview.shownPath), run: () => preview.reload() }] : []),
       { id: 'note.copy-link', group: 'folder', sameAs: 'pane.copy-link', icon: 'link', label: 'Copiar link do painel', run: () => ui.panes.copyLink(id) },
-      { id: 'note.preview-copy-path', group: 'folder', icon: 'copy', label: 'Copiar caminho do arquivo', run: () => ui.shell.writeClipboard(preview.path) },
-      { id: 'note.preview-open-folder', group: 'folder', icon: 'folder-open', label: 'Abrir pasta do arquivo no Explorer', run: () => openFolder(preview.path) },
-      ...revealEntry(preview.path),
+      ...rowsIf(!afar, [
+        { id: 'note.preview-copy-path', group: 'folder', icon: 'copy', label: 'Copiar caminho do arquivo', run: () => ui.shell.writeClipboard(preview.path) },
+        { id: 'note.preview-open-folder', group: 'folder', icon: 'folder-open', label: 'Abrir pasta do arquivo no Explorer', run: () => openFolder(preview.path) },
+        ...revealEntry(preview.path),
+      ]),
       'sep',
       { id: 'note.move', sameAs: 'pane.move', icon: 'arrow-square-out', label: 'Mover…', run: () => ui.panes.move(id) },
       'sep',
@@ -484,9 +495,11 @@ export function activate(ui: TetherUi): IDisposable[] {
     return pane
   }
 
-  const previewCwd = (id: string): string | undefined => { const p = previews.get(id); return p ? noteByPath(p.path)?.cwd ?? paneCwdOfNote(p.path) : undefined }
-  const previewFile = (id: string): string | undefined => previews.get(id)?.path
-  const previewFolder = (id: string): string | undefined => { const p = previews.get(id); return p ? noteDirOf(p.path) : undefined }
+  // Afar no pane says a file nor a folder: the core would copy it, open it or link to it.
+  const pathOf = (pane: { path: string } | undefined): string | undefined => (afar ? undefined : pane?.path)
+  const previewCwd = (id: string): string | undefined => { const p = afar ? undefined : previews.get(id); return p ? noteByPath(p.path)?.cwd ?? paneCwdOfNote(p.path) : undefined }
+  const previewFile = (id: string): string | undefined => pathOf(previews.get(id))
+  const previewFolder = (id: string): string | undefined => { const p = previewFile(id); return p !== undefined ? noteDirOf(p) : undefined }
   const focusPreview = (id: string): void => previews.get(id)?.focus()
 
   const closePane = (id: string): void => ui.panes.close(id)
@@ -518,7 +531,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     fileOf: previewFile,
     folderOf: previewFolder,
     focus: focusPreview,
-    contextFlags: id => { const p = previews.get(id); return p && isSvgPath(p.path) ? ['markdown.preview'] : [] },
+    contextFlags: id => { const p = previews.get(id); return p && !afar && isSvgPath(p.path) ? ['markdown.preview'] : [] },
     tabMenu: showPreviewMenu,
   }
   const mdType: PaneType = {
@@ -531,37 +544,40 @@ export function activate(ui: TetherUi): IDisposable[] {
     fileOf: previewFile,
     folderOf: previewFolder,
     focus: focusPreview,
-    contextFlags: () => ['markdown.preview'],
+    contextFlags: () => (afar ? [] : ['markdown.preview']),
     tabMenu: showPreviewMenu,
   }
+  const noteTabSpec = noteTab({
+    isDirty: id => notes.get(id)?.dirty ?? false,
+    nameOf: id => { const n = notes.get(id); return n ? noteTitle(n.path) : undefined },
+    rename: (id, name) => { void renameNote(id, name) },
+    close: closePane,
+  })
+  // Renaming a note renames its file: afar the tab has no rename.
+  if (afar) delete noteTabSpec.rename
   const noteType: PaneType = {
     ...noteLayout, hasSlot: false, icon: 'note-pencil',
     create: () => tracked(new NotePanel(noteHost), notes),
     work: 'content',
-    tab: noteTab({
-      isDirty: id => notes.get(id)?.dirty ?? false,
-      nameOf: id => { const n = notes.get(id); return n ? noteTitle(n.path) : undefined },
-      rename: (id, name) => { void renameNote(id, name) },
-      close: closePane,
-    }),
+    tab: noteTabSpec,
     has: id => notes.has(id),
-    cwdOf: id => { const n = notes.get(id); return n ? n.cwd ?? paneCwdOfNote(n.path) : undefined },
-    fileOf: id => notes.get(id)?.path,
-    folderOf: id => { const n = notes.get(id); return n ? noteDirOf(n.path) : undefined },
+    cwdOf: id => { const n = afar ? undefined : notes.get(id); return n ? n.cwd ?? paneCwdOfNote(n.path) : undefined },
+    fileOf: id => pathOf(notes.get(id)),
+    folderOf: id => { const p = pathOf(notes.get(id)); return p !== undefined ? noteDirOf(p) : undefined },
     focus: id => notes.get(id)?.focus(),
     // The preview family's commands act on a note whose file can be previewed (markdown or HTML).
     // 'note.markdown': the tab is drawn by the markdown editor (its three modes apply); 'note.modes': the file offers more than one mode.
-    contextFlags: id => { const n = notes.get(id); return [...(isPreviewablePath(n?.path ?? '') ? ['markdown.note'] : []), ...(n?.isMarkdown ? ['note.markdown'] : []), ...(n && n.modes().length > 1 ? ['note.modes'] : [])] },
+    contextFlags: id => { const n = notes.get(id); return [...(isPreviewablePath(pathOf(n) ?? '') ? ['markdown.note'] : []), ...(n?.isMarkdown ? ['note.markdown'] : []), ...(n && n.modes().length > 1 ? ['note.modes'] : [])] },
     closedEntry: id => {
-      const path = notes.get(id)?.path
+      const path = pathOf(notes.get(id))
       if (path === undefined) return undefined
       return { key: `note:${path}`, reopen: () => { if (noteByPath(path)) return false; void openNote(path); return true } }
     },
     tabMenu: showNoteMenu,
     // A note's link names its file: it reveals the note, or opens it again after it was closed.
-    linkFileOf: id => notes.get(id)?.path,
+    linkFileOf: id => pathOf(notes.get(id)),
     // The tab strip's "prévia ao lado" button.
-    canPreviewSide: id => { const n = notes.get(id); return !!n && isPreviewablePath(n.path) },
+    canPreviewSide: id => isPreviewablePath(pathOf(notes.get(id)) ?? ''),
     previewSide: id => { openPreview({ side: true, reference: id }) },
     // A two-key chord whose second key is the editor's (Ctrl+K Ctrl+C…): Monaco runs it (a markdown note has none).
     editorChord: (id, first, second) => { const ed = notes.get(id)?.editor; return !!ed && !!editorChordCommand(ed, first, second) },
@@ -617,16 +633,20 @@ export function activate(ui: TetherUi): IDisposable[] {
     },
     languages: () => languageChoices(monaco.languages.getLanguages().map(l => l.id)),
   })
+  // What starts from a path of the PC: afar the command is there and never available, so its menu rows are grey and the palette does not list it.
+  const pcCommand: typeof ui.commands.registerCommand = (id, run) => afar
+    ? ui.commands.register({ id, title: manifest.contributes?.commands?.find(c => c.command === id)?.title ?? id, when: () => false, run: () => {} })
+    : ui.commands.registerCommand(id, run)
   subs.push(
-    ui.commands.registerCommand('note.new', withInput(acts.create, () => newNote())),
+    pcCommand('note.new', withInput(acts.create, () => newNote())),
     ui.commands.registerCommand('note.write', withInput(acts.write, () => {})),
     ui.commands.registerCommand('note.read', withInput(acts.read, () => {})),
-    ui.commands.registerCommand('note.open', withInput(acts.open, () => openNote())),
-    ui.commands.registerCommand('markdown.preview', withInput(acts.preview, () => { openPreview({ side: false }) })),
-    ui.commands.registerCommand('markdown.preview.side', withInput(acts.previewSide, () => { openPreview({ side: true }) })),
-    ui.commands.registerCommand('markdown.source', withInput(acts.source, () => { const a = activeId(); if (a && previews.has(a)) openPreviewSource(a) })),
+    pcCommand('note.open', withInput(acts.open, () => openNote())),
+    pcCommand('markdown.preview', withInput(acts.preview, () => { openPreview({ side: false }) })),
+    pcCommand('markdown.preview.side', withInput(acts.previewSide, () => { openPreview({ side: true }) })),
+    pcCommand('markdown.source', withInput(acts.source, () => { const a = activeId(); if (a && previews.has(a)) openPreviewSource(a) })),
     ui.commands.registerCommand('note.save', withInput(acts.save, () => { const id = activeNoteId(); return id ? notes.get(id)?.save() : undefined })),
-    ui.commands.registerCommand('note.save-as', withInput(acts.saveAs, () => saveNoteAs())),
+    pcCommand('note.save-as', withInput(acts.saveAs, () => saveNoteAs())),
     ui.commands.registerCommand('note.minimap', () => { const n = notes.get(activeNoteId() ?? ''); n?.setMinimapOverride(!n.minimapEnabled()) }),
     ui.commands.registerCommand('note.line-numbers', () => { const n = notes.get(activeNoteId() ?? ''); n?.setLineNumbersOverride(!n.lineNumbersEnabled()) }),
     ui.commands.registerCommand('note.line-numbers.reset', () => notes.get(activeNoteId() ?? '')?.setLineNumbersOverride(undefined)),
@@ -652,7 +672,9 @@ export function activate(ui: TetherUi): IDisposable[] {
 
   // ---------- chooser items ----------
 
-  subs.push(
+  // Afar a note is not born nor picked by a folder: the items do nothing.
+  if (afar) subs.push(ui.chooser.resolve('note-new', async () => undefined), ui.chooser.resolve('note-open', async () => undefined))
+  else subs.push(
     ui.chooser.resolve('note-new', async (cwd, destination, spec) => {
       const chosen = destination === 'home' || destination === 'other' ? destination : 'project'
       const prepared = await ipc.invoke('prepare', cwd || undefined, chosen)
@@ -705,7 +727,7 @@ export function activate(ui: TetherUi): IDisposable[] {
       ...(position ? { reveal: (id: string) => notes.get(id)?.reveal(position) } : {}),
     }
   }
-  subs.push(
+  if (!afar) subs.push(
     ui.openers.register({ id: 'note.image-preview', canOpen: (path, opts) => isImagePath(path) && !opts.source, open: openPreviewFile, paneFor: previewPaneFor }),
     ui.openers.register({ id: 'note.html-preview', canOpen: (path, opts) => isHtmlPath(path) && !opts.source && !opts.position, open: openPreviewFile, paneFor: previewPaneFor }),
     ui.openers.register({ id: 'note.pdf-preview', canOpen: path => isPdfPath(path), open: openPreviewFile, paneFor: previewPaneFor }),
@@ -769,13 +791,14 @@ export function activate(ui: TetherUi): IDisposable[] {
   document.fonts.addEventListener('loadingdone', onFontsLoaded)
   // The page goes (window closed, reload): every note's pending text is written.
   const flushAll = (): void => { for (const n of notes.values()) n.flush() }
-  window.addEventListener('beforeunload', flushAll)
+  if (afar) subs.push(keepOnLeaving({ notes: () => [...notes.values()], page: window, doc: document }))
+  else window.addEventListener('beforeunload', flushAll)
   subs.push({ dispose: () => { document.fonts.removeEventListener('loadingdone', onFontsLoaded); window.removeEventListener('beforeunload', flushAll) } })
 
   // ---------- main's events ----------
 
   subs.push(
-    ipc.on('changed', onNoteChanged),
+    files.onChanged(onNoteChanged),
     // The isolated page of an HTML preview reports what it loaded, and forwards the chords pressed inside it.
     ipc.on('htmlReport', report => { for (const p of previews.values()) if (p instanceof HtmlPreviewPanel && p.hasPartition(report.partition)) p.onReport(report) }),
     ipc.on('htmlLoaded', loaded => { for (const p of previews.values()) if (p instanceof HtmlPreviewPanel && p.hasPartition(loaded.partition)) p.onLoaded(loaded) }),

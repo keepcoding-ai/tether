@@ -18,6 +18,7 @@ const panes = panesWith(['s1', 's2', 's3', 's4'])
 
 const ISSUE: DeskMapPane = { id: 'issue:abc', type: 'issues-issue', title: '#12 Porta', shows: { issueId: 'i_1' } }
 const NOTE: DeskMapPane = { id: 'note:n1', type: 'note', title: 'Compras' }
+const HTML: DeskMapPane = { id: 'preview:h1', type: 'html-preview', title: 'Prévia: a.html' }
 const term = (id: string, more: Partial<DeskMapPane> = {}): DeskMapPane => ({ id, type: 'terminal', title: `Agente ${id}`, ...more })
 
 /** The PC: Casa (two frames, the second split in two groups), Obra (one split frame), one asleep, an agent's, a system desk and a drawer. */
@@ -104,7 +105,7 @@ describe('a pane out of the map', () => {
   })
 
   test('one that cannot open here keeps its id and its title in a stand-in that says why', () => {
-    assert.deepEqual(why(NOTE), ['note:n1', true, 'Compras', 'pc'], 'a note is known by its file, which stays on the PC')
+    assert.deepEqual(why(HTML), ['preview:h1', true, 'Prévia: a.html', 'pc'], 'known by its file, and it cannot open by the pane')
     assert.deepEqual(why({ id: 'web:1', type: 'web', title: 'Página' }), ['web:1', true, 'Página', 'pc'])
     assert.deepEqual(why({ ...ISSUE, shows: undefined } as never), ['issue:abc', true, '#12 Porta', 'pc'], 'nothing said of which issue')
     assert.deepEqual(why(ISSUE, panesWith([], ['issues-issue'])), ['issue:abc', true, '#12 Porta', 'off'])
@@ -113,9 +114,9 @@ describe('a pane out of the map', () => {
   })
 
   test('the stand-in is found by its params, before the prefix of the id it keeps; any other pane is found as ever', () => {
-    const saved = paneOptionsOf(NOTE, panes)
+    const saved = paneOptionsOf(HTML, panes)
     assert.equal(types.bySaved({ id: saved.id, params: saved.params as Record<string, unknown> })?.id, AFAR_PANE_TYPE)
-    assert.deepEqual(types.optionsOf({ id: saved.id, title: 'Compras', params: saved.params as Record<string, unknown> }), saved, 'moved to another desk it is still the stand-in')
+    assert.deepEqual(types.optionsOf({ id: saved.id, title: 'Prévia: a.html', params: saved.params as Record<string, unknown> }), saved, 'moved to another desk it is still the stand-in')
     assert.equal(types.bySaved({ id: 'note:n1', params: { path: '/x.md' } })?.id, 'note')
     assert.equal(types.bySaved({ id: 's1', params: { slotId: 's1' } })?.id, 'terminal')
   })

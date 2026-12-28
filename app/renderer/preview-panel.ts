@@ -9,11 +9,12 @@
 //   - the pane remembers its file and where it was scrolled in its params; the next launch reopens it.
 import type { DockviewPanelApi, GroupPanelPartInitParameters, IContentRenderer } from 'dockview-core'
 import { followActive } from './focus-follow.ts'
-import { setIcon } from './icons.ts'
+import { setIcon, type IconName } from './icons.ts'
 import { colorizeCode, tokenColorsCss } from './monaco.ts'
 import type { NoteIo, NotePanel } from './note-panel.ts'
 import type { PreviewPane } from './preview-pane.ts'
 import { previewShell, readPreviewTokens, tokensCss } from './preview-style.ts'
+import { isAfarFile, shownFile } from '../shared/afar-file.ts'
 import { noteDirOf } from '../shared/notes.ts'
 import { classifyLink } from '../shared/markdown-links.ts'
 import type { LinkTarget } from '../shared/links.ts'
@@ -182,7 +183,7 @@ export class PreviewPanel implements IContentRenderer, PreviewPane {
     if (editor) return editor.text
     const r = await this.host.io.read(this.path)
     if (r.ok) return r.text
-    if (r.missing) { this.showState('file-text', 'Arquivo não encontrado', this.path); return undefined }
+    if (r.missing) { this.showState('file-text', 'Arquivo não encontrado', shownFile(this.path)); return undefined }
     this.showState('x-circle', 'Não foi possível ler o arquivo', r.message)
     return undefined
   }
@@ -374,7 +375,7 @@ export class PreviewPanel implements IContentRenderer, PreviewPane {
     if (!href) return undefined
     const target = classifyLink(href, noteDirOf(this.path))
     if (target.kind === 'external' || target.kind === 'tether' || target.kind === 'channel' || target.kind === 'issue' || target.kind === 'board' || target.kind === 'workflow') return target
-    if (target.kind === 'file') return { kind: 'file', path: target.path, ...(target.line ? { position: { line: target.line } } : {}), ...(target.fragment ? { fragment: target.fragment } : {}) }
+    if (target.kind === 'file' && !isAfarFile(this.path)) return { kind: 'file', path: target.path, ...(target.line ? { position: { line: target.line } } : {}), ...(target.fragment ? { fragment: target.fragment } : {}) }
     return undefined
   }
 
@@ -431,7 +432,7 @@ export class PreviewPanel implements IContentRenderer, PreviewPane {
 
   focus(): void { this.win?.focus() }
 
-  private showState(ic: Parameters<typeof icon>[0], title: string, text: string): void {
+  private showState(ic: IconName, title: string, text: string): void {
     setIcon(this.state.icon, ic)
     this.state.title.textContent = title
     this.state.text.textContent = text

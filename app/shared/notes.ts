@@ -8,6 +8,8 @@
 // path and the editor's view state (cursor, selections, scroll, folds). That is the model the layout already has
 // for the status bar (`details`): the arrangement file says what each tab shows and how, nothing else does.
 
+import { isAfarFile } from './afar-file.ts'
+
 export const NOTE_COMPONENT = 'note'
 export const NOTE_TAB = 'note-tab'
 export const NOTE_PANEL_PREFIX = 'note:'
@@ -263,8 +265,9 @@ export function noteTitle(path: string): string {
   return parts[parts.length - 1] || path
 }
 
-/** The folder of a path (both separators), '' when there is none. */
+/** The folder of a path (both separators), '' when there is none (a file shown away from the PC has none here). */
 export function noteDirOf(path: string): string {
+  if (isAfarFile(path)) return ''
   const i = Math.max(path.lastIndexOf('\\'), path.lastIndexOf('/'))
   return i < 0 ? '' : path.slice(0, i)
 }

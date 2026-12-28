@@ -6,6 +6,7 @@
 import type { SerializedDockview } from 'dockview-core'
 import type { AfarStore, RequestBody } from '../shared/api.ts'
 import { paneShows } from '../shared/pane-shows.ts'
+import { AFAR_PANE_PARAM } from '../shared/afar-file.ts'
 import type { DeskMap, DeskMapDesk, DeskMapFrame, DeskMapPane, Reply } from '../../src/daemon/protocol.ts'
 import { readDeskColor, type DeskInfo } from './desks.ts'
 import { deskContent, drawerDesksOf, emptyDrawer, emptyLayout, FRAME_COMPONENT, singleFrameGrid, withDrawerDesks, type DeskLayout, type FrameGrid, type Layout, type SystemDeskLayout } from './layout.ts'
@@ -112,8 +113,8 @@ export interface AfarPanes {
 type PaneOptions = ReturnType<PaneLayout['optionsOf']>
 
 /**
- * How a pane of the map opens here: by its type and what it says it shows, or as the stand-in. A type that shows a file never
- * opens from the map (the path stays in tetherd), nor one that says what it shows when this pane said nothing.
+ * How a pane of the map opens here: by its type and what it says it shows, or as the stand-in. A type that shows a file opens by
+ * the pane's id when it can (the path stays in tetherd); one that says what it shows does not open when this pane said nothing.
  */
 export function paneOptionsOf(pane: DeskMapPane, panes: AfarPanes): PaneOptions {
   const standIn = (why: AfarWhy): PaneOptions => afarPaneLayout.optionsOf({ id: pane.id, title: pane.title, params: { [AFAR_WHY]: why } })
@@ -121,7 +122,11 @@ export function paneOptionsOf(pane: DeskMapPane, panes: AfarPanes): PaneOptions 
   if (pane.type === 'terminal') return type && panes.hasSlot(pane.id) ? type.optionsOf({ id: pane.id, title: pane.title, params: { slotId: pane.id } }) : standIn('gone')
   if (!type) return standIn('off')
   const shows = paneShows(pane.shows)
-  if (type.remote === 'pc-only' || type.fileOfParams || (type.showsOfParams && !shows)) return standIn('pc')
+  if (type.fileOfParams && type.remote !== 'pc-only') {
+    const byPane = type.optionsOf({ id: pane.id, title: pane.title, params: { [AFAR_PANE_PARAM]: pane.id } })
+    return type.fileOfParams(byPane.params) === undefined ? standIn('pc') : byPane
+  }
+  if (type.remote === 'pc-only' || (type.showsOfParams && !shows)) return standIn('pc')
   return type.optionsOf({ id: pane.id, title: pane.title, params: shows ?? {} })
 }
 

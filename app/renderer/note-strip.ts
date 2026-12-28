@@ -15,6 +15,7 @@ import { controlValueText, stepControl, type MenuControl } from './menu-control.
 import type { NotePrefsState } from './note-prefs-box.ts'
 import { NOTE_PREF_GROUP_TITLES, notePrefActs, notePrefsFor, notePrefWhere, type NotePrefDef, type NotePrefGroup, type NotePrefId } from '../shared/note-prefs.ts'
 import { fileIcon } from '../shared/quick-open.ts'
+import { shownFile } from '../shared/afar-file.ts'
 import { languageName, NOTE_MODE_LABELS, noteDirOf, noteTitle, type ModeSwitcherPlace, type NoteMode } from '../shared/notes.ts'
 
 export interface NoteStripHost {
@@ -220,7 +221,7 @@ export class NoteStrip {
   setFile(path: string): void {
     setIcon(this.kind, fileIcon(noteTitle(path)) as IconName)
     this.name.textContent = noteTitle(path)
-    this.name.title = path
+    this.name.title = shownFile(path)
     this.folder.textContent = noteDirOf(path)
     this.folder.title = noteDirOf(path)
   }

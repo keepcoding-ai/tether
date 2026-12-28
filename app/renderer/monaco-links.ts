@@ -8,6 +8,7 @@
 //     nothing goes through Monaco's default `window.open`: it all lands on openLink, like the terminal and the preview.
 // Monaco already follows a link only with Ctrl (Cmd) + click and underlines it on hover.
 import { Action, Separator } from 'monaco-editor/base/common/actions.js'
+import { isAfar } from './afar.ts'
 import { channelRefs } from './channel-links.ts'
 import { detectChannelRefs, detectUrlLinks, isExternalUrl, type LinkTarget, linkTargetOfUrl, parsePositionFragment, positionFragment } from '../shared/links.ts'
 import { detectLinks, getLinkSuffix, type LinkOs } from '../shared/vscode-terminal-link-parsing.ts'
@@ -51,6 +52,7 @@ export function installMonacoLinks(): void {
         for (const r of detectChannelRefs(line, channels)) {
           if (!detectUrlLinks(line).some(u => r.start < u.end && u.start < r.end)) links.push({ range: new monaco.Range(n, r.start + 1, n, r.end + 1), url: r.url })
         }
+        if (isAfar()) continue // a path is the PC's: it stays plain text here
         for (const parsed of detectLinks(line, os).slice(0, MAX_PER_LINE)) {
           const start = parsed.prefix?.index ?? parsed.path.index
           const end = parsed.path.index + parsed.path.text.length + (parsed.suffix?.suffix.text.length ?? 0)
@@ -86,6 +88,7 @@ export function installMonacoLinks(): void {
 /** What a link of the editor (a path, a tether:// link, an http(s) URL) is for the app; undefined for what is not followed. The one rule of Ctrl+click and of the menu. */
 function targetOfResource(resource: monaco.Uri): LinkTarget | undefined {
   if (resource.scheme === 'file') {
+    if (isAfar()) return undefined
     const position = resource.query === PAGE_QUERY ? undefined : parsePositionFragment(resource.fragment)
     // A web page's fragment (ours, or a file: address Monaco found by itself) goes to the preview.
     if (!position && resource.fragment && isHtmlPath(resource.fsPath)) return { kind: 'file', path: resource.fsPath, isDirectory: false, fragment: resource.fragment }

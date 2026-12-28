@@ -1,6 +1,7 @@
 // The note extension's dialogs (moved from app/renderer/situations.ts, F9 slice 1), one declarative definition each
 // (app/shared/dialog.ts), written from what each has to communicate.
 import type { DialogSpec } from '../../app/shared/dialog.ts'
+import { isAfarFile, shownFile } from '../../app/shared/afar-file.ts'
 import { folderName } from '../../app/renderer/situations.ts'
 
 /**
@@ -36,6 +37,23 @@ export function noteSaveAsFailedSituation(reason: string): DialogSpec {
   }
 }
 
+/** Away from the PC, the last text of a note that was closed did not reach its file, and no editor holds it any more. */
+export function noteTextLostSituation(name: string, reason: string): DialogSpec {
+  return {
+    situation: 'note-text-lost',
+    tone: 'danger',
+    icon: 'x-circle',
+    title: 'O último texto desta nota não foi gravado',
+    message: reason,
+    context: { icon: 'note-pencil', name, lines: [] },
+    choices: [
+      { id: 'copy', icon: 'copy', label: 'Copiar o texto', consequence: 'O texto inteiro da nota vai para a área de transferência.', tone: 'safe' },
+    ],
+    cancelLabel: 'Fechar sem copiar',
+    guardTyping: true,
+  }
+}
+
 /**
  * The note's file changed on disk while the editor holds edits not yet written. What it communicates: "two
  * versions exist; keeping one loses the other."
@@ -47,7 +65,7 @@ export function noteConflictSituation(path: string): DialogSpec {
     icon: 'warning',
     title: 'Esta nota mudou fora do Tether',
     message: 'O arquivo foi alterado por outro programa enquanto você editava aqui. As duas versões são diferentes.',
-    context: { icon: 'note-pencil', name: folderName(path), lines: [path] },
+    context: { icon: 'note-pencil', name: folderName(shownFile(path)), lines: isAfarFile(path) ? [] : [path] },
     choices: [
       { id: 'keep', icon: 'pencil-simple', label: 'Manter o que está no editor', consequence: 'O texto daqui é gravado por cima do arquivo; a versão de fora se perde.', tone: 'safe' },
       { id: 'reload', icon: 'arrow-clockwise', label: 'Carregar a versão do disco', consequence: 'O editor passa a mostrar o arquivo como está; o que você digitou e não foi gravado se perde.', tone: 'destructive' },

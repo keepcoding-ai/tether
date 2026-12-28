@@ -1,6 +1,7 @@
 // The tabs of the note extension's pane types (PaneType.tab): data and actions only, the core draws them (pane-tab.ts).
 // Apart from note-panel.ts and preview-panel.ts so the unit tests can load them without the editor.
 import type { PaneTabSpec } from './pane-tab-rules.ts'
+import { isAfarFile } from '../shared/afar-file.ts'
 import { noteParams } from '../shared/notes.ts'
 import { previewParams } from '../shared/preview.ts'
 
@@ -28,7 +29,7 @@ export function noteTab(host: NoteTabHost): PaneTabSpec {
       const path = noteParams(pane.params)?.path
       return {
         icon: 'note-pencil',
-        tooltip: `${pane.title ?? pane.id}\nNota${path ? `\n${path}` : ''}`,
+        tooltip: `${pane.title ?? pane.id}\nNota${path && !isAfarFile(path) ? `\n${path}` : ''}`,
         marks: host.isDirty(pane.id) ? [{ kind: 'saving' }] : [],
       }
     },
@@ -51,7 +52,7 @@ export function previewTab(kind: keyof typeof PREVIEW_LABEL, close: (id: string)
   return {
     describe: pane => {
       const path = previewParams(pane.params)?.path
-      return { icon: 'eye', tooltip: `${pane.title ?? pane.id}\n${PREVIEW_LABEL[kind]}${path ? `\n${path}` : ''}` }
+      return { icon: 'eye', tooltip: `${pane.title ?? pane.id}\n${PREVIEW_LABEL[kind]}${path && !isAfarFile(path) ? `\n${path}` : ''}` }
     },
     close: { label: 'Fechar prévia', run: close },
   }

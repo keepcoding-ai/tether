@@ -15,6 +15,7 @@ import type { PreviewPane } from './preview-pane.ts'
 import type { ImageRead } from '../shared/api.ts'
 import { clampZoom, fitScale, formatBytes, formatZoom, placeAxis, ZOOM_STEP, zoomOffset } from '../shared/image-view.ts'
 import { pathKey } from '../shared/html-preview.ts'
+import { isAfarFile, shownFile } from '../shared/afar-file.ts'
 import { noteTitle } from '../shared/notes.ts'
 import { imageMime, isSvgPath, previewParams, previewTitle } from '../shared/preview.ts'
 import { followActive } from './focus-follow.ts'
@@ -153,7 +154,7 @@ export class ImagePreviewPanel implements IContentRenderer, PreviewPane {
       { id: 'note.image-fit', icon: 'arrows-out-simple', label: 'Ajustar à janela', hint: 'Ctrl+0', checked: this.fit, pin: 'icon', run: () => this.fitToWindow() },
       { id: 'note.image-actual', icon: 'circle', label: 'Tamanho real, 100%', hint: '1', pin: 'icon', run: () => this.actualSize() },
     ]
-    if (isSvgPath(this.path)) rows.push({ id: 'note.image-source', icon: 'brackets-curly', label: 'Ver código', pin: 'icon', run: () => this.host.viewSource(this, this.path) })
+    if (isSvgPath(this.path) && !isAfarFile(this.path)) rows.push({ id: 'note.image-source', icon: 'brackets-curly', label: 'Ver código', pin: 'icon', run: () => this.host.viewSource(this, this.path) })
     rows.push({ id: 'note.image-reload', icon: 'arrow-clockwise', label: 'Recarregar a imagem', pin: 'icon', run: () => this.reload() })
     return rows
   }
@@ -222,7 +223,7 @@ export class ImagePreviewPanel implements IContentRenderer, PreviewPane {
     if (mine !== this.token || this.disposed) return
     if (!r.ok) {
       this.hideImage()
-      if (r.missing) this.showState('file-text', 'Arquivo não encontrado', this.path)
+      if (r.missing) this.showState('file-text', 'Arquivo não encontrado', shownFile(this.path))
       else this.showState('x-circle', 'Não foi possível abrir a imagem', r.message)
       return
     }
@@ -387,7 +388,7 @@ export class ImagePreviewPanel implements IContentRenderer, PreviewPane {
 
   private paintStrip(): void {
     this.nameEl.textContent = noteTitle(this.path)
-    this.nameEl.title = this.path
+    this.nameEl.title = shownFile(this.path)
     this.syncBar()
   }
 
