@@ -9,16 +9,16 @@
 // Any other client is refused with `not-moderator`.
 // Memory: one timer for every channel (`seen`), cleared on dispose; the ids of the channels made from afar, at most their
 // live ceiling (src/daemon/afar-caps.ts: a device creates at most so many an hour, and so many standing).
-import { beingIsThere } from './beings.ts'
+import { beingIsThere, identityOf } from './beings.ts'
 import { slotIsLive } from '../../../app/shared/agent-info.ts'
 import { toDisposable, type IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import { AfarCaps, afarDevice, AfarMade } from '../../../src/daemon/afar-caps.ts'
 import { DoorError } from '../../../src/daemon/door/port.ts'
-import type { ExtRequestContext } from '../../../src/daemon/door/types.ts'
+import type { ExtRequestContext, Identity } from '../../../src/daemon/door/types.ts'
 import type { TetherDaemon } from '../../../src/daemon/ext-api.ts'
 import type { ErrorCode } from '../../../src/daemon/protocol.ts'
 import { deskOwnerFeed, type DeskOwnerFeed } from '../../for-agents/desk-owners.ts'
-import { isNumberName, isOutOfReserve, NUMBER_NAME_TEXT, pinViewOf, readersOf, REACTION_WINDOW, sumReactions, USER, type Channel, type PinView, type ChannelId, type Line, type OpenPoll, type PollResult, type ReactionTally } from '../rules.ts'
+import { agentsOf, isNumberName, isOutOfReserve, NUMBER_NAME_TEXT, pinViewOf, readersOf, REACTION_WINDOW, sumReactions, USER, type Channel, type PinView, type ChannelId, type Line, type OpenPoll, type PollResult, type ReactionTally } from '../rules.ts'
 import { refusalText, type FileRefusal } from '../attachments.ts'
 import type { PersonInterrupted } from '../../for-agents/daemon/interrupt-act.ts'
 import { TO_PERSON, type ActVia, type Channels, type Outcome } from './fanout.ts'
@@ -33,7 +33,7 @@ import { paneStateOf } from '../../../app/shared/pane-state.ts'
 export const SEEN_DELAY_MS = 1500
 
 /** `desks` (optional) tells a sleeping desk from a stopped process, for the card's "quem falta". */
-export type RequestsApi = Pick<TetherDaemon, 'requests' | 'slots' | 'delivery'> & Partial<Pick<TetherDaemon, 'desks' | 'events'>>
+export type RequestsApi = Pick<TetherDaemon, 'requests' | 'slots' | 'delivery'> & Partial<Pick<TetherDaemon, 'desks' | 'events' | 'users' | 'reach'>>
 
 /** Event `seen`: the person's "seen" of a channel advanced. Thin on purpose: the id and the new mark, never text. */
 export interface SeenEvent { channelId: ChannelId; seenByUser: number }
@@ -49,7 +49,7 @@ export interface ChannelSummary {
   closed?: Channel['closed']
   /** The whole channel is muted: only the person speaks. Absent: no. */
   quiet?: Channel['quiet']
-  /** How many members. */
+  /** How many agents are in it (the person is not counted). */
   members: number
   seenByUser: number
   createdAt: string
@@ -65,8 +65,13 @@ export interface ChannelSummary {
   kind?: 'broadcast'
 }
 
+/** A member of a channel: an agent, a soul or the person, in one shape. */
 export interface MemberInfo {
+  /** The seat: `user` for the person, a pane's slotId, a being's id in the registry. */
   id: string
+  /** What the user in that seat is, and the id it goes by. Absent: nobody is there any more. */
+  type?: Identity['type']
+  userId?: string
   name: string
   muted: boolean
   /** Out of the conversation (the person deafened it): it hears nothing until she calls it back. Absent: it hears. */
@@ -81,7 +86,8 @@ export interface MemberInfo {
   since: string
   by: string
   alive: boolean
-  path: 'inside' | 'terminal' | 'wait' | 'away'
+  /** How a line reaches it; `screen`: the person sees it on her screen, nothing is delivered. */
+  path: 'inside' | 'terminal' | 'wait' | 'away' | 'screen'
   /** Since when the tether's pause holds it (ISO): what is said to it waits, kept, until the person resumes. Absent: not held. */
   pausedSince?: string
   /** Not running because its desk (or its pane) sleeps: the card says "mesa dormindo" instead of "parado". */
@@ -102,7 +108,7 @@ export function summaryOf(ch: Channel): ChannelSummary {
     ...(ch.reserved ? { reserved: { since: ch.reserved.since, heard: [...ch.reserved.heard] } } : {}),
     ...(ch.audRev ? { audRev: ch.audRev } : {}),
     ...(ch.kind === 'broadcast' ? { kind: 'broadcast' as const } : {}),
-    members: Object.keys(ch.members).length, seenByUser: ch.seenByUser, createdAt: ch.createdAt,
+    members: agentsOf(ch).length, seenByUser: ch.seenByUser, createdAt: ch.createdAt,
   }
 }
 
@@ -174,12 +180,18 @@ async function pollsOf(c: Channels, ch: Channel, lines: readonly Line[], near: r
   return out
 }
 
-/** A member as a page carries it: the id, the name, whether it is muted and whether it is out of the conversation (the `members` request has the rest). */
-export interface PageMember { id: string; name: string; muted?: true; deafened?: true; outside?: true }
+/** A member as a page carries it: the seat, who is in it (`MemberInfo`), the name, whether it is muted and whether it is out of the conversation (the `members` request has the rest). */
+export interface PageMember { id: string; type?: Identity['type']; userId?: string; name: string; muted?: true; deafened?: true; outside?: true }
 
-/** The members of a channel now, in the order they joined, with the names the channel shows. */
-export function pageMembersOf(c: Pick<Channels, 'nameOf'>, ch: Channel): PageMember[] {
-  return Object.entries(ch.members).map(([id, m]) => ({ id, name: c.nameOf(id), ...(m.muted !== undefined ? { muted: true as const } : {}), ...(m.deafened !== undefined ? { deafened: true as const } : {}), ...(isOutOfReserve(ch, id) ? { outside: true as const } : {}) }))
+/** Who is in a seat, in the fields of a member. */
+const userOf = (api: RequestsApi, seat: string): Pick<MemberInfo, 'type' | 'userId'> => {
+  const user = identityOf(api, seat)
+  return user ? { type: user.type, userId: user.id } : {}
+}
+
+/** The members of a channel now, the person among them, in the order they joined, with the names the channel shows. */
+export function pageMembersOf(api: RequestsApi, c: Pick<Channels, 'nameOf'>, ch: Channel): PageMember[] {
+  return Object.entries(ch.members).map(([id, m]) => ({ id, ...userOf(api, id), name: c.nameOf(id), ...(m.muted !== undefined ? { muted: true as const } : {}), ...(m.deafened !== undefined ? { deafened: true as const } : {}), ...(isOutOfReserve(ch, id) ? { outside: true as const } : {}) }))
 }
 
 const refuse =(code: string, message: string): DoorError => new DoorError(code as ErrorCode, message)
@@ -226,14 +238,14 @@ export interface InterruptAnswer {
  * Whom the person's "Interromper" reaches. One member asked: that one, when it is mid-turn. Else every member in the
  * conversation that is mid-turn: a muted or deafened one is out of it (the "pensando" line leaves it out too), so its work,
  * likely another conversation's, is left alone. `not-member`: the one asked is not a member. `busy` comes from the tether's
- * own state of the slot.
+ * own state of the slot. The person has no turn to interrupt.
  */
 export function interruptTargets(ch: Pick<Channel, 'members'>, busy: (id: string) => boolean, agent?: string): { reach: string[]; idle: string[] } | 'not-member' {
   if (agent !== undefined) {
-    if (!Object.hasOwn(ch.members, agent)) return 'not-member'
+    if (!agentsOf(ch).includes(agent)) return 'not-member'
     return busy(agent) ? { reach: [agent], idle: [] } : { reach: [], idle: [agent] }
   }
-  const reach = Object.entries(ch.members).filter(([id, m]) => m.muted === undefined && m.deafened === undefined && busy(id)).map(([id]) => id)
+  const reach = agentsOf(ch).filter((id) => { const m = ch.members[id]!; return m.muted === undefined && m.deafened === undefined && busy(id) })
   return { reach, idle: [] }
 }
 
@@ -295,9 +307,13 @@ export function registerChannelRequests(
       channels: c.store.channels().filter((ch) => a.closed === true || !ch.closed).map(summaryOf), moderator: { name: c.nameOf(USER) },
     })],
 
+    // `agents: true`: without the person, in the list, the pages and their total.
     ['members', (c, a) => {
       const ch = channelOf(c, a)
-      const info = (id: string, m: Channel['members'][string]): MemberInfo => {
+      const seats = a.agents === true ? agentsOf(ch) : Object.keys(ch.members)
+      const info = (id: string): MemberInfo => {
+        const m = ch.members[id]!
+        if (id === USER) return { id, ...userOf(api, id), name: c.nameOf(id), muted: false, since: m.since, by: m.by, alive: true, path: 'screen' }
         const slot = api.slots.get(id)
         const alive = beingIsThere(api, id) || (slot !== undefined && slotIsLive(slot))
         const d = alive ? undefined : api.desks?.deskOf(id)
@@ -307,15 +323,15 @@ export function registerChannelRequests(
         const fact = home ? deskOwners.get(home.id) : undefined
         const commander = fact && !fact.ended && fact.owner !== id ? { id: fact.owner, name: c.nameOf(fact.owner) } : undefined
         const pausedSince = alive ? api.delivery.pausedSince?.(id) : undefined
-        return { id, name: c.nameOf(id), ...(pausedSince ? { pausedSince } : {}), muted: m.muted !== undefined, ...(m.deafened !== undefined ? { deafened: true } : {}), ...(isOutOfReserve(ch, id) ? { outside: true as const } : {}), ...(commander ? { commander } : {}), since: m.since, by: m.by, alive, path: alive ? api.delivery.routeOf(id) : 'away', ...(asleep ? { asleep: true as const } : {}) }
+        return { id, ...userOf(api, id), name: c.nameOf(id), ...(pausedSince ? { pausedSince } : {}), muted: m.muted !== undefined, ...(m.deafened !== undefined ? { deafened: true } : {}), ...(isOutOfReserve(ch, id) ? { outside: true as const } : {}), ...(commander ? { commander } : {}), since: m.since, by: m.by, alive, path: alive ? api.delivery.routeOf(id) : 'away', ...(asleep ? { asleep: true as const } : {}) }
       }
       const paged = pageArgsOf(a)
       // Without page arguments: every member, as before (the remote, the web and the verbs read it this way).
-      if (!paged) return { channel: summaryOf(ch), members: Object.entries(ch.members).map(([id, m]) => info(id, m)), removed: ch.removed ?? [] }
+      if (!paged) return { channel: summaryOf(ch), members: seats.map(info), removed: ch.removed ?? [] }
       // Paged: the order and the filters on the names (and on the facts only while a desk or state chip is on); the slot, desk and
       // commander reads are made for the page's rows alone.
-      const page = membersPage(Object.keys(ch.members).map((id) => ({ id, name: c.nameOf(id) })), paged, (id) => memberFacts(id))
-      const items = page.items.map(({ id }): MemberInfo & MemberFacts => ({ ...info(id, ch.members[id]!), ...memberFacts(id) }))
+      const page = membersPage(seats.map((id) => ({ id, name: c.nameOf(id) })), paged, (id) => memberFacts(id))
+      const items = page.items.map(({ id }): MemberInfo & MemberFacts => ({ ...info(id), ...memberFacts(id) }))
       return { channel: summaryOf(ch), items, ...(page.next !== undefined ? { next: page.next } : {}), total: page.total }
     }],
 
@@ -334,7 +350,7 @@ export function registerChannelRequests(
       return {
         channel: summaryOf(ch), lines, reactions: reactionsOf(page, after, lines), polls: await pollsOf(c, ch, lines, [...page, ...after]), pins: await pinsOf(c, ch),
         more: page.length > 0 && page[0]!.seq > 1, last: await c.store.lastSeq(ch.id),
-        members: pageMembersOf(c, ch), moderator: { name: c.nameOf(USER) },
+        members: pageMembersOf(api, c, ch), moderator: { name: c.nameOf(USER) },
         // Who is at something now: for a view that opens in the middle of it.
         doing: c.doing.of(ch.id),
         // Who read up to where: for the app's pane only (a device never draws it); one small entry per member.

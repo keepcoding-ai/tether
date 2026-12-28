@@ -25,16 +25,21 @@
 // its speeches can sit (AMEND_WINDOW) and only when the page holds a speech of the person. The files never change.
 //
 // A line keeps on disk the name its author had when it was said; every read gives it the name the author has now while it is
-// a member of the channel (Member.name, which follows the pane's tab: `renameMember`). One who left keeps the name written.
+// a member of the channel (Member.name, which follows the pane's tab: `renameMember`). One who left keeps the name written, and
+// so does the person: her name is not a tab's.
+//
+// The person is an entry of `members` too (rules.ts). An index written before that has no `person` mark: when it is read she
+// enters each channel once, since it was created, and the mark is written.
 import { randomInt } from 'node:crypto'
 import type { Identity } from '../../../src/daemon/door/types.ts'
 import type { DaemonIo } from '../../../src/daemon/ext-api.ts'
 import { isBeingId } from '../../../src/daemon/beings/id.ts'
 import { FILES_DIR } from '../attachments.ts'
 import type { Round } from '../broadcast.ts'
+import { MODERATOR_NAME } from './notices.ts'
 import { propsFileSchema, type MemberProps, type PropsFile } from '../props.ts'
 import {
-  addSpan, AMEND_WINDOW, endsOwnership, foldAmends, hears, isOutOfReserve, isRoomName, lineVisibleTo, POLLS_CLOSED_KEPT, windowsOf, type AgentId, type Channel, type ChannelId, type ChannelOwner, type Line, type Member, type NameBy, type OpenPoll, type Span, type Viewer, type Who,
+  addSpan, agentsOf, AMEND_WINDOW, ownerOf, endsOwnership, foldAmends, hears, isOutOfReserve, isRoomName, lineVisibleTo, POLLS_CLOSED_KEPT, windowsOf, type AgentId, type Channel, type ChannelId, type ChannelOwner, type Line, type Member, type NameBy, type OpenPoll, type Span, type Viewer, type Who,
   USER, deskChannelId,
 } from '../rules.ts'
 
@@ -180,7 +185,8 @@ export interface ChannelStore {
   /** The person's pinned speeches (the channel's `pins`): written at once; `changed: false` and nothing written when it is already so. */
   setPinned(id: ChannelId, seq: number, on: boolean): Promise<Done<{ channel: Channel; changed: boolean }>>
   /** A desk channel's new owner (from the desk): clears `ownerEnded`. */
-  setOwner(id: ChannelId, owner: ChannelOwner): Promise<Done<{ channel: Channel }>>
+  /** Owned by the person, she is in the channel from then on; `by`: who gave it to her. */
+  setOwner(id: ChannelId, owner: ChannelOwner, by?: Member['by']): Promise<Done<{ channel: Channel }>>
   setTitle(id: ChannelId, title: string): Promise<Done<{ channel: Channel; changed: boolean }>>
   /**
    * A new room name (a hand renaming, or a desk channel reopening while another open channel took its name). `name-taken` when
@@ -260,6 +266,8 @@ export interface ChannelStore {
 
 interface IndexFile {
   version: number
+  /** The person has entered the channels that were there before she was written in `members`. */
+  person?: true
   channels: Record<ChannelId, Channel>
 }
 
@@ -337,6 +345,14 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
     if (set.size === 0) byAgent.delete(agent)
   }
 
+  /** The person enters `ch` in memory (the caller writes the index); nothing when she is in it. No window: she sees every line. */
+  const personEnters = (ch: Channel, by: Member['by'], since: string): void => {
+    if (Object.hasOwn(ch.members, USER)) return
+    ch.members = { [USER]: { since, by, name: identityOf?.(USER)?.name ?? MODERATOR_NAME }, ...ch.members }
+    indexAdd(USER, ch.id)
+  }
+
+  let personPending = false
   const text = await io.tryReadText(indexPath)
   if (text !== undefined) {
     let parsed: IndexFile | undefined
@@ -349,7 +365,12 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
     if (parsed) {
       for (const [id, ch] of Object.entries(parsed.channels)) {
         channels.set(id, ch)
-        for (const agent of Object.keys(ch.members)) indexAdd(agent, id)
+        for (const seat of Object.keys(ch.members)) indexAdd(seat, id)
+      }
+      if (parsed.person !== true) {
+        personPending = true
+        // A broadcast holds only its owner.
+        for (const ch of channels.values()) if (ch.kind !== 'broadcast' || ownerOf(ch).kind === 'user') personEnters(ch, ch.desk !== undefined ? 'desk' : 'self', ch.createdAt)
       }
     } else {
       // Never silently drop the channels: the unreadable file is kept beside, and the store starts empty.
@@ -364,12 +385,13 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
   const persist = (): Promise<void> => {
     dirty = false
     const run = writing.then(async () => {
-      const file: IndexFile = { version: INDEX_VERSION, channels: Object.fromEntries(channels) }
+      const file: IndexFile = { version: INDEX_VERSION, person: true, channels: Object.fromEntries(channels) }
       await io.writeTextAtomic(indexPath, JSON.stringify(file))
     })
     writing = run.catch(() => {})
     return run
   }
+  if (personPending) await persist()
 
   const stamp = (): string => now().toISOString()
   const freshId = (): ChannelId => {
@@ -608,7 +630,7 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
     const r = ch.reserved
     if (!r) return []
     const until = stamp()
-    const back = Object.keys(ch.members).filter((a) => isOutOfReserve(ch, a))
+    const back = agentsOf(ch).filter((a) => isOutOfReserve(ch, a))
     for (const a of back) {
       const m = ch.members[a]!
       m.from = last + 1
@@ -619,7 +641,7 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
     return back
   }
 
-  /** Takes `agent` out of the members; returns whether it gave the channel up. */
+  /** Takes `agent` out of the members; returns whether it gave the channel up (the person, its owner from now on, is then in it). */
   function drop(ch: Channel, agent: AgentId, why: 'left' | 'removed' | 'forgotten'): boolean {
     const ended = endsOwnership(ch, agent)
     const name = ch.members[agent]!.name
@@ -628,7 +650,10 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
     if (ch.reserved?.heard.includes(agent)) ch.reserved.heard = ch.reserved.heard.filter((a) => a !== agent)
     delete ch.members[agent]
     indexDrop(agent, ch.id)
-    if (ended) ch.ownerEnded = { at: stamp(), name, why }
+    if (ended) {
+      ch.ownerEnded = { at: stamp(), name, why }
+      personEnters(ch, 'self', ch.ownerEnded.at)
+    }
     return ended
   }
 
@@ -648,7 +673,7 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
     const ch = channels.get(id)
     if (!ch) return lines
     return lines.map((l) => {
-      const m = Object.hasOwn(ch.members, l.from.seat) ? ch.members[l.from.seat] : undefined
+      const m = l.from.seat !== USER && Object.hasOwn(ch.members, l.from.seat) ? ch.members[l.from.seat] : undefined
       return m && m.name !== l.from.name ? { ...l, from: { ...l.from, name: m.name } } : l
     })
   }
@@ -677,6 +702,9 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
       if (input.owner.kind === 'agent') {
         ch.members[input.owner.id] = { since: at, by: input.createdBy === input.owner.id ? 'self' : input.createdBy === USER ? 'user' : input.createdBy, name: input.owner.name }
         indexAdd(input.owner.id, id)
+      }
+      if (input.owner.kind === 'user' || (input.createdBy === USER && ch.kind !== 'broadcast')) {
+        personEnters(ch, ch.desk !== undefined ? 'desk' : input.createdBy === USER ? 'self' : input.createdBy, at)
       }
       channels.set(id, ch)
       await persist()
@@ -889,7 +917,7 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
       if (!ch) return failure('unknown-channel')
       // Every window of who is left out closes at the last line, in one write of audience.json, before the index lets them go.
       const out = await lane(id, async () => {
-        const left = Object.keys(ch.members).filter((a) => !heard.includes(a) && hears(ch, a))
+        const left = agentsOf(ch).filter((a) => !heard.includes(a) && hears(ch, a))
         const last = await lastOf(id)
         const members = await readAudience(id)
         let next: Record<AgentId, Span[]> | undefined
@@ -1002,11 +1030,12 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
       return { ok: true, channel: ch, changed: true }
     },
 
-    async setOwner(id, owner) {
+    async setOwner(id, owner, by = 'self') {
       const ch = need(id)
       if (!ch) return failure('unknown-channel')
       ch.owner = owner
       delete ch.ownerEnded
+      if (owner.kind === 'user') personEnters(ch, by, stamp())
       await persist()
       return { ok: true, channel: ch }
     },

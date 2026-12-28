@@ -668,6 +668,7 @@ export function channelsPage(s: PageSource): ChannelPage {
     { closed: ch.closed ? true : undefined },
   )
   const seenIds = new Set<string>()
+  // The house's list has the person too; a device's list of members is of the agents, until its screen shows her.
   const allMembers = arr(a.members, 4096).flatMap((m0): PageMember[] => {
     const m = rec(m0)
     const id = typeof m.id === 'string' && m.id !== 'user' && ID_RE.test(m.id) ? m.id : ''

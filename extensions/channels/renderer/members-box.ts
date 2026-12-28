@@ -4,6 +4,7 @@
 import type { PickItem, PickPageQuery, PickTag } from '../../../app/renderer/ext-api.ts'
 import { hueOf } from '../../../app/renderer/agent-hue.ts'
 import { MEMBER_STATE_TAGS, matchesQuery, type MemberStateTag } from '../daemon/members-page.ts'
+import { agentMembers } from './members-ask.ts'
 import { compareNamed } from './names.ts'
 import { JOIN_GROUP, JOIN_MARK } from './texts.ts'
 import type { EmblemReader } from './view-model.ts'
@@ -59,7 +60,7 @@ export function membersArgs(channel: string, q: PickPageQuery, limit = BOX_PAGE,
   const c = chipsOf(q.tags)
   const query = q.query.trim()
   return {
-    channel, limit,
+    ...agentMembers({ channel }), limit,
     ...(q.cursor !== undefined ? { cursor: q.cursor } : {}), ...(query !== '' ? { query } : {}),
     ...(c.desks.length > 0 ? { desks: c.desks } : {}), ...(c.states.length > 0 ? { states: c.states } : {}),
     ...(last.length > 0 ? { last } : {}),

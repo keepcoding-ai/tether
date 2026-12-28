@@ -65,7 +65,7 @@ import type { DeskMapDesk, DeskMapPane, SlotState } from '../../../src/daemon/pr
 import { newRound, parseTarget, receivedOf, repliedOf, resolveTarget, roundPage, withDefaultStates, ROUND_TIMEOUT_DEFAULT_MS, type AgentFacts, type Round, type RoundClosedBy, type RoundMember, type RoundCounts, type RoundFilter, type RoundPage } from '../broadcast.ts'
 import { createRoundBook, type WavePatch } from './rounds.ts'
 import {
-  agentOwnerOf, allVoted, AMEND_WINDOW, amendRefusal, hears, targetOf, visibleTo, pinRefusal, closeRefusal, deliveryRoleOf, deskChannelId, isCalled, isDeafened, isDeskChannel, outOf, reserveRefusal, shareRefusal, SHARE_DELIVER_MAX, foldAmends, isMember, joinRefusal, joinsByDesk, mayClosePoll, moderateRefusal, deafenRefusal,
+  agentOwnerOf, agentsOf, personRefusal, allVoted, AMEND_WINDOW, amendRefusal, hears, targetOf, visibleTo, pinRefusal, closeRefusal, deliveryRoleOf, deskChannelId, isCalled, isDeafened, isDeskChannel, outOf, reserveRefusal, shareRefusal, SHARE_DELIVER_MAX, foldAmends, isMember, joinRefusal, joinsByDesk, mayClosePoll, moderateRefusal, deafenRefusal,
   nextPollDeadline, nextReactionDue, reactionNoticeDelay, reactionWaits, numberedOptions, oneLine, openPolls, owesRequest, parseReaction, parseVoteOption, POLL_QUESTION_MAX, POLL_REASON_MAX,
   POLL_TIMEOUT_DEFAULT_MS, POLL_TIMEOUT_MAX_MS, POLL_TIMEOUT_MIN_MS, POLL_VOTE_CHANGES, pollOpenRefusal, pollOptions, pollResult, pollResultText, reactionKey,
   giveRefusal, reactionLimit, reactionRide, reactRefusal, REACTION_WINDOW, REACTIONS_PER_MINUTE, renameRefusal, reopenRefusal, roleIn, sayRefusal, slugOf, sumReactions, tallyText, USER,
@@ -104,7 +104,7 @@ export type LineReceipt = 'inside' | 'typed' | 'queued' | 'away'
 
 export type Refusal =
   | StoreError
-  | 'closed' | 'not-member' | 'muted' | 'quiet' | 'not-owner' | 'removed' | 'desk' | 'not-closed' | 'deafened' | 'not-moderator' | 'reserved' | 'already-reserved' | 'audience-changed'
+  | 'closed' | 'not-member' | 'person' | 'muted' | 'quiet' | 'not-owner' | 'removed' | 'desk' | 'not-closed' | 'deafened' | 'not-moderator' | 'reserved' | 'already-reserved' | 'audience-changed'
   | 'unknown-agent' | 'bad-request'
   | 'unknown-line' | 'not-a-message' | 'too-old' | 'not-own' | 'answered' | 'deleted' | 'already-pinned' | 'not-pinned' | 'too-many-pins' | 'bad-reaction' | 'limit' | 'slow-down'
   | 'too-long' | 'vote-first' | 'nobody-called' | 'poll-closed' | 'not-called' | 'bad-option' | 'not-author'
@@ -852,14 +852,14 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
   }
 
   /**
-   * Every member but `except` gets the line; `personal` gives some of them their own text instead, and a `null` text gives that
+   * Every agent of the channel but `except` gets the line; `personal` gives some of them their own text instead, and a `null` text gives that
    * one nothing. `audience`: agents that are no members (a broadcast's targets) that get it too, each by its `personal` text.
    */
   async function fanout(ch: Channel, line: Line, except?: AgentId, personal?: ReadonlyMap<AgentId, string | null>, audience?: readonly AgentId[]): Promise<Record<AgentId, LineReceipt>> {
     const out: Record<AgentId, LineReceipt> = {}
     // Reactions ride only on a message (a line that is delivered anyway), never on a notice or a reaction.
     const tail = line.kind === 'message' ? tailOnce(ch.id, line.seq) : undefined
-    const who = audience?.length ? [...new Set([...Object.keys(ch.members), ...audience])] : Object.keys(ch.members)
+    const who = audience?.length ? [...new Set([...agentsOf(ch), ...audience])] : agentsOf(ch)
     await Promise.all(who.map(async (agent) => {
       if (agent === except) return
       const text = personal?.get(agent)
@@ -892,6 +892,13 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
       ...(afar?.fromAfar === true ? { afar: true as const } : {}),
     })
   const ownerEnded = (ch: Channel, agent: AgentId, name: string): Promise<Line> => notice(ch, ownerEndedLine(ch.name, name, moderatorName()), 'owner-ended', agent)
+
+  /** The person speaks in `ch`: she is in it from then on, with no notice (a broadcast holds only its owner). Inside the lane. */
+  async function personSpeaks(ch: Channel): Promise<void> {
+    if (Object.hasOwn(ch.members, USER) || (isBroadcast(ch) && agentOwnerOf(ch) !== undefined)) return
+    const done = await store.join(ch.id, USER, nameOf(USER), 'self')
+    if (done.ok && !done.already) emitChannel(ch)
+  }
 
   /** Puts `agent` in the channel's record; a being gets its mark, so its end is heard. */
   async function enter(...args: Parameters<ChannelStore['join']>): ReturnType<ChannelStore['join']> {
@@ -1481,7 +1488,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
     await Promise.all(store.channels().filter((ch) => isBroadcast(ch) && book.openOf(ch.id).some((r) => Date.parse(r.closesAt) <= now)).map((ch) => lane(ch.id, async () => {
       for (const r of book.openOf(ch.id)) if (Date.parse(r.closesAt) <= clock.now()) await closeRound(ch, r.seq, 'timeout')
     })))
-    const owed = (ch: Channel): AgentId[] => Object.keys(ch.members).filter((a) => reactionEnded(ch.members[a]) && !parked(ch, a))
+    const owed = (ch: Channel): AgentId[] => agentsOf(ch).filter((a) => reactionEnded(ch.members[a]) && !parked(ch, a))
     await Promise.all(store.channels().filter((ch) => owed(ch).length).map((ch) => lane(ch.id, async () => {
       for (const agent of owed(ch)) await tellReactions(ch, agent)
     })))
@@ -1507,7 +1514,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
     new Map(joined.map((a) => {
       const route = api.delivery.routeOf(a)
       const owner = ch.owner.kind === 'agent' && ch.owner.id === a
-      return [a, !owner && route !== 'inside' ? null : joinedNotice(ch.name, DESK_JOINER, Object.keys(ch.members).filter((m) => m !== a).map(nameOf), route, api.delivery.hasTools(a), nameOf(a), false, isBeingId(a))]
+      return [a, !owner && route !== 'inside' ? null : joinedNotice(ch.name, DESK_JOINER, agentsOf(ch).filter((m) => m !== a).map(nameOf), route, api.delivery.hasTools(a), nameOf(a), false, isBeingId(a))]
     }))
   /** Joins `agent` by 'desk' in the store; whether it is new. Inside the lane. */
   async function deskJoin(ch: Channel, agent: AgentId): Promise<boolean> {
@@ -1616,7 +1623,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         const done = await store.close(id, USER)
         if (!done.ok) return done
         if (!done.changed) return { ok: true as const, channel: ch, changed: false }
-        for (const agent of Object.keys(ch.members)) { cancelWaiting(agent, id); forgetMissed(agent, id) }
+        for (const agent of agentsOf(ch)) { cancelWaiting(agent, id); forgetMissed(agent, id) }
         await closeAllPolls(ch)
         const line = await notice(ch, deskClosedLine(ch.name, why), 'close', undefined, USER)
         emitChannel(ch)
@@ -1675,7 +1682,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
   }
   /** The join notice of an agent a linked gesture brought in; `by` absent when it did the act itself. */
   const linkedJoinNotice = (ch: Channel, agent: AgentId, by: Who, byName = nameOf(by)): string =>
-    joinedNotice(ch.name, by === agent ? undefined : byName, Object.keys(ch.members).filter((m) => m !== agent).map(nameOf), api.delivery.routeOf(agent), api.delivery.hasTools(agent), nameOf(agent), false, isBeingId(agent))
+    joinedNotice(ch.name, by === agent ? undefined : byName, agentsOf(ch).filter((m) => m !== agent).map(nameOf), api.delivery.routeOf(agent), api.delivery.hasTools(agent), nameOf(agent), false, isBeingId(agent))
 
   const linked: LinkedGestures = {
     async open(owner, input) {
@@ -1803,6 +1810,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
     if (stored && !stored.ok) return { ok: false as const, error: stored.error, file: stored.file }
     const files = stored?.ok ? stored.files : []
     const owner = agentOwnerOf(ch)
+    if (who === USER) await personSpeaks(ch)
     const line = await append(ch, {
       ...(files.length ? { files } : {}),
       kind: 'message', from: speaking(personOf(who), ch), body: input.body,
@@ -1876,6 +1884,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         const stored = sources.length ? await storeFiles(store.filesDir(ch.id), sources, undefined, { fromAfar: input.fromAfar === true }) : undefined
         if (stored && !stored.ok) return { ok: false as const, error: stored.error, file: stored.file }
         const files = stored?.ok ? stored.files : []
+        if (who === USER) await personSpeaks(ch)
         const line = await append(ch, {
           ...(files.length ? { files } : {}),
           kind: 'message', from: speaking(personOf(who), ch), body: input.body,
@@ -2039,10 +2048,11 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         const outCalled = input.to?.map((w) => outOf(ch, w)).find((o) => o !== undefined)
         if (outCalled) return fail(outCalled)
         // The author is never called; by default every agent member that hears but the author, the person only when named.
-        const called = cast ? cast.ids : [...new Set(input.to?.length ? input.to : Object.keys(ch.members).filter((m) => hears(ch, m)))].filter((w) => w !== author.id || w === USER)
+        const called = cast ? cast.ids : [...new Set(input.to?.length ? input.to : agentsOf(ch).filter((m) => hears(ch, m)))].filter((w) => w !== author.id || w === USER)
         if (called.length === 0) return fail('nobody-called')
         recent.push(now)
         const spec = { ...kind, question, to: called.map(personOf), closesAt: new Date(now + timeout).toISOString() }
+        if (author.id === USER) await personSpeaks(ch)
         const line = await store.append(id, { kind: 'poll', from: speaking(author, ch), body: '', poll: spec, ...(input.fromAfar === true ? { afar: true as const } : {}), ...(cast ? { target: cast, ...(input.mode === 'open' ? { mode: 'open' as const } : {}) } : {}) })
         const poll: OpenPoll = { ...spec, seq: line.seq, author, votes: {}, ...(input.fromAfar === true ? { afar: true as const } : {}) }
         await store.openPoll(id, poll)
@@ -2146,7 +2156,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         forgetMissed(target, id)
         const line = await notice(ch, joinedLine(ch.name, nameOf(target)), 'join', target, author.id, opts)
         emitChannel(ch)
-        const members = Object.keys(ch.members).filter((m) => m !== target).map(nameOf)
+        const members = agentsOf(ch).filter((m) => m !== target).map(nameOf)
         const text = joinedNotice(ch.name, author.id === target ? undefined : author.name, members, api.delivery.routeOf(target), api.delivery.hasTools(target), nameOf(target), opts?.fromAfar === true, isBeingId(target))
         await fanout(ch, line, undefined, new Map([[target, text]]))
         return { ok: true as const, channel: ch, already: false, line }
@@ -2174,7 +2184,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
       return lane(id, async () => {
         const ch = store.get(id)
         if (!ch) return fail('unknown-channel')
-        const may = moderateRefusal(who, ch)
+        const may = moderateRefusal(who, ch) ?? personRefusal(agent)
         if (may) return fail(may)
         const author = authorOf(who, opts)
         const name = nameOf(agent)
@@ -2197,7 +2207,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
       return lane(id, async () => {
         const ch = store.get(id)
         if (!ch) return fail('unknown-channel')
-        const may = moderateRefusal(who, ch)
+        const may = moderateRefusal(who, ch) ?? personRefusal(agent)
         if (may) return fail(may)
         const author = authorOf(who, opts)
         const done = await store.mute(id, agent, author.id)
@@ -2243,7 +2253,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
       return lane(id, async () => {
         const ch = store.get(id)
         if (!ch) return fail('unknown-channel')
-        const may = moderateRefusal(who, ch)
+        const may = moderateRefusal(who, ch) ?? personRefusal(agent)
         if (may) return fail(may)
         const done = await store.unmute(id, agent)
         if (!done.ok) return done
@@ -2381,7 +2391,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         const author = authorOf(who, opts)
         const done = await store.close(id, author.id)
         if (!done.ok) return done
-        for (const agent of Object.keys(ch.members)) { cancelWaiting(agent, id); forgetMissed(agent, id) }
+        for (const agent of agentsOf(ch)) { cancelWaiting(agent, id); forgetMissed(agent, id) }
         await closeAllPolls(ch)
         for (const r of book.openOf(id)) await closeRound(ch, r.seq, 'channel-closed')
         const line = await notice(ch, closedLine(ch.name, author.name), 'close', undefined, author.id, opts)
@@ -2447,8 +2457,8 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         if (refusal) return fail(refusal)
         if (to !== USER && !isAgent(to)) return fail('unknown-agent')
         if (agentOwnerOf(ch) === (to === USER ? undefined : to)) return { ok: true as const, channel: ch, changed: false }
-        await store.setOwner(id, to === USER ? { kind: 'user' } : { kind: 'agent', id: to, name: nameOf(to) })
         const author = authorOf(who, opts)
+        await store.setOwner(id, to === USER ? { kind: 'user' } : { kind: 'agent', id: to, name: nameOf(to) }, joinerOf(author, to))
         let joinedNew = false
         if (to !== USER) {
           const joined = await enter(id, to, nameOf(to), joinerOf(author, to))
@@ -2560,7 +2570,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
   }))).catch((e: unknown) => api.log(`canais: pedidos de enquete na volta: ${(e as Error).message}`))
   // A tab renamed before this record heard of it (the first sight of a slot is no `changed`): each member takes its tab's
   // name now, once, over the members of the reverse index (one rename per agent, a write only when a name differs).
-  const agents = new Set(store.channels().flatMap((c) => Object.keys(c.members)))
+  const agents = new Set(store.channels().flatMap(agentsOf))
   void Promise.all([...agents].map((a) => {
     const s = slotOf(a)
     return s ? channels.renamed(a, slotTitle(s)) : undefined

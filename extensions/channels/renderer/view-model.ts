@@ -414,6 +414,7 @@ const ROUTE_TEXT: Record<MemberInfo['path'], { state: string; tone: MemberRow['t
   terminal: { state: 'ouve pelo terminal', tone: 'on' },
   wait: { state: 'não ouve agora · falas em espera', tone: 'wait', hint: WAIT_HINT },
   away: { state: 'parado', tone: 'off' },
+  screen: { state: 'vê pela tela', tone: 'on' },
 }
 
 /** Reads the emblem the person put on the tab of the pane with this id (the agent's slot id): `ui.panes.personEmblem`. */

@@ -75,6 +75,7 @@ import { compareNamed, compareNames } from './names.ts'
 import { FILE_REF_FLASH_MS, FILE_REF_TIP, refSpans } from './file-refs.ts'
 import { createFindBar } from './find-bar.ts'
 import type { ExitPlan } from './find-rules.ts'
+import { agentMembers } from './members-ask.ts'
 import { membersOnPaint, membersOnWidth } from './members-rules.ts'
 import { filterPins, groupByDay, initialOf, moveRow, timeLabel } from './pin-box-rules.ts'
 import { firstUnreadSeq, isFarUp, isMine, jumpBehavior, jumpPill, speechAsMarkdown, unreadBadge } from './reading-rules.ts'
@@ -1117,7 +1118,7 @@ export function createChannelViews(host: ChannelHost) {
       try {
         const [page, members] = await Promise.all([
           this.ask<HistoryPage>('history', { limit: PAGE_SIZE }),
-          this.ask<MembersAnswer>('members'),
+          this.ask<MembersAnswer>('members', agentMembers({ channel: this.channelId })),
         ])
         if (this.disposed) return
         tellPersonName(page)
@@ -1177,7 +1178,7 @@ export function createChannelViews(host: ChannelHost) {
 
     private async refreshMembers(): Promise<void> {
       try {
-        const members = await this.ask<MembersAnswer>('members')
+        const members = await this.ask<MembersAnswer>('members', agentMembers({ channel: this.channelId }))
         if (this.disposed) return
         // The pause's hold on the members changed (it began or let go): the person's speeches say "guardada" or no longer do.
         const heldKey = (a: MembersAnswer | undefined): string => (a?.members ?? []).map(m => m.pausedSince ?? '').join('|')

@@ -10,7 +10,7 @@
 // channel, the last marks with what they were built from (last seq, "seen", the owed polls, the name): a channel that did not
 // change is not read again. Memory: one row per open channel of the store, dropped when the channel closes or goes.
 import { MAX_HELD, MarkBoard, type ChannelMarks, type FirstCall, type PollOwed } from '../mark-board.ts'
-import { isCalled, personAsks, REACTION_WINDOW, USER, type Ask, type Channel, type ChannelId } from '../rules.ts'
+import { agentsOf, isCalled, personAsks, REACTION_WINDOW, USER, type Ask, type Channel, type ChannelId } from '../rules.ts'
 import type { ChannelStore } from './store.ts'
 
 /** What the remote marks read of the store: never the app's tail cache order. */
@@ -73,7 +73,8 @@ async function build(store: PeekStore, ch: Channel, moderator: string, polls: Po
     marks: {
       channel: id, name: ch.name, ...board.of(id),
       asks: board.asksOf(id).length, owed: board.owedOf(id).length, ...(call ? { firstCall: call } : {}),
-      members: Object.keys(ch.members),
+      // The agents: the marks say which rooms an agent is in.
+      members: agentsOf(ch),
       ...(ch.kind === 'broadcast' ? { kind: 'broadcast' as const } : {}),
     },
   }
@@ -88,7 +89,7 @@ interface Memo { key: string; marks: RemoteMarks }
 /** Per store, per channel: the last marks and what they were built from. */
 const memos = new WeakMap<object, Map<ChannelId, Memo>>()
 const keyOf = (ch: Channel, last: number, seen: number, polls: readonly PollOwed[], moderator: string): string =>
-  JSON.stringify([last, seen, ch.name, moderator, polls.map((p) => [p.seq, p.closesAt]), Object.keys(ch.members)])
+  JSON.stringify([last, seen, ch.name, moderator, polls.map((p) => [p.seq, p.closesAt]), agentsOf(ch)])
 
 /** The marks of every open channel of the person, one channel at a time; a channel that did not change is not read again. */
 export async function allMarks(store: MarksStore, moderator: string): Promise<RemoteMarks[]> {

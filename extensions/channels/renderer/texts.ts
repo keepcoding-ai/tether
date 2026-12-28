@@ -479,6 +479,7 @@ const REFUSALS: Record<string, string> = {
   'name-taken': 'Já há um canal aberto com esse nome.',
   'bad-name': 'Use letras minúsculas, números e hífen (1 a 40), começando e terminando com letra ou número.',
   'not-member': 'Esse agente não está no canal.',
+  person: 'A pessoa modera o canal: ninguém a cala, tira ou põe fora da conversa.',
   'no-daemon': 'O tetherd não respondeu.',
 }
 

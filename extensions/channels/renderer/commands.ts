@@ -20,6 +20,7 @@ import {
   type AgentChoice, type ChannelScope, type MemberGesture,
 } from './texts.ts'
 import { tellPersonName } from './person-name.ts'
+import { agentMembers } from './members-ask.ts'
 import type { MembersAnswer } from './view-model.ts'
 
 /** What a command takes as its argument: a channel (id or name) and an agent (slot id or name); `confirmed` skips the dialog. */
@@ -79,7 +80,7 @@ export function createDirectory(ui: TetherUi): Directory {
   const readMembers = async (list: readonly ChannelSummary[]): Promise<void> => {
     const open = list.filter(c => c.closed === undefined && c.members > 0)
     const reads = await Promise.all(open.map(async (c): Promise<[string, readonly string[]] | undefined> => {
-      try { return [c.id, (await ui.daemon.request<MembersAnswer>('members', { channel: c.id })).members.map(m => m.id)] } catch { return undefined }
+      try { return [c.id, (await ui.daemon.request<MembersAnswer>('members', agentMembers({ channel: c.id }))).members.map(m => m.id)] } catch { return undefined }
     }))
     ids = new Map(reads.filter((x): x is [string, readonly string[]] => x !== undefined))
   }
@@ -155,7 +156,7 @@ export function createCommands(ui: TetherUi, deps: CommandDeps): Disposable[] {
       return undefined
     }
   }
-  const membersOf = (channel: string): Promise<MembersAnswer> => ui.daemon.request<MembersAnswer>('members', { channel })
+  const membersOf = (channel: string): Promise<MembersAnswer> => ui.daemon.request<MembersAnswer>('members', agentMembers({ channel }))
 
   const agents = (): AgentChoice[] => ui.agents.list().map(a => ({
     slotId: a.slotId, kind: a.kind, name: a.name, alive: a.alive, ...(a.placed === false ? { placed: false as const } : {}),
