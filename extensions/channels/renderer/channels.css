@@ -312,8 +312,10 @@
 .ch-l1 .ch-oname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ch-link { background: none; border: 0; padding: 0; font: inherit; font-weight: 600; text-align: left; cursor: pointer; }
 /* An agent's name is a way to its pane (click: go; Alt+click or right-click: peek) but does not look like a link: same colour and weight,
-   a hand, a faint wash on hover and a ring on focus. The :where() keeps the colour rules of .ch-oname and .ch-author in charge. */
-:where(button.ch-agent, button.ch-cardname) { background: none; border: 0; padding: 0 2px; margin: 0 -2px; font: inherit; font-weight: 600; color: inherit; text-align: left; cursor: pointer; border-radius: 3px; max-width: 100%; }
+   a hand, a faint wash on hover and a ring on focus. The frame of the app's own `button` rule is taken away
+   by a selector that beats it; the colour and the weight stay in a :where(), so .ch-oname and .ch-author are in charge of them. */
+:where(button.ch-agent, button.ch-cardname) { font: inherit; font-weight: 600; color: inherit; cursor: pointer; }
+button.ch-agent, button.ch-cardname { background: none; border: 0; padding: 0 2px; margin: 0 -2px; text-align: left; border-radius: 3px; max-width: 100%; }
 :is(button.ch-agent, button.ch-cardname):hover { background: color-mix(in srgb, currentColor 14%, transparent); }
 :is(button.ch-agent, button.ch-cardname):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .ch-dest button.ch-agent { font-weight: 500; }
@@ -1170,10 +1172,10 @@ button.bc-tl-n:hover { background: var(--bg-hover); }
 .ch-pair-back { margin-left: auto; }
 .ch-sys[data-glyph="activity"] .ch-sys-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-/* The card of a user (user-card.ts), in the core dialog's frame (dialog.ask). The avatar has one size, whatever it holds. */
+/* The card of a user (user-card.ts), in the core dialog's frame. The avatar has one size, whatever it holds. What the core says of
+   `dialog.ask .x`, `dialog.ask footer` and `input[type="text"]` is only overruled by a selector stronger than those. */
 dialog.ask.uc-dialog { width: 460px; outline: none; }
 .uc-dialog [hidden] { display: none !important; }
-.uc-dialog header { align-items: center; }
 .uc-names { min-width: 0; }
 .uc-names h2 { overflow-wrap: anywhere; }
 .uc-id { margin: 3px 0 0; font: 11.5px var(--mono); color: var(--fg-dim); overflow-wrap: anywhere; user-select: text; }
@@ -1181,21 +1183,21 @@ dialog.ask.uc-dialog { width: 460px; outline: none; }
 .uc-avatar.text { font-size: 24px; }
 .uc-avatar.long { padding: 2px; font-size: 11px; line-height: 1.15; text-align: center; overflow-wrap: anywhere; }
 .uc-avatar img { display: block; width: 100%; height: 100%; object-fit: cover; }
-.uc-dialog .uc-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; max-height: 56vh; padding-bottom: 16px; overflow-y: auto; user-select: text; }
+dialog.ask.uc-dialog .uc-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; max-height: 56vh; padding: 0 20px 16px; overflow-y: auto; user-select: text; }
 .uc-bio { margin: 0; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
-.uc-dialog .uc-note { margin: 0; }
+dialog.ask.uc-dialog .uc-note { margin: 0; }
 .uc-body h3, .uc-label { margin: 0; font-size: 12px; font-weight: 600; color: var(--fg-dim); }
 .uc-pairs { display: grid; grid-template-columns: minmax(0, auto) minmax(0, 1fr); gap: 4px 14px; margin: 0; }
 .uc-pairs dt { max-width: 160px; color: var(--fg-dim); overflow-wrap: anywhere; }
 .uc-pairs dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .uc-group, .uc-fields, .uc-field { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
 .uc-line { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.uc-in { box-sizing: border-box; width: 100%; min-width: 0; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg); font: 13px/1.45 var(--ui); }
-.uc-line .uc-in { flex: 1 1 0; width: auto; }
-.uc-line .uc-k { flex: 0 1 36%; }
+.uc-dialog .uc-in { box-sizing: border-box; width: 100%; min-width: 0; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg); font: 13px/1.45 var(--ui); }
+.uc-dialog .uc-line .uc-in { flex: 1 1 0; width: auto; }
+.uc-dialog .uc-line .uc-k { flex: 0 1 36%; }
 textarea.uc-in { resize: vertical; }
-.uc-in:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
-.uc-in:read-only { color: var(--fg-dim); background: none; }
+dialog.uc-dialog .uc-in:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
+.uc-dialog .uc-in:read-only { color: var(--fg-dim); background: none; }
 .uc-pick, .uc-drop, .uc-out { flex: none; white-space: nowrap; }
 .uc-out { display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0; border-color: transparent; background: none; color: var(--fg-dim); }
 .uc-add { justify-self: start; }
@@ -1203,4 +1205,4 @@ textarea.uc-in { resize: vertical; }
 .uc-dialog .uc-save { border-color: transparent; background: var(--accent); color: var(--on-accent); font-weight: 600; }
 .uc-dialog .uc-save:hover { background: var(--accent-hover); }
 .uc-dialog button:disabled { opacity: .55; cursor: default; }
-.uc-dialog footer { padding-top: 12px; border-top: 1px solid var(--border); }
+dialog.ask.uc-dialog footer { padding: 12px 20px; border-top: 1px solid var(--border); }

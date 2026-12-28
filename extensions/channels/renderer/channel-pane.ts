@@ -301,12 +301,12 @@ export function createChannelViews(host: ChannelHost) {
   const openChannels = (): ChannelSummary[] => channelList().filter(c => c.closed === undefined)
   const live = new Set<ChannelPane>()
   /** Who the person is, asked once (her row in the members says it). A refusal leaves the row with the name alone until the next drawing. */
-  let me: UserRef | undefined
+  let personRef: UserRef | undefined
   let askingMe = false
   const askMe = (): void => {
-    if (!host.users || me || askingMe) return
+    if (!host.users || personRef || askingMe) return
     askingMe = true
-    void host.users.card().then(r => { me = r.user }, () => {}).then(() => { askingMe = false; if (me) for (const p of live) p.personKnown() })
+    void host.users.card().then(r => { personRef = r.user }, () => {}).then(() => { askingMe = false; if (personRef) for (const p of live) p.personKnown() })
   }
   const kept = new Map<string, Kept>()
 
@@ -5619,7 +5619,7 @@ export function createChannelViews(host: ChannelHost) {
       meEm.append(glyph('user'))
       meEm.title = 'lê tudo, fala em qualquer canal'
       askMe()
-      meL1.append(meEm, this.agentName(USER, 'ch-author', 'Você', true, me), ...this.userTagEl(me, true, 'Você'))
+      meL1.append(meEm, this.agentName(USER, 'ch-author', 'Você', true, personRef), ...this.userTagEl(personRef, true, 'Você'))
       if (host.users) {
         const sees = el('span', 'ch-dot')
         sees.dataset.tone = 'on'
