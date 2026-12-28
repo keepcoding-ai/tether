@@ -65,7 +65,7 @@ export function screenState(s: ScreenStatus | undefined): ScreenState {
   }
   const n = liveCount(s as RemoteStatusInput)
   const live = n === 0 ? 'Nenhum aparelho conectado agora.' : n === 1 ? `${liveNames(s)[0] ?? 'Um aparelho'} conectado agora.` : `${plural(n, 'aparelho conectado', 'aparelhos conectados')} agora.`
-  return { ...base, kind: 'on', title: 'Seu tether está acessível pelo celular', text: live, intent: 'ok' }
+  return { ...base, kind: 'on', title: 'Seu tether está acessível de fora', text: live, intent: 'ok' }
 }
 
 function liveNames(s: ScreenStatus): string[] {
