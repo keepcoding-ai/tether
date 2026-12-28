@@ -4,7 +4,7 @@ import { DoorError, doorUnavailable, type DoorReplyBody, type DoorRequestHandler
 import type { DoorUsers } from '../door/types.ts'
 import { readCard, type CardStore } from './card.ts'
 import { PERSON_SEAT, type User } from './identity.ts'
-import { shownUser } from './verb.ts'
+import { cardUser } from './verb.ts'
 
 export interface CardRequestsDeps {
   users: DoorUsers
@@ -20,7 +20,7 @@ export function cardRequests(deps: CardRequestsDeps): [string, DoorRequestHandle
     if (!cards) throw doorUnavailable('users')
     return cards
   }
-  const reply = async (cards: CardStore, user: User): Promise<DoorReplyBody> => ({ user: shownUser(user), card: await cards.get(user.seat) })
+  const reply = async (cards: CardStore, user: User): Promise<DoorReplyBody> => ({ user: cardUser(user), card: await cards.get(user.seat) })
   const person = (): User => deps.users.get(PERSON_SEAT)!
 
   return [

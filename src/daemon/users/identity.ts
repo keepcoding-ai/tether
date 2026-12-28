@@ -19,6 +19,9 @@ export interface User {
 
 export const PERSON_SEAT = 'user'
 
+/** The ids and names the tether showed the person by before: what it says of her, never read from a declared identity or a card. */
+export const PERSON_WAS: readonly { id: string; name: string }[] = [{ id: PERSON_SEAT, name: 'usuário' }]
+
 const TYPES: readonly unknown[] = ['human', 'soul', 'agent'] satisfies UserType[]
 const TEXT_MAX = 80
 

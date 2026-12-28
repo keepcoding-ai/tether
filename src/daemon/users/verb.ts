@@ -3,9 +3,11 @@
 import { DisposableStore, type IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import type { DoorUsers, DoorVerbs } from '../door/types.ts'
 import { briefCard, readCard, type CardStore } from './card.ts'
-import { sameId, type User, type UserType } from './identity.ts'
+import { PERSON_SEAT, PERSON_WAS, sameId, type User, type UserType } from './identity.ts'
 
 export const shownUser = ({ identity: { type, id, name }, owner }: User): { type: UserType; id: string; name: string; owner?: string } => ({ type, id, name, ...(owner !== undefined ? { owner } : {}) })
+/** The user of a card: the person also says how the tether showed her before. `users list` keeps the plain shape. */
+export const cardUser = (user: User): ReturnType<typeof shownUser> & { was?: typeof PERSON_WAS } => ({ ...shownUser(user), ...(user.seat === PERSON_SEAT ? { was: PERSON_WAS } : {}) })
 const line = ({ identity: { type, id, name }, owner }: User): string => `${type} ${id} ${JSON.stringify(name)}${owner !== undefined ? `, of ${owner}` : ''}`
 
 const refused = (text: string): { text: string; isError: true } => ({ text, isError: true })
@@ -43,7 +45,7 @@ export function registerUsersVerb(door: { verbs: Pick<DoorVerbs, 'register'> }, 
   }))
   own.add(door.verbs.register({
     ns: 'users', name: 'card', beings: true,
-    description: 'The card of a user: what it says about itself (`avatar`, `bio` and any field it chose). It only informs and gives no permission. Without `user`, your own; with it, that of a user you reach. `set` replaces your own card whole (`{}` clears it): nobody writes another\'s. `avatar` is an emoji or up to 16 characters, an https:// address, or a data:image/png|jpeg|webp|gif;base64 image up to 48 KB; an image reads back as a short text with its type and size, so send the image itself again when you set. `bio` up to 1000 characters; the card without the avatar up to 4 KB of JSON.',
+    description: 'The card of a user: what it says about itself (`avatar`, `bio` and any field it chose). It only informs and gives no permission. Without `user`, your own; with it, that of a user you reach. `set` replaces your own card whole (`{}` clears it): nobody writes another\'s. `user.was`, only on the person, lists the ids and names the tether showed this same person by before. `avatar` is an emoji or up to 16 characters, an https:// address, or a data:image/png|jpeg|webp|gif;base64 image up to 48 KB; an image reads back as a short text with its type and size, so send the image itself again when you set. `bio` up to 1000 characters; the card without the avatar up to 4 KB of JSON.',
     help: 'lê o cartão de um usuário ou grava (--set) o seu',
     input: { type: 'object', properties: { user: { type: 'string', description: 'The id of the user (`users list`); absent, yourself.' }, set: { type: 'object', description: 'Your whole new card: texts, numbers or booleans.' } } },
     positional: ['user'],
@@ -67,7 +69,7 @@ export function registerUsersVerb(door: { verbs: Pick<DoorVerbs, 'register'> }, 
       }
       const whose = user === undefined || writes ? me : users.byId(user)
       if (!whose) return refused(user === undefined ? 'quem chama não é um usuário do tether: diga de quem é o cartão em `user`' : `there is no user ${JSON.stringify(user.slice(0, 100))}`)
-      const data = { user: shownUser(whose), card: briefCard(await store.get(whose.seat)) }
+      const data = { user: cardUser(whose), card: briefCard(await store.get(whose.seat)) }
       return { text: JSON.stringify(data), data }
     },
   }))
