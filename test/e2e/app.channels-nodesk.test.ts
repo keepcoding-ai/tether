@@ -4,7 +4,7 @@
 //   1. "Juntar agente…" opens the members' box with every agent, the ones with no guia last under "Sem mesa", marked "sem mesa"
 //      (capture semmesa-juntar.png);
 //   2. joining one works: it counts as a member, the members' rich box lists it under "Sem mesa", and a plain click on its name in the conversation opens the peek card (no "guia fechada" dialog);
-//   3. its menu has "Espiar" first and no "Ir para a guia";
+//   3. its menu has "Ver cartão" and "Espiar" first and no "Ir para a guia";
 //   4. the Sessões panel spares it in the bulk close (hint) and the ✕ of its row asks first ("membro de 1 canal").
 // Run alone: node --test test/e2e/app.channels-nodesk.test.ts   (one E2E at a time: the build is remade)
 import { test } from 'node:test'
@@ -127,7 +127,7 @@ test('channels: an agent with no guia joins a channel (picker "Sem mesa", name p
     const menuRows = async (): Promise<string[]> => (await page.locator('#ctx-menu li:not(.ctx-strip):not([data-row-id="menu.quick-actions"])').allInnerTexts()).map(t => t.replace(/\s+/g, ' ').trim()).filter(t => t !== '')
     await page.evaluate(id => window.__tether.ext.channels.run('channels.open', { channel: id }), hz)
     await pane.waitFor()
-    await pane.locator('.ch-sub', { hasText: '1 membro' }).waitFor()
+    await pane.locator('.ch-sub', { hasText: '2 membros' }).waitFor()
 
     // ---- 1. the box lists every agent, the loose ones among them ----
     console.log('step 1')
@@ -156,7 +156,7 @@ test('channels: an agent with no guia joins a channel (picker "Sem mesa", name p
     await author.waitFor()
     assert.equal(await author.getAttribute('title'), 'Sem mesa. Clique ou botão direito: espiar')
     // The members' rich box (the palette's "Membros do canal…"): the member with no guia under "Sem mesa", marked, after the one with a place.
-    await pane.locator('.ch-sub', { hasText: '2 membros' }).waitFor()
+    await pane.locator('.ch-sub', { hasText: '3 membros' }).waitFor()
     await page.evaluate(id => window.__tether.ext.channels.run('channels.members', { channel: id }), hz)
     await picker.waitFor()
     await page.locator('dialog.picker li.pk-item', { hasText: 'solto' }).waitFor()
@@ -171,7 +171,7 @@ test('channels: an agent with no guia joins a channel (picker "Sem mesa", name p
     console.log('step 3')
     await author.click({ button: 'right' })
     await page.waitForSelector('#ctx-menu li')
-    assert.deepEqual(await menuRows(), [nameN, 'Espiar Clique', 'Renomear…', 'Emblema…', 'Cor…', `Falar com ${nameN}`, 'Tornar dono', 'Calar', 'Ensurdecer', 'Tirar do canal'])
+    assert.deepEqual(await menuRows(), [nameN, 'Ver cartão', 'Espiar Clique', 'Renomear…', 'Emblema…', 'Cor…', `Falar com ${nameN}`, 'Tornar dono', 'Calar', 'Ensurdecer', 'Tirar do canal'])
     await page.keyboard.press('Escape')
     await page.waitForSelector('#ctx-menu li', { state: 'detached' })
     await author.click()

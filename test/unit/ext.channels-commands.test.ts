@@ -155,10 +155,10 @@ test('refusedDialog: a refusal already in words is the dialog\'s message', () =>
 })
 
 test('channelDetail: the members\' count and the owner; the desk channel and the closed one say so', () => {
-  assert.equal(channelDetail(CONF), '4 membros · dono: Você')
-  assert.equal(channelDetail(OBRA), 'canal da mesa · 3 membros · dono: Atrium')
+  assert.equal(channelDetail(CONF), '5 membros · dono: Você')
+  assert.equal(channelDetail(OBRA), 'canal da mesa · 4 membros · dono: Atrium')
   assert.equal(channelDetail(OLD), 'encerrado · só leitura')
-  assert.equal(channelDetail({ ...CONF, members: 1 }), '1 membro · dono: Você')
+  assert.equal(channelDetail({ ...CONF, members: 1 }), '2 membros · dono: Você')
 })
 
 test('findChannel: by id, or by the name with or without #, the open one first', () => {
@@ -357,14 +357,14 @@ test('channelMenu: open channel, with a muted member, desk channel and closed ch
   // Open, loose, nobody muted: no "Devolver a voz…"; "Encerrar canal…" last.
   const open = ans(CONF, [member('a', false), member('b', false)])
   assert.deepEqual(ids(channelMenu(CONF, open)),
-    ['# Dono: Você · 2 membros', 'join', 'members', 'toEnd', 'find', 'mute', 'remove', 'poll', '-', 'link', 'channelLink', 'move', 'rename', 'give', 'closePane', '-', 'close'])
+    ['# Dono: Você · 3 membros', 'join', 'members', 'toEnd', 'find', 'mute', 'remove', 'poll', '-', 'link', 'channelLink', 'move', 'rename', 'give', 'closePane', '-', 'close'])
   const close = channelMenu(CONF, open).at(-1) as { label: string; danger?: boolean }
   assert.deepEqual([close.label, close.danger], ['Encerrar canal…', true])
 
   // With a muted member: the info line counts it and "Devolver a voz…" enters after "Calar agente…".
   const muted = ans(CONF, [member('a', false), member('b', true)])
   const withMuted = channelMenu(CONF, muted, { membersOpen: true })
-  assert.equal((withMuted[0] as { heading: string }).heading, 'Dono: Você · 2 membros · 1 calado')
+  assert.equal((withMuted[0] as { heading: string }).heading, 'Dono: Você · 3 membros · 1 calado')
   assert.deepEqual(ids(withMuted).slice(5, 8), ['mute', 'unmute', 'remove'])
   assert.equal((withMuted.find(e => e !== 'sep' && 'id' in e && e.id === 'unmute') as { label: string }).label, 'Devolver a voz…')
   assert.equal((withMuted.find(e => e !== 'sep' && 'id' in e && e.id === 'members') as { checked?: boolean }).checked, true)
@@ -373,7 +373,7 @@ test('channelMenu: open channel, with a muted member, desk channel and closed ch
   const desk = channelMenu(OBRA, ans(OBRA, [member('a', false)]))
   assert.ok(ids(desk).includes('rename'), 'a desk channel is renamed too')
   assert.ok(!ids(desk).includes('give'), 'a desk channel is never given by hand')
-  assert.equal((desk[0] as { heading: string }).heading, 'Dono: Atrium · 1 membro')
+  assert.equal((desk[0] as { heading: string }).heading, 'Dono: Atrium · 2 membros')
   assert.match((desk[1] as { heading: string }).heading, /^canal da mesa · segue a mesa/)
   assert.ok(!ids(desk).includes('close') && !ids(desk).includes('reopen'))
   const deskClosed = channelMenu({ ...OBRA, closed: OLD.closed }, ans({ ...OBRA, closed: OLD.closed }, []))
@@ -381,7 +381,7 @@ test('channelMenu: open channel, with a muted member, desk channel and closed ch
 
   // Closed loose channel: the gestures go, reading stays, "Reabrir canal" takes the last place.
   const closed = channelMenu(OLD, ans(OLD, [member('a', true)]))
-  assert.deepEqual(ids(closed), ['# Dono: Você · 1 membro · 1 calado', '# encerrado', 'members', 'toEnd', 'find', '-', 'link', 'channelLink', 'move', 'closePane', '-', 'reopen'])
+  assert.deepEqual(ids(closed), ['# Dono: Você · 2 membros · 1 calado', '# encerrado', 'members', 'toEnd', 'find', '-', 'link', 'channelLink', 'move', 'closePane', '-', 'reopen'])
 
   // Empty open channel: nothing to mute or take out (disabled); "Membros" stays (it is a pin of the bar, and a pin does not come and go).
   const empty = channelMenu(CONF, ans(CONF, []))

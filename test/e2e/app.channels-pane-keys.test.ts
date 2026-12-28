@@ -210,7 +210,7 @@ test('channel pane: the whole management by keyboard, with the attributes of the
     await page.waitForFunction(id => window.__tether.ext.channels.view(id)?.composer?.enabled === true, hz)
     // The focus is back where the picker was opened from.
     await page.waitForFunction(() => document.activeElement?.getAttribute('data-id') === 'channels.join')
-    await pane(hz).locator('.ch-sub', { hasText: '2 membros' }).waitFor()
+    await pane(hz).locator('.ch-sub', { hasText: '3 membros' }).waitFor()
     await pane(hz).locator('.ch-sys', { hasText: /entrou em #teclado/ }).first().waitFor()
 
     // ---- 3. the attributes with two members, the Tab order and the members' rich box by keys ----
@@ -306,7 +306,7 @@ test('channel pane: the whole management by keyboard, with the attributes of the
     await page.keyboard.press('Enter')
     await waitUntil(() => !(b in members(hz)), 10_000, 'b removed')
     await pane(hz).locator('.ch-sys', { hasText: /foi tirado de #teclado/ }).first().waitFor()
-    await page.waitForFunction(() => document.querySelector('.ch-sub')?.textContent?.startsWith('1 membro ·') === true)
+    await page.waitForFunction(() => document.querySelector('.ch-sub')?.textContent?.startsWith('2 membros ·') === true)
     // ---- 8. encerrar (from the bar's "⋯"), by keys; the focus returns to the "⋯" ----
     console.log('step 8: encerrar')
     // The boxes came from the palette's commands: the focus went back to the speaking box, and the person walks back to the bar's "⋯".

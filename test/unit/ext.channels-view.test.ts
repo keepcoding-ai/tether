@@ -184,11 +184,11 @@ test('header: a broadcast shows the `!` of its tab, never the `#`', () => {
 test('header: title with #, count, owner, closed; the person owns: "Você"', () => {
   const h = headerOf(answer())
   assert.equal(h.title, '#obra')
-  assert.equal(h.sub, '3 membros · dono: Atrium')
+  assert.equal(h.sub, '4 membros · dono: Atrium')
   assert.equal(h.mutedCount, 1)
   assert.equal(h.ownerHue, agentHue('a1'))
   const mine = headerOf(answer({ channel: summary({ owner: { kind: 'user' }, closed: { at: at(15), by: 'user' } as ChannelSummary['closed'] }), members: [member('b2', 'x')] }))
-  assert.equal(mine.sub, '1 membro · dono: Você · encerrado')
+  assert.equal(mine.sub, '2 membros · dono: Você · encerrado')
   assert.equal(mine.closed, true)
   assert.equal(mine.ownerHue, undefined)
 })
@@ -202,17 +202,17 @@ test('mute bar and the name → id map', () => {
 test('fold (G7): the narrow strip says how many, who is muted and who does not hear now; the owner leads the emblems', () => {
   const f = foldOf(answer())
   assert.equal(f.count, 3)
-  assert.equal(f.label, '3 membros')
+  assert.equal(f.label, '4 membros')
   assert.equal(f.muted, 1)
   assert.equal(f.waiting, 1, 'the muted one is also on the wait route')
   assert.deepEqual(f.marks.map(m => [m.id, m.crown]), [['a1', true], ['b2', false], ['c3', false]])
   assert.equal(f.marks[0]!.hue, agentHue('a1'))
-  assert.equal(foldAria(f, false), '3 membros, 1 calado, 1 não ouve agora. Mostrar membros')
-  assert.equal(foldAria(f, true), '3 membros, 1 calado, 1 não ouve agora. Recolher membros')
-  // Nobody muted, everybody hears: the label alone. One member reads in the singular.
+  assert.equal(foldAria(f, false), '4 membros, 1 calado, 1 não ouve agora. Mostrar membros')
+  assert.equal(foldAria(f, true), '4 membros, 1 calado, 1 não ouve agora. Recolher membros')
+  // Nobody muted, everybody hears: the label alone. The count has the person too: one agent makes two.
   const calm = foldOf(answer({ members: [member('b2', 'x')] }))
-  assert.deepEqual([calm.count, calm.muted, calm.waiting, calm.label], [1, 0, 0, '1 membro'])
-  assert.equal(foldAria(calm, false), '1 membro. Mostrar membros')
+  assert.deepEqual([calm.count, calm.muted, calm.waiting, calm.label], [1, 0, 0, '2 membros'])
+  assert.equal(foldAria(calm, false), '2 membros. Mostrar membros')
   // Many members: the emblems stop at FOLD_MARKS, the count does not.
   const many = foldOf(answer({ members: Array.from({ length: 7 }, (_, i) => member(`m${i}`, `m${i}`)) }))
   assert.equal(many.count, 7)
