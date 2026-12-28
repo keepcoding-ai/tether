@@ -5,9 +5,10 @@ import assert from 'node:assert/strict'
 import { CMD, manifest } from '../../extensions/channels/manifest.ts'
 import { argOf } from '../../extensions/channels/renderer/commands.ts'
 import type { ChannelSummary, MemberInfo } from '../../extensions/channels/daemon/requests.ts'
-import type { MembersAnswer } from '../../extensions/channels/renderer/view-model.ts'
+import { isHers, ownerNow } from '../../extensions/channels/renderer/ownership.ts'
+import { headerOf, memberRows, type MembersAnswer } from '../../extensions/channels/renderer/view-model.ts'
 import {
-  CHANNEL_MENU_ROW_ID, MEMBER_MENU_ROW_ID, agentNameMenu, channelDetail, channelItem, channelMenu, channelPick, closeDialog, createRow, failedDialog, findChannel, giveFolds, giveItems, inScope, joinItems, joinResultDialog, memberItems, memberMenu, muteDialog, openGroupFolds, pickFolds, PICK, refusedDialog, removeDialog, reopenDialog, renameRow, RENAME_NAME_PICK,
+  CHANNEL_MENU_ROW_ID, MEMBER_MENU_ROW_ID, agentNameMenu, channelDetail, channelItem, channelMenu, channelPick, closeDialog, createRow, failedDialog, findChannel, giveFolds, giveItems, inScope, joinItems, joinResultDialog, memberItems, memberMenu, muteDialog, openGroupFolds, pickFolds, PICK, refusedDialog, removeDialog, reopenDialog, renameRow, RENAME_NAME_PICK, takeDialog,
   type AgentChoice,
 } from '../../extensions/channels/renderer/texts.ts'
 
@@ -304,7 +305,7 @@ test('the confirmations say the consequence; remove, mute and close are declared
   assert.deepEqual(cl.choices.map(c => c.id), ['close'])
   // With nobody inside there is no "0 membros".
   const cl0 = closeDialog({ channel: 'x', members: 0 }).message!
-  assert.equal(cl0, 'Ninguém mais fala nele. A conversa fica guardada e legível; você, ou o dono, pode reabrir o canal depois.')
+  assert.equal(cl0, 'Ninguém mais fala nele. A conversa fica guardada e legível; você pode reabrir o canal depois.')
 })
 
 test('reopenDialog: says who is told (plural, singular, nobody) and offers one neutral choice', () => {
@@ -448,4 +449,46 @@ test('channelPick joinable: a broadcast is never offered to call an agent into',
   const room = sum({ id: 'b1', name: 'todos', kind: 'broadcast' })
   const p = channelPick([...LIST, room], 'joinable', 'desk-1')
   assert.deepEqual([p.featured!.value, ...p.items.map(i => i.value)], ['desk_desk-1', 'c2'])
+})
+
+// ---- a channel of another: the person is a member, and the one gesture of command is to take it ----
+
+const THEIRS = sum({ id: 't1', name: 'alheia', owner: { kind: 'agent', id: 'a1', name: 'Atrium' } })
+const THEIRS_CLOSED: ChannelSummary = { ...THEIRS, id: 't2', closed: OLD.closed }
+/** The agent owner left: the channel is the person's, also when the agent comes back as a member. */
+const LEFT: ChannelSummary = { ...THEIRS, id: 't3', ownerEnded: { at: '2026-11-22T10:00:00Z', name: 'Atrium', why: 'left' } }
+
+test('ownership: hers where no agent owns it, in every desk channel and once the agent owner left', () => {
+  assert.deepEqual([CONF, OLD, OBRA, THEIRS, THEIRS_CLOSED, LEFT].map(isHers), [true, true, true, false, false, true])
+  assert.deepEqual(ownerNow(LEFT), { kind: 'user' })
+  const a1 = { id: 'a1', name: 'Atrium', muted: false, since: '', by: 'user', alive: true, path: 'inside' } as MemberInfo
+  const back: MembersAnswer = { channel: LEFT, members: [a1], removed: [] }
+  assert.equal(memberRows(back)[0]!.role, '')
+  assert.equal(headerOf(back).ownerName, 'Você')
+})
+
+test('channelMenu: a channel of another offers to take it and none of the owner\'s rows, open or closed', () => {
+  const ids = (c: ChannelSummary): string[] => channelMenu(c, { channel: c, members: [], removed: [] }, { membersOpen: true }).flatMap(e => (e === 'sep' || 'heading' in e ? [] : [e.id]))
+  assert.deepEqual(ids(THEIRS), ['take', 'members', 'toEnd', 'find', 'poll', 'link', 'channelLink', 'move', 'closePane'])
+  assert.deepEqual(ids(THEIRS_CLOSED), ['take', 'members', 'toEnd', 'find', 'link', 'channelLink', 'move', 'closePane'])
+  for (const c of [CONF, OLD, OBRA, LEFT]) assert.ok(!ids(c).includes('take'), c.id)
+})
+
+test('memberMenu: in a channel of another the member keeps the ways to it, and none of the owner\'s rows', () => {
+  const rows = memberMenu({ name: 'x', owner: false, theirs: true, muted: true, fromDesk: false, canDeafen: true, give: true, interrupt: true })
+  assert.deepEqual(rows.flatMap(e => (e === 'sep' || 'heading' in e ? [] : [e.id])), ['go', 'peek', 'identity', 'talk', 'interrupt'])
+})
+
+test('the pickers of the owner\'s gestures list only the channels of hers; "Abrir" lists every one', () => {
+  const all = [CONF, THEIRS, THEIRS_CLOSED, LEFT]
+  assert.deepEqual(inScope(all, 'all').length, 4)
+  for (const scope of ['open', 'common-open', 'joinable'] as const) assert.deepEqual(inScope(all, scope).map(c => c.id), ['c2', 't3'], scope)
+  assert.deepEqual(inScope(all, 'closed'), [])
+})
+
+test('takeDialog: says what changes, who goes on as a member, and that a closed channel stays closed', () => {
+  const d = takeDialog({ channel: 'alheia', owner: 'Atrium', closed: false })
+  assert.equal(d.message, 'Você passa a comandar este canal. Atrium continua como membro.')
+  assert.deepEqual(d.choices.map(c => c.id), ['take'])
+  assert.match(takeDialog({ channel: 'alheia', owner: 'Atrium', closed: true }).choices[0]!.consequence, /continua encerrado/)
 })

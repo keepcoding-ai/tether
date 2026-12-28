@@ -19,6 +19,7 @@ import {
   type JoinOutcome, type MemberText,
   type AgentChoice, type ChannelScope, type MemberGesture,
 } from './texts.ts'
+import { isHers } from './ownership.ts'
 import { tellPersonName } from './person-name.ts'
 import { agentMembers } from './members-ask.ts'
 import type { MembersAnswer } from './view-model.ts'
@@ -533,7 +534,7 @@ export function createCommands(ui: TetherUi, deps: CommandDeps): Disposable[] {
       })
     }
     if (to === undefined) return
-    await act('Dar canal', 'give', { channel: ch.id, to }, call)
+    await act(to === GIVE_SELF ? 'Tornar-se dono do canal' : 'Dar canal', 'give', { channel: ch.id, to }, call)
     await dir.refresh().catch(() => {})
   }
 
@@ -557,7 +558,8 @@ export function createCommands(ui: TetherUi, deps: CommandDeps): Disposable[] {
     [CMD.deafen, (a, call) => gesture('deafen', a, call)], [CMD.undeafen, (a, call) => gesture('undeafen', a, call)], [CMD.members, members],
     [CMD.close, close], [CMD.reopen, reopen], [CMD.rename, rename], [CMD.give, give],
   ]
-  // Run inside a channel's pane, a command without `channel` acts on that channel (no "which channel?" step).
+  // Run inside a channel's pane, a command without `channel` acts on that channel (no "which channel?" step), unless it is of another:
+  // these are the owner's gestures, so the list of hers opens.
   const activeChannel = (): string | undefined => {
     const id = ui.panes.activeId()
     return id !== undefined && id.startsWith(CHANNEL_PANE_PREFIX) ? channelIdOfPane(id) : undefined
@@ -568,7 +570,8 @@ export function createCommands(ui: TetherUi, deps: CommandDeps): Disposable[] {
     ui.commands.registerCommand(id, withInput(acts[id]!, (_source, raw, ctx) => {
       const arg = argOf(raw)
       const here = arg.channel === undefined && ASKS_CHANNEL.has(id) ? activeChannel() : undefined
-      return fn(here !== undefined ? { ...arg, channel: here } : arg, ctx?.call)
+      const theirs = here !== undefined && dir.list().some(c => c.id === here && !isHers(c))
+      return fn(here !== undefined && !theirs ? { ...arg, channel: here } : arg, ctx?.call)
     })))
 
   // Test hook: fires a command as a menu does (a picker waits for the person, so it never resolves with the flow).

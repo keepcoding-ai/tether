@@ -302,6 +302,8 @@
 .ch-mfind-q:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 .ch-mfind .ch-mfilter { border: 1px solid var(--border); height: 28px; }
 .ch-mrow.ch-me .ch-l1 { padding-left: 29px; }
+/* In a channel of another: the person's way to command it, under her name. */
+.ch-mtxt.ch-take { align-self: flex-start; margin-left: 29px; }
 .ch-sec { padding: 10px 4px 4px; font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--fg-dim); }
 .ch-mrow { display: flex; flex-direction: column; gap: 3px; padding: 7px 8px; border-radius: 6px; }
 .ch-mrow:hover { background: var(--bg-hover); }

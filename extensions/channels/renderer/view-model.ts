@@ -11,6 +11,7 @@ import { amendOf, foldAmends, pinOf, type ReaderCursor, type Line, type LineEven
 import type { ChannelSummary, MemberInfo, MessageReactions, PinView, PollState } from '../daemon/requests.ts'
 import { groupChannels, type GroupId } from './channel-groups.ts'
 import { compareNamed } from './names.ts'
+import { ownerNow } from './ownership.ts'
 import { isDeaf } from './flip-rules.ts'
 import type { PairTool } from './pair.ts'
 import { quoteOf, type Quote } from './speech-refs.ts'
@@ -436,7 +437,8 @@ export type NoDeskReader = (id: string) => boolean
 
 /** The owner first, then the others in the order the daemon gave. `emblemOf` adds the emblem of each member that wears one. */
 export function memberRows(answer: MembersAnswer, emblemOf?: EmblemReader, noDeskOf?: NoDeskReader): MemberRow[] {
-  const ownerId = answer.channel.owner.kind === 'agent' ? answer.channel.owner.id : undefined
+  const owner = ownerNow(answer.channel)
+  const ownerId = owner.kind === 'agent' ? owner.id : undefined
   const rows = answer.members.map((m): MemberRow => {
     const route = ROUTE_TEXT[m.path]
     const emblem = emblemOf?.(m.id)
@@ -486,11 +488,12 @@ export interface Header {
 
 export function headerOf(answer: MembersAnswer): Header {
   const c = answer.channel
-  const owner = c.owner.kind === 'agent' ? { name: c.owner.name, hue: hueOf(c.owner.id) } : { name: 'Você' }
+  const now = ownerNow(c)
+  const owner = now.kind === 'agent' ? { name: now.name, hue: hueOf(now.id) } : { name: 'Você' }
   const mutedCount = answer.members.filter(silent).length
   const parts = [membersCount(answer.members.length), `dono: ${owner.name}`]
   if (c.closed) parts.push('encerrado')
-  return { title: `${c.kind === 'broadcast' ? '!' : '#'}${c.name}`, sub: parts.join(' · '), closed: c.closed !== undefined, ownerName: owner.name, ...(c.owner.kind === 'agent' ? { ownerId: c.owner.id } : {}), ...('hue' in owner ? { ownerHue: owner.hue } : {}), mutedCount }
+  return { title: `${c.kind === 'broadcast' ? '!' : '#'}${c.name}`, sub: parts.join(' · '), closed: c.closed !== undefined, ownerName: owner.name, ...(now.kind === 'agent' ? { ownerId: now.id } : {}), ...('hue' in owner ? { ownerHue: owner.hue } : {}), mutedCount }
 }
 
 /** A member that does not speak now: muted, deafened, or out of the reserved conversation (the "calados" count). */

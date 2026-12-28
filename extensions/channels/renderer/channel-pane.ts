@@ -75,6 +75,7 @@ import { hueOf } from '../../../app/renderer/agent-hue.ts'
 import type { ChannelSummary } from '../daemon/requests.ts'
 import { channelChoices, channelSpans, HASH_TEXT, mentionSpans } from './mentions.ts'
 import { compareNamed, compareNames } from './names.ts'
+import { isHers, ownerNow } from './ownership.ts'
 import { FILE_REF_FLASH_MS, FILE_REF_TIP, refSpans } from './file-refs.ts'
 import { createFindBar } from './find-bar.ts'
 import type { ExitPlan } from './find-rules.ts'
@@ -83,7 +84,7 @@ import { membersOnPaint, membersOnWidth } from './members-rules.ts'
 import { filterPins, groupByDay, initialOf, moveRow, timeLabel } from './pin-box-rules.ts'
 import { firstUnreadSeq, isFarUp, isMine, jumpBehavior, jumpPill, speechAsMarkdown, unreadBadge } from './reading-rules.ts'
 import { cleanQuote, COPIED_MS, mayExist, REF_FLASH_MS, REF_TEXT, replyDraft, snippetOf, speechRef, speechRefSpans, textWithDraft, type OutsideQuote, type Quote } from './speech-refs.ts'
-import { CARD_TEXT, CHANNEL_MENU_ROW_ID, CHANNEL_MENU_SAME_AS, MEMBER_MENU_ROW_ID, MENTION_TEXT, PANE_TEXT, agentNameMenu, channelMenu, failedDialog, memberMenu, type ChannelMenuEntry, type ChannelMenuId, type MemberMenuEntry, type MemberMenuInput } from './texts.ts'
+import { CARD_TEXT, CHANNEL_MENU_ROW_ID, CHANNEL_MENU_SAME_AS, MEMBER_MENU_ROW_ID, MENTION_TEXT, PANE_TEXT, agentNameMenu, channelMenu, failedDialog, GIVE_SELF, memberMenu, takeDialog, type ChannelMenuEntry, type ChannelMenuId, type MemberMenuEntry, type MemberMenuInput } from './texts.ts'
 import type { ChannelStrip, EmbeddedChannel, EmbedOptions } from './embed.ts'
 import { STRIP_TEXT, stripKey, stripMore } from './strip-rules.ts'
 import { FLIP_TEXT, flipKey, flipRequest, flipStrip, isDeaf } from './flip-rules.ts'
@@ -530,7 +531,7 @@ export function createChannelViews(host: ChannelHost) {
     /** The choice of who hears, while open: its box and how to let go of its listener. */
     private reserveBox: { box: HTMLElement; off: () => void } | undefined
     private pinsCount: HTMLElement | undefined
-    private pinBox: { box: HTMLElement; list: HTMLElement; count: HTMLElement; field: HTMLElement; input: HTMLInputElement; off: () => void } | undefined
+    private pinBox: { box: HTMLElement; list: HTMLElement; count: HTMLElement; field: HTMLElement; input: HTMLInputElement; foot: HTMLElement; all: HTMLElement; off: () => void } | undefined
     /** Who read up to where: each member's cursor, the speech each one sits on, and the members on each speech (the avatars). */
     private readonly cursors = new Map<string, number>()
     private readOf = new Map<string, number>()
@@ -693,7 +694,7 @@ export function createChannelViews(host: ChannelHost) {
         return l ? replyDraft(l) : undefined
       },
       slash: {
-        ids: () => (this.inert() || !manages() ? new Set<SlashId>() : new Set<SlashId>([...(this.isBroadcast() ? [] : ['join' as const]), 'remove', 'mute', 'unmute', ...(tabs || host.manageAfar?.()?.close === true ? ['close' as const] : []), ...(tabs || host.manageAfar?.() ? ['rename' as const] : [])])),
+        ids: () => (this.inert() || !this.commands() ? new Set<SlashId>() : new Set<SlashId>([...(this.isBroadcast() ? [] : ['join' as const]), 'remove', 'mute', 'unmute', ...(tabs || host.manageAfar?.()?.close === true ? ['close' as const] : []), ...(tabs || host.manageAfar?.() ? ['rename' as const] : [])])),
         // The command acts on this channel; the argument is the agent (join, remove, mute, unmute). Confirmations are the commands' own.
         run: (id, arg) => { void host.run(CMD[id], { channel: this.channelId, ...(arg !== '' && id === 'rename' ? { name: arg } : arg !== '' && id !== 'close' ? { agent: arg } : {}) }) },
       },
@@ -1200,6 +1201,9 @@ export function createChannelViews(host: ChannelHost) {
         // The pause's hold on the members changed (it began or let go): the person's speeches say "guardada" or no longer do.
         const heldKey = (a: MembersAnswer | undefined): string => (a?.members ?? []).map(m => m.pausedSince ?? '').join('|')
         const heldMoved = heldKey(this.answer) !== heldKey(members)
+        // The channel changed hands: the crown of the speeches, and every gesture of who commands it, come or go at once.
+        const ownerKey = (a: MembersAnswer | undefined): string => (a ? JSON.stringify(ownerNow(a.channel)) : '')
+        const ownerMoved = ownerKey(this.answer) !== ownerKey(members)
         this.answer = members
         // A member's tab renamed: the lines held from before take its name now (the conversation is repainted below).
         const renamed = renamedTimeline(this.timeline, members.members)
@@ -1213,7 +1217,8 @@ export function createChannelViews(host: ChannelHost) {
         this.paintBar()
         this.paintMuteBar()
         this.paintFoot()
-        if (repaint || heldMoved || this.noMembers() !== this.drewNoMembers || this.isClosed() !== this.drewClosed) this.paintMsgs()
+        if (ownerMoved) this.paintPinBox()
+        if (repaint || heldMoved || ownerMoved || this.noMembers() !== this.drewNoMembers || this.isClosed() !== this.drewClosed) this.paintMsgs()
         else this.paintPolls()
         this.focusJoinIfEmptied()
         this.membersChanged()
@@ -1693,7 +1698,7 @@ export function createChannelViews(host: ChannelHost) {
       const foot = el('div', 'ch-pb-foot')
       const all = el('button', 'ch-pb-all', PIN_TEXT.unpinAll)
       all.type = 'button'
-      foot.append(el('span', '', PIN_TEXT.hint), all)
+      foot.append(el('span', '', PIN_TEXT.hint))
       box.append(head, field, list, foot)
 
       const showField = (): void => { field.hidden = false; search.setAttribute('aria-expanded', 'true'); input.focus() }
@@ -1734,7 +1739,7 @@ export function createChannelViews(host: ChannelHost) {
       this.element.append(box)
       anchor.setAttribute('aria-expanded', 'true')
       anchor.classList.add('on')
-      this.pinBox = { box, list, count, field, input, off: () => document.removeEventListener('pointerdown', onDown, true) }
+      this.pinBox = { box, list, count, field, input, foot, all, off: () => document.removeEventListener('pointerdown', onDown, true) }
       this.paintPinBox()
       list.querySelector<HTMLElement>('.ch-pb-go')?.focus()
     }
@@ -1769,6 +1774,7 @@ export function createChannelViews(host: ChannelHost) {
       const p = this.pinBox
       if (!p) return
       p.count.textContent = PIN_TEXT.count(this.pins.length, PINS_MAX)
+      if (this.commands()) p.foot.append(p.all); else p.all.remove()
       const heldSeq = (document.activeElement as HTMLElement | null)?.closest?.('.ch-pb-item')?.getAttribute('data-seq') ?? undefined
       const shown = filterPins(this.pins, p.input.value)
       p.list.replaceChildren()
@@ -1800,13 +1806,15 @@ export function createChannelViews(host: ChannelHost) {
       tx.append(l1, el('span', 'ch-pb-l2', pin.text === '' ? PIN_TEXT.noText : pin.text))
       go.append(av, tx)
       go.addEventListener('click', () => { this.closePinBox(false); void this.revealSeq(pin.seq) })
+      row.append(go)
+      if (!this.commands()) return row
       const x = el('button', 'ch-pb-x')
       x.type = 'button'
       x.title = PIN_TEXT.unpin
       x.setAttribute('aria-label', `${PIN_TEXT.unpin}: ${pin.author}`)
       x.append(glyph('x'))
       x.addEventListener('click', ev => { ev.stopPropagation(); void this.pinSpeech(pin.seq, false) })
-      row.append(go, x)
+      row.append(x)
       return row
     }
 
@@ -1974,8 +1982,8 @@ export function createChannelViews(host: ChannelHost) {
         ...(pending !== undefined ? { pending } : {}),
         whyOf: id => this.deafWhy(id),
       })
-      // Closing a poll early is managing the channel: a view that only converses votes, and nothing more.
-      return manages() || !card?.canClose ? card : { ...card, canClose: false }
+      // Closing a poll early is of who opened it or, in a channel of hers, of the person; a view that only converses votes, and nothing more.
+      return !card?.canClose || (manages() && (card.mineAuthor || this.commands())) ? card : { ...card, canClose: false }
     }
 
     /** Why a member does not hear now, as far as `members` says (a sleeping desk, a stopped process, the guia with the person). */
@@ -2623,6 +2631,20 @@ export function createChannelViews(host: ChannelHost) {
 
     private isClosed(): boolean { return this.answer?.channel.closed !== undefined }
 
+    /** The person commands this channel from this view: the one answer every gesture of the owner is drawn by (ownership.ts). */
+    private commands(): boolean { return manages() && this.answer !== undefined && isHers(this.answer.channel) }
+
+    /** The channel is of another and this view manages: what it offers is to take it. */
+    private mayTake(): boolean { return manages() && this.answer !== undefined && !isHers(this.answer.channel) }
+
+    /** "Tornar-me dono deste canal": asked first, then the give of the channel to herself. */
+    private async takeChannel(): Promise<void> {
+      if (!this.answer || !this.mayTake()) return
+      const c = this.answer.channel, owner = ownerNow(c)
+      const a = await host.ask(takeDialog({ channel: c.name, owner: owner.kind === 'agent' ? owner.name : '', closed: c.closed !== undefined })).catch(() => undefined)
+      if (a?.choice === 'take') void host.run(CMD.give, { channel: this.channelId, agent: GIVE_SELF })
+    }
+
     /** Nothing can be done in the conversation: the channel is closed, or the view only reads (the host's `readOnly`). */
     private inert(): boolean { return readOnly || this.isClosed() }
 
@@ -2803,7 +2825,7 @@ export function createChannelViews(host: ChannelHost) {
     /** What the bar shows now: the accent gesture and whether it carries text (not in the narrow composition, not in the empty state). */
     private barState(): PaneSnapshot['actions'] {
       const known = this.answer !== undefined
-      const primary: PaneSnapshot['actions']['primary'] = !known || !manages() ? 'none'
+      const primary: PaneSnapshot['actions']['primary'] = !known || !this.commands() ? 'none'
         : !this.isClosed() ? (this.isBroadcast() ? 'none' : 'join')
         : this.answer!.channel.desk === undefined ? 'reopen' : 'none'
       // The add's place has one width per mode (CSS), the same for join and reopen, so the lock beside it never moves when the channel closes.
@@ -2825,7 +2847,7 @@ export function createChannelViews(host: ChannelHost) {
       // The empty state says "Chamar agente" once, in the body: the bar's accent keeps its place but shows only its icon (channels.css).
       this.element.classList.toggle('empty-channel', this.noMembers())
       if (this.reserveBtn) this.paintReserveBtn()
-      else if (this.reserveWhy() !== undefined && this.reserveBox) this.closeReserveBox(false)
+      else if (this.reserveBox && !this.mayReserve()) this.closeReserveBox(false)
       this.refreshTabBar()
       // The accent changes face when the channel closes or reopens: the focus follows it (the button that held it just went away).
       if (held && held === this.joinBtn && this.joinBtn.hidden && this.reopenBtn && !this.reopenBtn.hidden) this.reopenBtn.focus()
@@ -2836,11 +2858,11 @@ export function createChannelViews(host: ChannelHost) {
     private paintReserveBtn(): void {
       const b = this.reserveBtn
       if (!b) return
-      b.hidden = !(manages() && host.actionBar !== undefined)
+      b.hidden = !(this.commands() && host.actionBar !== undefined)
       const why = this.reserveWhy()
       b.disabled = why !== undefined
       b.title = why === undefined ? RESERVE_TEXT.btnTip : RESERVE_TEXT.why[why]
-      if (why !== undefined && this.reserveBox) this.closeReserveBox(false)
+      if (this.reserveBox && !this.mayReserve()) this.closeReserveBox(false)
     }
 
     /** Why the lock is disabled (one cause, the first that holds), or undefined when she may start a reserved conversation. */
@@ -2856,7 +2878,7 @@ export function createChannelViews(host: ChannelHost) {
     /** The person may start a reserved conversation here: the app's view (it can deafen), an open channel with members, none lasting. */
     private mayReserve(): boolean {
       const a = this.answer
-      return a !== undefined && manages() && host.actionBar !== undefined && a.channel.closed === undefined && a.channel.reserved === undefined && a.members.length > 0
+      return a !== undefined && this.commands() && host.actionBar !== undefined && a.channel.closed === undefined && a.channel.reserved === undefined && a.members.length > 0
     }
 
     /** The names of who hears the reserved conversation (besides her), in the members' order. */
@@ -2892,11 +2914,13 @@ export function createChannelViews(host: ChannelHost) {
         warn.append(glyph('warning'))
         kids.push(warn)
       }
-      const end = el('button', 'ch-reserve-end', RESERVE_TEXT.end)
-      end.type = 'button'
-      end.title = RESERVE_TEXT.endTip
-      end.addEventListener('click', () => this.endReserve())
-      kids.push(end)
+      if (!this.mayTake()) {
+        const end = el('button', 'ch-reserve-end', RESERVE_TEXT.end)
+        end.type = 'button'
+        end.title = RESERVE_TEXT.endTip
+        end.addEventListener('click', () => this.endReserve())
+        kids.push(end)
+      }
       this.band.replaceChildren(...kids)
     }
 
@@ -2904,7 +2928,8 @@ export function createChannelViews(host: ChannelHost) {
     private paintFlip(): void {
       const c = this.answer?.channel
       const items = c ? flipStrip(c) : []
-      const key = flipKey(items)
+      const theirs = this.mayTake()
+      const key = `${flipKey(items)}${theirs && items.length > 0 ? ' theirs' : ''}`
       if (key === this.flipDrawn) return
       this.flipDrawn = key
       this.flipEl.hidden = items.length === 0
@@ -2913,7 +2938,7 @@ export function createChannelViews(host: ChannelHost) {
         const undo = el('button', 'ch-flip-undo', i.undo)
         undo.type = 'button'
         undo.addEventListener('click', () => this.flip(i.id))
-        row.append(glyph(i.id === 'quiet' ? 'speaker-slash' : 'ear-slash'), el('span', 'ch-flip-t', i.text), undo)
+        row.append(glyph(i.id === 'quiet' ? 'speaker-slash' : 'ear-slash'), el('span', 'ch-flip-t', i.text), ...(theirs ? [] : [undo]))
         return row
       }))
     }
@@ -3430,12 +3455,13 @@ export function createChannelViews(host: ChannelHost) {
       // A quick question's replies are its list under the owner's message, not speeches of the timeline.
       const hidden = this.isBroadcast() ? quickReplySeqs(this.timeline.lines) : undefined
       const lines = hidden?.size ? this.timeline.lines.filter(l => !hidden.has(l.seq)) : this.timeline.lines
+      const owner = this.answer ? ownerNow(this.answer.channel) : undefined
       return rowsOf(lines, {
         moderatorName: moderatorName(),
         ...(this.dividerAt !== undefined ? { newFrom: this.dividerAt } : {}),
         ...(marks.of(this.channelId).firstToMe !== undefined ? { firstToMe: marks.of(this.channelId).firstToMe! } : {}),
         ...(this.answer ? { idByName: idByName(this.answer) } : {}),
-        ...(this.answer?.channel.owner.kind === 'agent' ? { ownerId: this.answer.channel.owner.id } : {}),
+        ...(owner?.kind === 'agent' ? { ownerId: owner.id } : {}),
       })
     }
 
@@ -3467,6 +3493,7 @@ export function createChannelViews(host: ChannelHost) {
         poll: () => this.openPollForm(),
         quiet: () => this.flip('quiet'), deafen: () => this.flip('deafen'),
         mute: ask(CMD.mute), unmute: ask(CMD.unmute), remove: ask(CMD.remove), close: ask(CMD.close), reopen: ask(CMD.reopen), rename: ask(CMD.rename), give: ask(CMD.give),
+        take: () => { void this.takeChannel() },
         link: () => host.copyLink(paneId),
         channelLink: () => host.writeClipboard(channelUrl(channel)),
         move: () => host.movePane(paneId),
@@ -3480,10 +3507,10 @@ export function createChannelViews(host: ChannelHost) {
       const reachesNobody = this.isBroadcast() ? !host.broadcast || this.reachOf(this.targetAgents())?.ids.length === 0 : undefined
       const entries = channelMenu(answer.channel, answer, {
         ...(reachesNobody !== undefined ? { reachesNobody } : {}),
-        flip: manages() && host.actionBar !== undefined, ...(this.columned() ? { membersOpen: this.sideShown() } : {}), ...(star ? { star } : {}), ...(host.notify ? { notify: host.notify.get(channel) } : {}),
+        flip: this.commands() && host.actionBar !== undefined, ...(this.columned() ? { membersOpen: this.sideShown() } : {}), ...(star ? { star } : {}), ...(host.notify ? { notify: host.notify.get(channel) } : {}),
         pins: this.pins.length, findOpen: this.find.isOpen(),
         // The lock is where the bar has actions (the app's view), disabled with its cause while she cannot start one.
-        ...(manages() && host.actionBar !== undefined ? { reserve: (() => { const why = this.reserveWhy(); return why === undefined ? {} : { why } })() } : {}),
+        ...(this.commands() && host.actionBar !== undefined ? { reserve: (() => { const why = this.reserveWhy(); return why === undefined ? {} : { why } })() } : {}),
       })
       if (this.kind === 'pane') return entries.map(rowOf)
       // Embedded: no tab to link, move or close (and no members' toggle when the column lives in the host); "Abrir como guia"
@@ -4448,7 +4475,7 @@ export function createChannelViews(host: ChannelHost) {
       if (!this.speechBar || (!entering && !this.hb.isConnected)) return
       const seq = Number(this.hb.dataset.seq)
       const input = this.speechInput(seq)
-      const sig = input ? `${seq}|${[...input.mine].join(',')}|${input.pinned}|${input.answered}|${input.own}|${input.canPin}` : ''
+      const sig = input ? `${seq}|${[...input.mine].join(',')}|${input.pinned}|${input.answered}|${input.own}|${input.canPin}|${input.shareWith !== undefined}` : ''
       if (sig === this.barSig) return
       this.barSig = sig
       this.speechBar.refresh()
@@ -4563,6 +4590,10 @@ export function createChannelViews(host: ChannelHost) {
       const line = this.timeline.lines.find(l => l.seq === seq)
       if (!line) return undefined
       const live = line.kind === 'message' && line.deletedAt === undefined
+      const pinned = this.pins.some(p => p.seq === seq)
+      const own = tabs && live && line.from.seat === USER
+      // In a channel of another she pins her own speech and unpins none.
+      const hers = this.commands()
       return {
         who: line.from.seat === USER || line.from.role === 'moderator' ? 'você' : line.from.name,
         mine: minesOf(this.tallies.get(seq), this.pendingOf(seq)),
@@ -4572,12 +4603,12 @@ export function createChannelViews(host: ChannelHost) {
         reactions: has('reactions'),
         canLink: has('channelRefs'),
         canReply: replies,
-        canPin: tabs && live,
-        pinned: this.pins.some(p => p.seq === seq),
-        own: tabs && live && line.from.seat === USER,
+        canPin: tabs && live && (hers || (own && !pinned)),
+        pinned,
+        own,
         answered: spokeAfter(this.timeline.lines, seq),
         nested: host.actionBar !== undefined,
-        ...(tabs && live ? { shareWith: (this.answer?.members ?? []).map(m => ({ id: m.id, name: m.name })).sort(compareNamed) } : {}),
+        ...(tabs && live && hers ? { shareWith: (this.answer?.members ?? []).map(m => ({ id: m.id, name: m.name })).sort(compareNamed) } : {}),
       }
     }
 
@@ -5159,7 +5190,7 @@ export function createChannelViews(host: ChannelHost) {
 
     /** What the member's menu and bar need to know of a row; the remote has no bar and cannot deafen. */
     private menuInput(m: MemberRow): MemberMenuInput {
-      return { name: m.name, owner: m.crown, muted: m.muted, fromDesk: m.fromDesk, noDesk: m.noDesk, deafened: m.deafened, canDeafen: host.actionBar !== undefined, give: this.mayGive(), interrupt: this.canInterrupt() && host.busy?.is(m.id) === true }
+      return { name: m.name, owner: m.crown, ...(this.commands() ? {} : { theirs: true }), muted: m.muted, fromDesk: m.fromDesk, noDesk: m.noDesk, deafened: m.deafened, canDeafen: host.actionBar !== undefined, give: this.mayGive(), interrupt: this.canInterrupt() && host.busy?.is(m.id) === true }
     }
 
     private memberAct(act: 'mute' | 'unmute' | 'remove', agent: string): void {
@@ -5543,7 +5574,7 @@ export function createChannelViews(host: ChannelHost) {
           this.side.querySelector<HTMLElement>('.ch-mrow.ch-mpick')?.focus()
         }))
       }
-      if (!this.inert() && manages() && !this.isClosed() && !this.isBroadcast()) {
+      if (!this.inert() && this.commands() && !this.isBroadcast()) {
         const add = btn('ch-mtxt ch-madd', 'Adicionar', undefined, () => this.joinAgent())
         add.prepend(glyph('user-plus'))
         add.title = PANE_TEXT.joinMenu
@@ -5570,7 +5601,8 @@ export function createChannelViews(host: ChannelHost) {
       filter.title = PANE_TEXT.membersBox
       filter.setAttribute('aria-haspopup', 'dialog')
       filter.addEventListener('click', ev => { ev.stopPropagation(); this.openMembers() })
-      box.append(input, filter)
+      // The rich box is the one that calls agents: a gesture of who commands the channel.
+      box.append(input, ...(this.mayTake() ? [] : [filter]))
       return box
     }
 
@@ -5598,7 +5630,7 @@ export function createChannelViews(host: ChannelHost) {
       for (const id of this.batchSel) if (!rows.some(r => r.id === id)) this.batchSel.delete(id)
       // The mode is a class the code puts (the styles read it from the column, not by a :has() of the document): in it every engine
       // icon is a checkbox; out of it, the icons are icons (the pointer over one does not turn it).
-      const selectable = !this.inert() && manages() && !this.isClosed() && rows.length > 0
+      const selectable = !this.inert() && this.commands() && rows.length > 0
       if (!selectable) { this.batchMode = false; this.batchSel.clear() }
       side.classList.toggle('ch-selmode', this.batchMode)
       const findFocused = held?.classList.contains('ch-mfind-q') === true
@@ -5613,13 +5645,15 @@ export function createChannelViews(host: ChannelHost) {
       side.append(list)
       const me = el('div', 'ch-mrow ch-me')
       me.setAttribute('role', 'listitem')
-      me.setAttribute('aria-label', MODERATOR_ARIA)
+      const hers = isHers(this.answer.channel)
+      me.setAttribute('aria-label', hers ? `${MODERATOR_ARIA}, dono` : MODERATOR_ARIA)
       const meL1 = el('div', 'ch-l1')
       const meEm = el('span', 'ch-em me')
       meEm.append(glyph('user'))
       meEm.title = 'lê tudo, fala em qualquer canal'
       askMe()
       meL1.append(meEm, this.agentName(USER, 'ch-author', 'Você', true, personRef), ...this.userTagEl(personRef, true, 'Você'))
+      if (hers) { const nrole = el('span', 'ch-nrole'); nrole.append(el('span', 'ch-role', 'dono')); meL1.append(nrole) }
       if (host.users) {
         const sees = el('span', 'ch-dot')
         sees.dataset.tone = 'on'
@@ -5629,6 +5663,14 @@ export function createChannelViews(host: ChannelHost) {
         meL1.append(sees)
       }
       me.append(meL1)
+      if (this.mayTake()) {
+        const take = el('button', 'ch-mtxt ch-madd ch-take', PANE_TEXT.take)
+        take.type = 'button'
+        take.prepend(glyph('crown-simple'))
+        take.setAttribute('aria-haspopup', 'dialog')
+        take.addEventListener('click', ev => { ev.stopPropagation(); void this.takeChannel() })
+        me.append(take)
+      }
       list.append(me)
       for (const m of rows) {
         const row = el('div', 'ch-mrow')
@@ -5728,7 +5770,7 @@ export function createChannelViews(host: ChannelHost) {
           // A host with no bar (the remote) keeps the two icons and the "⋯" of its own.
           const bar = host.actionBar ? this.memberBars.holder(m) : undefined
           if (bar) l1.append(bar)
-          if (!bar && !m.crown) {
+          if (!bar && !m.crown && this.commands()) {
             const acts = el('span', 'ch-macts')
             const toggle = m.muted
               ? this.actionBtn('ch-act ch-mact', PANE_TEXT.on(PANE_TEXT.unmute, m.name), 'speaker-high', () => { this.markReturn(m.id, 'unmute'); this.memberAct('unmute', m.id) })
