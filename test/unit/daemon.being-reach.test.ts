@@ -171,3 +171,58 @@ describe('the kind person', () => {
     }
   })
 })
+
+describe('the limit of a pane given to a being', () => {
+  test('its origin first, then its owners up; it ends with the ownership', async () => {
+    const home = tempHome()
+    const door = new DoorHost({ log: () => {}, beings: true })
+    const owners: Record<string, string> = {}
+    const metas = new Map<string, object>([
+      ['plain', {}], ['below', {}], ['deep', {}],
+      ['of-ana', { creator: { kind: 'agent', ext: 'for-agents', slotId: ANA } }],
+      ['of-total', { creator: { kind: 'agent', ext: 'for-agents', slotId: 'being-total' } }],
+      ['shell', { agent: 'shell', creator: { kind: 'agent', ext: 'cli', slotId: 'plain' } }],
+      ['hers', { agent: 'shell', creator: { kind: 'person' } }],
+      ...Array.from({ length: 20 }, (_, i): [string, object] => [`far${i}`, {}]),
+    ].map(([slotId, m]) => [slotId as string, { slotId, agent: 'claude', ...(m as object) }]))
+    try {
+      door.attach({ home, stateOf: () => undefined, list: () => [], meta: (id: string) => metas.get(id), broadcast: () => {}, broadcastState: () => {} } as unknown as SlotPort)
+      let asked = 0
+      const agents = { commands: () => [], lastUsed: () => undefined, opened: () => {}, mayOpen: () => true, ownerOf: () => ANA, paneOwnerOf: (p: string) => { asked++; return owners[p] } }
+      door.apiFor('probe', new DisposableStore()).desks.useAgentDesks(agents)
+      const { registry } = door.beings!
+      await registry.ready
+      owners.plain = ANA
+      assert.equal(door.isolatedIn('plain'), undefined)
+      assert.equal(asked, 0, 'with no being registered, no owner is asked about')
+      delete owners.plain
+      for (const name of ['Ana', 'Bia']) await registry.add(name)
+      await registry.add('Total', { desks: 'all', house: 'yes' })
+      const limits = (...ids: string[]) => ids.map((id) => door.isolatedIn(id))
+
+      assert.deepEqual(limits('plain', 'of-total', 'of-ana', 'shell', 'hers'), [undefined, undefined, ANA, undefined, undefined])
+      Object.assign(owners, { plain: ANA, below: 'plain', deep: 'below', 'of-total': ANA, 'of-ana': BIA })
+      assert.deepEqual(limits('plain', 'below', 'deep', 'of-total', 'shell', 'hers'), [ANA, ANA, ANA, ANA, ANA, undefined])
+      assert.equal(door.isolatedIn('of-ana'), ANA, 'the origin stands')
+      assert.deepEqual([door.sees(ANA, 'pane', 'deep'), door.sees(BIA, 'pane', 'deep')], [true, false], 'a pane is in the sight it runs in')
+      owners.plain = 'being-total'
+      assert.deepEqual(limits('plain', 'below', 'shell'), [undefined, undefined, undefined])
+      owners.plain = 'deep'
+      assert.deepEqual(limits('plain', 'below', 'deep'), [undefined, undefined, undefined], 'a loop has no being')
+      owners.plain = ANA
+      await registry.setReach(ANA, { desks: 'all', house: 'yes' })
+      assert.deepEqual(limits('plain', 'below'), [undefined, undefined])
+      await registry.setReach(ANA, { desks: 'own', house: 'no' })
+      assert.deepEqual(limits('plain', 'below'), [ANA, ANA])
+      await registry.remove(ANA)
+      assert.deepEqual(limits('plain', 'of-ana'), [undefined, ANA], 'what was given to it is the person\'s; what came from it is not')
+
+      for (let i = 0; i < 19; i++) owners[`far${i}`] = `far${i + 1}`
+      const nobody = door.isolatedIn('far0')
+      assert.ok(nobody !== undefined && door.isolated(nobody) && !door.sees(nobody, 'pane', 'far19'), 'too far up to tell: it reaches nothing')
+    } finally {
+      await door.closing()
+      await removeHome(home)
+    }
+  })
+})

@@ -12,7 +12,7 @@ import { createFaultHand } from '../fault-hand.ts'
 import type { LaunchPlan } from '../../agents/types.ts'
 import type { SlotMeta } from '../../core/event.ts'
 import type { DeskMap, SlotState } from '../protocol.ts'
-import type { PaneAct, PaneVerdict } from '../asker-guard.ts'
+import { madeByAgent, type PaneAct, type PaneVerdict } from '../asker-guard.ts'
 import { DoorError, type DoorRequestHandler, type DoorSeams, type InputMark, type InputOrigin, type LaunchContext, type LaunchGrant, type SlotPort } from './port.ts'
 import { DecisionHolds } from './decision.ts'
 import { BeingRegistry, ISOLATED } from '../beings/registry.ts'
@@ -38,6 +38,13 @@ import { registerUsersVerb } from '../users/verb.ts'
 import { CardStore } from '../users/card.ts'
 import { cardRequests } from '../users/requests.ts'
 import { FunctionRegistry } from '../functions/registry.ts'
+
+/** How many panes up the owners of a pane are asked about. */
+const OWNERS_UP = 8
+/** Whose sight a pane has when its owners go further up than that: no being's (no id has this shape), so it reaches nothing. */
+const NOBODY = 'being-'
+/** Where the owner of a pane is written (extensions/for-agents/rules.ts OBJECT_KEYS). */
+const OWNERSHIP = { ext: 'for-agents', key: 'owner' }
 
 export interface DoorHostOptions {
   log: (msg: string) => void
@@ -120,6 +127,10 @@ export class DoorHost implements DoorSeams {
     this.objects = new ObjectService({ log: (msg) => this.log(msg), reach: this.reach })
     this.requests.register('object-get', this.objects.handleGet)
     this.requests.register('object-set', this.objects.handleSet)
+    // A pane that changed owner may have another limit, and so may the ones it owns.
+    this.objects.apiFor(OWNERSHIP.ext, this.coreOwn).onDidChange((e) => {
+      if (e.kind === 'pane' && e.key === OWNERSHIP.key && (this.beings?.registry.size ?? 0) > 0) this.mcp.toolsChanged((slotId) => [...this.ownersUp(slotId)].includes(e.id))
+    })
     this.desks.onDidChange((map) => { this.objects.handleDeskMap(map).catch((e: unknown) => this.log(`objects: ${(e as Error).message}`)) })
     this.requests.register('verb-list', this.verbs.handleList)
     this.requests.register('verb', this.verbs.handleRun)
@@ -151,7 +162,7 @@ export class DoorHost implements DoorSeams {
     this.beings = { registry, server: new BeingServer({ home, registry, functions: this.functions, log: (msg) => this.opts.log(msg), idTaken: (id, beingId) => this.users.taken(id, beingId) }) }
     this.beings.server.onDidLeave((id) => this.delivery.beingLeft(id))
     registry.onDidChange(({ type, being }) => {
-      if (type === 'reach' || type === 'removed') this.mcp.toolsChanged((slotId) => originOf(this.portRef?.meta(slotId)) === being.id)
+      if (type === 'reach' || type === 'removed') this.mcp.toolsChanged((slotId) => [...this.ownersUp(slotId)].some((id) => id === being.id || originOf(this.portRef?.meta(id)) === being.id))
       if (type !== 'removed') return
       this.ask?.forgotten(being.id)
       void this.cards?.drop(being.id)
@@ -170,6 +181,7 @@ export class DoorHost implements DoorSeams {
       paneExists: (paneId) => this.desks.hasPane(paneId) || this.portRef?.meta(paneId) !== undefined,
       deskOf: (paneId) => this.desks.deskOf(paneId)?.id,
       openerOf: (paneId) => originOf(this.portRef?.meta(paneId)),
+      limitOf: (paneId) => this.limitOf(paneId),
     })
   }
 
@@ -320,18 +332,47 @@ export class DoorHost implements DoorSeams {
     return id === undefined ? undefined : { id, name: this.beingName(id) }
   }
 
-  /** A few lookups; with no being registered, the slot's own meta alone. */
+  /** The pane, its live owner (the one `users.card` shows), the owner of that one and so on, each once; a being ends it. */
+  private *ownersUp(paneId: string): Generator<string> {
+    const passed = new Set<string>()
+    for (let id: string | undefined = paneId; id !== undefined && !passed.has(id);) {
+      passed.add(id)
+      yield id
+      const pane: string = id
+      id = isBeingId(pane) ? undefined : this.reach.outside(() => this.desks.paneOwnerOf(pane))
+    }
+  }
+
+  /**
+   * The isolated being whose reach a pane never goes beyond: the one it comes from, whoever it was given to since; else its
+   * owner; else, when that is another pane, the limit of that one. Asked anew each time, so it ends with the ownership. The owner
+   * of the desk around it does not count. With no being registered, the pane's own meta alone.
+   */
+  private limitOf(paneId: string): string | undefined {
+    let up = 0
+    for (const id of this.ownersUp(paneId)) {
+      // What was given to a being that was removed is the person's again.
+      if (isBeingId(id)) return this.beings?.registry.has(id) && this.isolated(id) ? id : undefined
+      if (up++ > OWNERS_UP) return NOBODY
+      const origin = originOf(this.portRef?.meta(id))
+      if (origin !== undefined && this.isolated(origin)) return origin
+      if ((this.beings?.registry.size ?? 0) === 0) return undefined
+    }
+    return undefined
+  }
+
+  /** An agent's pane: its limit (`limitOf`). A shell: the being it comes from, else the limit of an agent that made it, used it or commands it. */
   isolatedIn(slotId: string): string | undefined {
     const port = this.portRef
     const meta = port?.meta(slotId)
     if (!port || !meta) return undefined
-    const isolated = (id: string | undefined): id is string => id !== undefined && this.isolated(id)
+    if (meta.agent !== 'shell') return this.limitOf(slotId)
     const origin = originOf(meta)
-    if (isolated(origin)) return origin
-    if (meta.agent !== 'shell') return undefined
+    if (origin !== undefined && this.isolated(origin)) return origin
     const commander = (this.beings?.registry.size ?? 0) > 0 ? this.reach.outside(() => this.commanderOf(slotId)) : undefined
-    return [...(meta.usedByAgents ?? []), ...(commander !== undefined ? [commander] : [])]
-      .map((id) => (isBeingId(id) ? id : originOf(port.meta(id)))).find(isolated)
+    const maker = madeByAgent(meta.creator) ? meta.creator.slotId : undefined
+    return [...(maker !== undefined ? [maker] : []), ...(meta.usedByAgents ?? []), ...(commander !== undefined ? [commander] : [])]
+      .map((id) => (isBeingId(id) ? (this.isolated(id) ? id : undefined) : this.limitOf(id))).find((id) => id !== undefined)
   }
 
   proves(slotId: string, key: string | undefined): boolean { return this.slotKeys.verify(slotId, key) }

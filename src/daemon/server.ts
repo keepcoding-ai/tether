@@ -2852,21 +2852,24 @@ class DaemonImpl implements Daemon {
    * created it (whoever types there), used it since the person last did, or commands it now with the hand: then it is that agent.
    * Nobody, once that agent's pane is gone, or when they are more than one (each would borrow the other's panes).
    * A pane that comes from a being with the person's power acts with it, whatever its kind, unless someone who does not come
-   * from that being used the shell; `pane` is the agent that opened the shell, else the pane itself. Of a being without that power,
+   * from that being used the shell, or the pane is limited by an isolated being it was given to; `pane` is the agent that opened the shell, else the pane itself. Of a being without that power,
    * a shell no agent opened is itself alone.
    */
   private actorOf(slot: Slot, depth = 0): AskerIdentity {
     const { slotId, agent, creator } = slot.meta
     const origin = originOf(slot.meta)
     const total = origin !== undefined && this.door.isolated?.(origin) === false
-    if (agent !== 'shell') return total ? { who: 'being', being: origin, pane: slotId } : { who: 'agent', slotId }
+    // Given to an isolated being, it has that one's limit and not the power it was born with.
+    const powered = total && this.door.isolatedIn?.(slotId) === undefined
+    if (agent !== 'shell') return powered ? { who: 'being', being: origin, pane: slotId } : { who: 'agent', slotId }
     const maker = creator?.slotId !== undefined ? this.slotMap.get(creator.slotId) : undefined
     const commander = this.door.commanderOf?.(slotId)
     const users = [...(slot.meta.usedByAgents ?? []), ...(commander !== undefined ? [commander] : [])]
     const byAgent = maker !== undefined && maker.meta.agent !== 'shell'
     if (total) {
       const foreign = users.some((id) => id !== origin && id !== slotId && originOf(this.slotMap.get(id)?.meta) !== origin)
-      return foreign ? { who: 'unproven', why: 'two-agents' } : { who: 'being', being: origin, pane: byAgent ? maker.meta.slotId : slotId }
+      if (foreign) return { who: 'unproven', why: 'two-agents' }
+      if (powered) return { who: 'being', being: origin, pane: byAgent ? maker.meta.slotId : slotId }
     }
     if (origin !== undefined && !byAgent) return { who: 'agent', slotId }
     const actors = new Map<string | undefined, AskerIdentity>()

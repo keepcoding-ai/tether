@@ -28,10 +28,12 @@ export interface CoreFacts {
   deskOf(paneId: string): string | undefined
   /** The being the pane comes from, whatever the panes in between (beings/origin.ts). */
   openerOf(paneId: string): string | undefined
+  /** The isolated being whose sight is all the pane has, by its origin or its owners (host.ts). Absent: none. */
+  limitOf?(paneId: string): string | undefined
 }
 
 /**
- * The core's kinds. `desk`: the being owns it; `pane`: its desk is the being's, or it was given to the being (the desk around it stays out), or it comes from the being; with `desks: 'all'`,
+ * The core's kinds. `desk`: the being owns it; `pane`: its desk is the being's, or it was given to the being (the desk around it stays out), or it comes from the being, or its owners lead up to the being (a pane is always in the sight it runs in); with `desks: 'all'`,
  * every one that exists. `desks` (one id, `all`): whether it is that, which is what commanding what another owns asks.
  * `house` (one id, `house`): the tether itself. `person` (one id, `person`): total reach, both of the above, which is all the
  * power the person has in the tether.
@@ -42,7 +44,7 @@ export function teachCore(reach: Reach, facts: CoreFacts): void {
   reach.teach('pane', (beingId, paneId) => {
     if (all(beingId)) return facts.paneExists(paneId)
     const desk = facts.deskOf(paneId)
-    return (desk !== undefined && facts.ownerOf(desk) === beingId) || facts.paneOwnerOf(paneId) === beingId || facts.openerOf(paneId) === beingId
+    return (desk !== undefined && facts.ownerOf(desk) === beingId) || facts.paneOwnerOf(paneId) === beingId || facts.openerOf(paneId) === beingId || facts.limitOf?.(paneId) === beingId
   })
   reach.teach('desks', (beingId, id) => id === 'all' && all(beingId))
   reach.teach('house', (beingId, id) => id === 'house' && facts.recordOf(beingId).house === 'yes')
