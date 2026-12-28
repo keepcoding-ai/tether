@@ -67,6 +67,7 @@ export const OP_CODES = {
   'session.lock': 0x0007,
   'house.key-rotate.ack': 0x0008,
   'session.visible': 0x0009,
+  'uv.ways': 0x000a,
   'attention.list': 0x0100,
   'attention.watch': 0x0101,
   'attention.push-key': 0x0102,
@@ -216,6 +217,8 @@ export const OP_TABLE = {
   'session.info': { scope: 'session', presence: 'none', mutates: false, gesture: false, body: [], pipe: [] },
   'admit.renew': { scope: 'session', presence: 'none', mutates: true, gesture: false, body: ['pubA'], pipe: [] },
   'uv.challenge': { scope: 'session', presence: 'none', mutates: false, gesture: false, body: ['purpose', 'op'], pipe: [] },
+  // Which ways this device may use to prove presence, and which are ready (ways.ts). Read only: the choice is made on the machine.
+  'uv.ways': { scope: 'session', presence: 'none', mutates: false, gesture: false, body: [], pipe: [] },
   'uv.assert': { scope: 'session', presence: 'none', mutates: true, gesture: true, body: [], pipe: [] },
   'uv.register': { scope: 'session', presence: 'fresh-pair', mutates: true, gesture: true, body: ['clientDataJSON', 'attestationObject'], pipe: [] },
   'device.revoke-self': { scope: 'session', presence: 'none', mutates: true, gesture: true, body: [], pipe: [] },

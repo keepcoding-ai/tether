@@ -18,6 +18,7 @@ import { ISSUE_STAGES, NOTE_BASE_RE, NOTE_FILE_MAX, NOTE_PANE_RE, NOTE_PANE_TYPE
 import { PRESENCE, type Presence } from './constants.ts'
 import { sanitizeDeclaredName } from './content.ts'
 import { DIRECT_ASK_RE } from './direct.ts'
+import { WAYS, type WaysView, type WayState } from './ways.ts'
 import { knownScopes, type EvtName, type OpName, type ScopeFamily } from './scopes.ts'
 import { noticeTag, PUSH_BODIES, PUSH_TITLE, type PushKind, type PushNotice } from './webpush.ts'
 import { LAST_ANSWER_MAX_CHARS, PEEK_CLOSED_WHY, PEEK_SEQ_MAX, type PeekClosedWhy } from './peek.ts'
@@ -161,6 +162,9 @@ export const ERROR_CODES = [
   // A photo of a browser tab (RR6, fio-spec 21; src/remote/peek-browser.ts SHOT_CODES, the rest already named above): the tab
   // is not live on the machine, the photo of a chunk is gone, the person's own tab to a device without peek:browser:person.
   'not-shown', 'unknown-shot', 'no-scope',
+  // The code of the authenticator app (src/remoted/codes.ts): not a code of now, one already spent, too many wrong ones (of
+  // this device or of the house: `uv.ways` says until when), a way this device may not use.
+  'code-wrong', 'code-used', 'code-blocked', 'code-off',
 ] as const
 export type ErrorCode = (typeof ERROR_CODES)[number]
 
@@ -273,6 +277,13 @@ export function uvChallenged(s: UvChallenged): UvChallenged {
 
 export function presenceState(s: { presence: number; elevUntil: number }): PresenceState {
   return { presence: presenceOf(s.presence), elevUntil: int(s.elevUntil) ?? 0 }
+}
+
+const WAY_STATES: readonly WayState[] = ['ready', 'absent', 'off']
+export function uvWays(s: WaysView): WaysView {
+  const one = (w: { state: WayState; retryAt?: number }): { state: WayState; retryAt?: number } =>
+    opt<{ state: WayState; retryAt?: number }>({ state: WAY_STATES.includes(w.state) ? w.state : 'off' }, { retryAt: int(w.retryAt) || undefined })
+  return Object.fromEntries(WAYS.map((w) => [w, one(s[w])])) as WaysView
 }
 
 /** A slot waiting for the person, as an attention item; undefined for a slot that does not wait or has an odd id. */
@@ -1876,6 +1887,7 @@ export const RESULTS = {
   'session.info': sessionInfo,
   'admit.renew': admitRenewed,
   'uv.challenge': uvChallenged,
+  'uv.ways': uvWays,
   'uv.assert': presenceState,
   'uv.register': presenceState,
   'device.revoke-self': empty,
