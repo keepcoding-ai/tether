@@ -24,6 +24,9 @@ export interface UsersDeps {
   paneOwnerOf(slotId: string): string | undefined
 }
 
+/** Ids no user declares: the tether's own name and the seat of the person. */
+const RESERVED_IDS: readonly string[] = ['tether', PERSON_SEAT]
+
 const ofBeing = (b: Being): Identity => b.identity ?? { type: 'agent', id: b.id, name: b.name }
 const ofPane = (s: SlotState): Identity => ({ type: 'agent', id: s.slotId, name: agentName(s.slotId, slotTitle(s)) })
 
@@ -52,8 +55,15 @@ export class Users implements DoorUsers {
     return all.filter(([seat]) => this.sees(seat)).map(([seat, identity]) => this.userOf(seat, identity))
   }
 
-  /** Whether the id is of a user other than the one of `seat`, whoever asks. */
-  taken(id: string, seat: string): boolean { return this.seatsOf(id).some((s) => s !== seat) }
+  /**
+   * Whether the user of `seat` may not declare this id, whoever asks: it is reserved, it is another being's id in the registry
+   * (even while that being goes by another one), or it is the id of another user.
+   */
+  taken(id: string, seat: string): boolean {
+    return RESERVED_IDS.some((reserved) => sameId(id, reserved))
+      || (this.deps.beings()?.list() ?? []).some((b) => b.id !== seat && sameId(id, b.id))
+      || this.seatsOf(id).some((s) => s !== seat)
+  }
 
   private person(): Identity {
     return { type: 'human', id: this.account, name: this.deps.personName() ?? this.account }
