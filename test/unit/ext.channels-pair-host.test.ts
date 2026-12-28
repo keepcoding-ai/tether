@@ -70,7 +70,7 @@ const tick = (): Promise<void> => new Promise(resolve => { setImmediate(resolve)
 describe('pairHost: a conversation of two as a channel', () => {
   test('the lines: seq is pos, the person is the moderator, an ask is "para você", an activity is a notice with its detail', () => {
     const other = { id: 'a1', name: 'ana' }
-    assert.deepEqual(lineOfPair(PAGE.lines[0]!, other, 'Guga'), { seq: 1024, at: AT, kind: 'message', from: { id: 'user', name: 'Guga', role: 'moderator' }, body: 'oi' })
+    assert.deepEqual(lineOfPair(PAGE.lines[0]!, other, 'Guga'), { seq: 1024, at: AT, kind: 'message', from: { seat: 'user', id: 'user', name: 'Guga', role: 'moderator' }, body: 'oi' })
     assert.deepEqual(lineOfPair(PAGE.lines[3]!, other, 'Guga').to, ['Guga'])
     const act = lineOfPair(PAGE.lines[2]!, other, 'Guga')
     assert.equal(act.kind, 'notice')

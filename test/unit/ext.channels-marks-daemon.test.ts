@@ -28,8 +28,8 @@ async function newHome(): Promise<string> {
 let tick = 0
 const options = { now: () => new Date(Date.UTC(2026, 10, 27, 12, 0, tick++)) }
 
-const agent = (id: string): Line['from'] => ({ id, name: id === A ? 'conferente' : 'revisor', role: 'member' })
-const her: Line['from'] = { id: USER, name: MOD, role: 'moderator' }
+const agent = (id: string): Line['from'] => ({ seat: id, id, name: id === A ? 'conferente' : 'revisor', role: 'member' })
+const her: Line['from'] = { seat: USER, id: USER, name: MOD, role: 'moderator' }
 
 /** The app's MarkBoard driven as createMarks drives it, next to the record it reads. */
 class Bench {
@@ -75,7 +75,7 @@ class Bench {
     await this.refreshAsks()
   }
   async closePoll(poll: number): Promise<void> {
-    const line = await this.store.append(this.id, { kind: 'notice', from: { id: 'tether', name: 'tether', role: 'system' }, body: 'fechou', event: { type: 'poll-close' } })
+    const line = await this.store.append(this.id, { kind: 'notice', from: { seat: 'tether', id: 'tether', name: 'tether', role: 'system' }, body: 'fechou', event: { type: 'poll-close' } })
     assert.ok((await this.store.closePoll(this.id, poll, line.seq)).ok)
     await this.refreshAsks()
   }

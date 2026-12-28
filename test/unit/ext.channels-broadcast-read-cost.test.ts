@@ -26,12 +26,12 @@ const SECRET = 'so-do-outro'
 /** Every 10th line is the owner's to T1 (seq % 10 === 0), every 10th+5 is its own reply, 7 is to T2 only, the last is the summary to both. */
 function lineOf(seq: number): Line {
   const at = new Date(Date.UTC(2026, 11, 12, 12, 0, 0) + seq * 1000).toISOString()
-  const owner = { id: OWNER, name: 'dono', role: 'owner' } as const
+  const owner = { seat: OWNER, id: OWNER, name: 'dono', role: 'owner' } as const
   if (seq === LAST) return { seq, at, kind: 'notice', from: owner, body: 'resumo', target: { ids: [T1, T2] }, event: { type: 'round-close' } } as unknown as Line
   if (seq % 10 === 0) return { seq, at, kind: 'message', from: owner, body: `para t1 ${seq}`, target: { ids: [T1] } } as unknown as Line
-  if (seq % 10 === 5) return { seq, at, kind: 'message', from: { id: T1, name: 't1', role: 'member' }, body: `resposta t1 ${seq}`, replyTo: seq - 5 } as unknown as Line
+  if (seq % 10 === 5) return { seq, at, kind: 'message', from: { seat: T1, id: T1, name: 't1', role: 'member' }, body: `resposta t1 ${seq}`, replyTo: seq - 5 } as unknown as Line
   if (seq % 10 === 7) return { seq, at, kind: 'message', from: owner, body: `${SECRET} ${seq}`, target: { ids: [T2] } } as unknown as Line
-  return { seq, at, kind: 'message', from: { id: T2, name: 't2', role: 'member' }, body: `${SECRET} ${seq}` } as unknown as Line
+  return { seq, at, kind: 'message', from: { seat: T2, id: T2, name: 't2', role: 'member' }, body: `${SECRET} ${seq}` } as unknown as Line
 }
 
 async function writeRecord(): Promise<string> {

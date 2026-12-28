@@ -5,7 +5,7 @@ import { timeOf } from './view-model.ts'
 
 type Speaker = Pick<Line, 'kind' | 'seq' | 'from'>
 
-export const isMine = (l: Pick<Line, 'from'>): boolean => l.from.id === 'user' || l.from.role === 'moderator'
+export const isMine = (l: Pick<Line, 'from'>): boolean => l.from.seat === 'user' || l.from.role === 'moderator'
 
 /**
  * The speech the "Novas mensagens" line goes before: the first speech (a say or a poll, not a notice, not hers) newer than `seen`,

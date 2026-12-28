@@ -260,11 +260,11 @@ describe('the house tells a device whose app is closed', () => {
 
   test('a speech addressed to her and a poll that calls her: a notice each; any other line, none; never the text', async () => {
     const from = f.sent.length
-    const line = (o: Record<string, unknown>) => ({ seq: 9, at: new Date().toISOString(), kind: 'message', from: { id: 'a1', name: 'conferente', role: 'member' }, body: `segredo ${MARKER}`, ...o })
+    const line = (o: Record<string, unknown>) => ({ seq: 9, at: new Date().toISOString(), kind: 'message', from: { seat: 'a1', id: 'a1', name: 'conferente', role: 'member' }, body: `segredo ${MARKER}`, ...o })
     bench.house.extEvent('channels', 'line', { channelId: 'c_obra', room: 'obra', line: line({ to: ['guga'] }) })
     bench.house.extEvent('channels', 'line', { channelId: 'c_x1', room: 'x1', line: line({ to: ['revisor'] }) })
     bench.house.extEvent('channels', 'line', { channelId: 'c_x2', room: 'x2', line: line({}) })
-    bench.house.extEvent('channels', 'line', { channelId: 'c_x3', room: 'x3', line: line({ to: ['Guga'], from: { id: 'user', name: 'Guga', role: 'moderator' } }) })
+    bench.house.extEvent('channels', 'line', { channelId: 'c_x3', room: 'x3', line: line({ to: ['Guga'], from: { seat: 'user', id: 'user', name: 'Guga', role: 'moderator' } }) })
     bench.house.extEvent('channels', 'line', { channelId: 'c_x4', room: 'x4', line: line({ to: ['Guga'], kind: 'notice' }) })
     bench.house.extEvent('channels', 'reaction', { channelId: 'c_x5', room: 'x5', line: line({ to: ['Guga'] }) })
     bench.house.extEvent('channels', 'poll', { channelId: 'c_vota', room: 'vota', line: line({ kind: 'poll', body: '', poll: { type: 'ok', question: `pergunta ${MARKER}`, options: ['ok', 'não ok'], to: [{ id: 'user', name: 'Guga' }], closesAt: new Date().toISOString() } }) })
@@ -287,7 +287,7 @@ describe('the house tells a device whose app is closed', () => {
     const row = structuredClone(bench.registry.get(deviceId())!)
     d.upsertDevice({ ...row, scopes: row.scopes.filter((s) => s !== 'channels') })
     const from = f.sent.length
-    bench.house.extEvent('channels', 'line', { channelId: 'c_scope', room: 'scope', line: { seq: 1, kind: 'message', from: { id: 'a1', name: 'x', role: 'member' }, body: '', to: ['guga'] } })
+    bench.house.extEvent('channels', 'line', { channelId: 'c_scope', room: 'scope', line: { seq: 1, kind: 'message', from: { seat: 'a1', id: 'a1', name: 'x', role: 'member' }, body: '', to: ['guga'] } })
     await new Promise((r) => setTimeout(r, 300))
     assert.equal((await opened(from)).length, 0)
     d.upsertDevice(row)

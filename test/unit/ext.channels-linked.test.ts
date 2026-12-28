@@ -147,7 +147,7 @@ describe('channels: the linked gestures (a channel tied to another extension\'s 
   test('say: one line of the tether to a member, delivered to it alone; a non-member, a blank body, a closed or a desk channel is refused', async () => {
     const r = await ch.linked.say(obra, { body: 'Guga respondeu a decisão «X?»: sim', to: A, by: USER })
     assert.ok(r.ok, JSON.stringify(r))
-    assert.deepEqual(r.line.from, { id: 'tether', name: 'tether', role: 'system' })
+    assert.deepEqual(r.line.from, { seat: 'tether', id: 'tether', name: 'tether', role: 'system' })
     assert.equal(r.line.kind, 'message')
     assert.equal(r.line.to?.length, 1)
     assert.equal(lastLine(obra).body, 'Guga respondeu a decisão «X?»: sim')
@@ -160,7 +160,7 @@ describe('channels: the linked gestures (a channel tied to another extension\'s 
   test('system.say: the tether speaks in any open channel (desk included), to a member alone or only in the record; non-member, blank, unknown and closed are refused', async () => {
     const quiet = await ch.system.say(obra, { body: 'só no registro', by: USER })
     assert.ok(quiet.ok, JSON.stringify(quiet))
-    assert.deepEqual(quiet.line.from, { id: 'tether', name: 'tether', role: 'system' })
+    assert.deepEqual(quiet.line.from, { seat: 'tether', id: 'tether', name: 'tether', role: 'system' })
     assert.equal(quiet.line.kind, 'message')
     assert.equal(quiet.line.to, undefined)
     assert.equal(quiet.receipt, undefined)

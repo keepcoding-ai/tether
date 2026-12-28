@@ -17,9 +17,9 @@ import { reactionRide, RIDE_CHARS, USER, type Line } from '../../extensions/chan
 import { removeHome, tempHome } from './daemon.basics.ts'
 
 const at = '2026-11-24T10:00:00Z'
-const say = (seq: number, who: string, name = who): Line => ({ seq, at, kind: 'message', from: { id: who, name, role: 'member' }, body: 'x' })
+const say = (seq: number, who: string, name = who): Line => ({ seq, at, kind: 'message', from: { seat: who, id: who, name, role: 'member' }, body: 'x' })
 const react = (seq: number, target: number, emoji: string, who: string, name = who, op: 'add' | 'remove' = 'add'): Line =>
-  ({ seq, at, kind: 'reaction', from: { id: who, name, role: who === USER ? 'moderator' : 'member' }, body: '', react: { seq: target, emoji, op } })
+  ({ seq, at, kind: 'reaction', from: { seat: who, id: who, name, role: who === USER ? 'moderator' : 'member' }, body: '', react: { seq: target, emoji, op } })
 
 describe('the ride: the pure selection', () => {
   test('only reactions on the addressee\'s own messages, by others, after the cursor; newest message first', () => {

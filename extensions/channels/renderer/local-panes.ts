@@ -18,6 +18,7 @@ import { createActionBar } from '../../../app/renderer/action-bar.ts'
 import type { ChannelHost, ChannelHostBroadcast, ChannelHostFiles } from './host.ts'
 import type { PairPlace } from './pair-host.ts'
 import type { Marks } from './marks.ts'
+import { personNameOf } from './person-name.ts'
 import { readNotifyLevel, writeNotifyLevel } from './notify-rules.ts'
 import { paneCommands } from './pane-commands.ts'
 
@@ -99,7 +100,7 @@ export function localPairPlace(ui: TetherUi, files: ChannelHostFiles = NO_FILES)
     busy: createBusyBoard(ui),
     personEmblem: id => ui.panes.personEmblem(id),
     onDidChangeEmblems: listener => ui.panes.onDidChangeMarks(listener),
-    moderatorName: () => ui.settings.get<string>('moderatorName'),
+    moderatorName: () => personNameOf(ui),
     files,
     follow: (target, opts) => ui.links.follow(target, opts),
     resolvePath: candidate => ui.links.resolvePath(candidate),

@@ -15,7 +15,7 @@ import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { tmpdir, userInfo } from 'node:os'
 import { join, resolve } from 'node:path'
 import { DaemonClient, DaemonError } from '../../src/daemon/client.ts'
 import type { SlotState } from '../../src/daemon/protocol.ts'
@@ -355,8 +355,8 @@ test('channels flow: create, join, say, many channels, mute, remove, close, reop
     await rig.waitFor(`${agent} hears the moderator`, () => rig.notes(agent).some((n) => n.content === 'Quero o resumo em português.'))
     const m = rig.notes(agent).find((n) => n.content === 'Quero o resumo em português.')!
     assert.equal(m.meta.role, 'moderator')
-    assert.equal(m.meta.from_id, 'user')
-    assert.equal(m.meta.from, 'usuário')
+    assert.equal(m.meta.from_id, userInfo().username)
+    assert.equal(m.meta.from, userInfo().username)
     assert.equal(m.meta.to, NAME_B)
     assert.equal(m.meta.room, 'mesa')
   }
@@ -401,7 +401,7 @@ test('channels flow: create, join, say, many channels, mute, remove, close, reop
   await rig.waitFor('A and B hear C', () => rig.notes(A).some((n) => n.content === 'Li tudo pelo terminal.') && rig.notes(B).some((n) => n.content === 'Li tudo pelo terminal.'))
   const fromCnote = rig.notes(A).find((n) => n.content === 'Li tudo pelo terminal.')!
   assert.equal(fromCnote.meta.from, NAME_C)
-  assert.equal(fromCnote.meta.to, 'usuário')
+  assert.equal(fromCnote.meta.to, userInfo().username)
   await rig.quiet('6 and 7 the merge and C speaking')
 
   // ---- 8. remove: B is taken out of #revisao, stays in #mesa ----

@@ -12,7 +12,7 @@ import type { VerbCaller, VerbResult } from '../../../src/daemon/ext-api.ts'
 import { VERB_NS } from '../manifest.ts'
 import type { Channels } from './fanout.ts'
 import { claudeToolName } from './notices.ts'
-import { markBeing, outside } from './beings.ts'
+import { identityOf, markBeing, outside } from './beings.ts'
 import { deleteVerb, editVerb } from './verbs/amend.ts'
 import { doingVerb } from './verbs/doing.ts'
 import { attachmentVerb } from './verbs/attachment.ts'
@@ -94,7 +94,8 @@ export function registerVerbs(api: VerbApi, ready: Promise<Channels>): IDisposab
           const { being } = caller
           // A being's call sees the rooms whole (who is in them does not depend on who asks); what it reaches is asked of the
           // reach where a channel, a pane or a file is resolved (verbs/common.ts, verbs/say.ts).
-          if (being && await markBeing(api, being.id, being.name)) await deps.channels.renamed(being.id, being.name)
+          const name = being && (identityOf(api, being.id)?.name ?? being.name)
+          if (being && await markBeing(api, being.id, name)) await deps.channels.renamed(being.id, name!)
           r = being ? await outside(api, () => def.run(deps, caller, args)) : await def.run(deps, caller, args)
         } catch (e) { r = failOf(e); if ((r.data as { error?: string }).error === 'internal') api.log(`channels ${def.name}: ${(e as Error).stack ?? (e as Error).message}`) }
         return mark(r, caller, def.name, (m) => api.log(m))

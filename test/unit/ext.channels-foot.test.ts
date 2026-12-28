@@ -11,8 +11,8 @@ interface Views { View: new () => View }
 
 const CHANNEL = 'c_1'
 const AT = '2026-01-01T00:00:00.000Z'
-const ANA = { id: 'a1', name: 'ana', role: 'member' }
-const PERSON = { id: 'user', name: 'usuário', role: 'moderator' }
+const ANA = { seat: 'a1', id: 'a1', name: 'ana', role: 'member' }
+const PERSON = { seat: 'user', id: 'user', name: 'usuário', role: 'moderator' }
 
 const channel = { id: CHANNEL, name: 'obra', title: 'Obra', owner: { kind: 'user' }, members: 2, seenByUser: 9, createdAt: AT }
 const lines = [

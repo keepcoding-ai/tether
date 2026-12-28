@@ -4,8 +4,8 @@ import assert from 'node:assert/strict'
 import { firstUnreadSeq, isFarUp, jumpPill, speechAsMarkdown } from '../../extensions/channels/renderer/reading-rules.ts'
 import { rowsOf } from '../../extensions/channels/renderer/view-model.ts'
 
-const L = (seq: number, id: string, role: string, kind = 'message') => ({ seq, kind, from: { id, role } }) as never
-const SAY = (seq: number, id = 'a1', role = 'member', kind = 'message') => ({ seq, at: '2026-12-06T10:00:00', kind, from: { id, name: id, role }, body: `fala ${seq}` }) as never
+const L = (seq: number, id: string, role: string, kind = 'message') => ({ seq, kind, from: { seat: id, id, role } }) as never
+const SAY = (seq: number, id = 'a1', role = 'member', kind = 'message') => ({ seq, at: '2026-12-06T10:00:00', kind, from: { seat: id, id, name: id, role }, body: `fala ${seq}` }) as never
 
 test('the line goes before the first unread speech of another member, never before hers or a notice', () => {
   const lines = [L(1, 'a1', 'member'), L(2, 'user', 'moderator'), L(3, 'tether', 'system', 'notice'), L(4, 'a1', 'member'), L(5, 'a2', 'owner')]

@@ -6,10 +6,10 @@ import { MarkBoard } from '../../extensions/channels/renderer/marks.ts'
 import { seesNextText } from '../../extensions/channels/renderer/reactions.ts'
 
 const at = new Date(2026, 10, 24, 9, 0).toISOString()
-const her = (seq: number): Line => ({ seq, at, kind: 'message', from: { id: 'user', name: 'Guga', role: 'moderator' }, body: `fala ${seq}` })
-const agent = (seq: number, id = 'a1'): Line => ({ seq, at, kind: 'message', from: { id, name: id, role: 'member' }, body: `fala ${seq}` })
+const her = (seq: number): Line => ({ seq, at, kind: 'message', from: { seat: 'user', id: 'user', name: 'Guga', role: 'moderator' }, body: `fala ${seq}` })
+const agent = (seq: number, id = 'a1'): Line => ({ seq, at, kind: 'message', from: { seat: id, id, name: id, role: 'member' }, body: `fala ${seq}` })
 const react = (seq: number, on: number, emoji: string, op: 'add' | 'remove' = 'add', id = 'a1'): Line =>
-  ({ seq, at, kind: 'reaction', from: id === 'user' ? { id, name: 'Guga', role: 'moderator' } : { id, name: id, role: 'member' }, body: '', react: { seq: on, emoji, op } })
+  ({ seq, at, kind: 'reaction', from: id === 'user' ? { seat: id, id, name: 'Guga', role: 'moderator' } : { seat: id, id, name: id, role: 'member' }, body: '', react: { seq: on, emoji, op } })
 
 test('personAsks: ❓ and ❌ of an agent on her speech ask her; every other reaction and every other speech asks nothing', () => {
   const lines = [her(1), agent(2), react(3, 1, '❓'), react(4, 1, '❌', 'add', 'b2'), react(5, 1, '👍'), react(6, 1, '👀'), react(7, 1, '✅'), react(8, 1, '🎉'), react(9, 2, '❓')]
@@ -64,11 +64,11 @@ test('board: looked at in place raises the mark when nothing unseen lies below, 
 })
 
 test('seesNextText: only her ❓/❌ on an agent speech says who reads it next', () => {
-  const agentFrom = { id: 'a1', name: 'claude · nic', role: 'member' }
+  const agentFrom = { seat: 'a1', id: 'a1', name: 'claude · nic', role: 'member' }
   assert.equal(seesNextText({ emoji: '❓', mine: true }, agentFrom), 'claude · nic vê isto na próxima mensagem do canal')
   assert.equal(seesNextText({ emoji: '❌', mine: true }, agentFrom)?.includes('claude · nic'), true)
   assert.equal(seesNextText({ emoji: '👍', mine: true }, agentFrom), undefined)
   assert.equal(seesNextText({ emoji: '❓', mine: false }, agentFrom), undefined, 'not hers')
-  assert.equal(seesNextText({ emoji: '❓', mine: true }, { id: 'user', name: 'Guga', role: 'moderator' }), undefined, 'her own speech')
+  assert.equal(seesNextText({ emoji: '❓', mine: true }, { seat: 'user', id: 'user', name: 'Guga', role: 'moderator' }), undefined, 'her own speech')
   assert.equal(seesNextText({ emoji: '❓', mine: true }, undefined), undefined)
 })

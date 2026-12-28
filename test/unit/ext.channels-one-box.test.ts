@@ -13,8 +13,8 @@ interface Embedded { readonly element: FakeElement; dispose(): void }
 interface Views { View: new () => View; mountEmbed(place: FakeElement, channelId: string): Embedded }
 
 const AT = '2026-01-01T00:00:00.000Z'
-const ANA = { id: 'a1', name: 'ana', role: 'member' }
-const PERSON = { id: 'user', name: 'usuário', role: 'moderator' }
+const ANA = { seat: 'a1', id: 'a1', name: 'ana', role: 'member' }
+const PERSON = { seat: 'user', id: 'user', name: 'usuário', role: 'moderator' }
 const tick = (): Promise<void> => new Promise(resolve => { setImmediate(resolve) })
 
 let pickCalls = 0
@@ -202,7 +202,7 @@ describe('one chat: the same box and the same list in every conversation', () =>
 })
 
 describe('a broadcast counts the agents it reached', () => {
-  const owner = { id: 'a9', name: 'dono', role: 'owner' }
+  const owner = { seat: 'a9', id: 'a9', name: 'dono', role: 'owner' }
   const wave = (seq: number, ids: string[]) => ({ seq, at: AT, kind: 'message', from: owner, body: `onda ${seq}`, target: { ids } })
   const header = (d: Drawn): string => d.pane.querySelector('.ch-sub')!.textContent
 

@@ -5,7 +5,7 @@ import { placeholderOf, sayWords } from '../../extensions/channels/renderer/comp
 import { completeSlash, escLayer, filterSlash, lastOtherSpeech, parseSlashLine, slashArg, slashTrigger, type SlashId } from '../../extensions/channels/renderer/composer-rules.ts'
 
 const ALL = new Set<SlashId>(['join', 'remove', 'mute', 'unmute', 'close', 'rename', 'poll'])
-const L = (seq: number, id: string, role: string, kind = 'message') => ({ seq, kind, from: { id, role } })
+const L = (seq: number, id: string, role: string, kind = 'message') => ({ seq, kind, from: { seat: id, id, role } })
 
 test('Esc peels one layer: the list, then the edit, then the reply, then the field', () => {
   assert.equal(escLayer({ listOpen: true, replying: true, editing: true }), 'list')

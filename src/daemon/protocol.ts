@@ -5,6 +5,8 @@
 import type { AppFunctionHost, FunctionCall, FunctionInfo, FunctionRefused } from '../../app/shared/functions.ts'
 import type { ReportedFailure } from '../../app/shared/external-faults.ts'
 import type { BeingReach } from './beings/registry.ts'
+import type { Card } from './users/card.ts'
+import type { UserType } from './users/identity.ts'
 import type { ProcProblem } from './proc-problems.ts'
 import type { AgentName, Binding, SlotCreator, SlotWant } from '../core/event.ts'
 import type { PerfSnapshot } from '../core/perf.ts'
@@ -538,6 +540,12 @@ export type Request =
   /** The folder it attaches files from in the channels, besides those of its panes (beings/home.ts); null takes it away. */
   | { t: 'being-home'; id: number; being: string; home: string | null }
   /**
+   * The card of a user (users/card.ts), the person's when `user` is absent; and the person writing hers, `card` being the whole
+   * new one. The person's alone: never an agent's, never from afar. Reply: `user` and `card`, an embedded avatar whole.
+   */
+  | { t: 'user-card'; id: number; user?: string }
+  | { t: 'user-card-set'; id: number; card: Card }
+  /**
    * Politely ask agents to stop at a safe point. One batch at a time: with one active, the slots not yet in it are added
    * to it (`pause-active` only when none is). `slotIds`: those slots (unknown, shell, dead, asleep or suspended ones stay
    * out; an idle agent enters already stopped); omitted = every agent slot mid-turn (`turn === 'busy'`). `deadlineMs`:
@@ -739,6 +747,9 @@ export type Reply =
       beings?: BeingInfo[]
       /** being-add / being-remove / being-renew / being-reach / being-home. */
       being?: BeingInfo
+      /** user-card / user-card-set. */
+      user?: { type: UserType; id: string; name: string; owner?: string }
+      card?: Card
       /** object-get. */
       objects?: { desk: Record<string, Record<string, unknown>>; pane: Record<string, Record<string, unknown>> }
       /** ext-request: what the extension's handler returned (any JSON). */

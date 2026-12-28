@@ -25,7 +25,7 @@ export function applyReaction(tallies: readonly ReactionTally[] | undefined, lin
   if (line.kind !== 'reaction' || !r) return list
   const key = reactionKey(r.emoji)
   const at = list.findIndex((t) => reactionKey(t.emoji) === key)
-  const who = line.from.id
+  const who = line.from.seat
   if (r.op === 'add') {
     if (at < 0) {
       const sense = REACTION_SENSES.find((s) => reactionKey(s.emoji) === key)
@@ -89,8 +89,8 @@ export function pillTitle(p: Pick<Pill, 'by' | 'name' | 'emoji'>): string {
  * What the person is told when her ❓ or ❌ lands on an agent's speech: it wakes nobody, the agent reads it with the next message of the
  * channel. Undefined for any other reaction, for another's, and for her own speeches.
  */
-export function seesNextText(p: Pick<Pill, 'emoji' | 'mine'>, author: { id: string; name: string; role?: string } | undefined): string | undefined {
-  if (!p.mine || !author || author.id === USER || author.role === 'moderator') return undefined
+export function seesNextText(p: Pick<Pill, 'emoji' | 'mine'>, author: { seat: string; name: string; role?: string } | undefined): string | undefined {
+  if (!p.mine || !author || author.seat === USER || author.role === 'moderator') return undefined
   return ASK_EMOJIS.includes(reactionKey(p.emoji)) ? `${author.name} vê isto na próxima mensagem do canal` : undefined
 }
 

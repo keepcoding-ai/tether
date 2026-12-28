@@ -18,6 +18,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { createServer } from 'node:net'
 import { join, resolve } from 'node:path'
 import { after, before, describe, test } from 'node:test'
+import { userInfo } from 'node:os'
 import { DaemonClient } from '../../src/daemon/client.ts'
 import { DoorHost } from '../../src/daemon/door/host.ts'
 import { DaemonExtensionHost } from '../../src/daemon/ext-host.ts'
@@ -359,9 +360,9 @@ describe('remote talk end to end (RR4.2a): the person speaks, reacts, votes, ope
     assert.deepEqual(Object.keys(body), ['seq'])
     said = body.seq
     const line = (await history()).lines.find((l: { seq: number }) => l.seq === said)
-    assert.deepEqual([line.kind, line.from.id, line.from.role, line.body, line.to], ['message', 'user', 'moderator', 'Bom dia, conferente.\nRevisa a ata?', ['conferente']])
+    assert.deepEqual([line.kind, line.from.id, line.from.role, line.body, line.to], ['message', userInfo().username, 'moderator', 'Bom dia, conferente.\nRevisa a ata?', ['conferente']])
     const heard = await until(() => notes().find((n) => n.content === 'Bom dia, conferente.\nRevisa a ata?'), 15_000, 'the agent hears the person')
-    assert.deepEqual([heard.meta.role, heard.meta.from_id, heard.meta.room, heard.meta.to], ['moderator', 'user', 'obra', 'conferente'])
+    assert.deepEqual([heard.meta.role, heard.meta.from_id, heard.meta.room, heard.meta.to], ['moderator', userInfo().username, 'obra', 'conferente'])
     await notified(from)
   })
 

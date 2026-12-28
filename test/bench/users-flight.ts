@@ -1,5 +1,5 @@
 // Bench flight of the users: `node test/bench/users-flight.ts`. The person, a being and the agent of a pane come out of one
-// question, `users.list`, in one shape.
+// question, `users.list`, in one shape; the three speak in a room, and each line says who spoke; each has a card.
 // A tetherd of this worktree (functions-flight-daemon.ts), with no app and no window, on a home, a user folder and a pipe of its
 // own. Two beings: `voo` says it is a soul; `observer`, of total reach, says nothing and asks the questions. Their keys go from
 // their private files straight into the header, and are never printed.
@@ -9,9 +9,10 @@ import { existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'no
 import { homedir, userInfo } from 'node:os'
 import { join, resolve } from 'node:path'
 import { BeingRegistry } from '../../src/daemon/beings/registry.ts'
-import { beingEndpointPath, BEING_IDENTITY } from '../../src/daemon/beings/server.ts'
+import { beingEndpointPath, BEING_EVENT, BEING_IDENTITY } from '../../src/daemon/beings/server.ts'
 import { DaemonClient } from '../../src/daemon/client.ts'
 import { defaultTetherHome, samePath } from '../../src/core/paths.ts'
+import { askAgent, cardSteps, parkedAgent } from './users-flight-card.ts'
 import { claim, findProcesses, killOwned, type Owned } from '../kill.ts'
 
 type Json = Record<string, any>
@@ -38,8 +39,8 @@ for (const [what, mine] of [['home', home], ['user', user], ['pipe', pipe]] as c
 }
 Object.assign(process.env, {
   TETHER_HOME: home, TETHER_USER_DIR: user, TETHER_PIPE: pipe, TETHER_NODE: process.execPath, TETHER_NO_SHORTCUT_HEAL: '1',
-  // An agent that launches no model: a process that does nothing. After `--`, the flags tetherd adds are the script's.
-  TETHER_SOUL_CMD: `"${process.execPath}" -e "setInterval(()=>{},1000)" --`,
+  // An agent that launches no model: a process that runs the CLI in its pane when the flight asks.
+  TETHER_SOUL_CMD: parkedAgent(run),
 })
 
 // ---------- small things ----------
@@ -88,6 +89,34 @@ const connect = (as: Being, identity?: Json): Promise<Json> => rpc(as, 'initiali
   protocolVersion: '2025-06-18', clientInfo: { name: 'users-flight', version: '1' },
   capabilities: identity ? { experimental: { [BEING_IDENTITY]: identity } } : {},
 })
+/** A verb of the channels, by a being: its data. */
+async function channels(as: Being, verb: string, input: Json): Promise<Json> {
+  const { result, error } = await rpc(as, 'tools/call', { name: 'run', arguments: { id: `channels.${verb}`, input } })
+  need(!error && result.isError !== true, `channels.${verb} by ${as.id}: ${JSON.stringify(error ?? result.content)}`)
+  return result.structuredContent.output.data as Json
+}
+/** The events of the being from now on, on the stream of the session it already has. */
+async function listen(as: Being, until: AbortSignal): Promise<Json[]> {
+  const got: Json[] = []
+  const r = await fetch(`${url}/mcp/${as.id}`, {
+    signal: until,
+    headers: { accept: 'text/event-stream', authorization: `Bearer ${readFileSync(as.keyPath, 'utf8').trim()}`, 'mcp-session-id': as.session! },
+  })
+  need(r.ok && r.body, `the events of ${as.id}: HTTP ${r.status}`)
+  void (async () => {
+    const text = new TextDecoder()
+    let rest = ''
+    for await (const part of r.body!) {
+      const lines = (rest + text.decode(part, { stream: true })).split('\n')
+      rest = lines.pop()!
+      for (const l of lines) if (l.startsWith('data:')) {
+        const m = JSON.parse(l.slice(5)) as Json
+        if (m.method === BEING_EVENT) got.push(m.params as Json)
+      }
+    }
+  })().catch(() => {}) // the end of the step aborts it
+  return got
+}
 async function users(as: Being): Promise<Json[]> {
   const { result, error } = await rpc(as, 'tools/call', { name: 'run', arguments: { id: 'users.list', input: {} } })
   need(!error && result.isError !== true, `users.list: ${JSON.stringify(error ?? result.content)}`)
@@ -154,7 +183,7 @@ async function land(): Promise<void> {
 async function flight(): Promise<void> {
   mkdirSync(home, { recursive: true })
   mkdirSync(user, { recursive: true })
-  writeFileSync(join(user, 'settings.json'), `${JSON.stringify({ extensions: { enabled: ['soul'], channels: { moderatorName: PERSON.name } } }, null, 2)}\n`)
+  writeFileSync(join(user, 'settings.json'), `${JSON.stringify({ extensions: { enabled: ['soul', 'channels'], channels: { moderatorName: PERSON.name } } }, null, 2)}\n`)
   console.log(`bench: ${run}`)
   const beings = new BeingRegistry(home, m => console.log(m))
   const add = async (name: string, total: boolean): Promise<Being> => {
@@ -215,6 +244,101 @@ async function flight(): Promise<void> {
     need(found?.type === SOUL.type && found.name === SOUL.name, `the being is ${JSON.stringify(found)}`)
     return `pid ${pid} -> ${daemon!.pid}; ${JSON.stringify(found)}`
   }, 120_000)
+
+  // The room: what each of the three said, and all that a tool or an event answered about it.
+  const SAID = { person: 'Bom dia, sala.', soul: 'Bom dia da alma.', agent: 'Bom dia do painel.', observer: 'Bom dia de quem observa.' }
+  const ROOM = 'voo-sala'
+  const answers: Json[] = []
+  let events: Json[] = []
+  const over = new AbortController()
+  const by = (lines: Json[], body: string): Json => {
+    const line = lines.find(l => l.body === body)
+    need(line, `no line "${body}": ${JSON.stringify(lines)}`)
+    return line
+  }
+  const same = (got: Json | undefined, want: Json, what: string): void => {
+    const flat = (o: Json | undefined): string => JSON.stringify(Object.entries(o ?? {}).sort(([a], [b]) => (a < b ? -1 : 1)))
+    need(flat(got) === flat(want), `${what}: ${JSON.stringify(got)}, not ${JSON.stringify(want)}`)
+  }
+  const FROM = {
+    person: { type: 'human', ...PERSON, role: 'moderator' },
+    soul: { ...SOUL, role: 'member' },
+    agent: { type: 'agent', id: slotId, name: PANE_NAME, role: 'member' },
+  }
+  const read = async (as: Being): Promise<Json[]> => {
+    const data = await channels(as, 'read', { canal: ROOM })
+    answers.push(data)
+    return data.lines as Json[]
+  }
+  const mineOf = (lines: Json[]): string => lines.filter(l => l.mine === true).map(l => l.body).join('|')
+
+  await step('e. the three speak in a room of the person, and each line says who spoke', async () => {
+    const back = await connect(voo, SOUL)
+    need(!back.error, `voo was not let in: ${back.error?.message}`)
+    events = await listen(voo, over.signal)
+    // The person's acts go by the pipe as her app's do.
+    const app = await DaemonClient.open(pipe, 'app', { home })
+    try {
+      const ask = async (name: string, args: Json): Promise<Json> => (await app.request({ t: 'ext-request', ext: 'channels', name, args })).result as Json
+      const channel = (await ask('create', { name: ROOM })).channel.id as string
+      for (const agent of [voo.id, slotId, observer.id]) await ask('join', { channel, agent })
+      await ask('say', { channel, text: SAID.person })
+    } finally { app.close() }
+    await channels(voo, 'say', { canal: ROOM, text: SAID.soul })
+    const agentSaid = await askAgent(run, ['channels', 'say', ROOM, SAID.agent])
+    need(agentSaid.status === 0, `the agent's channels say left with ${agentSaid.status}: ${agentSaid.stderr}`)
+    await channels(observer, 'say', { canal: ROOM, text: SAID.observer })
+
+    const lines = await read(voo)
+    same(by(lines, SAID.person).from, FROM.person, 'the line of the person')
+    same(by(lines, SAID.soul).from, FROM.soul, 'the line of the soul')
+    same(by(lines, SAID.agent).from, FROM.agent, 'the line of the agent')
+    need(mineOf(lines) === SAID.soul, `mine, for voo: ${mineOf(lines)}`)
+    const watched = await read(observer)
+    need(mineOf(watched) === SAID.observer, `mine, for the observer: ${mineOf(watched)}`)
+    const byAgent = await askAgent(run, ['channels', 'read', ROOM, '--json'])
+    need(byAgent.status === 0, `the agent's channels read left with ${byAgent.status}: ${byAgent.stderr}`)
+    const agentRead = JSON.parse(byAgent.stdout) as Json
+    answers.push(agentRead)
+    need(mineOf(agentRead.lines) === SAID.agent, `mine, for the agent: ${mineOf(agentRead.lines)}`)
+    return JSON.stringify([SAID.person, SAID.soul, SAID.agent].map(s => by(lines, s).from))
+  }, 120_000)
+
+  await step('f. the event that reaches the being says who spoke', async () => {
+    const heard = async (body: string): Promise<Json> => {
+      const fits = (e: Json): boolean => e.kind === 'message' && String(e.body).includes(body)
+      for (let i = 0; !events.some(fits); i++) { need(i < 100, `voo did not hear "${body}": ${JSON.stringify(events)}`); await sleep(100) }
+      return events.find(fits)!
+    }
+    const [person, agent, seen] = [await heard(SAID.person), await heard(SAID.agent), await heard(SAID.observer)]
+    same(person.from, FROM.person, 'the event of the person')
+    same(agent.from, FROM.agent, 'the event of the agent')
+    need(seen.from.being === observer.id, `the event of the observer: ${JSON.stringify(seen.from)}`)
+    need(person.data.from_type === 'human' && person.data.from_id === PERSON.id, `the attributes: ${JSON.stringify(person.data)}`)
+    need(!events.some(e => String(e.body).includes(SAID.soul)), 'its own speech came back to it')
+    return JSON.stringify([person.from, agent.from, seen.from])
+  }, 60_000)
+
+  await step('g. the being leaves, and its lines are still its own', async () => {
+    await channels(voo, 'leave', { canal: ROOM })
+    const line = by(await read(observer), SAID.soul)
+    same(line.from, FROM.soul, 'the line of who left')
+    return JSON.stringify(line.from)
+  })
+
+  await step('h. no answer shows the seat, nor calls the person user', async () => {
+    need(answers.length >= 4 && events.length > 0, `there is too little to look at: ${answers.length} reads, ${events.length} events`)
+    const all = JSON.stringify([answers, events])
+    for (const word of ['"seat"', '"user"']) need(!all.includes(word), `${word} is in: …${all.slice(Math.max(0, all.indexOf(word) - 200), all.indexOf(word) + 50)}`)
+    need(!JSON.stringify(answers).includes('"being"'), 'a read shows the being')
+    return `${answers.length} reads and ${events.length} events`
+  })
+  over.abort()
+
+  await cardSteps<Being>({
+    step, need, rpc, connect, client: () => client!, restart: async () => { await stopTetherd(); await startTetherd() },
+    voo, observer, ids: { person: PERSON.id, soul: SOUL.id, agent: slotId }, run,
+  })
 }
 
 try {

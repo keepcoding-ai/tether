@@ -27,9 +27,9 @@ const LAST = 10_010
 function lineOf(seq: number): Line {
   const at = new Date(Date.UTC(2026, 11, 8, 12, 0, 0) + seq * 1000).toISOString()
   // 10006: A's reaction on line 1, which B never saw: in B's window, still not B's to see (it follows its target).
-  if (seq === GAP_HI + 1) return { seq, at, kind: 'reaction', from: { id: A, name: 'a', role: 'owner' }, body: '', react: { seq: 1, emoji: '👍', op: 'add' } }
+  if (seq === GAP_HI + 1) return { seq, at, kind: 'reaction', from: { seat: A, id: A, name: 'a', role: 'owner' }, body: '', react: { seq: 1, emoji: '👍', op: 'add' } }
   const secret = seq >= GAP_LO && seq <= GAP_HI
-  return { seq, at, kind: 'message', from: { id: A, name: 'a', role: 'owner' }, body: secret ? `${SECRET} ${seq}` : `fala ${seq}` }
+  return { seq, at, kind: 'message', from: { seat: A, id: A, name: 'a', role: 'owner' }, body: secret ? `${SECRET} ${seq}` : `fala ${seq}` }
 }
 
 async function writeRecord(): Promise<string> {

@@ -192,7 +192,7 @@ describe('say with files from afar (RR4 B-1, M-1): only the portal\'s uploads fo
 
 describe('the view of a speech\'s files', () => {
   const line = (files: Line['files']): Line => ({
-    seq: 1, at: '2026-11-24T12:00:00.000Z', kind: 'message', from: { id: USER, name: 'Você', role: 'moderator' }, body: 'olhe', ...(files ? { files } : {}),
+    seq: 1, at: '2026-11-24T12:00:00.000Z', kind: 'message', from: { seat: USER, id: USER, name: 'Você', role: 'moderator' }, body: 'olhe', ...(files ? { files } : {}),
   } as Line)
 
   test('each file keeps its order, path and size, with its kind and the label of the card', () => {

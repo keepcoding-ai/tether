@@ -125,7 +125,7 @@ test('the pause in sight: band, tab marks, the held speech, the menu and the fol
     assert.ok(made.ok)
     const id = made.channel.id
     for (const s of [b, c]) assert.ok((await ch.join(USER, id, s)).ok)
-    await ch.store.append(id, { kind: 'message', from: { id: b, name: ch.nameOf(b), role: 'member' }, body: 'Pronto para a próxima.' })
+    await ch.store.append(id, { kind: 'message', from: { seat: b, id: b, name: ch.nameOf(b), role: 'member' }, body: 'Pronto para a próxima.' })
 
     let page: Page
     ;({ app, page } = await launch(home, pipe))

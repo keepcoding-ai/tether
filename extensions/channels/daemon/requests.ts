@@ -292,7 +292,7 @@ export function registerChannelRequests(
 
   const handlers: Array<[string, (c: Channels, a: Record<string, unknown>, ctx: ExtRequestContext) => unknown | Promise<unknown>]> = [
     ['list', (c, a) => ({
-      channels: c.store.channels().filter((ch) => a.closed === true || !ch.closed).map(summaryOf),
+      channels: c.store.channels().filter((ch) => a.closed === true || !ch.closed).map(summaryOf), moderator: { name: c.nameOf(USER) },
     })],
 
     ['members', (c, a) => {

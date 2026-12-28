@@ -37,7 +37,7 @@ import { LEGACY_REVISIONS } from '../ronda-channel.ts'
 import { beingFunctionCaller } from './caller.ts'
 import { BeingEventLog, formatCursor, parseCursor, type EventStamp } from './event-log.ts'
 import type { Being, BeingRegistry } from './registry.ts'
-import { readIdentity } from '../users/identity.ts'
+import { readIdentity, type UserType } from '../users/identity.ts'
 
 export const BEING_EVENT = 'notifications/tether/event'
 export const BEING_GAP = 'notifications/tether/gap'
@@ -53,7 +53,11 @@ export interface BeingEvent {
   target?: { kind: string; id: string }
   /** The tool that opens the target, to be called with these very arguments. */
   open?: { tool: string; args: Record<string, unknown> }
-  from?: { id: string; name: string; role: string }
+  /**
+   * Who spoke: the user's identity (no `type` when it is none: the tether itself) and its role. `being`: only when a registered
+   * being spoke, the id its key proves; `id` is what the being says of itself.
+   */
+  from?: { type?: UserType; id: string; name: string; role: string; being?: string }
   body?: string
   data?: Record<string, unknown>
 }
@@ -64,6 +68,7 @@ const INSTRUCTIONS = [
   'As ferramentas mostram e alcançam só o que a pessoa lhe abriu: as suas mesas e as guias que você abriu ou, se ela decidiu assim, todas as mesas do tether. Só ela ou um ser de alcance total (`being.reach`) muda isso, e a mudança vale já na sua próxima chamada.',
   `O que acontece chega como \`${BEING_EVENT}\`; os campos são gravados pelo tether, nunca por quem escreveu o corpo (\`body\`).`,
   'Quando o evento trata de alguma coisa, `target` diz qual é, e `open` traz a ferramenta que a abre (`tool`) com os argumentos prontos (`args`): chame-a como está.',
+  '`from` diz quem fala: `type` (`human`, `soul` ou `agent`), `id` e `name`. `from.id` é como a pessoa ou o ser se declara; `from.being`, quando existe, é o id de registro do ser que falou, provado pela chave dele.',
   'Com `from.role` igual a `user` ou `moderator`, quem fala é a pessoa dona deste tether; com `member`, outro agente; com `system`, o próprio tether.',
 ].join(' ')
 

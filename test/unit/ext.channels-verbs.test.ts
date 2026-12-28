@@ -60,7 +60,7 @@ describe('channels verbs (H3a: list, create, members, read, close, reopen)', () 
 
   before(async () => {
     home = tempHome()
-    door = new DoorHost({ log: (m) => logs.push(m) })
+    door = new DoorHost({ personName: () => 'usuário', log: (m) => logs.push(m) })
     daemon = await startDaemon({
       home, pipe: uniquePipe(home), memoryIntervalMs: 0, readyFallbackMs: 300, minAgentAgeMs: 0, adapters: { claude: fake }, channelOf: () => undefined, door,
       log: (m) => logs.push(m),
@@ -512,7 +512,7 @@ describe('channels verbs (H3a: list, create, members, read, close, reopen)', () 
       assert.deepEqual(line.to, ['h-terceiro', 'usuário'])
       assert.equal(line.replyTo, data(r).seq)
       const readBack = await call(G, 'read', { canal: id, limit: 5 })
-      assert.match(readBack.text, new RegExp(`^${data(to).seq} h-fala → h-terceiro, usuário \\(em resposta a ${data(r).seq}\\): para você$`, 'm'), 'read says which speech a reply answers')
+      assert.match(readBack.text, new RegExp(`^${data(to).seq} h-fala \\(agent ${F}\\) → h-terceiro, usuário \\(em resposta a ${data(r).seq}\\): para você$`, 'm'), 'read says which speech a reply answers')
       const byName = await call(F, 'say', { canal: id, text: 'por nome', to: 'h-dona' })
       assert.deepEqual((await ch.store.history(id, undefined, 10)).find((l) => l.seq === data(byName).seq)!.to, ['h-dona'])
 

@@ -27,6 +27,7 @@
 // A line keeps on disk the name its author had when it was said; every read gives it the name the author has now while it is
 // a member of the channel (Member.name, which follows the pane's tab: `renameMember`). One who left keeps the name written.
 import { randomInt } from 'node:crypto'
+import type { Identity } from '../../../src/daemon/door/types.ts'
 import type { DaemonIo } from '../../../src/daemon/ext-api.ts'
 import { isBeingId } from '../../../src/daemon/beings/id.ts'
 import { FILES_DIR } from '../attachments.ts'
@@ -77,6 +78,8 @@ export interface StoreOptions {
   /** A fresh channel id; tests make it predictable. Default 'c_<base36>'. */
   newId?: () => ChannelId
   log?: (msg: string) => void
+  /** Who is in a seat now, for the lines written before they said it themselves. */
+  identityOf?: (seat: string) => Identity | undefined
   linesPerFile?: number
   tailLines?: number
   tailChannels?: number
@@ -279,13 +282,23 @@ const ROUNDS_VERSION = 1
 const fileName = (n: number): string => `${String(n).padStart(6, '0')}.jsonl`
 const FILE_RE = /^(\d{6})\.jsonl$/
 
-function parseLines(text: string): Line[] {
+type IdentityOf = NonNullable<StoreOptions['identityOf']>
+
+/** A line written before `from` was the user: its `id` was the address. Who is still in that seat says who it is; else what was written. */
+function withUser(l: Line, identityOf: IdentityOf | undefined): Line {
+  if (!l.from || l.from.seat !== undefined) return l
+  const { id: seat, name, role } = l.from
+  if (role === 'system') return { ...l, from: { ...l.from, seat } }
+  return { ...l, from: { ...(identityOf?.(seat) ?? { type: 'agent', id: seat, name }), role, seat } }
+}
+
+function parseLines(text: string, identityOf: IdentityOf | undefined): Line[] {
   const out: Line[] = []
   for (const raw of text.split('\n')) {
     if (!raw) continue
     try {
       const v = JSON.parse(raw) as Line
-      if (v && typeof v.seq === 'number') out.push(v)
+      if (v && typeof v.seq === 'number') out.push(withUser(v, identityOf))
     } catch {
       // a torn line: it is skipped, never repaired
     }
@@ -301,6 +314,7 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
   const tailLines = options.tailLines ?? TAIL_LINES
   const tailChannels = options.tailChannels ?? TAIL_CHANNELS
   const log = options.log ?? (() => {})
+  const { identityOf } = options
   const root = `${home.replace(/[\\/]+$/, '')}/channels`
   const indexPath = `${root}/index.json`
   const dirOf = (id: ChannelId): string => `${root}/${id}`
@@ -414,7 +428,7 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
     for (let i = nums.length - 1; i >= 0 && lines.length < tailLines; i--) {
       const body = (await io.tryReadText(`${dirOf(id)}/${fileName(nums[i]!)}`)) ?? ''
       if (i === nums.length - 1) needsNewline = body.length > 0 && !body.endsWith('\n')
-      lines = parseLines(body).concat(lines)
+      lines = parseLines(body, identityOf).concat(lines)
     }
     if (lines.length > tailLines) lines = lines.slice(lines.length - tailLines)
     return { lines, cold: { seq: lines.length ? lines[lines.length - 1]!.seq : 0, needsNewline } }
@@ -438,7 +452,7 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
     const out: Line[] = []
     for (let n = fileNo(lo); n <= fileNo(hi); n++) {
       const body = await io.tryReadText(`${dirOf(id)}/${fileName(n)}`)
-      if (body) for (const l of parseLines(body)) if (l.seq >= lo && l.seq <= hi) out.push(l)
+      if (body) for (const l of parseLines(body, identityOf)) if (l.seq >= lo && l.seq <= hi) out.push(l)
     }
     return out.sort((a, b) => a.seq - b.seq)
   }
@@ -470,7 +484,7 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
     for (let i = nums.length - 1; i >= 0; i--) {
       const body = (await io.tryReadText(`${dirOf(id)}/${fileName(nums[i]!)}`)) ?? ''
       if (i === nums.length - 1) needsNewline = body.length > 0 && !body.endsWith('\n')
-      const lines = parseLines(body)
+      const lines = parseLines(body, identityOf)
       if (lines.length) { seq = lines[lines.length - 1]!.seq; break }
     }
     colds.set(id, { seq, needsNewline })
@@ -623,7 +637,7 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
    * when the page holds a speech of who can change one (the person, a being) and the record goes on past it. `last`: the channel's last seq when known.
    */
   async function folded(page: Line[], last: number | undefined, more: (lo: number, hi: number) => Promise<Line[]>): Promise<Line[]> {
-    if (!page.some((l) => l.kind === 'message' && (l.from.id === USER || isBeingId(l.from.id)))) return page
+    if (!page.some((l) => l.kind === 'message' && (l.from.seat === USER || isBeingId(l.from.seat)))) return page
     const end = page[page.length - 1]!.seq
     const after = last !== undefined && end >= last ? [] : await more(end + 1, last === undefined ? end + AMEND_WINDOW : Math.min(last, end + AMEND_WINDOW))
     return foldAmends(page, after)
@@ -634,7 +648,7 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
     const ch = channels.get(id)
     if (!ch) return lines
     return lines.map((l) => {
-      const m = Object.hasOwn(ch.members, l.from.id) ? ch.members[l.from.id] : undefined
+      const m = Object.hasOwn(ch.members, l.from.seat) ? ch.members[l.from.seat] : undefined
       return m && m.name !== l.from.name ? { ...l, from: { ...l.from, name: m.name } } : l
     })
   }
@@ -1264,7 +1278,7 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
         for (let i = nums.length - 1; i >= 0; i--) {
           const body = (await io.tryReadText(`${dirOf(id)}/${fileName(nums[i]!)}`)) ?? ''
           if (i === nums.length - 1) needsNewline = body.length > 0 && !body.endsWith('\n')
-          lines = parseLines(body).concat(lines)
+          lines = parseLines(body, identityOf).concat(lines)
           if (last === undefined && lines.length) last = lines[lines.length - 1]!.seq
           if (last !== undefined && lines[0]!.seq <= last - count + 1) break
         }

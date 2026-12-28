@@ -10,6 +10,7 @@ import { wireDeskChannels } from './daemon/desk-channel.ts'
 import { wireChannels, type Channels } from './daemon/fanout.ts'
 import { registerChannelRequests, type InterruptAgent } from './daemon/requests.ts'
 import { openStore } from './daemon/store.ts'
+import { identityOf } from './daemon/beings.ts'
 import { registerVerbs } from './daemon/verbs.ts'
 
 export { manifest } from './manifest.ts'
@@ -41,7 +42,7 @@ function personInterrupter(api: TetherDaemon): { interrupt: InterruptAgent; disp
 }
 
 export function activate(api: TetherDaemon): IDisposable[] {
-  const channels = wireChannels(api, (a) => openStore(a.io, a.home, { log: (m) => a.log(m) }))
+  const channels = wireChannels(api, (a) => openStore(a.io, a.home, { log: (m) => a.log(m), identityOf: (seat) => identityOf(api, seat) }))
   ready = channels.ready
   let opened: Channels | undefined
   void channels.ready.then((c) => { opened = c })

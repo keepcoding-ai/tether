@@ -7,6 +7,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { after, before, describe, test } from 'node:test'
+import { userInfo } from 'node:os'
 import { DisposableStore } from '../../app/shared/vscode-lifecycle.ts'
 import '../../src/agents/load.ts'
 import { agentRegistry, type AgentContribution } from '../../src/agents/registry.ts'
@@ -69,7 +70,7 @@ describe('channels moderator requests (H4)', () => {
 
   before(async () => {
     home = tempHome()
-    door = new DoorHost({ log: (m) => logs.push(m), beings: true })
+    door = new DoorHost({ personName: () => 'usuário', log: (m) => logs.push(m), beings: true })
     daemon = await startDaemon({
       home, pipe: uniquePipe(home), memoryIntervalMs: 0, readyFallbackMs: 300, minAgentAgeMs: 0, adapters: { claude: fake }, channelOf: () => undefined, door,
       log: (m) => logs.push(m),
@@ -128,7 +129,7 @@ describe('channels moderator requests (H4)', () => {
       await waitUntil(() => notes(m).some((n) => n.params!.content === 'bom dia'), 10_000, `the line at ${m}`)
       const n = notes(m).find((x) => x.params!.content === 'bom dia')!
       assert.equal(n.params!.meta.role, 'moderator')
-      assert.equal(n.params!.meta.from_id, 'user')
+      assert.equal(n.params!.meta.from_id, userInfo().username)
       assert.equal(n.params!.meta.to, 'dentro-b')
     }
     await assert.rejects(ask(app, 'say', { channel: id, text: '' }), rejectsWith('bad-request'))

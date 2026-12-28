@@ -182,7 +182,7 @@ if (mode === 'after') {
       tick('o seletor abre com o canal em destaque e a guia do canal abre com o historico', null, 'depende da guia do canal (M3); equivalente: `channels read cena`')
     }
     if (step === 6) {
-      const l = cl.filter(x => x.from.id === 'user' && x.from.role === 'moderator').at(-1)
+      const l = cl.filter(x => x.from.seat === 'user' && x.from.role === 'moderator').at(-1)
       tick('a fala do moderator esta no historico, dirigida ao Soul', !!l && (l.to ?? []).includes(GUIDE_NAMES.soul), l ? `seq ${l.seq}, to ${JSON.stringify(l.to ?? [])}` : 'sem fala do moderator (a tela do canal e o M3; equivalente pela CLI nao existe: o moderator so fala pelo app)')
       tick('o Soul a recebeu pelo terminal com o cabecalho `de usuario (moderator)`', null, 'a olho, na guia do Soul')
     }
@@ -193,7 +193,7 @@ if (mode === 'after') {
     }
     if (step === 8) {
       tick('ha fala de A em #revisao', rl.some(l => l.kind === 'message' && l.from.id === A))
-      const lastUser = cl.filter(l => l.from.id === 'user').at(-1)?.seq ?? 0
+      const lastUser = cl.filter(l => l.from.seat === 'user').at(-1)?.seq ?? 0
       tick('ha fala nova de A em #cena depois da do passo 6', newer(cl, lastUser).some(l => l.kind === 'message' && l.from.id === A))
       tick('Claude recebeu as duas com o room certo; Soul a segunda so no fim do turno', null, 'a olho, nas duas sessoes')
     }

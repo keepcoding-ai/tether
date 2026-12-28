@@ -148,7 +148,7 @@ describe('each pair of EXT_READS only reads, on the real daemon halves', () => {
     assert.ok(made.ok)
     const id = made.channel.id
     assert.ok((await store.join(id, 'a1b2c3d4', 'conferente', 'user')).ok)
-    for (let i = 0; i < 5; i++) await store.append(id, { kind: 'message', from: { id: 'a1b2c3d4', name: 'conferente', role: 'member' }, body: `fala ${i}`, to: ['usuário'] })
+    for (let i = 0; i < 5; i++) await store.append(id, { kind: 'message', from: { seat: 'a1b2c3d4', id: 'a1b2c3d4', name: 'conferente', role: 'member' }, body: `fala ${i}`, to: ['usuário'] })
     await store.flush()
     const handlers = new Map<string, (args: unknown, ctx: unknown) => Promise<unknown>>()
     const api = { requests: { handle: (name: string, fn: (args: unknown, ctx: unknown) => Promise<unknown>) => { handlers.set(name, fn); return { dispose: () => {} } } } }
@@ -232,7 +232,7 @@ const ANSWERS: Record<ExtReadOp, unknown> = {
   },
   'channels.page': {
     channel: { id: 'c_1', name: 'obra', title: `Obra em C:\\Users\\${MARKER}`, members: 1, seenByUser: 3, createdAt: ISO, ...later() },
-    lines: [{ seq: 5, at: ISO, kind: 'message', from: { id: 'a1b2c3d4', name: 'conferente', role: 'member' }, body: 'oi', files: [{ name: 'a.txt', path: `C:/Users/${MARKER}/a.txt`, size: 3, type: 'text/plain' }], ...later() }],
+    lines: [{ seq: 5, at: ISO, kind: 'message', from: { seat: 'a1b2c3d4', id: 'a1b2c3d4', name: 'conferente', role: 'member' }, body: 'oi', files: [{ name: 'a.txt', path: `C:/Users/${MARKER}/a.txt`, size: 3, type: 'text/plain' }], ...later() }],
     reactions: [], polls: [], more: true, last: 5,
     members: [{ id: 'a1b2c3d4', name: `conferente em /mnt/c/Users/${MARKER}/obra`, muted: true, since: ISO, by: MARKER, alive: true, path: 'inside', ...later() }],
     moderator: { name: 'Guga', ...later() }, ...later(),

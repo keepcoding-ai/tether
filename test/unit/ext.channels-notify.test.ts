@@ -7,7 +7,7 @@ import {
 import { channelMenu } from '../../extensions/channels/renderer/texts.ts'
 import type { Line } from '../../extensions/channels/rules.ts'
 
-const line = (over: Partial<Line> = {}): Line => ({ seq: 5, at: '2026-12-06T10:00:00Z', kind: 'message', from: { id: 'a1' as never, name: 'Knot', role: 'member' }, body: 'oi', ...over })
+const line = (over: Partial<Line> = {}): Line => ({ seq: 5, at: '2026-12-06T10:00:00Z', kind: 'message', from: { seat: 'a1' as never, id: 'a1' as never, name: 'Knot', role: 'member' }, body: 'oi', ...over })
 const ctx = (over: Partial<NotifyContext> = {}): NotifyContext => ({ level: 'mine', forPerson: true, fromOthers: true, windowFocused: false, paneShown: false, ...over })
 
 test('isForPerson: a speech to her name, a poll that calls her; never her own, a notice or a speech to someone else', () => {
@@ -16,8 +16,8 @@ test('isForPerson: a speech to her name, a poll that calls her; never her own, a
   assert.equal(isForPerson(line(), 'Guga'), false)
   const poll = line({ kind: 'poll', poll: { type: 'ok', question: 'q', options: ['a'], to: [{ id: 'user' as never, name: 'Guga' }], closesAt: 'x' } })
   assert.equal(isForPerson(poll, 'Guga'), true)
-  assert.equal(isForPerson(line({ to: ['Guga'], from: { id: 'user', name: 'Guga', role: 'moderator' } }), 'Guga'), false)
-  assert.equal(isForPerson(line({ to: ['Guga'], kind: 'notice', from: { id: 'tether', name: 'tether', role: 'system' } }), 'Guga'), false)
+  assert.equal(isForPerson(line({ to: ['Guga'], from: { seat: 'user', id: 'user', name: 'Guga', role: 'moderator' } }), 'Guga'), false)
+  assert.equal(isForPerson(line({ to: ['Guga'], kind: 'notice', from: { seat: 'tether', id: 'tether', name: 'tether', role: 'system' } }), 'Guga'), false)
 })
 
 test('notifyRefusal: names the reason a speech does not pop up, and is silent when it does', () => {

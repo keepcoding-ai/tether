@@ -37,13 +37,14 @@ import { EventLogError } from '../beings/event-log.ts'
 import { isBeingId } from '../beings/id.ts'
 import type { BeingEvent } from '../beings/server.ts'
 import { PAUSE_EXT } from '../pause.ts'
+import { readIdentity } from '../users/identity.ts'
 import type { SlotState } from '../protocol.ts'
 import { deliveryMeta } from './channel-meta.ts'
 import { DoorError, doorUnavailable, type InputMark, type InputOrigin, type SlotPort } from './port.ts'
 import { terminalText } from './terminal-text.ts'
 import { typingOf, type Typing } from './typing.ts'
 import { UserPresence } from './user-presence.ts'
-import type { DeliveryAbout, DeliveryClaim, DeliveryMessage, DeliveryPoll, DeliveryReceipt, DeliveryRole, DeliveryState, DoorDelivery, Typist, TypistContext } from './types.ts'
+import type { DeliveryAbout, DeliveryClaim, DeliveryMessage, DeliveryPoll, DeliveryReceipt, DeliveryRole, DeliveryState, DoorDelivery, Identity, Typist, TypistContext } from './types.ts'
 
 /** After a terminal delivery, the next one to the same slot waits this long (and then for the turn it opened to end). */
 export const DOOR_SETTLE_MS = 2_000
@@ -59,6 +60,8 @@ interface QueuedItem {
   ext: string
   slotId: string
   msg: DeliveryMessage
+  /** The user in the seat `msg.from.id` when the message was given: what the addressee is told of who spoke. */
+  speaker?: Identity
   paths?: Path[]
   at: string
   /** Still queued at this time (ISO): dropped, never delivered late. */
@@ -92,6 +95,8 @@ export interface DeliveryOptions {
   mcp: DeliveryMcp
   /** The registered beings; undefined where they are not served. */
   beings?(): DeliveryBeings | undefined
+  /** The user in a seat; undefined for who is none (the tether itself). */
+  identityOf?(seat: string): Identity | undefined
   log(msg: string): void
   /** The typing of a slot's agent (tests override); default: the agent contribution's, else the core's. */
   typingFor?(agent: string): Typing
@@ -185,8 +190,9 @@ function parseItem(line: string, slotId: string): QueuedItem | undefined {
   try {
     const x = JSON.parse(line) as Partial<QueuedItem>
     if (!isStr(x.id) || !isStr(x.ext) || x.slotId !== slotId || !isStr(x.at)) return undefined
+    const speaker = readIdentity(x.speaker)
     return {
-      id: x.id, ext: x.ext, slotId, msg: checkMessage(x.msg), ...(x.paths ? { paths: checkPaths(x.paths) } : {}), at: x.at, ...(x.until ? { until: checkUntil(x.until) } : {}),
+      id: x.id, ext: x.ext, slotId, msg: checkMessage(x.msg), ...(typeof speaker === 'string' ? {} : { speaker }), ...(x.paths ? { paths: checkPaths(x.paths) } : {}), at: x.at, ...(x.until ? { until: checkUntil(x.until) } : {}),
       ...(x.pass === true && x.ext === PAUSE_EXT ? { pass: true as const } : {}),
     }
   } catch {
@@ -461,11 +467,12 @@ export class DeliveryService {
     const msg = checkMessage(rawMsg)
     const paths = checkPaths(rawPaths)
     const until = checkUntil(rawUntil)
-    if (isBeingId(slotId)) return this.deliverToBeing(ext, slotId, msg, until)
+    const speaker = this.outside(() => this.opts.identityOf?.(msg.from.id))
+    if (isBeingId(slotId)) return this.deliverToBeing(ext, slotId, msg, speaker, until)
     await this.ready
     if (!port.meta(slotId)) throw new DoorError('unknown-slot', `slot desconhecido: ${slotId}`)
     const item: QueuedItem = {
-      id: newDeliveryId(), ext, slotId, msg, ...(paths ? { paths } : {}), at: new Date().toISOString(),
+      id: newDeliveryId(), ext, slotId, msg, ...(speaker ? { speaker } : {}), ...(paths ? { paths } : {}), at: new Date().toISOString(),
       ...(until ? { until } : {}), ...(pass ? { pass: true as const } : {}),
     }
     let result: DeliveryReceipt | undefined
@@ -492,7 +499,7 @@ export class DeliveryService {
    * To a being: `inside` once the event is in its log (its client gets it now or when it comes back). What the being itself did
    * (it speaks, or its own call led here) is `dropped`: it never comes back to it.
    */
-  private async deliverToBeing(ext: string, id: string, msg: DeliveryMessage, until: string | undefined): Promise<DeliveryReceipt> {
+  private async deliverToBeing(ext: string, id: string, msg: DeliveryMessage, speaker: Identity | undefined, until: string | undefined): Promise<DeliveryReceipt> {
     const beings = this.opts.beings?.()
     if (!beings?.has(id)) throw new DoorError('unknown-slot', `slot desconhecido: ${id}`)
     const item: QueuedItem = { id: newDeliveryId(), ext, slotId: id, msg, at: new Date().toISOString() }
@@ -507,9 +514,12 @@ export class DeliveryService {
         origin: ext,
         ...(target ? { target } : {}),
         ...(open ? { open } : {}),
-        from: { ...msg.from },
+        from: {
+          ...(speaker ? { type: speaker.type } : {}), id: speaker?.id ?? msg.from.id, name: msg.from.name, role: msg.from.role,
+          ...(this.isBeing(msg.from.id) ? { being: msg.from.id } : {}),
+        },
         body: msg.body,
-        data: { ...deliveryMeta(msg, ext, item.id), ...(until ? { until } : {}) },
+        data: { ...deliveryMeta(msg, ext, item.id, speaker), ...(until ? { until } : {}) },
       }
       try { await beings.push(id, event) } catch (e) {
         throw e instanceof EventLogError ? new DoorError('bad-request', `a mensagem não cabe num evento do ser ${id}`) : e
@@ -569,7 +579,7 @@ export class DeliveryService {
       if (this.claimed(slotId)) break
       const insideOk = !item.paths || item.paths.includes('inside')
       const terminalOk = !item.paths || item.paths.includes('terminal')
-      if (insideOk && this.opts.mcp.wakes(slotId) && this.opts.mcp.sendChannel(slotId, item.msg.body, deliveryMeta(item.msg, item.ext, item.id))) {
+      if (insideOk && this.opts.mcp.wakes(slotId) && this.opts.mcp.sendChannel(slotId, item.msg.body, deliveryMeta(item.msg, item.ext, item.id, item.speaker))) {
         this.shift(item, 'inside')
       } else if (terminalOk && this.terminalReady(port, slotId)) {
         const outcome = await this.type(port, slotId, item)
@@ -593,7 +603,7 @@ export class DeliveryService {
         this.shift(item, 'dropped')
         changed = true
       } else if (item.pass && (!item.paths || item.paths.includes('inside')) && !this.claimed(slotId) && this.opts.mcp.wakes(slotId)
-        && this.opts.mcp.sendChannel(slotId, item.msg.body, deliveryMeta(item.msg, item.ext, item.id))) {
+        && this.opts.mcp.sendChannel(slotId, item.msg.body, deliveryMeta(item.msg, item.ext, item.id, item.speaker))) {
         this.shift(item, 'inside')
         changed = true
       }

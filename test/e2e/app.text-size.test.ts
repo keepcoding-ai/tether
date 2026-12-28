@@ -73,7 +73,7 @@ test('text size: the zoom scales the window, the chat scale only the chat text; 
     const made = await ch.create(USER, { name: 'texto', title: 'Texto' })
     assert.ok(made.ok)
     const id = made.channel.id
-    await ch.store.append(id, { kind: 'message', from: { id: 'fulana', name: 'fulana', role: 'member' }, body: 'Esta é uma fala de teste para medir o tamanho do texto do chat.' })
+    await ch.store.append(id, { kind: 'message', from: { seat: 'fulana', id: 'fulana', name: 'fulana', role: 'member' }, body: 'Esta é uma fala de teste para medir o tamanho do texto do chat.' })
 
     const env: Record<string, string> = {}
     for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !k.startsWith('ELECTRON_') && !k.toUpperCase().startsWith('CLAUDE')) env[k] = v
