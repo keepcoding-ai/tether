@@ -3,7 +3,7 @@
 // protecting and signing out are the other page's (pair.html, ../main.ts): with no house here, that one takes over, and it
 // comes back only with a house. What covers the screen (locked, no connection yet, open elsewhere, a proof to give) is drawn
 // over it, never in its place, so a half-written text outlives a lock.
-import { CLOSE, OP_CODES, RES_STATUS, relayUrlAllowed, selfTest } from '../../../../src/remote/index.ts'
+import { CLOSE, IDLE_LOCK_MS, OP_CODES, RES_STATUS, relayUrlAllowed, selfTest } from '../../../../src/remote/index.ts'
 import { h, mount } from '../dom.ts'
 import { browserLocks, holdHouse, type HouseLock } from '../house-lock.ts'
 import { deviceOfPage } from '../guard-rules.ts'
@@ -306,6 +306,9 @@ async function dial(): Promise<void> {
     if (again) { again = false; void dial() }
   }
 }
+/** This page gave its place to a newer one: it comes back when the person does. */
+let yielded = false
+const ELSEWHERE = 'O tether está aberto em outra janela'
 /** A call was asked while another was at work. */
 let again = false
 
@@ -330,8 +333,15 @@ async function ended(e: Ended): Promise<void> {
   screen?.down('A conexão com a sua casa caiu.')
   // A question of the session that went: the screen under it says there is no connection.
   if (dropAsk) draw(undefined)
-  // The house lets go of a session with no request for a while: in sight it comes back by itself, hidden when the page is shown again.
-  if (e.by === 'peer' && code === CLOSE.idle && document.visibilityState === 'visible') { attempt = 0; retryNow(); return }
+  if (e.by === 'peer' && code === CLOSE.idle && document.visibilityState === 'visible') {
+    // A house of before lets go of a session with no request for a while: it comes back by itself. One closed sooner gave its place to
+    // a newer page of this device: to call at once would take it back, and so on in circles, so it waits for the person.
+    if (Date.now() - liveSince >= IDLE_LOCK_MS) { attempt = 0; retryNow(); return }
+    yielded = true
+    if (overScreen()) sayNote(ELSEWHERE, true)
+    else draw({ kind: 'elsewhere', title: ELSEWHERE, act: { label: 'Usar aqui', run: retryNow }, quiet: leave })
+    return
+  }
   if (code === CLOSE.rekey) { void dial(); return }
   retryLater()
 }
@@ -364,6 +374,7 @@ function retryLater(why: Why = 'offline'): void {
 /** At once, or at the hour the house allows; the waits after it stay as long as they were. */
 function retryNow(): void {
   if (live) return
+  yielded = false
   if (overScreen()) sayNote('Reconectando…')
   else draw({ kind: 'connecting', title: 'Conectando…' })
   void dial()
@@ -391,7 +402,7 @@ async function boot(): Promise<void> {
       here.detach()
       screen?.down('')
       if (l && !l.ended) void l.close(CLOSE.normal)
-      draw({ kind: 'elsewhere', title: 'O tether está aberto em outra janela', act: { label: 'Usar aqui', run: () => lock?.takeOver() } })
+      draw({ kind: 'elsewhere', title: ELSEWHERE, act: { label: 'Usar aqui', run: () => lock?.takeOver() } })
     },
   })
 }
@@ -400,7 +411,7 @@ addEventListener('online', () => { if (timer) retryNow(); else void stillThere()
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') void stillThere()
   else sayVisible()
-  if (document.visibilityState === 'visible' && timer) retryNow()
+  if (document.visibilityState === 'visible' && (timer || yielded)) retryNow()
 })
 
 // The worker of the shell (../sw.ts), as the other page registers it: a new version waits for the person's tap.
