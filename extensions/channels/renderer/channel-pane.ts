@@ -81,6 +81,7 @@ import { FILE_REF_FLASH_MS, FILE_REF_TIP, refSpans } from './file-refs.ts'
 import { createFindBar } from './find-bar.ts'
 import type { ExitPlan } from './find-rules.ts'
 import { agentMembers } from './members-ask.ts'
+import { countFits } from './head-rules.ts'
 import { membersOnPaint, membersOnWidth } from './members-rules.ts'
 import { filterPins, groupByDay, moveRow, timeLabel } from './pin-box-rules.ts'
 import { firstUnreadSeq, isFarUp, isMine, jumpBehavior, jumpPill, speechAsMarkdown, unreadBadge } from './reading-rules.ts'
@@ -478,6 +479,9 @@ export function createChannelViews(host: ChannelHost) {
 
     private readonly head = el('div', 'ch-head')
     private readonly titleBox = el('div', 'ch-title')
+    /** The header's line of the count and the owner, when it names one: what fitHead measures. */
+    private headLine: { sub: HTMLElement; count: HTMLElement; owner: HTMLElement } | undefined
+    private headRo: ResizeObserver | undefined
     private readonly bar = el('div', 'ch-bar')
     private readonly body = el('div', 'ch-body')
     private readonly conv = el('div', 'ch-conv')
@@ -937,6 +941,9 @@ export function createChannelViews(host: ChannelHost) {
       // Its own width, not the pane's: the members' box beside the conversation takes room from it too.
       this.thinkRo = new ResizeObserver(() => this.fitThinking())
       this.thinkRo.observe(this.thinkEl)
+      // The title's own width too: the bar beside it takes and gives back room with no change of the pane's.
+      this.headRo = new ResizeObserver(() => this.fitHead())
+      this.headRo.observe(this.titleBox)
       this.widthOfMembers()
       // The person may see the end of the conversation by the window coming back to the front, with no scroll or line.
       window.addEventListener('focus', this.onWatch)
@@ -1061,6 +1068,7 @@ export function createChannelViews(host: ChannelHost) {
       this.ro?.disconnect()
       this.contentRo?.disconnect()
       this.thinkRo?.disconnect()
+      this.headRo?.disconnect()
       this.ctlStrip?.dispose()
       this.pairCard?.dispose()
       clearInterval(this.toolClock)
@@ -2561,6 +2569,7 @@ export function createChannelViews(host: ChannelHost) {
       // The pills fold behind "+N" sooner in the narrow composition: the speeches are drawn again when it flips (the focus is kept).
       if (narrow !== this.rxNarrow) { this.rxNarrow = narrow; if (host.pair) this.composer.commandsChanged(!narrow); if (this.loaded) this.paintMsgs() }
       this.paintBar()
+      this.fitHead()
       const top = this.element.clientWidth > 0 && this.element.clientWidth < MEMBERS_TOP_PX
       this.element.classList.toggle('ch-mtop', top)
       this.widthOfMembers()
@@ -3125,10 +3134,35 @@ export function createChannelViews(host: ChannelHost) {
       const focused = active instanceof HTMLElement && this.titleBox.contains(active) ? (active.classList.contains('ch-count') ? '.ch-count' : '.ch-ident-link') : undefined
       this.paintTitle()
       if (focused) this.titleBox.querySelector<HTMLElement>(focused)?.focus({ preventScroll: true })
+      this.fitHead()
+    }
+
+    /**
+     * Fits "3 membros · dono: Fulano" in the narrow header's one line: when it is short the count goes whole (countFits), and then only
+     * the owner's name is cut (channels.css, `.no-count`). All in one go, before anything is painted.
+     */
+    private fitHead(): void {
+      const line = this.headLine
+      if (!line || this.disposed) return
+      const { sub, count, owner } = line
+      sub.classList.remove('no-count')
+      if (!this.isNarrow() || !(sub.clientWidth > 0)) return
+      const css = getComputedStyle(owner)
+      const before = parseFloat(css.marginLeft) || 0, after = parseFloat(css.marginRight) || 0
+      const room = sub.getBoundingClientRect()
+      if (countFits(owner.getBoundingClientRect().right + after - room.left, room.width)) return
+      sub.classList.add('no-count')
+      // What "dono: " takes: the owner has the rest of the line.
+      sub.style.setProperty('--ch-lead', `${owner.getBoundingClientRect().left - before - room.left}px`)
+      // A count that opened the members' box and had the keyboard hands it to what is still there.
+      if (!count.contains(document.activeElement)) return
+      const next = owner.classList.contains('ch-ident-link') ? owner : this.membersBtn ?? this.barPin('members') ?? this.moreBtn
+      next?.focus({ preventScroll: true })
     }
 
     private paintTitle(): void {
       this.titleBox.replaceChildren()
+      this.headLine = undefined
       if (!this.answer) { this.titleBox.append(glyph('chats-circle'), el('span', 'ch-name-title', this.frame?.title() ?? '')); return }
       const h = headerOf(this.answer)
       if (!has('members')) {
@@ -3144,8 +3178,12 @@ export function createChannelViews(host: ChannelHost) {
       // A broadcast has no members: it counts the agents its messages reached.
       const count = this.isBroadcast() ? agentsCount(reachedAgents(this.timeline.lines)) : membersCount(this.answer.members.length, this.answer.channel)
       const unknown = this.ownerUnknown()
-      if (this.columned()) sub.append(unknown ? count : `${count} · dono: `)
-      else {
+      // The count and its " · " are one piece, which the narrow header hides whole (fitHead).
+      const counted = el('span', 'ch-sub-count')
+      if (this.columned()) {
+        if (unknown) sub.append(count)
+        else { counted.append(`${count} · `); sub.append(counted, 'dono: ') }
+      } else {
         // The count opens the members' box over the conversation ("Membros de #canal"), from which agents are also called.
         const b = el('button', 'ch-count', count)
         b.type = 'button'
@@ -3154,7 +3192,7 @@ export function createChannelViews(host: ChannelHost) {
         // Its name says what the narrow strip said: how many, how many calados, how many do not hear now.
         b.setAttribute('aria-label', foldAria({ ...foldOf(this.answer), label: count }, false))
         b.addEventListener('click', ev => { ev.stopPropagation(); this.openMembers() })
-        sub.append(b)
+        counted.append(b)
         // Who does not hear now stays in sight beside the count (the box lists them; the count's name already says it to a reader).
         const warn = hearWarn(this.answer)
         this.hearWaiting = warn !== undefined
@@ -3163,14 +3201,17 @@ export function createChannelViews(host: ChannelHost) {
           w.title = warn.title
           w.setAttribute('aria-hidden', 'true')
           w.append(glyph('warning'), warn.label)
-          sub.append(' ', w)
+          counted.append(' ', w)
         }
-        sub.append(' · dono: ')
+        counted.append(' · ')
+        sub.append(counted, 'dono: ')
       }
       if (!unknown) {
         const owner = this.identityEl(h.ownerId ?? USER, 'ch-oname', h.ownerName)
         hueStyle(owner, h.ownerHue)
+        sub.classList.add('owned')
         sub.append(owner)
+        this.headLine = { sub, count: counted, owner }
       }
       if (h.closed) sub.append(el('span', 'ch-sub-closed', ' · encerrado'))
       this.titleBox.append(glyph(h.closed ? 'lock' : 'chats-circle'), el('span', 'ch-name-title', h.title), sub)

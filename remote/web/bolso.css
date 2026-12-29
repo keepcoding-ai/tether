@@ -129,7 +129,7 @@ html[data-view="home"], html[data-view="home"] body { background: var(--desk-bg)
   .rr .ch-ident-link:hover { background: none; box-shadow: none; }
   /* The owner's in the header: its line hides what is over, so the line grows with it, letting the touch through around it. */
   .rr .ch-sub:has(> .ch-ident-link) { position: relative; z-index: 1; padding-block: 15px; margin-block: -15px; pointer-events: none; }
-  .rr .ch-sub > :is(button, .ch-role) { pointer-events: auto; }
+  .rr .ch-sub :is(button, .ch-role) { pointer-events: auto; }
   .rr .ch-sub > .ch-ident-link { padding-block: 15px; margin-block: -15px; }
   .rr .ch-mrow { padding-block: 0; }
   .rr .ch-mrow .ch-l1 { min-height: 44px; }
