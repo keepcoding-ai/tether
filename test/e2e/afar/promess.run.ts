@@ -10,7 +10,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFi
 import { connect, createServer, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { Locator, Page } from 'playwright-core'
+import type { CDPSession, Locator, Page } from 'playwright-core'
 import { encodeProjectDir } from '../../../src/agents/claude-like.ts'
 import { claim, killOwned, type Owned } from '../../kill.ts'
 import { removeHome } from '../../unit/daemon.basics.ts'
@@ -114,16 +114,19 @@ async function check(id: string, page: Page, run: () => Promise<{ ok: boolean; s
   console.log(lines.get(id))
 }
 
+// One touch session per page, never detached: detaching any session of a page drops the virtual authenticator another session added.
+const touches = new WeakMap<Page, CDPSession>()
+
 /** A finger held on an element, as the phone asks for a menu. */
 async function hold(page: Page, at: Locator): Promise<void> {
   const box = await at.boundingBox()
   if (!box) throw new Error('nothing to hold')
-  const cdp = await page.context().newCDPSession(page)
+  let cdp = touches.get(page)
+  if (!cdp) { cdp = await page.context().newCDPSession(page); touches.set(page, cdp) }
   const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] })
   await page.waitForTimeout(800)
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
-  await cdp.detach()
 }
 
 /** The menu of the pane in front, as a finger asks for it: held on its tab (or its board's chip), else its "⋯". */
