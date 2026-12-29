@@ -22,10 +22,10 @@ export function afarFamilies(h: AfarHouse): AfarFamily {
     { codes: DIGEST_CODES, family: digestFamily(h) },
   ]
   return {
-    async serve(op: AfarOp, body, barred, scopes) {
+    async serve(op: AfarOp, body, barred, scopes, device) {
       const of = all.find((f) => Object.hasOwn(f.codes, op))
       if (!of) return notImplemented()
-      try { return await of.family.serve(op, body, barred, scopes) } catch (e) { return refusal(e) }
+      try { return await of.family.serve(op, body, barred, scopes, device) } catch (e) { return refusal(e) }
     },
     news(n) { for (const f of all) f.family.news(n) },
     take(nowMs, followed) { return all.flatMap((f) => f.family.take(nowMs, followed)) },

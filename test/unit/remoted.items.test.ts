@@ -203,7 +203,7 @@ describe('the boards watched from afar', () => {
       reads: { read: async (op, args) => { asked.push(`${op.slice('items.board.'.length)} ${String(args.id)}`); if (refuse) throw new ReadError('refused', 'x'); return {} } },
       slots: () => [], extensions: [], home: HOME, now: () => now, log: () => {},
     } as AfarHouse)
-    const watch = async (id: string): Promise<boolean> => (await f.serve('items.board.watch', { id }, () => false, [])).ok
+    const watch = async (id: string, device = 'phone'): Promise<boolean> => (await f.serve('items.board.watch', { id }, () => false, [], device)).ok
     const id = (i: number): string => `b_${String(i).padStart(7, '0')}`
     for (let i = 0; i < 200; i++) assert.equal(await watch(id(i)), true)
     assert.equal(asked.length, 200)
@@ -220,6 +220,32 @@ describe('the boards watched from afar', () => {
     assert.deepEqual(asked.splice(0), [`watch ${id(1)}`, `unwatch ${id(2)}`])
     f.take(now + 5 * 60_000 + 1, () => true)
     assert.equal(asked.length, 200, 'never more than the ceiling')
+  })
+
+  test('a device over its ceiling lets go of its own oldest, never of one another device watches; tetherd is told when the last lets go', async () => {
+    const asked: string[] = []
+    let now = 1_000
+    const f = itemsFamily({
+      reads: { read: async (op, args) => { asked.push(`${op.slice('items.board.'.length)} ${String(args.id)}`); return {} } },
+      slots: () => [], extensions: [], home: HOME, now: () => now, log: () => {},
+    } as AfarHouse)
+    const watch = (device: string, id: string) => f.serve('items.board.watch', { id }, () => false, [], device)
+    const id = (i: number): string => `b_${String(i).padStart(7, '0')}`
+    await watch('quiet', 'b_quiet00')
+    await watch('quiet', id(0))
+    for (let i = 0; i < 200; i++) await watch('greedy', id(i))
+    assert.equal(asked.filter((a) => a === `watch ${id(0)}`).length, 1, 'a board two devices watch is asked for once')
+    asked.length = 0
+    for (let i = 200; i < 500; i++) await watch('greedy', id(i))
+    const ended = asked.filter((a) => a.startsWith('unwatch'))
+    assert.deepEqual(ended, Array.from({ length: 299 }, (_, i) => `unwatch ${id(i + 1)}`), 'its own, the oldest first; the shared one stays for the other')
+    asked.length = 0
+    now += 4 * 60_000
+    await watch('quiet', 'b_quiet00')
+    assert.deepEqual(asked, [], 'still watched: tetherd is not asked again')
+    f.take(now + 2 * 60_000, () => true)
+    assert.equal(asked.length, 201, 'the ones nobody said again: the 200 of one, and the shared one')
+    assert.ok(asked.includes(`unwatch ${id(0)}`) && !asked.includes('unwatch b_quiet00'))
   })
 })
 

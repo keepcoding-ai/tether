@@ -46,7 +46,7 @@ beforeEach(() => {
       if (name === 'channels.marks') return { status: RES_STATUS.ok, body: { channels: [], more: 0 } }
       if (name === 'talk.asks') return { status: RES_STATUS.ok, body: { asks: [{ seq: 9 }], polls: [] } }
       if (old && name === 'digest.read') return { status: RES_STATUS.unknownOp, body: { error: 'unknown-op' } }
-      const a = await house.serve(name as AfarOp, body as Record<string, unknown>, () => false, SCOPES)
+      const a = await house.serve(name as AfarOp, body as Record<string, unknown>, () => false, SCOPES, 'd1')
       if (!a.ok) return { status: a.status, body: { error: a.code } }
       for (const f of a.follow ?? []) follows.add(f)
       return { status: RES_STATUS.ok, body: json(resultBody(name, a.src as never)) }

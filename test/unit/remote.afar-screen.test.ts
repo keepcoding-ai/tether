@@ -49,7 +49,7 @@ beforeEach(() => {
       const line = opByCode(code)!
       wire.push(line.name)
       if (locked) return { status: RES_STATUS.locked, body: {} }
-      const a = await house.serve(line.name as AfarOp, bodyOf(body), () => false, ['regency:read'])
+      const a = await house.serve(line.name as AfarOp, bodyOf(body), () => false, ['regency:read'], 'd1')
       if (!a.ok) return { status: a.status, body: { error: a.code } }
       for (const f of a.follow ?? []) follows.add(f)
       return { status: RES_STATUS.ok, body: json(resultBody(line.name, a.src as never)) }

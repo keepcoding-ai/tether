@@ -56,7 +56,7 @@ function bench(n: number) {
       const said = (status: number, answer: Obj): { status: number; body: Obj } => { wire.push({ op, body, bytes: JSON.stringify(body).length + JSON.stringify(answer).length, answer }); return { status, body: answer } }
       // A house of before: no digest, no field it does not know, no mark.
       if (o.old && (op === 'digest.read' || body.since !== undefined)) return said(RES_STATUS.badRequest, { error: 'bad-request' })
-      const a = await family.serve(op as AfarOp, body, () => false, SCOPES)
+      const a = await family.serve(op as AfarOp, body, () => false, SCOPES, 'd1')
       if (!a.ok) return said(a.status, { error: a.code })
       for (const f of a.follow ?? []) follows.add(f)
       const answer = json(resultBody(op, a.src as never))

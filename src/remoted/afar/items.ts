@@ -21,7 +21,7 @@ type ReadOp = Exclude<Op, ItemsWrite>
 const isWrite = (op: Op): op is ItemsWrite => Object.hasOwn(ITEMS_WRITES, op)
 
 const WATCH_MS = 5 * 60_000
-/** Of the whole portal: over it, the watch renewed longest ago gives its place. */
+/** Of one device: over it, the watch it renewed longest ago gives its place, never one of another device. */
 const WATCHES_MAX = 200
 /** The most a read takes, with what waits for it. */
 const READING_MS = 30_000
@@ -53,10 +53,15 @@ export function itemsFamily(h: AfarHouse): AfarFamily {
   const { reads, writes, home } = h
   /** The events worth keeping, until when: some session follows them, or a read that will is on its way. What nobody wants is not kept. */
   const wanted = new Map<AfarEvtName, number>()
-  /** The boards watched, until when: the one renewed longest ago first. */
-  const watches = new Map<string, number>()
-  const unwatch = (id: string): void => {
-    watches.delete(id)
+  /** The boards each device watches, until when: the one renewed longest ago first. */
+  const watches = new Map<string, Map<string, number>>()
+  const watched = (id: string): boolean => [...watches.values()].some((of) => of.has(id))
+  /** One device lets a board go; tetherd is told once no other watches it. */
+  const unwatch = (device: string, id: string): void => {
+    const of = watches.get(device)
+    of?.delete(id)
+    if (of?.size === 0) watches.delete(device)
+    if (watched(id)) return
     reads?.read('items.board.unwatch', { id }).catch((e: Error) => h.log(`items.board.unwatch: ${e.message}`))
   }
   const issues = new Map<string, Row[]>()
@@ -91,7 +96,7 @@ export function itemsFamily(h: AfarHouse): AfarFamily {
     } catch (e) { return { ...itemsRefusal(e, op, h), target } }
   }
 
-  async function serve(name: AfarOp, body: Record<string, unknown>, barred: () => boolean): Promise<AfarAnswer> {
+  async function serve(name: AfarOp, body: Record<string, unknown>, barred: () => boolean, _scopes: readonly string[], device: string): Promise<AfarAnswer> {
     const op = name as Op
     if (!reads) return notImplemented()
     const args = itemsLineArgs(op, body)
@@ -105,11 +110,13 @@ export function itemsFamily(h: AfarHouse): AfarFamily {
         case 'items.board.unwatch': return answer(op, {})
         case 'items.board.watch': {
           const id = args.id as string
-          if (!watches.has(id)) await reads.read(op, args)
-          watches.delete(id)
-          watches.set(id, h.now() + WATCH_MS)
+          if (!watched(id)) await reads.read(op, args)
+          const of = watches.get(device) ?? new Map<string, number>()
+          watches.set(device, of)
+          of.delete(id)
+          of.set(id, h.now() + WATCH_MS)
           // One that yields while in sight comes back when its device says it again.
-          if (watches.size > WATCHES_MAX) for (const oldest of watches.keys()) { unwatch(oldest); break }
+          if (of.size > WATCHES_MAX) for (const oldest of of.keys()) { unwatch(device, oldest); break }
           return answer(op, { forMs: WATCH_MS }, { follow })
         }
       }
@@ -154,7 +161,7 @@ export function itemsFamily(h: AfarHouse): AfarFamily {
         case 'boards/board': {
           const p = rec(n.payload), id = S.id(p.id, home) as string | undefined
           if (id === undefined) return
-          if (!p.board) watches.delete(id)
+          if (!p.board) for (const [device, of] of watches) if (of.delete(id) && of.size === 0) watches.delete(device)
           const board = p.board && S.board(p.board, home)
           // One of an odd shape is not told: without its record it would pass for gone.
           if (follows(ITEMS_EVT.itemsBoards) && (board || !p.board)) boards.set(id, { id, ...(board ? { board } : {}) })
@@ -183,9 +190,9 @@ export function itemsFamily(h: AfarHouse): AfarFamily {
     take(nowMs, followed): AfarDue[] {
       const due: AfarDue[] = []
       const cardsFollowed = followed(ITEMS_EVT.itemsCards.name)
-      for (const [id, until] of watches) {
+      for (const [device, of] of watches) for (const [id, until] of of) {
         if (until >= nowMs && (cardsFollowed || follows(ITEMS_EVT.itemsCards))) continue
-        unwatch(id)
+        unwatch(device, id)
       }
       for (const [line, held] of [
         [ITEMS_EVT.itemsIssues, issues], [ITEMS_EVT.itemsBoards, boards], [ITEMS_EVT.itemsCards, cards], [ITEMS_EVT.itemsEfforts, efforts], [ITEMS_EVT.itemsDeskOwners, owners],

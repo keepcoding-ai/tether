@@ -184,7 +184,7 @@ describe('a big house: the bytes and the requests', () => {
     return { f: digestFamily(h), slots, d, clock }
   }
   const read = async (f: ReturnType<typeof digestFamily>, body: Record<string, unknown>, scopes = ['regency:read', 'attention', 'channels']): Promise<DigestAnswer> => {
-    const a = await f.serve('digest.read', body, () => false, scopes)
+    const a = await f.serve('digest.read', body, () => false, scopes, 'd1')
     assert.equal(a.ok, true)
     return (a as { src: DigestAnswer }).src
   }

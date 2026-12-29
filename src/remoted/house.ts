@@ -1593,7 +1593,7 @@ export class House {
     let a: AfarAnswer
     let bytes: Bytes
     try {
-      a = await this.#afar.serve(op, body, () => { left = !this.#closedTo(s); return !left }, this.#devices.get(s.deviceId)?.scopes ?? [])
+      a = await this.#afar.serve(op, body, () => { left = !this.#closedTo(s); return !left }, this.#devices.get(s.deviceId)?.scopes ?? [], s.deviceId)
       if (a.target !== undefined) aim = { target: a.target }
       if (!a.ok) {
         if (a.code === 'unsure') return left ? unsure(aim) : { status: a.status, bytes: errorBody('failed'), ...aim, final: false }
