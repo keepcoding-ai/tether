@@ -360,6 +360,10 @@ async function main(): Promise<void> {
       await openByName(afar, who.name)
       const item = afar.locator('[data-row-id="phone.stop-agent"]').first()
       await openPaneMenu(afar, item)
+      // Diagnosis only: what the daemon reads of the pane at the tap, which is what tells an unproven stop apart.
+      const read = await house.client.request({ t: 'read-screen', slotId: who.id }).then((r: any) => r.screen ? JSON.stringify(String(r.screen.data).split('\x1b[2J').at(-1)!.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').split('\n').map(l => l.trim().replace(/─{4,}/g, '───')).filter(Boolean).slice(-6)) : `não leu (${r.message ?? r.t})`, (e: Error) => `não leu (${e.message})`)
+      const held = atPc().one[who.id]
+      const before = `antes do toque: turno ${held?.turn ?? '?'}, tela ${held?.screen ?? '?'}, lida pelo tetherd ${read}`
       const at = Date.now()
       await item.tap()
       // The sentences of app/renderer/phone-stop-rules.ts interruptSaid; a toast, the drawer being closed.
@@ -372,7 +376,7 @@ async function main(): Promise<void> {
       const truth = `no PC: Esc ${pcNow?.esc ?? '?'}x, tela ${pcNow?.screen ?? '?'}, turno ${pcNow?.turn ?? '?'}, ${pcNow?.stopped ? 'parou' : 'não parou'}`
       const saidStopped = text?.includes(`${who.name} parou.`) === true
       const right = pcNow !== undefined && pcNow.esc > 0 && pcNow.stopped === obeys && text !== undefined && saidStopped === obeys
-      const line = `${who.name} (${obeys ? 'obedece' : 'ignora o Esc'}): app ${text ? `"${text}"` : 'não disse nada'} em ${ms} ms; ${truth}`
+      const line = `${who.name} (${obeys ? 'obedece' : 'ignora o Esc'}): app ${text ? `"${text}"` : 'não disse nada'} em ${ms} ms; ${truth}; ${before}`
       if (!right) throw new Error(line)
       return line
     }
@@ -398,13 +402,14 @@ async function main(): Promise<void> {
       // The agents that obeyed report it, each as its own pane (`pause_done`): that is the confirmation the phone counts.
       await untilTrue('the dump of the stop', async () => atPc().entries.length > 0, 10_000)
       const obeyed = atPc().entries.filter(e => e.stopped)
-      let reported = 0
-      for (let i = 0; i < obeyed.length; i += 20) {
-        await Promise.all(obeyed.slice(i, i + 20).map(async e => {
-          const r = await house.client.request({ t: 'verb', ns: 'pause', name: 'done', args: { text: 'parei' }, slotId: e.id, key: 'promess' }) as { t: string }
-          if (r.t !== 'error') reported++
-        }))
-      }
+      // The verb exits only to the agent door (mcp), which a fake agent has none of: its line goes into the report file the
+      // pause extension writes (slotPauseReportPath), and only what the daemon then holds as `stopped` counts.
+      const batchId = ((await house.client.request({ t: 'pause-get' }) as any).pause?.id) as string | undefined
+      for (const e of obeyed) appendFileSync(join(house.home, 'slots', `${e.id}.pause.jsonl`), `${JSON.stringify({ ts: new Date().toISOString(), batchId, kind: 'done', text: 'parei' })}\n`)
+      const ids = new Set(obeyed.map(e => e.id))
+      const confirmedAtPc = async (): Promise<number> => ((await house.client.request({ t: 'pause-get' }) as any).pause?.entries ?? []).filter((e: { slotId: string; state: string }) => ids.has(e.slotId) && e.state === 'stopped').length
+      await untilTrue('the daemon to take the reports', async () => await confirmedAtPc() === ids.size, 30_000).catch(() => undefined)
+      const reported = await confirmedAtPc()
       const shown = async (): Promise<string> => (await afar.locator('#phone-drawer').innerText()).replace(/\n+/g, ' | ')
       await untilTrue('the phone to count the confirmations', async () => new RegExp(`Confirmaram que pararam · ${reported}\\b|Todos os ${reported} pararam`).test(await shown()), 30_000).catch(() => undefined)
       const text = await shown()
@@ -645,11 +650,16 @@ async function main(): Promise<void> {
       const at = Date.now()
       await killOwned(portal)
       let asked = 0
-      const notice = afar.locator('.afar-unsure')
-      const shown = await untilTrue('the notice', async () => { if (await unlockIfAsked()) asked++; return await notice.isVisible() }, 120_000).then(() => true, () => false)
+      const notice = afar.locator('.afar-unsure').first()
+      // A cover that changes under the tap must not end the wait: the error is kept and the wait goes on.
+      let failed = ''
+      const shown = await untilTrue('the notice', async () => {
+        try { if (await unlockIfAsked()) asked++ } catch (e) { failed = (e as Error).message.split('\n')[0]! }
+        return await notice.isVisible().catch((e: Error) => { failed = e.message.split('\n')[0]!; return false })
+      }, 120_000).then(() => true, () => false)
       await screenshot(afar, shots, 'b-nao-sei-se-foi')
       const count = JSON.stringify(await ask(pc, 'channels', 'history', { channel: big!.rooms.get(ASKING_ROOM)!, limit: 20 })).split('fecha a sala agora').length - 1
-      if (!shown) throw new Error(`o aviso não apareceu em 120 s; a fala está ${count} vez(es) na casa; desbloqueios pedidos: ${asked}; na tela: ${await controls(afar)}`)
+      if (!shown) throw new Error(`o aviso não apareceu em ${Math.round((Date.now() - at) / 1000)} s${failed ? ` (último erro na espera: ${failed})` : ''}; a fala está ${count} vez(es) na casa; desbloqueios pedidos: ${asked}; na tela: ${await controls(afar)}`)
       const text = (await notice.textContent())?.trim()
       await notice.getByRole('button', { name: 'Fechar' }).tap()
       return { ok: true, said: `"${text?.slice(0, 80)}" em ${Date.now() - at} ms depois de derrubar o portal; a fala está ${count} vez(es) na casa; desbloqueios pedidos: ${asked}` }
