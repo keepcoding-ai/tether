@@ -6,7 +6,7 @@
 // (a desk), and a desk's name and colour.
 import type { PickItem as ListItem, PickManySpec, PickSpec } from '../../../app/renderer/ext-api.ts'
 import { HUE_NAMES, type HueName } from '../../../app/shared/palette.ts'
-import { identityMark, identityOf, letterSquare } from '../../../app/renderer/agent-identity.ts'
+import { identityMark, identityOf, letterSquare, type UserType } from '../../../app/renderer/agent-identity.ts'
 import { PANE_STATE_TEXT } from '../../../app/shared/pane-state.ts'
 import { HUE_LABELS } from '../../../app/renderer/emblem-rules.ts'
 import type { Tier } from '../../../extensions/regency/renderer/layout-rules.ts'
@@ -210,13 +210,14 @@ function pickRows<T>(list: HTMLElement, items: readonly ListItem<T>[], row: (it:
 
 /**
  * The row's mark, as the app's picker draws an agent: the emblem the agent wears, else its initial in the hue it wears, with
- * the engine's seal on the corner (agent-identity.ts, the compact form). A row with no engine keeps just the initial's square.
+ * the engine's seal on the corner (agent-identity.ts, the compact form). A row with a `type` takes the same piece (a soul or a
+ * person is a circle); one with neither engine nor type keeps just the initial's square.
  */
-function rowMark(it: Pick<ListItem<unknown>, 'engine' | 'emblem' | 'letter' | 'hue' | 'value'>): HTMLElement | undefined {
-  if (it.engine !== undefined) {
+function rowMark(it: Pick<ListItem<unknown>, 'engine' | 'emblem' | 'letter' | 'hue' | 'value' | 'label'> & { type?: UserType }): HTMLElement | undefined {
+  if (it.engine !== undefined || it.type !== undefined) {
     return identityMark(identityOf({
-      kind: it.engine, name: it.letter ?? '', seed: typeof it.value === 'string' ? it.value : '',
-      emblem: it.emblem, ...(it.hue !== undefined ? { hue: it.hue } : {}),
+      kind: it.engine ?? '', name: it.letter || (it.type ? it.label : ''), seed: typeof it.value === 'string' ? it.value : '',
+      emblem: it.emblem, type: it.type, ...(it.hue !== undefined ? { hue: it.hue } : {}),
     }), { compact: true })
   }
   if (it.emblem) return identityMark(identityOf({ kind: '', name: it.letter ?? '', seed: typeof it.value === 'string' ? it.value : '', emblem: it.emblem }), { compact: true })
