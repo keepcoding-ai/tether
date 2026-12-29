@@ -64,13 +64,15 @@ export interface FunnelHost {
    * `m = channelEmbeds.marksOf(c.id)`:
    * - `name`: `channelLabel(c)`; `paneId`: `channelPaneId(c.id)`; `starred`: `c.starred === true`
    * - `unread`: `m.unread`; `calls`: `m.toMe + m.asks + m.owed`; `call`: `m.first?.text`
-   * - `labels`: `labelIdsOf(undefined, findPanel(channelPaneId(c.id))?.params)`: only an open pane wears labels
-   * Nobody keeps when a channel was last used, nor that one sleeps: it has no time here and is never under "Dormindo".
+   * - `at`: `Date.parse(c.lastAt ?? '') || undefined`; from a tetherd that does not say it, the channel has no time and never sleeps
+   * - `labels`: those of its pane, when it is open, and of the agents in it:
+   *   `[...new Set([...labelIdsOf(undefined, findPanel(channelPaneId(c.id))?.params), ...(c.memberIds ?? []).flatMap(id => slots.get(id)?.labels ?? [])])]`
    */
   channels(): ChannelFacts[]
   /**
-   * The labels there are: `allLabels()`, with `color: \`var(--x-${l.color})\``. Afar the catalog does not come (the house sends the ids on the
-   * slots, never their names): it is empty, and "Assunto" is not shown.
+   * The labels there are: `allLabels()`, with `color: \`var(--x-${l.color})\``. Afar the catalog comes in the map of the desks
+   * (`bindLabels`' `catalog`: `(afar.map as { labels?: unknown } | undefined)?.labels`); from a house that does not send it, it is empty and
+   * "Assunto" is not shown.
    */
   labels(): readonly FunnelLabel[]
   /** The agent's face: `identityMark(menuRowIdentity(s, emblemOfPanel(id)))`. */

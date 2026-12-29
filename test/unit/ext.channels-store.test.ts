@@ -617,6 +617,25 @@ describe('the audience: open window in the index, closed windows in audience.jso
     assert.equal(await fsIo.readText(join(home, 'channels', 'index.json')), written, 'once: not rewritten')
   })
 
+  test('the last message is kept by the lines said, and read off the record once for a channel of before', async () => {
+    const home = await newHome()
+    const store = await openStore(fsIo, home, options)
+    const ch = await agentChannel(store)
+    assert.equal(ch.lastAt, undefined)
+    const said = await store.append(ch.id, say(1))
+    await store.append(ch.id, { ...say(2), kind: 'notice' })
+    assert.equal(store.get(ch.id)!.lastAt, said.at, 'a notice is no message')
+    const index = await indexOf(home)
+    delete index.channels[ch.id]!.lastAt
+    await fsIo.writeTextAtomic(join(home, 'channels', 'index.json'), JSON.stringify(index))
+    const again = await openStore(fsIo, home, options)
+    assert.equal(again.get(ch.id)!.lastAt, undefined)
+    await again.fillLast()
+    assert.equal(again.get(ch.id)!.lastAt, said.at)
+    await again.flush()
+    assert.equal((await indexOf(home)).channels[ch.id]!.lastAt, said.at, 'the next start reads nothing')
+  })
+
   test('the person removed is out also after opening again; owning the channel puts her back with her voice', async () => {
     const home = await newHome()
     const store = await openStore(fsIo, home, options)
