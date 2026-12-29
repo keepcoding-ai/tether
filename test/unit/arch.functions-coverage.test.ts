@@ -188,6 +188,7 @@ const REQUESTS = listed([
   ['covered: command.sessions.search', 'note/list'],
   ['deliberate: plumbing, the app says a note was written on the disk', 'note/saved'],
   ['deliberate: plumbing, the notice of a pause on its way to the agent', 'pause/notice'],
+  ['deliberate: plumbing, tetherd alone asks it: what the screen of an agent ordered to stop shows', 'for-agents/pause-look'],
   ['deliberate: plumbing, the folder of this tether', 'processes/home'],
   ['deliberate: plumbing, the tree the app publishes and the acts of a device from afar on their way to the app', `
     regency/tree.publish regency/act.take regency/act.done regency/shot`],
