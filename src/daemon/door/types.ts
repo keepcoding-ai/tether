@@ -554,6 +554,8 @@ export interface DoorUsers {
   /** By the id of the identity, whatever its case. */
   byId(id: string): User | undefined
   list(): User[]
+  /** Whether the being of this seat is connected now. Undefined for who is not a being, or is not there for who asks. */
+  online(seat: string): boolean | undefined
 }
 
 /** What one daemon extension gets of the door (spread into TetherDaemon). */

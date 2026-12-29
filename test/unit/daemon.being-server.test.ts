@@ -334,6 +334,17 @@ describe('the route of a being', () => {
     await until(() => other.seen.states.at(-1) === 'online', 'the last one is back')
   })
 
+  test('a being is online while its event stream is open, and only a being is', async () => {
+    const { api, id, client } = await setup()
+    assert.equal(api.users.online(id), false, 'registered, never connected')
+    await client.initialize()
+    const s = await client.open()
+    await until(() => api.users.online(id) === true, 'online')
+    s.drop()
+    await until(() => api.users.online(id) === false, 'offline again')
+    assert.deepEqual([api.users.online('user'), api.users.online('being-ninguem')], [undefined, undefined])
+  })
+
   test('a client that does not read is not written to, and gets it all in order when it reads', async () => {
     const { door, id, client } = await setup()
     await client.initialize()

@@ -177,6 +177,9 @@ export class BeingServer {
 
   has(id: string): boolean { return this.opts.registry.get(id) !== undefined }
 
+  /** Whether the being's client is connected now: its event stream is open. */
+  online(id: string): boolean { return this.feeds.get(id)?.stream.closed === false }
+
   /** Appends the event to the being's log and sends it to its client, if one is there. Rejects when it could not be kept. */
   async push(id: string, event: BeingEvent): Promise<EventStamp> {
     const open = await this.logOf(id)

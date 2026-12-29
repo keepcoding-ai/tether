@@ -139,6 +139,7 @@ export class DoorHost implements DoorSeams {
     this.delivery = new DeliveryService({ log: (msg) => this.opts.log(msg), mcp: this.mcp, port: () => this.portRef, outside: (fn) => this.reach.outside(fn), beings: () => this.deliveryBeings, identityOf: (seat) => this.users.get(seat)?.identity, wake: (slotId) => { this.suspend.resume(slotId, 'entrega') } })
     this.users = new Users({
       reach: this.reach, personName: () => opts.personName?.(), beings: () => this.beings?.registry, slots: () => this.portRef,
+      beingOnline: (id) => this.beings?.server.online(id) === true,
       paneOwnerOf: (slotId) => this.desks.paneOwnerOf(slotId),
     })
     for (const [t, handler] of cardRequests({ users: this.users, cards: () => this.cards })) this.requests.register(t, handler)
@@ -530,7 +531,7 @@ export class DoorHost implements DoorSeams {
       nameOf: (beingId) => this.beings?.registry.get(beingId)?.name,
       outside: (fn) => this.reach.outside(fn),
     }
-    const users: DoorUsers = { get: (seat) => this.users.get(seat), byId: (id) => this.users.byId(id), list: () => this.users.list() }
+    const users: DoorUsers = { get: (seat) => this.users.get(seat), byId: (id) => this.users.byId(id), list: () => this.users.list(), online: (seat) => this.users.online(seat) }
     return { slots, desks, verbs, delivery, attention, objects, requests, events, person, reach, users }
   }
 

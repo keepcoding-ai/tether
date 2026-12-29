@@ -20,6 +20,8 @@ export interface UsersDeps {
   /** The name the person chose, as it is now; undefined when she chose none. */
   personName(): string | undefined
   beings(): Pick<BeingRegistry, 'get' | 'list'> | undefined
+  /** Whether the being's client is connected now. */
+  beingOnline(id: string): boolean
   slots(): Pick<SlotPort, 'stateOf' | 'list'> | undefined
   /** The seat of the live owner a pane was given to. */
   paneOwnerOf(slotId: string): string | undefined
@@ -55,6 +57,10 @@ export class Users implements DoorUsers {
       ...(this.deps.slots()?.list() ?? []).filter((s) => s.kind !== 'shell').map((s): [string, Identity] => [s.slotId, ofPane(s)]),
     ]
     return all.filter(([seat]) => this.sees(seat)).map(([seat, identity]) => this.userOf(seat, identity))
+  }
+
+  online(seat: string): boolean | undefined {
+    return isBeingId(seat) && this.get(seat) ? this.deps.beingOnline(seat) : undefined
   }
 
   /**
