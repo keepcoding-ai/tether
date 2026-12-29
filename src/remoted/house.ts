@@ -91,6 +91,8 @@ interface DoneAct { op: number; status: ResStatus; body: Bytes }
  * answered now, one that joined it (every one, with `repeat`) waits for it.
  */
 interface Answer { status: ResStatus; body: Bytes; after?: () => void; pending?: Promise<DoneAct>; repeat?: true }
+/** What the gate looks at of a read is its line: it is asked again without the body. */
+const NO_BODY: Bytes = new Uint8Array(0)
 /** When a request arrived, how many times its device had been locked by then, and the challenge its proof answers (taken from the session then). */
 interface Asked { atMs: number; locks: number; challenge?: PendingChallenge | undefined }
 type ProofVerdict = { ok: true; purpose: UvPurposeName; by: Way } | { ok: false; status: ResStatus; audit: string; error?: ErrorCode }
@@ -1412,6 +1414,12 @@ export class House {
       if (!a) return
       if (a.pending && (a.repeat || o.joined)) { void this.#answerOutcome(s, line, r, a.pending); return }
       if (o.joined && audited(line)) this.#audit(line.name, 'replay', s.deviceId)
+      if (!line.mutates && a.status === RES_STATUS.ok) {
+        // What was read may have waited for the link: the door and the gate are asked again as it leaves, for this session.
+        if (this.#closedTo(s)) return
+        const { verdict } = this.#gateNow(s, { reqId: r.reqId, op: r.op, body: NO_BODY }, this.#d.now())
+        if (!verdict.ok) { const no = this.#refused(s, verdict); return this.#send(s, r.reqId, no.status, no.body) }
+      }
       const leaving = this.#send(s, r.reqId, a.status, a.body)
       return o.joined || !a.after ? leaving : leaving.then(a.after)
     }

@@ -464,6 +464,9 @@ describe('what a locked device is told, through a real House', () => {
   let s: DeviceSession
   let id: string
   const asked: string[] = []
+  /** Set, tetherd holds each read until let go. */
+  let held: (() => void)[] | undefined
+  let result: unknown = { channels: [], lines: [] }
   const attention = new AttentionView()
   const writes: PipeWrites = {
     get room() { return room }, inflight: 0, late: 0,
@@ -478,7 +481,7 @@ describe('what a locked device is told, through a real House', () => {
   before(async () => {
     bench = await startHouseBench({
       origin: ORIGIN, now: () => Date.now() + offsetMs, presenceClock: { idleMs: 20_000, absMs: 100_000 }, attention, writes,
-      reads: pipeReads(async (b) => { asked.push(b.name); return { result: { channels: [], lines: [] } } }), limits: { hsPerTicketPerMin: 1_000 },
+      reads: pipeReads(async (b) => { asked.push(b.name); if (held) await new Promise<void>((go) => { held!.push(go) }); return { result } }), limits: { hsPerTicketPerMin: 1_000 },
     })
     s = bench.fresh
     id = toHex(bench.device.result!.deviceId)
@@ -529,6 +532,57 @@ describe('what a locked device is told, through a real House', () => {
       assert.deepEqual([r.status, r.body], locks ? BARE : IDLE)
       await unlock()
     }
+  })
+
+  test('a read that tetherd answers after the lock, or after its scope was taken away, brings nothing of what was read', async () => {
+    await unlock()
+    const other = await bench.connect()
+    const scoped = (scopes: string[]): void => { bench.house.upsertDevice(structuredClone({ ...bench.registry.get(id)!, scopes })) }
+    const all = [...bench.registry.get(id)!.scopes]
+    for (const [shut, told] of [
+      [() => other.request(OP.lock, {}, { actId: actId() }), BARE],
+      [() => pass(), IDLE],
+      [async () => scoped(all.filter((x) => x !== 'channels')), [RES_STATUS.noScope, {}]],
+    ] as const) {
+      held = []
+      const read = why(PAGE)
+      await until(() => held!.length === 1 || undefined, 3_000, 'the read at tetherd')
+      await shut()
+      const go = held
+      held = undefined
+      for (const h of go) h()
+      assert.deepEqual(await read, told)
+      scoped(all)
+      await unlock()
+    }
+    assert.equal((await why(PAGE))[0], RES_STATUS.ok)
+    other.leg.close()
+  })
+
+  test('answers that wait for a slow link when the device locks do not leave after it', async () => {
+    await unlock()
+    const other = await bench.connect()
+    const before = result
+    result = { events: Array.from({ length: 30 }, (_, i) => ({ id: `e${i}`, kind: 'agent', text: 'x'.repeat(6800), pos: i })), cursor: null, degraded: false }
+    const from = asked.length
+    // Its end of the relay takes nothing until let go.
+    let free!: () => void
+    const jam = new Promise<void>((go) => { free = go })
+    const next = s.leg.next.bind(s.leg)
+    s.leg.next = async (ms) => { const f = await next(ms); await jam; return f }
+    try {
+      const reads = Array.from({ length: 6 }, (_, i) => s.request(OP_CODES['direct.read'], { slotId: `a${i}` }))
+      await until(() => asked.length >= from + 3 || undefined, 3_000, 'more read than the link takes')
+      await new Promise((r) => setTimeout(r, 300))
+      const done = asked.length - from
+      assert.equal((await other.request(OP.lock, {}, { actId: actId() })).status, RES_STATUS.ok)
+      free()
+      const got = await Promise.all(reads)
+      const open = got.filter((r) => r.status === RES_STATUS.ok).length
+      for (const r of got) if (r.status !== RES_STATUS.ok) assert.deepEqual([r.status, r.body], BARE)
+      assert.ok(open > 0 && open < done, `${open} left before the lock, of ${done} read`)
+    } finally { free(); s.leg.next = next; result = before; other.leg.close() }
+    await unlock()
   })
 
   test('no reason after five wrong proofs, the ceiling, the way taken away, nor in a new portal', async () => {
