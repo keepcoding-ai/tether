@@ -158,7 +158,9 @@ import { applyFollow } from './afar-follow.ts'
 import { faceAfar, SHELL_FACE, shellFace } from './afar-face.ts'
 import { offeredRows, offers } from './afar-offer.ts'
 import { byTouch, isNarrow, Narrow, type NarrowDesk } from './narrow.ts'
-import { chatWaiting, deskWaiting, type FunnelDesk, type FunnelHost, openChatsFunnel, openDesksFunnel } from './phone-funnel.ts'
+import { chatWaiting, deskWaiting, type FunnelDesk, type FunnelHost, openChatsFunnel, openDesksFunnel, pickDeskInFunnel } from './phone-funnel.ts'
+import { openStopAgents, stopAgent, type StopHost } from './phone-stop.ts'
+import { offersStopNow, withStopRow } from './phone-stop-rules.ts'
 import { afarPins, windowPins } from './phone-pins.ts'
 import { PcActs } from './afar-acts.ts'
 import { seenName } from '../../src/remote/app-acts.ts'
@@ -1151,11 +1153,33 @@ function funnelHost(): FunnelHost {
     openAgent: id => { if (deskHolding(id)) revealPane(id, false); else peekPane(id) },
     openChannel: id => { openChannelLink(id) },
     visited: () => paneVisits.list(),
+    stopAgents: () => { openStopAgents(stopHost()) },
     watch: fn => {
       stripListeners.add(fn)
       const channels = channelEmbeds.onDidChange(fn)
       return { dispose: () => { stripListeners.delete(fn); channels.dispose() } }
     },
+  }
+}
+
+/** What "Parar agentes" of the phone (phone-stop.ts) reads and does. */
+function stopHost(): StopHost {
+  const funnel = funnelHost()
+  return {
+    funnel: {
+      ...funnel,
+      watch: fn => {
+        const house = funnel.watch(fn)
+        pauseListeners.add(fn)
+        return { dispose: () => { pauseListeners.delete(fn); house.dispose() } }
+      },
+    },
+    request: body => window.tether.request(body),
+    ask: spec => askDialog(spec),
+    toast: spec => { showToast(spec) },
+    pause: () => pauseBatch,
+    nameOf: id => { const s = slots.get(id); return s ? panelTitle(s) : 'Agente sem nome' },
+    busySince: id => Date.parse(slots.get(id)?.busySince ?? '') || undefined,
   }
 }
 
@@ -3900,15 +3924,21 @@ async function openMove(slotId: string, mode?: MoveMode, target?: string): Promi
   if (op) await runMove(op, slotId)
 }
 
-/** Afar: "Mover…" picks the desk; the place in it is the PC's to give. */
+/** Afar: "Mover…" picks the desk (narrow: in the funnel of "Mesas"); the place in it is the PC's to give. */
 async function moveOnPc(paneId: string): Promise<void> {
   const from = pcDeskOf(paneId)
   if (from === undefined) return
-  const items = desks.desks.filter(d => d.id !== from).map((d): PickItem<string> => ({ value: d.id, label: d.name, icon: d.asleep ? 'moon' : 'cards', group: d.asleep ? 'Mesas hibernadas' : 'Mesas' }))
-  const to = await door.pickList<string>({ title: `Mover ${findPanel(paneId)?.api.title ?? 'a guia'} para`, placeholder: 'Buscar mesa…', items: items.sort((a, b) => Number(a.icon === 'moon') - Number(b.icon === 'moon')), emptyText: 'Nenhuma outra mesa.' })
+  const title = `Mover ${findPanel(paneId)?.api.title ?? 'a guia'} para`
+  const to = isNarrow() ? await pickDeskInFunnel(funnelHost(), { title, from }) : await pickDeskInList(title, from)
   if (to === undefined) return
   if (!(await settledContent(paneId))) { showToast({ text: 'Esta guia tem algo escrito que ainda não foi salvo: ela fica onde está.' }); return }
   await pc!.act({ act: 'panes.move', deskId: from, paneId, to }, 'A guia não foi movida.')
+}
+
+/** The desks a pane of `from` can go to, in one list: the sleeping ones last. */
+function pickDeskInList(title: string, from: string): Promise<string | undefined> {
+  const items = desks.desks.filter(d => d.id !== from).map((d): PickItem<string> => ({ value: d.id, label: d.name, icon: d.asleep ? 'moon' : 'cards', group: d.asleep ? 'Mesas hibernadas' : 'Mesas' }))
+  return door.pickList<string>({ title, placeholder: 'Buscar mesa…', items: items.sort((a, b) => Number(a.icon === 'moon') - Number(b.icon === 'moon')), emptyText: 'Nenhuma outra mesa.' })
 }
 
 /**
@@ -4739,6 +4769,8 @@ function startSuspendSweep(): void {
 }
 
 let pauseBatch: PauseBatch | null = null
+/** Who follows the pause while open (the phone's "Parar agentes"). */
+const pauseListeners = new Set<() => void>()
 
 /**
  * The pause is the tetherd's (it keeps it in pause.json across restarts): the window asks for it at each connection and follows its
@@ -4756,6 +4788,7 @@ function setPause(batch: PauseBatch | null): void {
   quickMenu?.onPauseChanged()
   paintPauseBand()
   for (const t of paneTabs.values()) t.refresh()
+  for (const fn of [...pauseListeners]) fn()
 }
 
 /** The band at the top of the window while a pause is on: what it holds, "Retomar" and "Ver quem parou". */
@@ -6251,8 +6284,11 @@ function padSubmenu(id: string): MenuItem | undefined {
 function slotGroupedEntries(slot: SlotState): MenuEntry[] {
   const r = slotMenuRows(slot)
   const pane = describePane(slot.slotId)
+  const stopNow: MenuEntry[] = offersStopNow(isNarrow(), slot)
+    ? [{ id: 'phone.stop-agent', icon: 'stop-circle', label: 'Parar agora', run: () => { void stopAgent(stopHost(), slot.slotId, panelTitle(slot)) } }]
+    : []
   return groupedTabMenu<MenuEntry>({
-    top: tidyRows(fromExtMenu(door.paneMenuTop(pane))),
+    top: [...stopNow, ...tidyRows(fromExtMenu(door.paneMenuTop(pane)))],
     identity: [r.rename, r.peek, r.move, ...r.restart, ...r.unread],
     core: {
       new: r.newPanel,
@@ -7847,12 +7883,13 @@ function appMenuEntries(ctx: CommandContext): MenuEntry[] {
       run: () => { void commands.run(r.command, 'menu') },
     }]
   }
-  return appMenuRows(menuRegistry.build(MenuId.App, ctx), id => commands.get(id)?.title).flatMap((r): MenuEntry[] => {
+  const rows = appMenuRows(menuRegistry.build(MenuId.App, ctx), id => commands.get(id)?.title).flatMap((r): MenuEntry[] => {
     if (r === 'sep') return [SEP]
     if ('heading' in r) return [r]
     if ('submenu' in r) return [{ icon: (r.icon ?? '') as IconName, label: r.label, data: { submenu: r.submenu }, children: r.children.flatMap(row), run: () => {} }]
     return row(r)
   })
+  return withStopRow<MenuEntry>(rows, isNarrow(), e => e === SEP, () => ({ id: 'phone.stop-agents', icon: 'stop-circle', label: 'Parar agentes…', run: () => { openStopAgents(stopHost()) } }))
 }
 
 function setupMenu(): void {

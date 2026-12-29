@@ -268,3 +268,62 @@ describe('pause: remove, cancel, resume', () => {
     assert.ok(!typed(home, b).includes('Retomando a pausa'))
   })
 })
+
+describe('pause: hastening the active batch', () => {
+  const entryOf = (b: PauseBatch, slotId: string) => b.entries.find((e) => e.slotId === slotId)!
+  const escs = (home: string, slotId: string): number => typed(home, slotId).split('\x1b').length - 1
+
+  test('no deadline, a longer one or a list change nothing; a shorter one interrupts who is left and adds who is new', async () => {
+    const { home, rec, events } = await boot()
+    const a = await agent(rec, home, 'a')
+    const b = await agent(rec, home, 'b')
+    const first = (await rec.client.request({ t: 'pause-start', deadlineMs: 300_000 })).pause!
+    const request = readFileSync(slotPauseRequestPath(home, a), 'utf8')
+
+    await assert.rejects(rec.client.request({ t: 'pause-start' }), isErr('pause-active'))
+    await assert.rejects(rec.client.request({ t: 'pause-start', deadlineMs: -1 }), isErr('pause-active'))
+    await assert.rejects(rec.client.request({ t: 'pause-start', deadlineMs: 600_000 }), isErr('pause-active'))
+    await assert.rejects(rec.client.request({ t: 'pause-start', slotIds: [a, b], deadlineMs: 500 }), isErr('pause-active'))
+    assert.deepEqual((await rec.client.request({ t: 'pause-get' })).pause!.entries, first.entries, 'no entry moved')
+
+    const c = await agent(rec, home, 'c')
+    const t0 = Date.now()
+    const hastened = (await rec.client.request({ t: 'pause-start', deadlineMs: 1_500 })).pause!
+    assert.equal(hastened.id, first.id, 'the same batch')
+    assert.deepEqual(hastened.entries.map((e) => e.slotId).sort(), [a, b, c].sort())
+    for (const id of [a, b, c]) assert.ok(Date.parse(entryOf(hastened, id).deadlineAt!) - t0 < 60_000, 'due soon')
+    assert.notEqual(readFileSync(slotPauseRequestPath(home, a), 'utf8'), request, 'the unread request names the new deadline')
+
+    await waitUntil(() => events.at(-1)!.state === 'paused', 15_000, 'everybody interrupted')
+    for (const id of [a, b, c]) {
+      assert.equal(entryOf(events.at(-1)!, id).state, 'stopped-silent')
+      assert.ok(entryOf(events.at(-1)!, id).interruptedAt)
+      await waitUntil(() => escs(home, id) > 0, 5_000, 'Esc reached the agent')
+    }
+  })
+
+  test('a stopped agent working again past the guard cap is interrupted by the order, without counting', async () => {
+    const { home, rec } = await boot()
+    const a = await agent(rec, home, 'a')
+    await turn(rec, home, a, 'done')
+    await rec.client.request({ t: 'pause-start', slotIds: [a] })
+    const entry = async () => entryOf((await rec.client.request({ t: 'pause-get' })).pause!, a)
+    for (let i = 1; i <= 5; i++) {
+      await sleep(20)
+      writeFileSync(slotAttentionPath(home, a), JSON.stringify({ ts: new Date().toISOString(), kind: 'start' }))
+      const end = Date.now() + 10_000
+      while ((await entry()).rewoken !== i) { assert.ok(Date.now() < end, `guard interrupt ${i}`); await sleep(20) }
+    }
+    await sleep(20)
+    await turn(rec, home, a, 'start')
+    await waitUntil(() => escs(home, a) === 5, 5_000, 'the guard stopped at its cap')
+
+    await assert.rejects(rec.client.request({ t: 'pause-start' }), isErr('pause-active'))
+    const batch = (await rec.client.request({ t: 'pause-start', deadlineMs: 1_000 })).pause!
+    assert.equal(entryOf(batch, a).state, 'stopped')
+    assert.equal(entryOf(batch, a).rewoken, 5, 'not counted')
+    await waitUntil(() => escs(home, a) === 6, 5_000, 'Esc reached the agent')
+    assert.notEqual(daemonOf.get(rec)!.slots().find((s) => s.slotId === a)?.turn, 'busy')
+    await assert.rejects(rec.client.request({ t: 'pause-start', deadlineMs: 1_000 }), isErr('pause-active'), 'nothing left to hasten')
+  })
+})

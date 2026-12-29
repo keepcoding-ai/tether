@@ -32,7 +32,7 @@ import { RONDA_MCP_SERVER as RONDA_SERVER_NAME, RondaChannel, rondaChannelOf, sh
 import type { ChannelConfirm } from '../agents/registry.ts'
 import { applyChange, buildChannelText, criterionStimulus, ENV_RONDA_TEST_SECONDS, flatText, parseRonda, RondaError, type Ronda, type RondaChange } from './ronda.ts'
 import { RONDA_TOOL_FORCE, type RondaOffReply, type RondaOps, type RondaSetReply } from './ronda-tools.ts'
-import { answerMore, applyReportLine, buildRequestText, buildResumeText, canTransition, dueEntries, isLive, markInterrupted, markWithUser, newEntry, normalizeDeadlineMs, parsePauseFile, PAUSE_EXT, PAUSE_NOTICE_REQUEST, requestDeadlineOf, transition, type PauseBatch, type PauseEntry } from './pause.ts'
+import { answerMore, applyReportLine, buildRequestText, buildResumeText, canTransition, dueEntries, hasten, isLive, markInterrupted, markWithUser, newEntry, normalizeDeadlineMs, parsePauseFile, PAUSE_EXT, PAUSE_NOTICE_REQUEST, requestDeadlineOf, transition, type PauseBatch, type PauseEntry } from './pause.ts'
 import { isProfileAgent, isUnsafe, ProfileError, ProfileStore, slotProfile, snapshotProfile, type Profile, type ProfileInput, type SlotProfile } from '../core/profile.ts'
 import { readEventsFrom, scanSlotsAsync } from '../core/store-async.ts'
 import { assertSlotId, currentBinding, parseEventLine, parseEvents, parseRunInfo, parseSlotMeta, randomSlotId, serializeMeta, serializeRun, SLOT_ID_RE, type EventsRead, type SlotsScan } from '../core/store-model.ts'
@@ -4082,6 +4082,9 @@ class DaemonImpl implements Daemon {
    * Starts a batch, or adds to the active one the slots not yet in it (each with its own deadline counted from now).
    * Without a list: every agent slot mid-turn with a live process. With a list: unknown, shell, dead, asleep or suspended
    * slots stay out; an idle agent enters already stopped (no request file).
+   * Without a list and with an explicit deadline, an active batch is also hastened: live entries due later than it are
+   * brought forward to it (never put off), and stopped ones mid-turn again are interrupted now (hastenPause).
+   * `pause-active` when the request changed nothing.
    */
   private pauseStart(slotIds: unknown, deadlineMs?: unknown, release?: unknown): PauseBatch {
     if (slotIds !== undefined && (!Array.isArray(slotIds) || slotIds.some((x) => typeof x !== 'string'))) throw new RequestError('bad-request', 'slotIds deve ser uma lista de ids')
@@ -4093,13 +4096,15 @@ class DaemonImpl implements Daemon {
       ? [...this.slotMap.values()].filter((s) => s.attention.turn === 'busy' && pausable(s))
       : [...new Set(slotIds as string[])].map((x) => this.slotMap.get(x)).filter((s): s is Slot => s !== undefined && pausable(s)))
       .filter((s) => !taken.has(s.meta.slotId))
-    if (chosen.length === 0) {
-      if (active) throw new RequestError('pause-active', 'já existe uma pausa em andamento')
-      throw new RequestError('bad-request', 'nenhum agente em andamento para pausar')
-    }
     const nowMs = Date.now()
     const now = new Date(nowMs).toISOString()
     const ms = normalizeDeadlineMs(deadlineMs)
+    const explicit = typeof deadlineMs === 'number' && Number.isFinite(deadlineMs) && deadlineMs > 0
+    const hastened = active !== undefined && slotIds === undefined && explicit && this.hastenPause(active, new Date(nowMs + ms).toISOString())
+    if (chosen.length === 0 && !hastened) {
+      if (active) throw new RequestError('pause-active', 'já existe uma pausa em andamento')
+      throw new RequestError('bad-request', 'nenhum agente em andamento para pausar')
+    }
     const opts = { deadlineAt: new Date(nowMs + ms).toISOString(), ...(release === true ? { release: true } : {}) }
     const entries = chosen.map((s) => {
       const idle = slotIds !== undefined && s.attention.turn !== 'busy'
@@ -4134,6 +4139,33 @@ class DaemonImpl implements Daemon {
     this.log(`pause ${batch.id}: ${active ? 'added' : 'started with'} ${entries.length} slot(s)`)
     for (const e of entries) if (!isLive(e)) this.releaseIfDue(batch, e.slotId)
     return batch
+  }
+
+  /**
+   * Hastens the active batch to `deadlineAt`; true when any entry was brought forward or interrupted. The caller saves the
+   * batch, which re-arms the deadline timer. An interrupt here is the person's order, so it neither counts towards
+   * PAUSE_REWAKE_MAX nor is stopped by it. A slot being resumed or released, or where the person is typing, is left alone.
+   */
+  private hastenPause(batch: PauseBatch, deadlineAt: string): boolean {
+    let sooner = 0
+    let interrupted = 0
+    for (const { slotId, state, releasedAt } of [...batch.entries]) {
+      const next = this.setPauseEntry(batch, slotId, (e) => hasten(e, deadlineAt))
+      if (next) {
+        sooner++
+        // The agent has not read the request yet: the file must name the new deadline.
+        if (next.state === 'listening') this.writePauseRequest(batch, next)
+        continue
+      }
+      if ((state !== 'stopped' && state !== 'stopped-silent') || releasedAt !== undefined || this.resuming.has(slotId) || this.pauseReleasing.has(slotId)) continue
+      const slot = this.slotMap.get(slotId)
+      if (!slot || !isAlive(slot) || slot.attention.turn !== 'busy' || this.door.userFree?.(slotId) === false) continue
+      this.interruptForPause(slot)
+      interrupted++
+    }
+    if (sooner + interrupted === 0) return false
+    this.log(`pause ${batch.id}: hastened, ${sooner} deadline(s) brought forward, ${interrupted} stopped slot(s) interrupted again`)
+    return true
   }
 
   /** Takes one slot out of the batch. */
