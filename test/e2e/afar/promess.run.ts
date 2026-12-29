@@ -23,7 +23,7 @@ const out = mkdtempSync(join(tmpdir(), 'tether-promess-'))
 const shots = process.env.AFAR_SHOTS ?? join(out, 'shots')
 /** The built page, kept between runs of one commit so it is written once. */
 const webDir = join(tmpdir(), `tether-promess-web-${WEB}`)
-const TITLES: Record<string, string> = { c2: 'Abre', c3: 'Fica conectado', c4: 'Age', c5: 'Volta', c6: 'Não trava', c7: 'Acha', c8: 'É o mesmo tether' }
+const TITLES: Record<string, string> = { c2: 'Abre', c3: 'Fica conectado', c4: 'Age', c5: 'Volta', c6: 'Não trava', c7: 'Acha', c8: 'É o mesmo tether', d: 'Mover para', c: 'Direto que cedeu a vaga', b: 'Não sei se foi', a: 'Parado e Desbloquear', e: 'Primeira abertura' }
 const ONLY = (process.env.PROMESS_ONLY ?? '').split(',').map(x => x.trim()).filter(Boolean)
 if (ONLY.some(id => !TITLES[id])) throw new Error(`PROMESS_ONLY: use ${Object.keys(TITLES).join(', ')}`)
 const wanted = (id: string): boolean => ONLY.length === 0 || ONLY.includes(id)
@@ -58,6 +58,7 @@ async function serve(args: string[]): Promise<void> {
 // The road to the relay, which the run can cut for the device alone: the house keeps its own connection (/v1/house).
 const devices = new Set<Socket>()
 let down = false
+const wire = { up: 0, down: 0 }
 const proxy = createServer(client => {
   client.once('data', first => {
     const device = !first.toString('latin1', 0, 64).includes('/v1/house')
@@ -65,7 +66,12 @@ const proxy = createServer(client => {
     const relay = connect(RELAY_INNER, 'localhost')
     const end = (): void => { devices.delete(client); client.destroy(); relay.destroy() }
     for (const s of [client, relay]) { s.on('error', end); s.on('close', end) }
-    if (device) devices.add(client)
+    if (device) {
+      devices.add(client)
+      wire.up += first.length
+      client.on('data', d => { wire.up += d.length })
+      relay.on('data', d => { wire.down += d.length })
+    }
     relay.write(first)
     client.pipe(relay).pipe(client)
   })
@@ -78,7 +84,12 @@ const front = (page: Page): Locator => page.locator('.desk-layer:not(.inactive)'
 const bar = (page: Page, name: string): Locator => page.locator(`.nw-bar button[aria-label="${name}"], .nw-bar button[aria-label^="${name}, "]`)
 const mode = (page: Page): Promise<string | undefined> => page.evaluate(() => document.body.dataset.afar)
 const connected = async (page: Page): Promise<boolean> => (await page.locator('#conn.on').count()) > 0 && await mode(page) === 'open'
-const closeDrawer = async (page: Page): Promise<void> => { await page.keyboard.press('Escape'); await page.waitForTimeout(300) }
+// Esc only with something open: on an agent's conversation it interrupts the agent.
+const closeDrawer = async (page: Page): Promise<void> => {
+  if (await page.locator('#phone-drawer, #app-menu, dialog[open]').filter({ visible: true }).count() === 0) return
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(300)
+}
 /** What the person can tap now, for the report of a control that is not there. */
 const controls = (page: Page): Promise<string> => page.evaluate(() => [...new Set([...document.querySelectorAll('button, [role="menuitem"]')].filter(e => (e as HTMLElement).offsetParent !== null).map(e => (e.getAttribute('aria-label') || e.textContent || '').trim().slice(0, 30)).filter(Boolean))].slice(0, 40).join(' | '))
 
@@ -112,6 +123,18 @@ async function hold(page: Page, at: Locator): Promise<void> {
   await page.waitForTimeout(800)
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
   await cdp.detach()
+}
+
+/** The menu of the pane in front, as a finger asks for it: held on its tab (or its board's chip), else its "⋯". */
+async function openPaneMenu(page: Page, item: Locator): Promise<void> {
+  for (const at of [front(page).locator('.dv-tab.dv-active-tab').first(), page.locator('.nw-chip.on').first()]) {
+    if (await item.isVisible()) return
+    if (await at.isVisible()) await hold(page, at)
+    await page.waitForTimeout(500)
+  }
+  const more = front(page).locator('button[aria-label*="Mais"], button[aria-label*="opções"], button[aria-label*="Ações"]').first()
+  if (!await item.isVisible() && await more.isVisible()) await more.tap()
+  if (!await item.waitFor({ state: 'visible', timeout: 3_000 }).then(() => true, () => false)) throw new Error(`o menu da guia não tem o que se procura; há: ${await controls(page)}`)
 }
 
 /** "Conversas", a name, the row: how the run gets to a conversation when the check is not about finding it. */
@@ -169,7 +192,7 @@ const sizeOf = (dir: string): number => readdirSync(dir, { withFileTypes: true }
 
 async function main(): Promise<void> {
   const url = `http://localhost:${WEB}/`, relay = `ws://localhost:${RELAY}`
-  const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim()
+  const head = execFileSync('git', ['log', '-1', '--format=%H', '--', 'app', 'remote', 'extensions', 'src'], { cwd: root, encoding: 'utf8' }).trim()
   const stamp = join(webDir, 'promess-head')
   if (!existsSync(stamp) || readFileSync(stamp, 'utf8') !== head) {
     mkdirSync(webDir, { recursive: true })
@@ -194,6 +217,10 @@ async function main(): Promise<void> {
   const cdp = await context.newCDPSession(afar)
   await cdp.send('WebAuthn.enable', { enableUI: false })
   await cdp.send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } })
+  let pageBytes = 0
+  const net = await context.newCDPSession(afar)
+  await net.send('Network.enable')
+  net.on('Network.loadingFinished', ev => { pageBytes += ev.encodedDataLength })
   await afar.goto(url)
   await afar.waitForSelector('#pair-code')
   const { code, pairId } = await remote('pair.begin')
@@ -202,7 +229,7 @@ async function main(): Promise<void> {
   const digits = (await (await afar.waitForSelector('.sas')).textContent())!.replace(/\s/g, '')
   await untilTrue('the machine to wait for the digits', async () => (await remote('pair.state', { pairId })).state === 'waiting-sas')
   await remote('pair.sas', { pairId, digits })
-  const from = Date.now()
+  const from = Date.now(), before = { ...wire }
   await afar.click('#guard-protect')
 
   reset = async () => {
@@ -214,7 +241,8 @@ async function main(): Promise<void> {
     const cancel = afar.getByRole('button', { name: 'Cancelar' }).first()
     if (await cancel.isVisible()) await cancel.tap()
     const paused = (await house.client.request({ t: 'pause-get' }) as any).pause
-    if (paused && paused.state !== 'closed') await house.client.request({ t: 'pause-resume' })
+    // Refused while the resume of an earlier reset is still under way: nothing to do then.
+    if (paused && paused.state !== 'closed') await house.client.request({ t: 'pause-resume' }).catch(() => undefined)
     if (!await untilTrue('the connection', () => connected(afar), 20_000).then(() => true, () => false)) {
       await afar.reload()
       await untilTrue('the page', async () => await connected(afar) || await mode(afar) === 'locked', 60_000)
@@ -224,6 +252,15 @@ async function main(): Promise<void> {
     await afar.evaluate(id => (window as any).__tether.switchDesk(id), (await desksShown(afar))[0]!.id)
   }
   if (!wanted('c2')) await afar.waitForSelector('#conn.on', { state: 'attached', timeout: 60_000 })
+  writeFileSync(join(house.home, 'promess-target'), big.slots[0]!.id)
+  /** What the test tetherd holds of the agents (promess.fake-hook.mjs). */
+  const atPc = (): { target?: { turn: string; esc: number }; entries: { state: string; interrupted: boolean; note: boolean; esc: number; turn?: string }[] } => {
+    try { return JSON.parse(readFileSync(join(house.home, 'promess-agents.json'), 'utf8')) } catch { return { entries: [] } }
+  }
+  if (wanted('e') && !wanted('c2')) {
+    await afar.waitForTimeout(Math.max(0, from + 15_000 - Date.now()))
+    record('e', `medido (só bytes: arquivos da página, desde o endereço, ${Math.round(pageBytes / 1024)} KB na rede; nos primeiros 15 s depois de parear, do relay para o aparelho ${Math.round((wire.down - before.down) / 1024)} KB, do aparelho ${Math.round((wire.up - before.up) / 1024)} KB)`)
+  }
 
   await check('c2', afar, async () => {
     await afar.waitForSelector('#conn.on', { state: 'attached', timeout: 60_000 })
@@ -234,12 +271,22 @@ async function main(): Promise<void> {
     const names = async (p: Page): Promise<string> => JSON.stringify((await desksShown(p)).map(d => d.name).sort())
     const same = await untilTrue('the desks', async () => await names(afar) === await names(pc), 30_000).then(() => true, () => false)
     const [a, p] = [(await desksShown(afar)).length, (await desksShown(pc)).length]
+    await afar.waitForTimeout(Math.max(0, from + 10_000 - Date.now()))
+    const kb = (n: number): string => `${Math.round(n / 1024)} KB`
+    if (wanted('e')) record('e', `medido (${AGENTS} agentes: conectado em ${on} ms, quem precisa em ${needs} ms; nos primeiros 10 s, do relay para o aparelho ${kb(wire.down - before.down)}, do aparelho ${kb(wire.up - before.up)}; arquivos da página, desde o endereço, ${kb(pageBytes)} na rede)`)
     return { ok: same && needs <= 5_000, said: `conectado em ${on} ms; quem precisa de atenção em ${needs} ms, número ${shownCount} com ${WAITING} agentes esperando; mesas no app ${a}, no PC ${p}, ${same ? 'as mesmas' : 'diferentes'}` }
   })
 
   await check('c3', afar, async () => {
     const before = audit().length, since = Date.now()
     let drops = 0, on = true, turn = 0
+    // Who closes a session: the page's sockets, its reloads and the pages of this browser, against the house's audit.
+    const seen: string[] = []
+    const note = (what: string): void => { seen.push(`${((Date.now() - since) / 1000).toFixed(1)} s ${what}`) }
+    afar.on('websocket', ws => { note('a página abriu um websocket'); ws.on('close', () => note('um websocket da página fechou')) })
+    afar.on('load', () => note('a página recarregou'))
+    afar.on('close', () => note('o roteiro ou o navegador fechou a página'))
+    context.on('page', () => note('abriu outra página no aparelho'))
     while (Date.now() - since < STAY_S * 1_000) {
       const now = await connected(afar).catch(() => false)
       if (on && !now) drops++
@@ -259,6 +306,8 @@ async function main(): Promise<void> {
     const bad = lines.filter(l => /limit|strike|deny|denied|refus|close/i.test(`${l.act} ${l.result}`))
     const by = new Map<string, number>()
     for (const l of bad) by.set(`${l.act}/${l.result}`, (by.get(`${l.act}/${l.result}`) ?? 0) + 1)
+    for (const l of bad) console.log(`  c3 auditoria: ${JSON.stringify({ ...l, sinceStart: (Date.parse(l.ts ?? l.at) - since) / 1000 })}`)
+    console.log(`  c3 na página: ${seen.join('; ') || 'nenhum websocket aberto ou fechado, nenhuma recarga'}`)
     const log = join(house.home, 'tether-remoted.log')
     const logged = existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(l => Date.parse(l.slice(0, 24)) >= since && /refus|closed|limit|too-many|busy/i.test(l)) : []
     return { ok: drops === 0 && bad.length === 0 && logged.length === 0, said: `${STAY_S} s; ${drops} quedas; ${bad.length} recusas na auditoria${bad.length ? ` [${[...by].map(([k, n]) => `${k} ${n}`).join(', ')}]` : ''}; ${logged.length} linhas de recusa no registro do portal${logged[0] ? ` (ex.: ${logged[0].slice(25, 140)})` : ''}; ${lines.length} linhas de auditoria no período` }
@@ -289,42 +338,45 @@ async function main(): Promise<void> {
     await act('parar um', async () => {
       const id = big!.slots[0]!.id
       await openByName(afar, TARGET_STOP)
-      const item = afar.getByText('Hibernar guia', { exact: false }).first()
-      for (const at of [front(afar).locator('.dv-tab.dv-active-tab').first(), afar.locator('.nw-chip.on').first(), front(afar).locator('.dv-active-tab').first()]) {
-        if (await item.isVisible()) break
-        if (await at.isVisible()) await hold(afar, at)
-        await afar.waitForTimeout(500)
-      }
-      if (!await item.isVisible()) {
-        const more = front(afar).locator('button[aria-label*="Mais"], button[aria-label*="opções"], button[aria-label*="Ações"]').first()
-        if (await more.isVisible()) await more.tap()
-      }
-      if (!await item.isVisible()) throw new Error(`sem "Hibernar guia" na tela do agente; há: ${await controls(afar)}`)
+      const item = afar.locator('[data-row-id="phone.stop-agent"]').first()
+      await openPaneMenu(afar, item)
       const at = Date.now()
       await item.tap()
-      // An agent in the middle of a turn asks first.
-      const anyway = afar.getByText('Hibernar mesmo assim').first()
-      if (await anyway.waitFor({ state: 'visible', timeout: 3_000 }).then(() => true, () => false)) await anyway.tap()
-      await untilTrue('the agent stopped on the PC', async () => { const s = (await slotsNow()).find(x => x.slotId === id); return !s || s.status !== 'running' || s.want === 'asleep' }, 15_000)
-      return `no PC em ${Date.now() - at} ms`
+      // Stopped on the PC: its terminal got the Esc and the daemon holds no turn of it.
+      await untilTrue('the agent stopped on the PC', async () => { const t = atPc().target; return t !== undefined && t.esc > 0 && t.turn !== 'busy' }, 15_000).catch(async () => {
+        // Which half failed: the order not arriving, no Esc sent (the screen read as idle), or the turn left open.
+        const log = join(house.home, 'promess-hook.log')
+        const arrived = existsSync(log) && readFileSync(log, 'utf8').includes(`interrupt ${id}`)
+        throw new Error(`não parou no PC: pedido ${arrived ? 'chegou' : 'não chegou'}; Esc ${atPc().target?.esc ?? '?'}x; turno ${atPc().target?.turn ?? '?'}; na tela: ${await controls(afar)}`)
+      })
+      const ms = Date.now() - at
+      await afar.waitForTimeout(2_000)
+      const toast = await afar.getByText('Você interrompeu', { exact: false }).first().textContent({ timeout: 2_000 }).catch(() => null)
+      await screenshot(afar, shots, 'c4-parar-um')
+      return `parado no PC em ${ms} ms (Esc no terminal ${atPc().target!.esc}x, turno ${atPc().target!.turn}); na tela: ${toast ? `"${toast.trim()}"` : 'nenhuma confirmação vista'}`
     })
     // The path of p28 (app/renderer/phone-stop.ts): Menu, "Parar agentes…", "Parar todos os N", "Parar agora".
     await act('parar todos', async () => {
       await closeDrawer(afar)
       await bar(afar, 'Menu').tap()
-      const entry = afar.getByText('Parar agentes', { exact: false }).first()
+      const entry = afar.locator('#app-menu li[data-row-id="phone.stop-agents"]').first()
       if (!await entry.waitFor({ state: 'visible', timeout: 5_000 }).then(() => true, () => false)) throw new Error(`sem "Parar agentes…" no Menu; há: ${await controls(afar)}`)
       const at = Date.now()
       await entry.tap()
-      const all = afar.locator('button.fun-stop').first()
+      const all = afar.locator('#phone-drawer button[data-key="all"]').first()
       await all.waitFor({ state: 'visible', timeout: 10_000 })
       const label = (await all.textContent())?.trim()
       await all.tap()
-      await afar.getByText('Parar agora', { exact: true }).last().tap()
+      await afar.locator('dialog[data-dialog="phone-stop-all"] [data-choice="now"]').tap()
       const batch = async (): Promise<{ state: string }[]> => ((await house.client.request({ t: 'pause-get' }) as any).pause?.entries ?? [])
-      const done = await untilTrue('every agent of the stop stopped on the PC', async () => { const e = await batch(); return e.length > 0 && e.every(x => x.state === 'stopped') }, 60_000).then(() => true, () => false)
+      const done = await untilTrue('every agent of the stop stopped on the PC', async () => { const e = await batch(); return e.length > 0 && e.every(x => x.state.startsWith('stopped')) }, 60_000).then(() => true, () => false)
       const entries = await batch()
-      const said = `"${label}": ${entries.filter(x => x.state === 'stopped').length} de ${entries.length} parados no PC em ${Date.now() - at} ms`
+      const ms = Date.now() - at
+      await afar.waitForTimeout(2_000)
+      const held = atPc().entries
+      const count = (f: (x: (typeof held)[number]) => boolean): number => held.filter(f).length
+      const states = [...new Set(held.map(x => x.state))].map(s => `${s} ${count(x => x.state === s)}`).join(', ')
+      const said = `"${label}": ${entries.filter(x => x.state.startsWith('stopped')).length} de ${entries.length} parados no PC em ${ms} ms; no tetherd de teste: ${states}; receberam Esc ${count(x => x.esc > 0)}; marcados pelo daemon como interrompidos ${count(x => x.interrupted)}; com resposta do agente (stopped) ${count(x => x.state === 'stopped')}; ainda em turno ${count(x => x.turn === 'busy')}`
       if (!done) throw new Error(entries.length ? said : `"${label}": o PC não recebeu o pedido de parar`)
       return said
     })
@@ -393,17 +445,21 @@ async function main(): Promise<void> {
     const row = afar.locator('.fun-row', { has: afar.locator('.fun-name', { hasText: new RegExp(`^${target.name}$`) }) }).first()
     const total = (await afar.locator('#phone-drawer h2').first().textContent())?.trim()
     at = Date.now()
+    const front0 = await blocks()
+    await screenshot(afar, shots, 'c7-primeira-tela')
+    let afterState = ''
     for (const cut of ['Esperam você', target.label]) {
       if (await row.isVisible()) break
-      if (await block(cut).count() === 0) throw new Error(`sem o bloco "${cut}" depois de ${taps} toques; blocos: ${await blocks()}`)
+      if (await block(cut).count() === 0) throw new Error(`sem o bloco "${cut}" depois de ${taps} toques; blocos agora: ${await blocks() || 'nenhum'}; na primeira tela: ${front0 || 'nenhum'}`)
       await tap(block(cut))
+      if (cut === 'Esperam você') { afterState = await blocks(); await screenshot(afar, shots, 'c7-depois-do-estado') }
     }
     if (!await row.isVisible()) throw new Error(`"${target.name}" (${target.label}) não aparece depois de ${taps} toques; linhas: ${(await rows()).join(', ')}`)
     await tap(row)
     const opened = await front(afar).getByText(target.name).first().isVisible().catch(() => false)
     await bar(afar, 'Conversas').tap()
     await clear()
-    return { ok: taps <= 3 && opened, said: `"${target.name}" (${target.label}), fora da primeira tela: ${taps} toques, ${Date.now() - at} ms, ${opened ? 'aberta' : 'a tela do agente não apareceu'}; ${total}` }
+    return { ok: taps <= 3 && opened, said: `"${target.name}" (${target.label}), fora da primeira tela: ${taps} toques, ${Date.now() - at} ms, ${opened ? 'aberta' : 'a tela do agente não apareceu'}; ${total}; blocos depois de "Esperam você": ${afterState || 'nenhum'}` }
   })
 
   await check('c8', afar, async () => {
@@ -416,6 +472,103 @@ async function main(): Promise<void> {
     const missing = wanted.filter(w => there.includes(w) && !here.includes(w))
     const onPc = wanted.filter(w => there.includes(w)).length
     return { ok: onPc >= 4 && missing.length === 0, said: `${onPc - missing.length} de ${onPc} trechos da issue do PC aparecem no app${missing.length ? `; faltam: ${missing.join(', ')}` : ''}` }
+  })
+
+  const agent = (i: number): string => `Agente ${String(i).padStart(3, '0')}`
+
+  await check('d', afar, async () => {
+    const id = big!.slots[108]!.id
+    await openByName(afar, agent(108))
+    const move = afar.locator('[data-row-id="pane.move"]').first()
+    await openPaneMenu(afar, move)
+    await move.tap()
+    await afar.locator('#phone-drawer .fun-field').fill('Obra 20')
+    await screenshot(afar, shots, 'd-mover-para')
+    const at = Date.now()
+    await afar.locator('#phone-drawer .fun-row', { has: afar.locator('.fun-name', { hasText: /^Obra 20$/ }) }).first().tap()
+    await untilTrue('the pane in the desk chosen, on the PC', async () => (await desksShown(pc)).find(d => d.name === 'Obra 20')!.panes.includes(id), 20_000)
+    return { ok: true, said: `${agent(108)} passou para Obra 20 no PC em ${Date.now() - at} ms` }
+  })
+
+  // Nine conversations of agents, one more than a device holds open (DIRECT_OPEN_PER_DEVICE).
+  await check('c', afar, async () => {
+    // All of one desk, so no face is dropped by leaving the desk before the ninth opens.
+    const indexOf = new Map(big!.slots.map((s, i) => [s.id, i]))
+    const desk = (await desksShown(pc)).map(d => d.panes.map(p => indexOf.get(p)).filter((i): i is number => i !== undefined && i > 1))
+      .find(list => list.length >= 9)
+    if (!desk) throw new Error('nenhuma mesa com nove agentes')
+    const names = desk.slice(0, 9).map(agent)
+    for (const name of names) { await openByName(afar, name); await afar.waitForTimeout(1_000) }
+    const stopped = await afar.locator('.fa-stopped').count()
+    await openByName(afar, names[0]!)
+    const follow = front(afar).getByRole('button', { name: 'Voltar a acompanhar' }).first()
+    const shown = await follow.waitFor({ state: 'visible', timeout: 8_000 }).then(() => true, () => false)
+    await screenshot(afar, shots, 'c-voltar-a-acompanhar')
+    if (!shown) throw new Error(`não vi "Voltar a acompanhar" depois de ${names.length} Diretos abertos (${stopped} guias marcadas como paradas na página)`)
+    await follow.tap()
+    const gone = await follow.waitFor({ state: 'hidden', timeout: 8_000 }).then(() => true, () => false)
+    return { ok: gone, said: `o primeiro de ${names.length} Diretos mostrou "Voltar a acompanhar"; ${gone ? 'voltou ao tocar' : 'o aviso ficou depois do toque'}` }
+  })
+
+  const unlockIfAsked = async (): Promise<boolean> => {
+    const key = afar.locator('#afar-cover [data-uv="lock"]')
+    if (!await key.isVisible()) return false
+    await key.tap()
+    return true
+  }
+
+  await check('b', afar, async () => {
+    const flag = join(house.home, 'promess-slow-act')
+    await openByName(afar, `#${ASKING_ROOM}`)
+    const field = front(afar).locator('.ch-composer-slot textarea').first()
+    await field.fill('fecha a sala agora')
+    writeFileSync(flag, 'on')
+    try {
+      await field.press('Enter')
+      // The composer holds the line for a few seconds, with "Cancelar": it has not left the device before this.
+      await afar.getByRole('button', { name: 'Enviar já' }).first().tap({ timeout: 5_000 }).catch(() => undefined)
+      await afar.waitForTimeout(1_500)
+      const pid = Number(readFileSync(join(house.home, 'promess-portal.pid'), 'utf8'))
+      const portal = await claim(pid, { cmdIncludes: 'remoted', what: 'portal of the test house' })
+      const at = Date.now()
+      await killOwned(portal)
+      let asked = 0
+      const notice = afar.locator('.afar-unsure')
+      const shown = await untilTrue('the notice', async () => { if (await unlockIfAsked()) asked++; return await notice.isVisible() }, 120_000).then(() => true, () => false)
+      await screenshot(afar, shots, 'b-nao-sei-se-foi')
+      const count = JSON.stringify(await ask(pc, 'channels', 'history', { channel: big!.rooms.get(ASKING_ROOM)!, limit: 20 })).split('fecha a sala agora').length - 1
+      if (!shown) throw new Error(`o aviso não apareceu em 120 s; a fala está ${count} vez(es) na casa; desbloqueios pedidos: ${asked}; na tela: ${await controls(afar)}`)
+      const text = (await notice.textContent())?.trim()
+      await notice.getByRole('button', { name: 'Fechar' }).tap()
+      return { ok: true, said: `"${text?.slice(0, 80)}" em ${Date.now() - at} ms depois de derrubar o portal; a fala está ${count} vez(es) na casa; desbloqueios pedidos: ${asked}` }
+    } finally {
+      renameSync(flag, `${flag}.${Date.now()}`)
+    }
+  })
+
+  // Last: it moves the portal's clock past the 8 h without a gesture that the lock by fingerprint allows.
+  await check('a', afar, async () => {
+    writeFileSync(join(house.home, 'promess-clock'), String(8 * 3_600_000 + 60_000))
+    await afar.waitForTimeout(1_500)
+    const said = afar.getByText('Parado por falta de uso', { exact: false }).first()
+    let how = 'sozinho'
+    if (!await said.waitFor({ state: 'visible', timeout: 45_000 }).then(() => true, () => false)) {
+      // Nothing asked the house by itself: the screen asks when it comes back to the front, with no gesture.
+      how = 'quando a página voltou para a frente'
+      await afar.evaluate(() => { document.dispatchEvent(new Event('visibilitychange')); window.dispatchEvent(new Event('online')) })
+      if (!await said.waitFor({ state: 'visible', timeout: 15_000 }).then(() => true, () => false)) {
+        how = 'só depois de um toque em Mesas'
+        await bar(afar, 'Mesas').tap()
+        await said.or(afar.locator('#afar-cover[open]')).first().waitFor({ state: 'visible', timeout: 15_000 })
+      }
+    }
+    await screenshot(afar, shots, 'a-parado')
+    const covered = await mode(afar) !== 'open'
+    const kept = (await desksShown(afar)).length
+    if (await said.isVisible()) await afar.getByRole('button', { name: 'Desbloquear' }).first().tap()
+    await untilTrue('the screen unlocked', async () => { await unlockIfAsked(); return await connected(afar) && !await said.isVisible() }, 40_000)
+    await screenshot(afar, shots, 'a-destrancado')
+    return { ok: !covered && kept >= DESKS_TOTAL, said: `aviso apareceu ${how}; tela ${covered ? 'coberta' : 'à vista'} com ${kept} mesas; destrancou e voltou; prazo adiantado no relógio do portal de teste` }
   })
 
   machine = [
