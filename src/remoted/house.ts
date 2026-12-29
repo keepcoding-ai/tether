@@ -1543,6 +1543,8 @@ export class House {
    * (./afar/kinds.ts): a `timeout` before that is of a read the act needed, nothing was sent, and it may run again.
    */
   async #afarServe(s: SessionRoute, op: AfarOp, body: Record<string, unknown>): Promise<Served> {
+    // An answer, an interruption or a change of the controls is a use of that slot's Direto.
+    if (op.startsWith('talk.') && typeof body.slotId === 'string') this.#diretos?.touch(s.deviceId, body.slotId)
     let left = false
     const a = await this.#afar.serve(op, body, () => { left = !this.#closedTo(s); return !left })
     const aim = a.target !== undefined ? { target: a.target } : {}
@@ -1698,19 +1700,21 @@ export class House {
       return { status: RES_STATUS.ok, bytes: resultBody(op, {}) }
     }
     let answer: unknown
+    let released: string | undefined
     if (op === 'direct.open') {
       const holds = this.#diretos
       if (!holds) return { status: RES_STATUS.failed, bytes: errorBody('not-implemented') }
       if (this.#closedTo(s)) return { status: RES_STATUS.failed, bytes: errorBody('failed') }
       const o = await holds.open(s.deviceId, a.slot, () => !this.#closedTo(s) && s.session.state === 'open' && this.#mayHoldDirect(s.deviceId, this.#d.now()))
       if (!o.ok) {
-        if (o.why === 'limit') return { status: RES_STATUS.limit, bytes: errorBody('too-many') }
         if (o.why === 'refused') return this.#directRefused(op, o.code)
         if (o.why === 'timeout') return { status: RES_STATUS.failed, bytes: errorBody('timeout') }
         return { status: RES_STATUS.failed, bytes: errorBody('failed') }
       }
       answer = o.answer
+      released = o.released
     } else {
+      this.#diretos?.touch(s.deviceId, a.slot)
       const reads = this.#d.reads
       if (!reads) return { status: RES_STATUS.failed, bytes: errorBody('not-implemented') }
       try { answer = await reads.read(op, { ...a }) } catch (e) {
@@ -1722,7 +1726,7 @@ export class House {
         return { status: RES_STATUS.failed, bytes: errorBody('failed') }
       }
     }
-    const bytes = resultBody(op, { answer, home: this.#d.userHome })
+    const bytes = resultBody(op, { answer, home: this.#d.userHome, ...(released !== undefined ? { released } : {}) })
     if (bytes.length > READ_BODY_MAX) return { status: RES_STATUS.failed, bytes: errorBody('too-large') }
     return { status: RES_STATUS.ok, bytes }
   }
@@ -1752,6 +1756,7 @@ export class House {
     if (a === 'bad-request') return { status: RES_STATUS.badRequest, bytes: errorBody('bad-request'), final: false }
     const target = a.slot
     if (this.#closedTo(s)) return { status: RES_STATUS.failed, bytes: errorBody('failed'), audit: 'refused:revoked', target, final: false }
+    this.#diretos?.touch(s.deviceId, target)
     const outcome = (o: WriteOutcome): Served => {
       if (o.ok) {
         const bytes = resultBody(op, { answer: o.result, home: this.#d.userHome })

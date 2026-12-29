@@ -1190,7 +1190,7 @@ export interface DirectCardBody {
 /** The agent's questions as data, answered all at once (`talk.reply`): whole or not at all, for an answer goes by the indexes. */
 export interface DirectAskBody { id: string; questions: { question: string; header: string; options: { label: string; description?: string }[]; multiSelect: boolean }[]; changes?: string }
 export interface DirectOptionBody { id: string; label: string }
-export interface DirectAnswerSource { answer: unknown; home?: string }
+export interface DirectAnswerSource { answer: unknown; home?: string; /** `direct.open`: the slot the house let go to make room. */ released?: string }
 
 /** The most of one event's text a device gets (an agent's answer as the last answer gives it); `cut` says the rest stayed. */
 export const DIRECT_EVENT_TEXT_MAX = LAST_ANSWER_MAX_CHARS
@@ -1255,10 +1255,11 @@ function directCardOf(v: unknown, home: string | undefined): DirectCardBody {
 const directRefusal = (a: Record<string, unknown>): { ok: false; reason: string } =>
   ({ ok: false, reason: typeof a.reason === 'string' && REASON_RE.test(a.reason) ? a.reason : 'failed' })
 
-/** `direct.open`: whether the engine's transcript has a reader (`degraded`: none) and was found. Never who else reads. */
-function directOpened(s: DirectAnswerSource): { degraded: boolean; found: boolean } {
+/** `direct.open`: whether the engine's transcript has a reader (`degraded`: none) and was found. Never who else reads.
+ * `released`: the Direto of this device the house closed to open this one, by its slot. */
+function directOpened(s: DirectAnswerSource): { degraded: boolean; found: boolean; released?: string } {
   const a = rec(s.answer)
-  return { degraded: a.degraded === true, found: a.found === true }
+  return { degraded: a.degraded === true, found: a.found === true, ...(typeof s.released === 'string' && ID_RE.test(s.released) ? { released: s.released } : {}) }
 }
 /** `direct.read`: a page, chronological; `cursor` walks back, null at the start; `epoch` names the file the `pos` belong to. */
 function directPage(s: DirectAnswerSource): { events: DirectEventBody[]; cursor: string | null; degraded: boolean; epoch?: string } {
