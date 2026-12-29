@@ -124,7 +124,7 @@
 .ch-author { font-weight: 600; }
 /* A name takes its agent's hue only when it has one (`--oh` set inline): the person's own, and a name no agent owns, stay in --fg. */
 .ch-oname { font-weight: 600; color: var(--fg); }
-.ch-oname[style*="--oh"], [style*="--oh"] > .ch-who > .ch-author, [style*="--oh"] > .ch-l1 > .ch-ident > .ch-oname { color: hsl(var(--oh) var(--mark-s) var(--mark-fg-l)); }
+.ch-oname[style*="--oh"], .ch-ident[style*="--oh"] > .ch-oname, [style*="--oh"] > .ch-who > .ch-ident > .ch-author, [style*="--oh"] > .ch-l1 > .ch-ident > .ch-oname { color: hsl(var(--oh) var(--mark-s) var(--mark-fg-l)); }
 .ch-dest { display: inline-flex; align-items: center; gap: 3px; font-size: .846em; color: var(--fg-dim); white-space: nowrap; min-width: 0; }
 .ch-dest svg.ph { width: 12px; height: 12px; }
 .ch-dest .ch-oname { font-weight: 500; }
@@ -314,17 +314,13 @@
 .ch-l1 { display: flex; align-items: center; gap: 7px; min-width: 0; }
 /* The emblem (or the agent's letter) sits right after the engine's icon, before the name: the order of the tab. */
 .ch-l1 .ch-emblem, .ch-l1 .aid-letter { flex: none; margin-left: -3px; }
-.ch-olead { display: inline-flex; align-items: center; gap: 3px; margin: 0 4px 0 1px; vertical-align: middle; }
 .ch-l1 .ch-oname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ch-link { background: none; border: 0; padding: 0; font: inherit; font-weight: 600; text-align: left; cursor: pointer; }
-/* An agent's name is a way to its pane (click: go; Alt+click or right-click: peek) but does not look like a link: same colour and weight,
-   a hand, a faint wash on hover and a ring on focus. The frame of the app's own `button` rule is taken away
-   by a selector that beats it; the colour and the weight stay in a :where(), so .ch-oname and .ch-author are in charge of them. */
-:where(button.ch-agent) { font: inherit; font-weight: 600; color: inherit; cursor: pointer; }
-button.ch-agent { background: none; border: 0; padding: 0 2px; margin: 0 -2px; text-align: left; border-radius: 3px; max-width: 100%; }
-button.ch-agent:hover { background: color-mix(in srgb, currentColor 14%, transparent); }
+/* An agent's identity (.ch-ident) is a way to its pane with the gestures of a link, but does not look like one: the name keeps its
+   colour and weight (.ch-oname, .ch-author), with a hand, a faint wash on hover and a ring on focus. The frame of the app's own
+   `button` rule is taken away by a selector that beats it. */
+button.ch-agent { background: none; border: 0; font: inherit; color: inherit; text-align: left; max-width: 100%; }
 button.ch-agent:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.ch-dest button.ch-agent { font-weight: 500; }
 /* Who a name is ("agente · 1a2b3c4d"): smaller and dimmer than the name, plain text; it is cut before the name is. */
 .ch-uid { flex: 0 1 auto; min-width: 0; color: var(--fg-dim); font: 400 .846em var(--ui); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ch-l1 > .ch-uid { flex-shrink: 4; font-size: 11px; }
@@ -930,11 +926,17 @@ button.ch-opt:hover { background: var(--bg-hover); }
 .ch-batch-act[data-tip]::after { content: attr(data-tip); position: absolute; bottom: calc(100% + 7px); left: 0; white-space: nowrap; background: #000; color: #fff; font: 12px/1 var(--ui); padding: 6px 8px; border-radius: 6px; opacity: 0; pointer-events: none; transition: opacity .15s; z-index: 30; }
 .ch-batch-act[data-tip]:hover::after, .ch-batch-act[data-tip]:focus-visible::after { opacity: 1; }
 
-/* The three areas of a member's row: the identity (engine icon, emblem, name: one target, one hover), the blank (ticks the row) and the bar. */
+/* The identity: engine icon, emblem and name, one target with one hover, in a speech, the header and a member's row. The row's other
+   areas are the blank and the bar, and the engine icon where it is the batch's checkbox (.ch-cli). */
 .ch-ident { display: inline-flex; align-items: center; gap: 7px; min-width: 0; flex: 0 1 auto; padding: 2px 6px 2px 3px; margin: -2px 0 -2px 0; border-radius: 6px; }
 .ch-ident-link { cursor: pointer; }
 .ch-ident-link:hover { background: color-mix(in srgb, var(--fg) 12%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fg) 22%, transparent); }
 .ch-ident .ch-emblem, .ch-ident .aid-letter { margin-left: 0; }
+/* Its padding is given back, so the first icon stays on the line's edge. */
+.ch-who > .ch-ident { gap: 6px; padding-right: 4px; margin: -2px -4px -2px -3px; }
+.ch-ident > .ch-author { min-width: 0; }
+.ch-sub > .ch-ident { gap: 4px; padding-right: 3px; margin: -2px -3px; vertical-align: middle; }
+.ch-l1 > .ch-ident:first-child { margin-left: -3px; }
 .ch-mrow.ch-mpick { position: relative; }
 /* The engine icon is the checkbox: it shows under the pointer, or on every row once any member is ticked (the column's class). */
 .ch-cli { position: relative; display: inline-grid; place-items: center; flex: none; min-width: 22px; height: 22px; border-radius: 6px; cursor: pointer; }

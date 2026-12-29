@@ -10,10 +10,9 @@
 // indexes write them: `mind/effort/…`). A wikilink `[[name]]` names `<folder of the note>/name.md` (or the same from the root) and does nothing when that file is not there.
 import { channelRefs } from './channel-links.ts'
 import { isAfar } from './afar.ts'
-import { paneAreaOf } from './link-element.ts'
 import { type LinkAct, type LinkGestureEvent, hasOutside, linkEventPlan, linkGestureTip } from './link-gesture-rules.ts'
 import { showLinkMenu } from './link-menu.ts'
-import { IS_MAC, isModifierDown, type LinkOrigin, openLink } from './link-open.ts'
+import { IS_MAC, isModifierDown, type LinkOrigin, openLink, paneAreaOf } from './link-open.ts'
 import type { MdFoundLink, MdLinks, MdLinkTarget } from './md-editor/editor.ts'
 import { type ChannelRef, detectChannelRefs, detectUrlLinks, type LinkTarget, linkTargetOfUrl } from '../shared/links.ts'
 import { noteDirOf } from '../shared/notes.ts'

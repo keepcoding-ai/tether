@@ -4,7 +4,7 @@
 import { type LinkTarget, registeredKindOf } from '../shared/links.ts'
 import { type LinkAct, type LinkHow, hasOutside, linkEventPlan, linkGestureTip } from './link-gesture-rules.ts'
 import { linkKindHandler } from './link-kinds.ts'
-import { IS_MAC, type LinkOrigin, openLink } from './link-open.ts'
+import { IS_MAC, type LinkOrigin, openLink, paneAreaOf } from './link-open.ts'
 import { showLinkMenu } from './link-menu.ts'
 import { linkCopyText } from './link-menu-rules.ts'
 
@@ -24,14 +24,6 @@ export interface LinkElementOptions {
    * check goes here (the channel asks before following a link whose text spells another address).
    */
   before?(how: LinkHow): boolean | Promise<boolean>
-}
-
-/**
- * The body of the pane holding an element: the content area of its tab group (dockview's `.dv-content-container`, the same in
- * a desk, a pad and the drawer). Undefined out of a tab (the quick view's card, a dialog): a preview from there is modal.
- */
-export function paneAreaOf(el: Element): HTMLElement | undefined {
-  return el.closest<HTMLElement>('.dv-content-container') ?? undefined
 }
 
 /** The `<a>` of a link, ready: every gesture, Enter, the menu and the tip. */

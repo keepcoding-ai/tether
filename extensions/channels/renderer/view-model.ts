@@ -5,6 +5,7 @@
 import type { DoingLine } from '../daemon/doing.ts'
 import { hueOf } from '../../../app/renderer/agent-hue.ts'
 import { tabUrl } from '../../../app/shared/tether-url.ts'
+import { isBeingId } from '../../../src/being-id.ts'
 import type { PaneEmblem } from '../../../app/renderer/ext-api.ts'
 import { fileRef, kindOf, KIND_LABEL, sizeLabel, type FileKind } from '../attachments.ts'
 import { amendOf, foldAmends, pinOf, type ReaderCursor, type Line, type LineEventType, type LineFile } from '../rules.ts'
@@ -484,10 +485,11 @@ export const membersCount = (agents: number, c: HerPlace): string => { const n =
 
 /**
  * The tether://tab link of an agent's pane (a member's id is its pane's id). The person ("user") and the tether's own lines have no
- * pane: no link, so no clickable name.
+ * pane: no link, so no clickable identity. A soul has no pane either: until it is decided what a soul's identity opens, this is
+ * the one place that says it opens nothing (its look, its click and its menu's ways all follow from here).
  */
 export function agentLinkOf(id: string | undefined): string | undefined {
-  return id === undefined || id === '' || id === 'user' || id === 'tether' ? undefined : tabUrl(id)
+  return id === undefined || id === '' || id === 'user' || id === 'tether' || isBeingId(id) ? undefined : tabUrl(id)
 }
 
 export interface Header {

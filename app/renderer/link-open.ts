@@ -42,6 +42,14 @@ export interface LinkOrigin {
   over?: HTMLElement
 }
 
+/**
+ * The body of the pane holding an element: the content area of its tab group (dockview's `.dv-content-container`, the same in
+ * a desk, a pad and the drawer). Undefined out of a tab (the quick view's card, a dialog): a preview from there is modal.
+ */
+export function paneAreaOf(el: Element): HTMLElement | undefined {
+  return el.closest<HTMLElement>('.dv-content-container') ?? undefined
+}
+
 /** An origin as the app's own link menu builds it (not part of the extensions' API): `asTab`, the row asked for a tab. */
 export type AppLinkOrigin = LinkOrigin & { asTab?: boolean }
 

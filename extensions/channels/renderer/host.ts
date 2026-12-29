@@ -7,6 +7,7 @@ import type { ContextMenuEntry, ContextMenuRow, ContextMenuSurface, PaneEmblem }
 import type { DialogAnswer, DialogSpec } from '../../../app/shared/dialog.ts'
 import type { LinkTarget } from '../../../app/shared/links.ts'
 import type { LinkElementOptions } from '../../../app/renderer/link-element.ts'
+import type { LinkHow } from '../../../app/renderer/link-gesture-rules.ts'
 import type { ExtRequestOptions, OfflineRetry } from '../../../app/renderer/door/ext-requests.ts'
 export type { OfflineRetry }
 import type { ChannelSummary } from '../daemon/requests.ts'
@@ -24,8 +25,11 @@ import type { PairAnswer, PairCard, PairControls, PairKeys, PairPlaces } from '.
 export interface HostDisposable { dispose(): void }
 
 /** How a followed link opens (the app's LinkOrigin, the part the view uses). */
-/** `navigation`: the view's own control, not a link in a speech (the app keeps today's placement, never the default desk). */
-export interface FollowOptions { side?: boolean; peek?: boolean; navigation?: boolean }
+/**
+ * `navigation`: the view's own control, not a link in a speech (the app keeps today's placement, never the default desk).
+ * `how`: the way the gesture asked for (link-gesture-rules.ts); `over`: the pane area a quick view docks on.
+ */
+export interface FollowOptions { side?: boolean; peek?: boolean; navigation?: boolean; how?: LinkHow; over?: HTMLElement }
 
 /** The marks of the channels, the part the view reads and tells (marks.ts `Marks` satisfies it). */
 export interface ChannelHostMarks {
@@ -187,7 +191,7 @@ export interface ChannelHost {
   /**
    * The view converses and manages nothing (the remote of a device that may speak): the speaking box (no files), reactions,
    * votes, opening a poll and "seen" are on; joining, muting, taking out, closing or reopening the channel, closing a poll
-   * early, the channel's menu and the menus of a member are away, and an agent's name only peeks. Ignored with `readOnly`.
+   * early, the channel's menu and the menus of a member are away, and an agent's identity only peeks. Ignored with `readOnly`.
    */
   readonly talkOnly?: boolean
   /**
@@ -199,7 +203,7 @@ export interface ChannelHost {
    * With `talkOnly`: the view also manages the channel from afar, by `run` (the commands' ids and arguments), `ask` and
    * `request('poll-close')`: calling, muting and giving the voice back, taking out, reopening, closing a poll early, the
    * channel's menu and the menus of a member, and closing the channel while `close` says so. What goes to a tab stays away
-   * (an agent's name still peeks; no "Ir até a guia", emblem, link, "Abrir como guia"). Read at every paint: undefined, the
+   * (an agent's identity still peeks; no "Ir até a guia", emblem, link, "Abrir como guia"). Read at every paint: undefined, the
    * view only converses. Ignored without `talkOnly` (the app manages it all).
    */
   manageAfar?(): { close: boolean } | undefined
@@ -224,7 +228,7 @@ export interface ChannelHost {
   /** The desktop notification level of a channel, kept in this window (notify-rules.ts). Optional: a host that cannot notify has no rows for it. */
   notify?: { get(channelId: string): NotifyLevel; set(channelId: string, level: NotifyLevel): void }
   star?(channelId: string, on: boolean): Promise<{ ok: true } | { refusal: string }>
-  /** An agent by its slot id: its engine, and whether a pane shows it (`placed: false`: its name peeks instead of going to a tab). */
+  /** An agent by its slot id: its engine, and whether a pane shows it (`placed: false`: its identity peeks instead of going to a tab). */
   agent(id: string): { kind: string; placed?: boolean } | undefined
   /**
    * Whether the agent's pane is mid-turn (the tether's own state: the agent sends nothing), and a change of that for any agent,
