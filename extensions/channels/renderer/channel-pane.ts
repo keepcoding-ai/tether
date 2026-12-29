@@ -16,6 +16,7 @@ import { BATCH_ICON, PICK_TIP, batchActions, idleBatchActions, clickGesture, don
 import { rowBarEntries, rowById } from '../../../app/renderer/row-bar-rules.ts'
 import { personIsHere } from '../../../app/renderer/afar.ts'
 import { MemberBars, type MemberBarRow } from './member-bars.ts'
+import { closeUserCard } from './user-card.ts'
 import { MEMBER_ACT_OF_ROW, MEMBER_SURFACE_ID, MEMBER_SURFACE_LABEL, memberSurface } from './member-menu.ts'
 import { PANE_BAR_SURFACE, PANE_BAR_SURFACE_ID, PANE_BAR_SURFACE_LABEL } from './pane-bar-surface.ts'
 import { composeSurface } from './compose-menu.ts'
@@ -5941,6 +5942,7 @@ export function createChannelViews(host: ChannelHost) {
   // The daemon half's events go to the views of their channel.
   const disposables: HostDisposable[] = [
     { dispose: () => { busySub?.dispose(); busySub = undefined } },
+    ...(host.users ? [{ dispose: closeUserCard }] : []),
     // The views go (the extension stops): what is still held comes back to the boxes' drafts, and the clock stops.
     { dispose: () => { if (!board) return; window.removeEventListener('beforeunload', onUnloadHeld); giveBack(board.takeAll()); board.dispose() } },
     host.onEvent<LineEvent>('line', ev => { for (const p of live) if (p.channelId === ev.channelId) p.onLine(ev) }),

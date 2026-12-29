@@ -624,6 +624,34 @@ export const PANE_TEXT = {
   undoFailed: (member: string): string => `Não foi possível chamar ${member} de volta.`,
 } as const
 
+/** The card of a user (user-card.ts): how it is reached, read and, the person's own, written. */
+export const CARD_TEXT = {
+  open: (name: string): string => (name === 'Você' ? 'Ver o seu cartão' : `Ver o cartão de ${name}`),
+  reading: 'Lendo o cartão…',
+  none: 'Ainda não escreveu o cartão',
+  gone: 'Não está mais no tether. Isto é o que a fala guardou.',
+  failed: (why: string): string => `Não consegui ler o cartão: ${why}`,
+  owner: 'Dono',
+  avatar: 'Avatar',
+  bio: 'Bio',
+  fields: 'Propriedades',
+  close: 'Fechar',
+  edit: 'Editar',
+  save: 'Salvar',
+  saving: 'Salvando…',
+  cancel: 'Cancelar',
+  avatarHint: 'Emoji, texto curto ou endereço https://',
+  imageChosen: 'Imagem escolhida',
+  pick: 'Escolher imagem…',
+  dropAvatar: 'Tirar',
+  badImage: 'Não consegui usar essa imagem. Escolha outra.',
+  fieldName: 'Nome',
+  fieldValue: 'Valor',
+  notText: 'Este valor é um objeto ou uma lista: ele fica como está.',
+  addField: 'Acrescentar propriedade',
+  dropField: 'Tirar propriedade',
+} as const
+
 /** What ties an agent to open channels, for the Sessões menu ("membro de 2 canais"). */
 export const memberOfText = (n: number): string => (n === 1 ? 'membro de 1 canal' : `membro de ${n} canais`)
 
