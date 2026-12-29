@@ -62,7 +62,17 @@ export function pickItems(agents: readonly AgentPane[], c: PickContext): PickIte
 
 // ---- the writes: the same values as OwnershipStore ----------------------------------------------------------------------------
 
-export function writes(ui: TetherUi, now: () => string = () => new Date().toISOString()) {
+/** The gestures of ownership, written here or asked of the PC from afar. */
+interface OwnerWrites {
+  give(t: Target, to: OwnerId): Promise<void>
+  revoke(t: Target): Promise<void>
+  hand(t: Target, why: Hand['why']): Promise<void>
+  handBack(t: Target): Promise<void>
+  freeze(owner: OwnerId): Promise<void>
+  unfreeze(owner: OwnerId): Promise<void>
+}
+
+export function writes(ui: TetherUi, now: () => string = () => new Date().toISOString()): OwnerWrites {
   if (isAfar()) return writesAfar(ui)
   const set = (kind: 'pane' | 'desk', id: string, key: string, value: unknown): Promise<void> => ui.objects.set(kind, id, key, value)
   return {
@@ -85,7 +95,7 @@ export function writes(ui: TetherUi, now: () => string = () => new Date().toISOS
 }
 
 /** From afar the owners are the PC's to write: each gesture is asked of it, and a refusal is said here with its reason. */
-function writesAfar(ui: TetherUi): ReturnType<typeof writes> {
+function writesAfar(ui: TetherUi): OwnerWrites {
   const said = async (asked: Promise<unknown>): Promise<void> => {
     try { await asked } catch (e) { ui.toast.show({ text: (e as Error).message }); throw e }
   }
