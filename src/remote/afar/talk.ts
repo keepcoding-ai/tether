@@ -4,7 +4,6 @@
 //
 // Every shape is an allow list. What a person or an agent wrote crosses as it is, less the controls (../clean.ts multiline), as in
 // `channels.page`; an attachment goes by its name and size, never by its path; what the machine fills names no path.
-import { personBarred, type Channel } from '../../../extensions/channels/rules.ts'
 import { arr, declaredType, ID_RE, int, iso, label, multiline, name64, oneOf, opt, pathsOut, personState, rec, userRef, whoOf } from '../clean.ts'
 import type { EvtLine, OpRule } from '../scopes.ts'
 import { all, never, op, pageOf, pending, type Asks } from './kinds.ts'
@@ -136,7 +135,9 @@ export interface TalkChannel { id: string; name: string; title: string; members:
 
 /** The person's place as the record says it, in the shape of the summary's `person` (daemon/requests.ts). */
 function placeOf(c: Obj, members: Obj): Obj | undefined {
-  const barred = personBarred({ members: members as Channel['members'], removed: arr(c.removed, 4096) as string[] })
+  // Mirrors `personBarred` (extensions/channels/rules.ts) on the raw record, for the core imports no extension: removed wins over muted.
+  const barred = arr(c.removed, 4096).includes('user') ? 'removed'
+    : Object.hasOwn(members, 'user') && rec(members.user).muted !== undefined ? 'muted' : undefined
   if (barred) return { state: barred, by: barred === 'removed' ? c.personRemovedBy : rec(rec(members.user).muted).by }
   return members.user ? undefined : { state: 'out' }
 }
