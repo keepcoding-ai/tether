@@ -23,7 +23,7 @@ import { allButton, paintAll, type Foldable } from './fold-parts.ts'
 import { byKey, foldTree, groupKey, holdKey, isShut, itemKey, passKey, sectionKey, setAll, type FoldLine, type SectionFolds } from './fold-rules.ts'
 import { LineHead, lineNodes } from './line-head.ts'
 import { HoldBlocks, type HoldPort } from './hold-blocks.ts'
-import { answeredRow, endOf, heldRow, isLongAnswer, rowOf, SECTION_TITLE, shutLine, withHeld, type GroupView, type EmptyView, type HeldView, type LayoutView, type PasslistView, type CheckMark, type LinePart, type RowView, type SectionKey, type SectionView } from './view-rules.ts'
+import { answeredRow, endOf, heldRow, isLongAnswer, rowOf, SECTION_TITLE, shutLine, suggestionText, withHeld, type GroupView, type EmptyView, type HeldView, type LayoutView, type PasslistView, type CheckMark, type LinePart, type RowView, type SectionKey, type SectionView } from './view-rules.ts'
 import type { VisionSection } from './vision-section.ts'
 import { isTopicId } from '../rules.ts'
 import { visionOf, type ServesView } from './vision-view-rules.ts'
@@ -922,7 +922,7 @@ export class Sections implements SectionsPort, Foldable {
         }
         if (view.why) out.push(text('is-p', view.why))
         if (view.detail) out.push(text('is-p is-dt', view.detail))
-        if (view.suggestion) out.push(text('is-p is-sg', view.suggestion))
+        if (view.suggestion) out.push(text('is-p is-sg', suggestionText(view.suggestion)))
         break
       case 'deliverable':
         out.push(...this.parts(row, view))

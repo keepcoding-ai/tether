@@ -897,11 +897,26 @@ dialog.is-nw.is-fo { width: 440px; }
   .is-at > .is-ia { height: 44px; }
   .is-at:not(.has-blk) > .is-ia { padding-left: 0; }
   .is-head :is(.is-t, .is-no) { font-size: 17px; }
-  .is-pb { height: 32px; }
-  .is-title > .is-all { margin: -8px 0; }
-  .is-pane :is(.is-right, .is-fhd) .ab-more { min-width: 44px; height: 44px; margin: -10px 0; }
-  .is-pane .is-dsc { width: 44px; min-width: 44px; height: 44px; margin: -11px 0; }
+  /* The header's rows are 44px each, with no negative margin: what is pressed in one never reaches into the next.
+     The title's signs go: the ⋯ has a row for each of them (issue-pane.ts `barRows`). */
+  .is-title > .is-signs { display: none; }
+  .is-title > .is-all { margin: 0; }
+  .is-title > .is-no, .is-title > .is-no + .is-t { margin-top: 10.5px; margin-bottom: 10.5px; }
+  .is-nl { align-items: center; min-height: 44px; }
+  .is-right { margin-top: 0; margin-bottom: 0; }
+  .is-pane .is-right .ab-more { min-width: 44px; height: 44px; }
+  .is-pane .is-fhd .ab-more { min-width: 44px; height: 44px; margin: -10px 0; }
+  /* The properties: each thing to press has its own 44px, in the folded bar and in the table. The chevron's width is read by the fit (prop-bar.ts). */
+  .is-pb { height: 44px; padding-left: 0; }
+  .is-pane .is-pb-x { width: 44px; height: 44px; }
+  .is-pv-all { margin-top: 0; margin-bottom: 0; padding-top: 0; padding-bottom: 0; }
+  .is-pane :is(.is-pb, .is-prt) :is(.is-pv-b, .is-lnk, .is-agent-link) { align-items: center; min-width: 44px; min-height: 44px; }
+  .is-prr { min-height: 44px; }
+  .is-pane .is-pv-menu { width: 44px; height: 44px; margin-left: 0; }
+  /* The tag keeps its small frame, drawn inside the area. */
+  .is-pane .is-prt .is-tag { position: relative; justify-content: center; min-width: 44px; height: 44px; border: 0; background: none; }
+  .is-prt .is-tag::before { content: ""; position: absolute; inset: 12px 0; border: 1px solid var(--border); border-radius: 4px; }
   /* The line of the header cuts only sideways: what is pressed in it is taller than its words. */
-  .is-line { overflow-x: clip; overflow-y: visible; }
-  .is-pane .is-line :is(.is-wy, .is-go) { min-height: 44px; margin: -12px 0; }
+  .is-line { align-items: center; overflow-x: clip; overflow-y: visible; }
+  .is-pane .is-line :is(.is-wy, .is-go, .is-agent-link) { min-width: 44px; min-height: 44px; }
 }

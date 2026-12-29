@@ -4,7 +4,7 @@ import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { askQuestion, DELIVERABLE_STATE_NAME } from '../../extensions/issues/item-rules.ts'
 import {
-  firstWaiting, formOf, headerOf, heldRow, isLongAnswer, LIGHT_MAX_ATTACHMENTS, passlistOf, takenOf, withHeld, valuesThatFit, questionRow, isLight, layoutOf, plural, propsOf, rowOf, tabCount, whenText, DELIVERABLE_STATE_NAME as VIEW_DELIVERABLE, STAGE_NAME,
+  firstWaiting, formOf, headerOf, heldRow, isLongAnswer, LIGHT_MAX_ATTACHMENTS, passlistOf, takenOf, withHeld, valuesThatFit, questionRow, isLight, layoutOf, plural, propsOf, rowOf, suggestionText, tabCount, whenText, DELIVERABLE_STATE_NAME as VIEW_DELIVERABLE, STAGE_NAME,
 } from '../../extensions/issues/renderer/view-rules.ts'
 import type { IssueDocument } from '../../extensions/issues/schema.ts'
 import { ANA, PERSON, Scene } from './issues-screen-fixture.ts'
@@ -562,6 +562,12 @@ describe('propsOf and the words', () => {
     const scene = new Scene('a')
     scene.set({ tags: ['obra', 'planta'] })
     assert.deepEqual(propsOf(scene.document().summary).find((p) => p.key === 'tags')!.value, { kind: 'tags', tags: ['obra', 'planta'] })
+  })
+
+  test('a suggestion is labelled once, however whoever asked wrote it', () => {
+    assert.equal(suggestionText('pode, com confirmação'), 'Sugestão: pode, com confirmação')
+    for (const own of ['Sugestão: pode', 'sugestão: pode', 'SUGESTÃO : pode']) assert.equal(suggestionText(own), own)
+    assert.equal(suggestionText('Sugestão do time: pode'), 'Sugestão: Sugestão do time: pode', 'only the label itself counts')
   })
 
   test('valuesThatFit: whole values, from the last to the first; the "+N" takes its place; the first always stays', () => {

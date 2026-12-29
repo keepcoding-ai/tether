@@ -1447,10 +1447,13 @@ export class IssuePane {
     if (!this.converse(t.channel, t.quote)) this.acts?.quickView(t.channel, t.quote)
   }
 
-  /** The sign "Discutir esse assunto" of an item, or the title's; folded away, the tab itself. */
+  /** The sign "Discutir esse assunto" of an item, or the title's; where a finger has the ⋯ in its place (issues.css), the ⋯; folded away, the tab itself. */
   private talkAnchor(item: string | undefined): HTMLElement {
     const strip = item === undefined ? this.links : [...this.element.querySelectorAll<HTMLElement>('.is-ia')].find((s) => s.dataset.item === item)
-    return strip?.querySelector<HTMLElement>(item === undefined ? '[data-id="issues.discuss"]' : '[data-do="issues.discuss"]') ?? this.element
+    const sign = strip?.querySelector<HTMLElement>(item === undefined ? '[data-id="issues.discuss"]' : '[data-do="issues.discuss"]')
+    // A sign with no box measures 0,0: a menu hung on it would open at the corner of the window.
+    if (sign && sign.getClientRects?.().length !== 0) return sign
+    return (item === undefined ? this.right.querySelector<HTMLElement>('.ab-more') : strip?.querySelector<HTMLElement>('.is-dots')) ?? this.element
   }
 
   // ---- the blocks, the attachments and the description's editor ---------------------------------

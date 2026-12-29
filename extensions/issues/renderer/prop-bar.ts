@@ -34,9 +34,10 @@ export interface PropBarHost {
   now(): number
 }
 
-/** The gap between the folded bar's values (CSS `.is-pv-all { gap }`), what the bar holds besides them (the chevron and its gap) and the room the "+N" takes. */
+/** The gap between the folded bar's values (CSS `.is-pv-all { gap }`), the bar's own gap after the chevron, the chevron's width (wider for a finger: measured, this one where there is no layout) and the room the "+N" takes. */
 const VALUES_GAP = 13
-const BAR_REST = 20
+const BAR_GAP = 8
+const CHEVRON = 12
 const MORE_ROOM = 20
 
 const make = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text?: string): HTMLElementTagNameMap[K] => {
@@ -321,9 +322,10 @@ export class PropBar {
       if (w.some((x) => x === 0)) return
       this.widths = w
     }
+    const rest = (this.chevron.offsetWidth || CHEVRON) + BAR_GAP
     // The owner is never dropped: with it second, two values stay and its name gives way.
     const keep = cells[1]?.dataset.pr === 'owner' ? 2 : 1
-    const n = valuesThatFit(this.widths, width - BAR_REST, VALUES_GAP, MORE_ROOM, keep)
+    const n = valuesThatFit(this.widths, width - rest, VALUES_GAP, MORE_ROOM, keep)
     if (n === this.fitted) return
     // Write.
     this.fitted = n

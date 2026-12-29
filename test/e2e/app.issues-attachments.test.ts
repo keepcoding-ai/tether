@@ -185,7 +185,7 @@ test('issue attachments: icon and order, mark and block from the verbs, peek, ta
 
     // ---- 1. order, icons, the verbs' mark and block --------------------------------------------------------------------------------
     assert.deepEqual(await files.locator('.is-at .is-at-n').allInnerTexts(), ['pacote.zip', 'imagem.png', 'relatorio.md'], 'the newest first')
-    const icons = await files.locator('.is-at > svg.is-at-i').evaluateAll(es => es.map(e => e.innerHTML))
+    const icons = await files.locator('.is-at > .is-atc svg.is-at-i').evaluateAll(es => es.map(e => e.innerHTML))
     assert.equal(icons.length, 3)
     assert.equal(new Set(icons).size, 3, 'an icon of its own kind for each: zip, image, markdown')
     assert.equal(await rowOf('relatorio.md').locator('.is-at-m').innerText(), 'ata', 'the mark `attach` wrote')

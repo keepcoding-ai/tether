@@ -243,6 +243,9 @@ export function valuesThatFit(widths: readonly number[], room: number, gap: numb
   return Math.min(widths.length, Math.max(keep, n))
 }
 
+/** A question's suggestion as its row shows it: labelled once, even when whoever asked wrote the label already. */
+export const suggestionText = (suggestion: string): string => (/^\s*sugestão\s*:/i.test(suggestion) ? suggestion : `Sugestão: ${suggestion}`)
+
 const MONTHS = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez']
 const two = (n: number): string => String(n).padStart(2, '0')
 

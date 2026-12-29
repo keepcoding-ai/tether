@@ -97,7 +97,7 @@ describe('a question: answer in place', () => {
       assert.deepEqual(chipsIn(r.row(id)).map((c) => c.textContent), ['verde', 'cinza'])
       assert.deepEqual(f.children.map((c) => c.className), ['is-in is-grow', 'is-fb'], 'the field repeats nothing of the row')
       assert.deepEqual(r.row(id).children.slice(0, 6).map((c) => c === f ? 'field' : c.className), ['is-ih', 'is-p', 'is-p is-dt', 'is-p is-sg', 'is-ch', 'field'])
-      assert.deepEqual(r.row(id).children.slice(1, 4).map((c) => c.textContent), ['a tinta acaba', 'só a sala', 'azul'])
+      assert.deepEqual(r.row(id).children.slice(1, 4).map((c) => c.textContent), ['a tinta acaba', 'só a sala', 'Sugestão: azul'])
       assert.deepEqual(f.querySelectorAll('.is-ac').filter((b) => !b.hidden).map((b) => b.textContent), ['Marcar como resolvida', 'Cancelar'])
     }
   })
