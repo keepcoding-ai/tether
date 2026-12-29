@@ -20,6 +20,7 @@ import { watchUpdates } from '../update.ts'
 import { noticePlace, placeOfMessage, type NoticePlace } from './notice-place.ts'
 import { deviceHere } from './notices.ts'
 import type { Screen } from './screen.ts'
+import { askUnsure } from './unsure.ts'
 
 const RETRY_MAX_MS = 30_000
 /** A session that lived this long worked: the next cut is retried soon again. One that ends before goes on waiting a little more each time. */
@@ -224,7 +225,7 @@ async function open(l: Live, back = false): Promise<void> {
   if (!screen) {
     const [{ openScreen }, { createProver }] = await Promise.all([import('./screen.ts'), import('../unlock.ts')])
     const prover = createProver({ credentialId: () => record?.credentialId, ask: askInCover })
-    screen ??= await openScreen({ house: record!.id, houseName: record!.houseName, active: r.body.active as string[], prover, here: here.device, onLocked: () => { if (live) void locked(live) }, onIdle: (wanted) => { if (live) resting(live, wanted) }, reconnect: retryNow })
+    screen ??= await openScreen({ house: record!.id, houseName: record!.houseName, active: r.body.active as string[], prover, here: here.device, onLocked: () => { if (live) void locked(live) }, onIdle: (wanted) => { if (live) resting(live, wanted) }, onUnsure: askUnsure, reconnect: retryNow })
     if (live !== l) return
   }
   sayVisible()

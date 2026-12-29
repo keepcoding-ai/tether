@@ -1,6 +1,8 @@
 // Managing from afar (RR5 5.4): the acts of a device that may manage, over the session it holds now. Every act has one actId,
 // kept until its answer; when the session falls or the house says `timeout`, the same id goes again (the portal answers a
-// repeat with the real outcome, never by doing it twice). An act that destroys travels with the proof of that very act
+// repeat with the real outcome, never by doing it twice). A house that says its birth (`session.info`, `born`) gets with every
+// send of an act the birth the act first left under: another life of the portal cannot tell whether it was done, answers
+// `unsure`, and then only the person repeats it, as a new act. An act that destroys travels with the proof of that very act
 // (`uv.challenge` purpose act, bound to the op, the actId and the body's bytes): the proof is asked once, before the first
 // send, and goes again with every resend; a new session makes it stale (0x05) and it is asked again. Giving power to an agent
 // needs the elevation window: tried as it is, and on 0x05 the window is opened and the same act goes again. Cancelling the
@@ -18,7 +20,7 @@ import type { PresenceFail, PresenceOutcome } from './presence.ts'
 
 /** What the manager needs of a session: requests with an actId and a proof, whether it ended, and its id (proofs bind it). */
 export interface ManageSession {
-  request(op: number, body?: Record<string, unknown> | Bytes, o?: { mutates?: boolean; actId?: Bytes; uvProof?: UvProof }): Promise<Reply>
+  request(op: number, body?: Record<string, unknown> | Bytes, o?: { mutates?: boolean; actId?: Bytes; born?: Bytes; uvProof?: UvProof }): Promise<Reply>
   readonly ended: unknown
   readonly sessionId: Bytes
 }
@@ -90,6 +92,8 @@ export function createManager(d: ManagerDeps): Manager {
   let procList: RemoteProc[] | undefined
   const rondas = new Map<string, RemoteRonda | null>()
   const waiters = new Set<() => void>()
+  /** The portal's birth, as each session's `session.info` says it; undefined: a house of before, which does not take the mark. */
+  const births = new WeakMap<ManageSession, Promise<string | undefined>>()
 
   const live = (): ManageSession | undefined => (session && !session.ended ? session : undefined)
   const sleep = (ms: number): Promise<void> => new Promise(done => { later(done, ms) })
@@ -122,8 +126,10 @@ export function createManager(d: ManagerDeps): Manager {
 
     attach(s) {
       session = s
+      const info = s.request(SESSION_INFO, {})
+      births.set(s, info.then(r => (r.status === RES_STATUS.ok && typeof r.body.born === 'string' && /^[0-9a-f]{16}$/.test(r.body.born) ? r.body.born : undefined), () => undefined))
       for (const w of [...waiters]) w()
-      void s.request(SESSION_INFO, {}).then(r => {
+      void info.then(r => {
         if (session !== s || r.status !== 0) return
         const scopes = Array.isArray(r.body.scopes) ? r.body.scopes : []
         caps = capsOf(scopes, d.credential)
@@ -147,6 +153,11 @@ export function createManager(d: ManagerDeps): Manager {
       let proof: UvProof | undefined
       let proofs = 0
       let provedOn: ManageSession | undefined
+      /** The birth it first left under, once it left. */
+      let left: { born: string | undefined } | undefined
+      let timeouts = 0
+      /** Given up: what left for a house that says its birth may have been done; of any other, as ever. */
+      const giveUp = (): ActOutcome => ({ ok: false, code: left?.born !== undefined ? 'unsure' : 'timeout' })
       const prove = async (s: ManageSession, again?: PresenceFail): Promise<string | undefined> => {
         if (proofs >= PROOF_TRIES && !again) return 'house-refused'
         proofs++
@@ -167,13 +178,18 @@ export function createManager(d: ManagerDeps): Manager {
       }
       for (;;) {
         const s = await sessionWithin(deadline)
-        if (!s) return { ok: false, code: 'timeout' }
+        if (!s) return giveUp()
+        const born = await births.get(s)
+        if (s.ended && now() < deadline) { if (session === s) session = undefined; continue }
+        // It left for a house that told its birth and this one does not, or the reverse: the portal is not the same.
+        if (left && (left.born === undefined) !== (born === undefined)) return { ok: false, code: 'unsure' }
         // A proof of the act is made before its first send (the portal refuses the act without it).
         if (o.proof === 'act' && !proof) {
           const fail = await prove(s)
           if (fail) return { ok: false, code: fail }
         }
-        const r = await s.request(op, bytes, { actId, ...(proof ? { uvProof: proof } : {}) })
+        left ??= { born }
+        const r = await s.request(op, bytes, { actId, ...(left.born !== undefined ? { born: fromHex(left.born) } : {}), ...(proof ? { uvProof: proof } : {}) })
         const coded = proof !== undefined && isCodeProof(proof)
         // The code went with the act and is spent, whichever of the two the PC could not finish.
         if (coded && r.status === RES_STATUS.failed && r.body.error === 'failed') return { ok: false, code: 'code-spent', body: r.body }
@@ -191,7 +207,9 @@ export function createManager(d: ManagerDeps): Manager {
             break
           }
           case 'resend':
-            if (now() >= deadline) return { ok: false, code: 'timeout' }
+            // The house remembers an act it gave up on: said twice, it will not say otherwise.
+            if (r.status !== -1) timeouts++
+            if (now() >= deadline || (left.born !== undefined && timeouts > 1)) return giveUp()
             await sleep(step.afterMs)
         }
       }

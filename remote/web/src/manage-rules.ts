@@ -384,6 +384,7 @@ export function refusalWords(code: string): string {
     case 'unconfirmed': return 'Esta guia precisa de uma escolha (retomar ou começar de novo) na própria guia, na máquina.'
     case 'no-answer': return 'O tether na máquina não respondeu a tempo. Pode ter feito: a tela mostra quando ele contar.'
     case 'refused': return 'O tether na máquina não fez.'
+    case 'unsure': return UNSURE
     case 'timeout': return 'A máquina não respondeu a tempo. Pode ter feito: a tela mostra quando ela contar.'
     case 'busy': return 'Outro pedido espera a máquina agora. Tente de novo em instantes.'
     case 'slow-down': return 'Pedidos demais em seguida. Espere um pouco.'
@@ -420,6 +421,9 @@ export function refusalWords(code: string): string {
   }
 }
 
+/** The house does not know whether the act happened. */
+export const UNSURE = 'Não sei se foi. Confira antes de repetir.'
+
 /** The answer of an act that is done but changed nothing. */
 export const ALREADY = 'Já estava assim.'
 
@@ -447,6 +451,8 @@ export function actStepOf(r: Reply, proof: 'none' | 'act' | 'window'): ActStep {
   if (r.status === -1) return { do: 'resend', afterMs: RESEND_MS }
   if (r.status === RES_STATUS.ok) return { do: 'done', body: r.body }
   const code = errorOf(r.body)
+  // The house does not know whether it happened, and will not do it again under this actId: only the person repeats it.
+  if (code === 'unsure') return { do: 'fail', code }
   switch (r.status) {
     case RES_STATUS.locked: return { do: 'locked' }
     case RES_STATUS.presenceRequired: return proof === 'none' ? { do: 'fail', code: 'no-credential' } : { do: 'prove', ...(code === 'code-wrong' || code === 'code-used' || code === 'code-off' ? { again: code } : {}) }

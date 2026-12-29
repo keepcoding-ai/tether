@@ -127,11 +127,12 @@ export class Live {
 
   /**
    * One request. Resolves with the answer; status -1 when the session ended before it came. `body` given as bytes goes
-   * out as is (an act bound to a presence proof is hashed over these exact bytes); `actId` fixes the act's id. With a pace
+   * out as is (an act bound to a presence proof is hashed over these exact bytes); `actId` fixes the act's id, and
+   * `born` says the portal's birth it first left under (only to a house that tells it). With a pace
    * it waits for its turn (`rank`; by itself, an act's or the screen's), and a read the house refuses for being one too many is
    * asked again later; an act never is: whoever sent it has its actId, and says.
    */
-  async request(op: number, body: Record<string, unknown> | Bytes = {}, o: { mutates?: boolean; actId?: Bytes; uvProof?: UvProof; rank?: Rank; sent?(): void } = {}): Promise<Reply> {
+  async request(op: number, body: Record<string, unknown> | Bytes = {}, o: { mutates?: boolean; actId?: Bytes; born?: Bytes; uvProof?: UvProof; rank?: Rank; sent?(): void } = {}): Promise<Reply> {
     const pace = this.pace
     if (!pace || APART.has(op)) return this.#ask(op, body, o)
     const line = opByCode(op), gesture = line?.gesture === true
@@ -148,11 +149,11 @@ export class Live {
     }
   }
 
-  #ask(op: number, body: Record<string, unknown> | Bytes, o: { mutates?: boolean; actId?: Bytes; uvProof?: UvProof }): Promise<Reply> {
+  #ask(op: number, body: Record<string, unknown> | Bytes, o: { mutates?: boolean; actId?: Bytes; born?: Bytes; uvProof?: UvProof }): Promise<Reply> {
     const reqId = this.#reqId++
     const actId = o.actId ?? (o.mutates ? randomBytes(16) : undefined)
     const bytes = body instanceof Uint8Array ? body : new TextEncoder().encode(JSON.stringify(body))
-    const content = encodeReq({ reqId, op, ...(actId ? { actId } : {}), ...(o.uvProof ? { uvProof: o.uvProof } : {}), body: bytes })
+    const content = encodeReq({ reqId, op, ...(actId ? { actId } : {}), ...(o.born ? { born: o.born } : {}), ...(o.uvProof ? { uvProof: o.uvProof } : {}), body: bytes })
     const got = new Promise<Reply>((resolve) => {
       this.#waiting.set(reqId, resolve)
       setTimeout(() => { if (this.#waiting.delete(reqId)) resolve({ status: -1, body: {} }) }, REQUEST_MS)

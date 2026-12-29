@@ -32,6 +32,9 @@ body[data-afar]:not([data-afar="open"]) :is(dialog, [popover]):not(#afar-cover) 
 .afar-note span { padding: 8px 12px 8px 0; }
 .afar-note button { min-height: 44px; padding: 0 16px; border: 0; border-radius: 10px; background: #3a3a44; color: inherit; font: 600 15px system-ui, sans-serif; cursor: pointer; }
 .afar-note button:focus-visible { outline: 3px solid #7aa2ff; outline-offset: 2px; }
+/* An act the house does not know whether it did (src/afar/unsure.ts): under the notice of the connection, until she says. */
+.afar-note.afar-unsure { top: calc(env(safe-area-inset-top, 0px) + 68px); flex-wrap: wrap; justify-content: flex-end; gap: 4px 8px; width: min(420px, calc(100vw - 24px)); padding: 8px; }
+.afar-note.afar-unsure span { flex: 1 1 100%; padding: 4px 8px; overflow-wrap: anywhere; }
 /* "Há uma versão nova" (src/update.ts): at the top, clear of the bars at the foot of the phone. */
 .update-bar { position: fixed; z-index: 10000; top: calc(env(safe-area-inset-top, 0px) + 8px); left: 12px; right: 12px; box-sizing: border-box; max-width: 420px; margin: 0 auto; padding: 8px 8px 8px 16px; display: flex; align-items: center; justify-content: space-between; gap: 12px; border: 1px solid #5a5a66; border-radius: 12px; background: #232329; color: #ececf1; font: 15px/1.4 system-ui, sans-serif; }
 .update-bar .update-bar-btn, #afar-cover .update-bar .update-bar-btn { min-height: 44px; padding: 0 16px; border: 1px solid #5a5a66; border-radius: 10px; background: transparent; color: inherit; font: 600 15px system-ui, sans-serif; cursor: pointer; }

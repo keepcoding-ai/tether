@@ -3,6 +3,7 @@
 // lines, this device answers it, or it stops here. An ask with no line stops here too, before the wire; and the house refuses
 // it again whatever a page sends.
 import { NO_DAEMON, type ConnectionState, type AfarDevice, type RequestBody, type TetherApi } from '../../../../app/shared/api.ts'
+import { ISSUE_ID_RE, issueUrl, tabUrl } from '../../../../app/shared/tether-url.ts'
 import type { ToastTarget } from '../../../../app/shared/toast-target.ts'
 import type { Event as DaemonEvent, Reply } from '../../../../src/daemon/protocol.ts'
 import { askOf } from '../../../../src/remote/afar/index.ts'
@@ -26,7 +27,15 @@ import { talkFamily } from './talk.ts'
 export interface AfarSession {
   readonly ended: unknown
   readonly sessionId: Bytes
-  request(op: number, body?: Record<string, unknown> | Bytes, o?: { mutates?: boolean; actId?: Bytes; uvProof?: UvProof; rank?: Rank; sent?(): void }): Promise<{ status: number; body: Record<string, unknown> }>
+  request(op: number, body?: Record<string, unknown> | Bytes, o?: { mutates?: boolean; actId?: Bytes; born?: Bytes; uvProof?: UvProof; rank?: Rank; sent?(): void }): Promise<{ status: number; body: Record<string, unknown> }>
+}
+
+/** An act the house does not know whether it did. */
+export interface Unsure {
+  /** What she wrote in it, when it carries words of hers. */
+  said?: string
+  /** Brings forward the place where it shows; absent: it has none of its own. */
+  check?(): void
 }
 
 export interface AfarScreenOptions extends DeviceOptions {
@@ -40,6 +49,11 @@ export interface AfarScreenOptions extends DeviceOptions {
    * opened something, and is to be asked for; false: the screen only read by itself.
    */
   onIdle?(wanted: boolean): void
+  /**
+   * The house does not know whether an act of the person's happened. Resolves true: she wants it done again, as a new act; false: she
+   * leaves it, and who asked hears `unsure`. Until then who asked still waits, so what she wrote stays where it was.
+   */
+  onUnsure?(u: Unsure): Promise<boolean>
   /** The renderer asked for the connection again. */
   reconnect(): void
   /** The device this screen runs on; absent in a test. */
@@ -65,6 +79,8 @@ export interface AfarApi {
  * screen keeps what it had.
  */
 const REST: ReadonlySet<OpName> = new Set<OpName>(['channels.seen', 'talk.asks', 'house.seen', 'house.labels', 'house.names', 'house.habits', 'house.procs', 'house.profiles', 'items.labels', 'items.board.watch', 'items.efforts.code'])
+/** Acts the screen does by itself, or in many pieces: nobody is asked about one of them, and who sent it hears `unsure`. */
+const BY_ITSELF = /\.(?:un|vision-)?seen$|\.(?:write|watch|mute-device)$|^(?:peek|attention|channels\.upload)\b/
 /** A read this soon after a tap or a key is of what the person opened. */
 const OF_A_TAP_MS = 1_000
 const NOT_YET = 'Isto ainda não funciona de longe.'
@@ -114,10 +130,28 @@ export function afarApi(o: AfarScreenOptions): AfarApi {
     }
     throw new Refused(typeof r.body.error === 'string' ? r.body.error : r.status === RES_STATUS.limit ? 'slow-down' : 'failed')
   }
+  /** Where an act shows, by what it is about. */
+  const placeOf = (body: AskBody): (() => void) | undefined => {
+    const { slotId, paneId, channel, issue, item } = body
+    if (typeof channel === 'string') return () => { wanted = { channel }; void deliver() }
+    const url = typeof issue === 'string' && ISSUE_ID_RE.test(issue) ? issueUrl(issue, typeof item === 'string' ? item : undefined)
+      : typeof paneId === 'string' ? tabUrl(paneId) : typeof slotId === 'string' ? tabUrl(slotId) : undefined
+    return url === undefined ? undefined : () => { for (const l of [...toLink]) l(url) }
+  }
+  /** Does it, and again only when the person says so: each time is an act of its own. */
+  const surely = async (op: OpName, body: AskBody, run: () => Promise<Record<string, unknown>>): Promise<Record<string, unknown>> => {
+    for (;;) {
+      try { return await run() } catch (e) {
+        if (!(e instanceof Refused) || e.code !== 'unsure' || !o.onUnsure || BY_ITSELF.test(op)) throw e
+        const check = placeOf(body), said = typeof body.text === 'string' ? body.text.trim() : ''
+        if (!await o.onUnsure({ ...(said ? { said } : {}), ...(check ? { check } : {}) })) throw e
+      } finally { news++ }
+    }
+  }
   const wire: AfarWire = {
     emit: (e) => { for (const l of [...events]) try { l(e) } catch (err) { console.error('onEvent', err) } },
     async call(op, body = {}) {
-      if (opByName(op)!.mutates) { try { return await ask(op, body, () => {}) } finally { news++ } }
+      if (opByName(op)!.mutates) return surely(op, body, () => ask(op, body, () => {}))
       const key = `${op} ${JSON.stringify(body)}`
       const held = reads.get(key)
       // Infinity: it did not leave yet, so nothing is newer than its answer.
@@ -127,14 +161,13 @@ export function afarApi(o: AfarScreenOptions): AfarApi {
       mine.answer = ask(op, body, () => { mine.at = news }).finally(() => { if (reads.get(key) === mine) reads.delete(key) })
       return mine.answer
     },
-    async act(op, body = {}) {
+    act: (op, body = {}) => surely(op, body, async () => {
       if (resting) { o.onIdle?.(true); throw new Refused('locked') }
       const proof = opByName(op)!.presence
       const r = await acts.act(op, body as Record<string, unknown>, proof === 'per-act' ? { proof: 'act' } : proof === 'window' ? { proof: 'window' } : {})
-      news++
       if (r.ok) return r.body
       throw new Refused(r.code)
-    },
+    }),
   }
 
   const device = deviceApi(o)
@@ -171,7 +204,7 @@ export function afarApi(o: AfarScreenOptions): AfarApi {
   }
 
   // ---- a notice's click, by the doors the renderer has for a toast of the app: it waits for the desks and the channels by itself
-  const toSlot = new Set<(slotId: string) => void>(), toTarget = new Set<(t: ToastTarget) => void>()
+  const toSlot = new Set<(slotId: string) => void>(), toTarget = new Set<(t: ToastTarget) => void>(), toLink = new Set<(url: string) => void>()
   let wanted: NoticePlace | undefined
   const deliver = async (): Promise<void> => {
     const place = wanted
@@ -200,6 +233,7 @@ export function afarApi(o: AfarScreenOptions): AfarApi {
     afar: { ...device.api.afar, ...(o.here ? { device: o.here } : {}) },
     onFocusSlot: (l) => { toSlot.add(l); return () => { toSlot.delete(l) } },
     onOpenTarget: (l) => { toTarget.add(l); return () => { toTarget.delete(l) } },
+    onTetherLink: (l) => { toLink.add(l); return () => { toLink.delete(l) } },
     request,
     // Typing in a terminal has lines of its own; from here nothing is written blindly.
     notice: () => {},
