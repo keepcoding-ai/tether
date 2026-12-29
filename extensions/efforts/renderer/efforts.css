@@ -4,6 +4,7 @@
 /* A default for the Workbench's own controls. The mounted channel (.ch-pane and its members column, moved into .ef-ep-members) is left out so its classes (.ch-send...) keep their font and colour; :where() keeps the specificity at (0,1,1). */
 .ef-wb :is(button, input):where(:not(.ch-pane *, .ef-ep-members *)) { font: inherit; color: inherit; }
 .ef-wb svg.ph { width: 1em; height: 1em; flex: none; fill: currentColor; }
+.ef-wb .aid-person svg.ph { width: 10px; height: 10px; }
 .ef-mut { color: var(--fg-dim); }
 
 /* header */

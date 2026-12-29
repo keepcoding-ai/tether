@@ -162,6 +162,8 @@ import { PcActs } from './afar-acts.ts'
 import { seenName } from '../../src/remote/app-acts.ts'
 import { AfarScreen, afarPaneLayout, afarStore, afarWhyOf, desksAreThePcs, isAfar, personIsHere, WIDE_PX } from './afar.ts'
 import { extensions } from '../../extensions/index.renderer.ts'
+import { beingIdentity, onDidChangeBeings } from '../../extensions/for-agents/renderer/owner-name.ts'
+import { isBeingId } from '../../src/being-id.ts'
 import { testManifests } from '../../extensions/index.manifests.test-build.ts'
 import type { ExtensionEntry, ExtensionManifest } from '../../extensions/types.ts'
 import { addToCatalog, extensionCatalog } from '../shared/ext-catalog.ts'
@@ -326,7 +328,8 @@ const door = new DoorHost({
 })
 const askIdentityOf = (slotId: string): AskIdentityInput => {
   const s = slots.get(slotId)
-  return { kind: s?.kind ?? 'shell', name: s ? slotTitle({ name: s.name, title: s.title, cwd: s.cwd ?? slotId }) : slotId, seed: slotId, emblem: emblemOfPanel(slotId) }
+  const being = beingIdentity(slotId)
+  return { kind: s?.kind ?? 'shell', name: s ? slotTitle({ name: s.name, title: s.title, cwd: s.cwd ?? slotId }) : being?.name ?? slotId, seed: slotId, emblem: emblemOfPanel(slotId), type: being?.type }
 }
 // The agents' notices and questions (src/daemon/ask.ts) on the corner card; the identity comes from the slot.
 wireAgentAsks({
@@ -957,7 +960,7 @@ function setupDock(): void {
     owner: (slotId, name) => {
       const s = slots.get(slotId)
       const row = s ? slotRowInput(s, profileExtensionsOf, { ...(name ? { name } : {}), asleep: asleepPanes.has(slotId) }) : undefined
-      return { identity: row ? agentRowOf(row, Date.now()).identity : identityOf({ kind: 'shell', name: name ?? slotId, seed: slotId, emblem: emblemOfPanel(slotId) }), row }
+      return { identity: row ? agentRowOf(row, Date.now()).identity : identityOf({ kind: 'shell', name: name ?? slotId, seed: slotId, emblem: emblemOfPanel(slotId), type: beingIdentity(slotId)?.type }), row }
     },
     move: (id, to) => desks.move(id, to),
     draggedPane: () => draggedPaneId(),
@@ -1000,6 +1003,7 @@ function setupDock(): void {
     ], opener)
     },
   })
+  onDidChangeBeings(() => renderStrip())
   desks = new DeskSet($('dock'), {
     ...(afar ? { followed: true } : {}),
     deskHost: deskId => deskHost('desk', deskId),
@@ -5430,10 +5434,18 @@ let menuOpener: HTMLElement | undefined
 /** While set, showContextMenu collects its items here instead of showing them (a pane type's menu read as data). */
 let menuCapture: MenuEntry[] | undefined
 
-/** A menu row of a terminal pane: after the engine's icon, the emblem the tab wears or the agent's letter (agent-identity.ts). */
+/** The mark of a being, which has no slot to be drawn from. */
+function beingMark(id: string, name?: string): HTMLElement | undefined {
+  if (!isBeingId(id)) return undefined
+  const being = beingIdentity(id)
+  return markOf(identityOf({ kind: '', name: being?.name ?? name ?? id, seed: id, emblem: emblemOfPanel(id), type: being?.type }))
+}
+
+/** A menu row of a terminal pane: after the engine's icon, the emblem the tab wears or the agent's letter (agent-identity.ts); of a being, its mark. */
 function leadOf(panelId: string): { lead?: HTMLElement } {
   const s = slots.get(panelId)
-  return s ? { lead: markOf(menuRowIdentity(s, emblemOfPanel(panelId))) } : {}
+  const lead = s ? markOf(menuRowIdentity(s, emblemOfPanel(panelId))) : beingMark(panelId)
+  return lead ? { lead } : {}
 }
 
 /**
@@ -5457,7 +5469,7 @@ function overflowSealsTrail(seals: readonly OverflowSeal[]): { trail?: HTMLEleme
   const box = document.createElement('span')
   box.className = 'ctx-seals'
   for (const s of seals) {
-    const n = sealNode(s)
+    const n = sealNode(s, s.agent !== undefined ? beingMark(s.agent, s.label) : undefined)
     n.title = s.tooltip
     n.setAttribute('role', 'img')
     n.setAttribute('aria-label', s.tooltip)

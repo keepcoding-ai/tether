@@ -16,7 +16,7 @@ import { isBeingId } from '../../../src/daemon/beings/id.ts'
 import { RESUME_PANES_REQUEST, type ResumePanesArgs } from '../sleep-names.ts'
 import { writes } from './gestures.ts'
 import { readFacts, type MenuFacts } from './menus.ts'
-import { beingName } from './owner-name.ts'
+import { beingIdentity, beingName } from './owner-name.ts'
 import { AGENT_DESK, L, giveAgentDeskDialog, removeAgentDeskDialog } from './texts.ts'
 
 // ---- the models, pure ----------------------------------------------------------------------------------------------------------
@@ -95,7 +95,8 @@ const item = (verb: string, deskId: string, icon: string, label: string, act: Ag
 /** A desk's management (the design's `manage`): "Ver a mesa" first, "Tirar a mesa de X…" last. */
 export function agentDeskManage(r: Pick<AgentDeskListRow, 'deskId' | 'agent' | 'owner' | 'open' | 'suspended' | 'asleep'>, hand?: Hand): AgentDeskEntry[] {
   const id = r.deskId
-  const goTo = r.owner !== undefined ? [item('go-owner', id, 'arrow-square-out', L.goTo(r.agent), { do: 'go-owner', owner: r.owner })] : []
+  // A being has no pane to go to.
+  const goTo = r.owner !== undefined && !isBeingId(r.owner) ? [item('go-owner', id, 'arrow-square-out', L.goTo(r.agent), { do: 'go-owner', owner: r.owner })] : []
   const take = item('remove', id, 'link-break', AGENT_DESK.remove(r.agent), { do: 'remove', deskId: id }, true)
   if (r.asleep) {
     return [
@@ -179,13 +180,13 @@ export function agentDesk(ui: TetherUi, art: AgentDeskArt = ART): IDisposable[] 
   })
   const identity = (agent: OwnerId) => {
     const name = beingName(ui, agent) ?? ui.agents.nameOf(agent)
-    return identityOf({ kind: ui.agents.get(agent)?.kind ?? 'shell', name, seed: agent, emblem: ui.panes.personEmblem(agent) })
+    return identityOf({ kind: ui.agents.get(agent)?.kind ?? 'shell', name, seed: agent, emblem: ui.panes.personEmblem(agent), type: beingIdentity(agent)?.type })
   }
   const emblem = (owner: OwnerId | undefined): Node[] => art.emblem(owner !== undefined ? identity(owner) : undefined)
   const emblemKey = (owner: OwnerId | undefined): string => {
     if (owner === undefined) return ''
     const id = identity(owner)
-    return JSON.stringify([id.kind, id.name, id.mark])
+    return JSON.stringify([id.type, id.kind, id.name, id.mark])
   }
 
   /** Opens agent desk `deskId` (already in front: it stays). */

@@ -12,6 +12,7 @@ import { icon } from '../../../app/renderer/icons.ts'
 import { markOf } from '../../../app/renderer/agent-identity.ts'
 import { identityOf } from '../../../app/renderer/agent-identity-rules.ts'
 import { FRONTMATTER_LABEL } from '../../../app/renderer/md-editor/frontmatter-label.ts'
+import { beingIdentity } from '../../for-agents/renderer/owner-name.ts'
 import { USER } from '../rules.ts'
 import { PAUSE_WORD, valuesThatFit, whenText, type PauseView, type PropView } from './view-rules.ts'
 
@@ -62,19 +63,19 @@ function place(parent: HTMLElement, els: readonly HTMLElement[]): boolean {
   return moved
 }
 
-/** The person herself: "você" with her own mark. */
+/** The person herself: "você" with the person's circle. */
 export function personMark(name: string): HTMLElement {
   const e = make('span', 'aid-view is-you')
   e.title = 'você'
-  e.append(icon('user'), make('span', 'aid-name', name))
+  e.append(markOf(identityOf({ kind: '', name, seed: USER })), make('span', 'aid-name', name))
   return e
 }
 
-/** An agent with no pane to read (asleep, gone, never opened here): its initial in its own hue, then its name, as the app draws one that is live. */
+/** A being, or an agent with no pane to read (asleep, gone, never opened here): its initial in its own hue, then its name, as the app draws one that is live. */
 export function agentMark(id: string, name: string): HTMLElement {
   const e = make('span', 'aid-view')
   e.title = name
-  const mark = markOf(identityOf({ kind: '', name, seed: id }))
+  const mark = markOf(identityOf({ kind: '', name, seed: id, type: beingIdentity(id)?.type }))
   // The letter is drawn by CSS from data-letter, so it is not in the line's text: a person hears only the name.
   const letter = mark.querySelector<HTMLElement>('.aid-letter')
   if (letter && letter.textContent) {

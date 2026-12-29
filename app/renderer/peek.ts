@@ -1330,7 +1330,7 @@ export class PeekCard {
 
   /** The extensions' emblems of the tab (the owner's seal among them), drawn as the tab draws them. */
   private paintEmblems(emblems: readonly TabEmblem[]): void {
-    const key = emblems.map(e => `${e.icon}|${e.label ?? ''}|${e.hue ?? ''}|${e.variant ?? ''}|${e.tooltip}`).join('\n')
+    const key = emblems.map(e => `${e.icon}|${e.label ?? ''}|${e.hue ?? ''}|${e.variant ?? ''}|${e.round ?? ''}|${e.tooltip}`).join('\n')
     if (key === this.qvEmblemKey) return
     this.qvEmblemKey = key
     this.qvEmblems.replaceChildren(...emblems.map(e => emblemNode(e, makeIcon)))

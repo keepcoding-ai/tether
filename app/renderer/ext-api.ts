@@ -653,6 +653,8 @@ export interface TabEmblem {
   tooltip: string
   /** One letter drawn in place of the icon (the owner's initial, "K"); longer text is cut to its first character. */
   label?: string
+  /** A circle in place of the square: the letter is a soul's. */
+  round?: true
   /** 'struck': dashed and dimmed (what it names has ended). Absent: 'solid'. */
   variant?: 'solid' | 'struck'
   /** A click on the emblem (absent: nothing). */

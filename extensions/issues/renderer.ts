@@ -27,6 +27,7 @@ import { openChannelBeside } from './renderer/beside.ts'
 import { issueSearch } from './renderer/search.ts'
 import { chipView } from './renderer/flip-rules.ts'
 import { createPropMemory } from './renderer/prop-memory.ts'
+import { beingIdentity, onDidChangeBeings } from '../for-agents/renderer/owner-name.ts'
 import { agentMark } from './renderer/prop-bar.ts'
 import { issueTitled, TAB_MENU_NAME } from './words.ts'
 import { issueIdOf, issueParams, issuePaneId, paneTitle } from './renderer/pane-rules.ts'
@@ -196,6 +197,11 @@ export function activate(ui: TetherUi): Disposable[] {
   const linkify = (text: string): Node => ui.links.linkify(text, { plainOpens: true })
   /** What an agent's name needs to lead to its tab. */
   const agentLinks: AgentLinkDeps = agentLinkDeps(ui)
+  /** An agent, or a being, changed what its badge shows. */
+  const onOwnerChange = (l: (slot: string) => void): { dispose(): void } => {
+    const subs = [ui.agents.onDidChange((pane) => { l(pane.slotId) }), onDidChangeBeings((id) => { if (id !== undefined) l(id) })]
+    return { dispose: () => { for (const s of subs) s.dispose() } }
+  }
   /** The press on a citation's card: it alone turns a tab shown on its channel back to the issue; then the app's own link. */
   const openCited = (issue: string, item: string | undefined): void => { live.get(issuePaneId(issue))?.pressedCard(); ui.links.follow({ kind: 'issue', id: issue, ...(item ? { item } : {}) }) }
   // "Discutir" with an agent: the box at the foot of its tab (renderer/agent-ask.ts).
@@ -219,7 +225,7 @@ export function activate(ui: TetherUi): Disposable[] {
     chipKey: (id, name) => ownerChip(id, name, false, true).key,
     identity: (id, name) => ownerChip(id, name, false).build() ?? document.createElement('span'),
     agentLinks,
-    agentChanged: (l) => ui.agents.onDidChange((pane) => { l(pane.slotId) }),
+    agentChanged: onOwnerChange,
     openTag: (tag) => { ui.pads.open(PAD_ID); padLive?.showTag(tag) },
     props: createPropMemory(),
     news,
@@ -607,7 +613,11 @@ export function activate(ui: TetherUi): Disposable[] {
     if (!slot) return { key: '', build: () => undefined }
     const pane = ui.agents.get(slot)
     // No pane to read: the same mark with the initial (agentMark), not the bare name.
-    if (!pane) return { key: `x|${name ?? slot}`, build: () => agentMark(slot, name ?? slot) }
+    if (!pane) {
+      const being = beingIdentity(slot)
+      const known = being?.name ?? name ?? slot
+      return { key: `x|${known}|${being?.type ?? ''}`, build: () => agentMark(slot, known) }
+    }
     const shown = pane ? ui.agents.nameOf(slot) : name ?? slot
     const identity = pane ? identityOf({ kind: pane.kind, name: shown, seed: slot, emblem: ui.panes.personEmblem(slot) }) : undefined
     const mark = identity?.mark
@@ -637,7 +647,7 @@ export function activate(ui: TetherUi): Disposable[] {
     openTabs: { isOpen: (id) => openTabs.isOpen(id), onDidChange: (l) => openTabs.onDidChange(l) },
     linkify,
     desks: host.desks,
-    agents: { onDidChange: (l) => ui.agents.onDidChange((pane) => { l(pane.slotId) }), chip: ownerChip },
+    agents: { onDidChange: onOwnerChange, chip: ownerChip },
     ...(ui.daemon.onConnected ? { onConnected: (l: () => void) => ui.daemon.onConnected!(l) } : {}),
     openTab: openIssue,
     beginDrag: (id, ev) => ui.panes.beginDragOf(spec(id), ev),

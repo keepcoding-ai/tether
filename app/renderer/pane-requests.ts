@@ -8,6 +8,7 @@
 // a card is redrawn only when what it shows changes, and one timer runs only while a card in sight has a deadline: a tick
 // writes the text of the countdown, whose box has a fixed size, so it never moves the content.
 import { icon } from './icons.ts'
+import { isBeingId } from '../../src/being-id.ts'
 import { identityView, type IdentityInput } from './agent-identity.ts'
 import { VisibilityReporter } from './panel.ts'
 import type { AskCarousel } from './ask-card.ts'
@@ -247,8 +248,11 @@ export class PaneRequests {
     card.setAttribute('aria-label', 'Pedido da guia')
     const head = el('header', 'preq-head')
     head.append(el('span', 'preq-tag', 'SUA VEZ'))
-    const who = request.from ? button('preq-who', '', `Abrir o painel de ${this.deps.identityOf(request.from).name}`) : el('span', 'preq-who')
-    if (request.from) { who.dataset.act = 'who'; who.append(identityView(this.deps.identityOf(request.from) as IdentityInput)) }
+    // A being has no pane to open.
+    const leads = request.from !== undefined && !isBeingId(request.from)
+    const who = request.from && leads ? button('preq-who', '', `Abrir o painel de ${this.deps.identityOf(request.from).name}`) : el('span', 'preq-who')
+    if (leads) who.dataset.act = 'who'
+    if (request.from) who.append(identityView(this.deps.identityOf(request.from) as IdentityInput))
     else who.append(icon('link', 'preq-seal'), el('span', '', 'tether'))
     head.append(who, el('span', 'preq-sp'))
     if (request.deadline !== undefined) {

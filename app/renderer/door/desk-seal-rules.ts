@@ -16,10 +16,11 @@ export function normalizeHue(hue: number | undefined): number | undefined {
 
 /**
  * The seal as kept: a named icon, a whole hue, a trimmed label (absent when empty), the tooltip trimmed, `variant` only when
- * 'struck', the click as given. Undefined when there is nothing to draw (no icon name).
+ * 'struck', the click as given. Undefined when there is nothing to draw (no icon name, and no `agent` whose mark is drawn).
  */
 export function normalizeSeal(seal: DeskSeal | undefined): DeskSeal | undefined {
-  if (!seal || typeof seal.icon !== 'string' || seal.icon === '') return undefined
+  const agent = typeof seal?.agent === 'string' ? seal.agent : ''
+  if (!seal || typeof seal.icon !== 'string' || (seal.icon === '' && agent === '')) return undefined
   const hue = normalizeHue(seal.hue)
   const label = typeof seal.label === 'string' ? seal.label.trim() : ''
   const menuTooltip = typeof seal.menuTooltip === 'string' ? seal.menuTooltip.trim() : ''
@@ -27,7 +28,7 @@ export function normalizeSeal(seal: DeskSeal | undefined): DeskSeal | undefined 
     icon: seal.icon, ...(hue === undefined ? {} : { hue }), ...(label === '' ? {} : { label }), tooltip: typeof seal.tooltip === 'string' ? seal.tooltip.trim() : '',
     ...(menuTooltip === '' ? {} : { menuTooltip }),
     ...(seal.variant === 'struck' ? { variant: 'struck' as const } : {}),
-    ...(typeof seal.agent === 'string' && seal.agent !== '' ? { agent: seal.agent } : {}),
+    ...(agent === '' ? {} : { agent }),
     ...(typeof seal.onActivate === 'function' ? { onActivate: seal.onActivate } : {}),
   }
 }

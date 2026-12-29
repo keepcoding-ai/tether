@@ -8,6 +8,7 @@ import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import {
   OBJECT_KEYS, effective, type DeskFacts, type Effective, type Frozen, type Hand, type OwnerId, type Ownership,
 } from '../rules.ts'
+import { isBeingId } from '../../../src/being-id.ts'
 import { EXT_ID } from '../manifest.ts'
 import { beingName } from './owner-name.ts'
 import { INFO, L, waitingWhat } from './texts.ts'
@@ -116,7 +117,8 @@ export function deskMenu(f: MenuFacts, deskId: string): Row[] {
   const n = f.nameOf(o.owner)
   const hand = f.deskHand.get(deskId)
   const frozen = f.frozen.get(o.owner)
-  const goTo = item('arrow-square-out', L.goTo(n), { do: 'go-owner', owner: o.owner }, { agent: o.owner })
+  // A being has no pane to go to.
+  const goTo = isBeingId(o.owner) ? [] : [item('arrow-square-out', L.goTo(n), { do: 'go-owner', owner: o.owner }, { agent: o.owner })]
   const takeIt = item('hand-grabbing', L.takeDesk, { do: 'take', target: t })
   const inventory = item('sliders-horizontal', L.inventoryDesk(n), { do: 'inventory', target: t })
   const passIt = item('swap', L.giveDeskOther, { do: 'give', target: t })
@@ -126,10 +128,10 @@ export function deskMenu(f: MenuFacts, deskId: string): Row[] {
     return [{ kind: 'info', text: INFO.deskTaken(n) }, item('arrow-u-up-left', L.returnDesk(n), { do: 'resume', target: t }, { id: RETURN_ID }), inventory, revoke]
   }
   if (hand?.why === 'paused') {
-    return [{ kind: 'info', text: INFO.deskPaused(n, clockOfFacts(f, hand.since)) }, item('play', L.resumeDesk(n), { do: 'resume', target: t }), goTo, takeIt, inventory, passIt, revoke]
+    return [{ kind: 'info', text: INFO.deskPaused(n, clockOfFacts(f, hand.since)) }, item('play', L.resumeDesk(n), { do: 'resume', target: t }), ...goTo, takeIt, inventory, passIt, revoke]
   }
   if (frozen) {
-    return [{ kind: 'info', text: INFO.deskPausedAll(n, clockOfFacts(f, frozen.since)) }, item('play', L.resumeAll(n), { do: 'resume-all', owner: o.owner }), goTo, takeIt, inventory, passIt, revoke]
+    return [{ kind: 'info', text: INFO.deskPausedAll(n, clockOfFacts(f, frozen.since)) }, item('play', L.resumeAll(n), { do: 'resume-all', owner: o.owner }), ...goTo, takeIt, inventory, passIt, revoke]
   }
   let commands = 0
   let sees = 0
@@ -140,7 +142,7 @@ export function deskMenu(f: MenuFacts, deskId: string): Row[] {
     else if (e.viewer === o.owner && p.id !== o.owner) sees++
   }
   return [
-    { kind: 'info', text: INFO.deskLive(n, commands, sees) }, goTo,
+    { kind: 'info', text: INFO.deskLive(n, commands, sees) }, ...goTo,
     item('pause', L.pauseDesk(n), { do: 'pause', target: t }), takeIt, inventory, passIt, revoke,
   ]
 }
@@ -251,18 +253,18 @@ export function paneMenuParts(f: MenuFacts, paneId: string): PaneMenuParts {
       pane1.push(inventory)
     } else {
       const w = f.waiting?.(paneId)
-      const goTo = item('arrow-square-out', L.goTo(n), { do: 'go-owner', owner: cmd }, { pin: 'icon', agent: cmd })
+      const goTo = isBeingId(cmd) ? [] : [item('arrow-square-out', L.goTo(n), { do: 'go-owner', owner: cmd }, { pin: 'icon', agent: cmd })]
       const pause = item('pause', eff.via === 'self' ? L.pauseSelf(n) : L.pausePane(n), { do: 'pause', target: t }, eff.via === 'self' ? {} : { pin: 'icon' })
       if (eff.via === 'desk') {
         const take = item('hand-grabbing', w ? L.takeAndAnswer : L.take, { do: 'take', target: t }, { pin: 'icon' })
-        if (w) pane1.push({ kind: 'info', text: INFO.paneWaits(n, waitingWhat(w.kind), w.at ? clockOfFacts(f, w.at) : '') }, goTo, take)
+        if (w) pane1.push({ kind: 'info', text: INFO.paneWaits(n, waitingWhat(w.kind), w.at ? clockOfFacts(f, w.at) : '') }, ...goTo, take)
         else pane1.push({ kind: 'info', text: INFO.paneByDesk(n) }, take)
         pane1.push(pause, item('robot', L.givePaneOther, { do: 'give', target: t }), ...selfRow, inventory)
       } else if (eff.via === 'pane') {
         const take = item('hand-grabbing', w ? L.takeAndAnswer : L.take, { do: 'take', target: t }, { pin: 'icon' })
         const tail = [item('swap', L.givePaneOtherShort, { do: 'give', target: t }), ...selfRow, item('arrow-u-up-left', L.backToDesk(n), { do: 'revoke', target: t }), inventory]
-        if (w) pane1.push({ kind: 'info', text: INFO.paneWaits(n, waitingWhat(w.kind), w.at ? clockOfFacts(f, w.at) : '') }, goTo, take, pause, ...tail)
-        else pane1.push({ kind: 'info', text: INFO.paneGiven(n, eff.viewer !== undefined ? f.nameOf(eff.viewer) : undefined) }, take, pause, goTo, ...tail)
+        if (w) pane1.push({ kind: 'info', text: INFO.paneWaits(n, waitingWhat(w.kind), w.at ? clockOfFacts(f, w.at) : '') }, ...goTo, take, pause, ...tail)
+        else pane1.push({ kind: 'info', text: INFO.paneGiven(n, eff.viewer !== undefined ? f.nameOf(eff.viewer) : undefined) }, take, pause, ...goTo, ...tail)
       } else {
         pane1.push({ kind: 'info', text: INFO.paneSelf(n) }, pause, inventory, item('arrow-u-up-left', L.revokeSelf(n), { do: 'revoke', target: t }))
       }

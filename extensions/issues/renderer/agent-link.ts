@@ -2,6 +2,7 @@
 // The person is never a link; an agent that is not open any more says so instead of pretending to be one.
 import type { TetherUi } from '../../../app/renderer/ext-api.ts'
 import { isPeekModifier } from '../../../app/renderer/link-open.ts'
+import { beingIdentity } from '../../for-agents/renderer/owner-name.ts'
 import { USER } from '../rules.ts'
 
 /** What the app tells about an agent's slot (a view of `ui.agents.get`). */
@@ -10,6 +11,8 @@ export interface AgentSeen { alive: boolean; placed?: false }
 export interface AgentLinkDeps {
   /** The agent's pane (or live no-pane entry) as the app knows it now; undefined: no such agent. */
   get(slot: string): AgentSeen | undefined
+  /** Whether this is a registered being: it is there, with no tab to go to. */
+  being?(slot: string): boolean
   /** Brings the agent's tab to the front; false when there was nothing to bring. */
   focus(slot: string): boolean
   /** The desk to wake first when the agent's pane is asleep (its own, or its desk's); undefined: nothing sleeps. */
@@ -29,12 +32,13 @@ export async function goToAgent(slot: string, deps: AgentLinkDeps): Promise<void
   deps.focus(slot)
 }
 
-export type AgentLinkKind = 'link' | 'person' | 'gone'
+export type AgentLinkKind = 'link' | 'person' | 'being' | 'gone'
 
-/** The person is no link; an agent with no pane that is not alive (or unknown) is gone; the rest can be brought forward. */
-export function agentLinkKind(slot: string, deps: Pick<AgentLinkDeps, 'get'>): AgentLinkKind {
+/** The person and a being are no link; an agent with no pane that is not alive (or unknown) is gone; the rest can be brought forward. */
+export function agentLinkKind(slot: string, deps: Pick<AgentLinkDeps, 'get' | 'being'>): AgentLinkKind {
   if (slot === USER) return 'person'
   const seen = deps.get(slot)
+  if (!seen && deps.being?.(slot)) return 'being'
   if (!seen || (!seen.alive && seen.placed === false)) return 'gone'
   return 'link'
 }
@@ -46,10 +50,10 @@ export const AGENT_GONE_TITLE = 'não está mais aberto'
 type LinkBox = Pick<HTMLElement, 'title' | 'classList' | 'setAttribute' | 'addEventListener'>
   & { tagName?: string; getBoundingClientRect?(): { left: number; bottom: number } }
 
-/** Turns a badge into a link to the agent's tab, or marks it as gone; the person's badge is left as it is. Returns what was done. */
+/** Turns a badge into a link to the agent's tab, or marks it as gone; the person's badge and a being's are left as they are. Returns what was done. */
 export function linkAgent(box: LinkBox, slot: string, name: string, deps: AgentLinkDeps): AgentLinkKind {
   const kind = agentLinkKind(slot, deps)
-  if (kind === 'person') return kind
+  if (kind === 'person' || kind === 'being') return kind
   if (kind === 'gone') { box.title = AGENT_GONE_TITLE; return kind }
   box.title = agentLinkTitle(name)
   box.classList.add('is-agent-link')
@@ -86,6 +90,7 @@ export function linkAgent(box: LinkBox, slot: string, name: string, deps: AgentL
 export function agentLinkDeps(ui: Pick<TetherUi, 'agents' | 'desks'>): AgentLinkDeps {
   return {
     get: (slot) => ui.agents.get(slot),
+    being: (slot) => beingIdentity(slot) !== undefined,
     focus: (slot) => ui.agents.focus(slot),
     sleepingDesk: (slot) => {
       const pane = ui.agents.get(slot)

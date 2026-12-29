@@ -12,7 +12,7 @@ const T = '2026-11-21T14:02:00'
 const own = (owner: string, extra: Partial<Ownership> = {}): Ownership => ({ owner, since: T, givenBy: 'user', ...extra })
 const gone = (owner: string, name: string): Ownership => own(owner, { ended: { at: T, name } })
 const hand = (why: Hand['why']): Hand => ({ with: 'user', why, by: 'gesture', since: T })
-const NAMES: Record<string, string> = { A: 'Atrium', K: 'Kai' }
+const NAMES: Record<string, string> = { A: 'Atrium', K: 'Kai', 'being-ana': 'Ana' }
 
 interface Spec {
   panes?: Array<{ id: string; type?: string; deskId?: string }>
@@ -66,6 +66,18 @@ describe('the four pills (section 1)', () => {
     assert.equal(v.seals.get('bancada')!.hue, agentHue('K'))
     const hues = [...v.seals.values()].map(s => s.hue)
     assert.ok(hues.every(h => h >= 170 && h <= 330), 'every hue is an agent hue: never the orange (about 22) nor the green (about 140)')
+  })
+
+  test('a being that owns: a soul has no engine and its letter is a circle; none has a pane to go to', () => {
+    const s: Spec = { desks: ['d'], panes: [{ id: 'x' }], deskOwner: { d: own('being-ana') }, paneOwner: { x: own('being-ana') } }
+    const soul = computeView(input(s))
+    assert.deepEqual(soul.seals.get('d'), { icon: '', hue: agentHue('being-ana'), label: 'Ana', variant: 'solid', agent: 'being-ana', tooltip: 'Dono: Ana' })
+    assert.equal(soul.panes.get('x')!.emblems[0]!.round, true)
+    assert.equal(soul.panes.get('x')!.head!.icon, '')
+    const agent = computeView({ ...input(s), typeOf: () => 'agent' })
+    assert.notEqual(agent.seals.get('d')!.icon, '')
+    assert.equal(agent.seals.get('d')!.focus, undefined)
+    assert.equal(agent.panes.get('x')!.emblems[0]!.round, undefined)
   })
 
   test('migração: an owner that ended gives the struck seal with its stored name, and nothing to click', () => {

@@ -8,6 +8,7 @@ import { issueActs } from '../issues/renderer/issue-acts-feed.ts'
 import type { Disposable, PendingItem, TetherUi } from '../../app/renderer/ext-api.ts'
 import { boardUrl, issueUrl } from '../../app/shared/tether-url.ts'
 import { BOARD_COMPONENT, BOARD_LAYOUT, BOARD_TAB, BOARD_TYPE } from './manifest.ts'
+import { onDidChangeBeings } from '../for-agents/renderer/owner-name.ts'
 import { ownerLinks } from './renderer/agent-piece.ts'
 import { BoardPane, type BoardHost } from './renderer/board-pane.ts'
 import { bornInDesk } from './desk-rules.ts'
@@ -92,8 +93,8 @@ export function activate(ui: TetherUi): Disposable[] {
     nameOf: (slot) => ui.agents.nameOf(slot),
     agentLinks: ownerLinks(ui),
     onOwnerChange: (fn) => {
-      const a = ui.agents.onDidChange((p) => { fn(p.slotId) }), b = ui.panes.onDidChangeMarks(fn)
-      return { dispose: () => { a.dispose(); b.dispose() } }
+      const subs = [ui.agents.onDidChange((p) => { fn(p.slotId) }), ui.panes.onDidChangeMarks(fn), onDidChangeBeings(fn)]
+      return { dispose: () => { for (const s of subs) s.dispose() } }
     },
     say: (text) => { ui.toast.show({ text, ms: 4000 }) },
     issueActs,

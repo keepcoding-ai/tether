@@ -8,7 +8,7 @@ import { glyph, labelGlyph } from './glyphs.ts'
 import type { OpenHow } from './host.ts'
 import { cardHow } from '../../../app/shared/card-gesture.ts'
 import type { PaneStateView } from '../../../app/shared/pane-state.ts'
-import { agentLine } from './agent-line.ts'
+import { agentLine, identityFor } from './agent-line.ts'
 import { checklistSigns, decisionsLabel } from './workbench-rules.ts'
 
 /** What a card or a row needs besides the summary. */
@@ -121,7 +121,7 @@ export function checklistMark(s: Summary): HTMLElement | undefined {
 /** What a card or row looks like, as one string: a node is rebuilt only when this changes. */
 export function drawSig(s: Summary, ctx: DrawCtx): string {
   const labels = s.labels.map(id => { const l = ctx.labelOf(id); return l ? `${l.text}|${l.icon ?? ''}|${l.fg}|${l.bg}` : id }).join(',')
-  return [s.title, s.status, s.owner, s.ownerName, s.now ?? '', s.openDecisions, s.attachments, ctx.deskOf(s)?.text ?? '', ctx.ownerState(s).text, s.question?.text ?? '', labels, signalKey(ctx.codeSignalOf?.(s)), s.checklist ? JSON.stringify(s.checklist) : ''].join('\u0001')
+  return [s.title, s.status, s.owner, s.owner ? identityFor(s.owner, s.ownerName).type : '', s.ownerName, s.now ?? '', s.openDecisions, s.attachments, ctx.deskOf(s)?.text ?? '', ctx.ownerState(s).text, s.question?.text ?? '', labels, signalKey(ctx.codeSignalOf?.(s)), s.checklist ? JSON.stringify(s.checklist) : ''].join('\u0001')
 }
 
 export function howOf(ev: { altKey: boolean; ctrlKey: boolean; metaKey: boolean; target: EventTarget | null }, space = false): OpenHow {
