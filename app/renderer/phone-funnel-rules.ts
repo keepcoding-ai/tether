@@ -151,6 +151,13 @@ export function funnelView<T extends FunnelItem>(items: readonly T[], facets: re
   }
 }
 
+/** The title over the rows of a cut. Without a cut by state, who waits leads the rows, whatever its age. */
+export function cutTitle(view: { rows: readonly FunnelItem[]; total: number; chips: readonly FunnelChip[] }): string {
+  const { rows, total } = view
+  if (!view.chips.some(c => c.facet === STATE) && rows.some(x => x.waiting)) return `Primeiro quem espera você · ${rows.length} de ${total}`
+  return rows.length === total ? `${total} ${total === 1 ? 'item' : 'itens'}` : `Os ${rows.length} mais recentes de ${total}`
+}
+
 // ---------- the desks ----------
 
 export type FunnelDeskKind = 'mine' | 'agent' | 'browser' | 'drawer'

@@ -7,7 +7,7 @@ import { icon, type IconName } from './icons.ts'
 import { isNarrow } from './narrow.ts'
 import { phoneDrawer } from './phone-drawer.ts'
 import {
-  type AgentFacts, type ChannelFacts, chatFacets, chatItems, type ChatItem, type Cuts, type DeskFacts, DESK_FACETS, deskItems, ASLEEP, moveTargets, MOVE_FACETS, STATE, STEP,
+  type AgentFacts, type ChannelFacts, chatFacets, chatItems, type ChatItem, type Cuts, type DeskFacts, DESK_FACETS, deskItems, ASLEEP, moveTargets, MOVE_FACETS, STATE, STEP, cutTitle,
   type FunnelBlocks, type FunnelFacet, type FunnelItem, type FunnelLabel, type FunnelView, funnelView, pinId, togglePin, withCut, withoutCut,
 } from './phone-funnel-rules.ts'
 
@@ -306,7 +306,6 @@ function openFunnel<T extends FunnelItem>(f: Funnel<T>, host: FunnelHost): void 
         ...(f.add ? [button('fun-row fun-add', 'add', () => { phoneDrawer.close(); f.add!.run() }, el('span', 'fun-lead', icon(f.add.icon ?? 'plus')), el('span', 'fun-text', f.add.label))] : []),
       ]
     }
-    const few = v.rows.length === v.total
     const chips = v.chips.map(c => {
       const b = button('fun-chip', `chip:${c.facet}`, () => { cut(withoutCut(cuts, c.facet)) }, el('span', '', c.label), '✕')
       b.setAttribute('aria-label', `Tirar ${c.label}`)
@@ -314,10 +313,10 @@ function openFunnel<T extends FunnelItem>(f: Funnel<T>, host: FunnelHost): void 
     })
     return [
       el('div', 'fun-chips', ...chips, button('fun-clear', 'clear', () => { cut({}) }, 'Limpar')),
-      heading(few ? `${v.total} ${v.total === 1 ? 'item' : 'itens'}` : `Os ${v.rows.length} mais recentes de ${v.total}`),
+      heading(cutTitle(v)),
       ...v.rows.map(row),
       ...(v.groups.length > 0 ? [heading(`Ainda são ${v.total}. Corte de novo:`, true), ...v.groups.flatMap(group)] : []),
-      ...(v.more ? [button('fun-link', 'more', () => { limit += STEP; draw() }, `Mostrar mais ${Math.min(STEP, v.total - v.rows.length)}`)] : []),
+      ...(v.more ? [button('fun-link', 'more', () => { limit = v.rows.length + STEP; draw() }, `Mostrar mais ${Math.min(STEP, v.total - v.rows.length)}`)] : []),
       ...(v.asleep > 0 ? [button('fun-link', 'asleep', () => { cut(withCut(cuts, STATE, ASLEEP)) }, `${f.asleep} neste recorte: ${v.asleep}`)] : []),
     ]
   }

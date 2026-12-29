@@ -3,7 +3,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  type AgentFacts, chatFacets, chatItems, FEW_MAX, type FunnelFacet, type FunnelItem, funnelView, sortItems, STATE, STEP,
+  type AgentFacts, chatFacets, chatItems, cutTitle, FEW_MAX, type FunnelFacet, type FunnelItem, funnelView, sortItems, STATE, STEP,
 } from '../../app/renderer/phone-funnel-rules.ts'
 
 const FACETS: readonly FunnelFacet[] = [
@@ -50,6 +50,12 @@ test('a cut by state shows STEP rows, or what was asked', () => {
   assert.equal(cut(labelled(14), { [STATE]: 'ask' }).rows.length, STEP)
   assert.equal(cut(labelled(14), { label: 'x', [STATE]: 'ask' }).rows.length, STEP)
   assert.equal(cut(labelled(14), { [STATE]: 'ask' }, 10).rows.length, 10)
+})
+
+test('the title says who waits comes first, only without a cut by state', () => {
+  assert.equal(cutTitle(cut(labelled(7), { label: 'x' })), 'Primeiro quem espera você · 7 de 104')
+  assert.equal(cutTitle(cut(labelled(0), { label: 'x' })), 'Os 5 mais recentes de 104')
+  assert.equal(cutTitle(cut(labelled(14), { [STATE]: 'ask' })), 'Os 5 mais recentes de 14')
 })
 
 test('chats: an agent that waits is among the rows of its label', () => {
