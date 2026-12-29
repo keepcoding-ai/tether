@@ -27,7 +27,7 @@ export type Seen =
   | { kind: 'busy' | 'idle' | 'unknown' }
 
 /** The banner's top row: a rule with the agent's name in it (` <name> `, no `@`), then a short tail. */
-const BANNER_TOP = /^\s*─{4,}\s+\S.*?\s+─{2,}\s*$/
+export const BANNER_TOP = /^\s*─{4,}\s+\S.*?\s+─{2,}\s*$/
 const BANNER_LINE = /^\s*❯/
 
 const BYPASS_DIALOG: readonly string[] = ['WARNING: Hands running in Bypass Permissions mode']

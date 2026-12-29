@@ -329,7 +329,8 @@ export class DirectService {
       copies = stored.files.map(f => f.path)
       if (afar && await this.asks(target)) return { ok: false, reason: 'waits-at-pc' }
       typed = true
-      const r = await conductor.send!(this.context(target, afar ? { before: this.afarGate(target) } : {}), withFiles(text, stored.files))
+      const whole = withFiles(text, stored.files)
+      const r = await conductor.send!(this.context(target, afar ? { before: this.afarGate(target, whole) } : {}), whole)
       if (r.unsent) return { ok: false, reason: 'unsent' }
       copies = []
       this.held(slotId)
@@ -346,11 +347,13 @@ export class DirectService {
   /**
    * Whether the pane asks something now, or may: what a text from afar must not fall on. A conductor that reads the cards says it
    * by the screen, and only `idle` and `busy` are free: `unknown` may be a card it cannot parse.
+   * `typed`: the text already in the box, not entered; an `unknown` that is only the box grown with exactly it is free (`holds`).
    */
-  private async asks(target: ConductorTarget): Promise<boolean> {
+  private async asks(target: ConductorTarget, typed?: string): Promise<boolean> {
     const reader = conductorRegistry.pick(target, 'answer')
     if (!reader) return this.mayWait(target.paneId)
     const state = (await reader.detect?.(this.context(target)))?.state
+    if (state === 'unknown' && typed !== undefined) return !(await reader.holds?.(this.context(target), typed))
     return state !== 'idle' && state !== 'busy'
   }
 
@@ -359,10 +362,10 @@ export class DirectService {
    * then stays in the box and is said (`left-at-pc`): with a card up, or a screen nobody knows, any key that would clear it
    * could be an answer.
    */
-  private afarGate(target: ConductorTarget): (data: string) => Promise<void> {
+  private afarGate(target: ConductorTarget, text: string): (data: string) => Promise<void> {
     let wrote = false
     return async (data) => {
-      if (await this.asks(target)) throw new ConductError(wrote ? 'left-at-pc' : 'waits-at-pc', 'o agente espera, ou pode esperar, uma resposta na tela dele; nada mais foi digitado')
+      if (await this.asks(target, wrote ? text : undefined)) throw new ConductError(wrote ? 'left-at-pc' : 'waits-at-pc', 'o agente espera, ou pode esperar, uma resposta na tela dele; nada mais foi digitado')
       if (/[^\x00-\x1f\x7f]/.test(data)) wrote = true
     }
   }
