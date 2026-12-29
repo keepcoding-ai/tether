@@ -2,8 +2,8 @@
 // phone (phone-drawer.ts) instead of at the pointer. The base keeps the rows, what they run and the marks; this gives it the
 // place, the title, the submenus as a second view, and the order a thumb needs: what is dangerous last, apart.
 //
-// A menu opened from inside an open drawer (a pad, the desks) is its second view: closing it, or picking a row, comes back to
-// what was there. The drawer holds two views, so a submenu of such a menu takes the menu's place, and "‹ Voltar" goes to the pad.
+// A menu opened from inside an open drawer (a pad, the desks) goes over what is there, and each submenu over its menu: "‹ Voltar"
+// goes one step back each time, and picking a row comes back to what was under the menu.
 import { submenuKey, type SubmenuController } from './menu-submenus.ts'
 import { phoneDrawer } from './phone-drawer.ts'
 
@@ -38,6 +38,14 @@ export function leaveDrawn(element: HTMLElement): void {
   if (element.parentElement) element.replaceWith(element.cloneNode(true))
 }
 
+/** Goes back in the drawer until `off` says our view left it (what was opened over it leaves first). */
+export function backUntil(off: () => boolean): void {
+  for (let n = 0; n < 9 && !off() && phoneDrawer.key !== undefined; n++) phoneDrawer.back()
+}
+
+/** The class of the empty box under a menu's rows, for who dresses the menu to fill (select-button.ts: the filter's field). */
+const FOOT = 'phone-menu-foot'
+
 /** The menu's place in the drawer; undefined when the window is not narrow (the base places it at the pointer). */
 export function phoneMenu(menu: HTMLElement, o: PhoneMenuOptions): PhoneMenu | undefined {
   if (!onPhone()) return undefined
@@ -47,25 +55,28 @@ export function phoneMenu(menu: HTMLElement, o: PhoneMenuOptions): PhoneMenu | u
   /** It came from what the drawer already shows: it goes over that, and that is what stays when it leaves. */
   const over = phoneDrawer.key !== undefined && !!from?.closest('#phone-drawer')
   interface Sub { li: HTMLElement; ul: HTMLElement }
-  let sub: Sub | undefined
+  /** The submenus open, each over the one before. */
+  let subs: Sub[] = []
+  /** The menu is closed, for the base. */
   let done = false
-  /** One of our views is taking the other's place: neither left. */
-  let swapping = false
+  /** The menu's view left the drawer. */
+  let off = false
 
   const finish = (): void => {
     done = true
-    if (!over) leaveDrawn(menu)
+    leaveDrawn(menu)
   }
   const left = (): void => {
-    if (done || swapping) return
+    off = true
+    if (done) return
     finish()
     o.gone()
   }
 
   const subLeft = (mine: Sub): void => {
-    if (sub === mine) sub = undefined
-    if (done) return // it stays drawn on the way down
-    if (!swapping && (over || phoneDrawer.key !== key)) { left(); return }
+    subs = subs.filter(s => s !== mine)
+    // The whole drawer goes down: what is in front stays drawn until it is gone.
+    if (done || phoneDrawer.key === undefined) return
     mine.ul.hidden = true
     mine.li.append(mine.ul)
     mine.li.setAttribute('aria-expanded', 'false')
@@ -81,21 +92,20 @@ export function phoneMenu(menu: HTMLElement, o: PhoneMenuOptions): PhoneMenu | u
     box.append(ul)
     ul.hidden = false
     const mine: Sub = { li, ul }
-    swapping = true
-    try { phoneDrawer.push({ title: ul.getAttribute('aria-label') ?? '', body: box, onClose: () => { subLeft(mine) } }) } finally { swapping = false }
-    sub = mine
+    subs.push(mine)
+    phoneDrawer.push({ title: ul.getAttribute('aria-label') ?? '', body: box, onClose: () => { subLeft(mine) } })
     li.setAttribute('aria-expanded', 'true')
     listRows(ul)[0]?.focus({ preventScroll: true })
   }
 
   const back = (): void => {
-    const li = sub?.li
+    const li = subs.at(-1)?.li
     phoneDrawer.back()
     if (!done) li?.focus({ preventScroll: true })
   }
 
   const submenus: SubmenuController = {
-    closeAll: () => { if (sub) back() },
+    closeAll: () => { for (let n = subs.length; n > 0 && !done; n--) back() },
     open: openSub,
     handleClick(ev) {
       const li = (ev.target as Element).closest<HTMLElement>(ROW)
@@ -107,6 +117,7 @@ export function phoneMenu(menu: HTMLElement, o: PhoneMenuOptions): PhoneMenu | u
       if (ev.ctrlKey || ev.altKey || ev.metaKey) return false
       // The drawer may have taken the Esc already (it goes one view back).
       if (ev.key === 'Escape' && ev.defaultPrevented) return true
+      const sub = subs.at(-1)
       const list = sub?.ul ?? menu
       const rows = listRows(list)
       const active = document.activeElement
@@ -143,15 +154,17 @@ export function phoneMenu(menu: HTMLElement, o: PhoneMenuOptions): PhoneMenu | u
       for (const list of [menu, ...menu.querySelectorAll<HTMLElement>('ul.submenu')]) dangerLast(list)
     },
     show() {
-      const view = { title, body: menu, onClose: left }
+      const foot = document.createElement('div')
+      foot.className = FOOT
+      const view = { title, body: menu, foot, onClose: left }
       if (over) phoneDrawer.push(view)
       else phoneDrawer.open(key, view)
     },
     close() {
       if (done) return
       finish()
-      if (over) phoneDrawer.back()
-      else if (phoneDrawer.key === key) phoneDrawer.close()
+      if (over) backUntil(() => off)
+      else if (!off) phoneDrawer.close()
     },
   }
 }
@@ -184,7 +197,9 @@ function dangerLast(list: HTMLElement): void {
 const GENERIC = /^(mais|menu|opções|ações|reagir)(?=\s|$)/i
 /** "Mais ações de Fulano": the name is in the button. ("da nota", "do painel" say the kind, not which.) */
 const ABOUT = /^(?:mais opções|mais ações|opções|ações|menu) de (.+)$/i
-const THING = '.tether-tab, li[role], li[data-id], tr, [role="row"], [role="listitem"], [role="treeitem"], [role="option"], [role="article"], .ip-row'
+const THING = '.tether-tab, li[role], li[data-id], tr, [role="row"], [role="listitem"], [role="treeitem"], [role="option"], [role="article"], .ip-row, .ip-wi, .bd-card, .bd-lr'
+/** Where a row writes the name of its thing: the issues, their workflows, the resources, the files, the search, the panes. */
+const NAME = '.ip-rt, .ip-wt, .rpad-title, .xp-name, .sr-name, .pf-r-title'
 const TITLE_MAX = 80
 
 const clip = (text: string): string => {
@@ -193,15 +208,12 @@ const clip = (text: string): string => {
 }
 const nameOf = (e: HTMLElement): string => clip(e.dataset.label || e.getAttribute('aria-label') || e.title || e.textContent || '')
 
-/** The name of the row: what it calls itself, else its first words (past a letter or a count drawn before them). */
+/** The name a row gives its thing; '' when it gives none (its text as a whole is never taken for a name). */
 function thingName(row: HTMLElement): string {
-  if (row.matches('.tether-tab')) return clip(row.querySelector('.text')?.textContent ?? '')
-  const own = row.getAttribute('aria-label')
-  if (own) return clip(own)
-  const lines = row.innerText.split('\n').map(clip).filter(l => l !== '')
-  const at = lines.findIndex(l => l.length > 2 || /^#\d/.test(l))
-  if (at < 0) return lines[0] ?? ''
-  return /^#\d+$/.test(lines[at]!) && lines[at + 1] ? `${lines[at]} ${lines[at + 1]}` : lines[at]!
+  // The boards write the number and the title in one piece (boards/renderer/card.ts titleButton).
+  const said = row.dataset.name
+    ?? (row.matches('.tether-tab') ? row.querySelector('.text') : row.querySelector(NAME) ?? row.querySelector('.bd-no')?.parentElement)?.textContent
+  return clip(said || row.getAttribute('aria-label') || '')
 }
 
 /** The name of what holds it: a view of the drawer (a pad), the quick view, or the tab in front of the board. */
@@ -218,17 +230,21 @@ function holderName(from: Element): string {
  * already what the menu is about; a "⋯" is not.
  */
 function menuTitle(opener: HTMLElement | undefined, from: Element | undefined): string {
-  const own = opener ? nameOf(opener) : ''
+  const row = opener?.matches(THING) ? thingName(opener) : ''
+  if (row) return row
+  const own = opener?.matches('button, [role="button"]') ? nameOf(opener) : ''
   const about = ABOUT.exec(own)?.[1]
   if (about) return about
-  if (opener && own && !GENERIC.test(own) && opener.matches('button, [role="button"]')) return own
+  if (own && !GENERIC.test(own)) return own
   const link = opener ? undefined : from?.closest<HTMLElement>('a')
   if (link) return clip(link.textContent ?? '') || 'Link'
   const thing = from?.closest<HTMLElement>(THING)
   const named = thing ? thingName(thing) : ''
   if (named) return named
+  // A row with no name: the button says what it can.
+  if (thing && own) return own
   const button = opener ? undefined : from?.closest<HTMLElement>('button, [role="button"]')
   const pressed = button ? nameOf(button) : ''
   if (pressed && !GENERIC.test(pressed)) return pressed
-  return (from ? holderName(from) : '') || own || pressed || 'Opções'
+  return (from ? holderName(from) : '') || pressed || own || 'Opções'
 }

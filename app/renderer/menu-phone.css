@@ -1,5 +1,5 @@
-/* What floats on the PC, inside the drawer of the phone (phone-drawer.ts): the menus (menu-phone.ts), the bell's list (bell.ts) and
-   the palette (palette.ts). `body.nw #phone-drawer` puts these over the menus' own rules, which hang from an id. */
+/* What floats on the PC, inside the drawer of the phone (phone-drawer.ts): the menus (menu-phone.ts), the palette (palette.ts) and
+   every hosted popup (phone-popup.ts: the bell's list, the status, the labels…). `body.nw #phone-drawer` puts these over the menus' own rules, which hang from an id. */
 
 /* ---------- menus, and the select's list ---------- */
 body.nw #phone-drawer .phone-menu,
@@ -20,8 +20,55 @@ body.nw #phone-drawer .phone-menu :is(.drawer-acts, .link-star) { opacity: 1; }
 body.nw #phone-drawer .phone-menu .tsel-q { top: 0; min-height: 32px; background: var(--bg-2); }
 body.nw #phone-drawer .phone-menu .tsel-q[hidden] { display: none; }
 
+/* The filter of a long select (select-button.ts); a menu with none has no foot. */
+.pd-foot:has(> .phone-menu-foot:empty) { display: none; }
+.phone-menu-foot { padding: 10px 16px; }
+body.nw .phone-menu-foot input[type="search"] { box-sizing: border-box; width: 100%; height: 48px; padding: 0 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg); color: var(--fg); font: 16px var(--ui); }
+
+/* ---------- a popup of the PC, hosted (phone-popup.ts) ---------- */
+body.nw #phone-drawer .phone-pop { position: static; display: block; box-sizing: border-box; width: 100% !important; min-width: 0; max-width: none; max-height: none; margin: 0; border: 0; border-radius: 0; background: none; box-shadow: none; overflow: visible; white-space: normal; font-size: 14px; }
+body.nw #phone-drawer .phone-pop[hidden] { display: none; }
+/* The drawer has the title. */
+body.nw #phone-drawer :is(.lbl-h h3, .br-web-pop-title, .ef-fsheet-h) { display: none; }
+body.nw #phone-drawer .status-pop { padding: 4px 16px 12px; }
+body.nw #phone-drawer .status-pop button { min-height: 44px; font-size: 14px; }
+body.nw #phone-drawer .status-pop .rr-pop { max-width: none; padding: 8px 0; font-size: 14px; }
+body.nw #phone-drawer .br-web-pop { padding: 4px 16px 12px; }
+/* the labels */
+body.nw #phone-drawer .lbl-form { gap: 14px; padding: 4px 16px 16px; }
+body.nw #phone-drawer .lbl-form .emb-inp { height: 48px; font-size: 16px; }
+body.nw #phone-drawer .lbl-list { max-height: none; gap: 8px; }
+body.nw #phone-drawer .lbl-pick { min-height: 44px; padding: 4px 6px; }
+body.nw #phone-drawer .lbl-form .emb-sw { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; justify-items: center; }
+body.nw #phone-drawer .lbl-form .emb-s { width: 36px; height: 36px; }
+body.nw #phone-drawer .lbl-icons { grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); max-height: none; }
+body.nw #phone-drawer .lbl-icons .emb-c { height: 44px; }
+body.nw #phone-drawer .lbl-ft .emb-bt { min-height: 44px; }
+/* the colour of a desk */
+body.nw #phone-drawer .desk-colors { display: grid; grid-template-columns: repeat(6, 1fr); gap: 12px 8px; justify-items: center; padding: 8px 16px 16px; }
+body.nw #phone-drawer .desk-colors .swatch { width: 44px; height: 44px; }
+/* the sessions: the drawer scrolls, not each list */
+body.nw #phone-drawer #sessions-list { display: block; }
+body.nw #phone-drawer #sessions-list[hidden] { display: none; }
+body.nw #phone-drawer #sessions-list .sx-rows { max-height: none; overflow: visible; }
+body.nw #phone-drawer #sessions-list .sx-row { min-height: 52px; }
+body.nw #phone-drawer #sessions-list :is(.acts, .sx-actions, .sx-ft) button { height: 44px; min-width: 40px; }
+/* the filters of the efforts, and of a pad of resources */
+body.nw #phone-drawer .ef-fctl { display: flex; flex-direction: column; gap: 10px; padding: 4px 16px 16px; }
+body.nw #phone-drawer .ef-fctl :is(.ef-sel, .ef-lbwrap, .ef-fbtn, .ef-clear) { width: 100%; max-width: none; }
+body.nw #phone-drawer .ef-fctl :is(.ef-sel, .ef-fbtn, .ef-clear) { height: 44px; font-size: 14px; }
+body.nw #phone-drawer .ef-fctl .ef-fbtn { justify-content: space-between; }
+body.nw #phone-drawer .ef-fctl .ef-clear { border: 1px solid var(--border); }
+body.nw #phone-drawer .ef-pop { display: flex; padding: 4px 16px 12px; }
+body.nw #phone-drawer .ef-pop[hidden] { display: none; }
+body.nw #phone-drawer :is(.ef-pop-row, .ef-pop-new) { min-height: 48px; font-size: 14px; }
+body.nw #phone-drawer .ef-pop-ib { width: 44px; height: 44px; }
+body.nw #phone-drawer .rpad-pop { padding: 4px 16px 12px; }
+body.nw #phone-drawer .rpad-q { box-sizing: border-box; width: 100%; height: 48px; padding: 0 14px; font-size: 16px; }
+body.nw #phone-drawer .rpad-opt { width: 100%; height: 48px; font-size: 15px; }
+
 /* ---------- the bell's list ---------- */
-body.nw #phone-drawer .bell-pop { position: static; width: auto; margin: 0; padding: 0 0 6px; border: 0; border-radius: 0; background: none; box-shadow: none; font-size: 15px; }
+body.nw #phone-drawer .bell-pop { padding: 0 0 6px; font-size: 15px; }
 body.nw #phone-drawer .bell-pop .bell-label { padding: 12px 16px 4px; font-size: 12px; }
 body.nw #phone-drawer .bell-pop .bell-list { max-height: none; }
 body.nw #phone-drawer .bell-pop .bell-empty { padding: 12px 16px; }

@@ -28,6 +28,7 @@ import { deskSeals, type PlacedSeal } from './door/desk-seal-rules.ts'
 import { OwnerCard, ownerEmblem, ownerKey, type DeskOwner } from './desk-owner.ts'
 import { clampDragX, dragTargetIndex, fullIndexAfterDrop, passedThreshold } from './desk-drag-rules.ts'
 import { offers } from './afar-offer.ts'
+import { hostPopup, type HostedPopup } from './phone-popup.ts'
 
 /**
  * A desk's seal as the pill draws it: the glyph in a round chip, the label beside it, the hue, dashed when struck (door.css
@@ -781,7 +782,8 @@ export class DeskSwitch {
     pop.className = 'desk-colors'
     pop.setAttribute('role', 'listbox')
     pop.setAttribute('aria-label', 'Cor da mesa')
-    const close = (): void => { pop.remove(); document.removeEventListener('click', onDoc, true); document.removeEventListener('keydown', onKey, true) }
+    let hosted: HostedPopup | undefined
+    const close = (): void => { if (hosted) { hosted.close(); return } pop.remove(); document.removeEventListener('click', onDoc, true); document.removeEventListener('keydown', onKey, true) }
     const onDoc = (ev: Event): void => { if (!pop.contains(ev.target as Node)) close() }
     const onKey = (ev: KeyboardEvent): void => { if (ev.key === 'Escape') { ev.preventDefault(); close() } }
     for (const { hue, label } of DESK_HUES) {
@@ -799,6 +801,8 @@ export class DeskSwitch {
       b.addEventListener('click', ev => { ev.stopPropagation(); close(); this.host.recolor(id, hue) })
       pop.append(b)
     }
+    hosted = hostPopup(pop, { title: 'Cor da mesa', key: 'desk-colors', closed: () => { hosted = undefined; close() } })
+    if (hosted) return
     document.body.append(pop)
     const r = pop.getBoundingClientRect()
     pop.style.left = `${Math.max(4, Math.min(x, window.innerWidth - r.width - 4))}px`

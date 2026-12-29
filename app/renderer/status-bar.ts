@@ -3,6 +3,7 @@
 // or Esc, like the connection popover); one popover at a time. Colours are theme tokens only.
 import { icon, ICON_NAMES, type IconName } from './icons.ts'
 import { offers } from './afar-offer.ts'
+import { hostPopup, type HostedPopup } from './phone-popup.ts'
 import { badgeView, stateView, type StatusEntry, type StatusMenuEntry, type StatusRegistry } from './status-rules.ts'
 
 export interface StatusBarDeps {
@@ -13,6 +14,9 @@ export interface StatusBarDeps {
 export class StatusBar {
   private openId: string | undefined
   private readonly wraps = new Map<string, HTMLElement>()
+  /** Each icon's popover: under its button, or in the phone's drawer while it is `hosted` there. */
+  private readonly pops = new Map<string, HTMLElement>()
+  private hosted: HostedPopup | undefined
   private readonly host: HTMLElement
   private readonly registry: StatusRegistry
   private readonly deps: StatusBarDeps
@@ -23,9 +27,9 @@ export class StatusBar {
     this.deps = deps
     registry.onDidChange(c => { if (c.id) this.refresh(c.id); else this.render() })
     // Capture phase: the connection and theme buttons stop their clicks, which must still close this popover.
-    document.addEventListener('click', ev => { if (this.openId && !this.wraps.get(this.openId)?.contains(ev.target as Node)) this.close() }, true)
+    document.addEventListener('click', ev => { if (this.openId && !this.hosted && !this.wraps.get(this.openId)?.contains(ev.target as Node)) this.close() }, true)
     document.addEventListener('keydown', ev => {
-      if (ev.key !== 'Escape' || !this.openId) return
+      if (ev.key !== 'Escape' || !this.openId || this.hosted) return
       const btn = this.button(this.openId)
       const inside = !!btn && this.wraps.get(this.openId)!.contains(document.activeElement) && document.activeElement !== btn
       this.close()
@@ -35,6 +39,7 @@ export class StatusBar {
 
   /** Closes the open popover (the other toolbar popups call it when they open). */
   close(): void {
+    if (this.hosted) { this.hosted.close(); return }
     const id = this.openId
     this.openId = undefined
     if (!id) return
@@ -54,9 +59,10 @@ export class StatusBar {
     if (this.openId === id) return true
     this.close()
     this.openId = id
-    this.fill(current, wrap)
+    this.fill(current)
     wrap.classList.add('pinned')
     this.button(id)?.setAttribute('aria-expanded', 'true')
+    this.hosted = hostPopup(this.pops.get(id)!, { title: current.item.title(), key: `status:${id}`, opener: wrap, closed: () => { this.hosted = undefined; this.close() } })
     return true
   }
 
@@ -64,8 +70,8 @@ export class StatusBar {
   render(): void {
     const entries = this.registry.all().filter(e => offers(e.desc.id))
     const keep = new Set(entries.map(e => e.desc.id))
-    if (this.openId && !keep.has(this.openId)) this.openId = undefined
-    for (const [id, wrap] of this.wraps) if (!keep.has(id)) { wrap.remove(); this.wraps.delete(id) }
+    if (this.openId && !keep.has(this.openId)) this.close()
+    for (const [id, wrap] of this.wraps) if (!keep.has(id)) { wrap.remove(); this.wraps.delete(id); this.pops.delete(id) }
     entries.forEach((e, i) => {
       let wrap = this.wraps.get(e.desc.id)
       if (!wrap) { wrap = this.build(e); this.wraps.set(e.desc.id, wrap) }
@@ -81,7 +87,7 @@ export class StatusBar {
     const wrap = this.wraps.get(id)
     if (!e || !wrap) return
     this.paint(e, wrap)
-    if (this.openId === id) this.fill(e, wrap)
+    if (this.openId === id) this.fill(e)
   }
 
   private build(e: StatusEntry): HTMLElement {
@@ -105,6 +111,7 @@ export class StatusBar {
     pop.id = `status-pop-${e.desc.id}`
     btn.setAttribute('aria-controls', pop.id)
     wrap.append(btn, pop)
+    this.pops.set(e.desc.id, pop)
     btn.addEventListener('click', ev => {
       ev.stopPropagation()
       if (this.openId === e.desc.id) { this.close(); return }
@@ -133,8 +140,8 @@ export class StatusBar {
     badge.textContent = view?.text ?? ''
   }
 
-  private fill(e: StatusEntry, wrap: HTMLElement): void {
-    const pop = wrap.querySelector<HTMLElement>('.status-pop')!
+  private fill(e: StatusEntry): void {
+    const pop = this.pops.get(e.desc.id)!
     pop.replaceChildren()
     e.item.render(pop)
   }
