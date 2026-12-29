@@ -62,6 +62,11 @@ export class FakeConn implements Conn {
   buffered(): number { return this.bufferedBytes }
   close(code: number): void { this.closedWith ??= code }
   terminate(): void { this.closedWith ??= 'terminate' }
+  paused = false
+  pauses = 0
+  resumes = 0
+  pause(): void { this.paused = true; this.pauses++ }
+  resume(): void { this.paused = false; this.resumes++ }
   /** The frames sent, decoded as the end of `leg` reads them. */
   frames(leg: 'house' | 'device'): OuterFrame[] { return this.sent.map(b => decodeOuter(leg, 'relay', b)) }
   last(leg: 'house' | 'device'): OuterFrame | undefined { return this.frames(leg).at(-1) }

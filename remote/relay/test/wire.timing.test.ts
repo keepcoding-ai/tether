@@ -321,26 +321,38 @@ describe('relay over sockets: backpressure and shutdown', () => {
     assert.deepEqual(r.stats(), { ...r.stats(), peers: 0, houses: 0, routes: 0, listens: 0, ips: 0, queued: 0 })
   })
 
-  test('a flood towards a house that does not read: the route is dropped and the relay never holds more than the cap', async () => {
-    const { r } = await relay()
+  test('a flood towards a house that does not read: its devices are paused under the cap, a close still reaches one, and every frame arrives once the house reads', async () => {
+    const { r, logs } = await relay()
     const h = await makeHome()
     const H = await houseOnline(r.port, h, r.aud)
     const d = (await deviceTry(r.port, async nR => deviceAdmit(await makeDevice(h, r.aud), nR, r.aud))).c
+    const quiet = (await deviceTry(r.port, async nR => deviceAdmit(await makeDevice(h, r.aud), nR, r.aud))).c
     await routeOpen(H)
+    const rQuiet = (await routeOpen(H)).routeId
     H.ws.pause()
-    const chunk = new Uint8Array(256 * 1024 - 8).fill(0x20)
-    const heap0 = process.memoryUsage().arrayBuffers
-    for (let i = 0; i < 400 && d.ws.readyState === d.ws.OPEN; i++) {
-      d.send(data(chunk))
-      if (i % 8 === 7) await sleep(5)
+    // 24 MiB: past the queue's cap and what the kernel takes; past the device's own byte bucket (20 MiB) too.
+    const N = 96
+    for (let i = 0; i < N; i++) {
+      const inner = new Uint8Array(256 * 1024 - 8).fill(0x20)
+      inner[1] = i
+      d.send(data(inner))
     }
-    const closed = await d.closed
-    assert.equal(closed.code, 1006, 'terminated, not a closing handshake')
-    assert.ok(r.stats().peakBuffered <= RELAY_LIMITS.houseQueueBytes + MAX_OUTER, `peak ${r.stats().peakBuffered}`)
-    const grew = process.memoryUsage().arrayBuffers - heap0
-    assert.ok(grew < 64 * 1024 * 1024, `array buffers grew ${(grew / 1048576).toFixed(1)} MiB for a 100 MiB flood`)
-    assert.equal(r.stats().routes, 0)
-    assert.equal(r.stats().houses, 1, 'the house stays')
+    await until(() => logs.some(l => l.includes('"route.pause"') && l.includes('"queue"')), 10_000, 'the pause')
+    await sleep(300)
+    const cap = Math.min(RELAY_LIMITS.houseQueueBytes, RELAY_LIMITS.houseBufferedBytes)
+    assert.ok(r.stats().buffered <= cap / 2 + 2 * MAX_OUTER, `held ${r.stats().buffered}`)
+    assert.equal(d.ws.readyState, d.ws.OPEN)
+    // The closing handshake needs the relay to read the device's reply: a paused socket must be read for it.
+    H.send(encodeOuter({ type: 'ROUTE_CLOSE', routeId: rQuiet }))
+    const closed = await Promise.race([quiet.closed, sleep(3_000)])
+    assert.equal(closed?.code, 1000)
+    await until(() => r.stats().peers === 2, 3_000, 'the relay to see the close')
+    H.ws.resume()
+    const inners = (): Uint8Array[] => H.received.filter(b => b[1] === 0x31)
+    await until(() => inners().length === N, 20_000, 'every frame at the house')
+    assert.deepEqual(inners().map(b => b[7]), Array.from({ length: N }, (_, i) => i), 'in order')
+    assert.equal(d.ws.readyState, d.ws.OPEN)
+    assert.deepEqual([r.stats().routes, r.stats().houses], [1, 1])
     await r.close()
   })
 })

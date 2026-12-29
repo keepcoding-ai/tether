@@ -186,8 +186,12 @@ export async function startRelay(o: RelayServerOptions): Promise<RelayServer> {
       const conn: Conn = {
         send: frame => ws.send(frame, { binary: true }),
         buffered: () => ws.bufferedAmount,
-        close: code => ws.close(code),
+        // A paused `ws` never reads the peer's close frame nor its FIN: it would linger until the 30 s close timer.
+        close: code => { if (ws.isPaused) ws.resume(); ws.close(code) },
+        // Destroys the socket, which emits 'close' whether it was being read or not.
         terminate: () => ws.terminate(),
+        pause: () => ws.pause(),
+        resume: () => ws.resume(),
       }
       const peer = core.attach(conn, leg, ip, plan)
       ws.on('close', () => { sockets.delete(ws); if (peer) core.closed(peer) })

@@ -53,7 +53,10 @@ export const RELAY_LIMITS = {
   maxPairFailIps: 10_000,
   /** Bytes waiting towards one device (one route): above it the route is dropped (5.7). */
   routeQueueBytes: 1024 * 1024,
-  /** Bytes waiting towards one house: a route that writes while it is above this is dropped (5.7). */
+  /**
+   * Bytes waiting towards one house: a route that writes while it is above this is dropped (5.7). From half of it (or of
+   * `houseBufferedBytes`, if lower) the admitted devices are paused, until it drains below a quarter.
+   */
   houseQueueBytes: 8 * 1024 * 1024,
   /**
    * Bytes waiting in all the queues of one house together: its own socket and every route. A write that would pass it
@@ -120,23 +123,20 @@ export const RELAY_LIMITS = {
   routeBytesBurst: 40 * 1024 * 1024,
 
   // ---- A device that overflows the uplink (d2h) -----------------------------------------------------------------
-  // The uplink is the devices' traffic, not the house's: an overflow costs the ticket and the IP that sent it, never
-  // the house account, so a stolen device cannot get its own house banned (and with it, the revocation kept out).
+  // The uplink is the devices' traffic, not the house's: an overflow never touches the house account, so a stolen device
+  // cannot get its own house banned (and with it, the revocation kept out). An admitted device is paused until the bucket
+  // refills, never cut nor refused; a pair route, still a stranger, is cut and counted against its IP.
 
   /**
-   * Each route has a d2h bucket of its own, this percent of the house's (rates and bursts). Only its own overflowing
-   * is the device's fault and costs its ticket and its IP; one device alone cannot empty the house's bucket, so it
-   * cannot make another device of the house pay (T8R-3). When the house's bucket does run dry (several devices at
-   * once), the route that spent the most in the last second goes, and no ticket is refused.
+   * Each route has a d2h bucket of its own, this percent of the house's (rates and bursts): one device alone cannot
+   * empty the house's bucket and slow the others (T8R-3). When the house's does run dry (several devices at once), the
+   * writer and the device that spent the most in that second are paused.
    */
   deviceFlowPercent: 50,
-  /** A ticket whose route overflowed d2h is refused by the relay for this long, as the ticket of an offline house. */
-  ticketDenyMs: 600_000,
-  /** Tickets so refused, kept at once; a full table forgets the oldest first. */
-  maxDeniedTickets: 10_000,
   /**
-   * d2h overflows of one IP towards one house in `floodWindowMs`; beyond it every D_ADMIT of that IP to that house is
-   * refused with no check. Per pair, not per IP: it punishes who floods a house, not everyone behind the same CGNAT.
+   * d2h overflows of pair routes of one IP towards one house in `floodWindowMs`; beyond it every D_PAIR of that IP to
+   * that house gets the uniform refusal. Never a D_ADMIT: a stranger behind the same address must not lock a paired
+   * device out. Per pair, not per IP: it stops who floods a house, not everyone behind the same CGNAT.
    */
   floodsPerIp: 5,
   floodWindowMs: 600_000,
@@ -292,8 +292,6 @@ export const LIMIT_RANGES: Readonly<Record<TunableLimit, readonly [number, numbe
   deviceFlowPercent: [10, 100],
   houseBytesPerHour: [64 * MIB, 256 * GIB],
   houseBytesPerDay: [256 * MIB, 4096 * GIB],
-  ticketDenyMs: [1_000, DAY],
-  maxDeniedTickets: [100, 10_000_000],
   floodsPerIp: [1, 1_000],
   floodWindowMs: [1_000, DAY],
   denyPerMinute: [1, 10_000],

@@ -122,6 +122,8 @@ O relay limita conexões e verificações por endereço IP. Atrás de um proxy, 
 
 **Liste só o endereço do proxy**, nunca uma faixa maior do que ele. No exemplo, o proxy roda na mesma máquina e conecta por `127.0.0.1` ou `::1`.
 
+**Proxy em contêiner: dê a ele um endereço fixo** na rede que divide com o relay. Recriado com outro endereço, ele deixa de ser o da lista: o relay para de acreditar no `X-Forwarded-For` e conta todo mundo como uma rede só. O sinal é o `refusedTop` (seção 6) mostrar o bloco da rede interna, por exemplo `172.18.0.0/24`. O conserto é um `ipv4_address` fixo para o proxy, ou uma rede só com o proxy e o relay, e `RELAY_TRUST_PROXY` igual a esse endereço ou a essa rede.
+
 **Com `--trust-proxy`, passe também `--origins`.** O par é o de um relay publicado na internet, e sem a lista de origens qualquer página da internet usa o navegador de quem a visita para abrir `/v1/device`, gastando os limites dos IPs dessas pessoas. Por isso o relay **recusa partir** sem `--origins`, salvo com `--allow-any-origin` (ou `RELAY_ALLOW_ANY_ORIGIN=1`). Com a chave, ele parte e escreve na partida uma linha `relay.warning` com `reason` `trust-proxy-without-origins`.
 
 ## 3. O `aud`: a identidade do relay
@@ -136,6 +138,8 @@ O `aud` é o nome pelo qual o relay se identifica. A casa e os aparelhos assinam
 ## 4. Limites
 
 Os padrões foram calculados para o uso real (uma casa com até 32 aparelhos, 20 conectados espiando terminais). Para mudar um, defina a variável `RELAY_LIMIT_<NOME>`, com um inteiro positivo. O nome é o do limite em maiúsculas, com `_` antes de cada maiúscula (`connsPerIp` vira `RELAY_LIMIT_CONNS_PER_IP`). Os limites que você mudar aparecem no log na linha `relay.limits`.
+
+**Ao atualizar:** `RELAY_LIMIT_TICKET_DENY_MS` e `RELAY_LIMIT_MAX_DENIED_TICKETS` deixaram de existir. Tire as duas da configuração antes de subir a versão nova: um nome desconhecido impede o relay de partir.
 
 **Cada limite tem uma faixa.** Um valor fora dela impede o relay de subir, e a mensagem diz a faixa (`limite fora da faixa: RELAY_LIMIT_CONNS_PER_IP aceita de 1 a 1000`). O piso evita que um limite vire queda de serviço (uma fila de rota menor que um quadro máximo derrubaria toda foto); o teto evita que ele deixe de limitar. As faixas estão em `LIMIT_RANGES`, em `remote/relay/src/limits.ts`. Algumas são estreitas de propósito, porque sustentam uma defesa: `pairMissPerIp` vai até 20 numa janela de no mínimo 60 s (é o ritmo da busca de um código de pareamento), `bufferedShedPercent` fica entre 25 e 75, `maxBufferedBytes` vai até 4 GiB, `verifiesPerSecond` até 20 000 e `banMemoryMs` tem no mínimo uma hora.
 
@@ -187,7 +191,7 @@ Os limites ajustáveis:
 | `pairFailWindowMs` | 3 600 000 | Janela do limite anterior. | `RELAY_LIMIT_PAIR_FAIL_WINDOW_MS` |
 | `maxPairFailIps` | 10 000 | IPs com pareamentos falhos guardados ao mesmo tempo (o mais antigo sai primeiro). | `RELAY_LIMIT_MAX_PAIR_FAIL_IPS` |
 | `routeQueueBytes` | 1 048 576 | Bytes na fila para um aparelho. Acima disso, a rota dele cai. | `RELAY_LIMIT_ROUTE_QUEUE_BYTES` |
-| `houseQueueBytes` | 8 388 608 | Bytes na fila para uma casa. Acima disso, a rota que escreve cai. | `RELAY_LIMIT_HOUSE_QUEUE_BYTES` |
+| `houseQueueBytes` | 8 388 608 | Bytes na fila para uma casa. Da metade do teto em diante (o menor entre este e `houseBufferedBytes`), os aparelhos pareados dela são pausados até a fila baixar de um quarto. Acima do teto, a rota que escreve cai. | `RELAY_LIMIT_HOUSE_QUEUE_BYTES` |
 | `houseBufferedBytes` | 4 194 304 | Bytes em todas as filas de uma casa juntas (a conexão dela e as rotas dos aparelhos). Acima disso cai a maior fila daquela casa (o aparelho lento, não o rápido que recebe); se a maior é a da própria casa, cai a rota que escreve nela. Enquanto for menor que `houseQueueBytes`, é também o teto da fila da casa. | `RELAY_LIMIT_HOUSE_BUFFERED_BYTES` |
 | `listensPerHour` | 10 | Pareamentos abertos por casa por hora (um ativo por vez). | `RELAY_LIMIT_LISTENS_PER_HOUR` |
 | `houseDiscards` | 3 | Quadros de uma casa para rotas que nunca existiram antes de a conexão dela ser fechada. | `RELAY_LIMIT_HOUSE_DISCARDS` |
@@ -200,12 +204,10 @@ Os limites ajustáveis:
 | `routeFramesBurst` | 4 000 | Quadros de uma vez por sentido (4 s na taxa cheia). | `RELAY_LIMIT_ROUTE_FRAMES_BURST` |
 | `routeBytesPerSecond` | 4 194 304 | Bytes repassados por segundo, por casa e por sentido. | `RELAY_LIMIT_ROUTE_BYTES_PER_SECOND` |
 | `routeBytesBurst` | 41 943 040 | Bytes de uma vez por sentido. | `RELAY_LIMIT_ROUTE_BYTES_BURST` |
-| `deviceFlowPercent` | 50 | Cada aparelho tem o próprio limite de taxa no sentido aparelho para casa, esta porcentagem do da casa. Só estourar o próprio custa o bilhete e o IP; um aparelho sozinho não esvazia o da casa. Se vários juntos esvaziam o da casa, cai a rota que mais gastou no último segundo, sem recusar bilhete nenhum. | `RELAY_LIMIT_DEVICE_FLOW_PERCENT` |
+| `deviceFlowPercent` | 50 | Cada aparelho tem o próprio limite de taxa no sentido aparelho para casa, esta porcentagem do da casa. Um aparelho pareado que passa do seu é pausado: o relay para de ler a conexão dele até o limite se recompor, sem derrubar nada nem perder quadro. Um aparelho sozinho não esvazia o da casa; se vários juntos esvaziam, são pausados o que mais gastou no segundo e o que está escrevendo. | `RELAY_LIMIT_DEVICE_FLOW_PERCENT` |
 | `houseBytesPerHour` | 4 294 967 296 (4 GiB) | Bytes que uma casa repassa por hora, os dois sentidos somados. Passou disso, as rotas dela são recusadas como estouro de limite até a hora acabar. O padrão fica cerca de duas vezes acima de uma casa bem usada (quatro aparelhos espiando fotos de aba por uma hora dão cerca de 2,1 GiB); o teto freia quem repassa um filme, não quem usa. | `RELAY_LIMIT_HOUSE_BYTES_PER_HOUR` |
 | `houseBytesPerDay` | 34 359 738 368 (32 GiB) | O mesmo, por dia. | `RELAY_LIMIT_HOUSE_BYTES_PER_DAY` |
-| `ticketDenyMs` | 600 000 | Por quanto tempo o relay recusa o bilhete de um aparelho que estourou o limite de taxa no sentido aparelho para casa. | `RELAY_LIMIT_TICKET_DENY_MS` |
-| `maxDeniedTickets` | 10 000 | Bilhetes recusados assim guardados ao mesmo tempo (o mais antigo sai primeiro). | `RELAY_LIMIT_MAX_DENIED_TICKETS` |
-| `floodsPerIp` | 5 | Estouros no sentido aparelho para casa de um IP para uma mesma casa, na janela abaixo. Acima disso, toda admissão desse IP naquela casa leva a recusa uniforme sem verificar; as outras casas, do mesmo IP, seguem. | `RELAY_LIMIT_FLOODS_PER_IP` |
+| `floodsPerIp` | 5 | Estouros de rotas de **pareamento** de um IP para uma mesma casa, na janela abaixo. Acima disso, todo pareamento desse IP com aquela casa leva a recusa uniforme. Aparelho já pareado nunca é recusado por isso, mesmo atrás do mesmo IP; as outras casas também seguem. | `RELAY_LIMIT_FLOODS_PER_IP` |
 | `floodWindowMs` | 600 000 | Janela do limite anterior. | `RELAY_LIMIT_FLOOD_WINDOW_MS` |
 | `denyPerMinute` | 30 | Quadros de revogação (`H_DENY`) por minuto, por casa. | `RELAY_LIMIT_DENY_PER_MINUTE` |
 | `denyBurst` | 16 | Quadros de revogação de uma vez. | `RELAY_LIMIT_DENY_BURST` |
@@ -230,7 +232,7 @@ Os limites ajustáveis:
 
 ### Muitos aparelhos atrás de um IP (CGNAT, NAT, redes de empresa)
 
-No Brasil o CGNAT é a regra: uma operadora móvel põe milhares de assinantes atrás de um IPv4 só. Por isso um endereço IPv4 tem tetos próprios, maiores que os de um `/64` IPv6 (que é de uma assinante só): `connsPerIp4` (100 conexões) e `housesPerIp4` (30 conexões de casa). O estouro de um aparelho conta por par (IP, casa), então um vizinho de CGNAT que estoura a própria casa não tranca a entrada dos outros nas casas deles.
+No Brasil o CGNAT é a regra: uma operadora móvel põe milhares de assinantes atrás de um IPv4 só. Por isso um endereço IPv4 tem tetos próprios, maiores que os de um `/64` IPv6 (que é de uma assinante só): `connsPerIp4` (100 conexões) e `housesPerIp4` (30 conexões de casa). O estouro de um pareamento conta por par (IP, casa) e só recusa novos pareamentos, então um vizinho de CGNAT não tranca a entrada dos outros nas casas deles, nem a de um aparelho já pareado na mesma casa.
 
 **O resíduo, com números.** Todos atrás do mesmo IPv4 ainda dividem, por esse IPv4:
 
@@ -253,7 +255,7 @@ O relay bane uma casa pelo identificador dela (64 dígitos hexadecimais). Para a
 
 ### Automático
 
-Só conta contra a casa o que a própria casa escreve: cada excesso de um limite de taxa no sentido casa para aparelho (quadros, bytes), nos quadros de revogação e nos de controle, o teto de quadros descartados e o corte do socket da própria casa quando ela segura o teto global de buffer sem ler. O excesso no sentido aparelho para casa é do aparelho quando ele estoura o próprio limite (`deviceFlowPercent`): a rota cai, o bilhete dele é recusado pelo relay por 10 minutos (como o de uma casa offline) e o IP dele conta um excesso (`floodsPerIp`). Assim um aparelho roubado não consegue banir a própria casa e impedir que a revogação chegue ao relay. As regras, todas ajustáveis na seção 4:
+Só conta contra a casa o que a própria casa escreve: cada excesso de um limite de taxa no sentido casa para aparelho (quadros, bytes), nos quadros de revogação e nos de controle, o teto de quadros descartados e o corte do socket da própria casa quando ela segura o teto global de buffer sem ler. O excesso no sentido aparelho para casa nunca conta contra a casa: o aparelho pareado é só pausado até o limite se recompor (`deviceFlowPercent`), sem corte e sem castigo; a rota de pareamento, que ainda é de um estranho, cai, e o IP dela conta um excesso (`floodsPerIp`). Assim um aparelho roubado não consegue banir a própria casa e impedir que a revogação chegue ao relay. As regras, todas ajustáveis na seção 4:
 
 - Excessos da mesma casa com menos de 1 s entre eles contam como uma violação só.
 - 5 violações em 10 minutos banem a casa.
@@ -348,7 +350,6 @@ Campos de `relay.stats`:
 - `pending`: conexões ainda não autenticadas (`maxPending`).
 - `buffered`: bytes esperando em todos os sockets, como vistos por último (`maxBufferedBytes`).
 - `pairFailIps`: endereços com pareamentos falhos guardados.
-- `deniedTickets`: bilhetes recusados por estouro no sentido aparelho para casa.
 - `queued`: itens esperando prazo (autenticação e recusas atrasadas).
 - `peakBuffered`: maior fila vista em um socket antes de escrever nele.
 - `banned`: casas banidas agora (operador e automático).
@@ -357,12 +358,13 @@ Campos de `relay.stats`:
 - `refusedTop`: os 5 blocos (`/24` IPv4 ou `/48` IPv6) com mais recusas desde a linha anterior, como `198.51.100.0/24=812,2001:db8:aa::/48=40` (e `other=N` se os blocos passaram de 4 096). É por aqui que se descobre de onde vem um ataque, para pôr o bloco na lista de prefixos recusados.
 - `rss` e `heapUsed`: memória do processo, em bytes.
 
-Eventos do núcleo, para diagnóstico, agregados como acima. Todos vêm com campos pequenos, nunca com identificadores: `limit.conns`, `limit.prefix`, `limit.flood`, `limit.pair-entries`, `limit.house-buffered`, `limit.buffered-shed`, `limit.rate-evict`, `limit.ticket-evict`, `pair.rv-in-use`, `pair.fail`, `limit.rate`, `limit.deny-rate`, `limit.control`, `limit.deny`, `limit.listen`, `limit.pair-miss`, `limit.routes`, `limit.verify`, `limit.buffered`, `route.slow`, `route.discard`, `ban.auto`, `ban.operator`, `ban.operator-full`, `ban.lifted`, `ban.list`, `ban.truncated`, `ban.evict`, `account.evict`, `house.up`, `house.down`, `house.replaced`, `house.second-refused`, `house.refused`, `house.error`, `device.refused`, `device.error`, `auth.deadline`, `frame.text`, `frame.unexpected`, `frame.too-big`, `frame.malformed`, `core.error`.
+Eventos do núcleo, para diagnóstico, agregados como acima. Todos vêm com campos pequenos, nunca com identificadores: `limit.conns`, `limit.prefix`, `limit.flood`, `limit.pair-entries`, `limit.house-buffered`, `limit.buffered-shed`, `limit.rate-evict`, `pair.rv-in-use`, `pair.fail`, `limit.rate`, `limit.deny-rate`, `limit.control`, `limit.deny`, `limit.listen`, `limit.pair-miss`, `limit.routes`, `limit.verify`, `limit.buffered`, `route.pause`, `route.slow`, `route.discard`, `ban.auto`, `ban.operator`, `ban.operator-full`, `ban.lifted`, `ban.list`, `ban.truncated`, `ban.evict`, `account.evict`, `house.up`, `house.down`, `house.replaced`, `house.second-refused`, `house.refused`, `house.error`, `device.refused`, `device.error`, `auth.deadline`, `frame.text`, `frame.unexpected`, `frame.too-big`, `frame.malformed`, `core.error`.
 
 Sinais úteis:
 
 - `limit.conns` com frequência: conexões acima de `connsPerIp`, `housesPerIp`, dos limites por `/48`, de `maxPending` ou de `maxConns` (veja NAT na seção 4).
 - `limit.buffered-shed`: o teto global de buffer estourou e o relay cortou as filas de quem mais ocupava. Uma vez ou outra sob carga alta, é o freio funcionando; seguido, com `ban.auto` logo depois, são casas que não leem segurando memória de propósito.
+- `route.pause`: o relay parou de ler um aparelho pareado por um tempo. `scope` diz por quê: `route` (passou do próprio limite), `house` (os aparelhos juntos passaram do da casa) ou `queue` (a casa está lenta para ler). Ninguém caiu; seguido, é um aparelho mandando demais ou uma casa com rede ruim.
 - `limit.verify` com `scope` `process`: o orçamento de verificações do processo (`verifiesPerSecond`) se esgotou. Em rajada curta (o relay acabou de subir e todas as casas voltam), é esperado; contínuo, é alguém forçando verificações.
 - `ban.auto`: uma casa passou dos limites (`strikes` e `ms` dizem quantas vezes e por quanto tempo).
 - `core.error`: um defeito no relay custou uma conexão. Guarde a linha e avise os mantenedores.
@@ -476,7 +478,7 @@ O que este desenho não esconde, mesmo com a cifra de ponta a ponta:
 
 Dois resíduos que o desenho conhece e aceitou, a terceira leitura de segurança (T8S-4 e T8S-5):
 
-- **Várias rotas do mesmo bilhete somam baldes e podem esvaziar o balde da casa.** Cada rota tem um balde de taxa no sentido aparelho para casa, de `deviceFlowPercent` (50 %) do da casa, e o relay não soma as rotas de um mesmo bilhete. Um aparelho roubado que abre duas ou três rotas com o mesmo bilhete passa de 100 % e esvazia o balde da casa. Os quadros dos outros aparelhos dessa casa são descartados enquanto o balde está vazio, e a conversa deles quebra e reconecta. **Ninguém é punido**: nem a casa leva violação, nem se nega bilhete honesto, e só cai a rota que mais gastou. É degradação, não bloqueio.
+- **Várias rotas do mesmo bilhete somam baldes e podem esvaziar o balde da casa.** Cada rota tem um balde de taxa no sentido aparelho para casa, de `deviceFlowPercent` (50 %) do da casa, e o relay não soma as rotas de um mesmo bilhete. Um aparelho roubado que abre duas ou três rotas com o mesmo bilhete passa de 100 % e esvazia o balde da casa. Os outros aparelhos dessa casa são pausados quando escrevem com o balde vazio, e a conversa deles fica lenta enquanto o abuso durar. **Ninguém é punido nem cai por isso**: a casa não leva violação, e nenhum bilhete é recusado. É degradação, não bloqueio; quem tira o aparelho roubado é a revogação.
 - **A tabela do `refusedTop` guarda quem chegou primeiro.** Ela tem 4 096 blocos por período; o que passar vai para `other=N`. Um atacante pode mandar uma recusa de cada um de 4 096 blocos no começo do período para encher a tabela, e o bloco do ataque de verdade fica escondido em `other`. Se o `refusedTop` só mostrar `other=N` com N alto, o operador deve desconfiar disso e olhar o proxy. A recarga da lista de prefixos, por sua vez, não derruba o que já está aberto (seção 5).
 
 ### O que ainda falta antes de abrir um serviço a terceiros
