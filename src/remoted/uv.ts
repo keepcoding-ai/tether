@@ -122,4 +122,5 @@ export type UvPurposeName = 'unlock' | 'elevate' | 'act'
 /** The one pending challenge of a session (spec 7.4 point 6): it is taken at the first use, and dies after UV_CHALLENGE_TTL. */
 export interface PendingChallenge { uvCtr: number; purpose: UvPurposeName; op?: number; issuedMs: number }
 
-export const challengeLive = (p: PendingChallenge, nowMs: number): boolean => nowMs - p.issuedMs < UV_CHALLENGE_TTL_MS
+/** Whether it was alive when the request that answers it arrived: what the request waits in the portal is not the device's time. */
+export const challengeLive = (p: PendingChallenge, arrivedMs: number): boolean => arrivedMs - p.issuedMs < UV_CHALLENGE_TTL_MS

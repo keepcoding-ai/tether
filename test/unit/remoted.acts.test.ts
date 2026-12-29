@@ -204,7 +204,7 @@ describe('the management acts through a real House', () => {
 
   before(async () => {
     acts = pipeActs((m) => b.request(m as Sent), { timeoutMs: 300 })
-    bench = await startHouseBench({ origin: ORIGIN, acts, actTimeoutMs: 300, limits: { reqPerDevicePerMin: 10_000, gesturesPerDevicePerMin: 10_000, hsPerTicketPerMin: 1_000 } })
+    bench = await startHouseBench({ origin: ORIGIN, acts, actTimeoutMs: 300, limits: { hsPerTicketPerMin: 1_000 } })
     allScopes.push(...bench.registry.get(deviceId())!.scopes)
     auth = await registerAndUnlock(bench.fresh, bench.device.kD.pub)
     s = bench.fresh

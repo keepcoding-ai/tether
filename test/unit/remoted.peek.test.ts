@@ -14,7 +14,6 @@ import { randomBytes } from 'node:crypto'
 import { after, before, describe, test } from 'node:test'
 import { CLOSE, EVT, OP_CODES, RES_STATUS, toHex, type Bytes } from '../../src/remote/index.ts'
 import { encodePeekAck, PEEK_INPUT_MAX_BYTES, PEEK_INPUT_PAD_MAX, peekInputBody } from '../../src/remote/peek.ts'
-import { DeviceLimiter } from '../../src/remoted/limits.ts'
 import { actId, ORIGIN, present, registerAndUnlock, type SoftAuthenticator } from './remoted.authenticator.ts'
 import { startHouseBench, type HouseBench } from './remoted.house-bench.ts'
 import { until, type DeviceSession } from './remoted.helpers.ts'
@@ -40,7 +39,7 @@ describe('peeking at a terminal through the house', () => {
   before(async () => {
     bench = await startHouseBench({
       origin: ORIGIN, peek: panes, log: (m) => { logs.push(m) },
-      limits: { reqPerDevicePerMin: 10_000, gesturesPerDevicePerMin: 10_000, hsPerTicketPerMin: 1_000, typingPerDevicePerMin: 30, peekResyncGapMs: 300 },
+      limits: { hsPerTicketPerMin: 1_000, peekResyncGapMs: 300 },
     })
     panes.sink = { output: (id, text) => bench.house.slotOutput(id, text), resized: (id, c, r) => bench.house.slotResized(id, c, r) }
     auth = await registerAndUnlock(bench.fresh, bench.device.kD.pub)
@@ -194,12 +193,7 @@ describe('peeking at a terminal through the house', () => {
     assert.deepEqual([...panes.attached], [])
   })
 
-  test('typing has a rate of its own: over it `slow-down`, and it takes nothing from the requests nor the gestures', async () => {
-    const lim = new DeviceLimiter({ reqPerDevicePerMin: 2, gesturesPerDevicePerMin: 1, strikesMax: 5, typingPerDevicePerMin: 3 })
-    assert.deepEqual([lim.typing(0), lim.typing(1), lim.typing(2), lim.typing(3)], ['ok', 'ok', 'ok', 'limit'])
-    assert.deepEqual([lim.request(4), lim.request(5), lim.gesture(6)], ['ok', 'ok', 'ok'], 'the other rates are untouched')
-    assert.equal(lim.typing(60_001), 'ok', 'the minute slides')
-
+  test('typing has no ceiling: a burst of keys is all typed, in order, and nothing of it is refused', async () => {
     const other = await bench.pair('Que digita muito')
     const a3 = await registerAndUnlock(other.fresh, other.device.kD.pub)
     const o = other.fresh
@@ -207,11 +201,12 @@ describe('peeking at a terminal through the house', () => {
     const opened = await o.request(OP['peek.terminal.open'], { slotId: 's2' }, { actId: actId() })
     assert.equal(opened.status, RES_STATUS.ok)
     const typedBefore = panes.typed.length
-    for (let seq = 1; seq <= 30; seq++) assert.equal((await o.request(OP['peek.terminal.input'], { stream: opened.body.stream, seq, data: 'k' }, { actId: actId() })).status, RES_STATUS.ok, `keys ${seq}`)
-    assert.deepEqual(await o.request(OP['peek.terminal.input'], { stream: opened.body.stream, seq: 31, data: 'k' }, { actId: actId() }), { status: RES_STATUS.limit, body: { error: 'slow-down' } })
-    assert.equal(panes.typed.length, typedBefore + 30)
-    assert.equal((await o.request(OP['session.info'])).status, RES_STATUS.ok, 'the requests still pass')
-    assert.ok(bench.audits().some((a) => a.act === 'limit.typing' && a.target === 'peek.terminal.input'))
+    const keys = Array.from({ length: 700 }, (_, i) => i + 1)
+    const got = await Promise.all(keys.map((seq) => o.request(OP['peek.terminal.input'], { stream: opened.body.stream, seq, data: 'k' }, { actId: actId() })))
+    assert.deepEqual(got.map((r) => [r.status, r.body.seq]), keys.map((seq) => [RES_STATUS.ok, seq]))
+    assert.equal(panes.typed.length, typedBefore + keys.length)
+    assert.equal((await o.request(OP['session.info'])).status, RES_STATUS.ok, 'the session is there')
+    assert.equal(bench.audits().some((a) => a.act.startsWith('limit.')), false)
     o.leg.close()
     await until(() => !bench.house.peekLoad().watching.includes('s2') || undefined, 5_000, 'its pane let go')
   })

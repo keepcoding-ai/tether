@@ -1,8 +1,7 @@
 // Every limit of the portal in one place (fio-spec 5.8; plano §2, threat "DoS na casa pelo relay": tickets, limits at the
-// relay per house and IP, ceilings at the portal per device). The values that already existed are unchanged; the two
-// per-device rates and the strike count are new. Pure: no node:*.
+// relay per house and IP, ceilings at the portal). None is a rate of a paired device's requests: those are ordered and paced
+// by ./queue.ts, never refused for being many. Pure: no node:*.
 import { ADMIT_TTL_S, ROUTES_PER_HOUSE, SESSIONS_PER_DEVICE } from '../remote/index.ts'
-import { FILE_CHUNKS_PER_DEVICE_PER_MIN } from '../remote/files.ts'
 import { PEEK_FRAME_MAX_BYTES, PEEK_RING_MAX_BYTES, PEEK_WINDOW_BYTES } from '../remote/peek.ts'
 
 export interface Limits {
@@ -18,48 +17,22 @@ export interface Limits {
   hsPendingMax: number
   /** A ticketId that went over its rate stays in H_DENY this long (spec 5.8: 10 minutes). */
   hsRateDenyS: number
-  /** Requests in flight per session; above it the request is answered `limit`. */
-  inflightMax: number
   /**
-   * Frames waiting on one route. A device keeps at most `inflightMax` requests open, plus a handshake frame or a CLOSE:
-   * twice that leaves room for an honest burst; more is a relay or device flooding the house's memory, and the route goes.
+   * Frames waiting on the route of an admission or a pairing, whose honest end sends a handful: more is a relay or an unknown
+   * device flooding the house's memory, and the route goes. A session has no such ceiling, only the bytes below.
    */
   routeQueueMax: number
   /**
    * Bytes of the frames waiting on one route (B-3 of the RR2 gate): the frame count alone let a relay hold 32 frames of
-   * MAX_INNER on each of 32 routes, 256 MiB. 1 MiB is the relay's own queue per route (fio-spec 5.7); over it the route goes.
+   * MAX_INNER on each of 32 routes, 256 MiB. 1 MiB is the relay's own queue per route (fio-spec 5.7); over it the route goes,
+   * a session's too: its frames wait only for their decryption, and thousands of requests fit.
    */
   routeQueueBytesMax: number
-  /** Bytes waiting on every route of the house together: 8 MiB, the relay's queue of the house socket (5.7). Over it, the route that would pass it goes. */
+  /**
+   * Bytes waiting on every route of the house together: 8 MiB, the relay's queue of the house socket (5.7). Over it, the route
+   * that would pass it goes. The same again for the requests in line, one device at most a quarter of it (./queue.ts).
+   */
   houseQueueBytesMax: number
-  /**
-   * Requests per minute per device, all its sessions together. The app asks for the attention list when it opens and
-   * then watches; a person tapping through screens makes a few per second at most. 120 is two per second sustained:
-   * far above a person, far below a loop.
-   */
-  reqPerDevicePerMin: number
-  /**
-   * Gestures (E-11: what the person's own input does: lock, revoke, and later typing) per minute per device. A gesture
-   * is slower than a read and costs the machine more, so the ceiling is a quarter of the requests': one every 2 s.
-   */
-  gesturesPerDevicePerMin: number
-  /**
-   * Speeches (channels.say) per minute per device (RR4 4.2a). The channels' rules pace a reaction, a vote change and a poll,
-   * never a speech, and a speech reaches every agent of the channel: its own ceiling, which stays when the gestures' grows
-   * (typing in a terminal will be a gesture too). Refused with `limit` and `slow-down`; it counts as a strike like the others.
-   */
-  speechPerDevicePerMin: number
-  /**
-   * Chunk requests of files (channels.file, channels.upload) per minute per device (RR4 4.3): they are counted here and NOT
-   * against `reqPerDevicePerMin`, each as a whole chunk, so this is the device's bytes of files a minute
-   * (src/remote/files.ts FILE_BYTES_PER_DEVICE_PER_MIN). Over it, `limit` with `slow-down`, a strike like the others.
-   */
-  fileChunksPerDevicePerMin: number
-  /**
-   * Requests refused by the two rates above, within one minute, before the session is closed (CLOSE 0x07). Five is the
-   * number of attempts a pairing ticket tolerates (plano §2): enough for a bug or a retry, not for insisting.
-   */
-  strikesMax: number
   /**
    * admit.renew is exempt from proof (a device without a credential must keep its admission), never from a ceiling: each
    * accepted renewal writes the registry and, once a newer ticket is used, adds a deny entry at the relay for 30 days. At
@@ -139,14 +112,6 @@ export interface Limits {
   peekAttachTimeoutMs: number
   /** Acknowledgements of one stream in a second; over it the stream is closed (`protocol`): an honest device sends a handful. */
   peekAcksPerSec: number
-  /**
-   * Messages of keys (peek.terminal.input) per minute per device, counted here and NOT against the requests' nor the
-   * gestures' rate: the screen joins the keys of 100 ms into one message, so a person typing sends ten a second at most.
-   * Over it, `limit` with `slow-down`, a strike like the others.
-   */
-  typingPerDevicePerMin: number
-  /** Bytes of keys per minute per device: a long paste, never a file. Over it, `limit` with `slow-down`. */
-  typingBytesPerDevicePerMin: number
   /** Terminal sessions of one device whose count of keys is remembered across a reconnection, and for how long without use. */
   typingLanesPerDevice: number
   typingLaneTtlMs: number
@@ -156,12 +121,10 @@ export interface Limits {
    * Backpressure on the ONE socket to the relay, by its `bufferedAmount` (every device's frames share it, so no step names a
    * device and none closes the link). At or over `relaySoftBytes`, what can be remade is held and coalesced: the terminals'
    * streams wait (their own ceilings turn what waited into a new screen) and the `*.changed` events wait in their feeds (the
-   * last state goes once the queue drains). At or over `relayHardBytes`, the house also stops producing the photos of a tab
-   * (`peek.browser.shot` and `.part` answer `limit` with `slow-down`; the screen takes the next one). Answers, closes and
+   * last state goes once the queue drains), and so do the reads that are not the attention's (./queue.ts). Answers, closes and
    * denials always go, in their order.
    */
   relaySoftBytes: number
-  relayHardBytes: number
 
   // ---- the proofs of presence (src/remoted/uv.ts, src/remoted/codes.ts) ----------------------------------------------
   /**
@@ -189,15 +152,9 @@ export const LIMITS: Readonly<Limits> = Object.freeze({
   hsPerTicketPerMin: 6,
   hsPendingMax: 32,
   hsRateDenyS: 600,
-  inflightMax: 16,
-  routeQueueMax: 2 * 16,
+  routeQueueMax: 32,
   routeQueueBytesMax: 1024 * 1024,
   houseQueueBytesMax: 8 * 1024 * 1024,
-  reqPerDevicePerMin: 120,
-  gesturesPerDevicePerMin: 30,
-  speechPerDevicePerMin: 30,
-  fileChunksPerDevicePerMin: FILE_CHUNKS_PER_DEVICE_PER_MIN,
-  strikesMax: 5,
   renewMinGapS: 20 * 3600,
   renewMinAgeS: ADMIT_TTL_S / 2,
   deniedPerDevice: 16,
@@ -221,13 +178,10 @@ export const LIMITS: Readonly<Limits> = Object.freeze({
   peekStallMs: 30_000,
   peekAttachTimeoutMs: 10_000,
   peekAcksPerSec: 64,
-  typingPerDevicePerMin: 600,
-  typingBytesPerDevicePerMin: 256 * 1024,
   typingLanesPerDevice: 4,
   typingLaneTtlMs: 15 * 60_000,
   typingAuditEveryMs: 10_000,
   relaySoftBytes: 1024 * 1024,
-  relayHardBytes: 4 * 1024 * 1024,
   uvWrongMax: 5,
   uvWaitMs: 30_000,
   uvWaitMaxMs: 5 * 60_000,
@@ -235,56 +189,3 @@ export const LIMITS: Readonly<Limits> = Object.freeze({
   codeWrongWindowMs: 24 * 3600_000,
   codeWrongKept: 200,
 })
-
-const WINDOW_MS = 60_000
-
-/** `limit`: refuse this request (answer 0x07 and audit); `close`: the device insisted, end the session. */
-export type LimitVerdict = 'ok' | 'limit' | 'close'
-
-/**
- * The per-device rate of one minute, sliding. Memory is bounded by the limits themselves (never more than the ceiling of
- * instants per list), so a device cannot grow it. A refused request does not count against the window (the device
- * recovers when it stops) but is a strike; the strikes also slide over a minute.
- */
-type LimiterLimits = Pick<Limits, 'reqPerDevicePerMin' | 'gesturesPerDevicePerMin' | 'strikesMax'> & Partial<Pick<Limits, 'speechPerDevicePerMin' | 'fileChunksPerDevicePerMin' | 'typingPerDevicePerMin'>>
-
-export class DeviceLimiter {
-  readonly #lim: LimiterLimits
-  readonly #reqs: number[] = []
-  readonly #gestures: number[] = []
-  readonly #speech: number[] = []
-  readonly #files: number[] = []
-  readonly #typing: number[] = []
-  readonly #strikes: number[] = []
-
-  constructor(lim: LimiterLimits = LIMITS) { this.#lim = lim }
-
-  /** Every request, before it is looked at. */
-  request(nowMs: number): LimitVerdict { return this.#take(this.#reqs, this.#lim.reqPerDevicePerMin, nowMs) }
-
-  /** A request the gate let through whose line is a gesture. */
-  gesture(nowMs: number): LimitVerdict { return this.#take(this.#gestures, this.#lim.gesturesPerDevicePerMin, nowMs) }
-
-  /** A new speech (not a repeat of an act already done), once the body is checked. */
-  speech(nowMs: number): LimitVerdict { return this.#take(this.#speech, this.#lim.speechPerDevicePerMin ?? LIMITS.speechPerDevicePerMin, nowMs) }
-
-  /** A chunk request of a file (in place of `request`): the device's bytes of files a minute, by whole chunks. */
-  fileChunk(nowMs: number): LimitVerdict { return this.#take(this.#files, this.#lim.fileChunksPerDevicePerMin ?? LIMITS.fileChunksPerDevicePerMin, nowMs) }
-
-  /** A message of keys into a terminal (in place of `request` and of `gesture`): the device's own rate of typing. */
-  typing(nowMs: number): LimitVerdict { return this.#take(this.#typing, this.#lim.typingPerDevicePerMin ?? LIMITS.typingPerDevicePerMin, nowMs) }
-
-  #take(list: number[], max: number, nowMs: number): LimitVerdict {
-    prune(list, nowMs)
-    if (list.length < max) { list.push(nowMs); return 'ok' }
-    prune(this.#strikes, nowMs)
-    if (this.#strikes.length < this.#lim.strikesMax) this.#strikes.push(nowMs)
-    return this.#strikes.length >= this.#lim.strikesMax ? 'close' : 'limit'
-  }
-}
-
-function prune(list: number[], nowMs: number): void {
-  let n = 0
-  while (n < list.length && nowMs - list[n]! >= WINDOW_MS) n++
-  if (n) list.splice(0, n)
-}

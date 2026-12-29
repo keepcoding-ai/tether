@@ -98,7 +98,7 @@ describe('notes through a real House', () => {
   before(async () => {
     bench = await startHouseBench({
       origin: ORIGIN, reads: pipeReads(request as never), writes: pipeWrites(request as never), userHome: HOME,
-      limits: { reqPerDevicePerMin: 10_000, gesturesPerDevicePerMin: 10_000, hsPerTicketPerMin: 1_000 },
+      limits: { hsPerTicketPerMin: 1_000 },
     })
     allScopes.push(...bench.registry.get(deviceId())!.scopes)
     await registerAndUnlock(bench.fresh, bench.device.kD.pub)

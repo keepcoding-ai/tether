@@ -19,7 +19,7 @@ describe('a reopened peek is no gesture (RR6 B-6)', () => {
   before(async () => {
     bench = await startHouseBench({
       origin: ORIGIN, peek: panes, now: () => Date.now() + offsetMs,
-      limits: { reqPerDevicePerMin: 10_000, gesturesPerDevicePerMin: 10_000, hsPerTicketPerMin: 1_000 },
+      limits: { hsPerTicketPerMin: 1_000 },
     })
     panes.sink = { output: (id, text) => bench.house.slotOutput(id, text), resized: (id, c, r) => bench.house.slotResized(id, c, r) }
     panes.pane('s1')

@@ -9,6 +9,9 @@
 // `not-implemented`, after the gate: nothing is ever forwarded to the pipe, and no pipe object leaves whole (every body of
 // a RES or EVT is built by src/remote/projection.ts).
 //
+// A device that proved who it is is never refused nor cut for asking too much: its requests wait their turn (./queue.ts), and
+// the gate decides again as each one starts.
+//
 // Presence (fio-spec 7.3, 7.4): the class of a device comes from the registry (a credential registered, and the origin of
 // the PWA configured) and its state from the portal's memory (src/remoted/uv.ts), never from what the PWA says. Every
 // proof is checked here against a challenge the portal computes, and one device verifies one proof at a time.
@@ -18,7 +21,7 @@ import {
   ActCache, ADMIT_TTL_S, CLOCK_SKEW_S, CLOSE, DENY_MAX, NOTICE, decodeOuter, decodeReq, encodeEvt, encodeOuter, encodeRes, fromB64url, fromHex,
   HousePairing, HouseHandshake, houseFingerprint, houseIdOf, issueAdmitTicket, keyIdOf, PairLockout, parseAdmitTicket,
   opByCode, opByName, parseJsonObject, parseKeyCert, PRESENCE, qrFragment, RES_STATUS, ROUTE_KIND,
-  admitRenewKeyAllowed, b64url, sanitizeDeclaredName, toHex, WireError, PAIR_STATE, IDLE_LOCK_MS, HB_INTERVAL_MS, SESSIONS_PER_DEVICE, EVT, SCOPE_FAMILIES, PERSON_TAB_SCOPE, TAB_PHOTO_SCOPES,
+  admitRenewKeyAllowed, b64url, sanitizeDeclaredName, toHex, WireError, PAIR_STATE, HB_INTERVAL_MS, SESSIONS_PER_DEVICE, EVT, SCOPE_FAMILIES, PERSON_TAB_SCOPE, TAB_PHOTO_SCOPES,
   assertionChallenge, registrationChallenge, verifyAssertion, verifyRegistration, WEBAUTHN_LIMITS,
   type Bytes, type CloseCode, type DeviceRecord, type EvtLine, type EvtName, type HouseHsEffect, type HousePairEffect, type OpLine, type OuterFrame, type Req,
   type PresenceContext, type Presence, type RelyingParty, type ResStatus, type RoleKey, type Session, type SessionEffect,
@@ -30,9 +33,10 @@ import type { PushKind } from '../remote/webpush.ts'
 import type { PortalPush } from './push.ts'
 import type { AttentionView } from './attention.ts'
 import { isTalkRefusal, TALK_REFUSALS, talkArgs, type TalkOp } from '../remote/talk.ts'
-import { EXT_READS, FRESH_PAIR_REGISTER_MS, gate, gateEvent, type ExtReadOp, type ExtWriteOp } from './gate.ts'
+import { EXT_READS, FRESH_PAIR_REGISTER_MS, gate, gateEvent, type GateVerdict, type ExtReadOp, type ExtWriteOp } from './gate.ts'
 import { ItemsFeed, ReadFeeds } from './feeds.ts'
-import { DeviceLimiter, LIMITS, type Limits } from './limits.ts'
+import { LIMITS, type Limits } from './limits.ts'
+import { RequestQueue, type Outcome } from './queue.ts'
 import { ReadError, SharedRead, type PipeReads } from './reads.ts'
 import { PIPE_WRITE_TIMEOUT_MS, WriteError, type PipeWrites, type WriteFlight, type WriteOutcome } from './writes.ts'
 import { ActError, PIPE_ACT_TIMEOUT_MS, type ActOutcome, type PipeActs } from './acts.ts'
@@ -73,11 +77,18 @@ const CHANNEL_ID = /^[\w.:-]{1,64}$/
  */
 /** `late`: the device was answered by the deadline, and this is the act's real outcome when it comes (an audit `late:<result>`). */
 /** `after`: what runs right after the answer was written to the device (a stream's first screen follows its open's answer). */
-interface Served { status: ResStatus; bytes: Bytes; audit?: string; target?: string; final?: false; closeSession?: true; late?: Promise<string>; after?: () => void
+interface Served { status: ResStatus; bytes: Bytes; audit?: string; target?: string; final?: false; late?: Promise<string>; after?: () => void
   /** An accepted act of a gesture line that is not a new gesture of the person (a reopen), so the idle clock is not reset. */
   noGesture?: boolean }
 /** An act done, as the act cache keeps it: its op too, so its actId never answers for another op. */
 interface DoneAct { op: number; status: ResStatus; body: Bytes }
+/**
+ * What a request that started gives the queue. `pending`: the act's real outcome is still to come; the request that ran it is
+ * answered now, one that joined it (every one, with `repeat`) waits for it.
+ */
+interface Answer { status: ResStatus; body: Bytes; after?: () => void; pending?: Promise<DoneAct>; repeat?: true }
+/** When a request arrived, how many times its device had been locked by then, and the challenge its proof answers (taken from the session then). */
+interface Asked { atMs: number; locks: number; challenge?: PendingChallenge | undefined }
 type ProofVerdict = { ok: true; purpose: UvPurposeName; by: Way } | { ok: false; status: ResStatus; audit: string; error?: ErrorCode }
 
 /** A superseded ticket is denied at the relay this long after a newer one was used, at the soonest (spec 5.5). The limits are all in ./limits.ts. */
@@ -107,7 +118,7 @@ export interface HouseDeps {
   attention: AttentionView
   /** One outer frame to the relay. A no-op while the link is down. */
   send(frame: Bytes): void
-  /** Bytes the socket to the relay holds not yet sent (its `bufferedAmount`): the house's backpressure (#pressure). Absent: 0. */
+  /** Bytes the socket to the relay holds not yet sent (its `bufferedAmount`): the house's backpressure (#congestedNow). Absent: 0. */
   buffered?(): number
   /** Asks the registry's writer (the extension); resolves when it wrote, rejects when it refused. */
   ask(a: PortalAsk): Promise<void>
@@ -116,8 +127,7 @@ export interface HouseDeps {
   notice(text: string): void
   log(msg: string): void
   now(): number
-  /** Bench knobs (only set under TETHER_TEST_REMOTE=1 by main.ts). */
-  idleMs?: number
+  /** Bench knob (only set under TETHER_TEST_REMOTE=1 by main.ts). */
   renewDenyAfterMs?: number
   /** Bench: lower limits to reach them in a test. Absent, the values of ./limits.ts. */
   limits?: Partial<Limits>
@@ -171,10 +181,6 @@ export interface HouseDeps {
   peekTimers?: PeekTimers
 }
 
-/** The steps of the backpressure on the relay's socket (limits.ts `relaySoftBytes`). */
-const PRESSURE = { none: 0, soft: 1, hard: 2 } as const
-type Pressure = typeof PRESSURE[keyof typeof PRESSURE]
-
 /** The scope a device needs to be told anything (the push lines'), and the one a channel's notice also needs (it says a channel calls her and opens one). */
 const PUSH_SCOPE = opByName('attention.push-on')!.scope
 const CHANNELS_SCOPE = opByName('channels.page')!.scope
@@ -183,8 +189,6 @@ const MODERATOR_TTL_MS = 5 * 60_000
 const norm = (s: string): string => s.trim().toLowerCase()
 const recOf = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' ? (v as Record<string, unknown>) : {})
 
-/** The ops of the chunks of a file: counted by the device's bytes of files a minute, not its requests. */
-const FILE_CHUNK_OPS: ReadonlySet<number> = new Set([opByName('channels.file')!.code, opByName('channels.upload')!.code, opByName('peek.browser.part')!.code])
 /** The status of each refusal of a photo of a browser tab (src/remote/peek-browser.ts SHOT_CODES). */
 const SHOT_STATUS: Readonly<Record<ShotCode, ResStatus>> = {
   'no-app': RES_STATUS.noApp, 'unknown-desk': RES_STATUS.notFound, 'unknown-pane': RES_STATUS.notFound, 'unknown-shot': RES_STATUS.notFound,
@@ -205,8 +209,12 @@ const UNCACHED_ACT_OPS: ReadonlySet<number> = new Set([
   // The screen afar says an agent was seen as its pane is looked at: seeing it twice is seeing it.
   'house.seen', 'house.unseen',
 ].map((n) => opByName(n)!.code))
-/** The keys into a terminal: counted by the device's own rate of typing, not its requests nor its gestures. */
-const TYPING_OP = opByName('peek.terminal.input')!.code
+/**
+ * Reads that also do something, for the session or at each call: equal ones each run. The session family never shares either
+ * (#shareKey); a read that only makes the session follow its events does, since only requests of one session are joined.
+ */
+const NOT_SHARED: ReadonlySet<string> = new Set(['attention.watch', 'direct.open', 'direct.close', 'items.board.watch', 'items.board.unwatch'])
+const UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 /** The status of each refusal of an open. */
 const PEEK_OPEN_STATUS: Readonly<Record<PeekOpenRefusal, ResStatus>> = {
   'unknown-slot': RES_STATUS.notFound, 'not-running': RES_STATUS.failed, 'too-many': RES_STATUS.limit,
@@ -220,10 +228,11 @@ interface DeviceMem {
    * speaking again. At most the writes the pipe holds (PIPE_WRITES_MAX + PIPE_WRITES_LATE_MAX, every device together).
    */
   pending: Map<string, Promise<DoneAct>>
-  limiter: DeviceLimiter
   sessions: Set<SessionRoute>
   /** A revocation started: nothing more is issued to this device. */
   revoking: boolean
+  /** How many times the device was locked: the proof of an act that waited through a lock does not serve. */
+  locks: number
   /** Unlocked, the window, the invalid proofs and the lane that verifies one proof of this device at a time. */
   presence: DevicePresence
   /** A renewal waits for the registry: its ticket is not in the device yet, so another one is within the gap. */
@@ -244,9 +253,8 @@ interface SessionRoute {
   lastFrameMs: number
   /** Its place was given to a newer session: it is closing, and no longer counts. */
   yielded?: true
-  inflight: number
   watching: boolean
-  /** The page is on the person's screen (session.visible; true until it says otherwise): no push goes to its device. */
+  /** The page is on the person's screen (session.visible; true until it says otherwise): no push goes to its device. Hidden, its reads go last. */
   visible: boolean
   /** Subscribed to channels.changed / regency.changed / chats.changed: set by the first read of that family this session served. */
   follows: { channels: boolean; regency: boolean; chats: boolean }
@@ -320,6 +328,10 @@ export class House {
   readonly #afar: AfarFamily
   /** The codes of the authenticator app (./codes.ts). */
   readonly #codes: HouseCodes
+  /** What the paired devices asked and has not run yet, and what of it runs (./queue.ts). An answer undefined: none is sent. */
+  readonly #queue: RequestQueue<Answer | undefined>
+  /** Reads that left the queue with no answer since the last tick, for one line of the log. */
+  #droppedReads = 0
 
   constructor(deps: HouseDeps) {
     this.#d = deps
@@ -336,6 +348,13 @@ export class House {
       ask: (a) => this.#d.ask(a), now: () => this.#d.now(), log: (m) => this.#d.log(m), limits: this.#lim,
       blocked: (deviceId) => { this.#audit('uv.code-lockout', 'locked', deviceId) },
     })
+    this.#queue = new RequestQueue({
+      now: () => deps.now(),
+      // A path past its ceiling of late acts takes no more: the next one waits instead of being refused.
+      room: (lane) => (lane === 'write' ? deps.writes : lane === 'act' ? deps.acts : lane === 'app' ? deps.appActs : undefined)?.room !== false,
+      congested: () => this.#congestedNow(),
+      maxBytes: this.#lim.houseQueueBytesMax,
+    })
     this.#direct = new Set((deps.catalog ?? []).filter((e) => e.kind === 'feature' && e.use === 'direct').map((e) => e.id))
     this.#diretos = deps.directRequest ? new DirectHolds({ request: deps.directRequest, log: (m) => this.#d.log(m) }) : undefined
     const reads = deps.reads
@@ -346,7 +365,7 @@ export class House {
         ...(deps.peekTimers ? { timers: deps.peekTimers } : {}),
         deviceOf: (s) => s.deviceId,
         barred: (s) => this.#peekBarred(s),
-        congested: () => this.#pressure() !== PRESSURE.none,
+        congested: () => this.#congestedNow(),
         bin: (s, stream, bytes) => this.#peekWrite(s, 'BIN', encodeBin({ stream, data: bytes as Bytes })),
         screen: (s, e) => this.#peekEvent(s, EVT.peekScreen, e),
         closed: (s, e) => this.#peekEvent(s, EVT.peekClosed, e),
@@ -376,7 +395,6 @@ export class House {
       this.#audit('peek.browser.shot', `refused:${why}`, s.deviceId, a.paneId)
       return { status: SHOT_STATUS[code], bytes: errorBody(code) }
     }
-    if (this.#pressure() === PRESSURE.hard) return no('slow-down')
     if (!this.#shots.pace(s.deviceId)) return no('slow-down')
     const full = this.#shots.admit(a.paneId, s.deviceId)
     if (full) return no(full)
@@ -404,7 +422,6 @@ export class House {
   #browserPart(s: SessionRoute, body: Record<string, unknown>): Served {
     const a = peekPartArgs(body)
     if (typeof a === 'string') return { status: RES_STATUS.badRequest, bytes: errorBody('bad-request') }
-    if (this.#pressure() === PRESSURE.hard) return { status: SHOT_STATUS['slow-down'], bytes: errorBody('slow-down') }
     const data = this.#shots.part(s.deviceId, a.shot, a.offset)
     if (data === undefined) return { status: RES_STATUS.notFound, bytes: errorBody('unknown-shot') }
     return { status: RES_STATUS.ok, bytes: resultBody('peek.browser.part', { offset: a.offset, data }) }
@@ -508,7 +525,6 @@ export class House {
     if (r.ok) return { status: RES_STATUS.ok, bytes: resultBody('peek.terminal.input', { seq: r.seq }), audit: r.repeat ? 'replay' : 'ok', target: r.slotId, final: false }
     if (r.why === 'read-only') return { status: RES_STATUS.failed, bytes: errorBody('read-only'), audit: 'refused:read-only', target: r.slotId, final: false }
     if (r.why === 'unknown-stream') return { status: RES_STATUS.notFound, bytes: errorBody('unknown-stream'), audit: 'refused:unknown-stream', final: false }
-    if (r.why === 'slow-down') return { status: RES_STATUS.limit, bytes: errorBody('slow-down'), audit: 'limit:bytes', target: r.slotId, final: false }
     return { status: RES_STATUS.failed, bytes: outOfOrderBody(r.expect), audit: 'refused:out-of-order', target: r.slotId, final: false }
   }
 
@@ -689,7 +705,9 @@ export class House {
 
   /** The device goes back to locked, in every session of it, and nothing it was being shown goes on. */
   #lockDevice(deviceId: string): void {
-    this.#memOf(deviceId).presence.lock()
+    const mem = this.#memOf(deviceId)
+    mem.presence.lock()
+    mem.locks++
     // A locked device looks at no terminal: its streams close now, told why.
     this.#peek?.closeDevice(deviceId, 'locked')
     // Nor follows a Direto.
@@ -752,6 +770,7 @@ export class House {
     this.#peek?.forgetDevice(deviceId)
     this.#shots.forget(deviceId)
     this.#devices.delete(deviceId)
+    this.#dropQueued(deviceId)
     this.#closeDevice(deviceId, CLOSE.revoked)
     this.#mem.delete(deviceId)
     void this.#d.files?.forgetDevice(deviceId)
@@ -766,6 +785,7 @@ export class House {
     this.#d.push?.forget(deviceId)
     const mem = this.#mem.get(deviceId)
     if (mem) mem.revoking = true
+    this.#dropQueued(deviceId)
     // Its Diretos and its terminals go now, before its sessions finish closing: a revoked device sees and types nothing more.
     this.#diretos?.releaseDevice(deviceId)
     this.#peek?.forgetDevice(deviceId)
@@ -781,6 +801,11 @@ export class House {
     this.#mem.delete(deviceId)
     void this.#d.files?.forgetDevice(deviceId)
     this.#audit('device.revoke.closed', 'ok', deviceId) // the registry's own line says who revoked; this one says the sessions are down
+  }
+
+  /** Nothing that waits of the device runs any more: said before its sessions finish closing, which takes a while. */
+  #dropQueued(deviceId: string): void {
+    for (const s of [...(this.#mem.get(deviceId)?.sessions ?? [])]) this.#queue.endSession(s)
   }
 
   /** The remote goes off: every session gets CLOSE(0x06), the pairing in course is cancelled. */
@@ -953,9 +978,10 @@ export class House {
     if (!this.#routes.has(route)) return
     let q = this.#queues.get(route)
     if (!q) { q = { tail: Promise.resolve(), pending: 0, bytes: 0 }; this.#queues.set(route, q) }
-    // Counted in frames and in bytes, per route and for the house: a frame that would pass any ceiling closes its route.
+    // Counted in bytes, per route and for the house, and in frames before a session (a paired device's burst is not an attack):
+    // a frame that would pass any ceiling closes its route. The WebSocket cannot be paused, so bytes are the last ceiling.
     const n = inner.length
-    const over = q.pending >= this.#lim.routeQueueMax ? `more than ${this.#lim.routeQueueMax} frames`
+    const over = this.#routes.get(route)!.kind !== 'session' && q.pending >= this.#lim.routeQueueMax ? `more than ${this.#lim.routeQueueMax} frames`
       : q.bytes + n > this.#lim.routeQueueBytesMax ? `more than ${this.#lim.routeQueueBytesMax} bytes`
         : this.#queuedBytes + n > this.#lim.houseQueueBytesMax ? `the house over ${this.#lim.houseQueueBytesMax} bytes` : undefined
     if (over) {
@@ -993,7 +1019,9 @@ export class House {
       this.#pairEffects(await pr.p.onFrame(route, inner, nowMs))
     } else {
       r.lastFrameMs = nowMs
+      const confirmed = r.session.peerRecvNext
       this.#sessionEffects(r, await r.session.receive(inner, nowMs))
+      if (r.session.peerRecvNext > confirmed) { this.#queue.acked(r, r.session.peerRecvNext); this.#askAcks() }
     }
   }
 
@@ -1013,9 +1041,22 @@ export class House {
     this.#d.send(encodeOuter({ type: 'ROUTE_CLOSE', routeId: route }))
   }
 
+  /** The one place a frame leaves on a route: what goes to a session is counted until the device confirms it (./queue.ts). */
   #data(route: number, inner: Bytes): void {
-    if (!this.#routes.has(route)) return
+    const r = this.#routes.get(route)
+    if (!r) return
     this.#d.send(encodeOuter({ type: 'ROUTE_DATA', routeId: route, inner }))
+    if (r.kind !== 'session') return
+    this.#queue.sent(r, inner.length)
+    this.#askAcks()
+  }
+
+  /** A PING to each session with enough unconfirmed, one at a time: asked as the bytes go, since a tick is long for a fast link. */
+  #askAcks(): void {
+    for (const s of this.#queue.wantsAck() as SessionRoute[]) {
+      this.#queue.asked(s, s.session.sent)
+      void s.session.ping(this.#d.now()).then((fx) => this.#sessionEffects(s, fx), (e: Error) => this.#d.log(`ping: ${e.message}`))
+    }
   }
 
   #hsEffects(r: Extract<Route, { kind: 'admit' }>, fx: HouseHsEffect[]): void {
@@ -1093,7 +1134,7 @@ export class House {
 
   #adopt(route: number, session: Session, deviceId: string, freshPair: boolean, ticketId?: string): void {
     const nowMs = this.#d.now()
-    const s: SessionRoute = { kind: 'session', route, session, deviceId, ...(ticketId !== undefined ? { ticketId } : {}), freshPair, openedMs: nowMs, lastReqMs: nowMs, lastFrameMs: nowMs, inflight: 0, watching: false, visible: true, follows: { channels: false, regency: false, chats: false }, afar: new Set(), uvCtr: 0, strayWindowMs: nowMs, strays: 0 }
+    const s: SessionRoute = { kind: 'session', route, session, deviceId, ...(ticketId !== undefined ? { ticketId } : {}), freshPair, openedMs: nowMs, lastReqMs: nowMs, lastFrameMs: nowMs, watching: false, visible: true, follows: { channels: false, regency: false, chats: false }, afar: new Set(), uvCtr: 0, strayWindowMs: nowMs, strays: 0 }
     this.#routes.set(route, s)
     this.#memOf(deviceId).sessions.add(s)
     this.#noteSessions()
@@ -1120,7 +1161,7 @@ export class House {
   #memOf(deviceId: string): DeviceMem {
     let m = this.#mem.get(deviceId)
     if (!m) {
-      m = { acts: new ActCache<DoneAct>({ sizeOf: (d) => d.body.length }), pending: new Map(), limiter: new DeviceLimiter(this.#lim), sessions: new Set(), revoking: false, presence: new DevicePresence(this.#clock, this.#codes.triesOf(deviceId), this.#lim) }
+      m = { acts: new ActCache<DoneAct>({ sizeOf: (d) => d.body.length }), pending: new Map(), sessions: new Set(), revoking: false, locks: 0, presence: new DevicePresence(this.#clock, this.#codes.triesOf(deviceId), this.#lim) }
       this.#mem.set(deviceId, m)
     }
     return m
@@ -1145,7 +1186,7 @@ export class House {
       else if (e.t === 'closed') {
         this.#endSession(s, e.reason)
         if (this.#routes.has(s.route)) this.#close(s.route)
-      } else if (e.ctype === 'REQ') void this.#request(s, e.content)
+      } else if (e.ctype === 'REQ') this.#request(s, e.content)
       // A device writes only REQ and BIN, and its only BIN is the acknowledgement of a terminal's stream (fio-spec 19).
       else if (e.ctype === 'BIN') this.#peekAck(s, e.content)
       else void s.session.close(CLOSE.protocol, this.#d.now()).then((x) => this.#sessionEffects(s, x))
@@ -1164,6 +1205,7 @@ export class House {
     // device that comes back opens them again.
     if (!left || left.size === 0) this.#diretos?.releaseDevice(s.deviceId)
     s.session.drop('ended')
+    this.#queue.endSession(s)
     this.#noteSessions()
   }
 
@@ -1210,56 +1252,85 @@ export class House {
 
   // ---- requests ----------------------------------------------------------------------------------------------
 
-  async #request(s: SessionRoute, content: Bytes): Promise<void> {
+  /**
+   * One request as it arrives: refused at once when the gate refuses it, else in line (./queue.ts), where what it asks is
+   * decided again as it starts (#start). A burst is ordered, never refused: `busy` is only an act that does not fit the memory.
+   */
+  #request(s: SessionRoute, content: Bytes): void {
     let req: Req
     try { req = decodeReq(content) } catch {
-      const fx = await s.session.close(CLOSE.protocol, this.#d.now())
-      return this.#sessionEffects(s, fx)
+      void s.session.close(CLOSE.protocol, this.#d.now()).then((fx) => this.#sessionEffects(s, fx))
+      return
     }
     // A device being revoked or forgotten, or a session already ended, is served nothing (RR4 B-4): the door shuts before
     // its sessions are down. Checked before the device's memory is looked up, so a revoked device's memory never comes back.
-    if (this.#closedTo(s)) return this.#shut(s)
+    if (this.#closedTo(s)) { void this.#shut(s); return }
     const nowMs = this.#d.now()
     s.lastReqMs = nowMs
-    const mem = this.#memOf(s.deviceId)
-    // The rate of the device, all its sessions together, before anything of the request is looked at, the ceiling in flight
-    // included: a request refused for being one too many in flight still counts, so insisting closes the session.
-    // A chunk of a file counts against the device's bytes of files a minute instead (limits.ts fileChunksPerDevicePerMin).
-    // Keys into a terminal count against the device's rate of typing instead (limits.ts typingPerDevicePerMin).
-    const chunk = FILE_CHUNK_OPS.has(req.op)
-    const typing = req.op === TYPING_OP
-    const rate = chunk ? mem.limiter.fileChunk(nowMs) : typing ? mem.limiter.typing(nowMs) : mem.limiter.request(nowMs)
-    if (rate !== 'ok') return this.#overRate(s, req, chunk ? 'file' : typing ? 'typing' : 'req', rate)
-    if (s.inflight >= this.#lim.inflightMax) {
-      this.#audit('limit.inflight', 'limit', s.deviceId, opByCode(req.op)?.name)
-      return this.#send(s, req.reqId, RES_STATUS.limit, emptyBody())
+    const { verdict } = this.#gateNow(s, req, nowMs)
+    if (!verdict.ok) { const a = this.#refused(s, verdict); void this.#send(s, req.reqId, a.status, a.body); return }
+    const { line } = verdict
+    // The challenge a proof answers is taken as it arrives, whatever follows (one use): the wait here neither ages it nor lets
+    // the next request's take its place.
+    const asked: Asked = { atMs: nowMs, locks: this.#memOf(s.deviceId).locks }
+    if (req.uvProof) { asked.challenge = s.uvPending; s.uvPending = undefined }
+    // What an uncached act leaves is its own session's (a terminal's stream) or the same when repeated: never another's answer.
+    const act = line.mutates && req.actId && !UNCACHED_ACT_OPS.has(req.op) ? toHex(req.actId) : undefined
+    const share = this.#shareKey(line, req)
+    const refuse = (status: ResStatus, body: Bytes, result: string): void => {
+      if (audited(line)) this.#audit(line.name, result, s.deviceId)
+      void this.#send(s, req.reqId, status, body)
     }
-    const dv = this.#devices.get(s.deviceId)
-    const { presence, elevUntilS } = this.#sessionPresence(s, nowMs)
-    const verdict = gate(req, {
-      scopes: new Set(dv?.scopes ?? []), presence, elevUntilS, freshPair: s.freshPair,
-      openedMs: s.openedMs, nowMs,
+    const how = this.#queue.enqueue({
+      line, owner: s, device: s.deviceId, hidden: !s.visible, bytes: content.length + (share?.length ?? 0),
+      ...(share !== undefined ? { share } : {}), ...(act !== undefined ? { act } : {}),
+      serve: () => this.#start(s, line, req, asked),
+      done: this.#answers(s, line, { reqId: req.reqId, op: req.op, actId: act === undefined ? undefined : req.actId, atMs: nowMs }),
     })
-    // Every request of a line that changes state or is a gesture leaves a line, accepted or refused (plano §2; the test of
-    // remote.audit walks the table). It is written before the answer goes, so the answer never outruns its record.
-    if (!verdict.ok) {
-      if (verdict.line && audited(verdict.line)) this.#audit(verdict.line.name, statusName(verdict.status), s.deviceId)
-      return this.#send(s, req.reqId, verdict.status, verdict.status === RES_STATUS.unknownOp ? errorBody('unknown-op') : emptyBody())
+    if (how === 'full') refuse(RES_STATUS.limit, errorBody('busy'), 'limit:busy')
+    else if (how === 'clash') refuse(RES_STATUS.badRequest, errorBody('bad-request'), statusName(RES_STATUS.badRequest))
+  }
+
+  /** What makes two waiting reads of a session one: the body as it came. Undefined: this one always runs by itself. */
+  #shareKey(line: OpLine, req: Req): string | undefined {
+    if (line.mutates || line.scope === 'session' || NOT_SHARED.has(line.name)) return undefined
+    try { return UTF8.decode(req.body) } catch { return undefined }
+  }
+
+  #gateNow(s: SessionRoute, req: Req, nowMs: number): { verdict: GateVerdict; presence: Presence } {
+    const { presence, elevUntilS } = this.#sessionPresence(s, nowMs)
+    const scopes = new Set(this.#devices.get(s.deviceId)?.scopes ?? [])
+    return { presence, verdict: gate(req, { scopes, presence, elevUntilS, freshPair: s.freshPair, openedMs: s.openedMs, nowMs }) }
+  }
+
+  /** The answer of a request the gate refused, its line of the audit written. */
+  #refused(s: SessionRoute, v: Extract<GateVerdict, { ok: false }>): Answer {
+    if (v.line && audited(v.line)) this.#audit(v.line.name, statusName(v.status), s.deviceId)
+    return { status: v.status, body: v.status === RES_STATUS.unknownOp ? errorBody('unknown-op') : emptyBody() }
+  }
+
+  /**
+   * One request as it starts: the door and the gate are asked again, since a revocation, a lock or a scope taken away while it
+   * waited holds (RR4 B-4). Every request of a line that changes state or is a gesture leaves a line, accepted or refused
+   * (plano §2; the test of remote.audit walks the table). It is written before the answer goes, so the answer never outruns
+   * its record. Undefined: the session is shut, and nothing is answered.
+   */
+  async #start(s: SessionRoute, line: OpLine, req: Req, asked: Asked): Promise<Answer | undefined> {
+    if (this.#closedTo(s)) {
+      if (audited(line)) this.#audit(line.name, 'refused:revoked', s.deviceId)
+      void this.#shut(s)
+      return undefined
     }
-    const line = verdict.line
-    if (line.gesture && !typing) {
-      const gestureRate = mem.limiter.gesture(nowMs)
-      if (gestureRate !== 'ok') return this.#overRate(s, req, 'gesture', gestureRate)
-    }
+    const nowMs = this.#d.now()
+    const { verdict, presence } = this.#gateNow(s, req, nowMs)
+    if (!verdict.ok) return this.#refused(s, verdict)
+    const mem = this.#memOf(s.deviceId)
     if (req.actId) {
-      // An actId names one act of one op: the same id on another op is a malformed request, never that act's answer.
-      const waitMs = isManageOp(line.name) ? (this.#d.actTimeoutMs ?? PIPE_ACT_TIMEOUT_MS) : isAppActOp(line.name) || isCreateSlotOp(line.name) ? (this.#d.appActTimeoutMs ?? APP_ACT_PORTAL_MS) : undefined
-      const done = mem.acts.get(req.actId, nowMs) ?? (await this.#pendingAct(mem, req.actId, req.op, waitMs))
-      if (done) {
-        const same = done.op === req.op
-        if (audited(line)) this.#audit(line.name, same ? 'replay' : statusName(RES_STATUS.badRequest), s.deviceId)
-        return same ? this.#send(s, req.reqId, done.status, done.body) : this.#send(s, req.reqId, RES_STATUS.badRequest, errorBody('bad-request'))
-      }
+      const done = mem.acts.get(req.actId, nowMs)
+      if (done) return this.#replay(s, line, req.op, done)
+      // Its slot is not held while the first one's outcome is waited for (#answers).
+      const pending = mem.pending.get(toHex(req.actId))
+      if (pending) return { status: RES_STATUS.failed, body: errorBody('timeout'), pending, repeat: true }
     }
     let body: Record<string, unknown>
     try {
@@ -1269,16 +1340,15 @@ export class House {
       if (allowed && Object.keys(body).some((k) => !allowed.includes(k))) throw new WireError('malformed', 'unknown field')
     } catch {
       if (audited(line)) this.#audit(line.name, statusName(RES_STATUS.badRequest), s.deviceId)
-      return this.#send(s, req.reqId, RES_STATUS.badRequest, errorBody('bad-request'))
+      return { status: RES_STATUS.badRequest, body: errorBody('bad-request') }
     }
-    s.inflight++
     let served: Served
     try {
-      served = await this.#serve(s, line, req, body, presence)
+      served = await this.#serve(s, line, req, body, presence, asked)
     } catch (e) {
       this.#d.log(`request ${line.name} failed: ${(e as Error).message}`)
       served = { status: RES_STATUS.failed, bytes: errorBody('failed') }
-    } finally { s.inflight-- }
+    }
     const { status, bytes } = served
     // Only an accepted gesture of the person resets the idle clock (E-11), never a refused one nor a read.
     if (status === RES_STATUS.ok && line.gesture && !served.noGesture) mem.presence.gesture(this.#d.now())
@@ -1286,19 +1356,59 @@ export class House {
     if (audited(line)) this.#audit(line.name, served.audit ?? statusName(status), s.deviceId, served.target)
     // Chained after the line above, so `late:<result>` always follows the `timeout` it corrects.
     if (served.late && audited(line)) void served.late.then((r) => this.#audit(line.name, `late:${r}`, s.deviceId, served.target))
-    await this.#send(s, req.reqId, status, bytes)
-    served.after?.()
-    // A device that insists over its speech ceiling (limits.ts strikes): the answer goes, then this session, as #overRate.
-    if (served.closeSession) this.#sessionEffects(s, await s.session.close(CLOSE.limit, this.#d.now()))
+    const pending = served.late && req.actId ? mem.pending.get(toHex(req.actId)) : undefined
+    return { status, body: bytes, ...(served.after ? { after: served.after } : {}), ...(pending ? { pending } : {}) }
+  }
+
+  /** The kept outcome of an act, for a repeat of it: an actId names one act of one op, so on another op it is a malformed request. */
+  #replay(s: SessionRoute, line: OpLine, op: number, done: DoneAct): Answer {
+    const same = done.op === op
+    if (audited(line)) this.#audit(line.name, same ? 'replay' : statusName(RES_STATUS.badRequest), s.deviceId)
+    return same ? { status: done.status, body: done.body } : { status: RES_STATUS.badRequest, body: errorBody('bad-request') }
+  }
+
+  /** How one request is answered once the queue is done with it. Apart from #request, so it does not keep the request's body. */
+  #answers(s: SessionRoute, line: OpLine, r: { reqId: number; op: number; actId: Bytes | undefined; atMs: number }): (o: Outcome<Answer | undefined>) => void | Promise<void> {
+    return (o) => {
+      if (o.t === 'dropped') {
+        // An act dropped with its session is said; a read nobody waits for any more is only counted.
+        if (audited(line)) this.#audit(line.name, `dropped:${o.why}`, s.deviceId)
+        else if (o.why !== 'ended') this.#droppedReads++
+        return
+      }
+      const a: Answer | undefined = o.t === 'served' ? o.value : { status: RES_STATUS.failed, body: errorBody('failed') }
+      if (!a) return
+      if (a.pending && (a.repeat || o.joined)) { void this.#answerOutcome(s, line, r, a.pending); return }
+      if (o.joined && audited(line)) this.#audit(line.name, 'replay', s.deviceId)
+      const leaving = this.#send(s, r.reqId, a.status, a.body)
+      return o.joined || !a.after ? leaving : leaving.then(a.after)
+    }
+  }
+
+  /**
+   * A repeat of an act whose outcome is still to come (./writes.ts, ./acts.ts): it waits for it, within one deadline of its
+   * path from its arrival; past it, `timeout` again. The act is never run a second time.
+   */
+  async #answerOutcome(s: SessionRoute, line: OpLine, r: { reqId: number; op: number; atMs: number }, pending: Promise<DoneAct>): Promise<void> {
+    const deadline = isManageOp(line.name) ? (this.#d.actTimeoutMs ?? PIPE_ACT_TIMEOUT_MS)
+      : isAppActOp(line.name) || isCreateSlotOp(line.name) ? (this.#d.appActTimeoutMs ?? APP_ACT_PORTAL_MS)
+        : (this.#d.writeTimeoutMs ?? PIPE_WRITE_TIMEOUT_MS)
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const late = new Promise<undefined>((ok) => { timer = setTimeout(() => ok(undefined), Math.max(0, r.atMs + deadline - this.#d.now())) })
+    try {
+      const done = await Promise.race([pending, late])
+      const a = this.#replay(s, line, r.op, done ?? { op: r.op, status: RES_STATUS.failed, body: errorBody('timeout') })
+      await this.#send(s, r.reqId, a.status, a.body)
+    } catch (e) { this.#d.log(`request ${line.name} failed: ${(e as Error).message}`) } finally { clearTimeout(timer) }
   }
 
   /** The handler of one request that passed the gate. Every body is built by the projector of its op (src/remote/projection.ts). */
-  async #serve(s: SessionRoute, line: OpLine, req: Req, body: Record<string, unknown>, presence: Presence): Promise<Served> {
+  async #serve(s: SessionRoute, line: OpLine, req: Req, body: Record<string, unknown>, presence: Presence, asked: Asked): Promise<Served> {
     const dv = this.#devices.get(s.deviceId)
     const ok = (bytes: Bytes): Served => ({ status: RES_STATUS.ok, bytes })
     // A per-act line runs only after its proof verified against the challenge recomputed from THIS request (spec 7.4 point 4).
     if (line.presence === 'per-act') {
-      const v = await this.#checkProof(s, line, req)
+      const v = await this.#checkProof(s, line, req, asked)
       // Not kept for the actId: the same act may come again with a good proof.
       if (!v.ok) return { status: v.status, bytes: v.error ? errorBody(v.error) : emptyBody(), audit: v.audit, final: false }
     }
@@ -1406,7 +1516,7 @@ export class House {
         return this.#itemsWrite(s, line.name, req, body)
       case 'uv.challenge': return this.#uvChallenge(s, body)
       case 'uv.ways': return this.#uvWays(s.deviceId)
-      case 'uv.assert': return this.#uvAssert(s, line, req)
+      case 'uv.assert': return this.#uvAssert(s, line, req, asked)
       case 'uv.register': return this.#uvRegister(s, body)
       case 'device.revoke': {
         const target = body.deviceId
@@ -1750,7 +1860,7 @@ export class House {
    * while the relay is congested is held for the tick.
    */
   #itemChanged(n: ItemsChanged): void {
-    if (this.#pressure() !== PRESSURE.none) return this.#items.hold(n)
+    if (this.#congestedNow()) return this.#items.hold(n)
     const now = this.#items.note(n, this.#d.now())
     if (now) void this.#pushEvent(EVT.itemsChanged, now, () => true).catch((e: Error) => this.#d.log(`items.changed: ${e.message}`))
   }
@@ -1760,9 +1870,9 @@ export class House {
 
   /**
    * One write of a daemon extension (the pairs of EXT_WRITES: the person's speech in a channel, step 4.2a). Order: the body
-   * checked field by field and the arguments rebuilt (src/remote/talk.ts), the speech's own ceiling, then the ONE pair of
+   * checked field by field and the arguments rebuilt (src/remote/talk.ts), then the ONE pair of
    * the line through the write path (./writes.ts), never the read path's slots. The device is answered by the deadline;
-   * the real outcome is kept for the actId whenever it comes (a repeat waits for it meanwhile, #pendingAct), so a resend
+   * the real outcome is kept for the actId whenever it comes (a repeat waits for it meanwhile, #answerOutcome), so a resend
    * after reconnecting never speaks twice. Nothing here keeps an answer that was not tetherd's: a refusal before the pipe
    * or a `timeout` is `final: false`. The audit's target is the channel; the text never goes to it (M-10).
    */
@@ -1776,10 +1886,6 @@ export class House {
     // From here to writes.write nothing awaits, so no revocation slips in between (nor are a speech's files marked said).
     if (this.#closedTo(s)) return { status: RES_STATUS.failed, bytes: errorBody('failed'), audit: 'refused:revoked', target, final: false }
     const mem = this.#memOf(s.deviceId)
-    if (op === 'channels.say') {
-      const rate = mem.limiter.speech(this.#d.now())
-      if (rate !== 'ok') return { status: RES_STATUS.limit, bytes: errorBody('slow-down'), audit: `limit:speech`, target, final: false, ...(rate === 'close' ? { closeSession: true as const } : {}) }
-    }
     // A speech's files: the ones uploaded under its own actId, whole, of this channel; tetherd gets their paths (never the
     // device's words) and copies them as it does the app's. Missing or not whole: `0x06 unknown-file`, nothing sent.
     let act: string | undefined
@@ -1803,7 +1909,7 @@ export class House {
 
   /**
    * A write in flight (./writes.ts), as the device sees it: answered by the deadline; its real outcome kept for the actId
-   * whenever it comes (a repeat waits for it meanwhile, #pendingAct), so a resend after reconnecting never acts twice. Past
+   * whenever it comes (a repeat waits for it meanwhile, #answerOutcome), so a resend after reconnecting never acts twice. Past
    * the deadline the act may still happen: its real outcome gets its own audit line when it comes (RR4 B-3, M-10).
    */
   async #flown(mem: DeviceMem, req: Req, flight: WriteFlight, outcome: (o: WriteOutcome) => Served): Promise<Served> {
@@ -2145,21 +2251,6 @@ export class House {
     } catch { return [] }
   }
 
-  /**
-   * The outcome of a write of this device still waiting for tetherd under the same actId, within one write's deadline; past
-   * it, `timeout` again (the act is NOT run a second time). Undefined when no write of that actId is waiting.
-   */
-  async #pendingAct(mem: DeviceMem, actId: Bytes, op: number, waitMs?: number): Promise<DoneAct | undefined> {
-    const waiting = mem.pending.get(toHex(actId))
-    if (!waiting) return undefined
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const late = new Promise<undefined>((r) => { timer = setTimeout(() => r(undefined), waitMs ?? this.#d.writeTimeoutMs ?? PIPE_WRITE_TIMEOUT_MS) })
-    try {
-      const done = await Promise.race([waiting, late])
-      return done ?? { op, status: RES_STATUS.failed, body: errorBody('timeout') }
-    } finally { clearTimeout(timer) }
-  }
-
   #presenceBody(s: SessionRoute): { presence: Presence; elevUntil: number } {
     const p = this.#sessionPresence(s, this.#d.now())
     return { presence: p.presence, elevUntil: p.elevUntilS }
@@ -2194,9 +2285,9 @@ export class House {
   }
 
   /** `uv.assert` with the proof in the envelope: unlocks, or opens the elevation window (which also renews the unlock). */
-  async #uvAssert(s: SessionRoute, line: OpLine, req: Req): Promise<Served> {
+  async #uvAssert(s: SessionRoute, line: OpLine, req: Req, asked: Asked): Promise<Served> {
     if (!req.uvProof) return { status: RES_STATUS.badRequest, bytes: errorBody('bad-request') }
-    const v = await this.#checkProof(s, line, req)
+    const v = await this.#checkProof(s, line, req, asked)
     if (!v.ok) return { status: v.status, bytes: v.error ? errorBody(v.error) : emptyBody(), audit: v.audit }
     const p = this.#memOf(s.deviceId).presence
     const nowMs = this.#d.now()
@@ -2206,10 +2297,10 @@ export class House {
   }
 
   /** The challenge the proof of `req` must answer, or undefined when it fits no live pending one: another counter, purpose or op. */
-  async #expected(s: SessionRoute, line: OpLine, req: Req, pending: PendingChallenge | undefined, nowMs: number): Promise<Bytes | undefined> {
+  async #expected(s: SessionRoute, line: OpLine, req: Req, { atMs, locks, challenge: pending }: Asked): Promise<Bytes | undefined> {
     const isAct = line.presence === 'per-act'
-    if (!pending || !challengeLive(pending, nowMs) || pending.uvCtr !== req.uvProof!.uvCtr) return undefined
-    if (isAct ? pending.purpose !== 'act' || pending.op !== req.op : pending.purpose === 'act') return undefined
+    if (!pending || !challengeLive(pending, atMs) || pending.uvCtr !== req.uvProof!.uvCtr) return undefined
+    if (isAct ? pending.purpose !== 'act' || pending.op !== req.op || locks !== this.#memOf(s.deviceId).locks : pending.purpose === 'act') return undefined
     const ctx: PresenceContext = isAct
       ? { purpose: 'act', op: req.op, actId: req.actId!, body: req.body }
       : this.#context(s, pending.purpose as 'unlock' | 'elevate')
@@ -2217,26 +2308,24 @@ export class House {
   }
 
   /**
-   * Verifies the proof of `req` against the pending challenge of the session, which is taken here whatever follows (one
-   * use). Inside the device's lane: the stored counter is compared and the new one written before the next proof of the
+   * Verifies the proof of `req` against the challenge taken from the session as it arrived (`asked`), whose life counts to
+   * then. Inside the device's lane: the stored counter is compared and the new one written before the next proof of the
    * same device is looked at. A refusal by the counter has its own line and does not count toward the wait, nor does a lock's
    * proof with no live challenge to answer (a slow network): it tests nothing. A code with none counts, or it would be free.
    */
-  async #checkProof(s: SessionRoute, line: OpLine, req: Req): Promise<ProofVerdict> {
-    const pending = s.uvPending
-    s.uvPending = undefined
+  async #checkProof(s: SessionRoute, line: OpLine, req: Req, asked: Asked): Promise<ProofVerdict> {
     const proof = req.uvProof!
     const mem = this.#memOf(s.deviceId)
     return mem.presence.serial(async (): Promise<ProofVerdict> => {
       const nowMs = this.#d.now()
       if (isCodeProof(proof)) {
-        const challenge = await this.#expected(s, line, req, pending, nowMs)
+        const challenge = await this.#expected(s, line, req, asked)
         const v = await this.#codes.check({
           deviceId: s.deviceId, presence: mem.presence, challenge, answer: proof.signature,
           allowed: () => !this.#deviceShut(s.deviceId) && this.#ways(s.deviceId).includes('code'),
         })
         if (!v.ok && v.lockout) this.#lockedOut(s, line)
-        return v.ok ? { ok: true, purpose: pending!.purpose, by: 'code' } : v
+        return v.ok ? { ok: true, purpose: asked.challenge!.purpose, by: 'code' } : v
       }
       const cred = this.#credential(s.deviceId)
       if (!cred) {
@@ -2247,7 +2336,7 @@ export class House {
       // The relying party stored with the credential, which usableCredential found equal to the remote's current one.
       const rp: RelyingParty = { origin: cred.origin!, rpId: cred.rpId! }
       if (mem.presence.waitUntil('lock', nowMs)) return { ok: false, status: RES_STATUS.limit, audit: 'refused:locked-out' }
-      const challenge = await this.#expected(s, line, req, pending, nowMs)
+      const challenge = await this.#expected(s, line, req, asked)
       if (!challenge) return { ok: false, status: RES_STATUS.presenceRequired, audit: 'refused:challenge' }
       const v = await verifyAssertion({ rp, challenge, proof, credential: { publicKey: fromHex(cred.publicKey), signCount: cred.signCount } })
       if (v.ok) {
@@ -2261,7 +2350,7 @@ export class House {
         if (!this.#credential(s.deviceId)) return { ok: false, status: RES_STATUS.presenceRequired, audit: 'refused:lock-off' }
         mem.presence.accepted()
         this.#codes.cleared(s.deviceId)
-        return { ok: true, purpose: pending!.purpose, by: 'lock' }
+        return { ok: true, purpose: asked.challenge!.purpose, by: 'lock' }
       }
       if (v.reason === 'sign-count') {
         this.#audit('uv.sign-count', 'refused', s.deviceId, line.name)
@@ -2312,16 +2401,6 @@ export class House {
       if (now) now.credential = credential
       return { status: RES_STATUS.ok, bytes: resultBody('uv.register', this.#presenceBody(s)) }
     })
-  }
-
-  /**
-   * The device went over its rate (src/remoted/limits.ts): the request is answered `limit` and leaves a line naming the
-   * operation; a device that insists (`close`) loses the session with CLOSE(0x07). Its counters outlive the session.
-   */
-  async #overRate(s: SessionRoute, req: Req, kind: 'req' | 'gesture' | 'file' | 'typing', verdict: 'limit' | 'close'): Promise<void> {
-    this.#audit(`limit.${kind}`, verdict, s.deviceId, opByCode(req.op)?.name)
-    if (verdict === 'limit') return this.#send(s, req.reqId, RES_STATUS.limit, kind === 'file' || kind === 'typing' ? errorBody('slow-down') : emptyBody())
-    this.#sessionEffects(s, await s.session.close(CLOSE.limit, this.#d.now()))
   }
 
   /**
@@ -2400,25 +2479,28 @@ export class House {
 
   // ---- time --------------------------------------------------------------------------------------------------
 
-  async tick(): Promise<void> {
+  /**
+   * A session stays while its link lives (Session.tick): with no request it only loses the permission to act (./uv.ts
+   * DevicePresence). `lateMs`: how late the caller's timer ran, the sign of a busy event loop.
+   */
+  async tick(lateMs = 0): Promise<void> {
     const nowMs = this.#d.now()
-    const idleMs = this.#d.idleMs ?? IDLE_LOCK_MS
+    this.#queue.tick(nowMs, lateMs)
+    this.#askAcks()
+    if (this.#droppedReads > 0) { this.#d.log(`queue: ${this.#droppedReads} reads left with no answer (too old, or over the memory)`); this.#droppedReads = 0 }
     if (nowMs - this.#denyPrunedMs >= DENY_PRUNE_EVERY_MS || nowMs < this.#denyPrunedMs) this.#pruneDeny()
     this.#denySuperseded(nowMs)
     this.#flushDeny()
     const jobs: Promise<void>[] = []
     for (const r of [...this.#routes.values()]) {
       if (r.kind === 'admit') jobs.push(r.hs.tick(nowMs).then((fx) => this.#hsEffects(r, fx)))
-      else if (r.kind === 'session') {
-        if (nowMs - r.lastReqMs >= idleMs) jobs.push(r.session.close(CLOSE.idle, nowMs).then((fx) => this.#sessionEffects(r, fx)))
-        else jobs.push(r.session.tick(nowMs).then((fx) => this.#sessionEffects(r, fx)))
-      }
+      else if (r.kind === 'session') jobs.push(r.session.tick(nowMs).then((fx) => this.#sessionEffects(r, fx)))
     }
     if (this.#pairing && !this.#isOver(this.#pairing.view.state)) jobs.push(this.#pairing.p.tick(nowMs).then((fx) => this.#pairEffects(fx)))
     if (this.#d.files) jobs.push(this.#d.files.sweep(nowMs, this.#d.uploadIdleMs))
     // Backpressure (limits.ts `relaySoftBytes`): over the first step, the `*.changed` events stay in their feeds, coalesced,
     // and go with the last state at the first tick under it; the held terminal streams are resumed then too.
-    const congested = this.#pressure() !== PRESSURE.none
+    const congested = this.#congestedNow()
     if (this.#congested && !congested) this.#peek?.resume()
     this.#congested = congested
     if (!congested) this.#changes(nowMs, jobs)
@@ -2459,11 +2541,8 @@ export class House {
     return false
   }
 
-  /** The step of the relay's socket by its `bufferedAmount` (limits.ts `relaySoftBytes`, `relayHardBytes`). Read, never kept. */
-  #pressure(): Pressure {
-    const b = this.#d.buffered?.() ?? 0
-    return b >= this.#lim.relayHardBytes ? PRESSURE.hard : b >= this.#lim.relaySoftBytes ? PRESSURE.soft : PRESSURE.none
-  }
+  /** The relay's socket holds too much not sent yet (limits.ts `relaySoftBytes`), by its `bufferedAmount`. Read, never kept. */
+  #congestedNow(): boolean { return (this.#d.buffered?.() ?? 0) >= this.#lim.relaySoftBytes }
 
   /** The one place an EVT is encoded: its code from the event's line, its body from the event's projector. */
   #evt<K extends EvtName>(line: EvtLine & { name: K }, src: EventSource<K>): Bytes {

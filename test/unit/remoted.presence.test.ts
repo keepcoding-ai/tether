@@ -30,7 +30,7 @@ describe('presence in the portal', () => {
   before(async () => {
     bench = await startHouseBench({
       origin: ORIGIN, askDelayMs: 30,
-      limits: { reqPerDevicePerMin: 10_000, gesturesPerDevicePerMin: 10_000, hsPerTicketPerMin: 1_000 },
+      limits: { hsPerTicketPerMin: 1_000 },
     })
     auth = await SoftAuthenticator.make()
     id = toHex(bench.device.result!.deviceId)
@@ -218,7 +218,7 @@ describe('idle by background reads (fio-spec 9.2 test 56)', () => {
   before(async () => {
     bench = await startHouseBench({
       origin: ORIGIN, now: () => Date.now() + offsetMs,
-      limits: { reqPerDevicePerMin: 10_000, gesturesPerDevicePerMin: 10_000, hsPerTicketPerMin: 1_000 },
+      limits: { hsPerTicketPerMin: 1_000 },
     })
   })
   after(async () => { await bench?.stop() })
@@ -261,7 +261,7 @@ describe('a credential keeps its relying party; another origin of the PWA voids 
   let id: string
   const OTHER = 'https://other.example'
   before(async () => {
-    bench = await startHouseBench({ origin: ORIGIN, limits: { reqPerDevicePerMin: 10_000, gesturesPerDevicePerMin: 10_000, hsPerTicketPerMin: 1_000 } })
+    bench = await startHouseBench({ origin: ORIGIN, limits: { hsPerTicketPerMin: 1_000 } })
     auth = await SoftAuthenticator.make()
     id = toHex(bench.device.result!.deviceId)
     const fresh = bench.fresh

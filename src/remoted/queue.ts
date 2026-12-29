@@ -90,7 +90,7 @@ const ACK_ASK_BYTES = NET_WINDOW_BYTES / 2
 const ANSWER_BYTES = 32 * 1024
 const CHUNK_ANSWER_BYTES = 224 * 1024
 const CHUNK_OPS: ReadonlySet<string> = new Set(['channels.file', 'peek.browser.shot', 'peek.browser.part'])
-/** What one waiting item, and one more waiter on it, cost besides the body. */
+/** What one waiting item, and one more waiter on it, cost besides their bodies. */
 export const ITEM_OVERHEAD = 512
 const WAITER_OVERHEAD = 128
 /** A tick of the caller this late means the event loop is behind. */
@@ -161,7 +161,9 @@ interface Item<T> {
 /** What waits of one op of one session, in one class. */
 interface Bucket<T> { own: Own<T>; pair: Pair; lane: PacedLane; cls: QueueClass; key: string; read: boolean; answer: number; items: Set<Item<T>> }
 interface Pair { op: string; queued: number; running: number; lastStart: number }
-interface Own<T> { owner: object; dev: Device<T>; buckets: Map<string, Bucket<T>>; shares: Map<string, Item<T>>; items: Set<Item<T>>; running: number; answers: number }
+interface Own<T> { owner: object; dev: Device<T>; buckets: Map<string, Bucket<T>>; shares: Map<string, Item<T>>; items: Set<Item<T>>; running: number; answers: number; echoes: Echo<T>[]; echoing: boolean }
+/** The answer of a read, for one that joined it: each is a whole copy on the wire. Its body is not kept. */
+interface Echo<T> { req: Pick<QueueRequest<T>, 'done'>; o: Outcome<T>; at: number; cls: QueueClass; answer: number }
 interface Device<T> {
   id: string
   cost: number
@@ -175,6 +177,8 @@ interface LaneState<T> { running: number; notActs: number; low: number; turn: nu
 interface Net { unconfirmed: number; asking: boolean; mark?: { bytes: number; upTo: number } }
 
 const byClass = <V>(of: () => V): Record<QueueClass, V> => ({ 0: of(), 1: of(), 2: of(), 3: of() })
+const waiterCost = <T>(w: Waiter<T>): number => WAITER_OVERHEAD + w.req.bytes
+const answerOf = (op: string): number => (CHUNK_OPS.has(op) ? CHUNK_ANSWER_BYTES : ANSWER_BYTES)
 const first = <V>(s: ReadonlySet<V>): V | undefined => { for (const v of s) return v; return undefined }
 
 export class RequestQueue<T> {
@@ -250,12 +254,12 @@ export class RequestQueue<T> {
 
   #join(item: Item<T>, w: Waiter<T>, cls: QueueClass): Enqueued {
     item.waiters.push(w)
-    if (item.dev) this.#charge(item, WAITER_OVERHEAD)
+    if (item.dev) this.#charge(item, waiterCost(w))
     if (item.running) {
       // Nothing of a running item can be dropped: over the ceiling, this one waiter is what does not fit.
       if (!item.dev || this.#fit(item.dev)) return 'joined'
       item.waiters.pop()
-      this.#charge(item, -WAITER_OVERHEAD)
+      this.#charge(item, -waiterCost(w))
       this.#tidy(w.own)
       return 'full'
     }
@@ -266,7 +270,7 @@ export class RequestQueue<T> {
     if (!item.bucket) return 'dropped'
     if (fits) { this.#pump(); return item.bucket || item.running ? 'joined' : 'dropped' }
     item.waiters.pop()
-    this.#charge(item, -WAITER_OVERHEAD)
+    this.#charge(item, -waiterCost(w))
     if (!item.waiters.some((x) => x.own === w.own)) w.own.items.delete(item)
     this.#tidy(w.own)
     return 'full'
@@ -278,6 +282,7 @@ export class RequestQueue<T> {
     this.#nets.delete(owner)
     const own = this.#owns.get(owner)
     if (!own) return
+    for (const e of own.echoes.splice(0)) this.#tell(e.req, { t: 'dropped', why: 'ended' })
     for (const item of [...own.items]) {
       // A `done` called here may have changed what comes next.
       if (!item.bucket) continue
@@ -294,6 +299,7 @@ export class RequestQueue<T> {
   tick(nowMs: number, lateMs = 0): void {
     if (lateMs >= LAG_MS) this.#shrink()
     this.#expire(nowMs)
+    for (const own of [...this.#owns.values()]) this.#echo(own)
     this.#pump()
   }
 
@@ -334,6 +340,8 @@ export class RequestQueue<T> {
     net.unconfirmed -= net.mark.bytes
     delete net.mark
     if (net.unconfirmed <= 0) this.#nets.delete(owner)
+    const own = this.#owns.get(owner)
+    if (own) this.#echo(own)
     this.#pump()
   }
 
@@ -348,14 +356,14 @@ export class RequestQueue<T> {
       this.#devices.set(req.device, dev)
     }
     dev.owns++
-    own = { owner: req.owner, dev, buckets: new Map(), shares: new Map(), items: new Set(), running: 0, answers: 0 }
+    own = { owner: req.owner, dev, buckets: new Map(), shares: new Map(), items: new Set(), running: 0, answers: 0, echoes: [], echoing: false }
     this.#owns.set(req.owner, own)
     return own
   }
 
   /** Forgets a session, and its device, that holds nothing. */
   #tidy(own: Own<T>): void {
-    if (own.items.size > 0 || own.running > 0 || this.#owns.get(own.owner) !== own) return
+    if (own.items.size > 0 || own.running > 0 || own.echoes.length > 0 || own.echoing || this.#owns.get(own.owner) !== own) return
     this.#owns.delete(own.owner)
     if (--own.dev.owns === 0) this.#devices.delete(own.dev.id)
   }
@@ -368,7 +376,7 @@ export class RequestQueue<T> {
     if (!b) {
       let pair = own.dev.pairs.get(line.name)
       if (!pair) own.dev.pairs.set(line.name, pair = { op: line.name, queued: 0, running: 0, lastStart: 0 })
-      b = { own, pair, lane: item.lane as PacedLane, cls: item.cls, key, read: !line.mutates, answer: CHUNK_OPS.has(line.name) ? CHUNK_ANSWER_BYTES : ANSWER_BYTES, items: new Set() }
+      b = { own, pair, lane: item.lane as PacedLane, cls: item.cls, key, read: !line.mutates, answer: answerOf(line.name), items: new Set() }
       own.buckets.set(key, b)
       lane.ready[item.cls].add(b)
     }
@@ -428,7 +436,7 @@ export class RequestQueue<T> {
     for (const w of item.waiters) this.#tell(w.req, { t: 'dropped', why })
   }
 
-  #tell(req: QueueRequest<T>, o: Outcome<T>): void | Promise<void> {
+  #tell(req: Pick<QueueRequest<T>, 'done'>, o: Outcome<T>): void | Promise<void> {
     // A caller's fault must not cost the others their slot.
     try {
       const leaving = req.done(o)
@@ -453,6 +461,13 @@ export class RequestQueue<T> {
   }
 
   #expire(nowMs: number): void {
+    for (const own of [...this.#owns.values()]) {
+      const old = own.echoes.filter((e) => nowMs - e.at >= READ_EXPIRY_MS)
+      if (old.length === 0) continue
+      own.echoes = own.echoes.filter((e) => nowMs - e.at < READ_EXPIRY_MS)
+      for (const e of old) this.#tell(e.req, { t: 'dropped', why: 'expired' })
+      this.#tidy(own)
+    }
     for (const dev of [...this.#devices.values()]) {
       for (const cls of DROPPED_FIRST) {
         for (let i = first(dev.loose[cls]); i && nowMs - i.waiters[0]!.at >= READ_EXPIRY_MS; i = first(dev.loose[cls])) this.#age(i, nowMs)
@@ -472,7 +487,8 @@ export class RequestQueue<T> {
   /** Some of an item's waiters go and it stays, for the others: in the place of the first of them, by its own age. */
   #leave(item: Item<T>, gone: Waiter<T>[], kept: Waiter<T>[], why: DropWhy): void {
     this.#unplace(item)
-    this.#charge(item, -WAITER_OVERHEAD * gone.length)
+    // What stays pays for one item and for each more on it, whoever came first.
+    this.#charge(item, kept[0]!.req.bytes + ITEM_OVERHEAD + kept.slice(1).reduce((n, w) => n + waiterCost(w), 0) - item.cost)
     item.waiters = kept
     for (const w of gone) if (!kept.some((k) => k.own === w.own)) w.own.items.delete(item)
     this.#place(item, kept[0]!.own)
@@ -541,7 +557,7 @@ export class RequestQueue<T> {
   #pick(lane: PacedLane, ready: ReadonlySet<Bucket<T>>, perOp: number): Bucket<T> | undefined {
     let best: Bucket<T> | undefined
     for (const b of ready) {
-      if (b.pair.running >= perOp || (b.read && this.#held(b))) continue
+      if (b.pair.running >= perOp || (b.read && this.#held(b.own, b.answer))) continue
       if (!best || this.#before(lane, b, best)) best = b
     }
     return best
@@ -553,9 +569,29 @@ export class RequestQueue<T> {
   }
 
   /** The session has all it may have on its way: what was not confirmed, and what its running reads will add. */
-  #held(b: Bucket<T>): boolean {
-    const out = (this.#nets.get(b.own.owner)?.unconfirmed ?? 0) + b.own.answers
-    return out > 0 && out + b.answer > NET_WINDOW_BYTES
+  #held(own: Own<T>, answer: number): boolean {
+    const out = (this.#nets.get(own.owner)?.unconfirmed ?? 0) + own.answers
+    return out > 0 && out + answer > NET_WINDOW_BYTES
+  }
+
+  /** The answers of the joined reads leave one after the other, within the network window: together they would be a burst no window saw. */
+  #echo(own: Own<T>): void {
+    while (!own.echoing) {
+      const e = own.echoes[0]
+      if (!e || this.#held(own, e.answer) || (e.cls > CLASS.attention && this.#o.congested?.())) break
+      own.echoes.shift()
+      const leaving = this.#tell(e.req, e.o)
+      if (!leaving) continue
+      own.echoing = true
+      own.answers += e.answer
+      void leaving.then(() => {
+        own.echoing = false
+        own.answers -= e.answer
+        this.#echo(own)
+        this.#pump()
+      })
+    }
+    this.#tidy(own)
   }
 
   #start(item: Item<T>, low: boolean): void {
@@ -593,7 +629,16 @@ export class RequestQueue<T> {
       this.#forgetAct(item)
       if (item.dev) this.#charge(item, -item.cost)
       if (item.lane === 'read') this.#measure(item.waiters[0]!.req.line.name, this.#o.now() - item.startedMs)
-      const leaving = item.waiters.map((w, i) => this.#tell(w.req, of(i > 0))).filter((p) => p !== undefined)
+      const leaving: Promise<void>[] = []
+      for (const [i, w] of item.waiters.entries()) {
+        if (i > 0 && item.lane === 'read') {
+          w.own.echoes.push({ req: { done: w.req.done }, o: of(true), at: w.at, cls: item.cls, answer: answerOf(w.req.line.name) })
+          continue
+        }
+        const p = this.#tell(w.req, of(i > 0))
+        if (p) leaving.push(p)
+      }
+      for (const own of new Set(item.waiters.map((w) => w.own))) this.#echo(own)
       if (leaving.length === 0) release()
       else void Promise.all(leaving).then(release)
     }

@@ -265,7 +265,6 @@ describe('the three file lines through a real House', () => {
     }
     hb = await startHouseBench({
       origin: ORIGIN, reads: pipeReads(reads), writes: pipeWrites(writes), files: new PortalFiles({ home, now: Date.now, log: () => {} }),
-      limits: { reqPerDevicePerMin: 10_000, gesturesPerDevicePerMin: 10_000, fileChunksPerDevicePerMin: 12, strikesMax: 50 },
     })
     await registerAndUnlock(hb.fresh, hb.device.kD.pub)
     s = hb.fresh
@@ -316,14 +315,10 @@ describe('the three file lines through a real House', () => {
     assert.deepEqual(cancel, { status: RES_STATUS.ok, body: {} })
   })
 
-  test("a device's bytes of files a minute: past it `slow-down`, and the other requests are not counted there", async () => {
-    let refused = 0
-    for (let i = 0; i < 12; i++) {
-      const r = await s.request(OP.file, { channel: 'c_1', seq: 41, file: 0, offset: 0 })
-      if (r.status === RES_STATUS.limit) { refused++; assert.deepEqual(r.body, { error: 'slow-down' }) }
-    }
-    assert.ok(refused >= 2, `refused ${refused}`)
-    assert.equal((await s.request(0x0001)).status, RES_STATUS.ok, 'session.info still goes')
+  test("a device's chunks have no ceiling a minute: a burst of them is all answered", async () => {
+    const got = await Promise.all(Array.from({ length: 200 }, () => s.request(OP.file, { channel: 'c_1', seq: 41, file: 0, offset: 0 })))
+    assert.ok(got.every((r) => r.status === RES_STATUS.ok), JSON.stringify(got.find((r) => r.status !== RES_STATUS.ok)))
+    assert.equal((await s.request(0x0001)).status, RES_STATUS.ok, 'the session is there')
   })
 })
 
@@ -344,7 +339,6 @@ describe('RR4 B-4: a revocation shuts the door before the sessions are down', ()
     const writes: ExtRequestFn = async (b) => { said.push(structuredClone(b.args)); return { result: { line: { seq: 40 } } } }
     hb = await startHouseBench({
       origin: ORIGIN, reads: pipeReads(async () => ({ result: { lines: [] } })), writes: pipeWrites(writes), files: new PortalFiles({ home, now: Date.now, log: () => {} }),
-      limits: { reqPerDevicePerMin: 10_000, gesturesPerDevicePerMin: 10_000, fileChunksPerDevicePerMin: 1_000, strikesMax: 50 },
     })
     await registerAndUnlock(hb.fresh, hb.device.kD.pub)
   })

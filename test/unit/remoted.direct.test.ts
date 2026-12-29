@@ -210,7 +210,7 @@ describe('the Direto through a real House', () => {
     t.answers['direct.answer'] = () => ({ ok: false, reason: 'no-request' })
     bench = await startHouseBench({
       origin: ORIGIN, directRequest: t.request, reads: pipeReads(t.request), writes: pipeWrites(t.request),
-      limits: { reqPerDevicePerMin: 10_000, gesturesPerDevicePerMin: 10_000, hsPerTicketPerMin: 1_000 },
+      limits: { hsPerTicketPerMin: 1_000 },
     })
     allScopes.push(...bench.registry.get(deviceId())!.scopes)
     auth = await registerAndUnlock(bench.fresh, bench.device.kD.pub)

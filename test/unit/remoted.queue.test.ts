@@ -395,6 +395,45 @@ describe('the pace', () => {
     b.empty()
   })
 
+  test('the answers of joined reads leave within the window too, one after the other, and what nobody waits for any more goes', async () => {
+    const page = 64 * 1024
+    const b = bench()
+    let sent = 0
+    const gone: string[] = []
+    const ask = (): Enqueued => b.q.enqueue({
+      line: line('channels.page'), owner: owner1, device: 'd1', bytes: 10, share: 'same', serve: () => 'page',
+      done: async (o) => { if (o.t === 'dropped') { gone.push(o.why); return } await settle(); sent++; b.q.sent(owner1, page) },
+    })
+    b.q.sent(owner1, NET_WINDOW_BYTES)
+    for (let i = 0; i < 200; i++) ask()
+    b.q.asked(owner1, 1); b.q.acked(owner1)
+    for (let i = 0; i < 60; i++) await settle()
+    assert.ok(sent >= 2 && sent * page <= NET_WINDOW_BYTES + page, `${sent} pages on the way`)
+    assert.equal(b.ask('issues.read', 'other'), 'queued', 'the window is the session\'s')
+    const before = sent
+    b.q.asked(owner1, 2); b.q.acked(owner1)
+    for (let i = 0; i < 60; i++) await settle()
+    assert.ok(sent > before, 'confirmed, more of them go')
+    b.now += READ_EXPIRY_MS
+    b.q.tick(b.now)
+    assert.equal(sent + gone.length, 200)
+    assert.ok(gone.every((w) => w === 'expired'))
+    b.q.endSession(owner1)
+    await b.drain()
+    await settle()
+    b.empty()
+  })
+
+  test('the body of one that joins is charged too', () => {
+    const b = bench({ congested: () => true })
+    b.ask('channels.page', 'a', { share: 'k', bytes: 1_000 })
+    const one = b.q.stats().bytes
+    b.ask('channels.page', 'b', { share: 'k', bytes: 1_000 })
+    assert.ok(b.q.stats().bytes >= one + 1_000)
+    b.q.endSession(owner1)
+    b.empty()
+  })
+
   test('reads started together count before their answers are sent', () => {
     const b = bench()
     for (let i = 0; i < 6; i++) b.ask('channels.file', `chunk${i}`)

@@ -14,7 +14,7 @@ import { startHouseBench, type HouseBench } from './remoted.house-bench.ts'
 import { until, type DeviceReply, type DeviceSession, type TestDevice } from './remoted.helpers.ts'
 
 const OP = { info: 0x0001, challenge: 0x0003, assert: 0x0004, lock: 0x0007, ways: OP_CODES['uv.ways'], list: 0x0100, revoke: 0x0601 }
-const FREE = { reqPerDevicePerMin: 10_000, gesturesPerDevicePerMin: 10_000, hsPerTicketPerMin: 1_000 }
+const FREE = { hsPerTicketPerMin: 1_000 }
 const PC = 'Navegador (Windows)'
 
 class Phone {
