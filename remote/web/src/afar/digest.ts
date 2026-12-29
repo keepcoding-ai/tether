@@ -48,10 +48,16 @@ export function houseDigest(wire: AfarWire): HouseDigest {
   const fill = async (mine: number): Promise<void> => {
     do {
       again = false
-      const got = await wire.call('digest.read', view.ask()) as DigestAnswer
+      let got = await wire.call('digest.read', view.ask()) as DigestAnswer
       if (mine !== life) return
       again = view.answer(got)
       tellAgents()
+      if (got.rooms && 'late' in got.rooms) {
+        // The agents did not wait for the channels; asked alone, these are answered as soon as the house has them.
+        got = await wire.call('digest.read', { rooms: view.rooms.mark ?? '' }) as DigestAnswer
+        if (mine !== life) return
+        again = view.answer(got) || again
+      }
       if (!got.rooms) { state = 'no'; continue }
       if ('late' in got.rooms) { state = 'late'; continue }
       // Those that call the person came first; the screen counts the others too.

@@ -250,7 +250,9 @@ export function digestFamily(h: AfarHouse, o: { waitMs?: number } = {}): AfarFam
       const every = DIGEST_PARTS.every((p) => body[p] === undefined)
       const wants = (p: DigestPartName): boolean => every || body[p] !== undefined
       const channels = wants('rooms') && scopes.includes('channels') && marks !== undefined
-      await inTime(readAsks(), channels ? readRooms() : undefined)
+      // Asked alone, the channels hold nobody back: the answer comes when they do (tetherd's own time for a read ends it).
+      if (channels && !wants('agents') && !wants('desks')) await readRooms()
+      else await inTime(readAsks(), channels ? readRooms() : undefined)
       lookAtSlots()
       const src: Partial<Record<DigestPartName | 'queues', unknown>> = h.queues ? { queues: true } : {}
       for (const p of ['agents', 'desks'] as const) if (wants(p)) src[p] = parts[p].read(body[p])

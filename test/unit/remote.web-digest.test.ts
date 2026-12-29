@@ -2,7 +2,8 @@
 // network between. Proved here:
 // - the marks of every channel and the bell cost one request at first and one after a cut, and no request for each channel;
 // - what changes comes by the event; a channel with a reaction or a poll since is asked about to the house;
-// - a house of before is asked as it was, and one late with the channels leaves what the screen has and says when they come.
+// - a house of before is asked as it was; one slow with the channels does not hold back who needs the person, and one that fails to
+//   give them leaves what the screen has and says when they come.
 import assert from 'node:assert/strict'
 import { beforeEach, describe, test } from 'node:test'
 import type { Reply, SlotState } from '../../src/daemon/protocol.ts'
@@ -24,16 +25,16 @@ type Row = Record<string, unknown> & { channel: string }
 let slots: Map<string, SlotState>, marks: Map<string, Row>
 let house: AfarFamily, api: AfarApi, session: AfarSession
 let wire: string[], follows: Set<AfarEvtName>, old: boolean, now: number
-let gate: Promise<void> | undefined
+let gate: Promise<void> | undefined, broken: boolean
 const events: Record<string, any>[] = []
 
 beforeEach(() => {
   slots = new Map(['s1', 's2', 's3'].map((id) => [id, { slotId: id, kind: 'claude', cwd: 'C:\\x', status: 'running', name: `Agente ${id}`, idleSince: AT, ...(id === 's1' ? { attention: 'waiting' } : {}) } as unknown as SlotState]))
   marks = new Map(Array.from({ length: N }, (_, i) => [`c${i}`, { channel: `c${i}`, name: `canal ${i}`, unread: i % 2, toMe: i === 7 ? 1 : 0, asks: 0, owed: 0, seen: 3, ...(i === 7 ? { firstCall: { why: 'to-you', text: 'ana: pode?' } } : {}) }]))
-  wire = []; follows = new Set(); old = false; gate = undefined; now = Date.now(); events.length = 0
+  wire = []; follows = new Set(); old = false; gate = undefined; broken = false; now = Date.now(); events.length = 0
   house = afarFamilies({
     acts: pipeActs(async () => ({})), slots: () => slots.values(), extensions: [], home: undefined, now: () => now, log: () => {},
-    reads: { async read(op: string) { if (op !== 'digest.read') return {}; await gate; return { channels: [...marks.values()].map((r) => ({ ...r })) } } } as PipeReads,
+    reads: { async read(op: string) { if (op !== 'digest.read') return {}; await gate; if (broken) throw new Error('tetherd is slow'); return { channels: [...marks.values()].map((r) => ({ ...r })) } } } as PipeReads,
   })
   session = {
     ended: undefined, sessionId: new Uint8Array(16) as AfarSession['sessionId'],
@@ -125,15 +126,26 @@ describe('the digest under window.tether', () => {
     assert.equal((await ext('marks')).channels.length, N, 'the PC was updated meanwhile')
   })
 
-  test('late with the channels: the marks are not answered, so the screen keeps its own; they come, and the view is told to ask', async () => {
+  test('slow with the channels: who needs the person comes without them, and they as soon as the house has them, with no event', async () => {
     let open!: () => void
     gate = new Promise((r) => { open = r })
+    api.up(session)
+    const asked = ext('marks')
+    await new Promise((r) => setTimeout(r, 1_100))
+    assert.deepEqual((await api.tether.attentionGet()).items.map((i) => i.slotId), ['s1'])
+    open()
+    assert.equal((await asked).channels[7].toMe, 1)
+    assert.ok(reads().filter((w) => w === 'digest.read').length <= 5, reads().join())
+  })
+
+  test('the channels fail: the marks are not answered, so the screen keeps its own; they come, and the view is told to ask', async () => {
+    broken = true
     api.up(session)
     await ext('list')
     const r = await api.tether.request({ t: 'ext-request', ext: 'channels', name: 'marks', args: {} } as never) as Reply
     assert.equal(r.t, 'error')
     assert.equal(events.length, 0)
-    open()
+    broken = false
     await tick()
     await new Promise((r2) => setTimeout(r2, 20))
     assert.deepEqual(events.map((e) => [e.name, e.payload.channel?.id]), [['channel', 'c0']])
