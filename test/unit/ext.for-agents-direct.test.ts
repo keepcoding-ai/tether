@@ -376,11 +376,26 @@ describe('the Direto service', () => {
         assert.deepEqual(await s.send(SLOT, 'sim', [], true), { ok: false, reason: 'left-at-pc' }, `${now.state} after the text`)
         assert.deepEqual(typed(), ['sim'], 'no Enter, and no key to clear the box')
       }
+      // An unknown screen that is only the box grown with this very text takes the Enter; before the text it is asked of nobody.
+      const asked: string[] = []
+      fake.holds = async (_ctx, text) => { asked.push(text); return text === 'um\ndois' }
+      seen = { state: 'unknown' }
+      after = undefined
+      assert.deepEqual(await s.send(SLOT, 'um\ndois', [], true), { ok: false, reason: 'waits-at-pc' })
+      assert.deepEqual([asked, typed()], [[], []])
+      for (const [text, now, ok] of [['um\ndois', { state: 'unknown' }, true], ['outro', { state: 'unknown' }, false], ['um\ndois', card, false]] as [string, Detected, boolean][]) {
+        seen = { state: 'idle' }
+        after = now
+        assert.equal((await s.send(SLOT, text, [], true)).ok, ok, `${text} ${now.state}`)
+        assert.deepEqual(typed(), ok ? [text, '\r'] : [text])
+      }
+      assert.deepEqual(asked, ['um\ndois', 'outro'], 'never of a card')
       after = undefined
       seen = { state: 'busy' }
       assert.equal((await s.send(SLOT, 'sim', [], true)).ok, true)
       assert.deepEqual(typed(), ['sim', '\r'])
     } finally {
+      delete fake.holds
       s.dispose()
     }
   })

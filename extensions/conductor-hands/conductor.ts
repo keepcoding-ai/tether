@@ -6,7 +6,8 @@
 // The last answer is not read: the Hands' sessions live on the server (src/agents/hands.ts), there is no local session file.
 import { ConductError, type Conductor, type ConductorContext, type ConductorTarget, type Detected, type Proven } from '../for-agents/conductor-api.ts'
 import { untilPrompt, type OpeningEnd, type OpeningWatch } from '../for-agents/opening.ts'
-import { readHandsScreen, type CardSeen, type ParsedOption, type Seen } from './screen.ts'
+import { boxHolds } from '../conductor-soul/screen.ts'
+import { BANNER_TOP, readHandsScreen, type CardSeen, type ParsedOption, type Seen } from './screen.ts'
 
 export const HANDS_CONDUCTOR_ID = 'hands'
 
@@ -140,5 +141,10 @@ export const handsConductor: Conductor = {
     const seen = await seeScreen(ctx)
     if (seen.kind === 'permission' || seen.kind === 'question' || seen.kind === 'dialog') return { state: seen.kind, card: seen.card }
     return { state: seen.kind }
+  },
+
+  async holds(ctx: ConductorContext, text: string): Promise<boolean> {
+    const { screen } = await ctx.screen()
+    return readHandsScreen(screen).kind === 'unknown' && boxHolds(screen, text, BANNER_TOP)
   },
 }

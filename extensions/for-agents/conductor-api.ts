@@ -217,6 +217,11 @@ export interface Conductor {
    */
   reply?(ctx: ConductorContext, askId: string, answers: readonly AskedAnswer[]): Promise<Proven<void>>
   detect?(ctx: ConductorContext): Promise<Detected>
+  /**
+   * For a screen `detect` calls `unknown` only because the box grew with the text: whether the box holds exactly `text`, given to
+   * `send` and not entered yet, with nothing else asking. Any doubt is false.
+   */
+  holds?(ctx: ConductorContext, text: string): Promise<boolean>
   lastAnswer?(ctx: ConductorContext): Promise<Proven<LastAnswer> | undefined>
   read?(ctx: ConductorContext, opts: { part?: string; lines?: number; since?: number }): Promise<{ text: string; meta?: Record<string, unknown> }>
   verbs?: readonly ConductedVerb[]
