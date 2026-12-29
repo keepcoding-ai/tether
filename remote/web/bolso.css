@@ -71,7 +71,9 @@ html[data-view="home"], html[data-view="home"] body { background: var(--desk-bg)
   flex: none; display: inline-grid; place-items: center; width: 2.75rem; height: 2.75rem; border-radius: 50%;
   background: var(--bg-3); color: var(--fg); font-size: 1.125rem; font-weight: 650; text-transform: uppercase;
 }
-.bl-av.direct { background: hsl(var(--bl-hue, 220) 46% 38%); color: #fff; }
+.bl-av.direct { position: relative; border-radius: .625rem; background: hsl(var(--bl-hue, 220) 46% 38%); color: #fff; }
+.bl-av .aid-seal { position: absolute; right: -.25rem; bottom: -.25rem; display: grid; place-items: center; width: 1.125rem; height: 1.125rem; border-radius: 50%; background: var(--bg-2); color: var(--fg); }
+.bl-av .aid-seal svg { width: .75rem; height: .75rem; }
 .bl-av.room { color: var(--bl-dim); }
 .bl-av.item { color: var(--accent); font-size: 1.375rem; }
 .bl-rn { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: .0625rem; }

@@ -219,7 +219,7 @@ function rowMark(it: Pick<ListItem<unknown>, 'engine' | 'emblem' | 'letter' | 'h
       emblem: it.emblem, ...(it.hue !== undefined ? { hue: it.hue } : {}),
     }), { compact: true })
   }
-  if (it.emblem) return identityMark(identityOf({ kind: '', name: it.letter ?? '', seed: '', emblem: it.emblem }), { compact: true })
+  if (it.emblem) return identityMark(identityOf({ kind: '', name: it.letter ?? '', seed: typeof it.value === 'string' ? it.value : '', emblem: it.emblem }), { compact: true })
   if (!it.letter) return undefined
   return letterSquare(it.letter.charAt(0), it.hue ?? 0)
 }

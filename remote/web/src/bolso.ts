@@ -18,7 +18,7 @@
 // Cost: the list is painted once per frame at most, row by row (a row is rebuilt only when what it says changed), and
 // not at all while the conversation covers it on the phone (it is marked stale and painted when it shows again). Nothing
 // ticks at rest.
-import { identityOf } from '../../../app/renderer/agent-identity.ts'
+import { engineSeal, identityOf } from '../../../app/renderer/agent-identity.ts'
 import { icon, ICON_NAMES, type IconName } from '../../../app/renderer/icons.ts'
 import { setSelectMenu } from '../../../app/renderer/select-button.ts'
 import { createChannelViews } from '../../../extensions/channels/renderer/channel-pane.ts'
@@ -362,8 +362,11 @@ export function mountBolso(root: HTMLElement, o: BolsoOptions): Bolso {
     const a = el('span', `bl-av ${row.kind}`)
     a.setAttribute('aria-hidden', 'true')
     if (row.kind === 'room') { a.textContent = '#'; return a }
-    const mark = identityOf({ kind: row.engine ?? '', name: row.name, seed: row.id }).mark
-    if (mark.type === 'letter') { a.textContent = mark.letter; a.style.setProperty('--bl-hue', String(mark.hue)) }
+    // A Direto is a pane, so an agent: a square with the letter and its engine's seal on the corner.
+    const ident = identityOf({ kind: row.engine ?? '', name: row.name, seed: row.id })
+    if (ident.mark.type === 'letter') { a.textContent = ident.mark.letter; a.style.setProperty('--bl-hue', String(ident.mark.hue)) }
+    a.dataset.engine = ident.kind
+    a.append(engineSeal(ident))
     return a
   }
 
@@ -583,7 +586,7 @@ export function mountBolso(root: HTMLElement, o: BolsoOptions): Bolso {
     }
     if (dtitle.textContent !== title) dtitle.textContent = title
     if (dsub.textContent !== sub) dsub.textContent = sub
-    const said = mark ? `${mark.className}|${mark.textContent}|${mark.style.getPropertyValue('--bl-hue')}|${d.thing?.kind ?? ''}` : ''
+    const said = mark ? `${mark.className}|${mark.dataset.engine ?? ''}|${mark.textContent}|${mark.style.getPropertyValue('--bl-hue')}|${d.thing?.kind ?? ''}` : ''
     if (d.from) set(main, 'trail', ''); else if (main.dataset.trail !== undefined) delete main.dataset.trail
     if (dmark.dataset.said !== said) { dmark.dataset.said = said; dmark.replaceChildren(...(mark ? [mark] : [])) }
   }
