@@ -7,6 +7,7 @@ import type { PauseBatch, PauseEntry } from '../../src/daemon/pause.ts'
 import {
   type Ask, endAgent, hastenLabel, hastenStop, interruptAgent, interruptSaid, LATE_STEP, NOT_CLOSED, offersStopNow, type ProgressFacts, REQUEST_SENT, SOFTENED, startStop, stopAllDialog, stopItems, stopProgress, withStopRow,
 } from '../../app/renderer/phone-stop-rules.ts'
+import { defaultChoice } from '../../app/renderer/dialog.ts'
 import { offeredAfar } from '../../app/renderer/afar-offer.ts'
 import { type FakeElement, loadView, page } from './support/channel-dom.ts'
 
@@ -159,9 +160,11 @@ describe('"Parar todos"', () => {
     }
   })
 
-  test('one question, with "Parar agora" destructive (Enter never takes one)', () => {
+  test('one question, with "Parar agora" first and the default', () => {
     assert.equal(stopAllDialog(3).title, 'Parar os 3 agentes que estão trabalhando?')
-    assert.deepEqual(stopAllDialog(3).choices.map(c => [c.id, c.tone]), [['now', 'destructive'], ['gently', 'neutral']])
+    assert.deepEqual(stopAllDialog(3).choices.map(c => [c.id, c.tone]), [['now', 'neutral'], ['gently', 'neutral']])
+    assert.equal(stopAllDialog(3).tone, 'danger')
+    assert.equal(defaultChoice(stopAllDialog(3)), 'now')
   })
 })
 

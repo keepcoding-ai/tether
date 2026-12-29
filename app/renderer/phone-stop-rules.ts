@@ -96,9 +96,10 @@ export function stopAllDialog(n: number): DialogSpec {
     situation: 'phone-stop-all', tone: 'danger', icon: 'stop-circle',
     title: n === 1 ? 'Parar o agente que está trabalhando?' : `Parar os ${n} agentes que estão trabalhando?`,
     choices: [
-      { id: 'now', icon: 'stop-circle', label: 'Parar agora', consequence: 'Interrompe cada um no meio do que faz. As conversas ficam, e dá para retomar.', tone: 'destructive' },
+      { id: 'now', icon: 'stop-circle', label: 'Parar agora', consequence: 'Interrompe cada um no meio do que faz. As conversas ficam, e dá para retomar.', tone: 'neutral' },
       { id: 'gently', icon: 'pause-circle', label: 'Pedir que parem', consequence: 'Cada um termina o passo e deixa uma nota. Quem não parar em 5 minutos é interrompido.', tone: 'neutral' },
     ],
+    defaultChoice: 'now', // neutral, not destructive: the work can be resumed
     cancelLabel: 'Cancelar',
   }
 }
