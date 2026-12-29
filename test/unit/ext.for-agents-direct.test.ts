@@ -307,6 +307,55 @@ describe('the Direto service', () => {
     }
   })
 
+  test('from afar no text falls on a question no conductor reads: the engine waits, or nobody can tell', async () => {
+    const plain: Conductor = { id: 'plainfake', match: (t) => (t.slot?.kind === 'plainfake' ? 1 : undefined), capabilities: [], send: fake.send! }
+    const registered = conductorRegistry.register(plain)
+    let attention: { idle: boolean; bel: boolean } | undefined = { idle: false, bel: false }
+    let onAwake = (): void => {}
+    const s = new DirectService({
+      ...api, agents: { get: () => (attention ? { attention } : undefined) }, slots: { ...(api as any).slots, awake: async () => { onAwake(); return slot } },
+    } as unknown as DirectApi, { emit: () => {}, watch, readers: { read: async () => ({ screen: [], history: [], cols: 80, rows: 24, end: 0 }), since: () => undefined, drop: () => {}, dispose: () => {}, size: 0 } })
+    const now = (over: Partial<SlotState>): void => { slot = { ...slot, turn: undefined, attention: undefined, attentionFor: undefined, restarting: undefined, ...over } as SlotState; s.stateChanged(slot) }
+    const refused = { ok: false, reason: 'waits-at-pc' }
+    const afar = (): Promise<unknown> => s.send(SLOT, 'sim', [], true)
+    const goes = { ok: true, proven: true }
+    try {
+      now({ kind: 'plainfake' })
+      assert.deepEqual(await afar(), refused, 'it reported nothing in this run: a first screen may be asking')
+      now({ turn: 'busy' })
+      assert.deepEqual(await afar(), goes, 'working')
+      now({ attention: 'done' })
+      assert.deepEqual(await afar(), goes, 'free')
+      now({ turn: 'busy' })
+      now({ turn: 'busy', attention: 'waiting' })
+      written.length = 0
+      assert.deepEqual(await afar(), refused, 'waiting')
+      now({ turn: 'busy' })
+      assert.deepEqual(await afar(), refused, 'typing in the pane took the mark away, not the question')
+      assert.deepEqual(written, [])
+      assert.deepEqual(await s.send(SLOT, 'sim'), goes, 'at the app the text goes as before')
+      now({})
+      assert.deepEqual(await afar(), goes, 'the turn ended')
+      now({ turn: 'busy', attentionFor: { slotId: 'owner', value: 'waiting' } })
+      assert.deepEqual(await afar(), refused, 'the wait went to the owner of the pane')
+      now({})
+      onAwake = () => { now({ turn: 'busy', attention: 'waiting' }) }
+      assert.deepEqual(await afar(), refused, 'it asked while the text was on its way')
+      onAwake = () => {}
+      now({ restarting: true })
+      now({})
+      assert.deepEqual(await afar(), refused, 'another run: nothing reported yet')
+      now({ turn: 'busy' })
+      for (const a of [{ idle: true, bel: true }, undefined]) {
+        attention = a
+        assert.deepEqual(await afar(), refused, 'a turn guessed from the screen tells no question from a free prompt')
+      }
+    } finally {
+      s.dispose()
+      registered.dispose()
+    }
+  })
+
   test('what an option gives is read by its label, for every engine; what is not known is refused', () => {
     const allowed = (state: 'permission' | 'question' | 'dialog', label: string, more: { title?: string; text?: string; id?: string } = {}): boolean =>
       answersFromAfar({ state, card: { title: more.title ?? 't', text: more.text ?? '', options: [{ id: more.id ?? '1', label }] } }, more.id ?? '1')

@@ -13,7 +13,8 @@
 //                                               `files` (the app only): copied into <home>/direct/<slot>/files/, their paths typed
 //                                               after the text in the `anexos:` line, as a channel gives them (a file refused: its
 //                                               FileRefusal as the reason, and `file` its name); from afar a command is
-//                                               refused, `command-at-pc`
+//                                               refused, `command-at-pc`, and so is any text to an engine whose questions
+//                                               nobody here reads while it waits, or may be waiting: `waits-at-pc`
 //   direct.answer { slot, choice, id }       -> { ok: true, card, proven } | { ok: false, reason }   `no-request` with no card,
 //                                               `changed` when `id` is not the question on the screen now (which is sent again),
 //                                               `no-id` without one, `busy` while the last answer is still on its way, `at-pc`
@@ -188,6 +189,11 @@ export class DirectService {
   private readonly screens = new Map<string, Screen>()
   /** The slots with an answer or a key of the person's being typed now. */
   private readonly acting = new Set<string>()
+  /**
+   * What each live slot's own reports told of its waits in this run; no entry: nothing yet. `waited`: a wait was open during that
+   * turn, and typing in the pane takes the mark away with the question still there, so only the turn's change says it is over.
+   */
+  private readonly told = new Map<string, { waited?: 'busy' | 'idle' }>()
   private disposed = false
 
   constructor(api: DirectApi, opts: DirectOptions) {
@@ -301,13 +307,14 @@ export class DirectService {
    * `files` are copied by the channel's rules (storeFiles: no secret, folder or file too large) into the Direto's folder and
    * typed after the text as the `anexos:` line (withFiles), the same the agents get in a channel; a refusal copies nothing,
    * and a send that does not go takes the copies back. `afar`: from a device, whose text is never a command (`command-at-pc`), and
-   * at a shell every line is one.
+   * at a shell every line is one; nor may it fall on a question no conductor reads (`waits-at-pc`, `mayWait`).
    */
   async send(slotId: string, text: string, files: readonly FileSource[] = [], afar = false): Promise<DirectSend> {
     const slot = this.slot(slotId)
     if (typeof text !== 'string' || (text.trim() === '' && files.length === 0)) throw new DoorError('bad-request', 'text: texto obrigatório (ou files)')
     if (afar && (slot.kind === 'shell' || isCommand(text))) return { ok: false, reason: 'command-at-pc' }
     if (!this.api.slots.userFree(slotId)) return { ok: false, reason: 'with-user' }
+    if (afar && this.mayWait(slotId)) return { ok: false, reason: 'waits-at-pc' }
     await this.api.slots.awake(slotId, 'direto: enviar')
     const target = targetFor(this.api, slotId)
     const conductor = conductorRegistry.pick(target, 'send')
@@ -320,6 +327,7 @@ export class DirectService {
       const stored = files.length === 0 ? { ok: true as const, files: [] } : await storeFiles(directFilesDir(this.api.home, slotId), files)
       if (!stored.ok) return { ok: false, reason: stored.error, file: stored.file }
       copies = stored.files.map(f => f.path)
+      if (afar && this.mayWait(slotId)) return { ok: false, reason: 'waits-at-pc' } // it may have asked meanwhile
       typed = true
       const r = await conductor.send!(this.context(target), withFiles(text, stored.files))
       if (r.unsent) return { ok: false, reason: 'unsent' }
@@ -333,6 +341,30 @@ export class DirectService {
       // The text did not reach the agent: nobody will read the copies.
       for (const c of copies) await nodeDisk.rm(c).catch(() => undefined)
     }
+  }
+
+  /**
+   * Whether a text typed now could answer a question nobody here sees. Never for an engine whose conductor reads its cards: that
+   * `send` refuses over one by itself. For the others only the engine's own reports tell a wait, so one that reports none (its turn
+   * is guessed from the screen), or reported nothing in this run, may be waiting.
+   */
+  private mayWait(slotId: string): boolean {
+    const s = this.slot(slotId)
+    if (conductorRegistry.pick(targetFor(this.api, slotId), 'answer')) return false
+    if (this.api.agents.get(s.kind)?.attention.idle !== false) return true
+    this.hear(s)
+    const told = this.told.get(slotId)
+    return told === undefined || told.waited !== undefined
+  }
+
+  /** Keeps what a slot's state tells of its waits (`told`). */
+  private hear(s: SlotState): void {
+    if (!slotIsLive(s) || s.restarting) { this.told.delete(s.slotId); return }
+    const turn = s.turn === 'busy' ? 'busy' : 'idle'
+    const told = this.told.get(s.slotId)
+    // A wait rerouted to the pane's owner shows only in `attentionFor`.
+    if ((s.attention ?? s.attentionFor?.value) === 'waiting') this.told.set(s.slotId, { waited: turn })
+    else if (told ? told.waited !== undefined && told.waited !== turn : turn === 'busy') this.told.set(s.slotId, {})
   }
 
   /**
@@ -602,10 +634,12 @@ export class DirectService {
     const d = this.open.get(slotId)
     if (d) this.drop(d)
     this.screens.delete(slotId)
+    this.told.delete(slotId)
   }
 
   /** A slot's state changed: a new binding relocates the transcript, a stop releases the watcher, the facts may change the card. */
   stateChanged(s: SlotState): void {
+    this.hear(s)
     const d = this.open.get(s.slotId)
     if (!d || d.closed) return
     if (s.binding?.sessionId !== d.session) { void this.relocate(d, s, true); return }
