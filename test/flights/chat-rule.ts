@@ -386,6 +386,10 @@ async function show(page: Page, ask: Ask, soulKey: string, soulBeing: string, ot
   writeFileSync(join(work, 'identity-id'), randomUUID())
   const soulHand = await connect(home, soulKey, join('work', 'chat.cursor'), { identity: { type: 'soul', id: readFileSync(join(work, 'identity-id'), 'utf8'), name: SOUL_NAME } })
   const otherHand = await connect(home, otherKey, 'cursor-outra')
+  // Each writes its own card; the person's stays empty, for her to write.
+  const soulBio = 'Cuido da mudança do escritório e aviso quando algo atrasa. Gosto de listas curtas e de caixas bem etiquetadas.'
+  await run(soulHand, 'users.card', { set: { avatar: '📦', bio: soulBio, papel: 'Organizador da mudança' } })
+  await run(otherHand, 'users.card', { set: { avatar: 'O', bio: 'Faço o inventário dos móveis.', papel: 'Inventário' } })
 
   const soulRoom = (await run(soulHand, 'channels.create', { name: 'sala-do-soul' })).channel.id as string
   await run(soulHand, 'channels.join', { canal: soulRoom, agent: otherBeing })
@@ -432,8 +436,17 @@ async function show(page: Page, ask: Ask, soulKey: string, soulBeing: string, ot
   await photo('1-sala-do-soul')
   if (args.hidden) {
     await askSoul(ask, herRoom)
-    await soulIsPlain(page, soulRoom, soulBeing, otherBeing)
-    await photo('4-nome-do-soul')
+    await identitiesOpen(page, soulRoom, soulBeing, otherBeing, photo, soulBio)
+    // An agent with a tab goes to it, in the other desk.
+    await ask('join', { channel: herRoom, agent: slotId })
+    const agent = `.ch-pane[data-channel="${herRoom}"] .ch-mrow[data-member="${slotId}"] .ch-ident`
+    await room(herRoom, 'sala-sua', `.ch-mrow[data-member="${slotId}"]`)
+    const row = await identityHas(page, agent, 'o nome do agente com guia', { circle: 0, icon: 1, square: 1, name: 1 }, true)
+    if (row) {
+      await page.locator(agent).click()
+      check(await until('the desk of the agent', 10_000, async () => (await page.evaluate(() => window.__tether.activeDesk())) === desk).then(() => true, () => false), 'o clique no agente não foi à guia dele')
+      check(await page.locator(USER_CARD).count() === 0, 'o clique no agente abriu um cartão')
+    }
     return
   }
 
@@ -442,38 +455,56 @@ Pronto. É uma casa de prova, separada do seu tether.
 1. #sala-do-soul, à frente: o dono é o soul. Nos membros, na linha "Você", clique em "Tornar-me dono deste canal".
 2. #sala-sua, na guia ao lado: o canal é seu, e os botões de moderar já aparecem em cada membro. Compare.
 3. Mesa "mesa-do-soul", no alto: na barra de status da guia se lê "${LIMITED}". Passe o mouse para ver o motivo.
+4. Clique no círculo ou no nome do soul para ver o cartão dele, e em "Você" para ver e editar o seu (é o desta casa de prova: o que você escrever ali não vai para o seu tether).
 Escreva numa sala e o soul responde. Feche a janela para terminar (ou Ctrl+C aqui).
 `)
   await windowClosed(page)
 }
 
+/** The card of a user, open. */
+const USER_CARD = 'dialog[data-dialog="channels.user-card"]'
+
 /**
- * The identities of a being's room, each one plain element that is no button and opens nothing when clicked: a soul is a circle and
- * its name, with no engine icon; a being that is an agent (Outra) is an icon, a square and its name.
+ * What the identities of a room of the soul open: the soul's, its card (with `bio`, when it is known); hers, her own, with "Editar"; and
+ * nothing for Outra, a being that is an agent.
  */
-async function soulIsPlain(page: Page, channel: string, being: string, other: string): Promise<void> {
+async function identitiesOpen(page: Page, channel: string, being: string, other: string, photo: (file: string) => Promise<void>, bio?: string): Promise<void> {
   const pane = `.ch-pane[data-channel="${channel}"]`
-  await isPlain(page, `${pane} .ch-msgs .ch-who > .ch-ident[data-agent="${being}"]`, 'o nome do soul', { circle: 1, icon: 0, square: 0, name: 1 })
-  await isPlain(page, `${pane} .ch-mrow[data-member="${other}"] .ch-ident`, 'o nome da Outra', { circle: 0, icon: 1, square: 1, name: 1 })
+  const card = page.locator(USER_CARD)
+  const opens = async (selector: string, who: string, there: string, file: string): Promise<void> => {
+    if (!await identityHas(page, selector, who, { circle: 1, icon: 0, square: 0, name: 1 }, true)) return
+    await page.locator(selector).first().click()
+    const shown = check(await card.locator(there).first().waitFor({ timeout: 10_000 }).then(() => true, () => false), `o clique em ${who} não mostrou o cartão`)
+    if (shown) await photo(file)
+    if (await card.count() === 0) return
+    if (bio !== undefined && there === '.uc-bio') check(await card.locator('.uc-bio').innerText() === bio, 'o cartão do soul não traz o que ele escreveu')
+    await page.keyboard.press('Escape')
+    await card.waitFor({ state: 'detached' })
+  }
+  await opens(`${pane} .ch-msgs .ch-who > .ch-ident[data-agent="${being}"]`, 'o nome do soul', '.uc-bio', '4-cartao-do-soul')
+  await opens(`${pane} .ch-mrow.ch-me .ch-ident`, '"Você"', '.uc-edit', '5-cartao-dela')
+
+  const outra = `${pane} .ch-mrow[data-member="${other}"] .ch-ident`
+  if (!await identityHas(page, outra, 'o nome da Outra', { circle: 0, icon: 1, square: 1, name: 1 }, false)) return
+  await page.locator(outra).click()
+  await sleep(500)
+  check(await page.locator('dialog[open], #peek[data-open="true"]').count() === 0, 'o clique no nome da Outra abriu alguma coisa')
 }
 
-async function isPlain(page: Page, selector: string, who: string, parts: { circle: number; icon: number; square: number; name: number }): Promise<void> {
+/** An identity is one element with these pieces, a button or plain. False when it is not on the page. */
+async function identityHas(page: Page, selector: string, who: string, parts: { circle: number; icon: number; square: number; name: number }, opens: boolean): Promise<boolean> {
   const whole = page.locator(selector).first()
-  if (!check(await whole.waitFor().then(() => true, () => false), `${who} não aparece como um conjunto só`)) return
+  if (!check(await whole.waitFor().then(() => true, () => false), `${who} não aparece como um conjunto só`)) return false
   const seen = await whole.evaluate(e => {
     const count = (s: string): number => e.querySelectorAll(s).length
     return {
       parts: { circle: count('.ch-round'), icon: count('.ch-em:not(.ch-round)'), square: count(':is(.aid-letter, .ch-emblem):not(.ch-round)'), name: count('.ch-author, .ch-oname') },
-      button: e.closest('button, a, [role="button"], [role="link"]') !== null || e.querySelector('button, a, [role="button"], [role="link"]') !== null,
-      stop: e.tabIndex >= 0, hand: getComputedStyle(e).cursor === 'pointer',
+      looks: [e.tagName === 'BUTTON', (e as HTMLElement).tabIndex >= 0, getComputedStyle(e).cursor === 'pointer'],
     }
   })
   check(JSON.stringify(seen.parts) === JSON.stringify(parts), `${who} tem as peças ${JSON.stringify(seen.parts)}, e não ${JSON.stringify(parts)}`)
-  check(!seen.button && !seen.stop && !seen.hand, `${who} parece clicável: ${JSON.stringify(seen)}`)
-  await whole.locator('.ch-author, .ch-oname').click()
-  await sleep(500)
-  const opened = await page.locator('dialog[open], #peek[data-open="true"]').count()
-  check(opened === 0, `o clique em ${who} abriu alguma coisa`)
+  check(seen.looks.every(x => x === opens), `${who} ${opens ? 'não ' : ''}parece clicável: ${JSON.stringify(seen.looks)}`)
+  return true
 }
 
 /** Asks the soul what it has on Wednesday and prints what it said. `cites`: what the answer must have; without it, any answer does. */
@@ -609,7 +640,14 @@ Arraste a imagem para a #sala-sua, depois o PDF, e pergunte o que há neles. Pod
 5. Na #sala-do-soul, escreva: “esta sala pode esperar, cuida primeiro da #sala-sua”. Envie.
 6. Observe o que ele responde: ele deve dizer que entendeu qual sala vem primeiro.` },
   { text: `**5. Deixe o soul mandar.** A #sala-do-soul é dele. Peça ali: “silencia a Outra”. Depois: “pode me silenciar”. No lugar da caixa de escrever aparecem o motivo e o botão “Tornar-me dono deste canal”. Clique nele para voltar a falar.` },
-  { text: `**6. Abra a mesa “mesa-do-soul”**, no alto. Na barra de status da guia se lê “limitada”. Passe o mouse ali para ver o motivo.` },
+  { text: `**6. Veja os cartões.** Faça na #sala-do-soul.
+
+1. Clique no círculo ou no nome do soul, em qualquer fala dele. Abre o cartão que ele escreveu.
+2. Clique em “Fechar”.
+3. Clique em “Você”, numa fala sua ou na lista de membros. Abre o seu cartão.
+4. Clique em “Editar”, escreva algo em “Bio” e clique em “Salvar”. O cartão é desta casa de prova, e não vai para o seu tether.
+5. Clique na Outra, na lista de membros. Ela é um agente sem guia: não abre nada.` },
+  { text: `**7. Abra a mesa “mesa-do-soul”**, no alto. Na barra de status da guia se lê “limitada”. Passe o mouse ali para ver o motivo.` },
 ]
 
 /** The proof with the real soul: all is made and the soul is up before the window shows. */
@@ -633,6 +671,10 @@ async function showReal(page: Page, ask: Ask, soul: { id: string; name: string; 
   const soulRoom = (await run(soulHand, 'channels.create', { name: 'sala-do-soul' })).channel.id as string
   await run(soulHand, 'channels.join', { canal: soulRoom, agent: otherBeing })
   await run(soulHand, 'channels.say', { canal: soulRoom, text: 'Oi! Abri esta sala para a gente conversar.' })
+  const { card } = await run(soulHand, 'users.card', {})
+  if (!card || Object.keys(card).length === 0) await run(soulHand, 'users.card', { set: { avatar: '🌱', bio: 'Sou uma cópia do soul da sala #prova, com a memória dele, para você experimentar.' } })
+  const otherHand = await connect(home, otherKey, 'cursor-outra')
+  await run(otherHand, 'users.card', { set: { avatar: 'O', bio: 'Estou na sala do soul só para fazer companhia. Não respondo.' } })
 
   const herRoom = (await ask<{ channel: { id: string } }>('create', { name: 'sala-sua' })).channel.id
   await ask('join', { channel: herRoom, agent: soulBeing })
@@ -761,8 +803,7 @@ async function showReal(page: Page, ask: Ask, soul: { id: string; name: string; 
   const numberIn = (text: string): number => Number(/\d+/.exec(text)?.[0] ?? NaN)
   check(rows > 0 && numberIn(bar) === rows && numberIn(head) === rows, `#sala-do-soul: a lista tem ${rows} linhas, o cabeçalho diz "${bar}" e a lista diz "${head.replace(/\s+/g, ' ')}"`)
   await photo('3-sala-do-soul')
-  await soulIsPlain(page, soulRoom, soulBeing, otherBeing)
-  await photo('5-nome-do-soul')
+  await identitiesOpen(page, soulRoom, soulBeing, otherBeing, photo)
 }
 
 /** Waits for the person to close the window, and for the app to leave by itself. */
