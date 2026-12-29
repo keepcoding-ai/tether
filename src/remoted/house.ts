@@ -629,8 +629,8 @@ export class House {
 
   /**
    * The origin of the PWA changed (or went): the presence credentials are checked against the new one from now on. A
-   * credential keeps the relying party it was registered with, so one of another origin stops serving (its device only
-   * reads, and no attempt counts toward the lockout). When that happens to registered credentials, one security line and
+   * credential keeps the relying party it was registered with, so one of another origin stops serving (its device stays
+   * locked, and no attempt counts toward the lockout). When that happens to registered credentials, one security line and
    * one native notice say so.
    */
   setRelyingParty(rp: RelyingParty | undefined): void {
@@ -640,7 +640,7 @@ export class House {
     for (const dv of this.#devices.values()) if (dv.state !== 'revoked' && dv.credential && !usableCredential(dv.credential, rp)) stale++
     if (stale === 0) return
     this.#audit('uv.credential-stale', `n:${stale}`, undefined, rp ? new URL(rp.origin).host : 'none')
-    this.#d.notice(`O endereço do app do celular mudou: ${stale === 1 ? 'um aparelho com biometria cadastrada passa' : `${stale} aparelhos com biometria cadastrada passam`} a só ler. Para destravar de novo, pareie o aparelho outra vez.`)
+    this.#d.notice(`O endereço do app do celular mudou: ${stale === 1 ? 'um aparelho com biometria cadastrada fica trancado' : `${stale} aparelhos com biometria cadastrada ficam trancados`}. Para destravar de novo, pareie o aparelho outra vez.`)
   }
 
   /** The credential of a device that serves under the current origin of the PWA (see setRelyingParty), while the person lets its lock serve. */
@@ -662,9 +662,15 @@ export class House {
     this.#codes.set(k)
   }
 
-  /** Nothing to prove presence with: it only reads. Not a device that waits for a code whose key is gone: that one stays locked. */
+  /**
+   * Nothing to prove presence with: it only reads. Not a device that had what to prove it with and lost it (a code whose key is
+   * gone, a credential that no longer serves): that one stays locked, or losing it would open what a proof used to.
+   */
   #onlyReads(deviceId: string): boolean {
-    return this.#ways(deviceId).length === 0 && !(this.#codes.gone && waysOf(this.#devices.get(deviceId)?.ways).includes('code'))
+    if (this.#ways(deviceId).length > 0) return false
+    const dv = this.#devices.get(deviceId)
+    const allowed = waysOf(dv?.ways)
+    return !(this.#codes.gone && allowed.includes('code')) && !(dv?.credential !== undefined && allowed.includes('lock'))
   }
 
   /** Locks a device whose unlock or window was opened by a way it no longer has. */

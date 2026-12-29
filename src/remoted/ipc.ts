@@ -41,7 +41,7 @@ export interface PushSubRow { endpoint: string; p256dh: string; auth: string; at
  * A WebAuthn credential as the registry keeps it: the id (base64url, the device keeps it too), the uncompressed P-256 key
  * (hex), the last signature counter seen, whether it is a synced passkey (fixed at registration), and the relying party it
  * was registered with (`rpId`, `origin`). A credential serves only while the remote's PWA has that same origin and rpId
- * (`usableCredential`); one without them (written before they were kept) serves under none: its device only reads.
+ * (`usableCredential`); one without them (written before they were kept) serves under none: its device stays locked.
  */
 export interface CredentialRow { credentialId: string; publicKey: string; signCount: number; backupEligible: boolean; rpId?: string; origin?: string }
 
@@ -54,7 +54,7 @@ export function webRelyingParty(webUrl: string | undefined): RelyingParty | unde
   try { return relyingParty(new URL(webUrl).origin) } catch { return undefined }
 }
 
-/** The credential when it was registered with this relying party; otherwise none (the device only reads, no lockout counts). */
+/** The credential when it was registered with this relying party; otherwise none (its device stays locked, no lockout counts). */
 export function usableCredential(c: CredentialRow | undefined, rp: { origin: string; rpId: string } | undefined): CredentialRow | undefined {
   return c && rp && c.rpId === rp.rpId && c.origin === rp.origin ? c : undefined
 }
