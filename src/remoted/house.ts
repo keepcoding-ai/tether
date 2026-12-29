@@ -21,7 +21,7 @@ import {
   ActCache, ADMIT_TTL_S, CLOCK_SKEW_S, CLOSE, DENY_MAX, NOTICE, decodeOuter, decodeReq, encodeEvt, encodeOuter, encodeRes, fromB64url, fromHex,
   HousePairing, HouseHandshake, houseFingerprint, houseIdOf, issueAdmitTicket, keyIdOf, PairLockout, parseAdmitTicket,
   opByCode, opByName, parseJsonObject, parseKeyCert, PRESENCE, qrFragment, RES_STATUS, ROUTE_KIND,
-  admitRenewKeyAllowed, b64url, sanitizeDeclaredName, toHex, WireError, PAIR_STATE, HB_INTERVAL_MS, SESSIONS_PER_DEVICE, EVT, SCOPE_FAMILIES, PERSON_TAB_SCOPE, TAB_PHOTO_SCOPES,
+  admitRenewKeyAllowed, b64url, paddedSize, sanitizeDeclaredName, toHex, WireError, PAIR_STATE, HB_INTERVAL_MS, SESSIONS_PER_DEVICE, EVT, SCOPE_FAMILIES, PERSON_TAB_SCOPE, TAB_PHOTO_SCOPES,
   assertionChallenge, registrationChallenge, verifyAssertion, verifyRegistration, WEBAUTHN_LIMITS,
   type Bytes, type CloseCode, type DeviceRecord, type EvtLine, type EvtName, type HouseHsEffect, type HousePairEffect, type OpLine, type OuterFrame, type Req,
   type PresenceContext, type Presence, type RelyingParty, type ResStatus, type RoleKey, type Session, type SessionEffect,
@@ -102,6 +102,9 @@ const DENY_FRAME_ENTRIES = 256
 const TEN_MIN_MS = 600_000
 const PAIR_STATE_WAIT_MS = 5_000
 const PAIR_REDRAWS = 3
+/** What a record adds to the body of an answer: inside the padding, its own head and the RES's (5 + 5); outside, the frame's head and the tag. */
+const RES_OVERHEAD = 10
+const REC_OVERHEAD = 25
 
 export interface HouseKeys {
   kH: RoleKey
@@ -1285,6 +1288,7 @@ export class House {
       line, owner: s, device: s.deviceId, hidden: !s.visible, bytes: content.length + (share?.length ?? 0),
       ...(share !== undefined ? { share } : {}), ...(act !== undefined ? { act } : {}),
       serve: () => this.#start(s, line, req, asked),
+      size: (a) => (a?.status === RES_STATUS.ok ? paddedSize(RES_OVERHEAD + a.body.length) + REC_OVERHEAD : 0),
       done: this.#answers(s, line, { reqId: req.reqId, op: req.op, actId: act === undefined ? undefined : req.actId, atMs: nowMs }),
     })
     if (how === 'full') refuse(RES_STATUS.limit, errorBody('busy'), 'limit:busy')
