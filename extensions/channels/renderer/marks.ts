@@ -7,14 +7,15 @@
 // `MarkBoard` is pure and lives in ../mark-board.ts (tetherd holds the same rule for remote devices, daemon/marks.ts);
 // `createMarks` wires it to the daemon's `line` events and to the app's seal and emblem.
 // Memory: one small map per channel, at most MAX_HELD entries; reconciled once from the newest page of each open channel that may
-// hold something unseen, a pass of RECONCILE_MAX at a time, one channel after the other, until none is left.
+// hold something unseen, a pass of RECONCILE_MAX at a time, one channel after the other, until none is left. From afar no channel
+// is read for its marks: the house counts them all in one answer (`marks`), and only a channel on screen (`opened`) is read.
 import type { AttentionHandle, Disposable, TetherUi } from '../../../app/renderer/ext-api.ts'
 import { isAfar } from '../../../app/renderer/afar.ts'
 import type { LineEvent, PollEvent, ReactionEvent } from '../daemon/fanout.ts'
 import type { ChannelSummary } from '../daemon/requests.ts'
 import { ASK_EMOJIS, reactionKey, type Ask } from '../rules.ts'
 import { channelPaneId } from '../manifest.ts'
-import { MarkBoard, type ChannelMarks, type FirstCall, type PollOwed } from '../mark-board.ts'
+import { MarkBoard, type ChannelMarks, type Counted, type FirstCall, type PollOwed } from '../mark-board.ts'
 import { personNameOf } from './person-name.ts'
 import type { HistoryPage } from './view-model.ts'
 
@@ -27,6 +28,8 @@ export const RECONCILE_MAX = 30
 const PASS_GAP_MS = 250
 const RECONCILE_PAGE = 50
 const SYNC_DELAY_MS = 250
+/** From afar, between two of the house's counts asked by what was heard (a poll, a reaction): a busy house does not make a read of each. */
+const RECOUNT_MS = 10_000
 const START_RETRIES = 10
 const START_RETRY_MS = 500
 
@@ -53,6 +56,10 @@ export interface Marks {
   owedOf(channelId: string): PollOwed[]
   /** The oldest call she has not answered, in one line (MarkBoard.firstCall). */
   firstCall(channelId: string): FirstCall | undefined
+  /** How many of each wait for her in the channel (also where only the house's count is known). */
+  sums(channelId: string): { unread: number; toMe: number; asks: number; owed: number }
+  /** The channel is on screen and its newest page is being read: from afar, its marks are read with it (the same page). */
+  opened(channelId: string): void
   /** Open channels with something unseen, and the sums (what the popover and the icon say). */
   totals(): Totals
   /** The pane shows the end of the conversation to the person (active, visible, window in front): up to `seq` is seen. */
@@ -72,6 +79,9 @@ export interface MarksDeps {
   refresh(): Promise<readonly ChannelSummary[]>
 }
 
+/** One channel of the house's count (src/remote/projection.ts, the line `channels.marks`). */
+type CountedRow = Omit<Counted, 'first'> & { channel: string; firstCall?: FirstCall }
+
 export function createMarks(ui: TetherUi, deps: MarksDeps): Marks {
   const board = new MarkBoard()
   const listeners = new Set<() => void>()
@@ -87,6 +97,7 @@ export function createMarks(ui: TetherUi, deps: MarksDeps): Marks {
   const tried = new Set<string>()
   let syncTimer: ReturnType<typeof setTimeout> | undefined
   let passTimer: ReturnType<typeof setTimeout> | undefined
+  let recountTimer: ReturnType<typeof setTimeout> | undefined
   let syncing = false
   let again = false
   let disposed = false
@@ -116,16 +127,14 @@ export function createMarks(ui: TetherUi, deps: MarksDeps): Marks {
   const apply = (channelId: string): void => {
     const paneId = channelPaneId(channelId)
     const open = ui.panes.find(paneId) !== undefined
-    const m = board.of(channelId)
-    const asks = board.asksOf(channelId)
-    const owed = board.owedOf(channelId)
+    const { toMe, asks, owed } = board.sums(channelId)
     // The quiet ring and the counter on the tab are the core's marks, read from the numbers (channel-tab-rules.ts); the seal is raised below.
     const handle = seals.get(channelId)
-    if (open && m.toMe + asks.length + owed.length > 0) {
+    if (open && toMe + asks + owed > 0) {
       const parts = [
-        ...(m.toMe > 0 ? [m.toMe === 1 ? 'uma fala para você' : `${m.toMe} falas para você`] : []),
-        ...(asks.length > 0 ? [asks.length === 1 ? '1 reação pede você' : `${asks.length} reações pedem você`] : []),
-        ...(owed.length > 0 ? [owed.length === 1 ? '1 enquete espera o seu voto' : `${owed.length} enquetes esperam o seu voto`] : []),
+        ...(toMe > 0 ? [toMe === 1 ? 'uma fala para você' : `${toMe} falas para você`] : []),
+        ...(asks > 0 ? [asks === 1 ? '1 reação pede você' : `${asks} reações pedem você`] : []),
+        ...(owed > 0 ? [owed === 1 ? '1 enquete espera o seu voto' : `${owed} enquetes esperam o seu voto`] : []),
       ]
       const message = `#${nameOf(channelId)}: ${parts.join(' e ')}`
       if (handle) handle.update({ message })
@@ -157,9 +166,26 @@ export function createMarks(ui: TetherUi, deps: MarksDeps): Marks {
     } catch { /* the next reaction or sync asks again */ }
   }
 
+  /** The house counted what waits since this connection came. */
+  let counted = false
+  /** From afar: what waits in every channel, in one answer. A channel read since is not covered; a failure leaves the marks as they were. */
+  const count = async (): Promise<void> => {
+    if (counted) return
+    try {
+      const { channels } = await ui.daemon.request<{ channels: CountedRow[] }>('marks')
+      if (disposed) return
+      counted = true
+      for (const { channel, firstCall, ...c } of channels) {
+        if (known.has(channel)) continue
+        board.count(channel, { ...c, ...(firstCall ? { first: firstCall } : {}) })
+        schedule(channel)
+      }
+    } catch { /* the next sync asks again */ }
+  }
+
   const reconcile = async (c: ChannelSummary): Promise<void> => {
     try {
-      const page = await ui.daemon.request<HistoryPage>('history', { channel: c.id, limit: RECONCILE_PAGE, ...(isAfar() ? { brief: true } : {}) })
+      const page = await ui.daemon.request<HistoryPage>('history', { channel: c.id, limit: RECONCILE_PAGE })
       known.add(c.id)
       sent.set(c.id, Math.max(sent.get(c.id) ?? 0, c.seenByUser))
       if (board.load(c.id, page.lines, c.seenByUser, moderator())) schedule(c.id)
@@ -195,7 +221,7 @@ export function createMarks(ui: TetherUi, deps: MarksDeps): Marks {
           }
           if (board.baseline(c.id, c.seenByUser)) schedule(c.id)
         }
-        await pass(open)
+        await (isAfar() ? count() : pass(open))
         if (disposed) return
         schedule() // the directory changed: the popover draws again
       } while (again)
@@ -226,6 +252,12 @@ export function createMarks(ui: TetherUi, deps: MarksDeps): Marks {
     syncTimer = setTimeout(() => { syncTimer = undefined; void sync() }, SYNC_DELAY_MS)
   }
 
+  /** Something changed in a channel this screen did not read: on the PC the channel is read, from afar the house counts again. */
+  const recount = (): void => {
+    if (!isAfar()) { syncSoon(); return }
+    recountTimer ??= setTimeout(() => { recountTimer = undefined; counted = false; void sync() }, RECOUNT_MS)
+  }
+
   const onLine = (ev: LineEvent): void => {
     if (board.hear(ev.channelId, ev.line, moderator())) schedule(ev.channelId)
     if (!known.has(ev.channelId)) syncSoon()
@@ -237,14 +269,15 @@ export function createMarks(ui: TetherUi, deps: MarksDeps): Marks {
    */
   const onPoll = (ev: PollEvent): void => {
     if (ev.line.kind === 'poll' && board.hear(ev.channelId, ev.line, moderator())) schedule(ev.channelId)
-    if (!known.has(ev.channelId)) syncSoon()
-    else void refreshAsks(ev.channelId)
+    if (known.has(ev.channelId)) void refreshAsks(ev.channelId)
+    else recount()
   }
 
   /** A ❓ or ❌ put or taken back by an agent: the daemon says whether it is on a speech of hers (every other reaction asks nothing). */
   const onReaction = (ev: ReactionEvent): void => {
     const r = ev.line.react
     if (ev.line.from.seat === 'user' || !r || !ASK_EMOJIS.includes(reactionKey(r.emoji))) return
+    if (isAfar() && !known.has(ev.channelId)) { recount(); return }
     void refreshAsks(ev.channelId)
   }
 
@@ -254,8 +287,8 @@ export function createMarks(ui: TetherUi, deps: MarksDeps): Marks {
     ui.daemon.onEvent<PollEvent>('poll', onPoll),
     ui.daemon.onEvent('channel', syncSoon),
     // A device loses its connection all the time, and what was said meanwhile with it: every channel is looked at again.
-    ...(isAfar() && ui.daemon.onConnected ? [ui.daemon.onConnected(() => { known.clear(); syncSoon() })] : []),
-    { dispose: () => { disposed = true; startRetry.dispose(); if (syncTimer) clearTimeout(syncTimer); if (passTimer) clearTimeout(passTimer); for (const h of seals.values()) h.resolve(); seals.clear(); listeners.clear(); askListeners.clear() } },
+    ...(isAfar() && ui.daemon.onConnected ? [ui.daemon.onConnected(() => { known.clear(); counted = false; syncSoon() })] : []),
+    { dispose: () => { disposed = true; startRetry.dispose(); if (syncTimer) clearTimeout(syncTimer); if (passTimer) clearTimeout(passTimer); if (recountTimer) clearTimeout(recountTimer); for (const h of seals.values()) h.resolve(); seals.clear(); listeners.clear(); askListeners.clear() } },
   ]
   void sync()
 
@@ -264,9 +297,9 @@ export function createMarks(ui: TetherUi, deps: MarksDeps): Marks {
     let toMe = 0
     for (const c of deps.list()) {
       if (c.closed) continue
-      const m = board.of(c.id)
+      const m = board.sums(c.id)
       unread += m.unread
-      toMe += m.toMe + board.asksOf(c.id).length + board.owedOf(c.id).length
+      toMe += m.toMe + m.asks + m.owed
     }
     return { unread, toMe }
   }
@@ -278,6 +311,11 @@ export function createMarks(ui: TetherUi, deps: MarksDeps): Marks {
     of: channelId => board.of(channelId),
     asksOf: channelId => board.asksOf(channelId),
     owedOf: channelId => board.owedOf(channelId),
+    sums: channelId => board.sums(channelId),
+    opened: channelId => {
+      const c = isAfar() ? summaryOf(channelId) : undefined
+      if (c && !c.closed) void reconcile(c)
+    },
     firstCall: channelId => board.firstCall(channelId),
     totals,
     viewed: (channelId, seq) => {

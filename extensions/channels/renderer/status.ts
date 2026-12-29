@@ -24,7 +24,7 @@ const closePopover = (): void => { document.dispatchEvent(new KeyboardEvent('key
 
 export function createStatus(ui: TetherUi, marks: Marks, list: () => readonly ChannelSummary[]): Disposable[] {
   /** What is for her in a channel: the lines addressed to her, the reactions that ask her and the polls that wait for her vote. */
-  const marksOf = (id: string): { unread: number; toMe: number } => { const m = marks.of(id); return { unread: m.unread, toMe: m.toMe + marks.asksOf(id).length + marks.owedOf(id).length } }
+  const marksOf = (id: string): { unread: number; toMe: number } => { const m = marks.sums(id); return { unread: m.unread, toMe: m.toMe + m.asks + m.owed } }
   /** The popover element the bar gave to `render` (one per icon, reused), to find the focus inside it. */
   let shown: HTMLElement | undefined
   /** The channels whose star is being asked: a second click meanwhile asks nothing (the screen only follows the data). */

@@ -40,6 +40,8 @@ export interface ChannelHostMarks {
   viewed(channelId: string, seq: number): void
   /** The view has the speech an ask is on in view: it asks no more. */
   attended(channelId: string, seq: number): void
+  /** The view is on screen and reads its newest page (marks.ts `opened`). Absent: the marks come by another road. */
+  opened?(channelId: string): void
   /** A channel's view appeared or went. */
   paneChanged(channelId: string): void
   onDidChange(listener: () => void): HostDisposable

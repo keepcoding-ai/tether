@@ -35,7 +35,11 @@ export interface ChannelMarks {
   seen: number
 }
 
+/** What the house counted in a channel whose lines this board does not hold (tetherd's `marks`: a screen from afar reads them all at once). */
+export interface Counted { unread: number; toMe: number; asks: number; owed: number; seen: number; first?: FirstCall }
+
 interface Held {
+  counted?: Counted
   seen: number; lines: Map<number, Heard>; asks: Map<number, Ask>; dismissed: Set<number>; owed: Map<number, PollOwed>
   /** What a line to her and a poll ask, by `seq` (who and the first line): what "Esperam você" shows of the call. */
   said: Map<number, Said>
@@ -129,9 +133,28 @@ export class MarkBoard {
     return true
   }
 
+  /** The house's count takes the place of what was held; the lines heard from now on add to it, until the channel itself is read (`load`). */
+  count(channelId: string, c: Counted): void {
+    this.baseline(channelId, c.seen)
+    const h = this.entry(channelId)
+    h.lines.clear()
+    h.asks.clear()
+    h.owed.clear()
+    h.counted = c
+  }
+
+  /** How many of each wait for her in the channel. */
+  sums(channelId: string): { unread: number; toMe: number; asks: number; owed: number } {
+    const h = this.held.get(channelId), { unread, toMe } = this.of(channelId)
+    return { unread, toMe, asks: (h?.asks.size ?? 0) + (h?.counted?.asks ?? 0), owed: (h?.owed.size ?? 0) + (h?.counted?.owed ?? 0) }
+  }
+
   /** A page of the history over what is held (the lines the app missed while it was closed). */
   load(channelId: string, lines: readonly Line[], seenByUser: number, moderator: string): boolean {
-    let changed = this.baseline(channelId, seenByUser)
+    const h = this.entry(channelId)
+    let changed = h.counted !== undefined
+    delete h.counted
+    if (this.baseline(channelId, seenByUser)) changed = true
     for (const l of lines) if (this.hear(channelId, l, moderator)) changed = true
     return changed
   }
@@ -142,6 +165,8 @@ export class MarkBoard {
   private raise(h: Held, seq: number): boolean {
     if (seq <= h.seen) return false
     h.seen = seq
+    // What is left of a count nobody can say: the polls stay, seeing them does not answer them.
+    if (h.counted) h.counted = { unread: 0, toMe: 0, asks: 0, owed: h.counted.owed, seen: seq }
     for (const s of [...h.lines.keys()]) if (s <= seq) h.lines.delete(s)
     for (const s of [...h.asks.keys()]) if (s <= seq) h.asks.delete(s)
     for (const [s, said] of [...h.said]) if (s <= seq && !said.poll) h.said.delete(s)
@@ -154,7 +179,7 @@ export class MarkBoard {
     let toMe = 0
     let first: number | undefined
     for (const [seq, kind] of h.lines) if (kind === 'toMe') { toMe++; if (first === undefined || seq < first) first = seq }
-    return { unread: h.lines.size, toMe, ...(first !== undefined ? { firstToMe: first } : {}), seen: h.seen }
+    return { unread: h.lines.size + (h.counted?.unread ?? 0), toMe: toMe + (h.counted?.toMe ?? 0), ...(first !== undefined ? { firstToMe: first } : {}), seen: h.seen }
   }
 
   /** The reactions that ask her and she has not seen, oldest first (kept apart from the lines: they are no speech of an agent). */
@@ -172,6 +197,7 @@ export class MarkBoard {
   firstCall(channelId: string): FirstCall | undefined {
     const h = this.held.get(channelId)
     if (!h) return undefined
+    if (h.counted?.first) return h.counted.first
     const calls: { seq: number; call: FirstCall }[] = []
     for (const [seq, kind] of h.lines) {
       if (kind !== 'toMe' || h.said.get(seq)?.poll) continue

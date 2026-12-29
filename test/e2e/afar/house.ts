@@ -17,7 +17,8 @@ export type Role = 'pc' | 'afar'
 export interface Viewport { width: number; height: number }
 export interface ShownDesk { id: string; name: string; panes: string[]; active: boolean }
 /** `remote`: with the extension that takes the house out through a relay. `env`: more of the environment of its processes. */
-export interface HouseOptions { remote?: boolean; env?: Record<string, string> }
+/** `prepare`: writes more into the home before its tetherd starts. */
+export interface HouseOptions { remote?: boolean; env?: Record<string, string>; prepare?(home: string): Promise<void> }
 /** The seeded desks, by what each holds. `split` has two shells in frames side by side. */
 export const DESKS = { issue: 'Issue', board: 'Quadro', channel: 'Canal', note: 'Nota', shell: 'Shell', split: 'Lado a lado' } as const
 
@@ -95,6 +96,8 @@ export class House {
     mkdirSync(join(this.home, 'notes'))
     writeFileSync(join(this.home, 'notes', 'plano.md'), '# Plano da semana\n\n- [x] Medir a sala\n- [ ] Comprar a tinta\n')
     const issue = seedIssue(this.home, 1, 'Pintar a sala', 'doing', ['casa'])
+
+    await this.o.prepare?.(this.home)
 
     await this.startDaemon()
     const hook = (file: string): string[] => ['--import', pathToFileURL(resolve(root, 'test', file)).href]

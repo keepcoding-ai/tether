@@ -488,7 +488,7 @@ export const TALK_ASKS: Asks = {
   'ext channels/round': op('talk.round'),
   ...all('ext-event', 'channels/channel channels/line channels/reaction channels/poll channels/read channels/seen channels/round channels/doing channels/stale', op('talk.list')),
   'ext-event channels/reset': pending,
-  'ext channels/marks': never('the screen asks channel by channel; what waits in all of them comes in one read (talk.marks)'),
+  'ext channels/marks': op('channels.marks'),
   ...Object.fromEntries('say seen react vote poll poll-close star create join remove mute unmute rename reopen give close'.split(' ').map((n) => [`ext channels/${n}`, op(`channels.${n}`)])),
   ...all('ext', 'channels/deafen channels/undeafen channels/reserve channels/unreserve channels/share channels/interrupt channels/delete', pending),
   'ext channels/edit': op('talk.edit'),
