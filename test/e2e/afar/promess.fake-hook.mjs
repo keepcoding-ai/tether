@@ -101,10 +101,17 @@ export async function load(url, context, next) {
       try { waiting = new Set(JSON.parse(readFileSync(join(home, 'promess-waiting.json'), 'utf8'))) } catch { /* not written yet */ }
       agents = []
       try { target = readFileSync(join(home, 'promess-target'), 'utf8') } catch { /* not asked yet */ }
+      // The one the run gave a conversation: no agent here reports a session, so it is bound as its hook would bind it.
+      let talks
+      try { talks = JSON.parse(readFileSync(join(home, 'promess-direct'), 'utf8')) } catch { /* not asked yet */ }
       for (const slot of d.slotMap.values()) {
         if (slot.meta.agent !== 'claude' || !slot.pty || slot.pty.exit) continue
         let moved = false
         if (slot.status === 'starting') { slot.status = 'running'; moved = true }
+        if (talks?.slotId === slot.meta.slotId && slot.binding?.sessionId !== talks.sessionId) {
+          slot.binding = { slotId: talks.slotId, agent: 'claude', sessionId: talks.sessionId, cwd: slot.meta.cwd, since: new Date().toISOString(), confirmed: true, ended: false }
+          moved = true
+        }
         if (waiting.has(slot.meta.slotId)) moved = slot.attention.hook('waiting', 'permission_prompt') || moved
         // The one to be stopped alone is kept in a turn until its Esc arrives.
         else if (slot.meta.slotId === target) moved = (!interrupted(slot) && slot.attention.turn !== 'busy' && slot.attention.hook('start')) || moved
