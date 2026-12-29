@@ -3,7 +3,8 @@
 // person writes in a room. What is proved: how long what is said waits before its turn (also when it is killed), what it is told a
 // room offers, the files it sends, who commands a room (by the hands and on the screen, also over the
 // person: muted, removed, and back by taking it), that no being says it is human, and that a
-// pane in a desk given to the soul says it is limited. One "yes"/"NO " line per check, and photos of the window. It removes nothing:
+// pane in a desk given to the soul says it is limited; and, before all, that what it says it is doing is its next speech already in
+// place, without the text. One "yes"/"NO " line per check, and photos of the window. It removes nothing:
 // the test house stays and its path is printed. Its processes are ended by identity (test/kill.ts). Its helpers are those of chat-hands.ts, which runs by itself and so lends none.
 //
 //   node test/flights/chat-rule.ts --soul <made-up-soul.mjs> [--out <folder>] [--no-build]
@@ -403,6 +404,7 @@ async function show(page: Page, ask: Ask, soulKey: string, soulBeing: string, ot
   await ask('say', { channel: herRoom, text: 'Esta sala é minha. Bem-vindos!' })
   await run(soulHand, 'channels.say', { canal: herRoom, text: 'Obrigado pelo convite.' })
   await run(otherHand, 'channels.say', { canal: herRoom, text: 'Cheguei também.' })
+  if (args.hidden) await thinkingIsTheSpeech(page, soulHand, soulBeing, async file => { await page.screenshot({ path: join(out, `${file}.png`) }) })
   await sleep(1500) // the cursor is past what was said
   soulHand.stop()
   await startSoul(home, soulKey, soulBeing)
@@ -505,6 +507,136 @@ async function identityHas(page: Page, selector: string, who: string, parts: { c
   check(JSON.stringify(seen.parts) === JSON.stringify(parts), `${who} tem as peças ${JSON.stringify(seen.parts)}, e não ${JSON.stringify(parts)}`)
   check(seen.looks.every(x => x === opens), `${who} ${opens ? 'não ' : ''}parece clicável: ${JSON.stringify(seen.looks)}`)
   return true
+}
+
+/**
+ * What a soul says it is doing is its next speech, still without the text: the same place, bar and identity, and only the body
+ * changes. By the hand of the soul (`hand`) before its program is up, in a room of its own that nobody else speaks in, so it spends
+ * nothing of a real one.
+ */
+async function thinkingIsTheSpeech(page: Page, hand: Being, being: string, photo: (file: string) => Promise<void>): Promise<void> {
+  const says = (ok: unknown, en: string, pt: string): boolean => check(ok, args.show ? pt : en)
+  const id = (await run(hand, 'channels.create', { name: 'sala-do-pensamento' })).channel.id as string
+  await page.waitForFunction(() => typeof window.__tether.ext?.channels?.open === 'function')
+  await page.evaluate(i => window.__tether.ext.channels.open(i, 'sala-do-pensamento'), id)
+  await until('the box of sala-do-pensamento', 30_000, async () => (await page.evaluate(i => window.__tether.ext.channels.view(i), id))?.composer)
+  await sleep(1000) // the pane has its width
+
+  const list = `.ch-pane[data-channel="${id}"] .ch-msgs`
+  const wait = `${list} > .ch-wait[data-agent="${being}"]`
+  const ident = `${wait} > .ch-who > .ch-ident`
+  const doing = (text: string | null): Promise<unknown> => run(hand, 'channels.doing', { canal: id, text })
+  const think = async (text: string): Promise<void> => {
+    await doing(text)
+    await page.locator(`${wait} > .ch-wait-text`).filter({ hasText: text }).waitFor()
+    await sleep(300)
+  }
+  const stop = async (): Promise<void> => { await doing(null); await page.locator(wait).waitFor({ state: 'detached' }) }
+  const speak = async (text: string): Promise<void> => {
+    await run(hand, 'channels.say', { canal: id, text })
+    await page.locator(`${list} > .ch-msg`).filter({ hasText: text.split('\n')[0]! }).waitFor()
+    await sleep(300)
+  }
+  const rows = (): Promise<number> => page.locator(`${list} > *`).count()
+
+  type Box = { x: number; y: number; up: number; h: number }
+  type Place = { bar: Box; ident?: Box; body: Box; top: number; tall: number }
+  /** Where the bar (the row), the identity and the body are: `y` in the view, `up` from the end of the conversation. */
+  const place = (what: 'wait' | 'speech'): Promise<Place> => page.evaluate(([sel, waiting]) => {
+    const m = document.querySelector<HTMLElement>(sel)!
+    const row = [...m.querySelectorAll<HTMLElement>(waiting ? ':scope > .ch-wait' : ':scope > .ch-msg')].at(-1)!
+    const edge = m.getBoundingClientRect()
+    const box = (e: Element): Box => {
+      const b = e.getBoundingClientRect()
+      return { x: b.left - edge.left, y: b.top - edge.top, up: m.scrollHeight - m.scrollTop - (b.top - edge.top), h: b.height }
+    }
+    const who = row.querySelector(':scope > .ch-who > .ch-ident')
+    return { bar: box(row), ...(who ? { ident: box(who) } : {}), body: box(row.querySelector(waiting ? ':scope > .ch-wait-text' : ':scope > .ch-speech')!), top: m.scrollTop, tall: m.scrollHeight }
+  }, [list, what === 'wait'] as const)
+  const same = (a: Place, b: Place, en: string, pt: string): void => {
+    const near = (p: Box | undefined, q: Box | undefined): boolean => p === undefined || q === undefined ? p === q : (['x', 'y', 'up', 'h'] as const).every(k => Math.abs(p[k] - q[k]) <= 1)
+    const ok = near(a.bar, b.bar) && near(a.ident, b.ident) && near(a.body, b.body) && Math.abs(a.top - b.top) <= 1 && Math.abs(a.tall - b.tall) <= 1
+    says(ok, `${en}: ${JSON.stringify(a)} | ${JSON.stringify(b)}`, `${pt}: ${JSON.stringify(a)} | ${JSON.stringify(b)}`)
+  }
+
+  // At every change and every frame: while a speech is waited for, none of its author's is newer than the wait.
+  type Watch = { both: number; stop(): void }
+  await page.evaluate(([sel, member]) => {
+    const m = document.querySelector<HTMLElement>(sel)!
+    const newest = (): number => Math.max(0, ...[...m.querySelectorAll<HTMLElement>(':scope > .ch-msg:not(.ch-me)')].map(e => Number(e.dataset.seq)))
+    let since: number | undefined, on = true
+    const watch: Watch = { both: 0, stop: () => { on = false; seen.disconnect() } }
+    const look = (): void => {
+      const waits = [...m.querySelectorAll<HTMLElement>(':scope > .ch-wait')].filter(e => e.dataset.agent === member).length
+      if (waits === 0) { since = undefined; return }
+      since ??= newest()
+      if (waits > 1 || newest() > since) watch.both++
+    }
+    const seen = new MutationObserver(look)
+    seen.observe(m, { childList: true, subtree: true, characterData: true })
+    const frame = (): void => { if (on) { look(); requestAnimationFrame(frame) } }
+    frame()
+    ;(globalThis as unknown as { __waits: Watch }).__waits = watch
+  }, [list, being] as const)
+
+  // ---- a first speech, with its header ----
+  await think('lendo a sala')
+  await photo('pensando')
+  const before = await place('wait')
+  says(before.ident, 'the waiting speech has the identity', 'a fala à espera não tem a identidade')
+  const first = await page.locator(ident).elementHandle()
+  for (const text of ['abrindo a lista', 'vendo isso']) await think(text)
+  says(await first?.evaluate((e, sel) => e === document.querySelector(sel), ident), 'after two changes of the words the identity is the same element', 'a troca do texto do pensamento recriou a identidade')
+  same(before, await place('wait'), 'and nothing moved', 'a troca do texto do pensamento moveu a fala à espera')
+  await page.locator(wait).hover()
+  await sleep(300)
+  const extras = await page.locator(`${wait} :is(.ch-hb, .ch-msg-more, .ch-dest, .ch-role, time), ${wait}[data-seq], ${wait}[tabindex]`).count()
+  says(extras === 0, `with the pointer on it: ${extras} of what only a speech has`, `a fala à espera tem ${extras} coisa(s) que só uma fala tem`)
+  await page.locator(ident).focus()
+  await speak('Li a sala: está tudo certo.')
+  await photo('respondeu')
+  same(before, await place('speech'), 'the answer is where the waiting speech was', 'a resposta não nasceu no lugar do pensamento')
+  says(await page.locator(wait).count() === 0, 'and nothing waits', 'a espera ficou depois da resposta')
+  says(await page.evaluate(sel => document.activeElement === [...document.querySelectorAll(`${sel} > .ch-msg`)].at(-1)?.querySelector('.ch-ident'), list), 'the focus went from one identity to the other', 'o foco não passou para a identidade da resposta')
+
+  // ---- the next one, right after his own: no header in either ----
+  await think('pensando mais um pouco')
+  const next = await place('wait')
+  says(next.ident === undefined, 'right after a speech of his, the waiting one has no header', 'logo depois de uma fala dele, a fala à espera repetiu o cabeçalho')
+  await speak('E mais isto.')
+  same(next, await place('speech'), 'and the answer is in its place', 'a resposta sem cabeçalho não nasceu no lugar do pensamento')
+
+  // ---- he gives up ----
+  const drawn = await rows()
+  await think('procurando na internet')
+  await stop()
+  says(await rows() === drawn, `he gave up: ${drawn} rows before, ${await rows()} after`, 'o pensamento sem resposta deixou alguma coisa na conversa')
+
+  // ---- a conversation taller than the pane; the notices of the silence give the next speech a header ----
+  await speak(Array.from({ length: 60 }, (_, i) => `Linha ${i + 1}.`).join('\n\n'))
+  for (const on of [true, false]) await run(hand, 'channels.quiet', { canal: id, on })
+  await sleep(1500)
+  await think('lendo a lista')
+  const low = await place('wait')
+  says(low.top > 0 && low.ident, 'a conversation that scrolls, and a waiting speech with its header', 'a conversa comprida não rolou, ou a espera saiu sem cabeçalho')
+  // The line goes, comes back after a while, and only then the speech comes.
+  await stop()
+  await sleep(2500)
+  await think('vendo isso')
+  same(low, await place('wait'), 'the wait that comes back is where it was', 'a espera que voltou não nasceu no mesmo lugar')
+  await speak('Esta é a resposta.')
+  same(low, await place('speech'), 'and the answer is in its place, at the end of a long conversation', 'no fim de uma conversa comprida, a resposta não nasceu no lugar do pensamento')
+
+  // ---- one that comes after the speech is a new one, under it ----
+  const after = await rows()
+  await think('conferindo de novo')
+  const under = await page.evaluate(sel => [...document.querySelectorAll(`${sel} > :is(.ch-msg, .ch-wait)`)].at(-1)?.classList.contains('ch-wait'), list)
+  says(under, 'a new thought waits under the speech', 'o pensamento novo não abriu uma espera abaixo da fala')
+  await stop()
+  says(await rows() === after, 'and goes without a mark', 'o pensamento novo deixou alguma coisa na conversa')
+
+  const both = await page.evaluate(() => { const w = (globalThis as unknown as { __waits: Watch }).__waits; w.stop(); return w.both })
+  says(both === 0, `a wait and the new speech of the same one together: ${both} time(s)`, `a espera e a fala nova do mesmo membro apareceram juntas ${both} vez(es)`)
 }
 
 /** Asks the soul what it has on Wednesday and prints what it said. `cites`: what the answer must have; without it, any answer does. */
@@ -693,11 +825,12 @@ async function showReal(page: Page, ask: Ask, soul: { id: string; name: string; 
   await giveDesk(desk, soulBeing)
   await sign.filter({ hasText: `${soul.name} pela mesa · limitada` }).waitFor()
   await photo('4-mesa-do-soul')
-  soulHand.stop()
 
   // The list of what to try and the room of the soul are tabs of one side, and her room is the other: what is told is read while she
   // writes, and the two rooms of the soul can be on the screen together.
   await page.evaluate(d => window.__tether.switchDesk(d), first)
+  if (args.hidden) await thinkingIsTheSpeech(page, soulHand, soulBeing, photo)
+  soulHand.stop()
   const open = async (id: string, name: string): Promise<void> => {
     await page.evaluate(([i, n]) => window.__tether.ext.channels.open(i!, n), [id, name] as const)
     // Where she may not speak, the reason stands in the place of the box.
@@ -918,6 +1051,18 @@ async function flight(): Promise<void> {
   /** The room as the app lists it (a closed one too), and the agents in it. */
   const roomNow = async (id: string): Promise<Got> => (await ask<{ channels: Got[] }>('list', { closed: true })).channels.find(c => c.id === id) ?? {}
   const agentsIn = async (id: string): Promise<string[]> => (await ask<{ members: { id: string }[] }>('members', { channel: id, agents: true })).members.map(m => m.id)
+
+  await step('0. what the soul is doing is its next speech, waiting for the text', async () => {
+    // By its own key and identity, before its program is up; the program goes on from the same cursor.
+    writeFileSync(join(work, 'identity-id'), randomUUID())
+    const hand = await connect(home, keyPath, join('work', 'chat.cursor'), { identity: { type: 'soul', id: soulId(), name: SOUL_NAME } })
+    try {
+      await thinkingIsTheSpeech(page, hand, being.id, async file => { await page.screenshot({ path: join(out, `0-${file}.png`) }) })
+      await sleep(1500) // the cursor is past what was said
+    } finally {
+      hand.stop()
+    }
+  })
 
   await startSoul(home, keyPath, being.id)
 
