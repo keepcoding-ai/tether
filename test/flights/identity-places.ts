@@ -563,7 +563,9 @@ async function places(): Promise<void> {
     await box.waitFor()
     return box
   }
-  const row = (box: Locator, name: string): Locator => box.locator('li.pk-item').filter({ has: page!.locator('.pk-label', { hasText: new RegExp(`^${name}$`) }) })
+  const row = (box: Locator, label: RegExp): Locator => box.locator('li.pk-item').filter({ has: page!.locator('.pk-label', { hasText: label }) })
+  /** An agent may also say its engine ("Parado · soul"); a being and the person are their name alone. */
+  const LABEL = { agent: new RegExp(`^${AGENT_NAME}( · \\S.*)?$`), being: new RegExp(`^${BEING_NAME}$`), person: /^Você$/ }
   const PICK: Where = { mark: '.pk-icon', name: '.pk-label', engine: '.pk-engine svg' }
 
   await place('e', 'the lists to choose someone: "Dar canal" and who an issue is for', async () => {
@@ -573,9 +575,10 @@ async function places(): Promise<void> {
     await p.locator('.tether-tab[data-pane-type="channel"]:visible', { hasText: ROOM }).click({ button: 'right' })
     await (await revealCtxItem(p, 'Dar canal…')).click()
     const room = await choices(/a quem\?$/)
-    const said = [await formed('the agent in "Dar canal"', row(room, AGENT_NAME), 'agent', AGENT_NAME, PICK)]
+    const said = [await formed('the agent in "Dar canal"', row(room, LABEL.agent), 'agent', LABEL.agent, PICK)]
     // A room of hers is given to a pane: neither she nor a being is offered here, so their rows are seen in the next list.
-    const offered = await room.locator('.pk-label').allInnerTexts()
+    // A group may come folded: its heading and count say what is not in sight.
+    const offered = await room.locator('.pk-label, .pk-fold').allInnerTexts()
     await photo('e-dar-canal', [room], false)
     await p.keyboard.press('Escape')
     await room.waitFor({ state: 'hidden' })
@@ -587,14 +590,14 @@ async function places(): Promise<void> {
     await (await revealCtxItem(p, 'Para quem…')).click()
     const who = await choices(/^Para quem/)
     said.push(
-      await formed('Lia in the list', row(who, BEING_NAME), 'soul', BEING_NAME, PICK),
-      await formed('the person in the list', row(who, 'Você'), 'human', 'Você', PICK),
-      await formed('the agent in the list', row(who, AGENT_NAME), 'agent', AGENT_NAME, PICK),
+      await formed('Lia in the list', row(who, LABEL.being), 'soul', LABEL.being, PICK),
+      await formed('the person in the list', row(who, LABEL.person), 'human', LABEL.person, PICK),
+      await formed('the agent in the list', row(who, LABEL.agent), 'agent', LABEL.agent, PICK),
     )
     await photo('e-para-quem', [who])
     await p.keyboard.press('Escape')
     await who.waitFor({ state: 'hidden' })
-    return `${said.join(' | ')}; "Dar canal" offers ${offered.join(', ')}`
+    return `${said.join(' | ')}; "Dar canal" shows ${offered.map(t => t.replace(/\s+/g, ' ').trim()).join(', ')}`
   })
 
   await place('f', 'the room, to compare: the circles have the size they had', async () => {
