@@ -5,6 +5,8 @@
 // The names of the extension's requests and events live here, pure, so tetherd's reach (src/remoted/reach.ts) and the
 // extension (extensions/for-agents/daemon/direct.ts) read the same ones without loading each other.
 
+import { multiline } from './clean.ts'
+
 export const DIRECT_REQUEST = {
   read: 'direct.read', card: 'direct.card', send: 'direct.send', answer: 'direct.answer', open: 'direct.open', close: 'direct.close',
   /** The person interrupts the agent's turn (from afar, `talk.interrupt`). */
@@ -36,6 +38,14 @@ const CHOICE_RE = /^(yes|session|always|no|[1-9][0-9]?)$/
 export const DIRECT_ASK_RE = /^[0-9a-f]{8}-[0-9]{1,9}$/
 /** The most Diretos one device holds open at once (each one is a watcher at tetherd while open). */
 export const DIRECT_OPEN_PER_DEVICE = 8
+
+/** What the person reads when what she asked from afar is done at the computer only. */
+export const AT_PC_WORDS = 'Isso só se libera no computador.'
+export const COMMAND_AT_PC_WORDS = 'Comando só se manda pelo computador.'
+/** A text from afar as it may be typed: no control characters (one could erase what stands before a command) and nothing unseen. */
+export const afarText = (text: string): string => multiline(text).replace(/[\u0080-\u009f]/g, '')
+/** Whether an agent takes the text as a command of its prompt (`/name`, `!shell`) and not as words. */
+export const isCommand = (text: string): boolean => /^[!/]/.test(afarText(text).trim())
 
 export type DirectOp = 'direct.open' | 'direct.close' | 'direct.read' | 'direct.card' | 'direct.send' | 'direct.answer'
 

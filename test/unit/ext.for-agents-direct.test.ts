@@ -11,7 +11,8 @@ import { join } from 'node:path'
 import { after, before, beforeEach, describe, test } from 'node:test'
 import { toDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import { conductorRegistry, type Conductor, type Detected } from '../../extensions/for-agents/conductor-api.ts'
-import { DIRECT_EVENT, DirectService, directFilesDir, type DirectApi, type FileWatch } from '../../extensions/for-agents/daemon/direct.ts'
+import { answersFromAfar } from '../../extensions/for-agents/daemon/afar-answer.ts'
+import { DIRECT_EVENT, DirectService, directFilesDir, registerDirect, type DirectApi, type FileWatch } from '../../extensions/for-agents/daemon/direct.ts'
 import { encodeProjectDir } from '../../src/agents/claude-like.ts'
 import { claudeAdapter } from '../../src/agents/claude.ts'
 import { codexAdapter } from '../../src/agents/codex.ts'
@@ -268,6 +269,60 @@ describe('the Direto service', () => {
     free = false
     assert.deepEqual(await service.answer(SLOT, 'yes', id), { ok: false, reason: 'with-user' })
     await assert.rejects(service.answer(SLOT, 'talvez'), /choice/)
+  })
+
+  test('from afar an answer gives this once and nothing beyond it, and a command is not sent; at the app both go', async () => {
+    const handlers = new Map<string, (a: unknown, ctx: { client: string; conn: number }) => any>()
+    const none = toDisposable(() => {})
+    const wired = registerDirect({
+      ...api, slots: { ...(api as any).slots, onState: () => none }, onSlot: () => none, events: { emit: () => {} },
+      requests: { handle: (name: string, h: any) => { handlers.set(name, h); return none }, onConnClosed: () => none },
+    } as never, { watch, readers: { read: async () => ({ screen: [], history: [], cols: 80, rows: 24, end: 0 }), since: () => undefined, drop: () => {}, dispose: () => {}, size: 0 } })
+    const ask = (client: string, name: string, args: Record<string, unknown>): Promise<any> => Promise.resolve(handlers.get(name)!({ slot: SLOT, ...args }, { client, conn: 1 }))
+    try {
+      const options = [{ id: 'yes', label: 'Yes' }, { id: 'session', label: 'Yes, and switch to accept edits' }, { id: '3', label: 'Yes, and use auto mode' }, { id: 'no', label: 'No' }]
+      const draw = async (n: number): Promise<string> => {
+        seen = { state: 'permission', card: { title: 'Bash', text: `rm ${n}`, options } }
+        return (await ask('remote', 'direct.card', {})).id
+      }
+      for (const choice of ['session', 'always', '3', '9']) assert.deepEqual(await ask('remote', 'direct.answer', { choice, id: await draw(1) }), { ok: false, reason: 'at-pc' }, choice)
+      assert.deepEqual(written, [], 'nothing was typed')
+      assert.equal((await ask('remote', 'direct.answer', { choice: 'yes', id: await draw(1) })).ok, true)
+      assert.equal((await ask('remote', 'direct.answer', { choice: 'no', id: await draw(2) })).ok, true)
+      assert.equal((await ask('app', 'direct.answer', { choice: 'session', id: await draw(3) })).ok, true)
+      assert.deepEqual(written.map((w) => w.data), ['yes', 'no', 'session'])
+
+      seen = { state: 'idle' }
+      written.length = 0
+      for (const text of ['/permissions', '  !dir', '\n\n/model opus', '\u200b/clear']) assert.deepEqual(await ask('remote', 'direct.send', { text }), { ok: false, reason: 'command-at-pc' }, JSON.stringify(text))
+      assert.deepEqual(written, [])
+      assert.equal((await ask('remote', 'direct.send', { text: 'a\u007f/clear' })).ok, true)
+      assert.equal(written[0]!.data, 'a/clear', 'a control character erases nothing')
+      assert.equal((await ask('remote', 'direct.send', { text: 'veja\n/tmp e avise!' })).ok, true)
+      assert.equal((await ask('app', 'direct.send', { text: '/clear' })).ok, true)
+      slot = { ...slot, kind: 'shell' } as SlotState
+      assert.deepEqual(await ask('remote', 'direct.send', { text: 'dir' }), { ok: false, reason: 'command-at-pc' }, 'at a shell every line is a command')
+    } finally {
+      wired.service.dispose()
+    }
+  })
+
+  test('what an option gives is read by its label, for every engine; what is not known is refused', () => {
+    const allowed = (state: 'permission' | 'question' | 'dialog', label: string, more: { title?: string; text?: string; id?: string } = {}): boolean =>
+      answersFromAfar({ state, card: { title: more.title ?? 't', text: more.text ?? '', options: [{ id: more.id ?? '1', label }] } }, more.id ?? '1')
+    for (const l of ['Yes', 'Yes, proceed (y)', 'Allow', 'Allow   Run the tool and continue', 'Yes, just this once', 'No', 'No, and tell Codex what to do differently (esc)']) assert.equal(allowed('permission', l), true, l)
+    for (const l of [
+      'Yes, and don’t ask again for: npm', "Yes, and don't ask again this session (p)", 'Yes, allow all edits during this session (shift+tab)', 'Yes, auto-accept edits', 'Yes, and bypass permissions',
+      'Yes, and use auto mode', 'Yes, and always allow access', 'Allow for this session   Remember it', 'Always allow', 'Yes, something new',
+    ]) for (const id of ['1', 'yes']) assert.equal(allowed('permission', l, { id }), false, `${l} (${id})`)
+    for (const l of ['Yes, manually approve edits', 'Tell Claude what to change', 'No, keep planning']) assert.equal(allowed('dialog', l), true, l)
+    for (const l of ['Yes, auto-accept edits', 'Yes, and bypass permissions', 'Yes, I trust this folder', 'Yes, I accept', 'Use this MCP server', 'Yes, switch to Opus']) assert.equal(allowed('dialog', l), false, l)
+    assert.equal(allowed('dialog', 'Yes, switch to Opus', { title: 'Switch model?' }), true)
+    for (const l of ['Azul', 'Yes, the blue one', 'Submit answers']) assert.equal(allowed('question', l), true, l)
+    assert.equal(allowed('question', 'Always allow'), false, 'a permission read as a question')
+    assert.equal(allowed('question', 'Always allow', { text: 'Ask · Policy\nWhat should the app do?' }), true, 'an answer of the form gives nothing')
+    // The first option with the id is the one the conductors pick.
+    assert.equal(answersFromAfar({ state: 'permission', card: { title: 't', text: '', options: [{ id: 'yes', label: 'Yes, and don’t ask again for: npm' }, { id: 'yes', label: 'Yes' }] } }, 'yes'), false)
   })
 
   test('the tail reader: whole lines only, a cut file resets, an oversized line is skipped across calls', async () => {

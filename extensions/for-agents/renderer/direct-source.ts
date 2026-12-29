@@ -71,6 +71,7 @@ const FILE_REFUSALS: ReadonlySet<string> = new Set<FileRefusal>(['secret-file', 
 /** The words of a refusal of `direct.send`; `file`: the name of the file a file's refusal is about. */
 export function sendRefusal(reason: string, file = ''): { kind: NoteKind; words: string } {
   if (reason === 'with-user' || reason === 'busy' || reason === 'unsent' || reason === 'unsupported') return { kind: reason, words: T.note[reason] }
+  if (reason === 'command-at-pc') return { kind: 'failed', words: T.note['command-at-pc'] }
   // A file refused by the daemon (the box checks first, so rarely): the channel's words for it.
   if (FILE_REFUSALS.has(reason)) { const t = refusalText(reason as FileRefusal, file); return { kind: 'failed', words: `${t.lead} ${t.rest}` } }
   return { kind: 'failed', words: T.note.failed(reason) }
@@ -84,6 +85,7 @@ export function answerRefusal(reason: string): { kind: NoteKind; words: string }
     case 'changed': return { kind: 'changed', words: T.note.changed }
     case 'busy': return { kind: 'busy', words: T.note['answer-busy'] }
     case 'unsupported': return { kind: 'unsupported', words: T.note['answer-unsupported'] }
+    case 'at-pc': return { kind: 'failed', words: T.note['at-pc'] }
     default: return { kind: 'failed', words: T.note.failed(reason) }
   }
 }

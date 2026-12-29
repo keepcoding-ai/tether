@@ -174,6 +174,14 @@ describe('conductor-soul: the acts', () => {
     }
   })
 
+  test('answer types nothing on a card that is not the one the person saw', async () => {
+    const f = fakeCtx([PERMISSION])
+    assert.equal(await codeOf(soulConductor.answer!(f.ctx, 'yes', () => false)), 'changed')
+    assert.deepEqual(f.writes, [])
+    await soulConductor.answer!(f.ctx, 'yes', (now) => now.state === 'permission')
+    assert.equal(f.writes.length, 1)
+  })
+
   test('answer: yes is 1, no is 2, a number is itself, always is unsupported and types nothing; no card is no-request', async () => {
     for (const [choice, digit] of [['yes', '1'], ['no', '2'], ['2', '2']] as const) {
       const f = fakeCtx([PERMISSION])
