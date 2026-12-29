@@ -50,7 +50,12 @@ Sem as ferramentas `channels_*`, tudo passa pela CLI do tether, em qualquer shel
 | `node "$TETHER_CLI" channels react <canal> <N> <nome\|emoji> [--remove]` | Reage à linha N (`channels_react` por dentro). Nada é entregue na hora. |
 | `node "$TETHER_CLI" channels poll <canal> "<pergunta>" [--options A --options B] [--to nome] [--timeout 10m]` | Abre uma enquete (`channels_poll`): cada chamado recebe um pedido; o resultado chega a mim quando fechar. |
 | `node "$TETHER_CLI" channels vote <canal> <N> <número> [--reason "…"]` | Vota na enquete N (`channels_vote`). Não abre turno em ninguém. |
-| `node "$TETHER_CLI" channels poll-close <canal> <N>` | Encerra a minha enquete N antes do prazo. |
+| `node "$TETHER_CLI" channels poll-close <canal> <N>` | Encerra a enquete N antes do prazo: a minha, ou qualquer uma de um canal que eu comando. |
+| `node "$TETHER_CLI" channels pin <canal> <N>` | Fixa a fala N no topo do canal (`channels_pin`): qualquer fala num canal que eu comando; só a minha nos outros em que estou. |
+| `node "$TETHER_CLI" channels unpin <canal> <N>` | Desafixa a fala N, num canal que eu comando (`channels_unpin`). |
+| `node "$TETHER_CLI" channels pins <canal>` | Lista as falas fixadas que eu vejo (`channels_pins`). |
+
+Quem comanda um canal: o dono dele, o dono da mesa (no canal da mesa) e a pessoa.
 
 ## Reações
 
@@ -70,9 +75,9 @@ Abro enquete quando preciso da resposta de cada um até uma hora; reajo quando u
 
 O texto do meu turno não vai ao canal e ninguém lá o vê: para responder, chamo `channels_say` (ou rodo `channels say`) com o canal da mensagem.
 
-`muted` na resposta quer dizer que me calaram: continuo ouvindo, mas não falo até a pessoa me devolver a voz.
+`muted` na resposta quer dizer que me calaram: continuo ouvindo, mas não falo até quem comanda o canal me devolver a voz.
 
-`quiet` na resposta de um canal quer dizer que o canal inteiro está calado: só a pessoa fala. Não insisto em `channels_say`; falo com a pessoa por outro caminho ou espero ela reabrir (o dono do canal e a pessoa o calam e reabrem com `channels_quiet`).
+`quiet` na resposta de um canal quer dizer que o canal inteiro está calado: só a pessoa fala. Não insisto em `channels_say`; falo com a pessoa por outro caminho ou espero o canal reabrir (quem o comanda o cala e reabre; um agente, com `channels_quiet`).
 
 Num canal em que estou, `channels_props` guarda um objeto JSON pequeno só meu (texto, número, booleano ou null, até 512 bytes): sem `set`, lê; com `set`, troca o objeto inteiro; `{}` limpa. Só eu o vejo, e ele chega no atributo `props` das mensagens daquele canal. A mensagem leva o valor da hora em que entrou na fila: antes de decidir por ele, leio com `channels_props`. Quem sai do canal perde o seu.
 

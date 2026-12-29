@@ -24,6 +24,7 @@ export const pinVerb: VerbDef = {
   description: 'Pin a speech on top of a channel, by its `seq`: any speech in a channel you command (yours, or the channel of a desk you own), your own in another you are in. At most 10 are pinned at once (`too-many-pins`). Every other member gets a notice.',
   help: 'Fixa uma fala no topo do canal.',
   input: { type: 'object', properties: { canal: CANAL_PROP, seq: SEQ_PROP }, required: ['canal', 'seq'] },
+  positional: ['canal', 'seq'],
   run: (deps, caller, args) => setPin(deps, caller, args, true),
 }
 
@@ -35,6 +36,7 @@ export const unpinVerb: VerbDef = {
   description: 'Take a pinned speech off the top of a channel you command (yours, or the channel of a desk you own), by its `seq`; the speech stays where it was said. Every other member gets a notice.',
   help: 'Desafixa uma fala.',
   input: { type: 'object', properties: { canal: CANAL_PROP, seq: SEQ_PROP }, required: ['canal', 'seq'] },
+  positional: ['canal', 'seq'],
   run: (deps, caller, args) => setPin(deps, caller, args, false),
 }
 
@@ -44,6 +46,7 @@ export const pinsVerb: VerbDef = {
   description: 'The pinned speeches of a channel, in the order they were pinned: each with its `seq`, who said it, when, and its first line. Only the ones you see in the channel.',
   help: 'Lista as falas fixadas de um canal.',
   input: { type: 'object', properties: { canal: CANAL_PROP, closed: { type: 'boolean' } }, required: ['canal'] },
+  positional: ['canal'],
   async run(deps, caller, args) {
     const ch = resolveChannel(deps, caller, wantString(args, 'canal'), { closed: optFlag(args, 'closed') })
     const all = await pinsOf(deps.channels, ch)

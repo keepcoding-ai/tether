@@ -218,8 +218,8 @@ export function pageMembersOf(api: RequestsApi, c: Pick<Channels, 'nameOf'>, ch:
 /** What the person reads when the channel is another's: she commands it, and what is still its owner's alone she does once she takes it (`give` to herself). */
 const NOT_HERS: Partial<Record<string, string>> = {
   'not-owner': 'só o dono do canal faz isto; para fazer você, torne-se a dona dele antes',
-  muted: 'você foi silenciada neste canal; para falar, devolva a sua voz',
-  removed: 'você foi tirada deste canal; para falar, volte a ele',
+  muted: 'a sua voz foi tirada neste canal; para falar, devolva a sua voz',
+  removed: 'você está fora deste canal; para falar, volte a ele',
 }
 
 const refuse =(code: string, message: string): DoorError => new DoorError(code as ErrorCode, message)

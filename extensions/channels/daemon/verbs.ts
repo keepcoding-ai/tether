@@ -42,14 +42,14 @@ import { roundVerb } from './verbs/round.ts'
 import { sayVerb } from './verbs/say.ts'
 import { unmuteVerb } from './verbs/unmute.ts'
 
-/** The verbs: those of the contract's table 3.1, then `reopen` (C7), `react`, the poll's three, `rename`, `give`, the broadcast's `round`, `attachment` and `props`. */
+/** The verbs: those of the contract's table 3.1, then `reopen` (C7), `react`, the poll's three, the pins' three, `rename`, `give`, the broadcast's `round`, `attachment` and `props`. */
 export const CHANNEL_VERBS: readonly VerbDef[] = [
   listVerb, createVerb, membersVerb, readVerb, closeVerb, reopenVerb,
-  joinVerb, leaveVerb, removeVerb, muteVerb, unmuteVerb, quietVerb, sayVerb, reactVerb, pollVerb, voteVerb, pollCloseVerb, renameVerb, giveVerb, roundVerb, attachmentVerb, propsVerb,
+  joinVerb, leaveVerb, removeVerb, muteVerb, unmuteVerb, quietVerb, sayVerb, reactVerb, pollVerb, voteVerb, pollCloseVerb, pinVerb, unpinVerb, pinsVerb, renameVerb, giveVerb, roundVerb, attachmentVerb, propsVerb,
 ]
 
 /** What only beings are offered, as functions: a pane gets none of these, neither as a tool nor on the command line. */
-export const BEING_CHANNEL_VERBS: readonly VerbDef[] = [editVerb, deleteVerb, pinVerb, unpinVerb, pinsVerb, starVerb, shareVerb, reserveVerb, unreserveVerb, doingVerb]
+export const BEING_CHANNEL_VERBS: readonly VerbDef[] = [editVerb, deleteVerb, starVerb, shareVerb, reserveVerb, unreserveVerb, doingVerb]
 
 const TOOLS = ['say', 'list', 'read'].map((v) => `\`${claudeToolName(v)}\``).join(', ')
 
