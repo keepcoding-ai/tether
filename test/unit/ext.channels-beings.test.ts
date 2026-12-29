@@ -323,14 +323,15 @@ describe('channels: beings as members', () => {
     const id = (await does(bia, 'create', { name: 'noite', members: [caio.id] })).channel.id
     assert.ok((await ch.say(USER, id, { body: 'boa noite' })).ok)
     assert.equal(speechesTo(caio)[0]!.from!.role, 'moderator')
-    assert.equal((await ch.mute(USER, id, caio.id)).ok, false, 'the channel is of another')
-    assert.ok((await ch.give(USER, id, USER)).ok)
-    await ch.mute(USER, id, caio.id)
+    const { owner } = ch.store.get(id)!
+    assert.equal(owner.kind === 'agent' && owner.id, bia.id)
+    assert.ok((await ch.mute(USER, id, caio.id)).ok, 'the channel is of another, and she commands it')
     assert.equal(await refused(caio, 'say', { canal: id, text: 'oi' }), 'muted')
     await does(bia, 'say', { canal: id, text: 'ainda ouve' })
     assert.equal(speechesTo(caio).at(-1)!.body, 'ainda ouve')
-    await ch.quiet(USER, id, true)
-    assert.equal(await refused(bia, 'say', { canal: id, text: 'oi' }), 'quiet')
+    assert.ok((await ch.quiet(USER, id, true)).ok)
+    assert.equal(await refused(bia, 'say', { canal: id, text: 'oi' }), 'quiet', 'its owner too')
+    assert.deepEqual(ch.store.get(id)!.owner, owner, 'neither takes the channel')
     const asked = await door.requestHandler('ext-request')!({ t: 'ext-request', id: 2, ext: 'channels', name: 'members', args: { channel: id } }, { client: 'app' }) as any
     const rows = JSON.stringify(asked)
     assert.ok(rows.includes('"name":"Caio"') && !rows.includes('"path":"away"'), rows)
