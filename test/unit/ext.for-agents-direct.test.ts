@@ -294,7 +294,7 @@ describe('the Direto service', () => {
 
       seen = { state: 'idle' }
       written.length = 0
-      for (const text of ['/permissions', '  !dir', '\n\n/model opus', '\u200b/clear']) assert.deepEqual(await ask('remote', 'direct.send', { text }), { ok: false, reason: 'command-at-pc' }, JSON.stringify(text))
+      for (const text of ['/permissions', '  !dir', '\n\n/model opus', '\u200b/clear', '\uff0fclear', ' \uff01dir']) assert.deepEqual(await ask('remote', 'direct.send', { text }), { ok: false, reason: 'command-at-pc' }, JSON.stringify(text))
       assert.deepEqual(written, [])
       assert.equal((await ask('remote', 'direct.send', { text: 'a\u007f/clear' })).ok, true)
       assert.equal(written[0]!.data, 'a/clear', 'a control character erases nothing')
@@ -356,6 +356,35 @@ describe('the Direto service', () => {
     }
   })
 
+  test('from afar nothing is typed over a card or a screen the conductor does not know, and no Enter follows when one opens after the text', async () => {
+    const card: Detected = { state: 'permission', card: { title: 'Bash', text: 'rm', options: [{ id: 'yes', label: 'Yes' }] } }
+    let after: Detected | undefined
+    const s = new DirectService({
+      ...api, slots: { ...(api as any).slots, write: async (_id: string, data: string) => { written.push({ data }); if (after) seen = after } },
+    } as unknown as DirectApi, { emit: () => {}, watch, readers: { read: async () => ({ screen: [], history: [], cols: 80, rows: 24, end: 0 }), since: () => undefined, drop: () => {}, dispose: () => {}, size: 0 } })
+    const typed = (): unknown[] => written.splice(0).map((w) => w.data)
+    try {
+      for (const now of [card, { state: 'unknown' } as Detected]) {
+        after = undefined
+        seen = now
+        assert.deepEqual(await s.send(SLOT, 'sim', [], true), { ok: false, reason: 'waits-at-pc' }, now.state)
+        assert.deepEqual(typed(), [])
+        assert.equal((await s.send(SLOT, 'sim')).ok, true, 'at the app it is the conductor alone that decides')
+        assert.deepEqual(typed(), ['sim', '\r'])
+        seen = { state: 'idle' }
+        after = now
+        assert.deepEqual(await s.send(SLOT, 'sim', [], true), { ok: false, reason: 'left-at-pc' }, `${now.state} after the text`)
+        assert.deepEqual(typed(), ['sim'], 'no Enter, and no key to clear the box')
+      }
+      after = undefined
+      seen = { state: 'busy' }
+      assert.equal((await s.send(SLOT, 'sim', [], true)).ok, true)
+      assert.deepEqual(typed(), ['sim', '\r'])
+    } finally {
+      s.dispose()
+    }
+  })
+
   test('what an option gives is read by its label, for every engine; what is not known is refused', () => {
     const allowed = (state: 'permission' | 'question' | 'dialog', label: string, more: { title?: string; text?: string; id?: string } = {}): boolean =>
       answersFromAfar({ state, card: { title: more.title ?? 't', text: more.text ?? '', options: [{ id: more.id ?? '1', label }] } }, more.id ?? '1')
@@ -367,8 +396,13 @@ describe('the Direto service', () => {
     for (const l of ['Yes, manually approve edits', 'Tell Claude what to change', 'No, keep planning']) assert.equal(allowed('dialog', l), true, l)
     for (const l of ['Yes, auto-accept edits', 'Yes, and bypass permissions', 'Yes, I trust this folder', 'Yes, I accept', 'Use this MCP server', 'Yes, switch to Opus']) assert.equal(allowed('dialog', l), false, l)
     assert.equal(allowed('dialog', 'Yes, switch to Opus', { title: 'Switch model?' }), true)
-    for (const l of ['Azul', 'Yes, the blue one', 'Submit answers']) assert.equal(allowed('question', l), true, l)
-    assert.equal(allowed('question', 'Always allow'), false, 'a permission read as a question')
+    // A question that is not the agent's form may be a permission read as one: only what gives this once.
+    for (const l of ['Yes', 'Allow once', 'No, thanks']) assert.equal(allowed('question', l), true, l)
+    for (const l of ['Azul', 'Yes, the blue one', 'Submit answers', 'Always allow', 'Run it without asking']) {
+      assert.equal(allowed('question', l), false, l)
+      assert.equal(allowed('question', l, { text: 'Ask · Policy\nWhat?' }), true, `${l} (the form)`)
+      assert.equal(answersFromAfar({ state: 'question', card: { title: 't', text: '', options: [{ id: '1', label: l }], ask: { id: 'a1', questions: [] } } }, '1'), true, `${l} (its hook gave the questions)`)
+    }
     assert.equal(allowed('question', 'Always allow', { text: 'Ask · Policy\nWhat should the app do?' }), true, 'an answer of the form gives nothing')
     // The first option with the id is the one the conductors pick.
     assert.equal(answersFromAfar({ state: 'permission', card: { title: 't', text: '', options: [{ id: 'yes', label: 'Yes, and don’t ask again for: npm' }, { id: 'yes', label: 'Yes' }] } }, 'yes'), false)

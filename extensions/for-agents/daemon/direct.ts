@@ -13,8 +13,8 @@
 //                                               `files` (the app only): copied into <home>/direct/<slot>/files/, their paths typed
 //                                               after the text in the `anexos:` line, as a channel gives them (a file refused: its
 //                                               FileRefusal as the reason, and `file` its name); from afar a command is
-//                                               refused, `command-at-pc`, and so is any text to an engine whose questions
-//                                               nobody here reads while it waits, or may be waiting: `waits-at-pc`
+//                                               refused, `command-at-pc`, and so is any text while the agent asks, or may be
+//                                               asking: `waits-at-pc`, or `left-at-pc` when it was typed with no Enter
 //   direct.answer { slot, choice, id }       -> { ok: true, card, proven } | { ok: false, reason }   `no-request` with no card,
 //                                               `changed` when `id` is not the question on the screen now (which is sent again),
 //                                               `no-id` without one, `busy` while the last answer is still on its way, `at-pc`
@@ -52,12 +52,12 @@ import type { TranscriptRef } from '../../../src/agents/types.ts'
 import { DoorError } from '../../../src/daemon/door/port.ts'
 import type { ExtRequestContext, TetherDaemon } from '../../../src/daemon/ext-api.ts'
 import type { SlotState } from '../../../src/daemon/protocol.ts'
-import { conductorRegistry, type AgentControl, type ConductorContext, type ConductorTarget, type ControlOutcome, type ControlReading, type AskedAnswer, type Detected, type ScreenText, type ScreenView } from '../conductor-api.ts'
+import { ConductError, conductorRegistry, type AgentControl, type ConductorContext, type ConductorTarget, type ControlOutcome, type ControlReading, type AskedAnswer, type Detected, type ScreenText, type ScreenView } from '../conductor-api.ts'
 import { createScreenReaders, MAX_READERS, type ScreenReaders } from '../screen/index.ts'
 import { answersFromAfar } from './afar-answer.ts'
 import { AskIdentity, contentOf, keyInput, OutputPace, realClock, UnknownWatch, viewOfUnknown, type DirectClock } from './direct-screen.ts'
 import { interruptAsPerson, type PersonInterrupted } from './interrupt-act.ts'
-import { personContext } from './person-context.ts'
+import { personContext, type PersonContextOptions } from './person-context.ts'
 import { targetFor } from './watch.ts'
 import { afarText, DIRECT_EVENT, DIRECT_REQUEST, isCommand } from '../../../src/remote/direct.ts'
 import { withFiles, type FileSource } from '../../channels/attachments.ts'
@@ -307,7 +307,7 @@ export class DirectService {
    * `files` are copied by the channel's rules (storeFiles: no secret, folder or file too large) into the Direto's folder and
    * typed after the text as the `anexos:` line (withFiles), the same the agents get in a channel; a refusal copies nothing,
    * and a send that does not go takes the copies back. `afar`: from a device, whose text is never a command (`command-at-pc`), and
-   * at a shell every line is one; nor may it fall on a question no conductor reads (`waits-at-pc`, `mayWait`).
+   * at a shell every line is one; nor may it fall on a question (`waits-at-pc`, or `left-at-pc` once typed: `asks`, `afarGate`).
    */
   async send(slotId: string, text: string, files: readonly FileSource[] = [], afar = false): Promise<DirectSend> {
     const slot = this.slot(slotId)
@@ -327,9 +327,9 @@ export class DirectService {
       const stored = files.length === 0 ? { ok: true as const, files: [] } : await storeFiles(directFilesDir(this.api.home, slotId), files)
       if (!stored.ok) return { ok: false, reason: stored.error, file: stored.file }
       copies = stored.files.map(f => f.path)
-      if (afar && this.mayWait(slotId)) return { ok: false, reason: 'waits-at-pc' } // it may have asked meanwhile
+      if (afar && await this.asks(target)) return { ok: false, reason: 'waits-at-pc' }
       typed = true
-      const r = await conductor.send!(this.context(target), withFiles(text, stored.files))
+      const r = await conductor.send!(this.context(target, afar ? { before: this.afarGate(target) } : {}), withFiles(text, stored.files))
       if (r.unsent) return { ok: false, reason: 'unsent' }
       copies = []
       this.held(slotId)
@@ -344,9 +344,32 @@ export class DirectService {
   }
 
   /**
-   * Whether a text typed now could answer a question nobody here sees. Never for an engine whose conductor reads its cards: that
-   * `send` refuses over one by itself. For the others only the engine's own reports tell a wait, so one that reports none (its turn
-   * is guessed from the screen), or reported nothing in this run, may be waiting.
+   * Whether the pane asks something now, or may: what a text from afar must not fall on. A conductor that reads the cards says it
+   * by the screen, and only `idle` and `busy` are free: `unknown` may be a card it cannot parse.
+   */
+  private async asks(target: ConductorTarget): Promise<boolean> {
+    const reader = conductorRegistry.pick(target, 'answer')
+    if (!reader) return this.mayWait(target.paneId)
+    const state = (await reader.detect?.(this.context(target)))?.state
+    return state !== 'idle' && state !== 'busy'
+  }
+
+  /**
+   * The same look before each write of a text from afar, the Enter above all: a card may open between the two. What was typed by
+   * then stays in the box and is said (`left-at-pc`): with a card up, or a screen nobody knows, any key that would clear it
+   * could be an answer.
+   */
+  private afarGate(target: ConductorTarget): (data: string) => Promise<void> {
+    let wrote = false
+    return async (data) => {
+      if (await this.asks(target)) throw new ConductError(wrote ? 'left-at-pc' : 'waits-at-pc', 'o agente espera, ou pode esperar, uma resposta na tela dele; nada mais foi digitado')
+      if (/[^\x00-\x1f\x7f]/.test(data)) wrote = true
+    }
+  }
+
+  /**
+   * Whether an engine whose cards no conductor reads may be waiting (never the others: `asks` looks at their screen). Only its own
+   * reports tell a wait, so one that reports none (its turn is guessed from the screen), or reported nothing in this run, may be.
    */
   private mayWait(slotId: string): boolean {
     const s = this.slot(slotId)
@@ -486,7 +509,7 @@ export class DirectService {
   }
 
   /** The person's context (person-context.ts), logged as the Direto's. */
-  private context(target: ConductorTarget, opts: { answer?: boolean } = {}): ConductorContext {
+  private context(target: ConductorTarget, opts: Pick<PersonContextOptions, 'answer' | 'before'> = {}): ConductorContext {
     return personContext(this.api, this.readers, target, { ...opts, logAs: 'direto' })
   }
 
