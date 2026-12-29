@@ -12,8 +12,6 @@ const SWITCH_MODEL = /^Switch model\?$/i
 const SWITCH = /^Yes, switch to\b/i
 /** The agent's own form of questions (AskUserQuestion): its answers are words for the agent and give nothing, whatever they say. */
 const FORM = /^\s*Ask(?: · |\s{2,})/
-/** In a list that is not that form, which may be a permission whose card was read as a question. */
-const GIVES = /^(?:allow|approve|accept|always|trust)\b|don.t ask again|(?:for|during) (?:this|the) session|accept edits|auto[ -]?(?:mode|accept)|bypass/i
 
 /** The label without the key it may be chosen by (`(y)`) nor the description after it on the same row. */
 const bare = (label: string): string => label.trim().split(/\s{2,}/)[0]!.replace(/\s*\((?:[a-z]|esc|enter|tab)\)$/i, '').trim()
@@ -26,7 +24,8 @@ export function answersFromAfar(seen: Detected, choice: string): boolean {
   const option = card.options.find((o) => o.id === choice)
   if (!option) return false
   const label = bare(option.label)
-  if (state === 'permission') return ONCE.test(label) || /^No\b/i.test(label)
   if (state === 'dialog') return GIVES_NOTHING.test(label) || (SWITCH_MODEL.test(card.title.trim()) && SWITCH.test(label))
-  return card.ask !== undefined || FORM.test(card.text) || !GIVES.test(label)
+  if (state === 'question' && (card.ask !== undefined || FORM.test(card.text))) return true
+  // A list that is not that form may be a permission whose card was read as a question: the same rule.
+  return ONCE.test(label) || /^No\b/i.test(label)
 }

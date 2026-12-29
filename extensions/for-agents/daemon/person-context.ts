@@ -15,6 +15,8 @@ export interface PersonContextOptions {
   answer?: boolean
   /** The prefix of the conductor's log lines (`direto`, `interromper`...). */
   logAs?: string
+  /** Asked before each write (its text; '' for keys), after its wait: a rejection stops it and everything after, the Enter included. */
+  before?: (data: string) => Promise<void>
 }
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
@@ -28,10 +30,11 @@ export function personContext(api: PersonContextApi, readers: ScreenReaders, tar
   const through = async (chunks: readonly WriteChunk[]): Promise<void> => {
     for (const chunk of chunks) {
       if ('waitMs' in chunk) { await sleep(chunk.waitMs); continue }
-      if ('text' in chunk) { free(); await (mark ? api.slots.write(paneId, chunk.text, mark) : api.slots.write(paneId, chunk.text)); continue }
+      if ('text' in chunk) { await opts.before?.(chunk.text); free(); await (mark ? api.slots.write(paneId, chunk.text, mark) : api.slots.write(paneId, chunk.text)); continue }
       const step = chunk.gapMs !== undefined && chunk.gapMs > 0 ? 1 : Math.max(1, chunk.keys.length)
       for (let i = 0; i < chunk.keys.length; i += step) {
         if (i > 0) await sleep(chunk.gapMs ?? 0)
+        await opts.before?.('')
         free()
         const keys = chunk.keys.slice(i, i + step) as KeyName[]
         await (mark ? api.slots.keys(paneId, keys, mark) : api.slots.keys(paneId, keys))

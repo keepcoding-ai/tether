@@ -56,6 +56,7 @@ describe('for-agents: the Direto as a conversation of two', () => {
     assert.equal(sendRefusal('weird').words, T.note.failed('weird'))
     assert.equal(sendRefusal('command-at-pc').words, 'Comando só se manda pelo computador.')
     assert.equal(sendRefusal('waits-at-pc').words, 'Este agente espera uma resposta na tela dele. Responda no computador.')
+    assert.match(sendRefusal('left-at-pc').words, /O texto ficou lá, sem ser enviado\./)
   })
 
   test('the files of the box go with the text to direct.send; a file refused says its name', async () => {

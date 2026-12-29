@@ -226,6 +226,14 @@ export function pairFailedScreen(kind: Exclude<PairFailKind, PairNotice>, onAgai
   return entryStep('pair-failed', f.title, h('p', { class: 'lead' }, f.text), button('Digitar outro código', onAgain))
 }
 
+/** A pairing asked for on a device that has its house: it must leave that one first. */
+export function hasHouseScreen(o: { houseName: string; onLeave: () => void; onStay: () => void }): HTMLElement {
+  return screen('has-house', head(HAS_HOUSE_TITLE), h('p', { class: 'lead', role: 'alert' }, hasHouseText(o.houseName)),
+    button('Continuar nela', o.onStay), button(SIGN_OUT_TEXT.action, o.onLeave, 'quiet'))
+}
+export const HAS_HOUSE_TITLE = 'Este aparelho já tem uma casa'
+export const hasHouseText = (house: string): string => `Este aparelho já está ligado a ${house || 'outra máquina'}. Saia dela antes.`
+
 export function connectingScreen(title = 'Esperam você'): HTMLElement {
   return screen('connecting', head(title), h('p', { class: 'status', role: 'status' }, 'Conectando ao seu tether…'))
 }
