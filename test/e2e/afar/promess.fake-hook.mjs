@@ -148,7 +148,11 @@ export async function load(url, context, next) {
       if (!roles.target && !d.batch) return
       const entries = (d.batch?.entries ?? []).map(e => ({ id: e.slotId, state: e.state, interrupted: e.interruptedAt !== undefined, ...of(d.slotMap.get(e.slotId)) }))
       const one = Object.fromEntries([roles.target, ...roles.ignore].filter(Boolean).map(id => [id, of(d.slotMap.get(id))]))
-      writeFileSync(join(home, 'promess-agents.json'), JSON.stringify({ one, entries }))
+      // Every agent in a turn that the stop has no entry for: a stop of everybody owes the person each of them too.
+      const inStop = new Set((d.batch?.entries ?? []).map(e => e.slotId))
+      const others = !d.batch ? [] : [...d.slotMap.values()].filter(s => s.meta.agent === 'claude' && s.pty && !s.pty.exit && !inStop.has(s.meta.slotId) && s.attention.turn === 'busy')
+        .map(s => ({ id: s.meta.slotId, ...of(s), since: s.attention.busySince, waiting: waiting.has(s.meta.slotId), afterOrder: Date.parse(s.attention.busySince) > Date.parse(d.batch.createdAt) }))
+      writeFileSync(join(home, 'promess-agents.json'), JSON.stringify({ at: Date.now(), one, entries, others }))
     }, 1_000).unref()
     setInterval(() => {
       const slot = agents[Math.floor(Math.random() * agents.length)]

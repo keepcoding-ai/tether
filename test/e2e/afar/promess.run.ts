@@ -263,7 +263,7 @@ async function main(): Promise<void> {
   writeFileSync(join(house.home, 'promess-roles.json'), JSON.stringify({ target: TARGET, ignore: IGNORERS.map(s => s.id) }))
   /** What the test tetherd and the stand-in terminals hold of the agents (promess.fake-hook.mjs). */
   interface AtPc { turn: string; esc: number; stopped: boolean; screen?: string }
-  const atPc = (): { one: Record<string, AtPc | undefined>; entries: (AtPc & { id: string; state: string; interrupted: boolean })[] } => {
+  const atPc = (): { one: Record<string, AtPc | undefined>; entries: (AtPc & { id: string; state: string; interrupted: boolean })[]; at?: number; others?: (AtPc & { id: string; waiting: boolean; afterOrder: boolean })[] } => {
     try { return JSON.parse(readFileSync(join(house.home, 'promess-agents.json'), 'utf8')) } catch { return { one: {}, entries: [] } }
   }
   if (wanted('e') && !wanted('c2')) {
@@ -411,29 +411,57 @@ async function main(): Promise<void> {
         const other = held.filter(e => !halted.includes(e) && !ignored.includes(e))
         return { held, halted, ignored, other, byEsc: halted.filter(e => e.stopped).length, idle: halted.filter(e => !e.stopped).length }
       }
-      const shown = async (): Promise<string> => (await afar.locator("#phone-drawer").innerText()).replace(/\n+/g, " | ")
+      /** The drawer in one reading, once "Mostrar mais" has shown every agent that did not stop. */
+      const read = async () => {
+        const more = afar.locator('#phone-drawer button[data-key="more"]')
+        for (let i = 0; i < 100 && await more.isVisible(); i++) await more.tap()
+        return afar.locator("#phone-drawer").evaluate(el => {
+          const text = (el as HTMLElement).innerText.replace(/\n+/g, " | ")
+          const late = [...el.querySelectorAll('button[data-key^="late:"]')].map(b => ({ id: b.getAttribute("data-key")!.slice(5), name: b.closest(".fun-row")?.querySelector(".fun-name")?.textContent ?? "" }))
+          return { text, late }
+        })
+      }
       const count = (text: string, title: string): number => Number(new RegExp(`${title} · (\\d+)`).exec(text)?.[1] ?? 0)
-      let text = ""
-      await untilTrue("the phone accounts to close", async () => {
-        text = await shown()
-        const t = truth()
-        return count(text, "Confirmaram que pararam") === t.halted.length && count(text, "Ainda não pararam") >= t.ignored.length && count(text, "Receberam a ordem de parar") === 0
-      }, 30_000).catch(() => undefined)
-      text = await shown()
+      const everyone = new Set(big!.slots.map(s => s.name))
+      /** The app against the PC at one moment: the dump is newer than the first reading, and the second reading says the same. */
+      const compare = async () => {
+        const first = await read(), since = Date.now()
+        await untilTrue("a newer dump", async () => (atPc().at ?? 0) > since, 5_000)
+        const t = truth(), others = atPc().others ?? []
+        const app = await read()
+        const working = others.filter(o => o.turn === "busy" && o.screen === "busy" && !o.stopped)
+        const expected = new Set([...t.held.filter(e => !t.halted.includes(e)).map(e => e.id), ...working.map(o => o.id)])
+        const listed = new Set(app.late.map(x => x.id))
+        const extra = app.late.filter(x => !expected.has(x.id))
+        const missing = [...expected].filter(id => !listed.has(id))
+        const misnamed = app.late.filter(x => (nameOf.get(x.id) ?? x.name) !== x.name)
+        const confirmed = count(app.text, "Confirmaram que pararam"), ordered = count(app.text, "Receberam a ordem de parar"), late = count(app.text, "Ainda não pararam")
+        // The phone lists a few names under "Confirmaram"; none may be of one that did not stop.
+        const under = /Confirmaram que pararam · \d+(.*)$/.exec(app.text)?.[1]?.split(" | ") ?? []
+        const halted = new Set(t.halted.map(e => nameOf.get(e.id)))
+        const wrong = [...under.filter(n => everyone.has(n) && !halted.has(n)), ...app.late.length ? under.filter(n => IGNORERS.some(s => s.name === n)) : []]
+        const title = /\d+ de \d+ confirm\w+ que par\w+|Todos os \d+ pararam|O agente parou/.exec(app.text)?.[0] ?? "sem título"
+        const total = Number(/(\d+) de (\d+) confirm/.exec(title)?.[2] ?? 0)
+        const right = first.text === app.text && t.ignored.length > 0 && extra.length === 0 && missing.length === 0 && misnamed.length === 0 && listed.size === late
+          && confirmed === t.halted.length && ordered === 0 && total === t.halted.length + expected.size && wrong.length === 0
+        return { right, stable: first.text === app.text, t, others, extra, missing, misnamed, confirmed, ordered, late, wrong: [...new Set(wrong)], title }
+      }
+      let seen: Awaited<ReturnType<typeof compare>> | undefined
+      await untilTrue("the phone accounts to close", async () => (seen = await compare()).right, 30_000).catch(() => undefined)
+      seen ??= await compare()
       const closed = Date.now() - at
       await screenshot(afar, shots, "c4-parar-todos")
-      const t = truth()
-      const confirmed = count(text, "Confirmaram que pararam"), ordered = count(text, "Receberam a ordem de parar"), late = count(text, "Ainda não pararam")
-      // The phone lists a few names of each section; none under "Confirmaram" may be of one that did not stop.
-      const after = (title: string): string[] => new RegExp(`${title} · \\d+(.*)$`).exec(text)?.[1]?.split(" | ") ?? []
-      const halted = new Set(t.halted.map(e => nameOf.get(e.id)))
-      const everyone = new Set(big!.slots.map(s => s.name))
-      const wrong = after("Confirmaram que pararam").filter(n => everyone.has(n) && !halted.has(n))
-      const title = /\d+ de \d+ confirm\w+ que par\w+|Todos os \d+ pararam|O agente parou/.exec(text)?.[0] ?? "sem título"
+      const { t } = seen
       const unaccounted = t.other.map(e => `${nameOf.get(e.id) ?? e.id} (estado ${e.state}, turno ${e.turn}, tela ${e.screen}, Esc ${e.esc})`)
-      const said = `"${label}": no PC ${t.held.length} na parada: ${t.halted.length} pararam de fato (${t.byEsc} pelo Esc, ${t.idle} já fora de turno), ${t.ignored.length} ignoraram o Esc, ${t.other.length} fora dessas contas${unaccounted.length ? ` [${unaccounted.slice(0, 8).join("; ")}]` : ""}; fechada em ${ms} ms; no app aos ${closed} ms: "${title}", confirmaram ${confirmed}, ainda não pararam ${late}, só receberam a ordem ${ordered}${wrong.length ? `; ditos parados sem ter parado: ${wrong.join(", ")}` : ""}`
-      // Right only when the app says stopped exactly of who stopped, and tells the ignorers apart.
-      if (!(t.ignored.length > 0 && confirmed === t.halted.length && late >= t.ignored.length && late + ordered === t.held.length - t.halted.length && !/Todos os \d+ pararam/.test(text) && wrong.length === 0)) throw new Error(said)
+      const outside = seen.others.map(o => `${nameOf.get(o.id) ?? o.id} (${o.afterOrder ? "começou o turno depois da ordem, pela atividade falsa" : "já estava em turno antes da ordem"}${o.waiting ? ", espera a pessoa" : ""}, tela ${o.screen}, Esc ${o.esc})`)
+      /** A listed name the PC has no reason for, with what the PC does hold of it. */
+      const why = (id: string): string => {
+        const e = t.held.find(x => x.id === id), o = seen!.others.find(x => x.id === id)
+        return e ? `na parada, parou: estado ${e.state}, tela ${e.screen}` : o ? `fora da parada, turno ${o.turn}, tela ${o.screen}` : "fora da parada e sem turno no PC"
+      }
+      const said = `"${label}": no PC ${t.held.length} na parada: ${t.halted.length} pararam de fato (${t.byEsc} pelo Esc, ${t.idle} já fora de turno), ${t.ignored.length} ignoraram o Esc, ${t.other.length} fora dessas contas${unaccounted.length ? ` [${unaccounted.slice(0, 8).join("; ")}]` : ""}; em turno fora da parada: ${outside.length ? outside.slice(0, 8).join("; ") + (outside.length > 8 ? ` e mais ${outside.length - 8}` : "") : "ninguém"}; fechada em ${ms} ms; no app aos ${closed} ms: "${seen.title}", confirmaram ${seen.confirmed}, ainda não pararam ${seen.late}, só receberam a ordem ${seen.ordered}${seen.extra.length ? `; listados sem par no PC: ${seen.extra.slice(0, 8).map(x => `${x.name} (${why(x.id)})`).join("; ")}` : ""}${seen.missing.length ? `; faltam na lista: ${seen.missing.slice(0, 8).map(id => nameOf.get(id) ?? id).join(", ")}` : ""}${seen.misnamed.length ? `; nomes trocados: ${seen.misnamed.map(x => x.name).join(", ")}` : ""}${seen.wrong.length ? `; ditos parados sem ter parado: ${seen.wrong.join(", ")}` : ""}${seen.stable ? "" : "; a tela não ficou parada entre duas leituras"}`
+      // Right only when the app lists exactly who did not stop, by name, and says stopped exactly of who did.
+      if (!seen.right) throw new Error(said)
       return said
     })
     return { ok, said: parts.join('; ') }
