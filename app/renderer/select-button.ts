@@ -55,6 +55,9 @@ export interface SelectButton {
   focus(): void
 }
 
+/** On the phone, a list longer than this has a field to filter it at the foot of the drawer. */
+const FIELD_FROM = 10
+
 const made = new WeakMap<Element, SelectButton>()
 /** The select behind a button found in the page. */
 export const selectOf = (element: Element | null | undefined): SelectButton | undefined => (element ? made.get(element) : undefined)
@@ -169,6 +172,18 @@ export function createSelect(init: SelectInit): SelectButton {
     const filters = filterable(drawn)
     const inDrawer = list.classList.contains('phone-menu')
     let query = ''
+    // The phone has no keys until a field is touched: a long list has one, under it (menu-phone.ts leaves the place).
+    const foot = inDrawer && optionsOf(drawn).length > FIELD_FROM ? list.closest('.pd-view')?.querySelector<HTMLElement>('.phone-menu-foot') : undefined
+    const field = foot ? document.createElement('input') : undefined
+    if (foot && field) {
+      field.type = 'search'
+      field.placeholder = 'Buscar'
+      field.autocomplete = 'off'
+      field.spellcheck = false
+      field.setAttribute('aria-label', `Buscar em ${init.label}`)
+      field.addEventListener('input', () => { filter(field.value) })
+      foot.append(field)
+    }
     const line = document.createElement(list.tagName === 'UL' ? 'li' : 'div')
     if (filters) {
       line.className = 'tsel-q'
@@ -199,11 +214,13 @@ export function createSelect(init: SelectInit): SelectButton {
       query = next
       const kept = filterRows(drawn, query)
       line.textContent = filterLine(query, optionsOf(kept).length)
-      line.hidden = inDrawer && query === ''
+      line.hidden = field !== undefined || (inDrawer && query === '')
       // A separator has no identity of its own (the same string repeats), so it is drawn fresh.
       const sep = nodes[drawn.indexOf('sep')]
       const left = kept.map(r => (r === 'sep' ? sep?.cloneNode(true) as HTMLElement | undefined : nodes[drawn.indexOf(r)])).filter(n => n !== undefined)
       list.replaceChildren(line, ...left)
+      if (field && document.activeElement === field) return // the person is writing in it
+      if (field) field.value = query
       const first = items.find(n => n.isConnected && enabled(n))
       if (first) go(first)
     }
@@ -214,6 +231,17 @@ export function createSelect(init: SelectInit): SelectButton {
     const onKey = (ev: KeyboardEvent): void => {
       if (!list.isConnected) { closed(); return }
       if (ev.isComposing) return
+      if (field && ev.target === field) {
+        // The field has its own keys; the menu under it must not take them.
+        ev.stopPropagation()
+        const first = items.find(n => n.isConnected && enabled(n))
+        if (ev.key === 'Escape' || ev.key === 'Tab') shut()
+        else if (ev.key === 'Enter') first?.click()
+        else if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') go(first)
+        else return
+        ev.preventDefault()
+        return
+      }
       const bare = !ev.ctrlKey && !ev.metaKey && !ev.altKey
       const up = items.filter(n => n.isConnected)
       const at = up.indexOf(document.activeElement as HTMLElement)
