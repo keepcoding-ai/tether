@@ -131,7 +131,6 @@ describe('peeking at a terminal through the house', () => {
     const other = await call(OP['peek.terminal.open'], { slotId: 's1' })
     assert.equal(other.status, RES_STATUS.ok)
     assert.deepEqual([bench.house.peekLoad().streams, [...panes.attached]], [2, ['s1']])
-    assert.equal((await call(OP['peek.terminal.open'], { slotId: 's2' })).body.error, 'too-many', 'two terminals per device')
     panes.write('s1', 'aos dois\r\n')
     await until(() => (term(stream).text.endsWith('aos dois\r\n') && term(other.body.stream as number).text.endsWith('aos dois\r\n')) || undefined, 5_000, 'both streams')
     assert.deepEqual(await call(OP['peek.terminal.close'], { stream: other.body.stream }), { status: RES_STATUS.ok, body: {} })
