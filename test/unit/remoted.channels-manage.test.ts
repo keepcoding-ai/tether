@@ -183,7 +183,7 @@ describe('managing a channel through a real House', () => {
       refuse = code
       const r = await send(OP['channels.join'], { channel: 'c_9', agent: 'a1' })
       assert.equal(r.status, status, code)
-      assert.deepEqual(r.body, { error: code === 'not-owner' ? 'failed' : code }, code)
+      assert.deepEqual(r.body, { error: code }, code)
       assert.equal(has(r), false)
     }
     refuse = undefined
