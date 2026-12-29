@@ -156,7 +156,7 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-at > .is-ring { margin-right: -4px; }
 .is-pane .is-pl { display: grid; place-items: center; flex: none; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--fg-dim); cursor: pointer; }
 .is-pl:hover { background: var(--bg-hover); color: var(--fg); }
-.is-sb { display: grid; gap: 2px; padding: 0 12px 10px 14px; min-width: 0; }
+.is-sb { display: grid; gap: 2px; padding: 0 12px 10px 16px; min-width: 0; }
 .is-empty { margin: 0; padding: 22px 16px; color: var(--fg-dim); }
 .is-empty:empty { display: none; }
 .is-empty.with-form { padding-bottom: 8px; }
@@ -166,19 +166,59 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-sec.vision ~ .is-empty.with-form { padding-bottom: 8px; }
 .is-sec.vision ~ .is-fd.is-bn { padding: 0 4px 22px; }
 
-/* An item: its mark (an icon, or none), what it says in full, and on the right its signs (item-strip.ts): `--is-sw` is their width, one number for the whole tab. */
-.is-it { position: relative; min-width: 0; padding: 3px calc(var(--is-sw, 58px) + 6px) 3px 26px; border-radius: 5px; overflow-wrap: anywhere; }
-.is-it[data-mk]::before { content: ""; position: absolute; left: 5px; top: 5px; width: 15px; height: 15px; background: var(--fg-dim); mask: var(--is-mk, none) center / contain no-repeat; -webkit-mask: var(--is-mk, none) center / contain no-repeat; }
-.is-it[data-mk="question"] { --is-mk: var(--is-mk-question); }
-.is-it[data-mk="package"] { --is-mk: var(--is-mk-package); }
-.is-it[data-mk="planned"] { --is-mk: var(--is-mk-planned); }
-.is-it[data-mk="doing"] { --is-mk: var(--is-mk-doing); }
-.is-it[data-mk="blocked"] { --is-mk: var(--is-mk-blocked); }
-.is-it[data-mk="done"] { --is-mk: var(--is-mk-done); }
-.is-it[data-mk="parked"] { --is-mk: var(--is-mk-parked); }
-.is-it[data-mk="doing"]::before { background: var(--ok); }
-.is-it[data-mk="blocked"]::before { background: var(--warn); }
-.is-it:is([data-mk="question"], [data-mk="package"][data-st="delivered"])::before { background: var(--is-alert-text); }
+/* An item: its line (line-head.ts), then what folds under it, each part a child of the row at the indent of the words. `--c` and `--m`: the
+   columns of the chevron and of the mark, the same in every section; `--sg`: the room of the signs (item-strip.ts) at the end of the line
+   alone, by their width (`--is-sw`, one number for the whole tab), and 22 more for the block sign. */
+.is-it, .is-hq { --c: 16px; --m: 23px; --sg: calc(var(--is-sw, 58px) + 6px); position: relative; min-width: 0; border-radius: 5px; overflow-wrap: anywhere; }
+.is-it.has-blk { --sg: calc(var(--is-sw, 58px) + 28px); }
+.is-it { padding: 0 6px 0 calc(var(--c) + var(--m)); }
+.is-it.open { padding-bottom: 10px; }
+.is-pane .is-ih { display: flex; align-items: flex-start; box-sizing: border-box; width: 100%; min-height: 26px; margin: 0; padding: 4px var(--sg) 4px 0; border: 0; border-radius: 5px; background: none; line-height: 18px; text-align: left; }
+.is-pane .is-it > .is-ih { width: calc(100% + var(--c) + var(--m) + 6px); margin: 0 -6px 0 calc(-1 * (var(--c) + var(--m))); }
+.is-pane button.is-ih { cursor: pointer; }
+.is-pane button.is-ih:hover { background: var(--bg-hover); }
+.is-ih > :is(.is-ic, .is-im) { flex: none; display: grid; align-items: center; justify-items: start; width: var(--c); height: 18px; color: var(--fg-dim); }
+.is-ih > .is-im { width: var(--m); }
+.is-ih .ph.is-car, .is-dph .ph.is-car { width: 11px; height: 11px; color: var(--fg-dim); }
+.is-im svg.ph { width: 15px; height: 15px; }
+.is-im.you { color: var(--is-alert-text); }
+.is-im.blocked { color: var(--warn); }
+.is-ih > .is-ti { flex: 1 1 0; min-width: 0; }
+/* The end of the line: the count, the turn or the state, never cut. */
+.is-ie { flex: none; display: inline-flex; align-items: center; gap: 9px; padding-left: 10px; font-size: 12px; font-weight: 400; color: var(--fg-dim); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.is-ie[hidden] { display: none; }
+.is-ie :is(.full, .doing) { color: color-mix(in srgb, var(--ok) 82%, var(--fg)); }
+.is-ie :is(.blocked, .returned) { color: var(--is-warn-text); }
+.is-you, .is-ie .you { color: var(--is-alert-text); font-weight: 600; }
+.is-you { display: inline-flex; align-items: center; gap: 5px; }
+.is-you::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--x-alert); }
+/* Folded: the line alone, in one line. What is under it is hidden and never taken out, so a field in it keeps its text. A refusal is always seen. */
+.is-it.shut > .is-ih > .is-ti, .is-hb.shut .is-ih > .is-ti { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.is-pane .is-it.shut > :not(.is-ih, .is-ia, .is-chk, .is-ne), .is-pane .is-hb.shut > :not(.is-hq), .is-pane .is-hb.shut > .is-hq > :not(.is-ih, .is-it, .is-ia, .is-ne) { display: none; }
+/* What waits for the person has the bar of the attention colour at its left. */
+.is-it[data-k="question"]:is([data-st="open"], [data-st="taken"])::after, .is-hq::after { content: ""; position: absolute; left: -7px; top: 2px; bottom: 2px; width: 2px; background: var(--x-alert); }
+/* A section under 260px has no room for the words beside the end of the line: it goes under them. */
+@container sec (max-width: 259px) {
+  .is-pane .is-ih { flex-wrap: wrap; }
+  .is-ie { flex: 1 0 100%; box-sizing: border-box; padding-left: calc(var(--c) + var(--m)); }
+}
+/* "Fold all" of a section, and the room it keeps when there is nothing to fold. */
+.is-pane .is-all { display: grid; place-items: center; flex: none; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--is-dim-sign); cursor: pointer; }
+.is-pane .is-all:hover { background: var(--bg-hover); color: var(--fg); }
+.is-pane .is-all[hidden] { display: none; }
+.is-all.off { visibility: hidden; }
+.is-all svg.ph { width: 14px; height: 14px; }
+.is-gap { flex: none; width: 26px; }
+.is-gap[hidden] { display: none; }
+/* What a folded section still says: only the words of its item give way. */
+.is-pane .is-sl { display: flex; align-items: center; gap: 7px; width: 100%; min-width: 0; margin: -3px 0 0; padding: 0 14px 9px 28px; border: 0; background: none; color: var(--fg-dim); line-height: 1.4; text-align: left; cursor: pointer; }
+.is-pane .is-sl[hidden] { display: none; }
+.is-pane .is-sl:hover { color: var(--fg); }
+.is-sl > * { flex: none; white-space: nowrap; }
+.is-sl > .is-sl-t { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--fg); }
+.is-sl > .is-due { color: var(--is-warn-text); font-weight: 600; }
+.is-pane :is(.is-ih, .is-dph, .is-all, .is-sl):focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+.is-ih:focus { outline: none; }
 .is-it:is([data-st="answered"], [data-st="approved"], [data-st="done"], [data-st="parked"]) .is-ti { color: var(--fg-dim); }
 .is-it[data-st="done"] .is-ti { text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--fg-dim) 60%, transparent); }
 .is-ti { font-weight: 600; }
@@ -186,7 +226,8 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-p { display: block; font-size: 12.5px; line-height: 1.5; color: var(--fg-dim); white-space: pre-line; max-width: 70ch; }
 .is-sg, .is-dnote { color: var(--fg); }
 .is-n { font-weight: 400; color: var(--fg-dim); }
-.is-dm { color: var(--fg-dim); }
+.is-it > .is-p { margin: 0 0 7px; }
+.is-it[data-k="yours"] > .is-p { margin-bottom: 0; }
 .is-an { font-weight: 500; color: var(--fg); }
 .is-an::before { content: " "; }
 /* A long answer is a block of its own, three lines of it until the person opens it (long-answer.ts). */
@@ -200,21 +241,11 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 /* A question somebody answered while the person wrote: who, then the answer it got, over her own text. */
 .is-tl { display: flex; align-items: flex-start; gap: 5px; font-size: 12.5px; line-height: 1.5; color: var(--fg-dim); }
 .is-tl svg.ph { flex: none; width: 13px; height: 13px; margin-top: 3px; color: var(--ok); }
-.is-it[data-st="taken"] > .is-an { display: block; max-width: 70ch; font-weight: 400; line-height: 1.5; white-space: pre-line; }
-.is-it[data-st="taken"] > .is-an.is-cl:not(.all) { display: -webkit-box; }
-.is-it[data-st="taken"] > .is-an::before { content: none; }
-/* A row with a state word (`data-w`, sections.ts): the word stays at the right of the first line, before the signs, and the title wraps
-   beside it; only a section under 260px puts it below. */
-.is-it[data-w] { display: grid; grid-template-columns: minmax(8ch, 1fr) auto; column-gap: 8px; align-items: baseline; }
-.is-it[data-w] > :not(.is-ia) { grid-column: 1 / -1; }
-.is-it[data-w] > .is-ti { grid-area: 1 / 1; }
-.is-w { font-size: 12px; white-space: nowrap; color: var(--fg-dim); }
-.is-it[data-w] > .is-w { grid-area: 1 / 2; }
-@container sec (max-width: 259px) { .is-it[data-w] > .is-w { grid-area: auto / 1; justify-self: start; } }
-.is-it[data-st="doing"] > .is-w { color: color-mix(in srgb, var(--ok) 82%, var(--fg)); }
-.is-it[data-st="blocked"] > .is-w { color: color-mix(in srgb, var(--warn) 82%, var(--fg)); font-weight: 600; }
+.is-it > .is-an { display: block; max-width: 70ch; font-weight: 400; line-height: 1.5; white-space: pre-line; }
+.is-it > .is-an.is-cl:not(.all) { display: -webkit-box; }
+.is-it > .is-an::before { content: none; }
 /* The signs of an item, always there: the block's, what the person pinned, to discuss it (with the caret) and its link. The app's are masks. */
-.is-ia { position: absolute; top: 3px; right: 2px; display: flex; align-items: center; height: 22px; }
+.is-ia { position: absolute; top: 2px; right: 2px; display: flex; align-items: center; height: 22px; }
 .is-pane .is-ia > button { position: relative; display: grid; place-items: center; flex: none; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--is-dim-sign); cursor: pointer; }
 .is-pane .is-ia > .is-ot { width: 14px; opacity: 0; }
 .is-ia > :is(.is-tk, .is-ot, .is-lk)::before { content: ""; width: 14px; height: 14px; background: currentColor; mask: var(--is-sg) center / contain no-repeat; -webkit-mask: var(--is-sg) center / contain no-repeat; }
@@ -231,20 +262,10 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
    always where nothing hovers. */
 .is-pane :is(.is-it, .is-at, .pa-r):is(:hover, :focus-within) > .is-ia > .is-ot, .is-pane .is-ia > .is-ot:is(:focus-visible, [aria-expanded="true"]) { opacity: 1; }
 @media (hover: none) { .is-pane .is-ia > .is-ot { opacity: 1; } }
-.is-it:focus { outline: none; }
-.is-it:focus-visible, .is-sh:focus-visible, .is-fl:focus-visible, .is-dsc:focus-visible, .is-pl:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+.is-sh:focus-visible, .is-fl:focus-visible, .is-dsc:focus-visible, .is-pl:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
 
-/* The full form's cards: a question that waits has the bar of the attention colour at its left; a delivery that waits has no mark and no bar. */
-.is-it[data-form="full"][data-k="question"]:is([data-st="open"], [data-st="taken"]) { display: grid; grid-template-columns: repeat(2, max-content) 1fr; gap: 5px 6px; margin: 2px 0 10px 4px; padding: 4px 0 10px 12px; border-left: 2px solid var(--x-alert); border-radius: 0 5px 5px 0; }
-.is-it[data-form="full"][data-st="delivered"] { display: grid; grid-template-columns: repeat(2, max-content) 1fr; gap: 4px 6px; }
-/* A waiting card keeps the room of the signs on its title only (`--is-sw`, and 22 more for the block sign); the rest takes the whole row. */
-.is-it[data-form="full"]:is([data-st="open"], [data-st="taken"], [data-st="delivered"]) > .is-ti { padding-right: calc(var(--is-sw, 58px) + 6px); }
-.is-it.has-blk[data-form="full"]:is([data-st="open"], [data-st="taken"], [data-st="delivered"]) > .is-ti { padding-right: calc(var(--is-sw, 58px) + 28px); }
-.is-it[data-form="full"]:is([data-st="open"], [data-st="taken"], [data-st="delivered"]) > :not(.is-ac, .is-ia) { grid-column: 1 / -1; }
-.is-it[data-st="answered"] { padding-left: 22px; color: var(--fg-dim); }
-.is-it[data-st="answered"] > .is-p { display: none; }
 /* A narrow section (the column, not the pane: the wide tab has two) keeps the item's text and lets the right-hand pins go.
-   Fixed widths in a plain row: mark 26 on the left, section padding 14 + 12, pins 64 on the right (--is-sw 58 + 6); the plan's row takes up to 62 on the left.
+   Fixed widths in a plain row: chevron and mark 39 on the left, section padding 16 + 12, pins 64 on the right (--is-sw 58 + 6); the plan's row takes up to 62 on the left.
    The text keeps 8ch (~58): 62 + 58 + 76 = 196, so below 200 the pins go (they stay in the row's right-click menu), `--is-sw` falls to 0 for the padding
    of every row and plan row that reads it, and the block sign's extra padding with it. The state mark on the left stays. The state words of the plan go first, below 260.
    display:none also drops the pins from the Tab order; no :hover/:focus rule sets their display, so nothing brings them back. */
@@ -253,7 +274,7 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 @container sec (max-width: 199px) {
   .is-sb { --is-sw: 0px; }
   .is-sb .is-ia { display: none; }
-  .is-sb .is-it.has-blk[data-form="full"] > .is-ti { padding-right: 6px; }
+  .is-sb .is-it.has-blk { --sg: 6px; }
 }
 @container sec (max-width: 259px) { .pa-st { display: none; } }
 .is-fl { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; padding: 3px 4px 3px 6px; border: 0; border-radius: 5px; background: none; text-align: left; cursor: pointer; }
@@ -274,30 +295,22 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 /* A way to something else on the tab or to another issue: words, underlined. */
 .is-pane .is-go { display: inline; min-width: 0; margin: 0; padding: 0; border: 0; border-radius: 4px; background: none; color: inherit; font: inherit; text-align: left; text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 45%, transparent); text-underline-offset: 3px; overflow-wrap: anywhere; cursor: pointer; }
 .is-pane .is-go:hover { text-decoration-color: currentColor; }
-.is-go:focus-visible, .is-hb:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.is-go:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
 /* "O que impede" (hold-blocks.ts): one block per impeded step, the same in both forms. The bar at the left is amber; orange when it waits for the person. */
-.is-secs.light > .is-sec.hold { margin: -6px -8px 6px -10px; border-bottom: 1px solid var(--border); }
-.is-secs > .is-sec.hold > .is-sb { gap: 12px; padding: 0 12px 12px 14px; }
-.is-hb { min-width: 0; margin-left: 4px; border-radius: 5px; overflow-wrap: anywhere; }
-.is-hb:focus { outline: none; }
-/* A question in a block has no padding at its sides: its ring goes outside the text, short of the block's bar. */
-.is-hb .is-it:focus-visible { outline-offset: 3px; }
-.is-hq { position: relative; min-width: 0; padding: 4px 0 4px 12px; border-left: 2px solid var(--warn); }
-.is-hq.you { border-left-color: var(--x-alert); }
-.is-hq > .is-ti { display: block; padding-right: calc(var(--is-sw, 58px) + 6px); font-size: 14px; font-weight: 650; line-height: 1.4; }
-.is-secs.light .is-hq > .is-p, .is-secs.light .is-hq .is-it > .is-p { display: block; margin: 0; }
-.is-hq > .is-p { margin: 4px 0 0; }
-.is-hq > .is-ia { right: 0; }
+.is-secs > .is-sec.hold > .is-sb { gap: 10px; padding-bottom: 12px; }
+.is-hb { min-width: 0; border-radius: 5px; overflow-wrap: anywhere; }
+.is-hq::after { background: var(--warn); }
+.is-hq.you::after { background: var(--x-alert); }
+.is-hq > :not(.is-ih, .is-it, .is-ia) { margin-left: calc(var(--c) + var(--m)); margin-right: 6px; }
+.is-hq > .is-p { margin-top: 0; margin-bottom: 0; }
 .is-pane .is-hq:is(:hover, :focus-within) > .is-ia > button { color: var(--accent); }
 .is-pane .is-hq:is(:hover, :focus-within) > .is-ia > .is-ot { opacity: 1; }
 /* The question's own row: the bar is the block's. */
-.is-pane .is-hq > .is-it[data-form="full"][data-k="question"] { margin: 0; padding: 0 0 4px; border-left: 0; border-radius: 0; }
-.is-hq > .is-it > .is-ti { font-size: 14px; font-weight: 650; line-height: 1.4; color: var(--fg); }
-.is-hq > .is-it > .is-ia { top: 0; right: 0; }
-.is-hq > .is-it[data-st="answered"] { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
-.is-hq > .is-it[data-st="answered"] > .is-ti { flex: 1 0 100%; box-sizing: border-box; padding-right: calc(var(--is-sw, 58px) + 6px); }
-.is-pane .is-hq > .is-it[data-st="answered"] > .is-ac { height: 22px; margin: 0; padding: 0 8px; }
+.is-pane .is-hq > .is-it[data-k="question"]::after { content: none; }
+.is-pane .is-hq > .is-it.open { padding-bottom: 4px; }
+.is-hq > .is-it[data-st="answered"] > .is-ih > .is-ti { font-weight: 600; color: var(--fg); }
+.is-pane .is-hq > .is-it[data-st="answered"] > .is-ac { height: 22px; margin: 0 0 0 10px; padding: 0 8px; }
 .is-yr { min-width: 0; color: var(--fg); }
 .is-yr > .is-an { font-weight: 400; }
 /* What it holds, who resolves it, what frees it and until when: the names at the left, or over the words in a narrow section. */
@@ -331,58 +344,43 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 }
 @media (prefers-reduced-motion: reduce) { :is(.is-it, .is-at, .is-hb).hit { animation-timing-function: step-end; } }
 
-/* The light form: the weight of a todo. No heads, one column, one line per item, the acts as words in the line. */
+/* The light form: always one column. The list has edges of its own (what offers the first words keeps them); the sections go over them. */
 .is-secs.light { padding: 8px 8px 20px 10px; }
-.is-secs.light .is-sec { border-bottom: 0; }
-.is-secs.light .is-sb { padding: 0; }
-.is-secs.light .is-sec + .is-sec { margin-top: 3px; }
-.is-secs.light .is-sec + .is-side > .is-sec.yours { margin-top: 3px; }
+.is-secs.light > .is-sec, .is-secs.light > .is-side > .is-sec { margin: 0 -8px 0 -10px; }
+.is-secs.light > .is-sec:first-child { margin-top: -6px; }
+.is-secs.light.fs-first > .is-sec:nth-last-child(2) { border-bottom: 0; }
 /* Light, the side sections keep the edges and the space they had under the list. */
 .is-secs.light > .is-side > .is-fs { margin: 0 -8px 0 -10px; }
 .is-secs.light.with-fs { padding-bottom: 0; }
 .is-secs.light > .is-side > .is-fs:not([hidden]):not(:not([hidden]) ~ .is-fs) { margin-top: 20px; }
-.is-secs.light .is-it { padding: 3px calc(var(--is-sw, 58px) + 6px) 3px 26px; }
-.is-secs.light .is-it[data-k="yours"] { padding-left: 26px; }
-.is-secs.light .is-p { display: inline; margin-left: 6px; }
-/* The detail of a question has its own line, and what comes after it starts another. */
-.is-secs.light .is-dt { display: block; margin-left: 0; }
-.is-secs.light .is-dt ~ .is-p { margin-left: 0; }
 
 /* The vision (vision-section.ts), over every column and the same in both forms: the phrase is the largest text of the body; a topic has the
    number of its id, dashed while no deliverable serves it (never the attention colour: it waits for nobody). */
 .is-secs > .is-sec.vision { grid-column: 1 / -1; border-bottom: 1px solid var(--border); }
-.is-secs.light > .is-sec.vision { margin: -6px -8px 6px -10px; }
-.is-secs > .is-sec.vision > .is-sb { grid-template-columns: minmax(0, 1fr); gap: 5px 0; padding: 0 12px 11px 14px; }
+.is-secs > .is-sec.vision > .is-sb { grid-template-columns: minmax(0, 1fr); gap: 5px 0; padding-bottom: 11px; }
 .is-vwho { display: inline-flex; align-items: center; gap: 6px; flex: none; padding-right: 6px; font-size: 12px; color: var(--fg-dim); }
 :is(.is-vwho, .is-vc) .aid-view { gap: 6px; color: var(--fg); font-weight: 500; white-space: nowrap; }
 .is-vf { margin: 0; padding: 1px 0 2px; max-width: 60ch; font-size: 15px; font-weight: 500; line-height: 1.4; text-wrap: pretty; overflow-wrap: anywhere; }
 .is-sb.solo > .is-vf { max-width: none; }
-.is-pane .is-v1 { display: block; width: 100%; margin: -3px 0 0; padding: 0 14px 9px 28px; border: 0; background: none; line-height: 1.4; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
-.is-pane .is-v1:hover { color: var(--accent); }
 .is-vts { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; margin: 0; padding: 0; list-style: none; min-width: 0; }
-.is-secs > .is-sec.vision .is-it { display: flex; align-items: flex-start; gap: 8px; padding: 3px calc(var(--is-sw, 58px) + 6px) 3px 0; }
-/* The signs of a topic sit on the middle of the first line: the row has 3px of padding and the line is about 18px (13px text), so its middle is at 12px; the signs are 22px tall and sat at top 3px (middle 14px), hence top 1px. They stay put when the topic wraps. */
-.is-secs > .is-sec.vision .is-it > .is-ia { top: 1px; }
+/* A topic is read whole, folded or not. */
+.is-sec.vision .is-it > .is-ih > .is-ti { overflow: visible; white-space: pre-line; font-weight: 400; }
+.is-sec.vision .is-it.open { padding-bottom: 6px; }
 .is-vn { flex: none; display: inline-grid; place-items: center; box-sizing: border-box; min-width: 18px; height: 18px; padding: 0 3px; border: 1px solid color-mix(in srgb, var(--fg-dim) 60%, transparent); border-radius: 9px; color: var(--fg); font-size: 11px; font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; }
 .is-vn.no { border-style: dashed; color: var(--fg-dim); font-weight: 400; }
 .is-vn.sm { min-width: 15px; height: 15px; font-size: 10px; }
 .is-vx { flex: 1 1 auto; min-width: 0; white-space: pre-line; }
-.is-pane .is-vs { flex: none; display: inline-flex; align-items: center; gap: 5px; height: 20px; margin: -1px 0; padding: 0 5px; border: 0; border-radius: 4px; background: none; color: var(--fg-dim); font-size: 11.5px; white-space: nowrap; cursor: pointer; }
-.is-vs svg.ph { width: 9px; height: 9px; }
-.is-pane .is-vs:is(:hover, [aria-expanded="true"]) { color: var(--fg); }
-.is-pane .is-vs:hover { background: var(--bg-hover); }
-.is-vd { display: grid; margin: 1px 0 6px 8px; padding: 1px 0 1px 13px; border-left: 1px solid var(--border); }
-.is-pane .is-vd-d { display: flex; align-items: flex-start; gap: 7px; min-height: 24px; min-width: 0; padding: 3px 6px 3px 4px; border: 0; border-radius: 5px; background: none; font-size: 12.5px; line-height: 1.4; text-align: left; cursor: pointer; }
+.is-vd { display: grid; min-width: 0; }
+.is-pane .is-vd-d { display: flex; align-items: flex-start; gap: 7px; min-height: 24px; min-width: 0; padding: 3px 6px 3px 0; border: 0; border-radius: 5px; background: none; font-size: 12.5px; line-height: 1.4; text-align: left; cursor: pointer; }
 .is-pane .is-vd-d:hover { background: var(--bg-hover); }
 .is-vd-d > svg.ph { width: 14px; height: 14px; margin-top: 2px; color: var(--fg-dim); }
 .is-vd-t { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .is-vd-w { flex: none; padding-left: 8px; font-size: 11.5px; line-height: 18px; color: var(--fg-dim); }
 .is-vd-d[data-st="doing"] > :is(svg.ph, .is-vd-w) { color: color-mix(in srgb, var(--ok) 82%, var(--fg)); }
-.is-vd-0 { margin: 0; padding: 3px 4px; font-size: 12.5px; line-height: 1.45; color: var(--fg-dim); }
 .is-vr { min-width: 0; }
 .is-vrt.is-cl { display: block; max-width: 70ch; font-size: 12.5px; font-weight: 400; line-height: 1.5; color: var(--fg-dim); white-space: pre-wrap; overflow-wrap: anywhere; }
 .is-vrt.is-cl:not(.all) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
-.is-pane :is(.is-vs, .is-vd-d, .is-v1, .is-svb):focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+.is-pane :is(.is-vd-d, .is-svb):focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
 /* An agent changed it (vision-change-view.ts): a neutral strip over the reading, never the attention colour; the before comes in the phrase and the topics. */
 .is-vc { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; min-width: 0; margin: 0 0 4px; padding: 6px 10px 8px; border-radius: 7px; background: color-mix(in srgb, var(--fg) 5%, transparent); font-size: 12.5px; line-height: 1.45; }
 .is-vc-h { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; min-width: 0; }
@@ -397,18 +395,16 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-vw { display: block; font-size: 12px; font-weight: 400; line-height: 1.45; color: var(--fg-dim); overflow-wrap: anywhere; }
 :is(.is-vw, .is-vg) s { text-decoration-color: color-mix(in srgb, var(--fg-dim) 70%, transparent); }
 .is-vtag { display: inline-block; margin-left: 4px; padding: 0 6px; border: 1px solid var(--border); border-radius: 4px; color: var(--fg-dim); font-size: 11px; line-height: 15px; white-space: nowrap; }
-.is-vg { display: flex; align-items: flex-start; gap: 8px; min-width: 0; padding: 3px 6px 3px 0; color: var(--fg-dim); overflow-wrap: anywhere; }
+.is-vg { display: flex; align-items: flex-start; gap: 5px; min-width: 0; padding: 4px 6px 4px 16px; color: var(--fg-dim); overflow-wrap: anywhere; }
 .is-vg-w { flex: none; font-size: 12px; }
 .is-vnw { position: relative; flex: none; display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--fg-dim); white-space: nowrap; }
 .is-vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-/* No vision yet (vision-section.ts): one line that offers to write it; the small issue has it with no head. */
+/* No vision yet (vision-section.ts): one line that offers to write it. */
 .is-v0 { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; padding: 0 2px 2px 0; color: var(--fg-dim); line-height: 1.45; }
 .is-v0 .is-ac:not(.quiet) { color: var(--fg); }
 /* "Pedir um rascunho a <name>" is as long as the name: in a narrow pane its words wrap inside it. */
 .is-v0 .is-ac { min-width: 0; max-width: 100%; height: auto; min-height: 24px; white-space: normal; text-align: left; overflow-wrap: anywhere; }
 .is-v0-t { flex: 1 1 230px; min-width: 0; margin: 0; overflow-wrap: anywhere; }
-.is-secs.light > .is-sec.vision.bare { margin: 0 0 2px; border-bottom: 0; }
-.is-secs.light > .is-sec.vision.bare > .is-sb { padding: 2px 4px 4px; }
 /* The vision being written (vision-edit.ts), in the place of its reading: the fields are as tall as their text, at any width. */
 .is-sb.ed > :not(.is-ve) { display: none; }
 .is-sb > .is-ve { grid-column: 1 / -1; }
@@ -445,24 +441,19 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-ve-w, .is-ve-e { flex: 1 1 14em; min-width: 0; font-size: 12.5px; line-height: 1.45; overflow-wrap: anywhere; }
 .is-ve-w { color: var(--fg-dim); }
 .is-pane :is(.is-ve-b, .is-ve-lk, .is-ve-p):focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
-/* A deliverable, in both forms and every state: its name, what it is, the note of a return, and then its passlist with what it serves of the
-   vision beside it (`.is-db`). It is a block and not a line, so only the name keeps the room of the signs (`--is-tr`) and a dashed line parts
-   one from the next. `.is-secs` in front: it wins over the paddings of the light form and of the rows with a block. `--is-g`: the gap the
-   waiting card's grid already puts between its parts. */
-.is-pane .is-secs .is-it[data-k="deliverable"] { --is-tr: calc(var(--is-sw, 58px) + 6px); --is-g: 0px; padding: 7px 0 12px 26px; }
-.is-pane .is-secs .is-it[data-k="deliverable"].has-blk { --is-tr: calc(var(--is-sw, 58px) + 28px); }
-.is-pane .is-secs .is-it[data-form="full"][data-st="delivered"] { --is-g: 4px; padding-left: 4px; }
+/* A deliverable: under its line, what it is, the note of a return, and then its passlist with what it serves of the vision beside it
+   (`.is-db`). A dashed line parts one from the next. */
 .is-it[data-k="deliverable"] + .is-it[data-k="deliverable"] { border-top: 1px dashed var(--border); border-radius: 0; }
-.is-it[data-k="deliverable"]::before { top: 9px; }
-.is-it[data-k="deliverable"] > .is-ia { top: 6px; }
-.is-it[data-k="deliverable"] > .is-ti { display: block; padding-right: var(--is-tr); }
-.is-it[data-k="deliverable"][data-w] > .is-ti { padding-right: 0; }
-.is-it[data-k="deliverable"] > .is-w { margin-right: var(--is-tr); }
-.is-secs .is-it[data-k="deliverable"] > .is-p { display: block; margin: calc(9px - var(--is-g)) 0 0; }
-.is-secs .is-it[data-k="deliverable"] > .is-ds { margin-top: calc(3px - var(--is-g)); }
-.is-secs .is-it[data-form="full"][data-st="delivered"] > .is-ac { margin-top: 4px; }
-.is-db { display: grid; grid-template-columns: minmax(0, 1fr); gap: 9px; min-width: 0; margin-top: calc(9px - var(--is-g, 0px)); }
+.is-db { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-width: 0; }
 .is-dp, .is-dv { min-width: 0; }
+/* The head of the passlist folds it. */
+.is-pane .is-dph { display: flex; align-items: center; box-sizing: border-box; width: 100%; min-height: 26px; margin: 0; padding: 2px 4px 2px 0; border: 0; border-radius: 5px; background: none; color: var(--fg-dim); font-size: 12px; font-weight: 600; text-align: left; cursor: pointer; }
+.is-pane .is-dph:hover { background: var(--bg-hover); }
+.is-dph > .is-ic { flex: none; display: grid; align-items: center; width: var(--c); height: 18px; }
+.is-dph > .is-dc { margin: 0 9px 0 6px; }
+.is-dp > :is(.is-cks, .is-dhint) { padding-left: var(--c); }
+.is-dp > .is-cks { padding-top: 2px; padding-bottom: 3px; }
+.is-dp.shut > :not(.is-dph) { display: none; }
 .is-dh { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 4px; font-size: 12px; font-weight: 600; color: var(--fg-dim); }
 .is-dc { font-weight: 400; font-variant-numeric: tabular-nums; }
 .is-dc.full { color: color-mix(in srgb, var(--ok) 82%, var(--fg)); font-weight: 600; }
@@ -484,26 +475,13 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-ck.wait > .is-ck-t { color: var(--fg-dim); }
 .is-dv { padding-top: 7px; border-top: 1px solid var(--border); }
 .is-dv > .is-dh { margin-bottom: 2px; }
-.is-it[data-form="full"] > .is-db > .is-dv > .is-sv { flex-direction: column; flex-wrap: nowrap; }
+.is-db > .is-dv > .is-sv { flex-direction: column; flex-wrap: nowrap; }
 @container sec (min-width: 600px) {
-  .is-it[data-form="full"] > .is-db { grid-template-columns: minmax(0, 1fr) 240px; gap: 24px; }
-  .is-it[data-form="full"] > .is-db > .is-dv { padding: 0 0 0 14px; border-top: 0; border-left: 1px solid var(--border); }
+  .is-it > .is-db { grid-template-columns: minmax(0, 1fr) 240px; gap: 24px; }
+  .is-it > .is-db > .is-dv { padding: 4px 0 0 14px; border-top: 0; border-left: 1px solid var(--border); }
 }
 /* One of the two alone takes the whole row, with no line to part it from anything. After the wide form, to win over it. */
 .is-it[data-k="deliverable"] > .is-db > :only-child { grid-column: 1 / -1; padding: 0; border: 0; }
-/* The light form: the same parts, closer together and in one column; no bar, no title over the topics. The acts start their own line. */
-.is-secs.light .is-it[data-k="deliverable"] > .is-p, .is-secs.light .is-it[data-k="deliverable"] > .is-db { margin-top: 4px; }
-.is-secs.light .is-it[data-k="deliverable"] > .is-ds { margin-top: 1px; }
-.is-secs.light .is-db { gap: 4px; }
-.is-secs.light .is-dv { padding-top: 0; border-top: 0; }
-.is-secs.light .is-dh { margin-bottom: 2px; }
-.is-secs.light .is-it[data-k="deliverable"] > :not(.is-ac) + .is-ac { margin-left: 0; }
-@container sec (max-width: 259px) {
-  .is-it[data-k="deliverable"][data-w] > .is-ti { padding-right: var(--is-tr); }
-  .is-it[data-k="deliverable"] > .is-w { margin-right: 0; }
-}
-/* No signs below 200px (above), so no room for them. */
-@container sec (max-width: 199px) { .is-pane .is-secs .is-it[data-k="deliverable"].has-blk { --is-tr: 6px; } }
 /* Which topics a deliverable serves: the number at a glance, the words for who does not remember; then the rest of its reason. */
 .is-sv { display: flex; flex-wrap: wrap; gap: 1px 12px; min-width: 0; margin-top: 1px; }
 .is-pane .is-svb, .is-svo { display: inline-flex; align-items: flex-start; gap: 5px; min-width: 0; min-height: 20px; padding: 2px 4px 2px 0; border: 0; border-radius: 5px; background: none; color: var(--fg-dim); font-size: 12px; font-weight: 400; line-height: 16px; text-align: left; }
@@ -562,7 +540,7 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .in-pad .is-short { display: inline; }
 .in-pad .is-tight .aid-name { display: none; }
 
-/* The gestures (acts.ts). Text links in the line; in the full form the same controls are buttons with their glyph. Only the app's tokens. */
+/* The gestures (acts.ts). Only the app's tokens. */
 .is-ac:focus-visible, .is-chip:focus-visible, .is-ne-x:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .is-ac { display: inline-flex; align-items: center; gap: 5px; height: 24px; margin: 4px 6px 0 0; padding: 0 9px; border: 1px solid var(--border); border-radius: 5px; background: var(--frame-bg, var(--bg)); font-size: 12px; cursor: pointer; white-space: nowrap; }
 .is-ac svg.ph { width: 13px; height: 13px; }
@@ -573,22 +551,16 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-ac.quiet:hover:not(:disabled) { color: var(--fg); }
 .is-ac:disabled { opacity: .55; cursor: default; }
 .is-ac[hidden] { display: none; }
-.is-it[data-form="full"] > .is-ac { margin: 2px 0 0; justify-self: start; }
-.is-secs.light .is-it > .is-ac:not(.pri) { display: inline; height: auto; margin: 0 0 0 8px; padding: 0; border: 0; background: none; color: var(--accent); font-weight: 500; }
-.is-secs.light .is-it > .is-ac.pri { display: inline; height: auto; margin: 0 0 0 8px; padding: 0; border: 0; background: none; color: var(--accent); font-weight: 650; }
-.is-secs.light .is-it > .is-ac:hover:not(:disabled) { background: none; text-decoration: underline; }
-.is-it > .is-ac { vertical-align: baseline; }
+.is-it > .is-ac { margin-top: 8px; vertical-align: baseline; }
 .is-fd { display: grid; gap: 6px; margin: 6px 0 2px; min-width: 0; }
 .is-pane .is-in { width: 100%; box-sizing: border-box; padding: 5px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg); font: inherit; resize: vertical; }
 /* An answer's field is as tall as its text, whatever it is. */
 .is-pane .is-in.is-grow { display: block; padding: 6px 9px; line-height: 1.45; resize: none; field-sizing: content; }
-/* The signs sit beside the title only: the light row's field takes their room (the card's row keeps none). */
-.is-it[data-form="light"][data-k="question"] > .is-fd { margin-right: calc(-1 * var(--is-sw, 58px)); }
 .is-in:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 .is-in:read-only { opacity: .7; }
 .is-ch, .is-fb { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
 .is-fb .is-ac { margin: 0; }
-.is-ch[hidden] { display: none; }
+.is-it > .is-ch { margin-top: 8px; }
 .is-pane .is-chip { max-width: 100%; min-height: 24px; padding: 3px 9px; border: 1px solid var(--border); border-radius: 5px; background: var(--frame-bg, var(--bg)); color: var(--fg); font-size: 12px; line-height: 1.35; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
 .is-pane .is-chip.on { border-color: var(--accent); color: var(--accent); }
 .is-chip:hover { background: var(--bg-hover); }
@@ -598,8 +570,7 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-pane .is-ne-x { flex: none; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--fg-dim); line-height: 1; cursor: pointer; }
 .is-ne-x:hover { background: var(--bg-hover); color: var(--fg); }
 /* What is yours: a real box in the place of a mark. */
-.is-chk { position: absolute; left: 4px; top: 5px; margin: 0; width: 14px; height: 14px; accent-color: var(--accent); cursor: pointer; }
-.is-it[data-k="yours"] { padding-left: 26px; }
+.is-chk { position: absolute; left: var(--c, 16px); top: 6px; margin: 0; width: 14px; height: 14px; accent-color: var(--accent); cursor: pointer; }
 /* The activity. */
 .is-actv { margin: 12px 14px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-2); display: grid; gap: 3px; }
 .is-av-h { display: flex; align-items: center; justify-content: space-between; font-size: 12px; font-weight: 650; letter-spacing: .02em; text-transform: uppercase; }
@@ -636,20 +607,6 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-pane.is-flipped .is-hov-b > .is-prt:not([hidden]) + .is-desc { border-top: 1px solid var(--border); }
 .is-pane.is-flipped > :is(.is-left, .is-actv, .is-miss, .is-secs, .is-fs) { display: none !important; }
 .is-chost { flex: 1 1 0; min-height: 0; position: relative; }
-
-/* The light form's open answer field shows the question's why, detail and suggestion above it; the full form has them in the row. */
-.is-fx { margin: 4px 0 2px; display: grid; gap: 3px; }
-.is-fxp { margin: 0; font-size: 12.5px; line-height: 1.5; color: var(--fg-dim); white-space: pre-line; max-width: 70ch; }
-.is-fxp.is-sg { color: var(--fg); }
-.is-it[data-form="full"] .is-fx, .is-fx[hidden] { display: none; }
-.is-secs.light .is-it[data-fx="open"] > .is-p { display: none; }
-/* A question in "O que impede" is a full row in both forms: its words stay in the row and its acts are buttons. */
-.is-secs.light .is-hq > .is-it[data-fx="open"] > .is-p { display: block; }
-.is-pane .is-secs.light .is-hq > .is-it > .is-ac { display: inline-flex; height: 24px; margin: 2px 6px 0 0; padding: 0 9px; border: 1px solid var(--border); background: var(--frame-bg, var(--bg)); color: var(--fg); font-weight: 400; }
-.is-pane .is-secs.light .is-hq > .is-it > .is-ac:hover:not(:disabled) { background: var(--bg-hover); text-decoration: none; }
-.is-pane .is-secs.light .is-hq > .is-it > .is-ac.pri { border-color: var(--accent); background: var(--accent); color: var(--on-accent); font-weight: 600; }
-.is-pane .is-secs.light .is-hq > .is-it > .is-ac.quiet { height: 22px; margin: 0; padding: 0 8px; border-color: transparent; background: none; color: var(--fg-dim); }
-.is-pane .is-secs.light .is-hq > .is-it > .is-ac[hidden] { display: none; }
 
 /* A citation in a channel's speech before it is read (speech-quote.ts, workflow-chips.ts): the link as written, a quiet button. */
 .is-quote { display: inline; }
@@ -696,13 +653,9 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-bs:hover { background: var(--bg-hover); }
 .is-bs[aria-expanded="true"] { color: var(--accent); }
 .is-bs:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
-/* Not the waiting cards: theirs is on the title alone (above). `:where` keeps the specificity. */
-.is-pane .is-it.has-blk:not(:where([data-form="full"]:is([data-st="open"], [data-st="taken"], [data-st="delivered"]))) { padding-right: calc(var(--is-sw, 58px) + 28px); }
 .pa-r.has-blk { padding-right: calc(var(--pa-acts) + 24px); }
-/* No signs below 200px, so no room for them. Here, after the two rules above: it ties with them and must win. */
-@container sec (max-width: 199px) {
-  .is-pane .is-it.has-blk:not(:where([data-form="full"]:is([data-st="open"], [data-st="taken"], [data-st="delivered"]))), .pa-r.has-blk { padding-right: 6px; }
-}
+/* No signs below 200px, so no room for them. Here, after the rule above: it ties with it and must win. */
+@container sec (max-width: 199px) { .pa-r.has-blk { padding-right: 6px; } }
 /* A milestone with the block sign has no room for title, count and state beside the signs: the last two go under the title, as in plan.css below 260px. */
 @container sec (max-width: 299px) {
   .pa-m > .pa-r.has-blk > .pa-hd { grid-template-columns: auto auto minmax(0, 1fr); }
@@ -710,14 +663,8 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
   .pa-m > .pa-r.has-blk > .pa-hd > .pa-st:empty { display: none; }
 }
 .is-blk { grid-column: 1 / -1; min-width: 0; margin: 0; padding: 3px 4px 8px 0; overflow-wrap: anywhere; cursor: text; }
-.is-it[data-form="full"]:is([data-st="open"], [data-st="taken"], [data-st="delivered"]) > .is-blk { padding-right: 6px; }
-/* Three acts do not fit a narrow section: "Conversar" takes the next line, sized to its words; narrower still, each act has its own. */
-@container sec (max-width: 299px) { .is-secs .is-it[data-form="full"][data-st="delivered"] > .is-ac[data-act="talk"] { grid-column: 1 / -1; } }
-@container sec (max-width: 199px) { .is-secs .is-it[data-form="full"][data-st="delivered"] > .is-ac { grid-column: 1 / -1; } }
-.is-secs.light .is-it > .is-blk + .is-ac { margin-left: 0; }
 .pa-t > .is-blk { margin: 0 8px 2px calc(var(--pa-x) + 39px + 23px * var(--pa-in, 0)); }
-.pa.light .pa-t > .is-blk { margin-left: 27px; }
-.is-fbd > .is-blk { margin: 0 4px 0 36px; }
+.is-fbd > .is-blk { margin: 0 4px 0 39px; }
 .pa-m > .is-blk { padding: 6px 12px 6px 14px; border-bottom: 1px solid var(--border); }
 .is-blk-body { min-width: 0; }
 .is-blk-note { margin: 2px 0; font-size: 12px; color: var(--fg-dim); }
@@ -739,8 +686,8 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-taken .is-tl svg.ph { color: var(--fg-dim); }
 .is-taken-new { max-height: 240px; overflow: auto; padding-left: 18px; font-size: 12.5px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--fg-dim); }
 
-/* The attachments: a section like the others; a row is the icon of its kind, a name that opens, its short mark, who put it and when, and the ⋯. */
-.is-fbd { display: grid; gap: 1px; padding: 0 12px 10px 14px; min-width: 0; }
+/* The attachments: a section like the others; a row is the chevron of its block and the icon of its kind (the columns of every line), a name that opens the file, its short mark, who put it and when, and the ⋯. */
+.is-fbd { display: grid; gap: 1px; padding: 0 12px 10px 16px; min-width: 0; }
 /* News: the ring before the words; the row flashes once when it arrives while it is on show. */
 .is-at { position: relative; }
 .is-it.flash, .is-at.flash { animation: is-flash 1.6s ease-out; }
@@ -749,12 +696,18 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
   100% { background: transparent; }
 }
 @media (prefers-reduced-motion: reduce) { .is-it.flash, .is-at.flash { animation: none; } }
-.is-at { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 2px 4px 2px 14px; border-radius: 5px; }
+.is-at { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 2px 4px 2px 0; border-radius: 5px; }
 .is-at:hover { background: var(--bg-hover); }
 .is-at > .is-ia { position: static; flex: none; }
 /* The block sign is the strip's first button (22 wide); a row without a block keeps its slot empty, so every row's time ends in the same column. */
 .is-at:not(.has-blk) > .is-ia { padding-left: 22px; }
-.is-at > svg.is-at-i { color: var(--fg-dim); }
+.is-pane .is-atc { flex: none; display: flex; align-items: center; height: 22px; margin: 0 -8px 0 0; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--fg-dim); }
+.is-pane button.is-atc { cursor: pointer; }
+.is-atc:focus { outline: none; }
+.is-atc:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+.is-atc > :is(.is-ic, .is-im) { flex: none; display: grid; align-items: center; justify-items: start; width: 16px; }
+.is-atc > .is-im { width: 23px; }
+.is-atc .ph.is-car { width: 11px; height: 11px; color: var(--fg-dim); }
 .is-pane .is-at-n { flex: 0 1 auto; min-width: 8ch; padding: 0; border: 0; background: none; color: var(--fg); font: inherit; text-align: left; text-underline-offset: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
 .is-pane .is-at-n:hover { text-decoration: underline; }
 .is-at-m { flex: 0 4 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 11.5px; color: var(--fg-dim); white-space: nowrap; }
@@ -766,27 +719,25 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
    the row's own buttons (flex: none) stay at the top. Keyed to the section's width, not the window's. */
 @container attach (max-width: 339px) {
   .is-at { flex-wrap: wrap; row-gap: 0; align-items: flex-start; }
-  .is-at > svg.is-at-i { margin-top: 4px; }
   .is-at > .is-ring { margin-top: 7px; }
   .is-at > .is-at-by { min-height: 22px; }
   .is-pane .is-at-n { flex: 1 1 0; padding: 2px 0; line-height: 18px; overflow: visible; white-space: normal; overflow-wrap: anywhere; }
-  .is-at-m { order: 1; flex: 0 0 100%; box-sizing: border-box; padding-left: 22px; overflow: visible; white-space: normal; overflow-wrap: anywhere; }
+  .is-at-m { order: 1; flex: 0 0 100%; box-sizing: border-box; padding-left: 39px; overflow: visible; white-space: normal; overflow-wrap: anywhere; }
 }
 /* A row with a mark has one more thing on its line: it wraps the same way from 459px down, so the name is whole. */
 @container attach (max-width: 459px) {
   .is-at.has-m { flex-wrap: wrap; row-gap: 0; align-items: flex-start; }
-  .is-at.has-m > svg.is-at-i { margin-top: 4px; }
   .is-at.has-m > .is-ring { margin-top: 7px; }
   .is-at.has-m > .is-at-by { min-height: 22px; }
   .is-at.has-m > .is-at-n { flex: 1 1 0; padding: 2px 0; line-height: 18px; overflow: visible; white-space: normal; overflow-wrap: anywhere; }
-  .is-at.has-m > .is-at-m { order: 1; flex: 0 0 100%; box-sizing: border-box; padding-left: 22px; overflow: visible; white-space: normal; overflow-wrap: anywhere; }
+  .is-at.has-m > .is-at-m { order: 1; flex: 0 0 100%; box-sizing: border-box; padding-left: 39px; overflow: visible; white-space: normal; overflow-wrap: anywhere; }
 }
 @container attach (max-width: 299px) { .is-at-t { display: none; } }
-/* Fixed widths: icon 14, gaps 8, name 8ch (~58), padding 18, avatar 22, strip up to 80 (block sign 22 + talk 22 + caret 14 + link 22; they stay in the row's menu).
-   Icon + name = 98; + avatar = 128; + strip = 216. Below 220 the strip goes, below 140 the avatar; the icon and the name never. display:none also drops the pins from the Tab order. */
+/* Fixed widths: chevron and icon 39, gaps 8, name 8ch (~58), padding 4, avatar 22, strip up to 80 (block sign 22 + talk 22 + caret 14 + link 22; they stay in the row's menu).
+   Icon + name = 101; + avatar = 131; + strip = 219. Below 220 the strip goes, below 140 the avatar; the icon and the name never. display:none also drops the pins from the Tab order. */
 @container attach (max-width: 219px) { .is-at > .is-ia { display: none; } }
 @container attach (max-width: 139px) { .is-at > .is-at-by { display: none; } }
-.is-pane .is-at-more { display: flex; align-items: center; gap: 6px; padding: 2px 4px 2px 14px; border: 0; border-radius: 5px; background: none; color: var(--fg-dim); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
+.is-pane .is-at-more { display: flex; align-items: center; gap: 6px; padding: 2px 4px 2px 0; border: 0; border-radius: 5px; background: none; color: var(--fg-dim); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
 .is-at-more:hover { background: var(--bg-hover); color: var(--fg); }
 .is-at-more:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
 .is-at-more .ph.is-car { width: 11px; height: 11px; }
@@ -813,11 +764,12 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-wf-from { display: flex; align-items: flex-start; gap: 6px; margin: 0 12px 6px 26px; font-size: 12px; line-height: 1.5; color: var(--fg-dim); }
 .is-wf-from > svg { width: 13px; height: 13px; margin-top: 3px; flex: none; }
 .is-wf-fw { min-width: 0; overflow-wrap: anywhere; }
-/* A rule is a list row: the dim disc of a list in the margin, the text at the list's indent. */
-.wf-it[data-k="rule"]::before { content: ""; position: absolute; left: 13px; top: 11px; width: 4px; height: 4px; border-radius: 50%; background: var(--fg-dim); }
+/* A rule is a list row: the dim disc of a list in the mark's column, and its text always whole. */
+.wf-it[data-k="rule"] > .is-ih > .is-im::before { content: ""; justify-self: center; width: 4px; height: 4px; border-radius: 50%; background: var(--fg-dim); }
 .is-dv-h { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; font-size: 11.5px; color: var(--fg-dim); }
 .is-dv-why { display: block; color: var(--fg-dim); }
-.wf-it[data-k="dev"] { border-left: 2px solid var(--warn); margin-left: 4px; }
+.wf-it[data-k="dev"]::after { content: ""; position: absolute; left: -7px; top: 2px; bottom: 2px; width: 2px; background: var(--warn); }
+.is-pane .wf-it[data-k="rule"] > .is-ih > .is-ti { overflow: visible; white-space: normal; font-weight: 400; }
 .is-wf-ed { display: grid; gap: 6px; padding: 2px 0 4px 12px; min-width: 0; }
 .is-wf-in { width: 100%; box-sizing: border-box; min-height: 120px; resize: vertical; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg); font: inherit; line-height: 1.5; }
 .is-wf-in:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }

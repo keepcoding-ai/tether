@@ -21,9 +21,12 @@ import type { ActResult } from './client.ts'
 import type { ActMenuRow } from './acts.ts'
 import { attachLink, bornBlocks, carriesBlock, DESCRIPTION_KEY, editorKey, handover, insertionOf, isItemGone, isOtherFile, itemName, offsetOf, orphanText, otherFile, signTitle, splitFiles, TAKEN_KEEP, TAKEN_TAKE, takenSeeText, textTaken, textTakenLine, TYPING_MS, type PastedFile, type TextTaker, type Written } from './block-rules.ts'
 import type { MarkdownReader } from './issue-pane.ts'
+import type { ItemFolds } from './fold-memory.ts'
+import { itemKey } from './fold-rules.ts'
 import type { PlanRowHook } from './plan-view.ts'
 import { isTopicId } from '../rules.ts'
 import { icon } from '../../../app/renderer/icons.ts'
+import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import { attachmentName } from '../../../app/shared/tether-url.ts'
 
 /** The editor of the app's markdown (app/renderer/md-editor), as the blocks need it. */
@@ -386,12 +389,12 @@ const make = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, 
 
 /**
  * The node a row's open block goes before (`null`: the end); undefined for a row with no fixed place, where it goes under the line.
- * A question or a delivery that waits: after the texts, before what acts.ts puts there. A returned delivery: right after the title.
+ * A question or a delivery that waits: after the texts, before what acts.ts puts there. A returned delivery: right after its head.
  */
 function slotOf(row: HTMLElement, block: HTMLElement): ChildNode | null | undefined {
   const { k, st } = row.dataset
   const kids = ([...row.childNodes] as HTMLElement[]).filter((c) => c !== block)
-  if (k === 'deliverable' && st === 'returned') return kids[kids.findIndex((c) => c.classList?.contains('is-ti')) + 1] ?? null
+  if (k === 'deliverable' && st === 'returned') return kids[kids.findIndex((c) => c.classList?.contains('is-ih')) + 1] ?? null
   if ((k === 'question' && (st === 'open' || st === 'taken')) || (k === 'deliverable' && st === 'delivered')) return kids.find((c) => c.dataset?.own !== undefined && c.dataset.own !== 'box') ?? null
   return undefined
 }
@@ -411,6 +414,7 @@ export class Blocks {
   /** Where the texts whose item is gone are, when the pane keeps no box; only while there is one. */
   private goneBox: HTMLElement | undefined
   private disposed = false
+  private readonly foldListeners = new Set<(id: string, open: boolean) => void>()
   /** The attachments as the last change had them: every reading of the issue brings a new list (see `changed`). */
   private files: IssueDocument['attachments']
   /** The document of the last change: what a block new to its item is told apart by (`bornBlocks`). */
@@ -435,6 +439,14 @@ export class Blocks {
   /** The element of an open block: the attachments' list keeps it in place while it redraws the rows around it. */
   elementOf(id: string): HTMLElement | undefined { return this.entries.get(id)?.el }
   get frames(): number { let n = 0; for (const e of this.entries.values()) if (e.reader) n++; return n }
+
+  /** A block opened or closed, whoever asked (the sign, the menu, the row's chevron, an item that is gone): the fold of its row follows. Told after the page has it. */
+  onDidFold(listener: (id: string, open: boolean) => void): IDisposable {
+    this.foldListeners.add(listener)
+    return { dispose: () => { this.foldListeners.delete(listener) } }
+  }
+
+  private told(id: string, open: boolean): void { for (const l of [...this.foldListeners]) l(id, open) }
 
   // ---- the rows ----------------------------------------------------------------------------
 
@@ -510,6 +522,7 @@ export class Blocks {
     if (!this.mount(id, e.el)) return undefined
     this.entries.set(id, e)
     this.repaintSign(id)
+    this.told(id, true)
     return e
   }
 
@@ -545,6 +558,7 @@ export class Blocks {
     e.reader?.dispose()
     e.el.remove()
     this.repaintSign(id)
+    this.told(id, false)
   }
 
   /** What an open block was about is gone: the reading closes, and so does an editor still on its way (nothing was written); a text stays. */
@@ -554,6 +568,7 @@ export class Blocks {
     this.entries.delete(e.id)
     e.run++
     this.drop(e)
+    this.told(e.id, false)
   }
 
   /**
@@ -575,8 +590,9 @@ export class Blocks {
     const file = attachmentName(e.id)
     note.append(make('span', 'is-blk-gone-t', orphanText(file ?? itemName(e.words))), shut)
     this.repaintSign(e.id)
-    if (file !== undefined) { e.el.insertBefore(note, e.body); return }
-    this.hold(() => { e.el.insertBefore(note, e.body); this.boxOfGone().append(e.el) })
+    if (file !== undefined) e.el.insertBefore(note, e.body)
+    else this.hold(() => { e.el.insertBefore(note, e.body); this.boxOfGone().append(e.el) })
+    this.told(e.id, false)
   }
 
   private boxOfGone(): HTMLElement {
@@ -793,6 +809,105 @@ export class Blocks {
   snapshot(): { open: string[]; editing: string | undefined; frames: number; editors: number } {
     return { open: this.open, editing: this.editing, frames: this.frames, editors: this.p.root.querySelectorAll('.is-blk .md-editor').length }
   }
+}
+
+/**
+ * The blocks of the rows left open: each is shown when its row comes into sight, so opening everything at once makes the frames of what
+ * is on the screen and not of the whole issue. No observer while no row waits.
+ */
+export class BlocksInSight {
+  private readonly show: (id: string) => void
+  private readonly rows = new Map<string, Element>()
+  private eye: IntersectionObserver | undefined
+
+  constructor(show: (id: string) => void) { this.show = show }
+
+  want(id: string, row: Element): void {
+    if (this.rows.get(id) === row) return
+    this.drop(id)
+    this.rows.set(id, row)
+    this.eye ??= new IntersectionObserver((seen) => {
+      const now = new Set(seen.filter((s) => s.isIntersecting).map((s) => s.target))
+      for (const [key, el] of [...this.rows]) if (now.has(el)) { this.drop(key); this.show(key) }
+    })
+    this.eye.observe(row)
+  }
+
+  drop(id: string): void {
+    const row = this.rows.get(id)
+    if (!row) return
+    this.rows.delete(id)
+    this.eye?.unobserve(row)
+    if (this.rows.size === 0) { this.eye?.disconnect(); this.eye = undefined }
+  }
+
+  dispose(): void { this.eye?.disconnect(); this.eye = undefined; this.rows.clear() }
+}
+
+export interface BlockFoldPorts {
+  blocks: Pick<Blocks, 'show' | 'close' | 'elementOf' | 'onDidFold'>
+  folds: ItemFolds
+  /** The rows of this list: the blocks of the others are not looked at. */
+  mine(id: string): boolean
+  /** A row opened or closed: its chevron is painted again. */
+  painted(id: string): void
+}
+
+/**
+ * The rows whose only content is their block (an attachment, a rule of the workflow): the fold and the block are one thing, and the row
+ * follows the block whoever moved it. Closed until she opens it. Closing saves what is being written; what could not be saved stays open.
+ */
+export class BlockFolds {
+  private readonly p: BlockFoldPorts
+  private readonly sight: BlocksInSight
+  private readonly sub: IDisposable
+
+  constructor(p: BlockFoldPorts) {
+    this.p = p
+    this.sight = new BlocksInSight((id) => { p.blocks.show(id) })
+    this.sub = p.blocks.onDidFold((id, open) => {
+      if (!p.mine(id)) return
+      this.sight.drop(id)
+      this.keep([id], open)
+      p.painted(id)
+    })
+  }
+
+  isOpen(id: string): boolean { return this.p.blocks.elementOf(id) !== undefined || this.p.folds.of(itemKey(id)) === false }
+
+  toggle(id: string): void {
+    const open = !this.isOpen(id)
+    this.keep([id], open)
+    if (open) this.p.blocks.show(id)
+    else this.close(id)
+    this.p.painted(id)
+  }
+
+  /** Every one at once: the open ones wait to be seen (`row`), the closed ones close now. The caller draws its rows again. */
+  setAll(ids: readonly string[], open: boolean): void {
+    this.keep(ids, open)
+    if (!open) for (const id of ids) this.close(id)
+  }
+
+  /** A row is on the page: left open and with no block yet, it gets it when it is seen. */
+  row(id: string, element: HTMLElement, hasBlock: boolean): void {
+    if (hasBlock && this.isOpen(id) && !this.p.blocks.elementOf(id)) this.sight.want(id, element)
+    else this.sight.drop(id)
+  }
+  gone(id: string): void { this.sight.drop(id) }
+
+  private keep(ids: readonly string[], open: boolean): void {
+    const moved = ids.filter((id) => (this.p.folds.of(itemKey(id)) === false) !== open)
+    if (moved.length > 0) this.p.folds.set(Object.fromEntries(moved.map((id) => [itemKey(id), !open])))
+  }
+
+  private close(id: string): void {
+    this.sight.drop(id)
+    if (!this.p.blocks.elementOf(id)) return
+    void this.p.blocks.close(id).then(() => { if (this.p.blocks.elementOf(id)) { this.keep([id], true); this.p.painted(id) } })
+  }
+
+  dispose(): void { this.sub.dispose(); this.sight.dispose() }
 }
 
 /** Something is being written in the block. (The end of the writing takes `edit` away.) */

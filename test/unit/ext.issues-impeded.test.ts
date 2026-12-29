@@ -93,7 +93,6 @@ describe('the section', () => {
     assert.deepEqual(r.el.querySelectorAll('.is-sec').map((e) => e.dataset.sec), ['hold', 'vision', 'plan'])
     assert.equal(r.rows().filter((e) => e.dataset.id === 'q4').length, 1)
     assert.equal(block(r).contains(r.row('q4')), true)
-    assert.equal(r.row('q4').dataset.form, 'full')
     r.row('q4').querySelectorAll('[data-act]').find((e) => e.dataset.act === 'resolve')!.fire('click')
     r.push('q4', 'some sozinho')
     r.daemon.handler = () => { r.daemon.emit(s.resolve('q4', 'some sozinho')); return { acted: true } }
@@ -106,7 +105,7 @@ describe('the section', () => {
     assert.equal(one(r.el, '.is-turn').textContent, 'espera ana')
     assert.equal(one(r.row('q4'), '.is-yr').textContent, 'Você respondeu:some sozinho')
     assert.equal(lines(block(r))['Destrava quando'], undefined)
-    assert.equal(holds(r.row('q4')), true)
+    assert.equal(holds(one(block(r), '.is-ih')), true)
     r.daemon.handler = () => ({ acted: true })
     r.row('q4').querySelectorAll('[data-act]').find((e) => e.dataset.act === 'undo')!.fire('click')
     await tick()
@@ -137,7 +136,8 @@ describe('the section', () => {
     const see = one(r.el, '.pa-see')
     assert.equal(see.textContent, 'espera a máquina')
     see.fire('click')
-    assert.equal(holds(block(r)), true)
+    const line = (): FNode => one(block(r), '.is-ih')
+    assert.equal(holds(line()), true)
     assert.equal(block(r).scrolled.length, 1)
     one(block(r), '[data-go]').fire('click')
     const row = r.el.querySelectorAll('[data-key]').find((e) => e.dataset.key === 'p2')!
@@ -145,9 +145,15 @@ describe('the section', () => {
     // Folded, the way opens it.
     const head = r.el.querySelectorAll('.is-sh').find((e) => e.dataset.sec === 'hold')!
     head.fire('click')
-    assert.equal(r.el.querySelector('.is-hb'), null)
+    assert.equal(block(r).parent!.hidden, true)
     one(r.el, '.pa-see').fire('click')
-    assert.equal(holds(block(r)), true)
+    assert.equal(block(r).parent!.hidden, false)
+    assert.equal(holds(line()), true)
+    // The block alone, folded by its own line, too.
+    one(block(r), '.is-ih').fire('click')
+    assert.equal(block(r).classList.contains('shut'), true)
+    one(r.el, '.pa-see').fire('click')
+    assert.equal(block(r).classList.contains('shut'), false)
   })
 
   test('freed, the section goes, and a keyboard that was in it goes to the tab', async () => {

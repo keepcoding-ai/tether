@@ -6,11 +6,11 @@
 // The renderer must not load zod, so nothing here imports schema.ts at run time (types only); the plan's walk is plan-walk.ts,
 // the same one the daemon reads.
 import { pauseWaits, USER } from '../rules.ts'
-import type { HoldView } from './hold-rows.ts'
+import type { HoldBlock, HoldView } from './hold-rows.ts'
 import { impededBy, type ImpededTurn } from '../hold-view.ts'
 import { derivePlan, milestoneCounts, type PlanView } from '../plan-walk.ts'
 import { channelWord, type ChannelInfo } from './channel-rules.ts'
-import { checkCount, DELIVERABLE_STATE_NAME, IMPEDE, PAUSE_NAME, planStateCount, PROP_LABEL, SECTION_TITLE, STAGE_NAME, STATE_WORD, deliveryState, milestoneCount, type SectionKey } from '../words.ts'
+import { andMore, checkCount, DELIVERABLE_STATE_NAME, DELIVERED, IMPEDE, PAUSE_NAME, planStateCount, PROP_LABEL, SECTION_TITLE, STAGE_NAME, STATE_WORD, deliveryState, milestoneCount, WITH_YOU, type SectionKey } from '../words.ts'
 import { servesOf, visionOf, withOutside, type ServesView } from './vision-view-rules.ts'
 import type { Deliverable, DeliverableState, IssueDocument, PauseKind, PlanCounts, PlanItem, PlanState, Question, Stage, Summary, SummaryPause, Yours } from '../schema.ts'
 
@@ -44,8 +44,8 @@ export function hasWorkflow(doc: IssueDocument): boolean {
 }
 
 /**
- * A small issue reads like a todo: one column, one line per item, no section heads. The vision does not count: both forms have it
- * on top. A workflow (rules or a model applied) or 3 attachments or more take it out of the light form.
+ * A small issue has a header of one line and its sections in one column at any width; they are drawn as any other issue's. The vision
+ * does not count. A workflow (rules or a model applied) or 3 attachments or more take it out of the light form.
  */
 export function isLight(doc: IssueDocument): boolean {
   const open = doc.questions.reduce((n, q) => n + (q.state === 'open' ? 1 : 0), 0)
@@ -267,9 +267,9 @@ export interface Act { id: 'resolve' | 'approve' | 'return' | 'talk' | 'undo'; l
 export type RowView = RowBody & { block?: true }
 type RowBody =
   | { kind: 'question'; id: string; text: string; why?: string; detail?: string; suggestion?: string; options: string[]; open: boolean; answer?: string; /** Answered while the person still has her own text in the field. */ taken?: TakenView; /** Answered and still drawn in "O que impede": the words before the answer. */ said?: string; acts: Act[] }
-  | { kind: 'deliverable'; id: string; text: string; state: DeliverableState | PlanState; word: string; round?: string; description?: string; passlist?: PasslistView; note?: string; /** The topics of the vision it serves; absent when the vision has none. */ serves?: ServesView; /** The attachment to look at before approving: a waiting delivery's, while it is still an attachment of the issue. */ file?: string; acts: Act[] }
+  | { kind: 'deliverable'; id: string; text: string; state: DeliverableState | PlanState; word: string; round?: string; description?: string; passlist?: PasslistView; note?: string; /** The topics of the vision it serves; absent when the vision has none. */ serves?: ServesView; /** The attachment to look at before approving: a waiting delivery's, while it is still an attachment of the issue. */ file?: string; /** Delivered, and hers to decide. */ mine?: true; acts: Act[] }
   | { kind: 'plan'; id: string; text: string; why?: string; state: PlanState; /** Said only when it is not the ordinary run of things. */ word: string }
-  | { kind: 'yours'; id: string; text: string; done: boolean }
+  | { kind: 'yours'; id: string; text: string; why?: string; done: boolean }
 
 /** `pass`: the agent ran it and it held; `wait`: still to pass; `none`: delivered before there were passlists, so nobody knows. */
 export type CheckMark = 'pass' | 'wait' | 'none'
@@ -318,7 +318,7 @@ export function questionRow(q: Question): RowView {
     kind: 'question', id: q.id, text: q.text, ...(q.why ? { why: q.why } : {}), ...(q.detail ? { detail: q.detail } : {}), ...(q.suggestion ? { suggestion: q.suggestion } : {}),
     options: q.options ?? [], open: q.state === 'open',
     ...(q.state === 'resolved' ? { answer: q.answer || 'resolvida' } : {}),
-    acts: q.state === 'open' ? [{ id: 'resolve', label: 'Resolver' }] : [],
+    acts: q.state === 'open' ? [{ id: 'resolve', label: 'Resolver' }, { id: 'talk', label: 'Conversar' }] : [],
   }
 }
 
@@ -360,7 +360,7 @@ export function deliverableRow(d: Deliverable, walk: PlanView, toPerson: boolean
   const passlist = passlistOf(d)
   const stop = (t: string): string => (/[.!?…]$/.test(t) ? '' : '.')
   return {
-    kind: 'deliverable', id: d.id, text: d.text, state, word, ...(serves ? { serves } : {}),
+    kind: 'deliverable', id: d.id, text: d.text, state, word, ...(waiting && toPerson ? { mine: true as const } : {}), ...(serves ? { serves } : {}),
     ...(waiting && d.file !== undefined && files?.some((f) => f.name === d.file) ? { file: d.file } : {}),
     ...(d.round > 1 ? { round: `${d.round}ª vez` } : {}),
     ...(d.description ? { description: d.description } : {}), ...(passlist ? { passlist } : {}),
@@ -374,7 +374,76 @@ export function planRow(p: PlanItem, shown: PlanState = p.state): Extract<RowVie
   return { kind: 'plan', id: p.id, text: p.text, ...(p.why ? { why: p.why } : {}), state: shown, word: shown === 'done' || shown === 'planned' || shown === 'doing' ? '' : STATE_WORD[shown] }
 }
 
-export const yoursRow = (y: Yours): RowView => ({ kind: 'yours', id: y.id, text: y.text, done: y.done })
+export const yoursRow = (y: Yours): RowView => ({ kind: 'yours', id: y.id, text: y.text, ...(y.why ? { why: y.why } : {}), done: y.done })
+
+// ---- the end of a line, and the line of a folded section ------------------------------------------
+
+export type Tone = 'doing' | 'blocked' | 'returned' | 'you'
+/** What stands at the right of an item's line. `count`: how much of its passlist passed; `you`: it waits for the person, with what is only heard before it. */
+export interface LineEnd { due?: { text: string; tone: Tone }; count?: { text: string; full: boolean }; you?: { heard: string }; word?: { text: string; tone?: Tone; tip?: string } }
+
+/** The deadline of a block as its folded line says it: the day alone ("até 5 jan"), with the hour when it is today or tomorrow; undefined when there is none on the record. */
+export function dueEnd(b: HoldBlock): { text: string; tone: Tone } | undefined {
+  const due = b.lines.find((l) => l.key === 'due')
+  if (due?.key !== 'due' || due.review === undefined) return undefined
+  const near = /hoje|amanhã/.test(due.text)
+  const words = near ? due.text : due.text.split(',')[0]!
+  return { text: due.late ? words : `até ${words}`, tone: b.mine ? 'you' : 'blocked' }
+}
+
+/** `shut`: the line is folded. `block`: the one of "O que impede" the question is the head of. */
+export function endOf(view: RowView, shut: boolean, block?: HoldBlock): LineEnd {
+  if (view.kind === 'question') {
+    const due = shut && block ? dueEnd(block) : undefined
+    return { ...(due ? { due } : {}), ...(view.open && !view.taken ? { you: { heard: '' } } : {}) }
+  }
+  if (view.kind !== 'deliverable') return {}
+  const { passlist, state } = view
+  const count = shut && passlist ? { count: { text: passlist.count, full: passlist.of !== undefined && passlist.of.passed === passlist.of.all } } : {}
+  if (state === 'delivered') return { ...count, ...(view.mine ? { you: { heard: `${DELIVERED}, ` } } : { word: { text: DELIVERED } }) }
+  if (state === 'returned') return { ...count, word: { text: DELIVERABLE_STATE_NAME.returned, tone: 'returned' } }
+  return {
+    ...count,
+    word: { text: view.word, ...(state === 'doing' || state === 'blocked' ? { tone: state } : {}), ...(state === 'approved' ? {} : { tip: `${view.word}: ainda vai ser entregue` }) },
+  }
+}
+
+/** A piece of what a folded section still says, in one line. */
+export interface LinePart { kind: 'you' | 'warn' | 'text' | 'more'; text: string }
+
+/** What a folded section still says; nothing when its head already says all. `section`: with the questions its groups hold now. */
+export function shutLine(section: SectionView, doc: IssueDocument, walk: PlanView, hold: HoldView | undefined): LinePart[] {
+  const first = (texts: readonly string[]): LinePart[] => (texts.length === 0 ? [] : [{ kind: 'text', text: texts[0]! }, ...(texts.length > 1 ? [{ kind: 'more' as const, text: andMore(texts.length - 1) }] : [])])
+  switch (section.key) {
+    case 'hold': {
+      const blocks = hold?.blocks ?? []
+      const due = blocks[0] && dueEnd(blocks[0])
+      return [...(due ? [{ kind: due.tone === 'you' ? 'you' as const : 'warn' as const, text: due.text }] : []), ...first(blocks.map((b) => b.title))]
+    }
+    case 'vision': { const phrase = visionOf(doc.description).vision?.phrase; return phrase ? [{ kind: 'text', text: phrase }] : [] }
+    case 'needs': {
+      const open = new Set(section.groups.find((g) => g.kind === 'open')?.ids)
+      return first(doc.questions.filter((q) => open.has(q.id)).map((q) => q.text))
+    }
+    case 'deliv': {
+      const d = doc.deliverables.find((x) => x.state === 'delivered') ?? doc.deliverables.find((x) => x.state === 'returned') ?? doc.deliverables[0]
+      if (!d) return []
+      const count = passlistOf(d)?.count
+      return [...(d.state === 'delivered' && doc.summary.to === USER ? [{ kind: 'you' as const, text: WITH_YOU }] : []), { kind: 'text', text: d.text }, ...(count ? [{ kind: 'more' as const, text: count }] : [])]
+    }
+    case 'plan': {
+      const step = stuckSteps(walk)[0]
+      return step ? [{ kind: 'warn', text: `${STATE_WORD.blocked}:` }, { kind: 'text', text: step.item.text }] : []
+    }
+    case 'yours': return first(doc.yours.filter((y) => !y.done).map((y) => y.text))
+  }
+}
+
+/** What is really stuck: the deepest blocked items, a milestone with none inside being one. */
+function stuckSteps(walk: PlanView): PlanView['nodes'] {
+  const holds = new Set(walk.nodes.filter((n) => n.state === 'blocked').map((n) => n.item.parent))
+  return walk.nodes.filter((n) => n.state === 'blocked' && !holds.has(n.item.id))
+}
 
 // ---- sections --------------------------------------------------------------------------------
 
@@ -385,7 +454,6 @@ export interface SectionView {
   key: SectionKey
   title: string
   groups: GroupView[]
-  /** Not in the light form: no counts, no summary line. */
   count?: number
   summary?: string
   /** The plan's head: the milestones as a bar (done, doing, blocked, of all). */
@@ -427,7 +495,7 @@ const NONE_HELD: ReadonlyMap<string, HeldView> = new Map()
 
 /**
  * The layout with "O que impede" first. The questions drawn in its blocks leave "Precisa de você" (which goes when it had no other), and
- * the line of an empty issue gives way. This section keeps its head in the light form, as the vision does.
+ * the line of an empty issue gives way.
  */
 export function withHolds(layout: LayoutView, doc: IssueDocument, holds: HoldView | undefined): LayoutView {
   if (!holds) return layout
@@ -451,18 +519,15 @@ export function withHeld(layout: LayoutView, questions: readonly Question[], hel
 }
 
 /**
- * What the screen holds, in order: precisa de você, entregáveis, plano, seus. A section with nothing to say is not there. In the
- * light form the same sections come without `count`, `summary` and `aside` (the shell draws no heads there).
+ * What the screen holds, in order: precisa de você, entregáveis, plano, seus. A section with nothing to say is not there. The form
+ * (`light`) changes none of them: it only goes with them, for the columns.
  */
 export function layoutOf(doc: IssueDocument, walk: PlanView = derivePlan(doc.plan), light: boolean = isLight(doc)): LayoutView {
   const s = doc.summary
   const closed = s.closedAt !== undefined
   const quiet = closed || s.pause !== undefined // closed or paused: no counts beside the titles, as in the drawing
   const sections: SectionView[] = []
-  const add = (section: SectionView): void => {
-    if (light) { delete section.count; delete section.summary; delete section.aside }
-    sections.push(section)
-  }
+  const add = (section: SectionView): void => { sections.push(section) }
 
   if (doc.questions.length > 0) {
     const open = doc.questions.filter((q) => q.state === 'open').length
@@ -494,9 +559,8 @@ export function layoutOf(doc: IssueDocument, walk: PlanView = derivePlan(doc.pla
     let summary: string
     if (bar) {
       const { done, all } = bar
-      // The words count what is really stuck (the deepest blocked items, a milestone with none inside being one); the bar counts milestones.
-      const holds = new Set(walk.nodes.filter((n) => n.state === 'blocked').map((n) => n.item.parent))
-      const stuck = walk.nodes.filter((n) => n.state === 'blocked' && !holds.has(n.item.id)).length
+      // The words count what is really stuck; the bar counts milestones.
+      const stuck = stuckSteps(walk).length
       summary = `${done} de ${milestoneCount(all)} ${done === 1 && all === 1 ? 'feito' : 'feitos'}${stuck > 0 ? `, ${planStateCount('blocked', stuck)}` : ''}`
     } else {
       const c = walk.counts

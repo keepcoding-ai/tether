@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  CARD_END, guessExtent, isFold, OVERSCAN, piecesOf, planRows, reveal, rowAfter, rowDescription, rowName, rowShowing, spanAt, toggleFold, TOP_GAP, topsOf,
+  CARD_END, foldEverything, foldState, guessExtent, isFold, OVERSCAN, piecesOf, planRows, reveal, rowAfter, rowDescription, rowName, rowShowing, spanAt, toggleFold, TOP_GAP, topsOf,
   type PlanFolds, type PlanRow,
 } from '../../extensions/issues/renderer/plan-rows.ts'
 import { derivePlan } from '../../extensions/issues/plan-walk.ts'
@@ -145,4 +145,44 @@ test('the pieces and their spaces add up to the whole plan', () => {
     assert.ok(Math.abs(height - tops[2000]!) < 0.01, `${start}..${end}: ${height} of ${tops[2000]}`)
     assert.ok(drawn <= end - start + 4)
   }
+})
+
+test('a task with something inside folds: a reason, a block or what holds it; closed unless blocked, and only then without its lines', () => {
+  const plan = planOf('p1 planned | Só o nome', 'p2 planned | Com porquê | depois da rede', 'p3 blocked | Parado | espera a rede', 'p4 planned | Com trecho')
+  plan[3]!.block = true
+  const open = (rows: PlanRow[]): unknown[] => rows.map((r) => (r.kind === 'task' ? r.open : r.kind))
+  assert.deepEqual(open(rowsOf(plan)), [undefined, false, true, false])
+  assert.deepEqual(rowsOf(plan).map(isFold), [false, true, true, true])
+  assert.ok(rowsOf(plan).every((r) => r.kind === 'task' && r.counts === undefined), 'the count is of parts')
+  const view = derivePlan(plan)
+  assert.deepEqual(open(planRows(view, {}, false, new Set(), new Map([['p1', { text: 'a conta' }]])).rows), [false, false, true, false], 'what holds a step is inside it')
+  assert.deepEqual(open(planRows(view, {}, false, new Set(), new Map(), false).rows), [undefined, false, true, undefined], 'nothing shows blocks: a block alone is nothing to open')
+  // What is guessed of a height follows what is drawn.
+  const at = (folds: PlanFolds): number[] => { const rows = rowsOf(plan, folds); return rows.map((_, i) => guessExtent(rows, i)) }
+  const shut = at({ p3: false })
+  assert.equal(new Set(shut).size, 1, 'closed, a reason is not on show')
+  assert.ok(at({ p2: true })[1]! > shut[1]!)
+  // A blocked group is open by itself too.
+  const group = planOf('m doing', 'g planned m', 'g1 blocked g', 'x doing m')
+  assert.equal(keys(rowsOf(group)), 'm g g1 x')
+})
+
+test('reveal opens the item itself when it has something inside', () => {
+  const plan = planOf('m planned', 'a planned m | A | porque sim', 'b planned m')
+  const view = derivePlan(plan)
+  assert.deepEqual(reveal(view, {}, 'a'), { m: true, a: true })
+  assert.deepEqual(reveal(view, {}, 'b'), { m: true })
+  assert.deepEqual(reveal(view, { m: true, a: false }, 'a'), { m: true, a: true })
+})
+
+test('everything at once: every group, every task with something inside and every run; closed, only the first level is on show', () => {
+  const view = derivePlan(PLAN)
+  assert.deepEqual(foldState(view, {}), { has: true, open: true })
+  const all = planRows(view, foldEverything(view, true)).rows
+  assert.deepEqual([...view.at.keys()].filter((id) => !all.some((r) => r.key === id)), [], 'every item is on show')
+  const none = foldEverything(view, false)
+  assert.equal(keys(planRows(view, none).rows), 'p1 p4 p11 p15')
+  assert.deepEqual(foldState(view, none), { has: true, open: false })
+  assert.deepEqual(foldState(derivePlan(planOf('p1 planned', 'p2 doing')), {}), { has: false, open: false })
+  assert.deepEqual(foldState(derivePlan(planOf('p1 done', 'p2 done')), {}), { has: true, open: false }, 'a run is something to open')
 })

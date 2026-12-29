@@ -140,8 +140,7 @@ interface Field {
   base: string
   /** The item's words as last seen: what the line over her text says when the item is gone. */
   words: string
-  /** An answer's own parts: what the open question shows above the field (its context, its options), and "Conversar", there once it was answered by someone else. */
-  above?: HTMLElement[]
+  /** "Conversar" of an answer, there once the question was answered by someone else. */
   talk?: HTMLButtonElement
   /** The question was resolved with this field open (settle). */
   over?: HeldView
@@ -151,7 +150,7 @@ interface Newborn { el: HTMLElement; choose: HTMLButtonElement; note?: HTMLEleme
 /** The id the newborn form answers to in `busy` and `notes`; its `data-fk`. */
 const BORN = '~born'
 /** The nodes of a row this file owns: made once per row element, kept apart from what `fillRow` writes. */
-interface Own { box?: HTMLInputElement; links: HTMLButtonElement[]; linksSig: string; note?: HTMLElement; noteText: string }
+interface Own { box?: HTMLInputElement; /** The options of an open question. */ chips?: HTMLElement; chipsSig: string; links: HTMLButtonElement[]; linksSig: string; note?: HTMLElement; noteText: string }
 
 /** The most open channels a menu lists itself (the one of an issue with no channel, and "Discutir com quem?"). */
 const CHANNELS_IN_MENU = 12
@@ -272,7 +271,7 @@ export class Acts implements RowActs {
 
   mount(el: HTMLElement, view: RowView, strip: HTMLElement, tab: number): void {
     let own = this.own.get(el)
-    if (!own) { own = { links: [], linksSig: '', noteText: '' }; this.own.set(el, own) }
+    if (!own) { own = { chipsSig: '', links: [], linksSig: '', noteText: '' }; this.own.set(el, own) }
     const id = view.id
     const busy = this.busy.has(id)
     const key = fieldKeyOf(view)
@@ -295,20 +294,31 @@ export class Acts implements RowActs {
       if (el.childNodes[0] !== own.box) el.insertBefore(own.box, el.childNodes[0] ?? null)
     }
 
-    // A question's field is open: the light row's own inline lines give way to what the field shows above it.
-    if (field) el.dataset.fx = 'open'
-    else delete el.dataset.fx
     const want: HTMLElement[] = []
+    // The options stand in the row before any field is open: pressing one opens the field with that text.
+    const options = view.kind === 'question' && view.open && !view.taken ? view.options : []
+    const chipsSig = options.length === 0 ? '' : JSON.stringify(options)
+    if (own.chipsSig !== chipsSig) {
+      own.chipsSig = chipsSig
+      delete own.chips
+      if (options.length > 0) {
+        own.chips = tagged(make('div', 'is-ch'), 'chips')
+        for (const o of options) { const c = button('is-chip', o); c.dataset.act = 'chip'; c.dataset.v = o; own.chips.append(c) }
+      }
+    }
+    if (own.chips) {
+      for (const c of Array.from(own.chips.children) as HTMLButtonElement[]) { c.disabled = busy; c.tabIndex = tab }
+      markChips(own.chips, field?.input.value ?? '')
+      want.push(own.chips)
+    }
     // The text links: while a field is open they are the field's buttons instead.
     const acts = field || taken ? [] : view.kind === 'question' || view.kind === 'deliverable' ? view.acts : []
-    const full = el.dataset.form !== 'light'
-    const sig = acts.map((a) => `${a.id}${a.primary ? '*' : ''}`).join('|') + (busy ? '#' : '') + (full ? '+' : '')
+    const sig = acts.map((a) => `${a.id}${a.primary ? '*' : ''}`).join('|') + (busy ? '#' : '')
     if (own.linksSig !== sig) {
       own.linksSig = sig
       own.links = acts.map((a) => {
         const b = button(`is-ac${a.primary ? ' pri' : ''}${a.id === 'undo' ? ' quiet' : ''}`, a.label)
-        // The full form's buttons carry the glyph of what they do; the light form's are words in the line.
-        if (full && a.id !== 'undo') b.insertBefore(icon(a.id === 'return' ? 'arrow-u-up-left' : a.id === 'talk' ? 'chat-circle-dots' : 'check'), b.childNodes[0] ?? null)
+        if (a.id !== 'undo') b.insertBefore(icon(a.id === 'return' ? 'arrow-u-up-left' : a.id === 'talk' ? 'chat-circle-dots' : 'check'), b.childNodes[0] ?? null)
         b.dataset.act = a.id
         tagged(b, 'acts')
         b.disabled = busy
@@ -349,7 +359,6 @@ export class Acts implements RowActs {
       field.submit.hidden = taken !== undefined
       field.submit.textContent = over ? OVER_SUBMIT : SUBMIT[field.kind]
       field.cancel.textContent = over || taken !== undefined ? 'Descartar' : 'Cancelar'
-      for (const e of field.above ?? []) e.hidden = over
       if (field.talk) field.talk.hidden = !over
       want.push(field.el)
     }
@@ -368,6 +377,7 @@ export class Acts implements RowActs {
     const own = this.own.get(el)
     if (!own) return
     for (const b of own.links) b.tabIndex = tab
+    for (const c of Array.from(own.chips?.children ?? []) as HTMLElement[]) c.tabIndex = tab
     if (own.box) own.box.tabIndex = tab
   }
 
@@ -456,21 +466,6 @@ export class Acts implements RowActs {
     input.setAttribute('aria-label', ARIA[kind])
     input.dataset.f = key
     input.value = text
-    const above: HTMLElement[] = []
-    if (kind === 'a') {
-      const q = this.host.doc()?.questions.find((x) => x.id === id)
-      // In the light form the open field carries what the question says above it, in the order of the full form's row (which has it itself; CSS hides this there).
-      if (q && (q.why || q.detail || q.suggestion)) {
-        const ctx = make('div', 'is-fx')
-        const say = (t: string, cls: string): void => { const p = make('p', cls); p.append(this.host.linkify(t)); ctx.append(p) }
-        for (const t of [q.why, q.detail]) if (t) say(t, 'is-fxp')
-        if (q.suggestion) say(q.suggestion, 'is-fxp is-sg')
-        above.push(ctx)
-      }
-      const row = make('div', 'is-ch')
-      for (const o of q?.options ?? []) { const c = button('is-chip', o); c.dataset.fa = 'chip'; c.dataset.fk = key; c.dataset.v = o; row.append(c) }
-      if (row.childNodes.length > 0) { above.push(row); markChips(row, text) }
-    }
     const bar = make('div', 'is-fb')
     const submit = button('is-ac pri', SUBMIT[kind])
     submit.dataset.fa = 'submit'
@@ -481,14 +476,16 @@ export class Acts implements RowActs {
     const talk = kind === 'a' ? button('is-ac', 'Conversar') : undefined
     if (talk) { talk.dataset.fa = 'talk'; talk.dataset.fk = key; talk.title = TALK_TEXT.discuss; talk.hidden = true }
     bar.append(submit, ...(talk ? [talk] : []), cancel)
-    el.append(...above, input, bar)
+    el.append(input, bar)
     const doc = this.host.doc()
     const words = (doc && itemFacts(doc, id)?.text) ?? id
-    return { key, kind, id, el, input, submit, cancel, base: text, words, above, ...(talk ? { talk } : {}) }
+    return { key, kind, id, el, input, submit, cancel, base: text, words, ...(talk ? { talk } : {}) }
   }
 
   private open(kind: Kind, id: string): void {
     const key = `${kind}:${id}`
+    // A field in a folded line would be written blind; the new task's has the whole section to open.
+    this.sections?.unfold(id)
     let f = this.fields.get(key)
     if (!f) {
       const text = kind === 'e' ? this.host.doc()?.yours.find((y) => y.id === id)?.text ?? '' : ''
@@ -532,7 +529,6 @@ export class Acts implements RowActs {
         case 'submit': void this.submit(f); break
         case 'cancel': this.close(key, true); break
         case 'talk': void this.discuss(f.id); break
-        case 'chip': f.input.value = fa.dataset.v ?? ''; this.syncChips(f); f.input.focus(); break
       }
       return true
     }
@@ -544,6 +540,7 @@ export class Acts implements RowActs {
     if (this.busy.has(id) && act.dataset.act !== 'dismiss') { if (act.dataset.act === 'mark') e.preventDefault(); return true }
     switch (act.dataset.act) {
       case 'resolve': this.open('a', id); break
+      case 'chip': this.option(id, act); break
       case 'return': this.open('r', id); break
       case 'approve': void this.approve(id); break
       case 'talk': void this.talk(id); break
@@ -553,6 +550,17 @@ export class Acts implements RowActs {
       default: return false
     }
     return true
+  }
+
+  /** An option of a question: the answer's field opens with its text; the one that is the field's text already empties it. */
+  private option(id: string, chip: HTMLElement): void {
+    const chosen = chip.getAttribute('aria-pressed') === 'true'
+    this.open('a', id)
+    const f = this.fields.get(`a:${id}`)
+    if (!f) return
+    f.input.value = chosen ? '' : chip.dataset.v ?? ''
+    this.syncChips(f)
+    this.syncSubmit(f)
   }
 
   /** The list's one `input` listener: typing in an answer's field says which chip is still the field's text, and whether there is one to send. */
@@ -591,7 +599,7 @@ export class Acts implements RowActs {
         if ((was === undefined) === (f.over === undefined)) continue
         // The refusal that told of it is now what the row says; an option that had the focus gives it to the text.
         this.notes.delete(f.id)
-        if (this.host.visible() && f.above?.some((e) => e.contains(document.activeElement))) f.input.focus()
+        if (this.host.visible() && this.chipsOf(f)?.contains(document.activeElement)) f.input.focus()
         continue
       }
       if (document.activeElement === f.input && this.host.visible()) this.host.focusPane()
@@ -601,9 +609,14 @@ export class Acts implements RowActs {
     }
   }
 
+  private chipsOf(f: Field): HTMLElement | undefined {
+    const row = f.kind === 'a' ? this.sections?.rowEl(f.id) : undefined
+    return row && this.own.get(row)?.chips
+  }
+
   private syncChips(f: Field): void {
-    const row = f.el.querySelector('.is-ch') as HTMLElement | null
-    if (row) markChips(row, f.input.value)
+    const chips = this.chipsOf(f)
+    if (chips) markChips(chips, f.input.value)
   }
 
   /** Keys inside a field (Enter sends, Shift+Enter breaks the line, Esc cancels) and the menu key on a row. True: taken. */
@@ -630,10 +643,6 @@ export class Acts implements RowActs {
       const r = target.getBoundingClientRect()
       this.itemMenu(id, { x: r.left + 16, y: r.top + r.height })
       return true
-    }
-    if (e.key === 'Enter' && target.dataset.id === id) {
-      const q = this.host.doc()?.questions.find((x) => x.id === id)
-      if (q?.state === 'open') { e.preventDefault(); this.open('a', id); return true }
     }
     return false
   }

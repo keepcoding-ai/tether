@@ -68,6 +68,8 @@ export interface ActsRig {
   el: FNode
   rows(): FNode[]
   row(id: string): FNode
+  /** The line of a row: what takes the keyboard and folds it. */
+  head(id: string): FNode
   /** The menu's row by id from the last menu opened. */
   menuRow(id: string): Exclude<ActMenuRow, 'sep'>
   menuIds(): string[]
@@ -144,6 +146,7 @@ export async function setupActs(scene: Scene, o: { visible?: boolean; host?: Par
     show: (v) => { for (const cb of api.visibility) cb({ isVisible: v }) },
     rows: () => el.querySelectorAll('.is-it'),
     row: (id) => { const r = el.querySelectorAll('.is-it').find((e) => e.dataset.id === id); assert.ok(r, `row ${id}`); return r },
+    head: (id) => rig.by(rig.row(id), '.is-ih'),
     // The menu's rows by id, the rows inside a submenu (Canal ›, Mesa ›, Dormir ›…) included, in the order a person would reach them.
     menuRow: (id) => { const m = menus[menus.length - 1]; assert.ok(m, 'a menu was opened'); const r = withKids(m.rows).find((x): x is Exclude<ActMenuRow, 'sep'> => x !== 'sep' && 'id' in x && x.id === id); assert.ok(r, `menu row ${id}`); return r },
     menuIds: () => withKids(menus[menus.length - 1]?.rows ?? []).flatMap((r) => (r === 'sep' ? ['-'] : 'id' in r ? [r.id] : [])),

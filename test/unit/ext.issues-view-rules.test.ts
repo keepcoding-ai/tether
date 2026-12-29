@@ -174,13 +174,15 @@ describe('layoutOf: sections, order, emptiness', () => {
     assert.deepEqual(layoutOf(scene.document()).sections.map((s) => s.title), ['Precisa de você', 'Entregáveis', 'Plano', 'Suas tarefas'])
   })
 
-  test('the light form brings the same sections without counts, summaries or asides', () => {
+  test('the light form brings the same sections, with their counts and summaries', () => {
     const scene = new Scene('a\nb')
     scene.ask('Qual?')
     scene.deliverables({ text: 'planta' })
     const light = layoutOf(scene.document())
     assert.equal(light.light, true)
-    for (const s of light.sections) { assert.equal(s.count, undefined); assert.equal(s.summary, undefined); assert.equal(s.aside, undefined) }
+    assert.equal(light.sections[0]!.count, 1)
+    assert.ok(light.sections[1]!.summary)
+    assert.ok(light.sections[2]!.summary)
     scene.ask('Outra?')
     const full = layoutOf(scene.document())
     assert.equal(full.light, false)
@@ -354,7 +356,7 @@ describe('rows', () => {
     scene.ask('Qual escala?')
     let row = rowOf(scene.document(), 'q2')!
     assert.equal(row.kind, 'question')
-    if (row.kind === 'question') { assert.equal(row.open, true); assert.deepEqual(row.acts, [{ id: 'resolve', label: 'Resolver' }]) }
+    if (row.kind === 'question') { assert.equal(row.open, true); assert.deepEqual(row.acts, [{ id: 'resolve', label: 'Resolver' }, { id: 'talk', label: 'Conversar' }]) }
     scene.resolve('q2', '1:50')
     row = rowOf(scene.document(), 'q2')!
     if (row.kind === 'question') { assert.equal(row.open, false); assert.equal(row.answer, '1:50'); assert.deepEqual(row.acts, []) }

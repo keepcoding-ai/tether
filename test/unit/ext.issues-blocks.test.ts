@@ -833,7 +833,7 @@ describe('the open block in a row that waits for her', () => {
     const p = parts(row)
     const at = p.indexOf('BLOCK')
     const after = p.findIndex((x) => x === 'acts' || x === 'field' || x === 'strip')
-    assert.deepEqual([at >= 0, at === after - 1, p.indexOf('is-ti') < at], [true, true, true], `${what}: ${p.join(' ')}`)
+    assert.deepEqual([at >= 0, at === after - 1, p[0] === 'is-ih' && at > 0], [true, true, true], `${what}: ${p.join(' ')}`)
   }
 
   for (const [name, kind] of [['a question', 'q'], ['a delivery', 'd']] as const) {
@@ -875,7 +875,7 @@ describe('the open block in a row that waits for her', () => {
     s.act((d, st) => applyBlock(d, { item: id, on: true, text: 'um' }, st))
     const t = await tab(s)
     await t.press(sign(t.row(id)!))
-    const order = ['is-ti', 'BLOCK', 'is-p', 'is-db', 'strip']
+    const order = ['is-ih', 'BLOCK', 'is-p', 'is-db', 'strip']
     await t.emit(s.returnIt(id, 'falta'))
     assert.deepEqual(parts(t.row(id)!), order, 'from waiting')
     assert.deepEqual(parts(t.row(id)!.querySelector('.is-db')!), ['is-dp', 'is-dv'])
@@ -900,7 +900,7 @@ describe('the open block in a row that waits for her', () => {
     await t.emit(s.returnIt(d, 'falta'))
     for (const what of ['returned', 'repainted']) {
       const p = parts(t.row(d)!)
-      assert.equal(p.indexOf('BLOCK'), p.indexOf('is-ti') + 1, `${what}: ${p.join(' ')}`)
+      assert.equal(p.indexOf('BLOCK'), p.indexOf('is-ih') + 1, `${what}: ${p.join(' ')}`)
       assert.equal(p.includes('is-p'), true)
       await t.emit(s.item({ add: { section: 'yours', text: what } }, PERSON))
     }

@@ -10,6 +10,9 @@ import type { ActMenuRow } from './acts.ts'
 export const DISCUSS_ROW = 'issues.discuss'
 export const OTHER_ROW = 'issues.discuss-other'
 export const LINK_ROW = 'issues.copy-link'
+/** Not a pin: the "…" that opens the item's whole menu where there is no right button (a finger). The style shows it in the place of the signs. */
+export const MENU_SIGN = 'menu'
+export const MENU_TEXT = 'Mais ações'
 export const TALK_TEXT = { discuss: 'Discutir esse assunto', other: 'Discutir com outro canal ou agente', link: 'Copiar link', copied: 'Link copiado', who: 'Discutir com quem?', ask: 'O que você quer dizer sobre isso?', where: 'Esta issue ainda não tem canal. Onde vocês conversam?' } as const
 
 /** The pins every item has while the person wrote none. */
@@ -36,6 +39,8 @@ export interface StripPorts {
   other(id: string, opener: HTMLElement): void
   /** Resolves true when the link was copied. */
   copy(id: string): Promise<boolean>
+  /** The item's menu, at page coordinates. Absent, the strips have no "…". */
+  menu?(id: string, at: { x: number; y: number }, opener: HTMLElement): void
   /** The strips in the page, for a change of the pins. */
   root: HTMLElement
   /** Whether they are in sight: out of sight a change is only marked. */
@@ -82,6 +87,7 @@ export class ItemStrips {
     const row = b.dataset.do!
     if (row === DISCUSS_ROW) this.p.discuss(id)
     else if (row === OTHER_ROW) this.p.other(id, b)
+    else if (row === MENU_SIGN) { const { left: x, bottom: y } = b.getBoundingClientRect(); this.p.menu?.(id, { x, y }, b) }
     else if (row === LINK_ROW) void this.p.copy(id).then((copied) => { if (copied && !this.disposed) this.said(b) })
     else this.p.rows(id).find((r): r is Item => r !== 'sep' && r.id === row)?.run()
     return true
@@ -123,6 +129,12 @@ export class ItemStrips {
         if (row.disabled) b.disabled = true
         s.append(b)
       }
+    }
+    if (this.p.menu) {
+      const dots = sign(MENU_SIGN, 'is-dots', MENU_TEXT)
+      dots.setAttribute('aria-haspopup', 'menu')
+      dots.append(icon('dots-three'))
+      s.append(dots)
     }
     if (tab === 0) this.tab(s, 0)
   }
