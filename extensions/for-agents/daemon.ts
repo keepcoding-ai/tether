@@ -54,7 +54,7 @@ export function wire(api: TetherDaemon, opts: { openingClock?: OpeningClock } = 
   const forgotten = (slotId: string, name: string): void => {
     store.markEnded(slotId, name).catch((e: unknown) => api.log(`marcar o fim de ${slotId} falhou: ${(e as Error).message}`))
   }
-  // A being has no slot: the drop of its pane object, which every being that owns has (`markBeing`), says it was removed.
+  // A being has no slot: the drop of its pane object, which every being has (the core marks it; `markBeing`), says it was removed.
   const mark = (id: string): void => { markBeing(api, id).catch((err: unknown) => api.log(`marca do ser ${id} falhou: ${(err as Error).message}`)) }
   const beingOwns = (e: { key: string; value: unknown }): void => {
     const o = e.key === OBJECT_KEYS.owner ? e.value as Ownership | undefined : undefined
@@ -82,8 +82,6 @@ export function wire(api: TetherDaemon, opts: { openingClock?: OpeningClock } = 
     ...registerWatch(api, { store, gate, reconciler }),
     ...direct.disposables,
     api.onStarted(() => { reconciler.start().catch((e: unknown) => api.log(`a passada de partida falhou: ${(e as Error).message}`)) }),
-    // The marks written before they followed the being's name, or had its type.
-    api.onStarted(() => { api.objects.ready.then(() => { for (const [id] of api.objects.entries('pane', OBJECT_KEYS.being)) mark(id) }, () => {}) }),
     toDisposable(() => { reconciler.undo().catch((e: unknown) => api.log(`desfazer a posse falhou: ${(e as Error).message}`)) }),
   ]
   return { forAgents: { store, reconciler, gate, withYou, idle: () => reconciler.idle() }, disposables }

@@ -297,7 +297,7 @@ function withUser(l: Line, identityOf: IdentityOf | undefined): Line {
   if (!l.from || l.from.seat !== undefined) return l
   const { id: seat, name, role } = l.from
   if (role === 'system') return { ...l, from: { ...l.from, seat } }
-  return { ...l, from: { ...(identityOf?.(seat) ?? { type: 'agent', id: seat, name }), role, seat } }
+  return { ...l, from: { ...(identityOf?.(seat) ?? { type: isBeingId(seat) ? 'soul' as const : 'agent' as const, id: seat, name }), role, seat } }
 }
 
 function parseLines(text: string, identityOf: IdentityOf | undefined): Line[] {

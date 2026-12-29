@@ -272,7 +272,7 @@ describe('channels: beings as members', () => {
     for (const who of [caio, davi]) {
       const [e] = speechesTo(who)
       assert.equal(e!.body, `olhem ${LINK}`)
-      assert.deepEqual(e!.from, { type: 'agent', id: bia.id, name: 'Bia Luz', role: 'member', being: bia.id })
+      assert.deepEqual(e!.from, { type: 'soul', id: bia.id, name: 'Bia Luz', role: 'member', being: bia.id })
       assert.deepEqual(e!.target, { kind: 'channel', id: made.channel.id })
       assert.deepEqual(e!.open, { tool: 'run', args: { id: 'channels.read', input: { canal: made.channel.id } } })
       assert.equal(e!.data!.room, 'noite')
@@ -296,7 +296,7 @@ describe('channels: beings as members', () => {
     const listed = await does(davi, 'list', { all: true })
     assert.deepEqual(listed.channels.map((c: any) => [c.name, c.role, c.as]), [['noite', 'member', 'Davi']])
     const { members } = await does(caio, 'members', { canal: 'noite' })
-    assert.deepEqual(members.map((m: any) => [m.name, m.type, m.alive, m.path]), [['Bia Luz', 'agent', true, 'inside'], ['Caio', 'agent', true, 'inside'], ['Davi', 'agent', true, 'inside']])
+    assert.deepEqual(members.map((m: any) => [m.name, m.type, m.alive, m.path]), [['Bia Luz', 'soul', true, 'inside'], ['Caio', 'soul', true, 'inside'], ['Davi', 'soul', true, 'inside']])
 
     await does(caio, 'leave', { canal: 'noite' })
     assert.equal(await refused(caio, 'read', { canal: 'noite' }), 'unknown-channel')
