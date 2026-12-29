@@ -361,7 +361,6 @@
    fold keeps the caret's column empty and still reads as a head, not as a child. */
 .rg-group[data-agent] > .rg-pane:not(.rg-agent) { padding-left: 46px; }
 .rg-pane.rg-agent .rg-dsk { flex: 0 1 auto; min-width: 4em; max-width: 45%; }
-.rg .rg-me { color: var(--fg); background: var(--bg-3); box-shadow: inset 0 0 0 1px var(--border); }
 .rg-dsk { display: inline-flex; align-items: center; gap: 4px; flex: none; max-width: 45%; padding: 0 7px 0 5px; border-radius: 999px; font-size: 10.5px; line-height: 15px; white-space: nowrap; color: var(--fg-dim); border: 1px solid var(--border); background: var(--bg-3); }
 .rg-dsk > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .rg-dsk .rg-swatch { width: 7px; height: 7px; border-radius: 1.5px; }

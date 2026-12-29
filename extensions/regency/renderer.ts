@@ -14,6 +14,7 @@ import { channelEmbeds } from '../channels/renderer/embed.ts'
 import { groupChannels } from '../channels/renderer/channel-groups.ts'
 import { STAR_TEXT, pickFolds } from '../channels/renderer/texts.ts'
 import { ownerBoard } from '../for-agents/renderer/owner-board.ts'
+import { beingIdentity, onDidChangeBeings } from '../for-agents/renderer/owner-name.ts'
 import { processEmbeds } from '../processes/embed.ts'
 import { remoteEmbeds } from '../remote/renderer/embed.ts'
 import { STATUS_ID as SYNC_STATUS } from '../sync/manifest.ts'
@@ -78,8 +79,12 @@ export function activate(ui: TetherUi): Disposable[] {
 
   const visible = (): boolean => ui.systemDesks.isActive(DESK_ID)
   const nameOf = (slotId: string): string => ui.agents.nameOf(slotId)
-  const ownerOf = (o: Ownership | undefined): OwnerRef | undefined =>
-    o && !o.ended ? { id: o.owner, name: nameOf(o.owner) } : undefined
+  const ownerOf = (o: Ownership | undefined): OwnerRef | undefined => {
+    if (!o || o.ended) return undefined
+    const being = beingIdentity(o.owner)
+    return { id: o.owner, name: being?.name ?? nameOf(o.owner), ...(being?.type ? { type: being.type } : {}) }
+  }
+  const typeOf = (id: string): OwnerRef['type'] => beingIdentity(id)?.type
 
   const agentRefs = (): AgentRef[] => ui.agents.list().filter(a => a.placed !== false).map(a => {
     const emblem = ui.panes.personEmblem(a.paneId)
@@ -149,12 +154,12 @@ export function activate(ui: TetherUi): Disposable[] {
     midnight.setHours(0, 0, 0, 0)
     const listed = new Set(input.channels.map(c => c.id))
     const efforts: EffortInput[] = effortEmbeds.list().map(s => ({
-      id: s.id, title: s.title, status: s.status, owner: s.owner, ownerName: s.ownerName, openDecisions: s.openDecisions, updated: s.updated, ...(s.closedAt ? { closedAt: s.closedAt } : {}),
+      id: s.id, title: s.title, status: s.status, owner: s.owner, ownerName: s.ownerName, openDecisions: s.openDecisions, updated: s.updated, ...(s.closedAt ? { closedAt: s.closedAt } : {}), ...(typeOf(s.owner) ? { ownerType: typeOf(s.owner)! } : {}),
       ...(s.channel ? { channel: s.channel } : {}),
       ...(effortChannelOf(s, channelEmbeds.active, id => listed.has(id)).is === 'waiting' ? { channelSoon: true as const } : {}),
     }))
     const decisions: DecisionInput[] = effortEmbeds.decisions().map(d => ({
-      effortId: d.effortId, id: d.id, question: d.question, askedBy: d.askedBy, askedByName: d.askedByName, askedAt: d.askedAt, rev: d.rev, ...(d.options ? { options: [...d.options] } : {}),
+      effortId: d.effortId, id: d.id, question: d.question, askedBy: d.askedBy, askedByName: d.askedByName, askedAt: d.askedAt, rev: d.rev, ...(d.options ? { options: [...d.options] } : {}), ...(typeOf(d.askedBy) ? { askedByType: typeOf(d.askedBy)! } : {}),
     }))
     return { ...input, efforts: { efforts, decisions, todayStart: midnight.getTime(), folds: [...folds] } }
   }
@@ -944,6 +949,7 @@ export function activate(ui: TetherUi): Disposable[] {
     // The person went to another tab (of any desk, the drawer or a pad): a click that waits for a channel opens nothing.
     ui.panes.onDidChangeActive(p => { if (p && p.id !== REGENCY_PANE_ID) livePane()?.cancelClick() }),
     ownerBoard.onDidChange(schedule),
+    onDidChangeBeings(schedule),
     channelEmbeds.onDidChange(() => { heard = true; schedule() }),
     // "Sistema" and its red dot follow the processes, the profiles, the projects and the top bar's icons.
     processEmbeds.onDidChange(schedule),

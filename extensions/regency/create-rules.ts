@@ -6,7 +6,7 @@ import type { DeskTree } from '../../app/renderer/ext-api.ts'
 import { PANE_STATE_TEXT } from '../../app/shared/pane-state.ts'
 import type { ChannelSummary } from '../channels/daemon/requests.ts'
 import { isNumberName, NUMBER_NAME_TEXT } from '../channels/rules.ts'
-import { safeName, type RegencyInput } from './model.ts'
+import { safeName, type OwnerRef, type RegencyInput } from './model.ts'
 import type { SlotExt } from '../../src/core/slot-ext.ts'
 import { EXT_ID as COMPUTER_EXT } from '../computer/manifest.ts'
 import { PROFILE_OPTION as COMPUTER_OPTION, profileServes } from '../computer/rules.ts'
@@ -253,6 +253,7 @@ export interface DeskChoice {
   owner?: string
   /** The slot id of `owner`. */
   ownerId?: string
+  ownerType?: NonNullable<OwnerRef['type']>
   /** The desk the "+" came from. */
   origin?: true
   /** "Mesa nova…". */
@@ -265,7 +266,7 @@ export function deskChoices(desks: DeskTree, owners: RegencyInput['owners'], ori
   for (const d of desks.desks) {
     if (d.kind !== 'queue' || d.asleep) continue
     const ref = owners.desk[d.id], owner = ref?.name
-    rows.push({ id: d.id, name: d.name, color: d.color, ...(owner !== undefined ? { owner, ownerId: ref!.id } : {}), ...(d.id === origin ? { origin: true as const } : {}) })
+    rows.push({ id: d.id, name: d.name, color: d.color, ...(owner !== undefined ? { owner, ownerId: ref!.id, ...(ref!.type ? { ownerType: ref!.type } : {}) } : {}), ...(d.id === origin ? { origin: true as const } : {}) })
   }
   rows.push({ id: NEW_DESK, name: 'Mesa nova…', color: 'gray', isNew: true })
   return rows

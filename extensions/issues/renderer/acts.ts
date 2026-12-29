@@ -12,7 +12,8 @@
 //  - a question answered by someone else while the person wrote stays where it was (`held`): the row says who answered and what, and the
 //    field keeps her text with the way to answer over it, to talk, or to discard; only she takes her text away.
 // Nothing here measures, nothing is on a timer, and a hidden tab only marks the rows it must redo when it shows again.
-import type { PickSpec } from '../../../app/renderer/ext-api.ts'
+import { letterOf, whoIs } from '../../../app/renderer/agent-identity-rules.ts'
+import type { PickItem, PickSpec } from '../../../app/renderer/ext-api.ts'
 import { icon } from '../../../app/renderer/icons.ts'
 import { stepsByQuestion } from '../hold-view.ts'
 import { isTopicId, USER } from '../rules.ts'
@@ -23,6 +24,8 @@ import { cardView, itemFacts, type CardView } from './quote-rules.ts'
 import { toldWords } from './agent-ask.ts'
 import { itemName, orphanText } from './block-rules.ts'
 import type { OutsideQuote } from '../../channels/renderer/embed.ts'
+import { beingIdentity } from '../../for-agents/renderer/owner-name.ts'
+import { isBeingId } from '../../../src/being-id.ts'
 import type { Deliverable, IssueDocument, PauseKind, Question, Summary, Yours } from '../schema.ts'
 import { askPause } from './pause-flow.ts'
 import type { CloseResult, IssuesClient } from './client.ts'
@@ -1204,11 +1207,13 @@ export class Acts implements RowActs {
     const current = which === 'owner' ? s?.owner : s?.to
     const agents = this.host.agents()
     const known = new Set(agents.map((a) => a.id))
-    const items = [
-      ...(which === 'to' ? [{ value: USER, label: 'Você', ...(current === USER ? { detail: 'atual' } : {}) }] : []),
+    const being = (id: string, name: string): Partial<PickItem<string>> => (isBeingId(id) ? { type: whoIs(id, beingIdentity(id)?.type), letter: letterOf(name) } : {})
+    const away = current ? nameOf(current, which === 'owner' ? s?.ownerName : s?.toName) : ''
+    const items: PickItem<string>[] = [
+      ...(which === 'to' ? [{ value: USER, label: 'Você', type: 'human' as const, ...(current === USER ? { detail: 'atual' } : {}) }] : []),
       ...agents.map((a) => ({ value: a.id, label: a.name, engine: a.kind, letter: a.name.charAt(0).toUpperCase() || '?', ...(current === a.id ? { detail: 'atual' } : {}) })),
       // The agent the issue names may have no pane now: it stays in the list, so the person sees who it is.
-      ...(current && current !== USER && !known.has(current) ? [{ value: current, label: nameOf(current, which === 'owner' ? s?.ownerName : s?.toName), detail: 'atual' }] : []),
+      ...(current && current !== USER && !known.has(current) ? [{ value: current, label: away, ...being(current, away), detail: 'atual' }] : []),
     ]
     return this.host.pick<string>({
       title: which === 'owner' ? 'Dono da issue: quem dirige' : 'Para quem: quem recebe e dá o aval',

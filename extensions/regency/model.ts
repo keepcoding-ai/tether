@@ -8,6 +8,7 @@ import type { ChannelSummary } from '../channels/daemon/requests.ts'
 import { compareFacts, convFacts, groupOf, type GroupFacts, type GroupId } from '../channels/renderer/channel-groups.ts'
 import { paneStateOf, type PaneMark, type PaneState } from '../../app/shared/pane-state.ts'
 import { effortDoneAt, STATUSES, STATUS_LABEL, type Status } from '../efforts/rules.ts'
+import type { UserType } from '../../app/renderer/agent-identity-rules.ts'
 import { DONE_SHOWN_MAX, splitDone, type DoneAt } from '../done-rules.ts'
 
 export type TargetKind = 'desk' | 'pane' | 'channel' | 'agent' | 'session' | 'effort'
@@ -45,8 +46,8 @@ export interface ChannelMarksInput {
   first?: { why: 'to-you' | 'reaction-asks' | 'poll-owed'; text: string }
 }
 
-/** Who owns a desk or a pane: the agent's id (its pane id) and the name to show. */
-export interface OwnerRef { id: string; name: string }
+/** Who owns a desk or a pane: the id (an agent's is its pane's), the name to show and, when the house declares it, what the owner is. */
+export interface OwnerRef { id: string; name: string; type?: UserType }
 
 /** A pane that is an agent's. `id` is the pane id. */
 export interface AgentRef {
@@ -97,6 +98,7 @@ export interface EffortInput {
   /** The owner's slotId ('' for none) and the last name seen for it. */
   owner: string
   ownerName: string
+  ownerType?: UserType
   openDecisions: number
   /** The effort's channel id, when it has one. */
   channel?: string
@@ -117,6 +119,7 @@ export interface DecisionInput {
   /** Who asked: an agent's slot id (the mark), or 'user'. */
   askedBy?: string
   askedByName: string
+  askedByType?: UserType
   /** ISO time it was asked. */
   askedAt?: string
   /** The revision shown (edits so far); the card sends it back with the answer. Absent: the answer carries none. */
@@ -156,11 +159,12 @@ export interface WaitingItem {
   /** The desk of a pane. */
   desk?: Target
   /** The decision asked (reason `decision`): its id, the question, the options (none: a short answer) and who asked. */
-  decision?: { id: string; question: string; options?: string[]; askedBy?: string; askedByName: string; rev?: number }
+  decision?: { id: string; question: string; options?: string[]; askedBy?: string; askedByName: string; askedByType?: UserType; rev?: number }
   /** The effort's owner, by name (reasons `decision` and `review`). */
   ownerName?: string
-  /** The effort's owner, by slot id (reason `review`: its mark). */
+  /** The effort's owner, by slot id (reason `review`: its mark), and what it is. */
   ownerId?: string
+  ownerType?: UserType
 }
 
 /** What a list tells of its rows when it is folded (hiddenMarks). */
@@ -175,6 +179,7 @@ export interface EffortRow {
   status: Status
   owner: string
   ownerName: string
+  ownerType?: UserType
   /** Open decisions (the orange "?" when more than zero). */
   decisions: number
   /** The effort's channel (its id), open or closed, when the input knows it: what the star is put on. */
@@ -277,6 +282,7 @@ export interface TreePaneRow {
   ownerBadge?: string
   /** The slot id of `ownerBadge`: what the shared identity piece is drawn from. */
   ownerBadgeId?: string
+  ownerBadgeType?: UserType
 }
 
 export interface TreeDeskRow {
@@ -293,10 +299,11 @@ export interface TreeDeskRow {
   owner?: string
   /** The slot id of `owner`. */
   ownerId?: string
+  ownerType?: UserType
 }
 
 /** A pane in the by-agent view: it also says the desk it sits in. */
-export interface AgentPaneRow extends Omit<TreePaneRow, 'ownerBadge' | 'ownerBadgeId'> {
+export interface AgentPaneRow extends Omit<TreePaneRow, 'ownerBadge' | 'ownerBadgeId' | 'ownerBadgeType'> {
   deskName: string
   deskColor: string
 }
@@ -489,7 +496,7 @@ function decisionItems(ef: EffortsInput): WaitingItem[] {
     items.push({
       key: `effort:${e.id}:decision:${d.id}`, target: { kind: 'effort', id: e.id }, reason: 'decision', label: e.title, said: d.question,
       ...(since !== undefined ? { since } : {}),
-      decision: { id: d.id, question: d.question, ...(d.options && d.options.length > 0 ? { options: [...d.options] } : {}), ...(d.askedBy ? { askedBy: d.askedBy } : {}), askedByName: d.askedByName, ...(d.rev !== undefined ? { rev: d.rev } : {}) },
+      decision: { id: d.id, question: d.question, ...(d.options && d.options.length > 0 ? { options: [...d.options] } : {}), ...(d.askedBy ? { askedBy: d.askedBy } : {}), askedByName: d.askedByName, ...(d.askedByType ? { askedByType: d.askedByType } : {}), ...(d.rev !== undefined ? { rev: d.rev } : {}) },
       ownerName: e.ownerName,
     })
   }
@@ -501,7 +508,7 @@ function reviewItems(ef: EffortsInput): WaitingItem[] {
     const since = timeOf(e.updated)
     return {
       key: `effort:${e.id}:review`, target: { kind: 'effort', id: e.id }, reason: 'review', label: e.title,
-      ...(since !== undefined ? { since } : {}), ownerName: e.ownerName, ...(e.owner ? { ownerId: e.owner } : {}),
+      ...(since !== undefined ? { since } : {}), ownerName: e.ownerName, ...(e.owner ? { ownerId: e.owner } : {}), ...(e.ownerType ? { ownerType: e.ownerType } : {}),
     }
   }))
 }
@@ -533,7 +540,7 @@ function elsewhereOf(input: RegencyInput, links: Links, ch: ChannelSummary): Con
 function effortRow(input: RegencyInput, links: Links, e: EffortInput): EffortRow {
   const ch = e.channel && links.effortOf.get(e.channel) === e ? links.channels.get(e.channel) : undefined
   return {
-    target: { kind: 'effort', id: e.id }, title: e.title, status: e.status, owner: e.owner, ownerName: e.ownerName, decisions: e.openDecisions,
+    target: { kind: 'effort', id: e.id }, title: e.title, status: e.status, owner: e.owner, ownerName: e.ownerName, ...(e.ownerType ? { ownerType: e.ownerType } : {}), decisions: e.openDecisions,
     ...(ch ? { channel: ch.id } : e.channelSoon ? { channelSoon: true as const } : {}),
     ...(ch?.starred === true ? { starred: true as const } : {}),
     ...(ch && elsewhereOf(input, links, ch) ? { marks: { ...(input.channelMarks[ch.id] ?? NO_MARKS) } } : {}),
@@ -653,7 +660,7 @@ function stateOf(pane: RawPane, deskAsleep: boolean): ReturnType<typeof paneStat
   return paneStateOf({ attention: pane.attention, busy: pane.busy, asleep: pane.asleep, suspended: pane.suspended, exited: pane.exited, deskAsleep })
 }
 
-function paneRow(input: RegencyInput, deskId: string, pane: RawPane, deskAsleep: boolean): Omit<TreePaneRow, 'ownerBadge' | 'ownerBadgeId'> {
+function paneRow(input: RegencyInput, deskId: string, pane: RawPane, deskAsleep: boolean): Omit<TreePaneRow, 'ownerBadge' | 'ownerBadgeId' | 'ownerBadgeType'> {
   const agent = agentOf(input, pane.id)
   const { state, mark } = stateOf(pane, deskAsleep)
   return {
@@ -733,13 +740,13 @@ export function treeOf(input: RegencyInput): TreeDeskRow[] {
     const panes: TreePaneRow[] = collapsed ? [] : shown.map(pane => {
       const own = input.owners.pane[pane.id]
       const differs = own !== undefined && own.id !== deskOwner?.id
-      return { ...paneRow(input, desk.id, pane, desk.asleep), ...(differs ? { ownerBadge: own.name, ownerBadgeId: own.id } : {}) }
+      return { ...paneRow(input, desk.id, pane, desk.asleep), ...(differs ? { ownerBadge: own.name, ownerBadgeId: own.id, ...(own.type ? { ownerBadgeType: own.type } : {}) } : {}) }
     })
     rows.push({
       target: { kind: 'desk' as const, id: desk.id }, name: desk.name, color: desk.color, kind: desk.kind,
       ...(desk.icon !== undefined ? { icon: desk.icon } : {}),
       asleep: desk.asleep, collapsed, paneCount: shown.length, panes,
-      ...(deskOwner ? { owner: deskOwner.name, ownerId: deskOwner.id } : {}),
+      ...(deskOwner ? { owner: deskOwner.name, ownerId: deskOwner.id, ...(deskOwner.type ? { ownerType: deskOwner.type } : {}) } : {}),
     })
   }
   return rows

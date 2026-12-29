@@ -380,6 +380,8 @@ export function rowsOf(lines: readonly Line[], opts: RowsOptions = {}): Row[] {
 export interface MemberRow {
   id: string
   name: string
+  /** What the member is; absent: nobody is there any more. */
+  type?: NonNullable<MemberInfo['type']>
   hue: number
   role: 'dono' | ''
   crown: boolean
@@ -438,7 +440,7 @@ export function memberRows(answer: MembersAnswer, emblemOf?: EmblemReader, noDes
     const noDesk = noDeskOf?.(m.id) === true
     const hint = m.path === 'wait' && noDesk ? NO_DESK_WAIT_HINT : route.hint
     return {
-      id: m.id, name: m.name, hue: hueOf(m.id), role: m.id === ownerId ? 'dono' : '', crown: m.id === ownerId,
+      id: m.id, name: m.name, ...(m.type ? { type: m.type } : {}), hue: hueOf(m.id), role: m.id === ownerId ? 'dono' : '', crown: m.id === ownerId,
       muted: m.muted, deafened: m.deafened === true, outside: m.outside === true, route: m.path, state: route.state, tone: route.tone, ...(hint !== undefined ? { hint } : {}),
       fromDesk: m.by === 'desk', ...(emblem ? { emblem } : {}), noDesk,
     }

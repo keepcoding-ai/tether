@@ -294,11 +294,13 @@ export class Picker {
         if (virtual) { li.setAttribute('aria-setsize', String(rows.length)); li.setAttribute('aria-posinset', String(i + 1)) }
         li.dataset.index = String(i)
         li.dataset.line = String(k)
-        const hue = normalizeHue(row.item.hue)
+        const { type } = row.item
+        const hue = type === 'human' ? undefined : normalizeHue(row.item.hue)
         if (hue !== undefined) { li.classList.add('hued'); li.style.setProperty('--pk-hue', String(hue)) }
         const ic = document.createElement('span'); ic.className = 'pk-icon'
         const letter = Array.from(typeof row.item.letter === 'string' ? row.item.letter.trim() : '')[0]
-        if (letter) { ic.classList.add('letter'); ic.textContent = letter }
+        if (type === 'human') { ic.classList.add('aid-person', 'aid-round'); const glyph = icons('user'); if (glyph) ic.append(glyph) }
+        else if (letter) { ic.classList.add('letter'); if (type === 'soul') ic.classList.add('aid-round'); ic.textContent = letter }
         else { const glyph = row.item.icon ? icons(row.item.icon) : undefined; if (glyph) ic.append(glyph) }
         const text = document.createElement('span'); text.className = 'pk-text'
         const label = document.createElement('span'); label.className = 'pk-label'
@@ -315,7 +317,7 @@ export class Picker {
         // An agent list: the engine's icon in a fixed column before the avatar, and the emblem's slot kept at the right end.
         if (agentList) {
           const eng = document.createElement('span'); eng.className = 'pk-engine'
-          if (row.item.engine) {
+          if (row.item.engine && (type ?? 'agent') === 'agent') {
             const e = pickEngine(row.item.engine)
             const glyph = icons(e.icon) ?? icons('terminal-window')
             if (glyph) eng.append(glyph)
@@ -324,10 +326,12 @@ export class Picker {
           li.append(eng)
         }
         // An agent's row: [engine icon] [emblem OR letter] name; the emblem takes the letter's place. Another list keeps the emblem at the right end.
-        if (agentList && row.item.emblem && makeBadge) li.append(makeBadge(row.item.emblem), text)
+        const badge = row.item.emblem && type !== 'human' ? makeBadge?.(row.item.emblem) : undefined
+        if (badge && type === 'soul') badge.classList.add('aid-round')
+        if (badge && (agentList || type === 'soul')) li.append(badge, text)
         else {
           li.append(ic, text)
-          if (row.item.emblem && makeBadge) li.append(makeBadge(row.item.emblem))
+          if (badge) li.append(badge)
         }
         // A list with states: the state at the right end, in a column of its own (the identity stays at the left).
         if (stateColumn) {

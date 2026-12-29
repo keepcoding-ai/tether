@@ -42,7 +42,7 @@ const now = (on: boolean): { detail: string } | Record<string, never> => (on ? {
 
 /** Nobody (the owner) or the person (who it is for), then the live agents. */
 export function agentRows(which: 'owner' | 'to', agents: readonly NewIssueAgent[], current: string): PickItem<string>[] {
-  const first: PickItem<string> = which === 'owner' ? { value: NOTHING, label: NEW_ISSUE.nobody, ...now(current === NOTHING) } : { value: USER, label: 'Você', icon: 'user', ...now(current === USER) }
+  const first: PickItem<string> = which === 'owner' ? { value: NOTHING, label: NEW_ISSUE.nobody, ...now(current === NOTHING) } : { value: USER, label: 'Você', type: 'human', ...now(current === USER) }
   return [first, ...agents.filter(isLive).map((a) => ({ value: a.id, label: a.name, engine: a.kind, letter: a.name.charAt(0).toUpperCase() || '?', ...now(a.id === current) }))]
 }
 
