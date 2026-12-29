@@ -146,7 +146,7 @@ describe('"Parar todos"', () => {
 
   test('hurrying goes once, whatever the answer, and says what came of it', async () => {
     assert.deepEqual([hastenLabel(1), hastenLabel(7)], ['Parar já o que falta', 'Parar já os 7 que faltam'])
-    const cannot = 'O computador ainda não apressa uma parada em andamento. Toque em Parar já em cada um.'
+    const cannot = 'Não deu para apressar os que faltam de uma vez. Toque em Parar já em cada um.'
     const cases: [unknown, number, boolean, string][] = [
       [ok(), 7, true, 'Pedi que os 7 parem agora.'], [ok(), 1, true, 'Pedi que ele pare agora.'],
       [error('pause-active'), 7, false, cannot], [error('not-implemented'), 7, false, cannot], [error('bad-request', 'não deu'), 7, false, 'não deu'],

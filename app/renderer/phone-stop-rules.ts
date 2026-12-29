@@ -129,7 +129,7 @@ export async function hastenStop(ask: Ask, n: number): Promise<{ ok: boolean; te
   } catch { return { ok: false, text: `${LOST} Não sei se o pedido chegou.` } }
 }
 
-const CANNOT_HASTEN = 'O computador ainda não apressa uma parada em andamento. Toque em Parar já em cada um.'
+const CANNOT_HASTEN = 'Não deu para apressar os que faltam de uma vez. Toque em Parar já em cada um.'
 export const hastenLabel = (n: number): string => (n === 1 ? 'Parar já o que falta' : `Parar já os ${n} que faltam`)
 
 // ---------- how far it got ----------
