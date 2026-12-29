@@ -20,6 +20,7 @@ import { createBlankView } from './blank-view.ts'
 import { icon, ICON_NAMES, type IconName } from './icons.ts'
 import { beginStripDrag, type StripDrag } from './sidebar-reorder.ts'
 import { createActionBar, type ActionBar } from './action-bar.ts'
+import { phoneDrawer, type LentView } from './phone-drawer.ts'
 import {
   DEFAULT_SIDEBAR_WIDTH, emptySideBars, fitWidth, clampWidth, closeFloat, floatPadOn, MIN_SIDEBAR_WIDTH, padMode, padWidth, setPadMode, setPadWidth, type PadMode, isMoved, isNarrowWorkbench, keepOneOpen, movePad, openPad, padsOn, placePad, padToggleCommand, panelIdsOfPad, panelPadKey, reorderPad, resetOrder, restorePad, SIDES, sideOf,
   otherSide, togglePad, toggleSideBar, shownPadOn, togglePadFollowing, openPadFollowing, toggleSideBarFollowing, type PadOwners, type PadDescriptor, type Side, type SideBarsLayout,
@@ -91,6 +92,17 @@ const DESK_OWN_NOTE = { on: 'Abrir, largura e lado valem só aqui', off: 'Segue 
 
 /** Where a pointer down or an Esc does not take the focus from a float pad: menus, lists and dialogs it may have opened. */
 const FLOAT_KEEPS = '[role="menu"], [role="listbox"], dialog[open], .peek, .quick-menu, .sb-gear-menu'
+/** Moves a live element without rebuilding it: `moveBefore` where the browser has it (nothing in it restarts), else what was scrolled is put back. */
+function moveTo(parent: HTMLElement, el: Element): void {
+  const p = parent as unknown as { moveBefore?(node: Node, child: Node | null): void }
+  if (p.moveBefore && parent.isConnected && el.isConnected) {
+    try { p.moveBefore(el, null); return } catch { /* not allowed between these two: moved the plain way */ }
+  }
+  const scrolled = [el, ...el.querySelectorAll('*')].flatMap(e => (e.scrollTop || e.scrollLeft ? [{ e, top: e.scrollTop, left: e.scrollLeft }] : []))
+  parent.append(el)
+  for (const { e, top, left } of scrolled) { e.scrollTop = top; e.scrollLeft = left }
+}
+
 /** Esc belongs to what is being typed in or run (terminal, editor, inputs, open dialogs): pads take it only from their chrome. */
 const ESC_OWNERS = 'input, textarea, select, [contenteditable="true"], .xterm, .monaco-editor, .md-editor, dialog[open], [role="dialog"]:not([hidden])'
 
@@ -124,11 +136,15 @@ export class SideBars {
   /** The workbench is narrow (sidebar-rules.ts NARROW_BELOW): the open pad is a drawer over the desks, one at a time. */
   private narrow = false
   /**
-   * The window of a phone (narrow.ts): the strips are one bar at the bottom and one pad at a time covers the work. Which one is
-   * only this screen's of now (`phonePad`): the arrangement (`state`) stays as it is and comes back with the room.
+   * The window of a phone (narrow.ts): the strips are out (phone-bars.ts has the bars) and one pad at a time comes up in the
+   * drawer (phone-drawer.ts), its live element moved in there and back. Which one is only this screen's of now (`phonePad`): the
+   * arrangement (`state`) stays as it is and comes back with the room.
    */
   private phone = false
   private phonePad: string | undefined
+  /** Where the drawer holds the pad open in it, and every holder that still has one (a drawer on its way down). */
+  private holder: HTMLElement | undefined
+  private readonly holders = new Set<HTMLElement>()
   private readonly scrim: HTMLElement
   /** Each side's float sash: on the float pad's outer edge, in #pads (the float is over the side bar's own sash). */
   private readonly floatSash: Record<Side, HTMLElement>
@@ -353,19 +369,58 @@ export class SideBars {
   /** Enters or leaves the phone's way, always with no pad over the work. */
   setPhone(on: boolean): void {
     if (this.phone === on) return
+    if (this.holder) phoneDrawer.close()
     this.phone = on
     this.phonePad = undefined
+    this.holder = undefined
+    for (const h of [...this.holders]) this.sendHome(h)
     this.closeGearMenu()
     this.render()
   }
+  /** The pads of a side, in its order (the phone's second bar). */
+  padsOf(side: Side): PadDescriptor[] { this.followDesk(); return padsOn(this.host.pads(), this.state, side) }
   /** Back to the work: the pad over it closes. Nothing outside the phone's way. */
   uncover(): void { if (this.phonePad !== undefined) this.showPhonePad(undefined, false) }
   private showPhonePad(padId: string | undefined, focus: boolean): void {
-    if (padId === this.phonePad) return
-    this.phonePad = padId
-    if (padId) this.touch(padId)
-    this.render()
-    if (padId && focus) requestAnimationFrame(() => this.focus(padId))
+    if (padId === undefined) { if (this.holder) phoneDrawer.close(); return }
+    if (padId !== this.phonePad) {
+      const pad = this.pad(padId)
+      if (!pad) return
+      const holder = document.createElement('div')
+      holder.className = 'pd-pad'
+      const key = `pad:${sideOf(this.state, pad)}:${padId}`
+      const view: LentView = {
+        title: pad.title, body: holder,
+        onClose: () => {
+          if (this.holder !== holder) return
+          this.holder = undefined
+          this.phonePad = undefined
+          this.render()
+        },
+        onLeft: () => { this.sendHome(holder) },
+      }
+      phoneDrawer.open(key, view) // the pad that was there closes first
+      if (phoneDrawer.key !== key) return
+      this.holder = holder
+      this.holders.add(holder)
+      this.phonePad = padId
+      this.touch(padId)
+      this.render()
+    }
+    // Under a finger the keyboard only comes up when a field is tapped.
+    if (focus && !document.body.classList.contains('by-touch')) requestAnimationFrame(() => this.focus(padId))
+  }
+  /** The drawer's pad is the one shown now: another desk or panel may have come in front while it is open. */
+  private fillHolder(): void {
+    const holder = this.holder
+    if (!holder) return
+    const shown = this.shownWrappers.left.sticky ?? this.shownWrappers.right.sticky
+    for (const c of [...holder.children]) if (c !== shown) moveTo(this.layer, c)
+    if (shown && shown.parentElement !== holder) moveTo(holder, shown)
+  }
+  private sendHome(holder: HTMLElement): void {
+    this.holders.delete(holder)
+    for (const c of [...holder.children]) moveTo(this.layer, c)
   }
 
   toggle(padId: string, focus = true): void {
@@ -552,7 +607,7 @@ export class SideBars {
 
   /** Closes whichever pad is open as a drawer (the scrim, Esc). */
   private closeDrawer(): void {
-    if (this.phone) { this.showPhonePad(undefined, false); this.host.onFocusLost(); return }
+    if (this.phone) { this.showPhonePad(undefined, false); return }
     let next = this.state
     for (const side of SIDES) if (next[side].open) { const { open: _o, ...rest } = next[side]; next = { ...next, [side]: rest } }
     this.apply(next, undefined)
@@ -654,6 +709,7 @@ export class SideBars {
       if (shown !== m.shown) { m.shown = shown; m.view.setVisible?.(shown) }
     }
     this.shownWrappers = shownWrappers
+    this.fillHolder()
     this.applyWidths()
   }
 
@@ -895,7 +951,7 @@ export class SideBars {
   }
 
   private startDrag(ev: PointerEvent, padId: string, button: HTMLElement): void {
-    if (this.phone || ev.button !== 0 || !ev.isPrimary || this.stripDrag) return // the bottom bar scrolls; it is not put in order there
+    if (ev.button !== 0 || !ev.isPrimary || this.stripDrag) return
     const side = this.padSide(this.state, padId)
     if (!side) return
     const strip = this.strip(side)
