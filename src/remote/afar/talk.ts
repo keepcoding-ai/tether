@@ -6,7 +6,7 @@
 // `channels.page`; an attachment goes by its name and size, never by its path; what the machine fills names no path.
 import { arr, declaredType, ID_RE, int, iso, label, multiline, name64, oneOf, opt, pathsOut, personState, rec, userRef, whoOf } from '../clean.ts'
 import type { EvtLine, OpRule } from '../scopes.ts'
-import { all, never, op, pageOf, pending, type Asks } from './kinds.ts'
+import { all, listOf, never, op, pageOf, pending, stepOf, type Asks, type ListSource, type ListStep } from './kinds.ts'
 
 /** The scopes a line of this family may ask. */
 export const TALK_SCOPES = ['channels', 'direct', 'direct:write', 'manage:destructive'] as const
@@ -41,7 +41,7 @@ export const TALK_CODES = {
  * a Direto by another door: a device joins one the PC has open, and starts, reopens or closes none.
  */
 export const TALK_LINES = {
-  'talk.list': { scope: 'channels', presence: 'unlocked', mutates: false, gesture: false, body: ['after', 'channel'], pipe: ['ext-request'] },
+  'talk.list': { scope: 'channels', presence: 'unlocked', mutates: false, gesture: false, body: ['after', 'since', 'channel'], pipe: ['ext-request'] },
   'talk.page': { scope: 'channels', presence: 'unlocked', mutates: false, gesture: false, body: ['channel', 'before', 'limit'], pipe: ['ext-request'] },
   'talk.members': { scope: 'channels', presence: 'unlocked', mutates: false, gesture: false, body: ['channel', 'cursor', 'limit', 'query', 'desks', 'states', 'last'], pipe: ['ext-request'] },
   'talk.asks': { scope: 'channels', presence: 'unlocked', mutates: false, gesture: false, body: ['channel'], pipe: ['ext-request'] },
@@ -141,6 +141,9 @@ function placeOf(c: Obj, members: Obj): Obj | undefined {
   if (barred) return { state: barred, by: barred === 'removed' ? c.personRemovedBy : rec(rec(members.user).muted).by }
   return members.user ? undefined : { state: 'out' }
 }
+
+/** Of a channel where only somebody spoke or the person looked: what that moved. The view hears of both by the lines and the state; this keeps the list. */
+export interface TalkMoved { id: string; seenByUser: number; lastAt?: string }
 
 /** The time of a line that is a message or a poll, when it is after `was`: what a channel's `lastAt` goes to. */
 export function lastAtOf(line: unknown, was: unknown): string | undefined {
@@ -420,7 +423,7 @@ const paged = <T>(name: string, rows: readonly T[], idOfRow: (r: T) => string, a
 
 export const TALK_RESULTS = {
   // `moderator`: the person's name in the channels, as `talk.page` says it; the app reads it off the list too.
-  'talk.list': (s: Paged & { channels: readonly TalkChannel[]; moderator?: string | undefined }) => opt<Obj>(paged('channels', s.channels, (c) => c.id, s.after), { moderator: s.moderator ? { name: s.moderator } : undefined }),
+  'talk.list': (s: ListSource & { channels: readonly TalkChannel[]; moderator?: string | undefined }) => opt<Obj>(listOf('channels', s.channels, (c) => c.id, s), { moderator: s.moderator ? { name: s.moderator } : undefined }),
   'talk.page': page,
   'talk.members': members,
   'talk.asks': (s: Answered) => talkAsks(s.answer),
@@ -454,7 +457,7 @@ export interface TalkState {
 }
 
 export const TALK_EVENTS = {
-  'talk.channels.changed': (s: { channels: readonly TalkChannel[] }) => ({ channels: s.channels }),
+  'talk.channels.changed': (s: ListStep & { channels: readonly TalkChannel[]; moved?: readonly TalkMoved[] }) => ({ channels: s.channels, ...(s.moved ? { moved: s.moved } : {}), ...stepOf(s) }),
   'talk.lines': (s: { said: readonly TalkSaid[] }) => ({ said: s.said }),
   'talk.state.changed': (s: TalkState) => Object.fromEntries(Object.entries(s).filter(([, v]) => v.length > 0)),
   'talk.control.changed': (s: { payload: unknown; home: Home }) => { const p = rec(s.payload); return { slot: idOf(p.slot) ?? '', id: oneOf(p.id, CONTROLS) ?? '', ...outcome({ answer: p, home: s.home }) } },

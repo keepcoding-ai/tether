@@ -89,6 +89,8 @@ describe('the family house of the screen afar', () => {
   }
   const events = (from: number, code: number): Record<string, unknown>[] => s.events.slice(from).filter((e) => e.evt === code).map((e) => { clean(`event ${code}`, e.body); return e.body })
   const say = (sl: SlotState): void => { attention.state(sl); bench.house.afarNews({ t: 'slot', slotId: sl.slotId }) }
+  /** An event without its marks (remote.web-lists.test.ts proves them). */
+  const told = ({ from: _f, mark: _m, ...e }: Record<string, unknown>): Record<string, unknown> => e
   const quiet = (): Promise<void> => new Promise((r) => setTimeout(r, 350))
 
   before(async () => {
@@ -142,11 +144,11 @@ describe('the family house of the screen afar', () => {
 
   test('from then on only what changed: one slot, one desk, one key; what no device sees sends nothing', async () => {
     let from = s.events.length
-    say(slot({ slotId: 'a1', turn: 'busy', memoryMB: 901 }))
+    say(slot({ slotId: 'a1', turn: 'busy', background: 1, memoryMB: 901 }))
     await until(() => events(from, HOUSE_EVT.houseSlots.code)[0], 3_000, 'the slot')
     assert.deepEqual((events(from, HOUSE_EVT.houseSlots.code)[0]!.slots as { slotId: string }[]).map((x) => x.slotId), ['a1'])
     from = s.events.length
-    say(slot({ slotId: 'a1', turn: 'busy', memoryMB: 950 }))
+    say(slot({ slotId: 'a1', turn: 'busy', background: 1, memoryMB: 950 }))
     await quiet()
     assert.deepEqual(events(from, HOUSE_EVT.houseSlots.code), [], 'its memory is not told')
     from = s.events.length
@@ -159,14 +161,14 @@ describe('the family house of the screen afar', () => {
     n.desks[1]!.name = 'De novo'
     bench.house.afarNews({ t: 'desks', map: n })
     await until(() => events(from, HOUSE_EVT.houseDesks.code)[0], 3_000, 'the desk again')
-    assert.deepEqual(events(from, HOUSE_EVT.houseDesks.code)[0], { desks: [{ id: 'd-2', name: 'De novo', kind: 'queue', panes: [{ id: 'b1', type: 'terminal', asleep: true, title: 'vim obra' }], asleep: true }] })
+    assert.deepEqual(told(events(from, HOUSE_EVT.houseDesks.code)[0]!), { desks: [{ id: 'd-2', name: 'De novo', kind: 'queue', panes: [{ id: 'b1', type: 'terminal', asleep: true, title: 'vim obra' }], asleep: true }] })
     from = s.events.length
     bench.house.afarNews({ t: 'object', ext: 'for-agents', kind: 'pane', id: 'b1', key: 'hand', value: { with: 'user', why: DIR, by: 'typing', since: AT } })
     bench.house.afarNews({ t: 'object', ext: 'for-agents', kind: 'pane', id: 'b1', key: 'frozen' })
     bench.house.afarNews({ t: 'object', ext: 'for-agents', kind: 'pane', id: 'b1', key: 'last', value: DIR })
     bench.house.afarNews({ t: 'object', ext: 'other', kind: 'pane', id: 'b1', key: 'hand', value: DIR })
     await until(() => events(from, HOUSE_EVT.houseObjects.code)[0], 3_000, 'the keys')
-    assert.deepEqual(events(from, HOUSE_EVT.houseObjects.code), [{ objects: [
+    assert.deepEqual(events(from, HOUSE_EVT.houseObjects.code).map(told), [{ objects: [
       { ext: 'for-agents', kind: 'pane', id: 'b1', key: 'hand', value: { with: 'user', why: 'taken', by: 'typing', since: AT } },
       { ext: 'for-agents', kind: 'pane', id: 'b1', key: 'frozen' },
     ] }])

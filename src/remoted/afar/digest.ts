@@ -23,8 +23,11 @@ export const DIGEST_READ_WAIT_MS = 1_000
 /** The events of the channels that move a mark. */
 const ROOM_EVENTS = new Set(['line', 'channel', 'poll', 'reaction', 'seen'])
 
-/** The rows of one part, and when each last changed. `placeOf` orders them, the most important first, and names a place among them. */
-export class Ledger<T extends { id: string }> {
+/**
+ * The rows of one part, and when each last changed. `placeOf` orders them, the most important first, and names a place among them.
+ * The lists of the house (./house.ts, ./talk.ts) are ledgers too: they page by their own order and say only what changed since a mark.
+ */
+export class Ledger<T> {
   readonly #epoch: string
   readonly #placeOf: (row: T) => string
   readonly #totalsOf: (rows: Iterable<T>) => DigestTotals
@@ -38,7 +41,7 @@ export class Ledger<T extends { id: string }> {
   /** The last mark told by an event; undefined while nobody follows. */
   #told: number | undefined
 
-  constructor(epoch: string, placeOf: (row: T) => string, totalsOf: (rows: Iterable<T>) => DigestTotals) {
+  constructor(epoch: string, placeOf: (row: T) => string = () => '', totalsOf: (rows: Iterable<T>) => DigestTotals = () => ({})) {
     this.#epoch = epoch
     this.#placeOf = placeOf
     this.#totalsOf = totalsOf
@@ -46,6 +49,15 @@ export class Ledger<T extends { id: string }> {
 
   get(id: string): T | undefined { return this.#rows.get(id)?.row }
   ids(): string[] { return [...this.#rows.keys()] }
+  rows(): T[] { return [...this.#rows.values()].map((r) => r.row) }
+  get mark(): string { return this.#mark() }
+
+  /** The rows as they are now, all of them: what is not among them is gone. */
+  all(now: Iterable<readonly [string, T]>): void {
+    const left = new Set(this.#rows.keys())
+    for (const [id, row] of now) { left.delete(id); this.set(id, row) }
+    for (const id of left) this.set(id, undefined)
+  }
 
   /** The row of an id as it is now, or that it has none. */
   set(id: string, row: T | undefined): void {
@@ -77,6 +89,24 @@ export class Ledger<T extends { id: string }> {
   /** Its first rows are in, were they none: who was answered without them is told. */
   begin(): void { this.#n++ }
 
+  /** What a device that holds the mark `at` lacks, the oldest change first, up to a page; undefined for a mark this ledger does not know. */
+  changes(at: unknown, max: number): { mark: string; rows: T[]; gone: string[]; more?: true } | undefined {
+    const m = parseMark(at)
+    if (!m || m.epoch !== this.#epoch || m.n > this.#n || m.after !== undefined || m.n < this.#floor) return undefined
+    const { rows, gone, upTo } = this.#after(m.n, max)
+    return { mark: this.#mark(upTo), rows, gone, ...(upTo < this.#n ? { more: true as const } : {}) }
+  }
+
+  /** What changed since the last event, whatever its size: who sends it cuts it in parts. */
+  news(): { from: string; mark: string; rows: T[]; gone: string[] } | undefined {
+    const from = this.#told ??= this.#n
+    if (from === this.#n) return undefined
+    this.#told = this.#n
+    const { rows, gone } = this.#after(from, Infinity)
+    // Were an id that left forgotten already, nobody reaches this mark by the event: each device is told at its next read.
+    return { from: this.#mark(from < this.#floor ? this.#n : from), mark: this.#mark(), rows, gone }
+  }
+
   /** Somebody follows from now on: the events begin at what was just read. */
   follow(): void { this.#told ??= this.#n }
   unfollow(): void { this.#told = undefined }
@@ -100,11 +130,25 @@ export class Ledger<T extends { id: string }> {
   /** What changed after `n`, or undefined when it is more than a page or no longer known. */
   #since(n: number): { rows: T[]; gone: string[] } | undefined {
     if (n < this.#floor) return undefined
+    const { rows, gone, upTo } = this.#after(n, DIGEST_PAGE_CHARS)
+    return upTo < this.#n ? undefined : { rows, gone }
+  }
+
+  /** The changes after `n` in the order they were made, up to `max` characters and never none; `upTo`: the last change they tell. */
+  #after(n: number, max: number): { rows: T[]; gone: string[]; upTo: number } {
+    const all: { n: number; size: number; row?: T; id?: string }[] = []
+    for (const r of this.#rows.values()) if (r.n > n) all.push({ n: r.n, size: r.key.length + 1, row: r.row })
+    for (const [id, at] of this.#gone) if (at > n) all.push({ n: at, size: id.length + 3, id })
+    all.sort((a, b) => a.n - b.n)
     const rows: T[] = [], gone: string[] = []
-    let size = 0
-    for (const r of this.#rows.values()) if (r.n > n) { rows.push(r.row); size += r.key.length + 1; if (size > DIGEST_PAGE_CHARS) return undefined }
-    for (const [id, at] of this.#gone) if (at > n) { gone.push(id); size += id.length + 3; if (size > DIGEST_PAGE_CHARS) return undefined }
-    return { rows, gone }
+    let size = 0, upTo = n
+    for (const c of all) {
+      size += c.size
+      if (size > max && upTo > n) return { rows, gone, upTo }
+      if (c.id !== undefined) gone.push(c.id); else rows.push(c.row!)
+      upTo = c.n
+    }
+    return { rows, gone, upTo: this.#n }
   }
 
   #page(after: string | undefined): DigestPage<T> {

@@ -122,6 +122,17 @@ export function parseMark(v: unknown): DigestMark | undefined {
   return m ? { epoch: m[1]!, n: Number(m[2]), ...(m[3] !== undefined ? { after: m[3] } : {}) } : undefined
 }
 
+/** Whether what changed from `from` to `to` brings a device that holds `mine` up to `to`: nothing between the two is missing. */
+export function reaches(mine: unknown, from: unknown, to: unknown): boolean {
+  const m = parseMark(mine), f = parseMark(from), t = parseMark(to)
+  return m !== undefined && f !== undefined && t !== undefined && m.epoch === f.epoch && m.epoch === t.epoch && f.n <= m.n && m.n <= t.n
+}
+/** Whether a device that holds `mine` already has what was so at `to`. */
+export function holds(mine: unknown, to: unknown): boolean {
+  const m = parseMark(mine), t = parseMark(to)
+  return m !== undefined && t !== undefined && m.epoch === t.epoch && t.n <= m.n
+}
+
 // ---- the device's half
 
 /** One part as a device holds it. */
@@ -163,7 +174,7 @@ class PartView<T extends { id: string }> {
     if (!to) return 'old'
     this.#heard = to
     if (mine && mine.epoch === to.epoch && to.n <= mine.n) return 'old'
-    if (e.more || this.mark !== e.from) return 'ask'
+    if (e.more || !reaches(this.mark, e.from, e.mark)) return 'ask'
     this.#put(e.rows, e.gone, to.n)
     this.totals = e.totals
     this.mark = e.mark

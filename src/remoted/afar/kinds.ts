@@ -3,6 +3,7 @@
 // A family checks the values, asks tetherd by the paths of ./../acts.ts, ./../reads.ts and ./../writes.ts (each checks the
 // reach again), and answers with what the projector of the line takes. It builds no body and holds no session.
 import { AFAR_EVT, type AfarOp } from '../../remote/afar/index.ts'
+import { PAGE_CHARS, type ListSource, type ListStep } from '../../remote/afar/kinds.ts'
 import type { ErrorCode, ResultSource } from '../../remote/projection.ts'
 import { RES_STATUS, type ResStatus } from '../../remote/index.ts'
 import type { SlotState } from '../../daemon/protocol.ts'
@@ -115,6 +116,15 @@ export class Changes<T> {
   /** Something is marked: `take` has work. */
   get pending(): boolean { return this.#marked.size > 0 }
 }
+
+/** What a read of a list is answered with: what changed since the mark it names, or the rows all, for the projector to page. */
+export function listAnswer<T>(l: { rows(): T[]; readonly mark: string; changes(at: unknown, max: number): ({ mark: string; rows: T[]; gone: string[]; more?: true }) | undefined }, body: Record<string, unknown>): ListSource & { rows: T[] } {
+  const got = body.since === undefined ? undefined : l.changes(body.since, PAGE_CHARS)
+  return got ? { rows: got.rows, news: got } : { rows: l.rows(), mark: l.mark, after: body.since === undefined ? body.after as string | undefined : undefined }
+}
+
+/** The events of one change of a list, each a part of it: only the last one brings a device to the mark. */
+export const steps = <S extends object>(srcs: readonly S[], n: { from: string; mark: string }): (S & ListStep)[] => srcs.map((s, i) => ({ ...s, from: n.from, mark: n.mark, ...(i < srcs.length - 1 ? { more: true as const } : {}) }))
 
 /** `rows` in parts that each fit an event of the screen afar. */
 export function parts<T>(rows: readonly T[], max: number): T[][] {

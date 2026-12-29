@@ -9,7 +9,7 @@ import type { ProcAuthor } from '../../daemon/procs.ts'
 import type { DeskMap, DeskMapFrame, DeskMapPane, ObjectKind, SlotState } from '../../daemon/protocol.ts'
 import { arr, declaredType, folderLabel, ID_RE, int, iso, oneOf, opt, rec, said, shownText } from '../clean.ts'
 import type { EvtLine, OpRule } from '../scopes.ts'
-import { all, device, never, op, pageOf, pending, type Asks } from './kinds.ts'
+import { all, device, listOf, never, op, pageOf, pending, stepOf, type Asks, type ListSource, type ListStep } from './kinds.ts'
 
 // ---- the lines ------------------------------------------------------------------------------------------------------
 
@@ -44,10 +44,10 @@ export const HOUSE_CODES = {
  * keep an abandoned device unlocked.
  */
 export const HOUSE_LINES = {
-  'house.slots': { scope: 'regency:read', presence: 'unlocked', mutates: false, gesture: false, body: ['after'], pipe: [] },
-  'house.desks': { scope: 'regency:read', presence: 'unlocked', mutates: false, gesture: false, body: ['after'], pipe: ['desks-get'] },
+  'house.slots': { scope: 'regency:read', presence: 'unlocked', mutates: false, gesture: false, body: ['after', 'since'], pipe: [] },
+  'house.desks': { scope: 'regency:read', presence: 'unlocked', mutates: false, gesture: false, body: ['after', 'since'], pipe: ['desks-get'] },
   'house.names': { scope: 'regency:read', presence: 'unlocked', mutates: false, gesture: false, body: [], pipe: ['agent-names'] },
-  'house.objects': { scope: 'regency:read', presence: 'unlocked', mutates: false, gesture: false, body: ['ext', 'after'], pipe: ['object-get'] },
+  'house.objects': { scope: 'regency:read', presence: 'unlocked', mutates: false, gesture: false, body: ['ext', 'after', 'since'], pipe: ['object-get'] },
   'house.pause': { scope: 'regency:read', presence: 'unlocked', mutates: false, gesture: false, body: [], pipe: ['pause-get'] },
   'house.habits': { scope: 'regency:read', presence: 'unlocked', mutates: false, gesture: false, body: ['deskId'], pipe: ['habits'] },
   'house.extensions': { scope: 'regency:read', presence: 'unlocked', mutates: false, gesture: false, body: [], pipe: [] },
@@ -215,6 +215,8 @@ export interface HouseDesk {
 export interface HouseDrawer { id: string; panes: HousePane[]; frames?: DeskMapFrame[] }
 /** What is of the map and of no desk: the desks in order, the drawers, the desk in front on the machine. */
 export interface HouseMapRest { order: string[]; drawer: HousePane[]; drawers?: HouseDrawer[]; onScreen?: string }
+/** The desk a desk comes after in the order; '' for the first. In what changed since a mark they stand for the order, whose size is that of the house. */
+export interface HouseLink { id: string; after: string }
 
 function panesOf(panes: unknown, home: string | undefined): HousePane[] {
   return arr(panes, 512).flatMap((v): HousePane[] => {
@@ -432,10 +434,13 @@ const nothing = (_: Record<string, never>): Record<string, never> => ({})
 
 /** The rows are already the ones above: the portal keeps them projected, to tell what changed (src/remoted/afar/house.ts). */
 export const HOUSE_RESULTS = {
-  'house.slots': (s: Paged & { slots: readonly HouseSlot[] }) => { const p = pageOf(s.slots, (r) => r.slotId, s.after); return { slots: p.rows, ...(p.more ? { more: true } : {}) } },
-  'house.desks': (s: Paged & { desks: readonly HouseDesk[]; rest: HouseMapRest | undefined }) => { const p = pageOf(s.desks, (r) => r.id, s.after); return { desks: p.rows, ...(p.more ? { more: true } : {}), ...(s.after === undefined && s.rest ? { rest: s.rest } : {}) } },
+  'house.slots': (s: ListSource & { slots: readonly HouseSlot[] }) => listOf('slots', s.slots, (r) => r.slotId, s),
+  // `rest` goes with the first page, whole; in what changed since a mark it is without the order, which the links tell.
+  'house.desks': (s: ListSource & { desks: readonly HouseDesk[]; rest: HouseMapRest | Omit<HouseMapRest, 'order'> | undefined; links?: readonly HouseLink[] }) => ({
+    ...listOf('desks', s.desks, (r) => r.id, s), ...(s.after === undefined && s.rest ? { rest: s.rest } : {}), ...(s.news && s.links ? { links: s.links } : {}),
+  }),
   'house.names': names,
-  'house.objects': (s: Paged & { objects: readonly HouseObject[] }) => { const p = pageOf(s.objects, objectId, s.after); return { objects: p.rows, ...(p.more ? { more: true } : {}) } },
+  'house.objects': (s: ListSource & { objects: readonly HouseObject[] }) => listOf('objects', s.objects, objectId, s),
   'house.pause': pauseBatch,
   'house.habits': habits,
   'house.extensions': extensions,
@@ -454,9 +459,9 @@ export const HOUSE_RESULTS = {
 } as const satisfies { readonly [K in keyof typeof HOUSE_CODES]: (src: never) => unknown }
 
 export const HOUSE_EVENTS = {
-  'house.slots.changed': (s: { slots: readonly HouseSlot[]; gone: readonly string[] }) => ({ slots: s.slots, gone: s.gone }),
-  'house.desks.changed': (s: { desks: readonly HouseDesk[]; rest?: HouseMapRest | undefined }) => ({ desks: s.desks, ...(s.rest ? { rest: s.rest } : {}) }),
-  'house.objects.changed': (s: { objects: readonly HouseObject[] }) => ({ objects: s.objects }),
+  'house.slots.changed': (s: ListStep & { slots: readonly HouseSlot[]; gone: readonly string[] }) => ({ slots: s.slots, gone: s.gone, ...stepOf(s) }),
+  'house.desks.changed': (s: ListStep & { desks: readonly HouseDesk[]; rest?: HouseMapRest | undefined }) => ({ desks: s.desks, ...(s.rest ? { rest: s.rest } : {}), ...stepOf(s) }),
+  'house.objects.changed': (s: ListStep & { objects: readonly HouseObject[] }) => ({ objects: s.objects, ...stepOf(s) }),
   'house.pause.changed': pauseBatch,
   'house.asks.changed': (s: { asks: readonly HouseAsk[]; gone: readonly string[] }) => ({ asks: s.asks, gone: s.gone }),
   'house.procs.changed': (s: { procs: readonly HouseProc[]; gone: readonly string[] }) => ({ procs: s.procs, gone: s.gone }),

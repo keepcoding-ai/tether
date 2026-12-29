@@ -1,16 +1,19 @@
 // The portal's half of the family `house` (src/remote/afar/house.ts): the agents, the desks and what the house keeps on them.
 // The slots are the ones the portal already holds; the desks, the extensions' data and the pause are read from tetherd once,
 // at the first device that asks, and kept by its events, which tell the whole map or one key. A device gets each thing whole
-// by a read and, from then on, only what changed.
+// by a read and, from then on, only what changed; the slots, the desks and the keys are ledgers (./digest.ts), so a device that was
+// away gives back its mark and gets only what changed meanwhile.
+import { randomBytes } from 'node:crypto'
 import { ASK_ITEMS_EVENT, ASK_REPLY_MAX } from '../../../app/shared/ask-rules.ts'
-import { ASK_OUTCOMES_AFAR, HOUSE_EVT, houseAsk, houseLabels, houseMap, houseObject, houseObjects, houseProc, houseSlot, objectId, type HouseAsk, type HouseDesk, type HouseLabel, type HouseMapRest, type HouseObject, type HouseProc, type HouseSlot, type ObjectExt } from '../../remote/afar/house.ts'
+import { ASK_OUTCOMES_AFAR, HOUSE_EVT, houseAsk, houseLabels, houseMap, houseObject, houseObjects, houseProc, houseSlot, objectId, type HouseAsk, type HouseDesk, type HouseLabel, type HouseLink, type HouseMapRest, type HouseObject, type HouseProc, type HouseSlot, type ObjectExt } from '../../remote/afar/house.ts'
 import { PAGE_CHARS } from '../../remote/afar/kinds.ts'
 import type { AfarOp } from '../../remote/afar/index.ts'
 import { RES_STATUS } from '../../remote/index.ts'
 import type { DeskMap, SlotState } from '../../daemon/protocol.ts'
 import { SharedRead } from '../reads.ts'
 import { remoteMsOk } from '../reach.ts'
-import { answer, badRequest, Changes, notImplemented, parts, refusal, refused, type AfarAnswer, type AfarDue, type AfarEvtName, type AfarFamily, type AfarHouse, type AfarNews } from './kinds.ts'
+import { Ledger } from './digest.ts'
+import { answer, badRequest, Changes, listAnswer, notImplemented, parts, refusal, refused, steps, type AfarAnswer, type AfarDue, type AfarEvtName, type AfarFamily, type AfarHouse, type AfarNews } from './kinds.ts'
 
 const ID = /^[\w.:-]{1,64}$/
 const AFTER = /^[\w.:#@+/-]{1,300}$/
@@ -20,19 +23,34 @@ const EXT: ObjectExt = 'for-agents'
 /** The tree changes at each step of an agent and its labels hardly ever: it is looked at again for them no sooner than this. */
 const LABELS_GAP_MS = 10_000
 
+/** The ledger of the map: each desk by its id, the rest of the map without the order, and each desk's place as the one before it. */
+type MapRow = HouseDesk | { rest: Omit<HouseMapRest, 'order'> } | { link: HouseLink }
+const REST_ROW = '/rest'
+/** A desk's id has no such sign. */
+const LINK_ROW = '>'
+const desksOf = (rows: readonly MapRow[]): HouseDesk[] => rows.flatMap((r) => ('rest' in r || 'link' in r ? [] : [r]))
+
 export function houseFamily(h: AfarHouse): AfarFamily {
   const acts = h.acts
   // ---- what tetherd says once and then keeps up to date by its events
   let raw: DeskMap | undefined
   /** `raw` as a device sees it: made when somebody needs it, not at each word of tetherd. */
   let map: { desks: HouseDesk[]; rest: HouseMapRest } | undefined
-  let objects: Map<string, HouseObject> | undefined
+  let objectsKnown = false
   /** The keys that changed while `object-get` was on its way: the event is newer than the answer. */
   let ahead: Map<string, HouseObject> | undefined
   let pause: { batch: unknown } | undefined
   let mapFlight: Promise<void> | undefined, objectsFlight: Promise<void> | undefined, pauseFlight: Promise<void> | undefined
 
-  const slots = new Changes<HouseSlot>(), desks = new Changes<HouseDesk>(), rest = new Changes<HouseMapRest>(), keys = new Changes<HouseObject>()
+  const epoch = randomBytes(4).toString('hex')
+  const slots = new Ledger<HouseSlot>(epoch), desks = new Ledger<MapRow>(epoch), keys = new Ledger<HouseObject>(epoch)
+  /** The slots said since they were last looked at. */
+  const slotsSaid = new Set<string>()
+  /** Every slot as it is now, for who reads. */
+  const lookAtSlots = (): void => {
+    slotsSaid.clear()
+    slots.all([...h.slots()].flatMap((s) => { const row = houseSlot(s, h.home); return row ? [[row.slotId, row] as const] : [] }))
+  }
   // ---- what an agent tells or asks the person, and the processes: whole at the first reader, then by tetherd's words
   let asks: Map<string, HouseAsk> | undefined, procs: Map<string, HouseProc> | undefined
   /** The processes told while `proc-list` was on its way. */
@@ -91,12 +109,15 @@ export function houseFamily(h: AfarHouse): AfarFamily {
 
   const names = new SharedRead(async () => (await acts!.read({ t: 'agent-names' })).agentNames, { ttlMs: NAMES_TTL_MS, now: () => h.now() })
 
-  /** The map as it is now; what a newer one may have changed is marked. */
+  /** The map as it is now, in its ledger too. */
   const mapNow = (): typeof map => {
     if (map || !raw) return map
     map = houseMap(raw, h.home)
-    for (const d of map.desks) desks.mark(d.id)
-    rest.mark('')
+    const { order, ...rest } = map.rest
+    desks.all([
+      ...map.desks.map((d) => [d.id, d] as const), [REST_ROW, { rest }] as const,
+      ...order.map((id, i) => [LINK_ROW + id, { link: { id, after: order[i - 1] ?? '' } }] as const),
+    ])
     return map
   }
   const readMap = (): Promise<void> => (mapFlight ??= acts!.read({ t: 'desks-get' }).then((r) => { if (r.desks) raw ??= r.desks as DeskMap }).finally(() => { mapFlight = undefined }))
@@ -104,8 +125,9 @@ export function houseFamily(h: AfarHouse): AfarFamily {
     if (objectsFlight) return objectsFlight
     ahead = new Map()
     return (objectsFlight = acts!.read({ t: 'object-get', ext: EXT }).then((r) => {
-      objects = new Map(houseObjects(EXT, r.objects, h.home).map((o) => [objectId(o), o]))
-      for (const [id, o] of ahead ?? []) if (o.value === undefined) objects.delete(id); else objects.set(id, o)
+      keys.all(houseObjects(EXT, r.objects, h.home).map((o) => [objectId(o), o] as const))
+      for (const [id, o] of ahead ?? []) keys.set(id, o.value === undefined ? undefined : o)
+      objectsKnown = true
     }).finally(() => { objectsFlight = undefined; ahead = undefined }))
   }
   const readPause = (): Promise<void> => (pauseFlight ??= acts!.read({ t: 'pause-get' }).then((r) => { pause ??= { batch: r.pause ?? null } }).finally(() => { pauseFlight = undefined }))
@@ -115,11 +137,13 @@ export function houseFamily(h: AfarHouse): AfarFamily {
 
   async function serve(op: AfarOp, body: Record<string, unknown>, barred: () => boolean): Promise<AfarAnswer> {
     const after = cursor(body)
-    if (after === false) return badRequest()
+    if (after === false || (body.since !== undefined && typeof body.since !== 'string')) return badRequest()
     switch (op) {
       case 'house.slots': {
-        slots.read()
-        return answer(op, { slots: [...h.slots()].flatMap((s) => houseSlot(s, h.home) ?? []), after }, { follow: [HOUSE_EVT.houseSlots.name] })
+        if (after === undefined) lookAtSlots()
+        slots.follow()
+        const { rows, ...at } = listAnswer(slots, body)
+        return answer(op, { slots: rows, ...at }, { follow: [HOUSE_EVT.houseSlots.name] })
       }
       case 'house.extensions': return answer(op, { active: h.extensions })
       case 'house.profiles': return answer(op, { slots: h.slots(), home: h.home })
@@ -171,14 +195,22 @@ export function houseFamily(h: AfarHouse): AfarFamily {
       case 'house.desks': {
         if (!raw) await readMap()
         const now = mapNow()
-        desks.read(); rest.read()
-        return answer(op, { desks: now?.desks ?? [], rest: now?.rest, after }, { follow: [HOUSE_EVT.houseDesks.name] })
+        desks.follow()
+        const follow = { follow: [HOUSE_EVT.houseDesks.name] }
+        if (!now) return answer(op, { desks: [], rest: undefined, after }, follow)
+        const { rows, ...at } = listAnswer(desks, body)
+        if (!at.news) return answer(op, { desks: now.desks, rest: now.rest, ...at }, follow)
+        return answer(op, {
+          desks: desksOf(rows), rest: rows.flatMap((r) => ('rest' in r ? [r.rest] : []))[0], links: rows.flatMap((r) => ('link' in r ? [r.link] : [])),
+          news: { ...at.news, gone: at.news.gone.filter((id) => !id.startsWith(LINK_ROW)) },
+        }, follow)
       }
       case 'house.objects': {
         if (body.ext !== EXT) return badRequest()
-        if (!objects) await readObjects()
-        keys.read()
-        return answer(op, { objects: [...objects!.values()], after }, { follow: [HOUSE_EVT.houseObjects.name] })
+        if (!objectsKnown) await readObjects()
+        keys.follow()
+        const { rows, ...at } = listAnswer(keys, body)
+        return answer(op, { objects: rows, ...at }, { follow: [HOUSE_EVT.houseObjects.name] })
       }
       case 'house.pause': {
         if (!pause) await readPause()
@@ -211,7 +243,7 @@ export function houseFamily(h: AfarHouse): AfarFamily {
     serve,
     news(n: AfarNews): void {
       switch (n.t) {
-        case 'slot': slots.mark(n.slotId); return
+        case 'slot': slotsSaid.add(n.slotId); return
         case 'desks': raw = (n.map as DeskMap | null) ?? undefined; map = undefined; return
         case 'pause': pause = { batch: n.batch ?? null }; pauseMarked = true; return
         case 'proc': {
@@ -237,38 +269,45 @@ export function houseFamily(h: AfarHouse): AfarFamily {
           if (!row) return
           const id = objectId(row)
           ahead?.set(id, row)
-          if (!objects) return
-          if (row.value === undefined) objects.delete(id); else objects.set(id, row)
-          keys.mark(id)
+          if (objectsKnown) keys.set(id, row.value === undefined ? undefined : row)
         }
       }
     },
     take(_nowMs, followed: (name: AfarEvtName) => boolean): AfarDue[] {
       const due: AfarDue[] = []
-      if (!followed(HOUSE_EVT.houseSlots.name)) slots.forget()
+      if (!followed(HOUSE_EVT.houseSlots.name)) { slots.unfollow(); slotsSaid.clear() }
       else {
-        const at = new Map<string, SlotState>()
-        if (slots.pending) for (const s of h.slots()) at.set(s.slotId, s)
-        const { changed, gone } = slots.take((id) => { const s = at.get(id); return s && houseSlot(s, h.home) })
-        parts(changed, PAGE_CHARS).forEach((rows, i) => due.push({ line: HOUSE_EVT.houseSlots, src: { slots: rows, gone: i === 0 ? gone : [] } }))
-        if (changed.length === 0 && gone.length > 0) due.push({ line: HOUSE_EVT.houseSlots, src: { slots: [], gone } })
+        if (slotsSaid.size > 0) {
+          const at = new Map<string, SlotState>()
+          for (const s of h.slots()) at.set(s.slotId, s)
+          for (const id of slotsSaid) { const s = at.get(id); slots.set(id, s && houseSlot(s, h.home)) }
+          slotsSaid.clear()
+        }
+        const n = slots.news()
+        if (n) {
+          const rows = parts(n.rows, PAGE_CHARS)
+          if (rows.length === 0) rows.push([])
+          for (const src of steps(rows.map((r, i) => ({ slots: r, gone: i === 0 ? n.gone : [] })), n)) due.push({ line: HOUSE_EVT.houseSlots, src })
+        }
       }
-      if (!followed(HOUSE_EVT.houseDesks.name)) { desks.forget(); rest.forget() }
+      if (!followed(HOUSE_EVT.houseDesks.name)) desks.unfollow()
       else {
-        const now = mapNow()
-        const at = new Map((now?.desks ?? []).map((d) => [d.id, d]))
-        // A desk that is gone is out of the order, which goes with the rest of the map, after the desks it names.
-        const changed = desks.take((id) => at.get(id)).changed
-        const last = rest.take(() => now?.rest).changed[0]
-        const rows = parts(changed, PAGE_CHARS)
-        if (rows.length === 0 && last) rows.push([])
-        rows.forEach((d, i) => due.push({ line: HOUSE_EVT.houseDesks, src: { desks: d, rest: i === rows.length - 1 ? last : undefined } }))
+        const now = mapNow(), n = desks.news()
+        if (n) {
+          // A desk that is gone is out of the order, which goes with the rest of the map, after the desks it names.
+          const last = n.gone.length > 0 || n.rows.some((r) => 'rest' in r || 'link' in r) ? now?.rest : undefined
+          const rows = parts(desksOf(n.rows), PAGE_CHARS)
+          if (rows.length === 0) rows.push([])
+          for (const src of steps(rows.map((d, i) => ({ desks: d, rest: i === rows.length - 1 ? last : undefined })), n)) due.push({ line: HOUSE_EVT.houseDesks, src })
+        }
       }
-      if (!followed(HOUSE_EVT.houseObjects.name)) keys.forget()
+      if (!followed(HOUSE_EVT.houseObjects.name)) keys.unfollow()
       else {
-        const { changed, gone } = keys.take((id) => objects?.get(id))
-        const lost = gone.map((id): HouseObject => { const [kind, ...r] = id.split('/'); const key = r.pop()!; return { ext: EXT, kind: kind as HouseObject['kind'], id: r.join('/'), key } })
-        for (const rows of parts([...changed, ...lost], PAGE_CHARS)) due.push({ line: HOUSE_EVT.houseObjects, src: { objects: rows } })
+        const n = keys.news()
+        if (n) {
+          const lost = n.gone.map((id): HouseObject => { const [kind, ...r] = id.split('/'); const key = r.pop()!; return { ext: EXT, kind: kind as HouseObject['kind'], id: r.join('/'), key } })
+          for (const src of steps(parts([...n.rows, ...lost], PAGE_CHARS).map((objects) => ({ objects })), n)) due.push({ line: HOUSE_EVT.houseObjects, src })
+        }
       }
       if (!followed(HOUSE_EVT.houseAsks.name)) askNews.forget()
       else {
