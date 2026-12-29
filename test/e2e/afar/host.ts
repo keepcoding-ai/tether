@@ -26,6 +26,7 @@ import { normalizeUi } from '../../../app/shared/ui-settings.ts'
 import { isValidSetting, readExtensionsSettings, settingPath, writeExtensionsSettings } from '../../../app/shared/vscode-configuration-registry.ts'
 import { windowsPtyFor } from '../../../app/shared/windows-pty.ts'
 import { extensions as mainExtensions } from '../../../extensions/index.main.ts'
+import { houseLabels } from '../../../src/remote/afar/house.ts'
 import { WsConn } from '../../unit/remoted.helpers.ts'
 
 const home = process.env.TETHER_HOME!, pipe = process.env.TETHER_PIPE!
@@ -78,10 +79,30 @@ async function page(conn: WsConn, afar: boolean): Promise<void> {
   ext.configuration.registerConfiguration(CORE_SETTINGS)
   log(`main halves failed: ${JSON.stringify(ext.activate().failed)}`)
   const event = (e: unknown): void => push('tether:event', e)
+  // The catalog of labels, as a device gets it: `house.labels` out of the tree the PC published, read again when the tree changes
+  // (`house.labels.changed`), and put in the map of the desks, which never waits for it (src/remoted/afar/house.ts and the device's
+  // remote/web/src/afar/house.ts).
+  let map: object | undefined, labels: unknown[] | undefined, reading = false, old = true
+  const withLabels = (m: object): object => (afar && labels ? { ...m, labels } : m)
+  const readLabels = async (): Promise<void> => {
+    if (!afar || reading) return
+    reading = true
+    try {
+      while (old) {
+        old = false
+        const r = await request({ t: 'ext-request', ext: 'regency', name: 'tree.read', args: {} }) as { t: string; message?: string; result?: unknown }
+        if (r.t === 'error') { log(`house.labels: ${r.message}`); continue }
+        const next = houseLabels(r.result, home)?.map(l => ({ ...l, icon: 'tag' }))
+        if (JSON.stringify(next) === JSON.stringify(labels)) continue
+        labels = next
+        if (map) event({ t: 'desks', map: withLabels(map) })
+      }
+    } finally { reading = false }
+  }
   client.on('state', slot => event({ t: 'state', slot })); client.on('data', (slotId, data) => event({ t: 'data', slotId, data })); client.on('removed', slotId => event({ t: 'removed', slotId }))
   client.on('sessions-changed', v => event({ t: 'sessions-changed', v })); client.on('pause', batch => event({ t: 'pause', batch })); client.on('proc', proc => event({ t: 'proc', proc }))
-  client.on('proc-removed', name => event({ t: 'proc-removed', name })); client.on('proc-data', (name, data) => event({ t: 'proc-data', name, data })); client.on('desks', map => event({ t: 'desks', map }))
-  client.on('ext-event', e => { extDaemon.event(e); event({ t: 'ext-event', ...e }) }); client.on('object', e => { ext.objectEvent(e); event({ t: 'object', ...e }) })
+  client.on('proc-removed', name => event({ t: 'proc-removed', name })); client.on('proc-data', (name, data) => event({ t: 'proc-data', name, data })); client.on('desks', m => { map = m ?? undefined; event({ t: 'desks', map: m && withLabels(m) }) })
+  client.on('ext-event', e => { if (e.ext === 'regency' && e.name === 'tree.changed') { old = true; void readLabels() } extDaemon.event(e); event({ t: 'ext-event', ...e }) }); client.on('object', e => { ext.objectEvent(e); event({ t: 'object', ...e }) })
   extDaemon.connected() // the object mirrors read tetherd at their first use: this connection is already up
 
   const layout = join(home, 'layout.json')
@@ -91,6 +112,13 @@ async function page(conn: WsConn, afar: boolean): Promise<void> {
   ipc.handle('tether:request', (_e, b) => {
     if (afar && NEVER.has(b.t) && !(b.t === 'attach' && b.observe)) return { t: 'error', id: 0, code: 'refused', message: refuse(b.t) }
     if (afar && COUNTED.has(b.t)) asked[b.t] = (asked[b.t] ?? 0) + 1
+    if (afar && b.t === 'desks-get') return request(b).then(r => {
+      const got = r as Reply & { desks?: object }
+      if (!got.desks) return r
+      map = got.desks
+      void readLabels()
+      return { ...got, desks: withLabels(map) }
+    })
     return request(b)
   })
   ipc.on('tether:notice', (_e, n) => { if (n.t === 'input') client.input(n.slotId, n.data) })

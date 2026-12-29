@@ -6,7 +6,8 @@
 //   - Nothing is ever marked on the pane of whoever spoke: only the channel's own pane gets a mark.
 // `MarkBoard` is pure and lives in ../mark-board.ts (tetherd holds the same rule for remote devices, daemon/marks.ts);
 // `createMarks` wires it to the daemon's `line` events and to the app's seal and emblem.
-// Memory: one small map per channel, at most MAX_HELD entries; reconciled once from the newest page of each open channel.
+// Memory: one small map per channel, at most MAX_HELD entries; reconciled once from the newest page of each open channel that may
+// hold something unseen, a pass of RECONCILE_MAX at a time, one channel after the other, until none is left.
 import type { AttentionHandle, Disposable, TetherUi } from '../../../app/renderer/ext-api.ts'
 import { isAfar } from '../../../app/renderer/afar.ts'
 import type { LineEvent, PollEvent, ReactionEvent } from '../daemon/fanout.ts'
@@ -20,12 +21,24 @@ import type { HistoryPage } from './view-model.ts'
 export { MAX_HELD, MarkBoard, SAID_MAX, classify, firstLineOf } from '../mark-board.ts'
 export type { ChannelMarks, FirstCall, Heard, Said } from '../mark-board.ts'
 
-/** Channels read once at start to know what came while the app was closed. */
-const RECONCILE_MAX = 30
+/** Channels read in one pass to know what came while the app was closed; the rest goes in the next passes. */
+export const RECONCILE_MAX = 30
+/** Between two passes: the app's other requests go in between. */
+const PASS_GAP_MS = 250
 const RECONCILE_PAGE = 50
 const SYNC_DELAY_MS = 250
 const START_RETRIES = 10
 const START_RETRY_MS = 500
+
+/** Nothing in it waits for the person, by the list alone: every line was seen and no poll asks her vote. (`lastAt` cannot say it: a reaction that asks her does not move it.) */
+export const nothingUnseen = (c: ChannelSummary): boolean => c.lastSeq !== undefined && c.lastSeq <= c.seenByUser && !c.owed
+
+/** The order they are read in: the ones that wait for her vote, the ones known to have something unseen, then the rest; the newest message first in each. */
+export function readOrder(list: readonly ChannelSummary[]): ChannelSummary[] {
+  const rank = (c: ChannelSummary): number => (c.owed ? 0 : c.lastSeq !== undefined && c.lastSeq > c.seenByUser ? 1 : 2)
+  const last = (c: ChannelSummary): string => c.lastAt ?? ''
+  return [...list].sort((a, b) => rank(a) - rank(b) || (last(a) < last(b) ? 1 : last(a) > last(b) ? -1 : 0))
+}
 
 // ---------- the effects ----------
 
@@ -70,7 +83,10 @@ export function createMarks(ui: TetherUi, deps: MarksDeps): Marks {
   const sent = new Map<string, number>()
   /** Channels whose asks were read at least once: the first read is the state of the world, not news. */
   const askSeen = new Set<string>()
+  /** Channels read, or tried, since the list was last asked: one that failed waits for the next sync, not for the next pass. */
+  const tried = new Set<string>()
   let syncTimer: ReturnType<typeof setTimeout> | undefined
+  let passTimer: ReturnType<typeof setTimeout> | undefined
   let syncing = false
   let again = false
   let disposed = false
@@ -151,6 +167,7 @@ export function createMarks(ui: TetherUi, deps: MarksDeps): Marks {
     } catch { /* the next sync tries again */ }
   }
 
+  /** The list again, then a pass over the channels it says may hold something unseen; what is left goes in passes of its own (`nextPass`). */
   const sync = async (): Promise<void> => {
     if (syncing) { again = true; return }
     syncing = true
@@ -168,16 +185,40 @@ export function createMarks(ui: TetherUi, deps: MarksDeps): Marks {
         const open = list.filter(c => !c.closed)
         // A channel that was closed or is gone has nothing to mark.
         for (const c of list) if (c.closed) { known.delete(c.id); board.forget(c.id); schedule(c.id) }
-        let n = 0
+        tried.clear()
         for (const c of open) {
-          if (known.has(c.id)) { if (board.baseline(c.id, c.seenByUser)) schedule(c.id); continue }
-          if (n++ >= RECONCILE_MAX) break
-          await reconcile(c)
-          if (disposed) return
+          if (!known.has(c.id)) {
+            if (!nothingUnseen(c)) continue
+            known.add(c.id)
+            askSeen.add(c.id)
+            sent.set(c.id, Math.max(sent.get(c.id) ?? 0, c.seenByUser))
+          }
+          if (board.baseline(c.id, c.seenByUser)) schedule(c.id)
         }
+        await pass(open)
+        if (disposed) return
         schedule() // the directory changed: the popover draws again
       } while (again)
     } finally { syncing = false }
+  }
+
+  /** One pass over the channels still to be read, one at a time; the rest is left to `nextPass`. */
+  const pass = async (open: readonly ChannelSummary[]): Promise<void> => {
+    const due = readOrder(open.filter(c => !known.has(c.id) && !tried.has(c.id)))
+    for (const c of due.slice(0, RECONCILE_MAX)) {
+      tried.add(c.id)
+      await reconcile(c)
+      if (disposed) return
+    }
+    if (due.length > RECONCILE_MAX) passTimer ??= setTimeout(() => { passTimer = undefined; void nextPass() }, PASS_GAP_MS)
+  }
+
+  /** The list is the one already held: nothing is asked again. A sync at work now ends with a pass of its own, which goes on from here. */
+  const nextPass = async (): Promise<void> => {
+    if (syncing || disposed) return
+    syncing = true
+    try { await pass(deps.list().filter(c => !c.closed)) } finally { syncing = false }
+    if (again && !disposed) void sync()
   }
 
   const syncSoon = (): void => {
@@ -214,7 +255,7 @@ export function createMarks(ui: TetherUi, deps: MarksDeps): Marks {
     ui.daemon.onEvent('channel', syncSoon),
     // A device loses its connection all the time, and what was said meanwhile with it: every channel is looked at again.
     ...(isAfar() && ui.daemon.onConnected ? [ui.daemon.onConnected(() => { known.clear(); syncSoon() })] : []),
-    { dispose: () => { disposed = true; startRetry.dispose(); if (syncTimer) clearTimeout(syncTimer); for (const h of seals.values()) h.resolve(); seals.clear(); listeners.clear(); askListeners.clear() } },
+    { dispose: () => { disposed = true; startRetry.dispose(); if (syncTimer) clearTimeout(syncTimer); if (passTimer) clearTimeout(passTimer); for (const h of seals.values()) h.resolve(); seals.clear(); listeners.clear(); askListeners.clear() } },
   ]
   void sync()
 

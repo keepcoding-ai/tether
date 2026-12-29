@@ -23,7 +23,7 @@ import { refusalText, type FileRefusal } from '../attachments.ts'
 import type { PersonInterrupted } from '../../for-agents/daemon/interrupt-act.ts'
 import { TO_PERSON, type ActVia, type Channels, type Outcome } from './fanout.ts'
 import { onlyRemoteUploads, parseSources } from './files.ts'
-import { allMarks, pendingOf } from './marks.ts'
+import { allMarks, owedOf, pendingOf } from './marks.ts'
 import { PAGE } from './store.ts'
 import { ROUND_FILTERS, ROUND_PAGE_MAX, type RoundFilter } from '../broadcast.ts'
 import { membersPage, pageArgsOf, type MemberFacts } from './members-page.ts'
@@ -58,6 +58,10 @@ export interface ChannelSummary {
   createdAt: string
   /** When its last message was said; before the first one, when it was made. Absent: the daemon does not say. */
   lastAt?: string
+  /** Only in `list`: the seq of its last line, when the store knows it without reading. Up to `seenByUser`, no line waits for the person. */
+  lastSeq?: number
+  /** Only in `list`: how many open polls wait for her vote. Absent: none, or the daemon does not say (it says nothing without `lastSeq`). */
+  owed?: number
   /** The channel belongs to a record of another extension (an effort). Never set by the daemon: the renderer marks it (renderer/embed.ts). */
   linked?: true
   /** The person's star (a favourite). Absent: none. */
@@ -337,7 +341,12 @@ export function registerChannelRequests(
   const handlers: Array<[string, (c: Channels, a: Record<string, unknown>, ctx: ExtRequestContext) => unknown | Promise<unknown>]> = [
     ['list', async (c, a) => {
       await c.store.fillLast()
-      return { channels: c.store.channels().filter((ch) => a.closed === true || !ch.closed).map(summary), moderator: { name: c.nameOf(USER) } }
+      // What the app needs to know which channels it must read for its marks, off the memory (renderer/marks.ts).
+      const waits = (ch: Channel): Pick<ChannelSummary, 'lastSeq' | 'owed'> => {
+        const lastSeq = c.store.knownLast(ch.id), owed = owedOf(ch).length
+        return { ...(lastSeq !== undefined ? { lastSeq } : {}), ...(owed > 0 ? { owed } : {}) }
+      }
+      return { channels: c.store.channels().filter((ch) => a.closed === true || !ch.closed).map((ch) => ({ ...summary(ch), ...waits(ch) })), moderator: { name: c.nameOf(USER) } }
     }],
 
     // `agents: true`: without the person, in the list, the pages and their total.

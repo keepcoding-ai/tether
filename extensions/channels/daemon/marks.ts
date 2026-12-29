@@ -21,7 +21,7 @@ export type MarksStore = Pick<ChannelStore, 'channels' | 'peekTail' | 'peek' | '
 export interface Pending { last: number; asks: Ask[]; polls: PollOwed[] }
 
 /** The open polls of the index that wait for her vote. No "seen" mark clears a poll. */
-function owedOf(ch: Channel): PollOwed[] {
+export function owedOf(ch: Channel): PollOwed[] {
   return ch.closed ? [] : Object.values(ch.polls ?? {})
     .filter((p) => isCalled(ch, p, USER) && !Object.hasOwn(p.votes, USER)).map((p) => ({ seq: p.seq, closesAt: p.closesAt }))
 }
