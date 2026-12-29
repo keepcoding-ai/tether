@@ -44,14 +44,14 @@ function answersOf(v: unknown): { choices: number[]; text?: string }[] | undefin
   return out
 }
 
-/** The arguments of a page of members: the extension's own filters, each of its shape. */
+/** The arguments of a page of members: the extension's own filters, each of its shape. The agents alone, as every screen asks them (extensions/channels/renderer/members-ask.ts). */
 function memberArgs(b: Record<string, unknown>): Record<string, unknown> | undefined {
   const { channel, cursor, limit, query, desks, states, last } = b
   if (!isId(channel)) return undefined
   const lists = { desks: desks === undefined ? undefined : texts(desks, 512), states: states === undefined ? undefined : texts(states, 8), last: last === undefined ? undefined : texts(last, 1024) }
   if ((desks !== undefined && !lists.desks) || (states !== undefined && !lists.states) || (last !== undefined && !lists.last)) return undefined
   if ((cursor !== undefined && !isText(cursor, 512)) || (limit !== undefined && int(limit, 1, 200) === undefined) || (query !== undefined && !isText(query, 128))) return undefined
-  return Object.fromEntries(Object.entries({ channel, cursor, limit, query, ...lists }).filter(([, v]) => v !== undefined))
+  return Object.fromEntries(Object.entries({ channel, agents: true, cursor, limit, query, ...lists }).filter(([, v]) => v !== undefined))
 }
 
 /** A refusal of the channels goes by its code, as in the lines of today. */

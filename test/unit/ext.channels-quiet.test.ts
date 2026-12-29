@@ -91,19 +91,19 @@ describe('quiet: the fan-out, the verb and the request over the real store', () 
     assert.ok(ch.store.get(obra)!.quiet)
   })
 
-  test('the person quiets and unquiets a channel of hers, from the app only; the summary carries quiet', async () => {
+  test('the person quiets and unquiets a channel of hers, from the app or from afar; the summary carries quiet', async () => {
     const handlers = new Map<string, (args: unknown, ctx: unknown) => Promise<any>>()
     const reqApi = { requests: { handle: (name: string, fn: any) => { handlers.set(name, fn); return { dispose: () => {} } } }, slots: { get: () => undefined }, delivery: { routeOf: () => 'inside' } }
     const disposables = registerChannelRequests(reqApi as never, Promise.resolve(ch))
     await assert.rejects(handlers.get('quiet')!({ channel: obra, on: false }, { client: 'app' }), (e: any) => e.code === 'not-owner')
     assert.ok((await ch.give(USER, obra, USER)).ok)
     assert.ok((await ch.quiet(USER, obra, false)).ok)
-    for (const client of ['cli', 'remote']) await assert.rejects(handlers.get('quiet')!({ channel: obra, on: true }, { client }), (e: any) => e.code === 'not-moderator', client)
+    for (const client of ['cli', 'test']) await assert.rejects(handlers.get('quiet')!({ channel: obra, on: true }, { client }), (e: any) => e.code === 'not-moderator', client)
     await assert.rejects(handlers.get('quiet')!({ channel: obra }, { client: 'app' }), (e: any) => e.code === 'bad-request')
     const r = await handlers.get('quiet')!({ channel: obra, on: true }, { client: 'app' })
     assert.equal(r.channel.quiet.by, USER)
     assert.equal(r.already, false)
-    assert.equal((await handlers.get('quiet')!({ channel: obra, on: false }, { client: 'app' })).channel.quiet, undefined)
+    assert.equal((await handlers.get('quiet')!({ channel: obra, on: false }, { client: 'remote' })).channel.quiet, undefined)
     disposables.forEach((d) => d.dispose())
   })
 })
