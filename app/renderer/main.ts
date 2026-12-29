@@ -159,6 +159,8 @@ import { faceAfar, SHELL_FACE, shellFace } from './afar-face.ts'
 import { offeredRows, offers } from './afar-offer.ts'
 import { byTouch, isNarrow, Narrow, type NarrowDesk } from './narrow.ts'
 import { chatWaiting, deskWaiting, type FunnelDesk, type FunnelHost, openChatsFunnel, openDesksFunnel, pickDeskInFunnel } from './phone-funnel.ts'
+import { openStopAgents, stopAgent, type StopHost } from './phone-stop.ts'
+import { offersStopNow, withStopRow } from './phone-stop-rules.ts'
 import { afarPins, windowPins } from './phone-pins.ts'
 import { PcActs } from './afar-acts.ts'
 import { seenName } from '../../src/remote/app-acts.ts'
@@ -1151,11 +1153,33 @@ function funnelHost(): FunnelHost {
     openAgent: id => { if (deskHolding(id)) revealPane(id, false); else peekPane(id) },
     openChannel: id => { openChannelLink(id) },
     visited: () => paneVisits.list(),
+    stopAgents: () => { openStopAgents(stopHost()) },
     watch: fn => {
       stripListeners.add(fn)
       const channels = channelEmbeds.onDidChange(fn)
       return { dispose: () => { stripListeners.delete(fn); channels.dispose() } }
     },
+  }
+}
+
+/** What "Parar agentes" of the phone (phone-stop.ts) reads and does. */
+function stopHost(): StopHost {
+  const funnel = funnelHost()
+  return {
+    funnel: {
+      ...funnel,
+      watch: fn => {
+        const house = funnel.watch(fn)
+        pauseListeners.add(fn)
+        return { dispose: () => { pauseListeners.delete(fn); house.dispose() } }
+      },
+    },
+    request: body => window.tether.request(body),
+    ask: spec => askDialog(spec),
+    toast: spec => { showToast(spec) },
+    pause: () => pauseBatch,
+    nameOf: id => { const s = slots.get(id); return s ? panelTitle(s) : 'Agente sem nome' },
+    busySince: id => Date.parse(slots.get(id)?.busySince ?? '') || undefined,
   }
 }
 
@@ -4745,6 +4769,8 @@ function startSuspendSweep(): void {
 }
 
 let pauseBatch: PauseBatch | null = null
+/** Who follows the pause while open (the phone's "Parar agentes"). */
+const pauseListeners = new Set<() => void>()
 
 /**
  * The pause is the tetherd's (it keeps it in pause.json across restarts): the window asks for it at each connection and follows its
@@ -4762,6 +4788,7 @@ function setPause(batch: PauseBatch | null): void {
   quickMenu?.onPauseChanged()
   paintPauseBand()
   for (const t of paneTabs.values()) t.refresh()
+  for (const fn of [...pauseListeners]) fn()
 }
 
 /** The band at the top of the window while a pause is on: what it holds, "Retomar" and "Ver quem parou". */
@@ -6257,8 +6284,11 @@ function padSubmenu(id: string): MenuItem | undefined {
 function slotGroupedEntries(slot: SlotState): MenuEntry[] {
   const r = slotMenuRows(slot)
   const pane = describePane(slot.slotId)
+  const stopNow: MenuEntry[] = offersStopNow(isNarrow(), slot)
+    ? [{ id: 'phone.stop-agent', icon: 'stop-circle', label: 'Parar agora', run: () => { void stopAgent(stopHost(), slot.slotId, panelTitle(slot)) } }]
+    : []
   return groupedTabMenu<MenuEntry>({
-    top: tidyRows(fromExtMenu(door.paneMenuTop(pane))),
+    top: [...stopNow, ...tidyRows(fromExtMenu(door.paneMenuTop(pane)))],
     identity: [r.rename, r.peek, r.move, ...r.restart, ...r.unread],
     core: {
       new: r.newPanel,
@@ -7853,12 +7883,13 @@ function appMenuEntries(ctx: CommandContext): MenuEntry[] {
       run: () => { void commands.run(r.command, 'menu') },
     }]
   }
-  return appMenuRows(menuRegistry.build(MenuId.App, ctx), id => commands.get(id)?.title).flatMap((r): MenuEntry[] => {
+  const rows = appMenuRows(menuRegistry.build(MenuId.App, ctx), id => commands.get(id)?.title).flatMap((r): MenuEntry[] => {
     if (r === 'sep') return [SEP]
     if ('heading' in r) return [r]
     if ('submenu' in r) return [{ icon: (r.icon ?? '') as IconName, label: r.label, data: { submenu: r.submenu }, children: r.children.flatMap(row), run: () => {} }]
     return row(r)
   })
+  return withStopRow<MenuEntry>(rows, isNarrow(), e => e === SEP, () => ({ id: 'phone.stop-agents', icon: 'stop-circle', label: 'Parar agentes…', run: () => { openStopAgents(stopHost()) } }))
 }
 
 function setupMenu(): void {

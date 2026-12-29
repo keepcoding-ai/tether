@@ -1,0 +1,194 @@
+// Stopping agents from the phone (phone-stop.ts), pure: who is listed, what each answer of the house is told as, how "Parar
+// todos" is asked for and how far it got. No text here says that somebody stopped unless the house said so AND the turn is over.
+import type { PauseBatch, PauseEntry } from '../../src/daemon/pause.ts'
+import type { Reply } from '../../src/daemon/protocol.ts'
+import type { PersonInterrupted } from '../../extensions/for-agents/daemon/interrupt-act.ts'
+import type { RequestBody } from '../shared/api.ts'
+import type { DialogSpec } from '../shared/dialog.ts'
+import { canResume, entryLabel, hasBatch } from './pause-rules.ts'
+import { type AgentFacts, chatItems, type ChatItem, type FunnelFacet, type FunnelLabel } from './phone-funnel-rules.ts'
+
+export type Ask = (body: RequestBody) => Promise<Reply>
+
+// ---------- where it is offered: the narrow window only ----------
+
+/** The rows with `row` closing their first block; the same array in a wide window. */
+export function withStopRow<E>(rows: E[], narrow: boolean, isSep: (e: E) => boolean, row: () => E): E[] {
+  if (!narrow) return rows
+  const at = rows.findIndex(isSep)
+  return at < 0 ? [...rows, row()] : [...rows.slice(0, at), row(), ...rows.slice(at)]
+}
+
+/** Whether the "⋯" of this slot's tab has "Parar agora". */
+export const offersStopNow = (narrow: boolean, slot: { kind: string; turn?: string | undefined }): boolean =>
+  narrow && slot.kind !== 'shell' && slot.turn === 'busy'
+
+// ---------- the list ----------
+
+/** The agents mid-turn; one whose process ended has nothing to stop. */
+export const busyAgents = <T extends Pick<AgentFacts, 'busy' | 'exited'>>(agents: readonly T[]): T[] => agents.filter(a => a.busy === true && !a.exited)
+
+const LABEL = 'label'
+/** The block of who wears no label: without it they would be reached only by the search. */
+const NO_LABEL = '-'
+
+export const stopFacets = (labels: readonly FunnelLabel[]): FunnelFacet[] =>
+  [{ id: LABEL, title: 'Assunto', options: [...labels.map(l => ({ id: l.id, label: l.name, color: l.color })), { id: NO_LABEL, label: 'Sem assunto' }] }]
+
+/**
+ * The agents at work as the funnel's items. `order` is kept by the caller while the drawer is open and filled here: a tap stops at
+ * once, so a row never changes place with another because somebody was used meanwhile; who starts later goes to the end.
+ */
+export function stopItems(agents: readonly AgentFacts[], labels: readonly FunnelLabel[], visited: readonly string[], now: number, order: Map<string, number>, going: ReadonlySet<string>): ChatItem[] {
+  const items = chatItems(busyAgents(agents), [], labels, visited, now).map((x): ChatItem => {
+    const worn = x.tags[LABEL] ?? []
+    // Here nobody is hidden for sleeping or for having no known use: all of them are at work.
+    return { id: x.id, kind: x.kind, ref: x.ref, name: x.name, sub: going.has(x.ref) ? 'Parando…' : x.sub, count: 0, tags: { [LABEL]: worn.length > 0 ? worn : [NO_LABEL] } }
+  })
+  for (const x of items) if (!order.has(x.id)) order.set(x.id, order.size)
+  return items.sort((a, b) => order.get(a.id)! - order.get(b.id)!)
+}
+
+export const NOBODY_BUSY = 'Ninguém está trabalhando agora.'
+export const stopAllLabel = (n: number): string => (n === 1 ? 'Parar o único que está trabalhando' : `Parar todos os ${n}`)
+
+// ---------- one agent ----------
+
+/** What the person is told; `end`: with "Encerrar" beside it. */
+export interface Said { text: string; end?: true }
+
+export function interruptSaid(name: string, r: PersonInterrupted | undefined): Said {
+  switch (r?.state) {
+    case 'stopped': return { text: `${name} parou.` }
+    case 'not-busy': return { text: `${name} já estava parado.` }
+    case 'sent': return { text: `Pedi a ${name} que parasse, mas ainda não vi parar.`, end: true }
+    case 'refused':
+      return r.reason === 'with-user'
+        ? { text: `${name} não parou: alguém está digitando nele no computador.` }
+        : { text: `Não dá para interromper ${name} daqui.`, end: true }
+    default: return { text: `O computador não disse se ${name} parou.` }
+  }
+}
+
+const LOST = 'O computador não respondeu.'
+
+/** Interrupts one agent; whatever happens there is something to say. */
+export async function interruptAgent(ask: Ask, id: string, name: string): Promise<Said> {
+  try {
+    const r = await ask({ t: 'ext-request', ext: 'for-agents', name: 'direct.interrupt', args: { slot: id } })
+    return r.t === 'error' ? { text: `${name}: ${r.message}` } : interruptSaid(name, (r as { result?: PersonInterrupted }).result)
+  } catch { return { text: `${LOST} Não sei se ${name} parou.` } }
+}
+
+/** Ends the agent's process; the conversation stays. */
+export async function endAgent(ask: Ask, id: string, name: string): Promise<Said> {
+  try {
+    const r = await ask({ t: 'stop', slotId: id })
+    return { text: r.t === 'error' ? `${name} não foi encerrado: ${r.message}` : `Pedi para encerrar ${name}. A conversa fica.` }
+  } catch { return { text: `${LOST} Não sei se ${name} foi encerrado.` } }
+}
+
+// ---------- all of them ----------
+
+export function stopAllDialog(n: number): DialogSpec {
+  return {
+    situation: 'phone-stop-all', tone: 'danger', icon: 'stop-circle',
+    title: n === 1 ? 'Parar o agente que está trabalhando?' : `Parar os ${n} agentes que estão trabalhando?`,
+    choices: [
+      { id: 'now', icon: 'stop-circle', label: 'Parar agora', consequence: 'Interrompe cada um no meio do que faz. As conversas ficam, e dá para retomar.', tone: 'destructive' },
+      { id: 'gently', icon: 'pause-circle', label: 'Pedir que parem', consequence: 'Cada um termina o passo e deixa uma nota. Quem não parar em 5 minutos é interrompido.', tone: 'neutral' },
+    ],
+    cancelLabel: 'Cancelar',
+  }
+}
+
+/** The pause's shortest useful deadline: its own tick interrupts who is still working. */
+const NOW_DEADLINE_MS = 1000
+
+/** `softened`: asked to stop now, the house only took the request with its own deadline. `already`: a pause holds them all. */
+export type Started = { state: 'sent'; softened: boolean } | { state: 'already' } | { state: 'failed'; text: string }
+
+export async function startStop(ask: Ask, now: boolean): Promise<Started> {
+  try {
+    let r = await ask(now ? { t: 'pause-start', deadlineMs: NOW_DEADLINE_MS } : { t: 'pause-start' })
+    const softened = now && r.t === 'error' && (r.code as string) === 'not-implemented' // the portal's code, not tetherd's
+    if (softened) r = await ask({ t: 'pause-start' })
+    if (r.t !== 'error') return { state: 'sent', softened }
+    return r.code === 'pause-active' ? { state: 'already' } : { state: 'failed', text: r.message }
+  } catch { return { state: 'failed', text: `${LOST} Não sei se o pedido chegou.` } }
+}
+
+// ---------- how far it got ----------
+
+/** How many of who did not stop are shown, and how many "Mostrar mais" adds. */
+export const LATE_STEP = 10
+const STOPPED_SHOWN = 5
+
+export const REQUEST_SENT = 'Pedido enviado, esperando o computador…'
+export const SOFTENED = 'O computador só aceitou o pedido com prazo: quem não parar em 5 minutos é interrompido.'
+
+export interface LateRow { id: string; name: string; why: string }
+export interface StopProgress {
+  /** "X de N pararam", or what there is to say in its place. */
+  title: string
+  note?: string
+  late: LateRow[]
+  /** How many more did not stop. */
+  more: number
+  lateCount: number
+  stoppedCount: number
+  /** The last ones that stopped, the newest first. */
+  stopped: string[]
+  resume: boolean
+}
+
+export interface ProgressFacts {
+  batch: PauseBatch | null
+  /** The request went, and the batch it makes was not told yet. */
+  waiting: boolean
+  /** Of this batch: Started.softened. */
+  softened: boolean
+  /** Who is mid-turn, by slot, with the time the turn began (epoch ms; absent: not known). */
+  busy: ReadonlyMap<string, { name: string; since?: number }>
+  nameOf(id: string): string
+  going: ReadonlySet<string>
+  now: number
+  limit: number
+}
+
+const OUT = new Set<PauseEntry['state']>(['removed', 'resumed', 'resume-skipped'])
+const saysStopped = (e: PauseEntry): boolean => e.state === 'stopped' || e.state === 'stopped-silent'
+
+/** Said stopped, and mid-turn. Who says it is done says so inside its last turn, which still has to end: that is not going back to work. */
+function busyAgain(e: PauseEntry, since: number | undefined): string {
+  return e.state === 'stopped' && since !== undefined && since <= Date.parse(e.since) ? 'Terminando a resposta' : 'Voltou a trabalhar'
+}
+
+export function stopProgress(f: ProgressFacts): StopProgress {
+  const none: StopProgress = { title: '', late: [], more: 0, lateCount: 0, stoppedCount: 0, stopped: [], resume: false }
+  if (f.waiting) return { ...none, title: REQUEST_SENT }
+  const { batch } = f
+  if (!hasBatch(batch)) return { ...none, title: 'Nenhuma parada em andamento.' }
+  const late: LateRow[] = []
+  const stopped: PauseEntry[] = []
+  const known = new Set<string>()
+  const add = (id: string, name: string, why: string): void => { late.push({ id, name, why: f.going.has(id) ? 'Parando…' : why }) }
+  for (const e of batch.entries) {
+    known.add(e.slotId)
+    if (OUT.has(e.state)) continue
+    const busy = f.busy.get(e.slotId)
+    if (saysStopped(e) && !busy) stopped.push(e)
+    else add(e.slotId, f.nameOf(e.slotId), saysStopped(e) ? busyAgain(e, busy!.since) : entryLabel(e, f.now))
+  }
+  // A pause of everybody holds who has no entry too, and it has not stopped them.
+  if (batch.scope === 'all') for (const [id, b] of f.busy) if (!known.has(id)) add(id, b.name, 'Ainda trabalhando')
+  const total = stopped.length + late.length
+  return {
+    title: batch.state === 'resuming' ? 'Retomando os agentes…' : total === 0 ? 'Ninguém na parada.' : total === 1 ? `${stopped.length} de 1 parou` : `${stopped.length} de ${total} pararam`,
+    ...(f.softened && late.length > 0 ? { note: SOFTENED } : {}),
+    late: late.slice(0, f.limit), more: Math.max(0, late.length - f.limit), lateCount: late.length,
+    stoppedCount: stopped.length,
+    stopped: stopped.sort((a, b) => Date.parse(b.since) - Date.parse(a.since)).slice(0, STOPPED_SHOWN).map(e => f.nameOf(e.slotId)),
+    resume: canResume(batch),
+  }
+}
