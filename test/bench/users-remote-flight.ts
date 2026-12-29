@@ -462,6 +462,62 @@ async function phoneSteps({ channel, slot }: Room): Promise<void> {
     need(await card.locator('footer button').count() === 1 && await card.locator('.uc-edit, input, textarea').count() === 0, 'there is a way to edit')
   }
 
+  /** Leaves the open room by the way back and opens another, until `there` is drawn. */
+  const openRoom = async (room: string, there: Locator): Promise<void> => {
+    await page.click('.bl-back')
+    // The page's own step back in the history is over before another room is opened.
+    await page.waitForFunction(() => (history.state as { bolso?: string } | null)?.bolso !== 'detail')
+    await page.click(`.bl-row[data-key="room:${room}"]`)
+    await there.waitFor()
+  }
+  /** The header's line of the count and the owner, and what a finger gets of the owner and of the buttons around. */
+  const headOf = () => eventually(() => pane.locator('.ch-sub').evaluate(sub => {
+    const owner = sub.querySelector<HTMLElement>(':scope > .ch-ident-link')
+    if (!sub.isConnected || !owner) return undefined
+    const counted = sub.querySelector<HTMLElement>(':scope > .ch-sub-count')
+    const label = [...sub.childNodes].find(n => n.nodeType === Node.TEXT_NODE && n.textContent!.includes('dono:'))
+    const line = sub.getBoundingClientRect()
+    const hits = (x: number, y: number, of: Element): boolean => { const at = document.elementFromPoint(x, y); return at !== null && of.contains(at) }
+    const inLine = (r: DOMRect): boolean => r.width > 1 && r.left >= line.left - 0.5 && r.right <= line.right + 0.5 && r.right <= window.innerWidth
+    /** Words of the line are not a button: none may lie on them. */
+    const free = (r: DOMRect): boolean => { const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return at !== null && !at.closest('button') }
+    const piece = (selector: string): boolean | undefined => {
+      const e = owner.querySelector(selector)
+      if (!e) return undefined
+      const r = e.getBoundingClientRect()
+      return inLine(r) && hits(r.left + r.width / 2, r.top + r.height / 2, owner)
+    }
+    let said = false
+    if (label) {
+      const range = document.createRange()
+      range.selectNodeContents(label)
+      const r = range.getBoundingClientRect()
+      said = inLine(r) && free(r)
+    }
+    const name = owner.querySelector<HTMLElement>('.ch-oname')!
+    const r = owner.getBoundingClientRect()
+    const c = counted?.getBoundingClientRect()
+    const dropped = sub.classList.contains('no-count')
+    // The head's height as it is and as it would be the other way, in the same reading.
+    const head = sub.closest('.ch-head')!
+    const tall = head.getBoundingClientRect().height
+    sub.classList.toggle('no-count')
+    const other = head.getBoundingClientRect().height
+    sub.classList.toggle('no-count')
+    const near = [...document.querySelectorAll<HTMLElement>('.bl-dh button, .ch-head button')]
+      .filter(b => b !== owner && b.getBoundingClientRect().width > 0 && b.checkVisibility({ visibilityProperty: true }))
+    return {
+      dropped, tall, other,
+      count: counted && c ? { seen: inLine(c) && counted.checkVisibility({ visibilityProperty: true }), free: free(c) } : undefined,
+      said, circle: piece('.ch-round'), icon: piece('.ch-em[data-engine]:not(.ch-round)'), square: piece(':is(.aid-letter, .ch-emblem):not(.ch-round)'),
+      name: { cut: name.scrollWidth > name.clientWidth, ellipsis: getComputedStyle(name).textOverflow === 'ellipsis' },
+      // The identity's side margins are given back: what takes room of the line is its margin box.
+      within: r.left >= 0 && r.right + parseFloat(getComputedStyle(owner).marginRight) <= line.right + 0.5 && [...owner.children].every(e => e.getBoundingClientRect().right <= line.right + 0.5),
+      height: r.height, hit: [r.top + 2, r.top + r.height / 2, r.bottom - 2].every(y => hits(r.left + r.width / 2, y, owner)),
+      near: near.map(b => { const n = b.getBoundingClientRect(); return { is: b.className, hit: hits(n.left + n.width / 2, n.top + n.height / 2, b) } }),
+    }
+  }), 5_000, 'the header stays on the page to be measured')
+
   await page.click(`.bl-row[data-key="room:${channel}"]`)
   await pane.waitFor()
 
@@ -507,45 +563,61 @@ async function phoneSteps({ channel, slot }: Room): Promise<void> {
     return sub
   })
 
-  await step('2b. the owner in the header answers in 44 px over no neighbour, and opens her card by the circle and by the name', 'cabecalho', async () => {
+  await step('2b. the owner in the header stays whole at 390 and 360, with the count or without it, answers in 44 px and opens her card', 'cabecalho', async () => {
     await formed('the owner', ownerIdent, 'Você', FORM.person)
-    await both('cabecalho', async width => {
-      const got = await eventually(() => ownerIdent.evaluate(owner => {
-        if (!owner.isConnected) return undefined
-        const hits = (x: number, y: number, of: Element): boolean => { const at = document.elementFromPoint(x, y); return at !== null && of.contains(at) }
-        const r = owner.getBoundingClientRect()
-        const near = [...document.querySelectorAll<HTMLElement>('.bl-dh button, .ch-head button')]
-          .filter(b => b !== owner && b.getBoundingClientRect().width > 0 && b.checkVisibility({ visibilityProperty: true }))
-        // On a phone the count is words of the line, not a button: no button may lie on them.
-        const words = [...owner.parentElement!.childNodes].find(n => n.nodeType === Node.TEXT_NODE && /membro/.test(n.textContent!))
-        let count: { seen: boolean; free: boolean } | undefined
-        if (words) {
-          const range = document.createRange()
-          range.setStart(words, 0)
-          range.setEnd(words, /membros?/.exec(words.textContent!)!.index + 'membro'.length)
-          const c = range.getBoundingClientRect()
-          const at = document.elementFromPoint(c.left + c.width / 2, c.top + c.height / 2)
-          count = { seen: c.width > 0 && c.left >= 0 && c.right <= window.innerWidth && owner.parentElement!.checkVisibility({ visibilityProperty: true }), free: at !== null && !at.closest('button') }
-        }
-        return {
-          count, height: r.height, left: r.left, right: r.right,
-          hit: [r.top + 2, r.top + r.height / 2, r.bottom - 2].every(y => hits(r.left + r.width / 2, y, owner)),
-          near: near.map(b => { const n = b.getBoundingClientRect(); return { is: b.className, hit: hits(n.left + n.width / 2, n.top + n.height / 2, b) } }),
-        }
-      }), 5_000, 'the header stays on the page to be measured')
-      const told = `${width}: ${JSON.stringify(got)}`
-      need(got.height >= 43.5 && got.hit && got.left >= 0 && got.right <= width, `the owner's target, ${told}`)
-      need(['bl-back', 'ch-act'].every(c => got.near.some(b => b.is.split(' ').includes(c))), `the way back and the buttons of the header were not looked at, ${told}`)
-      need(got.near.every(b => b.hit), `a neighbour of the owner is covered, ${told}`)
-      need(!got.count || (got.count.seen && got.count.free), `the count of the members is out of sight or under a button, ${told}`)
-    })
-    for (const on of ['circle', 'name'] as const) {
-      await tap(ownerIdent, on)
-      await hers()
-      await shut('button')
-    }
-    return 'her card from the header, by both halves'
+    const dropped = new Map<number, boolean>()
+    try {
+      // Twice each width: what the line gives up depends on the width alone, not on what it showed before.
+      for (const [turn, width] of [390, 360, 390, 360].entries()) {
+        await size(width)
+        await sleep(300)
+        if (turn < 2) await photo(`cabecalho-${width}`)
+        const got = await headOf()
+        const told = `${width}, turn ${turn + 1}: ${JSON.stringify(got)}`
+        need(got.count, `the count is not in the line, ${told}`)
+        need(got.dropped === (dropped.get(width) ?? got.dropped), `the count comes and goes at one width, ${told}`)
+        dropped.set(width, got.dropped)
+        need(got.tall === got.other, `the head's height changes with the count, ${told}`)
+        if (got.dropped) need(!got.name.cut && got.within, `without the count the owner is not whole, ${told}`)
+        else need(got.count.seen && got.count.free, `the count of the members is out of sight or under a button, ${told}`)
+        need(got.circle && got.said && got.within, `the circle or "dono:" is out of sight, ${told}`)
+        need(got.height >= 43.5 && got.hit, `the owner's target, ${told}`)
+        need(['bl-back', 'ch-act'].every(c => got.near.some(b => b.is.split(' ').includes(c))), `the way back and the buttons of the header were not looked at, ${told}`)
+        need(got.near.every(b => b.hit), `a neighbour of the owner is covered, ${told}`)
+        await tap(ownerIdent, turn === 0 || turn === 3 ? 'circle' : 'name')
+        await hers()
+        await shut('button')
+      }
+    } finally { await size(390) }
+    return [...dropped].map(([width, gone]) => `at ${width} the count ${gone ? 'gives way' : 'stays'}`).join(', ')
   })
+
+  await step('2c. at 360, an agent that owns a room keeps its icon and square, and only its long name is cut', 'dono-agente', async () => {
+    const [name, long] = ['voo-do-dono', 'Agente de nome muito comprido que revisa a casa']
+    // A second parked agent and a room of the soul given to it: the room of the other steps is not touched.
+    const owner = (await client!.request({ t: 'create', kind: 'soul', cwd: run, name: long, start: true })).slot!.slotId
+    await act('channels.create', { name })
+    await act('channels.give', { canal: name, to: owner })
+    const id = ((await ext('list', {}, 'channels')).channels as Json[]).find(c => c.name === name)!.id as string
+    try {
+      await openRoom(id, ownerIdent.locator('.ch-oname', { hasText: long }))
+      // The engine comes with the house's tree, which may be a notice behind.
+      await ownerIdent.locator('.ch-em[data-engine]').waitFor({ timeout: 15_000 })
+      await formed('the owner', ownerIdent, long, FORM.agent)
+      await size(360)
+      await sleep(300)
+      await photo('dono-agente-comprido-360')
+      const got = await headOf()
+      const told = JSON.stringify(got)
+      need(got.icon && got.square && got.said, `the icon, the square or "dono:" is out of sight: ${told}`)
+      need(got.dropped && got.name.cut && got.name.ellipsis, `the long name is not the thing cut: ${told}`)
+      need(got.within, `something goes past the line: ${told}`)
+    } finally {
+      await size(390)
+      await openRoom(channel, said(SAID.agent))
+    }
+    return `"${long}" cut with an ellipsis, its icon and square whole`
+  }, 120_000)
 
   await step('3a. the name of the soul in a speech opens its card; HTML in the bio is text; the box scrolls inside', 'cartao-alma', async () => {
     await tap(said(SAID.soul), 'name')
@@ -609,13 +681,6 @@ async function phoneSteps({ channel, slot }: Room): Promise<void> {
     await act('channels.create', { name })
     const id = ((await ext('list', {}, 'channels')).channels as Json[]).find(c => c.name === name)!.id as string
     await ext('say', { channel: id, text: asked }, 'channels')
-    const open = async (room: string, there: Locator): Promise<void> => {
-      await page.click('.bl-back')
-      // The page's own step back in the history is over before another room is opened.
-      await page.waitForFunction(() => (history.state as { bolso?: string } | null)?.bolso !== 'detail')
-      await page.click(`.bl-row[data-key="room:${room}"]`)
-      await there.waitFor()
-    }
     const wait = pane.locator(`.ch-msgs > .ch-wait[data-agent="${being.id}"]`)
     const doing = (text: string | null): Promise<void> => act('channels.doing', { canal: name, text })
     /** From the soul saying it to the phone showing it: the house's notice, then the page read again. */
@@ -630,7 +695,7 @@ async function phoneSteps({ channel, slot }: Room): Promise<void> {
     type Watch = { both: number; stop(): void }
     try {
       await membersBox(false)
-      await open(id, speech(asked))
+      await openRoom(id, speech(asked))
       // At every change and every frame: while a speech of the soul is waited for, none of its speeches is newer than the wait.
       await pane.locator('.ch-msgs').evaluate((m, member) => {
         const newest = (): number => Math.max(0, ...[...m.querySelectorAll<HTMLElement>(':scope > .ch-msg:not(.ch-me)')].map(e => Number(e.dataset.seq)))
@@ -675,7 +740,7 @@ async function phoneSteps({ channel, slot }: Room): Promise<void> {
       return `shown ${took} ms after the soul said it; the speech at ${spoke} px, the wait at ${waited} px`
     } finally {
       await doing(null)
-      await open(channel, said(SAID.agent))
+      await openRoom(channel, said(SAID.agent))
     }
   }, 120_000)
 
