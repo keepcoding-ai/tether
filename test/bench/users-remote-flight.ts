@@ -603,6 +603,82 @@ async function phoneSteps({ channel, slot }: Room): Promise<void> {
     return 'no card, the Direto of the agent from both places'
   })
 
+  await step('3d. what the soul is doing is its next speech, waiting for the text: it speaks in that place, or gives up without a mark', 'pensando', async () => {
+    const [name, asked, thought, answer] = ['voo-do-pensamento', 'O que eu tenho na quarta?', 'Olhando a agenda de quarta', 'Quarta: dentista às 9h.']
+    // A room of its own, so the one of the other steps is left as it was. She speaks last: what waits under it has a header.
+    await act('channels.create', { name })
+    const id = ((await ext('list', {}, 'channels')).channels as Json[]).find(c => c.name === name)!.id as string
+    await ext('say', { channel: id, text: asked }, 'channels')
+    const open = async (room: string, there: Locator): Promise<void> => {
+      await page.click('.bl-back')
+      // The page's own step back in the history is over before another room is opened.
+      await page.waitForFunction(() => (history.state as { bolso?: string } | null)?.bolso !== 'detail')
+      await page.click(`.bl-row[data-key="room:${room}"]`)
+      await there.waitFor()
+    }
+    const wait = pane.locator(`.ch-msgs > .ch-wait[data-agent="${being.id}"]`)
+    const doing = (text: string | null): Promise<void> => act('channels.doing', { canal: name, text })
+    /** From the soul saying it to the phone showing it: the house's notice, then the page read again. */
+    const think = async (text: string): Promise<number> => {
+      const from = Date.now()
+      await doing(text)
+      await wait.locator('.ch-wait-text', { hasText: text }).waitFor({ timeout: 15_000 })
+      return Date.now() - from
+    }
+    /** How far under the top of the conversation the last of `rows` starts. */
+    const top = (rows: string): Promise<number> => pane.locator('.ch-msgs').evaluate((m, rows) => [...m.querySelectorAll(rows)].at(-1)!.getBoundingClientRect().top - m.getBoundingClientRect().top, rows)
+    type Watch = { both: number; stop(): void }
+    try {
+      await membersBox(false)
+      await open(id, speech(asked))
+      // At every change and every frame: while a speech of the soul is waited for, none of its speeches is newer than the wait.
+      await pane.locator('.ch-msgs').evaluate((m, member) => {
+        const newest = (): number => Math.max(0, ...[...m.querySelectorAll<HTMLElement>(':scope > .ch-msg:not(.ch-me)')].map(e => Number(e.dataset.seq)))
+        let since: number | undefined, on = true
+        const watch: Watch = { both: 0, stop: () => { on = false; seen.disconnect() } }
+        const look = (): void => {
+          const waits = [...m.querySelectorAll<HTMLElement>(':scope > .ch-wait')].filter(e => e.dataset.agent === member).length
+          if (waits === 0) { since = undefined; return }
+          since ??= newest()
+          if (waits > 1 || newest() > since) watch.both++
+        }
+        const seen = new MutationObserver(look)
+        seen.observe(m, { childList: true, subtree: true, characterData: true })
+        const frame = (): void => { if (on) { look(); requestAnimationFrame(frame) } }
+        frame()
+        ;(window as unknown as { __waits: Watch }).__waits = watch
+      }, being.id)
+
+      const took = await think(thought)
+      await formed('the waiting speech', wait.locator(':scope > .ch-who > .ch-ident'), SOUL.name, FORM.soul)
+      need(await pane.locator('.ch-wait.ch-msg, .ch-wait[data-seq], .ch-wait .ch-msg, .ch-wait [data-seq]').count() === 0, 'the waiting speech passes for a speech')
+      need(await speech(thought).count() === 0, 'what is being done became a speech')
+      await photo('pensando')
+      const waited = await top(':scope > .ch-wait')
+
+      await act('channels.say', { canal: name, text: answer })
+      await speech(answer).waitFor({ timeout: 15_000 })
+      need(await wait.count() === 0, 'the wait stays after the speech')
+      await photo('pensando-fala')
+      const spoke = await top(':scope > .ch-msg')
+      need(Math.abs(spoke - waited) <= 1, `the speech is not born where the wait was: ${waited} and ${spoke}`)
+
+      const drawn = await pane.locator('.ch-msg').count()
+      await think('Procurando o endereço')
+      await doing(null)
+      await wait.waitFor({ state: 'detached', timeout: 15_000 })
+      need(await pane.locator('.ch-msg').count() === drawn, `the soul gave up: ${drawn} speeches before, ${await pane.locator('.ch-msg').count()} after`)
+      await photo('pensando-desistiu')
+
+      const both = await page.evaluate(() => { const w = (window as unknown as { __waits: Watch }).__waits; w.stop(); return w.both })
+      need(both === 0, `a wait and the new speech of the soul together: ${both} time(s)`)
+      return `shown ${took} ms after the soul said it; the speech at ${spoke} px, the wait at ${waited} px`
+    } finally {
+      await doing(null)
+      await open(channel, said(SAID.agent))
+    }
+  }, 120_000)
+
   await step('4. the card of the person opens by the circle and by the name, with no "Editar", and leaves with the room by the way back', 'cartao-pessoa', async () => {
     await membersBox(true)
     await tap(herIdent, 'name')
