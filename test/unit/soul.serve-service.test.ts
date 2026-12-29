@@ -176,6 +176,10 @@ test('a permission: only the card that waits is answered, a refusal is hers, and
   const plan = { runState: 'running', pendingPermission: { callId: 'c1', toolName: 'ExitPlanMode', input: { plan: '1. do' } } }
   await k.publish(id, status(plan))
   await until('the plan', () => 'card' in k.view().card)
+  const modes = k.calls('session/setPermissionMode').length
+  assert.deepEqual(await k.ask('chat.answer', { id: 'c1', choice: 'session' }, 2, 'remote'), { ok: false, reason: 'at-pc', message: 'Isso só se libera no computador.' })
+  assert.deepEqual(await k.ask('chat.send', { text: ' /permissions' }, 2, 'remote'), { ok: false, reason: 'command-at-pc', message: 'Comando só se manda pelo computador.' })
+  assert.equal(k.calls('session/setPermissionMode').length, modes, 'from afar the mode stays')
   assert.deepEqual(await k.ask('chat.answer', { id: 'c1', choice: 'session' }), { ok: true })
   assert.equal(k.calls('session/setPermissionMode').at(-1).params.mode, 'acceptEdits')
   await until('the mode', () => k.view().controls[2]!.value === 'acceptEdits')

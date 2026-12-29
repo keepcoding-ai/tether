@@ -173,9 +173,10 @@ export const soulConductor: Conductor = {
   },
 
   /** `1` or `2` with no Enter. `always` does not exist: the error, and nothing is typed. */
-  async answer(ctx: ConductorContext, choice: string): Promise<Proven<void>> {
+  async answer(ctx: ConductorContext, choice: string, still?: (seen: Detected) => boolean): Promise<Proven<void>> {
     const seen = await seeScreen(ctx)
     if (!hasCard(seen)) throw new ConductError('no-request', 'não há pedido na tela desta guia')
+    if (still && !still({ state: seen.kind, card: seen.card })) throw new ConductError('changed', 'a tela mudou antes da resposta; nada foi digitado')
     const digit = digitFor(seen, choice)
     await ctx.write([{ data: digit }])
     return { value: undefined, proven: seen.kind === 'permission' }

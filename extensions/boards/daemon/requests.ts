@@ -78,7 +78,8 @@ export function registerBoardRequests(api: Pick<TetherDaemon, 'requests'>, ready
     const c = await ready
     try {
       const out = await fn(c, args ?? {}, rctx)
-      const id = TOUCHING.has(name) ? (args as { id?: unknown } | null | undefined)?.id : undefined
+      // Watching from afar is a screen away that shows the board: it does not change which one the verbs mean here.
+      const id = TOUCHING.has(name) && !(name === 'watch' && rctx.client === 'remote') ? (args as { id?: unknown } | null | undefined)?.id : undefined
       if (typeof id === 'string') c.focus?.touch(id)
       return out
     } catch (e) {

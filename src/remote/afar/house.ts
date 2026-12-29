@@ -7,7 +7,7 @@ import type { AskAction, AskField, AskWireItem } from '../../../app/shared/ask-r
 import { paneShows, type PaneShows } from '../../../app/shared/pane-shows.ts'
 import type { ProcAuthor } from '../../daemon/procs.ts'
 import type { DeskMap, DeskMapFrame, DeskMapPane, ObjectKind, SlotState } from '../../daemon/protocol.ts'
-import { arr, declaredType, folderLabel, ID_RE, int, iso, oneOf, opt, rec, said } from '../clean.ts'
+import { arr, declaredType, folderLabel, ID_RE, int, iso, oneOf, opt, rec, said, shownText } from '../clean.ts'
 import type { EvtLine, OpRule } from '../scopes.ts'
 import { all, device, never, op, pageOf, pending, type Asks } from './kinds.ts'
 
@@ -56,7 +56,8 @@ export const HOUSE_LINES = {
   'house.unseen': { scope: 'attention', presence: 'unlocked', mutates: true, gesture: true, body: ['slotId', 'off'], pipe: ['unseen'] },
   // What an agent tells or asks the person, and her answer: a word to that agent, as a speech is.
   'house.asks': { scope: 'attention', presence: 'unlocked', mutates: false, gesture: false, body: ['after'], pipe: ['ext-request'] },
-  'house.ask-answer': { scope: 'attention', presence: 'unlocked', mutates: true, gesture: true, body: ['id', 'outcome', 'optionId', 'actionId', 'values', 'text'], pipe: ['ext-request'] },
+  // An answer to an agent is what `direct:write` is for.
+  'house.ask-answer': { scope: 'attention', also: 'direct:write', presence: 'unlocked', mutates: true, gesture: true, body: ['id', 'outcome', 'optionId', 'actionId', 'values', 'text'], pipe: ['ext-request'] },
   'house.procs': { scope: 'manage:procs', presence: 'unlocked', mutates: false, gesture: false, body: ['after'], pipe: ['proc-list'] },
   // The catalog of labels: the panes already say which ones they wear, by id. It is in the tree the app publishes (`regency.tree`).
   'house.labels': { scope: 'regency:read', presence: 'unlocked', mutates: false, gesture: false, body: [], pipe: ['ext-request'] },
@@ -343,27 +344,29 @@ export type HouseAsk = AskWireItem
 /** What becomes of an item from afar. Not `expired`: the clock of a notice is the PC's card's, and a phone in a pocket ends nothing. */
 export const ASK_OUTCOMES_AFAR = ['answered', 'declined', 'replied', 'dismissed'] as const
 
-/** The words are the agent's own and cross as written; the shape is this one. */
+/** An id, or what the person edits and sends back: as written. */
 const free = (v: unknown, max: number): string | undefined => (typeof v === 'string' && v !== '' ? v.slice(0, max) : undefined)
-const choices = (v: unknown): { id: string; label: string }[] => arr(v, 32).flatMap((o) => { const r = rec(o), oid = free(r.id, 64), l = free(r.label, 120); return oid && l ? [{ id: oid, label: l }] : [] })
+/** The agent's words, only shown: without the machine's paths. */
+const shown = (v: unknown, max: number, home: string | undefined): string | undefined => (typeof v === 'string' ? free(shownText(v, home), max) : undefined)
+const choices = (v: unknown, home: string | undefined): { id: string; label: string }[] => arr(v, 32).flatMap((o) => { const r = rec(o), oid = free(r.id, 64), l = shown(r.label, 120, home); return oid && l ? [{ id: oid, label: l }] : [] })
 
 /** One item, or undefined for an odd one and for one that is answered at the PC only (`atPc`: it grants something). */
-export function houseAsk(v: unknown): HouseAsk | undefined {
-  const i = rec(v), iid = id(i.id), kind = oneOf(i.kind, ['notice', 'question'] as const), slotId = id(i.slotId), title = free(i.title, 200)
+export function houseAsk(v: unknown, home: string | undefined): HouseAsk | undefined {
+  const i = rec(v), iid = id(i.id), kind = oneOf(i.kind, ['notice', 'question'] as const), slotId = id(i.slotId), title = shown(i.title, 200, home)
   if (!iid || !kind || !slotId || !title || i.atPc !== undefined) return undefined
   const adv = rec(i.advanced)
   const fields = arr(adv.options, 12).flatMap((o): AskField[] => {
-    const f = rec(o), fid = free(f.id, 64), l = free(f.label, 120)
+    const f = rec(o), fid = free(f.id, 64), l = shown(f.label, 120, home)
     if (!fid || !l) return []
     if (f.type === 'check') return [{ id: fid, label: l, type: 'check', value: f.value === true }]
-    if (f.type === 'text') { const placeholder = free(f.placeholder, 120); return [{ id: fid, label: l, type: 'text', value: free(f.value, 2000) ?? '', ...(placeholder ? { placeholder } : {}) }] }
-    return f.type === 'select' ? [{ id: fid, label: l, type: 'select', choices: choices(f.choices), value: free(f.value, 64) ?? '' }] : []
+    if (f.type === 'text') { const placeholder = shown(f.placeholder, 120, home); return [{ id: fid, label: l, type: 'text', value: free(f.value, 2000) ?? '', ...(placeholder ? { placeholder } : {}) }] }
+    return f.type === 'select' ? [{ id: fid, label: l, type: 'select', choices: choices(f.choices, home), value: free(f.value, 64) ?? '' }] : []
   })
-  const details = free(adv.details, 8000)
-  const actions = arr(i.actions, 4).flatMap((o) => { const a = rec(o), aid = free(a.id, 64), l = free(a.label, 120); return aid && l ? [opt<AskAction>({ id: aid, label: l }, { primary: yes(a.primary), hint: free(a.hint, 300) })] : [] })
-  const options = choices(i.options)
+  const details = shown(adv.details, 8000, home)
+  const actions = arr(i.actions, 4).flatMap((o) => { const a = rec(o), aid = free(a.id, 64), l = shown(a.label, 120, home); return aid && l ? [opt<AskAction>({ id: aid, label: l }, { primary: yes(a.primary), hint: shown(a.hint, 300, home) })] : [] })
+  const options = choices(i.options, home)
   return opt<HouseAsk>({ id: iid, kind, slotId, title }, {
-    body: free(i.body, 2000), actions: actions.length ? actions : undefined, options: options.length ? options : undefined, defaultOption: free(i.defaultOption, 64),
+    body: shown(i.body, 2000, home), actions: actions.length ? actions : undefined, options: options.length ? options : undefined, defaultOption: free(i.defaultOption, 64),
     advanced: details || fields.length ? { ...(details ? { details } : {}), ...(fields.length ? { options: fields } : {}) } : undefined,
     ttlMs: i.ttlMs === null ? null : int(i.ttlMs, 1),
   })

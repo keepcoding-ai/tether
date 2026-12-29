@@ -11,7 +11,8 @@ import { join } from 'node:path'
 import { after, before, beforeEach, describe, test } from 'node:test'
 import { toDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import { conductorRegistry, type Conductor, type Detected } from '../../extensions/for-agents/conductor-api.ts'
-import { DIRECT_EVENT, DirectService, directFilesDir, type DirectApi, type FileWatch } from '../../extensions/for-agents/daemon/direct.ts'
+import { answersFromAfar } from '../../extensions/for-agents/daemon/afar-answer.ts'
+import { DIRECT_EVENT, DirectService, directFilesDir, registerDirect, type DirectApi, type FileWatch } from '../../extensions/for-agents/daemon/direct.ts'
 import { encodeProjectDir } from '../../src/agents/claude-like.ts'
 import { claudeAdapter } from '../../src/agents/claude.ts'
 import { codexAdapter } from '../../src/agents/codex.ts'
@@ -268,6 +269,109 @@ describe('the Direto service', () => {
     free = false
     assert.deepEqual(await service.answer(SLOT, 'yes', id), { ok: false, reason: 'with-user' })
     await assert.rejects(service.answer(SLOT, 'talvez'), /choice/)
+  })
+
+  test('from afar an answer gives this once and nothing beyond it, and a command is not sent; at the app both go', async () => {
+    const handlers = new Map<string, (a: unknown, ctx: { client: string; conn: number }) => any>()
+    const none = toDisposable(() => {})
+    const wired = registerDirect({
+      ...api, slots: { ...(api as any).slots, onState: () => none }, onSlot: () => none, events: { emit: () => {} },
+      requests: { handle: (name: string, h: any) => { handlers.set(name, h); return none }, onConnClosed: () => none },
+    } as never, { watch, readers: { read: async () => ({ screen: [], history: [], cols: 80, rows: 24, end: 0 }), since: () => undefined, drop: () => {}, dispose: () => {}, size: 0 } })
+    const ask = (client: string, name: string, args: Record<string, unknown>): Promise<any> => Promise.resolve(handlers.get(name)!({ slot: SLOT, ...args }, { client, conn: 1 }))
+    try {
+      const options = [{ id: 'yes', label: 'Yes' }, { id: 'session', label: 'Yes, and switch to accept edits' }, { id: '3', label: 'Yes, and use auto mode' }, { id: 'no', label: 'No' }]
+      const draw = async (n: number): Promise<string> => {
+        seen = { state: 'permission', card: { title: 'Bash', text: `rm ${n}`, options } }
+        return (await ask('remote', 'direct.card', {})).id
+      }
+      for (const choice of ['session', 'always', '3', '9']) assert.deepEqual(await ask('remote', 'direct.answer', { choice, id: await draw(1) }), { ok: false, reason: 'at-pc' }, choice)
+      assert.deepEqual(written, [], 'nothing was typed')
+      assert.equal((await ask('remote', 'direct.answer', { choice: 'yes', id: await draw(1) })).ok, true)
+      assert.equal((await ask('remote', 'direct.answer', { choice: 'no', id: await draw(2) })).ok, true)
+      assert.equal((await ask('app', 'direct.answer', { choice: 'session', id: await draw(3) })).ok, true)
+      assert.deepEqual(written.map((w) => w.data), ['yes', 'no', 'session'])
+
+      seen = { state: 'idle' }
+      written.length = 0
+      for (const text of ['/permissions', '  !dir', '\n\n/model opus', '\u200b/clear']) assert.deepEqual(await ask('remote', 'direct.send', { text }), { ok: false, reason: 'command-at-pc' }, JSON.stringify(text))
+      assert.deepEqual(written, [])
+      assert.equal((await ask('remote', 'direct.send', { text: 'a\u007f/clear' })).ok, true)
+      assert.equal(written[0]!.data, 'a/clear', 'a control character erases nothing')
+      assert.equal((await ask('remote', 'direct.send', { text: 'veja\n/tmp e avise!' })).ok, true)
+      assert.equal((await ask('app', 'direct.send', { text: '/clear' })).ok, true)
+      slot = { ...slot, kind: 'shell' } as SlotState
+      assert.deepEqual(await ask('remote', 'direct.send', { text: 'dir' }), { ok: false, reason: 'command-at-pc' }, 'at a shell every line is a command')
+    } finally {
+      wired.service.dispose()
+    }
+  })
+
+  test('from afar no text falls on a question no conductor reads: the engine waits, or nobody can tell', async () => {
+    const plain: Conductor = { id: 'plainfake', match: (t) => (t.slot?.kind === 'plainfake' ? 1 : undefined), capabilities: [], send: fake.send! }
+    const registered = conductorRegistry.register(plain)
+    let attention: { idle: boolean; bel: boolean } | undefined = { idle: false, bel: false }
+    let onAwake = (): void => {}
+    const s = new DirectService({
+      ...api, agents: { get: () => (attention ? { attention } : undefined) }, slots: { ...(api as any).slots, awake: async () => { onAwake(); return slot } },
+    } as unknown as DirectApi, { emit: () => {}, watch, readers: { read: async () => ({ screen: [], history: [], cols: 80, rows: 24, end: 0 }), since: () => undefined, drop: () => {}, dispose: () => {}, size: 0 } })
+    const now = (over: Partial<SlotState>): void => { slot = { ...slot, turn: undefined, attention: undefined, attentionFor: undefined, restarting: undefined, ...over } as SlotState; s.stateChanged(slot) }
+    const refused = { ok: false, reason: 'waits-at-pc' }
+    const afar = (): Promise<unknown> => s.send(SLOT, 'sim', [], true)
+    const goes = { ok: true, proven: true }
+    try {
+      now({ kind: 'plainfake' })
+      assert.deepEqual(await afar(), refused, 'it reported nothing in this run: a first screen may be asking')
+      now({ turn: 'busy' })
+      assert.deepEqual(await afar(), goes, 'working')
+      now({ attention: 'done' })
+      assert.deepEqual(await afar(), goes, 'free')
+      now({ turn: 'busy' })
+      now({ turn: 'busy', attention: 'waiting' })
+      written.length = 0
+      assert.deepEqual(await afar(), refused, 'waiting')
+      now({ turn: 'busy' })
+      assert.deepEqual(await afar(), refused, 'typing in the pane took the mark away, not the question')
+      assert.deepEqual(written, [])
+      assert.deepEqual(await s.send(SLOT, 'sim'), goes, 'at the app the text goes as before')
+      now({})
+      assert.deepEqual(await afar(), goes, 'the turn ended')
+      now({ turn: 'busy', attentionFor: { slotId: 'owner', value: 'waiting' } })
+      assert.deepEqual(await afar(), refused, 'the wait went to the owner of the pane')
+      now({})
+      onAwake = () => { now({ turn: 'busy', attention: 'waiting' }) }
+      assert.deepEqual(await afar(), refused, 'it asked while the text was on its way')
+      onAwake = () => {}
+      now({ restarting: true })
+      now({})
+      assert.deepEqual(await afar(), refused, 'another run: nothing reported yet')
+      now({ turn: 'busy' })
+      for (const a of [{ idle: true, bel: true }, undefined]) {
+        attention = a
+        assert.deepEqual(await afar(), refused, 'a turn guessed from the screen tells no question from a free prompt')
+      }
+    } finally {
+      s.dispose()
+      registered.dispose()
+    }
+  })
+
+  test('what an option gives is read by its label, for every engine; what is not known is refused', () => {
+    const allowed = (state: 'permission' | 'question' | 'dialog', label: string, more: { title?: string; text?: string; id?: string } = {}): boolean =>
+      answersFromAfar({ state, card: { title: more.title ?? 't', text: more.text ?? '', options: [{ id: more.id ?? '1', label }] } }, more.id ?? '1')
+    for (const l of ['Yes', 'Yes, proceed (y)', 'Allow', 'Allow   Run the tool and continue', 'Yes, just this once', 'No', 'No, and tell Codex what to do differently (esc)']) assert.equal(allowed('permission', l), true, l)
+    for (const l of [
+      'Yes, and don’t ask again for: npm', "Yes, and don't ask again this session (p)", 'Yes, allow all edits during this session (shift+tab)', 'Yes, auto-accept edits', 'Yes, and bypass permissions',
+      'Yes, and use auto mode', 'Yes, and always allow access', 'Allow for this session   Remember it', 'Always allow', 'Yes, something new',
+    ]) for (const id of ['1', 'yes']) assert.equal(allowed('permission', l, { id }), false, `${l} (${id})`)
+    for (const l of ['Yes, manually approve edits', 'Tell Claude what to change', 'No, keep planning']) assert.equal(allowed('dialog', l), true, l)
+    for (const l of ['Yes, auto-accept edits', 'Yes, and bypass permissions', 'Yes, I trust this folder', 'Yes, I accept', 'Use this MCP server', 'Yes, switch to Opus']) assert.equal(allowed('dialog', l), false, l)
+    assert.equal(allowed('dialog', 'Yes, switch to Opus', { title: 'Switch model?' }), true)
+    for (const l of ['Azul', 'Yes, the blue one', 'Submit answers']) assert.equal(allowed('question', l), true, l)
+    assert.equal(allowed('question', 'Always allow'), false, 'a permission read as a question')
+    assert.equal(allowed('question', 'Always allow', { text: 'Ask · Policy\nWhat should the app do?' }), true, 'an answer of the form gives nothing')
+    // The first option with the id is the one the conductors pick.
+    assert.equal(answersFromAfar({ state: 'permission', card: { title: 't', text: '', options: [{ id: 'yes', label: 'Yes, and don’t ask again for: npm' }, { id: 'yes', label: 'Yes' }] } }, 'yes'), false)
   })
 
   test('the tail reader: whole lines only, a cut file resets, an oversized line is skipped across calls', async () => {

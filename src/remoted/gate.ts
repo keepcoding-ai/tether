@@ -29,6 +29,7 @@ export function gate(req: Req, c: GateContext): GateVerdict {
   const line = opByCode(req.op)
   if (!line) return { ok: false, status: RES_STATUS.unknownOp }
   if (line.scope !== 'session' && !c.scopes.has(line.scope)) return { ok: false, status: RES_STATUS.noScope, line }
+  if (line.also && !c.scopes.has(line.also)) return { ok: false, status: RES_STATUS.noScope, line }
   const noCredential = c.presence === PRESENCE.noCredential
   // E-8: a device without a presence credential only reads, and does not peek; any act outside the session family needs the person.
   if (noCredential && line.scope.startsWith('peek:')) return { ok: false, status: RES_STATUS.presenceRequired, line }

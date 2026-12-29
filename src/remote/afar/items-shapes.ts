@@ -1,8 +1,9 @@
 // The shapes of an issue, a board and an effort as the screen afar reads them: each an allow list of the extension's own fields,
 // by the names the renderer already knows (the phone's flat ones are of ../projection.ts). A field that is not here does not go.
-// A text a person or an agent wrote goes as it is, since the screen writes it back; what the machine fills (a folder, a worktree,
-// a repository's place on the disk, what an issue uses on the machine) goes by its name alone, or not at all.
-import { arr, folderLabel, rec, said } from '../clean.ts'
+// A text the person may edit and send back goes as it is (`free`); one that is only shown goes without the machine's paths
+// (`shown`); what the machine fills (a file, a folder, a worktree, a repository's place on the disk, what an issue uses on the
+// machine) goes by its name alone, or not at all.
+import { arr, baseName, folderLabel, rec, said, shownText } from '../clean.ts'
 import { EFFORT_STATUSES, ISSUE_STAGES } from '../items.ts'
 
 /** Takes a value of the house to what may cross; undefined: it does not go. */
@@ -17,6 +18,10 @@ const LIST_MAX = 2000
 export const id: Shape = (v) => (typeof v === 'string' && ID.test(v) ? v : undefined)
 export const when: Shape = (v) => (typeof v === 'string' && WHEN.test(v) ? v : undefined)
 export const free: Shape = (v) => (typeof v === 'string' ? v.slice(0, TEXT_MAX) : undefined)
+/** A text somebody wrote and the screen only shows. */
+export const shown: Shape = (v, home) => (typeof v === 'string' ? shownText(v.slice(0, TEXT_MAX), home) : undefined)
+/** A file, by its name. */
+const file: Shape = (v) => (typeof v === 'string' ? baseName(v) || undefined : undefined)
 /** A name the machine gives (an agent's, a channel's room): one line, no path. */
 export const name: Shape = (v, home) => (typeof v === 'string' ? said(v, 120, home) : undefined)
 /** A text the machine wrote (a line of the history), never written back: its lines, each without a path. */
@@ -45,27 +50,28 @@ export const stageCounts = counts(...ISSUE_STAGES)
 
 export const issueSummary = obj({
   id, number: num, title: free, stage, rest: pauseKind,
-  pause: obj({ kind: pauseKind, reason: free, back: obj({ issue: id, date: when, phrase: free }), by: id, byName: name, at: when, batch: id, seen: flag, canReturn: flag }, 'kind'),
+  pause: obj({ kind: pauseKind, reason: shown, back: obj({ issue: id, date: when, phrase: shown }), by: id, byName: name, at: when, batch: id, seen: flag, canReturn: flag }, 'kind'),
   owner: id, ownerName: name, to: id, toName: name, openedBy: id, openedByName: name, tags: list(free), channel: id, channelAt: when, desk: id,
   created: when, updated: when, updatedBy: id, updatedByName: name, closedAt: when,
   withYou: num, questions: num, delivered: num, approved: num, deliverables: num,
   counts: counts('planned', 'doing', 'blocked', 'done', 'parked'), milestones: counts('done', 'doing', 'blocked', 'all'),
-  now: free, question: free, delivery: obj({ id, text: free, file: free }, 'id'), askSince: when, outcome: free, wfFrom: list(id), used: num, started: flag,
-  hold: obj({ item: id, text: free, reason: free, turn: one('you', 'to', 'owner', 'issue', 'machine'), issue: id, number: num, question: free, resource, review: when, calls: num, came: flag, free: num }, 'item'),
+  now: shown, question: shown, delivery: obj({ id, text: shown, file }, 'id'), askSince: when, outcome: shown, wfFrom: list(id), used: num, started: flag,
+  hold: obj({ item: id, text: shown, reason: shown, turn: one('you', 'to', 'owner', 'issue', 'machine'), issue: id, number: num, question: shown, resource, review: when, calls: num, came: flag, free: num }, 'item'),
   stopped: obj({ calls: num }), ask: obj({ at: when, calls: num }),
 }, 'id', 'number', 'stage', 'updated')
 
-const common = { id, text: free, why: free, at: when, by: id, byName: name, updated: when, updatedBy: id, updatedByName: name, block: flag }
-const question = obj({ ...common, detail: free, suggestion: free, options: list(free), state: one('open', 'resolved'), answer: free, resolvedAt: when, resolvedBy: id, resolvedByName: name }, 'id', 'state')
+const common = { id, text: shown, why: shown, at: when, by: id, byName: name, updated: when, updatedBy: id, updatedByName: name, block: flag }
+// The suggestion and the options are what an answer sends back.
+const question = obj({ ...common, detail: shown, suggestion: free, options: list(free), state: one('open', 'resolved'), answer: free, resolvedAt: when, resolvedBy: id, resolvedByName: name }, 'id', 'state')
 const woke = obj({ why: one('issue', 'resource', 'due'), at: when, n: num, free: num, nobody: flag })
 const planItem = obj({
   ...common, parent: id, state: one('planned', 'doing', 'blocked', 'done', 'parked'), redo: id, prev: id,
-  hold: obj({ reason: free, way: one('agent', 'to'), plan: free, wait: obj({ issue: id, number: num, question: id, resource, free: num, date: flag }), review: when, every: num, by: id, byName: name, at: when, woke }),
+  hold: obj({ reason: shown, way: one('agent', 'to'), plan: shown, wait: obj({ issue: id, number: num, question: id, resource, free: num, date: flag }), review: when, every: num, by: id, byName: name, at: when, woke }),
 }, 'id', 'state')
-const yours = obj({ ...common, done: flag }, 'id')
+const yours = obj({ ...common, text: free, done: flag }, 'id')
 const deliverable = obj({
-  ...common, description: free, passlist: list(obj({ id, text: free, passed: obj({ at: when, by: id, byName: name }) }, 'id')), milestone: id,
-  state: one('planned', 'delivered', 'approved', 'returned', 'parked'), round: num, file: free, note: free,
+  ...common, description: shown, passlist: list(obj({ id, text: shown, passed: obj({ at: when, by: id, byName: name }) }, 'id')), milestone: id,
+  state: one('planned', 'delivered', 'approved', 'returned', 'parked'), round: num, file, note: shown,
   deliveredAt: when, deliveredBy: id, deliveredByName: name, decidedAt: when, decidedBy: id, decidedByName: name,
 }, 'id', 'state')
 const rule = obj(common, 'id')
@@ -84,9 +90,9 @@ export const issueItem: Shape = (v, home) => {
 }
 
 const issueHead = obj({
-  summary: issueSummary, description: free, rev: num, visionChange: obj({ by: id, byName: name, at: when, why: free, before: free }, 'at'),
+  summary: issueSummary, description: free, rev: num, /** `before` is compared with the description, which goes as it is. */ visionChange: obj({ by: id, byName: name, at: when, why: shown, before: free }, 'at'),
   wf: obj({ from: either(id, list(id)), fromName: either(free, list(free)), base: list(free), by: id, at: when }), modelGone: flag,
-  attachments: list(obj({ name: free, size: num, at: when, by: id, byName: name, mark: free, block: flag, id }, 'name')),
+  attachments: list(obj({ name: file, size: num, at: when, by: id, byName: name, mark: shown, block: flag, id }, 'name')),
   checks: list(obj({ resource, at: when, free: num, up: flag }, 'resource')), ask: obj({ rev: num, at: when, calls: num }, 'at'), block: free,
 }, 'summary')
 /** A document in two: what goes with its first page, and its items one by one. Undefined for an odd one. */
@@ -142,10 +148,10 @@ const twoCounts = obj({ agent: counts('done', 'total'), user: counts('done', 'to
 const repo = obj({ place: id, rel: (v, home) => folderLabel(v, home) }, 'place', 'rel')
 export const effortSummary = obj({
   id, title: free, status, owner: (v) => (v === '' ? '' : id(v, undefined)), ownerName: name, desk: id, labels: list(id), now: free, next: free, link: free, channel: id,
-  openDecisions: num, question: obj({ id, text: free, askedByName: name }, 'id'), attachments: num, checklist: twoCounts, updated: when, updatedBy: id, closedAt: when, createdBy: id, channelPending: flag,
+  openDecisions: num, question: obj({ id, text: shown, askedByName: name }, 'id'), attachments: num, checklist: twoCounts, updated: when, updatedBy: id, closedAt: when, createdBy: id, channelPending: flag,
 }, 'id', 'status', 'owner', 'labels', 'updated')
 export const decision = obj({ id, question: free, options: list(free), askedBy: id, askedByName: name, askedAt: when, answer: free, choice: num, answeredBy: id, answeredByName: name, answeredAt: when, rev: num }, 'id', 'question')
-const step: Shape = (v, home) => obj({ id, text: free, state: one('queued', 'doing', 'done'), by: id, byName: name, at: when, items: list(step) }, 'id', 'state')(v, home)
+const step: Shape = (v, home) => obj({ id, text: shown, state: one('queued', 'doing', 'done'), by: id, byName: name, at: when, items: list(step) }, 'id', 'state')(v, home)
 const checklist = obj({ agent: list(step), user: list(step) }, 'agent', 'user')
 export const effortLine = obj({ at: when, by: id, byName: name, kind: one('change', 'note'), field: id, from: told, to: told, text: told, n: num }, 'kind')
 export const effortDoc = obj({
@@ -153,12 +159,12 @@ export const effortDoc = obj({
     id, title: free, status, owner: (v) => (v === '' ? '' : id(v, undefined)), ownerName: name, desk: id, labels: list(id), now: free, next: free, link: free, channel: id, request: free, requestFrom: id,
     code: list(obj({ repo, branch: free, delivery: free, pr: free }, 'repo', 'branch')), created: when, createdBy: id, createdByName: name, updated: when, updatedBy: id, updatedByName: name, closedAt: when, channelPending: flag,
   }, 'id', 'status', 'labels'),
-  body: free, decisions: list(decision), attachments: list(obj({ name: free, size: num, modified: when }, 'name')), activity: list(effortLine), room: name, checklist, checklistCount: twoCounts,
+  body: free, decisions: list(decision), attachments: list(obj({ name: file, size: num, modified: when }, 'name')), activity: list(effortLine), room: name, checklist, checklistCount: twoCounts,
 }, 'effort', 'body', 'decisions')
 export const label = obj({ id, text: free, icon: id, fg: free, bg: free, pinned: flag }, 'id', 'text')
 /** What git says of a repository, without where it is: not its folder, nor the worktree's. */
 const codeState = obj({
-  repo, branch: free, delivery: free, pr: free, missing: flag, deliveryBranch: free, deliveryGone: flag, branchGone: flag, ahead: num, subjects: list(free), merged: flag, mergedBy: one('history', 'patches'),
+  repo, branch: free, delivery: free, pr: free, missing: flag, deliveryBranch: free, deliveryGone: flag, branchGone: flag, ahead: num, subjects: list(shown), merged: flag, mergedBy: one('history', 'patches'),
   pushed: flag, toPush: num, toPull: num, worktree: obj({ dirty: flag, changes: num }, 'dirty'),
 }, 'repo', 'branch')
 export const effortCode = obj({ id, code: list(codeState) }, 'id', 'code')

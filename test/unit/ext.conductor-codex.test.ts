@@ -281,6 +281,14 @@ describe('conductor-codex: the acts', () => {
     assert.deepEqual(trust.writes, [])
   })
 
+  test('answer types nothing on a card that is not the one the person saw', async () => {
+    const f = fakeCtx([PERMISSION])
+    assert.equal(await codeOf(codexConductor.answer!(f.ctx, 'yes', () => false)), 'changed')
+    assert.deepEqual(f.writes, [])
+    await codexConductor.answer!(f.ctx, 'yes', (now) => now.state === 'permission')
+    assert.equal(f.writes.length, 1)
+  })
+
   test('answer: yes is `y`, always is `p`, no is Esc; a number is the key of that option; no card is no-request', async () => {
     for (const [choice, data] of [['yes', 'y'], ['always', 'p'], ['1', 'y'], ['2', 'p']] as const) {
       const f = fakeCtx([PERMISSION])

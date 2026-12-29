@@ -101,6 +101,9 @@ export function pathsOut(s: string, home?: string): string {
   return homesOut(files, home)
 }
 
+/** A text of many lines that is only shown: the same, a line at a time (a path never takes the next line with it). */
+export const shownText = (s: string, home?: string): string => s.split('\n').map((l) => pathsOut(l, home)).join('\n')
+
 /** A title or a name of the tree: one line of hostile text, without the machine's paths, capped. */
 export const label = (v: unknown, max: number, home: string | undefined): string =>
   typeof v === 'string' ? pathsOut(sanitizeDeclaredName(v), home).slice(0, max) : ''

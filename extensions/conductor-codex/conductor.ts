@@ -193,9 +193,10 @@ export const codexConductor: Conductor = {
     return { value: { stopped: false }, proven: true }
   },
 
-  async answer(ctx: ConductorContext, choice: string): Promise<Proven<void>> {
+  async answer(ctx: ConductorContext, choice: string, still?: (seen: Detected) => boolean): Promise<Proven<void>> {
     const seen = await seeScreen(ctx)
     if (!hasCard(seen)) throw new ConductError('no-request', 'não há pedido na tela desta guia')
+    if (still && !still({ state: seen.kind, card: seen.card })) throw new ConductError('changed', 'a tela mudou antes da resposta; nada foi digitado')
     const what = actionFor(seen, choice)
     if (what.act === 'esc') await ctx.keys(['esc'])
     else if (what.act === 'move') await ctx.keys(what.moves!, { gapMs: 80 })

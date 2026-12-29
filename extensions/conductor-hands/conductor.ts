@@ -118,9 +118,10 @@ export const handsConductor: Conductor = {
   },
 
   /** The digit, with no Enter. */
-  async answer(ctx: ConductorContext, choice: string): Promise<Proven<void>> {
+  async answer(ctx: ConductorContext, choice: string, still?: (seen: Detected) => boolean): Promise<Proven<void>> {
     const seen = await seeScreen(ctx)
     if (!hasCard(seen)) throw new ConductError('no-request', 'não há pedido na tela desta guia')
+    if (still && !still({ state: seen.kind, card: seen.card })) throw new ConductError('changed', 'a tela mudou antes da resposta; nada foi digitado')
     await ctx.write([{ data: digitFor(seen, choice) }])
     return { value: undefined, proven: false }
   },

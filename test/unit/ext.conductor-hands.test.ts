@@ -162,6 +162,14 @@ describe('conductor-hands: the acts', () => {
     }
   })
 
+  test('answer types nothing on a card that is not the one the person saw', async () => {
+    const f = fakeCtx([PERMISSION])
+    assert.equal(await codeOf(handsConductor.answer!(f.ctx, 'yes', () => false)), 'changed')
+    assert.deepEqual(f.writes, [])
+    await handsConductor.answer!(f.ctx, 'yes', (now) => now.state === 'permission')
+    assert.equal(f.writes.length, 1)
+  })
+
   test('answer no types the digit of the No label: 2, or 3 with "don’t ask again"', async () => {
     const a = fakeCtx([PERMISSION])
     await handsConductor.answer!(a.ctx, 'no')
