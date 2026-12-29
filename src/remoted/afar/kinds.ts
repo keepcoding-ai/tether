@@ -48,9 +48,9 @@ export type AfarNews =
 export interface AfarFamily {
   /**
    * One request of a line of this family. `barred` says, right before an act leaves, that the device was shut meanwhile.
-   * What it throws of the three paths is answered by `refusal`.
+   * What it throws of the three paths is answered by `refusal`. `scopes`: what the device holds, for a line that shows more to who may see more.
    */
-  serve(op: AfarOp, body: Record<string, unknown>, barred: () => boolean): Promise<AfarAnswer>
+  serve(op: AfarOp, body: Record<string, unknown>, barred: () => boolean, scopes: readonly string[]): Promise<AfarAnswer>
   /** Never reads nor sends: it marks what is no longer as last told. */
   news(n: AfarNews): void
   /** At the portal's tick, unless the relay is congested: what is due among the events some session follows. */

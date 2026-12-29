@@ -25,7 +25,7 @@ const V1 = OPS.filter(l => l.code < 0x0900)
 
 describe('remote operations registry', () => {
   test('the lines of the screen afar: each in its family\'s range and name, behind the unlock; what changes state is an act', () => {
-    const family: Record<number, RegExp> = { 0x09: /^house\./, 0x0a: /^talk\./, 0x0b: /^items\./, 0x0c: /^notes\./ }
+    const family: Record<number, RegExp> = { 0x09: /^house\./, 0x0a: /^talk\./, 0x0b: /^items\./, 0x0c: /^notes\./, 0x0d: /^digest\./ }
     for (const l of AFAR) {
       assert.match(l.name, family[l.code >>> 8] ?? /^$/, l.name)
       assert.ok(l.presence !== 'none' && l.presence !== 'fresh-pair', `${l.name}: a screen locked reads and does nothing`)

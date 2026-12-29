@@ -1321,7 +1321,7 @@ export class House {
    * first read of a thing makes the session follow its changes. An act's target goes to the audit, as any other's.
    */
   async #afarServe(s: SessionRoute, op: AfarOp, body: Record<string, unknown>): Promise<Served> {
-    const a = await this.#afar.serve(op, body, () => this.#closedTo(s))
+    const a = await this.#afar.serve(op, body, () => this.#closedTo(s), this.#devices.get(s.deviceId)?.scopes ?? [])
     const aim = a.target !== undefined ? { target: a.target } : {}
     if (!a.ok) return { status: a.status, bytes: errorBody(a.code), ...aim, final: false }
     const bytes = resultBody(op, a.src as never)
