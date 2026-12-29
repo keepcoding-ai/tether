@@ -1,7 +1,8 @@
 // Bench flight of the users on the screen: `node test/bench/users-screen-flight.ts`, after `npm run app:build` (it builds nothing).
 // The app of this worktree, with a tetherd of its own on a home, a run folder and a pipe of its own, the window HIDDEN: a room with
 // the person, a being that says it is a soul and the parked agent of a pane; the three speak and write their cards, and the screen
-// shows who each one is. Each step leaves a photo in the run folder (C:/atrium/.tmp/users-bench/<time>).
+// shows who each one is by the form of its identity, opens the cards of the soul and of the person, and takes the agent's identity
+// to the quick view (its pane has no tab). Each step leaves a photo in the run folder (C:/atrium/.tmp/users-bench/<time>).
 // `--show`: the window visible, the room set up, and no steps: it stays until the person closes it.
 // The key of the being goes from its private file straight into the header, and is never printed. It ends only the processes it
 // started, by identity, and says whether one is left; the folders stay.
@@ -59,7 +60,6 @@ async function within<T>(ms: number, what: string, work: Promise<T>): Promise<T>
     return await Promise.race([work, new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`deadline of ${ms / 1000} s: ${what}`)), ms) })])
   } finally { clearTimeout(timer) }
 }
-const short = (id: string): string => (id.length > 20 ? `${id.slice(0, 8)}…` : id)
 
 let app: ElectronApplication | undefined
 let page: Page
@@ -69,6 +69,13 @@ let failures = 0
 let photos = 0
 
 const photo = async (name: string): Promise<void> => { await page.screenshot({ path: join(run, `${++photos}-${name}.png`) }) }
+async function eventually<T>(f: () => Promise<T | undefined | false>, ms: number, what: string): Promise<T> {
+  for (const end = Date.now() + ms; ; await sleep(150)) {
+    const v = await f()
+    if (v) return v
+    need(Date.now() < end, `deadline of ${ms / 1000} s: ${what}`)
+  }
+}
 /** One step, one line, one photo (of the failure too). */
 async function step(name: string, shot: string, body: () => Promise<string>): Promise<void> {
   try { console.log(`PASS ${name}: ${await within(60_000, name, body())}`) } catch (e) {
@@ -155,47 +162,103 @@ async function steps({ channel, slot }: Room): Promise<void> {
   const pane = page.locator(`.ch-pane[data-channel="${channel}"]`)
   const card = page.locator('dialog[data-dialog="channels.user-card"]')
   const speech = (body: string): Locator => pane.locator('.ch-msg', { hasText: body })
+  /** What leads each one's name: an agent has its CLI's icon and a square, a soul a circle, the person a circle with a person. */
+  const FORM = {
+    person: { circle: 1, person: 1, icon: 0, square: 0, button: true, agent: false },
+    soul: { circle: 1, person: 0, icon: 0, square: 0, button: true, agent: false },
+    agent: { circle: 0, person: 0, icon: 1, square: 1, button: true, agent: true },
+  }
   const three = [
-    { said: SAID.person, name: 'Você', type: 'humano', id: PERSON.id },
-    { said: SAID.soul, name: SOUL.name, type: 'soul', id: SOUL.id },
-    { said: SAID.agent, name: PANE_NAME, type: 'agente', id: slot },
+    { said: SAID.person, name: 'Você', form: FORM.person },
+    { said: SAID.soul, name: SOUL.name, form: FORM.soul },
+    { said: SAID.agent, name: PANE_NAME, form: FORM.agent },
   ]
-  const tagOf = (u: { type: string; id: string }): string => `${u.type} · ${short(u.id)}`
-  const bodyOf = async (): Promise<string> => { await card.locator('.uc-bio').waitFor(); return card.innerText() }
-  const shut = async (): Promise<void> => { await page.keyboard.press('Escape'); await card.waitFor({ state: 'detached' }) }
-
-  await step('1. the three speeches say the type, the id and the name', 'falas', async () => {
-    const seen: string[] = []
-    for (const u of three) {
-      const who = speech(u.said).locator('.ch-who')
-      await who.waitFor()
-      const [name, tag, title] = [await who.locator('.ch-author').innerText(), await who.locator('.ch-uid').innerText(), await who.locator('.ch-uid').getAttribute('title')]
-      need(name === u.name && tag === tagOf(u) && title === u.id, `"${u.said}": ${JSON.stringify({ name, tag, title })}`)
-      const frame = await who.locator('.ch-author').evaluate(e => { const s = getComputedStyle(e); return `${s.borderTopWidth} ${s.backgroundColor}` })
-      need(frame === '0px rgba(0, 0, 0, 0)', `the name "${name}" is in a frame: ${frame}`)
-      seen.push(`${name} ${tag}`)
-    }
-    await photo('falas')
-    return seen.join(' | ')
-  })
-
-  await step('2. the members show the three side by side, and the count has the person', 'membros', async () => {
-    const rows = pane.locator('.ch-members .ch-mrow')
+  const said = (body: string): Locator => speech(body).locator('.ch-who > .ch-ident')
+  const herIdent = pane.locator('.ch-members .ch-mrow.ch-me .ch-ident')
+  const memberRow = (seat: string): Locator => pane.locator(`.ch-members .ch-mrow[data-member="${seat}"]`)
+  const ownerIdent = pane.locator('.ch-sub > .ch-ident')
+  /** The identity is one element: its pieces and its name. */
+  const formed = async (what: string, ident: Locator, name: string, form: typeof FORM.soul): Promise<void> => {
+    await ident.waitFor()
+    const seen = await ident.evaluate(e => {
+      const n = (s: string): number => e.querySelectorAll(s).length
+      return {
+        name: e.querySelector('.ch-author, .ch-oname')?.textContent,
+        form: { circle: n('.ch-round'), person: n('.ch-em.me.ch-round'), icon: n('.ch-em[data-engine]:not(.ch-round)'), square: n(':is(.aid-letter, .ch-emblem):not(.ch-round)'), button: e.matches('button.ch-ident-link'), agent: e.classList.contains('ch-agent') },
+      }
+    })
+    need(seen.name === name && JSON.stringify(seen.form) === JSON.stringify(form), `${what}: ${JSON.stringify(seen)}`)
+  }
+  /** The tag beside the name and the line of the card are gone. */
+  const noTags = async (): Promise<void> => need(await page.locator('.ch-uid, .ch-cardname').count() === 0, 'there is still a tag beside a name')
+  /** A click on one of the two halves of an identity. */
+  const tap = (ident: Locator, on: 'circle' | 'name'): Promise<void> => ident.locator(on === 'circle' ? '.ch-round' : '.ch-author, .ch-oname').click()
+  const openMembers = async (): Promise<void> => {
     // A narrow pane starts with its members closed.
     if (!await pane.locator('.ch-members').isVisible()) await pane.locator('.ch-bar [data-id="channels.members"]').click()
-    // Her identity comes in a request of its own.
-    await pane.locator('.ch-mrow.ch-me .ch-uid').waitFor()
-    need(await rows.count() === 3, `${await rows.count()} rows`)
-    const tags = await rows.locator('.ch-uid').allInnerTexts()
-    for (const u of three) need(tags.includes(tagOf(u)), `${tagOf(u)} is not in ${JSON.stringify(tags)}`)
-    const sub = await pane.locator('.ch-sub').innerText()
-    need(sub.startsWith('3 membros'), `the header: ${sub}`)
-    await photo('membros')
-    return `${tags.join(' | ')}; ${sub}`
+    await herIdent.waitFor()
+  }
+  const bodyOf = async (): Promise<string> => { await card.locator('.uc-bio').waitFor(); return card.innerText() }
+  const shut = async (): Promise<void> => { await page.keyboard.press('Escape'); await card.waitFor({ state: 'detached' }) }
+  /** Her own card: headed "Você", with her type and whole id, and "Editar". */
+  const hers = async (): Promise<void> => {
+    const text = await bodyOf()
+    need(await card.locator('header h2').innerText() === 'Você', `the card of the person is headed ${await card.locator('header h2').innerText()}`)
+    for (const w of [`humano · ${PERSON.id}`, CARDS.person.bio]) need(text.includes(w), `"${w}" is not in the card: ${text}`)
+    need(await card.locator('.uc-edit').count() === 1, 'her card has no "Editar"')
+  }
+
+  await step('1. the three speeches say who by the form and the name', 'falas', async () => {
+    await page.mouse.move(0, 0)
+    for (const u of three) {
+      await formed(`"${u.said}"`, said(u.said), u.name, u.form)
+      const frame = await said(u.said).evaluate(e => { const s = getComputedStyle(e); return `${s.borderTopWidth} ${s.backgroundColor}` })
+      need(frame === '0px rgba(0, 0, 0, 0)', `the identity of "${u.name}" is in a frame: ${frame}`)
+    }
+    await noTags()
+    await photo('falas')
+    return three.map(u => u.name).join(' | ')
   })
 
-  await step('3a. a click on the name of the soul opens its card, and HTML in the bio is text (step 5)', 'cartao-alma', async () => {
-    await speech(SAID.soul).locator('.ch-author').click()
+  await step('2. the members show the three by form and name, the count has the person, and the checkbox has a column of its own', 'membros', async () => {
+    await openMembers()
+    const rows = pane.locator('.ch-members .ch-mrow')
+    need(await rows.count() === 3, `${await rows.count()} rows`)
+    await formed('her row', herIdent, 'Você', FORM.person)
+    await formed('the row of the soul', memberRow(being.id).locator('.ch-ident'), SOUL.name, FORM.soul)
+    await formed('the row of the agent', memberRow(slot).locator('.ch-ident'), PANE_NAME, FORM.agent)
+    await noTags()
+    const sub = await pane.locator('.ch-sub').innerText()
+    need(sub.startsWith('3 membros'), `the header: ${sub}`)
+    need(await pane.locator('.ch-cli .ch-em').count() === 0, 'an icon of a CLI is in the column of the checkbox')
+    need(await herIdent.locator('..').locator('.ch-cli').count() === 0 && await herIdent.locator('..').locator('.ch-cli-gap').count() === 1, 'her row has a checkbox, or no place held for it')
+    /** Which rows show their checkbox: the soul's, the agent's. */
+    const boxes = (): Promise<string> => pane.locator('.ch-members').evaluate((e, seats) => seats.map(seat => getComputedStyle(e.querySelector(`.ch-mrow[data-member="${seat}"] .ch-ck`)!).visibility).join(), [being.id, slot])
+    const shows = (want: string, when: string): Promise<true> => eventually(async () => await boxes() === want, 5_000, `the checkboxes ${when} are ${want}`)
+    await page.mouse.move(0, 0)
+    await shows('hidden,hidden', 'at rest')
+    await photo('membros')
+    await memberRow(slot).hover()
+    await shows('hidden,visible', 'with the mouse on the row of the agent')
+    await photo('membros-mouse-na-linha')
+    await memberRow(slot).locator('.ch-cli').click()
+    await page.mouse.move(0, 0)
+    await pane.locator('.ch-mrow.sel').waitFor()
+    await shows('visible,visible', 'with a row ticked')
+    await photo('membros-marcada')
+    await page.keyboard.press('Escape')
+    await pane.locator('.ch-members:not(.ch-selmode)').waitFor()
+    need(await pane.locator('.ch-mrow.sel').count() === 0, 'a row is still ticked')
+    // After a key, the focus the code puts on a row is the keyboard's.
+    await memberRow(being.id).focus()
+    await page.keyboard.press('Shift')
+    await shows('visible,hidden', 'with the focus on the row of the soul')
+    await page.evaluate(() => { (document.activeElement as HTMLElement | null)?.blur() })
+    return sub
+  })
+
+  await step('3a. the circle of the soul in a speech and its name among the members open its card, and HTML in the bio is text (step 5)', 'cartao-alma', async () => {
+    await tap(said(SAID.soul), 'circle')
     const text = await bodyOf()
     for (const w of [SOUL.name, `soul · ${SOUL.id}`, '🌙', 'nivel', '3']) need(text.includes(w), `"${w}" is not in the card: ${text}`)
     need(await card.locator('.uc-bio').textContent() === HTML_BIO, `the bio: ${await card.locator('.uc-bio').textContent()}`)
@@ -211,30 +274,58 @@ async function steps({ channel, slot }: Room): Promise<void> {
     await page.evaluate(s => window.tether.setTheme(s), was)
     await theme(was)
     await shut()
+    await openMembers()
+    await tap(memberRow(being.id).locator('.ch-ident'), 'name')
+    need((await bodyOf()).includes(`soul · ${SOUL.id}`), 'the name among the members opened another card')
+    await shut()
     return 'the soul, its fields, and the markup of its bio as words'
   })
 
-  await step('3b. the card of the agent opens by its tag and by the first row of the menu of its name', 'cartao-agente', async () => {
-    const who = speech(SAID.agent).locator('.ch-who')
-    await who.locator('.ch-uid').click()
-    const text = await bodyOf()
-    for (const w of [PANE_NAME, `agente · ${slot}`, 'Dono', PERSON.id, CARDS.agent.bio, 'ocupado', 'false']) need(text.includes(w), `"${w}" is not in the card: ${text}`)
-    await photo('cartao-agente')
+  await step('3b. her card opens by her circle among the members, and by the circle and the name of the owner in the header', 'cabecalho', async () => {
+    await openMembers()
+    await tap(herIdent, 'circle')
+    await hers()
     await shut()
-    await who.locator('.ch-author').click({ button: 'right' })
-    const first = page.locator('#ctx-menu > li[data-row-id]:not(.ctx-strip):not([data-row-id="menu.quick-actions"])').first()
-    await first.waitFor()
-    need(await first.getAttribute('data-row-id') === 'channels.user-card', `the first row: ${await first.innerText()}`)
-    await photo('menu-do-nome')
-    await first.click()
-    await bodyOf()
-    await shut()
-    return 'by the tag and by the menu'
+    await formed('the owner', ownerIdent, 'Você', FORM.person)
+    await photo('cabecalho')
+    for (const on of ['circle', 'name'] as const) {
+      await tap(ownerIdent, on)
+      await hers()
+      await shut()
+    }
+    return 'from the members and from the header'
   })
 
-  await step('4. the person edits her card on the screen, and the being reads the new one', 'edicao', async () => {
-    await speech(SAID.person).locator('.ch-author').click()
-    await bodyOf()
+  await step('3c. the agent has no card: its identity, in a speech and among the members, brings the quick view', 'agente', async () => {
+    // A pane with no tab: nothing to bring to the front, so the click peeks.
+    need(await page.locator(`.tether-tab[data-slot="${slot}"]`).count() === 0, 'the agent of the flight has a tab now: this step proves the quick view')
+    for (const where of ['speech', 'members'] as const) {
+      if (where === 'members') await openMembers()
+      await (where === 'speech' ? said(SAID.agent) : memberRow(slot).locator('.ch-ident')).click()
+      await page.locator('#peek[data-open="true"]').waitFor()
+      await eventually(async () => (await page.locator('#peek .peek-title').innerText()).includes(PANE_NAME), 10_000, `the quick view of ${PANE_NAME} (from the ${where})`)
+      need(await card.count() === 0, `the agent opened a card (from the ${where})`)
+      await photo(`agente-vista-rapida-${where}`)
+      await page.click('#peek .peek-close')
+      await page.waitForSelector('#peek', { state: 'hidden' })
+    }
+    return 'no card, the quick view from both places'
+  })
+
+  await step('3d. the menu of the agent has no way to a card', 'menu', async () => {
+    await said(SAID.agent).click({ button: 'right' })
+    const rows = page.locator('#ctx-menu > li[data-row-id]')
+    await rows.first().waitFor()
+    need(await page.locator('#ctx-menu [data-row-id="channels.user-card"]').count() === 0 && !(await page.locator('#ctx-menu').innerText()).includes('Ver cartão'), 'the menu still has "Ver cartão"')
+    await photo('menu-do-agente')
+    await page.keyboard.press('Escape')
+    await rows.first().waitFor({ state: 'hidden' })
+    return 'no "Ver cartão"'
+  })
+
+  await step('4. the person edits her card on the screen, the image she embeds is drawn, and the being reads the new one', 'edicao', async () => {
+    await tap(said(SAID.person), 'name')
+    await hers()
     await photo('cartao-pessoa')
     await card.locator('.uc-edit').click()
     // Noise, bigger than a card takes: it has to be reduced to fit.
@@ -262,6 +353,7 @@ async function steps({ channel, slot }: Room): Promise<void> {
     await photo('edicao')
     await card.locator('.uc-save').click()
     await card.locator('.uc-edit').waitFor()
+    await eventually(() => card.locator('.uc-avatar img').evaluate(e => (e as HTMLImageElement).naturalWidth > 0).catch(() => false), 5_000, 'the embedded image is drawn')
     await photo('cartao-pessoa-novo')
     await shut()
     const got = (await act('users.card', { user: PERSON.id })).card as Json
