@@ -170,6 +170,57 @@ describe('an act that waits', () => {
     quiet(bench, again)
   })
 
+  test('an act of the screen afar past its deadline: every repeat, while it runs or after, here or on another session, is `timeout` and never sent', async () => {
+    const t = fakeTetherd(5)
+    const bench = await start(t, { writes: pipeWrites(t.write, { timeoutMs: 400 }) })
+    const SEND = OP_CODES['talk.soul-send']
+    const send = (s: DeviceSession, text: string, id: Bytes): Promise<DeviceReply> => s.request(SEND, { chat: 'c_1', text }, { actId: id })
+    const late = { status: RES_STATUS.failed, body: { error: 'timeout' } }
+    t.hold = true
+    const id = actId()
+    const first = send(bench.fresh, 'uma', id)
+    await until(() => t.held.length === 1 || undefined, 5_000, 'it at tetherd')
+    const other = await bench.connect()
+    assert.deepEqual(await Promise.all([first, send(bench.fresh, 'uma', id), send(other, 'uma', id)]), [late, late, late])
+    assert.deepEqual(await send(bench.fresh, 'uma', id), late)
+    bench.fresh.leg.close()
+    const again = await bench.connect()
+    assert.deepEqual(await send(again, 'uma', id), late)
+    assert.deepEqual(t.said, ['uma'], 'tetherd was asked once')
+
+    // The session that sent it falls before the deadline.
+    const id2 = actId()
+    void send(again, 'duas', id2).catch(() => {})
+    await until(() => t.held.length === 2 || undefined, 5_000, 'the second at tetherd')
+    again.leg.close()
+    await sleep(500)
+    assert.deepEqual(await send(other, 'duas', id2), late)
+    t.hold = false
+    for (const h of t.held.splice(0)) h()
+    await sleep(50)
+    assert.deepEqual(await send(other, 'duas', id2), late, 'the answer that came late sends nothing either')
+    assert.deepEqual(t.said, ['uma', 'duas'])
+    assert.notDeepEqual(await send(other, 'três', actId()), late)
+    assert.deepEqual(t.said, ['uma', 'duas', 'três'], 'another act goes')
+  })
+
+  test('an act of the screen afar that timed out on a read of its own, before it left, runs when it is sent again', async () => {
+    let slow = true
+    const wrote: string[] = []
+    const reads = pipeReads(async (b) => {
+      if (slow) await sleep(400)
+      return { result: b.name === 'folders' ? { folders: ['C:\\p\\web'] } : { board: { filter: {} } } }
+    }, { timeoutMs: 150 })
+    const bench = await start(fakeTetherd(5), { reads, writes: pipeWrites(async (b) => { wrote.push(b.name); return { result: {} } }) })
+    const id = actId()
+    const set = (): Promise<DeviceReply> => bench.fresh.request(OP_CODES['items.board.set'], { id: 'b_1234567', filter: { dir: ['web'] } }, { actId: id })
+    assert.deepEqual(await set(), { status: RES_STATUS.failed, body: { error: 'timeout' } })
+    assert.deepEqual(wrote, [])
+    slow = false
+    await set()
+    assert.equal(wrote.length, 1)
+  })
+
   test('nothing that waits of a revoked device runs', async () => {
     const t = fakeTetherd(5)
     const bench = await start(t)

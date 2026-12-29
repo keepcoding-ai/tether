@@ -1537,11 +1537,16 @@ export class House {
   /**
    * A line of the app's own screen, afar: its family checks it and asks tetherd (./afar/); the body is the projector's. The
    * first read of a thing makes the session follow its changes. An act's target goes to the audit, as any other's.
+   *
+   * An act that left and got no answer in time may have happened, so its `timeout` is its outcome and is kept for its actId:
+   * the page sends the same act again, and it must not reach tetherd twice. A family asks `barred` right before an act leaves
+   * (./afar/kinds.ts): a `timeout` before that is of a read the act needed, nothing was sent, and it may run again.
    */
   async #afarServe(s: SessionRoute, op: AfarOp, body: Record<string, unknown>): Promise<Served> {
-    const a = await this.#afar.serve(op, body, () => this.#closedTo(s))
+    let left = false
+    const a = await this.#afar.serve(op, body, () => { left = !this.#closedTo(s); return !left })
     const aim = a.target !== undefined ? { target: a.target } : {}
-    if (!a.ok) return { status: a.status, bytes: errorBody(a.code), ...aim, final: false }
+    if (!a.ok) return { status: a.status, bytes: errorBody(a.code), ...aim, ...(left && a.code === 'timeout' ? {} : { final: false }) }
     const bytes = resultBody(op, a.src as never)
     if (bytes.length > READ_BODY_MAX) return { status: RES_STATUS.failed, bytes: errorBody('too-large'), ...aim }
     for (const name of a.follow ?? []) s.afar.add(name)
