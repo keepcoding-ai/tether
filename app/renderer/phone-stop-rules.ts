@@ -193,14 +193,18 @@ export interface ProgressFacts {
 }
 
 const OUT = new Set<PauseEntry['state']>(['removed', 'resumed', 'resume-skipped'])
+/** What tetherd saw on the agent's screen after its last order. Absent: not looked at yet, never ordered, or an older house. */
+type Seen = 'stopped' | 'working' | 'unread'
+const seenOf = (e: PauseEntry & { seen?: Seen }): Seen | undefined => e.seen
 const saysStopped = (e: PauseEntry): boolean => e.state === 'stopped' || e.state === 'stopped-silent'
 
 /** The order of who did not stop: the lower, the more it asks of the person. */
-const RANK = { again: 0, unasked: 1, needs: 2, awaited: 3, ending: 4 } as const
+const RANK = { ignored: 0, again: 1, unasked: 2, needs: 3, awaited: 4, ending: 5 } as const
 interface Late extends LateRow { rank: number; since: number }
 
 /** Why this entry's agent did not stop. */
 function lateWhy(e: PauseEntry, since: number | undefined, now: number): { rank: number; why: string } {
+  if (seenOf(e) === 'working') return { rank: RANK.ignored, why: 'Não obedeceu à ordem de parar' }
   if (!saysStopped(e)) return { rank: e.withUser || e.more ? RANK.needs : RANK.awaited, why: entryLabel(e, now) }
   // Who says it is done says so inside its last turn, which still has to end: that is not going back to work.
   return e.state === 'stopped' && since !== undefined && since <= Date.parse(e.since)
@@ -220,13 +224,15 @@ export interface StopMemory {
   confirmed: Set<string>
   /** Whose turn was closed by a key and no stop was seen: when that turn began (epoch ms; undefined: not known). */
   unseen: Map<string, number | undefined>
+  /** What tetherd had seen of each one when this was last brought up to date: only a change is newer than an interrupt's answer. */
+  told: Map<string, Seen | undefined>
 }
 
 /** The memory of this batch: the one there is, or a new one; none without a batch. */
 export const memoryFor = (memory: StopMemory | undefined, batch: PauseBatch | null): StopMemory | undefined =>
-  !hasBatch(batch) ? undefined : memory?.batch === batch.id ? memory : { batch: batch.id, confirmed: new Set(), unseen: new Map() }
+  !hasBatch(batch) ? undefined : memory?.batch === batch.id ? memory : { batch: batch.id, confirmed: new Set(), unseen: new Map(), told: new Map() }
 
-/** What an individual interrupt told of a turn that began at `since`. */
+/** What an individual interrupt told of a turn that began at `since`; the memory is up to date (rememberStops) before it. */
 export function noteInterrupt(m: StopMemory, id: string, seen: boolean, since: number | undefined): void {
   if (seen) { m.confirmed.add(id); m.unseen.delete(id) } else { m.confirmed.delete(id); m.unseen.set(id, since) }
 }
@@ -237,21 +243,35 @@ export function noteInterrupt(m: StopMemory, id: string, seen: boolean, since: n
  */
 const DEADLINE_SLACK_MS = 5000
 
+/** What tetherd saw changed. 'unread' is no evidence: it undoes nothing the phone knows by itself. */
+function noteSeen(m: StopMemory, id: string, seen: Seen | undefined): void {
+  const before = m.told.get(id)
+  if (seen === before) return
+  m.told.set(id, seen)
+  if (before === 'stopped' || seen === 'working') m.confirmed.delete(id)
+  if (seen === 'stopped') m.unseen.delete(id)
+  // Forgotten by a new order, whose stop nobody saw yet.
+  else if (seen === undefined && !m.confirmed.has(id) && !m.unseen.has(id)) m.unseen.set(id, undefined)
+}
+
 /** Brings the memory up to date with how the batch stands. */
 export function rememberStops(m: StopMemory, f: { batch: PauseBatch; busy: Busy; going: ReadonlySet<string>; now: number }): void {
   for (const e of f.batch.entries) {
     const id = e.slotId
     const busy = f.busy.get(id)
+    const seen = seenOf(e)
+    noteSeen(m, id, seen)
     if (busy || OUT.has(e.state)) {
       m.confirmed.delete(id)
       if (!busy || busy.since !== m.unseen.get(id)) m.unseen.delete(id)
       // The house interrupts, unseen, who goes back to work after it stopped.
-      if (busy && e.state === 'stopped' && lateWhy(e, busy.since, f.now).rank === RANK.again) m.unseen.set(id, busy.since)
+      if (busy && seen === undefined && e.state === 'stopped' && lateWhy(e, busy.since, f.now).rank === RANK.again) m.unseen.set(id, busy.since)
       continue
     }
     // An interrupt on its way tells by itself whether the stop was seen.
     if (m.confirmed.has(id) || m.unseen.has(id) || f.going.has(id)) continue
-    const own = e.state === 'stopped' ? !e.rewoken
+    const own = seen !== undefined ? seen === 'stopped'
+      : e.state === 'stopped' ? !e.rewoken
       : stateTone(e.state) === 'progress' && !(e.deadlineAt !== undefined && Date.parse(e.deadlineAt) - DEADLINE_SLACK_MS <= f.now)
     if (own) m.confirmed.add(id)
   }
@@ -280,7 +300,8 @@ export function stopProgress(f: ProgressFacts): StopProgress {
     if (OUT.has(e.state)) continue
     const busy = f.busy.get(e.slotId)
     // An entry goes live only over an agent mid-turn, so a live one with no turn had it end. One still in line was not asked yet.
-    if (!busy && e.state !== 'queued') stopped.push(e)
+    // One seen working after the order goes on, its turn told or not, until an interrupt is seen to stop it.
+    if (!busy && e.state !== 'queued' && (seenOf(e) !== 'working' || f.confirmed.has(e.slotId))) stopped.push(e)
     else add(e.slotId, f.nameOf(e.slotId), busy?.since, lateWhy(e, busy?.since, f.now))
   }
   // A pause of everybody holds who has no entry too, and it has not stopped them.

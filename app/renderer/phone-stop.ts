@@ -68,8 +68,8 @@ export async function stopAgent(host: StopHost, id: string, name: string): Promi
   changed()
   const since = host.busySince(id)
   const { seen, ...line } = await interruptAgent(host.request, id, name)
+  progressNow(host, 0) // what the house told until now is older than this answer
   going.delete(id)
-  memory = memoryFor(memory, host.pause())
   if (memory && seen !== undefined) noteInterrupt(memory, id, seen, since)
   changed()
   say(host, { ...line, endId: id, name })
