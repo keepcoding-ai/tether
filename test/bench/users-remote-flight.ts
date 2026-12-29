@@ -744,6 +744,93 @@ async function phoneSteps({ channel, slot }: Room): Promise<void> {
     }
   }, 120_000)
 
+  /** The drawn corner of an element, in px, against half of its side: a circle reaches it, a square stays under. */
+  const shapeOf = (piece: Locator) => piece.evaluate(e => {
+    const r = e.getBoundingClientRect()
+    const corner = getComputedStyle(e).borderTopLeftRadius
+    const radius = corner.endsWith('%') ? parseFloat(corner) / 100 * r.width : parseFloat(corner)
+    return { width: r.width, height: r.height, radius, circle: r.width > 0 && Math.abs(r.width - r.height) < 0.5 && radius >= r.width / 2 - 0.5 }
+  })
+
+  await step('3e. in the list of chats and at the top of its Direto the agent is a square with the letter and the icon of its CLI; the rooms stay circles', 'lista', async () => {
+    const row = page.locator(`.bl-row[data-key="direct:${slot}"]`)
+    /** The square of the agent: its size, its letter, and the seal whole on the screen, seen, and off the name. */
+    const squared = async (what: string, av: Locator, name: Locator, side: number, width: number): Promise<void> => {
+      await av.locator('.aid-seal svg').waitFor()
+      const shape = await shapeOf(av)
+      const got = await av.evaluate((e, name) => {
+        const seal = e.querySelector('.aid-seal')!
+        const [s, i, n] = [seal.getBoundingClientRect(), seal.querySelector('svg')!.getBoundingClientRect(), name!.getBoundingClientRect()]
+        const at = document.elementFromPoint(s.left + s.width / 2, s.top + s.height / 2)
+        return {
+          letter: [...e.childNodes].filter(c => c.nodeType === Node.TEXT_NODE).map(c => c.textContent).join(''),
+          icon: i.width > 0 && i.height > 0 && seal.checkVisibility({ visibilityProperty: true }) && at !== null && seal.contains(at),
+          inside: s.left >= 0 && s.top >= 0 && s.right <= window.innerWidth && s.bottom <= window.innerHeight,
+          apart: s.right <= n.left || s.left >= n.right || s.bottom <= n.top || s.top >= n.bottom,
+        }
+      }, await name.elementHandle())
+      const told = `${width}: ${what}: ${JSON.stringify({ ...shape, ...got })}`
+      need(!shape.circle && shape.radius < shape.width / 2, `not a square, ${told}`)
+      need(Math.abs(shape.width - side) < 0.5 && Math.abs(shape.height - side) < 0.5, `not ${side} px, ${told}`)
+      need(got.letter === PANE_NAME[0], `the letter, ${told}`)
+      need(got.icon && got.inside && got.apart, `the icon of the CLI, ${told}`)
+    }
+    try {
+      await page.click('.bl-back')
+      // The page's own step back in the history is over before the list is used.
+      await page.waitForFunction(() => (history.state as { bolso?: string } | null)?.bolso !== 'detail')
+      await row.waitFor()
+      await both('lista', async width => {
+        await row.scrollIntoViewIfNeeded()
+        await squared('the row of the agent', row.locator('.bl-av.direct'), row.locator('.bl-rt'), 44, width)
+        const rooms = await page.locator('.bl-row[data-kind="room"] .bl-av').all()
+        need(rooms.length > 0, `${width}: no room in the list`)
+        for (const av of rooms) need(await av.textContent() === '#' && (await shapeOf(av)).circle, `${width}: a room is not a "#" in a circle: ${JSON.stringify(await shapeOf(av))}`)
+      })
+      await row.click()
+      await eventually(async () => await page.locator('.bl-dt').innerText() === PANE_NAME, 10_000, `the Direto of ${PANE_NAME}`)
+      await both('direto-topo', width => squared('the top of the Direto', page.locator('.bl-dmark .bl-av.direct'), page.locator('.bl-dt'), 36, width))
+    } finally {
+      await openRoom(channel, said(SAID.agent))
+    }
+    return 'a 44 px square in the list, a 36 px one at the top, both with the letter and the icon'
+  })
+
+  await step('3f. in the list of choosing someone ("Tirar agente…") the soul is a circle with no icon of a CLI, the agent a square with it', 'escolher', async () => {
+    // Of the lists of choosing someone only the members' ones hold a being: "Dar canal" and "Chamar" offer the panes alone.
+    const sheet = page.locator('dialog.rr-ask')
+    const option = (name: string): Locator => sheet.locator('.rr-ask-o').filter({ has: page.locator('.rr-ask-ol', { hasText: name }) })
+    await membersBox(false)
+    const before = await pane.locator('.ch-sub').innerText()
+    try {
+      await pane.locator('.ch-more:visible').first().click()
+      await page.locator('#ctx-menu button.rr-mi', { hasText: 'Tirar agente…' }).click()
+      await option(SOUL.name).waitFor()
+      await option(PANE_NAME).locator('.aid-eng svg').waitFor()
+      await both('escolher', async width => {
+        for (const [who, name, circle] of [['the soul', SOUL.name, true], ['the agent', PANE_NAME, false]] as const) {
+          const row = option(name)
+          // The square or circle that is painted: the letter or the emblem, else what the common piece marks as round.
+          const painted = row.locator('.aid-letter, .emb-chip')
+          const shape = await shapeOf((await painted.count() > 0 ? painted : row.locator('.aid-round')).first())
+          const icons = await row.locator('.aid-eng svg:visible').count()
+          const box = (await row.boundingBox())!
+          const told = `${width}: ${who}: ${JSON.stringify({ ...shape, icons })}`
+          need(shape.width > 0 && shape.circle === circle, `the form, ${told}`)
+          need(icons === (circle ? 0 : 1), `the icon of a CLI, ${told}`)
+          need(box.x >= 0 && box.x + box.width <= width, `out of the screen, ${told}`)
+        }
+      })
+      // Closed with nobody chosen: the room stays as it was.
+      await page.keyboard.press('Escape')
+      await sheet.waitFor({ state: 'detached' })
+      need(await pane.locator('.ch-sub').innerText() === before, `the room changed: ${before}`)
+    } finally {
+      if (await sheet.count() > 0) await page.keyboard.press('Escape')
+    }
+    return 'the soul in a circle, the agent in a square with its icon; closed with nobody chosen'
+  })
+
   await step('4. the card of the person opens by the circle and by the name, with no "Editar", and leaves with the room by the way back', 'cartao-pessoa', async () => {
     await membersBox(true)
     await tap(herIdent, 'name')
