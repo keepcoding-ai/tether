@@ -5,7 +5,7 @@
 //
 // Pace: each notice at most once per its gap, always with the latest state (a change inside the gap waits for the next
 // take, it is never lost). Reading again on every notice fits the device's 120 requests a minute: marks and the open page
-// every 2 s are 60, the tree every 5 s is 12. Memory: at most CHANGED_IDS_MAX ids, then the flag `all`.
+// every 2 s are 60, the tree every 5 s is 12. What a member is doing (`doing`) goes at the same pace. Memory: at most CHANGED_IDS_MAX ids, then the flag `all`.
 import { CHANGED_IDS_MAX, type ChannelsChangedSource, type ChatsChanged, type RegencyChanged } from '../remote/projection.ts'
 import type { ItemsChanged } from '../remote/items.ts'
 
@@ -15,7 +15,7 @@ export const REGENCY_NOTICE_GAP_MS = 5_000
 export const CHATS_NOTICE_GAP_MS = 2_000
 
 /** The events of the `channels` extension that change what marks or a page show. */
-const CHANNEL_EVENTS = new Set(['line', 'channel', 'poll', 'reaction', 'seen'])
+const CHANNEL_EVENTS = new Set(['line', 'channel', 'poll', 'reaction', 'seen', 'doing'])
 const ID_RE = /^[\w.:-]{1,64}$/
 const SIG_RE = /^[0-9a-f]{16}$/
 
@@ -44,7 +44,8 @@ export class ReadFeeds {
   extEvent(ext: string, name: string, payload: unknown): void {
     const p = payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : {}
     if (ext === 'channels' && CHANNEL_EVENTS.has(name)) {
-      this.#chatsRooms = true
+      // What a member is doing shows in the open page alone: no mark and no list of chats moves with it.
+      if (name !== 'doing') this.#chatsRooms = true
       const ch = p.channel && typeof p.channel === 'object' ? (p.channel as Record<string, unknown>).id : undefined
       const id = typeof p.channelId === 'string' ? p.channelId : ch
       this.#channelsDirty = true

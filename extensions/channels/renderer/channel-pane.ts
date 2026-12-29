@@ -518,12 +518,18 @@ export function createChannelViews(host: ChannelHost) {
     private readonly thinkEl = el('div', 'ch-thinking')
     /** What each member says it is doing now, drawn at the end of the conversation as its next speech, still waiting for the text. */
     private doing = new Map<string, { name: string; text: string }>()
-    /** What was heard of it while the first page was being read (null: no longer). */
-    private readonly earlyDoing = new Map<string, { name: string; text: string } | null>()
+    /** What was heard of it while a newest page was being read (null: no longer): it goes over that page's (takeDoing). */
+    private readonly heardDoing = new Map<string, { name: string; text: string } | null>()
     /** The waiting speeches drawn, by member: kept while they wait, so a repaint never takes an identity from under the mouse. */
     private readonly waits = new Map<string, { key: string; el: HTMLElement; words: HTMLElement }>()
     /** The day's line over the first of them, when the day turned since the last speech. */
     private waitDay: HTMLElement | undefined
+    /** The catch-ups asked, the newest one whose page is in, and how many are being read. */
+    private catchAsked = 0
+    private catchTaken = 0
+    private catching = 0
+    /** The last newest page taken, by its rows (keyOfPage): when another one changes only what is being done, the rows are not drawn again. */
+    private pageKey = ''
     private readonly thinkMore = el('span', 'ch-work-more')
     private readonly thinkAll = el('button', 'ch-stop all') as HTMLButtonElement
     /** The chips drawn, by agent: kept while the agent works, so a repaint never takes a button from under the mouse. */
@@ -1131,7 +1137,7 @@ export function createChannelViews(host: ChannelHost) {
         this.absorbPolls(page)
         this.setPins(page.pins ?? [])
         this.absorbReaders(page)
-        this.doing = new Map((page.doing ?? []).map(({ member, name, text }) => [member, { name, text }]))
+        this.pageKey = this.keyOfPage(page)
         this.answer = members
         this.error = ''
         this.loaded = true
@@ -1156,8 +1162,8 @@ export function createChannelViews(host: ChannelHost) {
         const earlyPolls = this.earlyPolls
         this.earlyPolls = []
         for (const ev of earlyPolls) if (ev.line.seq > page.last) this.heardPoll(ev, false)
-        for (const [member, now] of this.earlyDoing) if (now) this.doing.set(member, now); else this.doing.delete(member)
-        this.earlyDoing.clear()
+        this.takeDoing(page.doing ?? [])
+        this.heardDoing.clear()
       } catch (e) {
         if (this.disposed) return
         // tetherd not connected yet (the app starting) or again: read again by itself, the error goes when it answers.
@@ -1449,7 +1455,7 @@ export function createChannelViews(host: ChannelHost) {
       this.toolOpen.clear()
       this.epoch = undefined
       this.early = []
-      this.earlyDoing.clear()
+      this.heardDoing.clear()
       this.loaded = false
       this.unread = 0
       this.stick = true
@@ -2353,10 +2359,30 @@ export function createChannelViews(host: ChannelHost) {
       }
     }
 
+    /** What the newest page shows in the conversation, to tell whether another one changes it. */
+    private keyOfPage({ channel: _, doing: __, ...rows }: HistoryPage): string { return JSON.stringify(rows) }
+
+    /** The page says who is at something now, all of them; what was heard since it was asked is newer. */
+    private takeDoing(told: NonNullable<HistoryPage['doing']>): void {
+      this.doing = new Map(told.map(({ member, name, text }) => [member, { name, text }]))
+      for (const [member, now] of this.heardDoing) if (now) this.doing.set(member, now); else this.doing.delete(member)
+    }
+
     private async catchUp(): Promise<void> {
+      const asked = ++this.catchAsked
+      this.catching++
       try {
         const page = await this.ask<HistoryPage>('history', { limit: PAGE_SIZE })
-        if (this.disposed) return
+        if (this.disposed || !this.loaded) return
+        // In the same drawing as the page's lines: one that brings a speech no longer has its wait. An older house says nothing of it.
+        const wasDoing = JSON.stringify([...this.doing])
+        if (asked > this.catchTaken) {
+          this.catchTaken = asked
+          if (page.doing) this.takeDoing(page.doing)
+        }
+        const key = this.keyOfPage(page)
+        const onlyDoing = key === this.pageKey && page.last === this.timeline.last && JSON.stringify([...this.doing]) !== wasDoing
+        this.pageKey = key
         // Counted in lines held, not in `seq`s: a reaction takes a number and is not news.
         const before = this.timeline.last
         const heldFirst = this.timeline.lines[0]?.seq
@@ -2367,14 +2393,15 @@ export function createChannelViews(host: ChannelHost) {
         this.setPins(page.pins ?? [])
         this.absorbReaders(page)
         this.quiet.clear()
-        // Who the page no longer has at something spoke, or gave up, in what was missed.
-        if (page.doing) for (const id of [...this.doing.keys()]) if (!page.doing.some(d => d.member === id)) this.doing.delete(id)
         if (!this.stick) this.unread += this.timeline.lines.filter(l => l.seq > before).length
-        this.paintMsgs()
-        if (this.stick) this.scrollEnd()
+        // A page from afar often brings only another thought: the waiting speeches alone are touched.
+        if (onlyDoing) this.paintWaits(); else this.paintMsgs()
+        if (this.stick && !(onlyDoing && this.find.isFiltering())) this.scrollEnd()
         this.paintNewBar()
         this.checkSeen()
-      } catch { /* the next line asks again */ }
+      } catch { /* the next line asks again */ } finally {
+        if (--this.catching === 0 && this.loaded) this.heardDoing.clear()
+      }
     }
 
     // ---------- scroll ----------
@@ -3690,8 +3717,9 @@ export function createChannelViews(host: ChannelHost) {
     onDoing(ev: DoingEvent): void {
       if (this.disposed) return
       const now = ev.text === null ? null : { name: ev.name, text: ev.text }
-      // The page being read may predate it: it goes over the page's (load).
-      if (!this.loaded) { this.earlyDoing.set(ev.member, now); return }
+      // The page being read may predate it: it goes over the page's (takeDoing).
+      if (!this.loaded || this.catching > 0) this.heardDoing.set(ev.member, now)
+      if (!this.loaded) return
       const had = this.doing.get(ev.member)
       if (now) this.doing.set(ev.member, now); else this.doing.delete(ev.member)
       // Only the words changed: nothing else of the waiting speech is touched (a click or the focus on its identity goes on).
@@ -3704,7 +3732,8 @@ export function createChannelViews(host: ChannelHost) {
     /** Who spoke is no longer waited for: called before the speech is drawn, so the two are never on the screen together. */
     private endWait(l: Line): void {
       if (l.kind !== 'message' && l.kind !== 'poll') return
-      if (this.loaded) this.doing.delete(l.from.seat); else this.earlyDoing.set(l.from.seat, null)
+      if (!this.loaded || this.catching > 0) this.heardDoing.set(l.from.seat, null)
+      if (this.loaded) this.doing.delete(l.from.seat)
     }
 
     /** The speeches being waited for, as `rowsOf` would draw them if they came now, in this order: with no header where they would have none, and the day's line when it turned. */

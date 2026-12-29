@@ -494,7 +494,8 @@ export class House {
     if (ext === EXT_READS['direct.open'].ext && name.startsWith('direct.')) return this.#directFeed(name, payload)
     const item = itemsChangedOf(ext, name, payload)
     if (item) return this.#itemChanged(item)
-    if (ext === EXT_READS['channels.marks'].ext) this.#marks?.invalidate()
+    // `doing` moves no mark: the kept answer still serves the devices its notice makes ask.
+    if (ext === EXT_READS['channels.marks'].ext && name !== 'doing') this.#marks?.invalidate()
     this.#feeds.extEvent(ext, name, payload)
     if (ext === EXT_READS['channels.marks'].ext && (name === 'line' || name === 'poll') && this.#d.push && this.#d.push.devices().length > 0) {
       void this.#channelNotice(name, payload).catch((e: Error) => this.#d.log(`push: ${e.message}`))

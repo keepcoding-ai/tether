@@ -376,6 +376,9 @@ export const MARK_MEMBERS_MAX = 32
 export const MARKS_MEMBER_IDS_MAX = 1024
 /** Members of one channels.page; the rest is counted in `membersMore`. */
 export const PAGE_MEMBERS_MAX = 64
+/** What the members of one channels.page are doing: how many of them, and the characters of each (extensions/channels/daemon/doing.ts DOING_MAX). */
+export const PAGE_DOING_MAX = 16
+export const PAGE_DOING_TEXT_MAX = 120
 /** Seal lines of one pane of the tree, and the characters of each (extensions/regency/publish-rules.ts keeps the same). */
 export const SEAL_LINES_MAX = 3
 export const SEAL_LINE_MAX = 160
@@ -570,7 +573,10 @@ export interface ChannelPage {
   membersMore?: number
   /** The person's name in the channels: a line whose `to` holds it is for her. */
   moderator: { name: string }
+  /** Who says it is at something now, and what (never a line): on the newest page only, empty when nobody is; absent, an older tetherd. */
+  doing?: PageDoing[]
 }
+export interface PageDoing { member: string; name: string; text: string }
 export interface PageMember extends Partial<UserRef> { id: string; name: string; muted?: true }
 /** Who somebody of a room is, by its identity: both, or none (a tetherd that does not say it). */
 export interface UserRef { type: (typeof USER_TYPES)[number]; userId: string }
@@ -714,12 +720,17 @@ export function channelsPage(s: PageSource): ChannelPage {
   const polls = arr(a.polls, limit).map(pagePollState).filter((p): p is PagePollState => p !== undefined)
   const last = int(a.last) ?? 0
   const before = int(s.before, 1)
+  const doing = before === undefined && Array.isArray(a.doing) ? arr(a.doing, PAGE_DOING_MAX).flatMap((d0): PageDoing[] => {
+    const d = rec(d0)
+    const said = label(d.text, PAGE_DOING_TEXT_MAX, s.home)
+    return typeof d.member === 'string' && ID_RE.test(d.member) && said !== '' ? [{ member: d.member, name: label(d.name, 64, s.home), text: said }] : []
+  }) : undefined
   const hi = before === undefined ? last : Math.min(before - 1, last)
   let from = Math.max(1, hi - limit + 1)
 
   const sizeOf = new Map<number, number>()
   for (const x of [...lines, ...reactions, ...polls]) sizeOf.set(x.seq, (sizeOf.get(x.seq) ?? 0) + byteLength(x) + 1)
-  let total = byteLength({ channel, lines: [], reactions: [], polls: [], last, before: 0, ...head }) + [...sizeOf.values()].reduce((n, b) => n + b, 0)
+  let total = byteLength({ channel, lines: [], reactions: [], polls: [], last, before: 0, doing, ...head }) + [...sizeOf.values()].reduce((n, b) => n + b, 0)
   let cut = 0
   while (total > PAGE_BYTES_MAX && cut < lines.length - 1) total -= sizeOf.get(lines[cut++]!.seq) ?? 0
   const kept = lines.slice(cut)
@@ -727,7 +738,7 @@ export function channelsPage(s: PageSource): ChannelPage {
   const keep = new Set(kept.map(l => l.seq))
   return opt<ChannelPage>(
     { channel, lines: kept, reactions: reactions.filter(r => cut === 0 || keep.has(r.seq)), polls: polls.filter(p => cut === 0 || keep.has(p.seq)), last, members: head.members, moderator: head.moderator },
-    { before: from > 1 ? from : undefined, membersMore: head.membersMore },
+    { before: from > 1 ? from : undefined, membersMore: head.membersMore, doing },
   )
 }
 
