@@ -2297,6 +2297,11 @@ export class House {
     if (e.why === 'timeout') return { status: RES_STATUS.failed, bytes: errorBody('timeout'), audit: 'timeout', ...aim }
     if (e.why === 'refused' && isCreateRefusal(e.code)) return { status: CREATE_REFUSALS[e.code], bytes: errorBody(e.code), audit: `refused:${e.code}`, ...aim }
     if (e.why === 'refused' && isAppActRefusal(e.code)) return { status: APP_ACT_REFUSALS[e.code], bytes: errorBody(e.code), audit: `refused:${e.code}`, ...aim }
+    // tetherd has no handler for the pair: the Regency, which does every act and creation of this path, is off there.
+    if (e.why === 'refused' && e.code === 'unknown-request') {
+      this.#d.log(`app act ${op}: a extensão regency está desligada neste tether e não responde de longe; ligue-a em Configurações > Extensões e tente de novo`)
+      return { status: RES_STATUS.failed, bytes: errorBody('extension-off'), audit: 'refused:extension-off', ...aim }
+    }
     this.#d.log(`app act ${op}: ${e.message}`)
     if (e.why === 'failed') return unsure(aim)
     return { status: RES_STATUS.failed, bytes: errorBody('failed'), ...aim }

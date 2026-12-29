@@ -9,6 +9,10 @@ import type { RequestBody } from '../shared/api.ts'
 /** After this long with no answer, the screen says it is still waiting. */
 const WAITING_MS = 1_500
 
+/** The Regency does every act of this file at the PC; off there, nothing answers: the portal says the first, tetherd the second. */
+const OFF_CODES: ReadonlySet<string> = new Set(['extension-off', 'unknown-request'])
+const REGENCY_OFF = 'A Regência, que faz isto de longe, está desligada no computador. Ligue-a lá, em Configurações > Extensões.'
+
 export interface PcActsDeps {
   ask(body: RequestBody): Promise<Reply>
   /** A word to the person; the function takes it back. */
@@ -40,8 +44,9 @@ export class PcActs {
     let reply: Reply
     try { reply = await this.deps.ask({ t: 'ext-request', ext: 'regency', name: 'act', args: { ...act } }) } finally { clearTimeout(timer); quiet?.() }
     if (reply.t === 'error') {
-      this.deps.tell(lost ? `${lost} ${reply.message}` : reply.message)
-      return { ok: false, code: reply.code, message: reply.message }
+      const message = OFF_CODES.has(reply.code) ? REGENCY_OFF : reply.message
+      this.deps.tell(lost ? `${lost} ${message}` : message)
+      return { ok: false, code: reply.code, message }
     }
     return { ok: true, ...(reply.result as AppActAnswer) }
   }

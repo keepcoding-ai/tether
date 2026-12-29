@@ -14,6 +14,11 @@ import { DoorHost, type DoorPort } from '../../app/renderer/door/host.ts'
 import { emptyLayout } from '../../app/renderer/layout.ts'
 import { sleepBridge } from '../../extensions/for-agents/renderer/sleep.ts'
 import { remoteActs, remoteShots } from '../../extensions/regency/renderer/remote-acts.ts'
+import { PcActs } from '../../app/renderer/afar-acts.ts'
+import { manifests } from '../../extensions/index.manifests.ts'
+import { afarApi, type AfarSession } from '../../remote/web/src/afar/api.ts'
+import type { AppAct } from '../../src/remote/app-acts.ts'
+import { opByCode, RES_STATUS } from '../../src/remote/index.ts'
 import type { DeskMap, SlotState } from '../../src/daemon/protocol.ts'
 
 const afar = (on: boolean): void => { Object.assign(globalThis.window, { tether: { ...globalThis.window.tether, afar: on ? {} : undefined } }) }
@@ -180,6 +185,46 @@ describe('the door', () => {
 })
 
 // ---------- the extensions that answer for the app ----------
+
+describe('an act on the PC\'s desks', () => {
+  const OFF = 'A Regência, que faz isto de longe, está desligada no computador. Ligue-a lá, em Configurações > Extensões.'
+
+  test('with the Regency off there, each one says what did not happen, why and the way out, through the device\'s own wire', async () => {
+    globalThis.matchMedia ??= (() => ({ matches: true, addEventListener: () => {} })) as never
+    const asked: string[] = [], told: string[] = []
+    const session = {
+      ended: undefined, sessionId: new Uint8Array(16),
+      async request(code: number) {
+        const line = opByCode(code)!
+        if (!line.mutates) return { status: RES_STATUS.ok, body: {} }
+        asked.push(line.name)
+        return { status: RES_STATUS.failed, body: { error: 'extension-off' } }
+      },
+    } as unknown as AfarSession
+    const api = afarApi({ house: 'h', kept: {}, save: async () => {}, manifests, active: [], houseName: 'Casa', prover: {}, onLocked: () => {}, reconnect: () => {} } as never)
+    api.up(session)
+    const pc = new PcActs({ ask: body => api.tether.request(body), tell: text => { told.push(text); return () => {} } })
+    const acts: [AppAct, string][] = [
+      [{ act: 'panes.move', deskId: 'd1', paneId: 's1', to: 'd2' }, 'A guia não foi movida.'],
+      [{ act: 'panes.hibernate', deskId: 'd1', paneId: 's1' }, 'A guia não foi hibernada.'],
+      [{ act: 'desks.wake', deskId: 'd1' }, 'A mesa não despertou.'],
+      [{ act: 'desks.create', name: 'Obra' }, 'A mesa não foi criada.'],
+    ]
+    for (const [act, lost] of acts) assert.deepEqual(await pc.act(act, lost), { ok: false, code: 'extension-off', message: OFF })
+    assert.deepEqual(asked, acts.map(([a]) => a.act))
+    assert.deepEqual(told, acts.map(([, lost]) => `${lost} ${OFF}`))
+  })
+
+  test('tetherd\'s own code says the same; any other refusal keeps its words', async () => {
+    const told: string[] = []
+    let code = 'unknown-request'
+    const pc = new PcActs({ ask: async () => ({ t: 'error', id: 0, code, message: 'Outra coisa.' }) as never, tell: text => { told.push(text); return () => {} } })
+    await pc.act({ act: 'desks.hibernate', deskId: 'd1' })
+    code = 'busy'
+    await pc.act({ act: 'desks.hibernate', deskId: 'd1' }, 'A mesa não foi hibernada.')
+    assert.deepEqual(told, [OFF, 'A mesa não foi hibernada. Outra coisa.'])
+  })
+})
 
 describe('what tetherd asks the app', () => {
   const heard = () => {
