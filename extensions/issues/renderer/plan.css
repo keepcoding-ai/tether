@@ -122,3 +122,19 @@
   .pa-hd > .pa-pr, .pa-hd > .pa-st { grid-column: 3; justify-content: flex-start; padding-left: 0; text-align: left; }
   .pa-hd > .pa-st:empty { display: none; }
 }
+
+/* A finger: the rows are 44px, with the "…" of the item in the place of the signs (issues.css). */
+@media (pointer: coarse) {
+  .pa { --pa-acts: 44px; font-size: 15px; }
+  .pa .ph.pa-car { width: 13px; height: 13px; }
+  .pa-m > .pa-r { padding-top: 0; padding-bottom: 0; }
+  .pa-hd { align-items: center; min-height: 44px; padding-top: 4px; padding-bottom: 4px; box-sizing: border-box; }
+  .pa .pa-hd :is(.pa-car, .pa-g) { margin-top: 0; margin-bottom: 0; }
+  .pa-ti { font-size: 15px; }
+  .pa-t > .pa-main { box-sizing: border-box; min-height: 44px; padding-top: 11px; padding-bottom: 11px; }
+  .pa .pa-t > .pa-main > .pa-car { top: 15px; }
+  .pa .pa-t .pa-main > .pa-g { margin-top: 3px; }
+  .pa .pa-f > .pa-main { min-height: 44px; }
+  .pa-in > .pa-why { font-size: 14px; line-height: 1.45; }
+  .pa button.pa-see { display: inline-flex; align-items: center; min-height: 44px; }
+}

@@ -127,7 +127,7 @@ const did = (s: Scene, n = 0): string => s.items.deliverables[n]!.id
 const ask = (s: Scene, question: string, detail?: string): IssueEvent => s.act((d, st) => askQuestion(d, { question, ...(detail ? { detail } : {}) }, st))
 
 describe('the light form', () => {
-  test('a small issue has its heads and counts, in one column; a row costs a bounded number of nodes, its three signs included, and a deliverable a fixed number more and five per check', async () => {
+  test('a small issue has its heads and counts, in one column; a row costs a bounded number of nodes, its three signs and the "…" of a finger included, and a deliverable a fixed number more and five per check', async () => {
     const scene = new Scene('a\nb')
     scene.act((d, s) => askQuestion(d, { question: 'Qual planta?', detail: 'a de 2024 ou a nova' }, s))
     scene.deliverables({ text: 'Planta lida', description: 'O arquivo da casa', passlist: ['tem escala', 'tem a cozinha'] })
@@ -143,8 +143,8 @@ describe('the light form', () => {
     assert.deepEqual(r.rows().map((e) => e.dataset.id), [qid(scene), did(scene), yid(scene)])
     const costs = r.rows().map((e) => nodeCount(e))
     console.log(`  nodes per item (light form): ${costs.join(', ')}`)
-    for (const c of [costs[0]!, costs[2]!]) assert.ok(c <= 27, `${c} nodes`)
-    assert.ok(costs[1]! <= 45 + 6 * 2, `${costs[1]} nodes`)
+    for (const c of [costs[0]!, costs[2]!]) assert.ok(c <= 27 + 3, `${c} nodes`)
+    assert.ok(costs[1]! <= 45 + 3 + 6 * 2, `${costs[1]} nodes`)
     // What waits for the person is first, in full text.
     assert.match(r.row(qid(scene)).textContent, /Qual planta\?/)
     assert.match(r.row(did(scene)).textContent, /O arquivo da casa.*Passlist 2 de 2.*tem escala.*tem a cozinha/)
@@ -203,13 +203,13 @@ describe('an event repaints only its row, in place', () => {
     assert.deepEqual(r.linkified.slice(painted), ['a última: Primeira?', 'a nova'], 'only the folded line was painted')
   })
 
-  test('the list has one listener per kind and no row has any; every row says which item it is', async () => {
+  test('the list has one listener per kind (keydown has the arrows of line-keys.ts too) and no row has any; every row says which item it is', async () => {
     const scene = new Scene('a')
     ask(scene, 'Qual?')
     for (let i = 1; i <= 6; i++) scene.item({ add: { section: 'yours', text: `item ${i}` } })
     const r = await setup(scene)
     const list = (r.pane.element as unknown as FNode).querySelector('.is-secs')!
-    assert.deepEqual(list.listening, { click: 1, contextmenu: 1, keydown: 1, input: 1, auxclick: 1, focusin: 1, animationend: 1 })
+    assert.deepEqual(list.listening, { click: 1, contextmenu: 1, keydown: 2, input: 1, auxclick: 1, focusin: 1, animationend: 1 })
     for (const row of r.rows()) { assert.deepEqual(row.listening, {}); assert.deepEqual(row.querySelector('.is-lk')!.listening, {}); assert.ok(row.dataset.id) }
     r.row(yid(scene, 1)).querySelector('.is-lk')!.fire('click')
     assert.deepEqual(r.copied, [{ issue: ISSUE_ID, item: yid(scene, 1) }])

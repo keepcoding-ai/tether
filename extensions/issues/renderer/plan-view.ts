@@ -593,7 +593,8 @@ export class PlanAccordion implements Foldable {
     this.relist(new Set(), row.key, undefined, opens ? undefined : row)
     this.quiet.delete(row.key)
     if (opens) this.drawn.get(row.key)?.body?.classList.add('in')
-    if (!opens) this.closeBlock(row.key)
+    // A milestone's block has only its sign: it stays with the card.
+    if (!opens) { if (row.kind === 'task') this.closeBlock(row.key) }
     // She opened this one: its block comes now, with no wait for the row to be seen.
     else if (row.kind === 'task' && row.block) this.o.blocks?.show(row.key)
     this.o.onShown?.()
@@ -639,12 +640,13 @@ export class PlanAccordion implements Foldable {
     // On a link or on the sign, Enter and Space are theirs.
     const inside = (e.target as HTMLElement).dataset.key === undefined
     const last = this.list.rows.length - 1
-    // At the edge of the plan the key is left alone: the list around it (line-keys.ts) goes on from here.
+    // At the edge of the plan the arrows are left alone: the list around it (line-keys.ts) goes on from here.
     switch (e.key) {
       case 'ArrowDown': if (index === last) return; this.go(index + 1); break
       case 'ArrowUp': if (index === 0) return; this.go(index - 1); break
-      case 'Home': if (index === 0) return; this.go(0); break
-      case 'End': if (index === last) return; this.go(last); break
+      // The first and the last line are the page's, not the plan's. The plan may be what ends the page: its last row is drawn, to be found there.
+      case 'Home': return
+      case 'End': if (!this.drawn.has(this.list.rows[last]!.key)) this.draw({ with: this.list.rows[last]!.key }); return
       case 'ArrowRight':
         if (row.open === false) this.toggle(row)
         else if (row.open) { if (index === last) return; this.go(index + 1) }

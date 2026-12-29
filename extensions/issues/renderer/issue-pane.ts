@@ -15,7 +15,7 @@ import type { ContextMenuEntry, PickSpec } from '../../../app/renderer/ext-api.t
 import type { LinkHow } from '../../../app/renderer/link-gesture-rules.ts'
 import { AttachSection, trackFileDrag } from './attachments.ts'
 import { openIssueFolder, type IssueFolder } from './issue-folder.ts'
-import { Blocks, Edit, type EditorFactory, type EditorSlot } from './blocks.ts'
+import { Blocks, BlocksInSight, Edit, type EditorFactory, type EditorSlot } from './blocks.ts'
 import { blockTakerOf, DESCRIPTION_KEY, descTakerOf, editorKey, isField, opensBorn, scrollsBorn } from './block-rules.ts'
 import { Acts, type ActMenuHead, type ActMenuEntry, type ActMenuRow, type ActsChannels, type ActsClient, type ActsDesks } from './acts.ts'
 import type { ChannelInfo } from './channel-rules.ts'
@@ -30,6 +30,10 @@ import { effectiveView, FLIP_WORD, flipChannel, flipRow, flipTips, headTabRows, 
 import { issueNo, issueSpoken } from '../words.ts'
 import { putRows } from './own-pad-rules.ts'
 import { foldsOf, issueParams, noticeOf, paneTitle, type Notice } from './pane-rules.ts'
+import { createFoldMemory, type FoldMemory, type ItemFolds } from './fold-memory.ts'
+import { allButton, paintAll } from './fold-parts.ts'
+import { itemKey, sectionKey } from './fold-rules.ts'
+import { bindLineKeys } from './line-keys.ts'
 import type { PlanFolds } from './plan-rows.ts'
 import type { PlanViewOptions } from './plan-view.ts'
 import { newsRing, TURN_MARK } from './marks.ts'
@@ -140,6 +144,8 @@ export interface IssueHost {
   openTag?(tag: string): void
   /** Which issues have the properties bar open (prop-memory.ts); absent, this tab's own memory. */
   props?: PropMemory
+  /** How the person left each issue folded (fold-memory.ts); absent, this tab's own memory. */
+  folds?: FoldMemory
   /** What the person has seen of each issue (news-memory.ts); absent: no news marks. */
   news?: NewsMemory
   /** The channels' marks (their unread count and what is to the person) and when they move. */
@@ -232,7 +238,16 @@ export class IssuePane {
   private painting = false
   private paintCount = 0
   private disposed = false
-  private folds: SectionFolds = {}
+  /** One object for the life of the tab: the sections, the attachments and the workflow read and write this very one. */
+  private readonly folds: SectionFolds = {}
+  private foldMemory: FoldMemory = createFoldMemory(() => undefined)
+  /** While a gesture moves many folds at once they are kept only at its end; `owed`: something moved meanwhile. */
+  private holdingFolds = false
+  private foldsOwed = false
+  /** The blocks are following a change of the document, and not a gesture of hers. */
+  private arriving = false
+  /** Lines that hold nothing but their block, open: the block is made when the line is seen. */
+  private blocksInSight: BlocksInSight | undefined
   private planFolds: PlanFolds = {}
   private noticeSig = ''
   /** The `at` of the agent's pause the person was last told to have seen (once per pause, never again while it stands). */
@@ -314,6 +329,8 @@ export class IssuePane {
   private readonly signs = make('span', 'is-signs')
   private readonly links = make('span', 'is-signs-p')
   private copied: ReturnType<typeof setTimeout> | undefined
+  /** Folds or opens the whole issue; at the end of the title's line. */
+  private readonly allBtn = allButton('issue')
   private readonly strip = make('div', 'is-strip')
   private readonly desc = make('div', 'is-desc')
   /**
@@ -371,7 +388,8 @@ export class IssuePane {
     this.flip.hidden = true
     this.signs.append(this.sign, this.links)
     this.no.setAttribute('aria-hidden', 'true')
-    titleRow.append(this.no, this.title, this.signs)
+    this.allBtn.hidden = true
+    titleRow.append(this.no, this.title, this.signs, this.allBtn)
     this.titleRow = titleRow
     this.right.append(this.flip)
     this.nl.append(this.line, this.right)
@@ -398,8 +416,10 @@ export class IssuePane {
   init(p: GroupPanelPartInitParameters): void {
     this.api = p.api
     const params = p.params as { folds?: unknown; plan?: unknown; view?: unknown } | undefined
-    this.folds = foldsOf(params?.folds)
-    this.planFolds = foldsOf(params?.plan)
+    if (this.host.folds) this.foldMemory = this.host.folds
+    const kept = this.foldMemory.read(this.issueId)
+    Object.assign(this.folds, kept?.folds ?? foldsOf(params?.folds))
+    this.planFolds = { ...(kept?.plan ?? foldsOf(params?.plan)) }
     this.visible = p.api.isVisible !== false
     this.tabVisible = this.visible
     this.want = viewOf(params)
@@ -464,6 +484,7 @@ export class IssuePane {
       root: this.element, visible: () => this.visible, ...(this.host.itemPins ? { pins: this.host.itemPins } : {}),
       template: () => acts.itemTemplate(), rows: (id) => acts.itemRows(id),
       discuss: (id) => { void acts.discuss(id) }, other: (id, opener) => { acts.otherMenu(id, opener) }, copy: (id) => this.host.copyLink(this.issueId, id),
+      menu: (id, at) => { acts.itemMenu(id, at) },
     })
     this.makeBlocks()
     this.acts = acts
@@ -487,14 +508,19 @@ export class IssuePane {
         root, scroller: this.element, linkify: (t) => this.host.linkify(t),
         strips: this.strips, onMenu: (id, at) => { acts.itemMenu(id, at) },
         onRow: (row) => { this.blocks?.decorate(row) }, writing: () => this.blocks?.written ?? [],
-        folds: this.planFolds, onFolds: (f) => { this.planFolds = f; this.keep() }, onShown: () => { this.seeShown() }, visible: this.visible,
+        ...(this.blocks ? { blocks: this.blocks } : {}),
+        folds: this.planFolds, onFolds: (f) => { this.planFolds = f; this.keep(); this.sections?.refold() }, onShown: () => { this.seeShown() }, visible: this.visible,
       }),
-      folds: this.folds, onFolds: (f) => { this.folds = f; this.keep() }, onShown: () => { this.seeShown() }, visible: this.visible,
+      folds: this.folds, onFolds: () => { this.keep() }, onShown: () => { this.seeShown() }, visible: this.visible,
       // A waiting delivery's file opens as its row in "Anexos" opens it.
       ...(this.host.files ? { file: { mac: this.host.files.mac === true, open: (name: string, how: LinkHow) => { void this.attach?.open(name, how) } } } : {}),
       // The workflow and the attachments go under "Suas tarefas": its column on a wide tab, after it on a narrow one.
       side: () => [this.wf?.element, this.attach?.element],
+      ...(this.blocks ? { showBlock: (id: string) => { this.showWhenSeen(id) } } : {}),
+      onFoldable: () => { this.paintAllButton() },
     })
+    // After the sections' own listeners: what they or the plan took is not walked again.
+    this.subs.push(bindLineKeys(this.secs))
     acts.attach(this.sections)
     const paneId = p.api.id
     // The bar and its ⋯ read ONE list, the tab's menu (barRows): the core strips the pins of the rows it joins (bar-menu-rows.ts), and
@@ -530,6 +556,7 @@ export class IssuePane {
       if (t.closest('[data-retry]')) void this.ref?.reload()
       else if (t.closest('.is-dsc')) this.toggleDescription()
       else if (t.closest('[data-flip]')) this.flipTo((t.closest('[data-flip]') as HTMLElement).dataset.flip === 'channel' ? 'channel' : 'issue')
+      else if (t.closest('.is-all') === this.allBtn) this.foldIssue()
       else if (t.closest('[data-reopen]')) void acts.reopen()
       else if (t.closest('[data-resume]')) void acts.resume()
       else if (t.closest('[data-mine]')) this.toMine((t.closest('[data-mine]') as HTMLElement).dataset.mine === 'hold')
@@ -574,6 +601,7 @@ export class IssuePane {
     clearTimeout(this.copied)
     this.dropEmbed()
     this.ref?.dispose()
+    this.blocksInSight?.dispose()
     this.blocks?.dispose()
     void this.descEdit?.finish().finally(() => { this.descEdit?.end() })
     this.folderWin?.close()
@@ -693,10 +721,90 @@ export class IssuePane {
 
   // ---- what changed ------------------------------------------------------------------------
 
+  /** The folds moved: kept in the tab's params and in the memory of the issue, once per gesture. */
   private keep(): void {
+    if (this.holdingFolds) { this.foldsOwed = true; return }
+    this.keepParams()
+    this.foldMemory.write(this.issueId, { folds: { ...this.folds }, plan: { ...this.planFolds } })
+  }
+
+  private keepParams(): void {
     // `view` is written only once the tab has ever wanted the channel (a merge of params needs the explicit "issue" to take it back).
-    this.api?.updateParameters({ ...issueParams(this.issueId), folds: this.folds, plan: this.planFolds, ...(this.savedView ? { view: this.want } : {}) })
+    this.api?.updateParameters({ ...issueParams(this.issueId), folds: { ...this.folds }, plan: { ...this.planFolds }, ...(this.savedView ? { view: this.want } : {}) })
     this.host.saved()
+  }
+
+  // ---- folding -----------------------------------------------------------------------------
+
+  /** What the attachments and the workflow read and write of the folds. */
+  private readonly itemFolds: ItemFolds = { of: (key) => this.folds[key], set: (changes) => { Object.assign(this.folds, changes); this.keep() } }
+
+  private sectionShut(section: 'files' | 'workflow'): boolean { return this.folds[sectionKey(section)] ?? false }
+
+  private foldSection(section: 'files' | 'workflow', shut: boolean): void {
+    this.folds[sectionKey(section)] = shut
+    this.keep()
+  }
+
+  /** The sections beside the list's own that are there to be seen. */
+  private sideSections(): { key: 'files' | 'workflow'; part: AttachSection | WorkflowSection }[] {
+    const { attach, wf } = this
+    return [...(attach && !attach.element.hidden ? [{ key: 'files' as const, part: attach }] : []), ...(wf && !wf.element.hidden ? [{ key: 'workflow' as const, part: wf }] : [])]
+  }
+
+  /** An open section, whatever is open in it: what is inside a folded one is not seen. */
+  private anyOpen(): boolean { return (this.sections?.anyOpen() ?? false) || this.sideSections().some((s) => !this.sectionShut(s.key)) }
+
+  /** The button of the whole issue: there while the issue is the view in front and something in it folds. */
+  private paintAllButton(): void {
+    const has = this.view === 'issue' && ((this.sections?.hasFolds() ?? false) || this.sideSections().length > 0)
+    this.allBtn.hidden = !has
+    if (has) paintAll(this.allBtn, this.anyOpen())
+  }
+
+  /** Something open: every section and every item folds; nothing open: all of them open. What is being written is hidden, never closed without being saved. */
+  private foldIssue(): void {
+    const { sections } = this
+    if (!sections || this.disposed) return
+    const open = !this.anyOpen()
+    this.holdingFolds = true
+    try {
+      sections.steady('all', () => {
+        const side = this.sideSections()
+        for (const s of side) this.foldSection(s.key, !open)
+        sections.foldAll(open)
+        for (const s of side) { s.part.foldAll(open); s.part.refold() }
+      }, this.allBtn)
+    } finally {
+      this.holdingFolds = false
+      if (this.foldsOwed) { this.foldsOwed = false; this.keep() }
+    }
+    this.paintAllButton()
+    if (open) this.seeShown()
+  }
+
+  private showWhenSeen(id: string): void {
+    const row = this.sections?.rowEl(id)
+    if (!row) return
+    this.blocksInSight ??= new BlocksInSight((seen) => { if (this.sections?.rowEl(seen)?.classList.contains('open')) this.blocks?.show(seen) })
+    this.blocksInSight.want(id, row)
+  }
+
+  /** The block of an item of the sections opened or closed, whoever asked: its line follows. The plan, the workflow and the attachments follow theirs. */
+  private blockFolded(id: string, open: boolean): void {
+    const { sections } = this
+    if (!sections || this.disposed || !/^[qdy]\d/.test(id)) return
+    const key = itemKey(id)
+    if (this.arriving) {
+      // Come with the document: it opens a line she left alone, never one she folded, and the drawing under way shows it.
+      if (open) this.folds[key] ??= false
+      return
+    }
+    if (!open) { sections.blockClosed(id); return }
+    if (sections.unfold(id) || sections.rowEl(id)?.classList.contains('open')) return
+    // Its first block, still being written: the line will fold once the issue has it, and is born open.
+    this.folds[key] = false
+    this.keep()
   }
 
   private onChange(c: DocChange): void {
@@ -711,7 +819,8 @@ export class IssuePane {
     // One drawing: the text whose item is gone goes to its box, then the rows; what she sees, and the editor she types in, stay where they are.
     let born: string[] = []
     const draw = (): void => {
-      if (doc) born = this.blocks?.changed(c.ids, doc) ?? []
+      this.arriving = true
+      try { if (doc) born = this.blocks?.changed(c.ids, doc) ?? [] } finally { this.arriving = false }
       if (!this.visible) this.stale = true
       else this.flush()
     }
@@ -822,6 +931,7 @@ export class IssuePane {
       this.folderWin?.update(doc.summary.title, doc.attachments)
       this.paintWorkflow(doc)
       this.sections?.side()
+      this.paintAllButton()
       this.acts?.sync(doc)
     }
   }
@@ -1156,7 +1266,7 @@ export class IssuePane {
     if (this.disposed || this.flipRoom === undefined) return
     this.want = view
     this.savedView = true
-    this.keep()
+    this.keepParams()
     this.syncFlip()
   }
 
@@ -1175,7 +1285,7 @@ export class IssuePane {
     this.want = wish
     this.setView(effectiveView(this.want, room !== undefined))
     this.paintFlip()
-    if (changed && this.savedView) this.keep()
+    if (changed && this.savedView) this.keepParams()
     // The chip reads the saved view, so it is told after the save.
     const chip = effectiveView(this.want, room !== undefined)
     if (chip !== this.chipTold) { this.chipTold = chip; if (this.api) this.host.chipChanged?.(this.api.id) }
@@ -1204,6 +1314,7 @@ export class IssuePane {
     this.desc.hidden = !this.descOpen
     this.paintSign()
     this.paintOver()
+    this.paintAllButton()
     const doc = this.ref?.state().doc
     if (this.descOpen && doc) this.paintDescription(doc)
     this.applyVisible(this.tabVisible && next === 'issue')
@@ -1367,14 +1478,15 @@ export class IssuePane {
         opensBorn: () => opensBorn({ tied: this.tied, turned: this.tied !== undefined && this.shows(this.tied), beside: this.tied !== undefined && h.channelBeside?.(this.tied) === true }),
       })
     }
+    if (this.blocks) this.subs.push(this.blocks.onDidFold((id, open) => { this.blockFolded(id, open) }))
     const f = h.files
     if (!f) return
     this.attach = new AttachSection({
       issue: this.issueId, client: h.client, pickFile: () => f.pickFile(), pathOf: (file) => f.pathOf(file), open: (path, how) => { f.open(path, how) }, mac: f.mac === true,
       mark: (id, name) => (id === USER ? personMark(name) : this.chip(id, name)), markKey: (id, name) => (id === USER ? '' : this.host.chipKey?.(id, name) ?? name),
       openFolder: (path) => f.openFolder(path), strips: this.strips, ...(this.blocks ? { blocks: this.blocks } : {}), onMenu: (item, at) => { this.acts?.itemMenu(item, at) }, say: (text) => { this.paintHeadNote(text) }, now: () => h.now(),
-      folded: () => this.folds['s:files'] ?? false,
-      toggle: () => { this.folds = { ...this.folds, 's:files': !(this.folds['s:files'] ?? false) }; this.keep(); this.attach?.refold(); this.seeShown() },
+      folded: () => this.sectionShut('files'), folds: this.itemFolds,
+      toggle: () => { this.foldSection('files', !this.sectionShut('files')); this.attach?.refold(); this.paintAllButton(); this.seeShown() },
     })
     // Files dragged over the tab show "Solte para anexar à issue"; dropped, they are attached.
     const untrack = trackFileDrag(this.element, 'is-dropping', (files) => { void this.attach?.take(files) })
@@ -1422,9 +1534,9 @@ export class IssuePane {
       who: (id, name) => ({ key: h.chipKey?.(id, name) ?? name, build: () => this.chip(id, name) }),
       bar: () => h.bar({ label: 'Ações do workflow', entries: () => this.wfActs?.sectionRows() ?? [], openMenu: (x, y, opener, rows) => { h.menu(x, y, rows ?? this.wfActs?.sectionRows() ?? [], opener) } }),
       now: () => h.now(),
-      folded: () => this.folds['s:workflow'] ?? false,
-      toggle: () => { this.folds = { ...this.folds, 's:workflow': !(this.folds['s:workflow'] ?? false) }; this.keep(); this.wf?.refold() },
-      ended: () => { this.sections?.side(); this.settleForm() },
+      folded: () => this.sectionShut('workflow'), folds: this.itemFolds, ...(this.blocks ? { blocks: this.blocks } : {}),
+      toggle: () => { this.foldSection('workflow', !this.sectionShut('workflow')); this.wf?.refold(); this.paintAllButton() },
+      ended: () => { this.sections?.side(); this.paintAllButton(); this.settleForm() },
       save: (text) => this.wfActs!.write(text),
       changedBy: async () => wfTakerOf(await h.client.activity(this.issueId, { limit: ACTIVITY_PAGE })),
       say: (text) => { this.paintHeadNote(text) },
@@ -1438,13 +1550,14 @@ export class IssuePane {
   private writeWorkflow(): void {
     const doc = this.drawn ?? this.ref?.state().doc
     if (!doc || this.disposed) return
-    if (this.folds['s:workflow'] === true) { this.folds = { ...this.folds, 's:workflow': false }; this.keep() }
+    if (this.sectionShut('workflow')) this.foldSection('workflow', false)
     const wf = this.wf ?? this.makeWorkflow()
     wf.update(doc)
     // In its place before the field takes the focus; the column is looked at again once it shows.
     this.sections?.side()
     wf.write()
     this.sections?.side()
+    this.paintAllButton()
   }
 
   /** Files of this machine by path (what the picker answers): the tests use it as the person's pick. */
@@ -1829,7 +1942,7 @@ export class IssuePane {
     if (this.view === 'channel') this.flipTo('issue')
     if (section === 'plan') { this.sections?.revealSection('plan'); return }
     if (!this.wf) return
-    if (this.folds['s:workflow'] === true) { this.folds = { ...this.folds, 's:workflow': false }; this.keep(); this.wf.refold() }
+    if (this.sectionShut('workflow')) { this.foldSection('workflow', false); this.wf.refold(); this.paintAllButton() }
     this.wf.reveal()
   }
 }

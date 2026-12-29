@@ -208,6 +208,8 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-pane .is-all[hidden] { display: none; }
 .is-all.off { visibility: hidden; }
 .is-all svg.ph { width: 14px; height: 14px; }
+/* The whole issue's, at the end of the title's line: no taller than the line. */
+.is-title > .is-all { margin: -2px 0; }
 .is-gap { flex: none; width: 26px; }
 .is-gap[hidden] { display: none; }
 /* What a folded section still says: only the words of its item give way. */
@@ -249,6 +251,8 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-pane .is-ia > button { position: relative; display: grid; place-items: center; flex: none; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--is-dim-sign); cursor: pointer; }
 .is-pane .is-ia > .is-ot { width: 14px; opacity: 0; }
 .is-ia > :is(.is-tk, .is-ot, .is-lk)::before { content: ""; width: 14px; height: 14px; background: currentColor; mask: var(--is-sg) center / contain no-repeat; -webkit-mask: var(--is-sg) center / contain no-repeat; }
+/* The "…" that opens the item's menu: only where a finger points (the touch rules, at the end). */
+.is-pane .is-ia > .is-dots { display: none; }
 .is-ia > .is-tk { --is-sg: var(--is-mk-talk); }
 .is-ia > .is-ot { --is-sg: var(--is-mk-caret); }
 .is-ia > .is-ot::before { width: 9px; height: 9px; }
@@ -844,3 +848,60 @@ dialog.is-nw.is-fo { width: 440px; }
 .is-ask-x:focus-visible, .is-ask-go:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .is-ask-ne { margin: 0; color: var(--warn); font-size: 12px; overflow-wrap: anywhere; }
 .is-ask-ne[hidden] { display: none; }
+
+/* A finger: every line, button and way to an item is at least 44px, and the signs give their place to one "…" with the item's menu
+   (item-strip.ts). Last in the file, to win over the rules of the same weight. The plan's own are in plan.css. */
+@media (pointer: coarse) {
+  .is-pane { font-size: 15px; }
+  .is-it, .is-hq, .is-it.has-blk { --c: 18px; --m: 25px; --sg: 44px; }
+  .is-pane .is-ih { min-height: 44px; padding-top: 12px; padding-bottom: 12px; line-height: 20px; }
+  .is-ih > :is(.is-ic, .is-im) { height: 20px; }
+  .is-pane :is(.is-ih, .is-dph, .is-sh, .is-fh, .is-fl, .is-atc, .is-at-more) .ph.is-car { width: 13px; height: 13px; }
+  .is-ie { gap: 8px; font-size: 13px; }
+  .is-pane .is-ia > :not(.is-dots) { display: none; }
+  .is-pane .is-ia > .is-dots { display: grid; width: 44px; height: 44px; }
+  /* Its 44px are its own: the room the app gives a small sign around it (narrow.css) would take the press of the next row. */
+  .is-pane .is-ia > .is-dots::after { content: none !important; }
+  .is-pane .is-dots > svg.ph { width: 18px; height: 18px; }
+  .is-pane :is(.is-it, .is-hq, .pa-m > .pa-r, .pa-t) > .is-ia { top: 0; right: 0; height: 44px; }
+  .is-pane .pa-r.has-blk { padding-right: var(--pa-acts); }
+  .is-p, .is-ck, .is-hd, .is-it > .is-an, .is-tl { font-size: 14px; line-height: 1.45; }
+  .is-ck::before { margin-top: 3px; }
+  .is-pane :is(.is-dph, .is-fl, .is-at-more) { min-height: 44px; font-size: 13.5px; }
+  .is-pane :is(.is-ac, .is-chip, .is-svb, .is-vd-d, .is-go, .is-df, .is-vt, .is-blk-shut) { min-height: 44px; font-size: 14px; }
+  .is-pane .is-ac { padding-left: 14px; padding-right: 14px; }
+  .is-pane :is(.is-svb, .is-vd-d) { align-items: center; line-height: 1.35; }
+  .is-pane .is-vd-d > svg.ph { margin-top: 0; }
+  .is-pane .is-go { display: inline-flex; align-items: center; }
+  .is-pane .is-ne-x { width: 44px; height: 44px; margin: -4px -8px -4px 0; }
+  .is-shd, .is-fhd { gap: 0; min-height: 48px; padding-right: 0; }
+  .is-pane :is(.is-sh, .is-fh) { height: 44px; }
+  .is-sh-t, .is-fh-t { font-size: 15px; }
+  .is-sum, .is-fh-n { font-size: 13px; }
+  .is-pane :is(.is-all, .is-pl, .is-ve-p) { width: 44px; height: 44px; }
+  .is-pane :is(.is-all, .is-pl, .is-ve-p) > svg.ph { width: 17px; height: 17px; }
+  .is-gap { width: 44px; }
+  .is-vwho { display: none; }
+  .is-pane .is-sl { min-height: 44px; margin-top: -8px; padding-bottom: 6px; }
+  /* The box keeps its look and takes the finger all around it; the words start past it. */
+  .is-it[data-k="yours"] { --m: 42px; }
+  .is-pane .is-chk { appearance: none; display: grid; place-items: center; left: 16px; top: 0; width: 44px; height: 44px; border: 0; background: none; }
+  .is-chk::before { content: ""; box-sizing: border-box; width: 18px; height: 18px; border: 1.5px solid var(--fg-dim); border-radius: 4px; background: var(--bg); }
+  .is-chk:checked::before { border-color: var(--accent); background: var(--accent); }
+  .is-chk:checked::after { content: ""; position: absolute; width: 14px; height: 14px; background: var(--on-accent); mask: var(--is-mk-check) center / contain no-repeat; -webkit-mask: var(--is-mk-check) center / contain no-repeat; }
+  .is-at { min-height: 44px; padding: 0; }
+  .is-pane .is-atc { min-width: 44px; height: 44px; }
+  .is-pane .is-at-n { min-height: 44px; }
+  .is-at > .is-at-by { min-height: 44px; }
+  .is-at-by > .aid-view { display: none; }
+  .is-at > .is-ia { height: 44px; }
+  .is-at:not(.has-blk) > .is-ia { padding-left: 0; }
+  .is-head :is(.is-t, .is-no) { font-size: 17px; }
+  .is-pb { height: 32px; }
+  .is-title > .is-all { margin: -8px 0; }
+  .is-pane :is(.is-right, .is-fhd) .ab-more { min-width: 44px; height: 44px; margin: -10px 0; }
+  .is-pane .is-dsc { width: 44px; min-width: 44px; height: 44px; margin: -11px 0; }
+  /* The line of the header cuts only sideways: what is pressed in it is taller than its words. */
+  .is-line { overflow-x: clip; overflow-y: visible; }
+  .is-pane .is-line :is(.is-wy, .is-go) { min-height: 44px; margin: -12px 0; }
+}

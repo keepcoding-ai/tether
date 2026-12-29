@@ -10,7 +10,7 @@ import type { OutsideQuote } from '../../extensions/channels/renderer/embed.ts'
 import { ID_LETTER } from '../../extensions/issues/rules.ts'
 import { IssueDocument, LISTS, type List } from '../../extensions/issues/schema.ts'
 import type { IssueHost } from '../../extensions/issues/renderer/issue-pane.ts'
-import type { ItemPins } from '../../extensions/issues/renderer/item-strip.ts'
+import { MENU_SIGN, type ItemPins } from '../../extensions/issues/renderer/item-strip.ts'
 import type { ActMenuEntry, ActMenuRow } from '../../extensions/issues/renderer/acts.ts'
 import { copyAndTell } from '../../extensions/issues/renderer/copy-link.ts'
 import { itemFacts, quoteView } from '../../extensions/issues/renderer/quote-rules.ts'
@@ -88,7 +88,7 @@ function unfold(r: Talk): void {
 }
 const rowOf = (r: Talk, c: Case): FNode | undefined => r.el.all().find((e) => e.dataset.id === c.id || e.dataset.key === c.id || (c.list === 'attachment' && e.dataset.name !== undefined && attachmentItem(e.dataset.name) === c.id))
 const strip = (row: FNode): FNode[] => row.querySelector('.is-ia')?.children ?? []
-const signs = (row: FNode): string[] => strip(row).flatMap((b) => (b.dataset.do ? [b.dataset.do] : []))
+const signs = (row: FNode): string[] => strip(row).flatMap((b) => (b.dataset.do && b.dataset.do !== MENU_SIGN ? [b.dataset.do] : []))
 const press = (row: FNode, act: string): void => { const b = strip(row).find((x) => x.dataset.do === act); assert.ok(b, act); b.fire('click') }
 const BOTH = ['issues.discuss', 'issues.discuss-other', 'issues.copy-link']
 
@@ -96,7 +96,8 @@ function proves(r: Talk, c: Case): void {
   const row = rowOf(r, c)
   assert.ok(row, `${c.name} (${c.id}) has a row in the tab`)
   assert.deepEqual(signs(row), BOTH, `${c.name}: the signs of its row`)
-  assert.deepEqual(strip(row).map((b) => [b.title, b.hidden]), [['Discutir esse assunto', false], ['Discutir com outro canal ou agente', false], ['Copiar link', false]])
+  assert.equal(strip(row).at(-1)!.dataset.do, MENU_SIGN, `${c.name}: the "…" closes them`)
+  assert.deepEqual(strip(row).slice(0, -1).map((b) => [b.title, b.hidden]), [['Discutir esse assunto', false], ['Discutir com outro canal ou agente', false], ['Copiar link', false]])
   row.fire('contextmenu', { clientX: 1, clientY: 1 })
   const ids = r.menuIds()
   for (const id of BOTH) assert.equal(ids.filter((x) => x === id).length, 1, `${c.name}: ${id} in its menu`)
