@@ -999,6 +999,9 @@ async function phoneSteps({ channel, slot }: Room): Promise<void> {
     await returns('after coming back into it')
     await say(TALK.rejoined)
     await photo('voltou')
+    // The house allows 120 requests a minute per device; the flight outpaces a person,
+    // so let that minute pass before the room is taken, or the last gesture is refused with `limit`.
+    await page.waitForTimeout(61_000)
 
     await act('channels.remove', { canal: HERS, agent: 'user' })
     await told(`${SOUL.name} tirou você deste canal. Você ainda pode ler.`, 'Voltar ao canal', 'tirada-de-novo')
@@ -1015,7 +1018,7 @@ async function phoneSteps({ channel, slot }: Room): Promise<void> {
     await photo('dona')
     need(errors.length === 0, `errors of the page: ${errors.join(' | ')}`)
     return 'muted, back by her own button and by the soul, removed (reads on, one fewer), back without owning it, then owner again, on the phone'
-  }, 210_000)
+  }, 280_000)
 }
 
 /** A device's leg over Node's WebSocket, in the shape TestDevice drives, with the Origin the relay takes. */
