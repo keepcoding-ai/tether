@@ -11,12 +11,15 @@ const PC_ONLY: readonly string[] = [
   // the files: the explorer, the search in them, the folders of the system, the native pickers
   'explorer.*', 'search.*', 'palette.quick-open', 'workspace.*', 'file.pick',
   'pane.open-folder', 'note.open', 'note.open-folder', 'note.reveal', 'note.save-as', 'note.preview-open-folder',
-  'issues.attach', 'issues.attach-folder', 'issues.folder', 'channels.compose.attach',
+  'issues.attach', 'issues.attach-out', 'issues.attach-folder', 'issues.folder',
+  'efforts.file', 'efforts.copy-path', 'efforts.attach', 'efforts.code', 'channels.compose.attach',
   // the app, its window, its extensions and what it is set up with
   'app.*', 'daemon.*', 'window.*', 'extensions.*', 'links.associate', 'sync.*', 'profiles.manage',
   'settings.*', 'keybindings.*', 'quick-actions.*', 'menu.quick-actions', 'faults.*', 'perf.*',
   // the Regency (its tree starts and reads what is on the PC) and a raw terminal
   'regency.*', 'drawer.quick-terminal',
+  // the devices paired with this house, how each one unlocks and the authenticator's code: all of it is the PC's to say
+  'remote.*', 'remote',
   // between an agent's conversation and its terminal: there is no terminal here (afar-face.ts)
   'for-agents.direct', 'for-agents.direct-open', 'for-agents.direct-close',
 ]
@@ -45,6 +48,15 @@ const PC_ACTS: readonly string[] = [
   'frame-pads.*',
 ]
 
+/** Acts on issues, boards and efforts that have no line yet (src/remote/afar/items.ts): workflows, what removes, and changing who conducts. */
+const ITEMS_ACTS: readonly string[] = [
+  'issues.owner', 'issues.to', 'issues.own-pick',
+  'issues.workflow', 'issues.wf-write', 'issues.wf-apply', 'issues.wf-apply-shared', 'issues.wf-edit', 'issues.wf-save', 'issues.wf-row-apply', 'issues.pad-wf-new', 'issues.pad-wf-duplicate', 'issues.pad-wf-remove', 'issues.pad-wf-rename',
+  'issues.swf-apply', 'issues.swf-edit', 'issues.swf-new', 'issues.swf-remove', 'issues.swf-save',
+  'boards.owner', 'boards.hand', 'boards.remove',
+  'efforts.owner', 'efforts.label',
+]
+
 /** Matches an id against the lists; the part after `:` is the object a row is about (menu-row-ids.ts dynamicRowId). */
 export function listRule(lists: readonly (readonly string[])[]): (id: string) => boolean {
   const all = lists.flat()
@@ -53,7 +65,7 @@ export function listRule(lists: readonly (readonly string[])[]): (id: string) =>
   return id => { const act = id.split(':', 1)[0]!; return exact.has(act) || families.some(f => act.startsWith(f)) }
 }
 
-const held = listRule([PC_ONLY, PC_ACTS])
+const held = listRule([PC_ONLY, PC_ACTS, ITEMS_ACTS])
 
 /** Whether a screen away from the PC offers this. */
 export const offeredAfar = (id: string): boolean => !held(id)

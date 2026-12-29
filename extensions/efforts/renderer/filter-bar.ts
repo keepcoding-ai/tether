@@ -1,6 +1,7 @@
 // The filter bar, the same over the Kanban and the List: Owner, Status, Label (several at once: an effort with ANY of them
 // passes), the pinned labels as chips (click adds or removes; Alt+click or the middle button leaves only that one, and again
 // brings all back), "Limpar", and "filtrados de total". The controls are built once; `update` only sets what changed.
+import { offers } from '../../../app/renderer/afar-offer.ts'
 import { createSelect } from '../../../app/renderer/select-button.ts'
 import type { Label } from '../rules.ts'
 import { STATUS_ROWS } from './effort-rules.ts'
@@ -29,7 +30,8 @@ export interface LabelActions {
   pin(id: string, pinned: boolean): void
 }
 
-export function createFilterBar(change: (next: Filter) => void, actions?: LabelActions): FilterBar {
+export function createFilterBar(change: (next: Filter) => void, given?: LabelActions): FilterBar {
+  const actions = offers('efforts.label') ? given : undefined
   const element = el('div', 'ef-fbar')
   element.setAttribute('role', 'toolbar')
   element.setAttribute('aria-label', 'Filtro')

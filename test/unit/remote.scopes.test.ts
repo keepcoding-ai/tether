@@ -403,9 +403,9 @@ describe('the gate decides by the table alone', () => {
 
   test('issues, boards and efforts: no request that creates, removes, takes or gives a path, or holds the screen is reachable', () => {
     const excluded: Record<string, readonly string[]> = {
-      issues: ['create', 'attach', 'detach', 'path', 'workflow', 'link', 'plan', 'deliver', 'owner'],
+      issues: ['attach', 'detach', 'path', 'workflow', 'link', 'plan', 'deliver', 'owner'],
       boards: ['create', 'remove', 'peek', 'hand', 'hands'],
-      efforts: ['create', 'owner', 'label', 'unlabel', 'attach', 'rename_attachment', 'path', 'detach', 'code_add', 'code_set', 'code_remove', 'code', 'code_probe'],
+      efforts: ['owner', 'label', 'unlabel', 'attach', 'rename_attachment', 'path', 'detach', 'code_add', 'code_set', 'code_remove', 'code', 'code_probe'],
     }
     for (const [ext, names] of Object.entries(excluded)) for (const name of names) assert.equal(remoteMayRequest(ext, name), false, `${ext}/${name}: never from afar`)
     const reached = REMOTE_EXT_PAIRS.filter(p => p.ext === 'issues' || p.ext === 'boards' || p.ext === 'efforts').map(p => `${p.ext}/${p.name}`).sort()
@@ -415,9 +415,9 @@ describe('the gate decides by the table alone', () => {
       'issues/activity', 'issues/approve', 'issues/close', 'issues/list', 'issues/read', 'issues/reopen', 'issues/resolve', 'issues/return', 'issues/set',
       // The same extensions as the screen afar reads and acts on them (src/remote/afar/items.ts).
       'boards/choice', 'boards/folders', 'boards/handstate', 'boards/issues', 'boards/list', 'boards/more', 'boards/read', 'boards/set', 'boards/unwatch', 'boards/watch',
-      'efforts/activity', 'efforts/ask', 'efforts/check', 'efforts/close', 'efforts/code_many', 'efforts/edit_decision', 'efforts/labels', 'efforts/list', 'efforts/note', 'efforts/read',
+      'efforts/activity', 'efforts/ask', 'efforts/check', 'efforts/close', 'efforts/code_many', 'efforts/create', 'efforts/edit_decision', 'efforts/labels', 'efforts/list', 'efforts/note', 'efforts/read',
       'efforts/reopen', 'efforts/set', 'efforts/tag', 'efforts/unanswer', 'efforts/write',
-      'issues/activity', 'issues/ask', 'issues/block', 'issues/channel', 'issues/desk', 'issues/desk-owners', 'issues/discuss', 'issues/hibernate', 'issues/item', 'issues/list', 'issues/read',
+      'issues/activity', 'issues/ask', 'issues/block', 'issues/channel', 'issues/create', 'issues/desk', 'issues/desk-owners', 'issues/discuss', 'issues/hibernate', 'issues/item', 'issues/list', 'issues/read',
       'issues/resume', 'issues/seen', 'issues/suspend', 'issues/vision-restore', 'issues/vision-seen',
     ].sort())
   })

@@ -28,7 +28,7 @@ export const SCOPE_FAMILIES = [
   'direct', 'direct:write',
   // Issues, boards and efforts from afar (tether de bolso, item 5): read them (`items`), and the person's small set of acts on
   // them (`items:write`: an issue's fields, an answer, an approval, a return, a close or a reopen; a card's move on a board;
-  // an answer to an effort's decision). Never creating nor removing, never a path of the machine. Last, so the bits above keep.
+  // an answer to an effort's decision; afar/items.ts adds the rest of the screen afar's, a new issue or effort among them). Never removing, never a path of the machine. Last, so the bits above keep.
   'items', 'items:write',
 ] as const
 export type ScopeFamily = (typeof SCOPE_FAMILIES)[number]
