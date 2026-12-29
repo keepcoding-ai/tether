@@ -157,6 +157,7 @@ import { arrangeDesk, rememberDesk, type DeskMemory } from './afar-arrange.ts'
 import { applyFollow } from './afar-follow.ts'
 import { faceAfar, SHELL_FACE, shellFace } from './afar-face.ts'
 import { offeredRows, offers } from './afar-offer.ts'
+import { byTouch, Narrow, type NarrowDesk } from './narrow.ts'
 import { AfarScreen, afarPaneLayout, afarStore, afarWhyOf, desksAreThePcs, isAfar, personIsHere, WIDE_PX } from './afar.ts'
 import { extensions } from '../../extensions/index.renderer.ts'
 import { testManifests } from '../../extensions/index.manifests.test-build.ts'
@@ -383,6 +384,8 @@ const startErrors = new Map<string, SlotError>()
 /** Slots with a `start` request in flight. */
 const pendingStarts = new Set<string>()
 let desks: DeskSet
+/** The window when it is narrow (narrow.ts): one board at a time, the pads at the bottom. */
+let narrow: Narrow | undefined
 let strip: DeskSwitch
 /** Chrome preferences (settings.json `ui`). */
 let ui: UiSettings = DEFAULT_UI
@@ -900,7 +903,7 @@ function deskHost(scope: 'desk' | FramesPad = 'desk', deskId?: () => string): De
       },
     }),
     // Only changes the person can make are saved: a hint or title the app updates is not one (isPersonChange).
-    onLayoutChange: reasons => { if (isPersonChange(reasons)) scheduleSave(); builderPill?.schedule() },
+    onLayoutChange: reasons => { if (isPersonChange(reasons)) scheduleSave(); builderPill?.schedule(); narrow?.refresh() },
     onPanelsChange: () => {
       refreshSessions(); renderStrip(); recomputeProjects()
       // A pad is never empty: its one frame shows the blank view ("Abrir algo aqui") when its last tab leaves.
@@ -912,7 +915,7 @@ function deskHost(scope: 'desk' | FramesPad = 'desk', deskId?: () => string): De
     },
     singleFrame: scope instanceof FramesPad,
     onEdge: (target, op, frameId, at) => onEdge(target, op, frameId, at, scope instanceof FramesPad ? scope.desk : undefined),
-    onActivePanelChange: () => { renderSystemPills(); schedulePlaceNote(); noteActive(currentDesk().activePanel?.id); markSeenIfWatched(); notifyActivePane(); scheduleKeyboardTab() },
+    onActivePanelChange: () => { narrow?.refresh(); renderSystemPills(); schedulePlaceNote(); noteActive(currentDesk().activePanel?.id); markSeenIfWatched(); notifyActivePane(); scheduleKeyboardTab() },
     // The desks (the drawer included) always paint the Foco de Mesa (it changes only by a click/focus in a desk); a pad with
     // the keyboard paints a neutral outline on its frame instead, never the desk colour.
     focusKind: () => scope instanceof FramesPad ? (focusedPad === scope ? 'keyboard' : 'none') : 'foco',
@@ -1067,10 +1070,49 @@ function setupDock(): void {
     padMenuItems: id => padCoreItems(id).map((e): ContextMenuEntry => e === SEP ? 'sep' : e),
     onFocusLost: () => { const a = currentDesk().activePanel; if (a) focusPane(a.id) },
   })
-  padRegistry.onDidChange(() => sidebars?.render())
+  padRegistry.onDidChange(() => { sidebars?.render(); narrow?.refresh() })
   // An emblem (or the library behind it) changes with no render: the panel pads' headers hear it here.
   door.onMarksChange(id => sidebars?.repaintPanel(id))
   sidebars.render()
+  narrow = setupNarrow()
+}
+
+/** The narrow window's own bars (narrow.ts): what they show is read here, each time they draw. */
+function setupNarrow(): Narrow {
+  const rowOf = (d: DeskInfo, special: boolean, name?: IconName): NarrowDesk => ({
+    id: d.id, name: d.name, color: deskTokensOf(d, special).fill, active: d.id === desks.activeDeskId, mark: deskMarkOf(d.id),
+    ...(name ? { icon: name } : {}), ...(d.asleep ? { asleep: true } : {}),
+  })
+  return new Narrow($('toolbar'), $('workbench'), {
+    desk: () => currentDesk(),
+    desks: () => ({
+      row: desks.commonDesks.map(d => rowOf(d, false)),
+      fixed: [
+        ...desks.agentDesks.map(d => rowOf(d, true)),
+        ...desks.systemDesks.filter(d => offers(d.id)).map(d => rowOf(d, true, systemIcons.get(d.id))),
+        ...desks.drawerDesks.filter(d => d.id === desks.activeDeskId || (desks.desk(d.id)?.panels.length ?? 0) > 0).map(d => rowOf(d, true, 'lightning')),
+      ],
+    }),
+    goTo: id => {
+      sidebars?.uncover()
+      const pill = fixedPills().find(t => t.id === id)
+      if (pill) { notePlace(); goToTarget(pill) } else desks.switchTo(id)
+    },
+    deskMenu: (id, x, y) => showDeskMenu(id, x, y),
+    needs: () => [
+      ...offeredPads().flatMap(p => {
+        const b = badges.get(p.id)
+        return b?.attention && b.count ? [{ label: p.title, count: b.count, icon: p.icon as IconName, run: () => sidebars?.open(p.id) }] : []
+      }),
+      ...[...desks.commonDesks, ...desks.agentDesks].flatMap(d => {
+        const a = markAttention(deskMarkOf(d.id))
+        return a.waiting + a.done > 0 ? [{ label: d.name, count: a.waiting + a.done, icon: 'cards' as const, color: deskTokensOf(d, !!d.agent).fill, run: () => { sidebars?.uncover(); desks.switchTo(d.id) } }] : []
+      }),
+    ],
+    notices: () => { $('btn-bell').click() },
+    ...(!offers('desk.new') ? {} : { create: () => { createBlankDesk('after', desks.commonDesks.at(-1)?.id) } }),
+    changed: on => { sidebars?.setPhone(on) },
+  })
 }
 
 /** The one surface of every pad icon's menu: a mark there holds for all the pads. */
@@ -1860,6 +1902,7 @@ function renderStrip(): void {
   // The strip redraws on every switch, rename and recolour of a desk, so this is where the user extensions' `desks.active` is fed.
   pushActiveDesk(tinted ? activeDeskOf(tinted, !active) : undefined)
   renderDrawerButtons()
+  narrow?.refresh()
   door.stripRendered(() => ({ desks: deskViews(), activeId: desks.activeDeskId, drawers: drawerNames() }), deskTree)
   // A pane in the quick view: its desk may have gone to sleep or woken, been renamed or recoloured.
   if (peekCard?.paneId) peekCard.render()
@@ -1880,6 +1923,8 @@ function markSeenIfWatched(): void {
 
 /** The keyboard to a pane, whatever it is: a terminal or a note. */
 function focusPane(id: string): void {
+  if (sidebars && desks?.deskOf(id) !== undefined) sidebars.uncover() // narrow: the work asked for shows, not the pad over it
+  if (byTouch()) return // the keyboard on screen comes when the person touches a field, never on its own
   if (renameRevealing) return // the keyboard goes to the rename's field (startTabRename)
   const own = panels.get(id) ?? empties.get(id) ?? extensionsPanels.get(id)
   if (own) { own.focus(); return }
@@ -9114,7 +9159,7 @@ function activateRendererExtensions(): void {
         open: padId => sidebars?.open(padId),
         setBadge: (padId, badge) => {
           if (!manifest.contributes?.pads?.some(p => p.id === padId)) throw new Error(`prancheta nao declarada no manifesto de ${id}: ${padId}`)
-          if (badges.set(id, padId, badge)) sidebars?.render()
+          if (badges.set(id, padId, badge)) { sidebars?.render(); narrow?.refresh() }
         },
         frames: host => {
           if (!manifest.contributes?.pads?.some(p => p.id === host.padId && p.frames)) throw new Error(`prancheta sem quadros no manifesto de ${id}: ${host.padId}`)
