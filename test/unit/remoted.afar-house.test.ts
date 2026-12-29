@@ -4,6 +4,9 @@
 // - a device gets each thing whole by a read and then only what changed, with nothing sent to who did not read;
 // - `seen` goes as the person's own act, and an unlisted request is refused by the house even when the page sends it.
 import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import type { DeskMap, SlotState } from '../../src/daemon/protocol.ts'
 import { HOUSE_CODES, HOUSE_EVT, HOUSE_RESULTS, houseAsk } from '../../src/remote/afar/house.ts'
@@ -12,8 +15,10 @@ import { opByCode, OPS, RES_STATUS, toHex } from '../../src/remote/index.ts'
 import { READ_BODY_MAX } from '../../src/remote/projection.ts'
 import { pipeActs } from '../../src/remoted/acts.ts'
 import { Changes, parts } from '../../src/remoted/afar/kinds.ts'
+import { houseFamily, withSavedLabels } from '../../src/remoted/afar/house.ts'
 import { AttentionView } from '../../src/remoted/attention.ts'
 import { remoteMayAct } from '../../src/remoted/reach.ts'
+import { ReadError, type PipeReads } from '../../src/remoted/reads.ts'
 import { actId, ORIGIN, registerAndUnlock } from './remoted.authenticator.ts'
 import { until, type DeviceSession } from './remoted.helpers.ts'
 import { startHouseBench, type HouseBench } from './remoted.house-bench.ts'
@@ -297,6 +302,89 @@ describe('a text that is only shown goes without the home; what the person sends
       { id: 'd1', state: 'delivered', text: OUT, description: OUT, note: OUT, file: 'a.md', passlist: [{ id: 'c1', text: OUT }] },
     ])
     assert.equal((board({ id: 'b_aaaaaaa', name: P, view: 'list', filter: {}, rev: 1 }, HOME) as { name: string }).name, P)
+  })
+})
+
+describe('the catalog of labels, with the Regency off at the PC', () => {
+  const home = mkdtempSync(join(tmpdir(), 'tether-labels-'))
+  after(() => { rmSync(home, { recursive: true, force: true }) })
+  const label = (id: string, name: string) => ({ id, name, color: 'blue', icon: 'bug', path: DIR })
+  const save = (labels: unknown, file = 'layout.json'): void => { writeFileSync(join(home, file), JSON.stringify({ v: 4, desks: [{ name: DIR }], labels })) }
+  const off = async (): Promise<unknown> => { throw new ReadError('refused', 'unknown-request') }
+
+  /** The family alone, on a clock the test moves; `reads` counts how many times the tree was asked. */
+  const bench = (tree: () => Promise<unknown>, at = home) => {
+    let now = 1_000_000
+    const slots: SlotState[] = []
+    const b = { reads: 0 }
+    const pipe: PipeReads = { read: async () => { b.reads++; return tree() } }
+    const f = houseFamily({ reads: withSavedLabels(pipe, at), slots: () => slots, extensions: [], home: HOME, now: () => now, log: () => {} } as never)
+    const cut = (src: unknown): unknown => { const v = HOUSE_RESULTS['house.labels'](src as never) as { labels?: unknown }; clean('labels', v); return v.labels }
+    return Object.assign(b, {
+      family: f, later: (ms = 10_000) => { now += ms },
+      get: async () => { const a = await f.serve('house.labels', {}, () => false, [], 'd1'); assert.ok(a.ok); return cut(a.src) },
+      wear: (...labels: string[]) => { slots[0] = slot({ slotId: 'a1', labels }); f.news({ t: 'slot', slotId: 'a1' }) },
+      /** A tick, what it began to read, and the next tick: the labels told, if any. */
+      tick: async (): Promise<unknown[]> => {
+        const take = () => f.take(now, (n) => n === HOUSE_EVT.houseLabels.name).map((d) => cut(d.src))
+        const first = take()
+        await new Promise((r) => setTimeout(r, 40))
+        return [...first, ...take()]
+      },
+    })
+  }
+
+  test('they come from the saved arrangement: id, name and colour, nothing else of the file', async () => {
+    save([label('l-1', 'Obra'), { id: 'l-2', name: 'Sem cor' }])
+    assert.deepEqual(await bench(off).get(), [{ id: 'l-1', name: 'Obra', color: 'blue' }])
+    assert.deepEqual(await bench(async () => ({ input: { desks: { desks: [] } } })).get(), [{ id: 'l-1', name: 'Obra', color: 'blue' }], 'a tree with no catalog')
+  })
+
+  test('an id the catalog lacks, or another map, reads it again after the gap; one nobody saved is looked for twice and left', async () => {
+    save([label('l-1', 'Obra')])
+    const b = bench(off)
+    await b.get()
+    b.wear('l-1')
+    b.later()
+    assert.deepEqual([await b.tick(), b.reads], [[], 1], 'a known one reads nothing')
+    b.wear('l-1', 'l-9')
+    assert.deepEqual([await b.tick(), b.reads], [[], 2], 'worn before the app saved it')
+    save([label('l-1', 'Obra'), label('l-9', 'Nova')])
+    assert.deepEqual([await b.tick(), b.reads], [[], 2], 'not before the gap')
+    b.later()
+    assert.deepEqual([await b.tick(), b.reads], [[[{ id: 'l-1', name: 'Obra', color: 'blue' }, { id: 'l-9', name: 'Nova', color: 'blue' }]], 3])
+    b.wear('l-gone')
+    for (let i = 0; i < 4; i++) { b.later(); b.wear('l-gone'); await b.tick() }
+    assert.equal(b.reads, 5, 'a deleted label is not looked for for ever')
+    save([label('l-1', 'Outra')])
+    b.family.news({ t: 'desks', map: map() })
+    b.later()
+    assert.deepEqual(await b.tick(), [[{ id: 'l-1', name: 'Outra', color: 'blue' }]])
+  })
+
+  test('with the Regency on the tree is the only source, and only its own word reads it again', async () => {
+    save([label('l-1', 'Do arquivo')])
+    const b = bench(async () => ({ input: { desks: { labels: [label('l-5', 'Da árvore')] } } }))
+    const own = [{ id: 'l-5', name: 'Da árvore', color: 'blue' }]
+    assert.deepEqual(await b.get(), own)
+    b.wear('l-1')
+    b.family.news({ t: 'desks', map: map() })
+    b.later()
+    await b.tick()
+    assert.deepEqual([await b.get(), b.reads], [own, 1])
+    b.family.news({ t: 'ext-event', ext: 'regency', name: 'tree.changed', payload: {} })
+    await b.tick()
+    assert.equal(b.reads, 2)
+  })
+
+  test('a broken file gives its copy; with neither there are no labels; any other refusal is still one', async () => {
+    writeFileSync(join(home, 'layout.json'), '{ "labels": [')
+    save([label('l-3', 'Da cópia')], 'layout.json.bak')
+    assert.deepEqual(await bench(off).get(), [{ id: 'l-3', name: 'Da cópia', color: 'blue' }])
+    writeFileSync(join(home, 'layout.json.bak'), 'nada')
+    assert.equal(await bench(off).get(), undefined)
+    assert.equal(await bench(off, join(home, 'nao-ha')).get(), undefined)
+    await assert.rejects(bench(async () => { throw new ReadError('timeout') }).get(), ReadError)
   })
 })
 

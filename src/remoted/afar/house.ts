@@ -4,13 +4,16 @@
 // by a read and, from then on, only what changed; the slots, the desks and the keys are ledgers (./digest.ts), so a device that was
 // away gives back its mark and gets only what changed meanwhile.
 import { randomBytes } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { ASK_ITEMS_EVENT, ASK_REPLY_MAX } from '../../../app/shared/ask-rules.ts'
+import { readLabels as catalogOf } from '../../../app/shared/label-rules.ts'
 import { ASK_OUTCOMES_AFAR, HOUSE_EVT, houseAsk, houseLabels, houseMap, houseObject, houseObjects, houseProc, houseSlot, objectId, type HouseAsk, type HouseDesk, type HouseLabel, type HouseLink, type HouseMapRest, type HouseObject, type HouseProc, type HouseSlot, type ObjectExt } from '../../remote/afar/house.ts'
 import { PAGE_CHARS } from '../../remote/afar/kinds.ts'
 import type { AfarOp } from '../../remote/afar/index.ts'
 import { RES_STATUS } from '../../remote/index.ts'
 import type { DeskMap, SlotState } from '../../daemon/protocol.ts'
-import { SharedRead } from '../reads.ts'
+import { ReadError, SharedRead, type PipeReads } from '../reads.ts'
 import { remoteMsOk } from '../reach.ts'
 import { Ledger } from './digest.ts'
 import { answer, badRequest, Changes, listAnswer, notImplemented, parts, refusal, refused, steps, type AfarAnswer, type AfarDue, type AfarEvtName, type AfarFamily, type AfarHouse, type AfarNews } from './kinds.ts'
@@ -22,6 +25,42 @@ const NAMES_TTL_MS = 10_000
 const EXT: ObjectExt = 'for-agents'
 /** The tree changes at each step of an agent and its labels hardly ever: it is looked at again for them no sooner than this. */
 const LABELS_GAP_MS = 10_000
+/**
+ * A pane may wear a new label before the app saves the catalog (its save waits a moment), and goes on wearing one the person
+ * deleted: an id the saved catalog lacks is looked for in this many reads, then left alone.
+ */
+const LABEL_LOOKS = 2
+
+/** On a tree whose catalog is the saved one: nobody tells when it changes. */
+const SAVED = Symbol('saved labels')
+
+/** The catalog of the arrangement the app saves, as the app loads it: layout.json, else its .bak. Undefined: neither can be read. */
+async function savedLabels(home: string): Promise<unknown[] | undefined> {
+  for (const file of ['layout.json', 'layout.json.bak']) {
+    try {
+      const doc: unknown = JSON.parse(await readFile(join(home, file), 'utf8'))
+      if (typeof doc === 'object' && doc !== null) return catalogOf((doc as { labels?: unknown }).labels, () => true)
+    } catch { /* missing or unreadable: the next one */ }
+  }
+  return undefined
+}
+
+/**
+ * The portal's reads, with another source for the catalog of labels: when the Regency is off, or its tree has no catalog, the
+ * labels come from the arrangement in `home` (tether's), in the tree's shape, so the same projection cuts them (`houseLabels`).
+ * Nothing else of the file goes on.
+ */
+export function withSavedLabels(reads: PipeReads, home: string): PipeReads {
+  return {
+    async read(op, args) {
+      if (op !== 'house.labels') return reads.read(op, args)
+      let tree: unknown
+      try { tree = await reads.read(op, args) } catch (e) { if (!(e instanceof ReadError && e.why === 'refused' && e.code === 'unknown-request')) throw e }
+      if (houseLabels(tree, undefined)) return tree
+      return { input: { desks: { labels: await savedLabels(home) } }, [SAVED]: true }
+    },
+  }
+}
 
 /** The ledger of the map: each desk by its id, the rest of the map without the order, and each desk's place as the one before it. */
 type MapRow = HouseDesk | { rest: Omit<HouseMapRest, 'order'> } | { link: HouseLink }
@@ -71,13 +110,25 @@ export function houseFamily(h: AfarHouse): AfarFamily {
     }).finally(() => { procsFlight = undefined; procsAhead = undefined }))
   }
 
-  // ---- the catalog of labels, out of the tree the app publishes
+  // ---- the catalog of labels, out of the tree the app publishes, or the saved one (`withSavedLabels`)
   let labels: { all: HouseLabel[] | undefined } | undefined
   /** The tree changed after it was last read for them. */
   let labelsOld = false
   /** They are not as last told. */
   let labelsMarked = false
   let labelsAt = 0
+  /** They are the saved ones: the map and the slots say when to look again. */
+  let labelsSaved = false
+  /** Some slot was told since its labels were last looked at. */
+  let wornSaid = false
+  /** The ids worn that the saved catalog lacks, with how many reads looked for each. */
+  let sought = new Map<string, number>()
+  const wornUnknown = (): Set<string> => {
+    const known = new Set(labels?.all?.map((l) => l.id))
+    const out = new Set<string>()
+    for (const s of h.slots()) for (const id of s.labels ?? []) if (!known.has(id)) out.add(id)
+    return out
+  }
   let labelsFlight: Promise<void> | undefined
   const readLabels = (): Promise<void> => {
     if (labelsFlight) return labelsFlight
@@ -87,6 +138,9 @@ export function houseFamily(h: AfarHouse): AfarFamily {
       const all = houseLabels(r, h.home)
       if (labels && JSON.stringify(labels.all) !== JSON.stringify(all)) labelsMarked = true
       labels = { all }
+      labelsSaved = (r as { [SAVED]?: true } | undefined)?.[SAVED] === true
+      sought = new Map(labelsSaved ? [...wornUnknown()].map((id) => [id, (sought.get(id) ?? 0) + 1]) : [])
+      wornSaid = [...sought.values()].some((n) => n < LABEL_LOOKS)
     }, (e: unknown) => { labelsOld = true; throw e }).finally(() => { labelsFlight = undefined }))
   }
 
@@ -156,7 +210,7 @@ export function houseFamily(h: AfarHouse): AfarFamily {
     }
     if (op === 'house.labels') {
       if (!h.reads) return notImplemented()
-      if (!labels || labelsOld) await readLabels()
+      if (!labels || labelsOld || (labelsSaved && h.now() - labelsAt >= LABELS_GAP_MS)) await readLabels()
       return answer(op, { labels: labels!.all }, { follow: [HOUSE_EVT.houseLabels.name] })
     }
     if (op === 'house.ask-answer') {
@@ -243,8 +297,8 @@ export function houseFamily(h: AfarHouse): AfarFamily {
     serve,
     news(n: AfarNews): void {
       switch (n.t) {
-        case 'slot': slotsSaid.add(n.slotId); return
-        case 'desks': raw = (n.map as DeskMap | null) ?? undefined; map = undefined; return
+        case 'slot': slotsSaid.add(n.slotId); wornSaid = true; return
+        case 'desks': raw = (n.map as DeskMap | null) ?? undefined; map = undefined; if (labelsSaved) labelsOld = true; return
         case 'pause': pause = { batch: n.batch ?? null }; pauseMarked = true; return
         case 'proc': {
           const p = n.proc === undefined ? undefined : houseProc(n.proc, h.home)
@@ -325,7 +379,12 @@ export function houseFamily(h: AfarHouse): AfarFamily {
       }
       if (!followed(HOUSE_EVT.houseLabels.name)) labelsMarked = false
       else {
-        if (labelsOld && !labelsFlight && h.now() - labelsAt >= LABELS_GAP_MS) void readLabels().catch((e: Error) => h.log(`house.labels: ${e.message}`))
+        const mayRead = !labelsFlight && h.now() - labelsAt >= LABELS_GAP_MS
+        if (mayRead && labelsSaved && wornSaid) {
+          wornSaid = false
+          if ([...wornUnknown()].some((id) => (sought.get(id) ?? 0) < LABEL_LOOKS)) labelsOld = true
+        }
+        if (mayRead && labelsOld) void readLabels().catch((e: Error) => h.log(`house.labels: ${e.message}`))
         if (labelsMarked) { labelsMarked = false; due.push({ line: HOUSE_EVT.houseLabels, src: { labels: labels?.all } }) }
       }
       if (!followed(HOUSE_EVT.housePause.name)) { pauseTold = undefined; pauseMarked = false }

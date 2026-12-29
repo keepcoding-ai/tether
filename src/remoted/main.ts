@@ -34,6 +34,7 @@ import { pipeWrites } from './writes.ts'
 import { pipeActs } from './acts.ts'
 import { APP_ACT_PORTAL_MS } from '../remote/app-acts.ts'
 import { PortalFiles } from './files.ts'
+import { withSavedLabels } from './afar/house.ts'
 import { audOf, RelayLink } from './relay.ts'
 import { pipePeek, slotHasEnded } from './terminal.ts'
 import { procKey } from '../remote/peek.ts'
@@ -213,7 +214,7 @@ async function main(): Promise<void> {
     keys, aud, houseName: init.houseName, attention, ask, log, now: Date.now, rp: rpOf(init.webUrl),
     // The class `ext-read` of PIPE_REACH: the only paths from a device to tetherd's extensions, the reads (./reads.ts) and,
     // apart, with slots of their own, the person's speech (./writes.ts).
-    reads: pipeReads((body) => client.request(body)),
+    reads: withSavedLabels(pipeReads((body) => client.request(body)), home),
     writes: pipeWrites((body) => client.request(body), { log, onStuck: () => leave(PORTAL_EXIT.pipe, 'tetherd does not answer the writes') }),
     // The class `op`: the management acts (RR5 5.2), one pipe message each, by tetherd's own rule (./acts.ts).
     acts: pipeActs((msg) => client.request(msg as never) as Promise<Record<string, unknown>>, { log }),
