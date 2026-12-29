@@ -5,7 +5,7 @@ import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { PauseBatch, PauseEntry } from '../../src/daemon/pause.ts'
 import {
-  type Ask, endAgent, hastenLabel, hastenStop, interruptAgent, interruptSaid, LATE_STEP, NOT_CLOSED, offersStopNow, type ProgressFacts, REQUEST_SENT, SOFTENED, startStop, stopAllDialog, stopItems, stopProgress, withStopRow,
+  type Ask, endAgent, hastenLabel, hastenStop, interruptAgent, interruptSaid, LATE_STEP, memoryFor, NOT_CLOSED, noteInterrupt, offersStopNow, ORDERED_NOTE, type ProgressFacts, rememberStops, REQUEST_SENT, SOFTENED, type StopMemory, startStop, stopAllDialog, stopItems, stopProgress, withStopRow,
 } from '../../app/renderer/phone-stop-rules.ts'
 import { defaultChoice } from '../../app/renderer/dialog.ts'
 import { offeredAfar } from '../../app/renderer/afar-offer.ts'
@@ -15,10 +15,15 @@ const T0 = Date.parse('2026-12-29T12:00:00Z')
 const at = (s: number): string => new Date(T0 + s * 1000).toISOString()
 const entry = (slotId: string, state: PauseEntry['state'], more: Partial<PauseEntry> = {}): PauseEntry => ({ slotId, kind: 'claude', state, since: at(0), history: [], ...more })
 const batchOf = (entries: PauseEntry[], more: Partial<PauseBatch> = {}): PauseBatch => ({ v: 1, id: 'p-1', createdAt: at(0), state: 'pausing', scope: 'all', entries, ...more })
-const facts = (batch: PauseBatch | null, busy: Record<string, number | undefined> = {}, more: Partial<ProgressFacts> = {}): ProgressFacts => ({
-  batch, waiting: false, softened: false, busy: new Map(Object.entries(busy).map(([id, since]) => [id, { name: id.toUpperCase(), ...(since !== undefined ? { since } : {}) }])),
-  nameOf: id => id.toUpperCase(), going: new Set(), now: T0 + 1000, limit: LATE_STEP, ...more,
-})
+const facts = (batch: PauseBatch | null, busy: Record<string, number | undefined> = {}, more: Partial<ProgressFacts> = {}, kept?: StopMemory): ProgressFacts => {
+  const f = {
+    batch, waiting: false, softened: false, busy: new Map(Object.entries(busy).map(([id, since]) => [id, { name: id.toUpperCase(), ...(since !== undefined ? { since } : {}) }])),
+    nameOf: (id: string) => id.toUpperCase(), going: new Set<string>(), now: T0 + 1000, limit: LATE_STEP, ...more,
+  }
+  const memory = memoryFor(kept, batch)
+  if (memory && batch) rememberStops(memory, { ...f, batch })
+  return { confirmed: memory?.confirmed ?? new Set(), ...f }
+}
 /** Answers in turn, and keeps what was asked. */
 const house = (...answers: unknown[]): { ask: Ask; asked: unknown[] } => {
   const asked: unknown[] = []
@@ -28,11 +33,61 @@ const error = (code: string, message = 'recusado'): unknown => ({ t: 'error', id
 const ok = (more: object = {}): unknown => ({ t: 'ok', id: 0, ...more })
 
 describe('how far a stop got', () => {
-  test('stopped is the turn being over', () => {
+  test('confirmed is who said so; closed at the deadline is only ordered; at work is late', () => {
     const p = stopProgress(facts(batchOf([entry('a', 'stopped'), entry('b', 'stopped-silent', { interruptedAt: at(0) }), entry('c', 'listening'), entry('d', 'stopped-silent')]), { c: 0, d: T0 + 5 }))
-    assert.equal(p.title, '2 de 4 pararam')
+    assert.equal(p.title, '1 de 4 confirmou que parou')
     assert.deepEqual(p.late.map(x => [x.name, x.why]), [['D', 'Voltou a trabalhar'], ['C', 'Pedido enviado']])
-    assert.deepEqual(p.stopped, ['A', 'B'])
+    assert.deepEqual([p.confirmed, p.ordered], [['A'], ['B']])
+  })
+
+  test('262 closed at the deadline: none confirmed, all ordered; one back at work is late', () => {
+    const batch = batchOf(Array.from({ length: 262 }, (_, i) => entry(`a${i}`, 'stopped-silent', { interruptedAt: at(0) })), { state: 'paused' })
+    const p = stopProgress(facts(batch))
+    assert.deepEqual([p.title, p.lateCount, p.orderedCount, p.ordered.length, p.confirmedCount, p.resume], ['0 de 262 confirmaram que pararam', 0, 262, 5, 0, true])
+    const again = stopProgress(facts(batch, { a7: T0 + 5 }))
+    assert.deepEqual([again.late.map(x => x.id), again.orderedCount], [['a7'], 261])
+  })
+
+  test('a turn that ended before the deadline stays confirmed past it, until it is busy again', () => {
+    const before = batchOf([entry('a', 'listening', { deadlineAt: at(300) }), entry('b', 'listening', { deadlineAt: at(300) })])
+    const after = batchOf([entry('a', 'stopped-silent'), entry('b', 'stopped-silent')])
+    const memory = memoryFor(undefined, before)!
+    const read = (batch: PauseBatch, busy: Record<string, number>, now: number) => stopProgress(facts(batch, busy, { now }, memory))
+    assert.deepEqual(read(before, { b: T0 }, T0 + 1000).confirmed, ['A'])
+    const p = read(after, {}, T0 + 301_000)
+    assert.deepEqual([p.title, p.confirmed, p.ordered], ['1 de 2 confirmou que parou', ['A'], ['B']])
+    assert.equal(read(after, { a: T0 + 302_000 }, T0 + 303_000).lateCount, 1)
+    assert.deepEqual(read(after, {}, T0 + 304_000).confirmed, [])
+    assert.equal(memoryFor(memory, batchOf([], { id: 'p-2' }))!.confirmed.size, 0)
+    assert.equal(memoryFor(memory, null), undefined)
+  })
+
+  test('a turn closed at the deadline is not confirmed while the house has not closed its entry yet', () => {
+    const p = stopProgress(facts(batchOf([entry('a', 'listening', { deadlineAt: at(1) })]), {}, { now: T0 + 1000 }))
+    assert.deepEqual([p.title, p.orderedCount], ['0 de 1 confirmou que parou', 1])
+  })
+
+  test('an interrupt says whether the stop was seen: unproven is not confirmed, not even while it goes', () => {
+    const batch = batchOf([entry('a', 'listening'), entry('b', 'stopped-silent')])
+    const memory = memoryFor(undefined, batch)!
+    const read = (busy: Record<string, number> = {}, more: Partial<ProgressFacts> = {}) => stopProgress(facts(batch, busy, more, memory))
+    assert.equal(read({}, { going: new Set(['a']) }).confirmedCount, 0)
+    noteInterrupt(memory, 'a', false, T0)
+    noteInterrupt(memory, 'b', true, T0)
+    assert.deepEqual([read().ordered, read().confirmed], [['A'], ['B']])
+    read({ a: T0 }) // the same turn, told late
+    assert.deepEqual(read().ordered, ['A'])
+    read({ a: T0 + 9 })
+    assert.deepEqual(read().confirmed, ['A', 'B'])
+  })
+
+  test('who went back to work after stopping is interrupted by the house unseen: not confirmed again', () => {
+    assert.equal(stopProgress(facts(batchOf([entry('a', 'stopped', { rewoken: 1 })]))).orderedCount, 1)
+    const batch = batchOf([entry('a', 'stopped', { since: at(60) }), entry('b', 'stopped', { since: at(60) })])
+    const memory = memoryFor(undefined, batch)!
+    stopProgress(facts(batch, { a: T0 + 61_000, b: T0 }, {}, memory))
+    const p = stopProgress(facts(batch, {}, {}, memory))
+    assert.deepEqual([p.ordered, p.confirmed], [['A'], ['B']])
   })
 
   test('done said inside the last turn is not going back to work', () => {
@@ -45,15 +100,15 @@ describe('how far a stop got', () => {
   test('at work with no entry has not stopped, in a pause of everybody only; who left the pause is out', () => {
     const entries = [entry('a', 'stopped'), entry('r', 'resumed'), entry('s', 'resume-skipped'), entry('x', 'removed')]
     const busy = { n: undefined, r: undefined, x: undefined }
-    assert.equal(stopProgress(facts(batchOf(entries), busy)).title, '1 de 2 pararam')
+    assert.equal(stopProgress(facts(batchOf(entries), busy)).title, '1 de 2 confirmou que parou')
     assert.deepEqual(stopProgress(facts(batchOf(entries), busy)).late.map(x => x.id), ['n'])
-    assert.equal(stopProgress(facts(batchOf(entries, { scope: 'list' }), busy)).title, '1 de 1 parou')
+    assert.equal(stopProgress(facts(batchOf(entries, { scope: 'list' }), busy)).title, 'O agente parou')
   })
 
   test('before the batch comes, only that it was sent, even over an older pause', () => {
     const p = stopProgress(facts(batchOf([entry('a', 'stopped')]), {}, { waiting: true }))
     assert.equal(p.title, REQUEST_SENT)
-    assert.equal(p.stoppedCount, 0)
+    assert.equal(p.confirmedCount + p.orderedCount, 0)
     assert.equal(stopProgress(facts(null)).title, 'Nenhuma parada em andamento.')
   })
 
@@ -62,8 +117,8 @@ describe('how far a stop got', () => {
     const done = Array.from({ length: 7 }, (_, i) => entry(`d${i}`, 'stopped', { since: at(i) }))
     const p = stopProgress(facts(batchOf([...late, ...done]), Object.fromEntries(late.map(e => [e.slotId, T0])), { softened: true }))
     assert.equal(p.note, SOFTENED)
-    assert.deepEqual([p.late.length, p.more, p.lateCount, p.stoppedCount], [5, 7, 12, 7])
-    assert.deepEqual(p.stopped, ['D6', 'D5', 'D4', 'D3', 'D2'])
+    assert.deepEqual([p.late.length, p.more, p.lateCount, p.confirmedCount], [5, 7, 12, 7])
+    assert.deepEqual(p.confirmed, ['D6', 'D5', 'D4', 'D3', 'D2'])
     assert.equal(p.resume, false)
     const end = stopProgress(facts(batchOf(done, { state: 'paused' }), {}, { softened: true }))
     assert.equal(end.note, undefined)
@@ -89,8 +144,8 @@ describe('how far a stop got', () => {
 
   test('a turn that ended counts at once, before the house closes its entry; resuming waits for the house', () => {
     const p = stopProgress(facts(batchOf([entry('a', 'listening'), entry('b', 'preparing', { since: at(9) }), entry('c', 'stopped')])))
-    assert.deepEqual([p.title, p.lateCount, p.hasten, p.resume, p.note], ['3 de 3 pararam', 0, false, false, NOT_CLOSED])
-    assert.equal(p.stopped[0], 'B')
+    assert.deepEqual([p.title, p.lateCount, p.hasten, p.resume, p.note], ['Todos os 3 pararam', 0, false, false, NOT_CLOSED])
+    assert.equal(p.confirmed[0], 'B')
     assert.equal(stopProgress(facts(batchOf([entry('a', 'listening'), entry('b', 'listening')]), { b: T0 })).note, undefined)
     assert.equal(stopProgress(facts(batchOf([entry('a', 'listening')], { state: 'resuming' }))).note, undefined)
     assert.equal(stopProgress(facts(batchOf([entry('a', 'queued')]))).lateCount, 1)
@@ -268,13 +323,15 @@ test('"Parar todos" asks once, says it was sent until the batch comes, then how 
   s.pause = batchOf([entry('ana', 'stopped-silent'), entry('bia', 'listening')])
   s.busy.delete('ana')
   await s.tell()
-  assert.match(view().textContent, /1 de 2 pararam/)
+  assert.match(view().textContent, /0 de 2 confirmaram que pararam/)
   assert.ok(view().textContent.includes(SOFTENED))
   assert.ok(find('late:bia'))
   s.pause = batchOf([entry('ana', 'stopped-silent'), entry('bia', 'stopped-silent')], { state: 'paused' })
   s.busy.clear()
   await s.tell()
-  assert.match(view().textContent, /2 de 2 pararam/)
+  assert.match(view().textContent, /0 de 2 confirmaram que pararam/)
+  assert.ok(view().textContent.includes(`Receberam a ordem de parar · 2${ORDERED_NOTE}anabia`))
+  assert.doesNotMatch(view().textContent, /Confirmaram que pararam ·/)
   assert.ok(!view().textContent.includes(SOFTENED))
   find('resume')!.click()
   await settle()
@@ -313,6 +370,22 @@ test('over a gentle pause, "Parar todos" goes to how far it got, and who is miss
   await s.tell()
   assert.equal(find('late-all'), undefined)
   assert.ok(view().textContent.includes(NOT_CLOSED))
+  shade()
+  assert.equal(s.watchers.size, 0)
+})
+
+test('"Parar já" with the stop not seen: the agent goes to who was only ordered, and the list says the same title', async () => {
+  const { s, host } = stage(['ana', 'bia'])
+  s.pause = batchOf([entry('ana', 'listening'), entry('bia', 'listening')])
+  s.answer = () => ok({ result: { state: 'stopped', proven: false } })
+  openStopAgents(host)
+  assert.match(find('progress')!.textContent, /0 de 2 confirmaram que pararam/)
+  find('progress')!.click()
+  find('late:ana')!.click()
+  s.busy.clear()
+  await s.tell()
+  assert.match(view().textContent, /1 de 2 confirmou que parou/)
+  assert.ok(view().textContent.includes(`Receberam a ordem de parar · 1${ORDERED_NOTE}anaConfirmaram que pararam · 1bia`))
   shade()
   assert.equal(s.watchers.size, 0)
 })

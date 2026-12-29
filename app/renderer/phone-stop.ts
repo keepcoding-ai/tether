@@ -1,6 +1,6 @@
 // "Parar agentes" on the phone: the funnel over the agents at work, "Parar todos" over it, and how far a stop got as a second
 // view of the same drawer. What is asked, told and counted is phone-stop-rules.ts; the look is phone-funnel.css. The interrupts on
-// their way outlive the drawer; nothing else does: closed, it has no listener and no timer.
+// their way and what is known of the batch's stops outlive the drawer; nothing else does: closed, it has no listener and no timer.
 import type { PauseBatch } from '../../src/daemon/pause.ts'
 import type { DialogAnswer, DialogSpec } from '../shared/dialog.ts'
 import { icon } from './icons.ts'
@@ -8,8 +8,8 @@ import { isNarrow } from './narrow.ts'
 import { phoneDrawer } from './phone-drawer.ts'
 import { button, el, type FunnelHost, liveView, openStopFunnel, redraw } from './phone-funnel.ts'
 import {
-  type Ask, busyAgents, endAgent, hastenLabel, hastenStop, interruptAgent, LATE_STEP, NOBODY_BUSY, type Said, SOFTENED, startStop, stopAllDialog, stopAllLabel, stopFacets, stopItems,
-  stopProgress, type StopProgress,
+  type Ask, busyAgents, endAgent, hastenLabel, hastenStop, interruptAgent, LATE_STEP, memoryFor, NOBODY_BUSY, noteInterrupt, ORDERED_NOTE, rememberStops, type Said, SOFTENED, startStop, stopAllDialog,
+  stopAllLabel, stopFacets, stopItems, type StopMemory, stopProgress, type StopProgress,
 } from './phone-stop-rules.ts'
 import { hasBatch } from './pause-rules.ts'
 
@@ -41,6 +41,8 @@ let hastening = false
 let waiting: { before: PauseBatch | null } | undefined
 /** The batch that was asked to stop now and took the house's deadline: its id, once it is told. */
 let softened: { id?: string } | undefined
+/** Who is known to have stopped, of the batch that is on. */
+let memory: StopMemory | undefined
 let progressOpen = false
 
 /** The last thing said, for the foot of the open views: the corner card is hidden while a drawer is open. */
@@ -64,8 +66,11 @@ export async function stopAgent(host: StopHost, id: string, name: string): Promi
   if (going.has(id)) return
   going.add(id)
   changed()
-  const line = await interruptAgent(host.request, id, name)
+  const since = host.busySince(id)
+  const { seen, ...line } = await interruptAgent(host.request, id, name)
   going.delete(id)
+  memory = memoryFor(memory, host.pause())
+  if (memory && seen !== undefined) noteInterrupt(memory, id, seen, since)
   changed()
   say(host, { ...line, endId: id, name })
 }
@@ -100,10 +105,13 @@ function progressNow(host: StopHost, limit: number): StopProgress {
   const batch = host.pause()
   if (waiting && waiting.before !== batch) waiting = undefined
   if (softened && !waiting && batch) softened.id ??= batch.id
+  const now = Date.now()
+  const busy = new Map(busyAgents(host.funnel.agents()).map(a => { const since = host.busySince(a.id); return [a.id, { name: a.name, ...(since !== undefined ? { since } : {}) }] as const }))
+  memory = memoryFor(memory, batch)
+  if (memory && batch) rememberStops(memory, { batch, busy, going, now })
   return stopProgress({
     batch, waiting: waiting !== undefined, softened: softened !== undefined && softened.id === batch?.id,
-    busy: new Map(busyAgents(host.funnel.agents()).map(a => { const since = host.busySince(a.id); return [a.id, { name: a.name, ...(since !== undefined ? { since } : {}) }] })),
-    nameOf: id => host.nameOf(id), going, now: Date.now(), limit,
+    busy, confirmed: memory?.confirmed ?? new Set(), nameOf: id => host.nameOf(id), going, now, limit,
   })
 }
 
@@ -167,6 +175,10 @@ function openProgress(host: StopHost): void {
   let limit = LATE_STEP
   let drawn = ''
   const heading = (text: string): HTMLElement => el('p', 'fun-head', text)
+  const names = (title: string, count: number, shown: string[], note?: string): HTMLElement[] => count === 0 ? [] : [
+    heading(`${title} · ${count}`), ...(note !== undefined ? [heading(note)] : []), ...shown.map(name => el('p', 'fun-gone', name)),
+    ...(count > shown.length ? [heading(`E mais ${count - shown.length}.`)] : []),
+  ]
   const draw = (): void => {
     const p = progressNow(host, limit)
     const now = JSON.stringify([p, resuming, hastening])
@@ -192,8 +204,8 @@ function openProgress(host: StopHost): void {
         return el('div', 'fun-row', el('span', 'fun-text', el('span', 'fun-name', x.name), el('span', 'fun-sub', x.why)), b)
       }),
       ...(p.more > 0 ? [button('fun-link', 'more', () => { limit += LATE_STEP; draw() }, `Mostrar mais ${Math.min(LATE_STEP, p.more)}`)] : []),
-      ...(p.stoppedCount > 0 ? [heading(`Pararam · ${p.stoppedCount}`), ...p.stopped.map(name => el('p', 'fun-gone', name))] : []),
-      ...(p.stoppedCount > p.stopped.length ? [heading(`E mais ${p.stoppedCount - p.stopped.length}.`)] : []),
+      ...names('Receberam a ordem de parar', p.orderedCount, p.ordered, ORDERED_NOTE),
+      ...names('Confirmaram que pararam', p.confirmedCount, p.confirmed),
     ])
   }
   const live = liveView(body, watchOf(host), draw)
