@@ -82,6 +82,18 @@ describe('channels: beings as members', () => {
     return (r as { code: string }).code
   }
   const toldTo = (who: Person): BeingEvent[] => pushed.filter((p) => p.to === who.id).map((p) => p.event)
+  /** `who` mutes and removes the person, who undoes each by herself; the channel changes hands in none of it. */
+  const silences = async (who: Person, id: string): Promise<void> => {
+    const { owner } = ch.store.get(id)!
+    await does(who, 'mute', { canal: id, agent: 'user' })
+    assert.deepEqual(await ch.say(USER, id, { body: 'x' }), { ok: false, error: 'muted' })
+    assert.ok((await ch.unmute(USER, id, USER)).ok)
+    await does(who, 'remove', { canal: id, agent: 'user' })
+    assert.deepEqual(await ch.say(USER, id, { body: 'x' }), { ok: false, error: 'removed' })
+    assert.ok((await ch.join(USER, id, USER)).ok)
+    assert.ok((await ch.say(USER, id, { body: 'voltei' })).ok)
+    assert.deepEqual(ch.store.get(id)!.owner, owner)
+  }
   const speechesTo = (who: Person): BeingEvent[] => toldTo(who).filter((e) => e.kind === 'message')
 
   beforeEach(async () => {
@@ -136,7 +148,7 @@ describe('channels: beings as members', () => {
     await removeHome(home)
   })
 
-  test('an isolated being edits, deletes and pins what it said itself, and nothing else', async () => {
+  test('an isolated being edits and deletes only what it said itself, and pins and unpins any speech in its own channel', async () => {
     const { channel } = await does(bia, 'create', { name: 'noite', members: ['Caio'] })
     const s1 = (await does(bia, 'say', { canal: 'noite', text: 'primeira' })).seq as number
     assert.equal(await refused(caio, 'edit', { canal: 'noite', seq: s1, text: 'x' }), 'not-own')
@@ -154,10 +166,11 @@ describe('channels: beings as members', () => {
     await does(bia, 'pin', { canal: 'noite', seq: s1 })
     assert.equal(toldTo(caio).at(-1)!.body, `Bia Luz fixou a fala #${s1}`)
     assert.deepEqual((await does(caio, 'pins', { canal: 'noite' })).pins.map((p: any) => [p.seq, p.author, p.text]), [[s1, 'Bia Luz', 'segunda']])
-    // It takes no pin off: that would undo the person's.
-    assert.equal(await refused(bia, 'unpin', { canal: 'noite', seq: s1 }), 'unknown-function')
+    assert.equal(await refused(caio, 'unpin', { canal: 'noite', seq: s1 }), 'not-owner')
 
     const s2 = (await does(caio, 'say', { canal: 'noite', text: 'resposta' })).seq as number
+    await does(bia, 'pin', { canal: 'noite', seq: s2 })
+    await does(bia, 'unpin', { canal: 'noite', seq: s2 })
     assert.equal(await refused(bia, 'edit', { canal: 'noite', seq: s1, text: 'terceira' }), 'answered')
     assert.equal(await refused(bia, 'delete', { canal: 'noite', seq: s1 }), 'needs-confirm')
     await does(bia, 'delete', { canal: 'noite', seq: s1, confirm: true })
@@ -493,16 +506,20 @@ describe('channels: beings as members', () => {
     await does(bia, 'reopen', { canal: id })
     await does(bia, 'give', { canal: id, to: caio.id })
     assert.equal(await refused(bia, 'close', { canal: id }), 'not-owner')
-    // In a channel of another, the power of the person is hers, except to silence the person.
+    // In a channel of another, the power of the person is hers, whoever it is done to.
     for (const [verb, input] of [['mute', { agent: bia.id }], ['unmute', { agent: bia.id }], ['quiet', { on: true }], ['quiet', { on: false }], ['close', {}], ['reopen', {}], ['reserve', { heard: [] }], ['unreserve', {}]] as const) {
       await does(ana, verb, { canal: id, ...input })
       assert.equal((await ch.store.history(id)).at(-1)!.event!.by, ana.id, verb)
     }
-    assert.equal(await refused(ana, 'unpin', { canal: id, seq: 1 }), 'not-owner')
-    assert.ok((await ch.say(USER, id, { body: 'cheguei' })).ok)
-    for (const verb of ['mute', 'remove']) assert.equal(await refused(ana, verb, { canal: id, agent: 'user' }), 'person', verb)
-    await does(caio, 'mute', { canal: id, agent: 'user' })
-    assert.ok((await ch.unmute(USER, id, USER)).ok)
+    const said = await ch.say(USER, id, { body: 'cheguei' })
+    assert.ok(said.ok)
+    for (const who of [ana, caio]) {
+      await does(who, 'pin', { canal: id, seq: said.line.seq })
+      await does(who, 'unpin', { canal: id, seq: said.line.seq })
+      await silences(who, id)
+    }
+    assert.equal(await refused(bia, 'pin', { canal: id, seq: said.line.seq }), 'not-owner')
+    assert.equal(await refused(bia, 'mute', { canal: id, agent: 'user' }), 'not-owner')
     const { owner } = ch.store.get(id)!
     assert.equal(owner.kind === 'agent' && owner.id, caio.id, 'none of it takes the channel')
     await does(ana, 'join', { canal: id })
@@ -520,6 +537,7 @@ describe('channels: beings as members', () => {
       await does(ana, verb, { canal: hers.id, ...input })
       assert.equal((await ch.store.history(hers.id)).at(-1)!.event!.by, ana.id, verb)
     }
+    await silences(ana, hers.id)
     assert.equal(ch.store.get(hers.id)!.owner.kind, 'user')
   })
 
@@ -535,6 +553,16 @@ describe('channels: beings as members', () => {
     await does(bia, 'unmute', { canal: id, agent: davi.id })
     await does(bia, 'remove', { canal: id, agent: davi.id })
     await does(bia, 'join', { canal: id, agent: davi.id })
+    // Back in it as a member, by the desk alone: the person, the polls and the pins of the others too.
+    await does(bia, 'join', { canal: id })
+    assert.ok(ch.store.get(id)!.ownerEnded)
+    await silences(bia, id)
+    const seq = (await does(caio, 'say', { canal: id, text: 'do caio' })).seq as number
+    const poll = (await does(caio, 'poll', { canal: id, question: 'vamos?' })).seq as number
+    for (const [verb, input, code] of [['pin', { seq }, 'not-owner'], ['unpin', { seq }, 'not-owner'], ['poll-close', { poll }, 'not-author'], ['mute', { agent: 'user' }, 'not-owner'], ['remove', { agent: 'user' }, 'not-owner']] as const) assert.equal(await refused(davi, verb, { canal: id, ...input }), code, verb)
+    await does(bia, 'pin', { canal: id, seq })
+    await does(bia, 'unpin', { canal: id, seq })
+    await does(bia, 'poll-close', { canal: id, poll })
     const common = (await does(caio, 'create', { name: 'fora', members: [bia.id, davi.id] })).channel.id
     assert.equal(await refused(bia, 'mute', { canal: common, agent: davi.id }), 'not-owner')
   })

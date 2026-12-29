@@ -37,19 +37,42 @@ describe('foldPins: the notices over the pinned set', () => {
   })
 })
 
-describe('pinRefusal: what the person may pin', () => {
+describe('pinRefusal: who may pin what', () => {
   test('any speech, hers or an agent\'s', () => {
     assert.equal(pinRefusal('pin', USER, channel(), mine(1)), undefined)
     assert.equal(pinRefusal('pin', USER, channel(), theirs(2)), undefined)
   })
 
-  test('in a channel of another: only her own speech, and she unpins nothing; a being with her power pins its own', () => {
-    const his = { ...channel([1]), owner: { kind: 'agent', id: A, name: 'claude' }, members: { [A]: { since: at(0), by: 'self', name: 'claude' } } } as Channel
-    assert.equal(pinRefusal('pin', USER, his, mine(3)), undefined)
-    assert.equal(pinRefusal('pin', USER, his, theirs(2)), 'not-owner')
-    assert.equal(pinRefusal('unpin', USER, his, mine(1)), 'not-owner')
-    assert.equal(pinRefusal('pin', USER, his, theirs(2), A), undefined)
-    assert.equal(pinRefusal('pin', USER, his, mine(3), A), 'not-owner')
+  const seat = (name: string, extra = {}) => ({ since: at(0), by: 'self', name, ...extra })
+  const his = { ...channel([1]), owner: { kind: 'agent', id: A, name: 'claude' }, members: { [A]: seat('claude'), b2: seat('soul'), d9: seat('mesa') } } as unknown as Channel
+
+  test('in a channel of another: any speech, pinned and unpinned, by the person (removed from it too) and by its owner', () => {
+    for (const ch of [his, { ...his, removed: [USER] }]) for (const who of [USER, A]) {
+      assert.equal(pinRefusal('pin', who, ch, mine(3)), undefined, who)
+      assert.equal(pinRefusal('pin', who, ch, theirs(2)), undefined, who)
+      assert.equal(pinRefusal('unpin', who, ch, mine(1)), undefined, who)
+    }
+  })
+
+  test('the owner of the desk, in the channel of the desk only; one that commands and does not hear now waits', () => {
+    const desk = { ...his, id: 'desk_d1', desk: 'd1' }
+    for (const op of ['pin', 'unpin'] as const) {
+      const line = op === 'pin' ? theirs(2) : mine(1)
+      assert.equal(pinRefusal(op, 'd9', desk, line, 'd9'), undefined, op)
+      assert.equal(pinRefusal(op, 'd9', desk, line), 'not-owner', op)
+      assert.equal(pinRefusal(op, 'd9', his, line, 'd9'), 'not-owner', op)
+      const out = { ...desk, members: { ...desk.members, d9: seat('mesa', { deafened: { since: at(1), by: USER } }) } } as Channel
+      assert.equal(pinRefusal(op, 'd9', out, line, 'd9'), 'deafened', op)
+    }
+  })
+
+  test('any other member pins only its own and unpins nothing; a stranger, nothing', () => {
+    const its = { ...theirs(5), from: { ...theirs(5).from, seat: 'b2' } }
+    assert.equal(pinRefusal('pin', 'b2', his, its), undefined)
+    assert.equal(pinRefusal('pin', 'b2', his, theirs(2)), 'not-owner')
+    assert.equal(pinRefusal('pin', 'b2', his, mine(3)), 'not-owner')
+    assert.equal(pinRefusal('unpin', 'b2', { ...his, pins: [5] }, its), 'not-owner')
+    assert.equal(pinRefusal('pin', 'z9', his, its), 'not-owner')
   })
 
   test('not-a-message, deleted, already-pinned, not-pinned, too-many-pins, closed, not-owner', () => {

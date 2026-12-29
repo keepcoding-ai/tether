@@ -220,7 +220,7 @@ describe('channels fan-out (H2)', () => {
     await doorApi.slots.forget(stranger)
   })
 
-  test('the owner mutes and removes the person: no notice is delivered to her, speaking does not bring her in, she comes back by herself, by the owner or by the take', async () => {
+  test('who commands the channel mutes and removes the person, in a channel of hers too: no notice is delivered to her, speaking does not bring her in, she comes back by herself, by the owner or by the take', async () => {
     const id = await channel(owner, 'dela')
     const isIn = (): boolean => Object.hasOwn(ch.store.get(id)!.members, USER)
     assert.deepEqual(await ch.mute(owner, id, USER), { ok: false, error: 'not-member' }, 'she never entered')
@@ -232,7 +232,7 @@ describe('channels fan-out (H2)', () => {
     assert.ok(voice.ok && voice.changed, 'she gives herself her voice back')
     assert.ok((await ch.say(USER, id, { body: 'voltei' })).ok)
     assert.equal(agentOwnerOf(ch.store.get(id)!), owner, 'and the channel is still of its owner')
-    for (const act of ['mute', 'remove'] as const) assert.deepEqual(await ch[act](USER, id, USER), { ok: false, error: 'person' }, act)
+    for (const act of ['mute', 'remove'] as const) assert.deepEqual(await ch[act](inside, id, USER), { ok: false, error: 'not-owner' }, act)
     assert.ok((await ch.mute(owner, id, USER)).ok)
     assert.ok((await ch.unmute(owner, id, USER)).ok)
     assert.ok((await ch.remove(owner, id, USER)).ok)
@@ -246,12 +246,26 @@ describe('channels fan-out (H2)', () => {
     assert.ok((await ch.remove(owner, id, USER)).ok)
     assert.ok((await ch.join(owner, id, USER)).ok)
     assert.ok(isIn())
-    assert.deepEqual(await ch.join(owner, id, USER), { ok: false, error: 'bad-request' }, 'only one that was removed')
+    const twice = await ch.join(owner, id, USER)
+    assert.ok(twice.ok && twice.already, 'joined like any member')
     assert.ok((await ch.remove(owner, id, USER)).ok)
     assert.ok((await ch.give(USER, id, USER)).ok)
     assert.ok(isIn())
     assert.ok((await ch.say(USER, id, { body: 'minha' })).ok)
-    assert.deepEqual(await ch.remove(USER, id, USER), { ok: false, error: 'person' })
+    // Hers now: with her power she is muted and removed there too, and undoes it by herself, the channel hers all along.
+    assert.ok((await ch.mute(USER, id, USER)).ok)
+    assert.deepEqual(await ch.say(USER, id, { body: 'x' }), { ok: false, error: 'muted' })
+    assert.ok((await ch.unmute(USER, id, USER)).ok)
+    assert.ok((await ch.remove(USER, id, USER)).ok)
+    assert.deepEqual(await ch.say(USER, id, { body: 'x' }), { ok: false, error: 'removed' })
+    assert.equal(isIn(), false)
+    assert.equal(ch.store.get(id)!.owner.kind, 'user')
+    assert.ok((await ch.join(USER, id, USER)).ok)
+    assert.ok((await ch.say(USER, id, { body: 'ainda minha' })).ok)
+    assert.equal(ch.store.get(id)!.owner.kind, 'user')
+    const called = await channel(owner, 'chamada')
+    const first = await ch.join(owner, called, USER)
+    assert.ok(first.ok && !first.already && Object.hasOwn(ch.store.get(called)!.members, USER), 'called in where she never entered')
   })
 
   test('remove and close cancel what waited; the removed one is told apart', async () => {

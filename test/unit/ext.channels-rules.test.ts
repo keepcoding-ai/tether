@@ -6,8 +6,8 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  agentOwnerOf, bornRoomOf, closeRefusal, deliveryRoleOf, deskChannelId, deskRoomName, endsOwnership, giveRefusal, isDeskChannel, isMember, isMuted, isOwner, isPlainDeskRoomName, isRemoved, isRoomName, joinRefusal, moderateRefusal, personRefusal, renameRefusal, silenceRefusal, pollOpenRefusal, reactRefusal,
-  joinsByDesk, mayModerate, mayRead, maySay, ownerOf, reopenRefusal, roleIn, sayRefusal, slugOf, speakerRoleOf, USER, type Channel, type Member,
+  agentOwnerOf, bornRoomOf, closeRefusal, deliveryRoleOf, deskChannelId, deskRoomName, endsOwnership, giveRefusal, isDeskChannel, isMember, isMuted, isOwner, isPlainDeskRoomName, isRemoved, isRoomName, joinRefusal, moderateRefusal, renameRefusal, mayClosePoll, pollOpenRefusal, reactRefusal,
+  joinsByDesk, mayModerate, mayRead, maySay, ownerOf, reopenRefusal, roleIn, sayRefusal, slugOf, speakerRoleOf, USER, type Channel, type Member, type OpenPoll,
 } from '../../extensions/channels/rules.ts'
 
 const AT = '2026-11-22T12:00:00.000Z'
@@ -115,7 +115,7 @@ describe('channels: roles', () => {
     assert.equal(sayRefusal(USER, closed), 'closed')
   })
 
-  test('the person muted or removed by the owner: what she may not do, and the take that is never refused', () => {
+  test('the person muted or removed: what she may not do, and the take that is never refused', () => {
     const muted = channel({ members: { ...live.members, [USER]: member('Guga', { muted: { since: AT, by: 'a1' } }) } })
     const removed = channel({ removed: [USER] })
     assert.deepEqual([withHer, muted, removed].map((ch) => sayRefusal(USER, ch)), [undefined, 'muted', 'removed'])
@@ -124,19 +124,32 @@ describe('channels: roles', () => {
     assert.deepEqual([muted, removed].map((ch) => reactRefusal(USER, ch, { emoji: '👍', name: 'agree' })), [undefined, 'removed'])
     assert.equal(reactRefusal(USER, muted, { emoji: '🎉' }), 'muted')
     for (const ch of [muted, removed, { ...removed, closed: { at: AT, by: 'a1' } }, { ...muted, quiet: { since: AT, by: 'a1' } }]) assert.equal(giveRefusal(USER, ch, USER), undefined)
-    assert.deepEqual([live, byUser, desk].map((ch) => personRefusal(USER, ch)), [undefined, 'person', 'person'])
     assert.equal(joinRefusal(USER, removed), undefined, 'she comes back by herself')
     assert.equal(joinRefusal(USER, { ...removed, closed: { at: AT, by: 'a1' } }), 'closed')
     assert.equal(joinRefusal('a1', removed, USER), undefined)
   })
 
-  test('only the agent that owns the channel mutes or removes the person; whoever else commands it does not', () => {
-    assert.equal(silenceRefusal('a1', USER, live), undefined)
-    assert.equal(silenceRefusal(USER, USER, live), 'person', 'nor a being that acts with her power')
-    assert.equal(silenceRefusal('d9', USER, desk), 'person')
-    assert.equal(silenceRefusal('a1', USER, desk), 'person', 'the desk channel is hers too')
-    assert.equal(silenceRefusal(USER, USER, byUser), 'person')
-    for (const who of [USER, 'a1']) assert.equal(silenceRefusal(who, 'b2', live), undefined)
+  test('muted or removed in a channel of hers: it is still hers, she commands it, does not speak, and comes back by herself', () => {
+    for (const own of [byUser, desk]) {
+      const muted = { ...own, members: { ...own.members, [USER]: member('Guga', { muted: { since: AT, by: 'a1' } }) } }
+      const removed = { ...own, removed: [USER] }
+      assert.deepEqual([muted, removed].map((ch) => sayRefusal(USER, ch)), ['muted', 'removed'])
+      for (const ch of [muted, removed]) {
+        assert.equal(roleIn(USER, ch), 'owner')
+        assert.equal(moderateRefusal(USER, ch), undefined)
+        assert.equal(joinRefusal(USER, ch, USER), undefined)
+      }
+    }
+  })
+
+  test('a poll closes early by its author or by who commands the channel, and by no other member', () => {
+    const poll = { seq: 3, author: { id: 'b2', name: 'soul' } } as OpenPoll
+    for (const who of ['b2', 'a1', USER]) assert.equal(mayClosePoll(who, live, poll), true, who)
+    for (const who of ['c3', 'd4']) assert.equal(mayClosePoll(who, live, poll), false, who)
+    assert.equal(mayClosePoll('d9', desk, poll, 'd9'), true, 'the owner of the desk')
+    assert.equal(mayClosePoll('c3', desk, poll, 'd9'), false)
+    assert.equal(mayClosePoll('d9', live, poll, 'd9'), false, 'a common channel has no desk')
+    assert.equal(mayClosePoll('a1', forgotten, poll), false, 'it gave the channel up')
   })
 
   test('the live owner of the desk commands the channel of that desk, whoever owns it, and no common channel', () => {

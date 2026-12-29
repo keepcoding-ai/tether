@@ -210,6 +210,9 @@ describe('broadcast: the fan-out over the real store', () => {
     const person = await ch.create(USER, { name: 'da-pessoa', kind: 'broadcast' })
     assert.ok(person.ok)
     assert.deepEqual(Object.keys(person.channel.members), [USER], 'the person owns it: she alone')
+    assert.ok((await ch.remove(USER, person.channel.id, USER)).ok)
+    assert.ok((await ch.join(USER, person.channel.id, USER)).ok, 'removed from it, she still comes back')
+    assert.deepEqual(Object.keys(store.get(person.channel.id)!.members), [USER])
   })
 
   test('say: the owner names a target, resolved once and kept on the line; only the targets get it; a stranger cannot speak', async () => {
