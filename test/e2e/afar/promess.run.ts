@@ -399,31 +399,41 @@ async function main(): Promise<void> {
       const done = await untilTrue('every agent of the stop stopped on the PC', async () => { const e = await batch(); return e.length > 0 && e.every(x => x.state.startsWith('stopped')) }, 60_000).then(() => true, () => false)
       if (!done) throw new Error((await batch()).length ? `"${label}": o PC não fechou a parada em 60 s` : `"${label}": o PC não recebeu o pedido de parar`)
       const ms = Date.now() - at
-      // The agents that obeyed report it, each as its own pane (`pause_done`): that is the confirmation the phone counts.
-      await untilTrue('the dump of the stop', async () => atPc().entries.length > 0, 10_000)
-      const obeyed = atPc().entries.filter(e => e.stopped)
-      // The verb exits only to the agent door (mcp), which a fake agent has none of: its line goes into the report file the
-      // pause extension writes (slotPauseReportPath), and only what the daemon then holds as `stopped` counts.
-      const batchId = ((await house.client.request({ t: 'pause-get' }) as any).pause?.id) as string | undefined
-      for (const e of obeyed) appendFileSync(join(house.home, 'slots', `${e.id}.pause.jsonl`), `${JSON.stringify({ ts: new Date().toISOString(), batchId, kind: 'done', text: 'parei' })}\n`)
-      const ids = new Set(obeyed.map(e => e.id))
-      const confirmedAtPc = async (): Promise<number> => ((await house.client.request({ t: 'pause-get' }) as any).pause?.entries ?? []).filter((e: { slotId: string; state: string }) => ids.has(e.slotId) && e.state === 'stopped').length
-      await untilTrue('the daemon to take the reports', async () => await confirmedAtPc() === ids.size, 30_000).catch(() => undefined)
-      const reported = await confirmedAtPc()
-      const shown = async (): Promise<string> => (await afar.locator('#phone-drawer').innerText()).replace(/\n+/g, ' | ')
-      await untilTrue('the phone to count the confirmations', async () => new RegExp(`Confirmaram que pararam · ${reported}\\b|Todos os ${reported} pararam`).test(await shown()), 30_000).catch(() => undefined)
-      const text = await shown()
-      await screenshot(afar, shots, 'c4-parar-todos')
-      const held = atPc().entries
-      const ignored = held.filter(e => !e.stopped && e.esc > 0)
-      const confirmed = Number(/Confirmaram que pararam · (\d+)/.exec(text)?.[1] ?? 0)
-      const ordered = Number(/Receberam a ordem de parar · (\d+)/.exec(text)?.[1] ?? 0)
-      // Names under "Confirmaram que pararam" (the phone lists a few of them): none may be of one that did not stop.
-      const listed = /Confirmaram que pararam · \d+(.*)$/.exec(text)?.[1] ?? ''
-      const wrong = IGNORERS.filter(s => listed.split(' | ').includes(s.name)).map(s => s.name)
-      const said = `"${label}": no PC ${obeyed.length} pararam de fato e ${ignored.length} ignoraram o Esc (${held.length} na parada, fechada em ${ms} ms); ${reported} avisaram que pararam; no app: "${/\d+ de \d+ confirm\w+ que par\w+|Todos os \d+ pararam|O agente parou/.exec(text)?.[0] ?? 'sem título'}", confirmaram ${confirmed}, receberam a ordem ${ordered}${wrong.length ? `; ditos parados sem ter parado: ${wrong.join(', ')}` : ''}`
-      // Right only when the app says stopped exactly of who stopped, and of nobody else.
-      if (!(ignored.length > 0 && reported === obeyed.length && confirmed === obeyed.length && ordered === ignored.length && !/Todos os \d+ pararam/.test(text) && wrong.length === 0)) throw new Error(said)
+      // Nobody reports: an agent stopped by Esc says nothing, and only the daemon reading its screen confirms it.
+      await untilTrue("the dump of the stop", async () => atPc().entries.length > 0, 10_000)
+      const nameOf = new Map(big!.slots.map(s => [s.id, s.name]))
+      const ignorers = new Set(IGNORERS.map(s => s.id))
+      /** The truth of the fakes: who is in the stop, and whose screen no longer shows a turn. */
+      const truth = () => {
+        const held = atPc().entries.filter(e => !["removed", "resumed", "resume-skipped"].includes(e.state))
+        const halted = held.filter(e => e.stopped || (!ignorers.has(e.id) && e.screen !== "busy"))
+        const ignored = held.filter(e => ignorers.has(e.id) && !e.stopped && e.esc > 0)
+        const other = held.filter(e => !halted.includes(e) && !ignored.includes(e))
+        return { held, halted, ignored, other, byEsc: halted.filter(e => e.stopped).length, idle: halted.filter(e => !e.stopped).length }
+      }
+      const shown = async (): Promise<string> => (await afar.locator("#phone-drawer").innerText()).replace(/\n+/g, " | ")
+      const count = (text: string, title: string): number => Number(new RegExp(`${title} · (\\d+)`).exec(text)?.[1] ?? 0)
+      let text = ""
+      await untilTrue("the phone accounts to close", async () => {
+        text = await shown()
+        const t = truth()
+        return count(text, "Confirmaram que pararam") === t.halted.length && count(text, "Ainda não pararam") >= t.ignored.length && count(text, "Receberam a ordem de parar") === 0
+      }, 30_000).catch(() => undefined)
+      text = await shown()
+      const closed = Date.now() - at
+      await screenshot(afar, shots, "c4-parar-todos")
+      const t = truth()
+      const confirmed = count(text, "Confirmaram que pararam"), ordered = count(text, "Receberam a ordem de parar"), late = count(text, "Ainda não pararam")
+      // The phone lists a few names of each section; none under "Confirmaram" may be of one that did not stop.
+      const after = (title: string): string[] => new RegExp(`${title} · \\d+(.*)$`).exec(text)?.[1]?.split(" | ") ?? []
+      const halted = new Set(t.halted.map(e => nameOf.get(e.id)))
+      const everyone = new Set(big!.slots.map(s => s.name))
+      const wrong = after("Confirmaram que pararam").filter(n => everyone.has(n) && !halted.has(n))
+      const title = /\d+ de \d+ confirm\w+ que par\w+|Todos os \d+ pararam|O agente parou/.exec(text)?.[0] ?? "sem título"
+      const unaccounted = t.other.map(e => `${nameOf.get(e.id) ?? e.id} (estado ${e.state}, turno ${e.turn}, tela ${e.screen}, Esc ${e.esc})`)
+      const said = `"${label}": no PC ${t.held.length} na parada: ${t.halted.length} pararam de fato (${t.byEsc} pelo Esc, ${t.idle} já fora de turno), ${t.ignored.length} ignoraram o Esc, ${t.other.length} fora dessas contas${unaccounted.length ? ` [${unaccounted.slice(0, 8).join("; ")}]` : ""}; fechada em ${ms} ms; no app aos ${closed} ms: "${title}", confirmaram ${confirmed}, ainda não pararam ${late}, só receberam a ordem ${ordered}${wrong.length ? `; ditos parados sem ter parado: ${wrong.join(", ")}` : ""}`
+      // Right only when the app says stopped exactly of who stopped, and tells the ignorers apart.
+      if (!(t.ignored.length > 0 && confirmed === t.halted.length && late >= t.ignored.length && late + ordered === t.held.length - t.halted.length && !/Todos os \d+ pararam/.test(text) && wrong.length === 0)) throw new Error(said)
       return said
     })
     return { ok, said: parts.join('; ') }
@@ -592,7 +602,8 @@ async function main(): Promise<void> {
     await untilTrue('the desks on the PC again', async () => (await desksShown(pc)).length >= DESKS_TOTAL, 90_000)
     const r = await move(109, 'Obra 21', 'd-regencia-desligada')
     if (r.moved) throw new Error(`a guia mudou de mesa: a recarga do PC não desligou a Regência, este passo não provou nada (aviso: ${r.said.join(' / ') || 'nenhum'})`)
-    return { ok: r.said.length > 0, said: `com a Regência desligada: a guia não mudou de mesa; aviso na tela em ${r.ms} ms: ${r.said.join(' / ') || 'NENHUM em 30 s'}` }
+    // The words of app/renderer/afar-acts.ts REGENCY_OFF: that it is off, and where to turn it on.
+    return { ok: r.said.some(t => t.includes('A Regência, que faz isto de longe, está desligada no computador. Ligue-a lá, em Configurações > Extensões.')), said: `com a Regência desligada: a guia não mudou de mesa; aviso na tela em ${r.ms} ms: ${r.said.join(' / ') || 'NENHUM em 30 s'}` }
   })
 
   const unlockIfAsked = async (): Promise<boolean> => {
