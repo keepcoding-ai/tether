@@ -2,7 +2,8 @@
 // portal and a tetherd of its own, in a hidden browser with a paired device: a room with the person, a being that says it is a soul
 // and the parked agent of a pane, and the phone shows who each one is by the form of its identity, opens the cards of the soul and of
 // the person only to read, and takes the agent's identity to its conversation. In a room of its own the being
-// then mutes the person and takes her out, and the phone says so and lets her take the room back. Then a second paired device,
+// then mutes the person and takes her out, and the phone says so, lets her come back with the room still the being's, and lets
+// her take the room. Then a second paired device,
 // without a screen, reads the same and tries the gate, and the raw bytes that crossed the relay show nothing of it. Nothing has to
 // be built before: the relay's address is written into the page by its build, so the flight builds the page itself (once, into its own folder). Each step leaves its photos, 390 and 360 wide, in the run folder
 // (C:/atrium/.tmp/users-bench/<time>). The key of the being goes from its private file straight into the header, and is never
@@ -71,7 +72,7 @@ const ROOM = 'voo-celular'
 const SAID = { person: 'Bom dia, sala.', soul: 'Bom dia da alma.', agent: 'Bom dia do painel.' }
 /** The being's own room, and what is said in it. */
 const HERS = 'voo-da-alma'
-const TALK = { soul: 'A sala é da alma.', first: 'Cheguei à sala da alma.', back: 'Voltei a falar.', after: 'Ela ainda lê isto.', taken: 'A sala agora é minha.' }
+const TALK = { soul: 'A sala é da alma.', first: 'Cheguei à sala da alma.', back: 'Voltei a falar.', after: 'Ela ainda lê isto.', taken: 'A sala agora é minha.', voice: 'Devolvi minha voz.', rejoined: 'Entrei de novo.' }
 const HTML_BIO = 'Sou a alma. <b>negrito</b> <img src="x" onerror="window.__owned=1"> <script>window.__owned=1</script>'
 
 /** A small PNG of one colour: signature, IHDR, one IDAT, IEND. */
@@ -848,13 +849,14 @@ async function phoneSteps({ channel, slot }: Room): Promise<void> {
     return 'only to be read, nothing asked of anybody else'
   })
 
-  await step('7. in its room the soul mutes the person and takes her out: the phone says so, and she comes back by taking it', 'sala-da-alma', async () => {
+  await step('7. in its room the soul mutes the person and takes her out: the phone says so, she comes back without taking it, and then takes it', 'sala-da-alma', async () => {
     await act('channels.create', { name: HERS })
     const own = ((await ext('list', {}, 'channels')).channels as Json[]).find(c => c.name === HERS)!.id as string
     await act('channels.say', { canal: HERS, text: TALK.soul })
     const barred = pane.locator('.ch-composer-slot .ch-barred')
     const note = barred.locator('.ch-barred-t')
     const take = barred.locator('.ch-barred-take')
+    const comeBack = barred.locator('.ch-barred-back')
     const box = pane.locator('.ch-composer-slot textarea.ch-field')
     const mine = pane.locator('.ch-members .ch-mrow.ch-me')
     const row = page.locator(`.bl-row[data-key="room:${own}"]`)
@@ -901,14 +903,16 @@ async function phoneSteps({ channel, slot }: Room): Promise<void> {
       need(got.size >= 14, `small to read, ${said}`)
       if (button) need(got.height >= 43.5, `small for a finger, ${said}`)
     }
-    /** In the place of the box: the words with the soul's name and the button that takes the room; both widths, with photos. */
-    const told = async (words: string, shot: string): Promise<void> => {
+    /** In the place of the box: the words with the soul's name, the way back and the button that takes the room; both widths, with photos. */
+    const told = async (words: string, back: string, shot: string): Promise<void> => {
       await barred.filter({ hasText: words }).waitFor()
       need(await note.innerText() === words, `the words: ${await note.innerText()}`)
+      need(await comeBack.innerText() === back, `the way back: ${await comeBack.innerText()}`)
       need(await take.innerText() === 'Tornar-me dono deste canal', `the button: ${await take.innerText()}`)
       need(await box.count() === 0, 'the box is still there')
       await both(shot, async width => {
         await whole('the words', width, note, false)
+        await whole('the way back', width, comeBack, true)
         await whole('the button', width, take, true)
       })
     }
@@ -930,6 +934,21 @@ async function phoneSteps({ channel, slot }: Room): Promise<void> {
       await toggle.click()
     }
 
+    /** The tether's own word: whose the room is (the soul's, or hers), and she neither muted nor out of it. */
+    const stands = async (owner: 'agent' | 'user', when: string): Promise<void> => {
+      const room = ((await ext('list', {}, 'channels')).channels as Json[]).find(c => c.id === own)!
+      need(room.owner.kind === owner && (owner === 'user' || room.owner.name === SOUL.name) && room.person === undefined, `${when}: ${JSON.stringify({ owner: room.owner, person: room.person })}`)
+    }
+    /** She comes back at once, with no dialog, and the room is still the soul's. */
+    const returns = async (when: string): Promise<void> => {
+      await comeBack.click()
+      await box.waitFor()
+      await barred.waitFor({ state: 'detached' })
+      await counts(2)
+      await ownedBy(SOUL.name)
+      await stands('agent', when)
+    }
+
     await toList()
     await enter()
     // She never spoke there: the box is there and she already counts, as in the list; speaking is how she comes in.
@@ -943,18 +962,23 @@ async function phoneSteps({ channel, slot }: Room): Promise<void> {
     await page.evaluate(() => { (window as unknown as { __same?: true }).__same = true })
 
     await act('channels.mute', { canal: HERS, agent: 'user' })
-    await told(`${SOUL.name} silenciou você neste canal.`, 'calada')
+    await told(`${SOUL.name} silenciou você neste canal.`, 'Devolver minha voz', 'calada')
     await counts(2)
     await herRow('sem voz', 'calada-membros')
     need(await tags.count() > 0, 'no speech of the soul is tagged "dono" while the room is its own')
 
+    await returns('after taking her voice back')
+    await say(TALK.voice)
+
+    await act('channels.mute', { canal: HERS, agent: 'user' })
+    await told(`${SOUL.name} silenciou você neste canal.`, 'Devolver minha voz', 'calada-de-novo')
     await act('channels.unmute', { canal: HERS, agent: 'user' })
     await box.waitFor()
     await barred.waitFor({ state: 'detached' })
     await say(TALK.back)
 
     await act('channels.remove', { canal: HERS, agent: 'user' })
-    await told(`${SOUL.name} tirou você deste canal. Você ainda pode ler.`, 'tirada')
+    await told(`${SOUL.name} tirou você deste canal. Você ainda pode ler.`, 'Voltar ao canal', 'tirada')
     await speech(TALK.first).first().waitFor()
     await counts(1)
     await herRow('fora do canal', 'tirada-membros')
@@ -968,24 +992,30 @@ async function phoneSteps({ channel, slot }: Room): Promise<void> {
     await photo('tirada-lista')
     await enter()
     await counts(1)
-    await told(`${SOUL.name} tirou você deste canal. Você ainda pode ler.`, 'tirada-de-volta')
+    await told(`${SOUL.name} tirou você deste canal. Você ainda pode ler.`, 'Voltar ao canal', 'tirada-de-volta')
     // The way back to the list loads nothing again either.
     need(await page.evaluate(() => (window as unknown as { __same?: true }).__same), 'the page was loaded again')
+
+    await returns('after coming back into it')
+    await say(TALK.rejoined)
+    await photo('voltou')
+
+    await act('channels.remove', { canal: HERS, agent: 'user' })
+    await told(`${SOUL.name} tirou você deste canal. Você ainda pode ler.`, 'Voltar ao canal', 'tirada-de-novo')
 
     await take.click()
     await page.locator('dialog.rr-ask [data-choice="take"]').click()
     await box.waitFor()
     await barred.waitFor({ state: 'detached' })
     await counts(2)
-    const room = ((await ext('list', {}, 'channels')).channels as Json[]).find(c => c.id === own)!
-    need(room.owner.kind === 'user' && room.person === undefined, `after taking it: ${JSON.stringify({ owner: room.owner, person: room.person })}`)
+    await stands('user', 'after taking it')
     await ownedBy('Você')
     await say(TALK.taken)
     await eventually(async () => await tags.count() === 0, 15_000, 'no speech of the soul is tagged "dono" any more')
     await photo('dona')
     need(errors.length === 0, `errors of the page: ${errors.join(' | ')}`)
-    return 'muted, given back, removed (reads on, one fewer) and owner again, on the phone'
-  }, 150_000)
+    return 'muted, back by her own button and by the soul, removed (reads on, one fewer), back without owning it, then owner again, on the phone'
+  }, 210_000)
 }
 
 /** A device's leg over Node's WebSocket, in the shape TestDevice drives, with the Origin the relay takes. */
