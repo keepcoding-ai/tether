@@ -5384,9 +5384,10 @@ export function createChannelViews(host: ChannelHost) {
       }
       // From afar there is no tab: its ways (go, the identity block, the link) are left out, and a separator left last goes too.
       const AFAR_OMITS = new Set(['go', 'identity', 'copy'])
-      // Who has nothing to open (a soul) has no way to it either.
+      // Who has nothing to open (a soul) has no way to it either, nor a link that leads there.
+      const WAYS = new Set(['go', 'peek', 'copy'])
       const opens = agentLinkOf(id) !== undefined
-      const kept = entries.filter(e => e === 'sep' || 'heading' in e || ((tabs || !AFAR_OMITS.has(e.id)) && (opens || (e.id !== 'go' && e.id !== 'peek'))))
+      const kept = entries.filter(e => e === 'sep' || 'heading' in e || ((tabs || !AFAR_OMITS.has(e.id)) && (opens || !WAYS.has(e.id))))
       while (kept.length > 0 && kept[kept.length - 1] === 'sep') kept.pop()
       // "Identidade" (Renomear…, Emblema…, Cor…) is the core's block: its rows take the place of this one, popovers opening at the click.
       const identity = (): ContextMenuRow[] => host.identityMenu?.(id, { x, y }) ?? []
