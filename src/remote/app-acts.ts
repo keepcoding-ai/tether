@@ -202,7 +202,7 @@ export function appActAnswer(v: unknown): AppActAnswer {
 
 /**
  * The refusals of an act, by stable code, and the status each one is on the wire. `no-app` (no app open, or its lease ran
- * out: nothing is kept for later) is 0x08; an id that names nothing is 0x06; `busy` (another act on the same target waits,
+ * out: nothing is kept for later) is 0x08; `extension-off` (the person has the Regency off, so the app does none of it) 0x09; an id that names nothing is 0x06; `busy` (another act on the same target waits,
  * or too many wait) 0x07; the rest is what the app would not do, 0x09: the person is typing in that pane (`with-user`),
  * the desk is the one she is looking at (`in-view`), the last awake desk, the same desk, a session that is not closed, a
  * target nobody was given, a pane that cannot (no process to hibernate, a shell to suspend), the agents' ownership off,
@@ -210,6 +210,7 @@ export function appActAnswer(v: unknown): AppActAnswer {
  */
 export const APP_ACT_REFUSALS = {
   'no-app': RES_STATUS.noApp,
+  'extension-off': RES_STATUS.failed,
   'unknown-desk': RES_STATUS.notFound,
   'unknown-pane': RES_STATUS.notFound,
   'unknown-slot': RES_STATUS.notFound,
@@ -236,7 +237,7 @@ export const APP_ACT_REFUSALS = {
 export type AppActCode = keyof typeof APP_ACT_REFUSALS
 export const isAppActRefusal = (code: unknown): code is AppActCode => typeof code === 'string' && Object.hasOwn(APP_ACT_REFUSALS, code)
 
-/** The codes the app may answer with (tetherd's own, `no-app`, `busy`, `no-answer`, are not the app's to say). Any other: `refused`. */
+/** The codes the app may answer with (tetherd's own, `no-app`, `extension-off`, `busy`, `no-answer`, are not the app's to say). Any other: `refused`. */
 export const APP_ANSWER_CODES: readonly AppActCode[] = [
   'unknown-desk', 'unknown-pane', 'unknown-slot', 'unknown-agent', 'unknown-folder', 'stale', 'with-user', 'in-view', 'last-desk', 'same-desk', 'not-closed',
   'not-given', 'cannot', 'owners-off', 'unconfirmed', 'unsaved', 'refused',

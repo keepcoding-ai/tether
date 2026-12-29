@@ -48,7 +48,7 @@ const map = (o: Partial<DeskMap> = {}): DeskMap => ({
 } as unknown as DeskMap)
 
 const OBJECTS = { desk: { 'd-1': { owner: { owner: 'a1', since: AT, givenBy: 'user', folder: DIR }, inventory: { b1: true, [DIR]: true }, last: { path: DIR } } }, pane: { b1: { being: { name: DIR }, frozen: { since: AT, author: 'a1', why: DIR } } } }
-const PAUSE = { v: 1, id: 'b-1', createdAt: AT, state: 'paused', file: DIR, entries: [{ slotId: 'a1', kind: 'claude', state: 'stopped', since: AT, sessionId: 'sess-1', phrase: `escrevendo ${DIR}\\x.ts`, note: `parei em ${POSIX}`, history: [{ at: AT, why: DIR }] }] }
+const PAUSE = { v: 1, id: 'b-1', createdAt: AT, state: 'paused', file: DIR, entries: [{ slotId: 'a1', kind: 'claude', state: 'stopped', seen: 'working', since: AT, sessionId: 'sess-1', phrase: `escrevendo ${DIR}\\x.ts`, note: `parei em ${POSIX}`, history: [{ at: AT, why: DIR }] }] }
 
 const clean = (what: string, v: unknown): void => {
   const s = JSON.stringify(v)
@@ -143,6 +143,7 @@ describe('the family house of the screen afar', () => {
   test('the pause, the habits, the names, the profiles and the extensions', async () => {
     const { pause } = await get('house.pause') as { pause: { entries: Record<string, unknown>[] } }
     assert.deepEqual([pause.entries[0]!.phrase, pause.entries[0]!.note], ['escrevendo x.ts', 'parei em obra'])
+    assert.equal(pause.entries[0]!.seen, 'working', 'what the screen showed after the order crosses')
     assert.deepEqual(await get('house.habits', { deskId: 'd-1' }), { habits: { desk: { folders: [], profiles: ['p-1'] }, global: { folders: [], profiles: ['p-2'] } } })
     assert.deepEqual(await get('house.names'), { names: { z9: 'obra', old: 'Antiga' } })
     assert.deepEqual(await get('house.profiles'), { profiles: [{ id: 'p-1', name: 'Rápido', agent: 'claude' }] })

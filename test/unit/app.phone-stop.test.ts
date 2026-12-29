@@ -13,7 +13,7 @@ import { type FakeElement, loadView, page } from './support/channel-dom.ts'
 
 const T0 = Date.parse('2026-12-29T12:00:00Z')
 const at = (s: number): string => new Date(T0 + s * 1000).toISOString()
-const entry = (slotId: string, state: PauseEntry['state'], more: Partial<PauseEntry> = {}): PauseEntry => ({ slotId, kind: 'claude', state, since: at(0), history: [], ...more })
+const entry = (slotId: string, state: PauseEntry['state'], more: Partial<PauseEntry> & { seen?: 'stopped' | 'working' | 'unread' } = {}): PauseEntry => ({ slotId, kind: 'claude', state, since: at(0), history: [], ...more })
 const batchOf = (entries: PauseEntry[], more: Partial<PauseBatch> = {}): PauseBatch => ({ v: 1, id: 'p-1', createdAt: at(0), state: 'pausing', scope: 'all', entries, ...more })
 const facts = (batch: PauseBatch | null, busy: Record<string, number | undefined> = {}, more: Partial<ProgressFacts> = {}, kept?: StopMemory): ProgressFacts => {
   const f = {
@@ -156,6 +156,78 @@ describe('how far a stop got', () => {
   })
 })
 
+describe('what tetherd saw on the screen after its order', () => {
+  type Seen = 'stopped' | 'working' | 'unread' | undefined
+  const ordered = (id: string, seen: Seen, more: Partial<PauseEntry> = {}): PauseEntry => entry(id, 'stopped-silent', { interruptedAt: at(0), ...(seen ? { seen } : {}), ...more })
+  const DISOBEYED = 'Não obedeceu à ordem de parar'
+  /** One batch read again and again with the same memory. */
+  const watch = () => {
+    const memory = memoryFor(undefined, batchOf([]))!
+    const read = (entries: PauseEntry[], busy: Record<string, number | undefined> = {}, more: Partial<ProgressFacts> = {}) => {
+      const p = stopProgress(facts(batchOf(entries), busy, more, memory))
+      return { late: p.late.map(x => x.why), ordered: p.ordered, confirmed: p.confirmed }
+    }
+    return { memory, read }
+  }
+  const LATE = { late: [DISOBEYED], ordered: [], confirmed: [] }
+  const ORDERED = { late: [], ordered: ['A'], confirmed: [] }
+  const CONFIRMED = { late: [], ordered: [], confirmed: ['A'] }
+
+  test('of 172, 163 stopped, 6 go on and 3 could not be read; all seen stopped is all of them', () => {
+    const seen = (i: number): Seen => (i < 163 ? 'stopped' : i < 169 ? 'working' : 'unread')
+    const p = stopProgress(facts(batchOf(Array.from({ length: 172 }, (_, i) => ordered(`a${i}`, seen(i))), { state: 'paused' })))
+    assert.deepEqual([p.title, p.confirmedCount, p.lateCount, p.orderedCount, p.hasten], ['163 de 172 confirmaram que pararam', 163, 6, 3, true])
+    assert.equal(stopProgress(facts(batchOf(Array.from({ length: 172 }, (_, i) => ordered(`a${i}`, 'stopped'))))).title, 'Todos os 172 pararam')
+  })
+
+  test('who ignored the order comes first, before its busy state arrives and after', () => {
+    const entries = [entry('w', 'listening'), ordered('back', undefined), ordered('a', 'working')]
+    const busy = { w: T0, back: T0 - 9000, n: T0 - 9000 }
+    for (const b of [busy, { ...busy, a: T0 + 5000 }]) {
+      const p = stopProgress(facts(batchOf(entries), b))
+      assert.deepEqual([p.late[0], p.lateCount], [{ id: 'a', name: 'A', why: DISOBEYED }, 4])
+    }
+  })
+
+  test('working and then stopped; a new order forgets what was seen', () => {
+    const { read } = watch()
+    assert.deepEqual(read([ordered('a', undefined)]), ORDERED)
+    assert.deepEqual(read([ordered('a', 'working')], { a: T0 + 5 }), LATE)
+    assert.deepEqual(read([ordered('a', 'working')]), LATE)
+    assert.deepEqual(read([ordered('a', 'stopped')]), CONFIRMED)
+    assert.deepEqual(read([ordered('a', 'stopped')], { a: T0 + 9 }).late, ['Voltou a trabalhar'])
+    assert.deepEqual(read([ordered('a', undefined, { rewoken: 1 })]), ORDERED)
+    assert.deepEqual(read([ordered('a', 'unread', { rewoken: 1 })]), ORDERED)
+  })
+
+  test('one that said it was done and was ordered again waits for the look', () => {
+    const { read } = watch()
+    const done = (seen: Seen): PauseEntry => entry('a', 'stopped', seen ? { seen } : {})
+    assert.deepEqual(read([done('stopped')]), CONFIRMED)
+    assert.deepEqual(read([done('stopped')], { a: T0 + 5 }).late, ['Voltou a trabalhar'])
+    assert.deepEqual(read([done('stopped')]), CONFIRMED)
+    assert.deepEqual(read([done(undefined)]), ORDERED)
+    assert.deepEqual(read([done('unread')]), ORDERED)
+  })
+
+  test('between an interrupt and a look, the newer one tells', () => {
+    let { memory, read } = watch()
+    read([ordered('a', undefined)])
+    noteInterrupt(memory, 'a', false, T0)
+    assert.deepEqual(read([ordered('a', undefined)]), ORDERED)
+    assert.deepEqual(read([ordered('a', 'stopped')]), CONFIRMED)
+    noteInterrupt(memory, 'a', false, T0 + 9)
+    assert.deepEqual(read([ordered('a', 'stopped')]), ORDERED);
+    ({ memory, read } = watch())
+    assert.deepEqual(read([ordered('a', 'working')], { a: T0 + 5 }), LATE)
+    noteInterrupt(memory, 'a', true, T0 + 5)
+    assert.deepEqual(read([ordered('a', 'working')]), CONFIRMED)
+    assert.deepEqual(read([ordered('a', undefined)]), CONFIRMED)
+    assert.deepEqual(read([ordered('a', 'unread')]), CONFIRMED)
+    assert.deepEqual(read([ordered('a', 'working')]), LATE)
+  })
+})
+
 describe('what is said', () => {
   test('each answer of an interrupt', () => {
     assert.deepEqual(interruptSaid('Ana', { state: 'stopped', proven: true }), { text: 'Ana parou.' })
@@ -165,6 +237,16 @@ describe('what is said', () => {
     assert.deepEqual(interruptSaid('Ana', { state: 'refused', reason: 'with-user' }), { text: 'Ana não parou: alguém está digitando nele no computador.' })
     assert.deepEqual(interruptSaid('Ana', { state: 'refused', reason: 'no-conductor' }), { text: 'Não dá para interromper Ana daqui.', end: true })
     assert.equal(interruptSaid('Ana', undefined).text, 'O computador não disse se Ana parou.')
+  })
+
+  test('only an explicit `proven: false` is a stop not seen; an older portal leaves it out', async () => {
+    const h = house(ok({ result: { state: 'stopped', proven: true } }), ok({ result: { state: 'stopped' } }), ok({ result: { state: 'stopped', proven: false } }), ok({ result: { state: 'sent', proven: false } }), ok({ result: { state: 'sent' } }))
+    const say = () => interruptAgent(h.ask, 'a', 'Ana')
+    assert.deepEqual(await say(), { text: 'Ana parou.', seen: true })
+    assert.deepEqual(await say(), { text: 'Ana parou.', seen: true })
+    assert.deepEqual(await say(), { text: 'Mandei Ana parar, mas a tela dele não confirmou.', end: true, seen: false })
+    assert.deepEqual(await say(), { text: 'Pedi a Ana que parasse, mas ainda não vi parar.', end: true, seen: false })
+    assert.deepEqual(await say(), { text: 'Pedi a Ana que parasse, mas ainda não vi parar.', end: true })
   })
 
   test('errors and a house that does not answer are said too', async () => {
@@ -388,6 +470,19 @@ test('"Parar já" with the stop not seen: the agent goes to who was only ordered
   assert.ok(view().textContent.includes(`Receberam a ordem de parar · 1${ORDERED_NOTE}anaConfirmaram que pararam · 1bia`))
   shade()
   assert.equal(s.watchers.size, 0)
+})
+
+test('an interrupt answered after the look came in is newer than it, even with nothing drawn in between', async () => {
+  const { s, host } = stage(['ana'])
+  const seen = (x: 'working' | 'stopped'): PauseBatch => batchOf([entry('ana', 'stopped-silent', { seen: x })], { id: 'p-look' })
+  s.pause = seen('working')
+  s.answer = () => { s.pause = seen('stopped'); s.busy.clear(); return ok({ result: { state: 'stopped', proven: false } }) }
+  openStopAgents(host)
+  find('progress')!.click()
+  find('late:ana')!.click()
+  await settle()
+  assert.match(view().textContent, /0 de 1 confirmou que parou/)
+  shade()
 })
 
 test('a refused "Parar todos" is said and goes nowhere', async () => {

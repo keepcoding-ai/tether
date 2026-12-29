@@ -68,7 +68,7 @@ test('remote afar: the tab and the Regency say a pane is seen and typed into fro
 
   const relay = await FakeRelay.start()
   const door = new DoorHost({ log: (m) => logs.push(m) })
-  const extHost = new DaemonExtensionHost({ home, log: (m) => logs.push(m), door, enabled: ['regency', 'efforts'], disabled: OFF })
+  const extHost = new DaemonExtensionHost({ home, log: (m) => logs.push(m), door, enabled: ['regency', 'efforts'], disabled: OFF, settings: { get: () => ({ extensions: { enabled: ['regency', 'efforts'], disabled: OFF } }) } })
   extHost.activate()
   const daemon = await startDaemon({
     home, pipe, memoryIntervalMs: 0, door, log: (m) => logs.push(m), panelHost: false, minAgentAgeMs: 1_000,
