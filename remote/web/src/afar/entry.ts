@@ -3,7 +3,7 @@
 // protecting and signing out are the other page's (pair.html, ../main.ts): with no house here, that one takes over, and it
 // comes back only with a house. What covers the screen (locked, no connection yet, open elsewhere, a proof to give) is drawn
 // over it, never in its place, so a half-written text outlives a lock.
-import { ABS_LOCK_MS, CLOSE, IDLE_LOCK_MS, OP_CODES, RES_STATUS, relayUrlAllowed, selfTest } from '../../../../src/remote/index.ts'
+import { CLOSE, IDLE_LOCK_MS, OP_CODES, RES_STATUS, relayUrlAllowed, selfTest } from '../../../../src/remote/index.ts'
 import { h, mount } from '../dom.ts'
 import { browserLocks, holdHouse, type HouseLock } from '../house-lock.ts'
 import { deviceOfPage } from '../guard-rules.ts'
@@ -17,6 +17,7 @@ import type { AskBox, Chosen } from '../unlock.ts'
 import { offerOf, UNLOCK_TITLE, type Offer } from '../unlock-rules.ts'
 import { unlockFocus, unlockParts } from '../unlock-view.ts'
 import { watchUpdates } from '../update.ts'
+import { coverClock, tellingOpen } from './cover-clock.ts'
 import { noticePlace, placeOfMessage, type NoticePlace } from './notice-place.ts'
 import { deviceHere } from './notices.ts'
 import type { Screen } from './screen.ts'
@@ -196,7 +197,7 @@ async function unlock(l: Live, offer: Offer | undefined, code?: string): Promise
   const r = await withPresence({ live: l, credentialId: record?.credentialId, ask: { purpose: 'unlock' }, ...(code !== undefined ? { code } : {}) })
   if (live !== l) return
   if (r.ok) {
-    if (record) { record = { ...record, unlockedAtMs: Date.now() }; void saveHouse(record).catch(() => undefined) }
+    unlocked()
     await open(l)
     return
   }
@@ -224,7 +225,7 @@ async function open(l: Live, back = false): Promise<void> {
   }
   if (!screen) {
     const [{ openScreen }, { createProver }] = await Promise.all([import('./screen.ts'), import('../unlock.ts')])
-    const prover = createProver({ credentialId: () => record?.credentialId, ask: askInCover })
+    const prover = tellingOpen(createProver({ credentialId: () => record?.credentialId, ask: askInCover }), unlocked)
     screen ??= await openScreen({ house: record!.id, houseName: record!.houseName, active: r.body.active as string[], prover, here: here.device, onLocked: () => { if (live) void locked(live) }, onIdle: (wanted) => { if (live) resting(live, wanted) }, onUnsure: askUnsure, reconnect: retryNow })
     if (live !== l) return
   }
@@ -234,19 +235,23 @@ async function open(l: Live, back = false): Promise<void> {
   screen.up(l)
   sayNote(undefined)
   draw(undefined)
-  coverInTime()
+  cover12h.arm()
   void renew(l)
 }
 
-let coverTimer: ReturnType<typeof setTimeout> | undefined
 /** The person's last unlock runs out by this page's clock too: then what is in sight is covered, before the house is asked anything. */
-function coverInTime(): void {
-  clearTimeout(coverTimer)
-  const at = record?.unlockedAtMs
-  if (at === undefined) return
-  const left = at + ABS_LOCK_MS - Date.now()
-  if (left > 0) { coverTimer = setTimeout(coverInTime, left); return }
-  // Once: were she unlocked elsewhere since, the house opens, and this page no longer knows until when.
+const cover12h = coverClock({ at: () => record?.unlockedAtMs, over: coverNow })
+
+/** The house accepted a proof that opens: its 12 h count from now, and this page's with them. */
+function unlocked(): void {
+  if (!record) return
+  record = { ...record, unlockedAtMs: Date.now() }
+  void saveHouse(record).catch(() => undefined)
+  cover12h.arm()
+}
+
+function coverNow(): void {
+  // Once: were she unlocked elsewhere since, the house opens, and this page knows until when at her next proof here.
   record = { ...record!, unlockedAtMs: undefined }
   if (!screen || document.body.dataset.afar === 'locked' && !idle) return
   screen.down('')
@@ -476,7 +481,7 @@ addEventListener('online', () => { if (timer) retryNow(); else void stillThere()
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') {
     // A phone asleep holds the timers back.
-    if (record?.unlockedAtMs !== undefined && Date.now() >= record.unlockedAtMs + ABS_LOCK_MS) coverInTime()
+    cover12h.arm()
     void stillThere()
     if (live && !cover.open) void renew(live)
   }
