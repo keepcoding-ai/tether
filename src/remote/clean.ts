@@ -30,6 +30,37 @@ export const rec = (v: unknown): Record<string, unknown> => (v && typeof v === '
 export const arr = (v: unknown, max: number): unknown[] => (Array.isArray(v) ? v.slice(0, max) : [])
 export const oneOf = <T extends string>(v: unknown, set: readonly T[]): T | undefined => ((set as readonly unknown[]).includes(v) ? (v as T) : undefined)
 
+// ---- who somebody of a room is: its seat (the internal address) and its identity (what is shown)
+
+/** Who spoke or voted: the person, the tether, or an agent's id. */
+export const whoOf = (v: unknown): string => (v === 'user' || v === 'tether' ? v : typeof v === 'string' && ID_RE.test(v) ? v : '')
+
+/** Characters of the id of a user (extensions and beings declare at most this). */
+export const USER_ID_MAX = 80
+export const USER_TYPES = ['human', 'soul', 'agent'] as const
+/** Who somebody of a room is, by its identity: both, or none (a tetherd that does not say it). */
+export interface UserRef { type: (typeof USER_TYPES)[number]; userId: string }
+export function userRef(type: unknown, id: unknown): Partial<UserRef> {
+  const t = oneOf(type, USER_TYPES)
+  const userId = typeof id === 'string' ? sanitizeDeclaredName(id).slice(0, USER_ID_MAX) : ''
+  return t && userId ? { type: t, userId } : {}
+}
+/** What the house declares an owner or a being to be; nothing when it says nothing or something else (the screen then has its own rule). */
+export function declaredType(v: unknown): { type?: UserRef['type'] } {
+  const type = oneOf(v, USER_TYPES)
+  return type ? { type } : {}
+}
+
+const PERSON_STATES = ['out', 'muted', 'removed'] as const
+export interface RemotePersonState { state: (typeof PERSON_STATES)[number]; by?: string }
+/** Where the person stands in a channel, cleaned: a known state and who did it; else nothing (a member with her voice). */
+export function personState(v: unknown): RemotePersonState | undefined {
+  const her = rec(v)
+  const state = oneOf(her.state, PERSON_STATES)
+  const by = whoOf(her.by)
+  return state ? { state, ...(by ? { by } : {}) } : undefined
+}
+
 // ---- the machine's paths in a label (RR3 gate B-4)
 // A pane's title is often its session's folder, a browser tab's a `file:` address: the user's home (with the login) is
 // `~`, a `file:` address its last segment. Without the person's home, any shape of a home folder counts as one: a

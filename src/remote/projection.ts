@@ -18,7 +18,10 @@ import { ISSUE_STAGES, NOTE_BASE_RE, NOTE_FILE_MAX, NOTE_PANE_RE, NOTE_PANE_TYPE
 import { PRESENCE, type Presence } from './constants.ts'
 import { sanitizeDeclaredName } from './content.ts'
 import { AFAR_EVENTS, AFAR_RESULTS } from './afar/index.ts'
-import { arr, ID_RE, int, iso, label, multiline, name64, oneOf, opt, pathsOut, rec, text } from './clean.ts'
+import {
+  arr, declaredType, ID_RE, int, iso, label, multiline, name64, oneOf, opt, pathsOut, personState, rec, text, USER_ID_MAX, USER_TYPES, userRef, whoOf,
+  type RemotePersonState, type UserRef,
+} from './clean.ts'
 import { DIRECT_ASK_RE } from './direct.ts'
 import { WAYS, type WaysView, type WayState } from './ways.ts'
 import { knownScopes, type EvtName, type OpName, type ScopeFamily } from './scopes.ts'
@@ -30,7 +33,8 @@ export const POLL_QUESTION_MAX = 2000
 export const POLL_OPTION_MAX = 300
 export const POLL_REASON_MAX = 1000
 
-export { multiline, pathsOut }
+export { multiline, pathsOut, USER_ID_MAX }
+export type { RemotePersonState, UserRef }
 
 // ---- shapes a device receives ------------------------------------------------------------------------------------
 
@@ -400,8 +404,6 @@ const MISSING_WHY = ['no-answer', 'stopped', 'asleep', 'with-user', 'left'] as c
 const line = (v: unknown, max: number): string => (typeof v === 'string' ? sanitizeDeclaredName(v).slice(0, max) : '')
 /** An id of the tree or of a channel: as given, when it is a short string without controls or spaces; else ''. */
 const idOf = (v: unknown, max = 128): string => (typeof v === 'string' && v.length <= max && !CTRL_RE.test(v) ? v : '')
-/** Who spoke or voted: the person, the tether, or an agent's id. */
-const whoOf = (v: unknown): string => (v === 'user' || v === 'tether' ? v : typeof v === 'string' && ID_RE.test(v) ? v : '')
 const num = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined)
 
 const byteLength = (v: unknown): number => utf8(JSON.stringify(v)).length
@@ -529,8 +531,6 @@ export interface ChannelPage {
 }
 export interface PageDoing { member: string; name: string; text: string }
 export interface PageMember extends Partial<UserRef> { id: string; name: string; muted?: true }
-/** Who somebody of a room is, by its identity: both, or none (a tetherd that does not say it). */
-export interface UserRef { type: (typeof USER_TYPES)[number]; userId: string }
 
 /** The `history` answer of tetherd (extensions/channels/daemon/requests.ts), with what the portal asked: unknown JSON. */
 export interface PageSource {
@@ -539,24 +539,6 @@ export interface PageSource {
   limit: number
   /** The person's home folder: it becomes `~` in the channel's title (regencyTree's rule). */
   home?: string
-}
-
-/** Characters of the id of a user (extensions and beings declare at most this). */
-export const USER_ID_MAX = 80
-const USER_TYPES = ['human', 'soul', 'agent'] as const
-const PERSON_STATES = ['out', 'muted', 'removed'] as const
-export interface RemotePersonState { state: (typeof PERSON_STATES)[number]; by?: string }
-/** Where the person stands in a channel, cleaned: a known state and who did it; else nothing (a member with her voice). */
-function personState(v: unknown): RemotePersonState | undefined {
-  const her = rec(v)
-  const state = oneOf(her.state, PERSON_STATES)
-  const by = whoOf(her.by)
-  return state ? { state, ...(by ? { by } : {}) } : undefined
-}
-function userRef(type: unknown, id: unknown): Partial<UserRef> {
-  const t = oneOf(type, USER_TYPES)
-  const userId = line(id, USER_ID_MAX)
-  return t && userId ? { type: t, userId } : {}
 }
 
 const person = (v: unknown): Person => { const p = rec(v); return { id: whoOf(p.id), name: name64(p.name) } }
@@ -955,12 +937,6 @@ function byId<T>(v: unknown, f: (x: unknown) => T): Record<string, T> {
   const out: Record<string, T> = {}
   for (const k of Object.keys(src).filter(k => idOf(k, 160) !== '').sort().slice(0, TREE_KEYS_MAX)) out[k] = f(src[k])
   return out
-}
-
-/** What the house declares an owner to be; nothing when it says nothing or something else (the screen then has its own rule). */
-function declaredType(v: unknown): { type?: UserRef['type'] } {
-  const type = oneOf(v, USER_TYPES)
-  return type ? { type } : {}
 }
 
 /** The one cleaning of who owns a channel. */

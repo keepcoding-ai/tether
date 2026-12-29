@@ -4,7 +4,8 @@
 //
 // Every shape is an allow list. What a person or an agent wrote crosses as it is, less the controls (../clean.ts multiline), as in
 // `channels.page`; an attachment goes by its name and size, never by its path; what the machine fills names no path.
-import { arr, ID_RE, int, iso, label, multiline, name64, oneOf, opt, pathsOut, rec } from '../clean.ts'
+import { personBarred, type Channel } from '../../../extensions/channels/rules.ts'
+import { arr, declaredType, ID_RE, int, iso, label, multiline, name64, oneOf, opt, pathsOut, personState, rec, userRef, whoOf } from '../clean.ts'
 import type { EvtLine, OpRule } from '../scopes.ts'
 import { all, never, op, pageOf, pending, type Asks } from './kinds.ts'
 
@@ -133,16 +134,25 @@ const stamp = (v: unknown): Obj | undefined => { const s = rec(v), at = iso(s.at
 /** A channel as the app lists it (ChannelSummary); `memberIds`: who is in it, for a list that would otherwise ask channel by channel. */
 export interface TalkChannel { id: string; name: string; title: string; members: number; seenByUser: number; memberIds?: string[]; [k: string]: unknown }
 
+/** The person's place as the record says it, in the shape of the summary's `person` (daemon/requests.ts). */
+function placeOf(c: Obj, members: Obj): Obj | undefined {
+  const barred = personBarred({ members: members as Channel['members'], removed: arr(c.removed, 4096) as string[] })
+  if (barred) return { state: barred, by: barred === 'removed' ? c.personRemovedBy : rec(rec(members.user).muted).by }
+  return members.user ? undefined : { state: 'out' }
+}
+
 /** From a summary (`members` a count) or from the record an event carries (`members` a map). */
 export function talkChannel(v: unknown, home: Home, memberIds?: readonly string[]): TalkChannel | undefined {
   const c = rec(v), id = idOf(c.id)
   if (!id) return undefined
   const owner = rec(c.owner), ended = rec(c.ownerEnded), quiet = rec(c.quiet), reserved = rec(c.reserved)
   const endedAt = iso(ended.at), quietSince = iso(quiet.since), reservedSince = iso(reserved.since), ownerId = idOf(owner.id)
-  const ids = memberIds ? [...memberIds] : c.members && typeof c.members === 'object' ? Object.keys(c.members).flatMap((x) => idOf(x) ?? []) : undefined
+  const record = c.members && typeof c.members === 'object' ? rec(c.members) : undefined
+  // The count and the ids are of the agents, as the summary's: the person's place goes apart (`person`).
+  const ids = memberIds ? [...memberIds] : record ? Object.keys(record).flatMap((x) => (x === 'user' ? [] : idOf(x) ?? [])) : undefined
   return opt<TalkChannel>({
     id, name: name64(c.name), title: label(c.title, 256, home),
-    owner: owner.kind === 'agent' && ownerId ? { kind: 'agent', id: ownerId, name: name64(owner.name) } : { kind: 'user' },
+    owner: owner.kind === 'agent' && ownerId ? { kind: 'agent', id: ownerId, name: name64(owner.name), ...declaredType(owner.type) } : { kind: 'user' },
     members: int(c.members) ?? ids?.length ?? 0, seenByUser: int(c.seenByUser) ?? 0, createdAt: iso(c.createdAt) ?? '',
   }, {
     desk: idOf(c.desk), memberIds: c.closed ? undefined : ids,
@@ -152,6 +162,7 @@ export function talkChannel(v: unknown, home: Home, memberIds?: readonly string[
     starred: yes(c.starred),
     reserved: reservedSince ? { since: reservedSince, heard: idsOf(reserved.heard) } : undefined,
     audRev: int(c.audRev, 1), kind: c.kind === 'broadcast' ? 'broadcast' : undefined,
+    person: personState(record ? placeOf(c, record) : c.person),
   })
 }
 
@@ -201,8 +212,10 @@ export function talkLine(v: unknown, home: Home, brief = false): Obj | undefined
   const from = rec(l.from), ev = rec(l.event), react = rec(l.react), vote = rec(l.vote), amend = rec(l.amend)
   const max = brief ? TALK_BRIEF_MAX : TALK_BODY_MAX
   const type = word(ev.type), on = int(react.seq, 1), amended = int(amend.seq, 1), pinned = int(rec(l.pin).seq, 1), poll = int(vote.poll, 1), option = int(vote.option, 1, 6), round = int(rec(l.round).seq, 1)
+  const who = userRef(from.type, from.id)
   return opt<Obj>({
-    seq, at: iso(l.at) ?? '', kind, from: { id: idOf(from.id) ?? '', name: name64(from.name), role: word(from.role) ?? 'member' },
+    // The app's shape: `id` is who it is (shown), `seat` the address it is compared by.
+    seq, at: iso(l.at) ?? '', kind, from: opt<Obj>({ id: who.userId ?? idOf(from.id) ?? '', name: name64(from.name), role: word(from.role) ?? 'member', seat: whoOf(from.seat) }, { type: who.type }),
     // A notice is the tether's own text: the machine wrote it.
     body: prose(kind === 'notice' && typeof l.body === 'string' ? pathsOut(l.body, home) : l.body, max),
   }, {
@@ -246,7 +259,7 @@ function page(s: Answered): Obj {
     polls: arr(a.polls, TALK_PAGE_MAX).flatMap((p) => { const seq = about(p), r = rec(p); return seq ? [opt<Obj>({ seq }, { open: r.open ? talkPoll(r.open) : undefined, result: r.result ? pollResult(r.result) : undefined, closedAt: iso(r.closedAt) })] : [] }),
     pins: arr(a.pins, 32).flatMap(pinRow),
     more: a.more === true || kept.length < lines.length, last: int(a.last) ?? 0,
-    members: arr(a.members, 1024).flatMap((m) => { const r = rec(m), id = idOf(r.id); return id ? [opt<Obj>({ id, name: name64(r.name) }, { muted: yes(r.muted), deafened: yes(r.deafened), outside: yes(r.outside) })] : [] }),
+    members: arr(a.members, 1024).flatMap((m) => { const r = rec(m), id = idOf(r.id); return id ? [opt<Obj>({ id, name: name64(r.name), ...userRef(r.type, r.userId) }, { muted: yes(r.muted), deafened: yes(r.deafened), outside: yes(r.outside) })] : [] }),
     moderator: { name: name64(rec(a.moderator).name) },
     doing: arr(a.doing, 256).flatMap((d) => { const r = rec(d), member = idOf(r.member); return member ? [{ member, name: name64(r.name), text: label(r.text, 160, s.home) }] : [] }),
   }, {})
@@ -255,7 +268,7 @@ function page(s: Answered): Obj {
 function member(v: unknown): Obj[] {
   const m = rec(v), id = idOf(m.id), who = rec(m.commander), commander = idOf(who.id)
   if (!id) return []
-  return [opt<Obj>({ id, name: name64(m.name), muted: m.muted === true, since: iso(m.since) ?? '', by: idOf(m.by) ?? 'user', alive: m.alive === true, path: oneOf(m.path, ['inside', 'terminal', 'wait', 'away'] as const) ?? 'away' }, {
+  return [opt<Obj>({ id, name: name64(m.name), ...userRef(m.type, m.userId), muted: m.muted === true, since: iso(m.since) ?? '', by: idOf(m.by) ?? 'user', alive: m.alive === true, path: oneOf(m.path, ['inside', 'terminal', 'wait', 'away', 'screen'] as const) ?? 'away' }, {
     deafened: yes(m.deafened), outside: yes(m.outside), commander: commander ? { id: commander, name: name64(who.name) } : undefined,
     pausedSince: iso(m.pausedSince), asleep: yes(m.asleep), desk: idOf(m.desk), state: word(m.state), ended: yes(m.ended),
   })]
