@@ -12,8 +12,8 @@
 //
 //   node test/flights/chat-rule.ts --show [--hidden] [--soul-up <show-soul.mjs>] [--from <prepared folder>] [--max-calls <n>] [--out <folder>]
 // For the person to try by herself, with a REAL soul: the same house, in a window that only shows once all is ready, with a room where a
-// being of the proof says what to try (it owns the room and muted her: she only reads there), a room of hers, a room of the soul and a desk given to it. It stays up until she closes the
-// window, or this program is interrupted or left with no parent. What it says on the terminal is for who runs it; the rest goes to
+// being of the proof says what to try (it owns the room and muted her: she only reads there), a room of hers,
+// a room of the soul and a desk given to it. It stays up until she closes the window, or this program is interrupted or left with no parent. What it says on the terminal is for who runs it; the rest goes to
 // <out>/prova.log. It builds the app only when app/dist is old. `--hidden`: no window; it asks the soul what she has on Wednesday, prints
 // the answer and how long it took, holds the one of show-soul.mjs against its memory (the dentist), takes photos and ends (it leaves
 // with 1 when something failed).
@@ -448,18 +448,18 @@ Escreva numa sala e o soul responde. Feche a janela para terminar (ou Ctrl+C aqu
 }
 
 /**
- * A soul's identity in the speeches of a room: the icon, the emblem or letter and the name are one element, which is no button and
+ * A soul's identity in the speeches of a room: the circle with its emblem or letter and the name are one element, which is no button and
  * opens nothing when clicked.
  */
 async function soulIsPlain(page: Page, channel: string, being: string): Promise<void> {
   const whole = page.locator(`.ch-pane[data-channel="${channel}"] .ch-msgs .ch-who > .ch-ident[data-agent="${being}"]`).first()
   if (!check(await whole.waitFor().then(() => true, () => false), 'o nome do soul não está nas falas como um conjunto só')) return
   const seen = await whole.evaluate(e => ({
-    parts: ['.ch-em', '.ch-emblem, .aid-letter', '.ch-author'].map(s => e.querySelectorAll(s).length),
+    parts: ['.ch-round', '.ch-author', '.ch-em'].map(s => e.querySelectorAll(s).length),
     button: e.closest('button, a, [role="button"], [role="link"]') !== null || e.querySelector('button, a, [role="button"], [role="link"]') !== null,
     stop: e.tabIndex >= 0, hand: getComputedStyle(e).cursor === 'pointer',
   }))
-  check(seen.parts.every(n => n === 1), `o conjunto do soul não tem um ícone, um emblema ou letra e um nome: ${seen.parts.join(', ')}`)
+  check(seen.parts.join() === '1,1,0', `o conjunto do soul não é um círculo e um nome, sem ícone de motor: ${seen.parts.join(', ')}`)
   check(!seen.button && !seen.stop && !seen.hand, `o nome do soul parece clicável: ${JSON.stringify(seen)}`)
   await whole.locator('.ch-author').click()
   await sleep(500)
@@ -1090,7 +1090,7 @@ async function flight(): Promise<void> {
       const rows = ((await view(channel))?.rows ?? []).filter(r => r.kind === 'say' || r.kind === 'poll')
       const heads = pane(channel).locator('.ch-msgs .ch-who')
       return {
-        badges: await heads.locator('.ch-role', { hasText: /^dono$/ }).count(), crowns: await heads.locator('.ch-em.crown').count(),
+        badges: await heads.locator('.ch-role', { hasText: /^dono$/ }).count(), crowns: await heads.locator('.ch-ident .crown').count(),
         of: rows.filter(r => r.role === 'dono' || r.crown).map(r => r.name ?? ''), soul: rows.filter(r => r.name === SOUL_NAME).length,
       }
     }

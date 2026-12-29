@@ -1,7 +1,8 @@
 // The speaking box of the channel's pane (slice U1b): "para [todos ▾]", a text field, Enter sends,
 // Shift+Enter breaks the line. The recipient is an address, not a lock (P8): everyone hears, `to` only marks who it speaks to.
 // The line comes back through the channel's `line` event; this file only asks `say` and keeps the text when the ask fails.
-import { bareMark, engineSeal } from '../../../app/renderer/agent-identity.ts'
+import { identityCells } from './identity-cells.ts'
+import { hueOf } from '../../../app/renderer/agent-hue.ts'
 import type { Identity } from '../../../app/renderer/agent-identity-rules.ts'
 import { createSelect } from '../../../app/renderer/select-button.ts'
 import type { PendingItem } from '../../../app/renderer/pane-work.ts'
@@ -86,8 +87,11 @@ export interface ComposerOptions {
   interrupt?: { can(): boolean; run(): void }
 }
 
+/** Who a member of the "@" list is. */
+export interface MentionWho { id: string; ident: Identity }
+
 /** One row of whichever list is open: its text, the discreet mark and what goes after the mark when it is picked. */
-interface Row { label: string; mark: string; token: string; all: boolean; /** Who the member is (engine, emblem or letter), when the row is a member. */ ident?: Identity }
+interface Row { label: string; mark: string; token: string; all: boolean; /** Who the member is, when the row is a member. */ who?: MentionWho }
 
 /** What a test reads of the box. */
 export interface ComposerSnapshot {
@@ -155,11 +159,10 @@ export interface Composer {
   /** A discreet mark per member name for the "@" list ("calado", "não ouve agora"); a name without one has none. */
   setMarks(marks: ReadonlyMap<string, string>): void
   /**
-   * Who each member is, in the order of `setMembers` (the same index): the "@" list draws [engine icon] [emblem or letter] before each
-   * name, also for members that share a name (the list is by name, so only the pair tells them apart). `kind` is absent when the app
-   * does not know the member's agent.
+   * Who each member is, in the order of `setMembers` (the same index): the "@" list draws it before each name (identity-cells.ts), also
+   * for members that share a name (the list is by name, so only this tells them apart).
    */
-  setIdentities(list: readonly (Identity | undefined)[]): void
+  setIdentities(list: readonly MentionWho[]): void
   /** How many members hear the channel: with none the box is off (its draft is kept), with one or more it is on. */
   setAudience(n: number): void
   /** The one the box speaks to, by name, in a conversation of two (the placeholder and the label say it). Undefined: the channel. */
@@ -245,37 +248,24 @@ const SLASH_ID_OF = new Map<string, SlashId>(SLASH_COMMANDS.map(c => [c.name, c.
  * Pairs each option of the "@" list with the identity of its member. The list is by name: members that share a name come as separate
  * options in the order of `names`, so the nth option of a name takes the nth identity of that name.
  */
-function withIdentities(opts: readonly MentionOption[], names: readonly string[], list: readonly (Identity | undefined)[]): { o: MentionOption; ident: Identity | undefined }[] {
+function withIdentities(opts: readonly MentionOption[], names: readonly string[], list: readonly MentionWho[]): { o: MentionOption; who: MentionWho | undefined }[] {
   const seen = new Map<string, number>()
   return opts.map(o => {
-    if (o.all) return { o, ident: undefined }
+    if (o.all) return { o, who: undefined }
     const nth = seen.get(o.name) ?? 0
     seen.set(o.name, nth + 1)
     let at = -1
     for (let i = 0, n = 0; i < names.length; i++) if (names[i] === o.name && n++ === nth) { at = i; break }
-    return { o, ident: at >= 0 ? list[at] : undefined }
+    return { o, who: at >= 0 ? list[at] : undefined }
   })
 }
 
-/** The fixed column of the "@" list that holds the emblem or the letter; an empty column of the same width for "todos". */
-function markCell(ident: Identity | undefined): HTMLElement {
-  const cell = el('span', 'ch-mention-av')
-  if (!ident) { cell.setAttribute('aria-hidden', 'true'); return cell }
-  cell.append(bareMark(ident.mark))
-  return cell
-}
-
-/** The fixed column of the "@" list that holds an engine's seal (named by title and label); an empty column of the same width when there is none. */
-function engineCell(ident: Identity | undefined): HTMLElement {
-  const cell = el('span', 'ch-mention-eng')
-  if (!ident || ident.kind === '') { cell.setAttribute('aria-hidden', 'true'); return cell }
-  const seal = engineSeal(ident)
-  for (const a of ['title', 'role', 'aria-label', 'data-engine']) seal.removeAttribute(a)
-  cell.append(seal)
-  cell.title = ident.engine.label
-  cell.setAttribute('role', 'img')
-  cell.setAttribute('aria-label', ident.engine.label)
-  cell.dataset.engine = ident.kind
+/** The fixed column of the "@" list that says who the member is; empty, with the same width, for "todos". */
+function whoCell(who: MentionWho | undefined): HTMLElement {
+  const cell = el('span', 'ch-mention-who')
+  if (!who) { cell.setAttribute('aria-hidden', 'true'); return cell }
+  cell.style.setProperty('--oh', String(hueOf(who.id)))
+  cell.append(...identityCells(who.id, who.ident))
   return cell
 }
 
@@ -491,7 +481,7 @@ export function createComposer(opts: ComposerOptions): Composer {
 
   let names: readonly string[] = []
   let marks: ReadonlyMap<string, string> = new Map()
-  let identities: readonly (Identity | undefined)[] = []
+  let identities: readonly MentionWho[] = []
   let options: Row[] = []
   let active = 0
   let trigger: (Omit<ListTrigger, 'mark'> & { mark: ListTrigger['mark'] | '/' }) | undefined
@@ -903,8 +893,8 @@ export function createComposer(opts: ComposerOptions): Composer {
     : t.mark === '/'
     ? filterSlash(t.term, slashIds()).map(c => ({ label: `/${c.name}`, mark: c.hint, token: c.name, all: false }))
     : t.mark === '@'
-    ? withIdentities(filterMentionOptions(t.term, names), names, identities).map(({ o, ident }) => ({
-      label: o.all ? MENTION_TEXT.everyone : o.name, mark: o.all ? '' : marks.get(o.name) ?? '', token: mentionToken(o.name, names), all: o.all, ...(ident ? { ident } : {}),
+    ? withIdentities(filterMentionOptions(t.term, names), names, identities).map(({ o, who }) => ({
+      label: o.all ? MENTION_TEXT.everyone : o.name, mark: o.all ? '' : marks.get(o.name) ?? '', token: mentionToken(o.name, names), all: o.all, ...(who ? { who } : {}),
     }))
     : filterChannelOptions(t.term, opts.channels?.() ?? []).map(c => ({ label: `#${c.name}`, mark: c.current ? HASH_TEXT.current : '', token: c.name, all: false }))
 
@@ -927,8 +917,7 @@ export function createComposer(opts: ComposerOptions): Composer {
       const li = el('li', `ch-mention-opt${o.all ? ' all' : ''}`)
       li.id = `${listId}-${i}`
       li.setAttribute('role', 'option')
-      // The "@" list of members: the engine's icon in a fixed column, empty for "todos" and for a member whose engine is unknown.
-      if (t.mark === '@') li.append(engineCell(o.ident), markCell(o.ident))
+      if (t.mark === '@') li.append(whoCell(o.who))
       li.append(el('span', 'ch-mention-name', o.label))
       if (o.mark !== '') li.append(el('span', 'ch-mention-mark', o.mark))
       // mousedown would blur the field; the choice is taken on click.

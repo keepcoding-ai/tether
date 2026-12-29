@@ -16,7 +16,6 @@ import { ownerNow } from './ownership.ts'
 import { isDeaf } from './flip-rules.ts'
 import type { PairTool } from './pair.ts'
 import { quoteOf, type Quote } from './speech-refs.ts'
-import type { UserRef } from './user-rules.ts'
 
 /** The answer of the `history` request. `polls`: the state of each poll line of the page (open, or its result). */
 export interface HistoryPage { channel: ChannelSummary; lines: Line[]; reactions?: MessageReactions[]; polls?: PollState[]; pins?: PinView[]; readers?: ReaderCursor[]; doing?: DoingLine[]; more: boolean; last: number; moderator?: { name: string } }
@@ -217,8 +216,6 @@ export interface SayRow {
   deleted?: true
   /** The id of the author ('user' for the person). */
   authorId: string
-  /** Who the author was when it spoke. Absent: a line from before users. */
-  user?: UserRef
   /** The same author, to the same people, right after: no header. */
   continued: boolean
 }
@@ -239,8 +236,6 @@ export interface PollRow {
   crown: boolean
   mine: boolean
   authorId: string
-  /** As in a speech. */
-  user?: UserRef
   question: string
   /** Opened from a device ("de longe"). */
   afar?: true
@@ -347,7 +342,7 @@ export function rowsOf(lines: readonly Line[], opts: RowsOptions = {}): Row[] {
     if (l.kind === 'poll' && l.poll) {
       rows.push({
         kind: 'poll', seq: l.seq, at: l.at, time: timeOf(l.at), name: mine ? 'Você' : l.from.name, ...(mine ? {} : { hue: hueOf(l.from.seat) }),
-        role, crown, mine, authorId: mine ? 'user' : l.from.seat, ...(l.from.type ? { user: { type: l.from.type, id: l.from.id, name: l.from.name } } : {}), question: l.poll.question,
+        role, crown, mine, authorId: mine ? 'user' : l.from.seat, question: l.poll.question,
         ...(l.afar ? { afar: true as const } : {}),
       })
       prev = undefined
@@ -371,7 +366,6 @@ export function rowsOf(lines: readonly Line[], opts: RowsOptions = {}): Row[] {
       ...(l.editedAt !== undefined ? { edited: true as const } : {}),
       ...(l.deletedAt !== undefined ? { deleted: true as const } : {}),
       authorId: mine ? 'user' : l.from.seat,
-      ...(l.from.type ? { user: { type: l.from.type, id: l.from.id, name: l.from.name } } : {}),
       // A broadcast owner's message (it carries its target) is a round of its own: it never joins the one before under a header.
       continued: l.target === undefined && prev !== undefined && prev.afar === (l.afar ? true : undefined) && prev.authorId === (mine ? 'user' : l.from.seat) && prev.to.map(t => t.name).join('\u0000') === toKey,
     }
@@ -386,8 +380,6 @@ export function rowsOf(lines: readonly Line[], opts: RowsOptions = {}): Row[] {
 export interface MemberRow {
   id: string
   name: string
-  /** Who is in that seat. Absent: nobody any more. */
-  user?: UserRef
   hue: number
   role: 'dono' | ''
   crown: boolean
@@ -446,7 +438,7 @@ export function memberRows(answer: MembersAnswer, emblemOf?: EmblemReader, noDes
     const noDesk = noDeskOf?.(m.id) === true
     const hint = m.path === 'wait' && noDesk ? NO_DESK_WAIT_HINT : route.hint
     return {
-      id: m.id, name: m.name, ...(m.type && m.userId !== undefined ? { user: { type: m.type, id: m.userId, name: m.name } } : {}), hue: hueOf(m.id), role: m.id === ownerId ? 'dono' : '', crown: m.id === ownerId,
+      id: m.id, name: m.name, hue: hueOf(m.id), role: m.id === ownerId ? 'dono' : '', crown: m.id === ownerId,
       muted: m.muted, deafened: m.deafened === true, outside: m.outside === true, route: m.path, state: route.state, tone: route.tone, ...(hint !== undefined ? { hint } : {}),
       fromDesk: m.by === 'desk', ...(emblem ? { emblem } : {}), noDesk,
     }

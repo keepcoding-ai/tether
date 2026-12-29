@@ -31,7 +31,7 @@ import type { CreateFixed } from '../../../extensions/regency/create-rules.ts'
 import type { RegencyHost, TreeQuery } from '../../../extensions/regency/renderer/pane.ts'
 import type { SystemViewHost } from '../../../extensions/regency/renderer/system-view.ts'
 import { systemModelOf } from '../../../extensions/regency/system-rules.ts'
-import type { UserCard, UserRef } from '../../../src/remote/projection.ts'
+import type { UserRef } from '../../../src/remote/projection.ts'
 
 // ---------------------------------------------------------------- the source (the contract's shapes)
 
@@ -130,8 +130,6 @@ export interface RemoteSource {
   page(channel: string, before?: number): Promise<PageAnswer>
   /** One chunk of the `file`-th file of the line `seq` (step 4.3), from `offset`. Absent: the files are names and sizes only. */
   file?(channel: string, seq: number, file: number, offset: number): Promise<{ size: number; type: string; offset: number; data: string }>
-  /** The card of the user with this id, the person's without one, only to be read. Absent: the names alone. */
-  card?(user?: string): Promise<UserCard>
   onNotice(listener: (n: RemoteNotice) => void): { dispose(): void }
 }
 
@@ -173,8 +171,6 @@ export class RemoteHouse {
   private asked = 0
   /** When the newest tree of an open app was asked. */
   private treeAt = 0
-  /** The house says who the users are: one that never did is not asked for a card (it does not know the request). */
-  private saysUsers = false
   /** The newest page of each channel being read now. */
   private readonly newest = new Map<string, Promise<PageAnswer>>()
   private readonly changed = new Set<() => void>()
@@ -404,7 +400,6 @@ export class RemoteHouse {
     const at = ++this.asked
     const p = this.source.page(channel, before).then(
       whole => {
-        if (whole.members.some(m => m.userId !== undefined)) this.saysUsers = true
         // The agents alone from here on: every count and gesture of the screen is of them, and it draws "Você" by itself.
         const a = { ...whole, members: whole.members.filter(m => m.id !== 'user') }
         this.pageMembers.set(channel, a.members)
@@ -430,11 +425,6 @@ export class RemoteHouse {
   /** One chunk of a file of a line, through the session's source (a source without files refuses it). */
   fileChunk(channel: string, seq: number, file: number, offset: number): Promise<{ size: number; type: string; offset: number; data: string }> {
     return this.source.file ? this.source.file(channel, seq, file, offset) : Promise.reject(new SourceRefused('failed'))
-  }
-
-  /** The card of a user, only to be read. */
-  card(user?: string): Promise<UserCard> {
-    return this.saysUsers && this.source.card ? this.source.card(user) : Promise.reject(new SourceRefused('failed'))
   }
 
   private inTree(channel: string): boolean { return this.treeAnswer?.input.channels.some(c => c.id === channel) === true }
@@ -648,7 +638,6 @@ export function remoteChannelHost(house: RemoteHouse, acts: RemoteActs, talk?: R
     onDidChangeEmblems: listener => house.onDidChange(() => listener(undefined)),
     // The person's name in the channels, as the house says it: the lines' `to` name her by it ("para você").
     moderatorName: () => house.moderatorName(),
-    users: { card: user => house.card(user) },
     // The files of the speeches come through the session by reference, and the box's are this page's (./files.ts).
     files,
     // Only an address of the web opens, in another tab, with no way back to this page; a place of the app has no door here.

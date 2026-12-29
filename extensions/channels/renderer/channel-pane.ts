@@ -16,7 +16,6 @@ import { BATCH_ICON, PICK_TIP, batchActions, idleBatchActions, clickGesture, don
 import { rowBarEntries, rowById } from '../../../app/renderer/row-bar-rules.ts'
 import { personIsHere } from '../../../app/renderer/afar.ts'
 import { MemberBars, type MemberBarRow } from './member-bars.ts'
-import { userTag, type UserRef } from './user-rules.ts'
 import { MEMBER_ACT_OF_ROW, MEMBER_SURFACE_ID, MEMBER_SURFACE_LABEL, memberSurface } from './member-menu.ts'
 import { PANE_BAR_SURFACE, PANE_BAR_SURFACE_ID, PANE_BAR_SURFACE_LABEL } from './pane-bar-surface.ts'
 import { composeSurface } from './compose-menu.ts'
@@ -64,7 +63,7 @@ import type { AttachDeps } from './attach-box.ts'
 import { pairRoomNote, type FileSource } from '../attachments.ts'
 import { createViewer, type ViewerSnapshot } from './viewer.ts'
 import { DROP_CLOSED, DROP_NO_FILE, DROP_SUB, DROP_TITLE, dragHasFiles } from './viewer-rules.ts'
-import { bareMark, engineSeal } from '../../../app/renderer/agent-identity.ts'
+import { identityCells, type CellOptions } from './identity-cells.ts'
 import { identityLabel, identityOf, type Identity } from '../../../app/renderer/agent-identity-rules.ts'
 import { glyph, NOTICE_ICON } from './glyphs.ts'
 import { IS_MAC, isPeekModifier, paneAreaOf } from '../../../app/renderer/link-open.ts'
@@ -81,7 +80,7 @@ import { createFindBar } from './find-bar.ts'
 import type { ExitPlan } from './find-rules.ts'
 import { agentMembers } from './members-ask.ts'
 import { membersOnPaint, membersOnWidth } from './members-rules.ts'
-import { filterPins, groupByDay, initialOf, moveRow, timeLabel } from './pin-box-rules.ts'
+import { filterPins, groupByDay, moveRow, timeLabel } from './pin-box-rules.ts'
 import { firstUnreadSeq, isFarUp, isMine, jumpBehavior, jumpPill, speechAsMarkdown, unreadBadge } from './reading-rules.ts'
 import { cleanQuote, COPIED_MS, mayExist, REF_FLASH_MS, REF_TEXT, replyDraft, snippetOf, speechRef, speechRefSpans, textWithDraft, type OutsideQuote, type Quote } from './speech-refs.ts'
 import { CHANNEL_MENU_ROW_ID, CHANNEL_MENU_SAME_AS, MEMBER_MENU_ROW_ID, MENTION_TEXT, PANE_TEXT, agentNameMenu, channelMenu, failedDialog, GIVE_SELF, memberMenu, takeDialog, type ChannelMenuEntry, type ChannelMenuId, type MemberMenuEntry, type MemberMenuInput } from './texts.ts'
@@ -295,14 +294,6 @@ export function createChannelViews(host: ChannelHost) {
   const resolveSpeechPath = cachedPathResolver(c => host.resolvePath ? host.resolvePath(c) : Promise.resolve(null))
   const openChannels = (): ChannelSummary[] => channelList().filter(c => c.closed === undefined)
   const live = new Set<ChannelPane>()
-  /** Who the person is, asked once (her row in the members says it). A refusal leaves the row with the name alone until the next drawing. */
-  let personRef: UserRef | undefined
-  let askingMe = false
-  const askMe = (): void => {
-    if (!host.users || personRef || askingMe) return
-    askingMe = true
-    void host.users.card().then(r => { personRef = r.user }, () => {}).then(() => { askingMe = false; if (personRef) for (const p of live) p.personKnown() })
-  }
   const kept = new Map<string, Kept>()
 
   const keep = (channelId: string, k: Kept): void => {
@@ -362,27 +353,13 @@ export function createChannelViews(host: ChannelHost) {
   const noDesk = (id: string): boolean => host.agent(id)?.placed === false
   /** Who an agent is as the lists draw it: its engine and, in the emblem's place, the emblem its tab wears or its letter (agent-identity.ts). */
   const identityOfAgent = (id: string, name: string): Identity => identityOf({ kind: host.agent(id)?.kind ?? '', name, seed: id, emblem: host.personEmblem(id) })
-  /**
-   * The engine's cell (`.ch-em`, the fixed column of the lists): the app's engine seal (agent-identity.ts) inside it, the generic robot
-   * when the app does not know the agent. `crown` rings the owner's. The cell speaks for it (title, label), the seal is its picture.
-   */
-  const engineCell = (ident: Identity, crown: boolean): HTMLElement => {
-    const cell = el('span', `ch-em${crown ? ' crown' : ''}`)
-    if (ident.kind === '') { cell.append(glyph('robot')); return cell }
-    const seal = engineSeal(ident)
-    for (const a of ['title', 'role', 'aria-label', 'data-engine']) seal.removeAttribute(a)
-    cell.dataset.engine = ident.kind
-    cell.title = ident.engine.label
-    cell.setAttribute('role', 'img')
-    cell.setAttribute('aria-label', ident.engine.label)
-    cell.append(seal)
-    return cell
-  }
-  /** The emblem's chip or the letter's square, in the emblem's own place. */
-  const markCell = (ident: Identity): HTMLElement => {
-    const m = bareMark(ident.mark)
-    if (ident.mark.type === 'emblem') { m.classList.add('ch-emblem'); m.title = ident.mark.emblem.name }
-    return m
+  /** What leads this one's name in every place of the channel (identity-cells.ts). */
+  const cellsOf = (id: string, name: string, opts?: CellOptions): HTMLElement[] => identityCells(id, identityOfAgent(id, name), opts)
+  /** Only the square or the circle, silent: what holds it says who it is. */
+  const faceOf = (id: string, name: string): HTMLElement[] => {
+    const cells = cellsOf(id, name, { only: 'mark' })
+    for (const c of cells) c.removeAttribute('title')
+    return cells
   }
   const moderatorName = (): string => host.moderatorName() ?? DEFAULT_MODERATOR_NAME
   // Attaching files (A1): the host looks at the files and stages a pasted print; the daemon copies them on `say`.
@@ -1220,9 +1197,6 @@ export function createChannelViews(host: ChannelHost) {
     }
 
     /** The members as the column draws them, for an embedded view's host. */
-    /** The person's identity came: her row takes it. */
-    personKnown(): void { this.paintMembers() }
-
     memberList(): MemberRow[] { return this.answer ? memberRows(this.answer, id => host.personEmblem(id), noDesk) : [] }
 
     onDidChangeMembers(listener: () => void): { dispose(): void } {
@@ -1230,17 +1204,17 @@ export function createChannelViews(host: ChannelHost) {
       return { dispose: () => { this.memberListeners.delete(listener) } }
     }
 
-    /** The emblem-or-letter cell in each identity of `id` (every agent when undefined) in the conversation and the header, drawn anew. */
+    /** The cells in each identity of `id` (every agent when undefined) in the conversation and the header, drawn anew. */
     private repaintMarks(id: string | undefined): void {
       const sel = id === undefined ? '.ch-who .ch-ident[data-agent]' : `.ch-who .ch-ident[data-agent="${CSS.escape(id)}"]`
       for (const box of this.msgs.querySelectorAll<HTMLElement>(sel)) {
-        const cell = box.querySelector('.ch-emblem, .aid-letter')
         const agent = box.dataset.agent
-        if (!cell || agent === undefined) continue
-        const ident = identityOfAgent(agent, box.querySelector('.ch-author')?.textContent ?? '')
-        const mark = markCell(ident)
-        mark.removeAttribute('title')
-        cell.replaceWith(mark)
+        const name = box.querySelector<HTMLElement>('.ch-author')
+        if (!name || agent === undefined) continue
+        const ident = identityOfAgent(agent, name.textContent ?? '')
+        const cells = identityCells(agent, ident, { crown: box.querySelector('.crown') !== null })
+        for (const x of cells) x.removeAttribute('title')
+        box.replaceChildren(...cells, name)
         this.sayIdentity(box, agent, ident)
       }
       if (id === undefined || this.answer?.channel.owner.kind === 'agent' && this.answer.channel.owner.id === id) this.paintHead()
@@ -1569,11 +1543,7 @@ export function createChannelViews(host: ChannelHost) {
       box.setAttribute('aria-label', chips.title)
       for (const id of chips.shown) {
         const cell = el('span', 'ch-rd')
-        if (id === USER) { const me = el('span', 'ch-em me'); me.append(glyph('user')); cell.append(me) } else {
-          const mark = markCell(identityOfAgent(id, this.readerName(id)))
-          mark.removeAttribute('title')
-          cell.append(mark)
-        }
+        cell.append(...faceOf(id, this.readerName(id)))
         box.append(cell)
       }
       if (chips.more > 0) box.append(el('span', 'ch-rd-more', `+${chips.more}`))
@@ -1794,9 +1764,8 @@ export function createChannelViews(host: ChannelHost) {
       const go = el('button', 'ch-pb-go')
       go.type = 'button'
       go.title = PIN_TEXT.goTo(pin.author)
-      const av = el('span', 'ch-pb-av', initialOf(pin.author))
-      // The person's own pin keeps the avatar's neutral colour; an agent's is the hue of its identity.
-      if (pin.authorId !== USER) av.style.setProperty('--oh', String(hueOf(pin.authorId)))
+      const av = el('span', 'ch-pb-av')
+      av.append(...faceOf(pin.authorId, pin.author))
       const tx = el('span', 'ch-pb-tx')
       const l1 = el('span', 'ch-pb-l1')
       const time = timeLabel(pin.at)
@@ -2241,8 +2210,8 @@ export function createChannelViews(host: ChannelHost) {
         bar.style.width = `${o.pct}%`
         const faces = el('span', 'faces')
         for (const v of o.voters) {
-          const f = el('span', `ch-face${v.mine ? ' me' : ''}`, (v.name.trim()[0] ?? '?').toUpperCase())
-          if (!v.mine) hueStyle(f, hueOf(v.id))
+          const f = el('span', 'ch-face')
+          f.append(...faceOf(v.mine ? USER : v.id, v.name))
           f.title = v.reason ? `${v.name}: "${v.reason}"` : v.name
           faces.append(f)
         }
@@ -3119,8 +3088,7 @@ export function createChannelViews(host: ChannelHost) {
         sub.append(' · dono: ')
       }
       if (!unknown) {
-        const ident = h.ownerId === undefined ? undefined : identityOfAgent(h.ownerId, h.ownerName)
-        const owner = this.identityEl(h.ownerId, 'ch-oname', h.ownerName, ident ? [engineCell(ident, false), markCell(ident)] : [])
+        const owner = this.identityEl(h.ownerId ?? USER, 'ch-oname', h.ownerName)
         hueStyle(owner, h.ownerHue)
         sub.append(owner)
       }
@@ -3191,9 +3159,9 @@ export function createChannelViews(host: ChannelHost) {
       } else {
         const stack = el('span', 'ch-fold-stack')
         for (const k of f.marks) {
-          const em = engineCell(identityOfAgent(k.id, k.name), k.crown)
-          hueStyle(em, k.hue)
-          stack.append(em)
+          const cells = cellsOf(k.id, k.name, { crown: k.crown, only: 'engine' })
+          for (const x of cells) hueStyle(x, k.hue)
+          stack.append(...cells)
         }
         kids.push(stack, el('span', 'ch-fold-count', f.label))
         if (f.muted > 0) {
@@ -3441,8 +3409,8 @@ export function createChannelViews(host: ChannelHost) {
       this.composer.setPartner(has('addressing') ? undefined : this.answer.members[0]?.name)
       this.composer.setMarks(new Map(memberRows(this.answer, undefined, noDesk).flatMap((m): Array<[string, string]> =>
         m.muted ? [[m.name, MENTION_TEXT.muted]] : m.tone === 'wait' ? [[m.name, MENTION_TEXT.deaf]] : [])))
-      // The "@" list draws the pair of every member (also homonyms: the pair is what tells them apart).
-      this.composer.setIdentities(talkable.map(m => identityOfAgent(m.id, m.name)))
+      // The "@" list draws who every member is (also homonyms: it is what tells them apart).
+      this.composer.setIdentities(talkable.map(m => ({ id: m.id, ident: identityOfAgent(m.id, m.name) })))
       // A broadcast has no fixed members: its box speaks to the target of the packs (only where the host draws them).
       this.composer.setAudience(this.isBroadcast() ? (host.broadcast ? 1 : 0) : this.answer.members.length)
       this.paintTarget()
@@ -3955,7 +3923,7 @@ export function createChannelViews(host: ChannelHost) {
         agents: () => this.targetAgents(),
         groups: () => this.boxGroups(from),
         roundIds: p => this.roundIds(p),
-        cells: a => { const ident = identityOfAgent(a.id, a.name); return [engineCell(ident, false), markCell(ident)] },
+        cells: a => cellsOf(a.id, a.name),
         done: packs => {
           this.bcBox = undefined
           if (this.disposed) return
@@ -4065,7 +4033,7 @@ export function createChannelViews(host: ChannelHost) {
     private quickParts(l: Line, members: readonly RoundItem[]): QuickListParts {
       return {
         rows: quickRows(members, this.bcAgents, seq => this.bcLines.get(seq)),
-        cells: (id, name) => { const ident = identityOfAgent(id, name); return [engineCell(ident, false), markCell(ident)] },
+        cells: (id, name) => cellsOf(id, name),
         reply: seq => {
           const reply = this.bcLines.get(seq)
           if (!reply) return undefined
@@ -4214,7 +4182,7 @@ export function createChannelViews(host: ChannelHost) {
         if (cast) dest.replaceChildren(glyph('arrow-bend-down-right'), 'para ', this.targetButton(cast))
         const mark = r.reserved ? el('span', 'ch-role mute ch-reserved-mark') : undefined
         if (mark) { mark.title = RESERVE_TEXT.markTip; mark.append(glyph('lock-key'), RESERVE_TEXT.mark) }
-        who.append(this.authorEl(r), ...this.userTagEl(r.user), ...(role ? [role] : []), ...(r.afar ? [el('span', 'ch-role mute ch-afar', 'de longe')] : []), ...(mark ? [mark] : []), ...(has('addressing') ? [dest] : []), ...(cast ? [this.headEl(cast)] : []), el('time', '', r.time))
+        who.append(this.authorEl(r), ...(role ? [role] : []), ...(r.afar ? [el('span', 'ch-role mute ch-afar', 'de longe')] : []), ...(mark ? [mark] : []), ...(has('addressing') ? [dest] : []), ...(cast ? [this.headEl(cast)] : []), el('time', '', r.time))
         e.append(who)
       } else e.title = r.time
       const when = wordsOf(this.channelId).when
@@ -4309,16 +4277,9 @@ export function createChannelViews(host: ChannelHost) {
       if (there) { wanted = undefined; void there.revealSeq(seq) }
     }
 
-    /** The author of a speech or a poll: one identity, what leads the name and the name. */
-    private authorEl(r: { mine: boolean; crown: boolean; authorId: string; name: string }): HTMLElement {
-      return this.identityEl(r.authorId, 'ch-author', r.name, this.authorLead(r))
-    }
-
-    /** What leads an author's name: the person's own mark ("Você"), or the agent's engine icon and emblem or letter. */
-    private authorLead(r: { mine: boolean; crown: boolean; authorId: string; name: string }): HTMLElement[] {
-      if (r.mine) { const me = el('span', 'ch-em me'); me.append(glyph('user')); return [me] }
-      const ident = identityOfAgent(r.authorId, r.name)
-      return host.pair?.apart?.(r.authorId) ? [engineCell(ident, false)] : [engineCell(ident, r.crown), markCell(ident)]
+    /** The author of a speech or a poll. */
+    private authorEl(r: { crown: boolean; authorId: string; name: string }): HTMLElement {
+      return this.identityEl(r.authorId, 'ch-author', r.name, { crown: r.crown })
     }
 
     /** A poll's row: the author's header like a speech's (no "para"), then the card. It takes no reaction (only a speech does). */
@@ -4329,7 +4290,7 @@ export function createChannelViews(host: ChannelHost) {
       e.tabIndex = -1
       const who = el('div', 'ch-who')
       const cast = this.ownerLine(r.seq)
-      who.append(this.authorEl(r), ...this.userTagEl(r.user), ...(r.role ? [el('span', `ch-role${r.mine ? ' mod' : ''}`, r.role)] : []), ...(r.afar ? [el('span', 'ch-role mute ch-afar', 'de longe')] : []), ...(cast ? [this.headEl(cast)] : []), el('time', '', r.time))
+      who.append(this.authorEl(r), ...(r.role ? [el('span', `ch-role${r.mine ? ' mod' : ''}`, r.role)] : []), ...(r.afar ? [el('span', 'ch-role mute ch-afar', 'de longe')] : []), ...(cast ? [this.headEl(cast)] : []), el('time', '', r.time))
       e.append(who)
       const card = this.cardFor(r.seq)
       if (card) { e.append(this.pollCardEl(card)); this.nameRow(e, card) }
@@ -5168,21 +5129,23 @@ export function createChannelViews(host: ChannelHost) {
     }
 
     /**
-     * Who someone is, as one target: the engine's icon, the emblem or letter (`cells`) and the name (`cls`), with one hover, one tip
-     * and one Tab stop. An agent's is a button with the gestures of a link (link-gesture-rules.ts) and the menu of its name; who has
-     * nothing to open (agentLinkOf: the person, a soul) is plain, a soul keeping its menu. `rowMenu`: a right-click on it reaches the
+     * Who someone is, as one target, wherever the channel shows it: what leads the name (identity-cells.ts) and the name (`cls`), with
+     * one hover, one tip and one Tab stop. An agent's is a button with the gestures of a link (link-gesture-rules.ts) and the menu of
+     * its name; who has nothing to open (agentLinkOf: the person, a soul) is plain, a soul keeping its menu. `rowMenu`: a right-click on it reaches the
      * member row's own menu by bubbling, so it does not open one itself.
      */
-    private identityEl(id: string | undefined, cls: string, name: string, cells: HTMLElement[], rowMenu = false): HTMLElement {
-      const apart = id !== undefined && host.pair?.apart?.(id) === true
+    private identityEl(id: string, cls: string, name: string, { crown = false, rowMenu = false }: { crown?: boolean; rowMenu?: boolean } = {}): HTMLElement {
+      const apart = host.pair?.apart?.(id) === true
       const url = apart ? undefined : agentLinkOf(id)
       const box: HTMLElement = el(url === undefined ? 'span' : 'button', url === undefined ? 'ch-ident' : 'ch-ident ch-ident-link ch-agent')
+      const ident = identityOfAgent(id, name)
+      const cells = identityCells(id, ident, apart ? { only: 'engine' } : { crown })
       // The cells' own tips would each cut the one of the whole: it says the engine and the emblem itself.
       for (const c of cells) c.removeAttribute('title')
       box.append(...cells, el('span', cls, name))
-      if (id === undefined || (url === undefined && !isBeingId(id))) return box
+      if (url === undefined && !isBeingId(id)) return box
       box.dataset.agent = id
-      this.sayIdentity(box, id, identityOfAgent(id, name))
+      this.sayIdentity(box, id, ident)
       if (url !== undefined) {
         box.setAttribute('type', 'button')
         box.addEventListener('click', ev => this.openIdentity(id, url, box, ev))
@@ -5195,7 +5158,7 @@ export function createChannelViews(host: ChannelHost) {
 
     /** The tip of an identity (who it is; the gestures, where it opens) and, on a button, its name read aloud once. */
     private sayIdentity(box: HTMLElement, id: string, ident: Identity): void {
-      const label = ident.kind === '' ? ident.name : identityLabel(ident)
+      const label = ident.kind === '' || isBeingId(id) ? ident.name : identityLabel(ident)
       const opens = box.classList.contains('ch-agent')
       // A view that only reads (or only converses) has no tab to go to: its one gesture is the host's quick look at the agent.
       const tip = !opens || !tabs ? undefined : noDesk(id) ? PANE_TEXT.nameTipNoDesk : linkGestureTip(IS_MAC, { plainOpens: true })
@@ -5214,14 +5177,6 @@ export function createChannelViews(host: ChannelHost) {
         const over = paneAreaOf(from)
         host.follow(linkTargetOfUrl(url), { how: act, ...(over ? { over } : {}) })
       }
-    }
-
-    /** "agente · 1a2b3c4d" beside a name: who it is, as plain text (the whole id in its tip). */
-    private userTagEl(user: UserRef | undefined): HTMLElement[] {
-      if (!user || !host.users) return []
-      const tag = el('span', 'ch-uid', userTag(user))
-      tag.title = user.id
-      return [tag]
     }
 
     /** A gesture on a member (the commands ask the consequence in their dialog). Taking someone out may leave the list empty: the focus then goes to the accent. */
@@ -5673,8 +5628,8 @@ export function createChannelViews(host: ChannelHost) {
       // The emblems are read at each redraw (no observer): a change shows when the list is drawn again.
       const rows = memberRows(this.answer, id => host.personEmblem(id), noDesk)
       for (const id of this.batchSel) if (!rows.some(r => r.id === id)) this.batchSel.delete(id)
-      // The mode is a class the code puts (the styles read it from the column, not by a :has() of the document): in it every engine
-      // icon is a checkbox; out of it, the icons are icons (the pointer over one does not turn it).
+      // The mode is a class the code puts (the styles read it from the column, not by a :has() of the document): in it every row shows
+      // its checkbox; out of it, the row under the pointer or with the keyboard's focus. The checkbox's column keeps its place always.
       const selectable = !this.inert() && this.commands() && rows.length > 0
       if (!selectable) { this.batchMode = false; this.batchSel.clear() }
       side.classList.toggle('ch-selmode', this.batchMode)
@@ -5694,11 +5649,11 @@ export function createChannelViews(host: ChannelHost) {
       const barred = barredOf(this.answer.channel)
       me.setAttribute('aria-label', barred ? BARRED_ROW[barred].aria : hers ? `${MODERATOR_ARIA}, dono` : MODERATOR_ARIA)
       const meL1 = el('div', 'ch-l1')
-      const meEm = el('span', 'ch-em me')
-      meEm.append(glyph('user'))
-      meEm.title = barred ? `lê tudo, ${BARRED_ROW[barred].chip}` : 'lê tudo, fala em qualquer canal'
-      askMe()
-      meL1.append(meEm, el('span', 'ch-author', 'Você'), ...this.userTagEl(personRef))
+      const meIdn = this.identityEl(USER, 'ch-author', 'Você')
+      meIdn.title = barred ? `lê tudo, ${BARRED_ROW[barred].chip}` : 'lê tudo, fala em qualquer canal'
+      // She is not ticked: the column is there, empty, so her identity stands in line with the others.
+      if (selectable) { const gap = el('span', 'ch-cli-gap'); gap.setAttribute('aria-hidden', 'true'); meL1.append(gap) }
+      meL1.append(meIdn)
       if (hers) { const nrole = el('span', 'ch-nrole'); nrole.append(el('span', 'ch-role', 'dono')); meL1.append(nrole) }
       if (barred) {
         const nrole = el('span', 'ch-nrole'), chip = el('span', 'ch-role mute ch-muted-chip')
@@ -5706,14 +5661,12 @@ export function createChannelViews(host: ChannelHost) {
         nrole.append(chip)
         meL1.append(nrole)
       }
-      if (host.users) {
-        const sees = el('span', 'ch-dot')
-        sees.dataset.tone = 'on'
-        sees.title = SEES_TEXT
-        sees.setAttribute('role', 'img')
-        sees.setAttribute('aria-label', SEES_TEXT)
-        meL1.append(sees)
-      }
+      const sees = el('span', 'ch-dot')
+      sees.dataset.tone = 'on'
+      sees.title = SEES_TEXT
+      sees.setAttribute('role', 'img')
+      sees.setAttribute('aria-label', SEES_TEXT)
+      meL1.append(sees)
       me.append(meL1)
       if (this.mayTake()) {
         const take = el('button', 'ch-mtxt ch-madd ch-take', PANE_TEXT.take)
@@ -5732,11 +5685,8 @@ export function createChannelViews(host: ChannelHost) {
         row.setAttribute('aria-label', memberAria(m))
         hueStyle(row, m.hue)
         const l1 = el('div', 'ch-l1')
-        // [engine icon] [emblem or letter] name, the order of the tab.
-        const ident = identityOfAgent(m.id, m.name)
-        const em = engineCell(ident, m.crown)
         if (selectable) {
-          // Areas: the engine icon is the checkbox (ticks), the identity opens, the bar acts alone; the blank does nothing.
+          // Areas: the checkbox ticks, the identity opens, the bar acts alone; the blank does nothing.
           row.classList.toggle('sel', this.batchSel.has(m.id))
           row.classList.add('ch-mpick')
           row.tabIndex = 0
@@ -5762,9 +5712,6 @@ export function createChannelViews(host: ChannelHost) {
             else row.querySelector<HTMLElement>('.ch-ident.ch-agent')?.click()
           })
         }
-        // Engine icon, emblem and name are one target; where the icon is the batch's checkbox it stays out of it. The row's own
-        // right-click menu (open channel) is the identity's menu too: it bubbles up.
-        const idn = this.identityEl(m.id, 'ch-oname', m.name, selectable ? [markCell(ident)] : [em, markCell(ident)], !this.isClosed())
         if (selectable) {
           const cli = el('span', 'ch-cli')
           cli.setAttribute('role', 'checkbox')
@@ -5774,10 +5721,11 @@ export function createChannelViews(host: ChannelHost) {
           const ck = el('span', 'ch-ck')
           ck.setAttribute('aria-hidden', 'true')
           ck.append(glyph('check'))
-          cli.append(em, ck)
+          cli.append(ck)
           l1.append(cli)
         }
-        l1.append(idn, ...this.userTagEl(m.user))
+        // The row's own right-click menu (open channel) is the identity's menu too: it bubbles up.
+        l1.append(this.identityEl(m.id, 'ch-oname', m.name, { crown: m.crown, rowMenu: !this.isClosed() }))
         // The narrow row is one line: the role, the muted mark and the state as a dot ride on it (the second line is away there).
         const nrole = el('span', 'ch-nrole')
         if (m.role) nrole.append(el('span', 'ch-role', m.role))

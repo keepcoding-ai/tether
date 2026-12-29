@@ -57,8 +57,8 @@
 .ch-fold:hover { background: var(--bg-3); }
 .ch-fold svg.ph { color: var(--fg-dim); }
 .ch-fold-stack { display: inline-flex; }
-.ch-fold-stack .ch-em { margin-left: -4px; box-shadow: 0 0 0 2px var(--bg-2); }
-.ch-fold-stack .ch-em:first-child { margin-left: 0; }
+.ch-fold-stack > :is(.ch-em, .ch-round) { margin-left: -4px; box-shadow: 0 0 0 2px var(--bg-2); }
+.ch-fold-stack > :is(.ch-em, .ch-round):first-child { margin-left: 0; }
 .ch-fold-sp { flex: 1; }
 .ch-fold-hint { color: var(--fg-dim); }
 .ch-role.warn { border-color: color-mix(in srgb, var(--warn) 55%, var(--border)); color: var(--warn); }
@@ -136,10 +136,10 @@
   color: hsl(var(--oh, 0) var(--mark-s) var(--mark-fg-l)); background: hsl(var(--oh, 0) var(--mark-s) 50% / var(--mark-bg-a));
   border: 1px solid hsl(var(--oh, 0) var(--mark-s) 50% / var(--mark-line-a)); }
 .ch-em svg.ph { width: 10px; height: 10px; }
-.ch-em .aid-seal, .ch-mention-eng .aid-seal { position: static; width: auto; height: auto; background: none; color: inherit; border-radius: 0; display: inline-grid; place-items: center; }
+.ch-em .aid-seal { position: static; width: auto; height: auto; background: none; color: inherit; border-radius: 0; display: inline-grid; place-items: center; }
 .ch-em .aid-seal svg { width: 10px; height: 10px; }
-.ch-mention-eng .aid-seal svg { width: 14px; height: 14px; }
-.ch-em.crown { box-shadow: 0 0 0 1.5px hsl(var(--oh, 0) var(--mark-solid-s) var(--mark-solid-l)); }
+/* The owner's ring: on an agent's engine icon, on a soul's circle. */
+:is(.ch-em, .ch-round).crown { box-shadow: 0 0 0 1.5px hsl(var(--oh, 0) var(--mark-solid-s) var(--mark-solid-l)); }
 .ch-em.me { background: var(--bg-3); color: var(--fg); border: 1px solid var(--border); }
 
 .ch-newbar { position: absolute; z-index: 4; left: 50%; bottom: 8px; transform: translateX(-50%); display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 12px; border: 0; border-radius: 13px; background: var(--accent); color: var(--on-accent); font: 600 12px var(--ui); cursor: pointer; box-shadow: var(--shadow); }
@@ -158,9 +158,7 @@
 .ch-mention-list[hidden] { display: none; }
 .ch-mention-opt { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; padding: 5px 8px; border-radius: 5px; cursor: pointer; }
 .ch-mention-opt[aria-selected="true"], .ch-mention-opt:hover { background: var(--bg-hover); }
-.ch-mention-eng { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 16px; height: 16px; align-self: center; color: var(--fg-dim); }
-.ch-mention-eng svg.ph { width: 14px; height: 14px; }
-.ch-mention-av { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 16px; height: 16px; align-self: center; margin-left: -4px; }
+.ch-mention-who { display: inline-flex; align-items: center; gap: 6px; flex: none; min-width: 38px; align-self: center; }
 .ch-mention-opt .ch-mention-name { flex: 1; }
 .ch-mention-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ch-mention-opt.all .ch-mention-name { font-style: italic; }
@@ -305,15 +303,12 @@
 .ch-mfind-q { flex: 1; min-width: 0; height: 28px; padding: 0 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg); font: 12.5px var(--ui); }
 .ch-mfind-q:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 .ch-mfind .ch-mfilter { border: 1px solid var(--border); height: 28px; }
-.ch-mrow.ch-me .ch-l1 { padding-left: 29px; }
 /* In a channel of another: the person's way to command it, under her name. */
-.ch-mtxt.ch-take { align-self: flex-start; margin-left: 29px; }
+.ch-mtxt.ch-take { align-self: flex-start; }
 .ch-sec { padding: 10px 4px 4px; font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--fg-dim); }
 .ch-mrow { display: flex; flex-direction: column; gap: 3px; padding: 7px 8px; border-radius: 6px; }
 .ch-mrow:hover { background: var(--bg-hover); }
 .ch-l1 { display: flex; align-items: center; gap: 7px; min-width: 0; }
-/* The emblem (or the agent's letter) sits right after the engine's icon, before the name: the order of the tab. */
-.ch-l1 .ch-emblem, .ch-l1 .aid-letter { flex: none; margin-left: -3px; }
 .ch-l1 .ch-oname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ch-link { background: none; border: 0; padding: 0; font: inherit; font-weight: 600; text-align: left; cursor: pointer; }
 /* An agent's identity (.ch-ident) is a way to its pane with the gestures of a link, but does not look like one: the name keeps its
@@ -321,16 +316,12 @@
    `button` rule is taken away by a selector that beats it. */
 button.ch-agent { background: none; border: 0; font: inherit; color: inherit; text-align: left; max-width: 100%; }
 button.ch-agent:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-/* Who a name is ("agente · 1a2b3c4d"): smaller and dimmer than the name, plain text; it is cut before the name is. */
-.ch-uid { flex: 0 1 auto; min-width: 0; color: var(--fg-dim); font: 400 .846em var(--ui); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ch-l1 > .ch-uid { flex-shrink: 4; font-size: 11px; }
 .ch-act[hidden] { display: none; }
 .ch-act:disabled { opacity: .4; cursor: default; }
 .ch-act:disabled:hover { background: none; color: var(--fg-dim); }
 /* A fixed place held with nothing to show (members with nobody listed): it keeps its width so the icons beside it stay put. */
 .ch-act.ch-held { visibility: hidden; }
 .ch-macts { margin-left: auto; display: inline-flex; align-items: center; gap: 1px; opacity: 0; }
-.ch-l1 .ch-emblem + .ch-macts { margin-left: 4px; }
 .ch-mrow:hover .ch-macts, .ch-mrow:focus-within .ch-macts { opacity: 1; }
 .ch-mact { height: 22px; min-width: 22px; }
 /* The "⋯" of a member's row is always there (touch and keyboard have no hover); Calar and Tirar come on hover and focus. */
@@ -505,9 +496,8 @@ button.ch-opt:hover { background: var(--bg-hover); }
 .ch-opt.win { border-color: var(--ok); }
 .ch-opt.win .bar { background: color-mix(in srgb, var(--ok) 18%, transparent); }
 .ch-opt:focus-visible, .ch-pmore:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.ch-face { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; font: 700 10px var(--ui);
-  background: hsl(var(--oh, 0) var(--mark-solid-s) var(--mark-solid-l)); color: var(--bg); }
-.ch-face.me { background: var(--accent); }
+/* Who voted: an agent's square, a soul's circle, the person's (identity-cells.ts); the name is the tip. */
+.ch-face { display: inline-flex; flex: none; }
 .ch-why { font-size: 11.5px; color: var(--fg-dim); font-style: italic; overflow-wrap: anywhere; }
 .ch-prog { display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--fg-dim); }
 .ch-prog .track { flex: 1; height: 4px; border-radius: 2px; background: var(--bg-3); overflow: hidden; }
@@ -522,7 +512,7 @@ button.ch-opt:hover { background: var(--bg-hover); }
 .ch-reason small { color: var(--fg-dim); font-size: 10.5px; white-space: nowrap; }
 .ch-pkind { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .ch-pane.narrow .ch-opt .faces { gap: 1px; max-width: 45%; overflow: hidden; flex-wrap: nowrap; }
-.ch-pane.narrow .ch-face { width: 14px; height: 14px; font-size: 8px; }
+.ch-pane.narrow .ch-face > * { width: 14px; height: 14px; font-size: 8.5px; }
 .ch-pane.narrow .ch-opt { min-height: 40px; }
 .ch-pane.narrow .ch-poll { max-width: none; }
 .ch-pane.narrow .ch-pmore { width: 32px; height: 32px; }
@@ -783,7 +773,8 @@ button.ch-opt:hover { background: var(--bg-hover); }
 .ch-pb-item { display: flex; align-items: flex-start; }
 .ch-pb-item:hover, .ch-pb-item:focus-within { background: var(--bg-hover); }
 .ch-pb-go { flex: 1; min-width: 0; display: flex; gap: 8px; align-items: flex-start; padding: 6px 4px 6px 12px; border: 0; background: none; color: var(--fg); font: 12px var(--ui); text-align: left; cursor: pointer; }
-.ch-pb-av { flex: none; width: 22px; height: 22px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; background: hsl(var(--oh, 210) 35% 32%); color: #fff; font: 600 11px var(--ui); }
+.ch-pb-av { flex: none; display: inline-flex; }
+.ch-pb-av > :is(.ch-em, .aid-letter, .ch-emblem) { width: 22px; height: 22px; font-size: 11px; }
 .ch-pb-tx { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .ch-pb-l1 { display: flex; gap: 6px; align-items: baseline; }
 .ch-pb-l1 b { font-weight: 600; }
@@ -926,29 +917,29 @@ button.ch-opt:hover { background: var(--bg-hover); }
 .ch-batch-act[data-tip]::after { content: attr(data-tip); position: absolute; bottom: calc(100% + 7px); left: 0; white-space: nowrap; background: #000; color: #fff; font: 12px/1 var(--ui); padding: 6px 8px; border-radius: 6px; opacity: 0; pointer-events: none; transition: opacity .15s; z-index: 30; }
 .ch-batch-act[data-tip]:hover::after, .ch-batch-act[data-tip]:focus-visible::after { opacity: 1; }
 
-/* The identity: engine icon, emblem and name, one target with one hover, in a speech, the header and a member's row. The row's other
-   areas are the blank and the bar, and the engine icon where it is the batch's checkbox (.ch-cli). */
-.ch-ident { display: inline-flex; align-items: center; gap: 7px; min-width: 0; flex: 0 1 auto; padding: 2px 6px 2px 3px; margin: -2px 0 -2px 0; border-radius: 6px; }
+/* The identity: what leads the name (an agent's engine icon and square, a soul's or the person's circle) and the name, one target with
+   one hover, the same in a speech, the header and a member's row. The row's other areas are the checkbox, the blank and the bar. */
+.ch-ident { display: inline-flex; align-items: center; gap: 6px; min-width: 0; flex: 0 1 auto; padding: 2px 6px 2px 3px; margin: -2px 0 -2px 0; border-radius: 6px; }
 .ch-ident-link { cursor: pointer; }
 .ch-ident-link:hover { background: color-mix(in srgb, var(--fg) 12%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fg) 22%, transparent); }
-.ch-ident .ch-emblem, .ch-ident .aid-letter { margin-left: 0; }
+:is(.ch-em, .aid-letter, .ch-emblem).ch-round { border-radius: 50%; }
 /* Its padding is given back, so the first icon stays on the line's edge. */
-.ch-who > .ch-ident { gap: 6px; padding-right: 4px; margin: -2px -4px -2px -3px; }
+.ch-who > .ch-ident { padding-right: 4px; margin: -2px -4px -2px -3px; }
 .ch-ident > .ch-author { min-width: 0; }
 .ch-sub > .ch-ident { gap: 4px; padding-right: 3px; margin: -2px -3px; vertical-align: middle; }
 .ch-l1 > .ch-ident:first-child { margin-left: -3px; }
 .ch-mrow.ch-mpick { position: relative; }
-/* The engine icon is the checkbox: it shows under the pointer, or on every row once any member is ticked (the column's class). */
-.ch-cli { position: relative; display: inline-grid; place-items: center; flex: none; min-width: 22px; height: 22px; border-radius: 6px; cursor: pointer; }
-.ch-cli .ch-ck { display: none; position: absolute; inset: 0; place-items: center; border: 1.5px solid color-mix(in srgb, var(--fg) 35%, transparent); border-radius: 6px; color: transparent; font-size: 13px; }
-/* Out of the selection mode the engine icon is an icon (the pointer over it only washes it); in the mode, every one is a checkbox. */
-.ch-cli:hover { background: var(--bg-hover); }
-.ch-selmode .ch-cli .ch-ck { display: grid; background: var(--bg-2); }
-.ch-selmode .ch-cli:hover .ch-ck { border-color: var(--accent); }
-.ch-selmode .ch-cli > :not(.ch-ck) { visibility: hidden; }
+/* The checkbox has a column of its own before the identity, always there ("Você" has it empty), so nothing moves when it shows: with the
+   pointer on the row, the keyboard's focus on it, the row ticked, and on every row in the selection mode. */
+.ch-cli, .ch-cli-gap { flex: none; width: 22px; height: 22px; }
+.ch-cli { position: relative; display: inline-grid; border-radius: 6px; cursor: pointer; }
+.ch-cli .ch-ck { display: grid; visibility: hidden; position: absolute; inset: 0; place-items: center; border: 1.5px solid color-mix(in srgb, var(--fg) 35%, transparent); border-radius: 6px; background: var(--bg-2); color: transparent; font-size: 13px; }
+:is(.ch-mrow:hover, .ch-mrow:focus-visible, .ch-mrow.sel, .ch-selmode .ch-mrow) > .ch-l1 > .ch-cli .ch-ck { visibility: visible; }
+.ch-cli:hover .ch-ck { border-color: var(--accent); }
+.ch-mrow.sel > .ch-l1 > .ch-cli .ch-ck { background: var(--accent); border-color: var(--accent); color: #fff; }
+/* Without a pointer that hovers, the column takes room only in the selection mode. */
+@media (hover: none) { .ch-members:not(.ch-selmode) :is(.ch-cli, .ch-cli-gap) { display: none; } }
 .ch-selmode .ch-mrow.ch-mpick { cursor: pointer; }
-.ch-mrow.sel .ch-cli .ch-ck { display: grid; background: var(--accent); border-color: var(--accent); color: #fff; }
-.ch-mrow.sel .ch-cli > :not(.ch-ck) { visibility: hidden; }
 .ch-mrow.ch-mpick:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .ch-mrow.sel::before { content: ""; position: absolute; left: 0; top: 4px; bottom: 4px; width: 3px; border-radius: 2px; background: var(--accent); }
 .ch-batch-note { position: sticky; bottom: 0; margin: 6px 0 0; padding: 8px 6px 8px 10px; display: flex; align-items: center; gap: 8px; background: var(--bg-3); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 4px 14px #0004; font: 12.5px var(--ui); color: var(--fg); z-index: 5; }

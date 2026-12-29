@@ -122,9 +122,7 @@ html[data-view="home"], html[data-view="home"] body { background: var(--desk-bg)
 .bl-rr > .rg > .rg-center > .rg-embed { position: relative; inset: auto; flex: 1 1 auto; min-height: 0; }
 .bl:not([data-kb="up"]) .bl-rr { padding-bottom: var(--sab); }
 
-/* ---- who each one of a room is. The tag takes only the room the line has left, so it never sends the name nor the time to
-   another line; under a finger the identity answers in 44 px without moving anything. */
-.rr .ch-who > .ch-uid { flex: 1 1 0; max-width: max-content; }
+/* ---- who each one of a room is: under a finger the identity answers in 44 px without moving anything. */
 @media (pointer: coarse) {
   .rr .ch-who > .ch-agent { padding-block: 16px; margin-block: -16px; }
   /* A finger leaves the hover behind: no wash over the whole target. */
@@ -133,16 +131,13 @@ html[data-view="home"], html[data-view="home"] body { background: var(--desk-bg)
   .rr .ch-mrow .ch-l1 { min-height: 44px; }
   .rr .ch-mrow .ch-l1 > .ch-ident { align-self: stretch; margin-block: 0; }
 }
-/* On a phone the tag has a line of its own under the name, whole. On the first line the name (and a long "para") starts from
-   nothing and takes what is left, so it is cut there and never sends the time down; the arrow gives its room to the name. */
+/* On a phone the name (and a long "para") starts from nothing and takes what is left of the line, so it is cut there and never sends
+   the time down; the arrow gives its room to the name. */
 @media (max-width: 767px) {
   .rr .ch-who { gap: 0 4px; }
   .rr .ch-who > .ch-ident { gap: 4px; }
-  .rr .ch-mrow .ch-l1 { flex-wrap: wrap; row-gap: 0; }
-  .rr :is(.ch-who, .ch-l1):has(> .ch-uid)::after { content: ""; order: 2; flex: 0 0 100%; }
-  .rr :is(.ch-who, .ch-l1) > .ch-uid { order: 3; flex: 0 1 auto; max-width: 100%; }
-  .rr .ch-who > :is(.ch-ident, .ch-dest:not(:has(button))), .rr .ch-mrow .ch-l1 > :is(.ch-author, .ch-ident) { flex: 1 1 0; min-width: 0; max-width: max-content; }
-  .rr :is(.ch-who > .ch-ident, .ch-l1) > .ch-author { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rr .ch-who > :is(.ch-ident, .ch-dest:not(:has(button))), .rr .ch-mrow .ch-l1 > .ch-ident { flex: 1 1 0; min-width: 0; max-width: max-content; }
+  .rr :is(.ch-who, .ch-l1) > .ch-ident > .ch-author { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .rr .ch-who > .ch-dest:not(:has(button)) { overflow: hidden; }
   .rr .ch-who > .ch-dest > svg.ph { display: none; }
   /* The name comes before "para": it takes the room left of the line until it is whole, and what is over goes to the other. */
@@ -152,16 +147,8 @@ html[data-view="home"], html[data-view="home"] body { background: var(--desk-bg)
   .rr .ch-msg .ch-who > .ch-dest:not(:has(button, .ch-oname)) { flex-wrap: wrap; align-content: flex-start; column-gap: 0; height: 1.4em; line-height: 1.4em; }
   .rr .ch-msg .ch-who > .ch-dest:not(:has(button, .ch-oname))::before { content: ""; flex: none; width: 0; height: 1.4em; }
 }
-/* There, under a finger, the identity's target grows up, away from the tag's line, 32 px at least. */
-@media (max-width: 767px) and (pointer: coarse) {
-  .rr .ch-who > .ch-agent { min-height: 32px; padding-block: 16px 0; margin-block: -16px 0; }
-  .rr .ch-mrow { padding-top: 10px; }
-  .rr .ch-mrow .ch-l1 { min-height: 0; }
-  .rr .ch-mrow .ch-l1 > .ch-ident { box-sizing: border-box; align-self: center; min-height: 32px; padding-block: 10px 0; margin-block: -10px 0; }
-}
-
 /* ---- where the owner muted or removed her: the words in the place of the box and the two ways to take the room (that one and
-   the one of her row). Under a finger both buttons answer in 44 px and may break their words; the row's starts under the tag. */
+   the one of her row). Under a finger both buttons answer in 44 px and may break their words; the row's starts under her name. */
 @media (pointer: coarse) {
   .rr .ch-barred { font-size: .875rem; }
   .rr .ch-barred > .ch-barred-take, .rr .ch-mrow > .ch-take { box-sizing: border-box; height: auto; min-height: 44px; padding: 8px 12px; font-size: .875rem; white-space: normal; text-align: left; }
