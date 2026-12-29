@@ -21,7 +21,7 @@ import { connect, type Ended, type Live } from './live.ts'
 import { pair, type PairInput } from './pair.ts'
 import { createPush } from './push.ts'
 import { createManager, type Manager } from './manage.ts'
-import { biometricsAvailable, readWays, webauthnPresent, registerPresence, registrationOf, withPresence } from './presence.ts'
+import { biometricsAvailable, readWays, webauthnPresent, registerPresence, registrationOf, stopCeremony, withPresence } from './presence.ts'
 import { mountBolso, type Bolso } from './bolso.ts'
 import { sessionSource, type SessionSource } from './source.ts'
 import { createTalker, type Talker } from './talk.ts'
@@ -403,7 +403,7 @@ async function askWays(l: Live): Promise<void> {
 function focusUnlock(held: boolean): void {
   if (!held && document.activeElement !== document.body) return
   const device = deviceOfPage()
-  unlockFocus(root, { offer: ways && offerOf(ways), ...(lock?.fail ? { fail: lock.fail } : {}), device })?.focus({ preventScroll: true })
+  unlockFocus(root, { offer: ways && offerOf(ways), ...(lock?.fail ? { fail: lock.fail } : {}), ...(lock?.busy ? { busy: lock.busy } : {}), device })?.focus({ preventScroll: true })
 }
 
 async function protect(): Promise<void> {
@@ -433,25 +433,29 @@ async function protect(): Promise<void> {
   else if (WHOLE) goHome()
 }
 
+let unlocking = 0
 /** "Liberar edição": the device's own lock or, with `code`, the authenticator's; taken, the list is asked for again. */
 async function unlock(code?: string): Promise<void> {
   const l = live
-  if (!l || lock?.busy) return
+  // While the device's own lock says nothing she may ask it again: the last one asked counts.
+  if (!l || lock?.busy === 'code' || (lock?.busy && code !== undefined)) return
+  const mine = ++unlocking
   lock = { busy: code === undefined ? 'lock' : 'code' }
   render()
   const r = await withPresence({ live: l, credentialId: record?.credentialId, ask: { purpose: 'unlock' }, ...(code !== undefined ? { code } : {}) })
-  if (live !== l) return
+  if (live !== l || (!r.ok && mine !== unlocking)) return
   if (!r.ok) {
     // The app's own screen asks again, with every way there is.
     if (WHOLE && !offering()) { goHome(); return }
     // What serves now may have changed with it: a block began, or the PC took the way off.
     const w = r.fail === 'cancelled' ? undefined : await readWays(l, record?.credentialId !== undefined)
-    if (live !== l) return
+    if (live !== l || mine !== unlocking) return
     if (w) ways = w
     lock = { fail: r.fail }
     render()
     return
   }
+  if (mine !== unlocking) { unlocking++; stopCeremony() }
   lock = undefined
   await watch(l)
 }
