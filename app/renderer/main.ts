@@ -87,7 +87,7 @@ import { menuCatalog, menuTree, stripBySide, type CloseKind, type RowMarks, type
 import { noteSurface, openQuickActionsScreen } from './surface-catalog.ts'
 import { groupedPaneMenu, groupedTabMenu, withSubmenuBeforeLast, type PaneMenuOps, type TabMenuGroup, type TabMenuOps } from './tab-menu-groups.ts'
 import { endedLabel, namesLabel, panesByLabel, searchTabs, type SearchTab } from './session-search-rules.ts'
-import { sessionStateOf } from '../../src/daemon/sessions-vocab.ts'
+import { lastActivityOf, sessionStateOf } from '../../src/daemon/sessions-vocab.ts'
 import { setupSessionSearch, type SessionSearch } from './session-search.ts'
 import { ICON_NAMES, icon, KIND_ICON, type IconName } from './icons.ts'
 import { emptyDeskView, renderEmptyDeskView, setOwnEmptyState } from './empty-desk-view.ts'
@@ -158,6 +158,8 @@ import { applyFollow } from './afar-follow.ts'
 import { faceAfar, SHELL_FACE, shellFace } from './afar-face.ts'
 import { offeredRows, offers } from './afar-offer.ts'
 import { byTouch, isNarrow, Narrow, type NarrowDesk } from './narrow.ts'
+import { chatWaiting, deskWaiting, type FunnelDesk, type FunnelHost, openChatsFunnel, openDesksFunnel } from './phone-funnel.ts'
+import { afarPins, windowPins } from './phone-pins.ts'
 import { PcActs } from './afar-acts.ts'
 import { seenName } from '../../src/remote/app-acts.ts'
 import { AfarScreen, afarPaneLayout, afarStore, afarWhyOf, desksAreThePcs, isAfar, personIsHere, WIDE_PX } from './afar.ts'
@@ -166,6 +168,9 @@ import { beingIdentity, onDidChangeBeings } from '../../extensions/for-agents/re
 import { isBeingId } from '../../src/being-id.ts'
 import { testManifests } from '../../extensions/index.manifests.test-build.ts'
 import type { ExtensionEntry, ExtensionManifest } from '../../extensions/types.ts'
+import { channelPaneId } from '../../extensions/channels/manifest.ts'
+import { channelLabel } from '../../extensions/channels/renderer/broadcast-rules.ts'
+import { channelEmbeds } from '../../extensions/channels/renderer/embed.ts'
 import { addToCatalog, extensionCatalog } from '../shared/ext-catalog.ts'
 import { wholeManifest } from '../shared/ext-manifest.ts'
 import { externalEntries, externalUrl, EXTERNAL_EXT_SCHEME, ownFaults, STYLE_FILE, type Blockable, type WindowExtension } from '../shared/external-ext.ts'
@@ -197,6 +202,7 @@ import { type LinkTarget, registeredKindOf } from '../shared/links.ts'
 import { ConfigurationRegistry, readExtensionsSettings, withSetting, writeExtensionsSettings, type ExtensionsSettings, type SettingValue } from '../shared/vscode-configuration-registry.ts'
 import { MenuId, type MenuItem as RegistryMenuItem } from '../shared/vscode-menu-registry.ts'
 import { appMenuRows, coreMenuRegistry, menuItemOf, type AppMenuItem } from './app-menu.ts'
+import { phoneMenu } from './menu-phone.ts'
 import { attachSubmenus, followPointer } from './menu-submenus.ts'
 import { bindMenuControl, stepControl, type MenuControl, type MenuControlView } from './menu-control.ts'
 import { compareFolders, deriveFolders, EMPTY_WORKSPACE, folderOf, isEmptyChange, moveFolder, openFolder as openWorkspaceFolder, pathKey, pinnedInOrder, readWorkspace, togglePin, unpinFolder, workspaceCommands, type PaneSource, type ProjectFolder, type WorkspaceState } from './workspace.ts'
@@ -261,9 +267,11 @@ const badges = new BadgeBoard()
 const seals = new SealBoard(paneId => refreshSeals(paneId))
 /** The stand-ins of an extension that does not run here (`registerPlaceholders`), by type id. */
 const standInTypeIds = new Set<string>()
+/** What the device of a screen afar keeps: the arrangement of the desks and, beside it, the pads of the phone's bar. */
+const device = isAfar() ? afarPins(afarStore()!) : undefined
 /** This screen when it is away from the PC (afar.ts): the PC's desks, read, and this screen's own arrangement. Undefined on the PC. */
-const afar = isAfar() ? new AfarScreen({
-  store: afarStore()!,
+const afar = device ? new AfarScreen({
+  store: device.store,
   ask: body => window.tether.request(body),
   panes: { type: id => (standInTypeIds.has(id) ? undefined : paneTypes.get(id)), hasSlot: id => slots.has(id) },
   wide: () => window.innerWidth >= WIDE_PX,
@@ -545,7 +553,7 @@ function noteActive(id: string | undefined): void {
 }
 
 /** Where the keyboard goes back to once a transient surface (the palette, a menu, a dialog, the toolbar) is left. */
-const TRANSIENT_FOCUS = '#palette, .menu, #ctx-menu, dialog, #toolbar'
+const TRANSIENT_FOCUS = '#palette, .menu, #ctx-menu, dialog, #toolbar, .pal-phone, .pd-sheet:focus, .pd-foot, .pd-head, .pd-grab, .pf, .nw-config, .nw-bars'
 
 function focusOwnerOf(el: Element | null | undefined): CommandContext['focus'] {
   return el?.closest('.xterm') ? 'terminal' : el?.closest('[data-editor]') ? 'editor' : 'none'
@@ -1073,7 +1081,7 @@ function setupDock(): void {
       })
     },
     hint: id => commands.hint(id),
-    onChange: () => scheduleSave(),
+    onChange: () => { scheduleSave(); narrow?.refresh() },
     onPadMenu: (id, x, y, opener, opts) => showPadMenu(id, x, y, opener, opts),
     onStripMenu: (_side, x, y, a) => showContextMenu(x, y, [{ icon: 'arrow-counter-clockwise', label: 'Restaurar ordem padrão', disabled: !a.canResetOrder, run: a.resetOrder }]),
     padMenuItems: id => padCoreItems(id).map((e): ContextMenuEntry => e === SEP ? 'sep' : e),
@@ -1086,42 +1094,94 @@ function setupDock(): void {
   narrow = setupNarrow()
 }
 
-/** The narrow window's own bars (narrow.ts): what they show is read here, each time they draw. */
-function setupNarrow(): Narrow {
-  const rowOf = (d: DeskInfo, special: boolean, name?: IconName): NarrowDesk => ({
-    id: d.id, name: d.name, color: deskTokensOf(d, special).fill, active: d.id === desks.activeDeskId, mark: deskMarkOf(d.id),
-    ...(name ? { icon: name } : {}), ...(d.asleep ? { asleep: true } : {}),
-  })
-  return new Narrow($('toolbar'), $('workbench'), {
-    desk: () => desks.active,
-    desks: () => ({
-      row: desks.commonDesks.map(d => rowOf(d, false)),
-      fixed: [
-        ...desks.agentDesks.map(d => rowOf(d, true)),
-        ...desks.systemDesks.filter(d => offers(d.id)).map(d => rowOf(d, true, systemIcons.get(d.id))),
-        ...desks.drawerDesks.filter(d => d.id === desks.activeDeskId || (desks.desk(d.id)?.panels.length ?? 0) > 0).map(d => rowOf(d, true, 'lightning')),
-      ],
-    }),
-    goTo: id => {
-      sidebars?.uncover()
-      const pill = fixedPills().find(t => t.id === id)
-      if (pill) { notePlace(); goToTarget(pill) } else if (desks.isDrawer(id)) enterSystemDesk(id)
-      else desks.switchTo(id)
-    },
-    deskMenu: (id, x, y) => showDeskMenu(id, x, y),
-    needs: () => [
-      ...offeredPads().flatMap(p => {
-        const b = badges.get(p.id)
-        return b?.attention && b.count ? [{ label: p.title, count: b.count, icon: p.icon as IconName, run: () => sidebars?.open(p.id) }] : []
-      }),
-      ...[...desks.commonDesks, ...desks.agentDesks].flatMap(d => {
-        const a = markAttention(deskMarkOf(d.id))
-        return a.waiting + a.done > 0 ? [{ label: d.name, count: a.waiting + a.done, icon: 'cards' as const, color: deskTokensOf(d, !!d.agent).fill, run: () => { sidebars?.uncover(); desks.switchTo(d.id) } }] : []
-      }),
+/** To a desk from the phone: a pill's target, a drawer or a desk of the row. */
+function goToDeskNarrow(id: string): void {
+  sidebars?.uncover()
+  const pill = fixedPills().find(t => t.id === id)
+  if (pill) { notePlace(); goToTarget(pill) } else if (desks.isDrawer(id)) enterSystemDesk(id)
+  else desks.switchTo(id)
+}
+
+/** What the phone's funnel (phone-funnel.ts) reads and does: read again at each drawing, nothing kept. */
+function funnelHost(): FunnelHost {
+  const deskOf = (d: DeskInfo, special: boolean, kind: FunnelDesk['kind'], name?: IconName): FunnelDesk => {
+    const mark = deskMarkOf(d.id)
+    const { done, waiting } = markAttention(mark)
+    return {
+      id: d.id, name: d.name, active: d.id === desks.activeDeskId, asleep: d.asleep === true, attention: done + waiting,
+      busy: mark === 'busy' || (typeof mark === 'object' && mark.busy === true), color: deskTokensOf(d, special).fill, ...(kind ? { kind } : {}), ...(name ? { icon: name } : {}),
+    }
+  }
+  return {
+    desks: () => [
+      ...desks.commonDesks.map(d => deskOf(d, false, 'mine')),
+      ...desks.agentDesks.map(d => deskOf(d, true, 'agent')),
+      ...desks.systemDesks.filter(d => offers(d.id)).map(d => deskOf(d, true, d.id === 'browser.desk' ? 'browser' : undefined, systemIcons.get(d.id))),
+      ...desks.drawerDesks.filter(d => d.id === desks.activeDeskId || (desks.desk(d.id)?.panels.length ?? 0) > 0).map(d => deskOf(d, true, 'drawer', 'lightning')),
     ],
-    // After the tap that asked: the bell closes on a click outside it.
-    notices: () => { setTimeout(() => { $('btn-bell').click() }, 0) },
-    ...(!offers('desk.new') ? {} : { create: () => { createBlankDesk('after', desks.commonDesks.at(-1)?.id) } }),
+    visitedDesks: () => [...new Set(paneVisits.list().flatMap(id => desks.deskOf(id) ?? framePadOf(id)?.deskId ?? []))],
+    goToDesk: goToDeskNarrow,
+    deskMenu: (id, x, y) => showDeskMenu(id, x, y),
+    ...(offers('desk.new') ? { createDesk: () => { createBlankDesk('after', desks.commonDesks.at(-1)?.id) } } : {}),
+    agents: () => {
+      const asleepDesks = new Set(desks.desks.filter(d => d.asleep).map(d => d.id))
+      return agentPanes().map(p => {
+        const s = slots.get(p.slotId)
+        return {
+          id: p.slotId, name: p.name, attention: paneAttention(p.paneId), busy: s?.turn === 'busy', exited: !p.alive,
+          asleep: asleepPanes.has(p.paneId), deskAsleep: p.deskId !== undefined && asleepDesks.has(p.deskId), suspended: isSuspendedPane(p.paneId),
+          labels: labelIdsOf(s, undefined), ...(s ? { at: lastActivityOf(s) } : {}),
+        }
+      })
+    },
+    agentsWaiting: () => { let n = 0; for (const s of slots.values()) if (s.kind !== 'shell' && paneAttention(s.slotId) === 'waiting') n++; return n },
+    channels: () => channelEmbeds.list().filter(c => !c.closed).map(c => {
+      const m = channelEmbeds.marksOf(c.id)
+      const paneId = channelPaneId(c.id)
+      return {
+        id: c.id, name: channelLabel(c), paneId, starred: c.starred === true, unread: m.unread, calls: m.toMe + m.asks + m.owed,
+        labels: labelIdsOf(undefined, findPanel(paneId)?.params), ...(m.first ? { call: m.first.text } : {}),
+      }
+    }),
+    labels: () => allLabels().map(l => ({ id: l.id, name: l.name, color: `var(--x-${l.color})` })),
+    agentMark: id => { const s = slots.get(id); return s ? markOf(menuRowIdentity(s, emblemOfPanel(id))) : undefined },
+    openAgent: id => { if (deskHolding(id)) revealPane(id, false); else peekPane(id) },
+    openChannel: id => { openChannelLink(id) },
+    visited: () => paneVisits.list(),
+    watch: fn => {
+      stripListeners.add(fn)
+      const channels = channelEmbeds.onDidChange(fn)
+      return { dispose: () => { stripListeners.delete(fn); channels.dispose() } }
+    },
+  }
+}
+
+/** The narrow window's own top and bars (narrow.ts): what they show is read here, each time they draw. */
+function setupNarrow(): Narrow {
+  const funnel = funnelHost()
+  const front = (): NarrowDesk | undefined => {
+    const common = desks.commonDesks.find(d => d.id === desks.activeDeskId)
+    const d = common ?? [...desks.agentDesks, ...desks.systemDesks, ...desks.drawerDesks].find(x => x.id === desks.activeDeskId)
+    const name = d && (desks.isDrawer(d.id) ? 'lightning' as const : systemIcons.get(d.id))
+    return d && { id: d.id, name: d.name, color: deskTokensOf(d, !common).fill, ...(name ? { icon: name } : {}) }
+  }
+  channelEmbeds.onDidChange(() => { narrow?.refresh() }) // the number of "Conversas"
+  return new Narrow($('toolbar'), $('workbench'), $('btn-bell'), {
+    desk: () => desks.active,
+    front,
+    deskMenu: (id, x, y) => { if (desks.desks.some(d => d.id === id)) showDeskMenu(id, x, y) },
+    bars: {
+      pads: side => (sidebars?.padsOf(side) ?? []).map(p => ({ id: p.id, title: p.title, icon: p.icon })),
+      badge: id => badges.get(id),
+      openPad: id => { sidebars?.open(id) },
+      padMenu: (id, x, y, opener) => { showPadMenu(id, x, y, opener, { icon: true }) },
+      waiting: () => ({ desks: deskWaiting(funnel), chats: chatWaiting(funnel) }),
+      openDesks: () => { openDesksFunnel(funnel) },
+      openChats: () => { openChatsFunnel(funnel) },
+      openSearch: () => { palette.show('commands') },
+      openMenu: () => { $('btn-menu').click() },
+      pins: device?.pins ?? windowPins({ getItem: k => localStorage.getItem(k), setItem: (k, v) => { localStorage.setItem(k, v) } }),
+    },
     changed: on => { sidebars?.setPhone(on) },
   })
 }
@@ -1930,6 +1990,9 @@ function renderSystemPills(): void {
 /** Tells main the active desk, only when it changed (a reloaded page has sent nothing yet, so it sends once). */
 const pushActiveDesk = activeDeskSender(desk => { if (!afar) window.tether.setActiveDesk(desk) }) // the desk the person is on, for the PC's extensions, is the PC's
 
+/** Who reads the desks and the panes while it is open (the phone's funnel): told each time the strip is drawn. */
+const stripListeners = new Set<() => void>()
+
 function renderStrip(): void {
   if (!strip || !desks) return
   // The capsule's segments are the common desks: an agent desk opens from its own button (ui.desks.agent), as a drawer does.
@@ -1946,6 +2009,7 @@ function renderStrip(): void {
   pushActiveDesk(tinted ? activeDeskOf(tinted, !active) : undefined)
   renderDrawerButtons()
   narrow?.refresh()
+  for (const fn of [...stripListeners]) fn()
   door.stripRendered(() => ({ desks: deskViews(), activeId: desks.activeDeskId, drawers: drawerNames() }), deskTree)
   // A pane in the quick view: its desk may have gone to sleep or woken, been renamed or recoloured.
   if (peekCard?.paneId) peekCard.render()
@@ -5512,10 +5576,13 @@ function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpene
   const menu = document.createElement('ul')
   menu.id = typeof menuSurface === 'object' ? menuSurface.elementId ?? 'ctx-menu' : 'ctx-menu'; menu.className = 'menu'; menu.setAttribute('role', 'menu')
   opener?.setAttribute('aria-expanded', 'true')
+  /** Below 700 px the menu is in the drawer, which gives it its place, its title and its submenus. */
+  const phone = phoneMenu(menu, { opener, x, y, surface, gone: () => close(false) })
   /** Stops following the marks (a surface's menu redraws itself while open). */
   let unfollow: (() => void) | undefined
   const close = (refocus: boolean): void => {
     unfollow?.(); unfollow = undefined
+    phone?.close()
     menu.remove(); document.removeEventListener('click', onDoc, true); document.removeEventListener('keydown', onKey, true)
     opener?.setAttribute('aria-expanded', 'false')
     onClose?.()
@@ -5523,7 +5590,7 @@ function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpene
   }
   const onDoc = (ev: Event): void => { if (!menu.contains(ev.target as Node)) close(false) }
   // A menu with a submenu row moves like the ≡ menu (menu-submenus.ts: arrows within the focused list, → opens, ← and Esc close).
-  let submenus: ReturnType<typeof attachSubmenus> | undefined
+  let submenus: ReturnType<typeof attachSubmenus> | undefined = phone?.submenus
   /** The controls drawn in rows (menu-control.ts), by row: the focused one takes its keys before the menu does. */
   let controls = new WeakMap<HTMLElement, MenuControlView>()
   const onKey = (ev: KeyboardEvent): void => {
@@ -5694,12 +5761,16 @@ function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpene
     if (rows.some(e => e !== SEP && 'children' in e && e.children)) submenus ??= attachSubmenus(menu)
     if (strip) menu.append(strip, rowOf(SEP))
     for (const item of rows) menu.append(rowOf(item))
+    phone?.dress()
   }
   draw()
   followPointer(menu)
-  const modal = opener?.closest('dialog:modal')
-  ;(modal ?? document.body).append(menu)
-  if (modal) { menu.popover = 'manual'; menu.showPopover() }
+  if (phone) phone.show()
+  else {
+    const modal = opener?.closest('dialog:modal')
+    ;(modal ?? document.body).append(menu)
+    if (modal) { menu.popover = 'manual'; menu.showPopover() }
+  }
   // Keep it on screen: measure, then clamp to the window.
   const clamp = (left: number, top: number): void => {
     const r = menu.getBoundingClientRect()
@@ -5707,7 +5778,7 @@ function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpene
     menu.style.top = `${Math.max(4, Math.min(top, window.innerHeight - r.height - 4))}px`
   }
   clamp(typeof menuSurface === 'object' && menuSurface.alignRight ? x - menu.getBoundingClientRect().width : x, y)
-  document.addEventListener('click', onDoc, true)
+  if (!phone) document.addEventListener('click', onDoc, true)
   document.addEventListener('keydown', onKey, true)
   menu.querySelector<HTMLElement>('li[role^=menuitem]')?.focus()
   if (surface !== undefined) {
