@@ -1,5 +1,5 @@
 // E2E: "Dar canal…" in the tab menu of a channel of the person's and by the palette: the owner shown in the header changes. In a channel
-// of another that gesture is not there; "Tornar-me dono deste canal" (her row of the members, the menu) takes it back, once confirmed.
+// of another that gesture is not there, and every other is (the checkbox on hover, silence, take out, rename, close); "Tornar-me dono deste canal" (her row of the members, the menu) takes it back, once confirmed.
 // Run alone: node --test test/e2e/app.channels-give.test.ts
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -131,7 +131,7 @@ test('give by the tab menu and the palette changes the owner', { timeout: 420_00
     const confirmTake = async (owner: string, ownerName: string): Promise<void> => {
       const dlg = page.locator('dialog.ask[data-dialog="channels.take"][open]')
       await dlg.waitFor()
-      assert.equal(await dlg.locator('.message').innerText(), `Você passa a comandar este canal. ${ownerName} continua como membro.`)
+      assert.equal(await dlg.locator('.message').innerText(), `O canal passa a ser seu. ${ownerName} deixa de ser dono e continua como membro.`)
       assert.equal(ownerNow(), owner, 'nothing changed before the answer')
       await dlg.locator('[data-choice="take"]').click()
       await waitUntil(() => ch.store.get(conf)!.owner.kind === 'user', 10_000, 'the person took it back')
@@ -170,6 +170,13 @@ test('give by the tab menu and the palette changes the owner', { timeout: 420_00
 
     // Now of another: her row of the members takes it back.
     if (!(await chat.locator('.ch-members').isVisible())) await chat.locator('.ch-bar [data-id="channels.members"]').click()
+    // She commands it all the same: the checkbox shows under the mouse, before the identity, and her own row has none.
+    const mate = chat.locator(`.ch-mrow[data-member="${a}"]`)
+    await mate.hover()
+    assert.equal(await mate.locator('.ch-cli .ch-ck').evaluate(e => getComputedStyle(e).visibility), 'visible')
+    assert.ok(await mate.evaluate(e => e.querySelector('.ch-cli')!.getBoundingClientRect().right <= e.querySelector('.ch-ident')!.getBoundingClientRect().left), 'the checkbox stands before the identity')
+    assert.equal(await chat.locator('.ch-mrow.ch-me .ch-cli').count(), 0)
+    assert.equal(await chat.locator('.ch-mpick-btn').count(), 1)
     await chat.locator('.ch-mrow.ch-me .ch-take', { hasText: 'Tornar-me dono deste canal' }).click()
     await confirmTake(b, nameB)
 
@@ -192,6 +199,7 @@ test('give by the tab menu and the palette changes the owner', { timeout: 420_00
     await chat.locator('.ch-take').waitFor()
     await openTabMenu()
     assert.equal(await page.locator('#ctx-menu li[data-row-id="channels.give"]').count(), 0)
+    for (const id of ['join', 'mute', 'remove', 'rename', 'close']) assert.ok(await page.locator(`#ctx-menu li[data-row-id="channels.${id}"]`).count() > 0, id)
     await (await revealCtxItem(page, 'Tornar-me dono deste canal')).click()
     await confirmTake(a, nameA)
 

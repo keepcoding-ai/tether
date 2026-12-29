@@ -115,6 +115,14 @@ test('a menu keeps passing the channel and the agent as before, by id or by name
   assert.deepEqual(s.opened, [['front', 'c1']])
 })
 
+test('her way back: with the channel and `user` the command asks tetherd at once, with no box', async () => {
+  const s = setup()
+  await s.person(CMD.unmute, { channel: 'c1', agent: 'user' })
+  await s.person(CMD.join, { channel: 'c1', agent: 'user' })
+  assert.deepEqual(s.asked, [['unmute', { channel: 'c1', agent: 'user' }], ['join', { channel: 'c1', agent: 'user' }]])
+  assert.deepEqual(s.boxes, [])
+})
+
 test('channels.open: behind, on the desk named; one with a pane stays where it is; an unknown channel or desk is refused', async () => {
   const s = setup()
   assertDeclared(s.info(CMD.open), { channel: 'channel', desk: 'desk' }, 'desk')

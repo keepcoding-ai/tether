@@ -129,7 +129,14 @@ test('the person\'s marks work on the surface: unpin a reaction, pin Copiar text
 })
 
 test('a closed channel or a view that only reads keeps the three copies', () => {
-  assert.deepEqual(labels(rows({ canReact: false, own: true, canPin: true })), ['Copiar link', 'Copiar texto', 'Copiar como markdown'])
+  assert.deepEqual(labels(rows({ canReact: false, own: true, canPin: false })), ['Copiar link', 'Copiar texto', 'Copiar como markdown'])
+})
+
+test('removed from the channel she takes no part in it and still commands it: the pin and the share stay', () => {
+  const list = ids(rows({ canReact: false, canPin: true, shareWith: [{ id: 'a1', name: 'Ana' }] }))
+  assert.ok(list.includes('channels.pin'))
+  assert.ok(labels(rows({ canReact: false, canPin: true, shareWith: [{ id: 'a1', name: 'Ana' }] })).includes('Compartilhar com…'))
+  assert.ok(!list.includes('channels.reply'))
 })
 
 test('a host with no submenus gets the reactions in the line, the emoji in the label, no glyph', () => {

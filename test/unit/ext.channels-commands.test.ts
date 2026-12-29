@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { CMD, manifest } from '../../extensions/channels/manifest.ts'
 import { argOf } from '../../extensions/channels/renderer/commands.ts'
 import type { ChannelSummary, MemberInfo } from '../../extensions/channels/daemon/requests.ts'
-import { isHers, ownerIdNow, ownerNow } from '../../extensions/channels/renderer/ownership.ts'
+import { canModerate, isHers, ownerIdNow, ownerNow } from '../../extensions/channels/renderer/ownership.ts'
 import { headerOf, memberRows, type MembersAnswer } from '../../extensions/channels/renderer/view-model.ts'
 import {
   CHANNEL_MENU_ROW_ID, MEMBER_MENU_ROW_ID, agentNameMenu, channelDetail, channelItem, channelMenu, channelPick, closeDialog, createRow, failedDialog, findChannel, giveFolds, giveItems, inScope, joinItems, joinResultDialog, memberItems, memberMenu, muteDialog, openGroupFolds, pickFolds, PICK, refusedDialog, removeDialog, reopenDialog, renameRow, RENAME_NAME_PICK, takeDialog,
@@ -455,7 +455,7 @@ test('channelPick joinable: a broadcast is never offered to call an agent into',
   assert.deepEqual([p.featured!.value, ...p.items.map(i => i.value)], ['desk_desk-1', 'c2'])
 })
 
-// ---- a channel of another: the person is a member, and the one gesture of command is to take it ----
+// ---- a channel of another: the person commands it as she does hers; only giving it is not there, and she may take it ----
 
 const THEIRS = sum({ id: 't1', name: 'alheia', owner: { kind: 'agent', id: 'a1', name: 'Atrium' } })
 const THEIRS_CLOSED: ChannelSummary = { ...THEIRS, id: 't2', closed: OLD.closed }
@@ -464,6 +464,8 @@ const LEFT: ChannelSummary = { ...THEIRS, id: 't3', ownerEnded: { at: '2026-11-2
 
 test('ownership: hers where no agent owns it, in every desk channel and once the agent owner left', () => {
   assert.deepEqual([CONF, OLD, OBRA, THEIRS, THEIRS_CLOSED, LEFT].map(isHers), [true, true, true, false, false, true])
+  assert.ok([CONF, OLD, OBRA, THEIRS, THEIRS_CLOSED, LEFT].every(canModerate), 'and she commands every one')
+  assert.ok(canModerate({ ...THEIRS, person: { state: 'removed', by: 'a1' } } as ChannelSummary), 'removed from it too')
   assert.deepEqual(ownerNow(LEFT), { kind: 'user' })
   assert.deepEqual([THEIRS, LEFT, { ...THEIRS, owner: { kind: 'user' as const }, createdAt: '' }].map(ownerIdNow), ['a1', null, undefined], 'a summary with no date was filled in: its owner is not known')
   const a1 = { id: 'a1', name: 'Atrium', muted: false, since: '', by: 'user', alive: true, path: 'inside' } as MemberInfo
@@ -472,28 +474,37 @@ test('ownership: hers where no agent owns it, in every desk channel and once the
   assert.equal(headerOf(back).ownerName, 'Você')
 })
 
-test('channelMenu: a channel of another offers to take it and none of the owner\'s rows, open or closed', () => {
-  const ids = (c: ChannelSummary): string[] => channelMenu(c, { channel: c, members: [], removed: [] }, { membersOpen: true }).flatMap(e => (e === 'sep' || 'heading' in e ? [] : [e.id]))
-  assert.deepEqual(ids(THEIRS), ['take', 'members', 'toEnd', 'find', 'poll', 'link', 'channelLink', 'move', 'closePane'])
-  assert.deepEqual(ids(THEIRS_CLOSED), ['take', 'members', 'toEnd', 'find', 'link', 'channelLink', 'move', 'closePane'])
+test('channelMenu: a channel of another offers to take it and every row of command but giving it, open or closed', () => {
+  const ids = (c: ChannelSummary, view: Parameters<typeof channelMenu>[2] = {}): string[] => channelMenu(c, { channel: c, members: [], removed: [] }, { membersOpen: true, ...view }).flatMap(e => (e === 'sep' || 'heading' in e ? [] : [e.id]))
+  assert.deepEqual(ids(THEIRS), ['take', 'join', 'members', 'toEnd', 'find', 'mute', 'remove', 'poll', 'link', 'channelLink', 'move', 'rename', 'closePane', 'close'])
+  assert.deepEqual(ids(THEIRS_CLOSED), ['take', 'members', 'toEnd', 'find', 'link', 'channelLink', 'move', 'closePane', 'reopen'])
+  assert.deepEqual(ids(THEIRS, { ownerUnknown: true }), ['members', 'toEnd', 'find', 'poll', 'link', 'channelLink', 'move', 'closePane'], 'nobody said whose it is')
+  assert.ok(ids(CONF).includes('give'), 'hers is given')
   for (const c of [CONF, OLD, OBRA, LEFT]) assert.ok(!ids(c).includes('take'), c.id)
 })
 
-test('memberMenu: in a channel of another the member keeps the ways to it, and none of the owner\'s rows', () => {
-  const rows = memberMenu({ name: 'x', owner: false, theirs: true, muted: true, fromDesk: false, canDeafen: true, give: true, interrupt: true })
-  assert.deepEqual(rows.flatMap(e => (e === 'sep' || 'heading' in e ? [] : [e.id])), ['go', 'peek', 'identity', 'talk', 'interrupt'])
+test('memberMenu: where she does not command, the member keeps the ways to it and no row of command; without a voice, no "Falar com"', () => {
+  const m = { name: 'x', owner: false, muted: true, fromDesk: false, canDeafen: true, interrupt: true }
+  const ids = (over: Partial<Parameters<typeof memberMenu>[0]>): string[] => memberMenu({ ...m, ...over }).flatMap(e => (e === 'sep' || 'heading' in e ? [] : [e.id]))
+  assert.deepEqual(ids({ powerless: true, give: true }), ['go', 'peek', 'identity', 'talk', 'interrupt'])
+  assert.deepEqual(ids({ voiceless: true }), ['go', 'peek', 'identity', 'interrupt', 'unmute', 'deafen', 'remove'], 'in a channel of another, muted there: she still commands')
 })
 
-test('the pickers of the owner\'s gestures list only the channels of hers; "Abrir" lists every one', () => {
+test('the pickers of the gestures list every channel she commands, of another too; "Dar canal" lists only hers', () => {
   const all = [CONF, THEIRS, THEIRS_CLOSED, LEFT]
   assert.deepEqual(inScope(all, 'all').length, 4)
-  for (const scope of ['open', 'common-open', 'joinable'] as const) assert.deepEqual(inScope(all, scope).map(c => c.id), ['c2', 't3'], scope)
-  assert.deepEqual(inScope(all, 'closed'), [])
+  for (const scope of ['open', 'common-open', 'joinable'] as const) assert.deepEqual(inScope(all, scope).map(c => c.id), ['c2', 't1', 't3'], scope)
+  assert.deepEqual(inScope(all, 'closed').map(c => c.id), ['t2'])
+  assert.deepEqual(inScope([...all, OBRA], 'givable').map(c => c.id), ['c2', 't3'])
 })
 
 test('takeDialog: says what changes, who goes on as a member, and that a closed channel stays closed', () => {
   const d = takeDialog({ channel: 'alheia', owner: 'Atrium', closed: false })
-  assert.equal(d.message, 'Você passa a comandar este canal. Atrium continua como membro.')
+  assert.equal(d.message, 'O canal passa a ser seu. Atrium deixa de ser dono e continua como membro.')
   assert.deepEqual(d.choices.map(c => c.id), ['take'])
   assert.match(takeDialog({ channel: 'alheia', owner: 'Atrium', closed: true }).choices[0]!.consequence, /continua encerrado/)
+})
+
+test('no refusal sends her to own the channel first', () => {
+  for (const code of ['not-owner', 'muted', 'person']) assert.doesNotMatch(failedDialog('x', code).message!, /dono/, code)
 })
