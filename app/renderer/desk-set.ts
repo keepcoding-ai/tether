@@ -83,6 +83,9 @@ export class DeskSet {
   private seq = 0
   /** The agent desk the person had in front last (lastAgentDeskId). */
   private lastAgent: string | undefined
+  /** Desks are being mounted whole: what each pane that comes would tell is told once, at the end (`quietly`). */
+  private quiet = false
+  private untold: (() => void) | undefined
 
   constructor(container: HTMLElement, host: DeskSetHost, theme: DockviewTheme) {
     this.container = container
@@ -142,6 +145,22 @@ export class DeskSet {
   /** The desk the person is on, under any popup: what the layout file saves as the active desk. */
   get baseDeskId(): string { return this.underDeskId ?? this.activeId }
 
+  /** A desk's host, silent about its panes while `quietly` runs: all of them come at once, and each telling reads every pane there is. */
+  private hostOf(id: string): DeskHost {
+    const host = this.host.deskHost(() => id)
+    return { ...host, onPanelsChange: () => { if (this.quiet) this.untold = host.onPanelsChange; else host.onPanelsChange() } }
+  }
+
+  private quietly(run: () => void): void {
+    this.quiet = true
+    try { run() } finally {
+      this.quiet = false
+      const tell = this.untold
+      this.untold = undefined
+      tell?.()
+    }
+  }
+
   private mount(info: DeskInfo): Mounted {
     const layer = document.createElement('div')
     layer.className = 'desk-layer'
@@ -158,7 +177,7 @@ export class DeskSet {
       deskEl.className = 'popup-body'
       layer.append(head.bar!, deskEl)
     }
-    const desk = new Desk(deskEl, this.host.deskHost(() => info.id), this.theme)
+    const desk = new Desk(deskEl, this.hostOf(info.id), this.theme)
     desk.meta = { ...info }
     const m: Mounted = { desk, layer, ...(head ? { head } : {}) }
     this.mounted.set(info.id, m)
@@ -565,8 +584,10 @@ export class DeskSet {
     this.lastAgent = undefined
   }
 
-  /** Mounts every desk of the layout (already pruned); each desk restores loss-proof (Desk.fromJSON). */
-  load(layout: DeskSetLayout): void {
+  /** Mounts every desk of the layout (already pruned); each desk restores loss-proof (Desk.fromJSON). The panes are told once, with all of them there. */
+  load(layout: DeskSetLayout): void { this.quietly(() => this.restore(layout)) }
+
+  private restore(layout: DeskSetLayout): void {
     this.disposeAll()
     const systemDesks = layout.systemDesks ?? {}
     this.saved = { ...systemDesks, ...layout.drawers }
