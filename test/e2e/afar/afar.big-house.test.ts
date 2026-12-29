@@ -206,7 +206,7 @@ test('a house of 180 channels and 40 desks opens afar and stays, within the limi
     await stay(again, STAY_MS)
     said.push(`marks after the reload: ${marked ?? '-'} ms`)
     // An act with the background's share spent and more of it waiting: a line said in the channel on screen.
-    await afar.evaluate(ids => { (window as any).late = 0; for (const channel of ids) { (window as any).late++; const less = (): void => { (window as any).late-- }; void (window as any).tether.request({ t: 'ext-request', ext: 'channels', name: 'asks', args: { channel } }).then(less, less) } }, rooms.slice(100, 160))
+    await afar.evaluate(ids => { (window as any).late = 0; for (const channel of ids) { (window as any).late++; const less = (): void => { (window as any).late-- }; void (window as any).tether.request({ t: 'habits', deskId: channel }).then(less, less) } }, rooms.slice(100, 160))
     await afar.waitForTimeout(3_000)
     const late = await afar.evaluate(() => (window as any).late as number)
     assert.ok(late > 20, `${late} background reads wait`)

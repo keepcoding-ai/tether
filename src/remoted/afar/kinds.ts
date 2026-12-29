@@ -24,6 +24,8 @@ export interface AfarHouse {
   readonly extensions: readonly string[]
   /** The person's home folder, to leave it out of the texts. */
   readonly home: string | undefined
+  /** The portal takes a paired device's requests in a line and refuses none for their number: the device is told, and stops counting. */
+  readonly queues?: boolean
   now(): number
   log(msg: string): void
 }

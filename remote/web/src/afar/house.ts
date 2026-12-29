@@ -13,6 +13,7 @@ import { runQuery, type SessionsQuery } from '../../../../src/daemon/sessions-qu
 import { SessionsIndex } from '../../../../src/daemon/sessions-index.ts'
 import type { ProcState } from '../../../../src/daemon/procs.ts'
 import { APP_ACT_FIELDS, appActAnswer, parseAppAct, seenName, type AppActOp } from '../../../../src/remote/app-acts.ts'
+import type { HouseDigest } from './digest.ts'
 import { Mirror, pages, Refused, type AfarWire, type DeviceFamily } from './kinds.ts'
 
 type HouseApi = Pick<TetherApi, 'attentionGet' | 'onAttention' | 'attentionSeen' | 'listProfiles'>
@@ -25,7 +26,7 @@ const SENT: ReadonlySet<string> = new Set(Object.keys(APP_ACT_FIELDS).filter((n)
 /** What only the device decides about the bell. */
 export interface BellMute { until(): number | undefined; onChange(listener: () => void): void }
 
-export function houseFamily(wire: AfarWire, mute: BellMute): DeviceFamily<HouseApi> {
+export function houseFamily(wire: AfarWire, mute: BellMute, digest?: Pick<HouseDigest, 'onAgents'>): DeviceFamily<HouseApi> {
   const { call, act, emit } = wire
   // ---- the bell: who finished or waits, as the slots say it; what was looked at in its menu is this screen's
   const bell = new AttentionHistory()
@@ -50,6 +51,22 @@ export function houseFamily(wire: AfarWire, mute: BellMute): DeviceFamily<HouseA
   }))
   /** The renderer reads a slot as tetherd says it; what a device does not get is simply not there. */
   const asState = (s: HouseSlot): SlotState => s as unknown as SlotState
+
+  // Until the slots come, or come again, the bell rings by the digest: it brings who needs the person before all the others.
+  digest?.onAgents((rows, whole) => {
+    if (slots.whole) return
+    let rang = false
+    const had = new Map(bell.list().map((e) => [e.slotId, e.kind]))
+    if (whole) for (const id of had.keys()) if (!rows.has(id)) { bell.remove(id); rang = true }
+    for (const a of [...rows.values()].sort((x, y) => x.since.localeCompare(y.since))) {
+      // A question is no attention of the slot's, and one that failed rings nothing: the slots say the rest of both.
+      const kind = a.state === 'stopped' ? 'done' : a.state === 'waiting' && a.asks === undefined ? 'waiting' : undefined
+      if (!kind || had.get(a.id) === kind) continue
+      bell.add({ slotId: a.id, label: a.name, kind }, Date.parse(a.since) || Date.now())
+      rang = true
+    }
+    if (rang) bellSay()
+  })
 
   // ---- the desks
   let rest: HouseMapRest | undefined

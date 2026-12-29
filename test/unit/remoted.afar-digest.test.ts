@@ -3,7 +3,7 @@
 // - one request brings who needs the person, who stopped, who failed and what is new by channel and desk, and nothing of the quiet;
 // - from then on only what changed, many changes of one item as its last; a device that was away asks once, with its marks;
 // - a house of 1000 channels and 1000 agents costs one page, the rest by `next`, and nothing is lost between pages and events;
-// - no speech, path or member crosses, and no channel goes to a device that may not read them.
+// - no speech but the first words of a call, no path and no member crosses, and no channel goes to a device that may not read them.
 import assert from 'node:assert/strict'
 import { after, before, describe, test } from 'node:test'
 import type { SlotState } from '../../src/daemon/protocol.ts'
@@ -93,7 +93,7 @@ describe('the digest of the house, on a device', () => {
       slot('a6', { status: 'exited', want: 'asleep' }), slot('a7'),
     ])
     d.asks.push({ id: 'q1', kind: 'question', slotId: 'a7', title: 'segredo-fala' }, { id: 'n1', kind: 'notice', slotId: 'a4', title: 'x' })
-    for (const m of [mark('c1', { unread: 3, toMe: 1, firstCall: { why: 'mention', text: 'segredo-fala' } }), mark('c2', { unread: 9 }), mark('c3')]) d.marks.set(m.channel, m)
+    for (const m of [mark('c1', { unread: 3, toMe: 1, firstCall: { why: 'mention', text: 'ana: pode?' }, last: 'segredo-fala' }), mark('c2', { unread: 9 }), mark('c3')]) d.marks.set(m.channel, m)
     bench = await startHouseBench({ attention, reads: d.reads, origin: ORIGIN, userHome: HOME })
     key = await registerAndUnlock(bench.fresh, bench.device.kD.pub)
     s = bench.fresh
@@ -108,7 +108,7 @@ describe('the digest of the house, on a device', () => {
     ])
     assert.deepEqual(view.agents.totals, { waiting: 2, error: 2, stopped: 1 })
     assert.deepEqual([...view.desks.rows.values()], [{ id: 'd1', name: 'Obra', waiting: 1, error: 1 }, { id: 'd2', name: 'Casa', stopped: 1 }])
-    assert.deepEqual([...view.rooms.rows.values()], [{ id: 'c1', name: 'canal-c1', unread: 3, toMe: 1, why: 'mention' }, { id: 'c2', name: 'canal-c2', unread: 9 }])
+    assert.deepEqual([...view.rooms.rows.values()], [{ id: 'c1', name: 'canal-c1', unread: 3, toMe: 1, why: 'mention', text: 'ana: pode?' }, { id: 'c2', name: 'canal-c2', unread: 9 }])
     assert.deepEqual(view.rooms.totals, { rooms: 2, calls: 1 })
   })
 

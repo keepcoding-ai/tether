@@ -252,7 +252,7 @@ export function digestFamily(h: AfarHouse, o: { waitMs?: number } = {}): AfarFam
       const channels = wants('rooms') && scopes.includes('channels') && marks !== undefined
       await inTime(readAsks(), channels ? readRooms() : undefined)
       lookAtSlots()
-      const src: Partial<Record<DigestPartName, unknown>> = {}
+      const src: Partial<Record<DigestPartName | 'queues', unknown>> = h.queues ? { queues: true } : {}
       for (const p of ['agents', 'desks'] as const) if (wants(p)) src[p] = parts[p].read(body[p])
       if (channels && !roomsOff) src.rooms = roomsKnown ? rooms.read(body.rooms) : { late: true }
       for (const p of DIGEST_PARTS) parts[p].follow()

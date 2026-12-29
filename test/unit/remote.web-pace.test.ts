@@ -105,3 +105,22 @@ test('refused: everything holds, then goes one at a time until one passes; one w
   await clock.pass(PACE.holdMs * 2)
   assert.equal(b.sent.length, 11)
 })
+
+test('a house that queues: nothing is counted, only how many are on their way; a refusal brings the count back', async () => {
+  const clock = new Clock(), pace = new Pace('h', clock.deps)
+  let refuse = false, flying = 0, most = 0
+  const answers: (() => void)[] = []
+  const ask = (rank: Rank): void => { void pace.turn({ rank }).then(() => { most = Math.max(most, ++flying); answers.push(() => { flying--; pace.done(rank, refuse) }) }) }
+  const drain = async (): Promise<number> => { let n = 0; for (;;) { await clock.pass(0); const a = answers.shift(); if (!a) return n; a(); n++ } }
+  pace.queued(true)
+  for (let i = 0; i < 200; i++) ask(i % 2 ? 'rest' : 'screen')
+  assert.equal(await drain(), 200)
+  assert.ok(most <= PACE.queuedInFlight)
+  refuse = true
+  ask('screen')
+  await drain()
+  refuse = false
+  ask('rest')
+  await clock.pass(PACE.holdMs)
+  assert.equal(await drain(), 0, 'the minute is spent, and it counts again')
+})

@@ -4,6 +4,7 @@
 import { DIRECT_PAGE_MAX, DIRECT_TEXT_MAX } from '../../../../src/remote/direct.ts'
 import { lastAtOf, TALK_PAGE_MAX, type SoulNews, type TalkChannel, type TalkSaid, type TalkState } from '../../../../src/remote/afar/talk.ts'
 import type { OpName } from '../../../../src/remote/scopes.ts'
+import type { HouseDigest } from './digest.ts'
 import { Mirror, pages, Refused, type AfarWire, type AskBody, type DeviceFamily } from './kinds.ts'
 
 type Obj = Record<string, unknown>
@@ -16,7 +17,7 @@ const pick = (args: AskBody, ...keys: string[]): Obj => Object.fromEntries(keys.
 const without = (args: AskBody, ...keys: string[]): void => { if (keys.some((k) => args[k] !== undefined && args[k] !== false)) throw new Refused('not-implemented') }
 const pageLimit = (v: unknown, max: number): number => Math.min(typeof v === 'number' && v >= 1 ? Math.floor(v) : max, max)
 
-export function talkFamily(wire: AfarWire): DeviceFamily {
+export function talkFamily(wire: AfarWire, digest: HouseDigest): DeviceFamily {
   const { call, act } = wire
   const emit = (ext: string, name: string, payload: unknown): void => wire.emit({ t: 'ext-event', ext, name, payload })
 
@@ -40,6 +41,34 @@ export function talkFamily(wire: AfarWire): DeviceFamily {
   const manage = (op: OpName, ...keys: string[]) => async (args: AskBody): Promise<Obj> => {
     const r = await act(op, pick(args, 'channel', ...keys))
     return { ...r, channel: await again(args.channel) }
+  }
+
+  // ---- what is new in them, by the digest of the house
+  /** The view asked for the marks and the house was late with them: it is told when they come. */
+  let owedMarks = false
+  /** The channels whose asks were answered here, by a digest that has none; and those where a reaction or a poll came since, which the house answers. */
+  const quiet = new Set<string>(), moved = new Set<string>()
+  digest.onRooms(() => {
+    if (owedMarks) {
+      owedMarks = false
+      // Nothing of the channel changed: at this the view looks at the channels again, and asks for the marks.
+      const [any] = channels.at.values()
+      if (any) emit('channels', 'channel', { channel: any })
+    }
+    // What this view was told is no longer so, and nothing said it: it reads the channel again.
+    for (const channelId of quiet) if (!digest.quiet(channelId)) { quiet.delete(channelId); if (!moved.has(channelId)) { moved.add(channelId); emit('channels', 'stale', { channelId }) } }
+  })
+  const marks = async (): Promise<Obj> => {
+    let rooms: Awaited<ReturnType<HouseDigest['rooms']>>
+    try { rooms = await digest.rooms() } catch (e) { owedMarks = true; throw e }
+    if (!rooms) return call('channels.marks')
+    const open = [...(await channels.all()).values()].filter((c) => !c.closed)
+    return {
+      channels: open.map((c) => {
+        const r = rooms.get(c.id)
+        return { channel: c.id, name: c.name, seen: c.seenByUser, unread: r?.unread ?? 0, toMe: r?.toMe ?? 0, asks: r?.asks ?? 0, owed: r?.owed ?? 0, ...(r?.why ? { firstCall: { why: r.why, text: r.text ?? '' } } : {}) }
+      }),
+    }
   }
 
   // ---- what is said
@@ -115,9 +144,14 @@ export function talkFamily(wire: AfarWire): DeviceFamily {
         return page
       },
       'channels/members': (a) => call('talk.members', pick(a, 'channel', 'cursor', 'limit', 'query', 'desks', 'states', 'last')),
-      'channels/asks': (a) => call('talk.asks', pick(a, 'channel')),
-      // What waits for the person in every channel, counted by the house: one answer, whatever their number.
-      'channels/marks': () => call('channels.marks'),
+      'channels/asks': (a) => {
+        const channel = String(a.channel)
+        if (moved.has(channel) || !digest.quiet(channel)) return call('talk.asks', pick(a, 'channel'))
+        quiet.add(channel)
+        return Promise.resolve({ asks: [], polls: [] })
+      },
+      // What waits for the person in every channel, counted by the house: nothing is asked while its digest is here.
+      'channels/marks': marks,
       'channels/pins': (a) => call('talk.pins', pick(a, 'channel')),
       'channels/round': async (a) => { without(a, 'close'); return call('talk.round', pick(a, 'channel', 'seq', 'state', 'limit', 'cursor')) },
 
@@ -182,7 +216,10 @@ export function talkFamily(wire: AfarWire): DeviceFamily {
         if (view) emit('soul', 'chat.view', { chat, view })
       },
       'talk.channels.changed': (b) => { for (const c of b.channels as TalkChannel[]) { channels.set(c.id, c); emit('channels', 'channel', { channel: c }) } },
-      'talk.lines': (b) => { saying = saying.then(async () => { for (const s of b.said as TalkSaid[]) await say(s) }).catch((e) => console.error('talk.lines', e)) },
+      'talk.lines': (b) => {
+        for (const s of b.said as TalkSaid[]) if (s.what !== 'line') moved.add(s.channelId)
+        saying = saying.then(async () => { for (const s of b.said as TalkSaid[]) await say(s) }).catch((e) => console.error('talk.lines', e))
+      },
       'talk.state.changed': (b) => {
         const { seen = [], reads = [], doing = [], rounds = [], stale = [] } = b as Partial<TalkState>
         for (const s of seen) { const c = channels.at.get(s.channelId); if (c) channels.set(c.id, { ...c, seenByUser: s.seenByUser }); emit('channels', 'seen', s) }
@@ -192,6 +229,6 @@ export function talkFamily(wire: AfarWire): DeviceFamily {
         for (const channelId of stale) emit('channels', 'stale', { channelId })
       },
     },
-    lost: () => { behind = true; channels.lost() },
+    lost: () => { behind = true; channels.lost(); quiet.clear(); moved.clear() },
   }
 }

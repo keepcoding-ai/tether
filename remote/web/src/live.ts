@@ -25,7 +25,8 @@ const REQUEST_MS = 15_000
 /** What the house counts apart from the requests (src/remoted/house.ts): chunks of files and keys typed. They never wait here. */
 const APART: ReadonlySet<number> = new Set((['channels.file', 'channels.upload', 'peek.browser.part', 'peek.terminal.input'] as const).map((n) => opByName(n)!.code))
 /** Read before the rest of the screen: the way in, who needs the person, and what her acts stand on. */
-const FIRST: ReadonlySet<number> = new Set((['house.extensions', 'uv.ways', 'uv.challenge', 'session.info', 'session.visible', 'house.slots', 'house.asks', 'channels.marks'] as const).map((n) => opByName(n)!.code))
+const FIRST: ReadonlySet<number> = new Set((['house.extensions', 'uv.ways', 'uv.challenge', 'session.info', 'session.visible', 'digest.read', 'house.slots', 'house.asks', 'channels.marks'] as const).map((n) => opByName(n)!.code))
+const DIGEST = opByName('digest.read')!.code
 const utf8 = new TextDecoder('utf-8', { fatal: true })
 
 /** A JSON body from the house: an object at the root, or nothing. Hostile text all the way down. */
@@ -141,6 +142,7 @@ export class Live {
       o.sent?.()
       const r = await this.#ask(op, body, o)
       const over = r.status === RES_STATUS.limit && (r.body.error === undefined || r.body.error === 'slow-down')
+      if (op === DIGEST && r.status === RES_STATUS.ok) pace.queued(r.body.queues === true)
       pace.done(rank, over)
       if (!over || act) return r
     }

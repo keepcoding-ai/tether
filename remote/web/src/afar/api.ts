@@ -13,6 +13,7 @@ import { createManager, type Prover } from '../manage.ts'
 import { refusalWords } from '../manage-rules.ts'
 import type { Rank } from '../pace.ts'
 import { deviceApi, type DeviceOptions } from './device.ts'
+import { houseDigest } from './digest.ts'
 import { houseFamily } from './house.ts'
 import { itemsFamily } from './items.ts'
 import { Away, Refused, type AfarWire, type AskBody, type DeviceFamily } from './kinds.ts'
@@ -110,8 +111,9 @@ export function afarApi(o: AfarScreenOptions): AfarApi {
   }
 
   const device = deviceApi(o)
-  const house = houseFamily(wire, device.mute)
-  const families: DeviceFamily[] = [house, talkFamily(wire), itemsFamily(wire), notesFamily(wire)]
+  const digest = houseDigest(wire)
+  const house = houseFamily(wire, device.mute, digest)
+  const families: DeviceFamily[] = [house, talkFamily(wire, digest), itemsFamily(wire), notesFamily(wire)]
   const requests = Object.assign({}, ...families.map((f) => f.requests)) as NonNullable<DeviceFamily['requests']>
   const ext = Object.assign({}, ...families.map((f) => f.ext)) as NonNullable<DeviceFamily['ext']>
 
@@ -193,6 +195,8 @@ export function afarApi(o: AfarScreenOptions): AfarApi {
       if (state.connected) this.down('')
       session = s
       acts.attach(s)
+      // Before the lists: who needs the person, and what is new.
+      digest.up()
       say({ connected: true, pipe: o.houseName, pid: 1, version: '' })
       void deliver()
     },
@@ -201,13 +205,15 @@ export function afarApi(o: AfarScreenOptions): AfarApi {
       session = undefined
       reads.clear()
       acts.detach()
+      digest.down()
       for (const f of families) f.lost?.()
       if (state.connected) say({ connected: false, pipe: o.houseName, error: why || NO_DAEMON })
     },
     event(code, body) {
       news++
       const name = EVENT_NAMES.get(code)
-      if (name !== undefined) for (const f of families) f.events?.[name]?.(body)
+      if (name === 'digest.changed' || name === 'digest.rooms.changed') digest.event(body)
+      else if (name !== undefined) for (const f of families) f.events?.[name]?.(body)
     },
   }
 }

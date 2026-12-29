@@ -3,8 +3,10 @@
 // what changed; and a device that was away gives back its marks and gets what changed meanwhile. The portal's half is
 // src/remoted/afar/digest.ts; `DigestView` below is the device's, kept here so the rule of the marks is written once.
 //
-// Every shape is an allow list: ids, names, counts and times. No speech, no path, no member list.
+// Every shape is an allow list: ids, names, counts and times, and the first words of the one call a channel waits an answer to. No
+// other speech, no path, no member list.
 import { arr, ID_RE, int, iso, name64, opt, rec, said } from '../clean.ts'
+import { sanitizeDeclaredName } from '../content.ts'
 import type { SlotState } from '../../daemon/protocol.ts'
 import type { EvtLine, OpRule } from '../scopes.ts'
 
@@ -22,6 +24,8 @@ export const DIGEST_READS = { 'digest.read': { ext: 'channels', name: 'marks' } 
 
 /** The most of one part of an answer or an event, in characters of its JSON: the first screen on a poor network. The rest is asked for by `next`. */
 export const DIGEST_PAGE_CHARS = 16 * 1024
+/** The most of a call's first line: what a list shows of it. */
+export const DIGEST_CALL_MAX = 160
 
 // ---- the rows
 
@@ -40,7 +44,7 @@ export interface DigestAgent {
   code?: string
 }
 export interface DigestDesk { id: string; name: string; waiting?: number; error?: number; stopped?: number }
-export interface DigestRoom { id: string; name: string; unread?: number; toMe?: number; asks?: number; owed?: number; why?: string; broadcast?: true }
+export interface DigestRoom { id: string; name: string; unread?: number; toMe?: number; asks?: number; owed?: number; why?: string; text?: string; broadcast?: true }
 export interface DigestRows { agents: DigestAgent; desks: DigestDesk; rooms: DigestRoom }
 export type DigestPartName = keyof DigestRows
 export const DIGEST_PARTS = ['agents', 'desks', 'rooms'] as const satisfies readonly DigestPartName[]
@@ -72,8 +76,9 @@ export function digestRooms(marks: unknown): DigestRoom[] {
     const m = rec(v), id = m.channel
     const row = { unread: some(m.unread), toMe: some(m.toMe), asks: some(m.asks), owed: some(m.owed) }
     if (typeof id !== 'string' || !ID_RE.test(id) || Object.values(row).every((n) => n === undefined)) return []
-    const why = rec(m.firstCall).why
-    return [opt<DigestRoom>({ id, name: name64(m.name) }, { ...row, why: typeof why === 'string' && WHY_RE.test(why) ? why : undefined, broadcast: m.kind === 'broadcast' ? true : undefined })]
+    const { why, text } = rec(m.firstCall)
+    const call = typeof why === 'string' && WHY_RE.test(why) ? why : undefined
+    return [opt<DigestRoom>({ id, name: name64(m.name) }, { ...row, why: call, text: call && typeof text === 'string' ? sanitizeDeclaredName(text).slice(0, DIGEST_CALL_MAX) || undefined : undefined, broadcast: m.kind === 'broadcast' ? true : undefined })]
   })
 }
 /** A channel that calls the person, and not only has news. */
@@ -96,11 +101,12 @@ export interface DigestPage<T> {
 /** The part could not be read in time: the device keeps what it has. */
 export interface DigestLate { late: true }
 export interface DigestNews<T> { from: string; mark: string; rows: readonly T[]; gone: readonly string[]; totals: DigestTotals; more?: true }
-export type DigestAnswer = { readonly [K in DigestPartName]?: DigestPage<DigestRows[K]> | DigestLate }
+/** `queues`: the house takes the requests of a paired device in a line by what matters and refuses none for being too many; the device then holds none back (remote/web/src/pace.ts). */
+export type DigestAnswer = { readonly [K in DigestPartName]?: DigestPage<DigestRows[K]> | DigestLate } & { readonly queues?: true }
 export type DigestEvent = { readonly [K in DigestPartName]?: DigestNews<DigestRows[K]> }
 
 export const DIGEST_RESULTS = {
-  'digest.read': (s: DigestAnswer) => opt<{ -readonly [K in DigestPartName]?: DigestAnswer[K] }>({}, { agents: s.agents, desks: s.desks, rooms: s.rooms }),
+  'digest.read': (s: DigestAnswer) => opt<{ -readonly [K in keyof DigestAnswer]?: DigestAnswer[K] }>({}, { agents: s.agents, desks: s.desks, rooms: s.rooms, queues: s.queues }),
 } as const
 export const DIGEST_EVENTS = {
   'digest.changed': (s: DigestEvent) => opt<{ agents?: DigestEvent['agents']; desks?: DigestEvent['desks'] }>({}, { agents: s.agents, desks: s.desks }),
