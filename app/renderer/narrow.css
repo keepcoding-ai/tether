@@ -210,4 +210,5 @@ body.nw #dock .dv-view::before { display: none; }
 body.nw .desk-set > .desk-layer.popup { inset: 0; border: 0; border-radius: 0; box-shadow: none; }
 body.nw .popup-back { min-height: 44px; padding: 0 14px; font-size: 14px; }
 body.nw .ask-card { left: 8px; right: 8px; bottom: calc(var(--nw-bars) + 8px); width: auto; }
-body.nw.dwr-open .ask-card { visibility: hidden; }
+/* Behind an open drawer, but for the answer to what the person just did there: that one comes over it. */
+body.nw.dwr-open .ask-card:not(.ask-front) { visibility: hidden; }

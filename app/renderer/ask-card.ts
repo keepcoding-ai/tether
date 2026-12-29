@@ -65,6 +65,8 @@ export function createAskCarousel(): AskCarousel {
   let state: AskState = emptyAskState()
   const picks = new Map<string, Pick>()
   const arrived = new Map<string, number>()
+  /** The items added with `front`: their card stands over an open drawer of the phone (narrow.css), which hides the others. */
+  const fronts = new Set<string>()
   const listeners = new Set<(answer: AskAnswer) => void>()
   let openAgent: ((slotId: string) => void) | undefined
   let linkify: ((text: string) => Node) | undefined
@@ -89,7 +91,7 @@ export function createAskCarousel(): AskCarousel {
 
   const emit = (answer: AskAnswer): void => { for (const l of [...listeners]) l(answer) }
 
-  const forget = (id: string): void => { picks.delete(id); arrived.delete(id) }
+  const forget = (id: string): void => { picks.delete(id); arrived.delete(id); fronts.delete(id) }
 
   /** The box closes when what came into view has nothing to expand. */
   const keepExpanded = (): void => { const v = visibleEntry(state); if (!v || !canExpand(v.item)) expanded = false }
@@ -444,6 +446,7 @@ export function createAskCarousel(): AskCarousel {
     const agent = v.item.agent
     box.style.setProperty('--ask-hue', agent ? String(agent.identity.hue ?? hueOf(agent.identity.seed)) : '')
     if (!agent) box.classList.add('ask-own')
+    if (fronts.has(v.item.id)) box.classList.add('ask-front')
     h.replaceChildren(box)
     if (!h.isConnected) document.body.append(h)
     paintClock()
@@ -460,6 +463,7 @@ export function createAskCarousel(): AskCarousel {
       change(() => {
         if (!arrived.has(item.id)) arrived.set(item.id, performance.now())
         picks.delete(item.id)
+        if (o?.front) fronts.add(item.id)
         state = addItem(state, item, { front: o?.front === true && !writing() })
       })
       return { dismiss: () => api.remove(item.id) }

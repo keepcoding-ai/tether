@@ -130,6 +130,21 @@ test('front takes no card the person writes in: a focused field, or a draft left
   assert.equal(must('.ask-reply textarea').value, 'rascunho')
 })
 
+test('the card of a front answer is marked, alone in the carousel or over another; the one that comes back is not', () => {
+  const marked = (): boolean => must('.ask-card').classList.contains('ask-front')
+  carousel.add(refusal, { front: true })
+  assert.equal(marked(), true)
+  carousel.remove('r1')
+  carousel.add(refusal)
+  assert.equal(marked(), false, 'the mark went with the answer')
+  carousel.remove('r1')
+  carousel.add(q('q1'))
+  carousel.add(refusal, { front: true })
+  assert.equal(marked(), true)
+  must('.ask-close').click()
+  assert.equal(marked(), false)
+})
+
 test('a toast says `front` to the card', async () => {
   const { showToast, toastSnapshot } = await loadView<typeof import('../../app/renderer/toast.ts')>('app/renderer/toast.ts')
   const first = showToast({ text: 'um' })

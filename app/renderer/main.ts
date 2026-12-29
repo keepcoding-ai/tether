@@ -280,7 +280,7 @@ const afar = device ? new AfarScreen({
   wide: () => window.innerWidth >= WIDE_PX,
 }) : undefined
 /** The acts on the PC's desks, asked of it; undefined on the PC. */
-const pc = afar && new PcActs({ ask: body => window.tether.request(body), tell: text => showToast({ text }).dismiss })
+const pc = afar && new PcActs({ ask: body => window.tether.request(body), tell: (text, front) => showToast({ text, ...(front ? { front } : {}) }).dismiss })
 /** The agent door's renderer side (app/renderer/door/host.ts): main.ts only hands it its seams. */
 const door = new DoorHost({
   desksElsewhere: afar !== undefined,
