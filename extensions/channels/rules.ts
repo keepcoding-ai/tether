@@ -67,6 +67,11 @@ export interface Channel {
   nameBy?: NameBy
   createdAt: string
   createdBy: Who
+  /**
+   * When its last message or poll was said (store.ts keeps it as lines are written; no line of any other kind moves it). Absent: none
+   * yet, or a channel from before this was written whose record nobody read since (`fillLast`).
+   */
+  lastAt?: string
   /** Closed: nobody speaks; the history stays readable and its owner may reopen it (a desk channel only follows its desk). */
   closed?: { at: string; by: Who }
   /** Quiet: the whole channel is muted, only the person speaks; members still hear. Absent: no. Taking it away removes the field. */

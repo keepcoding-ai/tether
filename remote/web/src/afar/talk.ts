@@ -2,7 +2,7 @@
 // they ask tetherd on the PC, and get it in the same shapes; the list of channels is held and kept by the events, so a view that
 // asks for it again costs the network nothing.
 import { DIRECT_PAGE_MAX, DIRECT_TEXT_MAX } from '../../../../src/remote/direct.ts'
-import { TALK_PAGE_MAX, type SoulNews, type TalkChannel, type TalkMark, type TalkSaid, type TalkState } from '../../../../src/remote/afar/talk.ts'
+import { lastAtOf, TALK_PAGE_MAX, type SoulNews, type TalkChannel, type TalkMark, type TalkSaid, type TalkState } from '../../../../src/remote/afar/talk.ts'
 import type { OpName } from '../../../../src/remote/scopes.ts'
 import { Mirror, pages, Refused, type AfarWire, type AskBody, type DeviceFamily } from './kinds.ts'
 
@@ -68,6 +68,8 @@ export function talkFamily(wire: AfarWire): DeviceFamily {
   let saying: Promise<void> = Promise.resolve()
   const say = async (s: TalkSaid): Promise<void> => {
     let line = s.line
+    const row = channels.at.get(s.channelId), lastAt = row && lastAtOf(line, row.lastAt)
+    if (row && lastAt) channels.set(row.id, { ...row, lastAt })
     if (s.brief && drawn.has(s.channelId)) {
       // The house had let go of this channel (it came back meanwhile): the page says the line whole, and takes the channel again.
       const page = await call('talk.page', { channel: s.channelId, limit: 20 }).catch(() => undefined)

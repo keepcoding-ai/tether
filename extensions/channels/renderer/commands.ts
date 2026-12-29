@@ -4,6 +4,7 @@
 // Every act is a request of the moderator to tetherd (`join`, `remove`...); a refusal comes back as a dialog in plain words.
 import type { ContextMenuRow, Disposable, PickItem, PickPageQuery, PickSpec, TetherUi } from '../../../app/renderer/ext-api.ts'
 import type { ChannelSummary, MemberInfo, MembersPageAnswer } from '../daemon/requests.ts'
+import type { LineEvent } from '../daemon/fanout.ts'
 import type { MemberFacts } from '../daemon/members-page.ts'
 import { affects, doneText, failureText, OWNER_BLOCKS_REMOVE, removeBatchDialog, undoPlan, type BatchAct, type BatchFailure } from './batch-rules.ts'
 import { MEMBER_IN_PLACE, memberSurface } from './member-menu.ts'
@@ -90,6 +91,11 @@ export function createDirectory(ui: TetherUi): Directory {
     if (timer) return
     timer = setTimeout(() => { timer = undefined; void refresh().catch(() => {}) }, REFRESH_DELAY_MS)
   }
+  /** A message moves its channel's `lastAt` here, for a line asks for no refresh. */
+  const heard = ({ channelId, line }: LineEvent): void => {
+    if (line.kind !== 'message' && line.kind !== 'poll') return
+    held = held.map(c => (c.id === channelId && c.lastAt !== undefined && line.at > c.lastAt ? { ...c, lastAt: line.at } : c))
+  }
   // The first read may come before tetherd is connected (tried again by itself until it answers) or before it answers extension
   // requests (tried again a few times, then the next channel event does it).
   const retry = ui.daemon.retrier(() => first(START_RETRIES))
@@ -107,6 +113,7 @@ export function createDirectory(ui: TetherUi): Directory {
     memberIds: () => ids,
     disposables: [
       ui.daemon.onEvent('channel', soon),
+      ui.daemon.onEvent<LineEvent>('line', heard),
       { dispose: () => { retry.dispose(); if (timer) { clearTimeout(timer); timer = undefined } if (startTimer) { clearTimeout(startTimer); startTimer = undefined } } },
     ],
   }

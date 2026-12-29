@@ -54,6 +54,7 @@ describe('the family house of the screen afar', () => {
       ...['slots', 'desks', 'names', 'objects', 'pause', 'habits', 'extensions', 'profiles'].map((n, i) => [0x0900 + i, `house.${n}`, 'regency:read', 'unlocked', false, false]),
       [0x0908, 'house.asks', 'attention', 'unlocked', false, false],
       [0x0909, 'house.procs', 'manage:procs', 'unlocked', false, false],
+      [0x090a, 'house.labels', 'regency:read', 'unlocked', false, false],
       [0x0910, 'house.seen', 'attention', 'unlocked', false, true],
       [0x0911, 'house.unseen', 'attention', 'unlocked', true, true],
       [0x0912, 'house.ask-answer', 'attention', 'unlocked', true, true],
