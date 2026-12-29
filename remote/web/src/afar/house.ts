@@ -3,6 +3,7 @@
 // here, read whole once a session and kept by the events; so a renderer that redraws costs the phone's network nothing.
 import type { AttentionState } from '../../../../app/shared/os-notify.ts'
 import { AttentionHistory } from '../../../../app/shared/os-notify.ts'
+import { slotLabel } from '../../../../app/shared/tray.ts'
 import type { TetherApi } from '../../../../app/shared/api.ts'
 import type { DeskMap, SlotState } from '../../../../src/daemon/protocol.ts'
 import type { PauseBatch } from '../../../../src/daemon/pause.ts'
@@ -37,7 +38,7 @@ export function houseFamily(wire: AfarWire, mute: BellMute): DeviceFamily<HouseA
     if (now === undefined || slot === undefined) return bell.settle(slotId, undefined)
     if (now === was?.attention) return false
     // It waits since its turn ended, when the house says so: a screen opened later does not call it news of now.
-    bell.add({ slotId, label: slot.name ?? slot.title ?? slot.kind, kind: now }, Date.parse(slot.idleSince ?? '') || Date.now())
+    bell.add({ slotId, label: slotLabel(asState(slot)), kind: now }, Date.parse(slot.idleSince ?? '') || Date.now())
     return true
   }
 
