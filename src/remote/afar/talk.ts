@@ -142,6 +142,12 @@ function placeOf(c: Obj, members: Obj): Obj | undefined {
   return members.user ? undefined : { state: 'out' }
 }
 
+/** The time of a line that is a message or a poll, when it is after `was`: what a channel's `lastAt` goes to. */
+export function lastAtOf(line: unknown, was: unknown): string | undefined {
+  const l = rec(line), at = l.kind === 'message' || l.kind === 'poll' ? iso(l.at) : undefined
+  return at !== undefined && (typeof was !== 'string' || at > was) ? at : undefined
+}
+
 /** From a summary (`members` a count) or from the record an event carries (`members` a map). */
 export function talkChannel(v: unknown, home: Home, memberIds?: readonly string[]): TalkChannel | undefined {
   const c = rec(v), id = idOf(c.id)
@@ -150,7 +156,7 @@ export function talkChannel(v: unknown, home: Home, memberIds?: readonly string[
   const endedAt = iso(ended.at), quietSince = iso(quiet.since), reservedSince = iso(reserved.since), ownerId = idOf(owner.id)
   const record = c.members && typeof c.members === 'object' ? rec(c.members) : undefined
   // The count and the ids are of the agents, as the summary's: the person's place goes apart (`person`).
-  const ids = memberIds ? [...memberIds] : record ? Object.keys(record).flatMap((x) => (x === 'user' ? [] : idOf(x) ?? [])) : undefined
+  const ids = memberIds ? [...memberIds] : record ? Object.keys(record).flatMap((x) => (x === 'user' ? [] : idOf(x) ?? [])) : Array.isArray(c.memberIds) ? idsOf(c.memberIds) : undefined
   return opt<TalkChannel>({
     id, name: name64(c.name), title: label(c.title, 256, home),
     owner: owner.kind === 'agent' && ownerId ? { kind: 'agent', id: ownerId, name: name64(owner.name), ...declaredType(owner.type) } : { kind: 'user' },
@@ -160,7 +166,7 @@ export function talkChannel(v: unknown, home: Home, memberIds?: readonly string[
     ownerEnded: endedAt ? { at: endedAt, name: name64(ended.name), why: word(ended.why) ?? 'left' } : undefined,
     closed: c.closed ? stamp(c.closed) : undefined,
     quiet: quietSince ? { since: quietSince, by: idOf(quiet.by) ?? 'user' } : undefined,
-    starred: yes(c.starred),
+    starred: yes(c.starred), lastAt: iso(c.lastAt),
     reserved: reservedSince ? { since: reservedSince, heard: idsOf(reserved.heard) } : undefined,
     audRev: int(c.audRev, 1), kind: c.kind === 'broadcast' ? 'broadcast' : undefined,
     person: personState(record ? placeOf(c, record) : c.person),

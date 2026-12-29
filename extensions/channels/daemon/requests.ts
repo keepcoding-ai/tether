@@ -52,10 +52,12 @@ export interface ChannelSummary {
   quiet?: Channel['quiet']
   /** How many agents are in it (the person is not counted). */
   members: number
-  /** Who they are. Never set by the daemon: a screen afar gets them with the list, not channel by channel. */
+  /** Who they are (slot ids), of an open channel: with the list, so no screen asks channel by channel. */
   memberIds?: string[]
   seenByUser: number
   createdAt: string
+  /** When its last message was said; before the first one, when it was made. Absent: the daemon does not say. */
+  lastAt?: string
   /** The channel belongs to a record of another extension (an effort). Never set by the daemon: the renderer marks it (renderer/embed.ts). */
   linked?: true
   /** The person's star (a favourite). Absent: none. */
@@ -129,7 +131,7 @@ export function summaryOf(ch: Channel, ownerType?: (id: string) => Identity['typ
     ...(ch.audRev ? { audRev: ch.audRev } : {}),
     ...(ch.kind === 'broadcast' ? { kind: 'broadcast' as const } : {}),
     ...(person ? { person } : {}),
-    members: agentsOf(ch).length, seenByUser: ch.seenByUser, createdAt: ch.createdAt,
+    members: agentsOf(ch).length, ...(ch.closed ? {} : { memberIds: agentsOf(ch) }), seenByUser: ch.seenByUser, createdAt: ch.createdAt, lastAt: ch.lastAt ?? ch.createdAt,
   }
 }
 
@@ -333,9 +335,10 @@ export function registerChannelRequests(
   }
 
   const handlers: Array<[string, (c: Channels, a: Record<string, unknown>, ctx: ExtRequestContext) => unknown | Promise<unknown>]> = [
-    ['list', (c, a) => ({
-      channels: c.store.channels().filter((ch) => a.closed === true || !ch.closed).map(summary), moderator: { name: c.nameOf(USER) },
-    })],
+    ['list', async (c, a) => {
+      await c.store.fillLast()
+      return { channels: c.store.channels().filter((ch) => a.closed === true || !ch.closed).map(summary), moderator: { name: c.nameOf(USER) } }
+    }],
 
     // `agents: true`: without the person, in the list, the pages and their total.
     ['members', (c, a) => {

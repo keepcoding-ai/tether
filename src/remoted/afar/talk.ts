@@ -5,7 +5,7 @@
 import { DIRECT_EVENT, DIRECT_TEXT_MAX } from '../../remote/direct.ts'
 import type { AfarOp } from '../../remote/afar/index.ts'
 import { PAGE_CHARS } from '../../remote/afar/kinds.ts'
-import { controlAllowed, isCall, isCursor, roundCounts, soulLine, soulView, type SoulLineBody, type SoulNews, TALK_EVT, TALK_PAGE_MAX, TALK_WRITES, talkAsks, talkChannel, talkLine, talkPoll, type TalkChannel, type TalkMark, type TalkSaid, type TalkState } from '../../remote/afar/talk.ts'
+import { controlAllowed, isCall, isCursor, lastAtOf, roundCounts, soulLine, soulView, type SoulLineBody, type SoulNews, TALK_EVT, TALK_PAGE_MAX, TALK_WRITES, talkAsks, talkChannel, talkLine, talkPoll, type TalkChannel, type TalkMark, type TalkSaid, type TalkState } from '../../remote/afar/talk.ts'
 import { arr, int, iso, label, multiline, name64, rec } from '../../remote/clean.ts'
 import { RES_STATUS } from '../../remote/index.ts'
 import { isTalkRefusal, SAY_TEXT_MAX, TALK_REFUSALS } from '../../remote/talk.ts'
@@ -70,6 +70,8 @@ export function talkFamily(h: AfarHouse): AfarFamily {
   let ahead: Map<string, TalkChannel> | undefined
   let flight: Promise<void> | undefined
   const rows = new Changes<TalkChannel>()
+  /** An event's record may not say when the channel was last used (its first message is yet to come, or was not looked for): what the list said stays. */
+  const dated = (row: TalkChannel, was: TalkChannel | undefined): TalkChannel => (row.lastAt === undefined && was?.lastAt !== undefined ? { ...row, lastAt: was.lastAt } : row)
   const readChannels = (): Promise<void> => {
     if (flight) return flight
     ahead = new Map()
@@ -80,7 +82,7 @@ export function talkFamily(h: AfarHouse): AfarFamily {
       const marks = await h.reads!.read('channels.marks', {}).catch(() => undefined)
       const ids = new Map(arr(rec(marks).channels, 4096).map((m) => [rec(m).channel, arr(rec(m).members, 1024).filter(isId)]))
       channels = new Map(arr(list, 4096).flatMap((c) => { const row = talkChannel(c, h.home, ids.get(rec(c).id)); return row ? [[row.id, row] as const] : [] }))
-      for (const [id, row] of ahead!) channels.set(id, row)
+      for (const [id, row] of ahead!) channels.set(id, dated(row, channels.get(id)))
     })().finally(() => { flight = undefined; ahead = undefined }))
   }
 
@@ -236,7 +238,7 @@ export function talkFamily(h: AfarHouse): AfarFamily {
       if (!row) return
       ahead?.set(row.id, row)
       if (!channels) return
-      channels.set(row.id, row)
+      channels.set(row.id, dated(row, channels.get(row.id)))
       rows.mark(row.id)
       return
     }
@@ -249,6 +251,11 @@ export function talkFamily(h: AfarHouse): AfarFamily {
       if (row) channels!.set(id, { ...row, seenByUser: at })
       if (heard) seen.set(id, at)
       return
+    }
+    if (name === 'line') {
+      // Kept for who reads the list next; who has it moves its own by the line (remote/web/src/afar/talk.ts).
+      const row = channels?.get(id), lastAt = row && lastAtOf(p.line, row.lastAt)
+      if (row && lastAt) channels!.set(id, { ...row, lastAt })
     }
     if (!heard) return
     switch (name) {

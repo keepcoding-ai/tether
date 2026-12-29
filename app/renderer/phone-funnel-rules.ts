@@ -16,6 +16,9 @@ export const SEARCH_MAX = 8
 /** The facet and the option every set has: what sleeps is shown only when asked for by them. */
 export const STATE = 'state'
 export const ASLEEP = 'sleep'
+/** The person chose these by hand: a favourite is under "Favoritas" even while it sleeps. */
+const STAR = 'star'
+const showsAsleep = (state: string | undefined): boolean => state === ASLEEP || state === STAR
 
 export interface FunnelItem {
   /** Unique in its set. */
@@ -79,7 +82,7 @@ const wears = (x: FunnelItem, facet: string, option: string): boolean => x.tags[
 /** What a cut holds: every cut answered, and the sleeping ones only when the cut asks for them. */
 export function cutItems<T extends FunnelItem>(items: readonly T[], cuts: Cuts): T[] {
   const asked = Object.entries(cuts)
-  return items.filter(x => (!x.asleep || cuts[STATE] === ASLEEP) && asked.every(([f, o]) => wears(x, f, o)))
+  return items.filter(x => (!x.asleep || showsAsleep(cuts[STATE])) && asked.every(([f, o]) => wears(x, f, o)))
 }
 
 /** The cuts whose block still exists (a label may be gone). */
@@ -100,7 +103,7 @@ function blocksOf(items: readonly FunnelItem[], facet: FunnelFacet, cuts: Cuts, 
   for (const x of items) {
     if (!others.every(([f, o]) => wears(x, f, o))) continue
     for (const o of x.tags[facet.id] ?? []) {
-      if (x.asleep && (facet.id === STATE ? o : cuts[STATE]) !== ASLEEP) continue
+      if (x.asleep && !showsAsleep(facet.id === STATE ? o : cuts[STATE])) continue
       counts.set(o, (counts.get(o) ?? 0) + 1)
     }
   }
@@ -211,6 +214,8 @@ export interface ChannelFacts {
   call?: string
   starred: boolean
   labels: readonly string[]
+  /** When its last message was said, epoch ms; absent: not known, and then it never sleeps. */
+  at?: number
 }
 
 export interface ChatItem extends FunnelItem { kind: 'agent' | 'channel'; ref: string; starred?: boolean }
@@ -221,14 +226,17 @@ export function chatFacets(labels: readonly FunnelLabel[]): FunnelFacet[] {
   return [
     { id: STATE, title: 'Estado', options: [
       { id: 'ask', label: 'Esperam você', hot: true }, { id: 'news', label: 'Com novidade' }, { id: 'work', label: 'Trabalhando' },
-      { id: 'star', label: 'Favoritas' }, { id: 'idle', label: 'Paradas' }, { id: ASLEEP, label: 'Dormindo' },
+      { id: STAR, label: 'Favoritas' }, { id: 'idle', label: 'Paradas' }, { id: ASLEEP, label: 'Dormindo' },
     ] },
     { id: 'label', title: 'Assunto', options: labels.map(l => ({ id: l.id, label: l.name, color: l.color })) },
     { id: 'when', title: 'Quando', later: true, whole: true, options: [{ id: 'day', label: 'Hoje' }, { id: 'week', label: 'Nesta semana' }, { id: 'old', label: 'Antes' }] },
   ]
 }
 
+/** A channel with nothing for the person and no message for this long sleeps. */
 const WEEK_MS = 7 * 86_400_000
+/** How many labels a channel's line names: it wears those of everybody in it, and the time must still fit. */
+const CHANNEL_LABELS_SHOWN = 2
 const whenOf = (at: number, now: number): string => (at >= new Date(now).setHours(0, 0, 0, 0) ? 'day' : now - at < WEEK_MS ? 'week' : 'old')
 
 /** `visited`: the panes this device was in, most recent first. */
@@ -254,14 +262,17 @@ export function chatItems(agents: readonly AgentFacts[], channels: readonly Chan
   }
   const ofChannel = (c: ChannelFacts): ChatItem => {
     const waiting = c.calls > 0, news = !waiting && c.unread > 0
+    const at = c.at || undefined
+    const asleep = !waiting && !news && at !== undefined && now - at >= WEEK_MS
     const visit = seen.get(c.paneId)
     const worn = known(c.labels)
     const unread = c.unread > 0 ? `${c.unread} ${c.unread === 1 ? 'mensagem nova' : 'mensagens novas'}` : undefined
     return {
-      id: `channel:${c.id}`, kind: 'channel', ref: c.id, name: c.name, sub: line([c.call ?? unread ?? 'canal'], worn, undefined), count: waiting ? c.calls : c.unread,
+      id: `channel:${c.id}`, kind: 'channel', ref: c.id, name: c.name, sub: line([c.call ?? unread ?? 'canal'], worn.slice(0, CHANNEL_LABELS_SHOWN), at), count: waiting ? c.calls : c.unread,
       ...(waiting ? { waiting } : {}), ...(news ? { news } : {}), ...(c.starred ? { starred: true } : {}),
-      ...(!waiting && !news && visit === undefined ? { quiet: true } : {}), ...(visit !== undefined ? { visit } : {}),
-      tags: { [STATE]: [waiting ? 'ask' : news ? 'news' : 'idle', ...(c.starred ? ['star'] : [])], label: worn, when: [] },
+      ...(asleep ? { asleep } : {}), ...(!waiting && !news && visit === undefined && at === undefined ? { quiet: true } : {}),
+      ...(visit !== undefined ? { visit } : {}), ...(at !== undefined ? { at } : {}),
+      tags: { [STATE]: [waiting ? 'ask' : news ? 'news' : asleep ? ASLEEP : 'idle', ...(c.starred ? [STAR] : [])], label: worn, when: at === undefined ? [] : [whenOf(at, now)] },
     }
   }
   return sortItems([...channels.map(ofChannel), ...agents.map(ofAgent)])
