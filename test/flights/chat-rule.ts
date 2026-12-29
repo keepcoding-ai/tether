@@ -22,10 +22,11 @@
 // sight and how it was shown, closes it after 2 s and ends.
 // `--soul-up` is the program that brings the soul up. It prints one JSON object per line: {soul:{id,name},files}, then, after "go" on
 // its stdin, {ready}, {left}, {stall} and {why}; it ends the soul and leaves when its stdin closes.
-// `--from` is the prepared folder the soul comes from, handed to that program. With neither option it is the one of
-// chat-talk-158/scenario/prepared; with `--soul-up` alone, none is handed over.
+// `--from` is the prepared folder the soul comes from, handed to that program. With none of `--from`, `--soul-up` and `--sould` it is
+// chat-talk-158/scenario/prepared-067adfa; with `--soul-up` or `--sould` and no `--from`, none is handed over. // secret-guard:allow (a folder path)
 // `--sould` is the worktree of the sould that runs, handed to that program too; without it, the program's own. A prepared folder only
-// serves the version of the sould it was prepared with.
+// serves the version of the sould it was prepared with: the default one, the sould at 067adfa.
+// The test soul of `--hidden`, with no model, is test/flights/fake-soul-up.mjs, given by `--soul-up`.
 // `--max-calls` is how many calls to the model the soul may make: a whole number above zero. Without it, 200 in the window of the
 // person, and 80 with `--hidden` or `--off-screen` and a `--soul-up`; with one of those two and the real soul it has to be given.
 //
@@ -70,7 +71,7 @@ const { values: args } = parseArgs({
 const real = args.show && !args['made-up']
 const soulArg = real ? args['soul-up'] ?? 'C:/atrium/.tmp/chat-talk-158/show-soul.mjs' : args.soul ?? (args.show ? 'C:/atrium/.tmp/wt/sould-chat-rule/tests/agents/made-up-soul.mjs' : undefined)
 /** The prepared folder the soul comes from. A program given by `--soul-up` may not know the option: it only gets one that was asked for. */
-const soulFrom = args.from ?? (real && args['soul-up'] === undefined ? 'C:/atrium/.tmp/chat-talk-158/scenario/prepared' : undefined)
+const soulFrom = args.from ?? (real && args['soul-up'] === undefined && args.sould === undefined ? 'C:/atrium/.tmp/chat-talk-158/scenario/prepared-067adfa' : undefined) // secret-guard:allow (a folder path)
 if (!soulArg || ((args.from ?? args.sould ?? args['max-calls']) !== undefined && !real) || !/^0*[1-9]\d*$/.test(args['max-calls'] ?? '80') || (args['off-screen'] && (!real || args.hidden)) || ((args.hidden || args['made-up']) && !args.show) || (real ? args.soul : args['soul-up']) !== undefined) {
   console.error('usage: node test/flights/chat-rule.ts --soul <made-up-soul.mjs> [--out <folder>] [--no-build]\n       node test/flights/chat-rule.ts --show [--hidden | --off-screen] [--soul-up <show-soul.mjs>] [--from <prepared folder>] [--sould <worktree>] [--max-calls <n>] [--out <folder>]\n       node test/flights/chat-rule.ts --show --made-up [--hidden] [--soul <made-up-soul.mjs>] [--out <folder>]')
   process.exit(2)
