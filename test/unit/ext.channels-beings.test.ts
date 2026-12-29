@@ -9,6 +9,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { DisposableStore } from '../../app/shared/vscode-lifecycle.ts'
 import { activate, channelsReady } from '../../extensions/channels/daemon.ts'
 import { BEING_CHANNEL_VERBS, CHANNEL_VERBS } from '../../extensions/channels/daemon/verbs.ts'
+import { pinsVerb, pinVerb, unpinVerb } from '../../extensions/channels/daemon/verbs/pins.ts'
 import type { Channels } from '../../extensions/channels/daemon/fanout.ts'
 import { isMember, USER } from '../../extensions/channels/rules.ts'
 import { wire } from '../../extensions/for-agents/daemon.ts'
@@ -182,7 +183,7 @@ describe('channels: beings as members', () => {
     assert.equal(await refused(caio, 'edit', { canal: 'noite', seq: s2, text: 'x' }), 'muted')
     await does(caio, 'leave', { canal: 'noite' })
     // Out of it, the room is not there: as one nobody has.
-    for (const verb of BEING_CHANNEL_VERBS.filter((v) => v.beings === true)) {
+    for (const verb of [...BEING_CHANNEL_VERBS, pinVerb, unpinVerb, pinsVerb].filter((v) => v.beings === true)) {
       const said = async (canal: string): Promise<string> => JSON.stringify(await run(caio, `channels.${verb.name}`, { canal, ...(verb.name === 'pins' || verb.name === 'doing' ? {} : { seq: s2 }), ...(verb.name === 'edit' || verb.name === 'doing' ? { text: 'x' } : {}), ...(verb.name === 'delete' ? { confirm: true } : {}) })).replaceAll(canal, 'X')
       assert.equal(await said('noite'), await said('inexistente'), verb.name)
       assert.equal(await said(channel.id), await said('c_zzzzzzz'), verb.name)
@@ -371,8 +372,8 @@ describe('channels: beings as members', () => {
 
   test('what a being does to a room is told as an effect on the house', () => {
     const effect = (v: string): string | undefined => door.functions.get(`channels.${v}`)!.houseEffect
-    for (const v of ['create', 'join', 'give', 'remove', 'mute', 'unmute', 'quiet', 'close', 'reopen', 'rename', 'say', 'poll', 'poll-close', 'round']) assert.ok(effect(v), v)
-    for (const v of ['list', 'members', 'read', 'leave', 'react', 'vote']) assert.equal(effect(v), undefined, v)
+    for (const v of ['create', 'join', 'give', 'remove', 'mute', 'unmute', 'quiet', 'close', 'reopen', 'rename', 'say', 'poll', 'poll-close', 'pin', 'unpin', 'round']) assert.ok(effect(v), v)
+    for (const v of ['list', 'members', 'read', 'leave', 'react', 'vote', 'pins']) assert.equal(effect(v), undefined, v)
   })
 
   test('a total being reaches every channel and moderates one of the person in its own name', async () => {

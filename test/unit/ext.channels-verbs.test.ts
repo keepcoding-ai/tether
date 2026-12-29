@@ -116,7 +116,7 @@ describe('channels verbs (H3a: list, create, members, read, close, reopen)', () 
     B = await running('fora-bravo')
     C = await running('fora-bravo')
     D = await running('fora-delta')
-    const names = ['list', 'create', 'members', 'read', 'close', 'reopen', 'join', 'leave', 'remove', 'mute', 'unmute', 'quiet', 'say', 'react', 'poll', 'vote', 'poll-close', 'rename', 'give', 'round', 'attachment', 'props']
+    const names = ['list', 'create', 'members', 'read', 'close', 'reopen', 'join', 'leave', 'remove', 'mute', 'unmute', 'quiet', 'say', 'react', 'poll', 'vote', 'poll-close', 'pin', 'unpin', 'pins', 'rename', 'give', 'round', 'attachment', 'props']
     assert.deepEqual(CHANNEL_VERBS.map((v) => v.name), names)
     for (const exit of ['mcp', 'cli'] as const) {
       assert.deepEqual(door.verbs.list(exit).filter((v) => v.verb.ns === 'channels').map((v) => v.verb.name), names, exit)
@@ -462,6 +462,21 @@ describe('channels verbs (H3a: list, create, members, read, close, reopen)', () 
       assert.equal((await call(E, 'leave', { canal: id })).isError, undefined)
       assert.equal(data(await call(G, 'members', { canal: id })).owner.kind, 'user')
       assert.equal(codeOf(await call(E, 'join', { canal: id, agent: F })), 'not-owner', 'the one that left no longer owns')
+    })
+
+    test('pin, unpin, pins: a pane that owns the channel pins and unpins any speech, by both exits; a member only pins its own', async () => {
+      const id = data(await call(E, 'create', { name: 'fixa', members: [F] })).channel.id
+      const its = data(await call(F, 'say', { canal: id, text: 'da fala' })).seq as number
+      const hers = data(await call(E, 'say', { canal: id, text: 'da dona' })).seq as number
+      assert.equal(codeOf(await call(F, 'pin', { canal: id, seq: hers })), 'not-owner')
+      assert.equal((await call(F, 'pin', { canal: id, seq: its })).isError, undefined)
+      assert.equal(codeOf(await call(F, 'unpin', { canal: id, seq: its })), 'not-owner')
+      assert.equal((await call(E, 'unpin', { canal: id, seq: its })).isError, undefined)
+      const typed = await cli(E, 'pin', { canal: 'fixa', seq: String(its) })
+      assert.equal(typed.isError, undefined, typed.text)
+      assert.deepEqual(data(await call(F, 'pins', { canal: id })).pins.map((p: { seq: number }) => p.seq), [its])
+      assert.equal((await cli(E, 'unpin', { canal: 'fixa', seq: String(its) })).isError, undefined)
+      assert.deepEqual(data(await cli(E, 'pins', { canal: 'fixa' })).pins, [])
     })
 
     test('remove: the owner takes one out; the removed one cannot come back alone (removed, C18) and the owner joins it again', async () => {
