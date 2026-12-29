@@ -204,7 +204,7 @@ const recOf = (v: unknown): Record<string, unknown> => (v && typeof v === 'objec
 const SHOT_STATUS: Readonly<Record<ShotCode, ResStatus>> = {
   'no-app': RES_STATUS.noApp, 'unknown-desk': RES_STATUS.notFound, 'unknown-pane': RES_STATUS.notFound, 'unknown-shot': RES_STATUS.notFound,
   'busy': RES_STATUS.limit, 'slow-down': RES_STATUS.limit, 'no-scope': RES_STATUS.noScope,
-  'not-shown': RES_STATUS.failed, 'cannot': RES_STATUS.failed, 'too-large': RES_STATUS.failed, 'no-answer': RES_STATUS.failed, 'refused': RES_STATUS.failed,
+  'extension-off': RES_STATUS.failed, 'not-shown': RES_STATUS.failed, 'cannot': RES_STATUS.failed, 'too-large': RES_STATUS.failed, 'no-answer': RES_STATUS.failed, 'refused': RES_STATUS.failed,
 }
 /**
  * Writes the screen sends by itself, idempotent by the state they leave (`seen` only goes up; a chunk answers where the file

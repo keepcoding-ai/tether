@@ -410,7 +410,7 @@ export function refusalWords(code: string): string {
     case 'already-open': return 'O agente já está aberto.'
     case 'spawn-failed': return 'O agente não conseguiu subir.'
     case 'agent-unavailable': return 'Este motor não está disponível na máquina.'
-    case 'extension-off': return 'Uma extensão do tether deste computador está desligada (a Regência, para criar de longe). Ligue-a em Configurações > Extensões e tente de novo.'
+    case 'extension-off': return 'Uma extensão do tether está desligada no computador (a Regência, para criar ou mexer em mesas e guias de longe). Ligue-a lá, em Configurações > Extensões, e tente de novo.'
     case 'bad-request': return 'A máquina não entendeu o pedido. Nada foi feito.'
     case 'desk-asleep': return `Essa mesa está ${PANE_STATE_TEXT.asleep}: desperte-a antes de criar nela.`
     case 'unknown-folder': return 'Essa pasta não está mais na lista do tether.'

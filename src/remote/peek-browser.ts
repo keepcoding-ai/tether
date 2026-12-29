@@ -90,14 +90,14 @@ export function peekPartArgs(body: Readonly<Record<string, unknown>>): { shot: s
 }
 
 /**
- * The refusals of a photo, by code. `no-app`: the app is not open on the machine. `unknown-desk`/`unknown-pane`: that tab is
+ * The refusals of a photo, by code. `no-app`: the app is not open on the machine. `extension-off`: the person has the Regency off there. `unknown-desk`/`unknown-pane`: that tab is
  * not in that desk now. `not-shown`: the tab is not live on the machine (hibernated, never opened since the app started, its
  * desk asleep, the browser stopped): capturing it would mean waking it, and a photo never does. `cannot`: not a browser tab.
  * `busy`: a photo of that tab is already on its way. `slow-down`: the device's rate. `too-large`: no try fit the ceiling.
  * `no-answer`: the app claimed it and did not answer in time. `unknown-shot`: the photo of a chunk is gone (a newer one came,
  * or it was kept too long). `no-scope`: the person's own tab, and the device lacks `peek:browser:person` (ShotRequest).
  */
-export const SHOT_CODES = ['no-app', 'unknown-desk', 'unknown-pane', 'not-shown', 'cannot', 'busy', 'slow-down', 'too-large', 'no-answer', 'refused', 'unknown-shot', 'no-scope'] as const
+export const SHOT_CODES = ['no-app', 'extension-off', 'unknown-desk', 'unknown-pane', 'not-shown', 'cannot', 'busy', 'slow-down', 'too-large', 'no-answer', 'refused', 'unknown-shot', 'no-scope'] as const
 export type ShotCode = (typeof SHOT_CODES)[number]
 export const isShotCode = (v: unknown): v is ShotCode => typeof v === 'string' && (SHOT_CODES as readonly string[]).includes(v)
 /** The codes the app may answer with; any other is `refused`. */

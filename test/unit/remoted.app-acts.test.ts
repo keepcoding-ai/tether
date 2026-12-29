@@ -198,7 +198,7 @@ describe('the app acts through a real House', () => {
   })
 
   test("tetherd's and the app's refusals come back by their code, never the message: no-app 0x08, a stale id 0x06, busy 0x07", async () => {
-    const code = { 'desks.wake': 'no-app', 'desks.rename': 'unknown-desk', 'panes.hibernate': 'with-user', 'panes.suspend': 'busy', 'closed.reopen': 'not-closed', 'desks.color': 'door-denied', 'owners.take': 'stale' } as Record<string, string>
+    const code = { 'desks.wake': 'no-app', 'desks.rename': 'unknown-desk', 'panes.hibernate': 'with-user', 'panes.suspend': 'busy', 'closed.reopen': 'not-closed', 'desks.color': 'door-denied', 'owners.take': 'stale', 'panes.move': 'extension-off' } as Record<string, string>
     answer = async (m) => { throw new DaemonError(code[m.args.act as string] as never, `recusado ${MARKER}`) }
     assert.deepEqual(await send(OP['owners.take'], { deskId: 'desk-3', seen: 'Rascunhos' }), { status: RES_STATUS.notFound, body: { error: 'stale' } }, 'RR5 M-1: the desk changed')
     assert.deepEqual(await send(OP['desks.wake'], { deskId: 'desk-2' }), { status: RES_STATUS.noApp, body: { error: 'no-app' } })
@@ -206,6 +206,7 @@ describe('the app acts through a real House', () => {
     assert.deepEqual(await send(OP['panes.hibernate'], { deskId: 'desk-1', paneId: 's_1' }), { status: RES_STATUS.failed, body: { error: 'with-user' } })
     assert.deepEqual(await send(OP['panes.suspend'], { deskId: 'desk-1', paneId: 's_1' }), { status: RES_STATUS.limit, body: { error: 'busy' } })
     assert.deepEqual(await send(OP['closed.reopen'], { slotId: 's_9', deskId: 'desk-1' }), { status: RES_STATUS.failed, body: { error: 'not-closed' } })
+    assert.deepEqual(await send(OP['panes.move'], { deskId: 'desk-1', paneId: 's_1', to: 'desk-2' }), { status: RES_STATUS.failed, body: { error: 'extension-off' } }, 'the Regency off, its daemon half up')
     assert.deepEqual(await send(OP['desks.color'], { deskId: 'desk-1', color: 'red' }), { status: RES_STATUS.failed, body: { error: 'failed' } }, 'a code outside the list')
     assert.ok(bench.audits().some((l) => l.act === 'desks.wake' && l.result === 'refused:no-app' && l.target === 'desk-2'))
     assert.equal(bench.audits().some((l) => JSON.stringify(l).includes(MARKER)), false)

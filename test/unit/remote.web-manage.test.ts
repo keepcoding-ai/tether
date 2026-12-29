@@ -160,6 +160,7 @@ describe('the refusals in the person\'s words', () => {
   test('never the code', () => {
     assert.equal(refusalWords('no-app'), 'O tether não está aberto na máquina. Nada foi feito.')
     assert.equal(refusalWords('with-user'), 'Alguém está usando esta guia na máquina agora.')
+    assert.match(refusalWords('extension-off'), /desligada no computador .*mexer em mesas e guias.*Ligue-a lá, em Configurações > Extensões/)
     assert.match(refusalWords('last-desk'), /É a última mesa/)
     for (const code of ['no-app', 'with-user', 'in-view', 'last-desk', 'same-desk', 'not-closed', 'not-given', 'cannot', 'owners-off', 'unconfirmed',
       'no-answer', 'refused', 'timeout', 'unsure', 'busy', 'unknown-desk', 'unknown-pane', 'unknown-slot', 'unknown-agent', 'unknown-proc', 'proc-in-use',

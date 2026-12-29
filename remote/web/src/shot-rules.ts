@@ -29,6 +29,7 @@ export function shotWords(code: string): string | undefined {
   switch (code) {
     case 'busy': case 'slow-down': return undefined
     case 'no-app': return 'O tether não está aberto na máquina.'
+    case 'extension-off': return 'A Regência, que tira esta foto, está desligada no computador. Ligue-a lá, em Configurações > Extensões.'
     case 'not-shown': return 'A guia não está à vista na máquina.'
     case 'unknown-pane': case 'unknown-desk': return 'Esta guia mudou de mesa ou fechou na máquina.'
     case 'no-scope': return 'Este aparelho não tem permissão para ver a sua guia do navegador.'
