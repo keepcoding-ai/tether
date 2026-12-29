@@ -50,6 +50,17 @@ const button = (className: string, label: string, ...children: (Node | string)[]
 }
 const dot = (color: string | undefined): HTMLElement => { const d = el('span', 'nw-dot'); if (color) d.style.setProperty('--c', color); return d }
 
+/**
+ * The dockview splits on the way from the desk down to the board in front: the ones narrow.css lets be seen. A desk with no board
+ * has its empty state in the grid of its frame, and that is what is in front.
+ */
+export function wayToFront(desk: Pick<Desk, 'element' | 'activeFrame' | 'frames'>, board: Element | undefined): Set<Element> {
+  const on = new Set<Element>()
+  const frame = desk.activeFrame ?? [...desk.frames.values()][0]
+  for (let e = board ?? frame?.element.querySelector('.dv-dockview') ?? null; e && e !== desk.element; e = e.parentElement) if (e.classList.contains('dv-view')) on.add(e)
+  return on
+}
+
 export class Narrow {
   private readonly host: NarrowHost
   private readonly deskName = el('div', 'nw-desk')
@@ -138,8 +149,7 @@ export class Narrow {
     const frame = desk?.activeFrame
     const front = groups.find(g => g.frame === frame && g.group === frame?.dock.activeGroup) ?? groups.find(g => g.frame === frame) ?? groups[0]
     if (desk) {
-      const on = new Set<Element>()
-      for (let e: Element | null = front?.group.element ?? null; e && e !== desk.element; e = e.parentElement) if (e.classList.contains('dv-view')) on.add(e)
+      const on = wayToFront(desk, front?.group.element)
       const was = [...desk.element.querySelectorAll('.nw-on')]
       if (was.length !== on.size || was.some(e => !on.has(e))) {
         for (const e of was) if (!on.has(e)) e.classList.remove('nw-on')
