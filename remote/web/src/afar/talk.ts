@@ -23,7 +23,11 @@ export function talkFamily(wire: AfarWire): DeviceFamily {
   const emit = (ext: string, name: string, payload: unknown): void => wire.emit({ t: 'ext-event', ext, name, payload })
 
   // ---- the channels
+  /** The person's name in them, as the house said it last. */
+  let moderator: unknown
+  const told = (m: unknown): void => { if (m) moderator = m }
   const channels = new Mirror<TalkChannel>((put) => pages(wire, 'talk.list', {}, (p) => {
+    told(p.moderator)
     const rows = p.channels as TalkChannel[]
     for (const c of rows) put(c.id, c)
     return rows[rows.length - 1]?.id
@@ -113,7 +117,7 @@ export function talkFamily(wire: AfarWire): DeviceFamily {
       'channels/list': async (a) => {
         const all = [...(await channels.all()).values()]
         if (behind) { behind = false; for (const channelId of drawn) emit('channels', 'stale', { channelId }) }
-        return { channels: all.filter((c) => a.closed === true || !c.closed) }
+        return { channels: all.filter((c) => a.closed === true || !c.closed), ...(moderator ? { moderator } : {}) }
       },
       'channels/history': async (a) => {
         const channel = String(a.channel)
@@ -123,7 +127,9 @@ export function talkFamily(wire: AfarWire): DeviceFamily {
           return { channel: channels.at.get(channel), lines: m?.lines ?? [], more: false, last: 0 }
         }
         drawn.add(channel)
-        return call('talk.page', { channel, limit: pageLimit(a.limit, TALK_PAGE_MAX), ...pick(a, 'before') })
+        const page = await call('talk.page', { channel, limit: pageLimit(a.limit, TALK_PAGE_MAX), ...pick(a, 'before') })
+        told(page.moderator)
+        return page
       },
       'channels/members': (a) => call('talk.members', pick(a, 'channel', 'cursor', 'limit', 'query', 'desks', 'states', 'last')),
       'channels/asks': async (a) => {

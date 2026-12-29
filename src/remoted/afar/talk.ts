@@ -64,6 +64,8 @@ function told(e: unknown, target?: string): AfarAnswer {
 export function talkFamily(h: AfarHouse): AfarFamily {
   // ---- the channels, whole once and then by tetherd's events
   let channels: Map<string, TalkChannel> | undefined
+  /** The person's name in the channels, as the last read of the list said it. */
+  let moderator: string | undefined
   /** What changed while the list was on its way: the event is newer. */
   let ahead: Map<string, TalkChannel> | undefined
   let flight: Promise<void> | undefined
@@ -72,7 +74,8 @@ export function talkFamily(h: AfarHouse): AfarFamily {
     if (flight) return flight
     ahead = new Map()
     return (flight = (async () => {
-      const list = rec(await h.reads!.read('talk.list', { closed: true })).channels
+      const got = rec(await h.reads!.read('talk.list', { closed: true })), list = got.channels
+      moderator = name64(rec(got.moderator).name) || undefined
       // Who is in each: the marks say it for every open channel in one read; without them the screen asks channel by channel.
       const marks = await h.reads!.read('channels.marks', {}).catch(() => undefined)
       const ids = new Map(arr(rec(marks).channels, 4096).map((m) => [rec(m).channel, arr(rec(m).members, 1024).filter(isId)]))
@@ -152,7 +155,7 @@ export function talkFamily(h: AfarHouse): AfarFamily {
         case 'talk.list': {
           if (!channels) await readChannels()
           heard = true
-          if (channel === undefined) { rows.read(); return answer(op, { channels: [...channels!.values()], after }, { follow: CHANNEL_EVENTS }) }
+          if (channel === undefined) { rows.read(); return answer(op, { channels: [...channels!.values()], after, moderator }, { follow: CHANNEL_EVENTS }) }
           if (!isId(channel)) return badRequest()
           const row = channels!.get(channel)
           return row ? answer(op, { channels: [row] }) : refused(RES_STATUS.notFound, 'unknown-channel')

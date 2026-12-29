@@ -412,7 +412,8 @@ type Paged = { after?: string | undefined }
 const paged = <T>(name: string, rows: readonly T[], idOfRow: (r: T) => string, after: string | undefined): Obj => { const p = pageOf(rows, idOfRow, after); return { [name]: p.rows, ...(p.more ? { more: true } : {}) } }
 
 export const TALK_RESULTS = {
-  'talk.list': (s: Paged & { channels: readonly TalkChannel[] }) => paged('channels', s.channels, (c) => c.id, s.after),
+  // `moderator`: the person's name in the channels, as `talk.page` says it; the app reads it off the list too.
+  'talk.list': (s: Paged & { channels: readonly TalkChannel[]; moderator?: string | undefined }) => opt<Obj>(paged('channels', s.channels, (c) => c.id, s.after), { moderator: s.moderator ? { name: s.moderator } : undefined }),
   'talk.page': page,
   'talk.members': members,
   'talk.asks': (s: Answered) => talkAsks(s.answer),
