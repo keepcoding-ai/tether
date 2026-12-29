@@ -15,8 +15,8 @@ const REGENCY_OFF = 'A Regência, que faz isto de longe, está desligada no comp
 
 export interface PcActsDeps {
   ask(body: RequestBody): Promise<Reply>
-  /** A word to the person; the function takes it back. */
-  tell(text: string): () => void
+  /** A word to the person; the function takes it back. `front`: the answer to her act, in view at once. */
+  tell(text: string, front?: true): () => void
 }
 
 export type PcAnswer = ({ ok: true } & AppActAnswer) | { ok: false; code: string; message: string }
@@ -45,7 +45,7 @@ export class PcActs {
     try { reply = await this.deps.ask({ t: 'ext-request', ext: 'regency', name: 'act', args: { ...act } }) } finally { clearTimeout(timer); quiet?.() }
     if (reply.t === 'error') {
       const message = OFF_CODES.has(reply.code) ? REGENCY_OFF : reply.message
-      this.deps.tell(lost ? `${lost} ${message}` : message)
+      this.deps.tell(lost ? `${lost} ${message}` : message, true)
       return { ok: false, code: reply.code, message }
     }
     return { ok: true, ...(reply.result as AppActAnswer) }

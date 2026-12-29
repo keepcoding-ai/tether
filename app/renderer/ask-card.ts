@@ -23,7 +23,8 @@ export interface AskHandle {
 }
 
 export interface AskCarousel {
-  add(item: AskItem): AskHandle
+  /** `front`: into view at once, over the card there, which comes back after; it waits its turn while the person writes in that one. */
+  add(item: AskItem, o?: { front?: boolean }): AskHandle
   remove(id: string): void
   /** Every outcome the person (or the clock) gives an item. */
   onOutcome(listener: (answer: AskAnswer) => void): { dispose(): void }
@@ -146,6 +147,16 @@ export function createAskCarousel(): AskCarousel {
       picks.set(item.id, p)
     }
     return p
+  }
+
+  /** The person is writing in the card in view: a field has the focus, or holds something not sent. */
+  const writing = (): boolean => {
+    const v = visibleEntry(state)
+    if (!v) return false
+    const at = document.activeElement
+    if (host && at && host.contains(at) && at.matches('input, textarea')) return true
+    const p = picks.get(v.item.id)
+    return !!p && (p.text !== '' || (v.item.advanced?.options ?? []).some(f => p.values[f.id] !== f.value))
   }
 
   const finish = (item: AskItem, outcome: AskOutcomeKind, actionId?: string, optionId?: string): void => {
@@ -445,11 +456,11 @@ export function createAskCarousel(): AskCarousel {
   }
 
   const api: AskCarousel = {
-    add(item) {
+    add(item, o) {
       change(() => {
         if (!arrived.has(item.id)) arrived.set(item.id, performance.now())
         picks.delete(item.id)
-        state = addItem(state, item)
+        state = addItem(state, item, { front: o?.front === true && !writing() })
       })
       return { dismiss: () => api.remove(item.id) }
     },

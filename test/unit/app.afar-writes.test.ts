@@ -215,6 +215,13 @@ describe('an act on the PC\'s desks', () => {
     assert.deepEqual(told, acts.map(([, lost]) => `${lost} ${OFF}`))
   })
 
+  test('a refusal comes to the front; the word that it still waits does not', async () => {
+    const told: [string, true | undefined][] = []
+    const pc = new PcActs({ ask: async () => { await wait(1_600); return { t: 'error', id: 0, code: 'busy', message: 'Ocupada.' } as never }, tell: (text, front) => { told.push([text, front]); return () => {} } })
+    await pc.act({ act: 'desks.hibernate', deskId: 'd1' })
+    assert.deepEqual(told, [['Esperando o computador…', undefined], ['Ocupada.', true]])
+  })
+
   test('tetherd\'s own code says the same; any other refusal keeps its words', async () => {
     const told: string[] = []
     let code = 'unknown-request'
