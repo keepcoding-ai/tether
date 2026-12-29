@@ -1,0 +1,49 @@
+/* What floats on the PC, inside the drawer of the phone (phone-drawer.ts): the menus (menu-phone.ts), the bell's list (bell.ts) and
+   the palette (palette.ts). `body.nw #phone-drawer` puts these over the menus' own rules, which hang from an id. */
+
+/* ---------- menus, and the select's list ---------- */
+body.nw #phone-drawer .phone-menu,
+body.nw #phone-drawer .phone-menu > ul.submenu { position: static; display: block; width: auto !important; min-width: 0 !important; max-width: none; max-height: none !important; margin: 0; padding: 0; overflow: visible; list-style: none; border: 0; border-radius: 0; background: none; box-shadow: none; }
+body.nw #phone-drawer .phone-menu li > ul.submenu { display: none; }
+body.nw #phone-drawer .phone-menu li:not(.sep) { box-sizing: border-box; min-height: 52px; padding: 6px 16px; gap: 14px; border-radius: 0; font-size: 15px; overflow-wrap: anywhere; scroll-margin: 40px 0; }
+body.nw #phone-drawer .phone-menu li.hd { min-height: 32px; padding: 8px 16px 4px; font-size: 12px; }
+body.nw #phone-drawer .phone-menu li.sep { margin: 6px 0; }
+body.nw #phone-drawer .phone-menu li > .ph { flex: none; width: 20px; height: 20px; }
+body.nw #phone-drawer .phone-menu li.sub > .sub-arrow { width: 16px; height: 16px; transform: none; }
+/* The finger lights the row it presses; the keyboard's row only shows with a keyboard. */
+body.nw #phone-drawer .phone-menu li:focus:not(:focus-visible) { background: none; }
+body.nw #phone-drawer .phone-menu li:not(.sep, .hd, .inert, [aria-disabled="true"]):active { background: var(--bg-hover-2); }
+/* No keyboard to hint at, and no marks to put on rows; what waits for the pointer is there from the start. */
+body.nw #phone-drawer .phone-menu :is(kbd, .ctx-marks) { display: none; }
+body.nw #phone-drawer .phone-menu li > .ctx-slot { visibility: visible; }
+body.nw #phone-drawer .phone-menu :is(.drawer-acts, .link-star) { opacity: 1; }
+body.nw #phone-drawer .phone-menu .tsel-q { top: 0; min-height: 32px; background: var(--bg-2); }
+body.nw #phone-drawer .phone-menu .tsel-q[hidden] { display: none; }
+
+/* ---------- the bell's list ---------- */
+body.nw #phone-drawer .bell-pop { position: static; width: auto; margin: 0; padding: 0 0 6px; border: 0; border-radius: 0; background: none; box-shadow: none; font-size: 15px; }
+body.nw #phone-drawer .bell-pop .bell-label { padding: 12px 16px 4px; font-size: 12px; }
+body.nw #phone-drawer .bell-pop .bell-list { max-height: none; }
+body.nw #phone-drawer .bell-pop .bell-empty { padding: 12px 16px; }
+body.nw #phone-drawer .bell-pop :is(.bell-item, .bell-more) { min-height: 52px; padding: 6px 16px; gap: 12px; border-radius: 0; }
+body.nw #phone-drawer .bell-pop .bell-radios { padding: 0 16px; }
+body.nw #phone-drawer .bell-pop .bell-radios label { min-height: 44px; padding: 0; }
+body.nw #phone-drawer .bell-pop .bell-mute { padding: 0 16px; }
+body.nw #phone-drawer .bell-pop .bell-link { min-height: 44px; padding: 0 6px; }
+
+/* ---------- the palette ---------- */
+#phone-drawer .pal-phone #palette-list { max-height: none; padding: 0; overflow: visible; }
+#phone-drawer .pal-phone .pal-item { min-height: 52px; box-sizing: border-box; padding: 6px 16px; gap: 14px; border-radius: 0; }
+#phone-drawer .pal-phone .pal-item:active { background: var(--bg-hover-2); }
+/* The row Enter takes is only worth showing while the keyboard is up. */
+body:not(.nw-writing) #phone-drawer .pal-phone .pal-item.selected:not(:active) { background: none; }
+#phone-drawer .pal-phone :is(.pal-icon, .pal-icon .ph) { width: 20px; height: 20px; }
+#phone-drawer .pal-phone .pal-sep { padding: 12px 16px 4px; font-size: 12px; }
+#phone-drawer .pal-phone :is(kbd, .pal-hint, .pal-x) { display: none; }
+#phone-drawer .pal-phone .pal-empty { padding: 16px; font-size: 14px; }
+.pal-chips { display: flex; gap: 8px; padding: 8px 16px; overflow-x: auto; scrollbar-width: none; }
+.pal-chips button { flex: none; height: 44px; padding: 0 14px; border: 1px solid var(--border); border-radius: 22px; background: none; color: var(--fg); font: 14px var(--ui); white-space: nowrap; }
+.pal-chips button[aria-pressed="true"] { border-color: transparent; background: var(--fg); color: var(--bg); }
+#phone-drawer .pal-phone .pal-field { height: 48px; box-sizing: border-box; margin: 0 16px 12px; padding: 0 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg); }
+#phone-drawer .pal-phone .pal-field:focus-within { border-color: var(--accent); }
+#phone-drawer .pal-phone .pal-field input[type="text"] { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; border-radius: 0; background: none; outline: none; color: var(--fg); font: 16px var(--ui); }

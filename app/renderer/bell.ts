@@ -3,6 +3,8 @@
 // temporary mute. Main owns the history and the mute (app/main/main.ts, rules in app/shared/os-notify.ts); this draws them.
 import { isAfar } from './afar.ts'
 import { icon } from './icons.ts'
+import { leaveDrawn, onPhone } from './menu-phone.ts'
+import { phoneDrawer } from './phone-drawer.ts'
 import { PANE_MARK_TEXT } from '../shared/pane-state.ts'
 import { bellState, normalizeOsNotify, OS_NOTIFY_LEVELS, type AttentionState, type MuteChoice, type OsNotifyLevel } from '../shared/os-notify.ts'
 
@@ -28,6 +30,8 @@ export function setupBell(deps: BellDeps): { close(): void } {
   const pop = document.getElementById('bell-pop')!
   let state: AttentionState = { items: [], unseen: 0 }
   let level: OsNotifyLevel = 'all'
+  /** The list is in the phone's drawer, which closes it by its own ways. */
+  let inDrawer = false
 
   const paintButton = (): void => {
     const s = bellState(level, state.mutedUntil, Date.now())
@@ -107,12 +111,27 @@ export function setupBell(deps: BellDeps): { close(): void } {
 
   const paint = (): void => { paintButton(); if (!pop.hidden) paintPop() }
 
+  /** Back to its place under the button, closed. */
+  const leftDrawer = (): void => {
+    if (!inDrawer) return
+    inDrawer = false
+    leaveDrawn(pop)
+    pop.hidden = true
+    wrap.append(pop)
+    btn.setAttribute('aria-expanded', 'false')
+  }
+
   function toggle(open: boolean): void {
+    if (!open && inDrawer) { phoneDrawer.close(); return }
     pop.hidden = !open
     btn.setAttribute('aria-expanded', String(open))
     if (!open) return
     deps.closeOthers()
     paintPop()
+    if (onPhone() && !inDrawer) {
+      phoneDrawer.open('bell', { title: 'Notificações', body: pop, onClose: leftDrawer })
+      inDrawer = true
+    }
     // Opening the menu shows the list: what was unseen is seen now (the badge goes to zero, the rows keep their mark until the next paint).
     if (state.unseen) window.tether.attentionSeen()
   }
@@ -125,9 +144,9 @@ export function setupBell(deps: BellDeps): { close(): void } {
 
   btn.setAttribute('aria-controls', 'bell-pop')
   btn.addEventListener('click', ev => { ev.stopPropagation(); toggle(pop.hidden) })
-  document.addEventListener('click', ev => { if (!pop.hidden && !wrap.contains(ev.target as Node)) toggle(false) })
+  document.addEventListener('click', ev => { if (!pop.hidden && !inDrawer && !wrap.contains(ev.target as Node)) toggle(false) })
   document.addEventListener('keydown', ev => {
-    if (ev.key !== 'Escape' || pop.hidden) return
+    if (ev.key !== 'Escape' || pop.hidden || inDrawer) return
     toggle(false)
     btn.focus()
   }, true)
