@@ -475,6 +475,63 @@ describe('guessing', () => {
   })
 })
 
+describe('the warning of a guesser that goes on', () => {
+  const phone = new Phone()
+  let bench: HouseBench
+  let pc: TestDevice
+  before(async () => {
+    bench = await startHouseBench({ origin: ORIGIN, now: phone.now, limits: FREE })
+    bench.fresh.leg.close()
+    const p = await bench.pair(PC)
+    p.fresh.leg.close()
+    pc = p.device
+    await phone.enroll(bench)
+  })
+  after(async () => { await bench?.stop() })
+  const warned = (): number => bench.audits().filter((l) => l.act === 'uv.code-lockout').length
+  /** `n` wrong codes, each after the wait of the one before. */
+  const guesses = async (n: number): Promise<void> => {
+    for (let i = 0; i < n; i++) {
+      phone.offsetMs += 5 * 60_000 + 1_000
+      const s = await connect(bench, pc)
+      assert.deepEqual(refusal(await assertCode(s, await phone.bad())), [RES_STATUS.presenceRequired, 'code-wrong'])
+      s.leg.close()
+    }
+  }
+
+  test('at the tenth, then once a day while it goes on, across a restart; none without attempts; a right code starts over', async () => {
+    await guesses(9)
+    assert.equal(warned(), 0)
+    await guesses(1)
+    assert.equal(warned(), 1, 'the tenth')
+    await guesses(2)
+    phone.offsetMs += 12 * 3600_000
+    await bench.restart()
+    await guesses(10)
+    assert.equal(warned(), 1, 'the same day, a restart between')
+    phone.offsetMs += 11 * 3600_000
+    await guesses(1)
+    assert.equal(warned(), 2, 'a day after the last one, with ten or more in the last day')
+    await bench.restart()
+    await guesses(1)
+    assert.equal(warned(), 2)
+    phone.offsetMs += 48 * 3600_000
+    assert.equal(warned(), 2, 'no attempts, no warning')
+    await guesses(9)
+    assert.equal(warned(), 2, 'under the level of the last day')
+    await guesses(1)
+    assert.equal(warned(), 3)
+    phone.offsetMs += 5 * 60_000 + 1_000
+    const s = await connect(bench, pc)
+    assert.equal((await assertCode(s, await phone.code())).status, RES_STATUS.ok)
+    s.leg.close()
+    await guesses(9)
+    assert.equal(warned(), 3, 'a new series')
+    await guesses(1)
+    assert.equal(warned(), 4, 'its own tenth, the same day')
+  })
+})
+
 describe('the key goes away: nothing that was locked opens', () => {
   const phone = new Phone()
   let bench: HouseBench
