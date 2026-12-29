@@ -170,10 +170,9 @@ export class ChannelAfar implements ChannelAfarHost {
 
   /** The person comes back into the channel, without taking it: nothing to pick or to ask. */
   private async comeBack(channel: string): Promise<void> {
-    const name = this.nameOf(channel)
     const r = await this.act('channels.join', { channel, agent: PERSON })
-    if (!r.ok) { await this.failed('Voltar ao canal', r.code); return }
-    this.d.say(doneText('join', name))
+    // Success says nothing: the channel has its line and the box is back, and a notice would cover it.
+    if (!r.ok) await this.failed('Voltar ao canal', r.code)
   }
 
   /** Calar, devolver a voz, tirar: the member (asked when the command named none), the app's question, then the act. */
@@ -196,7 +195,8 @@ export class ChannelAfar implements ChannelAfarHost {
     const op: OpName = kind === 'remove' ? 'channels.remove' : kind === 'mute' ? 'channels.mute' : 'channels.unmute'
     const r = await this.act(op, { channel, agent: id })
     if (!r.ok) { await this.failed(kind === 'remove' ? 'Tirar agente' : kind === 'mute' ? 'Calar agente' : 'Devolver a voz', r.code); return }
-    this.d.say(kind === 'unmute' && id === PERSON ? doneText('unmute-self', name) : doneText(kind, name, member))
+    // The person's own voice back says nothing, for the same reason as `comeBack`.
+    if (kind !== 'unmute' || id !== PERSON) this.d.say(doneText(kind, name, member))
   }
 
   /** "Encerrar canal…": the app's question, the line of the proof before its button, then the act with its proof. */

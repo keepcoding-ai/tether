@@ -17,14 +17,16 @@ describe('the person comes back from afar', () => {
     const acts: unknown[] = []
     const said: string[] = []
     const afar = new ChannelAfar({
-      house: { input: () => ({ channels: [], agents: [] }) } as never,
+      house: { input: () => ({ channels: [], agents: [] }), members: async () => [] } as never,
       manager: { caps: capsOf(['channels'], true), act: async (op: string, body: unknown) => { acts.push([op, body]); return { ok: true, body: {} } } } as never,
       tier: () => 'desktop',
       say: t => said.push(t),
     })
     await afar.run(CMD.join, { channel: 'obra', agent: 'user' })
     assert.deepEqual(acts, [['channels.join', { channel: 'obra', agent: 'user' }]])
-    assert.deepEqual(said, ['Você voltou a #obra.'])
+    await afar.run(CMD.unmute, { channel: 'obra', agent: 'user' })
+    assert.deepEqual(acts[1], ['channels.unmute', { channel: 'obra', agent: 'user' }])
+    assert.deepEqual(said, [])
   })
 })
 
@@ -97,8 +99,6 @@ describe('"Chamar agente…" from afar', () => {
     assert.equal(joinedText([], 'obra'), undefined)
     assert.equal(doneText('mute', 'obra', 'conferente'), 'conferente calado em #obra.')
     assert.equal(doneText('unmute', 'obra', 'conferente'), 'conferente tem a voz de volta em #obra.')
-    assert.equal(doneText('join', 'obra'), 'Você voltou a #obra.')
-    assert.equal(doneText('unmute-self', 'obra'), 'Você tem a voz de volta em #obra.')
     assert.equal(doneText('close', 'obra'), '#obra encerrado.')
     assert.equal(doneText('rename', 'obra', 'canteiro'), '#obra agora é #canteiro.')
     assert.equal(doneText('give', 'obra', 'conferente'), '#obra agora é de conferente.')
