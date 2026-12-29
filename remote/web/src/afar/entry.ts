@@ -8,6 +8,7 @@ import { h, mount } from '../dom.ts'
 import { browserLocks, holdHouse, type HouseLock } from '../house-lock.ts'
 import { deviceOfPage } from '../guard-rules.ts'
 import { connect, type Ended, type Live } from '../live.ts'
+import { paceOf } from '../pace.ts'
 import { readWays, withPresence, type PresenceFail } from '../presence.ts'
 import { SIGN_OUT_TEXT } from '../sign-out.ts'
 import { deleteHouse, loadHouse, saveHouse, type HouseRecord } from '../store.ts'
@@ -20,6 +21,14 @@ import { deviceHere } from './notices.ts'
 import type { Screen } from './screen.ts'
 
 const RETRY_MAX_MS = 30_000
+/** A session that lived this long worked: the next cut is retried soon again. One that ends before goes on waiting a little more each time. */
+const STEADY_MS = 60_000
+/** The first cuts are of the network (a phone that changes it, an app that comes back): the first calls go at once. */
+const SOON_MS = [0, 500]
+/** How long the connection has to answer when the page comes back. */
+const ANSWER_MS = 4_000
+/** A wait for the house shorter than this is not said: it is over before it is read. */
+const SAY_WAIT_MS = 1_500
 /** A pending record whose first handshake fails this soon after pairing is dropped, as in the other page (spec 3.4 step 14). */
 const PENDING_GRACE_MS = 10 * 60_000
 const cover = document.getElementById('afar-cover') as HTMLDialogElement
@@ -34,11 +43,12 @@ let place: NoticePlace | undefined
 let mine = false
 let dialling = false
 let attempt = 0
+let liveSince = 0
 let timer: ReturnType<typeof setTimeout> | undefined
 
 interface Act { label: string; run(): void }
 interface Cover {
-  kind: 'connecting' | 'locked' | 'proof' | 'offline' | 'outdated' | 'hard' | 'idle' | 'elsewhere' | 'unsupported'
+  kind: 'connecting' | 'waiting' | 'locked' | 'proof' | 'offline' | 'outdated' | 'hard' | 'idle' | 'elsewhere' | 'unsupported'
   title: string
   text?: string
   act?: Act
@@ -195,6 +205,7 @@ async function open(l: Live): Promise<void> {
   here.attach(l)
   if (place) { screen.go(place); place = undefined }
   screen.up(l)
+  sayNote(undefined)
   draw(undefined)
 }
 
@@ -202,11 +213,70 @@ function sayVisible(): void {
   if (live && !live.ended) void live.request(OP_CODES['session.visible'], { visible: document.visibilityState === 'visible' })
 }
 
+/** The network changed, or the page came back: a connection that no longer answers is let go now, not when its silence is noticed. */
+async function stillThere(): Promise<void> {
+  const l = live
+  if (!l || l.ended) return
+  const answered = await new Promise<boolean>((done) => {
+    // Its time counts from when it left: one that waits for its turn says nothing of the connection.
+    const sent = (): void => { setTimeout(() => done(false), ANSWER_MS) }
+    void l.request(OP_CODES['session.visible'], { visible: document.visibilityState === 'visible' }, { sent }).then((r) => done(r.status !== -1))
+  })
+  if (!answered && live === l && !l.ended && document.visibilityState === 'visible') void l.close(CLOSE.normal)
+}
+
+/** The small notice over the screen: what it had stays in sight and in use while there is no connection. Its text changes in place. */
+const note = h('div', { class: 'afar-note', role: 'status' })
+const noteText = h('span', {}), noteAct = h('button', { type: 'button' }, 'Tentar agora')
+noteAct.addEventListener('click', () => retryNow())
+note.append(noteText, noteAct)
+function sayNote(text: string | undefined, act = false): void {
+  if (text === undefined) { note.hidden = true; return }
+  if (!note.isConnected) document.body.append(note)
+  noteText.textContent = text
+  noteAct.hidden = !act
+  note.hidden = false
+}
+/** The screen is drawn and nothing covers it: what there is to say of the connection goes in the notice. */
+const overScreen = (): boolean => screen !== undefined && !cover.open
+
+/** Waits for the hour the house may be called again (../pace.ts), says it with the time left, then calls. Every road to `dial` passes here. */
+function holdOn(ms: number): void {
+  const until = Date.now() + ms, asked = paceOf(record!.id).closedFor > 0
+  const small = overScreen(), left = h('strong', { 'aria-live': 'off' })
+  const say = (): void => {
+    const s = `${Math.max(1, Math.ceil((until - Date.now()) / 1000))} s`
+    if (!small) left.textContent = s
+    else if (ms > SAY_WAIT_MS) sayNote(asked ? `A sua casa pediu uma pausa. Volto sozinho em ${s}.` : `Muitas tentativas seguidas. Tento de novo em ${s}.`)
+  }
+  const tick = (): void => {
+    if (Date.now() >= until) {
+      timer = undefined
+      if (!small && document.body.dataset.afar === 'waiting') draw({ kind: 'connecting', title: 'Conectando…' })
+      void dial()
+      return
+    }
+    say()
+    timer = setTimeout(tick, Math.min(1000, until - Date.now()))
+  }
+  if (!small && ms > SAY_WAIT_MS) {
+    draw({
+      kind: 'waiting', title: asked ? 'A sua casa pediu uma pausa' : 'Muitas tentativas seguidas',
+      text: asked ? 'Foram pedidos demais em pouco tempo. Volto a conectar sozinho.' : 'Volto a tentar sozinho.',
+      parts: [h('p', {}, 'Faltam ', left, '.')], quiet: leave,
+    })
+  }
+  tick()
+}
+
 async function dial(): Promise<void> {
-  if (dialling || live || !record || !mine) return
-  dialling = true
+  if (dialling) { again = !live; return }
+  if (live || !record || !mine) return
   clearTimeout(timer)
   timer = undefined
+  const wait = paceOf(record.id).dialWait()
+  if (wait > 0) { holdOn(wait); return }
+  dialling = true
   const rec = record
   try {
     const r = await connect(rec)
@@ -223,22 +293,38 @@ async function dial(): Promise<void> {
     record = { ...rec, state: 'active', pinnedVer: Math.max(rec.pinnedVer, r.info.pinnedVer), usedAtMs: Date.now() }
     // Only the hour of this use: a device that cannot write it still opens its house.
     await saveHouse(record).catch((e: unknown) => { if (changed) throw e })
-    attempt = 0
+    liveSince = Date.now()
     const l = live = r.live
+    l.pace = paceOf(rec.id)
     l.onEvent = (code, body) => { if (live === l) screen?.event(code, body) }
     l.onEnded = (e) => { if (live === l) { live = undefined; void ended(e) } }
-    if (l.ended) { live = undefined; retryLater(); return }
+    if (l.ended) { live = undefined; void ended(l.ended); return }
     await open(l)
-  } catch { retryLater() } finally { dialling = false }
+  } catch { retryLater() } finally {
+    dialling = false
+    // The session may have ended while it opened, and asked for the next call then.
+    if (again) { again = false; void dial() }
+  }
 }
+/** A call was asked while another was at work. */
+let again = false
 
 async function ended(e: Ended): Promise<void> {
   here.detach()
   const code = e.by === 'route' ? undefined : e.code
+  if (Date.now() - liveSince >= STEADY_MS) attempt = 0
   if (e.by === 'peer' && code === CLOSE.revoked) {
     // Unpaired at the machine: the keys, and what this screen kept, leave the device (store.ts deleteHouse).
     if (record) await forgetHouse(record.id, 'revoked')
     else toPairing({ said: 'revoked' })
+    return
+  }
+  if (e.by === 'peer' && code === CLOSE.limit) {
+    // Its minute has to pass before anything else: calling now would be refused too, and count.
+    if (record) paceOf(record.id).closed()
+    attempt = Math.max(attempt, SOON_MS.length)
+    screen?.down('A sua casa pediu uma pausa.')
+    void dial()
     return
   }
   screen?.down('A conexão com a sua casa caiu.')
@@ -261,14 +347,24 @@ function retryLater(why: Why = 'offline'): void {
   if (!mine) return
   clearTimeout(timer)
   // The connection itself works, so nothing else would slow this one down.
-  if (why === 'outdated') attempt = 5
-  timer = setTimeout(() => { timer = undefined; void dial() }, Math.min(RETRY_MAX_MS, 1000 * 2 ** attempt++) * (1 + Math.random() * 0.2))
-  if (!screen || cover.open || why !== 'offline') draw({ kind: why, ...WHY[why], act: { label: 'Tentar agora', run: retryNow }, quiet: leave })
+  if (why === 'outdated') attempt = 5 + SOON_MS.length
+  const step = attempt++ - SOON_MS.length
+  const ms = SOON_MS[step + SOON_MS.length] ?? Math.min(RETRY_MAX_MS, 1000 * 2 ** step) * (1 + Math.random() * 0.2)
+  timer = setTimeout(() => {
+    // Nobody is looking: each return would read the screen again for nothing. Shown again, it calls at once (`visibilitychange`).
+    if (document.visibilityState === 'hidden') return
+    timer = undefined
+    void dial()
+  }, ms)
+  if (overScreen() && why !== 'hard') sayNote(why === 'outdated' ? `${WHY.outdated.title} ${WHY.outdated.text}` : step < 0 ? 'Reconectando…' : 'Sem conexão com a sua casa. Vou tentando daqui.', step >= 0)
+  else draw({ kind: why, ...WHY[why], act: { label: 'Tentar agora', run: retryNow }, quiet: leave })
 }
 
+/** At once, or at the hour the house allows; the waits after it stay as long as they were. */
 function retryNow(): void {
-  attempt = 0
-  if (!screen || cover.open) draw({ kind: 'connecting', title: 'Conectando…' })
+  if (live) return
+  if (overScreen()) sayNote('Reconectando…')
+  else draw({ kind: 'connecting', title: 'Conectando…' })
   void dial()
 }
 
@@ -299,9 +395,10 @@ async function boot(): Promise<void> {
   })
 }
 
-addEventListener('online', () => { if (timer) retryNow() })
+addEventListener('online', () => { if (timer) retryNow(); else void stillThere() })
 document.addEventListener('visibilitychange', () => {
-  sayVisible()
+  if (document.visibilityState === 'visible') void stillThere()
+  else sayVisible()
   if (document.visibilityState === 'visible' && timer) retryNow()
 })
 

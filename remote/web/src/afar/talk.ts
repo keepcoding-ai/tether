@@ -2,13 +2,11 @@
 // they ask tetherd on the PC, and get it in the same shapes; the list of channels is held and kept by the events, so a view that
 // asks for it again costs the network nothing.
 import { DIRECT_PAGE_MAX, DIRECT_TEXT_MAX } from '../../../../src/remote/direct.ts'
-import { lastAtOf, TALK_PAGE_MAX, type SoulNews, type TalkChannel, type TalkMark, type TalkSaid, type TalkState } from '../../../../src/remote/afar/talk.ts'
+import { lastAtOf, TALK_PAGE_MAX, type SoulNews, type TalkChannel, type TalkSaid, type TalkState } from '../../../../src/remote/afar/talk.ts'
 import type { OpName } from '../../../../src/remote/scopes.ts'
 import { Mirror, pages, Refused, type AfarWire, type AskBody, type DeviceFamily } from './kinds.ts'
 
 type Obj = Record<string, unknown>
-/** The marks read once serve every channel asked meanwhile; one asked later reads them again. */
-const MARKS_MS = 15_000
 /** The Soul's lines carry what its tools answered: fewer of them a page. */
 const SOUL_PAGE_MAX = 20
 
@@ -42,22 +40,6 @@ export function talkFamily(wire: AfarWire): DeviceFamily {
   const manage = (op: OpName, ...keys: string[]) => async (args: AskBody): Promise<Obj> => {
     const r = await act(op, pick(args, 'channel', ...keys))
     return { ...r, channel: await again(args.channel) }
-  }
-
-  // ---- what waits for the person when the screen opens: one read for every channel
-  let marks: { at: number; rows: Promise<Map<string, TalkMark>> } | undefined
-  /** What the marks said a channel asks, for the view's next question about it. */
-  const asks = new Map<string, Obj>()
-  const marksNow = (): Promise<Map<string, TalkMark>> => {
-    if (marks && Date.now() - marks.at < MARKS_MS) return marks.rows
-    const rows = new Map<string, TalkMark>()
-    const mine = marks = { at: Date.now(), rows: pages(wire, 'talk.marks', {}, (p) => {
-      const got = p.marks as TalkMark[]
-      for (const m of got) rows.set(m.channel, m)
-      return got[got.length - 1]?.channel
-    }).then(() => rows) }
-    mine.rows.catch(() => { if (marks === mine) marks = undefined })
-    return mine.rows
   }
 
   // ---- what is said
@@ -127,22 +109,15 @@ export function talkFamily(wire: AfarWire): DeviceFamily {
       },
       'channels/history': async (a) => {
         const channel = String(a.channel)
-        if (a.brief === true) {
-          const m = (await marksNow()).get(channel)
-          asks.set(channel, { asks: m?.asks ?? [], polls: m?.polls ?? [] })
-          return { channel: channels.at.get(channel), lines: m?.lines ?? [], more: false, last: 0 }
-        }
         drawn.add(channel)
         const page = await call('talk.page', { channel, limit: pageLimit(a.limit, TALK_PAGE_MAX), ...pick(a, 'before') })
         told(page.moderator)
         return page
       },
       'channels/members': (a) => call('talk.members', pick(a, 'channel', 'cursor', 'limit', 'query', 'desks', 'states', 'last')),
-      'channels/asks': async (a) => {
-        const known = asks.get(String(a.channel))
-        if (known) { asks.delete(String(a.channel)); return known }
-        return call('talk.asks', pick(a, 'channel'))
-      },
+      'channels/asks': (a) => call('talk.asks', pick(a, 'channel')),
+      // What waits for the person in every channel, counted by the house: one answer, whatever their number.
+      'channels/marks': () => call('channels.marks'),
       'channels/pins': (a) => call('talk.pins', pick(a, 'channel')),
       'channels/round': async (a) => { without(a, 'close'); return call('talk.round', pick(a, 'channel', 'seq', 'state', 'limit', 'cursor')) },
 
@@ -217,6 +192,6 @@ export function talkFamily(wire: AfarWire): DeviceFamily {
         for (const channelId of stale) emit('channels', 'stale', { channelId })
       },
     },
-    lost: () => { behind = true; channels.lost(); marks = undefined; asks.clear() },
+    lost: () => { behind = true; channels.lost() },
   }
 }

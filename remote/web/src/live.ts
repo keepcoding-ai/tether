@@ -3,10 +3,11 @@
 // queue, so frames reach the socket in the order their counters were sealed. The heartbeat is the session's own
 // (`tick` once a second lets PING and HB_TIMEOUT happen); nothing here asks the house for news: events are pushed.
 import {
-  buildDeviceAdmit, decodeBin, decodeEvt, decodeRes, DeviceHandshake, encodeBin, encodeReq, randomBytes, roleKey, WireError,
+  buildDeviceAdmit, decodeBin, decodeEvt, decodeRes, DeviceHandshake, encodeBin, encodeReq, opByCode, opByName, randomBytes, RES_STATUS, roleKey, WireError,
   type Bytes, type CloseCode, type DeviceHsFailure, type UvProof, type HsDoneInfo, type Session, type SessionEffect,
 } from '../../../src/remote/index.ts'
 import { LinkClosed, RelayLink } from './link.ts'
+import { paceOf, type Pace, type Rank } from './pace.ts'
 import type { HouseRecord } from './store.ts'
 
 export interface Reply { status: number; body: Record<string, unknown> }
@@ -21,6 +22,10 @@ export type Ended =
 
 const TICK_MS = 1_000
 const REQUEST_MS = 15_000
+/** What the house counts apart from the requests (src/remoted/house.ts): chunks of files and keys typed. They never wait here. */
+const APART: ReadonlySet<number> = new Set((['channels.file', 'channels.upload', 'peek.browser.part', 'peek.terminal.input'] as const).map((n) => opByName(n)!.code))
+/** Read before the rest of the screen: the way in, who needs the person, and what her acts stand on. */
+const FIRST: ReadonlySet<number> = new Set((['house.extensions', 'uv.ways', 'uv.challenge', 'session.info', 'session.visible', 'house.slots', 'house.asks', 'channels.marks'] as const).map((n) => opByName(n)!.code))
 const utf8 = new TextDecoder('utf-8', { fatal: true })
 
 /** A JSON body from the house: an object at the root, or nothing. Hostile text all the way down. */
@@ -38,6 +43,8 @@ export class Live {
   #reqId = 1
   #chain: Promise<void> = Promise.resolve()
   #ended: Ended | undefined
+  /** The pace its requests keep; absent: each leaves at once. */
+  pace: Pace | undefined
   onEvent: (evt: number, body: Record<string, unknown>) => void = () => {}
   /** A BIN frame of the house (fio-spec 19: a peeked terminal's output on its stream). */
   onBin: (stream: number, data: Bytes) => void = () => {}
@@ -93,6 +100,7 @@ export class Live {
     this.#link.close()
     for (const w of this.#waiting.values()) w({ status: -1, body: {} })
     this.#waiting.clear()
+    this.pace?.wake()
     this.onEnded(e)
   }
 
@@ -118,9 +126,27 @@ export class Live {
 
   /**
    * One request. Resolves with the answer; status -1 when the session ended before it came. `body` given as bytes goes
-   * out as is (an act bound to a presence proof is hashed over these exact bytes); `actId` fixes the act's id.
+   * out as is (an act bound to a presence proof is hashed over these exact bytes); `actId` fixes the act's id. With a pace
+   * it waits for its turn (`rank`; by itself, an act's or the screen's), and a read the house refuses for being one too many is
+   * asked again later; an act never is: whoever sent it has its actId, and says.
    */
-  request(op: number, body: Record<string, unknown> | Bytes = {}, o: { mutates?: boolean; actId?: Bytes; uvProof?: UvProof } = {}): Promise<Reply> {
+  async request(op: number, body: Record<string, unknown> | Bytes = {}, o: { mutates?: boolean; actId?: Bytes; uvProof?: UvProof; rank?: Rank; sent?(): void } = {}): Promise<Reply> {
+    const pace = this.pace
+    if (!pace || APART.has(op)) return this.#ask(op, body, o)
+    const line = opByCode(op), gesture = line?.gesture === true
+    const act = gesture || line?.mutates === true || o.mutates === true || o.actId !== undefined || o.uvProof !== undefined
+    const rank = o.rank ?? (act || FIRST.has(op) ? 'act' : 'screen')
+    for (;;) {
+      if (!(await pace.turn({ rank, gesture, alive: () => this.#ended === undefined }))) return { status: -1, body: {} }
+      o.sent?.()
+      const r = await this.#ask(op, body, o)
+      const over = r.status === RES_STATUS.limit && (r.body.error === undefined || r.body.error === 'slow-down')
+      pace.done(rank, over)
+      if (!over || act) return r
+    }
+  }
+
+  #ask(op: number, body: Record<string, unknown> | Bytes, o: { mutates?: boolean; actId?: Bytes; uvProof?: UvProof }): Promise<Reply> {
     const reqId = this.#reqId++
     const actId = o.actId ?? (o.mutates ? randomBytes(16) : undefined)
     const bytes = body instanceof Uint8Array ? body : new TextEncoder().encode(JSON.stringify(body))
@@ -154,12 +180,16 @@ export type ConnectResult =
 
 /** Admission with the stored ticket, then the session handshake under the pinned pub_H (spec 5.2, 4.1). */
 export async function connect(rec: HouseRecord): Promise<ConnectResult> {
+  const pace = paceOf(rec.id)
+  // Whoever asked shows the wait when it is long (afar/entry.ts); no road passes the house's handshakes a minute.
+  for (let ms = pace.dialWait(); ms > 0; ms = pace.dialWait()) await new Promise((go) => { setTimeout(go, ms) })
   let link: RelayLink
   try { link = await RelayLink.open(rec.relayUrl) } catch { return { ok: false, why: 'relay', hard: false } }
   try {
     const hello = await link.next(5_000)
     if (!hello || hello.type !== 'R_HELLO') { link.close(); return { ok: false, why: 'relay', hard: false } }
     const kA = roleKey('admission', rec.kA.privateKey, rec.kA.pub)
+    pace.dialled()
     link.send(await buildDeviceAdmit({ ticket: rec.admitTicket, aud: rec.aud, nR: hello.nR, kA }))
     const ok = await link.next(5_000)
     if (!ok || ok.type !== 'R_OK') { link.close(); return { ok: false, why: 'relay', hard: false } }
