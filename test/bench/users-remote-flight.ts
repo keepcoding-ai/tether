@@ -436,6 +436,8 @@ async function phoneSteps({ channel, slot }: Room): Promise<void> {
   /** A tap on one of the two halves of an identity. */
   const tap = (ident: Locator, on: 'circle' | 'name'): Promise<void> => ident.locator(on === 'circle' ? '.ch-round' : '.ch-author, .ch-oname').click()
   const membersBox = async (open: boolean): Promise<void> => {
+    // A pane just mounted shows the box open until its first measure, which closes it on a narrow one and marks it `ch-mtop`.
+    await page.locator('.bl-rr .ch-pane.ch-mtop').waitFor()
     if (await pane.locator('.ch-members').isVisible() !== open) await pane.locator('.ch-bar [aria-controls^="ch-members-"]').click()
   }
   const bodyOf = async (): Promise<string> => { await card.locator('.uc-bio').waitFor(); return card.innerText() }
@@ -514,16 +516,28 @@ async function phoneSteps({ channel, slot }: Room): Promise<void> {
         const r = owner.getBoundingClientRect()
         const near = [...document.querySelectorAll<HTMLElement>('.bl-dh button, .ch-head button')]
           .filter(b => b !== owner && b.getBoundingClientRect().width > 0 && b.checkVisibility({ visibilityProperty: true }))
+        // On a phone the count is words of the line, not a button: no button may lie on them.
+        const words = [...owner.parentElement!.childNodes].find(n => n.nodeType === Node.TEXT_NODE && /membro/.test(n.textContent!))
+        let count: { seen: boolean; free: boolean } | undefined
+        if (words) {
+          const range = document.createRange()
+          range.setStart(words, 0)
+          range.setEnd(words, /membros?/.exec(words.textContent!)!.index + 'membro'.length)
+          const c = range.getBoundingClientRect()
+          const at = document.elementFromPoint(c.left + c.width / 2, c.top + c.height / 2)
+          count = { seen: c.width > 0 && c.left >= 0 && c.right <= window.innerWidth && owner.parentElement!.checkVisibility({ visibilityProperty: true }), free: at !== null && !at.closest('button') }
+        }
         return {
-          height: r.height, left: r.left, right: r.right,
+          count, height: r.height, left: r.left, right: r.right,
           hit: [r.top + 2, r.top + r.height / 2, r.bottom - 2].every(y => hits(r.left + r.width / 2, y, owner)),
           near: near.map(b => { const n = b.getBoundingClientRect(); return { is: b.className, hit: hits(n.left + n.width / 2, n.top + n.height / 2, b) } }),
         }
       }), 5_000, 'the header stays on the page to be measured')
       const told = `${width}: ${JSON.stringify(got)}`
       need(got.height >= 43.5 && got.hit && got.left >= 0 && got.right <= width, `the owner's target, ${told}`)
-      need(['bl-back', 'ch-count'].every(c => got.near.some(b => b.is.includes(c))), `the way back and the count were not looked at, ${told}`)
+      need(['bl-back', 'ch-act'].every(c => got.near.some(b => b.is.split(' ').includes(c))), `the way back and the buttons of the header were not looked at, ${told}`)
       need(got.near.every(b => b.hit), `a neighbour of the owner is covered, ${told}`)
+      need(!got.count || (got.count.seen && got.count.free), `the count of the members is out of sight or under a button, ${told}`)
     })
     for (const on of ['circle', 'name'] as const) {
       await tap(ownerIdent, on)
