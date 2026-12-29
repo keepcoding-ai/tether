@@ -5262,10 +5262,10 @@ export function createChannelViews(host: ChannelHost) {
 
     // ---------- the focus around a member's gestures (G9) ----------
 
-    /** The stop of a button of a member's row: its `data-act`, or "name" for the link to the agent's pane. */
+    /** The stop of a button of a member's row: its `data-act`, or "name" for the identity, which opens the agent. */
     private actOf(node: Element | null): string {
       if (!(node instanceof HTMLElement)) return 'more'
-      return node.dataset.act ?? (node.classList.contains('ch-link') ? 'name' : 'more')
+      return node.dataset.act ?? (node.classList.contains('ch-agent') ? 'name' : 'more')
     }
 
     /** Remembers where the focus returns to for a gesture on this member: its `act` button, and the neighbours for when the row goes away. */
@@ -5281,8 +5281,8 @@ export function createChannelViews(host: ChannelHost) {
       const row = this.side.querySelector<HTMLElement>(`.ch-mrow[data-member="${CSS.escape(id)}"]`)
       if (!row) return false
       if (act === 'select') { row.focus(); return document.activeElement === row }
-      const own = act === 'mute' || act === 'unmute' ? '[data-act="mute"], [data-act="unmute"]' : act === 'name' ? '.ch-link' : `[data-act="${act}"]`
-      for (const sel of [own, '.ch-mmore', '.ch-link']) {
+      const own = act === 'mute' || act === 'unmute' ? '[data-act="mute"], [data-act="unmute"]' : act === 'name' ? '.ch-agent' : `[data-act="${act}"]`
+      for (const sel of [own, '.ch-mmore', '.ch-agent']) {
         const b = row.querySelector<HTMLElement>(sel)
         if (!b) continue
         b.focus()

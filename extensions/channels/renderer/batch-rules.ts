@@ -166,4 +166,3 @@ export function keyGesture(key: string, me: boolean): RowGesture {
 }
 
 export const PICK_TIP = 'Marcar para o lote'
-export const openTip = (name: string): string => `Abrir ${name}`
