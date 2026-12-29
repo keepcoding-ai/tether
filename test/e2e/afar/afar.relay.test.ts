@@ -1,8 +1,9 @@
 // The app's own screen afar, by the real road: a throwaway house with the `remote` extension and its portal, a REAL local
 // relay (remote/relay, its own process), the web client as published (remote/web/build.mjs --afar, served by serve.mjs) and
 // plain Chrome with a virtual authenticator. The device pairs, protects itself, is unlocked and opens the desks; the changes
-// are made on the PC's own page. Then: a desk born, renamed and closed on the PC shows afar; what the page holds names no
-// path; the house goes away and comes back (locked again: the cover over the same screen); unpaired, nothing is left here.
+// are made on the PC's own page. Then: a desk born, renamed and closed on the PC shows afar; muted or removed in a channel,
+// the person comes back from the screen afar; what the page holds names no path; the house goes away and comes back (locked
+// again: the cover over the same screen); unpaired, nothing is left here.
 // AFAR_SHOTS=<folder> keeps the captures.
 import assert from 'node:assert/strict'
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
@@ -134,6 +135,27 @@ test('the app\'s own screen over the real relay: the desks of the house, live, l
   assert.deepEqual(await heard(), [['for-agents', 'desk', born, 'owner', split.panes[1]]])
   await keep('for-agents', 'owner')
   await untilTrue('the desk with no owner', async () => (await heard()).length === 2)
+
+  // Muted or removed in a channel, the person comes back by herself, on the phone; who owns it does not move. The seeded
+  // panes are shells, and a shell owns no channel: the owner stays the person.
+  const ask = async (name: string, args: Record<string, unknown> = {}): Promise<any> => (await app!.request({ t: 'ext-request', ext: 'channels', name, args })).result
+  const seeded = async (): Promise<any> => (await ask('list')).channels.find((c: { name: string }) => c.name === 'obra')
+  const { id: channel, owner } = await seeded()
+  await afar.setViewportSize({ width: 390, height: 844 })
+  await t(afar, 'switchDesk', (await desksShown(afar)).find(d => d.name === DESKS.channel)!.id)
+  for (const [out, button] of [['mute', 'Devolver minha voz'], ['remove', 'Voltar ao canal']] as const) {
+    await ask(out, { channel, agent: 'user' })
+    const back = afar.locator('.ch-composer-slot .ch-barred-back', { hasText: button })
+    await back.waitFor()
+    await screenshot(afar, shots, `relay-390-channel-${out}`)
+    await back.click()
+    await afar.waitForSelector('.ch-composer-slot textarea')
+    await afar.waitForSelector('.ch-composer-slot .ch-barred', { state: 'detached' })
+    const now = await seeded()
+    assert.equal(now.person, undefined, out)
+    assert.deepEqual(now.owner, owner, out)
+  }
+  await afar.setViewportSize({ width: 1440, height: 900 })
 
   // What the page can ask of the house names no folder of it, nor gives a thing with no line.
   const held = await afar.evaluate(async () => {
