@@ -122,13 +122,15 @@ describe('ask queue', () => {
     t.idOf(await t.call('person_notify', 's2', { title: 'outro' }))
   })
 
-  test('only the app answers; a late or unknown answer is dropped', async () => {
+  test('only the app and the person\'s devices answer, these never what the tether asks for an agent; a late or unknown answer is dropped', async () => {
     const t = make()
     const id = t.idOf(await t.call('person_ask', 's1', { title: 'Posso?', actions: [{ id: 'yes', label: 'Sim' }] }))
     await assert.rejects(async () => t.answer({ id, outcome: 'declined' }, 'cli'), /app/)
-    await assert.rejects(async () => t.answer({ id, outcome: 'declined' }, 'remote'), /app/)
+    void t.queue.ask('s2', { title: 'Controlar o computador?', options: [{ id: 'a', label: 'Sim' }] })
+    const grants = t.events.at(-1)!.items.find((i) => i.atPc)!.id
+    await assert.rejects(async () => t.answer({ id: grants, outcome: 'answered', optionId: 'a' }, 'remote'), /computador/)
     assert.equal(t.delivered.length, 0)
-    await t.answer({ id, outcome: 'answered', actionId: 'yes' })
+    await t.answer({ id, outcome: 'answered', actionId: 'yes' }, 'remote')
     await t.answer({ id, outcome: 'declined' })
     await t.answer({ id: 'nope', outcome: 'declined' })
     assert.equal(t.delivered.length, 1, 'the second answer and the unknown id were dropped')

@@ -52,7 +52,7 @@ import { DeskSwitch, sealNode, type DeskAttention } from './desk-switch.ts'
 import type { OverflowSeal } from './desk-switch-rules.ts'
 import { attentionLines, BadgeBoard, effectiveAttention, routedAttention, SealBoard, type AttentionHandle } from './seal-rules.ts'
 import { deskMark, markAttention, routedHue, type DeskMark } from './desk-mark.ts'
-import { deskTokens, deskTokensOf, readDeskColor, SPECIAL_DESK_COLOR, specialDeskTokens, type DeskHue } from './desks.ts'
+import { deskTokens, deskTokensOf, nextDeskColor, nextDeskName, readDeskColor, SPECIAL_DESK_COLOR, specialDeskTokens, type DeskHue } from './desks.ts'
 import { DEFAULT_UI, DIM_LEVELS, stepTextScale, TEXT_SCALE_DEFAULT, type UiSettings, type DimLevel } from '../shared/ui-settings.ts'
 import { cleanDeskName, cycleDesk, deskAt, neighbourDesk } from './desks.ts'
 import { askDialog, dialogOpen } from './dialog.ts'
@@ -157,6 +157,9 @@ import { arrangeDesk, rememberDesk, type DeskMemory } from './afar-arrange.ts'
 import { applyFollow } from './afar-follow.ts'
 import { faceAfar, SHELL_FACE, shellFace } from './afar-face.ts'
 import { offeredRows, offers } from './afar-offer.ts'
+import { byTouch, isNarrow, Narrow, type NarrowDesk } from './narrow.ts'
+import { PcActs } from './afar-acts.ts'
+import { seenName } from '../../src/remote/app-acts.ts'
 import { AfarScreen, afarPaneLayout, afarStore, afarWhyOf, desksAreThePcs, isAfar, personIsHere, WIDE_PX } from './afar.ts'
 import { extensions } from '../../extensions/index.renderer.ts'
 import { testManifests } from '../../extensions/index.manifests.test-build.ts'
@@ -263,6 +266,8 @@ const afar = isAfar() ? new AfarScreen({
   panes: { type: id => (standInTypeIds.has(id) ? undefined : paneTypes.get(id)), hasSlot: id => slots.has(id) },
   wide: () => window.innerWidth >= WIDE_PX,
 }) : undefined
+/** The acts on the PC's desks, asked of it; undefined on the PC. */
+const pc = afar && new PcActs({ ask: body => window.tether.request(body), tell: text => showToast({ text }).dismiss })
 /** The agent door's renderer side (app/renderer/door/host.ts): main.ts only hands it its seams. */
 const door = new DoorHost({
   desksElsewhere: afar !== undefined,
@@ -383,6 +388,8 @@ const startErrors = new Map<string, SlotError>()
 /** Slots with a `start` request in flight. */
 const pendingStarts = new Set<string>()
 let desks: DeskSet
+/** The window when it is narrow (narrow.ts): one board at a time, the pads at the bottom. */
+let narrow: Narrow | undefined
 let strip: DeskSwitch
 /** Chrome preferences (settings.json `ui`). */
 let ui: UiSettings = DEFAULT_UI
@@ -851,7 +858,7 @@ function deskHost(scope: 'desk' | FramesPad = 'desk', deskId?: () => string): De
       createTabComponent: () => trackedTab(new PaneTab(paneTabHost), paneTabs),
       // The tab strip measures its own overflow ("+N", tab-strip.ts): dockview's scroll-based list is off.
       disableTabsOverflowList: true,
-      ...(offers('pane.move') ? {} : { disableDnd: true }),
+      ...(afar ? { disableDnd: true } : {}), // a drag would move the pane here; from afar it is asked of the PC ("Mover…")
       createRightHeaderActionComponent: () => new TabStripActions({
         describe: id => {
           const s = slots.get(id)
@@ -900,7 +907,7 @@ function deskHost(scope: 'desk' | FramesPad = 'desk', deskId?: () => string): De
       },
     }),
     // Only changes the person can make are saved: a hint or title the app updates is not one (isPersonChange).
-    onLayoutChange: reasons => { if (isPersonChange(reasons)) scheduleSave(); builderPill?.schedule() },
+    onLayoutChange: reasons => { if (isPersonChange(reasons)) scheduleSave(); builderPill?.schedule(); narrow?.refresh() },
     onPanelsChange: () => {
       refreshSessions(); renderStrip(); recomputeProjects()
       // A pad is never empty: its one frame shows the blank view ("Abrir algo aqui") when its last tab leaves.
@@ -912,7 +919,7 @@ function deskHost(scope: 'desk' | FramesPad = 'desk', deskId?: () => string): De
     },
     singleFrame: scope instanceof FramesPad,
     onEdge: (target, op, frameId, at) => onEdge(target, op, frameId, at, scope instanceof FramesPad ? scope.desk : undefined),
-    onActivePanelChange: () => { renderSystemPills(); schedulePlaceNote(); noteActive(currentDesk().activePanel?.id); markSeenIfWatched(); notifyActivePane(); scheduleKeyboardTab() },
+    onActivePanelChange: () => { narrow?.refresh(); renderSystemPills(); schedulePlaceNote(); noteActive(currentDesk().activePanel?.id); markSeenIfWatched(); notifyActivePane(); scheduleKeyboardTab() },
     // The desks (the drawer included) always paint the Foco de Mesa (it changes only by a click/focus in a desk); a pad with
     // the keyboard paints a neutral outline on its frame instead, never the desk colour.
     focusKind: () => scope instanceof FramesPad ? (focusedPad === scope ? 'keyboard' : 'none') : 'foco',
@@ -941,10 +948,10 @@ function setupDock(): void {
   strip = new DeskSwitch($('desk-switch'), bar, [bar.querySelector<HTMLElement>('.tb-left')!, bar.querySelector<HTMLElement>('.tb-right')!], {
     switchTo: id => desks.switchTo(id),
     create: () => { createBlankDesk('after', desks.commonDesks.at(-1)?.id) },
-    rename: (id, name) => desks.rename(id, name),
-    recolor: (id, color) => desks.recolor(id, color),
+    rename: (id, name) => { renameDeskTo(id, name) },
+    recolor: (id, color) => { recolorDeskTo(id, color) },
     menu: (id, x, y) => showDeskMenu(id, x, y),
-    sleepMenu: (entries, x, y, wake, opener) => showContextMenu(x, y, [{ heading: 'Mesas hibernadas' }, ...entries.map(e => ({ id: dynamicRowId('desk.wake', e.id), dynamic: true, icon: 'sun' as const, label: `Despertar ${e.name}`, run: () => wake(e.id) }))], opener),
+    sleepMenu: (entries, x, y, wake, opener) => showContextMenu(x, y, [{ heading: 'Mesas hibernadas' }, ...entries.map(e => ({ id: dynamicRowId('desk.wake', e.id), dynamic: true, icon: 'sun' as const, label: `Despertar ${e.name}`, run: () => { if (afar) wakeDesk(e.id); wake(e.id) } }))], opener),
     overflowMenu: (entries, x, y, pick, opener) => showContextMenu(x, y, entries.map(e => ({ id: dynamicRowId('desk.go', e.id), dynamic: true, icon: 'cards' as const, label: e.attention > 0 ? `${e.name} (${e.attention})` : e.name, ...overflowSealsTrail(e.seals), run: () => pick(e.id) })), opener),
     hint: position => shortcutHint(`desk.go.${position}`),
     owner: (slotId, name) => {
@@ -1002,7 +1009,8 @@ function setupDock(): void {
       // The desk's side bars arrangement (its own, else the general one) in the same pass, before anything else draws them.
       sidebars?.syncDesk()
       schedulePlaceNote()
-      if (desks.desks.find(d => d.id === id)?.asleep && offers('desk.wake')) wakeDesk(id)
+      // Afar the screen also comes and goes by itself, following the PC: a desk wakes there only when the person says so.
+      if (!afar && desks.desks.find(d => d.id === id)?.asleep) wakeDesk(id)
       focusActivePane(); notifyActivePane(); notifySystemDeskActive(); scheduleKeyboardTab()
       // A quick view docked on the desk that left the screen closes (peek.ts checkDock), once the switch has laid out.
       requestAnimationFrame(() => peekCard?.checkDock())
@@ -1067,10 +1075,51 @@ function setupDock(): void {
     padMenuItems: id => padCoreItems(id).map((e): ContextMenuEntry => e === SEP ? 'sep' : e),
     onFocusLost: () => { const a = currentDesk().activePanel; if (a) focusPane(a.id) },
   })
-  padRegistry.onDidChange(() => sidebars?.render())
+  padRegistry.onDidChange(() => { sidebars?.render(); narrow?.refresh() })
   // An emblem (or the library behind it) changes with no render: the panel pads' headers hear it here.
   door.onMarksChange(id => sidebars?.repaintPanel(id))
   sidebars.render()
+  narrow = setupNarrow()
+}
+
+/** The narrow window's own bars (narrow.ts): what they show is read here, each time they draw. */
+function setupNarrow(): Narrow {
+  const rowOf = (d: DeskInfo, special: boolean, name?: IconName): NarrowDesk => ({
+    id: d.id, name: d.name, color: deskTokensOf(d, special).fill, active: d.id === desks.activeDeskId, mark: deskMarkOf(d.id),
+    ...(name ? { icon: name } : {}), ...(d.asleep ? { asleep: true } : {}),
+  })
+  return new Narrow($('toolbar'), $('workbench'), {
+    desk: () => desks.active,
+    desks: () => ({
+      row: desks.commonDesks.map(d => rowOf(d, false)),
+      fixed: [
+        ...desks.agentDesks.map(d => rowOf(d, true)),
+        ...desks.systemDesks.filter(d => offers(d.id)).map(d => rowOf(d, true, systemIcons.get(d.id))),
+        ...desks.drawerDesks.filter(d => d.id === desks.activeDeskId || (desks.desk(d.id)?.panels.length ?? 0) > 0).map(d => rowOf(d, true, 'lightning')),
+      ],
+    }),
+    goTo: id => {
+      sidebars?.uncover()
+      const pill = fixedPills().find(t => t.id === id)
+      if (pill) { notePlace(); goToTarget(pill) } else if (desks.isDrawer(id)) enterSystemDesk(id)
+      else desks.switchTo(id)
+    },
+    deskMenu: (id, x, y) => showDeskMenu(id, x, y),
+    needs: () => [
+      ...offeredPads().flatMap(p => {
+        const b = badges.get(p.id)
+        return b?.attention && b.count ? [{ label: p.title, count: b.count, icon: p.icon as IconName, run: () => sidebars?.open(p.id) }] : []
+      }),
+      ...[...desks.commonDesks, ...desks.agentDesks].flatMap(d => {
+        const a = markAttention(deskMarkOf(d.id))
+        return a.waiting + a.done > 0 ? [{ label: d.name, count: a.waiting + a.done, icon: 'cards' as const, color: deskTokensOf(d, !!d.agent).fill, run: () => { sidebars?.uncover(); desks.switchTo(d.id) } }] : []
+      }),
+    ],
+    // After the tap that asked: the bell closes on a click outside it.
+    notices: () => { setTimeout(() => { $('btn-bell').click() }, 0) },
+    ...(!offers('desk.new') ? {} : { create: () => { createBlankDesk('after', desks.commonDesks.at(-1)?.id) } }),
+    changed: on => { sidebars?.setPhone(on) },
+  })
 }
 
 /** The one surface of every pad icon's menu: a mark there holds for all the pads. */
@@ -1460,7 +1509,7 @@ function paneCwdOf(id: string | undefined): string | undefined {
  * goes (the slot stays in "Slots fechados").
  */
 async function closePanel(slotId: string, opts: { ask?: boolean } = {}): Promise<void> {
-  if (!offers('pane.close')) return
+  if (pc) return closeOnPc(slotId, opts.ask)
   await guideExits.close(slotId, opts)
 }
 
@@ -1504,7 +1553,7 @@ const guideExits = createGuideExits({
  * first (`stop`); a pane with no slot just goes. Remembered for "reabrir o último painel fechado", like any close.
  */
 async function closeGuideQuiet(slotId: string, process: 'keep' | 'stop'): Promise<void> {
-  if (!offers('pane.close')) return
+  if (pc) return sendClose(slotId, process)
   const panel = findPanel(slotId)
   if (!panel) return
   rememberClosed(slotId)
@@ -1512,6 +1561,38 @@ async function closeGuideQuiet(slotId: string, process: 'keep' | 'stop'): Promis
   if (slots.has(slotId) && process === 'stop') await window.tether.request({ t: 'stop', slotId })
   const still = findPanel(slotId)
   if (still) removeAnyPanel(still)
+}
+
+/** The desk of the PC's a pane is in, for an act on it; undefined, and said, when it is in no desk (a drawer, a side pad): the PC takes no act there from afar. */
+function pcDeskOf(paneId: string): string | undefined {
+  const id = framePadOf(paneId) ? undefined : desks.deskOf(paneId)
+  if (id !== undefined && desks.desks.some(d => d.id === id)) return id
+  showToast({ text: 'De longe, só dá para mexer nas guias das mesas. Esta fica em outro lugar do computador.' })
+  return undefined
+}
+
+/** Afar: closing a tab is the PC's. The same question first, then the act; the tab goes when the PC says it went. */
+async function closeOnPc(id: string, ask = true): Promise<void> {
+  const slot = slots.get(id)
+  if (pcDeskOf(id) === undefined) return
+  let process: 'keep' | 'stop' = 'keep'
+  if (slot && ask) {
+    const { choice } = await askDialog(closePanelSituation(slot))
+    if (choice === 'cancel') return
+    if (choice === 'stop') process = 'stop'
+    if (choice === 'forget') {
+      const reply = await window.tether.request({ t: 'forget', slotId: id })
+      if (reply.t === 'error') showToast({ text: reply.message })
+      return
+    }
+  }
+  if (!(await settledContent(id))) { showToast({ text: 'Esta guia tem algo escrito que ainda não foi salvo: ela fica.' }); return }
+  await sendClose(id, process)
+}
+
+async function sendClose(paneId: string, process: 'keep' | 'stop'): Promise<void> {
+  const deskId = pcDeskOf(paneId)
+  if (deskId !== undefined) await pc!.act({ act: 'panes.close', deskId, seen: seenName(deskName(deskId)), paneId, process }, 'A guia não foi fechada.')
 }
 
 /** Main asks for a situation to be put to the user (menu items live in main; the dialog lives here). */
@@ -1860,6 +1941,7 @@ function renderStrip(): void {
   // The strip redraws on every switch, rename and recolour of a desk, so this is where the user extensions' `desks.active` is fed.
   pushActiveDesk(tinted ? activeDeskOf(tinted, !active) : undefined)
   renderDrawerButtons()
+  narrow?.refresh()
   door.stripRendered(() => ({ desks: deskViews(), activeId: desks.activeDeskId, drawers: drawerNames() }), deskTree)
   // A pane in the quick view: its desk may have gone to sleep or woken, been renamed or recoloured.
   if (peekCard?.paneId) peekCard.render()
@@ -1880,6 +1962,8 @@ function markSeenIfWatched(): void {
 
 /** The keyboard to a pane, whatever it is: a terminal or a note. */
 function focusPane(id: string): void {
+  if (sidebars && desks?.deskOf(id) !== undefined) sidebars.uncover() // narrow: the work asked for shows, not the pad over it
+  if (byTouch()) return // the keyboard on screen comes when the person touches a field, never on its own
   if (renameRevealing) return // the keyboard goes to the rename's field (startTabRename)
   const own = panels.get(id) ?? empties.get(id) ?? extensionsPanels.get(id)
   if (own) { own.focus(); return }
@@ -1923,6 +2007,12 @@ async function closeDesk(id: string, decided?: 'move' | 'stop', to?: string): Pr
   if (panes.length > 0) {
     const neighbour = to ?? neighbourDesk(desks.desks, id)!
     const states = panes.map(p => slots.get(p.id)).filter((s): s is SlotState => s !== undefined)
+    if (pc) {
+      const { choice } = await askDialog(closeDeskSituation(deskName(id), states, deskName(neighbour)))
+      if (choice !== 'move' && choice !== 'stop') return
+      await pc.act({ act: 'desks.close', deskId: id, seen: seenName(deskName(id)), panes: choice }, 'A mesa não foi fechada.')
+      return
+    }
     if (decided) {
       const safe = await Promise.all(panes.map(p => settledContent(p.id)))
       if (safe.includes(false)) return 'unsaved'
@@ -1946,6 +2036,7 @@ async function closeDesk(id: string, decided?: 'move' | 'stop', to?: string): Pr
       await Promise.all(states.filter(isLiveSlot).map(s => window.tether.request({ t: 'stop', slotId: s.slotId })))
     } else return
   }
+  if (pc) { await pc.act({ act: 'desks.close', deskId: id, seen: seenName(deskName(id)), panes: 'move' }, 'A mesa não foi fechada.'); return }
   desks.remove(id)
   refreshSessions()
 }
@@ -1981,6 +2072,12 @@ async function hibernateDesk(id: string, ask = true): Promise<void> {
   const awake = desks.commonDesks.filter(d => !d.asleep)
   const info = desks.desks.find(d => d.id === id)
   if (!info || info.asleep || (!agent && awake.length <= 1)) return
+  if (pc) {
+    const busy = deskPanes(id).map(p => slots.get(p.id)).filter((s): s is SlotState => s !== undefined && isLiveSlot(s) && s.turn === 'busy')
+    if (ask && busy.length > 0 && (await askDialog(hibernateSituation(`da mesa "${info.name}"`, busy))).choice !== 'hibernate') return
+    await pc.act({ act: 'desks.hibernate', deskId: id }, 'A mesa não foi hibernada.')
+    return
+  }
   await hibernatePanes(deskPanes(id).map(p => p.id), `da mesa "${deskName(id)}"`, () => {
     // An open agent desk closes: the person goes back to the desk below.
     if (desks.activeDeskId === id && agent) closePopupDesk()
@@ -2001,10 +2098,13 @@ async function hibernateDesk(id: string, ask = true): Promise<void> {
  * `ask: false`: an owner asked through the door, so no dialog comes forward (the owner decided).
  */
 async function hibernatePanes(ids: string[], where: string, before?: () => void, ask = true): Promise<void> {
-  if (!offers('pane.hibernate')) return
   const states = ids.map(id => slots.get(id)).filter((s): s is SlotState => s !== undefined)
   const busy = states.filter(s => isLiveSlot(s) && s.turn === 'busy')
   if (ask && busy.length > 0 && (await askDialog(hibernateSituation(where, busy))).choice !== 'hibernate') return
+  if (pc) {
+    for (const s of states) { const deskId = pcDeskOf(s.slotId); if (deskId !== undefined) await pc.act({ act: 'panes.hibernate', deskId, paneId: s.slotId }, 'A guia não foi hibernada.') }
+    return
+  }
   before?.()
   // A suspended pane that is hibernated is hibernated from now on: it waits for an explicit wake.
   for (const s of states) { asleepPanes.add(s.slotId); suspended.hibernated(s.slotId) }
@@ -2023,6 +2123,13 @@ async function hibernatePanes(ids: string[], where: string, before?: () => void,
  * wake through the door) stay as they are. Returns the panes started. `settled` runs once every start has answered.
  */
 function wakeDesk(id: string, spare: ReadonlySet<string> = new Set(), report?: (answer: WakeAnswer) => void, settled?: () => void): string[] {
+  if (pc) {
+    void pc.act({ act: 'desks.wake', deskId: id }, 'A mesa não despertou.').then(r => {
+      if (!r.ok) report?.({ paneId: id, ok: false, why: 'refused', message: r.message })
+      settled?.()
+    })
+    return []
+  }
   if (desks.desks.find(d => d.id === id)?.asleep) desks.setAsleep(id, false)
   const started: string[] = []
   const answers: Promise<WakeAnswer>[] = []
@@ -2110,7 +2217,7 @@ function deskMenuEntries(id: string, at: () => { x: number; y: number }, opts?: 
   const info = desks.desks.find(d => d.id === id)
   const stay = opts ? { stay: true } : undefined
   const items: MenuItem[] = [
-    { id: 'desk.rename', icon: 'pencil-simple', label: 'Renomear', run: () => strip.startRename(id) },
+    { id: 'desk.rename', icon: 'pencil-simple', label: 'Renomear', run: () => { if (isNarrow()) void renameDeskByField(id); else strip.startRename(id) } },
     { id: 'desk.color', icon: 'palette', label: 'Cor…', run: () => { const p = at(); strip.pickColor(id, info?.color ?? 'blue', p.x, p.y) } },
     // The default desk takes what the person's links open (person-desk-rules.ts linkDesk); never an agent's desk.
     ...(info && !agent ? [{ id: 'desk.default', icon: info.default ? 'star-fill' as const : 'star' as const, label: 'Mesa padrão', tip: 'Os links que você abre nascem nesta mesa', checked: info.default === true, run: () => desks.setDefault(id, !info.default) }] : []),
@@ -2154,12 +2261,24 @@ function revealDesk(id: string): boolean {
   return true
 }
 
+/** The narrow window has no row of desks to rename in: the name is asked in a field of its own. */
+async function renameDeskByField(id: string): Promise<void> {
+  const typed = await askName({ label: 'Nome da mesa', value: deskName(id) })
+  if (typed !== undefined) renameDeskTo(id, typed)
+}
+
 /** A queue desk's new name from a manager (its own input, not the pill's). */
 function renameDeskTo(id: string, name: string): boolean {
   const clean = name.trim()
   if (!clean || !desks.desks.some(d => d.id === id)) return false
+  if (pc) { if (clean !== deskName(id)) void pc.act({ act: 'desks.rename', deskId: id, name: clean }, `A mesa não passou a se chamar "${clean}".`); return true }
   desks.rename(id, clean)
   return true
+}
+
+function recolorDeskTo(id: string, color: DeskHue): void {
+  if (pc) void pc.act({ act: 'desks.color', deskId: id, color }, 'A cor da mesa não mudou.')
+  else desks.recolor(id, color)
 }
 
 /** The queue desks as an extension sees them (TetherUi.desks.list). */
@@ -3641,7 +3760,7 @@ function focusGuide(id: string, opts: { start?: boolean; shown?: () => void } = 
 
 /** "Fechar guia": the pane closes the way its tab's × closes it (a slot's pane asks what to do with the process). */
 function closeGuide(id: string): void {
-  if (!offers('pane.close')) return
+  if (pc) { void closeOnPc(id); return }
   void guideExits.close(id)
 }
 
@@ -3696,6 +3815,7 @@ function moveTree(paneId?: string): ScopeModel[] {
 /** "Mover…" for a pane (pane ⋯ menu, right-click, the ≡ menu for the active pane, the drawer's tabs). */
 async function openMove(slotId: string, mode?: MoveMode, target?: string): Promise<void> {
   if (dialogOpen()) return
+  if (pc) return moveOnPc(slotId)
   const scope = scopeOf(slotId)
   const frame = scope ? scopeDesk(scope)?.frameOf(slotId) : undefined
   if (!scope || !frame) return
@@ -3707,6 +3827,17 @@ async function openMove(slotId: string, mode?: MoveMode, target?: string): Promi
     ...(target ? { target } : {}),
   })
   if (op) await runMove(op, slotId)
+}
+
+/** Afar: "Mover…" picks the desk; the place in it is the PC's to give. */
+async function moveOnPc(paneId: string): Promise<void> {
+  const from = pcDeskOf(paneId)
+  if (from === undefined) return
+  const items = desks.desks.filter(d => d.id !== from).map((d): PickItem<string> => ({ value: d.id, label: d.name, icon: d.asleep ? 'moon' : 'cards', group: d.asleep ? 'Mesas hibernadas' : 'Mesas' }))
+  const to = await door.pickList<string>({ title: `Mover ${findPanel(paneId)?.api.title ?? 'a guia'} para`, placeholder: 'Buscar mesa…', items: items.sort((a, b) => Number(a.icon === 'moon') - Number(b.icon === 'moon')), emptyText: 'Nenhuma outra mesa.' })
+  if (to === undefined) return
+  if (!(await settledContent(paneId))) { showToast({ text: 'Esta guia tem algo escrito que ainda não foi salvo: ela fica onde está.' }); return }
+  await pc!.act({ act: 'panes.move', deskId: from, paneId, to }, 'A guia não foi movida.')
 }
 
 /**
@@ -3742,7 +3873,11 @@ async function runMove(op: MoveOp, slotId: string): Promise<boolean> {
 /** Custom name of a slot (empty removes it): the daemon stores it in the slot's meta and broadcasts the state. */
 async function renameSlot(slotId: string, name: string): Promise<boolean> {
   const reply = await window.tether.request({ t: 'rename-slot', slotId, name })
-  if (reply.t === 'error') { console.error(`não foi possível renomear o painel ${slotId}: ${reply.message}`); return false }
+  if (reply.t === 'error') {
+    console.error(`não foi possível renomear o painel ${slotId}: ${reply.message}`)
+    if (afar) showToast({ text: `A guia não passou a se chamar "${name}". ${reply.message}` })
+    return false
+  }
   if (reply.slot) applyState(reply.slot)
   return true
 }
@@ -3750,6 +3885,7 @@ async function renameSlot(slotId: string, name: string): Promise<boolean> {
 /** TetherUi.panes.rename: a slot through the daemon, a pane without a slot by its title; a type with its own rename refuses. */
 async function renamePaneTo(id: string, name: string): Promise<boolean> {
   if (slots.has(id)) return renameSlot(id, name.trim())
+  if (afar) return false // the title of a pane with no slot is kept in the PC's desks
   const panel = findPanel(id)
   const clean = name.trim()
   if (!panel || !clean || hasOwnRename(liveTypeOf(paneTypes, id), false)) return false
@@ -4267,6 +4403,7 @@ function followDesks(): void {
   for (const [id, draft] of drafts) if (!restoreWork(workOf(liveTypeOf(paneTypes, id)?.work, paneContentOf(id)), draft)) console.warn(`o rascunho da guia ${id} não voltou`)
   // A pane built now has no hint yet, as after a restore.
   for (const id of plan.built) { const s = slots.get(id); if (s) updateHint(s) }
+  goToBorn()
   if (!(el instanceof HTMLElement) || el === document.body) return
   const keep = (): void => { if (el.isConnected) { if (document.activeElement !== el) el.focus() } else if (document.activeElement === document.body) focusActivePane() }
   keep()
@@ -4428,7 +4565,8 @@ let suspendTimer: ReturnType<typeof setInterval> | undefined
 /** Does what the suspension asked: saves the layout, resumes the slot, writes the person's held input. */
 function applySuspend(slotId: string, o: SuspendOutcome): void {
   if (o.changed) { scheduleSave(); renderSlot(slotId) }
-  if (o.resume) { renderSlot(slotId); void startSlot(slotId) }
+  // Afar a pane is also marked by what the PC tells: only the person's own "Retomar" starts it there.
+  if (o.resume && !afar) { renderSlot(slotId); void startSlot(slotId) }
   if (o.flush) window.tether.notice({ t: 'input', slotId, data: o.flush })
 }
 
@@ -4488,6 +4626,7 @@ async function suspendPane(slotId: string, ask = true): Promise<void> {
   const s = slots.get(slotId)
   if (!s || !canSuspendNow(s, asleepPanes.has(slotId), suspended.has(slotId), suspended.isNoSuspend(slotId))) return
   if (ask && isBusyTurn(s) && (await askDialog(suspendSituation(`da guia "${panelTitle(s)}"`, [s]))).choice !== 'suspend') return
+  if (pc) { const deskId = pcDeskOf(slotId); if (deskId !== undefined) await pc.act({ act: 'panes.suspend', deskId, paneId: slotId }, 'A guia não foi suspensa.'); return }
   const now = slots.get(slotId)
   if (!now || !canSuspendNow(now, asleepPanes.has(slotId), suspended.has(slotId), suspended.isNoSuspend(slotId))) return // changed while the dialog was open
   await suspendNowPanes([slotId])
@@ -5757,7 +5896,7 @@ function identityRows(id: string, opts: { rename?: () => void; at?: () => { x: n
     hue: () => { const p = at(); openHueMenu(id, p.x, p.y) },
   }
   return identityKinds({ canRename: live || isSlot, hasEmblem: live || isSlot, isSlot })
-    .filter(k => isSlot || k === 'rename' || offers('pane.mark'))
+    .filter(k => !afar || (isSlot && k === 'rename')) // the emblem, the colour and the labels are kept in the PC's own files
     .filter(k => !opts.only || opts.only.includes(k))
     .map((k): MenuItem => {
       const row = { id: IDENTITY_IDS[k], icon: IDENTITY_ICONS[k], label: IDENTITY_LABELS[k] }
@@ -6097,6 +6236,21 @@ function splitEmpty(target: Target, origin: EmptyOrigin = 'layout', reference = 
   addEmptyPanel(stillThere ? target : undefined, stillThere, paneCwdOf(stillThere), origin)
 }
 
+/** Afar: a new desk is born on the PC, at the end of the row, and the person goes to it once it is told here. */
+let goingTo: string | undefined
+async function createOnPc(go: boolean): Promise<void> {
+  const r = await pc!.act({ act: 'desks.create', name: nextDeskName(desks.desks), color: nextDeskColor(desks.desks) }, 'A mesa não foi criada.')
+  if (!r.ok || r.deskId === undefined || !go) return
+  goingTo = r.deskId
+  goToBorn()
+}
+function goToBorn(): void {
+  if (goingTo === undefined || !desks.desks.some(d => d.id === goingTo)) return
+  const id = goingTo
+  goingTo = undefined
+  desks.switchTo(id)
+}
+
 /** "Nova mesa vazia": a desk after the current one with one empty pane (the active pane's folder suggested). */
 function newEmptyDesk(): void {
   createBlankDesk('after')
@@ -6104,6 +6258,7 @@ function newEmptyDesk(): void {
 
 /** A new desk whose one frame starts blank ("Abrir algo aqui"): the layout is being drawn, what opens there comes later. */
 function createBlankDesk(side: 'before' | 'after', relativeTo?: string, opts?: { stay?: boolean }): string {
+  if (pc) { void createOnPc(opts?.stay !== true); return '' }
   const cwd = paneCwdOf(currentDesk().activePanel?.id)
   // `stay`: a manager creates it beside a desk it lists; the person stays where she is (no switch, no focus).
   if (opts?.stay) {
@@ -6244,6 +6399,7 @@ function createAgentDesk(agentName: string): string {
 }
 
 function createDeskStaying(spec?: { after?: string; name?: string; color?: string }): string {
+  if (afar) return ''
   // An unknown `after` (or a system desk in view) appends it at the end of the queue.
   const id = createBlankDesk('after', spec?.after ?? desks.activeDeskId, { stay: true })
   if (spec?.name) renameDeskTo(id, spec.name)
@@ -7297,7 +7453,7 @@ const commandActs = createCommandActs({
   setProfile: async (id, profileId, restart) => (await requestProfile(id, profileId, restart))?.message,
   move: movePaneQuiet,
   renameDesk: renameDeskTo,
-  recolorDesk: (id, color) => desks.recolor(id, color),
+  recolorDesk: (id, color) => recolorDeskTo(id, color),
   placeDesk,
   closeDesk,
   closeDeskAsking: async id => { await closeDesk(id) },
@@ -8748,8 +8904,8 @@ function activateRendererExtensions(): void {
         newPanelDialog: (reference, opts) => { void openNewDialog({ reference, ...(opts?.cwd ? { cwd: opts.cwd } : {}) }) },
         newPanelLabel: NEW_PANEL_LABEL,
         move: paneId => { void openMove(paneId) },
-        beginDrag: (paneId, ev) => offers('pane.move') && beginPaneDrag(paneId, ev),
-        beginDragOf: (options, ev) => offers('pane.move') && beginDragOf(options, ev),
+        beginDrag: (paneId, ev) => !afar && beginPaneDrag(paneId, ev),
+        beginDragOf: (options, ev) => !afar && beginDragOf(options, ev),
         all: () => allPanels().map(p => describePane(p.id)).filter((x): x is PaneInfo => x !== undefined),
         describe: paneId => describePane(paneId),
         onDidChangeActive: listener => { activePaneListeners.add(listener); return add(toDisposable(() => { activePaneListeners.delete(listener) })) },
@@ -9114,7 +9270,7 @@ function activateRendererExtensions(): void {
         open: padId => sidebars?.open(padId),
         setBadge: (padId, badge) => {
           if (!manifest.contributes?.pads?.some(p => p.id === padId)) throw new Error(`prancheta nao declarada no manifesto de ${id}: ${padId}`)
-          if (badges.set(id, padId, badge)) sidebars?.render()
+          if (badges.set(id, padId, badge)) { sidebars?.render(); narrow?.refresh() }
         },
         frames: host => {
           if (!manifest.contributes?.pads?.some(p => p.id === host.padId && p.frames)) throw new Error(`prancheta sem quadros no manifesto de ${id}: ${host.padId}`)

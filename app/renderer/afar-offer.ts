@@ -11,17 +11,23 @@ const PC_ONLY: readonly string[] = [
   // the files: the explorer, the search in them, the folders of the system, the native pickers
   'explorer.*', 'search.*', 'palette.quick-open', 'workspace.*', 'file.pick',
   'pane.open-folder', 'note.open', 'note.open-folder', 'note.reveal', 'note.save-as', 'note.preview-open-folder',
-  'issues.attach', 'issues.attach-folder', 'issues.folder', 'channels.compose.attach',
+  'issues.attach', 'issues.attach-out', 'issues.attach-folder', 'issues.folder',
+  'efforts.file', 'efforts.copy-path', 'efforts.attach', 'efforts.code', 'channels.compose.attach',
   // the app, its window, its extensions and what it is set up with
   'app.*', 'daemon.*', 'window.*', 'extensions.*', 'links.associate', 'sync.*', 'profiles.manage',
   'settings.*', 'keybindings.*', 'quick-actions.*', 'menu.quick-actions', 'faults.*', 'perf.*',
   // the Regency (its tree starts and reads what is on the PC) and a raw terminal
   'regency.*', 'drawer.quick-terminal',
+  // the devices paired with this house, how each one unlocks and the authenticator's code: all of it is the PC's to say
+  'remote.*', 'remote',
   // between an agent's conversation and its terminal: there is no terminal here (afar-face.ts)
   'for-agents.direct', 'for-agents.direct-open', 'for-agents.direct-close',
 ]
 
-/** Acts that change the PC's desks. They wait to be sent to it: the line leaves this list when its act is. */
+/**
+ * Acts that change the PC's desks and have no way to it yet (afar-acts.ts has the ones that do): the line leaves this list when
+ * its act is sent.
+ */
 const PC_ACTS: readonly string[] = [
   // a pane is born
   'pane.new', 'pane.new-tab', 'pane.new-at-frame-edge', 'pane.reopen-closed', 'pane.duplicate.*', 'pane.split-empty.*',
@@ -29,18 +35,26 @@ const PC_ACTS: readonly string[] = [
   'note.new', 'note.new-note', 'note.new-panel',
   // `pane.open`: something that is no pane yet opens in the quick view, not in a tab
   'pane.open', 'peek.open-here', 'peek.open-other', 'channels.open-desk', 'issues.pad-open-tab',
-  // a pane is renamed, moved, put to sleep, closed (`pane.mark`: the emblem and labels of one with no slot, kept in the desks' file)
-  'pane.rename', 'pane.mark', 'pane.move', 'place.*',
-  'pane.hibernate', 'pane.suspend', 'pane.no-suspend', 'pane.allow-suspend',
-  'pane.close', 'tab.close', 'frame.close-tabs',
-  // a desk is born, changes, closes
-  'desk.new', 'desk.new-before', 'desk.new-empty', 'drawer.convert-to-desk',
+  // what the PC keeps of a pane in its own files, another profile for it, and every tab of a frame at once (each close is proved)
+  'place.*', 'pane.no-suspend', 'pane.allow-suspend', 'pane.switch-profile', 'frame.close-tabs',
+  // a desk born from afar goes to the end of the row (`desk.new`): not beside another, nor out of a drawer
+  'desk.new-before', 'desk.new-empty', 'drawer.convert-to-desk',
   'for-agents.open-agent-desk', 'for-agents.give-agent-desk',
-  'desk.builder', 'desk.actions', 'desk.rename', 'desk.color', 'desk.default',
+  // the owners: what `owners.*` does not say (to pause, to keep a pane, an owner everywhere at once)
+  'for-agents.pause', 'for-agents.pause-all', 'for-agents.keep', 'for-agents.all-on', 'for-agents.still',
+  'desk.builder', 'desk.default',
   'desk.place', 'desk.move-left', 'desk.move-right', 'desk.move-first', 'desk.move-last',
-  'desk.hibernate', 'desk.wake', 'desk.close',
   // the pads that hold panes are places of the PC's desks
   'frame-pads.*',
+]
+
+/** Acts on issues, boards and efforts that have no line yet (src/remote/afar/items.ts): workflows, what removes, and changing who conducts. */
+const ITEMS_ACTS: readonly string[] = [
+  'issues.owner', 'issues.to', 'issues.own-pick',
+  'issues.workflow', 'issues.wf-write', 'issues.wf-apply', 'issues.wf-apply-shared', 'issues.wf-edit', 'issues.wf-save', 'issues.wf-row-apply', 'issues.pad-wf-new', 'issues.pad-wf-duplicate', 'issues.pad-wf-remove', 'issues.pad-wf-rename',
+  'issues.swf-apply', 'issues.swf-edit', 'issues.swf-new', 'issues.swf-remove', 'issues.swf-save',
+  'boards.owner', 'boards.hand', 'boards.remove',
+  'efforts.owner', 'efforts.label',
 ]
 
 /** Matches an id against the lists; the part after `:` is the object a row is about (menu-row-ids.ts dynamicRowId). */
@@ -51,7 +65,7 @@ export function listRule(lists: readonly (readonly string[])[]): (id: string) =>
   return id => { const act = id.split(':', 1)[0]!; return exact.has(act) || families.some(f => act.startsWith(f)) }
 }
 
-const held = listRule([PC_ONLY, PC_ACTS])
+const held = listRule([PC_ONLY, PC_ACTS, ITEMS_ACTS])
 
 /** Whether a screen away from the PC offers this. */
 export const offeredAfar = (id: string): boolean => !held(id)

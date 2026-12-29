@@ -46,7 +46,7 @@ export const TEXT = {
   talking: 'Conversa de longe',
   talkingTip: 'Este aparelho conversa nos canais de longe; gerir as mesas e os canais fica na máquina',
   lock: 'Trancar',
-  lockTip: 'Trancar este aparelho: para voltar, a biometria',
+  lockTip: 'Trancar este aparelho: para voltar, confirme que é você',
   live: 'ao vivo',
   appClosed: 'app fechado na máquina',
   offline: 'offline',

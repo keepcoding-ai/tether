@@ -196,6 +196,8 @@ const REQUESTS = listed([
   ['covered: profile.list', 'regency/create.options'],
   ['gap: the access from afar and its devices; command.remote.devices.show only opens the screen', `
     remote/remote.status remote/remote.on remote/remote.off remote/device.list remote/device.revoke remote/device.scopes remote/session.end`],
+  ['deliberate: how a device proves the person is there is chosen by the person, on the screen of the machine; the key of the code is shown to nobody else', `
+    remote/device.ways remote/code.new remote/code.confirm remote/code.remove`],
   ['deliberate: a device is paired by the person, who compares the code on both screens', 'remote/pair.begin remote/pair.sas remote/pair.cancel remote/pair.state'],
   ['gap: the chats of the Soul', `
     soul/chat.open soul/chat.resume soul/chat.close soul/chat.read soul/chat.conversations soul/chat.send soul/chat.interrupt soul/chat.answer soul/chat.control`],

@@ -9,6 +9,7 @@
 // (EXT_READS, EXT_WRITES); `observe`: `attach` only as an observer, its `detach`, and `input` only into a slot the same
 // connection observes (REMOTE_OBSERVE_ARGS); `portal`: only the portal's own client sends it, to keep its views, never on a
 // device's behalf; `never`: no remote path reaches it, and tetherd refuses it to a `remote` client.
+import { AFAR_ARGS, AFAR_PIPE, AFAR_READS, AFAR_WRITES } from '../remote/afar/index.ts'
 import type { OP_TABLE } from '../remote/scopes.ts'
 import type { ClientMessage } from '../daemon/protocol.ts'
 import type { OpName } from '../remote/index.ts'
@@ -21,8 +22,8 @@ import { ITEMS_EXT, ITEMS_REQUEST } from '../remote/items.ts'
 export type PipeType = ClientMessage['t']
 export type PipeReach = 'op' | 'ext-read' | 'observe' | 'portal' | 'never'
 
-/** Every message type of the pipe, classified. Total: a type of the pipe without a key here does not compile. */
-export const PIPE_REACH = {
+/** The classes of the types before the screen afar, whose families open theirs in src/remote/afar/ (PIPE_REACH below). */
+const BASE_REACH = {
   // The portal's own client: its handshake and the list that feeds the attention view.
   'auth': 'portal', 'hello': 'portal', 'list': 'portal',
   'probe': 'never', 'perf': 'never', 'sessions-summary': 'never', 'sessions-query': 'never', 'context': 'never', 'debug-block': 'never', 'agent-names': 'never',
@@ -59,6 +60,8 @@ export const PIPE_REACH = {
   // `direct` client that already wrote to the pane's host: the portal is never one.
   'input': 'observe', 'typed': 'never',
 } as const satisfies { readonly [T in PipeType]: PipeReach }
+/** Every message type of the pipe, classified. Total: a type of the pipe without a key here does not compile. */
+export const PIPE_REACH = { ...BASE_REACH, ...AFAR_PIPE } as const satisfies { readonly [T in PipeType]: PipeReach }
 
 /** Every pipe type a line of the table may emit is a type of the pipe (a misspelt or removed type does not compile). */
 type EmittedByOps = (typeof OP_TABLE)[OpName]['pipe'][number]
@@ -148,6 +151,7 @@ export const EXT_READS = {
   // The notes and previews open in a pane (tether de bolso, item 6): the note's daemon half, by the pane's id (never a path).
   'notes.list': { ext: ITEMS_EXT.notes, name: ITEMS_REQUEST['notes.list'] },
   'notes.read': { ext: ITEMS_EXT.notes, name: ITEMS_REQUEST['notes.read'] },
+  ...AFAR_READS,
 } as const satisfies { readonly [K in ExtReadOp]: ExtReadPair }
 
 /**
@@ -200,6 +204,7 @@ export const EXT_WRITES = {
   'efforts.answer': { ext: ITEMS_EXT.efforts, name: ITEMS_REQUEST['efforts.answer'] },
   // A note's text from afar, only over the `base` the device read (extensions/note/daemon.ts refuses `conflict` otherwise).
   'notes.write': { ext: ITEMS_EXT.notes, name: ITEMS_REQUEST['notes.write'] },
+  ...AFAR_WRITES,
 } as const satisfies { readonly [K in ExtWriteOp]: ExtPair }
 
 /** The pair of a read line, or undefined for a name that has none (every request outside the list stays `never`). */
@@ -265,6 +270,7 @@ export const REMOTE_ACT_ARGS = {
   'proc-use': { name: 'string', duration: 'string', purpose: 'string' },
   'proc-release': { name: 'string' },
   'proc-forget': { name: 'string', force: 'string' },
+  ...AFAR_ARGS,
 } as const satisfies { readonly [T in OpPipeType]: Readonly<Record<string, ArgRule>> }
 
 /**

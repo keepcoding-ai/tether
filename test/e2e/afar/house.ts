@@ -16,6 +16,8 @@ import { ask, build, daemonMain, root, seedIssue, sleep, untilTrue } from '../bo
 export type Role = 'pc' | 'afar'
 export interface Viewport { width: number; height: number }
 export interface ShownDesk { id: string; name: string; panes: string[]; active: boolean }
+/** `remote`: with the extension that takes the house out through a relay. `env`: more of the environment of its processes. */
+export interface HouseOptions { remote?: boolean; env?: Record<string, string> }
 /** The seeded desks, by what each holds. `split` has two shells in frames side by side. */
 export const DESKS = { issue: 'Issue', board: 'Quadro', channel: 'Canal', note: 'Nota', shell: 'Shell', split: 'Lado a lado' } as const
 
@@ -70,14 +72,17 @@ export class House {
   /** The test's own connection to the house's tetherd. */
   client!: DaemonClient
 
-  private constructor() {
+  private readonly o: HouseOptions
+
+  private constructor(o: HouseOptions) {
+    this.o = o
     const env: Record<string, string> = {}
     for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !/^(TETHER_|CLAUDE|ELECTRON_|ANTHROPIC_|NODE_TEST_CONTEXT)/i.test(k)) env[k] = v
-    this.env = guardAppEnv({ ...env, TETHER_HOME: this.home, TETHER_PIPE: this.pipe, TETHER_PANEL_HOST: '0' })
+    this.env = guardAppEnv({ ...env, TETHER_HOME: this.home, TETHER_PIPE: this.pipe, TETHER_PANEL_HOST: '0', ...o.env })
   }
 
-  static async start(): Promise<House> {
-    const house = new House()
+  static async start(o: HouseOptions = {}): Promise<House> {
+    const house = new House(o)
     try { await house.up(); return house } catch (e) { await house.close().catch(c => console.error(String(c))); throw e }
   }
 
@@ -86,7 +91,7 @@ export class House {
     const web = join(this.home, 'web')
     await bundle({ entryPoints: [join(root, 'app', 'preload', 'preload.ts')], outfile: join(web, 'preload-web.js'), bundle: true, format: 'iife', platform: 'browser', target: 'es2024', logLevel: 'warning', alias: { electron: join(import.meta.dirname, 'electron-web.ts') } })
     await stopBundler()
-    writeFileSync(join(this.home, 'settings.json'), JSON.stringify({ theme: 'dark', extensions: { enabled: ['issues', 'boards'], disabled: ['web-bridge', 'browser', 'computer', 'sync', 'remote'] } }))
+    writeFileSync(join(this.home, 'settings.json'), JSON.stringify({ theme: 'dark', extensions: { enabled: ['issues', 'boards', 'efforts', ...(this.o.remote ? ['remote'] : [])], disabled: ['web-bridge', 'browser', 'computer', 'sync', ...(this.o.remote ? [] : ['remote'])] } }))
     mkdirSync(join(this.home, 'notes'))
     writeFileSync(join(this.home, 'notes', 'plano.md'), '# Plano da semana\n\n- [x] Medir a sala\n- [ ] Comprar a tinta\n')
     const issue = seedIssue(this.home, 1, 'Pintar a sala', 'doing', ['casa'])
@@ -116,6 +121,13 @@ export class House {
     page.setDefaultTimeout(20_000)
     await page.goto(`http://localhost:${this.ports[role]}/`)
     await page.waitForSelector('#conn.on', { state: 'attached', timeout: 60_000 })
+    return page
+  }
+
+  /** An empty page of the house's Chrome, a device of its own. */
+  async blank(viewport: Viewport): Promise<Page> {
+    const page = await (await this.browser!.newContext({ viewport })).newPage()
+    page.setDefaultTimeout(20_000)
     return page
   }
 

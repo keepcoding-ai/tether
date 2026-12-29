@@ -5,6 +5,7 @@ import { afterEach, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { biometricsAvailable, registerPresence, webauthnPresent } from '../../remote/web/src/presence.ts'
+import { PROOF_FAIL } from '../../remote/web/src/unlock-rules.ts'
 import { bioWords, diagLine, readOnlyWhy, registerFailText } from '../../remote/web/src/guard-rules.ts'
 import { conversationRows, type Chats } from '../../remote/web/src/bolso-rules.ts'
 import { RES_STATUS } from '../../src/remote/index.ts'
@@ -111,25 +112,26 @@ describe('remote.web-biometrics: the words', () => {
     assert.equal(bioWords('ios').protect, 'Proteger com Face ID ou código')
     assert.match(bioWords('ios').with, /Face ID ou o código/)
     assert.match(bioWords('android').with, /digital/)
-    assert.equal(bioWords('desktop').protect, 'Proteger com a biometria')
+    assert.equal(bioWords('desktop').protect, 'Proteger com PIN, digital ou rosto')
   })
 
   test('"no biometrics": on the iPhone it says what to check, in plain words', () => {
     const t = registerFailText('no-biometrics', 'ios')
     for (const w of [/código de bloqueio/, /Senhas do iCloud/, /Safari/, /Tente de novo/]) assert.match(t, w)
     assert.match(registerFailText('cancelled', 'ios'), /Tente de novo/)
+    for (const f of Object.keys(PROOF_FAIL) as (keyof typeof PROOF_FAIL)[]) assert.ok(registerFailText(f, 'desktop').length > 20, f)
     assert.match(registerFailText('no-webauthn', 'ios'), /só vê/)
   })
 
   test('the diagnosis line: the error name and what the browser answered, nothing else', () => {
-    assert.equal(diagLine({ error: 'NotAllowedError', available: false }), 'erro do navegador: NotAllowedError; o navegador disse que não há biometria')
-    assert.equal(diagLine({ available: true }), 'o navegador disse que há biometria')
+    assert.equal(diagLine({ error: 'NotAllowedError', available: false }), 'erro do navegador: NotAllowedError; o navegador disse que não há PIN, digital nem rosto')
+    assert.equal(diagLine({ available: true }), 'o navegador disse que há PIN, digital ou rosto')
     assert.equal(diagLine(undefined), undefined)
     assert.equal(diagLine({ error: 'Err or: key=abc123' }), 'erro do navegador: Errorkeyabc')
   })
 
   test('read only is never mute: the reason and the way out, per device; the Direto row says it too', () => {
-    assert.match(readOnlyWhy('ios'), /só acompanha.*pareie de novo e proteja com Face ID/)
+    assert.match(readOnlyWhy('ios'), /só acompanha.*pareie de novo e proteja com Face ID.*Aparelhos.*Código do autenticador/)
     const chats = { direct: false, directs: [{ id: 's1', name: 'a', engine: 'claude', state: 'idle' }], rooms: [], directsMore: 0, roomsMore: 0 } as unknown as Chats
     const row = (ro: boolean) => conversationRows(chats, [], ro).directs[0]!
     assert.match(row(true).state, /só leitura/)

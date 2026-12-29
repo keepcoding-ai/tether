@@ -173,7 +173,7 @@ export function noteRefusal(status: number, body: Record<string, unknown>): stri
     case -1: return 'sem conexão com a máquina agora'
     case S.noScope: return 'este aparelho não tem permissão para isso'
     case S.locked: return 'o aparelho está trancado'
-    case S.presenceRequired: return 'proteja este aparelho com a biometria para mudar itens'
+    case S.presenceRequired: return 'para mudar itens, escolha no computador, em Aparelhos, como este aparelho libera a edição'
     case S.notFound: return 'esta nota não está mais aberta no tether do computador'
     case S.limit: return 'muitos pedidos seguidos; espere um instante'
     default: return 'o tether não respondeu'

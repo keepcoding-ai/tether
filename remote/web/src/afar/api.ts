@@ -1,0 +1,163 @@
+// `window.tether` of a screen afar: the app's own contract (app/shared/api.ts), over the encrypted session with the house.
+// Each thing the renderer asks has one line in the classification (src/remote/afar/, AFAR_ASKS): the house answers it by its
+// lines, this device answers it, or it stops here. An ask with no line stops here too, before the wire; and the house refuses
+// it again whatever a page sends.
+import { NO_DAEMON, type ConnectionState, type RequestBody, type TetherApi } from '../../../../app/shared/api.ts'
+import type { Event as DaemonEvent, Reply } from '../../../../src/daemon/protocol.ts'
+import { askOf } from '../../../../src/remote/afar/index.ts'
+import { EVT, opByName, RES_STATUS, type Bytes, type UvProof } from '../../../../src/remote/index.ts'
+import { createManager, type Prover } from '../manage.ts'
+import { refusalWords } from '../manage-rules.ts'
+import { deviceApi, type DeviceOptions } from './device.ts'
+import { houseFamily } from './house.ts'
+import { itemsFamily } from './items.ts'
+import { Away, Refused, type AfarWire, type AskBody, type DeviceFamily } from './kinds.ts'
+import { notesFamily } from './notes.ts'
+import { nothing, ON_THE_PC } from './nothing.ts'
+import { talkFamily } from './talk.ts'
+
+/** What of a live session this needs (../live.ts Live). */
+export interface AfarSession {
+  readonly ended: unknown
+  readonly sessionId: Bytes
+  request(op: number, body?: Record<string, unknown> | Bytes, o?: { mutates?: boolean; actId?: Bytes; uvProof?: UvProof }): Promise<{ status: number; body: Record<string, unknown> }>
+}
+
+export interface AfarScreenOptions extends DeviceOptions {
+  houseName: string
+  /** This device's biometrics, for the acts whose line asks a proof. */
+  prover: Prover
+  /** The house says this device is locked: whoever owns the screen covers it and asks for the person. */
+  onLocked(): void
+  /** The renderer asked for the connection again. */
+  reconnect(): void
+}
+
+export interface AfarApi {
+  readonly tether: TetherApi
+  /** There is a session, and it is unlocked: the renderer reads what it needs, once. */
+  up(session: AfarSession): void
+  /** The session went, or was locked: what the renderer shows stays, and nothing is asked until `up`. */
+  down(why: string): void
+  /** An event of the session, by its code. */
+  event(code: number, body: Record<string, unknown>): void
+}
+
+/** How many requests are on the wire at once: the house takes 16 a session, and the other screens' share stays free. */
+const IN_FLIGHT = 8
+const NOT_YET = 'Isto ainda não funciona de longe.'
+/** Why the house said no, where the code alone would leave the person guessing. */
+const REFUSED: Readonly<Record<string, string>> = {
+  'not-implemented': NOT_YET, 'busy': 'A casa está ocupada. Tente de novo em instantes.', 'slow-down': 'Muitos pedidos de uma vez. Espere um instante.',
+  'timeout': 'A casa ainda não confirmou. Confira antes de repetir.', 'extension-off': 'Esta parte está desligada no computador.',
+}
+const EVENT_NAMES: ReadonlyMap<number, string> = new Map(Object.values(EVT).map((l) => [l.code, l.name]))
+
+export function afarApi(o: AfarScreenOptions): AfarApi {
+  let session: AfarSession | undefined
+  let state: ConnectionState = { connected: false, pipe: o.houseName, error: NO_DAEMON }
+  const events = new Set<(e: DaemonEvent) => void>(), connections = new Set<(s: ConnectionState) => void>()
+
+  // ---- the acts: the same way the other screens of this device manage the house (../manage.ts)
+  const acts = createManager({ credential: true, prover: o.prover })
+  acts.onLocked = () => { if (session) o.onLocked() }
+
+  // ---- the wire: a few requests at a time, in the order they were asked
+  let flying = 0
+  const waiting: (() => void)[] = []
+  const next = (): void => { flying--; waiting.shift()?.() }
+  const wire: AfarWire = {
+    emit: (e) => { for (const l of [...events]) try { l(e) } catch (err) { console.error('onEvent', err) } },
+    async call(op, body = {}) {
+      const line = opByName(op)!
+      if (flying >= IN_FLIGHT) await new Promise<void>((go) => { waiting.push(go) })
+      flying++
+      try {
+        const s = session
+        if (!s) throw new Away()
+        const r = await s.request(line.code, body as Record<string, unknown>, { mutates: line.mutates })
+        if (r.status === RES_STATUS.ok) return r.body
+        if (r.status === -1) throw new Away()
+        if (r.status === RES_STATUS.locked) { if (session === s) o.onLocked(); throw new Away() }
+        throw new Refused(typeof r.body.error === 'string' ? r.body.error : 'failed')
+      } finally { next() }
+    },
+    async act(op, body = {}) {
+      const proof = opByName(op)!.presence
+      const r = await acts.act(op, body as Record<string, unknown>, proof === 'per-act' ? { proof: 'act' } : proof === 'window' ? { proof: 'window' } : {})
+      if (r.ok) return r.body
+      throw new Refused(r.code)
+    },
+  }
+
+  const device = deviceApi(o)
+  const house = houseFamily(wire, device.mute)
+  const families: DeviceFamily[] = [house, talkFamily(wire), itemsFamily(wire), notesFamily(wire)]
+  const requests = Object.assign({}, ...families.map((f) => f.requests)) as NonNullable<DeviceFamily['requests']>
+  const ext = Object.assign({}, ...families.map((f) => f.ext)) as NonNullable<DeviceFamily['ext']>
+
+  const refuse = (code: string, message: string): Reply => ({ t: 'error', id: 0, code, message }) as Reply
+  const told = new Set<string>()
+  /** The answer to an ask that stops here; said once in the console, for who builds the family. */
+  const stop = (key: string): Reply => {
+    const ask = askOf(key)
+    if (!told.has(key)) { told.add(key); console.debug(`afar: ${key} ${ask ? ask.ask.by : 'has no line'}`) }
+    return refuse('afar', ask?.ask.by === 'never' ? ON_THE_PC : NOT_YET)
+  }
+  async function request(body: RequestBody): Promise<Reply> {
+    const b = body as unknown as AskBody
+    const isExt = b.t === 'ext-request'
+    const key = isExt ? `ext ${String(b.ext)}/${String(b.name)}` : `req ${String(b.t)}`
+    const name = key.slice(key.indexOf(' ') + 1)
+    const by = askOf(key)?.ask.by
+    const answers = isExt ? ext : requests
+    if (by !== 'op' || !Object.hasOwn(answers, name)) return stop(key)
+    try {
+      if (!isExt) return { t: 'ok', id: 0, ...(await requests[name]!(b)) } as Reply
+      return { t: 'ok', id: 0, result: await ext[name]!((b.args ?? {}) as AskBody) } as Reply
+    } catch (e) {
+      if (e instanceof Away) return refuse('bad-request', NO_DAEMON)
+      if (e instanceof Refused) return refuse(e.code, REFUSED[e.code] ?? e.words ?? (e.code === 'failed' ? 'A casa recusou o pedido.' : refusalWords(e.code)))
+      throw e
+    }
+  }
+
+  const say = (s: ConnectionState): void => { state = s; for (const l of [...connections]) l(s) }
+  const tether: TetherApi = {
+    ...nothing, ...device.api, ...house.api!,
+    request,
+    // Typing in a terminal has lines of its own; from here nothing is written blindly.
+    notice: () => {},
+    onEvent: (l) => { events.add(l); return () => { events.delete(l) } },
+    onConnection: (l) => { connections.add(l); return () => { connections.delete(l) } },
+    getConnection: async () => state,
+    reconnect: () => o.reconnect(),
+    // The other half of an extension lives in the machine's app: from afar there is none to answer.
+    ext: {
+      invoke: (id, channel) => { stop(`ipc ${id}:${channel}`); return Promise.reject(new Error(ON_THE_PC)) },
+      send: (id, channel) => { stop(`ipc ${id}:${channel}`) },
+      on: () => () => {},
+    },
+  }
+
+  return {
+    tether,
+    up(s) {
+      // The renderer reads everything again when the connection comes back, once: it must first hear that it had gone.
+      if (state.connected) this.down('')
+      session = s
+      acts.attach(s)
+      say({ connected: true, pipe: o.houseName, pid: 1, version: '' })
+    },
+    down(why) {
+      session = undefined
+      acts.detach()
+      for (const f of families) f.lost?.()
+      if (state.connected) say({ connected: false, pipe: o.houseName, error: why || NO_DAEMON })
+    },
+    event(code, body) {
+      const name = EVENT_NAMES.get(code)
+      if (name !== undefined) for (const f of families) f.events?.[name]?.(body)
+    },
+  }
+}

@@ -437,7 +437,7 @@ describe('the flow of a peek (peek.ts)', () => {
     await settle()
     await run.startTyping()
     assert.equal(run.typing, 'off')
-    assert.match(run.notice?.text ?? '', /biometria foi cancelada/)
+    assert.match(run.notice?.text ?? '', /Você não confirmou/)
     assert.equal(s.calls.filter(c => c.op === INPUT).length, 0)
   })
 

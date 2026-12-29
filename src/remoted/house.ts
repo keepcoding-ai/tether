@@ -12,6 +12,8 @@
 // Presence (fio-spec 7.3, 7.4): the class of a device comes from the registry (a credential registered, and the origin of
 // the PWA configured) and its state from the portal's memory (src/remoted/uv.ts), never from what the PWA says. Every
 // proof is checked here against a challenge the portal computes, and one device verifies one proof at a time.
+import { isAfarOp, type AfarOp } from '../remote/afar/index.ts'
+import { afarFamilies, type AfarEvtName, type AfarFamily, type AfarNews } from './afar/index.ts'
 import {
   ActCache, ADMIT_TTL_S, CLOCK_SKEW_S, CLOSE, DENY_MAX, NOTICE, decodeOuter, decodeReq, encodeEvt, encodeOuter, encodeRes, fromB64url, fromHex,
   HousePairing, HouseHandshake, houseFingerprint, houseIdOf, issueAdmitTicket, keyIdOf, PairLockout, parseAdmitTicket,
@@ -43,6 +45,8 @@ import { folderPathOf } from '../remote/create.ts'
 import { linePathOf, type PortalFiles } from './files.ts'
 import { cancelArgs, fileReadArgs, uploadArgs } from '../remote/files.ts'
 import { usableCredential, type CredentialRow, type DenyRow, type LiveDevice, type PairBegun, type PairView, type PortalAsk, type PortalDevice, type PortalNote, type PortalStatus, type SessionEnded } from './ipc.ts'
+import { HouseCodes, waysView, type CodeKey } from './codes.ts'
+import { defaultWays, isCodeProof, waysOf, type Way } from '../remote/index.ts'
 import { challengeLive, DevicePresence, PRESENCE_CLOCK, type PendingChallenge, type PresenceClock, type UvPurposeName } from './uv.ts'
 import { decodeBin, encodeBin } from '../remote/index.ts'
 import { outOfOrderBody } from '../remote/projection.ts'
@@ -74,7 +78,7 @@ interface Served { status: ResStatus; bytes: Bytes; audit?: string; target?: str
   noGesture?: boolean }
 /** An act done, as the act cache keeps it: its op too, so its actId never answers for another op. */
 interface DoneAct { op: number; status: ResStatus; body: Bytes }
-type ProofVerdict = { ok: true; purpose: UvPurposeName } | { ok: false; status: ResStatus; audit: string; lockout?: boolean }
+type ProofVerdict = { ok: true; purpose: UvPurposeName; by: Way } | { ok: false; status: ResStatus; audit: string; lockout?: boolean; error?: ErrorCode }
 
 /** Old ticket denied this long after a renewal (spec 5.5). The limits are all in ./limits.ts. */
 export const RENEW_DENY_AFTER_MS = 60_000
@@ -196,6 +200,8 @@ const UNCACHED_ACT_OPS: ReadonlySet<number> = new Set([
   // session and opening it again replaces its stream; closing twice is nothing; keys are numbered in the session, and a
   // number already taken types nothing. A person typing sends hundreds a minute: they must not push a speech's act out.
   'peek.terminal.open', 'peek.terminal.close', 'peek.terminal.input', 'peek.proc.open', 'peek.proc.close',
+  // The screen afar says an agent was seen as its pane is looked at: seeing it twice is seeing it.
+  'house.seen', 'house.unseen',
 ].map((n) => opByName(n)!.code))
 /** The keys into a terminal: counted by the device's own rate of typing, not its requests nor its gestures. */
 const TYPING_OP = opByName('peek.terminal.input')!.code
@@ -236,6 +242,8 @@ interface SessionRoute {
   visible: boolean
   /** Subscribed to channels.changed / regency.changed / chats.changed: set by the first read of that family this session served. */
   follows: { channels: boolean; regency: boolean; chats: boolean }
+  /** The events of the screen afar this session gets (./afar/), each since the read that gave it the whole. */
+  afar: Set<AfarEvtName>
   /** The counter of the last presence challenge of this session, and the one pending (spec 7.4 point 6). */
   uvCtr: number
   uvPending?: PendingChallenge
@@ -299,6 +307,10 @@ export class House {
   readonly #diretos: DirectHolds | undefined
   /** The pace of `items.changed` (./feeds.ts ItemsFeed): at most one per (kind, id) per gap. */
   readonly #items: ItemsFeed
+  /** The app's own screen, afar: its families (./afar/). */
+  readonly #afar: AfarFamily
+  /** The codes of the authenticator app (./codes.ts). */
+  readonly #codes: HouseCodes
 
   constructor(deps: HouseDeps) {
     this.#d = deps
@@ -307,6 +319,14 @@ export class House {
     this.#clock = { ...PRESENCE_CLOCK, ...deps.presenceClock }
     this.#feeds = new ReadFeeds(deps.noticeGapsMs)
     this.#items = new ItemsFeed(deps.noticeGapsMs?.items)
+    this.#afar = afarFamilies({
+      acts: deps.acts, reads: deps.reads, writes: deps.writes, slots: () => deps.attention.slots(),
+      extensions: (deps.catalog ?? []).map((e) => e.extension), home: deps.userHome, now: () => deps.now(), log: (m) => deps.log(m),
+    })
+    this.#codes = new HouseCodes({
+      ask: (a) => this.#d.ask(a), now: () => this.#d.now(), log: (m) => this.#d.log(m), limits: this.#lim,
+      blocked: (deviceId) => { this.#audit('uv.code-lockout', 'locked', deviceId) },
+    })
     this.#direct = new Set((deps.catalog ?? []).filter((e) => e.kind === 'feature' && e.use === 'direct').map((e) => e.id))
     this.#diretos = deps.directRequest ? new DirectHolds({ request: deps.directRequest, log: (m) => this.#d.log(m) }) : undefined
     const reads = deps.reads
@@ -491,6 +511,7 @@ export class House {
 
   /** An `ext-event` of tetherd: only what makes a thin notice is kept (./feeds.ts); its payload never goes to a device. */
   extEvent(ext: string, name: string, payload: unknown): void {
+    this.#afar.news({ t: 'ext-event', ext, name, payload })
     if (ext === EXT_READS['direct.open'].ext && name.startsWith('direct.')) return this.#directFeed(name, payload)
     const item = itemsChangedOf(ext, name, payload)
     if (item) return this.#itemChanged(item)
@@ -614,6 +635,7 @@ export class House {
    */
   setRelyingParty(rp: RelyingParty | undefined): void {
     this.#rp = rp
+    for (const deviceId of this.#mem.keys()) this.#dropWays(deviceId)
     let stale = 0
     for (const dv of this.#devices.values()) if (dv.state !== 'revoked' && dv.credential && !usableCredential(dv.credential, rp)) stale++
     if (stale === 0) return
@@ -621,9 +643,52 @@ export class House {
     this.#d.notice(`O endereço do app do celular mudou: ${stale === 1 ? 'um aparelho com biometria cadastrada passa' : `${stale} aparelhos com biometria cadastrada passam`} a só ler. Para destravar de novo, pareie o aparelho outra vez.`)
   }
 
-  /** The credential of a device that serves under the current origin of the PWA (see setRelyingParty). */
+  /** The credential of a device that serves under the current origin of the PWA (see setRelyingParty), while the person lets its lock serve. */
   #credential(deviceId: string): CredentialRow | undefined {
-    return usableCredential(this.#devices.get(deviceId)?.credential, this.#rp)
+    const dv = this.#devices.get(deviceId)
+    return waysOf(dv?.ways).includes('lock') ? usableCredential(dv?.credential, this.#rp) : undefined
+  }
+
+  /** The ways this device can prove presence by now: what the person allows it, and has what it takes. */
+  #ways(deviceId: string): Way[] {
+    const code = this.#codes.ready && waysOf(this.#devices.get(deviceId)?.ways).includes('code')
+    return [...(this.#credential(deviceId) ? ['lock' as const] : []), ...(code ? ['code' as const] : [])]
+  }
+
+  /** The key of the authenticator code (./codes.ts HouseCodes.set). What a code of the one before opened closes now. */
+  codeKey(k: CodeKey | 'gone' | undefined): void {
+    this.#codes.set(k && 'gone')
+    for (const deviceId of this.#mem.keys()) this.#dropWays(deviceId)
+    this.#codes.set(k)
+  }
+
+  /** Nothing to prove presence with: it only reads. Not a device that waits for a code whose key is gone: that one stays locked. */
+  #onlyReads(deviceId: string): boolean {
+    return this.#ways(deviceId).length === 0 && !(this.#codes.gone && waysOf(this.#devices.get(deviceId)?.ways).includes('code'))
+  }
+
+  /** Locks a device whose unlock or window was opened by a way it no longer has. */
+  #dropWays(deviceId: string): void {
+    if (this.#mem.get(deviceId)?.presence.keep(this.#ways(deviceId), this.#d.now())) this.#lockDevice(deviceId)
+  }
+
+  /** The device goes back to locked, in every session of it, and nothing it was being shown goes on. */
+  #lockDevice(deviceId: string): void {
+    this.#memOf(deviceId).presence.lock()
+    // A locked device looks at no terminal: its streams close now, told why.
+    this.#peek?.closeDevice(deviceId, 'locked')
+    // Nor follows a Direto.
+    this.#diretos?.releaseDevice(deviceId)
+    // Nor keeps a photo for its chunks.
+    this.#shots.drop(deviceId)
+  }
+
+  /** `uv.ways`: what the person allows this device, what is ready of it, and until when no proof is looked at. */
+  #uvWays(deviceId: string): Served {
+    const nowMs = this.#d.now()
+    const p = this.#memOf(deviceId).presence
+    const view = waysView(waysOf(this.#devices.get(deviceId)?.ways), this.#ways(deviceId), p.lockedOut(nowMs) ? p.tries.until : 0, this.#codes.blockedUntil(nowMs))
+    return { status: RES_STATUS.ok, bytes: resultBody('uv.ways', view) }
   }
 
   /** One line of the audit (the extension writes and rotates it; never content, M-10). */
@@ -660,6 +725,7 @@ export class House {
     // A device that lost the Direto's scope, or is no longer active, holds none open.
     if (dv.state !== 'active' || !(dv.scopes ?? []).includes(EVT.directEvents.scope)) this.#diretos?.releaseDevice(dv.deviceId)
     this.#devices.set(dv.deviceId, dv)
+    this.#dropWays(dv.deviceId)
     this.#d.push?.set(dv.deviceId, dv.state === 'active' ? dv.push : undefined)
   }
 
@@ -678,6 +744,7 @@ export class House {
   async revoke(deviceId: string, deny: readonly DenyRow[]): Promise<void> {
     const dv = this.#devices.get(deviceId)
     if (dv) { dv.state = 'revoked'; delete dv.push }
+    this.#codes.forget(deviceId)
     // A revoked device is told nothing more, and what waited for it is dropped (the registry dropped its row too).
     this.#d.push?.forget(deviceId)
     const mem = this.#mem.get(deviceId)
@@ -795,7 +862,7 @@ export class House {
 
   /** A device's presence, as a new session of it starts: no credential, or locked / unlocked by the portal's memory. */
   #devicePresence(deviceId: string, nowMs: number): { presence: Presence; elevUntilS: number } {
-    if (!this.#credential(deviceId)) return { presence: PRESENCE.noCredential, elevUntilS: 0 }
+    if (this.#onlyReads(deviceId)) return { presence: PRESENCE.noCredential, elevUntilS: 0 }
     const p = this.#memOf(deviceId).presence
     return { presence: p.presence(nowMs), elevUntilS: p.elevUntilS(nowMs) }
   }
@@ -806,7 +873,7 @@ export class House {
    */
   #sessionPresence(s: SessionRoute, nowMs: number): { presence: Presence; elevUntilS: number } {
     const registering = this.#rp !== undefined && s.freshPair && nowMs - s.openedMs <= FRESH_PAIR_REGISTER_MS
-    if (registering && !this.#devices.get(s.deviceId)?.credential) return { presence: PRESENCE.locked, elevUntilS: 0 }
+    if (registering && !this.#devices.get(s.deviceId)?.credential && this.#ways(s.deviceId).length === 0) return { presence: PRESENCE.locked, elevUntilS: 0 }
     return this.#devicePresence(s.deviceId, nowMs)
   }
 
@@ -912,7 +979,7 @@ export class House {
 
   #adopt(route: number, session: Session, deviceId: string, freshPair: boolean): void {
     const nowMs = this.#d.now()
-    const s: SessionRoute = { kind: 'session', route, session, deviceId, freshPair, openedMs: nowMs, lastReqMs: nowMs, inflight: 0, watching: false, visible: true, follows: { channels: false, regency: false, chats: false }, uvCtr: 0, strayWindowMs: nowMs, strays: 0 }
+    const s: SessionRoute = { kind: 'session', route, session, deviceId, freshPair, openedMs: nowMs, lastReqMs: nowMs, inflight: 0, watching: false, visible: true, follows: { channels: false, regency: false, chats: false }, afar: new Set(), uvCtr: 0, strayWindowMs: nowMs, strays: 0 }
     this.#routes.set(route, s)
     this.#memOf(deviceId).sessions.add(s)
     this.#noteSessions()
@@ -939,7 +1006,7 @@ export class House {
   #memOf(deviceId: string): DeviceMem {
     let m = this.#mem.get(deviceId)
     if (!m) {
-      m = { acts: new ActCache<DoneAct>({ sizeOf: (d) => d.body.length }), pending: new Map(), limiter: new DeviceLimiter(this.#lim), sessions: new Set(), revoking: false, presence: new DevicePresence(this.#clock) }
+      m = { acts: new ActCache<DoneAct>({ sizeOf: (d) => d.body.length }), pending: new Map(), limiter: new DeviceLimiter(this.#lim), sessions: new Set(), revoking: false, presence: new DevicePresence(this.#clock, this.#codes.triesOf(deviceId)) }
       this.#mem.set(deviceId, m)
     }
     return m
@@ -1121,9 +1188,10 @@ export class House {
     if (line.presence === 'per-act') {
       const v = await this.#checkProof(s, line, req)
       // Not kept for the actId: the same act may come again with a good proof.
-      if (!v.ok) return { status: v.status, bytes: emptyBody(), audit: v.audit, final: false, ...(v.lockout ? { lockout: true } : {}) }
+      if (!v.ok) return { status: v.status, bytes: v.error ? errorBody(v.error) : emptyBody(), audit: v.audit, final: false, ...(v.lockout ? { lockout: true } : {}) }
     }
     if (line.name === 'procs.new') return this.#procNew(s, req, body)
+    if (isAfarOp(line.name)) return this.#afarServe(s, line.name, body)
     if (isManageOp(line.name)) return this.#manage(s, line.name, req, body)
     if (isAppActOp(line.name) || isCreateSlotOp(line.name)) return this.#appAct(s, line.name, req, body)
     switch (line.name) {
@@ -1179,14 +1247,8 @@ export class House {
         return ok(resultBody('device.revoke-self', {}))
       case 'session.lock':
         // Only lowers power: the device goes back to locked and the window closes, in every session of it (6.2).
-        this.#memOf(s.deviceId).presence.lock()
+        this.#lockDevice(s.deviceId)
         s.uvPending = undefined
-        // A locked device looks at no terminal: its streams close now, told why.
-        this.#peek?.closeDevice(s.deviceId, 'locked')
-        // Nor follows a Direto.
-        this.#diretos?.releaseDevice(s.deviceId)
-        // Nor keeps a photo for its chunks.
-        this.#shots.drop(s.deviceId)
         return ok(resultBody('session.lock', this.#presenceBody(s)))
       case 'peek.terminal.open': return this.#peekOpen(s, req, body)
       case 'peek.terminal.close': return this.#peekClose(s, body)
@@ -1231,6 +1293,7 @@ export class House {
       case 'notes.write':
         return this.#itemsWrite(s, line.name, req, body)
       case 'uv.challenge': return this.#uvChallenge(s, body)
+      case 'uv.ways': return this.#uvWays(s.deviceId)
       case 'uv.assert': return this.#uvAssert(s, line, req)
       case 'uv.register': return this.#uvRegister(s, body)
       case 'device.revoke': {
@@ -1246,6 +1309,23 @@ export class House {
         return { status: RES_STATUS.failed, bytes: errorBody('not-implemented') }
     }
   }
+
+  /**
+   * A line of the app's own screen, afar: its family checks it and asks tetherd (./afar/); the body is the projector's. The
+   * first read of a thing makes the session follow its changes. An act's target goes to the audit, as any other's.
+   */
+  async #afarServe(s: SessionRoute, op: AfarOp, body: Record<string, unknown>): Promise<Served> {
+    const a = await this.#afar.serve(op, body, () => this.#closedTo(s))
+    const aim = a.target !== undefined ? { target: a.target } : {}
+    if (!a.ok) return { status: a.status, bytes: errorBody(a.code), ...aim, final: false }
+    const bytes = resultBody(op, a.src as never)
+    if (bytes.length > READ_BODY_MAX) return { status: RES_STATUS.failed, bytes: errorBody('too-large'), ...aim }
+    for (const name of a.follow ?? []) s.afar.add(name)
+    return { status: RES_STATUS.ok, bytes, ...aim }
+  }
+
+  /** Something tetherd said that only the screen afar shows (./afar/). */
+  afarNews(n: AfarNews): void { this.#afar.news(n) }
 
   /**
    * One read of a daemon extension (PIPE_REACH `ext-read`): the pair comes from EXT_READS by the line (./reads.ts), the
@@ -1987,7 +2067,7 @@ export class House {
     const op = body.op
     if (purpose === 'act' ? typeof op !== 'number' || opByCode(op)?.presence !== 'per-act' : op !== undefined) return bad
     const nowMs = this.#d.now()
-    if (!this.#credential(s.deviceId)) return { status: RES_STATUS.presenceRequired, bytes: emptyBody() }
+    if (this.#ways(s.deviceId).length === 0) return { status: RES_STATUS.presenceRequired, bytes: emptyBody() }
     if (this.#memOf(s.deviceId).presence.lockedOut(nowMs)) return { status: RES_STATUS.limit, bytes: emptyBody() }
     if (s.uvCtr >= 0xffffffff) return { status: RES_STATUS.failed, bytes: errorBody('refused') }
     const uvCtr = ++s.uvCtr
@@ -2005,12 +2085,23 @@ export class House {
   async #uvAssert(s: SessionRoute, line: OpLine, req: Req): Promise<Served> {
     if (!req.uvProof) return { status: RES_STATUS.badRequest, bytes: errorBody('bad-request') }
     const v = await this.#checkProof(s, line, req)
-    if (!v.ok) return { status: v.status, bytes: emptyBody(), audit: v.audit, ...(v.lockout ? { lockout: true } : {}) }
+    if (!v.ok) return { status: v.status, bytes: v.error ? errorBody(v.error) : emptyBody(), audit: v.audit, ...(v.lockout ? { lockout: true } : {}) }
     const p = this.#memOf(s.deviceId).presence
     const nowMs = this.#d.now()
-    if (v.purpose === 'elevate') p.elevate(nowMs)
-    else p.unlock(nowMs)
-    return { status: RES_STATUS.ok, bytes: resultBody('uv.assert', this.#presenceBody(s)), audit: `ok:${v.purpose}` }
+    if (v.purpose === 'elevate') p.elevate(nowMs, v.by)
+    else p.unlock(nowMs, v.by)
+    return { status: RES_STATUS.ok, bytes: resultBody('uv.assert', this.#presenceBody(s)), audit: `ok:${v.purpose}${v.by === 'code' ? ':code' : ''}` }
+  }
+
+  /** The challenge the proof of `req` must answer, or undefined when it fits no live pending one: another counter, purpose or op. */
+  async #expected(s: SessionRoute, line: OpLine, req: Req, pending: PendingChallenge | undefined, nowMs: number): Promise<Bytes | undefined> {
+    const isAct = line.presence === 'per-act'
+    if (!pending || !challengeLive(pending, nowMs) || pending.uvCtr !== req.uvProof!.uvCtr) return undefined
+    if (isAct ? pending.purpose !== 'act' || pending.op !== req.op : pending.purpose === 'act') return undefined
+    const ctx: PresenceContext = isAct
+      ? { purpose: 'act', op: req.op, actId: req.actId!, body: req.body }
+      : this.#context(s, pending.purpose as 'unlock' | 'elevate')
+    return assertionChallenge(s.session.sessionId, pending.uvCtr, ctx)
   }
 
   /**
@@ -2025,23 +2116,27 @@ export class House {
     const mem = this.#memOf(s.deviceId)
     return mem.presence.serial(async (): Promise<ProofVerdict> => {
       const nowMs = this.#d.now()
+      if (isCodeProof(proof)) {
+        const challenge = await this.#expected(s, line, req, pending, nowMs)
+        const v = await this.#codes.check({
+          deviceId: s.deviceId, presence: mem.presence, challenge, answer: proof.signature,
+          allowed: () => !this.#deviceShut(s.deviceId) && this.#ways(s.deviceId).includes('code'),
+        })
+        if (!v.ok && v.lockout) this.#audit('uv.lockout', 'locked', s.deviceId, line.name)
+        return v.ok ? { ok: true, purpose: pending!.purpose, by: 'code' } : v
+      }
       const cred = this.#credential(s.deviceId)
       if (!cred) {
-        const why = this.#devices.get(s.deviceId)?.credential ? 'other-origin' : 'no-credential'
+        const dv = this.#devices.get(s.deviceId)
+        const why = !waysOf(dv?.ways).includes('lock') ? 'lock-off' : dv?.credential ? 'other-origin' : 'no-credential'
         return { ok: false, status: RES_STATUS.presenceRequired, audit: `refused:${why}` }
       }
       // The relying party stored with the credential, which usableCredential found equal to the remote's current one.
       const rp: RelyingParty = { origin: cred.origin!, rpId: cred.rpId! }
       if (mem.presence.lockedOut(nowMs)) return { ok: false, status: RES_STATUS.limit, audit: 'refused:locked-out' }
-      const isAct = line.presence === 'per-act'
-      const fits = pending !== undefined && challengeLive(pending, nowMs) && pending.uvCtr === proof.uvCtr
-        && (isAct ? pending.purpose === 'act' && pending.op === req.op : pending.purpose !== 'act')
+      const challenge = await this.#expected(s, line, req, pending, nowMs)
       let reason = 'challenge'
-      if (fits) {
-        const ctx: PresenceContext = isAct
-          ? { purpose: 'act', op: req.op, actId: req.actId!, body: req.body }
-          : this.#context(s, pending.purpose as 'unlock' | 'elevate')
-        const challenge = await assertionChallenge(s.session.sessionId, pending.uvCtr, ctx)
+      if (challenge) {
         const v = await verifyAssertion({ rp, challenge, proof, credential: { publicKey: fromHex(cred.publicKey), signCount: cred.signCount } })
         if (v.ok) {
           if (v.signCount !== cred.signCount) {
@@ -2050,8 +2145,10 @@ export class House {
             }
             cred.signCount = v.signCount
           }
+          // Asked again after the disk: the person may have taken the way from the device meanwhile.
+          if (!this.#credential(s.deviceId)) return { ok: false, status: RES_STATUS.presenceRequired, audit: 'refused:lock-off' }
           mem.presence.accepted()
-          return { ok: true, purpose: pending.purpose }
+          return { ok: true, purpose: pending!.purpose, by: 'lock' }
         }
         if (v.reason === 'sign-count') {
           this.#audit('uv.sign-count', 'refused', s.deviceId, line.name)
@@ -2222,6 +2319,7 @@ export class House {
     if (regency) jobs.push(this.#pushEvent(EVT.regencyChanged, regency, (r) => r.follows.regency))
     // The chats' key is one pass over the slots: only while some session follows the list.
     for (const n of this.#items.take(nowMs)) jobs.push(this.#pushEvent(EVT.itemsChanged, n, () => true))
+    for (const e of this.#afar.take(nowMs, (name) => this.#anyFollows((r) => r.afar.has(name)))) jobs.push(this.#pushEvent(e.line, e.src as never, (r) => r.afar.has(e.line.name)))
     if (this.#anyFollows((r) => r.follows.chats)) {
       const chats = this.#feeds.takeChats(nowMs, () => this.#directsKey())
       if (chats) jobs.push(this.#pushEvent(EVT.chatsChanged, chats, (r) => r.follows.chats))
@@ -2485,7 +2583,7 @@ export class House {
       await this.#d.ask({ ask: 'paired', device: { deviceId, pubD: toHex(device.pubD), name, ver: device.ver, access: device.access }, ticket: row })
       this.#devices.set(deviceId, {
         deviceId, pubD: toHex(device.pubD), state: 'pending', maxVerUsed: device.ver, scopes: [...DEFAULT_SCOPES],
-        tickets: [row], usedKeyIds: [row.keyId],
+        tickets: [row], usedKeyIds: [row.keyId], ways: defaultWays({ name, access: device.access }),
       })
       if (this.#pairing !== pr) return
       this.#pairEffects(await pr.p.confirm({ admitTicket: ticket, houseName: sanitizeDeclaredName(this.#d.houseName).slice(0, 64), nowMs: this.#d.now() }))
