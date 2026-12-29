@@ -276,7 +276,7 @@ export class CommandPalette {
 
   /** Another list, or another text: from its start. (In the drawer it is the drawer that scrolls.) */
   private toTop(): void {
-    const room = this.phone && this.list.closest('.pd-body')
+    const room = this.phone && this.list.closest('.dwr-body')
     if (room) room.scrollTop = 0
   }
 
@@ -532,7 +532,7 @@ export class CommandPalette {
     this.files.cancel()
     this.files.forget()
     this.list.replaceChildren()
-    this.ranked = mode === 'commands' ? rankCommands(this.registry.available(), query, this.registry.recents()) : []
+    this.ranked = mode === 'commands' ? rankCommands(this.registry.available(), query, this.registry.recents(), this.phone !== undefined) : []
     this.dialog.dataset.mode = mode
     const base = ++this.seq
     this.appendCommands(base)
@@ -549,8 +549,10 @@ export class CommandPalette {
   private appendCommands(base: number): void {
     const sepBefore = new Map<number, string>()
     const firstRecent = this.ranked.findIndex(r => r.section === 'recent')
+    const firstStart = this.ranked.findIndex(r => r.section === 'start')
     const firstOther = this.ranked.findIndex(r => r.section === 'other')
     if (firstRecent >= 0) sepBefore.set(firstRecent, 'usados recentemente')
+    if (firstStart >= 0) sepBefore.set(firstStart, 'para começar')
     if (firstOther >= 0) sepBefore.set(firstOther, 'outros comandos')
     this.ranked.forEach((r, i) => {
       const label = sepBefore.get(i)

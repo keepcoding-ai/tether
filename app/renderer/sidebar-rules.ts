@@ -38,6 +38,8 @@ export interface PadDescriptor {
   /** Stable, lowercase, dotted ('frame-pads.desk'): names the pad in layout.json and in its toggle command. */
   id: string
   title: string
+  /** Under its icon in the phone's bar (phone-pins.ts barName). */
+  shortTitle?: string
   /** An icon name of app/renderer/icons.ts. */
   icon: string
   /** The side bar it lives on until the person moves it (VS Code's default ViewContainerLocation). */

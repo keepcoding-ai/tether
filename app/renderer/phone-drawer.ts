@@ -160,7 +160,7 @@ class Drawer implements PhoneDrawer {
   }
 
   private changed(): void {
-    document.body.classList.toggle('pd-open', this.openKey !== undefined)
+    document.body.classList.toggle('dwr-open', this.openKey !== undefined)
     this.keepHistory()
     for (const fn of [...this.listeners]) fn()
   }
@@ -169,14 +169,14 @@ class Drawer implements PhoneDrawer {
     const id = `phone-drawer-title-${++this.count}`
     const second = this.stack.length > 0
     const element = document.createElement('div')
-    element.className = 'pd-view'
+    element.className = 'dwr-view'
     element.dataset.title = id
     const head = document.createElement('div')
-    head.className = 'pd-head'
+    head.className = 'dwr-head'
     if (second) {
       const back = document.createElement('button')
       back.type = 'button'
-      back.className = 'pd-back'
+      back.className = 'dwr-back'
       back.textContent = '‹ Voltar'
       back.addEventListener('click', () => { this.back() })
       head.append(back)
@@ -187,12 +187,12 @@ class Drawer implements PhoneDrawer {
     head.append(title)
     this.pull(head)
     const body = document.createElement('div')
-    body.className = 'pd-body'
+    body.className = 'dwr-body'
     body.append(view.body)
     element.append(head, body)
     if (view.foot) {
       const foot = document.createElement('div')
-      foot.className = 'pd-foot'
+      foot.className = 'dwr-foot'
       foot.append(view.foot)
       element.append(foot)
     }
@@ -212,18 +212,18 @@ class Drawer implements PhoneDrawer {
     root.id = 'phone-drawer'
     root.setAttribute(FREEZES_ATTR, '') // a native page (the browser's) would be painted over it
     const shade = document.createElement('div')
-    shade.className = 'pd-shade'
+    shade.className = 'dwr-shade'
     shade.addEventListener('click', ev => { ev.stopPropagation(); this.close() })
     const sheet = document.createElement('section')
-    sheet.className = 'pd-sheet'
+    sheet.className = 'dwr-sheet'
     sheet.setAttribute('role', 'dialog')
     sheet.tabIndex = -1
     const grab = document.createElement('button')
     grab.type = 'button'
-    grab.className = 'pd-grab'
+    grab.className = 'dwr-grab'
     grab.setAttribute('aria-label', 'Abrir inteira ou reduzir')
     const views = document.createElement('div')
-    views.className = 'pd-views'
+    views.className = 'dwr-views'
     sheet.append(grab, views)
     root.append(shade, sheet)
     this.root = root

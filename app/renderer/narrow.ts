@@ -86,6 +86,7 @@ export class Narrow {
     document.body.classList.toggle('by-touch', byTouch())
     tellViewport()
     holdForMenu()
+    tellKeys()
     this.fit()
   }
 
@@ -198,6 +199,13 @@ function tellViewport(): void {
   let meta = document.querySelector<HTMLMetaElement>('meta[name="viewport"]')
   if (!meta) { meta = document.createElement('meta'); meta.name = 'viewport'; document.head.append(meta) }
   meta.content = 'width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content'
+}
+
+/** `body.nw-keys`: the person moves by keyboard, so where the focus is shows. A menu focuses its first row however it was opened, and the browser alone would ring it after a tap. */
+function tellKeys(): void {
+  const say = (on: boolean): void => { document.body.classList.toggle('nw-keys', on) }
+  document.addEventListener('keydown', ev => { if (/^(?:Tab|Arrow|Home$|End$|Page)/.test(ev.key)) say(true) }, true)
+  document.addEventListener('pointerdown', () => { say(false) }, true)
 }
 
 /** A long press asks for the menu a right click opens, on the browsers that do not say it by themselves (iOS). */

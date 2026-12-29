@@ -105,6 +105,7 @@ body.nw .sidebar, body.nw .pad-float-sash { display: none; }
 body.nw .pad-head { height: 46px; padding-left: 14px; }
 body.nw .pad-title { font-size: 15px; }
 body.nw .pad-head .ib, body.nw .pad-head .ab-act { width: 44px; min-width: 44px; height: 44px; }
+body.nw .pad-head .ab-act[data-text="true"]:not(.ab-compact) { width: auto; }
 body.nw .pad-head .ib .ph { width: 19px; height: 19px; }
 body.nw .ab-act[data-action="pad.dock"], body.nw .ab-act[data-action="pad.desk-own"] { display: none; }
 
@@ -137,4 +138,4 @@ body.nw #dock .dv-view::before { display: none; }
 body.nw .desk-set > .desk-layer.popup { inset: 0; border: 0; border-radius: 0; box-shadow: none; }
 body.nw .popup-back { min-height: 44px; padding: 0 14px; font-size: 14px; }
 body.nw .ask-card { left: 8px; right: 8px; bottom: calc(var(--nw-bars) + 8px); width: auto; }
-body.nw.pd-open .ask-card { visibility: hidden; }
+body.nw.dwr-open .ask-card { visibility: hidden; }

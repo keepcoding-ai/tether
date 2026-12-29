@@ -141,7 +141,7 @@ const button = (className: string, key: string, run: () => void, ...children: (N
   b.addEventListener('click', run)
   return b
 }
-const dot = (color: string | undefined): HTMLElement => { const d = el('i', 'pf-dot'); if (color) d.style.setProperty('--c', color); return d }
+const dot = (color: string | undefined): HTMLElement => { const d = el('i', 'fun-dot'); if (color) d.style.setProperty('--c', color); return d }
 
 interface Funnel<T extends FunnelItem> {
   which: Which
@@ -162,8 +162,8 @@ interface Funnel<T extends FunnelItem> {
 
 function openFunnel<T extends FunnelItem>(f: Funnel<T>, host: FunnelHost): void {
   if (!isNarrow()) return
-  const body = el('div', 'pf')
-  const field = el('input', 'pf-field')
+  const body = el('div', 'fun')
+  const field = el('input', 'fun-field')
   field.type = 'search'
   field.placeholder = f.placeholder
   field.setAttribute('aria-label', 'Buscar pelo nome')
@@ -212,19 +212,19 @@ function openFunnel<T extends FunnelItem>(f: Funnel<T>, host: FunnelHost): void 
     if (body.parentElement) body.parentElement.scrollTop = 0
   }
 
-  const heading = (text: string, strong = false): HTMLElement => el('p', `pf-head${strong ? ' strong' : ''}`, text)
+  const heading = (text: string, strong = false): HTMLElement => el('p', `fun-head${strong ? ' strong' : ''}`, text)
   const row = (x: T): HTMLElement => {
-    const text = el('span', 'pf-text', el('span', 'pf-name', x.name), ...(x.sub ? [el('span', 'pf-sub', x.sub)] : []))
+    const text = el('span', 'fun-text', el('span', 'fun-name', x.name), ...(x.sub ? [el('span', 'fun-sub', x.sub)] : []))
     if (f.starred?.(x)) text.firstElementChild!.prepend(icon('star-fill'))
-    const b = button('pf-row', `row:${x.id}`, () => { phoneDrawer.close(); f.go(x) }, el('span', 'pf-lead', f.lead(x)), text)
-    if (x.count > 0) b.append(el('span', x.waiting ? 'cnt' : 'pf-new', x.count > 99 ? '99+' : String(x.count)))
+    const b = button('fun-row', `row:${x.id}`, () => { phoneDrawer.close(); f.go(x) }, el('span', 'fun-lead', f.lead(x)), text)
+    if (x.count > 0) b.append(el('span', x.waiting ? 'cnt' : 'fun-new', x.count > 99 ? '99+' : String(x.count)))
     if (f.menu) b.addEventListener('contextmenu', ev => { ev.preventDefault(); ev.stopPropagation(); f.menu!(x, ev.clientX, ev.clientY) })
     return b
   }
-  const group = (g: FunnelBlocks): HTMLElement[] => [heading(g.title), el('div', 'pf-blocks', ...g.blocks.map(b => {
+  const group = (g: FunnelBlocks): HTMLElement[] => [heading(g.title), el('div', 'fun-blocks', ...g.blocks.map(b => {
     const id = pinId(b.facet, b.id)
     // Not `disabled`: an empty block keeps its place and can still be pinned.
-    const e = button(`pf-block${b.hot ? ' hot' : ''}${b.pinned ? ' pinned' : ''}`, `block:${id}`, () => { if (b.count > 0) cut(withCut(kept[f.which], b.facet, b.id)) },
+    const e = button(`fun-block${b.hot ? ' hot' : ''}${b.pinned ? ' pinned' : ''}`, `block:${id}`, () => { if (b.count > 0) cut(withCut(kept[f.which], b.facet, b.id)) },
       el('b', '', String(b.count)), el('span', '', ...(b.color ? [dot(b.color)] : []), b.label))
     if (b.count === 0) e.setAttribute('aria-disabled', 'true')
     e.setAttribute('aria-label', `${b.label}: ${b.count}${b.pinned ? ', fixado' : ''}`)
@@ -249,24 +249,24 @@ function openFunnel<T extends FunnelItem>(f: Funnel<T>, host: FunnelHost): void 
     }
     if (v.kind === 'front') {
       return [
-        heading('Agora'), ...(v.rows.length > 0 ? v.rows.map(row) : [el('p', 'pf-none', 'Nada por aqui agora.')]),
+        heading('Agora'), ...(v.rows.length > 0 ? v.rows.map(row) : [el('p', 'fun-none', 'Nada por aqui agora.')]),
         ...v.groups.flatMap(group),
-        ...(f.add ? [button('pf-row pf-add', 'add', () => { phoneDrawer.close(); f.add!.run() }, el('span', 'pf-lead', icon('plus')), el('span', 'pf-text', f.add.label))] : []),
+        ...(f.add ? [button('fun-row fun-add', 'add', () => { phoneDrawer.close(); f.add!.run() }, el('span', 'fun-lead', icon('plus')), el('span', 'fun-text', f.add.label))] : []),
       ]
     }
     const few = v.rows.length === v.total
     const chips = v.chips.map(c => {
-      const b = button('pf-chip', `chip:${c.facet}`, () => { cut(withoutCut(kept[f.which], c.facet)) }, el('span', '', c.label), '✕')
+      const b = button('fun-chip', `chip:${c.facet}`, () => { cut(withoutCut(kept[f.which], c.facet)) }, el('span', '', c.label), '✕')
       b.setAttribute('aria-label', `Tirar ${c.label}`)
       return b
     })
     return [
-      el('div', 'pf-chips', ...chips, button('pf-clear', 'clear', () => { cut({}) }, 'Limpar')),
+      el('div', 'fun-chips', ...chips, button('fun-clear', 'clear', () => { cut({}) }, 'Limpar')),
       heading(few ? `${v.total} ${v.total === 1 ? 'item' : 'itens'}` : `Os ${v.rows.length} mais recentes de ${v.total}`),
       ...v.rows.map(row),
       ...(v.groups.length > 0 ? [heading(`Ainda são ${v.total}. Corte de novo:`, true), ...v.groups.flatMap(group)] : []),
-      ...(v.more ? [button('pf-link', 'more', () => { limit += STEP; draw() }, `Mostrar mais ${Math.min(STEP, v.total - v.rows.length)}`)] : []),
-      ...(v.asleep > 0 ? [button('pf-link', 'asleep', () => { cut(withCut(kept[f.which], STATE, ASLEEP)) }, `${f.asleep} neste recorte: ${v.asleep}`)] : []),
+      ...(v.more ? [button('fun-link', 'more', () => { limit += STEP; draw() }, `Mostrar mais ${Math.min(STEP, v.total - v.rows.length)}`)] : []),
+      ...(v.asleep > 0 ? [button('fun-link', 'asleep', () => { cut(withCut(kept[f.which], STATE, ASLEEP)) }, `${f.asleep} neste recorte: ${v.asleep}`)] : []),
     ]
   }
 

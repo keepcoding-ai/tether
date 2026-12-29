@@ -11,7 +11,7 @@ import { everyDesk } from './renderer/desk-names.ts'
 import { offsetOf } from './renderer/block-rules.ts'
 import { EditorSlot, type EditorFactory } from './renderer/blocks.ts'
 import type { ContextMenuEntry, ContextMenuRow, Disposable, PendingItem, TetherUi } from '../../app/renderer/ext-api.ts'
-import { DESK_ISSUE_PAD_ID, ISSUE_COMPONENT, ISSUE_LAYOUT, ISSUE_TAB, ISSUE_TYPE, PAD_ID, PAD_OPEN_COMMAND, TAB_ISSUE_PAD_ID, WORKFLOW_COMPONENT, WORKFLOW_LAYOUT, WORKFLOW_LIST_ID, WORKFLOW_TAB } from './manifest.ts'
+import { DESK_ISSUE_PAD_ID, ISSUE_COMPONENT, ISSUE_LAYOUT, ISSUE_TAB, ISSUE_TYPE, NEW_COMMAND, PAD_ID, PAD_OPEN_COMMAND, TAB_ISSUE_PAD_ID, WORKFLOW_COMPONENT, WORKFLOW_LAYOUT, WORKFLOW_LIST_ID, WORKFLOW_TAB } from './manifest.ts'
 import { CLOSE_LABEL } from './renderer/tabs.ts'
 import { isListPane, LIST_TITLE, REMOVE_GO, removeDialog, tabTitle, workflowIdOf, workflowPaneId, workflowParams } from './renderer/swf-rules.ts'
 import { applyPicked } from './renderer/workflow-acts.ts'
@@ -727,6 +727,7 @@ export function activate(ui: TetherUi): Disposable[] {
     ui.pads.register({ id: TAB_ISSUE_PAD_ID, create: (padHost) => new OwnPadView('panel', padHost, ownPads, ownDeps) }),
     ui.pads.register({ id: DESK_ISSUE_PAD_ID, create: (padHost) => new OwnPadView('desk', padHost, ownPads, ownDeps) }),
     ui.commands.registerCommand(PAD_OPEN_COMMAND, () => ui.pads.open(PAD_ID)),
+    ui.commands.registerCommand(NEW_COMMAND, () => { void padCreate(undefined).then((id) => { if (id) openIssue(id) }) }),
     { dispose: () => { acts.dispose(); closeNewIssue(); held?.dispose(); held = undefined } },
     { dispose: () => { openTabs.dispose() } },
     { dispose: () => { asks.dispose() } },

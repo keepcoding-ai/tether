@@ -24,6 +24,6 @@ export const manifest: ExtensionManifest = {
   contributes: {
     paneTypes: [REPLAY_LAYOUT],
     // Beside the browser's "Browser" pad (order 20) on the left bar: the same model (with the agent, with you, paused).
-    pads: [{ id: PAD_ID, title: 'Computador', icon: 'monitor', defaultSide: 'left', scope: 'global', order: 25 }],
+    pads: [{ id: PAD_ID, title: 'Computador', shortTitle: 'PC', icon: 'monitor', defaultSide: 'left', scope: 'global', order: 25 }],
   },
 }

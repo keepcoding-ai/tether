@@ -173,7 +173,7 @@ export function createSelect(init: SelectInit): SelectButton {
     const inDrawer = list.classList.contains('phone-menu')
     let query = ''
     // The phone has no keys until a field is touched: a long list has one, under it (menu-phone.ts leaves the place).
-    const foot = inDrawer && optionsOf(drawn).length > FIELD_FROM ? list.closest('.pd-view')?.querySelector<HTMLElement>('.phone-menu-foot') : undefined
+    const foot = inDrawer && optionsOf(drawn).length > FIELD_FROM ? list.closest('.dwr-view')?.querySelector<HTMLElement>('.phone-menu-foot') : undefined
     const field = foot ? document.createElement('input') : undefined
     if (foot && field) {
       field.type = 'search'

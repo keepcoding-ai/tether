@@ -211,6 +211,8 @@ export interface PadContribution {
   /** Lowercase, dotted, prefixed by the extension id: 'frame-pads.desk'. */
   id: string
   title: string
+  /** Its name under the icon in the phone's bar, up to 9 letters; absent: the title, cut at a word. */
+  shortTitle?: string
   /** An icon name of app/renderer/icons.ts. */
   icon: string
   /** The side bar it lives on until the person moves it. */

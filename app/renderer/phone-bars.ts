@@ -3,7 +3,7 @@
 // empty one takes its room and does nothing. Whatever a place opens comes up in the drawer (phone-drawer.ts).
 import { icon, ICON_NAMES, type IconName } from './icons.ts'
 import { phoneDrawer } from './phone-drawer.ts'
-import { flipPin, pinRow, PIN_SLOTS, readPins, swapPins, type PhonePins, type Pin, type PinRow, type PinStore } from './phone-pins.ts'
+import { barName, flipPin, pinRow, PIN_SLOTS, readPins, swapPins, type PhonePins, type Pin, type PinRow, type PinStore } from './phone-pins.ts'
 import { countLabel, type Badge } from './seal-rules.ts'
 import type { Side } from './sidebar-rules.ts'
 
@@ -198,7 +198,7 @@ export class PhoneBars {
           const { pin, off } = p
           const badge = off ? undefined : this.host.badge(pin.id)
           return {
-            icon: pin.icon, text: pin.title, label: pin.title, off, on: isPadKey(key, pin.id),
+            icon: pin.icon, text: barName(pin), label: pin.title, off, on: isPadKey(key, pin.id),
             ...(badge ? { ...(badge.count ? { count: badge.count } : { pip: true }), plain: badge.attention !== true } : {}),
             run: () => { if (isPadKey(phoneDrawer.key, pin.id)) phoneDrawer.close(); else this.host.openPad(pin.id) },
             menu: (x, y, opener) => { this.host.padMenu(pin.id, x, y, opener) },
@@ -307,7 +307,7 @@ export class PhoneBars {
   /** One of the five places in "Ajustar": dragged over another, the two trade places; so do the arrows on the keyboard. */
   private slot(side: Side, p: { pin: Pin; off: boolean } | null, index: number): HTMLElement {
     const text = document.createElement('small')
-    text.textContent = p?.pin.title ?? 'vazio'
+    text.textContent = p ? barName(p.pin) : 'vazio'
     const el = document.createElement(p ? 'button' : 'div')
     el.className = `nw-slot${p ? ' has' : ''}${p?.off ? ' off' : ''}`
     el.dataset.slot = String(index)

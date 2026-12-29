@@ -7,7 +7,7 @@ import type { Side } from './sidebar-rules.ts'
 export const PIN_SLOTS = 5
 
 /** The pad of a place; its name and icon as last seen, for when it is not offered here. */
-export interface Pin { id: string; title: string; icon: string }
+export interface Pin { id: string; title: string; icon: string; short?: string }
 export type PinRow = readonly (Pin | null)[]
 /** A side the person never changed is not here: it shows the side's first pads. */
 export type PhonePins = Partial<Record<Side, PinRow>>
@@ -15,6 +15,17 @@ export type PhonePins = Partial<Record<Side, PinRow>>
 const MAX_TEXT = 200
 const isRecord = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x)
 const isText = (x: unknown): x is string => typeof x === 'string' && x.length > 0 && x.length <= MAX_TEXT
+
+/** What fits under an icon of the bar at 360 px. */
+const BAR_LETTERS = 9
+/** The pad's name in the bar: its short one, else as many whole words of the title as fit. Never with "…". */
+export function barName(pin: Pin): string {
+  const said = pin.short ?? pin.title
+  if (said.length <= BAR_LETTERS) return said
+  const words = said.slice(0, BAR_LETTERS + 1)
+  const end = words.lastIndexOf(' ')
+  return end > 0 ? words.slice(0, end) : said.slice(0, BAR_LETTERS)
+}
 
 /** The pins as kept, whoever wrote them: always five places a side, each pad once. */
 export function readPins(raw: unknown): PhonePins {
@@ -28,7 +39,7 @@ export function readPins(raw: unknown): PhonePins {
       const p: unknown = row[i]
       if (!isRecord(p) || !isText(p.id) || !isText(p.title) || !isText(p.icon) || seen.has(p.id)) return null
       seen.add(p.id)
-      return { id: p.id, title: p.title, icon: p.icon }
+      return { id: p.id, title: p.title, icon: p.icon, ...(isText(p.short) ? { short: p.short } : {}) }
     })
   }
   return out
@@ -46,7 +57,7 @@ export function flipPin(row: PinRow, pad: Pin): PinRow {
   const at = row.findIndex(p => p?.id === pad.id)
   if (at >= 0) return row.map((p, i) => (i === at ? null : p))
   const free = row.indexOf(null)
-  return free < 0 ? row : row.map((p, i) => (i === free ? { id: pad.id, title: pad.title, icon: pad.icon } : p))
+  return free < 0 ? row : row.map((p, i) => (i === free ? { ...pad } : p))
 }
 
 /** Two places trade what they hold; the others stay. */

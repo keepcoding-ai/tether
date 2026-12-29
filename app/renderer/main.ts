@@ -554,7 +554,7 @@ function noteActive(id: string | undefined): void {
 }
 
 /** Where the keyboard goes back to once a transient surface (the palette, a menu, a dialog, the toolbar) is left. */
-const TRANSIENT_FOCUS = '#palette, .menu, #ctx-menu, dialog, #toolbar, .pal-phone, .pd-sheet:focus, .pd-foot, .pd-head, .pd-grab, .pf, .nw-config, .nw-bars'
+const TRANSIENT_FOCUS = '#palette, .menu, #ctx-menu, dialog, #toolbar, .pal-phone, .dwr-sheet:focus, .dwr-foot, .dwr-head, .dwr-grab, .fun, .nw-config, .nw-bars'
 
 function focusOwnerOf(el: Element | null | undefined): CommandContext['focus'] {
   return el?.closest('.xterm') ? 'terminal' : el?.closest('[data-editor]') ? 'editor' : 'none'
@@ -1174,7 +1174,7 @@ function setupNarrow(): Narrow {
     front,
     deskMenu: (id, x, y) => { if (desks.desks.some(d => d.id === id)) showDeskMenu(id, x, y) },
     bars: {
-      pads: side => (sidebars?.padsOf(side) ?? []).map(p => ({ id: p.id, title: p.title, icon: p.icon })),
+      pads: side => (sidebars?.padsOf(side) ?? []).map(p => ({ id: p.id, title: p.title, icon: p.icon, ...(p.shortTitle ? { short: p.shortTitle } : {}) })),
       badge: id => badges.get(id),
       openPad: id => { sidebars?.open(id) },
       padMenu: (id, x, y, opener) => { showPadMenu(id, x, y, opener, { icon: true }) },

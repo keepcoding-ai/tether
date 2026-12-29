@@ -218,7 +218,7 @@ function thingName(row: HTMLElement): string {
 
 /** The name of what holds it: a view of the drawer (a pad), the quick view, or the tab in front of the board. */
 function holderName(from: Element): string {
-  const said = from.closest('.pd-view')?.querySelector('.pd-head h2')
+  const said = from.closest('.dwr-view')?.querySelector('.dwr-head h2')
     ?? from.closest('.pad')?.querySelector('.pad-title')
     ?? from.closest('.peek-card')?.querySelector('.peek-title')
     ?? from.closest('.dv-groupview')?.querySelector('.dv-active-tab .tether-tab .text')

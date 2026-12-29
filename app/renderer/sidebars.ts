@@ -387,7 +387,7 @@ export class SideBars {
       const pad = this.pad(padId)
       if (!pad) return
       const holder = document.createElement('div')
-      holder.className = 'pd-pad'
+      holder.className = 'dwr-pad'
       const key = `pad:${sideOf(this.state, pad)}:${padId}`
       const view: LentView = {
         title: pad.title, body: holder,

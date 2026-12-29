@@ -152,12 +152,28 @@ export class PaneVisits {
 
 export interface RankedCommand {
   command: Command
-  /** "recent": in the history (shown first, last run on top); "other": the rest, alphabetical by title. */
-  section: 'recent' | 'other'
+  /** "recent": in the history (shown first, last run on top); "start": on the phone, what a person does there; "other": the rest, alphabetical by title. */
+  section: 'recent' | 'start' | 'other'
   /** Highlighted ranges in the title and in the group (the match may have come through "group: title"). */
   title: Range[]
   group: Range[]
 }
+
+/** On the phone, after the recent ones: what a person does there, in this order. */
+const PHONE_START: readonly string[] = ['issues.new', 'note.new', 'channels.open', 'channels.create', 'desk.new', 'desk.actions']
+/** The PC reaches it by the pad's own button; the phone has it here too. */
+const PHONE_ONLY: ReadonlySet<string> = new Set(['issues.new'])
+/**
+ * What only says something with a keyboard (the tab or the desk number N, the next one) or with several boards and side bars on
+ * screen. The box itself is out too: it is open.
+ */
+const NOT_ON_PHONE = new RegExp(`^(?:${[
+  'pane\\.(?:go|duplicate|split-empty)\\..+', 'pane\\.(?:next-tab|previous-tab|last|new-at-frame-edge)',
+  'frame\\..+', 'group\\..+', 'panel-pad\\..+',
+  'desk\\.(?:go\\..+|next|previous|builder|edge-.+)',
+  'sidebar\\..+', 'pad\\.(?:move-to-other-side|reset-location)',
+  'keybindings\\..+', 'palette\\.show', 'markdown\\.preview\\.side',
+].join('|')})$`)
 
 const collator = new Intl.Collator('pt-BR', { sensitivity: 'base' })
 
@@ -166,13 +182,14 @@ const collator = new Intl.Collator('pt-BR', { sensitivity: 'base' })
  * no frequency counting), then the other commands by title. A query only filters; it never reorders. A command
  * matches by its title or by "group: title" (the way VS Code matches "Category: Label").
  */
-export function rankCommands(commands: readonly Command[], query: string, recents: readonly string[]): RankedCommand[] {
+export function rankCommands(commands: readonly Command[], query: string, recents: readonly string[], phone = false): RankedCommand[] {
   const rank = new Map(recents.map((id, i) => [id, i]))
   const q = query.trim()
   const recent: RankedCommand[] = []
+  const start: RankedCommand[] = []
   const other: RankedCommand[] = []
   for (const command of commands) {
-    if (command.hideFromPalette) continue
+    if (command.hideFromPalette || (phone ? NOT_ON_PHONE.test(command.id) : PHONE_ONLY.has(command.id))) continue
     let title: Range[] = [], group: Range[] = []
     if (q !== '') {
       const direct = wordFilter(q, command.title)
@@ -187,11 +204,13 @@ export function rankCommands(commands: readonly Command[], query: string, recent
       }
     }
     const isRecent = rank.has(command.id)
-    ;(isRecent ? recent : other).push({ command, section: isRecent ? 'recent' : 'other', title, group })
+    const section = isRecent ? 'recent' : phone && PHONE_START.includes(command.id) ? 'start' : 'other'
+    ;({ recent, start, other })[section].push({ command, section, title, group })
   }
   recent.sort((a, b) => rank.get(a.command.id)! - rank.get(b.command.id)!)
   other.sort((a, b) => collator.compare(a.command.title, b.command.title))
-  return [...recent, ...other]
+  start.sort((a, b) => PHONE_START.indexOf(a.command.id) - PHONE_START.indexOf(b.command.id))
+  return [...recent, ...start, ...other]
 }
 
 /** While the later part of a file search is still being read, the box asks again this often. */

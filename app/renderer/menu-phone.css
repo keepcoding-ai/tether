@@ -11,7 +11,8 @@ body.nw #phone-drawer .phone-menu li.sep { margin: 6px 0; }
 body.nw #phone-drawer .phone-menu li > .ph { flex: none; width: 20px; height: 20px; }
 body.nw #phone-drawer .phone-menu li.sub > .sub-arrow { width: 16px; height: 16px; transform: none; }
 /* The finger lights the row it presses; the keyboard's row only shows with a keyboard. */
-body.nw #phone-drawer .phone-menu li:focus:not(:focus-visible) { background: none; }
+body.nw:not(.nw-keys) #phone-drawer .phone-menu li:focus { background: none; }
+body.nw:not(.nw-keys) #phone-drawer :is(li, button, .dwr-sheet):focus-visible { outline: none; }
 body.nw #phone-drawer .phone-menu li:not(.sep, .hd, .inert, [aria-disabled="true"]):active { background: var(--bg-hover-2); }
 /* No keyboard to hint at, and no marks to put on rows; what waits for the pointer is there from the start. */
 body.nw #phone-drawer .phone-menu :is(kbd, .ctx-marks) { display: none; }
@@ -21,7 +22,7 @@ body.nw #phone-drawer .phone-menu .tsel-q { top: 0; min-height: 32px; background
 body.nw #phone-drawer .phone-menu .tsel-q[hidden] { display: none; }
 
 /* The filter of a long select (select-button.ts); a menu with none has no foot. */
-.pd-foot:has(> .phone-menu-foot:empty) { display: none; }
+.dwr-foot:has(> .phone-menu-foot:empty) { display: none; }
 .phone-menu-foot { padding: 10px 16px; }
 body.nw .phone-menu-foot input[type="search"] { box-sizing: border-box; width: 100%; height: 48px; padding: 0 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg); color: var(--fg); font: 16px var(--ui); }
 
