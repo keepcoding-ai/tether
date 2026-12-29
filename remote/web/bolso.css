@@ -157,8 +157,8 @@ html[data-view="home"], html[data-view="home"] body { background: var(--desk-bg)
    the one of her row). Under a finger both buttons answer in 44 px and may break their words; the row's starts under her name. */
 @media (pointer: coarse) {
   .rr .ch-barred { font-size: .875rem; }
-  .rr .ch-barred > .ch-barred-take, .rr .ch-mrow > .ch-take { box-sizing: border-box; height: auto; min-height: 44px; padding: 8px 12px; font-size: .875rem; white-space: normal; text-align: left; }
-  .rr .ch-barred > .ch-barred-take { max-width: 100%; }
+  .rr .ch-barred > .ch-barred-take, .rr .ch-barred > .ch-barred-back, .rr .ch-mrow > .ch-take { box-sizing: border-box; height: auto; min-height: 44px; padding: 8px 12px; font-size: .875rem; white-space: normal; text-align: left; }
+  .rr .ch-barred > .ch-barred-take, .rr .ch-barred > .ch-barred-back { max-width: 100%; }
 }
 
 /* ---- the card of a user (extensions/channels/renderer/user-card.ts, whose own part is in channels.css): a modal box in the
