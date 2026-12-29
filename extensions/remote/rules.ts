@@ -284,13 +284,17 @@ export interface DeviceView {
   lastSeenAt?: string; revokedAt?: string
   /** What it may do: its scope families (a daemon of before did not say them). */
   scopes?: string[]
+  /** It registered a credential that does not serve under `rp` (the app's address changed): by `lock` alone it is locked, not a reader. */
+  stale?: true
   /** The ways it may prove presence by, the person's choice (`biometrics` and the status' `code` say which can serve). */
   ways?: Way[]
 }
 
 export function deviceView(d: DeviceEntry, rp?: { origin: string; rpId: string }): DeviceView {
+  const biometrics = usableCredential(d.credential, rp) !== undefined
   return {
-    id: d.deviceId, name: d.name, state: d.state, access: d.access, biometrics: usableCredential(d.credential, rp) !== undefined, createdAt: d.createdAt,
+    id: d.deviceId, name: d.name, state: d.state, access: d.access, biometrics, createdAt: d.createdAt,
+    ...(d.credential && !biometrics ? { stale: true as const } : {}),
     scopes: [...d.scopes], ways: waysOf(d.ways),
     ...(d.lastSeenAt ? { lastSeenAt: d.lastSeenAt } : {}), ...(d.revokedAt ? { revokedAt: d.revokedAt } : {}),
   }

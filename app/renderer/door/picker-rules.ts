@@ -80,6 +80,8 @@ export function pagedRows<T>(items: readonly PickItem<T>[], query: string): Pick
 
 /** The height of every row of a virtual list, headings included (picker.ts sets it as `--pk-row`). */
 export const PICK_ROW_PX = 30
+/** The same, under a finger. */
+export const PICK_ROW_TOUCH_PX = 46
 /** Rows drawn above and below the visible ones, so a quick scroll does not show a blank. */
 export const PICK_OVERSCAN = 6
 /** The list's tallest height (picker.css `.pk-list`: max-height min(52vh, 420px)): what a virtual list scrolls in. */

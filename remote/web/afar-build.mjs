@@ -1,6 +1,8 @@
-// The files of the app's own screen, afar: afar.html and the folder afar/. Built with `build.mjs --afar` until the screens it
-// replaces are gone, so who uses those does not download it.
-//   afar.html          the renderer's own page (the body of app/renderer/index.html) under the web's CSP, and the cover
+// The files of the app's own screen, afar: the front door (index.html), the folder afar/ and the address of before. Built with
+// `build.mjs --afar`; the page that pairs goes out beside them as pair.html (build.mjs).
+//   index.html         from the template afar.html: the renderer's own page (the body of app/renderer/index.html) under the
+//                      web's CSP, the cover, and what makes it installable
+//   afar.html          where this screen lived before: it leads to index.html
 //   afar/entry.js      src/afar/entry.ts: the session and the lock; it loads the rest once the house answered unlocked
 //   afar/c-*.js        the renderer and its parts, split where the source imports them on demand
 //   afar/screen.css    the renderer's sheets, in the order its page lists them; afar/cover.css, the cover's
@@ -41,8 +43,23 @@ function sheets(page, own) {
   return { links, made }
 }
 
-/** Path from the published folder → bytes. */
-export async function afarFiles({ origin }) {
+/** The address of before. No script: the page's own refresh leads on, and leaves no step in the history. */
+const MOVED = `<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="refresh" content="0; url=./">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>Tether</title>
+</head>
+<body><a href="./">Abrir o Tether</a></body>
+</html>
+`
+
+/** Path from the published folder → bytes. `startup`: the links of iOS's launch screens (icons.mjs). */
+export async function afarFiles({ origin, startup }) {
   const files = new Map()
   const page = readFileSync(join(pageDir, 'index.html'), 'utf8')
 
@@ -79,7 +96,9 @@ export async function afarFiles({ origin }) {
 
   const body = /<body>([\s\S]*)<\/body>/.exec(page)?.[1]?.replace(/<script\b[^>]*><\/script>/g, '')
   if (!body || /<script/i.test(body)) throw new Error('app/renderer/index.html: não achei o corpo da página')
-  const html = readFileSync(join(here, 'afar.html'), 'utf8').replaceAll('%CONNECT_SRC%', origin).replaceAll('%RELAY%', origin).replace('%SCREEN%', () => body)
-  files.set('afar.html', Buffer.from(html))
+  const html = readFileSync(join(here, 'afar.html'), 'utf8').replaceAll('%CONNECT_SRC%', origin).replaceAll('%RELAY%', origin).replace('%STARTUP_IMAGES%', () => startup)
+  if (html.replace('%SCREEN%', '').includes('%')) throw new Error('afar.html com marcador sem valor')
+  files.set('index.html', Buffer.from(html.replace('%SCREEN%', () => body)))
+  files.set('afar.html', Buffer.from(MOVED))
   return files
 }

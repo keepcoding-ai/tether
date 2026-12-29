@@ -14,7 +14,7 @@ import { deserialize } from './vscode-contextkey.ts'
  * The version of what an extension gets: the three hosts' APIs and the manifest. `minor` goes up when something is added,
  * `major` when something an extension uses changes or leaves.
  */
-export const EXTENSION_API = { major: 1, minor: 26 } as const
+export const EXTENSION_API = { major: 1, minor: 27 } as const
 
 export interface ManifestProblem {
   /** Where: 'id', 'contributes.pads[0].title'. */
@@ -73,7 +73,7 @@ const DOTTED = ['commands', 'pads', 'status', 'systemDesks', 'panePills'] as con
 const LISTS: Readonly<Record<string, Shape>> = {
   commands: { title: text, category: text, icon: text, when: optional(when), keepKeyWhenUnavailable: optional(flag), ignoreRepeat: optional(flag), description: optional(text), input: optional(objectSchema), scope: optional(oneOf('desk', 'house', 'person')), targets: optional(targets), houseEffect: optional(text), secret: optional(onlyTrue) },
   keybindings: { key: text, where: optional(listOf(...WHERES)), literal: optional(flag) },
-  pads: { title: text, icon: text, defaultSide: oneOf('left', 'right'), scope: oneOf('global', 'desk', 'panel'), frames: optional(flag), order: optional(number) },
+  pads: { title: text, shortTitle: optional(text), icon: text, defaultSide: oneOf('left', 'right'), scope: oneOf('global', 'desk', 'panel'), frames: optional(flag), order: optional(number) },
   status: { icon: text, order: optional(number) },
   systemDesks: { title: text, toggleTitle: optional(text), icon: optional(text), color: optional(text), pane: optional(text) },
   panePills: { title: text, icon: text, paneId: text, after: optional(text) },

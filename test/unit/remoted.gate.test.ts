@@ -19,6 +19,17 @@ describe('the gate of the operations table', () => {
     assert.equal(status(gate(req(0x0001), ctx({ scopes: new Set() }))), RES_STATUS.ok, 'the session family needs no scope')
   })
 
+  test('a line that writes to an agent also needs direct:write', () => {
+    assert.deepEqual(OPS.filter((l) => l.also).map((l) => [l.name, l.scope, l.also]), [
+      ['house.ask-answer', 'attention', 'direct:write'], ['items.issue.discuss', 'items:write', 'direct:write'],
+    ])
+    for (const l of OPS.filter((x) => x.also)) {
+      assert.equal(status(gate(req(l.code, { actId: act }), ctx({ scopes: new Set([l.scope]) }))), RES_STATUS.noScope, l.name)
+      assert.equal(status(gate(req(l.code, { actId: act }), ctx({ scopes: new Set(['direct:write']) }))), RES_STATUS.noScope, l.name)
+      assert.equal(status(gate(req(l.code, { actId: act }), ctx({ scopes: new Set([l.scope, 'direct:write']) }))), RES_STATUS.ok, l.name)
+    }
+  })
+
   test('locked: only the session family [E-10 shape]; no credential: reads pass, acts outside the session family → 0x05 [E-8, 40]', () => {
     assert.equal(status(gate(req(0x0100), ctx({ presence: PRESENCE.locked }))), RES_STATUS.locked)
     assert.equal(status(gate(req(0x0001), ctx({ presence: PRESENCE.locked }))), RES_STATUS.ok)

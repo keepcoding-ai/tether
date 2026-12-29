@@ -3,16 +3,20 @@
 
 .nw-top, .nw-stack-bar[hidden], body:not(.nw) .nw-stack-bar { display: none; }
 
-/* ---------- the top: the desk in front, what needs the person, the connection, the menu ---------- */
-body.nw { --gap: 0px; }
-body.nw #toolbar { display: flex; gap: 0; height: calc(48px + env(safe-area-inset-top)); padding: env(safe-area-inset-top) calc(4px + env(safe-area-inset-right)) 0 calc(4px + env(safe-area-inset-left)); }
+/* ---------- the top: the desk in front and the bell; the connection only when it is down ---------- */
+/* What the drawer (phone-drawer.css) stands between: the top, and the bars as they are now. */
+body.nw { --gap: 0px; --nw-top: calc(48px + env(safe-area-inset-top)); --nw-foot: env(safe-area-inset-bottom); --nw-bars: calc(59px + var(--nw-foot)); }
+body.nw.nw-stacked { --nw-bars: calc(118px + var(--nw-foot)); }
+body.nw.nw-writing { --nw-bars: 0px; }
+body.nw #toolbar { display: flex; gap: 0; height: var(--nw-top); border-bottom: 2px solid var(--nw-desk, var(--border)); padding: env(safe-area-inset-top) calc(4px + env(safe-area-inset-right)) 0 calc(4px + env(safe-area-inset-left)); }
 body.nw .nw-top { display: flex; flex: 1; min-width: 0; align-items: center; }
 body.nw #desk-switch { position: absolute; visibility: hidden; pointer-events: none; }
 /* What opens from the menu keeps its anchor and its panel; its button is not in the bar. */
 body.nw #toolbar .tb-left { position: static; width: 0; overflow: visible; }
 body.nw #toolbar .tb-left > :not(.dropdown), body.nw #toolbar .status-area, body.nw #toolbar .tb-right > .dropdown:has(> #btn-theme) { display: none; }
-body.nw #toolbar .tb-left > .dropdown, body.nw #bell-wrap, body.nw #session-search { position: static; width: 0; height: 0; }
-body.nw #btn-sessions, body.nw #btn-bell, body.nw #ss-open { display: none; }
+body.nw #toolbar .tb-left > .dropdown, body.nw #session-search { position: static; width: 0; height: 0; }
+body.nw #btn-sessions, body.nw #btn-menu, body.nw #ss-open, body.nw #conn:not(.off) { display: none; }
+body.nw.desk-line #workbench::before { display: none; }
 body.nw #toolbar .tb-right { gap: 0; flex: none; }
 body.nw #toolbar .ib { width: 44px; height: 44px; border-radius: 10px; }
 body.nw #toolbar .ib .ph { width: 21px; height: 21px; }
@@ -20,29 +24,10 @@ body.nw #session-search .ss-box { position: fixed; left: 8px !important; right: 
 body.nw .ss-list { width: auto; right: 0; max-height: 60dvh; }
 body.nw .bell-pop, body.nw #conn-pop, body.nw #sessions-list { position: fixed; top: calc(48px + env(safe-area-inset-top)); left: 8px; right: 8px; width: auto; max-width: none; max-height: 70dvh; overflow-y: auto; }
 
-.nw-desk { display: flex; align-items: center; gap: 9px; flex: 1; min-width: 0; height: 44px; padding: 0 10px; border: 0; border-radius: 10px; background: none; color: color-mix(in srgb, var(--c) 78%, var(--fg)); font: 600 16px var(--ui); text-align: left; }
-.nw-desk:hover, .nw-desk[aria-expanded="true"] { background: var(--bg-hover); }
-.nw-desk .ph { width: 16px; height: 16px; }
-.nw-desk > .ph:last-child { width: 13px; height: 13px; color: var(--fg-dim); }
+.nw-desk { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; height: 44px; padding: 0 12px; color: color-mix(in srgb, var(--nw-desk) 78%, var(--fg)); font: 600 17px var(--ui); user-select: none; }
+.nw-desk .ph { width: 17px; height: 17px; }
 .nw-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nw-dot { flex: none; width: 11px; height: 11px; border-radius: 50%; background: var(--c, var(--fg-dim)); }
-.nw-need { flex: none; color: var(--fg-dim); }
-.nw-need .cnt { position: absolute; top: 3px; right: 2px; }
-
-/* The two lists the top opens: over the work, from the bar down. */
-.nw-sheet { position: fixed; z-index: 60; left: 0; right: 0; top: calc(48px + env(safe-area-inset-top)); max-height: calc(100dvh - 48px - 56px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); overflow-y: auto; overscroll-behavior: contain; padding: 4px 8px 10px; background: var(--bg-2); border-bottom: 1px solid var(--border); border-radius: 0 0 14px 14px; box-shadow: 0 18px 40px rgba(0, 0, 0, .45); color: var(--fg); }
-.nw-head { margin: 10px 10px 4px; font-size: 12px; font-weight: 600; color: var(--fg-dim); }
-.nw-none { margin: 6px 10px 12px; font-size: 14px; color: var(--fg-dim); }
-.nw-row { display: flex; align-items: center; border-radius: 10px; }
-.nw-row.on { background: color-mix(in srgb, var(--c, var(--fg-dim)) 18%, transparent); }
-.nw-row.asleep { opacity: .65; }
-.nw-go { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; min-height: 46px; padding: 0 10px; border: 0; border-radius: 10px; background: none; color: var(--fg); font: 500 15px var(--ui); text-align: left; }
-.nw-go .nw-name { flex: 1; }
-.nw-go > .ph { width: 18px; height: 18px; color: var(--fg-dim); }
-.nw-go > .nw-dot { margin: 0 3.5px; }
-.nw-go .busy-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); opacity: .8; }
-.nw-row .cnt { box-shadow: none; }
-.nw-dots { width: 44px; height: 44px; color: var(--fg-dim); }
 
 /* ---------- the work: one board over the whole room ---------- */
 body.nw #workbench { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto minmax(0, 1fr) auto; }
@@ -71,35 +56,126 @@ body.nw .tab-actions .ab-act, body.nw .tab-act { min-width: 44px; height: 44px; 
 body.nw .tab-actions svg { width: 19px; height: 19px; }
 body.nw .tether-tab { font-size: 14px; --tab-title-max: 190px; }
 
-/* ---------- the pads: one bar at the bottom, one pad at a time over the work ---------- */
-body.nw .sidebar { display: contents; }
-body.nw .sidebar[hidden], body.nw .sb-slot, body.nw .sb-sash, body.nw .pad-float-sash, body.nw .sb-gear { display: none; }
-body.nw .sb-strip { grid-row: 3; z-index: 4; flex-direction: row; width: auto; min-width: 0; padding: 2px 4px calc(2px + env(safe-area-inset-bottom)); border-top: 1px solid var(--border); overflow-x: auto; scrollbar-width: none; }
-body.nw #sidebar-left .sb-strip { grid-column: 1; padding-left: calc(4px + env(safe-area-inset-left)); }
-body.nw #sidebar-right .sb-strip { grid-column: 2; padding-right: calc(4px + env(safe-area-inset-right)); }
-body.nw .sb-icon { flex: 1 0 48px; width: auto; min-width: 48px; max-width: 84px; height: 50px; border-radius: 10px; touch-action: manipulation; }
-body.nw .sb-icon.open-sticky::before { left: 25% !important; right: 25% !important; top: 0; bottom: auto; width: auto; height: 3px; }
-body.nw .sb-badge { top: 3px; right: calc(50% - 22px); }
-body.nw #pads { inset: 0 0 calc(55px + env(safe-area-inset-bottom)); }
-body.nw .pad.shown { left: 0 !important; right: 0 !important; width: 100% !important; max-width: none !important; box-shadow: none !important; --pad-inset: 0; }
-body.nw .pad-card { border: 0; border-radius: 0; }
+/* ---------- the bars at the bottom (phone-bars.ts): six places of the same width, whatever is in them ---------- */
+.nw-bars { display: none; }
+body.nw .nw-bars { display: block; grid-column: 1 / -1; grid-row: 3; z-index: 4; min-width: 0; }
+.nw-bar { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); border-top: 1px solid var(--border); background: var(--desk-bg); padding: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left); }
+.nw-bar[hidden] { display: none; }
+.nw-pads { background: var(--bg-2); }
+.nw-base { padding-bottom: env(safe-area-inset-bottom); }
+.nw-place { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; min-width: 0; height: 58px; padding: 0; border: 0; border-radius: 0; background: none; color: var(--fg-dim); font: 11px/1.3 var(--ui); touch-action: manipulation; user-select: none; }
+.nw-place:hover { background: none; }
+.nw-place:active { background: var(--bg-hover); }
+.nw-place:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
+.nw-place > .ph { flex: none; width: 22px; height: 22px; }
+.nw-place.mirrored > .ph { transform: scaleX(-1); }
+.nw-place > small { max-width: 100%; padding: 0 2px; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nw-place.on { color: var(--fg); }
+.nw-place.on::before { content: ""; position: absolute; top: 0; left: 22%; right: 22%; height: 3px; border-radius: 0 0 3px 3px; background: var(--nw-desk, var(--accent)); }
+.nw-place.empty { cursor: default; background: none; }
+.nw-place.off { opacity: .35; cursor: default; background: none; }
+.nw-place > .cnt { position: absolute; top: 5px; left: 54%; box-shadow: none; }
+.nw-bars .cnt.plain { background: var(--accent); color: var(--on-accent); }
+:is(.nw-bars, .nw-config) .cnt.pip { min-width: 0; width: 9px; height: 9px; padding: 0; border-radius: 50%; }
+@media (max-width: 339px) { .nw-place > small { display: none; } }
+
+/* "Ajustar": the five places as they stand in the bar, then every pad of the side. */
+.nw-slots { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); margin: 4px 0 10px; background: var(--bg-3); }
+.nw-slot { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; min-width: 0; height: 62px; padding: 0; border: 1px dashed var(--border); border-radius: 0; background: none; color: var(--fg-dim); font: 11px/1.3 var(--ui); touch-action: none; user-select: none; }
+.nw-slot > .ph { width: 22px; height: 22px; }
+.nw-slot > small { max-width: 100%; padding: 0 2px; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nw-slot.has { border-style: solid; color: var(--fg); cursor: grab; }
+.nw-slot.off { color: var(--fg-dim); opacity: .5; }
+.nw-slot.drag { opacity: .35; }
+.nw-slot.over { background: var(--accent); color: var(--on-accent); }
+.nw-hint { margin: 0; padding: 0 16px 6px; font-size: 13px; color: var(--fg-dim); }
+.nw-pad { display: flex; align-items: center; padding-right: 8px; }
+.nw-pad.off > .nw-pad-go { opacity: .5; }
+.nw-pad-go { display: flex; align-items: center; gap: 14px; flex: 1; min-width: 0; min-height: 52px; padding: 6px 16px; border: 0; border-radius: 0; background: none; color: var(--fg); font: 15px var(--ui); text-align: left; }
+.nw-pad-go > .ph { flex: none; width: 22px; height: 22px; color: var(--fg-dim); }
+.nw-pad-go > .nw-name { flex: 1; }
+.nw-pad-go > .cnt { flex: none; box-shadow: none; }
+.nw-pin { flex: none; display: grid; place-items: center; width: 48px; height: 48px; padding: 0; border: 0; border-radius: 10px; background: none; color: var(--fg-dim); }
+.nw-pin > .ph { width: 22px; height: 22px; }
+.nw-pin[aria-pressed="true"] { color: var(--accent); }
+.nw-pin:disabled { opacity: .3; cursor: default; }
+
+/* ---------- the pads: the side bars are out, a pad comes up in the drawer ---------- */
+body.nw .sidebar, body.nw .pad-float-sash { display: none; }
 body.nw .pad-head { height: 46px; padding-left: 14px; }
 body.nw .pad-title { font-size: 15px; }
 body.nw .pad-head .ib, body.nw .pad-head .ab-act { width: 44px; min-width: 44px; height: 44px; }
+body.nw .pad-head .ab-act[data-text="true"]:not(.ab-compact) { width: auto; }
 body.nw .pad-head .ib .ph { width: 19px; height: 19px; }
 body.nw .ab-act[data-action="pad.dock"], body.nw .ab-act[data-action="pad.desk-own"] { display: none; }
 
 /* ---------- writing: the keyboard is on screen, the room is the field's ---------- */
-body.nw.nw-writing .sb-strip, body.nw.nw-writing .nw-stack-bar { display: none; }
-body.nw.nw-writing #pads { inset: 0; }
+body.nw.nw-writing .nw-bars, body.nw.nw-writing .nw-stack-bar { display: none; }
 
 /* ---------- menus and dialogs ---------- */
 body:is(.nw, .by-touch) :is(#ctx-menu, #app-menu, .menu) li:not(.sep) { min-height: 44px; box-sizing: border-box; font-size: 15px; }
 body:is(.nw, .by-touch) :is(#ctx-menu, #app-menu, .menu) li:is(.hd) { min-height: 32px; font-size: 12px; }
 body.nw :is(#ctx-menu, #app-menu) { max-width: calc(100vw - 8px); max-height: calc(100dvh - 8px); z-index: 80; }
-body.nw dialog[open] { max-width: calc(100vw - 16px); max-height: calc(100dvh - 16px); }
+
+/* Every dialog comes from the foot of the window, as the drawer does: the whole width, round at the top, above the keyboard. The
+   sizes each one has for the PC hang from its own classes, some from three: hence `!important`. What it says scrolls, what it
+   does stays at the foot: in its own frame where it has one (a flex column), else stuck there. */
+body.nw dialog[open] { position: fixed !important; inset: auto 0 var(--nw-kb, 0px) !important; box-sizing: border-box; width: 100% !important; max-width: none !important; height: auto !important; max-height: calc(100dvh - var(--nw-kb, 0px) - env(safe-area-inset-top) - 16px) !important; margin: 0 !important; padding-bottom: env(safe-area-inset-bottom) !important; border: 0; border-top: 1px solid var(--border); border-radius: 18px 18px 0 0 !important; overflow: hidden auto; scroll-padding-block: 56px 72px; outline: none; }
+body.nw dialog[open]::backdrop { background: var(--backdrop); }
+/* These fill the height they are given. */
+body.nw dialog[open]:is(.chooser-dlg, .manager, .move, .pause-dlg, .emb-dlg, .bc-box) { height: calc(100dvh - var(--nw-kb, 0px) - env(safe-area-inset-top) - 16px) !important; }
+@media (prefers-reduced-motion: no-preference) { body.nw dialog[open] { animation: nw-rise 200ms ease !important; } }
+@keyframes nw-rise { from { transform: translateY(100%); } to { transform: none; } }
+body.nw dialog kbd { display: none; }
+body.nw dialog :is(header, .is-nw-h, .pk-head, .rg-cr-head) { padding: 16px 16px 10px; }
+body.nw dialog :is(h2, .pk-title, .rg-cr-title) { font-size: 16px; font-weight: 600; }
+body.nw dialog :is(footer, .is-nw-g, .rg-cr-foot, .pk-foot, .ch-bottom, .mv-foot) { padding: 10px 16px; }
+body.nw dialog :is(footer, .is-nw-g, .rg-cr-foot, .pk-foot, .ch-bottom, .mv-foot) button { min-height: 44px; font-size: 14px; }
+body.nw dialog > :is(footer, .pk-foot), body.nw .manager-form footer.actions { position: sticky; bottom: 0; z-index: 1; background: var(--bg-2); border-top: 1px solid var(--border); }
+/* The house's question (dialog.ts): what it says gives way, the choices stay. */
+body.nw dialog.ask[open]:not(.pause-dlg, .move, .emb-dlg, .uc-dialog) { display: flex; flex-direction: column; }
+body.nw dialog.ask[open]:not(.pause-dlg, .move, .emb-dlg, .uc-dialog) > * { flex: none; }
+body.nw dialog.ask[open]:not(.pause-dlg, .move, .emb-dlg, .uc-dialog) > :is(.desc, .options) { flex: 0 1 auto; min-height: 88px; overflow: auto; }
+body.nw dialog.ask[open]:not(.pause-dlg, .move, .emb-dlg, .uc-dialog) > .desc:not(:has(> .sections, > .ask-image)) { min-height: 0; }
+body.nw dialog.ask.pause-dlg > .pd-foot { order: 1; }
+/* Two columns are one over the other. */
+body.nw dialog :is(.manager-body, .bc-cols, .mv-body, .emb-ed) { display: flex; flex-direction: column; }
+body.nw dialog .manager-list { width: auto; max-height: 34%; border-right: 0; border-bottom: 1px solid var(--border); }
+body.nw dialog :is(.mv-left, .emb-lst) { flex: none; max-height: 40%; border-right: 0; border-bottom: 1px solid var(--border); }
+body.nw dialog :is(.mv-right, .emb-fm, .bc-col) { flex: 1 1 0; min-height: 0; border-left: 0; overflow: auto; }
+body.nw dialog .mv-hints { display: none; }
+body.nw dialog .bc-cols { flex: 1 1 0; }
+/* The list picker: rows for a finger. */
+body.nw dialog.picker[open] { display: flex; flex-direction: column; }
+body.nw dialog.picker > * { flex: none; }
+body.nw dialog.picker > .pk-list { flex: 0 1 auto; min-height: 0; max-height: none; }
+body.nw dialog.picker .pk-field { height: 48px; margin: 0 16px 8px; padding: 0 14px; box-sizing: border-box; border: 1px solid var(--border); border-radius: 12px; background: var(--bg); }
+body.nw dialog.picker .pk-item { min-height: 46px; box-sizing: border-box; padding-inline: 16px; font-size: 15px; }
+body.nw dialog.picker > .pk-list { padding-inline: 0; }
+body.nw:not(.nw-keys, .nw-writing) dialog.picker .pk-item.selected:not([aria-checked="true"]) { background: none; }
+body.nw dialog.picker .pk-tag { height: 36px; padding: 0 12px; font-size: 13px; }
+/* The new issue */
+body.nw dialog .is-pane.is-nw-b { padding: 2px 16px 14px; }
+body.nw dialog .is-pane .is-nw-t { height: 48px; font-size: 16px; }
+body.nw dialog .is-nw-ch { height: 36px; padding: 0 12px; border-radius: 18px; font-size: 13px; }
+body.nw dialog .is-nw-v { height: 44px; font-size: 13px; }
+
+/* ---------- the pads ---------- */
+/* The search of the issues has a row of its own. */
+body.nw .ip-top { flex-wrap: wrap; gap: 8px; padding: 8px 16px 6px; }
+body.nw .ip-flip { flex: 1 1 100%; }
+body.nw .ip-flip button { flex: 1; justify-content: center; height: 40px; font-size: 14px; }
+body.nw .ip-srch { flex: 1 1 100%; box-sizing: border-box; height: 44px; padding: 0 12px; border-radius: 12px; }
+body.nw .ip-srch > .ip-q[type] { height: 100%; padding: 0; border: 0; outline: none; background: none; font: 16px var(--ui); }
+body.nw .ip-srch kbd { display: none; }
+/* The board's filter, the same */
+body.nw .bd-q { height: 44px; padding: 0 12px; border-radius: 12px; }
+body.nw .bd-q input[type] { height: 100%; padding: 0; border: 0; outline: none; background: none; font: 16px var(--ui); }
+body.nw .bd-q kbd { display: none; }
 
 /* ---------- the finger ---------- */
+/* A ring says where the keyboard is; a finger needs none (narrow.ts tellKeys). A field keeps its own border. */
+body.nw:not(.nw-keys) :is(button, a, li, summary, dialog, [role], [tabindex]):not(input, textarea, [contenteditable="true"]):focus { outline: none; }
 /* Under 16px a phone's browser zooms the page in when a field takes the focus. */
 body.by-touch :is(input:not([type="checkbox"], [type="radio"], [type="range"]), textarea, select, [contenteditable="true"]) { font-size: 16px; }
 body.by-touch { -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none; }
@@ -118,5 +194,5 @@ body.nw #dock .dv-view::before { display: none; }
 /* A special desk (a drawer, an agent's) opens over the whole work, with its way back in the header. */
 body.nw .desk-set > .desk-layer.popup { inset: 0; border: 0; border-radius: 0; box-shadow: none; }
 body.nw .popup-back { min-height: 44px; padding: 0 14px; font-size: 14px; }
-body.nw .ask-card { left: 8px; right: 8px; bottom: calc(63px + env(safe-area-inset-bottom)); width: auto; }
-body.nw.nw-writing .ask-card { bottom: 8px; }
+body.nw .ask-card { left: 8px; right: 8px; bottom: calc(var(--nw-bars) + 8px); width: auto; }
+body.nw.dwr-open .ask-card { visibility: hidden; }

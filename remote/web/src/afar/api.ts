@@ -2,17 +2,22 @@
 // Each thing the renderer asks has one line in the classification (src/remote/afar/, AFAR_ASKS): the house answers it by its
 // lines, this device answers it, or it stops here. An ask with no line stops here too, before the wire; and the house refuses
 // it again whatever a page sends.
-import { NO_DAEMON, type ConnectionState, type RequestBody, type TetherApi } from '../../../../app/shared/api.ts'
+import { NO_DAEMON, type ConnectionState, type AfarDevice, type RequestBody, type TetherApi } from '../../../../app/shared/api.ts'
+import type { ToastTarget } from '../../../../app/shared/toast-target.ts'
 import type { Event as DaemonEvent, Reply } from '../../../../src/daemon/protocol.ts'
 import { askOf } from '../../../../src/remote/afar/index.ts'
+import type { OpName } from '../../../../src/remote/scopes.ts'
 import { EVT, opByName, RES_STATUS, type Bytes, type UvProof } from '../../../../src/remote/index.ts'
+import { noticeTag } from '../../../../src/remote/webpush.ts'
 import { createManager, type Prover } from '../manage.ts'
 import { refusalWords } from '../manage-rules.ts'
+import type { Rank } from '../pace.ts'
 import { deviceApi, type DeviceOptions } from './device.ts'
 import { houseFamily } from './house.ts'
 import { itemsFamily } from './items.ts'
 import { Away, Refused, type AfarWire, type AskBody, type DeviceFamily } from './kinds.ts'
 import { notesFamily } from './notes.ts'
+import type { NoticePlace } from './notice-place.ts'
 import { nothing, ON_THE_PC } from './nothing.ts'
 import { talkFamily } from './talk.ts'
 
@@ -20,7 +25,7 @@ import { talkFamily } from './talk.ts'
 export interface AfarSession {
   readonly ended: unknown
   readonly sessionId: Bytes
-  request(op: number, body?: Record<string, unknown> | Bytes, o?: { mutates?: boolean; actId?: Bytes; uvProof?: UvProof }): Promise<{ status: number; body: Record<string, unknown> }>
+  request(op: number, body?: Record<string, unknown> | Bytes, o?: { mutates?: boolean; actId?: Bytes; uvProof?: UvProof; rank?: Rank; sent?(): void }): Promise<{ status: number; body: Record<string, unknown> }>
 }
 
 export interface AfarScreenOptions extends DeviceOptions {
@@ -31,6 +36,8 @@ export interface AfarScreenOptions extends DeviceOptions {
   onLocked(): void
   /** The renderer asked for the connection again. */
   reconnect(): void
+  /** The device this screen runs on; absent in a test. */
+  here?: AfarDevice
 }
 
 export interface AfarApi {
@@ -41,10 +48,15 @@ export interface AfarApi {
   down(why: string): void
   /** An event of the session, by its code. */
   event(code: number, body: Record<string, unknown>): void
+  /** The person tapped a notice: its channel or agent comes forward, now or once there is a session. */
+  go(place: NoticePlace): void
 }
 
-/** How many requests are on the wire at once: the house takes 16 a session, and the other screens' share stays free. */
-const IN_FLIGHT = 8
+/**
+ * What the screen shows well without for a while: it waits for what the person does and sees (../pace.ts), and until it comes the
+ * screen keeps what it had.
+ */
+const REST: ReadonlySet<OpName> = new Set<OpName>(['channels.seen', 'talk.asks', 'house.seen', 'house.labels', 'house.names', 'house.habits', 'house.procs', 'house.profiles', 'items.labels', 'items.board.watch', 'items.efforts.code'])
 const NOT_YET = 'Isto ainda não funciona de longe.'
 /** Why the house said no, where the code alone would leave the person guessing. */
 const REFUSED: Readonly<Record<string, string>> = {
@@ -62,29 +74,36 @@ export function afarApi(o: AfarScreenOptions): AfarApi {
   const acts = createManager({ credential: true, prover: o.prover })
   acts.onLocked = () => { if (session) o.onLocked() }
 
-  // ---- the wire: a few requests at a time, in the order they were asked
-  let flying = 0
-  const waiting: (() => void)[] = []
-  const next = (): void => { flying--; waiting.shift()?.() }
+  // ---- the wire. The session keeps the pace (../live.ts); here the same read on its way serves whoever asks it
+  /** Counts what the house told: a read that left before may be older than it. */
+  let news = 0
+  const reads = new Map<string, { at: number; answer: Promise<Record<string, unknown>> }>()
+  const ask = async (op: OpName, body: AskBody, sent: () => void): Promise<Record<string, unknown>> => {
+    const line = opByName(op)!, s = session
+    if (!s) throw new Away()
+    const r = await s.request(line.code, body as Record<string, unknown>, { mutates: line.mutates, sent, ...(REST.has(op) ? { rank: 'rest' } : {}) })
+    if (r.status === RES_STATUS.ok) return r.body
+    if (r.status === -1) throw new Away()
+    if (r.status === RES_STATUS.locked) { if (session === s) o.onLocked(); throw new Away() }
+    throw new Refused(typeof r.body.error === 'string' ? r.body.error : r.status === RES_STATUS.limit ? 'slow-down' : 'failed')
+  }
   const wire: AfarWire = {
     emit: (e) => { for (const l of [...events]) try { l(e) } catch (err) { console.error('onEvent', err) } },
     async call(op, body = {}) {
-      const line = opByName(op)!
-      if (flying >= IN_FLIGHT) await new Promise<void>((go) => { waiting.push(go) })
-      flying++
-      try {
-        const s = session
-        if (!s) throw new Away()
-        const r = await s.request(line.code, body as Record<string, unknown>, { mutates: line.mutates })
-        if (r.status === RES_STATUS.ok) return r.body
-        if (r.status === -1) throw new Away()
-        if (r.status === RES_STATUS.locked) { if (session === s) o.onLocked(); throw new Away() }
-        throw new Refused(typeof r.body.error === 'string' ? r.body.error : 'failed')
-      } finally { next() }
+      if (opByName(op)!.mutates) { try { return await ask(op, body, () => {}) } finally { news++ } }
+      const key = `${op} ${JSON.stringify(body)}`
+      const held = reads.get(key)
+      // Infinity: it did not leave yet, so nothing is newer than its answer.
+      if (held && held.at >= news) return held.answer
+      const mine = { at: Infinity, answer: undefined as unknown as Promise<Record<string, unknown>> }
+      reads.set(key, mine)
+      mine.answer = ask(op, body, () => { mine.at = news }).finally(() => { if (reads.get(key) === mine) reads.delete(key) })
+      return mine.answer
     },
     async act(op, body = {}) {
       const proof = opByName(op)!.presence
       const r = await acts.act(op, body as Record<string, unknown>, proof === 'per-act' ? { proof: 'act' } : proof === 'window' ? { proof: 'window' } : {})
+      news++
       if (r.ok) return r.body
       throw new Refused(r.code)
     },
@@ -122,9 +141,36 @@ export function afarApi(o: AfarScreenOptions): AfarApi {
     }
   }
 
+  // ---- a notice's click, by the doors the renderer has for a toast of the app: it waits for the desks and the channels by itself
+  const toSlot = new Set<(slotId: string) => void>(), toTarget = new Set<(t: ToastTarget) => void>()
+  let wanted: NoticePlace | undefined
+  const deliver = async (): Promise<void> => {
+    const place = wanted
+    if (!place || !session) return
+    wanted = undefined
+    try {
+      if ('channel' in place) {
+        // The notice names no speech: the channel opens at its newest one.
+        const last = ((await wire.call('talk.page', { channel: place.channel, limit: 1 })).lines as { seq?: unknown }[] | undefined)?.at(-1)?.seq
+        if (typeof last === 'number') for (const l of [...toTarget]) l({ kind: 'channel', id: place.channel, seq: last })
+        return
+      }
+      const { slots } = await requests.list!({ t: 'list' }) as unknown as { slots: { slotId: string }[] }
+      const slot = slots.find((s) => noticeTag('a', s.slotId) === place.agentTag)
+      if (slot) for (const l of [...toSlot]) l(slot.slotId)
+    } catch (e) {
+      // The session went meanwhile: the next one takes it there. What the house refuses (the channel is gone) leads nowhere.
+      if (e instanceof Away) wanted ??= place
+      else if (!(e instanceof Refused)) throw e
+    }
+  }
+
   const say = (s: ConnectionState): void => { state = s; for (const l of [...connections]) l(s) }
   const tether: TetherApi = {
     ...nothing, ...device.api, ...house.api!,
+    afar: { ...device.api.afar, ...(o.here ? { device: o.here } : {}) },
+    onFocusSlot: (l) => { toSlot.add(l); return () => { toSlot.delete(l) } },
+    onOpenTarget: (l) => { toTarget.add(l); return () => { toTarget.delete(l) } },
     request,
     // Typing in a terminal has lines of its own; from here nothing is written blindly.
     notice: () => {},
@@ -148,14 +194,18 @@ export function afarApi(o: AfarScreenOptions): AfarApi {
       session = s
       acts.attach(s)
       say({ connected: true, pipe: o.houseName, pid: 1, version: '' })
+      void deliver()
     },
+    go(place) { wanted = place; void deliver() },
     down(why) {
       session = undefined
+      reads.clear()
       acts.detach()
       for (const f of families) f.lost?.()
       if (state.connected) say({ connected: false, pipe: o.houseName, error: why || NO_DAEMON })
     },
     event(code, body) {
+      news++
       const name = EVENT_NAMES.get(code)
       if (name !== undefined) for (const f of families) f.events?.[name]?.(body)
     },

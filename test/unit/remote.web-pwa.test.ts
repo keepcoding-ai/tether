@@ -82,11 +82,13 @@ describe('the service worker of the shell', () => {
   test('the worker takes over on the next visit, never under a screen, and never keeps what is not the shell', () => {
     const src = readFileSync(join(dir, 'src', 'sw.ts'), 'utf8').replace(/\/\/.*$/gm, '')
     assert.doesNotMatch(src, /clients\s*\.\s*claim|\.addAll\s*\(|importScripts|WebSocket|indexedDB/)
-    // skipWaiting only inside the message handler (the person's tap), never at install or activate.
-    assert.equal(src.match(/skipWaiting\s*\(/g)?.length, 2, 'one declaration in Scope, one call')
+    // skipWaiting inside the message handler (the person's tap), and at install only over a version whose `/` was the old page.
+    assert.equal(src.match(/skipWaiting\s*\(/g)?.length, 3, 'one declaration in Scope, two calls')
+    const once = 'if (WHOLE && await oldFrontDoor()) await sw.skipWaiting()'
+    assert.ok(src.includes(once))
     const handler = /addEventListener\('message'[\s\S]*?\n\}\)/.exec(src)?.[0] ?? ''
     assert.match(handler, /isSkipWaiting\(e\.data\)[\s\S]*mayAskUpdate[\s\S]*skipWaiting\(\)/)
-    assert.doesNotMatch(src.replace(handler, ''), /sw\.skipWaiting/)
+    assert.doesNotMatch(src.replace(handler, '').replace(once, ''), /sw\.skipWaiting/)
     // The one write into a cache is the install's, of the listed files.
     assert.equal(src.match(/\.put\s*\(/g)?.length, 1)
   })

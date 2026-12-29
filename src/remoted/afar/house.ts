@@ -3,7 +3,7 @@
 // at the first device that asks, and kept by its events, which tell the whole map or one key. A device gets each thing whole
 // by a read and, from then on, only what changed.
 import { ASK_ITEMS_EVENT, ASK_REPLY_MAX } from '../../../app/shared/ask-rules.ts'
-import { ASK_OUTCOMES_AFAR, HOUSE_EVT, houseAsk, houseMap, houseObject, houseObjects, houseProc, houseSlot, objectId, type HouseAsk, type HouseDesk, type HouseMapRest, type HouseObject, type HouseProc, type HouseSlot, type ObjectExt } from '../../remote/afar/house.ts'
+import { ASK_OUTCOMES_AFAR, HOUSE_EVT, houseAsk, houseLabels, houseMap, houseObject, houseObjects, houseProc, houseSlot, objectId, type HouseAsk, type HouseDesk, type HouseLabel, type HouseMapRest, type HouseObject, type HouseProc, type HouseSlot, type ObjectExt } from '../../remote/afar/house.ts'
 import { PAGE_CHARS } from '../../remote/afar/kinds.ts'
 import type { AfarOp } from '../../remote/afar/index.ts'
 import { RES_STATUS } from '../../remote/index.ts'
@@ -16,6 +16,8 @@ const AFTER = /^[\w.:#@+/-]{1,300}$/
 /** The names of old agents are the same for every device for a while. */
 const NAMES_TTL_MS = 10_000
 const EXT: ObjectExt = 'for-agents'
+/** The tree changes at each step of an agent and its labels hardly ever: it is looked at again for them no sooner than this. */
+const LABELS_GAP_MS = 10_000
 
 export function houseFamily(h: AfarHouse): AfarFamily {
   const acts = h.acts
@@ -38,7 +40,7 @@ export function houseFamily(h: AfarHouse): AfarFamily {
   const askNews = new Changes<HouseAsk>(), procNews = new Changes<HouseProc>()
   const asksOf = (payload: unknown): Map<string, HouseAsk> => {
     const items = (payload as { items?: unknown } | undefined)?.items
-    return new Map((Array.isArray(items) ? items : []).flatMap((v) => { const a = houseAsk(v); return a ? [[a.id, a] as const] : [] }))
+    return new Map((Array.isArray(items) ? items : []).flatMap((v) => { const a = houseAsk(v, h.home); return a ? [[a.id, a] as const] : [] }))
   }
   const readAsks = (): Promise<void> => (asksFlight ??= h.reads!.read('house.asks', {}).then((r) => { asks ??= asksOf(r) }).finally(() => { asksFlight = undefined }))
   const readProcs = (): Promise<void> => {
@@ -48,6 +50,25 @@ export function houseFamily(h: AfarHouse): AfarFamily {
       procs = new Map((Array.isArray(r.procs) ? r.procs : []).flatMap((v) => { const p = houseProc(v, h.home); return p ? [[p.name, p] as const] : [] }))
       for (const [name, p] of ahead) if (p === undefined) procs.delete(name); else procs.set(name, p)
     }).finally(() => { procsFlight = undefined; procsAhead = undefined }))
+  }
+
+  // ---- the catalog of labels, out of the tree the app publishes
+  let labels: { all: HouseLabel[] | undefined } | undefined
+  /** The tree changed after it was last read for them. */
+  let labelsOld = false
+  /** They are not as last told. */
+  let labelsMarked = false
+  let labelsAt = 0
+  let labelsFlight: Promise<void> | undefined
+  const readLabels = (): Promise<void> => {
+    if (labelsFlight) return labelsFlight
+    labelsOld = false
+    labelsAt = h.now()
+    return (labelsFlight = h.reads!.read('house.labels', {}).then((r) => {
+      const all = houseLabels(r, h.home)
+      if (labels && JSON.stringify(labels.all) !== JSON.stringify(all)) labelsMarked = true
+      labels = { all }
+    }, (e: unknown) => { labelsOld = true; throw e }).finally(() => { labelsFlight = undefined }))
   }
 
   /** The person's answer to an item, each field by its shape; undefined for a body that is not one. */
@@ -107,6 +128,11 @@ export function houseFamily(h: AfarHouse): AfarFamily {
       if (!asks) await readAsks()
       askNews.read()
       return answer(op, { asks: [...asks!.values()], after }, { follow: [HOUSE_EVT.houseAsks.name] })
+    }
+    if (op === 'house.labels') {
+      if (!h.reads) return notImplemented()
+      if (!labels || labelsOld) await readLabels()
+      return answer(op, { labels: labels!.all }, { follow: [HOUSE_EVT.houseLabels.name] })
     }
     if (op === 'house.ask-answer') {
       const a = answerOf(body)
@@ -194,6 +220,7 @@ export function houseFamily(h: AfarHouse): AfarFamily {
           return
         }
         case 'ext-event': {
+          if (n.ext === 'regency' && n.name === 'tree.changed') { labelsOld = true; return }
           if (n.ext !== 'core' || n.name !== ASK_ITEMS_EVENT) return
           const was = asks
           asks = asksOf(n.payload)
@@ -253,6 +280,11 @@ export function houseFamily(h: AfarHouse): AfarFamily {
         const rows = parts(changed, PAGE_CHARS)
         if (rows.length === 0 && gone.length > 0) rows.push([])
         rows.forEach((r, i) => due.push({ line: HOUSE_EVT.houseProcs, src: { procs: r, gone: i === 0 ? gone : [] } }))
+      }
+      if (!followed(HOUSE_EVT.houseLabels.name)) labelsMarked = false
+      else {
+        if (labelsOld && !labelsFlight && h.now() - labelsAt >= LABELS_GAP_MS) void readLabels().catch((e: Error) => h.log(`house.labels: ${e.message}`))
+        if (labelsMarked) { labelsMarked = false; due.push({ line: HOUSE_EVT.houseLabels, src: { labels: labels?.all } }) }
       }
       if (!followed(HOUSE_EVT.housePause.name)) { pauseTold = undefined; pauseMarked = false }
       else if (pauseMarked) {

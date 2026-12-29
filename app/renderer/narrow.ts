@@ -1,14 +1,16 @@
-// The tether when the window is narrow (a phone, or a thin window on the PC): one board of the desk at a time, the pads in one bar
-// at the bottom, the desk in front and what needs the person at the top. It only arranges what is on screen: which board is in
-// front is the desk's own focus, the pad open over the work is the side bars' `phone` state, and nothing here is saved.
-// The looks are narrow.css, all under `body.nw`; from NARROW_PX up the class is gone and the window is as it always was.
+// The tether when the window is narrow (a phone, or a thin window on the PC): one board of the desk at a time, the desk in front and
+// the bell at the top, the bars at the bottom (phone-bars.ts), and everything that opens over the work in one drawer
+// (phone-drawer.ts). It only arranges what is on screen: which board is in front is the desk's own focus. The looks are narrow.css,
+// all under `body.nw`; from NARROW_PX up the class is gone and the window is as it always was.
 import type { Desk } from './desk.ts'
-import type { DeskMark } from './desk-mark.ts'
-import { markAttention } from './desk-mark.ts'
 import { icon, type IconName } from './icons.ts'
+import { PhoneBars, type PhoneBarsHost } from './phone-bars.ts'
+import { phoneDrawer } from './phone-drawer.ts'
 
 /** Below this window width the tether shows one thing at a time. */
 export const NARROW_PX = 700
+/** How long a dialog that just opened may still send the focus to its field by itself. */
+const ARRIVE_MS = 400
 /** A finger this long on the same place asks for the menu; a browser that says `contextmenu` by itself does it sooner. */
 const HOLD_MS = 600
 const HOLD_SLACK = 10
@@ -20,22 +22,16 @@ const coarse = matchMedia('(pointer: coarse)')
 export const byTouch = (): boolean => coarse.matches
 export const isNarrow = (): boolean => document.body.classList.contains('nw')
 
-export interface NarrowDesk { id: string; name: string; color?: string; icon?: IconName; active: boolean; asleep?: boolean; mark: DeskMark }
-export interface NarrowNeed { label: string; count: number; icon: IconName; color?: string; run(): void }
+export interface NarrowDesk { id: string; name: string; color?: string; icon?: IconName }
 
 export interface NarrowHost {
   /** The desk on screen. */
   desk(): Desk | undefined
-  /** The desks to choose from: the row's own, then the fixed ones (`fixed`). */
-  desks(): { row: NarrowDesk[]; fixed: NarrowDesk[] }
-  goTo(id: string): void
-  /** The desk's own menu; undefined for one that has none. */
+  /** The same desk, as the top says it. */
+  front(): NarrowDesk | undefined
+  /** The desk's own menu (a long press on its name). */
   deskMenu(id: string, x: number, y: number): void
-  /** What waits for the person, in every desk. */
-  needs(): NarrowNeed[]
-  /** The bell's list, opened from what needs the person. */
-  notices(): void
-  create?(): void
+  bars: PhoneBarsHost
   /** The window became narrow, or stopped being. */
   changed(narrow: boolean): void
 }
@@ -52,32 +48,37 @@ const button = (className: string, label: string, ...children: (Node | string)[]
   b.setAttribute('aria-label', label)
   return b
 }
-const count = (n: number): HTMLElement => el('span', 'cnt', n > 99 ? '99+' : String(n))
 const dot = (color: string | undefined): HTMLElement => { const d = el('span', 'nw-dot'); if (color) d.style.setProperty('--c', color); return d }
 
 export class Narrow {
   private readonly host: NarrowHost
-  private readonly deskButton = button('nw-desk', 'Mesas')
-  private readonly needButton = button('ib nw-need', 'Precisa de você')
+  private readonly deskName = el('div', 'nw-desk')
+  private readonly bars: PhoneBars
   private readonly stack = el('div', 'nw-stack-bar')
-  private sheet: HTMLElement | undefined
   private queued = false
   private shownKey = ''
   private stackKey = ''
   /** The tallest window seen at this width: what the keyboard takes is measured from it. */
   private tall = { width: 0, height: 0 }
 
-  constructor(toolbar: HTMLElement, workbench: HTMLElement, host: NarrowHost) {
+  constructor(toolbar: HTMLElement, workbench: HTMLElement, bell: HTMLElement, host: NarrowHost) {
     this.host = host
-    this.deskButton.setAttribute('aria-haspopup', 'dialog')
-    this.needButton.setAttribute('aria-haspopup', 'dialog')
-    this.deskButton.addEventListener('click', () => { this.toggleSheet('desks') })
-    this.needButton.addEventListener('click', () => { this.toggleSheet('needs') })
+    this.bars = new PhoneBars(host.bars)
+    this.deskName.addEventListener('contextmenu', ev => {
+      const desk = host.front()
+      if (!desk) return
+      ev.preventDefault()
+      ev.stopPropagation()
+      host.deskMenu(desk.id, ev.clientX, ev.clientY)
+    })
+    // Before the bell opens its list: the pads' bar gives it the room.
+    bell.addEventListener('click', () => { if (isNarrow()) this.bars.collapse() }, true)
     this.stack.setAttribute('role', 'tablist')
     this.stack.setAttribute('aria-label', 'Quadros desta mesa')
     this.stack.hidden = true
-    toolbar.prepend(el('div', 'nw-top', this.deskButton, this.needButton))
+    toolbar.prepend(el('div', 'nw-top', this.deskName))
     workbench.prepend(this.stack)
+    workbench.append(this.bars.element)
     window.addEventListener('resize', () => { this.fit() })
     window.visualViewport?.addEventListener('resize', () => { this.fitKeyboard() })
     window.visualViewport?.addEventListener('scroll', () => { this.fitKeyboard() })
@@ -87,6 +88,8 @@ export class Narrow {
     document.body.classList.toggle('by-touch', byTouch())
     tellViewport()
     holdForMenu()
+    tellKeys()
+    holdKeyboard()
     this.fit()
   }
 
@@ -94,7 +97,8 @@ export class Narrow {
     const narrow = window.innerWidth < NARROW_PX
     if (narrow !== isNarrow()) {
       document.body.classList.toggle('nw', narrow)
-      this.closeSheet()
+      phoneDrawer.close()
+      this.bars.collapse()
       this.host.changed(narrow)
       if (!narrow) this.unstack()
     }
@@ -112,21 +116,16 @@ export class Narrow {
   private draw(): void {
     this.drawTop()
     this.drawStack()
-    if (this.sheet) this.fillSheet()
+    this.bars.draw()
   }
 
   private drawTop(): void {
-    const { row, fixed } = this.host.desks()
-    const desk = [...row, ...fixed].find(d => d.active)
-    const waiting = this.host.needs().reduce((n, x) => n + x.count, 0)
-    const key = JSON.stringify([desk?.name, desk?.color, desk?.icon, waiting])
+    const desk = this.host.front()
+    const key = JSON.stringify([desk?.name, desk?.color, desk?.icon])
     if (key === this.shownKey) return
     this.shownKey = key
-    this.deskButton.replaceChildren(desk?.icon ? icon(desk.icon) : dot(desk?.color), el('span', 'nw-name', desk?.name ?? 'Mesas'), icon('caret-down'))
-    this.deskButton.style.setProperty('--c', desk?.color ?? 'var(--fg)')
-    this.deskButton.setAttribute('aria-label', `Mesa ${desk?.name ?? ''}: trocar de mesa`)
-    this.needButton.replaceChildren(icon('bell'), ...(waiting > 0 ? [count(waiting)] : []))
-    this.needButton.setAttribute('aria-label', waiting > 0 ? `${waiting} esperando você` : 'Nada espera por você')
+    this.deskName.replaceChildren(desk?.icon ? icon(desk.icon) : dot(desk?.color), el('span', 'nw-name', desk?.name ?? ''))
+    document.body.style.setProperty('--nw-desk', desk?.color ?? 'var(--fg-dim)')
   }
 
   // ---------- one board at a time ----------
@@ -141,8 +140,12 @@ export class Narrow {
     if (desk) {
       const on = new Set<Element>()
       for (let e: Element | null = front?.group.element ?? null; e && e !== desk.element; e = e.parentElement) if (e.classList.contains('dv-view')) on.add(e)
-      for (const e of desk.element.querySelectorAll('.nw-on')) if (!on.has(e)) e.classList.remove('nw-on')
-      for (const e of on) e.classList.add('nw-on')
+      const was = [...desk.element.querySelectorAll('.nw-on')]
+      if (was.length !== on.size || was.some(e => !on.has(e))) {
+        for (const e of was) if (!on.has(e)) e.classList.remove('nw-on')
+        for (const e of on) e.classList.add('nw-on')
+        tellSight(desk.element)
+      }
     }
     const chips = groups.map(({ frame: f, group }, i) => ({ frame: f.id, group: group.id, on: group === front?.group, title: group.activePanel?.title ?? `Quadro ${i + 1}`, more: group.panels.length - 1, attn: group.element.querySelector('.tether-tab .attn:not([hidden]):not(.busy), .tether-tab .tab-count:not([hidden])') !== null }))
     const key = JSON.stringify([desk?.meta.id, chips])
@@ -174,102 +177,8 @@ export class Narrow {
 
   private unstack(): void {
     for (const e of document.querySelectorAll('.nw-on')) e.classList.remove('nw-on')
+    for (const e of document.querySelectorAll('.desk-layer')) tellSight(e)
     this.stackKey = ''
-  }
-
-  // ---------- the list of desks, and what needs the person ----------
-
-  private toggleSheet(kind: 'desks' | 'needs'): void {
-    const same = this.sheet?.dataset.kind === kind
-    this.closeSheet()
-    if (same) return
-    const sheet = el('div', 'nw-sheet')
-    sheet.dataset.kind = kind
-    sheet.setAttribute('role', 'dialog')
-    sheet.setAttribute('aria-label', kind === 'desks' ? 'Mesas' : 'Precisa de você')
-    this.sheet = sheet
-    ;(kind === 'desks' ? this.deskButton : this.needButton).setAttribute('aria-expanded', 'true')
-    this.fillSheet()
-    document.body.append(sheet)
-    document.addEventListener('pointerdown', this.outside, true)
-    document.addEventListener('keydown', this.escape, true)
-    sheet.querySelector('.on')?.scrollIntoView({ block: 'center' })
-  }
-
-  private readonly outside = (ev: Event): void => {
-    const t = ev.target as Element | null
-    if (t?.closest('.nw-sheet, .nw-top, .menu, dialog')) return
-    this.closeSheet()
-  }
-
-  private readonly escape = (ev: KeyboardEvent): void => {
-    if (ev.key !== 'Escape' || document.getElementById('ctx-menu')) return
-    ev.preventDefault()
-    ev.stopPropagation()
-    this.closeSheet()
-  }
-
-  closeSheet(): void {
-    this.sheet?.remove()
-    this.sheet = undefined
-    this.deskButton.setAttribute('aria-expanded', 'false')
-    this.needButton.setAttribute('aria-expanded', 'false')
-    document.removeEventListener('pointerdown', this.outside, true)
-    document.removeEventListener('keydown', this.escape, true)
-  }
-
-  private fillSheet(): void {
-    const sheet = this.sheet!
-    const at = sheet.scrollTop
-    sheet.replaceChildren(...(sheet.dataset.kind === 'desks' ? this.deskRows() : this.needRows()))
-    sheet.scrollTop = at
-  }
-
-  private deskRows(): HTMLElement[] {
-    const { row, fixed } = this.host.desks()
-    const head = (text: string): HTMLElement => el('p', 'nw-head', text)
-    const line = (d: NarrowDesk, menu: boolean): HTMLElement => {
-      const n = markAttention(d.mark)
-      const waiting = n.done + n.waiting
-      const go = button('nw-go', d.name, d.icon ? icon(d.icon) : dot(d.color), el('span', 'nw-name', d.name))
-      if (waiting > 0) go.append(count(waiting))
-      else if (d.mark === 'busy') go.append(el('span', 'busy-dot'))
-      if (d.active) go.setAttribute('aria-current', 'true')
-      go.addEventListener('click', () => { this.closeSheet(); this.host.goTo(d.id) })
-      const li = el('div', `nw-row${d.active ? ' on' : ''}${d.asleep ? ' asleep' : ''}`, go)
-      if (d.color) li.style.setProperty('--c', d.color)
-      if (menu) {
-        const more = button('ib nw-dots', `Mais opções de ${d.name}`, icon('dots-three'))
-        const open = (x: number, y: number): void => { this.host.deskMenu(d.id, x, y) }
-        more.addEventListener('click', ev => { ev.stopPropagation(); const r = more.getBoundingClientRect(); open(r.right, r.bottom) })
-        go.addEventListener('contextmenu', ev => { ev.preventDefault(); ev.stopPropagation(); open(ev.clientX, ev.clientY) })
-        li.append(more)
-      }
-      return li
-    }
-    const asleep = row.filter(d => d.asleep && !d.active)
-    const awake = row.filter(d => !asleep.includes(d))
-    const add = this.host.create && button('nw-go nw-add', 'Nova mesa', icon('plus'), el('span', 'nw-name', 'Nova mesa'))
-    add?.addEventListener('click', () => { this.closeSheet(); this.host.create?.() })
-    return [
-      head('Mesas'), ...awake.map(d => line(d, true)), ...(add ? [el('div', 'nw-row', add)] : []),
-      ...(fixed.length > 0 ? [head('Fixas'), ...fixed.map(d => line(d, false))] : []),
-      ...(asleep.length > 0 ? [head('Hibernadas'), ...asleep.map(d => line(d, true))] : []),
-    ]
-  }
-
-  private needRows(): HTMLElement[] {
-    const needs = this.host.needs()
-    const line = (label: string, glyph: Node, run: () => void, n = 0): HTMLElement => {
-      const go = button('nw-go', label, glyph, el('span', 'nw-name', label), ...(n > 0 ? [count(n)] : []))
-      go.addEventListener('click', () => { this.closeSheet(); run() })
-      return el('div', 'nw-row', go)
-    }
-    return [
-      el('p', 'nw-head', 'Precisa de você'),
-      ...(needs.length > 0 ? needs.map(n => line(n.label, n.color ? dot(n.color) : icon(n.icon), n.run, n.count)) : [el('p', 'nw-none', 'Nada espera por você agora.')]),
-      line('Notificações', icon('bell'), () => { this.host.notices() }),
-    ]
   }
 
   // ---------- the keyboard on screen ----------
@@ -284,6 +193,8 @@ export class Narrow {
     const open = !!field && this.tall.height - vv.height > KEYBOARD_PX
     const covered = window.innerHeight - vv.height > 1
     document.body.style.height = covered ? `${Math.round(vv.height)}px` : ''
+    // What is fixed to the window's foot goes up by what the keyboard covers.
+    document.body.style.setProperty('--nw-kb', covered ? `${Math.round(window.innerHeight - vv.height)}px` : '0px')
     if (covered && window.scrollY) window.scrollTo(0, 0)
     const was = document.body.classList.contains('nw-writing')
     document.body.classList.toggle('nw-writing', open)
@@ -296,6 +207,39 @@ function tellViewport(): void {
   let meta = document.querySelector<HTMLMetaElement>('meta[name="viewport"]')
   if (!meta) { meta = document.createElement('meta'); meta.name = 'viewport'; document.head.append(meta) }
   meta.content = 'width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content'
+}
+
+/**
+ * A board came to the front, or left it, with its desk still in place. Who watches whether a pane is seen (the terminal's reporter,
+ * a board, a channel) looks again when the class of its desk's layer changes: it changes here, after the way to the board is marked.
+ */
+function tellSight(inside: Element): void { inside.closest('.desk-layer')?.classList.toggle('nw-turn') }
+
+/**
+ * A dialog that opens by touch does not call the keyboard: the field it goes to when it opens waits for the finger, and the dialog
+ * itself takes the focus. By keyboard it goes to the field as always.
+ */
+function holdKeyboard(): void {
+  const known = new WeakSet<Element>()
+  let arriving: { dialog: HTMLElement; until: number } | undefined
+  document.addEventListener('focusin', ev => {
+    if (!isNarrow() || document.body.classList.contains('nw-keys') || !(ev.target instanceof Element)) return
+    const dialog = ev.target.closest<HTMLElement>('dialog[open]')
+    if (!dialog) return
+    if (!known.has(dialog)) { known.add(dialog); arriving = { dialog, until: performance.now() + ARRIVE_MS } }
+    if (arriving?.dialog !== dialog || performance.now() > arriving.until || !ev.target.matches('input:not([type="checkbox"], [type="radio"]), textarea, [contenteditable="true"]')) return
+    if (!dialog.hasAttribute('tabindex')) dialog.tabIndex = -1
+    dialog.focus({ preventScroll: true })
+  }, true)
+  document.addEventListener('pointerdown', () => { arriving = undefined }, true)
+  document.addEventListener('close', ev => { if (ev.target instanceof Element) known.delete(ev.target) }, true)
+}
+
+/** `body.nw-keys`: the person moves by keyboard, so where the focus is shows. A menu focuses its first row however it was opened, and the browser alone would ring it after a tap. */
+function tellKeys(): void {
+  const say = (on: boolean): void => { document.body.classList.toggle('nw-keys', on) }
+  document.addEventListener('keydown', ev => { if (/^(?:Tab|Arrow|Home$|End$|Page)/.test(ev.key)) say(true) }, true)
+  document.addEventListener('pointerdown', () => { say(false) }, true)
 }
 
 /** A long press asks for the menu a right click opens, on the browsers that do not say it by themselves (iOS). */

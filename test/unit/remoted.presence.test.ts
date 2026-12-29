@@ -243,7 +243,7 @@ describe('idle by background reads (fio-spec 9.2 test 56)', () => {
 })
 
 // B-4 (B6 of the RR2 gate): the credential keeps the relying party it was registered with. Another origin of the PWA voids
-// it (the device only reads, and its attempts never count toward the lockout), with one security line and a native notice;
+// it (the device stays locked, and its attempts never count toward the lockout), with one security line and a native notice;
 // a credential written before the fields were kept serves under no origin.
 describe('a credential keeps its relying party; another origin of the PWA voids it', () => {
   let bench: HouseBench
@@ -271,12 +271,12 @@ describe('a credential keeps its relying party; another origin of the PWA voids 
     const line = lastAudit(bench, 'uv.credential-stale')
     assert.deepEqual([line?.result, line?.target], ['n:1', 'other.example'])
     assert.equal(bench.notices.length, before + 1)
-    assert.match(bench.notices.at(-1)!, /endereço do app do celular mudou: um aparelho/)
+    assert.match(bench.notices.at(-1)!, /endereço do app do celular mudou: um aparelho com biometria cadastrada fica trancado/)
   })
 
-  test('under the other origin the device only reads: the sixth attempt to unlock says "no credential", never locked-out', async () => {
+  test('under the other origin the device stays locked: the sixth attempt to unlock says "no credential", never locked-out', async () => {
     const s = await bench.connect()
-    assert.equal(s.info!.presence, PRESENCE.noCredential)
+    assert.equal(s.info!.presence, PRESENCE.locked)
     for (let i = 0; i < 6; i++) {
       assert.equal((await s.request(OP.challenge, { purpose: 'unlock' })).status, RES_STATUS.presenceRequired, `attempt ${i + 1}`)
       // A proof signed for any challenge: refused as of another origin, before any verification, without counting.
@@ -286,7 +286,12 @@ describe('a credential keeps its relying party; another origin of the PWA voids 
     }
     assert.equal(lastAudit(bench, 'uv.lockout'), undefined, 'no lockout')
     assert.equal(s.closed, undefined)
-    assert.equal((await s.request(OP.list)).status, RES_STATUS.ok, 'it reads')
+    assert.equal((await s.request(OP.list)).status, RES_STATUS.locked, 'it reads nothing')
+    const row = bench.registry.get(id)!
+    bench.house.upsertDevice({ ...structuredClone(row), ways: [] })
+    assert.equal((await s.request(OP.list)).status, RES_STATUS.ok, 'no way at all is the person\'s choice to let it read')
+    bench.house.upsertDevice(structuredClone(row))
+    assert.equal((await s.request(OP.list)).status, RES_STATUS.locked)
     s.leg.close()
   })
 
@@ -303,7 +308,7 @@ describe('a credential keeps its relying party; another origin of the PWA voids 
     bench.house.upsertDevice({ ...structuredClone(dv), credential: legacy })
     await until(() => bench.house.status().sessions < 3 || undefined, 5_000, 'room for a session')
     const old = await bench.connect()
-    assert.equal(old.info!.presence, PRESENCE.noCredential, 'a credential of before: strict, the device only reads')
+    assert.equal(old.info!.presence, PRESENCE.locked, 'a credential of before: strict, the device stays locked')
     assert.equal((await old.request(OP.challenge, { purpose: 'unlock' })).status, RES_STATUS.presenceRequired)
     old.leg.close()
   })
@@ -334,5 +339,8 @@ describe('the registry keeps the credential (extensions/remote/rules.ts)', () =>
     assert.equal(deviceView(entry({ credential: kept }), relyingParty('https://other.example')).biometrics, false)
     assert.equal(deviceView(entry({ credential: kept })).biometrics, false, 'no address of the app: no biometrics')
     assert.equal(deviceView(entry({ credential }), relyingParty(ORIGIN)).biometrics, false, 'a row of before serves under none')
+    assert.equal(deviceView(entry({ credential: kept }), relyingParty('https://other.example')).stale, true, 'it had one: locked, not a reader')
+    assert.equal(deviceView(entry({ credential: kept }), relyingParty(ORIGIN)).stale, undefined)
+    assert.equal(deviceView(entry(), relyingParty(ORIGIN)).stale, undefined, 'it never had one')
   })
 })

@@ -9,6 +9,8 @@ import { after, describe, test } from 'node:test'
 import { fsIo } from '../../src/daemon/ext-io.ts'
 import type { TetherDaemon } from '../../src/daemon/ext-api.ts'
 import { wire } from '../../extensions/boards/daemon.ts'
+import { Focus } from '../../extensions/boards/daemon/focus.ts'
+import { registerBoardRequests } from '../../extensions/boards/daemon/requests.ts'
 import { Watches } from '../../extensions/boards/daemon/watching.ts'
 import type { Filter } from '../../extensions/boards/filter-rules.ts'
 import type { IssuesDoor } from '../../extensions/issues/daemon.ts'
@@ -337,6 +339,17 @@ describe('watching', () => {
     w.boardChanged('b_aaaaaaa', undefined)
     assert.equal(w.size, 0)
     w.dispose()
+  })
+
+  test('watching from afar does not change the board the verbs mean; at the app it does', async () => {
+    const handlers = new Map<string, Handler>()
+    const focus = new Focus(), watched: string[] = []
+    const ctx = { store: { get: (id: string) => ({ id }) }, watches: { watch: (id: string) => { watched.push(id) } }, focus }
+    registerBoardRequests({ requests: { handle: (name: string, fn: Handler) => { handlers.set(name, fn); return { dispose: () => {} } } } } as never, Promise.resolve(ctx as never))
+    await handlers.get('watch')!({ id: 'b_aaaaaaa' }, { client: 'app', conn: 1 })
+    assert.equal(focus.last, 'b_aaaaaaa')
+    await handlers.get('watch')!({ id: 'b_bbbbbbb' }, { client: 'remote', conn: 2 })
+    assert.deepEqual([focus.last, watched], ['b_aaaaaaa', ['b_aaaaaaa', 'b_bbbbbbb']])
   })
 
   test('the watch request needs the board and a numbered connection, and removing the board lets its watch go', async () => {

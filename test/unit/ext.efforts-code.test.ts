@@ -10,7 +10,7 @@ import { after, before, describe, test } from 'node:test'
 import { createCodeKit } from '../../extensions/efforts/daemon/code.ts'
 import { createCodeReader, worktreesByBranch, type GitRunner } from '../../extensions/efforts/daemon/git.ts'
 import { addCode, codeMany, codeOf, codeProbe, createEffort, readEffort, removeCode, setCode, type EffortsCtx } from '../../extensions/efforts/daemon/ops.ts'
-import { EFFORT_REQUESTS } from '../../extensions/efforts/daemon/requests.ts'
+import { EFFORT_REQUESTS, registerEffortRequests } from '../../extensions/efforts/daemon/requests.ts'
 import { openEffortsStore } from '../../extensions/efforts/daemon/store.ts'
 import { EFFORT_VERBS } from '../../extensions/efforts/daemon/verbs.ts'
 import { failOf } from '../../extensions/efforts/daemon/verbs/common.ts'
@@ -130,6 +130,18 @@ describe('efforts code, over real git', () => {
     assert.ok(same(s.worktree?.path, wt), `worktree ${s.worktree?.path}`)
     assert.deepEqual({ dirty: s.worktree?.dirty, changes: s.worktree?.changes }, { dirty: true, changes: 1 })
     assert.equal(s.pr, 'https://example.test/pr/1')
+  })
+
+  test('from afar `fresh` is not heard: the cache answers', async () => {
+    const handlers = new Map<string, (a: unknown, ctx: { client: string }) => Promise<any>>()
+    registerEffortRequests({ requests: { handle: (name: string, fn: never) => { handlers.set(name, fn); return { dispose: () => {} } } } } as never, Promise.resolve(ctx))
+    await codeOf(ctx, effortId)
+    const n = calls.length
+    await handlers.get('code')!({ effort: effortId, fresh: true }, { client: 'remote' })
+    await handlers.get('code_many')!({ efforts: [effortId], fresh: true }, { client: 'remote' })
+    assert.equal(calls.length, n, 'cached')
+    await handlers.get('code')!({ effort: effortId, fresh: true }, { client: 'app' })
+    assert.ok(calls.length > n, 'the app is heard')
   })
 
   test('the second read inside the validity runs no git; `fresh` and the end of the validity do', async () => {

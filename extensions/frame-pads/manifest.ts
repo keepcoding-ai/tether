@@ -12,9 +12,9 @@ export const manifest: ExtensionManifest = {
   hosts: ['renderer'],
   contributes: {
     pads: [
-      { id: 'frame-pads.panel', title: 'Prancheta do painel', icon: 'push-pin', defaultSide: 'right', scope: 'panel', frames: true, order: 5 },
-      { id: 'frame-pads.desk', title: 'Prancheta da mesa', icon: 'clipboard-text', defaultSide: 'right', scope: 'desk', frames: true, order: 10 },
-      { id: 'frame-pads.global', title: 'Prancheta global', icon: 'chalkboard-simple', defaultSide: 'right', scope: 'global', frames: true, order: 20 },
+      { id: 'frame-pads.panel', title: 'Prancheta do painel', shortTitle: 'Painel', icon: 'push-pin', defaultSide: 'right', scope: 'panel', frames: true, order: 5 },
+      { id: 'frame-pads.desk', title: 'Prancheta da mesa', shortTitle: 'Mesa', icon: 'clipboard-text', defaultSide: 'right', scope: 'desk', frames: true, order: 10 },
+      { id: 'frame-pads.global', title: 'Prancheta global', shortTitle: 'Global', icon: 'chalkboard-simple', defaultSide: 'right', scope: 'global', frames: true, order: 20 },
     ],
   },
 }

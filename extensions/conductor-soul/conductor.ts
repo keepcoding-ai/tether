@@ -9,7 +9,7 @@ import { join } from 'node:path'
 import type { SlotState } from '../../src/daemon/protocol.ts'
 import { ConductError, type Conductor, type ConductorContext, type ConductorTarget, type Detected, type LastAnswer, type Proven } from '../for-agents/conductor-api.ts'
 import { untilPrompt, type OpeningEnd, type OpeningWatch } from '../for-agents/opening.ts'
-import { readSoulScreen, type ParsedOption, type Seen } from './screen.ts'
+import { boxHolds, readSoulScreen, type ParsedOption, type Seen } from './screen.ts'
 
 export const SOUL_CONDUCTOR_ID = 'soul'
 
@@ -173,9 +173,10 @@ export const soulConductor: Conductor = {
   },
 
   /** `1` or `2` with no Enter. `always` does not exist: the error, and nothing is typed. */
-  async answer(ctx: ConductorContext, choice: string): Promise<Proven<void>> {
+  async answer(ctx: ConductorContext, choice: string, still?: (seen: Detected) => boolean): Promise<Proven<void>> {
     const seen = await seeScreen(ctx)
     if (!hasCard(seen)) throw new ConductError('no-request', 'não há pedido na tela desta guia')
+    if (still && !still({ state: seen.kind, card: seen.card })) throw new ConductError('changed', 'a tela mudou antes da resposta; nada foi digitado')
     const digit = digitFor(seen, choice)
     await ctx.write([{ data: digit }])
     return { value: undefined, proven: seen.kind === 'permission' }
@@ -195,6 +196,11 @@ export const soulConductor: Conductor = {
     const seen = await seeScreen(ctx)
     if (seen.kind === 'permission' || seen.kind === 'question' || seen.kind === 'dialog') return { state: seen.kind, card: seen.card }
     return { state: seen.kind }
+  },
+
+  async holds(ctx: ConductorContext, text: string): Promise<boolean> {
+    const { screen } = await ctx.screen()
+    return readSoulScreen(screen).kind === 'unknown' && boxHolds(screen, text)
   },
 
   /** The local session's last assistant text; `at` is that line's timestamp (the notices compare it with the turn's start). */

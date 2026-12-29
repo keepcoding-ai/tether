@@ -6,7 +6,7 @@
 //
 // It listens only on localhost, answers GET and HEAD, serves files of the folder and nothing else (no directory listing, no
 // way out of the folder by `..`, by an encoded one, by a backslash or by a link), and sends what suits whoever hosts the
-// shell: no-cache for the files whose version must be read afresh (index.html, sw.js, release.json, release.sig), and the
+// shell: no-cache for the files whose version must be read afresh (index.html, pair.html, afar.html, sw.js, release.json, release.sig), and the
 // security headers that fit whoever hosts the page: frame-ancestors 'none' (a <meta> CSP cannot say it), nosniff, no-referrer.
 import { readFile, realpath, stat } from 'node:fs/promises'
 import { createServer } from 'node:http'
@@ -28,7 +28,7 @@ const TYPES = {
 }
 
 /** The files whose version must be read from the server every time (the shell's own update depends on them). */
-const FRESH = new Set(['index.html', 'afar.html', 'sw.js', 'release.json', 'release.sig'])
+const FRESH = new Set(['index.html', 'pair.html', 'afar.html', 'sw.js', 'release.json', 'release.sig'])
 
 const SECURITY = {
   'content-security-policy': "frame-ancestors 'none'",

@@ -7,7 +7,7 @@ import type { AskAction, AskField, AskWireItem } from '../../../app/shared/ask-r
 import { paneShows, type PaneShows } from '../../../app/shared/pane-shows.ts'
 import type { ProcAuthor } from '../../daemon/procs.ts'
 import type { DeskMap, DeskMapFrame, DeskMapPane, ObjectKind, SlotState } from '../../daemon/protocol.ts'
-import { arr, declaredType, folderLabel, ID_RE, int, iso, oneOf, opt, rec, said } from '../clean.ts'
+import { arr, declaredType, folderLabel, ID_RE, int, iso, oneOf, opt, rec, said, shownText } from '../clean.ts'
 import type { EvtLine, OpRule } from '../scopes.ts'
 import { all, device, never, op, pageOf, pending, type Asks } from './kinds.ts'
 
@@ -27,6 +27,7 @@ export const HOUSE_CODES = {
   'house.profiles': 0x0907,
   'house.asks': 0x0908,
   'house.procs': 0x0909,
+  'house.labels': 0x090a,
   'house.seen': 0x0910,
   'house.unseen': 0x0911,
   'house.ask-answer': 0x0912,
@@ -55,8 +56,11 @@ export const HOUSE_LINES = {
   'house.unseen': { scope: 'attention', presence: 'unlocked', mutates: true, gesture: true, body: ['slotId', 'off'], pipe: ['unseen'] },
   // What an agent tells or asks the person, and her answer: a word to that agent, as a speech is.
   'house.asks': { scope: 'attention', presence: 'unlocked', mutates: false, gesture: false, body: ['after'], pipe: ['ext-request'] },
-  'house.ask-answer': { scope: 'attention', presence: 'unlocked', mutates: true, gesture: true, body: ['id', 'outcome', 'optionId', 'actionId', 'values', 'text'], pipe: ['ext-request'] },
+  // An answer to an agent is what `direct:write` is for.
+  'house.ask-answer': { scope: 'attention', also: 'direct:write', presence: 'unlocked', mutates: true, gesture: true, body: ['id', 'outcome', 'optionId', 'actionId', 'values', 'text'], pipe: ['ext-request'] },
   'house.procs': { scope: 'manage:procs', presence: 'unlocked', mutates: false, gesture: false, body: ['after'], pipe: ['proc-list'] },
+  // The catalog of labels: the panes already say which ones they wear, by id. It is in the tree the app publishes (`regency.tree`).
+  'house.labels': { scope: 'regency:read', presence: 'unlocked', mutates: false, gesture: false, body: [], pipe: ['ext-request'] },
   // The gentle pause, of every agent at work (stopping one is `agents.stop`, of the same scope and presence).
   'house.pause-start': { scope: 'manage:agents', presence: 'unlocked', mutates: true, gesture: true, body: [], pipe: ['pause-start'] },
   'house.pause-resume': { scope: 'manage:agents', presence: 'unlocked', mutates: true, gesture: true, body: [], pipe: ['pause-resume'] },
@@ -73,6 +77,7 @@ export const HOUSE_EVT = {
   housePause: { code: 0x0903, name: 'house.pause.changed', scope: 'regency:read', presence: 'unlocked' },
   houseAsks: { code: 0x0904, name: 'house.asks.changed', scope: 'attention', presence: 'unlocked' },
   houseProcs: { code: 0x0905, name: 'house.procs.changed', scope: 'manage:procs', presence: 'unlocked' },
+  houseLabels: { code: 0x0906, name: 'house.labels.changed', scope: 'regency:read', presence: 'unlocked' },
 } as const satisfies Record<string, EvtLine>
 
 /** The keys of the extensions' data a screen needs, by extension: what is not here is never asked for nor told. */
@@ -98,7 +103,7 @@ export const HOUSE_ARGS = {
   'pause-remove': { slotId: 'string' },
   'pause-more-answer': { slotId: 'string', accept: [true, false] },
 } as const
-export const HOUSE_READS = { 'house.asks': { ext: 'core', name: 'ask:items' } } as const
+export const HOUSE_READS = { 'house.asks': { ext: 'core', name: 'ask:items' }, 'house.labels': { ext: 'regency', name: 'tree.read' } } as const
 export const HOUSE_WRITES = { 'house.ask-answer': { ext: 'core', name: 'ask:answer' } } as const
 
 // ---- projections ----------------------------------------------------------------------------------------------------
@@ -339,27 +344,29 @@ export type HouseAsk = AskWireItem
 /** What becomes of an item from afar. Not `expired`: the clock of a notice is the PC's card's, and a phone in a pocket ends nothing. */
 export const ASK_OUTCOMES_AFAR = ['answered', 'declined', 'replied', 'dismissed'] as const
 
-/** The words are the agent's own and cross as written; the shape is this one. */
+/** An id, or what the person edits and sends back: as written. */
 const free = (v: unknown, max: number): string | undefined => (typeof v === 'string' && v !== '' ? v.slice(0, max) : undefined)
-const choices = (v: unknown): { id: string; label: string }[] => arr(v, 32).flatMap((o) => { const r = rec(o), oid = free(r.id, 64), l = free(r.label, 120); return oid && l ? [{ id: oid, label: l }] : [] })
+/** The agent's words, only shown: without the machine's paths. */
+const shown = (v: unknown, max: number, home: string | undefined): string | undefined => (typeof v === 'string' ? free(shownText(v, home), max) : undefined)
+const choices = (v: unknown, home: string | undefined): { id: string; label: string }[] => arr(v, 32).flatMap((o) => { const r = rec(o), oid = free(r.id, 64), l = shown(r.label, 120, home); return oid && l ? [{ id: oid, label: l }] : [] })
 
 /** One item, or undefined for an odd one and for one that is answered at the PC only (`atPc`: it grants something). */
-export function houseAsk(v: unknown): HouseAsk | undefined {
-  const i = rec(v), iid = id(i.id), kind = oneOf(i.kind, ['notice', 'question'] as const), slotId = id(i.slotId), title = free(i.title, 200)
+export function houseAsk(v: unknown, home: string | undefined): HouseAsk | undefined {
+  const i = rec(v), iid = id(i.id), kind = oneOf(i.kind, ['notice', 'question'] as const), slotId = id(i.slotId), title = shown(i.title, 200, home)
   if (!iid || !kind || !slotId || !title || i.atPc !== undefined) return undefined
   const adv = rec(i.advanced)
   const fields = arr(adv.options, 12).flatMap((o): AskField[] => {
-    const f = rec(o), fid = free(f.id, 64), l = free(f.label, 120)
+    const f = rec(o), fid = free(f.id, 64), l = shown(f.label, 120, home)
     if (!fid || !l) return []
     if (f.type === 'check') return [{ id: fid, label: l, type: 'check', value: f.value === true }]
-    if (f.type === 'text') { const placeholder = free(f.placeholder, 120); return [{ id: fid, label: l, type: 'text', value: free(f.value, 2000) ?? '', ...(placeholder ? { placeholder } : {}) }] }
-    return f.type === 'select' ? [{ id: fid, label: l, type: 'select', choices: choices(f.choices), value: free(f.value, 64) ?? '' }] : []
+    if (f.type === 'text') { const placeholder = shown(f.placeholder, 120, home); return [{ id: fid, label: l, type: 'text', value: free(f.value, 2000) ?? '', ...(placeholder ? { placeholder } : {}) }] }
+    return f.type === 'select' ? [{ id: fid, label: l, type: 'select', choices: choices(f.choices, home), value: free(f.value, 64) ?? '' }] : []
   })
-  const details = free(adv.details, 8000)
-  const actions = arr(i.actions, 4).flatMap((o) => { const a = rec(o), aid = free(a.id, 64), l = free(a.label, 120); return aid && l ? [opt<AskAction>({ id: aid, label: l }, { primary: yes(a.primary), hint: free(a.hint, 300) })] : [] })
-  const options = choices(i.options)
+  const details = shown(adv.details, 8000, home)
+  const actions = arr(i.actions, 4).flatMap((o) => { const a = rec(o), aid = free(a.id, 64), l = shown(a.label, 120, home); return aid && l ? [opt<AskAction>({ id: aid, label: l }, { primary: yes(a.primary), hint: shown(a.hint, 300, home) })] : [] })
+  const options = choices(i.options, home)
   return opt<HouseAsk>({ id: iid, kind, slotId, title }, {
-    body: free(i.body, 2000), actions: actions.length ? actions : undefined, options: options.length ? options : undefined, defaultOption: free(i.defaultOption, 64),
+    body: shown(i.body, 2000, home), actions: actions.length ? actions : undefined, options: options.length ? options : undefined, defaultOption: free(i.defaultOption, 64),
     advanced: details || fields.length ? { ...(details ? { details } : {}), ...(fields.length ? { options: fields } : {}) } : undefined,
     ttlMs: i.ttlMs === null ? null : int(i.ttlMs, 1),
   })
@@ -392,6 +399,20 @@ export function houseProc(v: unknown, home: string | undefined): HouseProc | und
   })
 }
 
+/** A label of the person's: what a screen names and paints it by, nothing else. */
+export interface HouseLabel { id: string; name: string; color: string }
+const LABELS_MAX = 128
+/** The catalog in the tree the app published (extensions/regency/publish-rules.ts); undefined: the tree has none. */
+export function houseLabels(view: unknown, home: string | undefined): HouseLabel[] | undefined {
+  const all = rec(rec(rec(view).input).desks).labels
+  if (!Array.isArray(all)) return undefined
+  return arr(all, LABELS_MAX).flatMap((v) => {
+    const l = rec(v), at = id(l.id), name = words(l.name, 32, home)
+    return at && name && typeof l.color === 'string' && KIND_RE.test(l.color) ? [{ id: at, name, color: l.color }] : []
+  })
+}
+const labels = (s: { labels: readonly HouseLabel[] | undefined }): { labels?: readonly HouseLabel[] } => (s.labels ? { labels: s.labels } : {})
+
 type Paged = { after?: string | undefined }
 const nothing = (_: Record<string, never>): Record<string, never> => ({})
 
@@ -410,6 +431,7 @@ export const HOUSE_RESULTS = {
   'house.asks': (s: Paged & { asks: readonly HouseAsk[] }) => { const p = pageOf(s.asks, (r) => r.id, s.after); return { asks: p.rows, ...(p.more ? { more: true } : {}) } },
   'house.ask-answer': nothing,
   'house.procs': (s: Paged & { procs: readonly HouseProc[] }) => { const p = pageOf(s.procs, (r) => r.name, s.after); return { procs: p.rows, ...(p.more ? { more: true } : {}) } },
+  'house.labels': labels,
   'house.pause-start': nothing,
   'house.pause-resume': nothing,
   'house.pause-cancel': nothing,
@@ -424,13 +446,15 @@ export const HOUSE_EVENTS = {
   'house.pause.changed': pauseBatch,
   'house.asks.changed': (s: { asks: readonly HouseAsk[]; gone: readonly string[] }) => ({ asks: s.asks, gone: s.gone }),
   'house.procs.changed': (s: { procs: readonly HouseProc[]; gone: readonly string[] }) => ({ procs: s.procs, gone: s.gone }),
+  'house.labels.changed': labels,
 } as const satisfies { readonly [K in (typeof HOUSE_EVT)[keyof typeof HOUSE_EVT]['name']]: (src: never) => unknown }
 
 // ---- what the renderer asks of this family ---------------------------------------------------------------------------
 
 export const HOUSE_ASKS: Asks = {
   'req list': op('house.slots'),
-  'req desks-get': op('house.desks'),
+  // The catalog of labels goes with the map, as the app has it beside the desks (layout.json).
+  'req desks-get': op('house.desks', 'house.labels'),
   'req agent-names': op('house.names'),
   'req object-get': op('house.objects'),
   'req pause-get': op('house.pause'),
@@ -470,7 +494,7 @@ export const HOUSE_ASKS: Asks = {
   'req seen': op('house.seen'),
   'req unseen': op('house.unseen'),
   ...all('event', 'state removed', op('house.slots')),
-  'event desks': op('house.desks'),
+  'event desks': op('house.desks', 'house.labels'),
   'event object': op('house.objects'),
   'event pause': op('house.pause'),
   ...all('object', 'for-agents/owner for-agents/hand for-agents/inventory for-agents/frozen for-agents/ask for-agents/being', op('house.objects')),
@@ -506,7 +530,7 @@ export const HOUSE_ASKS: Asks = {
   ...all('event', 'data resized', never('a terminal is seen by its own lines')),
   'event function-call': never('the functions are the app\'s window'),
 
-  ...all('api', 'request notice onEvent onConnection getConnection reconnect ext afar', device),
+  ...all('api', 'request notice onEvent onConnection getConnection reconnect ext afar onFocusSlot onOpenTarget', device),
   ...all('api', 'getTheme setTheme onTheme getUi setUi onUi getTerminalAppearance setTerminalAppearance onTerminalAppearance onFontSizeCommand', device),
   ...all('api', 'settingsList settingsSet settingsReset onSettingsChanged onSettingsErrors onSettingsWriteFailed setExtSetting onExtSetting', device),
   ...all('api', 'getConfirmations rememberConfirmation onConfirmations keybindingsRead onKeybindingsChanged attentionMute writeClipboard readClipboard openExternal windowsPtySync', device),
@@ -516,7 +540,7 @@ export const HOUSE_ASKS: Asks = {
   ...all('api', 'getHandsAccount listHandsAgents signInHands cancelHandsSignIn signOutHands onHandsAccount handsBySignIn claudeForHands', never('the account of the machine')),
   ...all('api', 'settingsFile settingsOpen listMainExtensions outsideExtensions setExtensionEnabled turnOnExtension onExtensionTurnedOn externalExtensionsSync externalStep externalReady externalError', never('the settings and the extensions of the machine')),
   ...all('api', 'updateGet updateCheck updateClaim onUpdate updateApply updateCancel updateClose updateAskPending onUpdateAsk', never('the app of the machine')),
-  ...all('api', 'command houseAct closeWindow onFocusSlot onOpenDrawer onAsk answer standaloneDialog answerStandalone standaloneSize onOpenTerminalTheme panelVisible pendingTetherLink linkAssociation associateLinks onTetherLink osToast onOpenTarget targetsReady toastReport', never('the window of the machine')),
+  ...all('api', 'command houseAct closeWindow onOpenDrawer onAsk answer standaloneDialog answerStandalone standaloneSize onOpenTerminalTheme panelVisible pendingTetherLink linkAssociation associateLinks onTetherLink osToast targetsReady toastReport', never('the window of the machine')),
   ...all('api', 'surfacePlace surfaceRelease onSurfaceEvent surfaceCapture surfaceFreeze offerFunctions onFunctionCall functionResult', never('the window of the machine')),
   ...all('api', 'perfGet perfHistory perfReport reportFault listFaults handFault', never('the rulers and the faults of the machine')),
 }

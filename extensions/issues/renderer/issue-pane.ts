@@ -7,6 +7,7 @@
 // issue is read once and only the words of that check are redone. One reading at most of each issue it waits for.
 import type { GroupPanelPartInitParameters } from 'dockview-core'
 import { icon } from '../../../app/renderer/icons.ts'
+import { whenSeen } from '../../../app/renderer/when-seen.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import { derivePlan, type PlanView } from '../plan-walk.ts'
 import type { IssueDocument, Summary } from '../schema.ts'
@@ -538,13 +539,6 @@ export class IssuePane {
     }
     this.element.addEventListener('click', click)
     this.subs.push({ dispose: () => { this.element.removeEventListener('click', click) } })
-    this.ref = this.host.client.open(this.issueId)
-    this.subs.push(this.ref.onDidChange((c) => {
-      const doc = this.ref?.state().doc
-      // Just read: what it says of the clock is of now.
-      if (c.first && doc) this.markLook(doc)
-      this.onChange(c)
-    }))
     const newsHeard = this.host.news?.onDidChange((issue) => { if (issue === this.issueId) { this.paintFlip(); this.repaintNews() } })
     if (newsHeard) this.subs.push(newsHeard)
     const marksHeard = this.host.channelMarks?.onDidChange(() => { this.paintFlip() })
@@ -554,7 +548,17 @@ export class IssuePane {
     const vis = p.api.onDidVisibilityChange?.((e) => { this.setVisible(e.isVisible) })
     if (vis) this.subs.push(vis)
     this.title.textContent = paneTitle(this.api.title)
-    this.onChange({ id: this.issueId, ids: [], summary: true, status: true, first: this.ref.state().doc !== undefined })
+    this.subs.push(whenSeen(this.element, () => {
+      if (this.disposed) return
+      const ref = this.ref = this.host.client.open(this.issueId)
+      this.subs.push(ref.onDidChange((c) => {
+        const doc = ref.state().doc
+        // Just read: what it says of the clock is of now.
+        if (c.first && doc) this.markLook(doc)
+        this.onChange(c)
+      }))
+      this.onChange({ id: this.issueId, ids: [], summary: true, status: true, first: ref.state().doc !== undefined })
+    }))
   }
 
   dispose(): void {
@@ -773,6 +777,8 @@ export class IssuePane {
   }
 
   private flushOnce(): void {
+    // From afar the document waits to be seen (whenSeen): its opening draws everything.
+    if (!this.ref) return
     const pending = this.pending
     this.pending = { all: false, ids: new Set() }
     this.stale = false
@@ -781,7 +787,7 @@ export class IssuePane {
     const paint = (): void => { this.paint(pending) }
     if (this.sections) this.sections.steady(pending.all ? 'all' : pending.ids, paint)
     else paint()
-    const { doc } = this.ref!.state()
+    const { doc } = this.ref.state()
     this.aimDeadline()
     if (!doc || this.secs.hidden) return
     this.ackPause(doc)

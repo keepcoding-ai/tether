@@ -218,6 +218,11 @@ export interface ChannelStore {
 
   /** Appends one line (the next `seq`), after it is on disk it is in the tail. */
   append(id: ChannelId, line: NewLine): Promise<Line>
+  /**
+   * `lastAt` of the channels that have none yet, off the end of their records: once in the store's life, whoever asks (the first
+   * `list`); from then on, and after the next start, the index says it.
+   */
+  fillLast(): Promise<void>
   /** The last seq of the channel (0: no line yet). */
   lastSeq(id: ChannelId): Promise<number>
   /** Up to `limit` lines with seq < `before` (the latest ones when absent), ascending. Crosses files. */
@@ -313,6 +318,9 @@ function parseLines(text: string, identityOf: IdentityOf | undefined): Line[] {
   }
   return out
 }
+
+/** How many records `fillLast` reads at a time. */
+const FILL_AT_ONCE = 4
 
 const missing = (e: unknown): boolean => (e as { code?: string } | undefined)?.code === 'ENOENT'
 
@@ -456,6 +464,32 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
     return nums.sort((a, b) => a - b)
   }
 
+  /**
+   * The channel's `lastAt` goes forward to the last message among these lines; false when none is. It rides on the next write of
+   * the index and asks for none: one lost in a fall comes back when the end of the record is read.
+   */
+  function noteLast(id: ChannelId, lines: readonly Line[]): boolean {
+    const ch = channels.get(id)
+    const said = lines.findLast((l) => l.kind === 'message' || l.kind === 'poll')
+    if (!ch || !said) return false
+    if (ch.lastAt === undefined || said.at > ch.lastAt) ch.lastAt = said.at
+    return true
+  }
+
+  let filling: Promise<void> | undefined
+  /** The newest file of each, and the one before it when that one has no message: never the whole record. */
+  async function fill(): Promise<void> {
+    const left = [...channels.values()].filter((ch) => ch.lastAt === undefined)
+    const one = (ch: Channel): Promise<void> => lane(ch.id, async () => {
+      if (ch.lastAt !== undefined) return
+      for (const n of (await fileNumbers(ch.id)).slice(-2).reverse()) {
+        if (noteLast(ch.id, parseLines((await io.tryReadText(`${dirOf(ch.id)}/${fileName(n)}`)) ?? '', identityOf))) { dirty = true; return }
+      }
+    }).catch((e: unknown) => log(`${ch.id}: last message not read: ${(e as Error).message}`))
+    const work = async (): Promise<void> => { for (let ch = left.pop(); ch; ch = left.pop()) await one(ch) }
+    await Promise.all(Array.from({ length: FILL_AT_ONCE }, work))
+  }
+
   /** The last lines of the channel from disk (newest files first until enough), and what the newest file needs. */
   async function loadTail(id: ChannelId): Promise<{ lines: Line[]; cold: Cold }> {
     const nums = await fileNumbers(id)
@@ -467,6 +501,7 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
       lines = parseLines(body, identityOf).concat(lines)
     }
     if (lines.length > tailLines) lines = lines.slice(lines.length - tailLines)
+    noteLast(id, lines)
     return { lines, cold: { seq: lines.length ? lines[lines.length - 1]!.seq : 0, needsNewline } }
   }
 
@@ -1184,6 +1219,7 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
         await io.appendText(`${dirOf(id)}/${fileName(fileNo(line.seq))}`, `${prefix}${JSON.stringify(line)}\n`)
         cold.seq = line.seq
         cold.needsNewline = false
+        noteLast(id, [line])
         const tail = tails.get(id)
         if (tail) {
           tail.push(line)
@@ -1193,6 +1229,8 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
         return line
       })
     },
+
+    fillLast: () => (filling ??= fill()),
 
     lastSeq(id) {
       return lane(id, async () => {

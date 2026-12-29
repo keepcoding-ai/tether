@@ -54,6 +54,9 @@ describe('for-agents: the Direto as a conversation of two', () => {
     await assert.rejects(s.say('de novo'), (e: Error) => e.message === T.note.busy)
     assert.equal(s.probe().note, 'busy')
     assert.equal(sendRefusal('weird').words, T.note.failed('weird'))
+    assert.equal(sendRefusal('command-at-pc').words, 'Comando só se manda pelo computador.')
+    assert.equal(sendRefusal('waits-at-pc').words, 'Este agente espera uma resposta na tela dele. Responda no computador.')
+    assert.match(sendRefusal('left-at-pc').words, /O texto ficou lá, sem ser enviado\./)
   })
 
   test('the files of the box go with the text to direct.send; a file refused says its name', async () => {
@@ -118,7 +121,7 @@ describe('for-agents: the Direto as a conversation of two', () => {
     assert.equal(await s.card!.answer('1', 'q-1'), 'A tela mudou. Veja a pergunta de novo.')
     assert.equal(s.card!.now()?.id, 'q-2')
     assert.equal(s.probe().note, 'changed')
-    for (const [r, words] of [['with-user', T.note['answer-with-user']], ['no-request', T.note['no-request']], ['busy', T.note['answer-busy']], ['weird', T.note.failed('weird')]] as const) {
+    for (const [r, words] of [['with-user', T.note['answer-with-user']], ['no-request', T.note['no-request']], ['busy', T.note['answer-busy']], ['at-pc', 'Isso só se libera no computador.'], ['weird', T.note.failed('weird')]] as const) {
       reason = r
       assert.equal(await s.card!.keys!({ key: 'enter' }, 'q-2'), words)
     }

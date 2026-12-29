@@ -295,7 +295,7 @@ describe('remote web client, skeleton end to end (RR1.5)', () => {
     assert.deepEqual(keys.kD, { extractable: false, type: 'private', name: 'ECDSA' })
     assert.deepEqual(keys.kA, { extractable: false, type: 'private', name: 'ECDSA' })
     assert.equal(keys.state, 'active', 'the normal session that follows the pairing made the record definitive (E-15)')
-    assert.deepEqual(keys.fields, ['admitTicket', 'aud', 'deviceId', 'houseId', 'houseName', 'id', 'kA', 'kD', 'pairedAtMs', 'pinnedVer', 'pubH', 'relayUrl', 'state'])
+    assert.deepEqual(keys.fields, ['admitTicket', 'aud', 'deviceId', 'houseId', 'houseName', 'id', 'kA', 'kD', 'pairedAtMs', 'pinnedVer', 'pubH', 'relayUrl', 'state', 'usedAtMs'])
   })
 
   test('nobody waits: the empty list says so in a sentence', async () => {

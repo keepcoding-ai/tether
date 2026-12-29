@@ -7,7 +7,7 @@ import { slotLabel } from '../../../../app/shared/tray.ts'
 import type { TetherApi } from '../../../../app/shared/api.ts'
 import type { DeskMap, SlotState } from '../../../../src/daemon/protocol.ts'
 import type { PauseBatch } from '../../../../src/daemon/pause.ts'
-import { type HouseAsk, type HouseDesk, type HouseMapRest, type HouseObject, type HouseProc, type HouseProfile, type HouseSlot } from '../../../../src/remote/afar/house.ts'
+import { type HouseAsk, type HouseDesk, type HouseLabel, type HouseMapRest, type HouseObject, type HouseProc, type HouseProfile, type HouseSlot } from '../../../../src/remote/afar/house.ts'
 import { ASK_ITEMS_EVENT, type AskItemsEvent } from '../../../../app/shared/ask-rules.ts'
 import { runQuery, type SessionsQuery } from '../../../../src/daemon/sessions-query.ts'
 import { SessionsIndex } from '../../../../src/daemon/sessions-index.ts'
@@ -62,8 +62,14 @@ export function houseFamily(wire: AfarWire, mute: BellMute): DeviceFamily<HouseA
   const mapNow = (): DeskMap | undefined => {
     if (!rest) return undefined
     const { order, ...more } = rest
-    return { desks: order.flatMap((id) => desks.at.get(id) ?? []), ...more } as unknown as DeskMap
+    const all = labels.at.get('')
+    return { desks: order.flatMap((id) => desks.at.get(id) ?? []), ...more, ...(all ? { labels: all } : {}) } as unknown as DeskMap
   }
+  const sayMap = (): void => { const map = desks.whole ? mapNow() : undefined; if (map) emit({ t: 'desks', map }) }
+
+  // ---- the catalog of labels, in the map: the app reads it beside the desks. Its icon stays home, so each has the plain one
+  const labels = new Mirror<Record<string, string>[] | undefined>(async (put) => { put('', iconed((await call('house.labels')).labels)) })
+  const iconed = (v: unknown): Record<string, string>[] | undefined => (Array.isArray(v) ? (v as HouseLabel[]).map((l) => ({ ...l, icon: 'tag' })) : undefined)
 
   // ---- what an extension keeps on them
   const objects = new Mirror<HouseObject>((put) => pages(wire, 'house.objects', { ext: 'for-agents' }, (p) => {
@@ -202,7 +208,13 @@ export function houseFamily(wire: AfarWire, mute: BellMute): DeviceFamily<HouseA
         }
         return { slots: [...at.values()].map(asState) }
       },
-      'desks-get': async () => { await desks.all(); const map = mapNow(); return map ? { desks: map } : {} },
+      'desks-get': async () => {
+        // The desks do not wait for the labels, which a house of before does not have: they come after, in the map told again.
+        if (!labels.whole) void labels.all().then(sayMap, () => {})
+        await desks.all()
+        const map = mapNow()
+        return map ? { desks: map } : {}
+      },
       'agent-names': async () => ({ agentNames: { ...(await call('house.names')).names as Record<string, string>, ...Object.fromEntries([...slots.at].flatMap(([id, s]) => (s.name ? [[id, s.name]] : []))) } }),
       'object-get': async ({ ext }) => {
         const out: { desk: Record<string, Record<string, unknown>>; pane: Record<string, Record<string, unknown>> } = { desk: {}, pane: {} }
@@ -234,9 +246,9 @@ export function houseFamily(wire: AfarWire, mute: BellMute): DeviceFamily<HouseA
           rest = b.rest as HouseMapRest
           for (const id of [...desks.at.keys()]) if (!rest.order.includes(id)) desks.set(id, undefined)
         }
-        const map = desks.whole ? mapNow() : undefined
-        if (map) emit({ t: 'desks', map })
+        sayMap()
       },
+      'house.labels.changed': (b) => { labels.set('', iconed(b.labels)); sayMap() },
       'house.objects.changed': (b) => {
         for (const o of b.objects as HouseObject[]) {
           objects.set(objectId(o), 'value' in o ? o : undefined)
@@ -263,6 +275,6 @@ export function houseFamily(wire: AfarWire, mute: BellMute): DeviceFamily<HouseA
         try { return { profiles: ((await call('house.profiles')).profiles as HouseProfile[]) as never } } catch { return { profiles: [] } }
       },
     },
-    lost: () => { for (const m of [slots, desks, objects, pause, asks, procs]) m.lost(); rest = undefined; index = undefined },
+    lost: () => { for (const m of [slots, desks, labels, objects, pause, asks, procs]) m.lost(); rest = undefined; index = undefined },
   }
 }

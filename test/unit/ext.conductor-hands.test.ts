@@ -46,6 +46,21 @@ describe('conductor-hands: the screen', () => {
     assert.deepEqual(readHandsScreen([' texto solto', ' sem compositor']), { kind: 'unknown' })
   })
 
+  test('the banner grown with a text just typed is held only when it is exactly that text', async () => {
+    const HINT = '  \\, Ctrl+J or Ctrl+Enter for a new line'
+    const top = banner('')[0]!
+    const holds = (rows: string[], text = 'um\ndois'): Promise<boolean> =>
+      handsConductor.holds!({ screen: async () => ({ screen: rows, history: [], cols: W, rows: 40, end: 0 }) } as unknown as ConductorContext, text)
+    const grown = [' ● oi', top, '  ❯ um', '    dois', RULE, HINT, STATUS]
+    assert.equal(readHandsScreen(grown).kind, 'unknown')
+    assert.equal(await holds(grown), true)
+    assert.equal(await holds([' ● oi', ...BOX.slice(0, 1), '│ ❯ um'.padEnd(W - 1) + '│', '│   dois'.padEnd(W - 1) + '│', BOX[2]!, HINT, STATUS]), true, 'the round box')
+    assert.equal(await holds(grown, 'um\ndois\ntrês'), false)
+    assert.equal(await holds([' ● oi', top, '  ❯ um', '  dois', RULE, HINT, STATUS]), false, 'a row out of the box')
+    assert.equal(await holds([' ● oi', top, '  ❯ um', '    dois', RULE, '  Esc stops', STATUS]), false)
+    assert.equal(await holds(PERMISSION), false)
+  })
+
   test('a draft in the banner is still idle', () => {
     assert.deepEqual(readHandsScreen([' ● oi', ...banner('rascunho'), '  ? for shortcuts', STATUS]), { kind: 'idle' })
   })
@@ -160,6 +175,14 @@ describe('conductor-hands: the acts', () => {
       assert.equal(await codeOf(handsConductor.send!(g.ctx, '1')), 'busy')
       assert.deepEqual(g.writes, [])
     }
+  })
+
+  test('answer types nothing on a card that is not the one the person saw', async () => {
+    const f = fakeCtx([PERMISSION])
+    assert.equal(await codeOf(handsConductor.answer!(f.ctx, 'yes', () => false)), 'changed')
+    assert.deepEqual(f.writes, [])
+    await handsConductor.answer!(f.ctx, 'yes', (now) => now.state === 'permission')
+    assert.equal(f.writes.length, 1)
   })
 
   test('answer no types the digit of the No label: 2, or 3 with "don’t ask again"', async () => {

@@ -33,6 +33,8 @@ código o abre.
   | `none` | Hoje leem sem destravar. Ao confirmar a primeira chave passam a pedir o código para ler |
 
 - Cada aparelho da lista ganha `ways`. O jeito `lock` só serve se `biometrics` for verdadeiro; o `code`, se `code.state` for `on`.
+- `stale`: o aparelho registrou um desbloqueio que não serve no endereço atual do app. Com `lock` marcado e sem código que sirva,
+  ele fica trancado, sem ler, até ser adicionado de novo ou os jeitos dele mudarem.
 - A chave em uso vale até a nova ser confirmada: `code.new` não muda nada, e abandonar a tela também não (a que esperava some
   em 10 min, ao pedir outra, ou se o tether reiniciar). Confirmar troca as duas de uma vez: os códigos da antiga param e o que
   foi aberto por código trava. Só a tela (conexão) que pediu a chave a confirma; outra recebe `door-denied`.

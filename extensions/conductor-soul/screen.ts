@@ -140,3 +140,51 @@ export function readSoulScreen(screen: readonly string[]): Seen {
   if (composer && (tail.slice(top + 3).some((l) => IDLE_FOOTER.test(l)) || tail.length > top + 3)) return { kind: 'idle' }
   return { kind: 'unknown' }
 }
+
+/** The line under the box while it holds a draft and nothing else has the keys (App.tsx of soul-cli, `hint`): a list, a card or a question puts its own there. */
+const DRAFT_HINT = '\\, Ctrl+J or Ctrl+Enter for a new line'
+const PROMPT = /^(\s*(?:│\s*)?)❯(?: |$)/
+const CARD_WORDS = /waiting for your answer|esc to cancel|do you want\b|enter to (?:confirm|select)|^\s*❯\s*\d/i
+
+/**
+ * Whether the box holds exactly `text`, typed and not entered: the box draws one row per line of the draft (more when a line
+ * wraps), so it is no longer the three rows `readSoulScreen` knows. Every row between the frame's two sides must be the text, line
+ * by line (only the spaces at a wrap may be missing), with the draft's hint under it and no word of a card anywhere else. `banner`:
+ * the top of the Hands' box, which has rules in place of the round frame.
+ */
+export function boxHolds(screen: readonly string[], text: string, banner?: RegExp): boolean {
+  const rows = screen.map((l) => l.replace(/\s+$/, ''))
+  const isTop = (i: number): boolean => (COMPOSER_TOP.test(rows[i]!) || banner?.test(rows[i]!) === true) && PROMPT.test(rows[i + 1] ?? '')
+  let top = rows.length - 1
+  while (top >= 0 && !isTop(top)) top--
+  if (top < 0) return false
+  const round = COMPOSER_TOP.test(rows[top]!)
+  const mark = `${PROMPT.exec(rows[top + 1]!)![1]!}❯ `
+  if (mark.includes('│') !== round) return false
+
+  let at = top + 1
+  /** The text of the next row, without the frame; undefined when it is not a row of the box. */
+  const next = (): string | undefined => {
+    const lead = at === top + 1 ? mark : mark.replace('❯', ' ')
+    let row = rows[at++] ?? ''
+    if (round) {
+      if (!row.endsWith('│')) return undefined
+      row = row.slice(0, -1)
+    }
+    row = row.padEnd(lead.length)
+    return row.startsWith(lead) ? row.slice(lead.length).trimEnd() : undefined
+  }
+  for (const line of text.replace(/\x1b/g, '').replace(/\r\n?/g, '\n').replace(/\n$/, '').split('\n')) {
+    let rest = line.trimEnd()
+    let row = next()
+    if (row === undefined || (row === '') !== (rest === '')) return false
+    while (rest !== '') {
+      if (!row || !rest.startsWith(row)) return false
+      rest = rest.slice(row.length).trimStart()
+      if (rest !== '') row = next()?.trimStart()
+    }
+  }
+  if (!(round ? COMPOSER_BOTTOM : RULE).test(rows[at] ?? '')) return false
+  const below = rows.slice(at + 1).filter((l) => !isBlank(l))
+  return below[0]?.trim().startsWith(DRAFT_HINT) === true && ![...rows.slice(0, top), ...below].some((l) => CARD_WORDS.test(l))
+}

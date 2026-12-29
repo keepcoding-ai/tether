@@ -226,8 +226,22 @@ export function pairFailedScreen(kind: Exclude<PairFailKind, PairNotice>, onAgai
   return entryStep('pair-failed', f.title, h('p', { class: 'lead' }, f.text), button('Digitar outro código', onAgain))
 }
 
-export function connectingScreen(): HTMLElement {
-  return screen('connecting', head('Esperam você'), h('p', { class: 'status', role: 'status' }, 'Conectando ao seu tether…'))
+/** A pairing asked for on a device that has its house: it must leave that one first. */
+export function hasHouseScreen(o: { houseName: string; onLeave: () => void; onStay: () => void }): HTMLElement {
+  return screen('has-house', head(HAS_HOUSE_TITLE), h('p', { class: 'lead', role: 'alert' }, hasHouseText(o.houseName)),
+    button('Continuar nela', o.onStay), button(SIGN_OUT_TEXT.action, o.onLeave, 'quiet'))
+}
+export const HAS_HOUSE_TITLE = 'Este aparelho já tem uma casa'
+export const hasHouseText = (house: string): string => `Este aparelho já está ligado a ${house || 'outra máquina'}. Saia dela antes.`
+
+export function connectingScreen(title = 'Esperam você'): HTMLElement {
+  return screen('connecting', head(title), h('p', { class: 'status', role: 'status' }, 'Conectando ao seu tether…'))
+}
+
+/** "Sair deste aparelho", asked from the app's own screen (main.ts): what it does, and the two ways on. */
+export function leaveScreen(o: { houseName: string; onLeave: () => void; onStay: () => void }): HTMLElement {
+  return screen('leave', head(SIGN_OUT_TEXT.action), h('p', { class: 'lead' }, SIGN_OUT_TEXT.lead(o.houseName)),
+    button(SIGN_OUT_TEXT.confirm, o.onLeave), button(SIGN_OUT_TEXT.cancel, o.onStay, 'quiet'))
 }
 
 /** The relay refused or the link fell: the device cannot tell why (spec 5.3), so it says it without certainty. */
@@ -349,8 +363,10 @@ export function listScreen(o: {
   onSkip?: () => void
   /** "Sair deste aparelho" (sign-out.ts): also here, so a device that cannot unlock can still leave. */
   onSignOut?: () => void
+  /** Only this device: its protection and its unlock, never who waits (the page that only pairs). */
+  deviceOnly?: boolean
 }): HTMLElement {
-  const where = o.houseName ? `Conectado a ${o.houseName}` : 'Conectado'
+  const where = o.deviceOnly ? (o.houseName ? `Pareado com ${o.houseName}` : 'Pareado') : o.houseName ? `Conectado a ${o.houseName}` : 'Conectado'
   const items = o.list.items.map((w) =>
     h('li', { class: 'waiting-item', 'data-id': w.id, 'data-since': String(w.sinceMs) },
       h('span', { class: 'wi-name' }, w.name),
@@ -360,6 +376,8 @@ export function listScreen(o: {
     ? lockPanel(o.lock, o.ways, { lock: () => o.onUnlock(), code: o.onUnlock, again: o.onWays })
     : o.problem
     ? notice('warn', o.problem)
+    : o.deviceOnly
+    ? undefined
     : items.length === 0
       ? h('div', { class: 'empty' }, h('p', { class: 'empty-title' }, 'Ninguém espera você agora.'), h('p', { class: 'fine' }, 'Quando um agente pedir a sua atenção, ele aparece aqui.'))
       : h('ul', { class: 'waiting', 'aria-live': 'polite' }, ...items)
@@ -369,13 +387,15 @@ export function listScreen(o: {
   const offer = guard && guardPanel(guard, o.onProtect, o.onSkip, coded)
   return screen('list',
     h('header', { class: 'screen-head list-head' },
-      h('h1', {}, 'Esperam você'),
+      h('h1', {}, o.deviceOnly ? 'Este aparelho' : 'Esperam você'),
       h('p', { class: 'meta' }, h('span', { class: 'dot dot--ok', 'aria-hidden': 'true' }), h('span', { class: 'meta-text' }, where)),
       guard && guard.s !== 'offer' && guard.s !== 'registering' && guardState(guard),
     ),
     o.notice && notice('ok', o.notice),
     ...(coded && o.lock ? [body, offer] : [offer, body]),
-    o.list.more > 0 && h('p', { class: 'fine more' }, `e mais ${o.list.more} esperando`),
+    !o.deviceOnly && o.list.more > 0 && h('p', { class: 'fine more' }, `e mais ${o.list.more} esperando`),
+    // The offer ended without a registration: the panel above says why, and this is the way on.
+    o.deviceOnly && o.guard.s === 'read-only' && o.onSkip && button('Continuar', o.onSkip),
     o.onSignOut && button(SIGN_OUT_TEXT.action, o.onSignOut, 'quiet'),
   )
 }

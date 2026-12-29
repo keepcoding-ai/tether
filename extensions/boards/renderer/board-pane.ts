@@ -232,6 +232,8 @@ export class BoardPane {
   private fitMode = ''
   /** The board is too narrow for all its columns: only then the menu offers "Mostrar colunas como". */
   private narrowNow = false
+  /** The column the phone's kanban was last taken to (one at a time, side by side: a swipe goes to the next). */
+  private phoneAt: Stage | undefined
   /** The filter the person just made, until the daemon's record has it (so the line answers at once). */
   private local: Filter | undefined
   private saving = false
@@ -1728,7 +1730,7 @@ export class BoardPane {
         if (!c) { c = this.buildColumn(s); this.cols.set(s, c) }
         if (kb.children[i] !== c.section) kb.insertBefore(c.section, kb.children[i] ?? null)
       })
-      if (!this.kanban) { this.kanban = kb; this.body.append(kb) }
+      if (!this.kanban) { this.kanban = kb; this.phoneAt = undefined; this.followSwipe(kb); this.body.append(kb) }
       this.fitMode = ''
       if (this.ktabs) this.syncTabs()
     }
@@ -1836,9 +1838,11 @@ export class BoardPane {
   private applyFit(): void {
     const kb = this.kanban
     if (!kb || this.width <= 0) return
-    const narrow = isNarrow(this.width, this.order.length)
+    // The phone's window (app/renderer/narrow.ts) has one way: a column at a time under the tabs, whatever the board keeps.
+    const phone = document.body.classList.contains('nw') && isNarrow(this.width, this.order.length)
+    const narrow = !phone && isNarrow(this.width, this.order.length)
     if (narrow !== this.narrowNow) { this.narrowNow = narrow; this.headBar?.changed() } // the header's ⋯ offers the choice only while narrow
-    const mode = knNow(this.width, this.order.length, this.knChoice())
+    const mode = phone ? 'tabs' : knNow(this.width, this.order.length, this.knChoice())
     const open = mode === 'horizontal' ? openStages(this.width, this.order) : new Set(this.order.slice(0, 1))
     if (mode !== this.fitMode) {
       this.fitMode = mode
@@ -1857,6 +1861,27 @@ export class BoardPane {
       else c.rail.removeAttribute('aria-expanded')
       if (c.tab) { c.tab.button.setAttribute('aria-selected', String(st === 'on')); c.tab.button.tabIndex = st === 'on' ? 0 : -1 }
     }
+    const at = phone ? this.order[0] : undefined
+    if (at === this.phoneAt) return
+    this.phoneAt = at
+    const c = at && this.cols.get(at)
+    if (!c) return
+    kb.scrollLeft = c.section.offsetLeft - ((kb.firstElementChild as HTMLElement | null)?.offsetLeft ?? 0)
+    c.tab?.button.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }
+
+  /** The phone: the column a swipe stopped at is the one open (its tab lights). */
+  private followSwipe(kb: HTMLElement): void {
+    let timer = 0
+    kb.addEventListener('scroll', (e) => {
+      if (e.target !== kb || this.phoneAt === undefined) return
+      clearTimeout(timer)
+      timer = window.setTimeout(() => {
+        if (this.disposed || this.phoneAt === undefined || kb.clientWidth === 0) return
+        const stage = (kb.children[Math.round(kb.scrollLeft / kb.clientWidth)] as HTMLElement | undefined)?.dataset.stage as Stage | undefined
+        if (stage && stage !== this.phoneAt) this.openStage(stage)
+      }, 90)
+    }, { passive: true })
   }
 
   // ---- the guias of a narrow kanban --------------------------------------------------------

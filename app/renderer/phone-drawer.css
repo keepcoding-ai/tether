@@ -1,0 +1,40 @@
+/* The drawer of the narrow window (phone-drawer.ts). It stands between the top (--nw-top) and the bars (--nw-bars), and above the
+   keyboard where the browser only covers the page with it (--nw-kb); narrow.css and narrow.ts say the three. */
+#phone-drawer { --dwr-low: calc(var(--nw-bars, 0px) + var(--nw-kb, 0px)); --dwr-room: calc(100dvh - var(--nw-top, 0px) - var(--dwr-low)); position: fixed; inset: var(--nw-top, 0px) 0 var(--dwr-low); z-index: 75; overflow: hidden; pointer-events: none; color: var(--fg); font: 15px/1.4 var(--ui); text-align: left; }
+#phone-drawer.in-dialog { --dwr-low: var(--nw-kb, 0px); }
+body:not(.nw) #phone-drawer { display: none; }
+/* What a pad opens in the quick view stands over the pad; a menu asked from the quick view, over it. */
+#phone-drawer[data-key^="pad:"] { z-index: 67; }
+.dwr-shade { position: absolute; inset: 0; background: var(--backdrop); opacity: 0; transition: opacity 200ms ease; }
+#phone-drawer.on > .dwr-shade { opacity: 1; pointer-events: auto; }
+.dwr-sheet { position: absolute; left: 0; right: 0; bottom: 0; box-sizing: border-box; display: flex; flex-direction: column; max-height: calc(var(--dwr-room) * .62); background: var(--bg-2); border-top: 1px solid var(--border); border-radius: 18px 18px 0 0; outline: none; overflow: hidden; transform: translateY(105%); visibility: hidden; transition: transform 200ms ease, visibility 200ms; }
+#phone-drawer.on > .dwr-sheet { transform: none; visibility: visible; pointer-events: auto; }
+.dwr-sheet.full { height: calc(var(--dwr-room) - 8px); max-height: calc(var(--dwr-room) - 8px); }
+/* Writing leaves little room: the drawer may take all of it. */
+body.nw-writing .dwr-sheet { max-height: var(--dwr-room); }
+
+.dwr-grab { flex: none; display: block; width: 100%; height: 22px; padding: 0; border: 0; background: none; touch-action: none; cursor: grab; }
+.dwr-grab:hover { background: none; }
+.dwr-grab::before { content: ""; display: block; width: 40px; height: 4px; margin: auto; border-radius: 2px; background: var(--fg-dim); }
+.dwr-views { position: relative; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.dwr-view { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+/* The root waits under the second view with its size and its scroll. */
+.dwr-view.under { position: absolute; inset: 0; visibility: hidden; }
+.dwr-head { flex: none; display: flex; align-items: center; gap: 4px; min-height: 40px; padding: 0 16px 6px; touch-action: none; }
+.dwr-head h2 { flex: 1; min-width: 0; margin: 0; font-size: 16px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dwr-back { flex: none; min-height: 44px; margin-left: -8px; padding: 0 12px 0 8px; border: 0; border-radius: 8px; background: none; color: var(--accent); font: 500 15px var(--ui); }
+.dwr-body { flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; padding-bottom: 10px; }
+.dwr-foot { flex: none; border-top: 1px solid var(--border); }
+
+/* A pad (sidebars.ts): its own bar is the title, and its view scrolls by itself, so the drawer has a height of its own. */
+#phone-drawer[data-key^="pad:"] > .dwr-sheet { background: var(--frame-bg); }
+#phone-drawer[data-key^="pad:"] > .dwr-sheet:not(.full) { height: calc(var(--dwr-room) * .62); }
+body.nw-writing #phone-drawer[data-key^="pad:"] > .dwr-sheet { height: var(--dwr-room); }
+#phone-drawer[data-key^="pad:"] .dwr-view:first-child > .dwr-head { display: none; }
+#phone-drawer[data-key^="pad:"] .dwr-view:first-child > .dwr-body { display: flex; padding: 0; overflow: hidden; }
+.dwr-pad { position: relative; flex: 1; min-width: 0; }
+.dwr-pad > .pad, .dwr-pad > .pad.shown { inset: 0; width: auto !important; max-width: none !important; visibility: inherit; background: none; box-shadow: none !important; --pad-inset: 0; --pad-head-bg: transparent; }
+.dwr-pad .pad-card { border: 0; border-radius: 0; }
+.dwr-pad .pad-close { display: none; }
+
+@media (prefers-reduced-motion: reduce) { .dwr-shade, .dwr-sheet { transition: none; } }

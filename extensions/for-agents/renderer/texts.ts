@@ -2,6 +2,7 @@
 // the two dialogs ("dar" with its "Voltar", "revogar"), in one place. Pure: no `ui`, no DOM. The wording is the approved
 // preview's (sections 3 and 4); "Dono" is written with no gender ("Dono: Atrium"), and an owner's name is the name of its tab.
 import type { DialogContext, DialogSpec } from '../../../app/shared/dialog.ts'
+import { AT_PC_WORDS, COMMAND_AT_PC_WORDS, LEFT_AT_PC_WORDS, WAITS_AT_PC_WORDS } from '../../../src/remote/direct.ts'
 
 export const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`
 
@@ -285,6 +286,10 @@ export const DIRECT_TEXT = {
     'answer-unsupported': 'Esta pergunta só se responde no terminal do agente.',
     'reply-unsent': 'O agente não recebeu a resposta. Responda no terminal dele.',
     'reply-bad': 'A resposta não foi aceita. Revise ou responda no terminal do agente.',
+    'at-pc': AT_PC_WORDS,
+    'command-at-pc': COMMAND_AT_PC_WORDS,
+    'waits-at-pc': WAITS_AT_PC_WORDS,
+    'left-at-pc': LEFT_AT_PC_WORDS,
     failed: (m: string) => `Não deu certo: ${m}`,
   },
 } as const

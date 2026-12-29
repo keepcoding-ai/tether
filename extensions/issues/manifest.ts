@@ -41,6 +41,8 @@ export const WORKFLOW_LAYOUT: PaneTypeContribution = {
 /** The pad "Issues" on the left bar: the list of the open issues, the closed ones and an issue inside the pad. Saved in layout.json: the id never changes. */
 export const PAD_ID = 'issues.list'
 export const PAD_OPEN_COMMAND = 'issues.pad-open'
+/** In the palette of the phone only (app/renderer/palette-rules.ts). */
+export const NEW_COMMAND = 'issues.new'
 
 /** The two pads that each hold ONE issue: the one of the focused tab's agent and the one of the active desk. Saved in layout.json: the ids never change. */
 export const TAB_ISSUE_PAD_ID = 'issues.tab-issue'
@@ -56,13 +58,16 @@ export const manifest: ExtensionManifest = {
   requires: ['channels'],
   contributes: {
     paneTypes: [ISSUE_LAYOUT, WORKFLOW_LAYOUT],
-    commands: [{ command: PAD_OPEN_COMMAND, title: 'Issues: abrir a prancheta', category: 'Issues', icon: 'flag', scope: 'house' }],
+    commands: [
+      { command: PAD_OPEN_COMMAND, title: 'Issues: abrir a prancheta', category: 'Issues', icon: 'flag', scope: 'house' },
+      { command: NEW_COMMAND, title: 'Nova issue…', category: 'Issues', icon: 'plus', scope: 'person' },
+    ],
     // Default order only (a dragged order is saved and wins). Left: files (10), Issues (12), Issue da guia (14), browser (20).
     // Right: push-pin (5), Issue da mesa (7), then the rest (desk pad 10).
     pads: [
       { id: PAD_ID, title: 'Issues', icon: 'flag', defaultSide: 'left', scope: 'global', order: 12 },
-      { id: TAB_ISSUE_PAD_ID, title: 'Issue da guia', icon: 'clipboard-text', defaultSide: 'left', scope: 'panel', order: 14 },
-      { id: DESK_ISSUE_PAD_ID, title: 'Issue da mesa', icon: 'clipboard-text', defaultSide: 'right', scope: 'desk', order: 7 },
+      { id: TAB_ISSUE_PAD_ID, title: 'Issue da guia', shortTitle: 'Da guia', icon: 'clipboard-text', defaultSide: 'left', scope: 'panel', order: 14 },
+      { id: DESK_ISSUE_PAD_ID, title: 'Issue da mesa', shortTitle: 'Da mesa', icon: 'clipboard-text', defaultSide: 'right', scope: 'desk', order: 7 },
     ],
   },
 }

@@ -105,7 +105,8 @@ export interface SoulChatView {
 }
 
 /** `reason`: a code, `message`: the words for the person. `channel` and `timeout` mean the outcome is NOT known. */
-export interface ChatRefusal { ok: false; reason: SoulChatErrorCode | 'no-request' | 'bad-value'; message: string }
+/** `at-pc`, `command-at-pc`: asked from afar, and done at the computer only. */
+export interface ChatRefusal { ok: false; reason: SoulChatErrorCode | 'no-request' | 'bad-value' | 'at-pc' | 'command-at-pc'; message: string }
 export type ChatSent = { ok: true; accepted: string } | ChatRefusal
 /** `warning`: the answer was given, but the mode that came with it could not be set. */
 export type ChatResult = { ok: true; warning?: string } | ChatRefusal

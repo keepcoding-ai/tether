@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { Line } from '../../extensions/channels/rules.ts'
 import type { ChannelSummary } from '../../extensions/channels/daemon/requests.ts'
-import { MAX_HELD, MarkBoard, classify } from '../../extensions/channels/renderer/marks.ts'
+import { createMarks, MAX_HELD, MarkBoard, RECONCILE_MAX, classify, nothingUnseen, readOrder } from '../../extensions/channels/renderer/marks.ts'
 import { manifest, STATUS_ID } from '../../extensions/channels/manifest.ts'
 import { forYouLabel, popGroups, popRows, stateOf, titleOf } from '../../extensions/channels/renderer/view-model.ts'
 
@@ -158,6 +158,90 @@ test('firstCall: the oldest call she has not answered, in one line (what "Espera
   b.setOwed('c', [])
   b.setAsks('c', [{ seq: 9, on: 1, emoji: '❓', by: 'conferente' }])
   assert.deepEqual(b.firstCall('c'), { why: 'reaction-asks', text: 'conferente reagiu ❓ a uma fala sua' })
+})
+
+const channel = (id: string, o: Partial<ChannelSummary> = {}): ChannelSummary =>
+  ({ id, name: id, title: id, owner: { kind: 'user' }, members: 1, seenByUser: 0, createdAt: at, ...o })
+
+test('readOrder: who waits for her vote, who has something unseen, the rest; the newest first in each', () => {
+  const day = (n: number): string => new Date(2026, 10, n).toISOString()
+  const list = [
+    channel('cold-old', { lastAt: day(1) }), channel('cold-new', { lastAt: day(9) }), channel('unseen', { lastSeq: 5, seenByUser: 2, lastAt: day(2) }),
+    channel('vote', { lastSeq: 2, seenByUser: 2, owed: 1, lastAt: day(1) }), channel('unseen-new', { lastSeq: 5, seenByUser: 2, lastAt: day(3) }),
+  ]
+  assert.deepEqual(readOrder(list).map(c => c.id), ['vote', 'unseen-new', 'unseen', 'cold-new', 'cold-old'])
+  assert.deepEqual([channel('a'), channel('a', { lastSeq: 4, seenByUser: 4 }), channel('a', { lastSeq: 5, seenByUser: 4 }), channel('a', { lastSeq: 4, seenByUser: 4, owed: 1 })].map(nothingUnseen), [false, true, false, false])
+})
+
+test('every channel is read, a pass at a time and one after the other, but not one whose lines were all seen; a failure is not tried in a loop', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const list = [...Array.from({ length: RECONCILE_MAX * 2 + 5 }, (_, i) => channel(`c${i}`)), channel('read', { lastSeq: 3, seenByUser: 3 })]
+  const read: string[] = []
+  let refreshes = 0, now = 0, most = 0
+  const request = async (name: string, args: { channel: string }): Promise<unknown> => {
+    if (name === 'asks') return { asks: [], polls: [] }
+    read.push(args.channel)
+    most = Math.max(most, ++now)
+    await Promise.resolve()
+    now--
+    if (args.channel === 'c1') throw new Error('no answer')
+    return { lines: [say(1, 'a1', [ME])] }
+  }
+  const ui = {
+    daemon: { request, onEvent: () => ({ dispose() {} }), retrier: () => ({ failed: () => false, succeeded() {}, dispose() {} }) },
+    settings: { get: () => ME }, panes: { find: () => undefined }, test: { expose() {} },
+  } as unknown as Parameters<typeof createMarks>[0]
+  const marks = createMarks(ui, { list: () => list, refresh: async () => { refreshes++; return list } })
+  const settle = (): Promise<void> => new Promise(r => setImmediate(r))
+  const passes: number[] = []
+  for (let i = 0; i < 5; i++) { await settle(); passes.push(read.length); t.mock.timers.tick(1000) }
+  assert.deepEqual(passes, [RECONCILE_MAX, RECONCILE_MAX * 2, RECONCILE_MAX * 2 + 5, RECONCILE_MAX * 2 + 5, RECONCILE_MAX * 2 + 5])
+  assert.equal(new Set(read).size, read.length, 'none twice')
+  assert.equal(read.includes('read'), false)
+  assert.deepEqual([most, refreshes], [1, 1])
+  assert.equal(marks.totals().toMe, RECONCILE_MAX * 2 + 4)
+  for (const d of marks.disposables) d.dispose()
+})
+
+test('from afar the house counts every channel in one answer; only a channel on screen is read, and a failure keeps the marks', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const g = globalThis as { window?: unknown }
+  const was = g.window
+  g.window = { tether: { afar: {} } }
+  try {
+    const list = Array.from({ length: 180 }, (_, i) => channel(`c${i}`))
+    const asked: string[] = []
+    let connected = (): void => {}, fails = false
+    const request = async (name: string, args?: { channel: string }): Promise<unknown> => {
+      asked.push(args ? `${name} ${args.channel}` : name)
+      if (fails) throw new Error('no answer')
+      if (name === 'marks') return { channels: list.map(c => ({ channel: c.id, unread: 3, toMe: 1, asks: 0, owed: 1, seen: 0, firstCall: { why: 'to-you', text: 'a: b' } })) }
+      return name === 'asks' ? { asks: [], polls: [] } : { lines: [say(1, 'a1', [ME])] }
+    }
+    const heard = new Map<string, (e: unknown) => void>()
+    const ui = {
+      daemon: { request, onEvent: (n: string, l: (e: unknown) => void) => { heard.set(n, l); return { dispose() {} } }, onConnected: (l: () => void) => { connected = l; return { dispose() {} } }, retrier: () => ({ failed: () => false, succeeded() {}, dispose() {} }) },
+      settings: { get: () => ME }, panes: { find: () => undefined }, test: { expose() {} },
+    } as unknown as Parameters<typeof createMarks>[0]
+    const marks = createMarks(ui, { list: () => list, refresh: async () => list })
+    const settle = async (): Promise<void> => { for (let i = 0; i < 3; i++) { await new Promise(r => setImmediate(r)); t.mock.timers.tick(1000) } }
+    await settle()
+    assert.deepEqual(asked, ['marks'])
+    assert.deepEqual([marks.totals(), marks.firstCall('c9')?.text], [{ unread: 540, toMe: 360 }, 'a: b'])
+    heard.get('line')!({ channelId: 'c9', line: say(9, 'a1') })
+    assert.equal(marks.sums('c9').unread, 4)
+    marks.opened('c9')
+    await settle()
+    assert.deepEqual(asked.slice(1), ['history c9', 'asks c9'])
+    assert.deepEqual(marks.sums('c9'), { unread: 2, toMe: 1, asks: 0, owed: 0 })
+    marks.viewed('c8', 9)
+    assert.deepEqual(marks.sums('c8'), { unread: 0, toMe: 0, asks: 0, owed: 1 })
+    fails = true
+    connected()
+    await settle()
+    assert.equal(marks.sums('c7').unread, 3)
+    for (const d of marks.disposables) d.dispose()
+  } finally { g.window = was }
 })
 
 test('the manifest declares the top bar icon and the bar for her has its words', () => {

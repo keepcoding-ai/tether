@@ -3,6 +3,7 @@
 // temporary mute. Main owns the history and the mute (app/main/main.ts, rules in app/shared/os-notify.ts); this draws them.
 import { isAfar } from './afar.ts'
 import { icon } from './icons.ts'
+import { hostPopup, type HostedPopup } from './phone-popup.ts'
 import { PANE_MARK_TEXT } from '../shared/pane-state.ts'
 import { bellState, normalizeOsNotify, OS_NOTIFY_LEVELS, type AttentionState, type MuteChoice, type OsNotifyLevel } from '../shared/os-notify.ts'
 
@@ -28,6 +29,8 @@ export function setupBell(deps: BellDeps): { close(): void } {
   const pop = document.getElementById('bell-pop')!
   let state: AttentionState = { items: [], unseen: 0 }
   let level: OsNotifyLevel = 'all'
+  /** The list is in the phone's drawer, which closes it by its own ways. */
+  let hosted: HostedPopup | undefined
 
   const paintButton = (): void => {
     const s = bellState(level, state.mutedUntil, Date.now())
@@ -108,11 +111,13 @@ export function setupBell(deps: BellDeps): { close(): void } {
   const paint = (): void => { paintButton(); if (!pop.hidden) paintPop() }
 
   function toggle(open: boolean): void {
+    if (!open && hosted) { hosted.close(); return }
     pop.hidden = !open
     btn.setAttribute('aria-expanded', String(open))
     if (!open) return
     deps.closeOthers()
     paintPop()
+    hosted ??= hostPopup(pop, { title: 'Notificações', key: 'bell', opener: btn, closed: () => { hosted = undefined; toggle(false) } })
     // Opening the menu shows the list: what was unseen is seen now (the badge goes to zero, the rows keep their mark until the next paint).
     if (state.unseen) window.tether.attentionSeen()
   }
@@ -125,9 +130,9 @@ export function setupBell(deps: BellDeps): { close(): void } {
 
   btn.setAttribute('aria-controls', 'bell-pop')
   btn.addEventListener('click', ev => { ev.stopPropagation(); toggle(pop.hidden) })
-  document.addEventListener('click', ev => { if (!pop.hidden && !wrap.contains(ev.target as Node)) toggle(false) })
+  document.addEventListener('click', ev => { if (!pop.hidden && !hosted && !wrap.contains(ev.target as Node)) toggle(false) })
   document.addEventListener('keydown', ev => {
-    if (ev.key !== 'Escape' || pop.hidden) return
+    if (ev.key !== 'Escape' || pop.hidden || hosted) return
     toggle(false)
     btn.focus()
   }, true)

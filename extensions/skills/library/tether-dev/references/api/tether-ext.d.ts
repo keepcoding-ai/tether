@@ -1,6 +1,6 @@
 // Generated from the tether: never edit it. What an extension from outside gets: `ExtensionManifest` (manifest.json),
 // `TetherUi` (the `activate` of renderer.js), `TetherMain` (main.js) and `TetherDaemon` (daemon.js), with every type they reach.
-// Extension API 1.26 (manifest.json: "engines": { "tether": "^1.26" }), surface c1c2cf880cde2d68.
+// Extension API 1.27 (manifest.json: "engines": { "tether": "^1.27" }), surface c740980be75dfeb9.
 // In a .js that starts with `// @ts-check`: `/** @param {import('./tether-ext').TetherUi} ui */`.
 
 // ---------- of the package dockview-core: only what an extension meets of it ----------
@@ -258,6 +258,7 @@ export interface PadContribution {
   /** Lowercase, dotted, prefixed by the extension id: 'frame-pads.desk'. */
   id: string
   title: string
+  // `shortTitle`: only the tether's own extensions.
   /** An icon name (`IconName`). */
   icon: string
   /** The side bar it lives on until the person moves it. */
@@ -980,6 +981,8 @@ export interface TabEmblem {
   tooltip: string
   /** One letter drawn in place of the icon (the owner's initial, "K"); longer text is cut to its first character. */
   label?: string
+  /** A circle in place of the square: the letter is a soul's. */
+  round?: true
   /** 'struck': dashed and dimmed (what it names has ended). Absent: 'solid'. */
   variant?: 'solid' | 'struck'
   /** A click on the emblem (absent: nothing). */
@@ -1112,6 +1115,8 @@ export interface PickItem<T> {
    * matches that name. A list where some row has it reserves the column (and the emblem's slot) in every row.
    */
   engine?: string
+  /** What the row stands for: a soul's letter or emblem is a circle and the person is a circle with a person in it, both with no engine. Absent: as an agent. */
+  type?: UserType
   /**
    * The state of the agent the row stands for. Drawn at the row's RIGHT end: a coloured dot, the
    * amber pause for 'suspended', or the moon and a dimmed row for 'asleep', with the state's words as the hint. A list where some row has it reserves the column.
@@ -3749,6 +3754,8 @@ export interface SlotState {
   originDesk?: { id: string; name: string }
   /** The pane is in an agent's hands (SlotMeta.held). Absent: with the user. */
   held?: SlotHold
+  /** An agent's pane that reaches no more than an isolated being, because of its owner or the owner of its desk. Absent: neither limits it. */
+  limited?: PaneLimited
   /** This slot's attention is rerouted to a live slot: `attention` is then ABSENT and its value lives here. */
   attentionFor?: { slotId: string; value: 'done' | 'waiting' }
   /**
@@ -5355,6 +5362,8 @@ export interface AgentInfo {
   profile?: AgentProfile
   /** A process runs (or is about to: queued, starting). False once it exited, failed or waits for the person's choice. */
   alive: boolean
+  /** Its reach is no more than that of an isolated owner, its own or its desk's (SlotState.limited). */
+  limited?: PaneLimited
 }
 
 // ---------- PortRow ----------
@@ -5427,6 +5436,11 @@ export interface Ronda {
   /** ISO: the last nudge typed. */
   lastAt?: string
 }
+
+// ---------- PaneLimited ----------
+
+/** Whose reach limits the pane: its own owner's (`pane`) or that of the owner of the desk it is in (`desk`). `owner`: a being's id or a slot's. */
+export interface PaneLimited { by: 'pane' | 'desk'; owner: string; name: string }
 
 // ---------- ContextFreshness, ContextSource, ContextCompactions and 2 more ----------
 
@@ -5545,6 +5559,10 @@ export interface MenuChoice { kind: 'choice'; options: readonly { value: string;
 
 export type MenuControl = MenuSwitch | MenuChoice
 
+// ---------- UserType ----------
+
+export type UserType = 'human' | 'soul' | 'agent'
+
 // ---------- PaneState ----------
 
 /** The five states, each one a filter of the Regency: they cover every pane, one each. */
@@ -5584,6 +5602,7 @@ export interface AskIdentityInput {
   seed: string
   emblem?: { name: string; color: string; icon: string } | undefined
   hue?: number | undefined
+  type?: 'human' | 'soul' | 'agent' | undefined
 }
 
 /** Who speaks: absent, it is the tether itself (its own seal on the card). */
@@ -5657,7 +5676,11 @@ export interface AskAnswer {
 }
 
 /** An agent's item as `ask:items` carries it: the agent's slot, not its identity (the app draws that from the slot). */
-export type AskWireItem = Omit<AskItem, 'agent' | 'mirror' | 'until'> & { slotId: string }
+export type AskWireItem = Omit<AskItem, 'agent' | 'mirror' | 'until'> & {
+  slotId: string
+  /** The tether itself asks it for the agent, and the answer grants something (the control of the computer): answered at the PC only. */
+  atPc?: true
+}
 
 // ---------- AfarFact ----------
 

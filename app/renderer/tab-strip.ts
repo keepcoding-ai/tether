@@ -341,7 +341,8 @@ export class TabStripActions implements IHeaderActionsRenderer {
 
   /** The rows that lead the whole "⋯": the board's two (the same acts as its fixed buttons), the group's view, then the "+" that left a pad's bar. */
   private leadRows(id: string): ContextMenuRow[] {
-    const lead: ContextMenuRow[] = [...this.boardRows(), ...this.viewRows()]
+    // Below 700 px (narrow.ts) one board takes the whole room: there is nothing to collapse, to maximize or to lay out.
+    const lead: ContextMenuRow[] = document.body.classList.contains('nw') ? [] : [...this.boardRows(), ...this.viewRows()]
     if (this.plusOut) lead.push({ id: ADD_TAB_ID, icon: 'plus', label: ADD_TAB_LABEL, hint: shortcutHint('pane.new-tab'), run: () => this.host.addTab(id) })
     return lead
   }

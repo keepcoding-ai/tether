@@ -175,6 +175,18 @@ export interface WaitingSlot { slotId: string; place?: string; rel?: string; loc
 export interface AfarStore {
   loadArrangement(): Promise<unknown>
   saveArrangement(arrangement: unknown): Promise<void>
+  /** What the person decides about the device itself; absent where the screen is no paired device (a test's page). */
+  device?: AfarDevice
+}
+
+/** The device a screen afar runs on (remote/web/src/afar/notices.ts). */
+export interface AfarDevice {
+  /** The house's notices here. `blocked`: the browser refuses them; `unsupported`: this browser has none (an iPhone, outside the installed app). */
+  notices(): Promise<'on' | 'off' | 'blocked' | 'unsupported'>
+  /** Called inside the person's tap: the browser asks its permission there. Rejects with what to tell her. */
+  setNotices(on: boolean): Promise<void>
+  /** Goes to the page that asks once more and unpairs this device. */
+  leave(): void
 }
 
 export interface TetherApi {

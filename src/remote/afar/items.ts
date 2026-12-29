@@ -92,7 +92,8 @@ export const ITEMS_LINES = {
   'items.issue.mine': act('issue', 'item', 'text', 'done', 'remove', 'review'),
   'items.issue.ask': act('issue', 'question', 'detail', 'suggestion', 'options'),
   'items.issue.block': act('issue', 'item', 'text', 'fileId'),
-  'items.issue.discuss': act('issue', 'agent', 'item', 'text'),
+  // Her words go into an agent's pane, as those of the Direto.
+  'items.issue.discuss': { ...act('issue', 'agent', 'item', 'text'), also: 'direct:write' },
   'items.issue.seen': byItself('issue'),
   'items.issue.vision-seen': act('issue', 'at'),
   'items.issue.vision-restore': act('issue', 'at'),

@@ -55,7 +55,7 @@ export const manifest: ExtensionManifest = {
     status: [{ id: WITH_YOU_STATUS, icon: 'hand-grabbing', order: 55 }],
     // The inventory: a pad of the right bar on the core's header (owner and desk as its context: "Atrium · kai-aware"); one view, which follows
     // the desk on screen or the desk or pane a command pointed it at.
-    pads: [{ id: 'for-agents.inventory', title: 'O que o agente pode', icon: 'sliders-horizontal', defaultSide: 'right', scope: 'global', order: 50 }],
+    pads: [{ id: 'for-agents.inventory', title: 'O que o agente pode', shortTitle: 'Acessos', icon: 'sliders-horizontal', defaultSide: 'right', scope: 'global', order: 50 }],
     // The refusal of permission cards (read live: server.ts `denyPermissionPromptsEnabled`, daemon/deny-on-screen.ts). Both default on.
     // The old keys `agents.claude.denyPermissionPrompts` / `agents.denyPermissionPromptsOnScreen` still count when the new one is unset.
     settings: {

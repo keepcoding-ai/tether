@@ -15,6 +15,7 @@ import { isRecord, str } from '../../../src/agents/direct-log-parse.ts'
 import { canonicalDir } from '../../../src/core/paths.ts'
 import { DoorError } from '../../../src/daemon/door/port.ts'
 import type { ExtRequestContext, TetherDaemon } from '../../../src/daemon/ext-api.ts'
+import { AT_PC_WORDS, COMMAND_AT_PC_WORDS, isCommand } from '../../../src/remote/direct.ts'
 import {
   CHAT_EVENT, CHAT_REQUEST, EFFORT_OPTIONS, MODE_OPTIONS, MODEL_HIDDEN, MODEL_OPTIONS,
   type ChatControl, type ChatFailure, type ChatOpenArgs, type ChatRefusal, type ChatResult, type ChatSent, type ChatSettings, type ChatState, type Conversation,
@@ -449,13 +450,14 @@ export class SoulChatService {
     }
   }
 
-  /** Answers the card that waits NOW, only if it is the one the person saw. */
-  async answer(id: string, cardId: string, choice: string | undefined, answers: readonly SoulAnswer[] | undefined): Promise<ChatResult> {
+  /** Answers the card that waits NOW, only if it is the one the person saw. `afar`: from a device, which allows this once and nothing beyond it. */
+  async answer(id: string, cardId: string, choice: string | undefined, answers: readonly SoulAnswer[] | undefined, afar = false): Promise<ChatResult> {
     const tab = this.tab(id)
     const run = tab.run
     const { card } = run.t
     if (!run.chat) return notReady()
     if (!('card' in card) || card.id !== cardId) return noRequest()
+    if (afar && !answers && card.state === 'permission' && choice !== 'yes' && choice !== 'no') return { ok: false, reason: 'at-pc', message: AT_PC_WORDS }
     const reply = answers ? soulReply(card, answers)
       : card.state === 'permission' ? soulChoice(card, choice ?? '')
         : choice === TALK ? soulChoice(card, choice)
@@ -614,13 +616,14 @@ export function registerSoulChat(api: SoulChatApi & Pick<TetherDaemon, 'requests
     on(R.close, (chat) => service.close(chat)),
     on(R.read, (chat, a) => service.read(chat, word(a, 'cursor'), limitOf(a))),
     on(R.conversations, (chat, a) => service.conversations(chat, word(a, 'cursor'), limitOf(a))),
-    on(R.send, (chat, a) => {
+    on(R.send, (chat, a, _conn, afar) => {
       const text = need(a, 'text')
       if (text.trim() === '') throw bad('text: um texto')
+      if (afar && isCommand(text)) return { ok: false, reason: 'command-at-pc', message: COMMAND_AT_PC_WORDS }
       return service.send(chat, text)
     }),
     on(R.interrupt, (chat) => service.interrupt(chat)),
-    on(R.answer, (chat, a) => service.answer(chat, need(a, 'id'), word(a, 'choice'), answersOf(a.answers))),
+    on(R.answer, (chat, a, _conn, afar) => service.answer(chat, need(a, 'id'), word(a, 'choice'), answersOf(a.answers), afar)),
     on(R.control, (chat, a) => service.control(chat, need(a, 'id'), a.value)),
     api.requests.onConnClosed((conn) => service.connClosed(conn)),
     toDisposable(() => { service.dispose().catch((e: unknown) => api.log(`soul chat: closing failed: ${messageOf(e)}`)) }),

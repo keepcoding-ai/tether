@@ -5,7 +5,7 @@ import { describe, test } from 'node:test'
 import { join } from 'node:path'
 import { lastAssistantText, sendChunks, soulConductor } from '../../extensions/conductor-soul/conductor.ts'
 import { activate, manifest } from '../../extensions/conductor-soul/daemon.ts'
-import { readSoulScreen } from '../../extensions/conductor-soul/screen.ts'
+import { boxHolds, readSoulScreen } from '../../extensions/conductor-soul/screen.ts'
 import { conductorRegistry, type ConductorContext, type ScreenText } from '../../extensions/for-agents/conductor-api.ts'
 import type { OpeningWatch } from '../../extensions/for-agents/opening.ts'
 import type { SlotState } from '../../src/daemon/protocol.ts'
@@ -42,6 +42,34 @@ const PROFILE = [
   '   ────────────────────────────────────────', '   0  Exit                   leave without opening a session', '', ' i  [ ] Open isolated   own worktree for this session',
 ]
 const SLASH_MENU = [...HEAD, ...box('/c'), '  ❯ /copy                Copy the latest agent response to the clipboard', '    /cost                Show the total cost and duration of the current session', '  Tab completes │ Enter runs │ Esc closes the list', STATUS]
+
+describe('conductor-soul: the box grown with a text just typed', () => {
+  const HINT = '  \\, Ctrl+J or Ctrl+Enter for a new line'
+  const tall = (...lines: string[]): string[] => [BOX[0]!, ...lines.map((l, i) => `│ ${i === 0 ? '❯' : ' '} ${l}`.padEnd(W - 1) + '│'), BOX[2]!]
+  const screen = (lines: string[], below = [HINT, STATUS]): string[] => [...HEAD, ' ● OK-UM', ...tall(...lines), ...below]
+
+  test('exactly the text, line by line, wrapped or not; the reading before typing is as it was', () => {
+    assert.ok(boxHolds(screen(['um', 'dois']), 'um\ndois'))
+    assert.ok(boxHolds(screen(['um', '', '  dois']), 'um\r\n\n  dois\n'))
+    assert.ok(boxHolds(screen(['uma frase que', 'quebra aqui', 'fim']), 'uma frase que quebra aqui\nfim'))
+    assert.equal(readSoulScreen(screen(['um', 'dois'])).kind, 'unknown', 'detect does not know the taller box')
+  })
+
+  test('any other line, a card, a list or another hint: not held', () => {
+    for (const lines of [['um'], ['um', 'dois', 'três'], ['um', 'doi'], ['dois', 'um'], ['um dois'], ['um', '', 'dois'], ['rascunho um', 'dois'], ['answer the card above']]) assert.equal(boxHolds(screen(lines), 'um\ndois'), false, lines.join('|'))
+    for (const below of [[], [STATUS], ['  Esc stops', STATUS], ['  ❯ um.txt', HINT, STATUS], ['  Tab completes │ Enter picks │ Esc closes the list', STATUS]]) assert.equal(boxHolds(screen(['um', 'dois'], below), 'um\ndois'), false, below.join('|'))
+    for (const word of [' Do you want to proceed?', ' ❯ 1. Yes', ' Esc to cancel · Tab to amend', ' ? waiting for your answer']) assert.equal(boxHolds([word, ...screen(['um', 'dois'])], 'um\ndois'), false, word)
+    const open = screen(['um', 'dois'])
+    assert.equal(boxHolds(open.map((l) => (l.includes('dois') ? l.slice(0, -1) : l)), 'um\ndois'), false, 'a side of the frame is missing')
+    assert.equal(boxHolds(open.filter((l) => l !== BOX[2]), 'um\ndois'), false, 'no bottom')
+    for (const s of [PERMISSION, TRUST, SLASH_MENU, []]) assert.equal(boxHolds(s, 'um\ndois'), false)
+  })
+
+  test('the conductor says it only for a screen it does not know', async () => {
+    assert.equal(await soulConductor.holds!(fakeCtx([screen(['um', 'dois'])]).ctx, 'um\ndois'), true)
+    assert.equal(await soulConductor.holds!(fakeCtx([PERMISSION]).ctx, 'um\ndois'), false)
+  })
+})
 
 describe('conductor-soul: the screens of the sonda', () => {
   test('permission card: Bash, with only yes and no (there is no always); the card text is what is under the rule', () => {
@@ -172,6 +200,14 @@ describe('conductor-soul: the acts', () => {
       assert.equal(await codeOf(soulConductor.command!(f.ctx, 'compact')), 'busy')
       assert.deepEqual(f.writes, [])
     }
+  })
+
+  test('answer types nothing on a card that is not the one the person saw', async () => {
+    const f = fakeCtx([PERMISSION])
+    assert.equal(await codeOf(soulConductor.answer!(f.ctx, 'yes', () => false)), 'changed')
+    assert.deepEqual(f.writes, [])
+    await soulConductor.answer!(f.ctx, 'yes', (now) => now.state === 'permission')
+    assert.equal(f.writes.length, 1)
   })
 
   test('answer: yes is 1, no is 2, a number is itself, always is unsupported and types nothing; no card is no-request', async () => {

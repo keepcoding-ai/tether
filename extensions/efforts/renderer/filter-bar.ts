@@ -2,6 +2,7 @@
 // passes), the pinned labels as chips (click adds or removes; Alt+click or the middle button leaves only that one, and again
 // brings all back), "Limpar", and "filtrados de total". The controls are built once; `update` only sets what changed.
 import { offers } from '../../../app/renderer/afar-offer.ts'
+import { hostPopup, type HostedPopup } from '../../../app/renderer/phone-popup.ts'
 import { createSelect } from '../../../app/renderer/select-button.ts'
 import type { Label } from '../rules.ts'
 import { STATUS_ROWS } from './effort-rules.ts'
@@ -92,13 +93,18 @@ export function createFilterBar(change: (next: Filter) => void, given?: LabelAct
   let labelList: readonly Label[] = []
   let usesMap: ReadonlyMap<string, number> = new Map()
   let query = ''
-  const closePopover = (): void => { pop.hidden = true; lbBtn.setAttribute('aria-expanded', 'false'); query = '' }
+  /** The labels and the sheet of the filters, while the phone's drawer has them. */
+  let popHosted: HostedPopup | undefined
+  let sheetHosted: HostedPopup | undefined
+  const closePopover = (): void => { if (popHosted) { popHosted.close(); return } pop.hidden = true; lbBtn.setAttribute('aria-expanded', 'false'); query = '' }
   const setSheet = (open: boolean): void => {
-    element.classList.toggle('open', open)
+    if (!open && sheetHosted) { sheetHosted.close(); return }
+    if (open) sheetHosted ??= hostPopup(ctl, { title: 'Filtros', key: 'effort-filters', opener: mob, closed: () => { sheetHosted = undefined; setSheet(false) } })
+    element.classList.toggle('open', open && !sheetHosted)
     mob.setAttribute('aria-expanded', String(open))
     if (!open) closePopover()
   }
-  mob.addEventListener('click', () => { setSheet(!element.classList.contains('open')) })
+  mob.addEventListener('click', () => { setSheet(mob.getAttribute('aria-expanded') !== 'true') })
   sheetDone.addEventListener('click', () => { setSheet(false); mob.focus() })
   scrim.addEventListener('click', () => { setSheet(false) })
   // The popover is as wide as the pane allows (never past its edge) and slides inside it; on mobile it opens inline in the sheet.
@@ -193,13 +199,14 @@ export function createFilterBar(change: (next: Filter) => void, given?: LabelAct
     search.value = ''
     drawPop()
     pop.hidden = false
-    placePop()
+    popHosted = hostPopup(pop, { title: 'Filtrar por etiqueta', key: 'effort-labels', opener: lbBtn, closed: () => { popHosted = undefined; closePopover() } })
+    if (!popHosted) placePop()
     lbBtn.setAttribute('aria-expanded', 'true')
   })
   // On mobile the popover is part of the sheet: a tap elsewhere in the sheet must not collapse it under the finger.
   const outside = (ev: PointerEvent): void => {
     const t = ev.target as Node
-    if (!pop.hidden && !wrap.contains(t) && !(tierNow() === 'mobile' && ctl.contains(t))) closePopover()
+    if (!pop.hidden && !popHosted && !wrap.contains(t) && !(tierNow() === 'mobile' && ctl.contains(t))) closePopover()
   }
   document.addEventListener('pointerdown', outside)
   element.addEventListener('keydown', ev => {
@@ -230,12 +237,14 @@ export function createFilterBar(change: (next: Filter) => void, given?: LabelAct
     element,
     closePopover,
     dispose() {
+      popHosted?.close()
+      sheetHosted?.close()
       resize.disconnect()
       document.removeEventListener('pointerdown', outside)
     },
     refit() {
       if (tierNow() !== 'mobile') setSheet(false)
-      if (!pop.hidden) placePop()
+      if (!pop.hidden && !popHosted) placePop()
       fitPins()
     },
     update(next, owners, labels, shown, base, uses = usesMap) {

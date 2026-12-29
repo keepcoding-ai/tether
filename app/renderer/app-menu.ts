@@ -4,6 +4,7 @@
 // each time the menu opens. Pure, no DOM.
 import { MenuId, MenuRegistryImpl, type MenuEntry, type MenuItem } from '../shared/vscode-menu-registry.ts'
 import type { MenuItemContribution } from '../../extensions/types.ts'
+import { afarStore } from './afar.ts'
 
 /**
  * The groups of the ≡ menu, in the order the core shows them; an extension's unknown group goes after, lexically.
@@ -67,12 +68,18 @@ export const CORE_APP_MENU: readonly Item[] = [
   ]),
 ]
 
+/** Of a paired device alone (app-commands.ts deviceCommands). With no label: the title says the state, read when the menu opens. */
+const DEVICE_APP_MENU: readonly Item[] = [
+  { command: 'device.notices', icon: 'bell', group: 'settings', order: 90 },
+  { command: 'device.leave', icon: 'sign-out', danger: true, group: 'exit', order: 90 },
+]
+
 /** A registry holding the core's ≡ menu (order, groups); main.ts adds the extensions' items to it. */
 export function coreMenuRegistry(): MenuRegistryImpl {
   const r = new MenuRegistryImpl()
   r.setGroupOrder(MenuId.App, APP_MENU_GROUPS)
   for (const g of APP_MENU_SUBMENUS) r.appendMenuGroup(MenuId.App, { id: g.group, section: 'submenus', submenu: { label: g.label, icon: g.icon } })
-  for (const item of CORE_APP_MENU) r.appendMenuItem(MenuId.App, item)
+  for (const item of afarStore()?.device ? [...CORE_APP_MENU, ...DEVICE_APP_MENU] : CORE_APP_MENU) r.appendMenuItem(MenuId.App, item)
   return r
 }
 

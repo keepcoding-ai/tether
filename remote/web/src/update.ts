@@ -4,8 +4,11 @@
 import { h } from './dom.ts'
 import { isTyping, offerUpdate, onControllerChange, SKIP_WAITING, updateCheckDue, type Swap } from './update-rules.ts'
 
-/** Watches a registration: offers the update when a worker waits, asks it to take over on a tap, reloads once after. */
-export function watchUpdates(reg: ServiceWorkerRegistration): void {
+/**
+ * Watches a registration: offers the update when a worker waits, asks it to take over on a tap, reloads once after. `place`:
+ * where the bar goes, for a page that keeps something over its body.
+ */
+export function watchUpdates(reg: ServiceWorkerRegistration, place: (bar: HTMLElement) => void = (b) => { document.body.append(b) }): void {
   const sw = navigator.serviceWorker
   const swap: Swap = { wasControlled: sw.controller !== null, asked: false, reloaded: false }
   let bar: HTMLElement | undefined
@@ -27,7 +30,7 @@ export function watchUpdates(reg: ServiceWorkerRegistration): void {
       waiting.postMessage({ type: SKIP_WAITING })
     })
     bar = h('div', { class: 'notice notice--warn update-bar', role: 'status', 'aria-live': 'polite' }, h('span', {}, 'Há uma versão nova.'), button)
-    document.body.append(bar)
+    place(bar)
   }
 
   if (reg.waiting) offer(reg.waiting)

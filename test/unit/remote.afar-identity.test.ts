@@ -1,9 +1,9 @@
 // Who is who on the screen afar: the seat and the identity of a room's users cross its family `talk` and `house`.
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { houseObject, houseSlot } from '../../src/remote/afar/house.ts'
+import { houseLabels, houseObject, houseSlot } from '../../src/remote/afar/house.ts'
 import { askOf } from '../../src/remote/afar/index.ts'
-import { TALK_RESULTS, talkChannel, talkLine } from '../../src/remote/afar/talk.ts'
+import { lastAtOf, TALK_RESULTS, talkChannel, talkLine } from '../../src/remote/afar/talk.ts'
 import { RES_STATUS } from '../../src/remote/index.ts'
 import { TALK_REFUSALS } from '../../src/remote/talk.ts'
 import type { SlotState } from '../../src/daemon/protocol.ts'
@@ -22,6 +22,19 @@ describe('identity on the screen afar', () => {
     assert.deepEqual([c.members, c.memberIds, c.owner, c.person], [1, ['a1'], { kind: 'agent', id: 'a1', name: 'Ana', type: 'soul' }, { state: 'muted', by: 'a1' }])
     assert.deepEqual(talkChannel({ ...record, members: { a1: {} } }, undefined)!.person, { state: 'out' })
     assert.deepEqual(talkChannel({ ...record, members: { a1: {} }, removed: ['user'], personRemovedBy: 'a1' }, undefined)!.person, { state: 'removed', by: 'a1' })
+  })
+
+  test('a channel from a summary: who is in it and its last message, which only a later message or poll moves', () => {
+    const c = talkChannel({ id: 'c_1', name: 'obra', owner: { kind: 'user' }, members: 1, memberIds: ['a1'], lastAt: AT }, undefined)!
+    assert.deepEqual([c.members, c.memberIds, c.lastAt], [1, ['a1'], AT])
+    const later = '2026-12-28T10:00:01.000Z'
+    assert.deepEqual([lastAtOf({ kind: 'message', at: later }, AT), lastAtOf({ kind: 'notice', at: later }, AT), lastAtOf({ kind: 'poll', at: AT }, later)], [later, undefined, undefined])
+  })
+
+  test('the labels: id, name and colour alone; a tree with none says none', () => {
+    const view = (labels: unknown) => ({ input: { desks: { desks: [], labels } } })
+    assert.deepEqual(houseLabels(view([{ id: 'l-1', name: 'Obra', color: 'blue', icon: 'tag', path: 'C:/x' }, { id: 'l-2', name: '', color: 'red' }]), undefined), [{ id: 'l-1', name: 'Obra', color: 'blue' }])
+    assert.equal(houseLabels(view(undefined), undefined), undefined)
   })
 
   test("members say who they are, and the person's path is her screen", () => {

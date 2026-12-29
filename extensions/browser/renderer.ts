@@ -35,6 +35,7 @@ import { type ActionBar, createActionBar } from '../../app/renderer/action-bar.t
 import type { Target } from '../../app/renderer/create.ts'
 import type { AttentionHandle, ContextMenuEntry, ContextMenuSurface, PadHost, PadView, SurfaceBinding, TetherUi } from '../../app/renderer/ext-api.ts'
 import { icon, type IconName } from '../../app/renderer/icons.ts'
+import { hostPopup, type HostedPopup } from '../../app/renderer/phone-popup.ts'
 import { identityMark, ownerMarkOf } from '../../app/renderer/agent-identity.ts'
 import { engineOf } from '../../app/renderer/agent-ui.ts'
 import { createResourcePad, type ResourcePad } from '../../app/renderer/resource-pad.ts'
@@ -824,6 +825,8 @@ export function activate(ui: TetherUi): IDisposable[] {
     private readonly popNone = el('p', 'br-web-pop-none', TAB_INFO_NONE)
     private popHold: IDisposable | undefined
     private popOff: (() => void) | undefined
+    /** The ⓘ popover is in the phone's drawer. */
+    private popHosted: HostedPopup | undefined
     /** The notices under the bar, one line each. */
     private readonly notesEl = el('div', 'br-web-notes')
     private notesDrawn = ''
@@ -1540,6 +1543,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     /** Opens or closes the ⓘ popover. It lies over the page area, so the surfaces freeze while it is open (the person opened it). */
     private togglePop(open = this.popEl.hidden): void {
       if (open === !this.popEl.hidden) return
+      if (!open && this.popHosted) { this.popHosted.close(); return }
       this.popEl.hidden = !open
       this.infoBtn.setAttribute('aria-expanded', String(open))
       if (!open) {
@@ -1547,11 +1551,13 @@ export function activate(ui: TetherUi): IDisposable[] {
         this.popHold?.dispose(); this.popHold = undefined
         return
       }
+      this.popHold = ui.surfaces.freezeWhile('browser-tab-info')
+      this.popHosted = hostPopup(this.popEl, { title: TAB_INFO_TITLE, key: 'browser-info', opener: this.infoBtn, closed: () => { this.popHosted = undefined; this.togglePop(false) } })
+      if (this.popHosted) return
       const r = this.infoBtn.getBoundingClientRect()
       const host = this.element.getBoundingClientRect()
       this.popEl.style.left = `${Math.max(4, r.left - host.left)}px`
       this.popEl.style.top = `${r.bottom - host.top + 4}px`
-      this.popHold = ui.surfaces.freezeWhile('browser-tab-info')
       const down = (ev: PointerEvent): void => { if (!this.popEl.contains(ev.target as Node) && !this.infoBtn.contains(ev.target as Node)) this.togglePop(false) }
       const key = (ev: KeyboardEvent): void => { if (ev.key === 'Escape') { this.togglePop(false); this.infoBtn.focus() } }
       document.addEventListener('pointerdown', down, true)
