@@ -8,7 +8,7 @@
 // on stdout, and none carries an address, a houseId, a ticket or a proof; refusals and limits come folded, one line a
 // second per kind with its count `n` (logs.ts). SIGHUP reloads the ban file; SIGINT and
 // SIGTERM close every socket and empty the maps before exiting.
-import { isValidAudBytes } from '../../../src/remote/index.ts'
+import { isValidAudBytes } from '../../../src/remote/aud.ts'
 import { assertLimitRelations, LIMIT_RANGES, RELAY_LIMITS, WIRE_LIMITS, type RelayLimits } from './limits.ts'
 import { foldedLog } from './logs.ts'
 import { parseLimitEnv, startupWarnings } from './net.ts'

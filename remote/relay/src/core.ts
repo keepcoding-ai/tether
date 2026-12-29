@@ -18,11 +18,12 @@
 // What a house used (listens, discards, buckets, violations) lives in an account keyed by houseId, not in the socket:
 // reconnecting does not reset it. A banned house is, to every device and to its own H_AUTH, a house that is offline:
 // the same bytes at the same instant (arrival + failDelayMs).
+import { DenyList, verifyDeviceAdmit, verifyHouseAuth, type RelayHouse } from '../../../src/remote/admission.ts'
+import { equal, randomBytes, toHex, WireError, type Bytes } from '../../../src/remote/bytes.ts'
 import {
-  decodeOuter, DenyList, encodeOuter, equal, houseIdOf, ITYPE, NOTICE, PAIR_STATE, R_AUTH_FAIL_CODE, randomBytes, ROUTE_KIND, toHex,
-  verifyDeviceAdmit, verifyHouseAuth, WireError,
-  type Bytes, type Leg, type OuterFrame, type RelayHouse,
-} from '../../../src/remote/index.ts'
+  decodeOuter, encodeOuter, ITYPE, NOTICE, PAIR_STATE, R_AUTH_FAIL_CODE, ROUTE_KIND, type Leg, type OuterFrame,
+} from '../../../src/remote/frames.ts'
+import { houseIdOf } from '../../../src/remote/keys.ts'
 import { RELAY_LIMITS, WS_CLOSE, type RelayLimits } from './limits.ts'
 import { isV4Key, refusalPrefix, wideKey } from './net.ts'
 

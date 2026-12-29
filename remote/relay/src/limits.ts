@@ -2,7 +2,7 @@
 // only at the relay live here. Every structure the relay keeps has a ceiling derived from these numbers.
 import {
   AUTH_DEADLINE_MS, FAIL_DELAY_MS, MAX_OUTER, MAX_PRE_AUTH, ROUTES_PER_HOUSE,
-} from '../../../src/remote/index.ts'
+} from '../../../src/remote/constants.ts'
 import { limitEnvName } from './net.ts'
 
 export const RELAY_LIMITS = {
