@@ -2338,6 +2338,10 @@ body.dim-unfocused .pad.floating .frame .dv-groupview::after { opacity: 0; }
 .aid-letter { display: inline-grid; place-items: center; width: 16px; height: 16px; border-radius: 4px; flex: none; font-size: 10px; font-weight: 700; line-height: 1;
   color: hsl(var(--aid-hue, 0) var(--mark-s) var(--mark-fg-l)); background: hsl(var(--aid-hue, 0) var(--mark-s) 50% / var(--mark-bg-a));
   box-shadow: inset 0 0 0 1px hsl(var(--aid-hue, 0) var(--mark-s) 50% / var(--mark-line-a)); }
+.aid-person { display: inline-grid; place-items: center; width: 16px; height: 16px; flex: none; background: var(--bg-3); color: var(--fg); border: 1px solid var(--border); }
+.aid-person svg.ph { width: 10px; height: 10px; }
+/* A soul and the person are a circle; an agent is a square. */
+.aid-round { border-radius: 50%; }
 /* Compact: the mark at full size, the engine a small seal on its lower right corner. */
 .aid.compact { position: relative; gap: 0; }
 .aid.compact .aid-eng { position: absolute; right: -4px; bottom: -4px; width: 10px; height: 10px; border-radius: 50%; background: var(--bg-2); color: var(--fg); }

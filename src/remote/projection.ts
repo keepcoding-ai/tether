@@ -17,7 +17,10 @@ import { IMAGE_TYPES, OTHER_TYPE } from './files.ts'
 import { ISSUE_STAGES, NOTE_BASE_RE, NOTE_FILE_MAX, NOTE_PANE_RE, NOTE_PANE_TYPES } from './items.ts'
 import { PRESENCE, type Presence } from './constants.ts'
 import { sanitizeDeclaredName } from './content.ts'
+import { AFAR_EVENTS, AFAR_RESULTS } from './afar/index.ts'
+import { arr, ID_RE, int, iso, label, multiline, name64, oneOf, opt, pathsOut, rec, text } from './clean.ts'
 import { DIRECT_ASK_RE } from './direct.ts'
+import { WAYS, type WaysView, type WayState } from './ways.ts'
 import { knownScopes, type EvtName, type OpName, type ScopeFamily } from './scopes.ts'
 import { noticeTag, PUSH_BODIES, PUSH_TITLE, type PushKind, type PushNotice } from './webpush.ts'
 import { LAST_ANSWER_MAX_CHARS, PEEK_CLOSED_WHY, PEEK_SEQ_MAX, type PeekClosedWhy } from './peek.ts'
@@ -26,6 +29,8 @@ import { LAST_ANSWER_MAX_CHARS, PEEK_CLOSED_WHY, PEEK_SEQ_MAX, type PeekClosedWh
 export const POLL_QUESTION_MAX = 2000
 export const POLL_OPTION_MAX = 300
 export const POLL_REASON_MAX = 1000
+
+export { multiline, pathsOut }
 
 // ---- shapes a device receives ------------------------------------------------------------------------------------
 
@@ -138,6 +143,8 @@ export const MANAGE_ERROR_CODES = MANAGE_ERROR_CODES_LIST
 export const ITEMS_NOT_FOUND_CODES = ['no-issue', 'no-item', 'no-board', 'no-effort', 'no-decision', 'no-pane', 'no-file'] as const
 export const ITEMS_ERROR_CODES = [
   ...ITEMS_NOT_FOUND_CODES, 'bad-state', 'settled', 'already-answered', 'not-answered', 'decision-changed', 'bad-answer', 'empty-text', 'long-text', 'not-to',
+  // The screen afar (./afar/items.ts): an act on what is not there any more, or changed since it was read.
+  'vision-changed-again', 'other-file', 'no-attachment', 'unknown-agent', 'broken-file', 'no-channel', 'too-many',
   // A note from afar (extensions/note/daemon.ts): the file changed since the `base` the device read; the pane is no note nor
   // preview. A preview written to is `read-only` and a file over the ceiling `too-large`, codes of the list already.
   'conflict', 'wrong-type',
@@ -163,6 +170,9 @@ export const ERROR_CODES = [
   // A photo of a browser tab (RR6, fio-spec 21; src/remote/peek-browser.ts SHOT_CODES, the rest already named above): the tab
   // is not live on the machine, the photo of a chunk is gone, the person's own tab to a device without peek:browser:person.
   'not-shown', 'unknown-shot', 'no-scope',
+  // The code of the authenticator app (src/remoted/codes.ts): not a code of now, one already spent, too many wrong ones (of
+  // this device or of the house: `uv.ways` says until when), a way this device may not use.
+  'code-wrong', 'code-used', 'code-blocked', 'code-off',
 ] as const
 export type ErrorCode = (typeof ERROR_CODES)[number]
 
@@ -222,33 +232,20 @@ export interface ProfileSource {
 
 // ---- field rules ---------------------------------------------------------------------------------------------------
 
-const ID_RE = /^[\w.:-]{1,64}$/
 const KIND_RE = /^[a-z][a-z0-9-]{0,31}$/
 const HEX32_RE = /^[0-9a-f]{32}$/
-const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/
 const B64URL_RE = /^[A-Za-z0-9_-]{1,4096}$/
 const ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_.-]{0,127}$/
 /** At most this many items in one attention list: the rest is counted, not sent. */
 export const ATTENTION_MAX = 64
-const TEXT_MAX = 512
 const LIST_MAX = 64
 
-const name64 = (v: unknown): string => (typeof v === 'string' ? sanitizeDeclaredName(v).slice(0, 64) : '')
-const text = (v: unknown, max = TEXT_MAX): string | undefined => (typeof v === 'string' ? v.slice(0, max) : undefined)
-const int = (v: unknown, min = 0, max = Number.MAX_SAFE_INTEGER): number | undefined =>
-  typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max ? v : undefined
-const iso = (v: unknown): string | undefined => (typeof v === 'string' && ISO_RE.test(v) ? v : undefined)
 const presenceOf = (v: number): Presence =>
   v === PRESENCE.unlocked || v === PRESENCE.noCredential || v === PRESENCE.locked ? v : PRESENCE.locked
 /** Only the names of the variables; a name with an odd shape is left out rather than sent. */
 const envNames = (env: Readonly<Record<string, string>> | undefined): string[] =>
   env && typeof env === 'object' ? Object.keys(env).filter(k => ENV_NAME_RE.test(k)).slice(0, 256) : []
 
-/** Copies the optional fields that are present, so absent stays absent in the JSON. */
-function opt<T extends object>(out: T, extra: { [K in keyof T]?: T[K] | undefined }): T {
-  for (const k of Object.keys(extra) as (keyof T)[]) if (extra[k] !== undefined) out[k] = extra[k] as T[keyof T]
-  return out
-}
 
 // ---- projectors ----------------------------------------------------------------------------------------------------
 
@@ -275,6 +272,13 @@ export function uvChallenged(s: UvChallenged): UvChallenged {
 
 export function presenceState(s: { presence: number; elevUntil: number }): PresenceState {
   return { presence: presenceOf(s.presence), elevUntil: int(s.elevUntil) ?? 0 }
+}
+
+const WAY_STATES: readonly WayState[] = ['ready', 'absent', 'off']
+export function uvWays(s: WaysView): WaysView {
+  const one = (w: { state: WayState; retryAt?: number }): { state: WayState; retryAt?: number } =>
+    opt<{ state: WayState; retryAt?: number }>({ state: WAY_STATES.includes(w.state) ? w.state : 'off' }, { retryAt: int(w.retryAt) || undefined })
+  return Object.fromEntries(WAYS.map((w) => [w, one(s[w])])) as WaysView
 }
 
 /** A slot waiting for the person, as an attention item; undefined for a slot that does not wait or has an odd id. */
@@ -386,22 +390,12 @@ export const SEAL_LINE_MAX = 160
 const SIG_RE = /^[0-9a-f]{16}$/
 const MIME_RE = /^[\w.+-]{1,64}\/[\w.+-]{1,64}$/
 const CTRL_RE = /[\p{Cc}\p{Cf}\s]/u
-const BODY_CTRL_RE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g
-/** Bidi marks, embeddings, overrides and isolates, and the zero-width characters (RR3 gate O-3, Trojan Source). */
-const FORMAT_RE = /[؜​‌‎‏‪-‮⁠-⁤⁦-⁩﻿]/g
-/** A zero-width joiner that does not join two emoji: an emoji sequence (👩‍💻) keeps its joiner, a word loses it. */
-const LONE_ZWJ_RE = /(?<![\p{Extended_Pictographic}\p{Emoji_Modifier}️])‍|‍(?!\p{Extended_Pictographic})/gu
-/** Text of many lines (a line's body, an emoji): no controls but the line breaks, no bidi, no zero-width but an emoji's joiner. */
-export const multiline = (s: string): string => s.replace(BODY_CTRL_RE, '').replace(FORMAT_RE, '').replace(LONE_ZWJ_RE, '')
 const ROLES = ['owner', 'member', 'moderator', 'system'] as const
 const LINE_EVENTS = ['create', 'join', 'leave', 'remove', 'mute', 'unmute', 'close', 'reopen', 'owner-ended', 'owner-changed', 'poll-close'] as const
 const FIRST_WHY = ['to-you', 'reaction-asks', 'poll-owed'] as const
 const POLL_BY = ['all-voted', 'timeout', 'author', 'channel-closed'] as const
 const MISSING_WHY = ['no-answer', 'stopped', 'asleep', 'with-user', 'left'] as const
 
-const rec = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {})
-const arr = (v: unknown, max: number): unknown[] => (Array.isArray(v) ? v.slice(0, max) : [])
-const oneOf = <T extends string>(v: unknown, set: readonly T[]): T | undefined => ((set as readonly unknown[]).includes(v) ? (v as T) : undefined)
 /** One line of hostile text (a name, a title): controls and format characters out, whitespace folded, capped. */
 const line = (v: unknown, max: number): string => (typeof v === 'string' ? sanitizeDeclaredName(v).slice(0, max) : '')
 /** An id of the tree or of a channel: as given, when it is a short string without controls or spaces; else ''. */
@@ -410,49 +404,6 @@ const idOf = (v: unknown, max = 128): string => (typeof v === 'string' && v.leng
 const whoOf = (v: unknown): string => (v === 'user' || v === 'tether' ? v : typeof v === 'string' && ID_RE.test(v) ? v : '')
 const num = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined)
 
-// ---- the machine's paths in a label (RR3 gate B-4)
-// A pane's title is often its session's folder, a browser tab's a `file:` address: the user's home (with the login) is
-// `~`, a `file:` address its last segment. Without the person's home, any shape of a home folder counts as one: a
-// drive's `Users\<login>` (any slash, any case) and a `/Users/<login>` or `/home/<login>` that begins a path. Losing a
-// label's word next to a path is the price; the login never goes.
-const FILE_URL_RE = /\bfile:\/\/[^\s"'<>]*/gi
-const WIN_HOME_RE = /\b[A-Za-z]:[\\/]+users[\\/]+[^\\/]+/gi
-// The drive reached from a POSIX shell: Git Bash/MSYS `/c/Users/<login>`, WSL `/mnt/c/Users/<login>`; macOS ignores case.
-const POSIX_HOME_RE = /(^|[\s"'(=:,;[])(?:\/mnt)?(?:\/[a-z])?\/(?:users|home)\/[^/]+/gi
-const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-
-/** `home` (when known) and every shape of a home folder in `s` become `~`. */
-function homesOut(s: string, home: string | undefined): string {
-  let out = s
-  const h = home?.trim().replace(/[\\/]+$/, '')
-  if (h && h.length > 1) {
-    const parts = h.split(/[\\/]+/)
-    out = out.replace(new RegExp(parts.map(escapeRe).join('[\\\\/]+'), 'gi'), '~')
-    // The same folder as a POSIX shell names it: `C:\Users\x` is also `/c/Users/x` and `/mnt/c/Users/x`.
-    const drive = /^([A-Za-z]):$/.exec(parts[0]!)
-    if (drive && parts.length > 1) {
-      const rest = parts.slice(1).map(escapeRe).join('/+')
-      out = out.replace(new RegExp(`(^|[\\s"'(=:,;[])(?:/mnt)?/${drive[1]}/+${rest}`, 'gi'), '$1~')
-    }
-  }
-  return out.replace(WIN_HOME_RE, '~').replace(POSIX_HOME_RE, '$1~')
-}
-
-/** A label of the house without the machine's paths: `file:` addresses reduced to `~/…/<last segment>`, homes to `~`. */
-export function pathsOut(s: string, home?: string): string {
-  const files = s.replace(FILE_URL_RE, (u) => {
-    let path = u.replace(/^file:\/\//i, '').replace(/[?#].*$/, '')
-    try { path = decodeURIComponent(path) } catch { /* kept as it came */ }
-    const segs = homesOut(path, home).split(/[\\/]+/).filter(Boolean)
-    const last = segs[segs.length - 1]
-    return !last || last === '~' || segs.length === 1 ? '~' : `~/…/${last}`
-  })
-  return homesOut(files, home)
-}
-
-/** A title or a name of the tree: one line of hostile text, without the machine's paths, capped. */
-const label = (v: unknown, max: number, home: string | undefined): string =>
-  typeof v === 'string' ? pathsOut(sanitizeDeclaredName(v), home).slice(0, max) : ''
 const byteLength = (v: unknown): number => utf8(JSON.stringify(v)).length
 
 // ---- channels.marks
@@ -1254,8 +1205,10 @@ export interface DirectCardBody {
   /** The question's name: what `direct.answer` gives back. */
   id?: string
   /** `said`: the same question in the person's language. The rows of a question answered with keys do not go (the app only). */
-  card?: { title: string; text: string; options: DirectOptionBody[]; said?: { title: string; text?: string; options: DirectOptionBody[] } }
+  card?: { title: string; text: string; options: DirectOptionBody[]; said?: { title: string; text?: string; options: DirectOptionBody[] }; ask?: DirectAskBody }
 }
+/** The agent's questions as data, answered all at once (`talk.reply`): whole or not at all, for an answer goes by the indexes. */
+export interface DirectAskBody { id: string; questions: { question: string; header: string; options: { label: string; description?: string }[]; multiSelect: boolean }[]; changes?: string }
 export interface DirectOptionBody { id: string; label: string }
 export interface DirectAnswerSource { answer: unknown; home?: string }
 
@@ -1295,6 +1248,17 @@ function directEvent(v: unknown, home: string | undefined): DirectEventBody | un
 const directEvents = (v: unknown, home: string | undefined): DirectEventBody[] =>
   arr(v, DIRECT_EVENTS_MAX).map((e) => directEvent(e, home)).filter((e): e is DirectEventBody => e !== undefined)
 
+const ASK_SET_RE = /^[a-z0-9]{1,64}$/
+function directAsk(v: unknown, home: string | undefined): DirectAskBody | undefined {
+  const a = rec(v)
+  if (typeof a.id !== 'string' || !ASK_SET_RE.test(a.id) || !Array.isArray(a.questions) || a.questions.length > 16) return undefined
+  const questions = a.questions.map(rec).map((q) => ({
+    question: convText(q.question, DIRECT_DETAIL_MAX, home).text, header: label(q.header, 64, home), multiSelect: q.multiSelect === true,
+    options: arr(q.options, 64).map(rec).map((o) => opt<DirectAskBody['questions'][number]['options'][number]>({ label: label(o.label, 300, home) }, { description: o.description === undefined ? undefined : convText(o.description, DIRECT_DETAIL_MAX, home).text || undefined })),
+  }))
+  return opt<DirectAskBody>({ id: a.id, questions }, { changes: typeof a.changes === 'string' && OPTION_ID_RE.test(a.changes) ? a.changes : undefined })
+}
+
 function directCardOf(v: unknown, home: string | undefined): DirectCardBody {
   const d = rec(v)
   const state = oneOf(d.state, CARD_STATES) ?? 'unknown'
@@ -1303,7 +1267,8 @@ function directCardOf(v: unknown, home: string | undefined): DirectCardBody {
   const optionsOf = (v: unknown): DirectOptionBody[] => arr(v, 16).map(rec).filter((o) => typeof o.id === 'string' && OPTION_ID_RE.test(o.id)).map((o) => ({ id: o.id as string, label: label(o.label, 200, home) }))
   const s = c.said === undefined ? undefined : rec(c.said)
   const said = s && { title: label(s.title, 200, home), ...(s.text !== undefined ? { text: convText(s.text, DIRECT_DETAIL_MAX, home).text } : {}), options: optionsOf(s.options) }
-  const card = { title: label(c.title, 200, home), text: convText(c.text, DIRECT_DETAIL_MAX, home).text, options: optionsOf(c.options), ...(said ? { said } : {}) }
+  const ask = directAsk(c.ask, home)
+  const card = { title: label(c.title, 200, home), text: convText(c.text, DIRECT_DETAIL_MAX, home).text, options: optionsOf(c.options), ...(said ? { said } : {}), ...(ask ? { ask } : {}) }
   return { state, ...(typeof d.id === 'string' && DIRECT_ASK_RE.test(d.id) ? { id: d.id } : {}), card }
 }
 
@@ -1986,6 +1951,7 @@ export const RESULTS = {
   'session.info': sessionInfo,
   'admit.renew': admitRenewed,
   'uv.challenge': uvChallenged,
+  'uv.ways': uvWays,
   'uv.assert': presenceState,
   'uv.register': presenceState,
   'device.revoke-self': empty,
@@ -2103,6 +2069,7 @@ export const RESULTS = {
   'notes.list': notesList,
   'notes.read': noteRead,
   'notes.write': noteWritten,
+  ...AFAR_RESULTS,
 } as const satisfies { readonly [K in OpName]: (src: never) => unknown }
 
 /** The body of each event. Total over the events. */
@@ -2117,6 +2084,7 @@ export const EVENTS = {
   'direct.card': directCardEvt,
   'direct.reset': directResetEvt,
   'items.changed': itemsChanged,
+  ...AFAR_EVENTS,
 } as const satisfies { readonly [K in EvtName]: (src: never) => unknown }
 
 export type ResultSource<K extends OpName> = Parameters<(typeof RESULTS)[K]>[0]

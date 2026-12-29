@@ -96,7 +96,7 @@ export const TEXT = {
   failed: 'Não consegui ler as conversas. Tento de novo quando algo mudar.',
   noDirect: 'sem permissão para abrir',
   /** The row of a Direto on a device that was not protected when paired: it is shut because this device only reads. */
-  noDirectReadOnly: 'só leitura: pareie de novo e proteja para escrever',
+  noDirectReadOnly: 'só leitura: para escrever, libere a edição deste aparelho no computador, em Aparelhos',
   pick: 'Escolha uma conversa ou um item.',
   onPc: 'Abre no tether do computador: este app ainda não tem uma tela para isto.',
   gone: 'Esta conversa terminou no tether.',
@@ -285,7 +285,7 @@ export function thinkingOf(f: { work: Work; card: CardKind; listed: DirectState 
 /** A write the portal itself refused (before the agent's extension answered), in words the note under the box can end with. */
 export function portalRefusal(why: 'no-credential' | 'no-scope' | 'slow-down' | 'gone' | 'failed'): string {
   switch (why) {
-    case 'no-credential': return 'este aparelho só acompanha. Pareie de novo e proteja-o com a biometria para escrever'
+    case 'no-credential': return 'este aparelho só acompanha. Para escrever, escolha no computador, em Aparelhos, como ele libera a edição'
     case 'no-scope': return 'este aparelho não tem permissão para escrever aos agentes'
     case 'slow-down': return 'muitos gestos seguidos; espere um instante'
     case 'gone': return 'sem conexão com a máquina agora'

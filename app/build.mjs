@@ -24,10 +24,11 @@
 // rasterises: it checks those manifests against the SVGs and fails, naming the command, when they are stale.
 // The Phosphor icons (@phosphor-icons/core) are inlined as strings: only the ones app/renderer/icons.ts imports.
 import { build } from 'esbuild'
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { assertBrandAssetsFresh, copyIconAssets } from './brand-icons.ts'
+import { dockviewCss } from './dockview-css.mjs'
 import { paletteCss } from './shared/palette.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -47,16 +48,9 @@ const browser = { platform: 'browser', format: 'esm', loader: { '.svg': 'text', 
 // jsonc-parser: its "main" is a UMD wrapper with dynamic require("./impl/*") that esbuild can't inline; use the ESM build.
 const node = { platform: 'node', format: 'cjs', external: ['electron'], alias: { 'jsonc-parser': 'jsonc-parser/lib/esm/main.js' }, logOverride: { 'empty-import-meta': 'silent' } }
 
-function extractDockviewCss() {
-  const umd = readFileSync(join(here, '..', 'node_modules', 'dockview-core', 'dist', 'dockview-core.js'), 'utf8')
-  const m = /s\.textContent = ("(?:[^"\\]|\\.)*");\s*\n\s*document\.head\.appendChild\(s\)/.exec(umd)
-  if (!m) throw new Error('dockview-core: CSS string not found in dist/dockview-core.js (did the package layout change?)')
-  mkdirSync(out, { recursive: true })
-  writeFileSync(join(out, 'dockview.css'), JSON.parse(m[1]))
-}
-
 assertBrandAssetsFresh(root)
-extractDockviewCss()
+mkdirSync(out, { recursive: true })
+writeFileSync(join(out, 'dockview.css'), dockviewCss())
 // @xterm/xterm is a devDependency, left out of the package: its stylesheet goes to app/dist, which is shipped.
 copyFileSync(join(root, 'node_modules', '@xterm', 'xterm', 'css', 'xterm.css'), join(out, 'xterm.css'))
 writeFileSync(join(out, 'palette.css'), paletteCss())

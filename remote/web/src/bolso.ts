@@ -76,6 +76,8 @@ export interface BolsoOptions {
   onRetry(): void
   /** "Sair deste aparelho", in the menu of the house; runs once the person confirmed. */
   onSignOut?(): void
+  /** The app's whole screen (afar.html), in the menu of the house; only where the build has it. */
+  onWhole?(): void
   /** A reading answered "trancado": the session asks for presence. */
   onLocked(): void
   /** The house answered: it was seen alive now. */
@@ -196,6 +198,7 @@ export function mountBolso(root: HTMLElement, o: BolsoOptions): Bolso {
       const p = at()
       menu.open(p.x, p.y, [
         { heading: o.houseName ? `Pareado com ${o.houseName}` : SIGN_OUT_TEXT.menu },
+        ...(o.onWhole ? [{ icon: 'monitor' as const, label: 'Abrir as mesas do computador', run: () => o.onWhole?.() }] : []),
         { icon: 'sign-out', label: SIGN_OUT_TEXT.action, danger: true, run: () => {
           // A second step: leaving is not undone here (a new pairing is), so the menu asks once more.
           const q = at()

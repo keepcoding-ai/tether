@@ -186,7 +186,7 @@ describe('items: what the person may do', () => {
     assert.match(refusalOf(RES_STATUS.failed, { error: 'too-large' }), /grande demais/)
     assert.match(refusalOf(RES_STATUS.failed, { error: 'refused' }), /recusou/)
     assert.match(refusalOf(RES_STATUS.noScope, {}), /permissão/)
-    assert.match(refusalOf(RES_STATUS.presenceRequired, {}), /biometria/)
+    assert.match(refusalOf(RES_STATUS.presenceRequired, {}), /no computador, em Aparelhos/)
     assert.match(refusalOf(-1, {}), /sem conexão/)
     assert.match(refusalOf(RES_STATUS.failed, { error: 'whatever' }), /não respondeu/)
   })

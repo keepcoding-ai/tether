@@ -8,6 +8,8 @@
 // declared scope, does not compile; test/unit/remote.scopes.test.ts checks the same at run time. The events (house →
 // device) have their own table under the same rule. Pure: no node:*, no DOM.
 
+import { AFAR_CODES, AFAR_EVT, AFAR_LINES, AFAR_RANGES } from './afar/index.ts'
+
 /** The scope families a device may hold (plano §2). All on at pairing, adjustable on the machine. */
 export const SCOPE_FAMILIES = [
   'attention', 'channels', 'regency:read', 'manage:agents', 'manage:desks', 'manage:procs', 'manage:destructive',
@@ -26,7 +28,7 @@ export const SCOPE_FAMILIES = [
   'direct', 'direct:write',
   // Issues, boards and efforts from afar (tether de bolso, item 5): read them (`items`), and the person's small set of acts on
   // them (`items:write`: an issue's fields, an answer, an approval, a return, a close or a reopen; a card's move on a board;
-  // an answer to an effort's decision). Never creating nor removing, never a path of the machine. Last, so the bits above keep.
+  // an answer to an effort's decision; afar/items.ts adds the rest of the screen afar's, a new issue or effort among them). Never removing, never a path of the machine. Last, so the bits above keep.
   'items', 'items:write',
 ] as const
 export type ScopeFamily = (typeof SCOPE_FAMILIES)[number]
@@ -54,6 +56,8 @@ export const RANGE_SCOPES: Readonly<Record<number, readonly OpScope[]>> = {
   0x06: ['manage:destructive'],
   0x07: ['chats', 'direct', 'direct:write'],
   0x08: ['items', 'items:write'],
+  // The app's own screen, afar: a range per family, each in a file of its own (./afar/).
+  ...AFAR_RANGES,
 }
 
 /** The request types of the remote protocol: name → 16-bit `op`. A name here needs a line in OP_TABLE to compile. */
@@ -67,6 +71,7 @@ export const OP_CODES = {
   'session.lock': 0x0007,
   'house.key-rotate.ack': 0x0008,
   'session.visible': 0x0009,
+  'uv.ways': 0x000a,
   'attention.list': 0x0100,
   'attention.watch': 0x0101,
   'attention.push-key': 0x0102,
@@ -194,6 +199,7 @@ export const OP_CODES = {
   'notes.list': 0x0830,
   'notes.read': 0x0831,
   'notes.write': 0x0832,
+  ...AFAR_CODES,
 } as const
 export type OpName = keyof typeof OP_CODES
 
@@ -218,6 +224,8 @@ export const OP_TABLE = {
   'session.info': { scope: 'session', presence: 'none', mutates: false, gesture: false, body: [], pipe: [] },
   'admit.renew': { scope: 'session', presence: 'none', mutates: true, gesture: false, body: ['pubA'], pipe: [] },
   'uv.challenge': { scope: 'session', presence: 'none', mutates: false, gesture: false, body: ['purpose', 'op'], pipe: [] },
+  // Which ways this device may use to prove presence, and which are ready (ways.ts). Read only: the choice is made on the machine.
+  'uv.ways': { scope: 'session', presence: 'none', mutates: false, gesture: false, body: [], pipe: [] },
   'uv.assert': { scope: 'session', presence: 'none', mutates: true, gesture: true, body: [], pipe: [] },
   'uv.register': { scope: 'session', presence: 'fresh-pair', mutates: true, gesture: true, body: ['clientDataJSON', 'attestationObject'], pipe: [] },
   'device.revoke-self': { scope: 'session', presence: 'none', mutates: true, gesture: true, body: [], pipe: [] },
@@ -248,7 +256,7 @@ export const OP_TABLE = {
   // The bodies are checked field by field by src/remote/talk.ts before the pipe. A speech's `files` are the indexes of
   // the files uploaded under its own actId (`channels.upload`, step 4.3): the portal gives tetherd their paths, never the device.
   // A speech, to every member of the channel (`to`: the names it is addressed to, an address, not a filter).
-  'channels.say': { scope: 'channels', presence: 'unlocked', mutates: true, gesture: true, body: ['channel', 'text', 'to', 'files'], pipe: ['ext-request'] },
+  'channels.say': { scope: 'channels', presence: 'unlocked', mutates: true, gesture: true, body: ['channel', 'text', 'to', 'files', 'reply', 'audRev'], pipe: ['ext-request'] },
   // A reaction on one message, added or (`remove: true`) taken back: explicit, so a repeat changes nothing.
   'channels.react': { scope: 'channels', presence: 'unlocked', mutates: true, gesture: true, body: ['channel', 'seq', 'reaction', 'remove'], pipe: ['ext-request'] },
   // The person's vote on a poll that calls her, by the option's number.
@@ -432,9 +440,9 @@ export const OP_TABLE = {
   'issues.read': { scope: 'items', presence: 'unlocked', mutates: false, gesture: false, body: ['issue', 'item'], pipe: ['ext-request'] },
   'issues.activity': { scope: 'items', presence: 'unlocked', mutates: false, gesture: false, body: ['issue', 'limit', 'before'], pipe: ['ext-request'] },
   // An issue's own fields: its title, its description, its tags (who owns it and whom it is for stay on the machine).
-  'issues.set': { scope: 'items:write', presence: 'unlocked', mutates: true, gesture: true, body: ['issue', 'title', 'description', 'tags'], pipe: ['ext-request'] },
+  'issues.set': { scope: 'items:write', presence: 'unlocked', mutates: true, gesture: true, body: ['issue', 'title', 'vision', 'description', 'tags'], pipe: ['ext-request'] },
   // The person's answer to a question of the issue.
-  'issues.resolve': { scope: 'items:write', presence: 'unlocked', mutates: true, gesture: true, body: ['issue', 'item', 'answer'], pipe: ['ext-request'] },
+  'issues.resolve': { scope: 'items:write', presence: 'unlocked', mutates: true, gesture: true, body: ['issue', 'item', 'answer', 'reopen'], pipe: ['ext-request'] },
   'issues.approve': { scope: 'items:write', presence: 'unlocked', mutates: true, gesture: true, body: ['issue', 'items', 'said'], pipe: ['ext-request'] },
   'issues.return': { scope: 'items:write', presence: 'unlocked', mutates: true, gesture: true, body: ['issue', 'item', 'note', 'said'], pipe: ['ext-request'] },
   'issues.close': { scope: 'items:write', presence: 'unlocked', mutates: true, gesture: true, body: ['issue', 'note'], pipe: ['ext-request'] },
@@ -459,6 +467,7 @@ export const OP_TABLE = {
   'notes.list': { scope: 'items', presence: 'unlocked', mutates: false, gesture: false, body: [], pipe: ['ext-request'] },
   'notes.read': { scope: 'items', presence: 'unlocked', mutates: false, gesture: false, body: ['paneId'], pipe: ['ext-request'] },
   'notes.write': { scope: 'items:write', presence: 'unlocked', mutates: true, gesture: true, body: ['paneId', 'text', 'base'], pipe: ['ext-request'] },
+  ...AFAR_LINES,
 } as const satisfies { readonly [K in OpName]: OpRule }
 
 /** One row of the table: its code, its name and its rule. */
@@ -509,6 +518,7 @@ export const EVT = {
   // carries nothing of the pane, and goes to a session that just locked too (that is one of its reasons).
   peekScreen: { code: 0x0500, name: 'peek.terminal.screen', scope: 'peek:terminal:read', presence: 'unlocked' },
   peekClosed: { code: 0x0501, name: 'peek.terminal.closed', scope: 'peek:terminal:read', presence: 'none' },
+  ...AFAR_EVT,
 } as const satisfies Record<string, EvtLine>
 export type EvtName = (typeof EVT)[keyof typeof EVT]['name']
 

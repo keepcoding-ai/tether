@@ -22,7 +22,7 @@ export function padAgent(input: IdentityInput, gestures: PadAgentGestures): PadA
   const id = identityOf(input)
   const m = id.mark
   return {
-    key: [id.kind, id.name, ...(m.type === 'emblem' ? ['e', m.emblem.name, m.emblem.color, m.emblem.icon] : ['l', m.letter, m.hue])].join('|'),
+    key: [id.type, id.kind, id.name, ...(m.type === 'emblem' ? ['e', m.emblem.name, m.emblem.color, m.emblem.icon] : ['l', m.letter, m.hue])].join('|'),
     build: () => {
       const button = document.createElement('button')
       button.type = 'button'

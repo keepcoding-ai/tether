@@ -6,6 +6,8 @@
 // Pure module (no node:*): both sides import it; the messages are JSON (Node's 'json' serialization).
 import { relyingParty, type RelyingParty } from '../remote/webauthn.ts'
 import type { ChatsCatalogSource } from '../remote/projection.ts'
+import type { Way } from '../remote/ways.ts'
+import type { DeviceTries, HouseTries } from './totpfile.ts'
 
 /** A device as the portal needs it: identity, state and the tickets the deny list is made of. Hex for bytes. */
 export interface PortalDevice {
@@ -24,6 +26,8 @@ export interface PortalDevice {
   credential?: CredentialRow
   /** Its Web Push subscription (step 4.4), when it turned the notices on. */
   push?: PushSubRow
+  /** The ways it may prove presence, the person's choice on the machine (src/remote/ways.ts). Absent: its own lock. */
+  ways?: Way[]
 }
 
 /**
@@ -74,10 +78,14 @@ export type ToPortal =
       /** `webUrl` changed while no portal was up: the portal says it as `web` would (credentials of another origin). */
       webChanged?: boolean
       /** The catalog of what reaches a remote screen (app/shared/remote-catalog.ts over the manifests tetherd activated; M2). */
-      catalog?: ChatsCatalogSource['entries'] }
+      catalog?: ChatsCatalogSource['entries']
+      /** The key of the authenticator code: `on`, the portal reads it from its file (./totpfile.ts), never from here; `gone`, there was one. Absent: never made. */
+      code?: 'on' | 'gone' }
   /** The address of the phone's app changed while the portal was up. */
   | { t: 'web'; webUrl?: string }
   | ({ t: 'cmd'; id: number } & PairCmd)
+  /** The key of the authenticator code changed: read it again, or (`on` false) it is gone. */
+  | { t: 'code-key'; on: boolean }
   | { t: 'device'; device: PortalDevice }
   | { t: 'forget'; deviceId: string }
   /** Revocation, after the registry was written (spec 6.1 order): close its sessions with CLOSE(0x04), deny its tickets. */
@@ -99,6 +107,10 @@ export type PortalAsk =
   | { ask: 'push-sub'; deviceId: string; sub: PushSubRow }
   /** The subscription goes: the device turned it off, or its push service said it is gone (404/410). */
   | { ask: 'push-drop'; deviceId: string; why: 'off' | 'gone' }
+  /** A good code of the authenticator: its step is spent for the whole house; refused when it already was, or the way is off. */
+  | { ask: 'code-spent'; deviceId: string; keyId: string; step: number }
+  /** A wrong one: the tries of the device and of the house after it. */
+  | { ask: 'code-wrong'; deviceId: string; keyId: string; tries: DeviceTries; house: HouseTries }
 
 export type PortalNote =
   | { note: 'acked'; deviceId: string }

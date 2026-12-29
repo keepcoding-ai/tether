@@ -161,6 +161,18 @@ export interface Limits {
    */
   relaySoftBytes: number
   relayHardBytes: number
+
+  // ---- the code of the authenticator app (src/remoted/codes.ts) ------------------------------------------------------
+  /**
+   * Wrong codes of every device together within `codeWrongWindowMs` before the house looks at none for `codeBlockMs`,
+   * doubled for each block that follows another within a day, up to `codeBlockMaxMs`. Three codes in a million are good at
+   * any time (a step on each side of now), so whoever stays just under it, nine a day, has a chance in a hundred a year. The
+   * window is a day for that: with an hour, nine an hour would be one in five.
+   */
+  codeWrongPerHouse: number
+  codeWrongWindowMs: number
+  codeBlockMs: number
+  codeBlockMaxMs: number
 }
 
 export const LIMITS: Readonly<Limits> = Object.freeze({
@@ -209,6 +221,10 @@ export const LIMITS: Readonly<Limits> = Object.freeze({
   typingAuditEveryMs: 10_000,
   relaySoftBytes: 1024 * 1024,
   relayHardBytes: 4 * 1024 * 1024,
+  codeWrongPerHouse: 10,
+  codeWrongWindowMs: 24 * 3600_000,
+  codeBlockMs: 3600_000,
+  codeBlockMaxMs: 24 * 3600_000,
 })
 
 const WINDOW_MS = 60_000

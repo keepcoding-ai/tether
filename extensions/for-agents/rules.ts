@@ -25,11 +25,12 @@ export const OBJECT_KEYS = {
   ask: 'ask',
   /** On a desk object: the owner that received the desk while asleep and still waits to be told how to conduct it. */
   welcome: 'welcome',
-  /** On the pane object of a being's id: its `BeingMark`. A being has no slot, so its name is read here, and the object's drop says it is gone. */
+  /** On the pane object of a being's id: its `BeingMark`. A being has no slot, so its name and type are read here, and the object's drop says it is gone. */
   being: 'being',
 } as const
 
-export interface BeingMark { name: string }
+/** `type`: what the house says the being is; absent while the users do not know it. */
+export interface BeingMark { name: string; type?: 'human' | 'soul' | 'agent' }
 
 /** Key 'owner' on a desk or pane object. Absent: no declared owner. */
 export interface Ownership {

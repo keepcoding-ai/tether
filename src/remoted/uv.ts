@@ -1,9 +1,13 @@
 // The presence of one device in the portal's memory (fio-spec 6.2, 7.3, 7.4): destrancado, the elevation window, the
 // lockout after invalid assertions, and the serial lane that verifies and stores one assertion of the device at a time.
 // It lives per device (deviceId), never per session: a reconnection neither unlocks nor renews a deadline, because the
-// handshake proves the browser, not the person. A portal restart forgets it all (the window ends at restart, 6.2).
+// handshake proves the browser, not the person. A portal restart forgets it all (the window ends at restart, 6.2), but the
+// invalid proofs written with a wrong code (./codes.ts): a new portal starts from them.
+// What opened it is kept too (the device's own lock or a code): the person may take a way from the device, and what that way
+// opened closes with it.
 // The clock is the portal's: every expiry is computed against `nowMs` when the state is read. Pure: no node:*.
-import { ABS_LOCK_MS, ELEV_WINDOW_S, IDLE_LOCK_MS, PRESENCE, UV_CHALLENGE_TTL_MS, type Presence } from '../remote/index.ts'
+import { ABS_LOCK_MS, ELEV_WINDOW_S, IDLE_LOCK_MS, PRESENCE, UV_CHALLENGE_TTL_MS, type Presence, type Way } from '../remote/index.ts'
+import type { DeviceTries } from './totpfile.ts'
 
 /** Invalid assertions that lock the device out (spec 7.4 point 6), and for how long. */
 export const UV_INVALID_MAX = 5
@@ -20,11 +24,17 @@ export class DevicePresence {
   #unlockedAtMs: number | undefined
   #lastGestureMs = 0
   #elevUntilS = 0
+  /** The way of the last unlock, and the one of the window. */
+  #openedBy: Way = 'lock'
+  #elevatedBy: Way = 'lock'
   #invalid = 0
   #lockedOutUntilMs = 0
   #tail: Promise<unknown> = Promise.resolve()
 
-  constructor(clock: PresenceClock = PRESENCE_CLOCK) { this.#clock = clock }
+  constructor(clock: PresenceClock = PRESENCE_CLOCK, before?: DeviceTries) {
+    this.#clock = clock
+    if (before) { this.#invalid = before.wrong; this.#lockedOutUntilMs = before.until }
+  }
 
   /**
    * One verification of this device at a time, all its sessions together: the stored signature counter is read, compared
@@ -57,15 +67,17 @@ export class DevicePresence {
     if (this.presence(nowMs) === PRESENCE.unlocked) this.#lastGestureMs = nowMs
   }
 
-  unlock(nowMs: number): void {
+  unlock(nowMs: number, by: Way = 'lock'): void {
+    this.#openedBy = by
     this.#unlockedAtMs = nowMs
     this.#lastGestureMs = nowMs
     this.#invalid = 0
   }
 
   /** An elevation also renews the unlock (spec 7.4 point 3). */
-  elevate(nowMs: number): void {
-    this.unlock(nowMs)
+  elevate(nowMs: number, by: Way = 'lock'): void {
+    this.unlock(nowMs, by)
+    this.#elevatedBy = by
     this.#elevUntilS = Math.floor(nowMs / 1000) + ELEV_WINDOW_S
   }
 
@@ -73,6 +85,14 @@ export class DevicePresence {
   lock(): void {
     this.#unlockedAtMs = undefined
     this.#elevUntilS = 0
+  }
+
+  /** Locks when what is open now, the unlock or the window, was opened by a way that is not among `ways`; says whether it did. */
+  keep(ways: readonly Way[], nowMs: number): boolean {
+    if (this.presence(nowMs) !== PRESENCE.unlocked) return false
+    if (ways.includes(this.#openedBy) && (this.elevUntilS(nowMs) === 0 || ways.includes(this.#elevatedBy))) return false
+    this.lock()
+    return true
   }
 
   /** A proof that verified: the count of invalid ones starts again. */
@@ -89,6 +109,7 @@ export class DevicePresence {
   }
 
   lockedOut(nowMs: number): boolean { return nowMs < this.#lockedOutUntilMs }
+  get tries(): DeviceTries { return { wrong: this.#invalid, until: this.#lockedOutUntilMs } }
 }
 
 export type UvPurposeName = 'unlock' | 'elevate' | 'act'

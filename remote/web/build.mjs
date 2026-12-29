@@ -18,6 +18,8 @@
 // With `--bench` (never in what is published): bench.html and bench.js, the Regency's screen over a made-up house
 // (bench/page/regency-bench.ts), under the same CSP, to look at it and to capture it. Without `--out` they go to
 // remote/web/dist-bench, and `--bench --out <the dist>` is refused (out-dir.mjs).
+// With `--afar`: afar.html and afar/, the app's own screen over the session (afar-build.mjs), part of the shell like the rest
+// (kept by the worker, signed in the manifest).
 // The relay is this origin's relay (spec 3.2: the typed code uses the origin's default relay): `--relay`, else
 // REMOTE_WEB_RELAY, else ws://localhost:8787 (the relay's default port). wss:// everywhere, ws:// only for localhost.
 // The build refuses a bundle that pulled in src/remote/testing.ts (the fixed-entropy seam, spec 9.1), a module of Node, of
@@ -26,6 +28,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { dirname, join } from 'node:path'
 import { paletteCss } from '../../app/shared/palette.ts'
+import { afarFiles } from './afar-build.mjs'
 import { bundle, repoRoot, webDir as here } from './bundle.mjs'
 import { iconFiles, startupFiles, startupLinks } from './icons.mjs'
 import { resolveOut } from './out-dir.mjs'
@@ -96,7 +99,7 @@ const term = await script(join(here, 'src', 'peek-term.ts'), 'term.js', undefine
 // The QR decoder of Safari on iOS (jsQR, vendor/jsqr): its own script, which app.js imports only when "Ler o QR" is tapped.
 const qr = await script(join(here, 'src', 'qr-decode.ts'), 'qr.js', undefined, { minify: true })
 writeFileSync(join(out, 'app.css'), css)
-const html = readFileSync(join(here, 'index.html'), 'utf8').replaceAll('%CONNECT_SRC%', origin).replaceAll('%RELAY%', origin).replace('%STARTUP_IMAGES%', startupLinks())
+const html = readFileSync(join(here, 'index.html'), 'utf8').replaceAll('%CONNECT_SRC%', origin).replaceAll('%RELAY%', origin).replace('%AFAR%', args.includes('--afar') ? '1' : '').replace('%STARTUP_IMAGES%', startupLinks())
 if (html.includes('%')) fail('index.html com marcador sem valor')
 writeFileSync(join(out, 'index.html'), html)
 
@@ -104,6 +107,8 @@ writeFileSync(join(out, 'index.html'), html)
 // under a version that is the hash of their bytes. sw.js is not in its own list: the browser fetches it by itself, from the
 // network, to see whether there is a new version.
 const shell = new Map([['index.html', html], ['app.js', app.js], ['term.js', term.js], ['qr.js', qr.js], ['app.css', css], ['manifest.webmanifest', readFileSync(join(here, 'manifest.webmanifest'))], ...iconFiles()])
+const afar = args.includes('--afar') ? await afarFiles({ origin }).catch((e) => fail(e.message)) : new Map()
+for (const [path, bytes] of afar) shell.set(path, bytes)
 const hash = createHash('sha256')
 for (const [path, bytes] of [...shell].sort(([a], [b]) => (a < b ? -1 : 1))) hash.update(path).update('\0').update(bytes).update('\0')
 const version = hash.digest('hex').slice(0, 12)

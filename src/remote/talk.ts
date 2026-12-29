@@ -103,7 +103,10 @@ export function talkArgs(op: TalkOp, b: Record<string, unknown>): TalkArgs | Tal
         // With files the text may be empty (the app's rule): a speech of files alone.
         const text = files && (b.text === undefined || b.text === '') ? '' : body(b.text, SAY_TEXT_MAX)
         const to = b.to === undefined ? [] : [...new Set(list(b.to, SAY_TO_MAX).map((n) => oneLine(n, NAME_MAX)))]
-        return { channel, args: { channel, text, ...(to.length ? { to } : {}) }, ...(files ? { files: files as number[] } : {}) }
+        // The speech it answers, and who the screen showed as hearing a reserved conversation (tetherd refuses when that moved).
+        const reply = b.reply === undefined ? undefined : seqOf(b.reply)
+        const audRev = b.audRev === undefined ? undefined : typeof b.audRev === 'number' && Number.isSafeInteger(b.audRev) && b.audRev >= 0 ? b.audRev : refuse()
+        return { channel, args: { channel, text, ...(to.length ? { to } : {}), ...(reply !== undefined ? { reply } : {}), ...(audRev !== undefined ? { audRev } : {}) }, ...(files ? { files: files as number[] } : {}) }
       }
       case 'channels.react': {
         const seq = seqOf(b.seq)

@@ -14,7 +14,10 @@ export { isBeingId }
 
 export type BeingsApi = Pick<TetherDaemon, 'delivery'> & Partial<Pick<TetherDaemon, 'objects' | 'reach' | 'users'>>
 
-/** Key of the mark on the pane object of a being's id: `{ name? }`, the name absent until the being calls. */
+/**
+ * Key of the mark on the pane object of a being's id: `{ name? }`, the name absent until the being calls. It is in the channels' own
+ * objects, apart from the mark the app draws by (for-agents `BeingMark`, same key).
+ */
 export const BEING_KEY = 'being'
 interface BeingMark { name?: string }
 

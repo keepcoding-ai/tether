@@ -81,6 +81,7 @@ export function createDirectory(ui: TetherUi): Directory {
   const readMembers = async (list: readonly ChannelSummary[]): Promise<void> => {
     const open = list.filter(c => c.closed === undefined && c.members > 0)
     const reads = await Promise.all(open.map(async (c): Promise<[string, readonly string[]] | undefined> => {
+      if (c.memberIds) return [c.id, c.memberIds]
       try { return [c.id, (await ui.daemon.request<MembersAnswer>('members', agentMembers({ channel: c.id }))).members.map(m => m.id)] } catch { return undefined }
     }))
     ids = new Map(reads.filter((x): x is [string, readonly string[]] => x !== undefined))

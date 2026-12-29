@@ -119,7 +119,7 @@ export interface Answer { choice: string; reason?: string }
 
 /**
  * A question of the app's (manage-rules.ts): what is at stake, each choice with its consequence, the cancel. When a choice
- * needs the biometrics, the line that says so comes before the buttons; when a reason is asked, it is checked here (required,
+ * needs a proof of presence, the line that says so comes before the buttons; when a reason is asked, it is checked here (required,
  * at most the portal's ceiling) before the answer goes.
  */
 export function ask(tier: Tier, q: Question): Promise<Answer | undefined> {

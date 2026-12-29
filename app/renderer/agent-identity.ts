@@ -1,13 +1,14 @@
 // The agent's identity drawn: [engine icon] [emblem OR letter] name (agent-identity-rules.ts has the facts). One piece for
 // every list of the app and its extensions, so the same agent reads the same everywhere. A tight place takes the compact
-// form: the emblem or letter at full size and the engine as a small seal on its corner.
+// form: the emblem or letter at full size and the engine as a small seal on its corner. A soul and the person are a circle, with
+// no engine in either form.
 import { ICON_NAMES, icon, type IconName } from './icons.ts'
 import { emblemBadge, emblemOfPanel } from './tab-emblems.ts'
-import { identityLabel, identityOf, type Identity, type IdentityInput, type IdentityMark } from './agent-identity-rules.ts'
+import { identityLabel, identityOf, type Identity, type IdentityInput, type IdentityMark, type UserType } from './agent-identity-rules.ts'
 import { hueOf } from './agent-hue.ts'
 import { agentRowOf, type AgentRowInput, type RowSeal } from './agent-row-rules.ts'
 
-export { identityOf, letterOf, type Identity, type IdentityInput } from './agent-identity-rules.ts'
+export { identityOf, letterOf, whoIs, type Identity, type IdentityInput, type UserType } from './agent-identity-rules.ts'
 export { agentRowOf, stateSealOf, stateSeals, tabSeals, type AgentRowInput, type RowSeal } from './agent-row-rules.ts'
 
 export interface MarkOptions {
@@ -41,12 +42,21 @@ function engineIcon(id: Identity): HTMLElement {
   return cell
 }
 
-/** The emblem's chip or the letter's square itself, with no wrapper (a row that places and spaces it by its own rules). */
-export function bareMark(m: IdentityMark): HTMLElement {
-  if (m.type === 'letter') return letterSquare(m.letter, m.hue)
-  const chip = emblemBadge(m.emblem)
-  chip.classList.add('aid-emblem')
-  return chip
+/**
+ * The emblem's chip or the letter's square itself, with no wrapper (a row that places and spaces it by its own rules): a circle for a
+ * soul, and for the person a circle with a person in it.
+ */
+export function bareMark(m: IdentityMark, type: UserType = 'agent'): HTMLElement {
+  if (type === 'human') {
+    const me = document.createElement('span')
+    me.className = 'aid-person aid-round'
+    me.append(icon('user'))
+    return me
+  }
+  const el = m.type === 'letter' ? letterSquare(m.letter, m.hue) : emblemBadge(m.emblem)
+  if (m.type === 'emblem') el.classList.add('aid-emblem')
+  if (type === 'soul') el.classList.add('aid-round')
+  return el
 }
 
 /** The engine's icon as a small seal for the corner of a mark (the tight places); the parent must be `position: relative`. */
@@ -56,20 +66,15 @@ export function engineSeal(id: Identity): HTMLElement {
   return seal
 }
 
-/** Only the emblem-or-letter square (for a list that already draws the engine's icon itself). */
-export function markOf(id: Identity | Pick<Identity, 'mark'>, opts: Pick<MarkOptions, 'crown' | 'badge'> = {}): HTMLElement {
+/** Only the emblem-or-letter mark (for a list that already draws the engine's icon itself). */
+export function markOf(id: Pick<Identity, 'mark'> & Partial<Pick<Identity, 'type'>>, opts: Pick<MarkOptions, 'crown' | 'badge'> = {}): HTMLElement {
   const m = id.mark
   const mark = document.createElement('span')
-  mark.className = `aid-mark${opts.crown ? ' crown' : ''}`
-  mark.dataset.mark = m.type
-  if (m.type === 'emblem') {
-    const chip = emblemBadge(m.emblem)
-    chip.classList.add('aid-emblem')
-    mark.append(chip)
-  } else {
-    mark.append(letterSquare(m.letter, m.hue))
-    if (opts.crown) mark.style.setProperty('--aid-hue', String(m.hue))
-  }
+  const round = id.type === 'soul' || id.type === 'human'
+  mark.className = `aid-mark${round ? ' aid-round' : ''}${opts.crown ? ' crown' : ''}`
+  mark.dataset.mark = id.type === 'human' ? 'person' : m.type
+  mark.append(bareMark(m, id.type))
+  if (opts.crown && m.type === 'letter') mark.style.setProperty('--aid-hue', String(m.hue))
   if (opts.badge) mark.append(stateBadge(opts.badge))
   return mark
 }
@@ -88,13 +93,14 @@ export function stateBadge(seal: RowSeal): HTMLElement {
   return el
 }
 
-/** The pair without the name: the engine's icon, then the emblem or the letter. */
+/** The pair without the name: the engine's icon, then the emblem or the letter; of a soul or the person, only the circle. */
 export function identityMark(id: Identity, opts: MarkOptions = {}): HTMLElement {
   const box = document.createElement('span')
   box.className = `aid${opts.compact ? ' compact' : ''}`
-  box.dataset.engine = id.kind
-  box.dataset.mark = id.mark.type
   const mark = markOf(id, opts)
+  box.dataset.mark = mark.dataset.mark
+  if (id.type !== 'agent') { box.append(mark); return box }
+  box.dataset.engine = id.kind
   const eng = engineIcon(id)
   box.append(...(opts.compact ? [mark, eng] : [eng, mark]))
   return box
@@ -175,14 +181,14 @@ export function slotRowInput(slot: AgentRowInput['slot'], profileExtensions?: Pr
   }
 }
 
-/** What a pad's group header (resource-pad.ts `ownerMark`) needs: redraw only when the identity's engine, emblem or letter changed. */
+/** What a pad's group header (resource-pad.ts `ownerMark`) needs: redraw only when the identity's type, engine, emblem or letter changed. */
 export function ownerMarkOf(identityFor: (owner: string) => Identity | undefined): { key(owner: string): string; build(owner: string): HTMLElement | undefined } {
   return {
     key: owner => {
       const id = identityFor(owner)
       if (!id) return ''
       const m = id.mark
-      return `${id.kind}|${m.type === 'emblem' ? `e${m.emblem.name}${m.emblem.color}${m.emblem.icon}` : `l${m.letter}${m.hue}`}`
+      return `${id.type}|${id.kind}|${m.type === 'emblem' ? `e${m.emblem.name}${m.emblem.color}${m.emblem.icon}` : `l${m.letter}${m.hue}`}`
     },
     build: owner => { const id = identityFor(owner); return id ? identityMark(id) : undefined },
   }

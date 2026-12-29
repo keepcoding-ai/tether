@@ -7,18 +7,18 @@
 
 export const DIRECT_REQUEST = {
   read: 'direct.read', card: 'direct.card', send: 'direct.send', answer: 'direct.answer', open: 'direct.open', close: 'direct.close',
-  /** The app only (no line from afar yet): the person interrupts the agent's turn. */
+  /** The person interrupts the agent's turn (from afar, `talk.interrupt`). */
   interrupt: 'direct.interrupt',
   /** The app only (no line from afar yet): a key or a short text for a question that is answered with keys. */
   keys: 'direct.keys',
-  /** The app only (no line from afar yet): the answers to all the agent's questions at once (`card.ask`). */
+  /** The answers to all the agent's questions at once (`card.ask`; from afar, `talk.reply`). */
   reply: 'direct.reply',
-  /** The app only (no line from afar yet): the agent's controls (model, effort, mode...) and changing one. */
+  /** The agent's controls (model, effort, mode...) and changing one (from afar, `talk.controls` and `talk.control`). */
   controls: 'direct.controls', control: 'direct.control',
 } as const
 export const DIRECT_EVENT = {
   events: 'direct.events', card: 'direct.card', reset: 'direct.reset',
-  /** The app only: what became of a change that waited on a question of the agent's. */
+  /** What became of a change that waited on a question of the agent's. */
   control: 'direct.control',
 } as const
 

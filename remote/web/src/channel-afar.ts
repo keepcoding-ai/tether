@@ -188,7 +188,7 @@ export class ChannelAfar implements ChannelAfarHost {
     this.d.say(doneText(kind, name, member))
   }
 
-  /** "Encerrar canal…": the app's question, the line of the biometrics before its button, then the act with its proof. */
+  /** "Encerrar canal…": the app's question, the line of the proof before its button, then the act with its proof. */
   private async close(channel: string): Promise<void> {
     if (this.manageAfar()?.close !== true) return
     const name = this.nameOf(channel)
@@ -254,7 +254,7 @@ export class ChannelAfar implements ChannelAfarHost {
 
   /** A refusal in the app's dialog, the words of the channels or of the distance (never the code). */
   private async failed(what: string, code: string): Promise<void> {
-    if (code === 'cancelled') { this.d.say('A biometria foi cancelada. Nada foi feito.'); return }
+    if (code === 'cancelled') { this.d.say(refusalWords('cancelled')); return }
     await ask(this.d.tier(), questionOf(failedAfar(what, code)))
   }
 }

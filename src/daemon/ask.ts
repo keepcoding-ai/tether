@@ -196,7 +196,10 @@ export class AskQueue {
     own.add(this.deps.verbs.register(this.askVerb()))
     own.add(this.deps.requests.handle(ASK_ITEMS_EVENT, () => this.snapshot()))
     own.add(this.deps.requests.handle(ASK_ANSWER_REQUEST, (args, ctx) => {
-      if (ctx.client !== 'app') throw new DoorError('door-denied', 'só o app responde a um aviso ou pergunta')
+      // From afar the person answers what an agent told or asked her, never what the tether itself asks for one (`atPc`: it grants).
+      const remote = ctx.client === 'remote'
+      if (ctx.client !== 'app' && !remote) throw new DoorError('door-denied', 'só o app responde a um aviso ou pergunta')
+      if (remote && isObj(args) && this.open.get(args.id as string)?.item.atPc) throw new DoorError('door-denied', 'esta pergunta só se responde no computador')
       this.answer(args)
       return {}
     }))
@@ -211,7 +214,7 @@ export class AskQueue {
   ask(slotId: string, question: AskQuestion): Promise<AskAnswer> {
     return new Promise((resolve, reject) => {
       try {
-        const item = this.questionOf(slotId, { ...question })
+        const item: AskWireItem = { ...this.questionOf(slotId, { ...question }), atPc: true }
         this.add({ item, settle: resolve })
       } catch (e) { reject(e as Error) }
     })

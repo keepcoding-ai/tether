@@ -353,7 +353,7 @@ describe('the pocket app live: the real PWA over the real relay, portal and teth
   test('1. parear: o código digitado no aparelho, os seis dígitos confirmados na máquina', async () => {
     await pairHere()
     await page.waitForSelector('[data-panel="guard"] #guard-skip', { timeout: 10_000 })
-    assert.match(await text('[data-panel="guard"]'), /Proteger com a biometria deste aparelho/)
+    assert.match(await text('[data-panel="guard"]'), /Proteger com PIN, digital ou rosto/)
     const ds = await devices()
     assert.equal(ds.filter((d) => d.state !== 'revoked').length, 1, 'one device on the machine')
     await shot('1-oferta')
@@ -637,7 +637,7 @@ describe('the pocket app live: the real PWA over the real relay, portal and teth
       if (await page.isVisible('.bl-off .bl-btn')) await tap('.bl-off .bl-btn')
       return (await page.isVisible('[data-panel="lock"] #unlock:not([disabled])')) || undefined
     }, 40_000, 'the unlock panel')
-    assert.match(await text('[data-panel="lock"]'), /Trancado/)
+    assert.match(await text('[data-panel="lock"]'), /Liberar edição/)
     assert.equal(await page.locator('.bl, .bl-row, .ch-msgs').count(), 0, 'nothing of the house while locked')
     await shot('11-trancado')
     await page.click('#unlock')
@@ -649,7 +649,7 @@ describe('the pocket app live: the real PWA over the real relay, portal and teth
     const signs = (await credentials())[0]!.signCount
     await page.click('.bl-top .bl-lock')
     await page.waitForSelector('[data-panel="lock"] #unlock:not([disabled])', { timeout: 15_000 })
-    assert.match(await text('[data-panel="lock"]'), /Trancado/)
+    assert.match(await text('[data-panel="lock"]'), /Liberar edição/)
     assert.equal(await page.locator('.bl, .bl-row, .ch-msgs').count(), 0, 'nothing of the house while locked')
     await page.screenshot({ path: join(shots, 'rr4-11b-trancado.png') })
     // A speech that was waiting for the session (as one cut on its way is): the outbox of this origin holds it.
