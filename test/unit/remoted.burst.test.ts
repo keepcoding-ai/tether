@@ -223,6 +223,37 @@ describe('an act that waits', () => {
     assert.equal(wrote.length, 1)
   })
 
+  test('a write of the screen afar whose pipe breaks, or whose answer nobody can read, is `unsure` and sent once; broken on a read before it left, it runs again', async () => {
+    let how: 'breaks' | 'odd' | 'fine' = 'breaks', readBreaks = false
+    const wrote: string[] = []
+    const reads = pipeReads(async (b) => {
+      if (readBreaks) throw new Error('a conexão fechou')
+      return { result: b.name === 'folders' ? { folders: ['C:\\p\\web'] } : { board: { filter: {} } } }
+    })
+    const bench = await start(fakeTetherd(5), { reads, writes: pipeWrites(async (b) => {
+      wrote.push(b.name)
+      if (how === 'breaks') throw new Error('a conexão fechou')
+      return { result: how === 'odd' ? new Proxy({}, { get: (_, k) => { if (k === 'then') return undefined; throw new Error('ilegível') } }) : {} }
+    }) })
+    const unsure = { status: RES_STATUS.failed, body: { error: 'unsure' } }
+    const set = (id: Bytes): Promise<DeviceReply> => bench.fresh.request(OP_CODES['items.board.set'], { id: 'b_1234567', filter: { dir: ['web'] } }, { actId: id })
+    for (how of ['breaks', 'odd'] as const) {
+      const id = actId()
+      wrote.length = 0
+      assert.deepEqual(await set(id), unsure, how)
+      how = 'fine'
+      assert.deepEqual(await set(id), unsure)
+      assert.equal(wrote.length, 1)
+    }
+    const id = actId()
+    wrote.length = 0
+    readBreaks = true
+    assert.deepEqual(await set(id), { status: RES_STATUS.failed, body: { error: 'failed' } })
+    readBreaks = false
+    assert.equal((await set(id)).status, RES_STATUS.ok)
+    assert.equal(wrote.length, 1)
+  })
+
   test('an act that waited its time in a full lane is `timeout`, on every repeat too, and never reaches tetherd', async () => {
     let skew = 0
     const t = fakeTetherd(5)

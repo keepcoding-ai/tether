@@ -69,8 +69,10 @@ describe('the family house of the screen afar', () => {
   let s: DeviceSession
   const attention = new AttentionView()
   const sent: Record<string, unknown>[] = []
+  let breaks: Error | undefined
   const acts = pipeActs(async (msg) => {
     sent.push({ ...msg })
+    if (breaks) throw breaks
     switch (msg.t) {
       case 'desks-get': return { desks: map() }
       case 'object-get': return { objects: OBJECTS }
@@ -185,6 +187,33 @@ describe('the family house of the screen afar', () => {
     assert.equal((await s.request(HOUSE_CODES['house.seen'], { slotId: DIR }, { actId: actId() })).status, RES_STATUS.badRequest)
     assert.equal((await s.request(HOUSE_CODES['house.seen'], { slotId: 'a1', by: 'x' }, { actId: actId() })).status, RES_STATUS.badRequest)
     assert.equal(sent.length, 2)
+  })
+
+  test('a pipe that breaks once the act left is `unsure`, the same on every repeat and sent once; before it left, or a code of tetherd, is not', async () => {
+    const PAUSE_OP = HOUSE_CODES['house.pause-start'], MORE = HOUSE_CODES['house.pause-more']
+    const unsure = { status: RES_STATUS.failed, body: { error: 'unsure' } }, failed = { status: RES_STATUS.failed, body: { error: 'failed' } }
+    const ask = (op: number, body: Record<string, unknown>, id = actId()) => s.request(op, body, { actId: id })
+    try {
+      for (const [op, body] of [[PAUSE_OP, {}], [MORE, { slotId: 'a1', accept: true }]] as const) {
+        sent.length = 0
+        breaks = new Error('a conexão fechou')
+        const id = actId()
+        assert.deepEqual(await ask(op, body, id), unsure)
+        assert.equal(bench.audits().at(-1)!.result, 'unsure')
+        breaks = undefined
+        assert.deepEqual(await ask(op, body, id), unsure)
+        assert.equal(sent.length, 1)
+      }
+      breaks = Object.assign(new Error('não'), { code: 'some-new-code' })
+      assert.deepEqual(await ask(PAUSE_OP, {}), failed, 'tetherd answered: a code nobody maps')
+      breaks = new Error('a conexão fechou')
+      assert.deepEqual(await s.request(HOUSE_CODES['house.habits'], {}), failed, 'a read')
+      // The mark is the same when repeated: said, and not remembered.
+      const id = actId()
+      assert.deepEqual(await ask(HOUSE_CODES['house.unseen'], { slotId: 'a1' }, id), unsure)
+      breaks = undefined
+      assert.equal((await ask(HOUSE_CODES['house.unseen'], { slotId: 'a1' }, id)).status, RES_STATUS.ok)
+    } finally { breaks = undefined }
   })
 
   test('what has no line is refused by the house: a code of the range, a type of the pipe, a field more', async () => {

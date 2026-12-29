@@ -157,6 +157,8 @@ export const ITEMS_ERROR_CODES = [
 ] as const
 export const ERROR_CODES = [
   'unknown-op', 'bad-request', 'not-implemented', 'failed', 'refused', 'too-large',
+  // The act left and what came of it cannot be told: it may or may not have happened. Kept for its actId, never run again.
+  'unsure',
   // The extension that answers the read is off at tetherd (no handler for its pair): the device says which gesture needs it.
   'extension-off', ...TALK_ERROR_CODES,
   // Issues, boards and efforts from afar (tether de bolso, item 5).

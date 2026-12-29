@@ -210,6 +210,23 @@ describe('the app acts through a real House', () => {
     assert.equal(bench.audits().some((l) => JSON.stringify(l).includes(MARKER)), false)
   })
 
+  test('a pipe that breaks once the act left, or an answer nobody can read: `unsure`, the same on every repeat, sent once', async () => {
+    const unsure = { status: RES_STATUS.failed, body: { error: 'unsure' } }
+    const folder = '0123456789abcdef'
+    for (const [op, body] of [[OP['desks.hibernate'], { deskId: 'desk-4' }], [OP['create.terminal'], { deskId: 'desk-1', folder }]] as const) {
+      for (const how of [async () => { throw new Error('caiu') }, async () => ({ result: new Proxy({}, { get: () => { throw new Error('ilegível') } }) })]) {
+        answer = how
+        sent.length = 0
+        const id = actId()
+        assert.deepEqual(await send(op, body, id), unsure)
+        assert.deepEqual([bench.audits().at(-1)!.result, bench.audits().at(-1)!.target], ['unsure', body.deskId])
+        answer = async () => ({ result: { state: 'done', slotId: 's_1' } })
+        assert.deepEqual(await send(op, body, id), unsure)
+        assert.equal(sent.length, 1)
+      }
+    }
+  })
+
   test('the deadline answers timeout; the real outcome comes for the same actId and is a late: line after the timeout one', async () => {
     answer = async () => ({ result: { state: 'done' } })
     sent.length = 0
