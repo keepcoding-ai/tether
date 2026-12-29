@@ -1,8 +1,8 @@
-// Who commands a channel, as the screen asks it: the daemon's own rule (rules.ts `isOwner`) over what the screen holds of a channel, its
-// summary. In a channel of another the person is a member: no gesture the daemon would refuse her is drawn there, and what is drawn
-// instead is the one that takes the channel.
+// Two questions the screen asks of a channel, by the daemon's own rules (rules.ts) over what it holds of it, its summary. Whose it is
+// (`isHers`): the crown, her role, giving it, and the gesture that takes one of another. Whether she commands it (`canModerate`): every
+// other gesture on the channel and its members, also where another owns it and where she was muted or removed.
 import type { ChannelSummary } from '../daemon/requests.ts'
-import { isOwner, ownerOf, USER, type Channel, type ChannelOwner } from '../rules.ts'
+import { isOwner, mayModerate, ownerOf, USER, type Channel, type ChannelOwner } from '../rules.ts'
 
 type Owned = Pick<ChannelSummary, 'owner' | 'ownerEnded' | 'desk'>
 type Known = Owned & Pick<ChannelSummary, 'createdAt'>
@@ -23,5 +23,8 @@ export function ownerIdNow(c: Known): string | null | undefined {
   return owner.kind === 'agent' ? owner.id : null
 }
 
-/** The person commands the channel. */
+/** The channel is the person's. */
 export const isHers = (c: Owned): boolean => isOwner(USER, seated(c))
+
+/** The person commands the channel and its members, whoever owns it. */
+export const canModerate = (c: Owned): boolean => mayModerate(USER, seated(c))

@@ -76,7 +76,7 @@ import { hueOf } from '../../../app/renderer/agent-hue.ts'
 import type { ChannelSummary } from '../daemon/requests.ts'
 import { channelChoices, channelSpans, HASH_TEXT, mentionSpans } from './mentions.ts'
 import { compareNamed, compareNames } from './names.ts'
-import { isHers, ownerIdNow, ownerNow } from './ownership.ts'
+import { canModerate, isHers, ownerIdNow, ownerNow } from './ownership.ts'
 import { FILE_REF_FLASH_MS, FILE_REF_TIP, refSpans } from './file-refs.ts'
 import { createFindBar } from './find-bar.ts'
 import type { ExitPlan } from './find-rules.ts'
@@ -1807,7 +1807,7 @@ export function createChannelViews(host: ChannelHost) {
       const p = this.pinBox
       if (!p) return
       p.count.textContent = PIN_TEXT.count(this.pins.length, PINS_MAX)
-      if (this.commands()) p.foot.append(p.all); else p.all.remove()
+      if (this.commands() && !this.still()) p.foot.append(p.all); else p.all.remove()
       const heldSeq = (document.activeElement as HTMLElement | null)?.closest?.('.ch-pb-item')?.getAttribute('data-seq') ?? undefined
       const shown = filterPins(this.pins, p.input.value)
       p.list.replaceChildren()
@@ -1839,7 +1839,7 @@ export function createChannelViews(host: ChannelHost) {
       go.append(av, tx)
       go.addEventListener('click', () => { this.closePinBox(false); void this.revealSeq(pin.seq) })
       row.append(go)
-      if (!this.commands()) return row
+      if (!this.commands() || this.still()) return row
       const x = el('button', 'ch-pb-x')
       x.type = 'button'
       x.title = PIN_TEXT.unpin
@@ -1853,7 +1853,7 @@ export function createChannelViews(host: ChannelHost) {
     /** "Desafixar todas…": after the confirmation, every pin is taken off (each one is the usual unpin; the box follows the answers). */
     private async unpinAll(): Promise<void> {
       const n = this.pins.length
-      if (n === 0 || this.inert()) return
+      if (n === 0 || this.still()) return
       const a = await host.ask(unpinAllDialog(n)).catch(() => undefined)
       if (a?.choice !== 'unpin-all' || this.disposed) return
       for (const seq of this.pins.map(p => p.seq)) {
@@ -2014,8 +2014,9 @@ export function createChannelViews(host: ChannelHost) {
         ...(pending !== undefined ? { pending } : {}),
         whyOf: id => this.deafWhy(id),
       })
-      // Closing a poll early is of who opened it or, in a channel of hers, of the person; a view that only converses votes, and nothing more.
-      return !card?.canClose || (manages() && (card.mineAuthor || this.commands())) ? card : { ...card, canClose: false }
+      // Closing a poll early is hers where she commands (also removed, when she does not vote), or when she opened it; a view that only
+      // converses votes, and nothing more.
+      return card && { ...card, canClose: card.state === 'open' && !this.still() && manages() && (card.mineAuthor || this.commands()) }
     }
 
     /** Why a member does not hear now, as far as `members` says (a sleeping desk, a stopped process, the guia with the person). */
@@ -2687,17 +2688,17 @@ export function createChannelViews(host: ChannelHost) {
 
     private isClosed(): boolean { return this.answer?.channel.closed !== undefined }
 
-    /** The person commands this channel from this view: the one answer every gesture of the owner is drawn by (ownership.ts). */
-    private commands(): boolean { return manages() && this.answer !== undefined && this.hers() }
+    /** The person commands this channel from this view, whoever owns it: the one answer every gesture on it and its members is drawn by (ownership.ts). */
+    private commands(): boolean { return manages() && this.answer !== undefined && !this.ownerUnknown() && canModerate(this.answer.channel) }
 
-    /** The channel is of another and this view manages: what it offers is to take it. */
+    /** The channel is of another and this view manages: it offers to take it. Where the owner is not known, only to one who was muted or removed. */
     private mayTake(): boolean { return manages() && this.answer !== undefined && !this.hers() && (!this.ownerUnknown() || barredOf(this.answer.channel) !== undefined) }
 
     /** A channel of members whose owner nobody said (from afar, an old house): it is not taken for hers, nor for another's. */
     private ownerUnknown(): boolean { return has('members') && this.answer !== undefined && ownerIdNow(this.answer.channel) === undefined }
 
-    /** The channel is the person's. One that muted or removed her is not, also where the view does not know whose it is (from afar). */
-    private hers(): boolean { return this.answer !== undefined && !this.ownerUnknown() && barredOf(this.answer.channel) === undefined && isHers(this.answer.channel) }
+    /** The channel is the person's: her role, and giving it. She may be muted or removed there too. */
+    private hers(): boolean { return this.answer !== undefined && !this.ownerUnknown() && isHers(this.answer.channel) }
 
     /** "Tornar-me dono deste canal": asked first, then the give of the channel to herself. */
     private async takeChannel(): Promise<void> {
@@ -2707,22 +2708,31 @@ export function createChannelViews(host: ChannelHost) {
       if (a?.choice === 'take') void host.run(CMD.give, { channel: this.channelId, agent: GIVE_SELF })
     }
 
-    /** Nothing can be done in the conversation: the channel is closed, the person was removed from it, or the view only reads (the host's `readOnly`). */
-    private inert(): boolean { return readOnly || this.isClosed() || barredOf(this.answer?.channel) === 'removed' }
+    /** Nothing changes here: the channel is closed, or the view only reads (the host's `readOnly`). */
+    private still(): boolean { return readOnly || this.isClosed() }
 
-    /** Where the box would be: why she does not speak, and the way to speak. The box waits outside the page, with what she typed. */
+    /** She takes no part in the conversation: nothing changes here, or she was removed from it (she still commands it: `commands`). */
+    private inert(): boolean { return this.still() || barredOf(this.answer?.channel) === 'removed' }
+
+    /** Where the box would be: why she does not speak, her way back, and beside it the way to own the channel where it is of another. The box waits outside the page, with what she typed. */
     private barredNote(state: 'muted' | 'removed'): HTMLElement {
       const { channel, members } = this.answer!
       const by = channel.person?.by, owner = ownerNow(channel)
       const name = by === undefined ? undefined : owner.kind === 'agent' && owner.id === by ? owner.name : members.find(m => m.id === by)?.name
       const text = barredText(state, name)
       const held = this.composerSlot.querySelector<HTMLElement>('.ch-barred')
-      const key = `${text}${this.mayTake()}`
+      const key = `${state}|${text}|${this.mayTake()}`
       if (held?.dataset.key === key) return held
       const note = el('div', 'ch-barred')
       note.dataset.key = key
       note.setAttribute('role', 'status')
       note.append(glyph(state === 'muted' ? 'speaker-slash' : 'eye'), el('span', 'ch-barred-t', text))
+      if (manages()) {
+        const back = el('button', 'ch-btn ch-barred-back', state === 'muted' ? PANE_TEXT.unmuteMe : PANE_TEXT.comeBack)
+        back.type = 'button'
+        back.addEventListener('click', () => { void host.run(state === 'muted' ? CMD.unmute : CMD.join, { channel: this.channelId, agent: USER }) })
+        note.append(back)
+      }
       if (this.mayTake()) {
         const take = el('button', 'ch-btn ch-barred-take', PANE_TEXT.take)
         take.type = 'button'
@@ -3000,13 +3010,11 @@ export function createChannelViews(host: ChannelHost) {
         warn.append(glyph('warning'))
         kids.push(warn)
       }
-      if (!this.mayTake()) {
-        const end = el('button', 'ch-reserve-end', RESERVE_TEXT.end)
-        end.type = 'button'
-        end.title = RESERVE_TEXT.endTip
-        end.addEventListener('click', () => this.endReserve())
-        kids.push(end)
-      }
+      const end = el('button', 'ch-reserve-end', RESERVE_TEXT.end)
+      end.type = 'button'
+      end.title = RESERVE_TEXT.endTip
+      end.addEventListener('click', () => this.endReserve())
+      kids.push(end)
       this.band.replaceChildren(...kids)
     }
 
@@ -3014,8 +3022,7 @@ export function createChannelViews(host: ChannelHost) {
     private paintFlip(): void {
       const c = this.answer?.channel
       const items = c ? flipStrip(c) : []
-      const theirs = this.mayTake()
-      const key = `${flipKey(items)}${theirs && items.length > 0 ? ' theirs' : ''}`
+      const key = flipKey(items)
       if (key === this.flipDrawn) return
       this.flipDrawn = key
       this.flipEl.hidden = items.length === 0
@@ -3024,7 +3031,7 @@ export function createChannelViews(host: ChannelHost) {
         const undo = el('button', 'ch-flip-undo', i.undo)
         undo.type = 'button'
         undo.addEventListener('click', () => this.flip(i.id))
-        row.append(glyph(i.id === 'quiet' ? 'speaker-slash' : 'ear-slash'), el('span', 'ch-flip-t', i.text), ...(theirs ? [] : [undo]))
+        row.append(glyph(i.id === 'quiet' ? 'speaker-slash' : 'ear-slash'), el('span', 'ch-flip-t', i.text), undo)
         return row
       }))
     }
@@ -4786,8 +4793,8 @@ export function createChannelViews(host: ChannelHost) {
       const live = line.kind === 'message' && line.deletedAt === undefined
       const pinned = this.pins.some(p => p.seq === seq)
       const own = tabs && live && line.from.seat === USER
-      // In a channel of another she pins her own speech and unpins none.
-      const hers = this.commands()
+      // Where she does not command she pins her own speech and unpins none.
+      const may = this.commands()
       return {
         who: line.from.seat === USER || line.from.role === 'moderator' ? 'você' : line.from.name,
         mine: minesOf(this.tallies.get(seq), this.pendingOf(seq)),
@@ -4797,12 +4804,12 @@ export function createChannelViews(host: ChannelHost) {
         reactions: has('reactions'),
         canLink: has('channelRefs'),
         canReply: replies,
-        canPin: tabs && live && (hers || (own && !pinned)),
+        canPin: tabs && live && !this.still() && (may || (own && !pinned)),
         pinned,
         own,
         answered: spokeAfter(this.timeline.lines, seq),
         nested: host.actionBar !== undefined,
-        ...(tabs && live && hers ? { shareWith: (this.answer?.members ?? []).map(m => ({ id: m.id, name: m.name })).sort(compareNamed) } : {}),
+        ...(tabs && live && !this.still() && may ? { shareWith: (this.answer?.members ?? []).map(m => ({ id: m.id, name: m.name })).sort(compareNamed) } : {}),
       }
     }
 
@@ -5393,7 +5400,7 @@ export function createChannelViews(host: ChannelHost) {
 
     /** What the member's menu and bar need to know of a row; the remote has no bar and cannot deafen. */
     private menuInput(m: MemberRow): MemberMenuInput {
-      return { name: m.name, owner: m.crown, ...(this.commands() ? {} : { theirs: true }), muted: m.muted, fromDesk: m.fromDesk, noDesk: m.noDesk, deafened: m.deafened, canDeafen: host.actionBar !== undefined, give: this.mayGive(), interrupt: this.canInterrupt() && host.busy?.is(m.id) === true }
+      return { name: m.name, owner: m.crown, ...(this.commands() ? {} : { powerless: true }), ...(barredOf(this.answer?.channel) ? { voiceless: true } : {}), muted: m.muted, fromDesk: m.fromDesk, noDesk: m.noDesk, deafened: m.deafened, canDeafen: host.actionBar !== undefined, give: this.mayGive(), interrupt: this.canInterrupt() && host.busy?.is(m.id) === true }
     }
 
     private memberAct(act: 'mute' | 'unmute' | 'remove', agent: string): void {
@@ -5469,9 +5476,9 @@ export function createChannelViews(host: ChannelHost) {
       if (this.noMembers()) this.joinAnchor()?.focus()
     }
 
-    /** The channel can be given: open and not a desk's (the desk's owner is the desk's). */
+    /** The channel can be given: hers, open and not a desk's (the desk's owner is the desk's). */
     private mayGive(): boolean {
-      return !this.isClosed() && this.answer?.channel.desk === undefined
+      return this.hers() && !this.isClosed() && this.answer?.channel.desk === undefined
     }
 
     /**
@@ -5508,7 +5515,7 @@ export function createChannelViews(host: ChannelHost) {
      * ids; undefined when the agent is not a member now (or the channel is closed), so the box draws no bar for it.
      */
     memberMenuRows(id: string, at?: { x: number; y: number }): ContextMenuRow[] | undefined {
-      if (!this.answer || this.inert()) return undefined
+      if (!this.answer || this.still()) return undefined
       // Asked per row in view (no `at`): from the index. At a gesture (`at`) the row is made fresh: its way (go or peek) reads where the agent is now.
       const m = at === undefined ? this.memberNow(id) : memberRows(this.answer, undefined, noDesk).find(r => r.id === id)
       if (!m) return undefined
@@ -5517,7 +5524,7 @@ export function createChannelViews(host: ChannelHost) {
 
     /** The member a row stands for, while its menu holds (an open channel the person manages); the rows by id are made once per answer (checked by identity). */
     private memberNow(id: string): MemberRow | undefined {
-      if (!this.answer || this.inert() || !manages()) return undefined
+      if (!this.answer || this.still() || !manages()) return undefined
       if (this.menuIndex?.answer !== this.answer) this.menuIndex = { answer: this.answer, rows: new Map(memberRows(this.answer, undefined, noDesk).map(r => [r.id, r])) }
       return this.menuIndex.rows.get(id)
     }
@@ -5780,7 +5787,7 @@ export function createChannelViews(host: ChannelHost) {
           this.side.querySelector<HTMLElement>('.ch-mrow.ch-mpick')?.focus()
         }))
       }
-      if (!this.inert() && this.commands() && !this.isBroadcast()) {
+      if (!this.still() && this.commands() && !this.isBroadcast()) {
         const add = btn('ch-mtxt ch-madd', 'Adicionar', undefined, () => this.joinAgent())
         add.prepend(glyph('user-plus'))
         add.title = PANE_TEXT.joinMenu
@@ -5808,7 +5815,7 @@ export function createChannelViews(host: ChannelHost) {
       filter.setAttribute('aria-haspopup', 'dialog')
       filter.addEventListener('click', ev => { ev.stopPropagation(); this.openMembers() })
       // The rich box is the one that calls agents: a gesture of who commands the channel.
-      box.append(input, ...(this.mayTake() || this.ownerUnknown() ? [] : [filter]))
+      box.append(input, ...(this.ownerUnknown() ? [] : [filter]))
       return box
     }
 
@@ -5837,7 +5844,7 @@ export function createChannelViews(host: ChannelHost) {
       for (const id of this.batchSel) if (!rows.some(r => r.id === id)) this.batchSel.delete(id)
       // The mode is a class the code puts (the styles read it from the column, not by a :has() of the document): in it every row shows
       // its checkbox; out of it, the row under the pointer or with the keyboard's focus. The checkbox's column keeps its place always.
-      const selectable = !this.inert() && this.commands() && rows.length > 0
+      const selectable = !this.still() && this.commands() && rows.length > 0
       if (!selectable) { this.batchMode = false; this.batchSel.clear() }
       side.classList.toggle('ch-selmode', this.batchMode)
       const findFocused = held?.classList.contains('ch-mfind-q') === true
@@ -5854,7 +5861,7 @@ export function createChannelViews(host: ChannelHost) {
       me.setAttribute('role', 'listitem')
       const hers = this.hers()
       const barred = barredOf(this.answer.channel)
-      me.setAttribute('aria-label', barred ? BARRED_ROW[barred].aria : hers ? `${MODERATOR_ARIA}, dono` : MODERATOR_ARIA)
+      me.setAttribute('aria-label', `${barred ? BARRED_ROW[barred].aria : MODERATOR_ARIA}${hers ? ', dono' : ''}`)
       const meL1 = el('div', 'ch-l1')
       const meIdn = this.identityEl(USER, 'ch-author', 'Você')
       if (meIdn.title === '') meIdn.title = barred ? `lê tudo, ${BARRED_ROW[barred].chip}` : 'lê tudo, fala em qualquer canal'
@@ -5959,7 +5966,7 @@ export function createChannelViews(host: ChannelHost) {
           warn.setAttribute('aria-hidden', 'true')
           l1.append(warn)
         }
-        if (!this.inert() && manages()) {
+        if (!this.still() && manages()) {
           // The member's action bar (the app's, on the member surface): Calar and Tirar are pinned until the person pins or unpins others
           // (global: the marks are the person's, not the room's), and its "⋯" opens the rest. Both gestures act at once; Tirar offers "Desfazer".
           // A host with no bar (the remote) keeps the two icons and the "⋯" of its own.

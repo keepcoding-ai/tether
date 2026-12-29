@@ -12,7 +12,7 @@ import { GROUP_IDS, GROUP_LABELS, channelGroupFolds, createGroupFolds, groupChan
 import { isNumberName, isRoomName, NUMBER_NAME_TEXT } from '../rules.ts'
 import { flipRows } from './flip-rules.ts'
 import { compareNamed } from './names.ts'
-import { isHers, ownerNow } from './ownership.ts'
+import { canModerate, isHers, ownerNow } from './ownership.ts'
 import { NOTIFY_LABEL, type NotifyLevel } from './notify-rules.ts'
 import { membersCount, silent, type EmblemReader, type MembersAnswer } from './view-model.ts'
 
@@ -50,21 +50,22 @@ export const PICK = {
 } as const
 
 /** Which channels a command's first step lists. */
-export type ChannelScope = 'all' | 'open' | 'closed' | 'common-open' | 'joinable'
+export type ChannelScope = 'all' | 'open' | 'closed' | 'common-open' | 'joinable' | 'givable'
 
 /**
- * The channels a scope keeps: but for 'all', only hers (the gestures these pickers serve are the owner's); the desk's channel never
- * closes or reopens by hand (C17).
+ * The channels a scope keeps: but for 'all', the ones she commands; only hers are given. The desk's channel never closes, reopens or
+ * is given by hand (C17).
  */
 export function inScope(every: readonly ChannelSummary[], scope: ChannelScope): ChannelSummary[] {
   if (scope === 'all') return [...every]
-  const list = every.filter(isHers)
+  const list = every.filter(canModerate)
   switch (scope) {
     case 'open': return list.filter(c => !c.closed)
     case 'closed': return list.filter(c => c.closed && c.desk === undefined)
     // The channels an agent can be called into: the daemon refuses joining a broadcast.
     case 'joinable': return list.filter(c => !c.closed && c.kind !== 'broadcast')
     case 'common-open': return list.filter(c => !c.closed && c.desk === undefined)
+    case 'givable': return list.filter(c => !c.closed && c.desk === undefined && isHers(c))
   }
 }
 
@@ -474,12 +475,12 @@ export function reopenDialog(t: CloseText): DialogSpec {
   }
 }
 
-/** "Tornar-me dono deste canal": who commanded it goes on as a member; a closed channel stays closed until she reopens it. */
+/** "Tornar-me dono deste canal": who owned it goes on as a member; a closed channel stays closed until she reopens it. */
 export function takeDialog(t: { channel: string; owner: string; closed: boolean }): DialogSpec {
   return {
     situation: 'channels.take', tone: 'info', icon: 'crown-simple',
     title: `Tornar-se dono de #${t.channel}?`,
-    message: `Você passa a comandar este canal. ${t.owner} continua como membro.`,
+    message: `O canal passa a ser seu. ${t.owner} deixa de ser dono e continua como membro.`,
     choices: [{ id: 'take', icon: 'crown-simple', label: 'Tornar-me dono', consequence: t.closed ? 'O canal continua encerrado até você reabrir.' : `#${t.channel} passa a ser seu.`, tone: 'neutral' }],
     cancelLabel: 'Cancelar',
   }
@@ -488,7 +489,7 @@ export function takeDialog(t: { channel: string; owner: string; closed: boolean 
 // ---------- what could not be done ----------
 
 const REFUSALS: Record<string, string> = {
-  'not-owner': 'Só o dono do canal pode fazer isso. Para fazer você, torne-se dono dele antes.',
+  'not-owner': 'Só quem comanda o canal pode fazer isso.',
   closed: 'O canal está encerrado.',
   'not-closed': 'O canal já está aberto.',
   desk: 'O canal da mesa segue a mesa: ele se encerra e reabre sozinho com o dono dela.',
@@ -498,8 +499,8 @@ const REFUSALS: Record<string, string> = {
   'name-taken': 'Já há um canal aberto com esse nome.',
   'bad-name': 'Use letras minúsculas, números e hífen (1 a 40), começando e terminando com letra ou número.',
   'not-member': 'Esse agente não está no canal.',
-  person: 'Este canal é da pessoa: nele ninguém a cala nem tira.',
-  muted: 'O dono silenciou você neste canal.',
+  person: 'A pessoa ouve e lê sempre: ninguém a põe fora da conversa.',
+  muted: 'Você está sem voz neste canal. Devolva a sua voz para falar.',
   'no-daemon': 'O tetherd não respondeu.',
 }
 
@@ -614,6 +615,9 @@ export const PANE_TEXT = {
   makeOwner: 'Tornar dono',
   /** In a channel of another, on her own row and in the channel's menu: she takes it. */
   take: 'Tornar-me dono deste canal',
+  /** Where the box was, when she was muted or removed: her own way back, with no change of owner. */
+  unmuteMe: 'Devolver minha voz',
+  comeBack: 'Voltar ao canal',
   /** Title of a member's action: "Calar Nome". */
   on: (verb: string, member: string): string => `${verb} ${member}`,
   talkTo: (member: string): string => `Falar com ${member}`,
@@ -668,12 +672,12 @@ export type MemberMenuEntry =
 export { agentNameMenu }
 
 /** `noDesk`: the agent has no pane (a live session outside any desk): the way to it is the peek card alone. */
-export interface MemberMenuInput { name: string; owner: boolean; /** The channel is of another: the person commands nobody in it. */ theirs?: boolean; muted: boolean; fromDesk: boolean; noDesk?: boolean; /** The person deafened it (deaf implies muted: the row says only "surdo"). */ deafened?: boolean; /** The host can deafen (the app, not the remote): the menu offers the row. */ canDeafen?: boolean; /** The channel can be given (open, not a desk's) and this member is not its owner already. */ give?: boolean; /** The member is at work and the view may stop it (the app's): the menu offers "Interromper", for it alone. */ interrupt?: boolean }
+export interface MemberMenuInput { name: string; owner: boolean; /** The person does not command the channel from this view. */ powerless?: boolean; /** She does not speak in the channel now (muted or removed): no "Falar com". */ voiceless?: boolean; muted: boolean; fromDesk: boolean; noDesk?: boolean; /** The person deafened it (deaf implies muted: the row says only "surdo"). */ deafened?: boolean; /** The host can deafen (the app, not the remote): the menu offers the row. */ canDeafen?: boolean; /** The channel can be given (open, not a desk's) and this member is not its owner already. */ give?: boolean; /** The member is at work and the view may stop it (the app's): the menu offers "Interromper", for it alone. */ interrupt?: boolean }
 
 /**
  * The member's menu (plan 2.6), also the menu of the agent's name wherever it shows: who it is, the way to its pane (go, peek), then
  * talk to, mute or give the voice back, take out. The owner has the same rows: taking him out is allowed and the dialog tells what follows.
- * In a channel of another (`theirs`) the rows of who commands it are not there.
+ * Where she does not command the channel (`powerless`) the rows of who does are not there.
  */
 export function memberMenu(m: MemberMenuInput): MemberMenuEntry[] {
   const info = [m.name, ...(m.owner ? ['dono'] : []), ...(m.deafened ? ['surdo'] : m.muted ? ['calado'] : []), ...(m.fromDesk ? ['da mesa'] : [])].join(' · ')
@@ -681,14 +685,14 @@ export function memberMenu(m: MemberMenuInput): MemberMenuEntry[] {
     { heading: info },
     ...goRows(m.noDesk === true),
     'sep',
-    { id: 'talk', icon: ICON.channel, label: PANE_TEXT.talkTo(m.name) },
+    ...(m.voiceless ? [] : [{ id: 'talk' as const, icon: ICON.channel, label: PANE_TEXT.talkTo(m.name) }]),
     ...(m.interrupt === true ? [{ id: 'interrupt' as const, icon: 'stop', label: PANE_TEXT.interrupt }] : []),
-    ...(m.theirs ? [] : ownerRows(m)),
+    ...(m.powerless ? [] : commandRows(m)),
   ]
 }
 
 /** The rows of who commands the channel, on one member of it. */
-function ownerRows(m: MemberMenuInput): MemberMenuEntry[] {
+function commandRows(m: MemberMenuInput): MemberMenuEntry[] {
   return [
     ...(m.give === true && !m.owner ? [{ id: 'give' as const, icon: 'crown-simple', label: PANE_TEXT.makeOwner }] : []),
     m.muted
@@ -767,7 +771,7 @@ export const STAR_TEXT = {
  * The channel's one menu (plan 2.5), drawn for the tab (right click) and for the bar's "⋯": two lines of information, the gestures,
  * the panel's own rows, and last "Encerrar canal…" (or "Reabrir canal"). Closed: the gestures that need an open channel go. The
  * desk's channel follows the desk (C17): it has neither "Encerrar" nor "Reabrir", and its second line says why. In a channel of
- * another the rows of who commands it are not there, and the first row takes it.
+ * another the first row takes it, the rows of who commands it are there too, and only giving it is not.
  */
 export function channelMenu(c: ChannelSummary, answer: MembersAnswer | undefined, view: ChannelMenuView = {}): ChannelMenuEntry[] {
   const members = answer?.members ?? []
@@ -779,10 +783,11 @@ export function channelMenu(c: ChannelSummary, answer: MembersAnswer | undefined
   const kind = desk ? `canal da mesa · segue a mesa: encerra e reabre com o dono dela${closed ? ' · encerrado' : ''}` : closed ? 'encerrado' : undefined
   const nobody = count === 0
   const hers = !view.ownerUnknown && isHers(c)
+  const may = !view.ownerUnknown && canModerate(c)
   const rows: ChannelMenuEntry[] = [{ heading: info }, ...(kind !== undefined ? [{ heading: kind }] : [])]
-  // A broadcast has no fixed members: the daemon refuses the join.
   if (!hers && !view.ownerUnknown) rows.push({ id: 'take', icon: 'crown-simple', label: PANE_TEXT.take, group: 'agent' })
-  else if (hers && !closed && c.kind !== 'broadcast') rows.push({ id: 'join', icon: ICON.join, label: PANE_TEXT.joinMenu, group: 'agent' })
+  // A broadcast has no fixed members: the daemon refuses the join.
+  if (may && !closed && c.kind !== 'broadcast') rows.push({ id: 'join', icon: ICON.join, label: PANE_TEXT.joinMenu, group: 'agent' })
   // The members' box is a toggle (checked) wherever the view draws it; the remote's own count opens the rich box. Always there
   // (an empty channel too): it is a pin of the bar, and a pin does not come and go.
   rows.push(view.membersOpen !== undefined ? { id: 'members', icon: 'users', label: PANE_TEXT.members, checked: view.membersOpen } : { id: 'members', icon: 'users', label: `${PANE_TEXT.members}…` })
@@ -799,7 +804,7 @@ export function channelMenu(c: ChannelSummary, answer: MembersAnswer | undefined
     const pick = (id: 'notifyAll' | 'notifyMine' | 'notifyOff', level: NotifyLevel): ChannelMenuEntry => ({ id, icon: 'bell', label: NOTIFY_LABEL[level], checked: view.notify === level, group: 'settings' })
     rows.push(pick('notifyAll', 'all'), pick('notifyMine', 'mine'), pick('notifyOff', 'off'))
   }
-  if (!closed && hers) {
+  if (!closed && may) {
     rows.push({ id: 'mute', icon: ICON.mute, label: 'Calar agente…', group: 'agent', ...(nobody ? { disabled: true } : {}) })
     if (muted > 0) rows.push({ id: 'unmute', icon: ICON.unmute, label: 'Devolver a voz…', group: 'agent' })
     rows.push({ id: 'remove', icon: ICON.remove, label: 'Tirar agente…', group: 'agent', ...(nobody ? { disabled: true } : {}) })
@@ -814,10 +819,10 @@ export function channelMenu(c: ChannelSummary, answer: MembersAnswer | undefined
     { id: 'link', icon: 'link', label: 'Copiar link do painel', group: 'folder' },
     { id: 'channelLink', icon: 'link', label: 'Copiar link do canal', group: 'folder' },
     { id: 'move', icon: 'arrow-square-out', label: 'Mover…' },
-    ...(closed || !hers ? [] : [{ id: 'rename' as const, icon: 'pencil-simple', label: MENU.rename }]),
+    ...(closed || !may ? [] : [{ id: 'rename' as const, icon: 'pencil-simple', label: MENU.rename }]),
     ...(closed || desk || !hers ? [] : [{ id: 'give' as const, icon: 'crown-simple', label: MENU.give, group: 'agent' as const }]),
     { id: 'closePane', icon: 'x', label: 'Fechar painel' })
-  if (!desk && hers) rows.push('sep', closed ? { id: 'reopen', icon: ICON.reopen, label: MENU.reopen } : { id: 'close', icon: ICON.close, label: MENU.close, danger: true })
+  if (!desk && may) rows.push('sep', closed ? { id: 'reopen', icon: ICON.reopen, label: MENU.reopen } : { id: 'close', icon: ICON.close, label: MENU.close, danger: true })
   return rows.map(r => {
     const p = r === 'sep' || 'heading' in r ? undefined : CHANNEL_BAR_PINS[r.id]
     return p ? { ...(r as Extract<ChannelMenuEntry, { id: ChannelMenuId }>), pin: p.pin, pinAt: p.at } : r

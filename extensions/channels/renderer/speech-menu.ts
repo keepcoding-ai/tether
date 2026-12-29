@@ -64,7 +64,7 @@ export interface SpeechMenuInput {
   canLink?: boolean
   /** The view answers a speech (its `say` carries a reply). */
   canReply: boolean
-  /** The speech may be pinned to the channel's top (the app's view, a live message). */
+  /** She may pin the speech to the channel's top, and share it (the app's view, a live message); also where she was removed and only commands. */
   canPin: boolean
   pinned: boolean
   /** The speech is her own and live in the app's view: she may edit it (or correct it) and delete it. */
@@ -115,7 +115,7 @@ function reactRows(i: SpeechMenuInput, a: SpeechActs): ContextMenuEntry[] {
 /**
  * The rows of a speech's menu, in order: "Reagir ›" (the five reactions and "Outro emoji…"), "Responder", then "Copiar link",
  * "Fixar mensagem" or "Desafixar", "Copiar texto", "Copiar como markdown", and her own speech's "Editar" (or "Corrigir") and
- * "Apagar". A view that only reads (`canReact` off) keeps the three copies. The rows' `pin` are the app's preset for the
+ * "Apagar". One who takes no part (`canReact` off) keeps the three copies, and the pin and the share where she commands. The rows' `pin` are the app's preset for the
  * surface: the bar looks as it always did until the person changes it.
  */
 export function speechRows(i: SpeechMenuInput, a: SpeechActs): ContextMenuRow[] {
@@ -132,13 +132,13 @@ export function speechRows(i: SpeechMenuInput, a: SpeechActs): ContextMenuRow[] 
   const second: ContextMenuRow[] = i.canLink === false ? [] : [{ id: SPEECH_ID.copyLink, icon: 'link', label: READ_TEXT.copyLink, hint: i.ref, pin: 'icon', run: () => a.copyLink() }]
   // Pin it to the top of the channel (her gesture of the app, any live speech): the strip and this speech change, nothing else.
   // Its two faces are one slot, so a mark of "Fixar mensagem" holds for "Desafixar".
-  if (i.canReact && i.canPin) {
+  if (i.canPin) {
     second.push(i.pinned
       ? { id: SPEECH_ID.unpin, slot: SPEECH_ID.pin, icon: 'push-pin', label: PIN_TEXT.unpin, run: () => a.pin(false) }
       : { id: SPEECH_ID.pin, slot: SPEECH_ID.pin, icon: 'push-pin', label: PIN_TEXT.pin, run: () => a.pin(true) })
   }
   // Share it with a member that did not see it (her gesture of the app): a submenu of the members; the app's menu only.
-  if (i.canReact && i.canPin && i.nested && i.shareWith?.length) {
+  if (i.canPin && i.nested && i.shareWith?.length) {
     second.push({
       id: SPEECH_ID.shareGroup, icon: 'tray-arrow-up', label: 'Compartilhar com…', run: () => {},
       children: [{ heading: 'Compartilhar a fala com' }, ...i.shareWith.map((m): ContextMenuRow => ({ id: SPEECH_ID.share(m.id), icon: '', label: m.name, dynamic: true, run: () => a.share(m.id) }))],

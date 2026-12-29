@@ -15,11 +15,12 @@ import { withInput } from '../../command-input.ts'
 import { agentActs } from './agent-acts.ts'
 import { paneStateOf, type PaneStateFacts } from '../../../app/shared/pane-state.ts'
 import {
-  NAME_PICK, PICK, GIVE_SELF, giveFolds, giveItems, RENAME_NAME_PICK, renameRow, agentLabel, channelPick, closeDialog, createRow, failedDialog, findChannel, joinItems, joinResultDialog, memberItem, memberItems, muteDialog, openGroupFolds, pickFolds, removeDialog, reopenDialog,
+  NAME_PICK, PICK, GIVE_SELF, giveFolds, giveItems, RENAME_NAME_PICK, renameRow, agentLabel, channelPick, closeDialog, createRow, failedDialog, findChannel, joinItems, joinResultDialog, memberItem, memberItems, muteDialog, openGroupFolds, PANE_TEXT, pickFolds, removeDialog, reopenDialog,
   type JoinOutcome, type MemberText,
   type AgentChoice, type ChannelScope, type MemberGesture,
 } from './texts.ts'
-import { isHers } from './ownership.ts'
+import { canModerate } from './ownership.ts'
+import { USER } from '../rules.ts'
 import { tellPersonName } from './person-name.ts'
 import { agentMembers } from './members-ask.ts'
 import type { MembersAnswer } from './view-model.ts'
@@ -166,6 +167,8 @@ export function createCommands(ui: TetherUi, deps: CommandDeps): Disposable[] {
   }))
   /** An agent the person named: the slot id, or the name its tab shows. */
   const agentId = (ref: string): string => {
+    // The person's own seat: she gives herself her voice back and joins again, and an agent of that name is not taken for her.
+    if (ref === USER) return USER
     const all = agents()
     return all.find(a => a.slotId === ref)?.slotId ?? all.find(a => a.name === ref || agentLabel(a) === ref)?.slotId ?? ref
   }
@@ -454,7 +457,7 @@ export function createCommands(ui: TetherUi, deps: CommandDeps): Disposable[] {
       const a = await ui.dialogs.ask(dialog).catch(() => undefined)
       if (a?.choice !== kind) return
     }
-    await act(what, kind, { channel: channel.id, agent }, call)
+    await act(agent !== USER ? what : kind === 'join' ? PANE_TEXT.comeBack : kind === 'unmute' ? PANE_TEXT.unmuteMe : what, kind, { channel: channel.id, agent }, call)
     await dir.refresh().catch(() => {})
   }
 
@@ -517,7 +520,7 @@ export function createCommands(ui: TetherUi, deps: CommandDeps): Disposable[] {
   // ---------- give ----------
 
   async function give(arg: ChannelArg, call?: string): Promise<void> {
-    const ch = await channelFor(arg, 'common-open', PICK.give, 'Dar canal', activeChannel())
+    const ch = await channelFor(arg, 'givable', PICK.give, 'Dar canal', activeChannel())
     if (!ch) return
     let to = arg.agent !== undefined ? (arg.agent === GIVE_SELF ? GIVE_SELF : agentId(arg.agent)) : undefined
     if (to === undefined) {
@@ -559,8 +562,7 @@ export function createCommands(ui: TetherUi, deps: CommandDeps): Disposable[] {
     [CMD.deafen, (a, call) => gesture('deafen', a, call)], [CMD.undeafen, (a, call) => gesture('undeafen', a, call)], [CMD.members, members],
     [CMD.close, close], [CMD.reopen, reopen], [CMD.rename, rename], [CMD.give, give],
   ]
-  // Run inside a channel's pane, a command without `channel` acts on that channel (no "which channel?" step), unless it is of another:
-  // these are the owner's gestures, so the list of hers opens.
+  // Run inside a channel's pane, a command without `channel` acts on that channel (no "which channel?" step), where she commands it.
   const activeChannel = (): string | undefined => {
     const id = ui.panes.activeId()
     return id !== undefined && id.startsWith(CHANNEL_PANE_PREFIX) ? channelIdOfPane(id) : undefined
@@ -571,8 +573,8 @@ export function createCommands(ui: TetherUi, deps: CommandDeps): Disposable[] {
     ui.commands.registerCommand(id, withInput(acts[id]!, (_source, raw, ctx) => {
       const arg = argOf(raw)
       const here = arg.channel === undefined && ASKS_CHANNEL.has(id) ? activeChannel() : undefined
-      const theirs = here !== undefined && dir.list().some(c => c.id === here && !isHers(c))
-      return fn(here !== undefined && !theirs ? { ...arg, channel: here } : arg, ctx?.call)
+      const refused = here !== undefined && dir.list().some(c => c.id === here && !canModerate(c))
+      return fn(here !== undefined && !refused ? { ...arg, channel: here } : arg, ctx?.call)
     })))
 
   // Test hook: fires a command as a menu does (a picker waits for the person, so it never resolves with the flow).

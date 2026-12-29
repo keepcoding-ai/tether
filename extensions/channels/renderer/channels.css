@@ -281,13 +281,15 @@
 .ch-send { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 12px; border: 0; border-radius: 5px; background: var(--accent); color: var(--on-accent); font: 600 12px var(--ui); cursor: pointer; }
 .ch-send:disabled { opacity: .55; cursor: default; }
 .ch-closed { padding: 8px 14px; border-top: 1px solid var(--border); background: var(--bg-2); font-size: 12px; color: var(--fg-dim); }
-/* In the place of the box: its owner muted or removed the person. */
+/* In the place of the box: the person was muted or removed. Her way back is the accent; taking the channel stands beside it. */
 .ch-barred { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 14px; border-top: 1px solid var(--border); background: var(--bg-2); font-size: 12px; line-height: 1.4; color: var(--fg-dim); }
 .ch-barred > svg.ph { width: 15px; height: 15px; flex: none; }
 .ch-barred-t { flex: 1 1 200px; min-width: 0; }
 
 .ch-btn { align-self: center; display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px; border-radius: 5px; border: 1px solid var(--border); background: var(--frame-bg); color: var(--fg); font-size: 12px; cursor: pointer; flex: none; }
 .ch-btn:hover { background: var(--bg-3); }
+.ch-btn.ch-barred-back { border-color: transparent; background: var(--accent); color: var(--on-accent); font-weight: 600; }
+.ch-btn.ch-barred-back:hover { filter: brightness(1.08); }
 .ch-empty { display: grid; place-items: center; text-align: center; padding: 30px 20px; gap: 6px; min-height: 160px; color: var(--fg-dim); }
 .ch-empty p { margin: 0; max-width: 340px; line-height: 1.5; }
 .ch-empty p.t { font-weight: 650; font-size: 14px; color: var(--fg); }
@@ -313,7 +315,7 @@
 .ch-mfind-q { flex: 1; min-width: 0; height: 28px; padding: 0 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg); font: 12.5px var(--ui); }
 .ch-mfind-q:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 .ch-mfind .ch-mfilter { border: 1px solid var(--border); height: 28px; }
-/* In a channel of another: the person's way to command it, under her name. */
+/* In a channel of another: the person's way to own it, under her name. */
 .ch-mtxt.ch-take { align-self: flex-start; }
 .ch-sec { padding: 10px 4px 4px; font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--fg-dim); }
 .ch-mrow { display: flex; flex-direction: column; gap: 3px; padding: 7px 8px; border-radius: 6px; }
