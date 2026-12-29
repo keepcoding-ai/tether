@@ -23,7 +23,7 @@ const out = mkdtempSync(join(tmpdir(), 'tether-promess-'))
 const shots = process.env.AFAR_SHOTS ?? join(out, 'shots')
 /** The built page, kept between runs of one commit so it is written once. */
 const webDir = join(tmpdir(), `tether-promess-web-${WEB}`)
-const TITLES: Record<string, string> = { c2: 'Abre', c3: 'Fica conectado', c4: 'Age', c5: 'Volta', c6: 'Não trava', c7: 'Acha', c8: 'É o mesmo tether', d: 'Mover para', c: 'Direto que cedeu a vaga', b: 'Não sei se foi', a: 'Parado e Desbloquear', e: 'Primeira abertura' }
+const TITLES: Record<string, string> = { c2: 'Abre', c3: 'Fica conectado', c4: 'Age', c5: 'Volta', c6: 'Não trava', c7: 'Acha', c8: 'É o mesmo tether', d: 'Mover para', c: 'Direto que cedeu a vaga', doff: 'Mover para com a Regência desligada', a: 'Parado e Desbloquear', b: 'Não sei se foi', e: 'Primeira abertura' }
 const ONLY = (process.env.PROMESS_ONLY ?? '').split(',').map(x => x.trim()).filter(Boolean)
 if (ONLY.some(id => !TITLES[id])) throw new Error(`PROMESS_ONLY: use ${Object.keys(TITLES).join(', ')}`)
 const wanted = (id: string): boolean => ONLY.length === 0 || ONLY.includes(id)
@@ -252,10 +252,13 @@ async function main(): Promise<void> {
     await afar.evaluate(id => (window as any).__tether.switchDesk(id), (await desksShown(afar))[0]!.id)
   }
   if (!wanted('c2')) await afar.waitForSelector('#conn.on', { state: 'attached', timeout: 60_000 })
-  writeFileSync(join(house.home, 'promess-target'), big.slots[0]!.id)
-  /** What the test tetherd holds of the agents (promess.fake-hook.mjs). */
-  const atPc = (): { target?: { turn: string; esc: number }; entries: { state: string; interrupted: boolean; note: boolean; esc: number; turn?: string }[] } => {
-    try { return JSON.parse(readFileSync(join(house.home, 'promess-agents.json'), 'utf8')) } catch { return { entries: [] } }
+  // The one stopped alone obeys Esc; these ignore it (none of them waits for the person).
+  const TARGET = big.slots[0]!.id, IGNORERS = [2, 3, 103, 203, 303, 403].map(i => big!.slots[i]!)
+  writeFileSync(join(house.home, 'promess-roles.json'), JSON.stringify({ target: TARGET, ignore: IGNORERS.map(s => s.id) }))
+  /** What the test tetherd and the stand-in terminals hold of the agents (promess.fake-hook.mjs). */
+  interface AtPc { turn: string; esc: number; stopped: boolean; screen?: string }
+  const atPc = (): { one: Record<string, AtPc | undefined>; entries: (AtPc & { id: string; state: string; interrupted: boolean })[] } => {
+    try { return JSON.parse(readFileSync(join(house.home, 'promess-agents.json'), 'utf8')) } catch { return { one: {}, entries: [] } }
   }
   if (wanted('e') && !wanted('c2')) {
     await afar.waitForTimeout(Math.max(0, from + 15_000 - Date.now()))
@@ -268,13 +271,19 @@ async function main(): Promise<void> {
     const badge = bar(afar, 'Conversas').locator('.cnt')
     const needs = await badge.waitFor({ state: 'visible', timeout: 30_000 }).then(() => Date.now() - from, () => Infinity)
     const shownCount = needs === Infinity ? '-' : await badge.textContent()
+    // The first tap after the number: how long until what it asks for is on screen.
+    const tapAt = Date.now()
+    await bar(afar, 'Conversas').tap()
+    const answered = await afar.locator('#phone-drawer h2').first().waitFor({ state: 'visible', timeout: 30_000 }).then(() => Date.now() - tapAt, () => Infinity)
+    await closeDrawer(afar)
+    const mounted = await pc.locator('.desk-layer').count()
     const names = async (p: Page): Promise<string> => JSON.stringify((await desksShown(p)).map(d => d.name).sort())
     const same = await untilTrue('the desks', async () => await names(afar) === await names(pc), 30_000).then(() => true, () => false)
     const [a, p] = [(await desksShown(afar)).length, (await desksShown(pc)).length]
     await afar.waitForTimeout(Math.max(0, from + 10_000 - Date.now()))
     const kb = (n: number): string => `${Math.round(n / 1024)} KB`
     if (wanted('e')) record('e', `medido (${AGENTS} agentes: conectado em ${on} ms, quem precisa em ${needs} ms; nos primeiros 10 s, do relay para o aparelho ${kb(wire.down - before.down)}, do aparelho ${kb(wire.up - before.up)}; arquivos da página, desde o endereço, ${kb(pageBytes)} na rede)`)
-    return { ok: same && needs <= 5_000, said: `conectado em ${on} ms; quem precisa de atenção em ${needs} ms, número ${shownCount} com ${WAITING} agentes esperando; mesas no app ${a}, no PC ${p}, ${same ? 'as mesmas' : 'diferentes'}` }
+    return { ok: same && needs <= 5_000, said: `conectado em ${on} ms; quem precisa de atenção em ${needs} ms, número ${shownCount} com ${WAITING} agentes esperando; primeiro toque depois do número (Conversas) respondido em ${answered} ms; mesas no app ${a}, no PC ${p}, ${same ? 'as mesmas' : 'diferentes'}; montadas no PC ${mounted}` }
   })
 
   await check('c3', afar, async () => {
@@ -317,7 +326,7 @@ async function main(): Promise<void> {
     const parts: string[] = []
     let ok = true
     const act = async (what: string, run: () => Promise<string>): Promise<void> => {
-      try { await closeDrawer(afar); parts.push(`${what}: ${await run()}`) } catch (e) { ok = false; parts.push(`${what}: FALHOU, ${(e as Error).message.split('\n')[0]!.slice(0, 150)}`); await screenshot(afar, shots, `c4-${what.replaceAll(' ', '-')}`).catch(() => undefined) }
+      try { await closeDrawer(afar); parts.push(`${what}: ${await run()}`) } catch (e) { ok = false; parts.push(`${what}: FALHOU, ${(e as Error).message.split('\n')[0]!.slice(0, 500)}`); await screenshot(afar, shots, `c4-${what.replaceAll(' ', '-')}`).catch(() => undefined) }
     }
     await act('responder', async () => `no PC em ${await sayInRoom(afar, 'pode fechar, sim')} ms`)
     await act('aprovar', async () => {
@@ -335,26 +344,29 @@ async function main(): Promise<void> {
       await untilTrue('the approval on the PC', async () => await state() !== was, 15_000)
       return `no PC em ${Date.now() - at} ms`
     })
-    await act('parar um', async () => {
-      const id = big!.slots[0]!.id
-      await openByName(afar, TARGET_STOP)
+    // One that obeys and one that ignores: the app has to say each as it is on the PC.
+    const stopOne = async (who: { id: string; name: string }, obeys: boolean): Promise<string> => {
+      await openByName(afar, who.name)
       const item = afar.locator('[data-row-id="phone.stop-agent"]').first()
       await openPaneMenu(afar, item)
       const at = Date.now()
       await item.tap()
-      // Stopped on the PC: its terminal got the Esc and the daemon holds no turn of it.
-      await untilTrue('the agent stopped on the PC', async () => { const t = atPc().target; return t !== undefined && t.esc > 0 && t.turn !== 'busy' }, 15_000).catch(async () => {
-        // Which half failed: the order not arriving, no Esc sent (the screen read as idle), or the turn left open.
-        const log = join(house.home, 'promess-hook.log')
-        const arrived = existsSync(log) && readFileSync(log, 'utf8').includes(`interrupt ${id}`)
-        throw new Error(`não parou no PC: pedido ${arrived ? 'chegou' : 'não chegou'}; Esc ${atPc().target?.esc ?? '?'}x; turno ${atPc().target?.turn ?? '?'}; na tela: ${await controls(afar)}`)
-      })
+      // The sentences of app/renderer/phone-stop-rules.ts interruptSaid; a toast, the drawer being closed.
+      const said = afar.getByText(new RegExp(`${who.name} parou\\.|Mandei ${who.name} parar|Pedi a ${who.name} que parasse|${who.name} já estava parado|${who.name} não parou`)).first()
+      const text = await said.waitFor({ state: 'visible', timeout: 20_000 }).then(async () => (await said.textContent())!.trim(), () => undefined)
       const ms = Date.now() - at
-      await afar.waitForTimeout(2_000)
-      const toast = await afar.getByText('Você interrompeu', { exact: false }).first().textContent({ timeout: 2_000 }).catch(() => null)
-      await screenshot(afar, shots, 'c4-parar-um')
-      return `parado no PC em ${ms} ms (Esc no terminal ${atPc().target!.esc}x, turno ${atPc().target!.turn}); na tela: ${toast ? `"${toast.trim()}"` : 'nenhuma confirmação vista'}`
-    })
+      await screenshot(afar, shots, `c4-parar-um-${obeys ? 'obedece' : 'ignora'}`)
+      await afar.waitForTimeout(1_500)
+      const pcNow = atPc().one[who.id]
+      const truth = `no PC: Esc ${pcNow?.esc ?? '?'}x, tela ${pcNow?.screen ?? '?'}, turno ${pcNow?.turn ?? '?'}, ${pcNow?.stopped ? 'parou' : 'não parou'}`
+      const saidStopped = text?.includes(`${who.name} parou.`) === true
+      const right = pcNow !== undefined && pcNow.esc > 0 && pcNow.stopped === obeys && text !== undefined && saidStopped === obeys
+      const line = `${who.name} (${obeys ? 'obedece' : 'ignora o Esc'}): app ${text ? `"${text}"` : 'não disse nada'} em ${ms} ms; ${truth}`
+      if (!right) throw new Error(line)
+      return line
+    }
+    await act('parar um', () => stopOne({ id: TARGET, name: TARGET_STOP }, true))
+    await act('parar o que ignora', () => stopOne(IGNORERS[0]!, false))
     // The path of p28 (app/renderer/phone-stop.ts): Menu, "Parar agentes…", "Parar todos os N", "Parar agora".
     await act('parar todos', async () => {
       await closeDrawer(afar)
@@ -370,14 +382,32 @@ async function main(): Promise<void> {
       await afar.locator('dialog[data-dialog="phone-stop-all"] [data-choice="now"]').tap()
       const batch = async (): Promise<{ state: string }[]> => ((await house.client.request({ t: 'pause-get' }) as any).pause?.entries ?? [])
       const done = await untilTrue('every agent of the stop stopped on the PC', async () => { const e = await batch(); return e.length > 0 && e.every(x => x.state.startsWith('stopped')) }, 60_000).then(() => true, () => false)
-      const entries = await batch()
+      if (!done) throw new Error((await batch()).length ? `"${label}": o PC não fechou a parada em 60 s` : `"${label}": o PC não recebeu o pedido de parar`)
       const ms = Date.now() - at
-      await afar.waitForTimeout(2_000)
+      // The agents that obeyed report it, each as its own pane (`pause_done`): that is the confirmation the phone counts.
+      await untilTrue('the dump of the stop', async () => atPc().entries.length > 0, 10_000)
+      const obeyed = atPc().entries.filter(e => e.stopped)
+      let reported = 0
+      for (let i = 0; i < obeyed.length; i += 20) {
+        await Promise.all(obeyed.slice(i, i + 20).map(async e => {
+          const r = await house.client.request({ t: 'verb', ns: 'pause', name: 'done', args: { text: 'parei' }, slotId: e.id, key: 'promess' }) as { t: string }
+          if (r.t !== 'error') reported++
+        }))
+      }
+      const shown = async (): Promise<string> => (await afar.locator('#phone-drawer').innerText()).replace(/\n+/g, ' | ')
+      await untilTrue('the phone to count the confirmations', async () => new RegExp(`Confirmaram que pararam · ${reported}\\b|Todos os ${reported} pararam`).test(await shown()), 30_000).catch(() => undefined)
+      const text = await shown()
+      await screenshot(afar, shots, 'c4-parar-todos')
       const held = atPc().entries
-      const count = (f: (x: (typeof held)[number]) => boolean): number => held.filter(f).length
-      const states = [...new Set(held.map(x => x.state))].map(s => `${s} ${count(x => x.state === s)}`).join(', ')
-      const said = `"${label}": ${entries.filter(x => x.state.startsWith('stopped')).length} de ${entries.length} parados no PC em ${ms} ms; no tetherd de teste: ${states}; receberam Esc ${count(x => x.esc > 0)}; marcados pelo daemon como interrompidos ${count(x => x.interrupted)}; com resposta do agente (stopped) ${count(x => x.state === 'stopped')}; ainda em turno ${count(x => x.turn === 'busy')}`
-      if (!done) throw new Error(entries.length ? said : `"${label}": o PC não recebeu o pedido de parar`)
+      const ignored = held.filter(e => !e.stopped && e.esc > 0)
+      const confirmed = Number(/Confirmaram que pararam · (\d+)/.exec(text)?.[1] ?? 0)
+      const ordered = Number(/Receberam a ordem de parar · (\d+)/.exec(text)?.[1] ?? 0)
+      // Names under "Confirmaram que pararam" (the phone lists a few of them): none may be of one that did not stop.
+      const listed = /Confirmaram que pararam · \d+(.*)$/.exec(text)?.[1] ?? ''
+      const wrong = IGNORERS.filter(s => listed.split(' | ').includes(s.name)).map(s => s.name)
+      const said = `"${label}": no PC ${obeyed.length} pararam de fato e ${ignored.length} ignoraram o Esc (${held.length} na parada, fechada em ${ms} ms); ${reported} avisaram que pararam; no app: "${/\d+ de \d+ confirm\w+ que par\w+|Todos os \d+ pararam|O agente parou/.exec(text)?.[0] ?? 'sem título'}", confirmaram ${confirmed}, receberam a ordem ${ordered}${wrong.length ? `; ditos parados sem ter parado: ${wrong.join(', ')}` : ''}`
+      // Right only when the app says stopped exactly of who stopped, and of nobody else.
+      if (!(ignored.length > 0 && reported === obeyed.length && confirmed === obeyed.length && ordered === ignored.length && !/Todos os \d+ pararam/.test(text) && wrong.length === 0)) throw new Error(said)
       return said
     })
     return { ok, said: parts.join('; ') }
@@ -445,21 +475,20 @@ async function main(): Promise<void> {
     const row = afar.locator('.fun-row', { has: afar.locator('.fun-name', { hasText: new RegExp(`^${target.name}$`) }) }).first()
     const total = (await afar.locator('#phone-drawer h2').first().textContent())?.trim()
     at = Date.now()
-    const front0 = await blocks()
     await screenshot(afar, shots, 'c7-primeira-tela')
-    let afterState = ''
-    for (const cut of ['Esperam você', target.label]) {
-      if (await row.isVisible()) break
-      if (await block(cut).count() === 0) throw new Error(`sem o bloco "${cut}" depois de ${taps} toques; blocos agora: ${await blocks() || 'nenhum'}; na primeira tela: ${front0 || 'nenhum'}`)
-      await tap(block(cut))
-      if (cut === 'Esperam você') { afterState = await blocks(); await screenshot(afar, shots, 'c7-depois-do-estado') }
-    }
-    if (!await row.isVisible()) throw new Error(`"${target.name}" (${target.label}) não aparece depois de ${taps} toques; linhas: ${(await rows()).join(', ')}`)
+    // The label's block alone: its cut lists who waits for the person first.
+    if (await block(target.label).count() === 0) throw new Error(`sem o bloco "${target.label}" na primeira tela; blocos: ${await blocks() || 'nenhum'}`)
+    await tap(block(target.label))
+    await screenshot(afar, shots, 'c7-depois-do-label')
+    if (!await row.isVisible()) throw new Error(`"${target.name}" (${target.label}) não aparece no corte do label; linhas: ${(await rows()).join(', ')}`)
+    const line = (await row.innerText()).replace(/\n+/g, ' · ')
+    const both = line.includes('espera você') && line.includes(target.label)
     await tap(row)
     const opened = await front(afar).getByText(target.name).first().isVisible().catch(() => false)
+    const ms = Date.now() - at
     await bar(afar, 'Conversas').tap()
     await clear()
-    return { ok: taps <= 3 && opened, said: `"${target.name}" (${target.label}), fora da primeira tela: ${taps} toques, ${Date.now() - at} ms, ${opened ? 'aberta' : 'a tela do agente não apareceu'}; ${total}; blocos depois de "Esperam você": ${afterState || 'nenhum'}` }
+    return { ok: taps <= 3 && opened && both, said: `Conversas, label "${target.label}", linha "${line}": ${taps} toques, ${ms} ms; a conversa aberta ${both ? 'espera a pessoa e tem o label' : 'NÃO mostra as duas coisas na linha'}${opened ? '' : '; a tela do agente não apareceu'}; fora da primeira tela; ${total}` }
   })
 
   await check('c8', afar, async () => {
@@ -476,18 +505,32 @@ async function main(): Promise<void> {
 
   const agent = (i: number): string => `Agente ${String(i).padStart(3, '0')}`
 
-  await check('d', afar, async () => {
-    const id = big!.slots[108]!.id
-    await openByName(afar, agent(108))
-    const move = afar.locator('[data-row-id="pane.move"]').first()
-    await openPaneMenu(afar, move)
-    await move.tap()
-    await afar.locator('#phone-drawer .fun-field').fill('Obra 20')
-    await screenshot(afar, shots, 'd-mover-para')
+  /** What the screen is saying to the person right now: toasts and status lines. */
+  const notices = (): Promise<string[]> => afar.locator('[role="status"]:visible, [role="alert"]:visible, [class*="toast"]:visible').allInnerTexts()
+    .then(all => [...new Set(all.map(t => t.replace(/\s+/g, ' ').trim()).filter(Boolean))])
+  /** "Mover…" of one agent's pane to a desk: how long until the PC has it there, and what the screen said. */
+  const move = async (i: number, desk: string, shot: string): Promise<{ moved: boolean; ms: number; said: string[] }> => {
+    const id = big!.slots[i]!.id
+    await openByName(afar, agent(i))
+    const item = afar.locator('[data-row-id="pane.move"]').first()
+    await openPaneMenu(afar, item)
+    await item.tap()
+    await afar.locator('#phone-drawer .fun-field').fill(desk)
+    const before = await notices()
     const at = Date.now()
-    await afar.locator('#phone-drawer .fun-row', { has: afar.locator('.fun-name', { hasText: /^Obra 20$/ }) }).first().tap()
-    await untilTrue('the pane in the desk chosen, on the PC', async () => (await desksShown(pc)).find(d => d.name === 'Obra 20')!.panes.includes(id), 20_000)
-    return { ok: true, said: `${agent(108)} passou para Obra 20 no PC em ${Date.now() - at} ms` }
+    await afar.locator('#phone-drawer .fun-row', { has: afar.locator('.fun-name', { hasText: new RegExp(`^${desk}$`) }) }).first().tap()
+    const there = async (): Promise<boolean> => (await desksShown(pc)).find(d => d.name === desk)!.panes.includes(id)
+    let said: string[] = []
+    // Until it moves or the screen says something, past the portal's 10 s for an act of the app.
+    await untilTrue('an outcome', async () => { said = (await notices()).filter(t => !before.includes(t)); return said.length > 0 || await there() }, 30_000).catch(() => undefined)
+    const ms = Date.now() - at
+    await screenshot(afar, shots, shot)
+    return { moved: await there(), ms, said }
+  }
+
+  await check('d', afar, async () => {
+    const r = await move(108, 'Obra 20', 'd-regencia-ligada')
+    return { ok: r.moved, said: `com a Regência ligada: ${agent(108)} ${r.moved ? 'passou para Obra 20 no PC' : 'não mudou de mesa'} em ${r.ms} ms; aviso na tela: ${r.said.join(' / ') || 'nenhum visto'}` }
   })
 
   // Nine conversations of agents, one more than a device holds open (DIRECT_OPEN_PER_DEVICE).
@@ -510,12 +553,57 @@ async function main(): Promise<void> {
     return { ok: gone, said: `o primeiro de ${names.length} Diretos mostrou "Voltar a acompanhar"; ${gone ? 'voltou ao tocar' : 'o aviso ficou depois do toque'}` }
   })
 
+  // The same move with the Regência off, as a house is born: the PC's app is loaded again with it off (a switch of an
+  // extension takes effect at the next start). What is asked is that the screen says something.
+  await check('doff', afar, async () => {
+    const file = join(house.home, 'settings.json'), set = JSON.parse(readFileSync(file, 'utf8'))
+    set.extensions.enabled = set.extensions.enabled.filter((x: string) => x !== 'regency')
+    set.extensions.disabled.push('regency')
+    writeFileSync(file, JSON.stringify(set))
+    await pc.reload()
+    await untilTrue('the desks on the PC again', async () => (await desksShown(pc)).length >= DESKS_TOTAL, 90_000)
+    const r = await move(109, 'Obra 21', 'd-regencia-desligada')
+    if (r.moved) throw new Error(`a guia mudou de mesa: a recarga do PC não desligou a Regência, este passo não provou nada (aviso: ${r.said.join(' / ') || 'nenhum'})`)
+    return { ok: r.said.length > 0, said: `com a Regência desligada: a guia não mudou de mesa; aviso na tela em ${r.ms} ms: ${r.said.join(' / ') || 'NENHUM em 30 s'}` }
+  })
+
   const unlockIfAsked = async (): Promise<boolean> => {
     const key = afar.locator('#afar-cover [data-uv="lock"]')
     if (!await key.isVisible()) return false
     await key.tap()
     return true
   }
+
+  // Before (b), which takes the portal down: it moves the portal's clock past the 8 h without a gesture that the lock by
+  // fingerprint allows, and puts it back.
+  await check('a', afar, async () => {
+    const clock = join(house.home, 'promess-clock')
+    writeFileSync(clock, String(8 * 3_600_000 + 60_000))
+    try {
+      await afar.waitForTimeout(1_500)
+      const said = afar.getByText('Parado por falta de uso', { exact: false }).first()
+      let how = 'sozinho'
+      if (!await said.waitFor({ state: 'visible', timeout: 45_000 }).then(() => true, () => false)) {
+        // Nothing asked the house by itself: the screen asks when it comes back to the front, with no gesture.
+        how = 'quando a página voltou para a frente'
+        await afar.evaluate(() => { document.dispatchEvent(new Event('visibilitychange')); window.dispatchEvent(new Event('online')) })
+        if (!await said.waitFor({ state: 'visible', timeout: 15_000 }).then(() => true, () => false)) {
+          how = 'só depois de um toque em Mesas'
+          await bar(afar, 'Mesas').tap()
+          await said.or(afar.locator('#afar-cover[open]')).first().waitFor({ state: 'visible', timeout: 15_000 })
+        }
+      }
+      await screenshot(afar, shots, 'a-parado')
+      const covered = await mode(afar) !== 'open'
+      const kept = (await desksShown(afar)).length
+      if (await said.isVisible()) await afar.getByRole('button', { name: 'Desbloquear' }).first().tap()
+      await untilTrue('the screen unlocked', async () => { await unlockIfAsked(); return await connected(afar) && !await said.isVisible() }, 40_000)
+      await screenshot(afar, shots, 'a-destrancado')
+      return { ok: !covered && kept >= DESKS_TOTAL, said: `aviso apareceu ${how}; tela ${covered ? 'coberta' : 'à vista'} com ${kept} mesas; destrancou e voltou; prazo adiantado no relógio do portal de teste` }
+    } finally {
+      writeFileSync(clock, '0')
+    }
+  })
 
   await check('b', afar, async () => {
     const flag = join(house.home, 'promess-slow-act')
@@ -544,31 +632,6 @@ async function main(): Promise<void> {
     } finally {
       renameSync(flag, `${flag}.${Date.now()}`)
     }
-  })
-
-  // Last: it moves the portal's clock past the 8 h without a gesture that the lock by fingerprint allows.
-  await check('a', afar, async () => {
-    writeFileSync(join(house.home, 'promess-clock'), String(8 * 3_600_000 + 60_000))
-    await afar.waitForTimeout(1_500)
-    const said = afar.getByText('Parado por falta de uso', { exact: false }).first()
-    let how = 'sozinho'
-    if (!await said.waitFor({ state: 'visible', timeout: 45_000 }).then(() => true, () => false)) {
-      // Nothing asked the house by itself: the screen asks when it comes back to the front, with no gesture.
-      how = 'quando a página voltou para a frente'
-      await afar.evaluate(() => { document.dispatchEvent(new Event('visibilitychange')); window.dispatchEvent(new Event('online')) })
-      if (!await said.waitFor({ state: 'visible', timeout: 15_000 }).then(() => true, () => false)) {
-        how = 'só depois de um toque em Mesas'
-        await bar(afar, 'Mesas').tap()
-        await said.or(afar.locator('#afar-cover[open]')).first().waitFor({ state: 'visible', timeout: 15_000 })
-      }
-    }
-    await screenshot(afar, shots, 'a-parado')
-    const covered = await mode(afar) !== 'open'
-    const kept = (await desksShown(afar)).length
-    if (await said.isVisible()) await afar.getByRole('button', { name: 'Desbloquear' }).first().tap()
-    await untilTrue('the screen unlocked', async () => { await unlockIfAsked(); return await connected(afar) && !await said.isVisible() }, 40_000)
-    await screenshot(afar, shots, 'a-destrancado')
-    return { ok: !covered && kept >= DESKS_TOTAL, said: `aviso apareceu ${how}; tela ${covered ? 'coberta' : 'à vista'} com ${kept} mesas; destrancou e voltou; prazo adiantado no relógio do portal de teste` }
   })
 
   machine = [

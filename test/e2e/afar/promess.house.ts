@@ -139,6 +139,13 @@ export async function startBig(o: { tmp: string; env: Record<string, string> }):
   const pc = await house.open('pc')
   await untilTrue(`the ${DESKS_TOTAL} desks on the PC`, async () => (await desksShown(pc)).length >= DESKS_TOTAL, 60_000)
   step(`${DESKS_TOTAL} mesas no PC`)
+  // Every desk opened once, so the PC's app has the 60 mounted, as after a day of use; then back to the first.
+  const all = await desksShown(pc)
+  for (const d of [...all, all[0]!]) {
+    await pc.evaluate(id => (window as any).__tether.switchDesk(id), d.id)
+    await pc.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))))
+  }
+  step(`${await pc.locator('.desk-layer').count()} mesas montadas no PC`)
   // The issue with something to approve and a channel that asks, each in a seeded desk.
   const into = async (desk: string, url: string): Promise<void> => {
     const d = (await desksShown(pc)).find(x => x.name === desk)!
