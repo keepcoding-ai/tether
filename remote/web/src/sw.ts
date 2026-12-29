@@ -15,6 +15,7 @@
 // record of the house, no cache write. A tap opens (or brings forward) the app at the place the notice names, by its query.
 import { cacheName, CACHE_PREFIX, shellKey } from './shell-cache.ts'
 import { loadShell } from './release.ts'
+import { OPEN_PLACE } from './afar/notice-place.ts'
 import { isSkipWaiting, mayAskUpdate } from './update-rules.ts'
 import { parsePushNotice, PUSH_TITLE } from '../../../src/remote/webpush.ts'
 
@@ -30,9 +31,9 @@ interface PushEv extends Wait { data: { json(): unknown } | null }
 interface MsgEv extends Wait { data: unknown; source: { url?: unknown; navigate?(url: string): Promise<unknown> } | null }
 interface ShownNotice { data: unknown; close(): void }
 interface ClickEv extends Wait { notification: ShownNotice }
-interface WindowClient { url: string; focus(): Promise<unknown>; navigate(url: string): Promise<unknown> }
+interface WindowClient { url: string; focus(): Promise<unknown>; navigate(url: string): Promise<unknown>; postMessage(message: unknown): void }
 interface Scope {
-  registration: { scope: string; waiting: unknown; showNotification(title: string, o: { body: string; tag: string; icon: string; badge: string; data: { url: string }; renotify: boolean }): Promise<void> }
+  registration: { scope: string; waiting: unknown; showNotification(title: string, o: { body: string; tag: string; icon: string; badge: string; data: { url: string; tag?: string }; renotify: boolean }): Promise<void> }
   clients: { matchAll(o: { type: 'window'; includeUncontrolled: boolean }): Promise<readonly WindowClient[]>; openWindow(url: string): Promise<unknown> }
   addEventListener(type: 'install' | 'activate', fn: (e: Wait) => void): void
   addEventListener(type: 'fetch', fn: (e: FetchEv) => void): void
@@ -132,20 +133,23 @@ sw.addEventListener('push', e => {
   const title = n?.title ?? PUSH_TITLE
   const body = n?.body ?? 'Há algo para você no tether.'
   e.waitUntil(sw.registration.showNotification(title, {
-    body, tag: n?.tag ?? 'tether', icon: at('icons/icon-192.png'), badge: at('icons/icon-192.png'), data: { url: placeOf(n?.url) }, renotify: true,
+    body, tag: n?.tag ?? 'tether', icon: at('icons/icon-192.png'), badge: at('icons/icon-192.png'), data: { url: placeOf(n?.url), ...(n ? { tag: n.tag } : {}) }, renotify: true,
   }))
 })
 
 sw.addEventListener('notificationclick', e => {
   e.notification.close()
-  const d = e.notification.data as { url?: unknown } | null
-  const url = placeOf(typeof d?.url === 'string' ? d.url.slice(sw.registration.scope.length) : undefined)
+  const d = e.notification.data as { url?: unknown; tag?: unknown } | null
+  const said = placeOf(typeof d?.url === 'string' ? d.url.slice(sw.registration.scope.length) : undefined)
+  // The app's own screen has no tab of who waits: it goes to the agent, which only the notice's opaque tag names.
+  const url = WHOLE && typeof d?.tag === 'string' && /^a:[0-9a-f]{16}$/.test(d.tag) ? `${sw.registration.scope}?a=${d.tag.slice(2)}` : said
   e.waitUntil((async () => {
-    const open = (await sw.clients.matchAll({ type: 'window', includeUncontrolled: true })).find(c => c.url.startsWith(sw.registration.scope))
+    const windows = (await sw.clients.matchAll({ type: 'window', includeUncontrolled: true })).filter(c => c.url.startsWith(sw.registration.scope))
+    const open = (WHOLE ? windows.find(c => !c.url.startsWith(at(PAIR_PAGE))) : undefined) ?? windows[0]
     if (!open) { await sw.clients.openWindow(url); return }
     await open.focus()
-    // The app's own screen does not read the notice's place: it comes forward as it is, with what was half written in it.
-    if (WHOLE) return
+    // The app's own screen goes there by itself, with no reload: what was half written in it stays.
+    if (WHOLE) { open.postMessage({ type: OPEN_PLACE, search: new URL(url).search }); return }
     if (open.url !== url) await open.navigate(url).catch(() => undefined)
   })())
 })
