@@ -1101,7 +1101,8 @@ function setupNarrow(): Narrow {
     goTo: id => {
       sidebars?.uncover()
       const pill = fixedPills().find(t => t.id === id)
-      if (pill) { notePlace(); goToTarget(pill) } else desks.switchTo(id)
+      if (pill) { notePlace(); goToTarget(pill) } else if (desks.isDrawer(id)) enterSystemDesk(id)
+      else desks.switchTo(id)
     },
     deskMenu: (id, x, y) => showDeskMenu(id, x, y),
     needs: () => [
@@ -2260,13 +2261,13 @@ function revealDesk(id: string): boolean {
   return true
 }
 
-/** A queue desk's new name from a manager (its own input, not the pill's). */
 /** The narrow window has no row of desks to rename in: the name is asked in a field of its own. */
 async function renameDeskByField(id: string): Promise<void> {
   const typed = await askName({ label: 'Nome da mesa', value: deskName(id) })
   if (typed !== undefined) renameDeskTo(id, typed)
 }
 
+/** A queue desk's new name from a manager (its own input, not the pill's). */
 function renameDeskTo(id: string, name: string): boolean {
   const clean = name.trim()
   if (!clean || !desks.desks.some(d => d.id === id)) return false
