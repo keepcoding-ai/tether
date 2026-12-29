@@ -93,6 +93,7 @@ const ACTS: Partial<Record<OpName, (b: Record<string, unknown>) => string>> = {
   'device.revoke': () => 'desconectar um aparelho',
   'owners.give': (b) => named(b.seen, 'dar a um agente a mesa ou uma guia de', 'dar poder a um agente'),
   'owners.return': (b) => named(b.seen, 'devolver o que foi dado em', 'devolver o que foi dado a um agente'),
+  'house.pause-remove': () => 'tirar um agente da parada',
 }
 
 export const actWords = (op: OpName, body: Record<string, unknown>): string | undefined => ACTS[op]?.(body)
