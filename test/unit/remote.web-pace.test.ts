@@ -1,8 +1,22 @@
-// The pace of a device's requests (remote/web/src/pace.ts), measured by the house's own limiter (src/remoted/limits.ts).
+// The pace of a device's requests (remote/web/src/pace.ts), measured by what a house of before refuses: it counts requests, and
+// closes the session of who insists. The house of now puts them in line (src/remoted/queue.ts) and says so.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { Pace, PACE, type PaceStore, type Rank } from '../../remote/web/src/pace.ts'
-import { DeviceLimiter, LIMITS } from '../../src/remoted/limits.ts'
+
+/** The ceilings of a house of before, in a sliding minute. */
+const LIMITS = { requestsPerMin: 120, gesturesPerMin: 30, hsPerTicketPerMin: 6 }
+class DeviceLimiter {
+  readonly #at: Record<'requests' | 'gestures', number[]> = { requests: [], gestures: [] }
+  #one(of: 'requests' | 'gestures', max: number, now: number): 'ok' | 'limit' {
+    const at = this.#at[of] = this.#at[of].filter((t) => now - t < 60_000)
+    if (at.length >= max) return 'limit'
+    at.push(now)
+    return 'ok'
+  }
+  request(now: number): 'ok' | 'limit' { return this.#one('requests', LIMITS.requestsPerMin, now) }
+  gesture(now: number): 'ok' | 'limit' { return this.#one('gestures', LIMITS.gesturesPerMin, now) }
+}
 
 class Clock {
   now = 1_000_000
@@ -28,7 +42,7 @@ class Clock {
 const memory = (): PaceStore => { const m = new Map<string, string>(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => { m.set(k, v) } } }
 
 function bench(pace: Pace, clock: Clock, refuse: () => boolean = () => false): { ask(rank: Rank, name?: string, gesture?: boolean): void; sent: { at: number; name: string }[]; limiter: DeviceLimiter; verdicts: string[] } {
-  const sent: { at: number; name: string }[] = [], limiter = new DeviceLimiter(LIMITS), verdicts: string[] = []
+  const sent: { at: number; name: string }[] = [], limiter = new DeviceLimiter(), verdicts: string[] = []
   return {
     sent, limiter, verdicts,
     ask(rank, name = rank, gesture = false) {

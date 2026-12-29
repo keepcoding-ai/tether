@@ -61,8 +61,8 @@ export interface Manager {
   readRonda(slotIds: readonly string[]): Promise<void>
   /** Something the screen shows changed (the caps, the processes, a ronda). */
   onChange: () => void
-  /** An act was answered "trancado". */
-  onLocked: () => void
+  /** An act was answered "trancado". `idle`: only for lack of use, and what is in sight may stay. */
+  onLocked: (idle: boolean) => void
   dispose(): void
 }
 
@@ -181,7 +181,7 @@ export function createManager(d: ManagerDeps): Manager {
         switch (step.do) {
           case 'done': return { ok: true, body: step.body }
           case 'fail': return { ok: false, code: step.code, body: r.body }
-          case 'locked': session = undefined; m.onLocked(); return { ok: false, code: 'locked' }
+          case 'locked': session = undefined; m.onLocked(r.body.error === 'idle-lock'); return { ok: false, code: 'locked' }
           case 'prove': {
             // A code proved over the session that fell is of no use in this one: that is no mistake of the person's.
             const again = coded && provedOn !== s ? 'stale' : step.again
@@ -204,7 +204,7 @@ export function createManager(d: ManagerDeps): Manager {
       const r = await s.request(line.code, body)
       const step = actStepOf(r, 'none')
       if (step.do === 'done') return { ok: true, body: step.body }
-      if (step.do === 'locked') { session = undefined; m.onLocked(); return { ok: false, code: 'locked' } }
+      if (step.do === 'locked') { session = undefined; m.onLocked(r.body.error === 'idle-lock'); return { ok: false, code: 'locked' } }
       return { ok: false, code: step.do === 'fail' ? step.code : 'cut' }
     },
 

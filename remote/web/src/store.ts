@@ -31,6 +31,10 @@ export interface HouseRecord {
   pairedAtMs: number
   /** When a session with this house last opened. Absent: none since the field exists. */
   usedAtMs?: number
+  /** When the house was last asked for the next ticket (./renew.ts). */
+  renewAskedAtMs?: number
+  /** When the person last unlocked in this page: what is in sight is covered ABS_LOCK_MS later, whatever the house was asked. */
+  unlockedAtMs?: number
   /**
    * The id of the platform credential registered on the pairing session (spec 7.4 point 1), for `allowCredentials`.
    * Absent: nothing was registered, and this device only reads. Not a secret; the key stays in the authenticator.

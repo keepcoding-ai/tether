@@ -1,4 +1,4 @@
-// The pace of this device's requests, below what the house takes from one device (src/remoted/limits.ts: 120 requests and 30
+// The pace of this device's requests, below what a house of before takes from one device (120 requests and 30
 // gestures in a sliding minute, all its sessions together; 16 at once a session; 6 handshakes a minute per ticket). Over those the
 // house refuses, and closes the session of a device that insists: so nothing leaves here that would pass them.
 //   - Three ranks: what the person does (and who needs her), what the screen in front of her reads, and the rest. The rest has a small share of its own
@@ -91,6 +91,8 @@ export class Pace {
     } else if (this.#heldUntil <= this.#now()) { this.#refused = false; this.#holdMs = PACE.holdMs }
     this.wake()
   }
+
+  get queues(): boolean { return this.#queued }
 
   /** Whether the house itself puts the requests in line. */
   queued(on: boolean): void {

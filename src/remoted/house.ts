@@ -342,7 +342,7 @@ export class House {
     this.#items = new ItemsFeed(deps.noticeGapsMs?.items)
     this.#afar = afarFamilies({
       acts: deps.acts, reads: deps.reads, writes: deps.writes, slots: () => deps.attention.slots(),
-      extensions: (deps.catalog ?? []).map((e) => e.extension), home: deps.userHome, now: () => deps.now(), log: (m) => deps.log(m),
+      extensions: (deps.catalog ?? []).map((e) => e.extension), home: deps.userHome, queues: true, now: () => deps.now(), log: (m) => deps.log(m),
     })
     this.#codes = new HouseCodes({
       ask: (a) => this.#d.ask(a), now: () => this.#d.now(), log: (m) => this.#d.log(m), limits: this.#lim,

@@ -35,6 +35,11 @@ export interface AfarScreenOptions extends DeviceOptions {
   prover: Prover
   /** The house says this device is locked: whoever owns the screen covers it and asks for the person. */
   onLocked(): void
+  /**
+   * The house locked this device for lack of use alone: what is in sight stays, and nothing new comes. `wanted`: the person did or
+   * opened something, and is to be asked for; false: the screen only read by itself.
+   */
+  onIdle?(wanted: boolean): void
   /** The renderer asked for the connection again. */
   reconnect(): void
   /** The device this screen runs on; absent in a test. */
@@ -47,6 +52,8 @@ export interface AfarApi {
   up(session: AfarSession): void
   /** The session went, or was locked: what the renderer shows stays, and nothing is asked until `up`. */
   down(why: string): void
+  /** The house answers, locked for lack of use: what the renderer shows stays, and the person's next step says `onIdle`. */
+  idle(): void
   /** An event of the session, by its code. */
   event(code: number, body: Record<string, unknown>): void
   /** The person tapped a notice: its channel or agent comes forward, now or once there is a session. */
@@ -58,6 +65,8 @@ export interface AfarApi {
  * screen keeps what it had.
  */
 const REST: ReadonlySet<OpName> = new Set<OpName>(['channels.seen', 'talk.asks', 'house.seen', 'house.labels', 'house.names', 'house.habits', 'house.procs', 'house.profiles', 'items.labels', 'items.board.watch', 'items.efforts.code'])
+/** A read this soon after a tap or a key is of what the person opened. */
+const OF_A_TAP_MS = 1_000
 const NOT_YET = 'Isto ainda não funciona de longe.'
 /** Why the house said no, where the code alone would leave the person guessing. */
 const REFUSED: Readonly<Record<string, string>> = {
@@ -73,19 +82,36 @@ export function afarApi(o: AfarScreenOptions): AfarApi {
 
   // ---- the acts: the same way the other screens of this device manage the house (../manage.ts)
   const acts = createManager({ credential: true, prover: o.prover })
-  acts.onLocked = () => { if (session) o.onLocked() }
+  acts.onLocked = (idle) => { if (!session) return; if (idle) rest(true); else o.onLocked() }
+
+  // ---- locked for lack of use: the screen stays as it was, and only what the person does asks for her
+  let resting = false
+  let tapped = -Infinity
+  for (const type of ['click', 'keydown'] as const) globalThis.addEventListener?.(type, () => { tapped = Date.now() }, true)
+  const byHand = (): boolean => Date.now() - tapped < OF_A_TAP_MS
+  const rest = (wanted: boolean): void => {
+    session = undefined
+    resting = true
+    reads.clear()
+    acts.detach()
+    digest.down()
+    o.onIdle?.(wanted)
+  }
 
   // ---- the wire. The session keeps the pace (../live.ts); here the same read on its way serves whoever asks it
   /** Counts what the house told: a read that left before may be older than it. */
   let news = 0
   const reads = new Map<string, { at: number; answer: Promise<Record<string, unknown>> }>()
   const ask = async (op: OpName, body: AskBody, sent: () => void): Promise<Record<string, unknown>> => {
-    const line = opByName(op)!, s = session
-    if (!s) throw new Away()
+    const line = opByName(op)!, s = session, wanted = byHand()
+    if (!s) { if (resting && wanted) o.onIdle?.(true); throw new Away() }
     const r = await s.request(line.code, body as Record<string, unknown>, { mutates: line.mutates, sent, ...(REST.has(op) ? { rank: 'rest' } : {}) })
     if (r.status === RES_STATUS.ok) return r.body
     if (r.status === -1) throw new Away()
-    if (r.status === RES_STATUS.locked) { if (session === s) o.onLocked(); throw new Away() }
+    if (r.status === RES_STATUS.locked) {
+      if (session === s) { if (o.onIdle && r.body.error === 'idle-lock') rest(wanted); else o.onLocked() }
+      throw new Away()
+    }
     throw new Refused(typeof r.body.error === 'string' ? r.body.error : r.status === RES_STATUS.limit ? 'slow-down' : 'failed')
   }
   const wire: AfarWire = {
@@ -102,6 +128,7 @@ export function afarApi(o: AfarScreenOptions): AfarApi {
       return mine.answer
     },
     async act(op, body = {}) {
+      if (resting) { o.onIdle?.(true); throw new Refused('locked') }
       const proof = opByName(op)!.presence
       const r = await acts.act(op, body as Record<string, unknown>, proof === 'per-act' ? { proof: 'act' } : proof === 'window' ? { proof: 'window' } : {})
       news++
@@ -194,6 +221,7 @@ export function afarApi(o: AfarScreenOptions): AfarApi {
       // The renderer reads everything again when the connection comes back, once: it must first hear that it had gone.
       if (state.connected) this.down('')
       session = s
+      resting = false
       acts.attach(s)
       // Before the lists: who needs the person, and what is new.
       digest.up()
@@ -201,8 +229,10 @@ export function afarApi(o: AfarScreenOptions): AfarApi {
       void deliver()
     },
     go(place) { wanted = place; void deliver() },
+    idle() { resting = true },
     down(why) {
       session = undefined
+      resting = false
       reads.clear()
       acts.detach()
       digest.down()

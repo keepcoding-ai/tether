@@ -3,13 +3,14 @@
 // protecting and signing out are the other page's (pair.html, ../main.ts): with no house here, that one takes over, and it
 // comes back only with a house. What covers the screen (locked, no connection yet, open elsewhere, a proof to give) is drawn
 // over it, never in its place, so a half-written text outlives a lock.
-import { CLOSE, IDLE_LOCK_MS, OP_CODES, RES_STATUS, relayUrlAllowed, selfTest } from '../../../../src/remote/index.ts'
+import { ABS_LOCK_MS, CLOSE, IDLE_LOCK_MS, OP_CODES, RES_STATUS, relayUrlAllowed, selfTest } from '../../../../src/remote/index.ts'
 import { h, mount } from '../dom.ts'
 import { browserLocks, holdHouse, type HouseLock } from '../house-lock.ts'
 import { deviceOfPage } from '../guard-rules.ts'
 import { connect, type Ended, type Live } from '../live.ts'
 import { paceOf } from '../pace.ts'
 import { readWays, withPresence, type PresenceFail } from '../presence.ts'
+import { renewDue, renewTicket } from '../renew.ts'
 import { SIGN_OUT_TEXT } from '../sign-out.ts'
 import { deleteHouse, loadHouse, saveHouse, type HouseRecord } from '../store.ts'
 import type { AskBox, Chosen } from '../unlock.ts'
@@ -154,10 +155,24 @@ const askInCover: AskBox = (a) => new Promise<Chosen | undefined>((resolve) => {
   ask(a.offer, a.fail)
 })
 
-/** The house asks for the person: the screen is covered at once, and the ways this device has now come right after. */
-async function locked(l: Live): Promise<void> {
+/** The lock on the cover is only for lack of use, and the person asked for it: she may go back to what was in sight. */
+let idle = false
+
+/** Locked for lack of use: what is in sight stays, said to be standing still, and her next step asks for her (./api.ts). */
+function resting(l: Live, wanted: boolean): void {
+  if (live !== l || cover.open) return
+  if (wanted) void locked(l, true)
+  else sayNote('Parado por falta de uso.', { label: 'Desbloquear', run: () => { if (live) void locked(live, true) } })
+}
+
+/**
+ * The house asks for the person: the screen is covered at once, and the ways this device has now come right after. `rests`: it
+ * locked for lack of use alone, so what is under the cover stays as it was.
+ */
+async function locked(l: Live, rests = false): Promise<void> {
   if (live !== l) return
-  screen?.down('')
+  idle = rests
+  if (!rests) screen?.down('')
   draw({ kind: 'locked', title: 'Trancado' })
   const w = await readWays(l, record?.credentialId !== undefined)
   if (live === l) drawLocked(l, w && offerOf(w), w ? {} : { fail: 'cut' })
@@ -168,8 +183,9 @@ function drawLocked(l: Live, offer: Offer | undefined, now: { fail?: PresenceFai
   const device = deviceOfPage()
   draw({
     kind: 'locked', title: 'Trancado', ...(offer && !offer.none ? { text: `Confirme que é você para ver ${record?.houseName || 'a sua casa'}.` } : {}),
-    parts: unlockParts({ offer, ...now, device, now: Date.now(), onLock: () => void unlock(l, offer), onCode: (code) => void unlock(l, offer, code), onAgain: () => void locked(l) }),
-    focus: () => unlockFocus(cover, { offer, ...(now.fail ? { fail: now.fail } : {}), device }), quiet: leave,
+    parts: unlockParts({ offer, ...now, device, now: Date.now(), onLock: () => void unlock(l, offer), onCode: (code) => void unlock(l, offer, code), onAgain: () => void locked(l, idle) }),
+    // The house says again whether it is still for lack of use alone.
+    focus: () => unlockFocus(cover, { offer, ...(now.fail ? { fail: now.fail } : {}), device }), quiet: idle ? { label: 'Agora não', run: () => void open(l, true) } : leave,
   })
 }
 
@@ -178,17 +194,27 @@ async function unlock(l: Live, offer: Offer | undefined, code?: string): Promise
   drawLocked(l, offer, { busy: code === undefined ? 'lock' : 'code' })
   const r = await withPresence({ live: l, credentialId: record?.credentialId, ask: { purpose: 'unlock' }, ...(code !== undefined ? { code } : {}) })
   if (live !== l) return
-  if (r.ok) { await open(l); return }
+  if (r.ok) {
+    if (record) { record = { ...record, unlockedAtMs: Date.now() }; void saveHouse(record).catch(() => undefined) }
+    await open(l)
+    return
+  }
   // What serves now may have changed with it: a block began, or the PC took the way off.
   const w = r.fail === 'cancelled' ? undefined : await readWays(l, record?.credentialId !== undefined)
   if (live === l) drawLocked(l, w ? offerOf(w) : offer, { fail: r.fail })
 }
 
 /** The session answers: unlocked, the renderer gets it (the first time, it is loaded); locked, the person is asked. */
-async function open(l: Live): Promise<void> {
+async function open(l: Live, back = false): Promise<void> {
   const r = await l.request(OP_CODES['house.extensions'])
   if (live !== l) return
-  if (r.status === RES_STATUS.locked) { await locked(l); return }
+  if (r.status === RES_STATUS.locked) {
+    if (r.body.error !== 'idle-lock' || !screen || !(back || overScreen())) { await locked(l); return }
+    if (back) draw(undefined)
+    screen.idle()
+    resting(l, false)
+    return
+  }
   if (r.status !== RES_STATUS.ok) {
     if (!l.ended) { live = undefined; void l.close(CLOSE.normal) }
     // It answered, and does not know the question: a tether of before this screen.
@@ -198,7 +224,7 @@ async function open(l: Live): Promise<void> {
   if (!screen) {
     const [{ openScreen }, { createProver }] = await Promise.all([import('./screen.ts'), import('../unlock.ts')])
     const prover = createProver({ credentialId: () => record?.credentialId, ask: askInCover })
-    screen ??= await openScreen({ house: record!.id, houseName: record!.houseName, active: r.body.active as string[], prover, here: here.device, onLocked: () => { if (live) void locked(live) }, reconnect: retryNow })
+    screen ??= await openScreen({ house: record!.id, houseName: record!.houseName, active: r.body.active as string[], prover, here: here.device, onLocked: () => { if (live) void locked(live) }, onIdle: (wanted) => { if (live) resting(live, wanted) }, reconnect: retryNow })
     if (live !== l) return
   }
   sayVisible()
@@ -207,6 +233,40 @@ async function open(l: Live): Promise<void> {
   screen.up(l)
   sayNote(undefined)
   draw(undefined)
+  coverInTime()
+  void renew(l)
+}
+
+let coverTimer: ReturnType<typeof setTimeout> | undefined
+/** The person's last unlock runs out by this page's clock too: then what is in sight is covered, before the house is asked anything. */
+function coverInTime(): void {
+  clearTimeout(coverTimer)
+  const at = record?.unlockedAtMs
+  if (at === undefined) return
+  const left = at + ABS_LOCK_MS - Date.now()
+  if (left > 0) { coverTimer = setTimeout(coverInTime, left); return }
+  // Once: were she unlocked elsewhere since, the house opens, and this page no longer knows until when.
+  record = { ...record!, unlockedAtMs: undefined }
+  if (!screen || document.body.dataset.afar === 'locked' && !idle) return
+  screen.down('')
+  draw({ kind: 'locked', title: 'Trancado', ...(live ? {} : { act: { label: 'Tentar agora', run: retryNow } }), quiet: leave })
+  if (live) void open(live)
+}
+
+let renewing = false
+/** The next ticket, once the one in use lived half its life (../renew.ts). It fails in silence: the one held still opens. */
+async function renew(l: Live): Promise<void> {
+  if (renewing || !record || !renewDue(record, Date.now())) return
+  renewing = true
+  try {
+    record = { ...record, renewAskedAtMs: Date.now() }
+    await saveHouse(record)
+    const got = await renewTicket(record, l)
+    if (!got || !record) return
+    // On the disk before it is used: from its first use on the one before is refused.
+    await saveHouse({ ...record, ...got })
+    record = { ...record, ...got }
+  } catch { /* another day */ } finally { renewing = false }
 }
 
 function sayVisible(): void {
@@ -227,13 +287,17 @@ async function stillThere(): Promise<void> {
 
 /** The small notice over the screen: what it had stays in sight and in use while there is no connection. Its text changes in place. */
 const note = h('div', { class: 'afar-note', role: 'status' })
-const noteText = h('span', {}), noteAct = h('button', { type: 'button' }, 'Tentar agora')
-noteAct.addEventListener('click', () => retryNow())
+const noteText = h('span', {}), noteAct = h('button', { type: 'button' })
+const AGAIN: Act = { label: 'Tentar agora', run: retryNow }
+let noteRun: Act = AGAIN
+noteAct.addEventListener('click', () => noteRun.run())
 note.append(noteText, noteAct)
-function sayNote(text: string | undefined, act = false): void {
+function sayNote(text: string | undefined, act: Act | boolean = false): void {
   if (text === undefined) { note.hidden = true; return }
   if (!note.isConnected) document.body.append(note)
   noteText.textContent = text
+  noteRun = typeof act === 'object' ? act : AGAIN
+  noteAct.textContent = noteRun.label
   noteAct.hidden = !act
   note.hidden = false
 }
@@ -334,9 +398,9 @@ async function ended(e: Ended): Promise<void> {
   // A question of the session that went: the screen under it says there is no connection.
   if (dropAsk) draw(undefined)
   if (e.by === 'peer' && code === CLOSE.idle && document.visibilityState === 'visible') {
-    // A house of before lets go of a session with no request for a while: it comes back by itself. One closed sooner gave its place to
+    // A house that queues lets go of none for lack of use: this page gave its place. A house of before lets go of a session with no request for a while: it comes back by itself. One closed sooner gave its place to
     // a newer page of this device: to call at once would take it back, and so on in circles, so it waits for the person.
-    if (Date.now() - liveSince >= IDLE_LOCK_MS) { attempt = 0; retryNow(); return }
+    if (!(record && paceOf(record.id).queues) && Date.now() - liveSince >= IDLE_LOCK_MS) { attempt = 0; retryNow(); return }
     yielded = true
     if (overScreen()) sayNote(ELSEWHERE, true)
     else draw({ kind: 'elsewhere', title: ELSEWHERE, act: { label: 'Usar aqui', run: retryNow }, quiet: leave })
@@ -409,7 +473,12 @@ async function boot(): Promise<void> {
 
 addEventListener('online', () => { if (timer) retryNow(); else void stillThere() })
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') void stillThere()
+  if (document.visibilityState === 'visible') {
+    // A phone asleep holds the timers back.
+    if (record?.unlockedAtMs !== undefined && Date.now() >= record.unlockedAtMs + ABS_LOCK_MS) coverInTime()
+    void stillThere()
+    if (live && !cover.open) void renew(live)
+  }
   else sayVisible()
   if (document.visibilityState === 'visible' && (timer || yielded)) retryNow()
 })
