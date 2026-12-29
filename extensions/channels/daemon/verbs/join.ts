@@ -8,8 +8,8 @@ export const joinVerb: VerbDef = {
   beings: true,
   houseEffect: 'The agent named is put in the room, is told, and hears everything said there from then on.',
   houseTargets: ['canal', 'agent'],
-  description: 'Join an open channel yourself, or (only as its owner) join another agent with `agent`. An agent removed from a channel cannot come back alone: only the owner joins it again (`removed`). The person, by her name or `user`, is joined only when you removed her; she can also take the channel for herself at any time.',
-  help: 'Entra num canal aberto; o dono pode juntar outro agente (<agente>).',
+  description: 'Join an open channel yourself, or join another agent with `agent` (only in a channel you own or the channel of a desk you own). An agent removed from a channel cannot come back alone: only who commands the channel joins it again (`removed`). The person, by her name or `user`, is joined only when she was removed; she also comes back by herself.',
+  help: 'Entra num canal aberto; quem comanda o canal pode juntar outro agente (<agente>).',
   input: { type: 'object', properties: { canal: CANAL_PROP, agent: AGENT_PROP }, required: ['canal'] },
   positional: ['canal', 'agent'],
   async run(deps, caller, args) {

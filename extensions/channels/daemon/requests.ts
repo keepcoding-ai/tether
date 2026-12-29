@@ -215,12 +215,12 @@ export function pageMembersOf(api: RequestsApi, c: Pick<Channels, 'nameOf'>, ch:
   return Object.entries(ch.members).map(([id, m]) => ({ id, ...userOf(api, id), name: c.nameOf(id), ...(m.muted !== undefined ? { muted: true as const } : {}), ...(m.deafened !== undefined ? { deafened: true as const } : {}), ...(isOutOfReserve(ch, id) ? { outside: true as const } : {}) }))
 }
 
-/** What the person reads when the channel is another's: she is a member there, and commands it once she takes it (`give` to herself). */
+/** What the person reads when the channel is another's: she commands it, and what is still its owner's alone she does once she takes it (`give` to herself). */
 const NOT_HERS: Partial<Record<string, string>> = {
   'not-owner': 'só o dono do canal faz isto; para fazer você, torne-se a dona dele antes',
   'not-author': 'só quem abriu a enquete a encerra, ou a dona do canal; para encerrar você, torne-se a dona dele antes',
-  muted: 'o dono silenciou você neste canal; para falar, torne-se dono dele',
-  removed: 'o dono tirou você deste canal; para falar, torne-se dono dele',
+  muted: 'o dono silenciou você neste canal; para falar, devolva a sua voz',
+  removed: 'o dono tirou você deste canal; para falar, volte a ele',
 }
 
 const refuse =(code: string, message: string): DoorError => new DoorError(code as ErrorCode, message)
@@ -528,7 +528,7 @@ export function registerChannelRequests(
       return { channel: summary(r.channel), already: !r.changed }
     }],
 
-    // Quiet: the person's gesture, in the app or from afar; the fan-out decides who may (the channel's owner).
+    // Quiet: the person's gesture, in the app or from afar; the fan-out decides who may (rules.ts `moderateRefusal`).
     ['quiet', async (c, a, ctx) => {
       manager(ctx)
       const ch = channelOf(c, a)
@@ -626,7 +626,7 @@ export function registerChannelRequests(
       return { channel: summary(r.channel), seq: r.line.seq, delivered: r.delivered }
     }],
 
-    // Rename: the person's gesture, in the app or from afar (a pair of EXT_WRITES); the fan-out decides who may (the channel's owner, a
+    // Rename: the person's gesture, in the app or from afar (a pair of EXT_WRITES); the fan-out decides who may (rules.ts `renameRefusal`, a
     // closed channel refuses) and answers `name-taken` / `bad-name` as it does to an owner agent.
     ['rename', async (c, a, ctx) => {
       const afar = manager(ctx)

@@ -7,11 +7,13 @@
 // or speaks in it. `members` is who is in the room; who is reached in a pane, reads by a cursor and is called by default is
 // `agentsOf`: she sees the room on her screen, and no line is delivered to her.
 //
-// Roles in a channel are derived, never stored: `owner` or `member`, for the person too (`roleIn`). The owner commands the channel
-// (join, remove, mute, close, reopen), and nobody else does. The person owns the channels she created, the ones nobody else owns and
-// the desk channels (`isOwner`); in a channel of another she is a member, and takes it by an explicit gesture (`giveRefusal`).
-// There its owner mutes her and takes her out like any member, and she still reads it all; what keeps her is that the take is never
-// refused, and puts her back in with her voice. Where she is an owner nobody mutes or removes her (`person`), and wherever she is she is
+// Roles in a channel are derived, never stored: `owner` or `member`, for the person too (`roleIn`). Whose the channel is (`isOwner`)
+// says the role, and who gives it. Who commands it (join, remove, mute, close, reopen, rename) is wider (`moderateRefusal`): the
+// person in every channel, the live owner of the desk in the channel of that desk, and the channel's owner.
+// The person owns the channels she created, the ones nobody else owns and the desk channels; in a channel of another she is a
+// member, and takes it by an explicit gesture (`giveRefusal`). There its owner, and nobody else, mutes her and takes her out
+// (`silenceRefusal`), and she still reads it all; she gives herself her voice back, or joins again, with no need to take the channel.
+// Where she is an owner nobody mutes or removes her (`person`), and wherever she is she is
 // never deafened nor left out of a reserved conversation. An agent owner
 // whose pane is forgotten, who leaves or who is removed gives the channel up for good (`ownerEnded`): coming back, it is only
 // a member, and the channel falls to the person. A desk channel follows its desk.
@@ -946,7 +948,7 @@ export function agentOwnerOf(ch: Channel): AgentId | undefined {
 }
 
 /**
- * Whether `who` commands the channel now: its agent owner (`ownerOf`), or the person where no agent owns it. A desk channel is hers
+ * Whether the channel is `who`'s now (the role, and who gives it; who commands it is `moderateRefusal`): its agent owner (`ownerOf`), or the person where no agent owns it. A desk channel is hers
  * too, beside the owner of its desk: it is never given by hand, so she would have no way to take it.
  */
 export function isOwner(who: Who, ch: Channel): boolean {
@@ -959,31 +961,39 @@ export function endsOwnership(ch: Channel, id: AgentId): boolean {
   return agentOwnerOf(ch) === id
 }
 
-/** Who may join another agent, remove, mute, unmute and close: the owner, while it hears. Says nothing about open or closed. */
-export function mayModerate(who: Who, ch: Channel): boolean {
-  return moderateRefusal(who, ch) === undefined
+/** Who may join another agent, remove, mute, unmute, quiet, rename, close and reopen (`moderateRefusal`). Says nothing about open or closed. */
+export function mayModerate(who: Who, ch: Channel, deskOwner?: AgentId): boolean {
+  return moderateRefusal(who, ch, deskOwner) === undefined
 }
 
 /** Why `agent` is not muted, unmuted or removed, by whoever asks: it is the person, in a channel she owns (a desk channel too). */
 export const personRefusal = (agent: Who, ch: Channel): 'person' | undefined => (agent === USER && isOwner(USER, ch) ? 'person' : undefined)
 
-/** Why `who` may not command the channel: not its owner, or an owner that does not hear now (it commands again when it hears). */
-export function moderateRefusal(who: Who, ch: Channel): 'not-owner' | 'deafened' | 'reserved' | undefined {
-  return isOwner(who, ch) ? outOf(ch, who) : 'not-owner'
+/** Why `who`, that commands the channel, may not mute or remove `agent`: it is the person, and only the agent that owns the channel does that to her. */
+export const silenceRefusal = (who: Who, agent: Who, ch: Channel): 'person' | undefined =>
+  personRefusal(agent, ch) ?? (agent === USER && agentOwnerOf(ch) !== who ? 'person' : undefined)
+
+/**
+ * Why `who` may not command the channel, or undefined when it may: the person, in every channel; the channel's owner; and
+ * `deskOwner`, the live owner of the channel's desk (`Channel.desk`), a member or not. It counts only on a desk channel; absent:
+ * the desk has none, or who asks does not know. An agent that does not hear now commands again when it hears.
+ */
+export function moderateRefusal(who: Who, ch: Channel, deskOwner?: AgentId): 'not-owner' | 'deafened' | 'reserved' | undefined {
+  if (who === USER) return undefined
+  return isOwner(who, ch) || (isDeskChannel(ch) && deskOwner === who) ? outOf(ch, who) : 'not-owner'
 }
 
-/** Why `who` may not decide who hears the channel (reserve, deafen, share): only the person does (v1), and only in a channel of hers. */
-export function audienceRefusal(who: Who, ch: Channel): 'not-moderator' | 'not-owner' | undefined {
-  if (who !== USER) return 'not-moderator'
-  return isOwner(who, ch) ? undefined : 'not-owner'
+/** Why `who` may not decide who hears a channel (reserve, deafen, share): only the person does (v1), in every channel. */
+export function audienceRefusal(who: Who): 'not-moderator' | undefined {
+  return who === USER ? undefined : 'not-moderator'
 }
 
 /**
- * Why `who` may not start a reserved conversation with `heard`, or undefined when it may: only the person, on an open channel of hers
+ * Why `who` may not start a reserved conversation with `heard`, or undefined when it may: only the person, on an open channel
  * not already reserved, with agents of the channel only (none is fine: she alone). She is always in it and is never named.
  */
 export function reserveRefusal(who: Who, ch: Channel, heard: readonly AgentId[]): ReturnType<typeof audienceRefusal> | 'closed' | 'already-reserved' | 'person' | 'not-member' {
-  const may = audienceRefusal(who, ch)
+  const may = audienceRefusal(who)
   if (may) return may
   if (ch.closed) return 'closed'
   if (ch.reserved) return 'already-reserved'
@@ -993,10 +1003,10 @@ export function reserveRefusal(who: Who, ch: Channel, heard: readonly AgentId[])
 
 /**
  * Why `who` may not deafen or bring back `agent`, or undefined when it may: only the person (v1), on a member of an open
- * channel of hers. Never an agent, the owner and the deafened one included; and never herself (`person`).
+ * channel. Never an agent, the owner and the deafened one included; and never herself (`person`).
  */
 export function deafenRefusal(who: Who, ch: Channel, agent: AgentId): ReturnType<typeof audienceRefusal> | 'closed' | 'person' | 'not-member' {
-  const may = audienceRefusal(who, ch)
+  const may = audienceRefusal(who)
   if (may) return may
   if (ch.closed) return 'closed'
   if (agent === USER) return 'person'
@@ -1005,7 +1015,7 @@ export function deafenRefusal(who: Who, ch: Channel, agent: AgentId): ReturnType
 
 /**
  * Why `who` may not share the lines `lo..hi` with `agent`, or undefined when it may: only the person (v1), with a member of an
- * open channel of hers, a stretch of lines that exist (`last`: the channel's newest seq).
+ * open channel, a stretch of lines that exist (`last`: the channel's newest seq).
  */
 export function shareRefusal(who: Who, ch: Channel, agent: AgentId, lo: number, hi: number, last: number): ReturnType<typeof deafenRefusal> | 'unknown-line' {
   const refusal = deafenRefusal(who, ch, agent)
@@ -1151,13 +1161,14 @@ export function maySay(who: Who, ch: Channel): boolean {
 
 /**
  * Why `who` may not join `agent` (itself when absent) to the channel, or undefined when it may. An agent joins itself to any
- * open channel it was not removed from; joining another, a removed one included, takes the owner.
+ * open channel it was not removed from, and the person comes back also where she was removed; joining another, a removed one
+ * included, takes who commands the channel.
  */
-export function joinRefusal(who: Who, ch: Channel, agent?: AgentId): 'closed' | 'not-owner' | 'deafened' | 'reserved' | 'removed' | undefined {
+export function joinRefusal(who: Who, ch: Channel, agent?: AgentId, deskOwner?: AgentId): 'closed' | 'not-owner' | 'deafened' | 'reserved' | 'removed' | undefined {
   if (ch.closed) return 'closed'
   const self = agent === undefined || agent === who
-  if (self) return isRemoved(ch, who) ? 'removed' : undefined
-  return moderateRefusal(who, ch)
+  if (self) return who !== USER && isRemoved(ch, who) ? 'removed' : undefined
+  return moderateRefusal(who, ch, deskOwner)
 }
 
 /** The desk brings this pane of its desk into the desk channel: not already a member and not removed from it. */
@@ -1173,8 +1184,8 @@ export function closeRefusal(who: Who, ch: Channel): 'desk' | 'closed' | 'not-ow
 }
 
 /**
- * Why `who` may not reopen the channel, or undefined when it may. A common channel: the owner (as `ownerOf` reads it while
- * closed). A desk channel is never reopened by hand ('desk', the person included): it reopens with its
+ * Why `who` may not reopen the channel, or undefined when it may. A common channel: who commands it (the owner as `ownerOf` reads it
+ * while closed). A desk channel is never reopened by hand ('desk', the person included): it reopens with its
  * desk getting an owner again.
  */
 export function reopenRefusal(who: Who, ch: Channel): 'desk' | 'not-closed' | 'not-owner' | 'deafened' | 'reserved' | undefined {
@@ -1184,12 +1195,12 @@ export function reopenRefusal(who: Who, ch: Channel): 'desk' | 'not-closed' | 'n
 }
 
 /**
- * Why `who` may not rename the channel, or undefined when it may: the owner, on an open channel. A desk
+ * Why `who` may not rename the channel, or undefined when it may: who commands it, on an open channel. A desk
  * channel is renamed too (its name is not its desk's; the title follows the desk).
  */
-export function renameRefusal(who: Who, ch: Channel): 'closed' | 'not-owner' | 'deafened' | 'reserved' | undefined {
+export function renameRefusal(who: Who, ch: Channel, deskOwner?: AgentId): 'closed' | 'not-owner' | 'deafened' | 'reserved' | undefined {
   if (ch.closed) return 'closed'
-  return moderateRefusal(who, ch)
+  return moderateRefusal(who, ch, deskOwner)
 }
 
 /**
@@ -1202,7 +1213,7 @@ export function giveRefusal(who: Who, ch: Channel, to: Who): 'desk' | 'closed' |
   if (isDeskChannel(ch)) return 'desk'
   if (who === USER && to === USER) return undefined
   if (ch.closed) return 'closed'
-  return mayModerate(who, ch) ? undefined : 'not-owner'
+  return isOwner(who, ch) && outOf(ch, who) === undefined ? undefined : 'not-owner'
 }
 
 /** The role of `who` in the channel, the person like anyone: the owner, a member, or none. */

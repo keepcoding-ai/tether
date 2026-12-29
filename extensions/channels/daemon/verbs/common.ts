@@ -172,7 +172,7 @@ export const isTotal = (deps: VerbDeps, caller: VerbCaller): boolean => hasPerso
 
 /**
  * Who a gesture on the channel is allowed as, and whom it is recorded as: a being with the person's power, in a channel that is
- * not its own, acts as the person (who commands only the channels of hers) and signs with its own name; anyone else acts as itself.
+ * not its own, acts as the person (who commands every channel) and signs with its own name; anyone else acts as itself.
  */
 export function actorOf(deps: VerbDeps, caller: VerbCaller, ch: Channel): { who: Who; via?: ActVia } {
   return agentOwnerOf(ch) !== caller.slotId && isTotal(deps, caller) ? { who: USER, via: { by: signer(deps, caller) } } : { who: caller.slotId }
@@ -246,7 +246,7 @@ const REFUSALS: Record<Refusal, string> = {
   'bad-name': 'nome de canal: letras minúsculas, números e hífens, de 1 a 40 caracteres',
   exists: 'o canal já existe',
   'not-member': 'o agente não está no canal',
-  person: 'é a pessoa: ninguém a põe fora da conversa, e no canal de que ela é dona ninguém a cala nem tira',
+  person: 'é a pessoa: ninguém a põe fora da conversa, só o agente dono do canal a cala ou tira, e no canal de que ela é dona ninguém',
   closed: 'o canal está encerrado',
   muted: 'você está calado neste canal',
   quiet: 'o canal está calado; fale com a pessoa ou espere ela reabrir',
@@ -255,8 +255,8 @@ const REFUSALS: Record<Refusal, string> = {
   'already-reserved': 'já há uma conversa reservada neste canal',
   'audience-changed': 'quem ouve o canal mudou desde que a tela mostrou; confira e mande de novo',
   'not-moderator': 'só a pessoa (no app ou de longe) faz isto',
-  'not-owner': 'só o dono do canal faz isto',
-  removed: 'o agente foi tirado do canal; só o dono o junta de novo',
+  'not-owner': 'só quem comanda o canal faz isto: o dono dele, o dono da mesa (no canal da mesa) ou a pessoa',
+  removed: 'o agente foi tirado do canal; só quem comanda o canal o junta de novo',
   desk: 'o canal da mesa só segue a mesa',
   'not-closed': 'o canal não está encerrado',
   'not-own': 'cada um só edita ou apaga a própria fala',

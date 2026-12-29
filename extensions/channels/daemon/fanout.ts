@@ -65,7 +65,7 @@ import type { DeskMapDesk, DeskMapPane, SlotState } from '../../../src/daemon/pr
 import { newRound, parseTarget, receivedOf, repliedOf, resolveTarget, roundPage, withDefaultStates, ROUND_TIMEOUT_DEFAULT_MS, type AgentFacts, type Round, type RoundClosedBy, type RoundMember, type RoundCounts, type RoundFilter, type RoundPage } from '../broadcast.ts'
 import { createRoundBook, type WavePatch } from './rounds.ts'
 import {
-  agentOwnerOf, agentsOf, isRemoved, personBarred, personRefusal, allVoted, AMEND_WINDOW, amendRefusal, hears, targetOf, visibleTo, pinRefusal, closeRefusal, deliveryRoleOf, deskChannelId, isCalled, isDeafened, isDeskChannel, outOf, audienceRefusal, reserveRefusal, shareRefusal, SHARE_DELIVER_MAX, foldAmends, isMember, joinRefusal, joinsByDesk, mayClosePoll, moderateRefusal, deafenRefusal,
+  agentOwnerOf, agentsOf, isRemoved, personBarred, personRefusal, silenceRefusal, allVoted, AMEND_WINDOW, amendRefusal, hears, targetOf, visibleTo, pinRefusal, closeRefusal, deliveryRoleOf, deskChannelId, isCalled, isDeafened, isDeskChannel, outOf, audienceRefusal, reserveRefusal, shareRefusal, SHARE_DELIVER_MAX, foldAmends, isMember, joinRefusal, joinsByDesk, mayClosePoll, moderateRefusal, deafenRefusal,
   nextPollDeadline, nextReactionDue, reactionNoticeDelay, reactionWaits, numberedOptions, oneLine, openPolls, owesRequest, parseReaction, parseVoteOption, POLL_QUESTION_MAX, POLL_REASON_MAX,
   POLL_TIMEOUT_DEFAULT_MS, POLL_TIMEOUT_MAX_MS, POLL_TIMEOUT_MIN_MS, POLL_VOTE_CHANGES, pollOpenRefusal, pollOptions, pollResult, pollResultText, reactionKey,
   giveRefusal, reactionLimit, reactionRide, reactRefusal, REACTION_WINDOW, REACTIONS_PER_MINUTE, renameRefusal, reopenRefusal, sayRefusal, speakerRoleOf, slugOf, sumReactions, tallyText, USER,
@@ -85,6 +85,7 @@ import {
   deafenedNotice, gapText, reactionNotice, undeafenedNotice, reservedLine, unreservedLine, sharedLine, sharedMoreNotice,
   roundSummaryText, withBroadcastHint,
 } from './notices.ts'
+import { deskOwnerFeed, type DeskOwnerFeed } from '../../for-agents/desk-owners.ts'
 import { beingIsThere, hasPersonsPower, identityOf, isBeingId, knownBeingName, markBeing, readableBeingId } from './beings.ts'
 
 /** What the fan-out uses of the daemon API (`desks` tells a sleeping desk from a stopped process; without it, "parado"). */
@@ -302,7 +303,7 @@ export interface Channels {
   /** `changed: false` (and no line) when it was muted already. */
   mute(who: Who, id: ChannelId, agent: AgentId, opts?: ActVia): Promise<Outcome<{ channel: Channel; changed: boolean; line?: Line }>>
   unmute(who: Who, id: ChannelId, agent: AgentId, opts?: ActVia): Promise<Outcome<{ channel: Channel; changed: boolean; line?: Line }>>
-  /** Quiet (or not) the whole channel: only the person speaks while it is. The owner's; one system line per change, `changed: false` (no line) when it already was. */
+  /** Quiet (or not) the whole channel: only the person speaks while it is. Of who commands the channel; one system line per change, `changed: false` (no line) when it already was. */
   quiet(who: Who, id: ChannelId, on: boolean, opts?: ActVia): Promise<Outcome<{ channel: Channel; changed: boolean; line?: Line }>>
   /**
    * The person interrupted these members' turns (requests.ts `interrupt`; the act is for-agents' interrupt-act.ts): one system
@@ -346,7 +347,7 @@ export interface Channels {
    */
   star(who: Who, id: ChannelId, on: boolean): Promise<Outcome<{ channel: Channel; changed: boolean }>>
   /**
-   * The owner gives an open channel (a desk channel too) another name; the title stays. One `rename` line to
+   * Who commands an open channel (a desk channel too) gives it another name; the title stays. One `rename` line to
    * every member but the one who did it, and the `channel` event. `changed: false` (no line, no event) when it is the same
    * name. `was` is the name it had.
    */
@@ -502,8 +503,13 @@ interface TurnWatch {
 
 const keyOf = (agent: AgentId, id: ChannelId): string => `${agent} ${id}`
 
-export function createChannels(api: ChannelsApi, store: ChannelStore, clock: PollClock = PROCESS_CLOCK, readClock: PollClock = PROCESS_CLOCK): Channels {
+export function createChannels(api: ChannelsApi, store: ChannelStore, clock: PollClock = PROCESS_CLOCK, readClock: PollClock = PROCESS_CLOCK, deskOwners: Pick<DeskOwnerFeed, 'get'> = deskOwnerFeed): Channels {
   const own = new DisposableStore()
+  /** The live owner of the channel's desk: one map read, asked only when somebody commands the channel. */
+  const deskOwnerOf = (ch: Channel): AgentId | undefined => {
+    const fact = ch.desk === undefined ? undefined : deskOwners.get(ch.desk)
+    return fact && !fact.ended ? fact.owner : undefined
+  }
   /** When this tetherd opened the record: a deadline before it passed while the tether was down. */
   const bootAt = clock.now()
   const moderatorName = (): string => {
@@ -2145,11 +2151,11 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         const ch = store.get(id)
         if (!ch) return fail('unknown-channel')
         const target = agent ?? who
-        // The person enters by speaking or by owning; only one that was removed is put back by the owner.
+        // The person enters by speaking or by owning; only one that was removed is put back, by herself or by who commands the channel.
         if (target === USER ? !isRemoved(ch, USER) : !isAgent(target)) return fail(target === USER ? 'bad-request' : 'unknown-agent')
         // A broadcast has no members to join: each message picks whom it reaches.
         if (isBroadcast(ch)) return fail('broadcast')
-        const refusal = joinRefusal(who, ch, target)
+        const refusal = joinRefusal(who, ch, target, deskOwnerOf(ch))
         if (refusal) return fail(refusal)
         const author = authorOf(who, opts)
         const done = await enter(id, target, nameOf(target), joinerOf(author, target))
@@ -2188,7 +2194,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
       return lane(id, async () => {
         const ch = store.get(id)
         if (!ch) return fail('unknown-channel')
-        const may = moderateRefusal(who, ch) ?? personRefusal(agent, ch)
+        const may = moderateRefusal(who, ch, deskOwnerOf(ch)) ?? silenceRefusal(who, agent, ch)
         if (may) return fail(may)
         const author = authorOf(who, opts)
         const name = nameOf(agent)
@@ -2211,7 +2217,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
       return lane(id, async () => {
         const ch = store.get(id)
         if (!ch) return fail('unknown-channel')
-        const may = moderateRefusal(who, ch) ?? personRefusal(agent, ch)
+        const may = moderateRefusal(who, ch, deskOwnerOf(ch)) ?? silenceRefusal(who, agent, ch)
         if (may) return fail(may)
         const author = authorOf(who, opts)
         const done = await store.mute(id, agent, author.id)
@@ -2241,7 +2247,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
       return lane(id, async () => {
         const ch = store.get(id)
         if (!ch) return fail('unknown-channel')
-        const may = moderateRefusal(who, ch)
+        const may = moderateRefusal(who, ch, deskOwnerOf(ch))
         if (may) return fail(may)
         const author = authorOf(who, opts)
         const done = await store.setQuiet(id, on, author.id)
@@ -2257,7 +2263,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
       return lane(id, async () => {
         const ch = store.get(id)
         if (!ch) return fail('unknown-channel')
-        const may = moderateRefusal(who, ch) ?? personRefusal(agent, ch)
+        const may = moderateRefusal(who, ch, deskOwnerOf(ch)) ?? personRefusal(agent, ch)
         if (may) return fail(may)
         const done = await store.unmute(id, agent)
         if (!done.ok) return done
@@ -2350,7 +2356,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
       return lane(id, async () => {
         const ch = store.get(id)
         if (!ch) return fail('unknown-channel')
-        const refusal = audienceRefusal(who, ch)
+        const refusal = audienceRefusal(who)
         if (refusal) return fail(refusal)
         const done = await store.unreserve(id)
         if (!done.ok) return done
@@ -2440,7 +2446,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
       return lane(id, async () => {
         const ch = store.get(id)
         if (!ch) return fail('unknown-channel')
-        const refusal = renameRefusal(who, ch)
+        const refusal = renameRefusal(who, ch, deskOwnerOf(ch))
         if (refusal) return fail(refusal)
         const was = ch.name
         const done = await store.rename(id, name, 'hand')

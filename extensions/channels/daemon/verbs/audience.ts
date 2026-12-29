@@ -1,5 +1,5 @@
 // `channels reserve`, `channels unreserve` and `channels share`: who hears the channel, and what one who did not hear gets to read.
-// They are gestures of the person in the channels of hers (`not-owner` in another's): a being with her power makes them in her place, and the channel says it was the being.
+// They are gestures of the person, in any channel: a being with her power makes them in her place, and the channel says it was the being.
 import type { VerbCaller } from '../../../../src/daemon/ext-api.ts'
 import { USER, type Who } from '../../rules.ts'
 import type { ActVia } from '../fanout.ts'
@@ -13,7 +13,7 @@ export const reserveVerb: VerbDef = {
   beings: 'total',
   houseEffect: 'Every member left out stops hearing the room, and cannot speak in it, until the reserved conversation ends.',
   houseTargets: ['canal', 'heard'],
-  description: 'Start a reserved conversation in a channel of the person: from now on only the person and the members in `heard` hear it (an empty list: the person alone), until `channels.unreserve`. You are left out too unless you name yourself.',
+  description: 'Start a reserved conversation in a channel: from now on only the person and the members in `heard` hear it (an empty list: the person alone), until `channels.unreserve`. You are left out too unless you name yourself.',
   help: 'Começa uma conversa reservada: só a pessoa e os membros escolhidos ouvem.',
   input: { type: 'object', properties: { canal: CANAL_PROP, heard: { type: 'array', items: { type: 'string' }, description: 'The members that keep hearing, by id or name.' } }, required: ['canal', 'heard'] },
   async run(deps, caller, args) {
@@ -46,7 +46,7 @@ export const shareVerb: VerbDef = {
   beings: 'total',
   houseEffect: 'The agent reads lines it did not hear, for good, and everyone in the room is told.',
   houseTargets: ['canal', 'agent', 'from', 'to'],
-  description: 'Share with a member of a channel of the person the lines `from`..`to` that it did not hear (said before it joined, or while it was out): it gets the speeches, marked with who shared them, and can read them from then on. This is not undone. `delivered`: how many went now; the rest waits until it hears and runs.',
+  description: 'Share with a member of a channel the lines `from`..`to` that it did not hear (said before it joined, or while it was out): it gets the speeches, marked with who shared them, and can read them from then on. This is not undone. `delivered`: how many went now; the rest waits until it hears and runs.',
   help: 'Compartilha com um membro falas que ele não ouviu.',
   input: {
     type: 'object',
