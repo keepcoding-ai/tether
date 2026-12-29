@@ -263,6 +263,8 @@ describe('channels: beings as members', () => {
     const made = await does(bia, 'create', { name: 'noite', members: ['Caio', davi.id] })
     assert.deepEqual(made.joined, [{ id: caio.id, name: 'Caio' }, { id: davi.id, name: 'Davi' }])
     assert.deepEqual(ch.store.get(made.channel.id)!.owner, { kind: 'agent', id: bia.id, name: 'Bia Luz' })
+    const listed = await door.requestHandler('ext-request')!({ t: 'ext-request', id: 3, ext: 'channels', name: 'list' }, { client: 'app' }) as any
+    assert.match(JSON.stringify(listed), new RegExp(`"owner":\\{"kind":"agent","id":"${bia.id}","name":"Bia Luz","type":"soul"\\}`), 'the summary says what the owner is; the record does not')
     const entered = toldTo(caio).find((e) => e.body!.startsWith('você entrou'))!
     assert.match(entered.body!, /você entrou em #noite.*por Bia Luz.*channels\.say/s)
     assert.doesNotMatch(entered.body!, /mcp__/)

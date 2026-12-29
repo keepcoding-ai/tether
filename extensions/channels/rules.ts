@@ -40,7 +40,8 @@ export const DESK_CHANNEL_PREFIX = 'desk_'
 /** Who chose a desk channel's room (Channel.nameBy). */
 export type NameBy = 'desk' | 'hand'
 
-export type ChannelOwner ={ kind: 'user' } | { kind: 'agent'; id: AgentId; name: string }
+/** `type`: what the owner is, told with the channel's summary and never kept in the record. */
+export type ChannelOwner = { kind: 'user' } | { kind: 'agent'; id: AgentId; name: string; type?: 'human' | 'soul' | 'agent' }
 
 export interface Channel {
   id: ChannelId

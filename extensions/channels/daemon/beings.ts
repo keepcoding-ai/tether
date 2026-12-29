@@ -30,6 +30,9 @@ export const userAt = (api: BeingsApi, seat: string): User | undefined => outsid
 /** Who the user in a seat is. */
 export const identityOf = (api: BeingsApi, seat: string): Identity | undefined => userAt(api, seat)?.identity
 
+/** What is in a seat; with nobody there, the id says: a being is a soul, the rest agents. */
+export const typeOf = (api: BeingsApi, seat: string): Identity['type'] => identityOf(api, seat)?.type ?? (isBeingId(seat) ? 'soul' : 'agent')
+
 /** The seat of the user with this identity id, whatever its case and whoever asks: the caller of this checks what it may name. */
 export const seatById = (api: BeingsApi, id: string): string | undefined => outside(api, () => api.users?.byId(id)?.seat)
 

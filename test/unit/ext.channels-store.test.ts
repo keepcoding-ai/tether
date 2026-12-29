@@ -364,6 +364,14 @@ describe('lines, files and the tail', () => {
     assert.equal((await linesIn(home, 'c_1', '000001.jsonl')).length, 231)
   })
 
+  test('a line written before `from` was the user: with nobody in the seat, a being is a soul and anything else, a closed pane too, an agent', async () => {
+    const home = await newHome()
+    const old = ['being-lia', A].map((id, i) => JSON.stringify({ seq: i + 1, at: '2026-11-22T12:00:00.000Z', kind: 'message', from: { id, name: 'x', role: 'member' }, body: 'oi' }))
+    await fsIo.writeTextAtomic(join(home, 'channels', 'c_1', '000001.jsonl'), `${old.join('\n')}\n`)
+    const store = await openStore(fsIo, home, { ...options, identityOf: () => undefined })
+    assert.deepEqual((await store.history('c_1')).map((l) => [l.from.seat, l.from.type]), [['being-lia', 'soul'], [A, 'agent']])
+  })
+
   test('a torn last line is skipped on reading and the next append starts on a line of its own', async () => {
     const home = await newHome()
     const store = await openStore(fsIo, home, options)

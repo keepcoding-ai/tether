@@ -15,6 +15,7 @@ import { channelLabel, type BroadcastAgent } from './broadcast-rules.ts'
 import { channelEmbeds, type EmbeddedChannel, type EmbedOptions, type OutsideQuote } from './embed.ts'
 import { createBusyBoard } from './busy-board.ts'
 import { createActionBar } from '../../../app/renderer/action-bar.ts'
+import { isAfar } from '../../../app/renderer/afar.ts'
 import type { ChannelHost, ChannelHostBroadcast, ChannelHostFiles } from './host.ts'
 import type { PairPlace } from './pair-host.ts'
 import type { Marks } from './marks.ts'
@@ -136,7 +137,8 @@ function userCards(ui: TetherUi): UserCards {
   }
   return {
     card: user => ask({ t: 'user-card', ...(user !== undefined ? { user } : {}) }),
-    save: card => ask({ t: 'user-card-set', card }),
+    // The house refuses this write from afar: with no `save` the card offers no edit.
+    ...(isAfar() ? {} : { save: (card: Card) => ask({ t: 'user-card-set', card }) }),
     freeze: () => ui.surfaces.freezeWhile('channels-user-card'),
   }
 }
