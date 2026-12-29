@@ -104,10 +104,18 @@ const here = deviceHere(() => toPairing({ leave: true }))
 
 const leave: Act = { label: SIGN_OUT_TEXT.action, run: () => toPairing({ leave: true }) }
 
-/** The house and its keys leave this device, with what the person had written for it in the page of before (../talk.ts). */
-async function forgetHouse(id: string): Promise<void> {
+/**
+ * The house and its keys leave this device, with what the person had written for it in the page of before (../talk.ts); then the
+ * other page says why (`said`).
+ */
+async function forgetHouse(id: string, said: 'revoked' | 'pending-failed'): Promise<void> {
   for (const what of ['outbox', 'drafts']) try { localStorage.removeItem(`tether.remote.v1.${id}.${what}`) } catch { /* nothing to remove */ }
-  await deleteHouse(id).catch(() => undefined)
+  try { await deleteHouse(id) } catch {
+    // Still stored: the other page would send it back here, in circles. It stops here, and the person may try again.
+    draw({ kind: 'hard', title: 'Este aparelho foi desligado da casa', text: 'Não consegui apagar daqui o que ele guarda dela.', act: { label: 'Tentar de novo', run: () => void forgetHouse(id, said) } })
+    return
+  }
+  toPairing({ said })
 }
 
 /**
@@ -204,18 +212,17 @@ async function dial(): Promise<void> {
     const r = await connect(rec)
     if (!r.ok) {
       if (r.why === 'hs-fail' && rec.state === 'pending' && Date.now() - rec.pairedAtMs < PENDING_GRACE_MS) {
-        await forgetHouse(rec.id)
-        toPairing({ said: 'pending-failed' })
+        await forgetHouse(rec.id, 'pending-failed')
         return
       }
       retryLater(r.why === 'house-not-proven' ? 'hard' : 'offline')
       return
     }
     if (!mine) { void r.live.close(CLOSE.normal); return }
-    if (rec.state === 'pending' || r.info.pinnedVer !== rec.pinnedVer) {
-      record = { ...rec, state: 'active', pinnedVer: Math.max(rec.pinnedVer, r.info.pinnedVer) }
-      await saveHouse(record)
-    }
+    const changed = rec.state === 'pending' || r.info.pinnedVer !== rec.pinnedVer
+    record = { ...rec, state: 'active', pinnedVer: Math.max(rec.pinnedVer, r.info.pinnedVer), usedAtMs: Date.now() }
+    // Only the hour of this use: a device that cannot write it still opens its house.
+    await saveHouse(record).catch((e: unknown) => { if (changed) throw e })
     attempt = 0
     const l = live = r.live
     l.onEvent = (code, body) => { if (live === l) screen?.event(code, body) }
@@ -230,8 +237,8 @@ async function ended(e: Ended): Promise<void> {
   const code = e.by === 'route' ? undefined : e.code
   if (e.by === 'peer' && code === CLOSE.revoked) {
     // Unpaired at the machine: the keys, and what this screen kept, leave the device (store.ts deleteHouse).
-    if (record) await forgetHouse(record.id)
-    toPairing({ said: 'revoked' })
+    if (record) await forgetHouse(record.id, 'revoked')
+    else toPairing({ said: 'revoked' })
     return
   }
   screen?.down('A conexão com a sua casa caiu.')

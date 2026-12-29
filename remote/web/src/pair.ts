@@ -9,11 +9,13 @@ import {
 } from '../../../src/remote/index.ts'
 import { audOf, LinkClosed, RelayLink } from './link.ts'
 import { Live } from './live.ts'
-import { saveHouse, type HouseRecord } from './store.ts'
+import { loadHouse, saveHouse, type HouseRecord } from './store.ts'
 
 export type PairOutcome =
   | { ok: true; record: HouseRecord; live: Live; houseNowS: number }
   | { ok: false; kind: PairFailKind }
+  /** This device has its house: it pairs with no other until the person leaves that one. */
+  | { ok: false; kind: 'has-house'; house: HouseRecord }
 
 export type PairFailKind =
   /** The code is not 15 digits (nothing was sent). */
@@ -82,6 +84,9 @@ async function accessOf(p: PairInput): Promise<PairAccess | PairFailKind> {
 }
 
 export async function pair(p: PairInput): Promise<PairOutcome> {
+  // Read from the device, whatever the page believes: a link or another tab may have brought it here with a house stored.
+  const house = await loadHouse()
+  if (house) return { ok: false, kind: 'has-house', house }
   const access = await accessOf(p)
   if (typeof access === 'string') return { ok: false, kind: access }
   const rvHex = toHex(access.rv)
@@ -116,6 +121,9 @@ export async function pair(p: PairInput): Promise<PairOutcome> {
             relayUrl: p.relayUrl, aud: audOf(p.relayUrl), admitTicket: r.admitTicket, pinnedVer: r.pinnedVer,
             houseName: r.houseName, state: 'pending', pairedAtMs: Date.now(),
           }
+          // Another tab may have paired meanwhile: with no PAIR_ACK, this one never happened.
+          const other = await loadHouse()
+          if (other) { link.close(); return { ok: false, kind: 'has-house', house: other } }
           await saveHouse(record)
           const rest = fx.slice(fx.indexOf(e) + 1)
           for (const s of rest) if (s.t === 'send') link.sendFrame({ type: 'DATA', inner: s.frame })

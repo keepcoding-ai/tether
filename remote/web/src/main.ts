@@ -26,7 +26,7 @@ import { mountBolso, type Bolso } from './bolso.ts'
 import { sessionSource, type SessionSource } from './source.ts'
 import { createTalker, type Talker } from './talk.ts'
 import {
-  connectingScreen, elsewhereScreen, hardScreen, idleScreen, isPairNotice, leaveScreen, listScreen, offlineScreen, pairFailedScreen, pairScreen,
+  connectingScreen, elsewhereScreen, hardScreen, hasHouseScreen, HAS_HOUSE_TITLE, idleScreen, isPairNotice, leaveScreen, listScreen, offlineScreen, pairFailedScreen, pairScreen,
   pairWaitScreen, retryText, unsupportedScreen, type Guard, type Lock, type PairNotice,
 } from './screens.ts'
 import { signOut, SIGN_OUT_TEXT } from './sign-out.ts'
@@ -54,6 +54,7 @@ type View =
   | { s: 'pair'; notice?: PairNotice; value?: string }
   | { s: 'pair-wait'; sas?: string }
   | { s: 'pair-failed'; kind: 'refused' | 'expired' | 'not-confirmed' | 'cut' }
+  | { s: 'has-house' }
   | { s: 'connecting' }
   | { s: 'list'; notice?: string; problem?: string }
   | { s: 'home' }
@@ -101,7 +102,7 @@ let holdsHouse = true
  * home screen's icon with it. So the name of a new screen goes to a live region of its own, outside the app's root.
  */
 const SCREEN_NAME: Record<View['s'], string> = {
-  pair: 'Parear este aparelho', 'pair-wait': 'Pareando', 'pair-failed': 'O pareamento não deu certo', connecting: 'Conectando', list: 'Esperam você',
+  pair: 'Parear este aparelho', 'pair-wait': 'Pareando', 'pair-failed': 'O pareamento não deu certo', 'has-house': HAS_HOUSE_TITLE, connecting: 'Conectando', list: 'Esperam você',
   home: 'Conversas', offline: 'Offline', hard: 'Atenção', idle: 'Sessão fechada', elsewhere: 'Outra janela', leave: SIGN_OUT_TEXT.action, unsupported: 'Navegador sem suporte',
 }
 
@@ -244,6 +245,7 @@ function render(): void {
     }
     case 'pair-wait': mount(root, pairWaitScreen(v.sas !== undefined ? { sas: v.sas, canCopy: copyOffered(entryEnv()) } : {})); return
     case 'pair-failed': mount(root, pairFailedScreen(v.kind, () => show({ s: 'pair' }))); return
+    case 'has-house': mount(root, hasHouseScreen({ houseName: record?.houseName ?? '', onLeave: () => show({ s: 'leave' }), onStay: goHome })); return
     case 'connecting': mount(root, connectingScreen(WHOLE ? SIGN_OUT_TEXT.menu : undefined)); return
     case 'leave': mount(root, leaveScreen({ houseName: record?.houseName ?? '', onLeave: () => void leaveHere(), onStay: goHome })); return
     case 'list': {
@@ -301,6 +303,7 @@ async function startPair(input: Omit<PairInput, 'relayUrl' | 'onSas'>): Promise<
   try {
     const out = await pair({ ...input, relayUrl, onSas: (sas) => show({ s: 'pair-wait', sas }) })
     if (!out.ok) {
+      if (out.kind === 'has-house') { record = out.house; show({ s: 'has-house' }); return }
       if (isPairNotice(out.kind)) show({ s: 'pair', notice: out.kind, ...(out.kind === 'bad-code' && input.code ? { value: input.code } : {}) })
       else show({ s: 'pair-failed', kind: out.kind as Exclude<typeof out.kind, PairNotice> })
       return
@@ -555,11 +558,11 @@ async function reconnect(o: { afterPair?: boolean } = {}): Promise<void> {
     }
     if (r.ok) {
       skewMs = r.info.houseNow * 1000 - Date.now()
-      if (rec.state === 'pending' || r.info.pinnedVer !== rec.pinnedVer) {
-        // Over the record of now: the credential may have been registered while this was dialling.
-        record = { ...(record ?? rec), state: 'active', pinnedVer: Math.max(rec.pinnedVer, r.info.pinnedVer) }
-        await saveHouse(record)
-      }
+      const changed = rec.state === 'pending' || r.info.pinnedVer !== rec.pinnedVer
+      // Over the record of now: the credential may have been registered while this was dialling.
+      record = { ...(record ?? rec), state: 'active', pinnedVer: Math.max(rec.pinnedVer, r.info.pinnedVer), usedAtMs: Date.now() }
+      // Only the hour of this use: a device that cannot write it still opens its house.
+      await saveHouse(record).catch((e: unknown) => { if (changed) throw e })
       await adopt(r.live, o.afterPair ? 'Aparelho pareado.' : undefined)
       return
     }
@@ -689,12 +692,8 @@ async function boot(): Promise<void> {
       const rest = q.toString()
       history.replaceState(null, '', location.pathname + (rest ? `?${rest}` : ''))
     }
-    if (said === 'revoked' || said === 'pending-failed') {
-      // Even if the record could not be erased: going back to the screen that sent it here would only turn in circles.
-      record = undefined
-      show({ s: 'pair', notice: said })
-      return
-    }
+    // Anyone can write a link with `said`: with a house stored it says nothing (afar/entry.ts sends it only once the record left).
+    if (!record && (said === 'revoked' || said === 'pending-failed')) { show({ s: 'pair', notice: said }); return }
     if (record) { if (leave) show({ s: 'leave' }); else goHome(); return }
   }
   if (!record) { show({ s: 'pair' }); return }

@@ -29,6 +29,8 @@ export interface HouseRecord {
   /** `pending` until the first HS_DONE of a normal session (spec 3.4 step 14, E-15). */
   state: 'pending' | 'active'
   pairedAtMs: number
+  /** When a session with this house last opened. Absent: none since the field exists. */
+  usedAtMs?: number
   /**
    * The id of the platform credential registered on the pairing session (spec 7.4 point 1), for `allowCredentials`.
    * Absent: nothing was registered, and this device only reads. Not a secret; the key stays in the authenticator.
@@ -65,10 +67,17 @@ async function run<T>(mode: IDBTransactionMode, f: (s: IDBObjectStore) => IDBReq
   }
 }
 
-/** v1 knows one house per device: the first record, or undefined. */
+/**
+ * The house of this device among the records: there is one (pair.ts refuses another). Left with more, the one most recently used,
+ * never the first by key, which whoever makes a house could choose. With no use written yet, the one paired first: the other came
+ * over it.
+ */
+export function houseOf<T extends Pick<HouseRecord, 'pairedAtMs' | 'usedAtMs'>>(all: readonly T[]): T | undefined {
+  return [...all].sort((a, b) => (b.usedAtMs ?? 0) - (a.usedAtMs ?? 0) || a.pairedAtMs - b.pairedAtMs)[0]
+}
+
 export async function loadHouse(): Promise<HouseRecord | undefined> {
-  const all = await run('readonly', (s) => s.getAll() as IDBRequest<HouseRecord[]>)
-  return all[0]
+  return houseOf(await run('readonly', (s) => s.getAll() as IDBRequest<HouseRecord[]>))
 }
 
 export async function saveHouse(r: HouseRecord): Promise<void> {
