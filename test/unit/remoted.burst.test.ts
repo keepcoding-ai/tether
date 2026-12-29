@@ -10,7 +10,7 @@ import { ActError, type PipeActs } from '../../src/remoted/acts.ts'
 import { ACT_EXPIRY_MS } from '../../src/remoted/queue.ts'
 import { pipeReads, type ExtRequestFn } from '../../src/remoted/reads.ts'
 import { pipeWrites } from '../../src/remoted/writes.ts'
-import { act, actId, ORIGIN, present, registerAndUnlock } from './remoted.authenticator.ts'
+import { act, actId, ORIGIN, present, registerAndUnlock, type SoftAuthenticator } from './remoted.authenticator.ts'
 import { startHouseBench, type HouseBench, type HouseBenchOptions } from './remoted.house-bench.ts'
 import { until, type DeviceReply, type DeviceSession } from './remoted.helpers.ts'
 
@@ -45,9 +45,11 @@ after(async () => { for (const b of benches) await b.stop() })
 async function start(t: ReturnType<typeof fakeTetherd>, o: HouseBenchOptions = {}): Promise<HouseBench> {
   const bench = await startHouseBench({ origin: ORIGIN, reads: pipeReads(t.read), writes: pipeWrites(t.write), ...o })
   benches.push(bench)
-  await registerAndUnlock(bench.fresh, bench.device.kD.pub)
+  auths.set(bench, await registerAndUnlock(bench.fresh, bench.device.kD.pub))
   return bench
 }
+const auths = new Map<HouseBench, SoftAuthenticator>()
+const auth = (bench: HouseBench): SoftAuthenticator => auths.get(bench)!
 
 interface Tally { answered: number; limit: number; last: number }
 /** Asks without waiting: the answers are counted as they come. */
@@ -290,6 +292,53 @@ describe('an act that waits', () => {
     room = true
     assert.equal((await unseen()).status, RES_STATUS.ok, 'one that is the same when repeated is not remembered')
     assert.deepEqual(seen, ['unseen'])
+  })
+
+  test('an act made for a portal that is gone is `unsure` at the next one and never runs there; made for this one, or with no birth, it runs', async () => {
+    const a = new Uint8Array(8).fill(0xa1), b = new Uint8Array(8).fill(0xb2)
+    const t = fakeTetherd(5)
+    const bench = await start(t, { births: [a, b] })
+    const unsure = { status: RES_STATUS.failed, body: { error: 'unsure' } }, ok = { status: RES_STATUS.ok, body: { seq: 7 } }
+    const tell = (s: DeviceSession, text: string, id: Bytes, born?: Bytes): Promise<DeviceReply> => s.request(SAY, { channel: 'c_1', text }, { actId: id, ...(born ? { born } : {}) })
+    const bornOf = async (s: DeviceSession): Promise<unknown> => (await s.request(INFO)).body.born
+    assert.equal(await bornOf(bench.fresh), 'a1'.repeat(8))
+    const id = actId()
+    assert.deepEqual(await tell(bench.fresh, 'uma', id, a), ok)
+    assert.deepEqual(await tell(bench.fresh, 'uma', id, b), ok, 'what is known here is answered, whatever the birth')
+    await bench.restart()
+    const s = await bench.connect()
+    assert.equal(await bornOf(s), 'b2'.repeat(8))
+    await present(s, auth(bench))
+    t.said.length = 0
+    const from = bench.audits().length
+    assert.deepEqual([await tell(s, 'uma', id, a), await tell(s, 'uma', id, a)], [unsure, unsure])
+    assert.deepEqual(bench.audits().slice(from).map((l) => [l.act, l.result]), [['channels.say', 'unsure'], ['channels.say', 'unsure']])
+    assert.deepEqual(t.said, [])
+    // Before the proof is looked at: a per-act line with a proof of nothing.
+    const proof = { uvCtr: 1, authenticatorData: new Uint8Array(37), clientDataJSON: new Uint8Array(2), signature: new Uint8Array(70) }
+    assert.deepEqual(await s.request(OP_CODES['procs.new'], {}, { actId: actId(), born: a, uvProof: proof }), unsure)
+    assert.deepEqual(await tell(s, 'duas', actId(), b), ok)
+    assert.deepEqual(await tell(s, 'três', actId()), ok)
+    assert.deepEqual(t.said, ['duas', 'três'])
+
+    // Together in the line, in either order: the foreign one starts nothing, and changes the answer of no other.
+    t.hold = true
+    const busy = texts(4).map((text) => tell(s, text, actId()))
+    await until(() => t.held.length === 4 || undefined, 5_000, 'four at tetherd')
+    t.said.length = 0
+    const one = actId(), two = actId(), three = actId()
+    const got = [
+      tell(s, 'depois', one, a), tell(s, 'depois', one, b), tell(s, 'antes', two), tell(s, 'antes', two, a),
+      tell(s, 'ninguém', three, a), tell(s, 'ninguém', three, new Uint8Array(8)),
+    ]
+    await s.request(INFO)
+    t.hold = false
+    for (const h of t.held.splice(0)) h()
+    await Promise.all(busy)
+    const r = await Promise.all(got)
+    assert.deepEqual([r[0], r[1], r[2], r[4], r[5]], [unsure, ok, ok, unsure, unsure])
+    assert.ok([JSON.stringify(ok), JSON.stringify(unsure)].includes(JSON.stringify(r[3])), 'in doubt, or what came of it here')
+    assert.deepEqual(t.said.sort(), ['antes', 'depois'], 'each once')
   })
 
   test('nothing that waits of a revoked device runs', async () => {

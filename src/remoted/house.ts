@@ -21,7 +21,7 @@ import {
   ActCache, ADMIT_TTL_S, CLOCK_SKEW_S, CLOSE, DENY_MAX, NOTICE, decodeOuter, decodeReq, encodeEvt, encodeOuter, encodeRes, fromB64url, fromHex,
   HousePairing, HouseHandshake, houseFingerprint, houseIdOf, issueAdmitTicket, keyIdOf, PairLockout, parseAdmitTicket,
   opByCode, opByName, parseJsonObject, parseKeyCert, PRESENCE, qrFragment, RES_STATUS, ROUTE_KIND,
-  admitRenewKeyAllowed, b64url, paddedSize, sanitizeDeclaredName, toHex, WireError, PAIR_STATE, HB_INTERVAL_MS, SESSIONS_PER_DEVICE, EVT, SCOPE_FAMILIES, PERSON_TAB_SCOPE, TAB_PHOTO_SCOPES,
+  admitRenewKeyAllowed, b64url, paddedSize, randomBytes, sanitizeDeclaredName, toHex, WireError, PAIR_STATE, HB_INTERVAL_MS, SESSIONS_PER_DEVICE, EVT, SCOPE_FAMILIES, PERSON_TAB_SCOPE, TAB_PHOTO_SCOPES,
   assertionChallenge, registrationChallenge, verifyAssertion, verifyRegistration, WEBAUTHN_LIMITS,
   type Bytes, type CloseCode, type DeviceRecord, type EvtLine, type EvtName, type HouseHsEffect, type HousePairEffect, type OpLine, type OuterFrame, type Req,
   type PresenceContext, type Presence, type RelyingParty, type ResStatus, type RoleKey, type Session, type SessionEffect,
@@ -118,6 +118,8 @@ export interface HouseKeys {
 }
 
 export interface HouseDeps {
+  /** The birth of this portal, 8 bytes (a test gives it). Absent: random. In memory only: another portal has another. */
+  born?: Bytes
   keys: HouseKeys
   /** The relay's identity as this house configured it (host[:port], lowercase). */
   aud: string
@@ -284,6 +286,8 @@ type Route =
 export class House {
   readonly #d: HouseDeps
   readonly #lim: Limits
+  /** The birth of this portal, in hex (`session.info`). Its memory of the acts goes with it, so an act that names another birth never runs here. */
+  readonly #born: string
   readonly #routes = new Map<number, Route>()
   /** The frames of each route waiting their turn (see #routeData); gone when the route goes. */
   readonly #queues = new Map<number, { tail: Promise<void>; pending: number; bytes: number }>()
@@ -343,6 +347,7 @@ export class House {
   constructor(deps: HouseDeps) {
     this.#d = deps
     this.#lim = { ...LIMITS, ...deps.limits }
+    this.#born = toHex(deps.born ?? randomBytes(8))
     this.#rp = deps.rp
     this.#clock = presenceClock(deps.presenceClock)
     this.#feeds = new ReadFeeds(deps.noticeGapsMs)
@@ -1282,7 +1287,8 @@ export class House {
     const asked: Asked = { atMs: nowMs, locks: this.#memOf(s.deviceId).locks }
     if (req.uvProof) { asked.challenge = s.uvPending; s.uvPending = undefined }
     // What an uncached act leaves is its own session's (a terminal's stream) or the same when repeated: never another's answer.
-    const act = line.mutates && req.actId && !UNCACHED_ACT_OPS.has(req.op) ? toHex(req.actId) : undefined
+    // One made for another portal never runs, so it neither joins an equal one nor is joined: the other's answer is its own.
+    const act = this.#remembered(line, req) && !this.#foreign(line, req) ? toHex(req.actId) : undefined
     const share = this.#shareKey(line, req)
     const refuse = (status: ResStatus, body: Bytes, result: string): void => {
       if (audited(line)) this.#audit(line.name, result, s.deviceId)
@@ -1297,6 +1303,16 @@ export class House {
     })
     if (how === 'full') refuse(RES_STATUS.limit, errorBody('busy'), 'limit:busy')
     else if (how === 'clash') refuse(RES_STATUS.badRequest, errorBody('bad-request'), statusName(RES_STATUS.badRequest))
+  }
+
+  /** An act whose outcome is kept for its actId. */
+  #remembered(line: OpLine, req: Req): req is Req & { actId: Bytes } {
+    return line.mutates && req.actId !== undefined && !UNCACHED_ACT_OPS.has(req.op)
+  }
+
+  /** An act made for another portal, which may have run it: this one cannot know. */
+  #foreign(line: OpLine, req: Req): boolean {
+    return req.born !== undefined && this.#remembered(line, req) && toHex(req.born) !== this.#born
   }
 
   /** What makes two waiting reads of a session one: the body as it came. Undefined: this one always runs by itself. */
@@ -1342,6 +1358,11 @@ export class House {
       const pending = mem.pending.get(toHex(req.actId))
       if (pending) return { status: RES_STATUS.failed, body: errorBody('timeout'), pending, repeat: true }
     }
+    if (this.#foreign(line, req)) {
+      // Not kept: the same actId made for this portal still runs.
+      if (audited(line)) this.#audit(line.name, 'unsure', s.deviceId)
+      return { status: RES_STATUS.failed, body: errorBody('unsure') }
+    }
     let body: Record<string, unknown>
     try {
       if (line.name === 'uv.register' && req.body.length > UV_REGISTER_BODY_MAX) throw new WireError('malformed', 'body too large')
@@ -1362,7 +1383,7 @@ export class House {
     const { status, bytes } = served
     // Only an accepted gesture of the person resets the idle clock (E-11), never a refused one nor a read.
     if (status === RES_STATUS.ok && line.gesture && !served.noGesture) mem.presence.gesture(this.#d.now())
-    if (line.mutates && req.actId && served.final !== false && !UNCACHED_ACT_OPS.has(req.op)) mem.acts.put(req.actId, { op: req.op, status, body: bytes }, this.#d.now())
+    if (served.final !== false && this.#remembered(line, req)) mem.acts.put(req.actId, { op: req.op, status, body: bytes }, this.#d.now())
     if (audited(line)) this.#audit(line.name, served.audit ?? statusName(status), s.deviceId, served.target)
     // Chained after the line above, so `late:<result>` always follows the `timeout` it corrects.
     if (served.late && audited(line)) void served.late.then((r) => this.#audit(line.name, `late:${r}`, s.deviceId, served.target))
@@ -1441,7 +1462,7 @@ export class House {
     if (isAppActOp(line.name) || isCreateSlotOp(line.name)) return this.#appAct(s, line.name, req, body)
     switch (line.name) {
       case 'session.info':
-        return ok(resultBody('session.info', { house: this.#fingerprint, name: this.#d.houseName, deviceId: s.deviceId, ver: s.session.ver, presence, scopes: dv?.scopes ?? [] }))
+        return ok(resultBody('session.info', { born: this.#born, house: this.#fingerprint, name: this.#d.houseName, deviceId: s.deviceId, ver: s.session.ver, presence, scopes: dv?.scopes ?? [] }))
       case 'attention.list':
         return ok(resultBody('attention.list', this.#d.attention.items()))
       case 'attention.watch':
@@ -1567,8 +1588,7 @@ export class House {
   async #afarServe(s: SessionRoute, op: AfarOp, body: Record<string, unknown>): Promise<Served> {
     // An answer, an interruption or a change of the controls is a use of that slot's Direto.
     if (op.startsWith('talk.') && typeof body.slotId === 'string') this.#diretos?.touch(s.deviceId, body.slotId)
-    // Set by the family's call: the compiler sees no assignment of it here.
-    let left = false as boolean
+    let left = false
     let aim: Aim = {}
     let a: AfarAnswer
     let bytes: Bytes

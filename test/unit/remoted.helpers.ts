@@ -354,10 +354,10 @@ export class DeviceSession {
     this.#apply(await this.session.send('BIN', encodeBin({ stream, data: new Uint8Array(data) }), Date.now()))
   }
 
-  async request(op: number, body: Record<string, unknown> = {}, o: { actId?: Bytes; raw?: Bytes; uvProof?: UvProof } = {}): Promise<DeviceReply> {
+  async request(op: number, body: Record<string, unknown> = {}, o: { actId?: Bytes; born?: Bytes; raw?: Bytes; uvProof?: UvProof } = {}): Promise<DeviceReply> {
     const reqId = this.#reqId++
     const content = encodeReq({
-      reqId, op, ...(o.actId ? { actId: o.actId } : {}), ...(o.uvProof ? { uvProof: o.uvProof } : {}),
+      reqId, op, ...(o.actId ? { actId: o.actId } : {}), ...(o.born ? { born: o.born } : {}), ...(o.uvProof ? { uvProof: o.uvProof } : {}),
       body: o.raw ?? new TextEncoder().encode(JSON.stringify(body)),
     })
     const got = new Promise<DeviceReply>((resolve, reject) => {
