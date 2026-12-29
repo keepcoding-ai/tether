@@ -475,6 +475,17 @@ describe('the reads of an extension, by allow list', () => {
     }
   })
 
+  test('regency.tree and channels.page: the declared type of an owner goes; an unknown or absent one does not', () => {
+    const of = (type: unknown) => {
+      const who = { id: 'a1', name: 'Alma', type }
+      const tree = regencyTree({ view: { input: { owners: { desk: { d1: who } }, channels: [{ id: 'c1', owner: { kind: 'agent', ...who } }] }, live: true }, channels: true })
+      const page = channelsPage({ answer: { channel: { id: 'c1', owner: { kind: 'agent', ...who } }, lines: [], last: 0 }, limit: 10 })
+      return [tree.input.owners.desk.d1, tree.input.channels[0]!.owner, page.channel.owner]
+    }
+    for (const type of ['human', 'soul', 'agent']) assert.deepEqual(of(type).map(o => (o as { type?: string }).type), [type, type, type])
+    for (const type of [undefined, MARKER]) assert.equal(of(type).some(o => 'type' in o!), false)
+  })
+
   test('regency.tree: a channel is starred only when the mark is exactly true', () => {
     const channel = (starred: unknown) =>
       regencyTree({ view: { input: { channels: [{ id: 'c1', starred }] }, live: true }, channels: true }).input.channels[0]!

@@ -916,7 +916,7 @@ export interface RemotePane { id: string; type: string; icon: string; title: str
 /** A label of the person's catalog; a pane names the ones it wears by id. */
 export interface RemoteLabel { id: string; name: string; color: string; icon: string }
 export interface RemoteDesk { id: string; name: string; color: string; kind: 'queue' | 'system' | 'drawer'; asleep: boolean; icon?: string; panes: RemotePane[] }
-export interface RemoteOwner { id: string; name: string }
+export interface RemoteOwner { id: string; name: string; type?: UserRef['type'] }
 /** Who owns a channel, as the screen asks it (extensions/channels/renderer/ownership.ts), in the tree and in a page. */
 export type RemoteOwnership = Pick<RemoteChannel, 'owner' | 'createdAt' | 'desk' | 'ownerEnded'>
 export interface RemoteChannel {
@@ -924,7 +924,7 @@ export interface RemoteChannel {
   name: string
   title: string
   desk?: string
-  owner: { kind: 'user' } | { kind: 'agent'; id: string; name: string }
+  owner: { kind: 'user' } | { kind: 'agent'; id: string; name: string; type?: UserRef['type'] }
   ownerEnded?: { at: string; name: string; why: 'forgotten' | 'left' | 'removed' }
   closed?: { at: string; by: string }
   members: number
@@ -1006,13 +1006,19 @@ function byId<T>(v: unknown, f: (x: unknown) => T): Record<string, T> {
   return out
 }
 
+/** What the house declares an owner to be; nothing when it says nothing or something else (the screen then has its own rule). */
+function declaredType(v: unknown): { type?: UserRef['type'] } {
+  const type = oneOf(v, USER_TYPES)
+  return type ? { type } : {}
+}
+
 /** The one cleaning of who owns a channel. */
 function remoteOwnership(c: ReturnType<typeof rec>, home: string | undefined): RemoteOwnership {
   const o = rec(c.owner)
   const ended = rec(c.ownerEnded)
   return opt<RemoteOwnership>(
     {
-      owner: o.kind === 'agent' ? { kind: 'agent', id: idOf(o.id), name: label(o.name, 64, home) } : { kind: 'user' },
+      owner: o.kind === 'agent' ? { kind: 'agent', id: idOf(o.id), name: label(o.name, 64, home), ...declaredType(o.type) } : { kind: 'user' },
       createdAt: iso(c.createdAt) ?? '',
     },
     {
@@ -1082,7 +1088,7 @@ export function regencyTree(s: RegencyTreeSource): RegencyTree {
   const live = view.live === true
   const since: Record<string, number> = {}
   for (const [k, at] of Object.entries(byId(i.since, num))) if (at !== undefined) since[k] = at
-  const owner = (x: unknown): RemoteOwner => ({ id: idOf(rec(x).id), name: label(rec(x).name, 64, home) })
+  const owner = (x: unknown): RemoteOwner => ({ id: idOf(rec(x).id), name: label(rec(x).name, 64, home), ...declaredType(rec(x).type) })
   const input = opt<RemoteRegencyInput>(
     {
       desks: opt<RemoteRegencyInput['desks']>(
