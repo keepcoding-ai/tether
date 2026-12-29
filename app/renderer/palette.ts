@@ -6,11 +6,16 @@
 // recently used first, then the others by title, under two separators. A modal <dialog>, so the terminals get no key while it is up; the backdrop is
 // clear (the box is a tool over the work, the way VS Code shows it), and the look is the app's dialog language.
 // The other prefixes (`@` agents, the extensions' ones) each list what their provider gives (palette-rules.ts PalettePrefixProvider).
+// On the phone (narrow.ts) the same field and list are in the drawer (phone-drawer.ts): a button per prefix above the field, the
+// field without the prefix, at the foot, and no keyboard until the person touches it.
 // Commands and files also find the settings (palette-settings.ts): under the commands, above the files; choosing one opens its box.
 import type { CommandRegistry } from './commands.ts'
+import { offers } from './afar-offer.ts'
 import { iconByName } from './icons.ts'
+import { leaveDrawn, onPhone } from './menu-phone.ts'
+import { phoneDrawer } from './phone-drawer.ts'
 import {
-  FilesFlow, initialInput, MORE_POLL_MS, parsePaletteInput, prefixesHint, prefixOffText, rankCommands, rankRows, selectionAfterRedraw,
+  COMMAND_PREFIX, FilesFlow, initialInput, MORE_POLL_MS, parsePaletteInput, prefixesHint, prefixOffText, rankCommands, rankRows, selectionAfterRedraw,
   type PaletteInputMode, type PaletteMode, type PalettePrefix, type PalettePrefixProvider, type PaletteRow, type RankedCommand,
 } from './palette-rules.ts'
 import { rankSettings } from './palette-settings.ts'
@@ -127,6 +132,9 @@ export class CommandPalette {
   /** The prefix whose list is on screen, its rows as last read, and the text they were drawn for. */
   private shownPrefix: { prefix: string; provider: PalettePrefixProvider | undefined; rows: readonly PaletteRow[]; text: string | undefined; watch: IDisposable | undefined } | undefined
 
+  /** Open in the phone's drawer: the prefix of the button chosen ('' for the files) and the row of buttons. */
+  private phone: { prefix: string; chips: HTMLElement } | undefined
+
   constructor(dialog: HTMLDialogElement, registry: CommandRegistry, provider: () => PaletteModeProvider | undefined, settings: PaletteSettings, prefixes: PalettePrefixes) {
     this.settings = settings
     this.prefixes = prefixes
@@ -136,8 +144,8 @@ export class CommandPalette {
     this.input = dialog.querySelector<HTMLInputElement>('input')!
     this.files = new FilesFlow<PaletteSearch>({
       search: text => this.provider()!.search(text),
-      alive: () => this.dialog.open && this.mode === 'default',
-      current: text => this.dialog.open && this.input.value === text,
+      alive: () => this.open && this.mode === 'default',
+      current: text => this.open && this.text === text,
       draw: (s, sameText, part) => this.drawFiles(s, sameText, part),
       setMore: expected => { this.dialog.dataset.more = String(expected) },
       schedule: (fn, ms) => setTimeout(fn, ms),
@@ -149,14 +157,14 @@ export class CommandPalette {
     this.list = dialog.querySelector<HTMLUListElement>('ul')!
     this.empty = dialog.querySelector<HTMLElement>('.pal-empty')!
     this.hint = dialog.querySelector<HTMLElement>('.pal-hint')!
-    this.input.addEventListener('input', () => this.render())
+    this.input.addEventListener('input', () => { this.takePrefix(); this.render(); this.toTop() })
     this.input.addEventListener('keydown', ev => this.onKey(ev))
     // The visible ✕ beside the Esc chip: the same close, without the keyboard.
     dialog.querySelector<HTMLButtonElement>('#palette-close')?.addEventListener('click', () => this.hide())
     // Esc: the browser raises `cancel` on a modal dialog; it is ours (the field keeps its text until the next opening).
     dialog.addEventListener('cancel', ev => { ev.preventDefault(); this.hide() })
     // The box closed (any way): the default mode's search session ends (quick open: main drops its list and cache).
-    dialog.addEventListener('close', () => { this.leavePrefix(); this.provider()?.end() })
+    dialog.addEventListener('close', () => { this.ended() })
     // A click on the backdrop lands on the dialog element itself, never on a child.
     dialog.addEventListener('mousedown', ev => { if (ev.target === dialog) { ev.preventDefault(); this.hide() } })
     // Picking with the mouse must not move the focus out of the field.
@@ -176,20 +184,32 @@ export class CommandPalette {
   }
 
   get open(): boolean {
-    return this.dialog.open
+    return this.dialog.open || this.phone !== undefined
+  }
+
+  /** What is asked, prefix included: on the phone the prefix is the button's, not in the field. */
+  private get text(): string {
+    return (this.phone?.prefix ?? '') + this.input.value
+  }
+
+  private ended(): void {
+    this.leavePrefix()
+    this.provider()?.end()
   }
 
   /** The mode the box is in right now (undefined while closed). */
   get mode(): PaletteInputMode | undefined {
-    return this.dialog.open ? this.parsed().mode : undefined
+    return this.open ? this.parsed().mode : undefined
   }
 
   private parsed(): ReturnType<typeof parsePaletteInput> {
-    return parsePaletteInput(this.input.value, this.prefixes.all().map(p => p.prefix))
+    return parsePaletteInput(this.text, this.prefixes.all().map(p => p.prefix))
   }
 
   /** Opens the box in a mode (or switches the mode of an open box). */
   show(mode: PaletteMode): void {
+    if (onPhone() && !this.dialog.open) { this.showOnPhone(mode); return }
+    if (this.phone) this.hide() // the window grew under it
     this.input.value = initialInput(mode)
     if (!this.dialog.open) this.dialog.showModal()
     if (mode === 'default') { this.provider()?.begin(); delete this.dialog.dataset.mode } // a fresh list, not the last query's
@@ -199,6 +219,92 @@ export class CommandPalette {
     void this.loadSettings()
   }
 
+  // ---------- the phone ----------
+
+  private showOnPhone(mode: PaletteMode): void {
+    this.input.value = ''
+    if (this.phone) this.phone.prefix = initialInput(mode)
+    else {
+      const chips = document.createElement('div')
+      chips.className = 'pal-chips'
+      chips.setAttribute('role', 'group')
+      chips.setAttribute('aria-label', 'O que buscar')
+      const body = document.createElement('div')
+      body.className = 'pal-phone'
+      body.append(this.list, this.empty, this.hint)
+      const foot = document.createElement('div')
+      foot.className = 'pal-phone'
+      foot.append(chips, this.input.closest('.pal-field')!)
+      phoneDrawer.open('palette', { title: 'Buscar', body, foot, tall: true, onClose: () => { this.leftPhone() } })
+      this.phone = { prefix: initialInput(mode), chips }
+    }
+    if (mode === 'default') { this.provider()?.begin(); delete this.dialog.dataset.mode }
+    this.render()
+    void this.loadSettings()
+  }
+
+  /** The drawer let go of it: the field and the list go back to the box. */
+  private leftPhone(): void {
+    if (!this.phone) return
+    this.phone = undefined
+    this.files.cancel()
+    for (const part of [this.input.closest<HTMLElement>('.pal-field')!, this.list, this.empty, this.hint]) {
+      leaveDrawn(part)
+      this.dialog.append(part)
+    }
+    this.ended()
+  }
+
+  /** What the buttons choose, the commands first. The files only where this screen has them. */
+  private phoneModes(): { prefix: string; name: string }[] {
+    const files = this.provider()
+    return [
+      { prefix: COMMAND_PREFIX, name: 'comandos' },
+      ...this.prefixes.all().filter(p => this.prefixes.provider(p.prefix)),
+      ...(files && offers(files.command) ? [{ prefix: '', name: 'arquivos' }] : []),
+    ]
+  }
+
+  /** A prefix typed in the phone's field chooses its button, as it does in the box. */
+  private takePrefix(): void {
+    if (!this.phone) return
+    const typed = this.phoneModes().find(m => m.prefix !== '' && this.input.value.startsWith(m.prefix))
+    if (!typed) return
+    this.phone.prefix = typed.prefix
+    this.input.value = this.input.value.slice(typed.prefix.length)
+  }
+
+  /** Another list, or another text: from its start. (In the drawer it is the drawer that scrolls.) */
+  private toTop(): void {
+    const room = this.phone && this.list.closest('.pd-body')
+    if (room) room.scrollTop = 0
+  }
+
+  private paintPhone(): void {
+    const phone = this.phone
+    if (!phone) return
+    const modes = this.phoneModes()
+    const at = phone.chips.scrollLeft
+    phone.chips.replaceChildren(...modes.map(m => {
+      const b = document.createElement('button')
+      b.type = 'button'
+      b.textContent = m.name.charAt(0).toUpperCase() + m.name.slice(1)
+      b.setAttribute('aria-pressed', String(m.prefix === phone.prefix))
+      // The keyboard stays as it is: up while the person writes, down while she only looks.
+      b.addEventListener('mousedown', ev => ev.preventDefault())
+      b.addEventListener('click', () => {
+        if (phone.prefix === m.prefix) return
+        phone.prefix = m.prefix
+        if (m.prefix === '') this.provider()?.begin()
+        this.render()
+        this.toTop()
+      })
+      return b
+    }))
+    phone.chips.scrollLeft = at
+    this.input.placeholder = `Buscar em ${modes.find(m => m.prefix === phone.prefix)?.name ?? 'tudo'}`
+  }
+
   /** The settings with their values of now; a query already typed is drawn again with them. */
   private async loadSettings(): Promise<void> {
     const seq = ++this.settingsSeq
@@ -206,13 +312,14 @@ export class CommandPalette {
       const entries = await this.settings.list()
       if (seq !== this.settingsSeq) return
       this.entries = entries
-      if (!this.dialog.open) return
+      if (!this.open) return
       const { mode, query } = this.parsed()
       if (mode !== 'prefix' && query.trim() !== '') this.render()
     } catch (err) { console.error('palette: the settings could not be read', err) }
   }
 
   hide(): void {
+    if (this.phone) { phoneDrawer.close(); return }
     if (this.dialog.open) this.dialog.close()
   }
 
@@ -319,7 +426,7 @@ export class CommandPalette {
       })
     }
     const shown = this.shownPrefix!
-    const text = this.input.value
+    const text = this.text
     const sameText = shown.text === text
     shown.text = text
     if (!sameText) this.moved = false
@@ -376,7 +483,7 @@ export class CommandPalette {
     this.list.replaceChildren()
     this.ranked = []
     const idBase = `pal-opt-${++this.seq}`
-    const n = this.appendSettings(this.input.value, 'default', idBase) + s.render(this.list, idBase)
+    const n = this.appendSettings(this.text, 'default', idBase) + s.render(this.list, idBase)
     this.dialog.dataset.pending = String(s.pending)
     if (n === 0) {
       this.empty.textContent = s.emptyText()
@@ -392,6 +499,7 @@ export class CommandPalette {
   }
 
   private render(): void {
+    this.paintPhone()
     const parsed = this.parsed()
     if (parsed.mode === 'prefix') {
       this.files.cancel()
@@ -403,22 +511,22 @@ export class CommandPalette {
     }
     this.leavePrefix()
     const { mode, query } = parsed
-    this.hint.hidden = this.input.value !== ''
+    this.hint.hidden = this.text !== ''
     if (!this.hint.hidden) this.hint.textContent = prefixesHint(this.prefixes.all().filter(p => this.prefixes.provider(p.prefix)))
     const provider = this.provider()
-    this.input.placeholder = (mode === 'default' ? provider?.placeholder?.() : undefined) ?? this.basePlaceholder
+    if (!this.phone) this.input.placeholder = (mode === 'default' ? provider?.placeholder?.() : undefined) ?? this.basePlaceholder
     if (mode === 'default' && provider) {
       // Coming from the command list (or a closed box): its rows go now, not when main answers.
       if (this.dialog.dataset.mode !== mode || this.ranked.length > 0) {
         this.ranked = []
         this.list.replaceChildren()
-        this.empty.textContent = this.input.value.trim() === '' ? provider.hint : provider.searchingText
+        this.empty.textContent = this.text.trim() === '' ? provider.hint : provider.searchingText
         this.empty.hidden = false
         this.input.removeAttribute('aria-activedescendant')
       }
       if (this.dialog.dataset.mode !== mode) this.files.forget()
       this.dialog.dataset.mode = mode
-      void this.renderFiles(this.input.value)
+      void this.renderFiles(this.text)
       return
     }
     this.files.cancel()
