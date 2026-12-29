@@ -55,7 +55,8 @@ export const HOUSE_LINES = {
   'house.unseen': { scope: 'attention', presence: 'unlocked', mutates: true, gesture: true, body: ['slotId', 'off'], pipe: ['unseen'] },
   // What an agent tells or asks the person, and her answer: a word to that agent, as a speech is.
   'house.asks': { scope: 'attention', presence: 'unlocked', mutates: false, gesture: false, body: ['after'], pipe: ['ext-request'] },
-  'house.ask-answer': { scope: 'attention', presence: 'unlocked', mutates: true, gesture: true, body: ['id', 'outcome', 'optionId', 'actionId', 'values', 'text'], pipe: ['ext-request'] },
+  // An answer to an agent is what `direct:write` is for.
+  'house.ask-answer': { scope: 'attention', also: 'direct:write', presence: 'unlocked', mutates: true, gesture: true, body: ['id', 'outcome', 'optionId', 'actionId', 'values', 'text'], pipe: ['ext-request'] },
   'house.procs': { scope: 'manage:procs', presence: 'unlocked', mutates: false, gesture: false, body: ['after'], pipe: ['proc-list'] },
   // The gentle pause, of every agent at work (stopping one is `agents.stop`, of the same scope and presence).
   'house.pause-start': { scope: 'manage:agents', presence: 'unlocked', mutates: true, gesture: true, body: [], pipe: ['pause-start'] },

@@ -206,6 +206,8 @@ export type OpName = keyof typeof OP_CODES
 export interface OpRule {
   /** Required: a line without a declared scope does not compile. */
   readonly scope: OpScope
+  /** A second scope the device must hold too: the line does what that one is for (its words reach an agent). */
+  readonly also?: ScopeFamily
   readonly presence: PresenceClass
   /** A line that changes state must come with an `actId` (rule 7). */
   readonly mutates: boolean
