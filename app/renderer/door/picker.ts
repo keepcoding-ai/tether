@@ -13,7 +13,7 @@ import type { ContextMenuRow, ContextMenuSurface, PickItem, PickManySpec, PickSp
 import { engineOf as pickEngine } from '../agent-ui.ts'
 import { normalizeHue } from './desk-seal-rules.ts'
 import { PickerBars } from './picker-bars.ts'
-import { PAGER_START, PICK_NUMBERED, PICK_PAGE_AHEAD, PICK_ROW_PX, PICK_VIRTUAL_MIN, confirmText, displayRows, filterByTags, foldKey, hasEngineColumn, hasStateColumn, isRowMenuKey, leavingRows, stateMark, headingName, listViewport, manyChosen, manyCount, manyFooter, moveLine, numberedRow, orderedItems, pagedRows, pagerFail, pagerNext, pagerReset, pagerSettle, pickLines, rankPicks, rereadPages, reselectLine, rowWindow, runList, runMany, runSteps, sameWindow, scrollToShow, spotOf, tagGroups, toggleMark, toggleTag, type Ask, type AskContext, type PickAnswer, type PickDisplay, type PickEntry, type PickHeading, type PickLine, type PickRow, type PickSpot, type RowWindow, type TypedPickSpec } from './picker-rules.ts'
+import { PAGER_START, PICK_NUMBERED, PICK_PAGE_AHEAD, PICK_ROW_PX, PICK_ROW_TOUCH_PX, PICK_VIRTUAL_MIN, confirmText, displayRows, filterByTags, foldKey, hasEngineColumn, hasStateColumn, isRowMenuKey, leavingRows, stateMark, headingName, listViewport, manyChosen, manyCount, manyFooter, moveLine, numberedRow, orderedItems, pagedRows, pagerFail, pagerNext, pagerReset, pagerSettle, pickLines, rankPicks, rereadPages, reselectLine, rowWindow, runList, runMany, runSteps, sameWindow, scrollToShow, spotOf, tagGroups, toggleMark, toggleTag, type Ask, type AskContext, type PickAnswer, type PickDisplay, type PickEntry, type PickHeading, type PickLine, type PickRow, type PickSpot, type RowWindow, type TypedPickSpec } from './picker-rules.ts'
 
 /** The icon for a name the app has; undefined for one it does not (the row then draws without one). */
 type MakeIcon = (name: string) => SVGSVGElement | undefined
@@ -109,8 +109,6 @@ export class Picker {
     d.querySelector('.pk-x')!.append(icons('x') ?? '×')
     const list = d.querySelector('ul')!
     d.querySelector('input')!.setAttribute('aria-controls', (list.id = 'picker-list'))
-    // One source for the virtual rows' height: the rules' number, read by picker.css.
-    list.style.setProperty('--pk-row', `${PICK_ROW_PX}px`)
     document.body.append(d)
     return d
   }
@@ -149,6 +147,10 @@ export class Picker {
       let pager = PAGER_START
       // Virtual rows: the scroll as last read or set (never read after a write), the window drawn, the frame asked by a scroll.
       let virtual = false
+      // One source for the virtual rows' height, read by picker.css: the rules' number, or a finger's in the narrow window, where the list takes the room there is (narrow.css).
+      const phone = document.body.classList.contains('nw')
+      const rowPx = phone ? PICK_ROW_TOUCH_PX : PICK_ROW_PX
+      list.style.setProperty('--pk-row', `${rowPx}px`)
       let top = 0
       let win: RowWindow | undefined
       let frame = 0
@@ -261,7 +263,7 @@ export class Picker {
       }
 
       /** The list's height while it scrolls (picker.css caps it at min(52vh, 420px)); innerHeight forces no layout. */
-      const viewport = (): number => listViewport(window.innerHeight)
+      const viewport = (): number => (phone ? window.innerHeight : listViewport(window.innerHeight))
 
       const paintHeading = (li: HTMLElement, h: PickHeading): void => {
         li.className = h.foldable ? 'pk-group pk-fold' : 'pk-group pk-fold locked'
@@ -382,7 +384,7 @@ export class Picker {
 
       /** A virtual list: the rows of the window at `top`, between two spacers; the rows still in the window are kept as they are. */
       const drawWindow = (): void => {
-        const w = rowWindow(top, viewport(), shown.length)
+        const w = rowWindow(top, viewport(), shown.length, rowPx)
         if (sameWindow(win, w)) return
         win = w
         for (const k of [...els.keys()]) if (at[k]! < w.start || at[k]! >= w.end) els.delete(k)
@@ -399,7 +401,7 @@ export class Picker {
 
       /** A virtual list: the scroll that shows line `k`, and the window drawn there. The scroll is written after the rows, never read back. */
       const showLine = (k: number, force = false): void => {
-        const t = scrollToShow(at[k] ?? 0, top, viewport(), shown.length)
+        const t = scrollToShow(at[k] ?? 0, top, viewport(), shown.length, rowPx)
         const moved = t !== top
         top = t
         drawWindow()

@@ -9,6 +9,8 @@ import { phoneDrawer } from './phone-drawer.ts'
 
 /** Below this window width the tether shows one thing at a time. */
 export const NARROW_PX = 700
+/** How long a dialog that just opened may still send the focus to its field by itself. */
+const ARRIVE_MS = 400
 /** A finger this long on the same place asks for the menu; a browser that says `contextmenu` by itself does it sooner. */
 const HOLD_MS = 600
 const HOLD_SLACK = 10
@@ -87,6 +89,7 @@ export class Narrow {
     tellViewport()
     holdForMenu()
     tellKeys()
+    holdKeyboard()
     this.fit()
   }
 
@@ -137,8 +140,12 @@ export class Narrow {
     if (desk) {
       const on = new Set<Element>()
       for (let e: Element | null = front?.group.element ?? null; e && e !== desk.element; e = e.parentElement) if (e.classList.contains('dv-view')) on.add(e)
-      for (const e of desk.element.querySelectorAll('.nw-on')) if (!on.has(e)) e.classList.remove('nw-on')
-      for (const e of on) e.classList.add('nw-on')
+      const was = [...desk.element.querySelectorAll('.nw-on')]
+      if (was.length !== on.size || was.some(e => !on.has(e))) {
+        for (const e of was) if (!on.has(e)) e.classList.remove('nw-on')
+        for (const e of on) e.classList.add('nw-on')
+        tellSight(desk.element)
+      }
     }
     const chips = groups.map(({ frame: f, group }, i) => ({ frame: f.id, group: group.id, on: group === front?.group, title: group.activePanel?.title ?? `Quadro ${i + 1}`, more: group.panels.length - 1, attn: group.element.querySelector('.tether-tab .attn:not([hidden]):not(.busy), .tether-tab .tab-count:not([hidden])') !== null }))
     const key = JSON.stringify([desk?.meta.id, chips])
@@ -170,6 +177,7 @@ export class Narrow {
 
   private unstack(): void {
     for (const e of document.querySelectorAll('.nw-on')) e.classList.remove('nw-on')
+    for (const e of document.querySelectorAll('.desk-layer')) tellSight(e)
     this.stackKey = ''
   }
 
@@ -199,6 +207,32 @@ function tellViewport(): void {
   let meta = document.querySelector<HTMLMetaElement>('meta[name="viewport"]')
   if (!meta) { meta = document.createElement('meta'); meta.name = 'viewport'; document.head.append(meta) }
   meta.content = 'width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content'
+}
+
+/**
+ * A board came to the front, or left it, with its desk still in place. Who watches whether a pane is seen (the terminal's reporter,
+ * a board, a channel) looks again when the class of its desk's layer changes: it changes here, after the way to the board is marked.
+ */
+function tellSight(inside: Element): void { inside.closest('.desk-layer')?.classList.toggle('nw-turn') }
+
+/**
+ * A dialog that opens by touch does not call the keyboard: the field it goes to when it opens waits for the finger, and the dialog
+ * itself takes the focus. By keyboard it goes to the field as always.
+ */
+function holdKeyboard(): void {
+  const known = new WeakSet<Element>()
+  let arriving: { dialog: HTMLElement; until: number } | undefined
+  document.addEventListener('focusin', ev => {
+    if (!isNarrow() || document.body.classList.contains('nw-keys') || !(ev.target instanceof Element)) return
+    const dialog = ev.target.closest<HTMLElement>('dialog[open]')
+    if (!dialog) return
+    if (!known.has(dialog)) { known.add(dialog); arriving = { dialog, until: performance.now() + ARRIVE_MS } }
+    if (arriving?.dialog !== dialog || performance.now() > arriving.until || !ev.target.matches('input:not([type="checkbox"], [type="radio"]), textarea, [contenteditable="true"]')) return
+    if (!dialog.hasAttribute('tabindex')) dialog.tabIndex = -1
+    dialog.focus({ preventScroll: true })
+  }, true)
+  document.addEventListener('pointerdown', () => { arriving = undefined }, true)
+  document.addEventListener('close', ev => { if (ev.target instanceof Element) known.delete(ev.target) }, true)
 }
 
 /** `body.nw-keys`: the person moves by keyboard, so where the focus is shows. A menu focuses its first row however it was opened, and the browser alone would ring it after a tap. */

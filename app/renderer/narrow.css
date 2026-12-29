@@ -116,9 +116,66 @@ body.nw.nw-writing .nw-bars, body.nw.nw-writing .nw-stack-bar { display: none; }
 body:is(.nw, .by-touch) :is(#ctx-menu, #app-menu, .menu) li:not(.sep) { min-height: 44px; box-sizing: border-box; font-size: 15px; }
 body:is(.nw, .by-touch) :is(#ctx-menu, #app-menu, .menu) li:is(.hd) { min-height: 32px; font-size: 12px; }
 body.nw :is(#ctx-menu, #app-menu) { max-width: calc(100vw - 8px); max-height: calc(100dvh - 8px); z-index: 80; }
-body.nw dialog[open] { max-width: calc(100vw - 16px); max-height: calc(100dvh - 16px); }
+
+/* Every dialog comes from the foot of the window, as the drawer does: the whole width, round at the top, above the keyboard. The
+   sizes each one has for the PC hang from its own classes, some from three: hence `!important`. What it says scrolls, what it
+   does stays at the foot: in its own frame where it has one (a flex column), else stuck there. */
+body.nw dialog[open] { position: fixed !important; inset: auto 0 var(--nw-kb, 0px) !important; box-sizing: border-box; width: 100% !important; max-width: none !important; height: auto !important; max-height: calc(100dvh - var(--nw-kb, 0px) - env(safe-area-inset-top) - 16px) !important; margin: 0 !important; padding-bottom: env(safe-area-inset-bottom) !important; border: 0; border-top: 1px solid var(--border); border-radius: 18px 18px 0 0 !important; overflow: hidden auto; scroll-padding-block: 56px 72px; outline: none; }
+body.nw dialog[open]::backdrop { background: var(--backdrop); }
+/* These fill the height they are given. */
+body.nw dialog[open]:is(.chooser-dlg, .manager, .move, .pause-dlg, .emb-dlg, .bc-box) { height: calc(100dvh - var(--nw-kb, 0px) - env(safe-area-inset-top) - 16px) !important; }
+@media (prefers-reduced-motion: no-preference) { body.nw dialog[open] { animation: nw-rise 200ms ease !important; } }
+@keyframes nw-rise { from { transform: translateY(100%); } to { transform: none; } }
+body.nw dialog kbd { display: none; }
+body.nw dialog :is(header, .is-nw-h, .pk-head, .rg-cr-head) { padding: 16px 16px 10px; }
+body.nw dialog :is(h2, .pk-title, .rg-cr-title) { font-size: 16px; font-weight: 600; }
+body.nw dialog :is(footer, .is-nw-g, .rg-cr-foot, .pk-foot, .ch-bottom, .mv-foot) { padding: 10px 16px; }
+body.nw dialog :is(footer, .is-nw-g, .rg-cr-foot, .pk-foot, .ch-bottom, .mv-foot) button { min-height: 44px; font-size: 14px; }
+body.nw dialog > :is(footer, .pk-foot), body.nw .manager-form footer.actions { position: sticky; bottom: 0; z-index: 1; background: var(--bg-2); border-top: 1px solid var(--border); }
+/* The house's question (dialog.ts): what it says gives way, the choices stay. */
+body.nw dialog.ask[open]:not(.pause-dlg, .move, .emb-dlg, .uc-dialog) { display: flex; flex-direction: column; }
+body.nw dialog.ask[open]:not(.pause-dlg, .move, .emb-dlg, .uc-dialog) > * { flex: none; }
+body.nw dialog.ask[open]:not(.pause-dlg, .move, .emb-dlg, .uc-dialog) > :is(.desc, .options) { flex: 0 1 auto; min-height: 88px; overflow: auto; }
+body.nw dialog.ask[open]:not(.pause-dlg, .move, .emb-dlg, .uc-dialog) > .desc:not(:has(> .sections, > .ask-image)) { min-height: 0; }
+body.nw dialog.ask.pause-dlg > .pd-foot { order: 1; }
+/* Two columns are one over the other. */
+body.nw dialog :is(.manager-body, .bc-cols, .mv-body, .emb-ed) { display: flex; flex-direction: column; }
+body.nw dialog .manager-list { width: auto; max-height: 34%; border-right: 0; border-bottom: 1px solid var(--border); }
+body.nw dialog :is(.mv-left, .emb-lst) { flex: none; max-height: 40%; border-right: 0; border-bottom: 1px solid var(--border); }
+body.nw dialog :is(.mv-right, .emb-fm, .bc-col) { flex: 1 1 0; min-height: 0; border-left: 0; overflow: auto; }
+body.nw dialog .mv-hints { display: none; }
+body.nw dialog .bc-cols { flex: 1 1 0; }
+/* The list picker: rows for a finger. */
+body.nw dialog.picker[open] { display: flex; flex-direction: column; }
+body.nw dialog.picker > * { flex: none; }
+body.nw dialog.picker > .pk-list { flex: 0 1 auto; min-height: 0; max-height: none; }
+body.nw dialog.picker .pk-field { height: 48px; margin: 0 16px 8px; padding: 0 14px; box-sizing: border-box; border: 1px solid var(--border); border-radius: 12px; background: var(--bg); }
+body.nw dialog.picker .pk-item { min-height: 46px; box-sizing: border-box; padding-inline: 16px; font-size: 15px; }
+body.nw dialog.picker > .pk-list { padding-inline: 0; }
+body.nw:not(.nw-keys, .nw-writing) dialog.picker .pk-item.selected:not([aria-checked="true"]) { background: none; }
+body.nw dialog.picker .pk-tag { height: 36px; padding: 0 12px; font-size: 13px; }
+/* The new issue */
+body.nw dialog .is-pane.is-nw-b { padding: 2px 16px 14px; }
+body.nw dialog .is-pane .is-nw-t { height: 48px; font-size: 16px; }
+body.nw dialog .is-nw-ch { height: 36px; padding: 0 12px; border-radius: 18px; font-size: 13px; }
+body.nw dialog .is-nw-v { height: 44px; font-size: 13px; }
+
+/* ---------- the pads ---------- */
+/* The search of the issues has a row of its own. */
+body.nw .ip-top { flex-wrap: wrap; gap: 8px; padding: 8px 16px 6px; }
+body.nw .ip-flip { flex: 1 1 100%; }
+body.nw .ip-flip button { flex: 1; justify-content: center; height: 40px; font-size: 14px; }
+body.nw .ip-srch { flex: 1 1 100%; box-sizing: border-box; height: 44px; padding: 0 12px; border-radius: 12px; }
+body.nw .ip-srch > .ip-q[type] { height: 100%; padding: 0; border: 0; outline: none; background: none; font: 16px var(--ui); }
+body.nw .ip-srch kbd { display: none; }
+/* The board's filter, the same */
+body.nw .bd-q { height: 44px; padding: 0 12px; border-radius: 12px; }
+body.nw .bd-q input[type] { height: 100%; padding: 0; border: 0; outline: none; background: none; font: 16px var(--ui); }
+body.nw .bd-q kbd { display: none; }
 
 /* ---------- the finger ---------- */
+/* A ring says where the keyboard is; a finger needs none (narrow.ts tellKeys). A field keeps its own border. */
+body.nw:not(.nw-keys) :is(button, a, li, summary, dialog, [role], [tabindex]):not(input, textarea, [contenteditable="true"]):focus { outline: none; }
 /* Under 16px a phone's browser zooms the page in when a field takes the focus. */
 body.by-touch :is(input:not([type="checkbox"], [type="radio"], [type="range"]), textarea, select, [contenteditable="true"]) { font-size: 16px; }
 body.by-touch { -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none; }
