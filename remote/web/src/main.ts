@@ -6,6 +6,10 @@
 // the keys and the record of the pairing are, and nothing else. The relay of this origin comes from `<meta name="tether-relay">`, written by the build; a QR
 // link (`#pair=`) must name the same relay. Order of a visit: self-test of the crypto, then the stored house (reconnect
 // without pairing) or the pairing screen. Reconnection after a cut retries with backoff; nothing polls the house.
+//
+// In a build with the app's own screen (build.mjs `--afar`) this page is pair.html and only pairs, protects and signs out: a
+// paired device goes to `./` (afar/entry.ts), which sends back here only a device with no house. `?said=` brings why it came
+// back, and `?leave` asks to sign out; both leave the address at once.
 import { CLOSE, evtByCode, opByName, RES_STATUS, relayUrlAllowed, selfTest, type WaysView } from '../../../src/remote/index.ts'
 import { parseWaiting, waitedFor, type WaitingList } from './attention.ts'
 import { h, mount } from './dom.ts'
@@ -22,7 +26,7 @@ import { mountBolso, type Bolso } from './bolso.ts'
 import { sessionSource, type SessionSource } from './source.ts'
 import { createTalker, type Talker } from './talk.ts'
 import {
-  connectingScreen, elsewhereScreen, hardScreen, idleScreen, isPairNotice, listScreen, offlineScreen, pairFailedScreen, pairScreen,
+  connectingScreen, elsewhereScreen, hardScreen, idleScreen, isPairNotice, leaveScreen, listScreen, offlineScreen, pairFailedScreen, pairScreen,
   pairWaitScreen, retryText, unsupportedScreen, type Guard, type Lock, type PairNotice,
 } from './screens.ts'
 import { signOut, SIGN_OUT_TEXT } from './sign-out.ts'
@@ -34,6 +38,9 @@ import { watchUpdates } from './update.ts'
 
 const root = document.getElementById('app') as HTMLElement
 const relayUrl = document.querySelector<HTMLMetaElement>('meta[name="tether-relay"]')?.content ?? ''
+
+/** The front door is the app's own screen; this page is the one that pairs. */
+const WHOLE = document.querySelector('meta[name="tether-afar"][content="1"]') !== null
 
 const WATCH = opByName('attention.watch')!.code
 /** A pending record whose first handshake fails this soon after pairing may be dropped (spec 3.4 step 14, E-15). */
@@ -53,6 +60,7 @@ type View =
   | { s: 'offline' | 'hard' }
   | { s: 'idle' }
   | { s: 'elsewhere' }
+  | { s: 'leave' }
   | { s: 'unsupported' }
 
 let view: View = { s: 'connecting' }
@@ -94,7 +102,7 @@ let holdsHouse = true
  */
 const SCREEN_NAME: Record<View['s'], string> = {
   pair: 'Parear este aparelho', 'pair-wait': 'Pareando', 'pair-failed': 'O pareamento não deu certo', connecting: 'Conectando', list: 'Esperam você',
-  home: 'Conversas', offline: 'Offline', hard: 'Atenção', idle: 'Sessão fechada', elsewhere: 'Outra janela', unsupported: 'Navegador sem suporte',
+  home: 'Conversas', offline: 'Offline', hard: 'Atenção', idle: 'Sessão fechada', elsewhere: 'Outra janela', leave: SIGN_OUT_TEXT.action, unsupported: 'Navegador sem suporte',
 }
 
 const announcer = h('div', { class: 'sr-only', role: 'status', 'aria-live': 'polite', 'data-announce': 'screen' })
@@ -102,7 +110,7 @@ document.body.append(announcer)
 
 /** Says the screen's name when the screen changes; a repaint of the same one says nothing. */
 function announce(v: View): void {
-  const name = v.s === 'pair-wait' && v.sas !== undefined ? 'Digite no computador os seis números' : SCREEN_NAME[v.s]
+  const name = v.s === 'pair-wait' && v.sas !== undefined ? 'Digite no computador os seis números' : WHOLE && (v.s === 'list' || v.s === 'connecting') ? SIGN_OUT_TEXT.menu : SCREEN_NAME[v.s]
   if (announcer.textContent !== name) announcer.textContent = name
 }
 
@@ -178,7 +186,34 @@ async function lockHere(): Promise<void> {
   if (r.status === RES_STATUS.ok) { lock = {}; show({ s: 'list' }); void askWays(l) } else if (!l.ended) { talker?.attach(l); manager?.attach(l) }
 }
 
+/** What only the house's own screen shows: with the app's screen in the build, it is over there. */
+const HOUSE_VIEWS: ReadonlySet<View['s']> = new Set<View['s']>(['list', 'home', 'offline', 'hard', 'idle', 'elsewhere'])
+const offering = (): boolean => guard.s === 'offer' || guard.s === 'registering'
+let going = false
+
+/** This device is paired and nothing is left to do here: the sessions close cleanly and the app's own screen takes over. */
+function goHome(): void {
+  if (going) return
+  going = true
+  holdsHouse = false
+  clearRetry()
+  if (pairingTimer) clearTimeout(pairingTimer)
+  const open = [pairing, live]
+  pairing = undefined
+  live = undefined
+  const closed = Promise.all(open.map(s => (s && !s.ended ? s.close(CLOSE.normal).catch(() => undefined) : undefined)))
+  void Promise.race([closed, new Promise(r => setTimeout(r, 500))]).finally(() => {
+    houseLock?.release()
+    location.replace(`./${location.search}`)
+  })
+}
+
 function show(v: View): void {
+  if (going) return
+  if (WHOLE && record && HOUSE_VIEWS.has(v.s)) {
+    // While the offer to protect is open, a cut or another window does not take it off the screen: it has a session of its own.
+    if (offering()) { if (v.s !== 'list') v = { s: 'list' } } else if (!lock?.busy) { goHome(); return }
+  }
   // The shell lives through the house's screen and "offline"; any other screen lets it go, and what it read with it.
   if (v.s !== 'home' && !(v.s === 'offline' && record)) {
     dropSource()
@@ -209,13 +244,15 @@ function render(): void {
     }
     case 'pair-wait': mount(root, pairWaitScreen(v.sas !== undefined ? { sas: v.sas, canCopy: copyOffered(entryEnv()) } : {})); return
     case 'pair-failed': mount(root, pairFailedScreen(v.kind, () => show({ s: 'pair' }))); return
-    case 'connecting': mount(root, connectingScreen()); return
+    case 'connecting': mount(root, connectingScreen(WHOLE ? SIGN_OUT_TEXT.menu : undefined)); return
+    case 'leave': mount(root, leaveScreen({ houseName: record?.houseName ?? '', onLeave: () => void leaveHere(), onStay: goHome })); return
     case 'list': {
       const held = document.activeElement?.closest('[data-panel="lock"]') !== null
       mount(root, listScreen({
+        ...(WHOLE ? { deviceOnly: true } : {}),
         list, nowMs: Date.now() + skewMs, houseName: record?.houseName ?? '', ...(v.notice ? { notice: v.notice } : {}), ...(v.problem ? { problem: v.problem } : {}),
         guard: guard.s !== 'offer' && guard.s !== 'registering' && mayAct() ? { s: 'protected' } : guard, ...(lock ? { lock } : {}), ...(ways ? { ways } : {}),
-        onProtect: () => void protect(), onUnlock: (code) => void unlock(code), onWays: () => { if (live) void askWays(live) }, onSkip: endPairingSession,
+        onProtect: () => void protect(), onUnlock: (code) => void unlock(code), onWays: () => { if (live) void askWays(live) }, onSkip: () => { endPairingSession(); if (WHOLE) goHome() },
         ...(record ? { onSignOut: () => { if (confirm(`${SIGN_OUT_TEXT.action}?\n\n${SIGN_OUT_TEXT.lead(record?.houseName ?? '')}`)) void signOutHere() } } : {}),
       }))
       if (lock) focusUnlock(held)
@@ -309,6 +346,7 @@ function endPairingSession(): void {
 function offerOver(): void {
   if (guard.s !== 'offer' && guard.s !== 'registering') return
   guard = { s: 'read-only', ...(guard.s === 'offer' && guard.said ? { said: guard.said } : {}) }
+  if (WHOLE && record) { goHome(); return }
   if (view.s !== 'list') return
   if (live && !lock) enter()
   else render()
@@ -323,7 +361,6 @@ function casing(): Bolso {
   const talk = talkerFor(record)
   home ??= mountBolso(root, {
     houseName: record?.houseName ?? '', onRetry: retryNow, onSignOut: () => void signOutHere(),
-    ...(document.querySelector('meta[name="tether-afar"][content="1"]') ? { onWhole: () => location.assign('afar.html') } : {}),
     onLocked: () => { if (live) locked(live) }, onContact: () => { lastContactMs = Date.now() },
     ...(talk ? { talk, onLock: () => void lockHere(), push: devicePush } : {}),
     ...(talk && managerFor(record) ? { manage: managerFor(record)! } : {}),
@@ -387,8 +424,10 @@ async function protect(): Promise<void> {
   guard = { s: 'protected' }
   endPairingSession()
   render()
-  // The pairing session is born locked (E-10); the first unlock follows the registration at once.
+  // The pairing session is born locked (E-10); the first unlock follows the registration at once. It is the device's, so it
+  // still stands in the app's own screen.
   if (live) void unlock()
+  else if (WHOLE) goHome()
 }
 
 /** "Liberar edição": the device's own lock or, with `code`, the authenticator's; taken, the list is asked for again. */
@@ -400,6 +439,8 @@ async function unlock(code?: string): Promise<void> {
   const r = await withPresence({ live: l, credentialId: record?.credentialId, ask: { purpose: 'unlock' }, ...(code !== undefined ? { code } : {}) })
   if (live !== l) return
   if (!r.ok) {
+    // The app's own screen asks again, with every way there is.
+    if (WHOLE && !offering()) { goHome(); return }
     // What serves now may have changed with it: a block began, or the PC took the way off.
     const w = r.fail === 'cancelled' ? undefined : await readWays(l, record?.credentialId !== undefined)
     if (live !== l) return
@@ -495,7 +536,9 @@ async function reconnect(o: { afterPair?: boolean } = {}): Promise<void> {
   if (busy || !record || !holdsHouse) return
   busy = true
   clearRetry()
-  if (view.s !== 'offline' && view.s !== 'hard') show({ s: 'connecting' })
+  // A retry under an open offer leaves the offer on the screen.
+  if (WHOLE && offering() && !o.afterPair) show({ s: 'list' })
+  else if (view.s !== 'offline' && view.s !== 'hard') show({ s: 'connecting' })
   else render()
   const rec = record
   try {
@@ -513,7 +556,8 @@ async function reconnect(o: { afterPair?: boolean } = {}): Promise<void> {
     if (r.ok) {
       skewMs = r.info.houseNow * 1000 - Date.now()
       if (rec.state === 'pending' || r.info.pinnedVer !== rec.pinnedVer) {
-        record = { ...rec, state: 'active', pinnedVer: Math.max(rec.pinnedVer, r.info.pinnedVer) }
+        // Over the record of now: the credential may have been registered while this was dialling.
+        record = { ...(record ?? rec), state: 'active', pinnedVer: Math.max(rec.pinnedVer, r.info.pinnedVer) }
         await saveHouse(record)
       }
       await adopt(r.live, o.afterPair ? 'Aparelho pareado.' : undefined)
@@ -587,6 +631,20 @@ async function signOutHere(): Promise<void> {
   show({ s: 'pair', notice: 'signed-out' })
 }
 
+/** "Sair" on the page that pairs: it has no session of its own, so it opens one to tell the house, then leaves as ever. */
+async function leaveHere(): Promise<void> {
+  const rec = record
+  if (!rec || busy) return
+  busy = true
+  show({ s: 'connecting' })
+  try { const r = await connect(rec); if (r.ok) live = r.live } catch { /* out of reach: only this device forgets */ }
+  busy = false
+  // What was written here for the house, and not sent, goes with it.
+  talkerOf = rec.id
+  talker = createTalker({ houseId: rec.id })
+  await signOutHere()
+}
+
 function clearRetry(): void {
   if (retry.timer) clearTimeout(retry.timer)
   retry.timer = 0
@@ -622,6 +680,23 @@ async function boot(): Promise<void> {
   if (fragment.startsWith('#pair=')) history.replaceState(null, '', location.pathname + location.search)
   try { record = await loadHouse() } catch { show({ s: 'unsupported' }); return }
   if (fragment.startsWith('#pair=') && !record) { void startPair({ qrFragment: fragment }); return }
+  if (WHOLE) {
+    const q = new URLSearchParams(location.search)
+    const said = q.get('said'), leave = q.has('leave')
+    if (said !== null || leave) {
+      q.delete('said')
+      q.delete('leave')
+      const rest = q.toString()
+      history.replaceState(null, '', location.pathname + (rest ? `?${rest}` : ''))
+    }
+    if (said === 'revoked' || said === 'pending-failed') {
+      // Even if the record could not be erased: going back to the screen that sent it here would only turn in circles.
+      record = undefined
+      show({ s: 'pair', notice: said })
+      return
+    }
+    if (record) { if (leave) show({ s: 'leave' }); else goHome(); return }
+  }
   if (!record) { show({ s: 'pair' }); return }
   void claimHouse()
 }

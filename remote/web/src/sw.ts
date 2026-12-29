@@ -7,6 +7,8 @@
 // Update: a new worker installs in the background and waits (no skipWaiting at install). It takes over when the page is next
 // opened with no tab on the old one, or when the person taps "Há uma versão nova. Recarregar" (a message from a window of
 // the scope, update-rules.ts). A screen in use is never swapped under the person.
+// The one exception is the change of front door (a build with pair.html over a kept version without it): the new worker takes
+// over by itself, so the very next load of `/` is the new page. What is on the screen stays as it is until that load.
 //
 // Notices (RR4 step 4.4): a push from the house arrives here already opened by the browser (it holds the subscription's
 // keys; this file never sees one). What passes parsePushNotice is shown, and nothing is kept: no key of a session, no
@@ -25,12 +27,12 @@ declare const __RELEASE_KEY__: string
 interface Wait { waitUntil(p: Promise<unknown>): void }
 interface FetchEv extends Wait { request: Request; respondWith(r: Promise<Response>): void }
 interface PushEv extends Wait { data: { json(): unknown } | null }
-interface MsgEv extends Wait { data: unknown; source: { url?: unknown } | null }
+interface MsgEv extends Wait { data: unknown; source: { url?: unknown; navigate?(url: string): Promise<unknown> } | null }
 interface ShownNotice { data: unknown; close(): void }
 interface ClickEv extends Wait { notification: ShownNotice }
 interface WindowClient { url: string; focus(): Promise<unknown>; navigate(url: string): Promise<unknown> }
 interface Scope {
-  registration: { scope: string; showNotification(title: string, o: { body: string; tag: string; icon: string; badge: string; data: { url: string }; renotify: boolean }): Promise<void> }
+  registration: { scope: string; waiting: unknown; showNotification(title: string, o: { body: string; tag: string; icon: string; badge: string; data: { url: string }; renotify: boolean }): Promise<void> }
   clients: { matchAll(o: { type: 'window'; includeUncontrolled: boolean }): Promise<readonly WindowClient[]>; openWindow(url: string): Promise<unknown> }
   addEventListener(type: 'install' | 'activate', fn: (e: Wait) => void): void
   addEventListener(type: 'fetch', fn: (e: FetchEv) => void): void
@@ -43,6 +45,17 @@ const sw = self as unknown as Scope
 
 const NAME = cacheName(__SHELL_VERSION__)
 const at = (file: string): string => new URL(file, sw.registration.scope).href
+/** The page that pairs, where the front door is the app's own screen (build.mjs `--afar`). */
+const PAIR_PAGE = 'pair.html'
+const WHOLE = __SHELL_FILES__.includes(PAIR_PAGE)
+
+/** A version is kept here from when `/` was the page that pairs and lists. */
+async function oldFrontDoor(): Promise<boolean> {
+  for (const name of await caches.keys()) {
+    if (name.startsWith(CACHE_PREFIX) && name !== NAME && !(await (await caches.open(name)).match(at(PAIR_PAGE)))) return true
+  }
+  return false
+}
 
 /** One published file as fetched for the install: its bytes (what the manifest proves) and the headers it came with. */
 interface Got { bytes: Uint8Array<ArrayBuffer>; headers: Headers }
@@ -73,6 +86,7 @@ sw.addEventListener('install', e => {
     }
     const cache = await caches.open(NAME)
     for (const [file, got] of shell) await cache.put(at(file), new Response(got.bytes, { headers: got.headers }))
+    if (WHOLE && await oldFrontDoor()) await sw.skipWaiting()
   })())
 })
 
@@ -82,10 +96,13 @@ sw.addEventListener('activate', e => {
   })())
 })
 
-// The one way a waiting version takes over: the person tapped "Recarregar" on a window of this scope and the page said so
+// The way a waiting version takes over: the person tapped "Recarregar" on a window of this scope and the page said so
 // (update-rules.ts). Nothing else starts it, so a screen in use is never swapped by itself.
 sw.addEventListener('message', e => {
   if (!isSkipWaiting(e.data) || !mayAskUpdate(e.source?.url, sw.registration.scope)) return
+  const from = e.source
+  // This version already took over by itself (oldFrontDoor): the page that asks waits for a change that has passed.
+  if (WHOLE && !sw.registration.waiting && typeof from?.url === 'string') { e.waitUntil(from.navigate?.(from.url).catch(() => undefined) ?? Promise.resolve()); return }
   e.waitUntil(sw.skipWaiting())
 })
 
@@ -127,6 +144,8 @@ sw.addEventListener('notificationclick', e => {
     const open = (await sw.clients.matchAll({ type: 'window', includeUncontrolled: true })).find(c => c.url.startsWith(sw.registration.scope))
     if (!open) { await sw.clients.openWindow(url); return }
     await open.focus()
+    // The app's own screen does not read the notice's place: it comes forward as it is, with what was half written in it.
+    if (WHOLE) return
     if (open.url !== url) await open.navigate(url).catch(() => undefined)
   })())
 })

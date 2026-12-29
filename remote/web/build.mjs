@@ -18,8 +18,9 @@
 // With `--bench` (never in what is published): bench.html and bench.js, the Regency's screen over a made-up house
 // (bench/page/regency-bench.ts), under the same CSP, to look at it and to capture it. Without `--out` they go to
 // remote/web/dist-bench, and `--bench --out <the dist>` is refused (out-dir.mjs).
-// With `--afar`: afar.html and afar/, the app's own screen over the session (afar-build.mjs), part of the shell like the rest
-// (kept by the worker, signed in the manifest).
+// With `--afar`: index.html is the app's own screen over the session, with its folder afar/ (afar-build.mjs), and the page above
+// goes out as pair.html, where a device pairs, is protected and signs out; afar.html, the address of before, leads to
+// index.html. All of it is part of the shell like the rest (kept by the worker, signed in the manifest).
 // The relay is this origin's relay (spec 3.2: the typed code uses the origin's default relay): `--relay`, else
 // REMOTE_WEB_RELAY, else ws://localhost:8787 (the relay's default port). wss:// everywhere, ws:// only for localhost.
 // The build refuses a bundle that pulled in src/remote/testing.ts (the fixed-entropy seam, spec 9.1), a module of Node, of
@@ -51,6 +52,7 @@ if (releaseKeyArg !== undefined && releaseKeyArg !== '') {
 
 const relay = flag('relay') ?? process.env.REMOTE_WEB_RELAY ?? 'ws://localhost:8787'
 const bench = args.includes('--bench')
+const whole = args.includes('--afar')
 // The bench's page never goes to the folder that is published (debt B-6): `--bench` alone writes to dist-bench.
 const where = resolveOut({ out: flag('out'), bench, webDir: here })
 if (where.refusal) fail(where.refusal)
@@ -99,15 +101,16 @@ const term = await script(join(here, 'src', 'peek-term.ts'), 'term.js', undefine
 // The QR decoder of Safari on iOS (jsQR, vendor/jsqr): its own script, which app.js imports only when "Ler o QR" is tapped.
 const qr = await script(join(here, 'src', 'qr-decode.ts'), 'qr.js', undefined, { minify: true })
 writeFileSync(join(out, 'app.css'), css)
-const html = readFileSync(join(here, 'index.html'), 'utf8').replaceAll('%CONNECT_SRC%', origin).replaceAll('%RELAY%', origin).replace('%AFAR%', args.includes('--afar') ? '1' : '').replace('%STARTUP_IMAGES%', startupLinks())
+const html = readFileSync(join(here, 'index.html'), 'utf8').replaceAll('%CONNECT_SRC%', origin).replaceAll('%RELAY%', origin).replace('%AFAR%', whole ? '1' : '').replace('%STARTUP_IMAGES%', startupLinks())
 if (html.includes('%')) fail('index.html com marcador sem valor')
-writeFileSync(join(out, 'index.html'), html)
+/** Where this page is published: with the app's own screen in the build, that one is the front door. */
+const pageName = whole ? 'pair.html' : 'index.html'
 
 // The installable shell: the manifest, the icons, and the service worker that keeps exactly these files (and the ones above)
 // under a version that is the hash of their bytes. sw.js is not in its own list: the browser fetches it by itself, from the
 // network, to see whether there is a new version.
-const shell = new Map([['index.html', html], ['app.js', app.js], ['term.js', term.js], ['qr.js', qr.js], ['app.css', css], ['manifest.webmanifest', readFileSync(join(here, 'manifest.webmanifest'))], ...iconFiles()])
-const afar = args.includes('--afar') ? await afarFiles({ origin }).catch((e) => fail(e.message)) : new Map()
+const shell = new Map([[pageName, html], ['app.js', app.js], ['term.js', term.js], ['qr.js', qr.js], ['app.css', css], ['manifest.webmanifest', readFileSync(join(here, 'manifest.webmanifest'))], ...iconFiles()])
+const afar = whole ? await afarFiles({ origin, startup: startupLinks() }).catch((e) => fail(e.message)) : new Map()
 for (const [path, bytes] of afar) shell.set(path, bytes)
 const hash = createHash('sha256')
 for (const [path, bytes] of [...shell].sort(([a], [b]) => (a < b ? -1 : 1))) hash.update(path).update('\0').update(bytes).update('\0')
