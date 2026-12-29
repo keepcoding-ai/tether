@@ -172,13 +172,16 @@ describe('projections by allow list', () => {
   })
 
   test('the session info keeps only known scopes and a sanitized name', () => {
-    const out = sessionInfo({ house: 'abcd efgh', name: `Casa\u0000\u202e ${'x'.repeat(100)}`, deviceId: 'ab'.repeat(16), ver: 1, presence: PRESENCE.noCredential, scopes: ['attention', MARKER, 'root'] })
+    const born = 'b0'.repeat(8)
+    const out = sessionInfo({ born, house: 'abcd efgh', name: `Casa\u0000\u202e ${'x'.repeat(100)}`, deviceId: 'ab'.repeat(16), ver: 1, presence: PRESENCE.noCredential, scopes: ['attention', MARKER, 'root'] })
     assert.equal(has(out), false)
+    assert.equal(out.born, born)
+    for (const odd of ['', 'B0'.repeat(8), 'b0'.repeat(9), MARKER]) assert.equal(sessionInfo({ born: odd, house: '', name: '', deviceId: '', ver: 1, presence: 1, scopes: [] }).born, '')
     assert.deepEqual(out.scopes, ['attention'])
     assert.equal(out.name.length, 64)
     assert.equal(/[\u0000\u202e]/.test(out.name), false)
-    assert.equal(sessionInfo({ house: '', name: '', deviceId: MARKER, ver: 999, presence: 77, scopes: [] }).deviceId, '')
-    assert.equal(sessionInfo({ house: '', name: '', deviceId: '', ver: 1, presence: 77, scopes: [] }).presence, PRESENCE.locked, 'an odd presence says the least')
+    assert.equal(sessionInfo({ born: '', house: '', name: '', deviceId: MARKER, ver: 999, presence: 77, scopes: [] }).deviceId, '')
+    assert.equal(sessionInfo({ born: '', house: '', name: '', deviceId: '', ver: 1, presence: 77, scopes: [] }).presence, PRESENCE.locked, 'an odd presence says the least')
   })
 
   test('an attention list is copied item by item, capped, and an odd item is left out', () => {
@@ -193,7 +196,7 @@ describe('projections by allow list', () => {
   test('every projector of a result and of an event leaves the marker out of its plaintext body', () => {
     const items = { items: [{ ...attentionItem(hostileSlot('slot-9'), ISO)!, ...later() }], more: 0 }
     const bodies: Bytes[] = [
-      resultBody('session.info', { house: 'h', name: 'Casa', deviceId: 'ab'.repeat(16), ver: 1, presence: 1, scopes: [...['attention'], MARKER], ...later() }),
+      resultBody('session.info', { born: 'b0'.repeat(8), house: 'h', name: 'Casa', deviceId: 'ab'.repeat(16), ver: 1, presence: 1, scopes: [...['attention'], MARKER], ...later() }),
       resultBody('admit.renew', { ticket: MARKER.toUpperCase() + '!', ...later() }),
       resultBody('device.revoke-self', {}),
       resultBody('attention.list', items),

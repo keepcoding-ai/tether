@@ -3,12 +3,14 @@
 // passes in front of it, an act runs once whatever is resent, and what the wait must not relax (presence, revocation) holds.
 import assert from 'node:assert/strict'
 import { after, describe, test } from 'node:test'
-import { OP_CODES, RES_STATUS, toHex, type Bytes } from '../../src/remote/index.ts'
+import { assertionChallenge, OP_CODES, RES_STATUS, toHex, UV_CHALLENGE_TTL_MS, type Bytes } from '../../src/remote/index.ts'
+import { utf8 } from '../../src/remote/bytes.ts'
 import { folderId } from '../../src/remote/folders.ts'
 import { ActError, type PipeActs } from '../../src/remoted/acts.ts'
+import { ACT_EXPIRY_MS } from '../../src/remoted/queue.ts'
 import { pipeReads, type ExtRequestFn } from '../../src/remoted/reads.ts'
 import { pipeWrites } from '../../src/remoted/writes.ts'
-import { act, actId, ORIGIN, present, registerAndUnlock } from './remoted.authenticator.ts'
+import { act, actId, ORIGIN, present, registerAndUnlock, type SoftAuthenticator } from './remoted.authenticator.ts'
 import { startHouseBench, type HouseBench, type HouseBenchOptions } from './remoted.house-bench.ts'
 import { until, type DeviceReply, type DeviceSession } from './remoted.helpers.ts'
 
@@ -43,9 +45,11 @@ after(async () => { for (const b of benches) await b.stop() })
 async function start(t: ReturnType<typeof fakeTetherd>, o: HouseBenchOptions = {}): Promise<HouseBench> {
   const bench = await startHouseBench({ origin: ORIGIN, reads: pipeReads(t.read), writes: pipeWrites(t.write), ...o })
   benches.push(bench)
-  await registerAndUnlock(bench.fresh, bench.device.kD.pub)
+  auths.set(bench, await registerAndUnlock(bench.fresh, bench.device.kD.pub))
   return bench
 }
+const auths = new Map<HouseBench, SoftAuthenticator>()
+const auth = (bench: HouseBench): SoftAuthenticator => auths.get(bench)!
 
 interface Tally { answered: number; limit: number; last: number }
 /** Asks without waiting: the answers are counted as they come. */
@@ -221,6 +225,122 @@ describe('an act that waits', () => {
     assert.equal(wrote.length, 1)
   })
 
+  test('a write of the screen afar whose pipe breaks, or whose answer nobody can read, is `unsure` and sent once; broken on a read before it left, it runs again', async () => {
+    let how: 'breaks' | 'odd' | 'fine' = 'breaks', readBreaks = false
+    const wrote: string[] = []
+    const reads = pipeReads(async (b) => {
+      if (readBreaks) throw new Error('a conexão fechou')
+      return { result: b.name === 'folders' ? { folders: ['C:\\p\\web'] } : { board: { filter: {} } } }
+    })
+    const bench = await start(fakeTetherd(5), { reads, writes: pipeWrites(async (b) => {
+      wrote.push(b.name)
+      if (how === 'breaks') throw new Error('a conexão fechou')
+      return { result: how === 'odd' ? new Proxy({}, { get: (_, k) => { if (k === 'then') return undefined; throw new Error('ilegível') } }) : {} }
+    }) })
+    const unsure = { status: RES_STATUS.failed, body: { error: 'unsure' } }
+    const set = (id: Bytes): Promise<DeviceReply> => bench.fresh.request(OP_CODES['items.board.set'], { id: 'b_1234567', filter: { dir: ['web'] } }, { actId: id })
+    for (how of ['breaks', 'odd'] as const) {
+      const id = actId()
+      wrote.length = 0
+      assert.deepEqual(await set(id), unsure, how)
+      how = 'fine'
+      assert.deepEqual(await set(id), unsure)
+      assert.equal(wrote.length, 1)
+    }
+    const id = actId()
+    wrote.length = 0
+    readBreaks = true
+    assert.deepEqual(await set(id), { status: RES_STATUS.failed, body: { error: 'failed' } })
+    readBreaks = false
+    assert.equal((await set(id)).status, RES_STATUS.ok)
+    assert.equal(wrote.length, 1)
+  })
+
+  test('an act that waited its time in a full lane is `timeout`, on every repeat too, and never reaches tetherd', async () => {
+    let skew = 0
+    const t = fakeTetherd(5)
+    let room = false
+    const seen: string[] = []
+    const acts: PipeActs = {
+      get room() { return room }, inflight: 0, late: 0, read: async () => ({}),
+      act: (m) => { seen.push(m.t); const answer = Promise.resolve({}); return { answer, settled: answer.then((reply) => ({ ok: true as const, reply })) } },
+    }
+    const bench = await start(t, { now: () => Date.now() + skew, acts, writes: pipeWrites(t.write, { timeoutMs: 60_000 }), writeTimeoutMs: 60_000 })
+    const s = bench.fresh
+    const late = { status: RES_STATUS.failed, body: { error: 'timeout' } }
+    t.hold = true
+    const held = texts(4).map((text) => say(s, text, actId()))
+    await until(() => t.held.length === 4 || undefined, 5_000, 'four at tetherd')
+    const id = actId(), from = bench.audits().length
+    const waits = [say(s, 'velha', id), say(s, 'velha', id)]
+    const markId = actId()
+    const unseen = (): Promise<DeviceReply> => s.request(OP_CODES['house.unseen'], { slotId: 'a1' }, { actId: markId })
+    const mark = unseen()
+    await s.request(INFO)
+    for (let left = ACT_EXPIRY_MS; left > 0; left -= 15_000) { skew += 15_000; await sleep(250) }
+    assert.deepEqual(await Promise.all([...waits, mark]), [late, late, late])
+    assert.deepEqual(bench.audits().slice(from).filter((a) => a.act === 'channels.say').map((a) => a.result), ['timeout', 'replay'])
+    const repeat = say(s, 'velha', id)
+    await s.request(INFO)
+    t.hold = false
+    for (const h of t.held.splice(0)) h()
+    for (const r of await Promise.all(held)) assert.equal(r.status, RES_STATUS.ok, 'what ran is not touched')
+    assert.deepEqual([await repeat, await say(s, 'velha', id)], [late, late])
+    assert.equal((await say(s, 'nova', actId())).status, RES_STATUS.ok)
+    assert.deepEqual(t.said, [...texts(4), 'nova'])
+    assert.deepEqual(seen, [])
+    room = true
+    assert.equal((await unseen()).status, RES_STATUS.ok, 'one that is the same when repeated is not remembered')
+    assert.deepEqual(seen, ['unseen'])
+  })
+
+  test('an act made for a portal that is gone is `unsure` at the next one and never runs there; made for this one, or with no birth, it runs', async () => {
+    const a = new Uint8Array(8).fill(0xa1), b = new Uint8Array(8).fill(0xb2)
+    const t = fakeTetherd(5)
+    const bench = await start(t, { births: [a, b] })
+    const unsure = { status: RES_STATUS.failed, body: { error: 'unsure' } }, ok = { status: RES_STATUS.ok, body: { seq: 7 } }
+    const tell = (s: DeviceSession, text: string, id: Bytes, born?: Bytes): Promise<DeviceReply> => s.request(SAY, { channel: 'c_1', text }, { actId: id, ...(born ? { born } : {}) })
+    const bornOf = async (s: DeviceSession): Promise<unknown> => (await s.request(INFO)).body.born
+    assert.equal(await bornOf(bench.fresh), 'a1'.repeat(8))
+    const id = actId()
+    assert.deepEqual(await tell(bench.fresh, 'uma', id, a), ok)
+    assert.deepEqual(await tell(bench.fresh, 'uma', id, b), ok, 'what is known here is answered, whatever the birth')
+    await bench.restart()
+    const s = await bench.connect()
+    assert.equal(await bornOf(s), 'b2'.repeat(8))
+    await present(s, auth(bench))
+    t.said.length = 0
+    const from = bench.audits().length
+    assert.deepEqual([await tell(s, 'uma', id, a), await tell(s, 'uma', id, a)], [unsure, unsure])
+    assert.deepEqual(bench.audits().slice(from).map((l) => [l.act, l.result]), [['channels.say', 'unsure'], ['channels.say', 'unsure']])
+    assert.deepEqual(t.said, [])
+    // Before the proof is looked at: a per-act line with a proof of nothing.
+    const proof = { uvCtr: 1, authenticatorData: new Uint8Array(37), clientDataJSON: new Uint8Array(2), signature: new Uint8Array(70) }
+    assert.deepEqual(await s.request(OP_CODES['procs.new'], {}, { actId: actId(), born: a, uvProof: proof }), unsure)
+    assert.deepEqual(await tell(s, 'duas', actId(), b), ok)
+    assert.deepEqual(await tell(s, 'três', actId()), ok)
+    assert.deepEqual(t.said, ['duas', 'três'])
+
+    // Together in the line, in either order: the foreign one starts nothing, and changes the answer of no other.
+    t.hold = true
+    const busy = texts(4).map((text) => tell(s, text, actId()))
+    await until(() => t.held.length === 4 || undefined, 5_000, 'four at tetherd')
+    t.said.length = 0
+    const one = actId(), two = actId(), three = actId()
+    const got = [
+      tell(s, 'depois', one, a), tell(s, 'depois', one, b), tell(s, 'antes', two), tell(s, 'antes', two, a),
+      tell(s, 'ninguém', three, a), tell(s, 'ninguém', three, new Uint8Array(8)),
+    ]
+    await s.request(INFO)
+    t.hold = false
+    for (const h of t.held.splice(0)) h()
+    await Promise.all(busy)
+    const r = await Promise.all(got)
+    assert.deepEqual([r[0], r[1], r[2], r[4], r[5]], [unsure, ok, ok, unsure, unsure])
+    assert.ok([JSON.stringify(ok), JSON.stringify(unsure)].includes(JSON.stringify(r[3])), 'in doubt, or what came of it here')
+    assert.deepEqual(t.said.sort(), ['antes', 'depois'], 'each once')
+  })
+
   test('nothing that waits of a revoked device runs', async () => {
     const t = fakeTetherd(5)
     const bench = await start(t)
@@ -259,14 +379,20 @@ describe('an act that waits', () => {
     benches.push(bench)
     const s = bench.fresh
     const auth = await registerAndUnlock(s, bench.device.kD.pub)
-    const make = (name: string): Promise<DeviceReply> => act(s, auth, NEW, { name, command: 'node server.js', description: 'x', folder })
+    const bodyOf = (name: string) => ({ name, command: 'node server.js', description: 'x', folder })
+    const make = (name: string): Promise<DeviceReply> => act(s, auth, NEW, bodyOf(name))
     /** The house's clock runs, its heartbeats answered on the way. */
     const pass = async (ms: number): Promise<void> => { for (let left = ms; left > 0; left -= 15_000) { skew += 15_000; await sleep(250) } }
 
     room = false
-    const waited = make('esperou')
+    // The person takes most of the challenge's life to prove herself; the rest of it passes in the line.
+    const uvCtr = (await s.request(OP_CODES['uv.challenge'], { purpose: 'act', op: NEW })).body.uvCtr as number
+    await pass(UV_CHALLENGE_TTL_MS - 15_000)
+    const id = actId(), raw = utf8(JSON.stringify(bodyOf('esperou')))
+    const uvProof = await auth.assert(await assertionChallenge(s.session.sessionId, uvCtr, { purpose: 'act', op: NEW, actId: id, body: raw }), uvCtr)
+    const waited = s.request(NEW, {}, { actId: id, raw, uvProof })
     await sleep(100)
-    await pass(135_000)
+    await pass(30_000)
     assert.deepEqual(started, [])
     room = true
     assert.equal((await waited).status, RES_STATUS.ok, 'its challenge was alive when it arrived')

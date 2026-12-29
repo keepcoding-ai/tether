@@ -70,14 +70,17 @@ export const refused = (status: ResStatus, code: ErrorCode, target?: string): Af
 export const badRequest = (): AfarAnswer => refused(RES_STATUS.badRequest, 'bad-request')
 export const notImplemented = (): AfarAnswer => refused(RES_STATUS.failed, 'not-implemented')
 
-/** What a path of the portal refused, as the device is told it; anything else is a fault and goes on. */
+/**
+ * What a path of the portal refused, as the device is told it; anything else is a fault and goes on. A pipe that failed is
+ * `unsure`; ../house.ts knows whether the act had left, and says `failed` of one that had not, or of a read.
+ */
 export function refusal(e: unknown): AfarAnswer {
   if (!(e instanceof ActError || e instanceof ReadError || e instanceof WriteError)) throw e
   if (e.why === 'limit') return refused(RES_STATUS.limit, 'busy')
   if (e.why === 'timeout') return refused(RES_STATUS.failed, 'timeout')
   if (e.why === 'refused' && (e.code === 'unknown-slot' || e.code === 'unknown-desk')) return refused(RES_STATUS.notFound, e.code as ErrorCode)
   if (e.why === 'refused' && e.code === 'unknown-request') return refused(RES_STATUS.failed, 'extension-off')
-  return refused(RES_STATUS.failed, 'failed')
+  return refused(RES_STATUS.failed, e.why === 'failed' ? 'unsure' : 'failed')
 }
 
 /** A family with no line of its own yet. */

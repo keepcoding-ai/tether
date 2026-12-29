@@ -267,7 +267,7 @@ describe('the five writes through a real House', () => {
     assert.equal(has(got), false)
   })
 
-  test("tetherd's refusals come back as stable codes, by status; anything else is `failed`", async () => {
+  test("tetherd's refusals come back as stable codes, by status; any other code is `failed`", async () => {
     w.reset()
     const cases: [string, number, Record<string, unknown>][] = [
       ['unknown-channel', RES_STATUS.notFound, { error: 'unknown-channel' }], ['unknown-line', RES_STATUS.notFound, { error: 'unknown-line' }],
@@ -281,10 +281,42 @@ describe('the five writes through a real House', () => {
       w.answer(async () => { throw new DaemonError(code as never, `recusado ${MARKER}`) })
       assert.deepEqual(await send(OP.vote, { channel: 'c_1', poll: 5, vote: 1 }), { status, body }, code)
     }
-    w.answer(async () => { throw new Error(`quebrou ${MARKER}`) })
-    assert.deepEqual(await send(OP.say, { channel: 'c_1', text: 'oi' }), { status: RES_STATUS.failed, body: { error: 'failed' } })
     assert.equal(bench.audits().some((l) => has(l)), false)
     assert.equal(bench.audits().filter((l) => l.act === 'channels.vote' && l.result === 'refused:closed' && l.target === 'c_1').length >= 1, true)
+  })
+
+  test('a pipe that breaks once the act left, or an answer nobody can read: `unsure`, the same on every repeat, sent once', async () => {
+    w.reset()
+    const unsure = { status: RES_STATUS.failed, body: { error: 'unsure' } }
+    const broken = async (): Promise<unknown> => { throw new Error(`quebrou ${MARKER}`) }
+    const odd = async (): Promise<unknown> => new Proxy({}, { get: (_, k) => { if (k === 'then') return undefined; throw new Error(MARKER) } })
+    const from = bench.audits().length
+    for (const [op, body] of [
+      [OP.say, { channel: 'c_1', text: 'oi' }], [OP_CODES['direct.send'], { slotId: 's_1', text: 'oi' }], [OP_CODES['issues.resolve'], { issue: 7, item: 'q1', answer: 'sim' }],
+    ] as const) {
+      for (const how of [broken, odd]) {
+        w.reset()
+        w.answer(how)
+        const id = actId()
+        assert.deepEqual(await send(op, body, id), unsure)
+        w.answer(async () => ({}))
+        assert.deepEqual(await send(op, body, id), unsure, 'the repeat')
+        assert.equal(w.calls.length, 1, 'sent once')
+      }
+    }
+    assert.deepEqual(bench.audits().slice(from).map((l) => l.result), Array.from({ length: 6 }, () => ['unsure', 'replay']).flat())
+    // Past the deadline first: the pipe broke after it, and that is what is kept.
+    w.reset()
+    w.answer(broken)
+    w.hold(true)
+    const id = actId()
+    assert.deepEqual((await send(OP.say, { channel: 'c_1', text: 'oi' }, id)).body, { error: 'timeout' })
+    w.held.shift()!()
+    await until(() => bench.audits().at(-1)!.result === 'late:unsure' || undefined, 2_000, 'late:unsure')
+    w.hold(false)
+    assert.deepEqual(await send(OP.say, { channel: 'c_1', text: 'oi' }, id), unsure)
+    assert.equal(w.calls.length, 1)
+    assert.equal(has(bench.audits()), false)
   })
 
   test('the strict body and its fields are checked before the pipe', async () => {

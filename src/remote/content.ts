@@ -145,18 +145,24 @@ export function decodeClose(b: Uint8Array): { code: CloseCode } {
 
 export interface UvProof { uvCtr: number; authenticatorData: Bytes; clientDataJSON: Bytes; signature: Bytes }
 
-export interface Req { reqId: number; op: number; actId?: Bytes; uvProof?: UvProof; body: Bytes }
+/**
+ * `born`: the birth of the portal this act was first made for (`session.info`), 8 bytes, only together with `actId`. A portal
+ * of another birth cannot know what came of the act, so it never runs it. Outside the body: the per-act proof does not cover it.
+ */
+export interface Req { reqId: number; op: number; actId?: Bytes; born?: Bytes; uvProof?: UvProof; body: Bytes }
 
 const REQ_FLAG_ACT = 0x01
 const REQ_FLAG_UV = 0x02
+const REQ_FLAG_BORN = 0x04
 
 export function encodeReq(q: Req): Bytes {
   if (q.actId && q.actId.length !== 16) fail('malformed', 'actId must be 16 bytes')
-  const flags = (q.actId ? REQ_FLAG_ACT : 0) | (q.uvProof ? REQ_FLAG_UV : 0)
+  if (q.born && (!q.actId || q.born.length !== 8)) fail('malformed', 'born must be 8 bytes, with an actId')
+  const flags = (q.actId ? REQ_FLAG_ACT : 0) | (q.uvProof ? REQ_FLAG_UV : 0) | (q.born ? REQ_FLAG_BORN : 0)
   const uv = q.uvProof
     ? concat(u32(q.uvProof.uvCtr), lp16(q.uvProof.authenticatorData), lp16(q.uvProof.clientDataJSON), lp16(q.uvProof.signature))
     : new Uint8Array(0)
-  return concat(u32(q.reqId), u16(q.op), u8(flags), q.actId ?? new Uint8Array(0), uv, q.body)
+  return concat(u32(q.reqId), u16(q.op), u8(flags), q.actId ?? new Uint8Array(0), q.born ?? new Uint8Array(0), uv, q.body)
 }
 
 export function decodeReq(b: Uint8Array): Req {
@@ -164,9 +170,11 @@ export function decodeReq(b: Uint8Array): Req {
   const reqId = r.u32()
   const op = r.u16()
   const flags = r.u8()
-  if ((flags & ~(REQ_FLAG_ACT | REQ_FLAG_UV)) !== 0) fail('malformed', 'reserved REQ flag')
+  if ((flags & ~(REQ_FLAG_ACT | REQ_FLAG_UV | REQ_FLAG_BORN)) !== 0) fail('malformed', 'reserved REQ flag')
+  if (flags & REQ_FLAG_BORN && !(flags & REQ_FLAG_ACT)) fail('malformed', 'born without an actId')
   const q: Req = { reqId, op, body: new Uint8Array(0) }
   if (flags & REQ_FLAG_ACT) q.actId = r.take(16)
+  if (flags & REQ_FLAG_BORN) q.born = r.take(8)
   if (flags & REQ_FLAG_UV) {
     q.uvProof = { uvCtr: r.u32(), authenticatorData: r.lp16(), clientDataJSON: r.lp16(), signature: r.lp16() }
   }

@@ -310,6 +310,22 @@ describe('the management acts through a real House', () => {
     assert.deepEqual(bench.audits().slice(-2).map((l) => [l.act, l.result, l.target]), [['agents.forget', 'ok', 's_1'], ['procs.forget', 'ok', 'web']])
   })
 
+  test('a pipe that breaks once the act left, or an answer nobody can read: `unsure`, the same on every repeat, sent once; a read is `failed`', async () => {
+    const unsure = { status: RES_STATUS.failed, body: { error: 'unsure' } }
+    for (const how of [async () => { throw new Error('caiu') }, async () => ({ get slot(): never { throw new Error('ilegível') } })]) {
+      b.answer(how)
+      b.sent.length = 0
+      const id = actId()
+      assert.deepEqual(await send(OP['agents.stop'], { slotId: 's_1' }, id), unsure)
+      assert.deepEqual(bench.audits().at(-1)!.result, 'unsure')
+      b.answer(fine)
+      assert.deepEqual(await send(OP['agents.stop'], { slotId: 's_1' }, id), unsure)
+      assert.equal(b.sent.length, 1)
+    }
+    b.answer(async () => { throw new Error('caiu') })
+    assert.deepEqual(await s.request(OP['procs.list'], {}), { status: RES_STATUS.failed, body: { error: 'failed' } })
+  })
+
   test('idempotence: a restart resent (done, in flight, after a timeout) never restarts twice; another op on the same actId is malformed', async () => {
     b.answer(fine)
     b.sent.length = 0

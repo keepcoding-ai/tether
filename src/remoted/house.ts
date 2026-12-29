@@ -16,12 +16,12 @@
 // the PWA configured) and its state from the portal's memory (src/remoted/uv.ts), never from what the PWA says. Every
 // proof is checked here against a challenge the portal computes, and one device verifies one proof at a time.
 import { isAfarOp, type AfarOp } from '../remote/afar/index.ts'
-import { afarFamilies, type AfarEvtName, type AfarFamily, type AfarNews } from './afar/index.ts'
+import { afarFamilies, type AfarAnswer, type AfarEvtName, type AfarFamily, type AfarNews } from './afar/index.ts'
 import {
   ActCache, ADMIT_TTL_S, CLOCK_SKEW_S, CLOSE, DENY_MAX, NOTICE, decodeOuter, decodeReq, encodeEvt, encodeOuter, encodeRes, fromB64url, fromHex,
   HousePairing, HouseHandshake, houseFingerprint, houseIdOf, issueAdmitTicket, keyIdOf, PairLockout, parseAdmitTicket,
   opByCode, opByName, parseJsonObject, parseKeyCert, PRESENCE, qrFragment, RES_STATUS, ROUTE_KIND,
-  admitRenewKeyAllowed, b64url, paddedSize, sanitizeDeclaredName, toHex, WireError, PAIR_STATE, HB_INTERVAL_MS, SESSIONS_PER_DEVICE, EVT, SCOPE_FAMILIES, PERSON_TAB_SCOPE, TAB_PHOTO_SCOPES,
+  admitRenewKeyAllowed, b64url, paddedSize, randomBytes, sanitizeDeclaredName, toHex, WireError, PAIR_STATE, HB_INTERVAL_MS, SESSIONS_PER_DEVICE, EVT, SCOPE_FAMILIES, PERSON_TAB_SCOPE, TAB_PHOTO_SCOPES,
   assertionChallenge, registrationChallenge, verifyAssertion, verifyRegistration, WEBAUTHN_LIMITS,
   type Bytes, type CloseCode, type DeviceRecord, type EvtLine, type EvtName, type HouseHsEffect, type HousePairEffect, type OpLine, type OuterFrame, type Req,
   type PresenceContext, type Presence, type RelyingParty, type ResStatus, type RoleKey, type Session, type SessionEffect,
@@ -80,6 +80,10 @@ const CHANNEL_ID = /^[\w.:-]{1,64}$/
 interface Served { status: ResStatus; bytes: Bytes; audit?: string; target?: string; final?: false; late?: Promise<string>; after?: () => void
   /** An accepted act of a gesture line that is not a new gesture of the person (a reopen), so the idle clock is not reset. */
   noGesture?: boolean }
+/** The audit's target of an act, when it has one. */
+type Aim = { target?: string }
+/** The act left and what came of it cannot be told: it may or may not have happened. */
+const unsure = (aim: Aim): Served => ({ status: RES_STATUS.failed, bytes: errorBody('unsure'), audit: 'unsure', ...aim })
 /** An act done, as the act cache keeps it: its op too, so its actId never answers for another op. */
 interface DoneAct { op: number; status: ResStatus; body: Bytes }
 /**
@@ -114,6 +118,8 @@ export interface HouseKeys {
 }
 
 export interface HouseDeps {
+  /** The birth of this portal, 8 bytes (a test gives it). Absent: random. In memory only: another portal has another. */
+  born?: Bytes
   keys: HouseKeys
   /** The relay's identity as this house configured it (host[:port], lowercase). */
   aud: string
@@ -280,6 +286,8 @@ type Route =
 export class House {
   readonly #d: HouseDeps
   readonly #lim: Limits
+  /** The birth of this portal, in hex (`session.info`). Its memory of the acts goes with it, so an act that names another birth never runs here. */
+  readonly #born: string
   readonly #routes = new Map<number, Route>()
   /** The frames of each route waiting their turn (see #routeData); gone when the route goes. */
   readonly #queues = new Map<number, { tail: Promise<void>; pending: number; bytes: number }>()
@@ -339,6 +347,7 @@ export class House {
   constructor(deps: HouseDeps) {
     this.#d = deps
     this.#lim = { ...LIMITS, ...deps.limits }
+    this.#born = toHex(deps.born ?? randomBytes(8))
     this.#rp = deps.rp
     this.#clock = presenceClock(deps.presenceClock)
     this.#feeds = new ReadFeeds(deps.noticeGapsMs)
@@ -1278,7 +1287,8 @@ export class House {
     const asked: Asked = { atMs: nowMs, locks: this.#memOf(s.deviceId).locks }
     if (req.uvProof) { asked.challenge = s.uvPending; s.uvPending = undefined }
     // What an uncached act leaves is its own session's (a terminal's stream) or the same when repeated: never another's answer.
-    const act = line.mutates && req.actId && !UNCACHED_ACT_OPS.has(req.op) ? toHex(req.actId) : undefined
+    // One made for another portal never runs, so it neither joins an equal one nor is joined: the other's answer is its own.
+    const act = this.#remembered(line, req) && !this.#foreign(line, req) ? toHex(req.actId) : undefined
     const share = this.#shareKey(line, req)
     const refuse = (status: ResStatus, body: Bytes, result: string): void => {
       if (audited(line)) this.#audit(line.name, result, s.deviceId)
@@ -1293,6 +1303,16 @@ export class House {
     })
     if (how === 'full') refuse(RES_STATUS.limit, errorBody('busy'), 'limit:busy')
     else if (how === 'clash') refuse(RES_STATUS.badRequest, errorBody('bad-request'), statusName(RES_STATUS.badRequest))
+  }
+
+  /** An act whose outcome is kept for its actId. */
+  #remembered(line: OpLine, req: Req): req is Req & { actId: Bytes } {
+    return line.mutates && req.actId !== undefined && !UNCACHED_ACT_OPS.has(req.op)
+  }
+
+  /** An act made for another portal, which may have run it: this one cannot know. */
+  #foreign(line: OpLine, req: Req): boolean {
+    return req.born !== undefined && this.#remembered(line, req) && toHex(req.born) !== this.#born
   }
 
   /** What makes two waiting reads of a session one: the body as it came. Undefined: this one always runs by itself. */
@@ -1338,6 +1358,11 @@ export class House {
       const pending = mem.pending.get(toHex(req.actId))
       if (pending) return { status: RES_STATUS.failed, body: errorBody('timeout'), pending, repeat: true }
     }
+    if (this.#foreign(line, req)) {
+      // Not kept: the same actId made for this portal still runs.
+      if (audited(line)) this.#audit(line.name, 'unsure', s.deviceId)
+      return { status: RES_STATUS.failed, body: errorBody('unsure') }
+    }
     let body: Record<string, unknown>
     try {
       if (line.name === 'uv.register' && req.body.length > UV_REGISTER_BODY_MAX) throw new WireError('malformed', 'body too large')
@@ -1358,7 +1383,7 @@ export class House {
     const { status, bytes } = served
     // Only an accepted gesture of the person resets the idle clock (E-11), never a refused one nor a read.
     if (status === RES_STATUS.ok && line.gesture && !served.noGesture) mem.presence.gesture(this.#d.now())
-    if (line.mutates && req.actId && served.final !== false && !UNCACHED_ACT_OPS.has(req.op)) mem.acts.put(req.actId, { op: req.op, status, body: bytes }, this.#d.now())
+    if (served.final !== false && this.#remembered(line, req)) mem.acts.put(req.actId, { op: req.op, status, body: bytes }, this.#d.now())
     if (audited(line)) this.#audit(line.name, served.audit ?? statusName(status), s.deviceId, served.target)
     // Chained after the line above, so `late:<result>` always follows the `timeout` it corrects.
     if (served.late && audited(line)) void served.late.then((r) => this.#audit(line.name, `late:${r}`, s.deviceId, served.target))
@@ -1382,6 +1407,7 @@ export class House {
         else if (o.why !== 'ended') this.#droppedReads++
         return
       }
+      if (o.t === 'late') return this.#lateAct(s, line, r, o.joined)
       const a: Answer | undefined = o.t === 'served' ? o.value : { status: RES_STATUS.failed, body: errorBody('failed') }
       if (!a) return
       if (a.pending && (a.repeat || o.joined)) { void this.#answerOutcome(s, line, r, a.pending); return }
@@ -1389,6 +1415,18 @@ export class House {
       const leaving = this.#send(s, r.reqId, a.status, a.body)
       return o.joined || !a.after ? leaving : leaving.then(a.after)
     }
+  }
+
+  /**
+   * An act that waited too long in line: `timeout`, kept for its actId before anyone is answered, so a repeat gets the same and
+   * it never starts. What an earlier request with this actId left, or will leave, is the act's own outcome and stays.
+   */
+  #lateAct(s: SessionRoute, line: OpLine, r: { reqId: number; op: number; actId: Bytes | undefined }, joined: boolean): Promise<void> {
+    const status = RES_STATUS.failed, body = errorBody('timeout')
+    const mem = this.#mem.get(s.deviceId)
+    if (mem && r.actId && !mem.pending.has(toHex(r.actId))) mem.acts.put(r.actId, { op: r.op, status, body }, this.#d.now())
+    if (audited(line)) this.#audit(line.name, joined ? 'replay' : 'timeout', s.deviceId)
+    return this.#send(s, r.reqId, status, body)
   }
 
   /**
@@ -1424,7 +1462,7 @@ export class House {
     if (isAppActOp(line.name) || isCreateSlotOp(line.name)) return this.#appAct(s, line.name, req, body)
     switch (line.name) {
       case 'session.info':
-        return ok(resultBody('session.info', { house: this.#fingerprint, name: this.#d.houseName, deviceId: s.deviceId, ver: s.session.ver, presence, scopes: dv?.scopes ?? [] }))
+        return ok(resultBody('session.info', { born: this.#born, house: this.#fingerprint, name: this.#d.houseName, deviceId: s.deviceId, ver: s.session.ver, presence, scopes: dv?.scopes ?? [] }))
       case 'attention.list':
         return ok(resultBody('attention.list', this.#d.attention.items()))
       case 'attention.watch':
@@ -1543,17 +1581,30 @@ export class House {
    * first read of a thing makes the session follow its changes. An act's target goes to the audit, as any other's.
    *
    * An act that left and got no answer in time may have happened, so its `timeout` is its outcome and is kept for its actId:
-   * the page sends the same act again, and it must not reach tetherd twice. A family asks `barred` right before an act leaves
-   * (./afar/kinds.ts): a `timeout` before that is of a read the act needed, nothing was sent, and it may run again.
+   * the page sends the same act again, and it must not reach tetherd twice. So is `unsure`: the pipe failed after the act left,
+   * or its answer could not be read. A family asks `barred` right before an act leaves (./afar/kinds.ts): a `timeout` or a
+   * failure before that is of a read the act needed, nothing was sent, and it may run again.
    */
   async #afarServe(s: SessionRoute, op: AfarOp, body: Record<string, unknown>): Promise<Served> {
     // An answer, an interruption or a change of the controls is a use of that slot's Direto.
     if (op.startsWith('talk.') && typeof body.slotId === 'string') this.#diretos?.touch(s.deviceId, body.slotId)
     let left = false
-    const a = await this.#afar.serve(op, body, () => { left = !this.#closedTo(s); return !left }, this.#devices.get(s.deviceId)?.scopes ?? [])
-    const aim = a.target !== undefined ? { target: a.target } : {}
-    if (!a.ok) return { status: a.status, bytes: errorBody(a.code), ...aim, ...(left && a.code === 'timeout' ? {} : { final: false }) }
-    const bytes = resultBody(op, a.src as never)
+    let aim: Aim = {}
+    let a: AfarAnswer
+    let bytes: Bytes
+    try {
+      a = await this.#afar.serve(op, body, () => { left = !this.#closedTo(s); return !left }, this.#devices.get(s.deviceId)?.scopes ?? [])
+      if (a.target !== undefined) aim = { target: a.target }
+      if (!a.ok) {
+        if (a.code === 'unsure') return left ? unsure(aim) : { status: a.status, bytes: errorBody('failed'), ...aim, final: false }
+        return { status: a.status, bytes: errorBody(a.code), ...aim, ...(left && a.code === 'timeout' ? {} : { final: false }) }
+      }
+      bytes = resultBody(op, a.src as never)
+    } catch (e) {
+      if (!left) throw e
+      this.#d.log(`act ${op}: its answer could not be read (${(e as Error).message})`)
+      return unsure(aim)
+    }
     if (bytes.length > READ_BODY_MAX) return { status: RES_STATUS.failed, bytes: errorBody('too-large'), ...aim }
     for (const name of a.follow ?? []) s.afar.add(name)
     return { status: RES_STATUS.ok, bytes, ...aim }
@@ -1772,9 +1823,9 @@ export class House {
       if (e.why === 'timeout') return { status: RES_STATUS.failed, bytes: errorBody('timeout'), audit: 'timeout', target }
       if (e.why === 'refused') return { ...this.#directRefused(op, e.code), target, audit: `refused:${e.code ?? '?'}` }
       this.#d.log(`write ${op}: ${e.message}`)
-      return { status: RES_STATUS.failed, bytes: errorBody('failed'), target }
+      return unsure({ target })
     }
-    return this.#flown(this.#memOf(s.deviceId), req, writes.write(op, { ...a }), outcome)
+    return this.#flown(this.#memOf(s.deviceId), req, writes.write(op, { ...a }), outcome, { target })
   }
 
   /**
@@ -1865,9 +1916,9 @@ export class House {
       if (e.why === 'timeout') return { status: RES_STATUS.failed, bytes: errorBody('timeout'), audit: 'timeout', target }
       if (e.why === 'refused') return { ...this.#itemsRefused(op, e.code), target, audit: `refused:${e.code ?? '?'}` }
       this.#d.log(`write ${op}: ${e.message}`)
-      return { status: RES_STATUS.failed, bytes: errorBody('failed'), target }
+      return unsure({ target })
     }
-    return this.#flown(this.#memOf(s.deviceId), req, writes.write(op, a), outcome)
+    return this.#flown(this.#memOf(s.deviceId), req, writes.write(op, a), outcome, { target })
   }
 
   /**
@@ -1920,15 +1971,17 @@ export class House {
       // Its temporary files go once tetherd answered (it copied them, or refused); a speech never sent keeps them for a resend.
       void flight.settled.then((o) => files.settled(s.deviceId, speech, o.ok === false && o.error.why === 'limit'))
     }
-    return this.#flown(mem, req, flight, (o) => this.#written(op, o, target))
+    return this.#flown(mem, req, flight, (o) => this.#written(op, o, target), { target })
   }
 
   /**
    * A write in flight (./writes.ts), as the device sees it: answered by the deadline; its real outcome kept for the actId
    * whenever it comes (a repeat waits for it meanwhile, #answerOutcome), so a resend after reconnecting never acts twice. Past
-   * the deadline the act may still happen: its real outcome gets its own audit line when it comes (RR4 B-3, M-10).
+   * the deadline the act may still happen: its real outcome gets its own audit line when it comes (RR4 B-3, M-10). An answer
+   * that cannot be read is `unsure`: tetherd did the act.
    */
-  async #flown(mem: DeviceMem, req: Req, flight: WriteFlight, outcome: (o: WriteOutcome) => Served): Promise<Served> {
+  async #flown(mem: DeviceMem, req: Req, flight: WriteFlight, read: (o: WriteOutcome) => Served, aim: Aim): Promise<Served> {
+    const outcome = (o: WriteOutcome): Served => { try { return read(o) } catch (e) { return this.#unread(req, e, aim) } }
     const id = req.actId ? toHex(req.actId) : undefined
     if (id && req.actId) {
       const actId = req.actId
@@ -1947,10 +2000,16 @@ export class House {
       const error = e instanceof WriteError ? e : new WriteError('failed')
       // Past the deadline the act may still happen: its real outcome gets its own audit line when it comes (RR4 B-3, M-10).
       const late = error.why === 'timeout'
-        ? flight.settled.then((o) => { const sv = outcome(o); return sv.audit ?? statusName(sv.status) }, () => statusName(RES_STATUS.failed))
+        ? flight.settled.then((o) => { const sv = outcome(o); return sv.audit ?? statusName(sv.status) })
         : undefined
       return { ...outcome({ ok: false, error }), final: false, ...(late ? { late } : {}) }
     }
+  }
+
+  /** tetherd did the act and what it answered cannot be read. */
+  #unread(req: Req, e: unknown, aim: Aim): Served {
+    this.#d.log(`act ${opByCode(req.op)?.name ?? '?'}: its answer could not be read (${(e as Error).message})`)
+    return unsure(aim)
   }
 
   /**
@@ -2033,6 +2092,7 @@ export class House {
     if (e.why === 'timeout') return { status: RES_STATUS.failed, bytes: errorBody('timeout'), audit: 'timeout', target }
     if (e.why === 'refused' && isTalkRefusal(e.code)) return { status: TALK_REFUSALS[e.code], bytes: errorBody(e.code), audit: `refused:${e.code}`, target }
     this.#d.log(`write ${op}: ${e.message}`)
+    if (e.why === 'failed') return unsure({ target })
     return { status: RES_STATUS.failed, bytes: errorBody('failed'), target }
   }
 
@@ -2087,7 +2147,7 @@ export class House {
     }
     const flight = acts.act(msg)
     // The real outcome as the device would be told it (the board of uses read once), whenever tetherd answers.
-    const result = flight.settled.then((o) => this.#acted(op, o, target)).catch((): Served => ({ status: RES_STATUS.failed, bytes: errorBody('failed'), ...aim }))
+    const result = flight.settled.then((o) => this.#acted(op, o, target)).catch((e: unknown) => this.#unread(req, e, aim))
     const mem = this.#memOf(s.deviceId)
     if (req.actId) {
       const actId = req.actId
@@ -2152,7 +2212,7 @@ export class House {
     // From here to acts.act nothing awaits, so no revocation slips in between.
     if (this.#closedTo(s)) return shut
     const flight = acts.act({ t: 'proc-start', name: target, recipe: { ...checked.recipe, cwd }, device: s.deviceId })
-    const result = flight.settled.then((o) => this.#acted(op, o, target)).catch((): Served => ({ status: RES_STATUS.failed, bytes: errorBody('failed'), target }))
+    const result = flight.settled.then((o) => this.#acted(op, o, target)).catch((e: unknown) => this.#unread(req, e, { target }))
     const mem = this.#memOf(s.deviceId)
     if (req.actId) {
       const actId = req.actId
@@ -2175,7 +2235,7 @@ export class House {
     return { ...(await result), final: false }
   }
 
-  /** The answer of an act's outcome: the line's projector on success; tetherd's code mapped by ACT_REFUSALS otherwise. */
+  /** The answer of an act's outcome, or of a read's of this path: the line's projector on success; tetherd's code mapped by ACT_REFUSALS otherwise. */
   async #acted(op: ManageOp | 'procs.new', o: ActOutcome, target: string): Promise<Served> {
     const aim = target === '' ? {} : { target }
     if (o.ok) {
@@ -2190,6 +2250,7 @@ export class House {
       return { status: ACT_REFUSALS[e.code], bytes: errorBody(e.code), audit: `refused:${e.code}`, ...aim }
     }
     this.#d.log(`act ${op}: ${e.message}`)
+    if (e.why === 'failed' && opByName(op)!.mutates) return unsure(aim)
     return { status: RES_STATUS.failed, bytes: errorBody('failed'), ...aim }
   }
 
@@ -2212,30 +2273,7 @@ export class House {
     if (this.#closedTo(s)) return { status: RES_STATUS.failed, bytes: errorBody('failed'), audit: 'refused:revoked', ...aim, final: false }
     // A creation names the device that asks (never from its body): tetherd counts what each device creates (RR5 M-2).
     const sentArgs = isCreateSlotOp(op) ? { ...(checked.args as unknown as Record<string, unknown>), device: s.deviceId } : checked.args as unknown as Record<string, unknown>
-    const flight = acts.write(op, sentArgs)
-    const outcome = (o: WriteOutcome): Served => this.#appActed(op, o, checked.target)
-    const mem = this.#memOf(s.deviceId)
-    if (req.actId) {
-      const actId = req.actId
-      const id = toHex(actId)
-      const kept = flight.settled.then((o): DoneAct => {
-        const sv = outcome(o)
-        // `limit`: never sent, so nothing to keep; any other outcome is the act's, whatever the device was told.
-        if (!(o.ok === false && o.error.why === 'limit')) mem.acts.put(actId, { op: req.op, status: sv.status, body: sv.bytes }, this.#d.now())
-        return { op: req.op, status: sv.status, body: sv.bytes }
-      })
-      mem.pending.set(id, kept)
-      void kept.finally(() => { if (mem.pending.get(id) === kept) mem.pending.delete(id) })
-    }
-    try {
-      return { ...outcome({ ok: true, result: await flight.answer }), final: false }
-    } catch (e) {
-      const error = e instanceof WriteError ? e : new WriteError('failed')
-      const late = error.why === 'timeout'
-        ? flight.settled.then((o) => { const sv = outcome(o); return sv.audit ?? statusName(sv.status) }, () => statusName(RES_STATUS.failed))
-        : undefined
-      return { ...outcome({ ok: false, error }), final: false, ...(late ? { late } : {}) }
-    }
+    return this.#flown(this.#memOf(s.deviceId), req, acts.write(op, sentArgs), (o) => this.#appActed(op, o, checked.target), aim)
   }
 
   /** The answer of an app's act: the line's projector on success, tetherd's or the app's code mapped by APP_ACT_REFUSALS otherwise. */
@@ -2252,6 +2290,7 @@ export class House {
     if (e.why === 'refused' && isCreateRefusal(e.code)) return { status: CREATE_REFUSALS[e.code], bytes: errorBody(e.code), audit: `refused:${e.code}`, ...aim }
     if (e.why === 'refused' && isAppActRefusal(e.code)) return { status: APP_ACT_REFUSALS[e.code], bytes: errorBody(e.code), audit: `refused:${e.code}`, ...aim }
     this.#d.log(`app act ${op}: ${e.message}`)
+    if (e.why === 'failed') return unsure(aim)
     return { status: RES_STATUS.failed, bytes: errorBody('failed'), ...aim }
   }
 

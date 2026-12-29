@@ -39,6 +39,8 @@ export type { RemotePersonState, UserRef }
 // ---- shapes a device receives ------------------------------------------------------------------------------------
 
 export interface SessionInfo {
+  /** The birth of this portal, 16 hex: an act carries it (content.ts Req `born`), so the next portal knows it was not its own. */
+  born: string
   house: string
   name: string
   deviceId: string
@@ -157,6 +159,8 @@ export const ITEMS_ERROR_CODES = [
 ] as const
 export const ERROR_CODES = [
   'unknown-op', 'bad-request', 'not-implemented', 'failed', 'refused', 'too-large',
+  // The act left and what came of it cannot be told: it may or may not have happened. Kept for its actId, never run again.
+  'unsure',
   // The extension that answers the read is off at tetherd (no handler for its pair): the device says which gesture needs it.
   'extension-off', ...TALK_ERROR_CODES,
   // Issues, boards and efforts from afar (tether de bolso, item 5).
@@ -187,6 +191,7 @@ export type ErrorCode = (typeof ERROR_CODES)[number]
 // ---- sources (what the portal holds; structural, so the pipe's types fit without being imported) -----------------
 
 export interface SessionInfoSource {
+  born: string
   house: string
   name: string
   deviceId: string
@@ -242,6 +247,7 @@ export interface ProfileSource {
 
 const KIND_RE = /^[a-z][a-z0-9-]{0,31}$/
 const HEX32_RE = /^[0-9a-f]{32}$/
+const HEX16_RE = /^[0-9a-f]{16}$/
 const B64URL_RE = /^[A-Za-z0-9_-]{1,4096}$/
 const ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_.-]{0,127}$/
 /** At most this many items in one attention list: the rest is counted, not sent. */
@@ -259,6 +265,7 @@ const envNames = (env: Readonly<Record<string, string>> | undefined): string[] =
 
 export function sessionInfo(s: SessionInfoSource): SessionInfo {
   return {
+    born: typeof s.born === 'string' && HEX16_RE.test(s.born) ? s.born : '',
     house: text(s.house, 64) ?? '',
     name: name64(s.name),
     deviceId: typeof s.deviceId === 'string' && HEX32_RE.test(s.deviceId) ? s.deviceId : '',

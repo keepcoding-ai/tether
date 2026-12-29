@@ -2,7 +2,7 @@
 // device paired through it: the same path the portal runs, without the process, the pipe and the extension. The asks are
 // answered as the extension answers them, on a registry kept here (so a restart of the house reads back what it wrote),
 // and the notes are kept. For tests that need to see what the house says about a request.
-import { buildHouseAuth, relyingParty, toHex, type RelyingParty } from '../../src/remote/index.ts'
+import { buildHouseAuth, relyingParty, toHex, type Bytes, type RelyingParty } from '../../src/remote/index.ts'
 import { AttentionView } from '../../src/remoted/attention.ts'
 import { DEFAULT_SCOPES, House, type HouseDeps } from '../../src/remoted/house.ts'
 import { issueTicket, revokedTickets, ticketAlive, useTicket, type PortalAsk, type PortalDevice, type PortalNote } from '../../src/remoted/ipc.ts'
@@ -23,6 +23,8 @@ import { defaultWays, waysOf } from '../../src/remote/ways.ts'
 import { FakeRelay, TestDevice, until, type DeviceSession } from './remoted.helpers.ts'
 
 export interface HouseBenchOptions {
+  /** The birth of each house, in the order they start (a restart is the next); absent or past the end, the house's own. */
+  births?: Bytes[]
   limits?: Partial<Limits>
   /** The origin of the PWA (the remote's webUrl): with it, a device can register a presence credential. */
   origin?: string
@@ -205,8 +207,11 @@ export async function startHouseBench(o: HouseBenchOptions = {}): Promise<HouseB
 
   let link: RelayLink | undefined
   let tick: NodeJS.Timeout | undefined
+  const births = [...(o.births ?? [])]
   const up = async (devices: PortalDevice[]): Promise<House> => {
+    const born = births.shift()
     const house = new House({
+      ...(born ? { born } : {}),
       keys, aud, houseName: 'bench', attention: o.attention ?? new AttentionView(), log: o.log ?? (() => {}), now: o.now ?? Date.now, ask: answer,
       ...(push ? { push } : {}),
       send: (f) => link?.send(f), buffered: o.buffered ?? (() => link?.buffered ?? 0), note: onNote, notice: (t) => { notices.push(t) },

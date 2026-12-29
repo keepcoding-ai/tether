@@ -302,9 +302,24 @@ describe('remote record plaintext and contents', () => {
       uvProof: { uvCtr: 3, authenticatorData: fill(37, 1), clientDataJSON: utf8('{}'), signature: fill(70, 2) },
     }
     assert.deepEqual(decodeReq(encodeReq(full)), full)
-    const reserved = encodeReq(plain)
-    reserved[6] = 0x04
-    assert.equal(code(() => decodeReq(reserved)), 'malformed')
+    for (const flag of [0x08, 0x10, 0x80]) {
+      const reserved = encodeReq(plain)
+      reserved[6] = flag
+      assert.equal(code(() => decodeReq(reserved)), 'malformed')
+    }
+    // The birth of the portal an act was made for: right after the actId, never without it.
+    const born = { ...full, born: fill(8, 0xb0) }
+    const wire = encodeReq(born)
+    assert.deepEqual(decodeReq(wire), born)
+    assert.equal(wire[6], 0x07)
+    assert.equal(toHex(wire.subarray(7, 31)), '09'.repeat(16) + 'b0'.repeat(8))
+    assert.equal(toHex(wire.subarray(31)), toHex(encodeReq(full).subarray(23)), 'the rest is as without it')
+    assert.equal(code(() => encodeReq({ ...plain, born: fill(8, 1) })), 'malformed')
+    for (const n of [0, 7, 9]) assert.equal(code(() => encodeReq({ ...full, born: fill(n, 1) })), 'malformed')
+    const alone = encodeReq({ reqId: 1, op: 2, body: fill(8, 1) })
+    alone[6] = 0x04
+    assert.equal(code(() => decodeReq(alone)), 'malformed', 'a birth without an actId')
+    assert.equal(code(() => decodeReq(encodeReq({ reqId: 1, op: 2, actId: fill(16, 1), born: fill(8, 1), body: new Uint8Array(0) }).subarray(0, 30))), 'malformed')
     const truncated = encodeReq({ reqId: 1, op: 2, actId: fill(16, 1), body: new Uint8Array(0) })
     assert.equal(code(() => decodeReq(truncated.subarray(0, 20))), 'malformed')
     assert.deepEqual(decodeRes(encodeRes({ reqId: 7, status: 5, body })), { reqId: 7, status: 5, body })
